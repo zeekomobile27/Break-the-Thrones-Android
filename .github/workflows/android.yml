@@ -14,9 +14,6 @@ on:
           - 'Demo Release with R8'
           - 'Production Integration Test APK'
           - 'Production Release APK + AAB'
-  pull_request:
-  push:
-    branches: [main, master]
 
 permissions:
   contents: read
@@ -58,7 +55,7 @@ jobs:
           npx firebase-tools emulators:exec --project demo-break-thrones --only auth,firestore,functions "npm run test:rules && npm --prefix functions run test:emulator"
 
   android-nonproduction:
-    if: github.event_name != 'workflow_dispatch' || (inputs.build_type != 'Production Integration Test APK' && inputs.build_type != 'Production Release APK + AAB')
+    if: github.event_name == 'workflow_dispatch' && inputs.build_type != 'Production Integration Test APK' && inputs.build_type != 'Production Release APK + AAB'
     runs-on: ubuntu-latest
     env:
       BUILD_TARGET: ${{ github.event.inputs.build_type || 'Demo Debug APK' }}
@@ -169,8 +166,9 @@ jobs:
       ANDROID_SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_STORE_PASSWORD }}
       ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_SIGNING_KEY_ALIAS }}
       ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_SIGNING_KEY_PASSWORD }}
-      ANDROID_SIGNING_STORE_FILE: ${{ runner.temp }}/break-the-thrones-release.jks
     steps:
+      - name: Configure temporary signing file path
+        run: echo "ANDROID_SIGNING_STORE_FILE=$RUNNER_TEMP/break-the-thrones-release.jks" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - name: Restore executable permissions for phone uploads
         run: chmod +x ./gradlew tools/*.sh
@@ -245,7 +243,7 @@ jobs:
           retention-days: 14
       - name: Remove temporary Firebase and signing files
         if: always()
-        run: rm -f app/src/production/google-services.json "$ANDROID_SIGNING_STORE_FILE"
+        run: rm -f app/src/production/google-services.json "$RUNNER_TEMP/break-the-thrones-release.jks"
 
   production-release:
     if: github.event_name == 'workflow_dispatch' && inputs.build_type == 'Production Release APK + AAB'
@@ -258,8 +256,9 @@ jobs:
       ANDROID_SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_STORE_PASSWORD }}
       ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_SIGNING_KEY_ALIAS }}
       ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_SIGNING_KEY_PASSWORD }}
-      ANDROID_SIGNING_STORE_FILE: ${{ runner.temp }}/break-the-thrones-release.jks
     steps:
+      - name: Configure temporary signing file path
+        run: echo "ANDROID_SIGNING_STORE_FILE=$RUNNER_TEMP/break-the-thrones-release.jks" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - name: Restore executable permissions for phone uploads
         run: chmod +x ./gradlew tools/*.sh
@@ -358,4 +357,4 @@ jobs:
           retention-days: 14
       - name: Remove temporary Firebase and signing files
         if: always()
-        run: rm -f app/src/production/google-services.json "$ANDROID_SIGNING_STORE_FILE" "$RUNNER_TEMP/keystore-password.txt" "$RUNNER_TEMP/key-password.txt" "$RUNNER_TEMP/production.apks" "$RUNNER_TEMP/production-universal.apk" "$RUNNER_TEMP/bundletool.jar"
+        run: rm -f app/src/production/google-services.json "$RUNNER_TEMP/break-the-thrones-release.jks" "$RUNNER_TEMP/keystore-password.txt" "$RUNNER_TEMP/key-password.txt" "$RUNNER_TEMP/production.apks" "$RUNNER_TEMP/production-universal.apk" "$RUNNER_TEMP/bundletool.jar"
