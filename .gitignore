@@ -1,0 +1,34 @@
+# Gradle / Android outputs
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+
+# Firebase config is downloaded from the actual Firebase project and must not be committed
+app/google-services.json
+app/src/*/google-services.json
+
+# Signing material and local secrets
+*.jks
+*.keystore
+*.pem
+*.p12
+secrets.properties
+
+# JavaScript dependencies and Firebase local-emulator logs
+node_modules/
+**/node_modules/
+**/.kotlin/
+*.log
+*.tmp
+*.temp
+*.hprof
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+functions/lib/
+verification/
+.tmp/

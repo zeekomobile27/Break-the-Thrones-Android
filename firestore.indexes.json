@@ -1,0 +1,15 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "gameSnapshots",
+      "fieldPath": "payload",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "playerAvatars",
+      "fieldPath": "base64",
+      "indexes": []
+    }
+  ]
+}

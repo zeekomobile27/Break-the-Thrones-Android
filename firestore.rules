@@ -1,0 +1,99 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function owner(uid) { return signedIn() && request.auth.uid == uid; }
+    function validSaveShape() {
+      return request.resource.data.keys().hasOnly([
+        'schemaVersion', 'revision', 'gold', 'iron', 'wheat', 'level',
+        'tutorialStep', 'updatedAt', 'trust'
+      ])
+      && request.resource.data.schemaVersion == 1
+      && request.resource.data.revision is int
+      && request.resource.data.revision > 0
+      && request.resource.data.revision <= 1000000000
+      && request.resource.data.gold is int
+      && request.resource.data.gold >= 0 && request.resource.data.gold <= 1000000000
+      && request.resource.data.iron is int
+      && request.resource.data.iron >= 0 && request.resource.data.iron <= 1000000000
+      && request.resource.data.wheat is int
+      && request.resource.data.wheat >= 0 && request.resource.data.wheat <= 1000000000
+      && request.resource.data.level is int
+      && request.resource.data.level >= 1 && request.resource.data.level <= 1000
+      && request.resource.data.tutorialStep is int
+      && request.resource.data.tutorialStep >= 0 && request.resource.data.tutorialStep <= 100
+      && request.resource.data.updatedAt == request.time
+      && request.resource.data.trust == 'client_noncompetitive';
+    }
+
+    match /playerSaves/{uid} {
+      allow read: if owner(uid);
+      allow create: if owner(uid) && validSaveShape() && request.resource.data.revision == 1;
+      allow update: if owner(uid) && validSaveShape()
+        && request.resource.data.revision == resource.data.revision + 1;
+      allow delete: if owner(uid);
+    }
+
+    // Owner-only bounded snapshot. All fields remain client-authored and explicitly
+    // noncompetitive; numeric bounds do not make currency or scores trustworthy.
+    match /gameSnapshots/{uid} {
+      function validSnapshot() {
+        return request.resource.data.keys().hasOnly([
+          'schemaVersion', 'revision', 'codec', 'payload', 'trust', 'updatedAt'
+        ])
+        && request.resource.data.schemaVersion == 2
+        && request.resource.data.revision is int
+        && request.resource.data.revision > 0
+        && request.resource.data.revision <= 1000000000
+        && request.resource.data.codec == 'gzip+base64-v1'
+        && request.resource.data.payload is string
+        && request.resource.data.payload.size() > 0
+        && request.resource.data.payload.size() <= 850000
+        && request.resource.data.trust == 'client_noncompetitive'
+        && request.resource.data.updatedAt == request.time;
+      }
+      allow read: if owner(uid);
+      allow create: if owner(uid) && validSnapshot() && request.resource.data.revision == 1;
+      allow update: if owner(uid) && validSnapshot()
+        && request.resource.data.revision == resource.data.revision + 1;
+      allow delete: if owner(uid);
+    }
+
+    match /publicProfiles/{uid} {
+      allow read: if signedIn();
+      function validPublicProfile() {
+        return request.resource.data.keys().hasOnly(['schemaVersion', 'displayName', 'avatarId', 'updatedAt'])
+          && request.resource.data.keys().hasAll(['schemaVersion', 'displayName', 'avatarId', 'updatedAt'])
+          && request.resource.data.schemaVersion == 1
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.matches('^Ruler-[A-Za-z0-9]{6}$')
+          && request.resource.data.avatarId in ['default', 'king', 'knight', 'assassin', 'emperor']
+          && request.resource.data.updatedAt == request.time;
+      }
+      allow create: if owner(uid) && validPublicProfile();
+      allow update: if owner(uid) && validPublicProfile()
+        && request.resource.data.displayName == resource.data.displayName
+        && request.resource.data.schemaVersion == resource.data.schemaVersion;
+      allow delete: if owner(uid);
+    }
+
+    match /playerAvatars/{uid} {
+      // Custom images remain private to their owner until moderation is available.
+      allow read: if owner(uid);
+      allow create, update: if owner(uid)
+        && request.resource.data.keys().hasOnly(['mimeType', 'base64', 'updatedAt'])
+        && request.resource.data.mimeType == 'image/webp'
+        && request.resource.data.base64 is string
+        && request.resource.data.base64.size() >= 16
+        && request.resource.data.base64.size() <= 32768
+        && request.resource.data.base64.matches('^UklGR[A-Za-z0-9+/]*={0,2}$')
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if owner(uid);
+    }
+
+    // No client access to match results, rankings, competitive rewards, or admin data.
+    match /matches/{document=**} { allow read, write: if false; }
+    match /leaderboards/{document=**} { allow read, write: if false; }
+    match /rewardClaims/{document=**} { allow read, write: if false; }
+  }
+}
