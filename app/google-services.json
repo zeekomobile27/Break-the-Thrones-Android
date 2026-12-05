@@ -13,7 +13,20 @@
           "package_name": "com.zeekoltd.breakthethrones"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "695103021887-4iaotl0nmi6u6654k6ue6tag6vk39606.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.zeekoltd.breakthethrones",
+            "certificate_hash": "0f8fbcca5ef37eafa6729e2afa9b88a6015cb364"
+          }
+        },
+        {
+          "client_id": "695103021887-jm9ktnul68kseko9lc6q3g4gtjucfp7g.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyB_BOhp-OFykt7QhV016F0pPlPgi4Me98k"
@@ -21,7 +34,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "695103021887-jm9ktnul68kseko9lc6q3g4gtjucfp7g.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
