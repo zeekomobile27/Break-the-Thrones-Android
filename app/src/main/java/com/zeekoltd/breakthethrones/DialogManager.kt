@@ -1,0 +1,2232 @@
+package com.zeekoltd.breakthethrones
+
+import android.app.Activity
+import android.app.Dialog
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.SeekBar
+import android.widget.TextView
+import androidx.browser.customtabs.CustomTabsIntent
+import com.zeekoltd.breakthethrones.scene.SceneQuality
+import org.json.JSONArray
+import java.util.Locale
+import kotlin.random.Random
+
+object DialogManager {
+
+    private var adLoadingDialog: Dialog? = null
+    private var pendingRewardedConfirmDialog: Dialog? = null
+
+    fun showAdLoadingDialog(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        hideAdLoadingDialog()
+        
+        SoundManager.playWindowOpen()
+        adLoadingDialog = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar).apply {
+            setContentView(R.layout.dialog_game_message)
+            setCancelable(false) 
+            
+            findViewById<TextView>(R.id.tvMessageTitle)?.text = LanguageManager.tr("جاري التحميل", "Loading")
+            findViewById<TextView>(R.id.tvMessageBody)?.text = LanguageManager.tr("جاري تحميل الاعلان يرجى الإنتظار..", "Loading ad, please wait..")
+            
+            val btnOk = findViewById<Button>(R.id.btnMessageOk)
+            btnOk?.visibility = View.INVISIBLE
+            
+            val iconView = findViewById<ImageView>(R.id.imgMessageIcon)
+            if (iconView != null) {
+                iconView.visibility = View.GONE
+                val parent = iconView.parent as? ViewGroup
+                if (parent != null) {
+                    val progressBar = ProgressBar(activity).apply {
+                        isIndeterminate = true
+                        visibility = View.VISIBLE
+                    }
+                    val index = parent.indexOfChild(iconView)
+                    val params = iconView.layoutParams
+                    params.width = ViewGroup.LayoutParams.WRAP_CONTENT
+                    params.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    parent.addView(progressBar, index, params)
+                }
+            }
+            show()
+        }
+    }
+
+    fun hideAdLoadingDialog() {
+        try {
+            if (adLoadingDialog?.isShowing == true) {
+                adLoadingDialog?.dismiss()
+            }
+        } catch (e: Exception) { 
+            e.printStackTrace() 
+        }
+        adLoadingDialog = null
+    }
+
+    private fun updateUI(activity: Activity) {
+        if (activity is MainActivity) activity.updateHudUI() else if (activity is ArenaActivity) activity.refreshArenaUI()
+    }
+
+    fun showGameMessage(context: Context, title: String, message: String, iconResId: Int) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_game_message)
+        d.findViewById<TextView>(R.id.tvMessageTitle)?.text = title
+        d.findViewById<TextView>(R.id.tvMessageBody)?.text = message
+        d.findViewById<ImageView>(R.id.imgMessageIcon)?.setImageResource(iconResId)
+        val btnOk = d.findViewById<Button>(R.id.btnMessageOk)
+        btnOk?.text = LanguageManager.tr("موافق", "OK")
+        btnOk?.setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        d.show()
+    }
+
+    fun showBattleReportDialog(activity: Activity, report: BattleReport) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_battle_report)
+
+        d.findViewById<TextView>(R.id.tvReportMainTitle)?.text = LanguageManager.tr("التقرير 📜", "Report 📜")
+        d.findViewById<TextView>(R.id.tvMyTroopsHeader)?.text = LanguageManager.tr("قواتك", "Your Troops")
+        d.findViewById<TextView>(R.id.tvEnemyNameHeader)?.text = LanguageManager.tr("العدو", "Enemy")
+        d.findViewById<TextView>(R.id.tvMyTroopsDetailsHeader)?.text = LanguageManager.tr("تفاصيل قواتك", "Your Troops Details")
+        d.findViewById<TextView>(R.id.tvMyColClass)?.text = LanguageManager.tr("الفئة", "Tier")
+        d.findViewById<TextView>(R.id.tvMyColCount)?.text = LanguageManager.tr("العدد", "Count")
+        d.findViewById<TextView>(R.id.tvMyColSurvived)?.text = LanguageManager.tr("ناجون", "Survived")
+        d.findViewById<TextView>(R.id.tvMyColWounded)?.text = LanguageManager.tr("جرحى", "Wounded")
+        d.findViewById<TextView>(R.id.tvMyColDead)?.text = LanguageManager.tr("قتلى", "Dead")
+        d.findViewById<TextView>(R.id.tvEnemyTroopsHeader)?.text = LanguageManager.tr("تفاصيل قوات العدو", "Enemy Troops Details")
+        d.findViewById<TextView>(R.id.tvEnemyColClass)?.text = LanguageManager.tr("الفئة", "Tier")
+        d.findViewById<TextView>(R.id.tvEnemyColCount)?.text = LanguageManager.tr("العدد", "Count")
+        d.findViewById<TextView>(R.id.tvEnemyColSurvived)?.text = LanguageManager.tr("ناجون", "Survived")
+        d.findViewById<TextView>(R.id.tvEnemyColWounded)?.text = LanguageManager.tr("جرحى", "Wounded")
+        d.findViewById<TextView>(R.id.tvEnemyColDead)?.text = LanguageManager.tr("قتلى", "Dead")
+        
+        val tvResult = d.findViewById<TextView>(R.id.tvReportResult)
+        val imgResultIcon = d.findViewById<ImageView>(R.id.imgReportResultIcon)
+        val tvRounds = d.findViewById<TextView>(R.id.tvReportRounds)
+
+        if (report.isVictory) {
+            tvResult?.text = report.title
+            tvResult?.setTextColor(Color.parseColor("#2ECC71"))
+            imgResultIcon?.setImageResource(R.drawable.ic_vip_crown)
+        } else {
+            tvResult?.text = report.title
+            tvResult?.setTextColor(Color.parseColor("#E74C3C"))
+            imgResultIcon?.setImageResource(R.drawable.ic_speedup_1h) 
+        }
+        tvRounds?.text = LanguageManager.tr("عدد الجولات: ${report.battleRounds}", "Battle Rounds: ${report.battleRounds}")
+
+        d.findViewById<TextView>(R.id.tvReportLootWheat)?.text = if (report.lootWheat >= 0) "+${formatResourceNumber(report.lootWheat)}" else "${formatResourceNumber(report.lootWheat)}"
+        d.findViewById<TextView>(R.id.tvReportLootIron)?.text = if (report.lootIron >= 0) "+${formatResourceNumber(report.lootIron)}" else "${formatResourceNumber(report.lootIron)}"
+        d.findViewById<TextView>(R.id.tvReportLootGold)?.text = if (report.lootGold >= 0) "+${formatResourceNumber(report.lootGold)}" else "${formatResourceNumber(report.lootGold)}"
+        
+        val colorLoot = if (report.lootWheat < 0 || report.lootIron < 0) Color.parseColor("#E74C3C") else Color.parseColor("#2ECC71")
+        d.findViewById<TextView>(R.id.tvReportLootWheat)?.setTextColor(colorLoot)
+        d.findViewById<TextView>(R.id.tvReportLootIron)?.setTextColor(colorLoot)
+        d.findViewById<TextView>(R.id.tvReportLootGold)?.setTextColor(colorLoot)
+
+        d.findViewById<TextView>(R.id.tvMyTotalPower)?.text = LanguageManager.tr("خسائر القوة: ${formatResourceNumber(report.myPowerLost)}", "Power Lost: ${formatResourceNumber(report.myPowerLost)}")
+        d.findViewById<TextView>(R.id.tvMyAttack)?.text = LanguageManager.tr("مكافأة الهجوم: +${(report.myAtkBuff * 100).toInt()}%", "Attack Bonus: +${(report.myAtkBuff * 100).toInt()}%")
+        d.findViewById<TextView>(R.id.tvMyDefense)?.text = LanguageManager.tr("مكافأة الدفاع: +${(report.myDefBuff * 100).toInt()}%", "Defense Bonus: +${(report.myDefBuff * 100).toInt()}%")
+        d.findViewById<TextView>(R.id.tvMyHp)?.text = LanguageManager.tr("مكافأة الصحة: +${(report.myHpBuff * 100).toInt()}%", "HP Bonus: +${(report.myHpBuff * 100).toInt()}%")
+        d.findViewById<TextView>(R.id.tvMyDamage)?.text = LanguageManager.tr("الضرر بالعدو: ${formatResourceNumber(report.enemyPowerLost)}", "Damage Dealt: ${formatResourceNumber(report.enemyPowerLost)}")
+
+        d.findViewById<TextView>(R.id.tvEnemyNameHeader)?.text = report.enemyName
+        d.findViewById<TextView>(R.id.tvEnemyTotalPower)?.text = LanguageManager.tr("خسائر القوة: ${formatResourceNumber(report.enemyPowerLost)}", "Power Lost: ${formatResourceNumber(report.enemyPowerLost)}")
+        d.findViewById<TextView>(R.id.tvEnemyAttack)?.text = LanguageManager.tr("مكافأة الهجوم: +${(report.enemyAtkBuff * 100).toInt()}%", "Attack Bonus: +${(report.enemyAtkBuff * 100).toInt()}%")
+        d.findViewById<TextView>(R.id.tvEnemyDefense)?.text = LanguageManager.tr("مكافأة الدفاع: +${(report.enemyDefBuff * 100).toInt()}%", "Defense Bonus: +${(report.enemyDefBuff * 100).toInt()}%")
+        d.findViewById<TextView>(R.id.tvEnemyHp)?.text = LanguageManager.tr("مكافأة الصحة: +${(report.enemyHpBuff * 100).toInt()}%", "HP Bonus: +${(report.enemyHpBuff * 100).toInt()}%")
+        d.findViewById<TextView>(R.id.tvEnemyDamage)?.text = LanguageManager.tr("الضرر بك: ${formatResourceNumber(report.myPowerLost)}", "Damage Taken: ${formatResourceNumber(report.myPowerLost)}")
+
+        fun buildTroopsTable(containerId: Int, jsonStr: String) {
+            val container = d.findViewById<LinearLayout>(containerId)
+            container?.removeAllViews()
+            
+            if (jsonStr.isEmpty() || jsonStr == "[]") {
+                val tv = TextView(activity).apply { text = LanguageManager.tr("لا توجد تفاصيل", "No details"); setTextColor(Color.GRAY); textSize = 12f; setPadding(10,10,10,10); gravity = Gravity.CENTER }
+                container?.addView(tv)
+                return
+            }
+            
+            try {
+                val array = JSONArray(jsonStr)
+                for (i in 0 until array.length()) {
+                    val obj = array.getJSONObject(i)
+                    val type = obj.getString("type")
+                    val tier = obj.getInt("tier")
+                    val sent = obj.getLong("sent")
+                    val survived = obj.getLong("survived")
+                    val wounded = obj.getLong("wounded")
+                    val dead = obj.getLong("dead")
+                    
+                    val typeName = if (type == "INFANTRY") LanguageManager.tr("مشاة", "Infantry") else LanguageManager.tr("فرسان", "Cavalry")
+                    val label = "$typeName T$tier"
+
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        weightSum = 5f
+                        setPadding(4, 12, 4, 12)
+                        setBackgroundResource(if (i % 2 == 0) android.R.color.transparent else R.color.black) 
+                    }
+                    
+                    val createTv = { text: String, weight: Float, colorStr: String ->
+                        TextView(activity).apply {
+                            this.text = text
+                            this.setTextColor(Color.parseColor(colorStr))
+                            this.textSize = 10f
+                            this.setTypeface(null, android.graphics.Typeface.BOLD)
+                            this.gravity = Gravity.CENTER
+                            this.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, weight)
+                        }
+                    }
+
+                    row.addView(createTv(label, 1.2f, "#F4D03F"))
+                    row.addView(createTv(formatResourceNumber(sent), 1.0f, "#FFFFFF"))
+                    row.addView(createTv(formatResourceNumber(survived), 0.9f, "#2ECC71"))
+                    row.addView(createTv(formatResourceNumber(wounded), 1.0f, "#E67E22"))
+                    row.addView(createTv(formatResourceNumber(dead), 0.9f, "#E74C3C"))
+
+                    container?.addView(row)
+                }
+            } catch (e: Exception) { e.printStackTrace() }
+        }
+
+        buildTroopsTable(R.id.layoutMyTroopsContainer, report.atkTroopsJson)
+        buildTroopsTable(R.id.layoutEnemyTroopsContainer, report.defTroopsJson)
+
+        val btnClose = d.findViewById<Button>(R.id.btnReportClose)
+        btnClose?.text = LanguageManager.tr("مغادرة", "Leave")
+        btnClose?.setOnClickListener { 
+            SoundManager.playClick()
+            d.dismiss() 
+        }
+
+        d.show()
+    }
+
+    fun showPrivacyPolicyDialog(activity: Activity, onAccepted: () -> Unit) {
+        val prefs = activity.getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE)
+        val isAccepted = prefs.getBoolean("PRIVACY_ACCEPTED", false)
+        
+        if (isAccepted) {
+            onAccepted()
+            return
+        }
+
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_privacy_policy) 
+        d.setCancelable(false) 
+        
+        d.findViewById<TextView>(R.id.tvMessageTitle)?.text = LanguageManager.tr("سياسة الخصوصية\nPrivacy Policy", "Privacy Policy")
+        d.findViewById<TextView>(R.id.tvMessageBody)?.text = LanguageManager.tr("أهلاً بك في كسر العروش!\nيرجى قراءة والموافقة على سياسة الخصوصية وشروط الاستخدام للمتابعة.\n\nWelcome to Break the Thrones!\nPlease read and accept our Privacy Policy and Terms of Service to continue.", "Welcome to Break the Thrones!\nPlease read and accept our Privacy Policy and Terms of Service to continue.")
+
+        val btnAccept = d.findViewById<Button>(R.id.btnAcceptPolicy)
+        val btnRead = d.findViewById<Button>(R.id.btnReadPolicy)
+        
+        btnAccept?.text = LanguageManager.tr("موافقة / ACCEPT", "ACCEPT")
+        btnRead?.text = LanguageManager.tr("السياسة / POLICY", "POLICY")
+        
+        btnRead?.setOnClickListener {
+            SoundManager.playClick()
+            val url = "https://www.zeekoorg.com/p/privacy-policy-mobs-of-glory.html"
+            try {
+                val builder = CustomTabsIntent.Builder()
+                builder.setShowTitle(true)
+                val customTabsIntent = builder.build()
+                customTabsIntent.launchUrl(activity, Uri.parse(url))
+            } catch (e: Exception) {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                activity.startActivity(intent)
+            }
+        }
+
+        btnAccept?.setOnClickListener {
+            SoundManager.playClick()
+            prefs.edit().putBoolean("PRIVACY_ACCEPTED", true).apply()
+            d.dismiss()
+            onAccepted()
+        }
+        d.show()
+    }
+
+    fun showStarterPackDialog(activity: Activity) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_game_message)
+        d.setCancelable(false) 
+
+        d.findViewById<TextView>(R.id.tvMessageTitle)?.text = LanguageManager.tr("هدية الإمبراطور", "Emperor Gift")
+        d.findViewById<TextView>(R.id.tvMessageBody)?.text = LanguageManager.tr(
+            "أيها المهيب، استلم إمدادات بناء إمبراطوريتك الأولى لتسريع نهضتك!\n\nالمكافأة:\n+ 500K قمح\n+ 500K حديد\n+ 250K ذهب",
+            "Your Majesty, claim your imperial supplies to accelerate your empire's rise!\n\nReward:\n+ 500K Wheat\n+ 500K Iron\n+ 250K Gold"
+        )
+        d.findViewById<ImageView>(R.id.imgMessageIcon)?.setImageResource(R.drawable.ic_menu_store)
+        
+        val btnClaim = d.findViewById<Button>(R.id.btnMessageOk)
+        btnClaim?.text = LanguageManager.tr("فتح", "Open")
+        
+        btnClaim?.setOnClickListener {
+            SoundManager.playClick()
+            GameState.totalGold += 250000
+            GameState.totalIron += 500000
+            GameState.totalWheat += 500000
+            GameState.isStarterPackClaimed = true
+            
+            GameState.saveGameData(activity)
+            updateUI(activity)
+            d.dismiss()
+            
+            showGameMessage(activity, LanguageManager.tr("بداية أسطورية!", "Legendary Start!"), LanguageManager.tr("تم إيداع الموارد في خزائن الإمبراطورية بنجاح!", "Resources deposited into vaults!"), R.drawable.ic_resource_gold)
+        }
+        d.show()
+    }
+
+    private fun showAdConfirmDialog(context: Context, onConfirm: () -> Unit) {
+        val d = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_ad_confirm)
+        pendingRewardedConfirmDialog = d
+        
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("مكافأة الإعلانات", "Ad Reward")
+        d.findViewById<TextView>(R.id.tvAdMessage)?.text = LanguageManager.tr("هل ترغب بمشاهدة إعلان قصير\nللحصول على هذه المكافأة فوراً؟", "Watch a short ad to get this reward instantly?")
+        
+        val btnConfirm = d.findViewById<Button>(R.id.btnConfirmAd)
+        val btnCancel = d.findViewById<Button>(R.id.btnCancelAd)
+        
+        btnConfirm?.text = LanguageManager.tr("مشاهدة", "Watch")
+        btnCancel?.text = LanguageManager.tr("إلغاء", "Cancel")
+
+        btnConfirm?.setOnClickListener { SoundManager.playClick(); onConfirm() }
+        btnCancel?.setOnClickListener { SoundManager.playClick(); if (pendingRewardedConfirmDialog === d) pendingRewardedConfirmDialog = null; d.dismiss() }
+        d.show()
+    }
+
+    /** The request sheet remains visible while loading; close only when LevelPlay confirms display. */
+    fun dismissRewardedConfirmationAtAdStart() {
+        val dialog = pendingRewardedConfirmDialog ?: return
+        pendingRewardedConfirmDialog = null
+        if (dialog.isShowing) dialog.dismiss()
+    }
+
+    fun showLevelUpDialog(activity: Activity, newLevel: Int) {
+        SoundManager.playWindowOpen() 
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_level_up); d.setCancelable(false) 
+        d.findViewById<TextView>(R.id.tvLevelUpMessage)?.text = LanguageManager.tr("مستوى $newLevel", "Level $newLevel")
+        val goldReward = (newLevel * 5000L); val ironReward = (newLevel * 2000L); val wheatReward = (newLevel * 3000L)
+        val medalReward = if (newLevel % 2 == 0) 1 else 0 
+
+        d.findViewById<TextView>(R.id.tvRewardGold)?.text = "+${formatResourceNumber(goldReward)}"
+        d.findViewById<TextView>(R.id.tvRewardIron)?.text = "+${formatResourceNumber(ironReward)}"
+        d.findViewById<TextView>(R.id.tvRewardWheat)?.text = "+${formatResourceNumber(wheatReward)}"
+        
+        val tvMedal = d.findViewById<TextView>(R.id.tvRewardMedals)
+        val imgMedal = d.findViewById<ImageView>(R.id.imgRewardMedal) 
+
+        if (medalReward > 0) { 
+            tvMedal?.text = LanguageManager.tr("+$medalReward دعوة ملكية", "+$medalReward Royal Summon")
+            imgMedal?.setImageResource(R.drawable.ic_item_legend_medal)
+            tvMedal?.visibility = View.VISIBLE
+            imgMedal?.visibility = View.VISIBLE 
+        } else { 
+            tvMedal?.visibility = View.GONE
+            imgMedal?.visibility = View.GONE 
+        }
+
+        val btnCollect = d.findViewById<Button>(R.id.btnCollectLevelReward)
+        btnCollect?.text = LanguageManager.tr("استلام", "Claim")
+        btnCollect?.setOnClickListener {
+            SoundManager.playClick()
+            GameState.totalGold += goldReward; GameState.totalIron += ironReward; GameState.totalWheat += wheatReward; GameState.summonMedals += medalReward
+            GameState.saveGameData(activity); updateUI(activity); d.dismiss()
+            showGameMessage(activity, LanguageManager.tr("غنائم ملكية", "Royal Spoils"), LanguageManager.tr("تمت إضافة المكافآت لخزانتك بنجاح!", "Rewards added to treasury!"), R.drawable.ic_resource_gold)
+        }
+        d.show()
+    }
+
+    fun showPlayerProfileDialog(activity: Activity, onPickImage: () -> Unit, onChangeName: () -> Unit) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_player_profile)
+        
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("معلومات القائد", "Commander Info")
+        d.findViewById<Button>(R.id.btnChangePic)?.text = LanguageManager.tr("تغيير الصورة", "Change Avatar")
+        d.findViewById<TextView>(R.id.tvProfilePowerLabel)?.text = LanguageManager.tr("القوة الإجمالية:", "Total Power:")
+        d.findViewById<TextView>(R.id.tvProfileBuildingPowerLabel)?.text = LanguageManager.tr("قوة المباني:", "Building Power:")
+        d.findViewById<TextView>(R.id.tvProfileTroopsPowerLabel)?.text = LanguageManager.tr("قوة الجيش:", "Troops Power:")
+        d.findViewById<TextView>(R.id.tvProfileHeroesPowerLabel)?.text = LanguageManager.tr("قوة الأبطال:", "Heroes Power:")
+        d.findViewById<TextView>(R.id.tvProfileWeaponsPowerLabel)?.text = LanguageManager.tr("قوة الأسلحة:", "Weapons Power:")
+        
+        try {
+            d.findViewById<TextView>(R.id.tvProfileName)?.text = GameState.playerName
+            d.findViewById<TextView>(R.id.tvProfileLevel)?.text = LanguageManager.tr("مستوى القائد: ${GameState.playerLevel}", "Commander Lv: ${GameState.playerLevel}")
+            d.findViewById<TextView>(R.id.tvProfilePower)?.text = formatResourceNumber(GameState.playerPower)
+            d.findViewById<TextView>(R.id.tvProfileBuildingPower)?.text = formatResourceNumber(GameState.totalBuildingsPower)
+            d.findViewById<TextView>(R.id.tvProfileTroopsPower)?.text = formatResourceNumber(GameState.totalTroopsPower)
+            d.findViewById<TextView>(R.id.tvProfileHeroesPower)?.text = formatResourceNumber(GameState.totalHeroesPower)
+            d.findViewById<TextView>(R.id.tvProfileWeaponsPower)?.text = formatResourceNumber(GameState.totalWeaponsPower)
+
+            val maxExp = GameState.playerLevel * 1000; val expPercent = ((GameState.playerExp.toFloat() / maxExp.toFloat()) * 100).toInt()
+            d.findViewById<ProgressBar>(R.id.pbProfileEXP)?.progress = expPercent; d.findViewById<TextView>(R.id.tvProfileEXP)?.text = "${GameState.playerExp}/$maxExp"
+            
+            val imgProfileAvatar = d.findViewById<ImageView>(R.id.imgProfileAvatar)
+            if (GameState.selectedAvatarUri != null) imgProfileAvatar?.setImageURI(Uri.parse(GameState.selectedAvatarUri))
+            
+            d.findViewById<Button>(R.id.btnChangePic)?.setOnClickListener { SoundManager.playClick(); onPickImage(); d.dismiss() }
+            
+            d.findViewById<ImageView>(R.id.btnChangeName)?.setOnClickListener { SoundManager.playClick(); onChangeName(); d.dismiss() }
+        } catch (e: Exception) { e.printStackTrace() }
+        
+        val btnClose = d.findViewById<Button>(R.id.btnClose)
+        btnClose?.text = LanguageManager.tr("إغلاق", "Close")
+        btnClose?.setOnClickListener { SoundManager.playClick(); d.dismiss() }
+
+        d.setOnDismissListener {
+            if (GameState.tutorialStep == 9 && activity is MainActivity) {
+                GameState.tutorialStep = 10; GameState.saveGameData(activity); activity.checkAndRunSpotlightTutorial()
+            }
+        }
+        d.show()
+    }
+
+    fun showVipDialog(activity: Activity) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_vip)
+        
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("الامتيازات الملكية (VIP)", "Royal Privileges (VIP)")
+        d.findViewById<TextView>(R.id.tvVipFeaturesTitle)?.text = LanguageManager.tr("✨ مميزات التفعيل:", "✨ Activation Features:")
+        d.findViewById<TextView>(R.id.tvVipFeature1)?.text = LanguageManager.tr("1. تسريع الجمع بنسبة 25%", "1. Gathering speed +25%")
+        d.findViewById<TextView>(R.id.tvVipFeature2)?.text = LanguageManager.tr("2. خصم 20% من وقت البناء والتدريب", "2. Building & Training time -20%")
+        d.findViewById<TextView>(R.id.tvVipFeature3)?.text = LanguageManager.tr("3. تفعيل رفع الصورة الخاصة من المعرض", "3. Upload custom avatar from gallery")
+        d.findViewById<TextView>(R.id.tvVip8hTitle)?.text = LanguageManager.tr("VIP 8 ساعات", "VIP 8 Hours")
+        d.findViewById<TextView>(R.id.tvVip24hTitle)?.text = LanguageManager.tr("VIP 24 ساعة", "VIP 24 Hours")
+        d.findViewById<TextView>(R.id.tvVip7dTitle)?.text = LanguageManager.tr("VIP 7 أيام", "VIP 7 Days")
+        
+        val tvStatus = d.findViewById<TextView>(R.id.tvVipStatusDialog)
+
+        fun refreshVipUI() {
+            if (GameState.isVipActive()) { 
+                tvStatus?.text = LanguageManager.tr("حالة الـ VIP: مفعّل \uD83C\uDF1F", "VIP Status: Active \uD83C\uDF1F")
+                tvStatus?.setTextColor(Color.parseColor("#2ECC71")) 
+            } else { 
+                tvStatus?.text = LanguageManager.tr("حالة الـ VIP: غير مفعل", "VIP Status: Inactive")
+                tvStatus?.setTextColor(Color.parseColor("#FF5252")) 
+            }
+            d.findViewById<TextView>(R.id.tvCountVip8h)?.text = LanguageManager.tr("المملوك: ${GameState.countVip8h}", "Owned: ${GameState.countVip8h}")
+            d.findViewById<TextView>(R.id.tvCountVip24h)?.text = LanguageManager.tr("المملوك: ${GameState.countVip24h}", "Owned: ${GameState.countVip24h}")
+            d.findViewById<TextView>(R.id.tvCountVip7d)?.text = LanguageManager.tr("المملوك: ${GameState.countVip7d}", "Owned: ${GameState.countVip7d}")
+
+            val btn8h = d.findViewById<Button>(R.id.btnUseVip8h)
+            if (GameState.countVip8h > 0) { 
+                btn8h?.text = LanguageManager.tr("تفعيل", "Activate")
+                btn8h?.setTextColor(Color.WHITE) 
+            } else { 
+                btn8h?.text = LanguageManager.tr("شراء 200K", "Buy 200K")
+                btn8h?.setTextColor(Color.parseColor("#F4D03F")) 
+            }
+            
+            val btn24h = d.findViewById<Button>(R.id.btnUseVip24h)
+            if (GameState.countVip24h > 0) { 
+                btn24h?.text = LanguageManager.tr("تفعيل", "Activate")
+                btn24h?.setTextColor(Color.WHITE) 
+            } else { 
+                btn24h?.text = LanguageManager.tr("شراء 500K", "Buy 500K")
+                btn24h?.setTextColor(Color.parseColor("#F4D03F")) 
+            }
+            
+            val btn7d = d.findViewById<Button>(R.id.btnUseVip7d)
+            if (GameState.countVip7d > 0) { 
+                btn7d?.text = LanguageManager.tr("تفعيل", "Activate")
+                btn7d?.setTextColor(Color.WHITE) 
+            } else { 
+                btn7d?.text = LanguageManager.tr("شراء 3M ذهب", "Buy 3M Gold")
+                btn7d?.setTextColor(Color.parseColor("#F4D03F")) 
+            }
+        }
+
+        fun addVipTime(millis: Long) {
+            val now = System.currentTimeMillis()
+            if (GameState.vipEndTime < now) GameState.vipEndTime = now + millis else GameState.vipEndTime += millis
+            GameState.saveGameData(activity); refreshVipUI()
+            if (activity is MainActivity) activity.updateVipUI(System.currentTimeMillis())
+            showGameMessage(activity, LanguageManager.tr("تفعيل ناجح", "Activated"), LanguageManager.tr("تم تفعيل الامتيازات الملكية بنجاح!", "Royal privileges activated successfully!"), R.drawable.ic_vip_crown)
+        }
+
+        refreshVipUI()
+        d.findViewById<Button>(R.id.btnUseVip8h)?.setOnClickListener { SoundManager.playClick(); if (GameState.countVip8h > 0) { GameState.countVip8h--; addVipTime(28800000L) } else if (GameState.totalGold >= 200000) { GameState.totalGold -= 200000; updateUI(activity); addVipTime(28800000L) } else showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("رصيد الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
+        d.findViewById<Button>(R.id.btnUseVip24h)?.setOnClickListener { SoundManager.playClick(); if (GameState.countVip24h > 0) { GameState.countVip24h--; addVipTime(86400000L) } else if (GameState.totalGold >= 500000) { GameState.totalGold -= 500000; updateUI(activity); addVipTime(86400000L) } else showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("رصيد الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
+        d.findViewById<Button>(R.id.btnUseVip7d)?.setOnClickListener { SoundManager.playClick(); if (GameState.countVip7d > 0) { GameState.countVip7d--; addVipTime(604800000L) } else if (GameState.totalGold >= 3000000) { GameState.totalGold -= 3000000; updateUI(activity); addVipTime(604800000L) } else showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("رصيد الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
+        d.findViewById<Button>(R.id.btnClose)?.apply {
+            text = LanguageManager.tr("مغادرة", "Leave")
+            setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        }
+        d.show()
+    }
+
+    fun showBagDialog(activity: Activity) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_bag)
+
+        val castleLevel = GameState.myPlots.find { it.idCode == "CASTLE" }?.level ?: 1
+        
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("حقيبة القائد", "Commander Bag")
+        d.findViewById<TextView>(R.id.tvBagResBoxTitle)?.text = LanguageManager.tr("صندوق موارد", "Resource Box")
+        d.findViewById<Button>(R.id.btnUseBagResBox)?.text = LanguageManager.tr("فتح", "Open")
+        d.findViewById<TextView>(R.id.tvBagGoldBoxTitle)?.text = LanguageManager.tr("صندوق ذهب", "Gold Box")
+        d.findViewById<Button>(R.id.btnUseBagGoldBox)?.text = LanguageManager.tr("فتح", "Open")
+        d.findViewById<TextView>(R.id.tvBagSpeedup5mTitle)?.text = LanguageManager.tr("تسريع (5 دقائق)", "Speedup (5m)")
+        d.findViewById<Button>(R.id.btnUseBagSpeedup5m)?.text = LanguageManager.tr("استخدام", "Use")
+        d.findViewById<TextView>(R.id.tvBagSpeedup15mTitle)?.text = LanguageManager.tr("تسريع (15 دقيقة)", "Speedup (15m)")
+        d.findViewById<Button>(R.id.btnUseBagSpeedup15m)?.text = LanguageManager.tr("استخدام", "Use")
+        d.findViewById<TextView>(R.id.tvBagSpeedup30mTitle)?.text = LanguageManager.tr("تسريع (30 دقيقة)", "Speedup (30m)")
+        d.findViewById<Button>(R.id.btnUseBagSpeedup30m)?.text = LanguageManager.tr("استخدام", "Use")
+        d.findViewById<TextView>(R.id.tvBagSpeedup1hTitle)?.text = LanguageManager.tr("تسريع (ساعة)", "Speedup (1h)")
+        d.findViewById<Button>(R.id.btnUseBagSpeedup1h)?.text = LanguageManager.tr("استخدام", "Use")
+        d.findViewById<TextView>(R.id.tvBagSpeedup2hTitle)?.text = LanguageManager.tr("تسريع (ساعتين)", "Speedup (2h)")
+        d.findViewById<Button>(R.id.btnUseBagSpeedup2h)?.text = LanguageManager.tr("استخدام", "Use")
+        d.findViewById<TextView>(R.id.tvBagSpeedup8hTitle)?.text = LanguageManager.tr("تسريع (8 ساعات)", "Speedup (8h)")
+        d.findViewById<Button>(R.id.btnUseBagSpeedup8h)?.text = LanguageManager.tr("استخدام", "Use")
+
+        fun refreshBagUI() {
+            d.findViewById<TextView>(R.id.tvBagSpeedup5m)?.text = LanguageManager.tr("الكمية: ${GameState.countSpeedup5m}", "Amount: ${GameState.countSpeedup5m}")
+            d.findViewById<TextView>(R.id.tvBagSpeedup15m)?.text = LanguageManager.tr("الكمية: ${GameState.countSpeedup15m}", "Amount: ${GameState.countSpeedup15m}")
+            d.findViewById<TextView>(R.id.tvBagSpeedup30m)?.text = LanguageManager.tr("الكمية: ${GameState.countSpeedup30m}", "Amount: ${GameState.countSpeedup30m}")
+            d.findViewById<TextView>(R.id.tvBagSpeedup1h)?.text = LanguageManager.tr("الكمية: ${GameState.countSpeedup1Hour}", "Amount: ${GameState.countSpeedup1Hour}")
+            d.findViewById<TextView>(R.id.tvBagSpeedup2h)?.text = LanguageManager.tr("الكمية: ${GameState.countSpeedup2h}", "Amount: ${GameState.countSpeedup2h}")
+            d.findViewById<TextView>(R.id.tvBagSpeedup8h)?.text = LanguageManager.tr("الكمية: ${GameState.countSpeedup8Hour}", "Amount: ${GameState.countSpeedup8Hour}")
+            d.findViewById<TextView>(R.id.tvBagResBox)?.text = LanguageManager.tr("الكمية: ${GameState.countResourceBox}", "Amount: ${GameState.countResourceBox}")
+            d.findViewById<TextView>(R.id.tvBagGoldBox)?.text = LanguageManager.tr("الكمية: ${GameState.countGoldBox}", "Amount: ${GameState.countGoldBox}")
+        }
+        refreshBagUI()
+
+        val speedupMsg = LanguageManager.tr("استخدم التسريع من المبنى أو السلاح أو دار الشفاء مباشرة!", "Use speedup from the building, weapon, or hospital directly!")
+        d.findViewById<Button>(R.id.btnUseBagSpeedup5m)?.setOnClickListener { SoundManager.playClick(); showGameMessage(activity, LanguageManager.tr("ملاحظة", "Note"), speedupMsg, R.drawable.ic_speedup_5m) }
+        d.findViewById<Button>(R.id.btnUseBagSpeedup15m)?.setOnClickListener { SoundManager.playClick(); showGameMessage(activity, LanguageManager.tr("ملاحظة", "Note"), speedupMsg, R.drawable.ic_speedup_15m) }
+        d.findViewById<Button>(R.id.btnUseBagSpeedup30m)?.setOnClickListener { SoundManager.playClick(); showGameMessage(activity, LanguageManager.tr("ملاحظة", "Note"), speedupMsg, R.drawable.ic_speedup_30m) }
+        d.findViewById<Button>(R.id.btnUseBagSpeedup1h)?.setOnClickListener { SoundManager.playClick(); showGameMessage(activity, LanguageManager.tr("ملاحظة", "Note"), speedupMsg, R.drawable.ic_speedup_1h) }
+        d.findViewById<Button>(R.id.btnUseBagSpeedup2h)?.setOnClickListener { SoundManager.playClick(); showGameMessage(activity, LanguageManager.tr("ملاحظة", "Note"), speedupMsg, R.drawable.ic_speedup_2h) }
+        d.findViewById<Button>(R.id.btnUseBagSpeedup8h)?.setOnClickListener { SoundManager.playClick(); showGameMessage(activity, LanguageManager.tr("ملاحظة", "Note"), speedupMsg, R.drawable.ic_speedup_8h) }
+
+        d.findViewById<Button>(R.id.btnUseBagResBox)?.setOnClickListener {
+            SoundManager.playClick()
+            if (GameState.countResourceBox > 0) {
+                GameState.countResourceBox--
+                val resAmount = (2500.0 * java.lang.Math.pow(castleLevel.toDouble(), if (castleLevel >= 10) 3.2 else 2.5) * 0.15).toLong() 
+                GameState.totalWheat += resAmount; GameState.totalIron += resAmount
+                if(Random.nextInt(100) == 0) { 
+                    GameState.countVip8h++
+                    showGameMessage(activity, LanguageManager.tr("صندوق أسطوري!", "Legendary Chest!"), LanguageManager.tr("حصلت على ${formatResourceNumber(resAmount)} قمح وحديد\nومبروك! وجدت بطاقة VIP 8 ساعات!", "Got ${formatResourceNumber(resAmount)} Wheat & Iron\nCongrats! Found an 8h VIP Card!"), R.drawable.ic_vip_crown) 
+                } 
+                else { 
+                    showGameMessage(activity, LanguageManager.tr("مكافأة", "Reward"), LanguageManager.tr("حصلت على ${formatResourceNumber(resAmount)} قمح و ${formatResourceNumber(resAmount)} حديد!", "Got ${formatResourceNumber(resAmount)} Wheat & Iron!"), R.drawable.ic_resource_wheat) 
+                }
+                updateUI(activity); GameState.saveGameData(activity); refreshBagUI()
+            } else showGameMessage(activity, LanguageManager.tr("فارغ", "Empty"), LanguageManager.tr("لا تملك صناديق موارد!", "No resource chests!"), R.drawable.ic_menu_bag)
+        }
+
+        d.findViewById<Button>(R.id.btnUseBagGoldBox)?.setOnClickListener {
+            SoundManager.playClick()
+            if (GameState.countGoldBox > 0) {
+                GameState.countGoldBox--
+                val goldAmount = (800.0 * java.lang.Math.pow(castleLevel.toDouble(), if (castleLevel >= 10) 2.9 else 2.2) * 0.15).toLong() 
+                GameState.totalGold += goldAmount; updateUI(activity); GameState.saveGameData(activity); refreshBagUI()
+                showGameMessage(activity, LanguageManager.tr("مكافأة", "Reward"), LanguageManager.tr("حصلت على ${formatResourceNumber(goldAmount)} ذهب!", "Got ${formatResourceNumber(goldAmount)} Gold!"), R.drawable.ic_resource_gold)
+            } else showGameMessage(activity, LanguageManager.tr("فارغ", "Empty"), LanguageManager.tr("لا تملك صناديق ذهب!", "No gold chests!"), R.drawable.ic_menu_bag)
+        }
+        
+        d.findViewById<Button>(R.id.btnClose)?.apply {
+            text = LanguageManager.tr("إغلاق", "Close")
+            setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        }
+
+        d.setOnDismissListener {
+            if (GameState.tutorialStep == 21 && activity is MainActivity) {
+                GameState.tutorialStep = 22; GameState.saveGameData(activity); activity.checkAndRunSpotlightTutorial()
+            }
+        }
+        d.show()
+    }
+
+    fun showQuestsDialog(activity: Activity) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_quests)
+        
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("سجل المهام الإمبراطوري", "Imperial Quests Log")
+        d.findViewById<TextView>(R.id.tvQuestsInfo)?.text = LanguageManager.tr("أنجز المهام اليومية لتسريع نهضة مدينتك!", "Complete daily quests to accelerate your city's rise!")
+        d.findViewById<Button>(R.id.btnClose)?.text = LanguageManager.tr("إغلاق", "Close")
+        
+        val container = d.findViewById<LinearLayout>(R.id.layoutQuestsContainer); container?.removeAllViews() 
+        val inflater = LayoutInflater.from(activity)
+        val playerMultiplier = GameState.playerLevel * 2000L
+        
+        GameState.dailyQuestsList.forEach { quest ->
+            val view = inflater.inflate(R.layout.item_quest, container, false)
+            val tvTitle = view.findViewById<TextView>(R.id.tvQuestTitle); val pbProgress = view.findViewById<ProgressBar>(R.id.pbQuestProgress)
+            val tvProgressText = view.findViewById<TextView>(R.id.tvQuestProgressText); val tvReward = view.findViewById<TextView>(R.id.tvQuestReward); val btnClaim = view.findViewById<Button>(R.id.btnClaimQuest)
+            
+            tvTitle.text = quest.title
+            val dynamicGold = quest.rewardGold + playerMultiplier
+            val dynamicWheat = quest.rewardWheat + playerMultiplier
+            val dynamicIron = quest.rewardIron + playerMultiplier
+            
+            var rText = LanguageManager.tr("المكافأة: ${formatResourceNumber(dynamicGold)} ذهب", "Reward: ${formatResourceNumber(dynamicGold)} Gold")
+            if (quest.rewardWheat > 0) rText += LanguageManager.tr(" + ${formatResourceNumber(dynamicWheat)} قمح", " + ${formatResourceNumber(dynamicWheat)} Wheat")
+            if (quest.rewardIron > 0) rText += LanguageManager.tr(" + ${formatResourceNumber(dynamicIron)} حديد", " + ${formatResourceNumber(dynamicIron)} Iron")
+            tvReward.text = rText
+            
+            pbProgress.max = quest.targetAmount; pbProgress.progress = quest.currentAmount; tvProgressText.text = "${quest.currentAmount} / ${quest.targetAmount}"
+            
+            if (quest.isCollected) { 
+                btnClaim.text = LanguageManager.tr("مستلمة", "Claimed")
+                btnClaim.setTextColor(Color.parseColor("#2ECC71"))
+                btnClaim.isEnabled = false 
+            } else if (quest.isCompleted) {
+                btnClaim.text = LanguageManager.tr("استلام", "Claim")
+                btnClaim.setTextColor(Color.WHITE)
+                btnClaim.setOnClickListener {
+                    SoundManager.playClick()
+                    GameState.totalGold += dynamicGold; GameState.totalWheat += dynamicWheat; GameState.totalIron += dynamicIron
+                    quest.isCollected = true; updateUI(activity); GameState.saveGameData(activity)
+                    btnClaim.text = LanguageManager.tr("مستلمة", "Claimed")
+                    btnClaim.setTextColor(Color.parseColor("#2ECC71"))
+                    btnClaim.isEnabled = false
+                    showGameMessage(activity, LanguageManager.tr("مكتملة", "Complete"), LanguageManager.tr("تم استلام المكافأة بنجاح!", "Reward claimed!"), R.drawable.ic_resource_gold)
+                }
+            } else { 
+                btnClaim.text = LanguageManager.tr("مقفلة", "Locked")
+                btnClaim.setTextColor(Color.parseColor("#7F8C8D"))
+                btnClaim.isEnabled = false 
+            }
+            container?.addView(view)
+        }
+        
+        d.findViewById<View>(R.id.btnClose)?.setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        
+        d.setOnDismissListener {
+            if (GameState.tutorialStep == 7 && activity is MainActivity) {
+                GameState.tutorialStep = 8; GameState.saveGameData(activity); activity.checkAndRunSpotlightTutorial()
+            }
+        }
+        d.show()
+    }
+
+    fun showWeeklyQuestsDialog(activity: Activity) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_quests)
+        
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("سجل المهام الإمبراطوري", "Imperial Quests Log")
+        d.findViewById<TextView>(R.id.tvQuestsInfo)?.text = LanguageManager.tr("أنجز المهام اليومية لتسريع نهضة مدينتك!", "Complete daily quests to accelerate your city's rise!")
+        d.findViewById<Button>(R.id.btnClose)?.text = LanguageManager.tr("إغلاق", "Close")
+        
+        val container = d.findViewById<LinearLayout>(R.id.layoutQuestsContainer); container?.removeAllViews() 
+        val inflater = LayoutInflater.from(activity)
+        val playerMultiplier = GameState.playerLevel * 5000L 
+        
+        GameState.weeklyQuestsList.forEach { quest ->
+            val view = inflater.inflate(R.layout.item_quest, container, false)
+            val tvTitle = view.findViewById<TextView>(R.id.tvQuestTitle); val pbProgress = view.findViewById<ProgressBar>(R.id.pbQuestProgress)
+            val tvProgressText = view.findViewById<TextView>(R.id.tvQuestProgressText); val tvReward = view.findViewById<TextView>(R.id.tvQuestReward); val btnClaim = view.findViewById<Button>(R.id.btnClaimQuest)
+            
+            if (quest.rewardMedals > 0) {
+                view.findViewById<ImageView>(R.id.imgQuestIcon)?.setImageResource(R.drawable.ic_item_legend_medal)
+            }
+            
+            tvTitle.text = quest.title
+            val dynamicGold = quest.rewardGold + playerMultiplier
+            val dynamicWheat = quest.rewardWheat + playerMultiplier
+            val dynamicIron = quest.rewardIron + playerMultiplier
+            
+            var rText = LanguageManager.tr("المكافأة: ${formatResourceNumber(dynamicGold)} ذهب", "Reward: ${formatResourceNumber(dynamicGold)} Gold")
+            if (quest.rewardWheat > 0) rText += LanguageManager.tr(" + ${formatResourceNumber(dynamicWheat)} قمح", " + ${formatResourceNumber(dynamicWheat)} Wheat")
+            if (quest.rewardIron > 0) rText += LanguageManager.tr(" + ${formatResourceNumber(dynamicIron)} حديد", " + ${formatResourceNumber(dynamicIron)} Iron")
+            if (quest.rewardMedals > 0) rText += LanguageManager.tr("\n+ ${quest.rewardMedals} دعوة ملكية", "\n+ ${quest.rewardMedals} Summon")
+            tvReward.text = rText
+            
+            pbProgress.max = quest.targetAmount; pbProgress.progress = quest.currentAmount; tvProgressText.text = "${quest.currentAmount} / ${quest.targetAmount}"
+            
+            if (quest.isCollected) { 
+                btnClaim.text = LanguageManager.tr("مستلمة", "Claimed")
+                btnClaim.setTextColor(Color.parseColor("#2ECC71"))
+                btnClaim.isEnabled = false 
+            } else if (quest.isCompleted) {
+                btnClaim.text = LanguageManager.tr("استلام", "Claim")
+                btnClaim.setTextColor(Color.WHITE)
+                btnClaim.setOnClickListener {
+                    SoundManager.playClick()
+                    GameState.totalGold += dynamicGold; GameState.totalWheat += dynamicWheat; GameState.totalIron += dynamicIron; GameState.summonMedals += quest.rewardMedals
+                    quest.isCollected = true; updateUI(activity); GameState.saveGameData(activity)
+                    btnClaim.text = LanguageManager.tr("مستلمة", "Claimed")
+                    btnClaim.setTextColor(Color.parseColor("#2ECC71"))
+                    btnClaim.isEnabled = false
+                    val icon = if (quest.rewardMedals > 0) R.drawable.ic_item_legend_medal else R.drawable.ic_resource_gold
+                    showGameMessage(activity, LanguageManager.tr("إنجاز!", "Achievement!"), LanguageManager.tr("تم استلام غنائم المهمة الملحمية!", "Epic quest spoils claimed!"), icon)
+                }
+            } else { 
+                btnClaim.text = LanguageManager.tr("مقفلة", "Locked")
+                btnClaim.setTextColor(Color.parseColor("#7F8C8D"))
+                btnClaim.isEnabled = false 
+            }
+            container?.addView(view)
+        }
+        d.findViewById<View>(R.id.btnClose)?.setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        d.show()
+    }
+
+    fun showCastleRewardsDialog(activity: Activity, castleLevel: Int) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_castle_rewards)
+        
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("مكافآت الإمبراطورية", "Empire Rewards")
+        d.findViewById<TextView>(R.id.tvCastleRewardsInfo)?.text = LanguageManager.tr("طوّر قلعتك لتحصل على هذه الغنائم النفيسة!", "Upgrade your castle to get these precious spoils!")
+        
+        val container = d.findViewById<LinearLayout>(R.id.layoutCastleRewardsContainer); container?.removeAllViews() 
+        val inflater = LayoutInflater.from(activity)
+
+        val milestones = listOf(
+            Triple(5, LanguageManager.tr("قلعة مستوى 5", "Castle Lv 5"), LanguageManager.tr("مكافأة: صندوق موارد x1 + 10K ذهب", "Reward: Res Box x1 + 10K Gold")), 
+            Triple(10, LanguageManager.tr("قلعة مستوى 10", "Castle Lv 10"), LanguageManager.tr("مكافأة: تسريع 8س x1 + صندوق ذهب x1", "Reward: Speedup 8h x1 + Gold Box x1")), 
+            Triple(15, LanguageManager.tr("قلعة مستوى 15", "Castle Lv 15"), LanguageManager.tr("مكافأة: VIP 8س x1 + صندوق موارد x2\n+ 20 شظية بطل", "Reward: VIP 8h x1 + Res Box x2\n+ 20 Hero Shards")), 
+            Triple(20, LanguageManager.tr("قلعة مستوى 20", "Castle Lv 20"), LanguageManager.tr("مكافأة: 5 دعوات + 2M موارد + 500K ذهب", "Reward: 5 Summons + 2M Res + 500K Gold")),
+            Triple(25, LanguageManager.tr("قلعة مستوى 25", "Castle Lv 25"), LanguageManager.tr("مكافأة: 7M موارد + 1M ذهب", "Reward: 7M Res + 1M Gold")),
+            Triple(30, LanguageManager.tr("قلعة مستوى 30", "Castle Lv 30"), LanguageManager.tr("مكافأة: 12M موارد + 4M ذهب\n+ 30 شظية بطل", "Reward: 12M Res + 4M Gold\n+ 30 Hero Shards")),
+            Triple(35, LanguageManager.tr("قلعة مستوى 35", "Castle Lv 35"), LanguageManager.tr("مكافأة: 20M موارد + 7M ذهب", "Reward: 20M Res + 7M Gold")),
+            Triple(40, LanguageManager.tr("قلعة مستوى 40", "Castle Lv 40"), LanguageManager.tr("مكافأة: 30M موارد + 12M ذهب", "Reward: 30M Res + 12M Gold"))
+        )
+
+        milestones.forEach { (reqLevel, title, rewardText) ->
+            val view = inflater.inflate(R.layout.item_quest, container, false)
+            val icon = view.findViewById<ImageView>(R.id.imgQuestIcon); val tvTitle = view.findViewById<TextView>(R.id.tvQuestTitle); val pbProgress = view.findViewById<ProgressBar>(R.id.pbQuestProgress)
+            val tvProgressText = view.findViewById<TextView>(R.id.tvQuestProgressText); val tvReward = view.findViewById<TextView>(R.id.tvQuestReward); val btnClaim = view.findViewById<Button>(R.id.btnClaimQuest)
+            
+            when (reqLevel) { 
+                5 -> icon.setImageResource(R.drawable.ic_resource_gold)
+                10 -> icon.setImageResource(R.drawable.ic_speedup_8h)
+                15 -> icon.setImageResource(R.drawable.ic_vip_crown)
+                20 -> icon.setImageResource(R.drawable.ic_item_legend_medal)
+                else -> icon.setImageResource(R.drawable.ic_ui_castle_rewards) 
+            }
+            
+            tvTitle.text = title; tvReward.text = rewardText; pbProgress.max = reqLevel; pbProgress.progress = if (castleLevel > reqLevel) reqLevel else castleLevel; tvProgressText.text = "${pbProgress.progress} / $reqLevel"
+
+            if (GameState.claimedCastleRewards.contains(reqLevel)) { 
+                btnClaim.text = LanguageManager.tr("مستلمة", "Claimed")
+                btnClaim.setTextColor(Color.parseColor("#2ECC71"))
+                btnClaim.isEnabled = false 
+            } else if (castleLevel >= reqLevel) {
+                btnClaim.text = LanguageManager.tr("استلام", "Claim")
+                btnClaim.setTextColor(Color.WHITE)
+                btnClaim.setOnClickListener {
+                    SoundManager.playClick()
+                    GameState.claimedCastleRewards.add(reqLevel)
+                    when (reqLevel) { 
+                        5 -> { GameState.countResourceBox += 1; GameState.totalGold += 10000 }
+                        10 -> { GameState.countSpeedup8Hour += 1; GameState.countGoldBox += 1 }
+                        15 -> { 
+                            GameState.countVip8h += 1; GameState.countResourceBox += 2
+                            GameState.myHeroes.find { it.id == 2 }?.let { it.shardsOwned += 20 }
+                        }
+                        20 -> { GameState.summonMedals += 5; GameState.totalGold += 500000; GameState.totalWheat += 2000000; GameState.totalIron += 2000000 }
+                        25 -> { GameState.totalWheat += 7000000; GameState.totalIron += 7000000; GameState.totalGold += 1000000 }
+                        30 -> { 
+                            GameState.totalWheat += 12000000; GameState.totalIron += 12000000; GameState.totalGold += 4000000 
+                            GameState.myHeroes.find { it.id == 4 }?.let { it.shardsOwned += 30 }
+                        }
+                        35 -> { GameState.totalWheat += 20000000; GameState.totalIron += 20000000; GameState.totalGold += 7000000 }
+                        40 -> { GameState.totalWheat += 30000000; GameState.totalIron += 30000000; GameState.totalGold += 12000000 }
+                    }
+                    updateUI(activity); GameState.saveGameData(activity)
+                    btnClaim.text = LanguageManager.tr("مستلمة", "Claimed")
+                    btnClaim.setTextColor(Color.parseColor("#2ECC71"))
+                    btnClaim.isEnabled = false
+                    showGameMessage(activity, LanguageManager.tr("غنائم القلعة", "Castle Spoils"), LanguageManager.tr("تم استلام المكافآت الأسطورية بنجاح!", "Legendary rewards claimed successfully!"), R.drawable.ic_ui_castle_rewards)
+                }
+            } else { 
+                btnClaim.text = LanguageManager.tr("مقفلة", "Locked")
+                btnClaim.setTextColor(Color.parseColor("#7F8C8D"))
+                btnClaim.isEnabled = false 
+            }
+            container?.addView(view)
+        }
+        
+        d.findViewById<Button>(R.id.btnClose)?.apply {
+            text = LanguageManager.tr("إغلاق السجل", "Close")
+            setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        }
+
+        d.setOnDismissListener {
+            if (GameState.tutorialStep == 11 && activity is MainActivity) {
+                GameState.tutorialStep = 12; GameState.saveGameData(activity); activity.checkAndRunSpotlightTutorial()
+            }
+        }
+        d.show()
+    }
+
+    fun showHeroesDialog(activity: Activity) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_heroes)
+        
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("قاعة أبطال الحرب", "Hall of War Heroes")
+        d.findViewById<Button>(R.id.btnClose)?.text = LanguageManager.tr("مغادرة القاعة", "Leave Hall")
+        
+        val handler = Handler(Looper.getMainLooper())
+
+        fun updateHeroUI(i: Int, tvN: Int, tvL: Int, tvB: Int, btn: Int) {
+            val h = GameState.myHeroes[i]; d.findViewById<TextView>(tvN)?.text = h.name; val tvLevel = d.findViewById<TextView>(tvL); val tvBoost = d.findViewById<TextView>(tvB); val btnAct = d.findViewById<Button>(btn)
+            val rarityColor = when(h.rarity) { Rarity.COMMON -> "#BDC3C7"; Rarity.RARE -> "#3498DB"; Rarity.LEGENDARY -> "#9B59B6" }
+            val rarityName = when(h.rarity) { 
+                Rarity.COMMON -> LanguageManager.tr("شائع", "Common")
+                Rarity.RARE -> LanguageManager.tr("نادر", "Rare")
+                Rarity.LEGENDARY -> LanguageManager.tr("أسطوري", "Legendary")
+            }
+            
+            val atkBuffPercent = (h.getCurrentAttackBuff() * 100).toInt()
+            val defBuffPercent = (h.getCurrentDefenseBuff() * 100).toInt()
+            tvBoost?.text = LanguageManager.tr("هجوم: +$atkBuffPercent% | دفاع: +$defBuffPercent%", "ATK: +$atkBuffPercent% | DEF: +$defBuffPercent%")
+            
+            if (h.isUnlocked) { 
+                if (h.isUpgrading) {
+                    val remaining = h.upgradeEndTime - System.currentTimeMillis()
+                    if (remaining > 0) {
+                        tvLevel?.text = LanguageManager.tr("مستوى ${h.level} ($rarityName)", "Lv. ${h.level} ($rarityName)")
+                        tvLevel?.setTextColor(Color.parseColor(rarityColor))
+                        btnAct?.text = formatTimeMillis(remaining); btnAct?.setTextColor(Color.parseColor("#F4D03F")); btnAct?.isEnabled = false
+                        handler.postDelayed({ updateHeroUI(i, tvN, tvL, tvB, btn) }, 1000)
+                    } else {
+                        h.isUpgrading = false; h.level++; GameState.calculatePower(); GameState.saveGameData(activity)
+                        updateHeroUI(i, tvN, tvL, tvB, btn)
+                    }
+                } else {
+                    tvLevel?.text = LanguageManager.tr("مستوى ${h.level} ($rarityName)", "Lv. ${h.level} ($rarityName)")
+                    tvLevel?.setTextColor(Color.parseColor(rarityColor))
+                    val cost = h.getUpgradeCostGold()
+                    btnAct?.text = LanguageManager.tr("ترقية", "Upgrade") + " (${formatResourceNumber(cost)})"
+                    btnAct?.setTextColor(Color.WHITE); btnAct?.isEnabled = true
+                }
+            } 
+            else { 
+                tvLevel?.text = LanguageManager.tr("شظايا: ${h.shardsOwned}/${h.shardsRequired} ($rarityName)", "Shards: ${h.shardsOwned}/${h.shardsRequired} ($rarityName)")
+                tvLevel?.setTextColor(Color.parseColor("#FF5252"))
+                btnAct?.text = LanguageManager.tr("تجنيد", "Recruit")
+                btnAct?.setTextColor(Color.WHITE); btnAct?.isEnabled = true
+            }
+            
+            btnAct?.setOnClickListener {
+                SoundManager.playClick()
+                if (!h.isUnlocked && h.shardsOwned >= h.shardsRequired) { 
+                    h.isUnlocked = true; h.shardsOwned -= h.shardsRequired; GameState.calculatePower(); GameState.saveGameData(activity); updateHeroUI(i, tvN, tvL, tvB, btn)
+                    showGameMessage(activity, LanguageManager.tr("تجنيد", "Recruit"), LanguageManager.tr("تم تجنيد ${h.name} بنجاح!", "${h.name} recruited successfully!"), R.drawable.ic_menu_heroes)
+                } else if (!h.isUnlocked) { 
+                    showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("اجمع المزيد من الشظايا من قاعة الأساطير أو من المهام!", "Collect more shards from the Tavern or Quests!"), R.drawable.ic_menu_heroes)
+                } else if (!h.isUpgrading) {
+                    val cost = h.getUpgradeCostGold() 
+                    if (GameState.totalGold >= cost) {
+                        GameState.totalGold -= cost; h.isUpgrading = true; h.totalUpgradeTime = h.getUpgradeTimeSeconds() * 1000
+                        h.upgradeEndTime = System.currentTimeMillis() + h.totalUpgradeTime
+                        
+                        GameState.addQuestProgress(QuestType.UPGRADE_HERO, 1)
+
+                        updateUI(activity); GameState.saveGameData(activity); updateHeroUI(i, tvN, tvL, tvB, btn)
+                        
+                        LocalNotificationManager.scheduleNotification(activity, 4000 + h.id, LanguageManager.tr("قاعة الأساطير", "Hall of Legends"), LanguageManager.tr("اكتملت ترقية البطل ${h.name} بنجاح!", "Hero ${h.name} upgraded successfully!"), h.totalUpgradeTime)
+                    } else showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("تحتاج ${formatResourceNumber(cost)} ذهب للترقية!", "You need ${formatResourceNumber(cost)} Gold to upgrade!"), R.drawable.ic_resource_gold)
+                }
+            }
+        }
+
+        updateHeroUI(0, R.id.tvHero1Name, R.id.tvHero1Level, R.id.tvHero1Boost, R.id.btnHero1); updateHeroUI(1, R.id.tvHero2Name, R.id.tvHero2Level, R.id.tvHero2Boost, R.id.btnHero2); updateHeroUI(2, R.id.tvHero3Name, R.id.tvHero3Level, R.id.tvHero3Boost, R.id.btnHero3)
+        updateHeroUI(3, R.id.tvHero4Name, R.id.tvHero4Level, R.id.tvHero4Boost, R.id.btnHero4); updateHeroUI(4, R.id.tvHero5Name, R.id.tvHero5Level, R.id.tvHero5Boost, R.id.btnHero5); updateHeroUI(5, R.id.tvHero6Name, R.id.tvHero6Level, R.id.tvHero6Boost, R.id.btnHero6)
+        updateHeroUI(6, R.id.tvHero7Name, R.id.tvHero7Level, R.id.tvHero7Boost, R.id.btnHero7); updateHeroUI(7, R.id.tvHero8Name, R.id.tvHero8Level, R.id.tvHero8Boost, R.id.btnHero8)
+        
+        d.findViewById<View>(R.id.btnClose)?.setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        
+        d.setOnDismissListener { 
+            handler.removeCallbacksAndMessages(null)
+            if (GameState.tutorialStep == 13 && activity is MainActivity) {
+                GameState.tutorialStep = 14; GameState.saveGameData(activity); activity.checkAndRunSpotlightTutorial() 
+            }
+        }
+        d.show()
+    }
+
+
+    fun showCastleMainDialog(activity: Activity, p: MapPlot) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_castle_main)
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = p.name
+        d.findViewById<TextView>(R.id.tvDialogInfo)?.text = LanguageManager.tr("أيها المُهيب، القلعة هي رمز هيبتك.\nقوة: ${formatResourceNumber(GameState.playerPower)}", "Your Majesty, the Castle is your symbol.\nPower: ${formatResourceNumber(GameState.playerPower)}")
+        
+        val btnUpgrade = d.findViewById<Button>(R.id.btnCastleUpgrade)
+        btnUpgrade?.apply { 
+            text = LanguageManager.tr("تطوير", "Upgrade")
+            setOnClickListener { SoundManager.playClick(); d.dismiss(); showUpgradeDialog(activity, p) } 
+        }
+        d.findViewById<Button>(R.id.btnCastleDecorations)?.apply { 
+            text = LanguageManager.tr("الزينة", "Skins")
+            setOnClickListener { SoundManager.playClick(); d.dismiss(); showDecorationsDialog(activity) } 
+        }
+        d.findViewById<Button>(R.id.btnClose)?.apply {
+            text = LanguageManager.tr("إغلاق", "Close")
+            setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        }
+        
+        d.setOnShowListener {
+            if (GameState.tutorialStep == 1 && activity is MainActivity && btnUpgrade != null) {
+                val root = d.window?.decorView as? ViewGroup
+                root?.let { SpotlightView.show(activity, it, btnUpgrade, LanguageManager.tr("اضغط هنا لتطوير القلعة ورفع قوتك!", "Tap here to upgrade the Castle and increase your power!")) { GameState.tutorialStep = 2; GameState.saveGameData(activity) } }
+            }
+        }
+        d.show()
+    }
+
+    fun showBarracksMenuDialog(activity: Activity, p: MapPlot) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_castle_main) 
+        val isInfantry = p.idCode == "BARRACKS_1"
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = p.name
+        d.findViewById<TextView>(R.id.tvDialogInfo)?.text = if (isInfantry) {
+            LanguageManager.tr("المشاة هم درع الإمبراطورية الصلب.", "Infantry are the solid shield of the Empire.")
+        } else {
+            LanguageManager.tr("الفرسان هم القوة الضاربة السريعة.", "Cavalry are the fast strike force.")
+        }
+        
+        d.findViewById<Button>(R.id.btnCastleUpgrade)?.apply { 
+            text = LanguageManager.tr("تطوير", "Upgrade")
+            setOnClickListener { SoundManager.playClick(); d.dismiss(); showUpgradeDialog(activity, p) } 
+        }
+        
+        val btnTrainMenu = d.findViewById<Button>(R.id.btnCastleDecorations)
+        btnTrainMenu?.apply { 
+            text = LanguageManager.tr("تدريب", "Train")
+            setOnClickListener { SoundManager.playClick(); d.dismiss(); showTrainTroopsDialog(activity, p) } 
+        }
+        d.findViewById<Button>(R.id.btnClose)?.apply {
+            text = LanguageManager.tr("إغلاق", "Close")
+            setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        }
+        
+        d.setOnShowListener {
+            if (GameState.tutorialStep == 4 && activity is MainActivity && btnTrainMenu != null) {
+                val root = d.window?.decorView as? ViewGroup
+                root?.let { SpotlightView.show(activity, it, btnTrainMenu, LanguageManager.tr("هنا يتم إعداد الجيوش.. اختر تدريب القوات!", "Here armies are prepared.. choose Train Troops!")) { GameState.tutorialStep = 5; GameState.saveGameData(activity) } }
+            }
+        }
+        d.show()
+    }
+
+    fun showHospitalDialog(activity: Activity, p: MapPlot) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_hospital)
+
+        d.findViewById<TextView>(R.id.tvHospitalDesc)?.text = LanguageManager.tr("عالج قواتك المصابة ليعودوا إلى المعركة", "Heal your wounded troops to return them to battle")
+
+        fun refreshHospitalUI() {
+            d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("دار الشفاء (مستوى ${p.level})", "Hospital (Lv. ${p.level})")
+            
+            val woundedInf = GameState.playerTroops.filter { it.type == TroopType.INFANTRY }.sumOf { it.wounded }
+            val woundedCav = GameState.playerTroops.filter { it.type == TroopType.CAVALRY }.sumOf { it.wounded }
+            val totalWounded = GameState.playerTroops.sumOf { it.wounded }
+
+            d.findViewById<TextView>(R.id.tvWoundedInfantry)?.text = LanguageManager.tr("المشاة الجرحى: ${formatResourceNumber(woundedInf)}", "Wounded Infantry: ${formatResourceNumber(woundedInf)}")
+            d.findViewById<TextView>(R.id.tvWoundedCavalry)?.text = LanguageManager.tr("الفرسان الجرحى: ${formatResourceNumber(woundedCav)}", "Wounded Cavalry: ${formatResourceNumber(woundedCav)}")
+            
+            val tvHealCostWheat = d.findViewById<TextView>(R.id.tvHealCostWheat)
+            val tvHealCostIron = d.findViewById<TextView>(R.id.tvHealCostIron)
+            val tvHealCostGold = d.findViewById<TextView>(R.id.tvHealCostGold)
+            val tvHealTime = d.findViewById<TextView>(R.id.tvHealTime)
+            val btnAction = d.findViewById<Button>(R.id.btnHealAction)
+
+            if (totalWounded == 0L) {
+                tvHealCostWheat?.text = "0"; tvHealCostIron?.text = "0"; tvHealCostGold?.text = "0"; tvHealTime?.text = "00:00"
+                btnAction?.text = LanguageManager.tr("لا جرحى", "No Wounded")
+                btnAction?.isEnabled = false; btnAction?.setBackgroundColor(Color.GRAY)
+            } else {
+                var costWheat = 0L; var costIron = 0L; var costGold = 0L; var healTimeSec = 0L
+                GameState.playerTroops.forEach {
+                    if (it.wounded > 0) {
+                        val stats = GameState.getTroopStats(it.type, it.tier)
+                        costWheat += (it.wounded * stats.trainCostWheat * 0.3).toLong()
+                        costIron += (it.wounded * stats.trainCostIron * 0.3).toLong()
+                        
+                        if (it.tier >= 4) {
+                            costGold += (it.wounded * 10L) 
+                        }
+                        
+                        healTimeSec += (it.wounded * stats.trainTimeSeconds * 0.3).toLong()
+                    }
+                }
+                
+                if (GameState.isVipActive()) healTimeSec = (healTimeSec * 0.8).toLong()
+
+                tvHealCostWheat?.text = formatResourceNumber(costWheat)
+                tvHealCostIron?.text = formatResourceNumber(costIron)
+                tvHealCostGold?.text = formatResourceNumber(costGold)
+                tvHealTime?.text = formatTimeSec(healTimeSec)
+                
+                btnAction?.text = LanguageManager.tr("علاج الجميع", "Heal All")
+                btnAction?.isEnabled = true
+                btnAction?.setBackgroundResource(R.drawable.bg_btn_gold_border)
+
+                btnAction?.setOnClickListener {
+                    SoundManager.playClick()
+                    if (GameState.totalWheat >= costWheat && GameState.totalIron >= costIron && GameState.totalGold >= costGold) {
+                        GameState.totalWheat -= costWheat
+                        GameState.totalIron -= costIron
+                        GameState.totalGold -= costGold
+                        
+                        GameState.isHealing = true
+                        GameState.healingTotalTime = healTimeSec * 1000L
+                        GameState.healingEndTime = System.currentTimeMillis() + GameState.healingTotalTime
+
+                        GameState.playerTroops.forEach {
+                            if (it.wounded > 0) {
+                                it.healing += it.wounded
+                                it.wounded = 0L
+                            }
+                        }
+
+                        GameState.saveGameData(activity); updateUI(activity)
+                        
+                        LocalNotificationManager.scheduleNotification(activity, 1001, LanguageManager.tr("دار الشفاء", "Hospital"), LanguageManager.tr("أيها القائد، تم تعافي جميع الجنود الجرحى وهم جاهزون للقتال!", "Commander, all wounded troops have recovered and are ready for battle!"), healTimeSec * 1000L)
+
+                        showGameMessage(activity, LanguageManager.tr("دار الشفاء", "Hospital"), LanguageManager.tr("بدأ علاج الجرحى. استخدم التسريع إن أردت عودتهم فوراً!", "Healing has started. Use speedups if you need them right away!"), R.drawable.ic_settings_gear)
+                        d.dismiss()
+                    } else showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الموارد لا تكفي لعلاج جميع الجرحى!", "Not enough resources to heal all wounded!"), R.drawable.ic_resource_wheat)
+                }
+            }
+        }
+        refreshHospitalUI()
+        d.findViewById<Button>(R.id.btnClose)?.apply {
+            text = LanguageManager.tr("تراجع", "Back")
+            setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        }
+        d.show()
+    }
+
+    fun showTrainTroopsDialog(activity: Activity, p: MapPlot) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_train_troops)
+
+        d.findViewById<TextView>(R.id.tvTier1Label)?.text = "T1"
+        d.findViewById<TextView>(R.id.tvTier1Desc)?.text = LanguageManager.tr("عادي", "Normal")
+        d.findViewById<TextView>(R.id.tvTier2Label)?.text = "T2"
+        d.findViewById<TextView>(R.id.tvTier2Desc)?.text = LanguageManager.tr("قوي", "Strong")
+        d.findViewById<TextView>(R.id.tvTier3Label)?.text = "T3"
+        d.findViewById<TextView>(R.id.tvTier3Desc)?.text = LanguageManager.tr("نخبة", "Elite")
+        d.findViewById<TextView>(R.id.tvTier4Label)?.text = "T4"
+        d.findViewById<TextView>(R.id.tvTier4Desc)?.text = LanguageManager.tr("أسطوري", "Legendary")
+        d.findViewById<TextView>(R.id.tvTier5Label)?.text = "T5"
+        d.findViewById<TextView>(R.id.tvTier5Desc)?.text = LanguageManager.tr("إمبراطوري", "Imperial")
+
+        val type = if (p.idCode == "BARRACKS_1") TroopType.INFANTRY else TroopType.CAVALRY
+        var currentTier = 1
+        var stats = GameState.getTroopStats(type, currentTier)
+        
+        val maxCapacity = p.getMaxTrainingCapacity()
+        var currentAmt = maxCapacity / 2 
+
+        val tvTroopTitle = d.findViewById<TextView>(R.id.tvTroopTitle)
+        val tvCurrentTroops = d.findViewById<TextView>(R.id.tvCurrentTroops)
+        val tvTrainInfo = d.findViewById<TextView>(R.id.tvTrainInfo)
+        
+        val seekTrain = d.findViewById<SeekBar>(R.id.seekTrainTroops)
+        val tvSelectedAmount = d.findViewById<TextView>(R.id.tvSelectedTrainAmount)
+        val tvMaxAmount = d.findViewById<TextView>(R.id.tvMaxTrainCapacity)
+
+        val btnConfirm = d.findViewById<Button>(R.id.btnConfirmTrain)
+        
+        tvMaxAmount?.text = LanguageManager.tr("الحد الأقصى: $maxCapacity", "Max: $maxCapacity")
+        seekTrain?.max = maxCapacity
+        seekTrain?.progress = currentAmt
+
+        fun updateCosts() {
+            tvSelectedAmount?.text = currentAmt.toString()
+            d.findViewById<TextView>(R.id.tvTrainCostWheat)?.text = formatResourceNumber((currentAmt * stats.trainCostWheat))
+            d.findViewById<TextView>(R.id.tvTrainCostIron)?.text = formatResourceNumber((currentAmt * stats.trainCostIron))
+            btnConfirm?.text = LanguageManager.tr("تدريب فوري", "Train") + " ($currentAmt)"
+        }
+
+        fun refreshTierUI() {
+            val tiers = listOf(
+                d.findViewById<LinearLayout>(R.id.btnTier1),
+                d.findViewById<LinearLayout>(R.id.btnTier2),
+                d.findViewById<LinearLayout>(R.id.btnTier3),
+                d.findViewById<LinearLayout>(R.id.btnTier4),
+                d.findViewById<LinearLayout>(R.id.btnTier5)
+            )
+            tiers.forEachIndexed { index, layout ->
+                if (index + 1 == currentTier) {
+                    layout?.setBackgroundResource(R.drawable.bg_btn_gold_border)
+                } else {
+                    layout?.setBackgroundResource(R.drawable.bg_inner_frame)
+                }
+            }
+            
+            stats = GameState.getTroopStats(type, currentTier)
+            val ownedTroops = GameState.playerTroops.filter { it.type == type && it.tier == currentTier }.sumOf { it.count }
+            val typeName = if (type == TroopType.INFANTRY) LanguageManager.tr("مشاة", "Infantry") else LanguageManager.tr("فرسان", "Cavalry")
+            
+            tvTroopTitle?.text = LanguageManager.tr("تدريب القوات", "Train Troops") + " $typeName (T$currentTier)"
+            tvCurrentTroops?.text = LanguageManager.tr("القوات المملوكة: 0", "Owned Troops: 0").replace("0", formatResourceNumber(ownedTroops))
+            tvTrainInfo?.text = LanguageManager.tr("قوة الوحدة: 5 | الحمولة: 10", "Unit Power: ${stats.baseAtk} | Load: ${stats.loadCapacity}").replace("5", stats.baseAtk.toString()).replace("10", stats.loadCapacity.toString())
+            
+            updateCosts()
+        }
+
+        fun onTierClicked(tier: Int, reqLevel: Int) {
+            SoundManager.playClick()
+            if (p.level < reqLevel) {
+                showGameMessage(activity, LanguageManager.tr("مستوى غير كافٍ", "Insufficient Level"), LanguageManager.tr("يجب ترقية الثكنة للمستوى $reqLevel لتدريب قوات T$tier!", "Upgrade Barracks to level $reqLevel to train T$tier troops!"), R.drawable.ic_settings_gear)
+            } else {
+                currentTier = tier
+                refreshTierUI()
+            }
+        }
+
+        d.findViewById<LinearLayout>(R.id.btnTier1)?.setOnClickListener { onTierClicked(1, 1) }
+        d.findViewById<LinearLayout>(R.id.btnTier2)?.setOnClickListener { onTierClicked(2, 15) }
+        d.findViewById<LinearLayout>(R.id.btnTier3)?.setOnClickListener { onTierClicked(3, 25) }
+        d.findViewById<LinearLayout>(R.id.btnTier4)?.setOnClickListener { onTierClicked(4, 40) }
+        d.findViewById<LinearLayout>(R.id.btnTier5)?.setOnClickListener { onTierClicked(5, 60) }
+
+        seekTrain?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) { currentAmt = progress; updateCosts() }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}; override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        btnConfirm?.setOnClickListener {
+            if (currentAmt == 0) { 
+                SoundManager.playClick()
+                showGameMessage(activity, LanguageManager.tr("تنبيه", "Warning"), LanguageManager.tr("الرجاء تحديد عدد الجنود للتدريب!", "Please select the number of troops to train!"), R.drawable.ic_settings_gear)
+                return@setOnClickListener 
+            }
+            val totalW = currentAmt * stats.trainCostWheat
+            val totalI = currentAmt * stats.trainCostIron
+            
+            if (GameState.totalWheat >= totalW && GameState.totalIron >= totalI) {
+                SoundManager.playTrain()
+                GameState.totalWheat -= totalW; GameState.totalIron -= totalI; p.isTraining = true; p.trainingAmount = currentAmt
+                
+                GameState.setTrainingTier(p.idCode, currentTier)
+                
+                var tTimeMillis = when(currentTier) {
+                    1, 2 -> (currentAmt * 1000L) / 3L
+                    3 -> (currentAmt * 1000L) / 2L
+                    4 -> currentAmt * 1000L
+                    5 -> currentAmt * 1500L
+                    else -> currentAmt * 1000L
+                }
+                
+                if(GameState.isVipActive()) tTimeMillis = (tTimeMillis * 0.8).toLong()
+                
+                p.trainingTotalTime = tTimeMillis
+                p.trainingEndTime = System.currentTimeMillis() + p.trainingTotalTime
+                p.collectTimer = 0L 
+                
+                updateUI(activity); GameState.saveGameData(activity); d.dismiss()
+                
+                LocalNotificationManager.scheduleNotification(activity, 2000 + (p.idCode.hashCode() and 0x7FFFFFFF) % 10000, LanguageManager.tr("معسكر التدريب", "Training Camp"), LanguageManager.tr("اكتمل تدريب القوات في ${p.name} بنجاح!", "Troop training in ${p.name} completed successfully!"), p.trainingTotalTime)
+                
+                if (GameState.tutorialStep == 5 && activity is MainActivity) {
+                    GameState.tutorialStep = 6; GameState.saveGameData(activity); activity.checkAndRunSpotlightTutorial()
+                }
+
+                showGameMessage(activity, LanguageManager.tr("معسكر التدريب", "Training Camp"), LanguageManager.tr("بدأ تدريب القوات بنجاح!", "Troop training started successfully!"), R.drawable.ic_settings_gear) 
+            } else { 
+                SoundManager.playClick()
+                showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الموارد لا تكفي للتدريب!", "Not enough resources to train troops!"), R.drawable.ic_resource_wheat) 
+            }
+        }
+        
+        refreshTierUI()
+        d.findViewById<Button>(R.id.btnClose)?.apply {
+            text = LanguageManager.tr("إغلاق", "Close")
+            setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        }
+        
+        d.setOnShowListener {
+            if (GameState.tutorialStep == 5 && activity is MainActivity && btnConfirm != null) {
+                val root = d.window?.decorView as? ViewGroup
+                root?.let { SpotlightView.show(activity, it, btnConfirm, LanguageManager.tr("ممتاز! اضغط لتأكيد التدريب فوراً.", "Great! Tap to confirm training immediately.")) {} }
+            }
+        }
+        d.show()
+    }
+
+    fun showUpgradeDialog(activity: Activity, p: MapPlot) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_upgrade_building)
+        
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("مبنى", "Building")
+        d.findViewById<TextView>(R.id.tvDialogInfo)?.text = LanguageManager.tr("الترقية ستعزز القوة.", "Upgrading will increase power.")
+
+        val cW = p.getCostWheat(); val cI = p.getCostIron(); val cG = p.getCostGold(); var uSec = p.getUpgradeTimeSeconds()
+        if(GameState.isVipActive()) uSec = (uSec * 0.8).toLong()
+        
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("${p.name} (مستوى ${p.level})", "${p.name} (Level ${p.level})")
+        d.findViewById<TextView>(R.id.tvCostWheat)?.text = "${formatResourceNumber(cW)} / ${formatResourceNumber(GameState.totalWheat)}"
+        d.findViewById<TextView>(R.id.tvCostIron)?.text = "${formatResourceNumber(cI)} / ${formatResourceNumber(GameState.totalIron)}"
+        d.findViewById<TextView>(R.id.tvCostGold)?.text = "${formatResourceNumber(cG)} / ${formatResourceNumber(GameState.totalGold)}"
+        d.findViewById<TextView>(R.id.tvUpgradeTime)?.text = formatTimeSec(uSec)
+
+        val btnUpgrade = d.findViewById<Button>(R.id.btnUpgrade)
+        val tvInfo = d.findViewById<TextView>(R.id.tvDialogInfo)
+        var canUpgrade = true
+        var errMsg = ""
+        val castleLevel = GameState.myPlots.find { it.idCode == "CASTLE" }?.level ?: 1
+
+        if (p.idCode == "CASTLE") { 
+            if (GameState.myPlots.any { it.idCode != "CASTLE" && it.level < p.level }) { 
+                canUpgrade = false
+                errMsg = LanguageManager.tr("رقِّ جميع المباني للمستوى ${p.level} أولاً!", "Upgrade all buildings to level ${p.level} first!") 
+            } 
+        } else { 
+            if (p.level >= castleLevel && p.level > 1) { 
+                canUpgrade = false
+                errMsg = LanguageManager.tr("تتطلب قلعة مستوى ${p.level + 1} أولاً!", "Requires Castle level ${p.level + 1} first!") 
+            } 
+        }
+
+        if (GameState.totalWheat < cW || GameState.totalIron < cI || GameState.totalGold < cG) { 
+            canUpgrade = false
+            errMsg += if (errMsg.isNotEmpty()) {
+                LanguageManager.tr("\nالموارد غير كافية!", "\nInsufficient resources!")
+            } else {
+                LanguageManager.tr("الموارد غير كافية!", "Insufficient resources!")
+            }
+        }
+
+        if (!canUpgrade) { 
+            btnUpgrade?.text = LanguageManager.tr("مقفلة", "Locked")
+            btnUpgrade?.setTextColor(Color.parseColor("#FF5252"))
+            tvInfo?.text = errMsg
+            tvInfo?.setTextColor(Color.parseColor("#FF5252")) 
+        } else {
+            btnUpgrade?.text = LanguageManager.tr("تطوير", "Upgrade")
+            btnUpgrade?.setTextColor(Color.WHITE)
+            tvInfo?.text = LanguageManager.tr("الترقية ستعزز قوة الإمبراطورية.", "Upgrading will increase your empire's power.")
+            tvInfo?.setTextColor(Color.WHITE)
+            btnUpgrade?.setOnClickListener {
+                SoundManager.playClick()
+                GameState.totalWheat -= cW; GameState.totalIron -= cI; GameState.totalGold -= cG
+                p.isUpgrading = true; p.totalUpgradeTime = uSec * 1000; p.upgradeEndTime = System.currentTimeMillis() + p.totalUpgradeTime; p.collectTimer = 0L
+                GameAnalytics.log(activity, "building_upgrade_started")
+                updateUI(activity); GameState.saveGameData(activity); d.dismiss()
+                
+                LocalNotificationManager.scheduleNotification(activity, 3000 + (p.idCode.hashCode() and 0x7FFFFFFF) % 10000, LanguageManager.tr("أعمال البناء", "Construction"), LanguageManager.tr("تم الانتهاء من ترقية ${p.name} للمستوى ${p.level + 1}!", "Upgrade of ${p.name} to level ${p.level + 1} completed!"), p.totalUpgradeTime)
+                
+                if (GameState.tutorialStep == 2 && activity is MainActivity) {
+                    GameState.tutorialStep = 3; GameState.saveGameData(activity); activity.checkAndRunSpotlightTutorial()
+                }
+
+                showGameMessage(activity, LanguageManager.tr("أعمال البناء", "Construction"), LanguageManager.tr("بدأ التطوير بنجاح!", "Upgrade started successfully!"), R.drawable.ic_settings_gear) 
+            }
+        }
+        
+        d.findViewById<Button>(R.id.btnClose)?.apply {
+            text = LanguageManager.tr("إغلاق", "Close")
+            setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        }
+        
+        d.setOnShowListener {
+            if (GameState.tutorialStep == 2 && activity is MainActivity && btnUpgrade != null && canUpgrade) {
+                val root = d.window?.decorView as? ViewGroup
+                root?.let { SpotlightView.show(activity, it, btnUpgrade, LanguageManager.tr("الآن اضغط على 'تطوير' للبدء في البناء.", "Now tap 'Upgrade' to begin construction.")) {} }
+            }
+        }
+        d.show()
+    }
+
+    fun showSpeedupDialog(activity: Activity, p: MapPlot?, w: Weapon? = null, isHealingSpeedup: Boolean = false) {
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_speedup)
+
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("تسريع الوقت", "Time Speedup")
+        d.findViewById<TextView>(R.id.tvSpeedup5mTitle)?.text = LanguageManager.tr("5 دقائق", "5 minutes")
+        d.findViewById<TextView>(R.id.tvSpeedup15mTitle)?.text = LanguageManager.tr("15 دقيقة", "15 minutes")
+        d.findViewById<TextView>(R.id.tvSpeedup30mTitle)?.text = LanguageManager.tr("30 دقيقة", "30 minutes")
+        d.findViewById<TextView>(R.id.tvSpeedup1hTitle)?.text = LanguageManager.tr("ساعة واحدة", "1 hour")
+        d.findViewById<TextView>(R.id.tvSpeedup2hTitle)?.text = LanguageManager.tr("ساعتين", "2 hours")
+        d.findViewById<TextView>(R.id.tvSpeedup8hTitle)?.text = LanguageManager.tr("8 ساعات", "8 hours")
+
+        val tvRemaining = d.findViewById<TextView>(R.id.tvRemainingTime)
+        val tvCount5m = d.findViewById<TextView>(R.id.tvSpeedupCount5m); val btnUse5m = d.findViewById<Button>(R.id.btnUseSpeedup5m)
+        val tvCount15m = d.findViewById<TextView>(R.id.tvSpeedupCount15m); val btnUse15m = d.findViewById<Button>(R.id.btnUseSpeedup15m)
+        val tvCount30m = d.findViewById<TextView>(R.id.tvSpeedupCount30m); val btnUse30m = d.findViewById<Button>(R.id.btnUseSpeedup30m)
+        val tvCount1h = d.findViewById<TextView>(R.id.tvSpeedupCount1h); val btnUse1h = d.findViewById<Button>(R.id.btnUseSpeedup1h)
+        val tvCount2h = d.findViewById<TextView>(R.id.tvSpeedupCount2h); val btnUse2h = d.findViewById<Button>(R.id.btnUseSpeedup2h)
+        val tvCount8h = d.findViewById<TextView>(R.id.tvSpeedupCount8h); val btnUse8h = d.findViewById<Button>(R.id.btnUseSpeedup8h)
+
+        fun refreshSpeedupUI() {
+            tvCount5m?.text = LanguageManager.tr("الكمية: 0", "Amount: 0").replace("0", "${GameState.countSpeedup5m}")
+            tvCount15m?.text = LanguageManager.tr("الكمية: 0", "Amount: 0").replace("0", "${GameState.countSpeedup15m}")
+            tvCount30m?.text = LanguageManager.tr("الكمية: 0", "Amount: 0").replace("0", "${GameState.countSpeedup30m}")
+            tvCount1h?.text = LanguageManager.tr("الكمية: 0", "Amount: 0").replace("0", "${GameState.countSpeedup1Hour}")
+            tvCount2h?.text = LanguageManager.tr("الكمية: 0", "Amount: 0").replace("0", "${GameState.countSpeedup2h}")
+            tvCount8h?.text = LanguageManager.tr("الكمية: 0", "Amount: 0").replace("0", "${GameState.countSpeedup8Hour}")
+            
+            val useTxt = LanguageManager.tr("استخدام", "Use")
+            btnUse5m?.text = useTxt; btnUse15m?.text = useTxt; btnUse30m?.text = useTxt
+            btnUse1h?.text = useTxt; btnUse2h?.text = useTxt; btnUse8h?.text = useTxt
+
+            val cAv = Color.WHITE; val cEm = Color.parseColor("#555555")
+            btnUse5m?.setTextColor(if(GameState.countSpeedup5m > 0) cAv else cEm); btnUse15m?.setTextColor(if(GameState.countSpeedup15m > 0) cAv else cEm); btnUse30m?.setTextColor(if(GameState.countSpeedup30m > 0) cAv else cEm); btnUse1h?.setTextColor(if(GameState.countSpeedup1Hour > 0) cAv else cEm); btnUse2h?.setTextColor(if(GameState.countSpeedup2h > 0) cAv else cEm); btnUse8h?.setTextColor(if(GameState.countSpeedup8Hour > 0) cAv else cEm)
+        }
+        refreshSpeedupUI()
+
+        val handler = Handler(Looper.getMainLooper()); val runnable = object : Runnable { 
+            override fun run() { 
+                val remaining = if (isHealingSpeedup) GameState.healingEndTime - System.currentTimeMillis() else if (p != null) { if (p.isUpgrading) p.upgradeEndTime - System.currentTimeMillis() else p.trainingEndTime - System.currentTimeMillis() } else if (w != null) w.upgradeEndTime - System.currentTimeMillis() else 0L
+                if (remaining > 0) { 
+                    tvRemaining?.text = LanguageManager.tr("الوقت المتبقي: 00:00:00", "Remaining Time: 00:00:00").replace("00:00:00", formatTimeMillis(remaining))
+                    handler.postDelayed(this, 1000) 
+                } else d.dismiss() 
+            } 
+        }
+        handler.post(runnable)
+
+        fun applySpeedup(millis: Long, name: String, iconId: Int) { 
+            if (isHealingSpeedup) { 
+                GameState.healingEndTime -= millis 
+                val rem = GameState.healingEndTime - System.currentTimeMillis()
+                if (rem > 0) LocalNotificationManager.scheduleNotification(activity, 1001, LanguageManager.tr("دار الشفاء", "Hospital"), LanguageManager.tr("أيها القائد، تم تعافي جميع الجنود الجرحى وهم جاهزون للقتال!", "Commander, all wounded troops have recovered!"), rem) else LocalNotificationManager.cancelNotification(activity, 1001)
+            }
+            else if (p != null) { 
+                if (p.isUpgrading) { 
+                    p.upgradeEndTime -= millis 
+                    val rem = p.upgradeEndTime - System.currentTimeMillis()
+                    val nId = 3000 + (p.idCode.hashCode() and 0x7FFFFFFF) % 10000
+                    if (rem > 0) LocalNotificationManager.scheduleNotification(activity, nId, LanguageManager.tr("أعمال البناء", "Construction"), LanguageManager.tr("تم الانتهاء من ترقية ${p.name}!", "Upgrade of ${p.name} completed!"), rem) else LocalNotificationManager.cancelNotification(activity, nId)
+                } 
+                else { 
+                    p.trainingEndTime -= millis 
+                    val rem = p.trainingEndTime - System.currentTimeMillis()
+                    val nId = 2000 + (p.idCode.hashCode() and 0x7FFFFFFF) % 10000
+                    if (rem > 0) LocalNotificationManager.scheduleNotification(activity, nId, LanguageManager.tr("معسكر التدريب", "Training Camp"), LanguageManager.tr("اكتمل تدريب القوات في ${p.name} بنجاح!", "Troop training in ${p.name} completed!"), rem) else LocalNotificationManager.cancelNotification(activity, nId)
+                } 
+            }
+            if (w != null) { 
+                w.upgradeEndTime -= millis 
+                val rem = w.upgradeEndTime - System.currentTimeMillis()
+                val nId = 5000 + w.id
+                if (rem > 0) LocalNotificationManager.scheduleNotification(activity, nId, LanguageManager.tr("الحدادة", "Blacksmith"), LanguageManager.tr("تم الانتهاء من تجهيز السلاح!", "Weapon forging completed!"), rem) else LocalNotificationManager.cancelNotification(activity, nId)
+            }
+            GameState.saveGameData(activity); refreshSpeedupUI()
+            showGameMessage(activity, LanguageManager.tr("تسريع الوقت", "Speed Up Time"), LanguageManager.tr("تم خصم $name من الوقت المتبقي!", "$name deducted from remaining time!"), iconId) 
+        }
+
+        btnUse5m?.setOnClickListener { SoundManager.playClick(); if (GameState.countSpeedup5m > 0) { GameState.countSpeedup5m--; applySpeedup(300000L, LanguageManager.tr("5 دقائق", "5 minutes"), R.drawable.ic_speedup_5m) } else { d.dismiss(); showStoreDialog(activity) } }
+        btnUse15m?.setOnClickListener { SoundManager.playClick(); if (GameState.countSpeedup15m > 0) { GameState.countSpeedup15m--; applySpeedup(900000L, LanguageManager.tr("15 دقيقة", "15 minutes"), R.drawable.ic_speedup_15m) } else { d.dismiss(); showStoreDialog(activity) } }
+        btnUse30m?.setOnClickListener { SoundManager.playClick(); if (GameState.countSpeedup30m > 0) { GameState.countSpeedup30m--; applySpeedup(1800000L, LanguageManager.tr("30 دقيقة", "30 minutes"), R.drawable.ic_speedup_30m) } else { d.dismiss(); showStoreDialog(activity) } }
+        btnUse1h?.setOnClickListener { SoundManager.playClick(); if (GameState.countSpeedup1Hour > 0) { GameState.countSpeedup1Hour--; applySpeedup(3600000L, LanguageManager.tr("ساعة", "1 hour"), R.drawable.ic_speedup_1h) } else { d.dismiss(); showStoreDialog(activity) } }
+        btnUse2h?.setOnClickListener { SoundManager.playClick(); if (GameState.countSpeedup2h > 0) { GameState.countSpeedup2h--; applySpeedup(7200000L, LanguageManager.tr("ساعتين", "2 hours"), R.drawable.ic_speedup_2h) } else { d.dismiss(); showStoreDialog(activity) } }
+        btnUse8h?.setOnClickListener { SoundManager.playClick(); if (GameState.countSpeedup8Hour > 0) { GameState.countSpeedup8Hour--; applySpeedup(28800000L, LanguageManager.tr("8 ساعات", "8 hours"), R.drawable.ic_speedup_8h) } else { d.dismiss(); showStoreDialog(activity) } }
+
+        d.findViewById<Button>(R.id.btnClose)?.apply {
+            text = LanguageManager.tr("مغادرة", "Leave")
+            setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        }
+        d.setOnDismissListener { handler.removeCallbacks(runnable) }
+        d.show()
+    }
+
+    fun showStoreDialog(activity: Activity) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_store)
+
+        val prefs = activity.getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE)
+        val handler = Handler(Looper.getMainLooper())
+        var timerRunnable: Runnable? = null
+
+        val castleLevel = GameState.myPlots.find { it.idCode == "CASTLE" }?.level ?: 1
+        
+        val goldReward = (800.0 * java.lang.Math.pow(castleLevel.toDouble(), if (castleLevel >= 10) 2.9 else 2.2) * 0.05).toLong()
+        val ironReward = (2000.0 * java.lang.Math.pow(castleLevel.toDouble(), if (castleLevel >= 10) 3.2 else 2.5) * 0.05).toLong()
+        val wheatReward = (2500.0 * java.lang.Math.pow(castleLevel.toDouble(), if (castleLevel >= 10) 3.2 else 2.5) * 0.05).toLong()
+
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("المتجر", "Store")
+        
+        d.findViewById<TextView>(R.id.tvPyramidLabel)?.text = LanguageManager.tr("زينة الهرم", "Pyramid")
+        d.findViewById<TextView>(R.id.tvPeacockLabel)?.text = LanguageManager.tr("الطاؤوس", "Peacock")
+        d.findViewById<TextView>(R.id.tvDiamondLabel)?.text = LanguageManager.tr("الألماس", "Diamond")
+        
+        d.findViewById<TextView>(R.id.tvSpeedup5mLabel)?.text = LanguageManager.tr("تسريع 5د", "5m Speedup")
+        d.findViewById<TextView>(R.id.tvSpeedup15mLabel)?.text = LanguageManager.tr("تسريع 15د", "15m Speedup")
+        d.findViewById<TextView>(R.id.tvSpeedup30mBuyLabel)?.text = LanguageManager.tr("تسريع 30د", "30m Speedup")
+        d.findViewById<TextView>(R.id.tvSpeedup1hLabel)?.text = LanguageManager.tr("تسريع 1س", "1h Speedup")
+        d.findViewById<TextView>(R.id.tvSpeedup2hLabel)?.text = LanguageManager.tr("تسريع 2س", "2h Speedup")
+        d.findViewById<TextView>(R.id.tvSpeedup8hLabel)?.text = LanguageManager.tr("تسريع 8س", "8h Speedup")
+        
+        d.findViewById<TextView>(R.id.tvAdSpeedupLabel)?.text = LanguageManager.tr("تسريع 30د", "30m Speedup")
+        d.findViewById<TextView>(R.id.tvAdBoxLabel)?.text = LanguageManager.tr("صندوق مواد", "Material Box")
+        d.findViewById<TextView>(R.id.tvAdRandomLabel)?.text = LanguageManager.tr("صندوق الحظ", "Lucky Box")
+        d.findViewById<TextView>(R.id.tvAdMedalLabel)?.text = LanguageManager.tr("دعوة ملكية", "Royal Summon")
+
+        val freeText = LanguageManager.tr("مجانًا", "Free")
+        d.findViewById<TextView>(R.id.tvFree1)?.text = freeText
+        d.findViewById<TextView>(R.id.tvFree2)?.text = freeText
+        d.findViewById<TextView>(R.id.tvFree3)?.text = freeText
+        d.findViewById<TextView>(R.id.tvFree4)?.text = freeText
+        d.findViewById<TextView>(R.id.tvFree5)?.text = freeText
+        d.findViewById<TextView>(R.id.tvFree6)?.text = freeText
+        d.findViewById<TextView>(R.id.tvFree7)?.text = freeText
+
+        val buyText = LanguageManager.tr("شراء", "Buy")
+        d.findViewById<Button>(R.id.btnBuySpeedup5m)?.text = buyText
+        d.findViewById<Button>(R.id.btnBuySpeedup15m)?.text = buyText
+        d.findViewById<Button>(R.id.btnBuySpeedup30m)?.text = buyText
+        d.findViewById<Button>(R.id.btnBuySpeedup1h)?.text = buyText
+        d.findViewById<Button>(R.id.btnBuySpeedup2h)?.text = buyText
+        d.findViewById<Button>(R.id.btnBuySpeedup8h)?.text = buyText
+        
+        d.findViewById<Button>(R.id.btnClose)?.text = LanguageManager.tr("إغلاق", "Close")
+
+        val btnAdSpeedup = d.findViewById<Button>(R.id.btnAdSpeedup)
+        val btnAdGold = d.findViewById<Button>(R.id.btnAdGold)
+        val btnAdIron = d.findViewById<Button>(R.id.btnAdIron)
+        val btnAdWheat = d.findViewById<Button>(R.id.btnAdWheat)
+        val btnAdMaterialBox = d.findViewById<Button>(R.id.btnAdMaterialBox)
+        val btnAdRandomBox = d.findViewById<Button>(R.id.btnAdRandomBox)
+        val btnAdMedal = d.findViewById<Button>(R.id.btnAdMedal)
+        
+        val adButtons = listOf(btnAdSpeedup, btnAdGold, btnAdIron, btnAdWheat, btnAdMaterialBox, btnAdRandomBox, btnAdMedal)
+
+        fun updateAdButtonsState() {
+            val lastAdTime = prefs.getLong("LAST_STORE_AD_TIME", 0L)
+            val now = System.currentTimeMillis()
+            val remaining = 120_000L - (now - lastAdTime)
+
+            if (remaining > 0) {
+                adButtons.forEach { btn -> 
+                    btn?.isEnabled = false
+                    btn?.alpha = 0.5f 
+                    btn?.setTextColor(Color.parseColor("#BDC3C7")) 
+                }
+                
+                timerRunnable = object : Runnable {
+                    override fun run() {
+                        val currRemaining = 120_000L - (System.currentTimeMillis() - prefs.getLong("LAST_STORE_AD_TIME", 0L))
+                        if (currRemaining > 0) {
+                            val min = (currRemaining / 60000).toInt()
+                            val sec = ((currRemaining % 60000) / 1000).toInt()
+                            val timeText = String.format(Locale.US, "%02d:%02d", min, sec)
+                            adButtons.forEach { it?.text = timeText }
+                            handler.postDelayed(this, 1000)
+                        } else {
+                            updateAdButtonsState()
+                        }
+                    }
+                }
+                handler.post(timerRunnable!!)
+            } else {
+                adButtons.forEach { btn -> 
+                    btn?.isEnabled = true
+                    btn?.alpha = 1.0f 
+                    btn?.setTextColor(Color.WHITE)
+                    btn?.text = LanguageManager.tr("إعلان", "Ad")
+                }
+
+                d.findViewById<TextView>(R.id.tvAdGoldLabel)?.text = LanguageManager.tr("${formatResourceNumber(goldReward)} ذهب", "${formatResourceNumber(goldReward)} Gold")
+                d.findViewById<TextView>(R.id.tvAdIronLabel)?.text = LanguageManager.tr("${formatResourceNumber(ironReward)} حديد", "${formatResourceNumber(ironReward)} Iron")
+                d.findViewById<TextView>(R.id.tvAdWheatLabel)?.text = LanguageManager.tr("${formatResourceNumber(wheatReward)} قمح", "${formatResourceNumber(wheatReward)} Wheat")
+            }
+        }
+
+        fun startCooldown() {
+            prefs.edit().putLong("LAST_STORE_AD_TIME", System.currentTimeMillis()).apply()
+            updateAdButtonsState()
+        }
+
+        updateAdButtonsState()
+
+        val btnPyramid = d.findViewById<Button>(R.id.btnBuyPyramid); val btnPeacock = d.findViewById<Button>(R.id.btnBuyPeacock); val btnDiamond = d.findViewById<Button>(R.id.btnBuyDiamond)
+        if (GameState.isPyramidUnlocked) { btnPyramid?.text = LanguageManager.tr("مملوكة", "Owned"); btnPyramid?.isEnabled = false } else { btnPyramid?.text = buyText }
+        if (GameState.isPeacockUnlocked) { btnPeacock?.text = LanguageManager.tr("مملوكة", "Owned"); btnPeacock?.isEnabled = false } else { btnPeacock?.text = buyText }
+        if (GameState.isDiamondUnlocked) { btnDiamond?.text = LanguageManager.tr("مملوكة", "Owned"); btnDiamond?.isEnabled = false } else { btnDiamond?.text = buyText }
+
+        btnPyramid?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 500000) { GameState.totalGold -= 500000; GameState.isPyramidUnlocked = true; btnPyramid.text = LanguageManager.tr("مملوكة", "Owned"); btnPyramid.isEnabled = false; updateUI(activity); GameState.saveGameData(activity); if (activity is MainActivity) activity.changeCitySkin(R.drawable.bg_city_pyramid); DialogManager.showGameMessage(activity, LanguageManager.tr("نجاح", "Success"), LanguageManager.tr("تم الشراء والتطبيق بنجاح!", "Purchased and applied successfully!"), R.drawable.ic_resource_gold) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
+        btnPeacock?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 1500000) { GameState.totalGold -= 1500000; GameState.isPeacockUnlocked = true; btnPeacock.text = LanguageManager.tr("مملوكة", "Owned"); btnPeacock.isEnabled = false; updateUI(activity); GameState.saveGameData(activity); if (activity is MainActivity) activity.changeCitySkin(R.drawable.bg_city_peacock); DialogManager.showGameMessage(activity, LanguageManager.tr("نجاح", "Success"), LanguageManager.tr("تم الشراء والتطبيق بنجاح!", "Purchased and applied successfully!"), R.drawable.ic_resource_gold) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
+        btnDiamond?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 3000000) { GameState.totalGold -= 3000000; GameState.isDiamondUnlocked = true; btnDiamond.text = LanguageManager.tr("مملوكة", "Owned"); btnDiamond.isEnabled = false; updateUI(activity); GameState.saveGameData(activity); if (activity is MainActivity) activity.changeCitySkin(R.drawable.bg_city_diamond); DialogManager.showGameMessage(activity, LanguageManager.tr("نجاح", "Success"), LanguageManager.tr("تم الشراء والتطبيق بنجاح!", "Purchased and applied successfully!"), R.drawable.ic_resource_gold) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
+
+        d.findViewById<Button>(R.id.btnBuySpeedup5m)?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 1000) { GameState.totalGold -= 1000; GameState.countSpeedup5m++; updateUI(activity); GameState.saveGameData(activity); DialogManager.showGameMessage(activity, LanguageManager.tr("شراء ناجح", "Purchased"), LanguageManager.tr("تم شراء التسريع بنجاح!", "Speedup purchased successfully!"), R.drawable.ic_speedup_5m) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
+        d.findViewById<Button>(R.id.btnBuySpeedup15m)?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 3000) { GameState.totalGold -= 3000; GameState.countSpeedup15m++; updateUI(activity); GameState.saveGameData(activity); DialogManager.showGameMessage(activity, LanguageManager.tr("شراء ناجح", "Purchased"), LanguageManager.tr("تم شراء التسريع بنجاح!", "Speedup purchased successfully!"), R.drawable.ic_speedup_15m) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
+        d.findViewById<Button>(R.id.btnBuySpeedup30m)?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 5000) { GameState.totalGold -= 5000; GameState.countSpeedup30m++; updateUI(activity); GameState.saveGameData(activity); DialogManager.showGameMessage(activity, LanguageManager.tr("شراء ناجح", "Purchased"), LanguageManager.tr("تم شراء التسريع بنجاح!", "Speedup purchased successfully!"), R.drawable.ic_speedup_30m) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
+        d.findViewById<Button>(R.id.btnBuySpeedup1h)?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 15000) { GameState.totalGold -= 15000; GameState.countSpeedup1Hour++; updateUI(activity); GameState.saveGameData(activity); DialogManager.showGameMessage(activity, LanguageManager.tr("شراء ناجح", "Purchased"), LanguageManager.tr("تم شراء التسريع بنجاح!", "Speedup purchased successfully!"), R.drawable.ic_speedup_1h) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
+        d.findViewById<Button>(R.id.btnBuySpeedup2h)?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 28000) { GameState.totalGold -= 28000; GameState.countSpeedup2h++; updateUI(activity); GameState.saveGameData(activity); DialogManager.showGameMessage(activity, LanguageManager.tr("شراء ناجح", "Purchased"), LanguageManager.tr("تم شراء التسريع بنجاح!", "Speedup purchased successfully!"), R.drawable.ic_speedup_2h) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
+        d.findViewById<Button>(R.id.btnBuySpeedup8h)?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 100000) { GameState.totalGold -= 100000; GameState.countSpeedup8Hour++; updateUI(activity); GameState.saveGameData(activity); DialogManager.showGameMessage(activity, LanguageManager.tr("شراء ناجح", "Purchased"), LanguageManager.tr("تم شراء التسريع بنجاح!", "Speedup purchased successfully!"), R.drawable.ic_speedup_8h) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
+
+        btnAdGold?.setOnClickListener { 
+            SoundManager.playClick()
+            showAdConfirmDialog(activity) { 
+                RewardedAdsManager.showRewardedAd(activity, onRewarded = { 
+                    GameState.addQuestProgress(QuestType.WATCH_ADS, 1)
+                    GameState.totalGold += goldReward
+                    updateUI(activity)
+                    GameState.saveGameData(activity)
+                    DialogManager.showGameMessage(activity, LanguageManager.tr("مكافأة ملكية", "Royal Reward"), LanguageManager.tr("حصلت على ${formatResourceNumber(goldReward)} ذهب!", "You got ${formatResourceNumber(goldReward)} Gold!"), R.drawable.ic_resource_gold)
+                    startCooldown()
+                }, onAdClosed = {}) 
+            }
+        }
+
+        btnAdIron?.setOnClickListener { 
+            SoundManager.playClick()
+            showAdConfirmDialog(activity) { 
+                RewardedAdsManager.showRewardedAd(activity, onRewarded = { 
+                    GameState.addQuestProgress(QuestType.WATCH_ADS, 1)
+                    GameState.totalIron += ironReward
+                    updateUI(activity)
+                    GameState.saveGameData(activity)
+                    DialogManager.showGameMessage(activity, LanguageManager.tr("مكافأة ملكية", "Royal Reward"), LanguageManager.tr("حصلت على ${formatResourceNumber(ironReward)} حديد!", "You got ${formatResourceNumber(ironReward)} Iron!"), R.drawable.ic_resource_iron)
+                    startCooldown()
+                }, onAdClosed = {}) 
+            }
+        }
+
+        btnAdWheat?.setOnClickListener { 
+            SoundManager.playClick()
+            showAdConfirmDialog(activity) { 
+                RewardedAdsManager.showRewardedAd(activity, onRewarded = { 
+                    GameState.addQuestProgress(QuestType.WATCH_ADS, 1)
+                    GameState.totalWheat += wheatReward
+                    updateUI(activity)
+                    GameState.saveGameData(activity)
+                    DialogManager.showGameMessage(activity, LanguageManager.tr("مكافأة ملكية", "Royal Reward"), LanguageManager.tr("حصلت على ${formatResourceNumber(wheatReward)} قمح!", "You got ${formatResourceNumber(wheatReward)} Wheat!"), R.drawable.ic_resource_wheat)
+                    startCooldown()
+                }, onAdClosed = {}) 
+            }
+        }
+
+        btnAdMaterialBox?.setOnClickListener { 
+            SoundManager.playClick()
+            showAdConfirmDialog(activity) { 
+                RewardedAdsManager.showRewardedAd(activity, onRewarded = { 
+                    GameState.addQuestProgress(QuestType.WATCH_ADS, 1)
+                    val boxGold = (800.0 * java.lang.Math.pow(castleLevel.toDouble(), if (castleLevel >= 10) 2.9 else 2.2) * 0.02).toLong()
+                    val boxMat = (2500.0 * java.lang.Math.pow(castleLevel.toDouble(), if (castleLevel >= 10) 3.2 else 2.5) * 0.02).toLong()
+                    GameState.totalGold += boxGold
+                    GameState.totalIron += boxMat
+                    GameState.totalWheat += boxMat
+                    updateUI(activity)
+                    GameState.saveGameData(activity)
+                    DialogManager.showGameMessage(activity, LanguageManager.tr("صندوق الغنائم", "Spoils Box"), LanguageManager.tr("تم إضافة ${formatResourceNumber(boxGold)} ذهب و ${formatResourceNumber(boxMat)} حديد وقمح!", "Added ${formatResourceNumber(boxGold)} Gold and ${formatResourceNumber(boxMat)} Iron and Wheat!"), R.drawable.ic_menu_bag)
+                    startCooldown()
+                }, onAdClosed = {}) 
+            }
+        }
+
+        btnAdSpeedup?.setOnClickListener { 
+            SoundManager.playClick()
+            showAdConfirmDialog(activity) { 
+                RewardedAdsManager.showRewardedAd(activity, onRewarded = { 
+                    GameState.addQuestProgress(QuestType.WATCH_ADS, 1)
+                    GameState.countSpeedup30m++
+                    GameState.saveGameData(activity)
+                    DialogManager.showGameMessage(activity, LanguageManager.tr("مكافأة الإعلان", "Ad Reward"), LanguageManager.tr("حصلت على تسريع 30 دقيقة!", "You got a 30m Speedup!"), R.drawable.ic_speedup_30m)
+                    startCooldown()
+                }, onAdClosed = {}) 
+            } 
+        }
+
+        btnAdRandomBox?.setOnClickListener {
+            SoundManager.playClick()
+            showAdConfirmDialog(activity) {
+                RewardedAdsManager.showRewardedAd(activity, onRewarded = {
+                    GameState.addQuestProgress(QuestType.WATCH_ADS, 1)
+                    val isJackpot = Random.nextInt(10000) == 0
+                    if (isJackpot) {
+                        GameState.totalWheat += 5000000
+                        GameState.totalIron += 5000000
+                        GameState.totalGold += 1000000
+                        GameState.countSpeedup8Hour += 1
+                        DialogManager.showGameMessage(activity, LanguageManager.tr("الجائزة الكبرى!", "Jackpot!"), LanguageManager.tr("مستحيل! لقد حالفك الحظ الأسطوري وحصلت على:\n5M قمح\n5M حديد\n1M ذهب\nتسريع 8 ساعات!", "Incredible! Legendary luck rewarded you with:\n5M Wheat\n5M Iron\n1M Gold\n8h Speedup!"), R.drawable.ic_vip_crown)
+                    } else {
+                        val r = Random.nextInt(4)
+                        when(r) {
+                            0 -> { val w = (2500.0 * java.lang.Math.pow(castleLevel.toDouble(), if (castleLevel >= 10) 3.2 else 2.5) * 0.03).toLong(); GameState.totalWheat += w; DialogManager.showGameMessage(activity, LanguageManager.tr("صندوق الحظ", "Lucky Box"), LanguageManager.tr("حصلت على ${formatResourceNumber(w)} قمح!", "You got ${formatResourceNumber(w)} Wheat!"), R.drawable.ic_resource_wheat) }
+                            1 -> { val i = (2000.0 * java.lang.Math.pow(castleLevel.toDouble(), if (castleLevel >= 10) 3.2 else 2.5) * 0.03).toLong(); GameState.totalIron += i; DialogManager.showGameMessage(activity, LanguageManager.tr("صندوق الحظ", "Lucky Box"), LanguageManager.tr("حصلت على ${formatResourceNumber(i)} حديد!", "You got ${formatResourceNumber(i)} Iron!"), R.drawable.ic_resource_iron) }
+                            2 -> { val g = (800.0 * java.lang.Math.pow(castleLevel.toDouble(), if (castleLevel >= 10) 2.9 else 2.2) * 0.03).toLong(); GameState.totalGold += g; DialogManager.showGameMessage(activity, LanguageManager.tr("صندوق الحظ", "Lucky Box"), LanguageManager.tr("حصلت على ${formatResourceNumber(g)} ذهب!", "You got ${formatResourceNumber(g)} Gold!"), R.drawable.ic_resource_gold) }
+                            3 -> { GameState.countSpeedup30m += 1; DialogManager.showGameMessage(activity, LanguageManager.tr("صندوق الحظ", "Lucky Box"), LanguageManager.tr("حصلت على تسريع 30 دقيقة!", "You got a 30m Speedup!"), R.drawable.ic_speedup_30m) }
+                        }
+                    }
+                    updateUI(activity)
+                    GameState.saveGameData(activity)
+                    startCooldown()
+                }, onAdClosed = {})
+            }
+        }
+
+        btnAdMedal?.setOnClickListener {
+            SoundManager.playClick()
+            showAdConfirmDialog(activity) {
+                RewardedAdsManager.showRewardedAd(activity, onRewarded = {
+                    GameState.addQuestProgress(QuestType.WATCH_ADS, 1)
+                    GameState.summonMedals += 1
+                    updateUI(activity)
+                    GameState.saveGameData(activity)
+                    DialogManager.showGameMessage(activity, LanguageManager.tr("دعوة ملكية", "Royal Summon"), LanguageManager.tr("تم إضافة 1 دعوة ملكية إلى رصيدك!", "1 Royal Summon added to your balance!"), R.drawable.ic_item_legend_medal)
+                    startCooldown()
+                }, onAdClosed = {})
+            }
+        }
+
+        d.findViewById<Button>(R.id.btnClose)?.apply {
+            setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        }
+
+        d.setOnDismissListener {
+            timerRunnable?.let { handler.removeCallbacks(it) }
+            if (GameState.tutorialStep == 23 && activity is MainActivity) {
+                GameState.tutorialStep = 24; GameState.saveGameData(activity); activity.checkAndRunSpotlightTutorial()
+            }
+        }
+        d.show()
+    }
+
+    fun showDecorationsDialog(activity: Activity) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_decorations)
+        
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("خزانة الزينات", "Decorations Wardrobe")
+        d.findViewById<TextView>(R.id.tvSkinDefaultTitle)?.text = LanguageManager.tr("الأساسية", "Default")
+        d.findViewById<TextView>(R.id.tvSkinDefaultStatus)?.text = LanguageManager.tr("مملوكة", "Owned")
+        d.findViewById<TextView>(R.id.tvSkinSnakeTitle)?.text = LanguageManager.tr("الهرم العظيم", "Great Pyramid")
+        d.findViewById<TextView>(R.id.tvSkinDiamondTitle)?.text = LanguageManager.tr("الألماس", "Diamond")
+        d.findViewById<TextView>(R.id.tvSkinPeacockTitle)?.text = LanguageManager.tr("الطاؤوس", "Peacock")
+
+        val tvSkinSnake = d.findViewById<TextView>(R.id.tvSkinSnake)
+        val tvSkinDiamond = d.findViewById<TextView>(R.id.tvSkinDiamond)
+        val tvSkinPeacock = d.findViewById<TextView>(R.id.tvSkinPeacock)
+        
+        tvSkinSnake?.text = if (GameState.isPyramidUnlocked) LanguageManager.tr("تطبيق", "Apply") else LanguageManager.tr("مقفلة", "Locked")
+        tvSkinDiamond?.text = if (GameState.isDiamondUnlocked) LanguageManager.tr("تطبيق", "Apply") else LanguageManager.tr("مقفلة", "Locked")
+        tvSkinPeacock?.text = if (GameState.isPeacockUnlocked) LanguageManager.tr("تطبيق", "Apply") else LanguageManager.tr("مقفلة", "Locked")
+
+        d.findViewById<View>(R.id.btnSkinDefault)?.setOnClickListener { SoundManager.playClick(); if (activity is MainActivity) activity.changeCitySkin(R.drawable.bg_mobs_city_isometric); d.dismiss() }
+        d.findViewById<View>(R.id.btnSkinSnake)?.setOnClickListener { SoundManager.playClick(); if (GameState.isPyramidUnlocked) { if (activity is MainActivity) activity.changeCitySkin(R.drawable.bg_city_pyramid); d.dismiss() } else showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("مقفلة! اشتريها من المتجر أولاً", "Locked! Buy it from the Store first"), R.drawable.ic_settings_gear) }
+        d.findViewById<View>(R.id.btnSkinDiamond)?.setOnClickListener { SoundManager.playClick(); if (GameState.isDiamondUnlocked) { if (activity is MainActivity) activity.changeCitySkin(R.drawable.bg_city_diamond); d.dismiss() } else showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("مقفلة! اشتريها من المتجر أولاً", "Locked! Buy it from the Store first"), R.drawable.ic_settings_gear) }
+        d.findViewById<View>(R.id.btnSkinPeacock)?.setOnClickListener { SoundManager.playClick(); if (GameState.isPeacockUnlocked) { if (activity is MainActivity) activity.changeCitySkin(R.drawable.bg_city_peacock); d.dismiss() } else showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("مقفلة! اشتريها من المتجر أولاً", "Locked! Buy it from the Store first"), R.drawable.ic_settings_gear) }
+        d.findViewById<Button>(R.id.btnClose)?.apply {
+            text = LanguageManager.tr("إغلاق", "Close")
+            setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        }
+        d.show()
+    }
+
+    fun showSummoningTavernDialog(activity: Activity) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_summoning_tavern) 
+        
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("قاعة الأساطير", "Hall of Legends")
+        d.findViewById<TextView>(R.id.tvPremiumSummonTitle)?.text = LanguageManager.tr("استدعاء أسطوري", "Legendary Summon")
+        d.findViewById<TextView>(R.id.tvPremiumSummonDesc)?.text = LanguageManager.tr("يستهلك 1 دعوة ملكية", "Consumes 1 Royal Summon")
+        d.findViewById<Button>(R.id.btnSummonPremium)?.text = LanguageManager.tr("استدعاء", "Summon")
+        d.findViewById<TextView>(R.id.tvAdSummonTitle)?.text = LanguageManager.tr("استدعاء مجاني", "Free Summon")
+        d.findViewById<TextView>(R.id.tvAdSummonDesc)?.text = LanguageManager.tr("شاهد إعلان لجمع الشظايا", "Watch Ad to collect shards")
+        d.findViewById<Button>(R.id.btnSummonAd)?.text = LanguageManager.tr("مشاهدة", "Watch")
+        
+        val tvMedals = d.findViewById<TextView>(R.id.tvSummonMedals)
+        tvMedals?.text = LanguageManager.tr("دعوات ملكية: 0", "Royal Summons: 0").replace("0", "${GameState.summonMedals}")
+
+        d.findViewById<Button>(R.id.btnSummonAd)?.setOnClickListener {
+            SoundManager.playClick()
+            showAdConfirmDialog(activity) {
+                RewardedAdsManager.showRewardedAd(activity, onRewarded = {
+                    GameState.addQuestProgress(QuestType.WATCH_ADS, 1)
+                    val luckyHero = GameState.myHeroes[Random.nextInt(0, 4)]; val shardsCount = if (Random.nextInt(100) < 10) 2 else 1
+                    luckyHero.shardsOwned += shardsCount; GameState.saveGameData(activity)
+                    showGameMessage(activity, LanguageManager.tr("استدعاء ناجح!", "Successful Summon!"), LanguageManager.tr("حصلت على $shardsCount شظية لـ ${luckyHero.name}", "You got $shardsCount shards for ${luckyHero.name}"), R.drawable.ic_ui_tavern)
+                }, onAdClosed = {})
+            }
+        }
+
+        d.findViewById<Button>(R.id.btnSummonPremium)?.setOnClickListener {
+            SoundManager.playClick()
+            if (GameState.summonMedals > 0) {
+                GameState.summonMedals--; val luckyHero = GameState.myHeroes[Random.nextInt(2, GameState.myHeroes.size)]; val shardsCount = Random.nextInt(2, 5)
+                luckyHero.shardsOwned += shardsCount
+                if (Random.nextInt(100) < 1) { 
+                    GameState.countVip8h++
+                    showGameMessage(activity, LanguageManager.tr("استدعاء أسطوري!", "Legendary Summon!"), LanguageManager.tr("حصلت على $shardsCount شظية لـ ${luckyHero.name}\nوبطاقة VIP 8 ساعات!", "You got $shardsCount shards for ${luckyHero.name}\nand an 8h VIP Card!"), R.drawable.ic_item_legend_medal) 
+                } else { 
+                    showGameMessage(activity, LanguageManager.tr("استدعاء مبهر!", "Epic Summon!"), LanguageManager.tr("حصلت على $shardsCount شظايا لـ ${luckyHero.name}", "You got $shardsCount shards for ${luckyHero.name}"), R.drawable.ic_item_legend_medal) 
+                }
+                tvMedals?.text = LanguageManager.tr("دعوات ملكية: 0", "Royal Summons: 0").replace("0", "${GameState.summonMedals}")
+                GameState.saveGameData(activity)
+            } else showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("لا تملك دعوات ملكية!", "You have no royal summons!"), R.drawable.ic_item_legend_medal)
+        }
+        d.findViewById<Button>(R.id.btnClose)?.apply {
+            text = LanguageManager.tr("مغادرة", "Leave")
+            setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        }
+
+        d.setOnDismissListener {
+            if (GameState.tutorialStep == 19 && activity is MainActivity) {
+                GameState.tutorialStep = 20; GameState.saveGameData(activity); activity.checkAndRunSpotlightTutorial()
+            }
+        }
+        d.show()
+    }
+
+    fun showSettingsDialog(activity: Activity) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_settings)
+
+        val accountButton = Button(activity).apply {
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setBackgroundResource(R.drawable.bg_btn_gold_border)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (45 * activity.resources.displayMetrics.density).toInt()).apply { bottomMargin = (8 * activity.resources.displayMetrics.density).toInt() }
+        }
+        val syncStatusButton = Button(activity).apply {
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setBackgroundResource(R.drawable.bg_btn_gold_border)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (45 * activity.resources.displayMetrics.density).toInt()).apply { bottomMargin = 8 }
+            visibility = if (BuildConfig.FIREBASE_ENABLED) View.VISIBLE else View.GONE
+        }
+        if (BuildConfig.FIREBASE_ENABLED) {
+            val closeButton = d.findViewById<Button>(R.id.btnClose)
+            (closeButton?.parent as? LinearLayout)?.let { parent ->
+                val index = parent.indexOfChild(closeButton)
+                parent.addView(accountButton, index.coerceAtLeast(0))
+                parent.addView(syncStatusButton, index.coerceAtLeast(0) + 1)
+            }
+            accountButton.text = LanguageManager.tr("ربط الحساب / إدارة الحساب", "Link / manage account")
+            accountButton.setOnClickListener {
+                d.dismiss()
+                activity.startActivity(Intent(activity, AccountActivity::class.java).putExtra(AccountActivity.EXTRA_LINK_ONLY, true))
+            }
+        }
+        val diagnosticsButton = Button(activity).apply {
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setBackgroundResource(R.drawable.bg_btn_gold_border)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (45 * activity.resources.displayMetrics.density).toInt()).apply { bottomMargin = 8 }
+            visibility = if (BuildConfig.FIREBASE_ENABLED) View.VISIBLE else View.GONE
+        }
+        if (BuildConfig.FIREBASE_ENABLED) {
+            val closeButton = d.findViewById<Button>(R.id.btnClose)
+            (closeButton?.parent as? LinearLayout)?.let { parent -> parent.addView(diagnosticsButton, parent.indexOfChild(closeButton).coerceAtLeast(0)) }
+        }
+
+        val prefs = activity.getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE)
+        var isMusicOn = prefs.getBoolean("MUSIC", true); var isSfxOn = prefs.getBoolean("SFX", true)
+        var graphicsQuality = runCatching { SceneQuality.valueOf(prefs.getString("GRAPHICS_QUALITY", SceneQuality.MEDIUM.name) ?: SceneQuality.MEDIUM.name) }.getOrDefault(SceneQuality.MEDIUM)
+        val btnMusic = d.findViewById<Button>(R.id.btnToggleMusic); val btnSfx = d.findViewById<Button>(R.id.btnToggleSfx)
+        val btnGraphics = d.findViewById<Button>(R.id.btnGraphicsQuality)
+
+        fun updateGraphicsButton() {
+            d.findViewById<TextView>(R.id.tvGraphicsQualityLabel)?.text = LanguageManager.tr("جودة الرسومات", "Graphics quality")
+            btnGraphics?.text = when (graphicsQuality) {
+                SceneQuality.LOW -> LanguageManager.tr("منخفضة", "Low")
+                SceneQuality.MEDIUM -> LanguageManager.tr("متوسطة", "Medium")
+                SceneQuality.HIGH -> LanguageManager.tr("عالية", "High")
+            }
+        }
+        updateGraphicsButton()
+        fun updateDiagnosticsLabel() {
+            val enabled = prefs.getBoolean("DIAGNOSTICS_ENABLED", false)
+            diagnosticsButton.text = LanguageManager.tr(
+                "التحليلات وتقارير الأعطال: ${if (enabled) "مفعلة" else "متوقفة"}",
+                "Analytics and crash reports: ${if (enabled) "On" else "Off"}"
+            )
+        }
+        fun updateSyncStatus(status: com.zeekoltd.breakthethrones.data.CloudSyncStatus) {
+            val label = when (status) {
+                com.zeekoltd.breakthethrones.data.CloudSyncStatus.SIGNED_OUT -> LanguageManager.tr("المزامنة: غير مسجل الدخول", "Sync: signed out")
+                com.zeekoltd.breakthethrones.data.CloudSyncStatus.LOADING -> LanguageManager.tr("المزامنة: جارٍ التحميل…", "Sync: loading…")
+                com.zeekoltd.breakthethrones.data.CloudSyncStatus.READY -> LanguageManager.tr("المزامنة: متصل", "Sync: connected")
+                com.zeekoltd.breakthethrones.data.CloudSyncStatus.SAVING -> LanguageManager.tr("المزامنة: جارٍ الحفظ…", "Sync: saving…")
+                com.zeekoltd.breakthethrones.data.CloudSyncStatus.SAVED -> LanguageManager.tr("المزامنة: حُفظ التقدم سحابيًا", "Sync: progress saved to cloud")
+                com.zeekoltd.breakthethrones.data.CloudSyncStatus.CONFLICT -> LanguageManager.tr("تعارض حفظ — اضغط لتحميل النسخة الأحدث", "Save conflict — tap to load latest")
+                com.zeekoltd.breakthethrones.data.CloudSyncStatus.FAILED -> LanguageManager.tr("فشل الحفظ — اضغط لإعادة المحاولة", "Save failed — tap to retry")
+            }
+            syncStatusButton.text = label
+            syncStatusButton.isEnabled = status != com.zeekoltd.breakthethrones.data.CloudSyncStatus.SAVING && status != com.zeekoltd.breakthethrones.data.CloudSyncStatus.LOADING
+        }
+        val removeSyncObserver = if (BuildConfig.FIREBASE_ENABLED) {
+            com.zeekoltd.breakthethrones.data.GameSnapshotSync.observe(::updateSyncStatus)
+        } else ({})
+        syncStatusButton.setOnClickListener {
+            when (com.zeekoltd.breakthethrones.data.GameSnapshotSync.status) {
+                com.zeekoltd.breakthethrones.data.CloudSyncStatus.FAILED -> {
+                    com.zeekoltd.breakthethrones.data.GameSnapshotSync.retryPending()
+                    updateSyncStatus(com.zeekoltd.breakthethrones.data.CloudSyncStatus.SAVING)
+                }
+                com.zeekoltd.breakthethrones.data.CloudSyncStatus.CONFLICT -> {
+                    d.dismiss()
+                    activity.startActivity(Intent(activity, AccountActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                }
+                else -> showGameMessage(activity, LanguageManager.tr("حالة المزامنة", "Sync status"), syncStatusButton.text.toString(), R.drawable.ic_settings_gear)
+            }
+        }
+        d.setOnDismissListener { removeSyncObserver() }
+        updateDiagnosticsLabel()
+        diagnosticsButton.setOnClickListener {
+            val enabled = !prefs.getBoolean("DIAGNOSTICS_ENABLED", false)
+            prefs.edit().putBoolean("DIAGNOSTICS_ENABLED", enabled).apply()
+            if (BuildConfig.FIREBASE_ENABLED && com.google.firebase.FirebaseApp.getApps(activity).isNotEmpty()) {
+                com.google.firebase.analytics.FirebaseAnalytics.getInstance(activity).setAnalyticsCollectionEnabled(enabled)
+                com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance().setCrashlyticsCollectionEnabled(enabled)
+            }
+            updateDiagnosticsLabel()
+        }
+        btnGraphics?.setOnClickListener {
+            SoundManager.playClick()
+            graphicsQuality = when (graphicsQuality) { SceneQuality.LOW -> SceneQuality.MEDIUM; SceneQuality.MEDIUM -> SceneQuality.HIGH; SceneQuality.HIGH -> SceneQuality.LOW }
+            prefs.edit().putString("GRAPHICS_QUALITY", graphicsQuality.name).apply()
+            (activity as? MainActivity)?.setCitySceneQuality(graphicsQuality)
+            updateGraphicsButton()
+        }
+
+        fun updateButtonState(btn: Button?, isOn: Boolean) { 
+            if (isOn) { 
+                btn?.text = LanguageManager.tr("مفعل", "ON")
+                btn?.setTextColor(Color.parseColor("#2ECC71")) 
+            } else { 
+                btn?.text = LanguageManager.tr("معطل", "OFF")
+                btn?.setTextColor(Color.parseColor("#FF5252")) 
+            } 
+        }
+        updateButtonState(btnMusic, isMusicOn); updateButtonState(btnSfx, isSfxOn)
+
+        btnMusic?.setOnClickListener { SoundManager.playClick(); isMusicOn = !isMusicOn; prefs.edit().putBoolean("MUSIC", isMusicOn).apply(); updateButtonState(btnMusic, isMusicOn); SoundManager.updateSettings(isMusicOn, isSfxOn) }
+        btnSfx?.setOnClickListener { SoundManager.playClick(); isSfxOn = !isSfxOn; prefs.edit().putBoolean("SFX", isSfxOn).apply(); updateButtonState(btnSfx, isSfxOn); SoundManager.updateSettings(isMusicOn, isSfxOn) }
+        
+        val btnLanguage = d.findViewById<Button>(R.id.btnToggleLanguage)
+        val tvCurrentLangLabel = d.findViewById<TextView>(R.id.tvLanguageLabel)
+        
+        fun refreshSettingsTexts() {
+            d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("الإعدادات", "Settings")
+            d.findViewById<TextView>(R.id.tvMusicLabel)?.text = LanguageManager.tr("الموسيقى الملحمية", "Epic Music")
+            d.findViewById<TextView>(R.id.tvSfxLabel)?.text = LanguageManager.tr("المؤثرات الصوتية", "Sound Effects")
+            updateGraphicsButton()
+            tvCurrentLangLabel?.text = LanguageManager.tr("اللغة", "Language")
+            btnLanguage?.text = if (LanguageManager.currentLang == "en") "English" else "العربية"
+            
+            d.findViewById<Button>(R.id.btnGameGuide)?.text = LanguageManager.tr("📖 الدليل", "📖 Guide")
+            d.findViewById<Button>(R.id.btnContactSupport)?.text = LanguageManager.tr("📞 الدعم", "📞 Support")
+            d.findViewById<Button>(R.id.btnPrivacyPolicy)?.text = LanguageManager.tr("🔒 الخصوصية", "🔒 Privacy")
+            if (BuildConfig.FIREBASE_ENABLED) accountButton.text = LanguageManager.tr("ربط الحساب / إدارة الحساب", "Link / manage account")
+            updateDiagnosticsLabel()
+            d.findViewById<Button>(R.id.btnClose)?.text = LanguageManager.tr("إغلاق", "Close")
+            d.findViewById<TextView>(R.id.tvCopyright)?.text = LanguageManager.tr("جميع الحقوق محفوظة ZEEKO ORG ©", "All Rights Reserved ZEEKO ORG ©")
+            
+            updateButtonState(btnMusic, isMusicOn)
+            updateButtonState(btnSfx, isSfxOn)
+        }
+        refreshSettingsTexts()
+
+        btnLanguage?.setOnClickListener {
+            SoundManager.playClick()
+            val nextLang = if (LanguageManager.currentLang == "en") "ar" else "en"
+            GameAnalytics.log(activity, "language_changed")
+            LanguageManager.setLanguage(activity, nextLang)
+            GameState.refreshTranslations()
+            refreshSettingsTexts()
+            
+            if (activity is MainActivity) {
+                activity.applyLanguageTexts()
+                activity.updateHudUI()
+            } else if (activity is BattlefieldActivity) {
+                activity.updateHudUI()
+            }
+        }
+
+        d.findViewById<Button>(R.id.btnGameGuide)?.setOnClickListener { 
+            SoundManager.playClick()
+            d.dismiss()
+            showCustomInfoDialog(
+                activity, 
+                LanguageManager.tr("دليل الإمبراطورية", "Empire Guide"), 
+                LanguageManager.tr(
+                    "أهلاً بك في كسر العروش!\n\n• المدينة: هنا تبني جيشك وتطور مبانيك الأساسية لزيادة قوتك.\n• الأبطال: قادة جيوشك، يمكنك ترقيتهم بجمع الشظايا من قاعة الأساطير.\n• الساحة: حارب لاعبين آخرين وتسلق التصنيف لتحصد جوائز أسبوعية ضخمة.\n• المعارك: أرسل فيالقك للهجوم على القلاع المجاورة أو جمع الموارد.\n• دار الشفاء: لا تنسَ علاج جنودك الجرحى بعد كل معركة لتجنب خسارتهم.\n\nيمكنك مراجعة حالة حفظ تقدمك السحابي من الإعدادات.",
+                    "Welcome to Break the Thrones!\n\n• City: Build your army and upgrade your buildings to expand your might.\n• Heroes: Leaders of your legions; upgrade them with shards from the Tavern.\n• Arena: Battle other players and climb leaderboards for massive weekly rewards.\n• Battlefield: Dispatch legions to invade hostile castles or gather resources.\n• Hospital: Treat your wounded troops after battle to prevent casualties.\n\nCheck cloud save status from Settings."
+                )
+            ) 
+        }
+        
+        d.findViewById<Button>(R.id.btnContactSupport)?.setOnClickListener { 
+            SoundManager.playClick()
+            d.dismiss()
+            try {
+                val url = "https://www.zeekoorg.com/p/support.html" 
+                val builder = CustomTabsIntent.Builder()
+                builder.setShowTitle(true)
+                val customTabsIntent = builder.build()
+                customTabsIntent.launchUrl(activity, Uri.parse(url))
+            } catch (e: Exception) {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.zeekoorg.com/p/support.html"))
+                activity.startActivity(intent)
+            }
+        }
+        
+        d.findViewById<Button>(R.id.btnPrivacyPolicy)?.setOnClickListener { 
+            SoundManager.playClick()
+            val url = "https://www.zeekoorg.com/p/privacy-policy-mobs-of-glory.html"
+            try {
+                val builder = CustomTabsIntent.Builder()
+                builder.setShowTitle(true)
+                val customTabsIntent = builder.build()
+                customTabsIntent.launchUrl(activity, Uri.parse(url))
+            } catch (e: Exception) {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                activity.startActivity(intent)
+            }
+        }
+
+        d.findViewById<View>(R.id.btnClose)?.setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        d.show()
+    }
+
+    fun showCustomInfoDialog(context: Context, title: String, content: String) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_info_custom)
+
+        d.findViewById<TextView>(R.id.tvInfoTitle)?.text = title
+        
+        val scrollView = d.findViewById<View>(R.id.scrollViewText)
+        val tvBody = d.findViewById<TextView>(R.id.tvInfoBody)
+
+        scrollView?.visibility = View.VISIBLE
+        tvBody?.text = content
+
+        val btnClose = d.findViewById<Button>(R.id.btnInfoClose)
+        btnClose?.text = LanguageManager.tr("إغلاق", "Close")
+        btnClose?.setOnClickListener { 
+            SoundManager.playClick()
+            d.dismiss() 
+        }
+        d.show()
+    }
+
+    fun showWeaponsDialog(activity: Activity) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_weapons)
+        
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("ورشة الحدادة", "Blacksmith Workshop")
+        d.findViewById<TextView>(R.id.tvWeaponsInfo)?.text = LanguageManager.tr("اصنع وطوّر الأسلحة الأسطورية لتعزيز قوة الفيلق!", "Forge and upgrade legendary weapons to boost your legion's power!")
+        d.findViewById<Button>(R.id.btnClose)?.apply {
+            text = LanguageManager.tr("إغلاق", "Close")
+            setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        }
+        
+        val container = d.findViewById<LinearLayout>(R.id.layoutWeaponsContainer)
+        val inflater = LayoutInflater.from(activity)
+        val handler = Handler(Looper.getMainLooper())
+        val weaponUpdateCallbacks = mutableMapOf<Int, Runnable>()
+        d.setOnDismissListener {
+            weaponUpdateCallbacks.values.forEach(handler::removeCallbacks)
+            weaponUpdateCallbacks.clear()
+        }
+
+        container?.removeAllViews()
+            
+        GameState.arsenal.forEach { weapon ->
+            val view = inflater.inflate(R.layout.item_weapon, container, false)
+            val imgIcon = view.findViewById<ImageView>(R.id.imgWeaponIcon); imgIcon.setImageResource(weapon.iconResId)
+            val tvWeaponName = view.findViewById<TextView>(R.id.tvWeaponName)
+            val tvWeaponPower = view.findViewById<TextView>(R.id.tvWeaponPower)
+            val tvWeaponCost = view.findViewById<TextView>(R.id.tvWeaponCost)
+            val btnAction = view.findViewById<Button>(R.id.btnUpgradeWeapon)
+
+            fun updateWeaponItemUI() {
+                val rarityName = when(weapon.rarity) { 
+                    Rarity.COMMON -> LanguageManager.tr("شائع", "Common")
+                    Rarity.RARE -> LanguageManager.tr("نادر", "Rare")
+                    Rarity.LEGENDARY -> LanguageManager.tr("أسطوري", "Legendary")
+                }
+                val rarityColor = when(weapon.rarity) { Rarity.COMMON -> "#BDC3C7"; Rarity.RARE -> "#3498DB"; Rarity.LEGENDARY -> "#9B59B6" }
+                
+                tvWeaponName.apply { 
+                    text = LanguageManager.tr("${weapon.name} (مستوى ${weapon.level})", "${weapon.name} (Lv. ${weapon.level})")
+                    setTextColor(Color.parseColor(rarityColor)) 
+                }
+                
+                val atkBuffPercent = (weapon.getCurrentAttackBuff() * 100).toInt()
+                val defBuffPercent = (weapon.getCurrentDefenseBuff() * 100).toInt()
+                tvWeaponPower.text = LanguageManager.tr("هجوم: +$atkBuffPercent% | دفاع: +$defBuffPercent%", "ATK: +$atkBuffPercent% | DEF: +$defBuffPercent%")
+                
+                tvWeaponCost.text = LanguageManager.tr("التكلفة: ${formatResourceNumber(weapon.getCostIron())} حديد + ${formatResourceNumber(weapon.getCostGold())} ذهب", "Cost: ${formatResourceNumber(weapon.getCostIron())} Iron + ${formatResourceNumber(weapon.getCostGold())} Gold")
+                
+                if (weapon.isUpgrading) {
+                    val remaining = weapon.upgradeEndTime - System.currentTimeMillis()
+                    if (remaining > 0) {
+                        btnAction.text = formatTimeMillis(remaining); btnAction.setTextColor(Color.parseColor("#F4D03F"))
+                        
+                        btnAction.setOnClickListener { 
+                            SoundManager.playClick()
+                            showSpeedupDialog(activity, null, weapon) 
+                        }
+                        
+                        weaponUpdateCallbacks.remove(weapon.id)?.let(handler::removeCallbacks)
+                        val timer = Runnable { updateWeaponItemUI() }
+                        weaponUpdateCallbacks[weapon.id] = timer
+                        handler.postDelayed(timer, 1000)
+                    } else { 
+                        weapon.isUpgrading = false; weapon.level++; GameState.calculatePower(); GameState.saveGameData(activity)
+                        updateWeaponItemUI() 
+                    }
+                } else {
+                    btnAction.text = if (weapon.isOwned) LanguageManager.tr("ترقية", "Upgrade") else LanguageManager.tr("صناعة", "Forge")
+                    btnAction.setTextColor(Color.WHITE)
+                    
+                    btnAction.setOnClickListener {
+                        val costIron = weapon.getCostIron()
+                        val costGold = weapon.getCostGold()
+                        
+                        if (GameState.totalIron >= costIron && GameState.totalGold >= costGold) {
+                            SoundManager.playBlacksmith()
+                            GameState.totalIron -= costIron; GameState.totalGold -= costGold
+                            
+                            weapon.isOwned = true
+                            weapon.isUpgrading = true
+                            weapon.totalUpgradeTime = weapon.getUpgradeTimeSeconds() * 1000
+                            weapon.upgradeEndTime = System.currentTimeMillis() + weapon.totalUpgradeTime
+                            
+                            GameState.addQuestProgress(QuestType.UPGRADE_WEAPON, 1)
+
+                            updateUI(activity)
+                            GameState.saveGameData(activity)
+                            
+                            updateWeaponItemUI()
+                            
+                            LocalNotificationManager.scheduleNotification(activity, 5000 + weapon.id, LanguageManager.tr("الحدادة", "Blacksmith"), LanguageManager.tr("تم الانتهاء من تجهيز سلاح ${weapon.name}!", "Forging of ${weapon.name} completed!"), weapon.totalUpgradeTime)
+                        } else { 
+                            SoundManager.playClick()
+                            showGameMessage(activity, LanguageManager.tr("موارد غير كافية", "Insufficient Resources"), LanguageManager.tr("تنقصك الموارد لصناعة أو ترقية السلاح!", "Not enough resources to forge or upgrade weapon!"), R.drawable.ic_resource_iron) 
+                        }
+                    }
+                }
+            }
+            
+            updateWeaponItemUI()
+            container?.addView(view)
+        }
+        d.show()
+    }
+
+    fun showHeroSelectorDialog(activity: Activity, onSelected: (Hero) -> Unit) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_quests) 
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("اختر بطلاً", "Select a Hero")
+        d.findViewById<Button>(R.id.btnClose)?.text = LanguageManager.tr("إغلاق", "Close")
+        val container = d.findViewById<LinearLayout>(R.id.layoutQuestsContainer); container?.removeAllViews()
+
+        val availableHeroes = GameState.myHeroes.filter { it.isUnlocked }
+        if (availableHeroes.isEmpty()) {
+            val tv = TextView(activity).apply { text = LanguageManager.tr("لا أبطال متاحين!", "No heroes available!"); setTextColor(Color.GRAY); textSize = 14f; setPadding(20,20,20,20) }
+            container?.addView(tv)
+        } else {
+            availableHeroes.forEach { hero ->
+                val btn = Button(activity).apply {
+                    val statusText = if (GameState.isHeroBusy(hero.id)) LanguageManager.tr(" (مشغول)", " (Busy)") else ""
+                    val atkBuffPercent = (hero.getCurrentAttackBuff() * 100).toInt()
+                    text = "${hero.name} (${LanguageManager.tr("هجوم", "ATK")} +$atkBuffPercent%)$statusText"
+                    
+                    if (GameState.isHeroBusy(hero.id)) {
+                        setTextColor(Color.GRAY); setBackgroundResource(R.drawable.bg_inner_frame)
+                    } else {
+                        setTextColor(Color.WHITE); setBackgroundResource(R.drawable.bg_btn_gold_border)
+                        setOnClickListener { SoundManager.playClick(); onSelected(hero); d.dismiss() }
+                    }
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 10, 0, 10) }
+                }
+                container?.addView(btn)
+            }
+        }
+        d.findViewById<View>(R.id.btnClose)?.setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        d.show()
+    }
+
+    fun showWeaponSelectorDialog(activity: Activity, onSelected: (Weapon) -> Unit) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_quests) 
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("اختر سلاحاً", "Select a Weapon")
+        d.findViewById<Button>(R.id.btnClose)?.text = LanguageManager.tr("إغلاق", "Close")
+        val container = d.findViewById<LinearLayout>(R.id.layoutQuestsContainer); container?.removeAllViews()
+
+        val availableWeapons = GameState.arsenal.filter { it.isOwned } 
+        if (availableWeapons.isEmpty()) {
+            val tv = TextView(activity).apply { text = LanguageManager.tr("لا أسلحة متاحة!", "No weapons available!"); setTextColor(Color.GRAY); textSize = 14f; setPadding(20,20,20,20) }
+            container?.addView(tv)
+        } else {
+            availableWeapons.forEach { weapon ->
+                val btn = Button(activity).apply {
+                    val statusText = if (GameState.isWeaponBusy(weapon.id)) LanguageManager.tr(" (مشغول)", " (Busy)") else ""
+                    val atkBuffPercent = (weapon.getCurrentAttackBuff() * 100).toInt()
+                    text = "${weapon.name} (${LanguageManager.tr("هجوم", "ATK")} +$atkBuffPercent%)$statusText"
+                    
+                    if (GameState.isWeaponBusy(weapon.id)) {
+                        setTextColor(Color.GRAY); setBackgroundResource(R.drawable.bg_inner_frame)
+                    } else {
+                        setTextColor(Color.WHITE); setBackgroundResource(R.drawable.bg_btn_gold_border)
+                        setOnClickListener { SoundManager.playClick(); onSelected(weapon); d.dismiss() }
+                    }
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 10, 0, 10) }
+                }
+                container?.addView(btn)
+            }
+        }
+        d.findViewById<View>(R.id.btnClose)?.setOnClickListener { SoundManager.playClick(); d.dismiss() }
+        d.show()
+    }
+
+    fun showFormationDialog(activity: Activity) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_formation)
+        
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("تجهيز الفيلق الملكي (الدفاع/الهجوم)", "Prepare Royal Legion (Def/Atk)")
+        d.findViewById<TextView>(R.id.tvHeroesLabel)?.text = LanguageManager.tr("أبطال الفيلق", "Legion Heroes")
+        d.findViewById<TextView>(R.id.tvLockHero2)?.text = LanguageManager.tr("قلعة 5", "Castle 5")
+        d.findViewById<TextView>(R.id.tvLockHero3)?.text = LanguageManager.tr("قلعة 10", "Castle 10")
+        d.findViewById<TextView>(R.id.tvLockHero4)?.text = LanguageManager.tr("قلعة 15", "Castle 15")
+        d.findViewById<TextView>(R.id.tvWeaponsLabel)?.text = LanguageManager.tr("ترسانة الفيلق (الأسلحة)", "Legion Arsenal (Weapons)")
+        d.findViewById<TextView>(R.id.tvLockWeapon2)?.text = LanguageManager.tr("قلعة 5", "Castle 5")
+        d.findViewById<TextView>(R.id.tvLockWeapon3)?.text = LanguageManager.tr("قلعة 10", "Castle 10")
+        d.findViewById<TextView>(R.id.tvLockWeapon4)?.text = LanguageManager.tr("قلعة 15", "Castle 15")
+        d.findViewById<TextView>(R.id.tvTroopsTitle)?.text = LanguageManager.tr("قوات الفيلق الأساسية", "Basic Legion Troops")
+        d.findViewById<TextView>(R.id.tvInfantryLabel)?.text = LanguageManager.tr("المشاة 🛡️", "Infantry 🛡️")
+        d.findViewById<TextView>(R.id.tvCavalryLabel)?.text = LanguageManager.tr("الفرسان 🐎", "Cavalry 🐎")
+        d.findViewById<Button>(R.id.btnSaveFormation)?.text = LanguageManager.tr("موافق", "OK")
+        d.findViewById<Button>(R.id.btnClose)?.text = LanguageManager.tr("إلغاء الأمر", "Cancel Order")
+        
+        val castleLevel = GameState.myPlots.find { it.idCode == "CASTLE" }?.level ?: 1
+        val tvPower = d.findViewById<TextView>(R.id.tvFormationPower)
+
+        d.findViewById<SeekBar>(R.id.seekFormationInfantry)?.visibility = View.GONE
+        d.findViewById<TextView>(R.id.tvFormationInfantryMax)?.visibility = View.GONE
+        d.findViewById<TextView>(R.id.tvFormationInfantrySelected)?.visibility = View.GONE
+        d.findViewById<SeekBar>(R.id.seekFormationCavalry)?.visibility = View.GONE
+        d.findViewById<TextView>(R.id.tvFormationCavalryMax)?.visibility = View.GONE
+        d.findViewById<TextView>(R.id.tvFormationCavalrySelected)?.visibility = View.GONE
+        
+        val tvInfo = d.findViewById<TextView>(R.id.tvDialogInfo)
+        if (tvInfo != null) tvInfo.text = LanguageManager.tr("اختر قادة الدفاع والأسلحة.\nالمدينة محمية بكل الجنود السالمين المتواجدين فيها تلقائياً.", "Choose defense heroes and weapons.\nThe city is defended automatically by all available healthy troops.")
+
+        val heroSlots = listOf(Triple(d.findViewById<FrameLayout>(R.id.slotHero1), d.findViewById<ImageView>(R.id.imgHero1), d.findViewById<ImageView>(R.id.imgAddHero1)), Triple(d.findViewById<FrameLayout>(R.id.slotHero2), d.findViewById<ImageView>(R.id.imgHero2), d.findViewById<ImageView>(R.id.imgAddHero2)), Triple(d.findViewById<FrameLayout>(R.id.slotHero3), d.findViewById<ImageView>(R.id.imgHero3), d.findViewById<ImageView>(R.id.imgAddHero3)), Triple(d.findViewById<FrameLayout>(R.id.slotHero4), d.findViewById<ImageView>(R.id.imgHero4), d.findViewById<ImageView>(R.id.imgAddHero4)))
+        val lockHeroes = listOf(null, d.findViewById<View>(R.id.layoutLockHero2), d.findViewById<View>(R.id.layoutLockHero3), d.findViewById<View>(R.id.layoutLockHero4))
+        val weaponSlots = listOf(Triple(d.findViewById<FrameLayout>(R.id.slotWeapon1), d.findViewById<ImageView>(R.id.imgWeapon1), d.findViewById<ImageView>(R.id.imgAddWeapon1)), Triple(d.findViewById<FrameLayout>(R.id.slotWeapon2), d.findViewById<ImageView>(R.id.imgWeapon2), d.findViewById<ImageView>(R.id.imgAddWeapon2)), Triple(d.findViewById<FrameLayout>(R.id.slotWeapon3), d.findViewById<ImageView>(R.id.imgWeapon3), d.findViewById<ImageView>(R.id.imgAddWeapon3)), Triple(d.findViewById<FrameLayout>(R.id.slotWeapon4), d.findViewById<ImageView>(R.id.imgWeapon4), d.findViewById<ImageView>(R.id.imgAddWeapon4)))
+        val lockWeapons = listOf(null, d.findViewById<View>(R.id.layoutLockWeapon2), d.findViewById<View>(R.id.layoutLockWeapon3), d.findViewById<View>(R.id.layoutLockWeapon4))
+        val unlockLevels = listOf(1, 5, 10, 15)
+
+        fun updateFormationPower() {
+            var heroDefBuff = 0.0; var wpDefBuff = 0.0
+            GameState.myHeroes.filter { it.isUnlocked && it.isEquipped }.forEach { heroDefBuff += it.getCurrentDefenseBuff() }
+            GameState.arsenal.filter { it.isOwned && it.isEquipped }.forEach { wpDefBuff += it.getCurrentDefenseBuff() }
+            val totalDefBuff = 1.0 + heroDefBuff + wpDefBuff
+            
+            var baseDef = 0.0
+            GameState.playerTroops.forEach { 
+                baseDef += it.count * GameState.getTroopStats(it.type, it.tier).baseDef 
+            }
+            
+            val totalPower = (baseDef * totalDefBuff).toLong()
+            tvPower?.text = LanguageManager.tr("قوة الدفاع الإجمالية: 🛡️ 0", "Total Defense Power: 🛡️ 0").replace("0", formatResourceNumber(totalPower))
+        }
+
+        fun refreshFormationUI() {
+            updateFormationPower()
+            val equippedHeroes = GameState.myHeroes.filter { it.isUnlocked && it.isEquipped }; val equippedWeapons = GameState.arsenal.filter { it.isOwned && it.isEquipped }
+
+            for (i in 0..3) {
+                val (slot, imgFull, imgAdd) = heroSlots[i]; val lock = lockHeroes[i]; val reqLevel = unlockLevels[i]
+                if (castleLevel < reqLevel) { lock?.visibility = View.VISIBLE; imgFull?.visibility = View.GONE; imgAdd?.visibility = View.GONE; slot?.setOnClickListener { SoundManager.playClick(); showGameMessage(activity, LanguageManager.tr("مقفلة", "Locked"), LanguageManager.tr("تحتاج قلعة $reqLevel لفتح الخانة!", "Need Castle level $reqLevel to unlock!"), R.drawable.ic_settings_gear) } } 
+                else { lock?.visibility = View.GONE; if (i < equippedHeroes.size) { imgFull?.visibility = View.VISIBLE; imgAdd?.visibility = View.GONE; val hero = equippedHeroes[i]; imgFull?.setImageResource(hero.iconResId); slot?.setOnClickListener { SoundManager.playClick(); hero.isEquipped = false; GameState.saveGameData(activity); refreshFormationUI() } } 
+                else { imgFull?.visibility = View.GONE; imgAdd?.visibility = View.VISIBLE; slot?.setOnClickListener { SoundManager.playClick(); showHeroSelectorDialog(activity) { selectedHero -> selectedHero.isEquipped = true; GameState.saveGameData(activity); refreshFormationUI() } } } }
+            }
+
+            for (i in 0..3) {
+                val (slot, imgFull, imgAdd) = weaponSlots[i]; val lock = lockWeapons[i]; val reqLevel = unlockLevels[i]
+                if (castleLevel < reqLevel) { lock?.visibility = View.VISIBLE; imgFull?.visibility = View.GONE; imgAdd?.visibility = View.GONE; slot?.setOnClickListener { SoundManager.playClick(); showGameMessage(activity, LanguageManager.tr("مقفلة", "Locked"), LanguageManager.tr("تحتاج قلعة $reqLevel لفتح الخانة!", "Need Castle level $reqLevel to unlock!"), R.drawable.ic_settings_gear) } } 
+                else { lock?.visibility = View.GONE; if (i < equippedWeapons.size) { imgFull?.visibility = View.VISIBLE; imgAdd?.visibility = View.GONE; val weapon = equippedWeapons[i]; imgFull?.setImageResource(weapon.iconResId); slot?.setOnClickListener { SoundManager.playClick(); weapon.isEquipped = false; GameState.saveGameData(activity); refreshFormationUI() } } 
+                else { imgFull?.visibility = View.GONE; imgAdd?.visibility = View.VISIBLE; slot?.setOnClickListener { SoundManager.playClick(); showWeaponSelectorDialog(activity) { selectedWeapon -> selectedWeapon.isEquipped = true; GameState.saveGameData(activity); refreshFormationUI() } } } }
+            }
+        }
+        refreshFormationUI()
+
+        val btnSave = d.findViewById<Button>(R.id.btnSaveFormation)
+        btnSave?.setOnClickListener { 
+            SoundManager.playClick()
+            showGameMessage(activity, LanguageManager.tr("التشكيلة جاهزة", "Formation Ready"), LanguageManager.tr("تم حفظ التشكيلة الدفاعية بنجاح!", "Defensive formation saved successfully!"), R.drawable.ic_ui_formation)
+            updateUI(activity)
+            d.dismiss() 
+        }
+        
+        val btnClose = d.findViewById<Button>(R.id.btnClose)
+        btnClose?.setOnClickListener { SoundManager.playClick(); d.dismiss() }
+
+        d.setOnDismissListener {
+            if (GameState.tutorialStep == 17 && activity is MainActivity) {
+                GameState.tutorialStep = 18; GameState.saveGameData(activity); activity.checkAndRunSpotlightTutorial()
+            }
+        }
+        d.show()
+    }
+
+    fun showForceUpdateDialog(activity: Activity, message: String, url: String) {
+        SoundManager.playWindowOpen()
+        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        d.setContentView(R.layout.dialog_game_message)
+        d.setCancelable(false) 
+        
+        d.findViewById<TextView>(R.id.tvMessageTitle)?.text = LanguageManager.tr("تحديث هام ⚔️", "Important Update ⚔️")
+        d.findViewById<TextView>(R.id.tvMessageBody)?.text = message
+        d.findViewById<ImageView>(R.id.imgMessageIcon)?.setImageResource(R.drawable.ic_settings_gear)
+        
+        val btnUpdate = d.findViewById<Button>(R.id.btnMessageOk)
+        btnUpdate?.text = LanguageManager.tr("تحديث اللعبة", "Update Game")
+        btnUpdate?.setBackgroundResource(R.drawable.bg_btn_gold_border)
+        
+        btnUpdate?.setOnClickListener {
+            SoundManager.playClick()
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                activity.startActivity(intent)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+        d.show()
+    }
+
+    private fun formatResourceNumber(num: Long): String = when { num >= 1_000_000 -> String.format(Locale.US, "%.1fM", num / 1_000_000.0); num >= 1_000 -> String.format(Locale.US, "%.1fK", num / 1_000.0); else -> num.toString() }
+    private fun formatTimeSec(seconds: Long): String = String.format(Locale.US, "%02d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60, seconds % 60)
+    private fun formatTimeMillis(millis: Long): String = formatTimeSec(millis / 1000)
+}
