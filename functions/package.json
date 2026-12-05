@@ -1,0 +1,20 @@
+{
+  "name": "break-the-thrones-functions",
+  "private": true,
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/security.test.cjs test/domain.test.cjs",
+    "test:emulator": "npm run build && node --test test/emulator.test.cjs"
+  },
+  "dependencies": {
+    "firebase-admin": "14.5.1",
+    "firebase-functions": "7.4.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  },
+  "main": "lib/index.js"
+}
