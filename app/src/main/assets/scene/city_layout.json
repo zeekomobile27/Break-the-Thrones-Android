@@ -1,0 +1,966 @@
+{
+  "schema_version": 2,
+  "world": {
+    "width": 900,
+    "height": 1600,
+    "units": "screen_world_px",
+    "reference_portrait_aspect": "9:16",
+    "camera": {
+      "projection": "ORTHOGRAPHIC",
+      "elevation_from_ground_degrees": 60,
+      "azimuth_from_north_degrees": 45,
+      "key_light_screen_azimuth_degrees": 315,
+      "scale_reference_px_per_meter": 100
+    }
+  },
+  "terrain": {
+    "source_size": [
+      2200,
+      2000
+    ],
+    "core_bounds": [
+      650,
+      200,
+      1550,
+      1800
+    ],
+    "world_bounds": [
+      -650,
+      -200,
+      1550,
+      1800
+    ],
+    "render_source": "tools/build_city_geometry.py"
+  },
+  "roads": [
+    {
+      "id": "north_approach",
+      "width": 38,
+      "points": [
+        [
+          450,
+          0
+        ],
+        [
+          450,
+          540
+        ]
+      ]
+    },
+    {
+      "id": "north_cross_street",
+      "width": 46,
+      "points": [
+        [
+          35,
+          560
+        ],
+        [
+          865,
+          560
+        ]
+      ]
+    },
+    {
+      "id": "mine_approach",
+      "width": 38,
+      "points": [
+        [
+          160,
+          925
+        ],
+        [
+          160,
+          1140
+        ]
+      ]
+    },
+    {
+      "id": "castle_approach",
+      "width": 48,
+      "points": [
+        [
+          450,
+          1085
+        ],
+        [
+          450,
+          1150
+        ]
+      ]
+    },
+    {
+      "id": "hospital_approach",
+      "width": 38,
+      "points": [
+        [
+          740,
+          925
+        ],
+        [
+          740,
+          1140
+        ]
+      ]
+    },
+    {
+      "id": "middle_cross_street",
+      "width": 50,
+      "points": [
+        [
+          35,
+          1145
+        ],
+        [
+          865,
+          1145
+        ]
+      ]
+    },
+    {
+      "id": "south_approach",
+      "width": 38,
+      "points": [
+        [
+          450,
+          1145
+        ],
+        [
+          450,
+          1515
+        ]
+      ]
+    },
+    {
+      "id": "south_cross_street",
+      "width": 46,
+      "points": [
+        [
+          35,
+          1515
+        ],
+        [
+          865,
+          1515
+        ]
+      ]
+    },
+    {
+      "id": "farm_entrance_lane",
+      "width": 28,
+      "points": [
+        [
+          210,
+          490
+        ],
+        [
+          210,
+          560
+        ]
+      ]
+    },
+    {
+      "id": "barracks_entrance_lane",
+      "width": 28,
+      "points": [
+        [
+          690,
+          490
+        ],
+        [
+          690,
+          560
+        ]
+      ]
+    },
+    {
+      "id": "gold_entrance_lane",
+      "width": 28,
+      "points": [
+        [
+          210,
+          1460
+        ],
+        [
+          210,
+          1515
+        ]
+      ]
+    },
+    {
+      "id": "cavalry_entrance_lane",
+      "width": 28,
+      "points": [
+        [
+          690,
+          1460
+        ],
+        [
+          690,
+          1515
+        ]
+      ]
+    }
+  ],
+  "canals": [
+    {
+      "id": "east_irrigation_channel",
+      "width": 28,
+      "points": [
+        [
+          875,
+          0
+        ],
+        [
+          875,
+          2000
+        ]
+      ],
+      "bank_width": 9
+    }
+  ],
+  "bridges": [
+    {
+      "id": "north_canal_bridge",
+      "center": [
+        875,
+        560
+      ],
+      "size": [
+        72,
+        58
+      ]
+    },
+    {
+      "id": "middle_canal_bridge",
+      "center": [
+        875,
+        1145
+      ],
+      "size": [
+        80,
+        70
+      ]
+    },
+    {
+      "id": "south_canal_bridge",
+      "center": [
+        875,
+        1515
+      ],
+      "size": [
+        72,
+        58
+      ]
+    }
+  ],
+  "plazas": [
+    {
+      "id": "fountain_court",
+      "polygon": [
+        [
+          365,
+          625
+        ],
+        [
+          450,
+          590
+        ],
+        [
+          535,
+          625
+        ],
+        [
+          555,
+          700
+        ],
+        [
+          450,
+          755
+        ],
+        [
+          345,
+          700
+        ]
+      ],
+      "surface": "pale_limestone",
+      "fountain": [
+        450,
+        680
+      ]
+    }
+  ],
+  "buildings": [
+    {
+      "id": "FARM_1",
+      "world_position": [
+        210,
+        405
+      ],
+      "ground_footprint": [
+        [
+          210,
+          360
+        ],
+        [
+          318,
+          420
+        ],
+        [
+          210,
+          492
+        ],
+        [
+          102,
+          420
+        ]
+      ],
+      "ground_anchor": [
+        210,
+        490
+      ],
+      "sprite_bounds": [
+        102.0,
+        303,
+        216,
+        187
+      ],
+      "hit_area": [
+        91,
+        317,
+        238,
+        182
+      ],
+      "occlusion_bounds": [
+        102.0,
+        303,
+        216,
+        187
+      ],
+      "entrance": {
+        "position": [
+          210,
+          493
+        ],
+        "facing": "south"
+      },
+      "animation_anchors": {
+        "worker": [
+          260,
+          448
+        ],
+        "field": [
+          210,
+          420
+        ],
+        "smoke": [
+          270,
+          315
+        ],
+        "flag": [
+          145,
+          260
+        ]
+      }
+    },
+    {
+      "id": "BARRACKS_1",
+      "world_position": [
+        690,
+        405
+      ],
+      "ground_footprint": [
+        [
+          690,
+          360
+        ],
+        [
+          798,
+          420
+        ],
+        [
+          690,
+          492
+        ],
+        [
+          582,
+          420
+        ]
+      ],
+      "ground_anchor": [
+        690,
+        490
+      ],
+      "sprite_bounds": [
+        582.0,
+        321,
+        216,
+        169
+      ],
+      "hit_area": [
+        571,
+        317,
+        238,
+        182
+      ],
+      "occlusion_bounds": [
+        582.0,
+        321,
+        216,
+        169
+      ],
+      "entrance": {
+        "position": [
+          690,
+          493
+        ],
+        "facing": "south"
+      },
+      "animation_anchors": {
+        "guard": [
+          690,
+          485
+        ],
+        "flag": [
+          690,
+          245
+        ],
+        "smoke": [
+          735,
+          315
+        ]
+      }
+    },
+    {
+      "id": "MINE_1",
+      "world_position": [
+        160,
+        855
+      ],
+      "ground_footprint": [
+        [
+          160,
+          810
+        ],
+        [
+          265,
+          870
+        ],
+        [
+          160,
+          938
+        ],
+        [
+          55,
+          870
+        ]
+      ],
+      "ground_anchor": [
+        160,
+        930
+      ],
+      "sprite_bounds": [
+        56.0,
+        759,
+        208,
+        171
+      ],
+      "hit_area": [
+        55,
+        755,
+        210,
+        190
+      ],
+      "occlusion_bounds": [
+        56.0,
+        759,
+        208,
+        171
+      ],
+      "entrance": {
+        "position": [
+          160,
+          934
+        ],
+        "facing": "south"
+      },
+      "animation_anchors": {
+        "worker": [
+          220,
+          912
+        ],
+        "forge": [
+          220,
+          865
+        ],
+        "smoke": [
+          235,
+          720
+        ],
+        "sparks": [
+          236,
+          874
+        ]
+      }
+    },
+    {
+      "id": "CASTLE",
+      "world_position": [
+        450,
+        950
+      ],
+      "ground_footprint": [
+        [
+          450,
+          835
+        ],
+        [
+          628,
+          945
+        ],
+        [
+          450,
+          1080
+        ],
+        [
+          272,
+          945
+        ]
+      ],
+      "ground_anchor": [
+        450,
+        1090
+      ],
+      "sprite_bounds": [
+        225.0,
+        640,
+        450,
+        450
+      ],
+      "hit_area": [
+        267,
+        720,
+        366,
+        370
+      ],
+      "occlusion_bounds": [
+        225.0,
+        640,
+        450,
+        450
+      ],
+      "entrance": {
+        "position": [
+          450,
+          1092
+        ],
+        "facing": "south"
+      },
+      "animation_anchors": {
+        "guard": [
+          450,
+          1080
+        ],
+        "flag": [
+          450,
+          650
+        ],
+        "construction": [
+          450,
+          1010
+        ],
+        "event": [
+          450,
+          580
+        ]
+      }
+    },
+    {
+      "id": "HOSPITAL",
+      "world_position": [
+        740,
+        855
+      ],
+      "ground_footprint": [
+        [
+          740,
+          810
+        ],
+        [
+          845,
+          870
+        ],
+        [
+          740,
+          938
+        ],
+        [
+          635,
+          870
+        ]
+      ],
+      "ground_anchor": [
+        740,
+        930
+      ],
+      "sprite_bounds": [
+        636.0,
+        760,
+        208,
+        170
+      ],
+      "hit_area": [
+        635,
+        755,
+        210,
+        190
+      ],
+      "occlusion_bounds": [
+        636.0,
+        760,
+        208,
+        170
+      ],
+      "entrance": {
+        "position": [
+          740,
+          934
+        ],
+        "facing": "south"
+      },
+      "animation_anchors": {
+        "healer": [
+          790,
+          910
+        ],
+        "flag": [
+          740,
+          685
+        ]
+      }
+    },
+    {
+      "id": "GOLD_1",
+      "world_position": [
+        210,
+        1385
+      ],
+      "ground_footprint": [
+        [
+          210,
+          1335
+        ],
+        [
+          318,
+          1395
+        ],
+        [
+          210,
+          1466
+        ],
+        [
+          102,
+          1395
+        ]
+      ],
+      "ground_anchor": [
+        210,
+        1460
+      ],
+      "sprite_bounds": [
+        102.0,
+        1281,
+        216,
+        179
+      ],
+      "hit_area": [
+        91,
+        1275,
+        238,
+        188
+      ],
+      "occlusion_bounds": [
+        102.0,
+        1281,
+        216,
+        179
+      ],
+      "entrance": {
+        "position": [
+          210,
+          1463
+        ],
+        "facing": "south"
+      },
+      "animation_anchors": {
+        "miner": [
+          260,
+          1432
+        ],
+        "ore": [
+          190,
+          1385
+        ],
+        "smoke": [
+          160,
+          1245
+        ]
+      }
+    },
+    {
+      "id": "BARRACKS_2",
+      "world_position": [
+        690,
+        1385
+      ],
+      "ground_footprint": [
+        [
+          690,
+          1335
+        ],
+        [
+          798,
+          1395
+        ],
+        [
+          690,
+          1466
+        ],
+        [
+          582,
+          1395
+        ]
+      ],
+      "ground_anchor": [
+        690,
+        1460
+      ],
+      "sprite_bounds": [
+        582.0,
+        1290,
+        216,
+        170
+      ],
+      "hit_area": [
+        571,
+        1275,
+        238,
+        188
+      ],
+      "occlusion_bounds": [
+        582.0,
+        1290,
+        216,
+        170
+      ],
+      "entrance": {
+        "position": [
+          690,
+          1463
+        ],
+        "facing": "south"
+      },
+      "animation_anchors": {
+        "guard": [
+          690,
+          1450
+        ],
+        "horse": [
+          720,
+          1428
+        ],
+        "flag": [
+          690,
+          1205
+        ]
+      }
+    }
+  ],
+  "decorations": {
+    "trees": [
+      [
+        45,
+        190
+      ],
+      [
+        385,
+        190
+      ],
+      [
+        515,
+        190
+      ],
+      [
+        840,
+        200
+      ],
+      [
+        42,
+        735
+      ],
+      [
+        860,
+        745
+      ],
+      [
+        40,
+        1250
+      ],
+      [
+        860,
+        1270
+      ],
+      [
+        365,
+        1330
+      ],
+      [
+        520,
+        1330
+      ]
+    ],
+    "lanterns": [
+      [
+        330,
+        560
+      ],
+      [
+        570,
+        560
+      ],
+      [
+        330,
+        1145
+      ],
+      [
+        570,
+        1145
+      ],
+      [
+        330,
+        1515
+      ],
+      [
+        570,
+        1515
+      ]
+    ],
+    "garden_beds": [
+      [
+        40,
+        275,
+        70,
+        160
+      ],
+      [
+        790,
+        265,
+        70,
+        170
+      ],
+      [
+        30,
+        1010,
+        60,
+        110
+      ],
+      [
+        810,
+        1010,
+        60,
+        110
+      ],
+      [
+        350,
+        1280,
+        75,
+        70
+      ],
+      [
+        475,
+        1280,
+        75,
+        70
+      ]
+    ]
+  },
+  "navigation": {
+    "walkable_paths": [
+      {
+        "road": "north_approach"
+      },
+      {
+        "road": "north_cross_street"
+      },
+      {
+        "road": "mine_approach"
+      },
+      {
+        "road": "castle_approach"
+      },
+      {
+        "road": "hospital_approach"
+      },
+      {
+        "road": "middle_cross_street"
+      },
+      {
+        "road": "south_approach"
+      },
+      {
+        "road": "south_cross_street"
+      },
+      {
+        "road": "farm_entrance_lane"
+      },
+      {
+        "road": "barracks_entrance_lane"
+      },
+      {
+        "road": "gold_entrance_lane"
+      },
+      {
+        "road": "cavalry_entrance_lane"
+      }
+    ],
+    "non_walkable": [
+      "building_footprints",
+      "east_irrigation_channel",
+      "fountain_court"
+    ],
+    "route_nodes": [
+      [
+        450,
+        0
+      ],
+      [
+        210,
+        560
+      ],
+      [
+        690,
+        560
+      ],
+      [
+        160,
+        1145
+      ],
+      [
+        450,
+        1145
+      ],
+      [
+        740,
+        1145
+      ],
+      [
+        210,
+        1515
+      ],
+      [
+        690,
+        1515
+      ]
+    ]
+  }
+}
