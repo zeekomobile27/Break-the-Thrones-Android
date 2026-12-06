@@ -8,11 +8,11 @@ if (hasAnyFirebaseConfig) {
     pluginManager.apply("com.google.firebase.crashlytics")
 }
 
-fun gradleStringProperty(name: String): String =
-    (findProperty(name) as? String).orEmpty().replace("\\", "\\\\").replace("\"", "\\\"")
-
-val productionLevelPlayAppKey = gradleStringProperty("productionLevelPlayAppKey")
-val productionRewardedAdUnitId = gradleStringProperty("productionRewardedAdUnitId")
+// Optional LevelPlay configuration. Leave BOTH empty until app-specific IDs are available.
+// The game builds normally; RewardedAdsManager skips ad initialization when either is empty.
+// Enter your own LevelPlay App Key and Rewarded Ad Unit ID here before enabling ads.
+val productionLevelPlayAppKey = ""
+val productionRewardedAdUnitId = ""
 val releaseKeystorePath = System.getenv("ANDROID_SIGNING_STORE_FILE").orEmpty()
 val releaseKeystorePassword = System.getenv("ANDROID_SIGNING_STORE_PASSWORD").orEmpty()
 val releaseKeyAlias = System.getenv("ANDROID_SIGNING_KEY_ALIAS").orEmpty()
@@ -124,8 +124,6 @@ val verifyProductionReleaseConfig by tasks.registering {
     doLast {
         val missing = buildList {
             if (!file("google-services.json").isFile) add("app/google-services.json")
-            if (productionLevelPlayAppKey.isBlank()) add("-PproductionLevelPlayAppKey")
-            if (productionRewardedAdUnitId.isBlank()) add("-PproductionRewardedAdUnitId")
             if (releaseKeystorePath.isBlank() || !file(releaseKeystorePath).isFile) add("ANDROID_SIGNING_STORE_FILE")
             if (releaseKeystorePassword.isBlank()) add("ANDROID_SIGNING_STORE_PASSWORD")
             if (releaseKeyAlias.isBlank()) add("ANDROID_SIGNING_KEY_ALIAS")
