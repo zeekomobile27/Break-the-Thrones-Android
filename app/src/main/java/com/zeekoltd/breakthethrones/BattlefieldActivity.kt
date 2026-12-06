@@ -28,6 +28,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import com.zeekoltd.breakthethrones.scene.WorldSceneView
 import java.util.Locale
 import kotlin.random.Random
 
@@ -43,6 +44,8 @@ class BattlefieldActivity : AppCompatActivity() {
     private lateinit var imgMainPlayerAvatar: ImageView
     
     private lateinit var imgImperialGate: ImageView
+    private var battlefieldScene: WorldSceneView? = null
+    private val battlefieldBackdropId: Int = R.drawable.world_map_terrain
     
     private val gameHandler = Handler(Looper.getMainLooper())
     private var isActivityResumed = false
@@ -81,6 +84,7 @@ class BattlefieldActivity : AppCompatActivity() {
         GameState.calculatePower()
         updateHudUI()
         renderBattlefield()
+        installBattlefieldScene()
         startGameLoop()
         
         TransitionHelper.openGate(this, imgImperialGate)
@@ -111,6 +115,7 @@ class BattlefieldActivity : AppCompatActivity() {
         updateHudUI()
         updateAvatarImage() 
         renderBattlefield()
+        battlefieldScene?.start()
         SoundManager.playBGM(this, R.raw.bgm_arena) 
         
         gameHandler.post { 
@@ -122,6 +127,7 @@ class BattlefieldActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         isActivityResumed = false
+        battlefieldScene?.stop()
         GameState.saveGameData(this)
         
         SoundManager.pauseBGM()
@@ -131,6 +137,8 @@ class BattlefieldActivity : AppCompatActivity() {
         gameHandler.removeCallbacksAndMessages(null)
         listOf(goldAnimator, ironAnimator, wheatAnimator, powerAnimator).forEach { it?.cancel() }
         findViewById<View>(android.R.id.content)?.clearAnimation()
+        battlefieldScene?.release()
+        battlefieldScene = null
         super.onDestroy()
         isActivityResumed = false
     }
@@ -155,16 +163,37 @@ class BattlefieldActivity : AppCompatActivity() {
 
         imgImperialGate = findViewById(R.id.imgImperialGate)
 
-        val bgArray = arrayOf(
-            resources.getIdentifier("bg_battlefield_1", "drawable", packageName),
-            resources.getIdentifier("bg_battlefield_2", "drawable", packageName),
-            resources.getIdentifier("bg_battlefield_3", "drawable", packageName)
-        )
-        val bgIndex = (GameState.currentRegionLevel - 1) % bgArray.size
-        val selectedBg = if (bgArray[bgIndex] != 0) bgArray[bgIndex] else R.drawable.bg_mobs_city_isometric
-        imgBattlefieldBackground.setImageResource(selectedBg)
+        imgBattlefieldBackground.setImageResource(battlefieldBackdropId)
         
         updateAvatarImage()
+    }
+
+    /** Uses the shared 60-degree world camera and keeps legacy node callbacks accessible. */
+    private fun installBattlefieldScene() {
+        val host = findViewById<androidx.constraintlayout.widget.ConstraintLayout>(R.id.mapContainer)
+        imgBattlefieldBackground.visibility = View.GONE
+        val scene = WorldSceneView(this).apply {
+            setBackdropResource(battlefieldBackdropId)
+            enableWorldMapExpansion()
+            setQuality(com.zeekoltd.breakthethrones.scene.SceneQuality.MEDIUM)
+        }
+        battlefieldScene = scene
+        val params = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ).apply {
+            topToTop = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+            bottomToBottom = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+            startToStart = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+            endToEnd = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+        }
+        host.addView(scene, 0, params)
+        val slots = (0 until 8).mapNotNull { index ->
+            val slot = findViewById<FrameLayout>(resources.getIdentifier("nodeSlot$index", "id", packageName)) ?: return@mapNotNull null
+            slot.setOnTouchListener { source, event -> scene.handleSceneGesture(event, source) }
+            slot.id
+        }
+        scene.bindExternalViews(host, slots)
+        scene.start()
     }
     
     private fun updateAvatarImage() {

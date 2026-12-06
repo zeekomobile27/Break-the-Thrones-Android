@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.pow
 import kotlin.random.Random
+import com.zeekoltd.breakthethrones.scene.WorldSceneView
 
 class ArenaActivity : AppCompatActivity() {
 
@@ -55,6 +56,7 @@ class ArenaActivity : AppCompatActivity() {
     private lateinit var layoutAttackPrompt: View
     
     private lateinit var imgImperialGate: ImageView
+    private var arenaScene: WorldSceneView? = null
 
     private val arenaHandler = Handler(Looper.getMainLooper())
     private val REGEN_TIME_MS = 3600000L 
@@ -70,6 +72,7 @@ class ArenaActivity : AppCompatActivity() {
         EdgeToEdge.install(this)
 
         initViews()
+        installArenaScene()
         setupActionListeners()
         startArenaLoop()
         
@@ -101,6 +104,7 @@ class ArenaActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         isActivityResumed = true
+        arenaScene?.start()
         GameState.onAppResume(this)
         
         GameState.calculatePower()
@@ -117,6 +121,7 @@ class ArenaActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         isActivityResumed = false
+        arenaScene?.stop()
         GameState.onAppPause()
         GameState.saveGameData(this)
         
@@ -128,6 +133,8 @@ class ArenaActivity : AppCompatActivity() {
         isActivityResumed = false
         arenaHandler.removeCallbacksAndMessages(null)
         findViewById<View>(android.R.id.content)?.clearAnimation()
+        arenaScene?.release()
+        arenaScene = null
     }
     
     private fun registerBackHandler() {
@@ -152,6 +159,40 @@ class ArenaActivity : AppCompatActivity() {
         imgArenaBackground = findViewById(R.id.imgArenaBackground); layoutAttackPrompt = findViewById(R.id.layoutAttackPrompt)
         
         imgImperialGate = findViewById(R.id.imgImperialGate)
+        if (layoutGhostCastle is FrameLayout && layoutGhostCastle.findViewWithTag<View>("phase1_arena_castle") == null) {
+            val castle = ImageView(this).apply {
+                tag = "phase1_arena_castle"
+                setImageResource(R.drawable.ic_castle_default)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                isClickable = false
+                isFocusable = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            (layoutGhostCastle as FrameLayout).addView(castle, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+        }
+    }
+
+    private fun installArenaScene() {
+        val root = (findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as? androidx.constraintlayout.widget.ConstraintLayout)
+            ?: return
+        imgArenaBackground.visibility = View.GONE
+        val scene = WorldSceneView(this).apply {
+            setBackdropOnly(R.drawable.bg_arena_battlefield)
+            contentDescription = LanguageManager.tr("ساحة المعركة", "Battle arena")
+        }
+        arenaScene = scene
+        val params = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ).apply {
+            topToTop = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+            bottomToBottom = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+            startToStart = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+            endToEnd = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+        }
+        root.addView(scene, 0, params)
+        scene.start()
     }
 
     private fun setupActionListeners() {

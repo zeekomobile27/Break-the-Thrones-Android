@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -22,6 +23,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import java.util.Locale
 import kotlin.math.sin
+import com.zeekoltd.breakthethrones.scene.WorldSceneView
 
 class PalaceActivity : AppCompatActivity() {
 
@@ -37,6 +39,7 @@ class PalaceActivity : AppCompatActivity() {
     
     private lateinit var imgImperialGate: ImageView
     private var palaceWater: PalaceWaterRippleView? = null
+    private var palaceScene: WorldSceneView? = null
 
     private val gameHandler = Handler(Looper.getMainLooper())
     private var isActivityResumed = false
@@ -57,6 +60,7 @@ class PalaceActivity : AppCompatActivity() {
         EdgeToEdge.install(this)
 
         initViews()
+        installPalaceScene()
         setupActionListeners()
         
         GameState.calculatePower()
@@ -82,6 +86,7 @@ class PalaceActivity : AppCompatActivity() {
         super.onResume()
         isActivityResumed = true
         palaceWater?.start()
+        palaceScene?.start()
         GameState.onAppResume(this)
         
         val prefs = getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE)
@@ -101,6 +106,7 @@ class PalaceActivity : AppCompatActivity() {
         super.onPause()
         isActivityResumed = false
         palaceWater?.stop()
+        palaceScene?.stop()
         GameState.onAppPause()
         GameState.saveGameData(this)
         
@@ -111,6 +117,8 @@ class PalaceActivity : AppCompatActivity() {
         gameHandler.removeCallbacksAndMessages(null)
         palaceWater?.release()
         palaceWater = null
+        palaceScene?.release()
+        palaceScene = null
         findViewById<View>(android.R.id.content)?.clearAnimation()
         super.onDestroy()
         isActivityResumed = false
@@ -165,6 +173,27 @@ class PalaceActivity : AppCompatActivity() {
         container.addView(image, params)
         palaceWater = PalaceWaterRippleView(this).apply { isClickable = false; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         container.addView(palaceWater, ConstraintLayout.LayoutParams(params))
+    }
+
+    private fun installPalaceScene() {
+        val root = (findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as? ConstraintLayout)
+            ?: return
+        findViewById<ImageView>(R.id.imgPalaceBackground).visibility = View.GONE
+        val scene = WorldSceneView(this).apply {
+            setBackdropOnly(R.drawable.palace_courtyard)
+            contentDescription = LanguageManager.tr("باحة القصر التاريخية", "Historic palace courtyard")
+        }
+        palaceScene = scene
+        val params = ConstraintLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ).apply {
+            topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+            bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+            startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+            endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+        }
+        root.addView(scene, 0, params)
+        scene.start()
     }
     
     private fun updateAvatarImage() {

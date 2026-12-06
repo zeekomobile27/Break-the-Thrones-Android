@@ -40,7 +40,6 @@ object RewardedAdsManager {
         var finished: Boolean = false,
         var loadStarted: Boolean = false,
         var initializationAttempt: Long? = null,
-        var demoCancellation: Runnable? = null,
         var timeout: Runnable? = null
     )
 
@@ -66,44 +65,9 @@ object RewardedAdsManager {
             return
         }
         if (!isForeground(activity) || active != null || initializing) return
-        if (BuildConfig.DEBUG && !BuildConfig.FIREBASE_ENABLED && BuildConfig.DEMO_REWARDED_SIMULATION_ENABLED) {
-            val request = Request(WeakReference(activity), onRewarded, onAdClosed, onAdStarted)
-            active = request
-            GameAnalytics.log(activity, "rewarded_ad_requested")
-            val simulation = runCatching {
-                val simulator = Class.forName("com.zeekoltd.breakthethrones.DemoRewardedAdSimulation")
-                simulator.getMethod("start", Activity::class.java, Runnable::class.java, Runnable::class.java, Runnable::class.java)
-                    .invoke(null, activity,
-                        Runnable {
-                            if (isCurrent(request) && !request.finished) {
-                                request.rewardGate.onDisplayed()
-                                DialogManager.dismissRewardedConfirmationAtAdStart()
-                                request.onAdStarted()
-                            }
-                        },
-                        Runnable {
-                            val host = request.activity.get()
-                            if (isCurrent(request) && !request.finished && host != null && request.rewardGate.tryAcceptReward()) {
-                                GameAnalytics.log(host, "rewarded_ad_completed")
-                                GameAnalytics.log(host, "reward_granted")
-                                request.onRewarded()
-                            }
-                        },
-                        Runnable {
-                            if (isCurrent(request) && !request.finished) {
-                                request.closed = true
-                                request.onAdClosed()
-                                finish(request)
-                            }
-                        }) as? Runnable
-            }.getOrNull()
-            if (simulation == null) fail(request, activity, "تعذر بدء محاكاة الإعلان", "Demo ad simulation failed", "أعد فتح النسخة التجريبية.", "Restart the demo build and try again.")
-            else request.demoCancellation = simulation
-            return
-        }
         val appKey = BuildConfig.LEVELPLAY_APP_KEY.trim()
         val adUnitId = BuildConfig.REWARDED_AD_UNIT_ID.trim()
-        if (appKey.isEmpty() || (!BuildConfig.LEVELPLAY_TEST_SUITE_ENABLED && adUnitId.isEmpty())) {
+        if (appKey.isEmpty() || adUnitId.isEmpty()) {
             unavailable(activity)
             onAdClosed()
             return
@@ -120,7 +84,6 @@ object RewardedAdsManager {
         val initAttempt = ++initializationSequence
         activeInitialization = initAttempt
         request.initializationAttempt = initAttempt
-        if (BuildConfig.LEVELPLAY_TEST_SUITE_ENABLED) LevelPlay.setMetaData("is_test_suite", "enable")
         val initRequest = LevelPlayInitRequest.Builder(appKey).build()
         LevelPlay.init(activity.applicationContext, initRequest, object : LevelPlayInitListener {
             override fun onInitFailed(error: LevelPlayInitError) {
@@ -149,17 +112,7 @@ object RewardedAdsManager {
                 activeInitialization = null
                 initializing = false
                 if (!isCurrent(request)) return
-                if (BuildConfig.LEVELPLAY_TEST_SUITE_ENABLED) {
-                    val host = request.activity.get()
-                    if (host == null || !isForeground(host)) {
-                        finish(request)
-                        return
-                    }
-                    // The official suite is enabled only by an explicit test build and never grants rewards.
-                    DialogManager.dismissRewardedConfirmationAtAdStart()
-                    LevelPlay.launchTestSuite(host.applicationContext)
-                    finish(request)
-                } else loadForTap(request, adUnitId)
+                loadForTap(request, adUnitId)
             }
         })
         armTimeout(request, LOAD_TIMEOUT_MS)
@@ -282,8 +235,6 @@ object RewardedAdsManager {
         request.finished = true
         request.rewardGate.terminate()
         clearTimeout(request)
-        request.demoCancellation?.run()
-        request.demoCancellation = null
         request.ad?.setListener(null)
         request.ad = null
         if (active === request) active = null
