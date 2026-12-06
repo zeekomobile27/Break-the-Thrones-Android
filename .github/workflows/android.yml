@@ -15,7 +15,6 @@ jobs:
   production-release:
     runs-on: ubuntu-latest
     env:
-      FIREBASE_PRODUCTION_JSON_BASE64: ${{ secrets.FIREBASE_PRODUCTION_JSON_BASE64 }}
       LEVELPLAY_PRODUCTION_APP_KEY: ${{ secrets.LEVELPLAY_PRODUCTION_APP_KEY }}
       LEVELPLAY_PRODUCTION_REWARDED_UNIT_ID: ${{ secrets.LEVELPLAY_PRODUCTION_REWARDED_UNIT_ID }}
       ANDROID_SIGNING_KEYSTORE_BASE64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_BASE64 }}
@@ -84,12 +83,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in FIREBASE_PRODUCTION_JSON_BASE64 LEVELPLAY_PRODUCTION_APP_KEY LEVELPLAY_PRODUCTION_REWARDED_UNIT_ID ANDROID_SIGNING_KEYSTORE_BASE64 ANDROID_SIGNING_STORE_PASSWORD ANDROID_SIGNING_KEY_ALIAS ANDROID_SIGNING_KEY_PASSWORD; do
+          for name in LEVELPLAY_PRODUCTION_APP_KEY LEVELPLAY_PRODUCTION_REWARDED_UNIT_ID ANDROID_SIGNING_KEYSTORE_BASE64 ANDROID_SIGNING_STORE_PASSWORD ANDROID_SIGNING_KEY_ALIAS ANDROID_SIGNING_KEY_PASSWORD; do
             test -n "${!name}" || { echo "Required repository secret is missing: $name"; exit 1; }
           done
           umask 077
-          mkdir -p app/src/production
-          printf '%s' "$FIREBASE_PRODUCTION_JSON_BASE64" | base64 --decode > app/src/production/google-services.json
+          if [[ ! -s app/google-services.json ]]; then
+            echo "::error::Missing app/google-services.json in the repository"
+            exit 1
+          fi
           export ANDROID_SIGNING_STORE_FILE="$RUNNER_TEMP/break-the-thrones-release.jks"
           printf '%s' "$ANDROID_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_SIGNING_STORE_FILE"
           printf 'ANDROID_SIGNING_STORE_FILE=%s\n' "$ANDROID_SIGNING_STORE_FILE" >> "$GITHUB_ENV"
@@ -97,7 +98,7 @@ jobs:
           printf '%s' "$ANDROID_SIGNING_KEY_PASSWORD" > "$RUNNER_TEMP/key-password.txt"
           python3 - <<'PY'
           import json
-          data = json.load(open('app/src/production/google-services.json', encoding='utf-8'))
+          data = json.load(open('app/google-services.json', encoding='utf-8'))
           packages = {c.get('client_info', {}).get('android_client_info', {}).get('package_name') for c in data.get('client', [])}
           assert 'com.zeekoltd.breakthethrones' in packages, f'Production Firebase JSON must register com.zeekoltd.breakthethrones; found {packages}'
           PY
@@ -148,13 +149,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Remove temporary Firebase and signing files
+      - name: Remove temporary signing files
         if: always()
         shell: bash
         run: |
           set -euo pipefail
-          rm -f app/src/production/google-services.json \
-            "$RUNNER_TEMP/keystore-password.txt" \
+          rm -f "$RUNNER_TEMP/keystore-password.txt" \
             "$RUNNER_TEMP/key-password.txt" \
             "$RUNNER_TEMP/production.apks" \
             "$RUNNER_TEMP/production-universal.apk" \
