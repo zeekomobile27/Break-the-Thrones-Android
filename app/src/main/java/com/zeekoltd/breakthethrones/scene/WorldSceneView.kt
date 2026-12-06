@@ -11,11 +11,13 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
 import android.os.SystemClock
+import android.util.LruCache
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import androidx.constraintlayout.widget.ConstraintLayout
 import com.zeekoltd.breakthethrones.LanguageManager
 import com.zeekoltd.breakthethrones.MapPlot
 import com.zeekoltd.breakthethrones.R
@@ -38,6 +40,13 @@ class CameraController {
         private set
     var panY: Float = 0f
         private set
+    private var extraWorldPixelsX = 0f
+    private var extraWorldPixelsY = 0f
+
+    fun setWorldExpansionPixels(horizontal: Float, vertical: Float) {
+        extraWorldPixelsX = horizontal.coerceAtLeast(0f)
+        extraWorldPixelsY = vertical.coerceAtLeast(0f)
+    }
 
     fun zoomBy(factor: Float, focusX: Float, focusY: Float, width: Float, height: Float) {
         if (width <= 0f || height <= 0f || factor <= 0f) return
@@ -62,9 +71,17 @@ class CameraController {
         clamp(width, height)
     }
 
+    fun resize(oldWidth: Int, oldHeight: Int, width: Int, height: Int) {
+        if (oldWidth > 0 && oldHeight > 0) {
+            panX *= width.toFloat() / oldWidth
+            panY *= height.toFloat() / oldHeight
+        }
+        clamp(width.toFloat(), height.toFloat())
+    }
+
     private fun clamp(width: Float, height: Float) {
-        val maxX = width * (zoom - 1f) / 2f
-        val maxY = height * (zoom - 1f) / 2f
+        val maxX = width * (zoom - 1f) / 2f + extraWorldPixelsX * zoom
+        val maxY = height * (zoom - 1f) / 2f + extraWorldPixelsY * zoom
         panX = panX.coerceIn(-maxX, maxX)
         panY = panY.coerceIn(-maxY, maxY)
     }
@@ -73,20 +90,53 @@ class CameraController {
 /** Lazily decodes only assets used by the visible city and releases them with the view. */
 class SceneAssetManager(context: Context) {
     private val resources = context.resources
-    private val bitmaps = mutableMapOf<Int, Bitmap>()
-    private val atlases = listOf("scene/worker/smith_frames.webp", "scene/farm/farmer_frames.webp", "scene/flags/royal_banner_frames.webp", "scene/guards/guard_patrol_frames.webp", "scene/miner/miner_frames.webp", "scene/healer/healer_frames.webp")
+    private val appAssets = context.assets
+    private val heapBytes = Runtime.getRuntime().maxMemory()
+    private val drawableBudgetBytes = (heapBytes / 10L).coerceIn(16L * 1024 * 1024, 36L * 1024 * 1024).toInt()
+    private val chunkBudgetBytes = (heapBytes / 32L).coerceIn(2L * 1024 * 1024, 6L * 1024 * 1024).toInt()
+    private val bitmaps = object : LruCache<Int, Bitmap>(drawableBudgetBytes) {
+        override fun sizeOf(key: Int, value: Bitmap) = value.allocationByteCount
+    }
+    private val worldChunks = object : LruCache<String, Bitmap>(chunkBudgetBytes) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+    private val atlases = listOf("scene/worker/smith_frames.webp", "scene/farm/farmer_frames.webp", "scene/flags/royal_banner_frames.webp", "scene/miner/miner_frames.webp", "scene/healer/healer_frames.webp", "scene/units/guard_directions_atlas.webp")
         .associateWith { TextureAtlasManager(context, it) }
-    private val option = BitmapFactory.Options().apply { inScaled = false; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+    private fun bitmapOptions(resourceId: Int? = null) = BitmapFactory.Options().apply {
+        inScaled = false
+        // The terrain is opaque; RGB_565 halves its decoded memory while all alpha art stays ARGB_8888.
+        inPreferredConfig = if (resourceId == R.drawable.city_terrain_base) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+    }
 
-    fun drawable(resourceId: Int): Bitmap? = bitmaps.getOrPut(resourceId) {
-        BitmapFactory.decodeResource(resources, resourceId, option)
+    fun drawable(resourceId: Int): Bitmap? {
+        bitmaps.get(resourceId)?.let { if (!it.isRecycled) return it }
+        val decoded = BitmapFactory.decodeResource(resources, resourceId, bitmapOptions(resourceId)) ?: return null
+        bitmaps.put(resourceId, decoded)
+        return decoded
     }
 
     fun atlas(path: String): Bitmap? = atlases[path]?.bitmap()
 
+    /** Decodes only visible authored world plates and retains a small recent-use cache. */
+    fun worldChunk(column: Int, row: Int): Bitmap? {
+        if (column !in -1..1 || row !in -1..1 || (column == 0 && row == 0)) return null
+        val key = "scene/world/chunks/terrain_${column + 1}_${row + 1}.webp"
+        worldChunks.get(key)?.let { return it }
+        val decoded = runCatching {
+            appAssets.open(key).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
+                inSampleSize = 2
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }) }
+        }.getOrNull() ?: return null
+        worldChunks.put(key, decoded)
+        return decoded
+    }
+
     fun clear() {
-        bitmaps.values.forEach { if (!it.isRecycled) it.recycle() }
-        bitmaps.clear()
+        bitmaps.snapshot().values.distinct().forEach { if (!it.isRecycled) it.recycle() }
+        bitmaps.evictAll()
+        worldChunks.snapshot().values.forEach { if (!it.isRecycled) it.recycle() }
+        worldChunks.evictAll()
         atlases.values.forEach(TextureAtlasManager::clear)
     }
 }
@@ -140,26 +190,33 @@ class ParticleSystem {
 
 /** Canvas 2.5D scene: independent terrain, transparent building sprites, local animation and labels. */
 class WorldSceneView(context: Context) : View(context) {
+    private val sceneGeometry = CitySceneDefinition.load(context.assets)
     private val assets = SceneAssetManager(context)
     private val camera = CameraController()
     private val hitTestManager = HitTestManager()
     private val particles = ParticleSystem()
     private var nodes: List<BuildingNode> = emptyList()
     private var cityHost: ViewGroup? = null
+    private var cityLayerEnabled = true
+    private var backdropResourceId = R.drawable.city_terrain_base
+    private var backdropOnly = false
+    private var expandedWorldMap = false
     private var transformedViews: List<View> = emptyList()
     private var running = false
     private var activityActive = false
     private var quality = SceneQuality.MEDIUM
+    private var cityStyle = "base"
     private var terrainWash = 0x00000000
     private var bannerColor = 0xFF8F2022.toInt()
     private var bannerTint: PorterDuffColorFilter? = null
     private var lastFrameAt = 0L
     private var orderedNodes: List<BuildingNode> = emptyList()
     private val destination = RectF()
-    private val terrainBounds = RectF(-7.2f, 0f, CitySceneDefinition.WORLD_WIDTH + 7.2f, CitySceneDefinition.WORLD_HEIGHT)
+    private val terrainBounds = RectF(sceneGeometry.terrainBounds.left, sceneGeometry.terrainBounds.top,
+        sceneGeometry.terrainBounds.right, sceneGeometry.terrainBounds.bottom)
     private val nameplateRect = RectF()
-    private val shadowRect = RectF()
     private val workerSourceRect = android.graphics.Rect()
+    private val backdropSourceRect = android.graphics.Rect()
     private var touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
     private var downY = 0f
@@ -184,10 +241,21 @@ class WorldSceneView(context: Context) : View(context) {
     private val labelBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xD91B1712.toInt() }
     private val labelText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = android.graphics.Typeface.create("serif", android.graphics.Typeface.BOLD) }
     private val smallText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFD77A.toInt(); textAlign = Paint.Align.CENTER; typeface = android.graphics.Typeface.DEFAULT_BOLD }
-    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x55351F0E; style = Paint.Style.FILL }
     private val flagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF8F2022.toInt(); style = Paint.Style.FILL }
     private val polePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF49341F.toInt(); strokeWidth = 2.2f; style = Paint.Style.STROKE }
     private val sparkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFD36A.toInt(); style = Paint.Style.FILL }
+    private val scaffoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFD2B18A.toInt(); style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+    }
+    private val constructionDustPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x668E7960.toInt(); style = Paint.Style.FILL
+    }
+    private val castleProgressionSprites = intArrayOf(
+        R.drawable.city_castle_base_tier_1,
+        R.drawable.city_castle_base_tier_2,
+        R.drawable.city_castle_base_tier_3,
+        R.drawable.city_castle_base_tier_4
+    )
     private val nameById = mapOf(
         "CASTLE" to { LanguageManager.tr("القلعة المركزية", "Central Castle") },
         "FARM_1" to { LanguageManager.tr("مزرعة القمح", "Wheat Farm") },
@@ -206,6 +274,26 @@ class WorldSceneView(context: Context) : View(context) {
         "BARRACKS_2" to R.drawable.city_cavalry_barracks,
         "HOSPITAL" to R.drawable.city_healing_house
     )
+    private val styledSprites = mapOf(
+        "pyramid" to mapOf(
+            "CASTLE" to R.drawable.city_pyramid_castle_new, "FARM_1" to R.drawable.city_pyramid_farm,
+            "MINE_1" to R.drawable.city_pyramid_iron_mine, "GOLD_1" to R.drawable.city_pyramid_gold_mine,
+            "BARRACKS_1" to R.drawable.city_pyramid_infantry_barracks, "BARRACKS_2" to R.drawable.city_pyramid_cavalry_barracks,
+            "HOSPITAL" to R.drawable.city_pyramid_healing_house
+        ),
+        "peacock" to mapOf(
+            "CASTLE" to R.drawable.city_peacock_castle_new, "FARM_1" to R.drawable.city_peacock_farm,
+            "MINE_1" to R.drawable.city_peacock_iron_mine, "GOLD_1" to R.drawable.city_peacock_gold_mine,
+            "BARRACKS_1" to R.drawable.city_peacock_infantry_barracks, "BARRACKS_2" to R.drawable.city_peacock_cavalry_barracks,
+            "HOSPITAL" to R.drawable.city_peacock_healing_house
+        ),
+        "diamond" to mapOf(
+            "CASTLE" to R.drawable.city_diamond_castle_new, "FARM_1" to R.drawable.city_diamond_farm,
+            "MINE_1" to R.drawable.city_diamond_iron_mine, "GOLD_1" to R.drawable.city_diamond_gold_mine,
+            "BARRACKS_1" to R.drawable.city_diamond_infantry_barracks, "BARRACKS_2" to R.drawable.city_diamond_cavalry_barracks,
+            "HOSPITAL" to R.drawable.city_diamond_healing_house
+        )
+    )
 
     init {
         isClickable = true
@@ -214,14 +302,54 @@ class WorldSceneView(context: Context) : View(context) {
     }
 
     fun bindPlots(plots: List<MapPlot>, host: ViewGroup) {
+        cityLayerEnabled = true
+        backdropResourceId = R.drawable.city_terrain_base
         cityHost = host
         nodes = plots.mapNotNull { plot ->
             val holder = host.findViewById<View>(plot.slotId) ?: return@mapNotNull null
-            val anchor = CitySceneDefinition.anchor(plot.idCode) ?: return@mapNotNull null
+            val anchor = sceneGeometry.buildings[plot.idCode] ?: return@mapNotNull null
+            holder.findViewById<View>(R.id.imgBuilding)?.alpha = 0f
             BuildingNode(plot, holder, spriteById[plot.idCode] ?: return@mapNotNull null, anchor)
         }
         orderedNodes = hitTestManager.ordered(nodes)
         transformedViews = (nodes.map { it.holder } + (host.findViewById<View>(R.id.imgFloatingCastleEvent) ?: emptyView())).distinct()
+        post { layoutHitTargets(); requestLayout(); postOnAnimation { applyCameraToViews() } }
+        invalidate()
+    }
+
+    /** Reuses the same camera and orthographic ground renderer in palace/world/battle scenes. */
+    fun setBackdropResource(resourceId: Int) {
+        backdropResourceId = resourceId
+        backdropOnly = false
+        invalidate()
+    }
+
+    /** Static backdrop mode for screens whose foreground controls remain ordinary Android views. */
+    fun setBackdropOnly(resourceId: Int) {
+        backdropResourceId = resourceId
+        backdropOnly = true
+        cityLayerEnabled = false
+        nodes = emptyList()
+        orderedNodes = emptyList()
+        transformedViews = emptyList()
+        invalidate()
+    }
+
+    /** Expands the battlefield around its unchanged home-map center and node coordinates. */
+    fun enableWorldMapExpansion() {
+        expandedWorldMap = true
+        updateWorldExpansionBounds()
+        invalidate()
+    }
+
+    /** Keeps existing accessible/clickable Android scene controls attached above the shared ground. */
+    fun bindExternalViews(host: ViewGroup, viewIds: List<Int>) {
+        cityLayerEnabled = false
+        backdropOnly = false
+        cityHost = host
+        nodes = emptyList()
+        orderedNodes = emptyList()
+        transformedViews = viewIds.mapNotNull { host.findViewById<View>(it) }
         applyCameraToViews()
         invalidate()
     }
@@ -236,10 +364,10 @@ class WorldSceneView(context: Context) : View(context) {
     /** Existing unlocks keep their IDs and cost; they now recolor shared city materials, not replace the map. */
     fun setCitySkin(resourceId: Int) {
         when (resourceId) {
-            R.drawable.bg_city_pyramid -> { terrainWash = 0x1FD29A56; bannerColor = 0xFFB98937.toInt() }
-            R.drawable.bg_city_peacock -> { terrainWash = 0x1F247F78; bannerColor = 0xFF208B82.toInt() }
-            R.drawable.bg_city_diamond -> { terrainWash = 0x1F667A9C; bannerColor = 0xFF648DB8.toInt() }
-            else -> { terrainWash = 0x00000000; bannerColor = 0xFF8F2022.toInt() }
+            R.drawable.bg_city_pyramid -> { cityStyle = "pyramid"; terrainWash = 0x09000000; bannerColor = 0xFF314E87.toInt() }
+            R.drawable.bg_city_peacock -> { cityStyle = "peacock"; terrainWash = 0x00000000; bannerColor = 0xFF208B82.toInt() }
+            R.drawable.bg_city_diamond -> { cityStyle = "diamond"; terrainWash = 0x09000000; bannerColor = 0xFF648DB8.toInt() }
+            else -> { cityStyle = "base"; terrainWash = 0x00000000; bannerColor = 0xFF8F2022.toInt() }
         }
         bannerTint = PorterDuffColorFilter(bannerColor, PorterDuff.Mode.MULTIPLY)
         invalidate()
@@ -277,38 +405,88 @@ class WorldSceneView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        post { applyCameraToViews() }
+        updateWorldExpansionBounds()
+        camera.resize(oldw, oldh, w, h)
+        post { layoutHitTargets(); requestLayout(); postOnAnimation { applyCameraToViews() } }
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val now = SystemClock.uptimeMillis()
         drawScene(canvas, now)
-        if (running && now - lastFrameAt >= quality.frameIntervalMs) {
+        if (running && cityLayerEnabled && now - lastFrameAt >= quality.frameIntervalMs) {
             lastFrameAt = now
             postInvalidateDelayed(quality.frameIntervalMs)
         }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (backdropOnly) return false
         val handled = handleSceneGesture(event)
         return handled || event.actionMasked == MotionEvent.ACTION_DOWN
     }
 
     private fun drawScene(canvas: Canvas, now: Long) {
-        val terrain = assets.drawable(R.drawable.city_terrain_base) ?: return
+        val terrain = assets.drawable(backdropResourceId) ?: return
+        if (expandedWorldMap) {
+            drawExpandedWorldMap(canvas, terrain)
+            return
+        }
+        if (backdropOnly) {
+            val viewAspect = width.toFloat() / height.coerceAtLeast(1)
+            val sourceAspect = terrain.width.toFloat() / terrain.height
+            if (sourceAspect > viewAspect) {
+                val cropW = (terrain.height * viewAspect).toInt().coerceIn(1, terrain.width)
+                val left = (terrain.width - cropW) / 2
+                backdropSourceRect.set(left, 0, left + cropW, terrain.height)
+            } else {
+                val cropH = (terrain.width / viewAspect).toInt().coerceIn(1, terrain.height)
+                val top = (terrain.height - cropH) / 2
+                backdropSourceRect.set(0, top, terrain.width, top + cropH)
+            }
+            canvas.save()
+            canvas.translate(width / 2f + camera.panX, height / 2f + camera.panY)
+            canvas.scale(camera.zoom, camera.zoom)
+            canvas.translate(-width / 2f, -height / 2f)
+            destination.set(0f, 0f, width.toFloat(), height.toFloat())
+            canvas.drawBitmap(terrain, backdropSourceRect, destination, fill)
+            canvas.restore()
+            return
+        }
+        val fitScale = min(width / sceneGeometry.worldWidth, height / sceneGeometry.worldHeight)
+        val offsetX = (width - sceneGeometry.worldWidth * fitScale) / 2f
+        val offsetY = (height - sceneGeometry.worldHeight * fitScale) / 2f
         canvas.save()
-        canvas.translate(width / 2f + camera.panX, height / 2f + camera.panY)
-        canvas.scale(camera.zoom, camera.zoom)
-        canvas.translate(-width / 2f, -height / 2f)
-        canvas.scale(width / CitySceneDefinition.WORLD_WIDTH, height / CitySceneDefinition.WORLD_HEIGHT)
-        canvas.drawBitmap(terrain, null, terrainBounds, fill)
+        // Keep one uniform orthographic scale for the terrain, buildings, particles and hit mapping.
+        canvas.translate(
+            width / 2f + camera.panX + (offsetX - width / 2f) * camera.zoom,
+            height / 2f + camera.panY + (offsetY - height / 2f) * camera.zoom
+        )
+        canvas.scale(fitScale * camera.zoom, fitScale * camera.zoom)
+        backdropSourceRect.set(0, 0, terrain.width, terrain.height)
+        // One source covers the authored extension around the 900x1600 home area.
+        // The map core, sprites and input continue to use the same unscaled world coordinates.
+        canvas.drawBitmap(terrain, backdropSourceRect, terrainBounds, fill)
         if (terrainWash != 0) canvas.drawColor(terrainWash)
 
+        if (!cityLayerEnabled) {
+            canvas.restore()
+            return
+        }
         orderedNodes.forEach { node ->
             if (node.holder.visibility != VISIBLE) return@forEach
-            val bitmap = assets.drawable(node.spriteRes) ?: return@forEach
-            val box = node.anchor.hitArea
+            val isBaseCastle = node.plot.idCode == "CASTLE" && cityStyle == "base"
+            val visualLevel = node.plot.level + if (isBaseCastle && node.plot.isUpgrading) 1 else 0
+            val castleTier = when {
+                visualLevel >= 15 -> 3
+                visualLevel >= 10 -> 2
+                visualLevel >= 5 -> 1
+                else -> 0
+            }
+            val selectedSprite = if (isBaseCastle) castleProgressionSprites[castleTier]
+                else styledSprites[cityStyle]?.get(node.plot.idCode) ?: node.spriteRes
+            val bitmap = assets.drawable(selectedSprite) ?: assets.drawable(node.spriteRes) ?: return@forEach
+            val box = node.anchor.spriteBounds
             val aspect = bitmap.width.toFloat() / bitmap.height.toFloat()
             val fitW = box.right - box.left
             val fitH = box.bottom - box.top
@@ -316,33 +494,77 @@ class WorldSceneView(context: Context) : View(context) {
             val destH: Float
             if (fitW / fitH > aspect) { destH = fitH; destW = destH * aspect }
             else { destW = fitW; destH = destW / aspect }
-            val baseline = node.anchor.groundContactY
-            node.spriteBounds.set(node.anchor.center.x - destW / 2f, baseline - destH, node.anchor.center.x + destW / 2f, baseline)
+            val baseline = node.anchor.groundAnchor.y
+            node.spriteBounds.set(node.anchor.groundAnchor.x - destW / 2f, baseline - destH,
+                node.anchor.groundAnchor.x + destW / 2f, baseline)
             val dest = node.spriteBounds
-            shadowRect.set(dest.left + destW * .12f, baseline - 3f, dest.right - destW * .12f, baseline + 5f)
-            canvas.drawOval(shadowRect, shadowPaint)
             canvas.drawBitmap(bitmap, null, dest, fill)
             if (node.plot.idCode == "MINE_1") {
-                drawMineForge(canvas, dest)
-                drawSmith(canvas, dest, now)
+                drawMineForge(canvas, dest, node.anchor.animationAnchors["forge"])
+                drawSmith(canvas, dest, now, node.anchor.animationAnchors["worker"], node.anchor.animationAnchors["sparks"])
             }
-            if (node.plot.idCode == "FARM_1") drawFarmer(canvas, dest, now)
-            if (node.plot.idCode == "GOLD_1") drawMiner(canvas, dest, now)
-            if (node.plot.idCode == "HOSPITAL") drawHealer(canvas, dest, now)
-            if (node.plot.idCode == "BARRACKS_1" || node.plot.idCode == "BARRACKS_2") drawGuard(canvas, dest, now, if (node.plot.idCode == "BARRACKS_1") 0L else 420L)
+            if (node.plot.idCode == "FARM_1") drawFarmer(canvas, dest, now, node.anchor.animationAnchors["worker"])
+            if (node.plot.idCode == "GOLD_1") drawMiner(canvas, dest, now, node.anchor.animationAnchors["miner"])
+            if (node.plot.idCode == "HOSPITAL") drawHealer(canvas, dest, now, node.anchor.animationAnchors["healer"])
+            if (node.plot.idCode == "BARRACKS_1" || node.plot.idCode == "BARRACKS_2") drawGuard(canvas, dest, now, if (node.plot.idCode == "BARRACKS_1") 0L else 420L, directionRow = if (node.plot.idCode == "BARRACKS_1") 0 else 1, anchor = node.anchor.animationAnchors["guard"])
             if (node.plot.idCode == "CASTLE") {
-                drawGuard(canvas, dest, now, 180L, .28f, .08f)
-                drawFlutteringFlag(canvas, dest, now)
+                if (isBaseCastle && node.plot.isUpgrading) drawCastleConstruction(canvas, dest, now)
+                drawGuard(canvas, dest, now, 180L, .28f, .08f, directionRow = 2, anchor = node.anchor.animationAnchors["guard"])
+                drawFlutteringFlag(canvas, node.anchor.animationAnchors["flag"] ?: WorldPoint(dest.right - dest.width() * .28f, dest.top + dest.height() * .02f), now)
             }
             drawNameplate(canvas, node)
         }
         canvas.restore()
     }
 
+    private fun drawExpandedWorldMap(canvas: Canvas, home: Bitmap) {
+        if (width <= 0 || height <= 0) return
+        val fitScale = min(width / sceneGeometry.worldWidth, height / sceneGeometry.worldHeight)
+        val offsetX = (width - sceneGeometry.worldWidth * fitScale) / 2f
+        val offsetY = (height - sceneGeometry.worldHeight * fitScale) / 2f
+        canvas.save()
+        canvas.translate(
+            width / 2f + camera.panX + (offsetX - width / 2f) * camera.zoom,
+            height / 2f + camera.panY + (offsetY - height / 2f) * camera.zoom
+        )
+        canvas.scale(fitScale * camera.zoom, fitScale * camera.zoom)
+
+        // The home territory is the authored core crop inside the larger calibrated city sheet.
+        val core = sceneGeometry.terrainCoreBounds
+        val left = (core.left * home.width / sceneGeometry.terrainBounds.width).toInt().coerceIn(0, home.width - 1)
+        val top = (core.top * home.height / sceneGeometry.terrainBounds.height).toInt().coerceIn(0, home.height - 1)
+        val right = (core.right * home.width / sceneGeometry.terrainBounds.width).toInt().coerceIn(left + 1, home.width)
+        val bottom = (core.bottom * home.height / sceneGeometry.terrainBounds.height).toInt().coerceIn(top + 1, home.height)
+        backdropSourceRect.set(left, top, right, bottom)
+        val homeRect = RectF(0f, 0f, sceneGeometry.worldWidth, sceneGeometry.worldHeight)
+        canvas.drawBitmap(home, backdropSourceRect, homeRect, fill)
+
+        // Chunks have fixed world dimensions. Each is an independent authored plate; no screen-ratio crop or mirroring.
+        for (row in -1..1) for (column in -1..1) {
+            if (column == 0 && row == 0) continue
+            val tile = RectF(column * sceneGeometry.worldWidth, row * sceneGeometry.worldHeight,
+                (column + 1) * sceneGeometry.worldWidth, (row + 1) * sceneGeometry.worldHeight)
+            if (canvas.quickReject(tile)) continue
+            val plate = assets.worldChunk(column, row) ?: continue
+            destination.set(tile)
+            canvas.drawBitmap(plate, null, destination, fill)
+        }
+        canvas.restore()
+    }
+
+    private fun updateWorldExpansionBounds() {
+        if (!expandedWorldMap || width <= 0 || height <= 0) return
+        val fit = min(width / sceneGeometry.worldWidth, height / sceneGeometry.worldHeight)
+        val extraX = ((sceneGeometry.worldWidth * fit * 3f - width) / 2f).coerceAtLeast(0f)
+        val extraY = ((sceneGeometry.worldHeight * fit * 3f - height) / 2f).coerceAtLeast(0f)
+        camera.setWorldExpansionPixels(extraX, extraY)
+    }
+
     private fun drawNameplate(canvas: Canvas, node: BuildingNode) {
         val plot = node.plot
         val anchor = node.anchor
-        val density = resources.displayMetrics.density * CitySceneDefinition.WORLD_WIDTH / width.coerceAtLeast(1)
+        val fitScale = min(width / sceneGeometry.worldWidth, height / sceneGeometry.worldHeight)
+        val density = resources.displayMetrics.scaledDensity / fitScale.coerceAtLeast(0.001f)
         val language = LanguageManager.currentLang
         if (node.cachedLanguage != language) {
             node.cachedName = nameById[plot.idCode]?.invoke() ?: plot.name
@@ -364,101 +586,122 @@ class WorldSceneView(context: Context) : View(context) {
         canvas.drawText(node.cachedLevelText, anchor.center.x, nameplateRect.top + 20.5f * density, smallText)
     }
 
-    private fun drawSmith(canvas: Canvas, building: RectF, now: Long) {
+    /** Upgrade scaffold and dust are anchored to the castle sprite and shown only while upgrading. */
+    private fun drawCastleConstruction(canvas: Canvas, building: RectF, now: Long) {
+        val w = building.width()
+        val h = building.height()
+        val left = building.left + w * .28f
+        val right = building.left + w * .74f
+        val top = building.top + h * .56f
+        val bottom = building.top + h * .93f
+        scaffoldPaint.strokeWidth = (w * .006f).coerceAtLeast(1.5f)
+        scaffoldPaint.alpha = 210
+        canvas.drawLine(left, top, left, bottom, scaffoldPaint)
+        canvas.drawLine(right, top, right, bottom, scaffoldPaint)
+        canvas.drawLine(left, top + h * .13f, right, top + h * .13f, scaffoldPaint)
+        canvas.drawLine(left, top + h * .27f, right, top + h * .27f, scaffoldPaint)
+        canvas.drawLine(left, top + h * .13f, right, top + h * .27f, scaffoldPaint)
+        canvas.drawLine(right, top + h * .13f, left, top + h * .27f, scaffoldPaint)
+        scaffoldPaint.alpha = 255
+        for (i in 0 until 4) {
+            val phase = ((now / 1500L + i * 367L) % 1500L) / 1500f
+            val x = left + w * (.08f + i * .20f) + kotlin.math.sin(now / 430.0 + i).toFloat() * w * .012f
+            val y = bottom - h * (.025f + phase * .13f)
+            constructionDustPaint.alpha = ((1f - phase) * 64f).toInt().coerceIn(0, 64)
+            val radius = w * (.012f + .012f * phase)
+            canvas.drawCircle(x, y, radius, constructionDustPaint)
+        }
+        constructionDustPaint.alpha = 102
+    }
+
+    private fun drawSmith(canvas: Canvas, building: RectF, now: Long, anchor: WorldPoint?, sparks: WorldPoint?) {
         val frameIndex = SceneAnimationClock.frameAt(now, 4, quality.workerFrameMs)
         val atlas = assets.atlas("scene/worker/smith_frames.webp") ?: return
         val frameWidth = atlas.width / 4
         workerSourceRect.set(frameIndex * frameWidth, 0, (frameIndex + 1) * frameWidth, atlas.height)
         val w = building.width() * 0.31f
         val h = building.height() * 0.58f
-        val left = building.left + building.width() * 0.56f
-        val bottom = building.bottom - building.height() * 0.05f
+        val left = anchor?.let { it.x - w / 2f } ?: (building.left + building.width() * 0.56f)
+        val bottom = anchor?.y ?: (building.bottom - building.height() * 0.05f)
         destination.set(left, bottom - h, left + w, bottom)
-        shadowRect.set(left + w * 0.18f, bottom - 3f, left + w * 0.92f, bottom + 3f)
-        canvas.drawOval(shadowRect, shadowPaint)
         canvas.drawBitmap(atlas, workerSourceRect, destination, fill)
         if (frameIndex == 2) {
-            val worldPx = resources.displayMetrics.density * CitySceneDefinition.WORLD_WIDTH / width.coerceAtLeast(1)
-            particles.drawSparks(canvas, left + w * 0.60f, bottom - h * 0.46f, now, quality.particles, sparkPaint, worldPx * 2f)
+            val worldPx = resources.displayMetrics.density / min(width / sceneGeometry.worldWidth, height / sceneGeometry.worldHeight).coerceAtLeast(0.001f)
+            particles.drawSparks(canvas, sparks?.x ?: (left + w * 0.60f), sparks?.y ?: (bottom - h * 0.46f), now, quality.particles, sparkPaint, worldPx * 2f)
         }
     }
 
     /** Decorative blacksmith work bay attached to the existing iron-mine footprint; it adds no gameplay slot. */
-    private fun drawMineForge(canvas: Canvas, building: RectF) {
+    private fun drawMineForge(canvas: Canvas, building: RectF, anchor: WorldPoint?) {
         val forge = assets.drawable(R.drawable.city_forge) ?: return
         val w = building.width() * .36f
         val h = w * forge.height.toFloat() / forge.width.toFloat()
-        val left = building.left + building.width() * .04f
-        val bottom = building.bottom - building.height() * .035f
+        val left = anchor?.let { it.x - w / 2f } ?: (building.left + building.width() * .04f)
+        val bottom = anchor?.y ?: (building.bottom - building.height() * .035f)
         destination.set(left, bottom - h, left + w, bottom)
         canvas.drawBitmap(forge, null, destination, fill)
     }
 
-    private fun drawFarmer(canvas: Canvas, building: RectF, now: Long) {
+    private fun drawFarmer(canvas: Canvas, building: RectF, now: Long, anchor: WorldPoint?) {
         val atlas = assets.atlas("scene/farm/farmer_frames.webp") ?: return
         val frameIndex = SceneAnimationClock.frameAt(now + 370L, 4, quality.workerFrameMs * 2L)
         val frameWidth = atlas.width / 4
         workerSourceRect.set(frameIndex * frameWidth, 0, (frameIndex + 1) * frameWidth, atlas.height)
         val h = building.height() * .52f
         val w = h * frameWidth / atlas.height
-        val left = building.left + building.width() * .11f
-        val bottom = building.bottom - building.height() * .04f
+        val left = anchor?.let { it.x - w / 2f } ?: (building.left + building.width() * .11f)
+        val bottom = anchor?.y ?: (building.bottom - building.height() * .04f)
         destination.set(left, bottom - h, left + w, bottom)
-        shadowRect.set(left + w * .18f, bottom - 2f, left + w * .82f, bottom + 3f)
-        // Atlas frames are cut directly at draw time; no per-pose bitmap copies.
-        canvas.drawOval(shadowRect, shadowPaint)
+        // Atlas frames contain matching contact shadows; draw directly without
+        // adding a second runtime shadow beneath the baked ground contact.
         canvas.drawBitmap(atlas, workerSourceRect, destination, fill)
     }
 
-    private fun drawGuard(canvas: Canvas, building: RectF, now: Long, phaseOffset: Long, heightFactor: Float = .62f, leftFraction: Float = .14f) {
-        val atlas = assets.atlas("scene/guards/guard_patrol_frames.webp") ?: return
+    private fun drawGuard(canvas: Canvas, building: RectF, now: Long, phaseOffset: Long, heightFactor: Float = .62f, leftFraction: Float = .14f, directionRow: Int = 0, anchor: WorldPoint? = null) {
+        val atlas = assets.atlas("scene/units/guard_directions_atlas.webp") ?: return
         val frameIndex = SceneAnimationClock.frameAt(now + phaseOffset, 4, quality.workerFrameMs)
         val frameWidth = atlas.width / 4
-        workerSourceRect.set(frameIndex * frameWidth, 0, (frameIndex + 1) * frameWidth, atlas.height)
+        val frameHeight = atlas.height / 4
+        val row = directionRow.coerceIn(0, 3)
+        workerSourceRect.set(frameIndex * frameWidth, row * frameHeight, (frameIndex + 1) * frameWidth, (row + 1) * frameHeight)
         val h = building.height() * heightFactor
         val w = h * frameWidth / atlas.height
-        val left = building.left + building.width() * leftFraction
-        val bottom = building.bottom - building.height() * .025f
+        val left = anchor?.let { it.x - w / 2f } ?: (building.left + building.width() * leftFraction)
+        val bottom = anchor?.y ?: (building.bottom - building.height() * .025f)
         destination.set(left, bottom - h, left + w, bottom)
-        shadowRect.set(left + w * .13f, bottom - 2f, left + w * .88f, bottom + 4f)
-        canvas.drawOval(shadowRect, shadowPaint)
         canvas.drawBitmap(atlas, workerSourceRect, destination, fill)
     }
 
-    private fun drawMiner(canvas: Canvas, building: RectF, now: Long) {
+    private fun drawMiner(canvas: Canvas, building: RectF, now: Long, anchor: WorldPoint?) {
         val atlas = assets.atlas("scene/miner/miner_frames.webp") ?: return
         val frameIndex = SceneAnimationClock.frameAt(now + 690L, 4, quality.workerFrameMs * 2L)
         val frameWidth = atlas.width / 4
         workerSourceRect.set(frameIndex * frameWidth, 0, (frameIndex + 1) * frameWidth, atlas.height)
         val h = building.height() * .54f
         val w = h * frameWidth / atlas.height
-        val left = building.left + building.width() * .53f
-        val bottom = building.bottom - building.height() * .03f
+        val left = anchor?.let { it.x - w / 2f } ?: (building.left + building.width() * .53f)
+        val bottom = anchor?.y ?: (building.bottom - building.height() * .03f)
         destination.set(left, bottom - h, left + w, bottom)
-        shadowRect.set(left + w * .15f, bottom - 2f, left + w * .85f, bottom + 3f)
-        canvas.drawOval(shadowRect, shadowPaint)
         canvas.drawBitmap(atlas, workerSourceRect, destination, fill)
     }
 
-    private fun drawHealer(canvas: Canvas, building: RectF, now: Long) {
+    private fun drawHealer(canvas: Canvas, building: RectF, now: Long, anchor: WorldPoint?) {
         val atlas = assets.atlas("scene/healer/healer_frames.webp") ?: return
         val frameIndex = SceneAnimationClock.frameAt(now + 260L, 4, quality.workerFrameMs * 3L)
         val frameWidth = atlas.width / 4
         workerSourceRect.set(frameIndex * frameWidth, 0, (frameIndex + 1) * frameWidth, atlas.height)
         val h = building.height() * .58f
         val w = h * frameWidth / atlas.height
-        val left = building.left + building.width() * .48f
-        val bottom = building.bottom - building.height() * .025f
+        val left = anchor?.let { it.x - w / 2f } ?: (building.left + building.width() * .48f)
+        val bottom = anchor?.y ?: (building.bottom - building.height() * .025f)
         destination.set(left, bottom - h, left + w, bottom)
-        shadowRect.set(left + w * .20f, bottom - 2f, left + w * .80f, bottom + 3f)
-        canvas.drawOval(shadowRect, shadowPaint)
         canvas.drawBitmap(atlas, workerSourceRect, destination, fill)
     }
 
-    private fun drawFlutteringFlag(canvas: Canvas, rect: RectF, now: Long) {
-        val density = resources.displayMetrics.density * CitySceneDefinition.WORLD_WIDTH / width.coerceAtLeast(1)
-        val x = rect.left + rect.width() * 0.72f
-        val top = rect.top + rect.height() * 0.02f
+    private fun drawFlutteringFlag(canvas: Canvas, anchor: WorldPoint, now: Long) {
+        val density = resources.displayMetrics.density / min(width / sceneGeometry.worldWidth, height / sceneGeometry.worldHeight).coerceAtLeast(0.001f)
+        val x = anchor.x
+        val top = anchor.y
         val poleHeight = 74f * density
         polePaint.strokeWidth = 1.6f * density
         flagPaint.color = bannerColor
@@ -505,7 +748,7 @@ class WorldSceneView(context: Context) : View(context) {
                 val isTap = !dragStarted && !scaleGesture && action == MotionEvent.ACTION_UP
                 if (isTap) {
                     if (width > 0 && height > 0) {
-                        val transform = CameraTransform(CitySceneDefinition.WORLD_WIDTH, CitySceneDefinition.WORLD_HEIGHT, width.toFloat(), height.toFloat())
+                        val transform = CameraTransform(sceneGeometry.worldWidth, sceneGeometry.worldHeight, width.toFloat(), height.toFloat())
                         val sceneCamera = SceneCamera(transform, camera.zoom, camera.panX, camera.panY)
                         val worldPoint = sceneCamera.toWorld(ScreenPoint(mapped.x, mapped.y))
                         val node = hitTestManager.hit(orderedNodes, worldPoint)
@@ -539,6 +782,34 @@ class WorldSceneView(context: Context) : View(context) {
             view.scaleY = camera.zoom
             view.translationX = (view.left - width / 2f) * (camera.zoom - 1f) + camera.panX
             view.translationY = (view.top - height / 2f) * (camera.zoom - 1f) + camera.panY
+        }
+    }
+
+    /** Keep Android progress/resource overlays tied to each authored hit box. */
+    private fun layoutHitTargets() {
+        if (width <= 0 || height <= 0 || nodes.isEmpty()) return
+        val transform = CameraTransform(sceneGeometry.worldWidth, sceneGeometry.worldHeight,
+            width.toFloat(), height.toFloat())
+        nodes.forEach { node ->
+            val a = transform.toScreen(WorldPoint(node.anchor.hitArea.left, node.anchor.hitArea.top))
+            val b = transform.toScreen(WorldPoint(node.anchor.hitArea.right, node.anchor.hitArea.bottom))
+            val left = kotlin.math.floor(min(a.x, b.x)).toInt()
+            val top = kotlin.math.floor(min(a.y, b.y)).toInt()
+            val right = kotlin.math.ceil(max(a.x, b.x)).toInt()
+            val bottom = kotlin.math.ceil(max(a.y, b.y)).toInt()
+            val params = (node.holder.layoutParams as? ConstraintLayout.LayoutParams)
+                ?: ConstraintLayout.LayoutParams(right - left, bottom - top)
+            params.width = (right - left).coerceAtLeast(1)
+            params.height = (bottom - top).coerceAtLeast(1)
+            params.leftToLeft = ConstraintLayout.LayoutParams.PARENT_ID
+            params.rightToRight = ConstraintLayout.LayoutParams.UNSET
+            params.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+            params.bottomToBottom = ConstraintLayout.LayoutParams.UNSET
+            params.leftMargin = left
+            params.topMargin = top
+            params.horizontalBias = 0f
+            params.verticalBias = 0f
+            node.holder.layoutParams = params
         }
     }
 

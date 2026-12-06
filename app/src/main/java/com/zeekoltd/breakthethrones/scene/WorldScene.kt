@@ -1,15 +1,67 @@
 package com.zeekoltd.breakthethrones.scene
 
+import android.content.res.AssetManager
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.min
 
 /** Stable city-space coordinates; view size and device density never change saved positions. */
 data class WorldPoint(val x: Float, val y: Float)
 data class WorldRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
     init { require(right >= left && bottom >= top) }
+    val width get() = right - left
+    val height get() = bottom - top
+    val centerX get() = (left + right) / 2f
+    val centerY get() = (top + bottom) / 2f
     fun contains(point: WorldPoint) = point.x in left..right && point.y in top..bottom
 }
 data class ScreenPoint(val x: Float, val y: Float)
 data class ScreenRect(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
+/**
+ * A building's scene geometry is authored independently for its land, art,
+ * interaction, depth, entrance, and animation attachment points.
+ */
+data class BuildingAnchor(
+    val key: String,
+    val worldPosition: WorldPoint,
+    val groundFootprint: List<WorldPoint>,
+    val groundAnchor: WorldPoint,
+    val spriteBounds: WorldRect,
+    val hitArea: WorldRect,
+    val occlusionBounds: WorldRect,
+    val entrancePosition: WorldPoint,
+    val entranceFacing: String,
+    val animationAnchors: Map<String, WorldPoint>
+) {
+    val center get() = worldPosition
+    val groundContactY get() = groundAnchor.y
+    val worldWidth get() = spriteBounds.width
+    val worldHeight get() = spriteBounds.height
+}
+
+data class ScenePolyline(val id: String, val width: Float, val points: List<WorldPoint>)
+data class SceneBridge(val id: String, val center: WorldPoint, val size: WorldPoint)
+data class ScenePlaza(val id: String, val polygon: List<WorldPoint>, val fountain: WorldPoint?)
+data class CitySceneGeometry(
+    val worldWidth: Float,
+    val worldHeight: Float,
+    val terrainBounds: WorldRect,
+    val terrainCoreBounds: WorldRect,
+    val cameraElevationDegrees: Float,
+    val cameraAzimuthDegrees: Float,
+    val keyLightAzimuthDegrees: Float,
+    val buildings: Map<String, BuildingAnchor>,
+    val roads: List<ScenePolyline>,
+    val canals: List<ScenePolyline>,
+    val bridges: List<SceneBridge>,
+    val plazas: List<ScenePlaza>,
+    val trees: List<WorldPoint>,
+    val lanterns: List<WorldPoint>,
+    val walkablePaths: List<String>,
+    val nonWalkableRegions: List<String>,
+    val routeNodes: List<WorldPoint>
+)
 
 /** Fit-center camera used identically by sprite drawing, hit areas, and world-space shadows. */
 data class CameraTransform(
@@ -31,52 +83,100 @@ data class CameraTransform(
     )
 }
 
-data class BuildingAnchor(
-    val key: String,
-    val center: WorldPoint,
-    val worldWidth: Float,
-    val worldHeight: Float,
-    val groundContactY: Float = center.y + worldHeight / 2f
-) {
-    val hitArea: WorldRect get() = WorldRect(
-        center.x - worldWidth / 2f, center.y - worldHeight / 2f,
-        center.x + worldWidth / 2f, center.y + worldHeight / 2f
+data class CitySceneLayout(val geometry: CitySceneGeometry) {
+    val depthSorted: List<BuildingAnchor> = geometry.buildings.values.sortedWith(
+        compareBy<BuildingAnchor> { it.groundAnchor.y }.thenBy { it.groundAnchor.x }
     )
+    fun topmostHit(worldPoint: WorldPoint): BuildingAnchor? =
+        depthSorted.asReversed().firstOrNull { it.hitArea.contains(worldPoint) }
 }
 
-/** Draw order and hit order share the same ground-contact depth. Highest depth is topmost. */
-class CitySceneLayout(anchors: List<BuildingAnchor>) {
-    val depthSorted: List<BuildingAnchor> = anchors.sortedWith(compareBy<BuildingAnchor> { it.groundContactY }.thenBy { it.center.x })
-    fun topmostHit(worldPoint: WorldPoint): BuildingAnchor? = depthSorted.asReversed().firstOrNull { it.hitArea.contains(worldPoint) }
-}
-
-/** Canonical 900×1600 city board. Ratios mirror the original slot constraints, while
- * sprite geometry and interaction areas are now authored in world coordinates. */
+/** The JSON in app assets is the shared source for Android, Blender, and previews. */
 object CitySceneDefinition {
-    const val WORLD_WIDTH = 900f
-    const val WORLD_HEIGHT = 1600f
-
-    private data class Slot(val centerBiasX: Float, val centerBiasY: Float, val width: Float, val height: Float)
-    private val slots = mapOf(
-        "CASTLE" to Slot(.55f, .22f, .52f, .30f),
-        "FARM_1" to Slot(.77f, .54f, .28f, .16f),
-        "MINE_1" to Slot(.52f, .65f, .28f, .16f),
-        "GOLD_1" to Slot(.77f, .79f, .28f, .16f),
-        "BARRACKS_1" to Slot(.26f, .54f, .28f, .16f),
-        "BARRACKS_2" to Slot(.26f, .78f, .28f, .16f),
-        "HOSPITAL" to Slot(.51f, .87f, .28f, .16f)
-    )
-
-    fun anchor(id: String): BuildingAnchor? {
-        val slot = slots[id] ?: return null
-        // ConstraintLayout bias positions the free space around each slot; convert
-        // its normalized center once so render geometry no longer reads View.left/top.
-        val cx = slot.centerBiasX + (0.5f - slot.centerBiasX) * slot.width
-        val cy = slot.centerBiasY + (0.5f - slot.centerBiasY) * slot.height
-        val w = WORLD_WIDTH * slot.width
-        val h = WORLD_HEIGHT * slot.height
-        return BuildingAnchor(id, WorldPoint(WORLD_WIDTH * cx, WORLD_HEIGHT * cy), w, h)
+    fun load(assets: AssetManager): CitySceneGeometry {
+        val root = assets.open("scene/city_layout.json").bufferedReader().use { JSONObject(it.readText()) }
+        val world = root.getJSONObject("world")
+        val camera = world.getJSONObject("camera")
+        val terrain = root.getJSONObject("terrain")
+        val buildings = linkedMapOf<String, BuildingAnchor>()
+        val buildingArray = root.getJSONArray("buildings")
+        for (i in 0 until buildingArray.length()) {
+            val item = buildingArray.getJSONObject(i)
+            val id = item.getString("id")
+            val entrance = item.getJSONObject("entrance")
+            val anchors = linkedMapOf<String, WorldPoint>()
+            val animation = item.getJSONObject("animation_anchors")
+            val names = animation.keys()
+            while (names.hasNext()) {
+                val name = names.next()
+                anchors[name] = animation.getJSONArray(name).toPoint()
+            }
+            buildings[id] = BuildingAnchor(
+                key = id,
+                worldPosition = item.getJSONArray("world_position").toPoint(),
+                groundFootprint = item.getJSONArray("ground_footprint").toPoints(),
+                groundAnchor = item.getJSONArray("ground_anchor").toPoint(),
+                spriteBounds = item.getJSONArray("sprite_bounds").toRect(),
+                hitArea = item.getJSONArray("hit_area").toRect(),
+                occlusionBounds = item.getJSONArray("occlusion_bounds").toRect(),
+                entrancePosition = entrance.getJSONArray("position").toPoint(),
+                entranceFacing = entrance.getString("facing"),
+                animationAnchors = anchors
+            )
+        }
+        val navigation = root.getJSONObject("navigation")
+        val walkable = mutableListOf<String>()
+        val walkableArray = navigation.getJSONArray("walkable_paths")
+        for (i in 0 until walkableArray.length()) walkable += walkableArray.getJSONObject(i).getString("road")
+        val routeNodes = navigation.getJSONArray("route_nodes").toPoints()
+        return CitySceneGeometry(
+            worldWidth = world.getDouble("width").toFloat(),
+            worldHeight = world.getDouble("height").toFloat(),
+            terrainBounds = terrain.getJSONArray("world_bounds").toBoundsExtents(),
+            terrainCoreBounds = terrain.getJSONArray("core_bounds").toBoundsExtents(),
+            cameraElevationDegrees = camera.getDouble("elevation_from_ground_degrees").toFloat(),
+            cameraAzimuthDegrees = camera.getDouble("azimuth_from_north_degrees").toFloat(),
+            keyLightAzimuthDegrees = camera.getDouble("key_light_screen_azimuth_degrees").toFloat(),
+            buildings = buildings,
+            roads = root.getJSONArray("roads").toPolylines(),
+            canals = root.getJSONArray("canals").toPolylines(),
+            bridges = root.getJSONArray("bridges").toBridges(),
+            plazas = root.getJSONArray("plazas").toPlazas(),
+            trees = root.getJSONObject("decorations").getJSONArray("trees").toPoints(),
+            lanterns = root.getJSONObject("decorations").getJSONArray("lanterns").toPoints(),
+            walkablePaths = walkable,
+            nonWalkableRegions = navigation.getJSONArray("non_walkable").toStrings(),
+            routeNodes = routeNodes
+        )
     }
+
+    private fun JSONArray.toPoint() = WorldPoint(getDouble(0).toFloat(), getDouble(1).toFloat())
+    private fun JSONArray.toPoints() = List(length()) { getJSONArray(it).toPoint() }
+    private fun JSONArray.toRect() = WorldRect(
+        getDouble(0).toFloat(), getDouble(1).toFloat(),
+        getDouble(0).toFloat() + getDouble(2).toFloat(),
+        getDouble(1).toFloat() + getDouble(3).toFloat()
+    )
+    private fun JSONArray.toBoundsExtents() = WorldRect(
+        getDouble(0).toFloat(), getDouble(1).toFloat(),
+        getDouble(2).toFloat(), getDouble(3).toFloat()
+    )
+    private fun JSONArray.toPolylines() = List(length()) {
+        val item = getJSONObject(it)
+        ScenePolyline(item.getString("id"), item.getDouble("width").toFloat(), item.getJSONArray("points").toPoints())
+    }
+    private fun JSONArray.toBridges() = List(length()) {
+        val item = getJSONObject(it)
+        SceneBridge(item.getString("id"), item.getJSONArray("center").toPoint(), item.getJSONArray("size").toPoint())
+    }
+    private fun JSONArray.toPlazas() = List(length()) {
+        val item = getJSONObject(it)
+        ScenePlaza(
+            item.getString("id"), item.getJSONArray("polygon").toPoints(),
+            item.optJSONArray("fountain")?.toPoint()
+        )
+    }
+    private fun JSONArray.toStrings() = List(length()) { getString(it) }
 }
 
 /** Shared reversible camera mapping for scene drawing and world-space hit testing. */
