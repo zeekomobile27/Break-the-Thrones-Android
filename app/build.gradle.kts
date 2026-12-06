@@ -20,7 +20,11 @@ val releaseKeyPassword = System.getenv("ANDROID_SIGNING_KEY_PASSWORD").orEmpty()
 
 android {
     namespace = "com.zeekoltd.breakthethrones"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 0
+        }
+    }
 
     signingConfigs {
         create("production") {
