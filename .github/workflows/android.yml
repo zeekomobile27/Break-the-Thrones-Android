@@ -47,11 +47,34 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -d "$ANDROID_HOME/platforms/android-37.0"
-          test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
-          test -x "$ANDROID_HOME/build-tools/37.0.0/zipalign"
-          test -x "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          printf '%s\n' "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$sdk_root" ]]; then
+            echo "::error::Android SDK root is not set"
+            exit 1
+          fi
+          echo "Android SDK root: $sdk_root"
+          build_tools="$sdk_root/build-tools/37.0.0"
+          ndk_tools="$sdk_root/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          require_file() {
+            if [[ ! -f "$1" ]]; then
+              echo "::error::Missing required file: $1"
+              exit 1
+            fi
+            echo "Found: $1"
+          }
+          require_tool() {
+            if [[ ! -x "$1" ]]; then
+              echo "::error::Missing or non-executable SDK tool: $1"
+              exit 1
+            fi
+            echo "Found: $1"
+          }
+          require_file "$sdk_root/platforms/android-37.0/android.jar"
+          require_tool "$build_tools/apksigner"
+          require_tool "$build_tools/zipalign"
+          require_tool "$ndk_tools/llvm-readelf"
+          export PATH="$build_tools:$PATH"
+          printf '%s\n' "$build_tools" >> "$GITHUB_PATH"
           command -v apksigner
           command -v zipalign
 
