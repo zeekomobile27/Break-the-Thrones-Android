@@ -2,7 +2,7 @@ plugins {
     id("com.android.application")
 }
 
-val hasAnyFirebaseConfig = file("src/production/google-services.json").isFile
+val hasAnyFirebaseConfig = file("google-services.json").isFile
 if (hasAnyFirebaseConfig) {
     pluginManager.apply("com.google.gms.google-services")
     pluginManager.apply("com.google.firebase.crashlytics")
@@ -114,8 +114,8 @@ dependencies {
 
 val verifyProductionFirebaseConfig by tasks.registering {
     doLast {
-        if (!file("src/production/google-services.json").isFile) {
-            throw GradleException("Production build requires the real Firebase config at app/src/production/google-services.json for com.zeekoltd.breakthethrones")
+        if (!file("google-services.json").isFile) {
+            throw GradleException("Production build requires the real Firebase config at app/google-services.json for com.zeekoltd.breakthethrones")
         }
     }
 }
@@ -123,7 +123,7 @@ val verifyProductionFirebaseConfig by tasks.registering {
 val verifyProductionReleaseConfig by tasks.registering {
     doLast {
         val missing = buildList {
-            if (!file("src/production/google-services.json").isFile) add("app/src/production/google-services.json")
+            if (!file("google-services.json").isFile) add("app/google-services.json")
             if (productionLevelPlayAppKey.isBlank()) add("-PproductionLevelPlayAppKey")
             if (productionRewardedAdUnitId.isBlank()) add("-PproductionRewardedAdUnitId")
             if (releaseKeystorePath.isBlank() || !file(releaseKeystorePath).isFile) add("ANDROID_SIGNING_STORE_FILE")
