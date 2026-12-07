@@ -819,10 +819,10 @@ object DialogManager {
                         tvLevel?.text = LanguageManager.tr("مستوى ${h.level} ($rarityName)", "Lv. ${h.level} ($rarityName)")
                         tvLevel?.setTextColor(Color.parseColor(rarityColor))
                         btnAct?.text = formatTimeMillis(remaining); btnAct?.setTextColor(Color.parseColor("#F4D03F")); btnAct?.isEnabled = false
-                        handler.postDelayed({ updateHeroUI(i, tvN, tvL, tvB, btn) }, 1000)
+                        handler.postDelayed({ updateHeroUI(heroId, tvN, tvL, tvB, btn) }, 1000)
                     } else {
                         h.isUpgrading = false; h.level++; GameState.calculatePower(); GameState.saveGameData(activity)
-                        updateHeroUI(i, tvN, tvL, tvB, btn)
+                        updateHeroUI(heroId, tvN, tvL, tvB, btn)
                     }
                 } else {
                     tvLevel?.text = LanguageManager.tr("مستوى ${h.level} ($rarityName)", "Lv. ${h.level} ($rarityName)")
@@ -842,7 +842,7 @@ object DialogManager {
             btnAct?.setOnClickListener {
                 SoundManager.playClick()
                 if (!h.isUnlocked && h.shardsOwned >= h.shardsRequired) { 
-                    h.isUnlocked = true; h.shardsOwned -= h.shardsRequired; GameState.calculatePower(); GameState.saveGameData(activity); updateHeroUI(i, tvN, tvL, tvB, btn)
+                    h.isUnlocked = true; h.shardsOwned -= h.shardsRequired; GameState.calculatePower(); GameState.saveGameData(activity); updateHeroUI(heroId, tvN, tvL, tvB, btn)
                     showGameMessage(activity, LanguageManager.tr("تجنيد", "Recruit"), LanguageManager.tr("تم تجنيد ${h.name} بنجاح!", "${h.name} recruited successfully!"), R.drawable.ic_menu_heroes)
                 } else if (!h.isUnlocked) { 
                     showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("اجمع المزيد من الشظايا من قاعة الأساطير أو من المهام!", "Collect more shards from the Tavern or Quests!"), R.drawable.ic_menu_heroes)
@@ -854,7 +854,7 @@ object DialogManager {
                         
                         GameState.addQuestProgress(QuestType.UPGRADE_HERO, 1)
 
-                        updateUI(activity); GameState.saveGameData(activity); updateHeroUI(i, tvN, tvL, tvB, btn)
+                        updateUI(activity); GameState.saveGameData(activity); updateHeroUI(heroId, tvN, tvL, tvB, btn)
                         
                         LocalNotificationManager.scheduleNotification(activity, 4000 + h.id, LanguageManager.tr("قاعة الأساطير", "Hall of Legends"), LanguageManager.tr("اكتملت ترقية البطل ${h.name} بنجاح!", "Hero ${h.name} upgraded successfully!"), h.totalUpgradeTime)
                     } else showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("تحتاج ${formatResourceNumber(cost)} ذهب للترقية!", "You need ${formatResourceNumber(cost)} Gold to upgrade!"), R.drawable.ic_resource_gold)
