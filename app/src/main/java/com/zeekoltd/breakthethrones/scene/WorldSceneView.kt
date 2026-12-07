@@ -50,7 +50,7 @@ class CameraController {
 
     fun zoomBy(factor: Float, focusX: Float, focusY: Float, width: Float, height: Float) {
         if (width <= 0f || height <= 0f || factor <= 0f) return
-        val next = (zoom * factor).coerceIn(1f, 2.2f)
+        val next = (zoom * factor).coerceIn(1f, 2.8f)
         val ratio = next / zoom
         panX = focusX - width / 2f - (focusX - width / 2f - panX) * ratio
         panY = focusY - height / 2f - (focusY - height / 2f - panY) * ratio
@@ -102,6 +102,9 @@ class SceneAssetManager(context: Context) {
     private val worldChunks = object : LruCache<String, Bitmap>(chunkBudgetBytes) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
+    private val cityTiles = object : LruCache<String, Bitmap>(chunkBudgetBytes) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
     private val atlases = listOf("scene/worker/smith_frames.webp", "scene/farm/farmer_frames.webp", "scene/flags/royal_banner_frames.webp", "scene/miner/miner_frames.webp", "scene/healer/healer_frames.webp", "scene/units/guard_directions_atlas.webp")
         .associateWith { TextureAtlasManager(context, it) }
     private fun bitmapOptions(resourceId: Int? = null) = BitmapFactory.Options().apply {
@@ -134,11 +137,27 @@ class SceneAssetManager(context: Context) {
         return decoded
     }
 
+    /** Main city ground is tiled at source resolution; only viewport-intersecting tiles decode. */
+    fun cityTile(column: Int, row: Int): Bitmap? {
+        val key = "scene/city/tiles/city_${column}_${row}.webp"
+        cityTiles.get(key)?.let { return it }
+        val decoded = runCatching {
+            appAssets.open(key).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.RGB_565
+                inScaled = false
+            }) }
+        }.getOrNull() ?: return null
+        cityTiles.put(key, decoded)
+        return decoded
+    }
+
     fun clear() {
         bitmaps.snapshot().values.distinct().forEach { if (!it.isRecycled) it.recycle() }
         bitmaps.evictAll()
         worldChunks.snapshot().values.forEach { if (!it.isRecycled) it.recycle() }
         worldChunks.evictAll()
+        cityTiles.snapshot().values.forEach { if (!it.isRecycled) it.recycle() }
+        cityTiles.evictAll()
         atlases.values.forEach(TextureAtlasManager::clear)
     }
 }
@@ -252,6 +271,8 @@ class WorldSceneView(context: Context) : View(context) {
     private val constructionDustPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x668E7960.toInt(); style = Paint.Style.FILL
     }
+    private val ambientPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f }
+    private val birdPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xAA3B3023.toInt(); style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val castleProgressionSprites = intArrayOf(
         R.drawable.city_castle_base_tier_1,
         R.drawable.city_castle_base_tier_2,
@@ -429,6 +450,10 @@ class WorldSceneView(context: Context) : View(context) {
     }
 
     private fun drawScene(canvas: Canvas, now: Long) {
+        if (!backdropOnly && !expandedWorldMap && cityLayerEnabled && backdropResourceId == R.drawable.city_terrain_base) {
+            drawHomeCity(canvas, now)
+            return
+        }
         val terrain = assets.drawable(backdropResourceId) ?: return
         if (expandedWorldMap) {
             drawExpandedWorldMap(canvas, terrain)
@@ -470,6 +495,7 @@ class WorldSceneView(context: Context) : View(context) {
         // The map core, sprites and input continue to use the same unscaled world coordinates.
         canvas.drawBitmap(terrain, backdropSourceRect, terrainBounds, fill)
         if (terrainWash != 0) canvas.drawColor(terrainWash)
+        drawAmbientEffects(canvas, now)
 
         if (!cityLayerEnabled) {
             canvas.restore()
@@ -517,6 +543,126 @@ class WorldSceneView(context: Context) : View(context) {
             drawNameplate(canvas, node)
         }
         canvas.restore()
+    }
+
+    /** Home scene ground rendered from the single authored master plate using viewport-cull tiles. */
+    private fun drawHomeCity(canvas: Canvas, now: Long) {
+        if (width <= 0 || height <= 0) return
+        val fitScale = min(width / sceneGeometry.worldWidth, height / sceneGeometry.worldHeight)
+        val offsetX = (width - sceneGeometry.worldWidth * fitScale) / 2f
+        val offsetY = (height - sceneGeometry.worldHeight * fitScale) / 2f
+        canvas.save()
+        canvas.translate(
+            width / 2f + camera.panX + (offsetX - width / 2f) * camera.zoom,
+            height / 2f + camera.panY + (offsetY - height / 2f) * camera.zoom
+        )
+        canvas.scale(fitScale * camera.zoom, fitScale * camera.zoom)
+        val tileSize = 512f
+        val columns = kotlin.math.ceil(sceneGeometry.terrainBounds.width() / tileSize).toInt()
+        val rows = kotlin.math.ceil(sceneGeometry.terrainBounds.height() / tileSize).toInt()
+        val source = android.graphics.Rect()
+        for (row in 0 until rows) for (column in 0 until columns) {
+            val left = sceneGeometry.terrainBounds.left + column * tileSize
+            val top = sceneGeometry.terrainBounds.top + row * tileSize
+            val right = min(sceneGeometry.terrainBounds.right, left + tileSize)
+            val bottom = min(sceneGeometry.terrainBounds.bottom, top + tileSize)
+            val tileRect = RectF(left, top, right, bottom)
+            if (canvas.quickReject(tileRect)) continue
+            val tile = assets.cityTile(column, row) ?: continue
+            // Each tile carries a 2px shared gutter; sample only its unique interior.
+            source.set(2, 2, (tile.width - 2).coerceAtLeast(3), (tile.height - 2).coerceAtLeast(3))
+            canvas.drawBitmap(tile, source, tileRect, fill)
+        }
+        if (terrainWash != 0) canvas.drawColor(terrainWash)
+        drawAmbientEffects(canvas, now)
+        orderedNodes.forEach { node ->
+            if (node.holder.visibility != VISIBLE) return@forEach
+            val isBaseCastle = node.plot.idCode == "CASTLE" && cityStyle == "base"
+            val visualLevel = node.plot.level + if (isBaseCastle && node.plot.isUpgrading) 1 else 0
+            val castleTier = when {
+                visualLevel >= 15 -> 3
+                visualLevel >= 10 -> 2
+                visualLevel >= 5 -> 1
+                else -> 0
+            }
+            val selectedSprite = if (isBaseCastle) castleProgressionSprites[castleTier]
+                else styledSprites[cityStyle]?.get(node.plot.idCode) ?: node.spriteRes
+            val bitmap = assets.drawable(selectedSprite) ?: assets.drawable(node.spriteRes) ?: return@forEach
+            val box = node.anchor.spriteBounds
+            val aspect = bitmap.width.toFloat() / bitmap.height.toFloat()
+            val fitW = box.width
+            val fitH = box.height
+            val destW: Float
+            val destH: Float
+            if (fitW / fitH > aspect) { destH = fitH; destW = destH * aspect }
+            else { destW = fitW; destH = destW / aspect }
+            val baseline = node.anchor.groundAnchor.y
+            node.spriteBounds.set(node.anchor.groundAnchor.x - destW / 2f, baseline - destH,
+                node.anchor.groundAnchor.x + destW / 2f, baseline)
+            val dest = node.spriteBounds
+            canvas.drawBitmap(bitmap, null, dest, fill)
+            if (node.plot.idCode == "MINE_1") {
+                drawMineForge(canvas, dest, node.anchor.animationAnchors["forge"])
+                drawSmith(canvas, dest, now, node.anchor.animationAnchors["worker"], node.anchor.animationAnchors["sparks"])
+            }
+            if (node.plot.idCode == "FARM_1") drawFarmer(canvas, dest, now, node.anchor.animationAnchors["worker"])
+            if (node.plot.idCode == "GOLD_1") drawMiner(canvas, dest, now, node.anchor.animationAnchors["miner"])
+            if (node.plot.idCode == "HOSPITAL") drawHealer(canvas, dest, now, node.anchor.animationAnchors["healer"])
+            if (node.plot.idCode == "BARRACKS_1" || node.plot.idCode == "BARRACKS_2") drawGuard(canvas, dest, now,
+                if (node.plot.idCode == "BARRACKS_1") 0L else 420L, heightFactor = .26f,
+                directionRow = 0,
+                anchor = node.anchor.animationAnchors["guard"])
+            if (node.plot.idCode == "CASTLE") {
+                if (isBaseCastle && node.plot.isUpgrading) drawCastleConstruction(canvas, dest, now)
+                drawGuard(canvas, dest, now, 180L, .25f, .08f, directionRow = 0, anchor = node.anchor.animationAnchors["guard"])
+                drawFlutteringFlag(canvas, node.anchor.animationAnchors["flag"] ?: WorldPoint(dest.right - dest.width() * .28f, dest.top + dest.height() * .02f), now)
+            }
+            drawNameplate(canvas, node)
+        }
+        canvas.restore()
+    }
+
+    /** One shared clock drives subtle fountain, lantern, bird and workshop smoke motion. */
+    private fun drawAmbientEffects(canvas: Canvas, now: Long) {
+        val phase = (now % 2200L) / 2200f
+        sceneGeometry.plazas.forEachIndexed { index, plaza ->
+            val point = plaza.fountain ?: return@forEachIndexed
+            val pulse = ((phase + index * .31f) % 1f)
+            ambientPaint.style = Paint.Style.STROKE
+            ambientPaint.color = 0x996CC6C0.toInt()
+            ambientPaint.alpha = ((1f - pulse) * 120f).toInt().coerceIn(0, 120)
+            val radius = 5f + pulse * 13f
+            canvas.drawOval(point.x - radius * 1.4f, point.y - radius * .42f,
+                point.x + radius * 1.4f, point.y + radius * .42f, ambientPaint)
+        }
+        ambientPaint.style = Paint.Style.FILL
+        sceneGeometry.lanterns.forEachIndexed { index, point ->
+            val flicker = .65f + .35f * sin(now / 210.0 + index * 1.7).toFloat()
+            ambientPaint.color = 0xFFFFC86A.toInt()
+            ambientPaint.alpha = (38f * flicker).toInt()
+            canvas.drawCircle(point.x, point.y - 5f, 7f + flicker * 2f, ambientPaint)
+        }
+        ambientPaint.alpha = 255
+        // Tiny paired wing strokes drift along the avenue and stay clear of building plots.
+        val birdX = 115f + ((now / 45L) % 670L).toFloat()
+        val birdY = 175f + sin(now / 520.0).toFloat() * 18f
+        birdPaint.strokeWidth = 2.1f
+        canvas.drawLine(birdX - 7f, birdY, birdX, birdY + 3f, birdPaint)
+        canvas.drawLine(birdX, birdY + 3f, birdX + 7f, birdY, birdPaint)
+        if (quality != SceneQuality.LOW) {
+            canvas.drawLine(birdX - 24f, birdY + 22f, birdX - 18f, birdY + 25f, birdPaint)
+            canvas.drawLine(birdX - 18f, birdY + 25f, birdX - 12f, birdY + 22f, birdPaint)
+        }
+        ambientPaint.style = Paint.Style.FILL
+        val smokeAnchor = sceneGeometry.buildings["MINE_1"]?.animationAnchors?.get("smoke")
+        if (smokeAnchor != null) for (i in 0..2) {
+            val t = ((now / 780L + i * 23L) % 70L) / 70f
+            ambientPaint.color = 0x88736A5A.toInt()
+            ambientPaint.alpha = ((1f - t) * 55f).toInt()
+            val sway = sin(now / 420.0 + i).toFloat() * 4f
+            canvas.drawCircle(smokeAnchor.x + sway, smokeAnchor.y - t * 38f - i * 7f, 3f + t * 4f, ambientPaint)
+        }
+        ambientPaint.alpha = 255
     }
 
     private fun drawExpandedWorldMap(canvas: Canvas, home: Bitmap) {
@@ -627,7 +773,7 @@ class WorldSceneView(context: Context) : View(context) {
         val frameWidth = atlas.width / 4
         workerSourceRect.set(frameIndex * frameWidth, 0, (frameIndex + 1) * frameWidth, atlas.height)
         val w = building.width() * 0.31f
-        val h = building.height() * 0.58f
+        val h = building.height() * 0.25f
         val left = anchor?.let { it.x - w / 2f } ?: (building.left + building.width() * 0.56f)
         val bottom = anchor?.y ?: (building.bottom - building.height() * 0.05f)
         destination.set(left, bottom - h, left + w, bottom)
@@ -654,7 +800,7 @@ class WorldSceneView(context: Context) : View(context) {
         val frameIndex = SceneAnimationClock.frameAt(now + 370L, 4, quality.workerFrameMs * 2L)
         val frameWidth = atlas.width / 4
         workerSourceRect.set(frameIndex * frameWidth, 0, (frameIndex + 1) * frameWidth, atlas.height)
-        val h = building.height() * .52f
+        val h = building.height() * .24f
         val w = h * frameWidth / atlas.height
         val left = anchor?.let { it.x - w / 2f } ?: (building.left + building.width() * .11f)
         val bottom = anchor?.y ?: (building.bottom - building.height() * .04f)
@@ -671,7 +817,7 @@ class WorldSceneView(context: Context) : View(context) {
         val frameHeight = atlas.height / 4
         val row = directionRow.coerceIn(0, 3)
         workerSourceRect.set(frameIndex * frameWidth, row * frameHeight, (frameIndex + 1) * frameWidth, (row + 1) * frameHeight)
-        val h = building.height() * heightFactor
+        val h = building.height() * heightFactor.coerceAtMost(.28f)
         val w = h * frameWidth / atlas.height
         val left = anchor?.let { it.x - w / 2f } ?: (building.left + building.width() * leftFraction)
         val bottom = anchor?.y ?: (building.bottom - building.height() * .025f)
@@ -684,7 +830,7 @@ class WorldSceneView(context: Context) : View(context) {
         val frameIndex = SceneAnimationClock.frameAt(now + 690L, 4, quality.workerFrameMs * 2L)
         val frameWidth = atlas.width / 4
         workerSourceRect.set(frameIndex * frameWidth, 0, (frameIndex + 1) * frameWidth, atlas.height)
-        val h = building.height() * .54f
+        val h = building.height() * .24f
         val w = h * frameWidth / atlas.height
         val left = anchor?.let { it.x - w / 2f } ?: (building.left + building.width() * .53f)
         val bottom = anchor?.y ?: (building.bottom - building.height() * .03f)
@@ -697,7 +843,7 @@ class WorldSceneView(context: Context) : View(context) {
         val frameIndex = SceneAnimationClock.frameAt(now + 260L, 4, quality.workerFrameMs * 3L)
         val frameWidth = atlas.width / 4
         workerSourceRect.set(frameIndex * frameWidth, 0, (frameIndex + 1) * frameWidth, atlas.height)
-        val h = building.height() * .58f
+        val h = building.height() * .24f
         val w = h * frameWidth / atlas.height
         val left = anchor?.let { it.x - w / 2f } ?: (building.left + building.width() * .48f)
         val bottom = anchor?.y ?: (building.bottom - building.height() * .025f)
