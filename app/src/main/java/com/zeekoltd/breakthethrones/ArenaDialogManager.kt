@@ -400,7 +400,7 @@ object ArenaDialogManager {
                     lock?.visibility = View.GONE
                     if (i < equippedHeroes.size) {
                         imgFull?.visibility = View.VISIBLE; imgAdd?.visibility = View.GONE
-                        val hero = equippedHeroes[i]; imgFull?.setImageResource(hero.iconResId) 
+                        val hero = equippedHeroes[i]; imgFull?.setImageResource(HeroPortraits.drawableFor(hero.id)) 
                         slot?.setOnClickListener { SoundManager.playClick(); hero.isEquipped = false; GameState.saveGameData(activity); refreshSlotsUI() }
                     } else {
                         imgFull?.visibility = View.GONE; imgAdd?.visibility = View.VISIBLE

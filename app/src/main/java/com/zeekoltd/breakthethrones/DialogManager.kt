@@ -786,12 +786,22 @@ object DialogManager {
         
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("قاعة أبطال الحرب", "Hall of War Heroes")
         d.findViewById<Button>(R.id.btnClose)?.text = LanguageManager.tr("مغادرة القاعة", "Leave Hall")
+        val portraitViews = mapOf(
+            1 to R.id.imgHero1, 2 to R.id.imgHero2, 3 to R.id.imgHero3, 4 to R.id.imgHero4,
+            5 to R.id.imgHero5, 6 to R.id.imgHero6, 7 to R.id.imgHero7, 8 to R.id.imgHero8
+        )
+        GameState.myHeroes.forEach { hero ->
+            portraitViews[hero.id]?.let { viewId ->
+                d.findViewById<ImageView>(viewId)?.setImageResource(HeroPortraits.drawableFor(hero.id))
+            }
+        }
         
         val handler = Handler(Looper.getMainLooper())
 
-        fun updateHeroUI(i: Int, tvN: Int, tvL: Int, tvB: Int, btn: Int) {
-            val h = GameState.myHeroes[i]; d.findViewById<TextView>(tvN)?.text = h.name; val tvLevel = d.findViewById<TextView>(tvL); val tvBoost = d.findViewById<TextView>(tvB); val btnAct = d.findViewById<Button>(btn)
-            val rarityColor = when(h.rarity) { Rarity.COMMON -> "#BDC3C7"; Rarity.RARE -> "#3498DB"; Rarity.LEGENDARY -> "#9B59B6" }
+        fun updateHeroUI(heroId: Int, tvN: Int, tvL: Int, tvB: Int, btn: Int) {
+            val h = GameState.myHeroes.firstOrNull { it.id == heroId } ?: return
+            d.findViewById<TextView>(tvN)?.text = h.name; val tvLevel = d.findViewById<TextView>(tvL); val tvBoost = d.findViewById<TextView>(tvB); val btnAct = d.findViewById<Button>(btn)
+            val rarityColor = when(h.rarity) { Rarity.COMMON -> "#57462C"; Rarity.RARE -> "#234F76"; Rarity.LEGENDARY -> "#674187" }
             val rarityName = when(h.rarity) { 
                 Rarity.COMMON -> LanguageManager.tr("شائع", "Common")
                 Rarity.RARE -> LanguageManager.tr("نادر", "Rare")
@@ -824,7 +834,7 @@ object DialogManager {
             } 
             else { 
                 tvLevel?.text = LanguageManager.tr("شظايا: ${h.shardsOwned}/${h.shardsRequired} ($rarityName)", "Shards: ${h.shardsOwned}/${h.shardsRequired} ($rarityName)")
-                tvLevel?.setTextColor(Color.parseColor("#FF5252"))
+                    tvLevel?.setTextColor(Color.parseColor("#8A3030"))
                 btnAct?.text = LanguageManager.tr("تجنيد", "Recruit")
                 btnAct?.setTextColor(Color.WHITE); btnAct?.isEnabled = true
             }
@@ -852,9 +862,9 @@ object DialogManager {
             }
         }
 
-        updateHeroUI(0, R.id.tvHero1Name, R.id.tvHero1Level, R.id.tvHero1Boost, R.id.btnHero1); updateHeroUI(1, R.id.tvHero2Name, R.id.tvHero2Level, R.id.tvHero2Boost, R.id.btnHero2); updateHeroUI(2, R.id.tvHero3Name, R.id.tvHero3Level, R.id.tvHero3Boost, R.id.btnHero3)
-        updateHeroUI(3, R.id.tvHero4Name, R.id.tvHero4Level, R.id.tvHero4Boost, R.id.btnHero4); updateHeroUI(4, R.id.tvHero5Name, R.id.tvHero5Level, R.id.tvHero5Boost, R.id.btnHero5); updateHeroUI(5, R.id.tvHero6Name, R.id.tvHero6Level, R.id.tvHero6Boost, R.id.btnHero6)
-        updateHeroUI(6, R.id.tvHero7Name, R.id.tvHero7Level, R.id.tvHero7Boost, R.id.btnHero7); updateHeroUI(7, R.id.tvHero8Name, R.id.tvHero8Level, R.id.tvHero8Boost, R.id.btnHero8)
+        updateHeroUI(1, R.id.tvHero1Name, R.id.tvHero1Level, R.id.tvHero1Boost, R.id.btnHero1); updateHeroUI(2, R.id.tvHero2Name, R.id.tvHero2Level, R.id.tvHero2Boost, R.id.btnHero2); updateHeroUI(3, R.id.tvHero3Name, R.id.tvHero3Level, R.id.tvHero3Boost, R.id.btnHero3)
+        updateHeroUI(4, R.id.tvHero4Name, R.id.tvHero4Level, R.id.tvHero4Boost, R.id.btnHero4); updateHeroUI(5, R.id.tvHero5Name, R.id.tvHero5Level, R.id.tvHero5Boost, R.id.btnHero5); updateHeroUI(6, R.id.tvHero6Name, R.id.tvHero6Level, R.id.tvHero6Boost, R.id.btnHero6)
+        updateHeroUI(7, R.id.tvHero7Name, R.id.tvHero7Level, R.id.tvHero7Boost, R.id.btnHero7); updateHeroUI(8, R.id.tvHero8Name, R.id.tvHero8Level, R.id.tvHero8Boost, R.id.btnHero8)
         
         d.findViewById<View>(R.id.btnClose)?.setOnClickListener { SoundManager.playClick(); d.dismiss() }
         
@@ -865,6 +875,7 @@ object DialogManager {
             }
         }
         d.show()
+        d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     }
 
 
@@ -2168,7 +2179,7 @@ object DialogManager {
             for (i in 0..3) {
                 val (slot, imgFull, imgAdd) = heroSlots[i]; val lock = lockHeroes[i]; val reqLevel = unlockLevels[i]
                 if (castleLevel < reqLevel) { lock?.visibility = View.VISIBLE; imgFull?.visibility = View.GONE; imgAdd?.visibility = View.GONE; slot?.setOnClickListener { SoundManager.playClick(); showGameMessage(activity, LanguageManager.tr("مقفلة", "Locked"), LanguageManager.tr("تحتاج قلعة $reqLevel لفتح الخانة!", "Need Castle level $reqLevel to unlock!"), R.drawable.ic_settings_gear) } } 
-                else { lock?.visibility = View.GONE; if (i < equippedHeroes.size) { imgFull?.visibility = View.VISIBLE; imgAdd?.visibility = View.GONE; val hero = equippedHeroes[i]; imgFull?.setImageResource(hero.iconResId); slot?.setOnClickListener { SoundManager.playClick(); hero.isEquipped = false; GameState.saveGameData(activity); refreshFormationUI() } } 
+                else { lock?.visibility = View.GONE; if (i < equippedHeroes.size) { imgFull?.visibility = View.VISIBLE; imgAdd?.visibility = View.GONE; val hero = equippedHeroes[i]; imgFull?.setImageResource(HeroPortraits.drawableFor(hero.id)); slot?.setOnClickListener { SoundManager.playClick(); hero.isEquipped = false; GameState.saveGameData(activity); refreshFormationUI() } } 
                 else { imgFull?.visibility = View.GONE; imgAdd?.visibility = View.VISIBLE; slot?.setOnClickListener { SoundManager.playClick(); showHeroSelectorDialog(activity) { selectedHero -> selectedHero.isEquipped = true; GameState.saveGameData(activity); refreshFormationUI() } } } }
             }
 

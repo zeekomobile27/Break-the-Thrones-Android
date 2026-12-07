@@ -530,14 +530,14 @@ object GameState {
         }
 
         if (myHeroes.isEmpty()) {
-            myHeroes.add(Hero(id=1, name=LanguageManager.tr("صقر البيداء", "Desert Falcon"), iconResId=R.drawable.img_hero_1, isUnlocked=true, shardsOwned=10, shardsRequired=10, rarity=Rarity.COMMON, baseAttackBuff=0.03, baseDefenseBuff=0.03, baseHpBuff=0.03)) 
-            myHeroes.add(Hero(id=2, name=LanguageManager.tr("ضرغام الليل", "Night Lion"), iconResId=R.drawable.img_hero_2, isUnlocked=false, shardsOwned=0, shardsRequired=20, rarity=Rarity.COMMON, infAtkBuff=0.05, baseDefenseBuff=0.02))
-            myHeroes.add(Hero(id=3, name=LanguageManager.tr("غضب الجبال", "Mountain Wrath"), iconResId=R.drawable.img_hero_3, isUnlocked=false, shardsOwned=0, shardsRequired=30, rarity=Rarity.COMMON, cavAtkBuff=0.05, baseHpBuff=0.04))
-            myHeroes.add(Hero(id=4, name=LanguageManager.tr("رعد الصحراء", "Desert Thunder"), iconResId=R.drawable.img_hero_4, isUnlocked=false, shardsOwned=0, shardsRequired=50, rarity=Rarity.RARE, arcAtkBuff=0.12, baseSpeedBuff=0.05))
-            myHeroes.add(Hero(id=5, name=LanguageManager.tr("سيف العاصفة", "Storm Sword"), iconResId=R.drawable.img_hero_5, isUnlocked=false, shardsOwned=0, shardsRequired=80, rarity=Rarity.RARE, baseAttackBuff=0.15, baseDefenseBuff=0.08, baseHpBuff=0.10))
-            myHeroes.add(Hero(id=6, name=LanguageManager.tr("كاسر الأمواج", "Wave Breaker"), iconResId=R.drawable.img_hero_6, isUnlocked=false, shardsOwned=0, shardsRequired=100, rarity=Rarity.RARE, siegeAtkBuff=0.15, baseHpBuff=0.12))
-            myHeroes.add(Hero(id=7, name=LanguageManager.tr("أميرة الحرب", "War Princess"), iconResId=R.drawable.img_hero_7, isUnlocked=false, shardsOwned=0, shardsRequired=150, rarity=Rarity.LEGENDARY, baseAttackBuff=0.25, baseDefenseBuff=0.25, baseHpBuff=0.20, baseSpeedBuff=0.15))
-            myHeroes.add(Hero(id=8, name=LanguageManager.tr("ساحرة المجد", "Glory Witch"), iconResId=R.drawable.img_hero_8, isUnlocked=false, shardsOwned=0, shardsRequired=200, rarity=Rarity.LEGENDARY, baseAttackBuff=0.30, baseDefenseBuff=0.30, baseHpBuff=0.20, baseSpeedBuff=0.15))
+            myHeroes.add(Hero(id=1, name=LanguageManager.tr("صقر البيداء", "Desert Falcon"), iconResId=HeroPortraits.drawableFor(1), isUnlocked=true, shardsOwned=10, shardsRequired=10, rarity=Rarity.COMMON, baseAttackBuff=0.03, baseDefenseBuff=0.03, baseHpBuff=0.03)) 
+            myHeroes.add(Hero(id=2, name=LanguageManager.tr("ضرغام الليل", "Night Lion"), iconResId=HeroPortraits.drawableFor(2), isUnlocked=false, shardsOwned=0, shardsRequired=20, rarity=Rarity.COMMON, infAtkBuff=0.05, baseDefenseBuff=0.02))
+            myHeroes.add(Hero(id=3, name=LanguageManager.tr("غضب الجبال", "Mountain Wrath"), iconResId=HeroPortraits.drawableFor(3), isUnlocked=false, shardsOwned=0, shardsRequired=30, rarity=Rarity.COMMON, cavAtkBuff=0.05, baseHpBuff=0.04))
+            myHeroes.add(Hero(id=4, name=LanguageManager.tr("رعد الصحراء", "Desert Thunder"), iconResId=HeroPortraits.drawableFor(4), isUnlocked=false, shardsOwned=0, shardsRequired=50, rarity=Rarity.RARE, arcAtkBuff=0.12, baseSpeedBuff=0.05))
+            myHeroes.add(Hero(id=5, name=LanguageManager.tr("سيف العاصفة", "Storm Sword"), iconResId=HeroPortraits.drawableFor(5), isUnlocked=false, shardsOwned=0, shardsRequired=80, rarity=Rarity.RARE, baseAttackBuff=0.15, baseDefenseBuff=0.08, baseHpBuff=0.10))
+            myHeroes.add(Hero(id=6, name=LanguageManager.tr("كاسر الأمواج", "Wave Breaker"), iconResId=HeroPortraits.drawableFor(6), isUnlocked=false, shardsOwned=0, shardsRequired=100, rarity=Rarity.RARE, siegeAtkBuff=0.15, baseHpBuff=0.12))
+            myHeroes.add(Hero(id=7, name=LanguageManager.tr("أميرة الحرب", "War Princess"), iconResId=HeroPortraits.drawableFor(7), isUnlocked=false, shardsOwned=0, shardsRequired=150, rarity=Rarity.LEGENDARY, baseAttackBuff=0.25, baseDefenseBuff=0.25, baseHpBuff=0.20, baseSpeedBuff=0.15))
+            myHeroes.add(Hero(id=8, name=LanguageManager.tr("ساحرة المجد", "Glory Witch"), iconResId=HeroPortraits.drawableFor(8), isUnlocked=false, shardsOwned=0, shardsRequired=200, rarity=Rarity.LEGENDARY, baseAttackBuff=0.30, baseDefenseBuff=0.30, baseHpBuff=0.20, baseSpeedBuff=0.15))
         }
         if (arsenal.isEmpty()) {
             arsenal.add(Weapon(1, LanguageManager.tr("سيف اللهب الملعون", "Cursed Flame Sword"), R.drawable.ic_weapon_flame_sword, rarity=Rarity.RARE, baseWeaponAttackBuff=0.15, baseWeaponDefenseBuff=0.0))
@@ -2002,7 +2002,7 @@ object GameState {
             val loadedUpg = getLong("H_${i}_UEND", 0L)
             h.upgradeEndTime = if (timeShiftOffset != 0L && loadedUpg > 0L) loadedUpg + timeShiftOffset else loadedUpg
             
-            if (h.isUpgrading && currentMillis >= h.upgradeEndTime) { h.isUpgrading = false; h.level++; pendingOfflineMessages.add(PendingMessage(LanguageManager.tr("ترقية بطل", "Hero Upgrade"), LanguageManager.tr("تمت ترقية البطل ${h.name} للمستوى ${h.level}!", "Hero ${h.name} upgraded to level ${h.level}!"), h.iconResId)) }
+            if (h.isUpgrading && currentMillis >= h.upgradeEndTime) { h.isUpgrading = false; h.level++; pendingOfflineMessages.add(PendingMessage(LanguageManager.tr("ترقية بطل", "Hero Upgrade"), LanguageManager.tr("تمت ترقية البطل ${h.name} للمستوى ${h.level}!", "Hero ${h.name} upgraded to level ${h.level}!"), HeroPortraits.drawableFor(h.id))) }
         }
         
         arsenal.forEachIndexed { i, w ->

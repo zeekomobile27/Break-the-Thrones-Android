@@ -110,9 +110,10 @@ class AccountActivity : AppCompatActivity() {
 
     private fun startGoogleSignIn() {
         if (busy) return
-        val clientIdResource = resources.getIdentifier("default_web_client_id", "string", packageName)
-        if (clientIdResource == 0) {
-            showState(LanguageManager.tr("أضف google-services.json الحقيقي بعد تفعيل Google Sign-In في Firebase.", "Add the real google-services.json after enabling Google Sign-In in Firebase."))
+        val serverClientId = googleServerClientId()
+        if (serverClientId.isNullOrBlank()) {
+            android.util.Log.e("BreakThronesAuth", "Generated Google web client ID is blank for the production application")
+            setBusy(false, LanguageManager.tr("تعذر بدء تسجيل الدخول بحساب Google. حاول مرة أخرى أو تابع كضيف.", "Google sign-in could not start. Try again or continue as a guest."))
             return
         }
         setBusy(true, LanguageManager.tr("جارٍ فتح اختيار حساب Google…", "Opening Google account selection…"))
@@ -120,7 +121,7 @@ class AccountActivity : AppCompatActivity() {
             try {
                 val option = GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(false)
-                    .setServerClientId(getString(clientIdResource))
+                    .setServerClientId(serverClientId)
                     .build()
                 val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
                 val result = manager.getCredential(this@AccountActivity, request)
@@ -287,13 +288,17 @@ class AccountActivity : AppCompatActivity() {
     private fun reauthenticateAndDelete() {
         val user = auth.currentUser ?: run { setBusy(false, authError(IllegalStateException("Signed out"))); return }
         if (user.isAnonymous) { deleteDataThenAuth(user); return }
-        val clientIdResource = resources.getIdentifier("default_web_client_id", "string", packageName)
-        if (clientIdResource == 0) { setBusy(false, LanguageManager.tr("إعداد Google Sign-In غير متاح لإعادة التحقق.", "Google Sign-In is not configured for reauthentication.")); return }
+        val serverClientId = googleServerClientId()
+        if (serverClientId.isNullOrBlank()) {
+            android.util.Log.e("BreakThronesAuth", "Generated Google web client ID is blank during reauthentication")
+            setBusy(false, LanguageManager.tr("تعذر إعادة التحقق بحساب Google. لم يتم حذف البيانات.", "Google reauthentication could not start. No data was deleted."))
+            return
+        }
         setBusy(true, LanguageManager.tr("جارٍ التحقق من الحساب…", "Reauthenticating account…"))
         lifecycleScope.launch {
             try {
                 val option = GetGoogleIdOption.Builder().setFilterByAuthorizedAccounts(true)
-                    .setServerClientId(getString(clientIdResource)).build()
+                    .setServerClientId(serverClientId).build()
                 val result = manager.getCredential(this@AccountActivity, GetCredentialRequest.Builder().addCredentialOption(option).build())
                 val credential = result.credential as? CustomCredential ?: error("Google credential unavailable")
                 val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
@@ -302,6 +307,10 @@ class AccountActivity : AppCompatActivity() {
             } catch (error: Throwable) { setBusy(false, authError(error)) }
         }
     }
+
+    /** The Google Services Gradle plugin generates this from the web OAuth client entry. */
+    private fun googleServerClientId(): String? =
+        getString(R.string.default_web_client_id).trim().takeIf { it.isNotEmpty() }
 
     private fun deleteDataThenAuth(user: com.google.firebase.auth.FirebaseUser) {
         setBusy(true, LanguageManager.tr("جارٍ حذف بيانات الحساب…", "Deleting account data…"))

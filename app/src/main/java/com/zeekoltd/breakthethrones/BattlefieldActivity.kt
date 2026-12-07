@@ -620,7 +620,7 @@ class BattlefieldActivity : AppCompatActivity() {
                     lock?.visibility = View.GONE
                     if (i < selectedHeroesForMarch.size) {
                         imgFull?.visibility = View.VISIBLE; imgAdd?.visibility = View.GONE
-                        val hero = selectedHeroesForMarch[i]; imgFull?.setImageResource(hero.iconResId)
+                        val hero = selectedHeroesForMarch[i]; imgFull?.setImageResource(HeroPortraits.drawableFor(hero.id))
                         slot?.setOnClickListener { SoundManager.playClick(); selectedHeroesForMarch.remove(hero); refreshSlotsUI() }
                     } else {
                         imgFull?.visibility = View.GONE; imgAdd?.visibility = View.VISIBLE
