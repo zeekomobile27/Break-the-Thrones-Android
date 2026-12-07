@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#B3000000">
+    android:background="#990A0906">
 
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/dialogBox"
@@ -19,211 +19,626 @@
         <ImageView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:importantForAccessibility="no"
             android:scaleType="fitXY"
-            android:src="@drawable/bg_dialog_dark" />
+            android:src="@drawable/bg_dialog_parchment" />
 
         <TextView
             android:id="@+id/tvDialogTitle"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="35dp"
+            android:layout_marginHorizontal="18dp"
+            android:layout_marginTop="24dp"
+            android:gravity="center"
             android:text="قاعة أبطال الحرب"
-            android:textColor="#FFFFFF"
-            android:textSize="24sp"
+            android:textColor="#302313"
+            android:textSize="23sp"
             android:textStyle="bold"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent" />
 
         <ScrollView
+            android:id="@+id/scrollHeroes"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginHorizontal="20dp"
-            android:layout_marginTop="20dp"
-            android:layout_marginBottom="15dp"
+            android:clipToPadding="false"
+            android:fillViewport="false"
+            android:overScrollMode="ifContentScrolls"
+            android:paddingHorizontal="14dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="8dp"
+            android:scrollbarStyle="insideInset"
             app:layout_constraintTop_toBottomOf="@id/tvDialogTitle"
             app:layout_constraintBottom_toTopOf="@id/btnClose">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingBottom="10dp">
+                android:orientation="vertical">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:background="@drawable/bg_inner_frame"
-                    android:padding="15dp"
-                    android:layout_marginBottom="15dp">
-                    
-                    <ImageView 
+                    android:layout_marginBottom="9dp"
+                    android:background="@drawable/bg_card_parchment"
+                    android:gravity="center_vertical"
+                    android:minHeight="116dp"
+                    android:orientation="horizontal"
+                    android:padding="9dp">
+
+                    <ImageView
                         android:id="@+id/imgHero1"
-                        android:layout_width="200dp" 
-                        android:layout_height="200dp" 
-                        android:scaleType="centerCrop"
-                        android:src="@drawable/img_hero_1"/>
-                    
-                    <TextView android:id="@+id/tvHero1Name" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="صقر البيداء" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="18sp" android:layout_marginTop="8dp"/>
-                    <TextView android:id="@+id/tvHero1Level" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مستوى: 1" android:textColor="#F4D03F" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                    <TextView android:id="@+id/tvHero1Boost" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="قوة: +5000" android:textColor="#BDC3C7" android:textSize="14sp" android:layout_marginTop="2dp"/>
-                    <Button android:id="@+id/btnHero1" android:layout_width="160dp" android:layout_height="40dp" android:layout_marginTop="12dp" android:background="@drawable/bg_btn_gold_border" android:text="ترقية" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                        android:layout_width="90dp"
+                        android:layout_height="96dp"
+                        android:contentDescription="صورة البطل"
+                        android:scaleType="centerCrop" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvHero1Name"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:text="بطل"
+                            android:textColor="#302313"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHero1Level"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="مستوى: 1"
+                            android:textColor="#8A3030"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/tvHero1Boost"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="هجوم: +0% | دفاع: +0%"
+                            android:textColor="#55452E"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btnHero1"
+                            android:layout_width="116dp"
+                            android:layout_height="40dp"
+                            android:layout_gravity="center"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_btn_royal"
+                            android:minHeight="40dp"
+                            android:text="تجنيد"
+                            android:textColor="#FFF4D8"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:background="@drawable/bg_inner_frame"
-                    android:padding="15dp"
-                    android:layout_marginBottom="15dp">
-                    
-                    <ImageView 
+                    android:layout_marginBottom="9dp"
+                    android:background="@drawable/bg_card_parchment"
+                    android:gravity="center_vertical"
+                    android:minHeight="116dp"
+                    android:orientation="horizontal"
+                    android:padding="9dp">
+
+                    <ImageView
                         android:id="@+id/imgHero2"
-                        android:layout_width="200dp" 
-                        android:layout_height="200dp" 
-                        android:scaleType="centerCrop"
-                        android:src="@drawable/img_hero_2"/>
-                    
-                    <TextView android:id="@+id/tvHero2Name" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ضرغام الليل" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="18sp" android:layout_marginTop="8dp"/>
-                    <TextView android:id="@+id/tvHero2Level" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مغلق" android:textColor="#FF5252" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                    <TextView android:id="@+id/tvHero2Boost" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="قوة: +10K" android:textColor="#BDC3C7" android:textSize="14sp" android:layout_marginTop="2dp"/>
-                    <Button android:id="@+id/btnHero2" android:layout_width="160dp" android:layout_height="40dp" android:layout_marginTop="12dp" android:background="@drawable/bg_btn_gold_border" android:text="تجنيد" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                        android:layout_width="90dp"
+                        android:layout_height="96dp"
+                        android:contentDescription="صورة البطل"
+                        android:scaleType="centerCrop" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvHero2Name"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:text="بطل"
+                            android:textColor="#302313"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHero2Level"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="مستوى: 1"
+                            android:textColor="#8A3030"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/tvHero2Boost"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="هجوم: +0% | دفاع: +0%"
+                            android:textColor="#55452E"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btnHero2"
+                            android:layout_width="116dp"
+                            android:layout_height="40dp"
+                            android:layout_gravity="center"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_btn_royal"
+                            android:minHeight="40dp"
+                            android:text="تجنيد"
+                            android:textColor="#FFF4D8"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:background="@drawable/bg_inner_frame"
-                    android:padding="15dp"
-                    android:layout_marginBottom="15dp">
-                    
-                    <ImageView 
+                    android:layout_marginBottom="9dp"
+                    android:background="@drawable/bg_card_parchment"
+                    android:gravity="center_vertical"
+                    android:minHeight="116dp"
+                    android:orientation="horizontal"
+                    android:padding="9dp">
+
+                    <ImageView
                         android:id="@+id/imgHero3"
-                        android:layout_width="200dp" 
-                        android:layout_height="200dp" 
-                        android:scaleType="centerCrop"
-                        android:src="@drawable/img_hero_3"/>
-                    
-                    <TextView android:id="@+id/tvHero3Name" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="غضب الجبال" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="18sp" android:layout_marginTop="8dp"/>
-                    <TextView android:id="@+id/tvHero3Level" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مغلق" android:textColor="#FF5252" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                    <TextView android:id="@+id/tvHero3Boost" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="قوة: +15K" android:textColor="#BDC3C7" android:textSize="14sp" android:layout_marginTop="2dp"/>
-                    <Button android:id="@+id/btnHero3" android:layout_width="160dp" android:layout_height="40dp" android:layout_marginTop="12dp" android:background="@drawable/bg_btn_gold_border" android:text="تجنيد" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                        android:layout_width="90dp"
+                        android:layout_height="96dp"
+                        android:contentDescription="صورة البطل"
+                        android:scaleType="centerCrop" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvHero3Name"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:text="بطل"
+                            android:textColor="#302313"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHero3Level"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="مستوى: 1"
+                            android:textColor="#8A3030"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/tvHero3Boost"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="هجوم: +0% | دفاع: +0%"
+                            android:textColor="#55452E"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btnHero3"
+                            android:layout_width="116dp"
+                            android:layout_height="40dp"
+                            android:layout_gravity="center"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_btn_royal"
+                            android:minHeight="40dp"
+                            android:text="تجنيد"
+                            android:textColor="#FFF4D8"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:background="@drawable/bg_inner_frame"
-                    android:padding="15dp"
-                    android:layout_marginBottom="15dp">
-                    
-                    <ImageView 
+                    android:layout_marginBottom="9dp"
+                    android:background="@drawable/bg_card_parchment"
+                    android:gravity="center_vertical"
+                    android:minHeight="116dp"
+                    android:orientation="horizontal"
+                    android:padding="9dp">
+
+                    <ImageView
                         android:id="@+id/imgHero4"
-                        android:layout_width="200dp" 
-                        android:layout_height="200dp" 
-                        android:scaleType="centerCrop"
-                        android:src="@drawable/img_hero_4"/>
-                    
-                    <TextView android:id="@+id/tvHero4Name" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="رعد الصحراء" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="18sp" android:layout_marginTop="8dp"/>
-                    <TextView android:id="@+id/tvHero4Level" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مغلق" android:textColor="#FF5252" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                    <TextView android:id="@+id/tvHero4Boost" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="قوة: +20K" android:textColor="#BDC3C7" android:textSize="14sp" android:layout_marginTop="2dp"/>
-                    <Button android:id="@+id/btnHero4" android:layout_width="160dp" android:layout_height="40dp" android:layout_marginTop="12dp" android:background="@drawable/bg_btn_gold_border" android:text="تجنيد" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                        android:layout_width="90dp"
+                        android:layout_height="96dp"
+                        android:contentDescription="صورة البطل"
+                        android:scaleType="centerCrop" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvHero4Name"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:text="بطل"
+                            android:textColor="#302313"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHero4Level"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="مستوى: 1"
+                            android:textColor="#8A3030"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/tvHero4Boost"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="هجوم: +0% | دفاع: +0%"
+                            android:textColor="#55452E"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btnHero4"
+                            android:layout_width="116dp"
+                            android:layout_height="40dp"
+                            android:layout_gravity="center"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_btn_royal"
+                            android:minHeight="40dp"
+                            android:text="تجنيد"
+                            android:textColor="#FFF4D8"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:background="@drawable/bg_inner_frame"
-                    android:padding="15dp"
-                    android:layout_marginBottom="15dp">
-                    
-                    <ImageView 
+                    android:layout_marginBottom="9dp"
+                    android:background="@drawable/bg_card_parchment"
+                    android:gravity="center_vertical"
+                    android:minHeight="116dp"
+                    android:orientation="horizontal"
+                    android:padding="9dp">
+
+                    <ImageView
                         android:id="@+id/imgHero5"
-                        android:layout_width="200dp" 
-                        android:layout_height="200dp" 
-                        android:scaleType="centerCrop"
-                        android:src="@drawable/img_hero_5"/>
-                    
-                    <TextView android:id="@+id/tvHero5Name" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="سيف العاصفة" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="18sp" android:layout_marginTop="8dp"/>
-                    <TextView android:id="@+id/tvHero5Level" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مغلق" android:textColor="#FF5252" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                    <TextView android:id="@+id/tvHero5Boost" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="قوة: +30K" android:textColor="#BDC3C7" android:textSize="14sp" android:layout_marginTop="2dp"/>
-                    <Button android:id="@+id/btnHero5" android:layout_width="160dp" android:layout_height="40dp" android:layout_marginTop="12dp" android:background="@drawable/bg_btn_gold_border" android:text="تجنيد" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                        android:layout_width="90dp"
+                        android:layout_height="96dp"
+                        android:contentDescription="صورة البطل"
+                        android:scaleType="centerCrop" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvHero5Name"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:text="بطل"
+                            android:textColor="#302313"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHero5Level"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="مستوى: 1"
+                            android:textColor="#8A3030"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/tvHero5Boost"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="هجوم: +0% | دفاع: +0%"
+                            android:textColor="#55452E"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btnHero5"
+                            android:layout_width="116dp"
+                            android:layout_height="40dp"
+                            android:layout_gravity="center"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_btn_royal"
+                            android:minHeight="40dp"
+                            android:text="تجنيد"
+                            android:textColor="#FFF4D8"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:background="@drawable/bg_inner_frame"
-                    android:padding="15dp"
-                    android:layout_marginBottom="15dp">
-                    
-                    <ImageView 
+                    android:layout_marginBottom="9dp"
+                    android:background="@drawable/bg_card_parchment"
+                    android:gravity="center_vertical"
+                    android:minHeight="116dp"
+                    android:orientation="horizontal"
+                    android:padding="9dp">
+
+                    <ImageView
                         android:id="@+id/imgHero6"
-                        android:layout_width="200dp" 
-                        android:layout_height="200dp" 
-                        android:scaleType="centerCrop"
-                        android:src="@drawable/img_hero_6"/>
-                    
-                    <TextView android:id="@+id/tvHero6Name" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="كاسر الأمواج" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="18sp" android:layout_marginTop="8dp"/>
-                    <TextView android:id="@+id/tvHero6Level" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مغلق" android:textColor="#FF5252" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                    <TextView android:id="@+id/tvHero6Boost" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="قوة: +40K" android:textColor="#BDC3C7" android:textSize="14sp" android:layout_marginTop="2dp"/>
-                    <Button android:id="@+id/btnHero6" android:layout_width="160dp" android:layout_height="40dp" android:layout_marginTop="12dp" android:background="@drawable/bg_btn_gold_border" android:text="تجنيد" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                        android:layout_width="90dp"
+                        android:layout_height="96dp"
+                        android:contentDescription="صورة البطل"
+                        android:scaleType="centerCrop" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvHero6Name"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:text="بطل"
+                            android:textColor="#302313"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHero6Level"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="مستوى: 1"
+                            android:textColor="#8A3030"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/tvHero6Boost"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="هجوم: +0% | دفاع: +0%"
+                            android:textColor="#55452E"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btnHero6"
+                            android:layout_width="116dp"
+                            android:layout_height="40dp"
+                            android:layout_gravity="center"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_btn_royal"
+                            android:minHeight="40dp"
+                            android:text="تجنيد"
+                            android:textColor="#FFF4D8"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:background="@drawable/bg_inner_frame"
-                    android:padding="15dp"
-                    android:layout_marginBottom="15dp">
-                    
-                    <ImageView 
+                    android:layout_marginBottom="9dp"
+                    android:background="@drawable/bg_card_parchment"
+                    android:gravity="center_vertical"
+                    android:minHeight="116dp"
+                    android:orientation="horizontal"
+                    android:padding="9dp">
+
+                    <ImageView
                         android:id="@+id/imgHero7"
-                        android:layout_width="200dp" 
-                        android:layout_height="200dp" 
-                        android:scaleType="centerCrop"
-                        android:src="@drawable/img_hero_7"/>
-                    
-                    <TextView android:id="@+id/tvHero7Name" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="أميرة الحرب" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="18sp" android:layout_marginTop="8dp"/>
-                    <TextView android:id="@+id/tvHero7Level" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مغلق" android:textColor="#FF5252" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                    <TextView android:id="@+id/tvHero7Boost" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="قوة: +50K" android:textColor="#BDC3C7" android:textSize="14sp" android:layout_marginTop="2dp"/>
-                    <Button android:id="@+id/btnHero7" android:layout_width="160dp" android:layout_height="40dp" android:layout_marginTop="12dp" android:background="@drawable/bg_btn_gold_border" android:text="تجنيد" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                        android:layout_width="90dp"
+                        android:layout_height="96dp"
+                        android:contentDescription="صورة البطل"
+                        android:scaleType="centerCrop" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvHero7Name"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:text="بطل"
+                            android:textColor="#302313"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHero7Level"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="مستوى: 1"
+                            android:textColor="#8A3030"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/tvHero7Boost"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="هجوم: +0% | دفاع: +0%"
+                            android:textColor="#55452E"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btnHero7"
+                            android:layout_width="116dp"
+                            android:layout_height="40dp"
+                            android:layout_gravity="center"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_btn_royal"
+                            android:minHeight="40dp"
+                            android:text="تجنيد"
+                            android:textColor="#FFF4D8"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:gravity="center"
-                    android:background="@drawable/bg_inner_frame"
-                    android:padding="15dp"
-                    android:layout_marginBottom="15dp">
-                    
-                    <ImageView 
+                    android:layout_marginBottom="9dp"
+                    android:background="@drawable/bg_card_parchment"
+                    android:gravity="center_vertical"
+                    android:minHeight="116dp"
+                    android:orientation="horizontal"
+                    android:padding="9dp">
+
+                    <ImageView
                         android:id="@+id/imgHero8"
-                        android:layout_width="200dp" 
-                        android:layout_height="200dp" 
-                        android:scaleType="centerCrop"
-                        android:src="@drawable/img_hero_8"/>
-                    
-                    <TextView android:id="@+id/tvHero8Name" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ساحرة المجد" android:textColor="#F4D03F" android:textStyle="bold" android:textSize="18sp" android:layout_marginTop="8dp"/>
-                    <TextView android:id="@+id/tvHero8Level" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مغلق" android:textColor="#FF5252" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                    <TextView android:id="@+id/tvHero8Boost" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="قوة: +70K" android:textColor="#BDC3C7" android:textSize="14sp" android:layout_marginTop="2dp"/>
-                    <Button android:id="@+id/btnHero8" android:layout_width="160dp" android:layout_height="40dp" android:layout_marginTop="12dp" android:background="@drawable/bg_btn_gold_border" android:text="تجنيد" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"/>
+                        android:layout_width="90dp"
+                        android:layout_height="96dp"
+                        android:contentDescription="صورة البطل"
+                        android:scaleType="centerCrop" />
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvHero8Name"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:text="بطل"
+                            android:textColor="#302313"
+                            android:textSize="16sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHero8Level"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="مستوى: 1"
+                            android:textColor="#8A3030"
+                            android:textSize="12sp" />
+
+                        <TextView
+                            android:id="@+id/tvHero8Boost"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:text="هجوم: +0% | دفاع: +0%"
+                            android:textColor="#55452E"
+                            android:textSize="12sp" />
+
+                        <Button
+                            android:id="@+id/btnHero8"
+                            android:layout_width="116dp"
+                            android:layout_height="40dp"
+                            android:layout_gravity="center"
+                            android:layout_marginTop="6dp"
+                            android:background="@drawable/bg_btn_royal"
+                            android:minHeight="40dp"
+                            android:text="تجنيد"
+                            android:textColor="#FFF4D8"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
             </LinearLayout>
@@ -231,12 +646,12 @@
 
         <Button
             android:id="@+id/btnClose"
-            android:layout_width="180dp"
-            android:layout_height="45dp"
-            android:layout_marginBottom="25dp"
-            android:background="@drawable/bg_btn_gold_border"
+            android:layout_width="190dp"
+            android:layout_height="48dp"
+            android:layout_marginBottom="18dp"
+            android:background="@drawable/bg_btn_royal"
             android:text="مغادرة القاعة"
-            android:textColor="#FFFFFF"
+            android:textColor="#FFF4D8"
             android:textSize="14sp"
             android:textStyle="bold"
             app:layout_constraintBottom_toBottomOf="parent"
