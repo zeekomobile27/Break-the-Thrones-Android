@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT=Path(__file__).resolve().parents[1]
 DATA=json.load(open(ROOT/'app/src/main/assets/scene/city_layout.json',encoding='utf-8'))
 TERRAIN=ROOT/'app/src/main/res/drawable-nodpi/city_terrain_base.webp'
-OUT=ROOT/'art/source/phase1/previews/checkpoint04';OUT.mkdir(parents=True,exist_ok=True)
+OUT=ROOT/'art/source/phase1/previews/city_rebuild_2026_12_07';OUT.mkdir(parents=True,exist_ok=True)
 ASSETS={
 'FARM_1':'city_farm.webp','BARRACKS_1':'city_infantry_barracks.webp','MINE_1':'city_iron_mine.webp','CASTLE':'city_castle_base_tier_1.webp','HOSPITAL':'city_healing_house.webp','GOLD_1':'city_gold_mine.webp','BARRACKS_2':'city_cavalry_barracks.webp'}
 

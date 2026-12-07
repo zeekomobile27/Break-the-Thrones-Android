@@ -5,7 +5,7 @@ from pathlib import Path
 P=Path(__file__).resolve().parents[1]/'app/src/main/assets/scene/city_layout.json'; d=json.load(open(P))
 assert d['world']['width']==900 and d['world']['height']==1600
 assert d['world']['camera']['projection']=='ORTHOGRAPHIC'
-assert abs(d['world']['camera']['elevation_from_ground_degrees']-60)<1e-6
+assert abs(d['world']['camera']['elevation_from_ground_degrees']-30)<1e-6
 assert abs(d['world']['camera']['azimuth_from_north_degrees']-45)<1e-6
 assert len(d['buildings'])==7
 roads={r['id']:r for r in d['roads']}
@@ -36,4 +36,4 @@ for i,a in enumerate(d['buildings']):
         ax,ay,aw,ah=a['hit_area'];bx,by,bw,bh=b['hit_area']
         if ax<bx+bw and bx<ax+aw and ay<by+bh and by<ay+ah:errors.append('hit overlap '+a['id']+' / '+b['id'])
 if errors:raise SystemExit('\n'.join(errors))
-print('Geometry manifest valid: 7 plots, unique interaction rectangles, connected entrances, 60/45 camera, all navigation paths resolve.')
+print('Geometry manifest valid: 7 plots, unique interaction rectangles, connected entrances, 30/45 camera, all navigation paths resolve.')

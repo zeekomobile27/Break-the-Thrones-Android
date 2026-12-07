@@ -122,7 +122,31 @@ for b in DATA['buildings']:
     ob=bpy.data.objects.new('REF_VOLUME_'+b['id']+'_viewport_only',me);bpy.context.collection.objects.link(ob)
     ob.hide_render=True;ob.display_type='WIRE'
 
-# Roads sourced from shared screen-space polylines, with narrower pale curbs.
+# Walled city boundary: broken southern section opens onto the royal causeway.
+wall_mat=mat('Weathered honey limestone battlements',(.43,.35,.25),noise_scale=38,bump=.19)
+wall_top=mat('Sunlit cut wall coping',(.62,.52,.38),noise_scale=48,bump=.12)
+def raised_wall(name, points, height=.52, radius=.105, material=wall_mat):
+    cu=bpy.data.curves.new(name+'_curve','CURVE'); cu.dimensions='3D'; cu.resolution_u=1
+    cu.bevel_depth=radius; cu.bevel_resolution=3
+    spl=cu.splines.new('POLY'); spl.points.add(len(points)-1)
+    for i,p in enumerate(points):
+        pos=ground(p[0],p[1],height); spl.points[i].co=(*pos,1)
+    ob=bpy.data.objects.new(name,cu); bpy.context.collection.objects.link(ob); cu.materials.append(material)
+    return ob
+raised_wall('NORTH_WALL',[(52,65),(250,65),(450,65),(650,65),(848,65)],.52,.12)
+raised_wall('WEST_WALL',[(52,65),(48,400),(55,800),(48,1200),(55,1535)],.52,.12)
+raised_wall('EAST_WALL',[(848,65),(852,400),(845,800),(852,1200),(845,1535)],.52,.12)
+raised_wall('SOUTH_WALL_WEST',[(55,1535),(190,1538),(355,1542),(390,1543)],.52,.12)
+raised_wall('SOUTH_WALL_EAST',[(510,1543),(545,1542),(710,1538),(845,1535)],.52,.12)
+# Four corner keeps and the monumental south gate mark a coherent city edge.
+for i,(x,y) in enumerate(((52,65),(848,65),(52,1535),(848,1535),(390,1543),(510,1543))):
+    loc=ground(x,y,.05); bpy.ops.mesh.primitive_cylinder_add(vertices=12,radius=.31 if y<100 else .25,depth=1.15,location=loc+Vector((0,0,.58)))
+    ob=bpy.context.object; ob.name=f'WALL_TOWER_{i:02d}'; material_obj(ob,wall_mat)
+    p=ground(x,y,1.17); bpy.ops.mesh.primitive_cylinder_add(vertices=12,radius=.37 if y<100 else .30,depth=.12,location=p)
+    material_obj(bpy.context.object,wall_top)
+# A raised gate threshold and inset approach visually connect the exterior to the main avenue.
+mesh_poly('SOUTH_GATE_THRESHOLD',[(390,1510),(510,1510),(510,1578),(390,1578)],.045,road_edge,.035)
+# Roads sourced from the shared screen-space paths; pale curbs frame the hand-shaped lanes.
 for r in DATA['roads']:
     curve_line('ROAD_'+r['id'],r['points'],r['width'],road,.006)
     curve_line('ROAD_EDGE_'+r['id'],r['points'],r['width']+7,road_edge,.002)
@@ -152,6 +176,18 @@ for plaza in DATA['plazas']:
         p=ground(fp[0],fp[1],.34); bpy.ops.mesh.primitive_cylinder_add(vertices=24,radius=.075,depth=.22,location=p)
         ob=bpy.context.object; ob.name='FOUNTAIN_JET_'+plaza['id']; material_obj(ob,stone)
 
+# Low retaining terraces around the royal acropolis and service districts.
+terrace=mat('Layered court retaining stone',(.48,.39,.28),noise_scale=44,bump=.15)
+for idx, (x1,y1,x2,y2) in enumerate(((265,245,635,260),(300,710,350,720),(550,710,600,720),(300,1055,350,1065),(550,1055,600,1065))):
+    raised_wall(f'TERRACE_EDGE_{idx:02d}',[(x1,y1),(x2,y2)],.24,.075,terrace)
+# Fine, non-repeating paving cuts and occasional inset stones across courts.
+for plaza in DATA['plazas']:
+    poly=plaza['polygon']; cx=sum(p[0] for p in poly)/len(poly); cy=sum(p[1] for p in poly)/len(poly)
+    for k in range(12):
+        # restrained spokes articulate the paved court without a rigid square grid
+        ang=2*math.pi*k/12
+        x2=cx+math.cos(ang)*58; y2=cy+math.sin(ang)*35
+        curve_line(f'COURT_INLAY_{plaza["id"]}_{k:02d}',[(cx,cy),(x2,y2)],1.6,road_edge,.038)
 # Garden beds/trees/lantern points come from the same data, deliberately outside paths/footprints.
 for i,p in enumerate(DATA['decorations']['trees']):
     loc=ground(p[0],p[1],.02)
@@ -172,10 +208,10 @@ for i,p in enumerate(DATA['navigation']['route_nodes']):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=8,ring_count=4,radius=.04,location=loc)
     ob=bpy.context.object; ob.name=f'ROUTE_NODE_{i:02d}'; ob.hide_render=True
 
-# Actual orthographic camera, fixed 60-degree ground elevation and 45-degree azimuth.
+# Actual orthographic camera, fixed 30-degree elevation above the ground plane and 45-degree azimuth.
 target=ground(W/2,H/2,0)
 cam_dir=Vector((math.sin(AZ)*math.cos(ELEV),-math.cos(AZ)*math.cos(ELEV),math.sin(ELEV)))
-cam_data=bpy.data.cameras.new('CITY_ORTHOGRAPHIC_60_ELEV_45_AZ'); cam=bpy.data.objects.new('CITY_CAMERA_ORTHOGRAPHIC_60_45',cam_data); scene.collection.objects.link(cam)
+cam_data=bpy.data.cameras.new('CITY_ORTHOGRAPHIC_30_ELEV_45_AZ'); cam=bpy.data.objects.new('CITY_CAMERA_ORTHOGRAPHIC_30_45',cam_data); scene.collection.objects.link(cam)
 cam.location=target+cam_dir*40; direction=target-cam.location; cam.rotation_euler=direction.to_track_quat('-Z','Y').to_euler(); cam_data.type='ORTHO'; cam_data.ortho_scale=ORTHO_HEIGHT; cam_data.lens=50; cam_data.sensor_fit='VERTICAL'; scene.camera=cam
 # Key light screen azimuth 315 degrees, broad soft source from upper-left of image.
 light_data=bpy.data.lights.new('Unified upper-left softbox','AREA'); light=bpy.data.objects.new('KEY_LIGHT_SCREEN_UPPER_LEFT',light_data); scene.collection.objects.link(light)
