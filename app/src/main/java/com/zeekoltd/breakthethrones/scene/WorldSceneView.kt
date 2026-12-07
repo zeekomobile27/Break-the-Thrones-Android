@@ -558,8 +558,8 @@ class WorldSceneView(context: Context) : View(context) {
         )
         canvas.scale(fitScale * camera.zoom, fitScale * camera.zoom)
         val tileSize = 512f
-        val columns = kotlin.math.ceil(sceneGeometry.terrainBounds.width() / tileSize).toInt()
-        val rows = kotlin.math.ceil(sceneGeometry.terrainBounds.height() / tileSize).toInt()
+        val columns = kotlin.math.ceil(sceneGeometry.terrainBounds.width / tileSize).toInt()
+        val rows = kotlin.math.ceil(sceneGeometry.terrainBounds.height / tileSize).toInt()
         val source = android.graphics.Rect()
         for (row in 0 until rows) for (column in 0 until columns) {
             val left = sceneGeometry.terrainBounds.left + column * tileSize
