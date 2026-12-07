@@ -71,6 +71,8 @@ class CameraController {
         clamp(width, height)
     }
 
+    fun clampToViewport(width: Float, height: Float) = clamp(width, height)
+
     fun resize(oldWidth: Int, oldHeight: Int, width: Int, height: Int) {
         if (oldWidth > 0 && oldHeight > 0) {
             panX *= width.toFloat() / oldWidth
@@ -553,11 +555,16 @@ class WorldSceneView(context: Context) : View(context) {
     }
 
     private fun updateWorldExpansionBounds() {
-        if (!expandedWorldMap || width <= 0 || height <= 0) return
+        if (width <= 0 || height <= 0) return
         val fit = min(width / sceneGeometry.worldWidth, height / sceneGeometry.worldHeight)
-        val extraX = ((sceneGeometry.worldWidth * fit * 3f - width) / 2f).coerceAtLeast(0f)
-        val extraY = ((sceneGeometry.worldHeight * fit * 3f - height) / 2f).coerceAtLeast(0f)
+        val contentWidth = if (expandedWorldMap) sceneGeometry.worldWidth * 3f else terrainBounds.width()
+        val contentHeight = if (expandedWorldMap) sceneGeometry.worldHeight * 3f else terrainBounds.height()
+        // Derive pan limits from the actual authored ground extent. This lets the city
+        // pan at the base zoom while keeping terrain under the viewport at every edge.
+        val extraX = ((contentWidth * fit - width) / 2f).coerceAtLeast(0f)
+        val extraY = ((contentHeight * fit - height) / 2f).coerceAtLeast(0f)
         camera.setWorldExpansionPixels(extraX, extraY)
+        camera.clampToViewport(width.toFloat(), height.toFloat())
     }
 
     private fun drawNameplate(canvas: Canvas, node: BuildingNode) {
@@ -782,6 +789,14 @@ class WorldSceneView(context: Context) : View(context) {
             view.scaleY = camera.zoom
             view.translationX = (view.left - width / 2f) * (camera.zoom - 1f) + camera.panX
             view.translationY = (view.top - height / 2f) * (camera.zoom - 1f) + camera.panY
+            listOf(R.id.imgCollect, R.id.layoutUpgradeProgress).forEach { overlayId ->
+                view.findViewById<View>(overlayId)?.let { overlay ->
+                    overlay.pivotX = overlay.width / 2f
+                    overlay.pivotY = overlay.height / 2f
+                    overlay.scaleX = 1f / camera.zoom
+                    overlay.scaleY = 1f / camera.zoom
+                }
+            }
         }
     }
 
