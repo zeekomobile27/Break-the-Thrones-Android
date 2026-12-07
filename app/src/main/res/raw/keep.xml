@@ -1,3 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@drawable/bg_mobs_city_isometric,@drawable/bg_city_pyramid,@drawable/bg_city_diamond,@drawable/bg_city_peacock,@drawable/bg_battlefield_1,@drawable/bg_battlefield_2,@drawable/bg_battlefield_3,@drawable/img_node_gold,@drawable/img_node_iron,@drawable/img_node_wheat,@drawable/img_ruins,@drawable/ic_legion_attack_go,@drawable/ic_legion_gather_go,@drawable/ic_legion_attack_back,@drawable/ic_legion_gather_back,@drawable/ic_legion_enemy_attack,@id/nodeSlot*" />
