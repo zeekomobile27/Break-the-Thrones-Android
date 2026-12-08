@@ -59,7 +59,7 @@ internal object RewardedAdsManager {
     fun currentState(): State = state
     fun hasUnsettledRequest(): Boolean = active != null
 
-    fun showRewardedAd(activity: Activity, onRewarded: () -> Unit, onAdClosed: () -> Unit, rewardType: RewardType = RewardType.OTHER) = onMain {
+    fun showRewardedAd(activity: Activity, onRewarded: () -> Unit, onAdClosed: () -> Unit, rewardType: RewardType = RewardType.OTHER): Unit = onMain {
         if (active != null) return@onMain
         if (!isResumed(activity)) { fail(activity, "Request requires a foreground game screen."); return@onMain }
         if (GameState.isVipActive()) { fail(activity, LanguageManager.tr("حساب VIP لا يحتاج إلى إعلانات.", "VIP accounts do not need ads.")); return@onMain }
