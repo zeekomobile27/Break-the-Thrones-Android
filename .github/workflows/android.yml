@@ -184,7 +184,7 @@ jobs:
           PYTHON
           test -s app/build/outputs/mapping/release/mapping.txt
           echo "result=PASS" >> "$GITHUB_OUTPUT"
-      - name: Preserve verified production outputs before the isolated measurement build
+      - name: Preserve verified production outputs
         shell: bash
         run: |
           set -euo pipefail
@@ -201,62 +201,6 @@ jobs:
           cp "$RUNNER_TEMP/btt-elf-alignment.log" "$DEST/elf-alignment.log"
           cp "$RUNNER_TEMP/btt-zipalign.log" "$DEST/zipalign.log"
           cp "$RUNNER_TEMP/btt-aab-signature.log" "$DEST/aab-signature.log"
-      - name: Build isolated unshrunk reference outputs and measure optimization
-        id: optimization_report
-        shell: bash
-        env:
-          APK_SIGNATURE: ${{ steps.apk_signature.outputs.result }}
-          AAB_SIGNATURE: ${{ steps.aab_signature.outputs.result }}
-          APK_ZIPALIGN: ${{ steps.zipalign_16kb.outputs.result }}
-          ELF_ALIGNMENT: ${{ steps.elf_16kb.outputs.result }}
-          AAB_ALIGNMENT: ${{ steps.aab_signature.outputs.alignment }}
-          FIREBASE_STATUS: ${{ steps.firebase_config.outputs.result }}
-          JAVA_VERSION: '21'
-          PRODUCTION_RESULT: 'PASS: signed APK/AAB and required checks passed'
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: |
-          set -euo pipefail
-          REFERENCE="$RUNNER_TEMP/btt-reference-build"
-          REPORT="$RUNNER_TEMP/btt-build-report"
-          mkdir -p "$REPORT"
-          if ./gradlew --no-daemon -PbttReferenceMeasurement=true -PbttBuildDir="$REFERENCE" clean assembleRelease bundleRelease; then
-            echo "reference_result=PASS" >> "$GITHUB_OUTPUT"
-            if ! python3 .github/scripts/build_report.py --production "$RUNNER_TEMP/btt-production" --reference "$REFERENCE/outputs" --out "$REPORT"; then
-              echo "::warning::Report generation failed after preserving verified production outputs; metrics are marked unavailable."
-              python3 .github/scripts/build_report.py --production "$RUNNER_TEMP/btt-production" --reference "$REFERENCE/outputs" --out "$REPORT" --reference-failed
-            fi
-          else
-            echo "reference_result=FAILED" >> "$GITHUB_OUTPUT"
-            echo "::warning::Reference build failed; production artifacts already verified and preserved. Optimization ratios are marked unavailable."
-            python3 .github/scripts/build_report.py --production "$RUNNER_TEMP/btt-production" --reference "$REFERENCE/outputs" --out "$REPORT" --reference-failed
-          fi
-          # R8 mapping and optional usage/seeds may reveal implementation details.
-          # Encrypt them with the existing signing password; never upload plaintext to a public repo.
-          if [ -s "$RUNNER_TEMP/btt-production/mapping.txt" ]; then
-            if openssl enc -aes-256-cbc -pbkdf2 -salt -in "$RUNNER_TEMP/btt-production/mapping.txt" -out "$REPORT/mapping.txt.enc" -pass env:KEYSTORE_PASSWORD; then
-              rm -f "$RUNNER_TEMP/btt-production/mapping.txt"
-            else
-              echo "::warning::Could not encrypt mapping.txt; plaintext will not be uploaded."
-              rm -f "$REPORT/mapping.txt.enc" "$RUNNER_TEMP/btt-production/mapping.txt"
-            fi
-          fi
-          if [ -s "$RUNNER_TEMP/btt-production/usage.txt" ]; then
-            if openssl enc -aes-256-cbc -pbkdf2 -salt -in "$RUNNER_TEMP/btt-production/usage.txt" -out "$REPORT/usage.txt.enc" -pass env:KEYSTORE_PASSWORD; then
-              rm -f "$RUNNER_TEMP/btt-production/usage.txt"
-            else
-              echo "::warning::Could not encrypt usage.txt; plaintext will not be uploaded."
-              rm -f "$REPORT/usage.txt.enc" "$RUNNER_TEMP/btt-production/usage.txt"
-            fi
-          fi
-          if [ -s "$RUNNER_TEMP/btt-production/seeds.txt" ]; then
-            if openssl enc -aes-256-cbc -pbkdf2 -salt -in "$RUNNER_TEMP/btt-production/seeds.txt" -out "$REPORT/seeds.txt.enc" -pass env:KEYSTORE_PASSWORD; then
-              rm -f "$RUNNER_TEMP/btt-production/seeds.txt"
-            else
-              echo "::warning::Could not encrypt seeds.txt; plaintext will not be uploaded."
-              rm -f "$REPORT/seeds.txt.enc" "$RUNNER_TEMP/btt-production/seeds.txt"
-            fi
-          fi
-          cat "$REPORT/build-report.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload production APK
         uses: actions/upload-artifact@v4
         with:
@@ -269,17 +213,185 @@ jobs:
           name: Break-the-Thrones-AAB
           if-no-files-found: error
           path: ${{ runner.temp }}/btt-production/app-release.aab
-      - name: Upload build report and production R8 reports
+      - name: Report R8 metrics from signed AAB
+        id: r8_metrics
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPORT="$RUNNER_TEMP/btt-build-report"
+          mkdir -p "$REPORT"
+          python3 - "$RUNNER_TEMP/btt-production" "$REPORT" "$GITHUB_STEP_SUMMARY" <<'PYTHON'
+          import json, math, sys, zipfile
+          from pathlib import Path
+
+          production, report_dir, summary_path = map(Path, sys.argv[1:])
+          aab = production / "app-release.aab"
+          apk = production / "app-release.apk"
+          keys = {
+              "DEX shrinking": "noShrinkingPercentage",
+              "DEX obfuscation": "noObfuscationPercentage",
+              "DEX optimization": "noOptimizationPercentage",
+          }
+          metadata = "BUNDLE-METADATA/com.android.tools/r8.json"
+          metrics = {}
+          note = None
+          try:
+              with zipfile.ZipFile(aab) as bundle:
+                  stats = json.loads(bundle.read(metadata))["stats"]
+              if not isinstance(stats, dict):
+                  raise ValueError("stats is not an object")
+              for label, key in keys.items():
+                  value = stats.get(key)
+                  if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and 0 <= value <= 100:
+                      metrics[label] = 100.0 - value
+                  else:
+                      metrics[label] = None
+          except (OSError, zipfile.BadZipFile, KeyError, TypeError, ValueError) as exc:
+              note = f"R8 metadata unavailable: {exc}"
+              print(f"::warning::{note}")
+          lines = ["### R8 metrics from signed AAB", ""]
+          for label in keys:
+              value = metrics.get(label)
+              if value is None:
+                  lines.append(f"- {label}: **N/A** (metadata unavailable)")
+              else:
+                  status = "PASS" if value >= 25.0 else "below 25%"
+                  lines.append(f"- {label}: **{value:.2f}%** ({status})")
+          if note:
+              lines.extend(["", note])
+          lines.extend(["", "These are R8 optimization-availability scores, not measured APK size savings or security ratings.", "",
+                        "### Production checks", "", "| Check | Result |", "|---|---|",
+                        "| APK signature | PASS |", "| AAB signature | PASS |", "| 16 KB alignment | PASS |",
+                        "| Firebase configuration | PASS |", "| Release minify / resource shrinking | enabled / enabled |",
+                        f"| Signed APK | {apk.stat().st_size / 1048576:.3f} MiB |",
+                        f"| Signed AAB | {aab.stat().st_size / 1048576:.3f} MiB |", ""])
+          output = "\n".join(lines) + "\n"
+          print(output)
+          (report_dir / "build-report.md").write_text(output, encoding="utf-8")
+          (report_dir / "build-report.json").write_text(json.dumps({
+              "source": metadata, "metrics": {label: metrics.get(label) for label in keys},
+              "note": note, "apk_bytes": apk.stat().st_size, "aab_bytes": aab.stat().st_size,
+              "production_checks": "PASS"
+          }, indent=2), encoding="utf-8")
+          with summary_path.open("a", encoding="utf-8") as summary:
+              summary.write(output)
+          PYTHON
+      - name: Collect R8 Configuration Analyzer and merged configuration
+        id: r8_reports
+        continue-on-error: true
+        shell: bash
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          DEST="$RUNNER_TEMP/btt-r8-reports"
+          mkdir -p "$DEST"
+          # Prefer the report produced by the verified release; only run the
+          # standalone analyzer if it is absent. No second APK/AAB build.
+          if [ -s app/build/outputs/mapping/release/configanalyzer.html ]; then
+            cp app/build/outputs/mapping/release/configanalyzer.html "$DEST/r8-config-analyzer-release.html"
+          elif [ -s app/build/reports/r8/r8-config-analyzer-release.html ]; then
+            cp app/build/reports/r8/r8-config-analyzer-release.html "$DEST/r8-config-analyzer-release.html"
+          fi
+          for file in app/build/outputs/mapping/release/r8-merged-configuration.txt app/build/outputs/mapping/release/configuration.txt app/build/outputs/mapping/configuration.txt; do
+            if [ -s "$file" ]; then
+              cp "$file" "$DEST/r8-merged-configuration.txt"
+              break
+            fi
+          done
+          if [ ! -s "$DEST/r8-config-analyzer-release.html" ]; then
+            if ./gradlew --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx5g -XX:+UseParallelGC' :app:analyzeReleaseR8Config; then
+              if [ -s app/build/reports/r8/r8-config-analyzer-release.html ]; then
+                cp app/build/reports/r8/r8-config-analyzer-release.html "$DEST/r8-config-analyzer-release.html"
+              fi
+            else
+              echo "::warning::Optional R8 analyzer failed; production outputs and AAB metrics are unaffected."
+            fi
+          fi
+          if [ ! -s "$DEST/r8-merged-configuration.txt" ]; then
+            for file in app/build/outputs/mapping/release/r8-merged-configuration.txt app/build/outputs/mapping/release/configuration.txt app/build/outputs/mapping/configuration.txt; do
+              if [ -s "$file" ]; then
+                cp "$file" "$DEST/r8-merged-configuration.txt"
+                break
+              fi
+            done
+          fi
+          [ ! -s "$DEST/r8-config-analyzer-release.html" ] || echo "analyzer=available" >> "$GITHUB_OUTPUT"
+          [ ! -s "$DEST/r8-merged-configuration.txt" ] || echo "merged=available" >> "$GITHUB_OUTPUT"
+          if [ ! -s "$DEST/r8-config-analyzer-release.html" ]; then
+            echo "::warning::R8 HTML analyzer report not generated."
+          fi
+          if [ ! -s "$DEST/r8-merged-configuration.txt" ]; then
+            echo "::warning::R8 merged configuration not found."
+          fi
+      - name: Upload R8 Configuration Analyzer report
+        if: ${{ github.event.repository.private == true && steps.r8_reports.outputs.analyzer == 'available' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: Break-the-Thrones-R8-Configuration-Analyzer
+          path: ${{ runner.temp }}/btt-r8-reports/r8-config-analyzer-release.html
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload R8 Merged Configuration
+        if: ${{ github.event.repository.private == true && steps.r8_reports.outputs.merged == 'available' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: Break-the-Thrones-R8-Merged-Configuration
+          path: ${{ runner.temp }}/btt-r8-reports/r8-merged-configuration.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Preserve production mapping and optional R8 diagnostic files securely
+        continue-on-error: true
+        shell: bash
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          REPORT="$RUNNER_TEMP/btt-build-report"
+          PROD="$RUNNER_TEMP/btt-production"
+          R8="$RUNNER_TEMP/btt-r8-reports"
+          mkdir -p "$REPORT"
+          # Compress before encryption to avoid enormous incompressible artifacts.
+          for file in mapping.txt usage.txt seeds.txt; do
+            if [ -s "$PROD/$file" ]; then
+              if gzip -c "$PROD/$file" | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:KEYSTORE_PASSWORD -out "$REPORT/$file.gz.enc"; then
+                rm -f "$PROD/$file"
+              else
+                rm -f "$REPORT/$file.gz.enc"
+                echo "::warning::Could not archive $file securely."
+              fi
+            fi
+          done
+          # Do not publish plaintext implementation details in a public repository.
+          if [ "$REPOSITORY_PRIVATE" != "true" ]; then
+            for file in r8-config-analyzer-release.html r8-merged-configuration.txt; do
+              if [ -s "$R8/$file" ]; then
+                if gzip -c "$R8/$file" | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:KEYSTORE_PASSWORD -out "$REPORT/$file.gz.enc"; then
+                  echo "Protected $file in Build-Report."
+                else
+                  rm -f "$REPORT/$file.gz.enc"
+                  echo "::warning::Could not archive $file securely."
+                fi
+              fi
+            done
+            echo "Detailed R8 reports in public repositories are encrypted inside Build-Report." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload build report and protected production R8 diagnostics
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: Break-the-Thrones-Build-Report
-          if-no-files-found: error
+          if-no-files-found: warn
           path: |
             ${{ runner.temp }}/btt-build-report/build-report.md
             ${{ runner.temp }}/btt-build-report/build-report.json
-            ${{ runner.temp }}/btt-build-report/mapping.txt.enc
-            ${{ runner.temp }}/btt-build-report/usage.txt.enc
-            ${{ runner.temp }}/btt-build-report/seeds.txt.enc
+            ${{ runner.temp }}/btt-build-report/*.gz.enc
             ${{ runner.temp }}/btt-production/alignment-config.txt
             ${{ runner.temp }}/btt-production/elf-alignment.log
             ${{ runner.temp }}/btt-production/zipalign.log
