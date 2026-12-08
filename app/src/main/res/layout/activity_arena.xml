@@ -5,12 +5,29 @@
     android:layout_height="match_parent"
     android:layoutDirection="ltr"
     android:background="#121212">
+    <ImageView
+        android:id="@+id/imgSceneBackdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:src="@drawable/bg_arena_battlefield" />
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/sceneViewport"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintDimensionRatio="9:16"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
 
     <ImageView
         android:id="@+id/imgArenaBackground"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:scaleType="centerCrop"
+        android:scaleType="fitCenter"
         android:src="@drawable/bg_arena_battlefield" />
 
     <FrameLayout
@@ -434,4 +451,6 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
+
+    </androidx.constraintlayout.widget.ConstraintLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>
