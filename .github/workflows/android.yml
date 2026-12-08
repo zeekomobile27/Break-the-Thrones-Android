@@ -19,7 +19,7 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
-      - name: Install Android SDK 37 and validation tools
+      - name: Prepare Android SDK 37.0 and packaging tools
         shell: bash
         run: |
           set -euo pipefail
@@ -31,8 +31,29 @@ jobs:
             exit 1
           fi
           "$SDKMANAGER" --version
-          # Use the runner's existing tools; accept required package licenses only.
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37" "build-tools;36.0.0" "ndk;28.2.13676358" < <(yes)
+          # API 37 uses the major.minor package path, not android-37.
+          # Reuse installed packages and install only missing components.
+          packages=()
+          [ -s "$SDK_ROOT/platforms/android-37.0/android.jar" ] || packages+=("platforms;android-37.0")
+          [ -x "$SDK_ROOT/platform-tools/adb" ] || packages+=("platform-tools")
+          if [ ! -x "$SDK_ROOT/build-tools/36.0.0/zipalign" ] || [ ! -x "$SDK_ROOT/build-tools/36.0.0/apksigner" ] || [ ! -x "$SDK_ROOT/build-tools/36.0.0/aapt" ]; then
+            packages+=("build-tools;36.0.0")
+          fi
+          [ -x "$SDK_ROOT/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" ] || packages+=("ndk;28.2.13676358")
+          if [ "${#packages[@]}" -gt 0 ]; then
+            printf 'Installing: %s\n' "${packages[@]}"
+            # Process substitution preserves sdkmanager's real exit status;
+            # suppress only the expected SIGPIPE diagnostic from yes.
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "${packages[@]}" < <(yes 2>/dev/null)
+          fi
+          test -s "$SDK_ROOT/platforms/android-37.0/android.jar"
+          test -x "$SDK_ROOT/build-tools/36.0.0/zipalign"
+          test -x "$SDK_ROOT/build-tools/36.0.0/apksigner"
+          test -x "$SDK_ROOT/build-tools/36.0.0/aapt"
+          test -x "$SDK_ROOT/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          chmod +x gradlew
       - name: Validate uploaded Firebase config
         run: |
           if [ ! -s app/google-services.json ]; then
