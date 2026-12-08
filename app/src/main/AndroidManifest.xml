@@ -26,6 +26,7 @@
 
         <activity
             android:name=".SplashActivity"
+            android:screenOrientation="portrait"
             android:exported="true"
             android:theme="@style/Theme.BreakTheThrones.Fullscreen">
             <intent-filter>
@@ -36,24 +37,29 @@
 
         <activity
             android:name=".LanguageActivity"
+            android:screenOrientation="portrait"
             android:exported="false"
             android:theme="@style/Theme.BreakTheThrones.Fullscreen" />
 <activity
             android:name=".MainActivity"
+            android:screenOrientation="portrait"
             android:exported="false"
             android:theme="@style/Theme.BreakTheThrones.Fullscreen" />
 
         <activity
             android:name=".BattlefieldActivity"
+            android:screenOrientation="portrait"
             android:exported="false"
             android:theme="@style/Theme.BreakTheThrones.Fullscreen" />
 
         <activity
             android:name=".ArenaActivity"
+            android:screenOrientation="portrait"
             android:exported="false"
             android:theme="@style/Theme.BreakTheThrones.Fullscreen" />
 <activity
             android:name=".PalaceActivity"
+            android:screenOrientation="portrait"
             android:exported="false"
             android:theme="@style/Theme.BreakTheThrones.Fullscreen" />
 
