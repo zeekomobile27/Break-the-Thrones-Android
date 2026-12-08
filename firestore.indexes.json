@@ -2,13 +2,13 @@
   "indexes": [],
   "fieldOverrides": [
     {
-      "collectionGroup": "gameSnapshots",
-      "fieldPath": "payload",
+      "collectionGroup": "saves",
+      "fieldPath": "payload.snapshot",
       "indexes": []
     },
     {
-      "collectionGroup": "playerAvatars",
-      "fieldPath": "base64",
+      "collectionGroup": "playerProfile",
+      "fieldPath": "avatarBase64",
       "indexes": []
     }
   ]
