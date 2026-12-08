@@ -24,6 +24,10 @@ val releaseStorePath = System.getenv("BTT_KEYSTORE_PATH")
 val releaseStorePassword = System.getenv("KEYSTORE_PASSWORD")
 val releaseKeyAlias = System.getenv("KEY_ALIAS")
 val releaseKeyPassword = System.getenv("KEY_PASSWORD")
+// Measurement builds are opt-in and isolated to a separate Gradle build directory.
+// The normal production configuration remains minified and resource-shrunk.
+val bttReferenceMeasurement = providers.gradleProperty("bttReferenceMeasurement").orNull == "true"
+providers.gradleProperty("bttBuildDir").orNull?.let { layout.buildDirectory.set(file(it)) }
 
 android {
     signingConfigs {
@@ -52,8 +56,8 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("production")
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = !bttReferenceMeasurement
+            isShrinkResources = !bttReferenceMeasurement
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
