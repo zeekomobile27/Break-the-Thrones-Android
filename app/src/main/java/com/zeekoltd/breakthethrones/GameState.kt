@@ -1648,7 +1648,7 @@ object GameState {
         return stableKey to "android.resource://${context.packageName}/$id"
     }
 
-    fun restoreCloudProfileOnly(context: Context, profile: FirebaseAccountRepository.CloudPlayerProfile?, profileRevision: Long): Boolean {
+    internal fun restoreCloudProfileOnly(context: Context, profile: FirebaseAccountRepository.CloudPlayerProfile?, profileRevision: Long): Boolean {
         if (profile == null) return true
         if (profile.displayName.isBlank() || profile.displayName.length > 32 || profile.avatarKind !in setOf("default", "builtin", "custom")) return false
         val identity = PlayerSaveStorage.localIdentity(context)
@@ -1686,7 +1686,7 @@ object GameState {
         return committed
     }
 
-    fun restoreCloudSnapshot(
+    internal fun restoreCloudSnapshot(
         context: Context,
         encryptedSnapshot: String,
         cloudRevision: Long? = null,

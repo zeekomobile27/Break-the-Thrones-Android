@@ -14,7 +14,7 @@ internal object SceneViewportController {
     fun bind(activity: Activity) {
         val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
         val root = content.getChildAt(0) as? ViewGroup ?: return
-        val scene = root.findViewById<View>(R.id.sceneViewport) ?: return
+        val scene = root.findViewById<ViewGroup>(R.id.sceneViewport) ?: return
         root.clipChildren = false
         root.clipToPadding = false
         scene.clipChildren = false
