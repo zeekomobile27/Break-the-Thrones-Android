@@ -1,0 +1,6 @@
+<resources>
+    <!-- Fill only with this game's LevelPlay IDs. The bool below is the sole ad enable switch. -->
+    <string name="levelplay_app_key" translatable="false">2a513fe2d</string>
+    <string name="levelplay_rewarded_ad_unit_id" translatable="false">bovnw1jhgue6only</string>
+    <bool name="ads_enabled">false</bool>
+</resources>
