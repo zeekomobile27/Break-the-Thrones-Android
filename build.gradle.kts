@@ -4,15 +4,10 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        // Firebase 35.x libraries publish Kotlin 2.4 metadata; align AGP 9.5 built-in Kotlin.
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.20")
+        classpath("com.android.tools.build:gradle:9.4.0")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
+        classpath("com.google.gms:google-services:4.6.0")
     }
-}
-
-plugins {
-    id("com.android.application") version "9.5.1" apply false
-    id("com.google.gms.google-services") version "4.6.0" apply false
-    id("com.google.firebase.crashlytics") version "3.0.8" apply false
 }
 
 tasks.register<Delete>("clean") {
