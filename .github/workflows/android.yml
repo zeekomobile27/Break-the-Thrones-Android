@@ -1,4 +1,4 @@
-name: Production Android Release
+name: Android Production APK and AAB
 
 on:
   workflow_dispatch:
@@ -6,162 +6,129 @@ on:
 permissions:
   contents: read
 
-# GitHub removed the Node 20 runtime from hosted runners. Keep existing compatible
-# actions on the Node 24 runner while using releases available before this checkpoint.
 env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  production-release:
+  android-release:
     runs-on: ubuntu-latest
-    env:
-      ANDROID_SIGNING_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-      ANDROID_SIGNING_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-      ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-      ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
     steps:
-      - uses: actions/checkout@v5
-
+      - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
-
-      - name: Verify full JDK 21
+          cache: gradle
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK 37 and validation tools
+        run: sdkmanager "platform-tools" "platforms;android-37" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - name: Validate uploaded Firebase config
         run: |
-          java -version
-          javac -version
-          jlink --version
-
-      - uses: android-actions/setup-android@v4
-        with:
-          packages: ''
-
-      - name: Install Android SDK and NDK packages
-        run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;28.2.13676358'
-
-      - name: Verify Android SDK tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [[ -z "$sdk_root" ]]; then
-            echo "::error::Android SDK root is not set"
+          if [ ! -s app/google-services.json ]; then
+            echo "Production build blocked: upload the Firebase configuration for com.zeekoltd.breakthethrones to app/google-services.json." >&2
             exit 1
           fi
-          echo "Android SDK root: $sdk_root"
-          build_tools="$sdk_root/build-tools/37.0.0"
-          ndk_tools="$sdk_root/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          require_file() {
-            if [[ ! -f "$1" ]]; then
-              echo "::error::Missing required file: $1"
-              exit 1
-            fi
-            echo "Found: $1"
-          }
-          require_tool() {
-            if [[ ! -x "$1" ]]; then
-              echo "::error::Missing or non-executable SDK tool: $1"
-              exit 1
-            fi
-            echo "Found: $1"
-          }
-          require_file "$sdk_root/platforms/android-37.0/android.jar"
-          require_tool "$build_tools/apksigner"
-          require_tool "$build_tools/zipalign"
-          require_tool "$ndk_tools/llvm-readelf"
-          export PATH="$build_tools:$PATH"
-          printf '%s\n' "$build_tools" >> "$GITHUB_PATH"
-          command -v apksigner
-          command -v zipalign
-
-      - uses: gradle/actions/setup-gradle@v5
-
-      - name: Restore production configuration and signing key
-        shell: bash
-        run: |
-          set -euo pipefail
-          missing=0
-          for pair in ANDROID_SIGNING_KEYSTORE_BASE64:KEYSTORE_BASE64 ANDROID_SIGNING_STORE_PASSWORD:KEYSTORE_PASSWORD ANDROID_SIGNING_KEY_ALIAS:KEY_ALIAS ANDROID_SIGNING_KEY_PASSWORD:KEY_PASSWORD; do
-            name="${pair%%:*}"
-            secret="${pair#*:}"
-            if [[ -z "${!name:-}" ]]; then
-              echo "::error::Required repository secret is missing: $secret"
-              missing=1
-            fi
-          done
-          if [[ "$missing" == 1 ]]; then exit 1; fi
-          umask 077
-          if [[ ! -s app/google-services.json ]]; then
-            echo "::error::Missing app/google-services.json in the repository"
-            exit 1
-          fi
-          export ANDROID_SIGNING_STORE_FILE="$RUNNER_TEMP/break-the-thrones-release.jks"
-          printf '%s' "$ANDROID_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_SIGNING_STORE_FILE"
-          printf 'ANDROID_SIGNING_STORE_FILE=%s\n' "$ANDROID_SIGNING_STORE_FILE" >> "$GITHUB_ENV"
-          printf '%s' "$ANDROID_SIGNING_STORE_PASSWORD" > "$RUNNER_TEMP/keystore-password.txt"
-          printf '%s' "$ANDROID_SIGNING_KEY_PASSWORD" > "$RUNNER_TEMP/key-password.txt"
           python3 - <<'PY'
           import json
-          data = json.load(open('app/google-services.json', encoding='utf-8'))
-          packages = {c.get('client_info', {}).get('android_client_info', {}).get('package_name') for c in data.get('client', [])}
-          assert 'com.zeekoltd.breakthethrones' in packages, f'Production Firebase JSON must register com.zeekoltd.breakthethrones; found {packages}'
+          with open('app/google-services.json', encoding='utf-8') as f:
+              data = json.load(f)
+          clients = data.get('client', [])
+          if not any(c.get('client_info', {}).get('android_client_info', {}).get('package_name') == 'com.zeekoltd.breakthethrones' for c in clients):
+              raise SystemExit('Firebase file package mismatch: expected com.zeekoltd.breakthethrones')
           PY
-
-      - name: Build signed Production Release APK and AAB
+      - name: Prepare the owner's existing signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          set -euo pipefail
-          bash ./gradlew --no-daemon --stacktrace \
-            assembleProductionRelease bundleProductionRelease
-          apk=$(find app/build/outputs/apk/production/release -name '*.apk' -print -quit)
-          aab=$(find app/build/outputs/bundle/productionRelease -name '*.aab' -print -quit)
-          test -n "$apk" && test -n "$aab"
-          test -s app/build/outputs/mapping/productionRelease/mapping.txt
-          apksigner verify --verbose --print-certs "$apk"
-          jarsigner -verify -verbose "$aab"
-          zipalign -c -P 16 -v 4 "$apk"
-
-      - name: Validate AAB, signature and 16 KB native alignment
-        run: |
-          set -euo pipefail
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-          aab=$(find app/build/outputs/bundle/productionRelease -name '*.aab' -print -quit)
-          apk=$(find app/build/outputs/apk/production/release -name '*.apk' -print -quit)
-          test -n "$aab" && test -n "$apk"
-          curl -fsSL https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar -o "$RUNNER_TEMP/bundletool.jar"
-          java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle="$aab"
-          java -jar "$RUNNER_TEMP/bundletool.jar" build-apks \
-            --bundle="$aab" --output="$RUNNER_TEMP/production.apks" --mode=universal \
-            --ks="$ANDROID_SIGNING_STORE_FILE" --ks-key-alias="$ANDROID_SIGNING_KEY_ALIAS" \
-            --ks-pass="file:$RUNNER_TEMP/keystore-password.txt" \
-            --key-pass="file:$RUNNER_TEMP/key-password.txt" --overwrite
-          unzip -p "$RUNNER_TEMP/production.apks" universal.apk > "$RUNNER_TEMP/production-universal.apk"
-          test -s "$RUNNER_TEMP/production-universal.apk"
-          apksigner verify --verbose --print-certs "$RUNNER_TEMP/production-universal.apk"
-          zipalign -c -P 16 -v 4 "$RUNNER_TEMP/production-universal.apk"
-          bash tools/check-native-16kb.sh "$apk"
-          bash tools/check-native-16kb.sh "$aab"
-          bash tools/check-native-16kb.sh "$RUNNER_TEMP/production-universal.apk"
-
-      - uses: actions/upload-artifact@v5
-        with:
-          name: break-the-thrones-production-release
-          path: |
-            app/build/outputs/apk/production/release/*.apk
-            app/build/outputs/bundle/productionRelease/*.aab
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Remove temporary signing files
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          rm -f "$RUNNER_TEMP/keystore-password.txt" \
-            "$RUNNER_TEMP/key-password.txt" \
-            "$RUNNER_TEMP/production.apks" \
-            "$RUNNER_TEMP/production-universal.apk" \
-            "$RUNNER_TEMP/bundletool.jar"
-          if [[ -n "${ANDROID_SIGNING_STORE_FILE:-}" ]]; then
-            rm -f -- "$ANDROID_SIGNING_STORE_FILE"
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "Production build blocked: all four existing signing secrets are required. No unsigned artifact will be uploaded." >&2
+            exit 1
           fi
+          KEY_PATH="$RUNNER_TEMP/btt-production-signing.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEY_PATH"
+          echo "BTT_KEYSTORE_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+      - name: Build signed APK and AAB
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew --no-daemon clean assembleRelease bundleRelease
+      - name: Validate APK/AAB signature, package, and 16 KB zip alignment
+        run: |
+          APK=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
+          AAB=$(find app/build/outputs/bundle/release -maxdepth 1 -name '*.aab' -print -quit)
+          test -n "$APK" && test -n "$AAB"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          ZIPALIGN=$(find "$ANDROID_HOME/build-tools" -type f -name zipalign | sort -V | tail -1)
+          "$APKSIGNER" verify --verbose "$APK"
+          "$ZIPALIGN" -c -P 16 -v 4 "$APK"
+          NDK_READELF=$(find "$ANDROID_HOME/ndk" -type f -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf' | sort -V | tail -1)
+          test -x "$NDK_READELF"
+          LIB_DIR="$RUNNER_TEMP/apk-native-libs"
+          mkdir -p "$LIB_DIR"
+          mapfile -t NATIVE_LIBS < <(unzip -Z1 "$APK" | grep -E '^lib/[^/]+/[^/]+\.so$' || true)
+          if [ "${#NATIVE_LIBS[@]}" -eq 0 ]; then
+            echo "APK contains no native shared libraries."
+          else
+            for LIB in "${NATIVE_LIBS[@]}"; do
+              mkdir -p "$LIB_DIR/$(dirname "$LIB")"
+              unzip -p "$APK" "$LIB" > "$LIB_DIR/$LIB"
+              "$NDK_READELF" -lW "$LIB_DIR/$LIB" | awk '
+                function hexval(s, i, n, c) {
+                  s=tolower(s); sub(/^0x/, "", s); n=0;
+                  for (i=1; i<=length(s); i++) { c=index("0123456789abcdef", substr(s,i,1))-1; if(c<0) exit 2; n=n*16+c }
+                  return n
+                }
+                $1 == "LOAD" { seen=1; if (hexval($NF) < 16384) bad=1 }
+                END { if (!seen || bad) exit 1 }
+              ' || { echo "16 KB ELF LOAD alignment check failed: $LIB" >&2; exit 1; }
+            done
+          fi
+          # A Play upload key is commonly self-signed. Verify the AAB signature
+          # cryptographically without PKIX strict-chain rejection.
+          jarsigner -verify -verbose "$AAB"
+          curl -fsSLo "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle="$AAB"
+          java -jar "$RUNNER_TEMP/bundletool.jar" dump config --bundle="$AAB" | tee app/build/outputs/bundle/release/alignment-config.txt
+          AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)
+          "$AAPT" dump badging "$APK" | grep -E "package: name='com.zeekoltd.breakthethrones'|sdkVersion:|targetSdkVersion:"
+          mapfile -t AAB_NATIVE_LIBS < <(unzip -Z1 "$AAB" | grep -E '(^|/)lib/[^/]+/[^/]+\.so$' || true)
+          if [ "${#AAB_NATIVE_LIBS[@]}" -eq 0 ]; then
+            echo "AAB contains no native shared libraries; ELF page alignment is not applicable."
+          else
+            grep -q 'PAGE_ALIGNMENT_16K' app/build/outputs/bundle/release/alignment-config.txt || {
+              echo "AAB with native libraries is not marked for 16 KB page alignment." >&2; exit 1;
+            }
+            AAB_LIB_DIR="$RUNNER_TEMP/aab-native-libs"
+            mkdir -p "$AAB_LIB_DIR"
+            for LIB in "${AAB_NATIVE_LIBS[@]}"; do
+              OUT="$AAB_LIB_DIR/$(basename "$(dirname "$LIB")")-$(basename "$LIB")"
+              unzip -p "$AAB" "$LIB" > "$OUT"
+              "$NDK_READELF" -lW "$OUT" | awk '
+                function hexval(s, i, n, c) {
+                  s=tolower(s); sub(/^0x/, "", s); n=0;
+                  for (i=1; i<=length(s); i++) { c=index("0123456789abcdef", substr(s,i,1))-1; if(c<0) exit 2; n=n*16+c }
+                  return n
+                }
+                $1 == "LOAD" { seen=1; if (hexval($NF) < 16384) bad=1 }
+                END { if (!seen || bad) exit 1 }
+              ' || { echo "16 KB AAB ELF LOAD alignment check failed: $LIB" >&2; exit 1; }
+            done
+          fi
+          test -s app/build/outputs/mapping/release/mapping.txt
+      - name: Upload signed artifacts and reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: break-the-thrones-signed-production
+          if-no-files-found: error
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
+            app/build/outputs/bundle/release/alignment-config.txt
+            app/build/outputs/mapping/release/mapping.txt
+      - name: Remove temporary signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/btt-production-signing.jks" "$RUNNER_TEMP/bundletool.jar"
