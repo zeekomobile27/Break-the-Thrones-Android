@@ -19,9 +19,20 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
-      - uses: android-actions/setup-android@v3
       - name: Install Android SDK 37 and validation tools
-        run: sdkmanager "platform-tools" "platforms;android-37" "build-tools;36.0.0" "ndk;28.2.13676358"
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK_ROOT"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "Preinstalled Android sdkmanager was not found: $SDKMANAGER" >&2
+            exit 1
+          fi
+          "$SDKMANAGER" --version
+          # Use the runner's existing tools; accept required package licenses only.
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37" "build-tools;36.0.0" "ndk;28.2.13676358" < <(yes)
       - name: Validate uploaded Firebase config
         run: |
           if [ ! -s app/google-services.json ]; then
