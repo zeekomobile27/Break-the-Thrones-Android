@@ -55,6 +55,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           chmod +x gradlew
       - name: Validate uploaded Firebase config
+        id: firebase_config
         run: |
           if [ ! -s app/google-services.json ]; then
             echo "Production build blocked: upload the Firebase configuration for com.zeekoltd.breakthethrones to app/google-services.json." >&2
@@ -68,6 +69,7 @@ jobs:
           if not any(c.get('client_info', {}).get('android_client_info', {}).get('package_name') == 'com.zeekoltd.breakthethrones' for c in clients):
               raise SystemExit('Firebase file package mismatch: expected com.zeekoltd.breakthethrones')
           PY
+          echo "result=PASS" >> "$GITHUB_OUTPUT"
       - name: Prepare the owner's existing signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -99,7 +101,9 @@ jobs:
           BADGING=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")
           grep -q "^package: name='com.zeekoltd.breakthethrones'" <<< "$BADGING"
           echo "APK signature and package: PASS"
+          echo "result=PASS" >> "$GITHUB_OUTPUT"
       - name: Verify APK zip alignment (16 KB)
+        id: zipalign_16kb
         shell: bash
         run: |
           set -euo pipefail
@@ -108,6 +112,7 @@ jobs:
           REPORT="$RUNNER_TEMP/btt-zipalign.log"
           if "$ZIPALIGN" -c -P 16 -v 4 "$APK" > "$REPORT" 2>&1; then
             echo "APK ZIP alignment (16 KB): PASS"
+            echo "result=PASS" >> "$GITHUB_OUTPUT"
           else
             echo "::error::APK ZIP alignment failed. See the report in artifacts."
             grep -Ei 'BAD|FAIL|ERROR' "$REPORT" || true
@@ -115,6 +120,7 @@ jobs:
             exit 1
           fi
       - name: Verify AAB signature and bundle configuration
+        id: aab_signature
         shell: bash
         run: |
           set -euo pipefail
@@ -133,7 +139,10 @@ jobs:
             }
           fi
           echo "AAB signature and bundle configuration: PASS"
+          echo "result=PASS" >> "$GITHUB_OUTPUT"
+          echo "alignment=PASS" >> "$GITHUB_OUTPUT"
       - name: Verify 64-bit ELF LOAD alignment in APK and AAB
+        id: elf_16kb
         shell: bash
         run: |
           set -euo pipefail
@@ -174,17 +183,107 @@ jobs:
               raise SystemExit(1)
           PYTHON
           test -s app/build/outputs/mapping/release/mapping.txt
-      - name: Upload signed artifacts and reports
+          echo "result=PASS" >> "$GITHUB_OUTPUT"
+      - name: Preserve verified production outputs before the isolated measurement build
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEST="$RUNNER_TEMP/btt-production"
+          mkdir -p "$DEST"
+          cp app/build/outputs/apk/release/app-release.apk "$DEST/app-release.apk"
+          AAB=$(find app/build/outputs/bundle/release -maxdepth 1 -name '*.aab' -print -quit)
+          test -n "$AAB"
+          cp "$AAB" "$DEST/app-release.aab"
+          cp app/build/outputs/mapping/release/mapping.txt "$DEST/mapping.txt"
+          [ ! -s app/build/outputs/mapping/release/usage.txt ] || cp app/build/outputs/mapping/release/usage.txt "$DEST/usage.txt"
+          [ ! -s app/build/outputs/mapping/release/seeds.txt ] || cp app/build/outputs/mapping/release/seeds.txt "$DEST/seeds.txt"
+          cp app/build/outputs/bundle/release/alignment-config.txt "$DEST/alignment-config.txt"
+          cp "$RUNNER_TEMP/btt-elf-alignment.log" "$DEST/elf-alignment.log"
+          cp "$RUNNER_TEMP/btt-zipalign.log" "$DEST/zipalign.log"
+          cp "$RUNNER_TEMP/btt-aab-signature.log" "$DEST/aab-signature.log"
+      - name: Build isolated unshrunk reference outputs and measure optimization
+        id: optimization_report
+        shell: bash
+        env:
+          APK_SIGNATURE: ${{ steps.apk_signature.outputs.result }}
+          AAB_SIGNATURE: ${{ steps.aab_signature.outputs.result }}
+          APK_ZIPALIGN: ${{ steps.zipalign_16kb.outputs.result }}
+          ELF_ALIGNMENT: ${{ steps.elf_16kb.outputs.result }}
+          AAB_ALIGNMENT: ${{ steps.aab_signature.outputs.alignment }}
+          FIREBASE_STATUS: ${{ steps.firebase_config.outputs.result }}
+          JAVA_VERSION: '21'
+          PRODUCTION_RESULT: 'PASS: signed APK/AAB and required checks passed'
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          REFERENCE="$RUNNER_TEMP/btt-reference-build"
+          REPORT="$RUNNER_TEMP/btt-build-report"
+          mkdir -p "$REPORT"
+          if ./gradlew --no-daemon -PbttReferenceMeasurement=true -PbttBuildDir="$REFERENCE" clean assembleRelease bundleRelease; then
+            echo "reference_result=PASS" >> "$GITHUB_OUTPUT"
+            if ! python3 .github/scripts/build_report.py --production "$RUNNER_TEMP/btt-production" --reference "$REFERENCE/outputs" --out "$REPORT"; then
+              echo "::warning::Report generation failed after preserving verified production outputs; metrics are marked unavailable."
+              python3 .github/scripts/build_report.py --production "$RUNNER_TEMP/btt-production" --reference "$REFERENCE/outputs" --out "$REPORT" --reference-failed
+            fi
+          else
+            echo "reference_result=FAILED" >> "$GITHUB_OUTPUT"
+            echo "::warning::Reference build failed; production artifacts already verified and preserved. Optimization ratios are marked unavailable."
+            python3 .github/scripts/build_report.py --production "$RUNNER_TEMP/btt-production" --reference "$REFERENCE/outputs" --out "$REPORT" --reference-failed
+          fi
+          # R8 mapping and optional usage/seeds may reveal implementation details.
+          # Encrypt them with the existing signing password; never upload plaintext to a public repo.
+          if [ -s "$RUNNER_TEMP/btt-production/mapping.txt" ]; then
+            if openssl enc -aes-256-cbc -pbkdf2 -salt -in "$RUNNER_TEMP/btt-production/mapping.txt" -out "$REPORT/mapping.txt.enc" -pass env:KEYSTORE_PASSWORD; then
+              rm -f "$RUNNER_TEMP/btt-production/mapping.txt"
+            else
+              echo "::warning::Could not encrypt mapping.txt; plaintext will not be uploaded."
+              rm -f "$REPORT/mapping.txt.enc" "$RUNNER_TEMP/btt-production/mapping.txt"
+            fi
+          fi
+          if [ -s "$RUNNER_TEMP/btt-production/usage.txt" ]; then
+            if openssl enc -aes-256-cbc -pbkdf2 -salt -in "$RUNNER_TEMP/btt-production/usage.txt" -out "$REPORT/usage.txt.enc" -pass env:KEYSTORE_PASSWORD; then
+              rm -f "$RUNNER_TEMP/btt-production/usage.txt"
+            else
+              echo "::warning::Could not encrypt usage.txt; plaintext will not be uploaded."
+              rm -f "$REPORT/usage.txt.enc" "$RUNNER_TEMP/btt-production/usage.txt"
+            fi
+          fi
+          if [ -s "$RUNNER_TEMP/btt-production/seeds.txt" ]; then
+            if openssl enc -aes-256-cbc -pbkdf2 -salt -in "$RUNNER_TEMP/btt-production/seeds.txt" -out "$REPORT/seeds.txt.enc" -pass env:KEYSTORE_PASSWORD; then
+              rm -f "$RUNNER_TEMP/btt-production/seeds.txt"
+            else
+              echo "::warning::Could not encrypt seeds.txt; plaintext will not be uploaded."
+              rm -f "$REPORT/seeds.txt.enc" "$RUNNER_TEMP/btt-production/seeds.txt"
+            fi
+          fi
+          cat "$REPORT/build-report.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload production APK
         uses: actions/upload-artifact@v4
         with:
-          name: break-the-thrones-signed-production
+          name: Break-the-Thrones-APK
+          if-no-files-found: error
+          path: ${{ runner.temp }}/btt-production/app-release.apk
+      - name: Upload production AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: Break-the-Thrones-AAB
+          if-no-files-found: error
+          path: ${{ runner.temp }}/btt-production/app-release.aab
+      - name: Upload build report and production R8 reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: Break-the-Thrones-Build-Report
           if-no-files-found: error
           path: |
-            app/build/outputs/apk/release/*.apk
-            app/build/outputs/bundle/release/*.aab
-            app/build/outputs/bundle/release/alignment-config.txt
-            app/build/outputs/mapping/release/mapping.txt
-            ${{ runner.temp }}/btt-elf-alignment.log
+            ${{ runner.temp }}/btt-build-report/build-report.md
+            ${{ runner.temp }}/btt-build-report/build-report.json
+            ${{ runner.temp }}/btt-build-report/mapping.txt.enc
+            ${{ runner.temp }}/btt-build-report/usage.txt.enc
+            ${{ runner.temp }}/btt-build-report/seeds.txt.enc
+            ${{ runner.temp }}/btt-production/alignment-config.txt
+            ${{ runner.temp }}/btt-production/elf-alignment.log
+            ${{ runner.temp }}/btt-production/zipalign.log
+            ${{ runner.temp }}/btt-production/aab-signature.log
       - name: Upload diagnostic reports on verification failure
         if: ${{ failure() && steps.apk_signature.outcome == 'success' }}
         uses: actions/upload-artifact@v4
