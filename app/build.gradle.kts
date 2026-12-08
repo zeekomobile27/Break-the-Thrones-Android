@@ -1,8 +1,8 @@
 import groovy.json.JsonSlurper
+import java.io.File
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 val googleServicesFile = file("google-services.json")
@@ -70,10 +70,6 @@ android {
     }
 }
 
-kotlin {
-    jvmToolchain(21)
-}
-
 tasks.register("verifyFirebaseConfigForRelease") {
     doLast {
         if (!firebasePackageIsCorrect) {
@@ -86,7 +82,7 @@ tasks.register("verifyProductionSigning") {
     doLast {
         val path = System.getenv("BTT_KEYSTORE_PATH")
         val fields = listOf("KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")
-        if (path.isNullOrBlank() || !file(path).isFile || fields.any { System.getenv(it).isNullOrBlank() }) {
+        if (path.isNullOrBlank() || !File(path).isFile || fields.any { System.getenv(it).isNullOrBlank() }) {
             throw GradleException("Production signing blocked: provide the owner's existing keystore and KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD. Unsigned Play artifacts are not produced.")
         }
     }
