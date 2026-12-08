@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="email_address">البريد الإلكتروني</string>
+    <string name="email_password">كلمة المرور</string>
+    <string name="app_name">كسر العروش</string>
+</resources>
