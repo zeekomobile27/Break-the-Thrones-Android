@@ -88,68 +88,91 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew --no-daemon clean assembleRelease bundleRelease
-      - name: Validate APK/AAB signature, package, and 16 KB zip alignment
+      - name: Verify signed APK and package
+        id: apk_signature
+        shell: bash
         run: |
-          APK=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
-          AAB=$(find app/build/outputs/bundle/release -maxdepth 1 -name '*.aab' -print -quit)
-          test -n "$APK" && test -n "$AAB"
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
-          ZIPALIGN=$(find "$ANDROID_HOME/build-tools" -type f -name zipalign | sort -V | tail -1)
-          "$APKSIGNER" verify --verbose "$APK"
-          "$ZIPALIGN" -c -P 16 -v 4 "$APK"
-          NDK_READELF=$(find "$ANDROID_HOME/ndk" -type f -path '*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf' | sort -V | tail -1)
-          test -x "$NDK_READELF"
-          LIB_DIR="$RUNNER_TEMP/apk-native-libs"
-          mkdir -p "$LIB_DIR"
-          mapfile -t NATIVE_LIBS < <(unzip -Z1 "$APK" | grep -E '^lib/[^/]+/[^/]+\.so$' || true)
-          if [ "${#NATIVE_LIBS[@]}" -eq 0 ]; then
-            echo "APK contains no native shared libraries."
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
+          BADGING=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")
+          grep -q "^package: name='com.zeekoltd.breakthethrones'" <<< "$BADGING"
+          echo "APK signature and package: PASS"
+      - name: Verify APK zip alignment (16 KB)
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          ZIPALIGN="$ANDROID_HOME/build-tools/36.0.0/zipalign"
+          REPORT="$RUNNER_TEMP/btt-zipalign.log"
+          if "$ZIPALIGN" -c -P 16 -v 4 "$APK" > "$REPORT" 2>&1; then
+            echo "APK ZIP alignment (16 KB): PASS"
           else
-            for LIB in "${NATIVE_LIBS[@]}"; do
-              mkdir -p "$LIB_DIR/$(dirname "$LIB")"
-              unzip -p "$APK" "$LIB" > "$LIB_DIR/$LIB"
-              "$NDK_READELF" -lW "$LIB_DIR/$LIB" | awk '
-                function hexval(s, i, n, c) {
-                  s=tolower(s); sub(/^0x/, "", s); n=0;
-                  for (i=1; i<=length(s); i++) { c=index("0123456789abcdef", substr(s,i,1))-1; if(c<0) exit 2; n=n*16+c }
-                  return n
-                }
-                $1 == "LOAD" { seen=1; if (hexval($NF) < 16384) bad=1 }
-                END { if (!seen || bad) exit 1 }
-              ' || { echo "16 KB ELF LOAD alignment check failed: $LIB" >&2; exit 1; }
-            done
+            echo "::error::APK ZIP alignment failed. See the report in artifacts."
+            grep -Ei 'BAD|FAIL|ERROR' "$REPORT" || true
+            tail -n 5 "$REPORT"
+            exit 1
           fi
-          # A Play upload key is commonly self-signed. Verify the AAB signature
-          # cryptographically without PKIX strict-chain rejection.
-          jarsigner -verify -verbose "$AAB"
-          curl -fsSLo "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+      - name: Verify AAB signature and bundle configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAB=$(find app/build/outputs/bundle/release -maxdepth 1 -name '*.aab' -print -quit)
+          test -n "$AAB" && test -s "$AAB"
+          # A self-signed upload certificate is expected. Do not require PKIX trust.
+          LC_ALL=C jarsigner -verify "$AAB" | tee "$RUNNER_TEMP/btt-aab-signature.log"
+          grep -Fxq 'jar verified.' "$RUNNER_TEMP/btt-aab-signature.log"
+          curl --retry 3 -fsSLo "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
           java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle="$AAB"
           java -jar "$RUNNER_TEMP/bundletool.jar" dump config --bundle="$AAB" | tee app/build/outputs/bundle/release/alignment-config.txt
-          AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)
-          "$AAPT" dump badging "$APK" | grep -E "package: name='com.zeekoltd.breakthethrones'|sdkVersion:|targetSdkVersion:"
-          mapfile -t AAB_NATIVE_LIBS < <(unzip -Z1 "$AAB" | grep -E '(^|/)lib/[^/]+/[^/]+\.so$' || true)
-          if [ "${#AAB_NATIVE_LIBS[@]}" -eq 0 ]; then
-            echo "AAB contains no native shared libraries; ELF page alignment is not applicable."
-          else
+          unzip -Z1 "$AAB" > "$RUNNER_TEMP/btt-aab-entries.txt"
+          if grep -E '(^|/)lib/[^/]+/[^/]+\.so$' "$RUNNER_TEMP/btt-aab-entries.txt" > "$RUNNER_TEMP/btt-aab-native-list.txt"; then
             grep -q 'PAGE_ALIGNMENT_16K' app/build/outputs/bundle/release/alignment-config.txt || {
-              echo "AAB with native libraries is not marked for 16 KB page alignment." >&2; exit 1;
+              echo "::error::AAB with native libraries is not marked for 16 KB page alignment."; exit 1;
             }
-            AAB_LIB_DIR="$RUNNER_TEMP/aab-native-libs"
-            mkdir -p "$AAB_LIB_DIR"
-            for LIB in "${AAB_NATIVE_LIBS[@]}"; do
-              OUT="$AAB_LIB_DIR/$(basename "$(dirname "$LIB")")-$(basename "$LIB")"
-              unzip -p "$AAB" "$LIB" > "$OUT"
-              "$NDK_READELF" -lW "$OUT" | awk '
-                function hexval(s, i, n, c) {
-                  s=tolower(s); sub(/^0x/, "", s); n=0;
-                  for (i=1; i<=length(s); i++) { c=index("0123456789abcdef", substr(s,i,1))-1; if(c<0) exit 2; n=n*16+c }
-                  return n
-                }
-                $1 == "LOAD" { seen=1; if (hexval($NF) < 16384) bad=1 }
-                END { if (!seen || bad) exit 1 }
-              ' || { echo "16 KB AAB ELF LOAD alignment check failed: $LIB" >&2; exit 1; }
-            done
           fi
+          echo "AAB signature and bundle configuration: PASS"
+      - name: Verify 64-bit ELF LOAD alignment in APK and AAB
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          AAB=$(find app/build/outputs/bundle/release -maxdepth 1 -name '*.aab' -print -quit)
+          READELF="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          test -x "$READELF"
+          REPORT="$RUNNER_TEMP/btt-elf-alignment.log"
+          export APK AAB READELF REPORT
+          python3 - <<'PYTHON'
+          import os, subprocess, tempfile, zipfile, re
+          from pathlib import Path
+          failures = []
+          lines = []
+          with tempfile.TemporaryDirectory() as tmp:
+              target = Path(tmp) / 'library.so'
+              for label in ('APK', 'AAB'):
+                  with zipfile.ZipFile(os.environ[label]) as z:
+                      libs = [n for n in z.namelist() if re.search(r'(?:^|/)lib/(?:arm64-v8a|x86_64)/[^/]+\.so$', n)]
+                      lines.append(f'{label}: {len(libs)} 64-bit native libraries')
+                      for name in libs:
+                          target.write_bytes(z.read(name))
+                          result = subprocess.run([os.environ['READELF'], '-lW', str(target)], capture_output=True, text=True)
+                          try:
+                              aligns = [int(row.split()[-1], 16) for row in result.stdout.splitlines() if row.split() and row.split()[0] == 'LOAD']
+                              ok = result.returncode == 0 and bool(aligns) and min(aligns) >= 16384
+                          except ValueError:
+                              aligns, ok = [], False
+                          msg = f'{label} {name}: {"PASS" if ok else "FAIL"} LOAD alignments={", ".join(hex(a) for a in aligns) or "unreadable"}'
+                          lines.append(msg)
+                          if not ok:
+                              failures.append(msg)
+          Path(os.environ['REPORT']).write_text('\n'.join(lines) + '\n', encoding='utf-8')
+          print('\n'.join(lines))
+          if failures:
+              for failure in failures:
+                  print(f'::error::{failure}')
+              raise SystemExit(1)
+          PYTHON
           test -s app/build/outputs/mapping/release/mapping.txt
       - name: Upload signed artifacts and reports
         uses: actions/upload-artifact@v4
@@ -161,6 +184,25 @@ jobs:
             app/build/outputs/bundle/release/*.aab
             app/build/outputs/bundle/release/alignment-config.txt
             app/build/outputs/mapping/release/mapping.txt
+            ${{ runner.temp }}/btt-elf-alignment.log
+      - name: Upload diagnostic reports on verification failure
+        if: ${{ failure() && steps.apk_signature.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification-failure-reports
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/btt-zipalign.log
+            ${{ runner.temp }}/btt-aab-signature.log
+            ${{ runner.temp }}/btt-elf-alignment.log
+            app/build/outputs/bundle/release/alignment-config.txt
+      - name: Preserve signed APK for local testing only on verification failure
+        if: ${{ failure() && steps.apk_signature.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-apk-test-only-not-production-verified
+          if-no-files-found: error
+          path: app/build/outputs/apk/release/app-release.apk
       - name: Remove temporary signing material
         if: always()
         run: rm -f "$RUNNER_TEMP/btt-production-signing.jks" "$RUNNER_TEMP/bundletool.jar"
