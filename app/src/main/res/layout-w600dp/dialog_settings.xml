@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:background="#B3000000">
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/dialogBox" android:layout_width="0dp" android:layout_height="0dp"
+        android:layout_marginHorizontal="20dp" android:layout_marginVertical="20dp"
+        android:background="@drawable/bg_dialog_dark"
+        app:layout_constraintWidth_percent="0.9" app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintBottom_toBottomOf="parent" app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+        <TextView android:id="@+id/tvDialogTitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="20dp" android:text="الإعدادات" android:textColor="#F4D03F"
+            android:textSize="22sp" android:textStyle="bold" app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+        <ScrollView android:id="@+id/settingsScroll" android:layout_width="0dp" android:layout_height="0dp"
+            android:fillViewport="false" android:clipToPadding="false" android:paddingHorizontal="14dp"
+            android:paddingTop="14dp" android:paddingBottom="10dp"
+            app:layout_constraintTop_toBottomOf="@id/tvDialogTitle" app:layout_constraintBottom_toTopOf="@id/btnClose"
+            app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent">
+            <GridLayout android:id="@+id/settingsGrid" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:columnCount="3" android:useDefaultMargins="true" android:alignmentMode="alignMargins">
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical"
+                    android:padding="8dp" android:background="@drawable/bg_inner_frame" android:gravity="center"
+                    android:layout_columnWeight="1">
+                    <TextView android:id="@+id/tvMusicLabel" android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:gravity="center" android:text="الموسيقى الملحمية" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold" />
+                    <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnToggleMusic" android:layout_width="match_parent" android:layout_height="44dp"
+                        android:layout_marginTop="4dp" android:background="@drawable/bg_btn_gold_border" android:text="مفعل" android:textColor="#2ECC71"
+                        android:textSize="12sp" android:textStyle="bold" android:minHeight="44dp" android:stateListAnimator="@null" />
+                </LinearLayout>
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical"
+                    android:padding="8dp" android:background="@drawable/bg_inner_frame" android:gravity="center"
+                    android:layout_columnWeight="1">
+                    <TextView android:id="@+id/tvSfxLabel" android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:gravity="center" android:text="المؤثرات الصوتية" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold" />
+                    <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnToggleSfx" android:layout_width="match_parent" android:layout_height="44dp"
+                        android:layout_marginTop="4dp" android:background="@drawable/bg_btn_gold_border" android:text="مفعل" android:textColor="#2ECC71"
+                        android:textSize="12sp" android:textStyle="bold" android:minHeight="44dp" android:stateListAnimator="@null" />
+                </LinearLayout>
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical"
+                    android:padding="8dp" android:background="@drawable/bg_inner_frame" android:gravity="center"
+                    android:layout_columnWeight="1">
+                    <TextView android:id="@+id/tvLanguageLabel" android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:gravity="center" android:text="اللغة" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold" />
+                    <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnToggleLanguage" android:layout_width="match_parent" android:layout_height="44dp"
+                        android:layout_marginTop="4dp" android:background="@drawable/bg_btn_gold_border" android:text="العربية" android:textColor="#2ECC71"
+                        android:textSize="12sp" android:textStyle="bold" android:minHeight="44dp" android:stateListAnimator="@null" />
+                </LinearLayout>
+                <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnGameGuide" android:layout_width="0dp" android:layout_height="60dp"
+                    android:layout_columnWeight="1" android:background="@drawable/bg_btn_gold_border" android:text="📖 الدليل" android:textColor="#F4D03F"
+                    android:textSize="14sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" />
+                <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnContactSupport" android:layout_width="0dp" android:layout_height="60dp"
+                    android:layout_columnWeight="1" android:background="@drawable/bg_btn_gold_border" android:text="✉ الدعم" android:textColor="#F4D03F"
+                    android:textSize="14sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" />
+                <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnPrivacyPolicy" android:layout_width="0dp" android:layout_height="60dp"
+                    android:layout_columnWeight="1" android:background="@drawable/bg_btn_gold_border" android:text="🔒 الخصوصية" android:textColor="#BDC3C7"
+                    android:textSize="14sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" />
+            </GridLayout>
+        </ScrollView>
+        <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnClose" android:layout_width="160dp" android:layout_height="48dp"
+            android:layout_marginBottom="28dp" android:layout_gravity="center_horizontal" android:background="@drawable/bg_btn_gold_border"
+            android:text="إغلاق" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold"
+            app:layout_constraintBottom_toTopOf="@id/tvCopyright" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+        <TextView android:id="@+id/tvCopyright" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp" android:text="جميع الحقوق محفوظة ZEEKO ORG ©" android:textColor="#BDC3C7" android:textSize="10sp"
+            app:layout_constraintBottom_toBottomOf="parent" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+    </androidx.constraintlayout.widget.ConstraintLayout>
+</androidx.constraintlayout.widget.ConstraintLayout>
