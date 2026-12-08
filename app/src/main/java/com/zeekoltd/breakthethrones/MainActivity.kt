@@ -110,6 +110,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        SceneViewportController.bind(this)
         EdgeToEdgeImmersive.apply(this)
         LanguageManager.init(this)
         SoundManager.init(this)
@@ -126,10 +127,79 @@ class MainActivity : AppCompatActivity() {
     private fun beginGameInitialization() {
         if (gameInitialized || gameInitStarted || isFinishing || isDestroyed) return
         gameInitStarted = true
+        val identity = PlayerSaveStorage.activateCurrentSession(this)
+        PlayerSaveStorage.migrateLegacyOnce(this, identity)
+        val user = FirebaseAccountRepository.currentUser(this)
+        if (!FirebaseAccountRepository.available(this) || user == null || user.uid != identity ||
+            (!user.isAnonymous && user.providerData.any { it.providerId == "password" } && !user.isEmailVerified)) {
+            startLocalGameAfterAccountCheck()
+            return
+        }
+        val generation = PlayerSaveStorage.identityGeneration(this)
+        val prefs = PlayerSaveStorage.forIdentity(this, identity)
+        val hasLocal = PlayerSaveStorage.hasProgress(this, identity)
+        CloudSaveRepository.restore(this) { snapshot, error -> runOnUiThread {
+            if (isFinishing || isDestroyed || FirebaseAccountRepository.currentUser(this)?.uid != identity ||
+                PlayerSaveStorage.localIdentity(this) != identity || PlayerSaveStorage.identityGeneration(this) != generation) return@runOnUiThread
+            when {
+                snapshot != null && error == null && !snapshot.hasProgress -> {
+                    if (GameState.restoreCloudProfileOnly(this, snapshot.playerProfile, snapshot.profileRevision)) {
+                        if (hasLocal) CloudSaveRepository.markLocalProgressForUpload(this, identity)
+                        startLocalGameAfterAccountCheck()
+                    }
+                    else showStartupCloudUnavailable(identity, "تعذر استعادة ملف اللاعب.", "The player profile could not be restored.")
+                }
+                snapshot != null && error == null -> {
+                    val localRevision = prefs.getLong("LAST_CLOUD_REVISION", 0L)
+                    if (!hasLocal) {
+                        if (!GameState.restoreCloudSnapshot(this, snapshot.json, snapshot.revision, snapshot.playerProfile, snapshot.profileRevision)) {
+                            showStartupCloudUnavailable(identity, "تعذر التحقق من بيانات الحفظ السحابي.", "Cloud save validation failed.")
+                        } else startLocalGameAfterAccountCheck()
+                    } else if (snapshot.revision > localRevision || snapshot.profileRevision > prefs.getLong("CLOUD_PROFILE_REVISION", 0L)) {
+                        DialogManager.showStartupCloudChoice(this,
+                            LanguageManager.tr("تعارض في الحفظ", "Save conflict"),
+                            LanguageManager.tr("وجدنا تقدمًا سحابيًا أحدث لهذا الحساب. اختر النسخة التي تريد استخدامها.", "A newer cloud save exists for this account. Choose which copy to use."),
+                            LanguageManager.tr("استعادة السحابي", "Restore cloud"),
+                            LanguageManager.tr("متابعة المحلي", "Keep local"),
+                            onConfirm = {
+                                if (PlayerSaveStorage.localIdentity(this) == identity && PlayerSaveStorage.identityGeneration(this) == generation) {
+                                    if (GameState.restoreCloudSnapshot(this, snapshot.json, snapshot.revision, snapshot.playerProfile, snapshot.profileRevision)) startLocalGameAfterAccountCheck()
+                                    else showStartupCloudUnavailable(identity, "تعذر تطبيق النسخة السحابية.", "The cloud copy could not be applied.")
+                                }
+                            },
+                            onCancel = {
+                                CloudSaveRepository.allowLocalProgressAfterConflict(this, identity, snapshot.revision, snapshot.profileRevision)
+                                CloudSaveRepository.markLocalProgressForUpload(this, identity)
+                                startLocalGameAfterAccountCheck()
+                            })
+                    } else startLocalGameAfterAccountCheck()
+                }
+                error is CloudSaveRepository.CloudSaveNotFoundException -> startLocalGameAfterAccountCheck()
+                else -> showStartupCloudUnavailable(identity,
+                    error?.localizedMessage ?: "تعذر الاتصال بخدمة الحفظ.",
+                    error?.localizedMessage ?: "Cloud restore could not be confirmed.")
+            }
+        } }
+    }
+
+    private fun showStartupCloudUnavailable(identity: String, arabicReason: String, englishReason: String) {
+        DialogManager.showStartupCloudChoice(this,
+            LanguageManager.tr("تعذر فحص الحفظ", "Cloud save not checked"),
+            LanguageManager.tr("لم يتم تغيير أي نسخة. يمكنك إعادة المحاولة أو اللعب دون اتصال؛ سيبقى رفع التقدم متوقفًا حتى تأكيد حالة الخادم.\n\n$arabicReason", "No save was changed. Retry or continue offline. Cloud uploads stay paused until the server state is confirmed.\n\n$englishReason"),
+            LanguageManager.tr("إعادة المحاولة", "Retry"), LanguageManager.tr("اللعب دون اتصال", "Play offline"),
+            onConfirm = {
+                if (PlayerSaveStorage.localIdentity(this) == identity && !isFinishing && !isDestroyed) {
+                    gameInitStarted = false
+                    beginGameInitialization()
+                }
+            },
+            onCancel = { if (PlayerSaveStorage.localIdentity(this) == identity) startLocalGameAfterAccountCheck() })
+    }
+
+    private fun startLocalGameAfterAccountCheck() {
+        if (gameInitialized || isFinishing || isDestroyed) return
         PlayerSaveStorage.activateCurrentSession(this)
         LocalNotificationManager.restoreScheduledNotifications(this)
-        // Authentication and anonymous account creation are started only after the explicit choice dialog.
-        // Firebase outages never block local play.
         initializeGameAfterPrivacy()
     }
 
@@ -154,6 +224,7 @@ class MainActivity : AppCompatActivity() {
                 imgCityBackground.setImageResource(R.drawable.bg_mobs_city_isometric)
             }
         }
+        findViewById<ImageView>(R.id.imgSceneBackdrop)?.setImageDrawable(imgCityBackground.drawable)
         prefs.getString("PLAYER_CUSTOM_AVATAR", null)?.let { GameState.selectedAvatarUri = it }
         GameState.initializeDataLists()
         GameState.loadGameDataAndProcessOffline(this)
@@ -276,9 +347,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        EdgeToEdgeImmersive.apply(this)
         isActivityResumed = true
         getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE).edit().putBoolean("IS_FOREGROUND", true).apply()
         if (!gameInitialized) return
+        CloudSaveRepository.onForeground(this)
         GameState.onAppResume(this) 
         val prefs = getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE)
         val isMusicOn = prefs.getBoolean("MUSIC", true)
@@ -298,13 +371,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        RewardedAdsManager.onHostPaused(this)
         super.onPause()
         isActivityResumed = false
         getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE).edit().putBoolean("IS_FOREGROUND", false).apply()
         
         if (gameInitialized) {
             GameState.onAppPause()
-            GameState.saveGameData(this)
+            GameState.saveGameData(this) { saved -> if (saved) CloudSaveRepository.onBackground(this) }
         }
         SoundManager.pauseBGM()
     }
@@ -454,12 +528,15 @@ class MainActivity : AppCompatActivity() {
         isNewsPlaying = true
         val newsText = GameState.globalNewsQueue.removeAt(0)
         
-        val rootLayout = window.decorView as ViewGroup
-        
+        val rootLayout = findViewById<ViewGroup>(R.id.sceneViewport) ?: return
+        val tickerHeight = SceneCoordinateMapper.px(rootLayout, 80f).toInt().coerceAtLeast(1)
+        val tickerTop = SceneCoordinateMapper.px(rootLayout, 260f).toInt().coerceAtLeast(0)
         val tickerBg = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 80).apply { 
-                gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
-                topMargin = 260 
+            layoutParams = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, tickerHeight).apply {
+                topToTop = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+                startToStart = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+                endToEnd = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+                topMargin = tickerTop
             }
             setBackgroundColor(Color.parseColor("#80000000")) 
             elevation = 2000f 
@@ -476,7 +553,8 @@ class MainActivity : AppCompatActivity() {
             textSize = 12f 
             setSingleLine(true)
             setTypeface(null, android.graphics.Typeface.BOLD)
-            setPadding(30, 0, 30, 0)
+            val horizontalInset = SceneCoordinateMapper.px(rootLayout, 30f).toInt()
+            setPadding(horizontalInset, 0, horizontalInset, 0)
             setShadowLayer(10f, 2f, 2f, Color.BLACK) 
         }
         
@@ -487,14 +565,15 @@ class MainActivity : AppCompatActivity() {
             val screenWidth = rootLayout.width.toFloat()
             val textWidth = tvNews.paint.measureText(newsText)
             
-            tvNews.layoutParams.width = textWidth.toInt() + 100
+            tvNews.layoutParams.width = textWidth.toInt() + SceneCoordinateMapper.px(rootLayout, 100f).toInt()
             tvNews.requestLayout()
             
-            tvNews.translationX = -textWidth - 50f
+            val endInset = SceneCoordinateMapper.px(rootLayout, 50f)
+            tvNews.translationX = -textWidth - endInset
             
             val duration = ((screenWidth + textWidth) * 8L).toLong() 
             
-            val animator = ObjectAnimator.ofFloat(tvNews, "translationX", -textWidth - 50f, screenWidth + 50f)
+            val animator = ObjectAnimator.ofFloat(tvNews, "translationX", -textWidth - endInset, screenWidth + endInset)
             animator.duration = duration
             animator.interpolator = LinearInterpolator()
             animator.repeatCount = 1 
@@ -742,11 +821,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun playCollectionAnimation(plot: MapPlot) {
-        val startLoc = IntArray(2); plot.collectIcon?.getLocationInWindow(startLoc)
         val targetView = when (plot.resourceType) { ResourceType.GOLD -> tvTotalGold; ResourceType.IRON -> tvTotalIron; ResourceType.WHEAT -> tvTotalWheat; else -> tvTotalGold }
-        val targetLoc = IntArray(2); targetView.getLocationInWindow(targetLoc); val rootLayout = findViewById<ViewGroup>(android.R.id.content)
-        val flyingIcon = ImageView(this).apply { setImageResource(plot.resourceType.iconResId); layoutParams = FrameLayout.LayoutParams(100, 100); x = startLoc[0].toFloat(); y = startLoc[1].toFloat() }
-        rootLayout.addView(flyingIcon); flyingIcon.animate().x(targetLoc[0].toFloat()).y(targetLoc[1].toFloat()).setDuration(600).setInterpolator(AccelerateDecelerateInterpolator()).withEndAction { rootLayout.removeView(flyingIcon); targetView.startAnimation(AnimationUtils.loadAnimation(this, android.R.anim.fade_in)) }.start()
+        val scene = findViewById<ViewGroup>(R.id.sceneViewport) ?: return
+        val source = plot.collectIcon ?: return
+        val start = SceneCoordinateMapper.pointInAncestor(source, scene)
+        val target = SceneCoordinateMapper.pointInAncestor(targetView, scene)
+        val iconSize = SceneCoordinateMapper.px(scene, 100f).toInt().coerceAtLeast(1)
+        val flyingIcon = ImageView(this).apply { setImageResource(plot.resourceType.iconResId); layoutParams = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(iconSize, iconSize).apply { topToTop = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID; startToStart = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID }; x = start.first; y = start.second }
+        scene.addView(flyingIcon)
+        flyingIcon.animate().x(target.first).y(target.second).setDuration(600).setInterpolator(AccelerateDecelerateInterpolator()).withEndAction { scene.removeView(flyingIcon); targetView.startAnimation(AnimationUtils.loadAnimation(this, android.R.anim.fade_in)) }.start()
     }
 
     private fun animateResourceText(tv: TextView, start: Long, end: Long, prefix: String, onUpdate: (Long) -> Unit): android.animation.ValueAnimator {
@@ -795,6 +878,7 @@ class MainActivity : AppCompatActivity() {
 
     fun changeCitySkin(skinResId: Int) { 
         imgCityBackground.setImageResource(skinResId)
+        findViewById<ImageView>(R.id.imgSceneBackdrop)?.setImageResource(skinResId)
         try {
             val skinName = resources.getResourceEntryName(skinResId)
             PlayerSaveStorage.prefs(this).edit().putString("SELECTED_SKIN_NAME", skinName).apply() 

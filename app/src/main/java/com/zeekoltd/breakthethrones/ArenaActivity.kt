@@ -64,6 +64,7 @@ class ArenaActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_arena)
+        SceneViewportController.bind(this)
         EdgeToEdgeImmersive.apply(this)
 
         initViews()
@@ -97,6 +98,8 @@ class ArenaActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        EdgeToEdgeImmersive.apply(this)
+        CloudSaveRepository.onForeground(this)
         isActivityResumed = true
         GameState.onAppResume(this)
         
@@ -112,10 +115,11 @@ class ArenaActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        RewardedAdsManager.onHostPaused(this)
         super.onPause()
         isActivityResumed = false
         GameState.onAppPause()
-        GameState.saveGameData(this)
+        GameState.saveGameData(this) { saved -> if (saved) CloudSaveRepository.onBackground(this) }
         
         SoundManager.pauseBGM()
     }
@@ -316,18 +320,20 @@ class ArenaActivity : AppCompatActivity() {
     private fun triggerHitEffects() {
         SoundManager.playClash()
 
-        val shake = TranslateAnimation(-15f, 15f, -5f, 5f)
+        val arenaScene = findViewById<View>(R.id.sceneViewport) ?: return
+        val arenaScale = SceneCoordinateMapper.scale(arenaScene)
+        val shake = TranslateAnimation(-15f * arenaScale, 15f * arenaScale, -5f * arenaScale, 5f * arenaScale)
         shake.duration = 50; shake.repeatMode = Animation.REVERSE; shake.repeatCount = 2
         imgArenaBackground.startAnimation(shake)
         
-        val container = findViewById<ViewGroup>(android.R.id.content)
-        val loc = IntArray(2); layoutGhostCastle.getLocationInWindow(loc)
-        val castleCenterX = loc[0] + layoutGhostCastle.width / 2f
-        val castleCenterY = loc[1] + layoutGhostCastle.height / 2f
+        val container = arenaScene as? ViewGroup ?: return
+        val loc = SceneCoordinateMapper.pointInAncestor(layoutGhostCastle, arenaScene)
+        val castleCenterX = loc.first + layoutGhostCastle.width / 2f
+        val castleCenterY = loc.second + layoutGhostCastle.height / 2f
 
         for (i in 0..159) {
             val drop = View(this).apply {
-                val size = Random.nextInt(8, 16) 
+                val size = (Random.nextInt(8, 16) * arenaScale).toInt().coerceAtLeast(1)
                 layoutParams = FrameLayout.LayoutParams(size, size)
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#E74C3C")) }
                 x = castleCenterX; y = castleCenterY; elevation = 20f
@@ -335,7 +341,7 @@ class ArenaActivity : AppCompatActivity() {
             container.addView(drop)
             
             val angle = Math.toRadians(Random.nextDouble(180.0, 360.0))
-            val distance = Random.nextDouble(100.0, 650.0) 
+            val distance = Random.nextDouble(100.0, 650.0) * arenaScale 
             val targetX = castleCenterX + (distance * Math.cos(angle)).toFloat()
             val targetY = castleCenterY + (distance * Math.sin(angle)).toFloat()
 

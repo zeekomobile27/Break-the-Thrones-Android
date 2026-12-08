@@ -43,6 +43,7 @@ class PalaceActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_palace)
+        SceneViewportController.bind(this)
         EdgeToEdgeImmersive.apply(this)
 
         initViews()
@@ -69,6 +70,8 @@ class PalaceActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        EdgeToEdgeImmersive.apply(this)
+        CloudSaveRepository.onForeground(this)
         isActivityResumed = true
         GameState.onAppResume(this)
         
@@ -86,10 +89,11 @@ class PalaceActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        RewardedAdsManager.onHostPaused(this)
         super.onPause()
         isActivityResumed = false
         GameState.onAppPause()
-        GameState.saveGameData(this)
+        GameState.saveGameData(this) { saved -> if (saved) CloudSaveRepository.onBackground(this) }
         
         SoundManager.pauseBGM()
     }

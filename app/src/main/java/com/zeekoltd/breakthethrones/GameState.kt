@@ -1464,6 +1464,10 @@ object GameState {
                     json.put("TOTAL_WHEAT", totalWheat)
                     json.put("PLAYER_LEVEL", playerLevel)
                     json.put("PLAYER_EXP", playerExp)
+                    json.put("SELECTED_SKIN_NAME", prefs.getString("SELECTED_SKIN_NAME", "bg_mobs_city_isometric"))
+                    listOf("AV_KING_UNLOCKED", "AV_KNIGHT_UNLOCKED", "AV_ASSASSIN_UNLOCKED", "AV_EMPEROR_UNLOCKED").forEach { key ->
+                        json.put(key, prefs.getBoolean(key, false))
+                    }
                     
                     val troopsStr = playerTroops.joinToString(";") { "${it.type.name},${it.tier},${it.count},${it.wounded},${it.healing}" }
                     json.put("PLAYER_TROOPS", troopsStr)
@@ -1534,6 +1538,7 @@ object GameState {
                         json.put("UT_${it.idCode}", it.upgradeEndTime); json.put("CT_${it.idCode}", it.collectTimer)
                         json.put("IR_${it.idCode}", it.isReady); json.put("TR_${it.idCode}", it.isTraining)
                         json.put("TT_${it.idCode}", it.trainingEndTime); json.put("TA_${it.idCode}", it.trainingAmount)
+                        json.put("TRAIN_TIER_${it.idCode}", prefs.getInt("TRAIN_TIER_${it.idCode}", 1))
                     }
 
                     json.put("CURRENT_REGION_LEVEL", currentRegionLevel)
@@ -1612,6 +1617,7 @@ object GameState {
                         .putString("CLOUD_EXPORT_DATA", cloudJson)
                         .putInt("LOCAL_SCHEMA_VERSION", 2)
                     if (!editor.commit()) throw java.io.IOException("Unable to commit local game save")
+                    CloudSaveRepository.noteLocalSave(appContext, identity)
                     onSaved?.let { callback -> runCatching { callback(true) } }
                 } catch (e: Exception) {
                     e.printStackTrace()
@@ -1621,25 +1627,138 @@ object GameState {
         }
     }
 
-    fun restoreCloudSnapshot(context: Context, encryptedSnapshot: String, cloudRevision: Long? = null): Boolean {
-        val cloudJson = runCatching {
+    private fun resolveCloudBuiltinAvatar(context: Context, resource: String): Pair<String, String>? {
+        val entry = when (resource) {
+            "king" -> "img_avatar_king"; "knight" -> "img_avatar_knight"
+            "assassin" -> "img_avatar_assassin"; "emperor" -> "img_avatar_emperor"
+            else -> {
+                // Prior patch versions stored an Android resource URI. Accept it only when
+                // the current resource table resolves it to one of the known avatar assets.
+                val legacyId = runCatching {
+                    val uri = android.net.Uri.parse(resource)
+                    if (uri.scheme == "android.resource" && uri.authority == context.packageName) uri.lastPathSegment?.toIntOrNull() ?: 0 else 0
+                }.getOrDefault(0)
+                runCatching { if (legacyId == 0) "" else context.resources.getResourceEntryName(legacyId) }.getOrDefault("")
+            }
+        }
+        if (entry !in setOf("img_avatar_king", "img_avatar_knight", "img_avatar_assassin", "img_avatar_emperor")) return null
+        val id = context.resources.getIdentifier(entry, "drawable", context.packageName)
+        if (id == 0) return null
+        val stableKey = when (entry) { "img_avatar_king" -> "king"; "img_avatar_knight" -> "knight"; "img_avatar_assassin" -> "assassin"; else -> "emperor" }
+        return stableKey to "android.resource://${context.packageName}/$id"
+    }
+
+    fun restoreCloudProfileOnly(context: Context, profile: FirebaseAccountRepository.CloudPlayerProfile?, profileRevision: Long): Boolean {
+        if (profile == null) return true
+        if (profile.displayName.isBlank() || profile.displayName.length > 32 || profile.avatarKind !in setOf("default", "builtin", "custom")) return false
+        val identity = PlayerSaveStorage.localIdentity(context)
+        val prefs = PlayerSaveStorage.forIdentity(context, identity)
+        var avatarUri = ""
+        var fingerprintAvatarUri: String? = null
+        var avatarFile: java.io.File? = null
+        when (profile.avatarKind) {
+            "default" -> Unit
+            "builtin" -> {
+                val resolved = resolveCloudBuiltinAvatar(context, profile.avatarResource) ?: return false
+                avatarUri = resolved.second
+                if (profile.avatarResource.startsWith("android.resource://")) fingerprintAvatarUri = profile.avatarResource
+            }
+            "custom" -> {
+                if (!profile.avatarBase64.startsWith("UklGR") || profile.avatarBase64.length > 32768) return false
+                val bytes = runCatching { android.util.Base64.decode(profile.avatarBase64, android.util.Base64.DEFAULT) }.getOrNull()
+                    ?.takeIf { it.size in 1..(24 * 1024) } ?: return false
+                avatarFile = java.io.File(context.filesDir, "royal_avatar_${java.util.UUID.randomUUID()}.webp")
+                if (!runCatching { avatarFile!!.writeBytes(bytes); avatarFile!!.length() == bytes.size.toLong() }.getOrDefault(false)) return false
+                avatarUri = android.net.Uri.fromFile(avatarFile).toString()
+            }
+        }
+        val fingerprint = CloudSnapshotIntegrity.sha256("${profile.displayName}\u001f${fingerprintAvatarUri ?: avatarUri}")
+        val committed = prefs.edit()
+            .putString("PLAYER_NAME", profile.displayName)
+            .putString("PLAYER_CUSTOM_AVATAR", avatarUri)
+            .putLong("CLOUD_PROFILE_REVISION", profileRevision)
+            .remove("CLOUD_PROFILE_OVERRIDE_REVISION")
+            .remove("CLOUD_CONFLICT_OVERRIDE_REVISION")
+            .putString("CLOUD_PROFILE_SYNCED_FINGERPRINT", fingerprint)
+            .commit()
+        if (!committed) avatarFile?.delete()
+        else { playerName = profile.displayName; selectedAvatarUri = avatarUri.ifBlank { null } }
+        return committed
+    }
+
+    fun restoreCloudSnapshot(
+        context: Context,
+        encryptedSnapshot: String,
+        cloudRevision: Long? = null,
+        playerProfile: FirebaseAccountRepository.CloudPlayerProfile? = null,
+        profileRevision: Long = 0L
+    ): Boolean {
+        val identity = PlayerSaveStorage.localIdentity(context)
+        val prefs = PlayerSaveStorage.forIdentity(context, identity)
+        var avatarUri = prefs.getString("PLAYER_CUSTOM_AVATAR", "").orEmpty()
+        var avatarFile: java.io.File? = null
+        if (playerProfile != null) {
+            if (playerProfile.displayName.isBlank() || playerProfile.displayName.length > 32) return false
+            when (playerProfile.avatarKind) {
+                "default" -> avatarUri = ""
+                "builtin" -> {
+                    val resolved = resolveCloudBuiltinAvatar(context, playerProfile.avatarResource) ?: return false
+                    avatarUri = resolved.second
+                }
+                "custom" -> {
+                    if (!playerProfile.avatarBase64.startsWith("UklGR")) return false
+                    val bytes = runCatching { android.util.Base64.decode(playerProfile.avatarBase64, android.util.Base64.DEFAULT) }.getOrNull()
+                    if (bytes == null || bytes.size !in 1..(24 * 1024)) return false
+                    avatarFile = java.io.File(context.filesDir, "royal_avatar_${java.util.UUID.randomUUID()}.webp")
+                    if (!runCatching { avatarFile!!.writeBytes(bytes); avatarFile!!.length() == bytes.size.toLong() }.getOrDefault(false)) return false
+                    avatarUri = android.net.Uri.fromFile(avatarFile).toString()
+                }
+                else -> return false
+            }
+        }
+        val localJson = runCatching {
             JSONObject(encryptedSnapshot).apply {
                 remove("_cloudSchemaVersion")
                 remove("_sourceMode")
-                put("PLAYER_CUSTOM_AVATAR", "")
+                if (playerProfile != null) put("PLAYER_NAME", playerProfile.displayName)
+                put("PLAYER_CUSTOM_AVATAR", avatarUri)
             }.toString()
         }.getOrNull() ?: return false
-        if (cloudJson.isBlank()) return false
-        val locallyEncrypted = runCatching { encryptData(context, cloudJson) }.getOrNull()?.takeIf { it.startsWith("K2:") } ?: return false
-        val prefs = PlayerSaveStorage.prefs(context)
+        val cloudJson = runCatching { JSONObject(localJson).put("PLAYER_CUSTOM_AVATAR", "").toString() }.getOrNull() ?: return false
+        if (cloudJson.isBlank()) { avatarFile?.delete(); return false }
+        val locallyEncrypted = runCatching { encryptData(context, localJson) }.getOrNull()?.takeIf { it.startsWith("K2:") }
+            ?: run { avatarFile?.delete(); return false }
         val existing = prefs.getString("SECURE_SAVE_DATA", null)
         val editor = prefs.edit()
         if (!existing.isNullOrBlank()) editor.putString("PREVIOUS_SECURE_SAVE_DATA", existing)
         editor.putString("SECURE_SAVE_DATA", locallyEncrypted)
             .putString("CLOUD_EXPORT_DATA", cloudJson)
+            .putString("PLAYER_CUSTOM_AVATAR", avatarUri)
             .putInt("LOCAL_SCHEMA_VERSION", 2)
+        val restoredJson = runCatching { JSONObject(localJson) }.getOrNull() ?: return false
+        val restoredSkin = restoredJson.optString("SELECTED_SKIN_NAME", "bg_mobs_city_isometric")
+        if (restoredSkin.matches(Regex("^[A-Za-z0-9_]{1,80}$"))) editor.putString("SELECTED_SKIN_NAME", restoredSkin)
+        listOf("AV_KING_UNLOCKED", "AV_KNIGHT_UNLOCKED", "AV_ASSASSIN_UNLOCKED", "AV_EMPEROR_UNLOCKED").forEach { key ->
+            if (restoredJson.has(key)) editor.putBoolean(key, restoredJson.optBoolean(key, false))
+        }
+        restoredJson.keys().asSequence().filter { it.startsWith("TRAIN_TIER_") && it.length <= 80 }.forEach { key ->
+            val tier = restoredJson.optInt(key, 1).coerceIn(1, 5)
+            editor.putInt(key, tier)
+        }
         if (cloudRevision != null) editor.putLong("LAST_CLOUD_REVISION", cloudRevision)
-        return editor.commit()
+        editor.remove("CLOUD_CONFLICT_OVERRIDE_REVISION").remove("CLOUD_PROFILE_OVERRIDE_REVISION")
+        if (playerProfile != null) {
+            val profileFingerprintAvatar = if (playerProfile.avatarKind == "builtin" && playerProfile.avatarResource.startsWith("android.resource://")) playerProfile.avatarResource else avatarUri
+            editor.putLong("CLOUD_PROFILE_REVISION", profileRevision)
+                .putString("CLOUD_PROFILE_SYNCED_FINGERPRINT", CloudSnapshotIntegrity.sha256("${playerProfile.displayName}\u001f$profileFingerprintAvatar"))
+        }
+        val committed = editor.commit()
+        if (committed) {
+            if (playerProfile != null) playerName = playerProfile.displayName
+            selectedAvatarUri = if (avatarUri.isBlank()) null else avatarUri
+            CloudSaveRepository.markSnapshotRestored(context, identity)
+        } else avatarFile?.delete()
+        return committed
     }
 
     internal fun rewriteCopiedAvatar(context: Context, identity: String, avatarUri: String?): Boolean {

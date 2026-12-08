@@ -32,6 +32,7 @@ internal object RewardedAdsManager {
         val identity: String,
         val identityGeneration: Long,
         val rewardType: RewardType,
+        val adUnit: String,
         val appContext: Context,
         activity: Activity,
         val onRewarded: () -> Unit,
@@ -41,6 +42,7 @@ internal object RewardedAdsManager {
         var ad: LevelPlayRewardedAd? = null
         var timeout: Runnable? = null
         var displayed = false
+        var handedToSdk = false
         var closed = false
         var rewardGranted = false
         var terminal = false
@@ -79,20 +81,18 @@ internal object RewardedAdsManager {
         val adUnit = activity.getString(R.string.levelplay_rewarded_ad_unit_id).trim()
         if (appKey.isBlank() || adUnit.isBlank()) { fail(activity, "LevelPlay IDs are missing."); return@onMain }
 
-        val attempt = Attempt(UUID.randomUUID().toString(), PlayerSaveStorage.localIdentity(activity), PlayerSaveStorage.identityGeneration(activity), rewardType, activity.applicationContext, activity, onRewarded, onAdClosed)
+        val attempt = Attempt(UUID.randomUUID().toString(), PlayerSaveStorage.localIdentity(activity), PlayerSaveStorage.identityGeneration(activity), rewardType, adUnit, activity.applicationContext, activity, onRewarded, onAdClosed)
         active = attempt
         drainQueuedRewards(attempt.identity)
-        DialogManager.showAdLoadingDialog(activity)
+        DialogManager.showAdLoadingDialog(activity, attempt.id) { cancelAttempt(attempt) }
         if (initState == InitState.READY) createAndLoad(attempt, adUnit)
         else if (initState == InitState.RUNNING) {
-            active = null
-            state = State.IDLE
-            DialogManager.hideAdLoadingDialog()
-            fail(activity, LanguageManager.tr("تهيئة الإعلانات ما زالت جارية. حاول مرة أخرى بعد قليل.", "Ad setup is still running. Please try again shortly."))
-        } else initialize(attempt, appKey, adUnit)
+            state = State.INITIALIZING
+            armLoadTimeout(attempt)
+        } else initialize(attempt, appKey)
     }
 
-    private fun initialize(attempt: Attempt, appKey: String, adUnit: String) {
+    private fun initialize(attempt: Attempt, appKey: String) {
         initState = InitState.RUNNING
         state = State.INITIALIZING
         armLoadTimeout(attempt)
@@ -101,11 +101,12 @@ internal object RewardedAdsManager {
         LevelPlay.init(attempt.activity.get()?.applicationContext ?: return, LevelPlayInitRequest.Builder(appKey).build(), object : LevelPlayInitListener {
             override fun onInitSuccess(configuration: LevelPlayConfiguration) = onMain {
                 initState = InitState.READY
-                if (isCurrent(attempt) && !attempt.terminal && consentStillValid(attempt)) createAndLoad(attempt, adUnit)
+                val current = active
+                if (current != null && !current.terminal && consentStillValid(current)) createAndLoad(current, current.adUnit)
             }
             override fun onInitFailed(error: LevelPlayInitError) = onMain {
                 initState = InitState.FAILED
-                if (isCurrent(attempt) && !attempt.terminal) failAttempt(attempt, error.errorMessage ?: "LevelPlay initialization failed")
+                active?.takeIf { !it.terminal }?.let { failAttempt(it, error.errorMessage ?: "LevelPlay initialization failed") }
             }
         })
     }
@@ -121,10 +122,14 @@ internal object RewardedAdsManager {
         ad.setListener(object : LevelPlayRewardedAdListener {
             override fun onAdLoaded(adInfo: LevelPlayAdInfo) = onMain {
                 if (!isCurrent(attempt) || attempt.terminal || attempt.closed || attempt.displayed || !consentStillValid(attempt)) return@onMain
-                removeTimeout(attempt)
                 val currentActivity = attempt.activity.get() ?: run { failAttempt(attempt, "Game screen is no longer available."); return@onMain }
                 if (!isResumed(currentActivity) || GameState.isVipActive()) { failAttempt(attempt, "Request is no longer valid."); return@onMain }
                 if (!ad.isAdReady()) { failAttempt(attempt, "Rewarded ad is not ready."); return@onMain }
+                // The app's cancel window ends exactly at the SDK handoff. A displayed SDK ad
+                // is never dismissed programmatically; before handoff a pause/cancel invalidates it.
+                attempt.handedToSdk = true
+                DialogManager.hideAdLoadingDialog(attempt.id)
+                armLoadTimeout(attempt) // Bounded handoff wait if onAdDisplayed never arrives.
                 try { ad.showAd(currentActivity) } catch (e: RuntimeException) { failAttempt(attempt, e.localizedMessage ?: "Ad display failed") }
             }
             override fun onAdLoadFailed(error: LevelPlayAdError) = onMain {
@@ -135,7 +140,7 @@ internal object RewardedAdsManager {
                 attempt.displayed = true
                 removeTimeout(attempt)
                 state = State.SHOWING
-                DialogManager.hideAdLoadingDialog()
+                DialogManager.hideAdLoadingDialog(attempt.id)
             }
             override fun onAdDisplayFailed(error: LevelPlayAdError, adInfo: LevelPlayAdInfo) = onMain {
                 if (isCurrent(attempt) && !attempt.terminal) failAttempt(attempt, error.errorMessage ?: "Ad display failed")
@@ -144,7 +149,7 @@ internal object RewardedAdsManager {
                 if (attempt.terminal || !attempt.displayed || !attempt.closeOnce.compareAndSet(false, true)) return@onMain
                 attempt.closed = true
                 removeTimeout(attempt)
-                DialogManager.hideAdLoadingDialog()
+                DialogManager.hideAdLoadingDialog(attempt.id)
                 attempt.activity.get()?.let { if (!it.isFinishing && !it.isDestroyed) runCatching(attempt.onClosed) }
                 if (isCurrent(attempt)) active = null
                 state = State.IDLE
@@ -184,6 +189,17 @@ internal object RewardedAdsManager {
     }
 
     private fun removeTimeout(attempt: Attempt) { attempt.timeout?.let(main::removeCallbacks); attempt.timeout = null }
+
+    private fun cancelAttempt(attempt: Attempt) = onMain {
+        if (!isCurrent(attempt) || attempt.terminal || attempt.displayed || attempt.handedToSdk) return@onMain
+        attempt.terminal = true
+        removeTimeout(attempt)
+        attempt.ad = null // The SDK may finish its network request; this attempt's callbacks are now ignored.
+        active = null
+        state = State.IDLE
+        attempt.activity.clear()
+        DialogManager.hideAdLoadingDialog(attempt.id)
+    }
     private fun consentStillValid(attempt: Attempt): Boolean {
         val context = attempt.activity.get()?.applicationContext ?: return false
         val prefs = context.getSharedPreferences("MobsOfGlorySettings", Activity.MODE_PRIVATE)
@@ -200,7 +216,7 @@ internal object RewardedAdsManager {
         attempt.ad = null
         active = null
         state = State.TERMINAL
-        DialogManager.hideAdLoadingDialog()
+        DialogManager.hideAdLoadingDialog(attempt.id)
         val activity = attempt.activity.get()
         attempt.activity.clear()
         state = State.IDLE
@@ -228,6 +244,12 @@ internal object RewardedAdsManager {
             LanguageManager.tr("الإعلان غير متاح", "Ad unavailable"),
             LanguageManager.tr("لم تُمنح مكافأة. يمكنك المحاولة لاحقًا.\n", "No reward was granted. You can try again later.\n") + reason,
             R.drawable.ic_settings_gear)
+    }
+
+    /** Cancels only a pending request owned by this screen; never interrupts SDK-owned presentation. */
+    fun onHostPaused(activity: Activity) = onMain {
+        val attempt = active ?: return@onMain
+        if (attempt.activity.get() === activity && !attempt.displayed && !attempt.handedToSdk) cancelAttempt(attempt)
     }
 
     fun revokePrivacyConsent() = onMain {

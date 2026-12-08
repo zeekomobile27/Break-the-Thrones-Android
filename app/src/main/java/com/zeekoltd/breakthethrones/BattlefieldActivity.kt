@@ -72,6 +72,7 @@ class BattlefieldActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_battlefield)
+        SceneViewportController.bind(this)
         EdgeToEdgeImmersive.apply(this)
 
         SoundManager.init(this)
@@ -105,6 +106,8 @@ class BattlefieldActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        EdgeToEdgeImmersive.apply(this)
+        CloudSaveRepository.onForeground(this)
         isActivityResumed = true
         
         val prefs = getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE)
@@ -126,9 +129,10 @@ class BattlefieldActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        RewardedAdsManager.onHostPaused(this)
         super.onPause()
         isActivityResumed = false
-        GameState.saveGameData(this)
+        GameState.saveGameData(this) { saved -> if (saved) CloudSaveRepository.onBackground(this) }
         
         SoundManager.pauseBGM()
     }
@@ -162,6 +166,7 @@ class BattlefieldActivity : AppCompatActivity() {
         val bgIndex = (GameState.currentRegionLevel - 1) % bgArray.size
         val selectedBg = if (bgArray[bgIndex] != 0) bgArray[bgIndex] else R.drawable.bg_mobs_city_isometric
         imgBattlefieldBackground.setImageResource(selectedBg)
+        findViewById<ImageView>(R.id.imgSceneBackdrop)?.setImageResource(selectedBg)
         
         updateAvatarImage()
     }
@@ -197,8 +202,11 @@ class BattlefieldActivity : AppCompatActivity() {
             
             val node = GameState.battlefieldNodes.find { it.id == i } ?: continue
             
+            val mapScene = findViewById<View>(R.id.mapContainer) ?: continue
             val img = ImageView(this).apply {
-                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { setMargins(0, 45, 0, 5) }
+                val topGap = SceneCoordinateMapper.px(mapScene, 45f).toInt()
+                val bottomGap = SceneCoordinateMapper.px(mapScene, 5f).toInt()
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { setMargins(0, topGap, 0, bottomGap) }
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
             
@@ -208,7 +216,9 @@ class BattlefieldActivity : AppCompatActivity() {
                 setTextColor(Color.WHITE)
                 textSize = 12f
                 setTypeface(null, android.graphics.Typeface.BOLD)
-                setPadding(20, 8, 20, 8)
+                val horizontalPadding = SceneCoordinateMapper.px(mapScene, 20f).toInt()
+                val verticalPadding = SceneCoordinateMapper.px(mapScene, 8f).toInt()
+                setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding)
                 tag = "badge_$i"
             }
 
@@ -685,11 +695,11 @@ class BattlefieldActivity : AppCompatActivity() {
     }
 
     private fun startMarchAnimation(node: BattlefieldNode, march: ActiveMarch, slot: FrameLayout) {
-        val iconSize = 250f 
         val rootLayout = findViewById<ViewGroup>(R.id.mapContainer) ?: return
+        val iconSize = SceneCoordinateMapper.px(rootLayout, 250f)
         
         val cityX = rootLayout.width / 2f - (iconSize / 2f)
-        val cityY = rootLayout.height.toFloat() + 300f 
+        val cityY = rootLayout.height.toFloat() + SceneCoordinateMapper.px(rootLayout, 300f) 
         
         val targetX = slot.x + (slot.width / 2f) - (iconSize / 2f)
         val targetY = slot.y + (slot.height / 2f) - (iconSize / 2f)
@@ -737,7 +747,7 @@ class BattlefieldActivity : AppCompatActivity() {
         if (animatingBackgroundMarches.contains(march.id)) return
         animatingBackgroundMarches.add(march.id)
 
-        val iconSize = 250f
+        val iconSize = SceneCoordinateMapper.px(rootLayout, 250f)
         val backImgRes = if (march.type == MarchType.ATTACK) {
             resources.getIdentifier("ic_legion_attack_back", "drawable", packageName)
         } else {
@@ -782,7 +792,7 @@ class BattlefieldActivity : AppCompatActivity() {
         if (animatingBackgroundMarches.contains(march.id)) return
         animatingBackgroundMarches.add(march.id)
 
-        val iconSize = 250f
+        val iconSize = SceneCoordinateMapper.px(rootLayout, 250f)
         val enemyImgRes = resources.getIdentifier("ic_legion_enemy_attack", "drawable", packageName)
         
         val revengeIcon = ImageView(this).apply {
@@ -842,10 +852,12 @@ class BattlefieldActivity : AppCompatActivity() {
     private fun createTrailingDots(rootLayout: ViewGroup, referenceView: View, colorHex: String = "#DDDDDD") {
         for (i in 0..1) {
             val dot = View(this).apply {
-                layoutParams = ViewGroup.LayoutParams(30, 30) 
+                val dotSize = SceneCoordinateMapper.px(rootLayout, 30f).toInt().coerceAtLeast(1)
+                val jitter = SceneCoordinateMapper.px(rootLayout, 30f)
+                layoutParams = ViewGroup.LayoutParams(dotSize, dotSize)
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor(colorHex)) }
-                x = referenceView.x + referenceView.width / 2f - 15f + Random.nextInt(-30, 30)
-                y = referenceView.y + referenceView.height / 2f - 15f + Random.nextInt(-30, 30)
+                x = referenceView.x + referenceView.width / 2f - dotSize / 2f + Random.nextFloat() * jitter * 2f - jitter
+                y = referenceView.y + referenceView.height / 2f - dotSize / 2f + Random.nextFloat() * jitter * 2f - jitter
                 elevation = 45f
             }
             rootLayout.addView(dot)
@@ -858,14 +870,15 @@ class BattlefieldActivity : AppCompatActivity() {
         val root = findViewById<ViewGroup>(R.id.mapContainer) ?: return
         for (i in 0..120) {
             val drop = View(this).apply {
-                val size = Random.nextInt(20, 60)
+                val scale = SceneCoordinateMapper.scale(root)
+                val size = (Random.nextInt(20, 60) * scale).toInt().coerceAtLeast(1)
                 layoutParams = ViewGroup.LayoutParams(size, size)
                 background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#B03A2E")) }
-                x = targetX + 125f; y = targetY + 125f; elevation = 60f
+                x = targetX + SceneCoordinateMapper.px(root, 125f); y = targetY + SceneCoordinateMapper.px(root, 125f); elevation = 60f
             }
             root.addView(drop)
             val angle = Math.toRadians(Random.nextDouble(0.0, 360.0))
-            val distance = Random.nextDouble(100.0, 500.0)
+            val distance = Random.nextDouble(100.0, 500.0) * SceneCoordinateMapper.scale(root)
             val endX = drop.x + (distance * Math.cos(angle)).toFloat()
             val endY = drop.y + (distance * Math.sin(angle)).toFloat()
             
@@ -954,12 +967,15 @@ class BattlefieldActivity : AppCompatActivity() {
         isNewsPlaying = true
         val newsText = GameState.globalNewsQueue.removeAt(0)
         
-        val rootLayout = window.decorView as ViewGroup
-        
+        val rootLayout = findViewById<ViewGroup>(R.id.sceneViewport) ?: return
+        val tickerHeight = SceneCoordinateMapper.px(rootLayout, 80f).toInt().coerceAtLeast(1)
+        val tickerTop = SceneCoordinateMapper.px(rootLayout, 260f).toInt().coerceAtLeast(0)
         val tickerBg = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 80).apply { 
-                gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
-                topMargin = 260 
+            layoutParams = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, tickerHeight).apply {
+                topToTop = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+                startToStart = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+                endToEnd = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+                topMargin = tickerTop
             }
             setBackgroundColor(Color.parseColor("#80000000")) 
             elevation = 2000f 
@@ -976,7 +992,8 @@ class BattlefieldActivity : AppCompatActivity() {
             textSize = 12f 
             setSingleLine(true)
             setTypeface(null, android.graphics.Typeface.BOLD)
-            setPadding(30, 0, 30, 0)
+            val horizontalInset = SceneCoordinateMapper.px(rootLayout, 30f).toInt()
+            setPadding(horizontalInset, 0, horizontalInset, 0)
             setShadowLayer(10f, 2f, 2f, Color.BLACK) 
         }
         
@@ -987,14 +1004,15 @@ class BattlefieldActivity : AppCompatActivity() {
             val screenWidth = rootLayout.width.toFloat()
             val textWidth = tvNews.paint.measureText(newsText)
             
-            tvNews.layoutParams.width = textWidth.toInt() + 100
+            tvNews.layoutParams.width = textWidth.toInt() + SceneCoordinateMapper.px(rootLayout, 100f).toInt()
             tvNews.requestLayout()
             
-            tvNews.translationX = -textWidth - 50f
+            val endInset = SceneCoordinateMapper.px(rootLayout, 50f)
+            tvNews.translationX = -textWidth - endInset
             
             val duration = ((screenWidth + textWidth) * 8L).toLong() 
             
-            val animator = ObjectAnimator.ofFloat(tvNews, "translationX", -textWidth - 50f, screenWidth + 50f)
+            val animator = ObjectAnimator.ofFloat(tvNews, "translationX", -textWidth - endInset, screenWidth + endInset)
             animator.duration = duration
             animator.interpolator = LinearInterpolator()
             animator.repeatCount = 1 
@@ -1119,9 +1137,9 @@ class BattlefieldActivity : AppCompatActivity() {
         animatingBackgroundMarches.retainAll(activeIds)
         
         val rootLayout = findViewById<ViewGroup>(R.id.mapContainer) ?: return
-        val iconSize = 250f
+        val iconSize = SceneCoordinateMapper.px(rootLayout, 250f)
         val cityX = rootLayout.width / 2f - (iconSize / 2f)
-        val cityY = rootLayout.height.toFloat() + 300f 
+        val cityY = rootLayout.height.toFloat() + SceneCoordinateMapper.px(rootLayout, 300f) 
         
         GameState.activeMarches.filter { !animatingBackgroundMarches.contains(it.id) }.forEach { march ->
             val slotId = resources.getIdentifier("nodeSlot${march.targetNodeId}", "id", packageName)

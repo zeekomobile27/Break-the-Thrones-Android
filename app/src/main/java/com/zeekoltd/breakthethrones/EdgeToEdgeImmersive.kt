@@ -1,33 +1,41 @@
 package com.zeekoltd.breakthethrones
 
 import android.app.Activity
+import android.view.WindowManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 
-/** Enables immersive presentation while keeping interactive content inside current safe insets. */
+/** Draws the game edge-to-edge. System-bar insets are deliberately not reserved. */
 internal object EdgeToEdgeImmersive {
     fun apply(activity: Activity) {
         WindowCompat.setDecorFitsSystemWindows(activity.window, false)
+        activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+
         val content = activity.findViewById<android.view.View>(android.R.id.content) ?: return
-        val initialPadding = intArrayOf(content.paddingLeft, content.paddingTop, content.paddingRight, content.paddingBottom)
-        content.setTag(R.id.view_insets_base_padding_tag, initialPadding)
+        if (content.getTag(R.id.view_insets_base_padding_tag) == null) {
+            content.setTag(R.id.view_insets_base_padding_tag, intArrayOf(
+                content.paddingLeft, content.paddingTop, content.paddingRight, content.paddingBottom
+            ))
+        }
         ViewCompat.setOnApplyWindowInsetsListener(content) { view, windowInsets ->
-            val base = view.getTag(R.id.view_insets_base_padding_tag) as? IntArray ?: initialPadding
-            val safeTypes = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or
-                WindowInsetsCompat.Type.captionBar() or WindowInsetsCompat.Type.systemGestures()
-            val safe = windowInsets.getInsets(safeTypes)
+            val base = view.getTag(R.id.view_insets_base_padding_tag) as? IntArray
+                ?: intArrayOf(0, 0, 0, 0)
+            // Only a physical display cutout and the keyboard change the content bounds.
+            // Hidden status/navigation bars and gesture areas must not create letterboxing.
+            val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
             val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
             view.setPadding(
-                base[0] + safe.left,
-                base[1] + safe.top,
-                base[2] + safe.right,
-                base[3] + maxOf(safe.bottom, ime.bottom)
+                base[0] + cutout.left,
+                base[1] + cutout.top,
+                base[2] + cutout.right,
+                base[3] + maxOf(cutout.bottom, ime.bottom)
             )
             windowInsets
         }
         ViewCompat.requestApplyInsets(content)
+
         WindowInsetsControllerCompat(activity.window, activity.window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())

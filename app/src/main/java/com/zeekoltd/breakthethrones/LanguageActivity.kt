@@ -10,6 +10,7 @@ class LanguageActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_language)
+        SceneViewportController.bind(this)
         EdgeToEdgeImmersive.apply(this)
         
         LanguageManager.init(this)
@@ -26,6 +27,11 @@ class LanguageActivity : AppCompatActivity() {
             SoundManager.playClick()
             setLanguageAndContinue("en")
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        EdgeToEdgeImmersive.apply(this)
     }
 
     private fun setLanguageAndContinue(lang: String) {

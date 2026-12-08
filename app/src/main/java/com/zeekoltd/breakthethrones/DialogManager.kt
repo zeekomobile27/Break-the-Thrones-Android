@@ -32,51 +32,36 @@ import kotlin.random.Random
 object DialogManager {
 
     private var adLoadingDialog: Dialog? = null
+    private var adLoadingAttemptId: String? = null
 
-    fun showAdLoadingDialog(activity: Activity) {
+    fun showAdLoadingDialog(activity: Activity, attemptId: String, onCancel: () -> Unit) {
         if (activity.isFinishing || activity.isDestroyed) return
         hideAdLoadingDialog()
-        
         SoundManager.playWindowOpen()
+        adLoadingAttemptId = attemptId
         adLoadingDialog = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar).apply {
-            setContentView(R.layout.dialog_game_message)
-            setCancelable(false) 
-            
-            findViewById<TextView>(R.id.tvMessageTitle)?.text = LanguageManager.tr("جاري التحميل", "Loading")
-            findViewById<TextView>(R.id.tvMessageBody)?.text = LanguageManager.tr("جاري تحميل الاعلان يرجى الإنتظار..", "Loading ad, please wait..")
-            
-            val btnOk = findViewById<Button>(R.id.btnMessageOk)
-            btnOk?.visibility = View.INVISIBLE
-            
-            val iconView = findViewById<ImageView>(R.id.imgMessageIcon)
-            if (iconView != null) {
-                iconView.visibility = View.GONE
-                val parent = iconView.parent as? ViewGroup
-                if (parent != null) {
-                    val progressBar = ProgressBar(activity).apply {
-                        isIndeterminate = true
-                        visibility = View.VISIBLE
-                    }
-                    val index = parent.indexOfChild(iconView)
-                    val params = iconView.layoutParams
-                    params.width = ViewGroup.LayoutParams.WRAP_CONTENT
-                    params.height = ViewGroup.LayoutParams.WRAP_CONTENT
-                    parent.addView(progressBar, index, params)
-                }
+            setContentView(R.layout.dialog_ad_loading)
+            setCancelable(false)
+            findViewById<TextView>(R.id.tvAdLoadingTitle)?.text = LanguageManager.tr("جاري تحميل الإعلان", "Loading ad")
+            findViewById<TextView>(R.id.tvAdLoadingMessage)?.text = LanguageManager.tr("الإعلان قيد التحميل، يرجى الانتظار.", "Your ad is loading. Please wait.")
+            findViewById<Button>(R.id.btnCancelAdLoading)?.apply {
+                text = LanguageManager.tr("إلغاء", "Cancel")
+                setOnClickListener { SoundManager.playClick(); onCancel() }
             }
+            setOnDismissListener { findViewById<ProgressBar>(R.id.pbAdLoading)?.let { it.clearAnimation(); it.visibility = View.GONE } }
             show()
         }
     }
 
-    fun hideAdLoadingDialog() {
-        try {
-            if (adLoadingDialog?.isShowing == true) {
-                adLoadingDialog?.dismiss()
-            }
-        } catch (e: Exception) { 
-            e.printStackTrace() 
-        }
+    fun hideAdLoadingDialog(attemptId: String? = null) {
+        if (attemptId != null && adLoadingAttemptId != attemptId) return
+        val dialog = adLoadingDialog
         adLoadingDialog = null
+        adLoadingAttemptId = null
+        try {
+            dialog?.findViewById<ProgressBar>(R.id.pbAdLoading)?.let { it.clearAnimation(); it.visibility = View.GONE }
+            if (dialog?.isShowing == true) dialog.dismiss()
+        } catch (_: Exception) { }
     }
 
     private fun updateUI(activity: Activity) {
@@ -375,6 +360,7 @@ object DialogManager {
     private fun showStartupEmailDialog(activity: Activity, onResult: (Boolean) -> Unit) {
         val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_email_account)
+        d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         d.findViewById<TextView>(R.id.tvEmailTitle)?.text = LanguageManager.tr("حساب البريد الإلكتروني", "Email account")
         val address = d.findViewById<EditText>(R.id.etEmailAddress)
         val password = d.findViewById<EditText>(R.id.etEmailPassword)
@@ -1882,7 +1868,9 @@ object DialogManager {
                         LanguageManager.tr("استعادة", "Restore"), LanguageManager.tr("استخدام هذا الجهاز", "Use this device"),
                         onConfirm = {
                             if (FirebaseAccountRepository.currentUser(activity)?.uid != newIdentity || PlayerSaveStorage.localIdentity(activity) != newIdentity) return@showStyledChoiceDialog
-                            if (GameState.restoreCloudSnapshot(activity, snapshot.json, snapshot.revision)) activity.recreate()
+                            val restored = if (snapshot.hasProgress) GameState.restoreCloudSnapshot(activity, snapshot.json, snapshot.revision, snapshot.playerProfile, snapshot.profileRevision)
+                                else GameState.restoreCloudProfileOnly(activity, snapshot.playerProfile, snapshot.profileRevision)
+                            if (restored) activity.recreate()
                             else showStyledMessageDialog(activity, LanguageManager.tr("تعذرت الاستعادة", "Restore failed"), LanguageManager.tr("لم تتغير النسخة المحلية.", "The local save was not replaced.")) { activity.recreate() }
                         }, onCancel = { activity.recreate() })
                     else if (restoreError is CloudSaveRepository.CloudSaveNotFoundException) activity.recreate()
@@ -1926,6 +1914,10 @@ object DialogManager {
         d.show()
     }
 
+    fun showStartupCloudChoice(activity: Activity, title: String, message: String, confirm: String, cancel: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
+        if (!activity.isFinishing && !activity.isDestroyed) showStyledChoiceDialog(activity, title, message, confirm, cancel, onConfirm, onCancel)
+    }
+
     private fun showStyledChoiceDialog(activity: Activity, title: String, message: String, confirm: String, cancel: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
         val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_choice_custom)
@@ -1946,6 +1938,7 @@ object DialogManager {
         d.setContentView(R.layout.dialog_settings)
 
         val prefs = activity.getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE)
+        val playerPrefs = PlayerSaveStorage.prefs(activity)
         var isMusicOn = prefs.getBoolean("MUSIC", true); var isSfxOn = prefs.getBoolean("SFX", true)
         val btnMusic = d.findViewById<Button>(R.id.btnToggleMusic); val btnSfx = d.findViewById<Button>(R.id.btnToggleSfx)
 
@@ -1976,7 +1969,13 @@ object DialogManager {
             d.findViewById<Button>(R.id.btnGameGuide)?.text = LanguageManager.tr("📖 الدليل", "📖 Guide")
             d.findViewById<Button>(R.id.btnContactSupport)?.text = LanguageManager.tr("📞 الدعم", "📞 Support")
             d.findViewById<Button>(R.id.btnPrivacyPolicy)?.text = LanguageManager.tr("🔒 الخصوصية", "🔒 Privacy")
-            d.findViewById<Button>(R.id.btnCloudSave)?.text = LanguageManager.tr("☁ حفظ التقدم سحابيًا", "☁ Save Progress")
+            val cloudPending = playerPrefs.getBoolean("CLOUD_AUTO_DIRTY", false)
+            val cloudFailed = !playerPrefs.getString("CLOUD_AUTO_LAST_ERROR", null).isNullOrBlank()
+            d.findViewById<Button>(R.id.btnCloudSave)?.text = if (cloudPending && cloudFailed)
+                LanguageManager.tr("☁ المزامنة معلقة\nالتقدم محفوظ محليًا", "☁ Sync pending\nProgress saved locally")
+            else if (cloudPending)
+                LanguageManager.tr("☁ مزامنة تلقائية معلقة", "☁ Auto sync pending")
+            else LanguageManager.tr("☁ حفظ التقدم سحابيًا", "☁ Save Progress")
             d.findViewById<Button>(R.id.btnCloudRestore)?.text = LanguageManager.tr("استعادة التقدم", "Restore Progress")
             d.findViewById<Button>(R.id.btnAccount)?.text = LanguageManager.tr("الحساب / تسجيل الدخول", "Account / Sign in")
             d.findViewById<Button>(R.id.btnDeleteAccount)?.text = LanguageManager.tr("حذف الحساب والبيانات", "Delete Account and Data")
@@ -2067,7 +2066,8 @@ object DialogManager {
                 else showStyledChoiceDialog(activity, LanguageManager.tr("استبدال التقدم المحلي؟", "Replace local progress?"), cloudSnapshotDescription(activity, snapshot), LanguageManager.tr("استعادة", "Restore"), LanguageManager.tr("إلغاء", "Cancel"), {
                         val identity = PlayerSaveStorage.localIdentity(activity)
                         GameState.beginIdentityTransition()
-                        val ok = GameState.restoreCloudSnapshot(activity, snapshot.json, snapshot.revision)
+                        val ok = if (snapshot.hasProgress) GameState.restoreCloudSnapshot(activity, snapshot.json, snapshot.revision, snapshot.playerProfile, snapshot.profileRevision)
+                            else GameState.restoreCloudProfileOnly(activity, snapshot.playerProfile, snapshot.profileRevision)
                         if (ok && identity == FirebaseAccountRepository.currentUser(activity)?.uid) activity.recreate()
                         else { GameState.cancelIdentityTransition(); showGameMessage(activity, LanguageManager.tr("تعذرت الاستعادة", "Restore failed"), LanguageManager.tr("تعذر حفظ النسخة محليًا أو تغيّرت الهوية.", "Could not write the local save, or the account changed."), R.drawable.ic_settings_gear) }
                     }, {})
@@ -2157,6 +2157,10 @@ object DialogManager {
     private fun cloudSnapshotDescription(activity: Activity, snapshot: CloudSaveRepository.Snapshot): String {
         val savedAt = snapshot.serverSavedAt?.let { java.text.DateFormat.getDateTimeInstance().format(it) }
             ?: LanguageManager.tr("غير معروف", "unknown")
+        if (!snapshot.hasProgress) return LanguageManager.tr(
+            "لا توجد نسخة تقدم سحابية بعد. وُجد ملف اللاعب فقط. هل تريد استعادة الاسم والصورة؟",
+            "No cloud progress save exists yet. A player profile was found. Restore the name and avatar?"
+        )
         return LanguageManager.tr(
             "عُثر على نسخة سحابية مؤكدة من الخادم (الإصدار ${snapshot.revision}، $savedAt). هل تريد استبدال التقدم المحلي بها؟ لا يمكن التراجع عن هذا الاستبدال.",
             "A server-confirmed cloud save was found (revision ${snapshot.revision}, $savedAt). Replace local progress with it? This cannot be undone."

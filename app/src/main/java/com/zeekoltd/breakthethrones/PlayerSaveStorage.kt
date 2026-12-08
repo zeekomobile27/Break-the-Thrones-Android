@@ -19,11 +19,18 @@ internal object PlayerSaveStorage {
     fun activateIdentity(context: Context, identity: String): Boolean {
         val settings = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
         val oldIdentity = settings.getString("ACTIVE_SAVE_IDENTITY", null)
+        if (!oldIdentity.isNullOrBlank() && oldIdentity != identity) CloudSaveRepository.cancelPendingForIdentity(context, oldIdentity)
         val editor = settings.edit().putString("ACTIVE_SAVE_IDENTITY", identity)
         if (oldIdentity != identity) editor.putLong("ACTIVE_SAVE_GENERATION", settings.getLong("ACTIVE_SAVE_GENERATION", 0L) + 1L)
         return editor.commit()
     }
     fun identityGeneration(context: Context): Long = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE).getLong("ACTIVE_SAVE_GENERATION", 0L)
+    fun invalidateCurrentSession(context: Context, identity: String) {
+        val settings = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
+        if (settings.getString("ACTIVE_SAVE_IDENTITY", null) == identity) {
+            settings.edit().putLong("ACTIVE_SAVE_GENERATION", settings.getLong("ACTIVE_SAVE_GENERATION", 0L) + 1L).commit()
+        }
+    }
     fun activateCurrentSession(context: Context): String {
         val uid = if (FirebaseApp.getApps(context).isNotEmpty()) FirebaseAuth.getInstance().currentUser?.uid else null
         val identity = uid?.takeIf { it.isNotBlank() } ?: localGuestIdentity(context)
