@@ -99,7 +99,7 @@ internal object CloudSaveRepository {
             val payload = doc.get("payload") as? Map<*, *>
             val blob = payload?.get("snapshot") as? String
             val checksum = doc.getString("checksum")
-            val validEnvelope = version == SCHEMA_VERSION && revision != null && revision > 0 && owner == user.uid &&
+            val validEnvelope = version == SCHEMA_VERSION.toLong() && revision != null && revision > 0 && owner == user.uid &&
                 source == "local_simulation" && blob != null && checksum?.matches(Regex("[0-9a-f]{64}")) == true
             if (!validEnvelope || !CloudSnapshotIntegrity.isValid(blob.orEmpty(), checksum.orEmpty(), MAX_BYTES) || !validateSnapshot(blob.orEmpty())) {
                 complete(null, IllegalStateException("Cloud save failed schema, owner, size, or integrity validation")); return@addOnSuccessListener

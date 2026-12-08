@@ -1,5 +1,6 @@
 package com.zeekoltd.breakthethrones
 
+import android.view.View
 import android.Manifest
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -31,15 +32,12 @@ import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 
-// استيرادات فايربيس
-import com.google.firebase.database.DataSnapshot
-import com.google.firebase.database.DatabaseError
-import com.google.firebase.database.ValueEventListener
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -574,7 +572,7 @@ class MainActivity : AppCompatActivity() {
         }
         val cost = 50000L
         setupPremiumAvatar(R.id.btnBuyAvatarKing, R.drawable.img_avatar_king, cost, "AV_KING_UNLOCKED", LanguageManager.tr("صورة الملك", "King Avatar")); setupPremiumAvatar(R.id.btnBuyAvatarKnight, R.drawable.img_avatar_knight, cost, "AV_KNIGHT_UNLOCKED", LanguageManager.tr("صورة الفارس", "Knight Avatar")); setupPremiumAvatar(R.id.btnBuyAvatarAssassin, R.drawable.img_avatar_assassin, cost, "AV_ASSASSIN_UNLOCKED", LanguageManager.tr("شبح الليل", "Night Assassin")); setupPremiumAvatar(R.id.btnBuyAvatarEmperor, R.drawable.img_avatar_emperor, cost, "AV_EMPEROR_UNLOCKED", LanguageManager.tr("صورة الإمبراطور", "Emperor Avatar"))
-        d.findViewById<Button>(R.id.btnChooseFromGallery)?.setOnClickListener { SoundManager.playClick(); if (GameState.isVipActive()) { pickImageLauncher.launch(ActivityResultContracts.PickVisualMedia.ImageOnly); d.dismiss() } else { DialogManager.showGameMessage(this, LanguageManager.tr("ميزة حصرية", "Exclusive Feature"), LanguageManager.tr("هذه الميزة تتطلب تفعيل الـ VIP!", "This feature requires active VIP!"), R.drawable.ic_vip_crown); DialogManager.showVipDialog(this) } }
+        d.findViewById<Button>(R.id.btnChooseFromGallery)?.setOnClickListener { SoundManager.playClick(); if (GameState.isVipActive()) { pickImageLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)); d.dismiss() } else { DialogManager.showGameMessage(this, LanguageManager.tr("ميزة حصرية", "Exclusive Feature"), LanguageManager.tr("هذه الميزة تتطلب تفعيل الـ VIP!", "This feature requires active VIP!"), R.drawable.ic_vip_crown); DialogManager.showVipDialog(this) } }
         d.findViewById<Button>(R.id.btnClose)?.setOnClickListener { SoundManager.playClick(); d.dismiss() }; d.show()
     }
 

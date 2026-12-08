@@ -2092,7 +2092,7 @@ object DialogManager {
                         if (!remoteDeletionStarted) GameState.savesSuppressedForDeletion = false
                         activity.runOnUiThread { showStyledMessageDialog(activity,
                             LanguageManager.tr("لم يكتمل الحذف", "Deletion did not complete"),
-                            (error?.localizedMessage ?: LanguageManager.tr("يمكنك المحاولة مرة أخرى.", "You can try again.")) + if (remoteDeletionStarted) LanguageManager.tr("\nتم تعليق الحفظ لهذه الهوية لأن الحذف بدأ. أعد المحاولة أو تواصل مع الدعم لإكمال الإجراء.", "\nSaving for this identity stays paused because deletion began. Retry or contact support to finish it.") else "") { }
+                            (error?.localizedMessage ?: LanguageManager.tr("يمكنك المحاولة مرة أخرى.", "You can try again.")) + if (remoteDeletionStarted) LanguageManager.tr("\nتم تعليق الحفظ لهذه الهوية لأن الحذف بدأ. أعد المحاولة أو تواصل مع الدعم لإكمال الإجراء.", "\nSaving for this identity stays paused because deletion began. Retry or contact support to finish it.") else "") { } }
                     }
                     fun finishDeletion(error: Exception?) {
                         if (error != null) { stopWithError(error); return }
