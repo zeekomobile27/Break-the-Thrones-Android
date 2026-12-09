@@ -28,16 +28,24 @@ object TransitionHelper {
 
     fun closeGateAndNavigate(activity: Activity, gateView: View, targetIntent: Intent) {
         if (activity.isFinishing || activity.isDestroyed || transitions.containsKey(activity)) return
-        if (gateView.height <= 0) {
-            gateView.post { if (gateView.height > 0) closeGateAndNavigate(activity, gateView, targetIntent) }
+        // An invisible gate participates in layout. A missing measurement must never swallow navigation.
+        val travel = maxOf(gateView.height, (gateView.parent as? View)?.height ?: 0, activity.window.decorView.height)
+        if (travel <= 0) {
+            resetGate(gateView)
+            targetIntent.putExtra(EXTRA_GATE, true)
+            if (targetIntent.component?.className == MainActivity::class.java.name) {
+                targetIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            activity.startActivity(targetIntent)
+            activity.overridePendingTransition(0, 0)
             return
         }
         gateView.animate().setListener(null).cancel()
-        gateView.translationY = -gateView.height.toFloat()
+        gateView.translationY = -travel.toFloat()
         gateView.visibility = View.VISIBLE
         val navigate = Runnable {
             if (transitions.remove(activity) == null) return@Runnable
-            if (activity.isFinishing || activity.isDestroyed || !activity.hasWindowFocus()) { resetGate(gateView); return@Runnable }
+            if (activity.isFinishing || activity.isDestroyed) { resetGate(gateView); return@Runnable }
             targetIntent.putExtra(EXTRA_GATE, true)
             // Reuse the city instance rather than stacking a new one on every return.
             if (targetIntent.component?.className == MainActivity::class.java.name) {
@@ -84,7 +92,7 @@ object TransitionHelper {
 
     private fun resetGate(gateView: View) {
         gateView.animate().setListener(null).cancel()
-        gateView.visibility = View.GONE
+        gateView.visibility = View.INVISIBLE
         gateView.translationY = 0f
     }
 

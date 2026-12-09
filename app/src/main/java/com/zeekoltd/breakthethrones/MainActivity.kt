@@ -56,7 +56,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvTotalWheat: TextView
     private lateinit var tvPlayerLevel: TextView
     private lateinit var pbPlayerMP: ProgressBar
-    private lateinit var imgCityBackground: ImageView
     private lateinit var imgMainPlayerAvatar: ImageView
     private lateinit var tvVipTimerUI: TextView 
     private lateinit var tvMainTotalPower: TextView 
@@ -113,6 +112,10 @@ class MainActivity : AppCompatActivity() {
         SceneViewportController.bind(this)
         EdgeToEdgeImmersive.apply(this)
         LanguageManager.init(this)
+        // Static, bundled graphics are independent of account data and consent.
+        // Inflate before the first frame; no GameState access or gameplay listeners here.
+        prepareCityArtwork()
+        SceneViewportController.fitText(findViewById(R.id.tvPlayerLevel))
         SoundManager.init(this)
         // Do not load player state, start timers, or run game UI before the privacy decision.
         DialogManager.showPrivacyPolicyDialog(this) {
@@ -232,6 +235,28 @@ class MainActivity : AppCompatActivity() {
         else -> LanguageManager.tr("دار الشفاء", "Hospital")
     }
 
+    private fun prepareCityArtwork() {
+        val plots = listOf(
+            R.id.plotCastle to "CASTLE", R.id.plotFarmR1 to "FARM_1",
+            R.id.plotHospitalM1 to "MINE_1", R.id.plotFarmR2 to "GOLD_1",
+            R.id.plotBarracksL1 to "BARRACKS_1", R.id.plotBarracksL2 to "BARRACKS_2",
+            R.id.plotHospitalM2 to "HOSPITAL"
+        )
+        plots.forEach { (slot, code) ->
+            val container = findViewById<FrameLayout>(slot) ?: return@forEach
+            val view = LayoutInflater.from(this).inflate(R.layout.item_map_building, container, false)
+            container.addView(view)
+            val img = view.findViewById<ImageView>(R.id.imgBuilding)
+            val sprite = plotSprite(code)
+            img.setImageResource(sprite)
+            img.tag = sprite
+            img.contentDescription = plotName(code)
+            img.isClickable = false
+            img.isFocusable = false
+            view.findViewById<TextView>(R.id.tvCityBuildingName).text = plotName(code)
+        }
+    }
+
     private fun initializeGameAfterPrivacy() {
         if (gameInitialized || isFinishing || isDestroyed) return
         gameInitialized = true
@@ -253,8 +278,6 @@ class MainActivity : AppCompatActivity() {
                 citySkinResId = R.drawable.bg_mobs_city_isometric
             }
         }
-        imgCityBackground.setImageResource(R.drawable.city_ground_25)
-        findViewById<ImageView>(R.id.imgSceneBackdrop)?.setImageResource(R.drawable.city_ground_25)
         prefs.getString("PLAYER_CUSTOM_AVATAR", null)?.let { GameState.selectedAvatarUri = it }
         GameState.initializeDataLists()
         GameState.loadGameDataAndProcessOffline(this)
@@ -447,7 +470,7 @@ class MainActivity : AppCompatActivity() {
     private fun initViews() {
         tvTotalGold = findViewById(R.id.tvTotalGold); tvTotalIron = findViewById(R.id.tvTotalIron)
         tvTotalWheat = findViewById(R.id.tvTotalWheat); tvPlayerLevel = findViewById(R.id.tvPlayerLevel)
-        pbPlayerMP = findViewById(R.id.pbPlayerMP); imgCityBackground = findViewById(R.id.imgCityBackground)
+        pbPlayerMP = findViewById(R.id.pbPlayerMP)
         imgMainPlayerAvatar = findViewById(R.id.imgMainPlayerAvatar); tvVipTimerUI = findViewById(R.id.tvVipTimerUI)
         tvMainTotalPower = findViewById(R.id.tvMainTotalPower); tvWeeklyTimerUI = findViewById(R.id.tvWeeklyTimerUI)
         imgFloatingCastleEvent = findViewById(R.id.imgFloatingCastleEvent)
@@ -751,14 +774,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupPlot(plot: MapPlot) {
         val container = findViewById<FrameLayout>(plot.slotId) ?: return
-        container.removeAllViews()
-        val view = LayoutInflater.from(this).inflate(R.layout.item_map_building, container, false); container.addView(view)
+        val view = container.getChildAt(0) ?: LayoutInflater.from(this).inflate(R.layout.item_map_building, container, false).also { container.addView(it) }
         val img = view.findViewById<ImageView>(R.id.imgBuilding); plot.collectIcon = view.findViewById(R.id.imgCollect); plot.layoutUpgradeProgress = view.findViewById(R.id.layoutUpgradeProgress); plot.pbUpgrade = view.findViewById(R.id.pbUpgrade); plot.tvUpgradeTimer = view.findViewById(R.id.tvUpgradeTimer)
-        img.setImageResource(plotSprite(plot.idCode))
+        val sprite = plotSprite(plot.idCode)
+        if (img.tag != sprite) { img.setImageResource(sprite); img.tag = sprite }
+        img.isFocusable = true
         img.contentDescription = plotName(plot.idCode)
         val nameLabel = view.findViewById<TextView>(R.id.tvCityBuildingName)
         nameLabel.text = plotName(plot.idCode)
-        SceneViewportController.fitText(nameLabel)
         nameLabel.setOnClickListener { img.performClick() }
         if (plot.resourceType != ResourceType.NONE) { plot.collectIcon?.setImageResource(plot.resourceType.iconResId); if (plot.isReady) plot.collectIcon?.visibility = View.VISIBLE }
         
