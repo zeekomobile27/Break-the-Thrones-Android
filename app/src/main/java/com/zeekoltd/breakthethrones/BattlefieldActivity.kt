@@ -1123,7 +1123,7 @@ class BattlefieldActivity : AppCompatActivity() {
                 if (remaining > 0) {
                     val s = (remaining / 1000) % 60
                     val m = (remaining / 60000)
-                    badge.text = LanguageManager.tr("جاري الجمع %02d:%02d", "Gathering %02d:%02d").format(m, s)
+                    badge.text = String.format(Locale.US, LanguageManager.tr("جاري الجمع %02d:%02d", "Gathering %02d:%02d"), m, s)
                     badge.setTextColor(Color.parseColor("#F4D03F"))
                 } else { badge.text = LanguageManager.tr("مكتمل", "Completed") }
             } else if (node.type != NodeType.ENEMY_CASTLE) {

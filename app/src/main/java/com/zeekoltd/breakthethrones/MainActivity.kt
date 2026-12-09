@@ -798,6 +798,7 @@ class MainActivity : AppCompatActivity() {
         val nameLabel = view.findViewById<CityBuildingNameplateView>(R.id.tvCityBuildingName)
         nameLabel.bind(plotName(plot.idCode), plot.level)
         nameLabel.setOnClickListener { img.performClick() }
+        plot.layoutUpgradeProgress?.setOnClickListener { img.performClick() }
         if (plot.resourceType != ResourceType.NONE) { plot.collectIcon?.setImageResource(plot.resourceType.iconResId); if (plot.isReady) plot.collectIcon?.visibility = View.VISIBLE }
         
         val alertIconId = View.generateViewId()
@@ -810,6 +811,12 @@ class MainActivity : AppCompatActivity() {
             else { SoundManager.playWindowOpen(); when (plot.idCode) { "CASTLE" -> DialogManager.showCastleMainDialog(this, plot); "BARRACKS_1", "BARRACKS_2" -> DialogManager.showBarracksMenuDialog(this, plot); else -> DialogManager.showUpgradeDialog(this, plot) } }
         }
         if (plot.idCode != "HOSPITAL") { plot.collectIcon?.setOnClickListener { collectResources(plot) } } else { plot.collectIcon?.setOnClickListener { SoundManager.playWindowOpen(); DialogManager.showHospitalDialog(this, plot) } }
+    }
+
+    // The game language and device locale must not change the digits of a countdown.
+    private fun formatBuildingCountdown(remainingMillis: Long): String {
+        val seconds = remainingMillis.coerceAtLeast(0L) / 1000L
+        return String.format(Locale.US, "%02d:%02d", seconds / 60L, seconds % 60L)
     }
 
     private fun collectResources(plot: MapPlot) {
@@ -859,7 +866,7 @@ class MainActivity : AppCompatActivity() {
                         }
                         GameState.calculatePower(); GameState.saveGameData(this@MainActivity); updateHudUI()
                         hospitalPlot?.layoutUpgradeProgress?.visibility = View.GONE; DialogManager.showGameMessage(this@MainActivity, LanguageManager.tr("دار الشفاء", "Hospital"), LanguageManager.tr("تم تعافي الجنود وعادوا لصفوف الجيش بقوة!", "Troops have recovered and returned to the army's ranks with power!"), R.drawable.ic_settings_gear)
-                    } else { hospitalPlot?.layoutUpgradeProgress?.visibility = View.VISIBLE; hospitalPlot?.collectIcon?.visibility = View.GONE; hospitalPlot?.pbUpgrade?.progress = (((GameState.healingTotalTime - remHeal).toFloat() / GameState.healingTotalTime) * 100).toInt(); hospitalPlot?.tvUpgradeTimer?.text = "%02d:%02d".format((remHeal/60000), (remHeal%60000)/1000) }
+                    } else { hospitalPlot?.layoutUpgradeProgress?.visibility = View.VISIBLE; hospitalPlot?.collectIcon?.visibility = View.GONE; hospitalPlot?.pbUpgrade?.progress = (((GameState.healingTotalTime - remHeal).toFloat() / GameState.healingTotalTime) * 100).toInt(); hospitalPlot?.tvUpgradeTimer?.text = formatBuildingCountdown(remHeal) }
                 } else {
                     val hospitalPlot = GameState.myPlots.find { it.idCode == "HOSPITAL" }; hospitalPlot?.layoutUpgradeProgress?.visibility = View.GONE
                     if (GameState.getTotalWoundedTroops() > 0) hospitalPlot?.collectIcon?.visibility = View.VISIBLE else hospitalPlot?.collectIcon?.visibility = View.GONE
@@ -869,7 +876,7 @@ class MainActivity : AppCompatActivity() {
                     if (p.isUpgrading) {
                         p.layoutUpgradeProgress?.visibility = View.VISIBLE; if (p.idCode != "HOSPITAL") p.collectIcon?.visibility = View.GONE; val rem = p.upgradeEndTime - now
                         if (rem <= 0) { p.isUpgrading = false; p.level++; GameState.playerExp += p.getExpReward(); GameState.addQuestProgress(QuestType.UPGRADE_BUILDING, 1); if(GameState.checkPlayerLevelUp(false)) { updateHudUI(); DialogManager.showLevelUpDialog(this@MainActivity, GameState.playerLevel) }; GameState.calculatePower(); updateHudUI(); GameState.saveGameData(this@MainActivity); p.layoutUpgradeProgress?.visibility = View.GONE; DialogManager.showGameMessage(this@MainActivity, LanguageManager.tr("أعمال البناء", "Construction"), LanguageManager.tr("تم تطوير ${plotName(p.idCode)} للمستوى ${p.level} بنجاح!", "${plotName(p.idCode)} successfully upgraded to level ${p.level}!"), R.drawable.ic_settings_gear) } 
-                        else { p.pbUpgrade?.progress = (((p.totalUpgradeTime - rem).toFloat() / p.totalUpgradeTime) * 100).toInt(); p.tvUpgradeTimer?.text = "%02d:%02d".format((rem/60000), (rem%60000)/1000) }
+                        else { p.pbUpgrade?.progress = (((p.totalUpgradeTime - rem).toFloat() / p.totalUpgradeTime) * 100).toInt(); p.tvUpgradeTimer?.text = formatBuildingCountdown(rem) }
                     } else if (p.isTraining) {
                         p.layoutUpgradeProgress?.visibility = View.VISIBLE; p.collectIcon?.visibility = View.GONE; val rem = p.trainingEndTime - now
                         if (rem <= 0) { 
@@ -881,7 +888,7 @@ class MainActivity : AppCompatActivity() {
                             }
                             GameState.addQuestProgress(QuestType.TRAIN_TROOPS, p.trainingAmount); GameState.calculatePower(); updateHudUI(); GameState.saveGameData(this@MainActivity); p.layoutUpgradeProgress?.visibility = View.GONE; DialogManager.showGameMessage(this@MainActivity, LanguageManager.tr("معسكر التدريب", "Training Camp"), LanguageManager.tr("تم تدريب ${p.trainingAmount} قوات بنجاح!", "${p.trainingAmount} troops trained successfully!"), R.drawable.ic_settings_gear) 
                         } 
-                        else { p.pbUpgrade?.progress = (((p.trainingTotalTime - rem).toFloat() / p.trainingTotalTime) * 100).toInt(); p.tvUpgradeTimer?.text = "%02d:%02d".format((rem/60000), (rem%60000)/1000) }
+                        else { p.pbUpgrade?.progress = (((p.trainingTotalTime - rem).toFloat() / p.trainingTotalTime) * 100).toInt(); p.tvUpgradeTimer?.text = formatBuildingCountdown(rem) }
                     } else if (p.resourceType != ResourceType.NONE && p.idCode != "HOSPITAL") {
                         if (p.isReady) {
                             p.layoutUpgradeProgress?.visibility = View.GONE
@@ -889,7 +896,7 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             p.layoutUpgradeProgress?.visibility = View.VISIBLE; p.collectTimer += 1000; val targetTime = if(GameState.isVipActive()) 45000L else 60000L
                             if (p.collectTimer >= targetTime) { p.isReady = true; p.layoutUpgradeProgress?.visibility = View.GONE; p.collectIcon?.visibility = View.VISIBLE } 
-                            else { p.pbUpgrade?.progress = ((p.collectTimer.toFloat() / targetTime.toFloat()) * 100).toInt(); val rem = targetTime - p.collectTimer; p.tvUpgradeTimer?.text = "%02d:%02d".format((rem/60000), (rem%60000)/1000) }
+                            else { p.pbUpgrade?.progress = ((p.collectTimer.toFloat() / targetTime.toFloat()) * 100).toInt(); val rem = targetTime - p.collectTimer; p.tvUpgradeTimer?.text = formatBuildingCountdown(rem) }
                         }
                     }
                 }
