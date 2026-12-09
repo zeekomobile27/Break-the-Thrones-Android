@@ -115,6 +115,7 @@ class ArenaActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        TransitionHelper.cancel(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         RewardedAdsManager.onHostPaused(this)
         super.onPause()
         isActivityResumed = false
@@ -297,7 +298,9 @@ class ArenaActivity : AppCompatActivity() {
         val startY = imgMarchingLegion.y + 150f 
         imgMarchingLegion.y = startY
         
-        val targetY = layoutGhostCastle.y + layoutGhostCastle.height - (imgMarchingLegion.height / 2f) - 25f
+        val arenaRoot = findViewById<View>(R.id.sceneViewport)
+        val castleY = SceneCoordinateMapper.pointInAncestor(layoutGhostCastle, arenaRoot).second
+        val targetY = castleY + layoutGhostCastle.height - (imgMarchingLegion.height / 2f) - 25f
 
         val moveAnim = ObjectAnimator.ofFloat(imgMarchingLegion, "translationY", 0f, targetY - startY)
         val scaleXAnim = ObjectAnimator.ofFloat(imgMarchingLegion, "scaleX", 1.0f, 0.4f)

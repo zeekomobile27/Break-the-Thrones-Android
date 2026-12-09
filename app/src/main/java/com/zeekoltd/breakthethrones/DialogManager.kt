@@ -48,7 +48,7 @@ object DialogManager {
                 text = LanguageManager.tr("إلغاء", "Cancel")
                 setOnClickListener { SoundManager.playClick(); onCancel() }
             }
-            setOnDismissListener { findViewById<ProgressBar>(R.id.pbAdLoading)?.let { it.clearAnimation(); it.visibility = View.GONE } }
+            setOnDismissListener { findViewById<View>(R.id.pbAdLoading)?.let { it.clearAnimation(); it.visibility = View.GONE } }
             show()
         }
     }
@@ -59,7 +59,7 @@ object DialogManager {
         adLoadingDialog = null
         adLoadingAttemptId = null
         try {
-            dialog?.findViewById<ProgressBar>(R.id.pbAdLoading)?.let { it.clearAnimation(); it.visibility = View.GONE }
+            dialog?.findViewById<View>(R.id.pbAdLoading)?.let { it.clearAnimation(); it.visibility = View.GONE }
             if (dialog?.isShowing == true) dialog.dismiss()
         } catch (_: Exception) { }
     }

@@ -203,6 +203,35 @@ class MainActivity : AppCompatActivity() {
         initializeGameAfterPrivacy()
     }
 
+    private var citySkinResId = R.drawable.bg_mobs_city_isometric
+
+    private fun castleSprite(): Int = when (citySkinResId) {
+        R.drawable.bg_city_pyramid -> R.drawable.ic_castle_pyramid
+        R.drawable.bg_city_peacock -> R.drawable.ic_castle_peacock
+        R.drawable.bg_city_diamond -> R.drawable.ic_castle_diamond
+        else -> R.drawable.city_building_castle
+    }
+
+    private fun plotSprite(id: String): Int = when (id) {
+        "CASTLE" -> castleSprite()
+        "FARM_1" -> R.drawable.city_building_wheat
+        "MINE_1" -> R.drawable.city_building_iron
+        "GOLD_1" -> R.drawable.city_building_gold
+        "BARRACKS_1" -> R.drawable.city_building_infantry
+        "BARRACKS_2" -> R.drawable.city_building_cavalry
+        else -> R.drawable.city_building_hospital
+    }
+
+    private fun plotName(id: String): String = when (id) {
+        "CASTLE" -> LanguageManager.tr("القلعة", "Castle")
+        "FARM_1" -> LanguageManager.tr("مزرعة القمح", "Wheat Farm")
+        "MINE_1" -> LanguageManager.tr("منجم الحديد", "Iron Mine")
+        "GOLD_1" -> LanguageManager.tr("منجم الذهب", "Gold Mine")
+        "BARRACKS_1" -> LanguageManager.tr("ثكنة المشاة", "Infantry Barracks")
+        "BARRACKS_2" -> LanguageManager.tr("ثكنة الفرسان", "Cavalry Barracks")
+        else -> LanguageManager.tr("دار الشفاء", "Hospital")
+    }
+
     private fun initializeGameAfterPrivacy() {
         if (gameInitialized || isFinishing || isDestroyed) return
         gameInitialized = true
@@ -213,18 +242,19 @@ class MainActivity : AppCompatActivity() {
         val savedSkinName = prefs.getString("SELECTED_SKIN_NAME", null)
         if (savedSkinName != null) {
             val resId = resources.getIdentifier(savedSkinName, "drawable", packageName)
-            imgCityBackground.setImageResource(if (resId != 0) resId else R.drawable.bg_mobs_city_isometric)
+            citySkinResId = if (resId != 0) resId else R.drawable.bg_mobs_city_isometric
         } else {
             val savedSkinInt = prefs.getInt("SELECTED_SKIN", R.drawable.bg_mobs_city_isometric)
             try {
                 val entryName = resources.getResourceEntryName(savedSkinInt)
                 val resId = resources.getIdentifier(entryName, "drawable", packageName)
-                imgCityBackground.setImageResource(if (resId != 0) resId else R.drawable.bg_mobs_city_isometric)
+                citySkinResId = if (resId != 0) resId else R.drawable.bg_mobs_city_isometric
             } catch (_: Exception) {
-                imgCityBackground.setImageResource(R.drawable.bg_mobs_city_isometric)
+                citySkinResId = R.drawable.bg_mobs_city_isometric
             }
         }
-        findViewById<ImageView>(R.id.imgSceneBackdrop)?.setImageDrawable(imgCityBackground.drawable)
+        imgCityBackground.setImageResource(R.drawable.city_ground_25)
+        findViewById<ImageView>(R.id.imgSceneBackdrop)?.setImageResource(R.drawable.city_ground_25)
         prefs.getString("PLAYER_CUSTOM_AVATAR", null)?.let { GameState.selectedAvatarUri = it }
         GameState.initializeDataLists()
         GameState.loadGameDataAndProcessOffline(this)
@@ -246,6 +276,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun applyLanguageTexts() {
+        GameState.myPlots.forEach { plot ->
+            val label = plotName(plot.idCode)
+            val container = findViewById<View>(plot.slotId)
+            container?.findViewById<TextView>(R.id.tvCityBuildingName)?.text = label
+            container?.findViewById<ImageView>(R.id.imgBuilding)?.contentDescription = label
+        }
         findViewById<TextView>(R.id.tvSettingsText)?.text = LanguageManager.tr("الإعدادات", "Settings")
         findViewById<TextView>(R.id.tvCastleRewardsText)?.text = LanguageManager.tr("مكافآت القلعة", "Castle Rewards")
         findViewById<TextView>(R.id.tvWeeklyQuestsText)?.text = LanguageManager.tr("المهام الأسبوعية", "Weekly Quests")
@@ -345,6 +381,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (gameInitialized && ::imgImperialGate.isInitialized) TransitionHelper.openGate(this, imgImperialGate)
+    }
+
     override fun onResume() {
         super.onResume()
         EdgeToEdgeImmersive.apply(this)
@@ -371,6 +413,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        TransitionHelper.cancel(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         RewardedAdsManager.onHostPaused(this)
         super.onPause()
         isActivityResumed = false
@@ -708,12 +751,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupPlot(plot: MapPlot) {
         val container = findViewById<FrameLayout>(plot.slotId) ?: return
+        container.removeAllViews()
         val view = LayoutInflater.from(this).inflate(R.layout.item_map_building, container, false); container.addView(view)
         val img = view.findViewById<ImageView>(R.id.imgBuilding); plot.collectIcon = view.findViewById(R.id.imgCollect); plot.layoutUpgradeProgress = view.findViewById(R.id.layoutUpgradeProgress); plot.pbUpgrade = view.findViewById(R.id.pbUpgrade); plot.tvUpgradeTimer = view.findViewById(R.id.tvUpgradeTimer)
+        img.setImageResource(plotSprite(plot.idCode))
+        img.contentDescription = plotName(plot.idCode)
+        val nameLabel = view.findViewById<TextView>(R.id.tvCityBuildingName)
+        nameLabel.text = plotName(plot.idCode)
+        SceneViewportController.fitText(nameLabel)
+        nameLabel.setOnClickListener { img.performClick() }
         if (plot.resourceType != ResourceType.NONE) { plot.collectIcon?.setImageResource(plot.resourceType.iconResId); if (plot.isReady) plot.collectIcon?.visibility = View.VISIBLE }
         
         val alertIconId = View.generateViewId()
-        if (plot.idCode == "HOSPITAL") { val alertIcon = ImageView(this).apply { id = alertIconId; setImageResource(R.drawable.ic_hospital_wounded); layoutParams = FrameLayout.LayoutParams(60, 60).apply { gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL; topMargin = -20 }; visibility = View.GONE }; (view as FrameLayout).addView(alertIcon); plot.collectIcon = alertIcon }
+        if (plot.idCode == "HOSPITAL") { val alertIcon = ImageView(this).apply { id = alertIconId; setImageResource(R.drawable.ic_hospital_wounded); layoutParams = FrameLayout.LayoutParams((30 * resources.displayMetrics.density).toInt(), (30 * resources.displayMetrics.density).toInt()).apply { gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL }; visibility = View.GONE }; (view as FrameLayout).addView(alertIcon); plot.collectIcon = alertIcon }
         
         img.setOnClickListener {
             if (plot.isReady && plot.resourceType != ResourceType.NONE) { collectResources(plot) } 
@@ -877,8 +927,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun changeCitySkin(skinResId: Int) { 
-        imgCityBackground.setImageResource(skinResId)
-        findViewById<ImageView>(R.id.imgSceneBackdrop)?.setImageResource(skinResId)
+        citySkinResId = skinResId
+        findViewById<View>(R.id.plotCastle)?.findViewById<ImageView>(R.id.imgBuilding)?.setImageResource(castleSprite())
         try {
             val skinName = resources.getResourceEntryName(skinResId)
             PlayerSaveStorage.prefs(this).edit().putString("SELECTED_SKIN_NAME", skinName).apply() 

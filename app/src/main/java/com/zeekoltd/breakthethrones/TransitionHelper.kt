@@ -22,65 +22,70 @@ object TransitionHelper {
     // 💡 [إضافة] متغير لحفظ مشغل الصوت للتمكن من إيقافه عند تصغير اللعبة
     private var activeMediaPlayer: MediaPlayer? = null
 
-    /**
-     * دالة إغلاق البوابة والانتقال إلى شاشة جديدة
-     */
-    fun closeGateAndNavigate(activity: Activity, gateView: View, targetIntent: Intent) {
-        gateView.visibility = View.VISIBLE
-        
-        // تشغيل صوت الإغلاق
-        playSound(activity, R.raw.sfx_gate_drop)
+    private const val EXTRA_GATE = "com.zeekoltd.breakthethrones.GATE_ENTRY"
+    private val handler = Handler(Looper.getMainLooper())
+    private val transitions = java.util.WeakHashMap<Activity, Runnable>()
 
-        // النزول في 700 جزء من الثانية
-        gateView.animate()
-            .translationY(0f)
-            .setDuration(ANIM_DURATION)
-            .setInterpolator(AccelerateInterpolator(1.5f))
-            .setListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    super.onAnimationEnd(animation)
-                    
-                    // الانتظار لمدة ثانية كاملة والبوابة مغلقة قبل الانتقال
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        activity.startActivity(targetIntent)
-                        activity.overridePendingTransition(0, 0)
-                    }, CLOSE_WAIT)
-                }
-            })
-            .start()
+    fun closeGateAndNavigate(activity: Activity, gateView: View, targetIntent: Intent) {
+        if (activity.isFinishing || activity.isDestroyed || transitions.containsKey(activity)) return
+        if (gateView.height <= 0) {
+            gateView.post { if (gateView.height > 0) closeGateAndNavigate(activity, gateView, targetIntent) }
+            return
+        }
+        gateView.animate().setListener(null).cancel()
+        gateView.translationY = -gateView.height.toFloat()
+        gateView.visibility = View.VISIBLE
+        val navigate = Runnable {
+            if (transitions.remove(activity) == null) return@Runnable
+            if (activity.isFinishing || activity.isDestroyed || !activity.hasWindowFocus()) { resetGate(gateView); return@Runnable }
+            targetIntent.putExtra(EXTRA_GATE, true)
+            // Reuse the city instance rather than stacking a new one on every return.
+            if (targetIntent.component?.className == MainActivity::class.java.name) {
+                targetIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            try {
+                activity.startActivity(targetIntent)
+                activity.overridePendingTransition(0, 0)
+            } catch (_: RuntimeException) { resetGate(gateView) }
+        }
+        transitions[activity] = navigate
+        // Independent deadline means a cancelled animation cannot leave the screen blocked.
+        handler.postDelayed(navigate, ANIM_DURATION + CLOSE_WAIT)
+        playSound(activity, R.raw.sfx_gate_drop)
+        gateView.animate().translationY(0f).setDuration(ANIM_DURATION)
+            .setInterpolator(AccelerateInterpolator(1.5f)).start()
     }
 
-    /**
-     * دالة فتح البوابة عند دخول الشاشة (مع تأخير البداية)
-     */
     fun openGate(activity: Activity, gateView: View) {
-        // التأكد أن البوابة مغلقة في البداية
+        if (!activity.intent.getBooleanExtra(EXTRA_GATE, false)) {
+            resetGate(gateView)
+            return
+        }
+        activity.intent.removeExtra(EXTRA_GATE)
+        gateView.animate().setListener(null).cancel()
         gateView.translationY = 0f
         gateView.visibility = View.VISIBLE
-
-        // الانتظار لمدة 500 جزء من الثانية وهي مغلقة قبل بدء الرفع
-        Handler(Looper.getMainLooper()).postDelayed({
-            
-            // تشغيل صوت الرفع والسلاسل عند بدء الحركة فقط
+        val finish = Runnable { transitions.remove(activity); resetGate(gateView) }
+        transitions[activity] = finish
+        handler.postDelayed(finish, OPEN_DELAY + ANIM_DURATION + 100L)
+        handler.postDelayed({
+            if (transitions[activity] !== finish || activity.isFinishing || activity.isDestroyed) return@postDelayed
             playSound(activity, R.raw.sfx_gate_rise)
-
-            gateView.post {
-                val screenHeight = gateView.height.toFloat()
-                
-                // الرفع في 700 جزء من الثانية
-                gateView.animate()
-                    .translationY(-screenHeight)
-                    .setDuration(ANIM_DURATION)
-                    .setInterpolator(DecelerateInterpolator(1.5f))
-                    .setListener(object : AnimatorListenerAdapter() {
-                        override fun onAnimationEnd(animation: Animator) {
-                            super.onAnimationEnd(animation)
-                            gateView.visibility = View.GONE
-                        }
-                    })
-                    .start()
-            }
+            gateView.animate().translationY(-gateView.height.toFloat()).setDuration(ANIM_DURATION)
+                .setInterpolator(DecelerateInterpolator(1.5f)).start()
         }, OPEN_DELAY)
+    }
+
+    fun cancel(activity: Activity, gateView: View?) {
+        transitions.remove(activity)?.let { handler.removeCallbacks(it) }
+        gateView?.let { resetGate(it) }
+        stopSound()
+    }
+
+    private fun resetGate(gateView: View) {
+        gateView.animate().setListener(null).cancel()
+        gateView.visibility = View.GONE
+        gateView.translationY = 0f
     }
 
     /**

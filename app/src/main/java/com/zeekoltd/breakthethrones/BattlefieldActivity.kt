@@ -129,6 +129,7 @@ class BattlefieldActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        TransitionHelper.cancel(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         RewardedAdsManager.onHostPaused(this)
         super.onPause()
         isActivityResumed = false
