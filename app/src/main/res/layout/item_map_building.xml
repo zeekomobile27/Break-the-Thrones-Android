@@ -1,23 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center_horizontal">
         <com.zeekoltd.breakthethrones.CityBuildingImageView
             android:id="@+id/imgBuilding" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
-            android:clickable="true" android:focusable="true" android:scaleType="fitCenter" />
-        <TextView android:id="@+id/tvCityBuildingName" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:clickable="false" android:focusable="false" android:scaleType="fitCenter" />
+        <TextView android:id="@+id/tvCityBuildingName" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:gravity="center" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"
-            android:paddingHorizontal="2dp" android:paddingVertical="2dp" android:textColor="#FFF3D4" android:textSize="10sp"
+            android:paddingHorizontal="5dp" android:paddingVertical="2dp" android:textColor="#FFF3D4" android:textSize="9sp"
             android:textStyle="bold" android:background="@drawable/bg_level_tag" />
+        <FrameLayout android:layout_width="match_parent" android:layout_height="16dp">
+            <LinearLayout android:id="@+id/layoutUpgradeProgress" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_gravity="center" android:background="@drawable/bg_inner_frame" android:gravity="center_vertical" android:orientation="horizontal"
+                android:paddingHorizontal="3dp" android:paddingVertical="1dp" android:visibility="gone">
+                <ProgressBar android:id="@+id/pbUpgrade" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="38dp" android:layout_height="4dp" android:progressTint="#F4D03F" android:progressBackgroundTint="#555555" android:max="100" />
+                <TextView android:id="@+id/tvUpgradeTimer" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="2dp" android:includeFontPadding="false" android:maxLines="1" android:textColor="#FFFFFF" android:textSize="8sp" android:textStyle="bold" />
+            </LinearLayout>
+        </FrameLayout>
     </LinearLayout>
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="top|center_horizontal"
-        android:gravity="center" android:orientation="vertical">
-        <ImageView android:id="@+id/imgCollect" android:layout_width="30dp" android:layout_height="30dp" android:visibility="gone" />
-        <LinearLayout android:id="@+id/layoutUpgradeProgress" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:background="@drawable/bg_inner_frame" android:gravity="center_vertical" android:orientation="horizontal"
-            android:paddingHorizontal="3dp" android:paddingVertical="2dp" android:visibility="gone">
-            <ProgressBar android:id="@+id/pbUpgrade" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="0dp" android:layout_weight="1" android:layout_height="5dp" android:progressTint="#F4D03F" android:progressBackgroundTint="#555555" android:max="100" />
-            <TextView android:id="@+id/tvUpgradeTimer" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="2dp" android:textColor="#FFFFFF" android:textSize="9sp" android:textStyle="bold" />
-        </LinearLayout>
-    </LinearLayout>
+    <ImageView android:id="@+id/imgCollect" android:layout_width="30dp" android:layout_height="30dp" android:layout_gravity="top|center_horizontal" android:visibility="gone" />
 </FrameLayout>

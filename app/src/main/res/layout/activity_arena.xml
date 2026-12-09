@@ -458,7 +458,7 @@
         android:focusable="true"
         android:scaleType="fitXY"
         android:elevation="100dp"
-        android:visibility="gone"
+        android:visibility="invisible"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
