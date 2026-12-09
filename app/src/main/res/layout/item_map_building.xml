@@ -5,10 +5,9 @@
         <com.zeekoltd.breakthethrones.CityBuildingImageView
             android:id="@+id/imgBuilding" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
             android:clickable="false" android:focusable="false" android:scaleType="matrix" />
-        <TextView android:id="@+id/tvCityBuildingName" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:gravity="center" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"
-            android:paddingHorizontal="5dp" android:paddingVertical="2dp" android:textColor="#FFF3D4" android:textSize="9sp"
-            android:textStyle="bold" android:background="@drawable/bg_level_tag" />
+        <com.zeekoltd.breakthethrones.CityBuildingNameplateView
+            android:id="@+id/tvCityBuildingName" android:layout_width="wrap_content" android:layout_height="24dp"
+            android:layout_gravity="center_horizontal" android:importantForAccessibility="yes" />
         <FrameLayout android:layout_width="match_parent" android:layout_height="16dp">
             <LinearLayout android:id="@+id/layoutUpgradeProgress" android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:layout_gravity="center" android:background="@drawable/bg_inner_frame" android:gravity="center_vertical" android:orientation="horizontal"
