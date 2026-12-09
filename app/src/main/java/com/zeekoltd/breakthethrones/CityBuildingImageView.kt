@@ -9,6 +9,35 @@ import androidx.appcompat.widget.AppCompatImageView
 
 /** Rejects empty transparent pixels; Android handles all coordinate transforms and accessibility. */
 class CityBuildingImageView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0) : AppCompatImageView(context, attrs, defStyleAttr) {
+    private val contactPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        shader = android.graphics.RadialGradient(0f, 0f, 1f,
+            intArrayOf(0x440E0905, 0x250E0905, 0x000E0905),
+            floatArrayOf(0f, .55f, 1f), android.graphics.Shader.TileMode.CLAMP)
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        val image = drawable
+        if (image != null && image.intrinsicWidth > 0 && image.intrinsicHeight > 0) {
+            val w = (width - paddingLeft - paddingRight).toFloat()
+            val h = (height - paddingTop - paddingBottom).toFloat()
+            if (w > 0f && h > 0f) {
+                val factor = minOf(w / image.intrinsicWidth, h / image.intrinsicHeight)
+                val m = Matrix().apply {
+                    setScale(factor, factor)
+                    postTranslate((w - image.intrinsicWidth * factor) / 2f, h - image.intrinsicHeight * factor)
+                }
+                if (imageMatrix != m) imageMatrix = m
+                // Soft contact shadow follows the same image transform, not a fixed ground plot.
+                canvas.save()
+                canvas.translate(paddingLeft + w / 2f, paddingTop + h - image.intrinsicHeight * factor * .055f)
+                canvas.scale(image.intrinsicWidth * factor * .43f, image.intrinsicHeight * factor * .075f)
+                canvas.drawCircle(0f, 0f, 1f, contactPaint)
+                canvas.restore()
+            }
+        }
+        super.onDraw(canvas)
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             val image = drawable as? BitmapDrawable

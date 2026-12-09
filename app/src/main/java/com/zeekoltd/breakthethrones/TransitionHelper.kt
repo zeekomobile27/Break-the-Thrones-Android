@@ -1,7 +1,5 @@
 package com.zeekoltd.breakthethrones
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -24,71 +22,140 @@ object TransitionHelper {
 
     private const val EXTRA_GATE = "com.zeekoltd.breakthethrones.GATE_ENTRY"
     private val handler = Handler(Looper.getMainLooper())
-    private val transitions = java.util.WeakHashMap<Activity, Runnable>()
+    private enum class Phase { CLOSING, HANDOFF, OPENING }
+    private class GateSession(val gate: View, var phase: Phase) {
+        var pending: Runnable? = null
+        var preDraw: android.view.ViewTreeObserver.OnPreDrawListener? = null
+    }
+    private val transitions = java.util.WeakHashMap<Activity, GateSession>()
+
+    private fun isCurrent(activity: Activity, session: GateSession) =
+        transitions[activity] === session && !activity.isFinishing && !activity.isDestroyed
+
+    private fun schedule(session: GateSession, delay: Long, action: () -> Unit) {
+        session.pending?.let { handler.removeCallbacks(it) }
+        val task = Runnable { session.pending = null; action() }
+        session.pending = task
+        handler.postDelayed(task, delay)
+    }
+
+    private fun removePreDraw(session: GateSession) {
+        session.preDraw?.let { listener ->
+            val observer = session.gate.viewTreeObserver
+            if (observer.isAlive) observer.removeOnPreDrawListener(listener)
+        }
+        session.preDraw = null
+    }
+
+    private fun stopPending(session: GateSession) {
+        session.pending?.let { handler.removeCallbacks(it) }
+        session.pending = null
+        removePreDraw(session)
+        session.gate.animate().setListener(null).cancel()
+    }
+
+    private fun clear(activity: Activity, gate: View? = null) {
+        val session = transitions.remove(activity)
+        session?.let { stopPending(it) }
+        (session?.gate ?: gate)?.let { resetGate(it) }
+    }
+
+    private fun prepare(gate: View) {
+        gate.animate().setListener(null).cancel()
+        gate.bringToFront()
+        gate.alpha = 1f
+        gate.visibility = View.VISIBLE
+    }
 
     fun closeGateAndNavigate(activity: Activity, gateView: View, targetIntent: Intent) {
         if (activity.isFinishing || activity.isDestroyed || transitions.containsKey(activity)) return
-        // An invisible gate participates in layout. A missing measurement must never swallow navigation.
-        val travel = maxOf(gateView.height, (gateView.parent as? View)?.height ?: 0, activity.window.decorView.height)
+        val travel = gateView.height
+        // A layout not yet measured cannot safely start an animation; do not lose the tap.
         if (travel <= 0) {
-            resetGate(gateView)
-            targetIntent.putExtra(EXTRA_GATE, true)
-            if (targetIntent.component?.className == MainActivity::class.java.name) {
-                targetIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            }
-            activity.startActivity(targetIntent)
-            activity.overridePendingTransition(0, 0)
+            gateView.post { if (gateView.height > 0) closeGateAndNavigate(activity, gateView, targetIntent) }
             return
         }
-        gateView.animate().setListener(null).cancel()
+        val session = GateSession(gateView, Phase.CLOSING)
+        transitions[activity] = session
         gateView.translationY = -travel.toFloat()
-        gateView.visibility = View.VISIBLE
-        val navigate = Runnable {
-            if (transitions.remove(activity) == null) return@Runnable
-            if (activity.isFinishing || activity.isDestroyed) { resetGate(gateView); return@Runnable }
+        prepare(gateView)
+        playSound(activity, R.raw.sfx_gate_drop)
+        gateView.animate().translationY(0f).setDuration(ANIM_DURATION)
+            .setInterpolator(AccelerateInterpolator(1.5f)).start()
+        schedule(session, ANIM_DURATION + CLOSE_WAIT) {
+            if (!isCurrent(activity, session)) return@schedule
+            // Pin the old Activity's gate fully closed THROUGH onPause. Only onStop,
+            // when this Activity is no longer visible, may release the old overlay.
+            gateView.animate().setListener(null).cancel()
+            gateView.translationY = 0f
+            session.phase = Phase.HANDOFF
             targetIntent.putExtra(EXTRA_GATE, true)
-            // Reuse the city instance rather than stacking a new one on every return.
             if (targetIntent.component?.className == MainActivity::class.java.name) {
                 targetIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
             try {
                 activity.startActivity(targetIntent)
                 activity.overridePendingTransition(0, 0)
-            } catch (_: RuntimeException) { resetGate(gateView) }
+            } catch (_: RuntimeException) {
+                clear(activity); stopSound()
+            }
         }
-        transitions[activity] = navigate
-        // Independent deadline means a cancelled animation cannot leave the screen blocked.
-        handler.postDelayed(navigate, ANIM_DURATION + CLOSE_WAIT)
-        playSound(activity, R.raw.sfx_gate_drop)
-        gateView.animate().translationY(0f).setDuration(ANIM_DURATION)
-            .setInterpolator(AccelerateInterpolator(1.5f)).start()
     }
 
     fun openGate(activity: Activity, gateView: View) {
         if (!activity.intent.getBooleanExtra(EXTRA_GATE, false)) {
-            resetGate(gateView)
+            if (transitions[activity]?.phase != Phase.OPENING) clear(activity, gateView)
             return
         }
         activity.intent.removeExtra(EXTRA_GATE)
-        gateView.animate().setListener(null).cancel()
+        clear(activity, gateView)
+        val session = GateSession(gateView, Phase.OPENING)
+        transitions[activity] = session
         gateView.translationY = 0f
-        gateView.visibility = View.VISIBLE
-        val finish = Runnable { transitions.remove(activity); resetGate(gateView) }
-        transitions[activity] = finish
-        handler.postDelayed(finish, OPEN_DELAY + ANIM_DURATION + 100L)
-        handler.postDelayed({
-            if (transitions[activity] !== finish || activity.isFinishing || activity.isDestroyed) return@postDelayed
-            playSound(activity, R.raw.sfx_gate_rise)
-            gateView.animate().translationY(-gateView.height.toFloat()).setDuration(ANIM_DURATION)
-                .setInterpolator(DecelerateInterpolator(1.5f)).start()
-        }, OPEN_DELAY)
+        prepare(gateView)
+        // First destination frame must already contain the closed, full-window gate.
+        // Wait until this frame has been laid out before timing the rise.
+        val listener = object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (gateView.width <= 0 || gateView.height <= 0) return true
+                removePreDraw(session)
+                gateView.post {
+                    if (!isCurrent(activity, session)) return@post
+                    schedule(session, OPEN_DELAY) {
+                        if (!isCurrent(activity, session)) return@schedule
+                        playSound(activity, R.raw.sfx_gate_rise)
+                        gateView.animate().translationY(-gateView.height.toFloat()).setDuration(ANIM_DURATION)
+                            .setInterpolator(DecelerateInterpolator(1.5f)).start()
+                        schedule(session, ANIM_DURATION + 100L) {
+                            if (isCurrent(activity, session)) clear(activity)
+                        }
+                    }
+                }
+                return true
+            }
+        }
+        session.preDraw = listener
+        gateView.viewTreeObserver.addOnPreDrawListener(listener)
+        gateView.invalidate()
     }
 
-    fun cancel(activity: Activity, gateView: View?) {
-        transitions.remove(activity)?.let { handler.removeCallbacks(it) }
-        gateView?.let { resetGate(it) }
-        stopSound()
+    fun onResume(activity: Activity, gateView: View?) {
+        // Recovery if startActivity returned to this Activity without reaching onStop.
+        if (transitions[activity]?.phase == Phase.HANDOFF) clear(activity, gateView)
     }
+
+    fun onPause(activity: Activity, gateView: View?) {
+        if (transitions[activity]?.phase != Phase.HANDOFF) {
+            clear(activity, gateView)
+            stopSound()
+        }
+    }
+
+    fun onStop(activity: Activity, gateView: View?) {
+        clear(activity, gateView)
+    }
+
+    fun cancel(activity: Activity, gateView: View?) { clear(activity, gateView) }
 
     private fun resetGate(gateView: View) {
         gateView.animate().setListener(null).cancel()

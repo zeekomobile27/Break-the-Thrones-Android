@@ -115,6 +115,8 @@ class MainActivity : AppCompatActivity() {
         // Static, bundled graphics are independent of account data and consent.
         // Inflate before the first frame; no GameState access or gameplay listeners here.
         prepareCityArtwork()
+        imgImperialGate = findViewById(R.id.imgImperialGate)
+        TransitionHelper.openGate(this, imgImperialGate)
         SceneViewportController.fitText(findViewById(R.id.tvPlayerLevel))
         SoundManager.init(this)
         // Do not load player state, start timers, or run game UI before the privacy decision.
@@ -289,7 +291,6 @@ class MainActivity : AppCompatActivity() {
         setupActionListeners()
         startGameLoop()
         checkPendingLevelUps()
-        TransitionHelper.openGate(this, imgImperialGate)
         applyLanguageTexts()
         Handler(Looper.getMainLooper()).postDelayed({ checkAndRunSpotlightTutorial() }, 1500)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -407,11 +408,12 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (gameInitialized && ::imgImperialGate.isInitialized) TransitionHelper.openGate(this, imgImperialGate)
+        if (::imgImperialGate.isInitialized) TransitionHelper.openGate(this, imgImperialGate)
     }
 
     override fun onResume() {
         super.onResume()
+        TransitionHelper.onResume(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         EdgeToEdgeImmersive.apply(this)
         isActivityResumed = true
         getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE).edit().putBoolean("IS_FOREGROUND", true).apply()
@@ -436,7 +438,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        TransitionHelper.cancel(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
+        TransitionHelper.onPause(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         RewardedAdsManager.onHostPaused(this)
         super.onPause()
         isActivityResumed = false
@@ -449,7 +451,13 @@ class MainActivity : AppCompatActivity() {
         SoundManager.pauseBGM()
     }
     
+    override fun onStop() {
+        super.onStop()
+        TransitionHelper.onStop(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
+    }
+
     override fun onDestroy() {
+        TransitionHelper.cancel(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         super.onDestroy()
         isActivityResumed = false
         getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE).edit().putBoolean("IS_FOREGROUND", false).apply()

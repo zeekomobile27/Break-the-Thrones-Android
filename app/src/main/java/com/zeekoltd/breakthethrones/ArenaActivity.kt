@@ -98,6 +98,7 @@ class ArenaActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        TransitionHelper.onResume(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         EdgeToEdgeImmersive.apply(this)
         CloudSaveRepository.onForeground(this)
         isActivityResumed = true
@@ -115,7 +116,7 @@ class ArenaActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        TransitionHelper.cancel(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
+        TransitionHelper.onPause(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         RewardedAdsManager.onHostPaused(this)
         super.onPause()
         isActivityResumed = false
@@ -125,7 +126,13 @@ class ArenaActivity : AppCompatActivity() {
         SoundManager.pauseBGM()
     }
     
+    override fun onStop() {
+        super.onStop()
+        TransitionHelper.onStop(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
+    }
+
     override fun onDestroy() {
+        TransitionHelper.cancel(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         super.onDestroy()
         isActivityResumed = false
         arenaHandler.removeCallbacksAndMessages(null)

@@ -2151,7 +2151,7 @@ object DialogManager {
         }
 
         d.findViewById<View>(R.id.btnClose)?.setOnClickListener { SoundManager.playClick(); d.dismiss() }
-        d.show()
+        EdgeToEdgeImmersive.showSettings(activity, d)
     }
 
     private fun cloudSnapshotDescription(activity: Activity, snapshot: CloudSaveRepository.Snapshot): String {

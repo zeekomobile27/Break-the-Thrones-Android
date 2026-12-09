@@ -49,4 +49,38 @@ internal object EdgeToEdgeImmersive {
             hide(WindowInsetsCompat.Type.systemBars())
         }
     }
+    fun showSettings(activity: Activity, dialog: android.app.Dialog) {
+        val window = dialog.window
+        if (window == null) { dialog.show(); return }
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            val attrs = window.attributes
+            attrs.layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 30)
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = attrs
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        dialog.show()
+        window.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+        val content = window.findViewById<android.view.View>(android.R.id.content)
+        if (content != null) {
+            val base = intArrayOf(content.paddingLeft, content.paddingTop, content.paddingRight, content.paddingBottom)
+            ViewCompat.setOnApplyWindowInsetsListener(content) { _, insets ->
+                val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+                content.setPadding(base[0] + cutout.left, base[1] + cutout.top,
+                    base[2] + cutout.right, base[3] + cutout.bottom)
+                insets
+            }
+            ViewCompat.requestApplyInsets(content)
+        }
+        window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        dialog.setOnDismissListener {
+            if (!activity.isFinishing && !activity.isDestroyed) apply(activity)
+        }
+    }
 }
