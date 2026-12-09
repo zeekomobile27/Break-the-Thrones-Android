@@ -16,7 +16,6 @@
         android:id="@+id/sceneViewport"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        app:layout_constraintDimensionRatio="9:16"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -116,11 +115,13 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         app:layout_constraintDimensionRatio="H,5.4:1"
+        app:layout_constraintHeight_max="88dp"
+        app:layout_constraintHeight_min="48dp"
         android:layout_marginHorizontal="2dp"
         android:layout_marginTop="4dp"
         app:layout_constraintTop_toTopOf="parent">
 
-        <ImageView
+        <com.zeekoltd.breakthethrones.HudFrameView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:scaleType="fitXY"
@@ -260,11 +261,13 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         app:layout_constraintDimensionRatio="H,5.4:1"
+        app:layout_constraintHeight_max="88dp"
+        app:layout_constraintHeight_min="48dp"
         android:layout_marginHorizontal="2dp"
         android:layout_marginBottom="4dp"
         app:layout_constraintBottom_toBottomOf="parent">
 
-        <ImageView
+        <com.zeekoltd.breakthethrones.HudFrameView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:scaleType="fitXY"
@@ -336,6 +339,8 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:src="@drawable/img_imperial_gate"
+        android:clickable="true"
+        android:focusable="true"
         android:scaleType="fitXY"
         android:elevation="100dp"
         android:visibility="gone"

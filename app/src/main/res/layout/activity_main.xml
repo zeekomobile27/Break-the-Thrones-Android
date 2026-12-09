@@ -5,61 +5,71 @@
     android:layout_height="match_parent"
     android:layoutDirection="ltr"
     android:background="#121212">
-    <ImageView
+    <com.zeekoltd.breakthethrones.CityBackdropView
         android:id="@+id/imgSceneBackdrop"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:scaleType="centerCrop"
-        android:src="@drawable/bg_mobs_city_isometric" />
+        android:src="@drawable/city_ground_25" />
 
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/sceneViewport"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        app:layout_constraintDimensionRatio="9:16"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
-
-    <ImageView
-        android:id="@+id/imgCityBackground"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:scaleType="fitCenter"
-        android:src="@drawable/bg_mobs_city_isometric" />
 
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/mapContainer"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:clipChildren="false"
+        android:layout_width="0dp" android:layout_height="0dp"
         app:layout_constraintDimensionRatio="9:16"
-        app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent">
-
-        <FrameLayout android:id="@+id/plotCastle" android:layout_width="0dp" android:layout_height="0dp" android:clipChildren="false" app:layout_constraintWidth_percent="0.52" app:layout_constraintHeight_percent="0.30" app:layout_constraintHorizontal_bias="0.55" app:layout_constraintVertical_bias="0.22" app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
-        
-        <ImageView
-            android:id="@+id/imgFloatingCastleEvent"
-            android:layout_width="70dp"
-            android:layout_height="70dp"
-            android:src="@drawable/ic_floating_event"
-            app:layout_constraintBottom_toTopOf="@id/plotCastle"
-            app:layout_constraintStart_toStartOf="@id/plotCastle"
-            app:layout_constraintEnd_toEndOf="@id/plotCastle"
-            android:layout_marginBottom="-15dp"
-            android:elevation="10dp"/>
-
-        <FrameLayout android:id="@+id/plotFarmR1" android:layout_width="0dp" android:layout_height="0dp" android:clipChildren="false" app:layout_constraintWidth_percent="0.28" app:layout_constraintHeight_percent="0.16" app:layout_constraintHorizontal_bias="0.77" app:layout_constraintVertical_bias="0.54" app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
-        <FrameLayout android:id="@+id/plotBarracksL1" android:layout_width="0dp" android:layout_height="0dp" android:clipChildren="false" app:layout_constraintWidth_percent="0.28" app:layout_constraintHeight_percent="0.16" app:layout_constraintHorizontal_bias="0.26" app:layout_constraintVertical_bias="0.54" app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
-        <FrameLayout android:id="@+id/plotHospitalM1" android:layout_width="0dp" android:layout_height="0dp" android:clipChildren="false" app:layout_constraintWidth_percent="0.28" app:layout_constraintHeight_percent="0.16" app:layout_constraintHorizontal_bias="0.52" app:layout_constraintVertical_bias="0.65" app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
-        <FrameLayout android:id="@+id/plotFarmR2" android:layout_width="0dp" android:layout_height="0dp" android:clipChildren="false" app:layout_constraintWidth_percent="0.28" app:layout_constraintHeight_percent="0.16" app:layout_constraintHorizontal_bias="0.77" app:layout_constraintVertical_bias="0.79" app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
-        <FrameLayout android:id="@+id/plotBarracksL2" android:layout_width="0dp" android:layout_height="0dp" android:clipChildren="false" app:layout_constraintWidth_percent="0.28" app:layout_constraintHeight_percent="0.16" app:layout_constraintHorizontal_bias="0.26" app:layout_constraintVertical_bias="0.78" app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
-        <FrameLayout android:id="@+id/plotHospitalM2" android:layout_width="0dp" android:layout_height="0dp" android:clipChildren="false" app:layout_constraintWidth_percent="0.28" app:layout_constraintHeight_percent="0.16" app:layout_constraintHorizontal_bias="0.51" app:layout_constraintVertical_bias="0.87" app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+        app:layout_constraintTop_toBottomOf="@id/topHudContainer"
+        app:layout_constraintBottom_toTopOf="@id/bottomNavBar"
+        app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent">
+        <ImageView android:id="@+id/imgCityBackground" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:scaleType="fitXY" android:src="@drawable/city_ground_25" android:importantForAccessibility="no" />
+        <FrameLayout android:id="@+id/plotCastle" android:layout_width="0dp" android:layout_height="0dp"
+            app:layout_constraintWidth_percent="0.600000" app:layout_constraintHeight_percent="0.275000"
+            app:layout_constraintHorizontal_bias="0.500000" app:layout_constraintVertical_bias="0.131034"
+            app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+        <FrameLayout android:id="@+id/plotBarracksL1" android:layout_width="0dp" android:layout_height="0dp"
+            app:layout_constraintWidth_percent="0.280000" app:layout_constraintHeight_percent="0.150000"
+            app:layout_constraintHorizontal_bias="0.229167" app:layout_constraintVertical_bias="0.441176"
+            app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+        <FrameLayout android:id="@+id/plotFarmR1" android:layout_width="0dp" android:layout_height="0dp"
+            app:layout_constraintWidth_percent="0.280000" app:layout_constraintHeight_percent="0.150000"
+            app:layout_constraintHorizontal_bias="0.770833" app:layout_constraintVertical_bias="0.441176"
+            app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+        <FrameLayout android:id="@+id/plotHospitalM1" android:layout_width="0dp" android:layout_height="0dp"
+            app:layout_constraintWidth_percent="0.280000" app:layout_constraintHeight_percent="0.150000"
+            app:layout_constraintHorizontal_bias="0.229167" app:layout_constraintVertical_bias="0.629412"
+            app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+        <FrameLayout android:id="@+id/plotFarmR2" android:layout_width="0dp" android:layout_height="0dp"
+            app:layout_constraintWidth_percent="0.280000" app:layout_constraintHeight_percent="0.150000"
+            app:layout_constraintHorizontal_bias="0.770833" app:layout_constraintVertical_bias="0.629412"
+            app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+        <FrameLayout android:id="@+id/plotBarracksL2" android:layout_width="0dp" android:layout_height="0dp"
+            app:layout_constraintWidth_percent="0.280000" app:layout_constraintHeight_percent="0.150000"
+            app:layout_constraintHorizontal_bias="0.229167" app:layout_constraintVertical_bias="0.817647"
+            app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+        <FrameLayout android:id="@+id/plotHospitalM2" android:layout_width="0dp" android:layout_height="0dp"
+            app:layout_constraintWidth_percent="0.280000" app:layout_constraintHeight_percent="0.150000"
+            app:layout_constraintHorizontal_bias="0.770833" app:layout_constraintVertical_bias="0.817647"
+            app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+        <ImageView android:id="@+id/imgFloatingCastleEvent" android:layout_width="0dp" android:layout_height="0dp"
+            android:src="@drawable/ic_floating_event" android:scaleType="fitCenter" android:importantForAccessibility="no"
+            app:layout_constraintWidth_percent="0.13" app:layout_constraintHeight_percent="0.07"
+            app:layout_constraintTop_toTopOf="@id/plotCastle" app:layout_constraintEnd_toEndOf="@id/plotCastle" />
     </androidx.constraintlayout.widget.ConstraintLayout>
 
     <androidx.constraintlayout.widget.ConstraintLayout
@@ -67,11 +77,13 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         app:layout_constraintDimensionRatio="H,5.4:1"
+        app:layout_constraintHeight_max="88dp"
+        app:layout_constraintHeight_min="48dp"
         android:layout_marginHorizontal="2dp"
         android:layout_marginTop="4dp"
         app:layout_constraintTop_toTopOf="parent">
 
-        <ImageView
+        <com.zeekoltd.breakthethrones.HudFrameView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:scaleType="fitXY"
@@ -162,15 +174,15 @@
 
     <LinearLayout
         android:id="@+id/layoutPlayerLevel"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="14dp"
+        android:layout_marginStart="2dp"
         android:layout_marginTop="2dp"
         android:background="@drawable/bg_level_tag"
         android:paddingHorizontal="10dp"
         android:paddingVertical="4dp"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/topHudContainer">
+        app:layout_constraintTop_toBottomOf="@id/topHudContainer" app:layout_constraintWidth_percent="0.16">
         
         <TextView 
             android:id="@+id/tvPlayerLevel" 
@@ -208,7 +220,7 @@
 
     <LinearLayout
         android:id="@+id/layoutVipClick"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:gravity="center"
@@ -217,12 +229,12 @@
         app:layout_constraintEnd_toEndOf="@id/layoutPlayerLevel"
         app:layout_constraintTop_toBottomOf="@id/layoutPlayerLevel"
         android:clickable="true"
-        android:focusable="true">
+        android:focusable="true" app:layout_constraintWidth_percent="0.16">
 
         <ImageView
             android:id="@+id/imgVipIcon"
-            android:layout_width="45dp"
-            android:layout_height="45dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:src="@drawable/ic_vip_crown" 
             android:background="@drawable/bg_btn_gold_border"
             android:padding="6dp"/>
@@ -243,7 +255,7 @@
 
     <LinearLayout
         android:id="@+id/layoutCastleRewardsClick"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:gravity="center"
@@ -252,15 +264,15 @@
         app:layout_constraintEnd_toEndOf="@id/layoutVipClick"
         app:layout_constraintTop_toBottomOf="@id/layoutVipClick"
         android:clickable="true"
-        android:focusable="true">
+        android:focusable="true" app:layout_constraintWidth_percent="0.16">
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content">
 
             <ImageView
-                android:layout_width="45dp"
-                android:layout_height="45dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:layout_margin="4dp"
                 android:src="@drawable/ic_ui_castle_rewards" 
                 android:background="@drawable/bg_btn_gold_border"
@@ -298,7 +310,7 @@
 
     <LinearLayout
         android:id="@+id/layoutWeeklyQuestsClick"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:gravity="center"
@@ -307,15 +319,15 @@
         app:layout_constraintEnd_toEndOf="@id/layoutCastleRewardsClick"
         app:layout_constraintTop_toBottomOf="@id/layoutCastleRewardsClick"
         android:clickable="true"
-        android:focusable="true">
+        android:focusable="true" app:layout_constraintWidth_percent="0.16">
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content">
 
             <ImageView
-                android:layout_width="45dp"
-                android:layout_height="45dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:layout_margin="4dp"
                 android:src="@drawable/ic_menu_quests" 
                 android:background="@drawable/bg_btn_gold_border"
@@ -369,7 +381,7 @@
 
     <LinearLayout
         android:id="@+id/btnNavArena"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:gravity="center"
@@ -378,11 +390,11 @@
         app:layout_constraintEnd_toEndOf="@id/layoutWeeklyQuestsClick"
         app:layout_constraintTop_toBottomOf="@id/layoutWeeklyQuestsClick"
         android:clickable="true"
-        android:focusable="true">
+        android:focusable="true" app:layout_constraintWidth_percent="0.16">
 
         <ImageView
-            android:layout_width="45dp"
-            android:layout_height="45dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:src="@drawable/ic_ui_arena" 
             android:background="@drawable/bg_btn_gold_border"
             android:padding="6dp"/>
@@ -403,24 +415,24 @@
 
     <LinearLayout
         android:id="@+id/layoutTavernClick"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:gravity="center"
-        android:layout_marginEnd="14dp"
+        android:layout_marginEnd="2dp"
         android:layout_marginTop="8dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toBottomOf="@id/topHudContainer"
         android:clickable="true"
-        android:focusable="true">
+        android:focusable="true" app:layout_constraintWidth_percent="0.16">
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content">
 
             <ImageView
-                android:layout_width="45dp"
-                android:layout_height="45dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:layout_margin="4dp"
                 android:src="@drawable/ic_ui_tavern" 
                 android:background="@drawable/bg_btn_gold_border"
@@ -458,7 +470,7 @@
 
     <LinearLayout
         android:id="@+id/layoutWeaponsClick"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:gravity="center"
@@ -467,11 +479,11 @@
         app:layout_constraintEnd_toEndOf="@id/layoutTavernClick"
         app:layout_constraintTop_toBottomOf="@id/layoutTavernClick"
         android:clickable="true"
-        android:focusable="true">
+        android:focusable="true" app:layout_constraintWidth_percent="0.16">
 
         <ImageView
-            android:layout_width="45dp"
-            android:layout_height="45dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:src="@drawable/ic_ui_weapons" 
             android:background="@drawable/bg_btn_gold_border"
             android:padding="6dp"/>
@@ -492,7 +504,7 @@
 
     <LinearLayout
         android:id="@+id/layoutFormationClick"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:gravity="center"
@@ -501,11 +513,11 @@
         app:layout_constraintEnd_toEndOf="@id/layoutWeaponsClick"
         app:layout_constraintTop_toBottomOf="@id/layoutWeaponsClick"
         android:clickable="true"
-        android:focusable="true">
+        android:focusable="true" app:layout_constraintWidth_percent="0.16">
 
         <ImageView
-            android:layout_width="45dp"
-            android:layout_height="45dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:src="@drawable/ic_ui_formation" 
             android:background="@drawable/bg_btn_gold_border"
             android:padding="6dp"/>
@@ -526,7 +538,7 @@
 
     <LinearLayout
         android:id="@+id/btnNavPalace"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:gravity="center"
@@ -535,11 +547,11 @@
         app:layout_constraintEnd_toEndOf="@id/layoutFormationClick"
         app:layout_constraintTop_toBottomOf="@id/layoutFormationClick"
         android:clickable="true"
-        android:focusable="true">
+        android:focusable="true" app:layout_constraintWidth_percent="0.16">
 
         <ImageView
-            android:layout_width="45dp"
-            android:layout_height="45dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:src="@drawable/ic_ui_palace" 
             android:background="@drawable/bg_btn_gold_border"
             android:padding="6dp"/>
@@ -563,11 +575,13 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         app:layout_constraintDimensionRatio="H,5.4:1"
+        app:layout_constraintHeight_max="88dp"
+        app:layout_constraintHeight_min="48dp"
         android:layout_marginHorizontal="2dp"
         android:layout_marginBottom="4dp"
         app:layout_constraintBottom_toBottomOf="parent">
 
-        <ImageView
+        <com.zeekoltd.breakthethrones.HudFrameView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:scaleType="fitXY"
@@ -639,6 +653,8 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:src="@drawable/img_imperial_gate"
+        android:clickable="true"
+        android:focusable="true"
         android:scaleType="fitXY"
         android:elevation="100dp"
         android:visibility="gone"

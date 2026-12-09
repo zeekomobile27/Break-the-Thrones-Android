@@ -15,9 +15,8 @@
         <TextView android:id="@+id/tvAdLoadingTitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_marginTop="25dp" android:textColor="#F4D03F" android:textSize="18sp" android:textStyle="bold"
             app:layout_constraintTop_toTopOf="parent" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
-        <ProgressBar android:id="@+id/pbAdLoading" style="?android:attr/progressBarStyle"
+        <com.zeekoltd.breakthethrones.AdLoadingSpinner android:id="@+id/pbAdLoading"
             android:layout_width="48dp" android:layout_height="48dp" android:layout_marginTop="20dp"
-            android:indeterminate="true" android:indeterminateTint="#F4D03F"
             app:layout_constraintTop_toBottomOf="@id/tvAdLoadingTitle" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
         <TextView android:id="@+id/tvAdLoadingMessage" android:layout_width="0dp" android:layout_height="wrap_content"
             android:layout_marginHorizontal="20dp" android:layout_marginTop="16dp" android:gravity="center"
