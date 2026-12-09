@@ -32,38 +32,38 @@
         <ImageView android:id="@+id/imgCityBackground" android:layout_width="match_parent" android:layout_height="match_parent"
             android:visibility="gone" android:importantForAccessibility="no" />
         <FrameLayout android:id="@+id/plotCastle" android:layout_width="0dp" android:layout_height="0dp"
-            app:layout_constraintWidth_percent="0.600000" app:layout_constraintHeight_percent="0.275000"
-            app:layout_constraintHorizontal_bias="0.500000" app:layout_constraintVertical_bias="0.131034"
+            app:layout_constraintWidth_percent="0.680000" app:layout_constraintHeight_percent="0.335000"
+            app:layout_constraintHorizontal_bias="0.500000" app:layout_constraintVertical_bias="0.037594"
             app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
         <FrameLayout android:id="@+id/plotBarracksL1" android:layout_width="0dp" android:layout_height="0dp"
-            app:layout_constraintWidth_percent="0.320000" app:layout_constraintHeight_percent="0.172000"
-            app:layout_constraintHorizontal_bias="0.250000" app:layout_constraintVertical_bias="0.452899"
+            app:layout_constraintWidth_percent="0.330000" app:layout_constraintHeight_percent="0.200000"
+            app:layout_constraintHorizontal_bias="0.225000" app:layout_constraintVertical_bias="0.456250"
             app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
         <FrameLayout android:id="@+id/plotFarmR1" android:layout_width="0dp" android:layout_height="0dp"
-            app:layout_constraintWidth_percent="0.320000" app:layout_constraintHeight_percent="0.172000"
-            app:layout_constraintHorizontal_bias="0.750000" app:layout_constraintVertical_bias="0.452899"
+            app:layout_constraintWidth_percent="0.330000" app:layout_constraintHeight_percent="0.200000"
+            app:layout_constraintHorizontal_bias="0.775000" app:layout_constraintVertical_bias="0.456250"
             app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
         <FrameLayout android:id="@+id/plotHospitalM1" android:layout_width="0dp" android:layout_height="0dp"
-            app:layout_constraintWidth_percent="0.320000" app:layout_constraintHeight_percent="0.172000"
-            app:layout_constraintHorizontal_bias="0.250000" app:layout_constraintVertical_bias="0.665459"
+            app:layout_constraintWidth_percent="0.360000" app:layout_constraintHeight_percent="0.205000"
+            app:layout_constraintHorizontal_bias="0.190000" app:layout_constraintVertical_bias="0.723270"
             app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
         <FrameLayout android:id="@+id/plotFarmR2" android:layout_width="0dp" android:layout_height="0dp"
-            app:layout_constraintWidth_percent="0.320000" app:layout_constraintHeight_percent="0.172000"
-            app:layout_constraintHorizontal_bias="0.750000" app:layout_constraintVertical_bias="0.665459"
+            app:layout_constraintWidth_percent="0.360000" app:layout_constraintHeight_percent="0.205000"
+            app:layout_constraintHorizontal_bias="0.810000" app:layout_constraintVertical_bias="0.723270"
             app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
         <FrameLayout android:id="@+id/plotBarracksL2" android:layout_width="0dp" android:layout_height="0dp"
-            app:layout_constraintWidth_percent="0.320000" app:layout_constraintHeight_percent="0.172000"
-            app:layout_constraintHorizontal_bias="0.250000" app:layout_constraintVertical_bias="0.878019"
+            app:layout_constraintWidth_percent="0.420000" app:layout_constraintHeight_percent="0.210000"
+            app:layout_constraintHorizontal_bias="0.100000" app:layout_constraintVertical_bias="0.993671"
             app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
         <FrameLayout android:id="@+id/plotHospitalM2" android:layout_width="0dp" android:layout_height="0dp"
-            app:layout_constraintWidth_percent="0.320000" app:layout_constraintHeight_percent="0.172000"
-            app:layout_constraintHorizontal_bias="0.750000" app:layout_constraintVertical_bias="0.878019"
+            app:layout_constraintWidth_percent="0.420000" app:layout_constraintHeight_percent="0.210000"
+            app:layout_constraintHorizontal_bias="0.900000" app:layout_constraintVertical_bias="0.993671"
             app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
         <ImageView android:id="@+id/imgFloatingCastleEvent" android:layout_width="0dp" android:layout_height="0dp"
@@ -652,6 +652,10 @@
         </LinearLayout>
     </androidx.constraintlayout.widget.ConstraintLayout>
 
+
+
+
+    </androidx.constraintlayout.widget.ConstraintLayout>
     <ImageView
         android:id="@+id/imgImperialGate"
         android:layout_width="match_parent"
@@ -660,13 +664,11 @@
         android:clickable="true"
         android:focusable="true"
         android:scaleType="fitXY"
+        android:background="#17100B"
         android:elevation="100dp"
         android:visibility="invisible"
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
-
-
-    </androidx.constraintlayout.widget.ConstraintLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>
