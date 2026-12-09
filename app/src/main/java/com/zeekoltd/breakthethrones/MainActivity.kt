@@ -255,7 +255,7 @@ class MainActivity : AppCompatActivity() {
             img.contentDescription = plotName(code)
             img.isClickable = false
             img.isFocusable = false
-            view.findViewById<TextView>(R.id.tvCityBuildingName).text = plotName(code)
+            view.findViewById<CityBuildingNameplateView>(R.id.tvCityBuildingName).bind(plotName(code), null)
         }
     }
 
@@ -299,11 +299,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun refreshCityBuildingNameplates() {
+        GameState.myPlots.forEach { plot ->
+            findViewById<View>(plot.slotId)?.findViewById<CityBuildingNameplateView>(R.id.tvCityBuildingName)
+                ?.bind(plotName(plot.idCode), plot.level)
+        }
+    }
+
     fun applyLanguageTexts() {
         GameState.myPlots.forEach { plot ->
             val label = plotName(plot.idCode)
             val container = findViewById<View>(plot.slotId)
-            container?.findViewById<TextView>(R.id.tvCityBuildingName)?.text = label
+            container?.findViewById<CityBuildingNameplateView>(R.id.tvCityBuildingName)?.bind(label, plot.level)
             container?.findViewById<ImageView>(R.id.imgBuilding)?.contentDescription = label
         }
         findViewById<TextView>(R.id.tvSettingsText)?.text = LanguageManager.tr("الإعدادات", "Settings")
@@ -788,8 +795,8 @@ class MainActivity : AppCompatActivity() {
         if (img.tag != sprite) { img.setImageResource(sprite); img.tag = sprite }
         img.isFocusable = true
         img.contentDescription = plotName(plot.idCode)
-        val nameLabel = view.findViewById<TextView>(R.id.tvCityBuildingName)
-        nameLabel.text = plotName(plot.idCode)
+        val nameLabel = view.findViewById<CityBuildingNameplateView>(R.id.tvCityBuildingName)
+        nameLabel.bind(plotName(plot.idCode), plot.level)
         nameLabel.setOnClickListener { img.performClick() }
         if (plot.resourceType != ResourceType.NONE) { plot.collectIcon?.setImageResource(plot.resourceType.iconResId); if (plot.isReady) plot.collectIcon?.visibility = View.VISIBLE }
         
@@ -861,7 +868,7 @@ class MainActivity : AppCompatActivity() {
                 GameState.myPlots.forEach { p ->
                     if (p.isUpgrading) {
                         p.layoutUpgradeProgress?.visibility = View.VISIBLE; if (p.idCode != "HOSPITAL") p.collectIcon?.visibility = View.GONE; val rem = p.upgradeEndTime - now
-                        if (rem <= 0) { p.isUpgrading = false; p.level++; GameState.playerExp += p.getExpReward(); GameState.addQuestProgress(QuestType.UPGRADE_BUILDING, 1); if(GameState.checkPlayerLevelUp(false)) { updateHudUI(); DialogManager.showLevelUpDialog(this@MainActivity, GameState.playerLevel) }; GameState.calculatePower(); updateHudUI(); GameState.saveGameData(this@MainActivity); p.layoutUpgradeProgress?.visibility = View.GONE; DialogManager.showGameMessage(this@MainActivity, LanguageManager.tr("أعمال البناء", "Construction"), LanguageManager.tr("تم تطوير ${p.name} للمستوى ${p.level} بنجاح!", "${p.name} successfully upgraded to level ${p.level}!"), R.drawable.ic_settings_gear) } 
+                        if (rem <= 0) { p.isUpgrading = false; p.level++; GameState.playerExp += p.getExpReward(); GameState.addQuestProgress(QuestType.UPGRADE_BUILDING, 1); if(GameState.checkPlayerLevelUp(false)) { updateHudUI(); DialogManager.showLevelUpDialog(this@MainActivity, GameState.playerLevel) }; GameState.calculatePower(); updateHudUI(); GameState.saveGameData(this@MainActivity); p.layoutUpgradeProgress?.visibility = View.GONE; DialogManager.showGameMessage(this@MainActivity, LanguageManager.tr("أعمال البناء", "Construction"), LanguageManager.tr("تم تطوير ${plotName(p.idCode)} للمستوى ${p.level} بنجاح!", "${plotName(p.idCode)} successfully upgraded to level ${p.level}!"), R.drawable.ic_settings_gear) } 
                         else { p.pbUpgrade?.progress = (((p.totalUpgradeTime - rem).toFloat() / p.totalUpgradeTime) * 100).toInt(); p.tvUpgradeTimer?.text = "%02d:%02d".format((rem/60000), (rem%60000)/1000) }
                     } else if (p.isTraining) {
                         p.layoutUpgradeProgress?.visibility = View.VISIBLE; p.collectIcon?.visibility = View.GONE; val rem = p.trainingEndTime - now
@@ -887,6 +894,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                refreshCityBuildingNameplates()
                 updateNotificationBadges()
                 gameHandler.postDelayed(this, 1000)
             }
@@ -926,6 +934,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun updateHudUI() {
+        refreshCityBuildingNameplates()
         tvPlayerLevel.text = LanguageManager.tr("مستوى ${GameState.playerLevel}", "Lv. ${GameState.playerLevel}")
         pbPlayerMP.progress = ((GameState.playerExp.toFloat() / (GameState.playerLevel * 1000).toFloat()) * 100).toInt()
 
