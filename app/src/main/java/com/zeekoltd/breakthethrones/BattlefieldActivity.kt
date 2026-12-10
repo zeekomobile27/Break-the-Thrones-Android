@@ -31,10 +31,6 @@ import java.util.Locale
 import kotlin.random.Random
 
 class BattlefieldActivity : AppCompatActivity() {
-    override fun attachBaseContext(newBase: android.content.Context) {
-        super.attachBaseContext(LanguageManager.localizedContext(newBase))
-    }
-
 
     private lateinit var tvTotalGold: TextView
     private lateinit var tvTotalIron: TextView
@@ -70,7 +66,7 @@ class BattlefieldActivity : AppCompatActivity() {
         val configuration = android.content.res.Configuration(newBase.resources.configuration)
         configuration.fontScale = 1.0f 
         val context = newBase.createConfigurationContext(configuration)
-        super.attachBaseContext(context)
+        super.attachBaseContext(LanguageManager.localizedContext(context))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
