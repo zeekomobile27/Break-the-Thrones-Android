@@ -1,24 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.zeekoltd.breakthethrones.CityBuildingArtworkLayer xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center_horizontal">
-        <com.zeekoltd.breakthethrones.CityBuildingArtworkLayer android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
-            <!-- The shadow is rendered independently before the sprite in CityBuildingImageView. -->
-            <com.zeekoltd.breakthethrones.CityBuildingImageView
-                android:id="@+id/imgBuilding" android:layout_width="match_parent" android:layout_height="match_parent"
-                android:clickable="false" android:focusable="false" android:scaleType="matrix" />
-            <!-- Foreground overlay: does not consume a layout row or resize the artwork. -->
-            <LinearLayout android:id="@+id/layoutUpgradeProgress" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:layout_gravity="bottom|center_horizontal" android:layout_marginBottom="6dp"
-                android:background="@drawable/bg_inner_frame" android:gravity="center_vertical" android:orientation="horizontal"
-                android:layoutDirection="ltr" android:paddingHorizontal="3dp" android:paddingVertical="1dp" android:visibility="gone">
-                <ProgressBar android:id="@+id/pbUpgrade" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="38dp" android:layout_height="4dp" android:progressTint="#F4D03F" android:progressBackgroundTint="#555555" android:max="100" />
-                <TextView android:id="@+id/tvUpgradeTimer" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="2dp" android:includeFontPadding="false" android:maxLines="1" android:textDirection="ltr" android:textColor="#FFFFFF" android:textSize="8sp" android:textStyle="bold" />
-            </LinearLayout>
-        </com.zeekoltd.breakthethrones.CityBuildingArtworkLayer>
-        <com.zeekoltd.breakthethrones.CityBuildingNameplateView
-            android:id="@+id/tvCityBuildingName" android:layout_width="wrap_content" android:layout_height="24dp"
-            android:layout_gravity="center_horizontal" android:importantForAccessibility="yes" />
+    <!-- The independent shadow is drawn by the artwork view before the sprite. -->
+    <com.zeekoltd.breakthethrones.CityBuildingImageView
+        android:id="@+id/imgBuilding" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:clickable="false" android:focusable="false" android:scaleType="matrix" />
+    <com.zeekoltd.breakthethrones.CityBuildingNameplateView
+        android:id="@+id/tvCityBuildingName" android:layout_width="wrap_content" android:layout_height="24dp"
+        android:layout_gravity="bottom|center_horizontal" android:importantForAccessibility="yes" />
+    <!-- Foreground overlays share the same artwork coordinates, without reserving rows. -->
+    <LinearLayout android:id="@+id/layoutUpgradeProgress" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:background="@drawable/bg_inner_frame" android:gravity="center_vertical" android:orientation="horizontal"
+        android:layoutDirection="ltr" android:paddingHorizontal="3dp" android:paddingVertical="1dp" android:visibility="gone">
+        <ProgressBar android:id="@+id/pbUpgrade" style="@android:style/Widget.ProgressBar.Horizontal" android:layout_width="38dp" android:layout_height="4dp" android:progressTint="#F4D03F" android:progressBackgroundTint="#555555" android:max="100" />
+        <TextView android:id="@+id/tvUpgradeTimer" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="2dp" android:includeFontPadding="false" android:maxLines="1" android:textDirection="ltr" android:textColor="#FFFFFF" android:textSize="8sp" android:textStyle="bold" />
     </LinearLayout>
     <ImageView android:id="@+id/imgCollect" android:layout_width="30dp" android:layout_height="30dp" android:layout_gravity="top|center_horizontal" android:visibility="gone" />
-</FrameLayout>
+</com.zeekoltd.breakthethrones.CityBuildingArtworkLayer>
