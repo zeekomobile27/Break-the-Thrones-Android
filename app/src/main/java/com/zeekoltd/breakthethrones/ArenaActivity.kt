@@ -36,6 +36,10 @@ import kotlin.math.pow
 import kotlin.random.Random
 
 class ArenaActivity : AppCompatActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LanguageManager.localizedContext(newBase))
+    }
+
 
     private lateinit var tvTotalGold: TextView
     private lateinit var tvTotalIron: TextView
@@ -94,6 +98,11 @@ class ArenaActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tvNavCityText)?.text = LanguageManager.tr("مدينة", "City")
         findViewById<TextView>(R.id.tvNavArenaText)?.text = LanguageManager.tr("ساحة", "Arena")
         findViewById<TextView>(R.id.tvNavBagText)?.text = LanguageManager.tr("حقيبة", "Bag")
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !isFinishing && !isDestroyed) EdgeToEdgeImmersive.apply(this)
     }
 
     override fun onResume() {
@@ -197,7 +206,7 @@ class ArenaActivity : AppCompatActivity() {
             return
         }
         
-        val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_ad_confirm)
         val btnConfirm = d.findViewById<Button>(R.id.btnConfirmAd)
         val btnCancel = d.findViewById<Button>(R.id.btnCancelAd)
@@ -230,7 +239,7 @@ class ArenaActivity : AppCompatActivity() {
             if (report.isGatherReport) {
                 isReportDialogOpen = true
                 SoundManager.playWindowOpen()
-                val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+                val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
                 d.setContentView(R.layout.dialog_game_message)
                 d.findViewById<TextView>(R.id.tvMessageTitle)?.text = report.title
                 d.findViewById<TextView>(R.id.tvMessageBody)?.text = report.message
@@ -265,7 +274,7 @@ class ArenaActivity : AppCompatActivity() {
         isReportDialogOpen = true 
         
         SoundManager.playWindowOpen()
-        val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_game_message)
         
         val tvTitle = d.findViewById<TextView>(R.id.tvMessageTitle)
@@ -485,7 +494,7 @@ class ArenaActivity : AppCompatActivity() {
 
     private fun showArenaBattleReport(damage: Long, scoreEarned: Long, dead: Long, wounded: Long, attackerDisplayPower: Long, atkBuffPercent: Int, defBuffPercent: Int, hpBuffPercent: Int) {
         SoundManager.playWindowOpen()
-        val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_game_message)
         
         val ssb = SpannableStringBuilder()
@@ -529,7 +538,7 @@ class ArenaActivity : AppCompatActivity() {
 
     fun refreshArenaUI() {
         tvTotalGold.text = formatResourceNumber(GameState.totalGold); tvTotalIron.text = formatResourceNumber(GameState.totalIron)
-        tvTotalWheat.text = formatResourceNumber(GameState.totalWheat); tvPlayerLevel.text = "Lv. ${GameState.playerLevel}"
+        tvTotalWheat.text = formatResourceNumber(GameState.totalWheat); tvPlayerLevel.text = LanguageManager.tr("مستوى ${GameState.playerLevel}", "Lv. ${GameState.playerLevel}")
         tvMainTotalPower.text = LanguageManager.tr("⚔️ القوة: ${formatResourceNumber(GameState.playerPower)}", "⚔️ Power: ${formatResourceNumber(GameState.playerPower)}")
         tvArenaScore.text = LanguageManager.tr("النقاط: ${formatResourceNumber(GameState.arenaScore)}", "Points: ${formatResourceNumber(GameState.arenaScore)}")
         
