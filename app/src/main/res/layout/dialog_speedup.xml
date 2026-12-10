@@ -27,7 +27,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="35dp"
-            android:text="تسريع الوقت"
+            android:text="@string/ui_cbdb63859a7b"
             android:textColor="#FFFFFF"
             android:textSize="24sp"
             android:textStyle="bold"
@@ -40,7 +40,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="الوقت المتبقي: 00:00:00"
+            android:text="@string/ui_9f9c5ec684a6"
             android:textColor="#F4D03F"
             android:textSize="18sp"
             android:textStyle="bold"
@@ -66,45 +66,45 @@
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="2" android:layout_marginBottom="8dp">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_5m" />
-                        <TextView android:id="@+id/tvSpeedup5mTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="5 دقائق" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvSpeedupCount5m" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الكمية: 0" android:textColor="#BDC3C7" android:textSize="12sp"/>
-                        <Button android:id="@+id/btnUseSpeedup5m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="استخدام" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvSpeedup5mTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_f2e3f67d3494" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvSpeedupCount5m" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c7428de244e0" android:textColor="#BDC3C7" android:textSize="12sp"/>
+                        <Button android:id="@+id/btnUseSpeedup5m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c28a7db3b2b7" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
                     </LinearLayout>
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_15m" />
-                        <TextView android:id="@+id/tvSpeedup15mTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="15 دقيقة" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvSpeedupCount15m" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الكمية: 0" android:textColor="#BDC3C7" android:textSize="12sp"/>
-                        <Button android:id="@+id/btnUseSpeedup15m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="استخدام" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvSpeedup15mTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_f09c523a1391" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvSpeedupCount15m" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c7428de244e0" android:textColor="#BDC3C7" android:textSize="12sp"/>
+                        <Button android:id="@+id/btnUseSpeedup15m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c28a7db3b2b7" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
                     </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="2" android:layout_marginBottom="8dp">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_30m" />
-                        <TextView android:id="@+id/tvSpeedup30mTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="30 دقيقة" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvSpeedupCount30m" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الكمية: 0" android:textColor="#BDC3C7" android:textSize="12sp"/>
-                        <Button android:id="@+id/btnUseSpeedup30m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="استخدام" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvSpeedup30mTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_f78f0bb20019" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvSpeedupCount30m" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c7428de244e0" android:textColor="#BDC3C7" android:textSize="12sp"/>
+                        <Button android:id="@+id/btnUseSpeedup30m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c28a7db3b2b7" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
                     </LinearLayout>
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_1h" />
-                        <TextView android:id="@+id/tvSpeedup1hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ساعة واحدة" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvSpeedupCount1h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الكمية: 0" android:textColor="#BDC3C7" android:textSize="12sp"/>
-                        <Button android:id="@+id/btnUseSpeedup1h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="استخدام" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvSpeedup1hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_21f04d261b10" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvSpeedupCount1h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c7428de244e0" android:textColor="#BDC3C7" android:textSize="12sp"/>
+                        <Button android:id="@+id/btnUseSpeedup1h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c28a7db3b2b7" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
                     </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="2">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_2h" />
-                        <TextView android:id="@+id/tvSpeedup2hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ساعتين" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvSpeedupCount2h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الكمية: 0" android:textColor="#BDC3C7" android:textSize="12sp"/>
-                        <Button android:id="@+id/btnUseSpeedup2h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="استخدام" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvSpeedup2hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_cceff1700b48" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvSpeedupCount2h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c7428de244e0" android:textColor="#BDC3C7" android:textSize="12sp"/>
+                        <Button android:id="@+id/btnUseSpeedup2h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c28a7db3b2b7" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
                     </LinearLayout>
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_8h" />
-                        <TextView android:id="@+id/tvSpeedup8hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="8 ساعات" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvSpeedupCount8h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الكمية: 0" android:textColor="#BDC3C7" android:textSize="12sp"/>
-                        <Button android:id="@+id/btnUseSpeedup8h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="استخدام" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvSpeedup8hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_b4f7bb11da89" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvSpeedupCount8h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c7428de244e0" android:textColor="#BDC3C7" android:textSize="12sp"/>
+                        <Button android:id="@+id/btnUseSpeedup8h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c28a7db3b2b7" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
                     </LinearLayout>
                 </LinearLayout>
 
@@ -117,7 +117,7 @@
             android:layout_height="45dp"
             android:layout_marginBottom="25dp"
             android:background="@drawable/bg_btn_gold_border"
-            android:text="مغادرة"
+            android:text="@string/ui_124cf368f5f3"
             android:textColor="#FFFFFF"
             android:textSize="14sp"
             android:textStyle="bold"

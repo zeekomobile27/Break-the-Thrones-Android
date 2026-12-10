@@ -28,7 +28,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="35dp"
             android:gravity="center"
-            android:text="المتجر"
+            android:text="@string/ui_5243555dd2b4"
             android:textColor="#FFFFFF"
             android:textSize="22sp"
             android:textStyle="bold"
@@ -54,155 +54,155 @@
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="2" android:layout_marginBottom="8dp">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_castle_pyramid"/>
-                        <TextView android:id="@+id/tvPyramidLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="زينة الهرم" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvPyramidLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_13fd2d57d033" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
                         <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginTop="4dp">
                             <ImageView android:layout_width="16dp" android:layout_height="16dp" android:src="@drawable/ic_resource_gold"/>
                             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="500K" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:layout_marginStart="4dp"/>
                         </LinearLayout>
-                        <Button android:id="@+id/btnBuyPyramid" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="شراء" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
+                        <Button android:id="@+id/btnBuyPyramid" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c48e5f785436" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
                     </LinearLayout>
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_castle_peacock"/>
-                        <TextView android:id="@+id/tvPeacockLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الطاؤوس" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvPeacockLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_934844488b40" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
                         <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginTop="4dp">
                             <ImageView android:layout_width="16dp" android:layout_height="16dp" android:src="@drawable/ic_resource_gold"/>
                             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="1.5M" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:layout_marginStart="4dp"/>
                         </LinearLayout>
-                        <Button android:id="@+id/btnBuyPeacock" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="شراء" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
+                        <Button android:id="@+id/btnBuyPeacock" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c48e5f785436" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
                     </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="2" android:layout_marginBottom="8dp">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_castle_diamond"/>
-                        <TextView android:id="@+id/tvDiamondLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الألماس" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvDiamondLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_0cb8f7d4f251" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
                         <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginTop="4dp">
                             <ImageView android:layout_width="16dp" android:layout_height="16dp" android:src="@drawable/ic_resource_gold"/>
                             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="3.0M" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:layout_marginStart="4dp"/>
                         </LinearLayout>
-                        <Button android:id="@+id/btnBuyDiamond" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="شراء" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
+                        <Button android:id="@+id/btnBuyDiamond" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c48e5f785436" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
                     </LinearLayout>
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_5m" />
-                        <TextView android:id="@+id/tvSpeedup5mLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="تسريع (5 دقائق)" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvSpeedup5mLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_3f3d07c1163b" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
                         <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginTop="4dp">
                             <ImageView android:layout_width="16dp" android:layout_height="16dp" android:src="@drawable/ic_resource_gold"/>
                             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="1K" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:layout_marginStart="4dp"/>
                         </LinearLayout>
-                        <Button android:id="@+id/btnBuySpeedup5m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="شراء" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
+                        <Button android:id="@+id/btnBuySpeedup5m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c48e5f785436" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
                     </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="2" android:layout_marginBottom="8dp">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_15m"/>
-                        <TextView android:id="@+id/tvSpeedup15mLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="تسريع (15 دقيقة)" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvSpeedup15mLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_cf9244121a7e" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
                         <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginTop="4dp">
                             <ImageView android:layout_width="16dp" android:layout_height="16dp" android:src="@drawable/ic_resource_gold"/>
                             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="3K" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:layout_marginStart="4dp"/>
                         </LinearLayout>
-                        <Button android:id="@+id/btnBuySpeedup15m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="شراء" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
+                        <Button android:id="@+id/btnBuySpeedup15m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c48e5f785436" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
                     </LinearLayout>
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_30m"/>
-                        <TextView android:id="@+id/tvSpeedup30mBuyLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="تسريع (30 دقيقة)" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvSpeedup30mBuyLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_9487fee2117b" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
                         <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginTop="4dp">
                             <ImageView android:layout_width="16dp" android:layout_height="16dp" android:src="@drawable/ic_resource_gold"/>
                             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="5K" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:layout_marginStart="4dp"/>
                         </LinearLayout>
-                        <Button android:id="@+id/btnBuySpeedup30m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="شراء" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
+                        <Button android:id="@+id/btnBuySpeedup30m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c48e5f785436" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
                     </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="2" android:layout_marginBottom="8dp">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_1h"/>
-                        <TextView android:id="@+id/tvSpeedup1hLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="تسريع (ساعة)" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvSpeedup1hLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c43172204fe5" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
                         <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginTop="4dp">
                             <ImageView android:layout_width="16dp" android:layout_height="16dp" android:src="@drawable/ic_resource_gold"/>
                             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="15K" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:layout_marginStart="4dp"/>
                         </LinearLayout>
-                        <Button android:id="@+id/btnBuySpeedup1h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="شراء" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
+                        <Button android:id="@+id/btnBuySpeedup1h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c48e5f785436" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
                     </LinearLayout>
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_2h"/>
-                        <TextView android:id="@+id/tvSpeedup2hLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="تسريع (ساعتين)" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvSpeedup2hLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_b03b24c7cf99" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
                         <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginTop="4dp">
                             <ImageView android:layout_width="16dp" android:layout_height="16dp" android:src="@drawable/ic_resource_gold"/>
                             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="28K" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:layout_marginStart="4dp"/>
                         </LinearLayout>
-                        <Button android:id="@+id/btnBuySpeedup2h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="شراء" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
+                        <Button android:id="@+id/btnBuySpeedup2h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c48e5f785436" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
                     </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="2" android:layout_marginBottom="8dp">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_8h"/>
-                        <TextView android:id="@+id/tvSpeedup8hLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="تسريع (8 ساعات)" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvSpeedup8hLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_ab7fda7ee2f6" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
                         <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginTop="4dp">
                             <ImageView android:layout_width="16dp" android:layout_height="16dp" android:src="@drawable/ic_resource_gold"/>
                             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="100K" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:layout_marginStart="4dp"/>
                         </LinearLayout>
-                        <Button android:id="@+id/btnBuySpeedup8h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="شراء" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
+                        <Button android:id="@+id/btnBuySpeedup8h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c48e5f785436" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
                     </LinearLayout>
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_30m"/>
-                        <TextView android:id="@+id/tvAdSpeedupLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="تسريع (30 دقيقة)" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvFree1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مجانًا" android:textColor="#2ECC71" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnAdSpeedup" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="إعلان" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:drawableStart="@drawable/ic_ui_ad_video" android:paddingStart="12dp" android:paddingEnd="12dp" android:gravity="center"/>
+                        <TextView android:id="@+id/tvAdSpeedupLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_9487fee2117b" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvFree1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_fb97e075faae" android:textColor="#2ECC71" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnAdSpeedup" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_8158136353ec" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:drawableStart="@drawable/ic_ui_ad_video" android:paddingStart="12dp" android:paddingEnd="12dp" android:gravity="center"/>
                     </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="2" android:layout_marginBottom="8dp">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_resource_gold"/>
-                        <TextView android:id="@+id/tvAdGoldLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="100K ذهب" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvFree2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مجانًا" android:textColor="#2ECC71" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnAdGold" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="إعلان" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:drawableStart="@drawable/ic_ui_ad_video" android:paddingStart="12dp" android:paddingEnd="12dp" android:gravity="center"/>
+                        <TextView android:id="@+id/tvAdGoldLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_dde5f94bfded" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvFree2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_fb97e075faae" android:textColor="#2ECC71" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnAdGold" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_8158136353ec" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:drawableStart="@drawable/ic_ui_ad_video" android:paddingStart="12dp" android:paddingEnd="12dp" android:gravity="center"/>
                     </LinearLayout>
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_resource_iron"/>
-                        <TextView android:id="@+id/tvAdIronLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="500K حديد" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvFree3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مجانًا" android:textColor="#2ECC71" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnAdIron" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="إعلان" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:drawableStart="@drawable/ic_ui_ad_video" android:paddingStart="12dp" android:paddingEnd="12dp" android:gravity="center"/>
+                        <TextView android:id="@+id/tvAdIronLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_8064ba645022" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvFree3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_fb97e075faae" android:textColor="#2ECC71" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnAdIron" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_8158136353ec" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:drawableStart="@drawable/ic_ui_ad_video" android:paddingStart="12dp" android:paddingEnd="12dp" android:gravity="center"/>
                     </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="2" android:layout_marginBottom="8dp">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_resource_wheat"/>
-                        <TextView android:id="@+id/tvAdWheatLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="500K قمح" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvFree4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مجانًا" android:textColor="#2ECC71" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnAdWheat" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="إعلان" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:drawableStart="@drawable/ic_ui_ad_video" android:paddingStart="12dp" android:paddingEnd="12dp" android:gravity="center"/>
+                        <TextView android:id="@+id/tvAdWheatLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_fdcca6f5fb8b" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvFree4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_fb97e075faae" android:textColor="#2ECC71" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnAdWheat" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_8158136353ec" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:drawableStart="@drawable/ic_ui_ad_video" android:paddingStart="12dp" android:paddingEnd="12dp" android:gravity="center"/>
                     </LinearLayout>
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_menu_bag"/>
-                        <TextView android:id="@+id/tvAdBoxLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="صندوق مواد" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvFree5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مجانًا" android:textColor="#2ECC71" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnAdMaterialBox" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="إعلان" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:drawableStart="@drawable/ic_ui_ad_video" android:paddingStart="12dp" android:paddingEnd="12dp" android:gravity="center"/>
+                        <TextView android:id="@+id/tvAdBoxLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_756b1ecbb9f8" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvFree5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_fb97e075faae" android:textColor="#2ECC71" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnAdMaterialBox" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_8158136353ec" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:drawableStart="@drawable/ic_ui_ad_video" android:paddingStart="12dp" android:paddingEnd="12dp" android:gravity="center"/>
                     </LinearLayout>
                 </LinearLayout>
                 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="2" android:layout_marginBottom="8dp">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_menu_store"/>
-                        <TextView android:id="@+id/tvAdRandomLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="صندوق الحظ" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvFree6" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مجانًا" android:textColor="#2ECC71" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnAdRandomBox" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="إعلان" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:drawableStart="@drawable/ic_ui_ad_video" android:paddingStart="12dp" android:paddingEnd="12dp" android:gravity="center"/>
+                        <TextView android:id="@+id/tvAdRandomLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_625006c4f181" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvFree6" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_fb97e075faae" android:textColor="#2ECC71" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnAdRandomBox" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_8158136353ec" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:drawableStart="@drawable/ic_ui_ad_video" android:paddingStart="12dp" android:paddingEnd="12dp" android:gravity="center"/>
                     </LinearLayout>
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_item_legend_medal"/>
-                        <TextView android:id="@+id/tvAdMedalLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="دعوة ملكية" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvFree7" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مجانًا" android:textColor="#2ECC71" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnAdMedal" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="إعلان" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:drawableStart="@drawable/ic_ui_ad_video" android:paddingStart="12dp" android:paddingEnd="12dp" android:gravity="center"/>
+                        <TextView android:id="@+id/tvAdMedalLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_3164b6e4392d" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvFree7" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_fb97e075faae" android:textColor="#2ECC71" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnAdMedal" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_8158136353ec" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" android:drawableStart="@drawable/ic_ui_ad_video" android:paddingStart="12dp" android:paddingEnd="12dp" android:gravity="center"/>
                     </LinearLayout>
                 </LinearLayout>
 
@@ -215,7 +215,7 @@
             android:layout_height="45dp"
             android:layout_marginBottom="25dp"
             android:background="@drawable/bg_btn_gold_border"
-            android:text="إغلاق المتجر"
+            android:text="@string/ui_0911520462d0"
             android:textColor="#FFFFFF"
             android:textSize="16sp"
             android:textStyle="bold"

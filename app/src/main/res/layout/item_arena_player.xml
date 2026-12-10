@@ -24,7 +24,7 @@
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:layout_marginStart="15dp"
-        android:text="اسم اللاعب"
+        android:text="@string/ui_abcd8bc8dda7"
         android:textColor="#FFFFFF"
         android:textSize="14sp"
         android:textStyle="bold"/>

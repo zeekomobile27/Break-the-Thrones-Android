@@ -28,7 +28,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="25dp"
-            android:text="التقرير 📜"
+            android:text="@string/ui_9ab8a7c2e2cb"
             android:textColor="#F4D03F"
             android:textSize="20sp"
             android:textStyle="bold"
@@ -70,7 +70,7 @@
                         android:id="@+id/tvReportResult"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="انتصار!"
+                        android:text="@string/ui_b7ef0bfe479a"
                         android:textColor="#2ECC71"
                         android:textSize="22sp"
                         android:textStyle="bold"
@@ -80,7 +80,7 @@
                         android:id="@+id/tvReportRounds"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="عدد الجولات: 5"
+                        android:text="@string/ui_99a7b419dae6"
                         android:textColor="#BDC3C7"
                         android:textSize="12sp"
                         android:textStyle="bold"
@@ -128,12 +128,12 @@
                         android:layout_marginEnd="5dp"
                         android:padding="8dp">
                         
-                        <TextView android:id="@+id/tvMyTroopsHeader" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="قواتك" android:textColor="#F4D03F" android:textStyle="bold" android:textSize="14sp" android:gravity="center" android:layout_marginBottom="8dp"/>
-                        <TextView android:id="@+id/tvMyTotalPower" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="القوات: 0" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
-                        <TextView android:id="@+id/tvMyAttack" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="الهجوم: 0" android:textColor="#E67E22" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
-                        <TextView android:id="@+id/tvMyDefense" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="الدفاع: 0" android:textColor="#3498DB" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
-                        <TextView android:id="@+id/tvMyHp" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="الصحة: 0" android:textColor="#2ECC71" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
-                        <TextView android:id="@+id/tvMyDamage" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="الضرر بالعدو: 0" android:textColor="#E74C3C" android:textSize="11sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvMyTroopsHeader" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_b6cd0b337a4a" android:textColor="#F4D03F" android:textStyle="bold" android:textSize="14sp" android:gravity="center" android:layout_marginBottom="8dp"/>
+                        <TextView android:id="@+id/tvMyTotalPower" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_341705df4b46" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
+                        <TextView android:id="@+id/tvMyAttack" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_debe51326a18" android:textColor="#E67E22" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
+                        <TextView android:id="@+id/tvMyDefense" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_70fc4d471601" android:textColor="#3498DB" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
+                        <TextView android:id="@+id/tvMyHp" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_ffa7f8886266" android:textColor="#2ECC71" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
+                        <TextView android:id="@+id/tvMyDamage" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_3cefbf5475a0" android:textColor="#E74C3C" android:textSize="11sp" android:textStyle="bold"/>
                     </LinearLayout>
 
                     <LinearLayout
@@ -145,12 +145,12 @@
                         android:layout_marginStart="5dp"
                         android:padding="8dp">
                         
-                        <TextView android:id="@+id/tvEnemyNameHeader" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="العدو" android:textColor="#E74C3C" android:textStyle="bold" android:textSize="14sp" android:gravity="center" android:layout_marginBottom="8dp"/>
-                        <TextView android:id="@+id/tvEnemyTotalPower" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="القوات: 0" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
-                        <TextView android:id="@+id/tvEnemyAttack" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="الهجوم: 0" android:textColor="#E67E22" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
-                        <TextView android:id="@+id/tvEnemyDefense" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="الدفاع: 0" android:textColor="#3498DB" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
-                        <TextView android:id="@+id/tvEnemyHp" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="الصحة: 0" android:textColor="#2ECC71" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
-                        <TextView android:id="@+id/tvEnemyDamage" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="الضرر بك: 0" android:textColor="#E74C3C" android:textSize="11sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvEnemyNameHeader" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_5f75618e5c6c" android:textColor="#E74C3C" android:textStyle="bold" android:textSize="14sp" android:gravity="center" android:layout_marginBottom="8dp"/>
+                        <TextView android:id="@+id/tvEnemyTotalPower" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_341705df4b46" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
+                        <TextView android:id="@+id/tvEnemyAttack" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_debe51326a18" android:textColor="#E67E22" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
+                        <TextView android:id="@+id/tvEnemyDefense" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_70fc4d471601" android:textColor="#3498DB" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
+                        <TextView android:id="@+id/tvEnemyHp" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_ffa7f8886266" android:textColor="#2ECC71" android:textSize="11sp" android:textStyle="bold" android:layout_marginBottom="4dp"/>
+                        <TextView android:id="@+id/tvEnemyDamage" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_cec7c5a590d9" android:textColor="#E74C3C" android:textSize="11sp" android:textStyle="bold"/>
                     </LinearLayout>
                 </LinearLayout>
 
@@ -162,14 +162,14 @@
                     android:layout_marginBottom="10dp"
                     android:padding="5dp">
                     
-                    <TextView android:id="@+id/tvMyTroopsDetailsHeader" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="تفاصيل قواتك" android:textColor="#F4D03F" android:textSize="14sp" android:textStyle="bold" android:gravity="center" android:layout_marginBottom="5dp"/>
+                    <TextView android:id="@+id/tvMyTroopsDetailsHeader" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_49e5f16a60b7" android:textColor="#F4D03F" android:textSize="14sp" android:textStyle="bold" android:gravity="center" android:layout_marginBottom="5dp"/>
                     
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="5" android:background="#40000000" android:padding="4dp">
-                        <TextView android:id="@+id/tvMyColClass" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.2" android:text="الفئة" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
-                        <TextView android:id="@+id/tvMyColCount" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="العدد" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
-                        <TextView android:id="@+id/tvMyColSurvived" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="0.9" android:text="ناجون" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
-                        <TextView android:id="@+id/tvMyColWounded" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="جرحى" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
-                        <TextView android:id="@+id/tvMyColDead" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="0.9" android:text="قتلى" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
+                        <TextView android:id="@+id/tvMyColClass" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.2" android:text="@string/ui_59de6a8f17f5" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
+                        <TextView android:id="@+id/tvMyColCount" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/ui_a82c1974096b" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
+                        <TextView android:id="@+id/tvMyColSurvived" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="0.9" android:text="@string/ui_9bd32e98e9cd" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
+                        <TextView android:id="@+id/tvMyColWounded" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/ui_4d5c5fc51370" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
+                        <TextView android:id="@+id/tvMyColDead" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="0.9" android:text="@string/ui_32fe0fa99a45" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
                     </LinearLayout>
                     
                     <LinearLayout
@@ -186,14 +186,14 @@
                     android:background="@drawable/bg_inner_frame"
                     android:padding="5dp">
                     
-                    <TextView android:id="@+id/tvEnemyTroopsHeader" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="تفاصيل قوات العدو" android:textColor="#E74C3C" android:textSize="14sp" android:textStyle="bold" android:gravity="center" android:layout_marginBottom="5dp"/>
+                    <TextView android:id="@+id/tvEnemyTroopsHeader" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/ui_f4ae8dcbdc3b" android:textColor="#E74C3C" android:textSize="14sp" android:textStyle="bold" android:gravity="center" android:layout_marginBottom="5dp"/>
                     
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="5" android:background="#40000000" android:padding="4dp">
-                        <TextView android:id="@+id/tvEnemyColClass" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.2" android:text="الفئة" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
-                        <TextView android:id="@+id/tvEnemyColCount" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="العدد" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
-                        <TextView android:id="@+id/tvEnemyColSurvived" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="0.9" android:text="ناجون" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
-                        <TextView android:id="@+id/tvEnemyColWounded" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="جرحى" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
-                        <TextView android:id="@+id/tvEnemyColDead" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="0.9" android:text="قتلى" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
+                        <TextView android:id="@+id/tvEnemyColClass" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1.2" android:text="@string/ui_59de6a8f17f5" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
+                        <TextView android:id="@+id/tvEnemyColCount" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/ui_a82c1974096b" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
+                        <TextView android:id="@+id/tvEnemyColSurvived" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="0.9" android:text="@string/ui_9bd32e98e9cd" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
+                        <TextView android:id="@+id/tvEnemyColWounded" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/ui_4d5c5fc51370" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
+                        <TextView android:id="@+id/tvEnemyColDead" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="0.9" android:text="@string/ui_32fe0fa99a45" android:textColor="#BDC3C7" android:textSize="10sp" android:textStyle="bold" android:gravity="center"/>
                     </LinearLayout>
                     
                     <LinearLayout
@@ -212,7 +212,7 @@
             android:layout_height="40dp"
             android:layout_marginBottom="25dp"
             android:background="@drawable/bg_btn_gold_border"
-            android:text="مغادرة"
+            android:text="@string/ui_124cf368f5f3"
             android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold"

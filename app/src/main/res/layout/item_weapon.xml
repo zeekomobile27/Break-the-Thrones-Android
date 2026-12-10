@@ -27,7 +27,7 @@
             android:id="@+id/tvWeaponName"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="اسم السلاح"
+            android:text="@string/ui_5f44e3f01806"
             android:textColor="#F4D03F"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -36,7 +36,7 @@
             android:id="@+id/tvWeaponPower"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="قوة الفيلق: +0"
+            android:text="@string/ui_4d7952b2c0df"
             android:textColor="#2ECC71"
             android:textSize="11sp"
             android:layout_marginTop="2dp"/>
@@ -45,7 +45,7 @@
             android:id="@+id/tvWeaponCost"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="التكلفة: 0 حديد + 0 ذهب"
+            android:text="@string/ui_d3166d00e53c"
             android:textColor="#BDC3C7"
             android:textSize="10sp"
             android:layout_marginTop="2dp"/>
@@ -56,7 +56,7 @@
         android:layout_width="75dp"
         android:layout_height="35dp"
         android:background="@drawable/bg_btn_gold_border"
-        android:text="صناعة"
+        android:text="@string/ui_d14bf2a7da40"
         android:textColor="#FFFFFF"
         android:textSize="10sp"
         android:textStyle="bold"

@@ -27,7 +27,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="35dp"
-            android:text="الامتيازات الملكية (VIP)"
+            android:text="@string/ui_38a6a73f9282"
             android:textColor="#F4D03F"
             android:textSize="22sp"
             android:textStyle="bold"
@@ -39,7 +39,7 @@
             android:id="@+id/tvVipStatusDialog"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="حالة الـ VIP: غير مفعل"
+            android:text="@string/ui_b513583cfb2a"
             android:textColor="#FF5252"
             android:textSize="14sp"
             android:textStyle="bold"
@@ -72,35 +72,35 @@
                     android:padding="10dp"
                     android:layout_marginBottom="15dp">
                     
-                    <TextView android:id="@+id/tvVipFeaturesTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="✨ مميزات التفعيل:" android:textColor="#F4D03F" android:textSize="14sp" android:textStyle="bold" android:layout_marginBottom="8dp"/>
-                    <TextView android:id="@+id/tvVipFeature1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="1. تسريع الجمع بنسبة 25%" android:textColor="#FFFFFF" android:textSize="12sp" android:layout_marginBottom="4dp"/>
-                    <TextView android:id="@+id/tvVipFeature2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="2. خصم 20% من وقت البناء والتدريب" android:textColor="#FFFFFF" android:textSize="12sp" android:layout_marginBottom="4dp"/>
-                    <TextView android:id="@+id/tvVipFeature3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="3. تفعيل رفع الصورة الخاصة من المعرض" android:textColor="#FFFFFF" android:textSize="12sp"/>
+                    <TextView android:id="@+id/tvVipFeaturesTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c05337315f58" android:textColor="#F4D03F" android:textSize="14sp" android:textStyle="bold" android:layout_marginBottom="8dp"/>
+                    <TextView android:id="@+id/tvVipFeature1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_8ce51774c255" android:textColor="#FFFFFF" android:textSize="12sp" android:layout_marginBottom="4dp"/>
+                    <TextView android:id="@+id/tvVipFeature2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_5995cbad3753" android:textColor="#FFFFFF" android:textSize="12sp" android:layout_marginBottom="4dp"/>
+                    <TextView android:id="@+id/tvVipFeature3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_158f8a521ffb" android:textColor="#FFFFFF" android:textSize="12sp"/>
                 </LinearLayout>
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="2" android:layout_marginBottom="8dp">
                     
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="50dp" android:layout_height="50dp" android:src="@drawable/ic_vip_crown"/> 
-                        <TextView android:id="@+id/tvVip8hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="VIP 8 ساعات" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="6dp"/>
-                        <TextView android:id="@+id/tvCountVip8h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="المملوك: 0" android:textColor="#BDC3C7" android:textSize="11sp"/>
-                        <Button android:id="@+id/btnUseVip8h" android:layout_width="match_parent" android:layout_height="35dp" android:layout_marginTop="8dp" android:layout_marginHorizontal="10dp" android:background="@drawable/bg_btn_gold_border" android:text="شراء 200K" android:textColor="#F4D03F" android:textSize="10sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
+                        <TextView android:id="@+id/tvVip8hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_36582a2d06d5" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="6dp"/>
+                        <TextView android:id="@+id/tvCountVip8h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_72d83ef53eae" android:textColor="#BDC3C7" android:textSize="11sp"/>
+                        <Button android:id="@+id/btnUseVip8h" android:layout_width="match_parent" android:layout_height="35dp" android:layout_marginTop="8dp" android:layout_marginHorizontal="10dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_365a5faf5720" android:textColor="#F4D03F" android:textSize="10sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
                     </LinearLayout>
                     
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="50dp" android:layout_height="50dp" android:src="@drawable/ic_vip_crown"/>
-                        <TextView android:id="@+id/tvVip24hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="VIP 24 ساعة" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="6dp"/>
-                        <TextView android:id="@+id/tvCountVip24h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="المملوك: 0" android:textColor="#BDC3C7" android:textSize="11sp"/>
-                        <Button android:id="@+id/btnUseVip24h" android:layout_width="match_parent" android:layout_height="35dp" android:layout_marginTop="8dp" android:layout_marginHorizontal="10dp" android:background="@drawable/bg_btn_gold_border" android:text="شراء 500K" android:textColor="#F4D03F" android:textSize="10sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
+                        <TextView android:id="@+id/tvVip24hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_1a37fc2c6f42" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="6dp"/>
+                        <TextView android:id="@+id/tvCountVip24h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_72d83ef53eae" android:textColor="#BDC3C7" android:textSize="11sp"/>
+                        <Button android:id="@+id/btnUseVip24h" android:layout_width="match_parent" android:layout_height="35dp" android:layout_marginTop="8dp" android:layout_marginHorizontal="10dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_e836632df976" android:textColor="#F4D03F" android:textSize="10sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
                     </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:weightSum="1" android:layout_marginBottom="8dp">
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:padding="10dp">
                         <ImageView android:layout_width="50dp" android:layout_height="50dp" android:src="@drawable/ic_vip_crown"/>
-                        <TextView android:id="@+id/tvVip7dTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="VIP 7 أيام" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="6dp"/>
-                        <TextView android:id="@+id/tvCountVip7d" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="المملوك: 0" android:textColor="#BDC3C7" android:textSize="11sp"/>
-                        <Button android:id="@+id/btnUseVip7d" android:layout_width="160dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="شراء 3M ذهب" android:textColor="#F4D03F" android:textSize="11sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
+                        <TextView android:id="@+id/tvVip7dTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_ab0202b72a5e" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="6dp"/>
+                        <TextView android:id="@+id/tvCountVip7d" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_72d83ef53eae" android:textColor="#BDC3C7" android:textSize="11sp"/>
+                        <Button android:id="@+id/btnUseVip7d" android:layout_width="160dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_1de9b3716e4e" android:textColor="#F4D03F" android:textSize="11sp" android:textStyle="bold" android:gravity="center" android:padding="0dp"/>
                     </LinearLayout>
                 </LinearLayout>
 
@@ -113,7 +113,7 @@
             android:layout_height="40dp"
             android:layout_marginBottom="20dp"
             android:background="@drawable/bg_btn_gold_border"
-            android:text="إغلاق"
+            android:text="@string/ui_5bf826c5e57c"
             android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold"

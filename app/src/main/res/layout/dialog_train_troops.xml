@@ -29,7 +29,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="35dp"
             android:gravity="center"
-            android:text="تدريب القوات"
+            android:text="@string/ui_b44fbbb24313"
             android:textColor="#F4D03F"
             android:textSize="20sp"
             android:textStyle="bold"
@@ -53,7 +53,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="15dp"
-                android:text="القوات المملوكة: 0"
+                android:text="@string/ui_26525a8d4602"
                 android:textColor="#BDC3C7"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -73,7 +73,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="الحد الأقصى: 500"
+                        android:text="@string/ui_64b6e710cb22"
                         android:textColor="#BDC3C7"
                         android:textSize="10sp"/>
                     <TextView
@@ -156,7 +156,7 @@
                         android:id="@+id/tvTier1Label"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="T1"
+                        android:text="@string/ui_e2398779d5a1"
                         android:textColor="#FFFFFF"
                         android:textSize="13sp"
                         android:textStyle="bold" />
@@ -165,7 +165,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="عادي"
+                        android:text="@string/ui_a78a0bf7fa99"
                         android:textColor="#BDC3C7"
                         android:textSize="9sp" />
                 </LinearLayout>
@@ -186,7 +186,7 @@
                         android:id="@+id/tvTier2Label"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="T2"
+                        android:text="@string/ui_f8cf5510c304"
                         android:textColor="#FFFFFF"
                         android:textSize="13sp"
                         android:textStyle="bold" />
@@ -195,7 +195,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="قوي"
+                        android:text="@string/ui_9097d3d35e05"
                         android:textColor="#BDC3C7"
                         android:textSize="9sp" />
                 </LinearLayout>
@@ -216,7 +216,7 @@
                         android:id="@+id/tvTier3Label"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="T3"
+                        android:text="@string/ui_101beb6f3fa1"
                         android:textColor="#FFFFFF"
                         android:textSize="13sp"
                         android:textStyle="bold" />
@@ -225,7 +225,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="نخبة"
+                        android:text="@string/ui_c536e0d8b2ab"
                         android:textColor="#BDC3C7"
                         android:textSize="9sp" />
                 </LinearLayout>
@@ -246,7 +246,7 @@
                         android:id="@+id/tvTier4Label"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="T4"
+                        android:text="@string/ui_0a80409abf4f"
                         android:textColor="#FFFFFF"
                         android:textSize="13sp"
                         android:textStyle="bold" />
@@ -255,7 +255,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="أسطوري"
+                        android:text="@string/ui_574e1674ebe3"
                         android:textColor="#BDC3C7"
                         android:textSize="9sp" />
                 </LinearLayout>
@@ -276,7 +276,7 @@
                         android:id="@+id/tvTier5Label"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="T5"
+                        android:text="@string/ui_a39d900d25e5"
                         android:textColor="#FFFFFF"
                         android:textSize="13sp"
                         android:textStyle="bold" />
@@ -285,7 +285,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="إمبراطوري"
+                        android:text="@string/ui_c4c733ff3bf6"
                         android:textColor="#BDC3C7"
                         android:textSize="9sp" />
                 </LinearLayout>
@@ -297,7 +297,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:layout_marginBottom="5dp"
-                android:text="قوة الوحدة: 5 | الحمولة: 10"
+                android:text="@string/ui_dde03b4145d4"
                 android:textColor="#BDC3C7"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -320,7 +320,7 @@
                 android:layout_height="45dp"
                 android:layout_marginBottom="10dp"
                 android:background="@drawable/bg_btn_gold_border"
-                android:text="تدريب فوري"
+                android:text="@string/ui_afbedf071dfd"
                 android:textColor="#FFFFFF"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -330,7 +330,7 @@
                 android:layout_width="180dp"
                 android:layout_height="45dp"
                 android:background="#00000000"
-                android:text="إغلاق"
+                android:text="@string/ui_5bf826c5e57c"
                 android:textColor="#BDC3C7"
                 android:textSize="12sp"
                 android:textStyle="bold" />

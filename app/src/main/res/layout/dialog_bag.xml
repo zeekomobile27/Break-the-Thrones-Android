@@ -28,7 +28,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="35dp"
             android:gravity="center"
-            android:text="حقيبة القائد"
+            android:text="@string/ui_d169208b0394"
             android:textColor="#FFFFFF"
             android:textSize="24sp"
             android:textStyle="bold"
@@ -60,16 +60,16 @@
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_resource_wheat"/>
-                        <TextView android:id="@+id/tvBagResBoxTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="صندوق موارد" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvBagResBox" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الكمية: 0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnUseBagResBox" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="فتح" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvBagResBoxTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_ff810aec45ee" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvBagResBox" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c7428de244e0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnUseBagResBox" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_f8a9e7d05e78" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
                     </LinearLayout>
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_resource_gold"/>
-                        <TextView android:id="@+id/tvBagGoldBoxTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="صندوق ذهب" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvBagGoldBox" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الكمية: 0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnUseBagGoldBox" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="فتح" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvBagGoldBoxTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_1a9d3184ab66" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvBagGoldBox" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c7428de244e0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnUseBagGoldBox" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_f8a9e7d05e78" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
                     </LinearLayout>
                 </LinearLayout>
 
@@ -82,16 +82,16 @@
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_5m" />
-                        <TextView android:id="@+id/tvBagSpeedup5mTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="تسريع (5 دقائق)" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvBagSpeedup5m" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الكمية: 0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnUseBagSpeedup5m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="استخدام" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvBagSpeedup5mTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_3f3d07c1163b" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvBagSpeedup5m" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c7428de244e0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnUseBagSpeedup5m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c28a7db3b2b7" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
                     </LinearLayout>
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_15m" />
-                        <TextView android:id="@+id/tvBagSpeedup15mTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="تسريع (15 دقيقة)" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvBagSpeedup15m" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الكمية: 0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnUseBagSpeedup15m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="استخدام" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvBagSpeedup15mTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_cf9244121a7e" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvBagSpeedup15m" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c7428de244e0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnUseBagSpeedup15m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c28a7db3b2b7" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
                     </LinearLayout>
                 </LinearLayout>
 
@@ -104,16 +104,16 @@
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_30m" />
-                        <TextView android:id="@+id/tvBagSpeedup30mTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="تسريع (30 دقيقة)" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvBagSpeedup30m" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الكمية: 0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnUseBagSpeedup30m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="استخدام" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvBagSpeedup30mTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_9487fee2117b" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvBagSpeedup30m" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c7428de244e0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnUseBagSpeedup30m" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c28a7db3b2b7" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
                     </LinearLayout>
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_1h" />
-                        <TextView android:id="@+id/tvBagSpeedup1hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="تسريع (ساعة)" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvBagSpeedup1h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الكمية: 0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnUseBagSpeedup1h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="استخدام" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvBagSpeedup1hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c43172204fe5" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvBagSpeedup1h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c7428de244e0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnUseBagSpeedup1h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c28a7db3b2b7" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
                     </LinearLayout>
                 </LinearLayout>
 
@@ -125,16 +125,16 @@
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginEnd="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_2h" />
-                        <TextView android:id="@+id/tvBagSpeedup2hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="تسريع (ساعتين)" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvBagSpeedup2h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الكمية: 0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnUseBagSpeedup2h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="استخدام" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvBagSpeedup2hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_b03b24c7cf99" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="14sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvBagSpeedup2h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c7428de244e0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnUseBagSpeedup2h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c28a7db3b2b7" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
                     </LinearLayout>
 
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:gravity="center" android:background="@drawable/bg_inner_frame" android:layout_marginStart="4dp" android:padding="10dp">
                         <ImageView android:layout_width="45dp" android:layout_height="45dp" android:src="@drawable/ic_speedup_8h" />
-                        <TextView android:id="@+id/tvBagSpeedup8hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="تسريع (8 ساعات)" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
-                        <TextView android:id="@+id/tvBagSpeedup8h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الكمية: 0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
-                        <Button android:id="@+id/btnUseBagSpeedup8h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="استخدام" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/tvBagSpeedup8hTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_ab7fda7ee2f6" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="4dp"/>
+                        <TextView android:id="@+id/tvBagSpeedup8h" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_c7428de244e0" android:textColor="#BDC3C7" android:textSize="12sp" android:layout_marginTop="4dp"/>
+                        <Button android:id="@+id/btnUseBagSpeedup8h" android:layout_width="100dp" android:layout_height="35dp" android:layout_marginTop="8dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_c28a7db3b2b7" android:textColor="#FFFFFF" android:textSize="10sp" android:textStyle="bold"/>
                     </LinearLayout>
                 </LinearLayout>
 
@@ -147,7 +147,7 @@
             android:layout_height="45dp"
             android:layout_marginBottom="25dp"
             android:background="@drawable/bg_btn_gold_border"
-            android:text="إغلاق"
+            android:text="@string/ui_5bf826c5e57c"
             android:textColor="#FFFFFF"
             android:textSize="14sp"
             android:textStyle="bold"

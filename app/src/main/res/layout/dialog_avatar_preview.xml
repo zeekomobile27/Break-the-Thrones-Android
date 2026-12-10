@@ -25,7 +25,7 @@
         android:layout_height="45dp"
         android:layout_marginTop="30dp"
         android:background="@drawable/bg_btn_gold_border"
-        android:text="إغلاق"
+        android:text="@string/ui_5bf826c5e57c"
         android:textColor="#FFFFFF"
         android:textSize="13sp"
         android:textStyle="bold"

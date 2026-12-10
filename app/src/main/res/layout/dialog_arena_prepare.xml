@@ -27,7 +27,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="30dp"
-            android:text="تجهيز الغزوة"
+            android:text="@string/ui_7d8dbb95a28c"
             android:textColor="#F4D03F"
             android:textSize="20sp"
             android:textStyle="bold"
@@ -51,7 +51,7 @@
                 android:id="@+id/tvFormationPower"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="قوة الفيلق: ⚔️ 0"
+                android:text="@string/ui_baa8d907d59d"
                 android:textColor="#FFFFFF"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -76,7 +76,7 @@
                     android:id="@+id/tvHeroesLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="أبطال الفيلق"
+                    android:text="@string/ui_335dcbd02a6a"
                     android:textColor="#F4D03F"
                     android:textSize="14sp"
                     android:textStyle="bold"
@@ -100,7 +100,7 @@
                         <ImageView android:id="@+id/imgHero2" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="3dp" android:visibility="gone" />
                         <LinearLayout android:id="@+id/layoutLockHero2" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center" android:background="#99000000">
                             <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@android:drawable/ic_secure" app:tint="#FF5252"/>
-                            <TextView android:id="@+id/tvLockHero2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="قلعة 5" android:textColor="#FF5252" android:textSize="9sp" android:textStyle="bold" android:layout_marginTop="2dp"/>
+                            <TextView android:id="@+id/tvLockHero2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_625ddc61fdec" android:textColor="#FF5252" android:textSize="9sp" android:textStyle="bold" android:layout_marginTop="2dp"/>
                         </LinearLayout>
                     </FrameLayout>
 
@@ -109,7 +109,7 @@
                         <ImageView android:id="@+id/imgHero3" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="3dp" android:visibility="gone" />
                         <LinearLayout android:id="@+id/layoutLockHero3" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center" android:background="#99000000">
                             <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@android:drawable/ic_secure" app:tint="#FF5252"/>
-                            <TextView android:id="@+id/tvLockHero3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="قلعة 10" android:textColor="#FF5252" android:textSize="9sp" android:textStyle="bold" android:layout_marginTop="2dp"/>
+                            <TextView android:id="@+id/tvLockHero3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_4ba49194a460" android:textColor="#FF5252" android:textSize="9sp" android:textStyle="bold" android:layout_marginTop="2dp"/>
                         </LinearLayout>
                     </FrameLayout>
 
@@ -118,7 +118,7 @@
                         <ImageView android:id="@+id/imgHero4" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="3dp" android:visibility="gone" />
                         <LinearLayout android:id="@+id/layoutLockHero4" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center" android:background="#99000000">
                             <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@android:drawable/ic_secure" app:tint="#FF5252"/>
-                            <TextView android:id="@+id/tvLockHero4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="قلعة 15" android:textColor="#FF5252" android:textSize="9sp" android:textStyle="bold" android:layout_marginTop="2dp"/>
+                            <TextView android:id="@+id/tvLockHero4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_3b733fa5d9b6" android:textColor="#FF5252" android:textSize="9sp" android:textStyle="bold" android:layout_marginTop="2dp"/>
                         </LinearLayout>
                     </FrameLayout>
                 </LinearLayout>
@@ -127,7 +127,7 @@
                     android:id="@+id/tvWeaponsLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="ترسانة الفيلق (الأسلحة)"
+                    android:text="@string/ui_ea62b5cd9e1b"
                     android:textColor="#F4D03F"
                     android:textSize="14sp"
                     android:textStyle="bold"
@@ -151,7 +151,7 @@
                         <ImageView android:id="@+id/imgWeapon2" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="3dp" android:visibility="gone" />
                         <LinearLayout android:id="@+id/layoutLockWeapon2" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center" android:background="#99000000">
                             <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@android:drawable/ic_secure" app:tint="#FF5252"/>
-                            <TextView android:id="@+id/tvLockWeapon2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="قلعة 5" android:textColor="#FF5252" android:textSize="9sp" android:textStyle="bold" android:layout_marginTop="2dp"/>
+                            <TextView android:id="@+id/tvLockWeapon2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_625ddc61fdec" android:textColor="#FF5252" android:textSize="9sp" android:textStyle="bold" android:layout_marginTop="2dp"/>
                         </LinearLayout>
                     </FrameLayout>
 
@@ -160,7 +160,7 @@
                         <ImageView android:id="@+id/imgWeapon3" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="3dp" android:visibility="gone" />
                         <LinearLayout android:id="@+id/layoutLockWeapon3" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center" android:background="#99000000">
                             <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@android:drawable/ic_secure" app:tint="#FF5252"/>
-                            <TextView android:id="@+id/tvLockWeapon3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="قلعة 10" android:textColor="#FF5252" android:textSize="9sp" android:textStyle="bold" android:layout_marginTop="2dp"/>
+                            <TextView android:id="@+id/tvLockWeapon3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_4ba49194a460" android:textColor="#FF5252" android:textSize="9sp" android:textStyle="bold" android:layout_marginTop="2dp"/>
                         </LinearLayout>
                     </FrameLayout>
 
@@ -169,7 +169,7 @@
                         <ImageView android:id="@+id/imgWeapon4" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="3dp" android:visibility="gone" />
                         <LinearLayout android:id="@+id/layoutLockWeapon4" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center" android:background="#99000000">
                             <ImageView android:layout_width="20dp" android:layout_height="20dp" android:src="@android:drawable/ic_secure" app:tint="#FF5252"/>
-                            <TextView android:id="@+id/tvLockWeapon4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="قلعة 15" android:textColor="#FF5252" android:textSize="9sp" android:textStyle="bold" android:layout_marginTop="2dp"/>
+                            <TextView android:id="@+id/tvLockWeapon4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_3b733fa5d9b6" android:textColor="#FF5252" android:textSize="9sp" android:textStyle="bold" android:layout_marginTop="2dp"/>
                         </LinearLayout>
                     </FrameLayout>
                 </LinearLayout>
@@ -180,7 +180,7 @@
                     android:id="@+id/tvSendTroopsLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="قوات الفيلق الأساسية"
+                    android:text="@string/ui_1bacc6e8c9fe"
                     android:textColor="#3498DB"
                     android:textSize="14sp"
                     android:textStyle="bold"
@@ -205,7 +205,7 @@
                         android:paddingVertical="4dp"
                         android:clickable="true"
                         android:focusable="true">
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="T1" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_e2398779d5a1" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -220,7 +220,7 @@
                         android:paddingVertical="4dp"
                         android:clickable="true"
                         android:focusable="true">
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="T2" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_f8cf5510c304" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -235,7 +235,7 @@
                         android:paddingVertical="4dp"
                         android:clickable="true"
                         android:focusable="true">
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="T3" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_101beb6f3fa1" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -250,7 +250,7 @@
                         android:paddingVertical="4dp"
                         android:clickable="true"
                         android:focusable="true">
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="T4" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_0a80409abf4f" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -265,7 +265,7 @@
                         android:paddingVertical="4dp"
                         android:clickable="true"
                         android:focusable="true">
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="T5" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_a39d900d25e5" android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold" />
                     </LinearLayout>
                 </LinearLayout>
 
@@ -275,8 +275,8 @@
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
                     android:layout_marginBottom="5dp">
-                    <TextView android:id="@+id/tvInfantryLabel" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="المشاة 🛡️" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold"/>
-                    <TextView android:id="@+id/tvPrepInfantryMax" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="متاح: 0" android:textColor="#BDC3C7" android:textSize="11sp" android:layout_marginEnd="10dp"/>
+                    <TextView android:id="@+id/tvInfantryLabel" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/ui_a735871bbd26" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold"/>
+                    <TextView android:id="@+id/tvPrepInfantryMax" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_8669eb4fc75c" android:textColor="#BDC3C7" android:textSize="11sp" android:layout_marginEnd="10dp"/>
                     <TextView android:id="@+id/tvPrepInfantrySelected" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0" android:textColor="#2ECC71" android:textSize="13sp" android:textStyle="bold"/>
                 </LinearLayout>
                 <SeekBar android:id="@+id/seekPrepInfantry" android:layout_width="match_parent" android:layout_height="wrap_content" android:progressTint="#2ECC71" android:thumbTint="#FFFFFF" android:layout_marginBottom="15dp"/>
@@ -287,8 +287,8 @@
                     android:orientation="horizontal"
                     android:gravity="center_vertical"
                     android:layout_marginBottom="5dp">
-                    <TextView android:id="@+id/tvCavalryLabel" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="الفرسان 🐎" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold"/>
-                    <TextView android:id="@+id/tvPrepCavalryMax" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="متاح: 0" android:textColor="#BDC3C7" android:textSize="11sp" android:layout_marginEnd="10dp"/>
+                    <TextView android:id="@+id/tvCavalryLabel" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/ui_7e8ad0a30706" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold"/>
+                    <TextView android:id="@+id/tvPrepCavalryMax" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_8669eb4fc75c" android:textColor="#BDC3C7" android:textSize="11sp" android:layout_marginEnd="10dp"/>
                     <TextView android:id="@+id/tvPrepCavalrySelected" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0" android:textColor="#2ECC71" android:textSize="13sp" android:textStyle="bold"/>
                 </LinearLayout>
                 <SeekBar android:id="@+id/seekPrepCavalry" android:layout_width="match_parent" android:layout_height="wrap_content" android:progressTint="#2ECC71" android:thumbTint="#FFFFFF" android:layout_marginBottom="10dp"/>
@@ -302,7 +302,7 @@
             android:layout_height="40dp"
             android:layout_marginBottom="10dp"
             android:background="@drawable/bg_btn_gold_border"
-            android:text="هجوم"
+            android:text="@string/ui_56ea95309238"
             android:textColor="#FFFFFF"
             android:textSize="14sp"
             android:textStyle="bold"
@@ -316,7 +316,7 @@
             android:layout_height="40dp"
             android:layout_marginBottom="25dp"
             android:background="#00000000"
-            android:text="إلغاء"
+            android:text="@string/ui_e776b0209b50"
             android:textColor="#BDC3C7"
             android:textSize="12sp"
             android:textStyle="bold"

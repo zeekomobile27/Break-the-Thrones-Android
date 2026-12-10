@@ -28,7 +28,7 @@
             android:layout_height="wrap_content"
             android:maxWidth="220dp"
             android:layout_marginTop="50dp"
-            android:text="خزانة الزينات"
+            android:text="@string/ui_7f4891ef6408"
             android:textColor="#FFFFFF"
             android:textSize="24sp"
             android:textStyle="bold"
@@ -62,8 +62,8 @@
                     android:gravity="center"
                     android:background="?attr/selectableItemBackground">
                     <ImageView android:layout_width="75dp" android:layout_height="75dp" android:src="@drawable/ic_castle_default" />
-                    <TextView android:id="@+id/tvSkinDefaultTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxWidth="220dp" android:text="الأساسية" android:textColor="#FFFFFF" android:textStyle="bold" android:layout_marginTop="6dp"/>
-                    <TextView android:id="@+id/tvSkinDefaultStatus" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مملوكة" android:textColor="#FFFFFF" android:textSize="13sp" />
+                    <TextView android:id="@+id/tvSkinDefaultTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxWidth="220dp" android:text="@string/ui_c908c8602af2" android:textColor="#FFFFFF" android:textStyle="bold" android:layout_marginTop="6dp"/>
+                    <TextView android:id="@+id/tvSkinDefaultStatus" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_ffe0972bdc1d" android:textColor="#FFFFFF" android:textSize="13sp" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -75,8 +75,8 @@
                     android:gravity="center"
                     android:background="?attr/selectableItemBackground">
                     <ImageView android:layout_width="75dp" android:layout_height="75dp" android:src="@drawable/ic_castle_pyramid" />
-                    <TextView android:id="@+id/tvSkinSnakeTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxWidth="220dp" android:text="الهرم العظيم" android:textColor="#FFFFFF" android:textStyle="bold" android:layout_marginTop="6dp"/>
-                    <TextView android:id="@+id/tvSkinSnake" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مقفلة" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold" />
+                    <TextView android:id="@+id/tvSkinSnakeTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxWidth="220dp" android:text="@string/ui_62bf366e3b2e" android:textColor="#FFFFFF" android:textStyle="bold" android:layout_marginTop="6dp"/>
+                    <TextView android:id="@+id/tvSkinSnake" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_f9fdf6524e22" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -96,8 +96,8 @@
                     android:gravity="center"
                     android:background="?attr/selectableItemBackground">
                     <ImageView android:layout_width="75dp" android:layout_height="75dp" android:src="@drawable/ic_castle_diamond" />
-                    <TextView android:id="@+id/tvSkinDiamondTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxWidth="220dp" android:text="الألماس" android:textColor="#FFFFFF" android:textStyle="bold" android:layout_marginTop="6dp"/>
-                    <TextView android:id="@+id/tvSkinDiamond" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مقفلة" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold" />
+                    <TextView android:id="@+id/tvSkinDiamondTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxWidth="220dp" android:text="@string/ui_0cb8f7d4f251" android:textColor="#FFFFFF" android:textStyle="bold" android:layout_marginTop="6dp"/>
+                    <TextView android:id="@+id/tvSkinDiamond" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_f9fdf6524e22" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -109,8 +109,8 @@
                     android:gravity="center"
                     android:background="?attr/selectableItemBackground">
                     <ImageView android:layout_width="75dp" android:layout_height="75dp" android:src="@drawable/ic_castle_peacock" />
-                    <TextView android:id="@+id/tvSkinPeacockTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxWidth="220dp" android:text="الطاؤوس" android:textColor="#FFFFFF" android:textStyle="bold" android:layout_marginTop="6dp"/>
-                    <TextView android:id="@+id/tvSkinPeacock" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="مقفلة" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold" />
+                    <TextView android:id="@+id/tvSkinPeacockTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxWidth="220dp" android:text="@string/ui_934844488b40" android:textColor="#FFFFFF" android:textStyle="bold" android:layout_marginTop="6dp"/>
+                    <TextView android:id="@+id/tvSkinPeacock" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_f9fdf6524e22" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>
@@ -121,7 +121,7 @@
             android:layout_height="45dp"
             android:layout_marginBottom="25dp"
             android:background="@drawable/bg_btn_gold_border"
-            android:text="إغلاق"
+            android:text="@string/ui_5bf826c5e57c"
             android:textColor="#FFFFFF"
             android:textSize="14sp"
             android:textStyle="bold"

@@ -27,7 +27,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="35dp"
-            android:text="المعرض الملكي للصور"
+            android:text="@string/ui_03a5486ea139"
             android:textColor="#F4D03F"
             android:textSize="22sp"
             android:textStyle="bold"
@@ -55,7 +55,7 @@
                     android:id="@+id/tvDefaultAvatarLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="الصورة الأساسية (مجانية)"
+                    android:text="@string/ui_5d90d1c8f3e1"
                     android:textColor="#BDC3C7"
                     android:textSize="13sp"
                     android:textStyle="bold"
@@ -91,7 +91,7 @@
                             android:src="@drawable/ic_user_frame" />
                     </FrameLayout>
                     
-                    <TextView android:id="@+id/tvDefaultAvatarName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="القائد الأساسي" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="6dp"/>
+                    <TextView android:id="@+id/tvDefaultAvatarName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_7d50522e8eef" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="12sp" android:layout_marginTop="6dp"/>
                     
                     <androidx.appcompat.widget.AppCompatButton
                         android:id="@+id/btnUseDefaultAvatar"
@@ -99,7 +99,7 @@
                         android:layout_height="32dp"
                         android:layout_marginTop="8dp"
                         android:background="@drawable/bg_btn_gold_border"
-                        android:text="اختيار"
+                        android:text="@string/ui_e08ca265fdea"
                         android:textColor="#FFFFFF"
                         android:textSize="10sp"
                         android:textStyle="bold"
@@ -117,7 +117,7 @@
                     android:layout_height="45dp"
                     android:layout_marginBottom="15dp"
                     android:background="@drawable/bg_btn_gold_border"
-                    android:text="🖼️ اختيار من المعرض (VIP)"
+                    android:text="@string/ui_6c6202279209"
                     android:textColor="#2ECC71"
                     android:textSize="12sp"
                     android:textStyle="bold"
@@ -134,7 +134,7 @@
                     android:id="@+id/tvPremiumAvatarsLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="الصور النادرة (شراء دائم)"
+                    android:text="@string/ui_d26191e0913a"
                     android:textColor="#F4D03F"
                     android:textSize="13sp"
                     android:textStyle="bold"
@@ -154,14 +154,14 @@
                             </androidx.cardview.widget.CardView>
                             <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/ic_user_frame" />
                         </FrameLayout>
-                        <TextView android:id="@+id/tvAvatarKingName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="السلطان" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="6dp"/>
+                        <TextView android:id="@+id/tvAvatarKingName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_4ea2a4bee231" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="6dp"/>
                         <androidx.appcompat.widget.AppCompatButton
                             android:id="@+id/btnBuyAvatarKing"
                             android:layout_width="100dp"
                             android:layout_height="32dp"
                             android:layout_marginTop="8dp"
                             android:background="@drawable/bg_btn_gold_border"
-                            android:text="50K ذهب"
+                            android:text="@string/ui_c7f47854d3f0"
                             android:textColor="#F4D03F"
                             android:textSize="10sp"
                             android:textStyle="bold"
@@ -180,14 +180,14 @@
                             </androidx.cardview.widget.CardView>
                             <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/ic_user_frame" />
                         </FrameLayout>
-                        <TextView android:id="@+id/tvAvatarKnightName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الفارس" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="6dp"/>
+                        <TextView android:id="@+id/tvAvatarKnightName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_6bc1926648e3" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="6dp"/>
                         <androidx.appcompat.widget.AppCompatButton
                             android:id="@+id/btnBuyAvatarKnight"
                             android:layout_width="100dp"
                             android:layout_height="32dp"
                             android:layout_marginTop="8dp"
                             android:background="@drawable/bg_btn_gold_border"
-                            android:text="50K ذهب"
+                            android:text="@string/ui_c7f47854d3f0"
                             android:textColor="#F4D03F"
                             android:textSize="10sp"
                             android:textStyle="bold"
@@ -214,14 +214,14 @@
                             </androidx.cardview.widget.CardView>
                             <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/ic_user_frame" />
                         </FrameLayout>
-                        <TextView android:id="@+id/tvAvatarAssassinName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الأميرة" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="6dp"/>
+                        <TextView android:id="@+id/tvAvatarAssassinName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_e7b374678d71" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="6dp"/>
                         <androidx.appcompat.widget.AppCompatButton
                             android:id="@+id/btnBuyAvatarAssassin"
                             android:layout_width="100dp"
                             android:layout_height="32dp"
                             android:layout_marginTop="8dp"
                             android:background="@drawable/bg_btn_gold_border"
-                            android:text="50K ذهب"
+                            android:text="@string/ui_c7f47854d3f0"
                             android:textColor="#F4D03F"
                             android:textSize="10sp"
                             android:textStyle="bold"
@@ -240,14 +240,14 @@
                             </androidx.cardview.widget.CardView>
                             <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/ic_user_frame" />
                         </FrameLayout>
-                        <TextView android:id="@+id/tvAvatarEmperorName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="الإمبراطور" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="6dp"/>
+                        <TextView android:id="@+id/tvAvatarEmperorName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ui_28320f28f8c4" android:textColor="#FFFFFF" android:textStyle="bold" android:textSize="13sp" android:layout_marginTop="6dp"/>
                         <androidx.appcompat.widget.AppCompatButton
                             android:id="@+id/btnBuyAvatarEmperor"
                             android:layout_width="100dp"
                             android:layout_height="32dp"
                             android:layout_marginTop="8dp"
                             android:background="@drawable/bg_btn_gold_border"
-                            android:text="50K ذهب"
+                            android:text="@string/ui_c7f47854d3f0"
                             android:textColor="#F4D03F"
                             android:textSize="10sp"
                             android:textStyle="bold"
@@ -269,7 +269,7 @@
             android:layout_height="45dp"
             android:layout_marginBottom="25dp"
             android:background="@drawable/bg_btn_gold_border"
-            android:text="إغلاق"
+            android:text="@string/ui_5bf826c5e57c"
             android:textColor="#FFFFFF"
             android:textSize="12sp"
             android:textStyle="bold"
