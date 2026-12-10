@@ -140,11 +140,11 @@ class MainActivity : AppCompatActivity() {
         if (gameInitialized || gameInitStarted || isFinishing || isDestroyed) return
         gameInitStarted = true
         val before = PlayerSaveStorage.localIdentity(this)
-        FirebaseAccountRepository.currentUser(this)?.takeIf { FirebaseAccountRepository.isGoogleAccount(it) }?.let { PlayerSaveStorage.recordGuestForGoogle(this, before, it.uid) }
+        FirebaseAccountRepository.currentUser(this)?.takeIf { FirebaseAccountRepository.canCloudSync(it) }?.let { PlayerSaveStorage.recordGuestForGoogle(this, before, it.uid) }
         val identity = PlayerSaveStorage.activateCurrentSession(this)
         PlayerSaveStorage.migrateLegacyOnce(this, identity)
         val user = FirebaseAccountRepository.currentUser(this)
-        if (!FirebaseAccountRepository.isGoogleAccount(user) || user?.uid != identity) {
+        if (!FirebaseAccountRepository.canCloudSync(user) || user?.uid != identity) {
             startLocalGameAfterAccountCheck()
             return
         }

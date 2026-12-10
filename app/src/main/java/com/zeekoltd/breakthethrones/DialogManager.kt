@@ -312,15 +312,16 @@ object DialogManager {
         d.setContentView(R.layout.dialog_startup_account)
         d.setCancelable(false)
         d.findViewById<TextView>(R.id.tvStartupAccountTitle)?.text = LanguageManager.tr("مرحبًا بك", "Welcome")
-        d.findViewById<TextView>(R.id.tvStartupAccountBody)?.text = LanguageManager.tr("العب كضيف على هذا الجهاز، أو سجّل الدخول بحساب جوجل لحفظ تقدمك ومتابعة اللعب على أجهزة أخرى.", "Play as a guest on this device, or sign in with Google to save your progress and play on other devices.")
+        d.findViewById<TextView>(R.id.tvStartupAccountBody)?.text = LanguageManager.tr("العب كضيف على هذا الجهاز، أو سجّل الدخول لحفظ تقدمك ومتابعة اللعب على أجهزة أخرى.", "Play as a guest on this device, or sign in to save your progress and play on other devices.")
         val guest = d.findViewById<Button>(R.id.btnStartupGuest)
         val google = d.findViewById<Button>(R.id.btnStartupGoogle)
-        d.findViewById<View>(R.id.btnStartupEmail)?.visibility = View.GONE
+        val email = d.findViewById<Button>(R.id.btnStartupEmail)
         val progress = d.findViewById<ProgressBar>(R.id.pbStartupAccount)
-        guest?.text = LanguageManager.tr("اللعب كضيف", "Play as guest")
+        guest?.text = LanguageManager.tr("تخطي واللعب كضيف", "Skip and play as guest")
+        email?.text = LanguageManager.tr("تسجيل الدخول بالبريد الإلكتروني", "Sign in with email")
         google?.text = LanguageManager.tr("تسجيل الدخول بحساب جوجل", "Sign in with Google")
         fun lockUi(locked: Boolean) {
-            guest?.isEnabled = !locked; google?.isEnabled = !locked
+            guest?.isEnabled = !locked; google?.isEnabled = !locked; email?.isEnabled = !locked
             progress?.visibility = if (locked) View.VISIBLE else View.GONE
         }
         fun finishChoice(localOnly: Boolean) {
@@ -330,8 +331,10 @@ object DialogManager {
         }
         guest?.setOnClickListener {
             SoundManager.playClick()
-            PlayerSaveStorage.activateIdentity(activity, PlayerSaveStorage.localGuestIdentity(activity))
-            finishChoice(true)
+            FirebaseAccountRepository.guest(activity) {
+                PlayerSaveStorage.activateIdentity(activity, PlayerSaveStorage.localGuestIdentity(activity))
+                finishChoice(true)
+            }
         }
         google?.setOnClickListener {
             SoundManager.playClick(); lockUi(true)
@@ -339,7 +342,7 @@ object DialogManager {
             GoogleSignInFlow.signIn(activity) { error -> activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 val user = FirebaseAccountRepository.currentUser(activity)
-                if (error == null && FirebaseAccountRepository.isGoogleAccount(user) && user != null) {
+                if (error == null && FirebaseAccountRepository.canCloudSync(user) && user != null) {
                     PlayerSaveStorage.recordGuestForGoogle(activity, oldIdentity, user.uid)
                     finishChoice(false)
                 } else {
@@ -347,6 +350,18 @@ object DialogManager {
                     if (!AccountMessages.cancelled(error)) showGameMessage(activity, AccountMessages.signInTitle(), AccountMessages.signInError(error), R.drawable.ic_settings_gear)
                 }
             } }
+        }
+        email?.setOnClickListener {
+            SoundManager.playClick()
+            val oldIdentity = PlayerSaveStorage.localIdentity(activity)
+            lockUi(true)
+            showStartupEmailDialog(activity) { success ->
+                val signed = FirebaseAccountRepository.currentUser(activity)
+                if (success && FirebaseAccountRepository.canCloudSync(signed) && signed != null) {
+                    PlayerSaveStorage.recordGuestForGoogle(activity, oldIdentity, signed.uid)
+                    finishChoice(false)
+                } else lockUi(false)
+            }
         }
         d.show()
     }
@@ -358,31 +373,55 @@ object DialogManager {
         d.findViewById<TextView>(R.id.tvEmailTitle)?.text = LanguageManager.tr("حساب البريد الإلكتروني", "Email account")
         val address = d.findViewById<EditText>(R.id.etEmailAddress)
         val password = d.findViewById<EditText>(R.id.etEmailPassword)
-        d.findViewById<Button>(R.id.btnEmailSignIn)?.text = LanguageManager.tr("تسجيل الدخول", "Sign in")
-        d.findViewById<Button>(R.id.btnEmailCreate)?.text = LanguageManager.tr("إنشاء حساب", "Create account")
-        d.findViewById<Button>(R.id.btnEmailReset)?.text = LanguageManager.tr("استعادة كلمة المرور", "Reset password")
-        d.findViewById<Button>(R.id.btnEmailCancel)?.apply { text = LanguageManager.tr("رجوع", "Back"); setOnClickListener { d.dismiss(); onResult(false) } }
-        fun runAuth(action: ((Exception?) -> Unit) -> Unit) {
-            val e = address?.text?.toString()?.trim().orEmpty()
-            val p = password?.text?.toString().orEmpty()
-            if (e.isBlank()) { showGameMessage(activity, LanguageManager.tr("البريد مطلوب", "Email required"), "", R.drawable.ic_settings_gear); return }
+        val signIn = d.findViewById<Button>(R.id.btnEmailSignIn)
+        val create = d.findViewById<Button>(R.id.btnEmailCreate)
+        val reset = d.findViewById<Button>(R.id.btnEmailReset)
+        val cancel = d.findViewById<Button>(R.id.btnEmailCancel)
+        address?.hint = LanguageManager.tr("البريد الإلكتروني", "Email address")
+        password?.hint = LanguageManager.tr("كلمة المرور", "Password")
+        signIn?.text = LanguageManager.tr("تسجيل الدخول", "Sign in")
+        create?.text = LanguageManager.tr("إنشاء حساب", "Create account")
+        reset?.text = LanguageManager.tr("استعادة كلمة المرور", "Reset password")
+        cancel?.text = LanguageManager.tr("رجوع", "Back")
+        var busy = false
+        var completed = false
+        fun finish(success: Boolean) {
+            if (completed) return
+            completed = true; d.dismiss(); onResult(success)
+        }
+        fun lock(locked: Boolean) {
+            busy = locked
+            listOf(signIn, create, reset, cancel, address, password).forEach { it?.isEnabled = !locked }
+            d.setCancelable(!locked)
+        }
+        fun message(title: String, body: String) = showGameMessage(activity, title, body, R.drawable.ic_settings_gear)
+        fun runAuth(resetOnly: Boolean = false, action: ((Exception?) -> Unit) -> Unit) {
+            if (busy) return
+            val email = address?.text?.toString()?.trim().orEmpty()
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                message(LanguageManager.tr("البريد الإلكتروني", "Email"), LanguageManager.tr("أدخل بريدًا إلكترونيًا صحيحًا.", "Enter a valid email address.")); return
+            }
+            lock(true)
             action { error -> activity.runOnUiThread {
-                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                if (error == null) { d.dismiss(); onResult(true) }
-                else showGameMessage(activity, LanguageManager.tr("تعذرت العملية", "Could not complete"), AccountMessages.signInError(error), R.drawable.ic_settings_gear)
+                if (activity.isFinishing || activity.isDestroyed || completed) return@runOnUiThread
+                lock(false)
+                if (error == null && resetOnly) {
+                    message(LanguageManager.tr("استعادة كلمة المرور", "Reset password"), LanguageManager.tr("إذا كان البريد مسجلًا، سيصلك رابط لتغيير كلمة المرور.", "If the email is registered, you will receive a password reset link."))
+                } else if (error == null) finish(true)
+                else message(if (error is FirebaseAccountRepository.EmailVerificationRequired) LanguageManager.tr("تأكيد البريد الإلكتروني", "Verify your email") else AccountMessages.signInTitle(), AccountMessages.signInError(error))
             } }
         }
-        d.findViewById<Button>(R.id.btnEmailSignIn)?.setOnClickListener {
-            if (password?.text.isNullOrBlank()) showGameMessage(activity, LanguageManager.tr("كلمة المرور مطلوبة", "Password required"), "", R.drawable.ic_settings_gear)
+        cancel?.setOnClickListener { if (!busy) finish(false) }
+        d.setOnCancelListener { if (!busy && !completed) { completed = true; onResult(false) } }
+        signIn?.setOnClickListener {
+            if (password?.text.isNullOrBlank()) message(LanguageManager.tr("كلمة المرور مطلوبة", "Password required"), "")
             else runAuth { FirebaseAccountRepository.emailSignIn(activity, address?.text?.toString().orEmpty(), password?.text?.toString().orEmpty(), it) }
         }
-        d.findViewById<Button>(R.id.btnEmailCreate)?.setOnClickListener {
-            if ((password?.text?.length ?: 0) < 6) showGameMessage(activity, LanguageManager.tr("كلمة المرور قصيرة", "Password too short"), LanguageManager.tr("استخدم 6 أحرف على الأقل.", "Use at least 6 characters."), R.drawable.ic_settings_gear)
+        create?.setOnClickListener {
+            if ((password?.text?.length ?: 0) < 6) message(LanguageManager.tr("كلمة المرور قصيرة", "Password too short"), LanguageManager.tr("استخدم 6 أحرف على الأقل.", "Use at least 6 characters."))
             else runAuth { FirebaseAccountRepository.emailCreate(activity, address?.text?.toString().orEmpty(), password?.text?.toString().orEmpty(), it) }
         }
-        d.findViewById<Button>(R.id.btnEmailReset)?.setOnClickListener {
-            runAuth { FirebaseAccountRepository.resetPassword(activity, address?.text?.toString().orEmpty(), it) }
-        }
+        reset?.setOnClickListener { runAuth(resetOnly = true) { FirebaseAccountRepository.resetPassword(activity, address?.text?.toString().orEmpty(), it) } }
         d.show()
     }
 
@@ -473,6 +512,15 @@ object DialogManager {
     }
 
     fun showPlayerProfileDialog(activity: Activity, onPickImage: () -> Unit, onChangeName: () -> Unit) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        try { openPlayerProfileDialog(activity, onPickImage, onChangeName) }
+        catch (error: Exception) {
+            android.util.Log.e("BTTAccount", "Could not open player profile", error)
+            android.widget.Toast.makeText(activity, LanguageManager.tr("تعذر فتح الملف الشخصي. حاول مرة أخرى.", "Couldn't open your profile. Try again."), android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openPlayerProfileDialog(activity: Activity, onPickImage: () -> Unit, onChangeName: () -> Unit) {
         SoundManager.playWindowOpen()
         val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_player_profile)
@@ -1815,25 +1863,29 @@ object DialogManager {
         }
         val oldIdentity = PlayerSaveStorage.localIdentity(activity)
         val current = FirebaseAccountRepository.currentUser(activity)
-        val googleAccount = FirebaseAccountRepository.isGoogleAccount(current)
+        val signedIn = FirebaseAccountRepository.isRegisteredAccount(current)
+        val cloudEnabled = FirebaseAccountRepository.canCloudSync(current)
         val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_account_menu)
         d.findViewById<TextView>(R.id.tvAccountMenuTitle)?.text = LanguageManager.tr("الحساب", "Account")
-        d.findViewById<TextView>(R.id.tvAccountMenuBody)?.text = if (googleAccount)
+        d.findViewById<TextView>(R.id.tvAccountMenuBody)?.text = if (cloudEnabled)
             LanguageManager.tr("أنت مسجل الدخول. يُحفظ تقدمك تلقائيًا عند الاتصال بالإنترنت.", "You're signed in. Your progress is saved automatically when online.") + "\n" + current?.email.orEmpty()
-        else LanguageManager.tr("تقدمك محفوظ على هذا الجهاز. سجّل الدخول بحساب جوجل لحفظ تقدمك عبر الإنترنت.", "Your progress is saved on this device. Sign in with Google to save it online.")
+        else if (signedIn) LanguageManager.tr("أكد بريدك الإلكتروني ثم سجّل الخروج والدخول مرة أخرى لتفعيل الحفظ السحابي.", "Verify your email, then sign out and sign in again to enable cloud saving.")
+        else LanguageManager.tr("تقدمك محفوظ على هذا الجهاز. سجّل الدخول لحفظ تقدمك عبر الإنترنت.", "Your progress is saved on this device. Sign in to save it online.")
         val google = d.findViewById<Button>(R.id.btnAccountMenuGoogle)
         val guest = d.findViewById<Button>(R.id.btnAccountMenuGuest)
         val close = d.findViewById<Button>(R.id.btnAccountMenuClose)
-        d.findViewById<View>(R.id.btnAccountMenuEmail)?.visibility = View.GONE
+        val email = d.findViewById<Button>(R.id.btnAccountMenuEmail)
+        email?.text = LanguageManager.tr("تسجيل الدخول بالبريد الإلكتروني", "Sign in with email")
+        email?.visibility = if (signedIn) View.GONE else View.VISIBLE
         google?.text = LanguageManager.tr("تسجيل الدخول بحساب جوجل", "Sign in with Google")
-        google?.visibility = if (googleAccount) View.GONE else View.VISIBLE
+        google?.visibility = if (signedIn) View.GONE else View.VISIBLE
         guest?.text = LanguageManager.tr("تسجيل الخروج", "Sign out")
         guest?.visibility = if (current != null) View.VISIBLE else View.GONE
         close?.apply { text = LanguageManager.tr("إغلاق", "Close"); setOnClickListener { d.dismiss() } }
         val spinner = d.findViewById<ProgressBar>(R.id.pbAccountMenu)
         fun lock(locked: Boolean) {
-            google?.isEnabled = !locked; guest?.isEnabled = !locked; close?.isEnabled = !locked
+            google?.isEnabled = !locked; email?.isEnabled = !locked; guest?.isEnabled = !locked; close?.isEnabled = !locked
             d.setCancelable(!locked)
             spinner?.visibility = if (locked) View.VISIBLE else View.GONE
         }
@@ -1852,22 +1904,36 @@ object DialogManager {
                 else { GameState.beginIdentityTransition(); CloudSaveRepository.cancelPendingForIdentity(activity, oldIdentity); action() }
             } }
         }
+        fun finishSignIn(error: Exception?, showError: Boolean = true) {
+            if (activity.isFinishing || activity.isDestroyed) return
+            val signed = FirebaseAccountRepository.currentUser(activity)
+            if (error != null || signed == null || !FirebaseAccountRepository.canCloudSync(signed)) {
+                GameState.cancelIdentityTransition(); lock(false)
+                if (showError && !AccountMessages.cancelled(error)) showGameMessage(activity, AccountMessages.signInTitle(), AccountMessages.signInError(error), R.drawable.ic_settings_gear)
+                return
+            }
+            PlayerSaveStorage.recordGuestForGoogle(activity, oldIdentity, signed.uid)
+            PlayerSaveStorage.activateIdentity(activity, signed.uid)
+            activity.getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE).edit()
+                .putBoolean("STARTUP_ACCOUNT_CHOICE_DONE", true).putBoolean("GUEST_AUTH_OPT_OUT", false).commit()
+            openCity()
+        }
         google?.setOnClickListener {
             SoundManager.playClick(); saveAndTransition {
-                GoogleSignInFlow.signIn(activity) { error -> activity.runOnUiThread {
-                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                    val signed = FirebaseAccountRepository.currentUser(activity)
-                    if (error != null || signed == null || !FirebaseAccountRepository.isGoogleAccount(signed)) {
-                        GameState.cancelIdentityTransition(); lock(false)
-                        if (!AccountMessages.cancelled(error)) showGameMessage(activity, AccountMessages.signInTitle(), AccountMessages.signInError(error), R.drawable.ic_settings_gear)
-                    } else {
-                        PlayerSaveStorage.recordGuestForGoogle(activity, oldIdentity, signed.uid)
-                        PlayerSaveStorage.activateIdentity(activity, signed.uid)
-                        activity.getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE).edit()
-                            .putBoolean("STARTUP_ACCOUNT_CHOICE_DONE", true).putBoolean("GUEST_AUTH_OPT_OUT", false).commit()
-                        openCity()
+                GoogleSignInFlow.signIn(activity) { error -> activity.runOnUiThread { finishSignIn(error) } }
+            }
+        }
+        email?.setOnClickListener {
+            SoundManager.playClick(); saveAndTransition {
+                try {
+                    showStartupEmailDialog(activity) { success ->
+                        if (success) finishSignIn(null) else { GameState.cancelIdentityTransition(); lock(false) }
                     }
-                } }
+                } catch (error: Exception) {
+                    android.util.Log.e("BTTAccount", "Could not open email form", error)
+                    GameState.cancelIdentityTransition(); lock(false)
+                    android.widget.Toast.makeText(activity, AccountMessages.signInError(error), android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         }
         guest?.setOnClickListener {
@@ -1880,7 +1946,7 @@ object DialogManager {
                         .putBoolean("STARTUP_ACCOUNT_CHOICE_DONE", true).putBoolean("GUEST_AUTH_OPT_OUT", true).commit()
                     openCity()
                 }
-                if (googleAccount && !CloudSaveRepository.needsServerCheck(activity, oldIdentity)) {
+                if (cloudEnabled && !CloudSaveRepository.needsServerCheck(activity, oldIdentity)) {
                     CloudSaveRepository.save(activity) { error -> activity.runOnUiThread {
                         if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                         if (error == null) leave() else {
@@ -1920,6 +1986,15 @@ object DialogManager {
         SoundManager.playWindowOpen()
         val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_settings)
+        listOf(R.id.btnToggleMusic, R.id.btnToggleSfx, R.id.btnToggleLanguage, R.id.btnGameGuide,
+            R.id.btnContactSupport, R.id.btnPrivacyPolicy, R.id.btnAccount, R.id.btnAdsPrivacy,
+            R.id.btnDeleteAccount, R.id.btnClose).forEach { id ->
+            d.findViewById<Button>(id)?.apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                setAllCaps(false)
+            }
+        }
 
         val prefs = activity.getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE)
         var isMusicOn = prefs.getBoolean("MUSIC", true); var isSfxOn = prefs.getBoolean("SFX", true)
@@ -1952,7 +2027,7 @@ object DialogManager {
             d.findViewById<Button>(R.id.btnGameGuide)?.text = LanguageManager.tr("📖 الدليل", "📖 Guide")
             d.findViewById<Button>(R.id.btnContactSupport)?.text = LanguageManager.tr("📞 الدعم", "📞 Support")
             d.findViewById<Button>(R.id.btnPrivacyPolicy)?.text = LanguageManager.tr("🔒 الخصوصية", "🔒 Privacy")
-            d.findViewById<Button>(R.id.btnAccount)?.text = if (FirebaseAccountRepository.isGoogleAccount(FirebaseAccountRepository.currentUser(activity))) LanguageManager.tr("الحساب", "Account") else LanguageManager.tr("تسجيل الدخول", "Sign in")
+            d.findViewById<Button>(R.id.btnAccount)?.text = if (FirebaseAccountRepository.isRegisteredAccount(FirebaseAccountRepository.currentUser(activity))) LanguageManager.tr("الحساب", "Account") else LanguageManager.tr("تسجيل الدخول", "Sign in")
             d.findViewById<Button>(R.id.btnDeleteAccount)?.text = LanguageManager.tr("حذف الحساب والبيانات", "Delete Account and Data")
             d.findViewById<Button>(R.id.btnAdsPrivacy)?.text = LanguageManager.tr("خصوصية الإعلانات", "Ad privacy settings")
             d.findViewById<Button>(R.id.btnClose)?.text = LanguageManager.tr("إغلاق", "Close")
@@ -2029,7 +2104,18 @@ object DialogManager {
             SoundManager.playClick()
             showAdPrivacyChoiceDialog(activity, isInitial = false) { }
         }
-        d.findViewById<Button>(R.id.btnAccount)?.setOnClickListener { SoundManager.playClick(); d.dismiss(); showAccountDialog(activity) }
+        d.findViewById<Button>(R.id.btnAccount)?.setOnClickListener {
+            SoundManager.playClick()
+            d.dismiss()
+            activity.window.decorView.post {
+                if (activity.isFinishing || activity.isDestroyed) return@post
+                try { showAccountDialog(activity) }
+                catch (error: Exception) {
+                    android.util.Log.e("BTTAccount", "Could not open account window", error)
+                    android.widget.Toast.makeText(activity, LanguageManager.tr("تعذر فتح الحساب. حاول مرة أخرى.", "Couldn't open your account. Try again."), android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
         d.findViewById<Button>(R.id.btnDeleteAccount)?.setOnClickListener {
             SoundManager.playClick()
             showStyledChoiceDialog(activity, LanguageManager.tr("حذف الحساب والبيانات؟", "Delete account and data?"), LanguageManager.tr(

@@ -184,7 +184,7 @@ internal object CloudSaveRepository {
     private fun isSignedInOwner(context: Context, identity: String): Boolean {
         if (FirebaseApp.getApps(context).isEmpty()) return false
         val user = FirebaseAuth.getInstance().currentUser
-        return FirebaseAccountRepository.isGoogleAccount(user) && user?.uid == identity && PlayerSaveStorage.localIdentity(context) == identity
+        return FirebaseAccountRepository.canCloudSync(user) && user?.uid == identity && PlayerSaveStorage.localIdentity(context) == identity
     }
 
     private fun recordCloudSuccess(context: Context, identity: String, capturedDirtyVersion: Long) {
@@ -200,7 +200,7 @@ internal object CloudSaveRepository {
         if (FirebaseApp.getApps(context).isEmpty()) { done(IllegalStateException("Firebase is not configured")); return }
         val auth = FirebaseAuth.getInstance()
         val user = auth.currentUser ?: run { done(IllegalStateException("Sign in before cloud save")); return }
-        if (!FirebaseAccountRepository.isGoogleAccount(user)) { done(IllegalStateException("Google sign-in required")); return }
+        if (!FirebaseAccountRepository.canCloudSync(user)) { done(IllegalStateException("Verified account required")); return }
         val uid = user.uid
         val operationEpoch = synchronized(saveLock) { identityEpochs[uid] ?: 0L }
         var blockedByRestore = false
@@ -298,7 +298,7 @@ internal object CloudSaveRepository {
         if (FirebaseApp.getApps(context).isEmpty()) { complete(null, IllegalStateException("Firebase is not configured")); return }
         val auth = FirebaseAuth.getInstance()
         val user = auth.currentUser ?: run { complete(null, IllegalStateException("Sign in before cloud restore")); return }
-        if (!FirebaseAccountRepository.isGoogleAccount(user)) { complete(null, IllegalStateException("Google sign-in required")); return }
+        if (!FirebaseAccountRepository.canCloudSync(user)) { complete(null, IllegalStateException("Verified account required")); return }
         restoreUid = user.uid
         val restoreStarted = synchronized(saveLock) {
             if (user.uid in savesInFlight || user.uid in restoresInFlight) false

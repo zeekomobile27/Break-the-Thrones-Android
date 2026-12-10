@@ -10,7 +10,7 @@ import org.json.JSONObject
 import android.util.Base64
 import java.io.File
 
-/** Firebase Auth operations. Guests are local; Google accounts sync automatically. */
+/** Firebase Auth operations. Guests are local; registered Google and verified email accounts sync automatically. */
 internal object FirebaseAccountRepository {
     data class CloudPlayerProfile(val displayName: String, val avatarKind: String, val avatarResource: String, val avatarBase64: String)
     fun available(context: Context) = FirebaseApp.getApps(context).isNotEmpty()
@@ -33,36 +33,43 @@ internal object FirebaseAccountRepository {
     }
     fun isGoogleAccount(user: com.google.firebase.auth.FirebaseUser?): Boolean =
         user != null && !user.isAnonymous && user.providerData.any { it.providerId == "google.com" }
+    fun isRegisteredAccount(user: com.google.firebase.auth.FirebaseUser?): Boolean =
+        user != null && !user.isAnonymous && user.providerData.any { it.providerId == "google.com" || it.providerId == "password" }
+    fun canCloudSync(user: com.google.firebase.auth.FirebaseUser?): Boolean =
+        isRegisteredAccount(user) && user?.isEmailVerified == true
+    class EmailVerificationRequired(val mailSent: Boolean) : Exception("Email verification required")
     fun guest(context: Context, done: (Exception?) -> Unit) {
         if (currentUser(context) != null) signOut(context)
         done(null)
+    }
+    private fun requireVerifiedEmail(context: Context, user: com.google.firebase.auth.FirebaseUser, done: (Exception?) -> Unit) {
+        if (user.isEmailVerified) {
+            user.getIdToken(true).addOnSuccessListener { done(null) }.addOnFailureListener { error ->
+                if (currentUser(context)?.uid == user.uid) auth(context).signOut()
+                done(error)
+            }
+            return
+        }
+        // No progress is uploaded or migrated until the email address is verified.
+        user.sendEmailVerification().addOnCompleteListener { task ->
+            if (currentUser(context)?.uid == user.uid) auth(context).signOut()
+            done(EmailVerificationRequired(task.isSuccessful))
+        }
     }
     fun emailSignIn(context: Context, email: String, password: String, done: (Exception?) -> Unit) {
         if (!available(context)) { done(IllegalStateException("Firebase is not configured")); return }
         setAuthLanguage(context)
         auth(context).signInWithEmailAndPassword(email.trim(), password).addOnSuccessListener { result ->
             val user = result.user ?: run { done(IllegalStateException("Sign-in failed")); return@addOnSuccessListener }
-            if (user.providerData.any { it.providerId == "password" } && !user.isEmailVerified) {
-                user.sendEmailVerification().addOnCompleteListener { task ->
-                    ensureProfile(context, user.uid) { profileError ->
-                        when { profileError != null -> done(profileError); !task.isSuccessful -> done(task.exception ?: IllegalStateException("Could not send email verification")); else -> done(null) }
-                    }
-                }
-            } else ensureProfile(context, user.uid) { done(null) }
+            requireVerifiedEmail(context, user, done)
         }.addOnFailureListener(done)
     }
     fun emailCreate(context: Context, email: String, password: String, done: (Exception?) -> Unit) {
         if (!available(context)) { done(IllegalStateException("Firebase is not configured")); return }
         setAuthLanguage(context)
-        val current = auth(context).currentUser
-        val task = if (current?.isAnonymous == true) current.linkWithCredential(com.google.firebase.auth.EmailAuthProvider.getCredential(email.trim(), password)) else auth(context).createUserWithEmailAndPassword(email.trim(), password)
-        task.addOnSuccessListener { result ->
-            val created = result.user ?: run { done(IllegalStateException("Account creation failed")); return@addOnSuccessListener }
-            created.sendEmailVerification().addOnCompleteListener { verification ->
-                ensureProfile(context, created.uid) { profileError ->
-                    when { profileError != null -> done(profileError); !verification.isSuccessful -> done(verification.exception ?: IllegalStateException("Could not send email verification")); else -> done(null) }
-                }
-            }
+        auth(context).createUserWithEmailAndPassword(email.trim(), password).addOnSuccessListener { result ->
+            val user = result.user ?: run { done(IllegalStateException("Account creation failed")); return@addOnSuccessListener }
+            requireVerifiedEmail(context, user, done)
         }.addOnFailureListener(done)
     }
     fun currentUser(context: Context) = if (available(context)) auth(context).currentUser else null
@@ -75,7 +82,7 @@ internal object FirebaseAccountRepository {
     /** Writes only when the local player name or avatar URI changed since the last confirmed upload. */
     fun syncPlayerProfile(context: Context, identity: String, done: (Exception?) -> Unit) {
         val user = currentUser(context)
-        if (!isGoogleAccount(user) || user?.uid != identity) { done(IllegalStateException("Account changed before profile sync")); return }
+        if (!canCloudSync(user) || user?.uid != identity) { done(IllegalStateException("Account changed before profile sync")); return }
         val profileSessionGeneration = PlayerSaveStorage.identityGeneration(context)
         val prefs = PlayerSaveStorage.forIdentity(context, identity)
         val json = runCatching { JSONObject(prefs.getString("CLOUD_EXPORT_DATA", null).orEmpty()) }.getOrNull()
@@ -145,7 +152,7 @@ internal object FirebaseAccountRepository {
 
     fun fetchPlayerProfile(context: Context, identity: String, done: (CloudPlayerProfile?, Long, Exception?) -> Unit) {
         val user = currentUser(context)
-        if (!isGoogleAccount(user) || user?.uid != identity) { done(null, 0L, IllegalStateException("Account changed before profile restore")); return }
+        if (!canCloudSync(user) || user?.uid != identity) { done(null, 0L, IllegalStateException("Account changed before profile restore")); return }
         val profileSessionGeneration = PlayerSaveStorage.identityGeneration(context)
         FirebaseFirestore.getInstance().collection("users").document(identity).collection("playerProfile").document("current")
             .get(Source.SERVER).addOnFailureListener { done(null, 0L, it) }.addOnSuccessListener { doc ->
@@ -182,8 +189,11 @@ internal object FirebaseAccountRepository {
         setAuthLanguage(context)
         // Sign in to the existing Google identity rather than linking an anonymous UID.
         auth(context).signInWithCredential(credential).addOnSuccessListener { result ->
-            if (isGoogleAccount(result.user)) done(null)
-            else done(IllegalStateException("Google account unavailable"))
+            if (isGoogleAccount(result.user) && canCloudSync(result.user)) done(null)
+            else {
+                auth(context).signOut()
+                done(IllegalStateException("Google account unavailable"))
+            }
         }.addOnFailureListener(done)
     }
     fun resetPassword(context: Context, email: String, done: (Exception?) -> Unit) {
