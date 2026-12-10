@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_00c1c0beb918" formatted="false">التقرير العسكري</string>
+    <string name="ui_022494c536f4" formatted="false">عنوان النافذة</string>
+    <string name="ui_03a5486ea139" formatted="false">المعرض الملكي للصور</string>
+    <string name="ui_062940e2df3c" formatted="false">قوة الأسلحة:</string>
+    <string name="ui_07e19cb52795" formatted="false">مستوى: 1</string>
+    <string name="ui_0911520462d0" formatted="false">إغلاق المتجر</string>
+    <string name="ui_09a32b67de0d" formatted="false">إشعار ملكي</string>
+    <string name="ui_09bc531944d2" formatted="false">موافقة</string>
+    <string name="ui_0a80409abf4f" formatted="false">ف4</string>
+    <string name="ui_0a92494ea1eb" formatted="false">الاسم</string>
+    <string name="ui_0cb8f7d4f251" formatted="false">الألماس</string>
+    <string name="ui_0d158fd451af" formatted="false">الحقيبة</string>
+    <string name="ui_0f480f1905c6" formatted="false">جميع الحقوق محفوظة ZEEKO ORG ©</string>
+    <string name="ui_101beb6f3fa1" formatted="false">ف3</string>
+    <string name="ui_124cf368f5f3" formatted="false">مغادرة</string>
+    <string name="ui_127a8307cc87" formatted="false">VIP غير مفعل</string>
+    <string name="ui_13fd2d57d033" formatted="false">زينة الهرم</string>
+    <string name="ui_158f8a521ffb" formatted="false">3. تفعيل رفع الصورة الخاصة من المعرض</string>
+    <string name="ui_1a37fc2c6f42" formatted="false">VIP 24 ساعة</string>
+    <string name="ui_1a9d3184ab66" formatted="false">صندوق ذهب</string>
+    <string name="ui_1b388b1d5c9d" formatted="false">مفعل</string>
+    <string name="ui_1bacc6e8c9fe" formatted="false">قوات الفيلق الأساسية</string>
+    <string name="ui_1de9b3716e4e" formatted="false">شراء 3M ذهب</string>
+    <string name="ui_1f8dd06f195a" formatted="false">إغلاق السجل</string>
+    <string name="ui_20539401a3f6" formatted="false">مكافآت القلعة</string>
+    <string name="ui_20faf3432849" formatted="false">قصر المجد</string>
+    <string name="ui_21f04d261b10" formatted="false">ساعة واحدة</string>
+    <string name="ui_221b8986c818" formatted="false">غنائم الموسم الأسبوعي</string>
+    <string name="ui_22295f7ecc56" formatted="false">صقر البيداء</string>
+    <string name="ui_24df0bb56b3e" formatted="false">المكافآت الملكية:</string>
+    <string name="ui_262e4730f2ed" formatted="false">استدعاء</string>
+    <string name="ui_26525a8d4602" formatted="false">القوات المملوكة: 0</string>
+    <string name="ui_28320f28f8c4" formatted="false">الإمبراطور</string>
+    <string name="ui_2b7d00444358" formatted="false">ترقية</string>
+    <string name="ui_3164b6e4392d" formatted="false">دعوة ملكية</string>
+    <string name="ui_32341683373e" formatted="false">استلام ومتابعة</string>
+    <string name="ui_32fe0fa99a45" formatted="false">قتلى</string>
+    <string name="ui_335dcbd02a6a" formatted="false">أبطال الفيلق</string>
+    <string name="ui_33f22350d669" formatted="false">الأبطال</string>
+    <string name="ui_341705df4b46" formatted="false">القوات: 0</string>
+    <string name="ui_36582a2d06d5" formatted="false">VIP 8 ساعات</string>
+    <string name="ui_365a5faf5720" formatted="false">شراء 200K</string>
+    <string name="ui_385634c13223" formatted="false">المهام</string>
+    <string name="ui_38a6a73f9282" formatted="false">الامتيازات الملكية (VIP)</string>
+    <string name="ui_3b3ff9f8d90e" formatted="false">الموسيقى الملحمية</string>
+    <string name="ui_3b733fa5d9b6" formatted="false">قلعة 15</string>
+    <string name="ui_3cefbf5475a0" formatted="false">الضرر بالعدو: 0</string>
+    <string name="ui_3e390681d671" formatted="false">تطوير</string>
+    <string name="ui_3f3d07c1163b" formatted="false">تسريع (5 دقائق)</string>
+    <string name="ui_4431207dc9a1" formatted="false">الفرسان الجرحى: 0</string>
+    <string name="ui_45e4f5e58920" formatted="false">عالج قواتك المصابة ليعودوا إلى المعركة</string>
+    <string name="ui_4902f13792a2" formatted="false">أسياد الغزوات</string>
+    <string name="ui_49e5f16a60b7" formatted="false">تفاصيل قواتك</string>
+    <string name="ui_4b0bf3050bd0" formatted="false">مشاهدة</string>
+    <string name="ui_4ba49194a460" formatted="false">قلعة 10</string>
+    <string name="ui_4d5c5fc51370" formatted="false">جرحى</string>
+    <string name="ui_4d7952b2c0df" formatted="false">قوة الفيلق: +0</string>
+    <string name="ui_4ea2a4bee231" formatted="false">السلطان</string>
+    <string name="ui_4f28a067d4b6" formatted="false">قوة: +10K</string>
+    <string name="ui_50ee5d37227f" formatted="false">قاعة أبطال الحرب</string>
+    <string name="ui_5243555dd2b4" formatted="false">المتجر</string>
+    <string name="ui_5694bfafee79" formatted="false">قوة: +50K</string>
+    <string name="ui_56ea95309238" formatted="false">هجوم</string>
+    <string name="ui_574e1674ebe3" formatted="false">أسطوري</string>
+    <string name="ui_57fdf91f0e12" formatted="false">أيها المُهيب، القلعة هي رمز هيبتك.</string>
+    <string name="ui_5995cbad3753" formatted="false">2. خصم 20% من وقت البناء والتدريب</string>
+    <string name="ui_59de6a8f17f5" formatted="false">الفئة</string>
+    <string name="ui_5a335cb93ea0" formatted="false">تجهيز الفيلق الملكي (الدفاع/الهجوم)</string>
+    <string name="ui_5a923a8b4f02" formatted="false">رعد الصحراء</string>
+    <string name="ui_5bf826c5e57c" formatted="false">إغلاق</string>
+    <string name="ui_5ceddfd477db" formatted="false">خصوصية الإعلانات</string>
+    <string name="ui_5d90d1c8f3e1" formatted="false">الصورة الأساسية (مجانية)</string>
+    <string name="ui_5ea5461555f0" formatted="false">طوّر قلعتك لتحصل على هذه الغنائم النفيسة!</string>
+    <string name="ui_5f1cd27989b0" formatted="false">المكافأة: 10K ذهب</string>
+    <string name="ui_5f44e3f01806" formatted="false">اسم السلاح</string>
+    <string name="ui_5f75618e5c6c" formatted="false">العدو</string>
+    <string name="ui_622c5ee4ef9b" formatted="false">انقر للهجوم</string>
+    <string name="ui_625006c4f181" formatted="false">صندوق الحظ</string>
+    <string name="ui_625ddc61fdec" formatted="false">قلعة 5</string>
+    <string name="ui_62bf366e3b2e" formatted="false">الهرم العظيم</string>
+    <string name="ui_64b6e710cb22" formatted="false">الحد الأقصى: 500</string>
+    <string name="ui_6528a9862362" formatted="false">الترقية ستعزز القوة.</string>
+    <string name="ui_65dbac72628a" formatted="false">صمدت قلعة الأشباح كعادتها، لكن قواتك حفرت أسماءها في الصخر بدمائها!</string>
+    <string name="ui_6a8690575914" formatted="false">سياسة الخصوصية</string>
+    <string name="ui_6a9349a40eba" formatted="false">غنائم الموسم</string>
+    <string name="ui_6bc1926648e3" formatted="false">الفارس</string>
+    <string name="ui_6c514c112ee5" formatted="false">شحن الطاقة</string>
+    <string name="ui_6c6202279209" formatted="false">🖼️ اختيار من المعرض (VIP)</string>
+    <string name="ui_7066eb162257" formatted="false">القلعة</string>
+    <string name="ui_70fc4d471601" formatted="false">الدفاع: 0</string>
+    <string name="ui_72d83ef53eae" formatted="false">المملوك: 0</string>
+    <string name="ui_732518d45745" formatted="false">دعوات ملكية: 0</string>
+    <string name="ui_73cf0f721f94" formatted="false">مكافأة الإعلانات</string>
+    <string name="ui_73df40a4e22b" formatted="false">قوة: +5000</string>
+    <string name="ui_73ee76051315" formatted="false">مكافآت الإمبراطورية</string>
+    <string name="ui_744f79edc14d" formatted="false">تغيير اسم القائد</string>
+    <string name="ui_75124a0090df" formatted="false">المدينة</string>
+    <string name="ui_756b1ecbb9f8" formatted="false">صندوق مواد</string>
+    <string name="ui_7797857192f5" formatted="false">معلومات القائد</string>
+    <string name="ui_7a646986411a" formatted="false">ضرغام الليل</string>
+    <string name="ui_7d50522e8eef" formatted="false">القائد الأساسي</string>
+    <string name="ui_7d8dbb95a28c" formatted="false">تجهيز الغزوة</string>
+    <string name="ui_7e65fe0e4b9f" formatted="false">الحساب / تسجيل الدخول</string>
+    <string name="ui_7e8ad0a30706" formatted="false">الفرسان 🐎</string>
+    <string name="ui_7f4891ef6408" formatted="false">خزانة الزينات</string>
+    <string name="ui_8064ba645022" formatted="false">500K حديد</string>
+    <string name="ui_8158136353ec" formatted="false">إعلان</string>
+    <string name="ui_82ffea02b4b6" formatted="false">مستوى القائد: 1</string>
+    <string name="ui_83aac583712f" formatted="false">مستوى 1</string>
+    <string name="ui_8550f82aa65c" formatted="false">ينتهي الموسم خلال: 00:00:00</string>
+    <string name="ui_85a8223dc8ee" formatted="false">سجل المهام الإمبراطوري</string>
+    <string name="ui_8627b00708ea" formatted="false">دار الشفاء</string>
+    <string name="ui_8669eb4fc75c" formatted="false">متاح: 0</string>
+    <string name="ui_871a7c301a48" formatted="false">قوة: +30K</string>
+    <string name="ui_8beacd20449a" formatted="false">مبنى</string>
+    <string name="ui_8ce51774c255" formatted="false">1. تسريع الجمع بنسبة 25%</string>
+    <string name="ui_8e49c1e035c1" formatted="false">الأسلحة</string>
+    <string name="ui_8e9defa8c4e3" formatted="false">إغلاق الورشة</string>
+    <string name="ui_8efc663fc5d9" formatted="false">الضرر المُلْحَق 💥:</string>
+    <string name="ui_8f8a8c320eeb" formatted="false">حدث احتلال قصر المجد قريباً</string>
+    <string name="ui_90725495747d" formatted="false">موافق</string>
+    <string name="ui_9097d3d35e05" formatted="false">قوي</string>
+    <string name="ui_90b01e101125" formatted="false">أنجز المهام اليومية لتسريع نهضة مدينتك!</string>
+    <string name="ui_90b6c869a171" formatted="false">الإعدادات</string>
+    <string name="ui_90ba6f139bdb" formatted="false">كاسر الأمواج</string>
+    <string name="ui_934844488b40" formatted="false">الطاؤوس</string>
+    <string name="ui_9487fee2117b" formatted="false">تسريع (30 دقيقة)</string>
+    <string name="ui_9616af454742" formatted="false">قوة: +15K</string>
+    <string name="ui_9636aa03d01d" formatted="false">السياسة</string>
+    <string name="ui_9686e3110e19" formatted="false">استدعاء أسطوري</string>
+    <string name="ui_98df46fbd83b" formatted="false">تراجع</string>
+    <string name="ui_99a7b419dae6" formatted="false">عدد الجولات: 5</string>
+    <string name="ui_9ab8a7c2e2cb" formatted="false">التقرير 📜</string>
+    <string name="ui_9bd32e98e9cd" formatted="false">ناجون</string>
+    <string name="ui_9e891bb4df6b" formatted="false">🔒 الخصوصية</string>
+    <string name="ui_9f9c5ec684a6" formatted="false">الوقت المتبقي: 00:00:00</string>
+    <string name="ui_9fb6af5a7e4f" formatted="false">مغادرة القاعة</string>
+    <string name="ui_a1784253992b" formatted="false">غضب الجبال</string>
+    <string name="ui_a22209aca73a" formatted="false">تصنيف الساحة</string>
+    <string name="ui_a39d900d25e5" formatted="false">ف5</string>
+    <string name="ui_a4b85a52cc9e" formatted="false">استلام</string>
+    <string name="ui_a50e64b92006" formatted="false">علاج الجميع</string>
+    <string name="ui_a56b5829b06c" formatted="false">الشهداء 💀:</string>
+    <string name="ui_a735871bbd26" formatted="false">المشاة 🛡️</string>
+    <string name="ui_a78a0bf7fa99" formatted="false">عادي</string>
+    <string name="ui_a7bf5c187876" formatted="false">الفيلق</string>
+    <string name="ui_a82c1974096b" formatted="false">العدد</string>
+    <string name="ui_a860ea001cca" formatted="false">هل ترغب بمشاهدة إعلان قصير\nللحصول على هذه المكافأة فوراً؟</string>
+    <string name="ui_ab0202b72a5e" formatted="false">VIP 7 أيام</string>
+    <string name="ui_ab7fda7ee2f6" formatted="false">تسريع (8 ساعات)</string>
+    <string name="ui_abcd8bc8dda7" formatted="false">اسم اللاعب</string>
+    <string name="ui_ac7504539173" formatted="false">قوة الجيش:</string>
+    <string name="ui_acd5788daa50" formatted="false">عنوان المهمة</string>
+    <string name="ui_ad8d6e355c5a" formatted="false">حذف الحساب والبيانات</string>
+    <string name="ui_ae630ec96950" formatted="false">المشاة الجرحى: 0</string>
+    <string name="ui_afb86240f8b1" formatted="false">ساحة الغزوات</string>
+    <string name="ui_afbedf071dfd" formatted="false">تدريب فوري</string>
+    <string name="ui_b03b24c7cf99" formatted="false">تسريع (ساعتين)</string>
+    <string name="ui_b1f6bc266efe" formatted="false">متابعة</string>
+    <string name="ui_b2a41831026b" formatted="false">المركز: --</string>
+    <string name="ui_b2cad453c76b" formatted="false">المهام الأسبوعية</string>
+    <string name="ui_b44fbbb24313" formatted="false">تدريب القوات</string>
+    <string name="ui_b4f7bb11da89" formatted="false">8 ساعات</string>
+    <string name="ui_b513583cfb2a" formatted="false">حالة الـ VIP: غير مفعل</string>
+    <string name="ui_b56d5b51d9da" formatted="false">شاهد إعلان لجمع الشظايا</string>
+    <string name="ui_b6cd0b337a4a" formatted="false">قواتك</string>
+    <string name="ui_b70b59ac1b48" formatted="false">قوة: +70K</string>
+    <string name="ui_b7ef0bfe479a" formatted="false">انتصار!</string>
+    <string name="ui_b9c6112e6dc8" formatted="false">قوة: +40K</string>
+    <string name="ui_baa8d907d59d" formatted="false">قوة الفيلق: ⚔️ 0</string>
+    <string name="ui_bb3d267d7aff" formatted="false">تمت العملية بنجاح!</string>
+    <string name="ui_bd15c5bf0615" formatted="false">تهانينا أيها القائد!</string>
+    <string name="ui_c05337315f58" formatted="false">✨ مميزات التفعيل:</string>
+    <string name="ui_c28a7db3b2b7" formatted="false">استخدام</string>
+    <string name="ui_c373adce9080" formatted="false">الساحة</string>
+    <string name="ui_c43172204fe5" formatted="false">تسريع (ساعة)</string>
+    <string name="ui_c48e5f785436" formatted="false">شراء</string>
+    <string name="ui_c4c733ff3bf6" formatted="false">إمبراطوري</string>
+    <string name="ui_c536e0d8b2ab" formatted="false">نخبة</string>
+    <string name="ui_c64f14b7a8fc" formatted="false">هنا يتم عرض تفاصيل ومعلومات اللعب...</string>
+    <string name="ui_c7428de244e0" formatted="false">الكمية: 0</string>
+    <string name="ui_c7f47854d3f0" formatted="false">50K ذهب</string>
+    <string name="ui_c908c8602af2" formatted="false">الأساسية</string>
+    <string name="ui_caab8c922f79" formatted="false">إلغاء الأمر</string>
+    <string name="ui_cb8254fb3156" formatted="false">يستهلك 1 دعوة ملكية</string>
+    <string name="ui_cbdb63859a7b" formatted="false">تسريع الوقت</string>
+    <string name="ui_cc3fc19afe81" formatted="false">استدعاء مجاني</string>
+    <string name="ui_cceff1700b48" formatted="false">ساعتين</string>
+    <string name="ui_ce9addceb843" formatted="false">زينة المدينة</string>
+    <string name="ui_cec7c5a590d9" formatted="false">الضرر بك: 0</string>
+    <string name="ui_cf9244121a7e" formatted="false">تسريع (15 دقيقة)</string>
+    <string name="ui_d14bf2a7da40" formatted="false">صناعة</string>
+    <string name="ui_d169208b0394" formatted="false">حقيبة القائد</string>
+    <string name="ui_d26191e0913a" formatted="false">الصور النادرة (شراء دائم)</string>
+    <string name="ui_d3166d00e53c" formatted="false">التكلفة: 0 حديد + 0 ذهب</string>
+    <string name="ui_d48d75a2f33f" formatted="false">📖 الدليل</string>
+    <string name="ui_d4c6598d6ffa" formatted="false">حسناً</string>
+    <string name="ui_d59687babb13" formatted="false">مغلق</string>
+    <string name="ui_d66c0718b34a" formatted="false">أدخل الاسم الجديد</string>
+    <string name="ui_d76522a03537" formatted="false">اللغة</string>
+    <string name="ui_d81e6e48a930" formatted="false">خريطة المعركة</string>
+    <string name="ui_dbaa6881fef5" formatted="false">تجنيد</string>
+    <string name="ui_dbe29d6775e9" formatted="false">ورشة الحدادة</string>
+    <string name="ui_dc209cfae394" formatted="false">قوة: +20K</string>
+    <string name="ui_dde03b4145d4" formatted="false">قوة الوحدة: 5 | الحمولة: 10</string>
+    <string name="ui_dde5f94bfded" formatted="false">100K ذهب</string>
+    <string name="ui_debe51326a18" formatted="false">الهجوم: 0</string>
+    <string name="ui_e08ca265fdea" formatted="false">اختيار</string>
+    <string name="ui_e2398779d5a1" formatted="false">ف1</string>
+    <string name="ui_e50d1092cb45" formatted="false">قوة الأبطال:</string>
+    <string name="ui_e514e4974f24" formatted="false">اصنع وطوّر الأسلحة الأسطورية لتعزيز قوة الفيلق!</string>
+    <string name="ui_e776b0209b50" formatted="false">إلغاء</string>
+    <string name="ui_e7b374678d71" formatted="false">الأميرة</string>
+    <string name="ui_e836632df976" formatted="false">شراء 500K</string>
+    <string name="ui_e95aefd2c3eb" formatted="false">تأكيد (500 ذهب)</string>
+    <string name="ui_ea62b5cd9e1b" formatted="false">ترسانة الفيلق (الأسلحة)</string>
+    <string name="ui_ecbf8c503696" formatted="false">✉ الدعم</string>
+    <string name="ui_ecee12c3d38a" formatted="false">أهلاً بك في كسر العروش!\nيرجى قراءة والموافقة على سياسة الخصوصية وشروط الاستخدام للمتابعة.</string>
+    <string name="ui_f09c523a1391" formatted="false">15 دقيقة</string>
+    <string name="ui_f0da11160998" formatted="false">الجرحى 🩸:</string>
+    <string name="ui_f12384b96e33" formatted="false">تغيير الصورة</string>
+    <string name="ui_f1b516ce5cba" formatted="false">القوة الإجمالية:</string>
+    <string name="ui_f25e13dc8bc7" formatted="false">أميرة الحرب</string>
+    <string name="ui_f2e3f67d3494" formatted="false">5 دقائق</string>
+    <string name="ui_f37abda75498" formatted="false">ساحرة المجد</string>
+    <string name="ui_f4029571a71d" formatted="false">سيف العاصفة</string>
+    <string name="ui_f4a927e4aaf6" formatted="false">نقاط المجد 🏆:</string>
+    <string name="ui_f4ae8dcbdc3b" formatted="false">تفاصيل قوات العدو</string>
+    <string name="ui_f728c31e7022" formatted="false">لقد وصلت للمستوى 2</string>
+    <string name="ui_f78f0bb20019" formatted="false">30 دقيقة</string>
+    <string name="ui_f83e71c7a9f1" formatted="false">النقاط: 0</string>
+    <string name="ui_f8a9e7d05e78" formatted="false">فتح</string>
+    <string name="ui_f8cf5510c304" formatted="false">ف2</string>
+    <string name="ui_f9fdf6524e22" formatted="false">مقفلة</string>
+    <string name="ui_fa2b2872e4dd" formatted="false">قوة المباني:</string>
+    <string name="ui_fb97e075faae" formatted="false">مجانًا</string>
+    <string name="ui_fb98d0d4a9e9" formatted="false">المؤثرات الصوتية</string>
+    <string name="ui_fdcca6f5fb8b" formatted="false">500K قمح</string>
+    <string name="ui_ff810aec45ee" formatted="false">صندوق موارد</string>
+    <string name="ui_ffa7f8886266" formatted="false">الصحة: 0</string>
+    <string name="ui_ffb364d7eb0d" formatted="false">قاعة الأساطير</string>
+    <string name="ui_ffe0972bdc1d" formatted="false">مملوكة</string>
+</resources>
