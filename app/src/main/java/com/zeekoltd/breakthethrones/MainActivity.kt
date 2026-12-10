@@ -801,8 +801,10 @@ class MainActivity : AppCompatActivity() {
         plot.layoutUpgradeProgress?.setOnClickListener { img.performClick() }
         if (plot.resourceType != ResourceType.NONE) { plot.collectIcon?.setImageResource(plot.resourceType.iconResId); if (plot.isReady) plot.collectIcon?.visibility = View.VISIBLE }
         
-        val alertIconId = View.generateViewId()
-        if (plot.idCode == "HOSPITAL") { val alertIcon = ImageView(this).apply { id = alertIconId; setImageResource(R.drawable.ic_hospital_wounded); layoutParams = FrameLayout.LayoutParams((30 * resources.displayMetrics.density).toInt(), (30 * resources.displayMetrics.density).toInt()).apply { gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL }; visibility = View.GONE }; (view as FrameLayout).addView(alertIcon); plot.collectIcon = alertIcon }
+        if (plot.idCode == "HOSPITAL") {
+            plot.collectIcon?.setImageResource(R.drawable.ic_hospital_wounded)
+            plot.collectIcon?.visibility = View.GONE
+        }
         
         img.setOnClickListener {
             if (plot.isReady && plot.resourceType != ResourceType.NONE) { collectResources(plot) } 
