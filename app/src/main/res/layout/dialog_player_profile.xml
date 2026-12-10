@@ -74,7 +74,7 @@
                         android:src="@drawable/ic_user_frame" />
                 </FrameLayout>
 
-                <Button
+                <androidx.appcompat.widget.AppCompatButton
                     android:id="@+id/btnChangePic"
                     android:layout_width="140dp"
                     android:layout_height="35dp"
@@ -83,7 +83,7 @@
                     android:text="@string/ui_f12384b96e33"
                     android:textColor="#FFFFFF"
                     android:textSize="10sp"
-                    android:textStyle="bold" />
+                    android:textStyle="bold" android:gravity="center" android:textAlignment="center" android:textAllCaps="false" />
 
                 <LinearLayout
                     android:layout_width="wrap_content"
@@ -108,7 +108,7 @@
                         android:layout_marginStart="10dp"
                         android:src="@android:drawable/ic_menu_edit"
                         app:tint="#F4D03F"
-                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
                         android:clickable="true"
                         android:focusable="true"/>
                 </LinearLayout>
@@ -198,7 +198,7 @@
             </LinearLayout>
         </ScrollView>
 
-        <Button
+        <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/btnClose"
             android:layout_width="160dp"
             android:layout_height="40dp"
@@ -210,7 +210,7 @@
             android:textStyle="bold"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent" />
+            app:layout_constraintStart_toStartOf="parent" android:gravity="center" android:textAlignment="center" android:textAllCaps="false" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>

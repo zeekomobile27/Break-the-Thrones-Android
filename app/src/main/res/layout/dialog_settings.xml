@@ -27,7 +27,7 @@
                         android:gravity="center" android:text="@string/ui_3b3ff9f8d90e" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold" />
                     <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnToggleMusic" android:layout_width="match_parent" android:layout_height="44dp"
                         android:layout_marginTop="4dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_1b388b1d5c9d" android:textColor="#2ECC71"
-                        android:textSize="12sp" android:textStyle="bold" android:minHeight="44dp" android:stateListAnimator="@null" />
+                        android:textSize="12sp" android:textStyle="bold" android:minHeight="44dp" android:stateListAnimator="@null" android:gravity="center" android:textAlignment="center" android:paddingHorizontal="6dp" android:paddingVertical="2dp" android:maxLines="2" android:textAllCaps="false" />
                 </LinearLayout>
                 <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical"
                     android:padding="8dp" android:background="@drawable/bg_inner_frame" android:gravity="center"
@@ -36,7 +36,7 @@
                         android:gravity="center" android:text="@string/ui_fb98d0d4a9e9" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold" />
                     <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnToggleSfx" android:layout_width="match_parent" android:layout_height="44dp"
                         android:layout_marginTop="4dp" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_1b388b1d5c9d" android:textColor="#2ECC71"
-                        android:textSize="12sp" android:textStyle="bold" android:minHeight="44dp" android:stateListAnimator="@null" />
+                        android:textSize="12sp" android:textStyle="bold" android:minHeight="44dp" android:stateListAnimator="@null" android:gravity="center" android:textAlignment="center" android:paddingHorizontal="6dp" android:paddingVertical="2dp" android:maxLines="2" android:textAllCaps="false" />
                 </LinearLayout>
                 <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical"
                     android:padding="8dp" android:background="@drawable/bg_inner_frame" android:gravity="center"
@@ -45,28 +45,28 @@
                         android:gravity="center" android:text="@string/ui_d76522a03537" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold" />
                     <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnToggleLanguage" android:layout_width="match_parent" android:layout_height="44dp"
                         android:layout_marginTop="4dp" android:background="@drawable/bg_btn_gold_border" android:text="العربية" android:textColor="#2ECC71"
-                        android:textSize="12sp" android:textStyle="bold" android:minHeight="44dp" android:stateListAnimator="@null" />
+                        android:textSize="12sp" android:textStyle="bold" android:minHeight="44dp" android:stateListAnimator="@null" android:gravity="center" android:textAlignment="center" android:paddingHorizontal="6dp" android:paddingVertical="2dp" android:maxLines="2" android:textAllCaps="false" />
                 </LinearLayout>
                 <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnGameGuide" android:layout_width="0dp" android:layout_height="60dp"
                     android:layout_columnWeight="1" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_d48d75a2f33f" android:textColor="#F4D03F"
-                    android:textSize="14sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" />
+                    android:textSize="14sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" android:gravity="center" android:textAlignment="center" android:paddingHorizontal="6dp" android:paddingVertical="2dp" android:maxLines="2" android:textAllCaps="false" />
                 <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnContactSupport" android:layout_width="0dp" android:layout_height="60dp"
                     android:layout_columnWeight="1" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_ecbf8c503696" android:textColor="#F4D03F"
-                    android:textSize="14sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" />
+                    android:textSize="14sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" android:gravity="center" android:textAlignment="center" android:paddingHorizontal="6dp" android:paddingVertical="2dp" android:maxLines="2" android:textAllCaps="false" />
                 <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnPrivacyPolicy" android:layout_width="0dp" android:layout_height="60dp"
                     android:layout_columnWeight="1" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_9e891bb4df6b" android:textColor="#BDC3C7"
-                    android:textSize="14sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" />
+                    android:textSize="14sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" android:gravity="center" android:textAlignment="center" android:paddingHorizontal="6dp" android:paddingVertical="2dp" android:maxLines="2" android:textAllCaps="false" />
 
 
-                <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnAccount" android:layout_width="0dp" android:layout_height="60dp" android:layout_columnWeight="1" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_7e65fe0e4b9f" android:textColor="#F4D03F" android:textSize="13sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" />
-                <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnAdsPrivacy" android:layout_width="0dp" android:layout_height="60dp" android:layout_columnWeight="1" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_5ceddfd477db" android:textColor="#BDC3C7" android:textSize="13sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" />
-                <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnDeleteAccount" android:layout_width="0dp" android:layout_height="60dp" android:layout_columnWeight="1" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_ad8d6e355c5a" android:textColor="#FF7777" android:textSize="13sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" />
+                <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnAccount" android:layout_width="0dp" android:layout_height="60dp" android:layout_columnWeight="1" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_7e65fe0e4b9f" android:textColor="#F4D03F" android:textSize="13sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" android:gravity="center" android:textAlignment="center" android:paddingHorizontal="6dp" android:paddingVertical="2dp" android:maxLines="2" android:textAllCaps="false" />
+                <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnAdsPrivacy" android:layout_width="0dp" android:layout_height="60dp" android:layout_columnWeight="1" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_5ceddfd477db" android:textColor="#BDC3C7" android:textSize="13sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" android:gravity="center" android:textAlignment="center" android:paddingHorizontal="6dp" android:paddingVertical="2dp" android:maxLines="2" android:textAllCaps="false" />
+                <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnDeleteAccount" android:layout_width="0dp" android:layout_height="60dp" android:layout_columnWeight="1" android:background="@drawable/bg_btn_gold_border" android:text="@string/ui_ad8d6e355c5a" android:textColor="#FF7777" android:textSize="13sp" android:textStyle="bold" android:minHeight="48dp" android:stateListAnimator="@null" android:gravity="center" android:textAlignment="center" android:paddingHorizontal="6dp" android:paddingVertical="2dp" android:maxLines="2" android:textAllCaps="false" />
             </GridLayout>
         </ScrollView>
         <androidx.appcompat.widget.AppCompatButton android:id="@+id/btnClose" android:layout_width="160dp" android:layout_height="48dp"
             android:layout_marginBottom="28dp" android:layout_gravity="center_horizontal" android:background="@drawable/bg_btn_gold_border"
             android:text="@string/ui_5bf826c5e57c" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold"
-            app:layout_constraintBottom_toTopOf="@id/tvCopyright" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+            app:layout_constraintBottom_toTopOf="@id/tvCopyright" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" android:gravity="center" android:textAlignment="center" android:paddingHorizontal="6dp" android:paddingVertical="2dp" android:maxLines="2" android:textAllCaps="false" />
         <TextView android:id="@+id/tvCopyright" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_marginBottom="22dp" android:text="@string/ui_0f480f1905c6" android:textColor="#BDC3C7" android:textSize="10sp"
             app:layout_constraintBottom_toBottomOf="parent" app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
