@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_00c1c0beb918" formatted="false">Military Report</string>
+    <string name="ui_022494c536f4" formatted="false">Title</string>
+    <string name="ui_03a5486ea139" formatted="false">Royal Avatar Gallery</string>
+    <string name="ui_062940e2df3c" formatted="false">Weapon Power:</string>
+    <string name="ui_07e19cb52795" formatted="false">Level: 1</string>
+    <string name="ui_0911520462d0" formatted="false">Close Store</string>
+    <string name="ui_09a32b67de0d" formatted="false">Royal Notice</string>
+    <string name="ui_09bc531944d2" formatted="false">Accept</string>
+    <string name="ui_0a80409abf4f" formatted="false">T4</string>
+    <string name="ui_0a92494ea1eb" formatted="false">Name</string>
+    <string name="ui_0cb8f7d4f251" formatted="false">Diamond</string>
+    <string name="ui_0d158fd451af" formatted="false">Bag</string>
+    <string name="ui_0f480f1905c6" formatted="false">© ZEEKO ORG. All rights reserved.</string>
+    <string name="ui_101beb6f3fa1" formatted="false">T3</string>
+    <string name="ui_124cf368f5f3" formatted="false">Leave</string>
+    <string name="ui_127a8307cc87" formatted="false">VIP Inactive</string>
+    <string name="ui_13fd2d57d033" formatted="false">Pyramid Decoration</string>
+    <string name="ui_158f8a521ffb" formatted="false">3. Choose a custom profile picture</string>
+    <string name="ui_1a37fc2c6f42" formatted="false">VIP 24 hours</string>
+    <string name="ui_1a9d3184ab66" formatted="false">Gold Chest</string>
+    <string name="ui_1b388b1d5c9d" formatted="false">ON</string>
+    <string name="ui_1bacc6e8c9fe" formatted="false">Legion Troops</string>
+    <string name="ui_1de9b3716e4e" formatted="false">Buy for 3M Gold</string>
+    <string name="ui_1f8dd06f195a" formatted="false">Close</string>
+    <string name="ui_20539401a3f6" formatted="false">Castle Rewards</string>
+    <string name="ui_20faf3432849" formatted="false">Glory Palace</string>
+    <string name="ui_21f04d261b10" formatted="false">1 hour</string>
+    <string name="ui_221b8986c818" formatted="false">Weekly Season Rewards</string>
+    <string name="ui_22295f7ecc56" formatted="false">Desert Falcon</string>
+    <string name="ui_24df0bb56b3e" formatted="false">Royal Rewards:</string>
+    <string name="ui_262e4730f2ed" formatted="false">Summon</string>
+    <string name="ui_26525a8d4602" formatted="false">Troops owned: 0</string>
+    <string name="ui_28320f28f8c4" formatted="false">Emperor</string>
+    <string name="ui_2b7d00444358" formatted="false">Upgrade</string>
+    <string name="ui_3164b6e4392d" formatted="false">Royal Summon</string>
+    <string name="ui_32341683373e" formatted="false">Claim and continue</string>
+    <string name="ui_32fe0fa99a45" formatted="false">Fallen</string>
+    <string name="ui_335dcbd02a6a" formatted="false">Legion Heroes</string>
+    <string name="ui_33f22350d669" formatted="false">Heroes</string>
+    <string name="ui_341705df4b46" formatted="false">Troops: 0</string>
+    <string name="ui_36582a2d06d5" formatted="false">VIP 8 hours</string>
+    <string name="ui_365a5faf5720" formatted="false">Buy for 200K</string>
+    <string name="ui_385634c13223" formatted="false">Quests</string>
+    <string name="ui_38a6a73f9282" formatted="false">Royal Privileges (VIP)</string>
+    <string name="ui_3b3ff9f8d90e" formatted="false">Epic Music</string>
+    <string name="ui_3b733fa5d9b6" formatted="false">Castle 15</string>
+    <string name="ui_3cefbf5475a0" formatted="false">Damage dealt: 0</string>
+    <string name="ui_3e390681d671" formatted="false">Upgrade</string>
+    <string name="ui_3f3d07c1163b" formatted="false">Speedup (5 minutes)</string>
+    <string name="ui_4431207dc9a1" formatted="false">Wounded cavalry: 0</string>
+    <string name="ui_45e4f5e58920" formatted="false">Heal your wounded troops so they can return to battle</string>
+    <string name="ui_4902f13792a2" formatted="false">Leaderboard</string>
+    <string name="ui_49e5f16a60b7" formatted="false">Your Troop Details</string>
+    <string name="ui_4b0bf3050bd0" formatted="false">Watch</string>
+    <string name="ui_4ba49194a460" formatted="false">Castle 10</string>
+    <string name="ui_4d5c5fc51370" formatted="false">Wounded</string>
+    <string name="ui_4d7952b2c0df" formatted="false">Legion Power: +0</string>
+    <string name="ui_4ea2a4bee231" formatted="false">Sultan</string>
+    <string name="ui_4f28a067d4b6" formatted="false">Power: +10K</string>
+    <string name="ui_50ee5d37227f" formatted="false">Hall of Heroes</string>
+    <string name="ui_5243555dd2b4" formatted="false">Store</string>
+    <string name="ui_5694bfafee79" formatted="false">Power: +50K</string>
+    <string name="ui_56ea95309238" formatted="false">Attack</string>
+    <string name="ui_574e1674ebe3" formatted="false">Legendary</string>
+    <string name="ui_57fdf91f0e12" formatted="false">Your castle is a symbol of your reign.</string>
+    <string name="ui_5995cbad3753" formatted="false">2. Reduce building and training time by 20%</string>
+    <string name="ui_59de6a8f17f5" formatted="false">Tier</string>
+    <string name="ui_5a335cb93ea0" formatted="false">Royal Formation (Defense/Attack)</string>
+    <string name="ui_5a923a8b4f02" formatted="false">Desert Thunder</string>
+    <string name="ui_5bf826c5e57c" formatted="false">Close</string>
+    <string name="ui_5ceddfd477db" formatted="false">Ad Privacy</string>
+    <string name="ui_5d90d1c8f3e1" formatted="false">Default avatar (free)</string>
+    <string name="ui_5ea5461555f0" formatted="false">Upgrade your castle to claim these rewards!</string>
+    <string name="ui_5f1cd27989b0" formatted="false">Reward: 10K Gold</string>
+    <string name="ui_5f44e3f01806" formatted="false">Weapon name</string>
+    <string name="ui_5f75618e5c6c" formatted="false">Enemy</string>
+    <string name="ui_622c5ee4ef9b" formatted="false">Tap to attack</string>
+    <string name="ui_625006c4f181" formatted="false">Lucky Chest</string>
+    <string name="ui_625ddc61fdec" formatted="false">Castle 5</string>
+    <string name="ui_62bf366e3b2e" formatted="false">Great Pyramid</string>
+    <string name="ui_64b6e710cb22" formatted="false">Maximum: 500</string>
+    <string name="ui_6528a9862362" formatted="false">Upgrading increases power.</string>
+    <string name="ui_65dbac72628a" formatted="false">Your troops have completed the raid on the Ghost Castle.</string>
+    <string name="ui_6a8690575914" formatted="false">Privacy Policy</string>
+    <string name="ui_6a9349a40eba" formatted="false">Season Rewards</string>
+    <string name="ui_6bc1926648e3" formatted="false">Knight</string>
+    <string name="ui_6c514c112ee5" formatted="false">Recharge Energy</string>
+    <string name="ui_6c6202279209" formatted="false">🖼️ Choose from gallery (VIP)</string>
+    <string name="ui_7066eb162257" formatted="false">Castle</string>
+    <string name="ui_70fc4d471601" formatted="false">Defense: 0</string>
+    <string name="ui_72d83ef53eae" formatted="false">Owned: 0</string>
+    <string name="ui_732518d45745" formatted="false">Royal Summons: 0</string>
+    <string name="ui_73cf0f721f94" formatted="false">Ad Reward</string>
+    <string name="ui_73df40a4e22b" formatted="false">Power: +5000</string>
+    <string name="ui_73ee76051315" formatted="false">Empire Rewards</string>
+    <string name="ui_744f79edc14d" formatted="false">Change Commander Name</string>
+    <string name="ui_75124a0090df" formatted="false">City</string>
+    <string name="ui_756b1ecbb9f8" formatted="false">Materials Chest</string>
+    <string name="ui_7797857192f5" formatted="false">Commander Profile</string>
+    <string name="ui_7a646986411a" formatted="false">Night Lion</string>
+    <string name="ui_7d50522e8eef" formatted="false">Default Commander</string>
+    <string name="ui_7d8dbb95a28c" formatted="false">Raid Preparation</string>
+    <string name="ui_7e65fe0e4b9f" formatted="false">Account / Sign in</string>
+    <string name="ui_7e8ad0a30706" formatted="false">Cavalry 🐎</string>
+    <string name="ui_7f4891ef6408" formatted="false">City Decorations</string>
+    <string name="ui_8064ba645022" formatted="false">500K Iron</string>
+    <string name="ui_8158136353ec" formatted="false">Ad</string>
+    <string name="ui_82ffea02b4b6" formatted="false">Commander Level: 1</string>
+    <string name="ui_83aac583712f" formatted="false">Lv. 1</string>
+    <string name="ui_8550f82aa65c" formatted="false">Season ends in: 00:00:00</string>
+    <string name="ui_85a8223dc8ee" formatted="false">Imperial Quest Log</string>
+    <string name="ui_8627b00708ea" formatted="false">Hospital</string>
+    <string name="ui_8669eb4fc75c" formatted="false">Available: 0</string>
+    <string name="ui_871a7c301a48" formatted="false">Power: +30K</string>
+    <string name="ui_8beacd20449a" formatted="false">Building</string>
+    <string name="ui_8ce51774c255" formatted="false">1. Collect resources 25% faster</string>
+    <string name="ui_8e49c1e035c1" formatted="false">Weapons</string>
+    <string name="ui_8e9defa8c4e3" formatted="false">Close Workshop</string>
+    <string name="ui_8efc663fc5d9" formatted="false">Damage dealt 💥:</string>
+    <string name="ui_8f8a8c320eeb" formatted="false">Glory Palace event coming soon</string>
+    <string name="ui_90725495747d" formatted="false">OK</string>
+    <string name="ui_9097d3d35e05" formatted="false">Strong</string>
+    <string name="ui_90b01e101125" formatted="false">Complete daily quests to grow your city!</string>
+    <string name="ui_90b6c869a171" formatted="false">Settings</string>
+    <string name="ui_90ba6f139bdb" formatted="false">Wave Breaker</string>
+    <string name="ui_934844488b40" formatted="false">Peacock</string>
+    <string name="ui_9487fee2117b" formatted="false">Speedup (30 minutes)</string>
+    <string name="ui_9616af454742" formatted="false">Power: +15K</string>
+    <string name="ui_9636aa03d01d" formatted="false">Policy</string>
+    <string name="ui_9686e3110e19" formatted="false">Legendary Summon</string>
+    <string name="ui_98df46fbd83b" formatted="false">Back</string>
+    <string name="ui_99a7b419dae6" formatted="false">Battle Rounds: 5</string>
+    <string name="ui_9ab8a7c2e2cb" formatted="false">Report 📜</string>
+    <string name="ui_9bd32e98e9cd" formatted="false">Survived</string>
+    <string name="ui_9e891bb4df6b" formatted="false">🔒 Privacy</string>
+    <string name="ui_9f9c5ec684a6" formatted="false">Time remaining: 00:00:00</string>
+    <string name="ui_9fb6af5a7e4f" formatted="false">Leave Hall</string>
+    <string name="ui_a1784253992b" formatted="false">Mountain Wrath</string>
+    <string name="ui_a22209aca73a" formatted="false">Arena Rankings</string>
+    <string name="ui_a39d900d25e5" formatted="false">T5</string>
+    <string name="ui_a4b85a52cc9e" formatted="false">Claim</string>
+    <string name="ui_a50e64b92006" formatted="false">Heal All</string>
+    <string name="ui_a56b5829b06c" formatted="false">Fallen 💀:</string>
+    <string name="ui_a735871bbd26" formatted="false">Infantry 🛡️</string>
+    <string name="ui_a78a0bf7fa99" formatted="false">Common</string>
+    <string name="ui_a7bf5c187876" formatted="false">Formation</string>
+    <string name="ui_a82c1974096b" formatted="false">Count</string>
+    <string name="ui_a860ea001cca" formatted="false">Would you like to watch a short ad\nto receive this reward?</string>
+    <string name="ui_ab0202b72a5e" formatted="false">VIP 7 days</string>
+    <string name="ui_ab7fda7ee2f6" formatted="false">Speedup (8 hours)</string>
+    <string name="ui_abcd8bc8dda7" formatted="false">Player name</string>
+    <string name="ui_ac7504539173" formatted="false">Army Power:</string>
+    <string name="ui_acd5788daa50" formatted="false">Quest title</string>
+    <string name="ui_ad8d6e355c5a" formatted="false">Delete Account and Data</string>
+    <string name="ui_ae630ec96950" formatted="false">Wounded infantry: 0</string>
+    <string name="ui_afb86240f8b1" formatted="false">Arena</string>
+    <string name="ui_afbedf071dfd" formatted="false">Instant Training</string>
+    <string name="ui_b03b24c7cf99" formatted="false">Speedup (2 hours)</string>
+    <string name="ui_b1f6bc266efe" formatted="false">Continue</string>
+    <string name="ui_b2a41831026b" formatted="false">Rank: --</string>
+    <string name="ui_b2cad453c76b" formatted="false">Weekly Quests</string>
+    <string name="ui_b44fbbb24313" formatted="false">Train Troops</string>
+    <string name="ui_b4f7bb11da89" formatted="false">8 hours</string>
+    <string name="ui_b513583cfb2a" formatted="false">VIP Status: Inactive</string>
+    <string name="ui_b56d5b51d9da" formatted="false">Watch an ad to collect shards</string>
+    <string name="ui_b6cd0b337a4a" formatted="false">Your Troops</string>
+    <string name="ui_b70b59ac1b48" formatted="false">Power: +70K</string>
+    <string name="ui_b7ef0bfe479a" formatted="false">Victory!</string>
+    <string name="ui_b9c6112e6dc8" formatted="false">Power: +40K</string>
+    <string name="ui_baa8d907d59d" formatted="false">Legion Power: ⚔️ 0</string>
+    <string name="ui_bb3d267d7aff" formatted="false">Completed successfully!</string>
+    <string name="ui_bd15c5bf0615" formatted="false">Congratulations, Commander!</string>
+    <string name="ui_c05337315f58" formatted="false">✨ Benefits:</string>
+    <string name="ui_c28a7db3b2b7" formatted="false">Use</string>
+    <string name="ui_c373adce9080" formatted="false">Arena</string>
+    <string name="ui_c43172204fe5" formatted="false">Speedup (1 hour)</string>
+    <string name="ui_c48e5f785436" formatted="false">Buy</string>
+    <string name="ui_c4c733ff3bf6" formatted="false">Imperial</string>
+    <string name="ui_c536e0d8b2ab" formatted="false">Elite</string>
+    <string name="ui_c64f14b7a8fc" formatted="false">Game details and information</string>
+    <string name="ui_c7428de244e0" formatted="false">Amount: 0</string>
+    <string name="ui_c7f47854d3f0" formatted="false">50K Gold</string>
+    <string name="ui_c908c8602af2" formatted="false">Default</string>
+    <string name="ui_caab8c922f79" formatted="false">Cancel</string>
+    <string name="ui_cb8254fb3156" formatted="false">Uses 1 Royal Summon</string>
+    <string name="ui_cbdb63859a7b" formatted="false">Speed Up</string>
+    <string name="ui_cc3fc19afe81" formatted="false">Free Summon</string>
+    <string name="ui_cceff1700b48" formatted="false">2 hours</string>
+    <string name="ui_ce9addceb843" formatted="false">City Decorations</string>
+    <string name="ui_cec7c5a590d9" formatted="false">Damage taken: 0</string>
+    <string name="ui_cf9244121a7e" formatted="false">Speedup (15 minutes)</string>
+    <string name="ui_d14bf2a7da40" formatted="false">Craft</string>
+    <string name="ui_d169208b0394" formatted="false">Commander\'s Bag</string>
+    <string name="ui_d26191e0913a" formatted="false">Rare avatars (permanent purchase)</string>
+    <string name="ui_d3166d00e53c" formatted="false">Cost: 0 Iron + 0 Gold</string>
+    <string name="ui_d48d75a2f33f" formatted="false">📖 Guide</string>
+    <string name="ui_d4c6598d6ffa" formatted="false">OK</string>
+    <string name="ui_d59687babb13" formatted="false">Locked</string>
+    <string name="ui_d66c0718b34a" formatted="false">Enter a new name</string>
+    <string name="ui_d76522a03537" formatted="false">Language</string>
+    <string name="ui_d81e6e48a930" formatted="false">Battle Map</string>
+    <string name="ui_dbaa6881fef5" formatted="false">Recruit</string>
+    <string name="ui_dbe29d6775e9" formatted="false">Forge</string>
+    <string name="ui_dc209cfae394" formatted="false">Power: +20K</string>
+    <string name="ui_dde03b4145d4" formatted="false">Unit Power: 5 | Load: 10</string>
+    <string name="ui_dde5f94bfded" formatted="false">100K Gold</string>
+    <string name="ui_debe51326a18" formatted="false">Attack: 0</string>
+    <string name="ui_e08ca265fdea" formatted="false">Select</string>
+    <string name="ui_e2398779d5a1" formatted="false">T1</string>
+    <string name="ui_e50d1092cb45" formatted="false">Hero Power:</string>
+    <string name="ui_e514e4974f24" formatted="false">Craft and upgrade legendary weapons to strengthen your legion!</string>
+    <string name="ui_e776b0209b50" formatted="false">Cancel</string>
+    <string name="ui_e7b374678d71" formatted="false">Princess</string>
+    <string name="ui_e836632df976" formatted="false">Buy for 500K</string>
+    <string name="ui_e95aefd2c3eb" formatted="false">Confirm (500 Gold)</string>
+    <string name="ui_ea62b5cd9e1b" formatted="false">Legion Weapons</string>
+    <string name="ui_ecbf8c503696" formatted="false">✉ Support</string>
+    <string name="ui_ecee12c3d38a" formatted="false">Welcome to Break the Thrones!\nPlease read and accept our Privacy Policy and Terms of Service to continue.</string>
+    <string name="ui_f09c523a1391" formatted="false">15 minutes</string>
+    <string name="ui_f0da11160998" formatted="false">Wounded 🩸:</string>
+    <string name="ui_f12384b96e33" formatted="false">Change Avatar</string>
+    <string name="ui_f1b516ce5cba" formatted="false">Total Power:</string>
+    <string name="ui_f25e13dc8bc7" formatted="false">War Princess</string>
+    <string name="ui_f2e3f67d3494" formatted="false">5 minutes</string>
+    <string name="ui_f37abda75498" formatted="false">Glory Witch</string>
+    <string name="ui_f4029571a71d" formatted="false">Storm Sword</string>
+    <string name="ui_f4a927e4aaf6" formatted="false">Glory Points 🏆:</string>
+    <string name="ui_f4ae8dcbdc3b" formatted="false">Enemy Troop Details</string>
+    <string name="ui_f728c31e7022" formatted="false">You reached level 2</string>
+    <string name="ui_f78f0bb20019" formatted="false">30 minutes</string>
+    <string name="ui_f83e71c7a9f1" formatted="false">Points: 0</string>
+    <string name="ui_f8a9e7d05e78" formatted="false">Open</string>
+    <string name="ui_f8cf5510c304" formatted="false">T2</string>
+    <string name="ui_f9fdf6524e22" formatted="false">Locked</string>
+    <string name="ui_fa2b2872e4dd" formatted="false">Building Power:</string>
+    <string name="ui_fb97e075faae" formatted="false">Free</string>
+    <string name="ui_fb98d0d4a9e9" formatted="false">Sound Effects</string>
+    <string name="ui_fdcca6f5fb8b" formatted="false">500K Wheat</string>
+    <string name="ui_ff810aec45ee" formatted="false">Resource Chest</string>
+    <string name="ui_ffa7f8886266" formatted="false">Health: 0</string>
+    <string name="ui_ffb364d7eb0d" formatted="false">Tavern</string>
+    <string name="ui_ffe0972bdc1d" formatted="false">Owned</string>
+</resources>
