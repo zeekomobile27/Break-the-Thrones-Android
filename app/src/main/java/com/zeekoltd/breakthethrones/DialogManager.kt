@@ -39,7 +39,7 @@ object DialogManager {
         hideAdLoadingDialog()
         SoundManager.playWindowOpen()
         adLoadingAttemptId = attemptId
-        adLoadingDialog = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar).apply {
+        adLoadingDialog = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar).apply {
             setContentView(R.layout.dialog_ad_loading)
             setCancelable(false)
             findViewById<TextView>(R.id.tvAdLoadingTitle)?.text = LanguageManager.tr("جاري تحميل الإعلان", "Loading ad")
@@ -70,7 +70,7 @@ object DialogManager {
 
     fun showGameMessage(context: Context, title: String, message: String, iconResId: Int) {
         SoundManager.playWindowOpen()
-        val d = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(context, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_game_message)
         d.findViewById<TextView>(R.id.tvMessageTitle)?.text = title
         d.findViewById<TextView>(R.id.tvMessageBody)?.text = message
@@ -83,7 +83,7 @@ object DialogManager {
 
     fun showBattleReportDialog(activity: Activity, report: BattleReport) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_battle_report)
 
         d.findViewById<TextView>(R.id.tvReportMainTitle)?.text = LanguageManager.tr("التقرير 📜", "Report 📜")
@@ -215,18 +215,18 @@ object DialogManager {
         }
 
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_privacy_policy) 
         d.setCancelable(false) 
         
-        d.findViewById<TextView>(R.id.tvMessageTitle)?.text = LanguageManager.tr("سياسة الخصوصية\nPrivacy Policy", "Privacy Policy")
-        d.findViewById<TextView>(R.id.tvMessageBody)?.text = LanguageManager.tr("أهلاً بك في كسر العروش!\nيرجى قراءة والموافقة على سياسة الخصوصية وشروط الاستخدام للمتابعة.\n\nWelcome to Break the Thrones!\nPlease read and accept our Privacy Policy and Terms of Service to continue.", "Welcome to Break the Thrones!\nPlease read and accept our Privacy Policy and Terms of Service to continue.")
+        d.findViewById<TextView>(R.id.tvMessageTitle)?.text = LanguageManager.tr("سياسة الخصوصية", "Privacy Policy")
+        d.findViewById<TextView>(R.id.tvMessageBody)?.text = LanguageManager.tr("أهلاً بك في كسر العروش!\nيرجى قراءة والموافقة على سياسة الخصوصية وشروط الاستخدام للمتابعة.", "Welcome to Break the Thrones!\nPlease read and accept our Privacy Policy and Terms of Service to continue.")
 
         val btnAccept = d.findViewById<Button>(R.id.btnAcceptPolicy)
         val btnRead = d.findViewById<Button>(R.id.btnReadPolicy)
         
-        btnAccept?.text = LanguageManager.tr("موافقة / ACCEPT", "ACCEPT")
-        btnRead?.text = LanguageManager.tr("السياسة / POLICY", "POLICY")
+        btnAccept?.text = LanguageManager.tr("موافقة", "ACCEPT")
+        btnRead?.text = LanguageManager.tr("السياسة", "POLICY")
         
         btnRead?.setOnClickListener {
             SoundManager.playClick()
@@ -259,7 +259,7 @@ object DialogManager {
             onComplete(prefs.getInt("ADS_PRIVACY_CHOICE", 0) == 1)
             return
         }
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_ad_privacy_choice)
         d.setCancelable(!isInitial)
         d.findViewById<TextView>(R.id.tvAdPrivacyTitle)?.text = LanguageManager.tr("اختيار خصوصية الإعلانات", "Ad privacy choice")
@@ -308,20 +308,19 @@ object DialogManager {
             onComplete()
             return
         }
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_startup_account)
         d.setCancelable(false)
-        d.findViewById<TextView>(R.id.tvStartupAccountTitle)?.text = LanguageManager.tr("اختر طريقة الدخول", "Choose how to continue")
-        d.findViewById<TextView>(R.id.tvStartupAccountBody)?.text = LanguageManager.tr("يمكنك اللعب كضيف دون اتصال، أو حفظ حسابك عبر Google أو البريد الإلكتروني. لا ينشأ حساب عبر الإنترنت حتى تختاره.", "Play locally as a guest, even offline, or use Google or email. No online account is created before you choose it.")
+        d.findViewById<TextView>(R.id.tvStartupAccountTitle)?.text = LanguageManager.tr("مرحبًا بك", "Welcome")
+        d.findViewById<TextView>(R.id.tvStartupAccountBody)?.text = LanguageManager.tr("العب كضيف على هذا الجهاز، أو سجّل الدخول بحساب جوجل لحفظ تقدمك ومتابعة اللعب على أجهزة أخرى.", "Play as a guest on this device, or sign in with Google to save your progress and play on other devices.")
         val guest = d.findViewById<Button>(R.id.btnStartupGuest)
         val google = d.findViewById<Button>(R.id.btnStartupGoogle)
-        val email = d.findViewById<Button>(R.id.btnStartupEmail)
+        d.findViewById<View>(R.id.btnStartupEmail)?.visibility = View.GONE
         val progress = d.findViewById<ProgressBar>(R.id.pbStartupAccount)
-        guest?.text = LanguageManager.tr("المتابعة كضيف", "Continue as guest")
-        google?.text = LanguageManager.tr("المتابعة عبر Google", "Continue with Google")
-        email?.text = LanguageManager.tr("البريد الإلكتروني", "Email")
+        guest?.text = LanguageManager.tr("اللعب كضيف", "Play as guest")
+        google?.text = LanguageManager.tr("تسجيل الدخول بحساب جوجل", "Sign in with Google")
         fun lockUi(locked: Boolean) {
-            guest?.isEnabled = !locked; google?.isEnabled = !locked; email?.isEnabled = !locked
+            guest?.isEnabled = !locked; google?.isEnabled = !locked
             progress?.visibility = if (locked) View.VISIBLE else View.GONE
         }
         fun finishChoice(localOnly: Boolean) {
@@ -331,34 +330,29 @@ object DialogManager {
         }
         guest?.setOnClickListener {
             SoundManager.playClick()
-            if (!FirebaseAccountRepository.available(activity)) { finishChoice(true); return@setOnClickListener }
-            lockUi(true)
-            FirebaseAccountRepository.guest(activity) { error -> activity.runOnUiThread {
-                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                if (error == null) finishChoice(false) else {
-                    if (FirebaseAccountRepository.currentUser(activity)?.isAnonymous == true) FirebaseAccountRepository.signOut(activity)
-                    prefs.edit().putBoolean("GUEST_AUTH_OPT_OUT", true).commit()
-                    showGameMessage(activity, LanguageManager.tr("اللعب كضيف", "Guest play"), LanguageManager.tr("تعذر إنشاء جلسة ضيف عبر الإنترنت. ستبدأ اللعبة محليًا على هذا الجهاز.", "An online guest session could not be created. The game will start locally on this device."), R.drawable.ic_settings_gear)
-                    finishChoice(true)
-                }
-            } }
+            PlayerSaveStorage.activateIdentity(activity, PlayerSaveStorage.localGuestIdentity(activity))
+            finishChoice(true)
         }
         google?.setOnClickListener {
             SoundManager.playClick(); lockUi(true)
+            val oldIdentity = PlayerSaveStorage.localIdentity(activity)
             GoogleSignInFlow.signIn(activity) { error -> activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                if (error == null) finishChoice(false) else {
+                val user = FirebaseAccountRepository.currentUser(activity)
+                if (error == null && FirebaseAccountRepository.isGoogleAccount(user) && user != null) {
+                    PlayerSaveStorage.recordGuestForGoogle(activity, oldIdentity, user.uid)
+                    finishChoice(false)
+                } else {
                     lockUi(false)
-                    showGameMessage(activity, LanguageManager.tr("تعذر تسجيل Google", "Google sign-in failed"), error.localizedMessage ?: LanguageManager.tr("تحقق من إعداد Firebase وOAuth.", "Check Firebase and OAuth setup."), R.drawable.ic_settings_gear)
+                    if (!AccountMessages.cancelled(error)) showGameMessage(activity, AccountMessages.signInTitle(), AccountMessages.signInError(error), R.drawable.ic_settings_gear)
                 }
             } }
         }
-        email?.setOnClickListener { d.dismiss(); showStartupEmailDialog(activity) { success -> if (success) finishChoice(false) else showInitialAccountChoice(activity, onComplete) } }
         d.show()
     }
 
     private fun showStartupEmailDialog(activity: Activity, onResult: (Boolean) -> Unit) {
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_email_account)
         d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         d.findViewById<TextView>(R.id.tvEmailTitle)?.text = LanguageManager.tr("حساب البريد الإلكتروني", "Email account")
@@ -375,7 +369,7 @@ object DialogManager {
             action { error -> activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 if (error == null) { d.dismiss(); onResult(true) }
-                else showGameMessage(activity, LanguageManager.tr("تعذرت العملية", "Could not complete"), error.localizedMessage ?: "", R.drawable.ic_settings_gear)
+                else showGameMessage(activity, LanguageManager.tr("تعذرت العملية", "Could not complete"), AccountMessages.signInError(error), R.drawable.ic_settings_gear)
             } }
         }
         d.findViewById<Button>(R.id.btnEmailSignIn)?.setOnClickListener {
@@ -394,7 +388,7 @@ object DialogManager {
 
     fun showStarterPackDialog(activity: Activity) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_game_message)
         d.setCancelable(false) 
 
@@ -425,7 +419,7 @@ object DialogManager {
     }
 
     private fun showAdConfirmDialog(context: Context, onConfirm: () -> Unit) {
-        val d = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(context, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_ad_confirm)
         
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("مكافأة الإعلانات", "Ad Reward")
@@ -444,7 +438,7 @@ object DialogManager {
 
     fun showLevelUpDialog(activity: Activity, newLevel: Int) {
         SoundManager.playWindowOpen() 
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_level_up); d.setCancelable(false) 
         d.findViewById<TextView>(R.id.tvLevelUpMessage)?.text = LanguageManager.tr("مستوى $newLevel", "Level $newLevel")
         val goldReward = (newLevel * 5000L); val ironReward = (newLevel * 2000L); val wheatReward = (newLevel * 3000L)
@@ -480,7 +474,7 @@ object DialogManager {
 
     fun showPlayerProfileDialog(activity: Activity, onPickImage: () -> Unit, onChangeName: () -> Unit) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_player_profile)
         
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("معلومات القائد", "Commander Info")
@@ -525,7 +519,7 @@ object DialogManager {
 
     fun showVipDialog(activity: Activity) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_vip)
         
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("الامتيازات الملكية (VIP)", "Royal Privileges (VIP)")
@@ -600,7 +594,7 @@ object DialogManager {
 
     fun showBagDialog(activity: Activity) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_bag)
 
         val castleLevel = GameState.myPlots.find { it.idCode == "CASTLE" }?.level ?: 1
@@ -685,7 +679,7 @@ object DialogManager {
 
     fun showQuestsDialog(activity: Activity) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_quests)
         
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("سجل المهام الإمبراطوري", "Imperial Quests Log")
@@ -749,7 +743,7 @@ object DialogManager {
 
     fun showWeeklyQuestsDialog(activity: Activity) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_quests)
         
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("سجل المهام الإمبراطوري", "Imperial Quests Log")
@@ -812,7 +806,7 @@ object DialogManager {
 
     fun showCastleRewardsDialog(activity: Activity, castleLevel: Int) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_castle_rewards)
         
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("مكافآت الإمبراطورية", "Empire Rewards")
@@ -902,7 +896,7 @@ object DialogManager {
 
     fun showHeroesDialog(activity: Activity) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_heroes)
         
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("قاعة أبطال الحرب", "Hall of War Heroes")
@@ -991,7 +985,7 @@ object DialogManager {
 
     fun showCastleMainDialog(activity: Activity, p: MapPlot) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_castle_main)
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = p.name
         d.findViewById<TextView>(R.id.tvDialogInfo)?.text = LanguageManager.tr("أيها المُهيب، القلعة هي رمز هيبتك.\nقوة: ${formatResourceNumber(GameState.playerPower)}", "Your Majesty, the Castle is your symbol.\nPower: ${formatResourceNumber(GameState.playerPower)}")
@@ -1021,7 +1015,7 @@ object DialogManager {
 
     fun showBarracksMenuDialog(activity: Activity, p: MapPlot) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_castle_main) 
         val isInfantry = p.idCode == "BARRACKS_1"
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = p.name
@@ -1057,7 +1051,7 @@ object DialogManager {
 
     fun showHospitalDialog(activity: Activity, p: MapPlot) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_hospital)
 
         d.findViewById<TextView>(R.id.tvHospitalDesc)?.text = LanguageManager.tr("عالج قواتك المصابة ليعودوا إلى المعركة", "Heal your wounded troops to return them to battle")
@@ -1147,18 +1141,18 @@ object DialogManager {
 
     fun showTrainTroopsDialog(activity: Activity, p: MapPlot) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_train_troops)
 
-        d.findViewById<TextView>(R.id.tvTier1Label)?.text = "T1"
+        d.findViewById<TextView>(R.id.tvTier1Label)?.text = LanguageManager.tr("ف1", "T1")
         d.findViewById<TextView>(R.id.tvTier1Desc)?.text = LanguageManager.tr("عادي", "Normal")
-        d.findViewById<TextView>(R.id.tvTier2Label)?.text = "T2"
+        d.findViewById<TextView>(R.id.tvTier2Label)?.text = LanguageManager.tr("ف2", "T2")
         d.findViewById<TextView>(R.id.tvTier2Desc)?.text = LanguageManager.tr("قوي", "Strong")
-        d.findViewById<TextView>(R.id.tvTier3Label)?.text = "T3"
+        d.findViewById<TextView>(R.id.tvTier3Label)?.text = LanguageManager.tr("ف3", "T3")
         d.findViewById<TextView>(R.id.tvTier3Desc)?.text = LanguageManager.tr("نخبة", "Elite")
-        d.findViewById<TextView>(R.id.tvTier4Label)?.text = "T4"
+        d.findViewById<TextView>(R.id.tvTier4Label)?.text = LanguageManager.tr("ف4", "T4")
         d.findViewById<TextView>(R.id.tvTier4Desc)?.text = LanguageManager.tr("أسطوري", "Legendary")
-        d.findViewById<TextView>(R.id.tvTier5Label)?.text = "T5"
+        d.findViewById<TextView>(R.id.tvTier5Label)?.text = LanguageManager.tr("ف5", "T5")
         d.findViewById<TextView>(R.id.tvTier5Desc)?.text = LanguageManager.tr("إمبراطوري", "Imperial")
 
         val type = if (p.idCode == "BARRACKS_1") TroopType.INFANTRY else TroopType.CAVALRY
@@ -1298,7 +1292,7 @@ object DialogManager {
 
     fun showUpgradeDialog(activity: Activity, p: MapPlot) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_upgrade_building)
         
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("مبنى", "Building")
@@ -1381,7 +1375,7 @@ object DialogManager {
     }
 
     fun showSpeedupDialog(activity: Activity, p: MapPlot?, w: Weapon? = null, isHealingSpeedup: Boolean = false) {
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_speedup)
 
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("تسريع الوقت", "Time Speedup")
@@ -1475,7 +1469,7 @@ object DialogManager {
 
     fun showStoreDialog(activity: Activity) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_store)
 
         val prefs = activity.getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE)
@@ -1729,7 +1723,7 @@ object DialogManager {
 
     fun showDecorationsDialog(activity: Activity) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_decorations)
         
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("خزانة الزينات", "Decorations Wardrobe")
@@ -1760,7 +1754,7 @@ object DialogManager {
 
     fun showSummoningTavernDialog(activity: Activity) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_summoning_tavern) 
         
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("قاعة الأساطير", "Hall of Legends")
@@ -1815,112 +1809,102 @@ object DialogManager {
     }
 
     private fun showAccountDialog(activity: Activity) {
-        if (!FirebaseAccountRepository.available(activity)) {
-            showGameMessage(activity, LanguageManager.tr("اللعب المحلي", "Local play"), LanguageManager.tr("إعداد Firebase لهذا التطبيق غير متاح. تقدمك محفوظ محليًا على هذا الجهاز.", "Firebase is not configured for this app. Progress remains saved locally on this device."), R.drawable.ic_settings_gear)
-            return
-        }
         if (RewardedAdsManager.hasUnsettledRequest()) {
-            showGameMessage(activity, LanguageManager.tr("الإعلان جارٍ", "Ad in progress"), LanguageManager.tr("أكمل محاولة الإعلان قبل تغيير الحساب.", "Finish the ad request before changing accounts."), R.drawable.ic_settings_gear)
+            showGameMessage(activity, LanguageManager.tr("الإعلان جارٍ", "Ad in progress"), LanguageManager.tr("يمكنك تغيير حسابك بعد انتهاء الإعلان.", "You can change your account after the ad finishes."), R.drawable.ic_settings_gear)
             return
         }
         val oldIdentity = PlayerSaveStorage.localIdentity(activity)
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val current = FirebaseAccountRepository.currentUser(activity)
+        val googleAccount = FirebaseAccountRepository.isGoogleAccount(current)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_account_menu)
-        d.findViewById<TextView>(R.id.tvAccountMenuTitle)?.text = LanguageManager.tr("إدارة الحساب", "Account")
-        d.findViewById<TextView>(R.id.tvAccountMenuBody)?.text = LanguageManager.tr("كل هوية لها ملف محلي مستقل. تسجيل الخروج لا ينسخ التقدم إلى الضيف. النسخة السحابية تُستعاد فقط بعد تأكيدك.", "Each identity has a separate local save. Signing out does not copy progress to the guest. Cloud progress is restored only after your confirmation.")
-        d.findViewById<Button>(R.id.btnAccountMenuGoogle)?.text = LanguageManager.tr("Google", "Google")
-        d.findViewById<Button>(R.id.btnAccountMenuEmail)?.text = LanguageManager.tr("البريد الإلكتروني", "Email")
-        d.findViewById<Button>(R.id.btnAccountMenuGuest)?.text = LanguageManager.tr("تسجيل الخروج والمتابعة محليًا", "Sign out and continue locally")
-        d.findViewById<Button>(R.id.btnAccountMenuClose)?.apply { text = LanguageManager.tr("إغلاق", "Close"); setOnClickListener { d.dismiss() } }
+        d.findViewById<TextView>(R.id.tvAccountMenuTitle)?.text = LanguageManager.tr("الحساب", "Account")
+        d.findViewById<TextView>(R.id.tvAccountMenuBody)?.text = if (googleAccount)
+            LanguageManager.tr("أنت مسجل الدخول. يُحفظ تقدمك تلقائيًا عند الاتصال بالإنترنت.", "You're signed in. Your progress is saved automatically when online.") + "\n" + current?.email.orEmpty()
+        else LanguageManager.tr("تقدمك محفوظ على هذا الجهاز. سجّل الدخول بحساب جوجل لحفظ تقدمك عبر الإنترنت.", "Your progress is saved on this device. Sign in with Google to save it online.")
+        val google = d.findViewById<Button>(R.id.btnAccountMenuGoogle)
+        val guest = d.findViewById<Button>(R.id.btnAccountMenuGuest)
+        val close = d.findViewById<Button>(R.id.btnAccountMenuClose)
+        d.findViewById<View>(R.id.btnAccountMenuEmail)?.visibility = View.GONE
+        google?.text = LanguageManager.tr("تسجيل الدخول بحساب جوجل", "Sign in with Google")
+        google?.visibility = if (googleAccount) View.GONE else View.VISIBLE
+        guest?.text = LanguageManager.tr("تسجيل الخروج", "Sign out")
+        guest?.visibility = if (current != null) View.VISIBLE else View.GONE
+        close?.apply { text = LanguageManager.tr("إغلاق", "Close"); setOnClickListener { d.dismiss() } }
         val spinner = d.findViewById<ProgressBar>(R.id.pbAccountMenu)
         fun lock(locked: Boolean) {
-            listOf(R.id.btnAccountMenuGoogle, R.id.btnAccountMenuEmail, R.id.btnAccountMenuGuest).forEach { d.findViewById<View>(it)?.isEnabled = !locked }
+            google?.isEnabled = !locked; guest?.isEnabled = !locked; close?.isEnabled = !locked
+            d.setCancelable(!locked)
             spinner?.visibility = if (locked) View.VISIBLE else View.GONE
         }
-        fun switchToAuthenticatedAccount(error: Exception?) {
-            activity.runOnUiThread {
-                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                val signedIn = FirebaseAccountRepository.currentUser(activity)
-                if (error != null && signedIn == null) {
-                    GameState.cancelIdentityTransition(); d.dismiss()
-                    showGameMessage(activity, LanguageManager.tr("تعذرت العملية", "Could not complete"), error.localizedMessage ?: "", R.drawable.ic_settings_gear)
-                    return@runOnUiThread
-                }
-                if (error != null && signedIn?.uid == oldIdentity) {
-                    GameState.cancelIdentityTransition(); lock(false)
-                    showGameMessage(activity, LanguageManager.tr("تعذرت العملية", "Could not complete"), error.localizedMessage ?: "", R.drawable.ic_settings_gear)
-                    return@runOnUiThread
-                }
-                if (signedIn == null) {
-                    GameState.cancelIdentityTransition(); d.dismiss()
-                    showGameMessage(activity, LanguageManager.tr("تعذر الدخول", "Sign-in failed"), error?.localizedMessage ?: "", R.drawable.ic_settings_gear)
-                    return@runOnUiThread
-                }
-                val newIdentity = signedIn.uid
-                PlayerSaveStorage.activateIdentity(activity, newIdentity)
-                activity.getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE).edit()
-                    .putBoolean("STARTUP_ACCOUNT_CHOICE_DONE", true).putBoolean("GUEST_AUTH_OPT_OUT", false).commit()
-                d.dismiss()
-                CloudSaveRepository.restore(activity) { snapshot, restoreError -> activity.runOnUiThread {
-                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                    if (snapshot != null && restoreError == null) showStyledChoiceDialog(activity,
-                        LanguageManager.tr("استعادة تقدم الحساب؟", "Restore account progress?"), cloudSnapshotDescription(activity, snapshot),
-                        LanguageManager.tr("استعادة", "Restore"), LanguageManager.tr("استخدام هذا الجهاز", "Use this device"),
-                        onConfirm = {
-                            if (FirebaseAccountRepository.currentUser(activity)?.uid != newIdentity || PlayerSaveStorage.localIdentity(activity) != newIdentity) return@showStyledChoiceDialog
-                            val restored = if (snapshot.hasProgress) GameState.restoreCloudSnapshot(activity, snapshot.json, snapshot.revision, snapshot.playerProfile, snapshot.profileRevision)
-                                else GameState.restoreCloudProfileOnly(activity, snapshot.playerProfile, snapshot.profileRevision)
-                            if (restored) activity.recreate()
-                            else showStyledMessageDialog(activity, LanguageManager.tr("تعذرت الاستعادة", "Restore failed"), LanguageManager.tr("لم تتغير النسخة المحلية.", "The local save was not replaced.")) { activity.recreate() }
-                        }, onCancel = { activity.recreate() })
-                    else if (restoreError is CloudSaveRepository.CloudSaveNotFoundException) activity.recreate()
-                    else showStyledMessageDialog(activity,
-                        LanguageManager.tr("تعذر التحقق من النسخة السحابية", "Could not verify cloud save"),
-                        LanguageManager.tr("لم يتم اعتبار فشل الاتصال أو الصلاحية أو سلامة البيانات نسخة مفقودة. سيبقى تقدم هذا الحساب المحلي منفصلًا؛ أعد المحاولة من الإعدادات.", "A network, permission, or integrity failure was not treated as a missing save. This account's local progress remains separate; retry from Settings.")) { activity.recreate() }
-                } }
-                if (error != null) showGameMessage(activity, LanguageManager.tr("تم تسجيل الدخول مع تعذر إعداد الملف السحابي", "Signed in; cloud profile setup failed"), error.localizedMessage ?: "", R.drawable.ic_settings_gear)
-            }
+        fun openCity() {
+            d.dismiss()
+            val intent = Intent(activity, MainActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK) }
+            activity.startActivity(intent)
+            activity.finish()
         }
         fun saveAndTransition(action: () -> Unit) {
             if (GameState.savesSuppressedForDeletion || RewardedAdsManager.hasUnsettledRequest()) return
             lock(true)
             GameState.saveGameData(activity) { saved -> activity.runOnUiThread {
-                if (!saved) { lock(false); showGameMessage(activity, "", LanguageManager.tr("تعذر حفظ تقدم الحساب الحالي قبل التبديل.", "Could not save the current account before switching."), R.drawable.ic_settings_gear) }
-                else { GameState.beginIdentityTransition(); action() }
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                if (!saved) { lock(false); showGameMessage(activity, LanguageManager.tr("تعذرت العملية", "Couldn't continue"), LanguageManager.tr("حاول مرة أخرى. تقدمك لم يُحذف.", "Please try again. Your progress has not been deleted."), R.drawable.ic_settings_gear) }
+                else { GameState.beginIdentityTransition(); CloudSaveRepository.cancelPendingForIdentity(activity, oldIdentity); action() }
             } }
         }
-        d.findViewById<Button>(R.id.btnAccountMenuGoogle)?.setOnClickListener {
-            SoundManager.playClick(); saveAndTransition { GoogleSignInFlow.signIn(activity, ::switchToAuthenticatedAccount) }
-        }
-        d.findViewById<Button>(R.id.btnAccountMenuEmail)?.setOnClickListener {
+        google?.setOnClickListener {
             SoundManager.playClick(); saveAndTransition {
-                d.dismiss()
-                showStartupEmailDialog(activity, onResult = { success ->
+                GoogleSignInFlow.signIn(activity) { error -> activity.runOnUiThread {
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                     val signed = FirebaseAccountRepository.currentUser(activity)
-                    if (success || (signed != null && signed.uid != oldIdentity)) switchToAuthenticatedAccount(null)
-                    else { GameState.cancelIdentityTransition(); activity.recreate() }
-                })
+                    if (error != null || signed == null || !FirebaseAccountRepository.isGoogleAccount(signed)) {
+                        GameState.cancelIdentityTransition(); lock(false)
+                        if (!AccountMessages.cancelled(error)) showGameMessage(activity, AccountMessages.signInTitle(), AccountMessages.signInError(error), R.drawable.ic_settings_gear)
+                    } else {
+                        PlayerSaveStorage.recordGuestForGoogle(activity, oldIdentity, signed.uid)
+                        PlayerSaveStorage.activateIdentity(activity, signed.uid)
+                        activity.getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE).edit()
+                            .putBoolean("STARTUP_ACCOUNT_CHOICE_DONE", true).putBoolean("GUEST_AUTH_OPT_OUT", false).commit()
+                        openCity()
+                    }
+                } }
             }
         }
-        d.findViewById<Button>(R.id.btnAccountMenuGuest)?.setOnClickListener {
+        guest?.setOnClickListener {
             SoundManager.playClick(); saveAndTransition {
-                FirebaseAccountRepository.signOut(activity)
-                val guestIdentity = PlayerSaveStorage.localGuestIdentity(activity)
-                PlayerSaveStorage.activateIdentity(activity, guestIdentity)
-                activity.getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE).edit().putBoolean("STARTUP_ACCOUNT_CHOICE_DONE", true).putBoolean("GUEST_AUTH_OPT_OUT", true).commit()
-                d.dismiss(); activity.recreate()
+                // A best-effort final sync, only if the server copy was already checked.
+                fun leave() {
+                    FirebaseAccountRepository.signOut(activity)
+                    PlayerSaveStorage.activateIdentity(activity, PlayerSaveStorage.localGuestIdentity(activity))
+                    activity.getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE).edit()
+                        .putBoolean("STARTUP_ACCOUNT_CHOICE_DONE", true).putBoolean("GUEST_AUTH_OPT_OUT", true).commit()
+                    openCity()
+                }
+                if (googleAccount && !CloudSaveRepository.needsServerCheck(activity, oldIdentity)) {
+                    CloudSaveRepository.save(activity) { error -> activity.runOnUiThread {
+                        if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                        if (error == null) leave() else {
+                            GameState.cancelIdentityTransition(); lock(false)
+                            showStyledChoiceDialog(activity, LanguageManager.tr("تعذر مزامنة التقدم", "Couldn't sync progress"),
+                                LanguageManager.tr("تقدمك محفوظ على هذا الجهاز. قد لا يظهر آخر تقدمك على الأجهزة الأخرى إذا سجلت الخروج الآن.", "Your progress is saved on this device. Your latest progress may not appear on other devices if you sign out now."),
+                                LanguageManager.tr("تسجيل الخروج", "Sign out"), LanguageManager.tr("إلغاء", "Cancel"),
+                                onConfirm = { GameState.beginIdentityTransition(); leave() }, onCancel = {})
+                        }
+                    } }
+                } else leave()
             }
         }
         d.show()
     }
 
     fun showStartupCloudChoice(activity: Activity, title: String, message: String, confirm: String, cancel: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
-        if (!activity.isFinishing && !activity.isDestroyed) showStyledChoiceDialog(activity, title, message, confirm, cancel, onConfirm, onCancel)
+        if (!activity.isFinishing && !activity.isDestroyed) showStyledChoiceDialog(activity, title, message, confirm, cancel, onConfirm, onCancel, false)
     }
 
-    private fun showStyledChoiceDialog(activity: Activity, title: String, message: String, confirm: String, cancel: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+    private fun showStyledChoiceDialog(activity: Activity, title: String, message: String, confirm: String, cancel: String, onConfirm: () -> Unit, onCancel: () -> Unit, cancelable: Boolean = true) {
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_choice_custom)
+        d.setCancelable(cancelable)
         d.findViewById<TextView>(R.id.tvChoiceTitle)?.text = title
         d.findViewById<TextView>(R.id.tvChoiceBody)?.text = message
         d.findViewById<Button>(R.id.btnChoiceConfirm)?.apply { text = confirm; setOnClickListener { d.dismiss(); onConfirm() } }
@@ -1934,11 +1918,10 @@ object DialogManager {
 
     fun showSettingsDialog(activity: Activity) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_settings)
 
         val prefs = activity.getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE)
-        val playerPrefs = PlayerSaveStorage.prefs(activity)
         var isMusicOn = prefs.getBoolean("MUSIC", true); var isSfxOn = prefs.getBoolean("SFX", true)
         val btnMusic = d.findViewById<Button>(R.id.btnToggleMusic); val btnSfx = d.findViewById<Button>(R.id.btnToggleSfx)
 
@@ -1969,15 +1952,7 @@ object DialogManager {
             d.findViewById<Button>(R.id.btnGameGuide)?.text = LanguageManager.tr("📖 الدليل", "📖 Guide")
             d.findViewById<Button>(R.id.btnContactSupport)?.text = LanguageManager.tr("📞 الدعم", "📞 Support")
             d.findViewById<Button>(R.id.btnPrivacyPolicy)?.text = LanguageManager.tr("🔒 الخصوصية", "🔒 Privacy")
-            val cloudPending = playerPrefs.getBoolean("CLOUD_AUTO_DIRTY", false)
-            val cloudFailed = !playerPrefs.getString("CLOUD_AUTO_LAST_ERROR", null).isNullOrBlank()
-            d.findViewById<Button>(R.id.btnCloudSave)?.text = if (cloudPending && cloudFailed)
-                LanguageManager.tr("☁ المزامنة معلقة\nالتقدم محفوظ محليًا", "☁ Sync pending\nProgress saved locally")
-            else if (cloudPending)
-                LanguageManager.tr("☁ مزامنة تلقائية معلقة", "☁ Auto sync pending")
-            else LanguageManager.tr("☁ حفظ التقدم سحابيًا", "☁ Save Progress")
-            d.findViewById<Button>(R.id.btnCloudRestore)?.text = LanguageManager.tr("استعادة التقدم", "Restore Progress")
-            d.findViewById<Button>(R.id.btnAccount)?.text = LanguageManager.tr("الحساب / تسجيل الدخول", "Account / Sign in")
+            d.findViewById<Button>(R.id.btnAccount)?.text = if (FirebaseAccountRepository.isGoogleAccount(FirebaseAccountRepository.currentUser(activity))) LanguageManager.tr("الحساب", "Account") else LanguageManager.tr("تسجيل الدخول", "Sign in")
             d.findViewById<Button>(R.id.btnDeleteAccount)?.text = LanguageManager.tr("حذف الحساب والبيانات", "Delete Account and Data")
             d.findViewById<Button>(R.id.btnAdsPrivacy)?.text = LanguageManager.tr("خصوصية الإعلانات", "Ad privacy settings")
             d.findViewById<Button>(R.id.btnClose)?.text = LanguageManager.tr("إغلاق", "Close")
@@ -1999,7 +1974,11 @@ object DialogManager {
                 activity.applyLanguageTexts()
                 activity.updateHudUI()
             } else if (activity is BattlefieldActivity) {
-                activity.updateHudUI()
+                activity.applyLanguageTexts(); activity.updateHudUI()
+            } else if (activity is ArenaActivity) {
+                activity.applyLanguageTexts()
+            } else if (activity is PalaceActivity) {
+                activity.applyLanguageTexts(); activity.updateHudUI()
             }
         }
 
@@ -2046,43 +2025,16 @@ object DialogManager {
             }
         }
 
-        d.findViewById<Button>(R.id.btnCloudSave)?.setOnClickListener {
-            SoundManager.playClick()
-            GameState.saveGameData(activity) { saved ->
-                activity.runOnUiThread {
-                    if (!saved) showGameMessage(activity, LanguageManager.tr("تعذر الحفظ", "Save failed"), LanguageManager.tr("تعذر حفظ النسخة المحلية أولًا.", "The local save could not be completed."), R.drawable.ic_settings_gear)
-                    else CloudSaveRepository.save(activity) { error -> activity.runOnUiThread {
-                        showGameMessage(activity, LanguageManager.tr(if (error == null) "اكتمل الحفظ" else "تعذر الحفظ", if (error == null) "Saved" else "Save failed"),
-                            if (error == null) LanguageManager.tr("تم تأكيد حفظ نسخة التقدم على خادم الحساب.", "The account server confirmed the save.")
-                            else error.localizedMessage ?: LanguageManager.tr("تحقق من الاتصال وتسجيل الدخول.", "Check your connection and sign-in."), R.drawable.ic_settings_gear)
-                    } }
-                }
-            }
-        }
-        d.findViewById<Button>(R.id.btnCloudRestore)?.setOnClickListener {
-            SoundManager.playClick()
-            CloudSaveRepository.restore(activity) { snapshot, error -> activity.runOnUiThread {
-                if (error != null || snapshot == null) showGameMessage(activity, LanguageManager.tr("تعذرت الاستعادة", "Restore failed"), error?.localizedMessage ?: "", R.drawable.ic_settings_gear)
-                else showStyledChoiceDialog(activity, LanguageManager.tr("استبدال التقدم المحلي؟", "Replace local progress?"), cloudSnapshotDescription(activity, snapshot), LanguageManager.tr("استعادة", "Restore"), LanguageManager.tr("إلغاء", "Cancel"), {
-                        val identity = PlayerSaveStorage.localIdentity(activity)
-                        GameState.beginIdentityTransition()
-                        val ok = if (snapshot.hasProgress) GameState.restoreCloudSnapshot(activity, snapshot.json, snapshot.revision, snapshot.playerProfile, snapshot.profileRevision)
-                            else GameState.restoreCloudProfileOnly(activity, snapshot.playerProfile, snapshot.profileRevision)
-                        if (ok && identity == FirebaseAccountRepository.currentUser(activity)?.uid) activity.recreate()
-                        else { GameState.cancelIdentityTransition(); showGameMessage(activity, LanguageManager.tr("تعذرت الاستعادة", "Restore failed"), LanguageManager.tr("تعذر حفظ النسخة محليًا أو تغيّرت الهوية.", "Could not write the local save, or the account changed."), R.drawable.ic_settings_gear) }
-                    }, {})
-            } }
-        }
         d.findViewById<Button>(R.id.btnAdsPrivacy)?.setOnClickListener {
             SoundManager.playClick()
             showAdPrivacyChoiceDialog(activity, isInitial = false) { }
         }
-        d.findViewById<Button>(R.id.btnAccount)?.setOnClickListener { SoundManager.playClick(); showAccountDialog(activity) }
+        d.findViewById<Button>(R.id.btnAccount)?.setOnClickListener { SoundManager.playClick(); d.dismiss(); showAccountDialog(activity) }
         d.findViewById<Button>(R.id.btnDeleteAccount)?.setOnClickListener {
             SoundManager.playClick()
             showStyledChoiceDialog(activity, LanguageManager.tr("حذف الحساب والبيانات؟", "Delete account and data?"), LanguageManager.tr(
-                "سيُحذف تقدم هذه الهوية والنسخ السحابية المعروفة والملفات المحلية المرتبطة بها، ثم تُحذف هوية Firebase. لا يُحذف حساب Google الخارجي. على Spark قد تبقى علامة تقنية مرتبطة بمعرّف Firebase لفترة محدودة لمنع إعادة إنشاء البيانات من جلسة قديمة؛ وقد تتطلب الإزالة النهائية لتلك العلامة مراجعة مسؤول المشروع. لا يمكن استعادة التقدم بعد الحذف.",
-                "This identity's progress, known cloud saves, and related local files will be deleted, then its Firebase identity will be removed. Your external Google account is not deleted. On Spark, a technical marker tied to the Firebase ID may remain for a limited period to prevent stale sessions from recreating data; final marker cleanup may require the project owner. Progress cannot be recovered after deletion."
+                "سيُحذف حسابك في اللعبة وتقدمك المحفوظ على الجهاز والإنترنت. لن يُحذف حسابك في جوجل. قد نحتفظ بمعرّف تقني لمنع استرجاع البيانات المحذوفة. لا يمكن التراجع عن الحذف.",
+                "Your game account and progress on this device and online will be deleted. Your Google account will not be deleted. A technical identifier may be retained to prevent deleted data from returning. This cannot be undone."
             ), LanguageManager.tr("حذف ومتابعة", "Delete and continue"), LanguageManager.tr("إلغاء", "Cancel"), {
                     val identity = PlayerSaveStorage.localIdentity(activity)
                     val avatar = GameState.selectedAvatarUri
@@ -2092,11 +2044,12 @@ object DialogManager {
                         if (!remoteDeletionStarted) GameState.savesSuppressedForDeletion = false
                         activity.runOnUiThread { showStyledMessageDialog(activity,
                             LanguageManager.tr("لم يكتمل الحذف", "Deletion did not complete"),
-                            (error?.localizedMessage ?: LanguageManager.tr("يمكنك المحاولة مرة أخرى.", "You can try again.")) + if (remoteDeletionStarted) LanguageManager.tr("\nتم تعليق الحفظ لهذه الهوية لأن الحذف بدأ. أعد المحاولة أو تواصل مع الدعم لإكمال الإجراء.", "\nSaving for this identity stays paused because deletion began. Retry or contact support to finish it.") else "") { } }
+                            AccountMessages.signInError(error) + if (remoteDeletionStarted) LanguageManager.tr("\nتعذر إكمال الحذف. حاول مرة أخرى أو تواصل مع الدعم.", "\nDeletion is incomplete. Try again or contact support.") else "") { } }
                     }
                     fun finishDeletion(error: Exception?) {
                         if (error != null) { stopWithError(error); return }
                         activity.runOnUiThread {
+                            GameState.beginIdentityTransition()
                             val removed = PlayerSaveStorage.deleteLocalIdentity(activity, identity, avatar)
                             LocalNotificationManager.cancelForIdentity(activity, identity)
                             GameState.selectedAvatarUri = null
@@ -2115,6 +2068,7 @@ object DialogManager {
                     if (user == null) {
                         val removed = PlayerSaveStorage.deleteLocalIdentity(activity, identity, avatar)
                         if (removed) {
+                            GameState.beginIdentityTransition()
                             LocalNotificationManager.cancelForIdentity(activity, identity)
                             GameState.selectedAvatarUri = null
                             PlayerSaveStorage.activateIdentity(activity, PlayerSaveStorage.localGuestIdentity(activity))
@@ -2132,7 +2086,7 @@ object DialogManager {
                         }
                         when {
                             "password" in providers -> {
-                                val authDialog = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+                                val authDialog = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
                                 authDialog.setContentView(R.layout.dialog_delete_reauth)
                                 authDialog.findViewById<TextView>(R.id.tvDeleteReauthTitle)?.text = LanguageManager.tr("تحقق من هويتك", "Verify your identity")
                                 val email = authDialog.findViewById<EditText>(R.id.etDeleteEmail)?.apply { setText(user.email.orEmpty()); hint = LanguageManager.tr("البريد الإلكتروني", "Email") }
@@ -2154,22 +2108,10 @@ object DialogManager {
         EdgeToEdgeImmersive.showSettings(activity, d)
     }
 
-    private fun cloudSnapshotDescription(activity: Activity, snapshot: CloudSaveRepository.Snapshot): String {
-        val savedAt = snapshot.serverSavedAt?.let { java.text.DateFormat.getDateTimeInstance().format(it) }
-            ?: LanguageManager.tr("غير معروف", "unknown")
-        if (!snapshot.hasProgress) return LanguageManager.tr(
-            "لا توجد نسخة تقدم سحابية بعد. وُجد ملف اللاعب فقط. هل تريد استعادة الاسم والصورة؟",
-            "No cloud progress save exists yet. A player profile was found. Restore the name and avatar?"
-        )
-        return LanguageManager.tr(
-            "عُثر على نسخة سحابية مؤكدة من الخادم (الإصدار ${snapshot.revision}، $savedAt). هل تريد استبدال التقدم المحلي بها؟ لا يمكن التراجع عن هذا الاستبدال.",
-            "A server-confirmed cloud save was found (revision ${snapshot.revision}, $savedAt). Replace local progress with it? This cannot be undone."
-        )
-    }
 
     fun showCustomInfoDialog(context: Context, title: String, content: String) {
         SoundManager.playWindowOpen()
-        val d = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(context, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_info_custom)
 
         d.findViewById<TextView>(R.id.tvInfoTitle)?.text = title
@@ -2191,7 +2133,7 @@ object DialogManager {
 
     fun showWeaponsDialog(activity: Activity) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_weapons)
         
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("ورشة الحدادة", "Blacksmith Workshop")
@@ -2291,7 +2233,7 @@ object DialogManager {
 
     fun showHeroSelectorDialog(activity: Activity, onSelected: (Hero) -> Unit) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_quests) 
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("اختر بطلاً", "Select a Hero")
         d.findViewById<Button>(R.id.btnClose)?.text = LanguageManager.tr("إغلاق", "Close")
@@ -2325,7 +2267,7 @@ object DialogManager {
 
     fun showWeaponSelectorDialog(activity: Activity, onSelected: (Weapon) -> Unit) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_quests) 
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("اختر سلاحاً", "Select a Weapon")
         d.findViewById<Button>(R.id.btnClose)?.text = LanguageManager.tr("إغلاق", "Close")
@@ -2359,7 +2301,7 @@ object DialogManager {
 
     fun showFormationDialog(activity: Activity) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_formation)
         
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("تجهيز الفيلق الملكي (الدفاع/الهجوم)", "Prepare Royal Legion (Def/Atk)")
@@ -2452,7 +2394,7 @@ object DialogManager {
 
     fun showForceUpdateDialog(activity: Activity, message: String, url: String) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_game_message)
         d.setCancelable(false) 
         

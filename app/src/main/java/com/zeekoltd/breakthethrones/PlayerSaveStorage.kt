@@ -46,6 +46,40 @@ internal object PlayerSaveStorage {
         }
         return local
     }
+    // Keep old anonymous progress on-device when upgrading from the previous release.
+    fun convertLegacyAnonymous(context: Context) {
+        val user = FirebaseAccountRepository.currentUser(context) ?: return
+        if (!user.isAnonymous) return
+        val old = user.uid
+        migrateLegacyOnce(context, old)
+        var guest = localGuestIdentity(context)
+        if (hasProgress(context, old)) {
+            if (hasProgress(context, guest)) {
+                guest = "guest_" + java.util.UUID.randomUUID()
+            }
+            if (!copySave(context, old, guest)) return
+            context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE).edit().putString("LOCAL_PLAYER_ID", guest).commit()
+        }
+        FirebaseAccountRepository.signOut(context)
+        activateIdentity(context, guest)
+    }
+    fun recordGuestForGoogle(context: Context, oldIdentity: String, uid: String) {
+        if (oldIdentity == uid || oldIdentity != localGuestIdentity(context) || !hasProgress(context, oldIdentity)) return
+        forIdentity(context, uid).edit().putString("PENDING_LOCAL_GUEST", oldIdentity).commit()
+    }
+    fun importPendingGuest(context: Context, uid: String): Boolean {
+        val target = forIdentity(context, uid)
+        val guest = target.getString("PENDING_LOCAL_GUEST", null) ?: return true
+        if (hasProgress(context, uid)) { target.edit().remove("PENDING_LOCAL_GUEST").commit(); return true }
+        if (!hasProgress(context, guest) || !copySave(context, guest, uid)) return false
+        // Retain the source as a backup but do not transfer it again to another account.
+        val settings = context.getSharedPreferences(SETTINGS, Context.MODE_PRIVATE)
+        if (settings.getString("LOCAL_PLAYER_ID", null) == guest) {
+            settings.edit().putString("LOCAL_PLAYER_ID", "guest_" + java.util.UUID.randomUUID()).commit()
+        }
+        target.edit().remove("PENDING_LOCAL_GUEST").commit()
+        return true
+    }
     fun prefs(context: Context) = forIdentity(context, localIdentity(context))
     fun forIdentity(context: Context, identity: String) = context.getSharedPreferences("BTT_Save_" + identity.replace(Regex("[^A-Za-z0-9_-]"), "_"), Context.MODE_PRIVATE)
     fun hasProgress(context: Context, identity: String): Boolean = !forIdentity(context, identity).getString("SECURE_SAVE_DATA", "").isNullOrBlank()
@@ -71,7 +105,7 @@ internal object PlayerSaveStorage {
                 } else copiedAvatarUri = ""
             } else if (sourceAvatarUri != null && uri.scheme != "android.resource") copiedAvatarUri = ""
         }.onFailure { copiedAvatarUri = "" }
-        val snapshot = source.all.filterKeys { it != "LAST_CLOUD_REVISION" && it != "SAVE_MIGRATED" && it != "PLAYER_CUSTOM_AVATAR" }
+        val snapshot = source.all.filterKeys { !it.startsWith("CLOUD_") && it != "LAST_CLOUD_REVISION" && it != "SAVE_MIGRATED" && it != "PLAYER_CUSTOM_AVATAR" }
         if (snapshot.isEmpty()) { copiedAvatarFile?.delete(); return false }
         val edit = target.edit()
         snapshot.forEach { (k, v) -> when (v) {

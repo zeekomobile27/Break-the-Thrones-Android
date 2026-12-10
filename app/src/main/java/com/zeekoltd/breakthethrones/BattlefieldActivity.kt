@@ -31,6 +31,10 @@ import java.util.Locale
 import kotlin.random.Random
 
 class BattlefieldActivity : AppCompatActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LanguageManager.localizedContext(newBase))
+    }
+
 
     private lateinit var tvTotalGold: TextView
     private lateinit var tvTotalIron: TextView
@@ -102,6 +106,11 @@ class BattlefieldActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tvNavCityText)?.text = LanguageManager.tr("مدينة", "City")
         findViewById<TextView>(R.id.tvNavStoreText)?.text = LanguageManager.tr("متجر", "Store")
         findViewById<TextView>(R.id.tvNavBagText)?.text = LanguageManager.tr("حقيبة", "Bag")
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !isFinishing && !isDestroyed) EdgeToEdgeImmersive.apply(this)
     }
 
     override fun onResume() {
@@ -289,7 +298,7 @@ class BattlefieldActivity : AppCompatActivity() {
         if (!isActivityResumed) return
         
         SoundManager.playWindowOpen()
-        val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_game_message)
         
         val titleTv = d.findViewById<TextView>(R.id.tvMessageTitle)
@@ -323,7 +332,7 @@ class BattlefieldActivity : AppCompatActivity() {
         if (!isActivityResumed) return
         
         SoundManager.playWindowOpen()
-        val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_game_message)
         
         d.findViewById<TextView>(R.id.tvMessageTitle)?.text = LanguageManager.tr("سحب القوات", "Recall Troops")
@@ -389,7 +398,7 @@ class BattlefieldActivity : AppCompatActivity() {
             return
         }
 
-        val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_arena_prepare) 
 
         val isAttack = node.type == NodeType.ENEMY_CASTLE
@@ -907,7 +916,7 @@ class BattlefieldActivity : AppCompatActivity() {
             if (report.isGatherReport) {
                 isReportDialogOpen = true
                 SoundManager.playWindowOpen()
-                val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+                val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
                 d.setContentView(R.layout.dialog_game_message)
                 d.findViewById<TextView>(R.id.tvMessageTitle)?.text = report.title
                 d.findViewById<TextView>(R.id.tvMessageBody)?.text = report.message
@@ -942,7 +951,7 @@ class BattlefieldActivity : AppCompatActivity() {
         isReportDialogOpen = true 
         
         SoundManager.playWindowOpen()
-        val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_game_message)
         
         val tvTitle = d.findViewById<TextView>(R.id.tvMessageTitle)
@@ -1060,7 +1069,7 @@ class BattlefieldActivity : AppCompatActivity() {
             
             GameState.saveGameData(this)
             
-            val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+            val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
             d.setContentView(R.layout.dialog_game_message)
             
             d.findViewById<TextView>(R.id.tvMessageTitle)?.text = msg.title
@@ -1087,7 +1096,7 @@ class BattlefieldActivity : AppCompatActivity() {
         val noAttackMarches = GameState.activeMarches.none { it.type == MarchType.ATTACK || it.type == MarchType.REVENGE }
         if (GameState.checkRegionCleared() && noAttackMarches) {
             isRegionClearDialogOpen = true
-            val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+            val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
             d.setContentView(R.layout.dialog_game_message)
             d.setCancelable(false)
             d.findViewById<TextView>(R.id.tvMessageTitle)?.text = LanguageManager.tr("تطهير المقاطعة!", "Region Cleared!")

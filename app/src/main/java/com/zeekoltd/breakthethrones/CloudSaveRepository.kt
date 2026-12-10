@@ -32,7 +32,6 @@ internal object CloudSaveRepository {
     private var scheduledIdentity: String? = null
     private var scheduledContext: Context? = null
     private var autoSaveRunning = false
-    private val remoteChecksInFlight = mutableSetOf<String>()
     private val saveLock = Any()
     private val savesInFlight = mutableSetOf<String>()
     private val restoresInFlight = mutableSetOf<String>()
@@ -41,6 +40,7 @@ internal object CloudSaveRepository {
 
     /** Called only after the local encrypted save is committed. Dirty state survives process death. */
     fun noteLocalSave(context: Context, identity: String) {
+        if (!isSignedInOwner(context, identity)) return
         val prefs = PlayerSaveStorage.forIdentity(context, identity)
         val fingerprint = localProgressFingerprint(prefs)
         val editor = prefs.edit().putString("CLOUD_AUTO_LAST_LOCAL_FINGERPRINT", fingerprint)
@@ -55,25 +55,19 @@ internal object CloudSaveRepository {
 
     /** Flushes an overdue dirty save when the game returns to the foreground. */
     fun onForeground(context: Context) {
-        val identity = PlayerSaveStorage.localIdentity(context)
-        val prefs = PlayerSaveStorage.forIdentity(context, identity)
-        if (isSignedInOwner(context, identity) && !remoteStateConfirmed(prefs, identity)) {
-            val started = synchronized(remoteChecksInFlight) { remoteChecksInFlight.add(identity) }
-            if (!started) return
-            // A successful server read is required before any queued local write. If a remote
-            // snapshot exists, leave it untouched for the startup/manual conflict resolver.
-            restore(context) { snapshot, error ->
-                synchronized(remoteChecksInFlight) { remoteChecksInFlight.remove(identity) }
-                if (snapshot != null && !snapshot.hasProgress) {
-                    if (prefs.getBoolean(DIRTY_KEY, false)) scheduleIfSignedIn(context, identity)
-                } else if (snapshot == null && error is CloudSaveNotFoundException) {
-                    prefs.edit().putString(REMOTE_CHECKED_UID_KEY, identity).commit()
-                    scheduleIfSignedIn(context, identity)
-                }
-            }
-            return
-        }
-        scheduleIfSignedIn(context, identity)
+        scheduleIfSignedIn(context, PlayerSaveStorage.localIdentity(context))
+    }
+
+    fun needsServerCheck(context: Context, identity: String): Boolean =
+        isSignedInOwner(context, identity) && !remoteStateConfirmed(PlayerSaveStorage.forIdentity(context, identity), identity)
+
+    fun invalidateServerCheck(context: Context, identity: String) {
+        PlayerSaveStorage.forIdentity(context, identity).edit().remove(REMOTE_CHECKED_UID_KEY).commit()
+    }
+
+    fun confirmServerCheck(context: Context, identity: String) {
+        if (isSignedInOwner(context, identity) && PlayerSaveStorage.localIdentity(context) == identity)
+            PlayerSaveStorage.forIdentity(context, identity).edit().putString(REMOTE_CHECKED_UID_KEY, identity).commit()
     }
 
     /** Makes a best-effort save when the game leaves the foreground, if the cadence is due. */
@@ -109,14 +103,6 @@ internal object CloudSaveRepository {
     private const val REMOTE_CHECKED_UID_KEY = "CLOUD_REMOTE_CHECKED_UID"
     private fun remoteStateConfirmed(prefs: android.content.SharedPreferences, identity: String) = prefs.getString(REMOTE_CHECKED_UID_KEY, null) == identity
 
-    fun allowLocalProgressAfterConflict(context: Context, identity: String, remoteRevision: Long, remoteProfileRevision: Long) {
-        if (PlayerSaveStorage.localIdentity(context) != identity || FirebaseAuth.getInstance().currentUser?.uid != identity) return
-        PlayerSaveStorage.forIdentity(context, identity).edit()
-            .putLong("CLOUD_CONFLICT_OVERRIDE_REVISION", remoteRevision)
-            .putLong("CLOUD_PROFILE_OVERRIDE_REVISION", remoteProfileRevision)
-            .commit()
-    }
-
     fun cancelPendingForIdentity(context: Context, identity: String) {
         synchronized(saveLock) { identityEpochs[identity] = (identityEpochs[identity] ?: 0L) + 1L }
         if (scheduledIdentity == identity) {
@@ -136,6 +122,7 @@ internal object CloudSaveRepository {
     }
 
     private fun scheduleIfSignedIn(context: Context, identity: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) { autoHandler.post { scheduleIfSignedIn(context.applicationContext, identity) }; return }
         val prefs = PlayerSaveStorage.forIdentity(context, identity)
         if (!prefs.getBoolean(DIRTY_KEY, false) || !isSignedInOwner(context, identity) || !remoteStateConfirmed(prefs, identity)) return
         if (scheduledIdentity == identity && prefs.getBoolean(SCHEDULED_KEY, false)) return
@@ -146,7 +133,7 @@ internal object CloudSaveRepository {
         scheduledContext = context.applicationContext
         prefs.edit().putBoolean(SCHEDULED_KEY, true).apply()
         val last = prefs.getLong(LAST_SYNC_KEY, 0L)
-        val delay = if (last <= 0L) AUTO_SAVE_INTERVAL_MS else (AUTO_SAVE_INTERVAL_MS - (System.currentTimeMillis() - last)).coerceAtLeast(0L)
+        val delay = if (last <= 0L) 0L else (AUTO_SAVE_INTERVAL_MS - (System.currentTimeMillis() - last)).coerceAtLeast(0L)
         autoHandler.removeCallbacks(autoSaveRunnable)
         autoHandler.postDelayed(autoSaveRunnable, delay)
     }
@@ -158,7 +145,11 @@ internal object CloudSaveRepository {
     }
 
     private fun runAutoSave(context: Context, identity: String) {
-        if (autoSaveRunning) return
+        if (Looper.myLooper() != Looper.getMainLooper()) { autoHandler.post { runAutoSave(context.applicationContext, identity) }; return }
+        if (autoSaveRunning) {
+            if (scheduledIdentity == identity) { autoHandler.removeCallbacks(autoSaveRunnable); autoHandler.postDelayed(autoSaveRunnable, 1_000L) }
+            return
+        }
         val prefs = PlayerSaveStorage.forIdentity(context, identity)
         if (!prefs.getBoolean(DIRTY_KEY, false) || !isSignedInOwner(context, identity) || !remoteStateConfirmed(prefs, identity)) return
         autoSaveRunning = true
@@ -166,6 +157,7 @@ internal object CloudSaveRepository {
         save(context) { error ->
             autoSaveRunning = false
             if (error != null) {
+                if (error is CloudConflictException || error is FirebaseAccountRepository.CloudProfileConflictException) { invalidateServerCheck(context, identity); return@save }
                 // Keep the local save and retry at a low rate; network/rule failures never erase it.
                 prefs.edit().putString("CLOUD_AUTO_LAST_ERROR", error.localizedMessage ?: "Cloud sync failed").apply()
                 if (isSignedInOwner(context, identity)) {
@@ -191,7 +183,8 @@ internal object CloudSaveRepository {
 
     private fun isSignedInOwner(context: Context, identity: String): Boolean {
         if (FirebaseApp.getApps(context).isEmpty()) return false
-        return FirebaseAuth.getInstance().currentUser?.uid == identity
+        val user = FirebaseAuth.getInstance().currentUser
+        return FirebaseAccountRepository.isGoogleAccount(user) && user?.uid == identity && PlayerSaveStorage.localIdentity(context) == identity
     }
 
     private fun recordCloudSuccess(context: Context, identity: String, capturedDirtyVersion: Long) {
@@ -207,6 +200,7 @@ internal object CloudSaveRepository {
         if (FirebaseApp.getApps(context).isEmpty()) { done(IllegalStateException("Firebase is not configured")); return }
         val auth = FirebaseAuth.getInstance()
         val user = auth.currentUser ?: run { done(IllegalStateException("Sign in before cloud save")); return }
+        if (!FirebaseAccountRepository.isGoogleAccount(user)) { done(IllegalStateException("Google sign-in required")); return }
         val uid = user.uid
         val operationEpoch = synchronized(saveLock) { identityEpochs[uid] ?: 0L }
         var blockedByRestore = false
@@ -262,8 +256,7 @@ internal object CloudSaveRepository {
                 }
                 if (remote.exists() && remote.getBoolean("deletionPending") == true) throw IllegalStateException("Account deletion is pending")
                 val remoteRevision = remote.getLong("revision") ?: 0L
-                val approvedRemoteRevision = prefs.getLong("CLOUD_CONFLICT_OVERRIDE_REVISION", -1L)
-                if (remote.exists() && remoteRevision > localKnown && remoteRevision != approvedRemoteRevision) throw CloudConflictException(remoteRevision)
+                if (remote.exists() && remoteRevision > localKnown) throw CloudConflictException(remoteRevision)
                 val next = remoteRevision + 1
                 val record = mapOf(
                     "schemaVersion" to SCHEMA_VERSION,
@@ -305,6 +298,7 @@ internal object CloudSaveRepository {
         if (FirebaseApp.getApps(context).isEmpty()) { complete(null, IllegalStateException("Firebase is not configured")); return }
         val auth = FirebaseAuth.getInstance()
         val user = auth.currentUser ?: run { complete(null, IllegalStateException("Sign in before cloud restore")); return }
+        if (!FirebaseAccountRepository.isGoogleAccount(user)) { complete(null, IllegalStateException("Google sign-in required")); return }
         restoreUid = user.uid
         val restoreStarted = synchronized(saveLock) {
             if (user.uid in savesInFlight || user.uid in restoresInFlight) false
@@ -330,7 +324,6 @@ internal object CloudSaveRepository {
                         PlayerSaveStorage.identityGeneration(context) != identityGeneration) {
                         complete(null, IllegalStateException("Account or session changed during profile restore")); return@fetchPlayerProfile
                     }
-                    PlayerSaveStorage.forIdentity(context, identity).edit().putString(REMOTE_CHECKED_UID_KEY, identity).commit()
                     complete(Snapshot("{}", 0L, null, profile, profileRevision, hasProgress = false), null)
                 }
                 return@addOnSuccessListener
@@ -350,7 +343,7 @@ internal object CloudSaveRepository {
             }
             FirebaseAccountRepository.fetchPlayerProfile(context, identity) { playerProfile, profileRevision, profileError ->
                 if (profileError != null) complete(null, profileError)
-                else { PlayerSaveStorage.forIdentity(context, identity).edit().putString(REMOTE_CHECKED_UID_KEY, identity).commit(); complete(Snapshot(blob!!, revision!!, doc.getTimestamp("serverSavedAt")?.toDate(), playerProfile, profileRevision), null) }
+                else if (!settled.get()) complete(Snapshot(blob!!, revision!!, doc.getTimestamp("serverSavedAt")?.toDate(), playerProfile, profileRevision), null)
             }
         }
     }

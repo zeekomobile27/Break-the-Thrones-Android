@@ -10,7 +10,7 @@ import org.json.JSONObject
 import android.util.Base64
 import java.io.File
 
-/** Firebase Auth operations; all game progression stays local until explicitly synced. */
+/** Firebase Auth operations. Guests are local; Google accounts sync automatically. */
 internal object FirebaseAccountRepository {
     data class CloudPlayerProfile(val displayName: String, val avatarKind: String, val avatarResource: String, val avatarBase64: String)
     fun available(context: Context) = FirebaseApp.getApps(context).isNotEmpty()
@@ -31,16 +31,11 @@ internal object FirebaseAccountRepository {
                     .addOnSuccessListener { done(null) }.addOnFailureListener { done(it) }
             }.addOnFailureListener { done(it) }
     }
+    fun isGoogleAccount(user: com.google.firebase.auth.FirebaseUser?): Boolean =
+        user != null && !user.isAnonymous && user.providerData.any { it.providerId == "google.com" }
     fun guest(context: Context, done: (Exception?) -> Unit) {
-        if (!available(context)) { done(IllegalStateException("Firebase is not configured")); return }
-        val firebaseAuth = auth(context)
-        val current = firebaseAuth.currentUser
-        if (current?.isAnonymous == true) { ensureProfile(context, current.uid, done); return }
-        if (current != null) { done(IllegalStateException("Sign out of the current account before starting a new guest account")); return }
-        firebaseAuth.signInAnonymously().addOnSuccessListener { result ->
-            val user = result.user ?: run { done(IllegalStateException("Guest sign-in failed")); return@addOnSuccessListener }
-            ensureProfile(context, user.uid, done)
-        }.addOnFailureListener(done)
+        if (currentUser(context) != null) signOut(context)
+        done(null)
     }
     fun emailSignIn(context: Context, email: String, password: String, done: (Exception?) -> Unit) {
         if (!available(context)) { done(IllegalStateException("Firebase is not configured")); return }
@@ -80,7 +75,7 @@ internal object FirebaseAccountRepository {
     /** Writes only when the local player name or avatar URI changed since the last confirmed upload. */
     fun syncPlayerProfile(context: Context, identity: String, done: (Exception?) -> Unit) {
         val user = currentUser(context)
-        if (user == null || user.uid != identity) { done(IllegalStateException("Account changed before profile sync")); return }
+        if (!isGoogleAccount(user) || user?.uid != identity) { done(IllegalStateException("Account changed before profile sync")); return }
         val profileSessionGeneration = PlayerSaveStorage.identityGeneration(context)
         val prefs = PlayerSaveStorage.forIdentity(context, identity)
         val json = runCatching { JSONObject(prefs.getString("CLOUD_EXPORT_DATA", null).orEmpty()) }.getOrNull()
@@ -122,8 +117,7 @@ internal object FirebaseAccountRepository {
             }
             if (remote.exists() && remote.getString("ownerUid") != identity) throw IllegalStateException("Cloud profile owner mismatch")
             val remoteRevision = remote.getLong("profileRevision") ?: 0L
-            val approvedRemoteRevision = prefs.getLong("CLOUD_PROFILE_OVERRIDE_REVISION", -1L)
-            if (remote.exists() && remoteRevision > knownRevision && remoteRevision != approvedRemoteRevision) throw CloudProfileConflictException(remoteRevision)
+            if (remote.exists() && remoteRevision > knownRevision) throw CloudProfileConflictException(remoteRevision)
             val nextRevision = remoteRevision + 1
             transaction.set(ref, mapOf(
                 "schemaVersion" to 1,
@@ -151,7 +145,7 @@ internal object FirebaseAccountRepository {
 
     fun fetchPlayerProfile(context: Context, identity: String, done: (CloudPlayerProfile?, Long, Exception?) -> Unit) {
         val user = currentUser(context)
-        if (user == null || user.uid != identity) { done(null, 0L, IllegalStateException("Account changed before profile restore")); return }
+        if (!isGoogleAccount(user) || user?.uid != identity) { done(null, 0L, IllegalStateException("Account changed before profile restore")); return }
         val profileSessionGeneration = PlayerSaveStorage.identityGeneration(context)
         FirebaseFirestore.getInstance().collection("users").document(identity).collection("playerProfile").document("current")
             .get(Source.SERVER).addOnFailureListener { done(null, 0L, it) }.addOnSuccessListener { doc ->
@@ -185,9 +179,12 @@ internal object FirebaseAccountRepository {
     }
     fun googleCredential(context: Context, credential: com.google.firebase.auth.AuthCredential, done: (Exception?) -> Unit) {
         if (!available(context)) { done(IllegalStateException("Firebase is not configured")); return }
-        val current = auth(context).currentUser
-        val task = if (current?.isAnonymous == true) current.linkWithCredential(credential) else auth(context).signInWithCredential(credential)
-        task.addOnSuccessListener { result -> ensureProfile(context, result.user!!.uid) { done(null) } }.addOnFailureListener(done)
+        setAuthLanguage(context)
+        // Sign in to the existing Google identity rather than linking an anonymous UID.
+        auth(context).signInWithCredential(credential).addOnSuccessListener { result ->
+            if (isGoogleAccount(result.user)) done(null)
+            else done(IllegalStateException("Google account unavailable"))
+        }.addOnFailureListener(done)
     }
     fun resetPassword(context: Context, email: String, done: (Exception?) -> Unit) {
         if (!available(context)) { done(IllegalStateException("Firebase is not configured")); return }

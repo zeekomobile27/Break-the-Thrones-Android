@@ -240,9 +240,10 @@ internal object RewardedAdsManager {
     }
 
     private fun fail(activity: Activity, reason: String) {
+        android.util.Log.w("BTTAds", "Ad request failed: $reason")
         if (!activity.isFinishing && !activity.isDestroyed) DialogManager.showGameMessage(activity,
             LanguageManager.tr("الإعلان غير متاح", "Ad unavailable"),
-            LanguageManager.tr("لم تُمنح مكافأة. يمكنك المحاولة لاحقًا.\n", "No reward was granted. You can try again later.\n") + reason,
+            LanguageManager.tr("تعذر عرض الإعلان. يمكنك المحاولة لاحقًا.", "The ad could not be shown. You can try again later."),
             R.drawable.ic_settings_gear)
     }
 

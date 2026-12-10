@@ -11,7 +11,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 internal object EdgeToEdgeImmersive {
     fun apply(activity: Activity) {
         WindowCompat.setDecorFitsSystemWindows(activity.window, false)
-        activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        prepareWindow(activity.window)
 
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             val attrs = activity.window.attributes
@@ -30,15 +31,14 @@ internal object EdgeToEdgeImmersive {
         ViewCompat.setOnApplyWindowInsetsListener(content) { view, windowInsets ->
             val base = safe.getTag(R.id.view_insets_base_padding_tag) as? IntArray
                 ?: intArrayOf(0, 0, 0, 0)
-            // Only a physical display cutout and the keyboard change the content bounds.
+            // Only a physical display cutout changes the game content bounds.
             // Hidden status/navigation bars and gesture areas must not create letterboxing.
-            val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
-            val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            val cutout = windowInsets.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.displayCutout())
             safe.setPadding(
                 base[0] + cutout.left,
                 base[1] + cutout.top,
                 base[2] + cutout.right,
-                base[3] + maxOf(cutout.bottom, ime.bottom)
+                base[3] + cutout.bottom
             )
             windowInsets
         }
@@ -49,10 +49,20 @@ internal object EdgeToEdgeImmersive {
             hide(WindowInsetsCompat.Type.systemBars())
         }
     }
-    fun showSettings(activity: Activity, dialog: android.app.Dialog) {
-        val window = dialog.window
-        if (window == null) { dialog.show(); return }
+    @Suppress("DEPRECATION")
+    fun prepareWindow(window: android.view.Window, dialog: Boolean = false) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (dialog) window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        else window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN or
+            WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             val attrs = window.attributes
             attrs.layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 30)
@@ -60,27 +70,17 @@ internal object EdgeToEdgeImmersive {
             else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             window.attributes = attrs
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-        val controller = WindowInsetsControllerCompat(window, window.decorView)
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        window.decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+            android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    fun showSettings(activity: Activity, dialog: android.app.Dialog) {
         dialog.show()
-        window.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
-        val content = window.findViewById<android.view.View>(android.R.id.content)
-        if (content != null) {
-            val base = intArrayOf(content.paddingLeft, content.paddingTop, content.paddingRight, content.paddingBottom)
-            ViewCompat.setOnApplyWindowInsetsListener(content) { _, insets ->
-                val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
-                content.setPadding(base[0] + cutout.left, base[1] + cutout.top,
-                    base[2] + cutout.right, base[3] + cutout.bottom)
-                insets
-            }
-            ViewCompat.requestApplyInsets(content)
-        }
-        window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-        controller.hide(WindowInsetsCompat.Type.systemBars())
-        dialog.setOnDismissListener {
-            if (!activity.isFinishing && !activity.isDestroyed) apply(activity)
-        }
+        dialog.window?.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
     }
 }

@@ -15,6 +15,10 @@ import androidx.appcompat.app.AppCompatActivity
 import com.zeekoltd.breakthethrones.databinding.ActivitySplashBinding
 
 class SplashActivity : AppCompatActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LanguageManager.localizedContext(newBase))
+    }
+
 
     private lateinit var binding: ActivitySplashBinding
     private val splashHandler = Handler(Looper.getMainLooper())
@@ -67,6 +71,11 @@ class SplashActivity : AppCompatActivity() {
             updateCheckCompleted = true
             if (!isFinishing && !isDestroyed) startSplashSequence()
         }, { updateFlowActive = true })
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !isFinishing && !isDestroyed) EdgeToEdgeImmersive.apply(this)
     }
 
     override fun onResume() {

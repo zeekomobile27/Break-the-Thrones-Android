@@ -1673,14 +1673,24 @@ object GameState {
             }
         }
         val fingerprint = CloudSnapshotIntegrity.sha256("${profile.displayName}\u001f${fingerprintAvatarUri ?: avatarUri}")
-        val committed = prefs.edit()
+        val editor = prefs.edit()
             .putString("PLAYER_NAME", profile.displayName)
             .putString("PLAYER_CUSTOM_AVATAR", avatarUri)
             .putLong("CLOUD_PROFILE_REVISION", profileRevision)
             .remove("CLOUD_PROFILE_OVERRIDE_REVISION")
             .remove("CLOUD_CONFLICT_OVERRIDE_REVISION")
             .putString("CLOUD_PROFILE_SYNCED_FINGERPRINT", fingerprint)
-            .commit()
+        val previous = prefs.getString("SECURE_SAVE_DATA", null)
+        if (!previous.isNullOrBlank()) {
+            val updated = runCatching { JSONObject(decryptData(context, previous)).apply {
+                put("PLAYER_NAME", profile.displayName); put("PLAYER_CUSTOM_AVATAR", avatarUri)
+            }.toString() }.getOrNull()
+            val encrypted = updated?.let { runCatching { encryptData(context, it) }.getOrNull() }
+            if (updated == null || encrypted.isNullOrBlank() || !encrypted.startsWith("K2:")) { avatarFile?.delete(); return false }
+            editor.putString("SECURE_SAVE_DATA", encrypted).putString("PREVIOUS_SECURE_SAVE_DATA", previous)
+                .putString("CLOUD_EXPORT_DATA", JSONObject(updated).put("PLAYER_CUSTOM_AVATAR", "").toString())
+        }
+        val committed = editor.commit()
         if (!committed) avatarFile?.delete()
         else { playerName = profile.displayName; selectedAvatarUri = avatarUri.ifBlank { null } }
         return committed
@@ -1730,7 +1740,10 @@ object GameState {
             ?: run { avatarFile?.delete(); return false }
         val existing = prefs.getString("SECURE_SAVE_DATA", null)
         val editor = prefs.edit()
-        if (!existing.isNullOrBlank()) editor.putString("PREVIOUS_SECURE_SAVE_DATA", existing)
+        if (!existing.isNullOrBlank()) {
+            editor.putString("PREVIOUS_SECURE_SAVE_DATA", existing)
+            if (prefs.getBoolean("CLOUD_AUTO_DIRTY", false)) editor.putString("ACCOUNT_RECOVERY_BACKUP", existing)
+        }
         editor.putString("SECURE_SAVE_DATA", locallyEncrypted)
             .putString("CLOUD_EXPORT_DATA", cloudJson)
             .putString("PLAYER_CUSTOM_AVATAR", avatarUri)

@@ -21,7 +21,7 @@ import java.util.Locale
 object ArenaDialogManager {
 
     fun showLeaderboardDialog(activity: Activity) {
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_arena_leaderboard)
 
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("تصنيف الساحة", "Arena Rank")
@@ -59,7 +59,7 @@ object ArenaDialogManager {
     }
 
     fun showArenaRewardsDialog(activity: Activity) {
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_arena_rewards)
 
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("غنائم الموسم الأسبوعي", "Weekly Season Spoils")
@@ -149,7 +149,7 @@ object ArenaDialogManager {
 
     // 💡 [مُصلح - الهدف الثالث] تحديث نظام تجهيز الساحة ليكون متطابقاً مع نظام الفئات الخمس (T1-T5)
     fun showPreparationDialog(activity: Activity, onConfirm: (List<TroopData>) -> Unit) {
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_arena_prepare)
 
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("تجهيز الغزوة", "Prepare Raid")
@@ -414,7 +414,7 @@ object ArenaDialogManager {
 
     fun showBattleReportDialog(activity: Activity, damageDealt: Long, earnedScore: Long, deadTroops: Long, woundedTroops: Long) {
         SoundManager.playWindowOpen()
-        val d = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_arena_report)
         d.setCancelable(false) 
         

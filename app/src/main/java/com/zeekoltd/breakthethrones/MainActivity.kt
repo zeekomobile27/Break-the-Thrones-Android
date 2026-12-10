@@ -50,6 +50,10 @@ import java.io.FileOutputStream
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LanguageManager.localizedContext(newBase))
+    }
+
 
     private lateinit var tvTotalGold: TextView
     private lateinit var tvTotalIron: TextView
@@ -112,6 +116,7 @@ class MainActivity : AppCompatActivity() {
         SceneViewportController.bind(this)
         EdgeToEdgeImmersive.apply(this)
         LanguageManager.init(this)
+        PlayerSaveStorage.convertLegacyAnonymous(this)
         // Static, bundled graphics are independent of account data and consent.
         // Inflate before the first frame; no GameState access or gameplay listeners here.
         prepareCityArtwork()
@@ -129,76 +134,129 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var nextCloudRetryAt = 0L
+
     private fun beginGameInitialization() {
         if (gameInitialized || gameInitStarted || isFinishing || isDestroyed) return
         gameInitStarted = true
+        val before = PlayerSaveStorage.localIdentity(this)
+        FirebaseAccountRepository.currentUser(this)?.takeIf { FirebaseAccountRepository.isGoogleAccount(it) }?.let { PlayerSaveStorage.recordGuestForGoogle(this, before, it.uid) }
         val identity = PlayerSaveStorage.activateCurrentSession(this)
         PlayerSaveStorage.migrateLegacyOnce(this, identity)
         val user = FirebaseAccountRepository.currentUser(this)
-        if (!FirebaseAccountRepository.available(this) || user == null || user.uid != identity ||
-            (!user.isAnonymous && user.providerData.any { it.providerId == "password" } && !user.isEmailVerified)) {
+        if (!FirebaseAccountRepository.isGoogleAccount(user) || user?.uid != identity) {
             startLocalGameAfterAccountCheck()
             return
         }
         val generation = PlayerSaveStorage.identityGeneration(this)
         val prefs = PlayerSaveStorage.forIdentity(this, identity)
-        val hasLocal = PlayerSaveStorage.hasProgress(this, identity)
-        CloudSaveRepository.restore(this) { snapshot, error -> runOnUiThread {
-            if (isFinishing || isDestroyed || FirebaseAccountRepository.currentUser(this)?.uid != identity ||
-                PlayerSaveStorage.localIdentity(this) != identity || PlayerSaveStorage.identityGeneration(this) != generation) return@runOnUiThread
-            when {
-                snapshot != null && error == null && !snapshot.hasProgress -> {
-                    if (GameState.restoreCloudProfileOnly(this, snapshot.playerProfile, snapshot.profileRevision)) {
-                        if (hasLocal) CloudSaveRepository.markLocalProgressForUpload(this, identity)
-                        startLocalGameAfterAccountCheck()
-                    }
-                    else showStartupCloudUnavailable(identity, "تعذر استعادة ملف اللاعب.", "The player profile could not be restored.")
-                }
-                snapshot != null && error == null -> {
-                    val localRevision = prefs.getLong("LAST_CLOUD_REVISION", 0L)
-                    if (!hasLocal) {
-                        if (!GameState.restoreCloudSnapshot(this, snapshot.json, snapshot.revision, snapshot.playerProfile, snapshot.profileRevision)) {
-                            showStartupCloudUnavailable(identity, "تعذر التحقق من بيانات الحفظ السحابي.", "Cloud save validation failed.")
-                        } else startLocalGameAfterAccountCheck()
-                    } else if (snapshot.revision > localRevision || snapshot.profileRevision > prefs.getLong("CLOUD_PROFILE_REVISION", 0L)) {
-                        DialogManager.showStartupCloudChoice(this,
-                            LanguageManager.tr("تعارض في الحفظ", "Save conflict"),
-                            LanguageManager.tr("وجدنا تقدمًا سحابيًا أحدث لهذا الحساب. اختر النسخة التي تريد استخدامها.", "A newer cloud save exists for this account. Choose which copy to use."),
-                            LanguageManager.tr("استعادة السحابي", "Restore cloud"),
-                            LanguageManager.tr("متابعة المحلي", "Keep local"),
-                            onConfirm = {
-                                if (PlayerSaveStorage.localIdentity(this) == identity && PlayerSaveStorage.identityGeneration(this) == generation) {
-                                    if (GameState.restoreCloudSnapshot(this, snapshot.json, snapshot.revision, snapshot.playerProfile, snapshot.profileRevision)) startLocalGameAfterAccountCheck()
-                                    else showStartupCloudUnavailable(identity, "تعذر تطبيق النسخة السحابية.", "The cloud copy could not be applied.")
-                                }
-                            },
-                            onCancel = {
-                                CloudSaveRepository.allowLocalProgressAfterConflict(this, identity, snapshot.revision, snapshot.profileRevision)
-                                CloudSaveRepository.markLocalProgressForUpload(this, identity)
-                                startLocalGameAfterAccountCheck()
-                            })
-                    } else startLocalGameAfterAccountCheck()
-                }
-                error is CloudSaveRepository.CloudSaveNotFoundException -> startLocalGameAfterAccountCheck()
-                else -> showStartupCloudUnavailable(identity,
-                    error?.localizedMessage ?: "تعذر الاتصال بخدمة الحفظ.",
-                    error?.localizedMessage ?: "Cloud restore could not be confirmed.")
+        CloudSaveRepository.invalidateServerCheck(this, identity)
+        var settled = false
+        fun current() = !isFinishing && !isDestroyed &&
+            FirebaseAccountRepository.currentUser(this)?.uid == identity &&
+            PlayerSaveStorage.localIdentity(this) == identity && PlayerSaveStorage.identityGeneration(this) == generation
+        fun finishCheck(snapshot: CloudSaveRepository.Snapshot?, error: Exception?) {
+            if (settled || !current()) return
+            settled = true
+            val hasLocal = PlayerSaveStorage.hasProgress(this, identity)
+            val ok = if (snapshot == null || error != null) false else if (snapshot.hasProgress) {
+                val localRevision = prefs.getLong("LAST_CLOUD_REVISION", 0L)
+                if (!hasLocal || snapshot.revision > localRevision) {
+                    GameState.restoreCloudSnapshot(this, snapshot.json, snapshot.revision, snapshot.playerProfile, snapshot.profileRevision)
+                } else if (snapshot.profileRevision > prefs.getLong("CLOUD_PROFILE_REVISION", 0L)) {
+                    GameState.restoreCloudProfileOnly(this, snapshot.playerProfile, snapshot.profileRevision)
+                } else true
+            } else {
+                // Only a confirmed empty server account may receive guest progress.
+                val imported = PlayerSaveStorage.importPendingGuest(this, identity)
+                if (snapshot.playerProfile == null) prefs.edit().remove("CLOUD_PROFILE_SYNCED_FINGERPRINT").remove("CLOUD_PROFILE_REVISION").commit()
+                imported && GameState.restoreCloudProfileOnly(this, snapshot.playerProfile, snapshot.profileRevision)
             }
+            if (ok) {
+                prefs.edit().remove("PENDING_LOCAL_GUEST").remove("CLOUD_CONFLICT_OVERRIDE_REVISION").remove("CLOUD_PROFILE_OVERRIDE_REVISION").commit()
+                CloudSaveRepository.confirmServerCheck(this, identity)
+                startLocalGameAfterAccountCheck()
+                // Commit the loaded (or migrated) local data, then upload automatically.
+                GameState.saveGameData(this) { saved -> if (saved) runOnUiThread {
+                    if (snapshot?.hasProgress == false) CloudSaveRepository.markLocalProgressForUpload(this, identity)
+                    CloudSaveRepository.onForeground(this)
+                } }
+            } else {
+                CloudSaveRepository.invalidateServerCheck(this, identity)
+                nextCloudRetryAt = android.os.SystemClock.elapsedRealtime() + 120_000L
+                if (hasLocal) startLocalGameAfterAccountCheck()
+                else DialogManager.showStartupCloudChoice(this,
+                    LanguageManager.tr("تعذر الاتصال", "Connection unavailable"),
+                    LanguageManager.tr("لم نتمكن من فتح تقدمك. تحقق من اتصال الإنترنت وحاول مجددًا، أو تابع كضيف.", "We couldn't load your progress. Check your internet connection and try again, or continue as a guest."),
+                    LanguageManager.tr("إعادة المحاولة", "Try again"), LanguageManager.tr("المتابعة كضيف", "Continue as guest"),
+                    onConfirm = { gameInitStarted = false; beginGameInitialization() },
+                    onCancel = {
+                        if (current()) {
+                            FirebaseAccountRepository.signOut(this)
+                            PlayerSaveStorage.activateIdentity(this, PlayerSaveStorage.localGuestIdentity(this))
+                            startLocalGameAfterAccountCheck()
+                        }
+                    })
+            }
+        }
+        val timeout = Runnable { finishCheck(null, IllegalStateException("Connection timed out")) }
+        gameHandler.postDelayed(timeout, 35_000L)
+        FirebaseAccountRepository.ensureCurrentProfile(this) { error -> runOnUiThread {
+            if (!current() || settled) return@runOnUiThread
+            if (error != null) { gameHandler.removeCallbacks(timeout); finishCheck(null, error) }
+            else CloudSaveRepository.restore(this) { snapshot, restoreError -> runOnUiThread {
+                gameHandler.removeCallbacks(timeout); finishCheck(snapshot, restoreError)
+            } }
         } }
     }
 
-    private fun showStartupCloudUnavailable(identity: String, arabicReason: String, englishReason: String) {
-        DialogManager.showStartupCloudChoice(this,
-            LanguageManager.tr("تعذر فحص الحفظ", "Cloud save not checked"),
-            LanguageManager.tr("لم يتم تغيير أي نسخة. يمكنك إعادة المحاولة أو اللعب دون اتصال؛ سيبقى رفع التقدم متوقفًا حتى تأكيد حالة الخادم.\n\n$arabicReason", "No save was changed. Retry or continue offline. Cloud uploads stay paused until the server state is confirmed.\n\n$englishReason"),
-            LanguageManager.tr("إعادة المحاولة", "Retry"), LanguageManager.tr("اللعب دون اتصال", "Play offline"),
-            onConfirm = {
-                if (PlayerSaveStorage.localIdentity(this) == identity && !isFinishing && !isDestroyed) {
-                    gameInitStarted = false
-                    beginGameInitialization()
+    private var cloudRetryRunning = false
+    private fun retryCloudWhenReady() {
+        if (!gameInitialized || !isActivityResumed || !hasWindowFocus() || cloudRetryRunning ||
+            GameState.savesSuppressedForDeletion || RewardedAdsManager.hasUnsettledRequest() ||
+            android.os.SystemClock.elapsedRealtime() < nextCloudRetryAt) return
+        val identity = PlayerSaveStorage.localIdentity(this)
+        if (!CloudSaveRepository.needsServerCheck(this, identity)) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val network = cm.activeNetwork ?: return
+        if (cm.getNetworkCapabilities(network)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) != true) return
+        nextCloudRetryAt = android.os.SystemClock.elapsedRealtime() + 120_000L
+        cloudRetryRunning = true
+        val generation = PlayerSaveStorage.identityGeneration(this)
+        val prefs = PlayerSaveStorage.forIdentity(this, identity)
+        var finished = false
+        fun valid() = !isFinishing && !isDestroyed && PlayerSaveStorage.localIdentity(this) == identity &&
+            PlayerSaveStorage.identityGeneration(this) == generation && FirebaseAccountRepository.currentUser(this)?.uid == identity
+        fun finishRetry() { finished = true; cloudRetryRunning = false }
+        val timeout = Runnable { finishRetry() }
+        gameHandler.postDelayed(timeout, 35_000L)
+        FirebaseAccountRepository.ensureCurrentProfile(this) { profileError -> runOnUiThread {
+            if (finished || !valid()) return@runOnUiThread
+            if (profileError != null) { gameHandler.removeCallbacks(timeout); finishRetry() }
+            else CloudSaveRepository.restore(this) { snapshot, error -> runOnUiThread {
+                if (finished || !valid()) return@runOnUiThread
+                gameHandler.removeCallbacks(timeout)
+                if (error != null || snapshot == null) { finishRetry(); return@runOnUiThread }
+                val newer = (snapshot.hasProgress && snapshot.revision > prefs.getLong("LAST_CLOUD_REVISION", 0L)) ||
+                    snapshot.profileRevision > prefs.getLong("CLOUD_PROFILE_REVISION", 0L)
+                if (newer) {
+                    if (!hasWindowFocus() || !isActivityResumed) { finishRetry(); return@runOnUiThread }
+                    GameState.saveGameData(this) { saved -> runOnUiThread {
+                        finishRetry()
+                        if (saved && valid() && hasWindowFocus() && isActivityResumed) {
+                            GameState.beginIdentityTransition()
+                            recreate()
+                        }
+                    } }
+                } else {
+                    if (snapshot.playerProfile == null) prefs.edit().remove("CLOUD_PROFILE_SYNCED_FINGERPRINT").remove("CLOUD_PROFILE_REVISION").commit()
+                    CloudSaveRepository.confirmServerCheck(this, identity)
+                    if (!snapshot.hasProgress) CloudSaveRepository.markLocalProgressForUpload(this, identity)
+                    CloudSaveRepository.onForeground(this)
+                    finishRetry()
                 }
-            },
-            onCancel = { if (PlayerSaveStorage.localIdentity(this) == identity) startLocalGameAfterAccountCheck() })
+            } }
+        } }
     }
 
     private fun startLocalGameAfterAccountCheck() {
@@ -283,6 +341,7 @@ class MainActivity : AppCompatActivity() {
         prefs.getString("PLAYER_CUSTOM_AVATAR", null)?.let { GameState.selectedAvatarUri = it }
         GameState.initializeDataLists()
         GameState.loadGameDataAndProcessOffline(this)
+        GameState.refreshTranslations()
         GameState.calculatePower()
         setupFloatingEventIcon()
         updateHudUI()
@@ -418,6 +477,11 @@ class MainActivity : AppCompatActivity() {
         if (::imgImperialGate.isInitialized) TransitionHelper.openGate(this, imgImperialGate)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !isFinishing && !isDestroyed) EdgeToEdgeImmersive.apply(this)
+    }
+
     override fun onResume() {
         super.onResume()
         TransitionHelper.onResume(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
@@ -544,7 +608,7 @@ class MainActivity : AppCompatActivity() {
             if (report.isGatherReport) {
                 isReportDialogOpen = true
                 SoundManager.playWindowOpen()
-                val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+                val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
                 d.setContentView(R.layout.dialog_game_message)
                 d.findViewById<TextView>(R.id.tvMessageTitle)?.text = report.title
                 d.findViewById<TextView>(R.id.tvMessageBody)?.text = report.message
@@ -576,7 +640,7 @@ class MainActivity : AppCompatActivity() {
         isReportDialogOpen = true 
         
         SoundManager.playWindowOpen()
-        val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+        val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_game_message)
         
         val tvTitle = d.findViewById<TextView>(R.id.tvMessageTitle)
@@ -694,7 +758,7 @@ class MainActivity : AppCompatActivity() {
             
             GameState.saveGameData(this)
             
-            val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar)
+            val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar)
             d.setContentView(R.layout.dialog_game_message)
             
             d.findViewById<TextView>(R.id.tvMessageTitle)?.text = msg.title
@@ -715,13 +779,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAvatarPreviewDialog(imgResId: Int, title: String) {
-        val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar); d.setContentView(R.layout.dialog_avatar_preview)
+        val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar); d.setContentView(R.layout.dialog_avatar_preview)
         d.findViewById<ImageView>(R.id.imgPreviewAvatar)?.setImageResource(imgResId)
         d.findViewById<Button>(R.id.btnClosePreview)?.setOnClickListener { SoundManager.playClick(); d.dismiss() }; d.show()
     }
 
     private fun showAvatarSelectionDialog() {
-        val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar); d.setContentView(R.layout.dialog_avatar_selection)
+        val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar); d.setContentView(R.layout.dialog_avatar_selection)
         d.findViewById<Button>(R.id.btnUseDefaultAvatar)?.setOnClickListener { SoundManager.playClick(); val defaultUri = "android.resource://$packageName/${R.drawable.img_default_avatar}"; GameState.selectedAvatarUri = defaultUri; PlayerSaveStorage.prefs(this).edit().putString("PLAYER_CUSTOM_AVATAR", defaultUri).apply(); GameState.saveGameData(this); updateAvatarImages(); DialogManager.showGameMessage(this, LanguageManager.tr("تغيير الصورة", "Change Avatar"), LanguageManager.tr("تم تعيين الصورة الافتراضية!", "Default avatar has been set!"), R.drawable.ic_vip_crown); d.dismiss() }
         fun setupPremiumAvatar(btnId: Int, imgResId: Int, cost: Long, prefKey: String, avatarName: String) {
             val btn = d.findViewById<Button>(btnId); val imageContainer = (btn?.parent as? ViewGroup)?.getChildAt(0) as? FrameLayout
@@ -737,7 +801,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showChangeNameDialog() {
-        val d = Dialog(this, android.R.style.Theme_Translucent_NoTitleBar); d.setContentView(R.layout.dialog_change_name); val input = d.findViewById<EditText>(R.id.etNewName)
+        val d = GameDialog(this, android.R.style.Theme_Translucent_NoTitleBar); d.setContentView(R.layout.dialog_change_name); val input = d.findViewById<EditText>(R.id.etNewName)
         d.findViewById<Button>(R.id.btnConfirmChangeName)?.setOnClickListener { SoundManager.playClick(); val newName = input?.text.toString().trim(); if (newName.isNotEmpty()) { if (GameState.totalGold >= 500) { GameState.totalGold -= 500; GameState.playerName = newName; GameState.saveGameData(this); updateHudUI(); DialogManager.showGameMessage(this, LanguageManager.tr("تغيير الاسم", "Change Name"), LanguageManager.tr("تم تغيير اسمك إلى $newName بنجاح!", "Your name has been successfully changed to $newName!"), R.drawable.ic_vip_crown); d.dismiss() } else DialogManager.showGameMessage(this, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("رصيد الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) } else DialogManager.showGameMessage(this, LanguageManager.tr("خطأ", "Error"), LanguageManager.tr("الاسم لا يمكن أن يكون فارغاً!", "Name cannot be empty!"), R.drawable.ic_settings_gear) }
         d.findViewById<Button>(R.id.btnCancelChangeName)?.setOnClickListener { SoundManager.playClick(); d.dismiss() }; d.show()
     }
@@ -836,6 +900,7 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
 
+                retryCloudWhenReady()
                 val now = System.currentTimeMillis()
                 updateVipUI(now)
                 

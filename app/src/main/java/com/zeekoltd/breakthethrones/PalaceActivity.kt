@@ -15,6 +15,10 @@ import androidx.appcompat.app.AppCompatActivity
 import java.util.Locale
 
 class PalaceActivity : AppCompatActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(LanguageManager.localizedContext(newBase))
+    }
+
 
     private lateinit var tvTotalGold: TextView
     private lateinit var tvTotalIron: TextView
@@ -66,6 +70,11 @@ class PalaceActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tvNavCityText)?.text = LanguageManager.tr("المدينة", "City")
         findViewById<TextView>(R.id.tvNavStoreText)?.text = LanguageManager.tr("المتجر", "Store")
         findViewById<TextView>(R.id.tvNavBagText)?.text = LanguageManager.tr("الحقيبة", "Bag")
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !isFinishing && !isDestroyed) EdgeToEdgeImmersive.apply(this)
     }
 
     override fun onResume() {
@@ -204,7 +213,7 @@ class PalaceActivity : AppCompatActivity() {
     }
 
     fun updateHudUI() {
-        tvPlayerLevel.text = "Lv. ${GameState.playerLevel}"
+        tvPlayerLevel.text = LanguageManager.tr("مستوى ${GameState.playerLevel}", "Lv. ${GameState.playerLevel}")
         pbPlayerMP.progress = ((GameState.playerExp.toFloat() / (GameState.playerLevel * 1000).toFloat()) * 100).toInt()
 
         if (displayedGold == -1L) displayedGold = GameState.totalGold
