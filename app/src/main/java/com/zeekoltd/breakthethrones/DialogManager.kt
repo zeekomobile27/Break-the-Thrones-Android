@@ -1641,7 +1641,7 @@ object DialogManager {
                     btn?.isEnabled = true
                     btn?.alpha = 1.0f 
                     btn?.setTextColor(Color.WHITE)
-                    btn?.text = LanguageManager.tr("إعلان", "Ad")
+                    btn?.text = LanguageManager.tr("مشاهدة إعلان", "Watch Ad")
                 }
 
 
