@@ -1523,6 +1523,31 @@ object DialogManager {
         val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_store)
 
+        val tabs = listOf(R.id.btnStoreBuild, R.id.btnStoreResources, R.id.btnStoreSkins, R.id.btnStoreWar)
+        val sections = listOf(R.id.storeSectionBuild, R.id.storeSectionResources, R.id.storeSectionSkins, R.id.storeSectionWar)
+        val titles = listOf(LanguageManager.tr("أدوات البناء", "Construction Tools"), LanguageManager.tr("الموارد", "Resources"),
+            LanguageManager.tr("الزينات", "Decorations"), LanguageManager.tr("أدوات الحرب", "War Tools"))
+        val scroll = d.findViewById<android.widget.ScrollView>(R.id.storeScroll)
+        val weaponsHandler = Handler(Looper.getMainLooper())
+        val weaponsContainer = d.findViewById<LinearLayout>(R.id.storeWeaponsContainer)
+        fun selectSection(index: Int) {
+            weaponsHandler.removeCallbacksAndMessages(null)
+            weaponsContainer?.removeAllViews()
+            tabs.forEachIndexed { i, id -> d.findViewById<Button>(id)?.isSelected = i == index }
+            sections.forEachIndexed { i, id -> d.findViewById<View>(id)?.visibility = if (i == index) View.VISIBLE else View.GONE }
+            if (index == 2) d.findViewById<LinearLayout>(R.id.castleSkinGrid)?.let { populateCastleSkinGrid(activity, it, true) }
+            if (index == 3) weaponsContainer?.let { populateWeapons(activity, it, weaponsHandler, true) }
+            scroll?.scrollTo(0, 0)
+        }
+        tabs.forEachIndexed { index, id ->
+            d.findViewById<Button>(id)?.apply {
+                text = titles[index]
+                setOnClickListener { SoundManager.playClick(); selectSection(index) }
+            }
+        }
+        d.findViewById<TextView>(R.id.tvStoreWeaponsHeading)?.text = LanguageManager.tr("الأسلحة • ورشة الحدادة", "Weapons • Blacksmith Workshop")
+        selectSection(0)
+
         val prefs = activity.getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE)
         val handler = Handler(Looper.getMainLooper())
         var timerRunnable: Runnable? = null
@@ -1577,7 +1602,14 @@ object DialogManager {
         
         val adButtons = listOf(btnAdSpeedup, btnAdGold, btnAdIron, btnAdWheat, btnAdMaterialBox, btnAdRandomBox, btnAdMedal)
 
+
+        d.findViewById<TextView>(R.id.tvAdGoldLabel)?.text = LanguageManager.tr("${formatResourceNumber(goldReward)} ذهب", "${formatResourceNumber(goldReward)} Gold")
+        d.findViewById<TextView>(R.id.tvAdIronLabel)?.text = LanguageManager.tr("${formatResourceNumber(ironReward)} حديد", "${formatResourceNumber(ironReward)} Iron")
+        d.findViewById<TextView>(R.id.tvAdWheatLabel)?.text = LanguageManager.tr("${formatResourceNumber(wheatReward)} قمح", "${formatResourceNumber(wheatReward)} Wheat")
+
         fun updateAdButtonsState() {
+            timerRunnable?.let { handler.removeCallbacks(it) }
+            timerRunnable = null
             val lastAdTime = prefs.getLong("LAST_STORE_AD_TIME", 0L)
             val now = System.currentTimeMillis()
             val remaining = 120_000L - (now - lastAdTime)
@@ -1612,20 +1644,17 @@ object DialogManager {
                     btn?.text = LanguageManager.tr("إعلان", "Ad")
                 }
 
-                d.findViewById<TextView>(R.id.tvAdGoldLabel)?.text = LanguageManager.tr("${formatResourceNumber(goldReward)} ذهب", "${formatResourceNumber(goldReward)} Gold")
-                d.findViewById<TextView>(R.id.tvAdIronLabel)?.text = LanguageManager.tr("${formatResourceNumber(ironReward)} حديد", "${formatResourceNumber(ironReward)} Iron")
-                d.findViewById<TextView>(R.id.tvAdWheatLabel)?.text = LanguageManager.tr("${formatResourceNumber(wheatReward)} قمح", "${formatResourceNumber(wheatReward)} Wheat")
+
             }
         }
 
         fun startCooldown() {
             prefs.edit().putLong("LAST_STORE_AD_TIME", System.currentTimeMillis()).apply()
-            updateAdButtonsState()
+            if (d.isShowing) updateAdButtonsState()
         }
 
         updateAdButtonsState()
 
-        d.findViewById<LinearLayout>(R.id.castleSkinGrid)?.let { populateCastleSkinGrid(activity, it, true) }
 
         d.findViewById<Button>(R.id.btnBuySpeedup5m)?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 1000) { GameState.totalGold -= 1000; GameState.countSpeedup5m++; updateUI(activity); GameState.saveGameData(activity); DialogManager.showGameMessage(activity, LanguageManager.tr("شراء ناجح", "Purchased"), LanguageManager.tr("تم شراء التسريع بنجاح!", "Speedup purchased successfully!"), R.drawable.ic_speedup_5m) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
         d.findViewById<Button>(R.id.btnBuySpeedup15m)?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 3000) { GameState.totalGold -= 3000; GameState.countSpeedup15m++; updateUI(activity); GameState.saveGameData(activity); DialogManager.showGameMessage(activity, LanguageManager.tr("شراء ناجح", "Purchased"), LanguageManager.tr("تم شراء التسريع بنجاح!", "Speedup purchased successfully!"), R.drawable.ic_speedup_15m) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
@@ -1754,12 +1783,27 @@ object DialogManager {
         }
 
         d.setOnDismissListener {
+            weaponsHandler.removeCallbacksAndMessages(null)
             timerRunnable?.let { handler.removeCallbacks(it) }
             if (GameState.tutorialStep == 23 && activity is MainActivity) {
                 GameState.tutorialStep = 24; GameState.saveGameData(activity); activity.checkAndRunSpotlightTutorial()
             }
         }
         d.show()
+        d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        // Unlike other immersive dialogs, store controls reserve even transient system-bar space.
+        val windowContent = d.window?.findViewById<View>(android.R.id.content)
+        val safe = d.findViewById<View>(R.id.storeSafeContent)
+        if (windowContent != null && safe != null) {
+            windowContent.setPadding(0, 0, 0, 0)
+            val base = intArrayOf(safe.paddingLeft, safe.paddingTop, safe.paddingRight, safe.paddingBottom)
+            androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(windowContent) { _, insets ->
+                val reserved = insets.getInsetsIgnoringVisibility(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+                safe.setPadding(base[0] + reserved.left, base[1] + reserved.top, base[2] + reserved.right, base[3] + reserved.bottom)
+                insets
+            }
+            androidx.core.view.ViewCompat.requestApplyInsets(windowContent)
+        }
     }
 
     fun showDecorationsDialog(activity: Activity) {
@@ -2295,10 +2339,16 @@ object DialogManager {
         }
         
         val container = d.findViewById<LinearLayout>(R.id.layoutWeaponsContainer)
-        val inflater = LayoutInflater.from(activity)
         val handler = Handler(Looper.getMainLooper())
+        container?.let { populateWeapons(activity, it, handler, false) }
+        d.setOnDismissListener { handler.removeCallbacksAndMessages(null) }
+        d.show()
+    }
 
-        container?.removeAllViews()
+    private fun populateWeapons(activity: Activity, container: LinearLayout, handler: Handler, inStore: Boolean) {
+        val inflater = LayoutInflater.from(activity)
+
+        container.removeAllViews()
             
         GameState.arsenal.forEach { weapon ->
             val view = inflater.inflate(R.layout.item_weapon, container, false)
@@ -2307,6 +2357,18 @@ object DialogManager {
             val tvWeaponPower = view.findViewById<TextView>(R.id.tvWeaponPower)
             val tvWeaponCost = view.findViewById<TextView>(R.id.tvWeaponCost)
             val btnAction = view.findViewById<Button>(R.id.btnUpgradeWeapon)
+            if (inStore) {
+                view.setBackgroundResource(R.drawable.bg_store_card)
+                btnAction.gravity = Gravity.CENTER
+                btnAction.textAlignment = View.TEXT_ALIGNMENT_CENTER
+                btnAction.setAllCaps(false)
+                btnAction.includeFontPadding = true
+                val dp = activity.resources.displayMetrics.density
+                btnAction.minHeight = (44 * dp + .5f).toInt()
+                btnAction.layoutParams = btnAction.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }
+                val pad = (4 * dp + .5f).toInt()
+                btnAction.setPadding(pad, pad, pad, pad)
+            }
 
             fun updateWeaponItemUI() {
                 val rarityName = when(weapon.rarity) { 
@@ -2377,9 +2439,8 @@ object DialogManager {
             }
             
             updateWeaponItemUI()
-            container?.addView(view)
+            container.addView(view)
         }
-        d.show()
     }
 
     fun showHeroSelectorDialog(activity: Activity, onSelected: (Hero) -> Unit) {

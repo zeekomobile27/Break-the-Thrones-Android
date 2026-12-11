@@ -21,11 +21,17 @@ class CityBuildingArtworkLayer @JvmOverloads constructor(
         super.onLayout(changed, left, top, right, bottom)
         val image = findViewById<CityBuildingImageView>(R.id.imgBuilding) ?: return
         val art = image.artworkBounds() ?: return
-        val castle = (parent as? View)?.id == R.id.plotCastle
+        val slot = (parent as? View)?.id
+        val castle = slot == R.id.plotCastle
+        val platePosition = when (slot) {
+            R.id.plotCastle -> .71f
+            R.id.plotHospitalM1 -> .76f // Iron mine: clear the overlapping infantry roof.
+            else -> .91f
+        }
         val cx = image.left + art.centerX()
         val y = image.top + art.top
         // The castle's title sits on its central staircase; the other plates touch their front plinth.
-        place(findViewById<View>(R.id.tvCityBuildingName), cx, y + art.height() * (if (castle) .71f else .91f))
+        place(findViewById<View>(R.id.tvCityBuildingName), cx, y + art.height() * platePosition)
         // Keep the original progress bar above the artwork, not in a separate layout row.
         place(findViewById<View>(R.id.layoutUpgradeProgress), cx, y + art.height() * (if (castle) .16f else .12f))
         // A separate corner prevents the collect indicator and timer from masking each other.

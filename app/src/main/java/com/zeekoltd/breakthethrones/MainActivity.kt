@@ -72,7 +72,8 @@ class MainActivity : AppCompatActivity() {
     private var doubleBackToExitPressedOnce = false
     private var isActivityResumed = false
     private var gameInitialized = false
-    private var gameInitStarted = false 
+    private var gameInitStarted = false
+    private var localLoadRunning = false
     
     private var isReportDialogOpen = false
     private var isNewsPlaying = false
@@ -117,9 +118,8 @@ class MainActivity : AppCompatActivity() {
         EdgeToEdgeImmersive.apply(this)
         LanguageManager.init(this)
         PlayerSaveStorage.convertLegacyAnonymous(this)
-        // Static, bundled graphics are independent of account data and consent.
-        // Inflate before the first frame; no GameState access or gameplay listeners here.
-        prepareCityArtwork()
+        // The city is kept invisible until the account check and local restore are complete.
+        // Do not decode the default castle or display any placeholder player state.
         imgImperialGate = findViewById(R.id.imgImperialGate)
         TransitionHelper.openGate(this, imgImperialGate)
         SceneViewportController.fitText(findViewById(R.id.tvPlayerLevel))
@@ -139,6 +139,25 @@ class MainActivity : AppCompatActivity() {
     private fun beginGameInitialization() {
         if (gameInitialized || gameInitStarted || isFinishing || isDestroyed) return
         gameInitStarted = true
+        showStartupLoading()
+        // Let the loading overlay reach a rendered frame before touching account storage.
+        val overlay = findViewById<View>(R.id.startupLoadingOverlay)
+        overlay.post { overlay.postOnAnimation {
+            if (!isFinishing && !isDestroyed && !gameInitialized) checkStartupAccount()
+        } }
+    }
+
+    private fun showStartupLoading() {
+        findViewById<TextView>(R.id.tvStartupLoadingTitle).text = LanguageManager.tr("يرجى الانتظار", "Please wait")
+        findViewById<TextView>(R.id.tvStartupLoadingMessage).text = LanguageManager.tr("جارٍ تحميل بيانات اللعبة…", "Loading game data…")
+        findViewById<View>(R.id.startupLoadingOverlay).visibility = View.VISIBLE
+    }
+
+    private fun hideStartupLoading() {
+        findViewById<View>(R.id.startupLoadingOverlay).visibility = View.GONE
+    }
+
+    private fun checkStartupAccount() {
         val before = PlayerSaveStorage.localIdentity(this)
         FirebaseAccountRepository.currentUser(this)?.takeIf { FirebaseAccountRepository.canCloudSync(it) }?.let { PlayerSaveStorage.recordGuestForGoogle(this, before, it.uid) }
         val identity = PlayerSaveStorage.activateCurrentSession(this)
@@ -175,17 +194,22 @@ class MainActivity : AppCompatActivity() {
             if (ok) {
                 prefs.edit().remove("PENDING_LOCAL_GUEST").remove("CLOUD_CONFLICT_OVERRIDE_REVISION").remove("CLOUD_PROFILE_OVERRIDE_REVISION").commit()
                 CloudSaveRepository.confirmServerCheck(this, identity)
-                startLocalGameAfterAccountCheck()
-                // Commit the loaded (or migrated) local data, then upload automatically.
-                GameState.saveGameData(this) { saved -> if (saved) runOnUiThread {
-                    if (snapshot?.hasProgress == false) CloudSaveRepository.markLocalProgressForUpload(this, identity)
-                    CloudSaveRepository.onForeground(this)
-                } }
+                startLocalGameAfterAccountCheck {
+                    // Commit only after the complete local state is loaded, not when the worker starts.
+                    GameState.saveGameData(this) { saved -> if (saved) runOnUiThread {
+                        if (current()) {
+                            if (snapshot?.hasProgress == false) CloudSaveRepository.markLocalProgressForUpload(this, identity)
+                            CloudSaveRepository.onForeground(this)
+                        }
+                    } }
+                }
             } else {
                 CloudSaveRepository.invalidateServerCheck(this, identity)
                 nextCloudRetryAt = android.os.SystemClock.elapsedRealtime() + 120_000L
                 if (hasLocal) startLocalGameAfterAccountCheck()
-                else DialogManager.showStartupCloudChoice(this,
+                else {
+                    hideStartupLoading()
+                    DialogManager.showStartupCloudChoice(this,
                     LanguageManager.tr("تعذر الاتصال", "Connection unavailable"),
                     LanguageManager.tr("لم نتمكن من فتح تقدمك. تحقق من اتصال الإنترنت وحاول مجددًا، أو تابع كضيف.", "We couldn't load your progress. Check your internet connection and try again, or continue as a guest."),
                     LanguageManager.tr("إعادة المحاولة", "Try again"), LanguageManager.tr("المتابعة كضيف", "Continue as guest"),
@@ -197,6 +221,7 @@ class MainActivity : AppCompatActivity() {
                             startLocalGameAfterAccountCheck()
                         }
                     })
+                }
             }
         }
         val timeout = Runnable { finishCheck(null, IllegalStateException("Connection timed out")) }
@@ -259,14 +284,51 @@ class MainActivity : AppCompatActivity() {
         } }
     }
 
-    private fun startLocalGameAfterAccountCheck() {
-        if (gameInitialized || isFinishing || isDestroyed) return
-        PlayerSaveStorage.activateCurrentSession(this)
-        LocalNotificationManager.restoreScheduledNotifications(this)
-        initializeGameAfterPrivacy()
+    private fun startLocalGameAfterAccountCheck(onReady: () -> Unit = {}) {
+        if (gameInitialized || localLoadRunning || isFinishing || isDestroyed) return
+        localLoadRunning = true
+        showStartupLoading()
+        val identity = PlayerSaveStorage.activateCurrentSession(this)
+        val appContext = applicationContext
+        val generation = PlayerSaveStorage.identityGeneration(appContext)
+        fun sameIdentity() = PlayerSaveStorage.localIdentity(appContext) == identity &&
+            PlayerSaveStorage.identityGeneration(appContext) == generation
+        lifecycleScope.launch {
+            // Restore/decrypt and process offline progress without blocking the UI or its spinner.
+            // Serialize the state mutation with the existing GameState save lock.
+            val loaded = withContext(Dispatchers.IO) {
+                synchronized(GameState) {
+                    if (!sameIdentity()) false else try {
+                        PlayerSaveStorage.migrateLegacyOnce(appContext, identity)
+                        LocalNotificationManager.restoreScheduledNotifications(appContext)
+                        GameState.initializeDataLists()
+                        GameState.loadGameDataAndProcessOffline(appContext)
+                        GameState.refreshTranslations()
+                        GameState.calculatePower()
+                        sameIdentity()
+                    } catch (error: Exception) {
+                        android.util.Log.e("MainActivity", "Unable to load player state", error)
+                        false
+                    }
+                }
+            }
+            localLoadRunning = false
+            if (isFinishing || isDestroyed) return@launch
+            if (!loaded || !sameIdentity()) {
+                hideStartupLoading()
+                DialogManager.showStartupCloudChoice(this@MainActivity,
+                    LanguageManager.tr("تعذر تحميل البيانات", "Unable to load data"),
+                    LanguageManager.tr("لم يكتمل تحميل تقدمك. حاول مجددًا دون بدء لعبة جديدة.", "Your progress could not be loaded. Try again without starting a new game."),
+                    LanguageManager.tr("إعادة المحاولة", "Try again"), LanguageManager.tr("خروج", "Exit"),
+                    onConfirm = { recreate() }, onCancel = { finish() })
+                return@launch
+            }
+            initializeGameAfterPrivacy()
+            onReady()
+        }
     }
 
-    private fun castleSprite(): Int = if (gameInitialized) GameState.activeCastleSkin.sprite else R.drawable.city_building_castle
+    private fun castleSprite(): Int = GameState.activeCastleSkin.sprite
 
     fun refreshCastleSkin() {
         if (!gameInitialized) return
@@ -299,49 +361,28 @@ class MainActivity : AppCompatActivity() {
         else -> LanguageManager.tr("دار الشفاء", "Hospital")
     }
 
-    private fun prepareCityArtwork() {
-        val plots = listOf(
-            R.id.plotCastle to "CASTLE", R.id.plotFarmR1 to "FARM_1",
-            R.id.plotHospitalM1 to "MINE_1", R.id.plotFarmR2 to "GOLD_1",
-            R.id.plotBarracksL1 to "BARRACKS_1", R.id.plotBarracksL2 to "BARRACKS_2",
-            R.id.plotHospitalM2 to "HOSPITAL"
-        )
-        plots.forEach { (slot, code) ->
-            val container = findViewById<FrameLayout>(slot) ?: return@forEach
-            val view = LayoutInflater.from(this).inflate(R.layout.item_map_building, container, false)
-            container.addView(view)
-            val img = view.findViewById<ImageView>(R.id.imgBuilding)
-            val sprite = plotSprite(code)
-            img.setImageResource(sprite)
-            img.tag = sprite
-            img.contentDescription = plotName(code)
-            img.isClickable = false
-            img.isFocusable = false
-            view.findViewById<CityBuildingNameplateView>(R.id.tvCityBuildingName).bind(plotName(code), null)
-        }
-    }
-
     private fun initializeGameAfterPrivacy() {
         if (gameInitialized || isFinishing || isDestroyed) return
-        gameInitialized = true
         initViews()
-        val saveIdentity = PlayerSaveStorage.localIdentity(this)
-        PlayerSaveStorage.migrateLegacyOnce(this, saveIdentity)
-        val prefs = PlayerSaveStorage.forIdentity(this, saveIdentity)
-        prefs.getString("PLAYER_CUSTOM_AVATAR", null)?.let { GameState.selectedAvatarUri = it }
-        GameState.initializeDataLists()
-        GameState.loadGameDataAndProcessOffline(this)
-        GameState.refreshTranslations()
-        GameState.calculatePower()
+        // Inflate the actual saved skins and levels directly, with no default-city frame.
+        GameState.myPlots.forEach { setupPlot(it) }
         setupFloatingEventIcon()
         updateHudUI()
         updateAvatarImages()
-        GameState.myPlots.forEach { setupPlot(it) }
         setupActionListeners()
-        startGameLoop()
-        checkPendingLevelUps()
         applyLanguageTexts()
-        Handler(Looper.getMainLooper()).postDelayed({ checkAndRunSpotlightTutorial() }, 1500)
+        gameInitialized = true
+        findViewById<View>(R.id.sceneViewport).visibility = View.VISIBLE
+        hideStartupLoading()
+        startGameLoop()
+        if (isActivityResumed) {
+            val prefs = getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE)
+            SoundManager.updateSettings(prefs.getBoolean("MUSIC", true), prefs.getBoolean("SFX", true))
+            SoundManager.playBGM(this, R.raw.bgm_city)
+            gameHandler.postDelayed({ showPendingOfflineMessages() }, 500L)
+        }
+        checkPendingLevelUps()
+        gameHandler.postDelayed({ checkAndRunSpotlightTutorial() }, 1500L)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -528,6 +569,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
+        if (gameInitStarted && !gameInitialized) return
         if (doubleBackToExitPressedOnce) {
             finishAffinity() 
             return
