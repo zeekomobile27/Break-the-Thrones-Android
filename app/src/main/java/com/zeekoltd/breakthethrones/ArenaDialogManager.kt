@@ -217,7 +217,7 @@ object ArenaDialogManager {
                 if (cavCount > 0) baseAtkPower += cavCount * GameState.getTroopStats(TroopType.CAVALRY, t).baseAtk
             }
             
-            val totalAtkBuff = 1.0 + heroAtkBuff + wpAtkBuff
+            val totalAtkBuff = 1.0 + heroAtkBuff + wpAtkBuff + GameState.activeCastleSkin.attack / 100.0
             val totalCombatPower = (baseAtkPower * totalAtkBuff).toLong()
             val totalSelected = getTotalSelected()
             

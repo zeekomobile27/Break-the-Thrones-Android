@@ -387,6 +387,8 @@ class ArenaActivity : AppCompatActivity() {
                 wpDefBuff += it.getCurrentDefenseBuff()
             }
 
+            heroAtkBuff += GameState.activeCastleSkin.attack / 100.0
+            heroDefBuff += GameState.activeCastleSkin.defense / 100.0
             val totalAtkBuff = 1.0 + heroAtkBuff + wpAtkBuff
             val totalDefBuff = 1.0 + heroDefBuff + wpDefBuff
             val totalHpBuff = 1.0 + heroHpBuff

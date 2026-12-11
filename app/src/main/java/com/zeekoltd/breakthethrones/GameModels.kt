@@ -169,11 +169,8 @@ data class MapPlot(
     } 
 
     fun getReward(): Long {
-        return if (resourceType == ResourceType.GOLD) {
-            (level * 150).toLong() 
-        } else {
-            (level * 300).toLong() 
-        }
+        val base = if (resourceType == ResourceType.GOLD) level * 150L else level * 300L
+        return base * (100L + GameState.activeCastleSkin.resourcePercent(resourceType)) / 100L
     }
     
     fun getMaxTrainingCapacity(): Int {

@@ -1141,6 +1141,7 @@ object DialogManager {
                 }
                 
                 if (GameState.isVipActive()) healTimeSec = (healTimeSec * 0.8).toLong()
+                healTimeSec = CastleSkin.faster(healTimeSec, GameState.activeCastleSkin.heal)
 
                 tvHealCostWheat?.text = formatResourceNumber(costWheat)
                 tvHealCostIron?.text = formatResourceNumber(costIron)
@@ -1303,6 +1304,7 @@ object DialogManager {
                 }
                 
                 if(GameState.isVipActive()) tTimeMillis = (tTimeMillis * 0.8).toLong()
+                if (type == TroopType.CAVALRY) tTimeMillis = CastleSkin.faster(tTimeMillis, GameState.activeCastleSkin.cavalry)
                 
                 p.trainingTotalTime = tTimeMillis
                 p.trainingEndTime = System.currentTimeMillis() + p.trainingTotalTime
@@ -1348,6 +1350,7 @@ object DialogManager {
 
         val cW = p.getCostWheat(); val cI = p.getCostIron(); val cG = p.getCostGold(); var uSec = p.getUpgradeTimeSeconds()
         if(GameState.isVipActive()) uSec = (uSec * 0.8).toLong()
+        uSec = CastleSkin.faster(uSec, GameState.activeCastleSkin.build)
         
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("${p.name} (مستوى ${p.level})", "${p.name} (Level ${p.level})")
         d.findViewById<TextView>(R.id.tvCostWheat)?.text = "${formatResourceNumber(cW)} / ${formatResourceNumber(GameState.totalWheat)}"
@@ -1532,9 +1535,6 @@ object DialogManager {
 
         d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("المتجر", "Store")
         
-        d.findViewById<TextView>(R.id.tvPyramidLabel)?.text = LanguageManager.tr("زينة الهرم", "Pyramid")
-        d.findViewById<TextView>(R.id.tvPeacockLabel)?.text = LanguageManager.tr("الطاؤوس", "Peacock")
-        d.findViewById<TextView>(R.id.tvDiamondLabel)?.text = LanguageManager.tr("الألماس", "Diamond")
         
         d.findViewById<TextView>(R.id.tvSpeedup5mLabel)?.text = LanguageManager.tr("تسريع 5د", "5m Speedup")
         d.findViewById<TextView>(R.id.tvSpeedup15mLabel)?.text = LanguageManager.tr("تسريع 15د", "15m Speedup")
@@ -1625,14 +1625,7 @@ object DialogManager {
 
         updateAdButtonsState()
 
-        val btnPyramid = d.findViewById<Button>(R.id.btnBuyPyramid); val btnPeacock = d.findViewById<Button>(R.id.btnBuyPeacock); val btnDiamond = d.findViewById<Button>(R.id.btnBuyDiamond)
-        if (GameState.isPyramidUnlocked) { btnPyramid?.text = LanguageManager.tr("مملوكة", "Owned"); btnPyramid?.isEnabled = false } else { btnPyramid?.text = buyText }
-        if (GameState.isPeacockUnlocked) { btnPeacock?.text = LanguageManager.tr("مملوكة", "Owned"); btnPeacock?.isEnabled = false } else { btnPeacock?.text = buyText }
-        if (GameState.isDiamondUnlocked) { btnDiamond?.text = LanguageManager.tr("مملوكة", "Owned"); btnDiamond?.isEnabled = false } else { btnDiamond?.text = buyText }
-
-        btnPyramid?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 500000) { GameState.totalGold -= 500000; GameState.isPyramidUnlocked = true; btnPyramid.text = LanguageManager.tr("مملوكة", "Owned"); btnPyramid.isEnabled = false; updateUI(activity); GameState.saveGameData(activity); if (activity is MainActivity) activity.changeCitySkin(R.drawable.bg_city_pyramid); DialogManager.showGameMessage(activity, LanguageManager.tr("نجاح", "Success"), LanguageManager.tr("تم الشراء والتطبيق بنجاح!", "Purchased and applied successfully!"), R.drawable.ic_resource_gold) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
-        btnPeacock?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 1500000) { GameState.totalGold -= 1500000; GameState.isPeacockUnlocked = true; btnPeacock.text = LanguageManager.tr("مملوكة", "Owned"); btnPeacock.isEnabled = false; updateUI(activity); GameState.saveGameData(activity); if (activity is MainActivity) activity.changeCitySkin(R.drawable.bg_city_peacock); DialogManager.showGameMessage(activity, LanguageManager.tr("نجاح", "Success"), LanguageManager.tr("تم الشراء والتطبيق بنجاح!", "Purchased and applied successfully!"), R.drawable.ic_resource_gold) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
-        btnDiamond?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 3000000) { GameState.totalGold -= 3000000; GameState.isDiamondUnlocked = true; btnDiamond.text = LanguageManager.tr("مملوكة", "Owned"); btnDiamond.isEnabled = false; updateUI(activity); GameState.saveGameData(activity); if (activity is MainActivity) activity.changeCitySkin(R.drawable.bg_city_diamond); DialogManager.showGameMessage(activity, LanguageManager.tr("نجاح", "Success"), LanguageManager.tr("تم الشراء والتطبيق بنجاح!", "Purchased and applied successfully!"), R.drawable.ic_resource_gold) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
+        d.findViewById<LinearLayout>(R.id.castleSkinGrid)?.let { populateCastleSkinGrid(activity, it, true) }
 
         d.findViewById<Button>(R.id.btnBuySpeedup5m)?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 1000) { GameState.totalGold -= 1000; GameState.countSpeedup5m++; updateUI(activity); GameState.saveGameData(activity); DialogManager.showGameMessage(activity, LanguageManager.tr("شراء ناجح", "Purchased"), LanguageManager.tr("تم شراء التسريع بنجاح!", "Speedup purchased successfully!"), R.drawable.ic_speedup_5m) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
         d.findViewById<Button>(R.id.btnBuySpeedup15m)?.setOnClickListener { SoundManager.playClick(); if (GameState.totalGold >= 3000) { GameState.totalGold -= 3000; GameState.countSpeedup15m++; updateUI(activity); GameState.saveGameData(activity); DialogManager.showGameMessage(activity, LanguageManager.tr("شراء ناجح", "Purchased"), LanguageManager.tr("تم شراء التسريع بنجاح!", "Speedup purchased successfully!"), R.drawable.ic_speedup_15m) } else DialogManager.showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("الذهب غير كافٍ!", "Not enough gold!"), R.drawable.ic_resource_gold) }
@@ -1773,31 +1766,103 @@ object DialogManager {
         SoundManager.playWindowOpen()
         val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_decorations)
-        
-        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("خزانة الزينات", "Decorations Wardrobe")
-        d.findViewById<TextView>(R.id.tvSkinDefaultTitle)?.text = LanguageManager.tr("الأساسية", "Default")
-        d.findViewById<TextView>(R.id.tvSkinDefaultStatus)?.text = LanguageManager.tr("مملوكة", "Owned")
-        d.findViewById<TextView>(R.id.tvSkinSnakeTitle)?.text = LanguageManager.tr("الهرم العظيم", "Great Pyramid")
-        d.findViewById<TextView>(R.id.tvSkinDiamondTitle)?.text = LanguageManager.tr("الألماس", "Diamond")
-        d.findViewById<TextView>(R.id.tvSkinPeacockTitle)?.text = LanguageManager.tr("الطاؤوس", "Peacock")
-
-        val tvSkinSnake = d.findViewById<TextView>(R.id.tvSkinSnake)
-        val tvSkinDiamond = d.findViewById<TextView>(R.id.tvSkinDiamond)
-        val tvSkinPeacock = d.findViewById<TextView>(R.id.tvSkinPeacock)
-        
-        tvSkinSnake?.text = if (GameState.isPyramidUnlocked) LanguageManager.tr("تطبيق", "Apply") else LanguageManager.tr("مقفلة", "Locked")
-        tvSkinDiamond?.text = if (GameState.isDiamondUnlocked) LanguageManager.tr("تطبيق", "Apply") else LanguageManager.tr("مقفلة", "Locked")
-        tvSkinPeacock?.text = if (GameState.isPeacockUnlocked) LanguageManager.tr("تطبيق", "Apply") else LanguageManager.tr("مقفلة", "Locked")
-
-        d.findViewById<View>(R.id.btnSkinDefault)?.setOnClickListener { SoundManager.playClick(); if (activity is MainActivity) activity.changeCitySkin(R.drawable.bg_mobs_city_isometric); d.dismiss() }
-        d.findViewById<View>(R.id.btnSkinSnake)?.setOnClickListener { SoundManager.playClick(); if (GameState.isPyramidUnlocked) { if (activity is MainActivity) activity.changeCitySkin(R.drawable.bg_city_pyramid); d.dismiss() } else showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("مقفلة! اشتريها من المتجر أولاً", "Locked! Buy it from the Store first"), R.drawable.ic_settings_gear) }
-        d.findViewById<View>(R.id.btnSkinDiamond)?.setOnClickListener { SoundManager.playClick(); if (GameState.isDiamondUnlocked) { if (activity is MainActivity) activity.changeCitySkin(R.drawable.bg_city_diamond); d.dismiss() } else showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("مقفلة! اشتريها من المتجر أولاً", "Locked! Buy it from the Store first"), R.drawable.ic_settings_gear) }
-        d.findViewById<View>(R.id.btnSkinPeacock)?.setOnClickListener { SoundManager.playClick(); if (GameState.isPeacockUnlocked) { if (activity is MainActivity) activity.changeCitySkin(R.drawable.bg_city_peacock); d.dismiss() } else showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("مقفلة! اشتريها من المتجر أولاً", "Locked! Buy it from the Store first"), R.drawable.ic_settings_gear) }
+        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("خزانة الزينات", "Castle Skins")
+        d.findViewById<LinearLayout>(R.id.castleSkinGrid)?.let { populateCastleSkinGrid(activity, it, false) }
         d.findViewById<Button>(R.id.btnClose)?.apply {
             text = LanguageManager.tr("إغلاق", "Close")
+            gravity = Gravity.CENTER
             setOnClickListener { SoundManager.playClick(); d.dismiss() }
         }
         d.show()
+    }
+
+    /** Build one responsive two-column catalog for both the store and wardrobe. */
+    private fun populateCastleSkinGrid(activity: Activity, grid: LinearLayout, inStore: Boolean) {
+        val ctx = grid.context
+        fun dp(n: Int) = (n * ctx.resources.displayMetrics.density + .5f).toInt()
+        grid.removeAllViews()
+        val gold = Color.parseColor("#FFD780")
+        val heading = TextView(ctx).apply {
+            text = LanguageManager.tr("زينات القلعة", "Castle Skins")
+            textSize = 18f; setTextColor(gold); gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        if (inStore) grid.addView(heading, LinearLayout.LayoutParams(-1, -2))
+        val balance = TextView(ctx).apply {
+            text = LanguageManager.tr("الذهب: ", "Gold: ") + String.format(Locale.US, "%,d", GameState.totalGold)
+            textSize = 13f; setTextColor(gold); gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        grid.addView(balance, LinearLayout.LayoutParams(-1, -2))
+        CastleSkin.values().toList().chunked(2).forEach { pair ->
+            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
+            grid.addView(row, LinearLayout.LayoutParams(-1, -2))
+            pair.forEach { skin ->
+                val owned = GameState.ownsCastleSkin(skin)
+                val active = GameState.activeCastleSkin == skin
+                val card = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(6), dp(8), dp(6), dp(8))
+                    background = android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(0xF23F2517.toInt(), 0xF2191010.toInt())
+                    ).apply { cornerRadius = dp(8).toFloat(); setStroke(dp(if (active) 2 else 1), if (active) gold else skin.tint) }
+                }
+                row.addView(card, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) })
+                val image = ImageView(ctx).apply {
+                    setImageResource(skin.sprite); scaleType = ImageView.ScaleType.FIT_CENTER
+                    contentDescription = skin.title(); adjustViewBounds = false
+                }
+                card.addView(image, LinearLayout.LayoutParams(-1, dp(108)))
+                fun label(value: String, size: Float, color: Int, min: Int, bold: Boolean = false) {
+                    val textView = TextView(ctx).apply {
+                        text = value; textSize = size; setTextColor(color); gravity = Gravity.CENTER
+                        minHeight = dp(min); setPadding(dp(2), dp(3), dp(2), dp(3))
+                        if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    }
+                    card.addView(textView, LinearLayout.LayoutParams(-1, -2))
+                }
+                label(skin.title(), 14f, gold, 39, true)
+                label(skin.rarity(), 12f, skin.tint, 23, true)
+                label(skin.benefits(), 12f, Color.WHITE, 67)
+                val price = if (skin.price == 0L) LanguageManager.tr("مجانية", "Free") else
+                    String.format(Locale.US, "%,d", skin.price) + LanguageManager.tr(" ذهب", " Gold")
+                label(price, 12f, gold, 25, true)
+                val button = Button(ctx).apply {
+                    text = when {
+                        active -> LanguageManager.tr("مركبة", "Equipped")
+                        owned -> LanguageManager.tr("تركيب", "Equip")
+                        else -> LanguageManager.tr("شراء", "Buy")
+                    }
+                    setAllCaps(false); textSize = 12f; gravity = Gravity.CENTER; textAlignment = View.TEXT_ALIGNMENT_CENTER
+                    setTextColor(if (active) 0xFF8CDF9B.toInt() else Color.WHITE)
+                    setPadding(dp(3), 0, dp(3), 0); minWidth = 0; minimumWidth = 0
+                    setBackgroundResource(R.drawable.bg_btn_gold_border)
+                    isEnabled = !active
+                }
+                card.addView(button, LinearLayout.LayoutParams(-1, dp(44)))
+                fun applySelection(allowPurchase: Boolean) {
+                    if (activity.isFinishing || activity.isDestroyed) return
+                    if (!GameState.buyOrEquipCastleSkin(skin, allowPurchase)) {
+                        showGameMessage(activity, LanguageManager.tr("تعذر الشراء", "Purchase unavailable"),
+                            if (GameState.totalGold < skin.price) LanguageManager.tr("الذهب غير كافٍ.", "Not enough gold.") else LanguageManager.tr("حاول مرة أخرى.", "Please try again."), R.drawable.ic_resource_gold)
+                        return
+                    }
+                    if (activity is MainActivity) activity.refreshCastleSkin()
+                    updateUI(activity)
+                    GameState.saveGameData(activity)
+                    populateCastleSkinGrid(activity, grid, inStore)
+                }
+                button.setOnClickListener {
+                    SoundManager.playClick()
+                    if (GameState.ownsCastleSkin(skin)) applySelection(false)
+                    else if (GameState.totalGold < skin.price) showGameMessage(activity, LanguageManager.tr("الذهب غير كافٍ", "Not enough gold"), LanguageManager.tr("اجمع المزيد من الذهب لشراء هذه الزينة.", "Collect more gold to purchase this skin."), R.drawable.ic_resource_gold)
+                    else showStyledChoiceDialog(activity, skin.title(),
+                        LanguageManager.tr("هل تريد شراء هذه الزينة مقابل $price وتركيبها؟", "Purchase and equip this skin for $price?"),
+                        LanguageManager.tr("شراء", "Buy"), LanguageManager.tr("إلغاء", "Cancel"), { applySelection(true) }, {})
+                }
+            }
+        }
     }
 
     fun showSummoningTavernDialog(activity: Activity) {
@@ -2428,7 +2493,7 @@ object DialogManager {
             var heroDefBuff = 0.0; var wpDefBuff = 0.0
             GameState.myHeroes.filter { it.isUnlocked && it.isEquipped }.forEach { heroDefBuff += it.getCurrentDefenseBuff() }
             GameState.arsenal.filter { it.isOwned && it.isEquipped }.forEach { wpDefBuff += it.getCurrentDefenseBuff() }
-            val totalDefBuff = 1.0 + heroDefBuff + wpDefBuff
+            val totalDefBuff = 1.0 + heroDefBuff + wpDefBuff + GameState.activeCastleSkin.defense / 100.0
             
             var baseDef = 0.0
             GameState.playerTroops.forEach { 

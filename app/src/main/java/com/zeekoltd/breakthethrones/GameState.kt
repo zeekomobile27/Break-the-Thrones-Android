@@ -309,6 +309,24 @@ object GameState {
     var tutorialStep: Int = 0
     
     var isPyramidUnlocked = false; var isDiamondUnlocked = false; var isPeacockUnlocked = false
+    private val ownedCastleSkins = mutableSetOf(CastleSkin.DEFAULT)
+    @Volatile var activeCastleSkin: CastleSkin = CastleSkin.DEFAULT
+        private set
+
+    @Synchronized fun ownsCastleSkin(skin: CastleSkin): Boolean = skin in ownedCastleSkins
+
+    /** Rechecking ownership and balance prevents repeat taps from charging twice. */
+    @Synchronized fun buyOrEquipCastleSkin(skin: CastleSkin, allowPurchase: Boolean): Boolean {
+        if (savesSuppressedForDeletion || savesPausedForIdentitySwitch) return false
+        if (skin !in ownedCastleSkins) {
+            if (!allowPurchase || totalGold < skin.price) return false
+            totalGold -= skin.price
+            ownedCastleSkins.add(skin)
+        }
+        activeCastleSkin = skin
+        return true
+    }
+
     var countSpeedup5m: Int = 0; var countSpeedup15m: Int = 0; var countSpeedup30m: Int = 0
     var countSpeedup1Hour: Int = 0; var countSpeedup2h: Int = 0; var countSpeedup8Hour: Int = 0
     var countResourceBox: Int = 0; var countGoldBox: Int = 0
@@ -990,6 +1008,10 @@ object GameState {
                         atkBuffAtk = aiBuff; atkBuffDef = aiBuff; atkBuffHp = aiBuff
                     }
 
+                    if (march.type == MarchType.ATTACK) {
+                        atkBuffAtk += activeCastleSkin.attack / 100.0
+                        atkBuffDef += activeCastleSkin.defense / 100.0
+                    }
                     val finalAtkAtk = atkBaseAtk * (1.0 + atkBuffAtk)
                     val finalAtkDef = atkBaseDef * (1.0 + atkBuffDef)
                     var finalAtkHp = atkBaseHp * (1.0 + atkBuffHp)
@@ -1040,6 +1062,10 @@ object GameState {
                         }
                     }
 
+                    if (march.type != MarchType.ATTACK) {
+                        defBuffAtk += activeCastleSkin.attack / 100.0
+                        defBuffDef += activeCastleSkin.defense / 100.0
+                    }
                     val finalDefAtk = defBaseAtk * (1.0 + defBuffAtk)
                     val finalDefDef = defBaseDef * (1.0 + defBuffDef)
                     var finalDefHp = defBaseHp * (1.0 + defBuffHp)
@@ -1249,7 +1275,7 @@ object GameState {
                         march.hasReport = true
 
                         march.status = MarchStatus.RETURNING
-                        march.endTime = march.endTime + 5000L 
+                        march.endTime = march.endTime + CastleSkin.faster(5000L, activeCastleSkin.march) 
                     } 
                     else {
                         val isCityDefended = !finalIsAttackerVictory
@@ -1342,7 +1368,7 @@ object GameState {
                     }
                 }
                 march.status = MarchStatus.RETURNING
-                march.endTime = march.gatherEndTime + 5000L 
+                march.endTime = march.gatherEndTime + CastleSkin.faster(5000L, activeCastleSkin.march) 
             }
             else if (march.status == MarchStatus.RETURNING && now >= march.endTime) {
                 needsUpdate = true
@@ -1464,7 +1490,8 @@ object GameState {
                     json.put("TOTAL_WHEAT", totalWheat)
                     json.put("PLAYER_LEVEL", playerLevel)
                     json.put("PLAYER_EXP", playerExp)
-                    json.put("SELECTED_SKIN_NAME", prefs.getString("SELECTED_SKIN_NAME", "bg_mobs_city_isometric"))
+                    json.put("SELECTED_SKIN_NAME", activeCastleSkin.key)
+                    json.put("CASTLE_SKINS_OWNED", CastleSkin.values().filter { it in ownedCastleSkins }.joinToString(",") { it.key })
                     listOf("AV_KING_UNLOCKED", "AV_KNIGHT_UNLOCKED", "AV_ASSASSIN_UNLOCKED", "AV_EMPEROR_UNLOCKED").forEach { key ->
                         json.put(key, prefs.getBoolean(key, false))
                     }
@@ -1849,6 +1876,24 @@ object GameState {
         tutorialStep = getInt("TUTORIAL_STEP", 0)
         
         isPyramidUnlocked = getBoolean("PYRAMID_UNLOCKED", false); isDiamondUnlocked = getBoolean("DIAMOND_UNLOCKED", false); isPeacockUnlocked = getBoolean("PEACOCK_UNLOCKED", false)
+        synchronized(this) {
+            ownedCastleSkins.clear()
+            ownedCastleSkins.add(CastleSkin.DEFAULT)
+            val stored = getString("CASTLE_SKINS_OWNED", null)
+            if (stored != null) {
+                stored.split(',').forEach { key -> CastleSkin.values().firstOrNull { it.key == key }?.let { ownedCastleSkins.add(it) } }
+            } else {
+                // Replace old decorations with new ones, retaining the original purchase rank.
+                if (isPyramidUnlocked) ownedCastleSkins.add(CastleSkin.INFERNO)
+                if (isPeacockUnlocked) ownedCastleSkins.add(CastleSkin.LUNAR)
+                if (isDiamondUnlocked) ownedCastleSkins.add(CastleSkin.COSMIC)
+            }
+            val legacySelection = getString("SELECTED_SKIN_NAME", null) ?: runCatching {
+                context.resources.getResourceEntryName(prefs.getInt("SELECTED_SKIN", 0))
+            }.getOrNull()
+            activeCastleSkin = CastleSkin.fromKey(legacySelection).takeIf { it in ownedCastleSkins } ?: CastleSkin.DEFAULT
+        }
+
         countSpeedup5m = getInt("SPEEDUP_5M", 0); countSpeedup15m = getInt("SPEEDUP_15M", 0); countSpeedup30m = getInt("SPEEDUP_30M", 0)
         countSpeedup1Hour = getInt("SPEEDUP_1H", 5); countSpeedup2h = getInt("SPEEDUP_2H", 0); countSpeedup8Hour = getInt("SPEEDUP_8H", 2)
         countResourceBox = getInt("RESOURCE_BOX", 5); countGoldBox = getInt("GOLD_BOX", 3)

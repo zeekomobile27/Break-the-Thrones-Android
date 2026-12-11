@@ -479,7 +479,7 @@ class BattlefieldActivity : AppCompatActivity() {
                 }
             }
             
-            val totalAtkBuff = 1.0 + heroAtkBuff + wpAtkBuff
+            val totalAtkBuff = 1.0 + heroAtkBuff + wpAtkBuff + GameState.activeCastleSkin.attack / 100.0
             val totalCombatPower = (baseAtkPower * totalAtkBuff).toLong()
             val totalSelected = getTotalSelected()
             
@@ -662,7 +662,7 @@ class BattlefieldActivity : AppCompatActivity() {
             }
 
             d.dismiss()
-            val travelTime = 3000L 
+            val travelTime = CastleSkin.faster(3000L, GameState.activeCastleSkin.march) 
             val marchTroopsToSend = mutableListOf<TroopData>()
             
             for (t in 1..5) {

@@ -266,13 +266,17 @@ class MainActivity : AppCompatActivity() {
         initializeGameAfterPrivacy()
     }
 
-    private var citySkinResId = R.drawable.bg_mobs_city_isometric
+    private fun castleSprite(): Int = if (gameInitialized) GameState.activeCastleSkin.sprite else R.drawable.city_building_castle
 
-    private fun castleSprite(): Int = when (citySkinResId) {
-        R.drawable.bg_city_pyramid -> R.drawable.ic_castle_pyramid
-        R.drawable.bg_city_peacock -> R.drawable.ic_castle_peacock
-        R.drawable.bg_city_diamond -> R.drawable.ic_castle_diamond
-        else -> R.drawable.city_building_castle
+    fun refreshCastleSkin() {
+        if (!gameInitialized) return
+        val img = findViewById<View>(R.id.plotCastle)?.findViewById<ImageView>(R.id.imgBuilding) ?: return
+        val sprite = castleSprite()
+        if (img.tag != sprite) {
+            img.setImageResource(sprite)
+            img.tag = sprite
+            (img.parent as? View)?.requestLayout()
+        }
     }
 
     private fun plotSprite(id: String): Int = when (id) {
@@ -324,20 +328,6 @@ class MainActivity : AppCompatActivity() {
         val saveIdentity = PlayerSaveStorage.localIdentity(this)
         PlayerSaveStorage.migrateLegacyOnce(this, saveIdentity)
         val prefs = PlayerSaveStorage.forIdentity(this, saveIdentity)
-        val savedSkinName = prefs.getString("SELECTED_SKIN_NAME", null)
-        if (savedSkinName != null) {
-            val resId = resources.getIdentifier(savedSkinName, "drawable", packageName)
-            citySkinResId = if (resId != 0) resId else R.drawable.bg_mobs_city_isometric
-        } else {
-            val savedSkinInt = prefs.getInt("SELECTED_SKIN", R.drawable.bg_mobs_city_isometric)
-            try {
-                val entryName = resources.getResourceEntryName(savedSkinInt)
-                val resId = resources.getIdentifier(entryName, "drawable", packageName)
-                citySkinResId = if (resId != 0) resId else R.drawable.bg_mobs_city_isometric
-            } catch (_: Exception) {
-                citySkinResId = R.drawable.bg_mobs_city_isometric
-            }
-        }
         prefs.getString("PLAYER_CUSTOM_AVATAR", null)?.let { GameState.selectedAvatarUri = it }
         GameState.initializeDataLists()
         GameState.loadGameDataAndProcessOffline(this)
@@ -490,7 +480,8 @@ class MainActivity : AppCompatActivity() {
         getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE).edit().putBoolean("IS_FOREGROUND", true).apply()
         if (!gameInitialized) return
         CloudSaveRepository.onForeground(this)
-        GameState.onAppResume(this) 
+        GameState.onAppResume(this)
+        refreshCastleSkin() 
         val prefs = getSharedPreferences("MobsOfGlorySettings", Context.MODE_PRIVATE)
         val isMusicOn = prefs.getBoolean("MUSIC", true)
         val isSfxOn = prefs.getBoolean("SFX", true)
@@ -1040,17 +1031,6 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.badgeStore)?.visibility = View.VISIBLE
     }
 
-    fun changeCitySkin(skinResId: Int) { 
-        citySkinResId = skinResId
-        findViewById<View>(R.id.plotCastle)?.findViewById<ImageView>(R.id.imgBuilding)?.setImageResource(castleSprite())
-        try {
-            val skinName = resources.getResourceEntryName(skinResId)
-            PlayerSaveStorage.prefs(this).edit().putString("SELECTED_SKIN_NAME", skinName).apply() 
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-    
     private fun formatResourceNumber(num: Long): String = when { 
         num >= 1_000_000_000 -> String.format(Locale.US, "%.1fB", num / 1_000_000_000.0)
         num >= 1_000_000 -> String.format(Locale.US, "%.1fM", num / 1_000_000.0)
