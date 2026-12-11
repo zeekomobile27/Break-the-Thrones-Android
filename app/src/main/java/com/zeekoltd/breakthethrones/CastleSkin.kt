@@ -9,11 +9,11 @@ enum class CastleSkin(
     val attack: Int = 0, val defense: Int = 0
 ) {
     DEFAULT("city_building_castle", R.drawable.city_building_castle, "القلعة الأساسية", "Royal Castle", "عادية", "Common", 0xFFB9A17C.toInt(), 0),
-    AMETHYST("city_castle_skin_amethyst", R.drawable.city_castle_skin_amethyst, "قلعة الجمشت", "Amethyst Castle", "نادرة", "Rare", 0xFFD58BFF.toInt(), 60_000, build = 5, wheat = 5),
-    EMERALD("city_castle_skin_emerald", R.drawable.city_castle_skin_emerald, "قلعة الزمرد", "Emerald Castle", "ملحمية", "Epic", 0xFF55DE91.toInt(), 120_000, heal = 8, iron = 8),
-    INFERNO("city_castle_skin_inferno", R.drawable.city_castle_skin_inferno, "قلعة الجحيم", "Inferno Citadel", "ملحمية", "Epic", 0xFFFF8C53.toInt(), 180_000, cavalry = 10, march = 5),
-    LUNAR("city_castle_skin_lunar", R.drawable.city_castle_skin_lunar, "قلعة الهلال", "Lunar Citadel", "أسطورية", "Legendary", 0xFF65BFFF.toInt(), 300_000, gold = 12, attack = 8),
-    COSMIC("city_castle_skin_cosmic", R.drawable.city_castle_skin_cosmic, "قلعة العرش الكوني", "Cosmic Throne", "خرافية", "Mythic", 0xFFFFD66F.toInt(), 500_000, all = 15, defense = 10, heal = 5);
+    AMETHYST("city_castle_skin_amethyst", R.drawable.city_castle_skin_amethyst, "قلعة الجمشت", "Amethyst Castle", "نادرة", "Rare", 0xFFD58BFF.toInt(), 2_000_000, build = 5, wheat = 5),
+    EMERALD("city_castle_skin_emerald", R.drawable.city_castle_skin_emerald, "قلعة الزمرد", "Emerald Castle", "ملحمية", "Epic", 0xFF55DE91.toInt(), 4_000_000, heal = 8, iron = 8),
+    INFERNO("city_castle_skin_inferno", R.drawable.city_castle_skin_inferno, "قلعة الجحيم", "Inferno Citadel", "ملحمية", "Epic", 0xFFFF8C53.toInt(), 6_000_000, cavalry = 10, march = 5),
+    LUNAR("city_castle_skin_lunar", R.drawable.city_castle_skin_lunar, "قلعة الهلال", "Lunar Citadel", "أسطورية", "Legendary", 0xFF65BFFF.toInt(), 8_000_000, gold = 12, attack = 8),
+    COSMIC("city_castle_skin_cosmic", R.drawable.city_castle_skin_cosmic, "قلعة العرش الكوني", "Cosmic Throne", "خرافية", "Mythic", 0xFFFFD66F.toInt(), 10_000_000, all = 15, defense = 10, heal = 5);
 
     fun title() = LanguageManager.tr(titleAr, titleEn)
     fun rarity() = LanguageManager.tr(rarityAr, rarityEn)
