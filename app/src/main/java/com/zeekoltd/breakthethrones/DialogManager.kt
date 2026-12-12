@@ -962,9 +962,15 @@ object DialogManager {
         val green = color("#86DBA5")
         val handler = Handler(Looper.getMainLooper())
         val roster = requireNotNull(d.findViewById<LinearLayout>(R.id.heroRoster))
+        val rosterScroll = requireNotNull(d.findViewById<android.widget.HorizontalScrollView>(R.id.heroRosterScroll))
+        val skillRows = requireNotNull(d.findViewById<LinearLayout>(R.id.heroSkillRows))
+        val shardImage = requireNotNull(d.findViewById<ImageView>(R.id.imgHeroShard))
+        d.findViewById<LinearLayout>(R.id.heroRightPane)?.layoutDirection = if (ar) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        val faces = intArrayOf(R.drawable.hall_face_1, R.drawable.hall_face_2, R.drawable.hall_face_3, R.drawable.hall_face_4,
+            R.drawable.hall_face_5, R.drawable.hall_face_6, R.drawable.hall_face_7, R.drawable.hall_face_8)
+        fun face(h: Hero) = faces.getOrNull(h.id - 1) ?: h.iconResId
         val detailScroll = requireNotNull(d.findViewById<android.widget.ScrollView>(R.id.heroDetailsScroll))
         val portrait = requireNotNull(d.findViewById<HeroIdleView>(R.id.heroPortrait)).apply { setCloseUp(true) }
-        val showcase = requireNotNull(d.findViewById<LinearLayout>(R.id.heroShowcase))
         val statsRows = requireNotNull(d.findViewById<LinearLayout>(R.id.heroStatsRows))
         val shardProgress = requireNotNull(d.findViewById<ProgressBar>(R.id.heroShardProgress))
         val upgradeProgress = requireNotNull(d.findViewById<ProgressBar>(R.id.heroUpgradeProgress))
@@ -979,17 +985,24 @@ object DialogManager {
         val shardCount = textView(R.id.tvHeroShardCount)
         val shardHint = textView(R.id.tvHeroShardHint)
         val upgradeInfo = textView(R.id.tvHeroUpgradeInfo)
-        textView(R.id.tvDialogTitle).text = tr("قاعة الأبطال", "Hall of Heroes")
-        textView(R.id.tvHeroStatsTitle).text = tr("الخصائص • الحالية والتالية", "Attributes • Current & next")
+        textView(R.id.tvDialogTitle).text = tr("الأبطال", "Heroes")
+        textView(R.id.tvHeroSkillsTitle).text = tr("مهارات البطل", "Hero abilities")
+        textView(R.id.tvHeroStatsTitle).text = tr("الخصائص", "Attributes")
         textView(R.id.tvHeroUpgradeTitle).text = tr("تطوير البطل", "Hero development")
         val close = requireNotNull(d.findViewById<Button>(R.id.btnClose))
-        close.text = tr("إغلاق", "Close")
+        close.text = ""
+        close.contentDescription = tr("إغلاق", "Close")
         close.setOnClickListener { SoundManager.playClick(); d.dismiss() }
 
         fun rarityColor(h: Hero) = when (h.rarity) {
             Rarity.COMMON -> color("#B9D2C0")
             Rarity.RARE -> color("#6DBDFF")
             Rarity.LEGENDARY -> color("#D9A3FF")
+        }
+        fun stars(h: Hero) = when (h.rarity) {
+            Rarity.COMMON -> "★★★"
+            Rarity.RARE -> "★★★★"
+            Rarity.LEGENDARY -> "★★★★★"
         }
         fun rarityName(h: Hero) = when (h.rarity) {
             Rarity.COMMON -> tr("شائع", "Common")
@@ -1009,9 +1022,9 @@ object DialogManager {
         }
         fun frame(h: Hero, active: Boolean): android.graphics.drawable.GradientDrawable =
             android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(color(if (active) "#F34B3523" else "#E82D241E"), color("#F21A191D"))).apply {
+                intArrayOf(color(if (active) "#503329" else "#362216"), color("#21140D"))).apply {
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(if (active) 2 else 1), if (active) gold else rarityColor(h))
+                setStroke(dp(if (active) 2 else 1), if (active && h.rarity == Rarity.LEGENDARY) color("#F2A3FF") else if (active) gold else color("#B18A4D"))
             }
         fun label(size: Float, textColor: Int, bold: Boolean = false) = TextView(ctx).apply {
             textSize = size
@@ -1030,6 +1043,7 @@ object DialogManager {
 
         fun showStats(h: Hero) {
             statsRows.removeAllViews()
+            skillRows.removeAllViews()
             val next = h.copy(level = h.level + 1)
             data class Stat(val name: String, val current: Double, val future: Double)
             val stats = listOf(
@@ -1042,25 +1056,43 @@ object DialogManager {
                 Stat(tr("هجوم الرماة", "Archer attack"), h.getCurrentArcAtkBuff(), next.getCurrentArcAtkBuff()),
                 Stat(tr("هجوم الحصار", "Siege attack"), h.getCurrentSiegeAtkBuff(), next.getCurrentSiegeAtkBuff())
             )
-            fun row(name: String, now: String, future: String, heading: Boolean = false) {
+            fun row(name: String, now: String, future: String, heading: Boolean = false, icon: Int = 0) {
                 val line = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(3), dp(6), dp(3), dp(6))
+                    setPadding(dp(1), dp(4), dp(1), dp(4))
                     if (heading) setBackgroundColor(color("#553B2A1E"))
                 }
-                val nameText = label(12f, if (heading) gold else muted, heading).apply { text = name; gravity = Gravity.START or Gravity.CENTER_VERTICAL }
-                val curText = label(12f, if (heading) gold else Color.WHITE, heading).apply { text = now }
-                val nextText = label(12f, if (heading) gold else green, true).apply { text = future }
-                line.addView(nameText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.45f))
+                val nameText = label(10f, if (heading) gold else muted, heading).apply { text = name; gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+                val curText = label(10f, if (heading) gold else Color.WHITE, heading).apply { text = now }
+                val nextText = label(10f, if (heading) gold else green, true).apply { text = future }
+                if (icon != 0) line.addView(ImageView(ctx).apply { setImageResource(icon); scaleType = ImageView.ScaleType.FIT_CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(dp(13), dp(13)))
+                line.addView(nameText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.8f))
                 line.addView(curText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 line.addView(nextText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 statsRows.addView(line, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 if (!heading) statsRows.addView(View(ctx).apply { setBackgroundColor(color("#446B5136")) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
             }
             row(tr("الخاصية", "Attribute"), tr("الحالي", "Current"), tr("التالي", "Next"), true)
-            stats.forEach { row(it.name, "+${percentage(it.current)}", "+${percentage(it.future)}") }
-            row(tr("قوة البطل", "Hero power"), formatResourceNumber(h.getCurrentPower()), formatResourceNumber(next.getCurrentPower()))
+            val statIcons = intArrayOf(R.drawable.hall_stat_1, R.drawable.hall_stat_2, R.drawable.hall_stat_3)
+            stats.forEachIndexed { index, stat -> row(stat.name, "+${percentage(stat.current)}", "+${percentage(stat.future)}", icon = statIcons.getOrNull(index) ?: 0) }
+            row(tr("القوة", "Power"), formatResourceNumber(h.getCurrentPower()), formatResourceNumber(next.getCurrentPower()))
+            // These are previews of existing bonuses, not new or independently upgradeable skills.
+            val skillIcons = intArrayOf(R.drawable.hall_skill_4, R.drawable.hall_skill_3, R.drawable.hall_skill_1, R.drawable.hall_skill_2)
+            val skillLabels = listOf(tr("الهجوم", "Attack"), tr("الدفاع", "Defense"), tr("الحيوية", "HP"), tr("السرعة", "Speed"))
+            val values = listOf(h.getCurrentAttackBuff(), h.getCurrentDefenseBuff(), h.getCurrentHpBuff(), h.getCurrentSpeedBuff())
+            for (i in 0..1) {
+                val line = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(3)) }
+                for (j in 0..1) {
+                    val index = i * 2 + j
+                    val tile = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(2), dp(2), dp(2), dp(2)) }
+                    tile.addView(ImageView(ctx).apply { setImageResource(skillIcons[index]); scaleType = ImageView.ScaleType.FIT_CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(dp(36), dp(36)))
+                    tile.addView(label(10f, muted, true).apply { text = skillLabels[index] })
+                    tile.addView(label(10f, gold, true).apply { text = "+${percentage(values[index])}" })
+                    line.addView(tile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                }
+                skillRows.addView(line, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
         }
 
         fun refresh() {
@@ -1080,7 +1112,9 @@ object DialogManager {
             }
             if (renderedId != h.id) {
                 portrait.setHero(h.iconResId, h.id)
-                showcase.background = frame(h, true)
+                put(textView(R.id.tvHeroPortraitName), h.name)
+                put(textView(R.id.tvHeroPortraitStars), stars(h))
+                shardImage.setImageResource(face(h))
                 cards.forEach { card ->
                     card.root.isSelected = card.hero.id == h.id
                     card.root.background = frame(card.hero, card.root.isSelected)
@@ -1106,12 +1140,13 @@ object DialogManager {
                 shardProgress.max = h.shardsRequired.coerceAtLeast(1)
                 shardProgress.progress = h.shardsOwned.coerceIn(0, shardProgress.max)
             }
+            d.findViewById<View>(R.id.heroCostRow)?.visibility = if (h.isUnlocked && !h.isUpgrading) View.VISIBLE else View.GONE
             if (!h.isUnlocked) {
                 upgradeProgress.visibility = View.GONE
                 put(upgradeInfo, tr("اجمع الشظايا الخاصة بالبطل لتجنيده وفتح تطويره.", "Collect this hero's shards to recruit and unlock upgrades."))
                 action.isEnabled = true
                 action.alpha = 1f
-                action.setTextColor(Color.WHITE)
+                action.setTextColor(color("#38210D"))
                 put(action, tr("تجنيد", "Recruit"))
             } else if (h.isUpgrading) {
                 val remaining = (h.upgradeEndTime - now).coerceAtLeast(0L)
@@ -1121,17 +1156,21 @@ object DialogManager {
                 put(upgradeInfo, tr("الترقية إلى المستوى ${h.level + 1}", "Upgrading to level ${h.level + 1}"))
                 action.isEnabled = false
                 action.alpha = 0.8f
-                action.setTextColor(gold)
+                action.setTextColor(color("#38210D"))
                 put(action, formatTimeMillis(remaining))
             } else {
                 upgradeProgress.visibility = View.GONE
                 val cost = h.getUpgradeCostGold()
                 val duration = formatTimeMillis(h.getUpgradeTimeSeconds() * 1000L)
-                put(upgradeInfo, tr("المستوى ${h.level} ← ${h.level + 1}\nالمدة: $duration • التكلفة: ${formatResourceNumber(cost)} ذهب", "Level ${h.level} → ${h.level + 1}\nTime: $duration • Cost: ${formatResourceNumber(cost)} gold"))
+                put(upgradeInfo, tr("المستوى ${h.level} ← ${h.level + 1}", "Level ${h.level} → ${h.level + 1}"))
+                put(textView(R.id.tvHeroCostGold), formatResourceNumber(cost))
+                put(textView(R.id.tvHeroCostTime), duration)
+                textView(R.id.tvHeroCostGold).contentDescription = tr("التكلفة: ${formatResourceNumber(cost)} ذهب", "Cost: ${formatResourceNumber(cost)} gold")
+                textView(R.id.tvHeroCostTime).contentDescription = tr("المدة: $duration", "Time: $duration")
                 action.isEnabled = true
                 action.alpha = 1f
-                action.setTextColor(Color.WHITE)
-                put(action, tr("ترقية • ${formatResourceNumber(cost)} ذهب", "Upgrade • ${formatResourceNumber(cost)} gold"))
+                action.setTextColor(color("#38210D"))
+                put(action, tr("ترقية", "Upgrade"))
             }
             if (renderedId != h.id || renderedLevel != h.level || renderedUnlocked != h.isUnlocked) {
                 showStats(h)
@@ -1150,14 +1189,13 @@ object DialogManager {
                 isClickable = true
                 isFocusable = true
             }
-            val rarity = label(10f, rarityColor(h), true).apply { text = rarityName(h) }
-            card.addView(rarity, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            card.addView(HeroIdleView(ctx).apply { setHero(h.iconResId, h.id); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(112)))
-            val name = label(11f, Color.WHITE, true).apply { text = h.name; minLines = 2; maxLines = 2 }
+            card.addView(ImageView(ctx).apply { setImageResource(face(h)); scaleType = ImageView.ScaleType.CENTER_CROP; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(65)))
+            val name = label(10f, Color.WHITE, true).apply { text = h.name; minLines = 2; maxLines = 2 }
             card.addView(name, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            val status = label(11f, muted, true)
+            card.addView(label(12f, gold, true).apply { text = stars(h) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            val status = label(10f, muted, true)
             card.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            val params = LinearLayout.LayoutParams(dp(104), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
+            val params = LinearLayout.LayoutParams(dp(82), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4) }
             roster.addView(card, params)
             cards.add(RosterCard(h, card, status))
             card.setOnClickListener {
@@ -1168,6 +1206,25 @@ object DialogManager {
                     detailScroll.scrollTo(0, 0)
                 }
             }
+        }
+        fun choose(offset: Int) {
+            val index = heroes.indexOf(selected).coerceAtLeast(0)
+            selected = heroes[(index + offset + heroes.size) % heroes.size]
+            SoundManager.playClick()
+            refresh()
+            val card = cards.firstOrNull { it.hero.id == selected.id }?.root
+            if (card != null) rosterScroll.post { rosterScroll.smoothScrollTo((card.left - (rosterScroll.width - card.width) / 2).coerceAtLeast(0), 0) }
+            detailScroll.scrollTo(0, 0)
+        }
+        d.findViewById<Button>(R.id.btnHeroPrev)?.apply { contentDescription = tr("البطل السابق", "Previous hero"); setOnClickListener { choose(-1) } }
+        d.findViewById<Button>(R.id.btnHeroNext)?.apply { contentDescription = tr("البطل التالي", "Next hero"); setOnClickListener { choose(1) } }
+        d.findViewById<Button>(R.id.btnHeroHelp)?.apply {
+            contentDescription = tr("مساعدة", "Help")
+            setOnClickListener { showGameMessage(activity, tr("الأبطال", "Heroes"), tr("اختر بطلاً من الأعلى أو الأسهم. النجوم توضح الندرة. اجمع شظاياه للتجنيد، ثم طوّره بالذهب. الخصائص تعرض المستوى الحالي والتالي.", "Choose a hero above or using the arrows. Stars indicate rarity. Collect shards to recruit, then upgrade using gold. Attributes show current and next level."), selected.iconResId) }
+        }
+        d.findViewById<Button>(R.id.btnHeroShards)?.apply {
+            contentDescription = tr("الحصول على الشظايا", "Get shards")
+            setOnClickListener { SoundManager.playClick(); d.dismiss(); showSummoningTavernDialog(activity) }
         }
         action.setOnClickListener {
             SoundManager.playClick()
