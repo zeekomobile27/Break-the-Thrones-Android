@@ -61,7 +61,7 @@ class HeroIdleView @JvmOverloads constructor(context: Context, attrs: AttributeS
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-        if (useCloseUp) {
+        if (useCloseUp && View.MeasureSpec.getMode(heightMeasureSpec) != View.MeasureSpec.EXACTLY) {
             val maxHeight = (440f * resources.displayMetrics.density + 0.5f).toInt()
             val desiredHeight = (measuredWidth * 1.43f + 0.5f)
                 .toInt().coerceAtMost(maxHeight)
@@ -132,7 +132,7 @@ class HeroIdleView @JvmOverloads constructor(context: Context, attrs: AttributeS
         val w = image.width * scale
         val h = image.height * scale
         val left = (width - w) / 2f
-        val top = (height - h * visibleFraction) / 2f
+        val top = if (useCloseUp) (height - h * visibleFraction).coerceAtLeast(0f) else (height - h * visibleFraction) / 2f
         val t = (SystemClock.uptimeMillis() - startTime) / 1000.0 + heroId * 0.73
         // Slow, slightly irregular respiration and separate fabric waves; never translate the whole image.
         val breathing = (0.83 * sin(t * 1.28) + 0.17 * sin(t * 0.73 + 0.8)).toFloat()
@@ -157,8 +157,8 @@ class HeroIdleView @JvmOverloads constructor(context: Context, attrs: AttributeS
         canvas.drawBitmapMesh(image, COLS, ROWS, mesh, 0, null, 0, paint)
         if (useCloseUp && heroId == 8) {
             // Positions match the two purple crystals in hall_portrait_8. Follow the same mesh as the picture.
-            drawMagic(canvas, 0.200f, 0.224f, w * 0.145f, t, 0.0)
-            drawMagic(canvas, 0.810f, 0.323f, w * 0.13f, t, 1.7)
+            drawMagic(canvas, 0.198f, 0.122f, w * 0.145f, t, 0.0)
+            drawMagic(canvas, 0.817f, 0.255f, w * 0.13f, t, 1.7)
         }
         canvas.restoreToCount(saved)
         if (isAttachedToWindow && isShown && windowVisibility == VISIBLE && hasWindowFocus()) {

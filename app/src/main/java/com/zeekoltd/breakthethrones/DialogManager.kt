@@ -949,7 +949,7 @@ object DialogManager {
         SoundManager.playWindowOpen()
         val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_heroes)
-        val safe = d.findViewById<LinearLayout>(R.id.heroSafeContent) ?: return
+        val safe = d.findViewById<FrameLayout>(R.id.heroSafeContent) ?: return
         val ctx = safe.context
         val ar = LanguageManager.currentLang != "en"
         safe.layoutDirection = if (ar) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
@@ -970,6 +970,46 @@ object DialogManager {
             R.drawable.hall_face_5, R.drawable.hall_face_6, R.drawable.hall_face_7, R.drawable.hall_face_8)
         fun face(h: Hero) = faces.getOrNull(h.id - 1) ?: h.iconResId
         val detailScroll = requireNotNull(d.findViewById<android.widget.ScrollView>(R.id.heroDetailsScroll))
+        val overlay = requireNotNull(d.findViewById<View>(R.id.heroInfoOverlay))
+        val mainContent = requireNotNull(d.findViewById<View>(R.id.heroMainContent))
+        val overlayPanels = listOf(R.id.heroShowcase, R.id.heroStatsPanel, R.id.heroSkillsPanel, R.id.heroShardsPanel)
+        fun closeHeroOverlay() {
+            overlay.visibility = View.GONE
+            mainContent.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        }
+        fun openHeroOverlay(panel: Int, title: String) {
+            SoundManager.playClick()
+            overlayPanels.forEach { id -> d.findViewById<View>(id)?.visibility = if (id == panel) View.VISIBLE else View.GONE }
+            textView(R.id.tvHeroOverlayTitle).text = title
+            mainContent.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            overlay.visibility = View.VISIBLE
+            detailScroll.scrollTo(0, 0)
+            detailScroll.post { detailScroll.scrollTo(0, 0) }
+        }
+        val sideActions = listOf(
+            Triple(R.id.btnHeroStats, R.id.tvHeroStatsSide, tr("الخصائص", "Stats")),
+            Triple(R.id.btnHeroSkills, R.id.tvHeroSkillsSide, tr("المهارات", "Skills")),
+            Triple(R.id.btnHeroInfo, R.id.tvHeroInfoSide, tr("السيرة", "Bio")),
+            Triple(R.id.btnHeroShardInfo, R.id.tvHeroShardSide, tr("الشظايا", "Shards"))
+        )
+        val sidePanels = listOf(R.id.heroStatsPanel, R.id.heroSkillsPanel, R.id.heroShowcase, R.id.heroShardsPanel)
+        sideActions.forEachIndexed { index, (buttonId, labelId, title) ->
+            textView(labelId).text = title
+            d.findViewById<View>(buttonId)?.apply {
+                contentDescription = title
+                setOnClickListener { openHeroOverlay(sidePanels[index], title) }
+            }
+        }
+        d.findViewById<Button>(R.id.btnHeroOverlayClose)?.apply {
+            text = tr("إغلاق", "Close")
+            setOnClickListener { SoundManager.playClick(); closeHeroOverlay() }
+        }
+        d.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK && overlay.visibility == View.VISIBLE) {
+                if (event.action == android.view.KeyEvent.ACTION_UP) closeHeroOverlay()
+                true
+            } else false
+        }
         val portrait = requireNotNull(d.findViewById<HeroIdleView>(R.id.heroPortrait)).apply { setCloseUp(true) }
         val statsRows = requireNotNull(d.findViewById<LinearLayout>(R.id.heroStatsRows))
         val shardProgress = requireNotNull(d.findViewById<ProgressBar>(R.id.heroShardProgress))
@@ -1060,13 +1100,13 @@ object DialogManager {
                 val line = LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(1), dp(4), dp(1), dp(4))
+                    setPadding(dp(3), dp(8), dp(3), dp(8))
                     if (heading) setBackgroundColor(color("#553B2A1E"))
                 }
-                val nameText = label(10f, if (heading) gold else muted, heading).apply { text = name; gravity = Gravity.START or Gravity.CENTER_VERTICAL }
-                val curText = label(10f, if (heading) gold else Color.WHITE, heading).apply { text = now }
-                val nextText = label(10f, if (heading) gold else green, true).apply { text = future }
-                if (icon != 0) line.addView(ImageView(ctx).apply { setImageResource(icon); scaleType = ImageView.ScaleType.FIT_CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(dp(13), dp(13)))
+                val nameText = label(14f, if (heading) gold else muted, heading).apply { text = name; gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+                val curText = label(13f, if (heading) gold else Color.WHITE, heading).apply { text = now }
+                val nextText = label(13f, if (heading) gold else green, true).apply { text = future }
+                if (icon != 0) line.addView(ImageView(ctx).apply { setImageResource(icon); scaleType = ImageView.ScaleType.FIT_CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(dp(20), dp(20)))
                 line.addView(nameText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.8f))
                 line.addView(curText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 line.addView(nextText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -1086,9 +1126,9 @@ object DialogManager {
                 for (j in 0..1) {
                     val index = i * 2 + j
                     val tile = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(dp(2), dp(2), dp(2), dp(2)) }
-                    tile.addView(ImageView(ctx).apply { setImageResource(skillIcons[index]); scaleType = ImageView.ScaleType.FIT_CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(dp(36), dp(36)))
-                    tile.addView(label(10f, muted, true).apply { text = skillLabels[index] })
-                    tile.addView(label(10f, gold, true).apply { text = "+${percentage(values[index])}" })
+                    tile.addView(ImageView(ctx).apply { setImageResource(skillIcons[index]); scaleType = ImageView.ScaleType.FIT_CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(dp(54), dp(54)))
+                    tile.addView(label(14f, muted, true).apply { text = skillLabels[index] })
+                    tile.addView(label(14f, gold, true).apply { text = "+${percentage(values[index])}" })
                     line.addView(tile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 }
                 skillRows.addView(line, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1133,7 +1173,7 @@ object DialogManager {
                 put(shardHint, tr("تم تجنيد البطل • التطوير بالذهب", "Recruited • Upgrade with gold"))
                 shardProgress.visibility = View.GONE
             } else {
-                put(shardCount, "${h.shardsOwned} / ${h.shardsRequired}")
+                put(shardCount, "\u200E${h.shardsOwned} / ${h.shardsRequired}\u200E")
                 val needed = (h.shardsRequired - h.shardsOwned).coerceAtLeast(0)
                 put(shardHint, if (needed == 0) tr("الشظايا مكتملة، يمكنك التجنيد", "Enough shards to recruit") else tr("متبقي $needed • قاعة الأساطير والمهام", "$needed needed • Hall of Legends and quests"))
                 shardProgress.visibility = View.VISIBLE
@@ -1189,7 +1229,7 @@ object DialogManager {
                 isClickable = true
                 isFocusable = true
             }
-            card.addView(ImageView(ctx).apply { setImageResource(face(h)); scaleType = ImageView.ScaleType.CENTER_CROP; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(65)))
+            card.addView(ImageView(ctx).apply { setImageResource(face(h)); scaleType = ImageView.ScaleType.FIT_CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(65)))
             val name = label(10f, Color.WHITE, true).apply { text = h.name; minLines = 2; maxLines = 2 }
             card.addView(name, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             card.addView(label(12f, gold, true).apply { text = stars(h) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1293,6 +1333,11 @@ object DialogManager {
         finishDueUpgrades()
         refresh()
         d.show()
+        rosterScroll.post {
+            cards.firstOrNull { it.hero.id == selected.id }?.root?.let { card ->
+                rosterScroll.scrollTo((card.left - (rosterScroll.width - card.width) / 2).coerceAtLeast(0), 0)
+            }
+        }
         d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color("#24150C")))
         d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         val windowContent = d.window?.findViewById<View>(android.R.id.content)
