@@ -22,6 +22,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.SeekBar
+import android.widget.HorizontalScrollView
 import android.widget.TextView
 import androidx.browser.customtabs.CustomTabsIntent
 import com.unity3d.mediation.LevelPlayPrivacySettings
