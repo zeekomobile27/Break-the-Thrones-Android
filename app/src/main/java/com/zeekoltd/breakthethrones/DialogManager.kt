@@ -943,93 +943,314 @@ object DialogManager {
     }
 
     fun showHeroesDialog(activity: Activity) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val heroes = GameState.myHeroes.toList()
+        if (heroes.isEmpty()) return
         SoundManager.playWindowOpen()
         val d = GameDialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
         d.setContentView(R.layout.dialog_heroes)
-        
-        d.findViewById<TextView>(R.id.tvDialogTitle)?.text = LanguageManager.tr("قاعة أبطال الحرب", "Hall of War Heroes")
-        d.findViewById<Button>(R.id.btnClose)?.text = LanguageManager.tr("مغادرة القاعة", "Leave Hall")
-        
+        val safe = d.findViewById<LinearLayout>(R.id.heroSafeContent) ?: return
+        val ctx = safe.context
+        val ar = LanguageManager.currentLang != "en"
+        safe.layoutDirection = if (ar) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        fun tr(a: String, e: String) = LanguageManager.tr(a, e)
+        fun dp(value: Int): Int = (value * ctx.resources.displayMetrics.density + 0.5f).toInt()
+        fun textView(id: Int) = requireNotNull(d.findViewById<TextView>(id))
+        fun color(hex: String) = Color.parseColor(hex)
+        val gold = color("#FFD780")
+        val muted = color("#DDCBB1")
+        val green = color("#86DBA5")
         val handler = Handler(Looper.getMainLooper())
+        val roster = requireNotNull(d.findViewById<LinearLayout>(R.id.heroRoster))
+        val detailScroll = requireNotNull(d.findViewById<android.widget.ScrollView>(R.id.heroDetailsScroll))
+        val portrait = requireNotNull(d.findViewById<HeroIdleView>(R.id.heroPortrait))
+        val showcase = requireNotNull(d.findViewById<LinearLayout>(R.id.heroShowcase))
+        val statsRows = requireNotNull(d.findViewById<LinearLayout>(R.id.heroStatsRows))
+        val shardProgress = requireNotNull(d.findViewById<ProgressBar>(R.id.heroShardProgress))
+        val upgradeProgress = requireNotNull(d.findViewById<ProgressBar>(R.id.heroUpgradeProgress))
+        val action = requireNotNull(d.findViewById<Button>(R.id.btnHeroAction))
+        val collection = textView(R.id.tvHeroCollection)
+        val selectedName = textView(R.id.tvSelectedHeroName)
+        val selectedRarity = textView(R.id.tvSelectedHeroRarity)
+        val selectedRole = textView(R.id.tvSelectedHeroRole)
+        val selectedLore = textView(R.id.tvSelectedHeroLore)
+        val selectedPower = textView(R.id.tvSelectedHeroPower)
+        val shardTitle = textView(R.id.tvHeroShardTitle)
+        val shardCount = textView(R.id.tvHeroShardCount)
+        val shardHint = textView(R.id.tvHeroShardHint)
+        val upgradeInfo = textView(R.id.tvHeroUpgradeInfo)
+        textView(R.id.tvDialogTitle).text = tr("قاعة الأبطال", "Hall of Heroes")
+        textView(R.id.tvHeroStatsTitle).text = tr("الخصائص • الحالية والتالية", "Attributes • Current & next")
+        textView(R.id.tvHeroUpgradeTitle).text = tr("تطوير البطل", "Hero development")
+        val close = requireNotNull(d.findViewById<Button>(R.id.btnClose))
+        close.text = tr("إغلاق", "Close")
+        close.setOnClickListener { SoundManager.playClick(); d.dismiss() }
 
-        fun updateHeroUI(i: Int, tvN: Int, tvL: Int, tvB: Int, btn: Int) {
-            val h = GameState.myHeroes[i]; d.findViewById<TextView>(tvN)?.text = h.name; val tvLevel = d.findViewById<TextView>(tvL); val tvBoost = d.findViewById<TextView>(tvB); val btnAct = d.findViewById<Button>(btn)
-            val rarityColor = when(h.rarity) { Rarity.COMMON -> "#BDC3C7"; Rarity.RARE -> "#3498DB"; Rarity.LEGENDARY -> "#9B59B6" }
-            val rarityName = when(h.rarity) { 
-                Rarity.COMMON -> LanguageManager.tr("شائع", "Common")
-                Rarity.RARE -> LanguageManager.tr("نادر", "Rare")
-                Rarity.LEGENDARY -> LanguageManager.tr("أسطوري", "Legendary")
+        fun rarityColor(h: Hero) = when (h.rarity) {
+            Rarity.COMMON -> color("#B9D2C0")
+            Rarity.RARE -> color("#6DBDFF")
+            Rarity.LEGENDARY -> color("#D9A3FF")
+        }
+        fun rarityName(h: Hero) = when (h.rarity) {
+            Rarity.COMMON -> tr("شائع", "Common")
+            Rarity.RARE -> tr("نادر", "Rare")
+            Rarity.LEGENDARY -> tr("أسطوري", "Legendary")
+        }
+        fun role(h: Hero): Pair<String, String> = when (h.id) {
+            1 -> tr("قائد الطليعة", "Vanguard commander") to tr("رحالة من البيداء يجمع بين الهجوم والدفاع وصمود القوات.", "A wanderer of the dunes who balances attack, defense and troop endurance.")
+            2 -> tr("قائد المشاة", "Infantry commander") to tr("حارس القوافل الليلية؛ يتميز بدعم هجوم المشاة.", "A guardian of night caravans, specializing in infantry attack.")
+            3 -> tr("قائد الفرسان", "Cavalry commander") to tr("قائد من المرتفعات يدعم هجوم الفرسان وصمود القوات.", "A highland leader who supports cavalry attack and troop endurance.")
+            4 -> tr("قائد الرماة", "Archer commander") to tr("رامٍ من سهول الرمال؛ يتميز بدعم الرماة وسرعة القوات.", "An archer of the sandy plains, specializing in archers and troop speed.")
+            5 -> tr("قائد متوازن", "Balanced commander") to tr("فارس العاصفة؛ يجمع بين القوة والدفاع والحيوية.", "A knight of the storm, balancing attack, defense and vitality.")
+            6 -> tr("خبير الحصار", "Siege specialist") to tr("مخطط من مدن الساحل؛ يدعم هجوم قوات الحصار وحيويتها.", "A strategist from coastal cities who supports siege attack and endurance.")
+            7 -> tr("قائدة الجيوش", "Royal commander") to tr("قائدة رايات المملكة؛ تدعم الهجوم والدفاع والحيوية والسرعة.", "Commander of the royal banners, supporting attack, defense, vitality and speed.")
+            8 -> tr("حارسة الأسرار", "Keeper of secrets") to tr("حارسة أسرار المجد؛ تمنح القوات خصائص قتالية متوازنة عالية.", "Keeper of the realm's secrets, granting strong balanced troop attributes.")
+            else -> tr("بطل المملكة", "Realm hero") to ""
+        }
+        fun frame(h: Hero, active: Boolean): android.graphics.drawable.GradientDrawable =
+            android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(color(if (active) "#F34B3523" else "#E82D241E"), color("#F21A191D"))).apply {
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(if (active) 2 else 1), if (active) gold else rarityColor(h))
             }
-            
-            val atkBuffPercent = (h.getCurrentAttackBuff() * 100).toInt()
-            val defBuffPercent = (h.getCurrentDefenseBuff() * 100).toInt()
-            tvBoost?.text = LanguageManager.tr("هجوم: +$atkBuffPercent% | دفاع: +$defBuffPercent%", "ATK: +$atkBuffPercent% | DEF: +$defBuffPercent%")
-            
-            if (h.isUnlocked) { 
-                if (h.isUpgrading) {
-                    val remaining = h.upgradeEndTime - System.currentTimeMillis()
-                    if (remaining > 0) {
-                        tvLevel?.text = LanguageManager.tr("مستوى ${h.level} ($rarityName)", "Lv. ${h.level} ($rarityName)")
-                        tvLevel?.setTextColor(Color.parseColor(rarityColor))
-                        btnAct?.text = formatTimeMillis(remaining); btnAct?.setTextColor(Color.parseColor("#F4D03F")); btnAct?.isEnabled = false
-                        handler.postDelayed({ updateHeroUI(i, tvN, tvL, tvB, btn) }, 1000)
-                    } else {
-                        h.isUpgrading = false; h.level++; GameState.calculatePower(); GameState.saveGameData(activity)
-                        updateHeroUI(i, tvN, tvL, tvB, btn)
-                    }
-                } else {
-                    tvLevel?.text = LanguageManager.tr("مستوى ${h.level} ($rarityName)", "Lv. ${h.level} ($rarityName)")
-                    tvLevel?.setTextColor(Color.parseColor(rarityColor))
-                    val cost = h.getUpgradeCostGold()
-                    btnAct?.text = LanguageManager.tr("ترقية", "Upgrade") + " (${formatResourceNumber(cost)})"
-                    btnAct?.setTextColor(Color.WHITE); btnAct?.isEnabled = true
-                }
-            } 
-            else { 
-                tvLevel?.text = LanguageManager.tr("شظايا: ${h.shardsOwned}/${h.shardsRequired} ($rarityName)", "Shards: ${h.shardsOwned}/${h.shardsRequired} ($rarityName)")
-                tvLevel?.setTextColor(Color.parseColor("#FF5252"))
-                btnAct?.text = LanguageManager.tr("تجنيد", "Recruit")
-                btnAct?.setTextColor(Color.WHITE); btnAct?.isEnabled = true
-            }
-            
-            btnAct?.setOnClickListener {
-                SoundManager.playClick()
-                if (!h.isUnlocked && h.shardsOwned >= h.shardsRequired) { 
-                    h.isUnlocked = true; h.shardsOwned -= h.shardsRequired; GameState.calculatePower(); GameState.saveGameData(activity); updateHeroUI(i, tvN, tvL, tvB, btn)
-                    showGameMessage(activity, LanguageManager.tr("تجنيد", "Recruit"), LanguageManager.tr("تم تجنيد ${h.name} بنجاح!", "${h.name} recruited successfully!"), R.drawable.ic_menu_heroes)
-                } else if (!h.isUnlocked) { 
-                    showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("اجمع المزيد من الشظايا من قاعة الأساطير أو من المهام!", "Collect more shards from the Tavern or Quests!"), R.drawable.ic_menu_heroes)
-                } else if (!h.isUpgrading) {
-                    val cost = h.getUpgradeCostGold() 
-                    if (GameState.totalGold >= cost) {
-                        GameState.totalGold -= cost; h.isUpgrading = true; h.totalUpgradeTime = h.getUpgradeTimeSeconds() * 1000
-                        h.upgradeEndTime = System.currentTimeMillis() + h.totalUpgradeTime
-                        
-                        GameState.addQuestProgress(QuestType.UPGRADE_HERO, 1)
+        fun label(size: Float, textColor: Int, bold: Boolean = false) = TextView(ctx).apply {
+            textSize = size
+            setTextColor(textColor)
+            gravity = Gravity.CENTER
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        fun put(view: TextView, value: String) { if (view.text.toString() != value) view.text = value }
+        fun percentage(value: Double): String = String.format(Locale.US, "%.1f", value * 100).removeSuffix(".0") + "%"
+        data class RosterCard(val hero: Hero, val root: LinearLayout, val status: TextView)
+        val cards = mutableListOf<RosterCard>()
+        var selected = heroes.firstOrNull { it.isUnlocked } ?: heroes.first()
+        var renderedId = -1
+        var renderedLevel = -1
+        var renderedUnlocked = false
 
-                        updateUI(activity); GameState.saveGameData(activity); updateHeroUI(i, tvN, tvL, tvB, btn)
-                        
-                        LocalNotificationManager.scheduleEvent(activity, 4000 + h.id, "hero_upgrade", h.name, delayMillis = h.totalUpgradeTime)
-                    } else showGameMessage(activity, LanguageManager.tr("عذراً", "Sorry"), LanguageManager.tr("تحتاج ${formatResourceNumber(cost)} ذهب للترقية!", "You need ${formatResourceNumber(cost)} Gold to upgrade!"), R.drawable.ic_resource_gold)
+        fun showStats(h: Hero) {
+            statsRows.removeAllViews()
+            val next = h.copy(level = h.level + 1)
+            data class Stat(val name: String, val current: Double, val future: Double)
+            val stats = listOf(
+                Stat(tr("هجوم القوات", "Troop attack"), h.getCurrentAttackBuff(), next.getCurrentAttackBuff()),
+                Stat(tr("دفاع القوات", "Troop defense"), h.getCurrentDefenseBuff(), next.getCurrentDefenseBuff()),
+                Stat(tr("حيوية القوات", "Troop HP"), h.getCurrentHpBuff(), next.getCurrentHpBuff()),
+                Stat(tr("سرعة القوات", "Troop speed"), h.getCurrentSpeedBuff(), next.getCurrentSpeedBuff()),
+                Stat(tr("هجوم المشاة", "Infantry attack"), h.getCurrentInfAtkBuff(), next.getCurrentInfAtkBuff()),
+                Stat(tr("هجوم الفرسان", "Cavalry attack"), h.getCurrentCavAtkBuff(), next.getCurrentCavAtkBuff()),
+                Stat(tr("هجوم الرماة", "Archer attack"), h.getCurrentArcAtkBuff(), next.getCurrentArcAtkBuff()),
+                Stat(tr("هجوم الحصار", "Siege attack"), h.getCurrentSiegeAtkBuff(), next.getCurrentSiegeAtkBuff())
+            )
+            fun row(name: String, now: String, future: String, heading: Boolean = false) {
+                val line = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(3), dp(6), dp(3), dp(6))
+                    if (heading) setBackgroundColor(color("#553B2A1E"))
                 }
+                val nameText = label(12f, if (heading) gold else muted, heading).apply { text = name; gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+                val curText = label(12f, if (heading) gold else Color.WHITE, heading).apply { text = now }
+                val nextText = label(12f, if (heading) gold else green, true).apply { text = future }
+                line.addView(nameText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.45f))
+                line.addView(curText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                line.addView(nextText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                statsRows.addView(line, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                if (!heading) statsRows.addView(View(ctx).apply { setBackgroundColor(color("#446B5136")) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+            }
+            row(tr("الخاصية", "Attribute"), tr("الحالي", "Current"), tr("التالي", "Next"), true)
+            stats.forEach { row(it.name, "+${percentage(it.current)}", "+${percentage(it.future)}") }
+            row(tr("قوة البطل", "Hero power"), formatResourceNumber(h.getCurrentPower()), formatResourceNumber(next.getCurrentPower()))
+        }
+
+        fun refresh() {
+            val h = selected
+            val now = System.currentTimeMillis()
+            put(collection, tr("تم تجنيد ${heroes.count { it.isUnlocked }} من ${heroes.size} أبطال • مرر لاختيار بطل", "${heroes.count { it.isUnlocked }}/${heroes.size} recruited • Swipe to select"))
+            cards.forEach { card ->
+                val item = card.hero
+                val status = when {
+                    item.isUpgrading -> tr("قيد التطوير", "Upgrading")
+                    item.isUnlocked -> tr("المستوى ${item.level}", "Level ${item.level}")
+                    else -> "${item.shardsOwned}/${item.shardsRequired}"
+                }
+                put(card.status, status)
+                card.status.setTextColor(if (item.isUnlocked) green else muted)
+                card.root.contentDescription = "${item.name}, ${rarityName(item)}, $status"
+            }
+            if (renderedId != h.id) {
+                portrait.setHero(h.iconResId, h.id)
+                showcase.background = frame(h, true)
+                cards.forEach { card ->
+                    card.root.isSelected = card.hero.id == h.id
+                    card.root.background = frame(card.hero, card.root.isSelected)
+                }
+                put(selectedName, h.name)
+                val (title, lore) = role(h)
+                put(selectedRole, title)
+                put(selectedLore, lore)
+            }
+            put(selectedRarity, "${rarityName(h)} • " + if (h.isUnlocked) tr("المستوى ${h.level}", "Level ${h.level}") else tr("غير مجند", "Not recruited"))
+            selectedRarity.setTextColor(rarityColor(h))
+            put(selectedPower, if (h.isUnlocked) tr("قوة البطل: ${formatResourceNumber(h.getCurrentPower())}", "Hero power: ${formatResourceNumber(h.getCurrentPower())}") else tr("القوة عند التجنيد: ${formatResourceNumber(h.getCurrentPower())}", "Power after recruitment: ${formatResourceNumber(h.getCurrentPower())}"))
+            put(shardTitle, tr("شظايا ${h.name}", "${h.name} shards"))
+            if (h.isUnlocked) {
+                put(shardCount, tr("الشظايا المتبقية: ${h.shardsOwned}", "Remaining shards: ${h.shardsOwned}"))
+                put(shardHint, tr("تم تجنيد البطل • التطوير بالذهب", "Recruited • Upgrade with gold"))
+                shardProgress.visibility = View.GONE
+            } else {
+                put(shardCount, "${h.shardsOwned} / ${h.shardsRequired}")
+                val needed = (h.shardsRequired - h.shardsOwned).coerceAtLeast(0)
+                put(shardHint, if (needed == 0) tr("الشظايا مكتملة، يمكنك التجنيد", "Enough shards to recruit") else tr("متبقي $needed • قاعة الأساطير والمهام", "$needed needed • Hall of Legends and quests"))
+                shardProgress.visibility = View.VISIBLE
+                shardProgress.max = h.shardsRequired.coerceAtLeast(1)
+                shardProgress.progress = h.shardsOwned.coerceIn(0, shardProgress.max)
+            }
+            if (!h.isUnlocked) {
+                upgradeProgress.visibility = View.GONE
+                put(upgradeInfo, tr("اجمع الشظايا الخاصة بالبطل لتجنيده وفتح تطويره.", "Collect this hero's shards to recruit and unlock upgrades."))
+                action.isEnabled = true
+                action.alpha = 1f
+                action.setTextColor(Color.WHITE)
+                put(action, tr("تجنيد", "Recruit"))
+            } else if (h.isUpgrading) {
+                val remaining = (h.upgradeEndTime - now).coerceAtLeast(0L)
+                val total = h.totalUpgradeTime.coerceAtLeast(1L)
+                upgradeProgress.visibility = View.VISIBLE
+                upgradeProgress.progress = (((1.0 - remaining.toDouble() / total) * 1000).toInt()).coerceIn(0, 1000)
+                put(upgradeInfo, tr("الترقية إلى المستوى ${h.level + 1}", "Upgrading to level ${h.level + 1}"))
+                action.isEnabled = false
+                action.alpha = 0.8f
+                action.setTextColor(gold)
+                put(action, formatTimeMillis(remaining))
+            } else {
+                upgradeProgress.visibility = View.GONE
+                val cost = h.getUpgradeCostGold()
+                val duration = formatTimeMillis(h.getUpgradeTimeSeconds() * 1000L)
+                put(upgradeInfo, tr("المستوى ${h.level} ← ${h.level + 1}\nالمدة: $duration • التكلفة: ${formatResourceNumber(cost)} ذهب", "Level ${h.level} → ${h.level + 1}\nTime: $duration • Cost: ${formatResourceNumber(cost)} gold"))
+                action.isEnabled = true
+                action.alpha = 1f
+                action.setTextColor(Color.WHITE)
+                put(action, tr("ترقية • ${formatResourceNumber(cost)} ذهب", "Upgrade • ${formatResourceNumber(cost)} gold"))
+            }
+            if (renderedId != h.id || renderedLevel != h.level || renderedUnlocked != h.isUnlocked) {
+                showStats(h)
+                renderedId = h.id
+                renderedLevel = h.level
+                renderedUnlocked = h.isUnlocked
             }
         }
 
-        updateHeroUI(0, R.id.tvHero1Name, R.id.tvHero1Level, R.id.tvHero1Boost, R.id.btnHero1); updateHeroUI(1, R.id.tvHero2Name, R.id.tvHero2Level, R.id.tvHero2Boost, R.id.btnHero2); updateHeroUI(2, R.id.tvHero3Name, R.id.tvHero3Level, R.id.tvHero3Boost, R.id.btnHero3)
-        updateHeroUI(3, R.id.tvHero4Name, R.id.tvHero4Level, R.id.tvHero4Boost, R.id.btnHero4); updateHeroUI(4, R.id.tvHero5Name, R.id.tvHero5Level, R.id.tvHero5Boost, R.id.btnHero5); updateHeroUI(5, R.id.tvHero6Name, R.id.tvHero6Level, R.id.tvHero6Boost, R.id.btnHero6)
-        updateHeroUI(6, R.id.tvHero7Name, R.id.tvHero7Level, R.id.tvHero7Boost, R.id.btnHero7); updateHeroUI(7, R.id.tvHero8Name, R.id.tvHero8Level, R.id.tvHero8Boost, R.id.btnHero8)
-        
-        d.findViewById<View>(R.id.btnClose)?.setOnClickListener { SoundManager.playClick(); d.dismiss() }
-        
-        d.setOnDismissListener { 
+        heroes.forEach { h ->
+            val card = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = frame(h, h.id == selected.id)
+                setPadding(dp(5), dp(5), dp(5), dp(5))
+                isClickable = true
+                isFocusable = true
+            }
+            val rarity = label(10f, rarityColor(h), true).apply { text = rarityName(h) }
+            card.addView(rarity, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            card.addView(HeroIdleView(ctx).apply { setHero(h.iconResId, h.id); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(112)))
+            val name = label(11f, Color.WHITE, true).apply { text = h.name; minLines = 2; maxLines = 2 }
+            card.addView(name, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            val status = label(11f, muted, true)
+            card.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            val params = LinearLayout.LayoutParams(dp(104), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
+            roster.addView(card, params)
+            cards.add(RosterCard(h, card, status))
+            card.setOnClickListener {
+                if (selected.id != h.id) {
+                    SoundManager.playClick()
+                    selected = h
+                    refresh()
+                    detailScroll.scrollTo(0, 0)
+                }
+            }
+        }
+        action.setOnClickListener {
+            SoundManager.playClick()
+            val h = selected
+            if (!h.isUnlocked) {
+                if (h.shardsOwned >= h.shardsRequired) {
+                    h.isUnlocked = true
+                    h.shardsOwned -= h.shardsRequired
+                    GameState.calculatePower()
+                    updateUI(activity)
+                    GameState.saveGameData(activity)
+                    refresh()
+                    showGameMessage(activity, tr("تجنيد", "Recruit"), tr("تم تجنيد ${h.name} بنجاح!", "${h.name} recruited successfully!"), h.iconResId)
+                } else {
+                    showGameMessage(activity, tr("الشظايا غير مكتملة", "Not enough shards"), tr("اجمع المزيد من الشظايا من قاعة الأساطير أو من المهام!", "Collect more shards from the Hall of Legends or quests!"), h.iconResId)
+                }
+            } else if (!h.isUpgrading) {
+                val cost = h.getUpgradeCostGold()
+                if (GameState.totalGold >= cost) {
+                    GameState.totalGold -= cost
+                    h.isUpgrading = true
+                    h.totalUpgradeTime = h.getUpgradeTimeSeconds() * 1000L
+                    h.upgradeEndTime = System.currentTimeMillis() + h.totalUpgradeTime
+                    GameState.addQuestProgress(QuestType.UPGRADE_HERO, 1)
+                    updateUI(activity)
+                    GameState.saveGameData(activity)
+                    refresh()
+                    LocalNotificationManager.scheduleEvent(activity, 4000 + h.id, "hero_upgrade", h.name, delayMillis = h.totalUpgradeTime)
+                } else {
+                    showGameMessage(activity, tr("عذراً", "Sorry"), tr("تحتاج ${formatResourceNumber(cost)} ذهب للترقية!", "You need ${formatResourceNumber(cost)} gold to upgrade!"), R.drawable.ic_resource_gold)
+                }
+            }
+        }
+        fun finishDueUpgrades() {
+            val now = System.currentTimeMillis()
+            var changed = false
+            heroes.forEach { h ->
+                if (h.isUnlocked && h.isUpgrading && h.upgradeEndTime <= now) {
+                    h.isUpgrading = false
+                    h.level++
+                    changed = true
+                }
+            }
+            if (changed) {
+                GameState.calculatePower()
+                updateUI(activity)
+                GameState.saveGameData(activity)
+            }
+        }
+        val tick = object : Runnable {
+            override fun run() {
+                if (!d.isShowing || activity.isFinishing || activity.isDestroyed) return
+                finishDueUpgrades()
+                refresh()
+                handler.postDelayed(this, 1000L)
+            }
+        }
+        d.setOnDismissListener {
             handler.removeCallbacksAndMessages(null)
             if (GameState.tutorialStep == 13 && activity is MainActivity) {
-                GameState.tutorialStep = 14; GameState.saveGameData(activity); activity.checkAndRunSpotlightTutorial() 
+                GameState.tutorialStep = 14
+                GameState.saveGameData(activity)
+                activity.checkAndRunSpotlightTutorial()
             }
         }
+        finishDueUpgrades()
+        refresh()
         d.show()
+        d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color("#24150C")))
+        d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        val windowContent = d.window?.findViewById<View>(android.R.id.content)
+        if (windowContent != null) {
+            windowContent.setPadding(0, 0, 0, 0)
+            val base = intArrayOf(safe.paddingLeft, safe.paddingTop, safe.paddingRight, safe.paddingBottom)
+            androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(windowContent) { _, insets ->
+                val reserved = insets.getInsetsIgnoringVisibility(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+                safe.setPadding(base[0] + reserved.left, base[1] + reserved.top, base[2] + reserved.right, base[3] + reserved.bottom)
+                insets
+            }
+            androidx.core.view.ViewCompat.requestApplyInsets(windowContent)
+        }
+        handler.postDelayed(tick, 1000L)
     }
-
 
     fun showCastleMainDialog(activity: Activity, p: MapPlot) {
         SoundManager.playWindowOpen()
