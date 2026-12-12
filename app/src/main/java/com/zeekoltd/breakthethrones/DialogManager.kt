@@ -962,8 +962,8 @@ object DialogManager {
         val green = color("#86DBA5")
         val handler = Handler(Looper.getMainLooper())
         val roster = requireNotNull(d.findViewById<LinearLayout>(R.id.heroRoster))
+        val rosterScroll = requireNotNull(d.findViewById<HorizontalScrollView>(R.id.heroRosterScroll))
         val detailScroll = requireNotNull(d.findViewById<android.widget.ScrollView>(R.id.heroDetailsScroll))
-        val portrait = requireNotNull(d.findViewById<HeroIdleView>(R.id.heroPortrait))
         val showcase = requireNotNull(d.findViewById<LinearLayout>(R.id.heroShowcase))
         val statsRows = requireNotNull(d.findViewById<LinearLayout>(R.id.heroStatsRows))
         val shardProgress = requireNotNull(d.findViewById<ProgressBar>(R.id.heroShardProgress))
@@ -1079,7 +1079,6 @@ object DialogManager {
                 card.root.contentDescription = "${item.name}, ${rarityName(item)}, $status"
             }
             if (renderedId != h.id) {
-                portrait.setHero(h.iconResId, h.id)
                 showcase.background = frame(h, true)
                 cards.forEach { card ->
                     card.root.isSelected = card.hero.id == h.id
@@ -1146,18 +1145,20 @@ object DialogManager {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 background = frame(h, h.id == selected.id)
-                setPadding(dp(5), dp(5), dp(5), dp(5))
+                setPadding(dp(8), dp(8), dp(8), dp(8))
                 isClickable = true
                 isFocusable = true
             }
-            val rarity = label(10f, rarityColor(h), true).apply { text = rarityName(h) }
+            val rarity = label(12f, rarityColor(h), true).apply { text = rarityName(h) }
             card.addView(rarity, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            card.addView(HeroIdleView(ctx).apply { setHero(h.iconResId, h.id); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(112)))
-            val name = label(11f, Color.WHITE, true).apply { text = h.name; minLines = 2; maxLines = 2 }
+            card.addView(HeroIdleView(ctx).apply { setHero(h.iconResId, h.id); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(205)))
+            val name = label(15f, Color.WHITE, true).apply { text = h.name; minLines = 1; maxLines = 2 }
             card.addView(name, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            val status = label(11f, muted, true)
+            val status = label(12f, muted, true)
             card.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            val params = LinearLayout.LayoutParams(dp(104), ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(7) }
+            val params = LinearLayout.LayoutParams(dp(230), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(10)
+            }
             roster.addView(card, params)
             cards.add(RosterCard(h, card, status))
             card.setOnClickListener {
@@ -1166,6 +1167,10 @@ object DialogManager {
                     selected = h
                     refresh()
                     detailScroll.scrollTo(0, 0)
+                    rosterScroll.post {
+                        val scrollX = (card.left + card.width / 2) - rosterScroll.width / 2
+                        rosterScroll.smoothScrollTo(scrollX.coerceAtLeast(0), 0)
+                    }
                 }
             }
         }
@@ -1236,6 +1241,13 @@ object DialogManager {
         finishDueUpgrades()
         refresh()
         d.show()
+        rosterScroll.post {
+            val selectedCard = cards.firstOrNull { it.hero.id == selected.id }?.root
+            if (selectedCard != null) {
+                val scrollX = (selectedCard.left + selectedCard.width / 2) - rosterScroll.width / 2
+                rosterScroll.scrollTo(scrollX.coerceAtLeast(0), 0)
+            }
+        }
         d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(color("#24150C")))
         d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         val windowContent = d.window?.findViewById<View>(android.R.id.content)
