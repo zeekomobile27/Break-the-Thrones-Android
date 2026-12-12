@@ -13,21 +13,23 @@
         <TextView android:id="@+id/tvDialogTitle" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:textColor="#FFD780" android:textSize="23sp" android:textStyle="bold" android:gravity="center" />
         <TextView android:id="@+id/tvHeroCollection" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:textColor="#F5DDAE" android:textSize="12sp" android:gravity="center" android:layout_marginTop="3dp" android:layout_marginBottom="8dp" />
-        <HorizontalScrollView android:id="@+id/heroRosterScroll" android:layout_width="match_parent" android:layout_height="300dp"
-            android:fillViewport="false" android:scrollbars="none" android:clipToPadding="false" android:paddingStart="8dp" android:paddingEnd="8dp" android:paddingBottom="6dp" android:overScrollMode="never">
-            <LinearLayout android:id="@+id/heroRoster" android:layout_width="wrap_content" android:layout_height="match_parent"
-                android:orientation="horizontal" android:gravity="center_vertical" android:baselineAligned="false" />
+            android:textColor="#F5DDAE" android:textSize="12sp" android:gravity="center" android:layout_marginBottom="8dp" />
+        <HorizontalScrollView android:id="@+id/heroRosterScroll" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:fillViewport="false" android:scrollbars="none" android:clipToPadding="false" android:paddingBottom="7dp">
+            <LinearLayout android:id="@+id/heroRoster" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="top" android:baselineAligned="false" />
         </HorizontalScrollView>
         <ScrollView android:id="@+id/heroDetailsScroll" android:layout_width="match_parent" android:layout_height="0dp"
             android:layout_weight="1" android:fillViewport="false" android:clipToPadding="false" android:paddingBottom="8dp">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
                 <LinearLayout android:id="@+id/heroShowcase" android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="vertical" android:gravity="center" android:padding="12dp" android:background="@drawable/bg_hero_panel">
+                    android:orientation="vertical" android:gravity="center" android:padding="12dp">
                     <TextView android:id="@+id/tvSelectedHeroName" android:layout_width="match_parent" android:layout_height="wrap_content"
                         android:textColor="#FFE6B1" android:textSize="21sp" android:textStyle="bold" android:gravity="center" />
                     <TextView android:id="@+id/tvSelectedHeroRarity" android:layout_width="match_parent" android:layout_height="wrap_content"
                         android:textSize="13sp" android:textStyle="bold" android:gravity="center" android:layout_marginTop="3dp" />
+                    <com.zeekoltd.breakthethrones.HeroIdleView android:id="@+id/heroPortrait" android:layout_width="match_parent"
+                        android:layout_height="wrap_content" android:layout_marginTop="8dp" android:importantForAccessibility="no" />
                     <TextView android:id="@+id/tvSelectedHeroRole" android:layout_width="match_parent" android:layout_height="wrap_content"
                         android:textColor="#FFE6B1" android:textSize="15sp" android:textStyle="bold" android:gravity="center" android:layout_marginTop="7dp" />
                     <TextView android:id="@+id/tvSelectedHeroLore" android:layout_width="match_parent" android:layout_height="wrap_content"
