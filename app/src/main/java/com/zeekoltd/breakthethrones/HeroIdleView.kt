@@ -17,6 +17,8 @@ class HeroIdleView @JvmOverloads constructor(context: Context, attrs: AttributeS
     companion object {
         private const val COLS = 8
         private const val ROWS = 12
+        private const val CLOSE_UP_FRACTION = 0.74f
+        private const val PORTRAIT_ASPECT = 508f / 380f
         private val cache = mutableMapOf<Int, WeakReference<Bitmap>>()
     }
     private val mesh = FloatArray((COLS + 1) * (ROWS + 1) * 2)
@@ -25,6 +27,26 @@ class HeroIdleView @JvmOverloads constructor(context: Context, attrs: AttributeS
     private var bitmap: Bitmap? = null
     private var resourceId = 0
     private var phase = 0.0
+    private var useCloseUp = false
+
+    /** Only the selected portrait uses a close-up; roster thumbnails keep their original fit. */
+    fun setCloseUp(enabled: Boolean) {
+        if (useCloseUp == enabled) return
+        useCloseUp = enabled
+        requestLayout()
+        invalidate()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        if (useCloseUp) {
+            // Fit a head-to-knees crop to the available width, with a tablet height cap.
+            val maxHeight = (440f * resources.displayMetrics.density + 0.5f).toInt()
+            val desiredHeight = (measuredWidth * PORTRAIT_ASPECT * CLOSE_UP_FRACTION + 0.5f)
+                .toInt().coerceAtMost(maxHeight)
+            setMeasuredDimension(measuredWidth, View.resolveSize(desiredHeight, heightMeasureSpec))
+        }
+    }
 
     fun setHero(resId: Int, heroId: Int) {
         if (resourceId == resId && bitmap != null) return
@@ -39,11 +61,13 @@ class HeroIdleView @JvmOverloads constructor(context: Context, attrs: AttributeS
         super.onDraw(canvas)
         val image = bitmap ?: return
         if (width <= 0 || height <= 0) return
-        val scale = minOf(width.toFloat() / image.width, height.toFloat() / image.height)
+        val visibleFraction = if (useCloseUp) CLOSE_UP_FRACTION else 1f
+        val scale = minOf(width.toFloat() / image.width, height.toFloat() / (image.height * visibleFraction))
         val w = image.width * scale
         val h = image.height * scale
         val left = (width - w) / 2f
-        val top = (height - h) / 2f
+        val top = (height - h * visibleFraction) / 2f
+        val motion = if (useCloseUp) 1.5 else 1.0
         val t = (SystemClock.uptimeMillis() % 120000L) / 1000.0
         val breathing = sin(t * 1.65 + phase)
         val sway = sin(t * 1.10 + phase)
@@ -55,13 +79,16 @@ class HeroIdleView @JvmOverloads constructor(context: Context, attrs: AttributeS
                 // Keep all boundaries fixed. Interior upper torso/cape gently sways.
                 val envelope = sin(Math.PI * fx) * sin(Math.PI * fy)
                 val torso = (1.0 - fy) * envelope
-                val dx = w * (0.015 * sway * torso + 0.010 * breathing * (fx - 0.5) * envelope)
-                val dy = -h * 0.013 * breathing * torso
+                val dx = w * motion * (0.015 * sway * torso + 0.010 * breathing * (fx - 0.5) * envelope)
+                val dy = -h * motion * 0.013 * breathing * torso
                 mesh[k++] = left + (w * fx + dx).toFloat()
                 mesh[k++] = top + (h * fy + dy).toFloat()
             }
         }
+        val saved = canvas.save()
+        if (useCloseUp) canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
         canvas.drawBitmapMesh(image, COLS, ROWS, mesh, 0, null, 0, paint)
+        canvas.restoreToCount(saved)
         if (isAttachedToWindow && isShown && windowVisibility == VISIBLE && hasWindowFocus()) {
             // Do not redraw offscreen cards at animation speed.
             postInvalidateDelayed(if (getLocalVisibleRect(visibleRect)) 42L else 250L)
