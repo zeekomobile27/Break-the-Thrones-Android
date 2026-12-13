@@ -1,0 +1,37 @@
+
+> break-the-thrones-backend@0.5.1 check:core
+> tsc src/engine.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-core.cjs && node scripts/check-strategy.cjs
+
+PASS castle price and deadline
+PASS castle limit, queue, resources
+PASS production fractional precision, cap and collect
+PASS production changes exactly at upgrade completion
+PASS training, tier, capacity and separate barracks
+PASS heal consumes existing wounded only
+PASS skin prices, ownership and bonus
+PASS hero unlock, stars, level, equipment
+PASS equipment requires owned material and upgrades
+PASS research, commander and inventory
+PASS malformed inputs rejected
+PASS legacy demo migration keeps balance and job
+12 core suites passed.
+PASS world bounds, reserved nodes and unique probes
+PASS fixed milestone requires level and grants once
+PASS expedition deadline and single grant
+15 total core suites passed.
+PASS read-only preview matches actual execution and rejects locked action
+16 total core suites passed.
+PASS all castle anchors and monotonic schedule
+PASS building prerequisites and material gating
+PASS camp training reservations and independent archers
+PASS archer tiers independent; siege not enabled
+PASS promotion reserves existing units and never doubles count
+PASS cancel promotion restores units once and refunds half
+PASS VIP extends once per accepted request and production splits at expiry
+PASS hero experience, equipment refinement, equip and remove modifiers
+PASS daily supply fixed amounts, no client grant, no penalty for missed day
+PASS specialized speedups reject wrong queue and preserve inventory
+PASS old demo migration preserves deadlines and balances
+PASS preview is read only and derived power reconciles
+PASS virtual gold shop charges exact catalog price and previews item delta
+13 deep strategy suites passed.
