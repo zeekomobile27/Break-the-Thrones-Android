@@ -77,6 +77,100 @@ exports.MILESTONES = void 0;
 exports.MILESTONES = { CASTLE_2: { castle: 2, hero: 2, shards: 20, item: 'SPEED_5M', count: 2 }, CASTLE_5: { castle: 5, hero: 3, shards: 30, item: 'FORGE_MATERIAL', count: 1 }, CASTLE_10: { castle: 10, hero: 4, shards: 50, item: 'XP_BOOK', count: 3 }, CASTLE_15: { castle: 15, hero: 5, shards: 80, item: 'SHIELD_8H', count: 1 }, CASTLE_20: { castle: 20, hero: 6, shards: 100, item: 'FORGE_MATERIAL', count: 1 }, CASTLE_25: { castle: 25, hero: 7, shards: 150, item: 'SPEED_1H', count: 2 }, CASTLE_30: { castle: 30, hero: 8, shards: 200, item: 'SHIELD_24H', count: 1 } };
 
 },
+"./activities":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.WEEKLY = exports.weekId = exports.WEEK_MS = exports.GOALS = void 0;
+exports.weeklyAt = weeklyAt;
+exports.weeklyGoals = weeklyGoals;
+exports.recordWeekly = recordWeekly;
+exports.freshActivities = freshActivities;
+exports.count = count;
+exports.goals = goals;
+// Permanent, non-expiring goals: no streaks or forfeiture, fixed virtual rewards.
+exports.GOALS = { BUILD_3: { counter: 'build', target: 3, resources: { wheat: 1000, iron: 750, gold: 300 }, item: 'SPEED_BUILD_15M', count: 1 }, TRAIN_100: { counter: 'train', target: 100, resources: { wheat: 1200, iron: 800, gold: 400 }, item: 'SPEED_TRAIN_15M', count: 1 }, PROMOTE_50: { counter: 'promote', target: 50, resources: { wheat: 1500, iron: 1000, gold: 500 }, item: 'HERO_XP_BOOK', count: 2 }, RESEARCH_3: { counter: 'research', target: 3, resources: { wheat: 1500, iron: 1200, gold: 500 }, item: 'REFINE_MATERIAL', count: 1 }, EXPLORE_3: { counter: 'explore', target: 3, resources: { wheat: 900, iron: 900, gold: 600 }, item: 'FORGE_MATERIAL', count: 1 }, HERO_3: { counter: 'hero', target: 3, resources: { wheat: 500, iron: 500, gold: 800 }, item: 'HERO_XP_BOOK', count: 3 }, COLLECT_3000: { counter: 'collect', target: 3000, resources: { wheat: 600, iron: 600, gold: 300 }, item: 'VIP_1H', count: 1 } };
+// Monday UTC; completed weekly rewards remain claimable without an expiry.
+exports.WEEK_MS = 604800000;
+const weekId = (ms) => Math.floor((ms + 259200000) / exports.WEEK_MS);
+exports.weekId = weekId;
+exports.WEEKLY = { BUILD_3: { counter: 'build', target: 3, resources: { wheat: 500, iron: 500, gold: 150 }, item: 'SPEED_BUILD_15M', count: 1 }, TRAIN_100: { counter: 'train', target: 100, resources: { wheat: 500, iron: 300, gold: 150 }, item: 'SPEED_TRAIN_15M', count: 1 }, RESEARCH_3: { counter: 'research', target: 3, resources: { wheat: 500, iron: 400, gold: 200 }, item: 'REFINE_MATERIAL', count: 1 }, EXPLORE_3: { counter: 'explore', target: 3, resources: { wheat: 300, iron: 300, gold: 200 }, item: 'FORGE_MATERIAL', count: 1 } };
+function weeklyAt(a, now) { const week = (0, exports.weekId)(now), w = a.weekly; if (!w)
+    return { week, counts: {}, earned: {}, claimed: {} }; return week > w.week ? { week, counts: {}, earned: w.earned, claimed: w.claimed } : w; }
+function weeklyGoals(a, now) { const w = weeklyAt(a, now); return { week: w.week, endsAtMs: (w.week + 1) * exports.WEEK_MS - 259200000, goals: Object.entries(exports.WEEKLY).map(([id, g]) => ({ ...g, id, progress: w.counts[g.counter] ?? 0, available: (w.earned[id] ?? 0) - (w.claimed[id] ?? 0) })) }; }
+function recordWeekly(a, key, n, now) { const w = a.weekly = weeklyAt(a, now); if ((0, exports.weekId)(now) !== w.week)
+    return; const old = w.counts[key] ?? 0; const next = Math.min(Number.MAX_SAFE_INTEGER, old + n); w.counts[key] = next; for (const [id, g] of Object.entries(exports.WEEKLY)) {
+    if (g.counter === key && old < g.target && next >= g.target) {
+        const k = id;
+        w.earned[k] = (w.earned[k] ?? 0) + 1;
+    }
+} }
+function freshActivities() { return { counts: {}, claimed: [] }; }
+function count(a, key, n, now) { a.counts[key] = Math.min(Number.MAX_SAFE_INTEGER, (a.counts[key] ?? 0) + n); if (now !== undefined)
+    recordWeekly(a, key, n, now); }
+function goals(a) { return Object.entries(exports.GOALS).map(([id, g]) => ({ id, ...g, progress: a.counts[g.counter] ?? 0, claimed: a.claimed.includes(id) })); }
+
+},
+"./practice":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.isPractice = exports.guild = void 0;
+exports.practice = practice;
+const guild = (s) => s.practiceGuild ?? { joined: false, contribution: 0, claimed: false };
+exports.guild = guild;
+const isPractice = (raw) => typeof raw?.type === 'string' && raw.type.startsWith('PRACTICE_GUILD_');
+exports.isPractice = isPractice;
+function practice(state, raw) {
+    if (Object.keys(raw).sort().join(',') !== 'type')
+        throw Error('INVALID_ACTION_FIELDS');
+    const s = structuredClone(state);
+    const g = s.practiceGuild = { ...(0, exports.guild)(s) };
+    switch (raw.type) {
+        case 'PRACTICE_GUILD_JOIN':
+            if (g.joined)
+                throw Error('ALREADY_JOINED');
+            g.joined = true;
+            break;
+        case 'PRACTICE_GUILD_DONATE':
+            if (!g.joined)
+                throw Error('JOIN_REQUIRED');
+            if (g.contribution >= 1000)
+                throw Error('GOAL_COMPLETE');
+            if (s.resources.wheat < 500)
+                throw Error('INSUFFICIENT_RESOURCES');
+            s.resources.wheat -= 500;
+            g.contribution += 100;
+            break;
+        case 'PRACTICE_GUILD_REWARD':
+            if (!g.joined || g.contribution < 1000)
+                throw Error('GOAL_LOCKED');
+            if (g.claimed)
+                throw Error('ALREADY_CLAIMED');
+            if (s.resources.gold + 1500 > 1e12)
+                throw Error('BALANCE_LIMIT');
+            g.claimed = true;
+            s.resources.gold += 1500;
+            s.inventory.SPEED_BUILD_15M += 2;
+            break;
+        default: throw Error('UNKNOWN_ACTION');
+    }
+    s.revision = state.revision + 1;
+    return s;
+}
+
+},
+"./formations":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.getFormation = exports.formationCapacity = void 0;
+exports.formationSummary = formationSummary;
+const strategy_1 = require("./strategy");
+const formationCapacity = (s) => Math.min(10000, 200 + s.buildings.CASTLE * 100 + s.commander.level * 20 + s.research.TRAINING * 50);
+exports.formationCapacity = formationCapacity;
+const getFormation = (s, slot) => s.formations?.[String(slot)] ?? { hero: 0, units: {} };
+exports.getFormation = getFormation;
+function formationSummary(s, slot) { const f = (0, exports.getFormation)(s, slot); const units = Object.entries(f.units).map(([key, count]) => { const [troop, tier] = key.split(':'); return { key, troop, tier: Number(tier), count, available: s.troops[key]?.available ?? 0, power: (0, strategy_1.troopStats)(troop, Number(tier)).power * count }; }); const count = units.reduce((n, u) => n + u.count, 0), capacity = (0, exports.formationCapacity)(s); return { slot, hero: f.hero, units, count, capacity, power: units.reduce((n, u) => n + u.power, 0), ready: count > 0 && count <= capacity && units.every(u => u.count <= u.available) && (!f.hero || !!(0, strategy_1.heroStats)(s, f.hero)) }; }
+
+},
 "./strategy":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -89,6 +183,8 @@ exports.heroStats = heroStats;
 exports.modifiers = modifiers;
 exports.camp = camp;
 exports.derived = derived;
+const formations_1 = require("./formations");
+const activities_1 = require("./activities");
 const catalog_1 = require("./catalog");
 // Provisional GDD 0.2 rules. Percentages are additive and capped per property.
 exports.CASTLE_TIME_ANCHORS = [[2, 600], [3, 1200], [4, 2400], [5, 3600], [10, 21600], [15, 86400], [20, 259200], [25, 604800], [30, 1814400]];
@@ -112,10 +208,9 @@ function prerequisites(b, target) { if (b !== 'CASTLE')
     buildings.HOSPITAL = level; return { buildings, research: target >= 10 ? Math.floor(target / 2) : 0, medals: target >= 15 ? 1 : 0 }; }
 function troopStats(t, tier) { const [attack, defense, health, speed, load] = exports.TROOP_BASE_STATS[t], n = tier - 1; return { attack: Math.round(attack * 1.22 ** n), defense: Math.round(defense * 1.22 ** n), health: Math.round(health * 1.22 ** n), speed, load: Math.round(load * 1.12 ** n), power: Math.round(catalog_1.TROOPS[t][4] * 1.26 ** n) }; }
 function vipLevel(points) { return exports.VIP_THRESHOLDS.filter(p => p <= points).length; }
-function heroStats(s, id) { var _a; const h = s.heroes[String(id)]; if (!(h === null || h === void 0 ? void 0 : h.unlocked))
-    return null; const rarity = [1, 1, 1, 1.2, 1.2, 1.2, 1.5, 1.5, 1.35, 1.65][id - 1]; const mult = rarity * (1 + (h.level - 1) * .035) * (1 + (h.stars - 1) * .18); const w = s.equippedHero === id && s.equippedWeapon ? s.weapons[String(s.equippedWeapon)] : null; const weapon = (w === null || w === void 0 ? void 0 : w.owned) ? w.level + ((_a = w.refine) !== null && _a !== void 0 ? _a : 0) * 5 : 0; return { specialty: exports.HERO_SPECIALTIES[id - 1], health: Math.round(1000 * mult + weapon * 12), attack: Math.round(100 * mult + weapon * 3), defense: Math.round(80 * mult + weapon * 2), skill: h.skill }; }
+function heroStats(s, id, includeEquipment = true) { const h = s.heroes[String(id)]; if (!h?.unlocked)
+    return null; const rarity = [1, 1, 1, 1.2, 1.2, 1.2, 1.5, 1.5, 1.35, 1.65][id - 1]; const mult = rarity * (1 + (h.level - 1) * .035) * (1 + (h.stars - 1) * .18); const weaponId = includeEquipment ? (s.equippedHero === id ? s.equippedWeapon : (s.heroLoadouts?.[String(id)] ?? 0)) : 0; const w = weaponId ? s.weapons[String(weaponId)] : null; const weapon = w?.owned ? w.level + (w.refine ?? 0) * 5 : 0; return { specialty: exports.HERO_SPECIALTIES[id - 1], health: Math.round(1000 * mult + weapon * 12), attack: Math.round(100 * mult + weapon * 3), defense: Math.round(80 * mult + weapon * 2), skill: h.skill, weaponId }; }
 function modifiers(s, now) {
-    var _a, _b;
     const sources = [];
     const add = (source, property, value) => { if (value > 0)
         sources.push({ source, property, value }); };
@@ -143,11 +238,11 @@ function modifiers(s, now) {
                 add('HERO', k, v);
         }
         else
-            add('HERO', (_a = { CONSTRUCTION: 'BUILD', TRAINING: 'TRAIN' }[h.specialty]) !== null && _a !== void 0 ? _a : h.specialty, v);
+            add('HERO', { CONSTRUCTION: 'BUILD', TRAINING: 'TRAIN' }[h.specialty] ?? h.specialty, v);
         const w = s.weapons[String(s.equippedWeapon)];
-        if (w === null || w === void 0 ? void 0 : w.owned) {
+        if (w?.owned) {
             const prop = ['INFANTRY', 'CAVALRY', 'INFANTRY', 'ARCHER'][s.equippedWeapon - 1];
-            add('WEAPON', prop, Math.ceil(w.level / 2) + ((_b = w.refine) !== null && _b !== void 0 ? _b : 0) * 2);
+            add('WEAPON', prop, Math.ceil(w.level / 2) + (w.refine ?? 0) * 2);
         }
     }
     if (s.vip.activeUntilMs > now) {
@@ -175,14 +270,14 @@ function camp(s, now) { const n = s.buildings.ROYAL_CAMP - 1; const capacity = M
     else if (j.kind === 'HEAL' || j.kind === 'PROMOTE')
         occupied += j.amount;
 } return { capacity, occupied, reserved, free: Math.max(0, capacity - occupied - reserved) }; }
-function derived(s, now) { var _a; const m = modifiers(s, now); let troopPower = 0; for (const [key, v] of Object.entries(s.troops)) {
+function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for (const [key, v] of Object.entries(s.troops)) {
     const [t, tier] = key.split(':');
     troopPower += troopStats(t, Number(tier)).power * (v.available + v.wounded);
 } for (const j of s.jobs)
     if (j.kind === 'HEAL' || j.kind === 'PROMOTE') {
-        const [t, tier] = ((_a = j.source) !== null && _a !== void 0 ? _a : j.target).split(':');
+        const [t, tier] = (j.source ?? j.target).split(':');
         troopPower += troopStats(t, Number(tier)).power * j.amount;
-    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(Object.assign(Object.assign({}, s), { equippedWeapon: 0 }), Number(k)); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => { var _a; return a + (w.owned ? w.level * 50 + ((_a = w.refine) !== null && _a !== void 0 ? _a : 0) * 100 : 0); }, 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0), skins: s.skins.length * 100 }; return { heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0), skins: s.skins.length * 100 }; return { formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
 
 },
 "./engine":function(module,exports,require){
@@ -197,6 +292,8 @@ exports.parseAction = parseAction;
 exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
+const formations_1 = require("./formations");
+const activities_1 = require("./activities");
 const strategy_1 = require("./strategy");
 const world_1 = require("./world");
 const rewards_1 = require("./rewards");
@@ -205,8 +302,9 @@ Object.defineProperty(exports, "BUILDINGS", { enumerable: true, get: function ()
 Object.defineProperty(exports, "RULESET", { enumerable: true, get: function () { return catalog_1.RULESET; } });
 const KEYS = ['wheat', 'iron', 'gold'];
 const zero = () => ({ wheat: 0, iron: 0, gold: 0 });
-const MAX_BALANCE = 1000000000000;
+const MAX_BALANCE = 1_000_000_000_000;
 class GameError extends Error {
+    reason;
     constructor(reason) {
         super(reason);
         this.reason = reason;
@@ -218,9 +316,9 @@ function need(ok, reason) { if (!ok)
 const isBuilding = (v) => (0, catalog_1.has)(catalog_1.BUILDINGS, v);
 exports.isBuilding = isBuilding;
 const freshLevels = () => ({ ECONOMY: 0, CONSTRUCTION: 0, TRAINING: 0 });
-function initialState(now = 0) { return { schemaVersion: 2, ruleset: catalog_1.RULESET, revision: 0, resources: { wheat: 10000, iron: 10000, gold: 5000 }, buildings: { CASTLE: 1, FARM_1: 1, MINE_1: 1, GOLD_1: 1, BARRACKS_1: 1, BARRACKS_2: 1, HOSPITAL: 1, ARCHERY_RANGE: 1, ROYAL_CAMP: 1 }, jobs: [], production: { atMs: now, pending: zero(), remainder: zero() }, troops: {}, commander: { level: 1, xp: 0, skills: freshLevels(), points: 0 }, heroes: Object.fromEntries(catalog_1.HERO_SHARDS.map((_, i) => [String(i + 1), { level: 1, stars: i === 0 ? 1 : 0, shards: 0, xp: 0, unlocked: i === 0, skill: 0 }])), weapons: Object.fromEntries([1, 2, 3, 4].map(i => [String(i), { level: 1, owned: false }])), equippedHero: 0, equippedWeapon: 0, skins: ['DEFAULT'], activeSkin: 'DEFAULT', research: freshLevels(), inventory: Object.fromEntries(Object.keys(catalog_1.ITEMS).map(k => [k, 0])), shieldUntilMs: 0, vip: { points: 0, activeUntilMs: 0 }, completionLog: [] }; }
+function initialState(now = 0) { return { schemaVersion: 2, ruleset: catalog_1.RULESET, revision: 0, resources: { wheat: 10000, iron: 10000, gold: 5000 }, buildings: { CASTLE: 1, FARM_1: 1, MINE_1: 1, GOLD_1: 1, BARRACKS_1: 1, BARRACKS_2: 1, HOSPITAL: 1, ARCHERY_RANGE: 1, ROYAL_CAMP: 1 }, jobs: [], production: { atMs: now, pending: zero(), remainder: zero() }, troops: {}, commander: { level: 1, xp: 0, skills: freshLevels(), points: 0 }, heroes: Object.fromEntries(catalog_1.HERO_SHARDS.map((_, i) => [String(i + 1), { level: 1, stars: i === 0 ? 1 : 0, shards: 0, xp: 0, unlocked: i === 0, skill: 0 }])), weapons: Object.fromEntries([1, 2, 3, 4].map(i => [String(i), { level: 1, owned: false }])), equippedHero: 0, equippedWeapon: 0, skins: ['DEFAULT'], activeSkin: 'DEFAULT', research: freshLevels(), inventory: Object.fromEntries(Object.keys(catalog_1.ITEMS).map(k => [k, 0])), shieldUntilMs: 0, vip: { points: 0, activeUntilMs: 0 }, completionLog: [], activities: (0, activities_1.freshActivities)() }; }
 // Only previous isolated demo snapshots can be migrated; never import Android or production balances.
-function migrate(raw, now) { var _a, _b; const old = raw; need(old && typeof old === 'object', 'INVALID_STATE'); if (old.schemaVersion === 2) {
+function migrate(raw, now) { const old = raw; need(old && typeof old === 'object', 'INVALID_STATE'); if (old.schemaVersion === 2) {
     if (old.ruleset === catalog_1.RULESET)
         return old;
     need(old.ruleset === 'gdd-0.1-economy-demo', 'UNSUPPORTED_RULESET');
@@ -230,16 +328,16 @@ function migrate(raw, now) { var _a, _b; const old = raw; need(old && typeof old
     n.buildings.ROYAL_CAMP = 1;
     n.vip = { points: 0, activeUntilMs: 0 };
     n.completionLog = [];
-    n.inventory = Object.assign(Object.assign({}, initialState(now).inventory), n.inventory);
+    n.inventory = { ...initialState(now).inventory, ...n.inventory };
     n.revision++;
     return n;
 } need(old.schemaVersion === 1 && old.ruleset === 'gdd-0.1', 'UNSUPPORTED_SCHEMA'); const s = initialState(now); need(Number.isSafeInteger(old.revision) && old.revision >= 0, 'INVALID_REVISION'); s.revision = old.revision + 1; for (const k of KEYS) {
-    need(Number.isSafeInteger((_a = old.resources) === null || _a === void 0 ? void 0 : _a[k]) && old.resources[k] >= 0 && old.resources[k] <= MAX_BALANCE, 'INVALID_BALANCE');
+    need(Number.isSafeInteger(old.resources?.[k]) && old.resources[k] >= 0 && old.resources[k] <= MAX_BALANCE, 'INVALID_BALANCE');
     s.resources[k] = old.resources[k];
 } for (const k of Object.keys(catalog_1.BUILDINGS)) {
     if (k === 'ARCHERY_RANGE' || k === 'ROYAL_CAMP')
         continue;
-    need(Number.isInteger((_b = old.buildings) === null || _b === void 0 ? void 0 : _b[k]) && old.buildings[k] >= 1 && old.buildings[k] <= 30, 'INVALID_BUILDING');
+    need(Number.isInteger(old.buildings?.[k]) && old.buildings[k] >= 1 && old.buildings[k] <= 30, 'INVALID_BUILDING');
     s.buildings[k] = old.buildings[k];
 } if (old.job) {
     const j = old.job;
@@ -280,8 +378,27 @@ function production(s, until) { const p = s.production; const elapsed = Math.max
         p.remainder[k] = amount % den;
     }
 } p.atMs = until; }
-function stack(s, target) { var _a; return (_a = s.troops[target]) !== null && _a !== void 0 ? _a : (s.troops[target] = { available: 0, wounded: 0 }); }
-function complete(s, j) { switch (j.kind) {
+function stack(s, target) { return s.troops[target] ?? (s.troops[target] = { available: 0, wounded: 0 }); }
+function complete(s, j) { const a = s.activities ?? (s.activities = (0, activities_1.freshActivities)()); switch (j.kind) {
+    case 'BUILD':
+        (0, activities_1.count)(a, 'build', 1, j.endsAtMs);
+        break;
+    case 'TRAIN':
+        (0, activities_1.count)(a, 'train', j.amount, j.endsAtMs);
+        break;
+    case 'PROMOTE':
+        (0, activities_1.count)(a, 'promote', j.amount, j.endsAtMs);
+        break;
+    case 'RESEARCH':
+        (0, activities_1.count)(a, 'research', 1, j.endsAtMs);
+        break;
+    case 'EXPLORE':
+        (0, activities_1.count)(a, 'explore', 1, j.endsAtMs);
+        break;
+    case 'HERO':
+        (0, activities_1.count)(a, 'hero', 1, j.endsAtMs);
+        break;
+} switch (j.kind) {
     case 'BUILD':
         need((0, exports.isBuilding)(j.target) && s.buildings[j.target] < 30, 'STATE_INCONSISTENT');
         s.buildings[j.target]++;
@@ -336,6 +453,26 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         break;
     case 'COLLECT':
         fields(a, []);
+        break;
+    case 'SET_FORMATION_UNIT':
+        fields(a, ['slot', 'troop', 'tier', 'amount']);
+        need(int(a.slot, 1, 3) && (0, catalog_1.has)(catalog_1.TROOPS, a.troop) && a.troop !== 'SIEGE' && int(a.tier, 1, 10) && int(a.amount, 0, 10000), 'INVALID_FORMATION');
+        break;
+    case 'SET_FORMATION_HERO':
+        fields(a, ['slot', 'hero']);
+        need(int(a.slot, 1, 3) && int(a.hero, 0, 10), 'INVALID_FORMATION');
+        break;
+    case 'CLEAR_FORMATION':
+        fields(a, ['slot']);
+        need(int(a.slot, 1, 3), 'INVALID_FORMATION');
+        break;
+    case 'CLAIM_WEEKLY':
+        fields(a, ['goal']);
+        need((0, catalog_1.has)(activities_1.WEEKLY, a.goal), 'INVALID_GOAL');
+        break;
+    case 'CLAIM_GOAL':
+        fields(a, ['goal']);
+        need((0, catalog_1.has)(activities_1.GOALS, a.goal), 'INVALID_GOAL');
         break;
     case 'TRAIN':
     case 'HEAL':
@@ -415,9 +552,8 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
     default: throw new GameError('UNKNOWN_ACTION');
 } return a; }
 function use(s, i) { need(s.inventory[i] > 0, 'ITEM_NOT_OWNED'); s.inventory[i]--; }
-function job(s, id, kind, target, amount, c, ms, now, source) { const training = (k) => k === 'TRAIN' || k === 'PROMOTE'; need(!s.jobs.some(j => (training(kind) && training(j.kind) && j.target.split(':')[0] === target.split(':')[0]) || j.kind === kind && (kind === 'BUILD' || kind === 'HEAL' || kind === 'RESEARCH' || j.target === target)), 'QUEUE_BUSY'); pay(s, c); s.jobs.push(Object.assign({ id, kind, target, amount, startsAtMs: now, endsAtMs: now + Math.max(1000, Math.ceil(ms * 100 / speed(s, kind, target, now) / 1000) * 1000), ruleset: catalog_1.RULESET, cost: c }, (source ? { source } : {}))); }
+function job(s, id, kind, target, amount, c, ms, now, source) { const training = (k) => k === 'TRAIN' || k === 'PROMOTE'; need(!s.jobs.some(j => (training(kind) && training(j.kind) && j.target.split(':')[0] === target.split(':')[0]) || j.kind === kind && (kind === 'BUILD' || kind === 'HEAL' || kind === 'RESEARCH' || j.target === target)), 'QUEUE_BUSY'); pay(s, c); s.jobs.push({ id, kind, target, amount, startsAtMs: now, endsAtMs: now + Math.max(1000, Math.ceil(ms * 100 / speed(s, kind, target, now) / 1000) * 1000), ruleset: catalog_1.RULESET, cost: c, ...(source ? { source } : {}) }); }
 function applyAction(state, raw, id, now) {
-    var _a, _b;
     const a = parseAction(raw);
     const s = structuredClone(state);
     advance(s, now);
@@ -438,9 +574,49 @@ function applyAction(state, raw, id, now) {
             break;
         }
         case 'COLLECT':
+            (0, activities_1.count)(s.activities ?? (s.activities = (0, activities_1.freshActivities)()), 'collect', KEYS.reduce((n, k) => n + s.production.pending[k], 0), now);
             add(s, s.production.pending);
             s.production.pending = zero();
             break;
+        case 'SET_FORMATION_UNIT': {
+            const f = (0, formations_1.getFormation)(s, a.slot), key = `${a.troop}:${a.tier}`, n = a.amount;
+            need(n <= (s.troops[key]?.available ?? 0), 'NOT_ENOUGH_AVAILABLE');
+            if (n === 0)
+                delete f.units[key];
+            else
+                f.units[key] = n;
+            need(Object.values(f.units).reduce((total, v) => total + v, 0) <= (0, formations_1.formationCapacity)(s), 'FORMATION_CAPACITY');
+            (s.formations ?? (s.formations = {}))[String(a.slot)] = f;
+            break;
+        }
+        case 'SET_FORMATION_HERO': {
+            const h = a.hero;
+            need(!h || s.heroes[String(h)].unlocked, 'HERO_REQUIREMENTS');
+            const f = (0, formations_1.getFormation)(s, a.slot);
+            f.hero = h;
+            (s.formations ?? (s.formations = {}))[String(a.slot)] = f;
+            break;
+        }
+        case 'CLEAR_FORMATION':
+            delete (s.formations ?? (s.formations = {}))[String(a.slot)];
+            break;
+        case 'CLAIM_WEEKLY': {
+            const k = a.goal, g = activities_1.WEEKLY[k], activity = s.activities ?? (s.activities = (0, activities_1.freshActivities)()), w = activity.weekly = (0, activities_1.weeklyAt)(activity, now);
+            need((w.earned[k] ?? 0) > (w.claimed[k] ?? 0), 'GOAL_LOCKED');
+            add(s, g.resources);
+            s.inventory[g.item] += g.count;
+            w.claimed[k] = (w.claimed[k] ?? 0) + 1;
+            break;
+        }
+        case 'CLAIM_GOAL': {
+            const id = a.goal, g = activities_1.GOALS[id], activity = s.activities ?? (s.activities = (0, activities_1.freshActivities)());
+            need(!activity.claimed.includes(id), 'ALREADY_CLAIMED');
+            need((activity.counts[g.counter] ?? 0) >= g.target, 'GOAL_LOCKED');
+            add(s, g.resources);
+            s.inventory[g.item] += g.count;
+            activity.claimed.push(id);
+            break;
+        }
         case 'TRAIN':
         case 'HEAL': {
             const t = a.troop, tier = a.tier, n = a.amount;
@@ -492,6 +668,7 @@ function applyAction(state, raw, id, now) {
             while (h.level < 100 && h.xp >= Math.round(80 * h.level ** 1.5)) {
                 h.xp -= Math.round(80 * h.level ** 1.5);
                 h.level++;
+                (0, activities_1.count)(s.activities ?? (s.activities = (0, activities_1.freshActivities)()), 'hero', 1, now);
             }
             if (h.level === 100)
                 h.xp = 0;
@@ -515,7 +692,7 @@ function applyAction(state, raw, id, now) {
             break;
         }
         case 'REFINE_WEAPON': {
-            const w = s.weapons[String(a.weapon)], r = (_a = w.refine) !== null && _a !== void 0 ? _a : 0;
+            const w = s.weapons[String(a.weapon)], r = w.refine ?? 0;
             need(w.owned && r < 10 && w.level >= 1 + r * 5, 'WEAPON_REQUIREMENTS');
             use(s, 'REFINE_MATERIAL');
             w.refine = r + 1;
@@ -578,10 +755,18 @@ function applyAction(state, raw, id, now) {
             h.skill++;
             break;
         }
-        case 'EQUIP_HERO':
+        case 'EQUIP_HERO': {
             need(a.hero === 0 || s.heroes[String(a.hero)].unlocked, 'HERO_REQUIREMENTS');
+            const old = s.equippedHero;
+            const load = s.heroLoadouts ?? (s.heroLoadouts = {});
+            if (old)
+                load[String(old)] = s.equippedWeapon;
+            else if (s.equippedWeapon && a.hero && !Object.values(load).includes(s.equippedWeapon))
+                load[String(a.hero)] = s.equippedWeapon;
             s.equippedHero = a.hero;
+            s.equippedWeapon = load[String(a.hero)] ?? 0;
             break;
+        }
         case 'CRAFT_WEAPON': {
             const w = s.weapons[String(a.weapon)];
             need(!w.owned, 'ALREADY_OWNED');
@@ -595,10 +780,20 @@ function applyAction(state, raw, id, now) {
             job(s, id, 'WEAPON', String(a.weapon), 1, cost(0, Math.ceil(25000 * w.level ** 1.9 * catalog_1.WEAPON_COST_MULT[a.weapon - 1]), Math.ceil(8000 * w.level ** 1.7 * catalog_1.WEAPON_COST_MULT[a.weapon - 1])), 90000 * w.level ** 2 * catalog_1.WEAPON_TIME_MULT[a.weapon - 1], now);
             break;
         }
-        case 'EQUIP_WEAPON':
+        case 'EQUIP_WEAPON': {
             need(a.weapon === 0 || s.weapons[String(a.weapon)].owned, 'WEAPON_REQUIREMENTS');
+            const load = s.heroLoadouts ?? (s.heroLoadouts = {});
+            if (s.equippedHero) {
+                for (const key of Object.keys(load))
+                    if (a.weapon && load[key] === a.weapon)
+                        delete load[key];
+                load[String(s.equippedHero)] = a.weapon;
+            }
+            else
+                need(!a.weapon || !Object.values(load).includes(a.weapon), 'WEAPON_ASSIGNED');
             s.equippedWeapon = a.weapon;
             break;
+        }
         case 'RESEARCH': {
             const b = a.branch, l = s.research[b];
             need(l < 20 && s.buildings.CASTLE >= l + 1, 'RESEARCH_REQUIREMENTS');
@@ -638,7 +833,7 @@ function applyAction(state, raw, id, now) {
             break;
         case 'CLAIM_MILESTONE': {
             const m = a.milestone, r = rewards_1.MILESTONES[m];
-            const claimed = (_b = s.claimedMilestones) !== null && _b !== void 0 ? _b : (s.claimedMilestones = []);
+            const claimed = s.claimedMilestones ?? (s.claimedMilestones = []);
             need(!claimed.includes(m), 'ALREADY_CLAIMED');
             need(s.buildings.CASTLE >= r.castle, 'MILESTONE_LOCKED');
             s.heroes[String(r.hero)].shards += r.shards;
@@ -678,13 +873,13 @@ function previewAction(state, raw, now) {
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
-const e=req('./engine'), s=req('./strategy'), c=req('./catalog');
+const e=req('./engine'), s=req('./strategy'), c=req('./catalog'), w=req('./world'), p=req('./practice');
 g.bttOffline=function(raw){try{const q=JSON.parse(raw), now=q.now; if(!Number.isSafeInteger(now)||now<0)throw Error('INVALID_TIME');
 if(q.method==='catalog')return {ok:true,result:{goldShop:c.GOLD_SHOP}};
-let state=q.state===null?e.initialState(now):e.migrate(q.state,now);const t=Math.max(now,state.production.atMs);
-if(q.method==='preview')return {ok:true,result:e.previewAction(state,q.action,t)};
-if(q.method==='execute'){if(state.revision!==q.revision)throw Error('REVISION_CONFLICT');state=e.applyAction(state,q.action,q.id,t);}
+let state=q.state===null?e.initialState(now):e.migrate(q.state,now);if(!state.home)state={...state,home:{realm:w.REALM,x:500,y:500}};const t=Math.max(now,state.production.atMs);
+if(q.method==='preview'){if(p.isPractice(q.action)){const base=e.settle(state,t), next=p.practice(base,q.action);const balanceDelta=Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.resources[k]-base.resources[k]]));const itemDelta=Object.fromEntries(Object.keys(next.inventory).map(k=>[k,next.inventory[k]-base.inventory[k]]).filter(([,v])=>v!==0));return {ok:true,result:{balanceDelta,itemDelta,projected:s.derived(next,t),job:null}};}return {ok:true,result:e.previewAction(state,q.action,t)};}
+if(q.method==='execute'){if(state.revision!==q.revision)throw Error('REVISION_CONFLICT');state=p.isPractice(q.action)?p.practice(e.settle(state,t),q.action):e.applyAction(state,q.action,q.id,t);}
 else if(q.method==='sync')state=e.settle(state,t);else throw Error('INVALID_METHOD');
-return {ok:true,result:{state,serverTimeMs:t,derived:s.derived(state,t)}};
+return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),practiceGuild:p.guild(state),localNodes:(()=>{const list=[];for(let y=Math.max(0,Math.floor(state.home.y/32)-2);y<=Math.min(31,Math.floor(state.home.y/32)+2);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-2);x<=Math.min(31,Math.floor(state.home.x/32)+2);x++)for(const n of w.nodes(x,y)){const q=w.expeditionQuote(state.home,n.id);if(q)list.push({...n,roundTripMs:q.roundTripMs});}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
 }catch(err){return {ok:false,error:String(err.reason||err.message||err)};}};
 })(typeof globalThis==='undefined'?window:globalThis);
