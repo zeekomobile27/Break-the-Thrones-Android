@@ -1,0 +1,11 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
+const ctx=vm.createContext({});vm.runInContext(fs.readFileSync(path.resolve(__dirname,'../../../app/src/main/assets/btt/strategy.js'),'utf8'),ctx);
+const run=q=>JSON.parse(JSON.stringify(ctx.bttOffline(JSON.stringify(q))));let now=1700000000000;
+const init=run({method:'sync',state:null,now});assert(init.ok);let state=init.result.state;assert.equal(state.buildings.CASTLE,1);assert.equal(state.buildings.ARCHERY_RANGE,1);
+const a={type:'UPGRADE_BUILDING',building:'CASTLE'};const quote=run({method:'preview',state,now,action:a});assert(quote.ok,JSON.stringify(quote));assert.equal(quote.result.job.endsAtMs-now,600000);
+const started=run({method:'execute',state,now,action:a,revision:state.revision,id:'offline-check-1'});assert(started.ok,JSON.stringify(started));state=started.result.state;assert.equal(state.jobs.length,1);assert.equal(state.buildings.CASTLE,1);
+const restored=run({method:'sync',state:JSON.parse(JSON.stringify(state)),now:now+600000});assert(restored.ok);assert.equal(restored.result.state.buildings.CASTLE,2);assert.equal(restored.result.state.jobs.length,0);
+const repeat=run({method:'sync',state:restored.result.state,now:now+600000});assert.deepEqual(repeat.result.state,restored.result.state);
+assert.equal(run({method:'execute',state:restored.result.state,now:now+600000,action:a,revision:0,id:'offline-check-2'}).ok,false);
+assert(run({method:'catalog',state:null,now}).result.goldShop.VIP_1H>0);
+console.log('PASS offline bundle: initial state, quote, execute, serialized restore, exact completion, no repeated completion, stale revision and catalog');
