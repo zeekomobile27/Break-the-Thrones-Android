@@ -5,6 +5,7 @@ plugins {
     id("com.android.application")
 }
 
+val bttOfflinePreview = providers.gradleProperty("bttOfflinePreview").orNull == "true"
 val googleServicesFile = file("google-services.json")
 val firebasePackageIsCorrect = googleServicesFile.exists() && runCatching {
     val config = JsonSlurper().parse(googleServicesFile) as Map<*, *>
@@ -16,7 +17,7 @@ val firebasePackageIsCorrect = googleServicesFile.exists() && runCatching {
     }
 }.getOrDefault(false)
 
-if (firebasePackageIsCorrect) {
+if (firebasePackageIsCorrect && !bttOfflinePreview) {
     apply(plugin = "com.google.gms.google-services")
 }
 
@@ -55,7 +56,15 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (bttOfflinePreview) {
+                applicationIdSuffix = ".preview"
+                versionNameSuffix = "-offline"
+            }
+            buildConfigField("boolean", "BTT_OFFLINE_PREVIEW", bttOfflinePreview.toString())
+        }
         release {
+            buildConfigField("boolean", "BTT_OFFLINE_PREVIEW", "false")
             signingConfig = signingConfigs.getByName("production")
             isMinifyEnabled = !bttReferenceMeasurement
             isShrinkResources = !bttReferenceMeasurement
@@ -77,6 +86,7 @@ android {
 
 tasks.register("verifyFirebaseConfigForRelease") {
     doLast {
+        if (bttOfflinePreview) throw GradleException("Offline preview cannot be built as release")
         if (!firebasePackageIsCorrect) {
             throw GradleException("Production build blocked: add the Firebase google-services.json registered for com.zeekoltd.breakthethrones to app/google-services.json. The attached file was for the old package and was removed.")
         }
