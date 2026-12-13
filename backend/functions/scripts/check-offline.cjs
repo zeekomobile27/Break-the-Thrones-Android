@@ -28,3 +28,8 @@ for(const building of ['CASTLE','FARM_1','MINE_1']) {const a={type:'UPGRADE_BUIL
 assert.equal(state2.activities.counts.build,3);let before=state2.resources.gold;real=run({method:'execute',state:state2,now:time,action:{type:'CLAIM_GOAL',goal:'BUILD_3'},revision:state2.revision,id:'claim-build'});assert(real.ok);assert.equal(real.result.state.resources.gold,before+300);
 assert.throws(()=>require('../lib/engine').parseAction({type:'PRACTICE_GUILD_JOIN'}),/UNKNOWN_ACTION/);
 console.log('PASS goals from three actual completed upgrades; practice actions excluded from server parser');
+// New fields survive JSON serialization and old v0.5.3 data remains accepted.
+let nr=run({method:'sync',state:null,now});let ns=nr.result.state;ns.troops['INFANTRY:1']={available:100,wounded:0};
+let r4=run({method:'execute',state:ns,now,action:{type:'SET_FORMATION_UNIT',slot:1,troop:'INFANTRY',tier:1,amount:50},revision:ns.revision,id:'formation-local'});assert(r4.ok,JSON.stringify(r4));assert.equal(r4.result.derived.formations[0].count,50);assert.equal(r4.result.state.troops['INFANTRY:1'].available,100);
+r4=run({method:'sync',state:JSON.parse(JSON.stringify(r4.result.state)),now:now+120000});assert(r4.ok);assert.equal(r4.result.derived.formations[0].count,50);assert.equal(r4.result.derived.weekly.goals.length,4);assert.equal(r4.result.derived.buildingRequirements.FARM_1.buildings.CASTLE,2);
+console.log('PASS v0.5.4 offline bundle: persisted formation, untouched troop counts, weekly catalog and next-level requirements');

@@ -13,3 +13,30 @@ test('old demo migration preserves deadlines and balances',()=>{let s=fresh();s.
 test('preview is read only and derived power reconciles',()=>{let s=rich();const before=JSON.stringify(s);const p=previewAction(s,{type:'UPGRADE_BUILDING',building:'CASTLE'},now);assert.equal(p.job.endsAtMs,now+600000);assert.equal(JSON.stringify(s),before);const d=derived(s,now);assert.equal(d.power,Object.values(d.components).reduce((a,v)=>a+v,0));});
 test('virtual gold shop charges exact catalog price and previews item delta',()=>{let s=rich();const a={type:'BUY_ITEM',item:'VIP_7D',amount:2};const q=previewAction(s,a,now);assert.equal(q.balanceDelta.gold,-200000);assert.equal(q.itemDelta.VIP_7D,2);let n=act(s,a);assert.equal(n.inventory.VIP_7D,2);assert.equal(n.resources.gold,s.resources.gold-200000);assert.throws(()=>act(s,{...a,price:0}));assert.throws(()=>act(fresh(),a),/INSUFFICIENT_RESOURCES/);});
 console.log(`${count} deep strategy suites passed.`);
+// v0.5.4 acceptance, including chronological settlement across a week boundary.
+test('weekly rewards survive rollover and cannot be claimed twice',()=>{
+ const {weekId,WEEK_MS}=require('../lib/activities');const start=4*86400000;let s=rich();s.production.atMs=start;
+ let t=start;for(const b of ['CASTLE','FARM_1','MINE_1']){s=act(s,{type:'UPGRADE_BUILDING',building:b},t);t=s.jobs[0].endsAtMs;s=settle(s,t);}
+ let w=derived(s,t).weekly;assert.equal(w.goals.find(g=>g.id==='BUILD_3').available,1);assert.equal(weekId(t),weekId(start));
+ t+=WEEK_MS;s=settle(s,t);w=derived(s,t).weekly;assert.equal(w.goals.find(g=>g.id==='BUILD_3').progress,0);assert.equal(w.goals.find(g=>g.id==='BUILD_3').available,1);
+ const gold=s.resources.gold;s=act(s,{type:'CLAIM_WEEKLY',goal:'BUILD_3'},t);assert.equal(s.resources.gold,gold+150);assert.throws(()=>act(s,{type:'CLAIM_WEEKLY',goal:'BUILD_3'},t),/GOAL_LOCKED/);
+});
+test('weekly completion counted in actual completion week, not sync week',()=>{
+ const {WEEK_MS,weekId}=require('../lib/activities');const boundary=4*86400000;let s=rich();s.production.atMs=boundary-120000;
+ s=act(s,{type:'TRAIN',troop:'INFANTRY',tier:1,amount:100},boundary-120000);const end=s.jobs[0].endsAtMs;assert.equal(weekId(end),weekId(boundary));s=settle(s,end+WEEK_MS);
+ const weekly=derived(s,end+WEEK_MS).weekly.goals.find(g=>g.id==='TRAIN_100');assert.equal(weekly.progress,0);assert.equal(weekly.available,1);
+});
+test('independent hero equipment persists and transfers uniquely',()=>{
+ let s=rich();s.heroes['2'].unlocked=true;s.heroes['2'].stars=1;s.weapons['1'].owned=true;s.weapons['2'].owned=true;
+ s=act(s,{type:'EQUIP_HERO',hero:1});s=act(s,{type:'EQUIP_WEAPON',weapon:1});s=act(s,{type:'EQUIP_HERO',hero:2});assert.equal(s.equippedWeapon,0);
+ s=act(s,{type:'EQUIP_WEAPON',weapon:2});assert.equal(heroStats(s,1).weaponId,1);assert.equal(heroStats(s,2).weaponId,2);s=act(s,{type:'EQUIP_HERO',hero:1});assert.equal(s.equippedWeapon,1);
+ s=act(s,{type:'EQUIP_WEAPON',weapon:2});assert.equal(heroStats(s,2).weaponId,0);assert.equal(heroStats(s,1).weaponId,2);assert.equal(Object.values(s.heroLoadouts).filter(v=>v===2).length,1);
+});
+test('formation presets validate available units and capacity without duplication',()=>{
+ let s=rich();s.troops['INFANTRY:1']={available:400,wounded:0};const initial=s.troops['INFANTRY:1'].available;
+ assert.throws(()=>act(s,{type:'SET_FORMATION_UNIT',slot:1,troop:'INFANTRY',tier:1,amount:401}),/NOT_ENOUGH_AVAILABLE/);
+ assert.throws(()=>act(s,{type:'SET_FORMATION_UNIT',slot:1,troop:'INFANTRY',tier:1,amount:400}),/FORMATION_CAPACITY/);
+ s=act(s,{type:'SET_FORMATION_UNIT',slot:1,troop:'INFANTRY',tier:1,amount:200});s=act(s,{type:'SET_FORMATION_HERO',slot:1,hero:1});assert.equal(s.troops['INFANTRY:1'].available,initial);assert.equal(derived(s,now).formations[0].ready,true);
+ s.troops['INFANTRY:1'].available=50;assert.equal(derived(s,now).formations[0].ready,false);s=act(s,{type:'CLEAR_FORMATION',slot:1});assert.equal(derived(s,now).formations[0].count,0);
+});
+console.log('4 additional v0.5.4 suites passed.');
