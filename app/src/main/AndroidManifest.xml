@@ -35,6 +35,8 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".OfflineStrategyActivity" android:screenOrientation="portrait" android:exported="false" android:theme="@style/Theme.BreakTheThrones.Fullscreen" />
+
         <activity
             android:name=".LanguageActivity"
             android:screenOrientation="portrait"
