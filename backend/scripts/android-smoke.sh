@@ -11,3 +11,12 @@ adb shell am instrument -w -r com.zeekoltd.breakthethrones.test/com.zeekoltd.bre
 grep -q 'BTT_ANDROID_BRIDGE_PASS' "$REPORT"
 ! grep -q 'BTT_ANDROID_BRIDGE_FAIL' "$REPORT"
 grep -q 'INSTRUMENTATION_CODE: -1' "$REPORT"
+
+grep -q 'BTT_DEEP_STRATEGY_PASS' "$REPORT"
+grep -q 'BTT_CITY_UI_PASS' "$REPORT"
+# Optional visual evidence; the report remains the required pass criterion.
+if adb exec-out run-as com.zeekoltd.breakthethrones cat files/btt-city-ui.png > "$ROOT/backend/btt-city-ui.png" 2>/dev/null; then
+  test -s "$ROOT/backend/btt-city-ui.png" || rm -f "$ROOT/backend/btt-city-ui.png"
+else
+  rm -f "$ROOT/backend/btt-city-ui.png"
+fi
