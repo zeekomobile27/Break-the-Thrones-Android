@@ -1,0 +1,30 @@
+name: BTT Backend Foundation (Local Emulator)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backend-foundation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend/functions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install backend dependencies
+        run: npm install --no-audit --no-fund
+      - name: Compile backend
+        run: npm run build
+      - name: Validate engine
+        run: npm run check:core
+      - name: Run isolated backend on Firebase emulators
+        working-directory: backend
+        run: npx --yes firebase-tools@latest emulators:exec --project demo-break-the-thrones --only auth,firestore,functions "npm --prefix functions run demo"
