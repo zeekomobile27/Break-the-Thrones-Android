@@ -58,3 +58,13 @@ case 'EXPLORE':{need(s.home,'JOIN_WORLD_REQUIRED');need(!s.expedition,'EXPEDITIO
 
 } s.revision=state.revision+1;return s;}
 export function startUpgrade(s:State,b:Building,id:string,now:number){return applyAction(s,{type:'UPGRADE_BUILDING',building:b},id,now);}
+
+// Preview uses the same reducer as execution; no persistence, grants or deductions.
+export function previewAction(state:State,raw:unknown,now:number){
+ const action=parseAction(raw), baseline=structuredClone(state);advance(baseline,now);
+ const id='preview-only-no-persistence';
+ const projected=applyAction(state,action,id,now);
+ const balanceDelta=zero();for(const k of KEYS)balanceDelta[k]=projected.resources[k]-baseline.resources[k];
+ const job=projected.jobs.find(j=>j.id===id);
+ return {revision:state.revision,balanceDelta,job:job?{kind:job.kind,target:job.target,startsAtMs:job.startsAtMs,endsAtMs:job.endsAtMs,cost:job.cost}:null};
+}

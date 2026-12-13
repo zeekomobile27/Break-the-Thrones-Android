@@ -4,7 +4,7 @@ import {MILESTONES} from './rewards';
 import {initializeApp} from 'firebase-admin/app';
 import {getFirestore,FieldPath} from 'firebase-admin/firestore';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
-import {GameError,initialState,migrate,parseAction,applyAction,settle,Action,State} from './engine';
+import {GameError,initialState,migrate,parseAction,applyAction,settle,previewAction,Action,State} from './engine';
 import {BUILDINGS,TROOPS,HERO_SHARDS,SKINS,ITEMS,RESEARCH,RULESET,HERO_RARITIES,HERO_COST_MULT,HERO_TIME_MULT,WEAPON_COST_MULT,WEAPON_TIME_MULT} from './catalog';
 initializeApp();
 const db=getFirestore();
@@ -44,4 +44,14 @@ export const getSector=onCall(options,async request=>{
  const player=await stateRef(uid).get();if(!player.data()?.home)throw new HttpsError('failed-precondition','JOIN_WORLD_REQUIRED');
  let q=cells(cx,cy).orderBy(FieldPath.documentId()).limit(101);if(typeof after==='string')q=q.startAfter(after);
  const page=await q.get(),docs=page.docs.slice(0,100);return {realm:REALM,cx,cy,nodes:nodes(cx,cy),castles:docs.map(d=>({x:d.get('x'),y:d.get('y'),kind:'CASTLE'})),nextCursor:page.size>100?docs[docs.length-1].id:null,serverTimeMs:Date.now()};
+});
+
+export const previewGameAction=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['action','expectedRevision']);
+ if(typeof data.expectedRevision!=='number'||!Number.isSafeInteger(data.expectedRevision)||data.expectedRevision<0)throw new HttpsError('invalid-argument','INVALID_REVISION');
+ let action:Action;try{action=parseAction(data.action);}catch(e){if(e instanceof GameError)throw new HttpsError('invalid-argument',e.reason);throw e;}
+ const doc=await stateRef(uid).get(),now=Date.now();
+ if(!doc.exists||doc.data()?.schemaVersion!==2)throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+ try{const state=migrate(doc.data(),now);if(state.revision!==data.expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
+ return {serverTimeMs:now,...previewAction(state,action,now)};}catch(e){return rethrow(e);}
 });
