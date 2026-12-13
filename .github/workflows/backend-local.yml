@@ -1,4 +1,4 @@
-name: BTT Backend Android Bridge (Local Emulator)
+name: BTT Backend Deep Strategy (Local Emulator)
 on:
   workflow_dispatch:
 permissions:
