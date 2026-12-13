@@ -282,7 +282,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val scroll = ScrollView(this).apply { isFillViewport = true }
         column.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8),dp(8),dp(8),dp(8)); gravity = Gravity.CENTER_HORIZONTAL }
-        scroll.addView(body,ScrollView.LayoutParams(-1,-2))
+        scroll.addView(body,FrameLayout.LayoutParams(-1,-2))
         if (icon != 0) body.addView(ImageView(this).apply { setImageResource(icon); scaleType=ImageView.ScaleType.FIT_CENTER },LinearLayout.LayoutParams(-1,dp(if(icon in heroPortraits) 215 else 94)))
         if (detail.isNotBlank()) body.addView(TextView(this).apply { text=detail; textSize=14f; gravity=Gravity.CENTER; setTextColor(0xFFFFE6AD.toInt()); setPadding(dp(10),dp(9),dp(10),dp(9)); setBackgroundResource(R.drawable.hall_panel) },LinearLayout.LayoutParams(-1,-2))
         extra?.let { body.addView(it,LinearLayout.LayoutParams(-1,dp(300))) }
