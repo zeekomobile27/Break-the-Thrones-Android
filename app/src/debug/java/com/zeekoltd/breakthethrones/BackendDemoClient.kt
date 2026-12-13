@@ -1,0 +1,95 @@
+package com.zeekoltd.breakthethrones
+
+import android.os.SystemClock
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.UUID
+
+/** Debug source set only. No production Firebase SDK, credentials, GameState or cloud save access. */
+class BackendDemoClient {
+    class ApiError(val status: String, message: String) : IOException(message)
+    data class Snapshot(val state: JSONObject, val serverMs: Long, val receivedElapsedMs: Long) {
+        val revision: Long get() = state.getLong("revision")
+        fun remainingMs(deadline: Long): Long = (deadline - serverMs - (SystemClock.elapsedRealtime() - receivedElapsedMs)).coerceAtLeast(0)
+    }
+    data class Pending(val operationId: String, val revision: Long, val actionJson: String) {
+        fun request() = JSONObject().put("operationId", operationId).put("expectedRevision", revision).put("action", JSONObject(actionJson))
+    }
+    private var token: String? = null
+    private var uid: String? = null
+    private var current: Snapshot? = null
+    private var pending: Pending? = null
+
+    // All calls are serialized and intended for a worker thread. Tokens stay in memory only.
+    @Synchronized fun signInNewDemo(): String {
+        check(pending == null) { "Resolve pending operation before switching account" }
+        val result = post("http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key", JSONObject().put("returnSecureToken", true), null)
+        token = result.getString("idToken")
+        uid = result.getString("localId")
+        current = null
+        return uid!!
+    }
+    @Synchronized fun snapshot(): Snapshot? = current?.let { it.copy(state = JSONObject(it.state.toString())) }
+    @Synchronized fun sync(): Snapshot {
+        accept(call("syncState", JSONObject())); return snapshot()!!
+    }
+    @Synchronized fun catalog(): JSONObject = call("getCatalog", JSONObject())
+    @Synchronized fun join(): Snapshot {
+        check(pending == null); accept(call("joinWorld", JSONObject())); return snapshot()!!
+    }
+    @Synchronized fun sector(cx: Int, cy: Int, after: String? = null): JSONObject = call("getSector", JSONObject().put("cx", cx).put("cy", cy).put("after", after ?: JSONObject.NULL))
+    @Synchronized fun preview(action: JSONObject): JSONObject {
+        check(pending == null)
+        return call("previewGameAction", JSONObject().put("action", JSONObject(action.toString())).put("expectedRevision", requireNotNull(current).revision))
+    }
+    @Synchronized fun execute(action: JSONObject): JSONObject {
+        check(pending == null) { "Retry existing operation first" }
+        pending = Pending(UUID.randomUUID().toString(), requireNotNull(current).revision, action.toString())
+        return retryPending()
+    }
+    @Synchronized fun hasPending(): Boolean = pending != null
+    @Synchronized fun retryPending(): JSONObject {
+        val request = requireNotNull(pending).request()
+        try {
+            val response = call("gameAction", request)
+            accept(response)
+            pending = null
+            return response
+        } catch (e: ApiError) {
+            // Only definite server rejections permit a new operation ID. Transport/unknown errors keep it.
+            if (e.status in setOf("INVALID_ARGUMENT", "FAILED_PRECONDITION", "ABORTED", "ALREADY_EXISTS")) pending = null
+            throw e
+        }
+    }
+    private fun accept(result: JSONObject) {
+        val state = result.getJSONObject("state")
+        check(state.getInt("schemaVersion") == 2)
+        val rev = state.getLong("revision")
+        check(rev >= (current?.revision ?: 0L)) { "Stale state" }
+        current = Snapshot(JSONObject(state.toString()), result.getLong("serverTimeMs"), SystemClock.elapsedRealtime())
+    }
+    private fun call(name: String, data: JSONObject): JSONObject {
+        check(name in setOf("syncState", "getCatalog", "joinWorld", "getSector", "previewGameAction", "gameAction"))
+        return post("http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name", JSONObject().put("data", data), requireNotNull(token)).getJSONObject("result")
+    }
+    private fun post(address: String, body: JSONObject, bearer: String?): JSONObject {
+        val conn = URL(address).openConnection() as HttpURLConnection
+        try {
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 10000; conn.readTimeout = 30000
+            conn.requestMethod = "POST"; conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            bearer?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val input = (if (code in 200..299) conn.inputStream else conn.errorStream) ?: throw IOException("HTTP $code")
+            val result = input.bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
+            val error = result.optJSONObject("error")
+            if (error != null) throw ApiError(error.optString("status", "UNKNOWN"), error.optString("message", "API error"))
+            if (code !in 200..299) throw IOException("HTTP $code")
+            return result
+        } finally { conn.disconnect() }
+    }
+}
