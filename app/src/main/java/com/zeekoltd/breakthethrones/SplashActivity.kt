@@ -38,6 +38,11 @@ class SplashActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (BuildConfig.BTT_OFFLINE_PREVIEW) {
+            startActivity(Intent(this, OfflineStrategyActivity::class.java))
+            finish()
+            return
+        }
 
         binding = ActivitySplashBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -81,7 +86,7 @@ class SplashActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         EdgeToEdgeImmersive.apply(this)
-        if (updateCheckCompleted && !updateFlowActive && !skipUpdateResumeAfterResult && !isFinishing && !isDestroyed) {
+        if (!BuildConfig.BTT_OFFLINE_PREVIEW && updateCheckCompleted && !updateFlowActive && !skipUpdateResumeAfterResult && !isFinishing && !isDestroyed) {
             PlayUpdateFlow.resume(this, updateLauncher) { updateFlowActive = true }
         }
     }
