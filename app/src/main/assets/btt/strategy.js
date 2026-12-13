@@ -1,0 +1,690 @@
+(function(g){'use strict';
+if(!g.structuredClone)g.structuredClone=x=>JSON.parse(JSON.stringify(x));
+if(!Object.fromEntries)Object.fromEntries=xs=>{const o={};for(const [k,v] of xs)o[k]=v;return o;};
+const mods={"./catalog":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.GOLD_SHOP = exports.WEAPON_TIME_MULT = exports.WEAPON_COST_MULT = exports.HERO_TIME_MULT = exports.HERO_COST_MULT = exports.HERO_RARITIES = exports.ITEMS = exports.RESEARCH = exports.SKINS = exports.HERO_SHARDS = exports.TROOPS = exports.BUILDINGS = exports.RULESET = void 0;
+exports.has = has;
+// GDD v0.1: provisional, original demo balance. Stable Android identifiers retained.
+exports.RULESET = 'gdd-0.2-strategy-demo';
+exports.BUILDINGS = { CASTLE: [2500, 2000, 800, 180], FARM_1: [800, 500, 100, 90], MINE_1: [900, 600, 150, 120], GOLD_1: [1100, 850, 200, 150], BARRACKS_1: [1400, 1000, 250, 150], BARRACKS_2: [1600, 1200, 300, 180], HOSPITAL: [1000, 800, 200, 120], ARCHERY_RANGE: [1500, 1100, 280, 165], ROYAL_CAMP: [1800, 1400, 400, 240] };
+exports.TROOPS = { INFANTRY: [40, 25, 0, 12, 4], CAVALRY: [55, 35, 0, 15, 5], ARCHER: [45, 30, 0, 13, 4], SIEGE: [65, 50, 5, 20, 6] };
+exports.HERO_SHARDS = [10, 20, 30, 50, 80, 100, 150, 200, 250, 350];
+exports.SKINS = { DEFAULT: [0, 0, 0, 0, 0, 0, 0], AMETHYST: [2000000, 5, 5, 0, 0, 0, 0], EMERALD: [4000000, 0, 0, 8, 0, 8, 0], INFERNO: [6000000, 0, 0, 0, 0, 0, 10], LUNAR: [8000000, 0, 0, 0, 12, 0, 0], COSMIC: [10000000, 0, 15, 15, 15, 5, 0] }; // price, build, wheat, iron, gold, healing, cavalry
+exports.RESEARCH = ['ECONOMY', 'CONSTRUCTION', 'TRAINING'];
+exports.ITEMS = { SPEED_5M: 300000, SPEED_15M: 900000, SPEED_30M: 1800000, SPEED_1H: 3600000, SPEED_2H: 7200000, SPEED_8H: 28800000, SHIELD_8H: 28800000, SHIELD_24H: 86400000, SHIELD_3D: 259200000, SHIELD_7D: 604800000, XP_BOOK: 100, FORGE_MATERIAL: 1, HERO_XP_BOOK: 250, VIP_1H: 3600000, VIP_8H: 28800000, VIP_24H: 86400000, VIP_3D: 259200000, VIP_7D: 604800000, VIP_30D: 2592000000, DEVELOPMENT_MEDAL: 1, REFINE_MATERIAL: 1, SPEED_BUILD_15M: 900000, SPEED_TRAIN_15M: 900000, SPEED_HEAL_15M: 900000, SPEED_RESEARCH_15M: 900000, SPEED_PROMOTE_15M: 900000 };
+function has(obj, key) { return typeof key === 'string' && Object.prototype.hasOwnProperty.call(obj, key); }
+exports.HERO_RARITIES = ["COMMON", "COMMON", "COMMON", "RARE", "RARE", "RARE", "LEGENDARY", "LEGENDARY", "EPIC", "MYTHIC"];
+exports.HERO_COST_MULT = [1, 1, 1, 3, 3, 3, 8, 8, 5, 12];
+exports.HERO_TIME_MULT = [1, 1, 1, 2, 2, 2, 4, 4, 3, 5];
+exports.WEAPON_COST_MULT = [3, 3, 8, 8];
+exports.WEAPON_TIME_MULT = [2, 2, 4, 4];
+// Prices in fictional gold only; provisional free-play catalog, no billing.
+exports.GOLD_SHOP = { VIP_1H: 1000, VIP_8H: 6000, VIP_24H: 16000, VIP_3D: 45000, VIP_7D: 100000, VIP_30D: 400000, SHIELD_8H: 5000, SHIELD_24H: 12000, SHIELD_3D: 30000, SHIELD_7D: 65000, SPEED_BUILD_15M: 2000, SPEED_TRAIN_15M: 1500, SPEED_HEAL_15M: 1000, SPEED_RESEARCH_15M: 1800, SPEED_PROMOTE_15M: 1500, HERO_XP_BOOK: 750, FORGE_MATERIAL: 3000, REFINE_MATERIAL: 2500 };
+
+},
+"./world":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.distance = exports.tileKey = exports.chunkKey = exports.validChunk = exports.validCoord = exports.REALM = exports.CHUNK_COUNT = exports.CHUNK_SIZE = exports.WORLD_SIZE = void 0;
+exports.nodes = nodes;
+exports.nodeById = nodeById;
+exports.reserved = reserved;
+exports.candidate = candidate;
+exports.expeditionQuote = expeditionQuote;
+// Original fictional world, isolated emulator only. All positions are game coordinates.
+exports.WORLD_SIZE = 1000, exports.CHUNK_SIZE = 32, exports.CHUNK_COUNT = Math.ceil(exports.WORLD_SIZE / exports.CHUNK_SIZE);
+exports.REALM = 'demo-realm-1';
+const validCoord = (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < exports.WORLD_SIZE;
+exports.validCoord = validCoord;
+const validChunk = (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < exports.CHUNK_COUNT;
+exports.validChunk = validChunk;
+const chunkKey = (x, y) => `${x}_${y}`;
+exports.chunkKey = chunkKey;
+const tileKey = (x, y) => `${x}_${y}`;
+exports.tileKey = tileKey;
+function nodes(cx, cy) {
+    if (!(0, exports.validChunk)(cx) || !(0, exports.validChunk)(cy))
+        throw new Error('INVALID_CHUNK');
+    const result = [];
+    for (let i = 0; i < 3; i++) {
+        const x = cx * 32 + 1 + i * 2, y = cy * 32 + 1 + i * 2;
+        if (!(0, exports.validCoord)(x) || !(0, exports.validCoord)(y))
+            continue;
+        const resource = ['wheat', 'iron', 'gold'][i];
+        result.push({ x, y, id: `${cx}_${cy}_${i}`, resource, amount: resource === 'gold' ? 100 : 300 });
+    }
+    return result;
+}
+function nodeById(id) { if (typeof id !== 'string' || !/^\d{1,2}_\d{1,2}_[0-2]$/.test(id))
+    return; const [x, y] = id.split('_').map(Number); if (!(0, exports.validChunk)(x) || !(0, exports.validChunk)(y))
+    return; return nodes(x, y).find(n => n.id === id); }
+function reserved(x, y) { return nodes(Math.floor(x / 32), Math.floor(y / 32)).some(n => n.x === x && n.y === y); }
+// Bounded deterministic probing; 7919 is coprime with 1,000,000.
+function candidate(seed, i) { const k = ((seed >>> 0) + i * 7919) % 1000000; return { x: k % 1000, y: Math.floor(k / 1000) }; }
+const distance = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+exports.distance = distance;
+function expeditionQuote(home, id) { const n = nodeById(id); if (!n || home.realm !== exports.REALM || !(0, exports.validCoord)(home.x) || !(0, exports.validCoord)(home.y) || (0, exports.distance)(home, n) > 64)
+    return undefined; const travelMs = Math.max(1, (0, exports.distance)(home, n)) * 10000; return { node: n, travelMs, roundTripMs: 2 * travelMs + 60000 }; }
+
+},
+"./rewards":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.MILESTONES = void 0;
+// Fixed one-time milestones, no paid/random rewards and no client-supplied quantities.
+exports.MILESTONES = { CASTLE_2: { castle: 2, hero: 2, shards: 20, item: 'SPEED_5M', count: 2 }, CASTLE_5: { castle: 5, hero: 3, shards: 30, item: 'FORGE_MATERIAL', count: 1 }, CASTLE_10: { castle: 10, hero: 4, shards: 50, item: 'XP_BOOK', count: 3 }, CASTLE_15: { castle: 15, hero: 5, shards: 80, item: 'SHIELD_8H', count: 1 }, CASTLE_20: { castle: 20, hero: 6, shards: 100, item: 'FORGE_MATERIAL', count: 1 }, CASTLE_25: { castle: 25, hero: 7, shards: 150, item: 'SPEED_1H', count: 2 }, CASTLE_30: { castle: 30, hero: 8, shards: 200, item: 'SHIELD_24H', count: 1 } };
+
+},
+"./strategy":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.VIP_THRESHOLDS = exports.HERO_SPECIALTIES = exports.TROOP_BASE_STATS = exports.TROOP_BUILDING = exports.CASTLE_TIME_ANCHORS = void 0;
+exports.castleSeconds = castleSeconds;
+exports.prerequisites = prerequisites;
+exports.troopStats = troopStats;
+exports.vipLevel = vipLevel;
+exports.heroStats = heroStats;
+exports.modifiers = modifiers;
+exports.camp = camp;
+exports.derived = derived;
+const catalog_1 = require("./catalog");
+// Provisional GDD 0.2 rules. Percentages are additive and capped per property.
+exports.CASTLE_TIME_ANCHORS = [[2, 600], [3, 1200], [4, 2400], [5, 3600], [10, 21600], [15, 86400], [20, 259200], [25, 604800], [30, 1814400]];
+exports.TROOP_BUILDING = { INFANTRY: 'BARRACKS_1', CAVALRY: 'BARRACKS_2', ARCHER: 'ARCHERY_RANGE', SIEGE: 'BARRACKS_2' };
+exports.TROOP_BASE_STATS = { INFANTRY: [10, 13, 18, 8, 12], CAVALRY: [14, 9, 15, 14, 10], ARCHER: [15, 7, 12, 10, 10], SIEGE: [17, 6, 14, 5, 20] };
+exports.HERO_SPECIALTIES = ['ECONOMY', 'INFANTRY', 'CAVALRY', 'ARCHER', 'CONSTRUCTION', 'HEAL', 'TRAINING', 'RESEARCH', 'CAMP', 'ECONOMY'];
+exports.VIP_THRESHOLDS = [0, 100, 300, 600, 1000, 1600, 2400, 3400, 4700, 6300, 8200, 10500, 13200, 16300, 20000];
+function castleSeconds(target) { for (let i = 1; i < exports.CASTLE_TIME_ANCHORS.length; i++) {
+    const [a, x] = exports.CASTLE_TIME_ANCHORS[i - 1], [b, y] = exports.CASTLE_TIME_ANCHORS[i];
+    if (target <= b)
+        return Math.ceil(x * (y / x) ** ((target - a) / (b - a)));
+} return 1814400; }
+function prerequisites(b, target) { if (b !== 'CASTLE')
+    return { buildings: { CASTLE: target }, research: 0, medals: 0 }; const level = Math.max(1, target - 2); const buildings = {}; if (target >= 3)
+    buildings.FARM_1 = level; if (target >= 4)
+    buildings.MINE_1 = level; if (target >= 5)
+    buildings.ROYAL_CAMP = level; if (target >= 10) {
+    buildings.GOLD_1 = level;
+    buildings.ARCHERY_RANGE = level;
+} if (target >= 15)
+    buildings.HOSPITAL = level; return { buildings, research: target >= 10 ? Math.floor(target / 2) : 0, medals: target >= 15 ? 1 : 0 }; }
+function troopStats(t, tier) { const [attack, defense, health, speed, load] = exports.TROOP_BASE_STATS[t], n = tier - 1; return { attack: Math.round(attack * 1.22 ** n), defense: Math.round(defense * 1.22 ** n), health: Math.round(health * 1.22 ** n), speed, load: Math.round(load * 1.12 ** n), power: Math.round(catalog_1.TROOPS[t][4] * 1.26 ** n) }; }
+function vipLevel(points) { return exports.VIP_THRESHOLDS.filter(p => p <= points).length; }
+function heroStats(s, id) { var _a; const h = s.heroes[String(id)]; if (!(h === null || h === void 0 ? void 0 : h.unlocked))
+    return null; const rarity = [1, 1, 1, 1.2, 1.2, 1.2, 1.5, 1.5, 1.35, 1.65][id - 1]; const mult = rarity * (1 + (h.level - 1) * .035) * (1 + (h.stars - 1) * .18); const w = s.equippedHero === id && s.equippedWeapon ? s.weapons[String(s.equippedWeapon)] : null; const weapon = (w === null || w === void 0 ? void 0 : w.owned) ? w.level + ((_a = w.refine) !== null && _a !== void 0 ? _a : 0) * 5 : 0; return { specialty: exports.HERO_SPECIALTIES[id - 1], health: Math.round(1000 * mult + weapon * 12), attack: Math.round(100 * mult + weapon * 3), defense: Math.round(80 * mult + weapon * 2), skill: h.skill }; }
+function modifiers(s, now) {
+    var _a, _b;
+    const sources = [];
+    const add = (source, property, value) => { if (value > 0)
+        sources.push({ source, property, value }); };
+    const skin = catalog_1.SKINS[s.activeSkin];
+    add('SKIN', 'BUILD', skin[1]);
+    add('SKIN', 'WHEAT', skin[2]);
+    add('SKIN', 'IRON', skin[3]);
+    add('SKIN', 'GOLD', skin[4]);
+    add('SKIN', 'HEAL', skin[5]);
+    add('SKIN', 'CAVALRY', skin[6]);
+    for (const k of ['WHEAT', 'IRON', 'GOLD']) {
+        add('RESEARCH', k, s.research.ECONOMY * 2);
+        add('COMMANDER', k, s.commander.skills.ECONOMY);
+    }
+    add('RESEARCH', 'BUILD', s.research.CONSTRUCTION * 2);
+    add('COMMANDER', 'BUILD', s.commander.skills.CONSTRUCTION);
+    add('RESEARCH', 'TRAIN', s.research.TRAINING * 2);
+    add('COMMANDER', 'TRAIN', s.commander.skills.TRAINING);
+    add('RESEARCH', 'CAMP', s.research.TRAINING);
+    const h = heroStats(s, s.equippedHero);
+    if (h) {
+        const v = Math.floor(s.heroes[String(s.equippedHero)].level / 5) + s.heroes[String(s.equippedHero)].stars * 2 + h.skill * 2;
+        if (h.specialty === 'ECONOMY') {
+            for (const k of ['WHEAT', 'IRON', 'GOLD'])
+                add('HERO', k, v);
+        }
+        else
+            add('HERO', (_a = { CONSTRUCTION: 'BUILD', TRAINING: 'TRAIN' }[h.specialty]) !== null && _a !== void 0 ? _a : h.specialty, v);
+        const w = s.weapons[String(s.equippedWeapon)];
+        if (w === null || w === void 0 ? void 0 : w.owned) {
+            const prop = ['INFANTRY', 'CAVALRY', 'INFANTRY', 'ARCHER'][s.equippedWeapon - 1];
+            add('WEAPON', prop, Math.ceil(w.level / 2) + ((_b = w.refine) !== null && _b !== void 0 ? _b : 0) * 2);
+        }
+    }
+    if (s.vip.activeUntilMs > now) {
+        const l = vipLevel(s.vip.points);
+        for (const k of ['WHEAT', 'IRON', 'GOLD'])
+            add('VIP', k, Math.min(l, 3) * 2);
+        if (l >= 4)
+            add('VIP', 'BUILD', Math.min(l - 3, 3) * 3);
+        if (l >= 7) {
+            add('VIP', 'TRAIN', Math.min(l - 6, 3) * 3);
+            add('VIP', 'HEAL', Math.min(l - 6, 3) * 2);
+        }
+        if (l >= 10)
+            add('VIP', 'CAMP', Math.min(l - 9, 6) * 2);
+    }
+    const totals = { BUILD: 0, TRAIN: 0, HEAL: 0, RESEARCH: 0, WHEAT: 0, IRON: 0, GOLD: 0, CAMP: 0, INFANTRY: 0, CAVALRY: 0, ARCHER: 0 };
+    for (const x of sources)
+        totals[x.property] = Math.min(100, totals[x.property] + x.value);
+    return { sources, totals };
+}
+function camp(s, now) { const n = s.buildings.ROYAL_CAMP - 1; const capacity = Math.floor((1000 + 500 * n + 100 * n * n) * (100 + modifiers(s, now).totals.CAMP) / 100); let occupied = 0, reserved = 0; for (const t of Object.values(s.troops))
+    occupied += t.available + t.wounded; for (const j of s.jobs) {
+    if (j.kind === 'TRAIN')
+        reserved += j.amount;
+    else if (j.kind === 'HEAL' || j.kind === 'PROMOTE')
+        occupied += j.amount;
+} return { capacity, occupied, reserved, free: Math.max(0, capacity - occupied - reserved) }; }
+function derived(s, now) { var _a; const m = modifiers(s, now); let troopPower = 0; for (const [key, v] of Object.entries(s.troops)) {
+    const [t, tier] = key.split(':');
+    troopPower += troopStats(t, Number(tier)).power * (v.available + v.wounded);
+} for (const j of s.jobs)
+    if (j.kind === 'HEAL' || j.kind === 'PROMOTE') {
+        const [t, tier] = ((_a = j.source) !== null && _a !== void 0 ? _a : j.target).split(':');
+        troopPower += troopStats(t, Number(tier)).power * j.amount;
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(Object.assign(Object.assign({}, s), { equippedWeapon: 0 }), Number(k)); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => { var _a; return a + (w.owned ? w.level * 50 + ((_a = w.refine) !== null && _a !== void 0 ? _a : 0) * 100 : 0); }, 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0), skins: s.skins.length * 100 }; return { heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+
+},
+"./engine":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.isBuilding = exports.GameError = exports.RULESET = exports.BUILDINGS = void 0;
+exports.initialState = initialState;
+exports.migrate = migrate;
+exports.quote = quote;
+exports.settle = settle;
+exports.parseAction = parseAction;
+exports.applyAction = applyAction;
+exports.startUpgrade = startUpgrade;
+exports.previewAction = previewAction;
+const strategy_1 = require("./strategy");
+const world_1 = require("./world");
+const rewards_1 = require("./rewards");
+const catalog_1 = require("./catalog");
+Object.defineProperty(exports, "BUILDINGS", { enumerable: true, get: function () { return catalog_1.BUILDINGS; } });
+Object.defineProperty(exports, "RULESET", { enumerable: true, get: function () { return catalog_1.RULESET; } });
+const KEYS = ['wheat', 'iron', 'gold'];
+const zero = () => ({ wheat: 0, iron: 0, gold: 0 });
+const MAX_BALANCE = 1000000000000;
+class GameError extends Error {
+    constructor(reason) {
+        super(reason);
+        this.reason = reason;
+    }
+}
+exports.GameError = GameError;
+function need(ok, reason) { if (!ok)
+    throw new GameError(reason); }
+const isBuilding = (v) => (0, catalog_1.has)(catalog_1.BUILDINGS, v);
+exports.isBuilding = isBuilding;
+const freshLevels = () => ({ ECONOMY: 0, CONSTRUCTION: 0, TRAINING: 0 });
+function initialState(now = 0) { return { schemaVersion: 2, ruleset: catalog_1.RULESET, revision: 0, resources: { wheat: 10000, iron: 10000, gold: 5000 }, buildings: { CASTLE: 1, FARM_1: 1, MINE_1: 1, GOLD_1: 1, BARRACKS_1: 1, BARRACKS_2: 1, HOSPITAL: 1, ARCHERY_RANGE: 1, ROYAL_CAMP: 1 }, jobs: [], production: { atMs: now, pending: zero(), remainder: zero() }, troops: {}, commander: { level: 1, xp: 0, skills: freshLevels(), points: 0 }, heroes: Object.fromEntries(catalog_1.HERO_SHARDS.map((_, i) => [String(i + 1), { level: 1, stars: i === 0 ? 1 : 0, shards: 0, xp: 0, unlocked: i === 0, skill: 0 }])), weapons: Object.fromEntries([1, 2, 3, 4].map(i => [String(i), { level: 1, owned: false }])), equippedHero: 0, equippedWeapon: 0, skins: ['DEFAULT'], activeSkin: 'DEFAULT', research: freshLevels(), inventory: Object.fromEntries(Object.keys(catalog_1.ITEMS).map(k => [k, 0])), shieldUntilMs: 0, vip: { points: 0, activeUntilMs: 0 }, completionLog: [] }; }
+// Only previous isolated demo snapshots can be migrated; never import Android or production balances.
+function migrate(raw, now) { var _a, _b; const old = raw; need(old && typeof old === 'object', 'INVALID_STATE'); if (old.schemaVersion === 2) {
+    if (old.ruleset === catalog_1.RULESET)
+        return old;
+    need(old.ruleset === 'gdd-0.1-economy-demo', 'UNSUPPORTED_RULESET');
+    const n = structuredClone(old);
+    n.ruleset = catalog_1.RULESET;
+    n.buildings.ARCHERY_RANGE = 1;
+    n.buildings.ROYAL_CAMP = 1;
+    n.vip = { points: 0, activeUntilMs: 0 };
+    n.completionLog = [];
+    n.inventory = Object.assign(Object.assign({}, initialState(now).inventory), n.inventory);
+    n.revision++;
+    return n;
+} need(old.schemaVersion === 1 && old.ruleset === 'gdd-0.1', 'UNSUPPORTED_SCHEMA'); const s = initialState(now); need(Number.isSafeInteger(old.revision) && old.revision >= 0, 'INVALID_REVISION'); s.revision = old.revision + 1; for (const k of KEYS) {
+    need(Number.isSafeInteger((_a = old.resources) === null || _a === void 0 ? void 0 : _a[k]) && old.resources[k] >= 0 && old.resources[k] <= MAX_BALANCE, 'INVALID_BALANCE');
+    s.resources[k] = old.resources[k];
+} for (const k of Object.keys(catalog_1.BUILDINGS)) {
+    if (k === 'ARCHERY_RANGE' || k === 'ROYAL_CAMP')
+        continue;
+    need(Number.isInteger((_b = old.buildings) === null || _b === void 0 ? void 0 : _b[k]) && old.buildings[k] >= 1 && old.buildings[k] <= 30, 'INVALID_BUILDING');
+    s.buildings[k] = old.buildings[k];
+} if (old.job) {
+    const j = old.job;
+    need((0, exports.isBuilding)(j.building) && j.fromLevel === s.buildings[j.building] && j.toLevel === j.fromLevel + 1 && j.toLevel <= 30 && Number.isSafeInteger(j.startsAtMs) && Number.isSafeInteger(j.endsAtMs) && j.endsAtMs >= j.startsAtMs && typeof j.id === 'string', 'INVALID_LEGACY_JOB');
+    s.jobs.push({ id: j.id, kind: 'BUILD', target: j.building, amount: 1, startsAtMs: j.startsAtMs, endsAtMs: j.endsAtMs, ruleset: 'gdd-0.1', cost: j.cost });
+} return s; }
+function add(s, c) { for (const k of KEYS)
+    need(Number.isSafeInteger(c[k]) && c[k] >= 0 && s.resources[k] + c[k] <= MAX_BALANCE, 'BALANCE_LIMIT'); for (const k of KEYS)
+    s.resources[k] += c[k]; }
+function pay(s, c) { for (const k of KEYS)
+    need(Number.isSafeInteger(c[k]) && c[k] >= 0 && s.resources[k] >= c[k], 'INSUFFICIENT_RESOURCES'); for (const k of KEYS)
+    s.resources[k] -= c[k]; }
+function cost(wheat, iron, gold) { return { wheat, iron, gold }; }
+function quote(b, level) { need((0, exports.isBuilding)(b) && Number.isInteger(level) && level >= 1 && level < 30, 'LEVEL_LIMIT'); const [w, i, g, t] = catalog_1.BUILDINGS[b], n = level - 1; return { cost: cost(Math.round(w * 1.30 ** n), Math.round(i * 1.30 ** n), Math.round(g * 1.28 ** n)), durationMs: (b === 'CASTLE' ? (0, strategy_1.castleSeconds)(level + 1) : Math.ceil(t * 1.43 ** n)) * 1000 }; }
+function speed(s, kind, target, now) { const m = (0, strategy_1.modifiers)(s, now).totals; return 100 + (kind === 'BUILD' ? m.BUILD : kind === 'TRAIN' || kind === 'PROMOTE' ? m.TRAIN : kind === 'HEAL' ? m.HEAL : kind === 'RESEARCH' ? m.RESEARCH : 0) + (kind === 'TRAIN' && target.startsWith('CAVALRY') ? Math.min(100 - m.TRAIN, m.CAVALRY) : 0); }
+function addXp(s, xp) { s.commander.xp += xp; while (s.commander.level < 100) {
+    const req = Math.round(100 * s.commander.level ** 1.45);
+    if (s.commander.xp < req)
+        break;
+    s.commander.xp -= req;
+    s.commander.level++;
+    s.commander.points++;
+} if (s.commander.level === 100)
+    s.commander.xp = 0; }
+function production(s, until) { const p = s.production; const elapsed = Math.max(0, until - p.atMs); if (!elapsed)
+    return; const levels = [s.buildings.FARM_1, s.buildings.MINE_1, s.buildings.GOLD_1]; const m = (0, strategy_1.modifiers)(s, p.atMs).totals; const den = 360000000; for (let i = 0; i < 3; i++) {
+    const k = KEYS[i];
+    const rate = (i === 2 ? 150 : 300) * levels[i] * (100 + m[['WHEAT', 'IRON', 'GOLD'][i]]);
+    const cap = levels[i] * 5000;
+    const room = cap - p.pending[k];
+    if (room <= 0 || elapsed >= Math.ceil((room * den - p.remainder[k]) / rate)) {
+        p.pending[k] = cap;
+        p.remainder[k] = 0;
+    }
+    else {
+        const amount = elapsed * rate + p.remainder[k];
+        p.pending[k] += Math.floor(amount / den);
+        p.remainder[k] = amount % den;
+    }
+} p.atMs = until; }
+function stack(s, target) { var _a; return (_a = s.troops[target]) !== null && _a !== void 0 ? _a : (s.troops[target] = { available: 0, wounded: 0 }); }
+function complete(s, j) { switch (j.kind) {
+    case 'BUILD':
+        need((0, exports.isBuilding)(j.target) && s.buildings[j.target] < 30, 'STATE_INCONSISTENT');
+        s.buildings[j.target]++;
+        addXp(s, 400 * s.buildings[j.target]);
+        s.vip.points += 20 * s.buildings[j.target];
+        break;
+    case 'TRAIN':
+    case 'PROMOTE':
+    case 'HEAL':
+        stack(s, j.target).available += j.amount;
+        addXp(s, Math.min(j.amount, 1000));
+        break;
+    case 'HERO':
+        s.heroes[j.target].level++;
+        addXp(s, 100);
+        break;
+    case 'WEAPON':
+        s.weapons[j.target].level++;
+        addXp(s, 100);
+        break;
+    case 'RESEARCH':
+        s.research[j.target]++;
+        addXp(s, 100);
+        break;
+    case 'EXPLORE': {
+        const e = s.expedition;
+        need(e && e.id === j.id, 'STATE_INCONSISTENT');
+        const amount = Math.min(e.amount, MAX_BALANCE - s.resources[e.resource]);
+        s.resources[e.resource] += amount;
+        s.lastExpedition = { id: e.id, resource: e.resource, amount, endsAtMs: j.endsAtMs };
+        delete s.expedition;
+        addXp(s, 20);
+        break;
+    }
+} }
+function produceThrough(s, until) { const expiry = s.vip.activeUntilMs; if (expiry > s.production.atMs && expiry < until)
+    production(s, expiry); production(s, until); }
+function advance(s, now) { need(Number.isSafeInteger(now) && now >= 0, 'INVALID_TIME'); now = Math.max(now, s.production.atMs); const due = s.jobs.filter(j => j.endsAtMs <= now).sort((a, b) => a.endsAtMs - b.endsAtMs || a.id.localeCompare(b.id)); for (const j of due) {
+    produceThrough(s, Math.max(j.endsAtMs, s.production.atMs));
+    complete(s, j);
+    s.completionLog.push({ id: j.id, kind: j.kind, target: j.target, atMs: j.endsAtMs });
+    s.completionLog = s.completionLog.slice(-32);
+} s.jobs = s.jobs.filter(j => j.endsAtMs > now); produceThrough(s, now); }
+function settle(state, now) { if (!state.jobs.some(j => j.endsAtMs <= now) && !(state.vip.activeUntilMs > state.production.atMs && state.vip.activeUntilMs <= now) && now - state.production.atMs < 60000)
+    return state; const s = structuredClone(state); advance(s, now); s.revision++; return s; }
+const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
+function fields(a, names) { need(Object.keys(a).sort().join(',') === ['type', ...names].sort().join(','), 'INVALID_ACTION_FIELDS'); }
+function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'UPGRADE_BUILDING':
+        fields(a, ['building']);
+        need((0, exports.isBuilding)(a.building), 'INVALID_BUILDING');
+        break;
+    case 'COLLECT':
+        fields(a, []);
+        break;
+    case 'TRAIN':
+    case 'HEAL':
+        fields(a, ['troop', 'tier', 'amount']);
+        need((0, catalog_1.has)(catalog_1.TROOPS, a.troop) && int(a.tier, 1, 10) && int(a.amount, 1, 10000), 'INVALID_TROOPS');
+        break;
+    case 'PROMOTE':
+        fields(a, ['troop', 'tier', 'amount']);
+        need((0, catalog_1.has)(catalog_1.TROOPS, a.troop) && int(a.tier, 1, 9) && int(a.amount, 1, 10000), 'INVALID_TROOPS');
+        break;
+    case 'VIP_ACTIVATE':
+        fields(a, ['item']);
+        need((0, catalog_1.has)(catalog_1.ITEMS, a.item) && a.item.startsWith('VIP_'), 'INVALID_VIP');
+        break;
+    case 'HERO_XP':
+        fields(a, ['hero']);
+        need(int(a.hero, 1, 10), 'INVALID_HERO');
+        break;
+    case 'CLAIM_SUPPLY':
+        fields(a, []);
+        break;
+    case 'BUY_ITEM':
+        fields(a, ['item', 'amount']);
+        need((0, catalog_1.has)(catalog_1.GOLD_SHOP, a.item) && int(a.amount, 1, 100), 'INVALID_SHOP_ITEM');
+        break;
+    case 'CANCEL_JOB':
+        fields(a, ['jobId']);
+        need(typeof a.jobId === 'string' && a.jobId.length <= 80, 'INVALID_JOB');
+        break;
+    case 'REFINE_WEAPON':
+        fields(a, ['weapon']);
+        need(int(a.weapon, 1, 4), 'INVALID_WEAPON');
+        break;
+    case 'BUY_SKIN':
+    case 'EQUIP_SKIN':
+        fields(a, ['skin']);
+        need((0, catalog_1.has)(catalog_1.SKINS, a.skin), 'INVALID_SKIN');
+        break;
+    case 'RECRUIT_HERO':
+    case 'UPGRADE_HERO':
+    case 'STAR_HERO':
+    case 'HERO_SKILL':
+    case 'EQUIP_HERO':
+        fields(a, ['hero']);
+        need(int(a.hero, a.type === 'EQUIP_HERO' ? 0 : 1, 10), 'INVALID_HERO');
+        break;
+    case 'CRAFT_WEAPON':
+    case 'UPGRADE_WEAPON':
+    case 'EQUIP_WEAPON':
+        fields(a, ['weapon']);
+        need(int(a.weapon, a.type === 'EQUIP_WEAPON' ? 0 : 1, 4), 'INVALID_WEAPON');
+        break;
+    case 'RESEARCH':
+    case 'COMMANDER_SKILL':
+        fields(a, ['branch']);
+        need(catalog_1.RESEARCH.includes(a.branch), 'INVALID_BRANCH');
+        break;
+    case 'SPEEDUP':
+        fields(a, ['jobId', 'item']);
+        need(typeof a.jobId === 'string' && a.jobId.length <= 80 && (0, catalog_1.has)(catalog_1.ITEMS, a.item) && a.item.startsWith('SPEED_'), 'INVALID_SPEEDUP');
+        break;
+    case 'SHIELD':
+        fields(a, ['item']);
+        need((0, catalog_1.has)(catalog_1.ITEMS, a.item) && a.item.startsWith('SHIELD_'), 'INVALID_SHIELD');
+        break;
+    case 'XP_BOOK':
+        fields(a, []);
+        break;
+    case 'CLAIM_MILESTONE':
+        fields(a, ['milestone']);
+        need((0, catalog_1.has)(rewards_1.MILESTONES, a.milestone), 'INVALID_MILESTONE');
+        break;
+    case 'EXPLORE':
+        fields(a, ['nodeId']);
+        need(typeof a.nodeId === 'string' && /^\d{1,2}_\d{1,2}_[0-2]$/.test(a.nodeId), 'INVALID_NODE');
+        break;
+    default: throw new GameError('UNKNOWN_ACTION');
+} return a; }
+function use(s, i) { need(s.inventory[i] > 0, 'ITEM_NOT_OWNED'); s.inventory[i]--; }
+function job(s, id, kind, target, amount, c, ms, now, source) { const training = (k) => k === 'TRAIN' || k === 'PROMOTE'; need(!s.jobs.some(j => (training(kind) && training(j.kind) && j.target.split(':')[0] === target.split(':')[0]) || j.kind === kind && (kind === 'BUILD' || kind === 'HEAL' || kind === 'RESEARCH' || j.target === target)), 'QUEUE_BUSY'); pay(s, c); s.jobs.push(Object.assign({ id, kind, target, amount, startsAtMs: now, endsAtMs: now + Math.max(1000, Math.ceil(ms * 100 / speed(s, kind, target, now) / 1000) * 1000), ruleset: catalog_1.RULESET, cost: c }, (source ? { source } : {}))); }
+function applyAction(state, raw, id, now) {
+    var _a, _b;
+    const a = parseAction(raw);
+    const s = structuredClone(state);
+    advance(s, now);
+    now = Math.max(now, s.production.atMs);
+    switch (a.type) {
+        case 'UPGRADE_BUILDING': {
+            const b = a.building, l = s.buildings[b];
+            need(b === 'CASTLE' || l < s.buildings.CASTLE, 'CASTLE_LEVEL_REQUIRED');
+            const q = quote(b, l), req = (0, strategy_1.prerequisites)(b, l + 1);
+            for (const [key, level] of Object.entries(req.buildings))
+                need(s.buildings[key] >= level, 'BUILDING_REQUIREMENT:' + key + ':' + level);
+            need(s.research.CONSTRUCTION >= req.research, 'RESEARCH_REQUIREMENTS');
+            if (req.medals) {
+                need(s.inventory.DEVELOPMENT_MEDAL >= req.medals, 'MEDAL_REQUIRED');
+                s.inventory.DEVELOPMENT_MEDAL -= req.medals;
+            }
+            job(s, id, 'BUILD', b, 1, q.cost, q.durationMs, now);
+            break;
+        }
+        case 'COLLECT':
+            add(s, s.production.pending);
+            s.production.pending = zero();
+            break;
+        case 'TRAIN':
+        case 'HEAL': {
+            const t = a.troop, tier = a.tier, n = a.amount;
+            const barracks = strategy_1.TROOP_BUILDING[t];
+            const l = s.buildings[barracks], key = `${t}:${tier}`;
+            const [w, i, g, sec] = catalog_1.TROOPS[t], factor = 1.24 ** (tier - 1);
+            const healing = a.type === 'HEAL';
+            const cap = healing ? s.buildings.HOSPITAL * 500 : l < 5 ? 500 : l < 10 ? 1000 : l < 15 ? 2500 : l < 25 ? 5000 : 10000;
+            need(n <= cap, 'CAPACITY');
+            if (!healing) {
+                need(t !== 'SIEGE', 'SIEGE_NOT_ENABLED');
+                need(l >= 1 + 3 * (tier - 1), 'TIER_LOCKED');
+                need((0, strategy_1.camp)(s, now).free >= n, 'CAMP_CAPACITY');
+            }
+            else {
+                need(stack(s, key).wounded >= n, 'NOT_ENOUGH_WOUNDED');
+                stack(s, key).wounded -= n;
+            }
+            const discount = healing ? 0.4 : 1;
+            job(s, id, healing ? 'HEAL' : 'TRAIN', key, n, cost(Math.ceil(w * factor * discount) * n, Math.ceil(i * factor * discount) * n, Math.ceil(g * factor * discount) * n), Math.ceil(sec * 1.16 ** (tier - 1) * discount) * n * 1000, now);
+            break;
+        }
+        case 'PROMOTE': {
+            const t = a.troop, tier = a.tier, n = a.amount;
+            need(t !== 'SIEGE', 'SIEGE_NOT_ENABLED');
+            const l = s.buildings[strategy_1.TROOP_BUILDING[t]], from = `${t}:${tier}`, to = `${t}:${tier + 1}`;
+            need(l >= 1 + 3 * tier, 'TIER_LOCKED');
+            need(n <= Math.min(10000, l * 500), 'CAPACITY');
+            need(stack(s, from).available >= n, 'NOT_ENOUGH_AVAILABLE');
+            stack(s, from).available -= n;
+            const [w, i, g, sec] = catalog_1.TROOPS[t], delta = 1.24 ** tier - 1.24 ** (tier - 1);
+            job(s, id, 'PROMOTE', to, n, cost(Math.ceil(w * delta) * n, Math.ceil(i * delta) * n, Math.ceil(g * delta) * n), Math.ceil(sec * 1.16 ** tier * .5) * n * 1000, now, from);
+            break;
+        }
+        case 'VIP_ACTIVATE': {
+            const item = a.item;
+            const until = Math.max(now, s.vip.activeUntilMs) + catalog_1.ITEMS[item];
+            need(until <= now + 90 * 86400000, 'VIP_DURATION_LIMIT');
+            use(s, item);
+            s.vip.activeUntilMs = until;
+            break;
+        }
+        case 'HERO_XP': {
+            const h = s.heroes[String(a.hero)];
+            need(h.unlocked && h.level < 100, 'HERO_REQUIREMENTS');
+            need(!s.jobs.some(j => j.kind === 'HERO' && j.target === String(a.hero)), 'QUEUE_BUSY');
+            use(s, 'HERO_XP_BOOK');
+            h.xp += catalog_1.ITEMS.HERO_XP_BOOK;
+            while (h.level < 100 && h.xp >= Math.round(80 * h.level ** 1.5)) {
+                h.xp -= Math.round(80 * h.level ** 1.5);
+                h.level++;
+            }
+            if (h.level === 100)
+                h.xp = 0;
+            break;
+        }
+        case 'BUY_ITEM': {
+            const item = a.item, n = a.amount;
+            pay(s, cost(0, 0, catalog_1.GOLD_SHOP[item] * n));
+            s.inventory[item] += n;
+            break;
+        }
+        case 'CANCEL_JOB': {
+            const j = s.jobs.find(j => j.id === a.jobId);
+            need(j && j.kind !== 'EXPLORE', 'JOB_NOT_FOUND');
+            if (j.kind === 'PROMOTE')
+                stack(s, j.source).available += j.amount;
+            if (j.kind === 'HEAL')
+                stack(s, j.target).wounded += j.amount;
+            add(s, cost(Math.floor(j.cost.wheat / 2), Math.floor(j.cost.iron / 2), Math.floor(j.cost.gold / 2)));
+            s.jobs = s.jobs.filter(x => x.id !== j.id);
+            break;
+        }
+        case 'REFINE_WEAPON': {
+            const w = s.weapons[String(a.weapon)], r = (_a = w.refine) !== null && _a !== void 0 ? _a : 0;
+            need(w.owned && r < 10 && w.level >= 1 + r * 5, 'WEAPON_REQUIREMENTS');
+            use(s, 'REFINE_MATERIAL');
+            w.refine = r + 1;
+            break;
+        }
+        case 'CLAIM_SUPPLY': {
+            const day = Math.floor(now / 86400000);
+            need(s.lastSupplyDay !== day, 'ALREADY_CLAIMED');
+            s.lastSupplyDay = day;
+            const l = s.buildings.CASTLE;
+            s.inventory.HERO_XP_BOOK += 2;
+            s.inventory.FORGE_MATERIAL++;
+            s.inventory.REFINE_MATERIAL++;
+            s.inventory.VIP_1H++;
+            s.inventory.SPEED_5M++;
+            s.inventory.SHIELD_8H++;
+            if (l >= 10)
+                s.inventory.DEVELOPMENT_MEDAL++;
+            for (const h of Object.values(s.heroes))
+                h.shards += 1;
+            s.vip.points += 25;
+            break;
+        }
+        case 'BUY_SKIN':
+        case 'EQUIP_SKIN': {
+            const skin = a.skin;
+            if (!s.skins.includes(skin)) {
+                need(a.type === 'BUY_SKIN', 'SKIN_NOT_OWNED');
+                pay(s, cost(0, 0, catalog_1.SKINS[skin][0]));
+                s.skins.push(skin);
+            }
+            s.activeSkin = skin;
+            break;
+        }
+        case 'RECRUIT_HERO': {
+            const h = s.heroes[String(a.hero)], req = catalog_1.HERO_SHARDS[a.hero - 1];
+            need(!h.unlocked && h.shards >= req, 'HERO_REQUIREMENTS');
+            h.shards -= req;
+            h.unlocked = true;
+            h.stars = 1;
+            break;
+        }
+        case 'UPGRADE_HERO': {
+            const h = s.heroes[String(a.hero)];
+            need(h.unlocked && h.level < 100, 'HERO_REQUIREMENTS');
+            job(s, id, 'HERO', String(a.hero), 1, cost(0, 0, Math.ceil(5000 * h.level ** 1.8 * catalog_1.HERO_COST_MULT[a.hero - 1])), 180000 * h.level * catalog_1.HERO_TIME_MULT[a.hero - 1], now);
+            break;
+        }
+        case 'STAR_HERO': {
+            const h = s.heroes[String(a.hero)], req = catalog_1.HERO_SHARDS[a.hero - 1] * h.stars;
+            need(h.unlocked && h.stars < 6 && h.shards >= req, 'HERO_REQUIREMENTS');
+            h.shards -= req;
+            h.stars++;
+            break;
+        }
+        case 'HERO_SKILL': {
+            const h = s.heroes[String(a.hero)];
+            need(h.unlocked && h.skill < 10 && h.level >= 5 * (h.skill + 1), 'HERO_REQUIREMENTS');
+            pay(s, cost(0, 0, 1000 * (h.skill + 1)));
+            h.skill++;
+            break;
+        }
+        case 'EQUIP_HERO':
+            need(a.hero === 0 || s.heroes[String(a.hero)].unlocked, 'HERO_REQUIREMENTS');
+            s.equippedHero = a.hero;
+            break;
+        case 'CRAFT_WEAPON': {
+            const w = s.weapons[String(a.weapon)];
+            need(!w.owned, 'ALREADY_OWNED');
+            use(s, 'FORGE_MATERIAL');
+            w.owned = true;
+            break;
+        }
+        case 'UPGRADE_WEAPON': {
+            const w = s.weapons[String(a.weapon)];
+            need(w.owned && w.level < 100, 'WEAPON_REQUIREMENTS');
+            job(s, id, 'WEAPON', String(a.weapon), 1, cost(0, Math.ceil(25000 * w.level ** 1.9 * catalog_1.WEAPON_COST_MULT[a.weapon - 1]), Math.ceil(8000 * w.level ** 1.7 * catalog_1.WEAPON_COST_MULT[a.weapon - 1])), 90000 * w.level ** 2 * catalog_1.WEAPON_TIME_MULT[a.weapon - 1], now);
+            break;
+        }
+        case 'EQUIP_WEAPON':
+            need(a.weapon === 0 || s.weapons[String(a.weapon)].owned, 'WEAPON_REQUIREMENTS');
+            s.equippedWeapon = a.weapon;
+            break;
+        case 'RESEARCH': {
+            const b = a.branch, l = s.research[b];
+            need(l < 20 && s.buildings.CASTLE >= l + 1, 'RESEARCH_REQUIREMENTS');
+            job(s, id, 'RESEARCH', b, 1, cost(1000 * (l + 1), 800 * (l + 1), 250 * (l + 1)), 60000 * (l + 1), now);
+            break;
+        }
+        case 'COMMANDER_SKILL': {
+            const b = a.branch;
+            need(s.commander.points > 0 && s.commander.skills[b] < 20, 'SKILL_REQUIREMENTS');
+            s.commander.points--;
+            s.commander.skills[b]++;
+            break;
+        }
+        case 'SPEEDUP': {
+            const j = s.jobs.find(j => j.id === a.jobId);
+            need(j, 'JOB_NOT_FOUND');
+            need(j.kind !== 'EXPLORE', 'EXPEDITION_SPEEDUP_UNSUPPORTED');
+            const item = a.item;
+            const scope = item.match(/^SPEED_(BUILD|TRAIN|HEAL|RESEARCH|PROMOTE)_/);
+            need(!scope || scope[1] === j.kind, 'SPEEDUP_KIND_MISMATCH');
+            use(s, item);
+            j.endsAtMs = Math.max(now, j.endsAtMs - catalog_1.ITEMS[item]);
+            advance(s, now);
+            break;
+        }
+        case 'SHIELD': {
+            need(s.shieldUntilMs <= now, 'SHIELD_ACTIVE');
+            need(!s.expedition, 'ACTIVITY_ACTIVE');
+            const item = a.item;
+            use(s, item);
+            s.shieldUntilMs = now + catalog_1.ITEMS[item];
+            break;
+        }
+        case 'XP_BOOK':
+            use(s, 'XP_BOOK');
+            addXp(s, catalog_1.ITEMS.XP_BOOK);
+            break;
+        case 'CLAIM_MILESTONE': {
+            const m = a.milestone, r = rewards_1.MILESTONES[m];
+            const claimed = (_b = s.claimedMilestones) !== null && _b !== void 0 ? _b : (s.claimedMilestones = []);
+            need(!claimed.includes(m), 'ALREADY_CLAIMED');
+            need(s.buildings.CASTLE >= r.castle, 'MILESTONE_LOCKED');
+            s.heroes[String(r.hero)].shards += r.shards;
+            s.inventory[r.item] += r.count;
+            claimed.push(m);
+            break;
+        }
+        case 'EXPLORE': {
+            need(s.home, 'JOIN_WORLD_REQUIRED');
+            need(!s.expedition, 'EXPEDITION_ACTIVE');
+            const q = (0, world_1.expeditionQuote)(s.home, a.nodeId);
+            need(q, 'NODE_UNAVAILABLE');
+            const n = q.node;
+            const endsAtMs = now + q.roundTripMs;
+            s.expedition = { id, nodeId: n.id, startsAtMs: now, arrivesAtMs: now + q.travelMs, endsAtMs, x: n.x, y: n.y, resource: n.resource, amount: n.amount };
+            s.jobs.push({ id, kind: 'EXPLORE', target: n.id, amount: 1, startsAtMs: now, endsAtMs, ruleset: catalog_1.RULESET, cost: zero() });
+            break;
+        }
+    }
+    s.revision = state.revision + 1;
+    return s;
+}
+function startUpgrade(s, b, id, now) { return applyAction(s, { type: 'UPGRADE_BUILDING', building: b }, id, now); }
+// Preview uses the same reducer as execution; no persistence, grants or deductions.
+function previewAction(state, raw, now) {
+    const action = parseAction(raw), baseline = structuredClone(state);
+    advance(baseline, now);
+    const id = 'preview-only-no-persistence';
+    const projected = applyAction(state, action, id, now);
+    const balanceDelta = zero();
+    for (const k of KEYS)
+        balanceDelta[k] = projected.resources[k] - baseline.resources[k];
+    const job = projected.jobs.find(j => j.id === id);
+    const itemDelta = Object.fromEntries(Object.keys(catalog_1.ITEMS).map(k => [k, projected.inventory[k] - baseline.inventory[k]]).filter(([, v]) => v !== 0));
+    return { revision: state.revision, balanceDelta, itemDelta, projected: (0, strategy_1.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost } : null };
+}
+
+}}, cache={};
+function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
+const e=req('./engine'), s=req('./strategy'), c=req('./catalog');
+g.bttOffline=function(raw){try{const q=JSON.parse(raw), now=q.now; if(!Number.isSafeInteger(now)||now<0)throw Error('INVALID_TIME');
+if(q.method==='catalog')return {ok:true,result:{goldShop:c.GOLD_SHOP}};
+let state=q.state===null?e.initialState(now):e.migrate(q.state,now);const t=Math.max(now,state.production.atMs);
+if(q.method==='preview')return {ok:true,result:e.previewAction(state,q.action,t)};
+if(q.method==='execute'){if(state.revision!==q.revision)throw Error('REVISION_CONFLICT');state=e.applyAction(state,q.action,q.id,t);}
+else if(q.method==='sync')state=e.settle(state,t);else throw Error('INVALID_METHOD');
+return {ok:true,result:{state,serverTimeMs:t,derived:s.derived(state,t)}};
+}catch(err){return {ok:false,error:String(err.reason||err.message||err)};}};
+})(typeof globalThis==='undefined'?window:globalThis);
