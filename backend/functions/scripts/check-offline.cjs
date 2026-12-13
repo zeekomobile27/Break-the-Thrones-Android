@@ -9,3 +9,22 @@ const repeat=run({method:'sync',state:restored.result.state,now:now+600000});ass
 assert.equal(run({method:'execute',state:restored.result.state,now:now+600000,action:a,revision:0,id:'offline-check-2'}).ok,false);
 assert(run({method:'catalog',state:null,now}).result.goldShop.VIP_1H>0);
 console.log('PASS offline bundle: initial state, quote, execute, serialized restore, exact completion, no repeated completion, stale revision and catalog');
+// v0.5.3: save migration, local map, deterministic rewards and practice alliance.
+let qstate=restored.result.state, t=now+600000;
+delete qstate.activities; delete qstate.home;
+let result=run({method:'sync',state:qstate,now:t});assert(result.ok);qstate=result.result.state;assert.equal(qstate.home.x,500);assert(result.result.derived.localNodes.length>0);
+const preview=(action)=>run({method:'preview',state:qstate,now:t,action});
+const execute=(action)=>{let r=run({method:'execute',state:qstate,now:t,action,revision:qstate.revision,id:'test-'+qstate.revision});assert(r.ok,JSON.stringify(r));qstate=r.result.state;return r.result};
+assert.equal(preview({type:'CLAIM_GOAL',goal:'BUILD_3'}).ok,false);
+const n=result.result.derived.localNodes[0];let old=qstate.resources[n.resource];execute({type:'EXPLORE',nodeId:n.id});assert.equal(qstate.expedition.nodeId,n.id);t=qstate.expedition.endsAtMs;
+result=run({method:'sync',state:qstate,now:t});assert(result.ok);qstate=result.result.state;assert.equal(qstate.resources[n.resource],old+n.amount);assert.equal(qstate.activities.counts.explore,1);assert(!qstate.expedition);
+result=run({method:'sync',state:qstate,now:t});assert.equal(result.result.state.resources[n.resource],old+n.amount);
+assert.equal(preview({type:'PRACTICE_GUILD_DONATE'}).ok,false);execute({type:'PRACTICE_GUILD_JOIN'});assert.equal(preview({type:'PRACTICE_GUILD_REWARD'}).ok,false);let wheat=qstate.resources.wheat;assert(wheat>=5000);for(let i=0;i<10;i++)execute({type:'PRACTICE_GUILD_DONATE'});assert.equal(qstate.resources.wheat,wheat-5000);assert.equal(qstate.practiceGuild.contribution,1000);assert.equal(preview({type:'PRACTICE_GUILD_DONATE'}).ok,false);let gold=qstate.resources.gold;assert(preview({type:'PRACTICE_GUILD_REWARD'}).ok);assert.equal(qstate.resources.gold,gold);execute({type:'PRACTICE_GUILD_REWARD'});assert.equal(qstate.resources.gold,gold+1500);assert.equal(preview({type:'PRACTICE_GUILD_REWARD'}).ok,false);
+qstate.activities.counts.build=3;gold=qstate.resources.gold;assert(preview({type:'CLAIM_GOAL',goal:'BUILD_3'}).ok);assert.equal(qstate.resources.gold,gold);execute({type:'CLAIM_GOAL',goal:'BUILD_3'});assert.equal(qstate.resources.gold,gold+300);assert.equal(preview({type:'CLAIM_GOAL',goal:'BUILD_3'}).ok,false);
+assert.equal(result.result.derived.troopCatalog.ARCHER.length,10);
+console.log('PASS local v0.5.3: legacy save without home, map, expedition settlement once, tier catalog, practice guild join/donation/reward, goal claims and replay rejection');
+let real=run({method:'sync',state:null,now});let state2=real.result.state;let time=now;
+for(const building of ['CASTLE','FARM_1','MINE_1']) {const a={type:'UPGRADE_BUILDING',building};let r=run({method:'execute',state:state2,now:time,action:a,revision:state2.revision,id:'build-'+building});assert(r.ok,JSON.stringify(r));state2=r.result.state;time=state2.jobs[0].endsAtMs;r=run({method:'sync',state:state2,now:time});assert(r.ok);state2=r.result.state;}
+assert.equal(state2.activities.counts.build,3);let before=state2.resources.gold;real=run({method:'execute',state:state2,now:time,action:{type:'CLAIM_GOAL',goal:'BUILD_3'},revision:state2.revision,id:'claim-build'});assert(real.ok);assert.equal(real.result.state.resources.gold,before+300);
+assert.throws(()=>require('../lib/engine').parseAction({type:'PRACTICE_GUILD_JOIN'}),/UNKNOWN_ACTION/);
+console.log('PASS goals from three actual completed upgrades; practice actions excluded from server parser');
