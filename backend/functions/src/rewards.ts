@@ -1,0 +1,3 @@
+// Fixed one-time milestones, no paid/random rewards and no client-supplied quantities.
+export const MILESTONES={CASTLE_2:{castle:2,hero:2,shards:20,item:'SPEED_5M',count:2},CASTLE_5:{castle:5,hero:3,shards:30,item:'FORGE_MATERIAL',count:1},CASTLE_10:{castle:10,hero:4,shards:50,item:'XP_BOOK',count:3},CASTLE_15:{castle:15,hero:5,shards:80,item:'SHIELD_8H',count:1},CASTLE_20:{castle:20,hero:6,shards:100,item:'FORGE_MATERIAL',count:1},CASTLE_25:{castle:25,hero:7,shards:150,item:'SPEED_1H',count:2},CASTLE_30:{castle:30,hero:8,shards:200,item:'SHIELD_24H',count:1}} as const;
+export type Milestone=keyof typeof MILESTONES;
