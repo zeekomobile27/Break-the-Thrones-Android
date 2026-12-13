@@ -51,6 +51,7 @@ android {
         targetSdk = 37
         versionCode = 7
         versionName = "1.0.0"
+        testInstrumentationRunner = "com.zeekoltd.breakthethrones.BackendSmokeRunner"
     }
 
     buildTypes {
