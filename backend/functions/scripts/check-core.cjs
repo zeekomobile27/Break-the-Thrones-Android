@@ -19,3 +19,13 @@ test('world bounds, reserved nodes and unique probes',()=>{assert.equal(world.CH
 test('fixed milestone requires level and grants once',()=>{let s=initial();assert.throws(()=>run(s,{type:'CLAIM_MILESTONE',milestone:'CASTLE_2'}),/MILESTONE_LOCKED/);s.buildings.CASTLE=2;let n=run(s,{type:'CLAIM_MILESTONE',milestone:'CASTLE_2'});assert.equal(n.heroes['2'].shards,20);assert.equal(n.inventory.SPEED_5M,2);assert.throws(()=>run(n,{type:'CLAIM_MILESTONE',milestone:'CASTLE_2'}),/ALREADY_CLAIMED/);assert.throws(()=>run(n,{type:'CLAIM_MILESTONE',milestone:'CASTLE_2',count:999}));n=run(n,{type:'RECRUIT_HERO',hero:2});assert.equal(n.heroes['2'].unlocked,true);});
 test('expedition deadline and single grant',()=>{let s=initial();const a={type:'EXPLORE',nodeId:'0_0_0'};assert.throws(()=>run(s,a),/JOIN_WORLD_REQUIRED/);s.home={realm:world.REALM,x:0,y:0};assert.throws(()=>run(s,{type:'EXPLORE',nodeId:'31_31_2'}),/NODE_UNAVAILABLE/);let n=run(s,a);assert.equal(n.expedition.arrivesAtMs,now+10000);assert.equal(n.expedition.endsAtMs,now+80000);assert.throws(()=>run(n,a),/EXPEDITION_ACTIVE/);assert.equal(settle(n,now+79999).resources.wheat,10000);n=settle(n,now+80000);assert.equal(n.resources.wheat,10300);assert.equal(n.expedition,undefined);assert.equal(settle(n,now+180000).resources.wheat,10300);assert.equal(n.lastExpedition.amount,300);});
 console.log(`${count} total core suites passed.`);
+
+{
+ const assert=require('node:assert/strict');const {initialState,previewAction,applyAction}=require('../lib/engine');
+ const s=initialState(1000), before=JSON.stringify(s), action={type:'UPGRADE_BUILDING',building:'CASTLE'};
+ const q=previewAction(s,action,2000), actual=applyAction(s,action,'actual-operation',2000);
+ assert.equal(JSON.stringify(s),before);assert.equal(q.revision,0);assert.equal(q.balanceDelta.wheat,-2500);assert.equal(q.job.endsAtMs,actual.jobs[0].endsAtMs);assert.equal(q.job.cost.gold,800);
+ assert.throws(()=>previewAction(s,{type:'UPGRADE_BUILDING',building:'FARM_1'},2000));
+ console.log('PASS read-only preview matches actual execution and rejects locked action');
+}
+console.log('16 total core suites passed.');
