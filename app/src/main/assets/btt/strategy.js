@@ -477,6 +477,66 @@ function storageCapacity(s, level) { return Math.floor(level * 5000 * (100 + her
 function deliveryDuration(s, base) { return Math.max(1000, Math.ceil(base * 100 / (100 + heritageBonus(s, 'TRADE')) / 1000) * 1000); }
 
 },
+"./court":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.TITLES = void 0;
+exports.courtRewards = courtRewards;
+exports.titleView = titleView;
+exports.isTitle = isTitle;
+const civic_1 = require("./civic");
+const activities_1 = require("./activities");
+const royal_1 = require("./royal");
+const rewards_1 = require("./rewards");
+const adventures_1 = require("./adventures");
+const empty = () => ({ wheat: 0, iron: 0, gold: 0 });
+function courtRewards(s, now) {
+    const rows = [];
+    const a = s.activities ?? (0, activities_1.freshActivities)();
+    for (const g of (0, activities_1.goals)(a))
+        if (!g.claimed && g.progress >= g.target)
+            rows.push({ id: 'goal:' + g.id, group: 'GOAL', subject: g.id, available: 1, reward: { resources: g.resources, items: { [g.item]: g.count } }, action: { type: 'CLAIM_GOAL', goal: g.id } });
+    for (const g of (0, activities_1.weeklyGoals)(a, now).goals)
+        if (g.available > 0)
+            rows.push({ id: 'weekly:' + g.id, group: 'WEEKLY', subject: g.id, available: g.available, reward: { resources: g.resources, items: { [g.item]: g.count } }, action: { type: 'CLAIM_WEEKLY', goal: g.id } });
+    for (const [id, m] of Object.entries(rewards_1.MILESTONES))
+        if (s.buildings.CASTLE >= m.castle && !(s.claimedMilestones ?? []).includes(id))
+            rows.push({ id: 'castle:' + id, group: 'CASTLE', subject: id, available: 1, reward: { resources: empty(), items: { [m.item]: m.count }, hero: m.hero, shards: m.shards }, action: { type: 'CLAIM_MILESTONE', milestone: id } });
+    for (const c of (0, royal_1.royalChapters)(s))
+        if (c.ready)
+            rows.push({ id: 'chapter:' + c.id, group: 'CHAPTER', subject: c.id, available: 1, reward: { resources: c.resources, items: c.items, hero: c.hero, shards: c.shards }, action: { type: 'CLAIM_ROYAL_CHAPTER', chapter: c.id } });
+    const civic = (0, civic_1.civicView)(s, now);
+    for (const o of civic.offers)
+        if (o.status === 'READY')
+            rows.push({ id: 'trade:' + o.id, group: 'TRADE', subject: o.id, available: 1, reward: o.reward, action: { type: 'CLAIM_DELIVERY', offer: o.id } });
+    for (const c of civic.campaigns)
+        for (const m of c.milestones)
+            if (m.ready)
+                rows.push({ id: 'campaign:' + c.id + ':' + m.tier, group: 'CAMPAIGN', subject: c.id, tier: m.tier, available: 1, reward: m.reward, action: { type: 'CLAIM_CAMPAIGN', campaign: c.id, tier: m.tier } });
+    for (const m of (0, adventures_1.adventureState)(s).mail)
+        if (!m.claimed)
+            rows.push({ id: 'letter:' + m.id, group: 'LETTER', subject: m.site, available: 1, reward: m.reward, action: { type: 'CLAIM_ROYAL_LETTER', site: m.site } });
+    return { entries: rows, count: rows.reduce((n, r) => n + r.available, 0) };
+}
+// Titles are earned only through permanent progression; cosmetic, no paid advantage.
+exports.TITLES = [
+    { id: 'FOUNDER', metric: 'CASTLE', target: 2 }, { id: 'ARCHITECT', metric: 'BUILD', target: 25 },
+    { id: 'SCHOLAR', metric: 'RESEARCH', target: 20 }, { id: 'MERCHANT', metric: 'DELIVERY', target: 10 },
+    { id: 'EXPLORER', metric: 'EXPLORE', target: 20 }, { id: 'PATRON', metric: 'HERO', target: 20 },
+    { id: 'CIVIC_STEWARD', metric: 'HERITAGE', target: 14 }, { id: 'ACADEMIC', metric: 'ACADEMY', target: 25 },
+    { id: 'CURATOR', metric: 'SKINS', target: 3 }, { id: 'CHRONICLER', metric: 'CHAPTERS', target: 6 },
+    { id: 'SOVEREIGN', metric: 'CASTLE', target: 30 }, { id: 'LEGACY', metric: 'CHAPTERS', target: 9 }
+];
+function titleView(s) {
+    const counts = s.activities?.counts ?? {};
+    const metrics = { CASTLE: s.buildings.CASTLE, BUILD: counts.build ?? 0, RESEARCH: counts.research ?? 0, DELIVERY: Object.values(s.civic?.deliveries ?? {}).reduce((n, d) => n + (d.completed ?? (d.status === 'CLAIMED' ? 1 : 0)), 0), EXPLORE: counts.explore ?? 0, HERO: counts.hero ?? 0, HERITAGE: Object.values(s.heritage ?? {}).reduce((n, v) => n + v, 0), ACADEMY: Object.values(s.academy ?? {}).reduce((n, v) => n + v, 0), SKINS: s.skins.filter(k => k !== 'DEFAULT').length, CHAPTERS: (s.royalChapters ?? []).length };
+    const entries = exports.TITLES.map(t => ({ ...t, progress: metrics[t.metric], unlocked: metrics[t.metric] >= t.target }));
+    const selected = entries.some(t => t.id === s.royalTitle && t.unlocked) ? s.royalTitle : 'NONE';
+    return { selected, entries, unlocked: entries.filter(t => t.unlocked).length };
+}
+function isTitle(id) { return id === 'NONE' || exports.TITLES.some(t => t.id === id); }
+
+},
 "./strategy":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -489,6 +549,7 @@ exports.heroStats = heroStats;
 exports.modifiers = modifiers;
 exports.camp = camp;
 exports.derived = derived;
+const court_1 = require("./court");
 const heritage_1 = require("./heritage");
 const civic_1 = require("./civic");
 const academy_1 = require("./academy");
@@ -602,7 +663,7 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
-    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1) }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1) }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
 
 },
 "./engine":function(module,exports,require){
@@ -617,6 +678,7 @@ exports.parseAction = parseAction;
 exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
+const court_1 = require("./court");
 const heritage_1 = require("./heritage");
 const civic_1 = require("./civic");
 const academy_1 = require("./academy");
@@ -802,6 +864,10 @@ function settle(state, now) { if (!state.jobs.some(j => j.endsAtMs <= now) && !(
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).sort().join(',') === ['type', ...names].sort().join(','), 'INVALID_ACTION_FIELDS'); }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'SET_ROYAL_TITLE':
+        fields(a, ['title']);
+        need((0, court_1.isTitle)(a.title), 'INVALID_TITLE');
+        break;
     case 'BUILD_HERITAGE':
         fields(a, ['project']);
         need((0, catalog_1.has)(heritage_1.HERITAGE, a.project), 'INVALID_HERITAGE');
@@ -977,6 +1043,12 @@ function applyAction(state, raw, id, now) {
     advance(s, now);
     now = Math.max(now, s.production.atMs);
     switch (a.type) {
+        case 'SET_ROYAL_TITLE': {
+            const title = a.title;
+            need(title === 'NONE' || (0, court_1.titleView)(s).entries.some(t => t.id === title && t.unlocked), 'TITLE_LOCKED');
+            s.royalTitle = title;
+            break;
+        }
         case 'BUILD_HERITAGE': {
             const key = a.project, q = (0, heritage_1.heritageQuote)(s, key);
             need(q, 'LEVEL_LIMIT');
@@ -1383,7 +1455,8 @@ function previewAction(state, raw, now) {
         balanceDelta[k] = projected.resources[k] - baseline.resources[k];
     const job = projected.jobs.find(j => j.id === id);
     const itemDelta = Object.fromEntries(Object.keys(catalog_1.ITEMS).map(k => [k, projected.inventory[k] - baseline.inventory[k]]).filter(([, v]) => v !== 0));
-    return { revision: state.revision, balanceDelta, itemDelta, projected: (0, strategy_1.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost } : null };
+    const heroShardDelta = Object.fromEntries(Object.keys(projected.heroes).map(k => [k, projected.heroes[k].shards - baseline.heroes[k].shards]).filter(([, v]) => v !== 0));
+    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, projected: (0, strategy_1.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost } : null };
 }
 
 }}, cache={};
