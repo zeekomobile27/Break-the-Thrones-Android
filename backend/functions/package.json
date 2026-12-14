@@ -1,6 +1,6 @@
 {
   "name": "break-the-thrones-backend",
-  "version": "0.5.14",
+  "version": "0.5.15",
   "private": true,
   "main": "lib/index.js",
   "engines": {
