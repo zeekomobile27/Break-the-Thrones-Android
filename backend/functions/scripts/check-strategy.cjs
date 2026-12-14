@@ -171,3 +171,19 @@ test('all 28 heritage levels can be completed with correct gates and bounded eff
  for(const project of Object.keys(HERITAGE)){for(let level=1;level<=4;level++){const v=derived(s,t).heritage.find(x=>x.id===project);assert.equal(v.eligible,true);s=act(s,{type:'BUILD_HERITAGE',project},t);t=s.jobs.find(j=>j.kind==='HERITAGE').endsAtMs;s=settle(s,t);assert.equal(s.heritage[project],level);}}
  assert.equal(Object.values(s.heritage).reduce((a,b)=>a+b,0),28);assert.equal(heritageBonus(s,'STORAGE'),40);assert.equal(heritageBonus(s,'TRADE'),16);assert.equal(derived(s,t).components.heritage,5600);assert(derived(s,t).heritage.every(x=>!x.eligible&&x.next===null));
 });
+// v0.5.10: the new chapters rely on existing persistent systems, not a second progression store.
+test('late royal chapters use completed civic levels, research, delivered contracts and prior chapter',()=>{
+ let s=rich();s.buildings.CASTLE=22;s.royalChapters=['FOUNDATION','CRAFT','EXPLORATION','ACADEMY','PROSPERITY','ROYAL_LEGACY'];
+ s.heritage={QANAT:4,GRANARY:4,FOUNDRY:4};s.academy={AGRICULTURE:5,METALLURGY:5,TREASURY:5};
+ const a={type:'CLAIM_ROYAL_CHAPTER',chapter:'CIVILIZATION'};assert.throws(()=>act(s,a),/CHAPTER_LOCKED/);
+ const {OFFERS}=require('../lib/civic');s.civic={deliveries:{HARVEST_CARAVAN:{offer:OFFERS.find(o=>o.id==='HARVEST_CARAVAN'),jobId:'test-history',status:'CLAIMED',completed:12,lastClaimMs:now}},enrollments:{}};
+ assert.equal(derived(s,now).royalChapters.find(c=>c.id==='CIVILIZATION').ready,true);
+ const before=JSON.stringify(s);assert.equal(previewAction(s,a,now).balanceDelta.gold,45000);assert.equal(JSON.stringify(s),before);
+ const n=act(s,a);assert.equal(n.resources.gold,s.resources.gold+45000);assert.equal(n.royalChapters.length,7);assert.throws(()=>act(n,a),/ALREADY_CLAIMED/);
+ assert.throws(()=>act(n,{type:'CLAIM_ROYAL_CHAPTER',chapter:'GOLDEN_AGE'}),/CHAPTER_LOCKED/);
+ assert.equal(derived(JSON.parse(JSON.stringify(n)),now).royalChapters.length,9);
+});
+test('trade exposes missing requirements and affordability without altering price or balance',()=>{
+ let s=fresh();s.resources.wheat=0;const before=JSON.stringify(s);let o=derived(s,now).civic.offers.find(o=>o.id==='GRAIN_ROAD');assert(o.blockers.includes('CASTLE'));assert(o.blockers.includes('wheat'));assert.equal(o.affordable,false);assert.equal(JSON.stringify(s),before);
+ s.buildings.CASTLE=2;s.resources.wheat=600;o=derived(s,now).civic.offers.find(o=>o.id==='GRAIN_ROAD');assert.deepEqual(o.blockers,[]);assert(o.affordable&&o.eligible);s=act(s,{type:'ACCEPT_DELIVERY',offer:'GRAIN_ROAD'});assert.equal(s.resources.wheat,0);assert.equal(derived(s,now).civic.offers.find(o=>o.id==='GRAIN_ROAD').status,'ACTIVE');
+});

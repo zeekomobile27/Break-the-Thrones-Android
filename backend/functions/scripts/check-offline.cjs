@@ -83,3 +83,10 @@ assert.equal(run({method:'sync',state:s7,now:t7}).result.derived.civic.campaigns
  r=run({method:'sync',state:JSON.parse(JSON.stringify(s)),now:t});assert(r.ok,JSON.stringify(r));s=r.result.state;assert.equal(s.heritage.QANAT,1);assert.equal(r.result.derived.modifiers.totals.WHEAT,7);assert.equal(run({method:'sync',state:s,now:t}).result.state.completionLog.length,1);
  console.log('PASS v0.5.9 offline: heritage quote, exact deadline, serialized restore, modifier and single completion');
 }
+// v0.5.10 embedded bundle supplies the same new chapter and trade data.
+{
+ let s=run({method:'sync',state:null,now}).result.state;s.resources.wheat=0;
+ let r=run({method:'sync',state:s,now});assert(r.ok);assert.equal(r.result.derived.royalChapters.length,9);const o=r.result.derived.civic.offers.find(o=>o.id==='GRAIN_ROAD');assert(!o.affordable);assert(o.blockers.includes('wheat'));assert(o.blockers.includes('CASTLE'));
+ assert.equal(run({method:'preview',state:s,now,action:{type:'CLAIM_ROYAL_CHAPTER',chapter:'CIVILIZATION'}}).ok,false);
+ console.log('PASS v0.5.10 offline: late chapter gates and trade affordability are exposed in bundled engine');
+}
