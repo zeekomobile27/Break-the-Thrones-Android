@@ -203,3 +203,25 @@ test('every tool remains obtainable for earned gold with authoritative price and
 test('cash and ad catalog IDs never grant rewards through engine actions',()=>{
  for(const a of [{type:'BUY_PRODUCT',product:'btt_pack_royal'},{type:'CLAIM_AD_REWARD',offer:'ad_gold'},{type:'BUY_ITEM',item:'btt_supply_gold',amount:1}])assert.throws(()=>act(rich(),a),/UNKNOWN_ACTION|INVALID_SHOP_ITEM/);
 });
+// v0.5.12: common reward inbox and permanent cosmetic titles.
+test('court rewards enumerate existing entitlements without duplicate grants or state writes',()=>{
+ let s=rich();s.buildings.CASTLE=5;s.activities.counts={build:3,collect:1000};s.activities.weekly={week:require('../lib/activities').weekId(now),counts:{},earned:{BUILD_3:2},claimed:{}};
+ const {OFFERS,CAMPAIGNS}=require('../lib/civic');const o=OFFERS.find(x=>x.id==='GRAIN_ROAD'),c=CAMPAIGNS.find(x=>x.id==='BUILDERS');
+ s.civic={deliveries:{GRAIN_ROAD:{offer:o,jobId:'ready-delivery',status:'READY'}},enrollments:{BUILDERS:{campaign:c,baseline:0,claimed:[]}}};
+ const site=require('../lib/adventures').SITES[0];s.adventures={active:[],completed:[site.id],mail:[{id:site.id,site:site.id,atMs:now,reward:site.reward,claimed:false,score:100}]};
+ const before=JSON.stringify(s),r=derived(s,now).courtRewards;assert.equal(JSON.stringify(s),before);assert.equal(new Set(r.entries.map(x=>x.id)).size,r.entries.length);assert.deepEqual(new Set(r.entries.map(x=>x.group)),new Set(['GOAL','WEEKLY','CASTLE','CHAPTER','TRADE','CAMPAIGN','LETTER']));assert.equal(r.count,r.entries.reduce((n,e)=>n+e.available,0));
+ for(const e of r.entries){const b=JSON.stringify(s),q=previewAction(s,e.action,now);assert.equal(JSON.stringify(s),b);for(const k of ['wheat','iron','gold'])assert.equal(q.balanceDelta[k],e.reward.resources[k]);for(const [k,n] of Object.entries(e.reward.items))assert.equal(q.itemDelta[k],n);if(e.reward.hero!==undefined)assert.equal(q.heroShardDelta[String(e.reward.hero)],e.reward.shards);const next=act(s,e.action);if(e.group==='WEEKLY'){assert.equal(derived(next,now).courtRewards.entries.find(x=>x.id===e.id).available,1);}else{assert(!derived(next,now).courtRewards.entries.some(x=>x.id===e.id));assert.throws(()=>act(next,e.action));}}
+});
+test('court weekly backlog remains available after rollover and claims one at a time',()=>{
+ let s=rich();const week=require('../lib/activities').weekId(now);s.activities.weekly={week,counts:{},earned:{BUILD_3:2},claimed:{}};let t=now+604800000;
+ for(let i=2;i>0;i--){const e=derived(s,t).courtRewards.entries.find(x=>x.id==='weekly:BUILD_3');assert.equal(e.available,i);s=act(s,e.action,t);}
+ assert(!derived(s,t).courtRewards.entries.some(x=>x.id==='weekly:BUILD_3'));assert.throws(()=>act(s,{type:'CLAIM_WEEKLY',goal:'BUILD_3'},t));
+});
+test('all 12 royal titles gated by permanent earned progress, cosmetic and persisted',()=>{
+ let s=rich();assert.equal(derived(s,now).royalTitles.entries.length,12);assert.equal(derived(s,now).royalTitles.selected,'NONE');assert.throws(()=>act(s,{type:'SET_ROYAL_TITLE',title:'FOUNDER'}),/TITLE_LOCKED/);assert.throws(()=>act(s,{type:'SET_ROYAL_TITLE',title:'UNKNOWN'}),/INVALID_TITLE/);
+ s=act(s,{type:'UPGRADE_BUILDING',building:'CASTLE'});const t=s.jobs[0].endsAtMs;s=settle(s,t);const old=derived(s,t),before=JSON.stringify(s),a={type:'SET_ROYAL_TITLE',title:'FOUNDER'};const p=previewAction(s,a,t);assert.equal(p.projected.royalTitles.selected,'FOUNDER');assert.equal(JSON.stringify(s),before);assert.deepEqual(p.balanceDelta,{wheat:0,iron:0,gold:0});
+ s=act(s,a,t);s=JSON.parse(JSON.stringify(s));const d=derived(s,t);assert.equal(d.royalTitles.selected,'FOUNDER');assert.equal(d.power,old.power);assert.deepEqual(d.modifiers,old.modifiers);assert.equal(derived(act(s,{type:'SET_ROYAL_TITLE',title:'NONE'},t),t).royalTitles.selected,'NONE');assert.throws(()=>act(s,{...a,price:0},t),/INVALID_ACTION_FIELDS/);
+});
+test('titles read real historical metrics across all progression branches',()=>{
+ let s=rich();s.buildings.CASTLE=30;s.activities.counts={build:25,research:20,explore:20,hero:20};s.heritage={QANAT:4,GRANARY:4,FOUNDRY:4,CARAVANSERAI:2};s.academy={AGRICULTURE:5,METALLURGY:5,TREASURY:5,ENGINEERING:5,MEDICINE:5};s.skins=Object.keys(require('../lib/catalog').SKINS).slice(0,4);s.royalChapters=require('../lib/royal').CHAPTERS.map(c=>c.id);s.civic={deliveries:{GRAIN_ROAD:{offer:require('../lib/civic').OFFERS[0],jobId:'test',status:'CLAIMED',completed:10}},enrollments:{}};assert.equal(derived(s,now).royalTitles.unlocked,12);for(const e of derived(s,now).royalTitles.entries)assert.equal(derived(act(s,{type:'SET_ROYAL_TITLE',title:e.id}),now).royalTitles.selected,e.id);
+});

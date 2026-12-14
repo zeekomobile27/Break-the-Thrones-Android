@@ -99,3 +99,13 @@ assert.equal(run({method:'sync',state:s7,now:t7}).result.derived.civic.campaigns
  const n=run({method:'execute',state,now,action:a,revision:state.revision,id:'earned-gold-book'});assert(n.ok);assert.equal(n.result.state.inventory.XP_BOOK,state.inventory.XP_BOOK+1);
  console.log('PASS v0.5.11 offline: read-only commerce catalog, real-payment/ad grant rejection, existing gold purchase');
 }
+// v0.5.12: same derived inbox and title actions in the embedded JS and TypeScript reducer.
+{
+ const e=require('../lib/engine'),d=require('../lib/strategy');let s=run({method:'sync',state:null,now}).result.state,t=now;
+ const apply=a=>{const old=s;const next=run({method:'execute',state:s,now:t,revision:s.revision,id:'court-'+s.revision,action:a});assert(next.ok,JSON.stringify(next));assert.deepEqual(next.result.state,e.applyAction(old,a,'court-'+old.revision,t));s=next.result.state;return next.result;};
+ apply({type:'UPGRADE_BUILDING',building:'CASTLE'});t=s.jobs[0].endsAtMs;let r=run({method:'sync',state:s,now:t});s=r.result.state;
+ assert.deepEqual(r.result.derived.courtRewards,d.derived(s,t).courtRewards);assert.deepEqual(r.result.derived.royalTitles,d.derived(s,t).royalTitles);
+ const reward=r.result.derived.courtRewards.entries.find(x=>x.id==='castle:CASTLE_2');assert(reward);r=apply(reward.action);assert(!r.derived.courtRewards.entries.some(x=>x.id===reward.id));assert(!run({method:'preview',state:s,now:t,action:reward.action}).ok);
+ r=apply({type:'SET_ROYAL_TITLE',title:'FOUNDER'});assert.equal(r.derived.royalTitles.selected,'FOUNDER');r=run({method:'sync',state:JSON.parse(JSON.stringify(s)),now:t});assert.equal(r.result.derived.royalTitles.selected,'FOUNDER');assert.equal(run({method:'preview',state:s,now:t,action:{type:'SET_ROYAL_TITLE',title:'LEGACY'}}).ok,false);
+ console.log('PASS v0.5.12 offline: direct reducer parity, reward source claim, persisted cosmetic title, lock rejection');
+}
