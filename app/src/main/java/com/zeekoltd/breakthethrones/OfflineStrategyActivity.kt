@@ -45,6 +45,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var snapshot: OfflineStrategyClient.Snapshot? = null
     private var shopPrices: JSONObject? = null
+    private var commerceCatalog: JSONObject? = null
     private var opened = false // accessed only on worker
     private var busy = false
     private var stale = true
@@ -203,7 +204,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
         if (activeDialog != null) return
         work({
             if (!opened) { client.openLocalProfile(); opened = true }
-            if (shopPrices == null) shopPrices = client.catalog().getJSONObject("goldShop")
+            if (shopPrices == null || commerceCatalog == null) {
+                val catalog = client.catalog(); shopPrices = catalog.getJSONObject("goldShop"); commerceCatalog = catalog.getJSONObject("commerce")
+            }
             if (client.hasPending()) client.retryPending()
             client.sync()
         }) { accept(it); after?.invoke() }
@@ -301,7 +304,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
     }
     // The same royal header is used by every new full-screen preview window.
-    private fun royalChoices(title: String, entries: List<Pair<String, () -> Unit>>, icon: Int = 0, detail: String = "", extra: View? = null, rowIcons: List<Int> = emptyList(), tileMenu:Boolean=false,liveDeadline:Long=0L,onDeadline:(()->Unit)?=null) {
+    private fun royalChoices(title: String, entries: List<Pair<String, () -> Unit>>, icon: Int = 0, detail: String = "", extra: View? = null, rowIcons: List<Int> = emptyList(), tileMenu:Boolean=false,liveDeadline:Long=0L,onDeadline:(()->Unit)?=null,topContent:View?=null,customContent:View?=null,backTo:(()->Unit)?=null) {
         if (!foreground || isFinishing || isDestroyed) return
         activeDialog?.dismiss()
         val root = FrameLayout(this).apply { setBackgroundColor(Color.rgb(18,25,39)) }
@@ -319,10 +322,12 @@ class OfflineStrategyActivity : AppCompatActivity() {
         overlay.addView(back,LinearLayout.LayoutParams(0,-1,.25f))
         overlay.addView(TextView(this).apply { text = title; textSize = 15f; setTextColor(0xFFFFE6AD.toInt()); gravity = Gravity.CENTER; maxLines=2; setPadding(dp(4),0,dp(4),0) },LinearLayout.LayoutParams(0,-1,.50f))
         overlay.addView(help,LinearLayout.LayoutParams(0,-1,.11f)); overlay.addView(close,LinearLayout.LayoutParams(0,-1,.14f))
+        topContent?.let { column.addView(it,LinearLayout.LayoutParams(-1,-2)) }
         val scroll = ScrollView(this).apply { isFillViewport = true }
         column.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8),dp(8),dp(8),dp(8)); gravity = Gravity.CENTER_HORIZONTAL }
         scroll.addView(body,FrameLayout.LayoutParams(-1,-2))
+        customContent?.let { body.addView(it,LinearLayout.LayoutParams(-1,-2)) }
         if (icon != 0) body.addView(ImageView(this).apply { setImageResource(icon); scaleType=ImageView.ScaleType.FIT_CENTER },LinearLayout.LayoutParams(-1,dp(if(icon in heroPortraits) 215 else if(icon==R.drawable.img_grand_palace) 170 else 94)))
         if (detail.isNotBlank()) body.addView(TextView(this).apply { text=detail; textSize=14f; gravity=Gravity.CENTER; setTextColor(0xFFFFE6AD.toInt()); setPadding(dp(10),dp(9),dp(10),dp(9)); setBackgroundResource(R.drawable.hall_panel) },LinearLayout.LayoutParams(-1,-2))
         val liveLabel=if(liveDeadline>0L&&onDeadline!=null)TextView(this).apply { text=tr("المتبقي: ","Remaining: ")+timer(snapshot?.remainingMs(liveDeadline)?:0L);textSize=17f;setTextColor(0xFFFFD477.toInt());gravity=Gravity.CENTER;setPadding(dp(6),dp(8),dp(6),dp(8));setBackgroundResource(R.drawable.hall_panel) } else null
@@ -333,7 +338,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         d.setContentView(root)
         activeDialog = d; d.setOnDismissListener { if(activeDialog === d) activeDialog = null; if(worldDialog===d)worldDialog=null; if(liveWindow?.dialog===d)liveWindow=null }
         if(liveLabel!=null&&onDeadline!=null)liveWindow=LiveWindow(d,liveLabel,liveDeadline,onDeadline)
-        back.safeClick { d.dismiss() }; close.safeClick { d.dismiss() }
+        back.safeClick { d.dismiss(); backTo?.invoke() }; close.safeClick { d.dismiss() }
         help.safeClick { Toast.makeText(this,tr("هذه معاينة محلية؛ لا اتصال بحسابات اللاعبين الآخرين.","Local preview; no connection to other players."),Toast.LENGTH_LONG).show() }
         if(tileMenu) {
             var pairRow:LinearLayout?=null
@@ -526,17 +531,25 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val castle=requireNotNull(snapshot).state.getJSONObject("buildings").optInt("CASTLE")
         royalChoices(name,rows,chapterArt(id),"${chapterStatus(c)}\n${tr("القلعة","Castle")}: $castle/${c.optInt("castle")}\n$info\n${tr("المكافأة","Reward")}: ${civicReward(reward)}",rowIcons=if(c.optBoolean("ready"))listOf(R.drawable.ic_ui_castle_rewards,R.drawable.img_grand_palace) else listOf(R.drawable.img_grand_palace))
     }
-    private fun showEvents() {
-        royalChoices(tr("مركز الأحداث", "Event center"), listOf(
-            tr("المهام والتقدم", "Missions & progress") to { showProgressHub() },
-            tr("الحملات الملكية", "Royal campaigns") to { showCampaigns() },
-            tr("فصول القصر", "Palace chapters") to { showPalace() },
-            tr("تحديات العالم", "World challenges") to { showAdventures() },
-            tr("التعاون والعمران", "Cooperation & heritage") to { showCivilHub() },
-            tr("التجارة والقوافل", "Trade & caravans") to { showTrade() },
-            tr("مركز العمليات", "Operations center") to { showOperations() },
-            tr("البريد الملكي", "Royal mail") to { showRoyalMail() }
-        ), rowIcons=listOf(R.drawable.ic_menu_quests,R.drawable.btt_icon_events,R.drawable.img_grand_palace,R.drawable.btt_icon_world,R.drawable.btt_icon_alliance,R.drawable.img_node_gold,R.drawable.ic_speedup_15m,R.drawable.btt_icon_mail),tileMenu=true)
+    private fun showEvents() = showEventSection(0)
+    private fun showEventSection(selected:Int) {
+        val tabs=listOf(tr("التقدم","Progress"),tr("العالم","World"),tr("المملكة","Kingdom"))
+        val snap=requireNotNull(snapshot)
+        val goals=snap.derived.optJSONArray("goals")?:org.json.JSONArray()
+        val ready=(0 until goals.length()).mapNotNull{goals.optJSONObject(it)}.count{!it.optBoolean("claimed")&&it.optLong("progress")>=it.optLong("target")}
+        val weekly=snap.derived.optJSONObject("weekly")?.optJSONArray("goals")?:org.json.JSONArray()
+        val weeklyReady=(0 until weekly.length()).mapNotNull{weekly.optJSONObject(it)}.sumOf{it.optInt("available")}
+        val rows:List<Pair<String,()->Unit>>;val art:List<Int>
+        when(selected){
+            0->{rows=listOf(tr("الأهداف الدائمة","Permanent goals")+" • $ready" to {showGoals()},tr("المهام الأسبوعية","Weekly missions")+" • $weeklyReady" to {showWeekly()},tr("الحملات الملكية","Royal campaigns") to {showCampaigns()},tr("مكافآت القلعة","Castle rewards") to {showMilestones()});art=listOf(R.drawable.ic_menu_quests,R.drawable.btt_icon_events,R.drawable.btt_icon_events,R.drawable.ic_ui_castle_rewards)}
+            1->{rows=listOf(tr("تحديات العالم","World challenges") to {showAdventures()},tr("التجارة والقوافل","Trade & caravans") to {showTrade()},tr("خريطة المملكة","Kingdom map") to {showWorld()},tr("مركز العمليات","Operations center")+" • ${jobs().size}" to {showOperations()});art=listOf(R.drawable.btt_icon_world,R.drawable.img_node_gold,R.drawable.city_building_castle,R.drawable.ic_speedup_15m)}
+            else->{rows=listOf(tr("فصول القصر","Palace chapters") to {showPalace()},tr("التعاون والعمران","Cooperation & heritage") to {showCivilHub()},tr("البريد الملكي","Royal mail") to {showRoyalMail()},tr("الأكاديمية الملكية","Royal academy") to {showAcademy()});art=listOf(R.drawable.img_grand_palace,R.drawable.btt_icon_alliance,R.drawable.btt_icon_mail,R.drawable.btt_icon_research)}
+        }
+        val hero=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=royalTileBackground(true);setPadding(dp(8),dp(8),dp(8),dp(8))}
+        hero.addView(ImageView(this).apply{setImageResource(if(selected==1)R.drawable.btt_icon_world else R.drawable.img_grand_palace);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(-1,dp(116)))
+        hero.addView(storeLabel(tabs[selected.coerceIn(0,2)],18f,true),LinearLayout.LayoutParams(-1,-2))
+        hero.addView(storeLabel(if(selected==0)tr("مكافآت جاهزة: ${ready+weeklyReady}","Rewards ready: ${ready+weeklyReady}") else if(selected==1)tr("العمليات الجارية: ${jobs().size}","Active operations: ${jobs().size}") else tr("تقدم المملكة والتحالف","Kingdom and alliance progress"),12f),LinearLayout.LayoutParams(-1,-2))
+        royalChoices(tr("مركز الأحداث","Event center"),rows,rowIcons=art,tileMenu=true,topContent=royalTabs(tabs,selected){showEventSection(it)},customContent=hero)
     }
     private fun showProgressHub() {
         royalChoices(tr("المهام والتقدم","Missions & progress"),listOf(
@@ -687,26 +700,53 @@ class OfflineStrategyActivity : AppCompatActivity() {
         rows.add(tr("العودة إلى العمليات", "Back to operations") to { showOperations() })
         royalChoices(operationName(kind),rows,if(kind=="HERITAGE")heritageArt(j.optString("target")) else R.drawable.btt_icon_research,label,liveDeadline=j.optLong("endsAtMs"),onDeadline={showOperations()})
     }
-    private fun showGoals() {
-        val goals=requireNotNull(snapshot).derived.optJSONArray("goals") ?: org.json.JSONArray()
-        val names=mapOf("BUILD_3" to tr("إكمال 3 ترقيات مبانٍ","Complete 3 building upgrades"),"TRAIN_100" to tr("تدريب 100 وحدة","Train 100 units"),"PROMOTE_50" to tr("ترقية 50 وحدة","Promote 50 units"),"RESEARCH_3" to tr("إكمال 3 أبحاث","Complete 3 researches"),"EXPLORE_3" to tr("إكمال 3 رحلات","Complete 3 expeditions"),"HERO_3" to tr("رفع مستويات الأبطال 3 مرات","Gain 3 hero levels"),"COLLECT_3000" to tr("جمع 3000 مورد","Collect 3000 resources"))
-        val entries=mutableListOf<Pair<String,()->Unit>>()
-        for(i in 0 until goals.length()) { val g=goals.optJSONObject(i) ?: continue; val id=g.optString("id");val r=g.optJSONObject("resources") ?: continue;val title=(names[id]?:id)+" • ${minOf(g.getLong("progress"),g.getLong("target"))}/${g.getLong("target")}"+if(g.getBoolean("claimed")) tr(" • مستلمة"," • Claimed") else "\n${resourceName("gold")} +${r.getInt("gold")} | ${resourceName("wheat")} +${r.getInt("wheat")} | ${resourceName("iron")} +${r.getInt("iron")}"
-            entries.add(title to { if(g.getBoolean("claimed")||g.getLong("progress")<g.getLong("target")) Toast.makeText(this,tr("لا توجد مكافأة مستحقة بعد","No unclaimed reward available"),Toast.LENGTH_SHORT).show() else quote(action("CLAIM_GOAL","goal" to id),names[id]?:id) }) }
-        entries.add(tr("الإمدادات المجانية", "Free supplies") to { quote(action("CLAIM_SUPPLY"),tr("الإمدادات المجانية", "Free supplies")) })
-        royalChoices(tr("الأحداث والأهداف", "Events & goals"),entries,R.drawable.btt_icon_events,tr("أهداف دائمة بلا انتهاء؛ مكافآت معلومة تُمنح مرة واحدة.","Permanent goals with fixed, one-time rewards."))
+    private fun missionTitle(id:String):String=when(id){
+        "BUILD_3"->tr("ترقية 3 مبانٍ","Upgrade 3 buildings");"TRAIN_100"->tr("تدريب 100 وحدة","Train 100 units");"PROMOTE_50"->tr("ترقية 50 وحدة","Promote 50 units");"RESEARCH_3"->tr("إكمال 3 أبحاث","Complete 3 researches");"EXPLORE_3"->tr("إكمال 3 رحلات","Complete 3 expeditions");"HERO_3"->tr("رفع مستويات الأبطال 3 مرات","Gain 3 hero levels");"COLLECT_3000"->tr("جمع 3,000 مورد","Collect 3,000 resources");else->tr("هدف ملكي","Royal goal")
     }
-    private fun showWeekly() {
-        val snap = requireNotNull(snapshot)
-        val weekly = snap.derived.optJSONObject("weekly") ?: JSONObject()
-        val goals = weekly.optJSONArray("goals") ?: org.json.JSONArray()
-        val names = mapOf("BUILD_3" to tr("ترقية 3 مبانٍ", "Upgrade 3 buildings"), "TRAIN_100" to tr("تدريب 100 وحدة", "Train 100 units"), "RESEARCH_3" to tr("إكمال 3 أبحاث", "Complete 3 researches"), "EXPLORE_3" to tr("إكمال 3 رحلات", "Complete 3 expeditions"))
-        val rows = (0 until goals.length()).mapNotNull { goals.optJSONObject(it) }.map { g ->
-            val id = g.optString("id"); val available = g.optInt("available"); val r = g.optJSONObject("resources") ?: JSONObject()
-            val label = "${names[id] ?: id} • ${minOf(g.optLong("progress"), g.optLong("target"))}/${g.optLong("target")}\n${tr("ذهب", "Gold")} +${r.optInt("gold")} • ${tr("مكافآت جاهزة", "Rewards ready")}: $available"
-            label to { if (available > 0) quote(action("CLAIM_WEEKLY", "goal" to id), names[id] ?: id) else Toast.makeText(this, tr("لا توجد مكافأة مستحقة", "No reward available"), Toast.LENGTH_SHORT).show() }
+    private fun missionIcon(id:String):Int=when(id){"BUILD_3"->R.drawable.city_building_castle;"TRAIN_100","PROMOTE_50"->R.drawable.btt_icon_camp;"RESEARCH_3"->R.drawable.btt_icon_research;"EXPLORE_3"->R.drawable.btt_icon_world;"HERO_3"->R.drawable.btt_icon_heroes;else->R.drawable.ic_resource_wheat}
+    private fun missionRewardChip(art:Int,label:String):View=LinearLayout(this).apply{
+        orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(2),dp(3),dp(2),dp(3));background=royalTileBackground()
+        addView(ImageView(this@OfflineStrategyActivity).apply{setImageResource(art);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription=label},LinearLayout.LayoutParams(-1,dp(32)))
+        addView(storeLabel(label,10f),LinearLayout.LayoutParams(-1,-2))
+    }
+    private fun missionBoard(weeklyMode:Boolean):View {
+        val snap=requireNotNull(snapshot);val weekly=snap.derived.optJSONObject("weekly")
+        val source=(if(weeklyMode)weekly?.optJSONArray("goals") else snap.derived.optJSONArray("goals"))?:org.json.JSONArray()
+        val entries=(0 until source.length()).mapNotNull{source.optJSONObject(it)}
+        val readyCount=entries.count{if(weeklyMode)it.optInt("available")>0 else !it.optBoolean("claimed")&&it.optLong("progress")>=it.optLong("target")}
+        val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        content.addView(storeLabel(tr("أهداف جاهزة للاستلام: $readyCount","Goals ready to claim: $readyCount"),15f,true),LinearLayout.LayoutParams(-1,-2))
+        if(weeklyMode)content.addView(storeLabel(tr("تتجدد كل اثنين؛ تبقى المكافآت المكتسبة متاحة.","Renews Monday; earned rewards remain available."),11f),LinearLayout.LayoutParams(-1,-2))
+        val ordered=entries.sortedBy{g->if(weeklyMode)if(g.optInt("available")>0)0 else 1 else if(g.optBoolean("claimed"))2 else if(g.optLong("progress")>=g.optLong("target"))0 else 1}
+        for(g in ordered){
+            val id=g.optString("id");val target=g.optLong("target").coerceAtLeast(1L);val achieved=g.optLong("progress").coerceIn(0L,target)
+            val ready=if(weeklyMode)g.optInt("available")>0 else !g.optBoolean("claimed")&&achieved==target
+            val claimed=!weeklyMode&&g.optBoolean("claimed")
+            val card=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(10),dp(10),dp(10),dp(10));background=royalTileBackground(ready)}
+            val heading=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+            heading.addView(ImageView(this).apply{setImageResource(missionIcon(id));scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(dp(65),dp(65)))
+            val texts=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+            texts.addView(storeLabel(missionTitle(id),15f,true),LinearLayout.LayoutParams(-1,-2));texts.addView(storeLabel("$achieved / $target",12f),LinearLayout.LayoutParams(-1,-2));heading.addView(texts,LinearLayout.LayoutParams(0,-2,1f));card.addView(heading,LinearLayout.LayoutParams(-1,-2))
+            card.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;this.progress=(achieved.toDouble()/target*100).toInt();progressDrawable=resources.getDrawable(R.drawable.gold_progress_bar,theme);contentDescription="$achieved / $target"},LinearLayout.LayoutParams(-1,dp(9)).apply{topMargin=dp(5);bottomMargin=dp(8)})
+            val reward=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER}
+            val res=g.optJSONObject("resources")?:JSONObject()
+            for(k in listOf("wheat","iron","gold")){val amount=res.optInt(k);if(amount>0)reward.addView(missionRewardChip(when(k){"wheat"->R.drawable.ic_resource_wheat;"iron"->R.drawable.ic_resource_iron;else->R.drawable.ic_resource_gold},"${resourceName(k)} +$amount"),LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(3)})}
+            val item=g.optString("item");if(item.isNotBlank())reward.addView(missionRewardChip(itemIcon(item),"×${g.optInt("count")}"),LinearLayout.LayoutParams(0,-2,1f))
+            card.addView(reward,LinearLayout.LayoutParams(-1,-2))
+            if(item.isNotBlank())card.addView(storeLabel(itemName(item),11f),LinearLayout.LayoutParams(-1,-2))
+            val status=if(ready)tr("استلام المكافأة","Claim reward")+(if(weeklyMode)" ×${g.optInt("available")}" else "") else if(claimed)tr("تم الاستلام","Claimed") else tr("قيد التقدم","In progress")
+            val button=storeLabel(status,14f,true).apply{minHeight=dp(44);background=royalTileBackground(ready);isEnabled=ready;alpha=if(ready)1f else .65f}
+            if(ready)button.safeClick {activeDialog?.dismiss();quote(action(if(weeklyMode)"CLAIM_WEEKLY" else "CLAIM_GOAL","goal" to id),missionTitle(id))}
+            card.addView(button,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})
+            content.addView(card,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})
         }
-        royalChoices(tr("المهام الأسبوعية", "Weekly missions"), rows, R.drawable.btt_icon_events, tr("تتجدد المهام كل اثنين بتوقيت UTC. المكافآت المكتسبة تبقى قابلة للاستلام.", "Missions renew each Monday UTC. Earned rewards remain claimable."))
+        return content
+    }
+    private fun showGoals() = showMissionPage(false)
+    private fun showWeekly() = showMissionPage(true)
+    private fun showMissionPage(weeklyMode:Boolean){
+        val links=if(weeklyMode)emptyList<Pair<String,()->Unit>>() else listOf(tr("الإمدادات المجانية","Free supplies") to {quote(action("CLAIM_SUPPLY"),tr("الإمدادات المجانية","Free supplies"))})
+        royalChoices(tr("المهام الملكية","Royal missions"),links,rowIcons=listOf(R.drawable.ic_ui_castle_rewards),topContent=royalTabs(listOf(tr("الأهداف الدائمة","Permanent goals"),tr("المهام الأسبوعية","Weekly missions")),if(weeklyMode)1 else 0){showMissionPage(it==1)},customContent=missionBoard(weeklyMode),backTo={showEventSection(0)})
     }
     private fun showAlliance() {
         val g=requireNotNull(snapshot).derived.getJSONObject("practiceGuild");val joined=g.getBoolean("joined");val n=g.getInt("contribution")
@@ -884,14 +924,103 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun itemGroup(k:String):Int=when {k.startsWith("SPEED_")->0;k.startsWith("VIP_")||k.startsWith("SHIELD_")->1;k.endsWith("XP_BOOK")->2;else->3}
     private fun groupName(g:Int):String=when(g){0->tr("التسريعات","Speedups");1->tr("VIP والحماية","VIP & protection");2->tr("كتب الخبرة","Experience books");else->tr("مواد التطوير","Development materials")}
     private fun groupIcon(g:Int):Int=when(g){0->R.drawable.ic_speedup_15m;1->R.drawable.btt_icon_shield;2->R.drawable.btt_icon_research;else->R.drawable.ic_item_legend_medal}
-    private fun showShopHub() {
-        royalChoices(tr("المتجر","Shop"),listOf(
-            tr("أدوات البناء","Building tools") to { showGoldShop(0) },
-            tr("الموارد والتجارة","Resources & trade") to { showTrade() },
-            tr("الزينات","Skins") to { showSkins() },
-            tr("الأدوات الملكية","Royal tools") to { showGoldShop(1) },
-            groupName(2) to { showGoldShop(2) },groupName(3) to { showGoldShop(3) }
-        ),rowIcons=listOf(groupIcon(0),R.drawable.img_node_gold,R.drawable.city_castle_skin_amethyst,groupIcon(1),groupIcon(2),groupIcon(3)),tileMenu=true)
+    private fun royalTabs(labels:List<String>,selected:Int,onSelect:(Int)->Unit):View {
+        val rail=android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false; isFillViewport=true }
+        val tabs=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setPadding(dp(4),dp(3),dp(4),dp(5)) }
+        rail.addView(tabs,FrameLayout.LayoutParams(-2,-2))
+        var current:TextView?=null
+        labels.forEachIndexed { i,label ->
+            val tab=TextView(this).apply {
+                text=label; gravity=Gravity.CENTER; textSize=13f; minHeight=dp(46); minWidth=dp(76)
+                setPadding(dp(12),dp(6),dp(12),dp(6)); setTextColor(if(i==selected)0xFFFFE6AD.toInt() else 0xFFDECDA8.toInt())
+                setBackground(royalTileBackground(i==selected)); isFocusable=true; isSelected=i==selected
+                setTypeface(typeface,if(i==selected)android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            }
+            tabs.addView(tab,LinearLayout.LayoutParams(-2,-2).apply { marginEnd=dp(5) })
+            tab.safeClick { if(i!=selected) onSelect(i) }
+            if(i==selected)current=tab
+        }
+        rail.post { current?.let { rail.smoothScrollTo((it.left-dp(8)).coerceAtLeast(0),0) } }
+        return rail
+    }
+    private fun royalTileBackground(selected:Boolean=false):android.graphics.drawable.GradientDrawable = android.graphics.drawable.GradientDrawable(
+        android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+        if(selected) intArrayOf(0xFF36567F.toInt(),0xFF172C48.toInt()) else intArrayOf(0xFF342B23.toInt(),0xFF1A1719.toInt())
+    ).apply { cornerRadius=dp(8).toFloat();setStroke(dp(1),if(selected)0xFFE6BE69.toInt() else 0xFF8E7448.toInt()) }
+    private fun storeLabel(value:String,size:Float=13f,bold:Boolean=false):TextView=TextView(this).apply {
+        text=value;textSize=size;gravity=Gravity.CENTER;setTextColor(if(bold)0xFFFFDB8D.toInt() else 0xFFF2E3C6.toInt());if(bold)setTypeface(typeface,android.graphics.Typeface.BOLD);setPadding(dp(4),dp(3),dp(4),dp(3))
+    }
+    private fun storeCategoryLabels()=listOf(tr("الموارد","Resources"),tr("التسريعات","Speedups"),tr("VIP والحماية","VIP & protection"),tr("خبرة الأبطال","Experience"),tr("مواد التطوير","Materials"),tr("الزينات","Skins"),tr("الحزم","Packs"))
+    private fun storeProductName(p:JSONObject):String {
+        val skin=p.optString("skin");if(skin.isNotBlank())CastleSkin.values().firstOrNull { it.name==skin }?.let { return tr(it.titleAr,it.titleEn) }
+        val name=tr(p.optString("ar"),p.optString("en"));if(name.isNotBlank())return name
+        val items=p.optJSONObject("items");return items?.keys()?.asSequence()?.firstOrNull()?.let { itemName(it) }?:tr("عنصر","Item")
+    }
+    private fun storeProductIcon(p:JSONObject):Int {
+        val skin=p.optString("skin");CastleSkin.values().firstOrNull { it.name==skin }?.let { return it.sprite }
+        if(p.optString("category")=="packs")return when(p.optString("id")){"btt_pack_foundation"->R.drawable.city_building_castle;"btt_pack_academy"->R.drawable.btt_icon_research;"btt_pack_artisan"->R.drawable.btt_icon_equipment;else->R.drawable.btt_icon_vip}
+        val items=p.optJSONObject("items");items?.keys()?.asSequence()?.firstOrNull()?.let { return itemIcon(it) }
+        val r=p.optJSONObject("resources");return when { (r?.optInt("wheat")?:0)>0->R.drawable.ic_resource_wheat;(r?.optInt("iron")?:0)>0->R.drawable.ic_resource_iron;else->R.drawable.ic_resource_gold }
+    }
+    private fun draftPrice(p:JSONObject):String = String.format(Locale.US,"USD %.2f",p.optInt("priceCents")/100.0)
+    private fun productContents(p:JSONObject):String {
+        val parts=mutableListOf<String>()
+        val r=p.optJSONObject("resources")
+        for(k in listOf("wheat","iron","gold")) {val n=r?.optInt(k)?:0;if(n>0)parts.add("${resourceName(k)} × $n")}
+        p.optJSONObject("items")?.let { items->for(k in items.keys())parts.add("${itemName(k)} × ${items.optInt(k)}") }
+        if(p.optString("skin").isNotBlank())parts.add(tr("زينة قلعة واحدة","One castle skin"))
+        return parts.joinToString("\n")
+    }
+    private fun showShopHub() = showStoreCategory(0)
+    private fun showStoreCategory(selected:Int) {
+        val data=commerceCatalog ?: return
+        val cats=listOf("resources","speedups","royal","heroes","materials","skins","packs")
+        val g=selected.coerceIn(0,cats.lastIndex)
+        val products=data.optJSONArray("products")?:org.json.JSONArray()
+        val list=(0 until products.length()).mapNotNull {products.optJSONObject(it)}.filter {it.optString("category")==cats[g]}
+        val container=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
+        val balance=requireNotNull(snapshot).state.getJSONObject("resources")
+        val banner=storeLabel(tr("كتالوج معاينة • الدفع غير مفعّل","Catalog preview • Payments disabled"),12f,true)
+        container.addView(banner,LinearLayout.LayoutParams(-1,-2))
+        container.addView(storeLabel("${resourceName("gold")}: ${balance.optLong("gold")}   |   ${resourceName("wheat")}: ${balance.optLong("wheat")}   |   ${resourceName("iron")}: ${balance.optLong("iron")}",11f),LinearLayout.LayoutParams(-1,-2))
+        var line:LinearLayout?=null
+        list.forEachIndexed {i,product->
+            if(i%2==0){line=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.TOP};container.addView(line,LinearLayout.LayoutParams(-1,-2))}
+            val card=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(7),dp(7),dp(7),dp(7));background=royalTileBackground();isFocusable=true}
+            card.addView(ImageView(this).apply {setImageResource(storeProductIcon(product));scaleType=ImageView.ScaleType.FIT_CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(-1,dp(88)))
+            card.addView(storeLabel(storeProductName(product),14f,true).apply{minHeight=dp(48)},LinearLayout.LayoutParams(-1,-2))
+            val items=product.optJSONObject("items");val key=items?.keys()?.asSequence()?.firstOrNull()
+            val count=if(items?.length()==1&&key!=null)items.optInt(key) else 0
+            val summary=when{count>0->"× $count";product.optJSONObject("resources")!=null&&items==null->productContents(product);else->tr("عرض المحتويات","View contents")}
+            card.addView(storeLabel(summary,11f).apply{minHeight=dp(31)},LinearLayout.LayoutParams(-1,-2))
+            card.addView(storeLabel(draftPrice(product),14f,true).apply{background=royalTileBackground(true);minHeight=dp(44);contentDescription=tr("سعر مقترح للمعاينة","Draft preview price")+" "+draftPrice(product)},LinearLayout.LayoutParams(-1,-2))
+            card.safeClick {showStoreProduct(product,g)}
+            line?.addView(card,LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(3),dp(4),dp(3),dp(4))})
+            if(i==list.lastIndex&&i%2==0)line?.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
+        }
+        val links=mutableListOf<Pair<String,()->Unit>>()
+        val icons=mutableListOf<Int>()
+        if(g==0){links.add(tr("مكافآت الموارد الإعلانية (غير متاحة في المعاينة)","Resource ad rewards (unavailable in preview)") to {showResourceAdCatalog()});icons.add(R.drawable.ic_resource_gold);links.add(tr("التجارة والقوافل","Trade & caravans") to {showTrade()});icons.add(R.drawable.img_node_gold)}
+        if(g==5){links.add(tr("الزينات المملوكة والشراء بالذهب","Owned skins & virtual gold") to {showSkins()});icons.add(R.drawable.city_castle_skin_amethyst)}
+        if(g in 1..4){val group=g-1;links.add(tr("أدوات بذهب اللعبة","Tools for earned gold") to {showGoldShop(group)});icons.add(groupIcon(group))}
+        links.add(tr("الحقيبة","Inventory") to {showInventory()});icons.add(R.drawable.ic_menu_bag)
+        royalChoices(tr("المتجر الملكي","Royal shop"),links,rowIcons=icons,topContent=royalTabs(storeCategoryLabels(),g){showStoreCategory(it)},customContent=container)
+    }
+    private fun showStoreProduct(p:JSONObject,category:Int) {
+        val actions=mutableListOf<Pair<String,()->Unit>>()
+        val key=p.optJSONObject("items")?.takeIf {it.length()==1}?.keys()?.asSequence()?.firstOrNull()
+        if(key!=null && p.optString("category")!="packs") shopPrices?.takeIf {it.has(key)}?.let { prices ->
+            actions.add("${tr("شراء بذهب اللعبة","Buy with virtual gold")} • ${prices.optLong(key)}" to {quote(action("BUY_ITEM","item" to key,"amount" to 1),itemName(key))})
+        }
+        if(p.optString("skin").isNotBlank())actions.add(tr("عرض الزينة وشراء بذهب اللعبة","View skin & buy with gold") to {showSkins()})
+        actions.add(tr("العودة إلى المتجر","Back to shop") to {showStoreCategory(category)})
+        val description=productContents(p)+"\n\n"+tr("السعر المقترح: ","Draft price: ")+draftPrice(p)+"\n"+tr("لا يتم خصم نقود حقيقية أو منح مشتريات في نسخة المعاينة.","No real money is charged or paid items granted in this preview.")
+        royalChoices(storeProductName(p),actions,storeProductIcon(p),description,backTo={showStoreCategory(category)})
+    }
+    private fun showResourceAdCatalog() {
+        val offers=commerceCatalog?.optJSONArray("resourceAdOffers")?:org.json.JSONArray()
+        val rows=(0 until offers.length()).mapNotNull{offers.optJSONObject(it)}.map {o->"${resourceName(o.optString("resource"))} × ${o.optInt("amount")}\n${tr("غير متاح محليًا","Unavailable offline")}" to {Toast.makeText(this,tr("لا يوجد إعلان حقيقي أو منح في المعاينة","No real ad or reward in preview"),Toast.LENGTH_SHORT).show()}}
+        royalChoices(tr("مكافآت الموارد","Resource rewards"),rows,detail=tr("الإعلانات المقترحة تمنح الموارد فقط عند التحقق الفعلي لاحقًا؛ لا تمنح VIP أو أدوات أو زينات.","Proposed ads reward resources only after verification; no VIP, tools or skins."),rowIcons=listOf(R.drawable.ic_resource_wheat,R.drawable.ic_resource_iron,R.drawable.ic_resource_gold),backTo={showStoreCategory(0)})
     }
     private fun showGoldShop(group:Int=-1) {
         val prices=shopPrices ?: return
