@@ -1,0 +1,24 @@
+v0.5.17 — local verification
+Baseline: v0.5.16 patch; no backend/engine changes.
+
+PASS world-screen inverse on portrait/tablet/foldable
+PASS pinch zoom retains world point under fingers
+PASS moving pinch midpoint remains anchored
+PASS pan bounds and zoom limits
+PASS camera center stable after resize
+PASS three caravan phases and exact completion
+PASS legacy one-minute and longer caravan collection
+PASS clock before departure and malformed zero-length intervals safe
+PASS phase progression is continuous and total progress monotonic
+PASS royal header regions inside fitted art without intersecting
+PASS net resource yield uses actual supply and complete round trip
+11 presentation suites passed.
+
+OfflineStrategyActivity.kt: 0 PSI syntax errors
+OfflineWorldMap.kt: 0 PSI syntax errors
+WorldPresentation.kt: 0 PSI syntax errors
+
+Drawable references present: 115/115
+Unchanged backend/embedded engine files in baseline patch: 10
+
+Limitations: Android SDK not available; no Android compilation, device rendering, frame-rate measurement, instrumentation or Firebase test in this update. PSI checks syntax only. Kotlin/JVM test exercises pure math. Engine regression tests were not rerun because engine files are unchanged.
