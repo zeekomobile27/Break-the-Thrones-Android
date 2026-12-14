@@ -90,3 +90,12 @@ assert.equal(run({method:'sync',state:s7,now:t7}).result.derived.civic.campaigns
  assert.equal(run({method:'preview',state:s,now,action:{type:'CLAIM_ROYAL_CHAPTER',chapter:'CIVILIZATION'}}).ok,false);
  console.log('PASS v0.5.10 offline: late chapter gates and trade affordability are exposed in bundled engine');
 }
+// v0.5.11: offline catalog does not mutate player state or grant money/ad rewards.
+{
+ const init=run({method:'sync',state:null,now});const state=init.result.state;const old=JSON.stringify(state);const catalog=run({method:'catalog',state,now});assert(catalog.ok);const c=catalog.result.commerce;
+ assert.equal(c.mode,'CATALOG_PREVIEW_ONLY');assert.equal(c.purchasesEnabled,false);assert.equal(c.adsEnabled,false);assert.equal(c.resourceAdOffers.length,3);assert.equal(c.products.length,require('../lib/commerce').COMMERCE.products.length);assert.equal(JSON.stringify(state),old);
+ for(const type of ['BUY_PRODUCT','CLAIM_AD_REWARD']){const q=run({method:'execute',state,now,action:{type},revision:state.revision,id:'reject-'+type});assert.equal(q.ok,false);}
+ const a={type:'BUY_ITEM',item:'XP_BOOK',amount:1};const quote=run({method:'preview',state,now,action:a});assert(quote.ok);assert.equal(quote.result.balanceDelta.gold,-catalog.result.goldShop.XP_BOOK);assert.equal(quote.result.itemDelta.XP_BOOK,1);assert.equal(JSON.stringify(state),old);
+ const n=run({method:'execute',state,now,action:a,revision:state.revision,id:'earned-gold-book'});assert(n.ok);assert.equal(n.result.state.inventory.XP_BOOK,state.inventory.XP_BOOK+1);
+ console.log('PASS v0.5.11 offline: read-only commerce catalog, real-payment/ad grant rejection, existing gold purchase');
+}

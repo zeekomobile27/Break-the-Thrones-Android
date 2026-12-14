@@ -187,3 +187,19 @@ test('trade exposes missing requirements and affordability without altering pric
  let s=fresh();s.resources.wheat=0;const before=JSON.stringify(s);let o=derived(s,now).civic.offers.find(o=>o.id==='GRAIN_ROAD');assert(o.blockers.includes('CASTLE'));assert(o.blockers.includes('wheat'));assert.equal(o.affordable,false);assert.equal(JSON.stringify(s),before);
  s.buildings.CASTLE=2;s.resources.wheat=600;o=derived(s,now).civic.offers.find(o=>o.id==='GRAIN_ROAD');assert.deepEqual(o.blockers,[]);assert(o.affordable&&o.eligible);s=act(s,{type:'ACCEPT_DELIVERY',offer:'GRAIN_ROAD'});assert.equal(s.resources.wheat,0);assert.equal(derived(s,now).civic.offers.find(o=>o.id==='GRAIN_ROAD').status,'ACTIVE');
 });
+// v0.5.11: complete existing-tool catalog, no client-side cash/ad entitlement.
+test('store catalog covers each existing item exactly once, skins and resources with fixed contents',()=>{
+ const {COMMERCE}=require('../lib/commerce'),{ITEMS,SKINS,GOLD_SHOP}=require('../lib/catalog');const rows=COMMERCE.products;
+ assert.equal(new Set(rows.map(x=>x.id)).size,rows.length);assert.equal(COMMERCE.purchasesEnabled,false);assert.equal(COMMERCE.adsEnabled,false);
+ const tools=rows.filter(x=>x.id.startsWith('btt_item_'));assert.equal(tools.length,Object.keys(ITEMS).length);
+ for(const k of Object.keys(ITEMS)){assert.equal(tools.filter(x=>x.items?.[k]===1).length,1);assert.ok(Number.isSafeInteger(GOLD_SHOP[k])&&GOLD_SHOP[k]>0);}
+ assert.equal(rows.filter(x=>x.category==='skins').length,Object.keys(SKINS).length-1);
+ for(const p of rows){assert.match(p.id,/^[a-z0-9_]+$/);assert.ok(Number.isSafeInteger(p.priceCents)&&p.priceCents>0);for(const [k,n] of Object.entries(p.items??{}))assert.ok(Object.hasOwn(ITEMS,k)&&Number.isSafeInteger(n)&&n>0);if(p.resources)for(const n of Object.values(p.resources))assert.ok(Number.isSafeInteger(n)&&n>=0);}
+ assert.deepEqual(COMMERCE.resourceAdOffers.map(x=>x.resource).sort(),['gold','iron','wheat']);for(const a of COMMERCE.resourceAdOffers)assert.deepEqual(Object.keys(a).sort(),['amount','id','resource']);
+});
+test('every tool remains obtainable for earned gold with authoritative price and read-only quote',()=>{
+ const {GOLD_SHOP,ITEMS}=require('../lib/catalog');for(const key of Object.keys(ITEMS)){const s=rich(),before=JSON.stringify(s),a={type:'BUY_ITEM',item:key,amount:1};const q=previewAction(s,a,now);assert.equal(JSON.stringify(s),before);assert.equal(q.balanceDelta.gold,-GOLD_SHOP[key]);assert.equal(q.itemDelta[key],1);const n=act(s,a);assert.equal(n.inventory[key],s.inventory[key]+1);assert.equal(n.resources.gold,s.resources.gold-GOLD_SHOP[key]);}
+});
+test('cash and ad catalog IDs never grant rewards through engine actions',()=>{
+ for(const a of [{type:'BUY_PRODUCT',product:'btt_pack_royal'},{type:'CLAIM_AD_REWARD',offer:'ad_gold'},{type:'BUY_ITEM',item:'btt_supply_gold',amount:1}])assert.throws(()=>act(rich(),a),/UNKNOWN_ACTION|INVALID_SHOP_ITEM/);
+});
