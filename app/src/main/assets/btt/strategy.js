@@ -555,7 +555,7 @@ function isTitle(id) { return id === 'NONE' || exports.TITLES.some(t => t.id ===
 "./strategy":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.VIP_THRESHOLDS = exports.HERO_SPECIALTIES = exports.TROOP_BASE_STATS = exports.TROOP_BUILDING = exports.CASTLE_TIME_ANCHORS = void 0;
+exports.heroXpRequired = exports.VIP_THRESHOLDS = exports.HERO_SPECIALTIES = exports.TROOP_BASE_STATS = exports.TROOP_BUILDING = exports.CASTLE_TIME_ANCHORS = void 0;
 exports.castleSeconds = castleSeconds;
 exports.prerequisites = prerequisites;
 exports.troopStats = troopStats;
@@ -566,6 +566,10 @@ exports.supportsSpeedup = supportsSpeedup;
 exports.speedupMatches = speedupMatches;
 exports.speedupOptions = speedupOptions;
 exports.heroStats = heroStats;
+exports.heroUpgradeCost = heroUpgradeCost;
+exports.weaponUpgradeCost = weaponUpgradeCost;
+exports.heroDossiers = heroDossiers;
+exports.weaponDossiers = weaponDossiers;
 exports.modifiers = modifiers;
 exports.camp = camp;
 exports.derived = derived;
@@ -623,6 +627,16 @@ function speedupMatches(kind, item) { if (!item.startsWith('SPEED_') || !Object.
 function speedupOptions(s, now) { return Object.fromEntries(s.jobs.filter(j => j.endsAtMs > now && supportsSpeedup(j.kind)).map(j => [j.id, Object.keys(catalog_1.ITEMS).filter(k => s.inventory[k] > 0 && speedupMatches(j.kind, k)).map(item => ({ item, count: s.inventory[item], durationMs: catalog_1.ITEMS[item], effectiveMs: Math.min(catalog_1.ITEMS[item], j.endsAtMs - now) }))])); }
 function heroStats(s, id, includeEquipment = true) { const h = s.heroes[String(id)]; if (!h?.unlocked)
     return null; const rarity = [1, 1, 1, 1.2, 1.2, 1.2, 1.5, 1.5, 1.35, 1.65][id - 1]; const mult = rarity * (1 + (h.level - 1) * .035) * (1 + (h.stars - 1) * .18); const weaponId = includeEquipment ? (s.equippedHero === id ? s.equippedWeapon : (s.heroLoadouts?.[String(id)] ?? 0)) : 0; const w = weaponId ? s.weapons[String(weaponId)] : null; const weapon = w?.owned ? w.level + (w.refine ?? 0) * 5 : 0; return { specialty: exports.HERO_SPECIALTIES[id - 1], health: Math.round(1000 * mult + weapon * 12), attack: Math.round(100 * mult + weapon * 3), defense: Math.round(80 * mult + weapon * 2), skill: h.skill, weaponId }; }
+// Shared read-only progression requirements; reducer uses the same cost and XP helpers.
+const heroXpRequired = (level) => Math.round(80 * level ** 1.5);
+exports.heroXpRequired = heroXpRequired;
+function heroUpgradeCost(id, level) { return { gold: Math.ceil(5000 * level ** 1.8 * catalog_1.HERO_COST_MULT[id - 1]), durationMs: 180000 * level * catalog_1.HERO_TIME_MULT[id - 1] }; }
+function weaponUpgradeCost(id, level) { return { iron: Math.ceil(25000 * level ** 1.9 * catalog_1.WEAPON_COST_MULT[id - 1]), gold: Math.ceil(8000 * level ** 1.7 * catalog_1.WEAPON_COST_MULT[id - 1]), durationMs: 90000 * level ** 2 * catalog_1.WEAPON_TIME_MULT[id - 1] }; }
+function heroDossiers(s) { return Object.fromEntries(Object.entries(s.heroes).map(([key, h]) => { const id = Number(key), job = s.jobs.find(j => j.kind === 'HERO' && j.target === key), stats = heroStats(s, id), cost = heroUpgradeCost(id, h.level), shards = catalog_1.HERO_SHARDS[id - 1] * (h.unlocked ? h.stars : 1), skillGold = 1000 * (h.skill + 1); let nextStats = null; if (h.unlocked && h.level < 100) {
+    const next = { ...s, heroes: { ...s.heroes, [key]: { ...h, level: h.level + 1 } } };
+    nextStats = heroStats(next, id);
+} return [key, { ...h, rarity: catalog_1.HERO_RARITIES[id - 1], specialty: exports.HERO_SPECIALTIES[id - 1], active: s.equippedHero === id, away: (0, adventures_1.adventureState)(s).active.some(j => j.hero === id), stats, nextStats, job: job ?? null, xpRequired: h.level < 100 ? (0, exports.heroXpRequired)(h.level) : 0, shardsRequired: h.unlocked && h.stars >= 6 ? 0 : shards, upgrade: h.unlocked && h.level < 100 ? cost : null, skillRequirement: h.skill < 10 ? { level: 5 * (h.skill + 1), gold: skillGold } : null, books: s.inventory.HERO_XP_BOOK, canRecruit: !h.unlocked && h.shards >= shards, canXp: h.unlocked && h.level < 100 && !job && s.inventory.HERO_XP_BOOK > 0, canUpgrade: h.unlocked && h.level < 100 && !job && s.resources.gold >= cost.gold, canStar: h.unlocked && h.stars < 6 && h.shards >= shards, canSkill: h.unlocked && h.skill < 10 && h.level >= 5 * (h.skill + 1) && s.resources.gold >= skillGold }]; })); }
+function weaponDossiers(s) { return Object.fromEntries(Object.entries(s.weapons).map(([key, w]) => { const id = Number(key), refine = w.refine ?? 0, job = s.jobs.find(j => j.kind === 'WEAPON' && j.target === key), cost = weaponUpgradeCost(id, w.level), assigned = Object.keys(s.heroes).find(h => heroStats(s, Number(h))?.weaponId === id); return [key, { ...w, refine, assignedHero: assigned ? Number(assigned) : 0, active: s.equippedWeapon === id, job: job ?? null, upgrade: w.owned && w.level < 100 ? cost : null, refineRequirement: refine < 10 ? 1 + refine * 5 : 0, forgeMaterials: s.inventory.FORGE_MATERIAL, refineMaterials: s.inventory.REFINE_MATERIAL, canCraft: !w.owned && s.inventory.FORGE_MATERIAL > 0, canUpgrade: w.owned && w.level < 100 && !job && s.resources.iron >= cost.iron && s.resources.gold >= cost.gold, canRefine: w.owned && refine < 10 && w.level >= 1 + refine * 5 && s.inventory.REFINE_MATERIAL > 0 }]; })); }
 function modifiers(s, now) {
     const sources = [];
     const add = (source, property, value) => { if (value > 0)
@@ -694,7 +708,7 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
-    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1) }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1) }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
 
 },
 "./engine":function(module,exports,require){
@@ -1012,6 +1026,10 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         fields(a, ['hero']);
         need(int(a.hero, a.type === 'EQUIP_HERO' ? 0 : 1, 10), 'INVALID_HERO');
         break;
+    case 'ASSIGN_WEAPON':
+        fields(a, ['hero', 'weapon']);
+        need(int(a.hero, 1, 10) && int(a.weapon, 0, 4), 'INVALID_ASSIGNMENT');
+        break;
     case 'CRAFT_WEAPON':
     case 'UPGRADE_WEAPON':
     case 'EQUIP_WEAPON':
@@ -1271,8 +1289,8 @@ function applyAction(state, raw, id, now) {
             need(!s.jobs.some(j => j.kind === 'HERO' && j.target === String(a.hero)), 'QUEUE_BUSY');
             use(s, 'HERO_XP_BOOK');
             h.xp += catalog_1.ITEMS.HERO_XP_BOOK;
-            while (h.level < 100 && h.xp >= Math.round(80 * h.level ** 1.5)) {
-                h.xp -= Math.round(80 * h.level ** 1.5);
+            while (h.level < 100 && h.xp >= (0, strategy_1.heroXpRequired)(h.level)) {
+                h.xp -= (0, strategy_1.heroXpRequired)(h.level);
                 h.level++;
                 (0, activities_1.count)(s.activities ?? (s.activities = (0, activities_1.freshActivities)()), 'hero', 1, now);
             }
@@ -1356,7 +1374,8 @@ function applyAction(state, raw, id, now) {
         case 'UPGRADE_HERO': {
             const h = s.heroes[String(a.hero)];
             need(h.unlocked && h.level < 100, 'HERO_REQUIREMENTS');
-            job(s, id, 'HERO', String(a.hero), 1, cost(0, 0, Math.ceil(5000 * h.level ** 1.8 * catalog_1.HERO_COST_MULT[a.hero - 1])), 180000 * h.level * catalog_1.HERO_TIME_MULT[a.hero - 1], now);
+            const q = (0, strategy_1.heroUpgradeCost)(a.hero, h.level);
+            job(s, id, 'HERO', String(a.hero), 1, cost(0, 0, q.gold), q.durationMs, now);
             break;
         }
         case 'STAR_HERO': {
@@ -1395,7 +1414,27 @@ function applyAction(state, raw, id, now) {
         case 'UPGRADE_WEAPON': {
             const w = s.weapons[String(a.weapon)];
             need(w.owned && w.level < 100, 'WEAPON_REQUIREMENTS');
-            job(s, id, 'WEAPON', String(a.weapon), 1, cost(0, Math.ceil(25000 * w.level ** 1.9 * catalog_1.WEAPON_COST_MULT[a.weapon - 1]), Math.ceil(8000 * w.level ** 1.7 * catalog_1.WEAPON_COST_MULT[a.weapon - 1])), 90000 * w.level ** 2 * catalog_1.WEAPON_TIME_MULT[a.weapon - 1], now);
+            const q = (0, strategy_1.weaponUpgradeCost)(a.weapon, w.level);
+            job(s, id, 'WEAPON', String(a.weapon), 1, cost(0, q.iron, q.gold), q.durationMs, now);
+            break;
+        }
+        case 'ASSIGN_WEAPON': {
+            const hero = a.hero, weapon = a.weapon;
+            need(s.heroes[String(hero)].unlocked, 'HERO_REQUIREMENTS');
+            need(!weapon || s.weapons[String(weapon)].owned, 'WEAPON_REQUIREMENTS');
+            const load = s.heroLoadouts ?? (s.heroLoadouts = {});
+            if (s.equippedHero)
+                load[String(s.equippedHero)] = s.equippedWeapon;
+            if (weapon) {
+                for (const key of Object.keys(load))
+                    if (load[key] === weapon)
+                        delete load[key];
+                if (s.equippedWeapon === weapon)
+                    s.equippedWeapon = 0;
+            }
+            load[String(hero)] = weapon;
+            if (s.equippedHero)
+                s.equippedWeapon = load[String(s.equippedHero)] ?? 0;
             break;
         }
         case 'EQUIP_WEAPON': {
