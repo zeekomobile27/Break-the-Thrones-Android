@@ -143,3 +143,31 @@ test('recurring contracts are gated by prior founding offers and use fixed price
  for(const offer of ['HARVEST_CARAVAN','FOUNDRY_ORDER','SCHOLAR_ORDER','ROYAL_EXPORT'])assert.throws(()=>act(s,{type:'ACCEPT_DELIVERY',offer}),/OFFER_PREVIOUS_REQUIRED/);
  const {OFFERS}=require('../lib/civic');for(const o of OFFERS.filter(o=>o.repeatMs)){assert(o.repeatMs>=21600000&&o.durationMs>0);assert(Object.values(o.cost).some(n=>n>0));}
 });
+// v0.5.9: civic works use the same authoritative reducer and settle exactly once.
+test('heritage projects require castle, research and prior works; preview is read-only',()=>{
+ let s=rich();const a={type:'BUILD_HERITAGE',project:'QANAT'};assert.throws(()=>act(s,a),/HERITAGE_REQUIREMENTS/);s.buildings.CASTLE=5;s.research.ECONOMY=2;
+ assert.throws(()=>act(s,{type:'BUILD_HERITAGE',project:'GRANARY'}),/HERITAGE_REQUIREMENTS/);
+ const before=JSON.stringify(s);const p=previewAction(s,a,now);assert.equal(p.balanceDelta.wheat,-900);assert.equal(p.job.kind,'HERITAGE');assert.equal(JSON.stringify(s),before);
+ s=act(s,a);assert.equal(derived(s,now).heritage[0].level,0);assert.throws(()=>act(s,{type:'BUILD_HERITAGE',project:'FOUNDRY'}),/QUEUE_BUSY/);assert.throws(()=>act(s,{...a,price:1}),/INVALID_ACTION_FIELDS/);
+});
+test('heritage completion settles production at the actual boundary and survives save',()=>{
+ let s=rich();s.buildings.CASTLE=3;s.research.ECONOMY=1;s=act(s,{type:'BUILD_HERITAGE',project:'QANAT'});const deadline=s.jobs[0].endsAtMs;
+ assert.equal(modifiers(s,now).totals.WHEAT,2);s=settle(JSON.parse(JSON.stringify(s)),deadline);assert.equal(s.heritage.QANAT,1);assert.equal(modifiers(s,deadline).totals.WHEAT,5);
+ const final=settle(s,deadline+3600000);assert.equal(final.production.pending.wheat,366);assert.equal(final.completionLog.filter(x=>x.kind==='HERITAGE').length,1);assert.deepEqual(settle(final,deadline+3600000),final);
+});
+test('granaries increase actual collection storage without changing existing resource balance',()=>{
+ let s=rich();s.buildings.CASTLE=4;s.research.ECONOMY=2;s.heritage={QANAT:1};s=act(s,{type:'BUILD_HERITAGE',project:'GRANARY'});const t=s.jobs[0].endsAtMs;s=settle(s,t);assert.equal(derived(s,t).storage.wheat,5500);assert.equal(derived(s,t).heritageStorageBonus,10);
+ s=settle(s,t+30*3600000);assert.equal(s.production.pending.wheat,5500);const old=s.resources.wheat;s=act(s,{type:'COLLECT'},t+30*3600000);assert.equal(s.resources.wheat,old+5500);
+});
+test('civic work cancellation refunds half, general speedup completes once, max level enforced',()=>{
+ let s=rich();s.buildings.CASTLE=30;s.research.ECONOMY=20;s.inventory.SPEED_15M=1;s.inventory.SPEED_BUILD_15M=1;const a={type:'BUILD_HERITAGE',project:'QANAT'};const old=s.resources.wheat;s=act(s,a);const id=s.jobs[0].id;assert.throws(()=>act(s,{type:'SPEEDUP',jobId:id,item:'SPEED_BUILD_15M'}),/SPEEDUP_KIND_MISMATCH/);s=act(s,{type:'CANCEL_JOB',jobId:id});assert.equal(s.resources.wheat,old-450);assert.equal(s.heritage,undefined);s=act(s,a);s=act(s,{type:'SPEEDUP',jobId:s.jobs[0].id,item:'SPEED_15M'});assert.equal(s.heritage.QANAT,1);assert.equal(s.jobs.length,0);s.heritage.QANAT=4;assert.throws(()=>act(s,a),/LEVEL_LIMIT/);
+});
+test('caravanserai shortens only newly accepted trade deliveries and persists older deadlines',()=>{
+ let s=rich();s.buildings.CASTLE=7;s.research.CONSTRUCTION=3;s.heritage={QANAT:1,GRANARY:1};s=act(s,{type:'ACCEPT_DELIVERY',offer:'GRAIN_ROAD'});const old=s.jobs[0].endsAtMs;s=act(s,{type:'BUILD_HERITAGE',project:'CARAVANSERAI'});const t=s.jobs.find(j=>j.kind==='HERITAGE').endsAtMs;assert.equal(old,now+180000);s=settle(s,t);assert.equal(s.heritage.CARAVANSERAI,1);assert.equal(s.civic.deliveries.GRAIN_ROAD.status,'READY');s=act(s,{type:'CLAIM_DELIVERY',offer:'GRAIN_ROAD'},t);s=act(s,{type:'ACCEPT_DELIVERY',offer:'HARVEST_CARAVAN'},t);assert.equal(s.jobs[0].endsAtMs-t,577000);assert.equal(derived(s,t).civic.offers.find(o=>o.id==='HARVEST_CARAVAN').effectiveDurationMs,577000);
+});
+console.log('5 additional civic heritage suites passed (v0.5.9).');
+test('all 28 heritage levels can be completed with correct gates and bounded effects',()=>{
+ const {HERITAGE,heritageBonus}=require('../lib/heritage');let s=rich(),t=now;s.buildings.CASTLE=30;for(const k of Object.keys(s.research))s.research[k]=20;
+ for(const project of Object.keys(HERITAGE)){for(let level=1;level<=4;level++){const v=derived(s,t).heritage.find(x=>x.id===project);assert.equal(v.eligible,true);s=act(s,{type:'BUILD_HERITAGE',project},t);t=s.jobs.find(j=>j.kind==='HERITAGE').endsAtMs;s=settle(s,t);assert.equal(s.heritage[project],level);}}
+ assert.equal(Object.values(s.heritage).reduce((a,b)=>a+b,0),28);assert.equal(heritageBonus(s,'STORAGE'),40);assert.equal(heritageBonus(s,'TRADE'),16);assert.equal(derived(s,t).components.heritage,5600);assert(derived(s,t).heritage.every(x=>!x.eligible&&x.next===null));
+});

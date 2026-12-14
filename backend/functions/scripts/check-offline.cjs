@@ -75,3 +75,11 @@ assert.equal(run({method:'sync',state:s7,now:t7}).result.derived.civic.campaigns
  assert.equal(run({method:'preview',state:s,now:t,action:claim}).ok,false);
  console.log('PASS v0.5.8 offline: fixed quote, recurring cooldown, serialized restore, second delivery, duplicate claim rejected');
 }
+// New embedded bridge: legacy state without heritage, real quote, completion and no duplicate settlement.
+{
+ let t=now;let s=run({method:'sync',state:null,now:t}).result.state;s.buildings.CASTLE=4;s.research.ECONOMY=2;
+ const a={type:'BUILD_HERITAGE',project:'QANAT'};const before=JSON.stringify(s);let r=run({method:'preview',state:s,now:t,action:a});assert(r.ok,JSON.stringify(r));assert.equal(r.result.balanceDelta.wheat,-900);assert.equal(JSON.stringify(s),before);
+ r=run({method:'execute',state:s,now:t,action:a,revision:s.revision,id:'heritage-1'});assert(r.ok,JSON.stringify(r));s=r.result.state;assert.equal(r.result.derived.heritage[0].level,0);t=s.jobs[0].endsAtMs;
+ r=run({method:'sync',state:JSON.parse(JSON.stringify(s)),now:t});assert(r.ok,JSON.stringify(r));s=r.result.state;assert.equal(s.heritage.QANAT,1);assert.equal(r.result.derived.modifiers.totals.WHEAT,7);assert.equal(run({method:'sync',state:s,now:t}).result.state.completionLog.length,1);
+ console.log('PASS v0.5.9 offline: heritage quote, exact deadline, serialized restore, modifier and single completion');
+}

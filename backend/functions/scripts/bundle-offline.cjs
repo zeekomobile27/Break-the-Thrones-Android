@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path');
-const names=['catalog','world','rewards','activities','practice','formations','royal','adventures','decoration','academy','civic','strategy','engine'];
+const names=['catalog','world','rewards','activities','practice','formations','royal','adventures','decoration','academy','civic','heritage','strategy','engine'];
 const modules=names.map(n=>`${JSON.stringify('./'+n)}:function(module,exports,require){\n${fs.readFileSync(path.join(__dirname,'../lib',n+'.js'),'utf8')}\n}`).join(',\n');
 const code=`(function(g){'use strict';
 if(!g.structuredClone)g.structuredClone=x=>JSON.parse(JSON.stringify(x));
