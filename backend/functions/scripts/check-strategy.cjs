@@ -239,3 +239,23 @@ test('new permanent tiers preserve old claims and weekly rewards without resets'
 test('new collection milestone is credited only after collecting actual produced resources',()=>{
  let s=fresh();const goal='COLLECT_20000';s.activities.counts.collect=19999;s.production.pending.wheat=1;assert.throws(()=>act(s,{type:'CLAIM_GOAL',goal}),/GOAL_LOCKED/);s=act(s,{type:'COLLECT'});assert.equal(s.activities.counts.collect,20000);s=act(s,{type:'CLAIM_GOAL',goal});assert(s.activities.claimed.includes(goal));
 });
+// v0.5.14: read-only progression and exact tool eligibility shared by UI and reducer.
+test('VIP presentation matches authoritative benefits and all 15 thresholds',()=>{
+ const {VIP_THRESHOLDS,vipBenefits}=require('../lib/strategy');
+ for(let i=0;i<VIP_THRESHOLDS.length;i++){
+  let s=fresh();s.vip.points=VIP_THRESHOLDS[i];s.vip.activeUntilMs=now+1000;
+  const before=JSON.stringify(s),d=derived(s,now);assert.equal(d.vipStatus.level,i+1);assert.equal(d.vipStatus.threshold,VIP_THRESHOLDS[i]);assert.equal(d.vipStatus.nextThreshold,VIP_THRESHOLDS[i+1]??null);assert.equal(d.vipStatus.remainingPoints,i===14?0:VIP_THRESHOLDS[i+1]-VIP_THRESHOLDS[i]);assert.equal(d.vipStatus.active,true);assert.deepEqual(d.vipStatus.benefits,vipBenefits(i+1));
+  const actual=Object.fromEntries(d.modifiers.sources.filter(x=>x.source==='VIP').map(x=>[x.property,x.value]));assert.deepEqual(actual,vipBenefits(i+1));
+  const end=derived(s,now+1000);assert.equal(end.vipStatus.active,false);assert(!end.modifiers.sources.some(x=>x.source==='VIP'));assert.equal(JSON.stringify(s),before);
+ }
+});
+test('supply status follows UTC day, no duplicate or missed-day penalty',()=>{let s=fresh();assert(derived(s,now).vipStatus.supplyAvailable);s=act(s,{type:'CLAIM_SUPPLY'});assert.equal(derived(s,now).vipStatus.supplyAvailable,false);assert(derived(s,now+86400000).vipStatus.supplyAvailable);assert.throws(()=>act(s,{type:'CLAIM_SUPPLY'}),/ALREADY_CLAIMED/);});
+test('speedup listing matches all queue scopes and effective duration, no mutation',()=>{
+ const {ITEMS}=require('../lib/catalog');let s=fresh();for(const k of Object.keys(ITEMS).filter(k=>k.startsWith('SPEED_')))s.inventory[k]=2;
+ const kinds=['BUILD','TRAIN','HEAL','PROMOTE','RESEARCH','ACADEMY','HERO','WEAPON','HERITAGE','EXPLORE','ROYAL_JOURNEY','CIVIC_DELIVERY'];
+ const base={target:'example',amount:1,startsAtMs:now,endsAtMs:now+1000,ruleset:s.ruleset,cost:{wheat:0,iron:0,gold:0}};
+ s.jobs=kinds.map(kind=>({...base,kind,id:kind}));const {speedupOptions}=require('../lib/strategy');const before=JSON.stringify(s),o=speedupOptions(s,now);assert.equal(JSON.stringify(s),before);
+ for(const kind of kinds){if(['EXPLORE','ROYAL_JOURNEY','CIVIC_DELIVERY'].includes(kind)){assert(!Object.hasOwn(o,kind));continue;}const expected=Object.keys(ITEMS).filter(k=>k.startsWith('SPEED_')&&(!/^SPEED_(BUILD|TRAIN|HEAL|RESEARCH|PROMOTE)_/.test(k)||k.startsWith('SPEED_'+kind+'_')||(kind==='ACADEMY'&&k.startsWith('SPEED_RESEARCH_'))));assert.deepEqual(o[kind].map(x=>x.item),expected);for(const x of o[kind]){assert.equal(x.count,2);assert.equal(x.effectiveMs,1000);}}
+ assert.deepEqual(speedupOptions(s,now+1000),{});
+});
+test('selected speedup consumes exactly one owned compatible item and finishes once',()=>{let s=rich();s.inventory.SPEED_BUILD_15M=2;s.inventory.SPEED_TRAIN_15M=1;s=act(s,{type:'UPGRADE_BUILDING',building:'CASTLE'});const j=s.jobs[0];const o=derived(s,now).speedupOptions[j.id];assert(o.some(x=>x.item==='SPEED_BUILD_15M'));assert(!o.some(x=>x.item==='SPEED_TRAIN_15M'));assert.equal(o.find(x=>x.item==='SPEED_BUILD_15M').effectiveMs,600000);s=act(s,{type:'SPEEDUP',jobId:j.id,item:'SPEED_BUILD_15M'});assert.equal(s.inventory.SPEED_BUILD_15M,1);assert.equal(s.buildings.CASTLE,2);assert.equal(s.jobs.length,0);assert.throws(()=>act(s,{type:'SPEEDUP',jobId:j.id,item:'SPEED_BUILD_15M'}),/JOB_NOT_FOUND/);});

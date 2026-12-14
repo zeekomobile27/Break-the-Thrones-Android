@@ -117,3 +117,9 @@ assert.equal(run({method:'sync',state:s7,now:t7}).result.derived.civic.campaigns
  const q=run({method:'preview',state:s,now,action:a});assert(q.ok);assert.deepEqual(q.result.balanceDelta,{wheat:3000,iron:2400,gold:900});const n=run({method:'execute',state:s,now,action:a,revision:s.revision,id:'goals-new'});assert(n.ok);assert.deepEqual(n.result.state,e.applyAction(s,a,'goals-new',now));assert(!run({method:'preview',state:n.result.state,now,action:a}).ok);assert(n.result.state.activities.claimed.includes('BUILD_3'));assert(n.result.derived.courtRewards.entries.some(x=>x.id==='goal:BUILD_50'));
  console.log('PASS v0.5.13 offline: all 21 goals, reducer parity, historical claims, new reward one time');
 }
+// v0.5.14: identical VIP progression and eligible tools in the bundled client.
+{
+ const e=require('../lib/engine'),d=require('../lib/strategy');let s=run({method:'sync',state:null,now}).result.state;s.inventory.SPEED_BUILD_15M=1;s.inventory.SPEED_TRAIN_15M=1;s.vip.points=600;
+ let r=run({method:'execute',state:s,now,revision:s.revision,id:'v14-build',action:{type:'UPGRADE_BUILDING',building:'CASTLE'}});assert(r.ok);s=r.result.state;assert.deepEqual(r.result.derived.vipStatus,d.derived(s,now).vipStatus);assert.deepEqual(r.result.derived.speedupOptions,d.derived(s,now).speedupOptions);const j=s.jobs[0];assert(!r.result.derived.speedupOptions[j.id].some(x=>x.item==='SPEED_TRAIN_15M'));
+ const a={type:'SPEEDUP',jobId:j.id,item:'SPEED_BUILD_15M'};r=run({method:'execute',state:s,now,revision:s.revision,id:'v14-speed',action:a});assert(r.ok,JSON.stringify(r));assert.deepEqual(r.result.state,e.applyAction(s,a,'v14-speed',now));assert.deepEqual(r.result.derived.speedupOptions,{});assert.equal(r.result.state.buildings.CASTLE,2);console.log('PASS v0.5.14 offline: VIP progression, speedup filtering, state parity, exact completion');
+}
