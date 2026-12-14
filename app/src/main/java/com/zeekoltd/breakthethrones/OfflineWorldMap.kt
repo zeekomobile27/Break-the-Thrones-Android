@@ -30,6 +30,7 @@ class OfflineWorldMap(context: Context, home: JSONObject, nodes: List<JSONObject
     private val startsAt=expedition?.optLong("startsAtMs") ?: 0L
     private val arrivesAt=expedition?.optLong("arrivesAtMs") ?: 0L
     private val endsAt=expedition?.optLong("endsAtMs") ?: 0L
+    private val gatherEndsAt=expedition?.optLong("gatherEndsAtMs",arrivesAt+60000L) ?: 0L
     private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val density=resources.displayMetrics.density
     private fun art(id:Int,sample:Int=2):Bitmap=BitmapFactory.decodeResource(resources,id,BitmapFactory.Options().apply { inSampleSize=sample; inScaled=false })
@@ -83,7 +84,7 @@ class OfflineWorldMap(context: Context, home: JSONObject, nodes: List<JSONObject
         val iconSize=(factor()*5f).coerceIn(20f*density,48f*density)
         for(n in sites){if(filter!=null&&n.resource!=filter)continue;val (cx,cy)=pos(n);sprite(canvas,when(n.resource){"wheat"->wheat;"iron"->iron;else->gold},cx,cy,iconSize)}
         destination?.let { (tx,ty) ->
-            val now=clock(); val gatherEnd=arrivesAt+60000L
+            val now=clock(); val gatherEnd=gatherEndsAt
             if(now<endsAt) {
                 val target=sites.firstOrNull{it.x==tx&&it.y==ty}?.let{pos(it)} ?: (x(tx) to y(ty))
                 p.color=0xFF5C381B.toInt();p.strokeWidth=4f*density;canvas.drawLine(x(hx),y(hy),target.first,target.second,p)
