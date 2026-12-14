@@ -109,3 +109,11 @@ assert.equal(run({method:'sync',state:s7,now:t7}).result.derived.civic.campaigns
  r=apply({type:'SET_ROYAL_TITLE',title:'FOUNDER'});assert.equal(r.derived.royalTitles.selected,'FOUNDER');r=run({method:'sync',state:JSON.parse(JSON.stringify(s)),now:t});assert.equal(r.result.derived.royalTitles.selected,'FOUNDER');assert.equal(run({method:'preview',state:s,now:t,action:{type:'SET_ROYAL_TITLE',title:'LEGACY'}}).ok,false);
  console.log('PASS v0.5.12 offline: direct reducer parity, reward source claim, persisted cosmetic title, lock rejection');
 }
+// v0.5.13: additional permanent tiers use the same authoritative reducer in local preview.
+{
+ const e=require('../lib/engine'),d=require('../lib/strategy');let s=run({method:'sync',state:null,now}).result.state;
+ s.activities.counts.build=50;s.activities.claimed=['BUILD_3'];const a={type:'CLAIM_GOAL',goal:'BUILD_15'};
+ const r=run({method:'sync',state:s,now});assert(r.ok);assert.equal(r.result.derived.goals.length,21);assert.deepEqual(r.result.derived.courtRewards,d.derived(s,now).courtRewards);
+ const q=run({method:'preview',state:s,now,action:a});assert(q.ok);assert.deepEqual(q.result.balanceDelta,{wheat:3000,iron:2400,gold:900});const n=run({method:'execute',state:s,now,action:a,revision:s.revision,id:'goals-new'});assert(n.ok);assert.deepEqual(n.result.state,e.applyAction(s,a,'goals-new',now));assert(!run({method:'preview',state:n.result.state,now,action:a}).ok);assert(n.result.state.activities.claimed.includes('BUILD_3'));assert(n.result.derived.courtRewards.entries.some(x=>x.id==='goal:BUILD_50'));
+ console.log('PASS v0.5.13 offline: all 21 goals, reducer parity, historical claims, new reward one time');
+}
