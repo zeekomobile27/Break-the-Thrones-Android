@@ -40,10 +40,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
         Plot("ARCHERY_RANGE", R.id.plotArcheryRange, R.drawable.city_building_archery, "ثكنة الرماة", "Archery Barracks"),
         Plot("HOSPITAL", R.id.plotHospitalM2, R.drawable.city_building_hospital, "دار الشفاء", "Hospital")
     )
-    private lateinit var client: OfflineStrategyClient
+    private lateinit var client: StrategyGateway
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
-    private var snapshot: OfflineStrategyClient.Snapshot? = null
+    private var snapshot: StrategySnapshot? = null
     private var shopPrices: JSONObject? = null
     private var commerceCatalog: JSONObject? = null
     private var opened = false // accessed only on worker
@@ -196,7 +196,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 if (!isFinishing && !isDestroyed) {
                     busy = false
                     result.fold(onSuccess = { nextSync = SystemClock.elapsedRealtime() + 15000L; safeUi("worker result") { done(it) } }, onFailure = {
-                        stale = it !is OfflineStrategyClient.ApiError || it.status == "ABORTED"
+                        stale = snapshot == null || it !is StrategyApiError || it.status == "ABORTED"
                         Toast.makeText(this, tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ") + (it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
                     })
                     status()
@@ -207,7 +207,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun refresh(after: (() -> Unit)? = null) {
         if (activeDialog != null) return
         work({
-            if (!opened) { client.openLocalProfile(); opened = true }
+            if (!opened) { client.openProfile(); opened = true }
             if (shopPrices == null || commerceCatalog == null) {
                 val catalog = client.catalog(); shopPrices = catalog.getJSONObject("goldShop"); commerceCatalog = catalog.getJSONObject("commerce")
             }
@@ -215,7 +215,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             client.sync()
         }) { accept(it); after?.invoke() }
     }
-    private fun accept(state: OfflineStrategyClient.Snapshot) {
+    private fun accept(state: StrategySnapshot) {
         val first = snapshot == null
         snapshot = state; stale = false
         val s = state.state
@@ -1043,6 +1043,13 @@ class OfflineStrategyActivity : AppCompatActivity() {
             if(a.optString("type")=="SET_ROYAL_TITLE")lines.add(tr("اللقب المختار: ","Selected title: ")+titleName(a.optString("title")))
             q.optJSONObject("projected")?.optJSONObject("camp")?.let { lines.add(tr("سعة المعسكر المتاحة: ", "Free camp capacity: ") + it.getLong("free")) }
             q.optJSONObject("job")?.let { lines.add(tr("المدة: ", "Duration: ") + timer(it.getLong("endsAtMs") - it.getLong("startsAtMs"))) }
+            if(a.optString("type") in setOf("ASSIGN_WEAPON","EQUIP_WEAPON","EQUIP_HERO","HERO_XP","STAR_HERO","HERO_SKILL","REFINE_WEAPON")) {
+                val old=snapshot?.derived?.optJSONObject("modifiers")?.optJSONObject("totals")
+                val next=q.optJSONObject("projected")?.optJSONObject("modifiers")?.optJSONObject("totals")
+                if(old!=null&&next!=null) for(k in next.keys()) { val from=old.optInt(k);val to=next.optInt(k);if(from!=to)lines.add("${propertyName(k)}: $from% → $to%") }
+                val hero=a.optInt("hero",0);if(hero>0){val from=snapshot?.derived?.optJSONObject("heroStats")?.optJSONObject(hero.toString());val to=q.optJSONObject("projected")?.optJSONObject("heroStats")?.optJSONObject(hero.toString());if(from!=null&&to!=null){for((k,label)in listOf("health" to tr("الحيوية","Health"),"attack" to tr("الهجوم","Attack"),"defense" to tr("الدفاع","Defense"))){val before=from.optInt(k);val afterValue=to.optInt(k);if(before!=afterValue)lines.add("$label: $before → $afterValue")}}}
+            }
+
             lines.add(tr("معاينة محلية. النتيجة النهائية بعد التأكيد.", "Offline preview. Final state after confirmation."))
             dialog(AlertDialog.Builder(this).setTitle(itemName(title)).setMessage(lines.joinToString("\n"))
                 .setNegativeButton(tr("إلغاء", "Cancel"), null).setPositiveButton(tr("تأكيد", "Confirm")) { _, _ ->
@@ -1389,23 +1396,77 @@ class OfflineStrategyActivity : AppCompatActivity() {
         for((k,label,art)in labels)panel.addView(requirementCard(art,label,c.optLong(k),total),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
         royalChoices(tr("مصادر قوة المملكة","Kingdom power breakdown"),emptyList(),customContent=panel,backTo={showProperties()})
     }
-    private fun showHeroes() {
-        val namesAr=listOf("صقر البيداء","ضرغام الليل","غضب الجبال","رعد الصحراء","سيف العاصفة","كاسر الأمواج","أميرة الحرب","ساحرة المجد","ملحمي • تجريبي","خرافي • تجريبي")
-        val namesEn=listOf("Desert Falcon","Night Lion","Mountain Wrath","Desert Thunder","Storm Sword","Wave Breaker","War Princess","Glory Witch","Epic • draft","Mythic • draft")
-        val snap=requireNotNull(snapshot);val heroes=snap.state.getJSONObject("heroes")
-        royalChoices(tr("الأبطال", "Heroes"),(1..10).map { id -> val h=heroes.getJSONObject(id.toString());val name=tr(namesAr[id-1],namesEn[id-1]); "$name • Lv ${h.getInt("level")} • ★${h.getInt("stars")}" to {
-            val stats=snap.derived.getJSONObject("heroStats").optJSONObject(id.toString());val actions=if(!h.getBoolean("unlocked")) listOf("RECRUIT_HERO") else listOf("HERO_XP","UPGRADE_HERO","STAR_HERO","HERO_SKILL","EQUIP_HERO")
-            val title=name+"\n${tr("الشظايا", "Shards")}: ${h.getInt("shards")}"+(stats?.let { "\n${tr("الحيوية","Health")} ${it.getInt("health")} • ${tr("الهجوم","Attack")} ${it.getInt("attack")} • ${tr("الدفاع","Defense")} ${it.getInt("defense")}\n${it.getString("specialty")} • ${tr("السلاح", "Weapon")}: ${it.optInt("weaponId")}" }?:"")
-            val labels=mapOf("RECRUIT_HERO" to tr("تجنيد", "Recruit"),"HERO_XP" to tr("كتاب خبرة", "XP book"),"UPGRADE_HERO" to tr("ترقية المستوى", "Upgrade"),"STAR_HERO" to tr("ترقية النجوم", "Star upgrade"),"HERO_SKILL" to tr("ترقية المهارة", "Skill upgrade"),"EQUIP_HERO" to tr("تجهيز", "Equip"))
-            royalChoices(name,actions.map { a -> requireNotNull(labels[a]) to { quote(action(a,"hero" to id),requireNotNull(labels[a])) } },heroPortraits.getOrNull(id-1)?:R.drawable.btt_art_heroes,title.substringAfter("\n"))
-        } },rowIcons=heroPortraits+listOf(R.drawable.btt_art_heroes,R.drawable.btt_art_heroes),tileMenu=true)
+    private fun dossierPanel()=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+    private fun dossierLine(panel:LinearLayout,art:Int,label:String,value:String){
+        val row=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL; background=royalTileBackground(); setPadding(dp(7),dp(5),dp(7),dp(5)) }
+        row.addView(ImageView(this).apply { setImageResource(art);scaleType=ImageView.ScaleType.FIT_CENTER },LinearLayout.LayoutParams(dp(40),dp(40)))
+        row.addView(storeLabel(label,13f,true),LinearLayout.LayoutParams(0,-2,1f));row.addView(storeLabel(value,13f),LinearLayout.LayoutParams(0,-2,1f))
+        panel.addView(row,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(4) })
     }
-    private fun showWeapons() {
-        val names=listOf(tr("سيف اللهب الملعون","Cursed Flame Sword"),tr("فأس الجليد","Ice Axe"),tr("درع الجبابرة","Titan Shield"),tr("رمح التنين","Dragon Spear"));val weapons=requireNotNull(snapshot).state.getJSONObject("weapons")
-        royalChoices(tr("المعدات", "Equipment"),(1..4).map { id -> val w=weapons.getJSONObject(id.toString()); val name=names[id-1]; "$name • Lv ${w.getInt("level")} • ${tr("صقل", "Refine")} ${w.optInt("refine")}" to {
-            val actions=if(w.getBoolean("owned")) listOf("UPGRADE_WEAPON" to tr("تطوير", "Upgrade"),"REFINE_WEAPON" to tr("صقل", "Refine"),"EQUIP_WEAPON" to tr("تجهيز", "Equip")) else listOf("CRAFT_WEAPON" to tr("تصنيع", "Craft"))
-            royalChoices(name,actions.map { (a,label) -> label to { quote(action(a,"weapon" to id),label) } },listOf(R.drawable.ic_weapon_flame_sword,R.drawable.ic_weapon_ice_axe,R.drawable.ic_weapon_titan_shield,R.drawable.ic_weapon_dragon_spear)[id-1], tr("يتم التجهيز للبطل النشط؛ السلاح الواحد لا يجهز لبطلين.", "Equipping assigns to the active hero; one weapon cannot be assigned twice."))
-        } } + listOf(tr("نزع السلاح", "Unequip weapon") to { quote(action("EQUIP_WEAPON","weapon" to 0),tr("نزع السلاح", "Unequip weapon")) }),rowIcons=listOf(R.drawable.ic_weapon_flame_sword,R.drawable.ic_weapon_ice_axe,R.drawable.ic_weapon_titan_shield,R.drawable.ic_weapon_dragon_spear,R.drawable.btt_art_equipment),tileMenu=true)
+    private fun dossierProgress(panel:LinearLayout,art:Int,label:String,value:Long,target:Long){ if(target>0L)panel.addView(requirementCard(art,label,value,target),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)}) }
+    private fun dossierArt(id:Int)=heroPortraits.getOrNull(id-1)?:R.drawable.btt_art_heroes
+    private fun rarityName(r:String)=when(r){"COMMON"->tr("عادي","Common");"RARE"->tr("نادر","Rare");"LEGENDARY"->tr("أسطوري","Legendary");"EPIC"->tr("ملحمي","Epic");"MYTHIC"->tr("خرافي","Mythic");else->r}
+    private fun specialtyName(r:String)=when(r){"ECONOMY"->tr("الاقتصاد","Economy");"CONSTRUCTION"->propertyName("BUILD");"TRAINING"->propertyName("TRAIN");else->propertyName(r)}
+    private val weaponArts=listOf(R.drawable.ic_weapon_flame_sword,R.drawable.ic_weapon_ice_axe,R.drawable.ic_weapon_titan_shield,R.drawable.ic_weapon_dragon_spear)
+    private fun weaponName(id:Int)=if(id in 1..4)operationTarget("WEAPON",id.toString())else tr("غير مجهز","Not equipped")
+    private fun showHeroes(){
+        val records=requireNotNull(snapshot).derived.getJSONObject("heroDossiers")
+        val rows=(1..10).map { id -> val h=records.getJSONObject(id.toString());val status=if(!h.optBoolean("unlocked"))tr("مغلق","Locked") else if(h.optBoolean("active"))tr("نشط","Active")else "Lv ${h.optInt("level")} • ★${h.optInt("stars")}";"${heroName(id)}\n${rarityName(h.optString("rarity"))} • $status" to {showHeroDetail(id)} }
+        royalChoices(tr("الأبطال","Heroes"),rows,rowIcons=(1..10).map{dossierArt(it)},tileMenu=true)
+    }
+    private fun showHeroDetail(id:Int){
+        val h=requireNotNull(snapshot).derived.getJSONObject("heroDossiers").getJSONObject(id.toString());val panel=dossierPanel();val unlocked=h.optBoolean("unlocked")
+        val status=if(!unlocked)tr("غير مجند","Not recruited")else if(h.optBoolean("away"))tr("في رحلة","On expedition")else if(h.optBoolean("active"))tr("البطل النشط","Active hero")else tr("متاح","Available")
+        panel.addView(ImageView(this).apply{setImageResource(dossierArt(id));scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(-1,dp(220)))
+        panel.addView(storeLabel("${rarityName(h.optString("rarity"))} • $status • Lv ${h.optInt("level")} • ★${h.optInt("stars")}",15f,true))
+        dossierLine(panel,R.drawable.btt_art_heroes,tr("التخصص","Specialty"),specialtyName(h.optString("specialty")))
+        dossierProgress(panel,R.drawable.btt_art_shards,tr("الشظايا","Shards"),h.optLong("shards"),h.optLong("shardsRequired"))
+        if(unlocked){
+            dossierProgress(panel,R.drawable.btt_art_xp,tr("خبرة المستوى","Level XP"),h.optLong("xp"),h.optLong("xpRequired"))
+            dossierLine(panel,R.drawable.btt_art_academy,tr("مستوى المهارة","Skill level"),"${h.optInt("skill")}/10")
+            panel.addView(storeLabel(tr("الأرقام بين قوسين: الزيادة عند اكتمال المستوى التالي.","Parentheses: increase after the next level completes."),11f))
+            val stats=h.optJSONObject("stats");val next=h.optJSONObject("nextStats")
+            if(stats!=null){for((key,label,art)in listOf(Triple("health",tr("الحيوية","Health"),R.drawable.btt_art_hospital),Triple("attack",tr("الهجوم","Attack"),R.drawable.btt_art_weapons),Triple("defense",tr("الدفاع","Defense"),R.drawable.btt_art_shield))){val value=stats.optInt(key);val delta=(next?.optInt(key)?:value)-value;dossierLine(panel,art,label,"$value"+if(delta>0)"  (+$delta)"else "")}
+                val w=stats.optInt("weaponId");dossierLine(panel,weaponArts.getOrNull(w-1)?:R.drawable.btt_art_equipment,tr("السلاح المجهز","Equipped item"),weaponName(w))}
+            dossierLine(panel,R.drawable.btt_art_xp,tr("كتب الخبرة المملوكة","Owned XP books"),h.optInt("books").toString())
+            h.optJSONObject("upgrade")?.let{dossierLine(panel,R.drawable.ic_resource_gold,tr("تكلفة المستوى التالي","Next level cost"),it.optLong("gold").toString());dossierLine(panel,R.drawable.btt_art_operations,tr("مدة التطوير","Upgrade duration"),timer(it.optLong("durationMs")))}
+            h.optJSONObject("skillRequirement")?.let{dossierLine(panel,R.drawable.btt_art_academy,tr("شرط المهارة التالية","Next skill requirement"),"Lv ${it.optInt("level")} • ${it.optLong("gold")} ${resourceName("gold")}")}
+        }
+        val rows=mutableListOf<Pair<String,()->Unit>>();val icons=mutableListOf<Int>()
+        fun add(type:String,label:String,art:Int,allowed:Boolean){if(allowed){rows.add(label to {quote(action(type,"hero" to id),label){showHeroDetail(id)}});icons.add(art)}}
+        add("RECRUIT_HERO",tr("تجنيد البطل","Recruit hero"),R.drawable.btt_art_shards,h.optBoolean("canRecruit"))
+        add("HERO_XP",tr("استخدام كتاب الخبرة","Use XP book"),R.drawable.btt_art_xp,h.optBoolean("canXp"));add("UPGRADE_HERO",tr("ترقية المستوى","Upgrade level"),R.drawable.btt_art_project,h.optBoolean("canUpgrade"));add("STAR_HERO",tr("ترقية النجوم","Upgrade stars"),R.drawable.btt_art_medal,h.optBoolean("canStar"));add("HERO_SKILL",tr("ترقية المهارة","Upgrade skill"),R.drawable.btt_art_academy,h.optBoolean("canSkill"));add("EQUIP_HERO",tr("اختيار بطل نشط","Set active hero"),R.drawable.btt_art_heroes,unlocked&&!h.optBoolean("active"))
+        if(unlocked){rows.add(tr("اختيار معدات البطل","Choose hero equipment") to {showHeroEquipment(id)});icons.add(R.drawable.btt_art_equipment)}
+        val job=h.optJSONObject("job");if(job!=null){rows.add(tr("تفاصيل التطوير الجاري","Active upgrade details") to {showOperations()});icons.add(R.drawable.btt_art_operations)}
+        royalChoices(heroName(id),rows,rowIcons=icons,customContent=panel,backTo={showHeroes()},liveDeadline=job?.optLong("endsAtMs")?:0L,onDeadline={showHeroDetail(id)})
+    }
+    private fun showHeroEquipment(hero:Int){
+        val snap=requireNotNull(snapshot);val weapons=snap.derived.getJSONObject("weaponDossiers")
+        val rows=mutableListOf<Pair<String,()->Unit>>();val icons=mutableListOf<Int>()
+        for(id in 1..4){val w=weapons.getJSONObject(id.toString());if(!w.optBoolean("owned"))continue
+            val owner=w.optInt("assignedHero");val label=weaponName(id)+"\n"+if(owner>0)tr("مجهز لدى: ","Assigned to: ")+heroName(owner)else tr("متاح للتجهيز","Available")
+            rows.add(label to {val title=if(owner>0&&owner!=hero)tr("نقل ${weaponName(id)} من ${heroName(owner)} إلى ${heroName(hero)}","Transfer ${weaponName(id)} from ${heroName(owner)} to ${heroName(hero)}")else tr("تجهيز ${heroName(hero)}","Equip ${heroName(hero)}");quote(action("ASSIGN_WEAPON","hero" to hero,"weapon" to id),title){showHeroDetail(hero)}});icons.add(weaponArts[id-1])
+        }
+        rows.add(tr("نزع تجهيز البطل","Remove hero equipment") to {quote(action("ASSIGN_WEAPON","hero" to hero,"weapon" to 0),tr("نزع التجهيز","Unequip")){showHeroDetail(hero)}});icons.add(R.drawable.btt_art_equipment)
+        royalChoices(heroName(hero),rows,rowIcons=icons,backTo={showHeroDetail(hero)},detail=tr("يحتفظ كل بطل بتجهيزه؛ النقل لا يغير البطل النشط.","Each hero keeps their equipment; transfer does not change the active hero."))
+    }
+    private fun showWeapons(){
+        val records=requireNotNull(snapshot).derived.getJSONObject("weaponDossiers")
+        royalChoices(tr("المعدات","Equipment"),(1..4).map { id->val w=records.getJSONObject(id.toString());"${weaponName(id)}\n"+ (if(w.optBoolean("owned"))"Lv ${w.optInt("level")} • ${tr("صقل","Refine")} ${w.optInt("refine")}" else tr("غير مملوك","Not owned")) to {showWeaponDetail(id)} },rowIcons=weaponArts,tileMenu=true)
+    }
+    private fun showWeaponDetail(id:Int){
+        val w=requireNotNull(snapshot).derived.getJSONObject("weaponDossiers").getJSONObject(id.toString());val panel=dossierPanel()
+        panel.addView(ImageView(this).apply{setImageResource(weaponArts[id-1]);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(-1,dp(175)))
+        dossierLine(panel,R.drawable.btt_art_equipment,tr("المستوى والصقل","Level & refinement"),"Lv ${w.optInt("level")} • ${w.optInt("refine")}/10")
+        val assigned=w.optInt("assignedHero");dossierLine(panel,R.drawable.btt_art_heroes,tr("البطل المجهز","Assigned hero"),if(assigned>0)heroName(assigned)else tr("غير مجهز","Unassigned"))
+        dossierLine(panel,R.drawable.btt_art_forge,tr("مواد التصنيع","Forge materials"),w.optInt("forgeMaterials").toString());dossierLine(panel,R.drawable.btt_art_refine,tr("مواد الصقل","Refine materials"),w.optInt("refineMaterials").toString())
+        w.optJSONObject("upgrade")?.let{dossierLine(panel,R.drawable.ic_resource_iron,tr("تكلفة الحديد","Iron cost"),it.optLong("iron").toString());dossierLine(panel,R.drawable.ic_resource_gold,tr("تكلفة الذهب","Gold cost"),it.optLong("gold").toString());dossierLine(panel,R.drawable.btt_art_operations,tr("مدة التطوير","Upgrade duration"),timer(it.optLong("durationMs")))}
+        if(w.optInt("refineRequirement")>0)dossierProgress(panel,R.drawable.btt_art_refine,tr("شرط الصقل التالي","Next refinement level"),w.optLong("level"),w.optLong("refineRequirement"))
+        val rows=mutableListOf<Pair<String,()->Unit>>();val icons=mutableListOf<Int>()
+        fun add(type:String,label:String,art:Int,allowed:Boolean,weapon:Int=id){if(allowed){rows.add(label to {quote(action(type,"weapon" to weapon),label){showWeaponDetail(id)}});icons.add(art)}}
+        add("CRAFT_WEAPON",tr("تصنيع","Craft"),R.drawable.btt_art_forge,w.optBoolean("canCraft"));add("UPGRADE_WEAPON",tr("تطوير","Upgrade"),R.drawable.btt_art_project,w.optBoolean("canUpgrade"));add("REFINE_WEAPON",tr("صقل","Refine"),R.drawable.btt_art_refine,w.optBoolean("canRefine"));add("EQUIP_WEAPON",tr("تجهيز للبطل النشط","Equip to active hero"),R.drawable.btt_art_equipment,w.optBoolean("owned")&&!w.optBoolean("active"));add("EQUIP_WEAPON",tr("نزع التجهيز","Unequip"),R.drawable.btt_art_equipment,w.optBoolean("active"),0)
+        val job=w.optJSONObject("job");if(job!=null){rows.add(tr("تفاصيل التطوير الجاري","Active upgrade details") to {showOperations()});icons.add(R.drawable.btt_art_operations)}
+        royalChoices(weaponName(id),rows,rowIcons=icons,customContent=panel,backTo={showWeapons()},liveDeadline=job?.optLong("endsAtMs")?:0L,onDeadline={showWeaponDetail(id)})
     }
     private fun showResearch() {
         royalChoices(tr("الأبحاث والقائد","Research & commander"),listOf(
