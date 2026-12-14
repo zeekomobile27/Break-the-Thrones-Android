@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path');
-const names=['catalog','world','rewards','activities','practice','formations','strategy','engine'];
+const names=['catalog','world','rewards','activities','practice','formations','royal','strategy','engine'];
 const modules=names.map(n=>`${JSON.stringify('./'+n)}:function(module,exports,require){\n${fs.readFileSync(path.join(__dirname,'../lib',n+'.js'),'utf8')}\n}`).join(',\n');
 const code=`(function(g){'use strict';
 if(!g.structuredClone)g.structuredClone=x=>JSON.parse(JSON.stringify(x));
@@ -13,7 +13,7 @@ let state=q.state===null?e.initialState(now):e.migrate(q.state,now);if(!state.ho
 if(q.method==='preview'){if(p.isPractice(q.action)){const base=e.settle(state,t), next=p.practice(base,q.action);const balanceDelta=Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.resources[k]-base.resources[k]]));const itemDelta=Object.fromEntries(Object.keys(next.inventory).map(k=>[k,next.inventory[k]-base.inventory[k]]).filter(([,v])=>v!==0));return {ok:true,result:{balanceDelta,itemDelta,projected:s.derived(next,t),job:null}};}return {ok:true,result:e.previewAction(state,q.action,t)};}
 if(q.method==='execute'){if(state.revision!==q.revision)throw Error('REVISION_CONFLICT');state=p.isPractice(q.action)?p.practice(e.settle(state,t),q.action):e.applyAction(state,q.action,q.id,t);}
 else if(q.method==='sync')state=e.settle(state,t);else throw Error('INVALID_METHOD');
-return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),practiceGuild:p.guild(state),localNodes:(()=>{const list=[];for(let y=Math.max(0,Math.floor(state.home.y/32)-2);y<=Math.min(31,Math.floor(state.home.y/32)+2);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-2);x<=Math.min(31,Math.floor(state.home.x/32)+2);x++)for(const n of w.nodes(x,y)){const q=w.expeditionQuote(state.home,n.id);if(q)list.push({...n,roundTripMs:q.roundTripMs});}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
+return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),practiceGuild:p.guildView(state),localNodes:(()=>{const list=[];for(let y=Math.max(0,Math.floor(state.home.y/32)-2);y<=Math.min(31,Math.floor(state.home.y/32)+2);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-2);x<=Math.min(31,Math.floor(state.home.x/32)+2);x++)for(const n of w.nodes(x,y)){const q=w.expeditionQuote(state.home,n.id);if(q)list.push({...n,roundTripMs:q.roundTripMs});}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
 }catch(err){return {ok:false,error:String(err.reason||err.message||err)};}};
 })(typeof globalThis==='undefined'?window:globalThis);`;
 const out=path.resolve(__dirname,'../../../app/src/main/assets/btt/strategy.js');fs.mkdirSync(path.dirname(out),{recursive:true});fs.writeFileSync(out,code);

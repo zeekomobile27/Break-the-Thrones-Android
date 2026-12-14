@@ -40,3 +40,20 @@ test('formation presets validate available units and capacity without duplicatio
  s.troops['INFANTRY:1'].available=50;assert.equal(derived(s,now).formations[0].ready,false);s=act(s,{type:'CLEAR_FORMATION',slot:1});assert.equal(derived(s,now).formations[0].count,0);
 });
 console.log('4 additional v0.5.4 suites passed.');
+// v0.5.5: permanent royal chapters and resource-route cancellation.
+test('royal chapters use actual counters, prerequisites, fixed rewards and single claims',()=>{
+ let s=rich(),t=now;const a={type:'CLAIM_ROYAL_CHAPTER',chapter:'FOUNDATION'};
+ assert.throws(()=>act(s,a,t),/CHAPTER_LOCKED/);
+ for(const building of ['CASTLE','FARM_1','MINE_1']){s=act(s,{type:'UPGRADE_BUILDING',building},t);t=s.jobs[0].endsAtMs;s=settle(s,t);}
+ t+=5*3600000;s=act(s,{type:'COLLECT'},t);assert(derived(s,t).royalChapters[0].ready);
+ const before=JSON.stringify(s);const p=previewAction(s,a,t);assert.equal(p.balanceDelta.gold,500);assert.equal(p.itemDelta.HERO_XP_BOOK,2);assert.equal(JSON.stringify(s),before);
+ const n=act(s,a,t);assert.equal(n.heroes['1'].shards,s.heroes['1'].shards+5);assert.equal(n.resources.gold,s.resources.gold+500);assert.deepEqual(n.royalChapters,['FOUNDATION']);assert(!derived(n,t).royalChapters[0].ready);assert.throws(()=>act(n,a,t),/ALREADY_CLAIMED/);
+ assert.throws(()=>act(n,{type:'CLAIM_ROYAL_CHAPTER',chapter:'ROYAL_LEGACY'},t),/CHAPTER_LOCKED/);
+ assert.throws(()=>act(n,{...a,amount:100},t),/INVALID_ACTION_FIELDS/);assert.throws(()=>act(n,{...a,chapter:'__proto__'},t),/INVALID_CHAPTER/);
+});
+test('expedition cancellation removes only matching job and gives no resources or progress',()=>{
+ const {REALM,nodes}=require('../lib/world');let s=rich();s.home={realm:REALM,x:500,y:500};const n=nodes(15,15)[0];s=act(s,{type:'EXPLORE',nodeId:n.id});const end=s.expedition.endsAtMs;const before=JSON.stringify(s);const q=previewAction(s,{type:'CANCEL_EXPEDITION'},now+1);assert.equal(q.balanceDelta.wheat,0);assert.equal(JSON.stringify(s),before);
+ const stopped=act(s,{type:'CANCEL_EXPEDITION'},now+1);assert(!stopped.expedition);assert.equal(stopped.expeditionHistory[0].status,'CANCELLED');assert.equal(stopped.expeditionHistory[0].amount,0);assert(!stopped.jobs.some(j=>j.kind==='EXPLORE'));assert.deepEqual(stopped.resources,s.resources);const later=settle(stopped,end+1);assert.deepEqual(later.resources,s.resources);assert.equal(later.activities.counts.explore??0,0);assert.throws(()=>act(stopped,{type:'CANCEL_EXPEDITION'},now+1),/EXPEDITION_NOT_FOUND/);
+ const completed=settle(s,end);assert.equal(completed.expeditionHistory[0].status,'COMPLETE');assert.equal(completed.expeditionHistory[0].amount,n.amount);assert.equal(settle(completed,end+1).expeditionHistory.length,1);assert.equal(completed.resources[n.resource],s.resources[n.resource]+n.amount);assert.throws(()=>act(completed,{type:'CANCEL_EXPEDITION'},end),/EXPEDITION_NOT_FOUND/);
+});
+console.log('2 additional v0.5.5 core suites passed.');

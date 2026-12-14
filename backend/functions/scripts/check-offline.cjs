@@ -33,3 +33,18 @@ let nr=run({method:'sync',state:null,now});let ns=nr.result.state;ns.troops['INF
 let r4=run({method:'execute',state:ns,now,action:{type:'SET_FORMATION_UNIT',slot:1,troop:'INFANTRY',tier:1,amount:50},revision:ns.revision,id:'formation-local'});assert(r4.ok,JSON.stringify(r4));assert.equal(r4.result.derived.formations[0].count,50);assert.equal(r4.result.state.troops['INFANTRY:1'].available,100);
 r4=run({method:'sync',state:JSON.parse(JSON.stringify(r4.result.state)),now:now+120000});assert(r4.ok);assert.equal(r4.result.derived.formations[0].count,50);assert.equal(r4.result.derived.weekly.goals.length,4);assert.equal(r4.result.derived.buildingRequirements.FARM_1.buildings.CASTLE,2);
 console.log('PASS v0.5.4 offline bundle: persisted formation, untouched troop counts, weekly catalog and next-level requirements');
+// v0.5.5: old guild preservation, sequential local projects and royal chapter reward once.
+let v5=run({method:'sync',state:null,now});let s5=v5.result.state, t5=now;
+s5.practiceGuild={joined:true,contribution:700,claimed:false};s5.resources={wheat:50000,iron:50000,gold:50000};s5.buildings.CASTLE=4;
+const call5=(action,method='execute')=>run({method,state:s5,now:t5,action,revision:s5.revision,id:'v5-'+s5.revision});
+const do5=a=>{const r=call5(a);assert(r.ok,JSON.stringify(r));s5=r.result.state;return r.result};
+assert.equal(call5({type:'PRACTICE_GUILD_PROJECT_DONATE',project:'WORKSHOP'}).ok,false);
+assert.equal(call5({type:'PRACTICE_GUILD_PROJECT_REWARD',project:'GRANARY'}).ok,false);
+const startWheat=s5.resources.wheat;const donate={type:'PRACTICE_GUILD_PROJECT_DONATE',project:'GRANARY'};
+assert.equal(call5(donate,'preview').result.balanceDelta.wheat,-500);assert.equal(s5.resources.wheat,startWheat);
+for(let i=0;i<5;i++)do5(donate);assert.equal(s5.resources.wheat,startWheat-2500);assert.equal(s5.practiceGuild.contribution,700);assert.equal(call5(donate).ok,false);
+let d5=do5({type:'PRACTICE_GUILD_PROJECT_REWARD',project:'GRANARY'});assert.equal(d5.derived.practiceGuild.level,2);assert.equal(s5.resources.wheat,startWheat-1500);assert(d5.derived.practiceGuild.projectList.find(p=>p.id==='WORKSHOP').unlocked);assert.equal(call5({type:'PRACTICE_GUILD_PROJECT_REWARD',project:'GRANARY'}).ok,false);
+s5=JSON.parse(JSON.stringify(s5));d5=run({method:'sync',state:s5,now:t5}).result;assert.equal(d5.derived.practiceGuild.level,2);assert.equal(d5.state.practiceGuild.contribution,700);
+s5.activities.counts={build:3,collect:1000};const claim={type:'CLAIM_ROYAL_CHAPTER',chapter:'FOUNDATION'};assert.equal(call5(claim,'preview').result.balanceDelta.gold,500);const oldGold=s5.resources.gold;do5(claim);assert.equal(s5.resources.gold,oldGold+500);assert.equal(call5(claim).ok,false);
+const site=d5.derived.localNodes[0];do5({type:'EXPLORE',nodeId:site.id});const deadline=s5.expedition.endsAtMs;const oldRes=JSON.stringify(s5.resources);do5({type:'CANCEL_EXPEDITION'});assert(!s5.expedition);const synced=run({method:'sync',state:s5,now:deadline+1});assert(synced.ok);assert.equal(JSON.stringify(synced.result.state.resources),oldRes);
+console.log('PASS v0.5.5 offline: legacy guild, project preview/payment/order/claim, serialization, royal chapter and cancellation');
