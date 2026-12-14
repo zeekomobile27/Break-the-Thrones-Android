@@ -48,12 +48,16 @@ exports.COMMERCE = { version: 1, currency: 'USD', mode: 'CATALOG_PREVIEW_ONLY', 
 "./world":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.distance = exports.tileKey = exports.chunkKey = exports.validChunk = exports.validCoord = exports.REALM = exports.CHUNK_COUNT = exports.CHUNK_SIZE = exports.WORLD_SIZE = void 0;
+exports.CARAVANS = exports.distance = exports.tileKey = exports.chunkKey = exports.validChunk = exports.validCoord = exports.REALM = exports.CHUNK_COUNT = exports.CHUNK_SIZE = exports.WORLD_SIZE = void 0;
 exports.nodes = nodes;
 exports.nodeById = nodeById;
 exports.reserved = reserved;
 exports.candidate = candidate;
 exports.expeditionQuote = expeditionQuote;
+exports.caravanMode = caravanMode;
+exports.caravanOptions = caravanOptions;
+exports.caravanQuote = caravanQuote;
+exports.resourceSite = resourceSite;
 // Original fictional world, isolated emulator only. All positions are game coordinates.
 exports.WORLD_SIZE = 1000, exports.CHUNK_SIZE = 32, exports.CHUNK_COUNT = Math.ceil(exports.WORLD_SIZE / exports.CHUNK_SIZE);
 exports.REALM = 'demo-realm-1';
@@ -88,6 +92,26 @@ const distance = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 exports.distance = distance;
 function expeditionQuote(home, id) { const n = nodeById(id); if (!n || home.realm !== exports.REALM || !(0, exports.validCoord)(home.x) || !(0, exports.validCoord)(home.y) || (0, exports.distance)(home, n) > 64)
     return undefined; const travelMs = Math.max(1, (0, exports.distance)(home, n)) * 10000; return { node: n, travelMs, roundTripMs: 2 * travelMs + 60000 }; }
+// Civilian caravan profiles. Classic trips retain their original amounts and deadlines.
+// All quantities, prices and time are determined by the shared game engine.
+exports.CARAVANS = {
+    SMALL: { castle: 1, inn: 0, cargo: 1, gatherMs: 60000, wheat: 0, iron: 0 },
+    MERCHANT: { castle: 7, inn: 1, cargo: 4, gatherMs: 240000, wheat: 80, iron: 20 },
+    ROYAL: { castle: 15, inn: 3, cargo: 12, gatherMs: 720000, wheat: 240, iron: 60 },
+};
+function caravanMode(raw) { return typeof raw === 'string' && Object.hasOwn(exports.CARAVANS, raw); }
+function caravanOptions(castle, inn) { return Object.keys(exports.CARAVANS).map(mode => { const d = exports.CARAVANS[mode]; return { mode, ...d, unlocked: castle >= d.castle && inn >= d.inn }; }); }
+function caravanQuote(home, id, mode, castle, inn) {
+    const base = expeditionQuote(home, id);
+    if (!base || !caravanMode(mode))
+        return undefined;
+    const d = exports.CARAVANS[mode], travelMs = base.travelMs;
+    return { mode, node: base.node, castle: d.castle, inn: d.inn, unlocked: castle >= d.castle && inn >= d.inn, amount: base.node.amount * d.cargo, cost: { wheat: d.wheat, iron: d.iron, gold: 0 }, travelMs, gatherMs: d.gatherMs, roundTripMs: travelMs * 2 + d.gatherMs };
+}
+function resourceSite(home, node, castle, inn) {
+    const base = expeditionQuote(home, node.id);
+    return { ...node, roundTripMs: base?.roundTripMs ?? null, travelMs: base?.travelMs ?? null, caravans: base ? Object.keys(exports.CARAVANS).map(mode => caravanQuote(home, node.id, mode, castle, inn)) : [] };
+}
 
 },
 "./rewards":function(module,exports,require){
@@ -573,6 +597,7 @@ exports.weaponDossiers = weaponDossiers;
 exports.modifiers = modifiers;
 exports.camp = camp;
 exports.derived = derived;
+const world_1 = require("./world");
 const court_1 = require("./court");
 const heritage_1 = require("./heritage");
 const civic_1 = require("./civic");
@@ -708,7 +733,7 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
-    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1) }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1) }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
 
 },
 "./engine":function(module,exports,require){
@@ -889,8 +914,8 @@ function complete(s, j) { const a = s.activities ?? (s.activities = (0, activiti
         need(e && e.id === j.id, 'STATE_INCONSISTENT');
         const amount = Math.min(e.amount, MAX_BALANCE - s.resources[e.resource]);
         s.resources[e.resource] += amount;
-        s.lastExpedition = { id: e.id, resource: e.resource, amount, endsAtMs: j.endsAtMs };
-        s.expeditionHistory = [...(s.expeditionHistory ?? []), { id: e.id, nodeId: e.nodeId, x: e.x, y: e.y, resource: e.resource, amount, atMs: j.endsAtMs, status: 'COMPLETE' }].slice(-24);
+        s.lastExpedition = { id: e.id, resource: e.resource, amount, mode: e.mode ?? 'SMALL', endsAtMs: j.endsAtMs };
+        s.expeditionHistory = [...(s.expeditionHistory ?? []), { id: e.id, nodeId: e.nodeId, x: e.x, y: e.y, resource: e.resource, amount, mode: e.mode ?? 'SMALL', atMs: j.endsAtMs, status: 'COMPLETE' }].slice(-24);
         delete s.expedition;
         addXp(s, 20);
         break;
@@ -1063,6 +1088,11 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
     case 'CANCEL_EXPEDITION':
         fields(a, []);
         break;
+    case 'EXPLORE_CARAVAN':
+        need((0, world_1.caravanMode)(a.mode), 'INVALID_CARAVAN');
+        fields(a, ['nodeId', 'mode']);
+        need(typeof a.nodeId === 'string' && /^\d{1,2}_\d{1,2}_[0-2]$/.test(a.nodeId), 'INVALID_NODE');
+        break;
     case 'EXPLORE':
         fields(a, ['nodeId']);
         need(typeof a.nodeId === 'string' && /^\d{1,2}_\d{1,2}_[0-2]$/.test(a.nodeId), 'INVALID_NODE');
@@ -1191,9 +1221,11 @@ function applyAction(state, raw, id, now) {
         }
         case 'CANCEL_EXPEDITION': {
             const e = s.expedition;
-            need(e && s.jobs.some(j => j.id === e.id && j.kind === 'EXPLORE'), 'EXPEDITION_NOT_FOUND');
+            const j = s.jobs.find(j => j.id === e?.id && j.kind === 'EXPLORE');
+            need(e && j, 'EXPEDITION_NOT_FOUND');
+            add(s, j.cost);
             s.jobs = s.jobs.filter(j => j.id !== e.id);
-            s.expeditionHistory = [...(s.expeditionHistory ?? []), { id: e.id, nodeId: e.nodeId, x: e.x, y: e.y, resource: e.resource, amount: 0, atMs: now, status: 'CANCELLED' }].slice(-24);
+            s.expeditionHistory = [...(s.expeditionHistory ?? []), { id: e.id, nodeId: e.nodeId, x: e.x, y: e.y, resource: e.resource, amount: 0, mode: e.mode ?? 'SMALL', atMs: now, status: 'CANCELLED' }].slice(-24);
             delete s.expedition;
             break;
         }
@@ -1497,15 +1529,19 @@ function applyAction(state, raw, id, now) {
             claimed.push(m);
             break;
         }
-        case 'EXPLORE': {
+        case 'EXPLORE':
+        case 'EXPLORE_CARAVAN': {
             need(s.home, 'JOIN_WORLD_REQUIRED');
             need(!s.expedition, 'EXPEDITION_ACTIVE');
-            const q = (0, world_1.expeditionQuote)(s.home, a.nodeId);
+            const mode = a.type === 'EXPLORE' ? 'SMALL' : a.mode;
+            const q = (0, world_1.caravanQuote)(s.home, a.nodeId, mode, s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI'));
             need(q, 'NODE_UNAVAILABLE');
+            need(q.unlocked, 'CARAVAN_REQUIREMENTS');
+            pay(s, q.cost);
             const n = q.node;
             const endsAtMs = now + q.roundTripMs;
-            s.expedition = { id, nodeId: n.id, startsAtMs: now, arrivesAtMs: now + q.travelMs, endsAtMs, x: n.x, y: n.y, resource: n.resource, amount: n.amount };
-            s.jobs.push({ id, kind: 'EXPLORE', target: n.id, amount: 1, startsAtMs: now, endsAtMs, ruleset: catalog_1.RULESET, cost: zero() });
+            s.expedition = { id, nodeId: n.id, startsAtMs: now, arrivesAtMs: now + q.travelMs, gatherEndsAtMs: now + q.travelMs + q.gatherMs, mode, endsAtMs, x: n.x, y: n.y, resource: n.resource, amount: q.amount };
+            s.jobs.push({ id, kind: 'EXPLORE', target: n.id, amount: 1, startsAtMs: now, endsAtMs, ruleset: catalog_1.RULESET, cost: q.cost });
             break;
         }
     }
@@ -1525,18 +1561,18 @@ function previewAction(state, raw, now) {
     const job = projected.jobs.find(j => j.id === id);
     const itemDelta = Object.fromEntries(Object.keys(catalog_1.ITEMS).map(k => [k, projected.inventory[k] - baseline.inventory[k]]).filter(([, v]) => v !== 0));
     const heroShardDelta = Object.fromEntries(Object.keys(projected.heroes).map(k => [k, projected.heroes[k].shards - baseline.heroes[k].shards]).filter(([, v]) => v !== 0));
-    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, projected: (0, strategy_1.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost } : null };
+    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, expedition: job?.kind === 'EXPLORE' ? projected.expedition ?? null : null, projected: (0, strategy_1.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost } : null };
 }
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
 const e=req('./engine'), s=req('./strategy'), c=req('./catalog'), w=req('./world'), p=req('./practice');
 g.bttOffline=function(raw){try{const q=JSON.parse(raw), now=q.now; if(!Number.isSafeInteger(now)||now<0)throw Error('INVALID_TIME');
-if(q.method==='catalog')return {ok:true,result:{goldShop:c.GOLD_SHOP,commerce:req('./commerce').COMMERCE}};
+if(q.method==='catalog')return {ok:true,result:{goldShop:c.GOLD_SHOP,commerce:req('./commerce').COMMERCE,world:{realm:w.REALM,size:w.WORLD_SIZE,chunkSize:w.CHUNK_SIZE,caravans:w.CARAVANS}}};
 let state=q.state===null?e.initialState(now):e.migrate(q.state,now);if(!state.home)state={...state,home:{realm:w.REALM,x:500,y:500}};const t=Math.max(now,state.production.atMs);
 if(q.method==='preview'){if(p.isPractice(q.action)){const base=e.settle(state,t), next=p.practice(base,q.action);const balanceDelta=Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.resources[k]-base.resources[k]]));const itemDelta=Object.fromEntries(Object.keys(next.inventory).map(k=>[k,next.inventory[k]-base.inventory[k]]).filter(([,v])=>v!==0));return {ok:true,result:{balanceDelta,itemDelta,projected:s.derived(next,t),job:null}};}return {ok:true,result:e.previewAction(state,q.action,t)};}
 if(q.method==='execute'){if(state.revision!==q.revision)throw Error('REVISION_CONFLICT');state=p.isPractice(q.action)?p.practice(e.settle(state,t),q.action):e.applyAction(state,q.action,q.id,t);}
 else if(q.method==='sync')state=e.settle(state,t);else throw Error('INVALID_METHOD');
-return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),practiceGuild:p.guildView(state),localNodes:(()=>{const list=[];for(let y=Math.max(0,Math.floor(state.home.y/32)-2);y<=Math.min(31,Math.floor(state.home.y/32)+2);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-2);x<=Math.min(31,Math.floor(state.home.x/32)+2);x++)for(const n of w.nodes(x,y)){const q=w.expeditionQuote(state.home,n.id);if(q)list.push({...n,roundTripMs:q.roundTripMs});}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
+return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),practiceGuild:p.guildView(state),localNodes:(()=>{const list=[];for(let y=Math.max(0,Math.floor(state.home.y/32)-2);y<=Math.min(31,Math.floor(state.home.y/32)+2);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-2);x<=Math.min(31,Math.floor(state.home.x/32)+2);x++)for(const n of w.nodes(x,y)){const q=w.expeditionQuote(state.home,n.id);if(q)list.push(w.resourceSite(state.home,n,state.buildings.CASTLE,state.heritage?.CARAVANSERAI??0));}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
 }catch(err){return {ok:false,error:String(err.reason||err.message||err)};}};
 })(typeof globalThis==='undefined'?window:globalThis);
