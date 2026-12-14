@@ -1,0 +1,578 @@
+[
+  {
+    "name": "btt_art_castle.webp",
+    "source_sheet": 1,
+    "component": 1,
+    "source_bbox": [
+      17,
+      93,
+      306,
+      418
+    ],
+    "opaque_pixels": 66838
+  },
+  {
+    "name": "btt_art_wheat_farm.webp",
+    "source_sheet": 1,
+    "component": 2,
+    "source_bbox": [
+      325,
+      93,
+      614,
+      417
+    ],
+    "opaque_pixels": 66726
+  },
+  {
+    "name": "btt_art_iron_mine.webp",
+    "source_sheet": 1,
+    "component": 3,
+    "source_bbox": [
+      632,
+      93,
+      922,
+      418
+    ],
+    "opaque_pixels": 66704
+  },
+  {
+    "name": "btt_art_gold_mine.webp",
+    "source_sheet": 1,
+    "component": 4,
+    "source_bbox": [
+      940,
+      93,
+      1231,
+      417
+    ],
+    "opaque_pixels": 66978
+  },
+  {
+    "name": "btt_art_archery.webp",
+    "source_sheet": 1,
+    "component": 5,
+    "source_bbox": [
+      14,
+      450,
+      306,
+      777
+    ],
+    "opaque_pixels": 67931
+  },
+  {
+    "name": "btt_art_infantry.webp",
+    "source_sheet": 1,
+    "component": 6,
+    "source_bbox": [
+      322,
+      450,
+      615,
+      777
+    ],
+    "opaque_pixels": 68021
+  },
+  {
+    "name": "btt_art_cavalry.webp",
+    "source_sheet": 1,
+    "component": 7,
+    "source_bbox": [
+      631,
+      450,
+      923,
+      777
+    ],
+    "opaque_pixels": 67961
+  },
+  {
+    "name": "btt_art_hospital.webp",
+    "source_sheet": 1,
+    "component": 8,
+    "source_bbox": [
+      940,
+      450,
+      1235,
+      777
+    ],
+    "opaque_pixels": 68521
+  },
+  {
+    "name": "btt_art_camp.webp",
+    "source_sheet": 1,
+    "component": 9,
+    "source_bbox": [
+      12,
+      810,
+      307,
+      1140
+    ],
+    "opaque_pixels": 68977
+  },
+  {
+    "name": "btt_art_academy.webp",
+    "source_sheet": 1,
+    "component": 10,
+    "source_bbox": [
+      320,
+      811,
+      616,
+      1141
+    ],
+    "opaque_pixels": 69418
+  },
+  {
+    "name": "btt_art_world.webp",
+    "source_sheet": 1,
+    "component": 11,
+    "source_bbox": [
+      630,
+      811,
+      927,
+      1142
+    ],
+    "opaque_pixels": 69743
+  },
+  {
+    "name": "btt_art_palace.webp",
+    "source_sheet": 1,
+    "component": 12,
+    "source_bbox": [
+      939,
+      810,
+      1239,
+      1144
+    ],
+    "opaque_pixels": 71255
+  },
+  {
+    "name": "btt_art_heroes.webp",
+    "source_sheet": 2,
+    "component": 1,
+    "source_bbox": [
+      9,
+      86,
+      304,
+      418
+    ],
+    "opaque_pixels": 66658
+  },
+  {
+    "name": "btt_art_commander.webp",
+    "source_sheet": 2,
+    "component": 2,
+    "source_bbox": [
+      322,
+      86,
+      618,
+      418
+    ],
+    "opaque_pixels": 67197
+  },
+  {
+    "name": "btt_art_weapons.webp",
+    "source_sheet": 2,
+    "component": 3,
+    "source_bbox": [
+      635,
+      87,
+      933,
+      418
+    ],
+    "opaque_pixels": 67496
+  },
+  {
+    "name": "btt_art_equipment.webp",
+    "source_sheet": 2,
+    "component": 4,
+    "source_bbox": [
+      949,
+      87,
+      1244,
+      419
+    ],
+    "opaque_pixels": 66737
+  },
+  {
+    "name": "btt_art_shards.webp",
+    "source_sheet": 2,
+    "component": 5,
+    "source_bbox": [
+      8,
+      452,
+      302,
+      782
+    ],
+    "opaque_pixels": 66111
+  },
+  {
+    "name": "btt_art_xp.webp",
+    "source_sheet": 2,
+    "component": 6,
+    "source_bbox": [
+      322,
+      452,
+      617,
+      782
+    ],
+    "opaque_pixels": 66388
+  },
+  {
+    "name": "btt_art_forge.webp",
+    "source_sheet": 2,
+    "component": 7,
+    "source_bbox": [
+      635,
+      452,
+      932,
+      782
+    ],
+    "opaque_pixels": 67162
+  },
+  {
+    "name": "btt_art_refine.webp",
+    "source_sheet": 2,
+    "component": 8,
+    "source_bbox": [
+      949,
+      452,
+      1245,
+      782
+    ],
+    "opaque_pixels": 66992
+  },
+  {
+    "name": "btt_art_medal.webp",
+    "source_sheet": 2,
+    "component": 9,
+    "source_bbox": [
+      9,
+      818,
+      303,
+      1151
+    ],
+    "opaque_pixels": 66845
+  },
+  {
+    "name": "btt_art_legion.webp",
+    "source_sheet": 2,
+    "component": 10,
+    "source_bbox": [
+      321,
+      818,
+      617,
+      1151
+    ],
+    "opaque_pixels": 66916
+  },
+  {
+    "name": "btt_art_battle.webp",
+    "source_sheet": 2,
+    "component": 11,
+    "source_bbox": [
+      635,
+      818,
+      931,
+      1149
+    ],
+    "opaque_pixels": 66577
+  },
+  {
+    "name": "btt_art_arena.webp",
+    "source_sheet": 2,
+    "component": 12,
+    "source_bbox": [
+      949,
+      818,
+      1245,
+      1152
+    ],
+    "opaque_pixels": 67731
+  },
+  {
+    "name": "btt_art_shop.webp",
+    "source_sheet": 3,
+    "component": 1,
+    "source_bbox": [
+      12,
+      77,
+      312,
+      406
+    ],
+    "opaque_pixels": 68117
+  },
+  {
+    "name": "btt_art_bag.webp",
+    "source_sheet": 3,
+    "component": 2,
+    "source_bbox": [
+      325,
+      93,
+      620,
+      406
+    ],
+    "opaque_pixels": 66844
+  },
+  {
+    "name": "btt_art_mail.webp",
+    "source_sheet": 3,
+    "component": 4,
+    "source_bbox": [
+      630,
+      94,
+      924,
+      406
+    ],
+    "opaque_pixels": 66299
+  },
+  {
+    "name": "btt_art_events.webp",
+    "source_sheet": 3,
+    "component": 3,
+    "source_bbox": [
+      939,
+      93,
+      1238,
+      406
+    ],
+    "opaque_pixels": 67387
+  },
+  {
+    "name": "btt_art_weekly.webp",
+    "source_sheet": 3,
+    "component": 5,
+    "source_bbox": [
+      12,
+      443,
+      312,
+      775
+    ],
+    "opaque_pixels": 70108
+  },
+  {
+    "name": "btt_art_goals.webp",
+    "source_sheet": 3,
+    "component": 7,
+    "source_bbox": [
+      323,
+      444,
+      620,
+      776
+    ],
+    "opaque_pixels": 67715
+  },
+  {
+    "name": "btt_art_speed.webp",
+    "source_sheet": 3,
+    "component": 8,
+    "source_bbox": [
+      631,
+      444,
+      925,
+      775
+    ],
+    "opaque_pixels": 67023
+  },
+  {
+    "name": "btt_art_shield.webp",
+    "source_sheet": 3,
+    "component": 6,
+    "source_bbox": [
+      936,
+      442,
+      1235,
+      773
+    ],
+    "opaque_pixels": 67872
+  },
+  {
+    "name": "btt_art_vip.webp",
+    "source_sheet": 3,
+    "component": 9,
+    "source_bbox": [
+      12,
+      818,
+      310,
+      1150
+    ],
+    "opaque_pixels": 69164
+  },
+  {
+    "name": "btt_art_trade.webp",
+    "source_sheet": 3,
+    "component": 12,
+    "source_bbox": [
+      322,
+      818,
+      618,
+      1149
+    ],
+    "opaque_pixels": 67800
+  },
+  {
+    "name": "btt_art_operations.webp",
+    "source_sheet": 3,
+    "component": 10,
+    "source_bbox": [
+      628,
+      816,
+      926,
+      1149
+    ],
+    "opaque_pixels": 68246
+  },
+  {
+    "name": "btt_art_treasury.webp",
+    "source_sheet": 3,
+    "component": 11,
+    "source_bbox": [
+      939,
+      816,
+      1240,
+      1149
+    ],
+    "opaque_pixels": 69505
+  },
+  {
+    "name": "btt_art_alliance.webp",
+    "source_sheet": 4,
+    "component": 1,
+    "source_bbox": [
+      18,
+      101,
+      312,
+      435
+    ],
+    "opaque_pixels": 67981
+  },
+  {
+    "name": "btt_art_project.webp",
+    "source_sheet": 4,
+    "component": 2,
+    "source_bbox": [
+      319,
+      104,
+      616,
+      434
+    ],
+    "opaque_pixels": 68492
+  },
+  {
+    "name": "btt_art_caravan.webp",
+    "source_sheet": 4,
+    "component": 3,
+    "source_bbox": [
+      626,
+      112,
+      925,
+      437
+    ],
+    "opaque_pixels": 68845
+  },
+  {
+    "name": "btt_art_qanat.webp",
+    "source_sheet": 4,
+    "component": 4,
+    "source_bbox": [
+      937,
+      113,
+      1238,
+      436
+    ],
+    "opaque_pixels": 68705
+  },
+  {
+    "name": "btt_art_granary.webp",
+    "source_sheet": 4,
+    "component": 6,
+    "source_bbox": [
+      14,
+      444,
+      312,
+      800
+    ],
+    "opaque_pixels": 70354
+  },
+  {
+    "name": "btt_art_mint.webp",
+    "source_sheet": 4,
+    "component": 7,
+    "source_bbox": [
+      319,
+      451,
+      620,
+      800
+    ],
+    "opaque_pixels": 70966
+  },
+  {
+    "name": "btt_art_wisdom.webp",
+    "source_sheet": 4,
+    "component": 5,
+    "source_bbox": [
+      628,
+      440,
+      929,
+      800
+    ],
+    "opaque_pixels": 71387
+  },
+  {
+    "name": "btt_art_bimaristan.webp",
+    "source_sheet": 4,
+    "component": 8,
+    "source_bbox": [
+      938,
+      456,
+      1241,
+      800
+    ],
+    "opaque_pixels": 71276
+  },
+  {
+    "name": "btt_art_monster.webp",
+    "source_sheet": 4,
+    "component": 10,
+    "source_bbox": [
+      14,
+      812,
+      316,
+      1139
+    ],
+    "opaque_pixels": 69877
+  },
+  {
+    "name": "btt_art_titles.webp",
+    "source_sheet": 4,
+    "component": 9,
+    "source_bbox": [
+      320,
+      805,
+      625,
+      1139
+    ],
+    "opaque_pixels": 70982
+  },
+  {
+    "name": "btt_art_governance.webp",
+    "source_sheet": 4,
+    "component": 11,
+    "source_bbox": [
+      630,
+      813,
+      928,
+      1141
+    ],
+    "opaque_pixels": 69597
+  },
+  {
+    "name": "btt_art_festival.webp",
+    "source_sheet": 4,
+    "component": 12,
+    "source_bbox": [
+      937,
+      812,
+      1240,
+      1141
+    ],
+    "opaque_pixels": 70959
+  }
+]
