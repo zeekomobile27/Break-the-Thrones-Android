@@ -90,7 +90,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tvWeeklyTimerUI).visibility = View.GONE
         findViewById<TextView>(R.id.tvNavCityText).text = tr("العالم", "World")
         findViewById<TextView>(R.id.tvNavArenaText).text = tr("الرحلات", "Expeditions")
-        findViewById<TextView>(R.id.tvPalaceText).text = tr("الأهداف", "Goals")
+        findViewById<TextView>(R.id.tvPalaceText).text = tr("القصر", "Palace")
         findViewById<TextView>(R.id.tvTavernText).text = tr("البريد", "Mail")
         findViewById<TextView>(R.id.tvWeeklyQuestsText).apply {
             text = tr("المهام\nالأسبوعية", "Weekly\nmissions")
@@ -127,10 +127,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
         replaceIcon(R.id.btnNavQuests, R.drawable.btt_icon_research)
         replaceIcon(R.id.btnNavCity, R.drawable.btt_icon_world)
         replaceIcon(R.id.btnNavArena, R.drawable.btt_icon_world)
-        replaceIcon(R.id.btnNavPalace, R.drawable.btt_icon_events)
+        replaceIcon(R.id.btnNavPalace, R.drawable.btt_icon_world)
         replaceIcon(R.id.layoutTavernClick, R.drawable.btt_icon_mail)
         findViewById<View>(R.id.btnNavArena).safeClick { if (uiReady) showWorld() }
-        findViewById<View>(R.id.btnNavPalace).safeClick { if (uiReady) showGoals() }
+        findViewById<View>(R.id.btnNavPalace).safeClick { if (uiReady) showPalace() }
         findViewById<View>(R.id.layoutTavernClick).safeClick { if (uiReady) showReports() }
         findViewById<View>(R.id.layoutWeeklyQuestsClick).safeClick { if (uiReady) showWeekly() }
         findViewById<TextView>(R.id.strategyBanner).text = tr("معاينة محلية • لا بيانات إنتاج", "Offline preview • no production data")
@@ -185,14 +185,14 @@ class OfflineStrategyActivity : AppCompatActivity() {
             }
         }
     }
-    private fun refresh() {
+    private fun refresh(after: (() -> Unit)? = null) {
         if (activeDialog != null) return
         work({
             if (!opened) { client.openLocalProfile(); opened = true }
             if (shopPrices == null) shopPrices = client.catalog().getJSONObject("goldShop")
             if (client.hasPending()) client.retryPending()
             client.sync()
-        }) { accept(it) }
+        }) { accept(it); after?.invoke() }
     }
     private fun accept(state: OfflineStrategyClient.Snapshot) {
         val first = snapshot == null
@@ -340,13 +340,61 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val active=snap.state.optJSONObject("expedition")
         val text=if(active==null) tr("حرّك الخريطة وكبّرها، ثم المس موقعًا أو اختره من القائمة. الرحلات محلية فقط.","Pan or zoom the map, then tap a site or choose it in the list. Expeditions are local only.") else tr("رحلة جارية • ","Expedition active • ")+timer(snap.remainingMs(active.getLong("endsAtMs")))
         val entries=mutableListOf<Pair<String,()->Unit>>()
-        entries.add(tr("تحديث الحالة", "Refresh state") to { refresh() })
-        for(n in list) entries.add("${resourceName(n.getString("resource"))} +${n.getInt("amount")} • (${n.getInt("x")}, ${n.getInt("y")}) • ${timer(n.getLong("roundTripMs"))}" to { quote(action("EXPLORE","nodeId" to n.getString("id")),tr("رحلة جمع الموارد", "Resource expedition")) })
-        royalChoices(tr("خريطة المملكة", "Kingdom map"),entries,detail="(${home.getInt("x")}, ${home.getInt("y")})\n$text",extra=OfflineWorldMap(this,home,list,active) { nodeId -> safeUi("map site") { activeDialog?.dismiss(); quote(action("EXPLORE","nodeId" to nodeId),tr("رحلة جمع الموارد", "Resource expedition")) } })
+        entries.add(tr("تحديث الحالة", "Refresh state") to { refresh { showWorld() } })
+        if(active != null) entries.add(tr("تفاصيل الرحلة الجارية", "Active expedition details") to { showExpedition() })
+        entries.add(tr("سجل الرحلات", "Expedition journal") to { showExpeditionJournal() })
+        if(active == null) for(n in list) entries.add("${resourceName(n.getString("resource"))} +${n.getInt("amount")} • (${n.getInt("x")}, ${n.getInt("y")}) • ${timer(n.getLong("roundTripMs"))}" to { quote(action("EXPLORE","nodeId" to n.getString("id")),tr("رحلة جمع الموارد", "Resource expedition")) })
+        royalChoices(tr("خريطة المملكة", "Kingdom map"),entries,detail="(${home.getInt("x")}, ${home.getInt("y")})\n$text",extra=OfflineWorldMap(this,home,list,active, { snap.serverMs + SystemClock.elapsedRealtime() - snap.receivedElapsedMs }) { nodeId -> safeUi("map site") { activeDialog?.dismiss(); if(active != null) showExpedition() else quote(action("EXPLORE","nodeId" to nodeId),tr("رحلة جمع الموارد", "Resource expedition")) } })
+    }
+    private fun showExpeditionJournal() {
+        val history=requireNotNull(snapshot).state.optJSONArray("expeditionHistory") ?: org.json.JSONArray()
+        val rows=mutableListOf<Pair<String,()->Unit>>()
+        rows.add(tr("العودة إلى الخريطة", "Back to map") to { showWorld() })
+        val format=java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).apply { timeZone=java.util.TimeZone.getTimeZone("UTC") }
+        for(i in (0 until history.length()).reversed()) {
+            val e=history.optJSONObject(i) ?: continue;val completed=e.optString("status")=="COMPLETE"
+            val title=if(completed) tr("رحلة مكتملة", "Completed expedition") else tr("رحلة ملغاة", "Cancelled expedition")
+            val details="$title • (${e.optInt("x")}, ${e.optInt("y")})\n${resourceName(e.optString("resource"))} +${e.optLong("amount")} • ${format.format(java.util.Date(e.optLong("atMs")))} UTC"
+            rows.add(details to { Toast.makeText(this,details,Toast.LENGTH_LONG).show() })
+        }
+        royalChoices(tr("سجل الرحلات", "Expedition journal"),rows,R.drawable.btt_icon_mail,tr("آخر 24 رحلة مكتملة أو ملغاة منذ هذا التحديث، دون احتساب الرحلات القديمة مرة أخرى.","Last 24 completed or cancelled expeditions since this update; old trips are not counted again."))
+    }
+    private fun showExpedition() {
+        val snap=requireNotNull(snapshot)
+        val e=snap.state.optJSONObject("expedition") ?: return showWorld()
+        val arrive=e.optLong("arrivesAtMs"); val end=e.optLong("endsAtMs")
+        val current=snap.serverMs + SystemClock.elapsedRealtime() - snap.receivedElapsedMs
+        val phase=when { current < arrive -> tr("الذهاب", "Outbound"); current < arrive+60000L -> tr("جمع الموارد", "Gathering"); current < end -> tr("العودة", "Returning"); else -> tr("بانتظار المزامنة", "Awaiting sync") }
+        val rows=mutableListOf<Pair<String,()->Unit>>()
+        rows.add(tr("العودة إلى الخريطة", "Back to map") to { showWorld() })
+        rows.add(tr("تحديث الحالة", "Refresh state") to { refresh { showExpedition() } })
+        if(current<end) rows.add(tr("إلغاء الرحلة دون مكافأة", "Cancel expedition without reward") to { quote(action("CANCEL_EXPEDITION"),tr("إلغاء الرحلة", "Cancel expedition")) })
+        royalChoices(tr("رحلة الموارد", "Resource expedition"),rows,R.drawable.btt_icon_world,"$phase\n(${e.optInt("x")}, ${e.optInt("y")}) • ${resourceName(e.optString("resource"))} +${e.optInt("amount")}\n${tr("المتبقي عند فتح النافذة", "Remaining at opening")}: ${timer(snap.remainingMs(end))}")
+    }
+    private fun showPalace() {
+        val snap=requireNotNull(snapshot); val chapters=snap.derived.optJSONArray("royalChapters") ?: org.json.JSONArray()
+        val names=mapOf("FOUNDATION" to tr("تأسيس المملكة", "Founding"),"CRAFT" to tr("عصر الصناعة", "Craft"),"EXPLORATION" to tr("عصر الاستكشاف", "Exploration"),"ACADEMY" to tr("الأكاديمية الملكية", "Academy"),"PROSPERITY" to tr("عصر الازدهار", "Prosperity"),"ROYAL_LEGACY" to tr("الإرث الملكي", "Royal legacy"))
+        val counters=mapOf("build" to tr("ترقيات المباني", "Building upgrades"),"collect" to tr("الموارد المجمعة", "Resources collected"),"research" to tr("الأبحاث", "Research"),"explore" to tr("الرحلات", "Expeditions"),"hero" to tr("مستويات الأبطال المكتسبة", "Hero levels gained"))
+        val rows=mutableListOf<Pair<String,()->Unit>>()
+        var claimed=0
+        for(i in 0 until chapters.length()) {
+            val c=chapters.optJSONObject(i) ?: continue; val id=c.optString("id");val name=names[id]?:id
+            if(c.optBoolean("claimed")) claimed++
+            val requirements=c.optJSONArray("requirements") ?: org.json.JSONArray()
+            val details=(0 until requirements.length()).mapNotNull { requirements.optJSONObject(it) }.joinToString("\n") { r -> "${counters[r.optString("key")] ?: r.optString("key")}: ${minOf(r.optLong("progress"),r.optLong("target"))}/${r.optLong("target")}" }
+            val reward=c.optJSONObject("resources") ?: JSONObject()
+            val items=c.optJSONObject("items") ?: JSONObject()
+            val itemText=items.keys().asSequence().joinToString(" • ") { k -> "$k ×${items.optInt(k)}" }
+            val status=when { c.optBoolean("claimed") -> tr("مستلمة", "Claimed"); c.optBoolean("ready") -> tr("جاهزة للاستلام", "Ready to claim"); else -> tr("غير مكتملة", "Incomplete") }
+            val info="$name • $status\n${tr("القلعة", "Castle")}: ${snap.state.getJSONObject("buildings").optInt("CASTLE")}/${c.optInt("castle")}\n$details\n${tr("المكافأة", "Reward")}: ${resourceName("wheat")} +${reward.optInt("wheat")} | ${resourceName("iron")} +${reward.optInt("iron")} | ${resourceName("gold")} +${reward.optInt("gold")}\n$itemText • ${tr("شظايا البطل", "Hero shards")} #${c.optInt("hero")} ×${c.optInt("shards")}"
+            rows.add(info to { if(c.optBoolean("ready")) quote(action("CLAIM_ROYAL_CHAPTER","chapter" to id),name) else Toast.makeText(this,tr("أكمل المتطلبات والفصل السابق أولًا، أو استلمت المكافأة بالفعل.","Complete requirements and previous chapter first, or reward already claimed."),Toast.LENGTH_LONG).show() })
+        }
+        royalChoices(tr("القصر الملكي", "Royal palace"),rows,R.drawable.btt_icon_world,tr("فصول المملكة الدائمة: $claimed/${chapters.length()}. لا تنتهي بمرور الوقت؛ تقدم محلي وليس منافسة جماعية.","Permanent kingdom chapters: $claimed/${chapters.length()}. No expiry; local progression, not multiplayer."))
     }
     private fun showEvents() {
         royalChoices(tr("الأحداث", "Events"), listOf(
             tr("الأهداف الدائمة", "Permanent goals") to { showGoals() },
+            tr("فصول القصر الملكي", "Royal palace chapters") to { showPalace() },
             tr("المهام الأسبوعية", "Weekly missions") to { showWeekly() },
             tr("مشروع التحالف التدريبي", "Practice alliance project") to { showAlliance() }
         ), R.drawable.btt_icon_events, tr("الأحداث الحالية مرتبطة بالتقدم المحلي الفعلي. لا توجد أحداث جماعية عبر السيرفر في هذه النسخة.", "Current events reflect local progression. No live multiplayer events in this version."))
@@ -374,8 +422,24 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     private fun showAlliance() {
         val g=requireNotNull(snapshot).derived.getJSONObject("practiceGuild");val joined=g.getBoolean("joined");val n=g.getInt("contribution")
-        val entries=if(!joined) listOf(tr("الانضمام للتحالف التدريبي", "Join practice alliance") to { quote(action("PRACTICE_GUILD_JOIN"),tr("انضمام", "Join")) }) else listOf(tr("تبرع بـ 500 قمح • +100 مساهمة", "Donate 500 wheat • +100 contribution") to { quote(action("PRACTICE_GUILD_DONATE"),tr("تبرع", "Donate")) },tr("استلام مكافأة المشروع", "Claim project reward") to { quote(action("PRACTICE_GUILD_REWARD"),tr("مكافأة التحالف", "Alliance reward")) })
-        royalChoices(tr("التحالف التدريبي", "Practice alliance"),entries,R.drawable.btt_icon_alliance,tr("تحالف محلي افتراضي وليس تحالفًا جماعيًا. المشروع: $n/1000", "Simulated local alliance, not multiplayer. Project: $n/1000")+if(g.getBoolean("claimed")) tr("\nتم استلام المكافأة", "\nReward claimed") else "")
+        val entries=mutableListOf<Pair<String,()->Unit>>()
+        if(!joined) entries.add(tr("الانضمام للتحالف التدريبي", "Join practice alliance") to { quote(action("PRACTICE_GUILD_JOIN"),tr("انضمام", "Join")) })
+        else {
+            if(!g.optBoolean("claimed")) {
+                if(n<1000) entries.add(tr("المشروع السابق: تبرع بـ 500 قمح • +100 مساهمة", "Legacy project: donate 500 wheat • +100 contribution") to { quote(action("PRACTICE_GUILD_DONATE"),tr("تبرع", "Donate")) })
+                else entries.add(tr("استلام مكافأة المشروع السابق", "Claim legacy project reward") to { quote(action("PRACTICE_GUILD_REWARD"),tr("مكافأة التحالف", "Alliance reward")) })
+            }
+            val projects=g.optJSONArray("projectList") ?: org.json.JSONArray()
+            val names=mapOf("GRANARY" to tr("مخزن الحبوب", "Granary"),"WORKSHOP" to tr("ورشة التحالف", "Workshop"),"LIBRARY" to tr("المكتبة", "Library"),"ROYAL_HALL" to tr("القاعة الملكية", "Royal hall"))
+            for(i in 0 until projects.length()) {
+                val p=projects.optJSONObject(i) ?: continue;val id=p.optString("id");val name=names[id]?:id;val donations=p.optInt("donations");val target=p.optInt("target")
+                val reward=p.optJSONObject("reward") ?: JSONObject()
+                val status=when { p.optBoolean("claimed") -> tr("مكتمل", "Complete"); !p.optBoolean("unlocked") -> tr("مغلق", "Locked"); donations>=target -> tr("استلام المكافأة", "Claim reward"); else -> tr("تبرع", "Donate") }
+                val label="$name • $status • $donations/$target\n${tr("متطلب القلعة", "Castle requirement")}: ${p.optInt("castle")} | ${resourceName(p.optString("resource"))} ${p.optInt("unit")}\n${tr("مكافأة المشروع", "Project reward")}: ${resourceName("wheat")} +${reward.optInt("wheat")} | ${resourceName("iron")} +${reward.optInt("iron")} | ${resourceName("gold")} +${reward.optInt("gold")} • ${p.optString("item")} ×${p.optInt("count")}"
+                entries.add(label to { if(p.optBoolean("claimed")||!p.optBoolean("unlocked")) Toast.makeText(this,tr("المشروع مكتمل أو لم يفتح بعد.","Project completed or not yet unlocked."),Toast.LENGTH_SHORT).show() else quote(action(if(donations>=target) "PRACTICE_GUILD_PROJECT_REWARD" else "PRACTICE_GUILD_PROJECT_DONATE","project" to id),name) })
+            }
+        }
+        royalChoices(tr("التحالف التدريبي", "Practice alliance"),entries,R.drawable.btt_icon_alliance,tr("تحالف محلي افتراضي. المستوى: ${g.optInt("level",1)} • المشروع السابق: $n/1000", "Simulated local alliance. Level: ${g.optInt("level",1)} • Legacy project: $n/1000"))
     }
     private fun showReports() {
         val s=requireNotNull(snapshot).state;val log=s.getJSONArray("completionLog"); val entries=(0 until log.length()).reversed().map { i -> val r=log.getJSONObject(i); "${r.getString("kind")} • ${r.getString("target")}" to { Toast.makeText(this,tr("عملية مكتملة", "Completed operation"),Toast.LENGTH_SHORT).show() } }
