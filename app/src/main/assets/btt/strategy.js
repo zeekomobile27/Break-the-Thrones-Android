@@ -21,7 +21,28 @@ exports.HERO_TIME_MULT = [1, 1, 1, 2, 2, 2, 4, 4, 3, 5];
 exports.WEAPON_COST_MULT = [3, 3, 8, 8];
 exports.WEAPON_TIME_MULT = [2, 2, 4, 4];
 // Prices in fictional gold only; provisional free-play catalog, no billing.
-exports.GOLD_SHOP = { VIP_1H: 1000, VIP_8H: 6000, VIP_24H: 16000, VIP_3D: 45000, VIP_7D: 100000, VIP_30D: 400000, SHIELD_8H: 5000, SHIELD_24H: 12000, SHIELD_3D: 30000, SHIELD_7D: 65000, SPEED_BUILD_15M: 2000, SPEED_TRAIN_15M: 1500, SPEED_HEAL_15M: 1000, SPEED_RESEARCH_15M: 1800, SPEED_PROMOTE_15M: 1500, HERO_XP_BOOK: 750, FORGE_MATERIAL: 3000, REFINE_MATERIAL: 2500 };
+exports.GOLD_SHOP = { VIP_1H: 1000, VIP_8H: 6000, VIP_24H: 16000, VIP_3D: 45000, VIP_7D: 100000, VIP_30D: 400000, SHIELD_8H: 5000, SHIELD_24H: 12000, SHIELD_3D: 30000, SHIELD_7D: 65000, SPEED_BUILD_15M: 2000, SPEED_TRAIN_15M: 1500, SPEED_HEAL_15M: 1000, SPEED_RESEARCH_15M: 1800, SPEED_PROMOTE_15M: 1500, HERO_XP_BOOK: 750, FORGE_MATERIAL: 3000, REFINE_MATERIAL: 2500, SPEED_5M: 500, SPEED_15M: 1500, SPEED_30M: 3000, SPEED_1H: 6000, SPEED_2H: 12000, SPEED_8H: 48000, XP_BOOK: 600, DEVELOPMENT_MEDAL: 4000 };
+
+},
+"./commerce":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.COMMERCE = void 0;
+// Catalog only: no payment or entitlement action is exposed. Prices are draft USD cents.
+const catalog_1 = require("./catalog");
+const itemCategory = (k) => k.startsWith('SPEED_') ? 'speedups' : k.startsWith('VIP_') || k.startsWith('SHIELD_') ? 'royal' : k.endsWith('XP_BOOK') ? 'heroes' : 'materials';
+const draftPrice = (k) => k === 'VIP_30D' ? 999 : k.endsWith('_7D') ? 499 : k.endsWith('_3D') || k === 'SPEED_8H' ? 299 : k.endsWith('_24H') || k === 'SPEED_2H' ? 199 : 99;
+const individual = Object.keys(catalog_1.ITEMS).map(raw => { const k = raw; return { id: 'btt_item_' + k.toLowerCase(), category: itemCategory(k), ar: '', en: '', priceCents: draftPrice(k), items: { [k]: 1 } }; });
+const products = [...individual,
+    { id: 'btt_supply_wheat', category: 'resources', ar: 'حمولة القمح', en: 'Wheat shipment', priceCents: 99, resources: { wheat: 10000, iron: 0, gold: 0 } },
+    { id: 'btt_supply_iron', category: 'resources', ar: 'حمولة الحديد', en: 'Iron shipment', priceCents: 99, resources: { wheat: 0, iron: 10000, gold: 0 } },
+    { id: 'btt_supply_gold', category: 'resources', ar: 'حمولة الذهب', en: 'Gold shipment', priceCents: 99, resources: { wheat: 0, iron: 0, gold: 5000 } },
+    { id: 'btt_pack_foundation', category: 'packs', ar: 'حزمة المعمار', en: 'Builder pack', priceCents: 499, items: { SPEED_BUILD_15M: 4, DEVELOPMENT_MEDAL: 2 }, resources: { wheat: 5000, iron: 5000, gold: 1000 } },
+    { id: 'btt_pack_academy', category: 'packs', ar: 'حزمة دار الحكمة', en: 'Academy pack', priceCents: 499, items: { SPEED_RESEARCH_15M: 4, XP_BOOK: 4, HERO_XP_BOOK: 4 } },
+    { id: 'btt_pack_artisan', category: 'packs', ar: 'حزمة الحرفيين', en: 'Artisan pack', priceCents: 499, items: { FORGE_MATERIAL: 5, REFINE_MATERIAL: 5 } },
+    { id: 'btt_pack_royal', category: 'packs', ar: 'حزمة الضيافة الملكية', en: 'Royal hospitality', priceCents: 499, items: { VIP_24H: 1, SHIELD_24H: 1, SPEED_15M: 4 } },
+    ...Object.keys(catalog_1.SKINS).filter(k => k !== 'DEFAULT').map(k => ({ id: 'btt_skin_' + k.toLowerCase(), category: 'skins', ar: '', en: '', priceCents: 499, skin: k }))];
+exports.COMMERCE = { version: 1, currency: 'USD', mode: 'CATALOG_PREVIEW_ONLY', products, resourceAdOffers: [{ id: 'ad_wheat', resource: 'wheat', amount: 500 }, { id: 'ad_iron', resource: 'iron', amount: 500 }, { id: 'ad_gold', resource: 'gold', amount: 200 }], adsEnabled: false, purchasesEnabled: false };
 
 },
 "./world":function(module,exports,require){
@@ -1369,7 +1390,7 @@ function previewAction(state, raw, now) {
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
 const e=req('./engine'), s=req('./strategy'), c=req('./catalog'), w=req('./world'), p=req('./practice');
 g.bttOffline=function(raw){try{const q=JSON.parse(raw), now=q.now; if(!Number.isSafeInteger(now)||now<0)throw Error('INVALID_TIME');
-if(q.method==='catalog')return {ok:true,result:{goldShop:c.GOLD_SHOP}};
+if(q.method==='catalog')return {ok:true,result:{goldShop:c.GOLD_SHOP,commerce:req('./commerce').COMMERCE}};
 let state=q.state===null?e.initialState(now):e.migrate(q.state,now);if(!state.home)state={...state,home:{realm:w.REALM,x:500,y:500}};const t=Math.max(now,state.production.atMs);
 if(q.method==='preview'){if(p.isPractice(q.action)){const base=e.settle(state,t), next=p.practice(base,q.action);const balanceDelta=Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.resources[k]-base.resources[k]]));const itemDelta=Object.fromEntries(Object.keys(next.inventory).map(k=>[k,next.inventory[k]-base.inventory[k]]).filter(([,v])=>v!==0));return {ok:true,result:{balanceDelta,itemDelta,projected:s.derived(next,t),job:null}};}return {ok:true,result:e.previewAction(state,q.action,t)};}
 if(q.method==='execute'){if(state.revision!==q.revision)throw Error('REVISION_CONFLICT');state=p.isPractice(q.action)?p.practice(e.settle(state,t),q.action):e.applyAction(state,q.action,q.id,t);}
