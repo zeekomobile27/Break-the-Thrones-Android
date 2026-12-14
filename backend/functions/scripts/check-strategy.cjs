@@ -87,3 +87,38 @@ test('academy completion splits production at actual deadline and cancelled stud
  let s=rich();s.buildings.CASTLE=4;s.research.ECONOMY=2;s=act(s,{type:'STUDY_ACADEMY',study:'AGRICULTURE'});const end=s.jobs[0].endsAtMs;let done=settle(s,end+3600000);assert.equal(done.production.pending.wheat,Math.floor(300*1.04*5/60+300*1.06));assert.equal(done.academy.AGRICULTURE,1);assert.equal(settle(done,end+3600001).academy.AGRICULTURE,1);let cancelled=act(s,{type:'CANCEL_JOB',jobId:s.jobs[0].id});cancelled=settle(cancelled,end+3600000);assert.equal(cancelled.academy?.AGRICULTURE,undefined);assert.equal(cancelled.activities.counts.research??0,0);assert.equal(modifiers(cancelled,end).totals.WHEAT,4);
 });
 console.log('2 additional academy suites passed (v0.5.6).');
+// v0.5.7: civic contracts, permanent opt-in campaigns, isolated queues.
+test('trade prerequisites, immutable quote and deadline, refund and no duplicate claim',()=>{
+ let s=rich();s.buildings.CASTLE=6;const a={type:'ACCEPT_DELIVERY',offer:'GRAIN_ROAD'};
+ assert.throws(()=>act(s,{type:'ACCEPT_DELIVERY',offer:'IRON_GUILD'}),/OFFER_PREVIOUS_REQUIRED/);
+ assert.throws(()=>act(fresh(),a),/OFFER_LOCKED/);assert.throws(()=>act(s,{...a,cost:0}),/INVALID_ACTION_FIELDS/);
+ const original=JSON.stringify(s),q=previewAction(s,a,now);assert.equal(q.balanceDelta.wheat,-600);assert.equal(q.job.endsAtMs-now,180000);assert.equal(JSON.stringify(s),original);
+ let n=act(s,a);assert.equal(n.resources.wheat,s.resources.wheat-600);assert.throws(()=>act(n,a),/OFFER_ALREADY_ACCEPTED/);assert.throws(()=>act(n,{type:'CLAIM_DELIVERY',offer:'GRAIN_ROAD'}),/DELIVERY_NOT_READY/);
+ assert.throws(()=>act(n,{type:'CANCEL_JOB',jobId:n.jobs[0].id}),/JOB_NOT_FOUND/);
+ n=act(n,{type:'CANCEL_DELIVERY',offer:'GRAIN_ROAD'});assert.equal(n.resources.wheat,s.resources.wheat);assert.equal(n.jobs.length,0);assert.throws(()=>act(n,{type:'CANCEL_DELIVERY',offer:'GRAIN_ROAD'}),/DELIVERY_NOT_ACTIVE/);
+ n=act(n,a);const end=n.jobs[0].endsAtMs;n=settle(JSON.parse(JSON.stringify(n)),end);assert.equal(n.civic.deliveries.GRAIN_ROAD.status,'READY');assert.equal(n.resources.gold,s.resources.gold);
+ const before=n.resources.gold;n=act(n,{type:'CLAIM_DELIVERY',offer:'GRAIN_ROAD'},end);assert.equal(n.resources.gold,before+200);assert.throws(()=>act(n,{type:'CLAIM_DELIVERY',offer:'GRAIN_ROAD'},end),/DELIVERY_NOT_READY/);assert.equal(derived(n,end).civic.offers.find(o=>o.id==='IRON_GUILD').eligible,true);
+});
+test('independent delivery branches respect capacity and no generic acceleration',()=>{
+ let s=rich();s.buildings.CASTLE=14;s.inventory.SPEED_5M=1;s=act(s,{type:'ACCEPT_DELIVERY',offer:'GRAIN_ROAD'});let t=s.jobs[0].endsAtMs;s=act(s,{type:'CLAIM_DELIVERY',offer:'GRAIN_ROAD'},t);
+ s=act(s,{type:'ACCEPT_DELIVERY',offer:'IRON_GUILD'},t);s=act(s,{type:'ACCEPT_DELIVERY',offer:'ARTISAN_FAIR'},t);assert.equal(derived(s,t).civic.activeDeliveries,2);
+ assert.throws(()=>act(s,{type:'SPEEDUP',jobId:s.jobs[0].id,item:'SPEED_5M'},t),/EXPEDITION_SPEEDUP_UNSUPPORTED/);assert.equal(s.inventory.SPEED_5M,1);
+ t=Math.max(...s.jobs.map(j=>j.endsAtMs));s=settle(s,t);assert.equal(derived(s,t).civic.activeDeliveries,0);assert.equal(s.civic.deliveries.IRON_GUILD.status,'READY');assert.equal(s.civic.deliveries.ARTISAN_FAIR.status,'READY');
+});
+test('campaign baseline, chronological completions and sequential rewards',()=>{
+ let s=rich();s.buildings.CASTLE=3;s.activities.counts.build=20;
+ assert.throws(()=>act(s,{type:'CLAIM_CAMPAIGN',campaign:'BUILDERS',tier:1}),/CAMPAIGN_NOT_STARTED/);s=act(s,{type:'START_CAMPAIGN',campaign:'BUILDERS'});assert.equal(derived(s,now).civic.campaigns[0].progress,0);assert.throws(()=>act(s,{type:'START_CAMPAIGN',campaign:'BUILDERS'}),/CAMPAIGN_ALREADY_STARTED/);
+ let t=now;for(const b of ['FARM_1','MINE_1','GOLD_1']){s=act(s,{type:'UPGRADE_BUILDING',building:b},t);t=s.jobs[0].endsAtMs;s=settle(s,t);}
+ assert.equal(derived(s,t).civic.campaigns[0].progress,3);assert.throws(()=>act(s,{type:'CLAIM_CAMPAIGN',campaign:'BUILDERS',tier:2},t),/CAMPAIGN_PREVIOUS_REQUIRED/);
+ const gold=s.resources.gold;s=act(s,{type:'CLAIM_CAMPAIGN',campaign:'BUILDERS',tier:1},t);assert.equal(s.resources.gold,gold+200);assert.throws(()=>act(s,{type:'CLAIM_CAMPAIGN',campaign:'BUILDERS',tier:1},t),/ALREADY_CLAIMED/);
+ s=settle(JSON.parse(JSON.stringify(s)),t+365*86400000);assert.equal(s.civic.enrollments.BUILDERS.baseline,20);assert.equal(derived(s,t+365*86400000).civic.campaigns[0].milestones[0].claimed,true);
+});
+test('overflow rejects reward atomically and preserves entitlement',()=>{
+ let s=rich();s.buildings.CASTLE=2;s=act(s,{type:'ACCEPT_DELIVERY',offer:'GRAIN_ROAD'});const t=s.jobs[0].endsAtMs;s=settle(s,t);s.resources.gold=1e12;
+ assert.throws(()=>act(s,{type:'CLAIM_DELIVERY',offer:'GRAIN_ROAD'},t),/BALANCE_LIMIT/);assert.equal(s.civic.deliveries.GRAIN_ROAD.status,'READY');s.resources.gold-=200;s=act(s,{type:'CLAIM_DELIVERY',offer:'GRAIN_ROAD'},t);assert.equal(s.resources.gold,1e12);
+});
+console.log('4 additional civic suites passed (v0.5.7).');
+test('accepted version remains claimable after catalog retirement',()=>{
+ const {OFFERS,CAMPAIGNS}=require('../lib/civic');let s=rich();s.buildings.CASTLE=2;s=act(s,{type:'ACCEPT_DELIVERY',offer:'GRAIN_ROAD'});s=act(s,{type:'START_CAMPAIGN',campaign:'BUILDERS'});
+ const oldOffer=OFFERS.shift(),oldCampaign=CAMPAIGNS.shift();try{const t=s.jobs[0].endsAtMs;s=settle(s,t);assert(derived(s,t).civic.offers.some(o=>o.id==='GRAIN_ROAD'));s=act(s,{type:'CLAIM_DELIVERY',offer:'GRAIN_ROAD'},t);s.activities.counts.build=3;assert(derived(s,t).civic.campaigns.some(o=>o.id==='BUILDERS'));s=act(s,{type:'CLAIM_CAMPAIGN',campaign:'BUILDERS',tier:1},t);assert.equal(s.civic.deliveries.GRAIN_ROAD.offer.version,1);assert.deepEqual(s.civic.enrollments.BUILDERS.claimed,[1]);}finally{OFFERS.unshift(oldOffer);CAMPAIGNS.unshift(oldCampaign);}
+});
