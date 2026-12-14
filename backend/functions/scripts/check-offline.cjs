@@ -123,3 +123,9 @@ assert.equal(run({method:'sync',state:s7,now:t7}).result.derived.civic.campaigns
  let r=run({method:'execute',state:s,now,revision:s.revision,id:'v14-build',action:{type:'UPGRADE_BUILDING',building:'CASTLE'}});assert(r.ok);s=r.result.state;assert.deepEqual(r.result.derived.vipStatus,d.derived(s,now).vipStatus);assert.deepEqual(r.result.derived.speedupOptions,d.derived(s,now).speedupOptions);const j=s.jobs[0];assert(!r.result.derived.speedupOptions[j.id].some(x=>x.item==='SPEED_TRAIN_15M'));
  const a={type:'SPEEDUP',jobId:j.id,item:'SPEED_BUILD_15M'};r=run({method:'execute',state:s,now,revision:s.revision,id:'v14-speed',action:a});assert(r.ok,JSON.stringify(r));assert.deepEqual(r.result.state,e.applyAction(s,a,'v14-speed',now));assert.deepEqual(r.result.derived.speedupOptions,{});assert.equal(r.result.state.buildings.CASTLE,2);console.log('PASS v0.5.14 offline: VIP progression, speedup filtering, state parity, exact completion');
 }
+{
+ const e=require('../lib/engine'),d=require('../lib/strategy');let s=run({method:'sync',state:null,now}).result.state;s.heroes['2'].unlocked=true;s.heroes['2'].stars=1;s.weapons['1'].owned=true;
+ const a={type:'ASSIGN_WEAPON',hero:2,weapon:1},q={method:'execute',state:s,now,revision:s.revision,id:'v15-assign',action:a};const result=run(q);assert(result.ok,JSON.stringify(result));assert.deepEqual(result.result.state,e.applyAction(s,a,q.id,now));assert.deepEqual(result.result.derived.heroDossiers,d.heroDossiers(result.result.state));assert.deepEqual(result.result.derived.weaponDossiers,d.weaponDossiers(result.result.state));
+ // Pure replay from the original serialized pending request yields same state; Android commit semantics still require device testing.
+ assert.deepEqual(run(JSON.parse(JSON.stringify(q))),result);assert(!run({...q,state:result.result.state}).ok);console.log('PASS v0.5.15 offline: dossier parity, explicit loadout, deterministic pending replay, stale revision rejection');
+}
