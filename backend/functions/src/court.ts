@@ -1,0 +1,43 @@
+import type {State, Action} from './engine';
+import type {Gift} from './civic';
+import {civicView} from './civic';
+import {freshActivities,goals,weeklyGoals} from './activities';
+import {royalChapters} from './royal';
+import {MILESTONES} from './rewards';
+import {adventureState} from './adventures';
+
+// One source of truth: no duplicate reward balances or parallel grant path.
+export type Entitlement={id:string;group:string;subject:string;tier?:number;available:number;reward:Gift;action:Action};
+const empty=()=>({wheat:0,iron:0,gold:0});
+export function courtRewards(s:State,now:number){
+ const rows:Entitlement[]=[];
+ const a=s.activities??freshActivities();
+ for(const g of goals(a))if(!g.claimed&&g.progress>=g.target)rows.push({id:'goal:'+g.id,group:'GOAL',subject:g.id,available:1,reward:{resources:g.resources,items:{[g.item]:g.count}},action:{type:'CLAIM_GOAL',goal:g.id}});
+ for(const g of weeklyGoals(a,now).goals)if(g.available>0)rows.push({id:'weekly:'+g.id,group:'WEEKLY',subject:g.id,available:g.available,reward:{resources:g.resources,items:{[g.item]:g.count}},action:{type:'CLAIM_WEEKLY',goal:g.id}});
+ for(const [id,m] of Object.entries(MILESTONES))if(s.buildings.CASTLE>=m.castle&&!(s.claimedMilestones??[]).includes(id as keyof typeof MILESTONES))rows.push({id:'castle:'+id,group:'CASTLE',subject:id,available:1,reward:{resources:empty(),items:{[m.item]:m.count},hero:m.hero,shards:m.shards},action:{type:'CLAIM_MILESTONE',milestone:id}});
+ for(const c of royalChapters(s))if(c.ready)rows.push({id:'chapter:'+c.id,group:'CHAPTER',subject:c.id,available:1,reward:{resources:c.resources,items:c.items,hero:c.hero,shards:c.shards},action:{type:'CLAIM_ROYAL_CHAPTER',chapter:c.id}});
+ const civic=civicView(s,now);
+ for(const o of civic.offers)if(o.status==='READY')rows.push({id:'trade:'+o.id,group:'TRADE',subject:o.id,available:1,reward:o.reward,action:{type:'CLAIM_DELIVERY',offer:o.id}});
+ for(const c of civic.campaigns)for(const m of c.milestones)if(m.ready)rows.push({id:'campaign:'+c.id+':'+m.tier,group:'CAMPAIGN',subject:c.id,tier:m.tier,available:1,reward:m.reward,action:{type:'CLAIM_CAMPAIGN',campaign:c.id,tier:m.tier}});
+ for(const m of adventureState(s).mail)if(!m.claimed)rows.push({id:'letter:'+m.id,group:'LETTER',subject:m.site,available:1,reward:m.reward,action:{type:'CLAIM_ROYAL_LETTER',site:m.site}});
+ return {entries:rows,count:rows.reduce((n,r)=>n+r.available,0)};
+}
+
+// Titles are earned only through permanent progression; cosmetic, no paid advantage.
+export const TITLES=[
+ {id:'FOUNDER',metric:'CASTLE',target:2}, {id:'ARCHITECT',metric:'BUILD',target:25},
+ {id:'SCHOLAR',metric:'RESEARCH',target:20}, {id:'MERCHANT',metric:'DELIVERY',target:10},
+ {id:'EXPLORER',metric:'EXPLORE',target:20}, {id:'PATRON',metric:'HERO',target:20},
+ {id:'CIVIC_STEWARD',metric:'HERITAGE',target:14}, {id:'ACADEMIC',metric:'ACADEMY',target:25},
+ {id:'CURATOR',metric:'SKINS',target:3}, {id:'CHRONICLER',metric:'CHAPTERS',target:6},
+ {id:'SOVEREIGN',metric:'CASTLE',target:30}, {id:'LEGACY',metric:'CHAPTERS',target:9}
+] as const;
+export type RoyalTitle=typeof TITLES[number]['id'];
+export function titleView(s:State){
+ const counts=s.activities?.counts??{};
+ const metrics:Record<string,number>={CASTLE:s.buildings.CASTLE,BUILD:counts.build??0,RESEARCH:counts.research??0,DELIVERY:Object.values(s.civic?.deliveries??{}).reduce((n,d)=>n+(d.completed??(d.status==='CLAIMED'?1:0)),0),EXPLORE:counts.explore??0,HERO:counts.hero??0,HERITAGE:Object.values(s.heritage??{}).reduce((n,v)=>n+v,0),ACADEMY:Object.values(s.academy??{}).reduce((n,v)=>n+v,0),SKINS:s.skins.filter(k=>k!=='DEFAULT').length,CHAPTERS:(s.royalChapters??[]).length};
+ const entries=TITLES.map(t=>({...t,progress:metrics[t.metric],unlocked:metrics[t.metric]>=t.target}));
+ const selected=entries.some(t=>t.id===s.royalTitle&&t.unlocked)?s.royalTitle!:'NONE';
+ return {selected,entries,unlocked:entries.filter(t=>t.unlocked).length};
+}
+export function isTitle(id:unknown):id is RoyalTitle|'NONE'{return id==='NONE'||TITLES.some(t=>t.id===id);}
