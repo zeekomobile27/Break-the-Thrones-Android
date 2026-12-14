@@ -7,7 +7,7 @@ import {AdventureState,siteById,launch,finishJourney,cancelJourney,letter} from 
 import {chapterById,royalChapters} from './royal';
 import {Formation,formationCapacity,getFormation} from './formations';
 import {GOALS,Goal,Activities,freshActivities,count,WEEKLY,WeeklyGoal,weeklyAt} from './activities';
-import {castleSeconds,prerequisites,TROOP_BUILDING,modifiers,camp,derived} from './strategy';
+import {castleSeconds,prerequisites,TROOP_BUILDING,modifiers,camp,derived,supportsSpeedup,speedupMatches} from './strategy';
 import {Home,expeditionQuote} from './world';
 import {MILESTONES,Milestone} from './rewards';
 import {BUILDINGS,TROOPS,HERO_SHARDS,SKINS,RESEARCH,ITEMS,RULESET,HERO_COST_MULT,HERO_TIME_MULT,WEAPON_COST_MULT,WEAPON_TIME_MULT,GOLD_SHOP,Building,Troop,Skin,Research,Item,has} from './catalog';
@@ -90,7 +90,7 @@ case 'UPGRADE_WEAPON':{const w=s.weapons[String(a.weapon)];need(w.owned&&w.level
 case 'EQUIP_WEAPON':{need(a.weapon===0||s.weapons[String(a.weapon)].owned,'WEAPON_REQUIREMENTS');const load=s.heroLoadouts??(s.heroLoadouts={});if(s.equippedHero){for(const key of Object.keys(load))if(a.weapon&&load[key]===a.weapon)delete load[key];load[String(s.equippedHero)]=a.weapon as number;}else need(!a.weapon||!Object.values(load).includes(a.weapon as number),'WEAPON_ASSIGNED');s.equippedWeapon=a.weapon as number;break;}
 case 'RESEARCH':{const b=a.branch as Research,l=s.research[b];need(l<20&&s.buildings.CASTLE>=l+1,'RESEARCH_REQUIREMENTS');job(s,id,'RESEARCH',b,1,cost(1000*(l+1),800*(l+1),250*(l+1)),60000*(l+1),now);break;}
 case 'COMMANDER_SKILL':{const b=a.branch as Research;need(s.commander.points>0&&s.commander.skills[b]<20,'SKILL_REQUIREMENTS');s.commander.points--;s.commander.skills[b]++;break;}
-case 'SPEEDUP':{const j=s.jobs.find(j=>j.id===a.jobId);need(j,'JOB_NOT_FOUND');need(j.kind!=='EXPLORE'&&j.kind!=='ROYAL_JOURNEY'&&j.kind!=='CIVIC_DELIVERY','EXPEDITION_SPEEDUP_UNSUPPORTED');const item=a.item as Item;const scope=item.match(/^SPEED_(BUILD|TRAIN|HEAL|RESEARCH|PROMOTE)_/);need(!scope||scope[1]===j.kind||(scope[1]==='RESEARCH'&&j.kind==='ACADEMY'),'SPEEDUP_KIND_MISMATCH');use(s,item);j.endsAtMs=Math.max(now,j.endsAtMs-ITEMS[item]);advance(s,now);break;}
+case 'SPEEDUP':{const j=s.jobs.find(j=>j.id===a.jobId);need(j,'JOB_NOT_FOUND');need(supportsSpeedup(j.kind),'EXPEDITION_SPEEDUP_UNSUPPORTED');const item=a.item as Item;need(speedupMatches(j.kind,item),'SPEEDUP_KIND_MISMATCH');use(s,item);j.endsAtMs=Math.max(now,j.endsAtMs-ITEMS[item]);advance(s,now);break;}
 case 'SHIELD':{need(s.shieldUntilMs<=now,'SHIELD_ACTIVE');need(!s.expedition,'ACTIVITY_ACTIVE');const item=a.item as Item;use(s,item);s.shieldUntilMs=now+ITEMS[item];break;}
 case 'XP_BOOK':use(s,'XP_BOOK');addXp(s,ITEMS.XP_BOOK);break;
 case 'CLAIM_MILESTONE':{const m=a.milestone as Milestone,r=MILESTONES[m];const claimed=s.claimedMilestones??(s.claimedMilestones=[]);need(!claimed.includes(m),'ALREADY_CLAIMED');need(s.buildings.CASTLE>=r.castle,'MILESTONE_LOCKED');s.heroes[String(r.hero)].shards+=r.shards;s.inventory[r.item]+=r.count;claimed.push(m);break;}
