@@ -109,7 +109,22 @@ exports.freshActivities = freshActivities;
 exports.count = count;
 exports.goals = goals;
 // Permanent, non-expiring goals: no streaks or forfeiture, fixed virtual rewards.
-exports.GOALS = { BUILD_3: { counter: 'build', target: 3, resources: { wheat: 1000, iron: 750, gold: 300 }, item: 'SPEED_BUILD_15M', count: 1 }, TRAIN_100: { counter: 'train', target: 100, resources: { wheat: 1200, iron: 800, gold: 400 }, item: 'SPEED_TRAIN_15M', count: 1 }, PROMOTE_50: { counter: 'promote', target: 50, resources: { wheat: 1500, iron: 1000, gold: 500 }, item: 'HERO_XP_BOOK', count: 2 }, RESEARCH_3: { counter: 'research', target: 3, resources: { wheat: 1500, iron: 1200, gold: 500 }, item: 'REFINE_MATERIAL', count: 1 }, EXPLORE_3: { counter: 'explore', target: 3, resources: { wheat: 900, iron: 900, gold: 600 }, item: 'FORGE_MATERIAL', count: 1 }, HERO_3: { counter: 'hero', target: 3, resources: { wheat: 500, iron: 500, gold: 800 }, item: 'HERO_XP_BOOK', count: 3 }, COLLECT_3000: { counter: 'collect', target: 3000, resources: { wheat: 600, iron: 600, gold: 300 }, item: 'VIP_1H', count: 1 } };
+exports.GOALS = { BUILD_3: { counter: 'build', target: 3, resources: { wheat: 1000, iron: 750, gold: 300 }, item: 'SPEED_BUILD_15M', count: 1 }, TRAIN_100: { counter: 'train', target: 100, resources: { wheat: 1200, iron: 800, gold: 400 }, item: 'SPEED_TRAIN_15M', count: 1 }, PROMOTE_50: { counter: 'promote', target: 50, resources: { wheat: 1500, iron: 1000, gold: 500 }, item: 'HERO_XP_BOOK', count: 2 }, RESEARCH_3: { counter: 'research', target: 3, resources: { wheat: 1500, iron: 1200, gold: 500 }, item: 'REFINE_MATERIAL', count: 1 }, EXPLORE_3: { counter: 'explore', target: 3, resources: { wheat: 900, iron: 900, gold: 600 }, item: 'FORGE_MATERIAL', count: 1 }, HERO_3: { counter: 'hero', target: 3, resources: { wheat: 500, iron: 500, gold: 800 }, item: 'HERO_XP_BOOK', count: 3 }, COLLECT_3000: { counter: 'collect', target: 3000, resources: { wheat: 600, iron: 600, gold: 300 }, item: 'VIP_1H', count: 1 },
+    BUILD_15: { counter: 'build', target: 15, resources: { wheat: 3000, iron: 2400, gold: 900 }, item: 'SPEED_BUILD_15M', count: 2 },
+    BUILD_50: { counter: 'build', target: 50, resources: { wheat: 12000, iron: 10000, gold: 3000 }, item: 'DEVELOPMENT_MEDAL', count: 1 },
+    TRAIN_500: { counter: 'train', target: 500, resources: { wheat: 3000, iron: 2200, gold: 800 }, item: 'SPEED_TRAIN_15M', count: 2 },
+    TRAIN_2500: { counter: 'train', target: 2500, resources: { wheat: 10000, iron: 8000, gold: 2500 }, item: 'SPEED_TRAIN_15M', count: 4 },
+    PROMOTE_300: { counter: 'promote', target: 300, resources: { wheat: 3500, iron: 2500, gold: 900 }, item: 'SPEED_PROMOTE_15M', count: 2 },
+    PROMOTE_1500: { counter: 'promote', target: 1500, resources: { wheat: 12000, iron: 9000, gold: 3000 }, item: 'DEVELOPMENT_MEDAL', count: 1 },
+    RESEARCH_12: { counter: 'research', target: 12, resources: { wheat: 3500, iron: 2800, gold: 1000 }, item: 'SPEED_RESEARCH_15M', count: 2 },
+    RESEARCH_30: { counter: 'research', target: 30, resources: { wheat: 10000, iron: 8000, gold: 3000 }, item: 'REFINE_MATERIAL', count: 3 },
+    EXPLORE_15: { counter: 'explore', target: 15, resources: { wheat: 3000, iron: 3000, gold: 1500 }, item: 'FORGE_MATERIAL', count: 2 },
+    EXPLORE_40: { counter: 'explore', target: 40, resources: { wheat: 9000, iron: 9000, gold: 4000 }, item: 'FORGE_MATERIAL', count: 4 },
+    HERO_10: { counter: 'hero', target: 10, resources: { wheat: 2000, iron: 2000, gold: 1500 }, item: 'HERO_XP_BOOK', count: 4 },
+    HERO_30: { counter: 'hero', target: 30, resources: { wheat: 6000, iron: 6000, gold: 3500 }, item: 'HERO_XP_BOOK', count: 8 },
+    COLLECT_20000: { counter: 'collect', target: 20000, resources: { wheat: 1800, iron: 1800, gold: 800 }, item: 'SPEED_30M', count: 1 },
+    COLLECT_100000: { counter: 'collect', target: 100000, resources: { wheat: 6000, iron: 6000, gold: 2500 }, item: 'VIP_1H', count: 2 }
+};
 // Monday UTC; completed weekly rewards remain claimable without an expiry.
 exports.WEEK_MS = 604800000;
 const weekId = (ms) => Math.floor((ms + 259200000) / exports.WEEK_MS);
