@@ -113,14 +113,23 @@ function goals(a) { return Object.entries(exports.GOALS).map(([id, g]) => ({ id,
 "./practice":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.isPractice = exports.guild = void 0;
+exports.isPractice = exports.guild = exports.PROJECTS = void 0;
+exports.guildView = guildView;
 exports.practice = practice;
+exports.PROJECTS = [
+    { id: 'GRANARY', castle: 2, resource: 'wheat', unit: 500, target: 5, reward: { wheat: 1000, iron: 1500, gold: 500 }, item: 'SPEED_BUILD_15M', count: 1 },
+    { id: 'WORKSHOP', castle: 4, resource: 'iron', unit: 750, target: 6, reward: { wheat: 3000, iron: 1500, gold: 900 }, item: 'FORGE_MATERIAL', count: 2 },
+    { id: 'LIBRARY', castle: 6, resource: 'wheat', unit: 1000, target: 8, reward: { wheat: 3000, iron: 3000, gold: 1800 }, item: 'HERO_XP_BOOK', count: 4 },
+    { id: 'ROYAL_HALL', castle: 10, resource: 'iron', unit: 1500, target: 10, reward: { wheat: 8000, iron: 4000, gold: 4000 }, item: 'DEVELOPMENT_MEDAL', count: 2 },
+];
 const guild = (s) => s.practiceGuild ?? { joined: false, contribution: 0, claimed: false };
 exports.guild = guild;
 const isPractice = (raw) => typeof raw?.type === 'string' && raw.type.startsWith('PRACTICE_GUILD_');
 exports.isPractice = isPractice;
+function guildView(s) { const g = (0, exports.guild)(s); const projects = exports.PROJECTS.map((p, i) => { const progress = g.projects?.[p.id] ?? { donations: 0, claimed: false }; const unlocked = g.joined && s.buildings.CASTLE >= p.castle && (i === 0 || g.projects?.[exports.PROJECTS[i - 1].id]?.claimed === true); return { ...p, ...progress, unlocked }; }); return { ...g, level: 1 + projects.filter(p => p.claimed).length, projectList: projects }; }
 function practice(state, raw) {
-    if (Object.keys(raw).sort().join(',') !== 'type')
+    const projectAction = raw.type === 'PRACTICE_GUILD_PROJECT_DONATE' || raw.type === 'PRACTICE_GUILD_PROJECT_REWARD';
+    if (Object.keys(raw).sort().join(',') !== (projectAction ? 'project,type' : 'type'))
         throw Error('INVALID_ACTION_FIELDS');
     const s = structuredClone(state);
     const g = s.practiceGuild = { ...(0, exports.guild)(s) };
@@ -151,6 +160,40 @@ function practice(state, raw) {
             s.resources.gold += 1500;
             s.inventory.SPEED_BUILD_15M += 2;
             break;
+        case 'PRACTICE_GUILD_PROJECT_DONATE':
+        case 'PRACTICE_GUILD_PROJECT_REWARD': {
+            const p = guildView(s).projectList.find(x => x.id === raw.project);
+            if (!p)
+                throw Error('INVALID_PROJECT');
+            if (!p.unlocked)
+                throw Error('PROJECT_LOCKED');
+            if (p.claimed)
+                throw Error('ALREADY_CLAIMED');
+            const record = { donations: p.donations, claimed: p.claimed };
+            if (raw.type === 'PRACTICE_GUILD_PROJECT_DONATE') {
+                if (record.donations >= p.target)
+                    throw Error('GOAL_COMPLETE');
+                if (s.resources[p.resource] < p.unit)
+                    throw Error('INSUFFICIENT_RESOURCES');
+                s.resources[p.resource] -= p.unit;
+                record.donations++;
+            }
+            else {
+                if (record.donations !== p.target)
+                    throw Error('GOAL_LOCKED');
+                for (const k of ['wheat', 'iron', 'gold']) {
+                    if (s.resources[k] + p.reward[k] > 1e12)
+                        throw Error('BALANCE_LIMIT');
+                    s.resources[k] += p.reward[k];
+                }
+                if (!Number.isSafeInteger(s.inventory[p.item] + p.count))
+                    throw Error('INVENTORY_LIMIT');
+                s.inventory[p.item] += p.count;
+                record.claimed = true;
+            }
+            (g.projects ?? (g.projects = {}))[p.id] = record;
+            break;
+        }
         default: throw Error('UNKNOWN_ACTION');
     }
     s.revision = state.revision + 1;
@@ -171,6 +214,24 @@ exports.getFormation = getFormation;
 function formationSummary(s, slot) { const f = (0, exports.getFormation)(s, slot); const units = Object.entries(f.units).map(([key, count]) => { const [troop, tier] = key.split(':'); return { key, troop, tier: Number(tier), count, available: s.troops[key]?.available ?? 0, power: (0, strategy_1.troopStats)(troop, Number(tier)).power * count }; }); const count = units.reduce((n, u) => n + u.count, 0), capacity = (0, exports.formationCapacity)(s); return { slot, hero: f.hero, units, count, capacity, power: units.reduce((n, u) => n + u.power, 0), ready: count > 0 && count <= capacity && units.every(u => u.count <= u.available) && (!f.hero || !!(0, strategy_1.heroStats)(s, f.hero)) }; }
 
 },
+"./royal":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.CHAPTERS = void 0;
+exports.chapterById = chapterById;
+exports.royalChapters = royalChapters;
+exports.CHAPTERS = [
+    { id: 'FOUNDATION', castle: 2, requirements: { build: 3, collect: 1000 }, resources: { wheat: 1800, iron: 1200, gold: 500 }, items: { HERO_XP_BOOK: 2 }, hero: 1, shards: 5 },
+    { id: 'CRAFT', castle: 4, requirements: { build: 12, research: 3 }, resources: { wheat: 3500, iron: 2500, gold: 1000 }, items: { FORGE_MATERIAL: 2, REFINE_MATERIAL: 1 }, hero: 2, shards: 10 },
+    { id: 'EXPLORATION', castle: 6, requirements: { explore: 10, collect: 10000 }, resources: { wheat: 7500, iron: 5000, gold: 2000 }, items: { SPEED_BUILD_15M: 2, HERO_XP_BOOK: 4 }, hero: 3, shards: 15 },
+    { id: 'ACADEMY', castle: 10, requirements: { research: 12, hero: 10 }, resources: { wheat: 15000, iron: 12000, gold: 5000 }, items: { DEVELOPMENT_MEDAL: 2, REFINE_MATERIAL: 3 }, hero: 4, shards: 25 },
+    { id: 'PROSPERITY', castle: 15, requirements: { build: 70, collect: 100000, explore: 30 }, resources: { wheat: 45000, iron: 35000, gold: 15000 }, items: { DEVELOPMENT_MEDAL: 3, HERO_XP_BOOK: 8 }, hero: 7, shards: 50 },
+    { id: 'ROYAL_LEGACY', castle: 20, requirements: { build: 120, research: 30, hero: 40, explore: 60 }, resources: { wheat: 100000, iron: 85000, gold: 35000 }, items: { DEVELOPMENT_MEDAL: 5, REFINE_MATERIAL: 5 }, hero: 9, shards: 80 },
+];
+function chapterById(id) { return exports.CHAPTERS.find(c => c.id === id); }
+function royalChapters(s) { const claimed = s.royalChapters ?? []; const counts = s.activities?.counts ?? {}; return exports.CHAPTERS.map((c, i) => { const requirements = Object.entries(c.requirements).map(([key, target]) => ({ key, target, progress: counts[key] ?? 0 })); const previous = i === 0 || claimed.includes(exports.CHAPTERS[i - 1].id); const done = claimed.includes(c.id); return { ...c, requirements, claimed: done, previous, ready: !done && previous && s.buildings.CASTLE >= c.castle && requirements.every(r => r.progress >= r.target) }; }); }
+
+},
 "./strategy":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -183,6 +244,7 @@ exports.heroStats = heroStats;
 exports.modifiers = modifiers;
 exports.camp = camp;
 exports.derived = derived;
+const royal_1 = require("./royal");
 const formations_1 = require("./formations");
 const activities_1 = require("./activities");
 const catalog_1 = require("./catalog");
@@ -277,7 +339,7 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     if (j.kind === 'HEAL' || j.kind === 'PROMOTE') {
         const [t, tier] = (j.source ?? j.target).split(':');
         troopPower += troopStats(t, Number(tier)).power * j.amount;
-    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0), skins: s.skins.length * 100 }; return { formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0), skins: s.skins.length * 100 }; return { royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
 
 },
 "./engine":function(module,exports,require){
@@ -292,6 +354,7 @@ exports.parseAction = parseAction;
 exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
+const royal_1 = require("./royal");
 const formations_1 = require("./formations");
 const activities_1 = require("./activities");
 const strategy_1 = require("./strategy");
@@ -429,6 +492,7 @@ function complete(s, j) { const a = s.activities ?? (s.activities = (0, activiti
         const amount = Math.min(e.amount, MAX_BALANCE - s.resources[e.resource]);
         s.resources[e.resource] += amount;
         s.lastExpedition = { id: e.id, resource: e.resource, amount, endsAtMs: j.endsAtMs };
+        s.expeditionHistory = [...(s.expeditionHistory ?? []), { id: e.id, nodeId: e.nodeId, x: e.x, y: e.y, resource: e.resource, amount, atMs: j.endsAtMs, status: 'COMPLETE' }].slice(-24);
         delete s.expedition;
         addXp(s, 20);
         break;
@@ -545,6 +609,13 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         fields(a, ['milestone']);
         need((0, catalog_1.has)(rewards_1.MILESTONES, a.milestone), 'INVALID_MILESTONE');
         break;
+    case 'CLAIM_ROYAL_CHAPTER':
+        fields(a, ['chapter']);
+        need(!!(0, royal_1.chapterById)(a.chapter), 'INVALID_CHAPTER');
+        break;
+    case 'CANCEL_EXPEDITION':
+        fields(a, []);
+        break;
     case 'EXPLORE':
         fields(a, ['nodeId']);
         need(typeof a.nodeId === 'string' && /^\d{1,2}_\d{1,2}_[0-2]$/.test(a.nodeId), 'INVALID_NODE');
@@ -571,6 +642,31 @@ function applyAction(state, raw, id, now) {
                 s.inventory.DEVELOPMENT_MEDAL -= req.medals;
             }
             job(s, id, 'BUILD', b, 1, q.cost, q.durationMs, now);
+            break;
+        }
+        case 'CLAIM_ROYAL_CHAPTER': {
+            const c = (0, royal_1.chapterById)(a.chapter);
+            const view = (0, royal_1.royalChapters)(s).find(x => x.id === c.id);
+            need(!view.claimed, 'ALREADY_CLAIMED');
+            need(view.ready, 'CHAPTER_LOCKED');
+            add(s, c.resources);
+            for (const [key, n] of Object.entries(c.items)) {
+                const k = key;
+                need(Number.isSafeInteger(s.inventory[k] + n), 'INVENTORY_LIMIT');
+                s.inventory[k] += n;
+            }
+            const h = s.heroes[String(c.hero)];
+            need(Number.isSafeInteger(h.shards + c.shards), 'INVENTORY_LIMIT');
+            h.shards += c.shards;
+            (s.royalChapters ?? (s.royalChapters = [])).push(c.id);
+            break;
+        }
+        case 'CANCEL_EXPEDITION': {
+            const e = s.expedition;
+            need(e && s.jobs.some(j => j.id === e.id && j.kind === 'EXPLORE'), 'EXPEDITION_NOT_FOUND');
+            s.jobs = s.jobs.filter(j => j.id !== e.id);
+            s.expeditionHistory = [...(s.expeditionHistory ?? []), { id: e.id, nodeId: e.nodeId, x: e.x, y: e.y, resource: e.resource, amount: 0, atMs: now, status: 'CANCELLED' }].slice(-24);
+            delete s.expedition;
             break;
         }
         case 'COLLECT':
@@ -880,6 +976,6 @@ let state=q.state===null?e.initialState(now):e.migrate(q.state,now);if(!state.ho
 if(q.method==='preview'){if(p.isPractice(q.action)){const base=e.settle(state,t), next=p.practice(base,q.action);const balanceDelta=Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.resources[k]-base.resources[k]]));const itemDelta=Object.fromEntries(Object.keys(next.inventory).map(k=>[k,next.inventory[k]-base.inventory[k]]).filter(([,v])=>v!==0));return {ok:true,result:{balanceDelta,itemDelta,projected:s.derived(next,t),job:null}};}return {ok:true,result:e.previewAction(state,q.action,t)};}
 if(q.method==='execute'){if(state.revision!==q.revision)throw Error('REVISION_CONFLICT');state=p.isPractice(q.action)?p.practice(e.settle(state,t),q.action):e.applyAction(state,q.action,q.id,t);}
 else if(q.method==='sync')state=e.settle(state,t);else throw Error('INVALID_METHOD');
-return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),practiceGuild:p.guild(state),localNodes:(()=>{const list=[];for(let y=Math.max(0,Math.floor(state.home.y/32)-2);y<=Math.min(31,Math.floor(state.home.y/32)+2);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-2);x<=Math.min(31,Math.floor(state.home.x/32)+2);x++)for(const n of w.nodes(x,y)){const q=w.expeditionQuote(state.home,n.id);if(q)list.push({...n,roundTripMs:q.roundTripMs});}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
+return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),practiceGuild:p.guildView(state),localNodes:(()=>{const list=[];for(let y=Math.max(0,Math.floor(state.home.y/32)-2);y<=Math.min(31,Math.floor(state.home.y/32)+2);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-2);x<=Math.min(31,Math.floor(state.home.x/32)+2);x++)for(const n of w.nodes(x,y)){const q=w.expeditionQuote(state.home,n.id);if(q)list.push({...n,roundTripMs:q.roundTripMs});}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
 }catch(err){return {ok:false,error:String(err.reason||err.message||err)};}};
 })(typeof globalThis==='undefined'?window:globalThis);
