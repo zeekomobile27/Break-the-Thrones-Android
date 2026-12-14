@@ -49,7 +49,7 @@ function job(s:State,id:string,kind:Job['kind'],target:string,amount:number,c:Re
 export function applyAction(state:State,raw:unknown,id:string,now:number):State{const a=parseAction(raw);const s=structuredClone(state);advance(s,now);now=Math.max(now,s.production.atMs);switch(a.type){
 case 'ACCEPT_DELIVERY':civicAction(()=>{s.jobs.push(startDelivery(s,a.offer as string,id,now));});break;
 case 'CANCEL_DELIVERY':civicAction(()=>cancelDelivery(s,a.offer as string));break;
-case 'CLAIM_DELIVERY':civicAction(()=>grantGift(s,deliveryGift(s,a.offer as string)));break;
+case 'CLAIM_DELIVERY':civicAction(()=>grantGift(s,deliveryGift(s,a.offer as string,now)));break;
 case 'START_CAMPAIGN':civicAction(()=>enroll(s,a.campaign as string));break;
 case 'CLAIM_CAMPAIGN':civicAction(()=>grantGift(s,campaignGift(s,a.campaign as string,a.tier as number)));break;
 case 'STUDY_ACADEMY':{const key=a.study as Study,q=studyQuote(s,key);need(q,'LEVEL_LIMIT');need(s.buildings.CASTLE>=q.castle&&s.research[q.branch]>=q.basicLevel,'RESEARCH_REQUIREMENTS');job(s,id,'ACADEMY',key,1,q.resources,q.durationMs,now);break;}
