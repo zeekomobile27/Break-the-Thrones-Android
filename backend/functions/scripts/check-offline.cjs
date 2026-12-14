@@ -60,3 +60,18 @@ let p7=call7({type:'ACCEPT_DELIVERY',offer:'GRAIN_ROAD'},'preview');assert(p7.ok
 s7=run({method:'sync',state:JSON.parse(JSON.stringify(s7)),now:t7}).result.state;do7({type:'CLAIM_DELIVERY',offer:'GRAIN_ROAD'});assert(!call7({type:'CLAIM_DELIVERY',offer:'GRAIN_ROAD'}).ok);
 for(const building of ['FARM_1','MINE_1','GOLD_1']){do7({type:'UPGRADE_BUILDING',building});t7=s7.jobs[0].endsAtMs;s7=run({method:'sync',state:s7,now:t7}).result.state;}
 assert.equal(run({method:'sync',state:s7,now:t7}).result.derived.civic.campaigns[0].progress,3);do7({type:'CLAIM_CAMPAIGN',campaign:'BUILDERS',tier:1});assert(!call7({type:'CLAIM_CAMPAIGN',campaign:'BUILDERS',tier:1}).ok);console.log('PASS v0.5.7 offline contracts and campaigns: quote, payment, serialized settlement, completed upgrades, claim once');
+// v0.5.8: recurring contract behavior through the actual embedded bridge.
+{
+ let t=now;let s=run({method:'sync',state:null,now:t}).result.state;s.buildings.CASTLE=3;s.resources={wheat:20000,iron:20000,gold:20000};
+ function call(action,method='execute'){const out=run({method,state:s,now:t,action,revision:s.revision,id:'v58-'+s.revision});assert(out.ok,JSON.stringify(out));if(method==='execute')s=out.result.state;return out.result;}
+ call({type:'ACCEPT_DELIVERY',offer:'GRAIN_ROAD'});t=s.jobs[0].endsAtMs;call({type:'CLAIM_DELIVERY',offer:'GRAIN_ROAD'});
+ const accept={type:'ACCEPT_DELIVERY',offer:'HARVEST_CARAVAN'},claim={type:'CLAIM_DELIVERY',offer:'HARVEST_CARAVAN'};
+ const before=JSON.stringify(s);assert.equal(call(accept,'preview').balanceDelta.wheat,-1200);assert.equal(JSON.stringify(s),before);
+ call(accept);t=s.jobs[0].endsAtMs;call(claim);
+ assert.equal(s.civic.deliveries.HARVEST_CARAVAN.completed,1);
+ assert.equal(run({method:'preview',state:s,now:t,action:accept}).error,'DELIVERY_COOLDOWN');
+ t+=21600000;s=run({method:'sync',state:JSON.parse(JSON.stringify(s)),now:t}).result.state;
+ call(accept);t=s.jobs[0].endsAtMs;call(claim);assert.equal(s.civic.deliveries.HARVEST_CARAVAN.completed,2);
+ assert.equal(run({method:'preview',state:s,now:t,action:claim}).ok,false);
+ console.log('PASS v0.5.8 offline: fixed quote, recurring cooldown, serialized restore, second delivery, duplicate claim rejected');
+}

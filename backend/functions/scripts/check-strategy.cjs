@@ -122,3 +122,24 @@ test('accepted version remains claimable after catalog retirement',()=>{
  const {OFFERS,CAMPAIGNS}=require('../lib/civic');let s=rich();s.buildings.CASTLE=2;s=act(s,{type:'ACCEPT_DELIVERY',offer:'GRAIN_ROAD'});s=act(s,{type:'START_CAMPAIGN',campaign:'BUILDERS'});
  const oldOffer=OFFERS.shift(),oldCampaign=CAMPAIGNS.shift();try{const t=s.jobs[0].endsAtMs;s=settle(s,t);assert(derived(s,t).civic.offers.some(o=>o.id==='GRAIN_ROAD'));s=act(s,{type:'CLAIM_DELIVERY',offer:'GRAIN_ROAD'},t);s.activities.counts.build=3;assert(derived(s,t).civic.campaigns.some(o=>o.id==='BUILDERS'));s=act(s,{type:'CLAIM_CAMPAIGN',campaign:'BUILDERS',tier:1},t);assert.equal(s.civic.deliveries.GRAIN_ROAD.offer.version,1);assert.deepEqual(s.civic.enrollments.BUILDERS.claimed,[1]);}finally{OFFERS.unshift(oldOffer);CAMPAIGNS.unshift(oldCampaign);}
 });
+// v0.5.8: recurring trade, claim cooldown and cancel restoration.
+test('repeatable delivery cooldown, cancel restoration, replay and save compatibility',()=>{
+ let s=rich();s.buildings.CASTLE=3;let t=now;
+ s=act(s,{type:'ACCEPT_DELIVERY',offer:'GRAIN_ROAD'},t);t=s.jobs[0].endsAtMs;s=act(s,{type:'CLAIM_DELIVERY',offer:'GRAIN_ROAD'},t);
+ // Legacy completed permanent offers do not acquire repeatability.
+ delete s.civic.deliveries.GRAIN_ROAD.completed;delete s.civic.deliveries.GRAIN_ROAD.lastClaimMs;
+ assert.throws(()=>act(s,{type:'ACCEPT_DELIVERY',offer:'GRAIN_ROAD'},t),/OFFER_ALREADY_ACCEPTED/);
+ const accept={type:'ACCEPT_DELIVERY',offer:'HARVEST_CARAVAN'},claim={type:'CLAIM_DELIVERY',offer:'HARVEST_CARAVAN'};
+ assert.equal(derived(s,t).civic.offers.find(o=>o.id===accept.offer).eligible,true);
+ s=act(s,accept,t);t=s.jobs[0].endsAtMs;s=act(s,claim,t);const first=t;
+ assert.equal(s.civic.deliveries[accept.offer].completed,1);assert.equal(derived(s,t).civic.offers.find(o=>o.id===accept.offer).status,'COOLDOWN');
+ assert.throws(()=>act(s,claim,t),/DELIVERY_NOT_READY/);assert.throws(()=>act(s,accept,t+21600000-1),/DELIVERY_COOLDOWN/);
+ t+=21600000;s=settle(JSON.parse(JSON.stringify(s)),t);const before=JSON.stringify(s.resources);assert.equal(derived(s,t).civic.offers.find(o=>o.id===accept.offer).status,'OPEN');
+ s=act(s,accept,t);s=act(s,{type:'CANCEL_DELIVERY',offer:accept.offer},t);assert.equal(JSON.stringify(s.resources),before);assert.equal(s.civic.deliveries[accept.offer].completed,1);assert.equal(s.civic.deliveries[accept.offer].lastClaimMs,first);
+ s=act(s,accept,t);t=s.jobs[0].endsAtMs;s=act(s,claim,t);assert.equal(s.civic.deliveries[accept.offer].completed,2);assert.equal(s.civic.deliveries[accept.offer].lastClaimMs,t);assert.throws(()=>act(s,claim,t),/DELIVERY_NOT_READY/);
+});
+test('recurring contracts are gated by prior founding offers and use fixed prices',()=>{
+ let s=rich();s.buildings.CASTLE=30;
+ for(const offer of ['HARVEST_CARAVAN','FOUNDRY_ORDER','SCHOLAR_ORDER','ROYAL_EXPORT'])assert.throws(()=>act(s,{type:'ACCEPT_DELIVERY',offer}),/OFFER_PREVIOUS_REQUIRED/);
+ const {OFFERS}=require('../lib/civic');for(const o of OFFERS.filter(o=>o.repeatMs)){assert(o.repeatMs>=21600000&&o.durationMs>0);assert(Object.values(o.cost).some(n=>n>0));}
+});
