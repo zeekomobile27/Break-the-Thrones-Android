@@ -61,6 +61,10 @@ class OfflineWorldMap(context: Context, home: JSONObject, nodes: List<JSONObject
         p.color=0xD92A1D12.toInt();canvas.drawRoundRect(cx-half,cy-13*density,cx+half,cy+4*density,4*density,4*density,p)
         p.color=0xFFFFE6AD.toInt();canvas.drawText(text,cx,cy,p);p.textAlign=Paint.Align.LEFT
     }
+    private var filter:String?=null
+    fun filterResource(resource:String?) { filter=resource;invalidate() }
+    fun changeZoom(multiplier:Float){zoom=(zoom*multiplier).coerceIn(.8f,4f);invalidate()}
+    fun centerHome(){zoom=1f;dx=0f;dy=0f;invalidate()}
     private var zoom=1f; private var dx=0f; private var dy=0f; private var lastX=0f;private var lastY=0f
     private var downX=0f;private var downY=0f;private var moved=false
     private val slop=android.view.ViewConfiguration.get(context).scaledTouchSlop
@@ -77,7 +81,7 @@ class OfflineWorldMap(context: Context, home: JSONObject, nodes: List<JSONObject
         matrix.reset();matrix.setScale(scaleFactor,scaleFactor);matrix.postTranslate(dx,dy);terrainShader.setLocalMatrix(matrix)
         canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),terrainPaint)
         val iconSize=(factor()*5f).coerceIn(20f*density,48f*density)
-        for(n in sites){val (cx,cy)=pos(n);sprite(canvas,when(n.resource){"wheat"->wheat;"iron"->iron;else->gold},cx,cy,iconSize)}
+        for(n in sites){if(filter!=null&&n.resource!=filter)continue;val (cx,cy)=pos(n);sprite(canvas,when(n.resource){"wheat"->wheat;"iron"->iron;else->gold},cx,cy,iconSize)}
         destination?.let { (tx,ty) ->
             val now=clock(); val gatherEnd=arrivesAt+60000L
             if(now<endsAt) {
@@ -92,6 +96,10 @@ class OfflineWorldMap(context: Context, home: JSONObject, nodes: List<JSONObject
                 if(isAttachedToWindow) postInvalidateDelayed(250L)
             }
         }
+        // Compass and coordinate scale are visual aids, not persisted game positions.
+        p.color=0xAA382516.toInt();canvas.drawCircle(width-24*density,24*density,19*density,p)
+        p.color=0xFFFFD889.toInt();p.strokeWidth=density;canvas.drawLine(width-24*density,10*density,width-24*density,36*density,p);canvas.drawLine(width-37*density,24*density,width-11*density,24*density,p)
+        p.textSize=10*density;p.textAlign=Paint.Align.CENTER;canvas.drawText("N",width-24*density,11*density,p);p.textAlign=Paint.Align.LEFT
         val castleSize=(factor()*12).coerceIn(46f*density,92f*density)
         sprite(canvas,castle,x(hx),y(hy),castleSize)
         if(x(hx) in 0f..width.toFloat() && y(hy) in 0f..height.toFloat())label(canvas,"$hx,$hy",x(hx),y(hy)+castleSize*.45f)
@@ -103,7 +111,7 @@ class OfflineWorldMap(context: Context, home: JSONObject, nodes: List<JSONObject
             MotionEvent.ACTION_POINTER_DOWN -> moved=true
             MotionEvent.ACTION_MOVE->{if(hypot(event.x-downX,event.y-downY)>slop)moved=true;if(moved&&!scale.isInProgress&&event.pointerCount==1){dx=(dx+event.x-lastX).coerceIn(-width*3f,width*3f);dy=(dy+event.y-lastY).coerceIn(-height*3f,height*3f);invalidate()};lastX=event.x;lastY=event.y}
             MotionEvent.ACTION_POINTER_UP->{moved=true;val i=if(event.actionIndex==0)1 else 0;if(i<event.pointerCount){lastX=event.getX(i);lastY=event.getY(i)}}
-            MotionEvent.ACTION_UP->{parent?.requestDisallowInterceptTouchEvent(false);if(!moved){performClick();val nearest=sites.minByOrNull { val (a,b)=pos(it);hypot(a-event.x,b-event.y) };if(nearest!=null){val (a,b)=pos(nearest);if(hypot(a-event.x,b-event.y)<=28f*density){val group=groups.firstOrNull{nearest in it}?:listOf(nearest);onSites(group.map{it.id})}}}}
+            MotionEvent.ACTION_UP->{parent?.requestDisallowInterceptTouchEvent(false);if(!moved){performClick();val nearest=sites.filter{filter==null||it.resource==filter}.minByOrNull { val (a,b)=pos(it);hypot(a-event.x,b-event.y) };if(nearest!=null){val (a,b)=pos(nearest);if(hypot(a-event.x,b-event.y)<=28f*density){val group=groups.firstOrNull{nearest in it}?:listOf(nearest);onSites(group.filter{filter==null||it.resource==filter}.map{it.id})}}}}
             MotionEvent.ACTION_CANCEL->parent?.requestDisallowInterceptTouchEvent(false)
         };return true
     }
