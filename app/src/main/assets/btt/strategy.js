@@ -338,6 +338,71 @@ function studyQuote(s, key) { const d = exports.ACADEMY[key], level = (0, export
 function academyView(s) { return Object.keys(exports.ACADEMY).map(id => { const d = exports.ACADEMY[id], level = (0, exports.studyLevel)(s, id), next = studyQuote(s, id); return { id, level, property: d.property, bonus: level * d.bonus, next, eligible: !!next && s.buildings.CASTLE >= next.castle && s.research[next.branch] >= next.basicLevel }; }); }
 
 },
+"./civic":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.campaignById = exports.offerById = exports.CAMPAIGNS = exports.OFFERS = void 0;
+exports.startDelivery = startDelivery;
+exports.finishDelivery = finishDelivery;
+exports.cancelDelivery = cancelDelivery;
+exports.deliveryGift = deliveryGift;
+exports.enroll = enroll;
+exports.campaignGift = campaignGift;
+exports.civicView = civicView;
+const res = (wheat, iron, gold) => ({ wheat, iron, gold });
+const gift = (w, i, g, items = {}, hero, shards) => ({ resources: res(w, i, g), items, ...(hero === undefined ? {} : { hero, shards }) });
+exports.OFFERS = [
+    { id: 'GRAIN_ROAD', version: 1, castle: 2, cost: res(600, 0, 0), durationMs: 180000, reward: gift(0, 400, 200, { HERO_XP_BOOK: 1 }) },
+    { id: 'IRON_GUILD', version: 1, castle: 4, previous: 'GRAIN_ROAD', cost: res(0, 1200, 0), durationMs: 600000, reward: gift(1200, 0, 500, { FORGE_MATERIAL: 1 }) },
+    { id: 'ARTISAN_FAIR', version: 1, castle: 6, previous: 'GRAIN_ROAD', cost: res(2200, 1600, 0), durationMs: 1800000, reward: gift(0, 0, 1800, { REFINE_MATERIAL: 2 }) },
+    { id: 'SCHOLAR_CARAVAN', version: 1, castle: 9, previous: 'IRON_GUILD', cost: res(5000, 4000, 1000), durationMs: 3600000, reward: gift(1000, 1000, 3500, { HERO_XP_BOOK: 5, DEVELOPMENT_MEDAL: 1 }, 4, 8) },
+    { id: 'ROYAL_EXCHANGE', version: 1, castle: 14, previous: 'ARTISAN_FAIR', cost: res(14000, 12000, 3000), durationMs: 10800000, reward: gift(0, 0, 15000, { FORGE_MATERIAL: 4, REFINE_MATERIAL: 3, DEVELOPMENT_MEDAL: 2 }) },
+    { id: 'CROWN_TREATY', version: 1, castle: 20, previous: 'ROYAL_EXCHANGE', cost: res(40000, 30000, 15000), durationMs: 21600000, reward: gift(10000, 10000, 40000, { DEVELOPMENT_MEDAL: 4, HERO_XP_BOOK: 10 }, 9, 25) },
+];
+exports.CAMPAIGNS = [
+    { id: 'BUILDERS', version: 1, castle: 2, counter: 'build', milestones: [{ target: 3, reward: gift(500, 500, 200, { SPEED_BUILD_15M: 1 }) }, { target: 10, reward: gift(1800, 1500, 500, { SPEED_BUILD_15M: 2 }) }, { target: 25, reward: gift(4000, 3000, 1500, { DEVELOPMENT_MEDAL: 1 }) }] },
+    { id: 'HARVEST', version: 1, castle: 2, counter: 'collect', milestones: [{ target: 3000, reward: gift(500, 400, 200) }, { target: 15000, reward: gift(1500, 1200, 800, { VIP_1H: 1 }) }, { target: 60000, reward: gift(5000, 4000, 2000, { FORGE_MATERIAL: 2 }) }] },
+    { id: 'SCHOLARS', version: 1, castle: 4, counter: 'research', milestones: [{ target: 2, reward: gift(800, 600, 300, { SPEED_RESEARCH_15M: 1 }) }, { target: 6, reward: gift(2400, 2000, 1000, { REFINE_MATERIAL: 2 }) }, { target: 15, reward: gift(8000, 6500, 2500, { DEVELOPMENT_MEDAL: 2 }) }] },
+    { id: 'HERO_SCHOOL', version: 1, castle: 4, counter: 'hero', milestones: [{ target: 3, reward: gift(500, 500, 300, { HERO_XP_BOOK: 2 }, 2, 5) }, { target: 10, reward: gift(1500, 1000, 800, { HERO_XP_BOOK: 4 }, 3, 10) }, { target: 25, reward: gift(5000, 4000, 2000, { HERO_XP_BOOK: 8 }, 7, 20) }] },
+    { id: 'EXPLORERS', version: 1, castle: 6, counter: 'explore', milestones: [{ target: 3, reward: gift(1000, 800, 400, { FORGE_MATERIAL: 1 }) }, { target: 12, reward: gift(3000, 2500, 1200, { REFINE_MATERIAL: 2 }) }, { target: 30, reward: gift(9000, 8000, 3000, { DEVELOPMENT_MEDAL: 2 }, 8, 20) }] },
+    { id: 'CAMP_SCHOOL', version: 1, castle: 6, counter: 'promote', milestones: [{ target: 100, reward: gift(1500, 1000, 400, { SPEED_PROMOTE_15M: 1 }) }, { target: 500, reward: gift(4000, 3000, 1200, { SPEED_PROMOTE_15M: 2 }) }, { target: 1500, reward: gift(12000, 10000, 4000, { DEVELOPMENT_MEDAL: 2 }) }] },
+];
+const empty = () => ({ deliveries: {}, enrollments: {} });
+const get = (s) => s.civic ?? empty();
+const mutable = (s) => s.civic ?? (s.civic = empty());
+const offerById = (id) => exports.OFFERS.find(o => o.id === id);
+exports.offerById = offerById;
+const campaignById = (id) => exports.CAMPAIGNS.find(o => o.id === id);
+exports.campaignById = campaignById;
+const counter = (s, c) => s.activities?.counts[c] ?? 0;
+const limit = (s) => s.buildings.CASTLE >= 14 ? 2 : 1;
+const activeCount = (s) => Object.values(get(s).deliveries).filter(d => d.status === 'ACTIVE').length;
+function requireRule(ok, msg) { if (!ok)
+    throw Error(msg); }
+function startDelivery(s, id, jobId, now) {
+    const o = (0, exports.offerById)(id), c = mutable(s);
+    requireRule(o, 'INVALID_OFFER');
+    requireRule(!c.deliveries[id], 'OFFER_ALREADY_ACCEPTED');
+    requireRule(s.buildings.CASTLE >= o.castle, 'OFFER_LOCKED');
+    requireRule(!o.previous || c.deliveries[o.previous]?.status === 'CLAIMED', 'OFFER_PREVIOUS_REQUIRED');
+    requireRule(activeCount(s) < limit(s), 'DELIVERY_LIMIT');
+    for (const k of ['wheat', 'iron', 'gold'])
+        requireRule(s.resources[k] >= o.cost[k], 'INSUFFICIENT_RESOURCES');
+    for (const k of ['wheat', 'iron', 'gold'])
+        s.resources[k] -= o.cost[k];
+    c.deliveries[id] = { offer: structuredClone(o), jobId, status: 'ACTIVE' };
+    return { id: jobId, kind: 'CIVIC_DELIVERY', target: id, amount: 1, startsAtMs: now, endsAtMs: now + o.durationMs, ruleset: s.ruleset, cost: structuredClone(o.cost) };
+}
+function finishDelivery(s, j) { const d = get(s).deliveries[j.target]; requireRule(d && d.jobId === j.id && d.status === 'ACTIVE', 'DELIVERY_STATE'); d.status = 'READY'; }
+function cancelDelivery(s, id) { const d = get(s).deliveries[id]; requireRule(d?.status === 'ACTIVE', 'DELIVERY_NOT_ACTIVE'); const j = s.jobs.find(j => j.id === d.jobId && j.kind === 'CIVIC_DELIVERY'); requireRule(j, 'DELIVERY_STATE'); for (const k of ['wheat', 'iron', 'gold'])
+    requireRule(s.resources[k] + j.cost[k] <= 1e12, 'BALANCE_LIMIT'); for (const k of ['wheat', 'iron', 'gold'])
+    s.resources[k] += j.cost[k]; s.jobs = s.jobs.filter(x => x.id !== j.id); delete get(s).deliveries[id]; }
+function deliveryGift(s, id) { const d = get(s).deliveries[id]; requireRule(d?.status === 'READY', 'DELIVERY_NOT_READY'); d.status = 'CLAIMED'; return d.offer.reward; }
+function enroll(s, id) { const c = (0, exports.campaignById)(id); requireRule(c, 'INVALID_CAMPAIGN'); requireRule(s.buildings.CASTLE >= c.castle, 'CAMPAIGN_LOCKED'); const state = mutable(s); requireRule(!state.enrollments[id], 'CAMPAIGN_ALREADY_STARTED'); state.enrollments[id] = { campaign: structuredClone(c), baseline: counter(s, c.counter), claimed: [] }; }
+function campaignGift(s, id, tier) { const e = get(s).enrollments[id]; requireRule(e, 'CAMPAIGN_NOT_STARTED'); const m = e.campaign.milestones[tier - 1]; requireRule(m, 'INVALID_TIER'); requireRule(!e.claimed.includes(tier), 'ALREADY_CLAIMED'); requireRule(tier === 1 || e.claimed.includes(tier - 1), 'CAMPAIGN_PREVIOUS_REQUIRED'); requireRule(counter(s, e.campaign.counter) - e.baseline >= m.target, 'CAMPAIGN_NOT_READY'); e.claimed.push(tier); return m.reward; }
+function civicView(s) { const c = get(s); return { deliveryLimit: limit(s), activeDeliveries: activeCount(s), offers: [...exports.OFFERS, ...Object.values(c.deliveries).map(d => d.offer).filter(o => !(0, exports.offerById)(o.id))].map(o => { const d = c.deliveries[o.id], offer = d?.offer ?? o; const job = d && s.jobs.find(j => j.id === d.jobId && j.kind === 'CIVIC_DELIVERY'); return { ...offer, status: d?.status ?? 'OPEN', eligible: !d && s.buildings.CASTLE >= o.castle && (!o.previous || c.deliveries[o.previous]?.status === 'CLAIMED') && activeCount(s) < limit(s), endsAtMs: job?.endsAtMs ?? 0 }; }), campaigns: [...exports.CAMPAIGNS, ...Object.values(c.enrollments).map(e => e.campaign).filter(o => !(0, exports.campaignById)(o.id))].map(catalog => { const e = c.enrollments[catalog.id], campaign = e?.campaign ?? catalog; const progress = e ? Math.max(0, counter(s, campaign.counter) - e.baseline) : 0; return { ...campaign, started: !!e, eligible: !e && s.buildings.CASTLE >= campaign.castle, progress, milestones: campaign.milestones.map((m, i) => ({ ...m, tier: i + 1, claimed: !!e?.claimed.includes(i + 1), ready: !!e && !e.claimed.includes(i + 1) && (i === 0 || e.claimed.includes(i)) && progress >= m.target })) }; }) }; }
+
+},
 "./strategy":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -350,6 +415,7 @@ exports.heroStats = heroStats;
 exports.modifiers = modifiers;
 exports.camp = camp;
 exports.derived = derived;
+const civic_1 = require("./civic");
 const academy_1 = require("./academy");
 const decoration_1 = require("./decoration");
 const adventures_1 = require("./adventures");
@@ -456,7 +522,7 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
-    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { civic: (0, civic_1.civicView)(s), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
 
 },
 "./engine":function(module,exports,require){
@@ -471,6 +537,7 @@ exports.parseAction = parseAction;
 exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
+const civic_1 = require("./civic");
 const academy_1 = require("./academy");
 const decoration_1 = require("./decoration");
 const adventures_1 = require("./adventures");
@@ -584,6 +651,9 @@ function complete(s, j) { const a = s.activities ?? (s.activities = (0, activiti
         (0, activities_1.count)(a, 'hero', 1, j.endsAtMs);
         break;
 } switch (j.kind) {
+    case 'CIVIC_DELIVERY':
+        (0, civic_1.finishDelivery)(s, j);
+        break;
     case 'BUILD':
         need((0, exports.isBuilding)(j.target) && s.buildings[j.target] < 30, 'STATE_INCONSISTENT');
         s.buildings[j.target]++;
@@ -644,6 +714,23 @@ function settle(state, now) { if (!state.jobs.some(j => j.endsAtMs <= now) && !(
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).sort().join(',') === ['type', ...names].sort().join(','), 'INVALID_ACTION_FIELDS'); }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'ACCEPT_DELIVERY':
+        fields(a, ['offer']);
+        need(!!(0, civic_1.offerById)(a.offer), 'INVALID_OFFER');
+        break;
+    case 'CANCEL_DELIVERY':
+    case 'CLAIM_DELIVERY':
+        fields(a, ['offer']);
+        need(typeof a.offer === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(a.offer), 'INVALID_OFFER');
+        break;
+    case 'START_CAMPAIGN':
+        fields(a, ['campaign']);
+        need(!!(0, civic_1.campaignById)(a.campaign), 'INVALID_CAMPAIGN');
+        break;
+    case 'CLAIM_CAMPAIGN':
+        fields(a, ['campaign', 'tier']);
+        need(typeof a.campaign === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(a.campaign) && int(a.tier, 1, 3), 'INVALID_CAMPAIGN');
+        break;
     case 'STUDY_ACADEMY':
         fields(a, ['study']);
         need((0, catalog_1.has)(academy_1.ACADEMY, a.study), 'INVALID_STUDY');
@@ -775,6 +862,21 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         break;
     default: throw new GameError('UNKNOWN_ACTION');
 } return a; }
+function grantGift(s, g) { add(s, g.resources); for (const [key, n] of Object.entries(g.items)) {
+    const k = key;
+    need(Number.isSafeInteger(s.inventory[k] + n), 'INVENTORY_LIMIT');
+    s.inventory[k] += n;
+} if (g.hero !== undefined) {
+    const h = s.heroes[String(g.hero)];
+    need(h && Number.isSafeInteger(h.shards + (g.shards ?? 0)), 'INVENTORY_LIMIT');
+    h.shards += g.shards ?? 0;
+} }
+function civicAction(f) { try {
+    f();
+}
+catch (e) {
+    throw new GameError(e.message);
+} }
 function use(s, i) { need(s.inventory[i] > 0, 'ITEM_NOT_OWNED'); s.inventory[i]--; }
 function job(s, id, kind, target, amount, c, ms, now, source) { const training = (k) => k === 'TRAIN' || k === 'PROMOTE'; const research = (k) => k === 'RESEARCH' || k === 'ACADEMY'; need(!s.jobs.some(j => (research(kind) && research(j.kind)) || (training(kind) && training(j.kind) && j.target.split(':')[0] === target.split(':')[0]) || j.kind === kind && (kind === 'BUILD' || kind === 'HEAL' || kind === 'RESEARCH' || j.target === target)), 'QUEUE_BUSY'); pay(s, c); s.jobs.push({ id, kind, target, amount, startsAtMs: now, endsAtMs: now + Math.max(1000, Math.ceil(ms * 100 / speed(s, kind, target, now) / 1000) * 1000), ruleset: catalog_1.RULESET, cost: c, ...(source ? { source } : {}) }); }
 function applyAction(state, raw, id, now) {
@@ -783,6 +885,21 @@ function applyAction(state, raw, id, now) {
     advance(s, now);
     now = Math.max(now, s.production.atMs);
     switch (a.type) {
+        case 'ACCEPT_DELIVERY':
+            civicAction(() => { s.jobs.push((0, civic_1.startDelivery)(s, a.offer, id, now)); });
+            break;
+        case 'CANCEL_DELIVERY':
+            civicAction(() => (0, civic_1.cancelDelivery)(s, a.offer));
+            break;
+        case 'CLAIM_DELIVERY':
+            civicAction(() => grantGift(s, (0, civic_1.deliveryGift)(s, a.offer)));
+            break;
+        case 'START_CAMPAIGN':
+            civicAction(() => (0, civic_1.enroll)(s, a.campaign));
+            break;
+        case 'CLAIM_CAMPAIGN':
+            civicAction(() => grantGift(s, (0, civic_1.campaignGift)(s, a.campaign, a.tier)));
+            break;
         case 'STUDY_ACADEMY': {
             const key = a.study, q = (0, academy_1.studyQuote)(s, key);
             need(q, 'LEVEL_LIMIT');
@@ -969,7 +1086,7 @@ function applyAction(state, raw, id, now) {
         }
         case 'CANCEL_JOB': {
             const j = s.jobs.find(j => j.id === a.jobId);
-            need(j && j.kind !== 'EXPLORE' && j.kind !== 'ROYAL_JOURNEY', 'JOB_NOT_FOUND');
+            need(j && j.kind !== 'EXPLORE' && j.kind !== 'ROYAL_JOURNEY' && j.kind !== 'CIVIC_DELIVERY', 'JOB_NOT_FOUND');
             if (j.kind === 'PROMOTE')
                 stack(s, j.source).available += j.amount;
             if (j.kind === 'HEAL')
@@ -1109,7 +1226,7 @@ function applyAction(state, raw, id, now) {
         case 'SPEEDUP': {
             const j = s.jobs.find(j => j.id === a.jobId);
             need(j, 'JOB_NOT_FOUND');
-            need(j.kind !== 'EXPLORE' && j.kind !== 'ROYAL_JOURNEY', 'EXPEDITION_SPEEDUP_UNSUPPORTED');
+            need(j.kind !== 'EXPLORE' && j.kind !== 'ROYAL_JOURNEY' && j.kind !== 'CIVIC_DELIVERY', 'EXPEDITION_SPEEDUP_UNSUPPORTED');
             const item = a.item;
             const scope = item.match(/^SPEED_(BUILD|TRAIN|HEAL|RESEARCH|PROMOTE)_/);
             need(!scope || scope[1] === j.kind || (scope[1] === 'RESEARCH' && j.kind === 'ACADEMY'), 'SPEEDUP_KIND_MISMATCH');
