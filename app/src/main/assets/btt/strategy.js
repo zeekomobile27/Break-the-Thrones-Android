@@ -560,6 +560,11 @@ exports.castleSeconds = castleSeconds;
 exports.prerequisites = prerequisites;
 exports.troopStats = troopStats;
 exports.vipLevel = vipLevel;
+exports.vipBenefits = vipBenefits;
+exports.vipView = vipView;
+exports.supportsSpeedup = supportsSpeedup;
+exports.speedupMatches = speedupMatches;
+exports.speedupOptions = speedupOptions;
 exports.heroStats = heroStats;
 exports.modifiers = modifiers;
 exports.camp = camp;
@@ -596,6 +601,26 @@ function prerequisites(b, target) { if (b !== 'CASTLE')
     buildings.HOSPITAL = level; return { buildings, research: target >= 10 ? Math.floor(target / 2) : 0, medals: target >= 15 ? 1 : 0 }; }
 function troopStats(t, tier) { const [attack, defense, health, speed, load] = exports.TROOP_BASE_STATS[t], n = tier - 1; return { attack: Math.round(attack * 1.22 ** n), defense: Math.round(defense * 1.22 ** n), health: Math.round(health * 1.22 ** n), speed, load: Math.round(load * 1.12 ** n), power: Math.round(catalog_1.TROOPS[t][4] * 1.26 ** n) }; }
 function vipLevel(points) { return exports.VIP_THRESHOLDS.filter(p => p <= points).length; }
+// Read-only progression and tool eligibility. The reducer uses the same scope rules.
+function vipBenefits(level) {
+    const v = {};
+    for (const k of ['WHEAT', 'IRON', 'GOLD'])
+        v[k] = Math.min(level, 3) * 2;
+    if (level >= 4)
+        v.BUILD = Math.min(level - 3, 3) * 3;
+    if (level >= 7) {
+        v.TRAIN = Math.min(level - 6, 3) * 3;
+        v.HEAL = Math.min(level - 6, 3) * 2;
+    }
+    if (level >= 10)
+        v.CAMP = Math.min(level - 9, 6) * 2;
+    return v;
+}
+function vipView(s, now) { const level = vipLevel(s.vip.points), next = exports.VIP_THRESHOLDS[level] ?? null; return { level, points: s.vip.points, threshold: exports.VIP_THRESHOLDS[Math.max(0, level - 1)], nextThreshold: next, remainingPoints: next === null ? 0 : Math.max(0, next - s.vip.points), active: s.vip.activeUntilMs > now, activeUntilMs: s.vip.activeUntilMs, benefits: vipBenefits(level), nextBenefits: next === null ? null : vipBenefits(level + 1), supplyAvailable: s.lastSupplyDay !== Math.floor(now / 86400000) }; }
+function supportsSpeedup(kind) { return !['EXPLORE', 'ROYAL_JOURNEY', 'CIVIC_DELIVERY'].includes(kind); }
+function speedupMatches(kind, item) { if (!item.startsWith('SPEED_') || !Object.hasOwn(catalog_1.ITEMS, item) || !supportsSpeedup(kind))
+    return false; const scope = item.match(/^SPEED_(BUILD|TRAIN|HEAL|RESEARCH|PROMOTE)_/); return !scope || scope[1] === kind || (scope[1] === 'RESEARCH' && kind === 'ACADEMY'); }
+function speedupOptions(s, now) { return Object.fromEntries(s.jobs.filter(j => j.endsAtMs > now && supportsSpeedup(j.kind)).map(j => [j.id, Object.keys(catalog_1.ITEMS).filter(k => s.inventory[k] > 0 && speedupMatches(j.kind, k)).map(item => ({ item, count: s.inventory[item], durationMs: catalog_1.ITEMS[item], effectiveMs: Math.min(catalog_1.ITEMS[item], j.endsAtMs - now) }))])); }
 function heroStats(s, id, includeEquipment = true) { const h = s.heroes[String(id)]; if (!h?.unlocked)
     return null; const rarity = [1, 1, 1, 1.2, 1.2, 1.2, 1.5, 1.5, 1.35, 1.65][id - 1]; const mult = rarity * (1 + (h.level - 1) * .035) * (1 + (h.stars - 1) * .18); const weaponId = includeEquipment ? (s.equippedHero === id ? s.equippedWeapon : (s.heroLoadouts?.[String(id)] ?? 0)) : 0; const w = weaponId ? s.weapons[String(weaponId)] : null; const weapon = w?.owned ? w.level + (w.refine ?? 0) * 5 : 0; return { specialty: exports.HERO_SPECIALTIES[id - 1], health: Math.round(1000 * mult + weapon * 12), attack: Math.round(100 * mult + weapon * 3), defense: Math.round(80 * mult + weapon * 2), skill: h.skill, weaponId }; }
 function modifiers(s, now) {
@@ -634,17 +659,8 @@ function modifiers(s, now) {
         }
     }
     if (s.vip.activeUntilMs > now) {
-        const l = vipLevel(s.vip.points);
-        for (const k of ['WHEAT', 'IRON', 'GOLD'])
-            add('VIP', k, Math.min(l, 3) * 2);
-        if (l >= 4)
-            add('VIP', 'BUILD', Math.min(l - 3, 3) * 3);
-        if (l >= 7) {
-            add('VIP', 'TRAIN', Math.min(l - 6, 3) * 3);
-            add('VIP', 'HEAL', Math.min(l - 6, 3) * 2);
-        }
-        if (l >= 10)
-            add('VIP', 'CAMP', Math.min(l - 9, 6) * 2);
+        for (const [k, v] of Object.entries(vipBenefits(vipLevel(s.vip.points))))
+            add('VIP', k, v);
     }
     for (const key of Object.keys(academy_1.ACADEMY)) {
         const d = academy_1.ACADEMY[key];
@@ -678,7 +694,7 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
-    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1) }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1) }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
 
 },
 "./engine":function(module,exports,require){
@@ -1412,10 +1428,9 @@ function applyAction(state, raw, id, now) {
         case 'SPEEDUP': {
             const j = s.jobs.find(j => j.id === a.jobId);
             need(j, 'JOB_NOT_FOUND');
-            need(j.kind !== 'EXPLORE' && j.kind !== 'ROYAL_JOURNEY' && j.kind !== 'CIVIC_DELIVERY', 'EXPEDITION_SPEEDUP_UNSUPPORTED');
+            need((0, strategy_1.supportsSpeedup)(j.kind), 'EXPEDITION_SPEEDUP_UNSUPPORTED');
             const item = a.item;
-            const scope = item.match(/^SPEED_(BUILD|TRAIN|HEAL|RESEARCH|PROMOTE)_/);
-            need(!scope || scope[1] === j.kind || (scope[1] === 'RESEARCH' && j.kind === 'ACADEMY'), 'SPEEDUP_KIND_MISMATCH');
+            need((0, strategy_1.speedupMatches)(j.kind, item), 'SPEEDUP_KIND_MISMATCH');
             use(s, item);
             j.endsAtMs = Math.max(now, j.endsAtMs - catalog_1.ITEMS[item]);
             advance(s, now);
