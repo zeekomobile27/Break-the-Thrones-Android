@@ -168,5 +168,51 @@ fun main(){
         check(spritePixel(box,9f,30f,200,400)==null);check(spritePixel(box,Float.NaN,30f,200,400)==null)
         check(overlaps(box,WorldSpriteRect(100f,200f,130f,240f)));check(!overlaps(box,WorldSpriteRect(110f,220f,130f,240f)))
     }
+    suite("atlas coordinate validation including Arabic and Persian digits") {
+        for(v in listOf("0","000","999"," ٥٠٠ ","۹۹۹"))check(parseWorldCoordinate(v)!=null)
+        for(v in listOf("","-1","1000","1.5","1 2","1e2","+1","abcd","0000"))check(parseWorldCoordinate(v)==null)
+        check(parseWorldCoordinate("٥٠٠")==500)
+    }
+    val catalog=(0..31).flatMap{y->(0..31).flatMap{x->(0..2).map{i->WorldMapSite("${x}_${y}_$i",x*32+1+i*2,y*32+1+i*2,listOf("wheat","iron","gold")[i])}}}
+    val home=WorldPoint(500f,500f)
+    val local=catalog.filter{maxOf(abs(it.x-home.x),abs(it.y-home.y))<=64f}
+    val atlas=fullPreviewAtlas(home,local,catalog)
+    suite("full atlas retains 3072 canonical nodes and every approved nearby visual anchor") {
+        check(atlas.sites.size==3072);check(atlas.sites.map{it.id}.toSet().size==3072)
+        for(s in catalog)check(atlas.byId(s.id)?.let{it.x==s.x&&it.y==s.y&&it.resource==s.resource}==true)
+        for(s in layoutLegacyWorldSites(home,local))check(atlas.byId(s.id)==s)
+        check(atlas.at(997,997)?.id=="31_31_2")
+    }
+    suite("spatial buckets equal brute force at edges and interior and return no duplicates") {
+        for(x in listOf(0f,30f,500f,960f,999f))for(y in listOf(0f,32f,500f,970f,999f)){
+            val a=atlas.visible(x-45f,y-60f,x+45f,y+60f)
+            val b=atlas.sites.filter{it.visualPoint.x in (x-45f)..(x+45f)&&it.visualPoint.y in (y-60f)..(y+60f)}
+            check(a.toSet()==b.toSet());check(a.size==a.toSet().size)
+            check(a.size<200)
+        }
+        check(atlas.visible(-100f,-100f,-1f,-1f).isEmpty())
+        check(atlas.visible(10f,10f,0f,0f).isEmpty())
+        check(atlas.visible(Float.NaN,0f,100f,100f).isEmpty())
+    }
+    suite("full-world positions do not overlap and remain unchanged under camera queries") {
+        for(s in atlas.sites){val p=s.visualPoint;check(p.x in 0f..999f&&p.y in 0f..999f)
+            check(atlas.visible(p.x-7f,p.y-10f,p.x+7f,p.y+10f).none{it.id!=s.id&&abs(it.visualPoint.x-p.x)<7f&&abs(it.visualPoint.y-p.y)<10f}){"Overlap ${s.id}"}
+        }
+        check(fullPreviewAtlas(home,local.reversed(),catalog.reversed()).sites==atlas.sites)
+    }
+    suite("remote realm navigation preserves zoom and uses real world limits") {
+        val a=WorldProjection(400,800,WorldCameraPose(999f,0f,2f));val p=a.pan(-999999f,999999f,bounds)
+        check(p==a.pose);val q=a.pan(999999f,-999999f,bounds);check(q==WorldCameraPose(0f,999f,2f))
+        val r=atlas.visible(960f,960f,999f,999f);check(r.isNotEmpty())
+    }
+    suite("locating a caravan uses its current animated position and returns home at completion") {
+        val h=WorldPoint(500f,500f);val target=WorldPoint(530f,520f);val t=CaravanTimeline(1000,11000,21000,31000)
+        val focus=worldCaravanFocus(h,target,t,6000)
+        check(focus.x>h.x&&focus.x<target.x&&focus.y>h.y&&focus.y<target.y)
+        near(worldCaravanFocus(h,target,t,31000).x,h.x);near(worldCaravanFocus(h,target,t,31000).y,h.y)
+        val p=WorldProjection(1200,800,WorldCameraPose(520f,510f,2.8f));val a=p.screen(h.x,h.y);val b=resourceApproach(a,p.screen(target.x,target.y),p.factor)
+        val expected=caravanScenePose(a,b,p.factor,t,t.at(6000),6000).point;val world=p.world(expected.x,expected.y)
+        near(world.x,focus.x);near(world.y,focus.y)
+    }
     println("$count presentation suites passed.")
 }
