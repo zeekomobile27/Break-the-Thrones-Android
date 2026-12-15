@@ -17,7 +17,31 @@ export const TROOP_BASE_STATS={INFANTRY:[10,13,18,8,12],CAVALRY:[14,9,15,14,10],
 export const HERO_SPECIALTIES=['ECONOMY','INFANTRY','CAVALRY','ARCHER','CONSTRUCTION','HEAL','TRAINING','RESEARCH','CAMP','ECONOMY'] as const;
 export const VIP_THRESHOLDS=[0,100,300,600,1000,1600,2400,3400,4700,6300,8200,10500,13200,16300,20000] as const;
 export function castleSeconds(target:number){for(let i=1;i<CASTLE_TIME_ANCHORS.length;i++){const [a,x]=CASTLE_TIME_ANCHORS[i-1],[b,y]=CASTLE_TIME_ANCHORS[i];if(target<=b)return Math.ceil(x*(y/x)**((target-a)/(b-a)));}return 1814400;}
-export function prerequisites(b:Building,target:number){if(b!=='CASTLE')return {buildings:{CASTLE:target},research:0,medals:0};const level=Math.max(1,target-2);const buildings:Partial<Record<Building,number>>={};if(target>=3)buildings.FARM_1=level;if(target>=4)buildings.MINE_1=level;if(target>=5)buildings.ROYAL_CAMP=level;if(target>=10){buildings.GOLD_1=level;buildings.ARCHERY_RANGE=level;}if(target>=15)buildings.HOSPITAL=level;return {buildings,research:target>=10?Math.floor(target/2):0,medals:target>=15?1:0};}
+// All dependency edges descend in (level, castle-first order); no circular lock.
+const BUILDING_SUPPORT:Record<Exclude<Building,'CASTLE'>,readonly [Building,Building]>={
+ FARM_1:['MINE_1','ROYAL_CAMP'], MINE_1:['FARM_1','GOLD_1'], GOLD_1:['MINE_1','FARM_1'],
+ BARRACKS_1:['FARM_1','HOSPITAL'], BARRACKS_2:['MINE_1','ROYAL_CAMP'],
+ ARCHERY_RANGE:['BARRACKS_1','MINE_1'], HOSPITAL:['FARM_1','GOLD_1'], ROYAL_CAMP:['BARRACKS_1','HOSPITAL']
+};
+export function prerequisites(b:Building,target:number){
+ const buildings:Partial<Record<Building,number>>={};
+ if(b!=='CASTLE'){
+  buildings.CASTLE=target;
+  const [first,second]=BUILDING_SUPPORT[b];
+  if(target>=3)buildings[first]=target-1;
+  if(target>=10)buildings[second]=target-2;
+  return {buildings,research:0,medals:0};
+ }
+ const level=Math.max(1,target-2);
+ if(target>=3)buildings.FARM_1=level;
+ if(target>=4)buildings.MINE_1=level;
+ if(target>=5)buildings.ROYAL_CAMP=level;
+ if(target>=6)buildings.BARRACKS_1=level;
+ if(target>=8)buildings.BARRACKS_2=level;
+ if(target>=10){buildings.GOLD_1=level;buildings.ARCHERY_RANGE=level;}
+ if(target>=12)buildings.HOSPITAL=level;
+ return {buildings,research:target>=10?Math.floor(target/2):0,medals:target>=15?1:0};
+}
 export function troopStats(t:Troop,tier:number){const [attack,defense,health,speed,load]=TROOP_BASE_STATS[t],n=tier-1;return {attack:Math.round(attack*1.22**n),defense:Math.round(defense*1.22**n),health:Math.round(health*1.22**n),speed,load:Math.round(load*1.12**n),power:Math.round(TROOPS[t][4]*1.26**n)};}
 export function vipLevel(points:number){return VIP_THRESHOLDS.filter(p=>p<=points).length;}
 // Read-only progression and tool eligibility. The reducer uses the same scope rules.
