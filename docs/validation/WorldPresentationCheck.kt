@@ -66,7 +66,7 @@ fun main(){
         near(b.factor/a.factor,2f);near(b.verticalFactor/a.verticalFactor,2f)
         val qa=a.screen(510f,509f);val qb=b.screen(510f,509f);near(qb.x-200f,(qa.x-200f)*2f);near(qb.y-400f,(qa.y-400f)*2f)
         for(size in listOf(WorldSceneScale.CASTLE_WIDTH,WorldSceneScale.SITE_WIDTH))near(worldSpriteRect(qb,b.factor,size,.8f).width/worldSpriteRect(qa,a.factor,size,.8f).width,2f)
-        near(a.factor*WorldSceneScale.CASTLE_WIDTH/400f,9f/52f)
+        near(a.factor*WorldSceneScale.CASTLE_WIDTH/400f,9f/48f)
     }
     suite("all eight independent cart directions and exact return direction"){
         for((i,d) in listOf(0f to -1f,1f to -1f,1f to 0f,1f to 1f,0f to 1f,-1f to 1f,-1f to 0f,-1f to -1f).withIndex()){
@@ -91,11 +91,55 @@ fun main(){
         check(layout.size==sites.size)
         for((i,p) in layout.withIndex()){
             val original=sites.first{it.id==p.id};check(p.x==original.x&&p.y==original.y&&p.resource==original.resource)
-            check(kotlin.math.abs(p.visualPoint.x-home.x)>=7.2f||kotlin.math.abs(p.visualPoint.y-home.y)>=12f)
-            for(q in layout.take(i))check(kotlin.math.abs(p.visualPoint.x-q.visualPoint.x)>=4.8f||kotlin.math.abs(p.visualPoint.y-q.visualPoint.y)>=6.4f)
+            check(kotlin.math.abs(p.visualPoint.x-home.x)>=7.2f||kotlin.math.abs(p.visualPoint.y-home.y)>=14.4f)
+            for(q in layout.take(i))check(kotlin.math.abs(p.visualPoint.x-q.visualPoint.x)>=4.8f||kotlin.math.abs(p.visualPoint.y-q.visualPoint.y)>=7.6f)
         }
         val edge=layoutLegacyWorldSites(WorldPoint(0f,0f),listOf(WorldMapSite("a",1,1,"gold"),WorldMapSite("b",3,3,"iron")))
         check(edge.all{it.visualPoint.x>=2.5f&&it.visualPoint.y>=6.5f})
+    }
+    suite("24 projected headings in 15-degree steps, including the exact reverse") {
+        for(i in 0 until 24){val a=Math.toRadians(i*15.0);val dx=kotlin.math.sin(a).toFloat();val dy=-kotlin.math.cos(a).toFloat()
+            check(motionHeading(dx,dy)==i);check(motionHeading(-dx,-dy)==(i+12)%24)
+            for(delta in listOf(-7.49,7.49)){val t=Math.toRadians(i*15.0+delta);check(motionHeading(kotlin.math.sin(t).toFloat(),-kotlin.math.cos(t).toFloat())==i)}
+        }
+        check(motionHeading(0f,0f)==0);check(motionHeading(Float.NaN,0f)==0)
+    }
+    suite("atlas cells are unique, bounded, and all 216 poses reachable") {
+        val cells=(0 until 24).flatMap{h->(0..8).map{f->motionCell(h,f)}}
+        check(cells.toSet().size==216);check(cells.all{it.atlas in 0..2&&it.row in 0..7&&it.column in 0..8});check(motionCell(-1,99)==MotionCell(2,8,7))
+    }
+    suite("elapsed-time gait loops and collection uses a planted idle pose") {
+        val t=CaravanTimeline(1000L,6000L,12000L,18000L)
+        for(i in 0..7){val now=1000L+i*100L;check(caravanMotionPose(t,t.at(now),now,5)==MotionPose(5,i,false))}
+        check(caravanMotionPose(t,t.at(1800L),1800L,5)==MotionPose(5,0,false))
+        check(caravanMotionPose(t,t.at(6500L),6500L,5)==MotionPose(5,8,false))
+        for(i in 0..11){val now=10800L+i*100L;check(caravanMotionPose(t,t.at(now),now,5)==MotionPose((5+i)%24,i%8,true))}
+        check(caravanMotionPose(t,t.at(12000L),12000L,5)==MotionPose(17,0,false))
+        check(caravanMotionPose(t,t.at(12500L),12500L,5)==MotionPose(17,5,false))
+        check(caravanMotionPose(t,t.at(18000L),18000L,5)==MotionPose(17,8,false))
+    }
+    suite("fixed cart frame anchor, equal scale, and no per-heading stretching") {
+        for(z in listOf(.55f,1f,2.8f)){val p=WorldProjection(400,800,WorldCameraPose(500f,500f,z));val a=p.screen(505f,505f);val box=cartMotionRect(a,p.factor);near(box.width,box.height);near(box.top+box.height*.69f,a.y);near(box.width,p.factor*5.5f);near(p.verticalFactor/p.factor,.58f)}
+    }
+    suite("resource approach remains on the same world point through zoom and pan") {
+        val a=WorldProjection(400,800,WorldCameraPose(500f,500f,1f));val b=WorldProjection(400,800,WorldCameraPose(504f,502f,2.8f));fun approach(p:WorldProjection):WorldPoint{val x=resourceApproach(p.screen(500f,500f),p.screen(515f,510f),p.factor);return p.world(x.x,x.y)}
+        val x=approach(a);val y=approach(b);near(x.x,y.x);near(x.y,y.y);check(x.x<515f&&x.y<510f);check(resourceApproach(WorldPoint(1f,1f),WorldPoint(1f,1f),1f)==WorldPoint(1f,1f))
+    }
+    suite("curved turnaround and return lane are continuous at phase boundaries") {
+        val t=CaravanTimeline(1000L,6000L,12000L,18000L);val home=WorldPoint(100f,100f);val dest=WorldPoint(300f,100f)
+        fun at(ms:Long)=caravanScenePose(home,dest,8f,t,t.at(ms),ms)
+        check(at(1000L).point==home);check(at(6000L).point==dest);check(at(10799L).point==dest);check(at(10800L).point==dest)
+        check(at(10800L).motion.heading==6);check(at(11400L).motion.heading==12);check(at(12000L).motion.heading==18)
+        check(at(11400L).point.x>dest.x&&at(11400L).point.y>dest.y)
+        fun gap(a:WorldPoint,b:WorldPoint)=kotlin.math.hypot(a.x-b.x,a.y-b.y)
+        check(gap(at(11999L).point,at(12000L).point)<.1f);check(gap(at(17999L).point,at(18000L).point)<.1f);check(at(18000L).point==home)
+        check(at(9000L).motion.frame==WorldMotionArt.IDLE_FRAME);check(at(11500L).motion.frame!=WorldMotionArt.IDLE_FRAME)
+    }
+    suite("curved route preserves world anchor across zoom, pan and resize") {
+        val t=CaravanTimeline(1000L,6000L,12000L,18000L)
+        val a=WorldProjection(400,800,WorldCameraPose(500f,500f,1f));val b=WorldProjection(800,1200,WorldCameraPose(490f,505f,2.8f))
+        fun at(p:WorldProjection,ms:Long):WorldPoint {val h=p.screen(500f,500f);val d=resourceApproach(h,p.screen(518f,510f),p.factor);val pt=caravanScenePose(h,d,p.factor,t,t.at(ms),ms).point;return p.world(pt.x,pt.y)}
+        for(ms in listOf(1000L,3000L,9000L,11400L,12000L,14000L,18000L)){val x=at(a,ms);val y=at(b,ms);near(x.x,y.x);near(x.y,y.y)}
     }
     println("$count presentation suites passed.")
 }

@@ -1,0 +1,33 @@
+v0.5.19 local validation, baseline v0.5.18
+PASS world-screen inverse on portrait/tablet/foldable
+PASS pinch zoom retains world point under fingers
+PASS moving pinch midpoint remains anchored
+PASS pan bounds and zoom limits
+PASS camera center stable after resize
+PASS three caravan phases and exact completion
+PASS legacy one-minute and longer caravan collection
+PASS clock before departure and malformed zero-length intervals safe
+PASS phase progression is continuous and total progress monotonic
+PASS royal header regions inside fitted art without intersecting
+PASS net resource yield uses actual supply and complete round trip
+PASS ground texture and site anchor remain identical through every zoom
+PASS castle and resource sizes scale by exactly the same factor as ground
+PASS all eight independent cart directions and exact return direction
+PASS direction art keeps its aspect and normalized length
+PASS route interpolation ends at exact projected site on return and departure
+PASS legacy node visual footprints are stable and preserve canonical positions
+PASS 24 projected headings in 15-degree steps, including the exact reverse
+PASS atlas cells are unique, bounded, and all 216 poses reachable
+PASS elapsed-time gait loops and collection uses a planted idle pose
+PASS fixed cart frame anchor, equal scale, and no per-heading stretching
+PASS resource approach remains on the same world point through zoom and pan
+PASS curved turnaround and return lane are continuous at phase boundaries
+PASS curved route preserves world anchor across zoom, pan and resize
+24 presentation suites passed.
+PASS Kotlin PSI syntax WorldPresentation.kt
+PASS Kotlin PSI syntax WorldSceneView.kt
+PASS Kotlin PSI syntax OfflineWorldMap.kt
+PASS 216 transparent 160x160 frames, all 9 poses distinct per heading, no alpha pixels at any cell border. Three 1440x1280 lossless WebP atlases. Source render preview verified visually: east/right, west/left.
+PASS periodic flat sand texture. Decoded WebP edge deltas recorded in local asset check.
+No backend, production MainActivity, billing, ads, library, saved game or economic rules changed. Android SDK absent: no actual Android compilation or device test. Preview files derived from actual art and equivalent projection math, not APK screenshots. Exact competitor camera not measured. Existing 2D city art camera not known.
+PASS 116/116 drawable references exist.
