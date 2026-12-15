@@ -1,7 +1,7 @@
 // Original, historically inspired civic works. Game values are provisional, not historical statistics.
 import type {State,Resources} from './engine';
 import type {Property} from './strategy';
-import type {Research} from './catalog';
+import type {Research, Building} from './catalog';
 type Benefit=Property|'STORAGE'|'TRADE';
 type Definition={castle:number;branch:Research;basic:number;cost:Resources;seconds:number;property:Benefit;bonus:number;requires?:Heritage};
 export const HERITAGE={
@@ -18,5 +18,5 @@ export const heritageLevel=(s:State,id:Heritage)=>s.heritage?.[id]??0;
 export function heritageBonus(s:State,property:Benefit){let value=0;for(const id of Object.keys(HERITAGE) as Heritage[]){const d:Definition=HERITAGE[id];if(d.property===property)value+=heritageLevel(s,id)*d.bonus;}return value;}
 export function heritageQuote(s:State,id:Heritage){const d:Definition=HERITAGE[id],level=heritageLevel(s,id)+1;if(level>4)return null;const n=level*level;return {level,castle:d.castle+(level-1)*4,branch:d.branch,basicLevel:d.basic+level-1,requires:d.requires??null,requiresLevel:d.requires?level:0,resources:{wheat:d.cost.wheat*n,iron:d.cost.iron*n,gold:d.cost.gold*n},durationMs:d.seconds*1000*n};}
 export function heritageView(s:State){const busy=s.jobs.some(j=>j.kind==='HERITAGE');return (Object.keys(HERITAGE) as Heritage[]).map(id=>{const d:Definition=HERITAGE[id],level=heritageLevel(s,id),next=heritageQuote(s,id);const job=s.jobs.find(j=>j.kind==='HERITAGE'&&j.target===id);return {id,level,property:d.property,bonus:level*d.bonus,next,active:!!job,endsAtMs:job?.endsAtMs??0,eligible:!!next&&!busy&&s.buildings.CASTLE>=next.castle&&s.research[next.branch]>=next.basicLevel&&(!next.requires||heritageLevel(s,next.requires)>=next.requiresLevel)};});}
-export function storageCapacity(s:State,level:number){return Math.floor(level*5000*(100+heritageBonus(s,'STORAGE'))/100);}
+export function storageCapacity(s:State,level:number,building?:Building){return Math.floor(level*5000*(100+heritageBonus(s,'STORAGE')+8*(building?s.hazm?.[building]??0:0))/100);}
 export function deliveryDuration(s:State,base:number){return Math.max(1000,Math.ceil(base*100/(100+heritageBonus(s,'TRADE'))/1000)*1000);}
