@@ -40,3 +40,9 @@ export function resourceSite(home:Home,node:ResourceNode,castle:number,inn:numbe
  const base=expeditionQuote(home,node.id);
  return {...node,roundTripMs:base?.roundTripMs??null,travelMs:base?.travelMs??null,caravans:base?(Object.keys(CARAVANS) as CaravanMode[]).map(mode=>caravanQuote(home,node.id,mode,castle,inn)!):[]};
 }
+
+// Civilian fleet slots: preserve single-trip saves and freeze existing journey terms.
+import type {State} from './engine';
+export function activeExpeditions(s:State){return [...(s.expedition?[s.expedition]:[]),...(s.extraExpeditions??[])];}
+export function caravanCapacity(s:State){const castle=s.buildings.CASTLE,inn=s.heritage?.CARAVANSERAI??0;return castle>=22&&inn>=4?3:castle>=12&&inn>=2?2:1;}
+export function caravanFleetView(s:State){const active=activeExpeditions(s);return {capacity:caravanCapacity(s),active:active.length,occupiedNodes:active.map(e=>e.nodeId),slots:[{castle:1,inn:0},{castle:12,inn:2},{castle:22,inn:4}]};}
