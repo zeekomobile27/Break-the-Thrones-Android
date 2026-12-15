@@ -1,0 +1,27 @@
+v0.5.18 local validation. Baseline v0.5.17.
+PASS world-screen inverse on portrait/tablet/foldable
+PASS pinch zoom retains world point under fingers
+PASS moving pinch midpoint remains anchored
+PASS pan bounds and zoom limits
+PASS camera center stable after resize
+PASS three caravan phases and exact completion
+PASS legacy one-minute and longer caravan collection
+PASS clock before departure and malformed zero-length intervals safe
+PASS phase progression is continuous and total progress monotonic
+PASS royal header regions inside fitted art without intersecting
+PASS net resource yield uses actual supply and complete round trip
+PASS ground texture and site anchor remain identical through every zoom
+PASS castle and resource sizes scale by exactly the same factor as ground
+PASS all eight independent cart directions and exact return direction
+PASS direction art keeps its aspect and normalized length
+PASS route interpolation ends at exact projected site on return and departure
+PASS legacy node visual footprints are stable and preserve canonical positions
+17 presentation suites passed.
+WorldPresentation.kt: 0 PSI syntax errors
+WorldSceneView.kt: 0 PSI syntax errors
+OfflineWorldMap.kt: 0 PSI syntax errors
+OfflineStrategyActivity.kt: 0 PSI syntax errors
+Drawable references: 125/125
+New WebP assets: 13/13
+Periodic texture mean RGB edge deltas: 1.161, 1.164
+No backend, billing, ad, Firebase, signing, engine, or original production city changes. Android SDK unavailable; no full APK build/device rendering/instrumentation. Preview JPG generated from source assets and equivalent math, not an Android screenshot. Eight directional sprites are static frames, not gait animation. Exact competitor camera not measured.
