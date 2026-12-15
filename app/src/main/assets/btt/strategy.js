@@ -628,15 +628,42 @@ function castleSeconds(target) { for (let i = 1; i < exports.CASTLE_TIME_ANCHORS
     if (target <= b)
         return Math.ceil(x * (y / x) ** ((target - a) / (b - a)));
 } return 1814400; }
-function prerequisites(b, target) { if (b !== 'CASTLE')
-    return { buildings: { CASTLE: target }, research: 0, medals: 0 }; const level = Math.max(1, target - 2); const buildings = {}; if (target >= 3)
-    buildings.FARM_1 = level; if (target >= 4)
-    buildings.MINE_1 = level; if (target >= 5)
-    buildings.ROYAL_CAMP = level; if (target >= 10) {
-    buildings.GOLD_1 = level;
-    buildings.ARCHERY_RANGE = level;
-} if (target >= 15)
-    buildings.HOSPITAL = level; return { buildings, research: target >= 10 ? Math.floor(target / 2) : 0, medals: target >= 15 ? 1 : 0 }; }
+// All dependency edges descend in (level, castle-first order); no circular lock.
+const BUILDING_SUPPORT = {
+    FARM_1: ['MINE_1', 'ROYAL_CAMP'], MINE_1: ['FARM_1', 'GOLD_1'], GOLD_1: ['MINE_1', 'FARM_1'],
+    BARRACKS_1: ['FARM_1', 'HOSPITAL'], BARRACKS_2: ['MINE_1', 'ROYAL_CAMP'],
+    ARCHERY_RANGE: ['BARRACKS_1', 'MINE_1'], HOSPITAL: ['FARM_1', 'GOLD_1'], ROYAL_CAMP: ['BARRACKS_1', 'HOSPITAL']
+};
+function prerequisites(b, target) {
+    const buildings = {};
+    if (b !== 'CASTLE') {
+        buildings.CASTLE = target;
+        const [first, second] = BUILDING_SUPPORT[b];
+        if (target >= 3)
+            buildings[first] = target - 1;
+        if (target >= 10)
+            buildings[second] = target - 2;
+        return { buildings, research: 0, medals: 0 };
+    }
+    const level = Math.max(1, target - 2);
+    if (target >= 3)
+        buildings.FARM_1 = level;
+    if (target >= 4)
+        buildings.MINE_1 = level;
+    if (target >= 5)
+        buildings.ROYAL_CAMP = level;
+    if (target >= 6)
+        buildings.BARRACKS_1 = level;
+    if (target >= 8)
+        buildings.BARRACKS_2 = level;
+    if (target >= 10) {
+        buildings.GOLD_1 = level;
+        buildings.ARCHERY_RANGE = level;
+    }
+    if (target >= 12)
+        buildings.HOSPITAL = level;
+    return { buildings, research: target >= 10 ? Math.floor(target / 2) : 0, medals: target >= 15 ? 1 : 0 };
+}
 function troopStats(t, tier) { const [attack, defense, health, speed, load] = exports.TROOP_BASE_STATS[t], n = tier - 1; return { attack: Math.round(attack * 1.22 ** n), defense: Math.round(defense * 1.22 ** n), health: Math.round(health * 1.22 ** n), speed, load: Math.round(load * 1.12 ** n), power: Math.round(catalog_1.TROOPS[t][4] * 1.26 ** n) }; }
 function vipLevel(points) { return exports.VIP_THRESHOLDS.filter(p => p <= points).length; }
 // Read-only progression and tool eligibility. The reducer uses the same scope rules.
@@ -759,7 +786,6 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
-exports.developmentView = developmentView;
 const court_1 = require("./court");
 const heritage_1 = require("./heritage");
 const civic_1 = require("./civic");
@@ -805,8 +831,14 @@ const freshLevels = () => ({ ECONOMY: 0, CONSTRUCTION: 0, TRAINING: 0 });
 function initialState(now = 0) { return { schemaVersion: 2, ruleset: catalog_1.RULESET, revision: 0, resources: { wheat: 10000, iron: 10000, gold: 5000 }, buildings: { CASTLE: 1, FARM_1: 1, MINE_1: 1, GOLD_1: 1, BARRACKS_1: 1, BARRACKS_2: 1, HOSPITAL: 1, ARCHERY_RANGE: 1, ROYAL_CAMP: 1 }, jobs: [], production: { atMs: now, pending: zero(), remainder: zero() }, troops: {}, commander: { level: 1, xp: 0, skills: freshLevels(), points: 0 }, heroes: Object.fromEntries(catalog_1.HERO_SHARDS.map((_, i) => [String(i + 1), { level: 1, stars: i === 0 ? 1 : 0, shards: 0, xp: 0, unlocked: i === 0, skill: 0 }])), weapons: Object.fromEntries([1, 2, 3, 4].map(i => [String(i), { level: 1, owned: false }])), equippedHero: 0, equippedWeapon: 0, skins: ['DEFAULT'], activeSkin: 'DEFAULT', research: freshLevels(), inventory: Object.fromEntries(Object.keys(catalog_1.ITEMS).map(k => [k, 0])), shieldUntilMs: 0, vip: { points: 0, activeUntilMs: 0 }, completionLog: [], activities: (0, activities_1.freshActivities)() }; }
 // Only previous isolated demo snapshots can be migrated; never import Android or production balances.
 function migrate(raw, now) { const old = raw; need(old && typeof old === 'object', 'INVALID_STATE'); if (old.schemaVersion === 2) {
-    if (old.ruleset === catalog_1.RULESET)
+    if (old.ruleset === catalog_1.RULESET) {
+        if (Object.hasOwn(old, 'developmentTargets')) {
+            const n = structuredClone(old);
+            delete n.developmentTargets;
+            return n;
+        }
         return old;
+    }
     need(old.ruleset === 'gdd-0.1-economy-demo', 'UNSUPPORTED_RULESET');
     const n = structuredClone(old);
     n.ruleset = catalog_1.RULESET;
@@ -973,14 +1005,6 @@ function settle(state, now) { if (!state.jobs.some(j => j.endsAtMs <= now) && !(
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).sort().join(',') === ['type', ...names].sort().join(','), 'INVALID_ACTION_FIELDS'); }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
-    case 'SET_DEVELOPMENT_TARGET':
-        fields(a, ['building', 'level']);
-        need((0, exports.isBuilding)(a.building) && int(a.level, 0, 30), 'INVALID_DEVELOPMENT_TARGET');
-        break;
-    case 'PRIORITIZE_DEVELOPMENT_TARGET':
-        fields(a, ['building']);
-        need((0, exports.isBuilding)(a.building), 'INVALID_BUILDING');
-        break;
     case 'SET_ROYAL_TITLE':
         fields(a, ['title']);
         need((0, court_1.isTitle)(a.title), 'INVALID_TITLE');
@@ -1179,25 +1203,6 @@ function applyAction(state, raw, id, now) {
     now = Math.max(now, s.production.atMs);
     const balanceBefore = { ...s.resources };
     switch (a.type) {
-        case 'SET_DEVELOPMENT_TARGET': {
-            const b = a.building, l = a.level;
-            need(l === 0 || l > s.buildings[b], 'TARGET_NOT_ABOVE_LEVEL');
-            const list = s.developmentTargets ?? [];
-            const old = list.findIndex(t => t.building === b);
-            if (l === 0)
-                s.developmentTargets = list.filter(t => t.building !== b);
-            else if (old >= 0)
-                s.developmentTargets = list.map(t => t.building === b ? { building: b, level: l } : t);
-            else
-                s.developmentTargets = [...list, { building: b, level: l }];
-            break;
-        }
-        case 'PRIORITIZE_DEVELOPMENT_TARGET': {
-            const b = a.building, list = s.developmentTargets ?? [], target = list.find(t => t.building === b);
-            need(target, 'DEVELOPMENT_TARGET_NOT_FOUND');
-            s.developmentTargets = [target, ...list.filter(t => t.building !== b)];
-            break;
-        }
         case 'SET_ROYAL_TITLE': {
             const title = a.title;
             need(title === 'NONE' || (0, court_1.titleView)(s).entries.some(t => t.id === title && t.unlocked), 'TITLE_LOCKED');
@@ -1695,87 +1700,28 @@ function administrationView(state, now) {
         if (KEYS.some(k => deficit[k] > 0))
             blockers.push('INSUFFICIENT_RESOURCES');
         const durationMs = Math.max(1000, Math.ceil(q.durationMs * 100 / speed(base, 'BUILD', building, time) / 1000) * 1000);
-        return { building, level, nextLevel: level + 1, cost: q.cost, requirements: req, deficit, afterCollection, durationMs, running, ready: blockers.length === 0, blockers };
+        const requirementsStatus = Object.entries(req.buildings).map(([key, required]) => ({ building: key, required, current: base.buildings[key], met: base.buildings[key] >= required }));
+        const unlocks = Object.keys(catalog_1.BUILDINGS).filter(key => key !== building && base.buildings[key] < 30).flatMap(key => {
+            const needed = (0, strategy_1.prerequisites)(key, base.buildings[key] + 1).buildings[building];
+            return needed === level + 1 ? [{ building: key, nextLevel: base.buildings[key] + 1 }] : [];
+        });
+        // Compare only the immediate level's permanent building effects, without spending or changing saved state.
+        const effects = [{ key: 'POWER', current: level * level * 50, next: (level + 1) * (level + 1) * 50 }];
+        const prod = production.find(p => p.building === building);
+        if (prod) {
+            effects.push({ key: 'PRODUCTION', current: prod.perHour, next: prod.perHour * (level + 1) / level }, { key: 'STORAGE', current: prod.capacity, next: (0, heritage_1.storageCapacity)(base, level + 1) });
+        }
+        if (building === 'ROYAL_CAMP') {
+            const future = { ...base, buildings: { ...base.buildings, ROYAL_CAMP: level + 1 } };
+            effects.push({ key: 'CAMP', current: (0, strategy_1.camp)(base, time).capacity, next: (0, strategy_1.camp)(future, time).capacity });
+        }
+        if (building === 'HOSPITAL')
+            effects.push({ key: 'HEAL_BATCH', current: level * 500, next: (level + 1) * 500 });
+        if (building === 'CASTLE')
+            effects.push({ key: 'BUILDING_CAP', current: level, next: level + 1 });
+        return { building, level, nextLevel: level + 1, cost: q.cost, requirements: req, requirementsStatus, unlocks, effects, deficit, afterCollection, durationMs, running, ready: blockers.length === 0, blockers };
     });
     return { asOfMs: time, production, forecasts, buildings, activeJobs: base.jobs.length, constructionEndsAtMs: buildingJob?.endsAtMs ?? 0 };
-}
-/** Dependency-ordered construction roadmap, derived from actual saved targets. No automatic spending.
- * Running jobs count as committed work, but readiness is checked against the current settled state. */
-function developmentView(state, now) {
-    const base = structuredClone(state);
-    advance(base, now);
-    const time = base.production.atMs;
-    const levels = { ...base.buildings };
-    let research = base.research.CONSTRUCTION;
-    const running = base.jobs.filter(j => j.kind === 'BUILD' || (j.kind === 'RESEARCH' && j.target === 'CONSTRUCTION'));
-    for (const j of running) {
-        if (j.kind === 'BUILD' && (0, exports.isBuilding)(j.target))
-            levels[j.target]++;
-        else
-            research++;
-    }
-    const steps = [];
-    const visiting = new Set();
-    function build(b, target) {
-        while (levels[b] < target) {
-            const level = levels[b] + 1, key = b + ':' + level;
-            need(!visiting.has(key), 'DEVELOPMENT_DEPENDENCY_CYCLE');
-            visiting.add(key);
-            const req = (0, strategy_1.prerequisites)(b, level);
-            for (const [dep, l] of Object.entries(req.buildings))
-                build(dep, l);
-            study(req.research);
-            const q = quote(b, levels[b]);
-            steps.push({ kind: 'BUILD', target: b, fromLevel: levels[b], toLevel: level, cost: q.cost, durationMs: q.durationMs, medals: req.medals, action: { type: 'UPGRADE_BUILDING', building: b } });
-            levels[b]++;
-            visiting.delete(key);
-        }
-    }
-    function study(target) { while (research < target) {
-        build('CASTLE', research + 1);
-        const q = researchQuote(research);
-        steps.push({ kind: 'RESEARCH', target: 'CONSTRUCTION', fromLevel: research, toLevel: research + 1, cost: q.cost, durationMs: q.durationMs, medals: 0, action: { type: 'RESEARCH', branch: 'CONSTRUCTION' } });
-        research++;
-    } }
-    const targets = (base.developmentTargets ?? []).map(t => ({ building: t.building, level: t.level, current: base.buildings[t.building], complete: base.buildings[t.building] >= t.level }));
-    for (const t of targets)
-        build(t.building, t.level);
-    const total = zero(), deficit = zero(), afterCollection = zero();
-    let medals = 0, baseDurationMs = 0;
-    for (const step of steps) {
-        for (const k of KEYS)
-            total[k] += step.cost[k];
-        medals += step.medals;
-        baseDurationMs += step.durationMs;
-    }
-    for (const k of KEYS) {
-        deficit[k] = Math.max(0, total[k] - base.resources[k]);
-        afterCollection[k] = Math.max(0, deficit[k] - base.production.pending[k]);
-    }
-    const first = steps[0];
-    let next = null;
-    if (first) {
-        let blocker = null, ready = false, durationMs = first.durationMs;
-        // Prevent a queued level from being mistaken for the same building's next level.
-        const current = first.kind === 'BUILD' ? base.buildings[first.target] : base.research.CONSTRUCTION;
-        if (current !== first.fromLevel)
-            blocker = 'WAITING_FOR_COMPLETION';
-        else
-            try {
-                const q = applyAction(base, first.action, 'development-preview-only', time);
-                const j = q.jobs.find(j => j.id === 'development-preview-only');
-                need(j, 'STATE_INCONSISTENT');
-                ready = true;
-                durationMs = j.endsAtMs - j.startsAtMs;
-            }
-            catch (err) {
-                if (!(err instanceof GameError))
-                    throw err;
-                blocker = err.reason;
-            }
-        next = { ...first, ready, blocker, effectiveDurationMs: durationMs };
-    }
-    return { targets, steps, next, total, deficit, afterCollection, medals, medalDeficit: Math.max(0, medals - base.inventory.DEVELOPMENT_MEDAL), baseDurationMs, running, complete: targets.length > 0 && targets.every(t => t.complete), asOfMs: time };
 }
 
 }}, cache={};
@@ -1787,6 +1733,6 @@ let state=q.state===null?e.initialState(now):e.migrate(q.state,now);if(!state.ho
 if(q.method==='preview'){if(p.isPractice(q.action)){const base=e.settle(state,t), next=p.practice(base,q.action);const balanceDelta=Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.resources[k]-base.resources[k]]));const itemDelta=Object.fromEntries(Object.keys(next.inventory).map(k=>[k,next.inventory[k]-base.inventory[k]]).filter(([,v])=>v!==0));return {ok:true,result:{balanceDelta,itemDelta,projected:s.derived(next,t),job:null}};}return {ok:true,result:e.previewAction(state,q.action,t)};}
 if(q.method==='execute'){if(state.revision!==q.revision)throw Error('REVISION_CONFLICT');state=p.isPractice(q.action)?p.practice(e.settle(state,t),q.action,q.id,t):e.applyAction(state,q.action,q.id,t);}
 else if(q.method==='sync')state=e.settle(state,t);else throw Error('INVALID_METHOD');
-return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),administration:e.administrationView(state,t),development:e.developmentView(state,t),practiceGuild:p.guildView(state),localNodes:(()=>{const list=[];for(let y=Math.max(0,Math.floor(state.home.y/32)-2);y<=Math.min(31,Math.floor(state.home.y/32)+2);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-2);x<=Math.min(31,Math.floor(state.home.x/32)+2);x++)for(const n of w.nodes(x,y)){const q=w.expeditionQuote(state.home,n.id);if(q)list.push(w.resourceSite(state.home,n,state.buildings.CASTLE,state.heritage?.CARAVANSERAI??0));}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
+return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),administration:e.administrationView(state,t),practiceGuild:p.guildView(state),localNodes:(()=>{const list=[];for(let y=Math.max(0,Math.floor(state.home.y/32)-2);y<=Math.min(31,Math.floor(state.home.y/32)+2);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-2);x<=Math.min(31,Math.floor(state.home.x/32)+2);x++)for(const n of w.nodes(x,y)){const q=w.expeditionQuote(state.home,n.id);if(q)list.push(w.resourceSite(state.home,n,state.buildings.CASTLE,state.heritage?.CARAVANSERAI??0));}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
 }catch(err){return {ok:false,error:String(err.reason||err.message||err)};}};
 })(typeof globalThis==='undefined'?window:globalThis);
