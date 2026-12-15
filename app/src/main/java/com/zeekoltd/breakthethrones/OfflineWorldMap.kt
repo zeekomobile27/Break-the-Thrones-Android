@@ -6,7 +6,8 @@ import org.json.JSONObject
 /** Adapter only: production can supply WorldMapSite/WorldMapJourney without a WebView or JSON. */
 internal class OfflineWorldMap(
     context: Context, home: JSONObject, nodes: List<JSONObject>, expedition: JSONObject?,
-    clock: () -> Long = { System.currentTimeMillis() }, onSites: (List<String>) -> Unit = {}
+    clock: () -> Long = { System.currentTimeMillis() }, resourceNames:Map<String,String> = emptyMap(),
+    onHome:()->Unit = {}, onSites: (List<String>) -> Unit = {}
 ) : WorldSceneView(context,
     WorldPoint(home.optInt("x",500).coerceIn(0,999).toFloat(), home.optInt("y",500).coerceIn(0,999).toFloat()),
     layoutLegacyWorldSites(WorldPoint(home.optInt("x",500).coerceIn(0,999).toFloat(),home.optInt("y",500).coerceIn(0,999).toFloat()),nodes.mapNotNull { n ->
@@ -16,4 +17,4 @@ internal class OfflineWorldMap(
     expedition?.let { e ->
         val x=e.optInt("x",-1);val y=e.optInt("y",-1)
         if(x in 0..999 && y in 0..999) WorldMapJourney(WorldPoint(x.toFloat(),y.toFloat()),CaravanTimeline(e.optLong("startsAtMs"),e.optLong("arrivesAtMs"),e.optLong("gatherEndsAtMs",e.optLong("arrivesAtMs")+60000L),e.optLong("endsAtMs"))) else null
-    }, clock, onSites)
+    }, clock, resourceNames, onHome, onSites)

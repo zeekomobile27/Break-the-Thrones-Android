@@ -14,7 +14,7 @@ internal object WorldSceneScale {
     const val MAX_ZOOM = 2.8f
     // Orthographic ground foreshortening: sin(35.45°), same as the cart render.
     const val GROUND_Y = .58f
-    const val TEXTURE_UNITS = 96f
+    const val TEXTURE_UNITS = 48f
     const val CASTLE_WIDTH = 9f
     const val SITE_WIDTH = 4.1f
     const val CART_LENGTH = 4.1f
@@ -52,6 +52,12 @@ internal fun worldSpriteRect(point:WorldPoint,factor:Float,worldWidth:Float,aspe
     val w=worldWidth*factor;val h=w*aspect
     return WorldSpriteRect(point.x-w/2f,point.y-h*anchor,point.x+w/2f,point.y+h*(1f-anchor))
 }
+/** Map a touch to the exact bitmap pixel. Transparent sprite corners are not occupied. */
+internal fun spritePixel(box:WorldSpriteRect,x:Float,y:Float,w:Int,h:Int):Pair<Int,Int>? {
+    if(w<=0||h<=0||box.width<=0f||box.height<=0f||!x.isFinite()||!y.isFinite()||!box.contains(x,y))return null
+    return ((x-box.left)/box.width*w).toInt().coerceIn(0,w-1) to ((y-box.top)/box.height*h).toInt().coerceIn(0,h-1)
+}
+internal fun overlaps(a:WorldSpriteRect,b:WorldSpriteRect):Boolean=a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top
 internal enum class WorldHeading { N, NE, E, SE, S, SW, W, NW;
     fun opposite()=entries[(ordinal+4)%8]
 }
@@ -150,19 +156,54 @@ internal data class WorldMapSite(val id:String,val x:Int,val y:Int,val resource:
  * production should reserve real footprints when allocating world coordinates. Never mutate node IDs,
  * canonical coordinates, travel times or resource amounts. The renderer uses these anchors for taps and paths.
  */
+/** Stable world-space seed, independent of camera, resource filter and draw order. */
+internal fun worldSeed(x:Int,y:Int,salt:Int):Int {
+    var h=x*73856093 xor y*19349663 xor salt*83492791
+    h=h xor (h ushr 16);h*=0x45d9f3b;h=h xor (h ushr 16)
+    return h and Int.MAX_VALUE
+}
 internal fun layoutLegacyWorldSites(home:WorldPoint,sites:List<WorldMapSite>):List<WorldMapSite>{
-    val offsets=(-14..14).flatMap{dy->(-14..14).map{dx->WorldPoint(dx.toFloat(),dy.toFloat())}}
-        .sortedWith(compareBy<WorldPoint>{it.x*it.x+it.y*it.y}.thenBy{it.y}.thenBy{it.x})
     val placed=mutableListOf<WorldMapSite>()
+    val offsets=(-22..22).flatMap{dy->(-22..22).map{dx->WorldPoint(dx.toFloat(),dy.toFloat())}}
+        .sortedWith(compareBy<WorldPoint>{it.x*it.x+it.y*it.y}.thenBy{it.y}.thenBy{it.x})
     for(site in sites.distinctBy{it.id}.sortedBy{it.id}){
-        val point=offsets.asSequence().map{WorldPoint(site.x+it.x,site.y+it.y)}.firstOrNull{q->
-            q.x in 2.5f..996.5f && q.y in 6.5f..996.5f &&
-                (kotlin.math.abs(q.x-home.x)>=7.2f || kotlin.math.abs(q.y-home.y)>=14.4f) &&
-                placed.none{p->kotlin.math.abs(q.x-p.visualPoint.x)<4.8f && kotlin.math.abs(q.y-p.visualPoint.y)<7.6f}
-        } ?: WorldPoint(site.x.toFloat(),site.y.toFloat())
+        // Scatter the three legacy nodes within their sector instead of drawing identical triples.
+        val sx=site.x/32*32;val sy=site.y/32*32;val salt=site.id.hashCode()
+        val preferred=WorldPoint((sx+5+worldSeed(site.x,site.y,salt)%23).toFloat().coerceIn(2.5f,996.5f),(sy+7+worldSeed(site.y,site.x,salt xor 71)%19).toFloat().coerceIn(6.5f,996.5f))
+        fun fits(q:WorldPoint)=q.x in 2.5f..996.5f && q.y in 6.5f..996.5f &&
+            (kotlin.math.abs(q.x-home.x)>=7.2f || kotlin.math.abs(q.y-home.y)>=14.4f) &&
+            placed.none{p->kotlin.math.abs(q.x-p.visualPoint.x)<7.0f && kotlin.math.abs(q.y-p.visualPoint.y)<10.0f}
+        val point=offsets.asSequence().map{WorldPoint(preferred.x+it.x,preferred.y+it.y)}.firstOrNull(::fits)
+            ?: offsets.asSequence().map{WorldPoint(site.x+it.x,site.y+it.y)}.firstOrNull(::fits)
+            ?: WorldPoint(site.x.toFloat(),site.y.toFloat())
         placed.add(site.copy(visualPoint=point))
     }
     return placed
+}
+/** Normalized base silhouettes traced against the four existing city illustrations.
+ * The contact polygon belongs to the sprite rectangle, not a freestanding ellipse. */
+internal fun groundFootprint(kind:String):List<WorldPoint> = when(kind){
+    "castle" -> listOf(WorldPoint(.02f,.78f),WorldPoint(.15f,.70f),WorldPoint(.50f,.61f),WorldPoint(.85f,.70f),WorldPoint(.98f,.78f),WorldPoint(.86f,.86f),WorldPoint(.66f,.96f),WorldPoint(.60f,.993f),WorldPoint(.39f,.993f),WorldPoint(.17f,.90f))
+    "wheat" -> listOf(WorldPoint(.015f,.73f),WorldPoint(.49f,.53f),WorldPoint(.985f,.72f),WorldPoint(.50f,.991f))
+    "iron" -> listOf(WorldPoint(.015f,.77f),WorldPoint(.49f,.56f),WorldPoint(.985f,.77f),WorldPoint(.49f,.99f))
+    else -> listOf(WorldPoint(.015f,.76f),WorldPoint(.49f,.55f),WorldPoint(.985f,.76f),WorldPoint(.50f,.99f))
+}
+internal fun contactPolygon(box:WorldSpriteRect,kind:String):List<WorldPoint> = groundFootprint(kind).map{WorldPoint(box.left+it.x*box.width,box.top+it.y*box.height)}
+internal data class GroundDecoration(val point:WorldPoint,val art:Int,val size:Float)
+/** Sparse details are fixed to the ground; exclude footprints even when a resource filter hides them. */
+internal fun groundDecorations(left:Float,top:Float,right:Float,bottom:Float,home:WorldPoint,sites:List<WorldMapSite>):List<GroundDecoration>{
+    val cell=9f
+    fun index(v:Float)=kotlin.math.floor(v/cell).toInt().coerceIn(-1,112)
+    val result=mutableListOf<GroundDecoration>()
+    for(y in index(top-4f)..index(bottom+4f))for(x in index(left-4f)..index(right+4f)){
+        val h=worldSeed(x,y,5020);if(h%100>=36)continue
+        val p=WorldPoint(x*cell+1.5f+worldSeed(x,y,12)%600/100f,y*cell+1.5f+worldSeed(x,y,21)%600/100f)
+        if(p.x !in 0f..999f || p.y !in 0f..999f)continue
+        if(kotlin.math.abs(p.x-home.x)<8f&&kotlin.math.abs(p.y-home.y)<13f)continue
+        if(sites.any{kotlin.math.abs(p.x-it.visualPoint.x)<4.2f&&kotlin.math.abs(p.y-it.visualPoint.y)<6.8f})continue
+        result.add(GroundDecoration(p,worldSeed(x,y,33)%4,1.2f+worldSeed(x,y,52)%80/100f))
+    }
+    return result
 }
 internal data class WorldMapJourney(val target:WorldPoint,val timeline:CaravanTimeline)
 internal enum class CaravanPhase { OUTBOUND, GATHERING, RETURNING, COMPLETE }

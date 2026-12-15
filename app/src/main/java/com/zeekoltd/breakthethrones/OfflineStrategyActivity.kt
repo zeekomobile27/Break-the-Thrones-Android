@@ -379,7 +379,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(5),dp(5),dp(5),dp(8)) }
         root.addView(column, FrameLayout.LayoutParams(-1,-1))
         val header = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        column.addView(header, LinearLayout.LayoutParams(-1,dp(70)))
+        column.addView(header, LinearLayout.LayoutParams(-1,dp(if(fullMap)56 else 70)))
         header.addView(ImageView(this).apply { setImageResource(R.drawable.btt_royal_header); scaleType = ImageView.ScaleType.FIT_CENTER; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, FrameLayout.LayoutParams(-1,-1))
         val overlay = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
         header.addView(overlay,FrameLayout.LayoutParams(-1,-1))
@@ -427,18 +427,20 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
         help.safeClick { Toast.makeText(this,tr("هذه معاينة محلية؛ لا اتصال بحسابات اللاعبين الآخرين.","Local preview; no connection to other players."),Toast.LENGTH_LONG).show() }
         if(fullMap && extra!=null){
-            val rail=android.widget.HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false;isFillViewport=false}
+            // Fixed equal-width primary actions. Secondary actions use the More menu.
             val actions=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
-            rail.addView(actions,FrameLayout.LayoutParams(-2,-2))
             for((i,entry) in entries.withIndex()){
-                val button=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;background=royalTileBackground();setPadding(dp(3),dp(4),dp(3),dp(4));isFocusable=true}
-                val art=rowIcons.getOrNull(i)?.takeIf{it!=0}?:actionArt(entry.first,title)
-                button.addView(ImageView(this).apply{setImageResource(art);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(dp(32),dp(32)))
-                button.addView(storeLabel(entry.first,10f,true).apply{maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,dp(28)))
-                actions.addView(button,LinearLayout.LayoutParams(dp(76),-2).apply{setMargins(dp(2),dp(3),dp(2),dp(3))})
+                val button=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;background=royalTileBackground();setPadding(dp(2),dp(3),dp(2),dp(3));isFocusable=true;contentDescription=entry.first}
+                val art=rowIcons.getOrNull(i)?.takeIf{it!=0} ?: actionArt(entry.first,title)
+                button.addView(ImageView(this).apply{setImageResource(art);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(dp(26),dp(26)))
+                button.addView(androidx.appcompat.widget.AppCompatTextView(this).apply{
+                    text=entry.first;setTextColor(0xFFFFE6AD.toInt());gravity=Gravity.CENTER;maxLines=2;includeFontPadding=false
+                    androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this,8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+                },LinearLayout.LayoutParams(-1,dp(26)))
+                actions.addView(button,LinearLayout.LayoutParams(0,dp(58),1f).apply{setMargins(dp(1),dp(2),dp(1),dp(2))})
                 button.safeClick{d.dismiss();entry.second()}
             }
-            column.addView(rail,LinearLayout.LayoutParams(-1,-2))
+            column.addView(actions,LinearLayout.LayoutParams(-1,-2))
         } else if(tileMenu) {
             var pairRow:LinearLayout?=null
             for((i,entry) in entries.withIndex()) {
@@ -549,15 +551,16 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val list=(0 until nodes.length()).mapNotNull { nodes.optJSONObject(it) }.filter { it.has("id") && it.has("x") && it.has("y") && it.has("roundTripMs") && it.has("amount") && it.has("resource") }
         val active=snap.state.optJSONObject("expedition")
         val entries=mutableListOf<Pair<String,()->Unit>>()
-        entries.add(tr("تحديث", "Refresh") to { refresh { showWorld() } })
-        if(active!=null)entries.add(tr("القافلة الجارية", "Active caravan") to { showExpedition() })
-        entries.add(tr("مواقع الموارد", "Resources") to { showResourceDirectory(list) })
-        entries.add(tr("تحديات العالم", "World challenges") to { showAdventures() })
-        entries.add(tr("التجارة", "Trade") to { showTrade() })
-        entries.add(tr("العمليات", "Operations") to { showOperations() })
-        entries.add(tr("سجل الرحلات", "Journal") to { showExpeditionJournal() })
-        entries.add(tr("العمران", "Civic works") to { showHeritage() })
-        val map=OfflineWorldMap(this,home,list,active,{snap.serverMs+SystemClock.elapsedRealtime()-snap.receivedElapsedMs}) { ids ->
+        val arts=mutableListOf<Int>()
+        fun add(name:String,art:Int,run:()->Unit){entries.add(name to run);arts.add(art)}
+        add(tr("تحديث", "Refresh"),R.drawable.btt_art_operations){refresh { showWorld() }}
+        add(tr("الموارد", "Resources"),R.drawable.btt_art_supply_wheat){showResourceDirectory(list)}
+        if(active!=null)add(tr("القافلة", "Caravan"),R.drawable.btt_art_caravan){showExpedition()}
+        else add(tr("الأطلس", "Atlas"),R.drawable.btt_art_world){showAdventures()}
+        add(tr("التجارة", "Trade"),R.drawable.btt_art_trade){showTrade()}
+        add(tr("المزيد", "More"),R.drawable.btt_art_governance){showWorldTools()}
+        val names=listOf("wheat","iron","gold").associateWith{resourceName(it)}
+        val map=OfflineWorldMap(this,home,list,active,{snap.serverMs+SystemClock.elapsedRealtime()-snap.receivedElapsedMs},names,{activeDialog?.dismiss()}) { ids ->
             safeUi("map site") {
                 val selected=list.filter{it.optString("id") in ids}
                 if(selected.size==1)showCaravanOptions(selected.first()) else if(selected.isNotEmpty())showResourceDirectory(selected)
@@ -565,8 +568,12 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
         map.restoreCamera(worldCamera,worldResourceFilter){pose,filter->worldCamera=pose;worldResourceFilter=filter}
         val status=if(active==null)tr("اختر موقعًا من الخريطة", "Choose a site on the map") else tr("قافلة في الطريق", "Caravan in progress")
-        royalChoices(tr("خريطة المملكة", "Kingdom map"),entries,detail="(${home.optInt("x")}, ${home.optInt("y")}) • $status",extra=worldMapPanel(map),fullMap=true)
+        royalChoices(tr("خريطة المملكة", "Kingdom map"),entries,detail=status,extra=worldMapPanel(map),rowIcons=arts,fullMap=true)
         worldDialog=activeDialog
+    }
+    private fun showWorldTools(){
+        val rows=listOf(tr("أطلس المملكة","Kingdom atlas") to {showAdventures()},tr("مركز العمليات","Operations") to {showOperations()},tr("سجل الرحلات","Journey journal") to {showExpeditionJournal()},tr("ديوان العمران","Civic works") to {showHeritage()})
+        royalChoices(tr("شؤون العالم","World services"),rows,rowIcons=listOf(R.drawable.btt_art_world,R.drawable.btt_art_operations,R.drawable.btt_art_mail,R.drawable.btt_art_project),tileMenu=true,backTo={showWorld()})
     }
     private fun worldMapPanel(map:OfflineWorldMap):View {
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
@@ -574,8 +581,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val tools=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER }
         fun button(row:LinearLayout,label:String,art:Int,click:()->Unit):TextView {
             val v=TextView(this).apply {
-                text=label; textSize=11f; gravity=Gravity.CENTER; setTextColor(0xFFFFE6AD.toInt()); setBackgroundResource(R.drawable.hall_panel); minHeight=dp(44); isFocusable=true
-                if(art!=0) { val drawable=androidx.appcompat.content.res.AppCompatResources.getDrawable(this@OfflineStrategyActivity,art); drawable?.setBounds(0,0,dp(22),dp(22)); setCompoundDrawables(null,drawable,null,null) }
+                text=label; textSize=11f; gravity=Gravity.CENTER; setTextColor(0xFFFFE6AD.toInt()); setBackgroundResource(R.drawable.hall_panel); minHeight=dp(38); includeFontPadding=false; maxLines=1; isFocusable=true
+                if(art!=0) { val drawable=androidx.appcompat.content.res.AppCompatResources.getDrawable(this@OfflineStrategyActivity,art); drawable?.setBounds(0,0,dp(19),dp(19)); setCompoundDrawables(null,drawable,null,null) }
                 safeClick { if(row===filters){for(i in 0 until row.childCount)row.getChildAt(i).alpha=.65f;alpha=1f};click() }
             }
             row.addView(v,LinearLayout.LayoutParams(0,-2,1f).apply { setMargins(dp(2),dp(2),dp(2),dp(2)) });return v
