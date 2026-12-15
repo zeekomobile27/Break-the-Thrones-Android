@@ -754,6 +754,7 @@ exports.parseAction = parseAction;
 exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
+exports.administrationView = administrationView;
 const court_1 = require("./court");
 const heritage_1 = require("./heritage");
 const civic_1 = require("./civic");
@@ -998,6 +999,10 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         break;
     case 'COLLECT':
         fields(a, []);
+        break;
+    case 'COLLECT_RESOURCE':
+        fields(a, ['resource']);
+        need(KEYS.includes(a.resource), 'INVALID_RESOURCE');
         break;
     case 'SET_FORMATION_UNIT':
         fields(a, ['slot', 'troop', 'tier', 'amount']);
@@ -1254,10 +1259,17 @@ function applyAction(state, raw, id, now) {
             break;
         }
         case 'COLLECT':
-            (0, activities_1.count)(s.activities ?? (s.activities = (0, activities_1.freshActivities)()), 'collect', KEYS.reduce((n, k) => n + s.production.pending[k], 0), now);
-            add(s, s.production.pending);
-            s.production.pending = zero();
+        case 'COLLECT_RESOURCE': {
+            const keys = a.type === 'COLLECT' ? KEYS : [a.resource];
+            const collected = zero();
+            for (const k of keys)
+                collected[k] = s.production.pending[k];
+            add(s, collected);
+            (0, activities_1.count)(s.activities ?? (s.activities = (0, activities_1.freshActivities)()), 'collect', KEYS.reduce((n, k) => n + collected[k], 0), now);
+            for (const k of keys)
+                s.production.pending[k] = 0;
             break;
+        }
         case 'SET_FORMATION_UNIT': {
             const f = (0, formations_1.getFormation)(s, a.slot), key = `${a.troop}:${a.tier}`, n = a.amount;
             need(n <= (s.troops[key]?.available ?? 0), 'NOT_ENOUGH_AVAILABLE');
@@ -1593,6 +1605,48 @@ function previewAction(state, raw, now) {
     const heroShardDelta = Object.fromEntries(Object.keys(projected.heroes).map(k => [k, projected.heroes[k].shards - baseline.heroes[k].shards]).filter(([, v]) => v !== 0));
     return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_1.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost } : null };
 }
+/** Read-only council projections. All settlement is performed on disposable copies.
+ * No automatic collection, spending, grants or changes to player state. */
+function administrationView(state, now) {
+    const base = structuredClone(state);
+    advance(base, now);
+    const time = base.production.atMs;
+    const m = (0, strategy_1.modifiers)(base, time).totals;
+    const production = KEYS.map((resource, i) => {
+        const building = ['FARM_1', 'MINE_1', 'GOLD_1'][i], level = base.buildings[building];
+        const bonus = m[['WHEAT', 'IRON', 'GOLD'][i]], rate = (i === 2 ? 150 : 300) * level * (100 + bonus);
+        const capacity = (0, heritage_1.storageCapacity)(base, level), pending = base.production.pending[resource];
+        const fullInMs = Math.max(0, Math.ceil(((capacity - pending) * 360000000 - base.production.remainder[resource]) / rate));
+        return { resource, building, level, balance: base.resources[resource], pending, capacity, bonus, perHour: rate / 100, fullInMs };
+    });
+    const forecasts = [1, 6, 24].map(hours => { const future = structuredClone(base); advance(future, time + hours * 3600000); return { hours, atMs: future.production.atMs, balance: future.resources, pending: future.production.pending, completed: base.jobs.filter(j => j.endsAtMs <= future.production.atMs).length }; });
+    const buildingJob = base.jobs.find(j => j.kind === 'BUILD');
+    const buildings = Object.keys(catalog_1.BUILDINGS).map(building => {
+        const level = base.buildings[building], running = buildingJob?.target === building ? buildingJob : null;
+        if (level >= 30)
+            return { building, level, nextLevel: null, running, ready: false, blockers: ['LEVEL_LIMIT'] };
+        const q = quote(building, level), req = (0, strategy_1.prerequisites)(building, level + 1), blockers = [];
+        for (const [key, required] of Object.entries(req.buildings))
+            if (base.buildings[key] < required)
+                blockers.push('BUILDING_REQUIREMENT:' + key + ':' + required);
+        if (base.research.CONSTRUCTION < req.research)
+            blockers.push('RESEARCH_REQUIREMENTS');
+        if (base.inventory.DEVELOPMENT_MEDAL < req.medals)
+            blockers.push('MEDAL_REQUIRED');
+        if (buildingJob)
+            blockers.push('QUEUE_BUSY');
+        const deficit = zero(), afterCollection = zero();
+        for (const k of KEYS) {
+            deficit[k] = Math.max(0, q.cost[k] - base.resources[k]);
+            afterCollection[k] = Math.max(0, deficit[k] - base.production.pending[k]);
+        }
+        if (KEYS.some(k => deficit[k] > 0))
+            blockers.push('INSUFFICIENT_RESOURCES');
+        const durationMs = Math.max(1000, Math.ceil(q.durationMs * 100 / speed(base, 'BUILD', building, time) / 1000) * 1000);
+        return { building, level, nextLevel: level + 1, cost: q.cost, requirements: req, deficit, afterCollection, durationMs, running, ready: blockers.length === 0, blockers };
+    });
+    return { asOfMs: time, production, forecasts, buildings, activeJobs: base.jobs.length, constructionEndsAtMs: buildingJob?.endsAtMs ?? 0 };
+}
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
@@ -1603,6 +1657,6 @@ let state=q.state===null?e.initialState(now):e.migrate(q.state,now);if(!state.ho
 if(q.method==='preview'){if(p.isPractice(q.action)){const base=e.settle(state,t), next=p.practice(base,q.action);const balanceDelta=Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.resources[k]-base.resources[k]]));const itemDelta=Object.fromEntries(Object.keys(next.inventory).map(k=>[k,next.inventory[k]-base.inventory[k]]).filter(([,v])=>v!==0));return {ok:true,result:{balanceDelta,itemDelta,projected:s.derived(next,t),job:null}};}return {ok:true,result:e.previewAction(state,q.action,t)};}
 if(q.method==='execute'){if(state.revision!==q.revision)throw Error('REVISION_CONFLICT');state=p.isPractice(q.action)?p.practice(e.settle(state,t),q.action):e.applyAction(state,q.action,q.id,t);}
 else if(q.method==='sync')state=e.settle(state,t);else throw Error('INVALID_METHOD');
-return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),practiceGuild:p.guildView(state),localNodes:(()=>{const list=[];for(let y=Math.max(0,Math.floor(state.home.y/32)-2);y<=Math.min(31,Math.floor(state.home.y/32)+2);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-2);x<=Math.min(31,Math.floor(state.home.x/32)+2);x++)for(const n of w.nodes(x,y)){const q=w.expeditionQuote(state.home,n.id);if(q)list.push(w.resourceSite(state.home,n,state.buildings.CASTLE,state.heritage?.CARAVANSERAI??0));}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
+return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),administration:e.administrationView(state,t),practiceGuild:p.guildView(state),localNodes:(()=>{const list=[];for(let y=Math.max(0,Math.floor(state.home.y/32)-2);y<=Math.min(31,Math.floor(state.home.y/32)+2);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-2);x<=Math.min(31,Math.floor(state.home.x/32)+2);x++)for(const n of w.nodes(x,y)){const q=w.expeditionQuote(state.home,n.id);if(q)list.push(w.resourceSite(state.home,n,state.buildings.CASTLE,state.heritage?.CARAVANSERAI??0));}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
 }catch(err){return {ok:false,error:String(err.reason||err.message||err)};}};
 })(typeof globalThis==='undefined'?window:globalThis);
