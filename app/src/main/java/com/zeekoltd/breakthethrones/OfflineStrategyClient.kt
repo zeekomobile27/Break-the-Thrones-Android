@@ -50,42 +50,78 @@ class OfflineStrategyClient(context: Context) : StrategyGateway {
     @Synchronized override fun openProfile(): String = "offline-preview"
     @Synchronized override fun snapshot(): StrategySnapshot? = current?.let { it.copy(state = JSONObject(it.state.toString()), derived = JSONObject(it.derived.toString())) }
     private fun clock(): Long = maxOf(System.currentTimeMillis(), current?.let { it.serverMs + (SystemClock.elapsedRealtime() - it.receivedElapsedMs) } ?: 0L, prefs.getLong("clock", 0L))
-    private fun request(method: String): JSONObject = JSONObject().put("method", method).put("now", clock()).put("state", current?.state ?: prefs.getString("state", null)?.let { JSONObject(it) } ?: JSONObject.NULL)
-    @Synchronized override fun sync(): StrategySnapshot { check(pending == null); accept(call(request("sync"))); return requireNotNull(snapshot()) }
-    @Synchronized override fun catalog(): JSONObject = call(request("catalog"))
-    @Synchronized override fun preview(action: JSONObject): JSONObject { check(pending == null); return call(request("preview").put("action", action)) }
+    // Compare the exact stored state and pending operation before every commit. An old
+    // Activity must never overwrite a more recent snapshot or clear another instance's request.
+    private fun request(method: String, encoded: String?): JSONObject = JSONObject().put("method", method).put("now", clock()).put("state", encoded?.let { JSONObject(it) } ?: JSONObject.NULL)
+    private fun storedState(): String? = prefs.getString("state", null)
+    private fun storedPending(): JSONObject? = prefs.getString("pending", null)?.let { JSONObject(it) }
+    private fun ensureCurrent(encoded: String?) {
+        if (current == null || current?.state?.toString() != encoded) throw StrategyApiError("ABORTED", "LOCAL_STATE_CHANGED")
+    }
+    @Synchronized override fun sync(): StrategySnapshot {
+        val base = synchronized(storageLock) {
+            if (closed) throw IOException("ENGINE_CLOSED")
+            if (prefs.contains("pending")) throw IOException("LOCAL_OPERATION_PENDING")
+            storedState()
+        }
+        accept(call(request("sync", base)), base, null)
+        return requireNotNull(snapshot())
+    }
+    @Synchronized override fun catalog(): JSONObject = call(request("catalog", null))
+    @Synchronized override fun preview(action: JSONObject): JSONObject {
+        val base = synchronized(storageLock) {
+            if (prefs.contains("pending")) throw IOException("LOCAL_OPERATION_PENDING")
+            storedState().also { ensureCurrent(it) }
+        }
+        return call(request("preview", base).put("action", action))
+    }
     @Synchronized override fun execute(action: JSONObject): JSONObject {
-        check(pending == null)
-        val q = request("execute").put("id", UUID.randomUUID().toString()).put("revision", requireNotNull(current).revision).put("action", JSONObject(action.toString()))
         synchronized(storageLock) {
             if (closed) throw IOException("ENGINE_CLOSED")
             if (prefs.contains("pending")) throw IOException("LOCAL_OPERATION_PENDING")
+            val base = storedState(); ensureCurrent(base)
+            val q = request("execute", base).put("id", UUID.randomUUID().toString()).put("revision", requireNotNull(current).revision).put("action", JSONObject(action.toString()))
             if (!prefs.edit().putString("pending", q.toString()).commit()) throw IOException("LOCAL_SAVE_FAILED")
+            pending = q
         }
-        pending = q
         return retryPending()
     }
-    @Synchronized override fun hasPending(): Boolean = pending != null
+    @Synchronized override fun hasPending(): Boolean = synchronized(storageLock) { pending = storedPending(); pending != null }
     @Synchronized override fun retryPending(): JSONObject {
-        val q = requireNotNull(pending)
-        try { val result = call(q); accept(result, clearPending = true); pending = null; return result }
+        val (q, base) = synchronized(storageLock) {
+            val request = storedPending() ?: throw StrategyApiError("ABORTED", "LOCAL_OPERATION_CHANGED")
+            val encoded = storedState()
+            // Revision and serialized state must both still identify the accepted baseline.
+            if (encoded == null || JSONObject(encoded).getLong("revision") != request.getLong("revision") || JSONObject(encoded).toString() != request.getJSONObject("state").toString()) {
+                throw StrategyApiError("ABORTED", "LOCAL_STATE_CHANGED")
+            }
+            request to encoded
+        }
+        val id = q.getString("id")
+        try { val result = call(q); accept(result, base, id); pending = null; return result }
         catch(e: StrategyApiError) {
+            // Only an engine rejection may discard the matching pending operation. A CAS
+            // conflict means another instance owns the new state; never touch its journal.
+            if (e.status == "ABORTED") throw e
             synchronized(storageLock) {
                 if (closed) throw IOException("ENGINE_CLOSED", e)
+                if (storedState() != base || storedPending()?.optString("id") != id) throw StrategyApiError("ABORTED", "LOCAL_OPERATION_CHANGED")
                 if (!prefs.edit().remove("pending").commit()) throw IOException("LOCAL_SAVE_FAILED", e)
             }
             pending = null; throw e
         }
     }
-    private fun accept(result: JSONObject, clearPending: Boolean = false) = synchronized(storageLock) {
+    private fun accept(result: JSONObject, expectedState: String?, operationId: String?) = synchronized(storageLock) {
         if (closed) throw IOException("ENGINE_CLOSED")
+        if (storedState() != expectedState || storedPending()?.optString("id") != operationId) throw StrategyApiError("ABORTED", "LOCAL_STATE_CHANGED")
         val state = result.getJSONObject("state"); val time = result.getLong("serverTimeMs")
         check(state.getInt("schemaVersion") == 2)
-        check(state.getLong("revision") >= (current?.revision ?: 0L))
+        val previous = expectedState?.let { JSONObject(it).getLong("revision") } ?: 0L
+        check(state.getLong("revision") >= previous)
         val encoded = state.toString()
-        if (clearPending || prefs.getString("state", null) != encoded || time > prefs.getLong("clock", 0L)) {
-            val edit = prefs.edit().putString("state", encoded).putLong("clock", time)
-            if (clearPending) edit.remove("pending")
+        if (operationId != null || expectedState != encoded || time > prefs.getLong("clock", 0L)) {
+            val edit = prefs.edit().putString("state", encoded).putLong("clock", maxOf(time, prefs.getLong("clock", 0L)))
+            if (operationId != null) edit.remove("pending")
             if (!edit.commit()) throw IOException("LOCAL_SAVE_FAILED")
         }
         current = StrategySnapshot(state, time, SystemClock.elapsedRealtime(), result.getJSONObject("derived"))
