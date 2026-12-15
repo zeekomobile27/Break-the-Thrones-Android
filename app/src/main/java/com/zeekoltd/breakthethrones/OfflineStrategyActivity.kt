@@ -1536,13 +1536,16 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val types = when(p.key) { "BARRACKS_1" -> listOf("INFANTRY"); "ARCHERY_RANGE" -> listOf("ARCHER"); else -> listOf("CAVALRY") }
         choices(tr("نوع الوحدة", "Unit type"), types.map { t -> troopName(t) to {
             val level = requireNotNull(snapshot).state.getJSONObject("buildings").getInt(p.key)
-            val maxTier = 1 + (level-1)/3
             val queueCapacity = when { level<5 -> 500; level<10 -> 1000; level<15 -> 2500; level<25 -> 5000; else -> 10000 }
             val free = requireNotNull(snapshot).derived.getJSONObject("camp").optLong("free").coerceIn(0,10000).toInt()
             val maxTrain = minOf(queueCapacity,free)
             val rows=requireNotNull(snapshot).derived.getJSONObject("troopCatalog").getJSONArray(t)
-            royalChoices(tr("درجات القوات", "Troop tiers"),(1..10).map { tier -> val stats=rows.getJSONObject(tier-1); "T$tier • ATK ${stats.getInt("attack")} • DEF ${stats.getInt("defense")} • HP ${stats.getInt("health")}\n"+if(tier<=maxTier) tr("متاح","Unlocked") else tr("يتطلب ثكنة ${1+3*(tier-1)}","Requires barracks ${1+3*(tier-1)}") }.mapIndexed { i, label -> label to { if(i+1>maxTier) Toast.makeText(this,tr("الدرجة مقفلة","Tier locked"),Toast.LENGTH_SHORT).show() else if(maxTrain==0) Toast.makeText(this,tr("المعسكر ممتلئ","Camp is full"),Toast.LENGTH_SHORT).show() else quantity("TRAIN",t,i+1,maxTrain) } })
+            royalChoices(tr("درجات القوات", "Troop tiers"),(1..10).map { tier -> val stats=rows.getJSONObject(tier-1); "T$tier • ATK ${stats.getInt("attack")} • DEF ${stats.getInt("defense")} • HP ${stats.getInt("health")}\n"+if(stats.optBoolean("unlocked")) tr("متاح","Unlocked") else tierRequirement(stats) }.mapIndexed { i, label -> label to { if(!rows.getJSONObject(i).optBoolean("unlocked")) Toast.makeText(this,tierRequirement(rows.getJSONObject(i)),Toast.LENGTH_LONG).show() else if(maxTrain==0) Toast.makeText(this,tr("المعسكر ممتلئ","Camp is full"),Toast.LENGTH_SHORT).show() else quantity("TRAIN",t,i+1,maxTrain) } })
         } })
+    }
+    private fun tierRequirement(stats:JSONObject):String {
+        val h=stats.optInt("requiredHazm");val l=stats.optInt("requiredNormal")
+        return if(h>0) tr("يتطلب الثكنة مستوى $l • حزم $h", "Requires barracks level $l • Hazm $h") else tr("يتطلب ثكنة مستوى $l", "Requires barracks level $l")
     }
     private fun quantity(type: String, troop: String, tier: Int, max: Int, toTier: Int? = null) {
         val edit = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; setText("1"); hint = "1–$max" }
@@ -1772,8 +1775,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
             if(n>0 || unit.getInt("wounded")>0) entries.add("${troopName(t)} T$tier • $n / ${unit.getInt("wounded")}" to {
                 if (n>0 && tier<10 && t!="SIEGE") {
                     val b=when(t){"INFANTRY"->"BARRACKS_1";"CAVALRY"->"BARRACKS_2";else->"ARCHERY_RANGE"}
-                    val l=s.getJSONObject("buildings").getInt(b);val required=1+3*tier;val highest=minOf(10,1+(l-1)/3)
-                    if(highest>tier)quantity("PROMOTE",t,tier,minOf(n,10000,l*500),highest) else Toast.makeText(this,tr("تتطلب الترقية ثكنة مستوى $required", "Promotion requires barracks level $required"),Toast.LENGTH_LONG).show()
+                    val l=s.getJSONObject("buildings").getInt(b);val catalog=snap.derived.getJSONObject("troopCatalog").getJSONArray(t)
+                    val highest=(1..10).lastOrNull{catalog.getJSONObject(it-1).optBoolean("unlocked")}?:0
+                    if(highest>tier)quantity("PROMOTE",t,tier,minOf(n,10000,l*500),highest) else Toast.makeText(this,tierRequirement(catalog.getJSONObject(tier)),Toast.LENGTH_LONG).show()
                 }
                 else Toast.makeText(this,tr("لا توجد ترقية متاحة", "No promotion available"),Toast.LENGTH_SHORT).show()
             })
@@ -1937,7 +1941,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     private fun councilBlocker(code:String):String=when {
         code.startsWith("BUILDING_REQUIREMENT:")->code.split(':').let{tr("يتطلب ${councilName(it[1])} مستوى ${it[2]}","Requires ${councilName(it[1])} level ${it[2]}")}
-        code=="RESEARCH_REQUIREMENTS"->tr("مستوى بحث البناء غير كافٍ","Construction research required")
+        code=="RESEARCH_REQUIREMENTS"->tr("مستوى البحث المطلوب غير كافٍ","Required research level not met")
         code=="MEDAL_REQUIRED"->tr("يلزم وسام تطوير","Development medal required")
         code=="QUEUE_BUSY"->tr("قائمة الأعمال مشغولة","Work queue busy")
         code=="WAITING_FOR_COMPLETION"->tr("بانتظار اكتمال العمل الجاري","Waiting for current work")
@@ -1977,6 +1981,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
         if(running!=null){card.addView(storeLabel(tr("المتبقي: ","Remaining: ")+timer(snap.remainingMs(running.optLong("endsAtMs")))));councilButton(card,tr("إدارة العملية","Manage operation")){showOperationDetail(running,councilName(key))}}
         if(q!=null){card.addView(storeLabel(tr("المستوى التالي: ","Next level: ")+q.optInt("target")));card.addView(storeLabel(councilResources(q.optJSONObject("cost"))));card.addView(storeLabel(tr("المدة الأساسية: ","Base duration: ")+timer(q.optLong("durationMs"))));card.addView(storeLabel(tr("إضافة خاصة بالمبنى قبل السقف: ","Building bonus before cap: ")+"${q.optInt("bonusPercent")}%"))
             for(r in councilArray(q,"requirements")){val k=r.optString("building");val required=r.optInt("normal");val h=r.optInt("hazm");val c=councilCard(panel,councilArt(k),councilName(k),"${r.optInt("currentNormal")} / $required • ${tr("حزم","Hazm")} ${r.optInt("currentHazm")} / $h",r.optBoolean("met"));if(!r.optBoolean("met")&&k!=key)councilButton(c,tr("عرض المبنى","View building")){showCouncilBuilding(k)}}
+            if(q.optInt("storageBonusPercent")>0)card.addView(storeLabel(tr("زيادة سعة المخزن من الحزم: ","Hazm storage bonus: ")+"${q.optInt("storageBonusPercent")}%"))
+            val research=q.optJSONObject("research");if(research!=null){val branch=research.optString("branch");val label=when(branch){"CONSTRUCTION"->tr("بحث البناء","Construction research");"ECONOMY"->tr("بحث الاقتصاد","Economy research");else->tr("بحث التدريب","Training research")};val researchCard=councilCard(panel,branchArt(branch),label,"${research.optInt("current")} / ${research.optInt("required")}",research.optBoolean("met"));if(!research.optBoolean("met"))councilButton(researchCard,tr("فتح الأبحاث","Open research")){showResearch()}}
+            card.addView(storeLabel(tr("الموارد الناقصة: ","Resource deficit: ")+councilResources(q.optJSONObject("deficit"))))
+            card.addView(storeLabel(tr("العجز بعد جمع الإنتاج: ","Deficit after collection: ")+councilResources(q.optJSONObject("afterCollection"))))
+            if(key in setOf("BARRACKS_1","BARRACKS_2","ARCHERY_RANGE") && q.optInt("target")==10)card.addView(storeLabel(tr("اكتمال هذه الترقية يفتح T10","Completion unlocks T10")))
             val needed=q.optInt("requiredRealm");val level=realm.optInt("level");val gate=councilCard(panel,R.drawable.btt_art_governance,tr("مستوى المملكة","Realm level"),"$level / $needed",level>=needed);councilButton(gate,tr("تقدم المملكة","Realm progression")){showRealmProgress()}
             val blockers=q.optJSONArray("blockers");if(blockers!=null)for(i in 0 until blockers.length())card.addView(storeLabel(councilBlocker(blockers.optString(i))))
             if(running==null)councilButton(card,tr("ترقية الحزم مستوى واحدًا","Upgrade one Hazm level"),q.optBoolean("ready")){quote(action("UPGRADE_HAZM","building" to key),councilName(key)){showHazm(key)}}
@@ -2051,7 +2060,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             val effects=councilArray(b,"effects")
             if(effects.isNotEmpty()){
                 val effectCard=councilCard(panel,councilArt(key),tr("فوائد المستوى التالي","Next level benefits"),tr("بالمزايا الحالية","With current bonuses"))
-                for(e in effects){val label=when(e.optString("key")){"POWER"->tr("قوة المبنى","Building power");"PRODUCTION"->tr("الإنتاج في الساعة","Production per hour");"STORAGE"->tr("سعة التخزين","Storage capacity");"CAMP"->tr("سعة المعسكر","Camp capacity");"HEAL_BATCH"->tr("سعة العلاج لكل دفعة","Healing per batch");"BUILDING_CAP"->tr("الحد الأعلى للمباني","Building level cap");else->e.optString("key")};effectCard.addView(storeLabel(label+": "+String.format(Locale.US,"%,.1f",e.optDouble("current"))+" → "+String.format(Locale.US,"%,.1f",e.optDouble("next"))))}
+                for(e in effects){val label=when(e.optString("key")){"POWER"->tr("قوة المبنى","Building power");"PRODUCTION"->tr("الإنتاج في الساعة","Production per hour");"STORAGE"->tr("سعة التخزين","Storage capacity");"CAMP"->tr("سعة المعسكر","Camp capacity");"TROOP_TIER"->tr("أعلى درجة جنود مفتوحة","Highest unlocked troop tier");"HEAL_BATCH"->tr("سعة العلاج لكل دفعة","Healing per batch");"BUILDING_CAP"->tr("الحد الأعلى للمباني","Building level cap");else->e.optString("key")};effectCard.addView(storeLabel(label+": "+String.format(Locale.US,"%,.1f",e.optDouble("current"))+" → "+String.format(Locale.US,"%,.1f",e.optDouble("next"))))}
             }
             panel.addView(storeLabel(tr("شروط ترقية المستوى التالي","Next level requirements"),16f,true))
             val requirements=councilArray(b,"requirementsStatus")
