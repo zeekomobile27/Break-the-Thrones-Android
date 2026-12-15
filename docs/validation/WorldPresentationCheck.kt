@@ -326,5 +326,51 @@ fun main(){
         val p=WorldProjection(360,700,WorldCameraPose(500f,500f,1f));val markers=landmarkMarkers(p,listOf(item),1f)
         check(landmarkRefreshDelay(markers,500L)==1000L);check(landmarkRefreshDelay(markers,1999L)==1L);check(landmarkRefreshDelay(markers,2000L)==null)
     }
+    suite("landmark sprites preserve authored world scale and anchor on all viewports") {
+        for(site in landmarks)for((w,h) in listOf(320 to 640,720 to 1280,1280 to 800,1080 to 2400))for(z in listOf(.55f,1f,1.35f,2.8f)){
+            val p=WorldProjection(w,h,WorldCameraPose(site.point.x,site.point.y,z))
+            val s=landmarkStructures(p,listOf(site)).single()
+            near(s.box.width/p.factor,LANDMARK_WORLD_WIDTH,.002f);near(s.box.width,s.box.height,.002f)
+            near((s.anchor.y-s.box.top)/s.box.height,LANDMARK_GROUND_ANCHOR,.002f)
+            val center=p.world(s.anchor.x,s.anchor.y);near(center.x,site.point.x);near(center.y,site.point.y)
+            check(spritePixel(s.box,s.anchor.x,s.anchor.y,512,512)==(256 to 368)||spritePixel(s.box,s.anchor.x,s.anchor.y,512,512)==(255 to 368))
+        }
+    }
+    suite("structures are culled and depth-sorted independent of input order") {
+        val p=WorldProjection(360,700,WorldCameraPose(500f,500f,1f))
+        val a=landmarks.first().copy(id="a",point=WorldPoint(500f,495f));val b=a.copy(id="b",point=WorldPoint(500f,505f));val off=a.copy(id="off",point=WorldPoint(950f,950f))
+        check(landmarkStructures(p,listOf(b,off,a,a)).map{it.landmark.id}==listOf("a","b"))
+    }
+    suite("world filter plates match drawn geometry and avoid nearby structure overlap") {
+        val p=WorldProjection(360,720,WorldCameraPose(500f,500f,1.35f))
+        val a=landmarks.first().copy(id="a",point=WorldPoint(500f,500f));val b=a.copy(id="b",point=WorldPoint(514f,481f),status=LandmarkStatus.ACTIVE)
+        val structures=landmarkStructures(p,listOf(a,b));val full=landmarkPlates(p,structures,1f,"a",true)
+        check(full.any{it.structure.landmark.id=="a"});check(full.all{it.box.left>=0f&&it.box.right<=360f&&it.box.bottom<=720f})
+        for(plate in full){val box=plate.box;check(landmarkPlateHit(full,(box.left+box.right)/2,(box.top+box.bottom)/2)?.id==plate.structure.landmark.id)}
+        val compact=landmarkPlates(p,structures,1f,null,false);check(compact.all{it.structure.landmark.status==LandmarkStatus.ACTIVE})
+        check(landmarkPlateHit(full,0f,0f)==null)
+    }
+    suite("landmark progress reads timestamps without changing settlement status") {
+        val a=landmarks.first().copy(status=LandmarkStatus.ACTIVE,startsAt=1000L,endsAt=5000L,awaitingLabel="Sync")
+        near(landmarkProgress(a,0L)!!,0f);near(landmarkProgress(a,3000L)!!,.5f);near(landmarkProgress(a,9000L)!!,1f)
+        check(landmarkStatusText(a,9000L){it.toString()}=="Sync")
+        check(landmarkProgress(a.copy(startsAt=-1L),2000L)==null)
+        check(landmarkProgress(a.copy(status=LandmarkStatus.OPEN),2000L)==null)
+        near(landmarkProgress(a.copy(status=LandmarkStatus.COMPLETE),2000L)!!,1f)
+    }
+    suite("visible active structures schedule refresh; expired or distant landmarks stop animation") {
+        val a=landmarks.first().copy(point=WorldPoint(500f,500f),status=LandmarkStatus.ACTIVE,startsAt=1000L,endsAt=5000L)
+        val p=WorldProjection(360,700,WorldCameraPose(500f,500f,1f))
+        val s=landmarkStructures(p,listOf(a));check(landmarkStructureDelay(s,1000L)==1000L);check(landmarkStructureDelay(s,4999L)==1L);check(landmarkStructureDelay(s,5000L)==null)
+        check(landmarkStructureDelay(landmarkStructures(p,listOf(a.copy(point=WorldPoint(999f,999f)))),1000L)==null)
+    }
+    suite("local and full atlas overview round-trip to the same world positions") {
+        for(home in listOf(WorldPoint(500f,500f),WorldPoint(0f,999f),WorldPoint(999f,0f)))for(local in listOf(false,true)){
+            val w=atlasWindow(home,local);val p=w.normalized(home)!!;val q=w.world(p.x,p.y)
+            near(q.x,home.x);near(q.y,home.y);check(w.left>=0f&&w.top>=0f&&w.left+w.span<=999f&&w.top+w.span<=999f)
+        }
+        val local=atlasWindow(WorldPoint(500f,500f),true);check(local.normalized(WorldPoint(1f,1f))==null)
+        for(site in landmarks)check(local.normalized(site.point)!=null)
+    }
     println("$count presentation suites passed.")
 }

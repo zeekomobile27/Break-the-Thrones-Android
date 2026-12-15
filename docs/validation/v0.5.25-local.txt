@@ -1,0 +1,192 @@
+BTT v0.5.25 — LOCAL VALIDATION
+Base: user's Break-the-Thrones-Android-main (3).zip, overlaid with exact v0.5.23-24 Cumulative Fix.
+This is not an Android APK build. No Android SDK/device/Firebase Emulator available.
+Kotlin renderer, overview and JSON adapter compiled against local test doubles (not official Android libraries). OfflineStrategyActivity syntax parsed, not fully type-checked against Android SDK.
+
+ENGINE, EMBEDDED JS, WORLD ATLAS
+PASS castle price and deadline
+PASS castle limit, queue, resources
+PASS production fractional precision, cap and collect
+PASS production changes exactly at upgrade completion
+PASS training, tier, capacity and separate barracks
+PASS heal consumes existing wounded only
+PASS skin prices, ownership and bonus
+PASS hero unlock, stars, level, equipment
+PASS equipment requires owned material and upgrades
+PASS research, commander and inventory
+PASS malformed inputs rejected
+PASS legacy demo migration keeps balance and job
+12 core suites passed.
+PASS world bounds, reserved nodes and unique probes
+PASS fixed milestone requires level and grants once
+PASS expedition deadline and single grant
+15 total core suites passed.
+PASS read-only preview matches actual execution and rejects locked action
+16 total core suites passed.
+PASS all castle anchors and monotonic schedule
+PASS building prerequisites and material gating
+PASS camp training reservations and independent archers
+PASS archer tiers independent; siege not enabled
+PASS promotion reserves existing units and never doubles count
+PASS cancel promotion restores units once and refunds half
+PASS VIP extends once per accepted request and production splits at expiry
+PASS hero experience, equipment refinement, equip and remove modifiers
+PASS daily supply fixed amounts, no client grant, no penalty for missed day
+PASS specialized speedups reject wrong queue and preserve inventory
+PASS old demo migration preserves deadlines and balances
+PASS preview is read only and derived power reconciles
+PASS virtual gold shop charges exact catalog price and previews item delta
+13 deep strategy suites passed.
+PASS weekly rewards survive rollover and cannot be claimed twice
+PASS weekly completion counted in actual completion week, not sync week
+PASS independent hero equipment persists and transfers uniquely
+PASS formation presets validate available units and capacity without duplication
+4 additional v0.5.4 suites passed.
+PASS royal chapters use actual counters, prerequisites, fixed rewards and single claims
+PASS expedition cancellation removes only matching job and gives no resources or progress
+2 additional v0.5.5 core suites passed.
+PASS journey prerequisites, pure preview, reservations and frozen score
+PASS journey serialization and completion return units exactly once and mail is claimed separately
+PASS parallel journeys prohibit reused heroes and reserve independent units; cancellation restores exactly once
+PASS decoration mastery preserves old prices and activates only equipped bonuses
+4 additional v0.5.6 core suites passed.
+PASS advanced academy requires castle and basic research, shares queue and applies only after completion
+PASS academy completion splits production at actual deadline and cancelled study grants no bonus
+2 additional academy suites passed (v0.5.6).
+PASS trade prerequisites, immutable quote and deadline, refund and no duplicate claim
+PASS independent delivery branches respect capacity and no generic acceleration
+PASS campaign baseline, chronological completions and sequential rewards
+PASS overflow rejects reward atomically and preserves entitlement
+4 additional civic suites passed (v0.5.7).
+PASS accepted version remains claimable after catalog retirement
+PASS repeatable delivery cooldown, cancel restoration, replay and save compatibility
+PASS recurring contracts are gated by prior founding offers and use fixed prices
+PASS heritage projects require castle, research and prior works; preview is read-only
+PASS heritage completion settles production at the actual boundary and survives save
+PASS granaries increase actual collection storage without changing existing resource balance
+PASS civic work cancellation refunds half, general speedup completes once, max level enforced
+PASS caravanserai shortens only newly accepted trade deliveries and persists older deadlines
+5 additional civic heritage suites passed (v0.5.9).
+PASS all 28 heritage levels can be completed with correct gates and bounded effects
+PASS late royal chapters use completed civic levels, research, delivered contracts and prior chapter
+PASS trade exposes missing requirements and affordability without altering price or balance
+PASS store catalog covers each existing item exactly once, skins and resources with fixed contents
+PASS every tool remains obtainable for earned gold with authoritative price and read-only quote
+PASS cash and ad catalog IDs never grant rewards through engine actions
+PASS court rewards enumerate existing entitlements without duplicate grants or state writes
+PASS court weekly backlog remains available after rollover and claims one at a time
+PASS all 12 royal titles gated by permanent earned progress, cosmetic and persisted
+PASS titles read real historical metrics across all progression branches
+PASS all 21 permanent goals use actual counters and preserve the original seven rewards
+PASS new permanent tiers preserve old claims and weekly rewards without resets
+PASS new collection milestone is credited only after collecting actual produced resources
+PASS VIP presentation matches authoritative benefits and all 15 thresholds
+PASS supply status follows UTC day, no duplicate or missed-day penalty
+PASS speedup listing matches all queue scopes and effective duration, no mutation
+PASS selected speedup consumes exactly one owned compatible item and finishes once
+PASS hero dossiers preserve state and expose accurate costs, XP and next stats
+PASS equipment dossier exposes matching upgrade and refinement requirements
+PASS direct equipment assignment does not switch active hero or duplicate ownership
+PASS max hero and equipment levels expose no invalid upgrade
+PASS caravan options require both castle and caravanserai; no client supplied price or cargo
+PASS merchant cargo is granted at return, once only; cancellation refunds supplies without cargo
+PASS old expedition snapshots remain valid and royal mode uses frozen cargo and time
+61 total deep strategy suites passed.
+PASS caravan fleet capacity follows both unlock prerequisites
+PASS fleet launches three distinct sites, rejects duplicates and capacity overflow
+PASS targeted cancellation refunds only selected cost and preserves other trips
+PASS serialized fleet settles in deadline order and pays each cargo exactly once
+PASS legacy single trip can be joined by new trip and returns without altered deadline
+66 total deep strategy suites passed (fleet included).
+PASS offline bundle: initial state, quote, execute, serialized restore, exact completion, no repeated completion, stale revision and catalog
+PASS local v0.5.3: legacy save without home, map, expedition settlement once, tier catalog, practice guild join/donation/reward, goal claims and replay rejection
+PASS goals from three actual completed upgrades; practice actions excluded from server parser
+PASS v0.5.4 offline bundle: persisted formation, untouched troop counts, weekly catalog and next-level requirements
+PASS v0.5.5 offline: legacy guild, project preview/payment/order/claim, serialization, royal chapter and cancellation
+PASS v0.5.6 offline: journey, reservation, return, mail claim, decoration mastery, previous progress
+PASS v0.5.6 offline academy: timed study activates modifier, serialized state
+PASS v0.5.7 offline contracts and campaigns: quote, payment, serialized settlement, completed upgrades, claim once
+PASS v0.5.8 offline: fixed quote, recurring cooldown, serialized restore, second delivery, duplicate claim rejected
+PASS v0.5.9 offline: heritage quote, exact deadline, serialized restore, modifier and single completion
+PASS v0.5.10 offline: late chapter gates and trade affordability are exposed in bundled engine
+PASS v0.5.11 offline: read-only commerce catalog, real-payment/ad grant rejection, existing gold purchase
+PASS v0.5.12 offline: direct reducer parity, reward source claim, persisted cosmetic title, lock rejection
+PASS v0.5.13 offline: all 21 goals, reducer parity, historical claims, new reward one time
+PASS v0.5.14 offline: VIP progression, speedup filtering, state parity, exact completion
+PASS v0.5.15 offline: dossier parity, explicit loadout, deterministic pending replay, stale revision rejection
+PASS v0.5.16 offline: resource site parity, selected cargo, exact cost, serialized return, cancellation and no duplicate grant
+PASS v0.5.23 offline: three concurrent caravans, selective cancellation, serialized settlement and direct engine parity
+PASS canonical atlas: 3072 nodes, 48 reachable, 3024 read-only, no grants or prices embedded
+
+PRESENTATION JVM
+PASS world-screen inverse on portrait/tablet/foldable
+PASS pinch zoom retains world point under fingers
+PASS moving pinch midpoint remains anchored
+PASS pan bounds and zoom limits
+PASS camera center stable after resize
+PASS three caravan phases and exact completion
+PASS legacy one-minute and longer caravan collection
+PASS clock before departure and malformed zero-length intervals safe
+PASS phase progression is continuous and total progress monotonic
+PASS royal header regions inside fitted art without intersecting
+PASS net resource yield uses actual supply and complete round trip
+PASS ground texture and site anchor remain identical through every zoom
+PASS castle and resource sizes scale by exactly the same factor as ground
+PASS all eight independent cart directions and exact return direction
+PASS direction art keeps its aspect and normalized length
+PASS route interpolation ends at exact projected site on return and departure
+PASS legacy node visual footprints are stable and preserve canonical positions
+PASS 24 projected headings in 15-degree steps, including the exact reverse
+PASS atlas cells are unique, bounded, and all 216 poses reachable
+PASS elapsed-time gait loops and collection uses a planted idle pose
+PASS fixed cart frame anchor, equal scale, and no per-heading stretching
+PASS resource approach remains on the same world point through zoom and pan
+PASS curved turnaround and return lane are continuous at phase boundaries
+PASS curved route preserves world anchor across zoom, pan and resize
+PASS building contacts are anchored to actual sprite bounds and scale with zoom
+PASS ground decoration is stable under viewport changes and outside occupied footprints
+PASS visual scatter avoids repetitive close triples without changing resource identity
+PASS touch pixels and label intersections honor rendered rectangles
+PASS atlas coordinate validation including Arabic and Persian digits
+PASS full atlas retains 3072 canonical nodes and every approved nearby visual anchor
+PASS spatial buckets equal brute force at edges and interior and return no duplicates
+PASS full-world positions do not overlap and remain unchanged under camera queries
+PASS remote realm navigation preserves zoom and uses real world limits
+PASS locating a caravan uses its current animated position and returns home at completion
+PASS ambient flocks deterministic and independent of camera order
+PASS bird flight continuous in world space and within realm
+PASS bird animation has independent wing phases and projected ground anchors
+PASS dust follows previous cart positions only while moving
+PASS glide decelerates with elapsed time and never overshoots bounds
+PASS following a caravan eases into safe region and keeps zoom
+PASS world animation cadence slows off-screen and stops when idle
+PASS independent caravan timelines keep positions and phases across camera changes
+PASS eight landmark display anchors are stable and avoid world sites
+PASS every landmark can be centered and hit precisely at varied screen sizes
+PASS landmark collision gives priority to active journey and keeps bounds
+PASS landmark countdown does not invent a completion or negative time
+PASS selected landmark remains visible despite a higher status neighbor
+PASS due landmark awaits settlement without claiming completion
+PASS landmark sprites preserve authored world scale and anchor on all viewports
+PASS structures are culled and depth-sorted independent of input order
+PASS world filter plates match drawn geometry and avoid nearby structure overlap
+PASS landmark progress reads timestamps without changing settlement status
+PASS visible active structures schedule refresh; expired or distant landmarks stop animation
+PASS local and full atlas overview round-trip to the same world positions
+54 presentation suites passed.
+
+KOTLIN PSI
+PASS Kotlin syntax: OfflineStrategyActivity.kt
+PASS Kotlin syntax: OfflineWorldMap.kt
+PASS Kotlin syntax: WorldSceneView.kt
+PASS Kotlin syntax: WorldLandmarks.kt
+PASS Kotlin syntax: WorldLandmarkArt.kt
+PASS Kotlin syntax: WorldAtlasOverviewView.kt
+PASS Kotlin syntax: WorldPresentationCheck.kt
+
+RENDERER AND ADAPTER TYPE CHECK
+PASS compilation with local Android/JSONObject doubles: WorldSceneView, WorldAtlasOverviewView, OfflineWorldMap, WorldLandmarkArt, WorldLandmarks, WorldPresentation, WorldSiteIndex, WorldAmbient.
+PASS 128 drawable references present in affected Kotlin files.
+PASS eight 512x512 RGBA WebP art assets decoded; non-empty alpha and all artwork inside canvas.
+PASS regenerated strategy.js and world-atlas.json byte-identical to input after compiling the core TypeScript modules.
+PASS git diff --check.

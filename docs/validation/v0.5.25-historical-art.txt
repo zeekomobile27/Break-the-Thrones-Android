@@ -1,0 +1,14 @@
+Historical art correction only
+Unchanged code files: 14/14 (byte-identical to cumulative v0.5.25)
+moon_garden (48, 81, 464, 477)
+crystal_cave (48, 107, 464, 477)
+phoenix_library (48, 79, 464, 477)
+dragon_sanctuary (48, 127, 464, 477)
+star_temple (48, 74, 464, 477)
+crown_archive (48, 92, 464, 477)
+celestial_gate (48, 80, 464, 477)
+eternal_atlas (48, 61, 464, 477)
+
+8/8 WebP RGBA 512x512; transparent margins and matching baseline verified.
+Generated 2D art: camera angle visually approximated, not calibrated.
+No APK build or device test performed.
