@@ -54,6 +54,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private var worldDialog:android.app.Dialog? = null
     private var worldCamera:WorldCameraPose? = null
     private var worldResourceFilter:String? = null
+    private var worldAtlas:WorldSiteIndex? = null
+    private var worldAtlasKey:String? = null // built on worker, read on main after completion
     private data class LiveWindow(val dialog:android.app.Dialog,val label:TextView,val deadline:Long,val reopen:()->Unit,val formatter:((Long)->String)?=null)
     private var liveWindow:LiveWindow?=null
     private val seenCompletions = mutableSetOf<String>()
@@ -239,8 +241,25 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 val catalog = client.catalog(); shopPrices = catalog.getJSONObject("goldShop"); commerceCatalog = catalog.getJSONObject("commerce")
             }
             if (client.hasPending()) client.retryPending()
-            client.sync()
+            val synced=client.sync()
+            prepareOfflineAtlas(synced)
+            synced
         }) { accept(it); after?.invoke() }
+    }
+    private fun prepareOfflineAtlas(snap:StrategySnapshot) {
+        val home=snap.state.optJSONObject("home") ?: return
+        val nodes=snap.derived.optJSONArray("localNodes") ?: return
+        val nearby=OfflineWorldAtlas.nearby((0 until nodes.length()).mapNotNull{nodes.optJSONObject(it)})
+        val x=home.optInt("x",500);val y=home.optInt("y",500)
+        val key="$x,$y:"+nearby.map{it.id}.sorted().joinToString(",")
+        if(worldAtlasKey==key&&worldAtlas!=null)return
+        worldAtlas=runCatching {
+            val catalog=OfflineWorldAtlas.read(applicationContext)
+            val canonical=catalog.associateBy{it.id}
+            check(nearby.all{canonical[it.id]==it})
+            fullPreviewAtlas(WorldPoint(x.toFloat(),y.toFloat()),nearby,catalog)
+        }.onFailure{android.util.Log.e("BTTWorldAtlas","Atlas unavailable; using nearby sites",it)}.getOrNull()
+        worldAtlasKey=key
     }
     private fun accept(state: StrategySnapshot) {
         val first = snapshot == null
@@ -553,35 +572,56 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val entries=mutableListOf<Pair<String,()->Unit>>()
         val arts=mutableListOf<Int>()
         fun add(name:String,art:Int,run:()->Unit){entries.add(name to run);arts.add(art)}
-        add(tr("تحديث", "Refresh"),R.drawable.btt_art_operations){refresh { showWorld() }}
+        add(tr("تحديث", "Refresh"),R.drawable.btt_art_operations){activeDialog?.dismiss();refresh { showWorld() }}
         add(tr("الموارد", "Resources"),R.drawable.btt_art_supply_wheat){showResourceDirectory(list)}
         if(active!=null)add(tr("القافلة", "Caravan"),R.drawable.btt_art_caravan){showExpedition()}
         else add(tr("الأطلس", "Atlas"),R.drawable.btt_art_world){showAdventures()}
         add(tr("التجارة", "Trade"),R.drawable.btt_art_trade){showTrade()}
         add(tr("المزيد", "More"),R.drawable.btt_art_governance){showWorldTools()}
         val names=listOf("wheat","iron","gold").associateWith{resourceName(it)}
-        val map=OfflineWorldMap(this,home,list,active,{snap.serverMs+SystemClock.elapsedRealtime()-snap.receivedElapsedMs},names,{activeDialog?.dismiss()}) { ids ->
+        val map=OfflineWorldMap(this,home,list,active,{snap.serverMs+SystemClock.elapsedRealtime()-snap.receivedElapsedMs},names,{activeDialog?.dismiss()},worldAtlas) { ids ->
             safeUi("map site") {
                 val selected=list.filter{it.optString("id") in ids}
-                if(selected.size==1)showCaravanOptions(selected.first()) else if(selected.isNotEmpty())showResourceDirectory(selected)
+                if(ids.size==1&&selected.size==1)showCaravanOptions(selected.first())
+                else if(ids.size==1)worldAtlas?.byId(ids.first())?.let{showDistantWorldSite(it)}
+                else {
+                    val rows=ids.mapNotNull{id->
+                        val n=selected.firstOrNull{it.optString("id")==id}
+                        val site=worldAtlas?.byId(id)
+                        when {
+                            n!=null -> (resourceName(n.optString("resource"))+" • ${n.optInt("x")}, ${n.optInt("y")}") to {showCaravanOptions(n)}
+                            site!=null -> (resourceName(site.resource)+" • ${site.x}, ${site.y}") to {showDistantWorldSite(site)}
+                            else -> null
+                        }
+                    }
+                    if(rows.isNotEmpty())royalChoices(tr("اختر الموقع","Choose site"),rows,backTo={showWorld()})
+                }
             }
         }
         map.restoreCamera(worldCamera,worldResourceFilter){pose,filter->worldCamera=pose;worldResourceFilter=filter}
-        val status=if(active==null)tr("اختر موقعًا من الخريطة", "Choose a site on the map") else tr("قافلة في الطريق", "Caravan in progress")
+        val status=when {
+            worldAtlas==null -> tr("الأطلس غير متاح • المواقع القريبة فقط","Atlas unavailable • nearby sites only")
+            active==null -> tr("اختر موقعًا • عالم محلي 1000 × 1000", "Select a site • local 1000 × 1000 world")
+            else -> tr("قافلة في الطريق", "Caravan in progress")
+        }
         royalChoices(tr("خريطة المملكة", "Kingdom map"),entries,detail=status,extra=worldMapPanel(map),rowIcons=arts,fullMap=true)
         worldDialog=activeDialog
     }
     private fun showWorldTools(){
-        val rows=listOf(tr("أطلس المملكة","Kingdom atlas") to {showAdventures()},tr("مركز العمليات","Operations") to {showOperations()},tr("سجل الرحلات","Journey journal") to {showExpeditionJournal()},tr("ديوان العمران","Civic works") to {showHeritage()})
-        royalChoices(tr("شؤون العالم","World services"),rows,rowIcons=listOf(R.drawable.btt_art_world,R.drawable.btt_art_operations,R.drawable.btt_art_mail,R.drawable.btt_art_project),tileMenu=true,backTo={showWorld()})
+        val rows=mutableListOf<Pair<String,()->Unit>>(tr("أطلس المملكة","Kingdom atlas") to {showAdventures()},tr("مركز العمليات","Operations") to {showOperations()},tr("سجل الرحلات","Journey journal") to {showExpeditionJournal()},tr("ديوان العمران","Civic works") to {showHeritage()})
+        val icons=mutableListOf(R.drawable.btt_art_world,R.drawable.btt_art_operations,R.drawable.btt_art_mail,R.drawable.btt_art_project)
+        if(worldAtlas!=null){rows.add(tr("إحداثيات المملكة","Kingdom coordinates") to {showWorldCoordinates()});icons.add(R.drawable.btt_art_world)}
+        if(worldAtlas!=null&&snapshot?.state?.optJSONObject("expedition")!=null){rows.add(tr("تحديد موقع القافلة","Locate caravan") to {focusWorldCaravan()});icons.add(R.drawable.btt_art_caravan)}
+        royalChoices(tr("شؤون العالم","World services"),rows,rowIcons=icons,tileMenu=true,backTo={showWorld()})
     }
     private fun worldMapPanel(map:OfflineWorldMap):View {
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         val filters=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER }
         val tools=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER }
         fun button(row:LinearLayout,label:String,art:Int,click:()->Unit):TextView {
-            val v=TextView(this).apply {
-                text=label; textSize=11f; gravity=Gravity.CENTER; setTextColor(0xFFFFE6AD.toInt()); setBackgroundResource(R.drawable.hall_panel); minHeight=dp(38); includeFontPadding=false; maxLines=1; isFocusable=true
+            val v=androidx.appcompat.widget.AppCompatTextView(this).apply {
+                text=label; textSize=11f; gravity=Gravity.CENTER;
+                androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this,8,11,1,android.util.TypedValue.COMPLEX_UNIT_SP); setTextColor(0xFFFFE6AD.toInt()); setBackgroundResource(R.drawable.hall_panel); minHeight=dp(38); includeFontPadding=false; maxLines=1; isFocusable=true
                 if(art!=0) { val drawable=androidx.appcompat.content.res.AppCompatResources.getDrawable(this@OfflineStrategyActivity,art); drawable?.setBounds(0,0,dp(19),dp(19)); setCompoundDrawables(null,drawable,null,null) }
                 safeClick { if(row===filters){for(i in 0 until row.childCount)row.getChildAt(i).alpha=.65f;alpha=1f};click() }
             }
@@ -593,8 +633,59 @@ class OfflineStrategyActivity : AppCompatActivity() {
         button(filters,resourceName("gold"),R.drawable.ic_resource_gold){map.filterResource("gold")}
         val filterIndex=listOf(null,"wheat","iron","gold").indexOf(map.selectedResource()).coerceAtLeast(0)
         for(i in 0 until filters.childCount)filters.getChildAt(i).alpha=if(i==filterIndex)1f else .65f
-        button(tools,"−",0){map.changeZoom(.8f)}; button(tools,tr("قلعتي","Home"),R.drawable.btt_art_castle){map.centerHome()}; button(tools,"+",0){map.changeZoom(1.25f)}
+        button(tools,"−",0){map.changeZoom(.8f)}
+        button(tools,tr("قلعتي","Home"),R.drawable.btt_art_castle){map.centerHome()}
+        if(worldAtlas!=null)button(tools,tr("إحداثيات","Coordinates"),R.drawable.btt_art_world){showWorldCoordinates()}
+        button(tools,"+",0){map.changeZoom(1.25f)}
         root.addView(filters,LinearLayout.LayoutParams(-1,-2));root.addView(map,LinearLayout.LayoutParams(-1,0,1f));root.addView(tools,LinearLayout.LayoutParams(-1,-2));return root
+    }
+    private fun focusWorldCaravan() {
+        val snap=requireNotNull(snapshot);val e=snap.state.optJSONObject("expedition") ?: return showWorld()
+        val h=snap.state.getJSONObject("home");val home=WorldPoint(h.optInt("x",500).toFloat(),h.optInt("y",500).toFloat())
+        val target=worldAtlas?.at(e.optInt("x"),e.optInt("y"))?.visualPoint ?: WorldPoint(e.optInt("x").toFloat(),e.optInt("y").toFloat())
+        val timeline=CaravanTimeline(e.optLong("startsAtMs"),e.optLong("arrivesAtMs"),e.optLong("gatherEndsAtMs",e.optLong("arrivesAtMs")+60000L),e.optLong("endsAtMs"))
+        val now=snap.serverMs+SystemClock.elapsedRealtime()-snap.receivedElapsedMs
+        val position=worldCaravanFocus(home,target,timeline,now)
+        worldCamera=WorldCameraPose(position.x,position.y,worldCamera?.zoom ?: 1f)
+        showWorld()
+    }
+    private fun showDistantWorldSite(site:WorldMapSite) {
+        val home=requireNotNull(snapshot).state.getJSONObject("home")
+        val distance=maxOf(kotlin.math.abs(site.x-home.optInt("x")),kotlin.math.abs(site.y-home.optInt("y")))
+        val text=tr("الإحداثيات الأصلية","Canonical coordinates")+": ${site.x}, ${site.y}\n"+
+            tr("المسافة بوحدات العالم","Distance in world units")+": $distance\n"+
+            tr("هذا الموقع ظاهر للاستعراض فقط. لا توجد قافلة متاحة له وفق نطاق المحرك الحالي. لا يتغير رصيدك عند زيارته.","This site is visible for browsing only. No caravan is available under the current engine range. Visiting does not change your balance.")
+        royalChoices(resourceName(site.resource),listOf(tr("العودة إلى الخريطة","Back to map") to {showWorld()}),resourceSiteArt(site.resource),text,backTo={showWorld()})
+    }
+    private fun showWorldCoordinates() {
+        val home=requireNotNull(snapshot).state.getJSONObject("home")
+        val current=worldCamera ?: WorldCameraPose(home.optInt("x",500).toFloat(),home.optInt("y",500).toFloat(),1f)
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(8),dp(8),dp(8),dp(8))}
+        panel.addView(storeLabel(tr("انتقل إلى أي نقطة في المملكة التجريبية (0–999). لا ينقل هذا قلعتك.","Browse any point in the local kingdom (0–999). This does not relocate your castle."),13f))
+        fun field(axis:String,value:Int):EditText {
+            panel.addView(storeLabel(axis,13f,true))
+            return EditText(this).apply {
+                inputType=android.text.InputType.TYPE_CLASS_NUMBER
+                setText(value.toString());setSingleLine(true);setTextColor(0xFFFFE6AD.toInt());hint="0–999"
+                contentDescription=axis;layoutDirection=View.LAYOUT_DIRECTION_LTR
+                panel.addView(this,LinearLayout.LayoutParams(-1,-2))
+            }
+        }
+        val x=field("X",current.x.toInt());val y=field("Y",current.y.toInt())
+        worldAtlas?.let{atlas->
+            val overview=WorldAtlasOverviewView(this,atlas,WorldPoint(home.optInt("x",500).toFloat(),home.optInt("y",500).toFloat()),WorldPoint(current.x,current.y)){px,py->x.setText(px.toString());y.setText(py.toString())}
+            overview.contentDescription=tr("نظرة عامة؛ اضغط لاختيار الإحداثيات","Realm overview; tap to choose coordinates")
+            panel.addView(overview,0,LinearLayout.LayoutParams(-1,dp(220)))
+            panel.addView(storeLabel(tr("الأزرق: القلعة • الدائرة الفاتحة: النقطة المختارة","Blue: castle • light ring: selected point"),11f,true),1)
+        }
+        val button=storeLabel(tr("انتقال الكاميرا","Go to coordinates"),15f,true).apply{background=royalTileBackground(true);minHeight=dp(44)}
+        button.safeClick {
+            val px=parseWorldCoordinate(x.text.toString());val py=parseWorldCoordinate(y.text.toString())
+            if(px==null||py==null){if(px==null)x.error=tr("من 0 إلى 999","0 to 999");if(py==null)y.error=tr("من 0 إلى 999","0 to 999")}
+            else {worldCamera=WorldCameraPose(px.toFloat(),py.toFloat(),current.zoom);showWorld()}
+        }
+        panel.addView(button,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        royalChoices(tr("إحداثيات المملكة","Kingdom coordinates"),emptyList(),customContent=panel,backTo={showWorld()})
     }
     private fun resourceSiteArt(resource:String):Int=when(resource){"wheat"->R.drawable.img_node_wheat;"iron"->R.drawable.img_node_iron;else->R.drawable.img_node_gold}
     private fun caravanName(mode:String):String=when(mode){"MERCHANT"->tr("قافلة التجار","Merchant caravan");"ROYAL"->tr("القافلة الملكية","Royal caravan");else->tr("قافلة صغيرة","Small caravan")}

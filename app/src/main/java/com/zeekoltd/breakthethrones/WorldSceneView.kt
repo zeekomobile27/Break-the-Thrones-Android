@@ -31,12 +31,13 @@ internal open class WorldSceneView(
     context:Context, private val home:WorldPoint, sites:List<WorldMapSite>,
     private val journey:WorldMapJourney?, private val clock:()->Long,
     private val resourceNames:Map<String,String>, private val onHome:()->Unit,
-    private val onSites:(List<String>)->Unit
+    private val onSites:(List<String>)->Unit, private val fullRealm:Boolean=false
 ):View(context) {
     private data class DrawSite(val site:WorldMapSite,val point:WorldPoint,val bitmap:Bitmap,val box:WorldSpriteRect,val contact:Path)
     private val nodes=sites.distinctBy{it.id}
+    private val index=WorldSiteIndex(nodes)
     // Preview keeps the existing loaded sectors; never imply that unloaded places have real content.
-    private val bounds=WorldBounds(
+    private val bounds=if(fullRealm)WorldBounds(0f,999f,0f,999f) else WorldBounds(
         ((nodes.minOfOrNull{it.visualPoint.x.toInt()} ?: home.x.toInt())-12).toFloat().coerceIn(0f,home.x),
         ((nodes.maxOfOrNull{it.visualPoint.x.toInt()} ?: home.x.toInt())+12).toFloat().coerceIn(home.x,999f),
         ((nodes.minOfOrNull{it.visualPoint.y.toInt()} ?: home.y.toInt())-12).toFloat().coerceIn(0f,home.y),
@@ -93,10 +94,11 @@ internal open class WorldSceneView(
         homeBox=worldSpriteRect(homePoint,factor,WorldSceneScale.CASTLE_WIDTH,aspect(castle))
         homeContact=buildContactPath(homeBox,"castle")
         // Use immutable world-space anchors supplied by the source; never shift with zoom.
-        positioned=nodes.map{n->val point=t.screen(n.visualPoint.x,n.visualPoint.y);val bitmap=bitmapFor(n.resource);val box=worldSpriteRect(point,factor,WorldSceneScale.SITE_WIDTH,aspect(bitmap));DrawSite(n,point,bitmap,box,buildContactPath(box,n.resource))}.sortedWith(compareBy<DrawSite>{it.point.y}.thenBy{it.site.id})
-        targetPoint=journey?.target?.let{target->val point=nodes.firstOrNull{it.x.toFloat()==target.x&&it.y.toFloat()==target.y}?.visualPoint ?: target;resourceApproach(homePoint,t.screen(point.x,point.y),factor)}
         val near=t.world(0f,0f);val far=t.world(width.toFloat(),height.toFloat())
-        groundDetails=groundDecorations(near.x,near.y,far.x,far.y,home,nodes).map{d->
+        val visible=index.visible(near.x-18f,near.y-30f,far.x+18f,far.y+30f)
+        positioned=visible.map{n->val point=t.screen(n.visualPoint.x,n.visualPoint.y);val bitmap=bitmapFor(n.resource);val box=worldSpriteRect(point,factor,WorldSceneScale.SITE_WIDTH,aspect(bitmap));DrawSite(n,point,bitmap,box,buildContactPath(box,n.resource))}.sortedWith(compareBy<DrawSite>{it.point.y}.thenBy{it.site.id})
+        targetPoint=journey?.target?.let{target->val point=index.at(target.x.toInt(),target.y.toInt())?.visualPoint ?: target;resourceApproach(homePoint,t.screen(point.x,point.y),factor)}
+        groundDetails=groundDecorations(near.x,near.y,far.x,far.y,home,visible).map{d->
             val point=t.screen(d.point.x,d.point.y);scrub[d.art] to worldSpriteRect(point,factor,d.size,1f,.55f)
         }
         val origin=t.screen(0f,0f)
