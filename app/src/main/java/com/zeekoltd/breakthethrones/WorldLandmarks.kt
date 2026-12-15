@@ -4,7 +4,7 @@ import kotlin.math.abs
 
 /** Local atlas display coordinates only; never sent as action parameters or persisted as world truth. */
 internal enum class LandmarkStatus { LOCKED, OPEN, ACTIVE, COMPLETE }
-internal data class WorldLandmark(val id:String,val point:WorldPoint,val name:String,val art:Int,val status:LandmarkStatus,val statusLabel:String,val endsAt:Long=0L,val awaitingLabel:String=statusLabel)
+internal data class WorldLandmark(val id:String,val point:WorldPoint,val name:String,val art:Int,val status:LandmarkStatus,val statusLabel:String,val endsAt:Long=0L,val awaitingLabel:String=statusLabel,val startsAt:Long=-1L)
 internal data class LandmarkMarker(val landmark:WorldLandmark,val box:WorldSpriteRect,val anchor:WorldPoint)
 private val landmarkOffsets=linkedMapOf(
     "MOON_GARDEN" to WorldPoint(-18f,-24f), "CRYSTAL_CAVE" to WorldPoint(19f,23f),
@@ -57,3 +57,57 @@ internal fun landmarkStatusText(item:WorldLandmark,now:Long,format:(Long)->Strin
     else if(now>=item.endsAt)item.awaitingLabel else format(landmarkRemaining(item.endsAt,now))
 internal fun landmarkRefreshDelay(items:List<LandmarkMarker>,now:Long):Long? = items.asSequence().map{it.landmark}
     .filter{it.status==LandmarkStatus.ACTIVE&&it.endsAt>now}.map{landmarkRemaining(it.endsAt,now).coerceIn(1L,1000L)}.minOrNull()
+
+/** World-space scale and ground anchor match the 35.45 degree authored camera.
+ * Transparent padding is intentional; one rectangle drives drawing and alpha hit testing. */
+internal const val LANDMARK_WORLD_WIDTH=10f
+internal const val LANDMARK_GROUND_ANCHOR=.72f
+internal data class LandmarkStructure(val landmark:WorldLandmark,val anchor:WorldPoint,val box:WorldSpriteRect)
+internal data class LandmarkPlate(val structure:LandmarkStructure,val box:WorldSpriteRect)
+internal fun landmarkStructures(projection:WorldProjection,items:List<WorldLandmark>):List<LandmarkStructure> =
+    items.distinctBy{it.id}.map{item->
+        val p=projection.screen(item.point.x,item.point.y)
+        LandmarkStructure(item,p,worldSpriteRect(p,projection.factor,LANDMARK_WORLD_WIDTH,1f,LANDMARK_GROUND_ANCHOR))
+    }.filter{it.box.right>=0f&&it.box.left<=projection.width&&it.box.bottom>=0f&&it.box.top<=projection.height}
+    .sortedWith(compareBy<LandmarkStructure>{it.anchor.y}.thenBy{it.landmark.id})
+internal fun landmarkPlates(projection:WorldProjection,structures:List<LandmarkStructure>,density:Float,focusedId:String?,showAll:Boolean):List<LandmarkPlate>{
+    val d=density.coerceAtLeast(.5f);val w=projection.width.toFloat();val h=projection.height.toFloat()
+    if(w<116*d||h<130*d)return emptyList()
+    val byId=structures.associateBy{it.landmark.id};val result=mutableListOf<LandmarkPlate>()
+    for(item in orderedLandmarks(structures.map{it.landmark},focusedId)){
+        if(!showAll&&item.status!=LandmarkStatus.ACTIVE&&item.id!=focusedId)continue
+        val s=byId[item.id] ?: continue
+        val half=54*d;val bottom=s.box.bottom+4*d
+        val x=s.anchor.x.coerceIn(half+4*d,w-half-4*d)
+        // A clipped building may still be visible, but never attach a floating label to an offscreen anchor.
+        if(s.anchor.x !in 0f..w||bottom<40*d||bottom+33*d>h-27*d)continue
+        val b=WorldSpriteRect(x-half,bottom,x+half,bottom+33*d)
+        if(result.any{overlaps(b,it.box)})continue
+        if(structures.any{other->other.landmark.id!=item.id&&overlaps(b,other.box)})continue
+        result.add(LandmarkPlate(s,b))
+    }
+    return result
+}
+internal fun landmarkPlateHit(plates:List<LandmarkPlate>,x:Float,y:Float):WorldLandmark?=plates.lastOrNull{it.box.contains(x,y)}?.structure?.landmark
+internal fun landmarkProgress(item:WorldLandmark,now:Long):Float? {
+    if(item.status==LandmarkStatus.COMPLETE)return 1f
+    if(item.status!=LandmarkStatus.ACTIVE||item.startsAt<0L||item.endsAt<=item.startsAt)return null
+    return ((now.coerceIn(item.startsAt,item.endsAt)-item.startsAt).toDouble()/(item.endsAt-item.startsAt)).toFloat()
+}
+/** Refresh only visible active structures; expiry never changes authoritative status. */
+internal fun landmarkStructureDelay(items:List<LandmarkStructure>,now:Long):Long?=items.asSequence().map{it.landmark}
+    .filter{it.status==LandmarkStatus.ACTIVE&&it.endsAt>now}.map{landmarkRemaining(it.endsAt,now).coerceIn(1L,1000L)}.minOrNull()
+
+/** Overview coordinates are view-only. Local mode preserves the same visual positions as the scene. */
+internal data class AtlasWindow(val left:Float,val top:Float,val span:Float){
+    fun normalized(point:WorldPoint):WorldPoint? {
+        if(point.x !in left..left+span||point.y !in top..top+span)return null
+        return WorldPoint((point.x-left)/span,(point.y-top)/span)
+    }
+    fun world(u:Float,v:Float):WorldPoint=WorldPoint(left+u.coerceIn(0f,1f)*span,top+v.coerceIn(0f,1f)*span)
+}
+internal fun atlasWindow(home:WorldPoint,local:Boolean):AtlasWindow {
+    if(!local)return AtlasWindow(0f,0f,999f)
+    val span=192f
+    return AtlasWindow((home.x-span/2).coerceIn(0f,999f-span),(home.y-span/2).coerceIn(0f,999f-span),span)
+}

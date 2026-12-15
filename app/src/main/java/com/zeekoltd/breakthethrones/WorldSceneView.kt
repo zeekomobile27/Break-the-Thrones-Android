@@ -37,6 +37,8 @@ internal open class WorldSceneView(
 ):View(context) {
     private data class RenderCart(val journey:WorldMapJourney,val target:WorldPoint,val frame:CaravanFrame,val point:WorldPoint,val motion:MotionPose)
     private data class DrawSite(val site:WorldMapSite,val point:WorldPoint,val bitmap:Bitmap,val box:WorldSpriteRect,val contact:Path)
+    private data class DrawStructure(val structure:LandmarkStructure,val bitmap:Bitmap)
+    private data class SceneLayer(val key:String,val depth:Float,val bitmap:Bitmap,val box:WorldSpriteRect,val site:WorldMapSite?=null,val landmark:WorldLandmark?=null,val isHome:Boolean=false)
     private val index=suppliedIndex ?: WorldSiteIndex(sites.distinctBy{it.id})
     private val nodes=index.sites
     // Preview keeps the existing loaded sectors; never imply that unloaded places have real content.
@@ -68,12 +70,15 @@ internal open class WorldSceneView(
     private var filter:String?=null
     private var landmarks=emptyList<WorldLandmark>()
     private var landmarkClick:((String)->Unit)?=null
-    private var markerCache=emptyList<LandmarkMarker>()
+    private var structures=emptyList<DrawStructure>()
+    private var plates=emptyList<LandmarkPlate>()
+    private val drawnPlates=ArrayList<LandmarkPlate>()
+    private var staticLayers=emptyList<SceneLayer>()
     private var focusedLandmarkId:String?=null
     fun focusLandmark(id:String?){focusedLandmarkId=id;invalidateGeometry()}
     fun setLandmarks(items:List<WorldLandmark>,onClick:(String)->Unit){landmarks=items;landmarkClick=onClick;invalidateGeometry()}
     private fun resourceVisible(resource:String)=filter==null||filter==resource
-    private fun landmarksVisible()=filter=="landmarks"
+    private fun landmarksVisible()=filter==null||filter=="landmarks"
     private var onCameraChanged:((WorldCameraPose,String?)->Unit)?=null
     internal fun restoreCamera(saved:WorldCameraPose?,savedFilter:String?,listener:(WorldCameraPose,String?)->Unit){
         if(saved!=null&&saved.x.isFinite()&&saved.y.isFinite()&&saved.zoom.isFinite())pose=bounds.clamp(saved)
@@ -112,8 +117,8 @@ internal open class WorldSceneView(
     private var targetPoints=emptyMap<String,WorldPoint>()
     private var factor=1f
     private var geometryDirty=true
-    private fun invalidateGeometry(){geometryDirty=true;invalidate()}
-    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);geometryDirty=true}
+    private fun invalidateGeometry(){geometryDirty=true;drawnPlates.clear();invalidate()}
+    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);geometryDirty=true;drawnPlates.clear()}
     private fun bitmapFor(key:String)=when(key){"wheat"->wheat;"iron"->iron;else->gold}
     private fun aspect(b:Bitmap)=b.height.toFloat()/b.width
     private fun prepareGeometry(){
@@ -126,11 +131,16 @@ internal open class WorldSceneView(
         // Use immutable world-space anchors supplied by the source; never shift with zoom.
         val near=t.world(0f,0f);val far=t.world(width.toFloat(),height.toFloat())
         flocks=desertFlocks(near.x,near.y,far.x,far.y)
-        markerCache=if(landmarksVisible())landmarkMarkers(t,landmarks,density,focusedLandmarkId) else emptyList()
+        structures=if(landmarksVisible())landmarkStructures(t,landmarks).mapNotNull{structure->worldLandmarkArt(structure.landmark.id)?.let{DrawStructure(structure,art(it))}} else emptyList()
+        plates=landmarkPlates(t,structures.map{it.structure},density,focusedLandmarkId,filter=="landmarks"||(filter==null&&pose.zoom>=1.35f))
         val visible=index.visible(near.x-18f,near.y-30f,far.x+18f,far.y+30f)
         positioned=visible.map{n->val point=t.screen(n.visualPoint.x,n.visualPoint.y);val bitmap=bitmapFor(n.resource);val box=worldSpriteRect(point,factor,WorldSceneScale.SITE_WIDTH,aspect(bitmap));DrawSite(n,point,bitmap,box,buildContactPath(box,n.resource))}.sortedWith(compareBy<DrawSite>{it.point.y}.thenBy{it.site.id})
+        staticLayers=(listOf(SceneLayer("home",homePoint.y,castle,homeBox,isHome=true))+
+            positioned.filter{resourceVisible(it.site.resource)}.map{SceneLayer("site:"+it.site.id,it.point.y,it.bitmap,it.box,site=it.site)}+
+            structures.map{SceneLayer("landmark:"+it.structure.landmark.id,it.structure.anchor.y,it.bitmap,it.structure.box,landmark=it.structure.landmark)})
+            .sortedWith(compareBy<SceneLayer>{it.depth}.thenBy{it.key})
         targetPoints=journeys.associate{j->val target=j.target;val point=index.at(target.x.toInt(),target.y.toInt())?.visualPoint ?: target;j.id to resourceApproach(homePoint,t.screen(point.x,point.y),factor)}
-        groundDetails=groundDecorations(near.x,near.y,far.x,far.y,home,visible).map{d->
+        groundDetails=groundDecorations(near.x,near.y,far.x,far.y,home,visible).filter{d->landmarks.none{kotlin.math.abs(d.point.x-it.point.x)<5.5f&&kotlin.math.abs(d.point.y-it.point.y)<6.5f}}.map{d->
             val point=t.screen(d.point.x,d.point.y);scrub[d.art] to worldSpriteRect(point,factor,d.size,1f,.55f)
         }
         val origin=t.screen(0f,0f)
@@ -233,23 +243,27 @@ internal open class WorldSceneView(
         return (bitmap.getPixel(cell.column*size+pixel.first,cell.row*size+pixel.second) ushr 24)>40
     }
     private val markerPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private fun drawLandmark(c:Canvas,marker:LandmarkMarker,now:Long){
-        val item=marker.landmark;val b=marker.box;val d=density;val mp=markerPaint
-        val color=when(item.status){LandmarkStatus.ACTIVE->0xFF7CC6FF.toInt();LandmarkStatus.OPEN->0xFFFFD889.toInt();LandmarkStatus.COMPLETE->0xFF9FD69C.toInt();LandmarkStatus.LOCKED->0xFFB3AAA0.toInt()}
-        mp.style=Paint.Style.FILL;mp.color=color;mp.strokeWidth=2*d
-        c.drawLine(marker.anchor.x,b.bottom,marker.anchor.x,marker.anchor.y,mp);c.drawCircle(marker.anchor.x,marker.anchor.y,2.6f*d,mp)
-        mp.color=0xF52C2118.toInt();c.drawRoundRect(b.left,b.top,b.right,b.bottom,7*d,7*d,mp)
-        mp.style=Paint.Style.STROKE;mp.color=color;mp.strokeWidth=if(item.id==focusedLandmarkId)2.4f*d else 1f*d;c.drawRoundRect(b.left,b.top,b.right,b.bottom,7*d,7*d,mp);mp.style=Paint.Style.FILL
-        val bitmap=art(item.art);val availableWidth=b.width-10*d;val availableHeight=b.height-21*d
-        val scale=minOf(availableWidth/bitmap.width,availableHeight/bitmap.height)
-        val cx=(b.left+b.right)/2;val cy=b.top+4*d+availableHeight/2
-        rect.set(cx-bitmap.width*scale/2,cy-bitmap.height*scale/2,cx+bitmap.width*scale/2,cy+bitmap.height*scale/2)
-        mp.alpha=if(item.status==LandmarkStatus.LOCKED)175 else 255;c.drawBitmap(bitmap,null,rect,mp)
-        mp.color=color;mp.textAlign=Paint.Align.CENTER;mp.textSize=10*d
-        val status=landmarkStatusText(item,now,::time)
-        val maxWidth=b.width-6*d
-        if(mp.measureText(status)>maxWidth)mp.textSize=(mp.textSize*maxWidth/mp.measureText(status)).coerceAtLeast(6*d)
-        c.drawText(status,cx,b.bottom-5*d,mp)
+    private fun landmarkColor(item:WorldLandmark):Int=when(item.status){LandmarkStatus.ACTIVE->0xFF7CC6FF.toInt();LandmarkStatus.OPEN->0xFFFFD889.toInt();LandmarkStatus.COMPLETE->0xFF9FD69C.toInt();LandmarkStatus.LOCKED->0xFFB3AAA0.toInt()}
+    private fun drawLandmarkPlate(c:Canvas,plate:LandmarkPlate,now:Long){
+        val item=plate.structure.landmark;val b=plate.box;val d=density;val mp=markerPaint;val color=landmarkColor(item)
+        if(drawnLabels.any{overlaps(it,b)})return
+        mp.style=Paint.Style.FILL;mp.color=0xF52C2118.toInt();c.drawRoundRect(b.left,b.top,b.right,b.bottom,5*d,5*d,mp)
+        mp.style=Paint.Style.STROKE;mp.color=color;mp.strokeWidth=if(item.id==focusedLandmarkId)2*d else d;c.drawRoundRect(b.left,b.top,b.right,b.bottom,5*d,5*d,mp);mp.style=Paint.Style.FILL
+        val cx=(b.left+b.right)/2;mp.textAlign=Paint.Align.CENTER
+        fun line(text:String,y:Float,size:Float,ink:Int){
+            mp.color=ink;mp.textSize=size*d
+            val available=b.width-8*d;val measured=mp.measureText(text)
+            if(measured>available)mp.textSize*=available/measured
+            c.drawText(text,cx,y,mp)
+        }
+        line(item.name,b.top+11*d,10f,0xFFFFE6AD.toInt())
+        line(landmarkStatusText(item,now,::time),b.top+23*d,10f,color)
+        landmarkProgress(item,now)?.let{progress->
+            val left=b.left+7*d;val right=b.right-7*d;val top=b.bottom-6*d
+            mp.color=0xFF524537.toInt();c.drawRoundRect(left,top,right,top+3*d,1.5f*d,1.5f*d,mp)
+            mp.color=color;c.drawRoundRect(left,top,left+(right-left)*progress,top+3*d,1.5f*d,1.5f*d,mp)
+        }
+        drawnLabels.add(b);drawnPlates.add(plate)
     }
     override fun onDraw(canvas:Canvas){
         super.onDraw(canvas);if(width<=0||height<=0)return
@@ -291,18 +305,13 @@ internal open class WorldSceneView(
         for(cart in carts)cartShadow(canvas,cart.point,cart.motion.heading)
         // Merge the small sorted cart list with the pre-sorted static scene.
         val moving=carts.sortedWith(compareBy<RenderCart>{it.point.y}.thenBy{it.journey.id})
-        var nextCart=0;var castleDrawn=false
+        var nextCart=0
         fun drawUntil(y:Float){while(nextCart<moving.size&&moving[nextCart].point.y<y){val cart=moving[nextCart++];drawAnimatedCart(canvas,cart.point,cart.motion)}}
-        for(n in positioned){
-            if(!castleDrawn&&homePoint.y<=n.point.y){drawUntil(homePoint.y);drawSprite(canvas,castle,homeBox);castleDrawn=true}
-            drawUntil(n.point.y)
-            if(resourceVisible(n.site.resource))drawSprite(canvas,n.bitmap,n.box)
-        }
-        if(!castleDrawn){drawUntil(homePoint.y);drawSprite(canvas,castle,homeBox)}
+        for(layer in staticLayers){drawUntil(layer.depth);drawSprite(canvas,layer.bitmap,layer.box)}
         drawUntil(Float.POSITIVE_INFINITY)
         for(b in birds)drawBird(canvas,b,t)
         // Draw permanent labels first. At close zoom, skip lower-priority labels that would overlap.
-        drawnLabels.clear()
+        drawnLabels.clear();drawnPlates.clear()
         label(canvas,"X: ${pose.x.toInt()}   Y: ${pose.y.toInt()}",width/2f,height-12f*density)
         val selected=carts.firstOrNull{it.journey.id==selectedJourney()?.id} ?: carts.firstOrNull()
         if(selected!=null)label(canvas,"${carts.size} • ${time(selected.frame.remainingMs)}",width/2f,18f*density)
@@ -314,11 +323,12 @@ internal open class WorldSceneView(
                 worldFrameDelay(glide!=null,follow,birds.isNotEmpty(),true,moving,visible,cart.frame.phaseRemainingMs,lifeNearby)
             }.filterNotNull()
             val delay=delays.minOrNull() ?: worldFrameDelay(glide!=null,follow,birds.isNotEmpty(),false,false,false,0L,lifeNearby)
-            val landmarkDelay=if(landmarksVisible())landmarkRefreshDelay(markerCache,now) else null
+            val landmarkDelay=landmarkStructureDelay(structures.map{it.structure},now)
             val nextDelay=listOfNotNull(delay,landmarkDelay).minOrNull()
             if(nextDelay!=null)postInvalidateDelayed(nextDelay)
         }
         if(homePoint.x in 0f..width.toFloat()&&homeBox.bottom in 0f..(height-40*density))label(canvas,"${home.x.toInt()},${home.y.toInt()}",homePoint.x,homeBox.bottom+15*density,true)
+        for(plate in plates)drawLandmarkPlate(canvas,plate,now)
         if(pose.zoom>=1.35f)for(n in positioned){
             if((resourceVisible(n.site.resource))&&n.point.x in 0f..width.toFloat()&&n.box.bottom in 32*density..(height-42*density)){
                 resourceNames[n.site.resource]?.let{label(canvas,it,n.point.x,n.box.bottom+13*density,true)}
@@ -327,7 +337,6 @@ internal open class WorldSceneView(
         p.color=0xAA382516.toInt();canvas.drawCircle(width-24*density,24*density,19*density,p)
         p.color=0xFFFFD889.toInt();p.strokeWidth=density;canvas.drawLine(width-24*density,10*density,width-24*density,36*density,p);canvas.drawLine(width-37*density,24*density,width-11*density,24*density,p)
         p.textSize=10*density;p.textAlign=Paint.Align.CENTER;canvas.drawText("N",width-24*density,11*density,p);p.textAlign=Paint.Align.LEFT
-        if(landmarksVisible())for(marker in markerCache)drawLandmark(canvas,marker,now)
     }
     override fun onWindowVisibilityChanged(visibility:Int){super.onWindowVisibilityChanged(visibility);if(visibility==VISIBLE)invalidate() else glide=null}
     override fun onDetachedFromWindow(){glide=null;tracker?.recycle();tracker=null;super.onDetachedFromWindow()}
@@ -356,16 +365,24 @@ internal open class WorldSceneView(
                 parent?.requestDisallowInterceptTouchEvent(false);activePointer=-1
                 if(moved&&!hadMultiple&&ambientEnabled){tracker?.computeCurrentVelocity(1000);glide=tracker?.let{cameraGlide(projection(),it.xVelocity,it.yVelocity,SystemClock.elapsedRealtime())};if(glide!=null)invalidate()}
                 tracker?.recycle();tracker=null
-                if(!moved){performClick();prepareGeometry();if(landmarksVisible()){val landmark=landmarkHit(markerCache,event.x,event.y);if(landmark!=null){landmarkClick?.invoke(landmark.id);return true}};val visible=positioned.filter{resourceVisible(it.site.resource)}
-                    // If dense data still overlaps, offer all intersecting sites without moving them on tap.
-                    val hits=visible.asReversed().filter{opaqueHit(it.bitmap,it.box,event.x,event.y)}
-                    val homeHit=opaqueHit(castle,homeBox,event.x,event.y)
-                    val buildingDepth=maxOf(if(homeHit)homePoint.y else Float.NEGATIVE_INFINITY,hits.maxOfOrNull{it.point.y}?:Float.NEGATIVE_INFINITY)
+                if(!moved){
+                    performClick();prepareGeometry()
+                    // UI plates are interactive only when actually drawn. Transparent pixels of world art are not hits.
+                    val plate=landmarkPlateHit(drawnPlates,event.x,event.y)
+                    if(plate!=null){landmarkClick?.invoke(plate.id);return true}
+                    val hits=staticLayers.asReversed().filter{opaqueHit(it.bitmap,it.box,event.x,event.y)}
+                    val top=hits.firstOrNull()
                     val cartHit=renderCarts(clock()).filter{opaqueCartHit(it,event.x,event.y)}.maxWithOrNull(compareBy<RenderCart>{it.point.y}.thenBy{it.journey.id})
-                    if(cartHit!=null&&cartHit.point.y>=buildingDepth&&caravanClick!=null){caravanClick?.invoke(cartHit.journey.id)}
-                    else if(hits.isNotEmpty()&&(!homeHit||hits.first().point.y>=homePoint.y))onSites(hits.map{it.site.id})else if(homeHit){onHome()}else{
-                        val nearest=visible.filter{it.box.width<24*density}.minByOrNull{hypot(it.point.x-event.x,it.point.y-event.y)}?.takeIf{hypot(it.point.x-event.x,it.point.y-event.y)<=18f*density}
-                        if(nearest!=null)onSites(listOf(nearest.site.id))
+                    val pickedLandmark=top?.landmark
+                    when {
+                        cartHit!=null&&cartHit.point.y>=(top?.depth?:Float.NEGATIVE_INFINITY)&&caravanClick!=null->caravanClick?.invoke(cartHit.journey.id)
+                        pickedLandmark!=null->landmarkClick?.invoke(pickedLandmark.id)
+                        top?.isHome==true->onHome()
+                        top?.site!=null->onSites(hits.mapNotNull{it.site?.id})
+                        else->{
+                            val nearest=positioned.filter{resourceVisible(it.site.resource)&&it.box.width<24*density}.minByOrNull{hypot(it.point.x-event.x,it.point.y-event.y)}?.takeIf{hypot(it.point.x-event.x,it.point.y-event.y)<=18f*density}
+                            if(nearest!=null)onSites(listOf(nearest.site.id))
+                        }
                     }
                 }
             }

@@ -205,7 +205,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             }
             val shown=worldDialog
             val expeditions=activeCaravans()
-            val landmarkDue=worldResourceFilter=="landmarks" && activeLandmarkJourneys().any{it.optLong("endsAtMs")>0L&&snapshot?.remainingMs(it.optLong("endsAtMs"))==0L}
+            val landmarkDue=activeLandmarkJourneys().any{it.optLong("endsAtMs")>0L&&snapshot?.remainingMs(it.optLong("endsAtMs"))==0L}
             val caravanDue=expeditions.any{it.optLong("endsAtMs")>0L&&snapshot?.remainingMs(it.optLong("endsAtMs"))==0L}
             val elapsed=SystemClock.elapsedRealtime()
             if(foreground && !busy && !stale && shown?.isShowing==true && activeDialog===shown && (caravanDue||landmarkDue) && (lastWorldDeadlineSync==0L||elapsed-lastWorldDeadlineSync>=5000L)) {
@@ -714,8 +714,19 @@ class OfflineStrategyActivity : AppCompatActivity() {
         worldAtlas?.let{atlas->
             val overview=WorldAtlasOverviewView(this,atlas,WorldPoint(home.optInt("x",500).toFloat(),home.optInt("y",500).toFloat()),WorldPoint(current.x,current.y)){px,py->x.setText(px.toString());y.setText(py.toString())}
             overview.contentDescription=tr("نظرة عامة؛ اضغط لاختيار الإحداثيات","Realm overview; tap to choose coordinates")
-            panel.addView(overview,0,LinearLayout.LayoutParams(-1,dp(220)))
-            panel.addView(storeLabel(tr("الأزرق: القلعة • الدائرة الفاتحة: النقطة المختارة","Blue: castle • light ring: selected point"),11f,true),1)
+            overview.setLandmarks(worldLandmarkItems())
+            val homePoint=WorldPoint(home.optInt("x",500).toFloat(),home.optInt("y",500).toFloat())
+            val local=atlasWindow(homePoint,true).normalized(WorldPoint(current.x,current.y))!=null
+            overview.setLocalMode(local)
+            val tabsHost=FrameLayout(this)
+            fun displayTabs(mode:Int){
+                tabsHost.removeAllViews()
+                tabsHost.addView(royalTabs(listOf(tr("محيط القلعة","Castle region"),tr("كل المملكة","Entire realm")),mode){next->overview.setLocalMode(next==0);displayTabs(next)},FrameLayout.LayoutParams(-1,-2))
+            }
+            displayTabs(if(local)0 else 1)
+            panel.addView(tabsHost,0)
+            panel.addView(overview,1,LinearLayout.LayoutParams(-1,dp(250)))
+            panel.addView(storeLabel(tr("الدائرة الزرقاء: القلعة • المعيّن: معلم • الحلقة الفاتحة: النقطة المختارة","Blue circle: castle • diamond: landmark • light ring: selected point"),11f,true),2)
         }
         val button=storeLabel(tr("انتقال الكاميرا","Go to coordinates"),15f,true).apply{background=royalTileBackground(true);minHeight=dp(44)}
         button.safeClick {
@@ -1253,7 +1264,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             val id=site.optString("id");val point=anchors[id] ?: return@mapNotNull null;val journey=active[id]
             val status=when{journey!=null->LandmarkStatus.ACTIVE;site.optBoolean("completed")->LandmarkStatus.COMPLETE;site.optBoolean("open")->LandmarkStatus.OPEN;else->LandmarkStatus.LOCKED}
             val text=when(status){LandmarkStatus.ACTIVE->tr("جارية","Active");LandmarkStatus.COMPLETE->tr("مكتملة","Complete");LandmarkStatus.OPEN->tr("مفتوحة","Open");LandmarkStatus.LOCKED->tr("مغلقة","Locked")}
-            WorldLandmark(id,point,adventureName(id),adventureArt(id),status,text,journey?.optLong("endsAtMs")?:0L,tr("تحديث","Sync"))
+            WorldLandmark(id,point,adventureName(id),adventureArt(id),status,text,journey?.optLong("endsAtMs")?:0L,tr("تحديث","Sync"),journey?.optLong("startsAtMs",-1L)?:-1L)
         }
     }
     private fun focusWorldLandmark(id:String){
@@ -1274,7 +1285,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             val status=landmarkStatusText(item,now,::timer)
             (item.name+"\n"+status+" • X: ${item.point.x.toInt()} / Y: ${item.point.y.toInt()}") to {focusWorldLandmark(item.id)}
         }
-        royalChoices(tr("دليل معالم المملكة","Kingdom landmark directory"),rows,rowIcons=items.map{it.art},tileMenu=true,customContent=panel,backTo={showWorld()})
+        royalChoices(tr("دليل معالم المملكة","Kingdom landmark directory"),rows,rowIcons=items.map{worldLandmarkArt(it.id)?:it.art},tileMenu=true,customContent=panel,backTo={showWorld()})
     }
     private fun openWorldLandmark(id:String,refreshExpired:Boolean=true){
         val a=snapshot?.derived?.optJSONObject("adventures") ?: return
@@ -1304,10 +1315,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val rows=mutableListOf<Pair<String,()->Unit>>()
         val arts=mutableListOf<Int>()
         if(selected==1){
-            for(j in active){val id=j.optString("site");rows.add("${adventureName(id)}\n${heroName(j.optInt("hero"))} • ${timer(snap.remainingMs(j.optLong("endsAtMs")))}" to {showJourney(j)});arts.add(adventureArt(id))}
+            for(j in active){val id=j.optString("site");rows.add("${adventureName(id)}\n${heroName(j.optInt("hero"))} • ${timer(snap.remainingMs(j.optLong("endsAtMs")))}" to {showJourney(j)});arts.add(worldLandmarkArt(id)?:adventureArt(id))}
         }else{
             val filtered=if(selected==2)sites.filter{it.optBoolean("completed")} else sites.filter{!it.optBoolean("completed")}
-            for(site in filtered){val id=site.optString("id");val running=active.firstOrNull{it.optString("site")==id};val status=when{site.optBoolean("completed")->tr("مكتملة","Complete");running!=null->tr("جارية","Active");site.optBoolean("open")->tr("مفتوحة","Open");else->tr("مغلقة","Locked")};rows.add("${adventureName(id)}\n$status • ${tr("قلعة","Castle")} ${site.optInt("castle")}" to {if(running!=null)showJourney(running) else showAdventureSite(site)});arts.add(adventureArt(id))}
+            for(site in filtered){val id=site.optString("id");val running=active.firstOrNull{it.optString("site")==id};val status=when{site.optBoolean("completed")->tr("مكتملة","Complete");running!=null->tr("جارية","Active");site.optBoolean("open")->tr("مفتوحة","Open");else->tr("مغلقة","Locked")};rows.add("${adventureName(id)}\n$status • ${tr("قلعة","Castle")} ${site.optInt("castle")}" to {if(running!=null)showJourney(running) else showAdventureSite(site)});arts.add(worldLandmarkArt(id)?:adventureArt(id))}
         }
         if(rows.isEmpty())panel.addView(storeLabel(tr("لا توجد رحلات في هذا القسم","No journeys in this section"),13f))
         rows.add(tr("إعداد الفيالق","Manage formations") to {showFormations()});arts.add(R.drawable.btt_art_legion)
@@ -1318,7 +1329,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun showAdventureSite(site:JSONObject) {
         val snap=requireNotNull(snapshot);val id=site.optString("id");val name=adventureName(id)
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-        panel.addView(ImageView(this).apply{setImageResource(adventureArt(id));scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(-1,dp(110)))
+        panel.addView(ImageView(this).apply{setImageResource(worldLandmarkArt(id)?:adventureArt(id));scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription=name},LinearLayout.LayoutParams(-1,dp(180)))
         panel.addView(requirementCard(R.drawable.btt_art_castle,tr("مستوى القلعة","Castle level"),snap.state.getJSONObject("buildings").optLong("CASTLE"),site.optLong("castle")))
         panel.addView(storeLabel("${tr("مدة الاستكشاف","Exploration time")}: ${timer(site.optLong("durationMs"))}",14f,true))
         panel.addView(storeLabel(tr("المكافأة في البريد بعد العودة","Rewards by mail after return"),13f,true))
@@ -1344,7 +1355,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         if(worldLandmarkItems().any{it.id==j.optString("site")})rows.add(tr("تحديد المعلم على الخريطة","Locate landmark on map") to {focusWorldLandmark(j.optString("site"))})
         if(left>0L)rows.add(tr("إلغاء الرحلة وإعادة الوحدات دون مكافأة", "Cancel and return units without reward") to { quote(action("CANCEL_ROYAL_JOURNEY","jobId" to j.optString("id")),tr("إلغاء الرحلة", "Cancel journey")){showAdventures(1)} })
         val units=j.optJSONObject("units") ?: JSONObject();val total=units.keys().asSequence().sumOf { units.optInt(it) }
-        royalChoices(adventureName(j.optString("site")),rows,adventureArt(j.optString("site")),"${tr("الفيلق", "Formation")} ${j.optInt("slot")} • ${heroName(j.optInt("hero"))} • ${tr("الوحدات", "Units")} $total\n${tr("النقاط عند البدء", "Score at departure")}: ${j.optInt("score")}",liveDeadline=end,onDeadline={showAdventures(2)},backTo={showAdventures(1)})
+        royalChoices(adventureName(j.optString("site")),rows,worldLandmarkArt(j.optString("site"))?:adventureArt(j.optString("site")),"${tr("الفيلق", "Formation")} ${j.optInt("slot")} • ${heroName(j.optInt("hero"))} • ${tr("الوحدات", "Units")} $total\n${tr("النقاط عند البدء", "Score at departure")}: ${j.optInt("score")}",liveDeadline=end,onDeadline={showAdventures(2)},backTo={showAdventures(1)})
     }
     private fun titleName(id:String):String=when(id){
         "FOUNDER"->tr("مؤسس المملكة","Kingdom founder");"ARCHITECT"->tr("مهندس العمران","Royal architect");"SCHOLAR"->tr("عالم المملكة","Kingdom scholar");"MERCHANT"->tr("سيد القوافل","Caravan master");"EXPLORER"->tr("رائد الآفاق","Pathfinder");"PATRON"->tr("راعي الأبطال","Patron of heroes");"CIVIC_STEWARD"->tr("والي العمران","Civic steward");"ACADEMIC"->tr("حكيم الأكاديمية","Academy sage");"CURATOR"->tr("أمين الزينات","Royal curator");"CHRONICLER"->tr("مؤرخ التاج","Crown chronicler");"SOVEREIGN"->tr("صاحب العرش","Sovereign");"LEGACY"->tr("صاحب الإرث الخالد","Eternal legacy");else->tr("بلا لقب","No title")
