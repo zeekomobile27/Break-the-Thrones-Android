@@ -8,6 +8,7 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.view.MotionEvent
@@ -16,6 +17,8 @@ import android.view.View
 import android.view.ViewConfiguration
 import java.util.Locale
 import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.math.cos
 
 /** Cache decoded immutable art, avoiding a large re-decode every time a site detail closes. */
 private object WorldSceneAssets {
@@ -54,11 +57,14 @@ internal open class WorldSceneView(
     private val density=resources.displayMetrics.density
     private fun art(id:Int):Bitmap=WorldSceneAssets.art(resources,id)
     private val terrain=art(R.drawable.btt_world_flatland)
-    private val castle=art(R.drawable.btt_world_castle)
-    private val wheat=art(R.drawable.btt_world_wheat)
-    private val iron=art(R.drawable.btt_world_iron)
-    private val gold=art(R.drawable.btt_world_gold)
-    private val carts=intArrayOf(R.drawable.btt_world_cart_n,R.drawable.btt_world_cart_ne,R.drawable.btt_world_cart_e,R.drawable.btt_world_cart_se,R.drawable.btt_world_cart_s,R.drawable.btt_world_cart_sw,R.drawable.btt_world_cart_w,R.drawable.btt_world_cart_nw).map{art(it)}
+    private val castle=art(R.drawable.city_building_castle)
+    private val wheat=art(R.drawable.city_building_wheat)
+    private val iron=art(R.drawable.city_building_iron)
+    private val gold=art(R.drawable.city_building_gold)
+    private val cartAtlasIds=intArrayOf(R.drawable.btt_world_cart_walk_0,R.drawable.btt_world_cart_walk_1,R.drawable.btt_world_cart_walk_2)
+    // Decode once on opening an active route, not while it is turning between atlases.
+    private val cartAtlases=if(journey!=null)cartAtlasIds.map { art(it) } else emptyList()
+    private val sourceRect=Rect()
     private val terrainShader=BitmapShader(terrain,Shader.TileMode.REPEAT,Shader.TileMode.REPEAT)
     private val terrainPaint=Paint(Paint.FILTER_BITMAP_FLAG).apply{shader=terrainShader}
     private val matrix=Matrix()
@@ -81,7 +87,7 @@ internal open class WorldSceneView(
         homeBox=worldSpriteRect(homePoint,factor,WorldSceneScale.CASTLE_WIDTH,aspect(castle))
         // Use immutable world-space anchors supplied by the source; never shift with zoom.
         positioned=nodes.map{n->val point=t.screen(n.visualPoint.x,n.visualPoint.y);val bitmap=bitmapFor(n.resource);DrawSite(n,point,bitmap,worldSpriteRect(point,factor,WorldSceneScale.SITE_WIDTH,aspect(bitmap)))}.sortedWith(compareBy<DrawSite>{it.point.y}.thenBy{it.site.id})
-        targetPoint=journey?.target?.let{target->val point=nodes.firstOrNull{it.x.toFloat()==target.x&&it.y.toFloat()==target.y}?.visualPoint ?: target;t.screen(point.x,point.y)}
+        targetPoint=journey?.target?.let{target->val point=nodes.firstOrNull{it.x.toFloat()==target.x&&it.y.toFloat()==target.y}?.visualPoint ?: target;resourceApproach(homePoint,t.screen(point.x,point.y),factor)}
         val origin=t.screen(0f,0f)
         matrix.setScale(t.factor*WorldSceneScale.TEXTURE_UNITS/terrain.width,t.verticalFactor*WorldSceneScale.TEXTURE_UNITS/terrain.height)
         matrix.postTranslate(origin.x,origin.y);terrainShader.setLocalMatrix(matrix)
@@ -89,6 +95,29 @@ internal open class WorldSceneView(
     private fun drawSprite(c:Canvas,b:Bitmap,box:WorldSpriteRect){
         if(box.right<0f||box.left>width||box.bottom<0f||box.top>height)return
         rect.set(box.left,box.top,box.right,box.bottom);p.alpha=255;c.drawBitmap(b,null,rect,p)
+    }
+    /** Contact shadow follows the projected footprint, independent of the height of the art. */
+    private fun contactShadow(c:Canvas,point:WorldPoint,worldWidth:Float,worldDepth:Float){
+        val w=worldWidth*factor;val h=worldDepth*factor*WorldSceneScale.GROUND_Y
+        if(point.x+w<0f||point.x-w>width||point.y+h<0f||point.y-h>height)return
+        p.color=0x22533A23; c.drawOval(point.x-w*.56f,point.y-h*.47f,point.x+w*.56f,point.y+h*.47f,p)
+        p.color=0x39533A23; c.drawOval(point.x-w*.43f,point.y-h*.32f,point.x+w*.43f,point.y+h*.32f,p)
+    }
+    private fun cartShadow(c:Canvas,point:WorldPoint,heading:Int){
+        // Map each screen heading back to its ground vector before projection.
+        val rad=Math.toRadians(heading*15.0)
+        val dx=sin(rad).toFloat();val dy=-cos(rad).toFloat()/WorldSceneScale.GROUND_Y
+        val norm=hypot(dx,dy).coerceAtLeast(.001f)
+        fun at(offset:Float)=WorldPoint(point.x+dx/norm*factor*offset,point.y+dy/norm*factor*offset*WorldSceneScale.GROUND_Y)
+        contactShadow(c,at(-1.15f),1.9f,1.55f)
+        contactShadow(c,at(1.15f),1.5f,1.2f)
+    }
+    private fun drawAnimatedCart(c:Canvas,point:WorldPoint,motion:MotionPose){
+        val box=cartMotionRect(point,factor)
+        if(box.right<0f||box.left>width||box.bottom<0f||box.top>height)return
+        val cell=motionCell(motion.heading,motion.frame);val bitmap=cartAtlases.getOrNull(cell.atlas) ?: return;val size=WorldMotionArt.CELL
+        sourceRect.set(cell.column*size,cell.row*size,(cell.column+1)*size,(cell.row+1)*size)
+        rect.set(box.left,box.top,box.right,box.bottom);p.alpha=255;c.drawBitmap(bitmap,sourceRect,rect,p)
     }
     private fun label(c:Canvas,text:String,cx:Float,cy:Float){
         p.textSize=11f*density;p.textAlign=Paint.Align.CENTER
@@ -101,21 +130,34 @@ internal open class WorldSceneView(
     override fun onDraw(canvas:Canvas){
         super.onDraw(canvas);if(width<=0||height<=0)return
         prepareGeometry()
-        canvas.drawColor(0xFF99875F.toInt());canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),terrainPaint)
-        val frame=journey?.timeline?.at(clock());val target=targetPoint
+        canvas.drawColor(0xFFBFA271.toInt());canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),terrainPaint)
+        val now=clock();val timeline=journey?.timeline;val frame=timeline?.at(now);val target=targetPoint
         val active=frame!=null&&frame.phase!=CaravanPhase.COMPLETE&&target!=null
-        val cartPoint=if(active&&target!=null&&frame!=null)worldLerp(homePoint,target,frame.position) else null
-        val heading=if(active&&target!=null&&frame!=null){val outward=worldHeading(target.x-homePoint.x,target.y-homePoint.y);if(frame.phase==CaravanPhase.RETURNING)outward.opposite() else outward}else WorldHeading.N
-        if(active&&target!=null){
-            p.color=0x885D462A.toInt();p.strokeWidth=(factor*.20f).coerceAtLeast(1f);canvas.drawLine(homePoint.x,homePoint.y,target.x,target.y,p)
-            p.color=0xBDE8D0A1.toInt();p.strokeWidth=(factor*.09f).coerceAtLeast(.7f);canvas.drawLine(homePoint.x,homePoint.y,target.x,target.y,p)
+        val visual=if(active&&target!=null&&frame!=null&&timeline!=null)caravanScenePose(homePoint,target,factor,timeline,frame,now) else null
+        val cartPoint=visual?.point;val motion=visual?.motion
+        if(active&&target!=null&&cartPoint!=null&&frame!=null&&timeline!=null){
+            p.color=0x605D462A.toInt();p.strokeWidth=(factor*.13f).coerceAtLeast(.7f)
+            if(frame.phase==CaravanPhase.OUTBOUND)canvas.drawLine(cartPoint.x,cartPoint.y,target.x,target.y,p)
+            else if(frame.phase==CaravanPhase.RETURNING){
+                // Show the same curved lane that the cart actually follows, only the remaining part.
+                var previous:WorldPoint=cartPoint
+                for(i in 1..16){
+                    val q=frame.position*(1f-i/16f)
+                    val next=caravanScenePose(homePoint,target,factor,timeline,frame.copy(position=q),now).point
+                    canvas.drawLine(previous.x,previous.y,next.x,next.y,p);previous=next
+                }
+            }
         }
+        // Shadows are painted on the ground before any building, never over a neighboring sprite.
+        contactShadow(canvas,homePoint,WorldSceneScale.CASTLE_WIDTH,5.3f)
+        for(n in positioned)if(filter==null||n.site.resource==filter)contactShadow(canvas,n.point,WorldSceneScale.SITE_WIDTH,2.8f)
+        if(cartPoint!=null&&motion!=null)cartShadow(canvas,cartPoint,motion.heading)
         var castleDrawn=false;var cartDrawn=false
         fun drawHome(){drawSprite(canvas,castle,homeBox);castleDrawn=true}
         fun drawCart(){
             val point=cartPoint ?: return
-            val bitmap=carts[heading.ordinal];val a=aspect(bitmap)
-            drawSprite(canvas,bitmap,worldSpriteRect(point,factor,cartWorldWidth(heading,a),a,.83f));cartDrawn=true
+            val pose=motion ?: return
+            drawAnimatedCart(canvas,point,pose);cartDrawn=true
         }
         // All objects share the ground-Y painter ordering; even moving carts can pass behind a building.
         for(n in positioned){
@@ -126,7 +168,7 @@ internal open class WorldSceneView(
         if(!castleDrawn){if(!cartDrawn&&cartPoint!=null&&cartPoint.y<homePoint.y)drawCart();drawHome()}
         if(!cartDrawn&&cartPoint!=null)drawCart()
         if(homePoint.x in 0f..width.toFloat()&&homePoint.y in 0f..height.toFloat())label(canvas,"${home.x.toInt()},${home.y.toInt()}",homePoint.x,homeBox.bottom+15*density)
-        if(active&&frame!=null){label(canvas,time(frame.remainingMs),width/2f,18f*density);if(isAttachedToWindow&&isShown&&windowVisibility==VISIBLE)postInvalidateDelayed(if(frame.phase==CaravanPhase.GATHERING)250L else 33L)}
+        if(active&&frame!=null){label(canvas,time(frame.remainingMs),width/2f,18f*density);if(isAttachedToWindow&&isShown&&windowVisibility==VISIBLE)postInvalidateDelayed(if(frame.phase==CaravanPhase.GATHERING && motion?.turning!=true) minOf(250L, (frame.phaseRemainingMs-WorldMotionArt.TURN_MS).coerceAtLeast(33L)) else 33L)}
         p.color=0xAA382516.toInt();canvas.drawCircle(width-24*density,24*density,19*density,p)
         p.color=0xFFFFD889.toInt();p.strokeWidth=density;canvas.drawLine(width-24*density,10*density,width-24*density,36*density,p);canvas.drawLine(width-37*density,24*density,width-11*density,24*density,p)
         p.textSize=10*density;p.textAlign=Paint.Align.CENTER;canvas.drawText("N",width-24*density,11*density,p);p.textAlign=Paint.Align.LEFT

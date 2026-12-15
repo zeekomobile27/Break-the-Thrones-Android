@@ -9,10 +9,11 @@ import kotlin.math.roundToLong
 internal data class WorldPoint(val x: Float, val y: Float)
 internal data class WorldCameraPose(val x: Float, val y: Float, val zoom: Float)
 internal object WorldSceneScale {
-    const val VIEW_UNITS = 52f
+    const val VIEW_UNITS = 48f
     const val MIN_ZOOM = .55f
     const val MAX_ZOOM = 2.8f
-    const val GROUND_Y = .74f
+    // Orthographic ground foreshortening: sin(35.45°), same as the cart render.
+    const val GROUND_Y = .58f
     const val TEXTURE_UNITS = 96f
     const val CASTLE_WIDTH = 9f
     const val SITE_WIDTH = 4.1f
@@ -66,6 +67,83 @@ internal fun cartWorldWidth(heading:WorldHeading,aspect:Float):Float {
     val maxAxis=when(heading){WorldHeading.N,WorldHeading.S->length*.86f;WorldHeading.E,WorldHeading.W->length;else->length*.94f}
     return maxAxis / maxOf(1f,aspect)
 }
+/** Animated atlas: 24 projected headings, 8 walking frames and one planted idle pose. */
+internal object WorldMotionArt {
+    const val DIRECTIONS = 24
+    const val WALK_FRAMES = 8
+    const val IDLE_FRAME = 8
+    const val CELL = 160
+    const val ROWS = 8
+    const val FRAME_MS = 100L
+    const val TURN_MS = 1200L
+    const val FRAME_WORLD_WIDTH = 5.5f
+    const val GROUND_ANCHOR = .69f
+}
+internal fun motionHeading(dx:Float,dy:Float):Int {
+    if (!dx.isFinite() || !dy.isFinite() || (dx==0f && dy==0f)) return 0
+    val degrees = Math.toDegrees(atan2(dx.toDouble(),-dy.toDouble()))
+    return ((degrees / 15.0).roundToInt() + WorldMotionArt.DIRECTIONS) % WorldMotionArt.DIRECTIONS
+}
+internal data class MotionCell(val atlas:Int,val column:Int,val row:Int)
+internal fun motionCell(heading:Int,frame:Int):MotionCell {
+    val h=((heading % WorldMotionArt.DIRECTIONS)+WorldMotionArt.DIRECTIONS)%WorldMotionArt.DIRECTIONS
+    return MotionCell(h/WorldMotionArt.ROWS,frame.coerceIn(0,WorldMotionArt.IDLE_FRAME),h%WorldMotionArt.ROWS)
+}
+internal data class MotionPose(val heading:Int,val frame:Int,val turning:Boolean)
+/** A real gait runs on elapsed time; stopped cart has planted hooves. Turn through the intermediate
+ * headings before return. No sprite rotation, scaling per direction, or position changes here. */
+internal fun caravanMotionPose(timeline:CaravanTimeline,frame:CaravanFrame,now:Long,outward:Int):MotionPose {
+    val h=((outward%24)+24)%24
+    return when(frame.phase) {
+        CaravanPhase.OUTBOUND -> MotionPose(h,(((now-timeline.startsAt).coerceAtLeast(0L)/WorldMotionArt.FRAME_MS)%WorldMotionArt.WALK_FRAMES).toInt(),false)
+        CaravanPhase.RETURNING -> MotionPose((h+12)%24,(((now-timeline.gatherEndsAt).coerceAtLeast(0L)/WorldMotionArt.FRAME_MS)%WorldMotionArt.WALK_FRAMES).toInt(),false)
+        CaravanPhase.GATHERING -> {
+            val duration=minOf(WorldMotionArt.TURN_MS,timeline.gatherEndsAt-timeline.arrivesAt).coerceAtLeast(1L)
+            val left=frame.phaseRemainingMs
+            val turning=left<=duration
+            val step=if(turning) (((duration-left).coerceAtLeast(0L)*12L)/duration).toInt().coerceIn(0,11) else 0
+            MotionPose((h+step)%24,if (turning) (((duration-left).coerceAtLeast(0L)/WorldMotionArt.FRAME_MS)%WorldMotionArt.WALK_FRAMES).toInt() else WorldMotionArt.IDLE_FRAME,turning)
+        }
+        CaravanPhase.COMPLETE -> MotionPose((h+12)%24,WorldMotionArt.IDLE_FRAME,false)
+    }
+}
+internal fun cartMotionRect(point:WorldPoint,factor:Float)=worldSpriteRect(point,factor,WorldMotionArt.FRAME_WORLD_WIDTH,1f,WorldMotionArt.GROUND_ANCHOR)
+/** A stable approach point at the edge of a resource footprint, not inside the building. */
+internal fun resourceApproach(home:WorldPoint,target:WorldPoint,factor:Float):WorldPoint {
+    val dx=home.x-target.x;val dy=(home.y-target.y)/WorldSceneScale.GROUND_Y
+    val distance=kotlin.math.hypot(dx,dy)
+    if(distance<=.001f || factor<=0f)return target
+    val radius=minOf(distance*.45f,WorldSceneScale.SITE_WIDTH*1.20f*factor)
+    return WorldPoint(target.x+dx/distance*radius,target.y+dy/distance*radius*WorldSceneScale.GROUND_Y)
+}
+internal data class VisualCaravanPose(val point:WorldPoint,val motion:MotionPose)
+/** Visual-only turn and return lane. Ground-space curve and its projected tangent use the same
+ * foreshortening as the scenery. The engine's stored times, resources and coordinates stay unchanged. */
+internal fun caravanScenePose(home:WorldPoint,approach:WorldPoint,factor:Float,timeline:CaravanTimeline,frame:CaravanFrame,now:Long):VisualCaravanPose {
+    val dy=(approach.y-home.y)/WorldSceneScale.GROUND_Y;val dx=approach.x-home.x
+    val length=kotlin.math.hypot(dx,dy)
+    val outward=motionHeading(approach.x-home.x,approach.y-home.y)
+    val base=caravanMotionPose(timeline,frame,now,outward)
+    if(length<=.001f || factor<=0f)return VisualCaravanPose(home,base)
+    val ux=dx/length;val uy=dy/length;val vx=-uy;val vy=ux
+    val radius=minOf(1.4f*factor,length*.16f)
+    fun offset(p:WorldPoint,along:Float,lateral:Float)=WorldPoint(p.x+ux*along+vx*lateral,p.y+(uy*along+vy*lateral)*WorldSceneScale.GROUND_Y)
+    fun heading(along:Float,lateral:Float)=motionHeading(ux*along+vx*lateral,(uy*along+vy*lateral)*WorldSceneScale.GROUND_Y)
+    return when(frame.phase){
+        CaravanPhase.OUTBOUND -> VisualCaravanPose(worldLerp(home,approach,frame.position),base)
+        CaravanPhase.GATHERING -> if(!base.turning)VisualCaravanPose(approach,base) else {
+            val duration=minOf(WorldMotionArt.TURN_MS,timeline.gatherEndsAt-timeline.arrivesAt).coerceAtLeast(1L)
+            val fraction=((duration-frame.phaseRemainingMs).toDouble()/duration).coerceIn(0.0,1.0)
+            val angle=fraction*Math.PI;val sin=kotlin.math.sin(angle).toFloat();val cos=kotlin.math.cos(angle).toFloat()
+            VisualCaravanPose(offset(approach,radius*sin,radius*(1f-cos)),base.copy(heading=heading(cos,sin)))
+        }
+        CaravanPhase.RETURNING -> {
+            val q=frame.position.coerceIn(0f,1f);val eased=q*q*(3f-2f*q);val derivative=6f*q*(1f-q)
+            VisualCaravanPose(offset(worldLerp(home,approach,q),0f,2f*radius*eased),base.copy(heading=heading(-length,-2f*radius*derivative)))
+        }
+        CaravanPhase.COMPLETE -> VisualCaravanPose(home,base)
+    }
+}
 internal fun worldLerp(from:WorldPoint,to:WorldPoint,t:Float)=WorldPoint(from.x+(to.x-from.x)*t.coerceIn(0f,1f),from.y+(to.y-from.y)*t.coerceIn(0f,1f))
 internal data class WorldMapSite(val id:String,val x:Int,val y:Int,val resource:String,val visualPoint:WorldPoint=WorldPoint(x.toFloat(),y.toFloat()))
 /** Legacy nodes are clustered 2 units apart. Reserve stable display footprints only in preview;
@@ -79,8 +157,8 @@ internal fun layoutLegacyWorldSites(home:WorldPoint,sites:List<WorldMapSite>):Li
     for(site in sites.distinctBy{it.id}.sortedBy{it.id}){
         val point=offsets.asSequence().map{WorldPoint(site.x+it.x,site.y+it.y)}.firstOrNull{q->
             q.x in 2.5f..996.5f && q.y in 6.5f..996.5f &&
-                (kotlin.math.abs(q.x-home.x)>=7.2f || kotlin.math.abs(q.y-home.y)>=12f) &&
-                placed.none{p->kotlin.math.abs(q.x-p.visualPoint.x)<4.8f && kotlin.math.abs(q.y-p.visualPoint.y)<6.4f}
+                (kotlin.math.abs(q.x-home.x)>=7.2f || kotlin.math.abs(q.y-home.y)>=14.4f) &&
+                placed.none{p->kotlin.math.abs(q.x-p.visualPoint.x)<4.8f && kotlin.math.abs(q.y-p.visualPoint.y)<7.6f}
         } ?: WorldPoint(site.x.toFloat(),site.y.toFloat())
         placed.add(site.copy(visualPoint=point))
     }
