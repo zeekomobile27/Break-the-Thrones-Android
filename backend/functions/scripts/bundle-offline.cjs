@@ -17,3 +17,6 @@ return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),prac
 }catch(err){return {ok:false,error:String(err.reason||err.message||err)};}};
 })(typeof globalThis==='undefined'?window:globalThis);`;
 const out=path.resolve(__dirname,'../../../app/src/main/assets/btt/strategy.js');fs.mkdirSync(path.dirname(out),{recursive:true});fs.writeFileSync(out,code);
+
+// Keep the read-only directory in sync with the exact compiled world generator.
+require("./export-world-atlas.cjs");
