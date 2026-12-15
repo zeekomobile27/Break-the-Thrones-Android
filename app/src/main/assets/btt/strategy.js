@@ -377,6 +377,7 @@ exports.skinLevel = skinLevel;
 exports.skinUpgradeQuote = skinUpgradeQuote;
 exports.skinValues = skinValues;
 exports.decorations = decorations;
+const characterProgress_1 = require("./characterProgress");
 const catalog_1 = require("./catalog");
 // Original provisional mastery table. Base prices and art remain unchanged.
 exports.MAX_SKIN_LEVEL = 5;
@@ -384,7 +385,7 @@ function skinLevel(s, skin) { return skin === 'DEFAULT' ? 1 : (s.skinLevels?.[sk
 function skinUpgradeQuote(s, skin) { const level = skinLevel(s, skin); if (skin === 'DEFAULT' || level >= exports.MAX_SKIN_LEVEL)
     return null; return { level: level + 1, castle: 5 * level, gold: Math.ceil(catalog_1.SKINS[skin][0] * 0.02 * level), material: 2 * level }; }
 function skinValues(s, skin) { const [price, ...base] = catalog_1.SKINS[skin]; const level = skinLevel(s, skin); return { price, level, bonus: base.map(v => v > 0 ? v + level - 1 : 0) }; }
-function decorations(s) { return Object.keys(catalog_1.SKINS).map(skin => ({ id: skin, ...skinValues(s, skin), owned: s.skins.includes(skin), active: s.activeSkin === skin, next: skinUpgradeQuote(s, skin) })); }
+function decorations(s) { return Object.keys(catalog_1.SKINS).map(skin => ({ id: skin, ...skinValues(s, skin), owned: s.skins.includes(skin), active: s.activeSkin === skin, gate: (0, characterProgress_1.skinGate)(s, skin), canBuy: !s.skins.includes(skin) && (0, characterProgress_1.skinBuyReady)(s, skin), next: skinUpgradeQuote(s, skin) })); }
 
 },
 "./academy":function(module,exports,require){
@@ -664,7 +665,7 @@ function hazmQuote(s, b, level = realmLevel(contribution(s))) {
         blockers.push('INSUFFICIENT_RESOURCES');
     return { building: b, current, target, cost, durationMs, requiredRealm, requirements, research, deficit, afterCollection, blockers, ready: blockers.length === 0, storageBonusPercent: ['FARM_1', 'MINE_1', 'GOLD_1'].includes(b) ? 8 * target : 0, bonusPercent: 2 * target };
 }
-function realmView(s, now) { const points = contribution(s), level = realmLevel(points); return { mode: 'PERSONAL_PREVIEW', level, points, threshold: realmThreshold(level), nextThreshold: level === 100 ? null : realmThreshold(level + 1), gates: exports.REALM_GATES.map(g => ({ ...g, unlocked: level >= g.level, implemented: g.id === 'PALACE' })), palace: palaceWindow(now, level), hazm: Object.keys(catalog_1.BUILDINGS).map(building => ({ building, current: hazmLevel(s, building), next: hazmQuote(s, building, level), job: s.jobs.find(j => j.kind === 'HAZM' && j.target === building) ?? null })) }; }
+function realmView(s, now) { const points = contribution(s), level = realmLevel(points); return { mode: 'PERSONAL_PREVIEW', level, points, threshold: realmThreshold(level), nextThreshold: level === 100 ? null : realmThreshold(level + 1), gates: exports.REALM_GATES.map(g => ({ ...g, unlocked: level >= g.level, implemented: g.id === 'PALACE' || g.id === 'ADVANCED_HEROES' })), palace: palaceWindow(now, level), hazm: Object.keys(catalog_1.BUILDINGS).map(building => ({ building, current: hazmLevel(s, building), next: hazmQuote(s, building, level), job: s.jobs.find(j => j.kind === 'HAZM' && j.target === building) ?? null })) }; }
 function promotionTerms(t, from, to, amount) { if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to > 10 || to <= from || !Number.isInteger(amount) || amount < 1 || amount > 10000)
     throw Error('INVALID_TROOPS'); const [w, i, g, sec] = catalog_1.TROOPS[t]; let wheat = 0, iron = 0, gold = 0, seconds = 0; for (let tier = from; tier < to; tier++) {
     const delta = 1.24 ** tier - 1.24 ** (tier - 1);
@@ -673,6 +674,63 @@ function promotionTerms(t, from, to, amount) { if (!Number.isInteger(from) || !N
     gold += Math.ceil(g * delta);
     seconds += Math.ceil(sec * 1.16 ** tier * .5);
 } return { cost: { wheat: wheat * amount, iron: iron * amount, gold: gold * amount }, durationMs: seconds * amount * 1000 }; }
+
+},
+"./characterProgress":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.HERO_HONORS = void 0;
+exports.progressionGate = progressionGate;
+exports.heroGate = heroGate;
+exports.heroLevelCap = heroLevelCap;
+exports.starTerms = starTerms;
+exports.skillTerms = skillTerms;
+exports.gearGate = gearGate;
+exports.gearForgeMaterials = gearForgeMaterials;
+exports.gearLevelCap = gearLevelCap;
+exports.gearRefineTerms = gearRefineTerms;
+exports.skinGate = skinGate;
+exports.skinBuyReady = skinBuyReady;
+exports.honorView = honorView;
+exports.heroHonors = heroHonors;
+const catalog_1 = require("./catalog");
+const realm_1 = require("./realm");
+// Fixed progression thresholds for all players. Personal realm is preview-only.
+const HERO_CASTLE = [1, 1, 1, 8, 12, 16, 22, 26, 18, 30];
+const HERO_REALM = [1, 1, 1, 5, 8, 12, 20, 24, 15, 30];
+const STAR_LEVEL = [1, 10, 20, 35, 50];
+const STAR_CASTLE = [1, 5, 10, 15, 20];
+const GEAR_CASTLE = [1, 5, 15, 20];
+const GEAR_REALM = [1, 3, 10, 15];
+const FORGE = [1, 2, 4, 6];
+const SKIN_CASTLE = { DEFAULT: 1, AMETHYST: 1, EMERALD: 8, INFERNO: 12, LUNAR: 18, COSMIC: 25 };
+const SKIN_REALM = { DEFAULT: 1, AMETHYST: 1, EMERALD: 5, INFERNO: 10, LUNAR: 15, COSMIC: 20 };
+function progressionGate(s, castle, realm) { const currentCastle = s.buildings.CASTLE, currentRealm = (0, realm_1.realmLevel)((0, realm_1.contribution)(s)); return { castle, realm, currentCastle, currentRealm, met: currentCastle >= castle && currentRealm >= realm }; }
+function heroGate(s, id) { return progressionGate(s, HERO_CASTLE[id - 1], HERO_REALM[id - 1]); }
+function heroLevelCap(s, id) { const h = s.heroes[String(id)]; return Math.min(100, Math.max(10, s.buildings.CASTLE * 4), 20 * Math.max(1, h.stars)); }
+function starTerms(s, id) { const h = s.heroes[String(id)], index = h.stars - 1; if (index < 0 || index >= 5)
+    return null; const level = STAR_LEVEL[index], castle = STAR_CASTLE[index], shards = catalog_1.HERO_SHARDS[id - 1] * h.stars; return { level, castle, shards, met: h.level >= level && s.buildings.CASTLE >= castle && h.shards >= shards }; }
+function skillTerms(s, id) { const h = s.heroes[String(id)]; if (h.skill >= 10)
+    return null; const level = 5 * (h.skill + 1), stars = Math.max(1, Math.ceil((h.skill + 1) / 2)), gold = 1000 * (h.skill + 1); return { level, stars, gold, met: h.level >= level && h.stars >= stars && s.resources.gold >= gold }; }
+function gearGate(s, id) { return progressionGate(s, GEAR_CASTLE[id - 1], GEAR_REALM[id - 1]); }
+function gearForgeMaterials(id) { return FORGE[id - 1]; }
+function gearLevelCap(s) { return Math.min(100, Math.max(10, s.buildings.CASTLE * 4)); }
+function gearRefineTerms(s, id) { const w = s.weapons[String(id)], r = w.refine ?? 0; if (r >= 10)
+    return null; const level = 1 + r * 5, material = 1 + Math.floor(r / 2); return { level, material, met: w.level >= level && s.inventory.REFINE_MATERIAL >= material }; }
+function skinGate(s, skin) { return progressionGate(s, SKIN_CASTLE[skin], SKIN_REALM[skin]); }
+function skinBuyReady(s, skin) { return skinGate(s, skin).met && s.resources.gold >= catalog_1.SKINS[skin][0]; }
+// Permanent, deterministic earned shard grants for heroes with no original castle milestone.
+// No purchase, random draw, expiry, or client-defined reward amount.
+exports.HERO_HONORS = {
+    H9_I: { hero: 9, castle: 18, realm: 15, research: 8, branch: 'ECONOMY', hazm: 0, shards: 60, previous: null },
+    H9_II: { hero: 9, castle: 20, realm: 17, research: 12, branch: 'ECONOMY', hazm: 0, shards: 80, previous: 'H9_I' },
+    H9_III: { hero: 9, castle: 22, realm: 20, research: 15, branch: 'ECONOMY', hazm: 0, shards: 110, previous: 'H9_II' },
+    H10_I: { hero: 10, castle: 26, realm: 23, research: 15, branch: 'CONSTRUCTION', hazm: 0, shards: 80, previous: null },
+    H10_II: { hero: 10, castle: 30, realm: 30, research: 18, branch: 'CONSTRUCTION', hazm: 0, shards: 120, previous: 'H10_I' },
+    H10_III: { hero: 10, castle: 30, realm: 30, research: 20, branch: 'CONSTRUCTION', hazm: 1, shards: 150, previous: 'H10_II' }
+};
+function honorView(s, id) { const h = exports.HERO_HONORS[id], gate = progressionGate(s, h.castle, h.realm), claimed = (s.heroHonors ?? []).includes(id), previousMet = h.previous === null || (s.heroHonors ?? []).includes(h.previous), currentResearch = s.research[h.branch], currentHazm = s.hazm?.CASTLE ?? 0; return { id, ...h, gate, claimed, previousMet, currentResearch, currentHazm, ready: !claimed && previousMet && gate.met && currentResearch >= h.research && currentHazm >= h.hazm }; }
+function heroHonors(s, hero) { return Object.keys(exports.HERO_HONORS).filter(id => exports.HERO_HONORS[id].hero === hero).map(id => honorView(s, id)); }
 
 },
 "./strategy":function(module,exports,require){
@@ -696,6 +754,7 @@ exports.weaponDossiers = weaponDossiers;
 exports.modifiers = modifiers;
 exports.camp = camp;
 exports.derived = derived;
+const characterProgress_1 = require("./characterProgress");
 const realm_1 = require("./realm");
 const world_1 = require("./world");
 const court_1 = require("./court");
@@ -775,11 +834,19 @@ const heroXpRequired = (level) => Math.round(80 * level ** 1.5);
 exports.heroXpRequired = heroXpRequired;
 function heroUpgradeCost(id, level) { return { gold: Math.ceil(5000 * level ** 1.8 * catalog_1.HERO_COST_MULT[id - 1]), durationMs: 180000 * level * catalog_1.HERO_TIME_MULT[id - 1] }; }
 function weaponUpgradeCost(id, level) { return { iron: Math.ceil(25000 * level ** 1.9 * catalog_1.WEAPON_COST_MULT[id - 1]), gold: Math.ceil(8000 * level ** 1.7 * catalog_1.WEAPON_COST_MULT[id - 1]), durationMs: 90000 * level ** 2 * catalog_1.WEAPON_TIME_MULT[id - 1] }; }
-function heroDossiers(s) { return Object.fromEntries(Object.entries(s.heroes).map(([key, h]) => { const id = Number(key), job = s.jobs.find(j => j.kind === 'HERO' && j.target === key), stats = heroStats(s, id), cost = heroUpgradeCost(id, h.level), shards = catalog_1.HERO_SHARDS[id - 1] * (h.unlocked ? h.stars : 1), skillGold = 1000 * (h.skill + 1); let nextStats = null; if (h.unlocked && h.level < 100) {
-    const next = { ...s, heroes: { ...s.heroes, [key]: { ...h, level: h.level + 1 } } };
-    nextStats = heroStats(next, id);
-} return [key, { ...h, rarity: catalog_1.HERO_RARITIES[id - 1], specialty: exports.HERO_SPECIALTIES[id - 1], active: s.equippedHero === id, away: (0, adventures_1.adventureState)(s).active.some(j => j.hero === id), stats, nextStats, job: job ?? null, xpRequired: h.level < 100 ? (0, exports.heroXpRequired)(h.level) : 0, shardsRequired: h.unlocked && h.stars >= 6 ? 0 : shards, upgrade: h.unlocked && h.level < 100 ? cost : null, skillRequirement: h.skill < 10 ? { level: 5 * (h.skill + 1), gold: skillGold } : null, books: s.inventory.HERO_XP_BOOK, canRecruit: !h.unlocked && h.shards >= shards, canXp: h.unlocked && h.level < 100 && !job && s.inventory.HERO_XP_BOOK > 0, canUpgrade: h.unlocked && h.level < 100 && !job && s.resources.gold >= cost.gold, canStar: h.unlocked && h.stars < 6 && h.shards >= shards, canSkill: h.unlocked && h.skill < 10 && h.level >= 5 * (h.skill + 1) && s.resources.gold >= skillGold }]; })); }
-function weaponDossiers(s) { return Object.fromEntries(Object.entries(s.weapons).map(([key, w]) => { const id = Number(key), refine = w.refine ?? 0, job = s.jobs.find(j => j.kind === 'WEAPON' && j.target === key), cost = weaponUpgradeCost(id, w.level), assigned = Object.keys(s.heroes).find(h => heroStats(s, Number(h))?.weaponId === id); return [key, { ...w, refine, assignedHero: assigned ? Number(assigned) : 0, active: s.equippedWeapon === id, job: job ?? null, upgrade: w.owned && w.level < 100 ? cost : null, refineRequirement: refine < 10 ? 1 + refine * 5 : 0, forgeMaterials: s.inventory.FORGE_MATERIAL, refineMaterials: s.inventory.REFINE_MATERIAL, canCraft: !w.owned && s.inventory.FORGE_MATERIAL > 0, canUpgrade: w.owned && w.level < 100 && !job && s.resources.iron >= cost.iron && s.resources.gold >= cost.gold, canRefine: w.owned && refine < 10 && w.level >= 1 + refine * 5 && s.inventory.REFINE_MATERIAL > 0 }]; })); }
+function heroDossiers(s) {
+    return Object.fromEntries(Object.entries(s.heroes).map(([key, h]) => {
+        const id = Number(key), job = s.jobs.find(j => j.kind === 'HERO' && j.target === key), stats = heroStats(s, id), cost = heroUpgradeCost(id, h.level), gate = (0, characterProgress_1.heroGate)(s, id), levelCap = (0, characterProgress_1.heroLevelCap)(s, id), star = (0, characterProgress_1.starTerms)(s, id), skill = (0, characterProgress_1.skillTerms)(s, id), shards = h.unlocked ? (star?.shards ?? 0) : catalog_1.HERO_SHARDS[id - 1];
+        const nextStats = h.unlocked && h.level < 100 ? heroStats({ ...s, heroes: { ...s.heroes, [key]: { ...h, level: h.level + 1 } } }, id) : null;
+        return [key, { ...h, rarity: catalog_1.HERO_RARITIES[id - 1], specialty: exports.HERO_SPECIALTIES[id - 1], active: s.equippedHero === id, away: (0, adventures_1.adventureState)(s).active.some(j => j.hero === id), stats, nextStats, job: job ?? null, gate, levelCap, honors: (0, characterProgress_1.heroHonors)(s, id), starRequirement: star, xpRequired: h.level < 100 ? (0, exports.heroXpRequired)(h.level) : 0, shardsRequired: shards, upgrade: h.unlocked && h.level < 100 ? cost : null, skillRequirement: skill, books: s.inventory.HERO_XP_BOOK, canRecruit: !h.unlocked && gate.met && h.shards >= shards, canXp: h.unlocked && h.level < levelCap && !job && s.inventory.HERO_XP_BOOK > 0, canUpgrade: h.unlocked && h.level < levelCap && !job && s.resources.gold >= cost.gold, canStar: h.unlocked && !!star?.met, canSkill: h.unlocked && !!skill?.met }];
+    }));
+}
+function weaponDossiers(s) {
+    return Object.fromEntries(Object.entries(s.weapons).map(([key, w]) => {
+        const id = Number(key), refine = w.refine ?? 0, job = s.jobs.find(j => j.kind === 'WEAPON' && j.target === key), cost = weaponUpgradeCost(id, w.level), assigned = Object.keys(s.heroes).find(h => heroStats(s, Number(h))?.weaponId === id), gate = (0, characterProgress_1.gearGate)(s, id), forgeRequired = (0, characterProgress_1.gearForgeMaterials)(id), levelCap = (0, characterProgress_1.gearLevelCap)(s), refineTerms = (0, characterProgress_1.gearRefineTerms)(s, id);
+        return [key, { ...w, refine, gate, forgeRequired, levelCap, refineMaterialRequired: refineTerms?.material ?? 0, assignedHero: assigned ? Number(assigned) : 0, active: s.equippedWeapon === id, job: job ?? null, upgrade: w.owned && w.level < 100 ? cost : null, refineRequirement: refineTerms?.level ?? 0, forgeMaterials: s.inventory.FORGE_MATERIAL, refineMaterials: s.inventory.REFINE_MATERIAL, canCraft: !w.owned && gate.met && s.inventory.FORGE_MATERIAL >= forgeRequired, canUpgrade: w.owned && w.level < levelCap && !job && s.resources.iron >= cost.iron && s.resources.gold >= cost.gold, canRefine: w.owned && !job && !!refineTerms?.met }];
+    }));
+}
 function modifiers(s, now) {
     const sources = [];
     const add = (source, property, value) => { if (value > 0)
@@ -871,6 +938,7 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const characterProgress_1 = require("./characterProgress");
 const realm_1 = require("./realm");
 const court_1 = require("./court");
 const heritage_1 = require("./heritage");
@@ -1098,6 +1166,10 @@ function settle(state, now) { if (!state.jobs.some(j => j.endsAtMs <= now) && !(
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).sort().join(',') === ['type', ...names].sort().join(','), 'INVALID_ACTION_FIELDS'); }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'CLAIM_HERO_HONOR':
+        fields(a, ['honor']);
+        need((0, catalog_1.has)(characterProgress_1.HERO_HONORS, a.honor), 'INVALID_HERO_HONOR');
+        break;
     case 'SET_ROYAL_TITLE':
         fields(a, ['title']);
         need((0, court_1.isTitle)(a.title), 'INVALID_TITLE');
@@ -1509,10 +1581,11 @@ function applyAction(state, raw, id, now) {
         case 'HERO_XP': {
             const h = s.heroes[String(a.hero)];
             need(h.unlocked && h.level < 100, 'HERO_REQUIREMENTS');
+            need(h.level < (0, characterProgress_1.heroLevelCap)(s, a.hero), 'HERO_LEVEL_CAP');
             need(!s.jobs.some(j => j.kind === 'HERO' && j.target === String(a.hero)), 'QUEUE_BUSY');
             use(s, 'HERO_XP_BOOK');
             h.xp += catalog_1.ITEMS.HERO_XP_BOOK;
-            while (h.level < 100 && h.xp >= (0, strategy_1.heroXpRequired)(h.level)) {
+            while (h.level < (0, characterProgress_1.heroLevelCap)(s, a.hero) && h.xp >= (0, strategy_1.heroXpRequired)(h.level)) {
                 h.xp -= (0, strategy_1.heroXpRequired)(h.level);
                 h.level++;
                 (0, activities_1.count)(s.activities ?? (s.activities = (0, activities_1.freshActivities)()), 'hero', 1, now);
@@ -1540,8 +1613,11 @@ function applyAction(state, raw, id, now) {
         }
         case 'REFINE_WEAPON': {
             const w = s.weapons[String(a.weapon)], r = w.refine ?? 0;
-            need(w.owned && r < 10 && w.level >= 1 + r * 5, 'WEAPON_REQUIREMENTS');
-            use(s, 'REFINE_MATERIAL');
+            const q = (0, characterProgress_1.gearRefineTerms)(s, a.weapon);
+            need(w.owned && q && w.level >= q.level, 'WEAPON_REQUIREMENTS');
+            need(!s.jobs.some(j => j.kind === 'WEAPON' && j.target === String(a.weapon)), 'QUEUE_BUSY');
+            need(s.inventory.REFINE_MATERIAL >= q.material, 'ITEM_NOT_OWNED');
+            s.inventory.REFINE_MATERIAL -= q.material;
             w.refine = r + 1;
             break;
         }
@@ -1558,8 +1634,9 @@ function applyAction(state, raw, id, now) {
             s.inventory.SHIELD_8H++;
             if (l >= 10)
                 s.inventory.DEVELOPMENT_MEDAL++;
-            for (const h of Object.values(s.heroes))
-                h.shards += 1;
+            for (const [key, h] of Object.entries(s.heroes))
+                if (h.unlocked || (0, characterProgress_1.heroGate)(s, Number(key)).met)
+                    h.shards += 1;
             s.vip.points += 25;
             break;
         }
@@ -1580,15 +1657,27 @@ function applyAction(state, raw, id, now) {
             const skin = a.skin;
             if (!s.skins.includes(skin)) {
                 need(a.type === 'BUY_SKIN', 'SKIN_NOT_OWNED');
+                need((0, characterProgress_1.skinGate)(s, skin).met, 'SKIN_GATE');
                 pay(s, cost(0, 0, catalog_1.SKINS[skin][0]));
                 s.skins.push(skin);
             }
             s.activeSkin = skin;
             break;
         }
+        case 'CLAIM_HERO_HONOR': {
+            const key = a.honor, q = (0, characterProgress_1.honorView)(s, key);
+            need(!q.claimed, 'ALREADY_CLAIMED');
+            need(q.ready, 'HERO_HONOR_LOCKED');
+            const h = s.heroes[String(q.hero)];
+            need(Number.isSafeInteger(h.shards + q.shards), 'INVENTORY_LIMIT');
+            h.shards += q.shards;
+            (s.heroHonors ?? (s.heroHonors = [])).push(key);
+            break;
+        }
         case 'RECRUIT_HERO': {
             const h = s.heroes[String(a.hero)], req = catalog_1.HERO_SHARDS[a.hero - 1];
             need(!h.unlocked && h.shards >= req, 'HERO_REQUIREMENTS');
+            need((0, characterProgress_1.heroGate)(s, a.hero).met, 'HERO_GATE');
             h.shards -= req;
             h.unlocked = true;
             h.stars = 1;
@@ -1597,6 +1686,7 @@ function applyAction(state, raw, id, now) {
         case 'UPGRADE_HERO': {
             const h = s.heroes[String(a.hero)];
             need(h.unlocked && h.level < 100, 'HERO_REQUIREMENTS');
+            need(h.level < (0, characterProgress_1.heroLevelCap)(s, a.hero), 'HERO_LEVEL_CAP');
             const q = (0, strategy_1.heroUpgradeCost)(a.hero, h.level);
             job(s, id, 'HERO', String(a.hero), 1, cost(0, 0, q.gold), q.durationMs, now);
             break;
@@ -1604,14 +1694,17 @@ function applyAction(state, raw, id, now) {
         case 'STAR_HERO': {
             const h = s.heroes[String(a.hero)], req = catalog_1.HERO_SHARDS[a.hero - 1] * h.stars;
             need(h.unlocked && h.stars < 6 && h.shards >= req, 'HERO_REQUIREMENTS');
+            need((0, characterProgress_1.starTerms)(s, a.hero)?.met, 'HERO_STAR_REQUIREMENTS');
             h.shards -= req;
             h.stars++;
             break;
         }
         case 'HERO_SKILL': {
             const h = s.heroes[String(a.hero)];
-            need(h.unlocked && h.skill < 10 && h.level >= 5 * (h.skill + 1), 'HERO_REQUIREMENTS');
-            pay(s, cost(0, 0, 1000 * (h.skill + 1)));
+            need(h.unlocked && h.skill < 10, 'HERO_REQUIREMENTS');
+            const q = (0, characterProgress_1.skillTerms)(s, a.hero);
+            need(h.level >= q.level && h.stars >= q.stars, 'HERO_SKILL_REQUIREMENTS');
+            pay(s, cost(0, 0, q.gold));
             h.skill++;
             break;
         }
@@ -1630,13 +1723,17 @@ function applyAction(state, raw, id, now) {
         case 'CRAFT_WEAPON': {
             const w = s.weapons[String(a.weapon)];
             need(!w.owned, 'ALREADY_OWNED');
-            use(s, 'FORGE_MATERIAL');
+            need((0, characterProgress_1.gearGate)(s, a.weapon).met, 'GEAR_GATE');
+            const material = (0, characterProgress_1.gearForgeMaterials)(a.weapon);
+            need(s.inventory.FORGE_MATERIAL >= material, 'ITEM_NOT_OWNED');
+            s.inventory.FORGE_MATERIAL -= material;
             w.owned = true;
             break;
         }
         case 'UPGRADE_WEAPON': {
             const w = s.weapons[String(a.weapon)];
             need(w.owned && w.level < 100, 'WEAPON_REQUIREMENTS');
+            need(w.level < (0, characterProgress_1.gearLevelCap)(s), 'GEAR_LEVEL_CAP');
             const q = (0, strategy_1.weaponUpgradeCost)(a.weapon, w.level);
             job(s, id, 'WEAPON', String(a.weapon), 1, cost(0, q.iron, q.gold), q.durationMs, now);
             break;
