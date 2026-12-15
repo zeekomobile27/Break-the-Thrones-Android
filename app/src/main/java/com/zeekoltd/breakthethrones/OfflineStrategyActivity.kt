@@ -402,7 +402,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         topContent?.let { column.addView(it,LinearLayout.LayoutParams(-1,-2)) }
         val scroll = ScrollView(this).apply { isFillViewport = true }
         if(fullMap && extra!=null){
-            if(detail.isNotBlank())column.addView(storeLabel(detail,12f,true),LinearLayout.LayoutParams(-1,-2))
+            if(detail.isNotBlank())column.addView(storeLabel(detail,11f,true).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END },LinearLayout.LayoutParams(-1,-2))
             column.addView(extra,LinearLayout.LayoutParams(-1,0,1f))
         } else column.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8),dp(8),dp(8),dp(8)); gravity = Gravity.CENTER_HORIZONTAL }
@@ -433,9 +433,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
             for((i,entry) in entries.withIndex()){
                 val button=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;background=royalTileBackground();setPadding(dp(3),dp(4),dp(3),dp(4));isFocusable=true}
                 val art=rowIcons.getOrNull(i)?.takeIf{it!=0}?:actionArt(entry.first,title)
-                button.addView(ImageView(this).apply{setImageResource(art);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(dp(42),dp(42)))
-                button.addView(storeLabel(entry.first,10f,true).apply{maxLines=2},LinearLayout.LayoutParams(-1,dp(38)))
-                actions.addView(button,LinearLayout.LayoutParams(dp(86),-2).apply{setMargins(dp(2),dp(3),dp(2),dp(3))})
+                button.addView(ImageView(this).apply{setImageResource(art);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(dp(32),dp(32)))
+                button.addView(storeLabel(entry.first,10f,true).apply{maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,dp(28)))
+                actions.addView(button,LinearLayout.LayoutParams(dp(76),-2).apply{setMargins(dp(2),dp(3),dp(2),dp(3))})
                 button.safeClick{d.dismiss();entry.second()}
             }
             column.addView(rail,LinearLayout.LayoutParams(-1,-2))
@@ -586,7 +586,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         button(filters,resourceName("gold"),R.drawable.ic_resource_gold){map.filterResource("gold")}
         val filterIndex=listOf(null,"wheat","iron","gold").indexOf(map.selectedResource()).coerceAtLeast(0)
         for(i in 0 until filters.childCount)filters.getChildAt(i).alpha=if(i==filterIndex)1f else .65f
-        button(tools,"−",0){map.changeZoom(.8f)}; button(tools,tr("قلعتي","Home"),R.drawable.city_building_castle){map.centerHome()}; button(tools,"+",0){map.changeZoom(1.25f)}
+        button(tools,"−",0){map.changeZoom(.8f)}; button(tools,tr("قلعتي","Home"),R.drawable.btt_art_castle){map.centerHome()}; button(tools,"+",0){map.changeZoom(1.25f)}
         root.addView(filters,LinearLayout.LayoutParams(-1,-2));root.addView(map,LinearLayout.LayoutParams(-1,0,1f));root.addView(tools,LinearLayout.LayoutParams(-1,-2));return root
     }
     private fun resourceSiteArt(resource:String):Int=when(resource){"wheat"->R.drawable.img_node_wheat;"iron"->R.drawable.img_node_iron;else->R.drawable.img_node_gold}
