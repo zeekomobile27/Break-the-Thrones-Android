@@ -182,6 +182,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.isPractice = exports.guild = exports.PROJECTS = void 0;
 exports.guildView = guildView;
 exports.practice = practice;
+// Local preview only. Simulated alliance, never a multiplayer API.
+const engine_1 = require("./engine");
 exports.PROJECTS = [
     { id: 'GRANARY', castle: 2, resource: 'wheat', unit: 500, target: 5, reward: { wheat: 1000, iron: 1500, gold: 500 }, item: 'SPEED_BUILD_15M', count: 1 },
     { id: 'WORKSHOP', castle: 4, resource: 'iron', unit: 750, target: 6, reward: { wheat: 3000, iron: 1500, gold: 900 }, item: 'FORGE_MATERIAL', count: 2 },
@@ -193,7 +195,7 @@ exports.guild = guild;
 const isPractice = (raw) => typeof raw?.type === 'string' && raw.type.startsWith('PRACTICE_GUILD_');
 exports.isPractice = isPractice;
 function guildView(s) { const g = (0, exports.guild)(s); const projects = exports.PROJECTS.map((p, i) => { const progress = g.projects?.[p.id] ?? { donations: 0, claimed: false }; const unlocked = g.joined && s.buildings.CASTLE >= p.castle && (i === 0 || g.projects?.[exports.PROJECTS[i - 1].id]?.claimed === true); return { ...p, ...progress, unlocked }; }); return { ...g, level: 1 + projects.filter(p => p.claimed).length, projectList: projects }; }
-function practice(state, raw) {
+function practice(state, raw, id = 'practice-local', now = state.production.atMs) {
     const projectAction = raw.type === 'PRACTICE_GUILD_PROJECT_DONATE' || raw.type === 'PRACTICE_GUILD_PROJECT_REWARD';
     if (Object.keys(raw).sort().join(',') !== (projectAction ? 'project,type' : 'type'))
         throw Error('INVALID_ACTION_FIELDS');
@@ -262,6 +264,7 @@ function practice(state, raw) {
         }
         default: throw Error('UNKNOWN_ACTION');
     }
+    (0, engine_1.recordTreasury)(s, state.resources, id, raw.type, typeof raw.project === 'string' ? raw.project : '', now);
     s.revision = state.revision + 1;
     return s;
 }
@@ -749,12 +752,14 @@ exports.isBuilding = exports.GameError = exports.RULESET = exports.BUILDINGS = v
 exports.initialState = initialState;
 exports.migrate = migrate;
 exports.quote = quote;
+exports.recordTreasury = recordTreasury;
 exports.settle = settle;
 exports.parseAction = parseAction;
 exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+exports.developmentView = developmentView;
 const court_1 = require("./court");
 const heritage_1 = require("./heritage");
 const civic_1 = require("./civic");
@@ -833,6 +838,7 @@ function pay(s, c) { for (const k of KEYS)
     s.resources[k] -= c[k]; }
 function cost(wheat, iron, gold) { return { wheat, iron, gold }; }
 function quote(b, level) { need((0, exports.isBuilding)(b) && Number.isInteger(level) && level >= 1 && level < 30, 'LEVEL_LIMIT'); const [w, i, g, t] = catalog_1.BUILDINGS[b], n = level - 1; return { cost: cost(Math.round(w * 1.30 ** n), Math.round(i * 1.30 ** n), Math.round(g * 1.28 ** n)), durationMs: (b === 'CASTLE' ? (0, strategy_1.castleSeconds)(level + 1) : Math.ceil(t * 1.43 ** n)) * 1000 }; }
+function researchQuote(level) { return { cost: cost(1000 * (level + 1), 800 * (level + 1), 250 * (level + 1)), durationMs: 60000 * (level + 1) }; }
 function speed(s, kind, target, now) { const m = (0, strategy_1.modifiers)(s, now).totals; return 100 + (kind === 'BUILD' ? m.BUILD : kind === 'TRAIN' || kind === 'PROMOTE' ? m.TRAIN : kind === 'HEAL' ? m.HEAL : (kind === 'RESEARCH' || kind === 'ACADEMY') ? m.RESEARCH : 0) + (kind === 'TRAIN' && target.startsWith('CAVALRY') ? Math.min(100 - m.TRAIN, m.CAVALRY) : 0); }
 function addXp(s, xp) { s.commander.xp += xp; while (s.commander.level < 100) {
     const req = Math.round(100 * s.commander.level ** 1.45);
@@ -939,11 +945,26 @@ function complete(s, j) { const a = s.activities ?? (s.activities = (0, activiti
         break;
     }
 } }
+/** Bounded record of actual spendable balance movements, not passive stock production. */
+function recordTreasury(s, before, id, kind, target, atMs) {
+    const delta = zero();
+    for (const k of KEYS)
+        delta[k] = s.resources[k] - before[k];
+    if (KEYS.some(k => delta[k] !== 0))
+        s.treasuryLedger = [...(s.treasuryLedger ?? []), { id, kind, target, atMs, delta, balance: { ...s.resources } }].slice(-80);
+}
+function actionTarget(a) { for (const k of ['building', 'branch', 'resource', 'item', 'offer', 'campaign', 'site', 'goal', 'chapter', 'skin', 'milestone', 'nodeId', 'jobId', 'hero', 'weapon', 'project', 'troop']) {
+    const v = a[k];
+    if (typeof v === 'string' || typeof v === 'number')
+        return String(v);
+} return ''; }
 function produceThrough(s, until) { const expiry = s.vip.activeUntilMs; if (expiry > s.production.atMs && expiry < until)
     production(s, expiry); production(s, until); }
 function advance(s, now) { need(Number.isSafeInteger(now) && now >= 0, 'INVALID_TIME'); now = Math.max(now, s.production.atMs); const due = s.jobs.filter(j => j.endsAtMs <= now).sort((a, b) => a.endsAtMs - b.endsAtMs || a.id.localeCompare(b.id)); for (const j of due) {
     produceThrough(s, Math.max(j.endsAtMs, s.production.atMs));
+    const before = { ...s.resources };
     complete(s, j);
+    recordTreasury(s, before, j.id, 'COMPLETE_' + j.kind, j.target, j.endsAtMs);
     s.completionLog.push({ id: j.id, kind: j.kind, target: j.target, atMs: j.endsAtMs });
     s.completionLog = s.completionLog.slice(-32);
 } s.jobs = s.jobs.filter(j => j.endsAtMs > now); produceThrough(s, now); }
@@ -952,6 +973,14 @@ function settle(state, now) { if (!state.jobs.some(j => j.endsAtMs <= now) && !(
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).sort().join(',') === ['type', ...names].sort().join(','), 'INVALID_ACTION_FIELDS'); }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'SET_DEVELOPMENT_TARGET':
+        fields(a, ['building', 'level']);
+        need((0, exports.isBuilding)(a.building) && int(a.level, 0, 30), 'INVALID_DEVELOPMENT_TARGET');
+        break;
+    case 'PRIORITIZE_DEVELOPMENT_TARGET':
+        fields(a, ['building']);
+        need((0, exports.isBuilding)(a.building), 'INVALID_BUILDING');
+        break;
     case 'SET_ROYAL_TITLE':
         fields(a, ['title']);
         need((0, court_1.isTitle)(a.title), 'INVALID_TITLE');
@@ -1148,7 +1177,27 @@ function applyAction(state, raw, id, now) {
     const s = structuredClone(state);
     advance(s, now);
     now = Math.max(now, s.production.atMs);
+    const balanceBefore = { ...s.resources };
     switch (a.type) {
+        case 'SET_DEVELOPMENT_TARGET': {
+            const b = a.building, l = a.level;
+            need(l === 0 || l > s.buildings[b], 'TARGET_NOT_ABOVE_LEVEL');
+            const list = s.developmentTargets ?? [];
+            const old = list.findIndex(t => t.building === b);
+            if (l === 0)
+                s.developmentTargets = list.filter(t => t.building !== b);
+            else if (old >= 0)
+                s.developmentTargets = list.map(t => t.building === b ? { building: b, level: l } : t);
+            else
+                s.developmentTargets = [...list, { building: b, level: l }];
+            break;
+        }
+        case 'PRIORITIZE_DEVELOPMENT_TARGET': {
+            const b = a.building, list = s.developmentTargets ?? [], target = list.find(t => t.building === b);
+            need(target, 'DEVELOPMENT_TARGET_NOT_FOUND');
+            s.developmentTargets = [target, ...list.filter(t => t.building !== b)];
+            break;
+        }
         case 'SET_ROYAL_TITLE': {
             const title = a.title;
             need(title === 'NONE' || (0, court_1.titleView)(s).entries.some(t => t.id === title && t.unlocked), 'TITLE_LOCKED');
@@ -1522,7 +1571,8 @@ function applyAction(state, raw, id, now) {
         case 'RESEARCH': {
             const b = a.branch, l = s.research[b];
             need(l < 20 && s.buildings.CASTLE >= l + 1, 'RESEARCH_REQUIREMENTS');
-            job(s, id, 'RESEARCH', b, 1, cost(1000 * (l + 1), 800 * (l + 1), 250 * (l + 1)), 60000 * (l + 1), now);
+            const q = researchQuote(l);
+            job(s, id, 'RESEARCH', b, 1, q.cost, q.durationMs, now);
             break;
         }
         case 'COMMANDER_SKILL': {
@@ -1587,6 +1637,8 @@ function applyAction(state, raw, id, now) {
             break;
         }
     }
+    if (a.type !== 'SPEEDUP')
+        recordTreasury(s, balanceBefore, id, a.type, actionTarget(a), now);
     s.revision = state.revision + 1;
     return s;
 }
@@ -1647,6 +1699,84 @@ function administrationView(state, now) {
     });
     return { asOfMs: time, production, forecasts, buildings, activeJobs: base.jobs.length, constructionEndsAtMs: buildingJob?.endsAtMs ?? 0 };
 }
+/** Dependency-ordered construction roadmap, derived from actual saved targets. No automatic spending.
+ * Running jobs count as committed work, but readiness is checked against the current settled state. */
+function developmentView(state, now) {
+    const base = structuredClone(state);
+    advance(base, now);
+    const time = base.production.atMs;
+    const levels = { ...base.buildings };
+    let research = base.research.CONSTRUCTION;
+    const running = base.jobs.filter(j => j.kind === 'BUILD' || (j.kind === 'RESEARCH' && j.target === 'CONSTRUCTION'));
+    for (const j of running) {
+        if (j.kind === 'BUILD' && (0, exports.isBuilding)(j.target))
+            levels[j.target]++;
+        else
+            research++;
+    }
+    const steps = [];
+    const visiting = new Set();
+    function build(b, target) {
+        while (levels[b] < target) {
+            const level = levels[b] + 1, key = b + ':' + level;
+            need(!visiting.has(key), 'DEVELOPMENT_DEPENDENCY_CYCLE');
+            visiting.add(key);
+            const req = (0, strategy_1.prerequisites)(b, level);
+            for (const [dep, l] of Object.entries(req.buildings))
+                build(dep, l);
+            study(req.research);
+            const q = quote(b, levels[b]);
+            steps.push({ kind: 'BUILD', target: b, fromLevel: levels[b], toLevel: level, cost: q.cost, durationMs: q.durationMs, medals: req.medals, action: { type: 'UPGRADE_BUILDING', building: b } });
+            levels[b]++;
+            visiting.delete(key);
+        }
+    }
+    function study(target) { while (research < target) {
+        build('CASTLE', research + 1);
+        const q = researchQuote(research);
+        steps.push({ kind: 'RESEARCH', target: 'CONSTRUCTION', fromLevel: research, toLevel: research + 1, cost: q.cost, durationMs: q.durationMs, medals: 0, action: { type: 'RESEARCH', branch: 'CONSTRUCTION' } });
+        research++;
+    } }
+    const targets = (base.developmentTargets ?? []).map(t => ({ building: t.building, level: t.level, current: base.buildings[t.building], complete: base.buildings[t.building] >= t.level }));
+    for (const t of targets)
+        build(t.building, t.level);
+    const total = zero(), deficit = zero(), afterCollection = zero();
+    let medals = 0, baseDurationMs = 0;
+    for (const step of steps) {
+        for (const k of KEYS)
+            total[k] += step.cost[k];
+        medals += step.medals;
+        baseDurationMs += step.durationMs;
+    }
+    for (const k of KEYS) {
+        deficit[k] = Math.max(0, total[k] - base.resources[k]);
+        afterCollection[k] = Math.max(0, deficit[k] - base.production.pending[k]);
+    }
+    const first = steps[0];
+    let next = null;
+    if (first) {
+        let blocker = null, ready = false, durationMs = first.durationMs;
+        // Prevent a queued level from being mistaken for the same building's next level.
+        const current = first.kind === 'BUILD' ? base.buildings[first.target] : base.research.CONSTRUCTION;
+        if (current !== first.fromLevel)
+            blocker = 'WAITING_FOR_COMPLETION';
+        else
+            try {
+                const q = applyAction(base, first.action, 'development-preview-only', time);
+                const j = q.jobs.find(j => j.id === 'development-preview-only');
+                need(j, 'STATE_INCONSISTENT');
+                ready = true;
+                durationMs = j.endsAtMs - j.startsAtMs;
+            }
+            catch (err) {
+                if (!(err instanceof GameError))
+                    throw err;
+                blocker = err.reason;
+            }
+        next = { ...first, ready, blocker, effectiveDurationMs: durationMs };
+    }
+    return { targets, steps, next, total, deficit, afterCollection, medals, medalDeficit: Math.max(0, medals - base.inventory.DEVELOPMENT_MEDAL), baseDurationMs, running, complete: targets.length > 0 && targets.every(t => t.complete), asOfMs: time };
+}
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
@@ -1655,8 +1785,8 @@ g.bttOffline=function(raw){try{const q=JSON.parse(raw), now=q.now; if(!Number.is
 if(q.method==='catalog')return {ok:true,result:{goldShop:c.GOLD_SHOP,commerce:req('./commerce').COMMERCE,world:{realm:w.REALM,size:w.WORLD_SIZE,chunkSize:w.CHUNK_SIZE,caravans:w.CARAVANS}}};
 let state=q.state===null?e.initialState(now):e.migrate(q.state,now);if(!state.home)state={...state,home:{realm:w.REALM,x:500,y:500}};const t=Math.max(now,state.production.atMs);
 if(q.method==='preview'){if(p.isPractice(q.action)){const base=e.settle(state,t), next=p.practice(base,q.action);const balanceDelta=Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.resources[k]-base.resources[k]]));const itemDelta=Object.fromEntries(Object.keys(next.inventory).map(k=>[k,next.inventory[k]-base.inventory[k]]).filter(([,v])=>v!==0));return {ok:true,result:{balanceDelta,itemDelta,projected:s.derived(next,t),job:null}};}return {ok:true,result:e.previewAction(state,q.action,t)};}
-if(q.method==='execute'){if(state.revision!==q.revision)throw Error('REVISION_CONFLICT');state=p.isPractice(q.action)?p.practice(e.settle(state,t),q.action):e.applyAction(state,q.action,q.id,t);}
+if(q.method==='execute'){if(state.revision!==q.revision)throw Error('REVISION_CONFLICT');state=p.isPractice(q.action)?p.practice(e.settle(state,t),q.action,q.id,t):e.applyAction(state,q.action,q.id,t);}
 else if(q.method==='sync')state=e.settle(state,t);else throw Error('INVALID_METHOD');
-return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),administration:e.administrationView(state,t),practiceGuild:p.guildView(state),localNodes:(()=>{const list=[];for(let y=Math.max(0,Math.floor(state.home.y/32)-2);y<=Math.min(31,Math.floor(state.home.y/32)+2);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-2);x<=Math.min(31,Math.floor(state.home.x/32)+2);x++)for(const n of w.nodes(x,y)){const q=w.expeditionQuote(state.home,n.id);if(q)list.push(w.resourceSite(state.home,n,state.buildings.CASTLE,state.heritage?.CARAVANSERAI??0));}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
+return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),administration:e.administrationView(state,t),development:e.developmentView(state,t),practiceGuild:p.guildView(state),localNodes:(()=>{const list=[];for(let y=Math.max(0,Math.floor(state.home.y/32)-2);y<=Math.min(31,Math.floor(state.home.y/32)+2);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-2);x<=Math.min(31,Math.floor(state.home.x/32)+2);x++)for(const n of w.nodes(x,y)){const q=w.expeditionQuote(state.home,n.id);if(q)list.push(w.resourceSite(state.home,n,state.buildings.CASTLE,state.heritage?.CARAVANSERAI??0));}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
 }catch(err){return {ok:false,error:String(err.reason||err.message||err)};}};
 })(typeof globalThis==='undefined'?window:globalThis);
