@@ -17,4 +17,4 @@ internal class OfflineWorldMap(
     expedition?.let { e ->
         val x=e.optInt("x",-1);val y=e.optInt("y",-1)
         if(x in 0..999 && y in 0..999) WorldMapJourney(WorldPoint(x.toFloat(),y.toFloat()),CaravanTimeline(e.optLong("startsAtMs"),e.optLong("arrivesAtMs"),e.optLong("gatherEndsAtMs",e.optLong("arrivesAtMs")+60000L),e.optLong("endsAtMs"))) else null
-    }, clock, resourceNames, onHome, onSites, atlas!=null)
+    }, clock, resourceNames, onHome, onSites, atlas!=null, atlas)

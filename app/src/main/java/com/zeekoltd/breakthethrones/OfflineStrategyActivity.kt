@@ -54,6 +54,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private var worldDialog:android.app.Dialog? = null
     private var worldCamera:WorldCameraPose? = null
     private var worldResourceFilter:String? = null
+    private var worldAmbient=true
     private var worldAtlas:WorldSiteIndex? = null
     private var worldAtlasKey:String? = null // built on worker, read on main after completion
     private data class LiveWindow(val dialog:android.app.Dialog,val label:TextView,val deadline:Long,val reopen:()->Unit,val formatter:((Long)->String)?=null)
@@ -84,6 +85,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         if (!BuildConfig.BTT_OFFLINE_PREVIEW) { finish(); return }
         LanguageManager.init(this)
+        worldAmbient=getSharedPreferences("btt_offline_world_ui",Context.MODE_PRIVATE).getBoolean("ambient",true)
         savedInstanceState?.let { saved ->
             if(saved.containsKey("btt.map.zoom")) {
                 val x=saved.getFloat("btt.map.x");val y=saved.getFloat("btt.map.y");val z=saved.getFloat("btt.map.zoom")
@@ -599,6 +601,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             }
         }
         map.restoreCamera(worldCamera,worldResourceFilter){pose,filter->worldCamera=pose;worldResourceFilter=filter}
+        map.setAmbientEnabled(worldAmbient)
         val status=when {
             worldAtlas==null -> tr("الأطلس غير متاح • المواقع القريبة فقط","Atlas unavailable • nearby sites only")
             active==null -> tr("اختر موقعًا • عالم محلي 1000 × 1000", "Select a site • local 1000 × 1000 world")
@@ -612,6 +615,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val icons=mutableListOf(R.drawable.btt_art_world,R.drawable.btt_art_operations,R.drawable.btt_art_mail,R.drawable.btt_art_project)
         if(worldAtlas!=null){rows.add(tr("إحداثيات المملكة","Kingdom coordinates") to {showWorldCoordinates()});icons.add(R.drawable.btt_art_world)}
         if(worldAtlas!=null&&snapshot?.state?.optJSONObject("expedition")!=null){rows.add(tr("تحديد موقع القافلة","Locate caravan") to {focusWorldCaravan()});icons.add(R.drawable.btt_art_caravan)}
+        rows.add((if(worldAmbient)tr("إيقاف المؤثرات","Reduce motion") else tr("تشغيل المؤثرات","Enable motion")) to {
+            worldAmbient=!worldAmbient;getSharedPreferences("btt_offline_world_ui",Context.MODE_PRIVATE).edit().putBoolean("ambient",worldAmbient).apply();showWorld()
+        });icons.add(R.drawable.btt_art_world)
         royalChoices(tr("شؤون العالم","World services"),rows,rowIcons=icons,tileMenu=true,backTo={showWorld()})
     }
     private fun worldMapPanel(map:OfflineWorldMap):View {
@@ -636,6 +642,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
         button(tools,"−",0){map.changeZoom(.8f)}
         button(tools,tr("قلعتي","Home"),R.drawable.btt_art_castle){map.centerHome()}
         if(worldAtlas!=null)button(tools,tr("إحداثيات","Coordinates"),R.drawable.btt_art_world){showWorldCoordinates()}
+        if(snapshot?.state?.optJSONObject("expedition")!=null){
+            var following=false
+            val followButton=button(tools,tr("تتبّع","Follow"),R.drawable.btt_art_caravan){map.setCaravanFollow(!following)}
+            map.setCaravanFollow(false){enabled->following=enabled;followButton.text=if(enabled)tr("إيقاف","Stop") else tr("تتبّع","Follow");followButton.alpha=if(enabled)1f else .78f}
+        }
         button(tools,"+",0){map.changeZoom(1.25f)}
         root.addView(filters,LinearLayout.LayoutParams(-1,-2));root.addView(map,LinearLayout.LayoutParams(-1,0,1f));root.addView(tools,LinearLayout.LayoutParams(-1,-2));return root
     }
