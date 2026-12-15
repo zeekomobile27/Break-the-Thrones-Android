@@ -13,7 +13,9 @@
     "simulate": "node scripts/simulate.cjs",
     "check:administration": "npm run check:core && node scripts/bundle-offline.cjs && node scripts/check-offline.cjs && node scripts/check-administration.cjs",
     "check:development": "npm run check:administration && node scripts/check-development.cjs",
-    "check:realm": "npm run check:development && node scripts/check-realm.cjs && node scripts/audit-realm-economy.cjs"
+    "check:realm": "npm run check:development && node scripts/check-realm.cjs && node scripts/audit-realm-economy.cjs",
+    "check:progression": "npm run check:realm && node scripts/check-progression29.cjs",
+    "simulate:progression": "npm run check:core && node scripts/simulate-progression29.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
