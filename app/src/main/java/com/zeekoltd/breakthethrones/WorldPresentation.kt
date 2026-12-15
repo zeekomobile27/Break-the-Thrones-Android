@@ -205,7 +205,7 @@ internal fun groundDecorations(left:Float,top:Float,right:Float,bottom:Float,hom
     }
     return result
 }
-internal data class WorldMapJourney(val target:WorldPoint,val timeline:CaravanTimeline)
+internal data class WorldMapJourney(val target:WorldPoint,val timeline:CaravanTimeline,val id:String="")
 internal enum class CaravanPhase { OUTBOUND, GATHERING, RETURNING, COMPLETE }
 internal data class CaravanFrame(val phase: CaravanPhase, val position: Float, val phaseRemainingMs: Long, val remainingMs: Long, val totalProgress: Float)
 internal class CaravanTimeline(start: Long, arrival: Long, gatheringEnd: Long, finish: Long) {

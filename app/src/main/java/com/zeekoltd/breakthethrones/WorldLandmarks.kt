@@ -4,7 +4,7 @@ import kotlin.math.abs
 
 /** Local atlas display coordinates only; never sent as action parameters or persisted as world truth. */
 internal enum class LandmarkStatus { LOCKED, OPEN, ACTIVE, COMPLETE }
-internal data class WorldLandmark(val id:String,val point:WorldPoint,val name:String,val art:Int,val status:LandmarkStatus,val statusLabel:String,val endsAt:Long=0L)
+internal data class WorldLandmark(val id:String,val point:WorldPoint,val name:String,val art:Int,val status:LandmarkStatus,val statusLabel:String,val endsAt:Long=0L,val awaitingLabel:String=statusLabel)
 internal data class LandmarkMarker(val landmark:WorldLandmark,val box:WorldSpriteRect,val anchor:WorldPoint)
 private val landmarkOffsets=linkedMapOf(
     "MOON_GARDEN" to WorldPoint(-18f,-24f), "CRYSTAL_CAVE" to WorldPoint(19f,23f),
@@ -29,13 +29,13 @@ internal fun landmarkAnchors(home:WorldPoint,index:WorldSiteIndex):Map<String,Wo
     return result
 }
 /** Screen-space badges are an explicit map overlay, not world sprites. Shared bounds for draw/tap. */
-internal fun landmarkMarkers(projection:WorldProjection,landmarks:List<WorldLandmark>,density:Float):List<LandmarkMarker> {
+internal fun landmarkMarkers(projection:WorldProjection,landmarks:List<WorldLandmark>,density:Float,focusedId:String?=null):List<LandmarkMarker> {
     val d=density.coerceAtLeast(.5f);val w=projection.width.toFloat();val h=projection.height.toFloat()
     if(w<100*d||h<120*d)return emptyList()
     val size=(projection.factor*8f).coerceIn(48*d,72*d)
     val markers=mutableListOf<LandmarkMarker>()
     // Active landmarks receive priority if labels would collide at the farthest zoom.
-    val ordered=landmarks.distinctBy{it.id}.sortedWith(compareBy<WorldLandmark>{when(it.status){LandmarkStatus.ACTIVE->0;LandmarkStatus.OPEN->1;LandmarkStatus.COMPLETE->2;LandmarkStatus.LOCKED->3}}.thenBy{it.id})
+    val ordered=orderedLandmarks(landmarks,focusedId)
     for(site in ordered){
         val p=projection.screen(site.point.x,site.point.y)
         val box=WorldSpriteRect(p.x-size/2,p.y-size-9*d,p.x+size/2,p.y-9*d)
@@ -48,3 +48,12 @@ internal fun landmarkMarkers(projection:WorldProjection,landmarks:List<WorldLand
 }
 internal fun landmarkHit(markers:List<LandmarkMarker>,x:Float,y:Float):WorldLandmark? = markers.lastOrNull{it.box.contains(x,y)}?.landmark
 internal fun landmarkRemaining(end:Long,now:Long):Long = if(end<=now)0L else end-now
+
+/** The chosen landmark must remain visible even when higher-status neighbors overlap it. */
+internal fun orderedLandmarks(items:List<WorldLandmark>,focusedId:String?=null):List<WorldLandmark> = items.distinctBy{it.id}.sortedWith(
+    compareBy<WorldLandmark>{if(it.id==focusedId) -1 else when(it.status){LandmarkStatus.ACTIVE->0;LandmarkStatus.OPEN->1;LandmarkStatus.COMPLETE->2;LandmarkStatus.LOCKED->3}}.thenBy{it.id})
+internal fun landmarkStatusText(item:WorldLandmark,now:Long,format:(Long)->String):String =
+    if(item.status!=LandmarkStatus.ACTIVE || item.endsAt<=0L)item.statusLabel
+    else if(now>=item.endsAt)item.awaitingLabel else format(landmarkRemaining(item.endsAt,now))
+internal fun landmarkRefreshDelay(items:List<LandmarkMarker>,now:Long):Long? = items.asSequence().map{it.landmark}
+    .filter{it.status==LandmarkStatus.ACTIVE&&it.endsAt>now}.map{landmarkRemaining(it.endsAt,now).coerceIn(1L,1000L)}.minOrNull()

@@ -31,10 +31,11 @@ private object WorldSceneAssets {
 /** Shared renderer: no local storage, JSON, network, or changes to game rules. */
 internal open class WorldSceneView(
     context:Context, private val home:WorldPoint, sites:List<WorldMapSite>,
-    private val journey:WorldMapJourney?, private val clock:()->Long,
+    private val journeys:List<WorldMapJourney>, private val clock:()->Long,
     private val resourceNames:Map<String,String>, private val onHome:()->Unit,
     private val onSites:(List<String>)->Unit, private val fullRealm:Boolean=false, suppliedIndex:WorldSiteIndex?=null
 ):View(context) {
+    private data class RenderCart(val journey:WorldMapJourney,val target:WorldPoint,val frame:CaravanFrame,val point:WorldPoint,val motion:MotionPose)
     private data class DrawSite(val site:WorldMapSite,val point:WorldPoint,val bitmap:Bitmap,val box:WorldSpriteRect,val contact:Path)
     private val index=suppliedIndex ?: WorldSiteIndex(sites.distinctBy{it.id})
     private val nodes=index.sites
@@ -49,26 +50,39 @@ internal open class WorldSceneView(
     private var glide:CameraGlide?=null
     private var flocks=emptyList<DesertFlock>()
     private var follow=false
+    private var selectedJourneyId:String?=null
+    private var caravanClick:((String)->Unit)?=null
+    fun onCaravanClick(listener:(String)->Unit){caravanClick=listener}
+    private fun selectedJourney()=journeys.firstOrNull{it.id==selectedJourneyId} ?: journeys.firstOrNull()
+    fun selectCaravan(id:String?){stopFollow();selectedJourneyId=id;invalidate()}
     private var followListener:((Boolean)->Unit)?=null
     private var lastFollowAt=0L
     fun setAmbientEnabled(enabled:Boolean){ambientEnabled=enabled;if(!enabled)glide=null;invalidate()}
     fun setCaravanFollow(enabled:Boolean,listener:((Boolean)->Unit)?=null){
         followListener=listener ?: followListener
-        glide=null;follow=enabled&&journey!=null&&journey.timeline.at(clock()).phase!=CaravanPhase.COMPLETE
+        val journey=selectedJourney();glide=null;follow=enabled&&journey!=null&&journey.timeline.at(clock()).phase!=CaravanPhase.COMPLETE
         if(follow){val j=journey ?: return;val point=index.at(j.target.x.toInt(),j.target.y.toInt())?.visualPoint ?: j.target;val at=worldCaravanFocus(home,point,j.timeline,clock());updatePose(bounds.clamp(pose.copy(x=at.x,y=at.y)))}
         followListener?.invoke(follow);invalidate()
     }
     private fun stopFollow(){if(follow){follow=false;followListener?.invoke(false)}}
     private var filter:String?=null
+    private var landmarks=emptyList<WorldLandmark>()
+    private var landmarkClick:((String)->Unit)?=null
+    private var markerCache=emptyList<LandmarkMarker>()
+    private var focusedLandmarkId:String?=null
+    fun focusLandmark(id:String?){focusedLandmarkId=id;invalidateGeometry()}
+    fun setLandmarks(items:List<WorldLandmark>,onClick:(String)->Unit){landmarks=items;landmarkClick=onClick;invalidateGeometry()}
+    private fun resourceVisible(resource:String)=filter==null||filter==resource
+    private fun landmarksVisible()=filter=="landmarks"
     private var onCameraChanged:((WorldCameraPose,String?)->Unit)?=null
     internal fun restoreCamera(saved:WorldCameraPose?,savedFilter:String?,listener:(WorldCameraPose,String?)->Unit){
         if(saved!=null&&saved.x.isFinite()&&saved.y.isFinite()&&saved.zoom.isFinite())pose=bounds.clamp(saved)
-        filter=savedFilter?.takeIf{it in setOf("wheat","iron","gold")};onCameraChanged=listener;invalidateGeometry()
+        filter=savedFilter?.takeIf{it in setOf("wheat","iron","gold","landmarks")};onCameraChanged=listener;invalidateGeometry()
     }
     internal fun selectedResource():String?=filter
     private fun projection()=WorldProjection(width,height,pose)
     private fun updatePose(next:WorldCameraPose){if(next==pose)return;pose=next;onCameraChanged?.invoke(pose,filter);invalidateGeometry()}
-    fun filterResource(resource:String?){filter=resource;onCameraChanged?.invoke(pose,filter);invalidate()}
+    fun filterResource(resource:String?){if(resource=="landmarks"){stopFollow();glide=null};filter=resource;onCameraChanged?.invoke(pose,filter);invalidateGeometry()}
     fun changeZoom(multiplier:Float){glide=null;updatePose(projection().zoomAt(multiplier,width/2f,height/2f,bounds))}
     fun centerHome(){stopFollow();glide=null;updatePose(WorldCameraPose(home.x,home.y,1f))}
 
@@ -83,7 +97,7 @@ internal open class WorldSceneView(
     private val gold=art(R.drawable.city_building_gold)
     private val cartAtlasIds=intArrayOf(R.drawable.btt_world_cart_walk_0,R.drawable.btt_world_cart_walk_1,R.drawable.btt_world_cart_walk_2)
     // Decode once on opening an active route, not while it is turning between atlases.
-    private val cartAtlases=if(journey!=null)cartAtlasIds.map { art(it) } else emptyList()
+    private val cartAtlases=if(journeys.isNotEmpty())cartAtlasIds.map { art(it) } else emptyList()
     private val sourceRect=Rect()
     private val terrainShader=BitmapShader(terrain,Shader.TileMode.REPEAT,Shader.TileMode.REPEAT)
     private val terrainPaint=Paint(Paint.FILTER_BITMAP_FLAG).apply{shader=terrainShader}
@@ -95,7 +109,7 @@ internal open class WorldSceneView(
     private val contactPaint=Paint(Paint.ANTI_ALIAS_FLAG).apply{strokeJoin=Paint.Join.ROUND;strokeCap=Paint.Cap.ROUND}
     private var homePoint=WorldPoint(0f,0f)
     private var homeBox=WorldSpriteRect(0f,0f,0f,0f)
-    private var targetPoint:WorldPoint?=null
+    private var targetPoints=emptyMap<String,WorldPoint>()
     private var factor=1f
     private var geometryDirty=true
     private fun invalidateGeometry(){geometryDirty=true;invalidate()}
@@ -112,9 +126,10 @@ internal open class WorldSceneView(
         // Use immutable world-space anchors supplied by the source; never shift with zoom.
         val near=t.world(0f,0f);val far=t.world(width.toFloat(),height.toFloat())
         flocks=desertFlocks(near.x,near.y,far.x,far.y)
+        markerCache=if(landmarksVisible())landmarkMarkers(t,landmarks,density,focusedLandmarkId) else emptyList()
         val visible=index.visible(near.x-18f,near.y-30f,far.x+18f,far.y+30f)
         positioned=visible.map{n->val point=t.screen(n.visualPoint.x,n.visualPoint.y);val bitmap=bitmapFor(n.resource);val box=worldSpriteRect(point,factor,WorldSceneScale.SITE_WIDTH,aspect(bitmap));DrawSite(n,point,bitmap,box,buildContactPath(box,n.resource))}.sortedWith(compareBy<DrawSite>{it.point.y}.thenBy{it.site.id})
-        targetPoint=journey?.target?.let{target->val point=index.at(target.x.toInt(),target.y.toInt())?.visualPoint ?: target;resourceApproach(homePoint,t.screen(point.x,point.y),factor)}
+        targetPoints=journeys.associate{j->val target=j.target;val point=index.at(target.x.toInt(),target.y.toInt())?.visualPoint ?: target;j.id to resourceApproach(homePoint,t.screen(point.x,point.y),factor)}
         groundDetails=groundDecorations(near.x,near.y,far.x,far.y,home,visible).map{d->
             val point=t.screen(d.point.x,d.point.y);scrub[d.art] to worldSpriteRect(point,factor,d.size,1f,.55f)
         }
@@ -202,13 +217,47 @@ internal open class WorldSceneView(
         return (bitmap.getPixel(pixel.first,pixel.second) ushr 24)>40
     }
     private fun time(ms:Long):String {val sec=(ms.coerceAtLeast(0L)+999L)/1000L;return String.format(Locale.US,"%02d:%02d:%02d",sec/3600L,sec/60L%60L,sec%60L)}
+    private fun renderCarts(now:Long):List<RenderCart> = journeys.mapNotNull{j->
+            val target=targetPoints[j.id] ?: return@mapNotNull null
+            val frame=j.timeline.at(now)
+            if(frame.phase==CaravanPhase.COMPLETE)return@mapNotNull null
+            val visual=caravanScenePose(homePoint,target,factor,j.timeline,frame,now)
+            RenderCart(j,target,frame,visual.point,visual.motion)
+        }
+    private fun opaqueCartHit(cart:RenderCart,x:Float,y:Float):Boolean {
+        val box=cartMotionRect(cart.point,factor)
+        val size=WorldMotionArt.CELL
+        val pixel=spritePixel(box,x,y,size,size) ?: return false
+        val cell=motionCell(cart.motion.heading,cart.motion.frame)
+        val bitmap=cartAtlases.getOrNull(cell.atlas) ?: return false
+        return (bitmap.getPixel(cell.column*size+pixel.first,cell.row*size+pixel.second) ushr 24)>40
+    }
+    private val markerPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private fun drawLandmark(c:Canvas,marker:LandmarkMarker,now:Long){
+        val item=marker.landmark;val b=marker.box;val d=density;val mp=markerPaint
+        val color=when(item.status){LandmarkStatus.ACTIVE->0xFF7CC6FF.toInt();LandmarkStatus.OPEN->0xFFFFD889.toInt();LandmarkStatus.COMPLETE->0xFF9FD69C.toInt();LandmarkStatus.LOCKED->0xFFB3AAA0.toInt()}
+        mp.style=Paint.Style.FILL;mp.color=color;mp.strokeWidth=2*d
+        c.drawLine(marker.anchor.x,b.bottom,marker.anchor.x,marker.anchor.y,mp);c.drawCircle(marker.anchor.x,marker.anchor.y,2.6f*d,mp)
+        mp.color=0xF52C2118.toInt();c.drawRoundRect(b.left,b.top,b.right,b.bottom,7*d,7*d,mp)
+        mp.style=Paint.Style.STROKE;mp.color=color;mp.strokeWidth=if(item.id==focusedLandmarkId)2.4f*d else 1f*d;c.drawRoundRect(b.left,b.top,b.right,b.bottom,7*d,7*d,mp);mp.style=Paint.Style.FILL
+        val bitmap=art(item.art);val availableWidth=b.width-10*d;val availableHeight=b.height-21*d
+        val scale=minOf(availableWidth/bitmap.width,availableHeight/bitmap.height)
+        val cx=(b.left+b.right)/2;val cy=b.top+4*d+availableHeight/2
+        rect.set(cx-bitmap.width*scale/2,cy-bitmap.height*scale/2,cx+bitmap.width*scale/2,cy+bitmap.height*scale/2)
+        mp.alpha=if(item.status==LandmarkStatus.LOCKED)175 else 255;c.drawBitmap(bitmap,null,rect,mp)
+        mp.color=color;mp.textAlign=Paint.Align.CENTER;mp.textSize=10*d
+        val status=landmarkStatusText(item,now,::time)
+        val maxWidth=b.width-6*d
+        if(mp.measureText(status)>maxWidth)mp.textSize=(mp.textSize*maxWidth/mp.measureText(status)).coerceAtLeast(6*d)
+        c.drawText(status,cx,b.bottom-5*d,mp)
+    }
     override fun onDraw(canvas:Canvas){
         super.onDraw(canvas);if(width<=0||height<=0)return
         val mono=SystemClock.elapsedRealtime()
         glide?.let{g->updatePose(g.at(mono,bounds));if(g.finished(mono))glide=null}
         if(follow&&mono-lastFollowAt>=33L){
             lastFollowAt=mono
-            val j=journey
+            val j=selectedJourney()
             if(j==null||j.timeline.at(clock()).phase==CaravanPhase.COMPLETE)stopFollow()
             else {val target=index.at(j.target.x.toInt(),j.target.y.toInt())?.visualPoint ?: j.target
                 val at=worldCaravanFocus(home,target,j.timeline,clock());updatePose(followCamera(projection(),at,bounds))
@@ -217,10 +266,8 @@ internal open class WorldSceneView(
         prepareGeometry()
         canvas.drawColor(0xFFBFA271.toInt());canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),terrainPaint)
         for((bitmap,box) in groundDetails)drawSprite(canvas,bitmap,box)
-        val now=clock();val timeline=journey?.timeline;val frame=timeline?.at(now);val target=targetPoint
-        val active=frame!=null&&frame.phase!=CaravanPhase.COMPLETE&&target!=null
-        val visual=if(active&&target!=null&&frame!=null&&timeline!=null)caravanScenePose(homePoint,target,factor,timeline,frame,now) else null
-        val cartPoint=visual?.point;val motion=visual?.motion
+        val now=clock()
+        val carts=renderCarts(now)
         val t=projection()
         val lifeNearby=ambientEnabled&&t.factor*.65f>=3f&&flocks.isNotEmpty()
         val birds=if(lifeNearby)flocks.flatMap{f->(0 until f.birds).map{birdPose(f,it,now)}}.filter{b->
@@ -228,59 +275,59 @@ internal open class WorldSceneView(
             ground.x>=-span&&ground.x<=width+span&&ground.y>=-span&&ground.y-altitude<=height+span
         } else emptyList()
         for(b in birds)birdShadow(canvas,b,t)
-        if(ambientEnabled&&active&&target!=null&&timeline!=null)drawDust(canvas,caravanDust(homePoint,target,factor,timeline,now))
-        if(active&&target!=null&&cartPoint!=null&&frame!=null&&timeline!=null){
-            p.color=0x605D462A.toInt();p.strokeWidth=(factor*.13f).coerceAtLeast(.7f)
+        for(cart in carts){
+            val target=cart.target;val timeline=cart.journey.timeline;val frame=cart.frame;val cartPoint=cart.point
+            if(ambientEnabled)drawDust(canvas,caravanDust(homePoint,target,factor,timeline,now))
+            p.color=if(cart.journey.id==selectedJourney()?.id)0x905D462A.toInt() else 0x405D462A
+            p.strokeWidth=(factor*.13f).coerceAtLeast(.7f)
             if(frame.phase==CaravanPhase.OUTBOUND)canvas.drawLine(cartPoint.x,cartPoint.y,target.x,target.y,p)
             else if(frame.phase==CaravanPhase.RETURNING){
-                // Show the same curved lane that the cart actually follows, only the remaining part.
-                var previous:WorldPoint=cartPoint
-                for(i in 1..16){
-                    val q=frame.position*(1f-i/16f)
-                    val next=caravanScenePose(homePoint,target,factor,timeline,frame.copy(position=q),now).point
-                    canvas.drawLine(previous.x,previous.y,next.x,next.y,p);previous=next
-                }
+                var previous=cartPoint
+                for(i in 1..16){val next=caravanScenePose(homePoint,target,factor,timeline,frame.copy(position=frame.position*(1f-i/16f)),now).point;canvas.drawLine(previous.x,previous.y,next.x,next.y,p);previous=next}
             }
         }
-        // Shadows are painted on the ground before any building, never over a neighboring sprite.
         buildingContact(canvas,homeBox,homeContact)
-        for(n in positioned)if(filter==null||n.site.resource==filter)buildingContact(canvas,n.box,n.contact)
-        if(cartPoint!=null&&motion!=null)cartShadow(canvas,cartPoint,motion.heading)
-        var castleDrawn=false;var cartDrawn=false
-        fun drawHome(){drawSprite(canvas,castle,homeBox);castleDrawn=true}
-        fun drawCart(){
-            val point=cartPoint ?: return
-            val pose=motion ?: return
-            drawAnimatedCart(canvas,point,pose);cartDrawn=true
-        }
-        // All objects share the ground-Y painter ordering; even moving carts can pass behind a building.
+        for(n in positioned)if(resourceVisible(n.site.resource))buildingContact(canvas,n.box,n.contact)
+        for(cart in carts)cartShadow(canvas,cart.point,cart.motion.heading)
+        // Merge the small sorted cart list with the pre-sorted static scene.
+        val moving=carts.sortedWith(compareBy<RenderCart>{it.point.y}.thenBy{it.journey.id})
+        var nextCart=0;var castleDrawn=false
+        fun drawUntil(y:Float){while(nextCart<moving.size&&moving[nextCart].point.y<y){val cart=moving[nextCart++];drawAnimatedCart(canvas,cart.point,cart.motion)}}
         for(n in positioned){
-            if(!castleDrawn&&homePoint.y<=n.point.y){if(!cartDrawn&&cartPoint!=null&&cartPoint.y<homePoint.y)drawCart();drawHome()}
-            if(!cartDrawn&&cartPoint!=null&&cartPoint.y<n.point.y)drawCart()
-            if(filter==null||n.site.resource==filter)drawSprite(canvas,n.bitmap,n.box)
+            if(!castleDrawn&&homePoint.y<=n.point.y){drawUntil(homePoint.y);drawSprite(canvas,castle,homeBox);castleDrawn=true}
+            drawUntil(n.point.y)
+            if(resourceVisible(n.site.resource))drawSprite(canvas,n.bitmap,n.box)
         }
-        if(!castleDrawn){if(!cartDrawn&&cartPoint!=null&&cartPoint.y<homePoint.y)drawCart();drawHome()}
-        if(!cartDrawn&&cartPoint!=null)drawCart()
+        if(!castleDrawn){drawUntil(homePoint.y);drawSprite(canvas,castle,homeBox)}
+        drawUntil(Float.POSITIVE_INFINITY)
         for(b in birds)drawBird(canvas,b,t)
         // Draw permanent labels first. At close zoom, skip lower-priority labels that would overlap.
         drawnLabels.clear()
         label(canvas,"X: ${pose.x.toInt()}   Y: ${pose.y.toInt()}",width/2f,height-12f*density)
-        if(active&&frame!=null)label(canvas,time(frame.remainingMs),width/2f,18f*density)
+        val selected=carts.firstOrNull{it.journey.id==selectedJourney()?.id} ?: carts.firstOrNull()
+        if(selected!=null)label(canvas,"${carts.size} • ${time(selected.frame.remainingMs)}",width/2f,18f*density)
         if(isAttachedToWindow&&isShown&&windowVisibility==VISIBLE){
-            val moving=active&&frame!=null&&(frame.phase!=CaravanPhase.GATHERING||motion?.turning==true)
-            val cartVisible=cartPoint?.let{val box=cartMotionRect(it,factor);box.right>=0f&&box.left<=width&&box.bottom>=0f&&box.top<=height}==true
-            val delay=worldFrameDelay(glide!=null,follow,birds.isNotEmpty(),active,moving,cartVisible,frame?.phaseRemainingMs ?: 0L,lifeNearby)
-            if(delay!=null)postInvalidateDelayed(delay)
+            val delays=carts.map{cart->
+                val box=cartMotionRect(cart.point,factor)
+                val visible=box.right>=0f&&box.left<=width&&box.bottom>=0f&&box.top<=height
+                val moving=cart.frame.phase!=CaravanPhase.GATHERING||cart.motion.turning
+                worldFrameDelay(glide!=null,follow,birds.isNotEmpty(),true,moving,visible,cart.frame.phaseRemainingMs,lifeNearby)
+            }.filterNotNull()
+            val delay=delays.minOrNull() ?: worldFrameDelay(glide!=null,follow,birds.isNotEmpty(),false,false,false,0L,lifeNearby)
+            val landmarkDelay=if(landmarksVisible())landmarkRefreshDelay(markerCache,now) else null
+            val nextDelay=listOfNotNull(delay,landmarkDelay).minOrNull()
+            if(nextDelay!=null)postInvalidateDelayed(nextDelay)
         }
         if(homePoint.x in 0f..width.toFloat()&&homeBox.bottom in 0f..(height-40*density))label(canvas,"${home.x.toInt()},${home.y.toInt()}",homePoint.x,homeBox.bottom+15*density,true)
         if(pose.zoom>=1.35f)for(n in positioned){
-            if((filter==null||n.site.resource==filter)&&n.point.x in 0f..width.toFloat()&&n.box.bottom in 32*density..(height-42*density)){
+            if((resourceVisible(n.site.resource))&&n.point.x in 0f..width.toFloat()&&n.box.bottom in 32*density..(height-42*density)){
                 resourceNames[n.site.resource]?.let{label(canvas,it,n.point.x,n.box.bottom+13*density,true)}
             }
         }
         p.color=0xAA382516.toInt();canvas.drawCircle(width-24*density,24*density,19*density,p)
         p.color=0xFFFFD889.toInt();p.strokeWidth=density;canvas.drawLine(width-24*density,10*density,width-24*density,36*density,p);canvas.drawLine(width-37*density,24*density,width-11*density,24*density,p)
         p.textSize=10*density;p.textAlign=Paint.Align.CENTER;canvas.drawText("N",width-24*density,11*density,p);p.textAlign=Paint.Align.LEFT
+        if(landmarksVisible())for(marker in markerCache)drawLandmark(canvas,marker,now)
     }
     override fun onWindowVisibilityChanged(visibility:Int){super.onWindowVisibilityChanged(visibility);if(visibility==VISIBLE)invalidate() else glide=null}
     override fun onDetachedFromWindow(){glide=null;tracker?.recycle();tracker=null;super.onDetachedFromWindow()}
@@ -309,10 +356,14 @@ internal open class WorldSceneView(
                 parent?.requestDisallowInterceptTouchEvent(false);activePointer=-1
                 if(moved&&!hadMultiple&&ambientEnabled){tracker?.computeCurrentVelocity(1000);glide=tracker?.let{cameraGlide(projection(),it.xVelocity,it.yVelocity,SystemClock.elapsedRealtime())};if(glide!=null)invalidate()}
                 tracker?.recycle();tracker=null
-                if(!moved){performClick();prepareGeometry();val visible=positioned.filter{filter==null||it.site.resource==filter}
+                if(!moved){performClick();prepareGeometry();if(landmarksVisible()){val landmark=landmarkHit(markerCache,event.x,event.y);if(landmark!=null){landmarkClick?.invoke(landmark.id);return true}};val visible=positioned.filter{resourceVisible(it.site.resource)}
                     // If dense data still overlaps, offer all intersecting sites without moving them on tap.
                     val hits=visible.asReversed().filter{opaqueHit(it.bitmap,it.box,event.x,event.y)}
-                    if(hits.isNotEmpty())onSites(hits.map{it.site.id})else if(opaqueHit(castle,homeBox,event.x,event.y)){onHome()}else{
+                    val homeHit=opaqueHit(castle,homeBox,event.x,event.y)
+                    val buildingDepth=maxOf(if(homeHit)homePoint.y else Float.NEGATIVE_INFINITY,hits.maxOfOrNull{it.point.y}?:Float.NEGATIVE_INFINITY)
+                    val cartHit=renderCarts(clock()).filter{opaqueCartHit(it,event.x,event.y)}.maxWithOrNull(compareBy<RenderCart>{it.point.y}.thenBy{it.journey.id})
+                    if(cartHit!=null&&cartHit.point.y>=buildingDepth&&caravanClick!=null){caravanClick?.invoke(cartHit.journey.id)}
+                    else if(hits.isNotEmpty()&&(!homeHit||hits.first().point.y>=homePoint.y))onSites(hits.map{it.site.id})else if(homeHit){onHome()}else{
                         val nearest=visible.filter{it.box.width<24*density}.minByOrNull{hypot(it.point.x-event.x,it.point.y-event.y)}?.takeIf{hypot(it.point.x-event.x,it.point.y-event.y)<=18f*density}
                         if(nearest!=null)onSites(listOf(nearest.site.id))
                     }
