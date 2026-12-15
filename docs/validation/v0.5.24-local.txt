@@ -1,0 +1,58 @@
+BTT Royal Strategy v0.5.24 — local validation
+Base: v0.5.23; only presentation and docs changed.
+Kotlin/JVM: 46 presentation suites passed; 4 new.
+Kotlin PSI: 0 syntax errors across four Kotlin files. This is not Android compilation.
+No engine, assets, ads, economy, storage or production activity modifications. Engine tests not rerun.
+Android SDK/device/Firebase testing not available. Visual review required.
+
+PASS world-screen inverse on portrait/tablet/foldable
+PASS pinch zoom retains world point under fingers
+PASS moving pinch midpoint remains anchored
+PASS pan bounds and zoom limits
+PASS camera center stable after resize
+PASS three caravan phases and exact completion
+PASS legacy one-minute and longer caravan collection
+PASS clock before departure and malformed zero-length intervals safe
+PASS phase progression is continuous and total progress monotonic
+PASS royal header regions inside fitted art without intersecting
+PASS net resource yield uses actual supply and complete round trip
+PASS ground texture and site anchor remain identical through every zoom
+PASS castle and resource sizes scale by exactly the same factor as ground
+PASS all eight independent cart directions and exact return direction
+PASS direction art keeps its aspect and normalized length
+PASS route interpolation ends at exact projected site on return and departure
+PASS legacy node visual footprints are stable and preserve canonical positions
+PASS 24 projected headings in 15-degree steps, including the exact reverse
+PASS atlas cells are unique, bounded, and all 216 poses reachable
+PASS elapsed-time gait loops and collection uses a planted idle pose
+PASS fixed cart frame anchor, equal scale, and no per-heading stretching
+PASS resource approach remains on the same world point through zoom and pan
+PASS curved turnaround and return lane are continuous at phase boundaries
+PASS curved route preserves world anchor across zoom, pan and resize
+PASS building contacts are anchored to actual sprite bounds and scale with zoom
+PASS ground decoration is stable under viewport changes and outside occupied footprints
+PASS visual scatter avoids repetitive close triples without changing resource identity
+PASS touch pixels and label intersections honor rendered rectangles
+PASS atlas coordinate validation including Arabic and Persian digits
+PASS full atlas retains 3072 canonical nodes and every approved nearby visual anchor
+PASS spatial buckets equal brute force at edges and interior and return no duplicates
+PASS full-world positions do not overlap and remain unchanged under camera queries
+PASS remote realm navigation preserves zoom and uses real world limits
+PASS locating a caravan uses its current animated position and returns home at completion
+PASS ambient flocks deterministic and independent of camera order
+PASS bird flight continuous in world space and within realm
+PASS bird animation has independent wing phases and projected ground anchors
+PASS dust follows previous cart positions only while moving
+PASS glide decelerates with elapsed time and never overshoots bounds
+PASS following a caravan eases into safe region and keeps zoom
+PASS world animation cadence slows off-screen and stops when idle
+PASS independent caravan timelines keep positions and phases across camera changes
+PASS eight landmark display anchors are stable and avoid world sites
+PASS every landmark can be centered and hit precisely at varied screen sizes
+PASS landmark collision gives priority to active journey and keeps bounds
+PASS landmark countdown does not invent a completion or negative time
+46 presentation suites passed.
+WorldSceneView.kt: 0 syntax errors
+OfflineStrategyActivity.kt: 0 syntax errors
+WorldLandmarks.kt: 0 syntax errors
+WorldPresentationCheck.kt: 0 syntax errors

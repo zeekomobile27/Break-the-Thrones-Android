@@ -264,5 +264,52 @@ fun main(){
         check(worldFrameDelay(false,false,true,false,false,false,0)==33L)
         check(worldFrameDelay(true,false,false,false,false,false,0)==33L)
     }
+    suite("independent caravan timelines keep positions and phases across camera changes"){
+        val home=WorldPoint(500f,500f)
+        val journeys=listOf(
+            WorldMapJourney(WorldPoint(520f,500f),CaravanTimeline(0,10000,20000,30000),"a"),
+            WorldMapJourney(WorldPoint(480f,520f),CaravanTimeline(5000,15000,30000,45000),"b"),
+            WorldMapJourney(WorldPoint(500f,480f),CaravanTimeline(10000,20000,25000,35000),"c"))
+        val now=18000L
+        check(journeys.map{it.timeline.at(now).phase}==listOf(CaravanPhase.GATHERING,CaravanPhase.GATHERING,CaravanPhase.OUTBOUND))
+        val base=WorldProjection(720,1280,WorldCameraPose(500f,500f,1f))
+        val zoom=WorldProjection(720,1280,WorldCameraPose(509f,488f,2f))
+        fun position(p:WorldProjection,j:WorldMapJourney):WorldPoint{
+            val h=p.screen(home.x,home.y);val target=resourceApproach(h,p.screen(j.target.x,j.target.y),p.factor)
+            val q=caravanScenePose(h,target,p.factor,j.timeline,j.timeline.at(now),now).point
+            return p.world(q.x,q.y)
+        }
+        for(j in journeys){val a=position(base,j);val b=position(zoom,j);near(a.x,b.x,.002f);near(a.y,b.y,.002f)}
+        check(journeys.filter{it.timeline.at(32000L).phase!=CaravanPhase.COMPLETE}.map{it.id}==listOf("b","c"))
+    }
+    val landmarkPoints=landmarkAnchors(home,atlas)
+    suite("eight landmark display anchors are stable and avoid world sites") {
+        check(landmarkPoints.size==8){"Only ${landmarkPoints.size} anchors"}
+        check(landmarkAnchors(home,WorldSiteIndex(atlas.sites.reversed()))==landmarkPoints)
+        for((id,q) in landmarkPoints){
+            check(q.x in 12f..987f&&q.y in 18f..987f)
+            check(atlas.visible(q.x-6f,q.y-9f,q.x+6f,q.y+9f).isEmpty())
+            check(landmarkPoints.none{(other,p)->other!=id&&abs(p.x-q.x)<14f&&abs(p.y-q.y)<22f})
+        }
+    }
+    val landmarks=landmarkPoints.map{(id,point)->WorldLandmark(id,point,id,1,LandmarkStatus.OPEN,"Open")}
+    suite("every landmark can be centered and hit precisely at varied screen sizes") {
+        for(site in landmarks)for((w,h,d) in listOf(320 to 640,480 to 900,800 to 1280,1080 to 2400).map{Triple(it.first,it.second,if(it.first>800)3f else 1f)}){
+            val projection=WorldProjection(w,h,WorldCameraPose(site.point.x,site.point.y,1.35f))
+            val markers=landmarkMarkers(projection,landmarks,d);val marker=markers.first{it.landmark.id==site.id}
+            near(marker.anchor.x,w/2f);near(marker.anchor.y,h/2f)
+            check(landmarkHit(markers,(marker.box.left+marker.box.right)/2,(marker.box.top+marker.box.bottom)/2)?.id==site.id)
+            check(landmarkHit(markers,0f,0f)==null)
+        }
+    }
+    suite("landmark collision gives priority to active journey and keeps bounds") {
+        val q=WorldPoint(500f,500f);val locked=WorldLandmark("a",q,"a",1,LandmarkStatus.LOCKED,"Locked");val active=locked.copy(id="z",status=LandmarkStatus.ACTIVE)
+        val projection=WorldProjection(360,700,WorldCameraPose(500f,500f,.55f))
+        val markers=landmarkMarkers(projection,listOf(locked,active),1f);check(markers.size==1&&markers.first().landmark.id=="z")
+        check(landmarkMarkers(projection,listOf(active.copy(point=WorldPoint(900f,900f))),1f).isEmpty())
+    }
+    suite("landmark countdown does not invent a completion or negative time") {
+        check(landmarkRemaining(2000L,1000L)==1000L);check(landmarkRemaining(2000L,2000L)==0L);check(landmarkRemaining(2000L,3000L)==0L)
+    }
     println("$count presentation suites passed.")
 }
