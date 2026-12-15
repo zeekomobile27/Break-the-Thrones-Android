@@ -311,5 +311,20 @@ fun main(){
     suite("landmark countdown does not invent a completion or negative time") {
         check(landmarkRemaining(2000L,1000L)==1000L);check(landmarkRemaining(2000L,2000L)==0L);check(landmarkRemaining(2000L,3000L)==0L)
     }
+    suite("selected landmark remains visible despite a higher status neighbor") {
+        val q=WorldPoint(500f,500f);val locked=WorldLandmark("locked",q,"Locked",1,LandmarkStatus.LOCKED,"Locked");val active=locked.copy(id="active",status=LandmarkStatus.ACTIVE)
+        val projection=WorldProjection(360,700,WorldCameraPose(500f,500f,.55f))
+        check(landmarkMarkers(projection,listOf(locked,active),1f,"locked").single().landmark.id=="locked")
+        check(landmarkMarkers(projection,listOf(locked,active),1f,"missing").single().landmark.id=="active")
+        check(orderedLandmarks(listOf(locked,active,active)).map{it.id}==listOf("active","locked"))
+    }
+    suite("due landmark awaits settlement without claiming completion") {
+        val q=WorldPoint(500f,500f);val item=WorldLandmark("a",q,"A",1,LandmarkStatus.ACTIVE,"Active",2000L,"Sync")
+        check(landmarkStatusText(item,1999L){it.toString()}=="1")
+        check(landmarkStatusText(item,2000L){it.toString()}=="Sync")
+        check(landmarkStatusText(item.copy(status=LandmarkStatus.COMPLETE,statusLabel="Complete"),2000L){it.toString()}=="Complete")
+        val p=WorldProjection(360,700,WorldCameraPose(500f,500f,1f));val markers=landmarkMarkers(p,listOf(item),1f)
+        check(landmarkRefreshDelay(markers,500L)==1000L);check(landmarkRefreshDelay(markers,1999L)==1L);check(landmarkRefreshDelay(markers,2000L)==null)
+    }
     println("$count presentation suites passed.")
 }
