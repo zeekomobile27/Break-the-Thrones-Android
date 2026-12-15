@@ -214,5 +214,55 @@ fun main(){
         val expected=caravanScenePose(a,b,p.factor,t,t.at(6000),6000).point;val world=p.world(expected.x,expected.y)
         near(world.x,focus.x);near(world.y,focus.y)
     }
+    suite("ambient flocks deterministic and independent of camera order") {
+        val a=desertFlocks(460f,460f,540f,540f);val b=desertFlocks(420f,420f,580f,580f)
+        check(a.isNotEmpty());check(b.containsAll(a));check(a==desertFlocks(460f,460f,540f,540f));check(a.distinctBy{it.x to it.y}.size==a.size)
+        check(desertFlocks(-50f,-50f,-10f,-10f).isEmpty());check(desertFlocks(Float.NaN,0f,1f,1f).isEmpty())
+    }
+    suite("bird flight continuous in world space and within realm") {
+        val birds=desertFlocks(0f,0f,999f,999f);check(birds.isNotEmpty());check(birds.size<1296)
+        for(f in birds)for(i in 0 until f.birds){
+            val a=birdPose(f,i,1_800_000_000_000L);val b=birdPose(f,i,1_800_000_000_033L)
+            check(a.ground.x in 0f..999f&&a.ground.y in 0f..999f);check(a.elevation>0f&&a.flap in -1f..1f)
+            check(kotlin.math.hypot(a.ground.x-b.ground.x,a.ground.y-b.ground.y)<.1f)
+            check(a==birdPose(f,i,1_800_000_000_000L))
+        }
+    }
+    suite("bird animation has independent wing phases and projected ground anchors") {
+        val f=desertFlocks(460f,460f,540f,540f).first();val a=birdPose(f,0,100L);val b=birdPose(f,0,270L);check(abs(a.flap-b.flap)>.05f)
+        check(birdPose(f,0,100L).ground!=birdPose(f,1,100L).ground)
+        for(z in listOf(.55f,1f,2.8f)){val pr=WorldProjection(400,800,WorldCameraPose(500f,500f,z));val sp=pr.screen(a.ground.x,a.ground.y);near(pr.world(sp.x,sp.y).x,a.ground.x);near(pr.world(sp.x,sp.y).y,a.ground.y)}
+    }
+    suite("dust follows previous cart positions only while moving") {
+        val t=CaravanTimeline(1000,11000,21000,31000);val a=WorldPoint(100f,100f);val b=WorldPoint(400f,200f)
+        check(caravanDust(a,b,10f,t,1000).isEmpty());check(caravanDust(a,b,10f,t,15000).isEmpty());check(caravanDust(a,b,10f,t,31000).isEmpty())
+        val out=caravanDust(a,b,10f,t,6000);check(out.size==5);check(out.all{it.opacity in 0..35&&it.size>0f});check(out.zipWithNext().all{(x,y)->x.opacity>=y.opacity})
+        check(caravanDust(a,b,10f,t,26000).isNotEmpty());check(caravanDust(a,b,0f,t,6000).isEmpty())
+    }
+    suite("glide decelerates with elapsed time and never overshoots bounds") {
+        val p=WorldProjection(480,800,WorldCameraPose(500f,500f,1f));val g=requireNotNull(cameraGlide(p,1000f,-600f,1000L))
+        check(g.at(1000,bounds)==p.pose);val a=g.at(1100,bounds);val b=g.at(1200,bounds);val c=g.at(1300,bounds)
+        check(a.x<500f&&a.y>500f);check(abs(a.x-b.x)>abs(b.x-c.x));check(g.finished(1800));check(g.at(1800,bounds)==g.at(9000,bounds))
+        check(cameraGlide(p,0f,0f,1000)==null);check(cameraGlide(p,Float.NaN,30f,1000)==null)
+        val edge=WorldProjection(480,800,WorldCameraPose(0f,999f,1f));check(requireNotNull(cameraGlide(edge,10000f,-10000f,0)).at(800,bounds)==edge.pose)
+    }
+    suite("following a caravan eases into safe region and keeps zoom") {
+        val p=WorldProjection(480,800,WorldCameraPose(500f,500f,2f));check(followCamera(p,WorldPoint(500f,500f),bounds)==p.pose)
+        val target=WorldPoint(530f,520f);var pose=p.pose;val first=followCamera(p,target,bounds);check(first.x>500f&&first.x<530f&&first.zoom==2f)
+        repeat(80){pose=followCamera(WorldProjection(480,800,pose),target,bounds)}
+        val pt=WorldProjection(480,800,pose).screen(target.x,target.y);check(abs(pt.x-240f)<=58.5f&&abs(pt.y-400f)<=97f)
+        check(followCamera(p,WorldPoint(Float.NaN,0f),bounds)==p.pose)
+    }
+    suite("world animation cadence slows off-screen and stops when idle") {
+        check(worldFrameDelay(false,false,false,false,false,false,0)==null)
+        check(worldFrameDelay(false,false,false,false,false,false,0,true)==500L)
+        check(worldFrameDelay(false,false,false,true,true,false,10000)==500L)
+        check(worldFrameDelay(false,false,false,true,true,true,10000)==33L)
+        check(worldFrameDelay(false,false,false,true,false,true,10000)==250L)
+        check(worldFrameDelay(false,false,false,true,false,true,1200)==33L)
+        check(worldFrameDelay(false,true,false,true,true,false,10000)==33L)
+        check(worldFrameDelay(false,false,true,false,false,false,0)==33L)
+        check(worldFrameDelay(true,false,false,false,false,false,0)==33L)
+    }
     println("$count presentation suites passed.")
 }
