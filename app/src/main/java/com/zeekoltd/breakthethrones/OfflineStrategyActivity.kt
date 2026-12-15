@@ -1479,6 +1479,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             }.toMutableList()
             q.optJSONObject("itemDelta")?.let { changes -> for(k in changes.keys()) lines.add("${itemName(k)}: ${changes.getLong(k)}") }
             q.optJSONObject("heroShardDelta")?.let { changes -> for(k in changes.keys()) { val n=changes.optLong(k);lines.add("${tr("شظايا", "Shards")} ${heroName(k.toIntOrNull()?:0)}: ${if(n>0) "+" else ""}$n") } }
+            if(a.optString("type")=="SET_DEVELOPMENT_TARGET")lines.add(councilName(a.optString("building"))+": "+if(a.optInt("level")==0)tr("إزالة الهدف","Remove goal")else tr("المستوى المستهدف ","Target level ")+a.optInt("level"))
             if(a.optString("type")=="SET_ROYAL_TITLE")lines.add(tr("اللقب المختار: ","Selected title: ")+titleName(a.optString("title")))
             q.optJSONObject("projected")?.optJSONObject("camp")?.let { lines.add(tr("سعة المعسكر المتاحة: ", "Free camp capacity: ") + it.getLong("free")) }
             q.optJSONObject("expedition")?.let { e -> lines.add("${tr("الحمولة عند العودة", "Cargo on return")}: ${resourceName(e.optString("resource"))} +${e.optLong("amount")}") }
@@ -1939,7 +1940,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
         code.startsWith("BUILDING_REQUIREMENT:")->code.split(':').let{tr("يتطلب ${councilName(it[1])} مستوى ${it[2]}","Requires ${councilName(it[1])} level ${it[2]}")}
         code=="RESEARCH_REQUIREMENTS"->tr("مستوى بحث البناء غير كافٍ","Construction research required")
         code=="MEDAL_REQUIRED"->tr("يلزم وسام تطوير","Development medal required")
-        code=="QUEUE_BUSY"->tr("عامل البناء مشغول","Construction queue busy")
+        code=="QUEUE_BUSY"->tr("قائمة الأعمال مشغولة","Work queue busy")
+        code=="WAITING_FOR_COMPLETION"->tr("بانتظار اكتمال العمل الجاري","Waiting for current work")
+        code=="CASTLE_LEVEL_REQUIRED"->tr("يتطلب رفع مستوى القلعة","Castle upgrade required")
         code=="INSUFFICIENT_RESOURCES"->tr("الموارد غير كافية","Insufficient resources")
         code=="LEVEL_LIMIT"->tr("المستوى الأقصى","Maximum level")
         else->code
@@ -1963,6 +1966,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 councilButton(treasury,tr("إدارة الموارد","Manage resources")){showAdministration(1)}
                 val build=councilCard(panel,R.drawable.btt_art_project,tr("ديوان البناء","Construction office"),tr("$ready مبانٍ جاهزة للتطوير من ${buildings.size}","$ready of ${buildings.size} buildings ready to upgrade"))
                 councilButton(build,tr("مخطط التطوير","Development planner")){showAdministration(2)}
+                councilButton(build,tr("خطة العمران متعددة المستويات","Multi-level development plan")){showDevelopmentPlan()}
                 buildings.firstOrNull{it.optString("building")==pinned}?.let{b->val c=councilCard(panel,councilArt(b.optString("building")),tr("الهدف المحفوظ","Pinned target"),councilName(b.optString("building"))+" • "+tr("المستوى","Level")+" ${b.optInt("level")}",true);councilButton(c,tr("عرض خطة الهدف","View target plan")){showCouncilBuilding(b.optString("building"))}}
                 val ops=councilCard(panel,R.drawable.btt_art_operations,tr("الأعمال الجارية","Active work"),"${data.optInt("activeJobs")} • ${tr("القوافل","Caravans")} ${activeCaravans().size}/${caravanLimit()}")
                 councilButton(ops,tr("مركز العمليات","Operations center")){showOperations()};councilButton(ops,tr("الرحلات والقوافل","Journeys & caravans")){showTravelHub()}
@@ -1975,9 +1979,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     councilButton(c,tr("جمع ","Collect ")+resourceName(k),pending>0){quote(action("COLLECT_RESOURCE","resource" to k),tr("جمع المورد","Collect resource")){showAdministration(1)}}
                 }
                 councilButton(panel,tr("جمع جميع الموارد","Collect all resources"),production.any{it.optLong("pending")>0}){quote(action("COLLECT"),tr("جمع جميع الموارد","Collect all resources")){showAdministration(1)}}
+                councilButton(panel,tr("دفتر الإيرادات والمصروفات","Income & expense ledger")){showTreasuryLedger()}
                 councilButton(panel,tr("تخطيط الاحتياجات المستقبلية","Plan future needs")){showAdministration(3)}
             }
             2->{
+                councilButton(panel,tr("خطة العمران متعددة المستويات","Multi-level development plan")){showDevelopmentPlan()}
                 councilButton(panel,if(onlyReady)tr("عرض جميع المباني","Show all buildings")else tr("عرض الجاهزة فقط","Show ready only")){showAdministration(2,!onlyReady)}
                 val sorted=buildings.filter{!onlyReady||it.optBoolean("ready")}.sortedWith(compareByDescending<JSONObject>{it.optString("building")==pinned}.thenByDescending{it.optBoolean("ready")})
                 for(b in sorted){val k=b.optString("building");val level=b.optInt("level");val status=when{b.optJSONObject("running")!=null->tr("قيد التطوير","Upgrading");b.optBoolean("ready")->tr("جاهز","Ready");level>=30->tr("المستوى الأقصى","Maximum level");else->tr("متطلبات غير مكتملة","Requirements pending")};val card=councilCard(panel,councilArt(k),councilName(k),"${tr("المستوى","Level")} $level • $status\n"+if(level<30)councilResources(b.optJSONObject("cost"))else "",k==pinned);councilButton(card,tr("الخطة والتفاصيل","Plan & details")){showCouncilBuilding(k)}}
@@ -1989,6 +1995,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 councilButton(panel,tr("العودة للخزينة","Back to treasury")){showAdministration(1)}
             }
             4->{
+                councilButton(panel,tr("دفتر الخزينة","Treasury ledger")){showTreasuryLedger()}
                 val log=snap.state.optJSONArray("completionLog");val entries=if(log==null)emptyList()else(0 until log.length()).mapNotNull{log.optJSONObject(it)}.sortedByDescending{it.optLong("atMs")}
                 if(entries.isEmpty())panel.addView(storeLabel(tr("لا توجد أعمال مكتملة بعد","No completed work yet")))
                 for(e in entries){val kind=e.optString("kind");val target=e.optString("target");val at=java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).format(java.util.Date(e.optLong("atMs")));councilCard(panel,operationArt(kind,target),operationName(kind),operationTarget(kind,target)+"\n"+at)}
@@ -2011,10 +2018,103 @@ class OfflineStrategyActivity : AppCompatActivity() {
             val blockers=b.optJSONArray("blockers");if(blockers!=null)for(i in 0 until blockers.length())card.addView(storeLabel(councilBlocker(blockers.optString(i)),13f,true))
             councilButton(card,tr("بدء التطوير","Start upgrade"),b.optBoolean("ready")){quote(action("UPGRADE_BUILDING","building" to key),councilName(key)){showCouncilBuilding(key)}}
             councilButton(card,tr("إدارة الموارد","Manage resources")){showAdministration(1)}
+            councilButton(card,tr("اختيار مستوى مستهدف","Choose target level")){showDevelopmentTarget(key)}
             val prefs=getSharedPreferences("btt_council_ui",Context.MODE_PRIVATE);val pinned=prefs.getString("pinned_building",null)==key
             councilButton(card,if(pinned)tr("إزالة الهدف المحفوظ","Unpin target")else tr("تثبيت هدف التطوير","Pin development target")){val edit=prefs.edit();if(pinned)edit.remove("pinned_building")else edit.putString("pinned_building",key);edit.apply();showCouncilBuilding(key)}
         }
         royalChoices(councilName(key),emptyList(),customContent=panel,backTo={showAdministration(2)},liveDeadline=running?.optLong("endsAtMs")?:0L,onDeadline={showCouncilBuilding(key)})
+    }
+    // A roadmap stores goals in the strategy state, not in UI preferences. Execution always uses the existing quote/confirm flow.
+    private fun showDevelopmentPlan(page:Int=0){
+        val data=snapshot?.derived?.optJSONObject("development")?:return
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val targets=councilArray(data,"targets");val steps=councilArray(data,"steps");val running=councilArray(data,"running")
+        val head=councilCard(panel,R.drawable.btt_art_project,tr("خطة عمران المملكة","Kingdom development plan"),tr("${targets.count{it.optBoolean("complete")}} / ${targets.size} أهداف مكتملة • ${steps.size} خطوة متبقية","${targets.count{it.optBoolean("complete")}} / ${targets.size} goals complete • ${steps.size} remaining steps"))
+        councilProgress(head,targets.count{it.optBoolean("complete")}.toLong(),targets.size.toLong())
+        head.addView(storeLabel(tr("الخطة لا تحجز الموارد ولا تبدأ أي عمل تلقائيًا. يمكنك تعديل الأولويات في أي وقت.","The plan reserves no resources and starts nothing automatically. Priorities can be edited at any time."),13f))
+        councilButton(head,tr("إضافة أو تعديل هدف","Add or edit goal")){showDevelopmentTargets()}
+        councilButton(head,tr("تحديث الخطة","Refresh plan")){refresh{showDevelopmentPlan(page)}}
+        for(t in targets){val key=t.optString("building");val c=councilCard(panel,councilArt(key),councilName(key),"${t.optInt("current")} / ${t.optInt("level")}",t.optBoolean("complete"));councilProgress(c,t.optLong("current"),t.optLong("level"));councilButton(c,tr("تعديل الهدف","Edit goal")){showDevelopmentTarget(key)};if(!t.optBoolean("complete")&&t!=targets.firstOrNull())councilButton(c,tr("الأولوية الأولى","First priority")){quote(action("PRIORITIZE_DEVELOPMENT_TARGET","building" to key),tr("تغيير الأولوية","Change priority")){showDevelopmentPlan()}}}
+        if(running.isNotEmpty()){
+            val c=councilCard(panel,R.drawable.btt_art_operations,tr("أعمال محسوبة مسبقًا","Already committed work"),tr("تم دفع تكلفتها بالفعل؛ ليست ضمن إجمالي المتبقي.","Already paid; excluded from remaining cost."))
+            for(j in running){val kind=j.optString("kind");val target=j.optString("target");val label=operationTarget(kind,target);councilButton(c,label+" • "+timer(snapshot?.remainingMs(j.optLong("endsAtMs"))?:0L)){showOperationDetail(j,label)}}
+        }
+        data.optJSONObject("next")?.let{n->val research=n.optString("kind")=="RESEARCH";val key=n.optString("target");val name=if(research)tr("بحث البناء","Construction research")else councilName(key);val c=councilCard(panel,if(research)R.drawable.btt_art_research_construction else councilArt(key),tr("الخطوة التالية","Next step")+": "+name,"${n.optInt("fromLevel")} → ${n.optInt("toLevel")}\n"+councilResources(n.optJSONObject("cost")),n.optBoolean("ready"));c.addView(storeLabel(tr("المدة بالمزايا الحالية: ","Duration with current bonuses: ")+timer(n.optLong("effectiveDurationMs"))))
+            if(!n.optBoolean("ready"))c.addView(storeLabel(councilBlocker(n.optString("blocker")),14f,true))
+            val a=n.optJSONObject("action");councilButton(c,tr("معاينة وتنفيذ الخطوة","Preview and start step"),n.optBoolean("ready")&&a!=null){if(a!=null)quote(JSONObject(a.toString()),name){showDevelopmentPlan()}}
+            councilButton(c,tr("إدارة الخزينة","Manage treasury")){showAdministration(1)}
+        }
+        if(targets.isNotEmpty()){
+            val c=councilCard(panel,R.drawable.btt_art_treasury,tr("ميزانية الخطة المتبقية","Remaining plan budget"),councilResources(data.optJSONObject("total")))
+            c.addView(storeLabel(tr("العجز مقابل الرصيد الحالي","Deficit against current balance"),14f,true));c.addView(storeLabel(councilResources(data.optJSONObject("deficit"))))
+            c.addView(storeLabel(tr("العجز بعد جمع المخزون","Deficit after collecting stock"),14f,true));c.addView(storeLabel(councilResources(data.optJSONObject("afterCollection"))))
+            c.addView(storeLabel(tr("أوسمة التطوير: ${data.optInt("medals")} • الناقص: ${data.optInt("medalDeficit")}","Development medals: ${data.optInt("medals")} • missing: ${data.optInt("medalDeficit")}")))
+            c.addView(storeLabel(tr("مجموع المدد الأساسية دون مزايا أو توازٍ: ","Total base durations without bonuses or parallel work: ")+timer(data.optLong("baseDurationMs")),13f))
+        }
+        if(steps.isNotEmpty()){
+            val size=12;val last=(steps.size-1)/size;val actual=page.coerceIn(0,last)
+            panel.addView(storeLabel(tr("تسلسل الأعمال ${actual+1}/${last+1}","Work sequence ${actual+1}/${last+1}"),16f,true))
+            for((i,n) in steps.drop(actual*size).take(size).withIndex()){val research=n.optString("kind")=="RESEARCH";val key=n.optString("target");val name=if(research)tr("بحث البناء","Construction research")else councilName(key);councilCard(panel,if(research)R.drawable.btt_art_research_construction else councilArt(key),"${actual*size+i+1}. $name","${n.optInt("fromLevel")} → ${n.optInt("toLevel")} • ${timer(n.optLong("durationMs"))}\n"+councilResources(n.optJSONObject("cost")))}
+            if(actual>0)councilButton(panel,tr("الصفحة السابقة","Previous page")){showDevelopmentPlan(actual-1)}
+            if(actual<last)councilButton(panel,tr("الصفحة التالية","Next page")){showDevelopmentPlan(actual+1)}
+        }
+        val deadline=running.map{it.optLong("endsAtMs")}.filter{it>0}.minOrNull()?:0L
+        royalChoices(tr("خطة العمران","Development plan"),emptyList(),customContent=panel,backTo={showAdministration(2)},liveDeadline=deadline,onDeadline={showDevelopmentPlan(page)})
+    }
+    private fun showDevelopmentTargets(){
+        val data=snapshot?.derived?.optJSONObject("administration")?:return
+        val targets=snapshot?.derived?.optJSONObject("development")?.let{councilArray(it,"targets")}.orEmpty()
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        for(b in councilArray(data,"buildings")){val key=b.optString("building");val current=b.optInt("level");val t=targets.firstOrNull{it.optString("building")==key};val c=councilCard(panel,councilArt(key),councilName(key),tr("المستوى الحالي $current","Current level $current")+(t?.let{" • "+tr("الهدف ${it.optInt("level")}","Goal ${it.optInt("level")}")}?:""));councilButton(c,tr("اختيار المستوى المستهدف","Choose target level"),current<30||t!=null){showDevelopmentTarget(key)}}
+        royalChoices(tr("أهداف العمران","Development goals"),emptyList(),customContent=panel,backTo={showDevelopmentPlan()})
+    }
+    private fun showDevelopmentTarget(key:String){
+        val current=snapshot?.state?.optJSONObject("buildings")?.optInt(key)?:return
+        val targets=snapshot?.derived?.optJSONObject("development")?.let{councilArray(it,"targets")}.orEmpty();val old=targets.firstOrNull{it.optString("building")==key}
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val card=councilCard(panel,councilArt(key),councilName(key),tr("المستوى الحالي $current","Current level $current"))
+        if(current<30){
+            var goal=(old?.optInt("level")?:current+1).coerceIn(current+1,30)
+            val levelText=storeLabel("$goal",24f,true);card.addView(levelText)
+            val seek=android.widget.SeekBar(this).apply{max=29-current;progress=goal-current-1;contentDescription=tr("المستوى المستهدف","Target level")}
+            seek.setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener{override fun onProgressChanged(bar:android.widget.SeekBar?,progress:Int,fromUser:Boolean){goal=current+1+progress;levelText.text="$goal"};override fun onStartTrackingTouch(bar:android.widget.SeekBar?){};override fun onStopTrackingTouch(bar:android.widget.SeekBar?) {}})
+            card.addView(seek,LinearLayout.LayoutParams(-1,dp(48)))
+            card.addView(storeLabel(tr("اختر مستوى من ${current+1} إلى 30","Choose a level from ${current+1} to 30")))
+            councilButton(card,tr("حفظ الهدف","Save goal")){quote(action("SET_DEVELOPMENT_TARGET","building" to key,"level" to goal),tr("حفظ هدف العمران","Save development goal")){showDevelopmentPlan()}}
+        }
+        if(old!=null)councilButton(card,tr("إزالة الهدف","Remove goal")){quote(action("SET_DEVELOPMENT_TARGET","building" to key,"level" to 0),tr("إزالة الهدف","Remove goal")){showDevelopmentPlan()}}
+        royalChoices(tr("المستوى المستهدف","Target level"),emptyList(),customContent=panel,backTo={showDevelopmentTargets()})
+    }
+    private fun treasuryActionName(kind:String):String=when(kind){
+        "COLLECT","COLLECT_RESOURCE"->tr("جمع الإنتاج","Production collected")
+        "UPGRADE_BUILDING"->tr("تكلفة تطوير مبنى","Building upgrade cost")
+        "RESEARCH","STUDY_ACADEMY"->tr("تكلفة البحث","Research cost")
+        "EXPLORE","EXPLORE_CARAVAN"->tr("تكلفة القافلة","Caravan cost")
+        "COMPLETE_EXPLORE"->tr("عودة القافلة","Caravan return")
+        "CANCEL_JOB","CANCEL_EXPEDITION","CANCEL_DELIVERY"->tr("استرداد بعد الإلغاء","Cancellation refund")
+        "BUY_ITEM","BUY_SKIN"->tr("شراء من المتجر","Store purchase")
+        "UPGRADE_HERO","UPGRADE_WEAPON","UPGRADE_SKIN","HERO_SKILL"->tr("تكلفة التطوير","Upgrade cost")
+        "ACCEPT_DELIVERY"->tr("تكلفة الطلب التجاري","Trade order cost")
+        "BUILD_HERITAGE"->tr("تكلفة مشروع عمراني","Civic project cost")
+        "TRAIN","PROMOTE","HEAL"->operationName(kind)
+        else->when{kind.startsWith("CLAIM_")->tr("استلام مكافأة","Reward claimed");kind.startsWith("PRACTICE_GUILD_")->tr("نشاط التحالف التجريبي","Practice guild activity");else->kind}
+    }
+    private fun showTreasuryLedger(filter:Int=0,page:Int=0){
+        val state=snapshot?.state?:return;val entries=councilArray(state,"treasuryLedger").asReversed();val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val keys=listOf("wheat","iron","gold");val filtered=entries.filter{e->val d=e.optJSONObject("delta")?:JSONObject();when(filter){1->keys.any{d.optLong(it)>0};2->keys.any{d.optLong(it)<0};else->true}}
+        val income=JSONObject();val expense=JSONObject();for(k in keys){income.put(k,entries.sumOf{(it.optJSONObject("delta")?.optLong(k)?:0L).coerceAtLeast(0L)});expense.put(k,entries.sumOf{-(it.optJSONObject("delta")?.optLong(k)?:0L).coerceAtMost(0L)})}
+        val head=councilCard(panel,R.drawable.btt_art_treasury,tr("الرصيد الحالي","Current balance"),councilResources(state.optJSONObject("resources")))
+        head.addView(storeLabel(tr("الإيرادات المسجلة","Recorded income")+": "+councilResources(income),14f,true));head.addView(storeLabel(tr("المصروفات المسجلة","Recorded expenditure")+": "+councilResources(expense),14f,true));head.addView(storeLabel(tr("آخر ${entries.size} حركة فقط (الحد 80). لا يشمل أرصدة ما قبل التحديث أو الإنتاج غير المجموع.","Latest ${entries.size} entries only (limit 80). Excludes pre-update balances and uncollected production."),12f))
+        councilButton(head,tr("تحديث السجل","Refresh ledger")){refresh{showTreasuryLedger(filter,page)}}
+        val last=((filtered.size-1).coerceAtLeast(0))/12;val actual=page.coerceIn(0,last)
+        if(filtered.isEmpty())panel.addView(storeLabel(tr("لا توجد حركات مسجلة بهذا التصنيف","No recorded movements in this filter")))
+        for(e in filtered.drop(actual*12).take(12)){val d=e.optJSONObject("delta")?:JSONObject();val kind=e.optString("kind");val target=e.optString("target");val at=java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).format(java.util.Date(e.optLong("atMs")));val name=when(kind){"UPGRADE_BUILDING"->councilName(target);"COLLECT_RESOURCE"->resourceName(target);"RESEARCH"->branchName(target);else->""};val c=councilCard(panel,R.drawable.btt_art_treasury,treasuryActionName(kind),listOf(name,at).filter{it.isNotBlank()}.joinToString(" • "))
+            for(k in keys){val n=d.optLong(k);if(n!=0L)c.addView(storeLabel(resourceName(k)+": "+(if(n>0)"+" else "")+councilNumber(n),15f,true).apply{setTextColor(if(n>0)0xFFB5D79C.toInt() else 0xFFE7B0A0.toInt())})}
+            c.addView(storeLabel(tr("الرصيد بعد الحركة","Balance after movement")+": "+councilResources(e.optJSONObject("balance")),12f))
+        }
+        if(actual>0)councilButton(panel,tr("الصفحة السابقة","Previous page")){showTreasuryLedger(filter,actual-1)}
+        if(actual<last)councilButton(panel,tr("الصفحة التالية","Next page")){showTreasuryLedger(filter,actual+1)}
+        royalChoices(tr("دفتر الخزينة","Treasury ledger"),emptyList(),customContent=panel,topContent=royalTabs(listOf(tr("الكل","All"),tr("إيرادات","Income"),tr("مصروفات","Expenses")),filter){showTreasuryLedger(it)},backTo={showAdministration(1)})
     }
     private fun showTravelHub(){
         royalChoices(tr("ديوان الرحلات","Travel office"),listOf(tr("خريطة المملكة","Kingdom map") to {showWorld()},tr("أسطول القوافل","Caravan fleet") to {showCaravanFleet()},tr("استكشاف المعالم","Landmark exploration") to {showAdventures()},tr("التجارة","Trade") to {showTrade()},tr("سجل القوافل","Caravan journal") to {showExpeditionJournal()}),rowIcons=listOf(R.drawable.btt_art_world,R.drawable.btt_art_caravan,R.drawable.btt_art_academy,R.drawable.btt_art_trade,R.drawable.btt_art_mail),tileMenu=true,backTo={showAdministration()})
