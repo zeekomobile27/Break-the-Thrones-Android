@@ -1,5 +1,5 @@
 // Local preview only. Simulated alliance, never a multiplayer API.
-import type {State,Resources} from './engine';
+import {recordTreasury,type State,type Resources} from './engine';
 import type {Item} from './catalog';
 type Project={id:string;castle:number;resource:keyof Resources;unit:number;target:number;reward:Resources;item:Item;count:number};
 export const PROJECTS:readonly Project[]=[
@@ -13,7 +13,7 @@ export type PracticeState=State & {practiceGuild?:PracticeGuild};
 export const guild=(s:PracticeState):PracticeGuild=>s.practiceGuild??{joined:false,contribution:0,claimed:false};
 export const isPractice=(raw:any)=>typeof raw?.type==='string'&&raw.type.startsWith('PRACTICE_GUILD_');
 export function guildView(s:PracticeState){const g=guild(s);const projects=PROJECTS.map((p,i)=>{const progress=g.projects?.[p.id]??{donations:0,claimed:false};const unlocked=g.joined&&s.buildings.CASTLE>=p.castle&&(i===0||g.projects?.[PROJECTS[i-1].id]?.claimed===true);return {...p,...progress,unlocked};});return {...g,level:1+projects.filter(p=>p.claimed).length,projectList:projects};}
-export function practice(state:PracticeState,raw:any):PracticeState{
+export function practice(state:PracticeState,raw:any,id='practice-local',now=state.production.atMs):PracticeState{
  const projectAction=raw.type==='PRACTICE_GUILD_PROJECT_DONATE'||raw.type==='PRACTICE_GUILD_PROJECT_REWARD';
  if(Object.keys(raw).sort().join(',')!==(projectAction?'project,type':'type'))throw Error('INVALID_ACTION_FIELDS');
  const s=structuredClone(state);const g=s.practiceGuild={...guild(s)};
@@ -28,5 +28,5 @@ export function practice(state:PracticeState,raw:any):PracticeState{
   else {if(record.donations!==p.target)throw Error('GOAL_LOCKED');for(const k of ['wheat','iron','gold'] as const){if(s.resources[k]+p.reward[k]>1e12)throw Error('BALANCE_LIMIT');s.resources[k]+=p.reward[k];}if(!Number.isSafeInteger(s.inventory[p.item]+p.count))throw Error('INVENTORY_LIMIT');s.inventory[p.item]+=p.count;record.claimed=true;}
   (g.projects??(g.projects={}))[p.id]=record;break;}
  default:throw Error('UNKNOWN_ACTION');}
- s.revision=state.revision+1;return s;
+ recordTreasury(s,state.resources,id,raw.type,typeof raw.project==='string'?raw.project:'',now);s.revision=state.revision+1;return s;
 }
