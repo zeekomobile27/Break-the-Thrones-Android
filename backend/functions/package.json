@@ -12,7 +12,8 @@
     "demo": "node scripts/demo.cjs",
     "simulate": "node scripts/simulate.cjs",
     "check:administration": "npm run check:core && node scripts/bundle-offline.cjs && node scripts/check-offline.cjs && node scripts/check-administration.cjs",
-    "check:development": "npm run check:administration && node scripts/check-development.cjs"
+    "check:development": "npm run check:administration && node scripts/check-development.cjs",
+    "check:realm": "npm run check:development && node scripts/check-realm.cjs && node scripts/audit-realm-economy.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
