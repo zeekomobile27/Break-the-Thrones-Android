@@ -58,6 +58,9 @@ exports.caravanMode = caravanMode;
 exports.caravanOptions = caravanOptions;
 exports.caravanQuote = caravanQuote;
 exports.resourceSite = resourceSite;
+exports.activeExpeditions = activeExpeditions;
+exports.caravanCapacity = caravanCapacity;
+exports.caravanFleetView = caravanFleetView;
 // Original fictional world, isolated emulator only. All positions are game coordinates.
 exports.WORLD_SIZE = 1000, exports.CHUNK_SIZE = 32, exports.CHUNK_COUNT = Math.ceil(exports.WORLD_SIZE / exports.CHUNK_SIZE);
 exports.REALM = 'demo-realm-1';
@@ -112,6 +115,9 @@ function resourceSite(home, node, castle, inn) {
     const base = expeditionQuote(home, node.id);
     return { ...node, roundTripMs: base?.roundTripMs ?? null, travelMs: base?.travelMs ?? null, caravans: base ? Object.keys(exports.CARAVANS).map(mode => caravanQuote(home, node.id, mode, castle, inn)) : [] };
 }
+function activeExpeditions(s) { return [...(s.expedition ? [s.expedition] : []), ...(s.extraExpeditions ?? [])]; }
+function caravanCapacity(s) { const castle = s.buildings.CASTLE, inn = s.heritage?.CARAVANSERAI ?? 0; return castle >= 22 && inn >= 4 ? 3 : castle >= 12 && inn >= 2 ? 2 : 1; }
+function caravanFleetView(s) { const active = activeExpeditions(s); return { capacity: caravanCapacity(s), active: active.length, occupiedNodes: active.map(e => e.nodeId), slots: [{ castle: 1, inn: 0 }, { castle: 12, inn: 2 }, { castle: 22, inn: 4 }] }; }
 
 },
 "./rewards":function(module,exports,require){
@@ -733,7 +739,7 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
-    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1) }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { caravanFleet: (0, world_1.caravanFleetView)(s), caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1) }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => troopStats(t, i + 1))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
 
 },
 "./engine":function(module,exports,require){
@@ -766,6 +772,17 @@ Object.defineProperty(exports, "RULESET", { enumerable: true, get: function () {
 const KEYS = ['wheat', 'iron', 'gold'];
 const zero = () => ({ wheat: 0, iron: 0, gold: 0 });
 const MAX_BALANCE = 1_000_000_000_000;
+function removeExpedition(s, id) { const remaining = (0, world_1.activeExpeditions)(s).filter(e => e.id !== id); if (remaining.length) {
+    s.expedition = remaining[0];
+    if (remaining.length > 1)
+        s.extraExpeditions = remaining.slice(1);
+    else
+        delete s.extraExpeditions;
+}
+else {
+    delete s.expedition;
+    delete s.extraExpeditions;
+} }
 class GameError extends Error {
     reason;
     constructor(reason) {
@@ -910,13 +927,13 @@ function complete(s, j) { const a = s.activities ?? (s.activities = (0, activiti
         addXp(s, 100);
         break;
     case 'EXPLORE': {
-        const e = s.expedition;
-        need(e && e.id === j.id, 'STATE_INCONSISTENT');
+        const e = (0, world_1.activeExpeditions)(s).find(e => e.id === j.id);
+        need(e, 'STATE_INCONSISTENT');
         const amount = Math.min(e.amount, MAX_BALANCE - s.resources[e.resource]);
         s.resources[e.resource] += amount;
         s.lastExpedition = { id: e.id, resource: e.resource, amount, mode: e.mode ?? 'SMALL', endsAtMs: j.endsAtMs };
         s.expeditionHistory = [...(s.expeditionHistory ?? []), { id: e.id, nodeId: e.nodeId, x: e.x, y: e.y, resource: e.resource, amount, mode: e.mode ?? 'SMALL', atMs: j.endsAtMs, status: 'COMPLETE' }].slice(-24);
-        delete s.expedition;
+        removeExpedition(s, e.id);
         addXp(s, 20);
         break;
     }
@@ -1086,7 +1103,12 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         need(!!(0, royal_1.chapterById)(a.chapter), 'INVALID_CHAPTER');
         break;
     case 'CANCEL_EXPEDITION':
-        fields(a, []);
+        if (Object.hasOwn(a, 'jobId')) {
+            fields(a, ['jobId']);
+            need(typeof a.jobId === 'string' && a.jobId.length > 0 && a.jobId.length <= 80, 'INVALID_JOB');
+        }
+        else
+            fields(a, []);
         break;
     case 'EXPLORE_CARAVAN':
         need((0, world_1.caravanMode)(a.mode), 'INVALID_CARAVAN');
@@ -1220,13 +1242,15 @@ function applyAction(state, raw, id, now) {
             break;
         }
         case 'CANCEL_EXPEDITION': {
-            const e = s.expedition;
+            const fleet = (0, world_1.activeExpeditions)(s);
+            need(a.jobId !== undefined || fleet.length <= 1, 'EXPEDITION_ID_REQUIRED');
+            const e = a.jobId === undefined ? fleet[0] : fleet.find(e => e.id === a.jobId);
             const j = s.jobs.find(j => j.id === e?.id && j.kind === 'EXPLORE');
             need(e && j, 'EXPEDITION_NOT_FOUND');
             add(s, j.cost);
             s.jobs = s.jobs.filter(j => j.id !== e.id);
             s.expeditionHistory = [...(s.expeditionHistory ?? []), { id: e.id, nodeId: e.nodeId, x: e.x, y: e.y, resource: e.resource, amount: 0, mode: e.mode ?? 'SMALL', atMs: now, status: 'CANCELLED' }].slice(-24);
-            delete s.expedition;
+            removeExpedition(s, e.id);
             break;
         }
         case 'COLLECT':
@@ -1509,7 +1533,7 @@ function applyAction(state, raw, id, now) {
         }
         case 'SHIELD': {
             need(s.shieldUntilMs <= now, 'SHIELD_ACTIVE');
-            need(!s.expedition, 'ACTIVITY_ACTIVE');
+            need((0, world_1.activeExpeditions)(s).length === 0, 'ACTIVITY_ACTIVE');
             const item = a.item;
             use(s, item);
             s.shieldUntilMs = now + catalog_1.ITEMS[item];
@@ -1532,7 +1556,9 @@ function applyAction(state, raw, id, now) {
         case 'EXPLORE':
         case 'EXPLORE_CARAVAN': {
             need(s.home, 'JOIN_WORLD_REQUIRED');
-            need(!s.expedition, 'EXPEDITION_ACTIVE');
+            const fleet = (0, world_1.activeExpeditions)(s);
+            need(fleet.length < (0, world_1.caravanCapacity)(s), 'EXPEDITION_ACTIVE');
+            need(!fleet.some(e => e.nodeId === a.nodeId), 'EXPEDITION_SITE_BUSY');
             const mode = a.type === 'EXPLORE' ? 'SMALL' : a.mode;
             const q = (0, world_1.caravanQuote)(s.home, a.nodeId, mode, s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI'));
             need(q, 'NODE_UNAVAILABLE');
@@ -1540,7 +1566,11 @@ function applyAction(state, raw, id, now) {
             pay(s, q.cost);
             const n = q.node;
             const endsAtMs = now + q.roundTripMs;
-            s.expedition = { id, nodeId: n.id, startsAtMs: now, arrivesAtMs: now + q.travelMs, gatherEndsAtMs: now + q.travelMs + q.gatherMs, mode, endsAtMs, x: n.x, y: n.y, resource: n.resource, amount: q.amount };
+            const e = { id, nodeId: n.id, startsAtMs: now, arrivesAtMs: now + q.travelMs, gatherEndsAtMs: now + q.travelMs + q.gatherMs, mode, endsAtMs, x: n.x, y: n.y, resource: n.resource, amount: q.amount };
+            if (!s.expedition)
+                s.expedition = e;
+            else
+                (s.extraExpeditions ?? (s.extraExpeditions = [])).push(e);
             s.jobs.push({ id, kind: 'EXPLORE', target: n.id, amount: 1, startsAtMs: now, endsAtMs, ruleset: catalog_1.RULESET, cost: q.cost });
             break;
         }
@@ -1561,7 +1591,7 @@ function previewAction(state, raw, now) {
     const job = projected.jobs.find(j => j.id === id);
     const itemDelta = Object.fromEntries(Object.keys(catalog_1.ITEMS).map(k => [k, projected.inventory[k] - baseline.inventory[k]]).filter(([, v]) => v !== 0));
     const heroShardDelta = Object.fromEntries(Object.keys(projected.heroes).map(k => [k, projected.heroes[k].shards - baseline.heroes[k].shards]).filter(([, v]) => v !== 0));
-    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, expedition: job?.kind === 'EXPLORE' ? projected.expedition ?? null : null, projected: (0, strategy_1.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost } : null };
+    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_1.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost } : null };
 }
 
 }}, cache={};
