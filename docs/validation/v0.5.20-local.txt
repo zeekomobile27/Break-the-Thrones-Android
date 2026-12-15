@@ -1,0 +1,40 @@
+v0.5.20 local validation, baseline v0.5.19
+PASS world-screen inverse on portrait/tablet/foldable
+PASS pinch zoom retains world point under fingers
+PASS moving pinch midpoint remains anchored
+PASS pan bounds and zoom limits
+PASS camera center stable after resize
+PASS three caravan phases and exact completion
+PASS legacy one-minute and longer caravan collection
+PASS clock before departure and malformed zero-length intervals safe
+PASS phase progression is continuous and total progress monotonic
+PASS royal header regions inside fitted art without intersecting
+PASS net resource yield uses actual supply and complete round trip
+PASS ground texture and site anchor remain identical through every zoom
+PASS castle and resource sizes scale by exactly the same factor as ground
+PASS all eight independent cart directions and exact return direction
+PASS direction art keeps its aspect and normalized length
+PASS route interpolation ends at exact projected site on return and departure
+PASS legacy node visual footprints are stable and preserve canonical positions
+PASS 24 projected headings in 15-degree steps, including the exact reverse
+PASS atlas cells are unique, bounded, and all 216 poses reachable
+PASS elapsed-time gait loops and collection uses a planted idle pose
+PASS fixed cart frame anchor, equal scale, and no per-heading stretching
+PASS resource approach remains on the same world point through zoom and pan
+PASS curved turnaround and return lane are continuous at phase boundaries
+PASS curved route preserves world anchor across zoom, pan and resize
+PASS building contacts are anchored to actual sprite bounds and scale with zoom
+PASS ground decoration is stable under viewport changes and outside occupied footprints
+PASS visual scatter avoids repetitive close triples without changing resource identity
+PASS touch pixels and label intersections honor rendered rectangles
+28 presentation suites passed.
+PASS Kotlin PSI syntax WorldSceneView.kt
+PASS Kotlin PSI syntax WorldPresentation.kt
+PASS Kotlin PSI syntax OfflineWorldMap.kt
+PASS Kotlin PSI syntax OfflineStrategyActivity.kt
+
+PASS 120 drawable references resolve.
+PASS 2048x2048 decoded terrain; mean absolute RGB seam deltas x=2.154, y=2.243 (adjacent pixel baseline 1.709, 1.855).
+PASS four transparent scrub images, 160x160, clear cell margins.
+PASS all three approved caravan atlases byte-identical to v0.5.19.
+No backend or production code changed. Android SDK absent; no actual Android build, visual device test, performance measurement or Firebase Emulator run. Preview is a static render from actual assets and exported Kotlin geometry.

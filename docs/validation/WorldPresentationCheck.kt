@@ -54,7 +54,7 @@ fun main(){
         for((w,h) in listOf(320 to 640,1080 to 2400,800 to 1280,1200 to 800)){
             for(z in listOf(.55f,1f,1.8f,2.8f)){
                 val p=WorldProjection(w,h,WorldCameraPose(503f,497f,z));val q=p.screen(511f,492f);val texture=p.groundPixel(q.x,q.y,1536,1536)
-                near(texture.x,511f*16f,.02f);near(texture.y,492f*16f,.02f)
+                near(texture.x,511f*1536f/WorldSceneScale.TEXTURE_UNITS,.02f);near(texture.y,492f*1536f/WorldSceneScale.TEXTURE_UNITS,.02f)
                 val sprite=worldSpriteRect(q,p.factor,WorldSceneScale.CASTLE_WIDTH,.923f)
                 near(sprite.width,WorldSceneScale.CASTLE_WIDTH*p.factor,.01f);near(sprite.height/sprite.width,.923f,.001f)
                 near(sprite.top+sprite.height*WorldSceneScale.FOOT_ANCHOR,q.y,.01f);check(sprite.contains(q.x,q.y))
@@ -140,6 +140,33 @@ fun main(){
         val a=WorldProjection(400,800,WorldCameraPose(500f,500f,1f));val b=WorldProjection(800,1200,WorldCameraPose(490f,505f,2.8f))
         fun at(p:WorldProjection,ms:Long):WorldPoint {val h=p.screen(500f,500f);val d=resourceApproach(h,p.screen(518f,510f),p.factor);val pt=caravanScenePose(h,d,p.factor,t,t.at(ms),ms).point;return p.world(pt.x,pt.y)}
         for(ms in listOf(1000L,3000L,9000L,11400L,12000L,14000L,18000L)){val x=at(a,ms);val y=at(b,ms);near(x.x,y.x);near(x.y,y.y)}
+    }
+    suite("building contacts are anchored to actual sprite bounds and scale with zoom") {
+        for(kind in listOf("castle","wheat","iron","gold")){
+            val a=worldSpriteRect(WorldPoint(100f,200f),10f,9f,.9f);val b=worldSpriteRect(WorldPoint(200f,400f),20f,9f,.9f)
+            val x=contactPolygon(a,kind);val y=contactPolygon(b,kind);check(x.size>=4)
+            check(x.all{a.contains(it.x,it.y)});check(x.maxOf{it.y}>a.bottom-a.height*.02f)
+            for(i in x.indices){near(x[i].x*2f,y[i].x);near(x[i].y*2f,y[i].y)}
+        }
+    }
+    suite("ground decoration is stable under viewport changes and outside occupied footprints") {
+        val home=WorldPoint(500f,500f);val sites=layoutLegacyWorldSites(home,listOf(WorldMapSite("a",509,509,"gold"),WorldMapSite("b",514,514,"iron")))
+        val a=groundDecorations(460f,460f,540f,540f,home,sites);val b=groundDecorations(450f,450f,550f,550f,home,sites)
+        check(a.isNotEmpty()&&b.containsAll(a));check(a==groundDecorations(460f,460f,540f,540f,home,sites.reversed()))
+        check(a.all{d->d.art in 0..3 && d.size in 1.2f..2f && (kotlin.math.abs(d.point.x-home.x)>=8f||kotlin.math.abs(d.point.y-home.y)>=13f)})
+        check(a.all{d->sites.none{kotlin.math.abs(d.point.x-it.visualPoint.x)<4.2f&&kotlin.math.abs(d.point.y-it.visualPoint.y)<6.8f}})
+    }
+    suite("visual scatter avoids repetitive close triples without changing resource identity") {
+        val h=WorldPoint(500f,500f);val sites=(14..17).flatMap{y->(14..17).flatMap{x->(0..2).map{i->WorldMapSite("${x}_${y}_$i",x*32+1+i*2,y*32+1+i*2,"wheat")}}}
+        val out=layoutLegacyWorldSites(h,sites);check(out.size==sites.size)
+        check(out.map{it.id to (it.x to it.y)}.toMap()==sites.map{it.id to (it.x to it.y)}.toMap())
+        for((i,p) in out.withIndex())for(q in out.take(i))check(kotlin.math.abs(p.visualPoint.x-q.visualPoint.x)>=7f||kotlin.math.abs(p.visualPoint.y-q.visualPoint.y)>=10f)
+    }
+    suite("touch pixels and label intersections honor rendered rectangles") {
+        val box=WorldSpriteRect(10f,20f,110f,220f)
+        check(spritePixel(box,60f,120f,200,400)==(100 to 200));check(spritePixel(box,110f,220f,200,400)==(199 to 399))
+        check(spritePixel(box,9f,30f,200,400)==null);check(spritePixel(box,Float.NaN,30f,200,400)==null)
+        check(overlaps(box,WorldSpriteRect(100f,200f,130f,240f)));check(!overlaps(box,WorldSpriteRect(110f,220f,130f,240f)))
     }
     println("$count presentation suites passed.")
 }
