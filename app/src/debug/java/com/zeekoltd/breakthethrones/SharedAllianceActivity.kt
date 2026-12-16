@@ -808,7 +808,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(!p.isNull("projectedPersonalPoints")&&phase=="OPEN")line(c,t("النقاط المتوقعة من الأعمال المقبولة","Projected points from accepted works")+" "+p.getLong("projectedPersonalPoints"))
         val joined=p.getBoolean("joined");val week=p.getLong("weekId")
         if(phase=="OPEN")button(c,if(joined)t("تحديث نقاط الجولة","Record progress")else t("التسجيل في الجولة","Join round")){
-            val action=if(joined)"RECORD"else"JOIN"
+            val action = if (joined) "RECORD" else "JOIN"
             confirm(t("جولة القصر","Palace round"),if(joined)t("احتساب الإنجازات الفعلية من السيرفر.","Record actual server achievements.")else t("التسجيل مجاني ويحتسب فقط التقدم بعد التسجيل.","Registration is free; only progress after joining counts.")){
                 mutation(t("تم تسجيل الحالة.","Palace state recorded.")){it.palaceAction(action,week)}
             }
@@ -847,7 +847,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             val id=r.getString("id")
             val c=card(body,seasonName(id),seasonArt(id),t("القلعة","Castle")+" "+r.getInt("castle"))
             for(stage in objects(r,"stages")){
-                line(c,t("المرحلة","Stage")+" "+stage.getInt("tier")+(if(stage.optBoolean("achieved"))" ✓"else ""),true)
+                line(c, t("المرحلة", "Stage") + " " + stage.getInt("tier") + (if (stage.optBoolean("achieved")) " ✓" else ""), true)
                 for(req in objects(stage,"requirements")){
                     val progress=req.getLong("progress");val goal=req.getLong("target")
                     line(c,counterName(req.getString("counter"))+" $progress / $goal");meter(c,progress,goal)
