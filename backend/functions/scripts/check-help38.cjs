@@ -1,0 +1,26 @@
+const assert=require('node:assert/strict');
+const {initialState,applyAction}=require('../lib/engine');
+const {emptyHelp,openHelp,applyHelp,helpView,checkHelp}=require('../lib/allianceHelp');
+const {assertPlayerIntegrity}=require('../lib/integrity');
+const now=1700000000000,id='a'.repeat(64),others=Array.from({length:6},(_,i)=>String(i+1).repeat(64));
+const guild={tag:'BTT',revision:7,mode:'OPEN',closed:false,createdAtMs:now,members:[{id,role:'LEADER',joinedAtMs:now},...others.map(id=>({id,role:'MEMBER',joinedAtMs:now}))],requests:[]};
+let state=applyAction(initialState(now),{type:'UPGRADE_BUILDING',building:'CASTLE'},'build-1',now);
+let board=openHelp(emptyHelp('BTT'),guild,id,'owner',state.jobs[0],now),entry=board.entries[0];
+const before=structuredClone(state),duration=state.jobs[0].endsAtMs-now;
+assert.equal(entry.budgetMs,Math.min(300000,Math.floor(duration/10)));
+assert(!JSON.stringify(helpView(board,guild,others[0],now)).includes('ownerUid'));
+assert.throws(()=>applyHelp(state,entry,id,now),/HELP_SELF/);
+let result=applyHelp(state,entry,others[0],now);assert.deepEqual(state,before);assert.equal(result.state.revision,state.revision+1);assert.deepEqual(result.state.resources,state.resources);assertPlayerIntegrity(result.state);
+assert.equal(result.state.jobs[0].endsAtMs,state.jobs[0].endsAtMs-result.reducedMs);
+let replay=applyHelp(result.state,result.entry,others[0],now);assert.equal(replay.replayed,true);assert.deepEqual(replay.state,result.state);
+console.log('PASS help: immutable input, exact reduction, no debit, replay and self restriction');
+state=result.state;entry=result.entry;
+for(const h of others.slice(1)){if(entry.usedMs===entry.budgetMs||entry.helpers.length===5)break;result=applyHelp(state,entry,h,now);state=result.state;entry=result.entry;}
+assert(entry.usedMs<=entry.budgetMs);assert(entry.helpers.length<=5);assert.throws(()=>applyHelp(state,entry,others[5],now),/HELP_LIMIT/);
+assert.equal(state.jobs[0].endsAtMs,before.jobs[0].endsAtMs-entry.usedMs);
+console.log('PASS help: bounded cumulative reduction and helper count');
+const late=before.jobs[0].endsAtMs-1000;result=applyHelp(before,board.entries[0],others[1],late);assert.equal(result.reducedMs,1000);assert.equal(result.state.buildings.CASTLE,2);assert.equal(result.state.jobs.length,0);assert.equal(result.state.completionLog.filter(x=>x.id==='build-1').length,1);assertPlayerIntegrity(result.state);
+assert.throws(()=>applyHelp(before,board.entries[0],others[2],before.jobs[0].endsAtMs),/HELP_JOB_UNAVAILABLE/);
+const changed={...guild,members:guild.members.map(m=>m.id===id?{...m,joinedAtMs:now+1}:m)};assert.equal(helpView(board,changed,others[0],now+1).length,0);
+assert.throws(()=>checkHelp({...board,entries:[{...board.entries[0],usedMs:999999}]},'BTT'),/HELP_INTEGRITY/);
+console.log('PASS help: completion settles once, exclusive deadline, membership epoch, corrupt record rejected');
