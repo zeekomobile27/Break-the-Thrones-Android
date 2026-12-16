@@ -41,11 +41,26 @@ class BackendSmokeRunner : Instrumentation() {
             val ah = a.join().state.getJSONObject("home"); val bh = b.join().state.getJSONObject("home")
             check(ah.getInt("x") != bh.getInt("x") || ah.getInt("y") != bh.getInt("y"))
             val sector = a.sector(ah.getInt("x") / 32, ah.getInt("y") / 32)
+            check(sector.getJSONObject("home").getInt("x") == ah.getInt("x"))
+            check(sector.getJSONObject("home").getInt("y") == ah.getInt("y"))
+            check(sector.getLong("playerRevision") == a.snapshot()!!.revision)
+            check(sector.getJSONObject("bounds").getInt("maxX") <= 999)
+            check(sector.getJSONObject("fleet").getInt("active") == 0)
+            val invalidSector = runCatching { a.sector(ah.getInt("x") / 32, ah.getInt("y") / 32, "1000_0") }.exceptionOrNull()
+            check(invalidSector is BackendDemoClient.ApiError && invalidSector.status == "INVALID_ARGUMENT")
             val castles = sector.getJSONArray("castles")
             check((0 until castles.length()).any { val p = castles.getJSONObject(it); p.getInt("x") == ah.getInt("x") && p.getInt("y") == ah.getInt("y") })
             val node = sector.getJSONArray("nodes").getJSONObject(0).getString("id")
             a.execute(JSONObject().put("type", "EXPLORE").put("nodeId", node))
-            check(a.sync().state.getJSONObject("expedition").getString("nodeId") == node)
+            val active = a.sync().state.getJSONObject("expedition")
+            check(active.getString("nodeId") == node)
+            val activeSector = a.sector(ah.getInt("x") / 32, ah.getInt("y") / 32)
+            check(activeSector.getJSONArray("active").getJSONObject(0).getString("id") == active.getString("id"))
+            check(b.sector(ah.getInt("x") / 32, ah.getInt("y") / 32).getJSONArray("active").length() == 0)
+            a.execute(JSONObject().put("type","CANCEL_EXPEDITION").put("jobId",active.getString("id")))
+            val afterCancel = a.sector(ah.getInt("x") / 32, ah.getInt("y") / 32)
+            check(afterCancel.getJSONArray("active").length() == 0)
+            check(afterCancel.getJSONArray("history").getJSONObject(0).getString("status") == "CANCELLED")
             // The common transport contract is tested with isolated emulator accounts.
             val first: StrategyGateway = EmulatorStrategyGateway()
             val second: StrategyGateway = EmulatorStrategyGateway()
@@ -118,16 +133,26 @@ class BackendSmokeRunner : Instrumentation() {
                 check(repeated.getBoolean("replayed"))
                 check(!restored.hasPending())
                 check(restored.sync().state.getJSONObject("resources").getLong("wheat") == 7500L)
+                val home = restored.join().state.getJSONObject("home")
+                val joined = requireNotNull(journal.read())
+                journal.write(joined.put("pending",JSONObject().put("name","joinWorld").put("data","{}")))
                 restored.close()
+                val rejoined = BackendDemoClient(journal)
+                try {
+                    check(rejoined.openOrResumeDemo() == savedUid && rejoined.hasPending())
+                    val replayHome = rejoined.retryPending().getJSONObject("state").getJSONObject("home")
+                    check(replayHome.getInt("x") == home.getInt("x") && replayHome.getInt("y") == home.getInt("y"))
+                    check(!rejoined.hasPending())
+                } finally { rejoined.close() }
             } finally { journal.clearForTest() }
             var extra = ""
             if (BuildConfig.BTT_OFFLINE_PREVIEW) {
                 val uiTag = "U" + java.util.UUID.randomUUID().toString().replace("-", "").take(6).uppercase(java.util.Locale.ROOT)
                 a.allianceAction(op(), command("CREATE", 0L, "OPEN").put("tag", uiTag))
                 verifySharedAllianceUi(uiTag)
-                extra = "BTT_SHARED_ALLIANCE_UI_PASS\n"
+                extra = "BTT_SHARED_ALLIANCE_UI_PASS\nBTT_SHARED_WORLD_UI_PASS\n"
             }
-            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\n" + extra)
+            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\n" + extra)
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
             result.putString("stream", "\nBTT_ANDROID_BRIDGE_FAIL: ${e.javaClass.simpleName}: ${e.message}\n")
@@ -183,6 +208,16 @@ class BackendSmokeRunner : Instrumentation() {
             text("Demo city works")
             click("History")
             text("Join")
+            click("World")
+            click("Join world")
+            click("Confirm")
+            text("Shared world")
+            click("Kingdom")
+            text("Shared realm")
+            click("City works")
+            text("Demo city works")
+            click("Heritage")
+            text("Qanat")
         } finally { runOnMainSync { activity.finish() }; waitForIdleSync() }
     }
 }
