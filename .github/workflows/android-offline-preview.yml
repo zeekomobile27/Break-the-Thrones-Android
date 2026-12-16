@@ -16,6 +16,8 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+      - name: Check Kotlin literal keyword spacing
+        run: python3 backend/scripts/check-kotlin-keyword-spacing.py
       - name: Prepare Android SDK
         shell: bash
         run: |

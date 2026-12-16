@@ -1,6 +1,11 @@
 name: BTT Android Deep Strategy (Local Emulator)
 on:
   workflow_dispatch:
+    inputs:
+      preview_ui:
+        description: "Also test the shared alliance preview UI (isolated preview APK)"
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -14,6 +19,8 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+      - name: Check Kotlin literal keyword spacing
+        run: python3 backend/scripts/check-kotlin-keyword-spacing.py
       - name: Prepare Android SDK
         shell: bash
         run: |
@@ -23,7 +30,7 @@ jobs:
           "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --install 'platforms;android-37.0' 'platform-tools' 'build-tools;36.0.0' < <(yes 2>/dev/null)
           chmod +x gradlew
       - name: Build debug client and instrumentation APK
-        run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+        run: ./gradlew --no-daemon ${{ inputs.preview_ui && '-PbttOfflinePreview=true' || '' }} :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
@@ -49,7 +56,7 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: cd backend && npx --yes firebase-tools@15.39.0 emulators:exec --project demo-break-the-thrones --only auth,firestore,functions "npm --prefix functions run demo && bash scripts/android-smoke.sh"
+          script: cd backend && npx --yes firebase-tools@15.39.0 emulators:exec --project demo-break-the-thrones --only auth,firestore,functions "npm --prefix functions run demo && bash scripts/android-smoke.sh ${{ inputs.preview_ui && 'preview' || 'normal' }}"
       - name: Upload smoke test report
         if: always()
         uses: actions/upload-artifact@v4
