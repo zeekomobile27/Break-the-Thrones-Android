@@ -24,7 +24,9 @@
     "demo:palace": "node scripts/demo-palace33.cjs",
     "check:integrity": "npm run check:palace && node scripts/check-integrity34.cjs && node scripts/check-reliability-api34.cjs",
     "demo:reliability": "node scripts/demo-reliability34.cjs",
-    "check:cutoff": "npm run check:integrity && node scripts/check-cutoff35.cjs && node scripts/check-cutoff-api35.cjs"
+    "check:cutoff": "npm run check:integrity && node scripts/check-cutoff35.cjs && node scripts/check-cutoff-api35.cjs",
+    "check:alliance": "npm run check:cutoff && tsc src/alliance.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-alliance36.cjs && node scripts/check-alliance-api36.cjs",
+    "demo:alliance": "node scripts/demo-alliance36.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
