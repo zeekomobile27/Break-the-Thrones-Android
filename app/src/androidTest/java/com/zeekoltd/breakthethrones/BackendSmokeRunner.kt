@@ -81,7 +81,13 @@ class BackendSmokeRunner : Instrumentation() {
             val createId = op()
             a.allianceAction(createId, command("CREATE", 0L, "OPEN"))
             check(a.allianceAction(createId, command("CREATE", 0L, "OPEN")).getBoolean("replayed"))
+            val lookup = b.allianceDirectory(tag)
+            check(lookup.getString("prefix") == tag && lookup.isNull("nextCursor"))
+            val entry = lookup.getJSONArray("entries").getJSONObject(0)
+            check(entry.getString("tag") == tag && entry.getInt("memberCount") == 1)
+            check(!entry.has("members") && !entry.has("requests") && !entry.has("selfId"))
             b.allianceAction(op(), command("JOIN", 1L))
+            check(b.allianceDirectory(tag).getJSONArray("entries").getJSONObject(0).getInt("memberCount") == 2)
             val dashboard = b.allianceDashboard()
             check(dashboard.getString("membership") == tag)
             check(dashboard.getJSONObject("cooperation").getInt("level") == 1)
@@ -89,6 +95,8 @@ class BackendSmokeRunner : Instrumentation() {
             check(dashboard.getJSONObject("alliance").getString("role") == "MEMBER")
             a.allianceAction(op(), command("REMOVE", 2L, target = dashboard.getString("selfId")))
             check(b.allianceDashboard().isNull("membership"))
+            a.allianceAction(op(), command("CLOSE", 3L))
+            check(b.allianceDirectory(tag).getJSONArray("entries").length() == 0)
             // Simulate a committed action whose response was lost, then recreate the client.
             val journal = DemoSessionJournal(targetContext, "smoke_" + java.util.UUID.randomUUID().toString().take(12))
             try {
@@ -112,11 +120,69 @@ class BackendSmokeRunner : Instrumentation() {
                 check(restored.sync().state.getJSONObject("resources").getLong("wheat") == 7500L)
                 restored.close()
             } finally { journal.clearForTest() }
-            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\n")
+            var extra = ""
+            if (BuildConfig.BTT_OFFLINE_PREVIEW) {
+                val uiTag = "U" + java.util.UUID.randomUUID().toString().replace("-", "").take(6).uppercase(java.util.Locale.ROOT)
+                a.allianceAction(op(), command("CREATE", 0L, "OPEN").put("tag", uiTag))
+                verifySharedAllianceUi(uiTag)
+                extra = "BTT_SHARED_ALLIANCE_UI_PASS\n"
+            }
+            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\n" + extra)
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
             result.putString("stream", "\nBTT_ANDROID_BRIDGE_FAIL: ${e.javaClass.simpleName}: ${e.message}\n")
             finish(Activity.RESULT_CANCELED, result)
         }
+    }
+
+    private fun verifySharedAllianceUi(tag: String) {
+        LanguageManager.setLanguage(targetContext, "en")
+        val intent = android.content.Intent(targetContext, SharedAllianceActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = startActivitySync(intent)
+        try {
+            fun waitNode(description: String, finder: (android.view.accessibility.AccessibilityNodeInfo) -> android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo {
+                val until = android.os.SystemClock.elapsedRealtime() + 45_000L
+                while (android.os.SystemClock.elapsedRealtime() < until) {
+                    val root = uiAutomation.rootInActiveWindow
+                    if (root != null) {
+                        val found = finder(root)
+                        if (found != null) return found
+                    }
+                    android.os.SystemClock.sleep(200L)
+                }
+                error("Shared alliance UI missing: $description")
+            }
+            fun text(expected: String) = waitNode(expected) { root ->
+                root.findAccessibilityNodeInfosByText(expected).firstOrNull { it.text?.toString()?.equals(expected, ignoreCase = true) == true && it.isVisibleToUser }
+            }
+            fun click(expected: String) {
+                val node = text(expected)
+                check(node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) { "Cannot click $expected" }
+            }
+            fun editor(node: android.view.accessibility.AccessibilityNodeInfo): android.view.accessibility.AccessibilityNodeInfo? {
+                if (node.className?.toString() == "android.widget.EditText" && node.isVisibleToUser) return node
+                for (i in 0 until node.childCount) node.getChild(i)?.let { editor(it)?.let { found -> return found } }
+                return null
+            }
+            text("Join an alliance")
+            click("Browse directory")
+            click("Search tag: All")
+            val field = waitNode("tag editor", ::editor)
+            val arg = Bundle().apply { putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, tag) }
+            check(field.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, arg))
+            click("Continue")
+            text(tag); click("Inspect alliance")
+            click("Join")
+            click("Confirm")
+            text("Member • Open admission")
+            click("Projects")
+            text("Alliance level 1/10")
+            click("Help")
+            text("My eligible works")
+            click("Open city works")
+            text("Demo city works")
+            click("History")
+            text("Join")
+        } finally { runOnMainSync { activity.finish() }; waitForIdleSync() }
     }
 }
