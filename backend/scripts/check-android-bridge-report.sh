@@ -7,7 +7,7 @@ tr -d '\r' < "$REPORT" > "$NORMALIZED"
 if grep -Eq 'BTT_[A-Z_]*FAIL|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed' "$NORMALIZED"; then
   echo 'Android bridge: failure marker present' >&2; exit 1
 fi
-for marker in BTT_ANDROID_BRIDGE_PASS BTT_SHARED_REALM_ANDROID_PASS BTT_PALACE_ANDROID_PASS 'INSTRUMENTATION_CODE: -1'; do
+for marker in BTT_ANDROID_BRIDGE_PASS BTT_SHARED_REALM_ANDROID_PASS BTT_PALACE_ANDROID_PASS BTT_JOURNAL_ANDROID_PASS 'INSTRUMENTATION_CODE: -1'; do
   if ! grep -Fxq "$marker" "$NORMALIZED"; then
     echo "Android bridge: missing $marker" >&2; exit 1
   fi
