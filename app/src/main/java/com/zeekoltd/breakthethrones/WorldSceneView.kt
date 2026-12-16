@@ -33,7 +33,7 @@ internal open class WorldSceneView(
     context:Context, private val home:WorldPoint, sites:List<WorldMapSite>,
     private val journeys:List<WorldMapJourney>, private val clock:()->Long,
     private val resourceNames:Map<String,String>, private val onHome:()->Unit,
-    private val onSites:(List<String>)->Unit, private val fullRealm:Boolean=false, suppliedIndex:WorldSiteIndex?=null
+    private val onSites:(List<String>)->Unit, private val fullRealm:Boolean=false, suppliedIndex:WorldSiteIndex?=null, private val sharedSector:WorldBounds?=null
 ):View(context) {
     private data class RenderCart(val journey:WorldMapJourney,val target:WorldPoint,val frame:CaravanFrame,val point:WorldPoint,val motion:MotionPose)
     private data class DrawSite(val site:WorldMapSite,val point:WorldPoint,val bitmap:Bitmap,val box:WorldSpriteRect,val contact:Path)
@@ -42,12 +42,14 @@ internal open class WorldSceneView(
     private val index=suppliedIndex ?: WorldSiteIndex(sites.distinctBy{it.id})
     private val nodes=index.sites
     // Preview keeps the existing loaded sectors; never imply that unloaded places have real content.
-    private val bounds=if(fullRealm)WorldBounds(0f,999f,0f,999f) else WorldBounds(
+    private val bounds=sharedSector ?: if(fullRealm)WorldBounds(0f,999f,0f,999f) else WorldBounds(
         ((nodes.minOfOrNull{it.visualPoint.x.toInt()} ?: home.x.toInt())-12).toFloat().coerceIn(0f,home.x),
         ((nodes.maxOfOrNull{it.visualPoint.x.toInt()} ?: home.x.toInt())+12).toFloat().coerceIn(home.x,999f),
         ((nodes.minOfOrNull{it.visualPoint.y.toInt()} ?: home.y.toInt())-12).toFloat().coerceIn(0f,home.y),
         ((nodes.maxOfOrNull{it.visualPoint.y.toInt()} ?: home.y.toInt())+12).toFloat().coerceIn(home.y,999f))
-    private var pose=WorldCameraPose(home.x,home.y,1f)
+    private var pose=sharedSector?.let{WorldCameraPose((it.minX+it.maxX)/2f,(it.minY+it.maxY)/2f,1.35f)} ?: WorldCameraPose(home.x,home.y,1f)
+    private fun inSharedSector(point:WorldPoint):Boolean = sharedSector?.let{point.x in (it.minX-.5f)..(it.maxX+.5f)&&point.y in (it.minY-.5f)..(it.maxY+.5f)} ?: true
+    private val renderHome=inSharedSector(home)
     private var ambientEnabled=true
     private var glide:CameraGlide?=null
     private var flocks=emptyList<DesertFlock>()
@@ -89,7 +91,7 @@ internal open class WorldSceneView(
     private fun updatePose(next:WorldCameraPose){if(next==pose)return;pose=next;onCameraChanged?.invoke(pose,filter);invalidateGeometry()}
     fun filterResource(resource:String?){if(resource=="landmarks"){stopFollow();glide=null};filter=resource;onCameraChanged?.invoke(pose,filter);invalidateGeometry()}
     fun changeZoom(multiplier:Float){glide=null;updatePose(projection().zoomAt(multiplier,width/2f,height/2f,bounds))}
-    fun centerHome(){stopFollow();glide=null;updatePose(WorldCameraPose(home.x,home.y,1f))}
+    fun centerHome(){stopFollow();glide=null;updatePose(bounds.clamp(WorldCameraPose(home.x,home.y,1f)))}
 
     private val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val density=resources.displayMetrics.density
@@ -119,7 +121,7 @@ internal open class WorldSceneView(
     private var geometryDirty=true
     private fun invalidateGeometry(){geometryDirty=true;drawnPlates.clear();invalidate()}
     override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){super.onSizeChanged(w,h,oldw,oldh);geometryDirty=true;drawnPlates.clear()}
-    private fun bitmapFor(key:String)=when(key){"wheat"->wheat;"iron"->iron;else->gold}
+    private fun bitmapFor(key:String)=when(key){"wheat"->wheat;"iron"->iron;"castle"->castle;else->gold}
     private fun aspect(b:Bitmap)=b.height.toFloat()/b.width
     private fun prepareGeometry(){
         if(!geometryDirty)return
@@ -134,13 +136,28 @@ internal open class WorldSceneView(
         structures=if(landmarksVisible())landmarkStructures(t,landmarks).mapNotNull{structure->worldLandmarkArt(structure.landmark.id)?.let{DrawStructure(structure,art(it))}} else emptyList()
         plates=landmarkPlates(t,structures.map{it.structure},density,focusedLandmarkId,filter=="landmarks"||(filter==null&&pose.zoom>=1.35f))
         val visible=index.visible(near.x-18f,near.y-30f,far.x+18f,far.y+30f)
-        positioned=visible.map{n->val point=t.screen(n.visualPoint.x,n.visualPoint.y);val bitmap=bitmapFor(n.resource);val box=worldSpriteRect(point,factor,WorldSceneScale.SITE_WIDTH,aspect(bitmap));DrawSite(n,point,bitmap,box,buildContactPath(box,n.resource))}.sortedWith(compareBy<DrawSite>{it.point.y}.thenBy{it.site.id})
-        staticLayers=(listOf(SceneLayer("home",homePoint.y,castle,homeBox,isHome=true))+
+        val candidates=visible.filter{inSharedSector(it.visualPoint)}.map{n->
+            val point=t.screen(n.visualPoint.x,n.visualPoint.y);val bitmap=bitmapFor(n.resource)
+            val width=if(n.resource=="castle")WorldSceneScale.CASTLE_WIDTH else WorldSceneScale.SITE_WIDTH
+            val box=worldSpriteRect(point,factor,width,aspect(bitmap))
+            DrawSite(n,point,bitmap,box,buildContactPath(box,n.resource))
+        }.sortedWith(compareBy<DrawSite>{it.point.y}.thenBy{it.site.id})
+        // Shared positions are canonical, unlike the local visual atlas. Do not shift or resize
+        // historical buildings to hide crowded cells. All entries remain available in the directory.
+        positioned=if(sharedSector==null)candidates else {
+            val occupied=ArrayList<WorldSpriteRect>();if(renderHome)occupied.add(homeBox)
+            val displayed=ArrayList<DrawSite>()
+            for(n in candidates.sortedWith(compareBy<DrawSite>{it.site.resource=="castle"}.thenBy{it.site.id})){
+                if(occupied.none{overlaps(it,n.box)}){occupied.add(n.box);displayed.add(n)}
+            }
+            displayed.sortedWith(compareBy<DrawSite>{it.point.y}.thenBy{it.site.id})
+        }
+        staticLayers=((if(renderHome)listOf(SceneLayer("home",homePoint.y,castle,homeBox,isHome=true))else emptyList())+
             positioned.filter{resourceVisible(it.site.resource)}.map{SceneLayer("site:"+it.site.id,it.point.y,it.bitmap,it.box,site=it.site)}+
             structures.map{SceneLayer("landmark:"+it.structure.landmark.id,it.structure.anchor.y,it.bitmap,it.structure.box,landmark=it.structure.landmark)})
             .sortedWith(compareBy<SceneLayer>{it.depth}.thenBy{it.key})
         targetPoints=journeys.associate{j->val target=j.target;val point=index.at(target.x.toInt(),target.y.toInt())?.visualPoint ?: target;j.id to resourceApproach(homePoint,t.screen(point.x,point.y),factor)}
-        groundDetails=groundDecorations(near.x,near.y,far.x,far.y,home,visible).filter{d->landmarks.none{kotlin.math.abs(d.point.x-it.point.x)<5.5f&&kotlin.math.abs(d.point.y-it.point.y)<6.5f}}.map{d->
+        groundDetails=groundDecorations(near.x,near.y,far.x,far.y,home,visible).filter{d->inSharedSector(d.point)&&landmarks.none{kotlin.math.abs(d.point.x-it.point.x)<5.5f&&kotlin.math.abs(d.point.y-it.point.y)<6.5f}}.map{d->
             val point=t.screen(d.point.x,d.point.y);scrub[d.art] to worldSpriteRect(point,factor,d.size,1f,.55f)
         }
         val origin=t.screen(0f,0f)
@@ -232,6 +249,7 @@ internal open class WorldSceneView(
             val frame=j.timeline.at(now)
             if(frame.phase==CaravanPhase.COMPLETE)return@mapNotNull null
             val visual=caravanScenePose(homePoint,target,factor,j.timeline,frame,now)
+            if(sharedSector!=null&&!inSharedSector(projection().world(visual.point.x,visual.point.y)))return@mapNotNull null
             RenderCart(j,target,frame,visual.point,visual.motion)
         }
     private fun opaqueCartHit(cart:RenderCart,x:Float,y:Float):Boolean {
@@ -279,6 +297,16 @@ internal open class WorldSceneView(
         }
         prepareGeometry()
         canvas.drawColor(0xFFBFA271.toInt());canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),terrainPaint)
+        sharedSector?.let{sector->
+            val projected=projection();val a=projected.screen(sector.minX-.5f,sector.minY-.5f);val b=projected.screen(sector.maxX+.5f,sector.maxY+.5f)
+            val left=a.x.coerceIn(0f,width.toFloat());val right=b.x.coerceIn(0f,width.toFloat())
+            val top=a.y.coerceIn(0f,height.toFloat());val bottom=b.y.coerceIn(0f,height.toFloat())
+            p.color=0xD82B2018.toInt()
+            canvas.drawRect(0f,0f,width.toFloat(),top,p);canvas.drawRect(0f,bottom,width.toFloat(),height.toFloat(),p)
+            canvas.drawRect(0f,top,left,bottom,p);canvas.drawRect(right,top,width.toFloat(),bottom,p)
+            p.color=0xFFDCB57C.toInt();p.style=Paint.Style.STROKE;p.strokeWidth=density
+            canvas.drawRect(a.x,a.y,b.x,b.y,p);p.style=Paint.Style.FILL
+        }
         for((bitmap,box) in groundDetails)drawSprite(canvas,bitmap,box)
         val now=clock()
         val carts=renderCarts(now)
@@ -300,7 +328,7 @@ internal open class WorldSceneView(
                 for(i in 1..16){val next=caravanScenePose(homePoint,target,factor,timeline,frame.copy(position=frame.position*(1f-i/16f)),now).point;canvas.drawLine(previous.x,previous.y,next.x,next.y,p);previous=next}
             }
         }
-        buildingContact(canvas,homeBox,homeContact)
+        if(renderHome)buildingContact(canvas,homeBox,homeContact)
         for(n in positioned)if(resourceVisible(n.site.resource))buildingContact(canvas,n.box,n.contact)
         for(cart in carts)cartShadow(canvas,cart.point,cart.motion.heading)
         // Merge the small sorted cart list with the pre-sorted static scene.
@@ -324,10 +352,11 @@ internal open class WorldSceneView(
             }.filterNotNull()
             val delay=delays.minOrNull() ?: worldFrameDelay(glide!=null,follow,birds.isNotEmpty(),false,false,false,0L,lifeNearby)
             val landmarkDelay=landmarkStructureDelay(structures.map{it.structure},now)
-            val nextDelay=listOfNotNull(delay,landmarkDelay).minOrNull()
+            val sharedApproach=if(sharedSector!=null&&journeys.any{it.timeline.at(now).phase!=CaravanPhase.COMPLETE})250L else null
+            val nextDelay=listOfNotNull(delay,landmarkDelay,sharedApproach).minOrNull()
             if(nextDelay!=null)postInvalidateDelayed(nextDelay)
         }
-        if(homePoint.x in 0f..width.toFloat()&&homeBox.bottom in 0f..(height-40*density))label(canvas,"${home.x.toInt()},${home.y.toInt()}",homePoint.x,homeBox.bottom+15*density,true)
+        if(renderHome&&homePoint.x in 0f..width.toFloat()&&homeBox.bottom in 0f..(height-40*density))label(canvas,"${home.x.toInt()},${home.y.toInt()}",homePoint.x,homeBox.bottom+15*density,true)
         for(plate in plates)drawLandmarkPlate(canvas,plate,now)
         if(pose.zoom>=1.35f)for(n in positioned){
             if((resourceVisible(n.site.resource))&&n.point.x in 0f..width.toFloat()&&n.box.bottom in 32*density..(height-42*density)){
