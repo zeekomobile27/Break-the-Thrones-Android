@@ -1,3 +1,4 @@
+import {checkSeason} from './season';
 import {BUILDINGS,ITEMS,RESEARCH,RULESET,TROOPS,has} from './catalog';
 import type {State,Job} from './engine';
 import {activeExpeditions,validCoord,REALM} from './world';
@@ -34,7 +35,7 @@ export function assertPlayerIntegrity(s:State):State {
  for(let i=1;i<=4;i++){const w=s.weapons[String(i)];requireField(map(w)&&integer(w.level,1,100)&&typeof w.owned==='boolean'&&(w.refine===undefined||integer(w.refine,0,10)),'weapons.'+i);}
  requireField(map(s.commander)&&integer(s.commander.level,1,100)&&integer(s.commander.xp)&&integer(s.commander.points),'commander');
  requireField(map(s.vip)&&integer(s.vip.points)&&integer(s.vip.activeUntilMs)&&integer(s.shieldUntilMs),'vip');
- if(s.activities!==undefined){requireField(map(s.activities)&&map(s.activities.counts),'activities');for(const [k,v] of Object.entries(s.activities.counts))requireField(integer(v),'activities.'+k);}
+ if(s.activities!==undefined){requireField(map(s.activities)&&map(s.activities.counts),'activities');for(const [k,v] of Object.entries(s.activities.counts))requireField(integer(v),'activities.'+k);if(s.activities.season!==undefined){try{checkSeason(s.activities.season);}catch{throw new IntegrityError('activities.season');}}}
  requireField(Array.isArray(s.jobs)&&Array.isArray(s.completionLog),'jobs');
  const ids=new Set<string>();
  for(const j of s.jobs){requireField(map(j)&&typeof j.id==='string'&&j.id.length>0&&!ids.has(j.id)&&kinds.has(j.kind)&&typeof j.target==='string'&&j.target.length>0&&integer(j.amount,1)&&integer(j.startsAtMs)&&integer(j.endsAtMs,j.startsAtMs),'job');ids.add(j.id);amounts(j.cost,limit,'job.cost');if(['TRAIN','PROMOTE','HEAL'].includes(j.kind))requireField(troopKey(j.target),'job.troop');if(j.kind==='PROMOTE')requireField(typeof j.source==='string'&&troopKey(j.source),'job.source');}

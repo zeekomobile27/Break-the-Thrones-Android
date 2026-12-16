@@ -1,3 +1,4 @@
+import {seasonView} from './season';
 import {charterView} from './charters';
 import {basicHeritageTotal} from './heritage';
 import type {State, Action} from './engine';
@@ -19,6 +20,7 @@ export function courtRewards(s:State,now:number){
  for(const g of weeklyGoals(a,now).goals)if(g.available>0)rows.push({id:'weekly:'+g.id,group:'WEEKLY',subject:g.id,available:g.available,reward:{resources:g.resources,items:{[g.item]:g.count}},action:{type:'CLAIM_WEEKLY',goal:g.id}});
  for(const [id,m] of Object.entries(MILESTONES))if(s.buildings.CASTLE>=m.castle&&!(s.claimedMilestones??[]).includes(id as keyof typeof MILESTONES))rows.push({id:'castle:'+id,group:'CASTLE',subject:id,available:1,reward:{resources:empty(),items:{[m.item]:m.count},hero:m.hero,shards:m.shards},action:{type:'CLAIM_MILESTONE',milestone:id}});
  for(const c of royalChapters(s))if(c.ready)rows.push({id:'chapter:'+c.id,group:'CHAPTER',subject:c.id,available:1,reward:{resources:c.resources,items:c.items,hero:c.hero,shards:c.shards},action:{type:'CLAIM_ROYAL_CHAPTER',chapter:c.id}});
+ for(const reward of seasonView(s,now).rewards)if(reward.available>0)rows.push({id:"season:"+reward.route+":"+reward.tier,group:"SEASON",subject:reward.route,tier:reward.tier,available:reward.available,reward:reward.reward,action:{type:"CLAIM_SEASON",season:reward.route,tier:reward.tier,claimNumber:reward.claimNumber}});
  const civic=civicView(s,now);
  for(const o of civic.offers)if(o.status==='READY')rows.push({id:'trade:'+o.id,group:'TRADE',subject:o.id,available:1,reward:o.reward,action:{type:'CLAIM_DELIVERY',offer:o.id}});
  for(const c of civic.campaigns)for(const m of c.milestones)if(m.ready)rows.push({id:'campaign:'+c.id+':'+m.tier,group:'CAMPAIGN',subject:c.id,tier:m.tier,available:1,reward:m.reward,action:{type:'CLAIM_CAMPAIGN',campaign:c.id,tier:m.tier}});
