@@ -1245,25 +1245,75 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(tr("المهام الملكية","Royal missions"),links,rowIcons=listOf(R.drawable.btt_art_treasury),topContent=royalTabs(listOf(tr("الأهداف الدائمة","Permanent goals"),tr("المهام الأسبوعية","Weekly missions")),if(weeklyMode)1 else 0){showMissionPage(it==1)},customContent=missionBoard(weeklyMode,category),backTo={showEventSection(0)})
     }
     private fun showAlliance() {
-        val g=requireNotNull(snapshot).derived.getJSONObject("practiceGuild");val joined=g.getBoolean("joined");val n=g.getInt("contribution")
-        val entries=mutableListOf<Pair<String,()->Unit>>()
-        if(!joined) entries.add(tr("الانضمام للتحالف التدريبي", "Join practice alliance") to { quote(action("PRACTICE_GUILD_JOIN"),tr("انضمام", "Join")) })
-        else {
-            if(!g.optBoolean("claimed")) {
-                if(n<1000) entries.add(tr("المشروع السابق: تبرع بـ 500 قمح • +100 مساهمة", "Legacy project: donate 500 wheat • +100 contribution") to { quote(action("PRACTICE_GUILD_DONATE"),tr("تبرع", "Donate")) })
-                else entries.add(tr("استلام مكافأة المشروع السابق", "Claim legacy project reward") to { quote(action("PRACTICE_GUILD_REWARD"),tr("مكافأة التحالف", "Alliance reward")) })
-            }
-            val projects=g.optJSONArray("projectList") ?: org.json.JSONArray()
-            val names=mapOf("GRANARY" to tr("مخزن الحبوب", "Granary"),"WORKSHOP" to tr("ورشة التحالف", "Workshop"),"LIBRARY" to tr("المكتبة", "Library"),"ROYAL_HALL" to tr("القاعة الملكية", "Royal hall"))
-            for(i in 0 until projects.length()) {
-                val p=projects.optJSONObject(i) ?: continue;val id=p.optString("id");val name=names[id]?:id;val donations=p.optInt("donations");val target=p.optInt("target")
-                val reward=p.optJSONObject("reward") ?: JSONObject()
-                val status=when { p.optBoolean("claimed") -> tr("مكتمل", "Complete"); !p.optBoolean("unlocked") -> tr("مغلق", "Locked"); donations>=target -> tr("استلام المكافأة", "Claim reward"); else -> tr("تبرع", "Donate") }
-                val label="$name • $status • $donations/$target\n${tr("متطلب القلعة", "Castle requirement")}: ${p.optInt("castle")} | ${resourceName(p.optString("resource"))} ${p.optInt("unit")}\n${tr("مكافأة المشروع", "Project reward")}: ${resourceName("wheat")} +${reward.optInt("wheat")} | ${resourceName("iron")} +${reward.optInt("iron")} | ${resourceName("gold")} +${reward.optInt("gold")} • ${itemName(p.optString("item"))} ×${p.optInt("count")}"
-                entries.add(label to { if(p.optBoolean("claimed")||!p.optBoolean("unlocked")) Toast.makeText(this,tr("المشروع مكتمل أو لم يفتح بعد.","Project completed or not yet unlocked."),Toast.LENGTH_SHORT).show() else quote(action(if(donations>=target) "PRACTICE_GUILD_PROJECT_REWARD" else "PRACTICE_GUILD_PROJECT_DONATE","project" to id),name) })
-            }
+        val snap=snapshot ?: return
+        val g=snap.derived.optJSONObject("practiceGuild") ?: return
+        val joined=g.optBoolean("joined");val n=g.optInt("contribution")
+        val projects=g.optJSONArray("projectList") ?: org.json.JSONArray()
+        val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=royalTileBackground();setPadding(dp(8),dp(10),dp(8),dp(10))}
+        header.addView(ImageView(this).apply{setImageResource(R.drawable.btt_art_alliance);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(-1,dp(100)))
+        header.addView(storeLabel(tr("التحالف التدريبي","Practice alliance"),18f,true),LinearLayout.LayoutParams(-1,-2))
+        header.addView(storeLabel(tr("معاينة محلية فقط • لا يوجد أعضاء حقيقيون","Local preview only • no live members"),12f),LinearLayout.LayoutParams(-1,-2))
+        header.addView(storeLabel(tr("المستوى: ${g.optInt("level",1)} / 5","Level: ${g.optInt("level",1)} / 5"),16f,true),LinearLayout.LayoutParams(-1,-2))
+        fun button(parent:LinearLayout,label:String,enabled:Boolean,actionData:JSONObject,title:String){
+            val view=storeLabel(label,14f,true).apply{minHeight=dp(46);background=royalTileBackground(enabled);isEnabled=enabled;alpha=if(enabled)1f else .65f}
+            if(enabled)view.safeClick{activeDialog?.dismiss();quote(actionData,title){showAlliance()}}
+            parent.addView(view,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         }
-        royalChoices(tr("التحالف التدريبي", "Practice alliance"),entries,R.drawable.btt_art_alliance,tr("تحالف محلي افتراضي. المستوى: ${g.optInt("level",1)} • المشروع السابق: $n/1000", "Simulated local alliance. Level: ${g.optInt("level",1)} • Legacy project: $n/1000"))
+        fun meter(parent:LinearLayout,value:Int,target:Int){
+            parent.addView(storeLabel("$value / $target",13f,true),LinearLayout.LayoutParams(-1,-2))
+            parent.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{
+                max=100;progress=(value.toDouble()/target.coerceAtLeast(1)*100).toInt().coerceIn(0,100)
+                progressDrawable=resources.getDrawable(R.drawable.gold_progress_bar,theme);contentDescription="$value / $target"
+            },LinearLayout.LayoutParams(-1,dp(10)).apply{topMargin=dp(5);bottomMargin=dp(6)})
+        }
+        if(!joined)button(header,tr("الانضمام إلى التحالف","Join alliance"),true,action("PRACTICE_GUILD_JOIN"),tr("انضمام","Join"))
+        content.addView(header,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})
+        if(joined){
+            val legacy=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=royalTileBackground();setPadding(dp(10),dp(8),dp(10),dp(10))}
+            legacy.addView(storeLabel(tr("المشروع الأول","Founding project"),16f,true),LinearLayout.LayoutParams(-1,-2))
+            meter(legacy,n,1000)
+            legacy.addView(storeLabel(tr("المكافأة: 1500 ذهب + تسريع بناء 15 دقيقة ×2","Reward: 1500 gold + 15m build speedup ×2"),12f),LinearLayout.LayoutParams(-1,-2))
+            val claimed=g.optBoolean("claimed")
+            val wheat=snap.state.optJSONObject("resources")?.optLong("wheat")?:0L
+            val label=when{claimed->tr("تم الاستلام","Claimed");n>=1000->tr("استلام المكافأة","Claim reward");wheat<500->tr("القمح غير كافٍ • 500","Insufficient wheat • 500");else->tr("تبرع بـ 500 قمح • +100 مساهمة","Donate 500 wheat • +100 contribution")}
+            button(legacy,label,!claimed&&(n>=1000||wheat>=500),action(if(n>=1000)"PRACTICE_GUILD_REWARD" else "PRACTICE_GUILD_DONATE"),tr("المشروع الأول","Founding project"))
+            content.addView(legacy,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})
+        }
+        val names=mapOf("GRANARY" to tr("مخزن الحبوب","Granary"),"WORKSHOP" to tr("ورشة التحالف","Workshop"),"LIBRARY" to tr("المكتبة","Library"),"ROYAL_HALL" to tr("القاعة الملكية","Royal hall"))
+        val art=mapOf("GRANARY" to R.drawable.btt_art_granary,"WORKSHOP" to R.drawable.btt_art_forge,"LIBRARY" to R.drawable.btt_landmark_phoenix_library,"ROYAL_HALL" to R.drawable.btt_art_governance)
+        content.addView(storeLabel(tr("مشاريع التحالف","Alliance projects"),17f,true),LinearLayout.LayoutParams(-1,-2))
+        for(i in 0 until projects.length()){
+            val project=projects.optJSONObject(i) ?: continue
+            val id=project.optString("id");val name=names[id]?:id
+            val donations=project.optInt("donations");val target=project.optInt("target")
+            val claimed=project.optBoolean("claimed");val unlocked=project.optBoolean("unlocked")
+            val resource=project.optString("resource");val unit=project.optLong("unit")
+            val balance=snap.state.optJSONObject("resources")?.optLong(resource)?:0L
+            val card=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=royalTileBackground();setPadding(dp(9),dp(8),dp(9),dp(10))}
+            val heading=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+            heading.addView(ImageView(this).apply{setImageResource(art[id]?:R.drawable.btt_art_project);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(dp(84),dp(78)))
+            val labels=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+            labels.addView(storeLabel(name,16f,true),LinearLayout.LayoutParams(-1,-2))
+            labels.addView(storeLabel(tr("متطلب القلعة: ${project.optInt("castle")}","Castle requirement: ${project.optInt("castle")}"),12f),LinearLayout.LayoutParams(-1,-2))
+            if(!unlocked&&i>0)labels.addView(storeLabel(tr("أكمل المشروع السابق","Complete previous project"),11f),LinearLayout.LayoutParams(-1,-2))
+            heading.addView(labels,LinearLayout.LayoutParams(0,-2,1f));card.addView(heading,LinearLayout.LayoutParams(-1,-2))
+            meter(card,donations,target)
+            val reward=project.optJSONObject("reward")?:JSONObject()
+            val chips=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER}
+            for((key,icon) in listOf("wheat" to R.drawable.ic_resource_wheat,"iron" to R.drawable.ic_resource_iron,"gold" to R.drawable.ic_resource_gold)){
+                chips.addView(missionRewardChip(icon,"+${reward.optLong(key)}"),LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(3)})
+            }
+            val item=project.optString("item")
+            chips.addView(missionRewardChip(itemIcon(item),"×${project.optInt("count")}"),LinearLayout.LayoutParams(0,-2,1f))
+            card.addView(storeLabel(tr("المكافأة عند اكتمال المشروع","Reward on completion"),12f,true),LinearLayout.LayoutParams(-1,-2))
+            card.addView(chips,LinearLayout.LayoutParams(-1,-2))
+            card.addView(storeLabel(itemName(item),11f),LinearLayout.LayoutParams(-1,-2))
+            val label=when{claimed->tr("تم الاستلام","Claimed");!joined->tr("انضم أولاً","Join first");!unlocked->tr("مغلق","Locked");donations>=target->tr("استلام المكافأة","Claim reward");balance<unit->tr("المورد غير كافٍ: $unit ${resourceName(resource)}","Insufficient resource: $unit ${resourceName(resource)}");else->tr("تبرع: $unit ${resourceName(resource)}","Donate: $unit ${resourceName(resource)}")}
+            button(card,label,joined&&unlocked&&!claimed&&(donations>=target||balance>=unit),action(if(donations>=target)"PRACTICE_GUILD_PROJECT_REWARD" else "PRACTICE_GUILD_PROJECT_DONATE","project" to id),name)
+            content.addView(card,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})
+        }
+        royalChoices(tr("التحالف التدريبي","Practice alliance"),emptyList(),customContent=content)
     }
     private fun adventureName(id:String):String = when(id) {
         "MOON_GARDEN" -> tr("الحدائق الملكية", "Royal gardens")
