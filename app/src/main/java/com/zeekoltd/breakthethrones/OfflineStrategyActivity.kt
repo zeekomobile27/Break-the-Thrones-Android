@@ -154,7 +154,19 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.btnSettings).setOnLongClickListener { refresh(); true }
         findViewById<View>(R.id.btnSettings).safeClick {
-            if (uiReady) choices(tr("لغة المعاينة", "Preview language"), listOf("العربية" to { LanguageManager.setLanguage(this, "ar"); recreate() }, "English" to { LanguageManager.setLanguage(this, "en"); recreate() }, tr("آخر خطأ في الواجهة", "Last UI error") to { showDiagnostic() }))
+            if (uiReady) {
+                val items = mutableListOf<Pair<String, () -> Unit>>(
+                    "العربية" to { LanguageManager.setLanguage(this, "ar"); recreate() },
+                    "English" to { LanguageManager.setLanguage(this, "en"); recreate() },
+                    tr("آخر خطأ في الواجهة", "Last UI error") to { showDiagnostic() }
+                )
+                // Debug preview only: separate emulator accounts; no local save import.
+                val shared = android.content.Intent().setClassName(packageName, "com.zeekoltd.breakthethrones.SharedAllianceActivity")
+                if (BuildConfig.BTT_OFFLINE_PREVIEW && shared.resolveActivity(packageManager) != null) {
+                    items.add(tr("مجلس التحالف المشترك (محاكي)", "Shared alliance chamber (emulator)") to { startActivity(shared) })
+                }
+                choices(tr("لغة المعاينة", "Preview language"), items)
+            }
         }
         sideIcon(R.id.btnRoyalCamp, R.drawable.btt_art_camp, tr("المعسكر", "Camp")) { showCamp() }
         sideIcon(R.id.btnStrategyAlliance, R.drawable.btt_art_alliance, tr("التحالف", "Alliance")) { showAlliance() }
