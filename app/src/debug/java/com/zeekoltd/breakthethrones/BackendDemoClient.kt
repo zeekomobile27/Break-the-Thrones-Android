@@ -97,6 +97,8 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null) {
     /** Read-only alliance view; null loads the current membership, never player-save data. */
     @Synchronized fun alliance(tag: String? = null): JSONObject =
         call("getAlliance", JSONObject().put("tag", tag ?: JSONObject.NULL))
+    @Synchronized fun allianceDirectory(prefix: String = "", after: String? = null): JSONObject =
+        call("getAllianceDirectory", JSONObject().put("prefix", prefix).put("after", after ?: JSONObject.NULL))
     /** Mutating calls reuse their exact request after transport failure, including a restored demo slot. */
     @Synchronized fun allianceAction(operationId: String, command: JSONObject): JSONObject =
         enqueue("allianceAction", JSONObject().put("operationId", operationId).put("command", JSONObject(command.toString())))
@@ -136,7 +138,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null) {
         current = Snapshot(JSONObject(state.toString()), result.getLong("serverTimeMs"), SystemClock.elapsedRealtime(), JSONObject(result.getJSONObject("derived").toString()))
     }
     private fun call(name: String, data: JSONObject): JSONObject {
-        check(name in setOf("syncState", "getCatalog", "joinWorld", "getSector", "previewGameAction", "gameAction", "getPalace", "palaceAction", "getAlliance", "allianceAction", "getAllianceDashboard", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp"))
+        check(name in setOf("syncState", "getCatalog", "joinWorld", "getSector", "previewGameAction", "gameAction", "getPalace", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp"))
         val url = "http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name"
         val body = JSONObject().put("data", data)
         return try { post(url, body, requireNotNull(token)).getJSONObject("result") }
