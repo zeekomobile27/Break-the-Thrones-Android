@@ -31,7 +31,26 @@ class BackendSmokeRunner : Instrumentation() {
             val node = sector.getJSONArray("nodes").getJSONObject(0).getString("id")
             a.execute(JSONObject().put("type", "EXPLORE").put("nodeId", node))
             check(a.sync().state.getJSONObject("expedition").getString("nodeId") == node)
-            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\n")
+            // The common transport contract is tested with isolated emulator accounts.
+            val first: StrategyGateway = EmulatorStrategyGateway()
+            val second: StrategyGateway = EmulatorStrategyGateway()
+            try {
+                check(first.openProfile() != second.openProfile())
+                first.sync()
+                val baseline = second.sync().derived.getJSONObject("sharedRealm").getLong("points")
+                fun act(kind: String, fields: JSONObject = JSONObject()): JSONObject =
+                    first.execute(fields.put("type", kind))
+                act("CLAIM_SUPPLY")
+                act("TRAIN", JSONObject().put("troop", "INFANTRY").put("tier", 1).put("amount", 10))
+                val job = requireNotNull(first.snapshot()).state.getJSONArray("jobs").getJSONObject(0)
+                act("SPEEDUP", JSONObject().put("jobId", job.getString("id")).put("item", "SPEED_5M"))
+                val one = requireNotNull(first.snapshot()).derived.getJSONObject("sharedRealm")
+                val two = second.sync().derived.getJSONObject("sharedRealm")
+                check(one.getLong("personalPoints") == 1L && two.getLong("personalPoints") == 0L)
+                check(one.getLong("points") == baseline + 1L && two.getLong("points") == baseline + 1L)
+                check(!requireNotNull(first.snapshot()).state.has("sharedRealmPoints"))
+            } finally { first.close(); second.close() }
+            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\n")
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
             result.putString("stream", "\nBTT_ANDROID_BRIDGE_FAIL: ${e.javaClass.simpleName}: ${e.message}\n")
