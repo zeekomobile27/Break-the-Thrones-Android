@@ -1,6 +1,6 @@
 import {assertPlayerIntegrity,exactFields,IntegrityError,validReceipt} from './integrity';
 import {strategyCatalog} from './protocol';
-import {realmLevel,palaceWindow} from './realm';
+import {realmLevel,palaceWindow,contribution} from './realm';
 import {emptyPalace,advancePalace,updatePalace,palaceView,type PalaceLedger,type PalaceMember,type PalaceAction} from './palace';
 import {derived} from './strategy';
 import {createHash} from 'node:crypto';
@@ -18,7 +18,7 @@ function guard(auth:{uid:string}|undefined):string{if(process.env.FUNCTIONS_EMUL
 function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
 function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!exactFields(raw,keys))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
 function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k=>[k,a[k]])));}
-function rethrow(e:unknown):never{if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');throw e;}
+function rethrow(e:unknown):never{if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&/^PALACE_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getCatalog=onCall(options,request=>{guard(request.auth);object(request.data,[]);return strategyCatalog();});
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
@@ -43,7 +43,7 @@ export const syncState=onCall(options,async request=>{
  try{return await db.runTransaction(async tx=>{
   const [doc,r,m]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
   const state=settledPlayer(doc,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
-  await recordEnrolledPalace(tx,uid,now,plan);
+  await recordEnrolledPalace(tx,uid,now,plan,state);
   if(requiresSync(doc)||state.revision!==doc.data()?.revision)tx.set(ref,state);
   commitRealm(tx,uid,plan);return response(state,now,plan);
  });}catch(e){return rethrow(e);}
@@ -60,7 +60,7 @@ async function execute(uid:string,data:Record<string,unknown>){
   if(record.exists){const prior=record.data()!;if(!validReceipt(prior,old.revision))throw new HttpsError('failed-precondition','OPERATION_RECEIPT_INCONSISTENT');const priorKey=prior.actionKey??fingerprint({type:'UPGRADE_BUILDING',building:prior.building});
    if(priorKey!==key||prior.expectedRevision!==expectedRevision)throw new HttpsError('already-exists','OPERATION_ID_REUSED');
    const state=settle(old,now),plan=reconcileRealm(base.ledger,base.member,state);
-   await recordEnrolledPalace(tx,uid,now,plan);
+   await recordEnrolledPalace(tx,uid,now,plan,state);
    if(requiresSync(doc)||state.revision!==old.revision)tx.set(ref,state);
    commitRealm(tx,uid,plan);return {...response(state,now,plan),acceptedRevision:prior.acceptedRevision,replayed:true};
   }
@@ -70,7 +70,7 @@ async function execute(uid:string,data:Record<string,unknown>){
   // Preserve the submitted revision contract: settlement and action are one atomic commit.
   const state=cleanPlayer(applyAction(withRealm({...settled,revision:old.revision},before.ledger.points),action,operationId,now));
   const plan=reconcileRealm(base.ledger,base.member,state);
-  await recordEnrolledPalace(tx,uid,now,plan);
+  await recordEnrolledPalace(tx,uid,now,plan,state);
   tx.set(ref,state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
   return {...response(state,now,plan),acceptedRevision:state.revision,replayed:false};
  });}catch(e){return rethrow(e);}
@@ -124,18 +124,23 @@ function palaceIdentity(uid:string){return createHash('sha256').update(`palace:$
  * No reads outside the open window, no enrollment or score provided by the device.
  * Must run before any transaction write; at most one extra read for non-members.
  */
-async function recordEnrolledPalace(tx:Transaction,uid:string,now:number,plan:ReturnType<typeof reconcileRealm>){
+async function recordEnrolledPalace(tx:Transaction,uid:string,now:number,plan:ReturnType<typeof reconcileRealm>,state:State){
  const level=realmLevel(plan.ledger.points),window=palaceWindow(now,level);
  if(window.phase!=='OPEN')return;
  const entry=await tx.get(palaceMemberRef(uid));
  const member=entry.exists?entry.data() as PalaceMember:undefined;
- if(!member||member.weekId!==window.weekId||plan.member.points-member.baseline===member.points)return;
+ if(!member||member.weekId!==window.weekId)return;
  const p=await tx.get(palaceRef());
  const ledger=p.exists?p.data() as PalaceLedger:emptyPalace();
  if(ledger.round?.weekId!==window.weekId)throw new HttpsError('failed-precondition','PALACE_STATE_INCONSISTENT');
- const result=updatePalace(ledger,member,'RECORD',window.weekId,palaceIdentity(uid),plan.member.points,level,now);
+ const forecast=palaceForecast(state,plan.member.points,window.endAtMs);
+ const result=updatePalace(ledger,member,'RECORD',window.weekId,palaceIdentity(uid),plan.member.points,level,now,forecast);
  if(result.changed)tx.set(palaceRef(),result.ledger);
  if(result.memberChanged)tx.set(palaceMemberRef(uid),result.member);
+}
+// Project only already accepted work through the exclusive closing boundary.
+function palaceForecast(state:State,personalPoints:number,endAtMs:number){
+ return Math.max(personalPoints,contribution(settle(state,endAtMs-1)));
 }
 function palaceFailure(e:unknown):never{
  if(e instanceof Error&&e.message.startsWith('PALACE_'))throw new HttpsError('failed-precondition',e.message);
@@ -143,13 +148,13 @@ function palaceFailure(e:unknown):never{
 }
 export const getPalace=onCall(options,async request=>{
  const uid=guard(request.auth);object(request.data,[]);
- return db.runTransaction(async tx=>{
+ try{return await db.runTransaction(async tx=>{
   const [doc,r,m,p,entry]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(palaceRef()),tx.get(palaceMemberRef(uid))]);
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),base=readRealm(r,m),old=p.exists?p.data() as PalaceLedger:emptyPalace(),ledger=advancePalace(old,now);
   if(ledger!==old)tx.set(palaceRef(),ledger);
   return {serverTimeMs:now,palace:palaceView(ledger,entry.exists?entry.data() as PalaceMember:undefined,base.member?.points??0,realmLevel(base.ledger.points),now,palaceIdentity(uid))};
- });
+ });}catch(e){return palaceFailure(e);}
 });
 export const palaceAction=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['type','weekId']);
@@ -160,7 +165,9 @@ export const palaceAction=onCall(options,async request=>{
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   const id=palaceIdentity(uid),level=realmLevel(plan.ledger.points),ledger=p.exists?p.data() as PalaceLedger:emptyPalace();
-  const result=updatePalace(ledger,entry.exists?entry.data() as PalaceMember:undefined,type,weekId,id,plan.member.points,level,now);
+  const window=palaceWindow(now,level);
+  const forecast=window.phase==='OPEN'?palaceForecast(state,plan.member.points,window.endAtMs):undefined;
+  const result=updatePalace(ledger,entry.exists?entry.data() as PalaceMember:undefined,type,weekId,id,plan.member.points,level,now,forecast);
   if(state.revision!==old.revision)tx.set(ref,state);
   commitRealm(tx,uid,plan);
   if(result.changed)tx.set(palaceRef(),result.ledger);
