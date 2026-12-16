@@ -56,6 +56,24 @@ class BackendSmokeRunner : Instrumentation() {
             check(!palace.getBoolean("joined"))
             check(palace.getLong("endAtMs") - palace.getLong("startAtMs") == 14_400_000L)
             check(b.palace().getJSONObject("palace").getLong("weekId") == palace.getLong("weekId"))
+            // Dashboard contract through actual callable transport (not a UI test).
+            val tag = "D" + java.util.UUID.randomUUID().toString().replace("-", "").take(6).uppercase(java.util.Locale.ROOT)
+            fun command(type: String, revision: Long, mode: String? = null, target: String? = null) =
+                JSONObject().put("type", type).put("tag", tag).put("revision", revision)
+                    .put("target", target ?: JSONObject.NULL).put("mode", mode ?: JSONObject.NULL)
+            fun op() = java.util.UUID.randomUUID().toString()
+            check(a.allianceDashboard().isNull("membership"))
+            val createId = op()
+            a.allianceAction(createId, command("CREATE", 0L, "OPEN"))
+            check(a.allianceAction(createId, command("CREATE", 0L, "OPEN")).getBoolean("replayed"))
+            b.allianceAction(op(), command("JOIN", 1L))
+            val dashboard = b.allianceDashboard()
+            check(dashboard.getString("membership") == tag)
+            check(dashboard.getJSONObject("cooperation").getInt("level") == 1)
+            check(dashboard.getJSONArray("history").length() == 2)
+            check(dashboard.getJSONObject("alliance").getString("role") == "MEMBER")
+            a.allianceAction(op(), command("REMOVE", 2L, target = dashboard.getString("selfId")))
+            check(b.allianceDashboard().isNull("membership"))
             // Simulate a committed action whose response was lost, then recreate the client.
             val journal = DemoSessionJournal(targetContext, "smoke_" + java.util.UUID.randomUUID().toString().take(12))
             try {
@@ -79,7 +97,7 @@ class BackendSmokeRunner : Instrumentation() {
                 check(restored.sync().state.getJSONObject("resources").getLong("wheat") == 7500L)
                 restored.close()
             } finally { journal.clearForTest() }
-            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\n")
+            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\n")
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
             result.putString("stream", "\nBTT_ANDROID_BRIDGE_FAIL: ${e.javaClass.simpleName}: ${e.message}\n")
