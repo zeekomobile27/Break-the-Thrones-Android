@@ -994,6 +994,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.heroXpRequired = exports.VIP_THRESHOLDS = exports.HERO_SPECIALTIES = exports.TROOP_BASE_STATS = exports.TROOP_BUILDING = exports.CASTLE_TIME_ANCHORS = void 0;
 exports.castleSeconds = castleSeconds;
 exports.prerequisites = prerequisites;
+exports.troopBatchLimit = troopBatchLimit;
+exports.troopWorkTerms = troopWorkTerms;
+exports.jobQueueBusy = jobQueueBusy;
 exports.troopStats = troopStats;
 exports.vipLevel = vipLevel;
 exports.vipBenefits = vipBenefits;
@@ -1061,6 +1064,19 @@ function prerequisites(b, target) {
             buildings[order[(start + i) % order.length]] = Math.max(1, target - (i < 2 ? 1 : 2));
     }
     return { buildings, research: target >= 10 ? Math.floor(target / 2) : 0, medals: target >= 15 ? 1 : 0 };
+}
+/** One authoritative batch limit and price calculation for both engine and read-only boards. */
+function troopBatchLimit(s, t, kind) {
+    const l = s.buildings[exports.TROOP_BUILDING[t]];
+    return kind === 'HEAL' ? Math.min(10000, s.buildings.HOSPITAL * 500) : kind === 'PROMOTE' ? Math.min(10000, l * 500) : l < 5 ? 500 : l < 10 ? 1000 : l < 15 ? 2500 : l < 25 ? 5000 : 10000;
+}
+function troopWorkTerms(t, tier, n, healing) {
+    const [w, i, g, sec] = catalog_1.TROOPS[t], factor = 1.24 ** (tier - 1), discount = healing ? 0.4 : 1;
+    return { cost: { wheat: Math.ceil(w * factor * discount) * n, iron: Math.ceil(i * factor * discount) * n, gold: Math.ceil(g * factor * discount) * n }, durationMs: Math.ceil(sec * 1.16 ** (tier - 1) * discount) * n * 1000 };
+}
+function jobQueueBusy(s, kind, target) {
+    const training = (k) => k === 'TRAIN' || k === 'PROMOTE', research = (k) => k === 'RESEARCH' || k === 'ACADEMY';
+    return s.jobs.some(j => ((kind === 'BUILD' || kind === 'HAZM') && (j.kind === 'BUILD' || j.kind === 'HAZM')) || (research(kind) && research(j.kind)) || (training(kind) && training(j.kind) && j.target.split(':')[0] === target.split(':')[0]) || j.kind === kind && (kind === 'BUILD' || kind === 'HEAL' || kind === 'RESEARCH' || kind === 'HERITAGE' || j.target === target));
 }
 function troopStats(t, tier) { const [attack, defense, health, speed, load] = exports.TROOP_BASE_STATS[t], n = tier - 1; return { attack: Math.round(attack * 1.22 ** n), defense: Math.round(defense * 1.22 ** n), health: Math.round(health * 1.22 ** n), speed, load: Math.round(load * 1.12 ** n), power: Math.round(catalog_1.TROOPS[t][4] * 1.26 ** n) }; }
 function vipLevel(points) { return exports.VIP_THRESHOLDS.filter(p => p <= points).length; }
@@ -1632,7 +1648,7 @@ catch (e) {
     throw new GameError(e.message);
 } }
 function use(s, i) { need(s.inventory[i] > 0, 'ITEM_NOT_OWNED'); s.inventory[i]--; }
-function job(s, id, kind, target, amount, c, ms, now, source) { const training = (k) => k === 'TRAIN' || k === 'PROMOTE'; const research = (k) => k === 'RESEARCH' || k === 'ACADEMY'; need(!s.jobs.some(j => ((kind === 'BUILD' || kind === 'HAZM') && (j.kind === 'BUILD' || j.kind === 'HAZM')) || (research(kind) && research(j.kind)) || (training(kind) && training(j.kind) && j.target.split(':')[0] === target.split(':')[0]) || j.kind === kind && (kind === 'BUILD' || kind === 'HEAL' || kind === 'RESEARCH' || kind === 'HERITAGE' || j.target === target)), 'QUEUE_BUSY'); pay(s, c); s.jobs.push({ id, kind, target, amount, startsAtMs: now, endsAtMs: now + Math.max(1000, Math.ceil(ms * 100 / speed(s, kind, target, now) / 1000) * 1000), ruleset: catalog_1.RULESET, cost: c, ...(source ? { source } : {}) }); }
+function job(s, id, kind, target, amount, c, ms, now, source) { need(!(0, strategy_1.jobQueueBusy)(s, kind, target), 'QUEUE_BUSY'); pay(s, c); s.jobs.push({ id, kind, target, amount, startsAtMs: now, endsAtMs: now + Math.max(1000, Math.ceil(ms * 100 / speed(s, kind, target, now) / 1000) * 1000), ruleset: catalog_1.RULESET, cost: c, ...(source ? { source } : {}) }); }
 function applyAction(state, raw, id, now) {
     const a = parseAction(raw);
     const s = structuredClone(state);
@@ -1824,13 +1840,8 @@ function applyAction(state, raw, id, now) {
         }
         case 'TRAIN':
         case 'HEAL': {
-            const t = a.troop, tier = a.tier, n = a.amount;
-            const barracks = strategy_1.TROOP_BUILDING[t];
-            const l = s.buildings[barracks], key = `${t}:${tier}`;
-            const [w, i, g, sec] = catalog_1.TROOPS[t], factor = 1.24 ** (tier - 1);
-            const healing = a.type === 'HEAL';
-            const cap = healing ? s.buildings.HOSPITAL * 500 : l < 5 ? 500 : l < 10 ? 1000 : l < 15 ? 2500 : l < 25 ? 5000 : 10000;
-            need(n <= cap, 'CAPACITY');
+            const t = a.troop, tier = a.tier, n = a.amount, key = `${t}:${tier}`, healing = a.type === 'HEAL';
+            need(n <= (0, strategy_1.troopBatchLimit)(s, t, healing ? 'HEAL' : 'TRAIN'), 'CAPACITY');
             if (!healing) {
                 need(t !== 'SIEGE', 'SIEGE_NOT_ENABLED');
                 need((0, realm_1.troopTierView)(s, t, tier).unlocked, 'TIER_LOCKED');
@@ -1840,16 +1851,16 @@ function applyAction(state, raw, id, now) {
                 need(stack(s, key).wounded >= n, 'NOT_ENOUGH_WOUNDED');
                 stack(s, key).wounded -= n;
             }
-            const discount = healing ? 0.4 : 1;
-            job(s, id, healing ? 'HEAL' : 'TRAIN', key, n, cost(Math.ceil(w * factor * discount) * n, Math.ceil(i * factor * discount) * n, Math.ceil(g * factor * discount) * n), Math.ceil(sec * 1.16 ** (tier - 1) * discount) * n * 1000, now);
+            const q = (0, strategy_1.troopWorkTerms)(t, tier, n, healing);
+            job(s, id, healing ? 'HEAL' : 'TRAIN', key, n, q.cost, q.durationMs, now);
             break;
         }
         case 'PROMOTE': {
             const t = a.troop, tier = a.tier, n = a.amount, target = (a.toTier ?? tier + 1);
             need(t !== 'SIEGE', 'SIEGE_NOT_ENABLED');
-            const l = s.buildings[strategy_1.TROOP_BUILDING[t]], from = `${t}:${tier}`, to = `${t}:${target}`;
+            const from = `${t}:${tier}`, to = `${t}:${target}`;
             need((0, realm_1.troopTierView)(s, t, target).unlocked, 'TIER_LOCKED');
-            need(n <= Math.min(10000, l * 500), 'CAPACITY');
+            need(n <= (0, strategy_1.troopBatchLimit)(s, t, 'PROMOTE'), 'CAPACITY');
             need(stack(s, from).available >= n, 'NOT_ENOUGH_AVAILABLE');
             const q = (0, realm_1.promotionTerms)(t, tier, target, n);
             stack(s, from).available -= n;
