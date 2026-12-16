@@ -14,6 +14,7 @@ REPORT="$ROOT/backend/android-smoke-report.txt"
 adb shell am instrument -w -r "$APP.test/com.zeekoltd.breakthethrones.BackendSmokeRunner" | tee "$REPORT"
 bash "$ROOT/backend/scripts/check-android-bridge-report.sh" "$REPORT"
 if [[ "$MODE" == preview ]]; then
+  tr -d '\r' < "$REPORT" | grep -Fxq BTT_SHARED_WORLD_UI_PASS || { echo 'Shared world UI marker missing' >&2; exit 1; }
   tr -d '\r' < "$REPORT" | grep -Fxq BTT_SHARED_ALLIANCE_UI_PASS || { echo 'Shared preview UI marker missing' >&2; exit 1; }
 fi
 # Optional screenshot only; never interpreted as a completed city UI test.
