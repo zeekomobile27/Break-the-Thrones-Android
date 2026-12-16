@@ -1,0 +1,76 @@
+// Civilian cooperation groups; pure deterministic transition, emulator only.
+export const MEMBER_LIMIT=50, REQUEST_LIMIT=50, REQUEST_TTL=7*86400000;
+export type Role='LEADER'|'OFFICER'|'MEMBER';
+export type Member={id:string;role:Role;joinedAtMs:number};
+export type Request={id:string;atMs:number};
+export type Guild={tag:string;revision:number;mode:'OPEN'|'APPROVAL';closed:boolean;createdAtMs:number;members:Member[];requests:Request[]};
+export type Link={tag:string|null};
+export type Command={type:'CREATE'|'JOIN'|'REQUEST'|'WITHDRAW'|'APPROVE'|'REJECT'|'PROMOTE'|'DEMOTE'|'TRANSFER'|'REMOVE'|'LEAVE'|'CLOSE'|'MODE';tag:string;revision:number;target:string|null;mode:'OPEN'|'APPROVAL'|null};
+const fail=(reason:string):never=>{throw new Error('ALLIANCE_'+reason);};
+export const validTag=(x:unknown):x is string=>typeof x==='string'&&/^[A-Z][A-Z0-9]{2,7}$/.test(x);
+export const validId=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const integer=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0;
+const types=['CREATE','JOIN','REQUEST','WITHDRAW','APPROVE','REJECT','PROMOTE','DEMOTE','TRANSFER','REMOVE','LEAVE','CLOSE','MODE'];
+const targets=['APPROVE','REJECT','PROMOTE','DEMOTE','TRANSFER','REMOVE'];
+export function parseCommand(raw:unknown):Command{
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))return fail('INVALID_COMMAND');
+ const x=raw as Record<string,unknown>;
+ if(Object.keys(x).sort().join(',')!=='mode,revision,tag,target,type'||typeof x.type!=='string'||!types.includes(x.type)||!validTag(x.tag)||!integer(x.revision))return fail('INVALID_COMMAND');
+ if(targets.includes(x.type)?!validId(x.target):x.target!==null)return fail('INVALID_COMMAND');
+ if(['CREATE','MODE'].includes(x.type)?!(x.mode==='OPEN'||x.mode==='APPROVAL'):x.mode!==null)return fail('INVALID_COMMAND');
+ return {type:x.type,tag:x.tag,revision:x.revision,target:x.target,mode:x.mode} as Command;
+}
+export function checkLink(raw:unknown):Link{
+ if(!raw||typeof raw!=='object'||Object.keys(raw).join(',')!=='tag')return fail('INTEGRITY');
+ const x=(raw as Link).tag;if(x!==null&&!validTag(x))return fail('INTEGRITY');return {tag:x};
+}
+export function checkGuild(g:Guild,tag:string):Guild{
+ if(!g||g.tag!==tag||!validTag(g.tag)||!integer(g.revision)||g.revision<1||!integer(g.createdAtMs)||typeof g.closed!=='boolean'||!['OPEN','APPROVAL'].includes(g.mode)||!Array.isArray(g.members)||!Array.isArray(g.requests)||g.members.length>MEMBER_LIMIT||g.requests.length>REQUEST_LIMIT)return fail('INTEGRITY');
+ const ids=new Set<string>();let leaders=0;
+ for(const m of g.members){if(!m||!validId(m.id)||ids.has(m.id)||!integer(m.joinedAtMs)||m.joinedAtMs<g.createdAtMs||!['LEADER','OFFICER','MEMBER'].includes(m.role))return fail('INTEGRITY');ids.add(m.id);if(m.role==='LEADER')leaders++;}
+ for(const r of g.requests){if(!r||!validId(r.id)||ids.has(r.id)||!integer(r.atMs)||r.atMs<g.createdAtMs)return fail('INTEGRITY');ids.add(r.id);}
+ if(g.closed?(g.members.length!==0||g.requests.length!==0):(leaders!==1))return fail('INTEGRITY');return g;
+}
+export function transition(old:Guild|undefined,actor:string,actorLink:Link,targetLink:Link|undefined,c:Command,now:number):{guild:Guild;actorLink:Link;targetLink?:Link}{
+ if(!validId(actor)||!integer(now))return fail('INTEGRITY');
+ const al=checkLink(actorLink);if(c.type==='CREATE'){
+  if(old||c.revision!==0)return fail('TAG_RESERVED');if(al.tag!==null)return fail('ALREADY_MEMBER');
+  return {guild:checkGuild({tag:c.tag,revision:1,mode:c.mode!,closed:false,createdAtMs:now,members:[{id:actor,role:'LEADER',joinedAtMs:now}],requests:[]},c.tag),actorLink:{tag:c.tag}};
+ }
+ if(!old)return fail('NOT_FOUND');const g=structuredClone(checkGuild(old,c.tag));if(g.closed)return fail('CLOSED');if(g.revision!==c.revision)return fail('REVISION_CONFLICT');if(now<g.createdAtMs||g.revision>=Number.MAX_SAFE_INTEGER)return fail('INTEGRITY');
+ g.requests=g.requests.filter(r=>now-r.atMs<REQUEST_TTL);
+ const me=g.members.find(m=>m.id===actor),other=g.members.find(m=>m.id===c.target),request=g.requests.find(r=>r.id===c.target);
+ if((al.tag===c.tag)!==Boolean(me))return fail('INTEGRITY');
+ const lead=me?.role==='LEADER',staff=lead||me?.role==='OFFICER';
+ let next=al,tl:Link|undefined;
+ const requireMember=()=>{if(!me)return fail('NOT_MEMBER');};
+ const requireLeader=()=>{if(!lead)return fail('FORBIDDEN');};
+ const requireStaff=()=>{if(!staff)return fail('FORBIDDEN');};
+ const free=()=>{if(al.tag!==null)return fail('ALREADY_MEMBER');};
+ const room=()=>{if(g.members.length>=MEMBER_LIMIT)return fail('FULL');};
+ const removeRequest=(id:string)=>{g.requests=g.requests.filter(r=>r.id!==id);};
+ const add=(id:string)=>{room();g.members.push({id,role:'MEMBER',joinedAtMs:now});removeRequest(id);};
+ switch(c.type){
+ case 'JOIN':free();if(g.mode!=='OPEN')return fail('APPROVAL_REQUIRED');add(actor);next={tag:c.tag};break;
+ case 'REQUEST':free();if(g.mode!=='APPROVAL')return fail('OPEN_JOIN');if(g.requests.some(r=>r.id===actor))return fail('ALREADY_REQUESTED');if(g.requests.length>=REQUEST_LIMIT)return fail('REQUESTS_FULL');g.requests.push({id:actor,atMs:now});break;
+ case 'WITHDRAW':if(!g.requests.some(r=>r.id===actor))return fail('NO_REQUEST');removeRequest(actor);break;
+ case 'APPROVE':requireStaff();if(!request||!targetLink)return fail('NO_REQUEST');if(checkLink(targetLink).tag!==null)return fail('ALREADY_MEMBER');add(request.id);tl={tag:c.tag};break;
+ case 'REJECT':requireStaff();if(!request)return fail('NO_REQUEST');removeRequest(request.id);break;
+ case 'PROMOTE':case 'DEMOTE':case 'TRANSFER':case 'REMOVE':{
+  requireLeader();if(!other||other.id===actor||!targetLink||checkLink(targetLink).tag!==c.tag)return fail('INVALID_TARGET');
+  if(c.type==='PROMOTE'){if(other.role!=='MEMBER')return fail('INVALID_ROLE');other.role='OFFICER';}
+  if(c.type==='DEMOTE'){if(other.role!=='OFFICER')return fail('INVALID_ROLE');other.role='MEMBER';}
+  if(c.type==='TRANSFER'){me!.role='MEMBER';other.role='LEADER';}
+  if(c.type==='REMOVE'){g.members=g.members.filter(m=>m.id!==other.id);tl={tag:null};}
+  break;}
+ case 'LEAVE':requireMember();if(lead)return fail('TRANSFER_OR_CLOSE');g.members=g.members.filter(m=>m.id!==actor);next={tag:null};break;
+ case 'CLOSE':requireLeader();if(g.members.length!==1)return fail('MEMBERS_REMAIN');g.closed=true;g.members=[];g.requests=[];next={tag:null};break;
+ case 'MODE':requireLeader();g.mode=c.mode!;break;
+ default:return fail('INVALID_COMMAND');
+ }
+ g.revision++;return {guild:checkGuild(g,c.tag),actorLink:next,...(tl?{targetLink:tl}:{})};
+}
+export function viewGuild(g:Guild,actor:string,now:number){
+ checkGuild(g,g.tag);const me=g.members.find(m=>m.id===actor),staff=me?.role==='LEADER'||me?.role==='OFFICER';
+ return {tag:g.tag,revision:g.revision,mode:g.mode,closed:g.closed,memberCount:g.members.length,memberLimit:MEMBER_LIMIT,role:me?.role??null,requested:g.requests.some(r=>r.id===actor&&now-r.atMs<REQUEST_TTL),members:me?g.members:[],requests:staff?g.requests.filter(r=>now-r.atMs<REQUEST_TTL):[]};
+}

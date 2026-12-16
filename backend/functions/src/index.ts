@@ -175,3 +175,41 @@ export const palaceAction=onCall(options,async request=>{
   return {...response(state,now,plan),palace:palaceView(result.ledger,result.member,plan.member.points,level,now,id)};
  });}catch(e){return palaceFailure(e);}
 });
+
+// Alliance API: separate ledgers, no extra reads in regular city/game actions.
+import {parseCommand,checkGuild,checkLink,transition,viewGuild,validTag,type Guild,type Link} from './alliance';
+function allianceIdentity(uid:string){return createHash('sha256').update(`alliance:${REALM}:${uid}`).digest('hex');}
+function allianceRef(tag:string){return realmRef().collection('alliances').doc(tag);}
+function allianceLinkRef(id:string){return realmRef().collection('allianceMemberships').doc(id);}
+function allianceLink(doc:DocumentSnapshot):Link{return doc.exists?checkLink(doc.data()):{tag:null};}
+function allianceFailure(e:unknown):never{
+ if(e instanceof Error&&/^ALLIANCE_[A-Z_]+$/.test(e.message))throw new HttpsError(e.message==='ALLIANCE_REVISION_CONFLICT'?'aborted':e.message==='ALLIANCE_INVALID_COMMAND'?'invalid-argument':'failed-precondition',e.message);
+ return rethrow(e);
+}
+export const getAlliance=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['tag']),id=allianceIdentity(uid);
+ if(data.tag!==null&&!validTag(data.tag))throw new HttpsError('invalid-argument','ALLIANCE_INVALID_TAG');
+ try{return await db.runTransaction(async tx=>{
+  const [player,entry]=await Promise.all([tx.get(stateRef(uid)),tx.get(allianceLinkRef(id))]);if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const link=allianceLink(entry),tag=(data.tag??link.tag) as string|null,now=Date.now();
+  if(tag===null)return {serverTimeMs:now,selfId:id,membership:link.tag,alliance:null};
+  const doc=await tx.get(allianceRef(tag));if(!doc.exists){if(link.tag===tag)throw Error('ALLIANCE_INTEGRITY');return {serverTimeMs:now,selfId:id,membership:link.tag,alliance:null};}
+  const guild=checkGuild(doc.data() as Guild,tag);if((link.tag===tag)!==guild.members.some(m=>m.id===id))throw Error('ALLIANCE_INTEGRITY');
+  return {serverTimeMs:now,selfId:id,membership:link.tag,alliance:viewGuild(guild,id,now)};
+ });}catch(e){return allianceFailure(e);}
+});
+export const allianceAction=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['operationId','command']),id=allianceIdentity(uid),op=data.operationId;
+ if(typeof op!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(op)||/^__.*__$/.test(op))throw new HttpsError('invalid-argument','INVALID_INPUT');
+ try{const c=parseCommand(data.command),key=JSON.stringify(c),gref=allianceRef(c.tag),lref=allianceLinkRef(id),receipt=lref.collection('operations').doc(op);
+ return await db.runTransaction(async tx=>{
+  const [player,r,g,l]=await Promise.all([tx.get(stateRef(uid)),tx.get(receipt),tx.get(gref),tx.get(lref)]);
+  if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  if(r.exists){const prior=r.data()!;if(prior.key!==key)throw new HttpsError('already-exists','OPERATION_ID_REUSED');if(!Number.isSafeInteger(prior.revision)||prior.revision<1)throw Error('ALLIANCE_INTEGRITY');return {tag:c.tag,acceptedRevision:prior.revision,replayed:true};}
+  const target=c.target===null?undefined:allianceLinkRef(c.target),targetDoc=target?await tx.get(target):undefined;
+  const now=Date.now(),oldLink=allianceLink(l),oldTarget=targetDoc?allianceLink(targetDoc):undefined;
+  const result=transition(g.exists?g.data() as Guild:undefined,id,oldLink,oldTarget,c,now);
+  tx.set(gref,result.guild);if(result.actorLink.tag!==oldLink.tag)tx.set(lref,result.actorLink);if(target&&result.targetLink&&result.targetLink.tag!==oldTarget?.tag)tx.set(target,result.targetLink);
+  tx.create(receipt,{key,revision:result.guild.revision,createdAtMs:now});return {tag:c.tag,acceptedRevision:result.guild.revision,replayed:false};
+ });}catch(e){return allianceFailure(e);}
+});
