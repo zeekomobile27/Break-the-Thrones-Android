@@ -1,3 +1,4 @@
+import {basicHeritageTotal} from './heritage';
 import type {State} from './engine';
 import type {Resources} from './engine';
 import type {Item} from './catalog';
@@ -17,4 +18,4 @@ export const CHAPTERS:readonly Chapter[]=[
  {id:'ETERNAL_KINGDOM',castle:30,requirements:{heritage:28,academy:35,deliveries:45,research:60},resources:{wheat:250000,iron:200000,gold:100000},items:{DEVELOPMENT_MEDAL:8,REFINE_MATERIAL:10},hero:10,shards:60},
 ];
 export function chapterById(id:unknown){return CHAPTERS.find(c=>c.id===id);}
-export function royalChapters(s:State){const claimed=s.royalChapters??[];const counts:Partial<Record<ChapterCounter,number>>={...s.activities?.counts,heritage:Object.values(s.heritage??{}).reduce((a,v)=>a+v,0),academy:Object.values(s.academy??{}).reduce((a,v)=>a+v,0),deliveries:Object.values(s.civic?.deliveries??{}).reduce((a,d)=>a+(d.completed??(d.status==='CLAIMED'?1:0)),0),skins:s.skins.filter(k=>k!=='DEFAULT').length};return CHAPTERS.map((c,i)=>{const requirements=Object.entries(c.requirements).map(([key,target])=>({key,target,progress:counts[key as ChapterCounter]??0}));const previous=i===0||claimed.includes(CHAPTERS[i-1].id);const done=claimed.includes(c.id);return {...c,requirements,claimed:done,previous,ready:!done&&previous&&s.buildings.CASTLE>=c.castle&&requirements.every(r=>r.progress>=r.target)};});}
+export function royalChapters(s:State){const claimed=s.royalChapters??[];const counts:Partial<Record<ChapterCounter,number>>={...s.activities?.counts,heritage:basicHeritageTotal(s),academy:Object.values(s.academy??{}).reduce((a,v)=>a+v,0),deliveries:Object.values(s.civic?.deliveries??{}).reduce((a,d)=>a+(d.completed??(d.status==='CLAIMED'?1:0)),0),skins:s.skins.filter(k=>k!=='DEFAULT').length};return CHAPTERS.map((c,i)=>{const requirements=Object.entries(c.requirements).map(([key,target])=>({key,target,progress:counts[key as ChapterCounter]??0}));const previous=i===0||claimed.includes(CHAPTERS[i-1].id);const done=claimed.includes(c.id);return {...c,requirements,claimed:done,previous,ready:!done&&previous&&s.buildings.CASTLE>=c.castle&&requirements.every(r=>r.progress>=r.target)};});}
