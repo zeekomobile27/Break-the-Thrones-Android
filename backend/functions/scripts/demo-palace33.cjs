@@ -12,7 +12,7 @@ async function account(){const a=await post('http://127.0.0.1:9099/identitytoolk
  assert.equal(first.palace.endAtMs-first.palace.startAtMs,14400000);
  // The two calls may straddle a week boundary; check the fixed weekly interval rather than identical timestamps.
  assert(Math.abs(first.palace.weekId-second.palace.weekId)<=1);
- assert.equal(first.palace.joined,false);assert.equal(second.palace.joined,false);
+ assert.equal(first.palace.joined,false);assert(['LEGACY','CUTOFF'].includes(first.palace.scoring));assert.equal(typeof first.palace.rankingProvisional,'boolean');assert.equal(first.palace.projectedPersonalPoints,null);assert.equal(first.palace.personalRank,null);assert(!JSON.stringify(first.palace.history).includes('finalScores'));assert.equal(second.palace.joined,false);
  assert(first.palace.ranking.length<=20);assert(first.palace.history.length<=8);
  await assert.rejects(a.call('palaceAction',{type:'JOIN',weekId:first.palace.weekId,points:999}),e=>e.status==='INVALID_ARGUMENT');
  await assert.rejects(a.call('palaceAction',{type:'JOIN',weekId:first.palace.weekId-1}),e=>e.status==='FAILED_PRECONDITION');
