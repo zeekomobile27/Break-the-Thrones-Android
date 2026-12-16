@@ -1,0 +1,62 @@
+// Runs the actual callable handlers with an isolated transactional in-memory adapter.
+// This is not a substitute for Firestore emulator integration or SDK type checking.
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),Module=require('node:module'),ts=require('typescript'),{randomUUID}=require('node:crypto');
+const docs=new Map();const clone=x=>x===undefined?undefined:structuredClone(x);let pending=Promise.resolve(),clock=1700000000000;
+const ref=p=>({path:p,collection:n=>({doc:id=>ref(`${p}/${n}/${id}`)}),get:async()=>snapshot(p)});
+const snapshot=p=>({exists:docs.has(p),data:()=>clone(docs.get(p))});
+const db={collection:n=>({doc:id=>ref(`${n}/${id}`)}),runTransaction(fn){const next=pending.then(async()=>{const writes=[];let write=false;const tx={get:async r=>{assert(!write,'read after write');return snapshot(r.path);},set:(r,data,options)=>{write=true;writes.push(()=>docs.set(r.path,clone(options?.merge?{...docs.get(r.path),...data}:data)));},create:(r,data)=>{write=true;writes.push(()=>{assert(!docs.has(r.path),'duplicate create');docs.set(r.path,clone(data));});}};const result=await fn(tx);for(const apply of writes)apply();return result;});pending=next.catch(()=>{});return next;}};
+class HttpsError extends Error{constructor(code,message){super(message);this.code=code;}}
+const originalLoad=Module._load;Module._load=function(id,...args){if(id==='firebase-admin/app')return {initializeApp:()=>{}};if(id==='firebase-admin/firestore')return {getFirestore:()=>db,FieldPath:{documentId:()=>''}};if(id==='firebase-functions/v2/https')return {onCall:(_o,fn)=>fn,HttpsError};return originalLoad.call(this,id,...args);};
+const file=path.resolve(__dirname,'../lib/index.mock.cjs'),source=fs.readFileSync(path.resolve(__dirname,'../src/index.ts'),'utf8');const moduleCode=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;const m=new Module(file,module);m.filename=file;m.paths=Module._nodeModulePaths(path.dirname(file));try{m._compile(moduleCode,file);}finally{Module._load=originalLoad;}
+const api=m.exports;Object.assign(process.env,{FUNCTIONS_EMULATOR:'true',FIRESTORE_EMULATOR_HOST:'127.0.0.1:8080',FIREBASE_AUTH_EMULATOR_HOST:'127.0.0.1:9099',GCLOUD_PROJECT:'demo-break-the-thrones'});const originalNow=Date.now;Date.now=()=>clock;const call=(uid,name,data={})=>api[name]({auth:uid?{uid}:undefined,data});const game=(uid,s,action,id=randomUUID())=>call(uid,'gameAction',{operationId:id,expectedRevision:s.state.revision,action});const realm=x=>x.derived.sharedRealm;
+(async()=>{
+ const [a,b,c]=await Promise.all(['a','b','c'].map(uid=>call(uid,'syncState')));
+ const get=uid=>call(uid,'getAllianceProjects');
+ const cmd=(uid,type,tag,revision,target=null,mode=null)=>call(uid,'allianceAction',{operationId:randomUUID(),command:{type,tag,revision,target,mode}});
+ const donate=(uid,revision,resource='wheat',amount=1000,operationId=randomUUID(),tag='BTT',project='GRANARY',stage=1)=>call(uid,'donateAllianceProject',{operationId,donation:{tag,project,stage,resource,amount,expectedRevision:revision}});
+ const err=reason=>e=>e.message===reason;
+ await assert.rejects(get('a'),err('ALLIANCE_NOT_MEMBER'));
+ await cmd('a','CREATE','BTT',0,null,'OPEN');await cmd('b','JOIN','BTT',1);
+ await assert.rejects(get('c'),err('ALLIANCE_NOT_MEMBER'));
+ await assert.rejects(donate('c',c.state.revision),err('ALLIANCE_NOT_MEMBER'));
+ const before=await get('a'),op=randomUUID();assert.equal(before.cooperation.level,1);assert.equal(before.playerRevision,a.state.revision);
+ const results=await Promise.all(Array.from({length:100},()=>donate('a',a.state.revision,'wheat',1000,op)));
+ assert.equal(results.filter(x=>!x.replayed).length,1);assert.equal(results[0].state.resources.wheat,9000);assert.equal((await get('a')).cooperation.personalTotal.wheat,1000);
+ assert.equal(docs.get('demoPlayers/a').treasuryLedger.filter(x=>x.kind==='ALLIANCE_PROJECT').length,1);
+ assert.deepEqual(docs.get('demoPlayers/a').treasuryLedger.at(-1).delta,{wheat:-1000,iron:0,gold:0});
+ await assert.rejects(donate('a',a.state.revision,'wheat',999,op),err('OPERATION_ID_REUSED'));
+ await assert.rejects(donate('a',a.state.revision),err('REVISION_CONFLICT'));
+ const x=await get('a');const race=await Promise.allSettled([donate('a',x.playerRevision,'iron',500),game('a',{state:{revision:x.playerRevision}},{type:'UPGRADE_BUILDING',building:'CASTLE'})]);
+ assert.equal(race.filter(r=>r.status==='fulfilled').length,1);assert.equal(race.filter(r=>r.status==='rejected'&&r.reason.message==='REVISION_CONFLICT').length,1);
+ console.log('PASS projects API: 100 duplicate requests, exact debit, treasury ledger, operation ID reuse and conflict with city action');
+ const beforeFail=structuredClone([...docs]);await assert.rejects(donate('b',b.state.revision,'gold',5000),err('ALLIANCE_PROJECT_OVERFUND'));
+ await assert.rejects(donate('b',b.state.revision,'wheat',10001),err('ALLIANCE_PROJECT_INSUFFICIENT_RESOURCES'));
+ await assert.rejects(donate('b',b.state.revision,'wheat',1,randomUUID(),'BTT','CARAVANSERAI'),err('ALLIANCE_PROJECT_LOCKED'));
+ assert.deepEqual([...docs],beforeFail);
+ const da=await get('a'),db=await get('b');
+ const gold=await Promise.allSettled([donate('a',da.playerRevision,'gold',4000),donate('b',db.playerRevision,'gold',4000)]);
+ assert.equal(gold.filter(r=>r.status==='fulfilled').length,1);assert.equal(gold.filter(r=>r.status==='rejected'&&r.reason.message==='ALLIANCE_PROJECT_OVERFUND').length,1);
+ assert.equal((await get('b')).cooperation.projects[0].funded.gold,4000);
+ assert.equal((await get('a')).cooperation.personalTotal.wheat,1000);assert.equal((await get('b')).cooperation.personalTotal.wheat,0);
+ console.log('PASS projects API: cross-account competition, no overfund, rejection rollback, private personal totals');
+ const bx=await get('b'),bop=randomUUID();await donate('b',bx.playerRevision,'wheat',1000,bop);
+ await cmd('b','LEAVE','BTT',2);await assert.rejects(get('b'),err('ALLIANCE_NOT_MEMBER'));
+ const replay=await donate('b',bx.playerRevision,'wheat',1000,bop);assert.equal(replay.replayed,true);assert(!('cooperation' in replay));
+ await assert.rejects(donate('b',replay.state.revision),err('ALLIANCE_NOT_MEMBER'));
+ await cmd('b','JOIN','BTT',3);assert.equal((await get('b')).cooperation.personalTotal.wheat,1000);
+ await cmd('a','REMOVE','BTT',4,(await call('b','getAlliance',{tag:null})).selfId);
+ await assert.rejects(get('b'),err('ALLIANCE_NOT_MEMBER'));await cmd('a','CLOSE','BTT',5);
+ await assert.rejects(get('a'),err('ALLIANCE_NOT_MEMBER'));
+ console.log('PASS projects API: leave, replay after leave, rejoin without reset, removal and closure');
+ await Promise.all(['e','f'].map(uid=>call(uid,'syncState')));
+ await cmd('e','CREATE','NEW',0,null,'OPEN');await cmd('f','JOIN','NEW',1);
+ const fund=async(uid,resource,amount)=>donate(uid,(await get(uid)).playerRevision,resource,amount,randomUUID(),'NEW');
+ await fund('e','wheat',10000);await fund('f','wheat',10000);await fund('e','iron',10000);await fund('f','iron',2000);const final=await fund('f','gold',4000);
+ assert.equal(final.completed,true);const complete=await get('e');assert.equal(complete.cooperation.level,2);assert.equal(complete.cooperation.projects[0].stage,2);assert.deepEqual(complete.cooperation.projects[0].funded,{wheat:0,iron:0,gold:0});
+ assert.deepEqual(complete.cooperation.allianceTotal,{wheat:20000,iron:12000,gold:4000});
+ assert.deepEqual(complete.balance,{wheat:0,iron:0,gold:5000});assert.deepEqual((await get('f')).balance,{wheat:0,iron:8000,gold:1000});
+ await assert.rejects(fund('f','gold',1),err('ALLIANCE_PROJECT_STAGE_CHANGED'));
+ console.log('PASS projects API: two new accounts complete stage one with exact opening balances, stage advances once');
+ process.env.FUNCTIONS_EMULATOR='false';await assert.rejects(get('a'),err('DEMO_ONLY'));await assert.rejects(donate('a',0),err('DEMO_ONLY'));
+ console.log('PASS projects API: emulator gate and production isolation');
+})().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{Date.now=originalNow;});
