@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "check:core": "tsc src/engine.ts src/practice.ts src/commerce.ts src/sharedRealm.ts src/protocol.ts src/palace.ts src/integrity.ts src/alliance.ts src/allianceProjects.ts src/allianceHelp.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-core.cjs && node scripts/check-strategy.cjs",
+    "check:core": "tsc src/engine.ts src/practice.ts src/commerce.ts src/sharedRealm.ts src/protocol.ts src/palace.ts src/integrity.ts src/alliance.ts src/allianceProjects.ts src/allianceHelp.ts src/military.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-core.cjs && node scripts/check-strategy.cjs",
     "demo": "node scripts/demo.cjs",
     "simulate": "node scripts/simulate.cjs",
     "check:administration": "npm run check:core && node scripts/bundle-offline.cjs && node scripts/check-offline.cjs && node scripts/check-administration.cjs",
@@ -38,7 +38,9 @@
     "check:directory": "npm run check:season && node scripts/check-directory41.cjs",
     "demo:directory": "node scripts/demo-directory41.cjs",
     "check:world-sector": "npm run check:directory && node scripts/check-world-sector42.cjs",
-    "demo:world-sector": "node scripts/demo-world-sector42.cjs"
+    "demo:world-sector": "node scripts/demo-world-sector42.cjs",
+    "check:military": "npm run check:world-sector && node scripts/check-military43.cjs",
+    "demo:military": "node scripts/demo-military43.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
