@@ -225,8 +225,8 @@ test('all 12 royal titles gated by permanent earned progress, cosmetic and persi
 test('titles read real historical metrics across all progression branches',()=>{
  let s=rich();s.buildings.CASTLE=30;s.activities.counts={build:25,research:20,explore:20,hero:20};s.heritage={QANAT:4,GRANARY:4,FOUNDRY:4,CARAVANSERAI:2};s.academy={AGRICULTURE:5,METALLURGY:5,TREASURY:5,ENGINEERING:5,MEDICINE:5};s.skins=Object.keys(require('../lib/catalog').SKINS).slice(0,4);s.royalChapters=require('../lib/royal').CHAPTERS.map(c=>c.id);s.civic={deliveries:{GRAIN_ROAD:{offer:require('../lib/civic').OFFERS[0],jobId:'test',status:'CLAIMED',completed:10}},enrollments:{}};assert.equal(derived(s,now).royalTitles.unlocked,12);for(const e of derived(s,now).royalTitles.entries)assert.equal(derived(act(s,{type:'SET_ROYAL_TITLE',title:e.id}),now).royalTitles.selected,e.id);
 });
-test('all 21 permanent goals use actual counters and preserve the original seven rewards',()=>{
- const {GOALS}=require('../lib/activities');assert.equal(Object.keys(GOALS).length,21);assert.deepEqual(GOALS.BUILD_3,{counter:'build',target:3,resources:{wheat:1000,iron:750,gold:300},item:'SPEED_BUILD_15M',count:1});
+test('all 24 permanent goals use actual counters and preserve the original seven rewards',()=>{
+ const {GOALS}=require('../lib/activities');assert.equal(Object.keys(GOALS).length,24);assert.deepEqual(GOALS.BUILD_3,{counter:'build',target:3,resources:{wheat:1000,iron:750,gold:300},item:'SPEED_BUILD_15M',count:1});
  for(const [id,g] of Object.entries(GOALS)){
   let s=fresh();s.activities.counts[g.counter]=g.target-1;const a={type:'CLAIM_GOAL',goal:id};assert.throws(()=>act(s,a),/GOAL_LOCKED/);
   s.activities.counts[g.counter]=g.target;const b=JSON.stringify(s),p=previewAction(s,a,now);assert.equal(JSON.stringify(s),b);assert.deepEqual(p.balanceDelta,g.resources);assert.equal(p.itemDelta[g.item],g.count);assert(derived(s,now).courtRewards.entries.some(x=>x.id==='goal:'+id));
