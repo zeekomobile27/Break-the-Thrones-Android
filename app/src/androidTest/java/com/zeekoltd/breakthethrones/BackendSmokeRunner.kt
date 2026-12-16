@@ -15,6 +15,21 @@ class BackendSmokeRunner : Instrumentation() {
             check(a.signInNewDemo() != b.signInNewDemo())
             val initial = a.sync(); check(initial.state.getJSONObject("resources").getLong("wheat") == 10000L)
             check(a.catalog().getJSONObject("world").getInt("size") == 1000)
+            // Seasonal catalog and gate must agree through the actual Android callable transport.
+            val seasons = a.catalog().getJSONObject("seasonal")
+            check(seasons.getInt("requiredRealm") == 25)
+            check(seasons.getJSONArray("routes").length() == 4)
+            val seasonState = initial.derived.getJSONObject("season")
+            check(seasonState.getInt("requiredRealm") == 25)
+            check(seasonState.isNull("active"))
+            val seasonRoutes = seasonState.getJSONArray("routes")
+            check((0 until seasonRoutes.length()).none { seasonRoutes.getJSONObject(it).getBoolean("eligible") })
+            val denied = runCatching {
+                a.preview(JSONObject().put("type", "ENROLL_SEASON").put("season", "ROYAL_WORKS_V1").put("week", seasonState.getLong("week")))
+            }.exceptionOrNull()
+            check(denied is BackendDemoClient.ApiError && denied.status == "FAILED_PRECONDITION")
+            check(a.snapshot()!!.revision == initial.revision)
+
             val action = JSONObject().put("type", "UPGRADE_BUILDING").put("building", "CASTLE")
             val quote = a.preview(action); check(quote.getJSONObject("balanceDelta").getLong("wheat") == -2500L)
             check(a.snapshot()!!.revision == initial.revision)
@@ -97,7 +112,7 @@ class BackendSmokeRunner : Instrumentation() {
                 check(restored.sync().state.getJSONObject("resources").getLong("wheat") == 7500L)
                 restored.close()
             } finally { journal.clearForTest() }
-            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\n")
+            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\n")
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
             result.putString("stream", "\nBTT_ANDROID_BRIDGE_FAIL: ${e.javaClass.simpleName}: ${e.message}\n")
