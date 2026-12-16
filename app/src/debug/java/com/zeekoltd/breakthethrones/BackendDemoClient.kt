@@ -5,10 +5,11 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.UUID
 
 /** Debug source set only. No production Firebase SDK, credentials, GameState or cloud save access. */
-class BackendDemoClient {
+class BackendDemoClient(private val journal: DemoSessionJournal? = null) {
     class ApiError(val status: String, message: String) : IOException(message)
     data class Snapshot(val state: JSONObject, val serverMs: Long, val receivedElapsedMs: Long, val derived: JSONObject) {
         val revision: Long get() = state.getLong("revision")
@@ -19,21 +20,59 @@ class BackendDemoClient {
     }
     private var token: String? = null
     private var uid: String? = null
+    private var refreshToken: String? = null
     private var current: Snapshot? = null
-    private var pending: Pending? = null
-    private data class PendingDonation(val operationId: String, val donationJson: String) {
-        fun request() = JSONObject().put("operationId", operationId).put("donation", JSONObject(donationJson))
-    }
-    private var pendingDonation: PendingDonation? = null
+    private data class Queued(val name: String, val data: String)
+    private var queued: Queued? = null
+    private val queuedNames = setOf("gameAction", "donateAllianceProject", "allianceAction", "requestAllianceHelp", "giveAllianceHelp")
 
-    // All calls are serialized and intended for a worker thread. Tokens stay in memory only.
+    // All calls are serialized and intended for a worker thread. Only opt-in demo slots persist.
     @Synchronized fun signInNewDemo(): String {
         check(!hasPending()) { "Resolve pending operation before switching account" }
+        check(journal?.read() == null) { "Resume the existing demo slot" }
         val result = post("http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key", JSONObject().put("returnSecureToken", true), null)
         token = result.getString("idToken")
         uid = result.getString("localId")
+        refreshToken = result.getString("refreshToken")
         current = null
+        persist(null)
         return uid!!
+    }
+    @Synchronized fun openOrResumeDemo(): String {
+        val saved = journal?.read() ?: return signInNewDemo()
+        check(saved.getInt("version") == 1)
+        val savedUid = saved.getString("uid")
+        val savedRefresh = saved.getString("refreshToken")
+        val entry = saved.optJSONObject("pending")?.let {
+            Queued(it.getString("name"), it.getString("data")).also { q ->
+                check(q.name in queuedNames)
+                JSONObject(q.data)
+            }
+        }
+        // No fallback to a new account if the original emulator account was deleted/reset.
+        uid = savedUid; refreshToken = savedRefresh; queued = entry; current = null
+        refreshSession()
+        return savedUid
+    }
+    private fun persist(next: Queued?) {
+        journal?.write(JSONObject().put("version", 1).put("uid", requireNotNull(uid))
+            .put("refreshToken", requireNotNull(refreshToken))
+            .put("pending", next?.let { JSONObject().put("name", it.name).put("data", it.data) } ?: JSONObject.NULL))
+        queued = next
+    }
+    private fun refreshSession() {
+        val form = "grant_type=refresh_token&refresh_token=" + URLEncoder.encode(requireNotNull(refreshToken), "UTF-8")
+        val result = postBody("http://127.0.0.1:9099/securetoken.googleapis.com/v1/token?key=demo-key", form, "application/x-www-form-urlencoded", null)
+        check(result.getString("user_id") == uid) { "Demo account mismatch" }
+        refreshToken = result.getString("refresh_token")
+        token = result.getString("id_token")
+        persist(queued)
+    }
+    private fun enqueue(name: String, request: JSONObject): JSONObject {
+        check(!hasPending()) { "Resolve pending operation first" }
+        require(name in queuedNames)
+        persist(Queued(name, request.toString()))
+        return retryPending()
     }
     @Synchronized fun snapshot(): Snapshot? = current?.let { it.copy(state = JSONObject(it.state.toString()), derived = JSONObject(it.derived.toString())) }
     @Synchronized fun sync(): Snapshot {
@@ -58,51 +97,36 @@ class BackendDemoClient {
     /** Read-only alliance view; null loads the current membership, never player-save data. */
     @Synchronized fun alliance(tag: String? = null): JSONObject =
         call("getAlliance", JSONObject().put("tag", tag ?: JSONObject.NULL))
-    /** The caller must keep the same operation ID and exact command for a transport retry. */
-    @Synchronized fun allianceAction(operationId: String, command: JSONObject): JSONObject {
-        check(!hasPending()) { "Resolve pending game operation first" }
-        return call("allianceAction", JSONObject().put("operationId", operationId)
-            .put("command", JSONObject(command.toString())))
-    }
-    /** Virtual resource contributions only. Confirm exact amount and stage before calling.
-     * On transport failure, retryPending reuses the exact request held in memory.
-     */
+    /** Mutating calls reuse their exact request after transport failure, including a restored demo slot. */
+    @Synchronized fun allianceAction(operationId: String, command: JSONObject): JSONObject =
+        enqueue("allianceAction", JSONObject().put("operationId", operationId).put("command", JSONObject(command.toString())))
     @Synchronized fun allianceProjects(): JSONObject = call("getAllianceProjects", JSONObject())
-    @Synchronized fun donateAllianceProject(operationId: String, donation: JSONObject): JSONObject {
-        check(!hasPending()) { "Resolve pending game operation first" }
-        pendingDonation = PendingDonation(operationId, donation.toString())
-        return retryPending()
-    }
+    @Synchronized fun donateAllianceProject(operationId: String, donation: JSONObject): JSONObject =
+        enqueue("donateAllianceProject", JSONObject().put("operationId", operationId).put("donation", JSONObject(donation.toString())))
+    @Synchronized fun allianceHelp(): JSONObject = call("getAllianceHelp", JSONObject())
+    @Synchronized fun requestAllianceHelp(jobId: String): JSONObject = enqueue("requestAllianceHelp", JSONObject().put("jobId", jobId))
+    @Synchronized fun giveAllianceHelp(ownerId: String, jobId: String): JSONObject =
+        enqueue("giveAllianceHelp", JSONObject().put("ownerId", ownerId).put("jobId", jobId))
     @Synchronized fun preview(action: JSONObject): JSONObject {
         check(!hasPending())
         return call("previewGameAction", JSONObject().put("action", JSONObject(action.toString())).put("expectedRevision", requireNotNull(current).revision))
     }
-    @Synchronized fun execute(action: JSONObject): JSONObject {
-        check(!hasPending()) { "Retry existing operation first" }
-        pending = Pending(UUID.randomUUID().toString(), requireNotNull(current).revision, action.toString())
-        return retryPending()
-    }
-    @Synchronized fun hasPending(): Boolean = pending != null || pendingDonation != null
+    @Synchronized fun execute(action: JSONObject): JSONObject = enqueue("gameAction", Pending(UUID.randomUUID().toString(), requireNotNull(current).revision, action.toString()).request())
+    @Synchronized fun hasPending(): Boolean = queued != null
     @Synchronized fun retryPending(): JSONObject {
-        val donation = pendingDonation
-        val request = donation?.request() ?: requireNotNull(pending).request()
-        val name = if (donation != null) "donateAllianceProject" else "gameAction"
+        val q = requireNotNull(queued)
         try {
-            val response = call(name, request)
-            accept(response)
-            pending = null
-            pendingDonation = null
+            val response = call(q.name, JSONObject(q.data))
+            if (q.name == "gameAction" || q.name == "donateAllianceProject") accept(response)
+            persist(null)
             return response
         } catch (e: ApiError) {
-            // Only definite server rejections permit a new operation ID. Transport/unknown errors keep it.
-            if (e.status in setOf("INVALID_ARGUMENT", "FAILED_PRECONDITION", "ABORTED", "ALREADY_EXISTS")) {
-                pending = null
-                pendingDonation = null
-            }
+            // Only definite server rejections permit a new operation. Unknown outcomes stay queued.
+            if (e.status in setOf("INVALID_ARGUMENT", "FAILED_PRECONDITION", "ABORTED", "ALREADY_EXISTS")) persist(null)
             throw e
         }
     }
-    @Synchronized fun close() { token = null; uid = null; current = null; pending = null; pendingDonation = null }
+    @Synchronized fun close() { token = null; uid = null; refreshToken = null; current = null; queued = null }
     private fun accept(result: JSONObject) {
         val state = result.getJSONObject("state")
         check(state.getInt("schemaVersion") == 2)
@@ -111,18 +135,27 @@ class BackendDemoClient {
         current = Snapshot(JSONObject(state.toString()), result.getLong("serverTimeMs"), SystemClock.elapsedRealtime(), JSONObject(result.getJSONObject("derived").toString()))
     }
     private fun call(name: String, data: JSONObject): JSONObject {
-        check(name in setOf("syncState", "getCatalog", "joinWorld", "getSector", "previewGameAction", "gameAction", "getPalace", "palaceAction", "getAlliance", "allianceAction", "getAllianceProjects", "donateAllianceProject"))
-        return post("http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name", JSONObject().put("data", data), requireNotNull(token)).getJSONObject("result")
+        check(name in setOf("syncState", "getCatalog", "joinWorld", "getSector", "previewGameAction", "gameAction", "getPalace", "palaceAction", "getAlliance", "allianceAction", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp"))
+        val url = "http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name"
+        val body = JSONObject().put("data", data)
+        return try { post(url, body, requireNotNull(token)).getJSONObject("result") }
+        catch (e: ApiError) {
+            if (e.status != "UNAUTHENTICATED" || journal == null) throw e
+            refreshSession()
+            post(url, body, requireNotNull(token)).getJSONObject("result")
+        }
     }
-    private fun post(address: String, body: JSONObject, bearer: String?): JSONObject {
+    private fun post(address: String, body: JSONObject, bearer: String?): JSONObject =
+        postBody(address, body.toString(), "application/json", bearer)
+    private fun postBody(address: String, body: String, contentType: String, bearer: String?): JSONObject {
         val conn = URL(address).openConnection() as HttpURLConnection
         try {
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 10000; conn.readTimeout = 30000
             conn.requestMethod = "POST"; conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("Content-Type", contentType)
             bearer?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
-            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
             val input = (if (code in 200..299) conn.inputStream else conn.errorStream) ?: throw IOException("HTTP $code")
             val result = input.bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }

@@ -5,10 +5,10 @@ import java.io.IOException
 
 /** Debug-only transport implementing the common interface. Loopback test accounts only.
  * No production credentials, no GameState, no offline save import and no release route.
- * The session and pending operation live in memory; process-death recovery is not implemented.
+ * Optional demo journal persists session and pending request; default is memory only.
  */
-class EmulatorStrategyGateway : StrategyGateway {
-    private val demo = BackendDemoClient()
+class EmulatorStrategyGateway(journal: DemoSessionJournal? = null) : StrategyGateway {
+    private val demo = BackendDemoClient(journal)
     private var uid: String? = null
     private var closed = false
     private fun <T> call(block: () -> T): T {
@@ -20,7 +20,7 @@ class EmulatorStrategyGateway : StrategyGateway {
     private fun convert(s: BackendDemoClient.Snapshot): StrategySnapshot =
         StrategySnapshot(s.state, s.serverMs, s.receivedElapsedMs, s.derived)
     @Synchronized override fun openProfile(): String = call {
-        uid ?: demo.signInNewDemo().also { uid = it }
+        uid ?: demo.openOrResumeDemo().also { uid = it }
     }
     @Synchronized override fun snapshot(): StrategySnapshot? = call { demo.snapshot()?.let(::convert) }
     @Synchronized override fun sync(): StrategySnapshot = call {
@@ -42,5 +42,8 @@ class EmulatorStrategyGateway : StrategyGateway {
     @Synchronized fun allianceProjects(): JSONObject = call { demo.allianceProjects() }
     @Synchronized fun donateAllianceProject(operationId: String, donation: JSONObject): JSONObject =
         call { demo.donateAllianceProject(operationId, donation) }
+    @Synchronized fun allianceHelp(): JSONObject = call { demo.allianceHelp() }
+    @Synchronized fun requestAllianceHelp(jobId: String): JSONObject = call { demo.requestAllianceHelp(jobId) }
+    @Synchronized fun giveAllianceHelp(ownerId: String, jobId: String): JSONObject = call { demo.giveAllianceHelp(ownerId, jobId) }
     @Synchronized override fun close() { closed = true; uid = null; demo.close() }
 }
