@@ -177,13 +177,13 @@ export const palaceAction=onCall(options,async request=>{
 });
 
 // Alliance API: separate ledgers, no extra reads in regular city/game actions.
-import {parseCommand,checkGuild,checkLink,transition,viewGuild,allianceHistory,validTag,type Guild,type Link} from './alliance';
+import {parseCommand,checkGuild,checkLink,transition,viewGuild,allianceHistory,directoryQuery,directoryPage,DIRECTORY_PAGE_SIZE,validTag,type Guild,type Link} from './alliance';
 function allianceIdentity(uid:string){return createHash('sha256').update(`alliance:${REALM}:${uid}`).digest('hex');}
 function allianceRef(tag:string){return realmRef().collection('alliances').doc(tag);}
 function allianceLinkRef(id:string){return realmRef().collection('allianceMemberships').doc(id);}
 function allianceLink(doc:DocumentSnapshot):Link{return doc.exists?checkLink(doc.data()):{tag:null};}
 function allianceFailure(e:unknown):never{
- if(e instanceof Error&&/^ALLIANCE_[A-Z_]+$/.test(e.message))throw new HttpsError(e.message==='ALLIANCE_REVISION_CONFLICT'?'aborted':['ALLIANCE_INVALID_COMMAND','ALLIANCE_INVALID_PROJECT_COMMAND'].includes(e.message)?'invalid-argument':'failed-precondition',e.message);
+ if(e instanceof Error&&/^ALLIANCE_[A-Z_]+$/.test(e.message))throw new HttpsError(e.message==='ALLIANCE_REVISION_CONFLICT'?'aborted':['ALLIANCE_INVALID_COMMAND','ALLIANCE_INVALID_PROJECT_COMMAND','ALLIANCE_INVALID_DIRECTORY'].includes(e.message)?'invalid-argument':'failed-precondition',e.message);
  return rethrow(e);
 }
 export const getAlliance=onCall(options,async request=>{
@@ -197,6 +197,21 @@ export const getAlliance=onCall(options,async request=>{
   const guild=checkGuild(doc.data() as Guild,tag);if((link.tag===tag)!==guild.members.some(m=>m.id===id))throw Error('ALLIANCE_INTEGRITY');
   return {serverTimeMs:now,selfId:id,membership:link.tag,alliance:viewGuild(guild,id,now)};
  });}catch(e){return allianceFailure(e);}
+});
+// Public filtered directory with a fixed upper read budget; no enumeration of roster contents.
+// A fresh getAlliance view is required before the caller submits an admission command.
+export const getAllianceDirectory=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['prefix','after']);
+ try{
+  const search=directoryQuery(data.prefix,data.after);
+  const player=await stateRef(uid).get();if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  let query=realmRef().collection('alliances').where('closed','==',false).orderBy(FieldPath.documentId());
+  if(search.after!==null)query=query.startAfter(search.after);
+  else if(search.prefix)query=query.startAt(search.prefix);
+  if(search.prefix)query=query.endAt(search.prefix+'\uf8ff');
+  const page=await query.limit(DIRECTORY_PAGE_SIZE+1).get(),result=directoryPage(page.docs.map(d=>({tag:d.id,guild:d.data() as Guild})),search);
+  return {serverTimeMs:Date.now(),prefix:search.prefix,...result};
+ }catch(e){return allianceFailure(e);}
 });
 export const allianceAction=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['operationId','command']),id=allianceIdentity(uid),op=data.operationId;

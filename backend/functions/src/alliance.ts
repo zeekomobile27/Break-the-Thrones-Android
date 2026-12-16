@@ -99,3 +99,24 @@ export function allianceHistory(g:Guild,actor:string){
  return (g.history??[]).filter(e=>staff||!privateTypes.has(e.type)||e.actor===actor||e.target===actor)
   .slice().reverse().map(e=>({...e}));
 }
+
+// Bounded public directory, no member IDs, candidate IDs or private contribution data.
+// A tag prefix is optional. Cursor is the last returned tag, scoped to the same search.
+export const DIRECTORY_PAGE_SIZE=20;
+export function directoryQuery(prefix:unknown,after:unknown):{prefix:string;after:string|null}{
+ if(typeof prefix!=='string'||!(/^(?:[A-Z][A-Z0-9]{0,7})?$/.test(prefix)))return fail('INVALID_DIRECTORY');
+ if(after!==null&&(!validTag(after)||!after.startsWith(prefix)))return fail('INVALID_DIRECTORY');
+ return {prefix,after:after as string|null};
+}
+export function directoryPage(rows:{tag:string;guild:Guild}[],query:ReturnType<typeof directoryQuery>){
+ if(rows.length>DIRECTORY_PAGE_SIZE+1)return fail('INTEGRITY');
+ let last=query.after??'';
+ for(const row of rows){
+  const g=checkGuild(row.guild,row.tag);
+  if(g.closed||!row.tag.startsWith(query.prefix)||row.tag<=last)return fail('INTEGRITY');
+  last=row.tag;
+ }
+ const visible=rows.slice(0,DIRECTORY_PAGE_SIZE);
+ return {entries:visible.map(({guild:g})=>({tag:g.tag,revision:g.revision,mode:g.mode,memberCount:g.members.length,memberLimit:MEMBER_LIMIT,full:g.members.length>=MEMBER_LIMIT})),
+  nextCursor:rows.length>DIRECTORY_PAGE_SIZE?visible[visible.length-1].tag:null};
+}
