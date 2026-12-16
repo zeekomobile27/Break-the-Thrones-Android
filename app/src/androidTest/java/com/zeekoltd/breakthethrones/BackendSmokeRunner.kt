@@ -76,7 +76,14 @@ class BackendSmokeRunner : Instrumentation() {
                 check(second.sync().derived.getJSONObject("military").getJSONObject("totals").getInt("training") == 0)
                 val job = requireNotNull(first.snapshot()).state.getJSONArray("jobs").getJSONObject(0)
                 act("SPEEDUP", JSONObject().put("jobId", job.getString("id")).put("item", "SPEED_5M"))
-                val soldiers = requireNotNull(first.snapshot()).derived.getJSONObject("military")
+                val progression = requireNotNull(first.snapshot()).derived
+                check(progression.getJSONObject("trials").getJSONArray("stages").length() == 12)
+                val tasks = progression.getJSONObject("daily").getJSONArray("tasks")
+                val trainTask = (0 until tasks.length()).map { tasks.getJSONObject(it) }.single { it.getString("id") == "TRAIN_25" }
+                check(trainTask.getInt("progress") == 10 && trainTask.getInt("available") == 0)
+                val lockedTrial = runCatching { first.preview(JSONObject().put("type", "START_BANNER_TRIAL").put("stage", "BANNER_01").put("slot", 1)) }.exceptionOrNull()
+                check(lockedTrial != null)
+                val soldiers = progression.getJSONObject("military")
                 check(soldiers.getJSONObject("totals").getInt("available") == 10)
                 check(soldiers.getJSONObject("totals").getInt("training") == 0)
                 act("SET_FORMATION_HERO",JSONObject().put("slot",1).put("hero",1))
@@ -161,7 +168,7 @@ class BackendSmokeRunner : Instrumentation() {
                 verifySharedAllianceUi(uiTag)
                 extra = "BTT_SHARED_ALLIANCE_UI_PASS\nBTT_SHARED_WORLD_UI_PASS\nBTT_MILITARY_UI_PASS\n"
             }
-            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\nBTT_MILITARY_ANDROID_PASS\n" + extra)
+            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\nBTT_MILITARY_ANDROID_PASS\nBTT_PROGRESSION_ANDROID_PASS\n" + extra)
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
             result.putString("stream", "\nBTT_ANDROID_BRIDGE_FAIL: ${e.javaClass.simpleName}: ${e.message}\n")
@@ -187,7 +194,8 @@ class BackendSmokeRunner : Instrumentation() {
                 error("Shared alliance UI missing: $description")
             }
             fun text(expected: String) = waitNode(expected) { root ->
-                root.findAccessibilityNodeInfosByText(expected).firstOrNull { it.text?.toString()?.equals(expected, ignoreCase = true) == true && it.isVisibleToUser }
+                val found = root.findAccessibilityNodeInfosByText(expected).firstOrNull { it.text?.toString()?.equals(expected, ignoreCase = true) == true && it.isVisibleToUser }
+                found
             }
             fun click(expected: String) {
                 val node = text(expected)
