@@ -1,3 +1,5 @@
+import {checkDaily} from './daily';
+import {checkTrials} from './trials';
 import {checkSeason} from './season';
 import {BUILDINGS,ITEMS,RESEARCH,RULESET,TROOPS,has} from './catalog';
 import type {State,Job} from './engine';
@@ -13,7 +15,7 @@ export class IntegrityError extends Error {
 const limit=1_000_000_000_000;
 const integer=(v:unknown,min=0,max=Number.MAX_SAFE_INTEGER):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max;
 const map=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
-const kinds=new Set<Job['kind']>(['HAZM','BUILD','TRAIN','PROMOTE','HEAL','HERO','WEAPON','RESEARCH','EXPLORE','ROYAL_JOURNEY','ACADEMY','CIVIC_DELIVERY','HERITAGE']);
+const kinds=new Set<Job['kind']>(['HAZM','BUILD','TRAIN','PROMOTE','HEAL','HERO','WEAPON','RESEARCH','EXPLORE','ROYAL_JOURNEY','ACADEMY','CIVIC_DELIVERY','HERITAGE','BANNER_TRIAL']);
 function requireField(ok:unknown,field:string):asserts ok {if(!ok)throw new IntegrityError(field);}
 function amounts(v:unknown,max:number,field:string){requireField(map(v),field);for(const key of ['wheat','iron','gold'])requireField(integer(v[key],0,max),field+'.'+key);}
 function troopKey(v:string){const [kind,tier,...rest]=v.split(':');return !rest.length&&has(TROOPS,kind)&&/^(?:[1-9]|10)$/.test(tier??'');}
@@ -137,6 +139,8 @@ export function assertPlayerIntegrity(s:State):State {
   }
  }
  for(const j of s.jobs)if(j.kind==='ROYAL_JOURNEY')requireField(journeyIds.has(j.id),'job.journey');
+ try{checkTrials(s);}catch{throw new IntegrityError('trials');}
+ try{checkDaily(s.activities?.daily,s.activities?.counts);}catch{throw new IntegrityError('activities.daily');}
  return s;
 }
 /** Exact own-key matching; delimiter-joined keys can collide with comma-bearing keys. */
