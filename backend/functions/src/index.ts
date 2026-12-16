@@ -10,6 +10,7 @@ import {initializeApp} from 'firebase-admin/app';
 import {getFirestore,FieldPath,type Transaction,type DocumentSnapshot} from 'firebase-admin/firestore';
 import {emptyRealm,reconcileRealm,withRealm,cleanPlayer,sharedRealmView,type RealmLedger,type RealmMember} from './sharedRealm';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
+import {militaryView} from './military';
 import {GameError,initialState,migrate,parseAction,applyAction,settle,previewAction,administrationView,Action,State} from './engine';
 import {RULESET} from './catalog';
 initializeApp();
@@ -34,7 +35,7 @@ function commitRealm(tx:Transaction,uid:string,plan:ReturnType<typeof reconcileR
 }
 function response(state:State,now:number,plan:ReturnType<typeof reconcileRealm>){
  const player=assertPlayerIntegrity(cleanPlayer(state)),context=withRealm(player,plan.ledger.points);
- return {serverTimeMs:now,state:player,derived:{...derived(context,now),administration:administrationView(context,now),sharedRealm:sharedRealmView(plan.ledger,plan.member,now)}};
+ return {serverTimeMs:now,state:player,derived:{...derived(context,now),administration:administrationView(context,now),military:militaryView(context,now),sharedRealm:sharedRealmView(plan.ledger,plan.member,now)}};
 }
 function readPlayer(doc:DocumentSnapshot,now:number){return assertPlayerIntegrity(cleanPlayer(migrate(doc.data(),now)));}
 function settledPlayer(doc:DocumentSnapshot,now:number){return assertPlayerIntegrity(settle(doc.exists?readPlayer(doc,now):initialState(now),now));}

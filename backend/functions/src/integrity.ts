@@ -2,7 +2,8 @@ import {checkSeason} from './season';
 import {BUILDINGS,ITEMS,RESEARCH,RULESET,TROOPS,has} from './catalog';
 import type {State,Job} from './engine';
 import {activeExpeditions,validCoord,REALM,caravanMode,caravanQuote,caravanCapacity,nodeById,CARAVANS} from './world';
-import {siteById} from './adventures';
+import {siteById,journeyLimit} from './adventures';
+import {formationCapacity} from './formations';
 
 /** Fail closed on corrupt server snapshots. Never repair a balance by resetting a player.
  * This is a structural/accounting check, not a proof of legitimate provenance. */
@@ -33,12 +34,51 @@ export function assertPlayerIntegrity(s:State):State {
  requireField(map(s.heroes)&&map(s.weapons),'characters');
  for(let i=1;i<=10;i++){const h=s.heroes[String(i)];requireField(map(h)&&integer(h.level,1,100)&&integer(h.stars,0,6)&&integer(h.shards)&&integer(h.xp)&&integer(h.skill)&&typeof h.unlocked==='boolean','heroes.'+i);}
  for(let i=1;i<=4;i++){const w=s.weapons[String(i)];requireField(map(w)&&integer(w.level,1,100)&&typeof w.owned==='boolean'&&(w.refine===undefined||integer(w.refine,0,10)),'weapons.'+i);}
+ requireField(integer(s.equippedHero,0,10)&&integer(s.equippedWeapon,0,4),'equipment.active');
+ requireField(s.equippedHero===0||s.heroes[String(s.equippedHero)].unlocked,'equipment.hero');
+ requireField(s.equippedWeapon===0||s.weapons[String(s.equippedWeapon)].owned,'equipment.weapon');
+ // A legacy active hero may not yet have a loadout entry. It still owns its equipped item.
+ const equipped=new Set<number>();
+ if(s.equippedWeapon)equipped.add(s.equippedWeapon);
+ if(s.heroLoadouts!==undefined){
+  requireField(map(s.heroLoadouts),'equipment.loadouts');
+  for(const [id,item] of Object.entries(s.heroLoadouts)){
+   requireField(/^(?:[1-9]|10)$/.test(id)&&s.heroes[id].unlocked&&integer(item,0,4)&&(item===0||s.weapons[String(item)].owned),'equipment.loadout');
+   if(Number(id)===s.equippedHero){requireField(item===s.equippedWeapon,'equipment.activeLoadout');continue;}
+   if(item){requireField(!equipped.has(item),'equipment.duplicate');equipped.add(item);}
+  }
+ }
  requireField(map(s.commander)&&integer(s.commander.level,1,100)&&integer(s.commander.xp)&&integer(s.commander.points),'commander');
  requireField(map(s.vip)&&integer(s.vip.points)&&integer(s.vip.activeUntilMs)&&integer(s.shieldUntilMs),'vip');
  if(s.activities!==undefined){requireField(map(s.activities)&&map(s.activities.counts),'activities');for(const [k,v] of Object.entries(s.activities.counts))requireField(integer(v),'activities.'+k);if(s.activities.season!==undefined){try{checkSeason(s.activities.season);}catch{throw new IntegrityError('activities.season');}}}
+ if(s.formations!==undefined){
+  requireField(map(s.formations),'formations');
+  for(const [slot,f] of Object.entries(s.formations)){
+   requireField(/^[1-3]$/.test(slot)&&map(f)&&integer(f.hero,0,10)&&(f.hero===0||s.heroes[String(f.hero)].unlocked)&&map(f.units),'formation');
+   let count=0;for(const [k,n] of Object.entries(f.units)){requireField(troopKey(k)&&!k.startsWith('SIEGE:')&&integer(n,1,10000),'formation.unit');count+=n;}
+   // Presets may exceed today's available forces while an army is away; never erase them.
+   requireField(count<=formationCapacity(s),'formation.capacity');
+  }
+ }
  requireField(Array.isArray(s.jobs)&&Array.isArray(s.completionLog),'jobs');
  const ids=new Set<string>();
  for(const j of s.jobs){requireField(map(j)&&typeof j.id==='string'&&j.id.length>0&&!ids.has(j.id)&&kinds.has(j.kind)&&typeof j.target==='string'&&j.target.length>0&&integer(j.amount,1)&&integer(j.startsAtMs)&&integer(j.endsAtMs,j.startsAtMs),'job');ids.add(j.id);amounts(j.cost,limit,'job.cost');if(['TRAIN','PROMOTE','HEAL'].includes(j.kind))requireField(troopKey(j.target),'job.troop');if(j.kind==='PROMOTE')requireField(typeof j.source==='string'&&troopKey(j.source),'job.source');}
+ const militaryQueues=new Set<string>();
+ for(const j of s.jobs){
+  if(j.kind==='TRAIN'||j.kind==='PROMOTE'||j.kind==='HEAL'){
+   requireField(integer(j.amount,1,10000),'military.job.amount');
+   const [type,tier]=j.target.split(':');
+   if(j.kind==='PROMOTE'){
+    const [from,level]=j.source!.split(':');
+    requireField(type===from&&Number(level)<Number(tier)&&type!=='SIEGE','military.promotion.source');
+   }
+   const queue=j.kind==='HEAL'?'HEAL':'TRAIN:'+type;
+   requireField(!militaryQueues.has(queue),'military.queue');militaryQueues.add(queue);
+  }else if(j.kind==='HERO'||j.kind==='WEAPON'){
+   const valid=j.kind==='HERO'?/^(?:[1-9]|10)$/.test(j.target)&&s.heroes[j.target].unlocked:/^[1-4]$/.test(j.target)&&s.weapons[j.target].owned;
+   const queue=j.kind+':'+j.target;requireField(valid&&j.amount===1&&!militaryQueues.has(queue),'character.job');militaryQueues.add(queue);
+  }
+ }
  const completed=new Set<string>();for(const j of s.completionLog){requireField(map(j)&&typeof j.id==='string'&&!ids.has(j.id)&&!completed.has(j.id)&&integer(j.atMs),'completionLog');completed.add(j.id);}
  if(s.home!==undefined)requireField(map(s.home)&&s.home.realm===REALM&&validCoord(s.home.x)&&validCoord(s.home.y),'home');
  if(s.expedition!==undefined)requireField(map(s.expedition),'expedition');
@@ -72,11 +112,27 @@ export function assertPlayerIntegrity(s:State):State {
  const journeyIds=new Set<string>();
  if(s.adventures!==undefined){
   requireField(map(s.adventures)&&Array.isArray(s.adventures.active)&&Array.isArray(s.adventures.completed)&&Array.isArray(s.adventures.mail),'adventures');
+  requireField(s.adventures.active.length<=journeyLimit(s),'journey.capacity');
+  const completedSites=new Set<string>(),letters=new Set<string>();
+  for(const id of s.adventures.completed){requireField(typeof id==='string'&&!!siteById(id)&&!completedSites.has(id),'journey.completed');completedSites.add(id);}
+  for(const m of s.adventures.mail){
+   requireField(map(m)&&typeof m.site==='string'&&m.id===m.site&&completedSites.has(m.site)&&!letters.has(m.site)&&integer(m.atMs)&&integer(m.score)&&typeof m.claimed==='boolean','journey.mail');
+   const site=siteById(m.site)!;
+   const r=m.reward;
+   requireField(map(r)&&map(r.resources)&&map(r.items)&&r.hero===site.reward.hero&&r.shards===site.reward.shards,'journey.mail.reward');
+   for(const k of ['wheat','iron','gold'] as const)requireField(r.resources[k]===site.reward.resources[k],'journey.mail.resources');
+   const expected=Object.entries(site.reward.items);requireField(Object.keys(r.items).length===expected.length&&expected.every(([key,n])=>r.items[key as keyof typeof r.items]===n),'journey.mail.items');
+   requireField(m.score>=site.score,'journey.mail.score');letters.add(m.site);
+  }
+  requireField(letters.size===completedSites.size,'journey.mail.missing');
   const sites=new Set<string>(),slots=new Set<number>(),heroes=new Set<number>();
   for(const j of s.adventures.active){
    requireField(map(j)&&typeof j.id==='string'&&!journeyIds.has(j.id)&&!!siteById(j.site)&&!sites.has(j.site)&&integer(j.slot,1,3)&&!slots.has(j.slot)&&integer(j.hero,1,10)&&!heroes.has(j.hero)&&map(j.units)&&integer(j.score)&&integer(j.startsAtMs)&&integer(j.endsAtMs,j.startsAtMs),'journey');
-   for(const [key,n] of Object.entries(j.units))requireField(troopKey(key)&&integer(n,1),'journey.units');
-   requireField(s.jobs.some(x=>x.kind==='ROYAL_JOURNEY'&&x.id===j.id&&x.target===j.site&&x.endsAtMs===j.endsAtMs),'journey.job');
+   const site=siteById(j.site)!;
+   requireField(!completedSites.has(j.site)&&s.heroes[String(j.hero)].unlocked&&s.buildings.CASTLE>=site.castle&&j.score>=site.score&&j.endsAtMs===j.startsAtMs+site.durationMs,'journey.terms');
+   let count=0;for(const [key,n] of Object.entries(j.units)){requireField(troopKey(key)&&!key.startsWith('SIEGE:')&&integer(n,1,10000),'journey.units');count+=n;}
+   requireField(count>=site.units&&count<=formationCapacity(s),'journey.units.count');
+   requireField(s.jobs.some(x=>x.kind==='ROYAL_JOURNEY'&&x.id===j.id&&x.target===j.site&&x.startsAtMs===j.startsAtMs&&x.endsAtMs===j.endsAtMs&&x.amount===1&&x.cost.wheat===0&&x.cost.iron===0&&x.cost.gold===0),'journey.job');
    journeyIds.add(j.id);sites.add(j.site);slots.add(j.slot);heroes.add(j.hero);
   }
  }

@@ -46,6 +46,19 @@ export function prerequisites(b:Building,target:number){
 
  return {buildings,research:target>=10?Math.floor(target/2):0,medals:target>=15?1:0};
 }
+/** One authoritative batch limit and price calculation for both engine and read-only boards. */
+export function troopBatchLimit(s:State,t:Troop,kind:'TRAIN'|'HEAL'|'PROMOTE'){
+ const l=s.buildings[TROOP_BUILDING[t]];
+ return kind==='HEAL'?Math.min(10000,s.buildings.HOSPITAL*500):kind==='PROMOTE'?Math.min(10000,l*500):l<5?500:l<10?1000:l<15?2500:l<25?5000:10000;
+}
+export function troopWorkTerms(t:Troop,tier:number,n:number,healing:boolean){
+ const [w,i,g,sec]=TROOPS[t],factor=1.24**(tier-1),discount=healing?0.4:1;
+ return {cost:{wheat:Math.ceil(w*factor*discount)*n,iron:Math.ceil(i*factor*discount)*n,gold:Math.ceil(g*factor*discount)*n},durationMs:Math.ceil(sec*1.16**(tier-1)*discount)*n*1000};
+}
+export function jobQueueBusy(s:State,kind:Job['kind'],target:string){
+ const training=(k:string)=>k==='TRAIN'||k==='PROMOTE',research=(k:string)=>k==='RESEARCH'||k==='ACADEMY';
+ return s.jobs.some(j=>((kind==='BUILD'||kind==='HAZM')&&(j.kind==='BUILD'||j.kind==='HAZM'))||(research(kind)&&research(j.kind))||(training(kind)&&training(j.kind)&&j.target.split(':')[0]===target.split(':')[0])||j.kind===kind&&(kind==='BUILD'||kind==='HEAL'||kind==='RESEARCH'||kind==='HERITAGE'||j.target===target));
+}
 export function troopStats(t:Troop,tier:number){const [attack,defense,health,speed,load]=TROOP_BASE_STATS[t],n=tier-1;return {attack:Math.round(attack*1.22**n),defense:Math.round(defense*1.22**n),health:Math.round(health*1.22**n),speed,load:Math.round(load*1.12**n),power:Math.round(TROOPS[t][4]*1.26**n)};}
 export function vipLevel(points:number){return VIP_THRESHOLDS.filter(p=>p<=points).length;}
 // Read-only progression and tool eligibility. The reducer uses the same scope rules.
