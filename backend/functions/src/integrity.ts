@@ -1,7 +1,7 @@
 import {checkSeason} from './season';
 import {BUILDINGS,ITEMS,RESEARCH,RULESET,TROOPS,has} from './catalog';
 import type {State,Job} from './engine';
-import {activeExpeditions,validCoord,REALM} from './world';
+import {activeExpeditions,validCoord,REALM,caravanMode,caravanQuote,caravanCapacity,nodeById,CARAVANS} from './world';
 import {siteById} from './adventures';
 
 /** Fail closed on corrupt server snapshots. Never repair a balance by resetting a player.
@@ -41,10 +41,34 @@ export function assertPlayerIntegrity(s:State):State {
  for(const j of s.jobs){requireField(map(j)&&typeof j.id==='string'&&j.id.length>0&&!ids.has(j.id)&&kinds.has(j.kind)&&typeof j.target==='string'&&j.target.length>0&&integer(j.amount,1)&&integer(j.startsAtMs)&&integer(j.endsAtMs,j.startsAtMs),'job');ids.add(j.id);amounts(j.cost,limit,'job.cost');if(['TRAIN','PROMOTE','HEAL'].includes(j.kind))requireField(troopKey(j.target),'job.troop');if(j.kind==='PROMOTE')requireField(typeof j.source==='string'&&troopKey(j.source),'job.source');}
  const completed=new Set<string>();for(const j of s.completionLog){requireField(map(j)&&typeof j.id==='string'&&!ids.has(j.id)&&!completed.has(j.id)&&integer(j.atMs),'completionLog');completed.add(j.id);}
  if(s.home!==undefined)requireField(map(s.home)&&s.home.realm===REALM&&validCoord(s.home.x)&&validCoord(s.home.y),'home');
+ if(s.expedition!==undefined)requireField(map(s.expedition),'expedition');
  if(s.extraExpeditions!==undefined)requireField(Array.isArray(s.extraExpeditions),'extraExpeditions');
- const expeditionIds=new Set<string>();
- for(const e of activeExpeditions(s)){requireField(map(e)&&typeof e.id==='string'&&!expeditionIds.has(e.id)&&integer(e.amount,1)&&integer(e.startsAtMs)&&integer(e.arrivesAtMs,e.startsAtMs)&&integer(e.endsAtMs,e.arrivesAtMs)&&['wheat','iron','gold'].includes(e.resource),'expedition');expeditionIds.add(e.id);requireField(s.jobs.some(j=>j.kind==='EXPLORE'&&j.id===e.id&&j.target===e.nodeId&&j.endsAtMs===e.endsAtMs),'expedition.job');}
+ const expeditionIds=new Set<string>(),expeditionNodes=new Set<string>(),fleet=activeExpeditions(s);
+ requireField(fleet.length<=caravanCapacity(s),'expedition.capacity');
+ for(const e of fleet){
+  requireField(map(e)&&typeof e.id==='string'&&!expeditionIds.has(e.id)&&typeof e.nodeId==='string'&&!expeditionNodes.has(e.nodeId)&&integer(e.amount,1)&&integer(e.startsAtMs)&&integer(e.arrivesAtMs,e.startsAtMs)&&integer(e.endsAtMs,e.arrivesAtMs)&&s.home,'expedition');
+  const mode=e.mode===undefined?'SMALL':e.mode;requireField(caravanMode(mode),'expedition.mode');
+  const quote=caravanQuote(s.home,e.nodeId,mode,s.buildings.CASTLE,s.heritage?.CARAVANSERAI??0);
+  requireField(quote&&quote.unlocked&&e.x===quote.node.x&&e.y===quote.node.y&&e.resource===quote.node.resource&&e.amount===quote.amount,'expedition.cargo');
+  const arrival=e.startsAtMs+quote.travelMs,gather=arrival+quote.gatherMs,end=e.startsAtMs+quote.roundTripMs;
+  requireField(integer(end)&&e.arrivesAtMs===arrival&&e.endsAtMs===end&&(e.gatherEndsAtMs===gather||(e.gatherEndsAtMs===undefined&&mode==='SMALL')),'expedition.timeline');
+  const j=s.jobs.find(j=>j.kind==='EXPLORE'&&j.id===e.id);
+  requireField(j&&j.target===e.nodeId&&j.amount===1&&j.startsAtMs===e.startsAtMs&&j.endsAtMs===end&&['wheat','iron','gold'].every(k=>j.cost[k as keyof typeof j.cost]===quote.cost[k as keyof typeof quote.cost]),'expedition.job');
+  expeditionIds.add(e.id);expeditionNodes.add(e.nodeId);
+ }
  for(const j of s.jobs)if(j.kind==='EXPLORE')requireField(expeditionIds.has(j.id),'job.expedition');
+ if(s.expeditionHistory!==undefined){
+  requireField(Array.isArray(s.expeditionHistory)&&s.expeditionHistory.length<=24,'expedition.history');
+  const historyIds=new Set<string>();
+  for(const e of s.expeditionHistory){
+   requireField(map(e)&&typeof e.id==='string'&&e.id.length>0&&!historyIds.has(e.id)&&!expeditionIds.has(e.id)&&integer(e.atMs),'expedition.history.entry');
+   const mode=e.mode===undefined?'SMALL':e.mode;requireField(caravanMode(mode),'expedition.history.mode');
+   const n=nodeById(e.nodeId);requireField(n&&e.x===n.x&&e.y===n.y&&e.resource===n.resource,'expedition.history.site');
+   // Credited cargo may be smaller than planned at the global balance ceiling.
+   requireField((e.status==='CANCELLED'&&e.amount===0)||(e.status==='COMPLETE'&&integer(e.amount,0,n.amount*CARAVANS[mode].cargo)),'expedition.history.amount');
+   historyIds.add(e.id);
+  }
+ }
  const journeyIds=new Set<string>();
  if(s.adventures!==undefined){
   requireField(map(s.adventures)&&Array.isArray(s.adventures.active)&&Array.isArray(s.adventures.completed)&&Array.isArray(s.adventures.mail),'adventures');

@@ -1,0 +1,48 @@
+// Shared world sector reads. No client-supplied world state, no public player identity.
+import type {State} from './engine';
+import {REALM,CHUNK_SIZE,WORLD_SIZE,validChunk,validCoord,tileKey,reserved,nodes,resourceSite,activeExpeditions,caravanFleetView,type Home} from './world';
+
+export const SECTOR_PAGE_SIZE=100;
+const fail=(reason:string):never=>{throw Error(reason);};
+const map=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+type SectorQuery={cx:number;cy:number;after:string|null};
+type Cell={x:number;y:number;kind:'CASTLE'};
+export function containsTile(cx:number,cy:number,x:number,y:number){return validCoord(x)&&validCoord(y)&&Math.floor(x/CHUNK_SIZE)===cx&&Math.floor(y/CHUNK_SIZE)===cy;}
+export function sectorQuery(cx:unknown,cy:unknown,after:unknown):SectorQuery{
+ if(!validChunk(cx)||!validChunk(cy))return fail('INVALID_SECTOR');
+ if(after!==null){
+  if(typeof after!=='string'||!/^\d{1,3}_\d{1,3}$/.test(after))return fail('INVALID_SECTOR');
+  const [x,y]=after.split('_').map(Number);
+  if(!containsTile(cx,cy,x,y)||tileKey(x,y)!==after||reserved(x,y))return fail('INVALID_SECTOR');
+ }
+ return {cx,cy,after:after as string|null};
+}
+export function sectorBounds(cx:number,cy:number){
+ if(!validChunk(cx)||!validChunk(cy))return fail('INVALID_SECTOR');
+ return {minX:cx*CHUNK_SIZE,maxX:Math.min(WORLD_SIZE-1,(cx+1)*CHUNK_SIZE-1),minY:cy*CHUNK_SIZE,maxY:Math.min(WORLD_SIZE-1,(cy+1)*CHUNK_SIZE-1)};
+}
+export function checkCell(id:string,raw:unknown,cx:number,cy:number):Cell{
+ if(!map(raw)||Object.keys(raw).length!==3||!['x','y','kind'].every(k=>Object.hasOwn(raw,k))||raw.kind!=='CASTLE'||!validCoord(raw.x)||!validCoord(raw.y)||!containsTile(cx,cy,raw.x,raw.y)||tileKey(raw.x,raw.y)!==id||reserved(raw.x,raw.y))return fail('WORLD_CELL_INTEGRITY');
+ return {x:raw.x,y:raw.y,kind:'CASTLE'};
+}
+export function checkHomeCell(home:Home,raw:unknown){
+ if(home.realm!==REALM||!validCoord(home.x)||!validCoord(home.y))return fail('WORLD_CELL_INTEGRITY');
+ return checkCell(tileKey(home.x,home.y),raw,Math.floor(home.x/CHUNK_SIZE),Math.floor(home.y/CHUNK_SIZE));
+}
+export function sectorPage(query:SectorQuery,rows:{id:string;data:unknown}[]){
+ if(rows.length>SECTOR_PAGE_SIZE+1)return fail('WORLD_CELL_INTEGRITY');
+ let last=query.after??'';
+ const castles=rows.map(row=>{
+  if(typeof row.id!=='string'||row.id<=last)return fail('WORLD_CELL_INTEGRITY');
+  const castle=checkCell(row.id,row.data,query.cx,query.cy);last=row.id;return castle;
+ });
+ return {castles:castles.slice(0,SECTOR_PAGE_SIZE),nextCursor:rows.length>SECTOR_PAGE_SIZE?rows[SECTOR_PAGE_SIZE-1].id:null};
+}
+// Projection is read-only at the common server instant; the persisted revision is the action token.
+export function sectorView(query:SectorQuery,rows:{id:string;data:unknown}[],state:State,persistedRevision:number,now:number){
+ if(!state.home)return fail('JOIN_WORLD_REQUIRED');
+ const home=state.home,page=sectorPage(query,rows);
+ return {realm:REALM,cx:query.cx,cy:query.cy,bounds:sectorBounds(query.cx,query.cy),home:{...home},playerRevision:persistedRevision,serverTimeMs:now,
+  ...page,nodes:nodes(query.cx,query.cy).map(n=>resourceSite(home,n,state.buildings.CASTLE,state.heritage?.CARAVANSERAI??0)),
+  balance:{...state.resources},fleet:caravanFleetView(state),active:activeExpeditions(state),history:state.expeditionHistory??[]};
+}

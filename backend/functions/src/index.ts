@@ -4,7 +4,8 @@ import {realmLevel,palaceWindow,contribution} from './realm';
 import {emptyPalace,advancePalace,updatePalace,palaceView,type PalaceLedger,type PalaceMember,type PalaceAction} from './palace';
 import {derived} from './strategy';
 import {createHash} from 'node:crypto';
-import {REALM,CHUNK_SIZE,validChunk,chunkKey,tileKey,candidate,reserved,nodes,resourceSite} from './world';
+import {REALM,CHUNK_SIZE,chunkKey,tileKey,candidate,reserved} from './world';
+import {checkHomeCell,sectorQuery,sectorView,SECTOR_PAGE_SIZE} from './worldSector';
 import {initializeApp} from 'firebase-admin/app';
 import {getFirestore,FieldPath,type Transaction,type DocumentSnapshot} from 'firebase-admin/firestore';
 import {emptyRealm,reconcileRealm,withRealm,cleanPlayer,sharedRealmView,type RealmLedger,type RealmMember} from './sharedRealm';
@@ -79,28 +80,54 @@ export const gameAction=onCall(options,request=>execute(guard(request.auth),obje
 export const upgradeBuilding=onCall(options,request=>{const uid=guard(request.auth),data=object(request.data,['operationId','expectedRevision','building']);return execute(uid,{operationId:data.operationId,expectedRevision:data.expectedRevision,action:{type:'UPGRADE_BUILDING',building:data.building}});});
 
 function cells(cx:number,cy:number){return db.collection('demoRealms').doc(REALM).collection('chunks').doc(chunkKey(cx,cy)).collection('cells');}
+function worldFailure(e:unknown):never{
+ if(e instanceof Error&&e.message==='INVALID_SECTOR')throw new HttpsError('invalid-argument','INVALID_SECTOR');
+ if(e instanceof Error&&['WORLD_CELL_INTEGRITY','JOIN_WORLD_REQUIRED'].includes(e.message))throw new HttpsError('failed-precondition',e.message);
+ return rethrow(e);
+}
 export const joinWorld=onCall(options,async request=>{
  const uid=guard(request.auth);object(request.data,[]);const ref=stateRef(uid);
  const seed=createHash('sha256').update(uid).digest().readUInt32BE(0);
  try{return await db.runTransaction(async tx=>{
   const [doc,r,m]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
-  const old=readPlayer(doc,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,old);
-  if(old.home){commitRealm(tx,uid,plan);return {...response(old,now,plan),replayed:true};}
+  const old=readPlayer(doc,now),settled=assertPlayerIntegrity(settle(old,now)),base=readRealm(r,m);
+  if(old.home){
+   const h=old.home,cell=await tx.get(cells(Math.floor(h.x/CHUNK_SIZE),Math.floor(h.y/CHUNK_SIZE)).doc(tileKey(h.x,h.y)));
+   checkHomeCell(h,cell.data());
+   const plan=reconcileRealm(base.ledger,base.member,settled);
+   await recordEnrolledPalace(tx,uid,now,plan,settled);
+   if(settled.revision!==old.revision)tx.set(ref,settled);
+   commitRealm(tx,uid,plan);return {...response(settled,now,plan),replayed:true};
+  }
   for(let i=0;i<32;i++){
    const p=candidate(seed,i);if(reserved(p.x,p.y))continue;
    const cell=cells(Math.floor(p.x/CHUNK_SIZE),Math.floor(p.y/CHUNK_SIZE)).doc(tileKey(p.x,p.y));
    if((await tx.get(cell)).exists)continue;
-   const state:State={...old,home:{...p,realm:REALM},revision:old.revision+1};
+   const state:State={...settled,home:{...p,realm:REALM},revision:settled.revision+1};
+   const plan=reconcileRealm(base.ledger,base.member,state);
+   await recordEnrolledPalace(tx,uid,now,plan,state);
    tx.create(cell,{x:p.x,y:p.y,kind:'CASTLE'});tx.set(ref,state);commitRealm(tx,uid,plan);return {...response(state,now,plan),replayed:false};
   }throw new HttpsError('resource-exhausted','WORLD_ALLOCATION_BUSY');
- });}catch(e){return rethrow(e);}
+ });}catch(e){return worldFailure(e);}
 });
 export const getSector=onCall(options,async request=>{
- const uid=guard(request.auth),data=object(request.data,['cx','cy','after']);const {cx,cy,after}=data;
- if(!validChunk(cx)||!validChunk(cy)||(after!==null&&(typeof after!=='string'||!/^\d{1,3}_\d{1,3}$/.test(after))))throw new HttpsError('invalid-argument','INVALID_SECTOR');
- const player=await stateRef(uid).get();if(!player.data()?.home)throw new HttpsError('failed-precondition','JOIN_WORLD_REQUIRED');
- let q=cells(cx,cy).orderBy(FieldPath.documentId()).limit(101);if(typeof after==='string')q=q.startAfter(after);
- const page=await q.get(),docs=page.docs.slice(0,100);return {realm:REALM,cx,cy,nodes:nodes(cx,cy).map(n=>resourceSite(player.data()!.home,n,player.data()!.buildings.CASTLE,player.data()!.heritage?.CARAVANSERAI??0)),castles:docs.map(d=>({x:d.get('x'),y:d.get('y'),kind:'CASTLE'})),nextCursor:page.size>100?docs[docs.length-1].id:null,serverTimeMs:Date.now()};
+ const uid=guard(request.auth),data=object(request.data,['cx','cy','after']);
+ try{
+  const search=sectorQuery(data.cx,data.cy,data.after);
+  return await db.runTransaction(async tx=>{
+   const player=await tx.get(stateRef(uid));if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+   const now=Date.now(),old=readPlayer(player,now);
+   if(!old.home)throw new HttpsError('failed-precondition','JOIN_WORLD_REQUIRED');
+   const h=old.home;
+   let q=cells(search.cx,search.cy).orderBy(FieldPath.documentId()).limit(SECTOR_PAGE_SIZE+1);
+   if(search.after!==null)q=q.startAfter(search.after);
+   const [location,page]=await Promise.all([tx.get(cells(Math.floor(h.x/CHUNK_SIZE),Math.floor(h.y/CHUNK_SIZE)).doc(tileKey(h.x,h.y))),tx.get(q)]);
+   checkHomeCell(h,location.data());
+   // Read-only projection, no speculative writes or new realm contributions on map browsing.
+   const projected=assertPlayerIntegrity(settle(old,now));
+   return sectorView(search,page.docs.map(d=>({id:d.id,data:d.data()})),projected,old.revision,now);
+  });
+ }catch(e){return worldFailure(e);}
 });
 
 export const previewGameAction=onCall(options,async request=>{
