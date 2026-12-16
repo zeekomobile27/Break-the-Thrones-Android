@@ -1,4 +1,6 @@
 import {strategyCatalog} from './protocol';
+import {realmLevel,palaceWindow} from './realm';
+import {emptyPalace,advancePalace,updatePalace,palaceView,type PalaceLedger,type PalaceMember,type PalaceAction} from './palace';
 import {derived} from './strategy';
 import {createHash} from 'node:crypto';
 import {REALM,CHUNK_SIZE,validChunk,chunkKey,tileKey,candidate,reserved,nodes,resourceSite} from './world';
@@ -40,6 +42,7 @@ export const syncState=onCall(options,async request=>{
  try{return await db.runTransaction(async tx=>{
   const [doc,r,m]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
   const state=settledPlayer(doc,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
+  await recordEnrolledPalace(tx,uid,now,plan);
   if(requiresSync(doc)||state.revision!==doc.data()?.revision)tx.set(ref,state);
   commitRealm(tx,uid,plan);return response(state,now,plan);
  });}catch(e){return rethrow(e);}
@@ -56,6 +59,7 @@ async function execute(uid:string,data:Record<string,unknown>){
   if(record.exists){const prior=record.data()!;const priorKey=prior.actionKey??fingerprint({type:'UPGRADE_BUILDING',building:prior.building});
    if(priorKey!==key||prior.expectedRevision!==expectedRevision)throw new HttpsError('already-exists','OPERATION_ID_REUSED');
    const state=settle(old,now),plan=reconcileRealm(base.ledger,base.member,state);
+   await recordEnrolledPalace(tx,uid,now,plan);
    if(requiresSync(doc)||state.revision!==old.revision)tx.set(ref,state);
    commitRealm(tx,uid,plan);return {...response(state,now,plan),acceptedRevision:prior.acceptedRevision,replayed:true};
   }
@@ -65,6 +69,7 @@ async function execute(uid:string,data:Record<string,unknown>){
   // Preserve the submitted revision contract: settlement and action are one atomic commit.
   const state=cleanPlayer(applyAction(withRealm({...settled,revision:old.revision},before.ledger.points),action,operationId,now));
   const plan=reconcileRealm(base.ledger,base.member,state);
+  await recordEnrolledPalace(tx,uid,now,plan);
   tx.set(ref,state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
   return {...response(state,now,plan),acceptedRevision:state.revision,replayed:false};
  });}catch(e){return rethrow(e);}
@@ -108,4 +113,57 @@ export const previewGameAction=onCall(options,async request=>{
   const state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   return {serverTimeMs:now,...previewAction(withRealm({...state,revision:old.revision},plan.ledger.points),action,now)};
  });}catch(e){return rethrow(e);}
+});
+
+// Palace records are separate from player saves. Read-only outside these callables.
+function palaceRef(){return realmRef().collection('governance').doc('palace');}
+function palaceMemberRef(uid:string){return palaceRef().collection('members').doc(uid);}
+function palaceIdentity(uid:string){return createHash('sha256').update(`palace:${REALM}:${uid}`).digest('hex');}
+/** Normal sync/action records eligible completed work for an enrolled player.
+ * No reads outside the open window, no enrollment or score provided by the device.
+ * Must run before any transaction write; at most one extra read for non-members.
+ */
+async function recordEnrolledPalace(tx:Transaction,uid:string,now:number,plan:ReturnType<typeof reconcileRealm>){
+ const level=realmLevel(plan.ledger.points),window=palaceWindow(now,level);
+ if(window.phase!=='OPEN')return;
+ const entry=await tx.get(palaceMemberRef(uid));
+ const member=entry.exists?entry.data() as PalaceMember:undefined;
+ if(!member||member.weekId!==window.weekId||plan.member.points-member.baseline===member.points)return;
+ const p=await tx.get(palaceRef());
+ const ledger=p.exists?p.data() as PalaceLedger:emptyPalace();
+ if(ledger.round?.weekId!==window.weekId)throw new HttpsError('failed-precondition','PALACE_STATE_INCONSISTENT');
+ const result=updatePalace(ledger,member,'RECORD',window.weekId,palaceIdentity(uid),plan.member.points,level,now);
+ if(result.changed)tx.set(palaceRef(),result.ledger);
+ if(result.memberChanged)tx.set(palaceMemberRef(uid),result.member);
+}
+function palaceFailure(e:unknown):never{
+ if(e instanceof Error&&e.message.startsWith('PALACE_'))throw new HttpsError('failed-precondition',e.message);
+ return rethrow(e);
+}
+export const getPalace=onCall(options,async request=>{
+ const uid=guard(request.auth);object(request.data,[]);
+ return db.runTransaction(async tx=>{
+  const [doc,r,m,p,entry]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(palaceRef()),tx.get(palaceMemberRef(uid))]);
+  if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const now=Date.now(),base=readRealm(r,m),old=p.exists?p.data() as PalaceLedger:emptyPalace(),ledger=advancePalace(old,now);
+  if(ledger!==old)tx.set(palaceRef(),ledger);
+  return {serverTimeMs:now,palace:palaceView(ledger,entry.exists?entry.data() as PalaceMember:undefined,base.member?.points??0,realmLevel(base.ledger.points),now,palaceIdentity(uid))};
+ });
+});
+export const palaceAction=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['type','weekId']);
+ if((data.type!=='JOIN'&&data.type!=='RECORD')||typeof data.weekId!=='number'||!Number.isSafeInteger(data.weekId)||data.weekId<0)throw new HttpsError('invalid-argument','INVALID_PALACE_ACTION');
+ const type=data.type as PalaceAction,weekId=data.weekId,ref=stateRef(uid);
+ try{return await db.runTransaction(async tx=>{
+  const [doc,r,m,p,entry]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(palaceRef()),tx.get(palaceMemberRef(uid))]);
+  if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const now=Date.now(),old=readPlayer(doc,now),state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
+  const id=palaceIdentity(uid),level=realmLevel(plan.ledger.points),ledger=p.exists?p.data() as PalaceLedger:emptyPalace();
+  const result=updatePalace(ledger,entry.exists?entry.data() as PalaceMember:undefined,type,weekId,id,plan.member.points,level,now);
+  if(state.revision!==old.revision)tx.set(ref,state);
+  commitRealm(tx,uid,plan);
+  if(result.changed)tx.set(palaceRef(),result.ledger);
+  if(result.memberChanged)tx.set(palaceMemberRef(uid),result.member);
+  return {...response(state,now,plan),palace:palaceView(result.ledger,result.member,plan.member.points,level,now,id)};
+ });}catch(e){return palaceFailure(e);}
 });
