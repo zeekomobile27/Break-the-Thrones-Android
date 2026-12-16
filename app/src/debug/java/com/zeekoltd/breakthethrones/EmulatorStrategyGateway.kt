@@ -36,5 +36,8 @@ class EmulatorStrategyGateway : StrategyGateway {
     @Synchronized fun sector(cx: Int, cy: Int, after: String? = null): JSONObject = call { demo.sector(cx, cy, after) }
     @Synchronized fun palace(): JSONObject = call { demo.palace() }
     @Synchronized fun palaceAction(type: String, weekId: Long): JSONObject = call { demo.palaceAction(type, weekId) }
+    @Synchronized fun alliance(tag: String? = null): JSONObject = call { demo.alliance(tag) }
+    @Synchronized fun allianceAction(operationId: String, command: JSONObject): JSONObject =
+        call { demo.allianceAction(operationId, command) }
     @Synchronized override fun close() { closed = true; uid = null; demo.close() }
 }

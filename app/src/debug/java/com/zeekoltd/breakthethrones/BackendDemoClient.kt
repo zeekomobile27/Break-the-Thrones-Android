@@ -50,6 +50,15 @@ class BackendDemoClient {
         accept(result)
         return result
     }
+    /** Read-only alliance view; null loads the current membership, never player-save data. */
+    @Synchronized fun alliance(tag: String? = null): JSONObject =
+        call("getAlliance", JSONObject().put("tag", tag ?: JSONObject.NULL))
+    /** The caller must keep the same operation ID and exact command for a transport retry. */
+    @Synchronized fun allianceAction(operationId: String, command: JSONObject): JSONObject {
+        check(pending == null) { "Resolve pending game operation first" }
+        return call("allianceAction", JSONObject().put("operationId", operationId)
+            .put("command", JSONObject(command.toString())))
+    }
     @Synchronized fun preview(action: JSONObject): JSONObject {
         check(pending == null)
         return call("previewGameAction", JSONObject().put("action", JSONObject(action.toString())).put("expectedRevision", requireNotNull(current).revision))
@@ -82,7 +91,7 @@ class BackendDemoClient {
         current = Snapshot(JSONObject(state.toString()), result.getLong("serverTimeMs"), SystemClock.elapsedRealtime(), JSONObject(result.getJSONObject("derived").toString()))
     }
     private fun call(name: String, data: JSONObject): JSONObject {
-        check(name in setOf("syncState", "getCatalog", "joinWorld", "getSector", "previewGameAction", "gameAction", "getPalace", "palaceAction"))
+        check(name in setOf("syncState", "getCatalog", "joinWorld", "getSector", "previewGameAction", "gameAction", "getPalace", "palaceAction", "getAlliance", "allianceAction"))
         return post("http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name", JSONObject().put("data", data), requireNotNull(token)).getJSONObject("result")
     }
     private fun post(address: String, body: JSONObject, bearer: String?): JSONObject {
