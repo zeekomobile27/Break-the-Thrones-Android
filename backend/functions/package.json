@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "check:core": "tsc src/engine.ts src/practice.ts src/commerce.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-core.cjs && node scripts/check-strategy.cjs",
+    "check:core": "tsc src/engine.ts src/practice.ts src/commerce.ts src/sharedRealm.ts src/protocol.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-core.cjs && node scripts/check-strategy.cjs",
     "demo": "node scripts/demo.cjs",
     "simulate": "node scripts/simulate.cjs",
     "check:administration": "npm run check:core && node scripts/bundle-offline.cjs && node scripts/check-offline.cjs && node scripts/check-administration.cjs",
@@ -16,7 +16,10 @@
     "check:realm": "npm run check:development && node scripts/check-realm.cjs && node scripts/audit-realm-economy.cjs",
     "check:progression": "npm run check:realm && node scripts/check-progression29.cjs",
     "simulate:progression": "npm run check:core && node scripts/simulate-progression29.cjs",
-    "check:character": "npm run check:progression && node scripts/check-character30.cjs"
+    "check:character": "npm run check:progression && node scripts/check-character30.cjs",
+    "check:charters": "npm run check:character && node scripts/check-charters31.cjs",
+    "check:shared-realm": "npm run check:charters && node scripts/check-shared-realm32.cjs && node scripts/check-shared-api32.cjs",
+    "demo:realm": "node scripts/demo-shared-realm32.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
