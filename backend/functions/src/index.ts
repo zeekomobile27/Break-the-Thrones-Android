@@ -1,3 +1,4 @@
+import {assertPlayerIntegrity,exactFields,IntegrityError,validReceipt} from './integrity';
 import {strategyCatalog} from './protocol';
 import {realmLevel,palaceWindow} from './realm';
 import {emptyPalace,advancePalace,updatePalace,palaceView,type PalaceLedger,type PalaceMember,type PalaceAction} from './palace';
@@ -15,9 +16,9 @@ const db=getFirestore();
 const options={region:'us-central1',maxInstances:2,timeoutSeconds:20} as const;
 function guard(auth:{uid:string}|undefined):string{if(process.env.FUNCTIONS_EMULATOR!=='true'||!process.env.FIRESTORE_EMULATOR_HOST||!process.env.FIREBASE_AUTH_EMULATOR_HOST||process.env.GCLOUD_PROJECT!=='demo-break-the-thrones')throw new HttpsError('failed-precondition','DEMO_ONLY');if(!auth)throw new HttpsError('unauthenticated','AUTH_REQUIRED');return auth.uid;}
 function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
-function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!raw||typeof raw!=='object'||Array.isArray(raw)||Object.keys(raw).sort().join(',')!==keys.sort().join(','))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
+function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!exactFields(raw,keys))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
 function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k=>[k,a[k]])));}
-function rethrow(e:unknown):never{if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);throw e;}
+function rethrow(e:unknown):never{if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');throw e;}
 export const getCatalog=onCall(options,request=>{guard(request.auth);object(request.data,[]);return strategyCatalog();});
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
@@ -31,11 +32,11 @@ function commitRealm(tx:Transaction,uid:string,plan:ReturnType<typeof reconcileR
  if(plan.changed){tx.set(realmRef(),plan.ledger,{merge:true});tx.set(memberRef(uid),plan.member);}
 }
 function response(state:State,now:number,plan:ReturnType<typeof reconcileRealm>){
- const player=cleanPlayer(state),context=withRealm(player,plan.ledger.points);
+ const player=assertPlayerIntegrity(cleanPlayer(state)),context=withRealm(player,plan.ledger.points);
  return {serverTimeMs:now,state:player,derived:{...derived(context,now),administration:administrationView(context,now),sharedRealm:sharedRealmView(plan.ledger,plan.member,now)}};
 }
-function readPlayer(doc:DocumentSnapshot,now:number){return cleanPlayer(migrate(doc.data(),now));}
-function settledPlayer(doc:DocumentSnapshot,now:number){return settle(doc.exists?readPlayer(doc,now):initialState(now),now);}
+function readPlayer(doc:DocumentSnapshot,now:number){return assertPlayerIntegrity(cleanPlayer(migrate(doc.data(),now)));}
+function settledPlayer(doc:DocumentSnapshot,now:number){return assertPlayerIntegrity(settle(doc.exists?readPlayer(doc,now):initialState(now),now));}
 function requiresSync(doc:DocumentSnapshot){const raw=doc.data();return !doc.exists||raw?.schemaVersion!==2||raw?.ruleset!==RULESET||Object.hasOwn(raw??{},'developmentTargets')||Object.hasOwn(raw??{},'sharedRealmPoints');}
 export const syncState=onCall(options,async request=>{
  const uid=guard(request.auth);object(request.data,[]);const ref=stateRef(uid);
@@ -49,14 +50,14 @@ export const syncState=onCall(options,async request=>{
 });
 async function execute(uid:string,data:Record<string,unknown>){
  const {operationId,expectedRevision}=data;
- if(typeof operationId!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(operationId)||typeof expectedRevision!=='number'||!Number.isSafeInteger(expectedRevision)||expectedRevision<0)throw new HttpsError('invalid-argument','INVALID_INPUT');
+ if(typeof operationId!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(operationId)||/^__.*__$/.test(operationId)||typeof expectedRevision!=='number'||!Number.isSafeInteger(expectedRevision)||expectedRevision<0)throw new HttpsError('invalid-argument','INVALID_INPUT');
  let action:Action;try{action=parseAction(data.action);}catch(e){if(e instanceof GameError)throw new HttpsError('invalid-argument',e.reason);throw e;}
  const key=fingerprint(action),ref=stateRef(uid),op=ref.collection('operations').doc(operationId);
  try{return await db.runTransaction(async tx=>{
   const [record,doc,r,m]=await Promise.all([tx.get(op),tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
   if(!doc.exists)throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now),base=readRealm(r,m);
-  if(record.exists){const prior=record.data()!;const priorKey=prior.actionKey??fingerprint({type:'UPGRADE_BUILDING',building:prior.building});
+  if(record.exists){const prior=record.data()!;if(!validReceipt(prior,old.revision))throw new HttpsError('failed-precondition','OPERATION_RECEIPT_INCONSISTENT');const priorKey=prior.actionKey??fingerprint({type:'UPGRADE_BUILDING',building:prior.building});
    if(priorKey!==key||prior.expectedRevision!==expectedRevision)throw new HttpsError('already-exists','OPERATION_ID_REUSED');
    const state=settle(old,now),plan=reconcileRealm(base.ledger,base.member,state);
    await recordEnrolledPalace(tx,uid,now,plan);
