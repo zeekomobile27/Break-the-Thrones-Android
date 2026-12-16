@@ -32,7 +32,9 @@
     "check:help": "npm run check:projects && node scripts/check-help38.cjs && node scripts/check-help-api38.cjs",
     "demo:help": "node scripts/demo-help38.cjs",
     "check:dashboard": "npm run check:help && node scripts/check-dashboard39.cjs",
-    "demo:dashboard": "node scripts/demo-dashboard39.cjs"
+    "demo:dashboard": "node scripts/demo-dashboard39.cjs",
+    "check:season": "npm run check:dashboard && node scripts/check-season40.cjs && node scripts/check-season-api40.cjs",
+    "demo:season": "node scripts/demo-season40.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
