@@ -1,0 +1,38 @@
+package com.zeekoltd.breakthethrones
+
+import org.json.JSONObject
+import java.io.IOException
+
+/** Debug-only transport implementing the common interface. Loopback test accounts only.
+ * No production credentials, no GameState, no offline save import and no release route.
+ * The session and pending operation live in memory; process-death recovery is not implemented.
+ */
+class EmulatorStrategyGateway : StrategyGateway {
+    private val demo = BackendDemoClient()
+    private var uid: String? = null
+    private var closed = false
+    private fun <T> call(block: () -> T): T {
+        if (closed) throw IOException("ENGINE_CLOSED")
+        return try { block() } catch (e: BackendDemoClient.ApiError) {
+            throw StrategyApiError(e.status, e.message ?: "EMULATOR_API_ERROR")
+        }
+    }
+    private fun convert(s: BackendDemoClient.Snapshot): StrategySnapshot =
+        StrategySnapshot(s.state, s.serverMs, s.receivedElapsedMs, s.derived)
+    @Synchronized override fun openProfile(): String = call {
+        uid ?: demo.signInNewDemo().also { uid = it }
+    }
+    @Synchronized override fun snapshot(): StrategySnapshot? = call { demo.snapshot()?.let(::convert) }
+    @Synchronized override fun sync(): StrategySnapshot = call {
+        if (demo.hasPending()) throw IOException("EMULATOR_OPERATION_PENDING")
+        convert(demo.sync())
+    }
+    @Synchronized override fun catalog(): JSONObject = call { demo.catalog() }
+    @Synchronized override fun preview(action: JSONObject): JSONObject = call { demo.preview(action) }
+    @Synchronized override fun execute(action: JSONObject): JSONObject = call { demo.execute(action) }
+    @Synchronized override fun hasPending(): Boolean = call { demo.hasPending() }
+    @Synchronized override fun retryPending(): JSONObject = call { demo.retryPending() }
+    @Synchronized fun joinWorld(): StrategySnapshot = call { convert(demo.join()) }
+    @Synchronized fun sector(cx: Int, cy: Int, after: String? = null): JSONObject = call { demo.sector(cx, cy, after) }
+    @Synchronized override fun close() { closed = true; uid = null; demo.close() }
+}

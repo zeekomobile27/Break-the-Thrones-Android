@@ -10,7 +10,7 @@ import java.util.UUID
 /** Debug source set only. No production Firebase SDK, credentials, GameState or cloud save access. */
 class BackendDemoClient {
     class ApiError(val status: String, message: String) : IOException(message)
-    data class Snapshot(val state: JSONObject, val serverMs: Long, val receivedElapsedMs: Long) {
+    data class Snapshot(val state: JSONObject, val serverMs: Long, val receivedElapsedMs: Long, val derived: JSONObject) {
         val revision: Long get() = state.getLong("revision")
         fun remainingMs(deadline: Long): Long = (deadline - serverMs - (SystemClock.elapsedRealtime() - receivedElapsedMs)).coerceAtLeast(0)
     }
@@ -31,7 +31,7 @@ class BackendDemoClient {
         current = null
         return uid!!
     }
-    @Synchronized fun snapshot(): Snapshot? = current?.let { it.copy(state = JSONObject(it.state.toString())) }
+    @Synchronized fun snapshot(): Snapshot? = current?.let { it.copy(state = JSONObject(it.state.toString()), derived = JSONObject(it.derived.toString())) }
     @Synchronized fun sync(): Snapshot {
         accept(call("syncState", JSONObject())); return snapshot()!!
     }
@@ -63,12 +63,13 @@ class BackendDemoClient {
             throw e
         }
     }
+    @Synchronized fun close() { token = null; uid = null; current = null; pending = null }
     private fun accept(result: JSONObject) {
         val state = result.getJSONObject("state")
         check(state.getInt("schemaVersion") == 2)
         val rev = state.getLong("revision")
         check(rev >= (current?.revision ?: 0L)) { "Stale state" }
-        current = Snapshot(JSONObject(state.toString()), result.getLong("serverTimeMs"), SystemClock.elapsedRealtime())
+        current = Snapshot(JSONObject(state.toString()), result.getLong("serverTimeMs"), SystemClock.elapsedRealtime(), JSONObject(result.getJSONObject("derived").toString()))
     }
     private fun call(name: String, data: JSONObject): JSONObject {
         check(name in setOf("syncState", "getCatalog", "joinWorld", "getSector", "previewGameAction", "gameAction"))
