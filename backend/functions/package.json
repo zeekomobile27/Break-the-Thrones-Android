@@ -36,7 +36,9 @@
     "check:season": "npm run check:dashboard && node scripts/check-season40.cjs && node scripts/check-season-api40.cjs",
     "demo:season": "node scripts/demo-season40.cjs",
     "check:directory": "npm run check:season && node scripts/check-directory41.cjs",
-    "demo:directory": "node scripts/demo-directory41.cjs"
+    "demo:directory": "node scripts/demo-directory41.cjs",
+    "check:world-sector": "npm run check:directory && node scripts/check-world-sector42.cjs",
+    "demo:world-sector": "node scripts/demo-world-sector42.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
