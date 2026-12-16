@@ -24,9 +24,9 @@ jobs:
       - name: Compile backend
         run: npm run build
       - name: Validate engine
-        run: npm run check:shared-realm
+        run: npm run check:palace
       - name: Simulate provisional economy
         run: npm run simulate
       - name: Run isolated backend on Firebase emulators
         working-directory: backend
-        run: npx --yes firebase-tools@15.39.0 emulators:exec --project demo-break-the-thrones --only auth,firestore,functions "npm --prefix functions run demo && npm --prefix functions run demo:realm"
+        run: npx --yes firebase-tools@15.39.0 emulators:exec --project demo-break-the-thrones --only auth,firestore,functions "npm --prefix functions run demo && npm --prefix functions run demo:realm && npm --prefix functions run demo:palace"
