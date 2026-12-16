@@ -1,3 +1,5 @@
+import {charterView} from './charters';
+import {basicHeritageTotal} from './heritage';
 import type {State, Action} from './engine';
 import type {Gift} from './civic';
 import {civicView} from './civic';
@@ -11,6 +13,7 @@ export type Entitlement={id:string;group:string;subject:string;tier?:number;avai
 const empty=()=>({wheat:0,iron:0,gold:0});
 export function courtRewards(s:State,now:number){
  const rows:Entitlement[]=[];
+ for(const c of charterView(s).entries)if(c.ready)rows.push({id:'charter:'+c.id,group:'CHARTER',subject:c.id,available:1,reward:c.reward,action:{type:'CLAIM_CHARTER',charter:c.id}});
  const a=s.activities??freshActivities();
  for(const g of goals(a))if(!g.claimed&&g.progress>=g.target)rows.push({id:'goal:'+g.id,group:'GOAL',subject:g.id,available:1,reward:{resources:g.resources,items:{[g.item]:g.count}},action:{type:'CLAIM_GOAL',goal:g.id}});
  for(const g of weeklyGoals(a,now).goals)if(g.available>0)rows.push({id:'weekly:'+g.id,group:'WEEKLY',subject:g.id,available:g.available,reward:{resources:g.resources,items:{[g.item]:g.count}},action:{type:'CLAIM_WEEKLY',goal:g.id}});
@@ -35,7 +38,7 @@ export const TITLES=[
 export type RoyalTitle=typeof TITLES[number]['id'];
 export function titleView(s:State){
  const counts=s.activities?.counts??{};
- const metrics:Record<string,number>={CASTLE:s.buildings.CASTLE,BUILD:counts.build??0,RESEARCH:counts.research??0,DELIVERY:Object.values(s.civic?.deliveries??{}).reduce((n,d)=>n+(d.completed??(d.status==='CLAIMED'?1:0)),0),EXPLORE:counts.explore??0,HERO:counts.hero??0,HERITAGE:Object.values(s.heritage??{}).reduce((n,v)=>n+v,0),ACADEMY:Object.values(s.academy??{}).reduce((n,v)=>n+v,0),SKINS:s.skins.filter(k=>k!=='DEFAULT').length,CHAPTERS:(s.royalChapters??[]).length};
+ const metrics:Record<string,number>={CASTLE:s.buildings.CASTLE,BUILD:counts.build??0,RESEARCH:counts.research??0,DELIVERY:Object.values(s.civic?.deliveries??{}).reduce((n,d)=>n+(d.completed??(d.status==='CLAIMED'?1:0)),0),EXPLORE:counts.explore??0,HERO:counts.hero??0,HERITAGE:basicHeritageTotal(s),ACADEMY:Object.values(s.academy??{}).reduce((n,v)=>n+v,0),SKINS:s.skins.filter(k=>k!=='DEFAULT').length,CHAPTERS:(s.royalChapters??[]).length};
  const entries=TITLES.map(t=>({...t,progress:metrics[t.metric],unlocked:metrics[t.metric]>=t.target}));
  const selected=entries.some(t=>t.id===s.royalTitle&&t.unlocked)?s.royalTitle!:'NONE';
  return {selected,entries,unlocked:entries.filter(t=>t.unlocked).length};
