@@ -274,3 +274,47 @@ export const donateAllianceProject=onCall(options,async request=>{
   });
  }catch(e){return allianceFailure(e);}
 });
+
+// Civilian timed-job assistance, limited per job across all alliances. No resource transfers.
+import {validId} from './alliance';
+import {emptyHelp,checkHelp,helpView,openHelp,applyHelp,validJobId} from './allianceHelp';
+function helpRef(tag:string){return allianceRef(tag).collection('cooperation').doc('help');}
+function helpTicket(uid:string,jobId:string){return stateRef(uid).collection('helpTickets').doc(createHash('sha256').update(jobId).digest('hex'));}
+async function helpContext(tx:Transaction,uid:string){
+ const id=allianceIdentity(uid),[player,link]=await Promise.all([tx.get(stateRef(uid)),tx.get(allianceLinkRef(id))]);
+ if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+ const tag=allianceLink(link).tag;if(!tag)throw Error('ALLIANCE_NOT_MEMBER');
+ const [g,b]=await Promise.all([tx.get(allianceRef(tag)),tx.get(helpRef(tag))]);
+ requireProjectMember(g,link,tag,id);
+ const guild=checkGuild(g.data() as Guild,tag),board=b.exists?checkHelp(b.data(),tag):emptyHelp(tag);
+ for(const e of board.entries)if(allianceIdentity(e.ownerUid)!==e.ownerId)throw Error('ALLIANCE_HELP_INTEGRITY');
+ return {id,player,tag,guild,board};
+}
+export const getAllianceHelp=onCall(options,async request=>{
+ const uid=guard(request.auth);object(request.data,[]);
+ try{return await db.runTransaction(async tx=>{const c=await helpContext(tx,uid),now=Date.now();return {tag:c.tag,serverTimeMs:now,selfId:c.id,requests:helpView(c.board,c.guild,c.id,now)};});}catch(e){return allianceFailure(e);}
+});
+export const requestAllianceHelp=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['jobId']);if(!validJobId(data.jobId))throw new HttpsError('invalid-argument','ALLIANCE_HELP_INVALID_JOB');const jobId=data.jobId;
+ try{return await db.runTransaction(async tx=>{
+  const c=await helpContext(tx,uid),ticket=helpTicket(uid,jobId),t=await tx.get(ticket),now=Date.now();
+  if(t.exists){const p=t.data()!;if(p.jobId!==jobId)throw Error('ALLIANCE_HELP_INTEGRITY');return {replayed:true,tag:p.tag,jobId};}
+  const s=readPlayer(c.player,now),job=s.jobs.find(j=>j.id===jobId);if(!job)throw Error('ALLIANCE_HELP_JOB_UNAVAILABLE');
+  const board=openHelp(c.board,c.guild,c.id,uid,job,now);tx.set(helpRef(c.tag),board);tx.create(ticket,{jobId,tag:c.tag,createdAtMs:now});return {replayed:false,tag:c.tag,jobId};
+ });}catch(e){return allianceFailure(e);}
+});
+export const giveAllianceHelp=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['ownerId','jobId']);if(!validId(data.ownerId)||!validJobId(data.jobId))throw new HttpsError('invalid-argument','ALLIANCE_HELP_INVALID_JOB');
+ try{return await db.runTransaction(async tx=>{
+  const c=await helpContext(tx,uid),now=Date.now(),e=c.board.entries.find(x=>x.ownerId===data.ownerId&&x.jobId===data.jobId);
+  if(!e||!c.guild.members.some(m=>m.id===e.ownerId&&m.joinedAtMs===e.joinedAtMs))throw Error('ALLIANCE_HELP_JOB_UNAVAILABLE');
+  if(e.ownerId===c.id)throw Error('ALLIANCE_HELP_SELF');
+  if(e.helpers.includes(c.id))return {replayed:true,reducedMs:0,jobId:e.jobId,helpCount:e.helpers.length};
+  const target=stateRef(e.ownerUid),[doc,link,r,m,t]=await Promise.all([tx.get(target),tx.get(allianceLinkRef(e.ownerId)),tx.get(realmRef()),tx.get(memberRef(e.ownerUid)),tx.get(helpTicket(e.ownerUid,e.jobId))]);
+  if(requiresSync(doc)||allianceLink(link).tag!==c.tag||!t.exists||t.data()?.tag!==c.tag||t.data()?.jobId!==e.jobId)throw Error('ALLIANCE_HELP_INTEGRITY');
+  const result=applyHelp(readPlayer(doc,now),e,c.id,now),state=assertPlayerIntegrity(result.state),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
+  const board=checkHelp({...c.board,entries:c.board.entries.map(x=>x.ownerId===e.ownerId?result.entry:x)},c.tag);
+  await recordEnrolledPalace(tx,e.ownerUid,now,plan,state);tx.set(target,state);tx.set(helpRef(c.tag),board);commitRealm(tx,e.ownerUid,plan);
+  return {replayed:false,reducedMs:result.reducedMs,jobId:e.jobId,helpCount:result.entry.helpers.length};
+ });}catch(e){return allianceFailure(e);}
+});
