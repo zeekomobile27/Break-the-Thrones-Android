@@ -167,9 +167,9 @@ test('caravanserai shortens only newly accepted trade deliveries and persists ol
 });
 console.log('5 additional civic heritage suites passed (v0.5.9).');
 test('all 28 heritage levels can be completed with correct gates and bounded effects',()=>{
- const {HERITAGE,heritageBonus}=require('../lib/heritage');let s=rich(),t=now;s.buildings.CASTLE=30;for(const k of Object.keys(s.research))s.research[k]=20;
- for(const project of Object.keys(HERITAGE)){for(let level=1;level<=4;level++){const v=derived(s,t).heritage.find(x=>x.id===project);assert.equal(v.eligible,true);s=act(s,{type:'BUILD_HERITAGE',project},t);t=s.jobs.find(j=>j.kind==='HERITAGE').endsAtMs;s=settle(s,t);assert.equal(s.heritage[project],level);}}
- assert.equal(Object.values(s.heritage).reduce((a,b)=>a+b,0),28);assert.equal(heritageBonus(s,'STORAGE'),40);assert.equal(heritageBonus(s,'TRADE'),16);assert.equal(derived(s,t).components.heritage,5600);assert(derived(s,t).heritage.every(x=>!x.eligible&&x.next===null));
+ const {BASIC_HERITAGE,heritageBonus}=require('../lib/heritage');let s=rich(),t=now;s.buildings.CASTLE=30;for(const k of Object.keys(s.research))s.research[k]=20;
+ for(const project of Object.keys(BASIC_HERITAGE)){for(let level=1;level<=4;level++){const v=derived(s,t).heritage.find(x=>x.id===project);assert.equal(v.eligible,true,`${project} level ${level}: ${JSON.stringify(v.blockers)}`);s=act(s,{type:'BUILD_HERITAGE',project},t);t=s.jobs.find(j=>j.kind==='HERITAGE').endsAtMs;s=settle(s,t);assert.equal(s.heritage[project],level);}}
+ assert.equal(Object.values(s.heritage).reduce((a,b)=>a+b,0),28);assert.equal(heritageBonus(s,'STORAGE'),40);assert.equal(heritageBonus(s,'TRADE'),16);assert.equal(derived(s,t).components.heritage,5600);assert(derived(s,t).heritage.filter(x=>Object.hasOwn(BASIC_HERITAGE,x.id)).every(x=>!x.eligible&&x.next===null));
 });
 // v0.5.10: the new chapters rely on existing persistent systems, not a second progression store.
 test('late royal chapters use completed civic levels, research, delivered contracts and prior chapter',()=>{
