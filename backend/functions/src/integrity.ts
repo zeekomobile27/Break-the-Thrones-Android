@@ -1,3 +1,5 @@
+import {checkCivic} from './civic';
+import {checkProvincePlayer} from './provinces';
 import {checkDaily} from './daily';
 import {checkTrials} from './trials';
 import {checkSeason} from './season';
@@ -139,6 +141,8 @@ export function assertPlayerIntegrity(s:State):State {
   }
  }
  for(const j of s.jobs)if(j.kind==='ROYAL_JOURNEY')requireField(journeyIds.has(j.id),'job.journey');
+ try{checkCivic(s);}catch{throw new IntegrityError('civic');}
+ try{checkProvincePlayer(s);}catch{throw new IntegrityError('province');}
  try{checkTrials(s);}catch{throw new IntegrityError('trials');}
  try{checkDaily(s.activities?.daily,s.activities?.counts);}catch{throw new IntegrityError('activities.daily');}
  return s;

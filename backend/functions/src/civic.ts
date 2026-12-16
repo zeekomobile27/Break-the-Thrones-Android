@@ -55,3 +55,53 @@ export function deliveryGift(s:State,id:string,now:number):Gift{const d=get(s).d
 export function enroll(s:State,id:string){const c=campaignById(id);requireRule(c,'INVALID_CAMPAIGN');requireRule(s.buildings.CASTLE>=c.castle,'CAMPAIGN_LOCKED');const state=mutable(s);requireRule(!state.enrollments[id],'CAMPAIGN_ALREADY_STARTED');state.enrollments[id]={campaign:structuredClone(c),baseline:counter(s,c.counter),claimed:[]};}
 export function campaignGift(s:State,id:string,tier:number):Gift{const e=get(s).enrollments[id];requireRule(e,'CAMPAIGN_NOT_STARTED');const m=e.campaign.milestones[tier-1];requireRule(m,'INVALID_TIER');requireRule(!e.claimed.includes(tier),'ALREADY_CLAIMED');requireRule(tier===1||e.claimed.includes(tier-1),'CAMPAIGN_PREVIOUS_REQUIRED');requireRule(counter(s,e.campaign.counter)-e.baseline>=m.target,'CAMPAIGN_NOT_READY');e.claimed.push(tier);return m.reward;}
 export function civicView(s:State,now:number){const c=get(s);return {deliveryLimit:limit(s),activeDeliveries:activeCount(s),offers:[...OFFERS,...Object.values(c.deliveries).map(d=>d.offer).filter(o=>!offerById(o.id))].map(o=>{const d=c.deliveries[o.id],offer=d?.offer??o;const job=d&&s.jobs.find(j=>j.id===d.jobId&&j.kind==='CIVIC_DELIVERY');const nextAt=d?.status==='CLAIMED'&&offer.repeatMs?(d.lastClaimMs??0)+offer.repeatMs:0;const open=!d||(d.status==='CLAIMED'&&!!offer.repeatMs&&now>=nextAt);const blockers:string[]=[];if(!open)blockers.push(d?.status==='CLAIMED'&&offer.repeatMs?'COOLDOWN':'NOT_OPEN');if(s.buildings.CASTLE<o.castle)blockers.push('CASTLE');if(o.previous&&c.deliveries[o.previous]?.status!=='CLAIMED')blockers.push('PREVIOUS');if(activeCount(s)>=limit(s))blockers.push('QUEUE');for(const k of ['wheat','iron','gold'] as const)if(s.resources[k]<o.cost[k])blockers.push(k);return {...offer,effectiveDurationMs:job?job.endsAtMs-job.startsAtMs:deliveryDuration(s,offer.durationMs),blockers,affordable:['wheat','iron','gold'].every(k=>s.resources[k as keyof Resources]>=o.cost[k as keyof Resources]),status:open?'OPEN':d?.status==='CLAIMED'&&offer.repeatMs?'COOLDOWN':d?.status??'OPEN',completed:d?.completed??(d?.status==='CLAIMED'?1:0),nextAtMs:nextAt,eligible:open&&s.buildings.CASTLE>=o.castle&&(!o.previous||c.deliveries[o.previous]?.status==='CLAIMED')&&activeCount(s)<limit(s),endsAtMs:job?.endsAtMs??0};}),campaigns:[...CAMPAIGNS,...Object.values(c.enrollments).map(e=>e.campaign).filter(o=>!campaignById(o.id))].map(catalog=>{const e=c.enrollments[catalog.id],campaign=e?.campaign??catalog;const progress=e?Math.max(0,counter(s,campaign.counter)-e.baseline):0;return {...campaign,started:!!e,eligible:!e&&s.buildings.CASTLE>=campaign.castle,progress,milestones:campaign.milestones.map((m,i)=>({...m,tier:i+1,claimed:!!e?.claimed.includes(i+1),ready:!!e&&!e.claimed.includes(i+1)&&(i===0||e.claimed.includes(i))&&progress>=m.target}))};})};}
+
+// Archive accepted definitions independently of the active offer list. Future versions must
+// retain the old definitions rather than replacing them. These are snapshots, never client data.
+const archivedOffers:readonly Offer[]=structuredClone(OFFERS);
+const archivedCampaigns:readonly Campaign[]=structuredClone(CAMPAIGNS);
+// Validate the V1 catalog snapshots and their accounting links without rewriting legacy saves.
+// Future versions must register an archived definition before accepting their persisted records.
+const civicMap=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x);
+const civicInt=(x:unknown,min=0,max=Number.MAX_SAFE_INTEGER):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=min&&x<=max;
+function sameCatalog(a:unknown,b:unknown):boolean{
+ if(a===b)return true;
+ if(Array.isArray(a)||Array.isArray(b))return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>sameCatalog(v,b[i]));
+ if(!civicMap(a)||!civicMap(b))return false;
+ return Object.keys(a).length===Object.keys(b).length&&Object.keys(b).every(k=>Object.hasOwn(a,k)&&sameCatalog(a[k],b[k]));
+}
+export function checkCivic(s:State){
+ const c=s.civic,jobs=s.jobs.filter(j=>j.kind==='CIVIC_DELIVERY'),ids=new Set<string>();
+ const need=(ok:unknown):void=>{if(!ok)throw Error('CIVIC_INTEGRITY');};
+ if(c===undefined){need(jobs.length===0);return;}
+ requireRule(civicMap(c)&&Object.keys(c).length===2&&civicMap(c.deliveries)&&civicMap(c.enrollments),'CIVIC_INTEGRITY');
+ need(Object.keys(c.deliveries).length<=archivedOffers.length&&Object.keys(c.enrollments).length<=archivedCampaigns.length);
+ let active=0;
+ for(const [id,d] of Object.entries(c.deliveries)){
+  const o=archivedOffers.find(x=>x.id===id&&x.version===d?.offer?.version);requireRule(o&&civicMap(d)&&sameCatalog(d.offer,o)&&typeof d.jobId==='string'&&d.jobId.length>0&&d.jobId.length<=128&&!ids.has(d.jobId)&&['ACTIVE','READY','CLAIMED'].includes(d.status),'CIVIC_INTEGRITY');
+  ids.add(d.jobId);need(s.buildings.CASTLE>=o.castle&&(!o.previous||c.deliveries[o.previous]?.status==='CLAIMED'));
+  const completed=d.completed??(d.status==='CLAIMED'?1:0);need(civicInt(completed,0,o.repeatMs?Number.MAX_SAFE_INTEGER:1));
+  const job=jobs.find(j=>j.id===d.jobId);
+  if(d.status==='ACTIVE'){
+   active++;requireRule(job&&job.target===id&&job.amount===1&&sameCatalog(job.cost,o.cost),'CIVIC_INTEGRITY');
+   const ms=job.endsAtMs-job.startsAtMs;need(ms>=deliveryDuration(s,o.durationMs)&&ms<=o.durationMs&&ms%1000===0);
+  }else need(!job);
+  if(d.status==='CLAIMED'){
+   need(completed>=1&&d.prior===undefined&&(d.lastClaimMs===undefined||civicInt(d.lastClaimMs)));
+  }else{
+   need(d.lastClaimMs===undefined);
+   if(d.prior){
+    const prior=d.prior;need(!!o.repeatMs&&sameCatalog(prior.offer,o)&&typeof prior.jobId==='string'&&prior.jobId.length>0&&prior.jobId!==d.jobId&&civicInt(prior.completed,1)&&prior.completed===completed&&civicInt(prior.lastClaimMs));
+    if(job)need(job.startsAtMs>=prior.lastClaimMs+o.repeatMs!);
+   }else need(completed===0);
+  }
+  // Logs are bounded: a retained completion must correspond, but older legitimate mail can outlive logs.
+  const log=s.completionLog.find(j=>j.id===d.jobId);if(log)need(d.status!=='ACTIVE'&&log.kind==='CIVIC_DELIVERY'&&log.target===id&&(d.lastClaimMs===undefined||d.lastClaimMs>=log.atMs));
+ }
+ need(active===jobs.length&&active<=limit(s));
+ for(const j of jobs)need(c.deliveries[j.target]?.jobId===j.id&&c.deliveries[j.target].status==='ACTIVE');
+ for(const [id,e] of Object.entries(c.enrollments)){
+  const campaign=archivedCampaigns.find(x=>x.id===id&&x.version===e?.campaign?.version);requireRule(campaign&&civicMap(e)&&sameCatalog(e.campaign,campaign)&&s.buildings.CASTLE>=campaign.castle&&civicInt(e.baseline,0,counter(s,campaign.counter))&&Array.isArray(e.claimed)&&e.claimed.length<=campaign.milestones.length,'CIVIC_INTEGRITY');
+  for(const [i,tier] of e.claimed.entries())need(tier===i+1&&counter(s,campaign.counter)-e.baseline>=campaign.milestones[i].target);
+ }
+}

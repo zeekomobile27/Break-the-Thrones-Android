@@ -1,3 +1,4 @@
+import {provinceAt,provinceBounds} from './provinces';
 // Shared world sector reads. No client-supplied world state, no public player identity.
 import type {State} from './engine';
 import {REALM,CHUNK_SIZE,WORLD_SIZE,validChunk,validCoord,tileKey,reserved,nodes,resourceSite,activeExpeditions,caravanFleetView,type Home} from './world';
@@ -41,8 +42,9 @@ export function sectorPage(query:SectorQuery,rows:{id:string;data:unknown}[]){
 // Projection is read-only at the common server instant; the persisted revision is the action token.
 export function sectorView(query:SectorQuery,rows:{id:string;data:unknown}[],state:State,persistedRevision:number,now:number){
  if(!state.home)return fail('JOIN_WORLD_REQUIRED');
- const home=state.home,page=sectorPage(query,rows);
- return {realm:REALM,cx:query.cx,cy:query.cy,bounds:sectorBounds(query.cx,query.cy),home:{...home},playerRevision:persistedRevision,serverTimeMs:now,
+ const home=state.home,page=sectorPage(query,rows),bounds=sectorBounds(query.cx,query.cy);
+ const regions=[...new Set([provinceAt(bounds.minX,bounds.minY),provinceAt(bounds.minX,bounds.maxY),provinceAt(bounds.maxX,bounds.minY),provinceAt(bounds.maxX,bounds.maxY)])].sort((a,b)=>a-b).map(region=>({region,...provinceBounds(region)}));
+ return {realm:REALM,cx:query.cx,cy:query.cy,bounds,regions,homeProvince:provinceAt(home.x,home.y),home:{...home},playerRevision:persistedRevision,serverTimeMs:now,
   ...page,nodes:nodes(query.cx,query.cy).map(n=>resourceSite(home,n,state.buildings.CASTLE,state.heritage?.CARAVANSERAI??0)),
   balance:{...state.resources},fleet:caravanFleetView(state),active:activeExpeditions(state),history:state.expeditionHistory??[]};
 }

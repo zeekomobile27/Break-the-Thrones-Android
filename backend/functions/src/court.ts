@@ -1,3 +1,6 @@
+import {dailyView} from './daily';
+import {TRIALS,trials} from './trials';
+import {localProvince,provinceView} from './provinces';
 import {seasonView} from './season';
 import {charterView} from './charters';
 import {basicHeritageTotal} from './heritage';
@@ -16,6 +19,13 @@ export function courtRewards(s:State,now:number){
  const rows:Entitlement[]=[];
  for(const c of charterView(s).entries)if(c.ready)rows.push({id:'charter:'+c.id,group:'CHARTER',subject:c.id,available:1,reward:c.reward,action:{type:'CLAIM_CHARTER',charter:c.id}});
  const a=s.activities??freshActivities();
+ for(const task of dailyView(a,now).tasks)if(task.available>0)rows.push({id:'daily:'+task.id,group:'DAILY',subject:task.id,available:task.available,reward:task.reward,action:{type:'CLAIM_DAILY',task:task.id,claimNumber:task.claimNumber}});
+ for(const stage of TRIALS)if(trials(s).earned[stage.id]&&!trials(s).earned[stage.id].claimed)rows.push({id:'banner:'+stage.id,group:'BANNER',subject:stage.id,available:1,reward:stage.reward,action:{type:'CLAIM_BANNER_TRIAL',stage:stage.id}});
+ if(s.home&&s.sharedRealmPoints===undefined&&s.province?.mode==='PERSONAL'){
+  const l=localProvince(s)!;
+  for(const w of provinceView(s,l,now).works)for(const t of w.stages)if(t.canClaim)rows.push({id:'province:'+w.id+':'+t.tier,group:'PROVINCE',subject:w.id,tier:t.tier,available:1,reward:t.reward,action:{type:'CLAIM_LOCAL_PROVINCE',work:w.id,tier:t.tier}});
+ }
+
  for(const g of goals(a))if(!g.claimed&&g.progress>=g.target)rows.push({id:'goal:'+g.id,group:'GOAL',subject:g.id,available:1,reward:{resources:g.resources,items:{[g.item]:g.count}},action:{type:'CLAIM_GOAL',goal:g.id}});
  for(const g of weeklyGoals(a,now).goals)if(g.available>0)rows.push({id:'weekly:'+g.id,group:'WEEKLY',subject:g.id,available:g.available,reward:{resources:g.resources,items:{[g.item]:g.count}},action:{type:'CLAIM_WEEKLY',goal:g.id}});
  for(const [id,m] of Object.entries(MILESTONES))if(s.buildings.CASTLE>=m.castle&&!(s.claimedMilestones??[]).includes(id as keyof typeof MILESTONES))rows.push({id:'castle:'+id,group:'CASTLE',subject:id,available:1,reward:{resources:empty(),items:{[m.item]:m.count},hero:m.hero,shards:m.shards},action:{type:'CLAIM_MILESTONE',milestone:id}});
