@@ -50,6 +50,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var sectorChoice: SectorRequest? = null
     private var world: SharedSectorSnapshot? = null
     private var worldPose: WorldCameraPose? = null
+    private var worldProvinceBorders=false
     private val sectorPages = mutableListOf<String?>()
     private var showTripHistory = false
     private var kingdomSection = 0
@@ -62,9 +63,13 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var civicSection=0
     private var operationSection=0
     private var palace: JSONObject? = null
+    private var province: JSONObject? = null
+    private var provinceRegion: Int? = null
+    private var provinceWorkIndex=0
+    private var provinceShowPersonal=false
     private class AcceptedRefreshError(cause: Throwable) : java.io.IOException("ACCEPTED_REFRESH_FAILED", cause)
-    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean)
-    private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?)
+    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?)
+    private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?)
     private val timerLabels = mutableListOf<Triple<TextView, Long, String>>()
     private val phaseLabels = mutableListOf<Pair<TextView, CaravanTimeline>>()
     private val tick = object : Runnable {
@@ -113,7 +118,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         existing.openProfile()
         return existing
     }
-    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0)
+    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion)
     private fun capture(g: EmulatorStrategyGateway, request: Fetch): ViewData {
         val snap = g.sync()
         val dash = g.allianceDashboard()
@@ -126,11 +131,14 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
         } else null
         return ViewData(dash, snap, if(request.listing)g.allianceDirectory(request.query,request.after)else null, request.tag?.let{g.alliance(it)},
-            sector, if(request.palace)g.palace().getJSONObject("palace")else null)
+            sector, if(request.palace)g.palace().getJSONObject("palace") else null,
+            if(request.provinces)g.province(request.region?:home?.let{it.getInt("y")/250*4+it.getInt("x")/250}?:0).also {
+                if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+            } else null)
     }
     private fun accept(v: ViewData) {
         data = v.dashboard; profile = v.snapshot
-        directory = v.directory; detail = v.detail; world = v.sector; palace = v.palace
+        directory = v.directory; detail = v.detail; world = v.sector; palace = v.palace; province=v.province
         pending = false
     }
     private fun failure(e: Throwable): String {
@@ -150,6 +158,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason.startsWith("BUILDING_REQUIREMENT:") -> t("يلزم تطوير ", "Upgrade required: ") + buildingName(reason.split(":").getOrElse(1){""}) + " " + reason.split(":").getOrElse(2){""}
             reason == "ALLIANCE_HELP_JOB_UNAVAILABLE" -> t("العمل لم يعد متاحًا للمساعدة.", "This work is no longer eligible for help.")
             reason == "ALLIANCE_HELP_LIMIT" -> t("بلغ العمل حد المساعدات.", "Help limit reached.")
+            reason.startsWith("PROVINCE_") -> t("تعذر اعتماد العمل الإقليمي. حدّث اللوحة وتحقق من الشروط.","Regional work could not be accepted. Refresh and check requirements.")
             reason == "WORLD_CELL_INTEGRITY" -> t("سجل الموقع غير سليم. لم يُعد تخصيص القلعة أو تعديل حفظك.", "World location record is inconsistent. Your castle and save were not reset.")
             reason == "NODE_UNAVAILABLE" -> t("الموقع خارج نطاق القافلة.", "Site is outside caravan range.")
             reason == "EXPEDITION_ACTIVE" -> t("جميع خانات القوافل مشغولة.", "All caravan slots are occupied.")
@@ -180,7 +189,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     if (live) {
                         busy = false; pending = unresolved; status = failure(e)
                         // Never allow modifying from a potentially stale view after any failed request.
-                        data = null; profile = null; detail = null; directory = null; world = null; palace = null; render()
+                        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; render()
                     }
                 }
             }
@@ -211,8 +220,8 @@ class SharedAllianceActivity : AppCompatActivity() {
                 main.post {
                     if (live) {
                         slot = next; tab = 0; prefix = ""; cursor = null; previousPages.clear(); data = null
-                        profile = null; detail = null; directory = null; world = null; palace = null
-                        sectorChoice = null; worldPose = null; sectorPages.clear(); kingdomSection = 0; workSection = 0; armySection=0; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; showTripHistory = false
+                        profile = null; detail = null; directory = null; world = null; palace = null; province=null
+                        sectorChoice = null; worldPose = null; sectorPages.clear(); kingdomSection = 0; workSection = 0; armySection=0; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false; showTripHistory = false
                         pending = false; busy = false; refresh()
                     }
                 }
@@ -342,7 +351,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private fun buildingArt(k: String) = when(k) { "CASTLE" -> R.drawable.btt_art_castle; "FARM_1" -> R.drawable.btt_art_wheat_farm; "MINE_1" -> R.drawable.btt_art_iron_mine; "GOLD_1" -> R.drawable.btt_art_gold_mine; "BARRACKS_1" -> R.drawable.btt_art_infantry; "BARRACKS_2" -> R.drawable.btt_art_cavalry; "ARCHERY_RANGE" -> R.drawable.btt_art_archery; "ROYAL_CAMP" -> R.drawable.btt_art_camp; "CARAVANSERAI", "GRAND_BAZAAR" -> R.drawable.btt_art_caravan; "LIBRARY", "OBSERVATORY" -> R.drawable.btt_art_academy; else -> R.drawable.btt_art_hospital }
     private fun uiError(e: Exception) {
         android.util.Log.e("BTTSharedAlliance", "Shared preview UI", e)
-        data = null; profile = null; detail = null; directory = null; world = null; palace = null
+        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null
         status = t("تعذر عرض البيانات. حدّث اللوحة دون إعادة العملية.", "Could not display data. Refresh the board without repeating the action.")
         render()
     }
@@ -351,7 +360,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         try { renderContent() } catch (e: Exception) {
             // Known contract failures should not crash the preview or erase a saved request.
             android.util.Log.e("BTTSharedAlliance", "Render shared preview", e)
-            data = null; profile = null; detail = null; directory = null; world = null; palace = null
+            data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null
             timerLabels.clear(); phaseLabels.clear(); screen.removeAllViews()
             line(screen, t("تعذر عرض البيانات.", "Unable to display data."), true)
             button(screen, if (pending) t("إعادة الطلب المحفوظ", "Retry saved request") else t("تحديث", "Refresh")) { if (pending) retry() else refresh() }
@@ -928,6 +937,28 @@ class SharedAllianceActivity : AppCompatActivity() {
         val options=row(body)
         for((index,title) in listOf(t("يومية","Daily"),t("أسبوعية","Weekly"),t("دائمة","Goals"),t("مواثيق","Charters")).withIndex())
             button(options,title,selected=progressSection==index){progressSection=index;render()}
+        button(body,t("خزانة الاستحقاقات","Reward treasury"),selected=progressSection==4){progressSection=4;render()}
+        if(progressSection==4){
+            val court=snap.derived.optJSONObject("courtRewards")?:return
+            val summary=card(body,t("خزانة الاستحقاقات","Reward treasury"),R.drawable.btt_art_treasury,t("المتاحة","Available")+" "+court.optLong("count"))
+            line(summary,t("استلام المكافأة من مصدرها الأصلي؛ للأقاليم المشتركة سجلها الخاص.","Claims use the original source; shared provinces have their own board."))
+            for(r in objects(court,"entries")){
+                val group=r.getString("group");val id=r.getString("subject");val name=when(group){
+                    "DAILY","GOAL","WEEKLY"->missionLabel(id)
+                    "BANNER"->trialName(id)
+                    "TRADE","CAMPAIGN"->civicTitle(id)
+                    "SEASON"->seasonName(id)
+                    "CASTLE"->buildingName("CASTLE")+" "+id.substringAfterLast('_')
+                    "LETTER"->expeditionSite(id)
+                    "CHARTER"->t("ميثاق","Charter")+" "+id.substringAfterLast('_')
+                    else->t("فصل ملكي","Royal chapter")+" "+id.substringAfterLast('_')
+                }
+                val c=card(body,name,R.drawable.btt_art_treasury,t("استحقاقات","Entitlements")+" "+r.getLong("available"))
+                gift(c,r.getJSONObject("reward"))
+                button(c,t("استلام واحدة","Claim one")){quote(r.getJSONObject("action"),name)}
+            }
+            return
+        }
         if(progressSection==3){
             val ch=snap.derived.optJSONObject("charters")?:return
             for(e in objects(ch,"entries")){
@@ -1141,9 +1172,13 @@ class SharedAllianceActivity : AppCompatActivity() {
             }else current.objects("nodes").firstOrNull{it.optString("id")==id}?.let{nodeOptions(current,it)}
         }
         map.restoreCamera(worldPose,null){pose,_->worldPose=pose}
+        map.setProvinceBorders(worldProvinceBorders)
         map.contentDescription=t("خريطة القطاع التاريخية","Historical sector map")
         map.onCaravanClick{id->current.objects("active").firstOrNull{it.optString("id")==id}?.let{tripOptions(current,it)}}
         body.addView(map,LinearLayout.LayoutParams(-1,dp(280)).apply{setMargins(0,dp(5),0,dp(5))})
+        button(body,if(worldProvinceBorders) t("إخفاء حدود الأقاليم","Hide province borders") else t("إظهار حدود الأقاليم","Show province borders")){worldProvinceBorders=!worldProvinceBorders;map.setProvinceBorders(worldProvinceBorders);render()}
+        val regionRows=objects(json,"regions")
+        for(r in regionRows)button(body,ProvincePresentation.region(r.getInt("region"))){openProvince(r.getInt("region"))}
         val mapTools=row(body)
         button(mapTools,"−"){map.changeZoom(.8f)}
         button(mapTools,"+"){map.changeZoom(1.25f)}
@@ -1236,7 +1271,89 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(options,t("ديوان القصر","Palace"),selected=kingdomSection==0){kingdomSection=0;refresh()}
         button(options,t("المواسم","Seasons"),selected=kingdomSection==1){kingdomSection=1;render()}
         button(options,t("التقدم","Progress"),selected=kingdomSection==2){kingdomSection=2;render()}
-        when(kingdomSection){0->palaceBoard();1->seasonBoard();2->profile?.let{progressBoard(it)}}
+        button(body,t("الأقاليم","Provinces"),selected=kingdomSection==3){kingdomSection=3;refresh()}
+        when(kingdomSection){0->palaceBoard();1->seasonBoard();2->profile?.let{progressBoard(it)};3->provinceBoard()}
+    }
+    private fun openProvince(id:Int){
+        if(id !in 0..15)return
+        provinceRegion=id;tab=7;kingdomSection=3;provinceWorkIndex=0;refresh()
+    }
+    private fun provinceBoard(){
+        val p=province ?: run{button(body,t("تحميل الأقاليم","Load provinces")){refresh()};return}
+        val region=p.getInt("region");val bounds=p.getJSONObject("bounds")
+        val head=card(body,ProvincePresentation.region(region),R.drawable.btt_art_world,
+            coordinateText(bounds.getInt("minX"),bounds.getInt("minY"))+" – "+coordinateText(bounds.getInt("maxX"),bounds.getInt("maxY")))
+        line(head,t("مشاريع مشتركة؛ لكل لاعب مساهمة واحدة في المرحلة على مستوى العالم.","Shared works; one contribution per player per stage across the world."))
+        val tools=row(head)
+        button(tools,t("الأقاليم","Provinces")){
+            chooseArmy(t("اختر إقليمًا","Choose province"),(0..15).map{ProvincePresentation.region(it)}){openProvince(it)}
+        }
+        button(tools,t("إقليم قلعتي","Home province"),!p.isNull("home")){openProvince(p.getInt("home"))}
+        button(tools,t("عرض الخريطة","View map"),!p.isNull("home")){
+            val x=(bounds.getInt("minX")+bounds.getInt("maxX"))/2
+            val y=(bounds.getInt("minY")+bounds.getInt("maxY"))/2
+            tab=6;goSector(x/32,y/32,WorldCameraPose(x.toFloat(),y.toFloat(),1f))
+        }
+        if(p.isNull("home"))button(head,t("انضم إلى العالم أولًا","Join world first")){tab=6;refresh()}
+        val works=objects(p,"works")
+        if(works.isEmpty())return
+        val index=provinceWorkIndex.coerceIn(works.indices)
+        for(group in works.chunked(2)){
+            val nav=row(body)
+            for(w in group){val i=works.indexOf(w);button(nav,ProvincePresentation.work(w.getString("id")),selected=index==i){provinceWorkIndex=i;provinceShowPersonal=false;render()}}
+        }
+        val personal=objects(p,"participations")
+        button(body,t("مساهماتي في جميع الأقاليم","My contributions across provinces")+" • "+personal.size,selected=provinceShowPersonal){provinceShowPersonal=!provinceShowPersonal;render()}
+        if(provinceShowPersonal){
+            if(personal.isEmpty())line(body,t("لم تسجل مساهمات بعد.","No contributions yet."))
+            for(e in personal){
+                val id=e.getString("work");val c=card(body,ProvincePresentation.work(id)+" • "+e.getInt("tier"),ProvincePresentation.art(id),ProvincePresentation.region(e.getInt("region")))
+                line(c,if(e.isNull("claimedAtMs"))t("بانتظار الاستحقاق أو الاستلام","Pending completion or claim") else t("مستلمة","Claimed"))
+                button(c,t("فتح الإقليم والمرحلة","Open province and stage")){
+                    provinceRegion=e.getInt("region");provinceWorkIndex=works.indexOfFirst{it.getString("id")==id}.coerceAtLeast(0);provinceShowPersonal=false;refresh()
+                }
+            };return
+        }
+        val w=works[index];val work=w.getString("id")
+        val intro=card(body,ProvincePresentation.work(work),ProvincePresentation.art(work),ProvincePresentation.property(w.getString("property")))
+        line(intro,t("كل استحقاق مستلم يضيف 1% دائمًا، بحد أقصى 4% لهذا المسار.","Each claimed stage adds 1% permanently, up to 4% for this track."))
+        for(st in objects(w,"stages")){
+            val phase=st.getString("phase");val tier=st.getInt("tier");val end=st.getLong("readyAtMs")
+            val c=card(body,t("المرحلة","Stage")+" $tier",ProvincePresentation.art(work),ProvincePresentation.phase(phase),if(phase=="BUILDING")end else null)
+            val count=st.getLong("fundedOrders");val target=st.getLong("target")
+            line(c,t("المساهمات","Contributions")+" $count/$target");meter(c,count,target)
+            line(c,buildingName("CASTLE")+" "+st.getInt("castle")+" • "+t("المملكة","Realm")+" "+st.getInt("realm"))
+            val progress=st.getLong("activityProgress");val required=st.getLong("activity")
+            line(c,ProvincePresentation.activity(w.getString("counter"))+" "+minOf(progress,required)+"/"+required);meter(c,progress,required)
+            line(c,t("مؤونة المساهمة","Contribution supplies")+" "+amounts(st.getJSONObject("cost")))
+            line(c,t("مدة الإنشاء بعد اكتمال المساهمات","Construction after contributions fill")+" "+duration(st.getLong("durationMs")))
+            gift(c,st.getJSONObject("reward"))
+            val own=st.optJSONObject("own")
+            if(own!=null){
+                if(own.getInt("region")!=region){line(c,t("مساهمتك في إقليم آخر","Your contribution is in another province")+" • "+ProvincePresentation.region(own.getInt("region")));button(c,t("فتح إقليمي","Open my province")){provinceRegion=own.getInt("region");refresh()}}
+                else if(!own.isNull("claimedAtMs"))line(c,t("المكافأة مستلمة والخاصية مفعلة.","Reward claimed; property active."))
+                else button(c,t("استلام الاستحقاق","Claim entitlement"),st.getBoolean("canClaim")){quoteProvince(p,work,tier,"CLAIM")}
+            } else {
+                val b=st.getJSONArray("blockers")
+                for(i in 0 until b.length())line(c,ProvincePresentation.blocker(b.getString(i)))
+                button(c,t("معاينة المساهمة","Preview contribution"),st.getBoolean("canPledge")){quoteProvince(p,work,tier,"PLEDGE")}
+            }
+            if(phase=="BUILDING")button(c,t("تحديث حالة الإنشاء","Refresh construction")){refresh()}
+        }
+    }
+    private fun quoteProvince(p:JSONObject,work:String,tier:Int,type:String){
+        val command=JSONObject().put("type",type).put("region",p.getInt("region")).put("work",work).put("tier",tier)
+        val revision=p.getLong("playerRevision");val provinceRevision=p.getLong("revision")
+        run(t("جارٍ حساب العملية…","Calculating work…"),{it.previewProvince(command,revision,provinceRevision)}){q->
+            render()
+            val body=amounts(q.getJSONObject("balanceDelta"))
+            val items=q.optJSONObject("itemDelta")
+            val details=if(items!=null)items.keys().asSequence().joinToString("\n"){itemName(it)+" "+items.getLong(it)} else ""
+            val note=if(type=="PLEDGE")t("مساهمة نهائية من موارد اللعبة. يبدأ الإنشاء بعد اكتمال العدد المشترك ولا موعد لانتهاء الاستحقاق.","Final virtual contribution. Construction starts when the shared target is filled; earned entitlement does not expire.") else t("تُمنح المكافأة والخاصية مرة واحدة فقط.","Receive the reward and permanent property once.")
+            confirm(ProvincePresentation.work(work)+" • "+tier,body+"\n"+details+"\n"+note){
+                mutation(t("تم اعتماد العمل الإقليمي.","Regional work accepted.")){it.provinceAction(command,revision,provinceRevision)}
+            }
+        }
     }
     private fun palaceBoard() {
         val p=palace ?: run{button(body,t("تحميل حالة القصر","Load palace")){refresh()};return}
