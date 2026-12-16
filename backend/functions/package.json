@@ -30,7 +30,9 @@
     "check:projects": "npm run check:alliance && tsc src/allianceProjects.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-projects37.cjs && node scripts/check-projects-api37.cjs",
     "demo:projects": "node scripts/demo-projects37.cjs",
     "check:help": "npm run check:projects && node scripts/check-help38.cjs && node scripts/check-help-api38.cjs",
-    "demo:help": "node scripts/demo-help38.cjs"
+    "demo:help": "node scripts/demo-help38.cjs",
+    "check:dashboard": "npm run check:help && node scripts/check-dashboard39.cjs",
+    "demo:dashboard": "node scripts/demo-dashboard39.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
