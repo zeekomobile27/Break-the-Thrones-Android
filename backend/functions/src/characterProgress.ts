@@ -1,5 +1,5 @@
 import {HERO_SHARDS, SKINS, type Skin} from './catalog';
-import {contribution, realmLevel} from './realm';
+import {realmLevelForState} from './realm';
 import type {State} from './engine';
 // Fixed progression thresholds for all players. Personal realm is preview-only.
 const HERO_CASTLE=[1,1,1,8,12,16,22,26,18,30];
@@ -11,7 +11,7 @@ const GEAR_REALM=[1,3,10,15];
 const FORGE=[1,2,4,6];
 const SKIN_CASTLE:Record<Skin,number>={DEFAULT:1,AMETHYST:1,EMERALD:8,INFERNO:12,LUNAR:18,COSMIC:25};
 const SKIN_REALM:Record<Skin,number>={DEFAULT:1,AMETHYST:1,EMERALD:5,INFERNO:10,LUNAR:15,COSMIC:20};
-export function progressionGate(s:State,castle:number,realm:number){const currentCastle=s.buildings.CASTLE,currentRealm=realmLevel(contribution(s));return {castle,realm,currentCastle,currentRealm,met:currentCastle>=castle&&currentRealm>=realm};}
+export function progressionGate(s:State,castle:number,realm:number){const currentCastle=s.buildings.CASTLE,currentRealm=realmLevelForState(s);return {castle,realm,currentCastle,currentRealm,met:currentCastle>=castle&&currentRealm>=realm};}
 export function heroGate(s:State,id:number){return progressionGate(s,HERO_CASTLE[id-1],HERO_REALM[id-1]);}
 export function heroLevelCap(s:State,id:number){const h=s.heroes[String(id)];return Math.min(100,Math.max(10,s.buildings.CASTLE*4),20*Math.max(1,h.stars));}
 export function starTerms(s:State,id:number){const h=s.heroes[String(id)],index=h.stars-1;if(index<0||index>=5)return null;const level=STAR_LEVEL[index],castle=STAR_CASTLE[index],shards=HERO_SHARDS[id-1]*h.stars;return {level,castle,shards,met:h.level>=level&&s.buildings.CASTLE>=castle&&h.shards>=shards};}
