@@ -51,6 +51,25 @@ internal open class WorldSceneView(
     private fun inSharedSector(point:WorldPoint):Boolean = sharedSector?.let{point.x in (it.minX-.5f)..(it.maxX+.5f)&&point.y in (it.minY-.5f)..(it.maxY+.5f)} ?: true
     private val renderHome=inSharedSector(home)
     private var ambientEnabled=true
+    private var provinceBorders=false
+    private val provincePaint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color=0xCC74512B.toInt();style=Paint.Style.STROKE
+        strokeWidth=resources.displayMetrics.density*1.5f
+        pathEffect=android.graphics.DashPathEffect(floatArrayOf(resources.displayMetrics.density*6f,resources.displayMetrics.density*4f),0f)
+    }
+    fun setProvinceBorders(enabled:Boolean){provinceBorders=enabled;invalidate()}
+    private fun drawProvinceBorders(canvas:Canvas){
+        if(!provinceBorders)return
+        val projection=projection()
+        val area=sharedSector?:bounds
+        val left=area.minX-.5f;val right=area.maxX+.5f;val top=area.minY-.5f;val bottom=area.maxY+.5f
+        // Project boundaries through exactly the existing camera transform, never a second scale.
+        for(i in 1..3){
+            val v=i*250f-.5f
+            if(v>=left&&v<=right){val a=projection.screen(v,top);val b=projection.screen(v,bottom);canvas.drawLine(a.x,a.y,b.x,b.y,provincePaint)}
+            if(v>=top&&v<=bottom){val a=projection.screen(left,v);val b=projection.screen(right,v);canvas.drawLine(a.x,a.y,b.x,b.y,provincePaint)}
+        }
+    }
     private var glide:CameraGlide?=null
     private var flocks=emptyList<DesertFlock>()
     private var follow=false
@@ -307,6 +326,7 @@ internal open class WorldSceneView(
             p.color=0xFFDCB57C.toInt();p.style=Paint.Style.STROKE;p.strokeWidth=density
             canvas.drawRect(a.x,a.y,b.x,b.y,p);p.style=Paint.Style.FILL
         }
+        drawProvinceBorders(canvas)
         for((bitmap,box) in groundDetails)drawSprite(canvas,bitmap,box)
         val now=clock()
         val carts=renderCarts(now)
