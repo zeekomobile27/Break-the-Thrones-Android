@@ -72,8 +72,17 @@ class BackendSmokeRunner : Instrumentation() {
                     first.execute(fields.put("type", kind))
                 act("CLAIM_SUPPLY")
                 act("TRAIN", JSONObject().put("troop", "INFANTRY").put("tier", 1).put("amount", 10))
+                check(requireNotNull(first.snapshot()).derived.getJSONObject("military").getJSONObject("totals").getInt("training") == 10)
+                check(second.sync().derived.getJSONObject("military").getJSONObject("totals").getInt("training") == 0)
                 val job = requireNotNull(first.snapshot()).state.getJSONArray("jobs").getJSONObject(0)
                 act("SPEEDUP", JSONObject().put("jobId", job.getString("id")).put("item", "SPEED_5M"))
+                val soldiers = requireNotNull(first.snapshot()).derived.getJSONObject("military")
+                check(soldiers.getJSONObject("totals").getInt("available") == 10)
+                check(soldiers.getJSONObject("totals").getInt("training") == 0)
+                act("SET_FORMATION_HERO",JSONObject().put("slot",1).put("hero",1))
+                act("SET_FORMATION_UNIT",JSONObject().put("slot",1).put("troop","INFANTRY").put("tier",1).put("amount",10))
+                check(requireNotNull(first.snapshot()).derived.getJSONObject("military").getJSONArray("formations").getJSONObject(0).getBoolean("operational"))
+                check(second.sync().derived.getJSONObject("military").getJSONArray("formations").getJSONObject(0).getInt("count") == 0)
                 val one = requireNotNull(first.snapshot()).derived.getJSONObject("sharedRealm")
                 val two = second.sync().derived.getJSONObject("sharedRealm")
                 check(one.getLong("personalPoints") == 1L && two.getLong("personalPoints") == 0L)
@@ -150,9 +159,9 @@ class BackendSmokeRunner : Instrumentation() {
                 val uiTag = "U" + java.util.UUID.randomUUID().toString().replace("-", "").take(6).uppercase(java.util.Locale.ROOT)
                 a.allianceAction(op(), command("CREATE", 0L, "OPEN").put("tag", uiTag))
                 verifySharedAllianceUi(uiTag)
-                extra = "BTT_SHARED_ALLIANCE_UI_PASS\nBTT_SHARED_WORLD_UI_PASS\n"
+                extra = "BTT_SHARED_ALLIANCE_UI_PASS\nBTT_SHARED_WORLD_UI_PASS\nBTT_MILITARY_UI_PASS\n"
             }
-            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\n" + extra)
+            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\nBTT_MILITARY_ANDROID_PASS\n" + extra)
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
             result.putString("stream", "\nBTT_ANDROID_BRIDGE_FAIL: ${e.javaClass.simpleName}: ${e.message}\n")
@@ -218,6 +227,20 @@ class BackendSmokeRunner : Instrumentation() {
             text("Demo city works")
             click("Heritage")
             text("Qanat")
+            click("Army")
+            text("Forces")
+            // Scroll to the first board title only if the compact device viewport hides it.
+            fun findScroll(n: android.view.accessibility.AccessibilityNodeInfo): android.view.accessibility.AccessibilityNodeInfo? {
+                if(n.isScrollable && n.className?.toString()=="android.widget.ScrollView")return n
+                for(i in 0 until n.childCount)n.getChild(i)?.let { findScroll(it)?.let { found->return found } }
+                return null
+            }
+            val root=uiAutomation.rootInActiveWindow
+            if(root!=null && root.findAccessibilityNodeInfosByText("Camp ledger").none{it.isVisibleToUser}){
+                findScroll(root)?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                android.os.SystemClock.sleep(300L)
+            }
+            text("Camp ledger")
         } finally { runOnMainSync { activity.finish() }; waitForIdleSync() }
     }
 }
