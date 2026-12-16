@@ -15,7 +15,7 @@ const targets=['APPROVE','REJECT','PROMOTE','DEMOTE','TRANSFER','REMOVE'];
 export function parseCommand(raw:unknown):Command{
  if(!raw||typeof raw!=='object'||Array.isArray(raw))return fail('INVALID_COMMAND');
  const x=raw as Record<string,unknown>;
- if(Object.keys(x).sort().join(',')!=='mode,revision,tag,target,type'||typeof x.type!=='string'||!types.includes(x.type)||!validTag(x.tag)||!integer(x.revision))return fail('INVALID_COMMAND');
+ if(Object.keys(x).length!==5||!['mode','revision','tag','target','type'].every(k=>Object.hasOwn(x,k))||typeof x.type!=='string'||!types.includes(x.type)||!validTag(x.tag)||!integer(x.revision))return fail('INVALID_COMMAND');
  if(targets.includes(x.type)?!validId(x.target):x.target!==null)return fail('INVALID_COMMAND');
  if(['CREATE','MODE'].includes(x.type)?!(x.mode==='OPEN'||x.mode==='APPROVAL'):x.mode!==null)return fail('INVALID_COMMAND');
  return {type:x.type,tag:x.tag,revision:x.revision,target:x.target,mode:x.mode} as Command;

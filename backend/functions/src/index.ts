@@ -183,7 +183,7 @@ function allianceRef(tag:string){return realmRef().collection('alliances').doc(t
 function allianceLinkRef(id:string){return realmRef().collection('allianceMemberships').doc(id);}
 function allianceLink(doc:DocumentSnapshot):Link{return doc.exists?checkLink(doc.data()):{tag:null};}
 function allianceFailure(e:unknown):never{
- if(e instanceof Error&&/^ALLIANCE_[A-Z_]+$/.test(e.message))throw new HttpsError(e.message==='ALLIANCE_REVISION_CONFLICT'?'aborted':e.message==='ALLIANCE_INVALID_COMMAND'?'invalid-argument':'failed-precondition',e.message);
+ if(e instanceof Error&&/^ALLIANCE_[A-Z_]+$/.test(e.message))throw new HttpsError(e.message==='ALLIANCE_REVISION_CONFLICT'?'aborted':['ALLIANCE_INVALID_COMMAND','ALLIANCE_INVALID_PROJECT_COMMAND'].includes(e.message)?'invalid-argument':'failed-precondition',e.message);
  return rethrow(e);
 }
 export const getAlliance=onCall(options,async request=>{
@@ -212,4 +212,65 @@ export const allianceAction=onCall(options,async request=>{
   tx.set(gref,result.guild);if(result.actorLink.tag!==oldLink.tag)tx.set(lref,result.actorLink);if(target&&result.targetLink&&result.targetLink.tag!==oldTarget?.tag)tx.set(target,result.targetLink);
   tx.create(receipt,{key,revision:result.guild.revision,createdAtMs:now});return {tag:c.tag,acceptedRevision:result.guild.revision,replayed:false};
  });}catch(e){return allianceFailure(e);}
+});
+
+// Cooperative projects have their own bounded ledger. Normal city requests incur no new reads.
+import {emptyProjects,emptyPersonal,checkProjects,checkPersonal,parseDonation,projectView,contribute} from './allianceProjects';
+import {recordTreasury} from './engine';
+function projectRef(tag:string){return allianceRef(tag).collection('cooperation').doc('projects');}
+function projectPersonalRef(tag:string,id:string){return projectRef(tag).collection('members').doc(id);}
+function requireProjectMember(g:DocumentSnapshot,l:DocumentSnapshot,tag:string,id:string){
+ if(allianceLink(l).tag!==tag)throw Error('ALLIANCE_NOT_MEMBER');
+ if(!g.exists)throw Error('ALLIANCE_INTEGRITY');
+ const guild=checkGuild(g.data() as Guild,tag);
+ if(guild.closed||!guild.members.some(m=>m.id===id))throw Error('ALLIANCE_INTEGRITY');
+}
+export const getAllianceProjects=onCall(options,async request=>{
+ const uid=guard(request.auth);object(request.data,[]);const id=allianceIdentity(uid);
+ try{return await db.runTransaction(async tx=>{
+  const [player,l,r]=await Promise.all([tx.get(stateRef(uid)),tx.get(allianceLinkRef(id)),tx.get(realmRef())]);
+  if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const tag=allianceLink(l).tag,now=Date.now();if(tag===null)throw Error('ALLIANCE_NOT_MEMBER');
+  const [g,p,m]=await Promise.all([tx.get(allianceRef(tag)),tx.get(projectRef(tag)),tx.get(projectPersonalRef(tag,id))]);
+  requireProjectMember(g,l,tag,id);
+  const ledger=p.exists?checkProjects(p.data(),tag):emptyProjects(tag),personal=m.exists?checkPersonal(m.data(),ledger):emptyPersonal(tag);
+  const state=readPlayer(player,now),level=realmLevel((r.exists?r.data() as RealmLedger:emptyRealm()).points);
+  return {serverTimeMs:now,playerRevision:state.revision,balance:state.resources,realmLevel:level,cooperation:projectView(ledger,personal,level)};
+ });}catch(e){return allianceFailure(e);}
+});
+export const donateAllianceProject=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['operationId','donation']),id=allianceIdentity(uid),op=data.operationId;
+ if(typeof op!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(op)||/^__.*__$/.test(op))throw new HttpsError('invalid-argument','INVALID_INPUT');
+ try{
+  const c=parseDonation(data.donation),key=JSON.stringify(c),ref=stateRef(uid),receipt=ref.collection('projectOperations').doc(op);
+  return await db.runTransaction(async tx=>{
+   const [doc,record,r,m]=await Promise.all([tx.get(ref),tx.get(receipt),tx.get(realmRef()),tx.get(memberRef(uid))]);
+   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+   const now=Date.now(),old=readPlayer(doc,now),base=readRealm(r,m);
+   if(record.exists){
+    const prior=record.data()!;
+    if(prior.key!==key)throw new HttpsError('already-exists','OPERATION_ID_REUSED');
+    if(!validReceipt(prior,old.revision)||prior.expectedRevision!==c.expectedRevision||typeof prior.completed!=='boolean'||!Number.isSafeInteger(prior.projectRevision)||prior.projectRevision<1)throw Error('ALLIANCE_PROJECT_INTEGRITY');
+    // Replay is safe even after leaving the alliance; no private project or roster data returned.
+    const state=settle(old,now),plan=reconcileRealm(base.ledger,base.member,state);
+    await recordEnrolledPalace(tx,uid,now,plan,state);
+    if(state.revision!==old.revision)tx.set(ref,state);commitRealm(tx,uid,plan);
+    return {...response(state,now,plan),acceptedRevision:prior.acceptedRevision,projectRevision:prior.projectRevision,completed:prior.completed,replayed:true};
+   }
+   if(old.revision!==c.expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
+   const pref=projectRef(c.tag),mref=projectPersonalRef(c.tag,id);
+   const [g,l,p,personalDoc]=await Promise.all([tx.get(allianceRef(c.tag)),tx.get(allianceLinkRef(id)),tx.get(pref),tx.get(mref)]);
+   requireProjectMember(g,l,c.tag,id);
+   const ledger=p.exists?checkProjects(p.data(),c.tag):emptyProjects(c.tag),personal=personalDoc.exists?checkPersonal(personalDoc.data(),ledger):emptyPersonal(c.tag);
+   const settled=settle(old,now),plan=reconcileRealm(base.ledger,base.member,settled);
+   const result=contribute(ledger,personal,settled.resources,c,realmLevel(plan.ledger.points));
+   const state=structuredClone(settled);state.resources=result.resources;state.revision=old.revision+1;
+   recordTreasury(state,settled.resources,`alliance-project:${op}`,'ALLIANCE_PROJECT',`${c.tag}:${c.project}:${c.stage}`,Math.max(now,state.production.atMs));
+   assertPlayerIntegrity(state);
+   await recordEnrolledPalace(tx,uid,now,plan,state);
+   tx.set(ref,state);tx.set(pref,result.ledger);tx.set(mref,result.personal);
+   tx.create(receipt,{key,expectedRevision:c.expectedRevision,acceptedRevision:state.revision,projectRevision:result.ledger.revision,completed:result.completed,createdAtMs:now});commitRealm(tx,uid,plan);
+   return {...response(state,now,plan),acceptedRevision:state.revision,projectRevision:result.ledger.revision,completed:result.completed,replayed:false};
+  });
+ }catch(e){return allianceFailure(e);}
 });
