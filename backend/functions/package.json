@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "check:core": "tsc src/engine.ts src/practice.ts src/commerce.ts src/sharedRealm.ts src/protocol.ts src/palace.ts src/integrity.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-core.cjs && node scripts/check-strategy.cjs",
+    "check:core": "tsc src/engine.ts src/practice.ts src/commerce.ts src/sharedRealm.ts src/protocol.ts src/palace.ts src/integrity.ts src/alliance.ts src/allianceProjects.ts src/allianceHelp.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-core.cjs && node scripts/check-strategy.cjs",
     "demo": "node scripts/demo.cjs",
     "simulate": "node scripts/simulate.cjs",
     "check:administration": "npm run check:core && node scripts/bundle-offline.cjs && node scripts/check-offline.cjs && node scripts/check-administration.cjs",
@@ -28,7 +28,9 @@
     "check:alliance": "npm run check:cutoff && tsc src/alliance.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-alliance36.cjs && node scripts/check-alliance-api36.cjs",
     "demo:alliance": "node scripts/demo-alliance36.cjs",
     "check:projects": "npm run check:alliance && tsc src/allianceProjects.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-projects37.cjs && node scripts/check-projects-api37.cjs",
-    "demo:projects": "node scripts/demo-projects37.cjs"
+    "demo:projects": "node scripts/demo-projects37.cjs",
+    "check:help": "npm run check:projects && node scripts/check-help38.cjs && node scripts/check-help-api38.cjs",
+    "demo:help": "node scripts/demo-help38.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
