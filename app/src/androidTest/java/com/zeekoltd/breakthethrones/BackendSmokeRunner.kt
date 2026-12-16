@@ -50,7 +50,13 @@ class BackendSmokeRunner : Instrumentation() {
                 check(one.getLong("points") == baseline + 1L && two.getLong("points") == baseline + 1L)
                 check(!requireNotNull(first.snapshot()).state.has("sharedRealmPoints"))
             } finally { first.close(); second.close() }
-            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\n")
+            val palace = a.palace().getJSONObject("palace")
+            check(palace.getInt("requiredLevel") == 10)
+            check(palace.getString("contest") == "STEWARDSHIP")
+            check(!palace.getBoolean("joined"))
+            check(palace.getLong("endAtMs") - palace.getLong("startAtMs") == 14_400_000L)
+            check(b.palace().getJSONObject("palace").getLong("weekId") == palace.getLong("weekId"))
+            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\n")
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
             result.putString("stream", "\nBTT_ANDROID_BRIDGE_FAIL: ${e.javaClass.simpleName}: ${e.message}\n")
