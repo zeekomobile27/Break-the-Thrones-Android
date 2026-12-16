@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path');
-const names=['catalog','commerce','world','rewards','activities','practice','formations','royal','adventures','decoration','academy','civic','heritage','court','realm','characterProgress','strategy','engine'];
+const names=['catalog','commerce','world','rewards','activities','practice','formations','royal','adventures','decoration','academy','civic','heritage','court','realm','characterProgress','charters','strategy','engine','protocol'];
 const modules=names.map(n=>`${JSON.stringify('./'+n)}:function(module,exports,require){\n${fs.readFileSync(path.join(__dirname,'../lib',n+'.js'),'utf8')}\n}`).join(',\n');
 const code=`(function(g){'use strict';
 if(!g.structuredClone)g.structuredClone=x=>JSON.parse(JSON.stringify(x));
@@ -8,8 +8,8 @@ const mods={${modules}}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
 const e=req('./engine'), s=req('./strategy'), c=req('./catalog'), w=req('./world'), p=req('./practice');
 g.bttOffline=function(raw){try{const q=JSON.parse(raw), now=q.now; if(!Number.isSafeInteger(now)||now<0)throw Error('INVALID_TIME');
-if(q.method==='catalog')return {ok:true,result:{goldShop:c.GOLD_SHOP,commerce:req('./commerce').COMMERCE,world:{realm:w.REALM,size:w.WORLD_SIZE,chunkSize:w.CHUNK_SIZE,caravans:w.CARAVANS}}};
-let state=q.state===null?e.initialState(now):e.migrate(q.state,now);if(!state.home)state={...state,home:{realm:w.REALM,x:500,y:500}};const t=Math.max(now,state.production.atMs);
+if(q.method==='catalog')return {ok:true,result:req('./protocol').strategyCatalog()};
+let state=q.state===null?e.initialState(now):e.migrate(q.state,now);delete state.sharedRealmPoints;if(!state.home)state={...state,home:{realm:w.REALM,x:500,y:500}};const t=Math.max(now,state.production.atMs);
 if(q.method==='preview'){if(p.isPractice(q.action)){const base=e.settle(state,t), next=p.practice(base,q.action);const balanceDelta=Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.resources[k]-base.resources[k]]));const itemDelta=Object.fromEntries(Object.keys(next.inventory).map(k=>[k,next.inventory[k]-base.inventory[k]]).filter(([,v])=>v!==0));return {ok:true,result:{balanceDelta,itemDelta,projected:s.derived(next,t),job:null}};}return {ok:true,result:e.previewAction(state,q.action,t)};}
 if(q.method==='execute'){if(state.revision!==q.revision)throw Error('REVISION_CONFLICT');state=p.isPractice(q.action)?p.practice(e.settle(state,t),q.action,q.id,t):e.applyAction(state,q.action,q.id,t);}
 else if(q.method==='sync')state=e.settle(state,t);else throw Error('INVALID_METHOD');
