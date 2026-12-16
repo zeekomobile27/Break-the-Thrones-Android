@@ -40,7 +40,9 @@
     "check:world-sector": "npm run check:directory && node scripts/check-world-sector42.cjs",
     "demo:world-sector": "node scripts/demo-world-sector42.cjs",
     "check:military": "npm run check:world-sector && node scripts/check-military43.cjs",
-    "demo:military": "node scripts/demo-military43.cjs"
+    "demo:military": "node scripts/demo-military43.cjs",
+    "check:trials": "npm run check:military && node scripts/check-trials44.cjs",
+    "demo:trials": "node scripts/demo-trials44.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
