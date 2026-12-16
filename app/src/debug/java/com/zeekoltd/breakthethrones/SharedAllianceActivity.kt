@@ -54,6 +54,10 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var showTripHistory = false
     private var kingdomSection = 0
     private var workSection = 0
+    private var armySection=0
+    private var armyTroop="INFANTRY"
+    private var armyHero=1
+    private var armySlot=1
     private var palace: JSONObject? = null
     private class AcceptedRefreshError(cause: Throwable) : java.io.IOException("ACCEPTED_REFRESH_FAILED", cause)
     private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean)
@@ -205,7 +209,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     if (live) {
                         slot = next; tab = 0; prefix = ""; cursor = null; previousPages.clear(); data = null
                         profile = null; detail = null; directory = null; world = null; palace = null
-                        sectorChoice = null; worldPose = null; sectorPages.clear(); kingdomSection = 0; workSection = 0; showTripHistory = false
+                        sectorChoice = null; worldPose = null; sectorPages.clear(); kingdomSection = 0; workSection = 0; armySection=0; armyTroop="INFANTRY"; armyHero=1; armySlot=1; showTripHistory = false
                         pending = false; busy = false; refresh()
                     }
                 }
@@ -532,20 +536,31 @@ class SharedAllianceActivity : AppCompatActivity() {
         for (k in resourcesList) button(collection, t("جمع ", "Collect ") + resource(k)) { quote(JSONObject().put("type", "COLLECT_RESOURCE").put("resource", k), resource(k)) }
         val jobs = objects(snap.state, "jobs")
         if (jobs.isNotEmpty()) line(c, t("أعد التحديث لتسوية المؤقتات لدى السيرفر.", "Refresh to settle timers on the server."))
-        for (j in jobs) {
-            val b = card(body, buildingName(j.optString("target")), R.drawable.btt_art_operations, deadline = j.optLong("endsAtMs"))
-            button(b, t("لوحة المساعدة", "Help board")) { tab = 3; render() }
-        }
         val sections = row(body)
         button(sections,t("العمران","Buildings"),selected=workSection==0){workSection=0;render()}
         button(sections,t("المعالم","Heritage"),selected=workSection==1){workSection=1;render()}
         button(sections,t("الأبحاث","Academy"),selected=workSection==2){workSection=2;render()}
+        button(sections,t("القوات","Army"),selected=workSection==3){workSection=3;render()}
+        if(workSection==3){militaryBoard(snap);return}
+        for (j in jobs) {
+            val b = card(body, buildingName(j.optString("target")), R.drawable.btt_art_operations, deadline = j.optLong("endsAtMs"))
+            button(b, t("لوحة المساعدة", "Help board")) { tab = 3; render() }
+        }
         if(workSection!=0){advancedWorks(snap,workSection==1);return}
         val buildings = snap.state.getJSONObject("buildings")
         for (id in listOf("CASTLE","FARM_1","MINE_1","GOLD_1","BARRACKS_1","BARRACKS_2","ARCHERY_RANGE","HOSPITAL","ROYAL_CAMP")) {
             val b = card(body, buildingName(id), buildingArt(id), t("المستوى", "Level") + " " + buildings.optInt(id))
-            button(b, t("معاينة الترقية", "Preview upgrade"), jobs.none { it.optString("kind") in setOf("BUILD","HAZM") }) {
-                quote(JSONObject().put("type", "UPGRADE_BUILDING").put("building", id), buildingName(id))
+            if(buildings.optInt(id)<30)button(b,t("معاينة الترقية","Preview upgrade"),jobs.none{it.optString("kind") in setOf("BUILD","HAZM")}){
+                quote(forceAction("UPGRADE_BUILDING","building" to id),buildingName(id))
+            }else {
+                val hazm=objects(snap.derived.optJSONObject("realmProgress"),"hazm").firstOrNull{it.getString("building")==id}
+                val next=hazm?.optJSONObject("next")
+                line(b,t("حزم","Hazm")+" "+(hazm?.optInt("current")?:0)+"/10")
+                if(next!=null){
+                    line(b,amounts(next.getJSONObject("cost"))+" • "+duration(next.getLong("durationMs")))
+                    line(b,t("مستوى المملكة المطلوب","Required realm")+" "+next.getInt("requiredRealm"))
+                    button(b,t("معاينة الحزمة","Preview Hazm"),next.optBoolean("ready")){quote(forceAction("UPGRADE_HAZM","building" to id),buildingName(id))}
+                }
             }
         }
         val research = snap.state.optJSONObject("research")
@@ -604,6 +619,244 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
         }
     }
+    private fun soldierName(id:String)=when(id) {
+        "INFANTRY"->t("المشاة","Infantry");"CAVALRY"->t("الفرسان","Cavalry");"ARCHER"->t("الرماة","Archers");else->t("وحدات قديمة","Legacy units")
+    }
+    private fun soldierArt(id:String)=when(id) {
+        "INFANTRY"->R.drawable.btt_art_infantry;"CAVALRY"->R.drawable.btt_art_cavalry;"ARCHER"->R.drawable.btt_art_archery;else->R.drawable.btt_art_legion
+    }
+    private fun heroTitle(id:Int):String {
+        val ar=listOf("صقر البيداء","ضرغام الليل","غضب الجبال","رعد الصحراء","سيف العاصفة","كاسر الأمواج","أميرة الحرب","ساحرة المجد","بطل المملكة","قائد المملكة")
+        val en=listOf("Desert Falcon","Night Lion","Mountain Wrath","Desert Thunder","Storm Sword","Wave Breaker","War Princess","Glory Witch","Royal champion","Royal commander")
+        return if(id in 1..10) t(ar[id-1],en[id-1]) else t("بلا بطل","No hero")
+    }
+    private fun heroArt(id:Int)=listOf(R.drawable.img_hero_1,R.drawable.img_hero_2,R.drawable.img_hero_3,R.drawable.img_hero_4,R.drawable.img_hero_5,R.drawable.img_hero_6,R.drawable.img_hero_7,R.drawable.img_hero_8).getOrNull(id-1) ?: R.drawable.btt_art_heroes
+    private fun gearName(id:Int)=when(id) {
+        1->t("السيف الملكي","Royal sword");2->t("الفأس الملكية","Royal axe");3->t("الدرع الملكي","Royal shield");4->t("الرمح الملكي","Royal spear");else->t("غير مجهز","None")
+    }
+    private fun forceAction(type:String,vararg fields:Pair<String,Any>)=JSONObject().put("type",type).apply{for((key,value) in fields)put(key,value)}
+    private fun chooseArmy(title:String,options:List<String>,select:(Int)->Unit) {
+        if(options.isEmpty()||busy||pending)return
+        AlertDialog.Builder(this).setTitle(title).setItems(options.toTypedArray()){_,index->
+            if(live&&!busy&&!pending&&index in options.indices)try{select(index)}catch(e:Exception){uiError(e)}
+        }.setNegativeButton(t("إغلاق","Close"),null).show()
+    }
+    private fun forceQuantity(title:String,max:Int,minimum:Int=1,initial:Int=minOf(10,max),select:(Int)->Unit) {
+        if(max<minimum||busy||pending)return
+        val edit=EditText(this).apply {
+            inputType=InputType.TYPE_CLASS_NUMBER; filters=arrayOf<InputFilter>(InputFilter.LengthFilter(5));setSingleLine(true);setText(initial.coerceIn(minimum,max).toString())
+        }
+        val dialog=AlertDialog.Builder(this).setTitle(title).setMessage("$minimum – $max").setView(edit)
+            .setNegativeButton(t("إلغاء","Cancel"),null).setPositiveButton(t("معاينة","Preview"),null).create()
+        dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val value=edit.text.toString().trim().toIntOrNull()
+            if(value==null||value !in minimum..max)edit.error="$minimum – $max"
+            else {dialog.dismiss();try{select(value)}catch(e:Exception){uiError(e)}}
+        }}
+        dialog.show()
+    }
+    private fun forceBlock(id:String)=when(id) {
+        "QUEUE_BUSY"->t("الطابور مشغول","Queue occupied");"TIER_LOCKED"->t("الدرجة مغلقة","Tier locked");"CAMP_CAPACITY"->t("المعسكر ممتلئ","Camp full")
+        "NOT_ENOUGH_WOUNDED"->t("لا توجد وحدات مصابة","No wounded units");"NOT_ENOUGH_AVAILABLE"->t("وحدات متاحة غير كافية","Not enough available units")
+        "INSUFFICIENT_RESOURCES"->t("الرصيد غير كافٍ","Insufficient resources");"FORMATION_OR_HERO_AWAY"->t("التشكيل أو البطل في رحلة","Formation or hero away")
+        "EMPTY_FORMATION"->t("التشكيل فارغ","Empty formation");"FORMATION_CAPACITY"->t("السعة غير كافية","Formation capacity");"HERO_REQUIRED"->t("يجب تعيين بطل","Assign a hero")
+        else->t("تحقق من الشروط","Check requirements")
+    }
+    private fun arrayStrings(o:JSONObject,key:String):List<String> {
+        val a=o.optJSONArray(key)?:return emptyList();return (0 until a.length()).map{a.getString(it)}
+    }
+    private fun militaryBoard(snap:StrategySnapshot) {
+        val board=snap.derived.optJSONObject("military")
+        if(board==null){line(body,t("حدّث السيرفر إلى الإصدار المطابق.","Update the server to the matching version."));return}
+        val titles=listOf(t("القوات","Forces"),t("الأبطال","Heroes"),t("المعدات","Equipment"),t("التشكيلات","Formations"),t("الرحلات","Journeys"))
+        for(range in listOf(0..2,3..4)){val nav=row(body);for(i in range)button(nav,titles[i],selected=armySection==i){armySection=i;render()}}
+        when(armySection){0->personnelBoard(snap,board);1->heroBoard(snap,board);2->equipmentBoard(snap,board);3->formationBoard(snap,board);4->journeyBoard(snap)}
+    }
+    private fun personnelBoard(snap:StrategySnapshot,board:JSONObject) {
+        val camp=board.getJSONObject("camp");val counts=board.getJSONObject("totals")
+        val c=card(body,t("سجل المعسكر","Camp ledger"),R.drawable.btt_art_camp)
+        val occupied=camp.getLong("occupied");val reserved=camp.getLong("reserved");val capacity=camp.getLong("capacity")
+        line(c,t("الإشغال","Occupied")+" $occupied + "+t("حجز التدريب","Training reserved")+" $reserved / $capacity");meter(c,occupied+reserved,capacity)
+        line(c,t("متاح","Available")+" "+counts.getLong("available")+" • "+t("مصاب","Wounded")+" "+counts.getLong("wounded"))
+        line(c,t("علاج","Healing")+" "+counts.getLong("healing")+" • "+t("ترقية","Promoting")+" "+counts.getLong("promoting")+" • "+t("بعيد","Away")+" "+counts.getLong("away"))
+        line(c,t("سعة حرة","Free capacity")+" "+camp.getLong("free"))
+        if(board.getLong("overCapacity")>0)line(c,t("السعة أقل من العدد المحجوز؛ لا تُحذف وحدات.","Capacity below commitments; no units removed."))
+        val all=objects(board,"tiers");val types=listOf("INFANTRY","CAVALRY","ARCHER","SIEGE").filter{type->all.any{it.getString("troop")==type}}
+        if(armyTroop !in types)armyTroop=types.firstOrNull()?:"INFANTRY"
+        button(c,t("الفئة","Troop class")+" • "+soldierName(armyTroop)){chooseArmy(t("فئة القوات","Troop class"),types.map(::soldierName)){armyTroop=types[it];render()}}
+        for(e in all.filter{it.getString("troop")==armyTroop}){
+            val tier=e.getInt("tier");val troop=e.getString("troop");val n=e.getJSONObject("counts");val stat=e.getJSONObject("stats")
+            val b=card(body,soldierName(troop)+" T$tier",soldierArt(troop),if(e.getBoolean("unlocked")) t("مفتوحة","Unlocked") else t("التدريب مغلق","Training locked"))
+            line(b,t("متاح","Available")+" "+n.getLong("available")+" • "+t("مصاب","Wounded")+" "+n.getLong("wounded"))
+            line(b,t("تدريب","Training")+" "+n.getLong("training")+" • "+t("علاج","Healing")+" "+n.getLong("healing")+" • "+t("ترقية","Promoting")+" "+n.getLong("promoting")+" • "+t("رحلات","Away")+" "+n.getLong("away"))
+            line(b,t("قوة","Power")+" "+stat.getInt("power")+" • "+t("هجوم","Attack")+" "+stat.getInt("attack")+" • "+t("دفاع","Defense")+" "+stat.getInt("defense"))
+            if(!e.getBoolean("unlocked"))line(b,buildingName(e.getString("building"))+" "+e.getInt("requiredNormal")+(if(e.getInt("requiredHazm")>0) " • "+t("حزم","Hazm")+" "+e.getInt("requiredHazm") else ""))
+            val train=e.getJSONObject("train");val heal=e.getJSONObject("heal");val r=row(b)
+            button(r,t("تدريب","Train")+" ("+train.getInt("max")+")",train.getBoolean("eligible")){
+                forceQuantity(t("تدريب","Train")+" T$tier",train.getInt("max")){q->quote(forceAction("TRAIN","troop" to troop,"tier" to tier,"amount" to q),soldierName(troop)+" T$tier")}
+            }
+            button(r,t("علاج","Heal")+" ("+heal.getInt("max")+")",heal.getBoolean("eligible")){
+                forceQuantity(t("علاج","Heal")+" T$tier",heal.getInt("max")){q->quote(forceAction("HEAL","troop" to troop,"tier" to tier,"amount" to q),t("علاج الوحدات","Heal units"))}
+            }
+            if(e.getBoolean("unlocked")&&!train.getBoolean("eligible"))line(b,arrayStrings(train,"blockers").joinToString(" • "){forceBlock(it)})
+            val promote=objects(e,"promotions").filter{it.getBoolean("eligible")}
+            if(promote.isNotEmpty())button(b,t("ترقية وحدات موجودة","Promote existing units")){
+                chooseArmy(t("اختر الدرجة الجديدة","Choose target tier"),promote.map{"T"+it.getInt("toTier")+" • "+t("الحد","Max")+" "+it.getInt("max")}){i->
+                    val option=promote[i];val target=option.getInt("toTier")
+                    forceQuantity("T$tier → T$target",option.getInt("max")){q->quote(forceAction("PROMOTE","troop" to troop,"tier" to tier,"toTier" to target,"amount" to q),t("ترقية الوحدات","Promote units"))}
+                }
+            }
+        }
+        characterJobs(snap,objects(board,"jobs").filter{it.getString("kind") in setOf("TRAIN","PROMOTE","HEAL")})
+    }
+    private fun characterJobs(snap:StrategySnapshot,jobs:List<JSONObject>) {
+        if(jobs.isEmpty())return
+        line(body,t("العمليات الجارية","Active operations"),true)
+        val speed=snap.derived.optJSONObject("speedupOptions")
+        for(j in jobs){
+            val kind=j.getString("kind");val target=j.getString("target");val id=j.getString("id")
+            val name=when(kind){"HERO"->heroTitle(target.toInt());"WEAPON"->gearName(target.toInt());else->soldierName(target.substringBefore(':'))+" T"+target.substringAfter(':')}
+            val action=when(kind){"TRAIN"->t("تدريب","Training");"HEAL"->t("علاج","Healing");"PROMOTE"->t("ترقية","Promotion");else->t("تطوير","Development")}
+            val c=card(body,name,R.drawable.btt_art_operations,action+" • "+j.getInt("amount"),j.getLong("endsAtMs"))
+            if(kind=="PROMOTE")line(c,j.getString("source").substringAfter(':')+" → "+target.substringAfter(':'))
+            val options=objects(speed,id);val r=row(c)
+            button(r,t("تسريع","Speed up"),options.isNotEmpty()){chooseArmy(t("التسريعات المتاحة","Available speedups"),options.map{itemName(it.getString("item"))+" × "+it.getInt("count")}){i->quote(forceAction("SPEEDUP","jobId" to id,"item" to options[i].getString("item")),t("تسريع العملية","Speed up operation"))}}
+            button(r,t("إلغاء العمل","Cancel work")){quote(forceAction("CANCEL_JOB","jobId" to id),t("إلغاء العمل","Cancel work"))}
+        }
+    }
+    private fun gateLine(c:LinearLayout,gate:JSONObject) {
+        line(c,buildingName("CASTLE")+" "+gate.getInt("currentCastle")+"/"+gate.getInt("castle")+" • "+t("المملكة","Realm")+" "+gate.getInt("currentRealm")+"/"+gate.getInt("realm"))
+    }
+    private fun heroBoard(snap:StrategySnapshot,board:JSONObject) {
+        val cmd=snap.state.getJSONObject("commander");val command=card(body,t("القائد","Commander"),R.drawable.btt_art_legion,t("المستوى","Level")+" "+cmd.getInt("level"))
+        line(command,t("الخبرة","XP")+" "+cmd.getLong("xp")+" • "+t("نقاط المهارة","Skill points")+" "+cmd.getInt("points"))
+        val r=row(command)
+        for(branch in listOf("ECONOMY","CONSTRUCTION","TRAINING"))button(r,buildingName(branch)+" "+cmd.getJSONObject("skills").getInt(branch),cmd.getInt("points")>0&&cmd.getJSONObject("skills").getInt(branch)<20){quote(forceAction("COMMANDER_SKILL","branch" to branch),buildingName(branch))}
+        button(command,t("المؤونة اليومية","Daily supplies"),snap.derived.optJSONObject("vipStatus")?.optBoolean("supplyAvailable")==true){quote(forceAction("CLAIM_SUPPLY"),t("المؤونة اليومية","Daily supplies"))}
+        button(command,t("كتاب خبرة القائد","Commander XP book"),snap.state.getJSONObject("inventory").optInt("XP_BOOK")>0){quote(forceAction("XP_BOOK"),t("خبرة القائد","Commander XP"))}
+        val heroes=snap.derived.getJSONObject("heroDossiers");val id=armyHero;val h=heroes.getJSONObject(id.toString())
+        val unlocked=h.getBoolean("unlocked")
+        val c=card(body,heroTitle(id),heroArt(id),if(unlocked) t("مستوى","Level")+" "+h.getInt("level")+"/"+h.getInt("levelCap") else t("غير مجند","Not recruited"))
+        button(c,t("اختيار بطل","Choose hero")){chooseArmy(t("سجل الأبطال","Hero roster"),(1..10).map{heroTitle(it)+" • "+(if(heroes.getJSONObject(it.toString()).getBoolean("unlocked")) t("مجند","Recruited") else t("مغلق","Locked"))}){armyHero=it+1;render()}}
+        gateLine(c,h.getJSONObject("gate"));line(c,t("الشظايا","Shards")+" "+h.getLong("shards")+"/"+h.getLong("shardsRequired"))
+        if(!unlocked)button(c,t("تجنيد","Recruit"),h.getBoolean("canRecruit")){quote(forceAction("RECRUIT_HERO","hero" to id),heroTitle(id))}
+        else {
+            line(c,t("النجوم","Stars")+" "+h.getInt("stars")+"/6 • "+t("المهارة","Skill")+" "+h.getInt("skill")+"/10")
+            line(c,t("الخبرة","XP")+" "+h.getLong("xp")+"/"+h.getLong("xpRequired"));if(h.getBoolean("away"))line(c,t("البطل في رحلة","Hero away"))
+            val stats=h.getJSONObject("stats")
+            line(c,t("الصحة","Health")+" "+stats.getInt("health")+" • "+t("الهجوم","Attack")+" "+stats.getInt("attack")+" • "+t("الدفاع","Defense")+" "+stats.getInt("defense"))
+            line(c,t("المعدات","Equipment")+" • "+gearName(stats.getInt("weaponId")))
+            val acts=row(c)
+            button(acts,t("تطوير","Upgrade"),h.getBoolean("canUpgrade")){quote(forceAction("UPGRADE_HERO","hero" to id),heroTitle(id))}
+            button(acts,t("كتاب خبرة","XP book")+" ("+h.getInt("books")+")",h.getBoolean("canXp")){quote(forceAction("HERO_XP","hero" to id),heroTitle(id))}
+            val abilities=row(c)
+            button(abilities,t("رفع النجوم","Stars"),h.getBoolean("canStar")){quote(forceAction("STAR_HERO","hero" to id),heroTitle(id))}
+            button(abilities,t("رفع المهارة","Skill"),h.getBoolean("canSkill")){quote(forceAction("HERO_SKILL","hero" to id),heroTitle(id))}
+            h.optJSONObject("starRequirement")?.let{q->line(c,t("النجمة التالية","Next star")+" • "+t("مستوى","Level")+" "+q.getInt("level")+" • "+buildingName("CASTLE")+" "+q.getInt("castle")+" • "+t("شظايا","Shards")+" "+q.getInt("shards"))}
+            h.optJSONObject("skillRequirement")?.let{q->line(c,t("المهارة التالية","Next skill")+" • "+t("مستوى","Level")+" "+q.getInt("level")+" • "+t("نجوم","Stars")+" "+q.getInt("stars")+" • "+resource("gold")+" "+q.getInt("gold"))}
+            button(c,if(h.getBoolean("active")) t("إزالة تعيين المدينة","Remove city assignment") else t("تعيين لإدارة المدينة","Assign to city")){val selected=if(h.getBoolean("active")) 0 else id;quote(forceAction("EQUIP_HERO","hero" to selected),heroTitle(id))}
+        }
+        for(m in objects(board,"milestones").filter{it.getInt("hero")==id}){
+            val b=card(body,t("استحقاق القلعة","Castle milestone"),R.drawable.btt_art_governance,buildingName("CASTLE")+" "+m.getInt("castle"))
+            line(b,t("شظايا","Shards")+" "+m.getInt("shards")+" • "+itemName(m.getString("item"))+" × "+m.getInt("count"))
+            button(b,if(m.getBoolean("claimed")) t("مستلم","Claimed") else t("استلام","Claim"),m.getBoolean("ready")){quote(forceAction("CLAIM_MILESTONE","milestone" to m.getString("id")),t("استحقاق القلعة","Castle milestone"))}
+        }
+        for(honor in objects(h,"honors")){
+            val b=card(body,t("وسام البطل","Hero honor"),R.drawable.btt_art_governance,t("شظايا","Shards")+" "+honor.getInt("shards"));gateLine(b,honor.getJSONObject("gate"))
+            line(b,buildingName(honor.getString("branch"))+" "+honor.getInt("currentResearch")+"/"+honor.getInt("research")+" • "+t("حزم","Hazm")+" "+honor.getInt("currentHazm")+"/"+honor.getInt("hazm"))
+            button(b,t("استلام الوسام","Claim honor"),honor.getBoolean("ready")){quote(forceAction("CLAIM_HERO_HONOR","honor" to honor.getString("id")),heroTitle(id))}
+        }
+        for(ch in objects(snap.derived,"royalChapters").filter{it.optInt("hero")==id}){
+            val b=card(body,t("فصل ملكي","Royal chapter"),R.drawable.btt_art_governance,buildingName("CASTLE")+" "+ch.getInt("castle"))
+            line(b,t("شظايا","Shards")+" "+ch.getInt("shards"))
+            for(req in objects(ch,"requirements")){line(b,counterName(req.getString("key"))+" "+req.getLong("progress")+"/"+req.getLong("target"));meter(b,req.getLong("progress"),req.getLong("target"))}
+            button(b,t("استلام استحقاق الفصل","Claim chapter"),ch.getBoolean("ready")){quote(forceAction("CLAIM_ROYAL_CHAPTER","chapter" to ch.getString("id")),heroTitle(id))}
+        }
+        characterJobs(snap,objects(board,"jobs").filter{it.getString("kind")=="HERO"})
+    }
+    private fun equipmentBoard(snap:StrategySnapshot,board:JSONObject) {
+        val weapons=snap.derived.getJSONObject("weaponDossiers");val heroes=snap.derived.getJSONObject("heroDossiers")
+        for(id in 1..4){
+            val w=weapons.getJSONObject(id.toString());val owned=w.getBoolean("owned")
+            val c=card(body,gearName(id),R.drawable.btt_art_equipment,if(owned) t("المستوى","Level")+" "+w.getInt("level")+"/"+w.getInt("levelCap") else t("غير مملوك","Not owned"))
+            gateLine(c,w.getJSONObject("gate"));line(c,t("مواد الحدادة","Forge materials")+" "+w.getInt("forgeMaterials")+"/"+w.getInt("forgeRequired"))
+            if(!owned)button(c,t("صناعة","Craft"),w.getBoolean("canCraft")){quote(forceAction("CRAFT_WEAPON","weapon" to id),gearName(id))}
+            else {
+                val owner=w.getInt("assignedHero")
+                line(c,t("المجهز لدى","Assigned to")+" • "+heroTitle(owner)+" • "+t("صقل","Refine")+" "+w.getInt("refine")+"/10")
+                line(c,t("مواد الصقل","Refine materials")+" "+w.getInt("refineMaterials")+"/"+w.getInt("refineMaterialRequired")+" • "+t("المستوى المطلوب","Required level")+" "+w.getInt("refineRequirement"))
+                val r=row(c)
+                button(r,t("تطوير","Upgrade"),w.getBoolean("canUpgrade")){quote(forceAction("UPGRADE_WEAPON","weapon" to id),gearName(id))}
+                button(r,t("صقل","Refine"),w.getBoolean("canRefine")){quote(forceAction("REFINE_WEAPON","weapon" to id),gearName(id))}
+                val eligible=(1..10).filter{heroes.getJSONObject(it.toString()).getBoolean("unlocked")}
+                button(c,t("تعيين أو نقل للبطل","Assign or transfer"),eligible.isNotEmpty()){
+                    chooseArmy(gearName(id),eligible.map(::heroTitle)){i->val hero=eligible[i];quote(forceAction("ASSIGN_WEAPON","hero" to hero,"weapon" to id),gearName(id)+" → "+heroTitle(hero))}
+                }
+                if(owner>0)button(c,t("إزالة التجهيز","Unequip")){quote(forceAction("ASSIGN_WEAPON","hero" to owner,"weapon" to 0),gearName(id))}
+            }
+        }
+        characterJobs(snap,objects(board,"jobs").filter{it.getString("kind")=="WEAPON"})
+    }
+    private fun formationBoard(snap:StrategySnapshot,board:JSONObject) {
+        val templates=objects(board,"formations");val heroes=snap.derived.getJSONObject("heroDossiers");val tabs=row(body)
+        for(i in 1..3)button(tabs,t("تشكيل","Slot")+" $i",selected=armySlot==i){armySlot=i;render()}
+        val slot=armySlot;val f=templates.firstOrNull{it.getInt("slot")==slot}?:return
+        val c=card(body,t("تشكيل","Formation")+" $slot",R.drawable.btt_art_legion,if(f.getBoolean("operational")) t("جاهز للرحلة","Journey ready") else t("غير جاهز","Not ready"))
+        line(c,t("الوحدات","Units")+" "+f.getInt("count")+"/"+f.getInt("capacity")+" • "+t("قوة","Power")+" "+f.getLong("power")+" • "+t("تقييم الرحلة","Journey score")+" "+f.getLong("score"))
+        meter(c,f.getLong("count"),f.getLong("capacity"));val blockers=arrayStrings(f,"blockers");if(blockers.isNotEmpty())line(c,blockers.joinToString(" • "){forceBlock(it)})
+        line(c,t("القوالب لا تحجز وحدات قبل إرسال الرحلة.","Presets do not reserve units until dispatch."))
+        val eligible=listOf(0)+(1..10).filter{heroes.getJSONObject(it.toString()).getBoolean("unlocked")}
+        button(c,heroTitle(f.getInt("hero"))){chooseArmy(t("بطل التشكيل","Formation hero"),eligible.map(::heroTitle)){i->quote(forceAction("SET_FORMATION_HERO","slot" to slot,"hero" to eligible[i]),t("اختيار بطل","Assign hero"))}}
+        val units=objects(f,"units")
+        for(u in units){
+            val troop=u.getString("troop");val tier=u.getInt("tier")
+            val b=card(body,soldierName(troop)+" T$tier",soldierArt(troop),t("محدد","Planned")+" "+u.getInt("count")+" • "+t("متاح","Available")+" "+u.getInt("available"))
+            button(b,t("إزالة من القالب","Remove from preset")){quote(forceAction("SET_FORMATION_UNIT","slot" to slot,"troop" to troop,"tier" to tier,"amount" to 0),t("إزالة الوحدة","Remove unit"))}
+        }
+        val available=objects(board,"tiers").filter{it.getString("troop")!="SIEGE"&&it.getJSONObject("counts").getInt("available")>0}
+        button(c,t("إضافة أو تعديل وحدات","Add or edit units"),available.isNotEmpty()){
+            chooseArmy(t("الوحدات المتاحة","Available units"),available.map{soldierName(it.getString("troop"))+" T"+it.getInt("tier")+" • "+it.getJSONObject("counts").getInt("available")}){i->
+                val u=available[i];val troop=u.getString("troop");val tier=u.getInt("tier")
+                val existing=units.firstOrNull{it.getString("key")==u.getString("key")}?.getInt("count")?:0
+                val max=minOf(u.getJSONObject("counts").getInt("available"),f.getInt("capacity")-f.getInt("count")+existing).coerceAtLeast(0)
+                forceQuantity(t("العدد في القالب","Preset count"),max,0,existing){n->quote(forceAction("SET_FORMATION_UNIT","slot" to slot,"troop" to troop,"tier" to tier,"amount" to n),t("تعديل التشكيل","Edit formation"))}
+            }
+        }
+        button(c,t("مسح القالب","Clear preset")){quote(forceAction("CLEAR_FORMATION","slot" to slot),t("مسح القالب","Clear preset"))}
+    }
+    private fun expeditionSite(id:String)=when(id) {
+        "MOON_GARDEN"->t("الحدائق الملكية","Royal gardens");"CRYSTAL_CAVE"->t("كهوف الجبل","Mountain caves");"PHOENIX_LIBRARY"->t("المكتبة القديمة","Ancient library")
+        "DRAGON_SANCTUARY"->t("الحصن القديم","Old fortress");"STAR_TEMPLE"->t("المرصد","Observatory");"CROWN_ARCHIVE"->t("الأرشيف الملكي","Royal archive")
+        "CELESTIAL_GATE"->t("معبر القوافل","Caravan pass");else->t("أطلس المملكة","Kingdom atlas")
+    }
+    private fun journeyBoard(snap:StrategySnapshot) {
+        val a=snap.derived.getJSONObject("adventures");val active=objects(a,"active")
+        val head=card(body,t("الرحلات الملكية","Royal journeys"),R.drawable.btt_art_world,t("الخانات","Slots")+" "+active.size+"/"+a.getInt("limit"))
+        line(head,t("الوحدات خارج المدينة","Units away")+" "+a.getInt("away"))
+        for(j in active){
+            val c=card(body,expeditionSite(j.getString("site")),R.drawable.btt_art_caravan,heroTitle(j.getInt("hero")),j.getLong("endsAtMs"))
+            line(c,t("تشكيل","Formation")+" "+j.getInt("slot")+" • "+t("تقييم","Score")+" "+j.getLong("score"))
+            button(c,t("إلغاء الرحلة","Cancel journey")){quote(forceAction("CANCEL_ROYAL_JOURNEY","jobId" to j.getString("id")),t("إلغاء الرحلة","Cancel journey"))}
+        }
+        for(s in objects(a,"sites")){
+            val id=s.getString("id");val b=card(body,expeditionSite(id),R.drawable.btt_art_world,buildingName("CASTLE")+" "+s.getInt("castle"))
+            line(b,t("الوحدات اللازمة","Required units")+" "+s.getInt("units")+" • "+t("التقييم","Score")+" "+s.getInt("score")+" • "+duration(s.getLong("durationMs")))
+            val reward=s.getJSONObject("reward");gift(b,reward);line(b,heroTitle(reward.getInt("hero"))+" • "+t("شظايا","Shards")+" "+reward.getInt("shards"))
+            val ready=objects(s,"formations").filter{it.getBoolean("ready")}
+            if(s.getBoolean("completed"))line(b,t("مكتملة","Completed"))
+            else if(s.getBoolean("active"))line(b,t("جارية","In progress"))
+            else button(b,t("اختيار تشكيل وإرسال","Choose formation and dispatch"),ready.isNotEmpty()){
+                chooseArmy(expeditionSite(id),ready.map{t("تشكيل","Formation")+" "+it.getInt("slot")+" • "+heroTitle(it.getInt("hero"))+" • "+it.getInt("count")}){i->quote(forceAction("START_ROYAL_JOURNEY","site" to id,"slot" to ready[i].getInt("slot")),expeditionSite(id))}
+            }
+        }
+        line(body,t("رسائل الإنجاز","Achievement letters"),true)
+        for(m in objects(a,"mail").asReversed()){
+            val c=card(body,expeditionSite(m.getString("site")),R.drawable.btt_art_mail);val reward=m.getJSONObject("reward")
+            gift(c,reward);line(c,heroTitle(reward.getInt("hero"))+" • "+t("شظايا","Shards")+" "+reward.getInt("shards"))
+            button(c,if(m.getBoolean("claimed")) t("مستلمة","Claimed") else t("استلام المكافأة","Claim reward"),!m.getBoolean("claimed")){quote(forceAction("CLAIM_ROYAL_LETTER","site" to m.getString("site")),t("استلام الرسالة","Claim letter"))}
+        }
+    }
+
     private fun quote(action: JSONObject, title: String) {
         run(t("جارٍ حساب الشروط والتكلفة…", "Calculating requirements and cost…"), { it.preview(action) }) { q ->
             render()
@@ -613,8 +866,14 @@ class SharedAllianceActivity : AppCompatActivity() {
             val cargo = q.optJSONObject("expedition")?.let { "\n" + t("حمولة العودة", "Return cargo") + ": " + resource(it.getString("resource")) + " " + it.getLong("amount") } ?: ""
             val changes=q.optJSONObject("itemDelta")
             val itemText=if(changes!=null)changes.keys().asSequence().map { "\n" + itemName(it) + ": " + changes.getLong(it) }.joinToString("") else ""
+            val shards=q.optJSONObject("heroShardDelta")
+            val shardText=if(shards!=null)shards.keys().asSequence().map{ "\n"+heroTitle(it.toInt())+" • "+t("شظايا","Shards")+" "+shards.getLong(it) }.joinToString("") else ""
+            val cancellation=if(action.optString("type")=="CANCEL_JOB") "\n"+t("تُسترد المؤونة المحددة؛ تعود الوحدات المحجوزة للترقية أو العلاج إلى حالتها السابقة.","Listed refund applies; promoting or healing units return to their previous state.") else if(action.optString("type")=="CANCEL_ROYAL_JOURNEY") "\n"+t("تعود الوحدات دون استحقاق رسالة الإنجاز.","Units return without an achievement letter.") else ""
             val cancelNote=if(action.optString("type")=="CANCEL_EXPEDITION")"\n"+t("تعود المؤونة المحددة ولا تُمنح حمولة أو تقدم موسمي.", "Listed supplies are refunded; no cargo or seasonal progress.")else ""
-            confirm(title, amounts(cost) + time + cargo + itemText + cancelNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
+            val projected=q.optJSONObject("projected")
+            val afterCamp=projected?.optJSONObject("camp")
+            val personnel=if(afterCamp!=null&&action.optString("type") in setOf("TRAIN","PROMOTE","HEAL","CANCEL_JOB","START_ROYAL_JOURNEY","CANCEL_ROYAL_JOURNEY","SPEEDUP")) "\n"+t("المعسكر بعد الإجراء","Camp after action")+" "+(afterCamp.getLong("occupied")+afterCamp.getLong("reserved"))+"/"+afterCamp.getLong("capacity")+" • "+t("حر","Free")+" "+afterCamp.getLong("free") else ""
+            confirm(title, amounts(cost) + time + cargo + itemText + shardText + cancellation + cancelNote + personnel) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
         }
     }
     private fun history() {
@@ -827,7 +1086,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun seasonName(id:String)=when(id){"ROYAL_WORKS_V1"->t("نهضة العمران","Royal works");"HARVEST_ROADS_V1"->t("طرق الحصاد","Harvest roads");"HOUSE_OF_KNOWLEDGE_V1"->t("دار المعرفة","House of knowledge");else->t("ديوان الجند","Royal muster")}
     private fun seasonArt(id:String)=when(id){"ROYAL_WORKS_V1"->R.drawable.btt_art_project;"HARVEST_ROADS_V1"->R.drawable.btt_art_caravan;"HOUSE_OF_KNOWLEDGE_V1"->R.drawable.btt_art_academy;else->R.drawable.btt_art_legion}
-    private fun counterName(key:String)=when(key){"build"->t("أعمال بناء مكتملة","Completed upgrades");"collect"->t("موارد مجموعَة","Resources collected");"explore"->t("رحلات مكتملة","Completed journeys");"research"->t("أبحاث مكتملة","Completed research");"hero"->t("تطوير الأبطال","Hero upgrades");"train"->t("وحدات مدربة","Units trained");"promote"->t("وحدات مرقاة","Units promoted");else->t("إنجازات","Achievements")}
+    private fun counterName(key:String)=when(key){"build"->t("أعمال بناء مكتملة","Completed upgrades");"collect"->t("موارد مجموعَة","Resources collected");"explore"->t("رحلات مكتملة","Completed journeys");"research"->t("أبحاث مكتملة","Completed research");"hero"->t("تطوير الأبطال","Hero upgrades");"train"->t("وحدات مدربة","Units trained");"promote"->t("وحدات مرقاة","Units promoted");"heritage"->t("المعالم","Heritage");"academy"->t("الأبحاث المتقدمة","Academy");"deliveries"->t("التسليمات","Deliveries");"skins"->t("زينات مملوكة","Owned decorations");else->t("إنجازات","Achievements")}
     private fun itemName(id:String)=when(id){
         "FORGE_MATERIAL"->t("مواد الحدادة","Forge material");"REFINE_MATERIAL"->t("مواد الصقل","Refine material");"HERO_XP_BOOK"->t("كتاب خبرة بطل","Hero XP book");"DEVELOPMENT_MEDAL"->t("وسام التطوير","Development medal")
         "SPEED_BUILD_15M"->t("تسريع بناء 15 دقيقة","Build speedup 15m");"SPEED_30M"->t("تسريع 30 دقيقة","Speedup 30m");"SPEED_RESEARCH_15M"->t("تسريع بحث 15 دقيقة","Research speedup 15m");"SPEED_TRAIN_15M"->t("تسريع تدريب 15 دقيقة","Training speedup 15m");"SPEED_PROMOTE_15M"->t("تسريع ترقية 15 دقيقة","Promotion speedup 15m")
