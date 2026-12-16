@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "check:core": "tsc src/engine.ts src/practice.ts src/commerce.ts src/sharedRealm.ts src/protocol.ts src/palace.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-core.cjs && node scripts/check-strategy.cjs",
+    "check:core": "tsc src/engine.ts src/practice.ts src/commerce.ts src/sharedRealm.ts src/protocol.ts src/palace.ts src/integrity.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-core.cjs && node scripts/check-strategy.cjs",
     "demo": "node scripts/demo.cjs",
     "simulate": "node scripts/simulate.cjs",
     "check:administration": "npm run check:core && node scripts/bundle-offline.cjs && node scripts/check-offline.cjs && node scripts/check-administration.cjs",
@@ -21,7 +21,9 @@
     "check:shared-realm": "npm run check:charters && node scripts/check-shared-realm32.cjs && node scripts/check-shared-api32.cjs",
     "demo:realm": "node scripts/demo-shared-realm32.cjs",
     "check:palace": "npm run check:shared-realm && node scripts/check-palace33.cjs && node scripts/check-palace-api33.cjs",
-    "demo:palace": "node scripts/demo-palace33.cjs"
+    "demo:palace": "node scripts/demo-palace33.cjs",
+    "check:integrity": "npm run check:palace && node scripts/check-integrity34.cjs && node scripts/check-reliability-api34.cjs",
+    "demo:reliability": "node scripts/demo-reliability34.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
