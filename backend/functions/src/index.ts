@@ -177,7 +177,7 @@ export const palaceAction=onCall(options,async request=>{
 });
 
 // Alliance API: separate ledgers, no extra reads in regular city/game actions.
-import {parseCommand,checkGuild,checkLink,transition,viewGuild,validTag,type Guild,type Link} from './alliance';
+import {parseCommand,checkGuild,checkLink,transition,viewGuild,allianceHistory,validTag,type Guild,type Link} from './alliance';
 function allianceIdentity(uid:string){return createHash('sha256').update(`alliance:${REALM}:${uid}`).digest('hex');}
 function allianceRef(tag:string){return realmRef().collection('alliances').doc(tag);}
 function allianceLinkRef(id:string){return realmRef().collection('allianceMemberships').doc(id);}
@@ -316,5 +316,28 @@ export const giveAllianceHelp=onCall(options,async request=>{
   const board=checkHelp({...c.board,entries:c.board.entries.map(x=>x.ownerId===e.ownerId?result.entry:x)},c.tag);
   await recordEnrolledPalace(tx,e.ownerUid,now,plan,state);tx.set(target,state);tx.set(helpRef(c.tag),board);commitRealm(tx,e.ownerUid,plan);
   return {replayed:false,reducedMs:result.reducedMs,jobId:e.jobId,helpCount:result.entry.helpers.length};
+ });}catch(e){return allianceFailure(e);}
+});
+
+// One read-only consistent snapshot for the royal alliance panel. No extra reads on normal city actions.
+export const getAllianceDashboard=onCall(options,async request=>{
+ const uid=guard(request.auth);object(request.data,[]);const id=allianceIdentity(uid);
+ try{return await db.runTransaction(async tx=>{
+  const [player,l]=await Promise.all([tx.get(stateRef(uid)),tx.get(allianceLinkRef(id))]);
+  if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const tag=allianceLink(l).tag,now=Date.now();
+  if(tag===null)return {serverTimeMs:now,selfId:id,membership:null,alliance:null,cooperation:null,requests:[],history:[],ownJobs:[]};
+  const [g,p,m,b,r]=await Promise.all([tx.get(allianceRef(tag)),tx.get(projectRef(tag)),tx.get(projectPersonalRef(tag,id)),tx.get(helpRef(tag)),tx.get(realmRef())]);
+  requireProjectMember(g,l,tag,id);
+  const guild=checkGuild(g.data() as Guild,tag),board=b.exists?checkHelp(b.data(),tag):emptyHelp(tag);
+  for(const e of board.entries)if(allianceIdentity(e.ownerUid)!==e.ownerId)throw Error('ALLIANCE_HELP_INTEGRITY');
+  const ledger=p.exists?checkProjects(p.data(),tag):emptyProjects(tag),personal=m.exists?checkPersonal(m.data(),ledger):emptyPersonal(tag);
+  const state=readPlayer(player,now),level=realmLevel((r.exists?r.data() as RealmLedger:emptyRealm()).points);
+  const candidates=state.jobs.filter(j=>['BUILD','HAZM','RESEARCH','ACADEMY','HERITAGE'].includes(j.kind)&&j.startsAtMs<=now&&j.endsAtMs>now);
+  // Read only this member's existing tickets, never other players' states.
+  const tickets=await Promise.all(candidates.map(j=>tx.get(helpTicket(uid,j.id))));
+  const ownJobs=candidates.map((j,i)=>({id:j.id,kind:j.kind,target:j.target,endsAtMs:j.endsAtMs,canRequest:!tickets[i].exists&&j.endsAtMs-j.startsAtMs>=10}));
+  return {serverTimeMs:now,selfId:id,membership:tag,alliance:viewGuild(guild,id,now),playerRevision:state.revision,balance:state.resources,realmLevel:level,
+   cooperation:projectView(ledger,personal,level),requests:helpView(board,guild,id,now),history:allianceHistory(guild,id),ownJobs};
  });}catch(e){return allianceFailure(e);}
 });

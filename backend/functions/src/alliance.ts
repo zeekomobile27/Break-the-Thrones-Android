@@ -3,7 +3,9 @@ export const MEMBER_LIMIT=50, REQUEST_LIMIT=50, REQUEST_TTL=7*86400000;
 export type Role='LEADER'|'OFFICER'|'MEMBER';
 export type Member={id:string;role:Role;joinedAtMs:number};
 export type Request={id:string;atMs:number};
-export type Guild={tag:string;revision:number;mode:'OPEN'|'APPROVAL';closed:boolean;createdAtMs:number;members:Member[];requests:Request[]};
+export const HISTORY_LIMIT=40;
+export type AllianceHistory={revision:number;atMs:number;type:Command["type"];actor:string;target:string|null;mode:Command["mode"]};
+export type Guild={tag:string;revision:number;mode:'OPEN'|'APPROVAL';closed:boolean;createdAtMs:number;members:Member[];requests:Request[];history?:AllianceHistory[]};
 export type Link={tag:string|null};
 export type Command={type:'CREATE'|'JOIN'|'REQUEST'|'WITHDRAW'|'APPROVE'|'REJECT'|'PROMOTE'|'DEMOTE'|'TRANSFER'|'REMOVE'|'LEAVE'|'CLOSE'|'MODE';tag:string;revision:number;target:string|null;mode:'OPEN'|'APPROVAL'|null};
 const fail=(reason:string):never=>{throw new Error('ALLIANCE_'+reason);};
@@ -29,13 +31,25 @@ export function checkGuild(g:Guild,tag:string):Guild{
  const ids=new Set<string>();let leaders=0;
  for(const m of g.members){if(!m||!validId(m.id)||ids.has(m.id)||!integer(m.joinedAtMs)||m.joinedAtMs<g.createdAtMs||!['LEADER','OFFICER','MEMBER'].includes(m.role))return fail('INTEGRITY');ids.add(m.id);if(m.role==='LEADER')leaders++;}
  for(const r of g.requests){if(!r||!validId(r.id)||ids.has(r.id)||!integer(r.atMs)||r.atMs<g.createdAtMs)return fail('INTEGRITY');ids.add(r.id);}
- if(g.closed?(g.members.length!==0||g.requests.length!==0):(leaders!==1))return fail('INTEGRITY');return g;
+ if(g.closed?(g.members.length!==0||g.requests.length!==0):(leaders!==1))return fail('INTEGRITY');
+ // Legacy guilds have no journal. The first new command begins a contiguous retained suffix.
+ if(g.history!==undefined){
+  if(!Array.isArray(g.history)||g.history.length<1||g.history.length>HISTORY_LIMIT)return fail('INTEGRITY');
+  let previousTime=g.createdAtMs;
+  for(const [i,e] of g.history.entries()){
+   if(!e||Object.keys(e).length!==6||!integer(e.revision)||e.revision!==g.revision-g.history.length+i+1||e.revision<1||!integer(e.atMs)||e.atMs<previousTime||!validId(e.actor))return fail('INTEGRITY');
+   try{parseCommand({type:e.type,tag:g.tag,revision:e.revision-1,target:e.target,mode:e.mode});}catch{return fail('INTEGRITY');}
+   if((e.type==='CREATE')!==(e.revision===1))return fail('INTEGRITY');
+   previousTime=e.atMs;
+  }
+ }
+ return g;
 }
 export function transition(old:Guild|undefined,actor:string,actorLink:Link,targetLink:Link|undefined,c:Command,now:number):{guild:Guild;actorLink:Link;targetLink?:Link}{
  if(!validId(actor)||!integer(now))return fail('INTEGRITY');
  const al=checkLink(actorLink);if(c.type==='CREATE'){
   if(old||c.revision!==0)return fail('TAG_RESERVED');if(al.tag!==null)return fail('ALREADY_MEMBER');
-  return {guild:checkGuild({tag:c.tag,revision:1,mode:c.mode!,closed:false,createdAtMs:now,members:[{id:actor,role:'LEADER',joinedAtMs:now}],requests:[]},c.tag),actorLink:{tag:c.tag}};
+  return {guild:checkGuild({tag:c.tag,revision:1,mode:c.mode!,closed:false,createdAtMs:now,members:[{id:actor,role:'LEADER',joinedAtMs:now}],requests:[],history:[{revision:1,atMs:now,type:c.type,actor,target:null,mode:c.mode}]},c.tag),actorLink:{tag:c.tag}};
  }
  if(!old)return fail('NOT_FOUND');const g=structuredClone(checkGuild(old,c.tag));if(g.closed)return fail('CLOSED');if(g.revision!==c.revision)return fail('REVISION_CONFLICT');if(now<g.createdAtMs||g.revision>=Number.MAX_SAFE_INTEGER)return fail('INTEGRITY');
  g.requests=g.requests.filter(r=>now-r.atMs<REQUEST_TTL);
@@ -68,9 +82,20 @@ export function transition(old:Guild|undefined,actor:string,actorLink:Link,targe
  case 'MODE':requireLeader();g.mode=c.mode!;break;
  default:return fail('INVALID_COMMAND');
  }
- g.revision++;return {guild:checkGuild(g,c.tag),actorLink:next,...(tl?{targetLink:tl}:{})};
+ g.revision++;g.history=[...(g.history??[]),{revision:g.revision,atMs:now,type:c.type,actor,target:c.target,mode:c.mode}].slice(-HISTORY_LIMIT);return {guild:checkGuild(g,c.tag),actorLink:next,...(tl?{targetLink:tl}:{})};
 }
 export function viewGuild(g:Guild,actor:string,now:number){
  checkGuild(g,g.tag);const me=g.members.find(m=>m.id===actor),staff=me?.role==='LEADER'||me?.role==='OFFICER';
  return {tag:g.tag,revision:g.revision,mode:g.mode,closed:g.closed,memberCount:g.members.length,memberLimit:MEMBER_LIMIT,role:me?.role??null,requested:g.requests.some(r=>r.id===actor&&now-r.atMs<REQUEST_TTL),members:me?g.members:[],requests:staff?g.requests.filter(r=>now-r.atMs<REQUEST_TTL):[]};
+}
+
+// Admission requests are private to the applicant and staff. No free text or raw account UID.
+export function allianceHistory(g:Guild,actor:string){
+ checkGuild(g,g.tag);
+ const me=g.members.find(m=>m.id===actor);
+ if(!me)return [];
+ const staff=me.role==='LEADER'||me.role==='OFFICER';
+ const privateTypes=new Set<Command['type']>(['REQUEST','WITHDRAW','REJECT','APPROVE']);
+ return (g.history??[]).filter(e=>staff||!privateTypes.has(e.type)||e.actor===actor||e.target===actor)
+  .slice().reverse().map(e=>({...e}));
 }
