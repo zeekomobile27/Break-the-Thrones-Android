@@ -138,9 +138,10 @@ exports.recordWeekly = recordWeekly;
 exports.freshActivities = freshActivities;
 exports.count = count;
 exports.goals = goals;
+const daily_1 = require("./daily");
 const season_1 = require("./season");
 // Permanent, non-expiring goals: no streaks or forfeiture, fixed virtual rewards.
-exports.GOALS = { BUILD_3: { counter: 'build', target: 3, resources: { wheat: 1000, iron: 750, gold: 300 }, item: 'SPEED_BUILD_15M', count: 1 }, TRAIN_100: { counter: 'train', target: 100, resources: { wheat: 1200, iron: 800, gold: 400 }, item: 'SPEED_TRAIN_15M', count: 1 }, PROMOTE_50: { counter: 'promote', target: 50, resources: { wheat: 1500, iron: 1000, gold: 500 }, item: 'HERO_XP_BOOK', count: 2 }, RESEARCH_3: { counter: 'research', target: 3, resources: { wheat: 1500, iron: 1200, gold: 500 }, item: 'REFINE_MATERIAL', count: 1 }, EXPLORE_3: { counter: 'explore', target: 3, resources: { wheat: 900, iron: 900, gold: 600 }, item: 'FORGE_MATERIAL', count: 1 }, HERO_3: { counter: 'hero', target: 3, resources: { wheat: 500, iron: 500, gold: 800 }, item: 'HERO_XP_BOOK', count: 3 }, COLLECT_3000: { counter: 'collect', target: 3000, resources: { wheat: 600, iron: 600, gold: 300 }, item: 'VIP_1H', count: 1 },
+exports.GOALS = { TRIAL_3: { counter: 'trial', target: 3, resources: { wheat: 1500, iron: 1000, gold: 500 }, item: 'FORGE_MATERIAL', count: 1 }, TRIAL_6: { counter: 'trial', target: 6, resources: { wheat: 6000, iron: 4000, gold: 2000 }, item: 'REFINE_MATERIAL', count: 2 }, TRIAL_12: { counter: 'trial', target: 12, resources: { wheat: 25000, iron: 20000, gold: 8000 }, item: 'DEVELOPMENT_MEDAL', count: 3 }, BUILD_3: { counter: 'build', target: 3, resources: { wheat: 1000, iron: 750, gold: 300 }, item: 'SPEED_BUILD_15M', count: 1 }, TRAIN_100: { counter: 'train', target: 100, resources: { wheat: 1200, iron: 800, gold: 400 }, item: 'SPEED_TRAIN_15M', count: 1 }, PROMOTE_50: { counter: 'promote', target: 50, resources: { wheat: 1500, iron: 1000, gold: 500 }, item: 'HERO_XP_BOOK', count: 2 }, RESEARCH_3: { counter: 'research', target: 3, resources: { wheat: 1500, iron: 1200, gold: 500 }, item: 'REFINE_MATERIAL', count: 1 }, EXPLORE_3: { counter: 'explore', target: 3, resources: { wheat: 900, iron: 900, gold: 600 }, item: 'FORGE_MATERIAL', count: 1 }, HERO_3: { counter: 'hero', target: 3, resources: { wheat: 500, iron: 500, gold: 800 }, item: 'HERO_XP_BOOK', count: 3 }, COLLECT_3000: { counter: 'collect', target: 3000, resources: { wheat: 600, iron: 600, gold: 300 }, item: 'VIP_1H', count: 1 },
     BUILD_15: { counter: 'build', target: 15, resources: { wheat: 3000, iron: 2400, gold: 900 }, item: 'SPEED_BUILD_15M', count: 2 },
     BUILD_50: { counter: 'build', target: 50, resources: { wheat: 12000, iron: 10000, gold: 3000 }, item: 'DEVELOPMENT_MEDAL', count: 1 },
     TRAIN_500: { counter: 'train', target: 500, resources: { wheat: 3000, iron: 2200, gold: 800 }, item: 'SPEED_TRAIN_15M', count: 2 },
@@ -175,8 +176,99 @@ function freshActivities() { return { counts: {}, claimed: [] }; }
 function count(a, key, n, now) { a.counts[key] = Math.min(Number.MAX_SAFE_INTEGER, (a.counts[key] ?? 0) + n); if (now !== undefined) {
     recordWeekly(a, key, n, now);
     (0, season_1.recordSeason)(a, key, n, now);
+    (0, daily_1.recordDaily)(a, key, n, now);
 } }
 function goals(a) { return Object.entries(exports.GOALS).map(([id, g]) => ({ id, ...g, progress: a.counts[g.counter] ?? 0, claimed: a.claimed.includes(id) })); }
+
+},
+"./daily":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.dayId = exports.dailyId = exports.DAILY = void 0;
+exports.recordDaily = recordDaily;
+exports.dailyView = dailyView;
+exports.dailyGift = dailyGift;
+exports.checkDaily = checkDaily;
+const DAY = 86400000;
+const reward = (wheat, iron, gold, items = {}) => ({ resources: { wheat, iron, gold }, items });
+exports.DAILY = {
+    BUILD_1: { counter: 'build', target: 1, reward: reward(250, 200, 80, { SPEED_5M: 1 }) },
+    COLLECT_1500: { counter: 'collect', target: 1500, reward: reward(200, 200, 100) },
+    TRAIN_25: { counter: 'train', target: 25, reward: reward(300, 200, 100) },
+    RESEARCH_1: { counter: 'research', target: 1, reward: reward(250, 200, 100) },
+    EXPLORE_1: { counter: 'explore', target: 1, reward: reward(150, 150, 100) },
+    HERO_1: { counter: 'hero', target: 1, reward: reward(150, 100, 150, { HERO_XP_BOOK: 1 }) },
+};
+const int = (v, min = 0, max = Number.MAX_SAFE_INTEGER) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
+const map = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const ids = Object.keys(exports.DAILY);
+const dailyId = (raw) => typeof raw === 'string' && Object.hasOwn(exports.DAILY, raw);
+exports.dailyId = dailyId;
+const dayId = (now) => Math.floor(now / DAY);
+exports.dayId = dayId;
+function at(a, now) {
+    const day = (0, exports.dayId)(now), d = a.daily;
+    return !d ? { day, progress: {}, earned: {}, claimed: {} } : day > d.day ? { day, progress: {}, earned: { ...d.earned }, claimed: { ...d.claimed } } : d;
+}
+function recordDaily(a, counter, amount, now) {
+    const keys = ids.filter(id => exports.DAILY[id].counter === counter);
+    if (!keys.length || amount <= 0)
+        return;
+    const d = at(a, now);
+    if ((0, exports.dayId)(now) !== d.day)
+        return;
+    for (const id of keys) {
+        const old = d.progress[id] ?? 0, target = exports.DAILY[id].target, v = Math.min(target, old + amount);
+        d.progress[id] = v;
+        if (old < target && v === target) {
+            const n = (d.earned[id] ?? 0) + 1;
+            if (!int(n))
+                throw Error('DAILY_LEDGER_INTEGRITY');
+            d.earned[id] = n;
+        }
+    }
+    a.daily = d;
+}
+function dailyView(a, now) {
+    const d = at(a, now);
+    const tasks = ids.map(id => ({ id, ...exports.DAILY[id], progress: d.progress[id] ?? 0, earned: d.earned[id] ?? 0, claimed: d.claimed[id] ?? 0, available: (d.earned[id] ?? 0) - (d.claimed[id] ?? 0), claimNumber: (d.claimed[id] ?? 0) + 1 }));
+    return { day: d.day, endsAtMs: (d.day + 1) * DAY, tasks, available: tasks.reduce((n, t) => n + t.available, 0) };
+}
+function dailyGift(a, raw, ordinal) {
+    if (!(0, exports.dailyId)(raw))
+        throw Error('INVALID_DAILY_TASK');
+    const d = a.daily, claimed = d?.claimed[raw] ?? 0, earned = d?.earned[raw] ?? 0;
+    if (!d || earned <= claimed)
+        throw Error('DAILY_REWARD_UNAVAILABLE');
+    if (!int(ordinal, 1) || ordinal !== claimed + 1)
+        throw Error('DAILY_CLAIM_CHANGED');
+    d.claimed[raw] = ordinal;
+    return structuredClone(exports.DAILY[raw].reward);
+}
+function checkDaily(raw, lifetime) {
+    if (raw === undefined)
+        return;
+    if (!map(raw) || !int(raw.day) || !map(raw.progress) || !map(raw.earned) || !map(raw.claimed))
+        throw Error('DAILY_LEDGER_INTEGRITY');
+    const { progress, earned, claimed } = raw;
+    for (const [k, v] of Object.entries(progress))
+        if (!(0, exports.dailyId)(k) || !int(v, 0, exports.DAILY[k].target))
+            throw Error('DAILY_LEDGER_INTEGRITY');
+    for (const ledger of [earned, claimed])
+        for (const [k, v] of Object.entries(ledger))
+            if (!(0, exports.dailyId)(k) || !int(v, 0, Number(raw.day) + 1))
+                throw Error('DAILY_LEDGER_INTEGRITY');
+    for (const id of ids) {
+        const e = Number(earned[id] ?? 0), c = Number(claimed[id] ?? 0);
+        if (c > e || (progress[id] === exports.DAILY[id].target && e === 0))
+            throw Error('DAILY_LEDGER_INTEGRITY');
+        if (lifetime) {
+            const total = lifetime[exports.DAILY[id].counter] ?? 0, target = exports.DAILY[id].target, p = Number(progress[id] ?? 0);
+            if (e > Math.floor(total / target) || p > total || (p < target && p > total - e * target))
+                throw Error('DAILY_LEDGER_INTEGRITY');
+        }
+    }
+}
 
 },
 "./season":function(module,exports,require){
@@ -499,6 +591,7 @@ exports.launch = launch;
 exports.finishJourney = finishJourney;
 exports.cancelJourney = cancelJourney;
 exports.letter = letter;
+const trials_1 = require("./trials");
 const formations_1 = require("./formations");
 const strategy_1 = require("./strategy");
 exports.SITES = [
@@ -520,7 +613,7 @@ exports.journeyLimit = journeyLimit;
 const awayCount = (s) => (0, exports.adventureState)(s).active.reduce((n, j) => n + Object.values(j.units).reduce((a, b) => a + b, 0), 0);
 exports.awayCount = awayCount;
 function journeyScore(s, slot) { const f = (0, formations_1.formationSummary)(s, slot); const h = (0, strategy_1.heroStats)(s, f.hero); const hero = h ? Math.floor((h.attack + h.defense + h.health / 10) / 5) + h.skill * 5 : 0; return f.power + hero; }
-function adventureView(s) { const a = (0, exports.adventureState)(s); return { limit: (0, exports.journeyLimit)(s), away: (0, exports.awayCount)(s), active: a.active, mail: a.mail, unclaimed: a.mail.filter(m => !m.claimed).length, sites: exports.SITES.map(site => ({ ...site, open: s.buildings.CASTLE >= site.castle, completed: a.completed.includes(site.id), active: a.active.some(j => j.site === site.id), formations: [1, 2, 3].map(slot => { const f = (0, formations_1.formationSummary)(s, slot); const score = journeyScore(s, slot); return { slot, count: f.count, hero: f.hero, score, ready: s.buildings.CASTLE >= site.castle && !a.completed.includes(site.id) && !a.active.some(j => j.site === site.id) && a.active.length < (0, exports.journeyLimit)(s) && f.ready && f.hero > 0 && !!(0, strategy_1.heroStats)(s, f.hero) && f.count >= site.units && score >= site.score && !a.active.some(j => j.slot === slot || j.hero === f.hero) }; }) })) }; }
+function adventureView(s) { const a = (0, exports.adventureState)(s); return { limit: (0, exports.journeyLimit)(s), away: (0, exports.awayCount)(s), active: a.active, mail: a.mail, unclaimed: a.mail.filter(m => !m.claimed).length, sites: exports.SITES.map(site => ({ ...site, open: s.buildings.CASTLE >= site.castle, completed: a.completed.includes(site.id), active: a.active.some(j => j.site === site.id), formations: [1, 2, 3].map(slot => { const f = (0, formations_1.formationSummary)(s, slot); const score = journeyScore(s, slot); return { slot, count: f.count, hero: f.hero, score, ready: s.buildings.CASTLE >= site.castle && !a.completed.includes(site.id) && !a.active.some(j => j.site === site.id) && a.active.length < (0, exports.journeyLimit)(s) && f.ready && f.hero > 0 && !!(0, strategy_1.heroStats)(s, f.hero) && f.count >= site.units && score >= site.score && !a.active.some(j => j.slot === slot || j.hero === f.hero) && !(0, trials_1.trialBusy)(s, slot, f.hero) }; }) })) }; }
 function check(ok, error) { if (!ok)
     throw Error(error); }
 function launch(s, siteId, slot, id, now) {
@@ -533,7 +626,7 @@ function launch(s, siteId, slot, id, now) {
     check(a.active.length < (0, exports.journeyLimit)(s), 'JOURNEY_LIMIT');
     const f = (0, formations_1.getFormation)(s, slot), view = (0, formations_1.formationSummary)(s, slot);
     check(view.ready && f.hero > 0 && !!(0, strategy_1.heroStats)(s, f.hero), 'FORMATION_NOT_READY');
-    check(!a.active.some(j => j.slot === slot || j.hero === f.hero), 'FORMATION_OR_HERO_AWAY');
+    check(!a.active.some(j => j.slot === slot || j.hero === f.hero) && !(0, trials_1.trialBusy)(s, slot, f.hero), 'FORMATION_OR_HERO_AWAY');
     const score = journeyScore(s, slot);
     check(view.count >= site.units && score >= site.score, 'SITE_REQUIREMENTS');
     const units = { ...f.units };
@@ -552,6 +645,203 @@ function release(s, id) { const a = s.adventures; const j = a?.active.find(j => 
 function finishJourney(s, id, now) { const { a, j } = release(s, id); const site = (0, exports.siteById)(j.site); check(site && !a.completed.includes(j.site), 'STATE_INCONSISTENT'); a.completed.push(j.site); a.mail.push({ id: j.site, site: j.site, atMs: now, reward: structuredClone(site.reward), claimed: false, score: j.score }); }
 function cancelJourney(s, id) { release(s, id); }
 function letter(s, id) { return (0, exports.adventureState)(s).mail.find(m => m.id === id); }
+
+},
+"./trials":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.trialBusy = exports.trialAway = exports.trials = exports.trialStage = exports.TRIALS = void 0;
+exports.trialView = trialView;
+exports.startTrial = startTrial;
+exports.finishTrial = finishTrial;
+exports.cancelTrial = cancelTrial;
+exports.trialGift = trialGift;
+exports.checkTrials = checkTrials;
+const formations_1 = require("./formations");
+const adventures_1 = require("./adventures");
+const strategy_1 = require("./strategy");
+const res = (wheat, iron, gold) => ({ wheat, iron, gold });
+const stage = (id, castle, realm, units, score, minutes, wheat, iron, gold, item) => ({ id, castle, realm, units, score, durationMs: minutes * 60000, cost: res(wheat, iron, 0), reward: { resources: res(wheat * 2, iron * 2, gold), items: item } });
+exports.TRIALS = [
+    stage('BANNER_01', 2, 1, 25, 125, 3, 100, 40, 200, { HERO_XP_BOOK: 1 }),
+    stage('BANNER_02', 3, 1, 50, 280, 5, 250, 100, 350, { SPEED_TRAIN_15M: 1 }),
+    stage('BANNER_03', 5, 2, 100, 550, 10, 500, 250, 650, { FORGE_MATERIAL: 1 }),
+    stage('BANNER_04', 7, 3, 180, 1100, 15, 1000, 500, 1200, { HERO_XP_BOOK: 2 }),
+    stage('BANNER_05', 9, 5, 300, 2200, 25, 1800, 900, 2200, { REFINE_MATERIAL: 1 }),
+    stage('BANNER_06', 12, 7, 500, 4300, 40, 3000, 1600, 3500, { DEVELOPMENT_MEDAL: 1 }),
+    stage('BANNER_07', 15, 10, 800, 7800, 60, 5500, 3000, 6000, { FORGE_MATERIAL: 2 }),
+    stage('BANNER_08', 17, 12, 1100, 12000, 90, 8500, 5000, 10000, { REFINE_MATERIAL: 2 }),
+    stage('BANNER_09', 20, 15, 1500, 18000, 120, 14000, 8000, 16000, { DEVELOPMENT_MEDAL: 2 }),
+    stage('BANNER_10', 23, 20, 2000, 27000, 180, 22000, 13000, 25000, { HERO_XP_BOOK: 6 }),
+    stage('BANNER_11', 26, 25, 2600, 39000, 240, 34000, 20000, 40000, { DEVELOPMENT_MEDAL: 3 }),
+    stage('BANNER_12', 30, 30, 3400, 55000, 360, 50000, 30000, 60000, { DEVELOPMENT_MEDAL: 4, REFINE_MATERIAL: 4 }),
+];
+const trialStage = (id) => exports.TRIALS.find(s => s.id === id);
+exports.trialStage = trialStage;
+const RETRY_MS = 300000, HISTORY_LIMIT = 24;
+const trials = (s) => s.trials ?? { earned: {}, history: [], retryAtMs: 0 };
+exports.trials = trials;
+const mutable = (s) => s.trials ?? (s.trials = (0, exports.trials)(s));
+const trialAway = (s) => Object.values((0, exports.trials)(s).active?.units ?? {}).reduce((a, b) => a + b, 0);
+exports.trialAway = trialAway;
+const trialBusy = (s, slot, hero) => { const a = (0, exports.trials)(s).active; return !!a && (a.slot === slot || (hero > 0 && a.hero === hero)); };
+exports.trialBusy = trialBusy;
+const sum = (u) => Object.values(u).reduce((a, b) => a + b, 0);
+const unitPower = (u) => Object.entries(u).reduce((p, [key, n]) => { const [t, tier] = key.split(':'); return p + (0, strategy_1.troopStats)(t, Number(tier)).power * n; }, 0);
+const variety = (u) => Math.max(0, new Set(Object.keys(u).map(k => k.split(':')[0])).size - 1) * 5;
+const scoreWith = (u, heroPower) => { const p = unitPower(u), v = variety(u); return { unitPower: p, heroPower, variety: v, score: Math.floor(p * (100 + v) / 100) + heroPower }; };
+function terms(s, slot) { const f = (0, formations_1.getFormation)(s, slot), h = (0, strategy_1.heroStats)(s, f.hero); return scoreWith(f.units, h ? Math.floor((h.attack + h.defense + h.health / 10) / 5) + h.skill * 5 : 0); }
+function previousClaimed(s, stage) { const i = exports.TRIALS.indexOf(stage); return i === 0 || (0, exports.trials)(s).earned[exports.TRIALS[i - 1].id]?.claimed === true; }
+const realm_1 = require("./realm");
+function need(ok, reason) { if (!ok)
+    throw Error(reason); }
+function choices(s, stage, slot, now) {
+    const state = (0, exports.trials)(s), f = (0, formations_1.formationSummary)(s, slot), t = terms(s, slot), blockers = [];
+    if (s.buildings.CASTLE < stage.castle)
+        blockers.push('CASTLE_LEVEL_REQUIRED');
+    if ((0, realm_1.realmLevelForState)(s) < stage.realm)
+        blockers.push('REALM_LEVEL_REQUIRED');
+    if (!previousClaimed(s, stage))
+        blockers.push('TRIAL_PREVIOUS_REQUIRED');
+    if (state.earned[stage.id])
+        blockers.push('TRIAL_COMPLETE');
+    if (state.active)
+        blockers.push('TRIAL_ACTIVE');
+    if (now < state.retryAtMs)
+        blockers.push('TRIAL_COOLDOWN');
+    if (!f.ready || !f.hero || f.count < stage.units)
+        blockers.push('FORMATION_NOT_READY');
+    if ((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero))
+        blockers.push('FORMATION_OR_HERO_AWAY');
+    if (['wheat', 'iron', 'gold'].some(k => stage.cost[k] > s.resources[k]))
+        blockers.push('INSUFFICIENT_RESOURCES');
+    return { slot, count: f.count, hero: f.hero, ...t, expected: t.score >= stage.score ? 'SUCCESS' : 'RETRY', eligible: blockers.length === 0, blockers };
+}
+function trialView(s, now) {
+    const a = (0, exports.trials)(s);
+    return { active: a.active ?? null, history: a.history, completed: Object.keys(a.earned).length, unclaimed: Object.values(a.earned).filter(r => !r.claimed).length, retryAtMs: a.retryAtMs,
+        stages: exports.TRIALS.map(st => ({ ...st, previous: previousClaimed(s, st), earned: a.earned[st.id] ?? null, formations: [1, 2, 3].map(slot => choices(s, st, slot, now)) })) };
+}
+function startTrial(s, stageId, slot, id, now) {
+    const st = (0, exports.trialStage)(stageId);
+    need(st, 'INVALID_TRIAL');
+    const q = choices(s, st, slot, now);
+    need(q.eligible, q.blockers[0] ?? 'TRIAL_NOT_READY');
+    const f = (0, formations_1.getFormation)(s, slot), u = { ...f.units };
+    for (const [k, n] of Object.entries(u)) {
+        need(s.troops[k]?.available >= n, 'FORMATION_NOT_READY');
+        s.troops[k].available -= n;
+    }
+    for (const k of ['wheat', 'iron', 'gold'])
+        s.resources[k] -= st.cost[k];
+    const active = { id, stage: st.id, slot, hero: f.hero, units: u, terms: terms(s, slot), startsAtMs: now, endsAtMs: now + st.durationMs };
+    // Score is frozen. It uses the original formation counts, not availability after reservation.
+    mutable(s).active = active;
+    return { id, kind: 'BANNER_TRIAL', target: st.id, amount: 1, startsAtMs: now, endsAtMs: active.endsAtMs, ruleset: s.ruleset, cost: { ...st.cost } };
+}
+function release(s, a, percent) {
+    let wounded = 0;
+    for (const [key, n] of Object.entries(a.units)) {
+        const w = Math.floor(n * percent / 100), stack = s.troops[key] ?? (s.troops[key] = { available: 0, wounded: 0 });
+        stack.available += n - w;
+        stack.wounded += w;
+        wounded += w;
+    }
+    return wounded;
+}
+function log(s, result) { s.history = [...s.history, result].slice(-HISTORY_LIMIT); }
+function finishTrial(s, j) {
+    const state = mutable(s), a = state.active, st = (0, exports.trialStage)(j.target);
+    need(a && st && a.id === j.id && a.stage === st.id && !state.earned[st.id], 'TRIAL_INTEGRITY');
+    const success = a.terms.score >= st.score, wounded = release(s, a, success ? 5 : 15);
+    const result = { id: a.id, stage: a.stage, score: a.terms.score, atMs: j.endsAtMs, status: success ? 'SUCCESS' : 'RETRY', wounded };
+    if (success) {
+        state.earned[st.id] = { id: a.id, score: a.terms.score, atMs: j.endsAtMs, wounded, claimed: false };
+        state.retryAtMs = 0;
+    }
+    else
+        state.retryAtMs = j.endsAtMs + RETRY_MS;
+    log(state, result);
+    delete state.active;
+    return success;
+}
+function cancelTrial(s, id, now) {
+    const state = mutable(s), a = state.active;
+    need(a && a.id === id && now < a.endsAtMs, 'TRIAL_NOT_ACTIVE');
+    release(s, a, 0);
+    log(state, { id: a.id, stage: a.stage, score: a.terms.score, atMs: now, status: 'CANCELLED', wounded: 0 });
+    state.retryAtMs = now + RETRY_MS;
+    delete state.active;
+}
+function trialGift(s, id) {
+    const st = (0, exports.trialStage)(id), a = mutable(s).earned[id];
+    need(st && a && !a.claimed, 'TRIAL_REWARD_UNAVAILABLE');
+    a.claimed = true;
+    return structuredClone(st.reward);
+}
+const int = (v, min = 0, max = Number.MAX_SAFE_INTEGER) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
+const map = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const check = (ok) => { if (!ok)
+    throw Error('TRIAL_INTEGRITY'); };
+const validId = (v) => typeof v === 'string' && v.length > 0 && v.length <= 128;
+function checkTrials(s) {
+    const a = s.trials, jobs = s.jobs.filter(j => j.kind === 'BANNER_TRIAL');
+    if (a === undefined) {
+        check(jobs.length === 0 && (s.activities?.counts.trial ?? 0) === 0);
+        return;
+    }
+    need(map(a) && map(a.earned) && Array.isArray(a.history) && a.history.length <= HISTORY_LIMIT && int(a.retryAtMs), 'TRIAL_INTEGRITY');
+    const ids = new Set();
+    let previous = true;
+    for (const st of exports.TRIALS) {
+        const r = a.earned[st.id];
+        if (r === undefined) {
+            previous = false;
+            continue;
+        }
+        need(previous && map(r) && validId(r.id) && !ids.has(r.id) && int(r.score, st.score) && int(r.atMs) && int(r.wounded, 0, 500) && typeof r.claimed === 'boolean', 'TRIAL_INTEGRITY');
+        ids.add(r.id);
+        previous = r.claimed;
+    }
+    check(Object.keys(a.earned).every(id => !!(0, exports.trialStage)(id)) && (s.activities?.counts.trial ?? 0) === Object.keys(a.earned).length);
+    const logIds = new Set();
+    let last = 0;
+    for (const r of a.history) {
+        need(map(r) && validId(r.id) && !logIds.has(r.id) && int(r.atMs, last) && int(r.score) && int(r.wounded, 0, 1500) && ['SUCCESS', 'RETRY', 'CANCELLED'].includes(r.status), 'TRIAL_INTEGRITY');
+        const st = (0, exports.trialStage)(r.stage);
+        need(st, 'TRIAL_INTEGRITY');
+        if (r.status === 'SUCCESS') {
+            const earned = a.earned[r.stage];
+            check(earned && earned.id === r.id && earned.atMs === r.atMs && earned.score === r.score && earned.wounded === r.wounded);
+        }
+        else {
+            check(!ids.has(r.id));
+            if (r.status === 'RETRY')
+                check(r.score < st.score);
+            else
+                check(r.wounded === 0);
+        }
+        logIds.add(r.id);
+        last = r.atMs;
+    }
+    if (a.active === undefined) {
+        check(jobs.length === 0);
+        return;
+    }
+    const r = a.active;
+    need(map(r), 'TRIAL_INTEGRITY');
+    const st = (0, exports.trialStage)(r.stage);
+    need(st && validId(r.id) && !ids.has(r.id) && !logIds.has(r.id) && !a.earned[r.stage] && previousClaimed(s, st) && int(r.slot, 1, 3) && int(r.hero, 1, 10) && s.heroes[String(r.hero)].unlocked && map(r.units) && map(r.terms) && int(r.startsAtMs) && int(r.endsAtMs) && r.endsAtMs === r.startsAtMs + st.durationMs, 'TRIAL_INTEGRITY');
+    for (const [k, n] of Object.entries(r.units))
+        check(/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) && int(n, 1, 10000));
+    check(sum(r.units) >= st.units && sum(r.units) <= (0, formations_1.formationCapacity)(s));
+    check(int(r.terms.heroPower, 0, 2000));
+    const score = scoreWith(r.units, r.terms.heroPower);
+    check(score.score === r.terms.score && score.unitPower === r.terms.unitPower && score.variety === r.terms.variety);
+    check(!(0, adventures_1.adventureState)(s).active.some(j => j.slot === r.slot || j.hero === r.hero));
+    const j = jobs[0];
+    check(jobs.length === 1 && j.id === r.id && j.target === r.stage && j.amount === 1 && j.startsAtMs === r.startsAtMs && j.endsAtMs === r.endsAtMs && ['wheat', 'iron', 'gold'].every(k => j.cost[k] === st.cost[k]));
+}
 
 },
 "./decoration":function(module,exports,require){
@@ -1012,6 +1302,8 @@ exports.weaponDossiers = weaponDossiers;
 exports.modifiers = modifiers;
 exports.camp = camp;
 exports.derived = derived;
+const daily_1 = require("./daily");
+const trials_1 = require("./trials");
 const season_1 = require("./season");
 const charters_1 = require("./charters");
 const characterProgress_1 = require("./characterProgress");
@@ -1096,7 +1388,7 @@ function vipBenefits(level) {
     return v;
 }
 function vipView(s, now) { const level = vipLevel(s.vip.points), next = exports.VIP_THRESHOLDS[level] ?? null; return { level, points: s.vip.points, threshold: exports.VIP_THRESHOLDS[Math.max(0, level - 1)], nextThreshold: next, remainingPoints: next === null ? 0 : Math.max(0, next - s.vip.points), active: s.vip.activeUntilMs > now, activeUntilMs: s.vip.activeUntilMs, benefits: vipBenefits(level), nextBenefits: next === null ? null : vipBenefits(level + 1), supplyAvailable: s.lastSupplyDay !== Math.floor(now / 86400000) }; }
-function supportsSpeedup(kind) { return !['EXPLORE', 'ROYAL_JOURNEY', 'CIVIC_DELIVERY'].includes(kind); }
+function supportsSpeedup(kind) { return !['EXPLORE', 'ROYAL_JOURNEY', 'CIVIC_DELIVERY', 'BANNER_TRIAL'].includes(kind); }
 function speedupMatches(kind, item) { if (!item.startsWith('SPEED_') || !Object.hasOwn(catalog_1.ITEMS, item) || !supportsSpeedup(kind))
     return false; const scope = item.match(/^SPEED_(BUILD|TRAIN|HEAL|RESEARCH|PROMOTE)_/); return !scope || scope[1] === kind || (scope[1] === 'BUILD' && kind === 'HAZM') || (scope[1] === 'RESEARCH' && kind === 'ACADEMY'); }
 function speedupOptions(s, now) { return Object.fromEntries(s.jobs.filter(j => j.endsAtMs > now && supportsSpeedup(j.kind)).map(j => [j.id, Object.keys(catalog_1.ITEMS).filter(k => s.inventory[k] > 0 && speedupMatches(j.kind, k)).map(item => ({ item, count: s.inventory[item], durationMs: catalog_1.ITEMS[item], effectiveMs: Math.min(catalog_1.ITEMS[item], j.endsAtMs - now) }))])); }
@@ -1111,7 +1403,7 @@ function heroDossiers(s) {
     return Object.fromEntries(Object.entries(s.heroes).map(([key, h]) => {
         const id = Number(key), job = s.jobs.find(j => j.kind === 'HERO' && j.target === key), stats = heroStats(s, id), cost = heroUpgradeCost(id, h.level), gate = (0, characterProgress_1.heroGate)(s, id), levelCap = (0, characterProgress_1.heroLevelCap)(s, id), star = (0, characterProgress_1.starTerms)(s, id), skill = (0, characterProgress_1.skillTerms)(s, id), shards = h.unlocked ? (star?.shards ?? 0) : catalog_1.HERO_SHARDS[id - 1];
         const nextStats = h.unlocked && h.level < 100 ? heroStats({ ...s, heroes: { ...s.heroes, [key]: { ...h, level: h.level + 1 } } }, id) : null;
-        return [key, { ...h, rarity: catalog_1.HERO_RARITIES[id - 1], specialty: exports.HERO_SPECIALTIES[id - 1], active: s.equippedHero === id, away: (0, adventures_1.adventureState)(s).active.some(j => j.hero === id), stats, nextStats, job: job ?? null, gate, levelCap, honors: (0, characterProgress_1.heroHonors)(s, id), starRequirement: star, xpRequired: h.level < 100 ? (0, exports.heroXpRequired)(h.level) : 0, shardsRequired: shards, upgrade: h.unlocked && h.level < 100 ? cost : null, skillRequirement: skill, books: s.inventory.HERO_XP_BOOK, canRecruit: !h.unlocked && gate.met && h.shards >= shards, canXp: h.unlocked && h.level < levelCap && !job && s.inventory.HERO_XP_BOOK > 0, canUpgrade: h.unlocked && h.level < levelCap && !job && s.resources.gold >= cost.gold, canStar: h.unlocked && !!star?.met, canSkill: h.unlocked && !!skill?.met }];
+        return [key, { ...h, rarity: catalog_1.HERO_RARITIES[id - 1], specialty: exports.HERO_SPECIALTIES[id - 1], active: s.equippedHero === id, away: (0, adventures_1.adventureState)(s).active.some(j => j.hero === id) || (0, trials_1.trials)(s).active?.hero === id, stats, nextStats, job: job ?? null, gate, levelCap, honors: (0, characterProgress_1.heroHonors)(s, id), starRequirement: star, xpRequired: h.level < 100 ? (0, exports.heroXpRequired)(h.level) : 0, shardsRequired: shards, upgrade: h.unlocked && h.level < 100 ? cost : null, skillRequirement: skill, books: s.inventory.HERO_XP_BOOK, canRecruit: !h.unlocked && gate.met && h.shards >= shards, canXp: h.unlocked && h.level < levelCap && !job && s.inventory.HERO_XP_BOOK > 0, canUpgrade: h.unlocked && h.level < levelCap && !job && s.resources.gold >= cost.gold, canStar: h.unlocked && !!star?.met, canSkill: h.unlocked && !!skill?.met }];
     }));
 }
 function weaponDossiers(s) {
@@ -1176,7 +1468,7 @@ function modifiers(s, now) {
         totals[x.property] = Math.min(100, totals[x.property] + x.value);
     return { sources, totals };
 }
-function camp(s, now) { const n = s.buildings.ROYAL_CAMP - 1; const capacity = Math.floor((1000 + 500 * n + 100 * n * n) * (100 + modifiers(s, now).totals.CAMP) / 100); let occupied = (0, adventures_1.awayCount)(s), reserved = 0; for (const t of Object.values(s.troops))
+function camp(s, now) { const n = s.buildings.ROYAL_CAMP - 1; const capacity = Math.floor((1000 + 500 * n + 100 * n * n) * (100 + modifiers(s, now).totals.CAMP) / 100); let occupied = (0, adventures_1.awayCount)(s) + (0, trials_1.trialAway)(s), reserved = 0; for (const t of Object.values(s.troops))
     occupied += t.available + t.wounded; for (const j of s.jobs) {
     if (j.kind === 'TRAIN')
         reserved += j.amount;
@@ -1190,11 +1482,11 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     if (j.kind === 'HEAL' || j.kind === 'PROMOTE') {
         const [t, tier] = (j.source ?? j.target).split(':');
         troopPower += troopStats(t, Number(tier)).power * j.amount;
-    } for (const j of (0, adventures_1.adventureState)(s).active)
+    } for (const j of [...(0, adventures_1.adventureState)(s).active, ...((0, trials_1.trials)(s).active ? [(0, trials_1.trials)(s).active] : [])])
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
-    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0) + Object.values(s.hazm ?? {}).reduce((a, l) => a + l * 5000, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { season: (0, season_1.seasonView)(s, now), charters: (0, charters_1.charterView)(s), realmProgress: (0, realm_1.realmView)(s, now), caravanFleet: (0, world_1.caravanFleetView)(s), caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1, 'FARM_1'), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1, 'MINE_1'), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1, 'GOLD_1') }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => ({ ...troopStats(t, i + 1), ...(0, realm_1.troopTierView)(s, t, i + 1) }))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0) + Object.values(s.hazm ?? {}).reduce((a, l) => a + l * 5000, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { daily: (0, daily_1.dailyView)(s.activities ?? (0, activities_1.freshActivities)(), now), trials: (0, trials_1.trialView)(s, now), season: (0, season_1.seasonView)(s, now), charters: (0, charters_1.charterView)(s), realmProgress: (0, realm_1.realmView)(s, now), caravanFleet: (0, world_1.caravanFleetView)(s), caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1, 'FARM_1'), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1, 'MINE_1'), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1, 'GOLD_1') }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => ({ ...troopStats(t, i + 1), ...(0, realm_1.troopTierView)(s, t, i + 1) }))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
 
 },
 "./engine":function(module,exports,require){
@@ -1211,6 +1503,8 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const daily_1 = require("./daily");
+const trials_1 = require("./trials");
 const season_1 = require("./season");
 const charters_1 = require("./charters");
 const characterProgress_1 = require("./characterProgress");
@@ -1397,6 +1691,12 @@ function complete(s, j) { const a = s.activities ?? (s.activities = (0, activiti
         s.research[j.target]++;
         addXp(s, 100);
         break;
+    case 'BANNER_TRIAL':
+        if ((0, trials_1.finishTrial)(s, j)) {
+            (0, activities_1.count)(a, 'trial', 1, j.endsAtMs);
+            addXp(s, 150);
+        }
+        break;
     case 'ROYAL_JOURNEY':
         (0, adventures_1.finishJourney)(s, j.id, j.endsAtMs);
         addXp(s, 100);
@@ -1421,7 +1721,7 @@ function recordTreasury(s, before, id, kind, target, atMs) {
     if (KEYS.some(k => delta[k] !== 0))
         s.treasuryLedger = [...(s.treasuryLedger ?? []), { id, kind, target, atMs, delta, balance: { ...s.resources } }].slice(-80);
 }
-function actionTarget(a) { for (const k of ['season', 'charter', 'building', 'branch', 'resource', 'item', 'offer', 'campaign', 'site', 'goal', 'chapter', 'skin', 'milestone', 'nodeId', 'jobId', 'hero', 'weapon', 'project', 'troop']) {
+function actionTarget(a) { for (const k of ['task', 'stage', 'season', 'charter', 'building', 'branch', 'resource', 'item', 'offer', 'campaign', 'site', 'goal', 'chapter', 'skin', 'milestone', 'nodeId', 'jobId', 'hero', 'weapon', 'project', 'troop']) {
     const v = a[k];
     if (typeof v === 'string' || typeof v === 'number')
         return String(v);
@@ -1441,6 +1741,22 @@ function settle(state, now) { if (!state.jobs.some(j => j.endsAtMs <= now) && !(
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).length === names.length + 1 && ['type', ...names].every(k => Object.hasOwn(a, k)), 'INVALID_ACTION_FIELDS'); }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'CLAIM_DAILY':
+        fields(a, ['task', 'claimNumber']);
+        need((0, daily_1.dailyId)(a.task) && int(a.claimNumber, 1, Number.MAX_SAFE_INTEGER), 'INVALID_DAILY_TASK');
+        break;
+    case 'START_BANNER_TRIAL':
+        fields(a, ['stage', 'slot']);
+        need(!!(0, trials_1.trialStage)(a.stage) && int(a.slot, 1, 3), 'INVALID_TRIAL');
+        break;
+    case 'CANCEL_BANNER_TRIAL':
+        fields(a, ['jobId']);
+        need(typeof a.jobId === 'string' && a.jobId.length > 0 && a.jobId.length <= 80, 'INVALID_JOB');
+        break;
+    case 'CLAIM_BANNER_TRIAL':
+        fields(a, ['stage']);
+        need(!!(0, trials_1.trialStage)(a.stage), 'INVALID_TRIAL');
+        break;
     case 'ENROLL_SEASON':
         fields(a, ['season', 'week']);
         need(!!(0, season_1.seasonRoute)(a.season) && int(a.week, 0, Number.MAX_SAFE_INTEGER), 'INVALID_SEASON_ROUTE');
@@ -1656,6 +1972,22 @@ function applyAction(state, raw, id, now) {
     now = Math.max(now, s.production.atMs);
     const balanceBefore = { ...s.resources };
     switch (a.type) {
+        case 'CLAIM_DAILY':
+            civicAction(() => grantGift(s, (0, daily_1.dailyGift)(s.activities ?? (s.activities = (0, activities_1.freshActivities)()), a.task, a.claimNumber)));
+            break;
+        case 'START_BANNER_TRIAL':
+            civicAction(() => { s.jobs.push((0, trials_1.startTrial)(s, a.stage, a.slot, id, now)); });
+            break;
+        case 'CANCEL_BANNER_TRIAL': {
+            const j = s.jobs.find(j => j.kind === 'BANNER_TRIAL' && j.id === a.jobId);
+            need(j, 'TRIAL_NOT_ACTIVE');
+            civicAction(() => (0, trials_1.cancelTrial)(s, j.id, now));
+            s.jobs = s.jobs.filter(x => x.id !== j.id);
+            break;
+        }
+        case 'CLAIM_BANNER_TRIAL':
+            civicAction(() => grantGift(s, (0, trials_1.trialGift)(s, a.stage)));
+            break;
         case 'ENROLL_SEASON':
             civicAction(() => { s.activities ??= (0, activities_1.freshActivities)(); (0, season_1.enrollSeason)(s, a.season, a.week, now); });
             break;
@@ -1899,7 +2231,7 @@ function applyAction(state, raw, id, now) {
         }
         case 'CANCEL_JOB': {
             const j = s.jobs.find(j => j.id === a.jobId);
-            need(j && j.kind !== 'EXPLORE' && j.kind !== 'ROYAL_JOURNEY' && j.kind !== 'CIVIC_DELIVERY', 'JOB_NOT_FOUND');
+            need(j && j.kind !== 'EXPLORE' && j.kind !== 'ROYAL_JOURNEY' && j.kind !== 'CIVIC_DELIVERY' && j.kind !== 'BANNER_TRIAL', 'JOB_NOT_FOUND');
             if (j.kind === 'PROMOTE')
                 stack(s, j.source).available += j.amount;
             if (j.kind === 'HEAL')
@@ -2229,6 +2561,8 @@ function administrationView(state, now) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.strategyCatalog = strategyCatalog;
+const daily_1 = require("./daily");
+const trials_1 = require("./trials");
 const season_1 = require("./season");
 const commerce_1 = require("./commerce");
 const strategy_1 = require("./strategy");
@@ -2237,7 +2571,7 @@ const rewards_1 = require("./rewards");
 const catalog_1 = require("./catalog");
 const realm_1 = require("./realm");
 /** Versioned, identical catalog for offline preview and emulator transport. */
-function strategyCatalog() { return { ruleset: catalog_1.RULESET, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
+function strategyCatalog() { return { ruleset: catalog_1.RULESET, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
