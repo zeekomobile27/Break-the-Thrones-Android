@@ -40,6 +40,16 @@ class BackendDemoClient {
         check(pending == null); accept(call("joinWorld", JSONObject())); return snapshot()!!
     }
     @Synchronized fun sector(cx: Int, cy: Int, after: String? = null): JSONObject = call("getSector", JSONObject().put("cx", cx).put("cy", cy).put("after", after ?: JSONObject.NULL))
+    /** Palace actions are idempotent for a given week and cannot accept a client score. */
+    @Synchronized fun palace(): JSONObject = call("getPalace", JSONObject())
+    @Synchronized fun palaceAction(type: String, weekId: Long): JSONObject {
+        check(pending == null) { "Resolve pending game operation first" }
+        require(type == "JOIN" || type == "RECORD")
+        require(weekId >= 0L)
+        val result = call("palaceAction", JSONObject().put("type", type).put("weekId", weekId))
+        accept(result)
+        return result
+    }
     @Synchronized fun preview(action: JSONObject): JSONObject {
         check(pending == null)
         return call("previewGameAction", JSONObject().put("action", JSONObject(action.toString())).put("expectedRevision", requireNotNull(current).revision))
@@ -72,7 +82,7 @@ class BackendDemoClient {
         current = Snapshot(JSONObject(state.toString()), result.getLong("serverTimeMs"), SystemClock.elapsedRealtime(), JSONObject(result.getJSONObject("derived").toString()))
     }
     private fun call(name: String, data: JSONObject): JSONObject {
-        check(name in setOf("syncState", "getCatalog", "joinWorld", "getSector", "previewGameAction", "gameAction"))
+        check(name in setOf("syncState", "getCatalog", "joinWorld", "getSector", "previewGameAction", "gameAction", "getPalace", "palaceAction"))
         return post("http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name", JSONObject().put("data", data), requireNotNull(token)).getJSONObject("result")
     }
     private fun post(address: String, body: JSONObject, bearer: String?): JSONObject {
