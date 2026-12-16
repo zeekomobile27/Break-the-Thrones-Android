@@ -23,7 +23,8 @@
     "check:palace": "npm run check:shared-realm && node scripts/check-palace33.cjs && node scripts/check-palace-api33.cjs",
     "demo:palace": "node scripts/demo-palace33.cjs",
     "check:integrity": "npm run check:palace && node scripts/check-integrity34.cjs && node scripts/check-reliability-api34.cjs",
-    "demo:reliability": "node scripts/demo-reliability34.cjs"
+    "demo:reliability": "node scripts/demo-reliability34.cjs",
+    "check:cutoff": "npm run check:integrity && node scripts/check-cutoff35.cjs && node scripts/check-cutoff-api35.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
