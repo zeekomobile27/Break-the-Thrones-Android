@@ -24,7 +24,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null) {
     private var current: Snapshot? = null
     private data class Queued(val name: String, val data: String)
     private var queued: Queued? = null
-    private val queuedNames = setOf("gameAction", "donateAllianceProject", "allianceAction", "requestAllianceHelp", "giveAllianceHelp")
+    private val queuedNames = setOf("joinWorld", "palaceAction", "gameAction", "donateAllianceProject", "allianceAction", "requestAllianceHelp", "giveAllianceHelp")
 
     // All calls are serialized and intended for a worker thread. Only opt-in demo slots persist.
     @Synchronized fun signInNewDemo(): String {
@@ -81,7 +81,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null) {
     }
     @Synchronized fun catalog(): JSONObject = call("getCatalog", JSONObject())
     @Synchronized fun join(): Snapshot {
-        check(!hasPending()); accept(call("joinWorld", JSONObject())); return snapshot()!!
+        check(!hasPending()); enqueue("joinWorld", JSONObject()); return snapshot()!!
     }
     @Synchronized fun sector(cx: Int, cy: Int, after: String? = null): JSONObject = call("getSector", JSONObject().put("cx", cx).put("cy", cy).put("after", after ?: JSONObject.NULL))
     /** Palace actions are idempotent for a given week and cannot accept a client score. */
@@ -90,9 +90,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null) {
         check(!hasPending()) { "Resolve pending game operation first" }
         require(type == "JOIN" || type == "RECORD")
         require(weekId >= 0L)
-        val result = call("palaceAction", JSONObject().put("type", type).put("weekId", weekId))
-        accept(result)
-        return result
+        return enqueue("palaceAction", JSONObject().put("type", type).put("weekId", weekId))
     }
     /** Read-only alliance view; null loads the current membership, never player-save data. */
     @Synchronized fun alliance(tag: String? = null): JSONObject =
@@ -120,7 +118,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null) {
         val q = requireNotNull(queued)
         try {
             val response = call(q.name, JSONObject(q.data))
-            if (q.name == "gameAction" || q.name == "donateAllianceProject") accept(response)
+            if (q.name in setOf("gameAction", "donateAllianceProject", "joinWorld", "palaceAction")) accept(response)
             persist(null)
             return response
         } catch (e: ApiError) {

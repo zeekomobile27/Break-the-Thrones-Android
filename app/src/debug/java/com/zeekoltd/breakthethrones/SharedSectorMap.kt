@@ -1,0 +1,45 @@
+package com.zeekoltd.breakthethrones
+
+import android.content.Context
+import android.os.SystemClock
+import org.json.JSONObject
+
+/** Exact, paged server coordinates. Never use preview atlas offsets or invent an unloaded castle. */
+internal data class SectorRequest(val cx: Int, val cy: Int, val after: String? = null)
+internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt: Long = SystemClock.elapsedRealtime()) {
+    val request = SectorRequest(json.getInt("cx"), json.getInt("cy"))
+    private val boundsJson = json.getJSONObject("bounds")
+    val bounds = WorldBounds(boundsJson.getInt("minX").toFloat(), boundsJson.getInt("maxX").toFloat(),
+        boundsJson.getInt("minY").toFloat(), boundsJson.getInt("maxY").toFloat())
+    val home = json.getJSONObject("home").let { WorldPoint(it.getInt("x").toFloat(), it.getInt("y").toFloat()) }
+    val revision = json.getLong("playerRevision")
+    fun now(): Long = json.getLong("serverTimeMs") + (SystemClock.elapsedRealtime() - receivedAt).coerceAtLeast(0L)
+    fun objects(key: String): List<JSONObject> {
+        val a = json.getJSONArray(key)
+        return (0 until a.length()).map { a.getJSONObject(it) }
+    }
+    init {
+        require(json.getString("realm") == "demo-realm-1")
+        require(request.cx in 0..31 && request.cy in 0..31 && home.x in 0f..999f && home.y in 0f..999f)
+        require(bounds.minX == request.cx * 32f && bounds.minY == request.cy * 32f)
+        require(bounds.maxX == minOf(999f, bounds.minX + 31f) && bounds.maxY == minOf(999f, bounds.minY + 31f))
+        require(objects("castles").size <= 100 && objects("nodes").size <= 3 && objects("active").size <= 3)
+        val points = (objects("castles") + objects("nodes")).map { it.getInt("x") to it.getInt("y") }
+        require(points.toSet().size == points.size && points.all { it.first.toFloat() in bounds.minX..bounds.maxX && it.second.toFloat() in bounds.minY..bounds.maxY })
+    }
+    fun journeys(): List<WorldMapJourney> = objects("active").map {
+        val arrival = it.getLong("arrivesAtMs")
+        WorldMapJourney(WorldPoint(it.getInt("x").toFloat(), it.getInt("y").toFloat()),
+            CaravanTimeline(it.getLong("startsAtMs"), arrival, it.optLong("gatherEndsAtMs", arrival + 60_000L), it.getLong("endsAtMs")), it.getString("id"))
+    }
+    fun map(context: Context, labels: Map<String,String>, onHome: () -> Unit, onPick: (String) -> Unit): WorldSceneView {
+        val sites = objects("nodes").map {
+            WorldMapSite(it.getString("id"), it.getInt("x"), it.getInt("y"), it.getString("resource"))
+        } + objects("castles").mapNotNull {
+            val x=it.getInt("x"); val y=it.getInt("y")
+            if (x.toFloat()==home.x && y.toFloat()==home.y) null else WorldMapSite("castle:${x}_${y}",x,y,"castle")
+        }
+        return WorldSceneView(context, home, sites, journeys(), ::now, labels, onHome,
+            { ids -> ids.firstOrNull()?.let(onPick) }, sharedSector=bounds).apply { setAmbientEnabled(false) }
+    }
+}
