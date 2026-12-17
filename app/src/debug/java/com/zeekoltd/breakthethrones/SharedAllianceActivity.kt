@@ -25,9 +25,9 @@ import java.util.UUID
 import java.util.concurrent.Executors
 
 /**
- * Private, debug-only royal alliance chamber. Uses real callable responses from the isolated
- * loopback emulator, never OfflineStrategyClient, GameState, or production Firebase accounts.
- * Two opt-in slots enable testing cooperation on one device without transferring save data.
+ * Private debug-only royal chamber. Default: isolated on-device callable rehearsal.
+ * An explicit external emulator mode retains real loopback integration tests.
+ * Neither shares personal city saves or production Firebase accounts.
  */
 class SharedAllianceActivity : AppCompatActivity() {
     private val worker = Executors.newSingleThreadExecutor()
@@ -36,6 +36,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private lateinit var body: LinearLayout
     private var gateway: EmulatorStrategyGateway? = null // worker-only
     private var slot = "A"
+    private var externalEmulator = false
     private var busy = false
     private var pending = false
     private var status = ""
@@ -116,7 +117,9 @@ class SharedAllianceActivity : AppCompatActivity() {
         // Release has neither this source nor its manifest entry. Normal debug builds also stop here.
         if (!BuildConfig.BTT_OFFLINE_PREVIEW) { finish(); return }
         LanguageManager.init(this)
-        slot = if (savedInstanceState?.getString("slot") == "B") "B" else "A"
+        externalEmulator = savedInstanceState?.getBoolean("externalEmulator") ?: intent.getBooleanExtra("externalEmulator", false)
+        val allowedSlots = if (externalEmulator) listOf("A", "B") else LocalCouncilTransport.slots
+        slot = savedInstanceState?.getString("slot")?.takeIf { it in allowedSlots } ?: "A"
         tab = savedInstanceState?.getInt("tab")?.coerceIn(0, 8) ?: if (intent.getBooleanExtra("openWorld",false)) 6 else if (intent.getBooleanExtra("openPalace",false)) 7 else if (intent.getBooleanExtra("openExchange",false) || intent.getBooleanExtra("openCharters",false)) 8 else 0
         if(tab==6&&intent.getBooleanExtra("openWorld",false)){
             val x=intent.getIntExtra("tileX",-1);val y=intent.getIntExtra("tileY",-1)
@@ -138,7 +141,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         EdgeToEdgeImmersive.apply(this)
         refresh()
     }
-    override fun onSaveInstanceState(outState: Bundle) { outState.putString("slot", slot); outState.putInt("tab", tab); outState.putInt("charterSection",charterSection); outState.putInt("kingdomSection",kingdomSection); outState.putString("greetedTerm",greetedTerm); outState.putBoolean("provinceSeatMode",provinceSeatMode);outState.putInt("provinceRegion",provinceRegion ?: -1);outState.putLong("seatAwardWeek",seatAwardWeek ?: -1L); super.onSaveInstanceState(outState) }
+    override fun onSaveInstanceState(outState: Bundle) { outState.putString("slot", slot); outState.putBoolean("externalEmulator", externalEmulator); outState.putInt("tab", tab); outState.putInt("charterSection",charterSection); outState.putInt("kingdomSection",kingdomSection); outState.putString("greetedTerm",greetedTerm); outState.putBoolean("provinceSeatMode",provinceSeatMode);outState.putInt("provinceRegion",provinceRegion ?: -1);outState.putLong("seatAwardWeek",seatAwardWeek ?: -1L); super.onSaveInstanceState(outState) }
     override fun onResume() { super.onResume(); main.removeCallbacks(tick); main.post(tick) }
     override fun onPause() { main.removeCallbacks(tick); super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) EdgeToEdgeImmersive.apply(this) }
@@ -149,7 +152,11 @@ class SharedAllianceActivity : AppCompatActivity() {
         super.onDestroy()
     }
     private fun connection(): EmulatorStrategyGateway {
-        val existing = gateway ?: EmulatorStrategyGateway(DemoSessionJournal(applicationContext, "shared_alliance_" + slot)).also { gateway = it }
+        val existing = gateway ?: run {
+            val local = if (externalEmulator) null else LocalCouncilTransport(applicationContext, slot)
+            val journal = DemoSessionJournal(applicationContext, (if (externalEmulator) "shared_alliance_" else "local_council_") + slot)
+            EmulatorStrategyGateway(journal, local).also { gateway = it }
+        }
         existing.openProfile()
         return existing
     }
@@ -253,8 +260,12 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "COURT_ARRIVAL_COOLDOWN" || reason == "COURT_DECREE_COOLDOWN" -> t("الرجاء انتظار مهلة الديوان.","Please wait for the court cooldown.")
             reason.startsWith("COURT_") -> t("لم تعد الصلاحية أو مدة الحكم متاحة. حدّث الديوان.","Authority or term is no longer available. Refresh the court.")
             reason == "ALLIANCE_FORBIDDEN" -> t("لا تملك الصلاحية لهذه العملية.", "You lack permission for this action.")
-            e is StrategyApiError -> t("رفض السيرفر العملية. تحقق من الشروط وحدّث اللوحة.", "Server rejected the action. Check requirements and refresh.")
-            else -> t("تعذر الاتصال بالمحاكي المحلي أو قراءة الرد. تحقق من الاتصال ثم أعد المحاولة.", "Could not reach the local emulator or read its response. Check the connection and retry.")
+            reason == "LOCAL_COUNCIL_STORAGE_LIMIT" -> t("بلغ حفظ التدريب حد مساحته. لم تُعتمد الكتابة الجديدة.", "Practice storage limit reached. The new write was not committed.")
+            reason == "LOCAL_COUNCIL_CORRUPT" || reason == "LOCAL_COUNCIL_SAVE_FAILED" -> t("تعذر التحقق من حفظ التدريب. لم تتم إعادة ضبطه تلقائيًا.", "Practice save could not be verified. It has not been reset automatically.")
+            reason.startsWith("LOCAL_COUNCIL_") -> t("تعذر تشغيل محرك التدريب المحلي. أعد المحاولة.", "Local practice engine could not complete the request. Retry.") + " (" + reason + ")"
+            e is StrategyApiError -> t("رفض المحرك العملية. تحقق من الشروط وحدّث اللوحة.", "Engine rejected the action. Check requirements and refresh.")
+            externalEmulator -> t("لا يوجد اتصال بمحاكي Firebase على الهاتف. شغّل المحاكي على حاسوب واربط المنافذ 9099 و5001، أو افتح عالم التدريب دون اتصال.", "Firebase emulator unavailable. Start it on a computer and reverse ports 9099 and 5001, or open offline practice.")
+            else -> t("تعذر تشغيل عالم التدريب أو قراءة الحفظ المحلي. حدّث المجلس.", "Could not load the offline practice world. Refresh the chamber.")
         }
     }
     private fun <T> run(loading: String, call: (EmulatorStrategyGateway) -> T, done: (T) -> Unit) {
@@ -300,8 +311,17 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun swap() {
         if (busy || pending) return
-        val next = if (slot == "A") "B" else "A"
-        confirm(t("الحساب التجريبي $next", "Demo profile $next"), t("حساب مستقل في المحاكي؛ لا ينقل تقدم المدينة المحلية.", "Independent emulator account; no local city progress is transferred.")) {
+        if (externalEmulator) { switchProfile(if (slot == "A") "B" else "A"); return }
+        val accounts = LocalCouncilTransport.slots.filter { it != slot }
+        val names = accounts.map { name ->
+            name + " • " + if (name == "E") t("قلعة البداية 5", "Starting castle 5") else t("قلعة البداية 18", "Starting castle 18")
+        }
+        AlertDialog.Builder(this).setTitle(t("اختر حساب التدريب", "Choose practice profile"))
+            .setItems(names.toTypedArray()) { _, which -> switchProfile(accounts[which]) }.setNegativeButton(t("إلغاء", "Cancel"), null).show()
+    }
+    private fun switchProfile(next: String) {
+        if (busy || pending || next == slot) return
+        confirm(t("الحساب التجريبي $next", "Demo profile $next"), t("حساب تدريب مستقل؛ لا ينقل تقدم المدينة الشخصية.", "Independent practice profile; no personal city progress is transferred.")) {
             busy = true; status = t("جارٍ تبديل الحساب…", "Switching profile…"); render()
             worker.execute {
                 gateway?.close(); gateway = null
@@ -315,6 +335,37 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+    private fun switchConnection() {
+        if (busy || pending) return
+        val next = !externalEmulator
+        val message = if (next) t("هذا المسار يحتاج محاكي Firebase على حاسوب وربط منافذ USB. حفظ التدريب لن يُرسل إليه.", "Requires a running Firebase emulator and USB port forwarding. Practice saves are not sent.")
+            else t("عالم تدريب داخل الهاتف يعمل دون اتصال. حساباته منفصلة عن المحاكي وعن المدينة الشخصية.", "On-device practice works offline. Profiles are separate from the emulator and personal city.")
+        confirm(t("تغيير بيئة الاختبار", "Change test environment"), message) {
+            startActivity(android.content.Intent(this, SharedAllianceActivity::class.java).putExtra("externalEmulator", next))
+            finish()
+        }
+    }
+    private fun practiceTools() {
+        if (busy || pending) return
+        if (externalEmulator) { switchConnection(); return }
+        val hours = listOf(1, 24, 168)
+        val names = arrayOf(t("تقديم ساعة", "Advance one hour"), t("تقديم يوم", "Advance one day"), t("تقديم أسبوع", "Advance one week"),
+            t("محاكي Firebase خارجي", "External Firebase emulator"))
+        AlertDialog.Builder(this).setTitle(t("أدوات عالم التدريب", "Practice world tools"))
+            .setItems(names) { _, i ->
+                if (i == 3) switchConnection() else if (data == null) {
+                    AlertDialog.Builder(this).setMessage(t("حمّل عالم التدريب أولًا.", "Load the practice world first.")).setPositiveButton(t("إغلاق", "Close"), null).show()
+                } else {
+                    confirm(names[i], t("يُقدم وقت عالم التدريب لجميع حساباته فقط؛ لا يؤثر على وقت الهاتف أو السيرفر.", "Advances only the shared practice clock for its profiles; does not change device or server time.")) {
+                        val request = fetch()
+                        run(t("جارٍ تقديم وقت التدريب…", "Advancing practice clock…"), { g ->
+                            g.advancePracticeHours(hours[i])
+                            try { capture(g, request) } catch(e: Exception) { throw AcceptedRefreshError(e) }
+                        }) { accept(it); status = t("تم تقديم وقت التدريب.", "Practice clock advanced."); render() }
+                    }
+                }
+            }.setNegativeButton(t("إغلاق", "Close"), null).show()
     }
     private fun mutation(label: String, tag: String? = null, action: (EmulatorStrategyGateway) -> Unit) {
         val request = fetch(tag)
@@ -463,12 +514,13 @@ class SharedAllianceActivity : AppCompatActivity() {
         head.addView(label(if(tab in 6..7)t("مجلس المملكة", "Kingdom chamber")else t("مجلس التحالف", "Alliance chamber"), 18f, true), LinearLayout.LayoutParams(0, -2, 2f))
         button(head, t("تحديث", "Refresh"), !busy && !pending) { refresh(detail?.optJSONObject("alliance")?.optString("tag")) }
         val controls = row(screen)
-        controls.addView(label(t("محاكي محلي • الحساب $slot", "Local emulator • Profile $slot"), 12f), LinearLayout.LayoutParams(0, -2, 2f))
-        button(controls, t("تبديل الحساب", "Switch profile"), !pending) { swap() }
+        controls.addView(label(if (externalEmulator) t("محاكي خارجي • الحساب $slot", "External emulator • Profile $slot") else t("عالم تدريب دون اتصال • $slot", "Offline practice world • $slot"), 12f), LinearLayout.LayoutParams(0, -2, 2f))
+        button(controls, t("تبديل الحساب", "Switch profile"), !busy && !pending) { swap() }
+        if (!busy && !pending && (!externalEmulator || data == null)) button(screen, if (externalEmulator) t("فتح عالم التدريب دون اتصال", "Open offline practice") else t("أدوات التدريب ووقت المحاكاة", "Practice tools & clock")) { practiceTools() }
         if (status.isNotEmpty()) line(screen, status, true)
         if (busy) { screen.addView(ProgressBar(this), LinearLayout.LayoutParams(dp(28), dp(28)).apply { gravity = Gravity.CENTER }); return }
         if (pending) { button(screen, t("إعادة الطلب المحفوظ", "Retry saved request")) { retry() }; return }
-        if (data == null) { line(screen, t("الاتصال عبر محاكي Firebase المحلي فقط. لا تُرسل بيانات حساب اللعبة.", "Connects only to the local Firebase emulator; no actual game account data is sent.")); return }
+        if (data == null) { line(screen, if (externalEmulator) t("اتصال محاكي Firebase فقط؛ لا تُرسل بيانات حساب اللعبة.", "Firebase emulator only; no actual game account data is sent.") else t("هذا العالم مستقل ومحلي؛ لا يحتاج إلى الإنترنت أو Firebase.", "This practice world is local and independent; no internet or Firebase required.")); return }
         royalCourt?.let { court ->
             court.optJSONObject("notice")?.let { notice ->
                 val king=court.optString("kingId")
@@ -1756,6 +1808,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         "CONTEST_NOT_OPEN"->t("المنافسة غير مفتوحة","Contest is not open")
         "CONTEST_SIDE_REQUIRED"->t("يتطلب عضوية أحد التحالفين","Requires membership in either alliance")
         "CONTEST_ALREADY_JOINED"->t("سجلت مشاركتك بالفعل","Your entry is already recorded")
+        "CONTEST_MEMBER_RESERVED"->t("المشارك مرتبط بتحالفه حتى نهاية المنافسة","Participant remains assigned to their alliance until the scoring period closes")
         "CONTEST_SIDE_FULL"->t("بلغ فريق التحالف حد المشاركين","Alliance participation limit reached")
         "CONTEST_NOT_READY"->t("لم يغلق وقت المنافسة بعد","Contest has not closed")
         "LAND_STAFF_REQUIRED"->t("يتطلب قائد التحالف أو ضابطه","Requires alliance leader or officer")

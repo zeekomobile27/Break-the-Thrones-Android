@@ -9,7 +9,7 @@ import java.net.URLEncoder
 import java.util.UUID
 
 /** Debug source set only. No production Firebase SDK, credentials, GameState or cloud save access. */
-class BackendDemoClient(private val journal: DemoSessionJournal? = null) {
+class BackendDemoClient(private val journal: DemoSessionJournal? = null, private val local: LocalCouncilTransport? = null) {
     class ApiError(val status: String, message: String) : IOException(message)
     data class Snapshot(val state: JSONObject, val serverMs: Long, val receivedElapsedMs: Long, val derived: JSONObject) {
         val revision: Long get() = state.getLong("revision")
@@ -148,7 +148,8 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null) {
             throw e
         }
     }
-    @Synchronized fun close() { token = null; uid = null; refreshToken = null; current = null; queued = null }
+    @Synchronized fun advancePracticeHours(hours: Int) { check(!hasPending()); requireNotNull(local).advanceHours(hours) }
+    @Synchronized fun close() { local?.close(); token = null; uid = null; refreshToken = null; current = null; queued = null }
     private fun accept(result: JSONObject) {
         val state = result.getJSONObject("state")
         check(state.getInt("schemaVersion") == 2)
@@ -170,6 +171,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null) {
     private fun post(address: String, body: JSONObject, bearer: String?): JSONObject =
         postBody(address, body.toString(), "application/json", bearer)
     private fun postBody(address: String, body: String, contentType: String, bearer: String?): JSONObject {
+        local?.let { return it.post(address, body, bearer) }
         val conn = URL(address).openConnection() as HttpURLConnection
         try {
             conn.instanceFollowRedirects = false
