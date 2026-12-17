@@ -64,7 +64,9 @@
     "check:regional-seats": "npm run check:world-land && node scripts/check-regional-seat54.cjs",
     "demo:regional-seats": "node scripts/demo-regional-seat54.cjs",
     "check:land-contests": "npm run check:regional-seats && node scripts/check-land-contest55.cjs",
-    "demo:land-contests": "node scripts/demo-land-contest55.cjs"
+    "demo:land-contests": "node scripts/demo-land-contest55.cjs",
+    "bundle:council": "npm run build && node scripts/bundle-council.cjs",
+    "check:local-council": "npm run check:land-contests && node scripts/bundle-council.cjs --check && node scripts/check-local-council56.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
