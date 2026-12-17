@@ -1,3 +1,4 @@
+import {checkExchange} from './exchange';
 import {checkFrontier} from './frontier';
 import {checkLogistics,validRouteProfile,cargoBonus} from './logistics';
 import {checkCharterActive,charterHonors} from './allianceCharters';
@@ -90,6 +91,7 @@ export function assertPlayerIntegrity(s:State):State {
  const completed=new Set<string>();for(const j of s.completionLog){requireField(map(j)&&typeof j.id==='string'&&!ids.has(j.id)&&!completed.has(j.id)&&integer(j.atMs),'completionLog');completed.add(j.id);}
  if(s.home!==undefined)requireField(map(s.home)&&s.home.realm===REALM&&validCoord(s.home.x)&&validCoord(s.home.y),'home');
  try{checkProvincePlayer(s);}catch{throw new IntegrityError('province');}
+ try{checkExchange(s);}catch{throw new IntegrityError('exchange');}
  try{checkLogistics(s);}catch{throw new IntegrityError('logistics');}
  if(s.expedition!==undefined)requireField(map(s.expedition),'expedition');
  if(s.extraExpeditions!==undefined)requireField(Array.isArray(s.extraExpeditions),'extraExpeditions');

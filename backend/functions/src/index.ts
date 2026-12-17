@@ -1,3 +1,4 @@
+import {exchangeCommand,exchangeAccess,checkExchangeBoard,emptyExchangeBoard,liveOffers,viewOffer,postExchange,cancelExchange,acceptExchange,dayVolume,opposite,exchangeFee,EXCHANGE_LOTS,type ExchangeBoard} from './exchange';
 import {CAMPAIGN_BASIS,palaceScore,palaceScoreParts,prizeView,type PalacePrizeContext} from './palaceCampaign';
 import {FRONTIER_TARGETS,frontierRegion,emptyFrontierPublic,checkFrontierPublic,frontierMark,reportFrontier,type FrontierContext} from './frontier';
 import {checkOccasions,checkCalendar,defaultCalendar,occasionView,checkPublic,emptyPublic,publicUpdate,publicView,windowId,type Enrollment,type Window} from './occasions';
@@ -24,7 +25,7 @@ function guard(auth:{uid:string}|undefined):string{if(process.env.FUNCTIONS_EMUL
 function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
 function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!exactFields(raw,keys))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
 function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k=>[k,a[k]])));}
-function rethrow(e:unknown):never{if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
+function rethrow(e:unknown):never{if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getCatalog=onCall(options,request=>{guard(request.auth);object(request.data,[]);return strategyCatalog();});
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
@@ -73,6 +74,16 @@ async function execute(uid:string,data:Record<string,unknown>){
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   if(old.revision!==expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const settled=settle(old,now),before=reconcileRealm(base.ledger,base.member,settled);
+  if(exchangeCommand(action)){
+   const trade=await planExchange(tx,uid,settled,action,operationId,now,old.revision);
+   const other=trade.partner?await tx.get(memberRef(trade.partner.uid)):null;
+   const remotePlan=trade.partner?reconcileRealm(base.ledger,other?.exists?other.data() as RealmMember:undefined,trade.partner.state):null;
+   const plan=reconcileRealm(remotePlan?.ledger??base.ledger,base.member,trade.state);
+   await recordEnrolledPalace(tx,uid,now,plan,trade.state);
+   if(remotePlan?.changed&&trade.partner){tx.set(memberRef(trade.partner.uid),remotePlan.member);if(!plan.changed)tx.set(realmRef(),remotePlan.ledger,{merge:true});}
+   commitExchange(tx,trade);tx.set(ref,trade.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:trade.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
+   return {...response(trade.state,now,plan),acceptedRevision:trade.state.revision,replayed:false};
+  }
   // Preserve the submitted revision contract: settlement and action are one atomic commit.
   const calendar=action.type==='ENROLL_OCCASION'?await readOccasionCalendar(tx,now):action.type==='REPORT_OCCASION'?[]:undefined;
   const field=frontierCommand(action)?await readFrontierContext(tx,uid,settled,action.region as number):undefined;
@@ -149,6 +160,10 @@ export const previewGameAction=onCall(options,async request=>{
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now);if(old.revision!==data.expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
+  if(exchangeCommand(action)){
+   const trade=await planExchange(tx,uid,state,action,'preview-exchange',now,old.revision);
+   return {serverTimeMs:now,revision:old.revision,balanceDelta:Object.fromEntries(['wheat','iron','gold'].map(k=>[k,trade.state.resources[k as keyof State['resources']]-state.resources[k as keyof State['resources']]])),itemDelta:{},heroShardDelta:{},job:null,expedition:null,projected:derived(withRealm(trade.state,plan.ledger.points),now)};
+  }
   const calendar=action.type==='ENROLL_OCCASION'?await readOccasionCalendar(tx,now):action.type==='REPORT_OCCASION'?[]:undefined;
   const field=frontierCommand(action)?await readFrontierContext(tx,uid,state,action.region as number):undefined;
   const prize=action.type==='CLAIM_PALACE_PRIZE'?await readPalacePrize(tx,uid,action.weekId as number,now):undefined;
@@ -712,4 +727,55 @@ export const allianceCharterAction=onCall(options,async request=>{
   commitCharter(tx,uid,out.writes,out.prestigeWrites);tx.set(ref,out.state);tx.create(receipt,{key,expectedRevision:rev,acceptedRevision:out.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
   return {...response(out.state,now,plan),acceptedRevision:out.state.revision,replayed:false};
  });}catch(e){return charterFailure(e);}
+});
+
+
+// Alliance exchange: actual two-account barter. Only the server reads partner saves.
+function exchangeRef(tag:string){return allianceRef(tag).collection('cooperation').doc('regionalExchange');}
+async function readExchangeBoard(tx:Transaction,tag:string){const d=await tx.get(exchangeRef(tag));return d.exists?checkExchangeBoard(d.data(),tag):emptyExchangeBoard(tag);}
+type ExchangePlan={state:State;board:ExchangeBoard;changed:boolean;partner?:{uid:string;state:State}};
+async function planExchange(tx:Transaction,uid:string,settled:State,a:Action,op:string,now:number,revision:number):Promise<ExchangePlan>{
+ const state=structuredClone(settled),member=await charterMembership(tx,uid),id=allianceIdentity(uid);
+ let board:ExchangeBoard,next:ExchangeBoard,target:string,partner:ExchangePlan['partner'];
+ if(a.type==='CANCEL_EXCHANGE'){
+  const own=state.exchange?.open.find(o=>o.id===a.offerId);if(!own)throw Error('EXCHANGE_OFFER_UNAVAILABLE');
+  board=await readExchangeBoard(tx,own.tag);
+  next=cancelExchange(state,board,own,uid,member?.tag===own.tag?member.member:null,now);target=own.id;
+ }else{
+  if(!member)throw Error('EXCHANGE_NOT_MEMBER');
+  board=await readExchangeBoard(tx,member.tag);
+  if(a.type==='POST_EXCHANGE'){
+   target=createHash('sha256').update('exchange:'+REALM+':'+uid+':'+op).digest('hex');
+   next=postExchange(state,board,uid,member.member,member.guild.members,target,a.give as 'wheat'|'iron',a.tier as number,now);
+  }else if(a.type==='ACCEPT_EXCHANGE'){
+   const offer=liveOffers(board,member.guild.members,now).find(o=>o.id===a.offerId);
+   if(!offer)throw Error('EXCHANGE_OFFER_UNAVAILABLE');
+   if(offer.ownerUid===uid||offer.ownerId===id)throw Error('EXCHANGE_SELF_TRADE');
+   if(allianceIdentity(offer.ownerUid)!==offer.ownerId)throw Error('EXCHANGE_BOARD_INTEGRITY');
+   const [remote,link]=await Promise.all([tx.get(stateRef(offer.ownerUid)),tx.get(allianceLinkRef(offer.ownerId))]);
+   if(requiresSync(remote)||allianceLink(link).tag!==member.tag)throw Error('EXCHANGE_OFFER_UNAVAILABLE');
+   const original=readPlayer(remote,now),prior=settle(original,now),seller=structuredClone(prior);
+   next=acceptExchange(state,seller,board,offer,id,now);target=offer.id;
+   // Remote jobs settle first; no trade generates development or palace points.
+   seller.revision=original.revision+1;recordTreasury(seller,prior.resources,target,'EXCHANGE_SALE',target,Math.max(now,seller.production.atMs));assertPlayerIntegrity(seller);
+   partner={uid:offer.ownerUid,state:seller};
+  }else throw Error('EXCHANGE_INVALID_ACTION');
+ }
+ state.revision=revision+1;recordTreasury(state,settled.resources,op,a.type,target,Math.max(now,state.production.atMs));assertPlayerIntegrity(state);
+ return {state,board:next,changed:next!==board,partner};
+}
+function commitExchange(tx:Transaction,plan:ExchangePlan){
+ if(plan.changed)tx.set(exchangeRef(plan.board.tag),plan.board);
+ if(plan.partner)tx.set(stateRef(plan.partner.uid),plan.partner.state);
+}
+export const getAllianceExchange=onCall(options,async request=>{
+ const uid=guard(request.auth);object(request.data,[]);
+ try{return await db.runTransaction(async tx=>{
+  const doc=await tx.get(stateRef(uid)),now=Date.now();if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const old=readPlayer(doc,now),state=settle(old,now),member=await charterMembership(tx,uid),access=exchangeAccess(state),id=allianceIdentity(uid);
+  const board=member?await readExchangeBoard(tx,member.tag):null;
+  const visible=board&&member?liveOffers(board,member.guild.members,now).map(o=>{const v=viewOffer(o,id,access,now);return {...v,eligible:v.eligible&&state.resources[v.want]>=v.amount+v.fee&&dayVolume(state,now)+v.amount<=access.dailyCap};}):[];
+  const own=(state.exchange?.open??[]).map(({epoch,...o})=>({...o,amount:EXCHANGE_LOTS[o.tier-1].amount,want:opposite(o.give),fee:exchangeFee(EXCHANGE_LOTS[o.tier-1].amount),expired:now>=o.expiresAtMs,membershipValid:member?.tag===o.tag&&membershipEpoch(member.member)===epoch}));
+  return {playerRevision:old.revision,serverTimeMs:now,membership:member?.tag??null,access,revision:board?.revision??null,offers:visible,own,history:state.exchange?.history??[],completed:state.exchange?.completed??0,volume:state.exchange?.volume??0,dailyVolume:dayVolume(state,now)};
+ });}catch(e){return rethrow(e);}
 });
