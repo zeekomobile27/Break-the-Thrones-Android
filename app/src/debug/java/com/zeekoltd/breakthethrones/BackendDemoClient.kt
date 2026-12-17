@@ -85,6 +85,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null) {
     }
     @Synchronized fun sector(cx: Int, cy: Int, after: String? = null): JSONObject = call("getSector", JSONObject().put("cx", cx).put("cy", cy).put("after", after ?: JSONObject.NULL))
     /** Palace actions are idempotent for a given week and cannot accept a client score. */
+    @Synchronized fun palacePrizes(weekId: Long): JSONObject = call("getPalacePrizes", JSONObject().put("weekId", weekId))
     @Synchronized fun palace(): JSONObject = call("getPalace", JSONObject())
     @Synchronized fun palaceAction(type: String, weekId: Long): JSONObject {
         check(!hasPending()) { "Resolve pending game operation first" }

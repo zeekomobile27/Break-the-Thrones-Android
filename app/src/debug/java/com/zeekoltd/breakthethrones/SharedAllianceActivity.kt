@@ -66,6 +66,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var civicSection=0
     private var operationSection=0
     private var palace: JSONObject? = null
+    private var palaceArchiveWeek: Long? = null
     private var province: JSONObject? = null
     private var royalEvents: JSONObject? = null
     private var allianceCharters: JSONObject? = null
@@ -77,7 +78,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var provinceWorkIndex=0
     private var provinceShowPersonal=false
     private class AcceptedRefreshError(cause: Throwable) : java.io.IOException("ACCEPTED_REFRESH_FAILED", cause)
-    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?)
+    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?,val palaceArchiveWeek:Long?)
     private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?,val frontier:JSONObject?)
     private val timerLabels = mutableListOf<Triple<TextView, Long, String>>()
     private val phaseLabels = mutableListOf<Pair<TextView, CaravanTimeline>>()
@@ -103,7 +104,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (!BuildConfig.BTT_OFFLINE_PREVIEW) { finish(); return }
         LanguageManager.init(this)
         slot = if (savedInstanceState?.getString("slot") == "B") "B" else "A"
-        tab = savedInstanceState?.getInt("tab")?.coerceIn(0, 8) ?: if(intent.getBooleanExtra("openCharters",false)) 8 else 0
+        tab = savedInstanceState?.getInt("tab")?.coerceIn(0, 8) ?: if (intent.getBooleanExtra("openPalace",false)) 7 else if (intent.getBooleanExtra("openCharters",false)) 8 else 0
         screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             id = R.id.sceneViewport
@@ -129,7 +130,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         existing.openProfile()
         return existing
     }
-    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8,charterAfter,tab==4&&workSection==7,frontierRegion)
+    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek)
     private fun capture(g: EmulatorStrategyGateway, request: Fetch): ViewData {
         val snap = g.sync()
         val dash = g.allianceDashboard()
@@ -142,7 +143,11 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
         } else null
         return ViewData(dash, snap, if(request.listing)g.allianceDirectory(request.query,request.after)else null, request.tag?.let{g.alliance(it)},
-            sector, if(request.palace)g.palace().getJSONObject("palace") else null,
+            sector, if (request.palace) g.palace().getJSONObject("palace").also { p ->
+                request.palaceArchiveWeek?.let { week ->
+                    if (objects(p, "awards").none { it.getLong("weekId") == week }) p.put("archiveAward", g.palacePrizes(week).getJSONObject("award"))
+                }
+            } else null,
             if(request.provinces)g.province(request.region?:home?.let{it.getInt("y")/250*4+it.getInt("x")/250}?:0).also {
                 if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
             } else null, if(request.events)g.royalEvents().also {
@@ -179,6 +184,11 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "ALLIANCE_HELP_LIMIT" -> t("بلغ العمل حد المساعدات.", "Help limit reached.")
             reason.startsWith("PROVINCE_") -> t("تعذر اعتماد العمل الإقليمي. حدّث اللوحة وتحقق من الشروط.","Regional work could not be accepted. Refresh and check requirements.")
             reason == "WORLD_CELL_INTEGRITY" -> t("سجل الموقع غير سليم. لم يُعد تخصيص القلعة أو تعديل حفظك.", "World location record is inconsistent. Your castle and save were not reset.")
+            reason == "PALACE_PRIZE_NOT_FINALIZED" -> t("هذا الأسبوع غير مؤرشف أو لم يغلق بعد.","This week is not archived or has not closed.")
+            reason == "PALACE_PRIZE_CLAIMED" -> t("سبق استلام هذه المكافأة.","This prize has already been claimed.")
+            reason == "PALACE_PRIZE_LOCKED" -> t("لم تحقق شروط المكافأة.","Prize conditions were not met.")
+            reason == "PALACE_NOT_OPEN" -> t("الجولة ليست مفتوحة.","The round is not open.")
+            reason.startsWith("PALACE_") -> t("تعذر اعتماد طلب القصر. حدّث الحالة.","The palace request was not accepted. Refresh the board.")
             reason.startsWith("FRONTIER_") -> t("تعذر اعتماد المهمة أو الاستحقاق. حدّث اللوحة وتحقق من الشروط.","Commission or entitlement not accepted. Refresh and check requirements.")
             reason == "LOGISTICS_REQUIREMENTS" -> t("شروط محطة القوافل غير مكتملة.","Station requirements are not met.")
             reason == "NODE_UNAVAILABLE" -> t("الموقع خارج نطاق القافلة.", "Site is outside caravan range.")
@@ -240,7 +250,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 gateway?.close(); gateway = null
                 main.post {
                     if (live) {
-                        slot = next; tab = 0; charterAfter=null; charterPages.clear(); charterSection=0; prefix = ""; cursor = null; previousPages.clear(); data = null
+                        slot = next; tab = 0; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; prefix = ""; cursor = null; previousPages.clear(); data = null
                         profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;frontierPublic=null;frontierRegion=null
                         sectorChoice = null; worldPose = null; sectorPages.clear(); kingdomSection = 0; occasionSection=0; workSection = 0; armySection=0; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false; showTripHistory = false
                         pending = false; busy = false; refresh()
@@ -1715,7 +1725,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val joined=p.getBoolean("joined");val week=p.getLong("weekId")
         if(phase=="OPEN")button(c,if(joined)t("تحديث نقاط الجولة","Record progress")else t("التسجيل في الجولة","Join round")){
             val action = if (joined) "RECORD" else "JOIN"
-            confirm(t("جولة القصر","Palace round"),if(joined)t("احتساب الإنجازات الفعلية من السيرفر.","Record actual server achievements.")else t("التسجيل مجاني ويحتسب فقط التقدم بعد التسجيل.","Registration is free; only progress after joining counts.")){
+            confirm(t("جولة القصر","Palace round"),if(joined)t("احتساب الإنجازات الفعلية من السيرفر.","Record actual server achievements.")else t("التسجيل مجاني. يحتسب فقط التقدم بعد التسجيل، ويثبت التحالف المسجل حتى نهاية الجولة.","Registration is free. Only progress after joining counts; your enrolled alliance is locked for the round.")){
                 mutation(t("تم تسجيل الحالة.","Palace state recorded.")){it.palaceAction(action,week)}
             }
         }
@@ -1723,13 +1733,67 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(crown!=null)line(c,t("اللقب الحالي حتى","Current title until")+" "+utc(crown.getLong("untilMs"))+if(p.optBoolean("isRuler"))" • "+t("أنت صاحب اللقب","You hold the title")else "")
         line(body,if(p.optBoolean("rankingProvisional"))t("الترتيب المؤقت","Provisional ranking")else t("الترتيب المثبت","Recorded ranking"),true)
         for((i,r) in objects(p,"ranking").withIndex())line(body,"#${i+1} • "+r.getString("id").take(8).uppercase(Locale.ROOT)+" • "+r.getLong("points"))
+        val campaign = p.optString("basis") == "CAMPAIGN_V2"
+        val rules = card(body,t("ديوان إنجازات القصر","Palace campaign"),R.drawable.btt_art_governance,if (campaign) t("نظام الجولة الحالية","Current round rules") else t("قواعد الجولة الجديدة","New round rules"))
+        line(rules,t("النقاط من التقدم المكتمل بعد التسجيل، لا من شراء الموارد أو المطالبة بالمكافآت.","Points come from completed progress after enrollment, not purchasing resources or collecting rewards."))
+        p.optJSONObject("scoreParts")?.let { parts ->
+            line(rules,t("رصيد الإنجاز التراكمي (ليس نتيجة الجولة)","Lifetime achievement basis (not round score)"),true)
+            line(rules,t("التنمية","Development")+" "+parts.getLong("development"))
+            line(rules,t("الأقاليم","Frontier")+" "+parts.getLong("frontier")+" • "+t("المحطات","Stations")+" "+parts.getLong("logistics"))
+            line(rules,t("التحديات","Trials")+" "+parts.getLong("trials"))
+        }
+        val alliance = card(body,t("راية التحالف","Alliance standings"),R.drawable.btt_art_governance,t("أفضل خمسة مساهمين؛ يلزم عضوان بنقاط موجبة","Top five contributors; two positive scores required"))
+        if (!p.isNull("teamTag")) line(alliance,t("تحالف التسجيل","Enrolled alliance")+" • "+p.getString("teamTag"),true)
+        else line(alliance,t("لم يثبت تحالف لهذه الجولة.","No alliance locked for this round."))
+        p.optJSONObject("teamCrown")?.let { winner ->
+            line(alliance,t("حامل الراية","Banner holder")+" • "+winner.getString("tag")+" • "+utc(winner.getLong("untilMs")),true)
+        }
+        palaceTeams(alliance,p.optJSONObject("teams"),if (phase == "OPEN") t("الترتيب المسجل","Recorded standings") else t("النتيجة النهائية","Final standings"))
+        if (phase == "OPEN") palaceTeams(alliance,p.optJSONObject("projectedTeams"),t("التوقع حتى الإغلاق (غير نهائي)","Projected at cutoff (not final)"))
+        line(body,t("خزينة مكافآت القصر","Palace prize treasury"),true)
+        val awards = objects(p,"awards").filter { award -> objects(award,"prizes").any { it.optBoolean("eligible") } }
+        if (awards.isEmpty()) line(body,t("لا توجد مكافآت مستحقة في الجولات المعروضة.","No eligible prizes in displayed rounds."))
+        for (award in awards) palaceAward(award)
+        p.optJSONObject("archiveAward")?.let { a -> if (awards.none { it.getLong("weekId") == a.getLong("weekId") }) palaceAward(a) }
+        button(body,t("البحث عن مكافآت أسبوع سابق","Look up past week prizes")) {
+            input(t("رقم أسبوع القصر","Palace week number"),(week-1L).coerceAtLeast(1L).toString(),true) { value ->
+                val selected = value.toLong()
+                run(t("جارٍ قراءة أرشيف القصر…","Reading palace archive…"), { it.palacePrizes(selected).getJSONObject("award") }) { award ->
+                    palaceArchiveWeek=selected
+                    p.put("archiveAward",award)
+                    render()
+                }
+            }
+        }
         line(body,t("سجل الجولات","Round history"),true)
         for(r in objects(p,"history")){
             val h=card(body,t("جولة منتهية","Closed round"),R.drawable.btt_art_governance,utc(r.getLong("closedAtMs")))
-            line(h,t("المشاركون","Participants")+" "+r.getInt("participants"))
+            line(h,t("المشاركون","Participants")+" "+r.getInt("participants")+" • "+t("الأسبوع","Week")+" "+r.getLong("weekId"))
+            r.optJSONObject("teamResult")?.optJSONObject("leader")?.let { line(h,t("التحالف المتصدر","Leading alliance")+" • "+it.getString("tag")+" • "+it.getLong("points")) }
             r.optJSONObject("leader")?.let{line(h,t("نقاط المتصدر","Leader's points")+" "+it.getLong("points"))}
         }
         p.optJSONObject("lastPersonalResult")?.let{line(body,t("آخر نتيجة شخصية","Last personal result")+" "+it.getLong("points"))}
+    }
+    private fun palaceTeams(parent: LinearLayout, board: JSONObject?, heading: String) {
+        if (board == null) return
+        line(parent,heading,true)
+        line(parent,t("التحالفات","Alliances")+" "+board.getInt("teams")+" • "+t("المؤهلة","Qualified")+" "+board.getInt("eligible"))
+        if (objects(board,"ranking").isEmpty()) line(parent,t("لا توجد فرق مؤهلة بعد.","No qualifying teams yet."))
+        for ((i,row) in objects(board,"ranking").withIndex()) {
+            line(parent,"#${i+1} • "+row.getString("tag")+" • "+row.getLong("points")+" • "+t("مساهمون","Contributors")+" "+row.getInt("contributors")+" ("+row.getInt("counted")+")")
+        }
+    }
+    private fun palaceAward(award: JSONObject) {
+        val weekId = award.getLong("weekId")
+        val c = card(body,t("مكافآت الأسبوع","Weekly prizes")+" "+weekId,R.drawable.btt_art_palace,t("نقاط مثبتة","Final points")+" "+award.getLong("points"))
+        for (prize in objects(award,"prizes")) {
+            val tier=prize.getInt("tier")
+            line(c,(if (prize.optBoolean("team")) t("وسام التحالف الفائز","Winning alliance honor") else t("مرتبة","Tier")+" "+tier)+" • "+t("الحد المطلوب","Minimum")+" "+prize.getLong("minimum"),true)
+            gift(c,prize.getJSONObject("reward"))
+            button(c,if (prize.optBoolean("claimed")) t("مستلمة","Claimed") else if (prize.optBoolean("eligible")) t("استلام المكافأة","Claim prize") else t("غير مؤهل","Not eligible"),prize.optBoolean("eligible")&&!prize.optBoolean("claimed")) {
+                quote(JSONObject().put("type","CLAIM_PALACE_PRIZE").put("weekId",weekId).put("tier",tier),t("استلام مكافأة القصر","Claim palace prize"))
+            }
+        }
     }
     private fun seasonName(id:String)=when(id){"ROYAL_WORKS_V1"->t("نهضة العمران","Royal works");"HARVEST_ROADS_V1"->t("طرق الحصاد","Harvest roads");"HOUSE_OF_KNOWLEDGE_V1"->t("دار المعرفة","House of knowledge");else->t("ديوان الجند","Royal muster")}
     private fun seasonArt(id:String)=when(id){"ROYAL_WORKS_V1"->R.drawable.btt_art_project;"HARVEST_ROADS_V1"->R.drawable.btt_art_caravan;"HOUSE_OF_KNOWLEDGE_V1"->R.drawable.btt_art_academy;else->R.drawable.btt_art_legion}
