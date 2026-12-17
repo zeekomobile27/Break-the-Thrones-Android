@@ -53,6 +53,16 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
         return WorldSceneView(context, home, sites, journeys(), ::now, labels, onHome,
             { ids -> ids.firstOrNull()?.let(onPick) }, sharedSector=bounds).apply {
                 setAmbientEnabled(false)
+                val war=json.optJSONObject("cityWar")
+                val active=war?.optJSONObject("active")
+                if (active!=null){
+                    val from=active.getJSONObject("from");val to=active.getJSONObject("to")
+                    val returnEnd=if (active.isNull("returnAtMs")) null else active.getLong("returnAtMs")
+                    val reports=war?.optJSONArray("reports")
+                    val returnStart=if (returnEnd==null) null else (0 until (reports?.length() ?: 0)).mapNotNull{reports?.optJSONObject(it)}.lastOrNull{it.optString("id")==active.getString("id")}?.optLong("atMs") ?: active.getLong("arriveAtMs")
+                    setCityMarch(CityMarchMark(WorldPoint(from.getInt("x").toFloat(),from.getInt("y").toFloat()),WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()),active.getLong("departAtMs"),active.getLong("arriveAtMs"),returnStart,returnEnd,active.getString("role")=="DEFENDER"))
+                }
+
                 onGroundClick(onGround)
                 setTerritory(objects("territory").map{TerritoryMark(it.getInt("x"),it.getInt("y"),it.getString("tag"),it.getInt("flagLevel"),it.optInt("development",0),(it.getInt("x") to it.getInt("y")) in contested)},
                     objects("creatures").map{WildlifeMark(it.getInt("x"),it.getInt("y"),it.getString("type"),it.getInt("level"),it.getString("phase"))})
