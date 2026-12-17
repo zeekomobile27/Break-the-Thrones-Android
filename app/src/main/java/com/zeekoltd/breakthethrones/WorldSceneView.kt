@@ -30,7 +30,7 @@ private object WorldSceneAssets {
     @Synchronized fun art(resources:Resources,id:Int):Bitmap=bitmaps.getOrPut(id){BitmapFactory.decodeResource(resources,id,BitmapFactory.Options().apply{inScaled=false;inPreferredConfig=Bitmap.Config.ARGB_8888})}
 }
 /** World-space markers, never substitute their visual positions for authoritative tile coordinates. */
-internal data class TerritoryMark(val x:Int,val y:Int,val tag:String,val flagLevel:Int)
+internal data class TerritoryMark(val x:Int,val y:Int,val tag:String,val flagLevel:Int,val development:Int=0,val contested:Boolean=false)
 internal data class WildlifeMark(val x:Int,val y:Int,val type:String,val level:Int,val phase:String)
 /** Shared renderer: no local storage, JSON, network, or changes to game rules. */
 internal open class WorldSceneView(
@@ -102,15 +102,24 @@ internal open class WorldSceneView(
             if(b.x<0f||a.x>width||b.y<0f||a.y>height)continue
             val color=guildColor(plot.tag);p.color=(color and 0x00ffffff) or 0x70000000
             p.style=Paint.Style.FILL;c.drawRect(a.x,a.y,b.x,b.y,p)
-            p.color=color;p.style=Paint.Style.STROKE;p.strokeWidth=density*.65f;c.drawRect(a.x,a.y,b.x,b.y,p);p.style=Paint.Style.FILL
+            p.color=color;p.style=Paint.Style.STROKE;p.strokeWidth=density*(.65f+plot.development*.25f);c.drawRect(a.x,a.y,b.x,b.y,p);p.style=Paint.Style.FILL
         }
     }
     private fun drawTerritoryMarkers(c:Canvas){
         tileMarkerHits.clear()
         val p=territoryPaint;val view=projection();val d=density
-        for(plot in territories.filter{it.flagLevel>0}){
+        for(plot in territories.filter{it.flagLevel>0||it.contested}){
             val q=view.screen(plot.x.toFloat(),plot.y.toFloat())
             if(q.x !in (-20*d)..(width+20*d)||q.y !in (-20*d)..(height+40*d))continue
+            if(plot.contested){
+                p.color=0xe63b3022.toInt();c.drawCircle(q.x,q.y-9*d,11*d,p)
+                p.color=0xffefcd7d.toInt();p.style=Paint.Style.STROKE;p.strokeWidth=1.6f*d
+                c.drawCircle(q.x,q.y-9*d,11*d,p);p.style=Paint.Style.FILL
+                c.drawPath(Path().apply{moveTo(q.x,q.y-16*d);lineTo(q.x+6*d,q.y-9*d);lineTo(q.x,q.y-2*d);lineTo(q.x-6*d,q.y-9*d);close()},p)
+                label(c,resourceNames["CONTEST"] ?: "Contest",q.x,q.y-23*d,true)
+                tileMarkerHits.add(TileMarkerHit(plot.x,plot.y,RectF(q.x-14*d,q.y-34*d,q.x+14*d,q.y+6*d)))
+                continue
+            }
             p.color=0xff5e3e24.toInt();p.strokeWidth=2*d;c.drawLine(q.x,q.y,q.x,q.y-26*d,p)
             p.color=guildColor(plot.tag);c.drawPath(Path().apply{moveTo(q.x,q.y-26*d);lineTo(q.x+22*d,q.y-23*d);lineTo(q.x+18*d,q.y-12*d);lineTo(q.x,q.y-15*d);close()},p)
             p.color=0xffe9c477.toInt();p.strokeWidth=d;c.drawLine(q.x,q.y-26*d,q.x+22*d,q.y-23*d,p)
