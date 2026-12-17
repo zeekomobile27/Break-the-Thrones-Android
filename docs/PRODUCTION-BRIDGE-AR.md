@@ -140,3 +140,6 @@ getWorldTile وعمليات LAND/WILD في gameAction تتطلب المحاكي 
 
 ## 0.5.55: تنافس الأراضي
 landContests/{tile} وlandContestHistory/{tile} وlandContestArchive/{id} وalliances/{tag}/territory/contestLock وchunks/{chunk}/land/contests ضمن نطاق المملكة. landDuty اختياري في حفظ اللاعب ويسترد عند التسوية. لا كتابة مباشرة من العميل؛ ربط عمليات OPEN_LAND_CONTEST/JOIN_LAND_CONTEST/RESOLVE_LAND_CONTEST وDEVELOP_LAND بنفس مسار التحقق والإيصالات. اختبارات التنافس المحلية تحاكي تسلسل المعاملات دون قياس تزامن Firestore الحقيقي؛ قبل الإنتاج يلزم تسوية مجدولة قابلة للإعادة، تدقيق تدوير الأرشيف وقياس الحمل، وفحص ترحيل الحفظ وقفل العضوية والتوازن.
+
+## 0.5.56: حدود عالم التدريب
+council.js في app/src/debug/assets فقط، والبديل المحلي LocalCouncilTransport في debug. لا تعتبر سجلاته أو تذاكره أو ساعته مصدرًا موثوقًا للإنتاج ولا تنقل بياناتهما إلى مسارات Firebase الحقيقية. يبقى المسار الخارجي والمصادقة/المعاملات الأصلية في المحاكي منفصلة. حماية LEAVE/REMOVE للمشاركين تستعمل قفل الأرض وسجلها داخل المعاملة الفعلية. اختبار علاقة الحفظ والإيصالات في Android مطلوب قبل اعتماد الحزمة.
