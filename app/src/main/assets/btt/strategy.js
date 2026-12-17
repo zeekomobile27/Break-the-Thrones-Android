@@ -24,6 +24,278 @@ exports.WEAPON_TIME_MULT = [2, 2, 4, 4];
 exports.GOLD_SHOP = { VIP_1H: 1000, VIP_8H: 6000, VIP_24H: 16000, VIP_3D: 45000, VIP_7D: 100000, VIP_30D: 400000, SHIELD_8H: 5000, SHIELD_24H: 12000, SHIELD_3D: 30000, SHIELD_7D: 65000, SPEED_BUILD_15M: 2000, SPEED_TRAIN_15M: 1500, SPEED_HEAL_15M: 1000, SPEED_RESEARCH_15M: 1800, SPEED_PROMOTE_15M: 1500, HERO_XP_BOOK: 750, FORGE_MATERIAL: 3000, REFINE_MATERIAL: 2500, SPEED_5M: 500, SPEED_15M: 1500, SPEED_30M: 3000, SPEED_1H: 6000, SPEED_2H: 12000, SPEED_8H: 48000, XP_BOOK: 600, DEVELOPMENT_MEDAL: 4000 };
 
 },
+"./regionalSeats":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.emptySeat = exports.seatStart = exports.seatWeek = exports.seatAction = exports.SEAT_ACTIONS = exports.SEAT_RULES = void 0;
+exports.checkSeat = checkSeat;
+exports.checkSeatTicket = checkSeatTicket;
+exports.seatTicketMatches = seatTicketMatches;
+exports.seatRanking = seatRanking;
+exports.steward = steward;
+exports.seatLandEligible = seatLandEligible;
+exports.seatAccess = seatAccess;
+exports.supportQuote = supportQuote;
+exports.supportSeat = supportSeat;
+exports.claimQuote = claimQuote;
+exports.claimSeat = claimSeat;
+exports.seatView = seatView;
+const alliance_1 = require("./alliance");
+const worldLand_1 = require("./worldLand");
+const provinces_1 = require("./provinces");
+const season_1 = require("./season");
+const kingdoms_1 = require("./kingdoms");
+exports.SEAT_RULES = { castle: 8, minLand: 3, dailyLimit: 3, weeklyLimit: 12, minMembers: 2, minUnits: 6, awardUnits: 3, maxParticipants: 500, honorCap: 24, honorRealmPoints: 25, cost: { wheat: 1600, iron: 900, gold: 120 }, award: { wheat: 3000, iron: 1800, gold: 200 }, weekMs: season_1.SEASON_WEEK_MS };
+exports.SEAT_ACTIONS = ['SUPPORT_REGIONAL_SEAT', 'CLAIM_REGIONAL_SEAT'];
+const seatAction = (x) => exports.SEAT_ACTIONS.includes(x);
+exports.seatAction = seatAction;
+const fail = (x) => { throw Error('SEAT_' + x); };
+const int = (x, min = 0, max = Number.MAX_SAFE_INTEGER) => typeof x === 'number' && Number.isSafeInteger(x) && x >= min && x <= max;
+const map = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const exact = (x, k) => map(x) && Object.keys(x).length === k.length && k.every(v => Object.hasOwn(x, v));
+exports.seatWeek = season_1.seasonWeek;
+const seatStart = (week) => week * season_1.SEASON_WEEK_MS - 259200000;
+exports.seatStart = seatStart;
+const epoch = (m) => m.joinedAtMs + ':' + (m.joinedRevision ?? 0);
+const validEpoch = (x) => typeof x === 'string' && /^\d{1,16}:\d{1,16}$/.test(x);
+const emptySeat = (region, week) => ({ region, week, revision: 0, entries: {} });
+exports.emptySeat = emptySeat;
+function checkSeat(raw, region, week) {
+    if (!(0, provinces_1.validProvince)(region) || !int(week, 1))
+        return fail('INTEGRITY');
+    if (raw === undefined)
+        return (0, exports.emptySeat)(region, week);
+    const r = raw;
+    if (!exact(r, ['week', 'region', 'revision', 'entries']) || r.week !== week || r.region !== region || !int(r.revision, 0, exports.SEAT_RULES.maxParticipants * exports.SEAT_RULES.weeklyLimit) || !map(r.entries) || Object.keys(r.entries).length > exports.SEAT_RULES.maxParticipants)
+        return fail('INTEGRITY');
+    let sum = 0;
+    for (const [id, e] of Object.entries(r.entries)) {
+        if (!(0, alliance_1.validId)(id) || !exact(e, ['tag', 'epoch', 'days', 'units', 'firstAtMs', 'lastAtMs']) || !(0, alliance_1.validTag)(e.tag) || !validEpoch(e.epoch) || !Array.isArray(e.days) || e.days.length !== 7 || e.days.some(d => !int(d, 0, exports.SEAT_RULES.dailyLimit)) || !int(e.units, 1, exports.SEAT_RULES.weeklyLimit) || e.days.reduce((a, b) => a + b, 0) !== e.units || !int(e.firstAtMs, (0, exports.seatStart)(week), (0, exports.seatStart)(week + 1) - 1) || !int(e.lastAtMs, e.firstAtMs, (0, exports.seatStart)(week + 1) - 1) || !e.days[Math.floor((e.firstAtMs - (0, exports.seatStart)(week)) / 86400000)] || !e.days[Math.floor((e.lastAtMs - (0, exports.seatStart)(week)) / 86400000)] || e.days.some((d, i) => d > 0 && (i < Math.floor((e.firstAtMs - (0, exports.seatStart)(week)) / 86400000) || i > Math.floor((e.lastAtMs - (0, exports.seatStart)(week)) / 86400000))))
+            return fail('INTEGRITY');
+        sum += e.units;
+    }
+    if (sum !== r.revision)
+        return fail('INTEGRITY');
+    return r;
+}
+function checkSeatTicket(raw, week) {
+    if (raw === undefined)
+        return null;
+    const t = raw;
+    if (!exact(t, ['realm', 'week', 'region', 'tag', 'epoch', 'units', 'claimed']) || !(0, kingdoms_1.validKingdom)(t.realm) || t.week !== week || !(0, provinces_1.validProvince)(t.region) || !(0, alliance_1.validTag)(t.tag) || !validEpoch(t.epoch) || !int(t.units, 1, exports.SEAT_RULES.weeklyLimit) || typeof t.claimed !== 'boolean' || t.claimed && t.units < exports.SEAT_RULES.awardUnits)
+        return fail('INTEGRITY');
+    return t;
+}
+function seatTicketMatches(t, r, id, realm) {
+    const e = r.entries[id];
+    if (!t) {
+        if (e)
+            return fail('INTEGRITY');
+        return;
+    }
+    // A ticket for another region/kingdom is expected to have no entry in this board.
+    if (t.realm !== realm || t.region !== r.region) {
+        if (e)
+            return fail('INTEGRITY');
+        return;
+    }
+    if (!e || t.tag !== e.tag || t.epoch !== e.epoch || t.units !== e.units)
+        return fail('INTEGRITY');
+}
+function seatRanking(r) {
+    const teams = new Map();
+    for (const e of Object.values(r.entries)) {
+        const t = teams.get(e.tag) ?? { tag: e.tag, units: 0, members: 0, firstAtMs: e.firstAtMs };
+        t.units += e.units;
+        t.members++;
+        t.firstAtMs = Math.min(t.firstAtMs, e.firstAtMs);
+        teams.set(e.tag, t);
+    }
+    return [...teams.values()].map(t => ({ ...t, qualified: t.units >= exports.SEAT_RULES.minUnits && t.members >= exports.SEAT_RULES.minMembers })).sort((a, b) => Number(b.qualified) - Number(a.qualified) || b.units - a.units || b.members - a.members || a.firstAtMs - b.firstAtMs || a.tag.localeCompare(b.tag));
+}
+function steward(r) { return seatRanking(r).find(t => t.qualified) ?? null; }
+function seatLandEligible(a, region) {
+    const p = a.flag ? (0, worldLand_1.parseTile)(a.flag) : null;
+    return !!p && (0, provinces_1.provinceAt)(p.x, p.y) === region && a.plots.filter(k => { const q = (0, worldLand_1.parseTile)(k); return (0, provinces_1.provinceAt)(q.x, q.y) === region; }).length >= exports.SEAT_RULES.minLand;
+}
+function seatAccess(s, m, region) {
+    const blockers = [];
+    if (!s.home)
+        blockers.push('JOIN_WORLD_REQUIRED');
+    if (s.buildings.CASTLE < exports.SEAT_RULES.castle)
+        blockers.push('SEAT_CASTLE_REQUIRED');
+    if (!m)
+        blockers.push('SEAT_ALLIANCE_REQUIRED');
+    else {
+        const a = (0, worldLand_1.checkAllianceLand)(m.land, m.tag);
+        if (!seatLandEligible(a, region))
+            blockers.push('SEAT_LAND_REQUIRED');
+    }
+    return blockers;
+}
+function supportQuote(s, m, r, t, id, realm, now) {
+    seatTicketMatches(t, r, id, realm);
+    const b = seatAccess(s, m, r.region), entry = r.entries[id], day = Math.floor((now - (0, exports.seatStart)(r.week)) / 86400000);
+    if ((0, exports.seatWeek)(now) !== r.week)
+        b.push('SEAT_WEEK_CHANGED');
+    if (t?.claimed && t.region === r.region && t.realm === realm)
+        return fail('INTEGRITY');
+    if (t && (t.region !== r.region || t.realm !== realm || t.tag !== m?.tag || t.epoch !== (m ? epoch(m.member) : null)))
+        b.push('SEAT_PARTICIPATION_PINNED');
+    if (entry && entry.units >= exports.SEAT_RULES.weeklyLimit)
+        b.push('SEAT_WEEKLY_LIMIT');
+    if (entry && entry.days[day] >= exports.SEAT_RULES.dailyLimit)
+        b.push('SEAT_DAILY_LIMIT');
+    if (!entry && Object.keys(r.entries).length >= exports.SEAT_RULES.maxParticipants)
+        b.push('SEAT_CAPACITY');
+    if (['wheat', 'iron', 'gold'].some(k => s.resources[k] < exports.SEAT_RULES.cost[k]))
+        b.push('INSUFFICIENT_RESOURCES');
+    return { eligible: !b.length, blockers: b, cost: exports.SEAT_RULES.cost, units: entry?.units ?? 0, today: entry?.days[day] ?? 0 };
+}
+function supportSeat(s, m, r, t, id, realm, now) {
+    const q = supportQuote(s, m, r, t, id, realm, now);
+    if (!q.eligible || !m)
+        throw Error(q.blockers[0] ?? 'SEAT_ALLIANCE_REQUIRED');
+    const next = structuredClone(r), prior = next.entries[id], day = Math.floor((now - (0, exports.seatStart)(r.week)) / 86400000);
+    const e = prior ?? { tag: m.tag, epoch: epoch(m.member), days: Array(7).fill(0), units: 0, firstAtMs: now, lastAtMs: now };
+    if (now < e.lastAtMs)
+        return fail('INTEGRITY');
+    e.days[day]++;
+    e.units++;
+    e.lastAtMs = now;
+    next.entries[id] = e;
+    next.revision++;
+    for (const k of ['wheat', 'iron', 'gold'])
+        s.resources[k] -= q.cost[k];
+    const ticket = { realm, region: r.region, week: r.week, tag: e.tag, epoch: e.epoch, units: e.units, claimed: false };
+    checkSeat(next, r.region, r.week);
+    seatTicketMatches(ticket, next, id, realm);
+    return { round: next, ticket };
+}
+function claimQuote(s, m, r, t, id, realm, now) {
+    seatTicketMatches(t, r, id, realm);
+    const b = [], w = steward(r);
+    if ((0, exports.seatWeek)(now) <= r.week)
+        b.push('SEAT_AWARD_WINDOW');
+    if (!t || t.realm !== realm || t.region !== r.region || !w || t.tag !== w.tag || t.units < exports.SEAT_RULES.awardUnits)
+        b.push('SEAT_AWARD_NOT_EARNED');
+    else if (t.claimed)
+        b.push('SEAT_AWARD_CLAIMED');
+    if (!m || !t || m.tag !== t.tag || epoch(m.member) !== t.epoch)
+        b.push('SEAT_MEMBERSHIP_CHANGED');
+    if (['wheat', 'iron', 'gold'].some(k => s.resources[k] + exports.SEAT_RULES.award[k] > 1_000_000_000_000))
+        b.push('BALANCE_LIMIT');
+    return { eligible: !b.length, blockers: b, reward: exports.SEAT_RULES.award };
+}
+function claimSeat(s, m, r, t, id, realm, now) {
+    const q = claimQuote(s, m, r, t, id, realm, now);
+    if (!q.eligible || !t)
+        throw Error(q.blockers[0] ?? 'SEAT_AWARD_NOT_EARNED');
+    return { ticket: { ...t, claimed: true }, reward: { ...q.reward } };
+}
+function seatView(s, m, current, previous, awardRound, t, old, id, realm, now) {
+    const ranking = seatRanking(current), rows = ranking.slice(0, 20), mine = ranking.find(x => x.tag === m?.tag) ?? null;
+    return { region: current.region, week: current.week, revision: current.revision, endsAtMs: (0, exports.seatStart)(current.week + 1), ranking: rows, mine, teamCount: ranking.length, steward: steward(previous), termUntilMs: (0, exports.seatStart)(current.week + 1), support: supportQuote(s, m, current, t, id, realm, now), award: { week: awardRound.week, revision: awardRound.revision, winner: steward(awardRound), ...claimQuote(s, m, awardRound, old, id, realm, now) }, pinnedRegion: t?.region ?? null, awardRegion: old?.region ?? null, claimed: old?.region === awardRound.region && old.claimed === true };
+}
+
+},
+"./seatFunds":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.fundAction = exports.FUND_ACTIONS = exports.FUND_RULES = void 0;
+exports.checkFund = checkFund;
+exports.fundView = fundView;
+exports.transitionFund = transitionFund;
+const alliance_1 = require("./alliance");
+const provinces_1 = require("./provinces");
+const regionalSeats_1 = require("./regionalSeats");
+exports.FUND_RULES = { slots: 20, castle: 3, grant: { wheat: 1500, iron: 750, gold: 150 }, deposit: { wheat: 30000, iron: 15000, gold: 3000 } };
+exports.FUND_ACTIONS = ['OPEN_SEAT_FUND', 'CLAIM_SEAT_FUND', 'CLOSE_SEAT_FUND'];
+const fundAction = (x) => exports.FUND_ACTIONS.includes(x);
+exports.fundAction = fundAction;
+const fail = (why) => { throw Error('SEAT_FUND_' + why); };
+const int = (x, min = 0, max = Number.MAX_SAFE_INTEGER) => typeof x === 'number' && Number.isSafeInteger(x) && x >= min && x <= max;
+const plain = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const keys = ['region', 'week', 'tag', 'sponsor', 'createdAtMs', 'revision', 'claims', 'closedAtMs', 'refundUnits'];
+function checkFund(raw, region, week) {
+    if (!(0, provinces_1.validProvince)(region) || !int(week, 1))
+        return fail('INTEGRITY');
+    if (raw === undefined)
+        return null;
+    const f = raw;
+    if (!plain(f) || Object.keys(f).length !== keys.length || !keys.every(k => Object.hasOwn(f, k)) || f.region !== region || f.week !== week || !(0, alliance_1.validTag)(f.tag) || !(0, alliance_1.validId)(f.sponsor) || !int(f.createdAtMs, (0, regionalSeats_1.seatStart)(week), (0, regionalSeats_1.seatStart)(week + 1) - 1) || !plain(f.claims) || Object.keys(f.claims).length > exports.FUND_RULES.slots || Object.entries(f.claims).some(([id, at]) => !(0, alliance_1.validId)(id) || !int(at, f.createdAtMs, (0, regionalSeats_1.seatStart)(week + 1) - 1)))
+        return fail('INTEGRITY');
+    const count = Object.keys(f.claims).length;
+    if (!int(f.revision, 1, exports.FUND_RULES.slots + 2) || f.revision !== 1 + count + Number(f.closedAtMs !== null) || !(f.closedAtMs === null ? f.refundUnits === 0 : int(f.closedAtMs, (0, regionalSeats_1.seatStart)(week + 1)) && f.refundUnits === exports.FUND_RULES.slots - count))
+        return fail('INTEGRITY');
+    return f;
+}
+const amounts = (units) => ({ wheat: exports.FUND_RULES.grant.wheat * units, iron: exports.FUND_RULES.grant.iron * units, gold: exports.FUND_RULES.grant.gold * units });
+function fundView(s, m, f, winner, region, week, id, now) {
+    const count = f ? Object.keys(f.claims).length : 0, open = [], claim = [], close = [];
+    if ((0, regionalSeats_1.seatWeek)(now) !== week)
+        open.push('SEAT_FUND_TERM_CHANGED');
+    if (f)
+        open.push('SEAT_FUND_EXISTS');
+    if (!s.home || s.buildings.CASTLE < 8)
+        open.push('SEAT_FUND_SPONSOR_CASTLE_REQUIRED');
+    if (!winner || !m || m.tag !== winner || m.member.role !== 'LEADER' || !(0, regionalSeats_1.seatLandEligible)(m.land, region))
+        open.push('SEAT_FUND_STEWARD_REQUIRED');
+    if (Object.keys(exports.FUND_RULES.deposit).some(k => s.resources[k] < exports.FUND_RULES.deposit[k]))
+        open.push('INSUFFICIENT_RESOURCES');
+    if (!f)
+        claim.push('SEAT_FUND_NOT_OPEN');
+    if ((0, regionalSeats_1.seatWeek)(now) !== week || f?.closedAtMs != null)
+        claim.push('SEAT_FUND_TERM_CHANGED');
+    if (!s.home || (0, provinces_1.provinceAt)(s.home.x, s.home.y) !== region || s.buildings.CASTLE < exports.FUND_RULES.castle)
+        claim.push('SEAT_FUND_RESIDENT_REQUIRED');
+    if (f && Object.hasOwn(f.claims, id))
+        claim.push('SEAT_FUND_ALREADY_RECEIVED');
+    if (count >= exports.FUND_RULES.slots)
+        claim.push('SEAT_FUND_EMPTY');
+    if (['wheat', 'iron', 'gold'].some(k => s.resources[k] + exports.FUND_RULES.grant[k] > 1_000_000_000_000))
+        claim.push('BALANCE_LIMIT');
+    if (!f || f.sponsor !== id)
+        close.push('SEAT_FUND_SPONSOR_REQUIRED');
+    if ((0, regionalSeats_1.seatWeek)(now) <= week)
+        close.push('SEAT_FUND_TERM_ACTIVE');
+    if (f?.closedAtMs != null)
+        close.push('SEAT_FUND_CLOSED');
+    if (f && f.closedAtMs === null && ['wheat', 'iron', 'gold'].some(k => s.resources[k] + amounts(exports.FUND_RULES.slots - count)[k] > 1_000_000_000_000))
+        close.push('BALANCE_LIMIT');
+    return { region, week, revision: f?.revision ?? 0, tag: f?.tag ?? null, slots: exports.FUND_RULES.slots, distributed: count, remaining: f && f.closedAtMs === null ? exports.FUND_RULES.slots - count : 0, closed: !!f && f.closedAtMs !== null, endsAtMs: (0, regionalSeats_1.seatStart)(week + 1),
+        open: { eligible: !open.length, blockers: open, cost: exports.FUND_RULES.deposit }, claim: { eligible: !claim.length, blockers: claim, reward: exports.FUND_RULES.grant }, close: { eligible: !close.length, blockers: close, refund: f && f.closedAtMs === null ? amounts(exports.FUND_RULES.slots - count) : amounts(0) } };
+}
+function transitionFund(s, m, f, winner, region, week, id, now, type) {
+    const q = fundView(s, m, f, winner, region, week, id, now);
+    if (type === 'OPEN_SEAT_FUND') {
+        if (!q.open.eligible || !winner)
+            throw Error(q.open.blockers[0] ?? 'SEAT_FUND_STEWARD_REQUIRED');
+        for (const k of ['wheat', 'iron', 'gold'])
+            s.resources[k] -= q.open.cost[k];
+        const fund = { region, week, tag: winner, sponsor: id, createdAtMs: now, revision: 1, claims: {}, closedAtMs: null, refundUnits: 0 };
+        return { fund, grant: null };
+    }
+    const part = type === 'CLAIM_SEAT_FUND' ? q.claim : q.close;
+    if (!part.eligible || !f)
+        throw Error(part.blockers[0] ?? 'SEAT_FUND_NOT_OPEN');
+    const next = structuredClone(f);
+    next.revision++;
+    let grant;
+    if (type === 'CLAIM_SEAT_FUND') {
+        next.claims[id] = now;
+        grant = { ...q.claim.reward };
+    }
+    else {
+        next.closedAtMs = now;
+        next.refundUnits = exports.FUND_RULES.slots - Object.keys(next.claims).length;
+        grant = q.close.refund;
+    }
+    checkFund(next, region, week);
+    return { fund: next, grant };
+}
+
+},
 "./kingdoms":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -3128,7 +3400,7 @@ function trainingTier(s, t) { for (let tier = 10; tier >= 1; tier--)
     if (troopTierView(s, t, tier).unlocked)
         return tier; return 0; }
 // Capped permanent achievements, not cash, inventory balances, or repeatedly cancelled jobs.
-function contributionBreakdown(s) { return { buildings: Object.values(s.buildings).reduce((n, l) => n + 10 * (l * l - 1), 0), research: Object.values(s.research).reduce((n, l) => n + 200 * l, 0), hazm: Object.values(s.hazm ?? {}).reduce((n, l) => n + 1000 * l, 0), training: Math.min(100000, Math.floor((s.activities?.counts.train ?? 0) / 10)), promotion: Math.min(50000, Math.floor((s.activities?.counts.promote ?? 0) / 10)), provinces: Object.values(s.province?.entries ?? {}).filter(e => e.claimedAtMs !== null).length * 100 }; }
+function contributionBreakdown(s) { return { buildings: Object.values(s.buildings).reduce((n, l) => n + 10 * (l * l - 1), 0), research: Object.values(s.research).reduce((n, l) => n + 200 * l, 0), hazm: Object.values(s.hazm ?? {}).reduce((n, l) => n + 1000 * l, 0), training: Math.min(100000, Math.floor((s.activities?.counts.train ?? 0) / 10)), promotion: Math.min(50000, Math.floor((s.activities?.counts.promote ?? 0) / 10)), provinces: Object.values(s.province?.entries ?? {}).filter(e => e.claimedAtMs !== null).length * 100, ...(s.regionalSeatHonors ? { regionalSeats: Math.min(24, s.regionalSeatHonors) * 25 } : {}) }; }
 function contribution(s) { return Object.values(contributionBreakdown(s)).reduce((total, n) => total + n, 0); }
 // High-water aggregation helper; called inside the authenticated emulator transaction.
 function contributionDelta(previous, current) { if (![previous, current].every(n => Number.isSafeInteger(n) && n >= 0))
@@ -3510,6 +3782,7 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const provinces_1 = require("./provinces");
 const wildlife_1 = require("./wildlife");
 const kingdoms_1 = require("./kingdoms");
 const exchange_1 = require("./exchange");
@@ -3517,7 +3790,7 @@ const palaceCampaign_1 = require("./palaceCampaign");
 const frontier_1 = require("./frontier");
 const logistics_1 = require("./logistics");
 const occasions_1 = require("./occasions");
-const provinces_1 = require("./provinces");
+const provinces_2 = require("./provinces");
 const daily_1 = require("./daily");
 const trials_1 = require("./trials");
 const season_1 = require("./season");
@@ -3767,6 +4040,14 @@ function settle(state, now) { if (!(state.wildlife?.active && now >= state.wildl
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).length === names.length + 1 && ['type', ...names].every(k => Object.hasOwn(a, k)), 'INVALID_ACTION_FIELDS'); }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'OPEN_SEAT_FUND':
+    case 'CLAIM_SEAT_FUND':
+    case 'CLOSE_SEAT_FUND':
+    case 'SUPPORT_REGIONAL_SEAT':
+    case 'CLAIM_REGIONAL_SEAT':
+        fields(a, ['region', 'week', 'seatRevision']);
+        need((0, provinces_1.validProvince)(a.region) && int(a.week, 1, Number.MAX_SAFE_INTEGER) && int(a.seatRevision, 0, 6000), 'INVALID_SEAT');
+        break;
     case 'CLAIM_LAND':
     case 'PLANT_FLAG':
     case 'UPGRADE_FLAG':
@@ -3837,7 +4118,7 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
     case 'PLEDGE_LOCAL_PROVINCE':
     case 'CLAIM_LOCAL_PROVINCE':
         fields(a, ['work', 'tier']);
-        need(!!(0, provinces_1.provinceWork)(a.work) && int(a.tier, 1, 4), 'INVALID_PROVINCE_COMMAND');
+        need(!!(0, provinces_2.provinceWork)(a.work) && int(a.tier, 1, 4), 'INVALID_PROVINCE_COMMAND');
         break;
     case 'CLAIM_DAILY':
         fields(a, ['task', 'claimNumber']);
@@ -4075,7 +4356,7 @@ function applyProvinceCommand(state, ledger, raw, id, now) {
 }
 function applyProvinceMutation(s, ledger, raw, now) {
     let result;
-    civicAction(() => { result = (0, provinces_1.provinceTransition)(s, ledger, raw, now); });
+    civicAction(() => { result = (0, provinces_2.provinceTransition)(s, ledger, raw, now); });
     const r = result;
     pay(s, r.cost);
     if (r.gift) {
@@ -4092,6 +4373,11 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
     now = Math.max(now, s.production.atMs);
     const balanceBefore = { ...s.resources };
     switch (a.type) {
+        case 'OPEN_SEAT_FUND':
+        case 'CLAIM_SEAT_FUND':
+        case 'CLOSE_SEAT_FUND':
+        case 'SUPPORT_REGIONAL_SEAT':
+        case 'CLAIM_REGIONAL_SEAT':
         case 'CLAIM_LAND':
         case 'PLANT_FLAG':
         case 'UPGRADE_FLAG':
@@ -4146,7 +4432,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
         case 'PLEDGE_LOCAL_PROVINCE':
         case 'CLAIM_LOCAL_PROVINCE': {
             need(s.sharedRealmPoints === undefined && s.province?.mode !== 'SHARED', 'PROVINCE_LOCAL_ONLY');
-            const l = (0, provinces_1.localProvince)(s);
+            const l = (0, provinces_2.localProvince)(s);
             need(l, 'JOIN_WORLD_REQUIRED');
             applyProvinceMutation(s, l, { type: a.type === 'PLEDGE_LOCAL_PROVINCE' ? 'PLEDGE' : 'CLAIM', region: l.region, work: a.work, tier: a.tier }, now);
             break;
@@ -4740,6 +5026,8 @@ function administrationView(state, now) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.strategyCatalog = strategyCatalog;
+const seatFunds_1 = require("./seatFunds");
+const regionalSeats_1 = require("./regionalSeats");
 const worldLand_1 = require("./worldLand");
 const wildlifeMap_1 = require("./wildlifeMap");
 const kingdoms_1 = require("./kingdoms");
@@ -4760,7 +5048,7 @@ const rewards_1 = require("./rewards");
 const catalog_1 = require("./catalog");
 const realm_1 = require("./realm");
 /** Versioned, identical catalog for offline preview and emulator transport. */
-function strategyCatalog() { return { territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST }, wildlife: { sharedOnly: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
+function strategyCatalog() { return { regionalSeats: { sharedOnly: true, ...regionalSeats_1.SEAT_RULES, fund: seatFunds_1.FUND_RULES }, territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST }, wildlife: { sharedOnly: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
