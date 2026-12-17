@@ -140,8 +140,20 @@ class BackendSmokeRunner : Instrumentation() {
             check(dashboard.getJSONObject("cooperation").getInt("level") == 1)
             check(dashboard.getJSONArray("history").length() == 2)
             check(dashboard.getJSONObject("alliance").getString("role") == "MEMBER")
+            val charterBoard = a.allianceCharters(null)
+            check(charterBoard.getJSONArray("templates").length() == 5 && charterBoard.isNull("current"))
+            val openCharter = JSONObject().put("type","OPEN").put("tag",tag).put("week",charterBoard.getLong("week")).put("route","BUILDERS_OATH_V1").put("guildRevision",charterBoard.getLong("guildRevision"))
+            val charterQuote = a.previewAllianceCharter(openCharter,charterBoard.getLong("playerRevision"))
+            check(charterQuote.getJSONObject("balanceDelta").getLong("gold")==0L && a.allianceCharters(null).isNull("current"))
+            a.allianceCharterAction(openCharter,charterBoard.getLong("playerRevision"))
+            val enrollment = b.allianceCharters(null)
+            check(enrollment.getBoolean("canEnroll"))
+            b.allianceCharterAction(JSONObject().put("type","ENROLL").put("tag",tag).put("week",enrollment.getLong("week")).put("route","BUILDERS_OATH_V1"),enrollment.getLong("playerRevision"))
+            check(a.allianceCharters(null).getJSONObject("current").getInt("participants")==1)
             a.allianceAction(op(), command("REMOVE", 2L, target = dashboard.getString("selfId")))
             check(b.allianceDashboard().isNull("membership"))
+            val archivedCharter=b.allianceCharters(null)
+            check(archivedCharter.getJSONArray("history").length()==1 && !archivedCharter.getJSONObject("active").getBoolean("membershipValid"))
             a.allianceAction(op(), command("CLOSE", 3L))
             check(b.allianceDirectory(tag).getJSONArray("entries").length() == 0)
             // Simulate a committed action whose response was lost, then recreate the client.
@@ -184,7 +196,7 @@ class BackendSmokeRunner : Instrumentation() {
                 verifySharedAllianceUi(uiTag)
                 extra = "BTT_SHARED_ALLIANCE_UI_PASS\nBTT_SHARED_WORLD_UI_PASS\nBTT_MILITARY_UI_PASS\n"
             }
-            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\nBTT_MILITARY_ANDROID_PASS\nBTT_PROGRESSION_ANDROID_PASS\nBTT_PROVINCE_ANDROID_PASS\nBTT_OCCASION_ANDROID_PASS\n" + extra)
+            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\nBTT_MILITARY_ANDROID_PASS\nBTT_PROGRESSION_ANDROID_PASS\nBTT_PROVINCE_ANDROID_PASS\nBTT_OCCASION_ANDROID_PASS\nBTT_CHARTER_ANDROID_PASS\n" + extra)
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
             result.putString("stream", "\nBTT_ANDROID_BRIDGE_FAIL: ${e.javaClass.simpleName}: ${e.message}\n")
