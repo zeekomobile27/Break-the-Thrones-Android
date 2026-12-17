@@ -1,0 +1,14 @@
+v0.5.46 — 2026-12-17 (Asia/Riyadh)
+npm run build: PASS
+npm run check:occasions: 322 PASS groups (full regression; same 6 occasion groups rerun after extending rollover and malformed aggregate cases)
+PASS occasions: six versioned templates, 18 increasing dual requirements, default rotation and rest, validated bounded custom calendar
+PASS occasions: all 18 reward stages, exact enrollment/closing cutoffs, fixed previews, treasury integration and no duplicate or expired claims
+PASS occasions: 31 rotations, bounded archive, 93 enduring rewards, overlap/ordinal/forged-state rejection
+PASS occasions: real job completion timestamp survives late offline settlement; collection after closing excluded
+PASS occasions: offline WebView and native TypeScript reducer/canonical calendar parity
+PASS occasions API: configured calendar, preview immutable, same receipt replay, two distinct members, real completions, public milestones, no forged reports, independent rewards and shared mode isolation
+npm run simulate: PASS execution (provisional; script is not a full progression planner)
+Kotlin literal/else regression scanner: PASS (58 Kotlin files; not compiler)
+Android bridge report parser: PASS (synthetic valid/invalid logs only)
+Android Gradle APK, instrumentation, real Firebase emulators and phone: not executed in this environment.
+No change to Gradle, production guard, camera, image assets, application ID or Firestore rules.
