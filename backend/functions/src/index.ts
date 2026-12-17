@@ -1,10 +1,11 @@
+import {CAMPAIGN_BASIS,palaceScore,palaceScoreParts,prizeView,type PalacePrizeContext} from './palaceCampaign';
 import {FRONTIER_TARGETS,frontierRegion,emptyFrontierPublic,checkFrontierPublic,frontierMark,reportFrontier,type FrontierContext} from './frontier';
 import {checkOccasions,checkCalendar,defaultCalendar,occasionView,checkPublic,emptyPublic,publicUpdate,publicView,windowId,type Enrollment,type Window} from './occasions';
 import {validProvince,checkProvince,emptyProvince,provinceView,parseProvinceCommand,checkProvincePlayer} from './provinces';
 import {assertPlayerIntegrity,exactFields,IntegrityError,validReceipt} from './integrity';
 import {strategyCatalog} from './protocol';
 import {realmLevel,palaceWindow,contribution} from './realm';
-import {emptyPalace,advancePalace,updatePalace,palaceView,type PalaceLedger,type PalaceMember,type PalaceAction} from './palace';
+import {emptyPalace,advancePalace,updatePalace,palaceView,palaceArchive,checkPalaceArchive,type PalaceLedger,type PalaceMember,type PalaceAction} from './palace';
 import {derived} from './strategy';
 import {createHash} from 'node:crypto';
 import {REALM,CHUNK_SIZE,chunkKey,tileKey,candidate,reserved} from './world';
@@ -75,7 +76,8 @@ async function execute(uid:string,data:Record<string,unknown>){
   // Preserve the submitted revision contract: settlement and action are one atomic commit.
   const calendar=action.type==='ENROLL_OCCASION'?await readOccasionCalendar(tx,now):action.type==='REPORT_OCCASION'?[]:undefined;
   const field=frontierCommand(action)?await readFrontierContext(tx,uid,settled,action.region as number):undefined;
-  const state=cleanPlayer(applyAction(withRealm({...settled,revision:old.revision},before.ledger.points),action,operationId,now,calendar,field?.context));
+  const prize=action.type==='CLAIM_PALACE_PRIZE'?await readPalacePrize(tx,uid,action.weekId as number,now):undefined;
+  const state=cleanPlayer(applyAction(withRealm({...settled,revision:old.revision},before.ledger.points),action,operationId,now,calendar,field?.context,prize));
   const fieldReport=action.type==='REPORT_FRONTIER'&&field?reportFrontier(field.context.public,field.mark,frontierRegion(state,action.region as number).earned.length):undefined;
   const eventWrites=occasionCommand(action)?await planOccasionReports(tx,uid,settled,state):[];
   const plan=reconcileRealm(base.ledger,base.member,state);
@@ -149,7 +151,8 @@ export const previewGameAction=onCall(options,async request=>{
   const state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   const calendar=action.type==='ENROLL_OCCASION'?await readOccasionCalendar(tx,now):action.type==='REPORT_OCCASION'?[]:undefined;
   const field=frontierCommand(action)?await readFrontierContext(tx,uid,state,action.region as number):undefined;
-  const preview=previewAction(withRealm({...state,revision:old.revision},plan.ledger.points),action,now,calendar,field?.context);
+  const prize=action.type==='CLAIM_PALACE_PRIZE'?await readPalacePrize(tx,uid,action.weekId as number,now):undefined;
+  const preview=previewAction(withRealm({...state,revision:old.revision},plan.ledger.points),action,now,calendar,field?.context,prize);
   if(action.type==='REPORT_FRONTIER'&&field)reportFrontier(field.context.public,field.mark,frontierRegion(state,action.region as number).earned.length);
   return {serverTimeMs:now,...preview};
  });}catch(e){return rethrow(e);}
@@ -193,15 +196,53 @@ async function recordEnrolledPalace(tx:Transaction,uid:string,now:number,plan:Re
  const p=await tx.get(palaceRef());
  const ledger=p.exists?p.data() as PalaceLedger:emptyPalace();
  if(ledger.round?.weekId!==window.weekId)throw new HttpsError('failed-precondition','PALACE_STATE_INCONSISTENT');
- const forecast=palaceForecast(state,plan.member.points,window.endAtMs);
- const result=updatePalace(ledger,member,'RECORD',window.weekId,palaceIdentity(uid),plan.member.points,level,now,forecast);
+ const campaign=ledger.round.basis===CAMPAIGN_BASIS,points=campaign?palaceScore(state,plan.member.points):plan.member.points;
+ const forecast=palaceForecast(state,plan.member.points,window.endAtMs,campaign);
+ const result=updatePalace(ledger,member,'RECORD',window.weekId,palaceIdentity(uid),points,level,now,forecast);
  if(result.changed)tx.set(palaceRef(),result.ledger);
  if(result.memberChanged)tx.set(palaceMemberRef(uid),result.member);
 }
 // Project only already accepted work through the exclusive closing boundary.
-function palaceForecast(state:State,personalPoints:number,endAtMs:number){
- return Math.max(personalPoints,contribution(settle(state,endAtMs-1)));
+function palaceForecast(state:State,personalPoints:number,endAtMs:number,campaign=false){
+ const future=settle(state,endAtMs-1),base=Math.max(personalPoints,contribution(future));
+ return campaign?palaceScore(future,base):base;
 }
+function palaceArchiveRef(weekId:number){return palaceRef().collection('archives').doc(String(weekId));}
+async function archiveClosedPalace(tx:Transaction,old:PalaceLedger,next:PalaceLedger){
+ if(!old.round||next.round?.weekId===old.round.weekId)return;
+ const result=next.history.find(r=>r.weekId===old.round!.weekId);
+ if(!result)throw Error('PALACE_ARCHIVE_INVALID');
+ const value=palaceArchive(result);if(!value)return;
+ const ref=palaceArchiveRef(value.weekId),doc=await tx.get(ref);
+ if(doc.exists)throw Error('PALACE_ARCHIVE_CONFLICT');
+ tx.create(ref,value);
+}
+async function readPalacePrize(tx:Transaction,uid:string,weekId:number,now:number):Promise<PalacePrizeContext>{
+ const doc=await tx.get(palaceArchiveRef(weekId));if(!doc.exists)throw Error('PALACE_PRIZE_NOT_FINALIZED');
+ const a=checkPalaceArchive(doc.data(),weekId);if(now<a.closedAtMs)throw Error('PALACE_PRIZE_NOT_FINALIZED');
+ const id=palaceIdentity(uid);return {weekId,points:a.scores.find(x=>x.id===id)?.points??0,winner:a.winningIds.includes(id)};
+}
+async function registeredPalaceTeam(tx:Transaction,uid:string){
+ const id=allianceIdentity(uid),link=allianceLink(await tx.get(allianceLinkRef(id)));
+ if(link.tag===null)return null;
+ const doc=await tx.get(allianceRef(link.tag));if(!doc.exists)throw Error('PALACE_TEAM_INTEGRITY');
+ const guild=checkGuild(doc.data() as Guild,link.tag);
+ if(guild.closed||!guild.members.some(m=>m.id===id))throw Error('PALACE_TEAM_INTEGRITY');
+ return link.tag;
+}
+function palaceResponse(ledger:PalaceLedger,entry:PalaceMember|undefined,state:State,basePoints:number,level:number,now:number,id:string){
+ const window=palaceWindow(now,level),campaign=ledger.round?.weekId===window.weekId?ledger.round.basis===CAMPAIGN_BASIS:entry?.weekId===window.weekId&&entry.basis===CAMPAIGN_BASIS;
+ const parts=palaceScoreParts(state,basePoints);
+ return {...palaceView(ledger,entry,campaign?palaceScore(state,basePoints):basePoints,level,now,id),scoreParts:parts,awards:ledger.history.filter(r=>r.basis===CAMPAIGN_BASIS).map(r=>prizeView(state,{weekId:r.weekId,points:r.finalScores?.find(x=>x.id===id)?.points??0,winner:r.teamResult?.winningIds.includes(id)??false}))};
+}
+export const getPalacePrizes=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['weekId']);if(typeof data.weekId!=='number'||!Number.isSafeInteger(data.weekId)||data.weekId<0)throw new HttpsError('invalid-argument','INVALID_PALACE_ACTION');
+ const weekId=data.weekId;
+ try{return await db.runTransaction(async tx=>{
+  const doc=await tx.get(stateRef(uid)),now=Date.now();if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  return {serverTimeMs:now,award:prizeView(readPlayer(doc,now),await readPalacePrize(tx,uid,weekId,now))};
+ });}catch(e){return palaceFailure(e);}
+});
 function palaceFailure(e:unknown):never{
  if(e instanceof Error&&e.message.startsWith('PALACE_'))throw new HttpsError('failed-precondition',e.message);
  return rethrow(e);
@@ -212,8 +253,10 @@ export const getPalace=onCall(options,async request=>{
   const [doc,r,m,p,entry]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(palaceRef()),tx.get(palaceMemberRef(uid))]);
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),base=readRealm(r,m),old=p.exists?p.data() as PalaceLedger:emptyPalace(),ledger=advancePalace(old,now);
+  const state=settle(readPlayer(doc,now),now),points=Math.max(base.member?.points??0,contribution(state));
+  await archiveClosedPalace(tx,old,ledger);
   if(ledger!==old)tx.set(palaceRef(),ledger);
-  return {serverTimeMs:now,palace:palaceView(ledger,entry.exists?entry.data() as PalaceMember:undefined,base.member?.points??0,realmLevel(base.ledger.points),now,palaceIdentity(uid))};
+  return {serverTimeMs:now,palace:palaceResponse(ledger,entry.exists?entry.data() as PalaceMember:undefined,state,points,realmLevel(base.ledger.points),now,palaceIdentity(uid))};
  });}catch(e){return palaceFailure(e);}
 });
 export const palaceAction=onCall(options,async request=>{
@@ -226,13 +269,18 @@ export const palaceAction=onCall(options,async request=>{
   const now=Date.now(),old=readPlayer(doc,now),state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   const id=palaceIdentity(uid),level=realmLevel(plan.ledger.points),ledger=p.exists?p.data() as PalaceLedger:emptyPalace();
   const window=palaceWindow(now,level);
-  const forecast=window.phase==='OPEN'?palaceForecast(state,plan.member.points,window.endAtMs):undefined;
-  const result=updatePalace(ledger,entry.exists?entry.data() as PalaceMember:undefined,type,weekId,id,plan.member.points,level,now,forecast);
+  const member=entry.exists?entry.data() as PalaceMember:undefined;
+  const campaign=ledger.round?.weekId===window.weekId?ledger.round.basis===CAMPAIGN_BASIS:true;
+  const points=campaign?palaceScore(state,plan.member.points):plan.member.points;
+  const forecast=window.phase==='OPEN'?palaceForecast(state,plan.member.points,window.endAtMs,campaign):undefined;
+  const team=campaign&&window.phase==='OPEN'&&type==='JOIN'&&member?.weekId!==weekId?{tag:await registeredPalaceTeam(tx,uid)}:undefined;
+  const result=updatePalace(ledger,member,type,weekId,id,points,level,now,forecast,team);
+  await archiveClosedPalace(tx,ledger,result.ledger);
   if(state.revision!==old.revision)tx.set(ref,state);
   commitRealm(tx,uid,plan);
   if(result.changed)tx.set(palaceRef(),result.ledger);
   if(result.memberChanged)tx.set(palaceMemberRef(uid),result.member);
-  return {...response(state,now,plan),palace:palaceView(result.ledger,result.member,plan.member.points,level,now,id)};
+  return {...response(state,now,plan),palace:palaceResponse(result.ledger,result.member,state,plan.member.points,level,now,id)};
  });}catch(e){return palaceFailure(e);}
 });
 
