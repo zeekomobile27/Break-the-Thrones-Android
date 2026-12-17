@@ -67,7 +67,8 @@
     "demo:land-contests": "node scripts/demo-land-contest55.cjs",
     "bundle:council": "npm run build && node scripts/bundle-council.cjs",
     "check:local-council": "npm run check:land-contests && node scripts/bundle-council.cjs --check && node scripts/check-local-council56.cjs",
-    "check:diplomacy": "npm run check:local-council && node scripts/check-diplomacy57.cjs"
+    "check:diplomacy": "npm run check:local-council && node scripts/check-diplomacy57.cjs",
+    "check:city-march": "npm run check:diplomacy && node scripts/check-city-march58.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
