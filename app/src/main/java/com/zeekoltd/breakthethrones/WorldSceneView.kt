@@ -31,6 +31,15 @@ private object WorldSceneAssets {
 }
 /** World-space markers, never substitute their visual positions for authoritative tile coordinates. */
 internal data class TerritoryMark(val x:Int,val y:Int,val tag:String,val flagLevel:Int,val development:Int=0,val contested:Boolean=false)
+internal data class CityMarchMark(val from:WorldPoint,val to:WorldPoint,val depart:Long,val arrive:Long,val returnStart:Long?,val returnEnd:Long?,val incoming:Boolean) {
+    fun progress(now:Long):Float {
+        if (returnStart==null||returnEnd==null) return ((now-depart).toDouble()/(arrive-depart).coerceAtLeast(1L)).coerceIn(0.0,1.0).toFloat()
+        val reached=((returnStart-depart).toDouble()/(arrive-depart).coerceAtLeast(1L)).coerceIn(0.0,1.0)
+        val back=((now-returnStart).toDouble()/(returnEnd-returnStart).coerceAtLeast(1L)).coerceIn(0.0,1.0)
+        return (reached*(1.0-back)).toFloat()
+    }
+    fun moving(now:Long)=if (returnEnd==null) now<arrive else now<returnEnd
+}
 internal data class WildlifeMark(val x:Int,val y:Int,val type:String,val level:Int,val phase:String)
 /** Shared renderer: no local storage, JSON, network, or changes to game rules. */
 internal open class WorldSceneView(
@@ -62,6 +71,38 @@ internal open class WorldSceneView(
         pathEffect=android.graphics.DashPathEffect(floatArrayOf(resources.displayMetrics.density*6f,resources.displayMetrics.density*4f),0f)
     }
     fun setProvinceBorders(enabled:Boolean){provinceBorders=enabled;invalidate()}
+    private var cityMarch:CityMarchMark?=null
+    private val marchPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    fun setCityMarch(mark:CityMarchMark?){cityMarch=mark;invalidate()}
+    private fun drawCityMarch(canvas:Canvas,now:Long){
+        val m=cityMarch ?: return
+        if (m.returnEnd!=null&&now>=m.returnEnd) return
+        val fraction=m.progress(now)
+        val pos=WorldPoint(m.from.x+(m.to.x-m.from.x)*fraction,m.from.y+(m.to.y-m.from.y)*fraction)
+        val projection=projection()
+        val start=projection.screen(m.from.x,m.from.y);val end=projection.screen(m.to.x,m.to.y)
+        val at=projection.screen(pos.x,pos.y)
+        val sector=sharedSector
+        canvas.save()
+        if (sector!=null){
+            val low=projection.screen(sector.minX-.5f,sector.minY-.5f);val high=projection.screen(sector.maxX+.5f,sector.maxY+.5f)
+            canvas.clipRect(low.x,low.y,high.x,high.y)
+        }
+        marchPaint.color=if (m.incoming) 0xDDB55534.toInt() else 0xDDE7B45E.toInt()
+        marchPaint.strokeWidth=2f*density
+        marchPaint.pathEffect=android.graphics.DashPathEffect(floatArrayOf(5f*density,3f*density),0f)
+        canvas.drawLine(start.x,start.y,end.x,end.y,marchPaint)
+        marchPaint.pathEffect=null
+        if (inSharedSector(pos)&&at.x in 0f..width.toFloat()&&at.y in 0f..height.toFloat()){
+            val icon=art(R.drawable.ic_battle_map)
+            val size=22f*density;val scale=size/maxOf(icon.width,icon.height).toFloat()
+            val halfW=icon.width*scale/2f;val h=icon.height*scale
+            canvas.drawBitmap(icon,null,RectF(at.x-halfW,at.y-h,at.x+halfW,at.y),marchPaint)
+            val deadline=m.returnEnd ?: m.arrive
+            label(canvas,(resourceNames["MARCH"] ?: "March")+" • "+time(deadline-now),at.x,at.y-h-3f*density,true)
+        }
+        canvas.restore()
+    }
     private fun drawProvinceBorders(canvas:Canvas){
         if(!provinceBorders)return
         val projection=projection()
@@ -432,6 +473,7 @@ internal open class WorldSceneView(
         // Draw permanent labels first. At close zoom, skip lower-priority labels that would overlap.
         drawnLabels.clear();drawnPlates.clear()
         drawTerritoryMarkers(canvas)
+        drawCityMarch(canvas,now)
         label(canvas,"X: ${pose.x.toInt()}   Y: ${pose.y.toInt()}",width/2f,height-12f*density)
         val selected=carts.firstOrNull{it.journey.id==selectedJourney()?.id} ?: carts.firstOrNull()
         if(selected!=null)label(canvas,"${carts.size} • ${time(selected.frame.remainingMs)}",width/2f,18f*density)
@@ -445,7 +487,8 @@ internal open class WorldSceneView(
             val delay=delays.minOrNull() ?: worldFrameDelay(glide!=null,follow,birds.isNotEmpty(),false,false,false,0L,lifeNearby)
             val landmarkDelay=landmarkStructureDelay(structures.map{it.structure},now)
             val sharedApproach=if(sharedSector!=null&&journeys.any{it.timeline.at(now).phase!=CaravanPhase.COMPLETE})250L else null
-            val nextDelay=listOfNotNull(delay,landmarkDelay,sharedApproach).minOrNull()
+            val marchDelay=if (cityMarch?.moving(now)==true) 100L else null
+            val nextDelay=listOfNotNull(delay,landmarkDelay,sharedApproach,marchDelay).minOrNull()
             if(nextDelay!=null)postInvalidateDelayed(nextDelay)
         }
         if(renderHome&&homePoint.x in 0f..width.toFloat()&&homeBox.bottom in 0f..(height-40*density))label(canvas,"${home.x.toInt()},${home.y.toInt()}",homePoint.x,homeBox.bottom+15*density,true)
