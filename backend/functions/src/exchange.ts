@@ -96,4 +96,4 @@ export function acceptExchange(buyer:State,seller:State,b:ExchangeBoard,o:BoardO
  history(seller,o,'SELLER','TRADED',now);history(buyer,o,'BUYER','TRADED',now);
  return changedBoard(b,b.offers.filter(x=>x.id!==o.id));
 }
-export const exchangeCommand=(a:Action)=>['POST_EXCHANGE','ACCEPT_EXCHANGE','CANCEL_EXCHANGE'].includes(a.type);
+export const exchangeCommand=(a:Action)=>['POST_EXCHANGE','ACCEPT_EXCHANGE','ACCEPT_TREATY_EXCHANGE','CANCEL_EXCHANGE'].includes(a.type);

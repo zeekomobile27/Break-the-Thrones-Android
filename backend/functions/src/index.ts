@@ -1,3 +1,4 @@
+import {checkPact,checkDiplomacy,pactKey,pactLive,tradeLive,pactPhase,validatePairIndex,viewPact,parseDiplomacy,diplomacyOptions,transitionDiplomacy,diplomacyCounts,type DiplomacyContext} from './diplomacy';
 import {contestAction,checkContest,checkLock,lockFor,lockMatches,checkContestIndex,indexTransition,checkContestHistory,appendContestHistory,topology,openContestQuote,joinContestQuote,openContest,joinContest,resolveContest,contestView,type Contest,type ContestLock} from './landContests';
 import {fundAction,checkFund,fundView,transitionFund,FUND_ACTIONS} from './seatFunds';
 import {SEAT_RULES,seatAction,seatWeek,checkSeat,checkSeatTicket,seatView,supportSeat,claimSeat,steward,seatLandEligible,type SeatMembership} from './regionalSeats';
@@ -33,7 +34,7 @@ function guard(auth:{uid:string}|undefined):string{if(process.env.FUNCTIONS_EMUL
 function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
 function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!exactFields(raw,keys))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
 function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k=>[k,a[k]])));}
-function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&e.message==='BALANCE_LIMIT')throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
+function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&e.message==='BALANCE_LIMIT')throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST|DIPLOMACY)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getCatalog=onCall(options,request=>{guard(request.auth);object(request.data,[]);return strategyCatalog();});
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
@@ -404,7 +405,7 @@ export const allianceAction=onCall(options,async request=>{
   const now=Date.now(),oldLink=allianceLink(l),oldTarget=targetDoc?allianceLink(targetDoc):undefined;
   const result=transition(g.exists?g.data() as Guild:undefined,id,oldLink,oldTarget,c,now);
   if(c.type==='LEAVE'||c.type==='REMOVE')await assertContestMembershipMutable(tx,c.tag,c.type==='LEAVE'?id:c.target!,now);
-  if(c.type==='CLOSE'){if(await readContestLock(tx,c.tag))throw Error('LAND_CONTEST_LOCKED');const land=checkAllianceLand((await tx.get(allianceLandRef(c.tag))).data(),c.tag);if(land.plots.length)throw Error('LAND_RELEASE_BEFORE_CLOSE');}
+  if(c.type==='CLOSE'){if(diplomacyCounts(await readDiplomacyIndex(tx,c.tag),now).active)throw Error('DIPLOMACY_PACT_ACTIVE');if(await readContestLock(tx,c.tag))throw Error('LAND_CONTEST_LOCKED');const land=checkAllianceLand((await tx.get(allianceLandRef(c.tag))).data(),c.tag);if(land.plots.length)throw Error('LAND_RELEASE_BEFORE_CLOSE');}
   tx.set(gref,result.guild);if(result.actorLink.tag!==oldLink.tag)tx.set(lref,result.actorLink);if(target&&result.targetLink&&result.targetLink.tag!==oldTarget?.tag)tx.set(target,result.targetLink);
   tx.create(receipt,{key,realm:currentRealm(),revision:result.guild.revision,createdAtMs:now});return {tag:c.tag,acceptedRevision:result.guild.revision,replayed:false};
  });}catch(e){return allianceFailure(e);}
@@ -802,17 +803,27 @@ async function planExchange(tx:Transaction,uid:string,settled:State,a:Action,op:
   next=cancelExchange(state,board,own,uid,member?.tag===own.tag?member.member:null,now);target=own.id;
  }else{
   if(!member)throw Error('EXCHANGE_NOT_MEMBER');
-  board=await readExchangeBoard(tx,member.tag);
+  let sellerTag=member.tag,sellerGuild=member.guild;
+  if(a.type==='ACCEPT_TREATY_EXCHANGE'){
+   const tag=a.partnerTag as string;if(tag===member.tag)throw Error('EXCHANGE_PACT_REQUIRED');
+   const pact=(await readPactPair(tx,member.tag,tag,now)).pact;
+   if(!tradeLive(pact,now))throw Error('EXCHANGE_PACT_REQUIRED');
+   if(a.pactRevision!==pact!.revision)throw Error('EXCHANGE_PACT_CHANGED');
+   const other=await tx.get(allianceRef(tag));if(!other.exists)throw Error('EXCHANGE_PACT_REQUIRED');
+   sellerGuild=checkGuild(other.data() as Guild,tag);if(sellerGuild.closed)throw Error('EXCHANGE_PACT_REQUIRED');
+   sellerTag=tag;
+  }
+  board=await readExchangeBoard(tx,sellerTag);
   if(a.type==='POST_EXCHANGE'){
    target=createHash('sha256').update('exchange:'+currentRealm()+':'+uid+':'+op).digest('hex');
    next=postExchange(state,board,uid,member.member,member.guild.members,target,a.give as 'wheat'|'iron',a.tier as number,now);
-  }else if(a.type==='ACCEPT_EXCHANGE'){
-   const offer=liveOffers(board,member.guild.members,now).find(o=>o.id===a.offerId);
+  }else if(a.type==='ACCEPT_EXCHANGE'||a.type==='ACCEPT_TREATY_EXCHANGE'){
+   const offer=liveOffers(board,sellerGuild.members,now).find(o=>o.id===a.offerId);
    if(!offer)throw Error('EXCHANGE_OFFER_UNAVAILABLE');
    if(offer.ownerUid===uid||offer.ownerId===id)throw Error('EXCHANGE_SELF_TRADE');
    if(allianceIdentity(offer.ownerUid)!==offer.ownerId)throw Error('EXCHANGE_BOARD_INTEGRITY');
    const [remote,link]=await Promise.all([tx.get(stateRef(offer.ownerUid)),tx.get(allianceLinkRef(offer.ownerId))]);
-   if(requiresSync(remote)||allianceLink(link).tag!==member.tag)throw Error('EXCHANGE_OFFER_UNAVAILABLE');
+   if(requiresSync(remote)||allianceLink(link).tag!==sellerTag)throw Error('EXCHANGE_OFFER_UNAVAILABLE');
    const original=readPlayer(remote,now),prior=settle(original,now),seller=structuredClone(prior);
    next=acceptExchange(state,seller,board,offer,id,now);target=offer.id;
    // Remote jobs settle first; no trade generates development or palace points.
@@ -828,14 +839,19 @@ function commitExchange(tx:Transaction,plan:ExchangePlan){
  if(plan.partner)tx.set(stateRef(plan.partner.uid),plan.partner.state);
 }
 export const getAllianceExchange=onCall(options,async request=>{
- const uid=guard(request.auth);object(request.data,[]);
+ const uid=guard(request.auth),data=object(request.data,Object.hasOwn(request.data??{},'marketTag')?['marketTag']:[]);
+ if(data.marketTag!==undefined&&data.marketTag!==null&&!validTag(data.marketTag))throw new HttpsError('invalid-argument','EXCHANGE_INVALID_MARKET');
  try{return await scopedTransaction(uid,async tx=>{
   const doc=await tx.get(stateRef(uid)),now=Date.now();if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now),state=settle(old,now),member=await charterMembership(tx,uid),access=exchangeAccess(state),id=allianceIdentity(uid);
-  const board=member?await readExchangeBoard(tx,member.tag):null;
-  const visible=board&&member?liveOffers(board,member.guild.members,now).map(o=>{const v=viewOffer(o,id,access,now);return {...v,eligible:v.eligible&&state.resources[v.want]>=v.amount+v.fee&&dayVolume(state,now)+v.amount<=access.dailyCap};}):[];
+  const marketTag=(data.marketTag??member?.tag??null) as string|null,foreign=!!marketTag&&marketTag!==member?.tag;
+  const pact=member&&foreign?(await readPactPair(tx,member.tag,marketTag!,now)).pact:null;
+  let marketGuild=member?.guild??null;
+  if(foreign){marketGuild=null;if(member&&tradeLive(pact,now)){const d=await tx.get(allianceRef(marketTag!));if(d.exists){const g=checkGuild(d.data() as Guild,marketTag!);if(!g.closed)marketGuild=g;}}}
+  const board=marketGuild?await readExchangeBoard(tx,marketGuild.tag):null;
+  const visible=board&&marketGuild?liveOffers(board,marketGuild.members,now).map(o=>{const v=viewOffer(o,id,access,now);return {...v,eligible:v.eligible&&state.resources[v.want]>=v.amount+v.fee&&dayVolume(state,now)+v.amount<=access.dailyCap};}):[];
   const own=(state.exchange?.open??[]).map(({epoch,...o})=>({...o,amount:EXCHANGE_LOTS[o.tier-1].amount,want:opposite(o.give),fee:exchangeFee(EXCHANGE_LOTS[o.tier-1].amount),expired:now>=o.expiresAtMs,membershipValid:member?.tag===o.tag&&membershipEpoch(member.member)===epoch}));
-  return {playerRevision:old.revision,serverTimeMs:now,membership:member?.tag??null,access,revision:board?.revision??null,offers:visible,own,history:state.exchange?.history??[],completed:state.exchange?.completed??0,volume:state.exchange?.volume??0,dailyVolume:dayVolume(state,now)};
+  return {playerRevision:old.revision,serverTimeMs:now,membership:member?.tag??null,marketTag,marketAvailable:!!marketGuild,treaty:member&&pact?viewPact(pact,member.tag,now):null,access,revision:board?.revision??null,offers:visible,own,history:state.exchange?.history??[],completed:state.exchange?.completed??0,volume:state.exchange?.volume??0,dailyVolume:dayVolume(state,now)};
  });}catch(e){return rethrow(e);}
 });
 
@@ -997,10 +1013,11 @@ export const getWorldTile=onCall(options,async request=>{
   const contest=checkContest(contestDoc.data(),p),contestHistory=checkContestHistory(historyDoc.data()),viewer=allianceIdentity(uid);
   const rival=ctx.plot&&ctx.plot.tag!==ctx.member?.tag?checkAllianceLand((await tx.get(allianceLandRef(ctx.plot.tag))).data(),ctx.plot.tag):null,
     rivalLock=rival?await readContestLock(tx,rival.tag):null;
-  const challengeOptions=ctx.plot?[1,2,3].map(slot=>openContestQuote(s,ctx.member?.member.role??null,ctx.own,rival,p,ctx.plot,contest,ownContest,rivalLock,now,slot)):[];
+  const diplomacy=ctx.plot&&ctx.member&&ctx.plot.tag!==ctx.member.tag?(await readPactPair(tx,ctx.member.tag,ctx.plot.tag,now)).pact:null;
+  const challengeOptions=ctx.plot?[1,2,3].map(slot=>{const q=openContestQuote(s,ctx.member?.member.role??null,ctx.own,rival,p,ctx.plot,contest,ownContest,rivalLock,now,slot);return pactLive(diplomacy,now)?{...q,eligible:false,blockers:[...q.blockers,'CONTEST_PACT_ACTIVE']}:q;}):[];
   const joinOptions=contest&&contest.resolvedAtMs===null?[1,2,3].map(slot=>joinContestQuote(s,contest,ctx.member?.tag??null,viewer,slot,now)):[];
 
-  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null};
+  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,diplomacy:diplomacy&&ctx.member?viewPact(diplomacy,ctx.member.tag,now):null,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null};
  });}catch(e){return rethrow(e);}
 });
 
@@ -1115,6 +1132,7 @@ async function planContestAction(tx:Transaction,uid:string,settled:State,a:Actio
  const writes:{ref:DocumentReference;value:DocumentData|null}[]=[];let next:Contest;
  if(a.type==='OPEN_LAND_CONTEST'){
   if(!ctx.member||!ctx.plot||!ctx.own||ctx.plot.tag===ctx.member.tag)throw Error('CONTEST_RIVAL_REQUIRED');
+  if(pactLive((await readPactPair(tx,ctx.member.tag,ctx.plot.tag,now)).pact,now))throw Error('CONTEST_PACT_ACTIVE');
   const [challenger,holder,challengerLock,holderLock]=await Promise.all([readContestGuild(tx,ctx.member.tag),readContestGuild(tx,ctx.plot.tag),readContestLock(tx,ctx.member.tag),readContestLock(tx,ctx.plot.tag)]);
   const identity=createHash('sha256').update('land-contest:'+currentRealm()+':'+uid+':'+id).digest('hex');
   next=openContest(state,ctx.member.member.role,challenger,holder,p,ctx.plot,old,challengerLock,holderLock,now,a.slot as number,actor,identity);
@@ -1138,3 +1156,62 @@ async function planContestAction(tx:Transaction,uid:string,settled:State,a:Actio
  state.revision=rev+1;recordTreasury(state,prior,id,a.type,key,now);assertPlayerIntegrity(state);
  return {state,writes,view:{type:a.type,contest:contestView(next,now,actor),duty:state.landDuty??null}};
 }
+
+// Inter-alliance agreements are canonical per kingdom and always bilateral.
+function pactRef(a:string,b:string){return realmRef().collection('diplomacyPacts').doc(pactKey(a,b));}
+function diplomacyIndexRef(tag:string){return allianceRef(tag).collection('diplomacy').doc('partners');}
+async function readDiplomacyIndex(tx:Transaction,tag:string){return checkDiplomacy((await tx.get(diplomacyIndexRef(tag))).data(),tag);}
+async function readPactPair(tx:Transaction,a:string,b:string,now:number){
+ const [doc,own,other]=await Promise.all([tx.get(pactRef(a,b)),readDiplomacyIndex(tx,a),readDiplomacyIndex(tx,b)]);
+ const pact=checkPact(doc.data(),a,b);validatePairIndex(pact,own,other,now);return {pact,own,other};
+}
+async function diplomacyContext(tx:Transaction,uid:string,state:State,partner:string,now:number){
+ const member=await charterMembership(tx,uid);if(!member||member.tag===partner)throw Error('DIPLOMACY_INVALID_PARTNER');
+ const tag=member.tag;
+ const [pair,remote,aLock,bLock,ownLand,otherLand]=await Promise.all([
+  readPactPair(tx,tag,partner,now),tx.get(allianceRef(partner)),readContestLock(tx,tag),readContestLock(tx,partner),
+  verifiedSeatLand(tx,tag),verifiedSeatLand(tx,partner)]);
+ const other=remote.exists?checkGuild(remote.data() as Guild,partner):null;
+ // If both locks refer to the same contest, acceptance cannot cancel or override it.
+ if(aLock&&bLock&&aLock.id===bLock.id&&(aLock.x!==bLock.x||aLock.y!==bLock.y||aLock.side===bLock.side))throw Error('CONTEST_LOCK_INTEGRITY');
+ const contest=!!aLock&&!!bLock&&aLock.id===bLock.id;
+ const ctx:DiplomacyContext={tag,role:member.member.role,castle:state.buildings.CASTLE,hasHome:!!state.home,ownMembers:member.guild.members.length,otherMembers:other?.members.length??0,ownFlag:!!ownLand.flag,otherFlag:!!otherLand.flag,rivalExists:!!other&&!other.closed,contest};
+ return {...pair,ctx};
+}
+export const getAllianceDiplomacy=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['partner']);
+ if(data.partner!==null&&!validTag(data.partner))throw new HttpsError('invalid-argument','DIPLOMACY_INVALID_PARTNER');
+ try{return await scopedTransaction(uid,async tx=>{
+  const now=Date.now(),doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');
+  const player=readPlayer(doc,now),member=await charterMembership(tx,uid);
+  if(!member)return {realm:currentRealm(),serverTimeMs:now,playerRevision:player.revision,membership:null,role:null,counts:null,relations:[],selected:null};
+  const board=await readDiplomacyIndex(tx,member.tag);
+  const relations=await Promise.all(Object.keys(board.partners).sort().map(async partner=>{
+   const {pact}=await readPactPair(tx,member.tag,partner,now);if(!pact)throw Error('DIPLOMACY_INDEX_INTEGRITY');return viewPact(pact,member.tag,now);
+  }));
+  let selected=null;
+  if(data.partner!==null){const partner=data.partner as string,c=await diplomacyContext(tx,uid,player,partner,now);
+   selected={partner,revision:c.pact?.revision??0,pact:viewPact(c.pact,member.tag,now),options:diplomacyOptions(c.ctx,c.pact,c.own,c.other,now)};
+  }
+  return {realm:currentRealm(),serverTimeMs:now,playerRevision:player.revision,membership:member.tag,role:member.member.role,counts:diplomacyCounts(board,now),relations,selected};
+ });}catch(e){return rethrow(e);}
+});
+export const diplomacyAction=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['operationId','command']),op=data.operationId;
+ if(typeof op!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(op)||/^__.*__$/.test(op))throw new HttpsError('invalid-argument','INVALID_INPUT');
+ let cmd:ReturnType<typeof parseDiplomacy>;try{cmd=parseDiplomacy(data.command);}catch{throw new HttpsError('invalid-argument','DIPLOMACY_INVALID_COMMAND');}
+ try{return await scopedTransaction(uid,async tx=>{
+  const now=Date.now(),ref=stateRef(uid),receipt=ref.collection('diplomacyOperations').doc(op),[doc,record]=await Promise.all([tx.get(ref),tx.get(receipt)]),key=JSON.stringify(cmd);
+  if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');const player=readPlayer(doc,now);
+  if(record.exists){
+   const prior=record.data()!;if(prior.key!==key||prior.realm!==currentRealm())throw new HttpsError('already-exists','OPERATION_ID_REUSED');
+   if(!validTag(prior.tag)||!Number.isSafeInteger(prior.revision)||prior.revision<1)throw Error('DIPLOMACY_RECEIPT_INTEGRITY');
+   return {tag:prior.tag,partner:cmd.partner,acceptedRevision:prior.revision,replayed:true};
+  }
+  const c=await diplomacyContext(tx,uid,player,cmd.partner,now);
+  const next=transitionDiplomacy(c.ctx,c.pact,c.own,c.other,cmd,now);
+  tx.set(pactRef(c.own.tag,c.other.tag),next.pact);tx.set(diplomacyIndexRef(c.own.tag),next.a);tx.set(diplomacyIndexRef(c.other.tag),next.b);
+  tx.create(receipt,{key,realm:currentRealm(),tag:c.own.tag,revision:next.pact.revision,atMs:now});
+  return {tag:c.own.tag,partner:cmd.partner,acceptedRevision:next.pact.revision,replayed:false};
+ });}catch(e){if(e instanceof Error&&e.message==='DIPLOMACY_REVISION_CONFLICT')throw new HttpsError('aborted',e.message);return rethrow(e);}
+});
