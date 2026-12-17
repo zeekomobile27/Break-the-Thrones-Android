@@ -245,7 +245,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "EXPEDITION_SITE_BUSY" -> t("لديك قافلة في هذا الموقع.", "Your caravan already occupies this site.")
             reason == "CARAVAN_REQUIREMENTS" -> t("متطلبات القافلة غير مكتملة.", "Caravan requirements not met.")
             reason.startsWith("SEAT_") -> seatReason(reason)
-            reason.startsWith("LAND_") || reason.startsWith("WILD_") || reason=="WORLD_RESOURCE_RETIRED" -> fieldReason(reason)
+            reason.startsWith("CONTEST_") || reason.startsWith("LAND_") || reason.startsWith("WILD_") || reason=="WORLD_RESOURCE_RETIRED" -> fieldReason(reason)
             reason == "KINGDOM_CELL_OCCUPIED" -> t("الموقع محجوز بالفعل؛ اختر موقعاً آخر.","Tile is occupied; choose another location.")
             reason == "KINGDOM_CAPACITY" -> t("وصلت المملكة إلى السعة المحددة.","Kingdom capacity reached.")
             reason == "KINGDOM_DESTINATION" -> t("الموقع أو المملكة غير صالح للنقل.","Invalid relocation or kingdom.")
@@ -1410,6 +1410,10 @@ class SharedAllianceActivity : AppCompatActivity() {
             val job = q.optJSONObject("job")
             val time = if (job != null) "\n" + t("المدة بالثواني", "Duration in seconds") + ": " + ((job.getLong("endsAtMs") - job.getLong("startsAtMs")) / 1000L) else ""
             val field=q.optJSONObject("fieldAction")
+            val contestDetail=field?.optJSONObject("contest")?.let{c->
+                if(action.optString("type")=="RESOLVE_LAND_CONTEST")"\n"+t("الفائز المتوقع وفق النتيجة المغلقة","Winner from the closed result")+" • "+c.optString("winner")
+                else "\n"+t("ينتهي الحجز","Reservation ends")+" • "+utc(c.getLong("endsAtMs"))+"\n"+t("تُحجز الوحدات حتى نهاية المدة وتعود كاملة. لا تُسترد تكاليف المشاركة.","Units are reserved until the deadline and return intact. Participation costs are not refunded.")
+            } ?: ""
             val fieldDetail=field?.optJSONObject("encounter")?.let{ "\n"+t("موعد إتمام المواجهة","Encounter ready at")+" • "+utc(it.getLong("readyAtMs"))+"\n"+t("تُحجز وحدات التشكيل حتى الإتمام أو الإلغاء؛ لا استرداد للمؤونة عند الإلغاء.","Formation units are reserved until completion or cancellation; supplies are not refunded on cancellation.") } ?: ""
             val cargo = q.optJSONObject("expedition")?.let { "\n" + t("حمولة العودة", "Return cargo") + ": " + resource(it.getString("resource")) + " " + it.getLong("amount") } ?: ""
             val changes=q.optJSONObject("itemDelta")
@@ -1426,7 +1430,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 "CANCEL_BANNER_TRIAL"->t("\nتعود الوحدات دون مكافأة ولا تُسترد مؤونة التحدي.","\nUnits return; no reward or supply refund.")
                 else->""
             }
-            confirm(title, amounts(cost) + time + cargo + fieldDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
+            confirm(title, amounts(cost) + time + cargo + fieldDetail + contestDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
         }
     }
     private fun history() {
@@ -1608,7 +1612,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(nav,t("غرب","West"),cx>0){goSector(cx-1,cy)}
         button(nav,t("شرق","East"),cx<31){goSector(cx+1,cy)}
         val map=current.map(this,mapOf("wheat" to resource("wheat"),"iron" to resource("iron"),"gold" to resource("gold"),"castle" to t("قلعة","Castle"),
-            "WOLF" to wildName("WOLF"),"BOAR" to wildName("BOAR"),"BEAR" to wildName("BEAR")),
+            "WOLF" to wildName("WOLF"),"BOAR" to wildName("BOAR"),"BEAR" to wildName("BEAR"),"CONTEST" to t("أرض متنازع عليها","Disputed parcel")),
             {tab=4;render()},{x,y->openWorldTile(x,y)}){id->
             if(id.startsWith("castle:")){
                 val p=id.removePrefix("castle:").split("_");if(p.size==2)openWorldTile(p[0].toInt(),p[1].toInt())
@@ -1640,6 +1644,25 @@ class SharedAllianceActivity : AppCompatActivity() {
             line(body,t("أراضي التحالفات في القطاع","Alliance territory in sector"),true)
             for((tag,count) in counts)line(body,tag+" • "+t("قطع الأرض","Parcels")+" "+count)
             for(flag in plots.filter{it.getInt("flagLevel")>0})button(body,t("راية","Banner")+" "+flag.getString("tag")+" • "+flag.getInt("flagLevel")){openWorldTile(flag.getInt("x"),flag.getInt("y"))}
+        }
+        json.optJSONObject("ownContest")?.let{lock->
+            val cx=lock.getInt("x");val cy=lock.getInt("y")
+            val c=card(body,t("منافسة تحالفك على الأرض","Your alliance land contest"),R.drawable.btt_art_governance,coordinateText(cx,cy))
+            line(c,t("تُقفل تغييرات أراضي التحالف حتى اعتماد نتيجة المنافسة.","Alliance land changes are locked until the result is settled."))
+            button(c,t("فتح المنافسة","Open contest")){openWorldTile(cx,cy)}
+        }
+        for(dispute in current.objects("contests")){
+            val x=dispute.getInt("x");val y=dispute.getInt("y")
+            val ready=current.now()>=dispute.getLong("endsAtMs")
+            val c=card(body,t("أرض متنازع عليها","Disputed parcel"),R.drawable.btt_art_governance,coordinateText(x,y),deadline=dispute.getLong("endsAtMs"))
+            line(c,dispute.getString("challenger")+" / "+dispute.getString("holder"))
+            line(c,if(ready)t("بانتظار اعتماد النتيجة","Ready for settlement") else t("المنافسة مفتوحة","Contest open"))
+            button(c,t("معاينة المنافسة","Inspect contest")){openWorldTile(x,y)}
+        }
+        json.optJSONObject("landDuty")?.let{d->
+            val c=card(body,t("تشكيل محجوز للمنافسة","Formation reserved for contest"),R.drawable.btt_art_governance,coordinateText(d.getInt("x"),d.getInt("y")),deadline=d.getLong("endsAtMs"))
+            line(c,t("التشكيل","Formation")+" "+d.getInt("slot")+" • "+t("القوة المعتمدة","Locked score")+" "+d.getLong("score"))
+            button(c,t("فتح الموقع","Open location")){openWorldTile(d.getInt("x"),d.getInt("y"))}
         }
         for(creature in current.objects("creatures")){
             val c=card(body,wildName(creature.getString("type"))+" • "+t("مستوى","Level")+" "+creature.getInt("level"),R.drawable.btt_art_world,coordinateText(creature.getInt("x"),creature.getInt("y")))
@@ -1705,11 +1728,36 @@ class SharedAllianceActivity : AppCompatActivity() {
         "PLANT_FLAG"->t("زرع راية التحالف","Plant alliance banner")
         "UPGRADE_FLAG"->t("ترقية الراية","Upgrade banner")
         "RELEASE_LAND"->t("التخلي عن قطعة الأرض","Release parcel")
+        "DEVELOP_LAND"->t("تطوير قطعة الأرض","Develop parcel")
+        "OPEN_LAND_CONTEST"->t("فتح منافسة على الأرض","Open land contest")
+        "JOIN_LAND_CONTEST"->t("المشاركة في المنافسة","Join land contest")
+        "RESOLVE_LAND_CONTEST"->t("اعتماد نتيجة المنافسة","Settle land contest")
         "START_WILD"->t("بدء مواجهة البرية","Start wilderness encounter")
         "FINISH_WILD"->t("إتمام المواجهة واستلام المكافأة","Complete encounter and receive reward")
         else->t("إلغاء المواجهة","Cancel encounter")
     }
     private fun fieldReason(code:String)=when(code){
+        "LAND_CONTEST_LOCKED"->t("الأراضي مقفلة حتى اعتماد نتيجة المنافسة","Territory is locked until the contest settles")
+        "LAND_DEVELOP_PARCEL_REQUIRED"->t("يتطلب قطعة غير الراية ضمن تحالف ذي راية","Requires a non-banner parcel in a banner alliance")
+        "LAND_DEVELOP_MAX"->t("بلغت القطعة أعلى درجة تطوير","Parcel development is at maximum")
+        "LAND_DEVELOP_FLAG_LEVEL"->t("رقِّ راية التحالف أولًا","Upgrade the alliance banner first")
+        "CONTEST_RIVAL_REQUIRED"->t("يتطلب قطعة مملوكة لتحالف منافس","Requires a rival alliance parcel")
+        "CONTEST_FLAG_REQUIRED"->t("يتطلب راية قائمة لدى التحالفين","Both alliances need a banner")
+        "CONTEST_FLAG_PROTECTED"->t("الراية المركزية محمية","Central banner is protected")
+        "CONTEST_LAND_CAPACITY"->t("لا توجد سعة أرض متاحة","No available territory capacity")
+        "CONTEST_CONNECTION_REQUIRED"->t("لا تتصل القطعة بأرض تحالفك","Parcel does not connect to your alliance territory")
+        "CONTEST_HOLDER_CONNECTION"->t("نقل القطعة يفصل أراضي المالك","Transfer would disconnect the holder territory")
+        "CONTEST_STAFF_REQUIRED"->t("يتطلب فتح المنافسة قائدًا أو ضابطًا","A leader or officer must open the contest")
+        "CONTEST_GUILD_LOCKED"->t("أحد التحالفين مرتبط بمنافسة قائمة","One alliance is already locked to a contest")
+        "CONTEST_COOLDOWN"->t("القطعة في فترة الحماية بعد المنافسة","Parcel is protected after a contest")
+        "CONTEST_NEW_LAND_PROTECTED"->t("الأرض الجديدة محمية لمدة يوم","New territory has one-day protection")
+        "CONTEST_CASTLE_REQUIRED"->t("يتطلب قلعة مستوى 8","Castle level 8 required")
+        "CONTEST_DUTY_ACTIVE"->t("لديك تشكيل محجوز في منافسة قائمة","A formation is already reserved for a contest")
+        "CONTEST_NOT_OPEN"->t("المنافسة غير مفتوحة","Contest is not open")
+        "CONTEST_SIDE_REQUIRED"->t("يتطلب عضوية أحد التحالفين","Requires membership in either alliance")
+        "CONTEST_ALREADY_JOINED"->t("سجلت مشاركتك بالفعل","Your entry is already recorded")
+        "CONTEST_SIDE_FULL"->t("بلغ فريق التحالف حد المشاركين","Alliance participation limit reached")
+        "CONTEST_NOT_READY"->t("لم يغلق وقت المنافسة بعد","Contest has not closed")
         "LAND_STAFF_REQUIRED"->t("يتطلب قائد التحالف أو ضابطه","Requires alliance leader or officer")
         "LAND_TILE_RESERVED"->t("الموقع محجوز أو ليس أرضًا خالية","Location is reserved or not open ground")
         "LAND_OTHER_ALLIANCE"->t("الأرض تتبع تحالفًا آخر","Land belongs to another alliance")
@@ -1761,7 +1809,9 @@ class SharedAllianceActivity : AppCompatActivity() {
             for(q in objects(tile,"landOptions")){
                 val type=q.getString("type")
                 if(kind=="EMPTY"&&type !in setOf("CLAIM_LAND","PLANT_FLAG"))continue
+                if(kind=="TERRITORY"&&owner?.optString("tag")!=own?.optString("tag"))continue
                 if(kind=="TERRITORY"&&type=="CLAIM_LAND")continue
+                if(kind=="TERRITORY"&&type=="DEVELOP_LAND"&&(owner?.optInt("flagLevel") ?: 0)>0)continue
                 option(fieldTitle(type)+" • "+amounts(q.optJSONObject("cost")),q.optBoolean("eligible"),blockers(q,"blockers")){
                     quote(JSONObject().put("type",type).put("x",x).put("y",y).put("landRevision",tile.getLong("landRevision")),fieldTitle(type))
                 }
@@ -1773,6 +1823,54 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }.setNegativeButton(t("إغلاق","Close"),null).show()
             })
         }
+        if(owner!=null && owner.optInt("development",0)>0){
+            rows.add((t("تطوير القطعة","Parcel development")+" • "+owner.getInt("development")+"/3") to {
+                info(t("تضيف درجة التطوير حماية محسوبة إلى نتيجة التحالف المالك وتنتقل مع ملكية القطعة.","Development adds a fixed holder score and stays with the parcel after transfer."))
+            })
+        }
+        tile.optJSONObject("ownContest")?.let{lock->
+            if(lock.getInt("x")!=x || lock.getInt("y")!=y)rows.add(t("منافسة تحالفك الحالية","Your alliance contest") to {
+                openWorldTile(lock.getInt("x"),lock.getInt("y"))
+            })
+        }
+        val contest=tile.optJSONObject("contest")
+        if(contest!=null){
+            val phase=contest.getString("phase")
+            rows.add((t("نتيجة المنافسة","Contest score")+" • "+contest.getInt("challengerScore")+"/"+contest.getInt("holderScore")) to {
+                val message=contest.getString("challenger")+" • "+contest.getInt("challengerScore")+" ("+contest.getInt("challengers")+"/5)\n"+
+                    contest.getString("holder")+" • "+contest.getInt("holderScore")+" ("+contest.getInt("holders")+"/5)\n"+
+                    t("انتهاء المنافسة","Contest closes")+" • "+utc(contest.getLong("endsAtMs"))+
+                    (if(phase=="RESOLVED")"\n"+t("الفائز","Winner")+" • "+contest.getString("winner")+"\n"+t("الحماية حتى","Protected until")+" • "+utc(contest.getLong("cooldownUntilMs")) else "")
+                info(message)
+            })
+            if(phase=="OPEN"){
+                for(q in objects(tile,"joinOptions")){
+                    val slot=q.getInt("slot");val title=fieldTitle("JOIN_LAND_CONTEST")+" "+slot+" • "+q.getInt("score")
+                    option(title,q.getBoolean("eligible"),blockers(q,"blockers")){
+                        quote(forceAction("JOIN_LAND_CONTEST","x" to x,"y" to y,"slot" to slot,"landRevision" to tile.getLong("landRevision"),"contestRevision" to tile.getLong("contestRevision")),fieldTitle("JOIN_LAND_CONTEST"))
+                    }
+                }
+            }else if(phase=="READY"){
+                option(fieldTitle("RESOLVE_LAND_CONTEST"),contest.getBoolean("resolveEligible"),listOf("CONTEST_NOT_READY")){
+                    quote(forceAction("RESOLVE_LAND_CONTEST","x" to x,"y" to y,"landRevision" to tile.getLong("landRevision"),"contestRevision" to tile.getLong("contestRevision")),fieldTitle("RESOLVE_LAND_CONTEST"))
+                }
+            }
+        }
+        if(kind=="TERRITORY" && owner?.optString("tag")!=own?.optString("tag") && (contest==null||contest.getString("phase")=="RESOLVED")){
+            for(q in objects(tile,"challengeOptions")){
+                val slot=q.getInt("slot");val title=fieldTitle("OPEN_LAND_CONTEST")+" "+slot+" • "+q.getInt("score")
+                option(title,q.getBoolean("eligible"),blockers(q,"blockers")){
+                    quote(forceAction("OPEN_LAND_CONTEST","x" to x,"y" to y,"slot" to slot,"landRevision" to tile.getLong("landRevision"),"contestRevision" to tile.getLong("contestRevision")),fieldTitle("OPEN_LAND_CONTEST"))
+                }
+            }
+        }
+        val results=objects(tile,"contestHistory")
+        if(results.isNotEmpty())rows.add((t("سجل منافسات القطعة","Parcel contest history")+" • "+results.size) to {
+            info(results.asReversed().joinToString("\n\n"){r->
+                utc(r.getLong("atMs"))+" • "+r.getString("challenger")+" / "+r.getString("holder")+"\n"+
+                    t("الفائز","Winner")+" • "+r.getString("winner")+" • "+r.getInt("challengerScore")+"/"+r.getInt("holderScore")
+            })
+        })
         if(kind=="RESOURCE"){
             val n=tile.getJSONObject("resource")
             rows.add(t("معلومات المورد","Resource information")+" • "+resource(n.getString("resource")) to {

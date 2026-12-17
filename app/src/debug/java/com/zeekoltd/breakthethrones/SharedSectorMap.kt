@@ -26,6 +26,14 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
         require(bounds.maxX == minOf(999f, bounds.minX + 31f) && bounds.maxY == minOf(999f, bounds.minY + 31f))
         require(objects("castles").size <= 100 && objects("nodes").size <= 3 && objects("active").size <= 3)
         require(objects("territory").size <= 1024 && objects("creatures").size <= 1)
+        val plots=objects("territory").associateBy{it.getInt("x") to it.getInt("y")}
+        val disputes=objects("contests")
+        require(disputes.size <= plots.size)
+        require(disputes.map{it.getInt("x") to it.getInt("y")}.distinct().size == disputes.size)
+        for(d in disputes){
+            val plot=plots[d.getInt("x") to d.getInt("y")]
+            require(plot!=null && plot.getString("tag")==d.getString("holder") && plot.getInt("flagLevel")==0)
+        }
         val points = (objects("castles") + objects("nodes") + objects("territory") + objects("creatures")).map { it.getInt("x") to it.getInt("y") }
         require(points.toSet().size == points.size && points.all { it.first.toFloat() in bounds.minX..bounds.maxX && it.second.toFloat() in bounds.minY..bounds.maxY })
     }
@@ -35,6 +43,7 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
             CaravanTimeline(it.getLong("startsAtMs"), arrival, it.optLong("gatherEndsAtMs", arrival + 60_000L), it.getLong("endsAtMs")), it.getString("id"))
     }
     fun map(context: Context, labels: Map<String,String>, onHome: () -> Unit, onGround: (Int,Int) -> Unit, onPick: (String) -> Unit): WorldSceneView {
+        val contested=objects("contests").map{it.getInt("x") to it.getInt("y")}.toSet()
         val sites = objects("nodes").map {
             WorldMapSite(it.getString("id"), it.getInt("x"), it.getInt("y"), it.getString("resource"))
         } + objects("castles").mapNotNull {
@@ -45,7 +54,7 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
             { ids -> ids.firstOrNull()?.let(onPick) }, sharedSector=bounds).apply {
                 setAmbientEnabled(false)
                 onGroundClick(onGround)
-                setTerritory(objects("territory").map{TerritoryMark(it.getInt("x"),it.getInt("y"),it.getString("tag"),it.getInt("flagLevel"))},
+                setTerritory(objects("territory").map{TerritoryMark(it.getInt("x"),it.getInt("y"),it.getString("tag"),it.getInt("flagLevel"),it.optInt("development",0),(it.getInt("x") to it.getInt("y")) in contested)},
                     objects("creatures").map{WildlifeMark(it.getInt("x"),it.getInt("y"),it.getString("type"),it.getInt("level"),it.getString("phase"))})
             }
     }
