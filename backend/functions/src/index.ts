@@ -1,3 +1,5 @@
+import {fundAction,checkFund,fundView,transitionFund,FUND_ACTIONS} from './seatFunds';
+import {SEAT_RULES,seatAction,seatWeek,checkSeat,checkSeatTicket,seatView,supportSeat,claimSeat,steward,seatLandEligible,type SeatMembership} from './regionalSeats';
 import {landAction,LAND_ACTIONS,checkLandBoard,checkAllianceLand,landQuote,changeLand,protectedLand,parseTile,type LandBoard} from './worldLand';
 import {wildAnchor,wildAnchorAt,WILD_LIMIT} from './wildlifeMap';
 import {checkWildLease,wildView,wildlife,wildlifeQuote,launchWild,resolveWild} from './wildlife';
@@ -30,7 +32,7 @@ function guard(auth:{uid:string}|undefined):string{if(process.env.FUNCTIONS_EMUL
 function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
 function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!exactFields(raw,keys))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
 function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k=>[k,a[k]])));}
-function rethrow(e:unknown):never{if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
+function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&e.message==='BALANCE_LIMIT')throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getCatalog=onCall(options,request=>{guard(request.auth);object(request.data,[]);return strategyCatalog();});
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
@@ -89,8 +91,8 @@ async function execute(uid:string,data:Record<string,unknown>){
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   if(old.revision!==expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const settled=settle(old,now),before=reconcileRealm(base.ledger,base.member,settled);
-  if(worldFieldAction(action)){
-   const result=await planFieldAction(tx,uid,settled,action,operationId,now,old.revision);
+  if(worldFieldAction(action)||seatAction(action.type)||fundAction(action.type)){
+   const result=fundAction(action.type)?await planFundAction(tx,uid,settled,action,operationId,now,old.revision):seatAction(action.type)?await planSeatAction(tx,uid,settled,action,operationId,now,old.revision):await planFieldAction(tx,uid,settled,action,operationId,now,old.revision);
    const plan=reconcileRealm(base.ledger,base.member,result.state);
    await recordEnrolledPalace(tx,uid,now,plan,result.state);
    for(const write of result.writes)tx.set(write.ref,write.value);
@@ -200,8 +202,8 @@ export const previewGameAction=onCall(options,async request=>{
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now);if(old.revision!==data.expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
-  if(worldFieldAction(action)){
-   const next=await planFieldAction(tx,uid,state,action,'preview-field-operation',now,old.revision);
+  if(worldFieldAction(action)||seatAction(action.type)||fundAction(action.type)){
+   const next=fundAction(action.type)?await planFundAction(tx,uid,state,action,'preview-field-operation',now,old.revision):seatAction(action.type)?await planSeatAction(tx,uid,state,action,'preview-field-operation',now,old.revision):await planFieldAction(tx,uid,state,action,'preview-field-operation',now,old.revision);
    return {serverTimeMs:now,revision:old.revision,balanceDelta:Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.state.resources[k as keyof State['resources']]-state.resources[k as keyof State['resources']]])),itemDelta:{},heroShardDelta:{},job:null,expedition:null,fieldAction:next.view,projected:derived(withRealm(next.state,plan.ledger.points),now)};
   }
   requireVisibleResource(action);
@@ -987,3 +989,77 @@ export const getWorldTile=onCall(options,async request=>{
   return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null};
  });}catch(e){return rethrow(e);}
 });
+
+// Each province has one independent weekly competition, with immutable past boards.
+// A private player ticket pins exactly one region and one membership epoch per week.
+function seatRef(region:number,week:number){return realmRef().collection('regionalSeats').doc(region+'_'+week);}
+function seatTicketRef(uid:string,week:number){return stateRef(uid).collection('regionalSeatTickets').doc(String(week));}
+async function verifiedSeatLand(tx:Transaction,tag:string){
+ const land=checkAllianceLand((await tx.get(allianceLandRef(tag))).data(),tag);
+ // Every claimed parcel, including the flag, must actually exist on the sector board.
+ const boards=new Map<string,LandBoard>();
+ for(const key of land.plots){const p=parseTile(key),cx=Math.floor(p.x/32),cy=Math.floor(p.y/32),chunk=chunkKey(cx,cy);
+  if(!boards.has(chunk))boards.set(chunk,(await readLand(tx,cx,cy)).board);
+  const plot=boards.get(chunk)!.plots[key];if(!plot||plot.tag!==tag||plot.flagLevel!==(key===land.flag?land.level:0))throw Error('LAND_INTEGRITY');
+ }
+ return land;
+}
+async function seatMembership(tx:Transaction,uid:string):Promise<SeatMembership>{
+ const m=await charterMembership(tx,uid);if(!m)return null;
+ return {tag:m.tag,member:m.member,land:await verifiedSeatLand(tx,m.tag)};
+}
+async function planSeatAction(tx:Transaction,uid:string,settled:State,a:Action,id:string,now:number,rev:number){
+ const region=a.region as number,week=a.week as number,activeWeek=seatWeek(now),support=a.type==='SUPPORT_REGIONAL_SEAT';
+ if(support?week!==activeWeek:week>=activeWeek)throw Error('SEAT_WEEK_CHANGED');
+ const ref=seatRef(region,week),ticketRef=seatTicketRef(uid,week);
+ const [d,t,m]=await Promise.all([tx.get(ref),tx.get(ticketRef),seatMembership(tx,uid)]);
+ const round=checkSeat(d.data(),region,week),ticket=checkSeatTicket(t.data(),week),state=structuredClone(settled),prior={...state.resources};
+ if(a.seatRevision!==round.revision)throw new HttpsError('aborted','SEAT_REVISION_CONFLICT');
+ const writes:{ref:DocumentReference;value:DocumentData}[]=[];let view:object;
+ if(support){const next=supportSeat(state,m,round,ticket,allianceIdentity(uid),currentRealm(),now);
+  writes.push({ref,value:next.round},{ref:ticketRef,value:next.ticket});view={type:a.type,region,week,units:next.ticket.units};
+ }else{const next=claimSeat(state,m,round,ticket,allianceIdentity(uid),currentRealm(),now);
+  grantGift(state,{resources:next.reward,items:{}});state.regionalSeatHonors=Math.min(SEAT_RULES.honorCap,(state.regionalSeatHonors??0)+1);writes.push({ref:ticketRef,value:next.ticket});view={type:a.type,region,week,reward:next.reward};
+ }
+ state.revision=rev+1;recordTreasury(state,prior,id,a.type,'seat:'+region+':'+week,now);assertPlayerIntegrity(state);
+ return {state,writes,view};
+}
+export const getRegionalSeat=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['region','awardWeek']);if(!validProvince(data.region))throw new HttpsError('invalid-argument','INVALID_REGION');const region=data.region;
+ try{return await scopedTransaction(uid,async tx=>{
+  const now=Date.now(),week=seatWeek(now),doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');
+  const old=readPlayer(doc,now),s=settle(old,now);if(!s.home)throw new GameError('JOIN_WORLD_REQUIRED');
+  const awardWeek=data.awardWeek===null?week-1:data.awardWeek;
+  if(typeof awardWeek!=='number'||!Number.isSafeInteger(awardWeek)||awardWeek<1||awardWeek>=week)throw new HttpsError('invalid-argument','INVALID_SEAT_WEEK');
+  const [r,p,t,pt,m]=await Promise.all([tx.get(seatRef(region,week)),tx.get(seatRef(region,week-1)),tx.get(seatTicketRef(uid,week)),tx.get(seatTicketRef(uid,awardWeek)),seatMembership(tx,uid)]);
+  const archive=awardWeek===week-1?p:await tx.get(seatRef(region,awardWeek));
+  const previous=checkSeat(p.data(),region,week-1),winner=steward(previous);
+  let activeSteward=false;
+  if(winner){const g=await tx.get(allianceRef(winner.tag));if(!g.exists)throw Error('SEAT_INTEGRITY');const guild=checkGuild(g.data() as Guild,winner.tag);
+   if(!guild.closed)activeSteward=seatLandEligible(await verifiedSeatLand(tx,winner.tag),region);
+  }
+  const view=seatView(s,m,checkSeat(r.data(),region,week),previous,checkSeat(archive.data(),region,awardWeek),checkSeatTicket(t.data(),week),checkSeatTicket(pt.data(),awardWeek),allianceIdentity(uid),currentRealm(),now);
+  const [fundDoc,archiveFundDoc]=await Promise.all([tx.get(seatFundRef(region,week)),tx.get(seatFundRef(region,awardWeek))]);
+  const fund=checkFund(fundDoc.data(),region,week),oldFund=checkFund(archiveFundDoc.data(),region,awardWeek);
+  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,honors:s.regionalSeatHonors??0,...view,steward:activeSteward?view.steward:null,pastWinner:winner,
+   fund:fundView(s,m,fund,activeSteward?winner!.tag:null,region,week,allianceIdentity(uid),now),archiveFund:fundView(s,m,oldFund,null,region,awardWeek,allianceIdentity(uid),now)};
+ });}catch(e){return rethrow(e);}
+});
+
+function seatFundRef(region:number,week:number){return realmRef().collection('regionalSeatFunds').doc(region+'_'+week);}
+async function planFundAction(tx:Transaction,uid:string,settled:State,a:Action,id:string,now:number,rev:number){
+ const region=a.region as number,week=a.week as number,type=a.type as typeof FUND_ACTIONS[number],active=seatWeek(now);
+ if(type==='CLOSE_SEAT_FUND'?week>=active:week!==active)throw Error('SEAT_FUND_TERM_CHANGED');
+ const ref=seatFundRef(region,week),d=await tx.get(ref),f=checkFund(d.data(),region,week);
+ if(a.seatRevision!==(f?.revision??0))throw new HttpsError('aborted','SEAT_FUND_REVISION_CONFLICT');
+ let m:SeatMembership=null,winner:string|null=null;
+ if(type==='OPEN_SEAT_FUND'){
+  const [p,member]=await Promise.all([tx.get(seatRef(region,week-1)),seatMembership(tx,uid)]);
+  winner=steward(checkSeat(p.data(),region,week-1))?.tag??null;m=member;
+ }
+ const state=structuredClone(settled),prior={...state.resources};
+ const result=transitionFund(state,m,f,winner,region,week,allianceIdentity(uid),now,type);
+ if(result.grant)grantGift(state,{resources:result.grant,items:{}});
+ state.revision=rev+1;recordTreasury(state,prior,id,type,'seat-fund:'+region+':'+week,now);assertPlayerIntegrity(state);
+ return {state,writes:[{ref,value:result.fund}],view:{type,region,week,grant:result.grant}};
+}
