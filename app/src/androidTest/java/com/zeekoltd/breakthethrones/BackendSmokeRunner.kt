@@ -64,7 +64,13 @@ class BackendSmokeRunner : Instrumentation() {
             val tile = a.worldTile(ah.getInt("x"), ah.getInt("y"))
             check(tile.getString("kind") == "CASTLE" && tile.getBoolean("isHome"))
             check(tile.getString("realm") == kingdomId && !tile.getJSONObject("relocation").getBoolean("eligible"))
-            check(tile.getJSONArray("landOptions").length() == 4)
+            check(tile.getJSONArray("landOptions").length() == 5)
+            check(tile.getJSONArray("contestHistory").length() == 0 && tile.isNull("contest"))
+            check(tile.getJSONArray("challengeOptions").length() == 0)
+            check(sector.getJSONArray("contests").length() <= 1024)
+            check(sector.isNull("ownContest") && sector.isNull("landDuty"))
+            val deniedContest=runCatching { a.preview(JSONObject().put("type","OPEN_LAND_CONTEST").put("x",ah.getInt("x")).put("y",ah.getInt("y")).put("slot",1).put("landRevision",tile.getLong("landRevision")).put("contestRevision",tile.getLong("contestRevision"))) }.exceptionOrNull()
+            check(deniedContest is BackendDemoClient.ApiError && deniedContest.status == "FAILED_PRECONDITION")
             check(sector.getJSONArray("territory").length() <= 1024 && sector.getJSONArray("creatures").length() <= 1)
             check(sector.getJSONObject("home").getInt("x") == ah.getInt("x"))
             check(sector.getJSONObject("home").getInt("y") == ah.getInt("y"))
@@ -242,7 +248,7 @@ class BackendSmokeRunner : Instrumentation() {
                 verifySharedAllianceUi(uiTag)
                 extra = "BTT_SHARED_ALLIANCE_UI_PASS\nBTT_SHARED_WORLD_UI_PASS\nBTT_MILITARY_UI_PASS\n"
             }
-            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\nBTT_MILITARY_ANDROID_PASS\nBTT_PROGRESSION_ANDROID_PASS\nBTT_PROVINCE_ANDROID_PASS\nBTT_OCCASION_ANDROID_PASS\nBTT_CHARTER_ANDROID_PASS\nBTT_LOGISTICS_ANDROID_PASS\nBTT_FRONTIER_ANDROID_PASS\nBTT_PALACE_CAMPAIGN_ANDROID_PASS\nBTT_EXCHANGE_ANDROID_PASS\nBTT_KINGDOM_ANDROID_PASS\nBTT_WORLD_TILE_ANDROID_PASS\nBTT_REGIONAL_SEAT_ANDROID_PASS\n" + extra)
+            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\nBTT_MILITARY_ANDROID_PASS\nBTT_PROGRESSION_ANDROID_PASS\nBTT_PROVINCE_ANDROID_PASS\nBTT_OCCASION_ANDROID_PASS\nBTT_CHARTER_ANDROID_PASS\nBTT_LOGISTICS_ANDROID_PASS\nBTT_FRONTIER_ANDROID_PASS\nBTT_PALACE_CAMPAIGN_ANDROID_PASS\nBTT_EXCHANGE_ANDROID_PASS\nBTT_KINGDOM_ANDROID_PASS\nBTT_WORLD_TILE_ANDROID_PASS\nBTT_REGIONAL_SEAT_ANDROID_PASS\nBTT_LAND_CONTEST_ANDROID_PASS\n" + extra)
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
             result.putString("stream", "\nBTT_ANDROID_BRIDGE_FAIL: ${e.javaClass.simpleName}: ${e.message}\n")
