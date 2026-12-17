@@ -19,7 +19,8 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
         return (0 until a.length()).map { a.getJSONObject(it) }
     }
     init {
-        require(json.getString("realm") == "demo-realm-1")
+        require(json.getString("realm") in setOf("demo-realm-1", "demo-realm-2", "demo-realm-3"))
+        require(json.getJSONObject("home").getString("realm") == json.getString("realm"))
         require(request.cx in 0..31 && request.cy in 0..31 && home.x in 0f..999f && home.y in 0f..999f)
         require(bounds.minX == request.cx * 32f && bounds.minY == request.cy * 32f)
         require(bounds.maxX == minOf(999f, bounds.minX + 31f) && bounds.maxY == minOf(999f, bounds.minY + 31f))

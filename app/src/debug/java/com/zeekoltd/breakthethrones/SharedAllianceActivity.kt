@@ -54,6 +54,11 @@ class SharedAllianceActivity : AppCompatActivity() {
     private val sectorPages = mutableListOf<String?>()
     private var showTripHistory = false
     private var kingdomSection = 0
+    private var kingdoms: JSONObject? = null
+    private var royalCourt: JSONObject? = null
+    private var greetedTerm: String? = null
+    private var royalNoticeLabel: TextView? = null
+    private var royalNoticeUntil=0L
     private var workSection = 0
     private var logisticsRegion: Int? = null
     private var frontierRegion: Int? = null
@@ -82,14 +87,15 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var provinceWorkIndex=0
     private var provinceShowPersonal=false
     private class AcceptedRefreshError(cause: Throwable) : java.io.IOException("ACCEPTED_REFRESH_FAILED", cause)
-    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?,val palaceArchiveWeek:Long?,val exchange:Boolean)
-    private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?,val frontier:JSONObject?,val exchange:JSONObject?)
+    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?,val palaceArchiveWeek:Long?,val exchange:Boolean,val kingdoms:Boolean)
+    private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?,val frontier:JSONObject?,val exchange:JSONObject?,val kingdoms:JSONObject?,val royalCourt:JSONObject)
     private val timerLabels = mutableListOf<Triple<TextView, Long, String>>()
     private val phaseLabels = mutableListOf<Pair<TextView, CaravanTimeline>>()
     private val frontierPhaseLabels = mutableListOf<Pair<TextView,JSONObject>>()
     private val tick = object : Runnable {
         override fun run() {
             if (!live) return
+            if(royalNoticeUntil>0L && serverNow()>=royalNoticeUntil)royalNoticeLabel?.visibility=View.GONE
             for ((label, deadline, caption) in timerLabels) {
                 label.text = caption + timeLeft(deadline)
             }
@@ -109,6 +115,8 @@ class SharedAllianceActivity : AppCompatActivity() {
         LanguageManager.init(this)
         slot = if (savedInstanceState?.getString("slot") == "B") "B" else "A"
         tab = savedInstanceState?.getInt("tab")?.coerceIn(0, 8) ?: if (intent.getBooleanExtra("openPalace",false)) 7 else if (intent.getBooleanExtra("openExchange",false) || intent.getBooleanExtra("openCharters",false)) 8 else 0
+        kingdomSection = savedInstanceState?.getInt("kingdomSection")?.coerceIn(0,6) ?: 0
+        greetedTerm = savedInstanceState?.getString("greetedTerm")
         charterSection = savedInstanceState?.getInt("charterSection")?.coerceIn(0,4) ?: if (intent.getBooleanExtra("openExchange",false)) 4 else 0
         screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -120,7 +128,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         EdgeToEdgeImmersive.apply(this)
         refresh()
     }
-    override fun onSaveInstanceState(outState: Bundle) { outState.putString("slot", slot); outState.putInt("tab", tab); outState.putInt("charterSection",charterSection); super.onSaveInstanceState(outState) }
+    override fun onSaveInstanceState(outState: Bundle) { outState.putString("slot", slot); outState.putInt("tab", tab); outState.putInt("charterSection",charterSection); outState.putInt("kingdomSection",kingdomSection); outState.putString("greetedTerm",greetedTerm); super.onSaveInstanceState(outState) }
     override fun onResume() { super.onResume(); main.removeCallbacks(tick); main.post(tick) }
     override fun onPause() { main.removeCallbacks(tick); super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) EdgeToEdgeImmersive.apply(this) }
@@ -135,16 +143,17 @@ class SharedAllianceActivity : AppCompatActivity() {
         existing.openProfile()
         return existing
     }
-    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection!=4,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,tab==8&&charterSection==4)
+    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection!=4,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5)
     private fun capture(g: EmulatorStrategyGateway, request: Fetch): ViewData {
-        val snap = g.sync()
+        val synced = g.sync()
+        val snap = if(synced.state.optJSONObject("home")==null)g.joinWorld() else synced
         val dash = g.allianceDashboard()
         val home = snap.state.optJSONObject("home")
         val sector = if(request.world && home != null) {
             val selected = request.sector ?: SectorRequest(home.getInt("x") / 32, home.getInt("y") / 32)
             SharedSectorSnapshot(g.sector(selected.cx, selected.cy, selected.after)).also {
                 if(it.revision != snap.revision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
-                check(it.home.x==home.getInt("x").toFloat() && it.home.y==home.getInt("y").toFloat())
+                check(it.home.x==home.getInt("x").toFloat() && it.home.y==home.getInt("y").toFloat() && it.json.getString("realm")==home.getString("realm"))
             }
         } else null
         return ViewData(dash, snap, if(request.listing)g.allianceDirectory(request.query,request.after)else null, request.tag?.let{g.alliance(it)},
@@ -163,9 +172,20 @@ class SharedAllianceActivity : AppCompatActivity() {
                 if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
             } else null, if (request.exchange) g.allianceExchange().also {
                 if (it.getLong("playerRevision") != snap.revision) throw StrategyApiError("ABORTED","REVISION_CONFLICT")
-            } else null)
+            } else null, if(request.kingdoms)g.kingdoms().also {
+                if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+            } else null, g.royalCourt().also { c ->
+                val realm = snap.state.optJSONObject("kingdom")?.optString("id") ?: home?.optString("realm") ?: "demo-realm-1"
+                check(c.getString("realm")==realm)
+            })
     }
     private fun accept(v: ViewData) {
+        val previousHome=profile?.state?.optJSONObject("home")
+        val nextHome=v.snapshot.state.optJSONObject("home")
+        if(previousHome!=null && previousHome.toString()!=nextHome?.toString()){
+            sectorChoice=null; worldPose=null; sectorPages.clear(); provinceRegion=null; frontierRegion=null; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); cursor=null; previousPages.clear(); greetedTerm=null
+        }
+        kingdoms=v.kingdoms;royalCourt=v.royalCourt
         data = v.dashboard; profile = v.snapshot
         directory = v.directory; detail = v.detail; world = v.sector; palace = v.palace; province=v.province; royalEvents=v.events; allianceCharters=v.charters; frontierPublic=v.frontier; allianceExchange=v.exchange
         pending = false
@@ -208,6 +228,12 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "EXPEDITION_ACTIVE" -> t("جميع خانات القوافل مشغولة.", "All caravan slots are occupied.")
             reason == "EXPEDITION_SITE_BUSY" -> t("لديك قافلة في هذا الموقع.", "Your caravan already occupies this site.")
             reason == "CARAVAN_REQUIREMENTS" -> t("متطلبات القافلة غير مكتملة.", "Caravan requirements not met.")
+            reason == "KINGDOM_CELL_OCCUPIED" -> t("الموقع محجوز بالفعل؛ اختر موقعاً آخر.","Tile is occupied; choose another location.")
+            reason == "KINGDOM_CAPACITY" -> t("وصلت المملكة إلى السعة المحددة.","Kingdom capacity reached.")
+            reason == "KINGDOM_DESTINATION" -> t("الموقع أو المملكة غير صالح للنقل.","Invalid relocation or kingdom.")
+            reason.startsWith("KINGDOM_") -> moveLabel(reason)
+            reason == "COURT_ARRIVAL_COOLDOWN" || reason == "COURT_DECREE_COOLDOWN" -> t("الرجاء انتظار مهلة الديوان.","Please wait for the court cooldown.")
+            reason.startsWith("COURT_") -> t("لم تعد الصلاحية أو مدة الحكم متاحة. حدّث الديوان.","Authority or term is no longer available. Refresh the court.")
             reason == "ALLIANCE_FORBIDDEN" -> t("لا تملك الصلاحية لهذه العملية.", "You lack permission for this action.")
             e is StrategyApiError -> t("رفض السيرفر العملية. تحقق من الشروط وحدّث اللوحة.", "Server rejected the action. Check requirements and refresh.")
             else -> t("تعذر الاتصال بالمحاكي المحلي أو قراءة الرد. تحقق من الاتصال ثم أعد المحاولة.", "Could not reach the local emulator or read its response. Check the connection and retry.")
@@ -233,7 +259,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     if (live) {
                         busy = false; pending = unresolved; status = failure(e)
                         // Never allow modifying from a potentially stale view after any failed request.
-                        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;frontierPublic=null;frontierRegion=null; render()
+                        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null; render()
                     }
                 }
             }
@@ -244,7 +270,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         run(t("جارٍ تحديث المجلس…", "Refreshing chamber…"), { g ->
             if (g.hasPending()) throw java.io.IOException("EMULATOR_OPERATION_PENDING")
             capture(g, request)
-        }) { accept(it); render() }
+        }) { accept(it); render(); maybeRoyalGreeting() }
     }
     private fun retry() {
         val request = fetch()
@@ -263,8 +289,8 @@ class SharedAllianceActivity : AppCompatActivity() {
                 gateway?.close(); gateway = null
                 main.post {
                     if (live) {
-                        slot = next; tab = 0; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; exchangeSection=0; exchangePage=0; exchangeFilter=0; prefix = ""; cursor = null; previousPages.clear(); data = null
-                        profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;frontierPublic=null;frontierRegion=null
+                        slot = next; greetedTerm=null; tab = 0; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; exchangeSection=0; exchangePage=0; exchangeFilter=0; prefix = ""; cursor = null; previousPages.clear(); data = null
+                        profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null
                         sectorChoice = null; worldPose = null; sectorPages.clear(); kingdomSection = 0; occasionSection=0; workSection = 0; armySection=0; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false; showTripHistory = false
                         pending = false; busy = false; refresh()
                     }
@@ -345,7 +371,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         AlertDialog.Builder(this).setTitle(title).setMessage(message).setNegativeButton(t("إلغاء", "Cancel"), null)
             .setPositiveButton(t("تأكيد", "Confirm")) { _, _ -> if (live && !busy && !pending) yes() }.show()
     }
-    private fun input(title: String, initial: String, number: Boolean = false, accept: (String) -> Unit) {
+    private fun input(title: String, initial: String, number: Boolean = false, allowZero: Boolean = false, accept: (String) -> Unit) {
         val edit = EditText(this).apply {
             inputType = if (number) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
             filters = arrayOf<InputFilter>(InputFilter.LengthFilter(if (number) 6 else 8)); setSingleLine(true); setText(initial)
@@ -355,7 +381,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         dialog.setOnShowListener { dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val text = edit.text.toString().trim().uppercase(Locale.ROOT)
             if (!number && !Regex("(?:[A-Z][A-Z0-9]{0,7})?").matches(text)) edit.error = t("حروف إنجليزية وأرقام فقط", "English letters and digits only")
-            else if (number && (text.toLongOrNull() ?: 0L) <= 0) edit.error = t("أدخل كمية موجبة", "Enter a positive quantity")
+            else if (number && (text.toLongOrNull() ?: -1L) < (if(allowZero) 0L else 1L)) edit.error = if(allowZero)t("أدخل إحداثيًا صالحًا", "Enter a valid coordinate") else t("أدخل كمية موجبة", "Enter a positive quantity")
             else { dialog.dismiss(); accept(text) }
         } }
         dialog.show()
@@ -395,7 +421,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private fun buildingArt(k: String) = when(k) { "CASTLE" -> R.drawable.btt_art_castle; "FARM_1" -> R.drawable.btt_art_wheat_farm; "MINE_1" -> R.drawable.btt_art_iron_mine; "GOLD_1" -> R.drawable.btt_art_gold_mine; "BARRACKS_1" -> R.drawable.btt_art_infantry; "BARRACKS_2" -> R.drawable.btt_art_cavalry; "ARCHERY_RANGE" -> R.drawable.btt_art_archery; "ROYAL_CAMP" -> R.drawable.btt_art_camp; "CARAVANSERAI", "GRAND_BAZAAR" -> R.drawable.btt_art_caravan; "LIBRARY", "OBSERVATORY" -> R.drawable.btt_art_academy; else -> R.drawable.btt_art_hospital }
     private fun uiError(e: Exception) {
         android.util.Log.e("BTTSharedAlliance", "Shared preview UI", e)
-        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;frontierPublic=null;frontierRegion=null
+        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null
         status = t("تعذر عرض البيانات. حدّث اللوحة دون إعادة العملية.", "Could not display data. Refresh the board without repeating the action.")
         render()
     }
@@ -404,15 +430,15 @@ class SharedAllianceActivity : AppCompatActivity() {
         try { renderContent() } catch (e: Exception) {
             // Known contract failures should not crash the preview or erase a saved request.
             android.util.Log.e("BTTSharedAlliance", "Render shared preview", e)
-            data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;frontierPublic=null;frontierRegion=null
-            timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear(); screen.removeAllViews()
+            data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null
+            timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear();royalNoticeLabel=null; royalNoticeUntil=0L; screen.removeAllViews()
             line(screen, t("تعذر عرض البيانات.", "Unable to display data."), true)
             button(screen, if (pending) t("إعادة الطلب المحفوظ", "Retry saved request") else t("تحديث", "Refresh")) { if (pending) retry() else refresh() }
             button(screen, t("رجوع", "Back")) { finish() }
         }
     }
     private fun renderContent() {
-        timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear()
+        timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear();royalNoticeLabel=null; royalNoticeUntil=0L
         screen.removeAllViews()
         val head = row(screen)
         button(head, t("رجوع", "Back"), !busy) { finish() }
@@ -425,6 +451,21 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (busy) { screen.addView(ProgressBar(this), LinearLayout.LayoutParams(dp(28), dp(28)).apply { gravity = Gravity.CENTER }); return }
         if (pending) { button(screen, t("إعادة الطلب المحفوظ", "Retry saved request")) { retry() }; return }
         if (data == null) { line(screen, t("الاتصال عبر محاكي Firebase المحلي فقط. لا تُرسل بيانات حساب اللعبة.", "Connects only to the local Firebase emulator; no actual game account data is sent.")); return }
+        royalCourt?.let { court ->
+            court.optJSONObject("notice")?.let { notice ->
+                val king=court.optString("kingId")
+                val caption=when(notice.optString("type")){
+                    "ARRIVAL" -> t("أعلن الديوان: دخل ملك المملكة ","The court announces: King ") + memberName(king) + t(" إلى المملكة."," has arrived.")
+                    "CROWN" -> t("تم تتويج ملك المملكة ","The kingdom has crowned ") + memberName(king)
+                    else -> t("صدر مرسوم ملكي جديد.","A royal decree has been issued.")
+                }
+                val lifespan=when(notice.optString("type")){"ARRIVAL"->1800000L;"CROWN"->3600000L;else->7200000L}
+                royalNoticeUntil=minOf(notice.getLong("atMs")+lifespan,court.getJSONObject("term").getLong("untilMs"))
+                if(serverNow()<royalNoticeUntil) {
+                    royalNoticeLabel=label(caption,14f,true).also{screen.addView(it,LinearLayout.LayoutParams(-1,-2))}
+                }
+            }
+        }
         val titles = listOf(t("العضوية", "Membership"), t("الدليل", "Directory"), t("المشاريع", "Projects"), t("المساعدة", "Help"), t("الأعمال", "City works"), t("السجل", "History"), t("العالم", "World"), t("المملكة", "Kingdom"))
         for (start in listOf(0, 4)) {
             val tabs = row(screen)
@@ -1655,10 +1696,124 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(options,t("ديوان القصر","Palace"),selected=kingdomSection==0){kingdomSection=0;refresh()}
         button(options,t("المواسم","Seasons"),selected=kingdomSection==1){kingdomSection=1;render()}
         button(options,t("التقدم","Progress"),selected=kingdomSection==2){kingdomSection=2;render()}
-        button(body,t("الأقاليم","Provinces"),selected=kingdomSection==3){kingdomSection=3;refresh()}
-        button(body,t("المناسبات الملكية","Royal occasions"),selected=kingdomSection==4){kingdomSection=4;refresh()}
-        when(kingdomSection){0->palaceBoard();1->seasonBoard();2->profile?.let{progressBoard(it)};3->provinceBoard();4->occasionBoard()}
+        val civicOptions=row(body)
+        button(civicOptions,t("الأقاليم","Provinces"),selected=kingdomSection==3){kingdomSection=3;refresh()}
+        button(civicOptions,t("المناسبات الملكية","Royal occasions"),selected=kingdomSection==4){kingdomSection=4;refresh()}
+        val royalOptions=row(body)
+        button(royalOptions,t("الممالك والنقل","Kingdoms & relocation"),selected=kingdomSection==5){kingdomSection=5;refresh()}
+        button(royalOptions,t("العرش الملكي","Royal throne"),selected=kingdomSection==6){kingdomSection=6;refresh()}
+        when(kingdomSection){0->palaceBoard();1->seasonBoard();2->profile?.let{progressBoard(it)};3->provinceBoard();4->occasionBoard();5->kingdomMobilityBoard();6->royalCourtBoard()}
     }
+    private fun moveLabel(reason:String)=when(reason){
+        "JOIN_WORLD_REQUIRED" -> t("ادخل خريطة العالم أولاً","Join the world first")
+        "KINGDOM_ACTIVE_WORK" -> t("انتظر اكتمال الأعمال والرحلات","Wait for active work and journeys")
+        "KINGDOM_FREE_TRANSFER_UNAVAILABLE" -> t("النقل المجاني متاح مرة واحدة في مستوى 5 فقط","Free transfer is available once at level 5 only")
+        "KINGDOM_ALLIANCE_MEMBER" -> t("غادر التحالف أولاً","Leave your alliance first")
+        "KINGDOM_PALACE_ENROLLED" -> t("انتظر إغلاق جولة القصر الحالية","Wait for the palace round to close")
+        "KINGDOM_UNCLAIMED_REWARDS" -> t("طالب بالمكافآت والأعمال المستحقة قبل النقل","Claim outstanding regional work and rewards before transfer")
+        "KINGDOM_ESCROW_OPEN" -> t("أغلق عروض المقايضة أولاً","Close exchange offers first")
+        "KINGDOM_RELOCATE_COOLDOWN" -> t("لم تنته مهلة النقل الداخلي","Relocation cooldown is active")
+        else -> reason
+    }
+    private fun blockers(p:JSONObject,key:String):List<String>{
+        val a=p.optJSONArray(key)?:return emptyList()
+        return (0 until a.length()).map{a.getString(it)}
+    }
+    private fun kingdomMobilityBoard(){
+        val k=kingdoms?:run{button(body,t("تحميل الممالك","Load kingdoms")){refresh()};return}
+        val current=k.getString("realm")
+        val head=card(body,t("سجل الممالك","Kingdom register"),R.drawable.btt_art_governance)
+        line(head,t("مملكتك","Your kingdom")+" • "+current.substringAfterLast("-")+" • "+t("القلعة","Castle")+" "+k.getInt("castle"),true)
+        line(head,when(k.getString("freeStatus")){
+            "AVAILABLE"->t("حق النقل المجاني متاح الآن","Free transfer is available now")
+            "USED"->t("استُخدم حق النقل المجاني","Free transfer used")
+            "EXPIRED"->t("انتهى حق النقل المجاني عند تجاوز مستوى 5","Free transfer expired after level 5")
+            else->t("يفتح النقل المجاني عند مستوى القلعة 5","Free transfer unlocks at castle level 5")
+        })
+        val blocked=blockers(k,"transferBlockers");blocked.forEach{line(head,moveLabel(it))}
+        for(r in objects(k,"kingdoms")){
+            val active=r.getString("id")==current
+            val c=card(body,t("المملكة","Kingdom")+" "+r.getInt("number"),R.drawable.btt_art_governance,if(active)t("المملكة الحالية","Current kingdom")else "")
+            line(c,t("تقدم المملكة","Kingdom level")+" "+r.getInt("level")+" • "+t("السجل","Registered")+" "+r.getInt("registered")+"/"+r.getInt("capacity"))
+            if(!active)button(c,t("النقل المجاني","Free transfer"),blocked.isEmpty()&&r.optBoolean("available")){
+                val a=JSONObject().put("type","TRANSFER_KINGDOM").put("destination",r.getString("id"))
+                kingdomMoveQuote(a,t("نقل القلعة إلى مملكة أخرى","Transfer castle to another kingdom"))
+            }
+        }
+        val local=card(body,t("النقل داخل المملكة","Relocate within kingdom"),R.drawable.btt_art_governance)
+        val localBlocks=blockers(k,"relocateBlockers");localBlocks.forEach{line(local,moveLabel(it))}
+        if(!k.isNull("relocateNextAtMs"))line(local,t("النقل التالي","Next relocation")+" • "+utc(k.getLong("relocateNextAtMs")))
+        button(local,t("اختيار موقع فارغ","Choose empty location"),localBlocks.isEmpty()){
+            input(t("إحداثي X (0–999)","X (0–999)"),"500",true,true){x ->
+                input(t("إحداثي Y (0–999)","Y (0–999)"),"500",true,true){y ->
+                    if((x.toIntOrNull() ?: -1) !in 0..999 || (y.toIntOrNull() ?: -1) !in 0..999){status=t("الإحداثيات غير صالحة","Invalid coordinates");render()}
+                    else kingdomMoveQuote(JSONObject().put("type","RELOCATE_CITY").put("x",x.toInt()).put("y",y.toInt()),t("نقل القلعة داخل المملكة","Relocate castle"))
+                }
+            }
+        }
+        line(body,t("النقل المدفوع غير متاح في هذه النسخة.","Paid transfer is not available in this build."))
+    }
+    private fun kingdomMoveQuote(a:JSONObject,title:String){
+        run(t("جارٍ التحقق من الموقع…","Checking location…"),{it.preview(a)}){q->
+            render()
+            val move=q.getJSONObject("kingdomMove");val h=move.getJSONObject("home")
+            val note=if(move.optBoolean("regionalArchive"))t("تنتقل المدينة وممتلكاتها؛ تحفظ أعمال المملكة السابقة في الأرشيف ولا تُنقل حقوقها إلى المملكة الجديدة. موضع القلعة تقديري حتى تأكيد السيرفر. هذا الحق يستخدم مرة واحدة.","City and possessions transfer; old regional records are archived, not carried into the new kingdom. Location is provisional until confirmed. This right can be used once.")else t("نقل مجاني داخل المملكة؛ المهلة التالية 24 ساعة.","Free relocation within this kingdom; next relocation after 24 hours.")
+            confirm(title,note+"\n"+h.getInt("x")+","+h.getInt("y")){
+                mutation(t("تم النقل.","Relocation confirmed.")){it.execute(a)}
+            }
+        }
+    }
+    private fun courtAction(type:String,target:String?=null,value:String?=null){
+        val term=royalCourt?.optJSONObject("term")?:return
+        val a=JSONObject().put("type",type).put("weekId",term.getLong("weekId")).put("revision",term.getLong("revision")).put("target",target?:JSONObject.NULL).put("value",value?:JSONObject.NULL)
+        mutation(t("تم تسجيل القرار الملكي.","Royal decision recorded.")){it.royalCourtAction(a)}
+    }
+    private fun maybeRoyalGreeting(){
+        val c=royalCourt?:return
+        val term=c.optJSONObject("term")?:return
+        val id=c.optString("realm")+":"+term.optLong("weekId")+":"+slot
+        if(!c.optBoolean("canAnnounce")||greetedTerm==id||busy||pending||!live)return
+        greetedTerm=id
+        confirm(t("دخول الملك","Royal arrival"),t("هل تريد إعلان دخولك إلى سكان مملكتك؟","Announce your arrival to your kingdom?")){courtAction("ARRIVAL")}
+    }
+    private fun royalCourtBoard(){
+        val c=royalCourt?:return
+        val term=c.optJSONObject("term")
+        val panel=card(body,t("عرش المملكة","Royal throne"),R.drawable.btt_art_governance)
+        if(term==null){line(panel,t("العرش شاغر حتى تتأهل راية تحالف من نتيجة القصر النهائية.","The throne is vacant until a qualifying alliance wins a final palace round."));return}
+        line(panel,t("التحالف المتوج","Winning alliance")+" • "+term.getString("tag"),true)
+        line(panel,t("نهاية العهد","Term ends")+" • "+utc(term.getLong("untilMs")))
+        if(c.isNull("kingId"))line(panel,t("بانتظار اختيار قائد التحالف الفائز.","Awaiting nomination by the winning alliance leader."))
+        else line(panel,t("ملك المملكة","King of the kingdom")+" • "+memberName(c.getString("kingId")),true)
+        val candidates=objects(c,"candidates")
+        if(c.optBoolean("canCrown"))for(m in candidates){
+            val id=m.getString("id")
+            button(panel,t("تتويج","Crown")+" • "+memberName(id)){confirm(t("مرسوم التتويج","Coronation"),memberName(id)){courtAction("CROWN",id)}}
+        }
+        if(c.optBoolean("isKing")){
+            button(panel,t("إعلان دخول الملك","Announce royal arrival"),c.optBoolean("canAnnounce")){confirm(t("نداء الديوان","Royal announcement"),t("يظهر الإعلان في مجلس المملكة عند التحديث.","The notice appears in kingdom chambers on refresh.")){courtAction("ARRIVAL")}}
+            val agenda=card(body,t("مراسيم المملكة","Royal decrees"),R.drawable.btt_art_governance)
+            for((key,name) in listOf("HARVEST" to t("رعاية الحصاد","Harvest"),"ROADS" to t("تعمير الطرق","Road works"),"SCHOLARSHIP" to t("رعاية العلم","Scholarship"),"COOPERATION" to t("التعاون","Cooperation"))){
+                button(agenda,name,c.optBoolean("canDecree")){confirm(name,t("مرسوم توجيهي علني؛ لا يخصم أملاك اللاعبين.","Public advisory decree; does not seize players' assets.")){courtAction("DECREE",value=key)}}
+            }
+        }
+        if(!c.isNull("agenda"))line(body,t("الأولوية الملكية","Royal agenda")+" • "+decreeTitle(c.getString("agenda")),true)
+        val offices=c.optJSONObject("offices")?:JSONObject()
+        for((office,name) in listOf("CHANCELLOR" to t("المستشار","Chancellor"),"TREASURER" to t("أمين الخزينة","Treasurer"),"STEWARD" to t("ناظر الديوان","Steward"))){
+            val card=card(body,name,R.drawable.btt_art_governance)
+            line(card,if(offices.has(office))memberName(offices.getString(office))else t("شاغر","Vacant"))
+            if(c.optBoolean("isKing")){
+                if(offices.has(office))button(card,t("إعفاء","Release")){confirm(name,t("إخلاء المنصب","Vacate office")){courtAction("CLEAR_OFFICE",value=office)}}
+                for(m in candidates.filter{it.getString("id")!=c.getString("kingId")}){
+                    val id=m.getString("id")
+                    if(offices.keys().asSequence().none{offices.optString(it)==id})button(card,t("تعيين","Appoint")+" • "+memberName(id)){confirm(name,memberName(id)){courtAction("APPOINT",id,office)}}
+                }
+            }
+        }
+        val journal=card(body,t("سجل الديوان","Court journal"),R.drawable.btt_art_governance)
+        for(n in objects(c,"history").asReversed())line(journal,when(n.getString("type")){"CROWN"->t("تتويج","Coronation");"ARRIVAL"->t("إعلان الدخول","Arrival");"DECREE"->t("مرسوم","Decree");"APPOINT"->t("تعيين","Appointment");else->t("إخلاء منصب","Office vacated")}+" • "+utc(n.getLong("atMs")))
+    }
+    private fun decreeTitle(key:String)=when(key){"HARVEST"->t("رعاية الحصاد","Harvest");"ROADS"->t("تعمير الطرق","Road works");"SCHOLARSHIP"->t("رعاية العلم","Scholarship");else->t("التعاون","Cooperation")}
     private fun occasionBoard(){
         val data=royalEvents?:run{button(body,t("تحميل الجدول","Load calendar")){refresh()};return}
         val active=data.optJSONObject("active")
@@ -1827,7 +1982,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
         }
         val crown=p.optJSONObject("crown")
-        if(crown!=null)line(c,t("اللقب الحالي حتى","Current title until")+" "+utc(crown.getLong("untilMs"))+if(p.optBoolean("isRuler"))" • "+t("أنت صاحب اللقب","You hold the title")else "")
+        if(crown!=null)line(c,t("صدارة الإنجاز الفردي حتى","Individual achievement leader until")+" "+utc(crown.getLong("untilMs"))+if(p.optBoolean("isRuler"))" • "+t("أنت متصدر الإنجاز","You lead individual achievements")else "")
         line(body,if(p.optBoolean("rankingProvisional"))t("الترتيب المؤقت","Provisional ranking")else t("الترتيب المثبت","Recorded ranking"),true)
         for((i,r) in objects(p,"ranking").withIndex())line(body,"#${i+1} • "+r.getString("id").take(8).uppercase(Locale.ROOT)+" • "+r.getLong("points"))
         val campaign = p.optString("basis") == "CAMPAIGN_V2"

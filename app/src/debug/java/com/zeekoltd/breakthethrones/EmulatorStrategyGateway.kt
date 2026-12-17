@@ -34,6 +34,9 @@ class EmulatorStrategyGateway(journal: DemoSessionJournal? = null) : StrategyGat
     @Synchronized override fun retryPending(): JSONObject = call { demo.retryPending() }
     @Synchronized fun joinWorld(): StrategySnapshot = call { convert(demo.join()) }
     @Synchronized fun sector(cx: Int, cy: Int, after: String? = null): JSONObject = call { demo.sector(cx, cy, after) }
+    @Synchronized fun kingdoms(): JSONObject = call { demo.kingdoms() }
+    @Synchronized fun royalCourt(): JSONObject = call { demo.royalCourt() }
+    @Synchronized fun royalCourtAction(command: JSONObject): JSONObject = call { demo.royalCourtAction(command) }
     @Synchronized fun allianceExchange(): JSONObject = call { demo.allianceExchange() }
     @Synchronized fun palacePrizes(weekId: Long): JSONObject = call { demo.palacePrizes(weekId) }
     @Synchronized fun palace(): JSONObject = call { demo.palace() }
