@@ -22,12 +22,16 @@ import java.util.Locale
 import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.cos
+import kotlin.math.roundToInt
 
 /** Cache decoded immutable art, avoiding a large re-decode every time a site detail closes. */
 private object WorldSceneAssets {
     private val bitmaps=mutableMapOf<Int,Bitmap>()
     @Synchronized fun art(resources:Resources,id:Int):Bitmap=bitmaps.getOrPut(id){BitmapFactory.decodeResource(resources,id,BitmapFactory.Options().apply{inScaled=false;inPreferredConfig=Bitmap.Config.ARGB_8888})}
 }
+/** World-space markers, never substitute their visual positions for authoritative tile coordinates. */
+internal data class TerritoryMark(val x:Int,val y:Int,val tag:String,val flagLevel:Int)
+internal data class WildlifeMark(val x:Int,val y:Int,val type:String,val level:Int,val phase:String)
 /** Shared renderer: no local storage, JSON, network, or changes to game rules. */
 internal open class WorldSceneView(
     context:Context, private val home:WorldPoint, sites:List<WorldMapSite>,
@@ -68,6 +72,63 @@ internal open class WorldSceneView(
             val v=i*250f-.5f
             if(v>=left&&v<=right){val a=projection.screen(v,top);val b=projection.screen(v,bottom);canvas.drawLine(a.x,a.y,b.x,b.y,provincePaint)}
             if(v>=top&&v<=bottom){val a=projection.screen(left,v);val b=projection.screen(right,v);canvas.drawLine(a.x,a.y,b.x,b.y,provincePaint)}
+        }
+    }
+    private var groundClick:((Int,Int)->Unit)?=null
+    private var landSelection=false
+    private var territories=emptyList<TerritoryMark>()
+    private var creatures=emptyList<WildlifeMark>()
+    private val territoryPaint=Paint(Paint.ANTI_ALIAS_FLAG)
+    private data class TileMarkerHit(val x:Int,val y:Int,val bounds:RectF)
+    private val tileMarkerHits=ArrayList<TileMarkerHit>()
+    fun onGroundClick(listener:(Int,Int)->Unit){groundClick=listener}
+    fun setLandSelection(enabled:Boolean){landSelection=enabled;invalidate()}
+    fun setTerritory(items:List<TerritoryMark>,wild:List<WildlifeMark>){territories=items;creatures=wild;tileMarkerHits.clear();invalidate()}
+    private fun groundAt(sx:Float,sy:Float):Boolean {
+        val listener=groundClick ?: return false
+        val world=projection().world(sx,sy)
+        val x=world.x.roundToInt();val y=world.y.roundToInt()
+        if(x !in 0..999||y !in 0..999)return false
+        listener(x,y);return true
+    }
+    private fun guildColor(tag:String):Int {
+        val colors=intArrayOf(0xffa95b38.toInt(),0xff4c8264.toInt(),0xff576a9d.toInt(),0xffb1873f.toInt(),0xff835a97.toInt(),0xff608d8f.toInt())
+        return colors[(tag.hashCode() and Int.MAX_VALUE)%colors.size]
+    }
+    private fun drawTerritoryGround(c:Canvas){
+        val p=territoryPaint;val view=projection()
+        for(plot in territories){
+            val a=view.screen(plot.x-.5f,plot.y-.5f);val b=view.screen(plot.x+.5f,plot.y+.5f)
+            if(b.x<0f||a.x>width||b.y<0f||a.y>height)continue
+            val color=guildColor(plot.tag);p.color=(color and 0x00ffffff) or 0x70000000
+            p.style=Paint.Style.FILL;c.drawRect(a.x,a.y,b.x,b.y,p)
+            p.color=color;p.style=Paint.Style.STROKE;p.strokeWidth=density*.65f;c.drawRect(a.x,a.y,b.x,b.y,p);p.style=Paint.Style.FILL
+        }
+    }
+    private fun drawTerritoryMarkers(c:Canvas){
+        tileMarkerHits.clear()
+        val p=territoryPaint;val view=projection();val d=density
+        for(plot in territories.filter{it.flagLevel>0}){
+            val q=view.screen(plot.x.toFloat(),plot.y.toFloat())
+            if(q.x !in (-20*d)..(width+20*d)||q.y !in (-20*d)..(height+40*d))continue
+            p.color=0xff5e3e24.toInt();p.strokeWidth=2*d;c.drawLine(q.x,q.y,q.x,q.y-26*d,p)
+            p.color=guildColor(plot.tag);c.drawPath(Path().apply{moveTo(q.x,q.y-26*d);lineTo(q.x+22*d,q.y-23*d);lineTo(q.x+18*d,q.y-12*d);lineTo(q.x,q.y-15*d);close()},p)
+            p.color=0xffe9c477.toInt();p.strokeWidth=d;c.drawLine(q.x,q.y-26*d,q.x+22*d,q.y-23*d,p)
+            label(c,plot.tag+" · "+plot.flagLevel,q.x,q.y-30*d,true)
+            tileMarkerHits.add(TileMarkerHit(plot.x,plot.y,RectF(q.x-12*d,q.y-40*d,q.x+25*d,q.y+7*d)))
+        }
+        for(mark in creatures){
+            val q=view.screen(mark.x.toFloat(),mark.y.toFloat())
+            if(q.x !in (-20*d)..(width+20*d)||q.y !in (-20*d)..(height+20*d))continue
+            val cy=q.y-10*d
+            p.color=0xe6332419.toInt();c.drawCircle(q.x,cy,13*d,p)
+            p.color=if(mark.phase=="AVAILABLE")0xffe3b963.toInt() else 0xffb6b1a6.toInt()
+            p.style=Paint.Style.STROKE;p.strokeWidth=1.3f*d;c.drawCircle(q.x,cy,13*d,p);p.style=Paint.Style.FILL
+            // An informational paw marker, not creature artwork; the site remains at its exact world coordinate.
+            c.drawOval(q.x-4*d,cy-1*d,q.x+4*d,cy+6*d,p)
+            for(i in 0..3){val x=q.x+(i-1.5f)*4*d;val y=cy-4*d-(if(i==1||i==2) 2*d else 0f);c.drawCircle(x,y,2*d,p)}
+            label(c,(resourceNames[mark.type] ?: mark.type)+" "+mark.level,q.x,q.y+15*d,true)
+            tileMarkerHits.add(TileMarkerHit(mark.x,mark.y,RectF(q.x-15*d,cy-16*d,q.x+15*d,cy+16*d)))
         }
     }
     private var glide:CameraGlide?=null
@@ -326,6 +387,7 @@ internal open class WorldSceneView(
             p.color=0xFFDCB57C.toInt();p.style=Paint.Style.STROKE;p.strokeWidth=density
             canvas.drawRect(a.x,a.y,b.x,b.y,p);p.style=Paint.Style.FILL
         }
+        drawTerritoryGround(canvas)
         drawProvinceBorders(canvas)
         for((bitmap,box) in groundDetails)drawSprite(canvas,bitmap,box)
         val now=clock()
@@ -360,6 +422,7 @@ internal open class WorldSceneView(
         for(b in birds)drawBird(canvas,b,t)
         // Draw permanent labels first. At close zoom, skip lower-priority labels that would overlap.
         drawnLabels.clear();drawnPlates.clear()
+        drawTerritoryMarkers(canvas)
         label(canvas,"X: ${pose.x.toInt()}   Y: ${pose.y.toInt()}",width/2f,height-12f*density)
         val selected=carts.firstOrNull{it.journey.id==selectedJourney()?.id} ?: carts.firstOrNull()
         if(selected!=null)label(canvas,"${carts.size} • ${time(selected.frame.remainingMs)}",width/2f,18f*density)
@@ -416,6 +479,9 @@ internal open class WorldSceneView(
                 tracker?.recycle();tracker=null
                 if(!moved){
                     performClick();prepareGeometry()
+                    if(landSelection&&groundAt(event.x,event.y))return true
+                    val marker=tileMarkerHits.asReversed().firstOrNull{it.bounds.contains(event.x,event.y)}
+                    if(marker!=null&&groundClick!=null){groundClick?.invoke(marker.x,marker.y);return true}
                     // UI plates are interactive only when actually drawn. Transparent pixels of world art are not hits.
                     val plate=landmarkPlateHit(drawnPlates,event.x,event.y)
                     if(plate!=null){landmarkClick?.invoke(plate.id);return true}
@@ -430,7 +496,7 @@ internal open class WorldSceneView(
                         top?.site!=null->onSites(hits.mapNotNull{it.site?.id})
                         else->{
                             val nearest=positioned.filter{resourceVisible(it.site.resource)&&it.box.width<24*density}.minByOrNull{hypot(it.point.x-event.x,it.point.y-event.y)}?.takeIf{hypot(it.point.x-event.x,it.point.y-event.y)<=18f*density}
-                            if(nearest!=null)onSites(listOf(nearest.site.id))
+                            if(nearest!=null)onSites(listOf(nearest.site.id)) else groundAt(event.x,event.y)
                         }
                     }
                 }

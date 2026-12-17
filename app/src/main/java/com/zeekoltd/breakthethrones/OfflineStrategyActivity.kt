@@ -652,6 +652,15 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 }
             }
         }
+        map.onGroundClick{x,y->safeUi("world tile"){
+            val shared=android.content.Intent().setClassName(packageName,"com.zeekoltd.breakthethrones.SharedAllianceActivity")
+                .putExtra("openWorld",true).putExtra("tileX",x).putExtra("tileY",y)
+            val dialog=AlertDialog.Builder(this).setTitle(tr("قطعة أرض","Land tile")+" • $x,$y")
+                .setMessage(tr("هذه خريطة شخصية. إدارة الأراضي، الرايات والنقل المشترك تتطلب اتصال المحاكي.","This is the personal map. Shared land, banners and relocation require the emulator."))
+                .setNegativeButton(tr("إغلاق","Close"),null)
+            if(BuildConfig.BTT_OFFLINE_PREVIEW&&shared.resolveActivity(packageManager)!=null)dialog.setPositiveButton(tr("فتح الموقع المشترك","Open shared tile")){_,_->startActivity(shared)}
+            dialog.show()
+        }}
         val landmarks=worldLandmarkItems()
         map.setLandmarks(landmarks){id->safeUi("landmark"){focusedLandmarkId=id;openWorldLandmark(id)}}
         focusedLandmarkId=focusedLandmarkId?.takeIf{id->landmarks.any{it.id==id}}
