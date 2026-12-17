@@ -132,6 +132,13 @@ class BackendSmokeRunner : Instrumentation() {
             check(!palace.getBoolean("joined"))
             check(palace.getLong("endAtMs") - palace.getLong("startAtMs") == 14_400_000L)
             check(b.palace().getJSONObject("palace").getLong("weekId") == palace.getLong("weekId"))
+            check(palace.getString("nextBasis") == "CAMPAIGN_V2")
+            check(palace.getJSONObject("scoreParts").getLong("frontier") == 0L)
+            check(palace.getJSONArray("awards").length() <= 8)
+            val palaceRules=a.catalog().getJSONObject("palaceCampaign")
+            check(palaceRules.getInt("maximumCounted") == 5 && palaceRules.getJSONArray("prizes").length() == 4)
+            val unclosed=runCatching { a.palacePrizes(palace.getLong("weekId")+1L) }.exceptionOrNull()
+            check(unclosed is BackendDemoClient.ApiError && unclosed.status == "FAILED_PRECONDITION")
             // Dashboard contract through actual callable transport (not a UI test).
             val tag = "D" + java.util.UUID.randomUUID().toString().replace("-", "").take(6).uppercase(java.util.Locale.ROOT)
             fun command(type: String, revision: Long, mode: String? = null, target: String? = null) =
@@ -210,7 +217,7 @@ class BackendSmokeRunner : Instrumentation() {
                 verifySharedAllianceUi(uiTag)
                 extra = "BTT_SHARED_ALLIANCE_UI_PASS\nBTT_SHARED_WORLD_UI_PASS\nBTT_MILITARY_UI_PASS\n"
             }
-            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\nBTT_MILITARY_ANDROID_PASS\nBTT_PROGRESSION_ANDROID_PASS\nBTT_PROVINCE_ANDROID_PASS\nBTT_OCCASION_ANDROID_PASS\nBTT_CHARTER_ANDROID_PASS\nBTT_LOGISTICS_ANDROID_PASS\nBTT_FRONTIER_ANDROID_PASS\n" + extra)
+            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\nBTT_MILITARY_ANDROID_PASS\nBTT_PROGRESSION_ANDROID_PASS\nBTT_PROVINCE_ANDROID_PASS\nBTT_OCCASION_ANDROID_PASS\nBTT_CHARTER_ANDROID_PASS\nBTT_LOGISTICS_ANDROID_PASS\nBTT_FRONTIER_ANDROID_PASS\nBTT_PALACE_CAMPAIGN_ANDROID_PASS\n" + extra)
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
             result.putString("stream", "\nBTT_ANDROID_BRIDGE_FAIL: ${e.javaClass.simpleName}: ${e.message}\n")
