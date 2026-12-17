@@ -161,10 +161,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     "English" to { LanguageManager.setLanguage(this, "en"); recreate() },
                     tr("آخر خطأ في الواجهة", "Last UI error") to { showDiagnostic() }
                 )
-                // Debug preview only: separate emulator accounts; no local save import.
+                // Debug preview only: independent practice or external emulator accounts; no local save import.
                 val shared = android.content.Intent().setClassName(packageName, "com.zeekoltd.breakthethrones.SharedAllianceActivity")
                 if (BuildConfig.BTT_OFFLINE_PREVIEW && shared.resolveActivity(packageManager) != null) {
-                    items.add(tr("مجلس التحالف المشترك (محاكي)", "Shared alliance chamber (emulator)") to { startActivity(shared) })
+                    items.add(tr("مجلس التحالف — عالم التدريب", "Alliance chamber — practice world") to { startActivity(shared) })
                 }
                 choices(tr("لغة المعاينة", "Preview language"), items)
             }
@@ -656,7 +656,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             val shared=android.content.Intent().setClassName(packageName,"com.zeekoltd.breakthethrones.SharedAllianceActivity")
                 .putExtra("openWorld",true).putExtra("tileX",x).putExtra("tileY",y)
             val dialog=AlertDialog.Builder(this).setTitle(tr("قطعة أرض","Land tile")+" • $x,$y")
-                .setMessage(tr("هذه خريطة شخصية. إدارة الأراضي، الرايات والنقل المشترك تتطلب اتصال المحاكي.","This is the personal map. Shared land, banners and relocation require the emulator."))
+                .setMessage(tr("هذه خريطة شخصية. إدارة الأراضي والرايات والنقل المشترك متاحة في عالم التدريب المستقل.","This is the personal map. Shared land, banners and relocation are available in the separate practice world."))
                 .setNegativeButton(tr("إغلاق","Close"),null)
             if(BuildConfig.BTT_OFFLINE_PREVIEW&&shared.resolveActivity(packageManager)!=null)dialog.setPositiveButton(tr("فتح الموقع المشترك","Open shared tile")){_,_->startActivity(shared)}
             dialog.show()
@@ -685,7 +685,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val bounds=p.getJSONObject("bounds");val region=p.getInt("region")
         val head=councilCard(panel,R.drawable.btt_art_world,ProvincePresentation.region(region),
             bounds.getInt("minX").toString()+", "+bounds.getInt("minY")+" – "+bounds.getInt("maxX")+", "+bounds.getInt("maxY"),true)
-        head.addView(storeLabel(tr("معاينة شخصية: مساهمة واحدة تكفي لبدء الإنشاء. الأقاليم المشتركة منفصلة في المحاكي.","Personal preview: one contribution starts construction. Shared provinces are separate in the emulator.")))
+        head.addView(storeLabel(tr("معاينة شخصية: مساهمة واحدة تكفي لبدء الإنشاء. الأقاليم المشتركة منفصلة في عالم التدريب.","Personal preview: one contribution starts construction. Shared provinces are separate in the practice world.")))
         val arr=p.getJSONArray("works");val works=(0 until arr.length()).map{arr.getJSONObject(it)}
         val index=selected.coerceIn(works.indices);val w=works[index];val id=w.getString("id")
         val intro=councilCard(panel,ProvincePresentation.art(id),ProvincePresentation.work(id),ProvincePresentation.property(w.getString("property")))
@@ -1150,12 +1150,12 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val categories=listOf("development" to tr("التنمية","Development"),"frontier" to tr("المهام الميدانية","Frontier"),"logistics" to tr("محطات الإمداد","Logistics"),"trials" to tr("تحديات الرايات","Trials"))
         for ((key,label) in categories) panel.addView(storeLabel("$label • "+parts.optLong(key),14f))
         panel.addView(storeLabel(tr("الجولة المشتركة تبدأ عند مستوى المملكة 10. يحتسب التقدم بعد التسجيل؛ يتأهل التحالف بمساهمين على الأقل، وتجمع أفضل خمس نتائج.","The shared round opens at realm level 10. Only progress after enrollment counts; a team needs two contributors and its best five scores are counted."),14f))
-        panel.addView(storeLabel(tr("المكافآت والنتائج المشتركة لا تمنح في المعاينة المحلية.","Shared prizes and results cannot be granted in local preview."),13f))
+        panel.addView(storeLabel(tr("المكافآت والنتائج المشتركة تبقى داخل عالم التدريب ولا تنتقل للمدينة الشخصية.","Shared prizes and results remain in the practice world, never the personal city."),13f))
         val rows=mutableListOf<Pair<String,()->Unit>>()
         val icons=mutableListOf<Int>()
         val shared=android.content.Intent().setClassName(packageName,"com.zeekoltd.breakthethrones.SharedAllianceActivity").putExtra("openPalace",true)
         if (BuildConfig.BTT_OFFLINE_PREVIEW && shared.resolveActivity(packageManager)!=null) {
-            rows.add(tr("فتح ديوان القصر المشترك (محاكي)","Open shared palace (emulator)") to {startActivity(shared)})
+            rows.add(tr("فتح ديوان القصر — عالم التدريب","Open shared palace — practice world") to {startActivity(shared)})
             icons.add(R.drawable.btt_art_governance)
         }
         rows.add(tr("العودة إلى القصر","Back to palace") to {showPalace()})
@@ -1773,9 +1773,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
         if(!joined)button(header,tr("الانضمام إلى التحالف","Join alliance"),true,action("PRACTICE_GUILD_JOIN"),tr("انضمام","Join"))
         val shared=android.content.Intent().setClassName(packageName,"com.zeekoltd.breakthethrones.SharedAllianceActivity").putExtra("openCharters",true)
         if(BuildConfig.BTT_OFFLINE_PREVIEW&&shared.resolveActivity(packageManager)!=null){
-            councilButton(header,tr("ديوان المعاهدات المشتركة (محاكي)","Shared charter chamber (emulator)")){startActivity(shared)}
+            val chamber=android.content.Intent().setClassName(packageName,"com.zeekoltd.breakthethrones.SharedAllianceActivity")
+            councilButton(header,tr("فتح مجلس التحالف — عالم التدريب","Open alliance chamber — practice world")){startActivity(chamber)}
+            councilButton(header,tr("ديوان المعاهدات — عالم التدريب","Shared charter chamber — practice world")){startActivity(shared)}
             val exchange=android.content.Intent().setClassName(packageName,"com.zeekoltd.breakthethrones.SharedAllianceActivity").putExtra("openExchange",true)
-            councilButton(header,tr("سوق المقايضة الإقليمية (محاكي)","Regional barter market (emulator)")){startActivity(exchange)}
+            councilButton(header,tr("سوق المقايضة — عالم التدريب","Regional barter market — practice world")){startActivity(exchange)}
         }
         content.addView(header,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})
         if(joined){
