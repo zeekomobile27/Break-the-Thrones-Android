@@ -1132,7 +1132,26 @@ class OfflineStrategyActivity : AppCompatActivity() {
             val met=(0 until req.length()).count { idx-> val r=req.optJSONObject(idx);r!=null&&r.optLong("progress")>=r.optLong("target") }
             "${i+1}. $name\n${chapterStatus(c)} • $met/${req.length()}" to { showChapter(c) }
         }
-        royalChoices(tr("القصر الملكي","Royal palace"),listOf(tr("مجلس إدارة المملكة","Kingdom council") to {showAdministration()},tr("مستوى المملكة وموعد القصر","Realm level & palace schedule") to {showRealmProgress()})+rows,R.drawable.img_grand_palace,"${tr("الفصول المستلمة","Claimed chapters")}: ${list.count { it.optBoolean("claimed") }}/${list.size}",rowIcons=listOf(R.drawable.btt_art_governance,R.drawable.img_grand_palace)+list.map { chapterArt(it.optString("id")) })
+        royalChoices(tr("القصر الملكي","Royal palace"),listOf(tr("مجلس إدارة المملكة","Kingdom council") to {showAdministration()},tr("مستوى المملكة وموعد القصر","Realm level & palace schedule") to {showRealmProgress()},tr("راية القصر والتحالفات","Palace alliance banner") to {showPalaceCampaign()})+rows,R.drawable.img_grand_palace,"${tr("الفصول المستلمة","Claimed chapters")}: ${list.count { it.optBoolean("claimed") }}/${list.size}",rowIcons=listOf(R.drawable.btt_art_governance,R.drawable.img_grand_palace,R.drawable.btt_art_alliance)+list.map { chapterArt(it.optString("id")) })
+    }
+    private fun showPalaceCampaign() {
+        val parts=requireNotNull(snapshot).derived.optJSONObject("palaceScoreParts") ?: JSONObject()
+        val panel=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        panel.addView(storeLabel(tr("رصيد الإنجاز الشخصي — معاينة فقط","Personal achievement basis — preview only"),16f,true))
+        val categories=listOf("development" to tr("التنمية","Development"),"frontier" to tr("المهام الميدانية","Frontier"),"logistics" to tr("محطات الإمداد","Logistics"),"trials" to tr("تحديات الرايات","Trials"))
+        for ((key,label) in categories) panel.addView(storeLabel("$label • "+parts.optLong(key),14f))
+        panel.addView(storeLabel(tr("الجولة المشتركة تبدأ عند مستوى المملكة 10. يحتسب التقدم بعد التسجيل؛ يتأهل التحالف بمساهمين على الأقل، وتجمع أفضل خمس نتائج.","The shared round opens at realm level 10. Only progress after enrollment counts; a team needs two contributors and its best five scores are counted."),14f))
+        panel.addView(storeLabel(tr("المكافآت والنتائج المشتركة لا تمنح في المعاينة المحلية.","Shared prizes and results cannot be granted in local preview."),13f))
+        val rows=mutableListOf<Pair<String,()->Unit>>()
+        val icons=mutableListOf<Int>()
+        val shared=android.content.Intent().setClassName(packageName,"com.zeekoltd.breakthethrones.SharedAllianceActivity").putExtra("openPalace",true)
+        if (BuildConfig.BTT_OFFLINE_PREVIEW && shared.resolveActivity(packageManager)!=null) {
+            rows.add(tr("فتح ديوان القصر المشترك (محاكي)","Open shared palace (emulator)") to {startActivity(shared)})
+            icons.add(R.drawable.btt_art_governance)
+        }
+        rows.add(tr("العودة إلى القصر","Back to palace") to {showPalace()})
+        icons.add(R.drawable.img_grand_palace)
+        royalChoices(tr("راية القصر","Palace banner"),rows,R.drawable.img_grand_palace,rowIcons=icons,customContent=panel,backTo={showPalace()})
     }
     private fun metricArt(k:String):Int=when(k){"build"->R.drawable.btt_art_project;"collect"->R.drawable.btt_art_granary;"research"->R.drawable.btt_art_academy;"academy"->R.drawable.btt_art_wisdom;"hero"->R.drawable.btt_art_heroes;"explore"->R.drawable.btt_art_world;"heritage"->R.drawable.btt_art_governance;"deliveries"->R.drawable.btt_art_trade;"skins"->R.drawable.btt_art_castle;else->R.drawable.btt_art_goals}
     private fun requirementCard(art:Int,label:String,value:Long,required:Long):View {
