@@ -1,0 +1,11 @@
+BTT v0.5.49 local validation, 2026-12-17.
+Base: supplied complete project (5), patch v0.5.48 verified; debug manifest lacked the activity declaration, restored.
+TypeScript build: PASS.
+npm run check:frontier: PASS (339 lines beginning PASS: 334 previous and five new groups).
+48 regional stages launched and settled individually in the test suite.
+Five separate accounts completed 15 timed missions through actual callable code using an isolated in-memory transaction adapter; exact report counters and independent one-time community claims passed.
+Offline JavaScript VM canonical mission preview parity: PASS. Army conservation, exclusivity, retry/cancellation, forged records and reports, immutable previews, operation replays and corrupt aggregate rejection: PASS.
+Kotlin literal/else lexical scan: PASS, 60 files. Not a Kotlin compilation.
+Android bridge synthetic report parser: PASS. Added required frontier marker and new instrumentation checks; instrumentation was not run.
+Firebase real emulator demo added to CI; not executed in this environment.
+Android Gradle, physical device and visual test: not executed; SDK unavailable. No release deployment or production change.
