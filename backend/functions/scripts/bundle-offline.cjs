@@ -1,5 +1,5 @@
 const fs=require('node:fs'),path=require('node:path');
-const names=['catalog','exchange','palaceCampaign','commerce','frontier','logistics','world','rewards','activities','allianceCharters','occasions','daily','provinces','season','practice','formations','royal','adventures','trials','decoration','academy','civic','heritage','court','realm','characterProgress','charters','strategy','engine','protocol'];
+const names=['catalog','kingdoms','exchange','palaceCampaign','commerce','frontier','logistics','world','rewards','activities','allianceCharters','occasions','daily','provinces','season','practice','formations','royal','adventures','trials','decoration','academy','civic','heritage','court','realm','characterProgress','charters','strategy','engine','protocol'];
 const modules=names.map(n=>`${JSON.stringify('./'+n)}:function(module,exports,require){\n${fs.readFileSync(path.join(__dirname,'../lib',n+'.js'),'utf8')}\n}`).join(',\n');
 const code=`(function(g){'use strict';
 if(!g.structuredClone)g.structuredClone=x=>JSON.parse(JSON.stringify(x));
