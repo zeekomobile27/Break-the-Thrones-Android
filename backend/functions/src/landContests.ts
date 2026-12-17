@@ -1,3 +1,4 @@
+import {marchBusy} from './cityMarch';
 // Fictional border contest: deterministic team score, no random outcome or troop losses.
 import type {State,Resources} from './engine';
 import {validId,validTag,type Role} from './alliance';
@@ -70,7 +71,7 @@ export function topology(a:AllianceLand|null,b:AllianceLand|null,p:Point,plot:Pl
  if(b&&(!b.plots.includes(key)||!connected(b.plots.filter(k=>k!==key))))blockers.push('CONTEST_HOLDER_CONNECTION');
  return blockers;
 }
-export function dutyBusy(s:State,slot:number,hero:number){const d=s.landDuty;return !!d&&(d.slot===slot||hero>0&&d.hero===hero);}
+export function dutyBusy(s:State,slot:number,hero:number){const d=s.landDuty;return !!d&&(d.slot===slot||hero>0&&d.hero===hero)||marchBusy(s,slot,hero);}
 export const dutyAway=(s:State)=>count(s.landDuty?.units??{});
 export function dutyQuote(s:State,slot:number,cost:Resources){
  const f=formationSummary(s,slot),blockers:string[]=[];
@@ -78,7 +79,7 @@ export function dutyQuote(s:State,slot:number,cost:Resources){
  if(s.buildings.CASTLE<CONTEST_RULES.castle)blockers.push('CONTEST_CASTLE_REQUIRED');
  if(s.landDuty)blockers.push('CONTEST_DUTY_ACTIVE');
  if(!f.ready||!f.hero||f.count<CONTEST_RULES.minUnits||f.power<CONTEST_RULES.minPower)blockers.push('FORMATION_NOT_READY');
- if(adventureState(s).active.some(j=>j.slot===slot||j.hero===f.hero)||trials(s).active?.slot===slot||trials(s).active?.hero===f.hero||frontier(s).active?.slot===slot||frontier(s).active?.hero===f.hero||wildlifeBusy(s,slot,f.hero))blockers.push('FORMATION_OR_HERO_AWAY');
+ if(adventureState(s).active.some(j=>j.slot===slot||j.hero===f.hero)||trials(s).active?.slot===slot||trials(s).active?.hero===f.hero||frontier(s).active?.slot===slot||frontier(s).active?.hero===f.hero||wildlifeBusy(s,slot,f.hero)||marchBusy(s,slot,f.hero))blockers.push('FORMATION_OR_HERO_AWAY');
  if((['wheat','iron','gold'] as const).some(k=>s.resources[k]<cost[k]))blockers.push('INSUFFICIENT_RESOURCES');
  return {slot,hero:f.hero,count:f.count,score:score(f.power),cost,eligible:!blockers.length,blockers};
 }

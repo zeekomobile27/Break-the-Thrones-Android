@@ -1,3 +1,4 @@
+import {marchAction,marchQuote,launchMarch,finishMarch,verifyMarchPair,checkMarchRecord,marchView,type MarchRecord} from './cityMarch';
 import {checkPact,checkDiplomacy,pactKey,pactLive,tradeLive,pactPhase,validatePairIndex,viewPact,parseDiplomacy,diplomacyOptions,transitionDiplomacy,diplomacyCounts,type DiplomacyContext} from './diplomacy';
 import {contestAction,checkContest,checkLock,lockFor,lockMatches,checkContestIndex,indexTransition,checkContestHistory,appendContestHistory,topology,openContestQuote,joinContestQuote,openContest,joinContest,resolveContest,contestView,type Contest,type ContestLock} from './landContests';
 import {fundAction,checkFund,fundView,transitionFund,FUND_ACTIONS} from './seatFunds';
@@ -34,7 +35,7 @@ function guard(auth:{uid:string}|undefined):string{if(process.env.FUNCTIONS_EMUL
 function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
 function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!exactFields(raw,keys))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
 function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k=>[k,a[k]])));}
-function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&e.message==='BALANCE_LIMIT')throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST|DIPLOMACY)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
+function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&e.message==='BALANCE_LIMIT')throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST|DIPLOMACY|MARCH)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getCatalog=onCall(options,request=>{guard(request.auth);object(request.data,[]);return strategyCatalog();});
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
@@ -59,7 +60,7 @@ function commitRealm(tx:Transaction,uid:string,plan:ReturnType<typeof reconcileR
 }
 function response(state:State,now:number,plan:ReturnType<typeof reconcileRealm>){
  const player=assertPlayerIntegrity(cleanPlayer(state)),context=withRealm(player,plan.ledger.points);
- return {serverTimeMs:now,state:player,derived:{...derived(context,now),administration:administrationView(context,now),military:militaryView(context,now),sharedRealm:sharedRealmView(plan.ledger,plan.member,now)}};
+ return {serverTimeMs:now,state:player,derived:{...derived(context,now),administration:administrationView(context,now),military:militaryView(context,now),cityWar:marchView(player,now),sharedRealm:sharedRealmView(plan.ledger,plan.member,now)}};
 }
 function readPlayer(doc:DocumentSnapshot,now:number){const s=assertPlayerIntegrity(cleanPlayer(migrate(doc.data(),now)));try{if(residenceId(s)!==currentRealm())throw Error('realm');checkProvincePlayer(s,'SHARED');checkOccasions(s.activities,'SHARED');}catch{throw new IntegrityError('shared.mode');}return s;}
 function settledPlayer(doc:DocumentSnapshot,now:number){return assertPlayerIntegrity(settle(doc.exists?readPlayer(doc,now):initialState(now),now));}
@@ -68,8 +69,12 @@ export const syncState=onCall(options,async request=>{
  const uid=guard(request.auth);object(request.data,[]);const ref=stateRef(uid);
  try{return await scopedTransaction(uid,async tx=>{
   const [doc,r,m]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
-  const state=settledPlayer(doc,now);if(!doc.exists)state.kingdom={id:currentRealm(),freeUsed:false,assignedAtMs:now,lastTransferAtMs:null,lastRelocateAtMs:null};const base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
+  let state=settledPlayer(doc,now);if(!doc.exists)state.kingdom={id:currentRealm(),freeUsed:false,assignedAtMs:now,lastTransferAtMs:null,lastRelocateAtMs:null};const owner=await registerCityPlan(tx,uid,state);
+  const auto=await automaticMarchPlan(tx,uid,state,now);if(auto)state=auto.state;
+  const base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   await recordEnrolledPalace(tx,uid,now,plan,state);
+  if(owner)tx.set(owner,{uid});
+  if(auto)for(const w of auto.writes)tx.set(w.ref,w.value);
   if(requiresSync(doc)||state.revision!==doc.data()?.revision)tx.set(ref,state);
   commitRealm(tx,uid,plan);return response(state,now,plan);
  },true);}catch(e){return rethrow(e);}
@@ -93,6 +98,18 @@ async function execute(uid:string,data:Record<string,unknown>){
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   if(old.revision!==expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const settled=settle(old,now),before=reconcileRealm(base.ledger,base.member,settled);
+  if(settled.cityMarch?.returnAtMs===null&&now>=settled.cityMarch.arriveAtMs)throw Error('MARCH_SYNC_REQUIRED');
+  if(marchAction(action.type)){
+   const result=await planCityMarch(tx,uid,settled,action,operationId,now,old.revision);
+   const remoteMember=result.other?await tx.get(memberRef(result.other.uid)):null;
+   const remotePlan=result.other?reconcileRealm(base.ledger,remoteMember?.exists?remoteMember.data() as RealmMember:undefined,result.other.state):null;
+   const plan=reconcileRealm(remotePlan?.ledger??base.ledger,base.member,result.state);
+   await recordEnrolledPalace(tx,uid,now,plan,result.state);
+   if(remotePlan?.changed&&result.other){tx.set(memberRef(result.other.uid),remotePlan.member);if(!plan.changed)tx.set(realmRef(),remotePlan.ledger,{merge:true});}
+   for(const w of result.writes)tx.set(w.ref,w.value);
+   tx.set(ref,result.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:result.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
+   return {...response(result.state,now,plan),fieldAction:result.view,acceptedRevision:result.state.revision,replayed:false};
+  }
   if(worldFieldAction(action)||seatAction(action.type)||fundAction(action.type)||contestAction(action.type)){
    const result=contestAction(action.type)?await planContestAction(tx,uid,settled,action,operationId,now,old.revision):fundAction(action.type)?await planFundAction(tx,uid,settled,action,operationId,now,old.revision):seatAction(action.type)?await planSeatAction(tx,uid,settled,action,operationId,now,old.revision):await planFieldAction(tx,uid,settled,action,operationId,now,old.revision);
    const plan=reconcileRealm(base.ledger,base.member,result.state);
@@ -110,7 +127,7 @@ async function execute(uid:string,data:Record<string,unknown>){
     tx.create(ref.collection('kingdomTransfers').doc(operationId),{from:currentRealm(),to:move.destination,oldHome:settled.home,newHome:move.state.home,atMs:now,regional:move.archive});
     tx.set(realmRef().collection('departedResidents').doc(allianceIdentity(uid)),{atMs:now});
    }else{await recordEnrolledPalace(tx,uid,now,before,move.state);commitRealm(tx,uid,before);}
-   tx.delete(move.source);tx.create(move.target,{x:move.state.home!.x,y:move.state.home!.y,kind:'CASTLE'});
+   tx.delete(move.source);tx.create(move.target,{x:move.state.home!.x,y:move.state.home!.y,kind:'CASTLE'});tx.delete(move.sourceOwner);tx.create(move.targetOwner,{uid});
    tx.set(ref,move.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:move.state.revision,createdAtMs:now});
    return {...response(move.state,now,move.plan),acceptedRevision:move.state.revision,replayed:false};
   }
@@ -155,19 +172,21 @@ export const joinWorld=onCall(options,async request=>{
   if(old.home){
    const h=old.home,cell=await tx.get(cells(Math.floor(h.x/CHUNK_SIZE),Math.floor(h.y/CHUNK_SIZE)).doc(tileKey(h.x,h.y)));
    checkHomeCell(h,cell.data());
+   const owner=await registerCityPlan(tx,uid,settled);
    const plan=reconcileRealm(base.ledger,base.member,settled);
    await recordEnrolledPalace(tx,uid,now,plan,settled);
+   if(owner)tx.set(owner,{uid});
    if(settled.revision!==old.revision)tx.set(ref,settled);
    commitRealm(tx,uid,plan);return {...response(settled,now,plan),replayed:true};
   }
   for(let i=0;i<32;i++){
    const p=candidate(seed,i);if(protectedLand(p.x,p.y))continue;
    const cell=cells(Math.floor(p.x/CHUNK_SIZE),Math.floor(p.y/CHUNK_SIZE)).doc(tileKey(p.x,p.y));
-   if((await tx.get(cell)).exists||await hasPlot(tx,p))continue;
+   if((await tx.get(cell)).exists||await hasPlot(tx,p)||(await tx.get(cityOwnerRef(p))).exists)continue;
    const state:State={...settled,home:{...p,realm:currentRealm()},revision:settled.revision+1};
    const plan=reconcileRealm(base.ledger,base.member,state);
    await recordEnrolledPalace(tx,uid,now,plan,state);
-   tx.create(cell,{x:p.x,y:p.y,kind:'CASTLE'});tx.set(ref,state);commitRealm(tx,uid,plan);return {...response(state,now,plan),replayed:false};
+   tx.create(cell,{x:p.x,y:p.y,kind:'CASTLE'});tx.create(cityOwnerRef(p),{uid});tx.set(ref,state);commitRealm(tx,uid,plan);return {...response(state,now,plan),replayed:false};
   }throw new HttpsError('resource-exhausted','WORLD_ALLOCATION_BUSY');
  });}catch(e){return worldFailure(e);}
 });
@@ -193,7 +212,7 @@ export const getSector=onCall(options,async request=>{
    const [contestIndex,member]=await Promise.all([readContestIndex(tx,search.cx,search.cy),charterMembership(tx,uid)]);
    const ownContest=member?await readContestLock(tx,member.tag):null;
    for(const mark of Object.values(contestIndex.board.items)){const plot=land.board.plots[tileKey(mark.x,mark.y)];if(!plot||plot.tag!==mark.holder||plot.flagLevel!==0)throw Error('CONTEST_INDEX_INTEGRITY');}
-   return {...view,contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
+   return {...view,cityWar:marchView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
   });
  }catch(e){return worldFailure(e);}
 });
@@ -207,6 +226,11 @@ export const previewGameAction=onCall(options,async request=>{
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now);if(old.revision!==data.expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
+  if(state.cityMarch?.returnAtMs===null&&now>=state.cityMarch.arriveAtMs)throw Error('MARCH_SYNC_REQUIRED');
+  if(marchAction(action.type)){
+   const next=await planCityMarch(tx,uid,state,action,'preview-city-march',now,old.revision,true);
+   return {serverTimeMs:now,revision:old.revision,balanceDelta:Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.state.resources[k as keyof State['resources']]-state.resources[k as keyof State['resources']]])),itemDelta:{},heroShardDelta:{},job:null,expedition:null,fieldAction:next.view,projected:derived(withRealm(next.state,plan.ledger.points),now)};
+  }
   if(worldFieldAction(action)||seatAction(action.type)||fundAction(action.type)||contestAction(action.type)){
    const next=contestAction(action.type)?await planContestAction(tx,uid,state,action,'preview-field-operation',now,old.revision):fundAction(action.type)?await planFundAction(tx,uid,state,action,'preview-field-operation',now,old.revision):seatAction(action.type)?await planSeatAction(tx,uid,state,action,'preview-field-operation',now,old.revision):await planFieldAction(tx,uid,state,action,'preview-field-operation',now,old.revision);
    return {serverTimeMs:now,revision:old.revision,balanceDelta:Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.state.resources[k as keyof State['resources']]-state.resources[k as keyof State['resources']]])),itemDelta:{},heroShardDelta:{},job:null,expedition:null,fieldAction:next.view,projected:derived(withRealm(next.state,plan.ledger.points),now)};
@@ -890,7 +914,9 @@ async function planKingdomMove(tx:Transaction,uid:string,settled:State,a:Action,
  }
  state.home={...point,realm:destination};state.revision=revision+1;
  assertPlayerIntegrity(state);
- return {state,source,target:cityCell(point,destination),destination,transfer,archive,plan};
+ const sourceOwner=cityOwnerRef(h),targetOwner=cityOwnerRef(point,destination),[aOwner,bOwner]=await Promise.all([tx.get(sourceOwner),tx.get(targetOwner)]);
+ if(aOwner.exists&&readCityOwner(aOwner)!==uid||bOwner.exists)throw Error('MARCH_OWNER_INTEGRITY');
+ return {state,source,target:cityCell(point,destination),sourceOwner,targetOwner,destination,transfer,archive,plan};
 }
 export const getKingdoms=onCall(options,async request=>{
  const uid=guard(request.auth);object(request.data,[]);
@@ -1017,7 +1043,9 @@ export const getWorldTile=onCall(options,async request=>{
   const challengeOptions=ctx.plot?[1,2,3].map(slot=>{const q=openContestQuote(s,ctx.member?.member.role??null,ctx.own,rival,p,ctx.plot,contest,ownContest,rivalLock,now,slot);return pactLive(diplomacy,now)?{...q,eligible:false,blockers:[...q.blockers,'CONTEST_PACT_ACTIVE']}:q;}):[];
   const joinOptions=contest&&contest.resolvedAtMs===null?[1,2,3].map(slot=>joinContestQuote(s,contest,ctx.member?.tag??null,viewer,slot,now)):[];
 
-  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,diplomacy:diplomacy&&ctx.member?viewPact(diplomacy,ctx.member.tag,now):null,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null};
+  const target=ctx.cell.exists&&!(s.home?.x===p.x&&s.home?.y===p.y)?await cityTarget(tx,uid,s,p,now):null;
+  const attackOptions=ctx.cell.exists&&!(s.home?.x===p.x&&s.home?.y===p.y)?[1,2,3].map(slot=>marchQuote(s,target?.state??null,slot,now,target?.protected??false)):[];
+  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,cityTarget:target?{token:target.token,castle:target.state.buildings.CASTLE,alliance:target.tag}:null,attackOptions,cityWar:marchView(s,now),diplomacy:diplomacy&&ctx.member?viewPact(diplomacy,ctx.member.tag,now):null,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null};
  });}catch(e){return rethrow(e);}
 });
 
@@ -1215,3 +1243,80 @@ export const diplomacyAction=onCall(options,async request=>{
   return {tag:c.own.tag,partner:cmd.partner,acceptedRevision:next.pact.revision,replayed:false};
  });}catch(e){if(e instanceof Error&&e.message==='DIPLOMACY_REVISION_CONFLICT')throw new HttpsError('aborted',e.message);return rethrow(e);}
 });
+
+// Private coordinate ownership deliberately remains separate from the public map cell schema.
+function cityOwnerRef(p:Point,realm=currentRealm()){return realmDoc(realm).collection('cityOwners').doc(tileKey(p.x,p.y));}
+function readCityOwner(d:DocumentSnapshot){const raw=d.data();if(!d.exists||!exactFields(raw,['uid'])||typeof raw?.uid!=='string'||!raw.uid)return (()=>{throw Error('MARCH_OWNER_INTEGRITY');})();return raw.uid as string;}
+async function registerCityPlan(tx:Transaction,uid:string,state:State){
+ if(!state.home)return null;
+ const h=state.home,ref=cityOwnerRef(h),owner=await tx.get(ref);
+ if(owner.exists){if(readCityOwner(owner)!==uid)throw Error('MARCH_OWNER_INTEGRITY');return null;}
+ const cell=await tx.get(cityCell(h));
+ // Old isolated fixtures may have no map cell; do not invent an owner for nonexistent land.
+ if(!cell.exists)return null;checkHomeCell(h,cell.data());
+ return ref;
+}
+function marchToken(uid:string,p:Point){return createHash('sha256').update('city-target:'+currentRealm()+':'+uid+':'+tileKey(p.x,p.y)).digest('hex');}
+async function cityTarget(tx:Transaction,uid:string,source:State,p:Point,now:number){
+ const [cell,owner]=await Promise.all([tx.get(cityCell(p)),tx.get(cityOwnerRef(p))]);
+ if(!cell.exists||!owner.exists)return null;checkHomeCell({...p,realm:currentRealm()},cell.data());
+ const targetUid=readCityOwner(owner);if(targetUid===uid)return null;
+ const doc=await tx.get(stateRef(targetUid));if(requiresSync(doc))return null;
+ const old=readPlayer(doc,now);if(!old.home||old.home.x!==p.x||old.home.y!==p.y)throw Error('MARCH_OWNER_INTEGRITY');
+ // Project due training/healing and completed returns before booking the garrison.
+ const state=structuredClone(settle(old,now)),a=await charterMembership(tx,uid),b=await charterMembership(tx,targetUid);
+ const blocked=!!a&&!!b&&(a.tag===b.tag||pactLive((await readPactPair(tx,a.tag,b.tag,now)).pact,now));
+ return {uid:targetUid,state,token:marchToken(targetUid,p),tag:b?.tag??null,protected:blocked};
+}
+function marchRef(id:string){return realmRef().collection('cityMarches').doc(id);}
+type MarchWrite={ref:DocumentReference;value:DocumentData};
+async function marchPair(tx:Transaction,uid:string,state:State,now:number){
+ const t=state.cityMarch;if(!t||t.returnAtMs!==null)throw Error('MARCH_NO_ACTIVE');
+ const ref=marchRef(t.id),doc=await tx.get(ref),r=checkMarchRecord(doc.data(),t.id);
+ if(r.realm!==currentRealm()||uid!==(t.role==='ATTACKER'?r.attackerUid:r.defenderUid))throw Error('MARCH_PAIR_INTEGRITY');
+ const otherUid=t.role==='ATTACKER'?r.defenderUid:r.attackerUid,remote=await tx.get(stateRef(otherUid));
+ if(requiresSync(remote))throw Error('MARCH_PAIR_INTEGRITY');
+ const other=structuredClone(readPlayer(remote,now));
+ const a=t.role==='ATTACKER'?state:other,b=t.role==='ATTACKER'?other:state;
+ verifyMarchPair(r,a,b);
+ const [ac,bc,ao,bo]=await Promise.all([tx.get(cityCell(r.from)),tx.get(cityCell(r.to)),tx.get(cityOwnerRef(r.from)),tx.get(cityOwnerRef(r.to))]);
+ checkHomeCell(a.home!,ac.data());checkHomeCell(b.home!,bc.data());
+ if(readCityOwner(ao)!==r.attackerUid||readCityOwner(bo)!==r.defenderUid)throw Error('MARCH_OWNER_INTEGRITY');
+ return {ref,r,otherUid,other,a,b};
+}
+async function automaticMarchPlan(tx:Transaction,uid:string,initial:State,now:number){
+ const t=initial.cityMarch;if(!t||t.returnAtMs!==null||now<t.arriveAtMs)return null;
+ const state=structuredClone(initial),pair=await marchPair(tx,uid,state,now);
+ finishMarch(pair.a,pair.b,now,false);state.revision++;pair.other.revision++;
+ assertPlayerIntegrity(state);assertPlayerIntegrity(pair.other);
+ return {state,writes:[{ref:pair.ref,value:{...pair.r,resolution:'BATTLE',closedAtMs:t.arriveAtMs}},{ref:stateRef(pair.otherUid),value:pair.other}] as MarchWrite[]};
+}
+async function planCityMarch(tx:Transaction,uid:string,initial:State,a:Action,op:string,now:number,revision:number,preview=false){
+ const state=structuredClone(initial),writes:MarchWrite[]=[];let view:object,other:{uid:string,state:State}|null=null;
+ if(a.type==='SET_CITY_GARRISON'){
+  if(!state.home||state.buildings.CASTLE<8)throw Error('MARCH_CASTLE_REQUIRED');
+  if(state.cityMarch)throw Error('MARCH_PARTY_BUSY');
+  state.cityGarrison=a.slot as number;view={type:a.type,garrison:state.cityGarrison};
+ }else if(a.type==='START_CITY_MARCH'){
+  if(!state.home)throw Error('MARCH_TARGET_UNAVAILABLE');
+  const [ownCell,ownOwner]=await Promise.all([tx.get(cityCell(state.home)),tx.get(cityOwnerRef(state.home))]);checkHomeCell(state.home,ownCell.data());
+  if(readCityOwner(ownOwner)!==uid)throw Error('MARCH_OWNER_INTEGRITY');
+  const p={x:a.x as number,y:a.y as number},target=await cityTarget(tx,uid,state,p,now);
+  if(!target)throw Error('MARCH_TARGET_UNAVAILABLE');
+  if(a.targetToken!==target.token)throw Error('MARCH_TARGET_CHANGED');
+  const id=createHash('sha256').update((preview?'city-march-preview:':'city-march:')+currentRealm()+':'+uid+':'+op).digest('hex');
+  const prior={...state.resources},quote=launchMarch(state,target.state,id,a.slot as number,now,target.protected);
+  const t=state.cityMarch!,record:MarchRecord={id,realm:currentRealm(),attackerUid:uid,defenderUid:target.uid,from:t.from,to:t.to,departAtMs:t.departAtMs,arriveAtMs:t.arriveAtMs,closedAtMs:null,resolution:null},ref=marchRef(id);
+  if(!preview&&(await tx.get(ref)).exists)throw Error('MARCH_RECORD_INTEGRITY');
+  target.state.revision++;assertPlayerIntegrity(target.state);recordTreasury(state,prior,op,a.type,tileKey(p.x,p.y),Math.max(now,state.production.atMs));
+  writes.push({ref,value:record},{ref:stateRef(target.uid),value:target.state});other={uid:target.uid,state:target.state};
+  view={type:a.type,march:t,quote};
+ }else{
+  const t=state.cityMarch;if(!t||t.role!=='ATTACKER'||t.id!==a.marchId||t.returnAtMs!==null)throw Error('MARCH_NO_ACTIVE');
+  const pair=await marchPair(tx,uid,state,now),result=finishMarch(pair.a,pair.b,now,true);
+  pair.other.revision++;assertPlayerIntegrity(pair.other);
+  writes.push({ref:pair.ref,value:{...pair.r,closedAtMs:now,resolution:'RECALLED'}},{ref:stateRef(pair.otherUid),value:pair.other});
+  view={type:a.type,...result,march:state.cityMarch??null};
+ }
+ state.revision=revision+1;assertPlayerIntegrity(state);return {state,writes,view,other};
+}
