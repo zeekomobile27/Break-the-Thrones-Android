@@ -45,6 +45,247 @@ const products = [...individual,
 exports.COMMERCE = { version: 1, currency: 'USD', mode: 'CATALOG_PREVIEW_ONLY', products, resourceAdOffers: [{ id: 'ad_wheat', resource: 'wheat', amount: 500 }, { id: 'ad_iron', resource: 'iron', amount: 500 }, { id: 'ad_gold', resource: 'gold', amount: 200 }], adsEnabled: false, purchasesEnabled: false };
 
 },
+"./frontier":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.emptyFrontierPublic = exports.frontierBusy = exports.frontierAway = exports.frontierRegion = exports.frontier = exports.FRONTIER_TARGETS = exports.FRONTIER_STAGES = void 0;
+exports.frontierSites = frontierSites;
+exports.frontierView = frontierView;
+exports.startFrontier = startFrontier;
+exports.finishFrontier = finishFrontier;
+exports.cancelFrontier = cancelFrontier;
+exports.frontierGift = frontierGift;
+exports.checkFrontierPublic = checkFrontierPublic;
+exports.reportFrontier = reportFrontier;
+exports.frontierMark = frontierMark;
+exports.frontierCommunityGift = frontierCommunityGift;
+exports.checkFrontier = checkFrontier;
+const formations_1 = require("./formations");
+const adventures_1 = require("./adventures");
+const trials_1 = require("./trials");
+const strategy_1 = require("./strategy");
+const realm_1 = require("./realm");
+const logistics_1 = require("./logistics");
+const world_1 = require("./world");
+const keys = ['wheat', 'iron', 'gold'];
+const res = (wheat, iron, gold) => ({ wheat, iron, gold });
+const stage = (castle, realm, units, score, minutes, cost, reward, community) => ({ castle, realm, units, score, workMs: minutes * 60000, cost, reward, community });
+exports.FRONTIER_STAGES = [
+    stage(3, 1, 25, 200, 3, res(150, 80, 0), { resources: res(350, 220, 150), items: { HERO_XP_BOOK: 1 } }, { resources: res(200, 100, 100), items: { SPEED_5M: 1 } }),
+    stage(8, 5, 100, 700, 10, res(800, 450, 100), { resources: res(1700, 1000, 650), items: { FORGE_MATERIAL: 2 } }, { resources: res(1000, 600, 350), items: { SPEED_TRAIN_15M: 1 } }),
+    stage(15, 12, 300, 2500, 25, res(2700, 1600, 400), { resources: res(6000, 3500, 2000), items: { REFINE_MATERIAL: 2, DEVELOPMENT_MEDAL: 1 } }, { resources: res(3000, 1800, 1000), items: { DEVELOPMENT_MEDAL: 1 } })
+];
+exports.FRONTIER_TARGETS = [2, 3, 5];
+const frontier = (s) => s.frontier ?? { regions: {}, history: [], retryAtMs: 0 };
+exports.frontier = frontier;
+const mut = (s) => s.frontier ?? (s.frontier = (0, exports.frontier)(s));
+const emptyRegion = () => ({ earned: [], communityClaimed: 0 });
+const frontierRegion = (s, region) => (0, exports.frontier)(s).regions[String(region)] ?? emptyRegion();
+exports.frontierRegion = frontierRegion;
+const mutableRegion = (s, region) => mut(s).regions[String(region)] ?? (mut(s).regions[String(region)] = emptyRegion());
+const sum = (u) => Object.values(u).reduce((n, v) => n + v, 0);
+const frontierAway = (s) => sum((0, exports.frontier)(s).active?.units ?? {});
+exports.frontierAway = frontierAway;
+const frontierBusy = (s, slot, hero) => { const m = (0, exports.frontier)(s).active; return !!m && (m.slot === slot || (hero > 0 && m.hero === hero)); };
+exports.frontierBusy = frontierBusy;
+function scoreWith(units, heroPower) { const unitPower = Object.entries(units).reduce((a, [k, n]) => { const [t, tier] = k.split(':'); return a + (0, strategy_1.troopStats)(t, Number(tier)).power * n; }, 0); return { unitPower, heroPower, score: unitPower + heroPower }; }
+function terms(s, slot) { const f = (0, formations_1.getFormation)(s, slot), h = (0, strategy_1.heroStats)(s, f.hero); return scoreWith(f.units, h ? Math.floor((h.attack + h.defense + h.health / 10) / 5) + h.skill * 5 : 0); }
+// Nearest existing resource-site landmark per region; no new castle collisions or geometry changes.
+function frontierSites(s) {
+    const result = new Map(), home = s.home;
+    if (!home)
+        return result;
+    const range = (0, logistics_1.routeRange)((0, logistics_1.homeLevel)(s)), radius = Math.ceil(range / 32), cx = Math.floor(home.x / 32), cy = Math.floor(home.y / 32);
+    for (let y = Math.max(0, cy - radius); y <= Math.min(31, cy + radius); y++)
+        for (let x = Math.max(0, cx - radius); x <= Math.min(31, cx + radius); x++)
+            for (const n of (0, world_1.nodes)(x, y)) {
+                const d = (0, world_1.distance)(home, n);
+                if (d > range)
+                    continue;
+                const region = (0, logistics_1.regionAt)(n.x, n.y), old = result.get(region);
+                if (!old || d < (0, world_1.distance)(home, old) || d === (0, world_1.distance)(home, old) && n.id < old.id)
+                    result.set(region, n);
+            }
+    return result;
+}
+function timeQuote(s, n, tier, p = (0, logistics_1.routeProfile)(s, n.x, n.y)) {
+    const q = s.home && (0, world_1.expeditionQuote)(s.home, n.id, (0, logistics_1.routeRange)(p.homeLevel));
+    if (!q)
+        return null;
+    const travelMs = Math.ceil(q.travelMs * (100 - (0, logistics_1.travelReduction)(p)) / 100), workMs = exports.FRONTIER_STAGES[tier - 1].workMs;
+    return { travelMs, workMs, durationMs: 2 * travelMs + workMs, profile: p };
+}
+function choices(s, region, tier, slot, now, n) {
+    const d = exports.FRONTIER_STAGES[tier - 1], r = (0, exports.frontierRegion)(s, region), a = (0, exports.frontier)(s), f = (0, formations_1.formationSummary)(s, slot), t = terms(s, slot), blockers = [];
+    if (!s.home || !n)
+        blockers.push('FRONTIER_UNREACHABLE');
+    if (s.buildings.CASTLE < d.castle)
+        blockers.push('CASTLE_LEVEL_REQUIRED');
+    if ((0, realm_1.realmLevelForState)(s) < d.realm)
+        blockers.push('REALM_LEVEL_REQUIRED');
+    if (r.earned.length >= tier)
+        blockers.push('FRONTIER_COMPLETE');
+    else if (r.earned.length !== tier - 1 || tier > 1 && !r.earned[tier - 2]?.claimed)
+        blockers.push('FRONTIER_PREVIOUS_REQUIRED');
+    if (a.active)
+        blockers.push('FRONTIER_ACTIVE');
+    if (now < a.retryAtMs)
+        blockers.push('FRONTIER_COOLDOWN');
+    if (!f.ready || !f.hero || f.count < d.units)
+        blockers.push('FORMATION_NOT_READY');
+    if ((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || trialBusyLocal(s, slot, f.hero))
+        blockers.push('FORMATION_OR_HERO_AWAY');
+    if (keys.some(k => s.resources[k] < d.cost[k]))
+        blockers.push('INSUFFICIENT_RESOURCES');
+    return { slot, count: f.count, hero: f.hero, ...t, expected: t.score >= d.score ? 'SUCCESS' : 'RETRY', eligible: blockers.length === 0, blockers };
+}
+function trialBusyLocal(s, slot, hero) { const a = (0, trials_1.trials)(s).active; return !!a && (a.slot === slot || a.hero === hero); }
+function frontierView(s, now) {
+    const a = (0, exports.frontier)(s), sites = frontierSites(s);
+    return { joined: !!s.home, active: a.active ?? null, history: a.history, retryAtMs: a.retryAtMs, totalCompleted: Object.values(a.regions).reduce((n, r) => n + r.earned.length, 0), totalClaimed: Object.values(a.regions).reduce((n, r) => n + r.earned.filter(e => e.claimed).length, 0),
+        regions: Array.from({ length: 16 }, (_, region) => {
+            const r = (0, exports.frontierRegion)(s, region), n = sites.get(region);
+            return { region, site: n ?? null, completed: r.earned.length, communityClaimed: r.communityClaimed, stages: exports.FRONTIER_STAGES.map((d, i) => ({ ...d, tier: i + 1, earned: r.earned[i] ?? null, route: n ? timeQuote(s, n, i + 1) : null, formations: n ? [1, 2, 3].map(slot => choices(s, region, i + 1, slot, now, n)) : [] })) };
+        }) };
+}
+function startFrontier(s, region, tier, slot, id, now) {
+    const n = frontierSites(s).get(region), d = exports.FRONTIER_STAGES[tier - 1];
+    if (!(0, logistics_1.validRegion)(region) || !d || !n)
+        throw Error('FRONTIER_UNREACHABLE');
+    const q = choices(s, region, tier, slot, now, n);
+    if (!q.eligible)
+        throw Error(q.blockers[0]);
+    const route = timeQuote(s, n, tier);
+    const f = (0, formations_1.getFormation)(s, slot), score = terms(s, slot), units = { ...f.units };
+    for (const [k, v] of Object.entries(units))
+        s.troops[k].available -= v;
+    for (const k of keys)
+        s.resources[k] -= d.cost[k];
+    const active = { id, region, tier, nodeId: n.id, x: n.x, y: n.y, slot, hero: f.hero, units, terms: score, profile: route.profile, startsAtMs: now, arrivesAtMs: now + route.travelMs, workEndsAtMs: now + route.travelMs + route.workMs, endsAtMs: now + route.durationMs };
+    mut(s).active = active;
+    return { id, kind: 'FRONTIER', target: String(region) + ':' + tier, amount: 1, startsAtMs: now, endsAtMs: active.endsAtMs, ruleset: s.ruleset, cost: { ...d.cost } };
+}
+function release(s, a, percent) { let wounded = 0; for (const [k, n] of Object.entries(a.units)) {
+    const w = Math.floor(n * percent / 100), stack = s.troops[k] ?? (s.troops[k] = { available: 0, wounded: 0 });
+    stack.available += n - w;
+    stack.wounded += w;
+    wounded += w;
+} return wounded; }
+function record(s, a, atMs, status, wounded) { const log = { id: a.id, region: a.region, tier: a.tier, nodeId: a.nodeId, score: a.terms.score, atMs, status, wounded }; const v = mut(s); v.history = [...v.history, log].slice(-24); delete v.active; return log; }
+function finishFrontier(s, j) {
+    const a = mut(s), m = a.active;
+    if (!m || m.id !== j.id)
+        throw Error('FRONTIER_INTEGRITY');
+    const d = exports.FRONTIER_STAGES[m.tier - 1], r = (0, exports.frontierRegion)(s, m.region);
+    if (r.earned.length !== m.tier - 1)
+        throw Error('FRONTIER_INTEGRITY');
+    const success = m.terms.score >= d.score, log = record(s, m, j.endsAtMs, success ? 'SUCCESS' : 'RETRY', release(s, m, success ? 5 : 15));
+    if (success) {
+        mutableRegion(s, m.region).earned.push({ ...log, claimed: false });
+        a.retryAtMs = 0;
+    }
+    else
+        a.retryAtMs = j.endsAtMs + 300000;
+    return success;
+}
+function cancelFrontier(s, id, now) { const a = mut(s), m = a.active; if (!m || m.id !== id || now >= m.endsAtMs)
+    throw Error('FRONTIER_NOT_ACTIVE'); record(s, m, now, 'CANCELLED', release(s, m, 0)); a.retryAtMs = now + 300000; }
+function frontierGift(s, region, tier) { const r = (0, exports.frontierRegion)(s, region), e = r.earned[tier - 1]; if (!e || e.claimed)
+    throw Error('FRONTIER_REWARD_UNAVAILABLE'); e.claimed = true; return structuredClone(exports.FRONTIER_STAGES[tier - 1].reward); }
+const emptyFrontierPublic = (region) => ({ region, tiers: [0, 0, 0], revision: 0 });
+exports.emptyFrontierPublic = emptyFrontierPublic;
+const int = (v, min = 0, max = Number.MAX_SAFE_INTEGER) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
+const map = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+function check(ok) { if (!ok)
+    throw Error('FRONTIER_INTEGRITY'); }
+function checkFrontierPublic(raw, region) {
+    check(map(raw) && Object.keys(raw).length === 3 && raw.region === region && (0, logistics_1.validRegion)(region) && Array.isArray(raw.tiers) && raw.tiers.length === 3 && raw.tiers.every(n => int(n, 0, 1e9)) && raw.tiers[0] >= raw.tiers[1] && raw.tiers[1] >= raw.tiers[2] && int(raw.revision, raw.tiers[0], raw.tiers.reduce((a, b) => a + b, 0)));
+    return raw;
+}
+function reportFrontier(p, prior, earned) {
+    p = structuredClone(checkFrontierPublic(p, p.region));
+    check(int(earned, 1, 3));
+    const reported = frontierMark(p, prior, earned);
+    for (let i = reported; i < earned; i++)
+        p.tiers[i]++;
+    if (reported < earned)
+        p.revision++;
+    return { public: checkFrontierPublic(p, p.region), reported: earned, changed: reported < earned };
+}
+function frontierMark(p, prior, earned) {
+    checkFrontierPublic(p, p.region);
+    if (prior === undefined)
+        return 0;
+    check(map(prior) && Object.keys(prior).length === 1 && int(prior.achieved, 1, earned) && p.tiers.slice(0, prior.achieved).every(n => n > 0));
+    return prior.achieved;
+}
+function frontierCommunityGift(s, region, tier, ctx) {
+    const r = (0, exports.frontierRegion)(s, region);
+    if (s.sharedRealmPoints === undefined || !ctx || ctx.public.region !== region || ctx.reported < tier || r.earned.length < tier || r.communityClaimed !== tier - 1 || ctx.public.tiers[tier - 1] < exports.FRONTIER_TARGETS[tier - 1])
+        throw Error('FRONTIER_COMMUNITY_UNAVAILABLE');
+    r.communityClaimed = tier;
+    return structuredClone(exports.FRONTIER_STAGES[tier - 1].community);
+}
+function checkResult(r) {
+    check(map(r) && typeof r.id === 'string' && r.id.length > 0 && r.id.length <= 128 && (0, logistics_1.validRegion)(r.region) && int(r.tier, 1, 3) && int(r.score) && int(r.atMs) && int(r.wounded, 0, 1500) && ['SUCCESS', 'RETRY', 'CANCELLED'].includes(r.status));
+    const n = (0, world_1.nodeById)(r.nodeId);
+    check(n && (0, logistics_1.regionAt)(n.x, n.y) === r.region);
+    const d = exports.FRONTIER_STAGES[r.tier - 1];
+    check(r.status === 'SUCCESS' ? r.score >= d.score && r.wounded <= 500 : r.status === 'RETRY' ? r.score < d.score : r.wounded === 0);
+}
+function checkFrontier(s) {
+    const a = s.frontier, jobs = s.jobs.filter(j => j.kind === 'FRONTIER');
+    if (a === undefined) {
+        check(jobs.length === 0);
+        return;
+    }
+    check(s.home && map(a) && map(a.regions) && Array.isArray(a.history) && a.history.length <= 24 && int(a.retryAtMs));
+    const ids = new Map();
+    let total = 0;
+    for (const [key, r] of Object.entries(a.regions)) {
+        check((0, logistics_1.validRegion)(Number(key)) && String(Number(key)) === key && map(r) && Array.isArray(r.earned) && r.earned.length >= 1 && r.earned.length <= 3 && int(r.communityClaimed, 0, r.earned.length));
+        for (let i = 0; i < r.earned.length; i++) {
+            const e = r.earned[i];
+            checkResult(e);
+            check(e.status === 'SUCCESS' && e.region === Number(key) && e.tier === i + 1 && typeof e.claimed === 'boolean' && !ids.has(e.id) && (i === 0 || r.earned[i - 1].claimed && e.atMs >= r.earned[i - 1].atMs));
+            ids.set(e.id, e);
+            total++;
+        }
+    }
+    check(total <= (s.activities?.counts.explore ?? 0));
+    const historyIds = new Set();
+    let last = 0;
+    for (const r of a.history) {
+        checkResult(r);
+        check(!historyIds.has(r.id) && r.atMs >= last);
+        historyIds.add(r.id);
+        last = r.atMs;
+        const e = ids.get(r.id);
+        if (r.status === 'SUCCESS')
+            check(e && e.region === r.region && e.tier === r.tier && e.nodeId === r.nodeId && e.score === r.score && e.atMs === r.atMs && e.wounded === r.wounded);
+        else
+            check(!e);
+    }
+    if (!a.active) {
+        check(jobs.length === 0);
+        return;
+    }
+    const m = a.active, n = (0, world_1.nodeById)(m.nodeId);
+    check(map(m) && n && (0, logistics_1.validRegion)(m.region) && (0, logistics_1.regionAt)(n.x, n.y) === m.region && m.x === n.x && m.y === n.y && int(m.tier, 1, 3) && int(m.slot, 1, 3) && int(m.hero, 1, 10) && s.heroes[String(m.hero)].unlocked && typeof m.id === 'string' && m.id.length > 0 && !ids.has(m.id) && !historyIds.has(m.id) && map(m.units) && map(m.terms) && (0, logistics_1.validRouteProfile)(s, m.profile, n.x, n.y) && int(m.startsAtMs) && int(m.endsAtMs));
+    const d = exports.FRONTIER_STAGES[m.tier - 1], r = (0, exports.frontierRegion)(s, m.region), q = timeQuote(s, n, m.tier, m.profile);
+    check(q && r.earned.length === m.tier - 1 && (m.tier === 1 || r.earned[m.tier - 2].claimed) && s.buildings.CASTLE >= d.castle);
+    check(m.arrivesAtMs === m.startsAtMs + q.travelMs && m.workEndsAtMs === m.arrivesAtMs + q.workMs && m.endsAtMs === m.startsAtMs + q.durationMs);
+    for (const [k, v] of Object.entries(m.units))
+        check(/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) && int(v, 1, 10000));
+    check(sum(m.units) >= d.units && sum(m.units) <= (0, formations_1.formationCapacity)(s) && int(m.terms.heroPower, 0, 2000));
+    const t = scoreWith(m.units, m.terms.heroPower);
+    check(t.unitPower === m.terms.unitPower && t.score === m.terms.score);
+    check(!(0, adventures_1.adventureState)(s).active.some(j => j.slot === m.slot || j.hero === m.hero) && !trialBusyLocal(s, m.slot, m.hero));
+    const j = jobs[0];
+    check(jobs.length === 1 && j.id === m.id && j.target === String(m.region) + ':' + m.tier && j.amount === 1 && j.startsAtMs === m.startsAtMs && j.endsAtMs === m.endsAtMs && keys.every(k => j.cost[k] === d.cost[k]));
+}
+
+},
 "./logistics":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1343,6 +1584,7 @@ exports.launch = launch;
 exports.finishJourney = finishJourney;
 exports.cancelJourney = cancelJourney;
 exports.letter = letter;
+const frontier_1 = require("./frontier");
 const trials_1 = require("./trials");
 const formations_1 = require("./formations");
 const strategy_1 = require("./strategy");
@@ -1365,7 +1607,7 @@ exports.journeyLimit = journeyLimit;
 const awayCount = (s) => (0, exports.adventureState)(s).active.reduce((n, j) => n + Object.values(j.units).reduce((a, b) => a + b, 0), 0);
 exports.awayCount = awayCount;
 function journeyScore(s, slot) { const f = (0, formations_1.formationSummary)(s, slot); const h = (0, strategy_1.heroStats)(s, f.hero); const hero = h ? Math.floor((h.attack + h.defense + h.health / 10) / 5) + h.skill * 5 : 0; return f.power + hero; }
-function adventureView(s) { const a = (0, exports.adventureState)(s); return { limit: (0, exports.journeyLimit)(s), away: (0, exports.awayCount)(s), active: a.active, mail: a.mail, unclaimed: a.mail.filter(m => !m.claimed).length, sites: exports.SITES.map(site => ({ ...site, open: s.buildings.CASTLE >= site.castle, completed: a.completed.includes(site.id), active: a.active.some(j => j.site === site.id), formations: [1, 2, 3].map(slot => { const f = (0, formations_1.formationSummary)(s, slot); const score = journeyScore(s, slot); return { slot, count: f.count, hero: f.hero, score, ready: s.buildings.CASTLE >= site.castle && !a.completed.includes(site.id) && !a.active.some(j => j.site === site.id) && a.active.length < (0, exports.journeyLimit)(s) && f.ready && f.hero > 0 && !!(0, strategy_1.heroStats)(s, f.hero) && f.count >= site.units && score >= site.score && !a.active.some(j => j.slot === slot || j.hero === f.hero) && !(0, trials_1.trialBusy)(s, slot, f.hero) }; }) })) }; }
+function adventureView(s) { const a = (0, exports.adventureState)(s); return { limit: (0, exports.journeyLimit)(s), away: (0, exports.awayCount)(s), active: a.active, mail: a.mail, unclaimed: a.mail.filter(m => !m.claimed).length, sites: exports.SITES.map(site => ({ ...site, open: s.buildings.CASTLE >= site.castle, completed: a.completed.includes(site.id), active: a.active.some(j => j.site === site.id), formations: [1, 2, 3].map(slot => { const f = (0, formations_1.formationSummary)(s, slot); const score = journeyScore(s, slot); return { slot, count: f.count, hero: f.hero, score, ready: s.buildings.CASTLE >= site.castle && !a.completed.includes(site.id) && !a.active.some(j => j.site === site.id) && a.active.length < (0, exports.journeyLimit)(s) && f.ready && f.hero > 0 && !!(0, strategy_1.heroStats)(s, f.hero) && f.count >= site.units && score >= site.score && !a.active.some(j => j.slot === slot || j.hero === f.hero) && !(0, trials_1.trialBusy)(s, slot, f.hero) && !(0, frontier_1.frontierBusy)(s, slot, f.hero) }; }) })) }; }
 function check(ok, error) { if (!ok)
     throw Error(error); }
 function launch(s, siteId, slot, id, now) {
@@ -1378,7 +1620,7 @@ function launch(s, siteId, slot, id, now) {
     check(a.active.length < (0, exports.journeyLimit)(s), 'JOURNEY_LIMIT');
     const f = (0, formations_1.getFormation)(s, slot), view = (0, formations_1.formationSummary)(s, slot);
     check(view.ready && f.hero > 0 && !!(0, strategy_1.heroStats)(s, f.hero), 'FORMATION_NOT_READY');
-    check(!a.active.some(j => j.slot === slot || j.hero === f.hero) && !(0, trials_1.trialBusy)(s, slot, f.hero), 'FORMATION_OR_HERO_AWAY');
+    check(!a.active.some(j => j.slot === slot || j.hero === f.hero) && !(0, trials_1.trialBusy)(s, slot, f.hero) && !(0, frontier_1.frontierBusy)(s, slot, f.hero), 'FORMATION_OR_HERO_AWAY');
     const score = journeyScore(s, slot);
     check(view.count >= site.units && score >= site.score, 'SITE_REQUIREMENTS');
     const units = { ...f.units };
@@ -1409,6 +1651,8 @@ exports.finishTrial = finishTrial;
 exports.cancelTrial = cancelTrial;
 exports.trialGift = trialGift;
 exports.checkTrials = checkTrials;
+// Original abstract banner challenges. Fixed fictional game scores; no randomness or paid entry.
+const frontier_1 = require("./frontier");
 const formations_1 = require("./formations");
 const adventures_1 = require("./adventures");
 const strategy_1 = require("./strategy");
@@ -1463,7 +1707,7 @@ function choices(s, stage, slot, now) {
         blockers.push('TRIAL_COOLDOWN');
     if (!f.ready || !f.hero || f.count < stage.units)
         blockers.push('FORMATION_NOT_READY');
-    if ((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero))
+    if (((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || (0, frontier_1.frontierBusy)(s, slot, f.hero)))
         blockers.push('FORMATION_OR_HERO_AWAY');
     if (['wheat', 'iron', 'gold'].some(k => stage.cost[k] > s.resources[k]))
         blockers.push('INSUFFICIENT_RESOURCES');
@@ -2151,6 +2395,7 @@ exports.weaponDossiers = weaponDossiers;
 exports.modifiers = modifiers;
 exports.camp = camp;
 exports.derived = derived;
+const frontier_1 = require("./frontier");
 const occasions_1 = require("./occasions");
 const provinces_1 = require("./provinces");
 const daily_1 = require("./daily");
@@ -2240,7 +2485,7 @@ function vipBenefits(level) {
     return v;
 }
 function vipView(s, now) { const level = vipLevel(s.vip.points), next = exports.VIP_THRESHOLDS[level] ?? null; return { level, points: s.vip.points, threshold: exports.VIP_THRESHOLDS[Math.max(0, level - 1)], nextThreshold: next, remainingPoints: next === null ? 0 : Math.max(0, next - s.vip.points), active: s.vip.activeUntilMs > now, activeUntilMs: s.vip.activeUntilMs, benefits: vipBenefits(level), nextBenefits: next === null ? null : vipBenefits(level + 1), supplyAvailable: s.lastSupplyDay !== Math.floor(now / 86400000) }; }
-function supportsSpeedup(kind) { return !['EXPLORE', 'ROYAL_JOURNEY', 'CIVIC_DELIVERY', 'BANNER_TRIAL'].includes(kind); }
+function supportsSpeedup(kind) { return !['EXPLORE', 'ROYAL_JOURNEY', 'CIVIC_DELIVERY', 'BANNER_TRIAL', 'FRONTIER'].includes(kind); }
 function speedupMatches(kind, item) { if (!item.startsWith('SPEED_') || !Object.hasOwn(catalog_1.ITEMS, item) || !supportsSpeedup(kind))
     return false; const scope = item.match(/^SPEED_(BUILD|TRAIN|HEAL|RESEARCH|PROMOTE)_/); return !scope || scope[1] === kind || (scope[1] === 'BUILD' && (kind === 'HAZM' || kind === 'LOGISTICS')) || (scope[1] === 'RESEARCH' && kind === 'ACADEMY'); }
 function speedupOptions(s, now) { return Object.fromEntries(s.jobs.filter(j => j.endsAtMs > now && supportsSpeedup(j.kind)).map(j => [j.id, Object.keys(catalog_1.ITEMS).filter(k => s.inventory[k] > 0 && speedupMatches(j.kind, k)).map(item => ({ item, count: s.inventory[item], durationMs: catalog_1.ITEMS[item], effectiveMs: Math.min(catalog_1.ITEMS[item], j.endsAtMs - now) }))])); }
@@ -2255,7 +2500,7 @@ function heroDossiers(s) {
     return Object.fromEntries(Object.entries(s.heroes).map(([key, h]) => {
         const id = Number(key), job = s.jobs.find(j => j.kind === 'HERO' && j.target === key), stats = heroStats(s, id), cost = heroUpgradeCost(id, h.level), gate = (0, characterProgress_1.heroGate)(s, id), levelCap = (0, characterProgress_1.heroLevelCap)(s, id), star = (0, characterProgress_1.starTerms)(s, id), skill = (0, characterProgress_1.skillTerms)(s, id), shards = h.unlocked ? (star?.shards ?? 0) : catalog_1.HERO_SHARDS[id - 1];
         const nextStats = h.unlocked && h.level < 100 ? heroStats({ ...s, heroes: { ...s.heroes, [key]: { ...h, level: h.level + 1 } } }, id) : null;
-        return [key, { ...h, rarity: catalog_1.HERO_RARITIES[id - 1], specialty: exports.HERO_SPECIALTIES[id - 1], active: s.equippedHero === id, away: (0, adventures_1.adventureState)(s).active.some(j => j.hero === id) || (0, trials_1.trials)(s).active?.hero === id, stats, nextStats, job: job ?? null, gate, levelCap, honors: (0, characterProgress_1.heroHonors)(s, id), starRequirement: star, xpRequired: h.level < 100 ? (0, exports.heroXpRequired)(h.level) : 0, shardsRequired: shards, upgrade: h.unlocked && h.level < 100 ? cost : null, skillRequirement: skill, books: s.inventory.HERO_XP_BOOK, canRecruit: !h.unlocked && gate.met && h.shards >= shards, canXp: h.unlocked && h.level < levelCap && !job && s.inventory.HERO_XP_BOOK > 0, canUpgrade: h.unlocked && h.level < levelCap && !job && s.resources.gold >= cost.gold, canStar: h.unlocked && !!star?.met, canSkill: h.unlocked && !!skill?.met }];
+        return [key, { ...h, rarity: catalog_1.HERO_RARITIES[id - 1], specialty: exports.HERO_SPECIALTIES[id - 1], active: s.equippedHero === id, away: (0, adventures_1.adventureState)(s).active.some(j => j.hero === id) || (0, trials_1.trials)(s).active?.hero === id || (0, frontier_1.frontier)(s).active?.hero === id, stats, nextStats, job: job ?? null, gate, levelCap, honors: (0, characterProgress_1.heroHonors)(s, id), starRequirement: star, xpRequired: h.level < 100 ? (0, exports.heroXpRequired)(h.level) : 0, shardsRequired: shards, upgrade: h.unlocked && h.level < 100 ? cost : null, skillRequirement: skill, books: s.inventory.HERO_XP_BOOK, canRecruit: !h.unlocked && gate.met && h.shards >= shards, canXp: h.unlocked && h.level < levelCap && !job && s.inventory.HERO_XP_BOOK > 0, canUpgrade: h.unlocked && h.level < levelCap && !job && s.resources.gold >= cost.gold, canStar: h.unlocked && !!star?.met, canSkill: h.unlocked && !!skill?.met }];
     }));
 }
 function weaponDossiers(s) {
@@ -2322,7 +2567,7 @@ function modifiers(s, now) {
         totals[x.property] = Math.min(100, totals[x.property] + x.value);
     return { sources, totals };
 }
-function camp(s, now) { const n = s.buildings.ROYAL_CAMP - 1; const capacity = Math.floor((1000 + 500 * n + 100 * n * n) * (100 + modifiers(s, now).totals.CAMP) / 100); let occupied = (0, adventures_1.awayCount)(s) + (0, trials_1.trialAway)(s), reserved = 0; for (const t of Object.values(s.troops))
+function camp(s, now) { const n = s.buildings.ROYAL_CAMP - 1; const capacity = Math.floor((1000 + 500 * n + 100 * n * n) * (100 + modifiers(s, now).totals.CAMP) / 100); let occupied = (0, adventures_1.awayCount)(s) + (0, trials_1.trialAway)(s) + (0, frontier_1.frontierAway)(s), reserved = 0; for (const t of Object.values(s.troops))
     occupied += t.available + t.wounded; for (const j of s.jobs) {
     if (j.kind === 'TRAIN')
         reserved += j.amount;
@@ -2336,11 +2581,11 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     if (j.kind === 'HEAL' || j.kind === 'PROMOTE') {
         const [t, tier] = (j.source ?? j.target).split(':');
         troopPower += troopStats(t, Number(tier)).power * j.amount;
-    } for (const j of [...(0, adventures_1.adventureState)(s).active, ...((0, trials_1.trials)(s).active ? [(0, trials_1.trials)(s).active] : [])])
+    } for (const j of [...(0, adventures_1.adventureState)(s).active, ...((0, trials_1.trials)(s).active ? [(0, trials_1.trials)(s).active] : []), ...((0, frontier_1.frontier)(s).active ? [(0, frontier_1.frontier)(s).active] : [])])
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
-    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0) + Object.values(s.hazm ?? {}).reduce((a, l) => a + l * 5000, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { logistics: (0, logistics_1.logisticsView)(s), provincePersonal: s.sharedRealmPoints === undefined && s.province?.mode !== 'SHARED' && s.home ? (0, provinces_1.provinceView)(s, (0, provinces_1.localProvince)(s), now) : null, daily: (0, daily_1.dailyView)(s.activities ?? (0, activities_1.freshActivities)(), now), trials: (0, trials_1.trialView)(s, now), season: (0, season_1.seasonView)(s, now), royalEvents: (0, occasions_1.occasionView)(s, now), charters: (0, charters_1.charterView)(s), realmProgress: (0, realm_1.realmView)(s, now), caravanFleet: (0, world_1.caravanFleetView)(s), caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1, 'FARM_1'), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1, 'MINE_1'), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1, 'GOLD_1') }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => ({ ...troopStats(t, i + 1), ...(0, realm_1.troopTierView)(s, t, i + 1) }))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0) + Object.values(s.hazm ?? {}).reduce((a, l) => a + l * 5000, 0), troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { frontier: (0, frontier_1.frontierView)(s, now), logistics: (0, logistics_1.logisticsView)(s), provincePersonal: s.sharedRealmPoints === undefined && s.province?.mode !== 'SHARED' && s.home ? (0, provinces_1.provinceView)(s, (0, provinces_1.localProvince)(s), now) : null, daily: (0, daily_1.dailyView)(s.activities ?? (0, activities_1.freshActivities)(), now), trials: (0, trials_1.trialView)(s, now), season: (0, season_1.seasonView)(s, now), royalEvents: (0, occasions_1.occasionView)(s, now), charters: (0, charters_1.charterView)(s), realmProgress: (0, realm_1.realmView)(s, now), caravanFleet: (0, world_1.caravanFleetView)(s), caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1, 'FARM_1'), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1, 'MINE_1'), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1, 'GOLD_1') }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => ({ ...troopStats(t, i + 1), ...(0, realm_1.troopTierView)(s, t, i + 1) }))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
 
 },
 "./engine":function(module,exports,require){
@@ -2359,6 +2604,7 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const frontier_1 = require("./frontier");
 const logistics_1 = require("./logistics");
 const occasions_1 = require("./occasions");
 const provinces_1 = require("./provinces");
@@ -2503,6 +2749,12 @@ function complete(s, j) { const a = s.activities ?? (s.activities = (0, activiti
         (0, activities_1.count)(a, 'hero', 1, j.endsAtMs);
         break;
 } switch (j.kind) {
+    case 'FRONTIER':
+        if ((0, frontier_1.finishFrontier)(s, j)) {
+            (0, activities_1.count)(a, 'explore', 1, j.endsAtMs);
+            addXp(s, 200);
+        }
+        break;
     case 'LOGISTICS':
         (0, logistics_1.finishStation)(s, j);
         addXp(s, 200);
@@ -2605,6 +2857,23 @@ function settle(state, now) { if (!state.jobs.some(j => j.endsAtMs <= now) && !(
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).length === names.length + 1 && ['type', ...names].every(k => Object.hasOwn(a, k)), 'INVALID_ACTION_FIELDS'); }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'START_FRONTIER':
+        fields(a, ['region', 'tier', 'slot']);
+        need((0, logistics_1.validRegion)(a.region) && int(a.tier, 1, 3) && int(a.slot, 1, 3), 'INVALID_FRONTIER');
+        break;
+    case 'CANCEL_FRONTIER':
+        fields(a, ['jobId']);
+        need(typeof a.jobId === 'string' && a.jobId.length > 0 && a.jobId.length <= 80, 'INVALID_JOB');
+        break;
+    case 'CLAIM_FRONTIER':
+    case 'CLAIM_FRONTIER_COMMUNITY':
+        fields(a, ['region', 'tier']);
+        need((0, logistics_1.validRegion)(a.region) && int(a.tier, 1, 3), 'INVALID_FRONTIER');
+        break;
+    case 'REPORT_FRONTIER':
+        fields(a, ['region']);
+        need((0, logistics_1.validRegion)(a.region), 'INVALID_FRONTIER');
+        break;
     case 'UPGRADE_LOGISTICS_STATION':
         fields(a, ['region']);
         need((0, logistics_1.validRegion)(a.region), 'INVALID_REGION');
@@ -2869,13 +3138,32 @@ function applyProvinceMutation(s, ledger, raw, now) {
     s.province = r.player;
     return r.ledger;
 }
-function applyAction(state, raw, id, now, calendar) {
+function applyAction(state, raw, id, now, calendar, frontierContext) {
     const a = parseAction(raw);
     const s = structuredClone(state);
     advance(s, now);
     now = Math.max(now, s.production.atMs);
     const balanceBefore = { ...s.resources };
     switch (a.type) {
+        case 'START_FRONTIER':
+            civicAction(() => { s.jobs.push((0, frontier_1.startFrontier)(s, a.region, a.tier, a.slot, id, now)); });
+            break;
+        case 'CANCEL_FRONTIER': {
+            const j = s.jobs.find(j => j.kind === 'FRONTIER' && j.id === a.jobId);
+            need(j, 'FRONTIER_NOT_ACTIVE');
+            civicAction(() => (0, frontier_1.cancelFrontier)(s, j.id, now));
+            s.jobs = s.jobs.filter(x => x.id !== j.id);
+            break;
+        }
+        case 'CLAIM_FRONTIER':
+            civicAction(() => grantGift(s, (0, frontier_1.frontierGift)(s, a.region, a.tier)));
+            break;
+        case 'REPORT_FRONTIER':
+            need(s.sharedRealmPoints !== undefined && (0, frontier_1.frontierRegion)(s, a.region).earned.length > 0, 'FRONTIER_REPORT_UNAVAILABLE');
+            break;
+        case 'CLAIM_FRONTIER_COMMUNITY':
+            civicAction(() => grantGift(s, (0, frontier_1.frontierCommunityGift)(s, a.region, a.tier, frontierContext)));
+            break;
         case 'UPGRADE_LOGISTICS_STATION': {
             const region = a.region, q = (0, logistics_1.stationQuote)(s, region);
             need(q, 'LEVEL_LIMIT');
@@ -3160,7 +3448,7 @@ function applyAction(state, raw, id, now, calendar) {
         }
         case 'CANCEL_JOB': {
             const j = s.jobs.find(j => j.id === a.jobId);
-            need(j && j.kind !== 'EXPLORE' && j.kind !== 'ROYAL_JOURNEY' && j.kind !== 'CIVIC_DELIVERY' && j.kind !== 'BANNER_TRIAL', 'JOB_NOT_FOUND');
+            need(j && j.kind !== 'EXPLORE' && j.kind !== 'ROYAL_JOURNEY' && j.kind !== 'CIVIC_DELIVERY' && j.kind !== 'BANNER_TRIAL' && j.kind !== 'FRONTIER', 'JOB_NOT_FOUND');
             if (j.kind === 'PROMOTE')
                 stack(s, j.source).available += j.amount;
             if (j.kind === 'HEAL')
@@ -3405,18 +3693,18 @@ function applyAction(state, raw, id, now, calendar) {
 }
 function startUpgrade(s, b, id, now) { return applyAction(s, { type: 'UPGRADE_BUILDING', building: b }, id, now); }
 // Preview uses the same reducer as execution; no persistence, grants or deductions.
-function previewAction(state, raw, now, calendar) {
+function previewAction(state, raw, now, calendar, frontierContext) {
     const action = parseAction(raw), baseline = structuredClone(state);
     advance(baseline, now);
     const id = 'preview-only-no-persistence';
-    const projected = applyAction(state, action, id, now, calendar);
+    const projected = applyAction(state, action, id, now, calendar, frontierContext);
     const balanceDelta = zero();
     for (const k of KEYS)
         balanceDelta[k] = projected.resources[k] - baseline.resources[k];
     const job = projected.jobs.find(j => j.id === id);
     const itemDelta = Object.fromEntries(Object.keys(catalog_1.ITEMS).map(k => [k, projected.inventory[k] - baseline.inventory[k]]).filter(([, v]) => v !== 0));
     const heroShardDelta = Object.fromEntries(Object.keys(projected.heroes).map(k => [k, projected.heroes[k].shards - baseline.heroes[k].shards]).filter(([, v]) => v !== 0));
-    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_1.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost } : null };
+    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, ...(job?.kind === 'FRONTIER' ? { frontierMission: (0, frontier_1.frontier)(projected).active } : {}), expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_1.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost } : null };
 }
 /** Read-only council projections. All settlement is performed on disposable copies.
  * No automatic collection, spending, grants or changes to player state. */
@@ -3492,6 +3780,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.strategyCatalog = strategyCatalog;
 const allianceCharters_1 = require("./allianceCharters");
 const occasions_1 = require("./occasions");
+const frontier_1 = require("./frontier");
 const logistics_1 = require("./logistics");
 const provinces_1 = require("./provinces");
 const daily_1 = require("./daily");
@@ -3504,7 +3793,7 @@ const rewards_1 = require("./rewards");
 const catalog_1 = require("./catalog");
 const realm_1 = require("./realm");
 /** Versioned, identical catalog for offline preview and emulator transport. */
-function strategyCatalog() { return { ruleset: catalog_1.RULESET, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
+function strategyCatalog() { return { ruleset: catalog_1.RULESET, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
