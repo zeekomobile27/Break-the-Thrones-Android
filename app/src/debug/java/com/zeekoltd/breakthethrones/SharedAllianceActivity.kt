@@ -56,6 +56,8 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var kingdomSection = 0
     private var workSection = 0
     private var logisticsRegion: Int? = null
+    private var frontierRegion: Int? = null
+    private var frontierPublic: JSONObject? = null
     private var armySection=0
     private var armyTroop="INFANTRY"
     private var armyHero=1
@@ -75,10 +77,11 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var provinceWorkIndex=0
     private var provinceShowPersonal=false
     private class AcceptedRefreshError(cause: Throwable) : java.io.IOException("ACCEPTED_REFRESH_FAILED", cause)
-    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?)
-    private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?)
+    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?)
+    private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?,val frontier:JSONObject?)
     private val timerLabels = mutableListOf<Triple<TextView, Long, String>>()
     private val phaseLabels = mutableListOf<Pair<TextView, CaravanTimeline>>()
+    private val frontierPhaseLabels = mutableListOf<Pair<TextView,JSONObject>>()
     private val tick = object : Runnable {
         override fun run() {
             if (!live) return
@@ -86,6 +89,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 label.text = caption + timeLeft(deadline)
             }
             for ((label, timeline) in phaseLabels) label.text = phaseName(timeline.at(world?.now() ?: serverNow()).phase)
+            for((label,m) in frontierPhaseLabels)label.text=FrontierPresentation.phase(serverNow(),m.optLong("arrivesAtMs"),m.optLong("workEndsAtMs"),m.optLong("endsAtMs"))
             main.postDelayed(this, 1000L)
         }
     }
@@ -125,7 +129,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         existing.openProfile()
         return existing
     }
-    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8,charterAfter)
+    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8,charterAfter,tab==4&&workSection==7,frontierRegion)
     private fun capture(g: EmulatorStrategyGateway, request: Fetch): ViewData {
         val snap = g.sync()
         val dash = g.allianceDashboard()
@@ -145,11 +149,13 @@ class SharedAllianceActivity : AppCompatActivity() {
                 if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
             } else null, if(request.charters)g.allianceCharters(request.charterAfter).also {
                 if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+            } else null, if(request.frontier&&home!=null)g.frontierRegion(request.frontierRegion ?: (home.getInt("y")/250*4+home.getInt("x")/250)).also{
+                if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
             } else null)
     }
     private fun accept(v: ViewData) {
         data = v.dashboard; profile = v.snapshot
-        directory = v.directory; detail = v.detail; world = v.sector; palace = v.palace; province=v.province; royalEvents=v.events; allianceCharters=v.charters
+        directory = v.directory; detail = v.detail; world = v.sector; palace = v.palace; province=v.province; royalEvents=v.events; allianceCharters=v.charters; frontierPublic=v.frontier
         pending = false
     }
     private fun failure(e: Throwable): String {
@@ -173,6 +179,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "ALLIANCE_HELP_LIMIT" -> t("بلغ العمل حد المساعدات.", "Help limit reached.")
             reason.startsWith("PROVINCE_") -> t("تعذر اعتماد العمل الإقليمي. حدّث اللوحة وتحقق من الشروط.","Regional work could not be accepted. Refresh and check requirements.")
             reason == "WORLD_CELL_INTEGRITY" -> t("سجل الموقع غير سليم. لم يُعد تخصيص القلعة أو تعديل حفظك.", "World location record is inconsistent. Your castle and save were not reset.")
+            reason.startsWith("FRONTIER_") -> t("تعذر اعتماد المهمة أو الاستحقاق. حدّث اللوحة وتحقق من الشروط.","Commission or entitlement not accepted. Refresh and check requirements.")
             reason == "LOGISTICS_REQUIREMENTS" -> t("شروط محطة القوافل غير مكتملة.","Station requirements are not met.")
             reason == "NODE_UNAVAILABLE" -> t("الموقع خارج نطاق القافلة.", "Site is outside caravan range.")
             reason == "EXPEDITION_ACTIVE" -> t("جميع خانات القوافل مشغولة.", "All caravan slots are occupied.")
@@ -203,7 +210,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     if (live) {
                         busy = false; pending = unresolved; status = failure(e)
                         // Never allow modifying from a potentially stale view after any failed request.
-                        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null; render()
+                        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;frontierPublic=null;frontierRegion=null; render()
                     }
                 }
             }
@@ -234,7 +241,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 main.post {
                     if (live) {
                         slot = next; tab = 0; charterAfter=null; charterPages.clear(); charterSection=0; prefix = ""; cursor = null; previousPages.clear(); data = null
-                        profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null
+                        profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;frontierPublic=null;frontierRegion=null
                         sectorChoice = null; worldPose = null; sectorPages.clear(); kingdomSection = 0; occasionSection=0; workSection = 0; armySection=0; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false; showTripHistory = false
                         pending = false; busy = false; refresh()
                     }
@@ -365,7 +372,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private fun buildingArt(k: String) = when(k) { "CASTLE" -> R.drawable.btt_art_castle; "FARM_1" -> R.drawable.btt_art_wheat_farm; "MINE_1" -> R.drawable.btt_art_iron_mine; "GOLD_1" -> R.drawable.btt_art_gold_mine; "BARRACKS_1" -> R.drawable.btt_art_infantry; "BARRACKS_2" -> R.drawable.btt_art_cavalry; "ARCHERY_RANGE" -> R.drawable.btt_art_archery; "ROYAL_CAMP" -> R.drawable.btt_art_camp; "CARAVANSERAI", "GRAND_BAZAAR" -> R.drawable.btt_art_caravan; "LIBRARY", "OBSERVATORY" -> R.drawable.btt_art_academy; else -> R.drawable.btt_art_hospital }
     private fun uiError(e: Exception) {
         android.util.Log.e("BTTSharedAlliance", "Shared preview UI", e)
-        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null
+        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;frontierPublic=null;frontierRegion=null
         status = t("تعذر عرض البيانات. حدّث اللوحة دون إعادة العملية.", "Could not display data. Refresh the board without repeating the action.")
         render()
     }
@@ -374,15 +381,15 @@ class SharedAllianceActivity : AppCompatActivity() {
         try { renderContent() } catch (e: Exception) {
             // Known contract failures should not crash the preview or erase a saved request.
             android.util.Log.e("BTTSharedAlliance", "Render shared preview", e)
-            data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null
-            timerLabels.clear(); phaseLabels.clear(); screen.removeAllViews()
+            data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;frontierPublic=null;frontierRegion=null
+            timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear(); screen.removeAllViews()
             line(screen, t("تعذر عرض البيانات.", "Unable to display data."), true)
             button(screen, if (pending) t("إعادة الطلب المحفوظ", "Retry saved request") else t("تحديث", "Refresh")) { if (pending) retry() else refresh() }
             button(screen, t("رجوع", "Back")) { finish() }
         }
     }
     private fun renderContent() {
-        timerLabels.clear(); phaseLabels.clear()
+        timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear()
         screen.removeAllViews()
         val head = row(screen)
         button(head, t("رجوع", "Back"), !busy) { finish() }
@@ -717,13 +724,15 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(service,t("التجارة","Trade"),selected=workSection==4){workSection=4;render()}
         button(service,t("العمليات","Operations"),selected=workSection==5){workSection=5;render()}
         button(service,t("الإمداد","Logistics"),selected=workSection==6){workSection=6;render()}
+        button(body,t("المهام الميدانية","Regional commissions"),selected=workSection==7){workSection=7;refresh()}
+        if(workSection==7){frontierBoard(snap);return}
         if(workSection==6){logisticsBoard(snap);return}
         if(workSection==3){militaryBoard(snap);return}
         if(workSection==4){civicBoard(snap);return}
         if(workSection==5){operationBoard(snap);return}
         for (j in jobs) {
-            val b = card(body, if(j.optString("kind")=="LOGISTICS")ProvincePresentation.region(j.optInt("target")) else buildingName(j.optString("target")), R.drawable.btt_art_operations, deadline = j.optLong("endsAtMs"))
-            if(j.optString("kind")=="LOGISTICS")button(b,t("إدارة المحطة","Manage station")){logisticsRegion=j.optInt("target");workSection=6;render()} else button(b, t("لوحة المساعدة", "Help board")) { tab = 3; render() }
+            val b = card(body, if(j.optString("kind")=="FRONTIER")FrontierPresentation.target(j.optString("target")) else if(j.optString("kind")=="LOGISTICS")ProvincePresentation.region(j.optInt("target")) else buildingName(j.optString("target")), R.drawable.btt_art_operations, deadline = j.optLong("endsAtMs"))
+            if(j.optString("kind")=="FRONTIER")button(b,t("إدارة المهمة","Manage commission")){frontierRegion=j.optString("target").substringBefore(':').toIntOrNull();workSection=7;refresh()} else if(j.optString("kind")=="LOGISTICS")button(b,t("إدارة المحطة","Manage station")){logisticsRegion=j.optInt("target");workSection=6;render()} else button(b, t("لوحة المساعدة", "Help board")) { tab = 3; render() }
         }
         if(workSection!=0){advancedWorks(snap,workSection==1);return}
         val buildings = snap.state.getJSONObject("buildings")
@@ -1217,12 +1226,12 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(jobs.isEmpty())line(head,t("لا توجد أعمال جارية.","No active jobs."))
         for(j in jobs){
             val k=j.getString("kind");val id=j.getString("id");val target=j.getString("target")
-            val title=when(k){"LOGISTICS"->ProvincePresentation.region(target.toIntOrNull() ?: 0);"BANNER_TRIAL"->trialName(target);"ROYAL_JOURNEY"->expeditionSite(target);"CIVIC_DELIVERY"->civicTitle(target);"HERO"->heroTitle(target.toInt());"WEAPON"->gearName(target.toInt());"TRAIN","PROMOTE","HEAL"->soldierName(target.substringBefore(':'))+" T"+target.substringAfter(':');"EXPLORE"->t("قافلة موارد","Resource caravan");else->buildingName(target)}
+            val title=when(k){"FRONTIER"->FrontierPresentation.target(target);"LOGISTICS"->ProvincePresentation.region(target.toIntOrNull() ?: 0);"BANNER_TRIAL"->trialName(target);"ROYAL_JOURNEY"->expeditionSite(target);"CIVIC_DELIVERY"->civicTitle(target);"HERO"->heroTitle(target.toInt());"WEAPON"->gearName(target.toInt());"TRAIN","PROMOTE","HEAL"->soldierName(target.substringBefore(':'))+" T"+target.substringAfter(':');"EXPLORE"->t("قافلة موارد","Resource caravan");else->buildingName(target)}
             val b=card(body,title,R.drawable.btt_art_operations,deadline=j.getLong("endsAtMs"))
             val options=objects(snap.derived.optJSONObject("speedupOptions"),id)
             if(options.isNotEmpty())button(b,t("تسريع مناسب","Eligible speedup")){chooseArmy(title,options.map{itemName(it.getString("item"))+" × "+it.getInt("count")}){i->quote(forceAction("SPEEDUP","jobId" to id,"item" to options[i].getString("item")),title)}}
             button(b,t("معاينة الإلغاء","Preview cancellation")){
-                val cancel=when(k){"BANNER_TRIAL"->forceAction("CANCEL_BANNER_TRIAL","jobId" to id);"ROYAL_JOURNEY"->forceAction("CANCEL_ROYAL_JOURNEY","jobId" to id);"EXPLORE"->forceAction("CANCEL_EXPEDITION","jobId" to id);"CIVIC_DELIVERY"->forceAction("CANCEL_DELIVERY","offer" to target);else->forceAction("CANCEL_JOB","jobId" to id)}
+                val cancel=when(k){"FRONTIER"->forceAction("CANCEL_FRONTIER","jobId" to id);"BANNER_TRIAL"->forceAction("CANCEL_BANNER_TRIAL","jobId" to id);"ROYAL_JOURNEY"->forceAction("CANCEL_ROYAL_JOURNEY","jobId" to id);"EXPLORE"->forceAction("CANCEL_EXPEDITION","jobId" to id);"CIVIC_DELIVERY"->forceAction("CANCEL_DELIVERY","offer" to target);else->forceAction("CANCEL_JOB","jobId" to id)}
                 quote(cancel,title)
             }
         }
@@ -1240,7 +1249,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             val shards=q.optJSONObject("heroShardDelta")
             val shardText=if(shards!=null)shards.keys().asSequence().map{ "\n"+heroTitle(it.toInt())+" • "+t("شظايا","Shards")+" "+shards.getLong(it) }.joinToString("") else ""
             val cancellation=if(action.optString("type")=="CANCEL_JOB") "\n"+t("تُسترد المؤونة المحددة؛ تعود الوحدات المحجوزة للترقية أو العلاج إلى حالتها السابقة.","Listed refund applies; promoting or healing units return to their previous state.") else if(action.optString("type")=="CANCEL_ROYAL_JOURNEY") "\n"+t("تعود الوحدات دون استحقاق رسالة الإنجاز.","Units return without an achievement letter.") else ""
-            val cancelNote=if(action.optString("type")=="CANCEL_EXPEDITION")"\n"+t("تعود المؤونة المحددة ولا تُمنح حمولة أو تقدم موسمي.", "Listed supplies are refunded; no cargo or seasonal progress.")else ""
+            val cancelNote=if(action.optString("type")=="CANCEL_FRONTIER")"\n"+t("تعود الوحدات دون مكافأة أو استرداد المؤونة.","Units return without a reward or supply refund.") else if(action.optString("type")=="START_FRONTIER")"\n"+t("تثبت نقاط المهمة وتعود الوحدات عند النهاية؛ قد تحتاج وحدات إلى العلاج.","Score is locked and units return; some may require care.") else if(action.optString("type")=="CANCEL_EXPEDITION")"\n"+t("تعود المؤونة المحددة ولا تُمنح حمولة أو تقدم موسمي.", "Listed supplies are refunded; no cargo or seasonal progress.")else ""
             val projected=q.optJSONObject("projected")
             val afterCamp=projected?.optJSONObject("camp")
             val personnel=if(afterCamp!=null&&action.optString("type") in setOf("TRAIN","PROMOTE","HEAL","CANCEL_JOB","START_ROYAL_JOURNEY","CANCEL_ROYAL_JOURNEY","START_BANNER_TRIAL","CANCEL_BANNER_TRIAL","SPEEDUP")) "\n"+t("المعسكر بعد الإجراء","Camp after action")+" "+(afterCamp.getLong("occupied")+afterCamp.getLong("reserved"))+"/"+afterCamp.getLong("capacity")+" • "+t("حر","Free")+" "+afterCamp.getLong("free") else ""
@@ -1300,6 +1309,70 @@ class SharedAllianceActivity : AppCompatActivity() {
         }}
         dialog.show()
     }
+    private fun frontierBoard(snap: StrategySnapshot){
+        val data=snap.derived.optJSONObject("frontier") ?: return
+        val home=snap.state.optJSONObject("home") ?: run{button(body,t("دخول العالم أولًا","Join world first")){tab=6;refresh()};return}
+        val rs=objects(data,"regions")
+        val index=(frontierRegion ?: (home.optInt("y")/250*4+home.optInt("x")/250)).coerceIn(0,15)
+        val r=rs.getOrNull(index) ?: return
+        val head=card(body,t("ديوان المهام الميدانية","Regional commissions"),R.drawable.btt_art_world,t("المهام المنجزة","Completed")+" "+data.optInt("totalCompleted")+"/48")
+        button(head,t("اختيار الإقليم","Choose province")){chooseArmy(t("الأقاليم","Provinces"),rs.map{ProvincePresentation.region(it.optInt("region"))+" • "+it.optInt("completed")+"/3"+(if(it.isNull("site")) " • "+t("بعيد","Distant") else "")}){i->frontierRegion=i;refresh()}}
+        val active=data.optJSONObject("active")
+        if(active!=null){
+            val end=active.optLong("endsAtMs");val c=card(body,FrontierPresentation.title(active.optInt("tier")),R.drawable.btt_art_legion,ProvincePresentation.region(active.optInt("region")),end)
+            val phase=label(FrontierPresentation.phase(serverNow(),active.optLong("arrivesAtMs"),active.optLong("workEndsAtMs"),end),14f);c.addView(phase);frontierPhaseLabels.add(phase to active)
+            line(c,t("التشكيل","Formation")+" "+active.optInt("slot")+" • "+t("نقاط مثبتة","Locked score")+" "+active.getJSONObject("terms").optLong("score"))
+            button(c,t("عرض الوجهة","Locate destination")){val x=active.optInt("x");val y=active.optInt("y");tab=6;goSector(x/32,y/32,WorldCameraPose(x.toFloat(),y.toFloat(),1f))}
+            button(c,t("معاينة الإلغاء","Preview cancellation"),serverNow()<end){quote(forceAction("CANCEL_FRONTIER","jobId" to active.getString("id")),FrontierPresentation.title(active.optInt("tier")))}
+        }
+        val c=card(body,ProvincePresentation.region(index),R.drawable.btt_art_world,t("المراحل","Stages")+" "+r.optInt("completed")+"/3")
+        meter(c,r.optLong("completed"),3L)
+        val site=r.optJSONObject("site")
+        if(site!=null)button(c,t("موقع المهمة","Commission site")+" • "+coordinateText(site.optInt("x"),site.optInt("y"))){val x=site.optInt("x");val y=site.optInt("y");tab=6;goSector(x/32,y/32,WorldCameraPose(x.toFloat(),y.toFloat(),1f))}
+        else line(c,t("لا موقع ضمن مدى الإمداد الحالي","No site within current logistics range"))
+        val public=frontierPublic?.takeIf{it.optInt("region")==index&&it.optLong("playerRevision")==snap.revision}
+        val joint=card(body,t("إنجاز الإقليم المشترك","Shared regional achievement"),R.drawable.btt_art_governance)
+        if(public==null)button(joint,t("تحميل تقدم الإقليم","Load regional progress")){refresh()}
+        else {
+            line(joint,t("الإنجازات المبلّغة","Reported stages")+" "+public.optInt("reported")+"/"+public.optInt("completed"))
+            button(joint,t("معاينة توثيق الإنجاز","Preview recording achievement"),public.optBoolean("canReport")){quote(forceAction("REPORT_FRONTIER","region" to index),ProvincePresentation.region(index))}
+            for(m in objects(public,"milestones")){
+                val tier=m.optInt("tier")
+                line(joint,FrontierPresentation.title(tier)+" • "+m.optLong("count")+"/"+m.optLong("target"));meter(joint,m.optLong("count"),m.optLong("target"))
+                if(public.optInt("communityClaimed")>=tier)line(joint,t("المكافأة مستلمة","Reward claimed"))
+                else button(joint,t("استلام مكافأة التعاون","Claim community reward")+" "+tier,m.optBoolean("ready")){quote(forceAction("CLAIM_FRONTIER_COMMUNITY","region" to index,"tier" to tier),FrontierPresentation.title(tier))}
+            }
+        }
+        for(st in objects(r,"stages")){
+            val tier=st.optInt("tier");val e=st.optJSONObject("earned");val b=card(body,FrontierPresentation.title(tier),R.drawable.btt_art_legion,t("المرحلة","Stage")+" "+tier)
+            line(b,t("القلعة","Castle")+" "+st.optInt("castle")+" • "+t("المملكة","Realm")+" "+st.optInt("realm"))
+            line(b,t("الوحدات المطلوبة","Required units")+" "+st.optInt("units")+" • "+t("النقاط","Score")+" "+st.optLong("score"))
+            if(e!=null){
+                line(b,FrontierPresentation.status(e.optString("status"))+" • "+e.optLong("score")+" • "+t("إلى العلاج","In care")+" "+e.optInt("wounded"))
+                if(!e.optBoolean("claimed"))button(b,t("استلام الاستحقاق","Claim entitlement")){quote(forceAction("CLAIM_FRONTIER","region" to index,"tier" to tier),FrontierPresentation.title(tier))}
+                else line(b,t("المكافأة مستلمة","Reward claimed"))
+                continue
+            }
+            line(b,t("المؤونة","Supplies")+" "+amounts(st.optJSONObject("cost")))
+            line(b,t("مكافأة الموارد","Resource award")+" "+amounts(st.optJSONObject("reward")?.optJSONObject("resources")))
+            st.optJSONObject("route")?.let{q->line(b,t("المدة الكلية","Total time")+" "+duration(q.optLong("durationMs")))}
+            if(tier!=r.optInt("completed")+1)continue
+            for(f in objects(st,"formations")){
+                val slot=f.optInt("slot");line(b,t("التشكيل","Formation")+" "+slot+" • "+f.optInt("count")+" • "+f.optLong("score")+"/"+st.optLong("score"))
+                meter(b,f.optLong("score"),st.optLong("score"))
+                val blockers=f.optJSONArray("blockers")
+                if(blockers!=null)for(k in 0 until blockers.length())line(b,FrontierPresentation.blocker(blockers.getString(k)))
+                button(b,(if(f.optString("expected")=="SUCCESS")t("معاينة الانطلاق","Preview departure") else t("معاينة محاولة غير كافية النقاط","Preview below-target attempt"))+" • "+slot,f.optBoolean("eligible")){quote(forceAction("START_FRONTIER","region" to index,"tier" to tier,"slot" to slot),FrontierPresentation.title(tier))}
+            }
+        }
+        button(body,t("إعداد التشكيلات","Manage formations")){workSection=3;armySection=3;render()}
+        val history=objects(data,"history").filter{it.optInt("region")==index}.reversed()
+        if(history.isNotEmpty()){
+            val reports=card(body,t("تقارير المهام","Commission reports"),R.drawable.btt_art_mail)
+            for(e in history)line(reports,FrontierPresentation.title(e.optInt("tier"))+" • "+FrontierPresentation.status(e.optString("status"))+" • "+e.optLong("score"))
+        }
+    }
+
     private fun logisticsBoard(snap: StrategySnapshot){
         val data=snap.derived.optJSONObject("logistics") ?: return
         if(!data.optBoolean("joined")){
@@ -1356,6 +1429,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val summary=card(body,t("العالم المشترك","Shared world"),R.drawable.btt_art_world,
             t("موقعك", "Your castle")+" • "+coordinateText(home.getInt("x"),home.getInt("y")))
         line(summary,t("القطاع","Sector")+" $cx, $cy • "+coordinateText(current.bounds.minX.toInt(),current.bounds.minY.toInt())+" – "+coordinateText(current.bounds.maxX.toInt(),current.bounds.maxY.toInt()))
+        button(summary,t("المهام الميدانية","Regional commissions")){tab=4;workSection=7;refresh()}
         button(summary,t("شبكة الإمداد","Logistics network")){tab=4;workSection=6;render()}
         line(summary,t("خانات القوافل","Caravan slots")+": "+fleet.getInt("active")+"/"+fleet.getInt("capacity"))
         line(summary,amounts(json.getJSONObject("balance")))
@@ -1453,6 +1527,8 @@ class SharedAllianceActivity : AppCompatActivity() {
                 val q=quotes[index]
                 if(ready(q))quote(JSONObject().put("type","EXPLORE_CARAVAN").put("nodeId",node.getString("id")).put("mode",q.getString("mode")),caravanName(q.getString("mode")))
                 else {status=t("تحقق من شروط القافلة والخانات والرصيد.","Check caravan requirements, slots and balance.");render()}
+            }.setNeutralButton(t("مهام الإقليم","Regional commissions")){_,_->
+                frontierRegion=node.optInt("y")/250*4+node.optInt("x")/250;tab=4;workSection=7;refresh()
             }.setNegativeButton(t("إغلاق","Close"),null).show()
     }
     private fun utc(ms: Long): String {

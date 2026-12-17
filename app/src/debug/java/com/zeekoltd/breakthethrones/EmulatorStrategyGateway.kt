@@ -52,6 +52,7 @@ class EmulatorStrategyGateway(journal: DemoSessionJournal? = null) : StrategyGat
     @Synchronized fun previewAllianceCharter(command:JSONObject,revision:Long):JSONObject = call { demo.previewAllianceCharter(command,revision) }
     @Synchronized fun allianceCharterAction(command:JSONObject,revision:Long):JSONObject = call { demo.allianceCharterAction(command,revision) }
     @Synchronized fun royalEvents(): JSONObject = call { demo.royalEvents() }
+    @Synchronized fun frontierRegion(region: Int): JSONObject = call { demo.frontierRegion(region) }
     @Synchronized fun province(region: Int): JSONObject = call { demo.province(region) }
     @Synchronized fun previewProvince(command: JSONObject, revision: Long, provinceRevision: Long): JSONObject =
         call { demo.previewProvince(command, revision, provinceRevision) }

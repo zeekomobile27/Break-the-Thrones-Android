@@ -112,6 +112,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null) {
     @Synchronized fun previewAllianceCharter(command:JSONObject,revision:Long):JSONObject = call("previewAllianceCharter",JSONObject().put("command",JSONObject(command.toString())).put("expectedRevision",revision))
     @Synchronized fun allianceCharterAction(command:JSONObject,revision:Long):JSONObject = enqueue("allianceCharterAction",JSONObject().put("operationId",UUID.randomUUID().toString()).put("command",JSONObject(command.toString())).put("expectedRevision",revision))
     @Synchronized fun royalEvents(): JSONObject = call("getRoyalEvents", JSONObject())
+    @Synchronized fun frontierRegion(region: Int): JSONObject = call("getFrontierRegion", JSONObject().put("region", region))
     @Synchronized fun province(region: Int): JSONObject = call("getProvince", JSONObject().put("region", region))
     private fun provinceRequest(command: JSONObject, revision: Long, provinceRevision: Long) = JSONObject()
         .put("command", JSONObject(command.toString())).put("expectedRevision", revision).put("expectedProvinceRevision", provinceRevision)
