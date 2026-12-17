@@ -55,6 +55,11 @@ class BackendSmokeRunner : Instrumentation() {
             val active = a.sync().state.getJSONObject("expedition")
             check(active.getString("nodeId") == node)
             val region = ah.getInt("y") / 250 * 4 + ah.getInt("x") / 250
+            val logistics = a.sync().derived.getJSONObject("logistics")
+            check(logistics.getInt("homeRegion") == region && logistics.getInt("range") == 64)
+            check(logistics.getJSONArray("regions").length() == 16)
+            val lockedStation = runCatching { a.preview(JSONObject().put("type","UPGRADE_LOGISTICS_STATION").put("region",region)) }.exceptionOrNull()
+            check(lockedStation is BackendDemoClient.ApiError && lockedStation.status == "FAILED_PRECONDITION")
             val province = a.province(region)
             check(province.getInt("home") == region && province.getJSONArray("directory").length() == 16)
             val works = province.getJSONArray("works")
@@ -77,6 +82,8 @@ class BackendSmokeRunner : Instrumentation() {
             val afterCancel = a.sector(ah.getInt("x") / 32, ah.getInt("y") / 32)
             check(afterCancel.getJSONArray("active").length() == 0)
             check(afterCancel.getJSONArray("history").getJSONObject(0).getString("status") == "CANCELLED")
+            val afterLogistics = a.sync().derived.getJSONObject("logistics").getJSONArray("regions")
+            check((0 until afterLogistics.length()).all { afterLogistics.getJSONObject(it).getLong("totalTrips") == 0L })
             // The common transport contract is tested with isolated emulator accounts.
             val first: StrategyGateway = EmulatorStrategyGateway()
             val second: StrategyGateway = EmulatorStrategyGateway()
@@ -196,7 +203,7 @@ class BackendSmokeRunner : Instrumentation() {
                 verifySharedAllianceUi(uiTag)
                 extra = "BTT_SHARED_ALLIANCE_UI_PASS\nBTT_SHARED_WORLD_UI_PASS\nBTT_MILITARY_UI_PASS\n"
             }
-            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\nBTT_MILITARY_ANDROID_PASS\nBTT_PROGRESSION_ANDROID_PASS\nBTT_PROVINCE_ANDROID_PASS\nBTT_OCCASION_ANDROID_PASS\nBTT_CHARTER_ANDROID_PASS\n" + extra)
+            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\nBTT_MILITARY_ANDROID_PASS\nBTT_PROGRESSION_ANDROID_PASS\nBTT_PROVINCE_ANDROID_PASS\nBTT_OCCASION_ANDROID_PASS\nBTT_CHARTER_ANDROID_PASS\nBTT_LOGISTICS_ANDROID_PASS\n" + extra)
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
             result.putString("stream", "\nBTT_ANDROID_BRIDGE_FAIL: ${e.javaClass.simpleName}: ${e.message}\n")
