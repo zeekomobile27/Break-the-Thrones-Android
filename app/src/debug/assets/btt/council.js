@@ -1494,6 +1494,212 @@ function skinValues(s, skin) { const [price, ...base] = catalog_1.SKINS[skin]; c
 function decorations(s) { return Object.keys(catalog_1.SKINS).map(skin => ({ id: skin, ...skinValues(s, skin), owned: s.skins.includes(skin), active: s.activeSkin === skin, gate: (0, characterProgress_1.skinGate)(s, skin), canBuy: !s.skins.includes(skin) && (0, characterProgress_1.skinBuyReady)(s, skin), next: skinUpgradeQuote(s, skin) })); }
 
 },
+"./diplomacy":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.diplomacyCounts = exports.emptyDiplomacy = exports.tradeLive = exports.pactLive = exports.offerEnd = exports.pactKey = exports.pactPair = exports.PACT_COMMANDS = exports.PACT_KINDS = exports.DIPLOMACY_RULES = void 0;
+exports.pactEnd = pactEnd;
+exports.pactPhase = pactPhase;
+exports.checkPact = checkPact;
+exports.checkDiplomacy = checkDiplomacy;
+exports.validatePairIndex = validatePairIndex;
+exports.updateDiplomacyIndex = updateDiplomacyIndex;
+exports.parseDiplomacy = parseDiplomacy;
+exports.diplomacyOptions = diplomacyOptions;
+exports.transitionDiplomacy = transitionDiplomacy;
+exports.viewPact = viewPact;
+// Fictional alliance diplomacy; all times and authorization are supplied by the server.
+// A compact pair ledger is authoritative. Mirrored bounded indices make discovery cheap.
+const alliance_1 = require("./alliance");
+exports.DIPLOMACY_RULES = { castle: 8, minimumMembers: 2, offerMs: 86400000, pactMs: 7 * 86400000, noticeMs: 86400000, reofferMs: 12 * 3600000, maxActive: 4, maxOutgoing: 3, maxIncoming: 6, historyLimit: 8 };
+exports.PACT_KINDS = ['NON_AGGRESSION', 'TRADE_ACCORD'];
+exports.PACT_COMMANDS = ['PROPOSE', 'ACCEPT', 'DECLINE', 'WITHDRAW', 'NOTICE'];
+const fail = (why) => { throw Error('DIPLOMACY_' + why); };
+const int = (v, min = 0, max = Number.MAX_SAFE_INTEGER) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
+const plain = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const exact = (x, keys) => plain(x) && Object.keys(x).length === keys.length && keys.every(k => Object.hasOwn(x, k));
+const kind = (v) => exports.PACT_KINDS.includes(v);
+const pactPair = (a, b) => { if (!(0, alliance_1.validTag)(a) || !(0, alliance_1.validTag)(b) || a === b)
+    return fail('INVALID_PARTNER'); return [a, b].sort(); };
+exports.pactPair = pactPair;
+const pactKey = (a, b) => (0, exports.pactPair)(a, b).join('_');
+exports.pactKey = pactKey;
+const participant = (p, tag) => tag === p.a || tag === p.b;
+const offerEnd = (p) => p.offeredAtMs + exports.DIPLOMACY_RULES.offerMs;
+exports.offerEnd = offerEnd;
+function pactEnd(p) { if (p.acceptedAtMs === null)
+    return (0, exports.offerEnd)(p); const end = p.acceptedAtMs + exports.DIPLOMACY_RULES.pactMs; return p.noticeAtMs === null ? end : Math.min(end, p.noticeAtMs + exports.DIPLOMACY_RULES.noticeMs); }
+function pactPhase(p, now) {
+    if (p.closedReason)
+        return p.closedReason;
+    if (p.acceptedAtMs === null)
+        return now < (0, exports.offerEnd)(p) ? 'OFFER' : 'EXPIRED_OFFER';
+    return now >= pactEnd(p) ? 'EXPIRED_PACT' : p.noticeAtMs === null ? 'ACTIVE' : 'NOTICE';
+}
+const pactLive = (p, now) => !!p && ['ACTIVE', 'NOTICE'].includes(pactPhase(p, now));
+exports.pactLive = pactLive;
+const tradeLive = (p, now) => p?.kind === 'TRADE_ACCORD' && (0, exports.pactLive)(p, now);
+exports.tradeLive = tradeLive;
+const indexed = (p, now) => ['OFFER', 'ACTIVE', 'NOTICE'].includes(pactPhase(p, now));
+function checkPact(raw, x, y) {
+    const [a, b] = (0, exports.pactPair)(x, y);
+    if (raw === undefined)
+        return null;
+    const p = raw;
+    if (!exact(p, ['a', 'b', 'revision', 'baseRevision', 'round', 'kind', 'proposer', 'offeredAtMs', 'acceptedAtMs', 'noticeAtMs', 'noticeBy', 'closedAtMs', 'closedBy', 'closedReason', 'history']) || p.a !== a || p.b !== b || !int(p.baseRevision) || !int(p.revision, 1) || !int(p.round, 1) || p.baseRevision < p.round - 1 || !kind(p.kind) || !participant(p, p.proposer) || !int(p.offeredAtMs, 0, Number.MAX_SAFE_INTEGER - 8 * 86400000))
+        return fail('INTEGRITY');
+    const accepted = p.acceptedAtMs !== null, noticed = p.noticeAtMs !== null, closed = p.closedAtMs !== null;
+    if (accepted && !int(p.acceptedAtMs, p.offeredAtMs, (0, exports.offerEnd)(p) - 1) || noticed && (!accepted || !int(p.noticeAtMs, p.acceptedAtMs, p.acceptedAtMs + exports.DIPLOMACY_RULES.pactMs - 1) || !participant(p, p.noticeBy)) || !noticed && p.noticeBy !== null)
+        return fail('INTEGRITY');
+    if (closed && (accepted || !int(p.closedAtMs, p.offeredAtMs, (0, exports.offerEnd)(p) - 1) || !participant(p, p.closedBy) || !(p.closedReason === 'DECLINED' && p.closedBy !== p.proposer || p.closedReason === 'WITHDRAWN' && p.closedBy === p.proposer)) || !closed && (p.closedBy !== null || p.closedReason !== null) || p.revision !== p.baseRevision + 1 + Number(accepted) + Number(noticed) + Number(closed))
+        return fail('INTEGRITY');
+    if (!Array.isArray(p.history) || p.history.length !== Math.min(p.round - 1, exports.DIPLOMACY_RULES.historyLimit))
+        return fail('INTEGRITY');
+    let last = 0;
+    for (const [i, h] of p.history.entries()) {
+        if (!exact(h, ['round', 'kind', 'proposer', 'resolution', 'atMs']) || h.round !== p.round - p.history.length + i || !kind(h.kind) || !participant(p, h.proposer) || !['DECLINED', 'WITHDRAWN', 'EXPIRED_OFFER', 'EXPIRED_PACT'].includes(h.resolution) || !int(h.atMs, last, p.offeredAtMs - exports.DIPLOMACY_RULES.reofferMs))
+            return fail('INTEGRITY');
+        last = h.atMs;
+    }
+    return p;
+}
+const emptyDiplomacy = (tag) => ({ tag, revision: 0, partners: {} });
+exports.emptyDiplomacy = emptyDiplomacy;
+function checkDiplomacy(raw, tag) {
+    if (!(0, alliance_1.validTag)(tag))
+        return fail('INTEGRITY');
+    if (raw === undefined)
+        return (0, exports.emptyDiplomacy)(tag);
+    const b = raw;
+    if (!exact(b, ['tag', 'revision', 'partners']) || b.tag !== tag || !int(b.revision) || !plain(b.partners) || Object.keys(b.partners).length > exports.DIPLOMACY_RULES.maxActive + exports.DIPLOMACY_RULES.maxOutgoing + exports.DIPLOMACY_RULES.maxIncoming || Object.keys(b.partners).length > b.revision)
+        return fail('INDEX_INTEGRITY');
+    for (const [k, m] of Object.entries(b.partners))
+        if (!(0, alliance_1.validTag)(k) || k === tag || !exact(m, ['revision', 'proposer', 'phase', 'untilMs']) || !int(m.revision, 1) || !(m.proposer === tag || m.proposer === k) || !['OFFER', 'PACT'].includes(m.phase) || !int(m.untilMs))
+            return fail('INDEX_INTEGRITY');
+    return b;
+}
+const current = (b, now) => Object.fromEntries(Object.entries(b.partners).filter(([, m]) => m.untilMs > now));
+function counts(b, now) { const items = Object.values(current(b, now)); const result = { active: items.filter(m => m.phase === 'PACT').length, outgoing: items.filter(m => m.phase === 'OFFER' && m.proposer === b.tag).length, incoming: items.filter(m => m.phase === 'OFFER' && m.proposer !== b.tag).length }; if (result.active > exports.DIPLOMACY_RULES.maxActive || result.outgoing > exports.DIPLOMACY_RULES.maxOutgoing || result.incoming > exports.DIPLOMACY_RULES.maxIncoming)
+    return fail('INDEX_INTEGRITY'); return result; }
+const mark = (p) => ({ revision: p.revision, proposer: p.proposer, phase: p.acceptedAtMs === null ? 'OFFER' : 'PACT', untilMs: pactEnd(p) });
+function validatePairIndex(p, a, b, now) {
+    const matched = (idx, other) => {
+        const m = idx.partners[other];
+        if (!p || !indexed(p, now)) {
+            if (m && m.untilMs > now)
+                return fail('INDEX_INTEGRITY');
+            return;
+        }
+        const e = mark(p);
+        if (!m || m.revision !== e.revision || m.proposer !== e.proposer || m.phase !== e.phase || m.untilMs !== e.untilMs)
+            return fail('INDEX_INTEGRITY');
+    };
+    matched(a, b.tag);
+    matched(b, a.tag);
+}
+function updateDiplomacyIndex(b, other, p, now) {
+    const partners = current(b, now);
+    if (indexed(p, now))
+        partners[other] = mark(p);
+    else
+        delete partners[other];
+    return checkDiplomacy({ tag: b.tag, revision: b.revision + 1, partners }, b.tag);
+}
+function parseDiplomacy(raw) {
+    if (!exact(raw, ['type', 'partner', 'kind', 'revision']))
+        return fail('INVALID_COMMAND');
+    const c = raw;
+    if (!exports.PACT_COMMANDS.includes(c.type) || !(0, alliance_1.validTag)(c.partner) || !int(c.revision) || !(c.type === 'PROPOSE' ? kind(c.kind) : c.kind === null))
+        return fail('INVALID_COMMAND');
+    return c;
+}
+function diplomacyOptions(ctx, p, a, b, now) {
+    const phase = p ? pactPhase(p, now) : null, ours = counts(a, now), theirs = counts(b, now);
+    const common = [];
+    if (ctx.role !== 'LEADER')
+        common.push('DIPLOMACY_LEADER_REQUIRED');
+    if (!ctx.hasHome)
+        common.push('JOIN_WORLD_REQUIRED');
+    const start = [...common];
+    if (!ctx.rivalExists)
+        start.push('DIPLOMACY_PARTNER_UNAVAILABLE');
+    if (ctx.castle < exports.DIPLOMACY_RULES.castle)
+        start.push('DIPLOMACY_CASTLE_REQUIRED');
+    if (ctx.ownMembers < exports.DIPLOMACY_RULES.minimumMembers || ctx.otherMembers < exports.DIPLOMACY_RULES.minimumMembers)
+        start.push('DIPLOMACY_MEMBERS_REQUIRED');
+    if (!ctx.ownFlag || !ctx.otherFlag)
+        start.push('DIPLOMACY_FLAGS_REQUIRED');
+    if (ctx.contest)
+        start.push('DIPLOMACY_CONTEST_ACTIVE');
+    const ended = p?.closedAtMs ?? (p ? pactEnd(p) : 0);
+    const q = (type, blockers) => ({ type, eligible: !blockers.length, blockers });
+    const propose = [...start];
+    if (p && indexed(p, now))
+        propose.push('DIPLOMACY_ALREADY_OPEN');
+    else if (p && now < ended + exports.DIPLOMACY_RULES.reofferMs)
+        propose.push('DIPLOMACY_REOFFER_COOLDOWN');
+    if (ours.outgoing >= exports.DIPLOMACY_RULES.maxOutgoing)
+        propose.push('DIPLOMACY_OUTGOING_FULL');
+    if (theirs.incoming >= exports.DIPLOMACY_RULES.maxIncoming)
+        propose.push('DIPLOMACY_INCOMING_FULL');
+    const accept = [...start];
+    if (phase !== 'OFFER' || p?.proposer === ctx.tag)
+        accept.push('DIPLOMACY_OFFER_REQUIRED');
+    if (ours.active >= exports.DIPLOMACY_RULES.maxActive || theirs.active >= exports.DIPLOMACY_RULES.maxActive)
+        accept.push('DIPLOMACY_ACTIVE_FULL');
+    const decline = [...common], withdraw = [...common], notice = [...common];
+    if (phase !== 'OFFER' || p?.proposer === ctx.tag)
+        decline.push('DIPLOMACY_OFFER_REQUIRED');
+    if (phase !== 'OFFER' || p?.proposer !== ctx.tag)
+        withdraw.push('DIPLOMACY_OUTGOING_REQUIRED');
+    if (phase !== 'ACTIVE')
+        notice.push('DIPLOMACY_ACTIVE_REQUIRED');
+    return [q('PROPOSE', propose), q('ACCEPT', accept), q('DECLINE', decline), q('WITHDRAW', withdraw), q('NOTICE', notice)];
+}
+function transitionDiplomacy(ctx, old, a, b, c, now) {
+    if (ctx.tag !== a.tag || c.partner !== b.tag)
+        return fail('INVALID_PARTNER');
+    validatePairIndex(old, a, b, now);
+    if (old && now < old.offeredAtMs)
+        return fail('CLOCK_INTEGRITY');
+    if (c.revision !== (old?.revision ?? 0))
+        return fail('REVISION_CONFLICT');
+    const option = diplomacyOptions(ctx, old, a, b, now).find(x => x.type === c.type);
+    if (!option.eligible)
+        throw Error(option.blockers[0]);
+    let next;
+    if (c.type === 'PROPOSE') {
+        const [x, y] = (0, exports.pactPair)(a.tag, b.tag), history = old ? [...old.history, { round: old.round, kind: old.kind, proposer: old.proposer, resolution: pactPhase(old, now), atMs: old.closedAtMs ?? pactEnd(old) }].slice(-exports.DIPLOMACY_RULES.historyLimit) : [];
+        next = { a: x, b: y, revision: (old?.revision ?? 0) + 1, baseRevision: old?.revision ?? 0, round: (old?.round ?? 0) + 1, kind: c.kind, proposer: a.tag, offeredAtMs: now, acceptedAtMs: null, noticeAtMs: null, noticeBy: null, closedAtMs: null, closedBy: null, closedReason: null, history };
+    }
+    else {
+        if (!old)
+            return fail('OFFER_REQUIRED');
+        next = structuredClone(old);
+        next.revision++;
+        if (c.type === 'ACCEPT')
+            next.acceptedAtMs = now;
+        else if (c.type === 'NOTICE') {
+            next.noticeAtMs = now;
+            next.noticeBy = a.tag;
+        }
+        else {
+            next.closedAtMs = now;
+            next.closedBy = a.tag;
+            next.closedReason = c.type === 'DECLINE' ? 'DECLINED' : 'WITHDRAWN';
+        }
+    }
+    checkPact(next, a.tag, b.tag);
+    return { pact: next, a: updateDiplomacyIndex(a, b.tag, next, now), b: updateDiplomacyIndex(b, a.tag, next, now) };
+}
+function viewPact(p, tag, now) {
+    if (!p)
+        return null;
+    return { partner: p.a === tag ? p.b : p.a, revision: p.revision, round: p.round, kind: p.kind, proposer: p.proposer, phase: pactPhase(p, now), offeredAtMs: p.offeredAtMs, acceptedAtMs: p.acceptedAtMs, deadlineMs: p.closedAtMs ?? pactEnd(p), noticeBy: p.noticeBy, protection: (0, exports.pactLive)(p, now), trade: (0, exports.tradeLive)(p, now), history: p.history };
+}
+exports.diplomacyCounts = counts;
+
+},
 "./engine":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1817,6 +2023,10 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         fields(a, ['offerId']);
         need((0, exchange_1.validExchangeId)(a.offerId), 'INVALID_EXCHANGE');
         break;
+    case 'ACCEPT_TREATY_EXCHANGE':
+        fields(a, ['offerId', 'partnerTag', 'pactRevision']);
+        need((0, exchange_1.validExchangeId)(a.offerId) && typeof a.partnerTag === 'string' && /^[A-Z][A-Z0-9]{2,7}$/.test(a.partnerTag) && int(a.pactRevision, 1, Number.MAX_SAFE_INTEGER), 'INVALID_EXCHANGE');
+        break;
     case 'CLAIM_PALACE_PRIZE':
         fields(a, ['weekId', 'tier']);
         need(int(a.weekId, 0, Number.MAX_SAFE_INTEGER) && int(a.tier, 1, 4), 'INVALID_PALACE_PRIZE');
@@ -2139,6 +2349,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
         }
         case 'POST_EXCHANGE':
         case 'ACCEPT_EXCHANGE':
+        case 'ACCEPT_TREATY_EXCHANGE':
         case 'CANCEL_EXCHANGE': throw new GameError('EXCHANGE_SHARED_ONLY');
         case 'CLAIM_PALACE_PRIZE':
             civicAction(() => grantGift(s, (0, palaceCampaign_1.palacePrize)(s, a.weekId, a.tier, prizeContext)));
@@ -2912,7 +3123,7 @@ function acceptExchange(buyer, seller, b, o, buyerId, now) {
     history(buyer, o, 'BUYER', 'TRADED', now);
     return changedBoard(b, b.offers.filter(x => x.id !== o.id));
 }
-const exchangeCommand = (a) => ['POST_EXCHANGE', 'ACCEPT_EXCHANGE', 'CANCEL_EXCHANGE'].includes(a.type);
+const exchangeCommand = (a) => ['POST_EXCHANGE', 'ACCEPT_EXCHANGE', 'ACCEPT_TREATY_EXCHANGE', 'CANCEL_EXCHANGE'].includes(a.type);
 exports.exchangeCommand = exchangeCommand;
 
 },
@@ -3232,7 +3443,8 @@ function deliveryDuration(s, base) { return Math.max(1000, Math.ceil(base * 100 
 "./index":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getRegionalSeat = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = void 0;
+exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = void 0;
+const diplomacy_1 = require("./diplomacy");
 const landContests_1 = require("./landContests");
 const seatFunds_1 = require("./seatFunds");
 const regionalSeats_1 = require("./regionalSeats");
@@ -3275,7 +3487,7 @@ function rethrow(e) { if (e instanceof https_1.HttpsError)
     throw e; if (e instanceof engine_1.GameError)
     throw new https_1.HttpsError('failed-precondition', e.reason); if (e instanceof integrity_1.IntegrityError)
     throw new https_1.HttpsError('failed-precondition', 'STATE_INTEGRITY_FAILED'); if (e instanceof Error && e.message === 'BALANCE_LIMIT')
-    throw new https_1.HttpsError('failed-precondition', e.message); if (e instanceof Error && /^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST)_[A-Z_]+$/.test(e.message))
+    throw new https_1.HttpsError('failed-precondition', e.message); if (e instanceof Error && /^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST|DIPLOMACY)_[A-Z_]+$/.test(e.message))
     throw new https_1.HttpsError('failed-precondition', e.message); throw e; }
 exports.getCatalog = (0, https_1.onCall)(options, request => { guard(request.auth); object(request.data, []); return (0, protocol_1.strategyCatalog)(); });
 // The same transaction owns the player, operation receipt and contribution high-water mark.
@@ -3883,6 +4095,8 @@ exports.allianceAction = (0, https_1.onCall)(options, async (request) => {
             if (c.type === 'LEAVE' || c.type === 'REMOVE')
                 await assertContestMembershipMutable(tx, c.tag, c.type === 'LEAVE' ? id : c.target, now);
             if (c.type === 'CLOSE') {
+                if ((0, diplomacy_1.diplomacyCounts)(await readDiplomacyIndex(tx, c.tag), now).active)
+                    throw Error('DIPLOMACY_PACT_ACTIVE');
                 if (await readContestLock(tx, c.tag))
                     throw Error('LAND_CONTEST_LOCKED');
                 const land = (0, worldLand_1.checkAllianceLand)((await tx.get(allianceLandRef(c.tag))).data(), c.tag);
@@ -4516,13 +4730,31 @@ async function planExchange(tx, uid, settled, a, op, now, revision) {
     else {
         if (!member)
             throw Error('EXCHANGE_NOT_MEMBER');
-        board = await readExchangeBoard(tx, member.tag);
+        let sellerTag = member.tag, sellerGuild = member.guild;
+        if (a.type === 'ACCEPT_TREATY_EXCHANGE') {
+            const tag = a.partnerTag;
+            if (tag === member.tag)
+                throw Error('EXCHANGE_PACT_REQUIRED');
+            const pact = (await readPactPair(tx, member.tag, tag, now)).pact;
+            if (!(0, diplomacy_1.tradeLive)(pact, now))
+                throw Error('EXCHANGE_PACT_REQUIRED');
+            if (a.pactRevision !== pact.revision)
+                throw Error('EXCHANGE_PACT_CHANGED');
+            const other = await tx.get(allianceRef(tag));
+            if (!other.exists)
+                throw Error('EXCHANGE_PACT_REQUIRED');
+            sellerGuild = (0, alliance_1.checkGuild)(other.data(), tag);
+            if (sellerGuild.closed)
+                throw Error('EXCHANGE_PACT_REQUIRED');
+            sellerTag = tag;
+        }
+        board = await readExchangeBoard(tx, sellerTag);
         if (a.type === 'POST_EXCHANGE') {
             target = (0, node_crypto_1.createHash)('sha256').update('exchange:' + currentRealm() + ':' + uid + ':' + op).digest('hex');
             next = (0, exchange_1.postExchange)(state, board, uid, member.member, member.guild.members, target, a.give, a.tier, now);
         }
-        else if (a.type === 'ACCEPT_EXCHANGE') {
-            const offer = (0, exchange_1.liveOffers)(board, member.guild.members, now).find(o => o.id === a.offerId);
+        else if (a.type === 'ACCEPT_EXCHANGE' || a.type === 'ACCEPT_TREATY_EXCHANGE') {
+            const offer = (0, exchange_1.liveOffers)(board, sellerGuild.members, now).find(o => o.id === a.offerId);
             if (!offer)
                 throw Error('EXCHANGE_OFFER_UNAVAILABLE');
             if (offer.ownerUid === uid || offer.ownerId === id)
@@ -4530,7 +4762,7 @@ async function planExchange(tx, uid, settled, a, op, now, revision) {
             if (allianceIdentity(offer.ownerUid) !== offer.ownerId)
                 throw Error('EXCHANGE_BOARD_INTEGRITY');
             const [remote, link] = await Promise.all([tx.get(stateRef(offer.ownerUid)), tx.get(allianceLinkRef(offer.ownerId))]);
-            if (requiresSync(remote) || allianceLink(link).tag !== member.tag)
+            if (requiresSync(remote) || allianceLink(link).tag !== sellerTag)
                 throw Error('EXCHANGE_OFFER_UNAVAILABLE');
             const original = readPlayer(remote, now), prior = (0, engine_1.settle)(original, now), seller = structuredClone(prior);
             next = (0, exchange_1.acceptExchange)(state, seller, board, offer, id, now);
@@ -4556,18 +4788,33 @@ function commitExchange(tx, plan) {
         tx.set(stateRef(plan.partner.uid), plan.partner.state);
 }
 exports.getAllianceExchange = (0, https_1.onCall)(options, async (request) => {
-    const uid = guard(request.auth);
-    object(request.data, []);
+    const uid = guard(request.auth), data = object(request.data, Object.hasOwn(request.data ?? {}, 'marketTag') ? ['marketTag'] : []);
+    if (data.marketTag !== undefined && data.marketTag !== null && !(0, alliance_1.validTag)(data.marketTag))
+        throw new https_1.HttpsError('invalid-argument', 'EXCHANGE_INVALID_MARKET');
     try {
         return await scopedTransaction(uid, async (tx) => {
             const doc = await tx.get(stateRef(uid)), now = Date.now();
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const old = readPlayer(doc, now), state = (0, engine_1.settle)(old, now), member = await charterMembership(tx, uid), access = (0, exchange_1.exchangeAccess)(state), id = allianceIdentity(uid);
-            const board = member ? await readExchangeBoard(tx, member.tag) : null;
-            const visible = board && member ? (0, exchange_1.liveOffers)(board, member.guild.members, now).map(o => { const v = (0, exchange_1.viewOffer)(o, id, access, now); return { ...v, eligible: v.eligible && state.resources[v.want] >= v.amount + v.fee && (0, exchange_1.dayVolume)(state, now) + v.amount <= access.dailyCap }; }) : [];
+            const marketTag = (data.marketTag ?? member?.tag ?? null), foreign = !!marketTag && marketTag !== member?.tag;
+            const pact = member && foreign ? (await readPactPair(tx, member.tag, marketTag, now)).pact : null;
+            let marketGuild = member?.guild ?? null;
+            if (foreign) {
+                marketGuild = null;
+                if (member && (0, diplomacy_1.tradeLive)(pact, now)) {
+                    const d = await tx.get(allianceRef(marketTag));
+                    if (d.exists) {
+                        const g = (0, alliance_1.checkGuild)(d.data(), marketTag);
+                        if (!g.closed)
+                            marketGuild = g;
+                    }
+                }
+            }
+            const board = marketGuild ? await readExchangeBoard(tx, marketGuild.tag) : null;
+            const visible = board && marketGuild ? (0, exchange_1.liveOffers)(board, marketGuild.members, now).map(o => { const v = (0, exchange_1.viewOffer)(o, id, access, now); return { ...v, eligible: v.eligible && state.resources[v.want] >= v.amount + v.fee && (0, exchange_1.dayVolume)(state, now) + v.amount <= access.dailyCap }; }) : [];
             const own = (state.exchange?.open ?? []).map(({ epoch, ...o }) => ({ ...o, amount: exchange_1.EXCHANGE_LOTS[o.tier - 1].amount, want: (0, exchange_1.opposite)(o.give), fee: (0, exchange_1.exchangeFee)(exchange_1.EXCHANGE_LOTS[o.tier - 1].amount), expired: now >= o.expiresAtMs, membershipValid: member?.tag === o.tag && (0, allianceCharters_1.membershipEpoch)(member.member) === epoch }));
-            return { playerRevision: old.revision, serverTimeMs: now, membership: member?.tag ?? null, access, revision: board?.revision ?? null, offers: visible, own, history: state.exchange?.history ?? [], completed: state.exchange?.completed ?? 0, volume: state.exchange?.volume ?? 0, dailyVolume: (0, exchange_1.dayVolume)(state, now) };
+            return { playerRevision: old.revision, serverTimeMs: now, membership: member?.tag ?? null, marketTag, marketAvailable: !!marketGuild, treaty: member && pact ? (0, diplomacy_1.viewPact)(pact, member.tag, now) : null, access, revision: board?.revision ?? null, offers: visible, own, history: state.exchange?.history ?? [], completed: state.exchange?.completed ?? 0, volume: state.exchange?.volume ?? 0, dailyVolume: (0, exchange_1.dayVolume)(state, now) };
         });
     }
     catch (e) {
@@ -4814,9 +5061,10 @@ exports.getWorldTile = (0, https_1.onCall)(options, async (request) => {
             const [contestDoc, historyDoc] = await Promise.all([tx.get(contestRef(p)), tx.get(contestHistoryRef(p))]);
             const contest = (0, landContests_1.checkContest)(contestDoc.data(), p), contestHistory = (0, landContests_1.checkContestHistory)(historyDoc.data()), viewer = allianceIdentity(uid);
             const rival = ctx.plot && ctx.plot.tag !== ctx.member?.tag ? (0, worldLand_1.checkAllianceLand)((await tx.get(allianceLandRef(ctx.plot.tag))).data(), ctx.plot.tag) : null, rivalLock = rival ? await readContestLock(tx, rival.tag) : null;
-            const challengeOptions = ctx.plot ? [1, 2, 3].map(slot => (0, landContests_1.openContestQuote)(s, ctx.member?.member.role ?? null, ctx.own, rival, p, ctx.plot, contest, ownContest, rivalLock, now, slot)) : [];
+            const diplomacy = ctx.plot && ctx.member && ctx.plot.tag !== ctx.member.tag ? (await readPactPair(tx, ctx.member.tag, ctx.plot.tag, now)).pact : null;
+            const challengeOptions = ctx.plot ? [1, 2, 3].map(slot => { const q = (0, landContests_1.openContestQuote)(s, ctx.member?.member.role ?? null, ctx.own, rival, p, ctx.plot, contest, ownContest, rivalLock, now, slot); return (0, diplomacy_1.pactLive)(diplomacy, now) ? { ...q, eligible: false, blockers: [...q.blockers, 'CONTEST_PACT_ACTIVE'] } : q; }) : [];
             const joinOptions = contest && contest.resolvedAtMs === null ? [1, 2, 3].map(slot => (0, landContests_1.joinContestQuote)(s, contest, ctx.member?.tag ?? null, viewer, slot, now)) : [];
-            return { realm: currentRealm(), serverTimeMs: now, playerRevision: old.revision, ...p, contestHistory: contestHistory.results, contest: (0, landContests_1.contestView)(contest, now, viewer), contestRevision: contest?.revision ?? 0, challengeOptions, joinOptions, ownContest, landDuty: s.landDuty ?? null, kind: ctx.kind, isHome: s.home?.x === p.x && s.home?.y === p.y, landRevision: ctx.land.board.revision, territory: ctx.plot, allianceLand: ctx.own, landOptions, relocation: { eligible: blockers.length === 0, blockers }, resource: ctx.resource, creature: ctx.lease ? { ...(0, wildlife_1.wildView)(p, ctx.lease, now, allianceIdentity(uid)), formations: [1, 2, 3].map(slot => (0, wildlife_1.wildlifeQuote)(s, p, ctx.lease, now, slot, ctx.cell.exists)) } : null, active: s.wildlife?.active ?? null };
+            return { realm: currentRealm(), serverTimeMs: now, playerRevision: old.revision, ...p, diplomacy: diplomacy && ctx.member ? (0, diplomacy_1.viewPact)(diplomacy, ctx.member.tag, now) : null, contestHistory: contestHistory.results, contest: (0, landContests_1.contestView)(contest, now, viewer), contestRevision: contest?.revision ?? 0, challengeOptions, joinOptions, ownContest, landDuty: s.landDuty ?? null, kind: ctx.kind, isHome: s.home?.x === p.x && s.home?.y === p.y, landRevision: ctx.land.board.revision, territory: ctx.plot, allianceLand: ctx.own, landOptions, relocation: { eligible: blockers.length === 0, blockers }, resource: ctx.resource, creature: ctx.lease ? { ...(0, wildlife_1.wildView)(p, ctx.lease, now, allianceIdentity(uid)), formations: [1, 2, 3].map(slot => (0, wildlife_1.wildlifeQuote)(s, p, ctx.lease, now, slot, ctx.cell.exists)) } : null, active: s.wildlife?.active ?? null };
         });
     }
     catch (e) {
@@ -4987,6 +5235,8 @@ async function planContestAction(tx, uid, settled, a, id, now, rev) {
     if (a.type === 'OPEN_LAND_CONTEST') {
         if (!ctx.member || !ctx.plot || !ctx.own || ctx.plot.tag === ctx.member.tag)
             throw Error('CONTEST_RIVAL_REQUIRED');
+        if ((0, diplomacy_1.pactLive)((await readPactPair(tx, ctx.member.tag, ctx.plot.tag, now)).pact, now))
+            throw Error('CONTEST_PACT_ACTIVE');
         const [challenger, holder, challengerLock, holderLock] = await Promise.all([readContestGuild(tx, ctx.member.tag), readContestGuild(tx, ctx.plot.tag), readContestLock(tx, ctx.member.tag), readContestLock(tx, ctx.plot.tag)]);
         const identity = (0, node_crypto_1.createHash)('sha256').update('land-contest:' + currentRealm() + ':' + uid + ':' + id).digest('hex');
         next = (0, landContests_1.openContest)(state, ctx.member.member.role, challenger, holder, p, ctx.plot, old, challengerLock, holderLock, now, a.slot, actor, identity);
@@ -5020,6 +5270,104 @@ async function planContestAction(tx, uid, settled, a, id, now, rev) {
     (0, integrity_1.assertPlayerIntegrity)(state);
     return { state, writes, view: { type: a.type, contest: (0, landContests_1.contestView)(next, now, actor), duty: state.landDuty ?? null } };
 }
+// Inter-alliance agreements are canonical per kingdom and always bilateral.
+function pactRef(a, b) { return realmRef().collection('diplomacyPacts').doc((0, diplomacy_1.pactKey)(a, b)); }
+function diplomacyIndexRef(tag) { return allianceRef(tag).collection('diplomacy').doc('partners'); }
+async function readDiplomacyIndex(tx, tag) { return (0, diplomacy_1.checkDiplomacy)((await tx.get(diplomacyIndexRef(tag))).data(), tag); }
+async function readPactPair(tx, a, b, now) {
+    const [doc, own, other] = await Promise.all([tx.get(pactRef(a, b)), readDiplomacyIndex(tx, a), readDiplomacyIndex(tx, b)]);
+    const pact = (0, diplomacy_1.checkPact)(doc.data(), a, b);
+    (0, diplomacy_1.validatePairIndex)(pact, own, other, now);
+    return { pact, own, other };
+}
+async function diplomacyContext(tx, uid, state, partner, now) {
+    const member = await charterMembership(tx, uid);
+    if (!member || member.tag === partner)
+        throw Error('DIPLOMACY_INVALID_PARTNER');
+    const tag = member.tag;
+    const [pair, remote, aLock, bLock, ownLand, otherLand] = await Promise.all([
+        readPactPair(tx, tag, partner, now), tx.get(allianceRef(partner)), readContestLock(tx, tag), readContestLock(tx, partner),
+        verifiedSeatLand(tx, tag), verifiedSeatLand(tx, partner)
+    ]);
+    const other = remote.exists ? (0, alliance_1.checkGuild)(remote.data(), partner) : null;
+    // If both locks refer to the same contest, acceptance cannot cancel or override it.
+    if (aLock && bLock && aLock.id === bLock.id && (aLock.x !== bLock.x || aLock.y !== bLock.y || aLock.side === bLock.side))
+        throw Error('CONTEST_LOCK_INTEGRITY');
+    const contest = !!aLock && !!bLock && aLock.id === bLock.id;
+    const ctx = { tag, role: member.member.role, castle: state.buildings.CASTLE, hasHome: !!state.home, ownMembers: member.guild.members.length, otherMembers: other?.members.length ?? 0, ownFlag: !!ownLand.flag, otherFlag: !!otherLand.flag, rivalExists: !!other && !other.closed, contest };
+    return { ...pair, ctx };
+}
+exports.getAllianceDiplomacy = (0, https_1.onCall)(options, async (request) => {
+    const uid = guard(request.auth), data = object(request.data, ['partner']);
+    if (data.partner !== null && !(0, alliance_1.validTag)(data.partner))
+        throw new https_1.HttpsError('invalid-argument', 'DIPLOMACY_INVALID_PARTNER');
+    try {
+        return await scopedTransaction(uid, async (tx) => {
+            const now = Date.now(), doc = await tx.get(stateRef(uid));
+            if (requiresSync(doc))
+                throw new engine_1.GameError('SYNC_REQUIRED');
+            const player = readPlayer(doc, now), member = await charterMembership(tx, uid);
+            if (!member)
+                return { realm: currentRealm(), serverTimeMs: now, playerRevision: player.revision, membership: null, role: null, counts: null, relations: [], selected: null };
+            const board = await readDiplomacyIndex(tx, member.tag);
+            const relations = await Promise.all(Object.keys(board.partners).sort().map(async (partner) => {
+                const { pact } = await readPactPair(tx, member.tag, partner, now);
+                if (!pact)
+                    throw Error('DIPLOMACY_INDEX_INTEGRITY');
+                return (0, diplomacy_1.viewPact)(pact, member.tag, now);
+            }));
+            let selected = null;
+            if (data.partner !== null) {
+                const partner = data.partner, c = await diplomacyContext(tx, uid, player, partner, now);
+                selected = { partner, revision: c.pact?.revision ?? 0, pact: (0, diplomacy_1.viewPact)(c.pact, member.tag, now), options: (0, diplomacy_1.diplomacyOptions)(c.ctx, c.pact, c.own, c.other, now) };
+            }
+            return { realm: currentRealm(), serverTimeMs: now, playerRevision: player.revision, membership: member.tag, role: member.member.role, counts: (0, diplomacy_1.diplomacyCounts)(board, now), relations, selected };
+        });
+    }
+    catch (e) {
+        return rethrow(e);
+    }
+});
+exports.diplomacyAction = (0, https_1.onCall)(options, async (request) => {
+    const uid = guard(request.auth), data = object(request.data, ['operationId', 'command']), op = data.operationId;
+    if (typeof op !== 'string' || !/^[A-Za-z0-9_-]{16,80}$/.test(op) || /^__.*__$/.test(op))
+        throw new https_1.HttpsError('invalid-argument', 'INVALID_INPUT');
+    let cmd;
+    try {
+        cmd = (0, diplomacy_1.parseDiplomacy)(data.command);
+    }
+    catch {
+        throw new https_1.HttpsError('invalid-argument', 'DIPLOMACY_INVALID_COMMAND');
+    }
+    try {
+        return await scopedTransaction(uid, async (tx) => {
+            const now = Date.now(), ref = stateRef(uid), receipt = ref.collection('diplomacyOperations').doc(op), [doc, record] = await Promise.all([tx.get(ref), tx.get(receipt)]), key = JSON.stringify(cmd);
+            if (requiresSync(doc))
+                throw new engine_1.GameError('SYNC_REQUIRED');
+            const player = readPlayer(doc, now);
+            if (record.exists) {
+                const prior = record.data();
+                if (prior.key !== key || prior.realm !== currentRealm())
+                    throw new https_1.HttpsError('already-exists', 'OPERATION_ID_REUSED');
+                if (!(0, alliance_1.validTag)(prior.tag) || !Number.isSafeInteger(prior.revision) || prior.revision < 1)
+                    throw Error('DIPLOMACY_RECEIPT_INTEGRITY');
+                return { tag: prior.tag, partner: cmd.partner, acceptedRevision: prior.revision, replayed: true };
+            }
+            const c = await diplomacyContext(tx, uid, player, cmd.partner, now);
+            const next = (0, diplomacy_1.transitionDiplomacy)(c.ctx, c.pact, c.own, c.other, cmd, now);
+            tx.set(pactRef(c.own.tag, c.other.tag), next.pact);
+            tx.set(diplomacyIndexRef(c.own.tag), next.a);
+            tx.set(diplomacyIndexRef(c.other.tag), next.b);
+            tx.create(receipt, { key, realm: currentRealm(), tag: c.own.tag, revision: next.pact.revision, atMs: now });
+            return { tag: c.own.tag, partner: cmd.partner, acceptedRevision: next.pact.revision, replayed: false };
+        });
+    }
+    catch (e) {
+        if (e instanceof Error && e.message === 'DIPLOMACY_REVISION_CONFLICT')
+            throw new https_1.HttpsError('aborted', e.message);
+        return rethrow(e);
+    }
+});
 
 },
 "./integrity":function(module,exports,require,process){
@@ -6419,6 +6767,7 @@ function practice(state, raw, id = 'practice-local', now = state.production.atMs
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.strategyCatalog = strategyCatalog;
+const diplomacy_1 = require("./diplomacy");
 const landContests_1 = require("./landContests");
 const seatFunds_1 = require("./seatFunds");
 const regionalSeats_1 = require("./regionalSeats");
@@ -6442,7 +6791,7 @@ const rewards_1 = require("./rewards");
 const catalog_1 = require("./catalog");
 const realm_1 = require("./realm");
 /** Versioned, identical catalog for offline preview and emulator transport. */
-function strategyCatalog() { return { landContests: { sharedOnly: true, ...landContests_1.CONTEST_RULES }, regionalSeats: { sharedOnly: true, ...regionalSeats_1.SEAT_RULES, fund: seatFunds_1.FUND_RULES }, territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST, developmentTiers: worldLand_1.LAND_DEVELOP_TIERS }, wildlife: { sharedOnly: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
+function strategyCatalog() { return { diplomacy: { sharedOnly: true, kinds: diplomacy_1.PACT_KINDS, ...diplomacy_1.DIPLOMACY_RULES }, landContests: { sharedOnly: true, ...landContests_1.CONTEST_RULES }, regionalSeats: { sharedOnly: true, ...regionalSeats_1.SEAT_RULES, fund: seatFunds_1.FUND_RULES }, territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST, developmentTiers: worldLand_1.LAND_DEVELOP_TIERS }, wildlife: { sharedOnly: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
 
 },
 "./provinces":function(module,exports,require,process){
