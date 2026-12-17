@@ -24,6 +24,100 @@ exports.WEAPON_TIME_MULT = [2, 2, 4, 4];
 exports.GOLD_SHOP = { VIP_1H: 1000, VIP_8H: 6000, VIP_24H: 16000, VIP_3D: 45000, VIP_7D: 100000, VIP_30D: 400000, SHIELD_8H: 5000, SHIELD_24H: 12000, SHIELD_3D: 30000, SHIELD_7D: 65000, SPEED_BUILD_15M: 2000, SPEED_TRAIN_15M: 1500, SPEED_HEAL_15M: 1000, SPEED_RESEARCH_15M: 1800, SPEED_PROMOTE_15M: 1500, HERO_XP_BOOK: 750, FORGE_MATERIAL: 3000, REFINE_MATERIAL: 2500, SPEED_5M: 500, SPEED_15M: 1500, SPEED_30M: 3000, SPEED_1H: 6000, SPEED_2H: 12000, SPEED_8H: 48000, XP_BOOK: 600, DEVELOPMENT_MEDAL: 4000 };
 
 },
+"./kingdoms":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.RELOCATION_COOLDOWN = exports.FREE_TRANSFER_LEVEL = exports.validKingdom = exports.FIRST_KINGDOM = exports.KINGDOMS = void 0;
+exports.residenceId = residenceId;
+exports.residence = residence;
+exports.checkResidence = checkResidence;
+exports.chooseKingdom = chooseKingdom;
+exports.moveBlockers = moveBlockers;
+exports.transferResidence = transferResidence;
+exports.detachRegional = detachRegional;
+exports.kingdomCatalog = kingdomCatalog;
+exports.KINGDOMS = [{ id: 'demo-realm-1', number: 1, capacity: 500 }, { id: 'demo-realm-2', number: 2, capacity: 500 }, { id: 'demo-realm-3', number: 3, capacity: 500 }];
+exports.FIRST_KINGDOM = exports.KINGDOMS[0].id;
+const validKingdom = (v) => exports.KINGDOMS.some(k => k.id === v);
+exports.validKingdom = validKingdom;
+exports.FREE_TRANSFER_LEVEL = 5, exports.RELOCATION_COOLDOWN = 86400000;
+const int = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const fail = (reason) => { throw Error('KINGDOM_' + reason); };
+function residenceId(s) {
+    const id = s?.kingdom?.id ?? s?.home?.realm ?? exports.FIRST_KINGDOM;
+    if (!(0, exports.validKingdom)(id) || s?.home && s.home.realm !== id)
+        return fail('RESIDENCE_INTEGRITY');
+    return id;
+}
+function residence(s, now) { return s.kingdom ?? { id: residenceId(s), freeUsed: false, assignedAtMs: now, lastTransferAtMs: null, lastRelocateAtMs: null }; }
+function checkResidence(s) {
+    const id = residenceId(s), k = s.kingdom;
+    if (k === undefined)
+        return;
+    if (!k || typeof k !== 'object' || Array.isArray(k) || Object.keys(k).length !== 5 || !['id', 'freeUsed', 'assignedAtMs', 'lastTransferAtMs', 'lastRelocateAtMs'].every(x => Object.hasOwn(k, x)) || k.id !== id || typeof k.freeUsed !== 'boolean' || !int(k.assignedAtMs) || !(k.lastTransferAtMs === null || int(k.lastTransferAtMs) && k.lastTransferAtMs >= k.assignedAtMs) || !(k.lastRelocateAtMs === null || int(k.lastRelocateAtMs) && k.lastRelocateAtMs >= k.assignedAtMs) || k.freeUsed !== (k.lastTransferAtMs !== null))
+        return fail('RESIDENCE_INTEGRITY');
+}
+function chooseKingdom(counts) {
+    for (const k of exports.KINGDOMS) {
+        const n = counts[k.id];
+        if (!int(n))
+            return fail('POPULATION_INTEGRITY');
+        if (n < k.capacity)
+            return k.id;
+    }
+    return fail('CAPACITY');
+}
+function moveBlockers(s, member, palaceEnrolled, now, kind) {
+    const r = residence(s, now), out = [];
+    if (!s.home)
+        out.push('JOIN_WORLD_REQUIRED');
+    if (s.jobs.length || s.frontier?.active || s.trials?.active || (s.extraExpeditions?.length ?? 0) || s.expedition)
+        out.push('KINGDOM_ACTIVE_WORK');
+    if (kind === 'TRANSFER') {
+        if (s.buildings.CASTLE !== exports.FREE_TRANSFER_LEVEL || r.freeUsed)
+            out.push('KINGDOM_FREE_TRANSFER_UNAVAILABLE');
+        if (member)
+            out.push('KINGDOM_ALLIANCE_MEMBER');
+        if (palaceEnrolled)
+            out.push('KINGDOM_PALACE_ENROLLED');
+        if (s.exchange?.open.length)
+            out.push('KINGDOM_ESCROW_OPEN');
+        if (Object.values(s.frontier?.regions ?? {}).some(r => r.earned.some(e => !e.claimed)) || Object.values(s.province?.entries ?? {}).some(e => e.claimedAtMs === null) || Object.entries(s.activities?.occasions?.earned ?? {}).some(([k, v]) => v > (s.activities?.occasions?.claimed[k] ?? 0)))
+            out.push('KINGDOM_UNCLAIMED_REWARDS');
+    }
+    else if (r.lastRelocateAtMs !== null && now < r.lastRelocateAtMs + exports.RELOCATION_COOLDOWN)
+        out.push('KINGDOM_RELOCATE_COOLDOWN');
+    return out;
+}
+function transferResidence(s, to, now) {
+    const prior = residence(s, now);
+    if (prior.id === to || !(0, exports.validKingdom)(to))
+        return fail('DESTINATION');
+    if (s.buildings.CASTLE !== exports.FREE_TRANSFER_LEVEL || prior.freeUsed)
+        return fail('FREE_TRANSFER_UNAVAILABLE');
+    return { ...prior, id: to, freeUsed: true, lastTransferAtMs: now, lastRelocateAtMs: null };
+}
+// A kingdom's infrastructure and cooperative records remain attached to the source kingdom.
+// Portable city, inventory, heroes, troops, research, cumulative activities and personal claims remain.
+function detachRegional(s) {
+    const bound = { ...(s.frontier ? { frontier: s.frontier } : {}), ...(s.logistics ? { logistics: s.logistics } : {}), ...(s.province ? { province: s.province } : {}), ...(s.activities?.allianceCharter ? { allianceCharter: s.activities.allianceCharter } : {}), ...(s.activities?.occasions ? { occasions: s.activities.occasions } : {}), ...(s.palacePrizes ? { palacePrizes: s.palacePrizes } : {}) };
+    delete s.frontier;
+    delete s.logistics;
+    delete s.province;
+    if (s.activities) {
+        delete s.activities.allianceCharter;
+        delete s.activities.occasions;
+    }
+    delete s.palacePrizes;
+    // Route/mission history references the previous map and is archived, not interpreted in the new one.
+    const journeys = { ...(s.expeditionHistory ? { expeditionHistory: s.expeditionHistory } : {}), ...(s.lastExpedition ? { lastExpedition: s.lastExpedition } : {}) };
+    delete s.expeditionHistory;
+    delete s.lastExpedition;
+    return { ...bound, ...journeys };
+}
+function kingdomCatalog() { return { kingdoms: exports.KINGDOMS, regionsPerKingdom: 16, freeTransferCastle: exports.FREE_TRANSFER_LEVEL, freeTransferUses: 1, relocationCooldownMs: exports.RELOCATION_COOLDOWN, paidTransferEnabled: false }; }
+
+},
 "./exchange":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -517,11 +611,11 @@ exports.cargoBonus = cargoBonus;
 function roadLevels(s) { if (!s.home)
     return 0; const region = (0, exports.regionAt)(s.home.x, s.home.y); return Object.entries(s.province?.entries ?? {}).filter(([k, v]) => /^ROADS_V1:[1-4]$/.test(k) && v.region === region && v.claimedAtMs !== null).length; }
 function routeProfile(s, x, y) { return { version: 1, homeLevel: (0, exports.homeLevel)(s), stationLevel: (0, exports.station)(s, (0, exports.regionAt)(x, y)).level, roadLevels: roadLevels(s) }; }
-function validRouteProfile(s, p, x, y) {
+function validRouteProfile(s, p, x, y, historical = false) {
     if (!p || typeof p !== 'object' || Array.isArray(p) || Object.keys(p).length !== 4)
         return false;
     const a = p, cur = routeProfile(s, x, y);
-    return a.version === 1 && ['homeLevel', 'stationLevel', 'roadLevels'].every(k => Number.isInteger(a[k]) && a[k] >= 0 && a[k] <= cur[k] && a[k] <= 4);
+    return a.version === 1 && ['homeLevel', 'stationLevel', 'roadLevels'].every(k => Number.isInteger(a[k]) && a[k] >= 0 && (historical && k !== 'stationLevel' || a[k] <= cur[k]) && a[k] <= 4);
 }
 function recordDelivery(s, x, y, resource, amount) {
     if (amount <= 0)
@@ -603,6 +697,7 @@ exports.playerResourceSite = playerResourceSite;
 exports.activeExpeditions = activeExpeditions;
 exports.caravanCapacity = caravanCapacity;
 exports.caravanFleetView = caravanFleetView;
+const kingdoms_1 = require("./kingdoms");
 // Original fictional world, isolated emulator only. All positions are game coordinates.
 const logistics_1 = require("./logistics");
 exports.WORLD_SIZE = 1000, exports.CHUNK_SIZE = 32, exports.CHUNK_COUNT = Math.ceil(exports.WORLD_SIZE / exports.CHUNK_SIZE);
@@ -636,7 +731,7 @@ function reserved(x, y) { return nodes(Math.floor(x / 32), Math.floor(y / 32)).s
 function candidate(seed, i) { const k = ((seed >>> 0) + i * 7919) % 1000000; return { x: k % 1000, y: Math.floor(k / 1000) }; }
 const distance = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
 exports.distance = distance;
-function expeditionQuote(home, id, range = 64) { const n = nodeById(id); if (!n || home.realm !== exports.REALM || !(0, exports.validCoord)(home.x) || !(0, exports.validCoord)(home.y) || (0, exports.distance)(home, n) > range)
+function expeditionQuote(home, id, range = 64) { const n = nodeById(id); if (!n || !(0, kingdoms_1.validKingdom)(home.realm) || !(0, exports.validCoord)(home.x) || !(0, exports.validCoord)(home.y) || (0, exports.distance)(home, n) > range)
     return undefined; const travelMs = Math.max(1, (0, exports.distance)(home, n)) * 10000; return { node: n, travelMs, roundTripMs: 2 * travelMs + 60000 }; }
 // Civilian caravan profiles. Classic trips retain their original amounts and deadlines.
 // All quantities, prices and time are determined by the shared game engine.
@@ -2800,6 +2895,7 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const kingdoms_1 = require("./kingdoms");
 const exchange_1 = require("./exchange");
 const palaceCampaign_1 = require("./palaceCampaign");
 const frontier_1 = require("./frontier");
@@ -3055,6 +3151,14 @@ function settle(state, now) { if (!state.jobs.some(j => j.endsAtMs <= now) && !(
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).length === names.length + 1 && ['type', ...names].every(k => Object.hasOwn(a, k)), 'INVALID_ACTION_FIELDS'); }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'TRANSFER_KINGDOM':
+        fields(a, ['destination']);
+        need((0, kingdoms_1.validKingdom)(a.destination), 'KINGDOM_DESTINATION');
+        break;
+    case 'RELOCATE_CITY':
+        fields(a, ['x', 'y']);
+        need(int(a.x, 0, 999) && int(a.y, 0, 999), 'KINGDOM_DESTINATION');
+        break;
     case 'POST_EXCHANGE':
         fields(a, ['give', 'tier']);
         need((0, exchange_1.validExchangeResource)(a.give) && int(a.tier, 1, 4), 'INVALID_EXCHANGE');
@@ -3356,6 +3460,8 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
     now = Math.max(now, s.production.atMs);
     const balanceBefore = { ...s.resources };
     switch (a.type) {
+        case 'TRANSFER_KINGDOM':
+        case 'RELOCATE_CITY': throw new GameError('KINGDOM_SHARED_ONLY');
         case 'START_FRONTIER':
             civicAction(() => { s.jobs.push((0, frontier_1.startFrontier)(s, a.region, a.tier, a.slot, id, now)); });
             break;
@@ -3995,6 +4101,7 @@ function administrationView(state, now) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.strategyCatalog = strategyCatalog;
+const kingdoms_1 = require("./kingdoms");
 const exchange_1 = require("./exchange");
 const palaceCampaign_1 = require("./palaceCampaign");
 const allianceCharters_1 = require("./allianceCharters");
@@ -4012,7 +4119,7 @@ const rewards_1 = require("./rewards");
 const catalog_1 = require("./catalog");
 const realm_1 = require("./realm");
 /** Versioned, identical catalog for offline preview and emulator transport. */
-function strategyCatalog() { return { ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
+function strategyCatalog() { return { kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
