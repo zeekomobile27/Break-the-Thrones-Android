@@ -138,6 +138,7 @@ exports.recordWeekly = recordWeekly;
 exports.freshActivities = freshActivities;
 exports.count = count;
 exports.goals = goals;
+const allianceCharters_1 = require("./allianceCharters");
 const occasions_1 = require("./occasions");
 const daily_1 = require("./daily");
 const season_1 = require("./season");
@@ -179,8 +180,263 @@ function count(a, key, n, now) { a.counts[key] = Math.min(Number.MAX_SAFE_INTEGE
     (0, season_1.recordSeason)(a, key, n, now);
     (0, daily_1.recordDaily)(a, key, n, now);
     (0, occasions_1.recordOccasion)(a, key, n, now);
+    (0, allianceCharters_1.recordCharter)(a, key, n, now);
 } }
 function goals(a) { return Object.entries(exports.GOALS).map(([id, g]) => ({ id, ...g, progress: a.counts[g.counter] ?? 0, claimed: a.claimed.includes(id) })); }
+
+},
+"./allianceCharters":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.emptyPrestige = exports.membershipEpoch = exports.charterTargets = exports.charterKey = exports.charterStart = exports.charterWeek = exports.CHARTER_PAGE_SIZE = exports.CHARTER_ROUND_LIMIT = exports.CHARTER_WEEK_MS = exports.charterTemplate = exports.ALLIANCE_CHARTERS = void 0;
+exports.validCharterCursor = validCharterCursor;
+exports.checkRound = checkRound;
+exports.checkTicket = checkTicket;
+exports.checkCharterActive = checkCharterActive;
+exports.recordCharter = recordCharter;
+exports.openCharter = openCharter;
+exports.enrollCharter = enrollCharter;
+exports.reportCharter = reportCharter;
+exports.claimCharter = claimCharter;
+exports.charterRoundView = charterRoundView;
+exports.parseCharterCommand = parseCharterCommand;
+exports.charterHonors = charterHonors;
+exports.markCharterHonor = markCharterHonor;
+exports.checkPrestige = checkPrestige;
+exports.prestigeCrossing = prestigeCrossing;
+exports.awardPrestige = awardPrestige;
+exports.prestigeView = prestigeView;
+const gift = (wheat, iron, gold, items) => ({ resources: { wheat, iron, gold }, items });
+const phase = (requires, reward) => ({ requires, reward });
+exports.ALLIANCE_CHARTERS = [
+    { id: 'BUILDERS_OATH_V1', castle: 1, realm: 1, projectLevel: 1, prestigeRequired: 0, stages: [phase({ build: 1, collect: 500 }, gift(900, 700, 200, { SPEED_BUILD_15M: 1 })), phase({ build: 3, collect: 2500 }, gift(2400, 1900, 600, { SPEED_BUILD_15M: 2 })), phase({ build: 6, collect: 8000 }, gift(5100, 4300, 1300, { FORGE_MATERIAL: 2 }))] },
+    { id: 'GRAIN_PACT_V1', castle: 1, realm: 1, projectLevel: 1, prestigeRequired: 0, stages: [phase({ collect: 1000, build: 1 }, gift(700, 900, 250, { SPEED_5M: 2 })), phase({ collect: 5000, build: 3 }, gift(2200, 2600, 650, { SPEED_30M: 1 })), phase({ collect: 16000, build: 5 }, gift(4800, 5200, 1500, { REFINE_MATERIAL: 2 }))] },
+    { id: 'CARAVAN_LEAGUE_V1', castle: 2, realm: 5, projectLevel: 2, prestigeRequired: 1, stages: [phase({ explore: 1, collect: 1500 }, gift(1100, 900, 350, { FORGE_MATERIAL: 1 })), phase({ explore: 4, collect: 7000 }, gift(2900, 2400, 1000, { SPEED_30M: 2 })), phase({ explore: 9, collect: 20000 }, gift(6000, 5200, 2300, { REFINE_MATERIAL: 3 }))] },
+    { id: 'ARCHIVISTS_PACT_V1', castle: 3, realm: 10, projectLevel: 3, prestigeRequired: 3, stages: [phase({ research: 1, hero: 1 }, gift(1000, 1100, 400, { HERO_XP_BOOK: 2 })), phase({ research: 4, hero: 3 }, gift(2900, 3100, 1000, { SPEED_RESEARCH_15M: 2 })), phase({ research: 8, hero: 6 }, gift(6000, 6300, 2200, { REFINE_MATERIAL: 3 }))] },
+    { id: 'GUARDIANS_OATH_V1', castle: 4, realm: 15, projectLevel: 4, prestigeRequired: 5, stages: [phase({ train: 100, promote: 20 }, gift(1400, 900, 350, { SPEED_TRAIN_15M: 1 })), phase({ train: 350, promote: 100 }, gift(3600, 2600, 950, { SPEED_PROMOTE_15M: 2 })), phase({ train: 900, promote: 300 }, gift(7800, 5700, 2100, { DEVELOPMENT_MEDAL: 1 }))] },
+];
+const charterTemplate = (x) => exports.ALLIANCE_CHARTERS.find(t => t.id === x);
+exports.charterTemplate = charterTemplate;
+exports.CHARTER_WEEK_MS = 604800000, exports.CHARTER_ROUND_LIMIT = 100, exports.CHARTER_PAGE_SIZE = 8;
+const SHIFT = 259200000;
+const int = (x, min = 0, max = Number.MAX_SAFE_INTEGER) => typeof x === 'number' && Number.isSafeInteger(x) && x >= min && x <= max;
+const plain = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const exact = (x, fields) => plain(x) && Object.keys(x).length === fields.length && fields.every(k => Object.hasOwn(x, k));
+const tagValid = (x) => typeof x === 'string' && /^[A-Z][A-Z0-9]{2,7}$/.test(x);
+const fail = (reason) => { throw Error('CHARTER_' + reason); };
+const charterWeek = (now) => Math.floor((now + SHIFT) / exports.CHARTER_WEEK_MS);
+exports.charterWeek = charterWeek;
+const charterStart = (week) => week * exports.CHARTER_WEEK_MS - SHIFT;
+exports.charterStart = charterStart;
+const weekValid = (week) => int(week, 1, Math.floor((Number.MAX_SAFE_INTEGER - exports.CHARTER_WEEK_MS) / exports.CHARTER_WEEK_MS));
+const charterKey = (week) => String(week).padStart(10, '0');
+exports.charterKey = charterKey;
+function validCharterCursor(x) { return typeof x === 'string' && /^\d{10}$/.test(x) && weekValid(Number(x)); }
+const charterTargets = (size) => size >= 20 ? [5, 10, 15] : size >= 8 ? [3, 5, 8] : [2, 3, 5];
+exports.charterTargets = charterTargets;
+const epochValid = (x) => typeof x === 'string' && /^\d{1,16}:\d{1,16}$/.test(x) && x.split(':').every(n => int(Number(n)));
+const membershipEpoch = (m) => m.joinedAtMs + ':' + (m.joinedRevision ?? 0);
+exports.membershipEpoch = membershipEpoch;
+function checkRound(raw, tag, week) {
+    if (!exact(raw, ['tag', 'week', 'route', 'openedAtMs', 'openedWith', 'participants', 'tiers', 'revision']) || !tagValid(tag) || raw.tag !== tag || !weekValid(week) || raw.week !== week || !(0, exports.charterTemplate)(raw.route) || !int(raw.openedAtMs, (0, exports.charterStart)(week), (0, exports.charterStart)(week + 1) - 1) || !int(raw.openedWith, 1, 50) || !int(raw.participants, 0, exports.CHARTER_ROUND_LIMIT) || !Array.isArray(raw.tiers) || raw.tiers.length !== 3 || !int(raw.revision, 1 + raw.participants, 1 + raw.participants * 4))
+        return fail('ROUND_INTEGRITY');
+    let upper = raw.participants;
+    for (const n of raw.tiers) {
+        if (!int(n, 0, upper))
+            return fail('ROUND_INTEGRITY');
+        upper = n;
+    }
+    if (raw.revision < 1 + raw.participants + raw.tiers[0] || raw.revision > 1 + raw.participants + raw.tiers.reduce((a, b) => a + b, 0))
+        return fail('ROUND_INTEGRITY');
+    return raw;
+}
+function checkTicket(raw, r) {
+    if (!exact(raw, ['tag', 'week', 'route', 'epoch', 'joinedAtMs', 'reported', 'claimed']) || raw.tag !== r.tag || raw.week !== r.week || raw.route !== r.route || !epochValid(raw.epoch) || !int(raw.joinedAtMs, r.openedAtMs, (0, exports.charterStart)(r.week + 1) - 1) || Number(raw.epoch.split(':')[0]) > raw.joinedAtMs || !int(raw.reported, 0, 3) || !int(raw.claimed, 0, raw.reported) || r.participants < 1 || r.tiers.slice(0, raw.reported).some(n => n < 1) || r.tiers.slice(0, raw.claimed).some((n, i) => n < (0, exports.charterTargets)(r.openedWith)[i]))
+        return fail('TICKET_INTEGRITY');
+    return raw;
+}
+const reached = (route, p) => (0, exports.charterTemplate)(route).stages.filter(st => Object.entries(st.requires).every(([k, n]) => (p[k] ?? 0) >= n)).length;
+function checkCharterActive(a) {
+    const x = a?.allianceCharter;
+    if (x === undefined)
+        return;
+    if (!exact(x, ['tag', 'week', 'route', 'epoch', 'joinedAtMs', 'progress', 'achieved']) || !tagValid(x.tag) || !weekValid(x.week) || !(0, exports.charterTemplate)(x.route) || !epochValid(x.epoch) || !int(x.joinedAtMs, (0, exports.charterStart)(x.week), (0, exports.charterStart)(x.week + 1) - 1) || Number(x.epoch.split(':')[0]) > x.joinedAtMs || !plain(x.progress) || !int(x.achieved, 0, 3))
+        return fail('ACTIVE_INTEGRITY');
+    const cap = (0, exports.charterTemplate)(x.route).stages[2].requires;
+    for (const [k, n] of Object.entries(x.progress))
+        if (!Object.hasOwn(cap, k) || !int(n, 1, cap[k]) || n > (a?.counts[k] ?? 0))
+            return fail('ACTIVE_INTEGRITY');
+    if (reached(x.route, x.progress) !== x.achieved)
+        return fail('ACTIVE_INTEGRITY');
+    return x;
+}
+function recordCharter(a, k, n, at) {
+    const e = a.allianceCharter;
+    if (!e || at < e.joinedAtMs || at >= (0, exports.charterStart)(e.week + 1) || !int(n, 1))
+        return;
+    const cap = (0, exports.charterTemplate)(e.route).stages[2].requires[k];
+    if (cap === undefined)
+        return;
+    e.progress[k] = Math.min(cap, (e.progress[k] ?? 0) + Math.min(cap, n));
+    e.achieved = reached(e.route, e.progress);
+}
+function openCharter(tag, week, route, now, size, member, castle, realm, projectLevel, prestige) {
+    const t = (0, exports.charterTemplate)(route);
+    if (!t || !weekValid(week) || (0, exports.charterWeek)(now) !== week)
+        return fail('WINDOW_CHANGED');
+    if (!['LEADER', 'OFFICER'].includes(member.role))
+        return fail('FORBIDDEN');
+    if (castle < t.castle || realm < t.realm || projectLevel < t.projectLevel || !int(prestige, t.prestigeRequired))
+        return fail('LOCKED');
+    return checkRound({ tag, week, route, openedAtMs: now, openedWith: size, participants: 0, tiers: [0, 0, 0], revision: 1 }, tag, week);
+}
+function enrollCharter(s, r, member, now) {
+    checkRound(r, r.tag, r.week);
+    const t = (0, exports.charterTemplate)(r.route);
+    if ((0, exports.charterWeek)(now) !== r.week || now < r.openedAtMs)
+        return fail('WINDOW_CHANGED');
+    if (!s.home)
+        return fail('WORLD_REQUIRED');
+    if (s.buildings.CASTLE < t.castle)
+        return fail('LOCKED');
+    if (checkCharterActive(s.activities)?.week === r.week)
+        return fail('ALREADY_ENROLLED');
+    if (r.participants >= exports.CHARTER_ROUND_LIMIT)
+        return fail('ROUND_FULL');
+    const active = { tag: r.tag, week: r.week, route: r.route, epoch: (0, exports.membershipEpoch)(member), joinedAtMs: now, progress: {}, achieved: 0 };
+    const next = checkRound({ ...r, participants: r.participants + 1, revision: r.revision + 1 }, r.tag, r.week);
+    const ticket = { tag: r.tag, week: r.week, route: r.route, epoch: active.epoch, joinedAtMs: now, reported: 0, claimed: 0 };
+    return { active, ticket: checkTicket(ticket, next), round: next };
+}
+function reportCharter(r, ticket, active, member) {
+    checkRound(r, r.tag, r.week);
+    checkTicket(ticket, r);
+    if (active.tag !== ticket.tag || active.week !== ticket.week || active.route !== ticket.route || active.epoch !== ticket.epoch || active.joinedAtMs !== ticket.joinedAtMs || (0, exports.membershipEpoch)(member) !== ticket.epoch)
+        return fail('MEMBERSHIP_CHANGED');
+    if (!int(active.achieved, ticket.reported, 3) || reached(active.route, active.progress) !== active.achieved)
+        return fail('ACTIVE_INTEGRITY');
+    if (active.achieved === ticket.reported)
+        return { round: r, ticket, changed: false };
+    const next = structuredClone(r);
+    for (let i = ticket.reported; i < active.achieved; i++)
+        next.tiers[i]++;
+    next.revision++;
+    checkRound(next, next.tag, next.week);
+    return { round: next, ticket: checkTicket({ ...ticket, reported: active.achieved }, next), changed: true };
+}
+function claimCharter(r, ticket, tier) {
+    checkRound(r, r.tag, r.week);
+    checkTicket(ticket, r);
+    if (!int(tier, 1, 3) || tier !== ticket.claimed + 1 || tier > ticket.reported || r.tiers[tier - 1] < (0, exports.charterTargets)(r.openedWith)[tier - 1])
+        return fail('REWARD_UNAVAILABLE');
+    return { ticket: checkTicket({ ...ticket, claimed: tier }, r), reward: (0, exports.charterTemplate)(r.route).stages[tier - 1].reward };
+}
+function charterRoundView(r, ticket) {
+    checkRound(r, r.tag, r.week);
+    if (ticket)
+        checkTicket(ticket, r);
+    const targets = (0, exports.charterTargets)(r.openedWith), t = (0, exports.charterTemplate)(r.route);
+    return { ...r, endAtMs: (0, exports.charterStart)(r.week + 1), targets, stages: t.stages.map((s, i) => ({ ...s, tier: i + 1, contributors: r.tiers[i], target: targets[i], complete: r.tiers[i] >= targets[i], reported: (ticket?.reported ?? 0) > i, claimed: (ticket?.claimed ?? 0) > i, canClaim: ticket !== null && ticket.claimed === i && ticket.reported > i && r.tiers[i] >= targets[i] })) };
+}
+function parseCharterCommand(raw) {
+    if (!plain(raw) || !weekValid(raw.week))
+        return fail('INVALID_COMMAND');
+    switch (raw.type) {
+        case 'OPEN':
+            if (exact(raw, ['type', 'tag', 'week', 'route', 'guildRevision']) && tagValid(raw.tag) && (0, exports.charterTemplate)(raw.route) && int(raw.guildRevision, 1))
+                return raw;
+            break;
+        case 'ENROLL':
+            if (exact(raw, ['type', 'tag', 'week', 'route']) && tagValid(raw.tag) && (0, exports.charterTemplate)(raw.route))
+                return raw;
+            break;
+        case 'REPORT':
+            if (exact(raw, ['type', 'week']))
+                return raw;
+            break;
+        case 'CLAIM':
+            if (exact(raw, ['type', 'week', 'tier']) && int(raw.tier, 1, 3))
+                return raw;
+            break;
+    }
+    return fail('INVALID_COMMAND');
+}
+function charterHonors(a) {
+    const h = a?.charterHonors;
+    if (h === undefined)
+        return { claims: 0, finished: 0, breadth: 0 };
+    if (!exact(h, ['routes']) || !plain(h.routes) || Object.keys(h.routes).length > exports.ALLIANCE_CHARTERS.length)
+        return fail('HONORS_INTEGRITY');
+    let claims = 0, finished = 0, breadth = 0;
+    const required = {};
+    for (const [route, row] of Object.entries(h.routes)) {
+        const t = (0, exports.charterTemplate)(route);
+        if (!t || !exact(row, ['claims', 'finished']) || !int(row.claims, 1) || !int(row.finished, 0, Math.floor(Number(row.claims) / 3)))
+            return fail('HONORS_INTEGRITY');
+        // Every completed charter consumed the final stage's real activity; every remaining claim consumed at least first-stage activity.
+        const first = t.stages[0].requires, last = t.stages[2].requires;
+        const partial = Math.ceil((row.claims - 3 * row.finished) / 2);
+        for (const [k, v] of Object.entries(last)) {
+            const key = k;
+            required[key] = (required[key] ?? 0) + row.finished * v + partial * (first[key] ?? 0);
+        }
+        claims += row.claims;
+        finished += row.finished;
+        if (row.finished > 0)
+            breadth++;
+    }
+    if (!int(claims) || !int(finished) || Object.entries(required).some(([k, v]) => !int(v) || v > (a?.counts[k] ?? 0)))
+        return fail('HONORS_INTEGRITY');
+    return { claims, finished, breadth };
+}
+function markCharterHonor(a, route, tier) {
+    if (!(0, exports.charterTemplate)(route) || !int(tier, 1, 3))
+        return fail('HONORS_INTEGRITY');
+    charterHonors(a);
+    const ledger = a.charterHonors ?? (a.charterHonors = { routes: {} }), row = ledger.routes[route] ?? (ledger.routes[route] = { claims: 0, finished: 0 });
+    row.claims++;
+    if (tier === 3)
+        row.finished++;
+    charterHonors(a);
+}
+const emptyPrestige = (tag) => ({ tag, revision: 0, stages: 0, finished: 0, routes: {} });
+exports.emptyPrestige = emptyPrestige;
+function checkPrestige(raw, tag) {
+    if (!exact(raw, ['tag', 'revision', 'stages', 'finished', 'routes']) || !tagValid(tag) || raw.tag !== tag || !int(raw.stages) || !int(raw.finished, 0, Math.floor(raw.stages / 3)) || !int(raw.revision, Math.ceil(raw.stages / 3), raw.stages) || !plain(raw.routes) || Object.keys(raw.routes).length > exports.ALLIANCE_CHARTERS.length)
+        return fail('PRESTIGE_INTEGRITY');
+    let stages = 0, finished = 0;
+    for (const [route, v] of Object.entries(raw.routes)) {
+        if (!(0, exports.charterTemplate)(route) || !exact(v, ['stages', 'finished']) || !int(v.stages, 1) || !int(v.finished, 0, Math.floor(v.stages / 3)))
+            return fail('PRESTIGE_INTEGRITY');
+        stages += v.stages;
+        finished += v.finished;
+    }
+    if (stages !== raw.stages || finished !== raw.finished)
+        return fail('PRESTIGE_INTEGRITY');
+    return raw;
+}
+function prestigeCrossing(old, next) {
+    checkRound(old, old.tag, old.week);
+    checkRound(next, old.tag, old.week);
+    if (old.route !== next.route || old.openedAtMs !== next.openedAtMs || old.openedWith !== next.openedWith || old.participants !== next.participants || next.revision < old.revision || next.tiers.some((n, i) => n < old.tiers[i] || n > old.tiers[i] + 1))
+        return fail('PRESTIGE_INTEGRITY');
+    const targets = (0, exports.charterTargets)(old.openedWith), crossed = next.tiers.map((n, i) => old.tiers[i] < targets[i] && n >= targets[i]);
+    return { stages: crossed.filter(Boolean).length, finished: crossed[2] ? 1 : 0 };
+}
+function awardPrestige(ledger, old, next) {
+    checkPrestige(ledger, old.tag);
+    const delta = prestigeCrossing(old, next);
+    if (delta.stages === 0)
+        return { ledger, changed: false };
+    const p = structuredClone(ledger), route = p.routes[old.route] ?? (p.routes[old.route] = { stages: 0, finished: 0 });
+    p.revision++;
+    p.stages += delta.stages;
+    p.finished += delta.finished;
+    route.stages += delta.stages;
+    route.finished += delta.finished;
+    return { ledger: checkPrestige(p, p.tag), changed: true };
+}
+function prestigeView(p) { checkPrestige(p, p.tag); const level = Math.min(10, 1 + Math.floor(p.stages / 3)); return { ...p, level, nextLevelStages: level === 10 ? null : level * 3, breadth: Object.values(p.routes).filter(r => r.finished > 0).length }; }
 
 },
 "./occasions":function(module,exports,require){
@@ -1490,6 +1746,7 @@ exports.TITLES = void 0;
 exports.courtRewards = courtRewards;
 exports.titleView = titleView;
 exports.isTitle = isTitle;
+const allianceCharters_1 = require("./allianceCharters");
 const occasions_1 = require("./occasions");
 const daily_1 = require("./daily");
 const trials_1 = require("./trials");
@@ -1561,11 +1818,12 @@ exports.TITLES = [
     { id: 'CIVIC_STEWARD', metric: 'HERITAGE', target: 14 }, { id: 'ACADEMIC', metric: 'ACADEMY', target: 25 },
     { id: 'CURATOR', metric: 'SKINS', target: 3 }, { id: 'CHRONICLER', metric: 'CHAPTERS', target: 6 },
     { id: 'SOVEREIGN', metric: 'CASTLE', target: 30 }, { id: 'LEGACY', metric: 'CHAPTERS', target: 9 },
-    { id: 'ROYAL_HOST', metric: 'OCCASION_STAGES', target: 9 }, { id: 'FESTIVAL_STEWARD', metric: 'OCCASION_COMPLETED', target: 6 }, { id: 'CROWN_DIPLOMAT', metric: 'OCCASION_BREADTH', target: 6 }
+    { id: 'ROYAL_HOST', metric: 'OCCASION_STAGES', target: 9 }, { id: 'FESTIVAL_STEWARD', metric: 'OCCASION_COMPLETED', target: 6 }, { id: 'CROWN_DIPLOMAT', metric: 'OCCASION_BREADTH', target: 6 },
+    { id: 'PACT_STEWARD', metric: 'PACT_CLAIMS', target: 9 }, { id: 'ALLIANCE_LEGATE', metric: 'PACT_FINISHED', target: 5 }, { id: 'ROYAL_ENVOY', metric: 'PACT_BREADTH', target: 5 }
 ];
 function titleView(s) {
-    const counts = s.activities?.counts ?? {}, honors = (0, occasions_1.occasionHonors)(s.activities);
-    const metrics = { OCCASION_STAGES: honors.stages, OCCASION_COMPLETED: honors.completed, OCCASION_BREADTH: honors.breadth, CASTLE: s.buildings.CASTLE, BUILD: counts.build ?? 0, RESEARCH: counts.research ?? 0, DELIVERY: Object.values(s.civic?.deliveries ?? {}).reduce((n, d) => n + (d.completed ?? (d.status === 'CLAIMED' ? 1 : 0)), 0), EXPLORE: counts.explore ?? 0, HERO: counts.hero ?? 0, HERITAGE: (0, heritage_1.basicHeritageTotal)(s), ACADEMY: Object.values(s.academy ?? {}).reduce((n, v) => n + v, 0), SKINS: s.skins.filter(k => k !== 'DEFAULT').length, CHAPTERS: (s.royalChapters ?? []).length };
+    const counts = s.activities?.counts ?? {}, honors = (0, occasions_1.occasionHonors)(s.activities), pacts = (0, allianceCharters_1.charterHonors)(s.activities);
+    const metrics = { PACT_CLAIMS: pacts.claims, PACT_FINISHED: pacts.finished, PACT_BREADTH: pacts.breadth, OCCASION_STAGES: honors.stages, OCCASION_COMPLETED: honors.completed, OCCASION_BREADTH: honors.breadth, CASTLE: s.buildings.CASTLE, BUILD: counts.build ?? 0, RESEARCH: counts.research ?? 0, DELIVERY: Object.values(s.civic?.deliveries ?? {}).reduce((n, d) => n + (d.completed ?? (d.status === 'CLAIMED' ? 1 : 0)), 0), EXPLORE: counts.explore ?? 0, HERO: counts.hero ?? 0, HERITAGE: (0, heritage_1.basicHeritageTotal)(s), ACADEMY: Object.values(s.academy ?? {}).reduce((n, v) => n + v, 0), SKINS: s.skins.filter(k => k !== 'DEFAULT').length, CHAPTERS: (s.royalChapters ?? []).length };
     const entries = exports.TITLES.map(t => ({ ...t, progress: metrics[t.metric], unlocked: metrics[t.metric] >= t.target }));
     const selected = entries.some(t => t.id === s.royalTitle && t.unlocked) ? s.royalTitle : 'NONE';
     return { selected, entries, unlocked: entries.filter(t => t.unlocked).length };
@@ -1981,6 +2239,7 @@ exports.quote = quote;
 exports.recordTreasury = recordTreasury;
 exports.settle = settle;
 exports.parseAction = parseAction;
+exports.grantGift = grantGift;
 exports.applyProvinceCommand = applyProvinceCommand;
 exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
@@ -3100,6 +3359,7 @@ function administrationView(state, now) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.strategyCatalog = strategyCatalog;
+const allianceCharters_1 = require("./allianceCharters");
 const occasions_1 = require("./occasions");
 const provinces_1 = require("./provinces");
 const daily_1 = require("./daily");
@@ -3112,7 +3372,7 @@ const rewards_1 = require("./rewards");
 const catalog_1 = require("./catalog");
 const realm_1 = require("./realm");
 /** Versioned, identical catalog for offline preview and emulator transport. */
-function strategyCatalog() { return { ruleset: catalog_1.RULESET, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
+function strategyCatalog() { return { ruleset: catalog_1.RULESET, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
