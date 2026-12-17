@@ -51,6 +51,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var world: SharedSectorSnapshot? = null
     private var worldPose: WorldCameraPose? = null
     private var worldProvinceBorders=false
+    private var worldLandSelection=false
     private val sectorPages = mutableListOf<String?>()
     private var showTripHistory = false
     private var kingdomSection = 0
@@ -114,7 +115,11 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (!BuildConfig.BTT_OFFLINE_PREVIEW) { finish(); return }
         LanguageManager.init(this)
         slot = if (savedInstanceState?.getString("slot") == "B") "B" else "A"
-        tab = savedInstanceState?.getInt("tab")?.coerceIn(0, 8) ?: if (intent.getBooleanExtra("openPalace",false)) 7 else if (intent.getBooleanExtra("openExchange",false) || intent.getBooleanExtra("openCharters",false)) 8 else 0
+        tab = savedInstanceState?.getInt("tab")?.coerceIn(0, 8) ?: if (intent.getBooleanExtra("openWorld",false)) 6 else if (intent.getBooleanExtra("openPalace",false)) 7 else if (intent.getBooleanExtra("openExchange",false) || intent.getBooleanExtra("openCharters",false)) 8 else 0
+        if(tab==6&&intent.getBooleanExtra("openWorld",false)){
+            val x=intent.getIntExtra("tileX",-1);val y=intent.getIntExtra("tileY",-1)
+            if(x in 0..999 && y in 0..999){sectorChoice=SectorRequest(x/32,y/32);worldPose=WorldCameraPose(x.toFloat(),y.toFloat(),2f);worldLandSelection=true}
+        }
         kingdomSection = savedInstanceState?.getInt("kingdomSection")?.coerceIn(0,6) ?: 0
         greetedTerm = savedInstanceState?.getString("greetedTerm")
         charterSection = savedInstanceState?.getInt("charterSection")?.coerceIn(0,4) ?: if (intent.getBooleanExtra("openExchange",false)) 4 else 0
@@ -228,6 +233,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "EXPEDITION_ACTIVE" -> t("جميع خانات القوافل مشغولة.", "All caravan slots are occupied.")
             reason == "EXPEDITION_SITE_BUSY" -> t("لديك قافلة في هذا الموقع.", "Your caravan already occupies this site.")
             reason == "CARAVAN_REQUIREMENTS" -> t("متطلبات القافلة غير مكتملة.", "Caravan requirements not met.")
+            reason.startsWith("LAND_") || reason.startsWith("WILD_") || reason=="WORLD_RESOURCE_RETIRED" -> fieldReason(reason)
             reason == "KINGDOM_CELL_OCCUPIED" -> t("الموقع محجوز بالفعل؛ اختر موقعاً آخر.","Tile is occupied; choose another location.")
             reason == "KINGDOM_CAPACITY" -> t("وصلت المملكة إلى السعة المحددة.","Kingdom capacity reached.")
             reason == "KINGDOM_DESTINATION" -> t("الموقع أو المملكة غير صالح للنقل.","Invalid relocation or kingdom.")
@@ -291,7 +297,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     if (live) {
                         slot = next; greetedTerm=null; tab = 0; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; exchangeSection=0; exchangePage=0; exchangeFilter=0; prefix = ""; cursor = null; previousPages.clear(); data = null
                         profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null
-                        sectorChoice = null; worldPose = null; sectorPages.clear(); kingdomSection = 0; occasionSection=0; workSection = 0; armySection=0; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false; showTripHistory = false
+                        sectorChoice = null; worldPose = null; worldLandSelection=false; sectorPages.clear(); kingdomSection = 0; occasionSection=0; workSection = 0; armySection=0; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false; showTripHistory = false
                         pending = false; busy = false; refresh()
                     }
                 }
@@ -1391,6 +1397,8 @@ class SharedAllianceActivity : AppCompatActivity() {
             val cost = q.getJSONObject("balanceDelta")
             val job = q.optJSONObject("job")
             val time = if (job != null) "\n" + t("المدة بالثواني", "Duration in seconds") + ": " + ((job.getLong("endsAtMs") - job.getLong("startsAtMs")) / 1000L) else ""
+            val field=q.optJSONObject("fieldAction")
+            val fieldDetail=field?.optJSONObject("encounter")?.let{ "\n"+t("موعد إتمام المواجهة","Encounter ready at")+" • "+utc(it.getLong("readyAtMs"))+"\n"+t("تُحجز وحدات التشكيل حتى الإتمام أو الإلغاء؛ لا استرداد للمؤونة عند الإلغاء.","Formation units are reserved until completion or cancellation; supplies are not refunded on cancellation.") } ?: ""
             val cargo = q.optJSONObject("expedition")?.let { "\n" + t("حمولة العودة", "Return cargo") + ": " + resource(it.getString("resource")) + " " + it.getLong("amount") } ?: ""
             val changes=q.optJSONObject("itemDelta")
             val itemText=if(changes!=null)changes.keys().asSequence().map { "\n" + itemName(it) + ": " + changes.getLong(it) }.joinToString("") else ""
@@ -1406,7 +1414,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 "CANCEL_BANNER_TRIAL"->t("\nتعود الوحدات دون مكافأة ولا تُسترد مؤونة التحدي.","\nUnits return; no reward or supply refund.")
                 else->""
             }
-            confirm(title, amounts(cost) + time + cargo + itemText + shardText + cancellation + cancelNote + personnel + trialNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
+            confirm(title, amounts(cost) + time + cargo + fieldDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
         }
     }
     private fun history() {
@@ -1453,7 +1461,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val a=parseWorldCoordinate(x.text.toString());val b=parseWorldCoordinate(y.text.toString())
             if(a==null)x.error="0–999";if(b==null)y.error="0–999"
-            if(a!=null && b!=null){dialog.dismiss();locate(WorldPoint(a.toFloat(),b.toFloat()))}
+            if(a!=null && b!=null){dialog.dismiss();openWorldTile(a,b)}
         }}
         dialog.show()
     }
@@ -1587,18 +1595,20 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(nav,t("جنوب","South"),cy<31){goSector(cx,cy+1)}
         button(nav,t("غرب","West"),cx>0){goSector(cx-1,cy)}
         button(nav,t("شرق","East"),cx<31){goSector(cx+1,cy)}
-        val map=current.map(this,mapOf("wheat" to resource("wheat"),"iron" to resource("iron"),"gold" to resource("gold"),"castle" to t("قلعة","Castle")),
-            {tab=4;render()}){id->
+        val map=current.map(this,mapOf("wheat" to resource("wheat"),"iron" to resource("iron"),"gold" to resource("gold"),"castle" to t("قلعة","Castle"),
+            "WOLF" to wildName("WOLF"),"BOAR" to wildName("BOAR"),"BEAR" to wildName("BEAR")),
+            {tab=4;render()},{x,y->openWorldTile(x,y)}){id->
             if(id.startsWith("castle:")){
-                val p=id.removePrefix("castle:").split("_");if(p.size==2)AlertDialog.Builder(this).setTitle(t("قلعة في القطاع","Castle in sector"))
-                    .setMessage(coordinateText(p[0].toInt(),p[1].toInt())).setPositiveButton(t("إغلاق","Close"),null).show()
+                val p=id.removePrefix("castle:").split("_");if(p.size==2)openWorldTile(p[0].toInt(),p[1].toInt())
             }else current.objects("nodes").firstOrNull{it.optString("id")==id}?.let{nodeOptions(current,it)}
         }
+        map.setLandSelection(worldLandSelection)
         map.restoreCamera(worldPose,null){pose,_->worldPose=pose}
         map.setProvinceBorders(worldProvinceBorders)
         map.contentDescription=t("خريطة القطاع التاريخية","Historical sector map")
         map.onCaravanClick{id->current.objects("active").firstOrNull{it.optString("id")==id}?.let{tripOptions(current,it)}}
         body.addView(map,LinearLayout.LayoutParams(-1,dp(280)).apply{setMargins(0,dp(5),0,dp(5))})
+        button(body,if(worldLandSelection)t("وضع تحديد الأرض: مفعّل","Land selection: on")else t("تحديد أي قطعة أرض","Select any land tile"),selected=worldLandSelection){worldLandSelection=!worldLandSelection;map.setLandSelection(worldLandSelection);render()}
         button(body,if(worldProvinceBorders) t("إخفاء حدود الأقاليم","Hide province borders") else t("إظهار حدود الأقاليم","Show province borders")){worldProvinceBorders=!worldProvinceBorders;map.setProvinceBorders(worldProvinceBorders);render()}
         val regionRows=objects(json,"regions")
         for(r in regionRows)button(body,ProvincePresentation.region(r.getInt("region"))){openProvince(r.getInt("region"))}
@@ -1607,7 +1617,25 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(mapTools,"+"){map.changeZoom(1.25f)}
         button(mapTools,t("موقعي","Home")){locate(current.home)}
         button(mapTools,t("إحداثيات","Coordinates")){coordinates()}
-        line(body,t("المناطق الداكنة غير محمّلة. عند تزاحم المباني تُعرض المواقع كاملة في الدليل أدناه.","Dark areas are not loaded. Crowded locations remain available in the directory below."))
+        line(body,t("المس الأرض للاستعلام عن موقعها. وضع تحديد الأرض يتجاوز الأصول المرئية لتحديد الإحداثي الدقيق.","Tap the ground for tile options. Land selection bypasses sprites and selects exact coordinates."))
+        val plots=current.objects("territory")
+        if(plots.isNotEmpty()){
+            val counts=plots.groupingBy{it.getString("tag")}.eachCount()
+            line(body,t("أراضي التحالفات في القطاع","Alliance territory in sector"),true)
+            for((tag,count) in counts)line(body,tag+" • "+t("قطع الأرض","Parcels")+" "+count)
+            for(flag in plots.filter{it.getInt("flagLevel")>0})button(body,t("راية","Banner")+" "+flag.getString("tag")+" • "+flag.getInt("flagLevel")){openWorldTile(flag.getInt("x"),flag.getInt("y"))}
+        }
+        for(creature in current.objects("creatures")){
+            val c=card(body,wildName(creature.getString("type"))+" • "+t("مستوى","Level")+" "+creature.getInt("level"),R.drawable.btt_art_world,coordinateText(creature.getInt("x"),creature.getInt("y")))
+            line(c,wildPhaseLabel(creature.getString("phase")))
+            if(!creature.isNull("nextAtMs"))line(c,t("موعد التحديث","Next availability")+" • "+utc(creature.getLong("nextAtMs")))
+            button(c,t("معاينة المواجهة","Inspect encounter")){openWorldTile(creature.getInt("x"),creature.getInt("y"))}
+        }
+        json.optJSONObject("wildlife")?.optJSONObject("active")?.let{trip->
+            val c=card(body,t("مهمة البرية الجارية","Active wilderness encounter"),R.drawable.btt_art_world,coordinateText(trip.getInt("x"),trip.getInt("y")),deadline=trip.getLong("readyAtMs"))
+            line(c,t("نهاية مهلة العودة","Return window closes")+" • "+utc(trip.getLong("expiresAtMs")))
+            button(c,t("إدارة المهمة","Manage encounter")){openWorldTile(trip.getInt("x"),trip.getInt("y"))}
+        }
         val list=current.objects("castles")
         button(body,t("دليل قلاع الصفحة","Castles on this page")+" • "+list.size,list.isNotEmpty()){
             val names=list.map{coordinateText(it.getInt("x"),it.getInt("y"))+if(it.getInt("x").toFloat()==current.home.x&&it.getInt("y").toFloat()==current.home.y)" • "+t("موقعي","Home")else ""}
@@ -1653,6 +1681,104 @@ class SharedAllianceActivity : AppCompatActivity() {
                 line(c,coordinateText(e.getInt("x"),e.getInt("y"))+" • "+resource(e.getString("resource"))+" "+e.getLong("amount"))
             }
         }
+    }
+    private fun wildName(type:String)=when(type){"WOLF"->t("ذئاب البرية","Wild wolves");"BOAR"->t("خنزير بري","Wild boar");else->t("دب بري","Wild bear")}
+    private fun wildPhaseLabel(phase:String)=when(phase){"AVAILABLE"->t("متاح","Available");"ENGAGED"->t("مهمة جارية","Reserved encounter");else->t("يتجدد الموقع","Respawning")}
+    private fun fieldTitle(type:String)=when(type){
+        "CLAIM_LAND"->t("ضم قطعة الأرض للتحالف","Claim parcel for alliance")
+        "PLANT_FLAG"->t("زرع راية التحالف","Plant alliance banner")
+        "UPGRADE_FLAG"->t("ترقية الراية","Upgrade banner")
+        "RELEASE_LAND"->t("التخلي عن قطعة الأرض","Release parcel")
+        "START_WILD"->t("بدء مواجهة البرية","Start wilderness encounter")
+        "FINISH_WILD"->t("إتمام المواجهة واستلام المكافأة","Complete encounter and receive reward")
+        else->t("إلغاء المواجهة","Cancel encounter")
+    }
+    private fun fieldReason(code:String)=when(code){
+        "LAND_STAFF_REQUIRED"->t("يتطلب قائد التحالف أو ضابطه","Requires alliance leader or officer")
+        "LAND_TILE_RESERVED"->t("الموقع محجوز أو ليس أرضًا خالية","Location is reserved or not open ground")
+        "LAND_OTHER_ALLIANCE"->t("الأرض تتبع تحالفًا آخر","Land belongs to another alliance")
+        "LAND_CONNECTION_REQUIRED"->t("يلزم اتصال الأرض براية التحالف أو قرب أول قطعة من القلعة","Requires connected territory or first parcel near castle")
+        "LAND_CASTLE_REQUIRED"->t("مستوى القلعة غير كافٍ","Castle level is too low")
+        "LAND_CAPACITY"->t("بلغ التحالف سعة الأراضي؛ رقِّ الراية","Territory capacity reached; upgrade banner")
+        "LAND_ALREADY_OWNED"->t("الأرض مملوكة للتحالف","Alliance already owns the parcel")
+        "LAND_FLAG_EXISTS"->t("للتحالف راية مركزية بالفعل","Alliance already has a central banner")
+        "LAND_FLAG_REQUIRED"->t("اختر الراية المركزية","Select the central banner")
+        "LAND_LEVEL_LIMIT"->t("الراية في أعلى مستوى","Banner at maximum level")
+        "LAND_NOT_OWNED"->t("الأرض ليست ملكًا لتحالفك","Not your alliance's parcel")
+        "LAND_RELEASE_BEFORE_CLOSE"->t("حرر أراضي التحالف قبل إغلاقه","Release alliance territory before closing it")
+        "WORLD_RESOURCE_RETIRED"->t("موقع مورد قديم غير متاح لرحلة جديدة","Retired resource site; unavailable for new journeys")
+        "WILD_NOT_AVAILABLE"->t("الموقع في انتظار التجدد أو محجوز","Site reserved or respawning")
+        "WILD_ACTIVE"->t("لديك مهمة برية جارية","A wilderness encounter is active")
+        "WILD_RANGE"->t("الموقع خارج المدى","Site outside range")
+        "WILD_DAILY_LIMIT"->t("بلغت حد المهمات اليومية","Daily encounter limit reached")
+        "WILD_NOT_READY"->t("لم تنته مدة المهمة","Encounter is not ready")
+        "WILD_NO_ACTIVE"->t("لا توجد مهمة قابلة للإتمام","No active encounter to complete")
+        "FORMATION_NOT_READY"->t("التشكيل غير جاهز أو قوته غير كافية","Formation not ready or insufficient power")
+        "FORMATION_OR_HERO_AWAY"->t("التشكيل أو البطل في مهمة أخرى","Formation or hero is away")
+        "INSUFFICIENT_RESOURCES"->t("الموارد غير كافية","Insufficient resources")
+        "CASTLE_LEVEL_REQUIRED"->t("مستوى القلعة غير كافٍ","Castle level required")
+        "KINGDOM_CELL_OCCUPIED"->t("الموقع محجوز","Location is occupied")
+        else->moveLabel(code)
+    }
+    private fun openWorldTile(x:Int,y:Int){
+        val rev=profile?.revision ?:return
+        run(t("جارٍ فحص الأرض…","Inspecting world tile…"),{g->g.worldTile(x,y).also{
+            if(it.getLong("playerRevision")!=rev)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+        }}){tile->render();showWorldTile(tile)}
+    }
+    private fun showWorldTile(tile:JSONObject){
+        val x=tile.getInt("x");val y=tile.getInt("y");val kind=tile.getString("kind")
+        val rows=mutableListOf<Pair<String,()->Unit>>()
+        fun info(message:String){AlertDialog.Builder(this).setTitle(coordinateText(x,y)).setMessage(message).setPositiveButton(t("إغلاق","Close"),null).show()}
+        fun option(title:String,ready:Boolean,reasons:List<String>,run:()->Unit){
+            rows.add((if(ready)title else title+" • "+t("غير متاح","Unavailable")) to {if(ready)run()else info(reasons.joinToString("\n"){fieldReason(it)})})
+        }
+        val owner=tile.optJSONObject("territory");val own=tile.optJSONObject("allianceLand")
+        val label=when(kind){"CASTLE"->if(tile.optBoolean("isHome"))t("قلعتك","Your castle")else t("قلعة","Castle");"TERRITORY"->t("أرض التحالف","Alliance land")+" "+owner?.optString("tag");"RESOURCE"->t("مورد","Resource");"WILDLIFE"->t("موقع البرية","Wilderness site");"PROTECTED"->t("موقع تاريخي محجوز","Reserved legacy site");else->t("أرض خالية","Open land")}
+        rows.add(t("عرض الموقع على الخريطة","Locate on map") to {locate(WorldPoint(x.toFloat(),y.toFloat()))})
+        if(kind=="CASTLE"&&tile.optBoolean("isHome"))rows.add(t("دخول القلعة","Open city") to {tab=4;render()})
+        if(kind in setOf("EMPTY","TERRITORY","PROTECTED")){
+            tile.optJSONObject("relocation")?.let{r->option(t("نقل القلعة إلى هنا","Relocate castle here"),r.optBoolean("eligible"),blockers(r,"blockers")){
+                kingdomMoveQuote(JSONObject().put("type","RELOCATE_CITY").put("x",x).put("y",y),t("نقل القلعة","Relocate castle"))
+            }}
+            for(q in objects(tile,"landOptions")){
+                val type=q.getString("type")
+                if(kind=="EMPTY"&&type !in setOf("CLAIM_LAND","PLANT_FLAG"))continue
+                if(kind=="TERRITORY"&&type=="CLAIM_LAND")continue
+                option(fieldTitle(type)+" • "+amounts(q.optJSONObject("cost")),q.optBoolean("eligible"),blockers(q,"blockers")){
+                    quote(JSONObject().put("type",type).put("x",x).put("y",y).put("landRevision",tile.getLong("landRevision")),fieldTitle(type))
+                }
+            }
+            if(own!=null)rows.add(t("سجل أراضي تحالفك","Your alliance land register")+" "+own.getJSONArray("plots").length() to {
+                val a=own.getJSONArray("plots");val list=(0 until a.length()).map{a.getString(it)}
+                if(list.isEmpty())info(t("لا توجد أرض مملوكة.","No owned parcels."))else AlertDialog.Builder(this).setTitle(t("أراضي التحالف","Alliance parcels")).setItems(list.toTypedArray()){_,i->
+                    val xy=list[i].split("_");if(xy.size==2)locate(WorldPoint(xy[0].toFloat(),xy[1].toFloat()))
+                }.setNegativeButton(t("إغلاق","Close"),null).show()
+            })
+        }
+        if(kind=="RESOURCE"){
+            val n=tile.getJSONObject("resource")
+            rows.add(t("معلومات المورد","Resource information")+" • "+resource(n.getString("resource")) to {
+                world?.let{nodeOptions(it,n)} ?: info(amounts(n.optJSONObject("cost")))
+            })
+        }
+        tile.optJSONObject("creature")?.let{c->
+            val active=tile.optJSONObject("active")
+            if(active!=null&&active.getInt("x")==x&&active.getInt("y")==y){
+                val ready=tile.getLong("serverTimeMs")>=active.getLong("readyAtMs")
+                for(type in listOf("FINISH_WILD","CANCEL_WILD"))option(fieldTitle(type),type=="CANCEL_WILD"||ready,listOf("WILD_NOT_READY")){
+                    quote(JSONObject().put("type",type).put("x",x).put("y",y).put("jobId",active.getString("id")),fieldTitle(type))
+                }
+            }else for(q in objects(c,"formations")){
+                val slot=q.getInt("slot")
+                val title=fieldTitle("START_WILD")+" "+slot+" • "+q.getLong("score")+"/"+q.getLong("requiredScore")+" • "+duration(q.getLong("durationMs"))
+                option(title,q.optBoolean("eligible"),blockers(q,"blockers")){
+                    quote(JSONObject().put("type","START_WILD").put("x",x).put("y",y).put("slot",slot).put("spawnRevision",c.getLong("revision")),fieldTitle("START_WILD"))
+                }
+            }
+        }
+        val title=label+" • "+coordinateText(x,y)
+        AlertDialog.Builder(this).setTitle(title).setItems(rows.map{it.first}.toTypedArray()){_,i->rows[i].second()}.setNegativeButton(t("إغلاق","Close"),null).show()
     }
     private fun tripOptions(current: SharedSectorSnapshot, trip: JSONObject) {
         if(current.now()>=trip.getLong("endsAtMs")){refresh();return}

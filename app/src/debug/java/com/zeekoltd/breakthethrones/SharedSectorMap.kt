@@ -25,7 +25,8 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
         require(bounds.minX == request.cx * 32f && bounds.minY == request.cy * 32f)
         require(bounds.maxX == minOf(999f, bounds.minX + 31f) && bounds.maxY == minOf(999f, bounds.minY + 31f))
         require(objects("castles").size <= 100 && objects("nodes").size <= 3 && objects("active").size <= 3)
-        val points = (objects("castles") + objects("nodes")).map { it.getInt("x") to it.getInt("y") }
+        require(objects("territory").size <= 1024 && objects("creatures").size <= 1)
+        val points = (objects("castles") + objects("nodes") + objects("territory") + objects("creatures")).map { it.getInt("x") to it.getInt("y") }
         require(points.toSet().size == points.size && points.all { it.first.toFloat() in bounds.minX..bounds.maxX && it.second.toFloat() in bounds.minY..bounds.maxY })
     }
     fun journeys(): List<WorldMapJourney> = objects("active").map {
@@ -33,7 +34,7 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
         WorldMapJourney(WorldPoint(it.getInt("x").toFloat(), it.getInt("y").toFloat()),
             CaravanTimeline(it.getLong("startsAtMs"), arrival, it.optLong("gatherEndsAtMs", arrival + 60_000L), it.getLong("endsAtMs")), it.getString("id"))
     }
-    fun map(context: Context, labels: Map<String,String>, onHome: () -> Unit, onPick: (String) -> Unit): WorldSceneView {
+    fun map(context: Context, labels: Map<String,String>, onHome: () -> Unit, onGround: (Int,Int) -> Unit, onPick: (String) -> Unit): WorldSceneView {
         val sites = objects("nodes").map {
             WorldMapSite(it.getString("id"), it.getInt("x"), it.getInt("y"), it.getString("resource"))
         } + objects("castles").mapNotNull {
@@ -41,6 +42,11 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
             if (x.toFloat()==home.x && y.toFloat()==home.y) null else WorldMapSite("castle:${x}_${y}",x,y,"castle")
         }
         return WorldSceneView(context, home, sites, journeys(), ::now, labels, onHome,
-            { ids -> ids.firstOrNull()?.let(onPick) }, sharedSector=bounds).apply { setAmbientEnabled(false) }
+            { ids -> ids.firstOrNull()?.let(onPick) }, sharedSector=bounds).apply {
+                setAmbientEnabled(false)
+                onGroundClick(onGround)
+                setTerritory(objects("territory").map{TerritoryMark(it.getInt("x"),it.getInt("y"),it.getString("tag"),it.getInt("flagLevel"))},
+                    objects("creatures").map{WildlifeMark(it.getInt("x"),it.getInt("y"),it.getString("type"),it.getInt("level"),it.getString("phase"))})
+            }
     }
 }
