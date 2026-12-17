@@ -9,7 +9,7 @@ adb install -r "$ROOT/app/build/outputs/apk/androidTest/debug/app-debug-androidT
 REPORT="$ROOT/backend/android-practice-report.txt"
 adb shell am instrument -w -r -e practiceOnly true "$APP.test/com.zeekoltd.breakthethrones.BackendSmokeRunner" | tee "$REPORT"
 NORMAL=$(mktemp)
-trap 'rm -f "$NORMAL"' EXIT
+trap 'code=$?; rm -f "$NORMAL"; if [ "$code" != 0 ]; then adb logcat -d -s AndroidRuntime BTTSharedAlliance 2>/dev/null || true; fi; exit "$code"' EXIT
 tr -d '\r' < "$REPORT" > "$NORMAL"
 if grep -Eq 'BTT_[A-Z_]*FAIL|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed' "$NORMAL"; then exit 1; fi
 for marker in BTT_LOCAL_COUNCIL_ANDROID_PASS BTT_LOCAL_COUNCIL_UI_PASS 'INSTRUMENTATION_CODE: -1'; do
