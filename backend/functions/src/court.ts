@@ -1,3 +1,4 @@
+import {charterHonors} from './allianceCharters';
 import {occasionView,occasionHonors} from './occasions';
 import {dailyView} from './daily';
 import {TRIALS,trials} from './trials';
@@ -48,12 +49,13 @@ export const TITLES=[
  {id:'CIVIC_STEWARD',metric:'HERITAGE',target:14}, {id:'ACADEMIC',metric:'ACADEMY',target:25},
  {id:'CURATOR',metric:'SKINS',target:3}, {id:'CHRONICLER',metric:'CHAPTERS',target:6},
  {id:'SOVEREIGN',metric:'CASTLE',target:30}, {id:'LEGACY',metric:'CHAPTERS',target:9},
- {id:'ROYAL_HOST',metric:'OCCASION_STAGES',target:9},{id:'FESTIVAL_STEWARD',metric:'OCCASION_COMPLETED',target:6},{id:'CROWN_DIPLOMAT',metric:'OCCASION_BREADTH',target:6}
+ {id:'ROYAL_HOST',metric:'OCCASION_STAGES',target:9},{id:'FESTIVAL_STEWARD',metric:'OCCASION_COMPLETED',target:6},{id:'CROWN_DIPLOMAT',metric:'OCCASION_BREADTH',target:6},
+ {id:'PACT_STEWARD',metric:'PACT_CLAIMS',target:9},{id:'ALLIANCE_LEGATE',metric:'PACT_FINISHED',target:5},{id:'ROYAL_ENVOY',metric:'PACT_BREADTH',target:5}
 ] as const;
 export type RoyalTitle=typeof TITLES[number]['id'];
 export function titleView(s:State){
- const counts=s.activities?.counts??{},honors=occasionHonors(s.activities);
- const metrics:Record<string,number>={OCCASION_STAGES:honors.stages,OCCASION_COMPLETED:honors.completed,OCCASION_BREADTH:honors.breadth,CASTLE:s.buildings.CASTLE,BUILD:counts.build??0,RESEARCH:counts.research??0,DELIVERY:Object.values(s.civic?.deliveries??{}).reduce((n,d)=>n+(d.completed??(d.status==='CLAIMED'?1:0)),0),EXPLORE:counts.explore??0,HERO:counts.hero??0,HERITAGE:basicHeritageTotal(s),ACADEMY:Object.values(s.academy??{}).reduce((n,v)=>n+v,0),SKINS:s.skins.filter(k=>k!=='DEFAULT').length,CHAPTERS:(s.royalChapters??[]).length};
+ const counts=s.activities?.counts??{},honors=occasionHonors(s.activities),pacts=charterHonors(s.activities);
+ const metrics:Record<string,number>={PACT_CLAIMS:pacts.claims,PACT_FINISHED:pacts.finished,PACT_BREADTH:pacts.breadth,OCCASION_STAGES:honors.stages,OCCASION_COMPLETED:honors.completed,OCCASION_BREADTH:honors.breadth,CASTLE:s.buildings.CASTLE,BUILD:counts.build??0,RESEARCH:counts.research??0,DELIVERY:Object.values(s.civic?.deliveries??{}).reduce((n,d)=>n+(d.completed??(d.status==='CLAIMED'?1:0)),0),EXPLORE:counts.explore??0,HERO:counts.hero??0,HERITAGE:basicHeritageTotal(s),ACADEMY:Object.values(s.academy??{}).reduce((n,v)=>n+v,0),SKINS:s.skins.filter(k=>k!=='DEFAULT').length,CHAPTERS:(s.royalChapters??[]).length};
  const entries=TITLES.map(t=>({...t,progress:metrics[t.metric],unlocked:metrics[t.metric]>=t.target}));
  const selected=entries.some(t=>t.id===s.royalTitle&&t.unlocked)?s.royalTitle!:'NONE';
  return {selected,entries,unlocked:entries.filter(t=>t.unlocked).length};

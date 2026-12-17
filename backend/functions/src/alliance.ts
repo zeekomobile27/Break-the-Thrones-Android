@@ -1,7 +1,7 @@
 // Civilian cooperation groups; pure deterministic transition, emulator only.
 export const MEMBER_LIMIT=50, REQUEST_LIMIT=50, REQUEST_TTL=7*86400000;
 export type Role='LEADER'|'OFFICER'|'MEMBER';
-export type Member={id:string;role:Role;joinedAtMs:number};
+export type Member={id:string;role:Role;joinedAtMs:number;joinedRevision?:number};
 export type Request={id:string;atMs:number};
 export const HISTORY_LIMIT=40;
 export type AllianceHistory={revision:number;atMs:number;type:Command["type"];actor:string;target:string|null;mode:Command["mode"]};
@@ -28,8 +28,8 @@ export function checkLink(raw:unknown):Link{
 }
 export function checkGuild(g:Guild,tag:string):Guild{
  if(!g||g.tag!==tag||!validTag(g.tag)||!integer(g.revision)||g.revision<1||!integer(g.createdAtMs)||typeof g.closed!=='boolean'||!['OPEN','APPROVAL'].includes(g.mode)||!Array.isArray(g.members)||!Array.isArray(g.requests)||g.members.length>MEMBER_LIMIT||g.requests.length>REQUEST_LIMIT)return fail('INTEGRITY');
- const ids=new Set<string>();let leaders=0;
- for(const m of g.members){if(!m||!validId(m.id)||ids.has(m.id)||!integer(m.joinedAtMs)||m.joinedAtMs<g.createdAtMs||!['LEADER','OFFICER','MEMBER'].includes(m.role))return fail('INTEGRITY');ids.add(m.id);if(m.role==='LEADER')leaders++;}
+ const ids=new Set<string>(),epochs=new Set<number>();let leaders=0;
+ for(const m of g.members){if(!m||!validId(m.id)||ids.has(m.id)||!integer(m.joinedAtMs)||m.joinedAtMs<g.createdAtMs||(m.joinedRevision!==undefined&&(!integer(m.joinedRevision)||m.joinedRevision<1||m.joinedRevision>g.revision))||!['LEADER','OFFICER','MEMBER'].includes(m.role))return fail('INTEGRITY');ids.add(m.id);if(m.joinedRevision!==undefined){if(epochs.has(m.joinedRevision))return fail('INTEGRITY');epochs.add(m.joinedRevision);}if(m.role==='LEADER')leaders++;}
  for(const r of g.requests){if(!r||!validId(r.id)||ids.has(r.id)||!integer(r.atMs)||r.atMs<g.createdAtMs)return fail('INTEGRITY');ids.add(r.id);}
  if(g.closed?(g.members.length!==0||g.requests.length!==0):(leaders!==1))return fail('INTEGRITY');
  // Legacy guilds have no journal. The first new command begins a contiguous retained suffix.
@@ -49,7 +49,7 @@ export function transition(old:Guild|undefined,actor:string,actorLink:Link,targe
  if(!validId(actor)||!integer(now))return fail('INTEGRITY');
  const al=checkLink(actorLink);if(c.type==='CREATE'){
   if(old||c.revision!==0)return fail('TAG_RESERVED');if(al.tag!==null)return fail('ALREADY_MEMBER');
-  return {guild:checkGuild({tag:c.tag,revision:1,mode:c.mode!,closed:false,createdAtMs:now,members:[{id:actor,role:'LEADER',joinedAtMs:now}],requests:[],history:[{revision:1,atMs:now,type:c.type,actor,target:null,mode:c.mode}]},c.tag),actorLink:{tag:c.tag}};
+  return {guild:checkGuild({tag:c.tag,revision:1,mode:c.mode!,closed:false,createdAtMs:now,members:[{id:actor,role:'LEADER',joinedAtMs:now,joinedRevision:1}],requests:[],history:[{revision:1,atMs:now,type:c.type,actor,target:null,mode:c.mode}]},c.tag),actorLink:{tag:c.tag}};
  }
  if(!old)return fail('NOT_FOUND');const g=structuredClone(checkGuild(old,c.tag));if(g.closed)return fail('CLOSED');if(g.revision!==c.revision)return fail('REVISION_CONFLICT');if(now<g.createdAtMs||g.revision>=Number.MAX_SAFE_INTEGER)return fail('INTEGRITY');
  g.requests=g.requests.filter(r=>now-r.atMs<REQUEST_TTL);
@@ -63,7 +63,7 @@ export function transition(old:Guild|undefined,actor:string,actorLink:Link,targe
  const free=()=>{if(al.tag!==null)return fail('ALREADY_MEMBER');};
  const room=()=>{if(g.members.length>=MEMBER_LIMIT)return fail('FULL');};
  const removeRequest=(id:string)=>{g.requests=g.requests.filter(r=>r.id!==id);};
- const add=(id:string)=>{room();g.members.push({id,role:'MEMBER',joinedAtMs:now});removeRequest(id);};
+ const add=(id:string)=>{room();g.members.push({id,role:'MEMBER',joinedAtMs:now,joinedRevision:g.revision+1});removeRequest(id);};
  switch(c.type){
  case 'JOIN':free();if(g.mode!=='OPEN')return fail('APPROVAL_REQUIRED');add(actor);next={tag:c.tag};break;
  case 'REQUEST':free();if(g.mode!=='APPROVAL')return fail('OPEN_JOIN');if(g.requests.some(r=>r.id===actor))return fail('ALREADY_REQUESTED');if(g.requests.length>=REQUEST_LIMIT)return fail('REQUESTS_FULL');g.requests.push({id:actor,atMs:now});break;

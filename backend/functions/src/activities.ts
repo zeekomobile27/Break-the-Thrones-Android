@@ -1,3 +1,4 @@
+import {recordCharter,type CharterActive,type CharterHonors} from './allianceCharters';
 import {recordOccasion,type OccasionLedger} from './occasions';
 import {recordDaily,type DailyLedger} from './daily';
 import {recordSeason,type SeasonLedger} from './season';
@@ -20,7 +21,7 @@ COLLECT_100000:{counter:'collect',target:100000,resources:{wheat:6000,iron:6000,
 } as const;
 export type Goal=keyof typeof GOALS;
 export type Counter=typeof GOALS[Goal]['counter'];
-export type Activities={counts:Partial<Record<Counter,number>>;claimed:Goal[];weekly?:Weekly;season?:SeasonLedger;daily?:DailyLedger;occasions?:OccasionLedger};
+export type Activities={counts:Partial<Record<Counter,number>>;claimed:Goal[];weekly?:Weekly;season?:SeasonLedger;daily?:DailyLedger;occasions?:OccasionLedger;allianceCharter?:CharterActive;charterHonors?:CharterHonors};
 // Monday UTC; completed weekly rewards remain claimable without an expiry.
 export const WEEK_MS=604800000;
 export const weekId=(ms:number)=>Math.floor((ms+259200000)/WEEK_MS);
@@ -32,5 +33,5 @@ export function weeklyGoals(a:Activities,now:number){const w=weeklyAt(a,now);ret
 export function recordWeekly(a:Activities,key:Counter,n:number,now:number){const w=a.weekly=weeklyAt(a,now);if(weekId(now)!==w.week)return;const old=w.counts[key]??0;const next=Math.min(Number.MAX_SAFE_INTEGER,old+n);w.counts[key]=next;for(const [id,g] of Object.entries(WEEKLY)){if(g.counter===key&&old<g.target&&next>=g.target){const k=id as WeeklyGoal;w.earned[k]=(w.earned[k]??0)+1;}}}
 
 export function freshActivities():Activities{return {counts:{},claimed:[]};}
-export function count(a:Activities,key:Counter,n:number,now?:number){a.counts[key]=Math.min(Number.MAX_SAFE_INTEGER,(a.counts[key]??0)+n);if(now!==undefined){recordWeekly(a,key,n,now);recordSeason(a,key,n,now);recordDaily(a,key,n,now);recordOccasion(a,key,n,now);}}
+export function count(a:Activities,key:Counter,n:number,now?:number){a.counts[key]=Math.min(Number.MAX_SAFE_INTEGER,(a.counts[key]??0)+n);if(now!==undefined){recordWeekly(a,key,n,now);recordSeason(a,key,n,now);recordDaily(a,key,n,now);recordOccasion(a,key,n,now);recordCharter(a,key,n,now);}}
 export function goals(a:Activities){return Object.entries(GOALS).map(([id,g])=>({id,...g,progress:a.counts[g.counter]??0,claimed:a.claimed.includes(id as Goal)}));}

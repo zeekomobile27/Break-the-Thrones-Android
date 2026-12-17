@@ -485,3 +485,156 @@ export const getRoyalEvents=onCall(options,async request=>{
   return {playerRevision:old.revision,serverTimeMs:now,...occasionView(withRealm(s,plan.ledger.points),now,calendar),aggregate,recorded:ownMark?.exists?ownMark.data()!.achieved:null};
  });}catch(e){return rethrow(e);}
 });
+
+// Joint weekly charters: bounded public rounds and permanent per-player claim tickets.
+// Normal city actions count elapsed work in the player's private active charter and make no extra DB reads.
+import {ALLIANCE_CHARTERS,CHARTER_PAGE_SIZE,CHARTER_ROUND_LIMIT,charterWeek,charterStart,charterKey,validCharterCursor,charterTemplate,membershipEpoch,checkRound,checkTicket,checkCharterActive,openCharter,enrollCharter,reportCharter,claimCharter,charterRoundView,parseCharterCommand,charterHonors,markCharterHonor,emptyPrestige,checkPrestige,prestigeCrossing,awardPrestige,prestigeView,type CharterPrestige,type CharterRound,type CharterTicket,type CharterCommand} from './allianceCharters';
+import {freshActivities} from './activities';
+import {grantGift} from './engine';
+function charterRef(tag:string,week:number){return allianceRef(tag).collection('charters').doc(charterKey(week));}
+function charterTicketRef(uid:string,week:number){return stateRef(uid).collection('charterTickets').doc(charterKey(week));}
+function charterFailure(e:unknown):never{
+ if(e instanceof Error&&/^CHARTER_[A-Z_]+$/.test(e.message))throw new HttpsError(e.message==='CHARTER_REVISION_CONFLICT'?'aborted':e.message==='CHARTER_INVALID_COMMAND'?'invalid-argument':'failed-precondition',e.message);
+ return allianceFailure(e);
+}
+async function charterMembership(tx:Transaction,uid:string){
+ const id=allianceIdentity(uid),l=await tx.get(allianceLinkRef(id)),tag=allianceLink(l).tag;
+ if(!tag)return null;
+ const g=await tx.get(allianceRef(tag));requireProjectMember(g,l,tag,id);const guild=checkGuild(g.data() as Guild,tag);
+ return {tag,guild,member:guild.members.find(m=>m.id===id)!};
+}
+async function charterReadTicketDoc(tx:Transaction,d:DocumentSnapshot,week:number){
+ if(!d.exists)return null;const tag=d.data()?.tag;if(!validTag(tag))throw Error('CHARTER_TICKET_INTEGRITY');
+ const p=await tx.get(charterRef(tag,week));if(!p.exists)throw Error('CHARTER_ROUND_INTEGRITY');
+ const round=checkRound(p.data(),tag,week),ticket=checkTicket(d.data(),round);return {round,ticket};
+}
+async function charterReadTicket(tx:Transaction,uid:string,week:number){return charterReadTicketDoc(tx,await tx.get(charterTicketRef(uid,week)),week);}
+async function charterProjectLevel(tx:Transaction,tag:string){
+ const p=await tx.get(projectRef(tag)),ledger=p.exists?checkProjects(p.data(),tag):emptyProjects(tag);
+ return 1+Object.values(ledger.projects).reduce((n,p)=>n+p.completed,0);
+}
+function charterPrestigeRef(tag:string){return allianceRef(tag).collection('cooperation').doc('charterPrestige');}
+async function readCharterPrestige(tx:Transaction,tag:string){const d=await tx.get(charterPrestigeRef(tag));return d.exists?checkPrestige(d.data(),tag):emptyPrestige(tag);}
+type CharterWrite={previous?:CharterRound;round:CharterRound;ticket?:CharterTicket;roundChanged:boolean;newTicket?:boolean};
+async function planCharter(tx:Transaction,uid:string,old:State,settled:State,c:CharterCommand,now:number,level:number,operationId:string){
+ const state=structuredClone(settled),active=checkCharterActive(state.activities),writes:CharterWrite[]=[];
+ const member=c.type==='CLAIM'?null:await charterMembership(tx,uid);
+ if(c.type==='OPEN'||c.type==='ENROLL'){
+  if(!member||member.tag!==c.tag)throw Error('CHARTER_NOT_MEMBER');
+  if(charterWeek(now)!==c.week)throw Error('CHARTER_WINDOW_CHANGED');
+  const existing=await tx.get(charterRef(c.tag,c.week));
+  if(c.type==='OPEN'){
+   if(member.guild.revision!==c.guildRevision)throw Error('CHARTER_REVISION_CONFLICT');
+   if(existing.exists)throw Error('CHARTER_ALREADY_OPEN');
+   if(!state.home)throw Error('CHARTER_WORLD_REQUIRED');
+   const [projectLevel,prestige]=await Promise.all([charterProjectLevel(tx,c.tag),readCharterPrestige(tx,c.tag)]);
+   const round=openCharter(c.tag,c.week,c.route,now,member.guild.members.length,member.member,state.buildings.CASTLE,level,projectLevel,prestige.stages);
+   writes.push({round,roundChanged:true});
+  }else{
+   if(!existing.exists)throw Error('CHARTER_NOT_OPEN');
+   const round=checkRound(existing.data(),c.tag,c.week);
+   if(round.route!==c.route)throw Error('CHARTER_WINDOW_CHANGED');
+   const ticketDoc=await tx.get(charterTicketRef(uid,c.week));if(ticketDoc.exists)throw Error('CHARTER_ALREADY_ENROLLED');
+   // Old, still-valid participation is reported atomically before replacement.
+   if(active&&active.week<c.week&&active.tag===member.tag&&active.epoch===membershipEpoch(member.member)){
+    const previous=await charterReadTicket(tx,uid,active.week);if(!previous)throw Error('CHARTER_TICKET_INTEGRITY');
+    const updated=reportCharter(previous.round,previous.ticket,active,member.member);
+    if(updated.changed)writes.push({previous:previous.round,round:updated.round,ticket:updated.ticket,roundChanged:true});
+   }
+   const next=enrollCharter(state,round,member.member,now);
+   (state.activities??(state.activities=freshActivities())).allianceCharter=next.active;
+   writes.push({round:next.round,ticket:next.ticket,roundChanged:true,newTicket:true});
+  }
+ }else{
+  const entry=await charterReadTicket(tx,uid,c.week);if(!entry)throw Error('CHARTER_NOT_ENROLLED');
+  if(c.type==='REPORT'){
+   if(!active||active.week!==c.week||!member||member.tag!==entry.ticket.tag)throw Error('CHARTER_MEMBERSHIP_CHANGED');
+   const result=reportCharter(entry.round,entry.ticket,active,member.member);
+   if(result.changed)writes.push({previous:entry.round,round:result.round,ticket:result.ticket,roundChanged:true});
+  }else{
+   const result=claimCharter(entry.round,entry.ticket,c.tier);grantGift(state,result.reward);markCharterHonor(state.activities??(state.activities=freshActivities()),entry.ticket.route,c.tier);
+   recordTreasury(state,settled.resources,operationId,'ALLIANCE_CHARTER',entry.ticket.tag+':'+entry.ticket.route+':'+c.tier,Math.max(now,state.production.atMs));
+   writes.push({round:entry.round,ticket:result.ticket,roundChanged:false});
+  }
+ }
+ const prestigeWrites=new Map<string,CharterPrestige>();
+ for(const w of writes)if(w.previous&&prestigeCrossing(w.previous,w.round).stages>0){
+  const tag=w.round.tag,prior=prestigeWrites.get(tag)??await readCharterPrestige(tx,tag);
+  const result=awardPrestige(prior,w.previous,w.round);if(result.changed)prestigeWrites.set(tag,result.ledger);
+ }
+ state.revision=old.revision+1;assertPlayerIntegrity(state);
+ return {state,writes,prestigeWrites:[...prestigeWrites.values()]};
+}
+function commitCharter(tx:Transaction,uid:string,writes:CharterWrite[],prestigeWrites:CharterPrestige[]){
+ for(const p of prestigeWrites)tx.set(charterPrestigeRef(p.tag),p);
+ for(const w of writes){
+  if(w.roundChanged)tx.set(charterRef(w.round.tag,w.round.week),w.round);
+  if(w.ticket){const ref=charterTicketRef(uid,w.ticket.week);if(w.newTicket)tx.create(ref,w.ticket);else tx.set(ref,w.ticket);}
+ }
+}
+export const getAllianceCharters=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['after']);
+ if(data.after!==null&&!validCharterCursor(data.after))throw new HttpsError('invalid-argument','CHARTER_INVALID_CURSOR');
+ try{return await db.runTransaction(async tx=>{
+  const [doc,r,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);
+  if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const now=Date.now(),old=readPlayer(doc,now),s=settle(old,now),base=readRealm(r,m),realm=reconcileRealm(base.ledger,base.member,s);
+  const level=realmLevel(realm.ledger.points),week=charterWeek(now),active=checkCharterActive(s.activities),member=await charterMembership(tx,uid);
+  let current:ReturnType<typeof charterRoundView>|null=null,projectLevel=0,prestige:ReturnType<typeof prestigeView>|null=null;
+  const ownCurrent=await charterReadTicket(tx,uid,week);
+  if(member){
+   const p=await tx.get(charterRef(member.tag,week));projectLevel=await charterProjectLevel(tx,member.tag);prestige=prestigeView(await readCharterPrestige(tx,member.tag));
+   if(p.exists){const round=checkRound(p.data(),member.tag,week);current=charterRoundView(round,ownCurrent?.ticket.tag===member.tag?ownCurrent.ticket:null);}
+  }
+  const ownActive=active?(active.week===week?ownCurrent:await charterReadTicket(tx,uid,active.week)):null;
+  if(active&&(!ownActive||active.tag!==ownActive.ticket.tag||active.route!==ownActive.ticket.route||active.epoch!==ownActive.ticket.epoch||active.joinedAtMs!==ownActive.ticket.joinedAtMs||active.achieved<ownActive.ticket.reported))throw Error('CHARTER_ACTIVE_INTEGRITY');
+  const query=stateRef(uid).collection('charterTickets').orderBy(FieldPath.documentId());
+  const page=await tx.get((data.after===null?query:query.startAfter(data.after)).limit(CHARTER_PAGE_SIZE+1));
+  if(page.docs.length>CHARTER_PAGE_SIZE+1)throw Error('CHARTER_TICKET_INTEGRITY');
+  const history=await Promise.all(page.docs.slice(0,CHARTER_PAGE_SIZE).map(async d=>{
+   if(!validCharterCursor(d.id))throw Error('CHARTER_TICKET_INTEGRITY');
+   const row=await charterReadTicketDoc(tx,d,Number(d.id));if(!row)throw Error('CHARTER_TICKET_INTEGRITY');
+   return charterRoundView(row.round,row.ticket);
+  }));
+  const membershipValid=!!(active&&ownActive&&member?.tag===active.tag&&membershipEpoch(member.member)===active.epoch);const canReport=!!(membershipValid&&active&&ownActive&&active.achieved>ownActive.ticket.reported);
+  const canEnroll=!!(current&&member&&!ownCurrent&&s.home&&s.buildings.CASTLE>=charterTemplate(current.route)!.castle&&current.participants<CHARTER_ROUND_LIMIT);
+  return {playerRevision:old.revision,serverTimeMs:now,week,endAtMs:charterStart(week+1),membership:member?.tag??null,role:member?.member.role??null,guildRevision:member?.guild.revision??null,projectLevel,realmLevel:level,castle:s.buildings.CASTLE,hasHome:!!s.home,
+   prestige,honors:charterHonors(s.activities),templates:ALLIANCE_CHARTERS.map(t=>({...t,eligible:!!s.home&&s.buildings.CASTLE>=t.castle&&level>=t.realm&&projectLevel>=t.projectLevel&&(prestige?.stages??0)>=t.prestigeRequired})),current,canEnroll,ownWeek:ownCurrent?.ticket.tag??null,
+   active:active&&ownActive?{...active,reported:ownActive.ticket.reported,membershipValid,canReport,round:charterRoundView(ownActive.round,ownActive.ticket)}:null,
+   history,nextCursor:page.docs.length>CHARTER_PAGE_SIZE?page.docs[CHARTER_PAGE_SIZE-1].id:null};
+ });}catch(e){return charterFailure(e);}
+});
+function charterRevision(x:unknown):number{if(typeof x!=='number'||!Number.isSafeInteger(x)||x<0)throw new HttpsError('invalid-argument','INVALID_REVISION');return x;}
+export const previewAllianceCharter=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['expectedRevision','command']),rev=charterRevision(data.expectedRevision);
+ try{const c=parseCharterCommand(data.command);return await db.runTransaction(async tx=>{
+  const [doc,r,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
+  if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');const old=readPlayer(doc,now);
+  if(old.revision!==rev)throw new HttpsError('aborted','REVISION_CONFLICT');
+  const settled=settle(old,now),base=readRealm(r,m),realm=reconcileRealm(base.ledger,base.member,settled);
+  const out=await planCharter(tx,uid,old,settled,c,now,realmLevel(realm.ledger.points),'preview-charter');
+  return {playerRevision:old.revision,balanceDelta:Object.fromEntries(['wheat','iron','gold'].map(k=>[k,out.state.resources[k as keyof State['resources']]-settled.resources[k as keyof State['resources']]])),itemDelta:Object.fromEntries(Object.keys(settled.inventory).map(k=>[k,out.state.inventory[k as keyof State['inventory']]-settled.inventory[k as keyof State['inventory']]]).filter(([,v])=>v!==0)),rounds:out.writes.map(w=>charterRoundView(w.round,w.ticket??null)),prestige:out.prestigeWrites.map(prestigeView)};
+ });}catch(e){return charterFailure(e);}
+});
+export const allianceCharterAction=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['operationId','expectedRevision','command']),rev=charterRevision(data.expectedRevision),op=data.operationId;
+ if(typeof op!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(op)||/^__.*__$/.test(op))throw new HttpsError('invalid-argument','INVALID_INPUT');
+ try{const c=parseCharterCommand(data.command),key=fingerprint(c),ref=stateRef(uid),receipt=ref.collection('charterOperations').doc(op);
+ return await db.runTransaction(async tx=>{
+  const [doc,rec,r,m]=await Promise.all([tx.get(ref),tx.get(receipt),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
+  if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const old=readPlayer(doc,now),settled=settle(old,now),base=readRealm(r,m),before=reconcileRealm(base.ledger,base.member,settled);
+  if(rec.exists){const prior=rec.data()!;
+   if(prior.key!==key||prior.expectedRevision!==rev)throw new HttpsError('already-exists','OPERATION_ID_REUSED');
+   if(!validReceipt(prior,old.revision))throw Error('CHARTER_RECEIPT_INTEGRITY');
+   await recordEnrolledPalace(tx,uid,now,before,settled);
+   if(settled.revision!==old.revision)tx.set(ref,settled);commitRealm(tx,uid,before);
+   return {...response(settled,now,before),acceptedRevision:prior.acceptedRevision,replayed:true};
+  }
+  if(old.revision!==rev)throw new HttpsError('aborted','REVISION_CONFLICT');
+  const out=await planCharter(tx,uid,old,settled,c,now,realmLevel(before.ledger.points),op),plan=reconcileRealm(base.ledger,base.member,out.state);
+  await recordEnrolledPalace(tx,uid,now,plan,out.state);
+  commitCharter(tx,uid,out.writes,out.prestigeWrites);tx.set(ref,out.state);tx.create(receipt,{key,expectedRevision:rev,acceptedRevision:out.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
+  return {...response(out.state,now,plan),acceptedRevision:out.state.revision,replayed:false};
+ });}catch(e){return charterFailure(e);}
+});
