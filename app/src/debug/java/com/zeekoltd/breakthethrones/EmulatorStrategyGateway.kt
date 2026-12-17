@@ -39,7 +39,9 @@ class EmulatorStrategyGateway(journal: DemoSessionJournal? = null,local: LocalCo
     @Synchronized fun kingdoms(): JSONObject = call { demo.kingdoms() }
     @Synchronized fun royalCourt(): JSONObject = call { demo.royalCourt() }
     @Synchronized fun royalCourtAction(command: JSONObject): JSONObject = call { demo.royalCourtAction(command) }
-    @Synchronized fun allianceExchange(): JSONObject = call { demo.allianceExchange() }
+    @Synchronized fun allianceExchange(marketTag: String? = null): JSONObject = call { demo.allianceExchange(marketTag) }
+    @Synchronized fun diplomacy(partner: String? = null): JSONObject = call { demo.diplomacy(partner) }
+    @Synchronized fun diplomacyAction(command: JSONObject): JSONObject = call { demo.diplomacyAction(command) }
     @Synchronized fun palacePrizes(weekId: Long): JSONObject = call { demo.palacePrizes(weekId) }
     @Synchronized fun palace(): JSONObject = call { demo.palace() }
     @Synchronized fun palaceAction(type: String, weekId: Long): JSONObject = call { demo.palaceAction(type, weekId) }
