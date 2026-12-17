@@ -1,3 +1,4 @@
+import {validKingdom} from './kingdoms';
 // Original fictional world, isolated emulator only. All positions are game coordinates.
 import {routeProfile,routeRange,travelReduction,cargoBonus,type RouteProfile} from './logistics';
 export const WORLD_SIZE=1000, CHUNK_SIZE=32, CHUNK_COUNT=Math.ceil(WORLD_SIZE/CHUNK_SIZE);
@@ -19,7 +20,7 @@ export function reserved(x:number,y:number){return nodes(Math.floor(x/32),Math.f
 // Bounded deterministic probing; 7919 is coprime with 1,000,000.
 export function candidate(seed:number,i:number):Point{const k=((seed>>>0)+i*7919)%1000000;return {x:k%1000,y:Math.floor(k/1000)};}
 export const distance=(a:Point,b:Point)=>Math.max(Math.abs(a.x-b.x),Math.abs(a.y-b.y));
-export function expeditionQuote(home:Home,id:unknown,range=64){const n=nodeById(id);if(!n||home.realm!==REALM||!validCoord(home.x)||!validCoord(home.y)||distance(home,n)>range) return undefined;const travelMs=Math.max(1,distance(home,n))*10000;return {node:n,travelMs,roundTripMs:2*travelMs+60000};}
+export function expeditionQuote(home:Home,id:unknown,range=64){const n=nodeById(id);if(!n||!validKingdom(home.realm)||!validCoord(home.x)||!validCoord(home.y)||distance(home,n)>range) return undefined;const travelMs=Math.max(1,distance(home,n))*10000;return {node:n,travelMs,roundTripMs:2*travelMs+60000};}
 
 // Civilian caravan profiles. Classic trips retain their original amounts and deadlines.
 // All quantities, prices and time are determined by the shared game engine.

@@ -1,3 +1,5 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
+import {KINGDOMS,FIRST_KINGDOM,validKingdom,residenceId,residence,chooseKingdom,moveBlockers,transferResidence,detachRegional,RELOCATION_COOLDOWN,type KingdomId} from './kingdoms';
 import {exchangeCommand,exchangeAccess,checkExchangeBoard,emptyExchangeBoard,liveOffers,viewOffer,postExchange,cancelExchange,acceptExchange,dayVolume,opposite,exchangeFee,EXCHANGE_LOTS,type ExchangeBoard} from './exchange';
 import {CAMPAIGN_BASIS,palaceScore,palaceScoreParts,prizeView,type PalacePrizeContext} from './palaceCampaign';
 import {FRONTIER_TARGETS,frontierRegion,emptyFrontierPublic,checkFrontierPublic,frontierMark,reportFrontier,type FrontierContext} from './frontier';
@@ -9,7 +11,7 @@ import {realmLevel,palaceWindow,contribution} from './realm';
 import {emptyPalace,advancePalace,updatePalace,palaceView,palaceArchive,checkPalaceArchive,type PalaceLedger,type PalaceMember,type PalaceAction} from './palace';
 import {derived} from './strategy';
 import {createHash} from 'node:crypto';
-import {REALM,CHUNK_SIZE,chunkKey,tileKey,candidate,reserved} from './world';
+import {CHUNK_SIZE,chunkKey,tileKey,candidate,reserved} from './world';
 import {checkHomeCell,sectorQuery,sectorView,SECTOR_PAGE_SIZE} from './worldSector';
 import {initializeApp} from 'firebase-admin/app';
 import {getFirestore,FieldPath,type Transaction,type DocumentSnapshot} from 'firebase-admin/firestore';
@@ -25,12 +27,22 @@ function guard(auth:{uid:string}|undefined):string{if(process.env.FUNCTIONS_EMUL
 function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
 function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!exactFields(raw,keys))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
 function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k=>[k,a[k]])));}
-function rethrow(e:unknown):never{if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
+function rethrow(e:unknown):never{if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getCatalog=onCall(options,request=>{guard(request.auth);object(request.data,[]);return strategyCatalog();});
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
-function realmRef(){return db.collection('demoRealms').doc(REALM);}
-function memberRef(uid:string){return realmRef().collection('contributions').doc(uid);}
+const realmScope=new AsyncLocalStorage<KingdomId>();
+function currentRealm(){const id=realmScope.getStore();if(!id)throw Error('KINGDOM_CONTEXT');return id;}
+function realmDoc(id:KingdomId){return db.collection('demoRealms').doc(id);}
+function realmRef(){return realmDoc(currentRealm());}
+function memberRef(uid:string,realm=currentRealm()){return realmDoc(realm).collection('contributions').doc(uid);}
+function scopedTransaction<T>(uid:string,fn:(tx:Transaction)=>Promise<T>,allocate=false){
+ return db.runTransaction(async tx=>{
+  const player=await tx.get(stateRef(uid));let id=residenceId(player.exists?player.data() as State:undefined);
+  if(allocate&&!player.exists){const docs=await Promise.all(KINGDOMS.map(k=>tx.get(realmDoc(k.id))));id=chooseKingdom(Object.fromEntries(KINGDOMS.map((k,i)=>[k.id,docs[i].exists?(docs[i].data() as RealmLedger).contributors:0])));}
+  return realmScope.run(id,()=>fn(tx));
+ });
+}
 function readRealm(realm:DocumentSnapshot,member:DocumentSnapshot){
  const ledger=realm.exists?realm.data() as RealmLedger:emptyRealm();
  return {ledger,member:member.exists?member.data() as RealmMember:undefined};
@@ -42,25 +54,25 @@ function response(state:State,now:number,plan:ReturnType<typeof reconcileRealm>)
  const player=assertPlayerIntegrity(cleanPlayer(state)),context=withRealm(player,plan.ledger.points);
  return {serverTimeMs:now,state:player,derived:{...derived(context,now),administration:administrationView(context,now),military:militaryView(context,now),sharedRealm:sharedRealmView(plan.ledger,plan.member,now)}};
 }
-function readPlayer(doc:DocumentSnapshot,now:number){const s=assertPlayerIntegrity(cleanPlayer(migrate(doc.data(),now)));try{checkProvincePlayer(s,'SHARED');checkOccasions(s.activities,'SHARED');}catch{throw new IntegrityError('shared.mode');}return s;}
+function readPlayer(doc:DocumentSnapshot,now:number){const s=assertPlayerIntegrity(cleanPlayer(migrate(doc.data(),now)));try{if(residenceId(s)!==currentRealm())throw Error('realm');checkProvincePlayer(s,'SHARED');checkOccasions(s.activities,'SHARED');}catch{throw new IntegrityError('shared.mode');}return s;}
 function settledPlayer(doc:DocumentSnapshot,now:number){return assertPlayerIntegrity(settle(doc.exists?readPlayer(doc,now):initialState(now),now));}
 function requiresSync(doc:DocumentSnapshot){const raw=doc.data();return !doc.exists||raw?.schemaVersion!==2||raw?.ruleset!==RULESET||Object.hasOwn(raw??{},'developmentTargets')||Object.hasOwn(raw??{},'sharedRealmPoints');}
 export const syncState=onCall(options,async request=>{
  const uid=guard(request.auth);object(request.data,[]);const ref=stateRef(uid);
- try{return await db.runTransaction(async tx=>{
+ try{return await scopedTransaction(uid,async tx=>{
   const [doc,r,m]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
-  const state=settledPlayer(doc,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
+  const state=settledPlayer(doc,now);if(!doc.exists)state.kingdom={id:currentRealm(),freeUsed:false,assignedAtMs:now,lastTransferAtMs:null,lastRelocateAtMs:null};const base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   await recordEnrolledPalace(tx,uid,now,plan,state);
   if(requiresSync(doc)||state.revision!==doc.data()?.revision)tx.set(ref,state);
   commitRealm(tx,uid,plan);return response(state,now,plan);
- });}catch(e){return rethrow(e);}
+ },true);}catch(e){return rethrow(e);}
 });
 async function execute(uid:string,data:Record<string,unknown>){
  const {operationId,expectedRevision}=data;
  if(typeof operationId!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(operationId)||/^__.*__$/.test(operationId)||typeof expectedRevision!=='number'||!Number.isSafeInteger(expectedRevision)||expectedRevision<0)throw new HttpsError('invalid-argument','INVALID_INPUT');
  let action:Action;try{action=parseAction(data.action);if(action.type==='PLEDGE_LOCAL_PROVINCE'||action.type==='CLAIM_LOCAL_PROVINCE')throw new GameError('PROVINCE_LOCAL_ONLY');}catch(e){if(e instanceof GameError)throw new HttpsError('invalid-argument',e.reason);throw e;}
  const key=fingerprint(action),ref=stateRef(uid),op=ref.collection('operations').doc(operationId);
- try{return await db.runTransaction(async tx=>{
+ try{return await scopedTransaction(uid,async tx=>{
   const [record,doc,r,m]=await Promise.all([tx.get(op),tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
   if(!doc.exists)throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now),base=readRealm(r,m);
@@ -74,6 +86,18 @@ async function execute(uid:string,data:Record<string,unknown>){
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   if(old.revision!==expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const settled=settle(old,now),before=reconcileRealm(base.ledger,base.member,settled);
+  if(kingdomMove(action)){
+   const move=await planKingdomMove(tx,uid,settled,action,now,old.revision,before);
+   if(move.transfer){
+    commitRealm(tx,uid,before);
+    tx.set(realmDoc(move.destination),move.plan.ledger,{merge:true});tx.create(memberRef(uid,move.destination),move.plan.member);
+    tx.create(ref.collection('kingdomTransfers').doc(operationId),{from:currentRealm(),to:move.destination,oldHome:settled.home,newHome:move.state.home,atMs:now,regional:move.archive});
+    tx.set(realmRef().collection('departedResidents').doc(allianceIdentity(uid)),{atMs:now});
+   }else{await recordEnrolledPalace(tx,uid,now,before,move.state);commitRealm(tx,uid,before);}
+   tx.delete(move.source);tx.create(move.target,{x:move.state.home!.x,y:move.state.home!.y,kind:'CASTLE'});
+   tx.set(ref,move.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:move.state.revision,createdAtMs:now});
+   return {...response(move.state,now,move.plan),acceptedRevision:move.state.revision,replayed:false};
+  }
   if(exchangeCommand(action)){
    const trade=await planExchange(tx,uid,settled,action,operationId,now,old.revision);
    const other=trade.partner?await tx.get(memberRef(trade.partner.uid)):null;
@@ -100,7 +124,7 @@ async function execute(uid:string,data:Record<string,unknown>){
 export const gameAction=onCall(options,request=>execute(guard(request.auth),object(request.data,['operationId','expectedRevision','action'])));
 export const upgradeBuilding=onCall(options,request=>{const uid=guard(request.auth),data=object(request.data,['operationId','expectedRevision','building']);return execute(uid,{operationId:data.operationId,expectedRevision:data.expectedRevision,action:{type:'UPGRADE_BUILDING',building:data.building}});});
 
-function cells(cx:number,cy:number){return db.collection('demoRealms').doc(REALM).collection('chunks').doc(chunkKey(cx,cy)).collection('cells');}
+function cells(cx:number,cy:number,realm=currentRealm()){return realmDoc(realm).collection('chunks').doc(chunkKey(cx,cy)).collection('cells');}
 function worldFailure(e:unknown):never{
  if(e instanceof Error&&e.message==='INVALID_SECTOR')throw new HttpsError('invalid-argument','INVALID_SECTOR');
  if(e instanceof Error&&['WORLD_CELL_INTEGRITY','JOIN_WORLD_REQUIRED'].includes(e.message))throw new HttpsError('failed-precondition',e.message);
@@ -109,7 +133,7 @@ function worldFailure(e:unknown):never{
 export const joinWorld=onCall(options,async request=>{
  const uid=guard(request.auth);object(request.data,[]);const ref=stateRef(uid);
  const seed=createHash('sha256').update(uid).digest().readUInt32BE(0);
- try{return await db.runTransaction(async tx=>{
+ try{return await scopedTransaction(uid,async tx=>{
   const [doc,r,m]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now),settled=assertPlayerIntegrity(settle(old,now)),base=readRealm(r,m);
   if(old.home){
@@ -124,7 +148,7 @@ export const joinWorld=onCall(options,async request=>{
    const p=candidate(seed,i);if(reserved(p.x,p.y))continue;
    const cell=cells(Math.floor(p.x/CHUNK_SIZE),Math.floor(p.y/CHUNK_SIZE)).doc(tileKey(p.x,p.y));
    if((await tx.get(cell)).exists)continue;
-   const state:State={...settled,home:{...p,realm:REALM},revision:settled.revision+1};
+   const state:State={...settled,home:{...p,realm:currentRealm()},revision:settled.revision+1};
    const plan=reconcileRealm(base.ledger,base.member,state);
    await recordEnrolledPalace(tx,uid,now,plan,state);
    tx.create(cell,{x:p.x,y:p.y,kind:'CASTLE'});tx.set(ref,state);commitRealm(tx,uid,plan);return {...response(state,now,plan),replayed:false};
@@ -135,7 +159,7 @@ export const getSector=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['cx','cy','after']);
  try{
   const search=sectorQuery(data.cx,data.cy,data.after);
-  return await db.runTransaction(async tx=>{
+  return await scopedTransaction(uid,async tx=>{
    const player=await tx.get(stateRef(uid));if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
    const now=Date.now(),old=readPlayer(player,now);
    if(!old.home)throw new HttpsError('failed-precondition','JOIN_WORLD_REQUIRED');
@@ -155,11 +179,15 @@ export const previewGameAction=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['action','expectedRevision']);
  if(typeof data.expectedRevision!=='number'||!Number.isSafeInteger(data.expectedRevision)||data.expectedRevision<0)throw new HttpsError('invalid-argument','INVALID_REVISION');
  let action:Action;try{action=parseAction(data.action);if(action.type==='PLEDGE_LOCAL_PROVINCE'||action.type==='CLAIM_LOCAL_PROVINCE')throw new GameError('PROVINCE_LOCAL_ONLY');}catch(e){if(e instanceof GameError)throw new HttpsError('invalid-argument',e.reason);throw e;}
- try{return await db.runTransaction(async tx=>{
+ try{return await scopedTransaction(uid,async tx=>{
   const [doc,r,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now);if(old.revision!==data.expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
+  if(kingdomMove(action)){
+   const move=await planKingdomMove(tx,uid,state,action,now,old.revision,plan);
+   return {serverTimeMs:now,revision:old.revision,balanceDelta:{wheat:0,iron:0,gold:0},itemDelta:{},heroShardDelta:{},job:null,expedition:null,kingdomMove:{from:currentRealm(),to:move.destination,home:move.state.home,regionalArchive:move.transfer},projected:derived(withRealm(move.state,move.plan.ledger.points),now)};
+  }
   if(exchangeCommand(action)){
    const trade=await planExchange(tx,uid,state,action,'preview-exchange',now,old.revision);
    return {serverTimeMs:now,revision:old.revision,balanceDelta:Object.fromEntries(['wheat','iron','gold'].map(k=>[k,trade.state.resources[k as keyof State['resources']]-state.resources[k as keyof State['resources']]])),itemDelta:{},heroShardDelta:{},job:null,expedition:null,projected:derived(withRealm(trade.state,plan.ledger.points),now)};
@@ -185,7 +213,7 @@ async function readFrontierContext(tx:Transaction,uid:string,state:State,region:
 export const getFrontierRegion=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['region']);if(!validProvince(data.region))throw new HttpsError('invalid-argument','INVALID_FRONTIER');
  const region=data.region;
- try{return await db.runTransaction(async tx=>{
+ try{return await scopedTransaction(uid,async tx=>{
   const doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),state=settle(old,now);if(!state.home)throw new GameError('JOIN_WORLD_REQUIRED');
   const {context}=await readFrontierContext(tx,uid,state,region),r=frontierRegion(state,region);
@@ -197,7 +225,7 @@ export const getFrontierRegion=onCall(options,async request=>{
 // Palace records are separate from player saves. Read-only outside these callables.
 function palaceRef(){return realmRef().collection('governance').doc('palace');}
 function palaceMemberRef(uid:string){return palaceRef().collection('members').doc(uid);}
-function palaceIdentity(uid:string){return createHash('sha256').update(`palace:${REALM}:${uid}`).digest('hex');}
+function palaceIdentity(uid:string){return createHash('sha256').update(`palace:${currentRealm()}:${uid}`).digest('hex');}
 /** Normal sync/action records eligible completed work for an enrolled player.
  * No reads outside the open window, no enrollment or score provided by the device.
  * Must run before any transaction write; at most one extra read for non-members.
@@ -253,7 +281,7 @@ function palaceResponse(ledger:PalaceLedger,entry:PalaceMember|undefined,state:S
 export const getPalacePrizes=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['weekId']);if(typeof data.weekId!=='number'||!Number.isSafeInteger(data.weekId)||data.weekId<0)throw new HttpsError('invalid-argument','INVALID_PALACE_ACTION');
  const weekId=data.weekId;
- try{return await db.runTransaction(async tx=>{
+ try{return await scopedTransaction(uid,async tx=>{
   const doc=await tx.get(stateRef(uid)),now=Date.now();if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   return {serverTimeMs:now,award:prizeView(readPlayer(doc,now),await readPalacePrize(tx,uid,weekId,now))};
  });}catch(e){return palaceFailure(e);}
@@ -264,7 +292,7 @@ function palaceFailure(e:unknown):never{
 }
 export const getPalace=onCall(options,async request=>{
  const uid=guard(request.auth);object(request.data,[]);
- try{return await db.runTransaction(async tx=>{
+ try{return await scopedTransaction(uid,async tx=>{
   const [doc,r,m,p,entry]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(palaceRef()),tx.get(palaceMemberRef(uid))]);
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),base=readRealm(r,m),old=p.exists?p.data() as PalaceLedger:emptyPalace(),ledger=advancePalace(old,now);
@@ -278,7 +306,7 @@ export const palaceAction=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['type','weekId']);
  if((data.type!=='JOIN'&&data.type!=='RECORD')||typeof data.weekId!=='number'||!Number.isSafeInteger(data.weekId)||data.weekId<0)throw new HttpsError('invalid-argument','INVALID_PALACE_ACTION');
  const type=data.type as PalaceAction,weekId=data.weekId,ref=stateRef(uid);
- try{return await db.runTransaction(async tx=>{
+ try{return await scopedTransaction(uid,async tx=>{
   const [doc,r,m,p,entry]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(palaceRef()),tx.get(palaceMemberRef(uid))]);
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
@@ -301,7 +329,7 @@ export const palaceAction=onCall(options,async request=>{
 
 // Alliance API: separate ledgers, no extra reads in regular city/game actions.
 import {parseCommand,checkGuild,checkLink,transition,viewGuild,allianceHistory,directoryQuery,directoryPage,DIRECTORY_PAGE_SIZE,validTag,type Guild,type Link} from './alliance';
-function allianceIdentity(uid:string){return createHash('sha256').update(`alliance:${REALM}:${uid}`).digest('hex');}
+function allianceIdentity(uid:string,realm=currentRealm()){return createHash('sha256').update(`alliance:${realm}:${uid}`).digest('hex');}
 function allianceRef(tag:string){return realmRef().collection('alliances').doc(tag);}
 function allianceLinkRef(id:string){return realmRef().collection('allianceMemberships').doc(id);}
 function allianceLink(doc:DocumentSnapshot):Link{return doc.exists?checkLink(doc.data()):{tag:null};}
@@ -310,10 +338,10 @@ function allianceFailure(e:unknown):never{
  return rethrow(e);
 }
 export const getAlliance=onCall(options,async request=>{
- const uid=guard(request.auth),data=object(request.data,['tag']),id=allianceIdentity(uid);
+ const uid=guard(request.auth),data=object(request.data,['tag']);
  if(data.tag!==null&&!validTag(data.tag))throw new HttpsError('invalid-argument','ALLIANCE_INVALID_TAG');
- try{return await db.runTransaction(async tx=>{
-  const [player,entry]=await Promise.all([tx.get(stateRef(uid)),tx.get(allianceLinkRef(id))]);if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+ try{return await scopedTransaction(uid,async tx=>{
+  const id=allianceIdentity(uid);const [player,entry]=await Promise.all([tx.get(stateRef(uid)),tx.get(allianceLinkRef(id))]);if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const link=allianceLink(entry),tag=(data.tag??link.tag) as string|null,now=Date.now();
   if(tag===null)return {serverTimeMs:now,selfId:id,membership:link.tag,alliance:null};
   const doc=await tx.get(allianceRef(tag));if(!doc.exists){if(link.tag===tag)throw Error('ALLIANCE_INTEGRITY');return {serverTimeMs:now,selfId:id,membership:link.tag,alliance:null};}
@@ -327,28 +355,29 @@ export const getAllianceDirectory=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['prefix','after']);
  try{
   const search=directoryQuery(data.prefix,data.after);
-  const player=await stateRef(uid).get();if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  return await scopedTransaction(uid,async tx=>{const player=await tx.get(stateRef(uid));if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   let query=realmRef().collection('alliances').where('closed','==',false).orderBy(FieldPath.documentId());
   if(search.after!==null)query=query.startAfter(search.after);
   else if(search.prefix)query=query.startAt(search.prefix);
   if(search.prefix)query=query.endAt(search.prefix+'\uf8ff');
-  const page=await query.limit(DIRECTORY_PAGE_SIZE+1).get(),result=directoryPage(page.docs.map(d=>({tag:d.id,guild:d.data() as Guild})),search);
-  return {serverTimeMs:Date.now(),prefix:search.prefix,...result};
+  const page=await tx.get(query.limit(DIRECTORY_PAGE_SIZE+1)),result=directoryPage(page.docs.map(d=>({tag:d.id,guild:d.data() as Guild})),search);
+  return {serverTimeMs:Date.now(),prefix:search.prefix,...result};});
  }catch(e){return allianceFailure(e);}
 });
 export const allianceAction=onCall(options,async request=>{
- const uid=guard(request.auth),data=object(request.data,['operationId','command']),id=allianceIdentity(uid),op=data.operationId;
+ const uid=guard(request.auth),data=object(request.data,['operationId','command']),op=data.operationId;
  if(typeof op!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(op)||/^__.*__$/.test(op))throw new HttpsError('invalid-argument','INVALID_INPUT');
- try{const c=parseCommand(data.command),key=JSON.stringify(c),gref=allianceRef(c.tag),lref=allianceLinkRef(id),receipt=lref.collection('operations').doc(op);
- return await db.runTransaction(async tx=>{
-  const [player,r,g,l]=await Promise.all([tx.get(stateRef(uid)),tx.get(receipt),tx.get(gref),tx.get(lref)]);
+ try{const c=parseCommand(data.command),key=JSON.stringify(c);
+ return await scopedTransaction(uid,async tx=>{const id=allianceIdentity(uid),gref=allianceRef(c.tag),lref=allianceLinkRef(id),receipt=stateRef(uid).collection('allianceOperations').doc(op),legacy=realmDoc(FIRST_KINGDOM).collection('allianceMemberships').doc(allianceIdentity(uid,FIRST_KINGDOM)).collection('operations').doc(op);
+  const [player,r,g,l,oldReceipt]=await Promise.all([tx.get(stateRef(uid)),tx.get(receipt),tx.get(gref),tx.get(lref),tx.get(legacy)]);
   if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
-  if(r.exists){const prior=r.data()!;if(prior.key!==key)throw new HttpsError('already-exists','OPERATION_ID_REUSED');if(!Number.isSafeInteger(prior.revision)||prior.revision<1)throw Error('ALLIANCE_INTEGRITY');return {tag:c.tag,acceptedRevision:prior.revision,replayed:true};}
+  if(r.exists||oldReceipt.exists){const prior=(r.exists?r:oldReceipt).data()!;if(prior.key!==key)throw new HttpsError('already-exists','OPERATION_ID_REUSED');if(!Number.isSafeInteger(prior.revision)||prior.revision<1)throw Error('ALLIANCE_INTEGRITY');return {tag:c.tag,acceptedRevision:prior.revision,replayed:true};}
   const target=c.target===null?undefined:allianceLinkRef(c.target),targetDoc=target?await tx.get(target):undefined;
+  if(c.target!==null&&c.type==='APPROVE'&&(await tx.get(realmRef().collection('departedResidents').doc(c.target))).exists)throw Error('KINGDOM_RESIDENT_DEPARTED');
   const now=Date.now(),oldLink=allianceLink(l),oldTarget=targetDoc?allianceLink(targetDoc):undefined;
   const result=transition(g.exists?g.data() as Guild:undefined,id,oldLink,oldTarget,c,now);
   tx.set(gref,result.guild);if(result.actorLink.tag!==oldLink.tag)tx.set(lref,result.actorLink);if(target&&result.targetLink&&result.targetLink.tag!==oldTarget?.tag)tx.set(target,result.targetLink);
-  tx.create(receipt,{key,revision:result.guild.revision,createdAtMs:now});return {tag:c.tag,acceptedRevision:result.guild.revision,replayed:false};
+  tx.create(receipt,{key,realm:currentRealm(),revision:result.guild.revision,createdAtMs:now});return {tag:c.tag,acceptedRevision:result.guild.revision,replayed:false};
  });}catch(e){return allianceFailure(e);}
 });
 
@@ -364,8 +393,8 @@ function requireProjectMember(g:DocumentSnapshot,l:DocumentSnapshot,tag:string,i
  if(guild.closed||!guild.members.some(m=>m.id===id))throw Error('ALLIANCE_INTEGRITY');
 }
 export const getAllianceProjects=onCall(options,async request=>{
- const uid=guard(request.auth);object(request.data,[]);const id=allianceIdentity(uid);
- try{return await db.runTransaction(async tx=>{
+ const uid=guard(request.auth);object(request.data,[]);
+ try{return await scopedTransaction(uid,async tx=>{const id=allianceIdentity(uid);
   const [player,l,r]=await Promise.all([tx.get(stateRef(uid)),tx.get(allianceLinkRef(id)),tx.get(realmRef())]);
   if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const tag=allianceLink(l).tag,now=Date.now();if(tag===null)throw Error('ALLIANCE_NOT_MEMBER');
@@ -377,12 +406,12 @@ export const getAllianceProjects=onCall(options,async request=>{
  });}catch(e){return allianceFailure(e);}
 });
 export const donateAllianceProject=onCall(options,async request=>{
- const uid=guard(request.auth),data=object(request.data,['operationId','donation']),id=allianceIdentity(uid),op=data.operationId;
+ const uid=guard(request.auth),data=object(request.data,['operationId','donation']),op=data.operationId;
  if(typeof op!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(op)||/^__.*__$/.test(op))throw new HttpsError('invalid-argument','INVALID_INPUT');
  try{
   const c=parseDonation(data.donation),key=JSON.stringify(c),ref=stateRef(uid),receipt=ref.collection('projectOperations').doc(op);
-  return await db.runTransaction(async tx=>{
-   const [doc,record,r,m]=await Promise.all([tx.get(ref),tx.get(receipt),tx.get(realmRef()),tx.get(memberRef(uid))]);
+  return await scopedTransaction(uid,async tx=>{
+   const id=allianceIdentity(uid);const [doc,record,r,m]=await Promise.all([tx.get(ref),tx.get(receipt),tx.get(realmRef()),tx.get(memberRef(uid))]);
    if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
    const now=Date.now(),old=readPlayer(doc,now),base=readRealm(r,m);
    if(record.exists){
@@ -430,11 +459,11 @@ async function helpContext(tx:Transaction,uid:string){
 }
 export const getAllianceHelp=onCall(options,async request=>{
  const uid=guard(request.auth);object(request.data,[]);
- try{return await db.runTransaction(async tx=>{const c=await helpContext(tx,uid),now=Date.now();return {tag:c.tag,serverTimeMs:now,selfId:c.id,requests:helpView(c.board,c.guild,c.id,now)};});}catch(e){return allianceFailure(e);}
+ try{return await scopedTransaction(uid,async tx=>{const c=await helpContext(tx,uid),now=Date.now();return {tag:c.tag,serverTimeMs:now,selfId:c.id,requests:helpView(c.board,c.guild,c.id,now)};});}catch(e){return allianceFailure(e);}
 });
 export const requestAllianceHelp=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['jobId']);if(!validJobId(data.jobId))throw new HttpsError('invalid-argument','ALLIANCE_HELP_INVALID_JOB');const jobId=data.jobId;
- try{return await db.runTransaction(async tx=>{
+ try{return await scopedTransaction(uid,async tx=>{
   const c=await helpContext(tx,uid),ticket=helpTicket(uid,jobId),t=await tx.get(ticket),now=Date.now();
   if(t.exists){const p=t.data()!;if(p.jobId!==jobId)throw Error('ALLIANCE_HELP_INTEGRITY');return {replayed:true,tag:p.tag,jobId};}
   const s=readPlayer(c.player,now),job=s.jobs.find(j=>j.id===jobId);if(!job)throw Error('ALLIANCE_HELP_JOB_UNAVAILABLE');
@@ -443,7 +472,7 @@ export const requestAllianceHelp=onCall(options,async request=>{
 });
 export const giveAllianceHelp=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['ownerId','jobId']);if(!validId(data.ownerId)||!validJobId(data.jobId))throw new HttpsError('invalid-argument','ALLIANCE_HELP_INVALID_JOB');
- try{return await db.runTransaction(async tx=>{
+ try{return await scopedTransaction(uid,async tx=>{
   const c=await helpContext(tx,uid),now=Date.now(),e=c.board.entries.find(x=>x.ownerId===data.ownerId&&x.jobId===data.jobId);
   if(!e||!c.guild.members.some(m=>m.id===e.ownerId&&m.joinedAtMs===e.joinedAtMs))throw Error('ALLIANCE_HELP_JOB_UNAVAILABLE');
   if(e.ownerId===c.id)throw Error('ALLIANCE_HELP_SELF');
@@ -459,8 +488,8 @@ export const giveAllianceHelp=onCall(options,async request=>{
 
 // One read-only consistent snapshot for the royal alliance panel. No extra reads on normal city actions.
 export const getAllianceDashboard=onCall(options,async request=>{
- const uid=guard(request.auth);object(request.data,[]);const id=allianceIdentity(uid);
- try{return await db.runTransaction(async tx=>{
+ const uid=guard(request.auth);object(request.data,[]);
+ try{return await scopedTransaction(uid,async tx=>{const id=allianceIdentity(uid);
   const [player,l]=await Promise.all([tx.get(stateRef(uid)),tx.get(allianceLinkRef(id))]);
   if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const tag=allianceLink(l).tag,now=Date.now();
@@ -491,7 +520,7 @@ function readProvince(p:DocumentSnapshot,region:number){return p.exists?checkPro
 export const getProvince=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['region']),region=data.region;
  if(!validProvince(region))throw new HttpsError('invalid-argument','INVALID_PROVINCE');
- try{return await db.runTransaction(async tx=>{
+ try{return await scopedTransaction(uid,async tx=>{
   const [doc,r,m,p]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(provinceRef(region))]);if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   return {playerRevision:old.revision,balance:state.resources,...provinceView(withRealm(state,plan.ledger.points),readProvince(p,region),now)};
@@ -504,7 +533,7 @@ function provinceRequest(raw:Record<string,unknown>){
 }
 export const previewProvinceAction=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['expectedRevision','expectedProvinceRevision','command']);
- try{const q=provinceRequest(data);return await db.runTransaction(async tx=>{
+ try{const q=provinceRequest(data);return await scopedTransaction(uid,async tx=>{
   const [doc,r,m,p]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(provinceRef(q.command.region))]);if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),ledger=readProvince(p,q.command.region);if(old.revision!==q.revision||ledger.revision!==q.provinceRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const settled=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,settled),state=withRealm({...settled,revision:old.revision},plan.ledger.points);
@@ -518,9 +547,9 @@ export const previewProvinceAction=onCall(options,async request=>{
 export const provinceAction=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['operationId','expectedRevision','expectedProvinceRevision','command']),op=data.operationId;
  if(typeof op!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(op)||/^__.*__$/.test(op))throw new HttpsError('invalid-argument','INVALID_INPUT');
- try{const q=provinceRequest(data),region=q.command.region,ref=stateRef(uid),pref=provinceRef(region),receipt=ref.collection('operations').doc(op),key=JSON.stringify({type:'PROVINCE_V1',command:q.command,provinceRevision:q.provinceRevision});
-  return await db.runTransaction(async tx=>{
-   const [doc,r,m,p,record]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(pref),tx.get(receipt)]);if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+ try{const q=provinceRequest(data),region=q.command.region,ref=stateRef(uid),receipt=ref.collection('operations').doc(op),key=JSON.stringify({type:'PROVINCE_V1',command:q.command,provinceRevision:q.provinceRevision});
+  return await scopedTransaction(uid,async tx=>{
+   const pref=provinceRef(region);const [doc,r,m,p,record]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(pref),tx.get(receipt)]);if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
    const now=Date.now(),old=readPlayer(doc,now),base=readRealm(r,m),ledger=readProvince(p,region);
    if(!old.home)throw Error('JOIN_WORLD_REQUIRED');
    const h=old.home;checkHomeCell(h,(await tx.get(cells(Math.floor(h.x/CHUNK_SIZE),Math.floor(h.y/CHUNK_SIZE)).doc(tileKey(h.x,h.y)))).data());
@@ -563,7 +592,7 @@ async function planOccasionReports(tx:Transaction,uid:string,before:State,after:
 function commitOccasionReports(tx:Transaction,rows:Awaited<ReturnType<typeof planOccasionReports>>){for(const r of rows)if(r.changed){tx.set(r.ref,r.ledger);tx.set(r.member,r.mark);}}
 export const getRoyalEvents=onCall(options,async request=>{
  const uid=guard(request.auth);object(request.data,[]);
- try{return await db.runTransaction(async tx=>{
+ try{return await scopedTransaction(uid,async tx=>{
   const [doc,r,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),s=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,s);
@@ -582,7 +611,8 @@ import {ALLIANCE_CHARTERS,CHARTER_PAGE_SIZE,CHARTER_ROUND_LIMIT,charterWeek,char
 import {freshActivities} from './activities';
 import {grantGift} from './engine';
 function charterRef(tag:string,week:number){return allianceRef(tag).collection('charters').doc(charterKey(week));}
-function charterTicketRef(uid:string,week:number){return stateRef(uid).collection('charterTickets').doc(charterKey(week));}
+function charterTickets(uid:string){return currentRealm()===FIRST_KINGDOM?stateRef(uid).collection('charterTickets'):stateRef(uid).collection('kingdomCharters').doc(currentRealm()).collection('tickets');}
+function charterTicketRef(uid:string,week:number){return charterTickets(uid).doc(charterKey(week));}
 function charterFailure(e:unknown):never{
  if(e instanceof Error&&/^CHARTER_[A-Z_]+$/.test(e.message))throw new HttpsError(e.message==='CHARTER_REVISION_CONFLICT'?'aborted':e.message==='CHARTER_INVALID_COMMAND'?'invalid-argument':'failed-precondition',e.message);
  return allianceFailure(e);
@@ -665,7 +695,7 @@ function commitCharter(tx:Transaction,uid:string,writes:CharterWrite[],prestigeW
 export const getAllianceCharters=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['after']);
  if(data.after!==null&&!validCharterCursor(data.after))throw new HttpsError('invalid-argument','CHARTER_INVALID_CURSOR');
- try{return await db.runTransaction(async tx=>{
+ try{return await scopedTransaction(uid,async tx=>{
   const [doc,r,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),s=settle(old,now),base=readRealm(r,m),realm=reconcileRealm(base.ledger,base.member,s);
@@ -678,7 +708,7 @@ export const getAllianceCharters=onCall(options,async request=>{
   }
   const ownActive=active?(active.week===week?ownCurrent:await charterReadTicket(tx,uid,active.week)):null;
   if(active&&(!ownActive||active.tag!==ownActive.ticket.tag||active.route!==ownActive.ticket.route||active.epoch!==ownActive.ticket.epoch||active.joinedAtMs!==ownActive.ticket.joinedAtMs||active.achieved<ownActive.ticket.reported))throw Error('CHARTER_ACTIVE_INTEGRITY');
-  const query=stateRef(uid).collection('charterTickets').orderBy(FieldPath.documentId());
+  const query=charterTickets(uid).orderBy(FieldPath.documentId());
   const page=await tx.get((data.after===null?query:query.startAfter(data.after)).limit(CHARTER_PAGE_SIZE+1));
   if(page.docs.length>CHARTER_PAGE_SIZE+1)throw Error('CHARTER_TICKET_INTEGRITY');
   const history=await Promise.all(page.docs.slice(0,CHARTER_PAGE_SIZE).map(async d=>{
@@ -697,7 +727,7 @@ export const getAllianceCharters=onCall(options,async request=>{
 function charterRevision(x:unknown):number{if(typeof x!=='number'||!Number.isSafeInteger(x)||x<0)throw new HttpsError('invalid-argument','INVALID_REVISION');return x;}
 export const previewAllianceCharter=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['expectedRevision','command']),rev=charterRevision(data.expectedRevision);
- try{const c=parseCharterCommand(data.command);return await db.runTransaction(async tx=>{
+ try{const c=parseCharterCommand(data.command);return await scopedTransaction(uid,async tx=>{
   const [doc,r,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');const old=readPlayer(doc,now);
   if(old.revision!==rev)throw new HttpsError('aborted','REVISION_CONFLICT');
@@ -710,7 +740,7 @@ export const allianceCharterAction=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,['operationId','expectedRevision','command']),rev=charterRevision(data.expectedRevision),op=data.operationId;
  if(typeof op!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(op)||/^__.*__$/.test(op))throw new HttpsError('invalid-argument','INVALID_INPUT');
  try{const c=parseCharterCommand(data.command),key=fingerprint(c),ref=stateRef(uid),receipt=ref.collection('charterOperations').doc(op);
- return await db.runTransaction(async tx=>{
+ return await scopedTransaction(uid,async tx=>{
   const [doc,rec,r,m]=await Promise.all([tx.get(ref),tx.get(receipt),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now),settled=settle(old,now),base=readRealm(r,m),before=reconcileRealm(base.ledger,base.member,settled);
@@ -745,7 +775,7 @@ async function planExchange(tx:Transaction,uid:string,settled:State,a:Action,op:
   if(!member)throw Error('EXCHANGE_NOT_MEMBER');
   board=await readExchangeBoard(tx,member.tag);
   if(a.type==='POST_EXCHANGE'){
-   target=createHash('sha256').update('exchange:'+REALM+':'+uid+':'+op).digest('hex');
+   target=createHash('sha256').update('exchange:'+currentRealm()+':'+uid+':'+op).digest('hex');
    next=postExchange(state,board,uid,member.member,member.guild.members,target,a.give as 'wheat'|'iron',a.tier as number,now);
   }else if(a.type==='ACCEPT_EXCHANGE'){
    const offer=liveOffers(board,member.guild.members,now).find(o=>o.id===a.offerId);
@@ -770,7 +800,7 @@ function commitExchange(tx:Transaction,plan:ExchangePlan){
 }
 export const getAllianceExchange=onCall(options,async request=>{
  const uid=guard(request.auth);object(request.data,[]);
- try{return await db.runTransaction(async tx=>{
+ try{return await scopedTransaction(uid,async tx=>{
   const doc=await tx.get(stateRef(uid)),now=Date.now();if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now),state=settle(old,now),member=await charterMembership(tx,uid),access=exchangeAccess(state),id=allianceIdentity(uid);
   const board=member?await readExchangeBoard(tx,member.tag):null;
@@ -778,4 +808,88 @@ export const getAllianceExchange=onCall(options,async request=>{
   const own=(state.exchange?.open??[]).map(({epoch,...o})=>({...o,amount:EXCHANGE_LOTS[o.tier-1].amount,want:opposite(o.give),fee:exchangeFee(EXCHANGE_LOTS[o.tier-1].amount),expired:now>=o.expiresAtMs,membershipValid:member?.tag===o.tag&&membershipEpoch(member.member)===epoch}));
   return {playerRevision:old.revision,serverTimeMs:now,membership:member?.tag??null,access,revision:board?.revision??null,offers:visible,own,history:state.exchange?.history??[],completed:state.exchange?.completed??0,volume:state.exchange?.volume??0,dailyVolume:dayVolume(state,now)};
  });}catch(e){return rethrow(e);}
+});
+
+// Kingdom transfers/relocations are shared-only, server-allocated, atomic world operations.
+function kingdomMove(a:Action){return a.type==='TRANSFER_KINGDOM'||a.type==='RELOCATE_CITY';}
+function cityCell(h:{x:number;y:number},realm=currentRealm()){return cells(Math.floor(h.x/CHUNK_SIZE),Math.floor(h.y/CHUNK_SIZE),realm).doc(tileKey(h.x,h.y));}
+async function mobilityContext(tx:Transaction,uid:string,state:State,now:number,ledger:RealmLedger){
+ const [link,entry]=await Promise.all([tx.get(allianceLinkRef(allianceIdentity(uid))),tx.get(palaceMemberRef(uid))]);
+ const window=palaceWindow(now,realmLevel(ledger.points)),member=allianceLink(link).tag!==null;
+ return {member,palaceEnrolled:window.phase==='OPEN'&&entry.exists&&entry.data()?.weekId===window.weekId};
+}
+async function planKingdomMove(tx:Transaction,uid:string,settled:State,a:Action,now:number,revision:number,before:ReturnType<typeof reconcileRealm>){
+ const state=structuredClone(settled),transfer=a.type==='TRANSFER_KINGDOM',prior=residence(state,now);
+ const ctx=await mobilityContext(tx,uid,state,now,before.ledger),blockers=moveBlockers(state,ctx.member,ctx.palaceEnrolled,now,transfer?'TRANSFER':'RELOCATE');
+ if(blockers.length)throw new GameError(blockers[0]);
+ const h=state.home!,source=cityCell(h);checkHomeCell(h,(await tx.get(source)).data());
+ let destination=prior.id,plan=before,archive:ReturnType<typeof detachRegional>|null=null,point:{x:number;y:number}|undefined;
+ if(transfer){
+  if(!validKingdom(a.destination)||a.destination===prior.id)throw Error('KINGDOM_DESTINATION');
+  destination=a.destination;
+  const [d,m]=await Promise.all([tx.get(realmDoc(destination)),tx.get(memberRef(uid,destination))]);
+  const ledger=d.exists?d.data() as RealmLedger:emptyRealm();
+  if(m.exists)throw Error('KINGDOM_ALREADY_REGISTERED');
+  if(![ledger.points,ledger.revision,ledger.contributors].every(n=>Number.isSafeInteger(n)&&n>=0)||ledger.contributors>=KINGDOMS.find(k=>k.id===destination)!.capacity)throw Error('KINGDOM_CAPACITY');
+  const seed=createHash('sha256').update(uid+':'+destination).digest().readUInt32BE(0);
+  for(let i=0;i<32;i++){const p=candidate(seed,i);if(!reserved(p.x,p.y)&&!(await tx.get(cityCell(p,destination))).exists){point=p;break;}}
+  if(!point)throw Error('KINGDOM_ALLOCATION_BUSY');
+  state.kingdom=transferResidence(state,destination,now);archive=detachRegional(state);
+  const baseline=contribution(state);
+  plan={ledger:{...ledger,contributors:ledger.contributors+1,revision:ledger.revision+1},member:{points:baseline,baseline},changed:true,delta:0};
+ }else{
+  point={x:a.x as number,y:a.y as number};
+  if((point.x===h.x&&point.y===h.y)||reserved(point.x,point.y))throw Error('KINGDOM_DESTINATION');
+  if((await tx.get(cityCell(point))).exists)throw Error('KINGDOM_CELL_OCCUPIED');
+  state.kingdom={...prior,lastRelocateAtMs:now};
+ }
+ state.home={...point,realm:destination};state.revision=revision+1;
+ assertPlayerIntegrity(state);
+ return {state,source,target:cityCell(point,destination),destination,transfer,archive,plan};
+}
+export const getKingdoms=onCall(options,async request=>{
+ const uid=guard(request.auth);object(request.data,[]);
+ try{return await scopedTransaction(uid,async tx=>{
+  const doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');
+  const now=Date.now(),old=readPlayer(doc,now),state=settle(old,now),r=residence(state,now);
+  const entries=await Promise.all(KINGDOMS.map(k=>tx.get(realmDoc(k.id))));
+  const list=KINGDOMS.map((k,i)=>{const ledger=entries[i].exists?entries[i].data() as RealmLedger:emptyRealm();if(![ledger.points,ledger.revision,ledger.contributors].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('KINGDOM_POPULATION_INTEGRITY');return {...k,registered:ledger.contributors,level:realmLevel(ledger.points),available:ledger.contributors<k.capacity};});
+  const current=entries[KINGDOMS.findIndex(k=>k.id===r.id)],ctx=await mobilityContext(tx,uid,state,now,current.exists?current.data() as RealmLedger:emptyRealm());
+  return {realm:r.id,serverTimeMs:now,playerRevision:old.revision,home:state.home??null,castle:state.buildings.CASTLE,freeStatus:r.freeUsed?'USED':state.buildings.CASTLE<5?'LOCKED':state.buildings.CASTLE===5?'AVAILABLE':'EXPIRED',transferBlockers:moveBlockers(state,ctx.member,ctx.palaceEnrolled,now,'TRANSFER'),relocateBlockers:moveBlockers(state,ctx.member,ctx.palaceEnrolled,now,'RELOCATE'),relocateNextAtMs:r.lastRelocateAtMs===null?null:r.lastRelocateAtMs+RELOCATION_COOLDOWN,paidTransferEnabled:false,kingdoms:list};
+ });}catch(e){return rethrow(e);}
+});
+
+// The king is nominated by the leader of this kingdom's winning alliance after finalization.
+import {royalTerm,readCourt,courtView,transitionCourt,parseCourt} from './royalCourt';
+function royalCourtRef(){return realmRef().collection('governance').doc('royalCourt');}
+async function royalContext(tx:Transaction,uid:string,now:number){
+ const [player,p,c]=await Promise.all([tx.get(stateRef(uid)),tx.get(palaceRef()),tx.get(royalCourtRef())]);
+ if(requiresSync(player))throw new GameError('SYNC_REQUIRED');
+ readPlayer(player,now);
+ const prior=p.exists?p.data() as PalaceLedger:emptyPalace(),ledger=advancePalace(prior,now),term=royalTerm(ledger,now);
+ if(!term)return {prior,ledger,court:null,guild:null,id:allianceIdentity(uid)};
+ const g=await tx.get(allianceRef(term.tag)),guild=g.exists?checkGuild(g.data() as Guild,term.tag):null;
+ return {prior,ledger,court:readCourt(c.exists?c.data():undefined,term),guild,id:allianceIdentity(uid)};
+}
+export const getRoyalCourt=onCall(options,async request=>{
+ const uid=guard(request.auth);object(request.data,[]);
+ try{return await scopedTransaction(uid,async tx=>{
+  const now=Date.now(),c=await royalContext(tx,uid,now);
+  await archiveClosedPalace(tx,c.prior,c.ledger);if(c.ledger!==c.prior)tx.set(palaceRef(),c.ledger);
+  return {realm:currentRealm(),serverTimeMs:now,...courtView(c.court,c.guild,c.id,now)};
+ });}catch(e){return rethrow(e);}
+});
+export const royalCourtAction=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['operationId','command']),op=data.operationId;
+ if(typeof op!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(op)||/^__.*__$/.test(op))throw new HttpsError('invalid-argument','INVALID_INPUT');
+ let command:ReturnType<typeof parseCourt>;try{command=parseCourt(data.command);}catch{throw new HttpsError('invalid-argument','COURT_INVALID_COMMAND');}
+ try{return await scopedTransaction(uid,async tx=>{
+  const receipt=stateRef(uid).collection('royalOperations').doc(op),record=await tx.get(receipt),key=JSON.stringify(command),now=Date.now(),c=await royalContext(tx,uid,now);
+  if(record.exists){const saved=record.data()!;if(saved.key!==key||saved.realm!==currentRealm())throw new HttpsError('already-exists','OPERATION_ID_REUSED');return {realm:currentRealm(),serverTimeMs:now,...courtView(c.court,c.guild,c.id,now),replayed:true};}
+  if(!c.court)throw Error('COURT_NO_TERM');
+  const next=transitionCourt(c.court,c.guild,c.id,command,now);
+  await archiveClosedPalace(tx,c.prior,c.ledger);if(c.ledger!==c.prior)tx.set(palaceRef(),c.ledger);
+  tx.set(royalCourtRef(),next);tx.create(receipt,{key,realm:currentRealm(),weekId:next.weekId,revision:next.revision,atMs:now});
+  return {realm:currentRealm(),serverTimeMs:now,...courtView(next,c.guild,c.id,now),replayed:false};
+ });}catch(e){if(e instanceof Error&&e.message==='COURT_REVISION_CONFLICT')throw new HttpsError('aborted',e.message);return rethrow(e);}
 });

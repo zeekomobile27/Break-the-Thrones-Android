@@ -1,3 +1,4 @@
+import {validKingdom,checkResidence} from './kingdoms';
 import {checkExchange} from './exchange';
 import {checkFrontier} from './frontier';
 import {checkLogistics,validRouteProfile,cargoBonus} from './logistics';
@@ -89,7 +90,8 @@ export function assertPlayerIntegrity(s:State):State {
   }
  }
  const completed=new Set<string>();for(const j of s.completionLog){requireField(map(j)&&typeof j.id==='string'&&!ids.has(j.id)&&!completed.has(j.id)&&integer(j.atMs),'completionLog');completed.add(j.id);}
- if(s.home!==undefined)requireField(map(s.home)&&s.home.realm===REALM&&validCoord(s.home.x)&&validCoord(s.home.y),'home');
+ checkResidence(s);
+ if(s.home!==undefined)requireField(map(s.home)&&validKingdom(s.home.realm)&&validCoord(s.home.x)&&validCoord(s.home.y),'home');
  try{checkProvincePlayer(s);}catch{throw new IntegrityError('province');}
  try{checkExchange(s);}catch{throw new IntegrityError('exchange');}
  try{checkLogistics(s);}catch{throw new IntegrityError('logistics');}
@@ -118,7 +120,7 @@ export function assertPlayerIntegrity(s:State):State {
    const mode=e.mode===undefined?'SMALL':e.mode;requireField(caravanMode(mode),'expedition.history.mode');
    const n=nodeById(e.nodeId);requireField(n&&e.x===n.x&&e.y===n.y&&e.resource===n.resource,'expedition.history.site');
    // Credited cargo may be smaller than planned at the global balance ceiling.
-   requireField(e.profile===undefined||validRouteProfile(s,e.profile,e.x,e.y),'expedition.history.profile');
+   requireField(e.profile===undefined||validRouteProfile(s,e.profile,e.x,e.y,s.kingdom?.lastRelocateAtMs!==null&&s.kingdom?.lastRelocateAtMs!==undefined&&e.atMs<=s.kingdom.lastRelocateAtMs),'expedition.history.profile');
    requireField((e.status==='CANCELLED'&&e.amount===0)||(e.status==='COMPLETE'&&integer(e.amount,0,Math.floor(n.amount*CARAVANS[mode].cargo*(100+(e.profile?cargoBonus(e.profile):0))/100))),'expedition.history.amount');
    historyIds.add(e.id);
   }

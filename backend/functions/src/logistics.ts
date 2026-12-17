@@ -20,10 +20,10 @@ export const travelReduction=(p:RouteProfile)=>5*p.stationLevel+2*p.roadLevels;
 export const cargoBonus=(p:RouteProfile)=>5*p.stationLevel;
 function roadLevels(s:State){if(!s.home)return 0;const region=regionAt(s.home.x,s.home.y);return Object.entries(s.province?.entries??{}).filter(([k,v])=>/^ROADS_V1:[1-4]$/.test(k)&&v.region===region&&v.claimedAtMs!==null).length;}
 export function routeProfile(s:State,x:number,y:number):RouteProfile{ return {version:1,homeLevel:homeLevel(s),stationLevel:station(s,regionAt(x,y)).level,roadLevels:roadLevels(s)}; }
-export function validRouteProfile(s:State,p:unknown,x:number,y:number):p is RouteProfile{
+export function validRouteProfile(s:State,p:unknown,x:number,y:number,historical=false):p is RouteProfile{
  if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).length!==4)return false;
  const a=p as RouteProfile,cur=routeProfile(s,x,y);
- return a.version===1&&(['homeLevel','stationLevel','roadLevels'] as const).every(k=>Number.isInteger(a[k])&&a[k]>=0&&a[k]<=cur[k]&&a[k]<=4);
+ return a.version===1&&(['homeLevel','stationLevel','roadLevels'] as const).every(k=>Number.isInteger(a[k])&&a[k]>=0&&(historical&&k!=='stationLevel'||a[k]<=cur[k])&&a[k]<=4);
 }
 export function recordDelivery(s:State,x:number,y:number,resource:keyof Resources,amount:number){
  if(amount<=0)return;
