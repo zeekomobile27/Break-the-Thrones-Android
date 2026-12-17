@@ -1,0 +1,10 @@
+BTT v0.5.48 — local validation, 2026-12-17
+Base: user-approved v0.5.47.
+TypeScript compilation: PASS.
+Full npm run check:logistics: PASS (334 PASS output groups, including 329 prior and five new).
+New: real reducer journeys, saved cargo, cap and cancellation, all four station grades, timing, speedup, frozen profile, malformed record rejection, shared quote, offline JavaScript VM, road claims, partial credits, isolated transactional callables, operation replay and player isolation.
+Kotlin literal/else scan: PASS (59 files; lexical only).
+Android bridge synthetic report parser: PASS, including required logistics marker.
+Real Firebase emulator test: added, not executed in this workspace.
+Android Gradle build, Android instrumentation and visual/device test: not executed; no SDK/compiler tooling available in this workspace.
+No production deployment or release build; no imagery or scene geometry touched.
