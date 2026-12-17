@@ -1,3 +1,4 @@
+import {frontier} from './frontier';
 import {trials} from './trials';
 // Server-only personnel board. Game units are abstract counts; no client supplied outcomes.
 import type {State,Resources,Job} from './engine';
@@ -26,7 +27,7 @@ type Ledger={available:number;wounded:number;training:number;healing:number;prom
 const zero=():Ledger=>({available:0,wounded:0,training:0,healing:0,promoting:0,away:0});
 const personnelJobs=new Set<Job['kind']>(['TRAIN','HEAL','PROMOTE']);
 export function militaryView(s:State,now:number){
- const capacity=camp(s,now),journeys=[...adventureState(s).active,...(trials(s).active?[trials(s).active!]:[])],totals=zero();
+ const capacity=camp(s,now),journeys=[...adventureState(s).active,...(trials(s).active?[trials(s).active!]:[]),...(frontier(s).active?[frontier(s).active!]:[])],totals=zero();
  const tiers=types.flatMap(troop=>Array.from({length:10},(_,i)=>{
   const tier=i+1,key=`${troop}:${tier}`,stack=s.troops[key],counts=zero();
   counts.available=stack?.available??0;counts.wounded=stack?.wounded??0;

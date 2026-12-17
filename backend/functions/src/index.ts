@@ -1,3 +1,4 @@
+import {FRONTIER_TARGETS,frontierRegion,emptyFrontierPublic,checkFrontierPublic,frontierMark,reportFrontier,type FrontierContext} from './frontier';
 import {checkOccasions,checkCalendar,defaultCalendar,occasionView,checkPublic,emptyPublic,publicUpdate,publicView,windowId,type Enrollment,type Window} from './occasions';
 import {validProvince,checkProvince,emptyProvince,provinceView,parseProvinceCommand,checkProvincePlayer} from './provinces';
 import {assertPlayerIntegrity,exactFields,IntegrityError,validReceipt} from './integrity';
@@ -22,7 +23,7 @@ function guard(auth:{uid:string}|undefined):string{if(process.env.FUNCTIONS_EMUL
 function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
 function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!exactFields(raw,keys))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
 function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k=>[k,a[k]])));}
-function rethrow(e:unknown):never{if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&/^(PALACE|OCCASION)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
+function rethrow(e:unknown):never{if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getCatalog=onCall(options,request=>{guard(request.auth);object(request.data,[]);return strategyCatalog();});
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
@@ -73,11 +74,13 @@ async function execute(uid:string,data:Record<string,unknown>){
   const settled=settle(old,now),before=reconcileRealm(base.ledger,base.member,settled);
   // Preserve the submitted revision contract: settlement and action are one atomic commit.
   const calendar=action.type==='ENROLL_OCCASION'?await readOccasionCalendar(tx,now):action.type==='REPORT_OCCASION'?[]:undefined;
-  const state=cleanPlayer(applyAction(withRealm({...settled,revision:old.revision},before.ledger.points),action,operationId,now,calendar));
+  const field=frontierCommand(action)?await readFrontierContext(tx,uid,settled,action.region as number):undefined;
+  const state=cleanPlayer(applyAction(withRealm({...settled,revision:old.revision},before.ledger.points),action,operationId,now,calendar,field?.context));
+  const fieldReport=action.type==='REPORT_FRONTIER'&&field?reportFrontier(field.context.public,field.mark,frontierRegion(state,action.region as number).earned.length):undefined;
   const eventWrites=occasionCommand(action)?await planOccasionReports(tx,uid,settled,state):[];
   const plan=reconcileRealm(base.ledger,base.member,state);
   await recordEnrolledPalace(tx,uid,now,plan,state);
-  commitOccasionReports(tx,eventWrites);tx.set(ref,state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
+  commitOccasionReports(tx,eventWrites);if(fieldReport?.changed&&field){tx.set(field.ref,fieldReport.public);tx.set(field.member,{achieved:fieldReport.reported});}tx.set(ref,state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
   return {...response(state,now,plan),acceptedRevision:state.revision,replayed:false};
  });}catch(e){return rethrow(e);}
 }
@@ -145,7 +148,31 @@ export const previewGameAction=onCall(options,async request=>{
   const old=readPlayer(doc,now);if(old.revision!==data.expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   const calendar=action.type==='ENROLL_OCCASION'?await readOccasionCalendar(tx,now):action.type==='REPORT_OCCASION'?[]:undefined;
-  return {serverTimeMs:now,...previewAction(withRealm({...state,revision:old.revision},plan.ledger.points),action,now,calendar)};
+  const field=frontierCommand(action)?await readFrontierContext(tx,uid,state,action.region as number):undefined;
+  const preview=previewAction(withRealm({...state,revision:old.revision},plan.ledger.points),action,now,calendar,field?.context);
+  if(action.type==='REPORT_FRONTIER'&&field)reportFrontier(field.context.public,field.mark,frontierRegion(state,action.region as number).earned.length);
+  return {serverTimeMs:now,...preview};
+ });}catch(e){return rethrow(e);}
+});
+
+// Regional community commissions: one aggregate per province plus private member high-water marks.
+function frontierCommand(a:Action){return a.type==='REPORT_FRONTIER'||a.type==='CLAIM_FRONTIER_COMMUNITY';}
+function frontierRef(region:number){return realmRef().collection('frontier').doc(String(region));}
+async function readFrontierContext(tx:Transaction,uid:string,state:State,region:number){
+ const ref=frontierRef(region),member=ref.collection('members').doc(uid),[doc,m]=await Promise.all([tx.get(ref),tx.get(member)]);
+ const pub=doc.exists?checkFrontierPublic(doc.data(),region):emptyFrontierPublic(region),mark=m.exists?m.data():undefined;
+ const context:FrontierContext={public:pub,reported:frontierMark(pub,mark,frontierRegion(state,region).earned.length)};
+ return {ref,member,mark,context};
+}
+export const getFrontierRegion=onCall(options,async request=>{
+ const uid=guard(request.auth),data=object(request.data,['region']);if(!validProvince(data.region))throw new HttpsError('invalid-argument','INVALID_FRONTIER');
+ const region=data.region;
+ try{return await db.runTransaction(async tx=>{
+  const doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const now=Date.now(),old=readPlayer(doc,now),state=settle(old,now);if(!state.home)throw new GameError('JOIN_WORLD_REQUIRED');
+  const {context}=await readFrontierContext(tx,uid,state,region),r=frontierRegion(state,region);
+  return {playerRevision:old.revision,serverTimeMs:now,region,reported:context.reported,completed:r.earned.length,communityClaimed:r.communityClaimed,canReport:r.earned.length>context.reported,
+   milestones:context.public.tiers.map((count,i)=>({tier:i+1,count,target:FRONTIER_TARGETS[i],ready:count>=FRONTIER_TARGETS[i]&&context.reported>=i+1&&r.earned.length>=i+1&&r.communityClaimed===i}))};
  });}catch(e){return rethrow(e);}
 });
 

@@ -1,4 +1,5 @@
 // Original abstract banner challenges. Fixed fictional game scores; no randomness or paid entry.
+import {frontierBusy} from './frontier';
 import type {State,Resources,Job} from './engine';
 import type {Gift} from './civic';
 import {formationSummary,formationCapacity,getFormation} from './formations';
@@ -51,7 +52,7 @@ function choices(s:State,stage:Stage,slot:number,now:number){
  if(state.active)blockers.push('TRIAL_ACTIVE');
  if(now<state.retryAtMs)blockers.push('TRIAL_COOLDOWN');
  if(!f.ready||!f.hero||f.count<stage.units)blockers.push('FORMATION_NOT_READY');
- if(adventureState(s).active.some(j=>j.slot===slot||j.hero===f.hero))blockers.push('FORMATION_OR_HERO_AWAY');
+ if((adventureState(s).active.some(j=>j.slot===slot||j.hero===f.hero)||frontierBusy(s,slot,f.hero)))blockers.push('FORMATION_OR_HERO_AWAY');
  if((['wheat','iron','gold'] as const).some(k=>stage.cost[k]>s.resources[k]))blockers.push('INSUFFICIENT_RESOURCES');
  return {slot,count:f.count,hero:f.hero,...t,expected:t.score>=stage.score?'SUCCESS':'RETRY',eligible:blockers.length===0,blockers};
 }
