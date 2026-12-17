@@ -15,6 +15,12 @@ export function nodes(cx:number,cy:number):ResourceNode[]{
  const result:ResourceNode[]=[];
  for(let i=0;i<3;i++){const x=cx*32+1+i*2,y=cy*32+1+i*2;if(!validCoord(x)||!validCoord(y))continue;const resource=(['wheat','iron','gold'] as const)[i];result.push({x,y,id:`${cx}_${cy}_${i}`,resource,amount:resource==='gold'?100:300});}return result;
 }
+// Dense canonical identifiers remain readable for accepted legacy journeys. New public sites use a sparse, balanced atlas.
+export function visibleNodes(cx:number,cy:number):ResourceNode[]{
+ const all=nodes(cx,cy);
+ return (cx%4===0&&cy%4===0)||(cx%5===0&&cy%5===0)?all:all.filter((_,i)=>i===(cx*7+cy*11)%3);
+}
+export function visibleResource(id:unknown){const n=nodeById(id);return !!n&&visibleNodes(Math.floor(n.x/32),Math.floor(n.y/32)).some(p=>p.id===id);}
 export function nodeById(id:unknown):ResourceNode|undefined{if(typeof id!=='string'||!/^\d{1,2}_\d{1,2}_[0-2]$/.test(id))return;const [x,y]=id.split('_').map(Number);if(!validChunk(x)||!validChunk(y))return;return nodes(x,y).find(n=>n.id===id);}
 export function reserved(x:number,y:number){return nodes(Math.floor(x/32),Math.floor(y/32)).some(n=>n.x===x&&n.y===y);}
 // Bounded deterministic probing; 7919 is coprime with 1,000,000.
