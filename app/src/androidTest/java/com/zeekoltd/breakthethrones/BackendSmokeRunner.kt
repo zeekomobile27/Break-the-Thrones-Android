@@ -308,21 +308,35 @@ class BackendSmokeRunner : Instrumentation() {
         val intent = android.content.Intent(targetContext, SharedAllianceActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         val activity = startActivitySync(intent)
         try {
-            fun waitText(value: String): android.view.accessibility.AccessibilityNodeInfo {
+            fun waitText(vararg values: String, mode: Boolean = false): android.widget.TextView {
                 val until = android.os.SystemClock.elapsedRealtime() + 45_000L
+                var seen = ""
                 while (android.os.SystemClock.elapsedRealtime() < until) {
-                    val found = uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(value)?.firstOrNull {
-                        it.text?.toString() == value && it.isVisibleToUser
+                    var found: android.widget.TextView? = null
+                    runOnMainSync {
+                        val visible = mutableListOf<String>()
+                        fun visit(v: android.view.View) {
+                            if (!v.isShown) return
+                            if (v is android.widget.TextView && v.width > 0 && v.height > 0) {
+                                val value = v.text.toString()
+                                visible.add(value)
+                                if (value in values && (!mode || v.id == R.id.btt_council_mode)) found = v
+                            }
+                            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) visit(v.getChildAt(i))
+                        }
+                        visit(activity.window.decorView)
+                        seen = visible.joinToString(" | ").take(1800)
                     }
-                    if (found != null) return found
+                    found?.let { return it }
                     android.os.SystemClock.sleep(150L)
                 }
-                error("Offline practice UI missing: $value")
+                error("Offline practice UI missing: ${values.joinToString(" / ")}; visible: $seen")
             }
-            waitText("Offline practice world • A")
+            waitText("Offline practice world • A", "عالم تدريب دون اتصال • A", mode = true)
             waitText(tag)
-            check(waitText("World").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
-            waitText("Shared world")
+            val world = waitText("World", "العالم")
+            runOnMainSync { check(world.performClick()) }
+            waitText("Shared world", "العالم المشترك")
         } finally { runOnMainSync { activity.finish() } }
     }
 
