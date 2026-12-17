@@ -296,6 +296,268 @@ function transitionFund(s, m, f, winner, region, week, id, now, type) {
 }
 
 },
+"./landContests":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.dutyAway = exports.contestAction = exports.CONTEST_ACTIONS = exports.CONTEST_RULES = void 0;
+exports.contestTotals = contestTotals;
+exports.checkContest = checkContest;
+exports.checkLock = checkLock;
+exports.lockFor = lockFor;
+exports.lockMatches = lockMatches;
+exports.markFor = markFor;
+exports.checkContestIndex = checkContestIndex;
+exports.indexTransition = indexTransition;
+exports.topology = topology;
+exports.dutyBusy = dutyBusy;
+exports.dutyQuote = dutyQuote;
+exports.openContestQuote = openContestQuote;
+exports.joinContestQuote = joinContestQuote;
+exports.openContest = openContest;
+exports.joinContest = joinContest;
+exports.resolveContest = resolveContest;
+exports.contestView = contestView;
+exports.expireDuty = expireDuty;
+exports.checkDuty = checkDuty;
+exports.checkContestHistory = checkContestHistory;
+exports.appendContestHistory = appendContestHistory;
+const alliance_1 = require("./alliance");
+const world_1 = require("./world");
+const worldLand_1 = require("./worldLand");
+const kingdoms_1 = require("./kingdoms");
+const formations_1 = require("./formations");
+const strategy_1 = require("./strategy");
+const adventures_1 = require("./adventures");
+const trials_1 = require("./trials");
+const frontier_1 = require("./frontier");
+const wildlife_1 = require("./wildlife");
+exports.CONTEST_RULES = { durationMs: 86400000, cooldownMs: 172800000, minAgeMs: 86400000, castle: 8, minUnits: 100, minPower: 500, maxScore: 5000, maxMembers: 5, minChallengers: 2, flagDefense: 500, developmentDefense: 300, openCost: { wheat: 1800, iron: 1000, gold: 150 }, joinCost: { wheat: 350, iron: 200, gold: 25 } };
+exports.CONTEST_ACTIONS = ['OPEN_LAND_CONTEST', 'JOIN_LAND_CONTEST', 'RESOLVE_LAND_CONTEST'];
+const contestAction = (x) => exports.CONTEST_ACTIONS.includes(x);
+exports.contestAction = contestAction;
+const fail = (why) => { throw Error('CONTEST_' + why); };
+const int = (v, min = 0, max = Number.MAX_SAFE_INTEGER) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
+const map = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const exact = (v, keys) => map(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
+const side = (v) => v === 'CHALLENGER' || v === 'HOLDER';
+const same = (p, q) => p.x === q.x && p.y === q.y;
+const count = (units) => Object.values(units).reduce((a, b) => a + b, 0);
+const power = (units) => Object.entries(units).reduce((a, [k, n]) => { const [t, l] = k.split(':'); return a + (0, strategy_1.troopStats)(t, Number(l)).power * n; }, 0);
+const score = (p) => Math.min(exports.CONTEST_RULES.maxScore, p);
+function contestTotals(c) {
+    const a = Object.values(c.entries).filter(e => e.side === 'CHALLENGER'), b = Object.values(c.entries).filter(e => e.side === 'HOLDER');
+    const challenger = a.reduce((n, e) => n + e.score, 0), holder = b.reduce((n, e) => n + e.score, 0) + c.holderFlagLevel * exports.CONTEST_RULES.flagDefense + c.holderDevelopment * exports.CONTEST_RULES.developmentDefense;
+    return { challenger, holder, challengers: a.length, holders: b.length, winner: a.length >= exports.CONTEST_RULES.minChallengers && challenger > holder ? c.challenger : c.holder };
+}
+function checkContest(raw, p) {
+    if (raw === undefined)
+        return null;
+    const c = raw;
+    if (!exact(c, ['x', 'y', 'id', 'revision', 'baseRevision', 'challenger', 'holder', 'challengerRevision', 'holderRevision', 'holderFlagLevel', 'holderDevelopment', 'openedAtMs', 'endsAtMs', 'entries', 'resolvedAtMs', 'winner', 'cooldownUntilMs']) || !same(c, p) || !(0, world_1.validCoord)(c.x) || !(0, world_1.validCoord)(c.y) || (0, worldLand_1.protectedLand)(c.x, c.y) || !(0, alliance_1.validId)(c.id) || !(0, alliance_1.validTag)(c.challenger) || !(0, alliance_1.validTag)(c.holder) || c.challenger === c.holder || !int(c.baseRevision) || !int(c.revision, 1) || !int(c.challengerRevision, 1) || !int(c.holderRevision, 1) || !int(c.holderFlagLevel, 1, 3) || !int(c.holderDevelopment, 0, 3) || !int(c.openedAtMs) || c.endsAtMs !== c.openedAtMs + exports.CONTEST_RULES.durationMs || !map(c.entries) || Object.keys(c.entries).length < 1 || Object.keys(c.entries).length > 2 * exports.CONTEST_RULES.maxMembers)
+        return fail('INTEGRITY');
+    for (const [id, e] of Object.entries(c.entries))
+        if (!(0, alliance_1.validId)(id) || !exact(e, ['side', 'score', 'atMs', 'units']) || !side(e.side) || !int(e.score, exports.CONTEST_RULES.minPower, exports.CONTEST_RULES.maxScore) || !int(e.units, exports.CONTEST_RULES.minUnits, 10000) || !int(e.atMs, c.openedAtMs, c.endsAtMs - 1))
+            return fail('INTEGRITY');
+    const t = contestTotals(c), len = Object.keys(c.entries).length;
+    if (t.challengers < 1 || t.challengers > exports.CONTEST_RULES.maxMembers || t.holders > exports.CONTEST_RULES.maxMembers || !Object.values(c.entries).some(e => e.side === 'CHALLENGER' && e.atMs === c.openedAtMs) || c.revision !== c.baseRevision + len + Number(c.resolvedAtMs !== null) || !(c.resolvedAtMs === null ? c.winner === null && c.cooldownUntilMs === 0 : int(c.resolvedAtMs, c.endsAtMs) && c.winner === t.winner && c.cooldownUntilMs === c.resolvedAtMs + exports.CONTEST_RULES.cooldownMs))
+        return fail('INTEGRITY');
+    return c;
+}
+function checkLock(raw, tag) {
+    if (raw === undefined)
+        return null;
+    const l = raw;
+    if (!exact(l, ['id', 'tag', 'side', 'x', 'y']) || l.tag !== tag || !(0, alliance_1.validTag)(tag) || !(0, alliance_1.validId)(l.id) || !side(l.side) || !(0, world_1.validCoord)(l.x) || !(0, world_1.validCoord)(l.y) || (0, worldLand_1.protectedLand)(l.x, l.y))
+        return fail('INTEGRITY');
+    return l;
+}
+function lockFor(c, s) { return { id: c.id, tag: s === 'CHALLENGER' ? c.challenger : c.holder, side: s, x: c.x, y: c.y }; }
+function lockMatches(l, c, s) { const expected = lockFor(c, s); if (!l || l.id !== expected.id || l.tag !== expected.tag || l.side !== s || !same(l, c))
+    return fail('LOCK_INTEGRITY'); }
+function markFor(c) { return { id: c.id, x: c.x, y: c.y, challenger: c.challenger, holder: c.holder, endsAtMs: c.endsAtMs }; }
+function checkContestIndex(raw, cx, cy) {
+    if (raw === undefined)
+        return { revision: 0, items: {} };
+    const b = raw;
+    if (!exact(b, ['revision', 'items']) || !int(b.revision) || !map(b.items) || Object.keys(b.items).length > 1024 || Object.keys(b.items).length > b.revision)
+        return fail('INTEGRITY');
+    for (const [k, m] of Object.entries(b.items))
+        if (!exact(m, ['id', 'x', 'y', 'challenger', 'holder', 'endsAtMs']) || !(0, alliance_1.validId)(m.id) || !(0, world_1.validCoord)(m.x) || !(0, world_1.validCoord)(m.y) || Math.floor(m.x / 32) !== cx || Math.floor(m.y / 32) !== cy || (0, world_1.tileKey)(m.x, m.y) !== k || !(0, alliance_1.validTag)(m.challenger) || !(0, alliance_1.validTag)(m.holder) || m.challenger === m.holder || !int(m.endsAtMs) || (0, worldLand_1.protectedLand)(m.x, m.y))
+            return fail('INTEGRITY');
+    return b;
+}
+function indexTransition(b, c, add) {
+    const next = structuredClone(b), key = (0, world_1.tileKey)(c.x, c.y), mark = next.items[key];
+    if (add) {
+        if (mark)
+            return fail('INDEX_INTEGRITY');
+        next.items[key] = markFor(c);
+    }
+    else {
+        if (!mark || !same(mark, c) || mark.id !== c.id || mark.challenger !== c.challenger || mark.holder !== c.holder || mark.endsAtMs !== c.endsAtMs)
+            return fail('INDEX_INTEGRITY');
+        delete next.items[key];
+    }
+    next.revision++;
+    return checkContestIndex(next, Math.floor(c.x / 32), Math.floor(c.y / 32));
+}
+function topology(a, b, p, plot) {
+    const blockers = [], key = (0, world_1.tileKey)(p.x, p.y);
+    if (!a || !b || a.tag === b.tag || !plot || plot.tag !== b.tag)
+        blockers.push('CONTEST_RIVAL_REQUIRED');
+    if (!a?.flag || !b?.flag)
+        blockers.push('CONTEST_FLAG_REQUIRED');
+    if (plot?.flagLevel || b?.flag === key)
+        blockers.push('CONTEST_FLAG_PROTECTED');
+    if (a && a.plots.length >= worldLand_1.LAND_CAP[a.level])
+        blockers.push('CONTEST_LAND_CAPACITY');
+    if (a && !(0, worldLand_1.neighbors)(p).some(k => a.plots.includes(k)))
+        blockers.push('CONTEST_CONNECTION_REQUIRED');
+    if (b && (!b.plots.includes(key) || !(0, worldLand_1.connected)(b.plots.filter(k => k !== key))))
+        blockers.push('CONTEST_HOLDER_CONNECTION');
+    return blockers;
+}
+function dutyBusy(s, slot, hero) { const d = s.landDuty; return !!d && (d.slot === slot || hero > 0 && d.hero === hero); }
+const dutyAway = (s) => count(s.landDuty?.units ?? {});
+exports.dutyAway = dutyAway;
+function dutyQuote(s, slot, cost) {
+    const f = (0, formations_1.formationSummary)(s, slot), blockers = [];
+    if (!s.home)
+        blockers.push('JOIN_WORLD_REQUIRED');
+    if (s.buildings.CASTLE < exports.CONTEST_RULES.castle)
+        blockers.push('CONTEST_CASTLE_REQUIRED');
+    if (s.landDuty)
+        blockers.push('CONTEST_DUTY_ACTIVE');
+    if (!f.ready || !f.hero || f.count < exports.CONTEST_RULES.minUnits || f.power < exports.CONTEST_RULES.minPower)
+        blockers.push('FORMATION_NOT_READY');
+    if ((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || (0, trials_1.trials)(s).active?.slot === slot || (0, trials_1.trials)(s).active?.hero === f.hero || (0, frontier_1.frontier)(s).active?.slot === slot || (0, frontier_1.frontier)(s).active?.hero === f.hero || (0, wildlife_1.wildlifeBusy)(s, slot, f.hero))
+        blockers.push('FORMATION_OR_HERO_AWAY');
+    if (['wheat', 'iron', 'gold'].some(k => s.resources[k] < cost[k]))
+        blockers.push('INSUFFICIENT_RESOURCES');
+    return { slot, hero: f.hero, count: f.count, score: score(f.power), cost, eligible: !blockers.length, blockers };
+}
+function openContestQuote(s, role, a, b, p, plot, old, ownLock, otherLock, now, slot) {
+    const q = dutyQuote(s, slot, exports.CONTEST_RULES.openCost), blockers = [...topology(a, b, p, plot), ...q.blockers];
+    if (role !== 'LEADER' && role !== 'OFFICER')
+        blockers.push('CONTEST_STAFF_REQUIRED');
+    if (old?.resolvedAtMs === null || ownLock || otherLock)
+        blockers.push('CONTEST_GUILD_LOCKED');
+    if (old && now < old.cooldownUntilMs)
+        blockers.push('CONTEST_COOLDOWN');
+    if (plot && now < plot.claimedAtMs + exports.CONTEST_RULES.minAgeMs)
+        blockers.push('CONTEST_NEW_LAND_PROTECTED');
+    return { ...q, eligible: !blockers.length, blockers };
+}
+function joinContestQuote(s, c, tag, id, slot, now) {
+    const q = dutyQuote(s, slot, exports.CONTEST_RULES.joinCost), blockers = [...q.blockers], which = tag === c?.challenger ? 'CHALLENGER' : tag === c?.holder ? 'HOLDER' : null;
+    if (!c || c.resolvedAtMs !== null || now >= c.endsAtMs)
+        blockers.push('CONTEST_NOT_OPEN');
+    if (!which)
+        blockers.push('CONTEST_SIDE_REQUIRED');
+    if (c && Object.hasOwn(c.entries, id))
+        blockers.push('CONTEST_ALREADY_JOINED');
+    if (c && which && Object.values(c.entries).filter(e => e.side === which).length >= exports.CONTEST_RULES.maxMembers)
+        blockers.push('CONTEST_SIDE_FULL');
+    return { ...q, side: which, eligible: !blockers.length, blockers };
+}
+function reserve(s, c, tag, which, id, q, now) {
+    if (!q.eligible)
+        throw Error(q.blockers[0] ?? 'CONTEST_INELIGIBLE');
+    const units = { ...(0, formations_1.getFormation)(s, q.slot).units };
+    for (const [k, n] of Object.entries(units))
+        s.troops[k].available -= n;
+    for (const k of ['wheat', 'iron', 'gold'])
+        s.resources[k] -= q.cost[k];
+    s.landDuty = { x: c.x, y: c.y, id: c.id, realm: s.home.realm, tag, side: which, slot: q.slot, hero: q.hero, units, score: q.score, startedAtMs: now, endsAtMs: c.endsAtMs };
+    c.entries[id] = { side: which, score: q.score, units: q.count, atMs: now };
+    c.revision++;
+}
+function openContest(s, role, a, b, p, plot, old, ownLock, otherLock, now, slot, id, contestId) {
+    const q = openContestQuote(s, role, a, b, p, plot, old, ownLock, otherLock, now, slot);
+    if (!q.eligible)
+        throw Error(q.blockers[0] ?? 'CONTEST_INELIGIBLE');
+    const c = { ...p, id: contestId, revision: old?.revision ?? 0, baseRevision: old?.revision ?? 0, challenger: a.tag, holder: b.tag, challengerRevision: a.revision, holderRevision: b.revision, holderFlagLevel: b.level, holderDevelopment: plot.development ?? 0, openedAtMs: now, endsAtMs: now + exports.CONTEST_RULES.durationMs, entries: {}, resolvedAtMs: null, winner: null, cooldownUntilMs: 0 };
+    reserve(s, c, a.tag, 'CHALLENGER', id, q, now);
+    return checkContest(c, p);
+}
+function joinContest(s, old, tag, id, slot, now) {
+    const q = joinContestQuote(s, old, tag, id, slot, now);
+    if (!q.eligible || !q.side || !tag)
+        throw Error(q.blockers[0] ?? 'CONTEST_INELIGIBLE');
+    const c = structuredClone(old);
+    reserve(s, c, tag, q.side, id, q, now);
+    return checkContest(c, c);
+}
+function resolveContest(c, a, b, board, now) {
+    if (c.resolvedAtMs !== null || now < c.endsAtMs)
+        return fail('NOT_READY');
+    const key = (0, world_1.tileKey)(c.x, c.y), plot = board.plots[key] ?? null;
+    if (a.revision !== c.challengerRevision || b.revision !== c.holderRevision || a.tag !== c.challenger || b.tag !== c.holder || b.level !== c.holderFlagLevel || (plot?.development ?? 0) !== c.holderDevelopment || topology(a, b, c, plot).length)
+        return fail('LAND_INTEGRITY');
+    const next = structuredClone(c), winner = contestTotals(c).winner;
+    next.winner = winner;
+    next.resolvedAtMs = now;
+    next.cooldownUntilMs = now + exports.CONTEST_RULES.cooldownMs;
+    next.revision++;
+    const lands = { challenger: structuredClone(a), holder: structuredClone(b), board: structuredClone(board) };
+    if (winner === a.tag) {
+        lands.challenger.plots.push(key);
+        lands.challenger.plots.sort();
+        lands.challenger.revision++;
+        lands.holder.plots = lands.holder.plots.filter(k => k !== key);
+        lands.holder.revision++;
+        lands.board.plots[key] = { x: c.x, y: c.y, tag: a.tag, claimedAtMs: now, flagLevel: 0, ...(plot?.development ? { development: plot.development } : {}) };
+        lands.board.revision++;
+    }
+    (0, worldLand_1.checkAllianceLand)(lands.challenger, a.tag);
+    (0, worldLand_1.checkAllianceLand)(lands.holder, b.tag);
+    (0, worldLand_1.checkLandBoard)(lands.board, Math.floor(c.x / 32), Math.floor(c.y / 32));
+    return { contest: checkContest(next, c), ...lands, changed: winner === a.tag };
+}
+function contestView(c, now, id) {
+    if (!c)
+        return null;
+    const t = contestTotals(c);
+    return { id: c.id, x: c.x, y: c.y, revision: c.revision, challenger: c.challenger, holder: c.holder, openedAtMs: c.openedAtMs, endsAtMs: c.endsAtMs, resolvedAtMs: c.resolvedAtMs, winner: c.winner, cooldownUntilMs: c.cooldownUntilMs, phase: c.resolvedAtMs !== null ? 'RESOLVED' : now >= c.endsAtMs ? 'READY' : 'OPEN', challengerScore: t.challenger, holderScore: t.holder, holderDevelopment: c.holderDevelopment, holderFlagLevel: c.holderFlagLevel, challengers: t.challengers, holders: t.holders, mine: c.entries[id]?.side ?? null, resolveEligible: c.resolvedAtMs === null && now >= c.endsAtMs };
+}
+function expireDuty(s, now) {
+    const d = s.landDuty;
+    if (!d || now < d.endsAtMs)
+        return false;
+    for (const [k, n] of Object.entries(d.units))
+        s.troops[k].available += n;
+    delete s.landDuty;
+    return true;
+}
+function checkDuty(s) {
+    const d = s.landDuty;
+    if (d === undefined)
+        return;
+    if (!exact(d, ['x', 'y', 'id', 'realm', 'tag', 'side', 'slot', 'hero', 'units', 'score', 'startedAtMs', 'endsAtMs']) || !(0, world_1.validCoord)(d.x) || !(0, world_1.validCoord)(d.y) || (0, worldLand_1.protectedLand)(d.x, d.y) || !(0, alliance_1.validId)(d.id) || !s.home || !(0, kingdoms_1.validKingdom)(d.realm) || d.realm !== s.home.realm || !(0, alliance_1.validTag)(d.tag) || !side(d.side) || !int(d.slot, 1, 3) || !int(d.hero, 1, 10) || !s.heroes[String(d.hero)]?.unlocked || !map(d.units) || !Object.keys(d.units).length || Object.entries(d.units).some(([k, n]) => !/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) || !int(n, 1, 10000) || !s.troops[k]) || !int(d.startedAtMs) || !int(d.endsAtMs, d.startedAtMs + 1, d.startedAtMs + exports.CONTEST_RULES.durationMs) || s.buildings.CASTLE < exports.CONTEST_RULES.castle || count(d.units) < exports.CONTEST_RULES.minUnits || count(d.units) > (0, formations_1.formationCapacity)(s) || power(d.units) < exports.CONTEST_RULES.minPower || d.score !== score(power(d.units)) || (0, adventures_1.adventureState)(s).active.some(j => j.slot === d.slot || j.hero === d.hero) || (0, trials_1.trials)(s).active?.slot === d.slot || (0, trials_1.trials)(s).active?.hero === d.hero || (0, frontier_1.frontier)(s).active?.slot === d.slot || (0, frontier_1.frontier)(s).active?.hero === d.hero || (0, wildlife_1.wildlifeBusy)(s, d.slot, d.hero))
+        return fail('DUTY_INTEGRITY');
+}
+function checkContestHistory(raw) {
+    if (raw === undefined)
+        return { revision: 0, results: [] };
+    const h = raw;
+    if (!exact(h, ['revision', 'results']) || !int(h.revision) || !Array.isArray(h.results) || h.results.length !== Math.min(8, h.revision) || new Set(h.results.map(r => r?.id)).size !== h.results.length)
+        return fail('HISTORY_INTEGRITY');
+    let last = 0;
+    for (const r of h.results) {
+        if (!exact(r, ['id', 'challenger', 'holder', 'winner', 'atMs', 'challengerScore', 'holderScore']) || !(0, alliance_1.validId)(r.id) || !(0, alliance_1.validTag)(r.challenger) || !(0, alliance_1.validTag)(r.holder) || r.challenger === r.holder || ![r.challenger, r.holder].includes(r.winner) || !int(r.atMs, last) || !int(r.challengerScore, exports.CONTEST_RULES.minPower, exports.CONTEST_RULES.maxMembers * exports.CONTEST_RULES.maxScore) || !int(r.holderScore, exports.CONTEST_RULES.flagDefense, exports.CONTEST_RULES.maxMembers * exports.CONTEST_RULES.maxScore + 3 * (exports.CONTEST_RULES.flagDefense + exports.CONTEST_RULES.developmentDefense)) || r.winner === r.challenger && r.challengerScore <= r.holderScore)
+            return fail('HISTORY_INTEGRITY');
+        last = r.atMs;
+    }
+    return h;
+}
+function appendContestHistory(old, c) {
+    if (c.resolvedAtMs === null || !c.winner || old.results.some(r => r.id === c.id))
+        return fail('HISTORY_INTEGRITY');
+    const t = contestTotals(c);
+    return checkContestHistory({ revision: old.revision + 1, results: [...old.results, { id: c.id, challenger: c.challenger, holder: c.holder, winner: c.winner, atMs: c.resolvedAtMs, challengerScore: t.challenger, holderScore: t.holder }].slice(-8) });
+}
+
+},
 "./kingdoms":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -343,7 +605,7 @@ function moveBlockers(s, member, palaceEnrolled, now, kind) {
     const r = residence(s, now), out = [];
     if (!s.home)
         out.push('JOIN_WORLD_REQUIRED');
-    if (s.jobs.length || s.wildlife?.active || s.frontier?.active || s.trials?.active || (s.extraExpeditions?.length ?? 0) || s.expedition)
+    if (s.jobs.length || s.landDuty || s.wildlife?.active || s.frontier?.active || s.trials?.active || (s.extraExpeditions?.length ?? 0) || s.expedition)
         out.push('KINGDOM_ACTIVE_WORK');
     if (kind === 'TRANSFER') {
         if (s.buildings.CASTLE !== exports.FREE_TRANSFER_LEVEL || r.freeUsed)
@@ -432,6 +694,7 @@ exports.launchWild = launchWild;
 exports.expireWild = expireWild;
 exports.resolveWild = resolveWild;
 exports.checkWildState = checkWildState;
+const landContests_1 = require("./landContests");
 const kingdoms_1 = require("./kingdoms");
 const world_1 = require("./world");
 const wildlifeMap_1 = require("./wildlifeMap");
@@ -487,7 +750,7 @@ function wildlifeQuote(s, p, l, now, slot, occupied) {
         blockers.push('WILD_DAILY_LIMIT');
     if (!f.ready || !f.hero || f.count < d.units || score < d.score)
         blockers.push('FORMATION_NOT_READY');
-    if ((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || (0, trials_1.trials)(s).active?.slot === slot || (0, trials_1.trials)(s).active?.hero === f.hero || (0, frontier_1.frontier)(s).active?.slot === slot || (0, frontier_1.frontier)(s).active?.hero === f.hero)
+    if ((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || (0, trials_1.trials)(s).active?.slot === slot || (0, trials_1.trials)(s).active?.hero === f.hero || (0, frontier_1.frontier)(s).active?.slot === slot || (0, frontier_1.frontier)(s).active?.hero === f.hero || (0, landContests_1.dutyBusy)(s, slot, f.hero))
         blockers.push('FORMATION_OR_HERO_AWAY');
     if (['wheat', 'iron', 'gold'].some(k => s.resources[k] < d.cost[k]))
         blockers.push('INSUFFICIENT_RESOURCES');
@@ -572,9 +835,11 @@ function checkWildState(s) {
 "./worldLand":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.protectedLand = exports.emptyAllianceLand = exports.emptyLand = exports.landAction = exports.LAND_ACTIONS = exports.CLAIM_COST = exports.FLAG_TIERS = exports.LAND_CAP = void 0;
+exports.protectedLand = exports.emptyAllianceLand = exports.emptyLand = exports.landAction = exports.LAND_ACTIONS = exports.CLAIM_COST = exports.LAND_DEVELOP_TIERS = exports.FLAG_TIERS = exports.LAND_CAP = void 0;
 exports.parseTile = parseTile;
 exports.checkLandBoard = checkLandBoard;
+exports.neighbors = neighbors;
+exports.connected = connected;
 exports.checkAllianceLand = checkAllianceLand;
 exports.landQuote = landQuote;
 exports.changeLand = changeLand;
@@ -587,8 +852,9 @@ const map = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const exact = (v, keys) => map(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
 exports.LAND_CAP = [0, 8, 16, 32];
 exports.FLAG_TIERS = [{ level: 1, castle: 3, capacity: 8, cost: { wheat: 1200, iron: 800, gold: 200 } }, { level: 2, castle: 8, capacity: 16, cost: { wheat: 5000, iron: 3000, gold: 900 } }, { level: 3, castle: 15, capacity: 32, cost: { wheat: 14000, iron: 10000, gold: 3000 } }];
+exports.LAND_DEVELOP_TIERS = [{ level: 1, castle: 6, flag: 1, cost: { wheat: 2000, iron: 1200, gold: 150 } }, { level: 2, castle: 12, flag: 2, cost: { wheat: 4500, iron: 3000, gold: 600 } }, { level: 3, castle: 18, flag: 3, cost: { wheat: 10000, iron: 6500, gold: 1600 } }];
 exports.CLAIM_COST = { wheat: 250, iron: 150, gold: 25 };
-exports.LAND_ACTIONS = ['CLAIM_LAND', 'PLANT_FLAG', 'UPGRADE_FLAG', 'RELEASE_LAND'];
+exports.LAND_ACTIONS = ['CLAIM_LAND', 'PLANT_FLAG', 'UPGRADE_FLAG', 'DEVELOP_LAND', 'RELEASE_LAND'];
 const landAction = (v) => exports.LAND_ACTIONS.includes(v);
 exports.landAction = landAction;
 const emptyLand = () => ({ revision: 0, plots: {} });
@@ -613,7 +879,7 @@ function checkLandBoard(raw, cx, cy) {
         return fail('INTEGRITY');
     for (const [key, p] of Object.entries(b.plots)) {
         const q = parseTile(key);
-        if (!exact(p, ['x', 'y', 'tag', 'claimedAtMs', 'flagLevel']) || p.x !== q.x || p.y !== q.y || Math.floor(q.x / world_1.CHUNK_SIZE) !== cx || Math.floor(q.y / world_1.CHUNK_SIZE) !== cy || (0, exports.protectedLand)(q.x, q.y) || !(0, alliance_1.validTag)(p.tag) || !int(p.claimedAtMs) || !int(p.flagLevel) || p.flagLevel > 3)
+        if (!(exact(p, ['x', 'y', 'tag', 'claimedAtMs', 'flagLevel']) || exact(p, ['x', 'y', 'tag', 'claimedAtMs', 'flagLevel', 'development']) && p.flagLevel === 0 && int(p.development) && p.development !== undefined && p.development >= 1 && p.development <= 3) || p.x !== q.x || p.y !== q.y || Math.floor(q.x / world_1.CHUNK_SIZE) !== cx || Math.floor(q.y / world_1.CHUNK_SIZE) !== cy || (0, exports.protectedLand)(q.x, q.y) || !(0, alliance_1.validTag)(p.tag) || !int(p.claimedAtMs) || !int(p.flagLevel) || p.flagLevel > 3)
             return fail('INTEGRITY');
     }
     return b;
@@ -683,6 +949,23 @@ function landQuote(s, role, a, b, p, occupied, kind) {
                 }
                 break;
             }
+            case 'DEVELOP_LAND': {
+                if (!mine)
+                    blockers.push('LAND_NOT_OWNED');
+                if (!a.flag || plot?.flagLevel)
+                    blockers.push('LAND_DEVELOP_PARCEL_REQUIRED');
+                const level = plot?.development ?? 0, tier = level === 3 ? undefined : exports.LAND_DEVELOP_TIERS[level];
+                if (!tier)
+                    blockers.push('LAND_DEVELOP_MAX');
+                else {
+                    cost = { ...tier.cost };
+                    if (s.buildings.CASTLE < tier.castle)
+                        blockers.push('LAND_CASTLE_REQUIRED');
+                    if (a.level < tier.flag)
+                        blockers.push('LAND_DEVELOP_FLAG_LEVEL');
+                }
+                break;
+            }
             case 'RELEASE_LAND':
                 if (!mine)
                     blockers.push('LAND_NOT_OWNED');
@@ -720,6 +1003,9 @@ function changeLand(s, role, old, board, p, occupied, kind, now) {
         a.flag = key;
         a.level = 1;
         b.plots[key] = { ...p, tag: a.tag, claimedAtMs: b.plots[key]?.claimedAtMs ?? now, flagLevel: 1 };
+    }
+    else if (kind === 'DEVELOP_LAND') {
+        b.plots[key].development = ((b.plots[key].development ?? 0) + 1);
     }
     else {
         a.level = (a.level + 1);
@@ -1224,6 +1510,7 @@ exports.reportFrontier = reportFrontier;
 exports.frontierMark = frontierMark;
 exports.frontierCommunityGift = frontierCommunityGift;
 exports.checkFrontier = checkFrontier;
+const landContests_1 = require("./landContests");
 const wildlife_1 = require("./wildlife");
 const formations_1 = require("./formations");
 const adventures_1 = require("./adventures");
@@ -1298,7 +1585,7 @@ function choices(s, region, tier, slot, now, n) {
         blockers.push('FRONTIER_COOLDOWN');
     if (!f.ready || !f.hero || f.count < d.units)
         blockers.push('FORMATION_NOT_READY');
-    if ((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || trialBusyLocal(s, slot, f.hero) || (0, wildlife_1.wildlifeBusy)(s, slot, f.hero))
+    if ((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || trialBusyLocal(s, slot, f.hero) || (0, wildlife_1.wildlifeBusy)(s, slot, f.hero) || (0, landContests_1.dutyBusy)(s, slot, f.hero))
         blockers.push('FORMATION_OR_HERO_AWAY');
     if (keys.some(k => s.resources[k] < d.cost[k]))
         blockers.push('INSUFFICIENT_RESOURCES');
@@ -2758,6 +3045,7 @@ exports.launch = launch;
 exports.finishJourney = finishJourney;
 exports.cancelJourney = cancelJourney;
 exports.letter = letter;
+const landContests_1 = require("./landContests");
 const wildlife_1 = require("./wildlife");
 const frontier_1 = require("./frontier");
 const trials_1 = require("./trials");
@@ -2782,7 +3070,7 @@ exports.journeyLimit = journeyLimit;
 const awayCount = (s) => (0, exports.adventureState)(s).active.reduce((n, j) => n + Object.values(j.units).reduce((a, b) => a + b, 0), 0);
 exports.awayCount = awayCount;
 function journeyScore(s, slot) { const f = (0, formations_1.formationSummary)(s, slot); const h = (0, strategy_1.heroStats)(s, f.hero); const hero = h ? Math.floor((h.attack + h.defense + h.health / 10) / 5) + h.skill * 5 : 0; return f.power + hero; }
-function adventureView(s) { const a = (0, exports.adventureState)(s); return { limit: (0, exports.journeyLimit)(s), away: (0, exports.awayCount)(s), active: a.active, mail: a.mail, unclaimed: a.mail.filter(m => !m.claimed).length, sites: exports.SITES.map(site => ({ ...site, open: s.buildings.CASTLE >= site.castle, completed: a.completed.includes(site.id), active: a.active.some(j => j.site === site.id), formations: [1, 2, 3].map(slot => { const f = (0, formations_1.formationSummary)(s, slot); const score = journeyScore(s, slot); return { slot, count: f.count, hero: f.hero, score, ready: s.buildings.CASTLE >= site.castle && !a.completed.includes(site.id) && !a.active.some(j => j.site === site.id) && a.active.length < (0, exports.journeyLimit)(s) && f.ready && f.hero > 0 && !!(0, strategy_1.heroStats)(s, f.hero) && f.count >= site.units && score >= site.score && !a.active.some(j => j.slot === slot || j.hero === f.hero) && !(0, trials_1.trialBusy)(s, slot, f.hero) && !(0, frontier_1.frontierBusy)(s, slot, f.hero) && !(0, wildlife_1.wildlifeBusy)(s, slot, f.hero) }; }) })) }; }
+function adventureView(s) { const a = (0, exports.adventureState)(s); return { limit: (0, exports.journeyLimit)(s), away: (0, exports.awayCount)(s), active: a.active, mail: a.mail, unclaimed: a.mail.filter(m => !m.claimed).length, sites: exports.SITES.map(site => ({ ...site, open: s.buildings.CASTLE >= site.castle, completed: a.completed.includes(site.id), active: a.active.some(j => j.site === site.id), formations: [1, 2, 3].map(slot => { const f = (0, formations_1.formationSummary)(s, slot); const score = journeyScore(s, slot); return { slot, count: f.count, hero: f.hero, score, ready: s.buildings.CASTLE >= site.castle && !a.completed.includes(site.id) && !a.active.some(j => j.site === site.id) && a.active.length < (0, exports.journeyLimit)(s) && f.ready && f.hero > 0 && !!(0, strategy_1.heroStats)(s, f.hero) && f.count >= site.units && score >= site.score && !a.active.some(j => j.slot === slot || j.hero === f.hero) && !(0, trials_1.trialBusy)(s, slot, f.hero) && !(0, frontier_1.frontierBusy)(s, slot, f.hero) && !(0, wildlife_1.wildlifeBusy)(s, slot, f.hero) && !(0, landContests_1.dutyBusy)(s, slot, f.hero) }; }) })) }; }
 function check(ok, error) { if (!ok)
     throw Error(error); }
 function launch(s, siteId, slot, id, now) {
@@ -2795,7 +3083,7 @@ function launch(s, siteId, slot, id, now) {
     check(a.active.length < (0, exports.journeyLimit)(s), 'JOURNEY_LIMIT');
     const f = (0, formations_1.getFormation)(s, slot), view = (0, formations_1.formationSummary)(s, slot);
     check(view.ready && f.hero > 0 && !!(0, strategy_1.heroStats)(s, f.hero), 'FORMATION_NOT_READY');
-    check(!a.active.some(j => j.slot === slot || j.hero === f.hero) && !(0, trials_1.trialBusy)(s, slot, f.hero) && !(0, frontier_1.frontierBusy)(s, slot, f.hero) && !(0, wildlife_1.wildlifeBusy)(s, slot, f.hero), 'FORMATION_OR_HERO_AWAY');
+    check(!a.active.some(j => j.slot === slot || j.hero === f.hero) && !(0, trials_1.trialBusy)(s, slot, f.hero) && !(0, frontier_1.frontierBusy)(s, slot, f.hero) && !(0, wildlife_1.wildlifeBusy)(s, slot, f.hero) && !(0, landContests_1.dutyBusy)(s, slot, f.hero), 'FORMATION_OR_HERO_AWAY');
     const score = journeyScore(s, slot);
     check(view.count >= site.units && score >= site.score, 'SITE_REQUIREMENTS');
     const units = { ...f.units };
@@ -2826,6 +3114,7 @@ exports.finishTrial = finishTrial;
 exports.cancelTrial = cancelTrial;
 exports.trialGift = trialGift;
 exports.checkTrials = checkTrials;
+const landContests_1 = require("./landContests");
 const wildlife_1 = require("./wildlife");
 // Original abstract banner challenges. Fixed fictional game scores; no randomness or paid entry.
 const frontier_1 = require("./frontier");
@@ -2883,7 +3172,7 @@ function choices(s, stage, slot, now) {
         blockers.push('TRIAL_COOLDOWN');
     if (!f.ready || !f.hero || f.count < stage.units)
         blockers.push('FORMATION_NOT_READY');
-    if (((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || (0, frontier_1.frontierBusy)(s, slot, f.hero) || (0, wildlife_1.wildlifeBusy)(s, slot, f.hero)))
+    if (((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || (0, frontier_1.frontierBusy)(s, slot, f.hero) || (0, wildlife_1.wildlifeBusy)(s, slot, f.hero) || (0, landContests_1.dutyBusy)(s, slot, f.hero)))
         blockers.push('FORMATION_OR_HERO_AWAY');
     if (['wheat', 'iron', 'gold'].some(k => stage.cost[k] > s.resources[k]))
         blockers.push('INSUFFICIENT_RESOURCES');
@@ -3571,6 +3860,7 @@ exports.weaponDossiers = weaponDossiers;
 exports.modifiers = modifiers;
 exports.camp = camp;
 exports.derived = derived;
+const landContests_1 = require("./landContests");
 const wildlife_1 = require("./wildlife");
 const palaceCampaign_1 = require("./palaceCampaign");
 const frontier_1 = require("./frontier");
@@ -3678,7 +3968,7 @@ function heroDossiers(s) {
     return Object.fromEntries(Object.entries(s.heroes).map(([key, h]) => {
         const id = Number(key), job = s.jobs.find(j => j.kind === 'HERO' && j.target === key), stats = heroStats(s, id), cost = heroUpgradeCost(id, h.level), gate = (0, characterProgress_1.heroGate)(s, id), levelCap = (0, characterProgress_1.heroLevelCap)(s, id), star = (0, characterProgress_1.starTerms)(s, id), skill = (0, characterProgress_1.skillTerms)(s, id), shards = h.unlocked ? (star?.shards ?? 0) : catalog_1.HERO_SHARDS[id - 1];
         const nextStats = h.unlocked && h.level < 100 ? heroStats({ ...s, heroes: { ...s.heroes, [key]: { ...h, level: h.level + 1 } } }, id) : null;
-        return [key, { ...h, rarity: catalog_1.HERO_RARITIES[id - 1], specialty: exports.HERO_SPECIALTIES[id - 1], active: s.equippedHero === id, away: (0, adventures_1.adventureState)(s).active.some(j => j.hero === id) || (0, trials_1.trials)(s).active?.hero === id || (0, frontier_1.frontier)(s).active?.hero === id || s.wildlife?.active?.hero === id, stats, nextStats, job: job ?? null, gate, levelCap, honors: (0, characterProgress_1.heroHonors)(s, id), starRequirement: star, xpRequired: h.level < 100 ? (0, exports.heroXpRequired)(h.level) : 0, shardsRequired: shards, upgrade: h.unlocked && h.level < 100 ? cost : null, skillRequirement: skill, books: s.inventory.HERO_XP_BOOK, canRecruit: !h.unlocked && gate.met && h.shards >= shards, canXp: h.unlocked && h.level < levelCap && !job && s.inventory.HERO_XP_BOOK > 0, canUpgrade: h.unlocked && h.level < levelCap && !job && s.resources.gold >= cost.gold, canStar: h.unlocked && !!star?.met, canSkill: h.unlocked && !!skill?.met }];
+        return [key, { ...h, rarity: catalog_1.HERO_RARITIES[id - 1], specialty: exports.HERO_SPECIALTIES[id - 1], active: s.equippedHero === id, away: (0, adventures_1.adventureState)(s).active.some(j => j.hero === id) || (0, trials_1.trials)(s).active?.hero === id || (0, frontier_1.frontier)(s).active?.hero === id || s.wildlife?.active?.hero === id || s.landDuty?.hero === id, stats, nextStats, job: job ?? null, gate, levelCap, honors: (0, characterProgress_1.heroHonors)(s, id), starRequirement: star, xpRequired: h.level < 100 ? (0, exports.heroXpRequired)(h.level) : 0, shardsRequired: shards, upgrade: h.unlocked && h.level < 100 ? cost : null, skillRequirement: skill, books: s.inventory.HERO_XP_BOOK, canRecruit: !h.unlocked && gate.met && h.shards >= shards, canXp: h.unlocked && h.level < levelCap && !job && s.inventory.HERO_XP_BOOK > 0, canUpgrade: h.unlocked && h.level < levelCap && !job && s.resources.gold >= cost.gold, canStar: h.unlocked && !!star?.met, canSkill: h.unlocked && !!skill?.met }];
     }));
 }
 function weaponDossiers(s) {
@@ -3745,7 +4035,7 @@ function modifiers(s, now) {
         totals[x.property] = Math.min(100, totals[x.property] + x.value);
     return { sources, totals };
 }
-function camp(s, now) { const n = s.buildings.ROYAL_CAMP - 1; const capacity = Math.floor((1000 + 500 * n + 100 * n * n) * (100 + modifiers(s, now).totals.CAMP) / 100); let occupied = (0, adventures_1.awayCount)(s) + (0, trials_1.trialAway)(s) + (0, frontier_1.frontierAway)(s) + (0, wildlife_1.wildlifeAway)(s), reserved = 0; for (const t of Object.values(s.troops))
+function camp(s, now) { const n = s.buildings.ROYAL_CAMP - 1; const capacity = Math.floor((1000 + 500 * n + 100 * n * n) * (100 + modifiers(s, now).totals.CAMP) / 100); let occupied = (0, adventures_1.awayCount)(s) + (0, trials_1.trialAway)(s) + (0, frontier_1.frontierAway)(s) + (0, wildlife_1.wildlifeAway)(s) + (0, landContests_1.dutyAway)(s), reserved = 0; for (const t of Object.values(s.troops))
     occupied += t.available + t.wounded; for (const j of s.jobs) {
     if (j.kind === 'TRAIN')
         reserved += j.amount;
@@ -3759,7 +4049,7 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     if (j.kind === 'HEAL' || j.kind === 'PROMOTE') {
         const [t, tier] = (j.source ?? j.target).split(':');
         troopPower += troopStats(t, Number(tier)).power * j.amount;
-    } for (const j of [...(0, adventures_1.adventureState)(s).active, ...((0, trials_1.trials)(s).active ? [(0, trials_1.trials)(s).active] : []), ...((0, frontier_1.frontier)(s).active ? [(0, frontier_1.frontier)(s).active] : []), ...(s.wildlife?.active ? [s.wildlife.active] : [])])
+    } for (const j of [...(0, adventures_1.adventureState)(s).active, ...((0, trials_1.trials)(s).active ? [(0, trials_1.trials)(s).active] : []), ...((0, frontier_1.frontier)(s).active ? [(0, frontier_1.frontier)(s).active] : []), ...(s.wildlife?.active ? [s.wildlife.active] : []), ...(s.landDuty ? [s.landDuty] : [])])
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
@@ -3782,6 +4072,7 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const landContests_1 = require("./landContests");
 const provinces_1 = require("./provinces");
 const wildlife_1 = require("./wildlife");
 const kingdoms_1 = require("./kingdoms");
@@ -4027,7 +4318,7 @@ function actionTarget(a) { for (const k of ['weekId', 'region', 'eventId', 'temp
 } return ''; }
 function produceThrough(s, until) { const expiry = s.vip.activeUntilMs; if (expiry > s.production.atMs && expiry < until)
     production(s, expiry); production(s, until); }
-function advance(s, now) { need(Number.isSafeInteger(now) && now >= 0, 'INVALID_TIME'); now = Math.max(now, s.production.atMs); (0, wildlife_1.expireWild)(s, now); const due = s.jobs.filter(j => j.endsAtMs <= now).sort((a, b) => a.endsAtMs - b.endsAtMs || a.id.localeCompare(b.id)); for (const j of due) {
+function advance(s, now) { need(Number.isSafeInteger(now) && now >= 0, 'INVALID_TIME'); now = Math.max(now, s.production.atMs); (0, wildlife_1.expireWild)(s, now); (0, landContests_1.expireDuty)(s, now); const due = s.jobs.filter(j => j.endsAtMs <= now).sort((a, b) => a.endsAtMs - b.endsAtMs || a.id.localeCompare(b.id)); for (const j of due) {
     produceThrough(s, Math.max(j.endsAtMs, s.production.atMs));
     const before = { ...s.resources };
     complete(s, j);
@@ -4035,11 +4326,17 @@ function advance(s, now) { need(Number.isSafeInteger(now) && now >= 0, 'INVALID_
     s.completionLog.push({ id: j.id, kind: j.kind, target: j.target, atMs: j.endsAtMs });
     s.completionLog = s.completionLog.slice(-32);
 } s.jobs = s.jobs.filter(j => j.endsAtMs > now); produceThrough(s, now); }
-function settle(state, now) { if (!(state.wildlife?.active && now >= state.wildlife.active.expiresAtMs) && !state.jobs.some(j => j.endsAtMs <= now) && !(state.vip.activeUntilMs > state.production.atMs && state.vip.activeUntilMs <= now) && now - state.production.atMs < 60000)
+function settle(state, now) { if (!(state.landDuty && now >= state.landDuty.endsAtMs) && !(state.wildlife?.active && now >= state.wildlife.active.expiresAtMs) && !state.jobs.some(j => j.endsAtMs <= now) && !(state.vip.activeUntilMs > state.production.atMs && state.vip.activeUntilMs <= now) && now - state.production.atMs < 60000)
     return state; const s = structuredClone(state); advance(s, now); s.revision++; return s; }
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).length === names.length + 1 && ['type', ...names].every(k => Object.hasOwn(a, k)), 'INVALID_ACTION_FIELDS'); }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'OPEN_LAND_CONTEST':
+    case 'JOIN_LAND_CONTEST':
+    case 'RESOLVE_LAND_CONTEST':
+        fields(a, a.type === 'RESOLVE_LAND_CONTEST' ? ['x', 'y', 'landRevision', 'contestRevision'] : ['x', 'y', 'landRevision', 'contestRevision', 'slot']);
+        need(int(a.x, 0, 999) && int(a.y, 0, 999) && int(a.landRevision, 0, Number.MAX_SAFE_INTEGER) && int(a.contestRevision, 0, Number.MAX_SAFE_INTEGER) && (a.type === 'RESOLVE_LAND_CONTEST' || int(a.slot, 1, 3)), 'INVALID_CONTEST');
+        break;
     case 'OPEN_SEAT_FUND':
     case 'CLAIM_SEAT_FUND':
     case 'CLOSE_SEAT_FUND':
@@ -4051,6 +4348,7 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
     case 'CLAIM_LAND':
     case 'PLANT_FLAG':
     case 'UPGRADE_FLAG':
+    case 'DEVELOP_LAND':
     case 'RELEASE_LAND':
         fields(a, ['x', 'y', 'landRevision']);
         need(int(a.x, 0, 999) && int(a.y, 0, 999) && int(a.landRevision, 0, Number.MAX_SAFE_INTEGER), 'INVALID_LAND');
@@ -4373,6 +4671,9 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
     now = Math.max(now, s.production.atMs);
     const balanceBefore = { ...s.resources };
     switch (a.type) {
+        case 'OPEN_LAND_CONTEST':
+        case 'JOIN_LAND_CONTEST':
+        case 'RESOLVE_LAND_CONTEST':
         case 'OPEN_SEAT_FUND':
         case 'CLAIM_SEAT_FUND':
         case 'CLOSE_SEAT_FUND':
@@ -4381,6 +4682,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
         case 'CLAIM_LAND':
         case 'PLANT_FLAG':
         case 'UPGRADE_FLAG':
+        case 'DEVELOP_LAND':
         case 'RELEASE_LAND':
         case 'START_WILD':
         case 'FINISH_WILD':
@@ -5026,6 +5328,7 @@ function administrationView(state, now) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.strategyCatalog = strategyCatalog;
+const landContests_1 = require("./landContests");
 const seatFunds_1 = require("./seatFunds");
 const regionalSeats_1 = require("./regionalSeats");
 const worldLand_1 = require("./worldLand");
@@ -5048,7 +5351,7 @@ const rewards_1 = require("./rewards");
 const catalog_1 = require("./catalog");
 const realm_1 = require("./realm");
 /** Versioned, identical catalog for offline preview and emulator transport. */
-function strategyCatalog() { return { regionalSeats: { sharedOnly: true, ...regionalSeats_1.SEAT_RULES, fund: seatFunds_1.FUND_RULES }, territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST }, wildlife: { sharedOnly: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
+function strategyCatalog() { return { landContests: { sharedOnly: true, ...landContests_1.CONTEST_RULES }, regionalSeats: { sharedOnly: true, ...regionalSeats_1.SEAT_RULES, fund: seatFunds_1.FUND_RULES }, territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST, developmentTiers: worldLand_1.LAND_DEVELOP_TIERS }, wildlife: { sharedOnly: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
