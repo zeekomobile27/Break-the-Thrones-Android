@@ -1,3 +1,4 @@
+import {occasionView,occasionHonors} from './occasions';
 import {dailyView} from './daily';
 import {TRIALS,trials} from './trials';
 import {localProvince,provinceView} from './provinces';
@@ -31,6 +32,7 @@ export function courtRewards(s:State,now:number){
  for(const [id,m] of Object.entries(MILESTONES))if(s.buildings.CASTLE>=m.castle&&!(s.claimedMilestones??[]).includes(id as keyof typeof MILESTONES))rows.push({id:'castle:'+id,group:'CASTLE',subject:id,available:1,reward:{resources:empty(),items:{[m.item]:m.count},hero:m.hero,shards:m.shards},action:{type:'CLAIM_MILESTONE',milestone:id}});
  for(const c of royalChapters(s))if(c.ready)rows.push({id:'chapter:'+c.id,group:'CHAPTER',subject:c.id,available:1,reward:{resources:c.resources,items:c.items,hero:c.hero,shards:c.shards},action:{type:'CLAIM_ROYAL_CHAPTER',chapter:c.id}});
  for(const reward of seasonView(s,now).rewards)if(reward.available>0)rows.push({id:"season:"+reward.route+":"+reward.tier,group:"SEASON",subject:reward.route,tier:reward.tier,available:reward.available,reward:reward.reward,action:{type:"CLAIM_SEASON",season:reward.route,tier:reward.tier,claimNumber:reward.claimNumber}});
+ for(const r of occasionView(s,now,[]).rewards)if(r.available>0)rows.push({id:"occasion:"+r.template+":"+r.tier,group:"OCCASION",subject:r.template,tier:r.tier,available:r.available,reward:r.reward,action:{type:"CLAIM_OCCASION",template:r.template,tier:r.tier,claimNumber:r.claimNumber}});
  const civic=civicView(s,now);
  for(const o of civic.offers)if(o.status==='READY')rows.push({id:'trade:'+o.id,group:'TRADE',subject:o.id,available:1,reward:o.reward,action:{type:'CLAIM_DELIVERY',offer:o.id}});
  for(const c of civic.campaigns)for(const m of c.milestones)if(m.ready)rows.push({id:'campaign:'+c.id+':'+m.tier,group:'CAMPAIGN',subject:c.id,tier:m.tier,available:1,reward:m.reward,action:{type:'CLAIM_CAMPAIGN',campaign:c.id,tier:m.tier}});
@@ -45,12 +47,13 @@ export const TITLES=[
  {id:'EXPLORER',metric:'EXPLORE',target:20}, {id:'PATRON',metric:'HERO',target:20},
  {id:'CIVIC_STEWARD',metric:'HERITAGE',target:14}, {id:'ACADEMIC',metric:'ACADEMY',target:25},
  {id:'CURATOR',metric:'SKINS',target:3}, {id:'CHRONICLER',metric:'CHAPTERS',target:6},
- {id:'SOVEREIGN',metric:'CASTLE',target:30}, {id:'LEGACY',metric:'CHAPTERS',target:9}
+ {id:'SOVEREIGN',metric:'CASTLE',target:30}, {id:'LEGACY',metric:'CHAPTERS',target:9},
+ {id:'ROYAL_HOST',metric:'OCCASION_STAGES',target:9},{id:'FESTIVAL_STEWARD',metric:'OCCASION_COMPLETED',target:6},{id:'CROWN_DIPLOMAT',metric:'OCCASION_BREADTH',target:6}
 ] as const;
 export type RoyalTitle=typeof TITLES[number]['id'];
 export function titleView(s:State){
- const counts=s.activities?.counts??{};
- const metrics:Record<string,number>={CASTLE:s.buildings.CASTLE,BUILD:counts.build??0,RESEARCH:counts.research??0,DELIVERY:Object.values(s.civic?.deliveries??{}).reduce((n,d)=>n+(d.completed??(d.status==='CLAIMED'?1:0)),0),EXPLORE:counts.explore??0,HERO:counts.hero??0,HERITAGE:basicHeritageTotal(s),ACADEMY:Object.values(s.academy??{}).reduce((n,v)=>n+v,0),SKINS:s.skins.filter(k=>k!=='DEFAULT').length,CHAPTERS:(s.royalChapters??[]).length};
+ const counts=s.activities?.counts??{},honors=occasionHonors(s.activities);
+ const metrics:Record<string,number>={OCCASION_STAGES:honors.stages,OCCASION_COMPLETED:honors.completed,OCCASION_BREADTH:honors.breadth,CASTLE:s.buildings.CASTLE,BUILD:counts.build??0,RESEARCH:counts.research??0,DELIVERY:Object.values(s.civic?.deliveries??{}).reduce((n,d)=>n+(d.completed??(d.status==='CLAIMED'?1:0)),0),EXPLORE:counts.explore??0,HERO:counts.hero??0,HERITAGE:basicHeritageTotal(s),ACADEMY:Object.values(s.academy??{}).reduce((n,v)=>n+v,0),SKINS:s.skins.filter(k=>k!=='DEFAULT').length,CHAPTERS:(s.royalChapters??[]).length};
  const entries=TITLES.map(t=>({...t,progress:metrics[t.metric],unlocked:metrics[t.metric]>=t.target}));
  const selected=entries.some(t=>t.id===s.royalTitle&&t.unlocked)?s.royalTitle!:'NONE';
  return {selected,entries,unlocked:entries.filter(t=>t.unlocked).length};

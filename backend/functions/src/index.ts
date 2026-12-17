@@ -1,3 +1,4 @@
+import {checkOccasions,checkCalendar,defaultCalendar,occasionView,checkPublic,emptyPublic,publicUpdate,publicView,windowId,type Enrollment,type Window} from './occasions';
 import {validProvince,checkProvince,emptyProvince,provinceView,parseProvinceCommand,checkProvincePlayer} from './provinces';
 import {assertPlayerIntegrity,exactFields,IntegrityError,validReceipt} from './integrity';
 import {strategyCatalog} from './protocol';
@@ -21,7 +22,7 @@ function guard(auth:{uid:string}|undefined):string{if(process.env.FUNCTIONS_EMUL
 function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
 function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!exactFields(raw,keys))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
 function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k=>[k,a[k]])));}
-function rethrow(e:unknown):never{if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&/^PALACE_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
+function rethrow(e:unknown):never{if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&/^(PALACE|OCCASION)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getCatalog=onCall(options,request=>{guard(request.auth);object(request.data,[]);return strategyCatalog();});
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
@@ -38,7 +39,7 @@ function response(state:State,now:number,plan:ReturnType<typeof reconcileRealm>)
  const player=assertPlayerIntegrity(cleanPlayer(state)),context=withRealm(player,plan.ledger.points);
  return {serverTimeMs:now,state:player,derived:{...derived(context,now),administration:administrationView(context,now),military:militaryView(context,now),sharedRealm:sharedRealmView(plan.ledger,plan.member,now)}};
 }
-function readPlayer(doc:DocumentSnapshot,now:number){const s=assertPlayerIntegrity(cleanPlayer(migrate(doc.data(),now)));try{checkProvincePlayer(s,'SHARED');}catch{throw new IntegrityError('province.mode');}return s;}
+function readPlayer(doc:DocumentSnapshot,now:number){const s=assertPlayerIntegrity(cleanPlayer(migrate(doc.data(),now)));try{checkProvincePlayer(s,'SHARED');checkOccasions(s.activities,'SHARED');}catch{throw new IntegrityError('shared.mode');}return s;}
 function settledPlayer(doc:DocumentSnapshot,now:number){return assertPlayerIntegrity(settle(doc.exists?readPlayer(doc,now):initialState(now),now));}
 function requiresSync(doc:DocumentSnapshot){const raw=doc.data();return !doc.exists||raw?.schemaVersion!==2||raw?.ruleset!==RULESET||Object.hasOwn(raw??{},'developmentTargets')||Object.hasOwn(raw??{},'sharedRealmPoints');}
 export const syncState=onCall(options,async request=>{
@@ -71,10 +72,12 @@ async function execute(uid:string,data:Record<string,unknown>){
   if(old.revision!==expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const settled=settle(old,now),before=reconcileRealm(base.ledger,base.member,settled);
   // Preserve the submitted revision contract: settlement and action are one atomic commit.
-  const state=cleanPlayer(applyAction(withRealm({...settled,revision:old.revision},before.ledger.points),action,operationId,now));
+  const calendar=action.type==='ENROLL_OCCASION'?await readOccasionCalendar(tx,now):action.type==='REPORT_OCCASION'?[]:undefined;
+  const state=cleanPlayer(applyAction(withRealm({...settled,revision:old.revision},before.ledger.points),action,operationId,now,calendar));
+  const eventWrites=occasionCommand(action)?await planOccasionReports(tx,uid,settled,state):[];
   const plan=reconcileRealm(base.ledger,base.member,state);
   await recordEnrolledPalace(tx,uid,now,plan,state);
-  tx.set(ref,state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
+  commitOccasionReports(tx,eventWrites);tx.set(ref,state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
   return {...response(state,now,plan),acceptedRevision:state.revision,replayed:false};
  });}catch(e){return rethrow(e);}
 }
@@ -141,7 +144,8 @@ export const previewGameAction=onCall(options,async request=>{
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now);if(old.revision!==data.expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
-  return {serverTimeMs:now,...previewAction(withRealm({...state,revision:old.revision},plan.ledger.points),action,now)};
+  const calendar=action.type==='ENROLL_OCCASION'?await readOccasionCalendar(tx,now):action.type==='REPORT_OCCASION'?[]:undefined;
+  return {serverTimeMs:now,...previewAction(withRealm({...state,revision:old.revision},plan.ledger.points),action,now,calendar)};
  });}catch(e){return rethrow(e);}
 });
 
@@ -449,4 +453,35 @@ export const provinceAction=onCall(options,async request=>{
    return {...response(state,now,plan),province:view,acceptedRevision:state.revision,replayed:false};
   });
  }catch(e){return provinceFailure(e);}
+});
+
+// Calendar overrides are administrator-provisioned emulator records, never client writes.
+function occasionCalendarRef(){return realmRef().collection('configuration').doc('royalOccasions');}
+async function readOccasionCalendar(tx:Transaction,now:number){const d=await tx.get(occasionCalendarRef());return d.exists?checkCalendar(d.data()).windows:defaultCalendar(now);}
+function occasionCommand(a:Action){return a.type==='ENROLL_OCCASION'||a.type==='REPORT_OCCASION';}
+function eventRef(id:string){return realmRef().collection('royalOccasions').doc(id);}
+function eventMemberRef(id:string,uid:string){return eventRef(id).collection('members').doc(uid);}
+function readPublic(d:DocumentSnapshot,w:Window){return d.exists?checkPublic(d.data(),w):emptyPublic(w);}
+async function planOccasionReports(tx:Transaction,uid:string,before:State,after:State){
+ const old=checkOccasions(before.activities,'SHARED')?.active,next=checkOccasions(after.activities,'SHARED')?.active;
+ const events=[...(old&&old.id!==next?.id?[old]:[]),...(next?[next]:[])];
+ return Promise.all(events.map(async(e:Enrollment)=>{
+  const ref=eventRef(e.id),member=eventMemberRef(e.id,uid),[pub,mark]=await Promise.all([tx.get(ref),tx.get(member)]);
+  return {ref,member,...publicUpdate(readPublic(pub,e),mark.exists?mark.data():undefined,e)};
+ }));
+}
+function commitOccasionReports(tx:Transaction,rows:Awaited<ReturnType<typeof planOccasionReports>>){for(const r of rows)if(r.changed){tx.set(r.ref,r.ledger);tx.set(r.member,r.mark);}}
+export const getRoyalEvents=onCall(options,async request=>{
+ const uid=guard(request.auth);object(request.data,[]);
+ try{return await db.runTransaction(async tx=>{
+  const [doc,r,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);
+  if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const now=Date.now(),old=readPlayer(doc,now),s=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,s);
+  const calendar=await readOccasionCalendar(tx,now),own=checkOccasions(s.activities,'SHARED')?.active;
+  const current=calendar.find(w=>w.startAtMs<=now&&now<w.endAtMs),windows=[...(current?[current]:[]),...(own&&windowId(own)!==(current?windowId(current):'')?[own]:[])];
+  const aggregate=await Promise.all(windows.map(async w=>publicView(readPublic(await tx.get(eventRef(windowId(w))),w))));
+  const ownMark=own?await tx.get(eventMemberRef(own.id,uid)):undefined;
+  if(own){const p=aggregate.find(p=>p.id===own.id)!;publicUpdate(p?{window:p.window,participants:p.participants,tiers:p.tiers,revision:p.revision}:emptyPublic(own),ownMark?.exists?ownMark.data():undefined,own);}
+  return {playerRevision:old.revision,serverTimeMs:now,...occasionView(withRealm(s,plan.ledger.points),now,calendar),aggregate,recorded:ownMark?.exists?ownMark.data()!.achieved:null};
+ });}catch(e){return rethrow(e);}
 });
