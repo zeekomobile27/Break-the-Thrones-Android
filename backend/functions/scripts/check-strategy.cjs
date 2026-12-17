@@ -218,7 +218,7 @@ test('court weekly backlog remains available after rollover and claims one at a 
  assert(!derived(s,t).courtRewards.entries.some(x=>x.id==='weekly:BUILD_3'));assert.throws(()=>act(s,{type:'CLAIM_WEEKLY',goal:'BUILD_3'},t));
 });
 test('all 12 royal titles gated by permanent earned progress, cosmetic and persisted',()=>{
- let s=rich();assert.equal(derived(s,now).royalTitles.entries.length,15);assert.equal(derived(s,now).royalTitles.selected,'NONE');assert.throws(()=>act(s,{type:'SET_ROYAL_TITLE',title:'FOUNDER'}),/TITLE_LOCKED/);assert.throws(()=>act(s,{type:'SET_ROYAL_TITLE',title:'UNKNOWN'}),/INVALID_TITLE/);
+ let s=rich();assert.equal(derived(s,now).royalTitles.entries.length,18);assert.equal(derived(s,now).royalTitles.selected,'NONE');assert.throws(()=>act(s,{type:'SET_ROYAL_TITLE',title:'FOUNDER'}),/TITLE_LOCKED/);assert.throws(()=>act(s,{type:'SET_ROYAL_TITLE',title:'UNKNOWN'}),/INVALID_TITLE/);
  s=act(s,{type:'UPGRADE_BUILDING',building:'CASTLE'});const t=s.jobs[0].endsAtMs;s=settle(s,t);const old=derived(s,t),before=JSON.stringify(s),a={type:'SET_ROYAL_TITLE',title:'FOUNDER'};const p=previewAction(s,a,t);assert.equal(p.projected.royalTitles.selected,'FOUNDER');assert.equal(JSON.stringify(s),before);assert.deepEqual(p.balanceDelta,{wheat:0,iron:0,gold:0});
  s=act(s,a,t);s=JSON.parse(JSON.stringify(s));const d=derived(s,t);assert.equal(d.royalTitles.selected,'FOUNDER');assert.equal(d.power,old.power);assert.deepEqual(d.modifiers,old.modifiers);assert.equal(derived(act(s,{type:'SET_ROYAL_TITLE',title:'NONE'},t),t).royalTitles.selected,'NONE');assert.throws(()=>act(s,{...a,price:0},t),/INVALID_ACTION_FIELDS/);
 });
