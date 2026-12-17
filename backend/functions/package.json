@@ -56,7 +56,9 @@
     "check:palace-campaign": "npm run check:frontier && node scripts/check-palace-campaign50.cjs && node scripts/check-palace-campaign-api50.cjs",
     "demo:palace-campaign": "node scripts/demo-palace-campaign50.cjs",
     "check:exchange": "npm run check:palace-campaign && node scripts/check-exchange51.cjs && node scripts/check-exchange-api51.cjs && node scripts/check-android-callables51.cjs",
-    "demo:exchange": "node scripts/demo-exchange51.cjs"
+    "demo:exchange": "node scripts/demo-exchange51.cjs",
+    "check:kingdoms": "npm run check:exchange && node scripts/check-kingdom-api52.cjs",
+    "demo:kingdoms": "node scripts/demo-kingdom52.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
