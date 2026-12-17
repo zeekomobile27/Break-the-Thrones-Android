@@ -1,7 +1,213 @@
 (function(g){'use strict';
 if(!g.structuredClone)g.structuredClone=x=>JSON.parse(JSON.stringify(x));
 if(!Object.fromEntries)Object.fromEntries=xs=>{const o={};for(const [k,v] of xs)o[k]=v;return o;};
-const mods={"./catalog":function(module,exports,require){
+const mods={"./diplomacy":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.diplomacyCounts = exports.emptyDiplomacy = exports.tradeLive = exports.pactLive = exports.offerEnd = exports.pactKey = exports.pactPair = exports.PACT_COMMANDS = exports.PACT_KINDS = exports.DIPLOMACY_RULES = void 0;
+exports.pactEnd = pactEnd;
+exports.pactPhase = pactPhase;
+exports.checkPact = checkPact;
+exports.checkDiplomacy = checkDiplomacy;
+exports.validatePairIndex = validatePairIndex;
+exports.updateDiplomacyIndex = updateDiplomacyIndex;
+exports.parseDiplomacy = parseDiplomacy;
+exports.diplomacyOptions = diplomacyOptions;
+exports.transitionDiplomacy = transitionDiplomacy;
+exports.viewPact = viewPact;
+// Fictional alliance diplomacy; all times and authorization are supplied by the server.
+// A compact pair ledger is authoritative. Mirrored bounded indices make discovery cheap.
+const alliance_1 = require("./alliance");
+exports.DIPLOMACY_RULES = { castle: 8, minimumMembers: 2, offerMs: 86400000, pactMs: 7 * 86400000, noticeMs: 86400000, reofferMs: 12 * 3600000, maxActive: 4, maxOutgoing: 3, maxIncoming: 6, historyLimit: 8 };
+exports.PACT_KINDS = ['NON_AGGRESSION', 'TRADE_ACCORD'];
+exports.PACT_COMMANDS = ['PROPOSE', 'ACCEPT', 'DECLINE', 'WITHDRAW', 'NOTICE'];
+const fail = (why) => { throw Error('DIPLOMACY_' + why); };
+const int = (v, min = 0, max = Number.MAX_SAFE_INTEGER) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
+const plain = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const exact = (x, keys) => plain(x) && Object.keys(x).length === keys.length && keys.every(k => Object.hasOwn(x, k));
+const kind = (v) => exports.PACT_KINDS.includes(v);
+const pactPair = (a, b) => { if (!(0, alliance_1.validTag)(a) || !(0, alliance_1.validTag)(b) || a === b)
+    return fail('INVALID_PARTNER'); return [a, b].sort(); };
+exports.pactPair = pactPair;
+const pactKey = (a, b) => (0, exports.pactPair)(a, b).join('_');
+exports.pactKey = pactKey;
+const participant = (p, tag) => tag === p.a || tag === p.b;
+const offerEnd = (p) => p.offeredAtMs + exports.DIPLOMACY_RULES.offerMs;
+exports.offerEnd = offerEnd;
+function pactEnd(p) { if (p.acceptedAtMs === null)
+    return (0, exports.offerEnd)(p); const end = p.acceptedAtMs + exports.DIPLOMACY_RULES.pactMs; return p.noticeAtMs === null ? end : Math.min(end, p.noticeAtMs + exports.DIPLOMACY_RULES.noticeMs); }
+function pactPhase(p, now) {
+    if (p.closedReason)
+        return p.closedReason;
+    if (p.acceptedAtMs === null)
+        return now < (0, exports.offerEnd)(p) ? 'OFFER' : 'EXPIRED_OFFER';
+    return now >= pactEnd(p) ? 'EXPIRED_PACT' : p.noticeAtMs === null ? 'ACTIVE' : 'NOTICE';
+}
+const pactLive = (p, now) => !!p && ['ACTIVE', 'NOTICE'].includes(pactPhase(p, now));
+exports.pactLive = pactLive;
+const tradeLive = (p, now) => p?.kind === 'TRADE_ACCORD' && (0, exports.pactLive)(p, now);
+exports.tradeLive = tradeLive;
+const indexed = (p, now) => ['OFFER', 'ACTIVE', 'NOTICE'].includes(pactPhase(p, now));
+function checkPact(raw, x, y) {
+    const [a, b] = (0, exports.pactPair)(x, y);
+    if (raw === undefined)
+        return null;
+    const p = raw;
+    if (!exact(p, ['a', 'b', 'revision', 'baseRevision', 'round', 'kind', 'proposer', 'offeredAtMs', 'acceptedAtMs', 'noticeAtMs', 'noticeBy', 'closedAtMs', 'closedBy', 'closedReason', 'history']) || p.a !== a || p.b !== b || !int(p.baseRevision) || !int(p.revision, 1) || !int(p.round, 1) || p.baseRevision < p.round - 1 || !kind(p.kind) || !participant(p, p.proposer) || !int(p.offeredAtMs, 0, Number.MAX_SAFE_INTEGER - 8 * 86400000))
+        return fail('INTEGRITY');
+    const accepted = p.acceptedAtMs !== null, noticed = p.noticeAtMs !== null, closed = p.closedAtMs !== null;
+    if (accepted && !int(p.acceptedAtMs, p.offeredAtMs, (0, exports.offerEnd)(p) - 1) || noticed && (!accepted || !int(p.noticeAtMs, p.acceptedAtMs, p.acceptedAtMs + exports.DIPLOMACY_RULES.pactMs - 1) || !participant(p, p.noticeBy)) || !noticed && p.noticeBy !== null)
+        return fail('INTEGRITY');
+    if (closed && (accepted || !int(p.closedAtMs, p.offeredAtMs, (0, exports.offerEnd)(p) - 1) || !participant(p, p.closedBy) || !(p.closedReason === 'DECLINED' && p.closedBy !== p.proposer || p.closedReason === 'WITHDRAWN' && p.closedBy === p.proposer)) || !closed && (p.closedBy !== null || p.closedReason !== null) || p.revision !== p.baseRevision + 1 + Number(accepted) + Number(noticed) + Number(closed))
+        return fail('INTEGRITY');
+    if (!Array.isArray(p.history) || p.history.length !== Math.min(p.round - 1, exports.DIPLOMACY_RULES.historyLimit))
+        return fail('INTEGRITY');
+    let last = 0;
+    for (const [i, h] of p.history.entries()) {
+        if (!exact(h, ['round', 'kind', 'proposer', 'resolution', 'atMs']) || h.round !== p.round - p.history.length + i || !kind(h.kind) || !participant(p, h.proposer) || !['DECLINED', 'WITHDRAWN', 'EXPIRED_OFFER', 'EXPIRED_PACT'].includes(h.resolution) || !int(h.atMs, last, p.offeredAtMs - exports.DIPLOMACY_RULES.reofferMs))
+            return fail('INTEGRITY');
+        last = h.atMs;
+    }
+    return p;
+}
+const emptyDiplomacy = (tag) => ({ tag, revision: 0, partners: {} });
+exports.emptyDiplomacy = emptyDiplomacy;
+function checkDiplomacy(raw, tag) {
+    if (!(0, alliance_1.validTag)(tag))
+        return fail('INTEGRITY');
+    if (raw === undefined)
+        return (0, exports.emptyDiplomacy)(tag);
+    const b = raw;
+    if (!exact(b, ['tag', 'revision', 'partners']) || b.tag !== tag || !int(b.revision) || !plain(b.partners) || Object.keys(b.partners).length > exports.DIPLOMACY_RULES.maxActive + exports.DIPLOMACY_RULES.maxOutgoing + exports.DIPLOMACY_RULES.maxIncoming || Object.keys(b.partners).length > b.revision)
+        return fail('INDEX_INTEGRITY');
+    for (const [k, m] of Object.entries(b.partners))
+        if (!(0, alliance_1.validTag)(k) || k === tag || !exact(m, ['revision', 'proposer', 'phase', 'untilMs']) || !int(m.revision, 1) || !(m.proposer === tag || m.proposer === k) || !['OFFER', 'PACT'].includes(m.phase) || !int(m.untilMs))
+            return fail('INDEX_INTEGRITY');
+    return b;
+}
+const current = (b, now) => Object.fromEntries(Object.entries(b.partners).filter(([, m]) => m.untilMs > now));
+function counts(b, now) { const items = Object.values(current(b, now)); const result = { active: items.filter(m => m.phase === 'PACT').length, outgoing: items.filter(m => m.phase === 'OFFER' && m.proposer === b.tag).length, incoming: items.filter(m => m.phase === 'OFFER' && m.proposer !== b.tag).length }; if (result.active > exports.DIPLOMACY_RULES.maxActive || result.outgoing > exports.DIPLOMACY_RULES.maxOutgoing || result.incoming > exports.DIPLOMACY_RULES.maxIncoming)
+    return fail('INDEX_INTEGRITY'); return result; }
+const mark = (p) => ({ revision: p.revision, proposer: p.proposer, phase: p.acceptedAtMs === null ? 'OFFER' : 'PACT', untilMs: pactEnd(p) });
+function validatePairIndex(p, a, b, now) {
+    const matched = (idx, other) => {
+        const m = idx.partners[other];
+        if (!p || !indexed(p, now)) {
+            if (m && m.untilMs > now)
+                return fail('INDEX_INTEGRITY');
+            return;
+        }
+        const e = mark(p);
+        if (!m || m.revision !== e.revision || m.proposer !== e.proposer || m.phase !== e.phase || m.untilMs !== e.untilMs)
+            return fail('INDEX_INTEGRITY');
+    };
+    matched(a, b.tag);
+    matched(b, a.tag);
+}
+function updateDiplomacyIndex(b, other, p, now) {
+    const partners = current(b, now);
+    if (indexed(p, now))
+        partners[other] = mark(p);
+    else
+        delete partners[other];
+    return checkDiplomacy({ tag: b.tag, revision: b.revision + 1, partners }, b.tag);
+}
+function parseDiplomacy(raw) {
+    if (!exact(raw, ['type', 'partner', 'kind', 'revision']))
+        return fail('INVALID_COMMAND');
+    const c = raw;
+    if (!exports.PACT_COMMANDS.includes(c.type) || !(0, alliance_1.validTag)(c.partner) || !int(c.revision) || !(c.type === 'PROPOSE' ? kind(c.kind) : c.kind === null))
+        return fail('INVALID_COMMAND');
+    return c;
+}
+function diplomacyOptions(ctx, p, a, b, now) {
+    const phase = p ? pactPhase(p, now) : null, ours = counts(a, now), theirs = counts(b, now);
+    const common = [];
+    if (ctx.role !== 'LEADER')
+        common.push('DIPLOMACY_LEADER_REQUIRED');
+    if (!ctx.hasHome)
+        common.push('JOIN_WORLD_REQUIRED');
+    const start = [...common];
+    if (!ctx.rivalExists)
+        start.push('DIPLOMACY_PARTNER_UNAVAILABLE');
+    if (ctx.castle < exports.DIPLOMACY_RULES.castle)
+        start.push('DIPLOMACY_CASTLE_REQUIRED');
+    if (ctx.ownMembers < exports.DIPLOMACY_RULES.minimumMembers || ctx.otherMembers < exports.DIPLOMACY_RULES.minimumMembers)
+        start.push('DIPLOMACY_MEMBERS_REQUIRED');
+    if (!ctx.ownFlag || !ctx.otherFlag)
+        start.push('DIPLOMACY_FLAGS_REQUIRED');
+    if (ctx.contest)
+        start.push('DIPLOMACY_CONTEST_ACTIVE');
+    const ended = p?.closedAtMs ?? (p ? pactEnd(p) : 0);
+    const q = (type, blockers) => ({ type, eligible: !blockers.length, blockers });
+    const propose = [...start];
+    if (p && indexed(p, now))
+        propose.push('DIPLOMACY_ALREADY_OPEN');
+    else if (p && now < ended + exports.DIPLOMACY_RULES.reofferMs)
+        propose.push('DIPLOMACY_REOFFER_COOLDOWN');
+    if (ours.outgoing >= exports.DIPLOMACY_RULES.maxOutgoing)
+        propose.push('DIPLOMACY_OUTGOING_FULL');
+    if (theirs.incoming >= exports.DIPLOMACY_RULES.maxIncoming)
+        propose.push('DIPLOMACY_INCOMING_FULL');
+    const accept = [...start];
+    if (phase !== 'OFFER' || p?.proposer === ctx.tag)
+        accept.push('DIPLOMACY_OFFER_REQUIRED');
+    if (ours.active >= exports.DIPLOMACY_RULES.maxActive || theirs.active >= exports.DIPLOMACY_RULES.maxActive)
+        accept.push('DIPLOMACY_ACTIVE_FULL');
+    const decline = [...common], withdraw = [...common], notice = [...common];
+    if (phase !== 'OFFER' || p?.proposer === ctx.tag)
+        decline.push('DIPLOMACY_OFFER_REQUIRED');
+    if (phase !== 'OFFER' || p?.proposer !== ctx.tag)
+        withdraw.push('DIPLOMACY_OUTGOING_REQUIRED');
+    if (phase !== 'ACTIVE')
+        notice.push('DIPLOMACY_ACTIVE_REQUIRED');
+    return [q('PROPOSE', propose), q('ACCEPT', accept), q('DECLINE', decline), q('WITHDRAW', withdraw), q('NOTICE', notice)];
+}
+function transitionDiplomacy(ctx, old, a, b, c, now) {
+    if (ctx.tag !== a.tag || c.partner !== b.tag)
+        return fail('INVALID_PARTNER');
+    validatePairIndex(old, a, b, now);
+    if (old && now < old.offeredAtMs)
+        return fail('CLOCK_INTEGRITY');
+    if (c.revision !== (old?.revision ?? 0))
+        return fail('REVISION_CONFLICT');
+    const option = diplomacyOptions(ctx, old, a, b, now).find(x => x.type === c.type);
+    if (!option.eligible)
+        throw Error(option.blockers[0]);
+    let next;
+    if (c.type === 'PROPOSE') {
+        const [x, y] = (0, exports.pactPair)(a.tag, b.tag), history = old ? [...old.history, { round: old.round, kind: old.kind, proposer: old.proposer, resolution: pactPhase(old, now), atMs: old.closedAtMs ?? pactEnd(old) }].slice(-exports.DIPLOMACY_RULES.historyLimit) : [];
+        next = { a: x, b: y, revision: (old?.revision ?? 0) + 1, baseRevision: old?.revision ?? 0, round: (old?.round ?? 0) + 1, kind: c.kind, proposer: a.tag, offeredAtMs: now, acceptedAtMs: null, noticeAtMs: null, noticeBy: null, closedAtMs: null, closedBy: null, closedReason: null, history };
+    }
+    else {
+        if (!old)
+            return fail('OFFER_REQUIRED');
+        next = structuredClone(old);
+        next.revision++;
+        if (c.type === 'ACCEPT')
+            next.acceptedAtMs = now;
+        else if (c.type === 'NOTICE') {
+            next.noticeAtMs = now;
+            next.noticeBy = a.tag;
+        }
+        else {
+            next.closedAtMs = now;
+            next.closedBy = a.tag;
+            next.closedReason = c.type === 'DECLINE' ? 'DECLINED' : 'WITHDRAWN';
+        }
+    }
+    checkPact(next, a.tag, b.tag);
+    return { pact: next, a: updateDiplomacyIndex(a, b.tag, next, now), b: updateDiplomacyIndex(b, a.tag, next, now) };
+}
+function viewPact(p, tag, now) {
+    if (!p)
+        return null;
+    return { partner: p.a === tag ? p.b : p.a, revision: p.revision, round: p.round, kind: p.kind, proposer: p.proposer, phase: pactPhase(p, now), offeredAtMs: p.offeredAtMs, acceptedAtMs: p.acceptedAtMs, deadlineMs: p.closedAtMs ?? pactEnd(p), noticeBy: p.noticeBy, protection: (0, exports.pactLive)(p, now), trade: (0, exports.tradeLive)(p, now), history: p.history };
+}
+exports.diplomacyCounts = counts;
+
+},
+"./catalog":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.GOLD_SHOP = exports.WEAPON_TIME_MULT = exports.WEAPON_COST_MULT = exports.HERO_TIME_MULT = exports.HERO_COST_MULT = exports.HERO_RARITIES = exports.ITEMS = exports.RESEARCH = exports.SKINS = exports.HERO_SHARDS = exports.TROOPS = exports.BUILDINGS = exports.RULESET = void 0;
@@ -1429,7 +1635,7 @@ function acceptExchange(buyer, seller, b, o, buyerId, now) {
     history(buyer, o, 'BUYER', 'TRADED', now);
     return changedBoard(b, b.offers.filter(x => x.id !== o.id));
 }
-const exchangeCommand = (a) => ['POST_EXCHANGE', 'ACCEPT_EXCHANGE', 'CANCEL_EXCHANGE'].includes(a.type);
+const exchangeCommand = (a) => ['POST_EXCHANGE', 'ACCEPT_EXCHANGE', 'ACCEPT_TREATY_EXCHANGE', 'CANCEL_EXCHANGE'].includes(a.type);
 exports.exchangeCommand = exchangeCommand;
 
 },
@@ -4379,6 +4585,10 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         fields(a, ['offerId']);
         need((0, exchange_1.validExchangeId)(a.offerId), 'INVALID_EXCHANGE');
         break;
+    case 'ACCEPT_TREATY_EXCHANGE':
+        fields(a, ['offerId', 'partnerTag', 'pactRevision']);
+        need((0, exchange_1.validExchangeId)(a.offerId) && typeof a.partnerTag === 'string' && /^[A-Z][A-Z0-9]{2,7}$/.test(a.partnerTag) && int(a.pactRevision, 1, Number.MAX_SAFE_INTEGER), 'INVALID_EXCHANGE');
+        break;
     case 'CLAIM_PALACE_PRIZE':
         fields(a, ['weekId', 'tier']);
         need(int(a.weekId, 0, Number.MAX_SAFE_INTEGER) && int(a.tier, 1, 4), 'INVALID_PALACE_PRIZE');
@@ -4701,6 +4911,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
         }
         case 'POST_EXCHANGE':
         case 'ACCEPT_EXCHANGE':
+        case 'ACCEPT_TREATY_EXCHANGE':
         case 'CANCEL_EXCHANGE': throw new GameError('EXCHANGE_SHARED_ONLY');
         case 'CLAIM_PALACE_PRIZE':
             civicAction(() => grantGift(s, (0, palaceCampaign_1.palacePrize)(s, a.weekId, a.tier, prizeContext)));
@@ -5328,6 +5539,7 @@ function administrationView(state, now) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.strategyCatalog = strategyCatalog;
+const diplomacy_1 = require("./diplomacy");
 const landContests_1 = require("./landContests");
 const seatFunds_1 = require("./seatFunds");
 const regionalSeats_1 = require("./regionalSeats");
@@ -5351,7 +5563,7 @@ const rewards_1 = require("./rewards");
 const catalog_1 = require("./catalog");
 const realm_1 = require("./realm");
 /** Versioned, identical catalog for offline preview and emulator transport. */
-function strategyCatalog() { return { landContests: { sharedOnly: true, ...landContests_1.CONTEST_RULES }, regionalSeats: { sharedOnly: true, ...regionalSeats_1.SEAT_RULES, fund: seatFunds_1.FUND_RULES }, territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST, developmentTiers: worldLand_1.LAND_DEVELOP_TIERS }, wildlife: { sharedOnly: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
+function strategyCatalog() { return { diplomacy: { sharedOnly: true, kinds: diplomacy_1.PACT_KINDS, ...diplomacy_1.DIPLOMACY_RULES }, landContests: { sharedOnly: true, ...landContests_1.CONTEST_RULES }, regionalSeats: { sharedOnly: true, ...regionalSeats_1.SEAT_RULES, fund: seatFunds_1.FUND_RULES }, territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST, developmentTiers: worldLand_1.LAND_DEVELOP_TIERS }, wildlife: { sharedOnly: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
