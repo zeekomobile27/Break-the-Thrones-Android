@@ -62,7 +62,9 @@
     "check:world-land": "npm run check:kingdoms && node scripts/check-world-atlas.cjs && node scripts/check-world-land-api53.cjs",
     "demo:world-land": "node scripts/demo-world-land53.cjs",
     "check:regional-seats": "npm run check:world-land && node scripts/check-regional-seat54.cjs",
-    "demo:regional-seats": "node scripts/demo-regional-seat54.cjs"
+    "demo:regional-seats": "node scripts/demo-regional-seat54.cjs",
+    "check:land-contests": "npm run check:regional-seats && node scripts/check-land-contest55.cjs",
+    "demo:land-contests": "node scripts/demo-land-contest55.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
