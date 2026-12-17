@@ -403,6 +403,7 @@ export const allianceAction=onCall(options,async request=>{
   if(c.target!==null&&c.type==='APPROVE'&&(await tx.get(realmRef().collection('departedResidents').doc(c.target))).exists)throw Error('KINGDOM_RESIDENT_DEPARTED');
   const now=Date.now(),oldLink=allianceLink(l),oldTarget=targetDoc?allianceLink(targetDoc):undefined;
   const result=transition(g.exists?g.data() as Guild:undefined,id,oldLink,oldTarget,c,now);
+  if(c.type==='LEAVE'||c.type==='REMOVE')await assertContestMembershipMutable(tx,c.tag,c.type==='LEAVE'?id:c.target!,now);
   if(c.type==='CLOSE'){if(await readContestLock(tx,c.tag))throw Error('LAND_CONTEST_LOCKED');const land=checkAllianceLand((await tx.get(allianceLandRef(c.tag))).data(),c.tag);if(land.plots.length)throw Error('LAND_RELEASE_BEFORE_CLOSE');}
   tx.set(gref,result.guild);if(result.actorLink.tag!==oldLink.tag)tx.set(lref,result.actorLink);if(target&&result.targetLink&&result.targetLink.tag!==oldTarget?.tag)tx.set(target,result.targetLink);
   tx.create(receipt,{key,realm:currentRealm(),revision:result.guild.revision,createdAtMs:now});return {tag:c.tag,acceptedRevision:result.guild.revision,replayed:false};
@@ -1082,6 +1083,17 @@ function contestRef(p:Point){return realmRef().collection('landContests').doc(ti
 function contestHistoryRef(p:Point){return realmRef().collection('landContestHistory').doc(tileKey(p.x,p.y));}
 function contestLockRef(tag:string){return allianceRef(tag).collection('territory').doc('contestLock');}
 async function readContestLock(tx:Transaction,tag:string){return checkLock((await tx.get(contestLockRef(tag))).data(),tag);}
+// A registered contributor cannot be transferred to a rival roster during the scoring period.
+// Noncontributors are unaffected; expiry releases membership even before title settlement.
+async function assertContestMembershipMutable(tx:Transaction,tag:string,id:string,now:number){
+ const lock=await readContestLock(tx,tag);if(!lock)return;
+ const contest=checkContest((await tx.get(contestRef(lock))).data(),lock);
+ if(!contest||contest.resolvedAtMs!==null)throw Error('CONTEST_LOCK_INTEGRITY');
+ lockMatches(lock,contest,lock.side);
+ const entry=contest.entries[id];
+ if(entry&&entry.side===lock.side&&now<contest.endsAtMs)throw Error('CONTEST_MEMBER_RESERVED');
+}
+
 function contestIndexRef(cx:number,cy:number){return realmRef().collection('chunks').doc(chunkKey(cx,cy)).collection('land').doc('contests');}
 async function readContestIndex(tx:Transaction,cx:number,cy:number){const ref=contestIndexRef(cx,cy),doc=await tx.get(ref);return {ref,board:checkContestIndex(doc.data(),cx,cy)};}
 async function readContestGuild(tx:Transaction,tag:string){
