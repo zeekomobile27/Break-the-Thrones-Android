@@ -1,3 +1,4 @@
+import {checkLogistics,validRouteProfile,cargoBonus} from './logistics';
 import {checkCharterActive,charterHonors} from './allianceCharters';
 import {checkOccasions} from './occasions';
 import {checkCivic} from './civic';
@@ -19,7 +20,7 @@ export class IntegrityError extends Error {
 const limit=1_000_000_000_000;
 const integer=(v:unknown,min=0,max=Number.MAX_SAFE_INTEGER):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max;
 const map=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
-const kinds=new Set<Job['kind']>(['HAZM','BUILD','TRAIN','PROMOTE','HEAL','HERO','WEAPON','RESEARCH','EXPLORE','ROYAL_JOURNEY','ACADEMY','CIVIC_DELIVERY','HERITAGE','BANNER_TRIAL']);
+const kinds=new Set<Job['kind']>(['HAZM','BUILD','TRAIN','PROMOTE','HEAL','HERO','WEAPON','RESEARCH','EXPLORE','ROYAL_JOURNEY','ACADEMY','CIVIC_DELIVERY','HERITAGE','BANNER_TRIAL','LOGISTICS']);
 function requireField(ok:unknown,field:string):asserts ok {if(!ok)throw new IntegrityError(field);}
 function amounts(v:unknown,max:number,field:string){requireField(map(v),field);for(const key of ['wheat','iron','gold'])requireField(integer(v[key],0,max),field+'.'+key);}
 function troopKey(v:string){const [kind,tier,...rest]=v.split(':');return !rest.length&&has(TROOPS,kind)&&/^(?:[1-9]|10)$/.test(tier??'');}
@@ -87,6 +88,8 @@ export function assertPlayerIntegrity(s:State):State {
  }
  const completed=new Set<string>();for(const j of s.completionLog){requireField(map(j)&&typeof j.id==='string'&&!ids.has(j.id)&&!completed.has(j.id)&&integer(j.atMs),'completionLog');completed.add(j.id);}
  if(s.home!==undefined)requireField(map(s.home)&&s.home.realm===REALM&&validCoord(s.home.x)&&validCoord(s.home.y),'home');
+ try{checkProvincePlayer(s);}catch{throw new IntegrityError('province');}
+ try{checkLogistics(s);}catch{throw new IntegrityError('logistics');}
  if(s.expedition!==undefined)requireField(map(s.expedition),'expedition');
  if(s.extraExpeditions!==undefined)requireField(Array.isArray(s.extraExpeditions),'extraExpeditions');
  const expeditionIds=new Set<string>(),expeditionNodes=new Set<string>(),fleet=activeExpeditions(s);
@@ -94,7 +97,8 @@ export function assertPlayerIntegrity(s:State):State {
  for(const e of fleet){
   requireField(map(e)&&typeof e.id==='string'&&!expeditionIds.has(e.id)&&typeof e.nodeId==='string'&&!expeditionNodes.has(e.nodeId)&&integer(e.amount,1)&&integer(e.startsAtMs)&&integer(e.arrivesAtMs,e.startsAtMs)&&integer(e.endsAtMs,e.arrivesAtMs)&&s.home,'expedition');
   const mode=e.mode===undefined?'SMALL':e.mode;requireField(caravanMode(mode),'expedition.mode');
-  const quote=caravanQuote(s.home,e.nodeId,mode,s.buildings.CASTLE,s.heritage?.CARAVANSERAI??0);
+  requireField(e.profile===undefined||validRouteProfile(s,e.profile,e.x,e.y),'expedition.profile');
+  const quote=caravanQuote(s.home,e.nodeId,mode,s.buildings.CASTLE,s.heritage?.CARAVANSERAI??0,e.profile);
   requireField(quote&&quote.unlocked&&e.x===quote.node.x&&e.y===quote.node.y&&e.resource===quote.node.resource&&e.amount===quote.amount,'expedition.cargo');
   const arrival=e.startsAtMs+quote.travelMs,gather=arrival+quote.gatherMs,end=e.startsAtMs+quote.roundTripMs;
   requireField(integer(end)&&e.arrivesAtMs===arrival&&e.endsAtMs===end&&(e.gatherEndsAtMs===gather||(e.gatherEndsAtMs===undefined&&mode==='SMALL')),'expedition.timeline');
@@ -111,7 +115,8 @@ export function assertPlayerIntegrity(s:State):State {
    const mode=e.mode===undefined?'SMALL':e.mode;requireField(caravanMode(mode),'expedition.history.mode');
    const n=nodeById(e.nodeId);requireField(n&&e.x===n.x&&e.y===n.y&&e.resource===n.resource,'expedition.history.site');
    // Credited cargo may be smaller than planned at the global balance ceiling.
-   requireField((e.status==='CANCELLED'&&e.amount===0)||(e.status==='COMPLETE'&&integer(e.amount,0,n.amount*CARAVANS[mode].cargo)),'expedition.history.amount');
+   requireField(e.profile===undefined||validRouteProfile(s,e.profile,e.x,e.y),'expedition.history.profile');
+   requireField((e.status==='CANCELLED'&&e.amount===0)||(e.status==='COMPLETE'&&integer(e.amount,0,Math.floor(n.amount*CARAVANS[mode].cargo*(100+(e.profile?cargoBonus(e.profile):0))/100))),'expedition.history.amount');
    historyIds.add(e.id);
   }
  }
@@ -144,7 +149,6 @@ export function assertPlayerIntegrity(s:State):State {
  }
  for(const j of s.jobs)if(j.kind==='ROYAL_JOURNEY')requireField(journeyIds.has(j.id),'job.journey');
  try{checkCivic(s);}catch{throw new IntegrityError('civic');}
- try{checkProvincePlayer(s);}catch{throw new IntegrityError('province');}
  try{checkTrials(s);}catch{throw new IntegrityError('trials');}
  try{checkCharterActive(s.activities);charterHonors(s.activities);}catch{throw new IntegrityError('activities.allianceCharter');}
  try{checkOccasions(s.activities);}catch{throw new IntegrityError('activities.occasions');}

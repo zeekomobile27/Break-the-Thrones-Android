@@ -1,7 +1,7 @@
 import {provinceAt,provinceBounds} from './provinces';
 // Shared world sector reads. No client-supplied world state, no public player identity.
 import type {State} from './engine';
-import {REALM,CHUNK_SIZE,WORLD_SIZE,validChunk,validCoord,tileKey,reserved,nodes,resourceSite,activeExpeditions,caravanFleetView,type Home} from './world';
+import {REALM,CHUNK_SIZE,WORLD_SIZE,validChunk,validCoord,tileKey,reserved,nodes,playerResourceSite,activeExpeditions,caravanFleetView,type Home} from './world';
 
 export const SECTOR_PAGE_SIZE=100;
 const fail=(reason:string):never=>{throw Error(reason);};
@@ -45,6 +45,6 @@ export function sectorView(query:SectorQuery,rows:{id:string;data:unknown}[],sta
  const home=state.home,page=sectorPage(query,rows),bounds=sectorBounds(query.cx,query.cy);
  const regions=[...new Set([provinceAt(bounds.minX,bounds.minY),provinceAt(bounds.minX,bounds.maxY),provinceAt(bounds.maxX,bounds.minY),provinceAt(bounds.maxX,bounds.maxY)])].sort((a,b)=>a-b).map(region=>({region,...provinceBounds(region)}));
  return {realm:REALM,cx:query.cx,cy:query.cy,bounds,regions,homeProvince:provinceAt(home.x,home.y),home:{...home},playerRevision:persistedRevision,serverTimeMs:now,
-  ...page,nodes:nodes(query.cx,query.cy).map(n=>resourceSite(home,n,state.buildings.CASTLE,state.heritage?.CARAVANSERAI??0)),
+  ...page,nodes:nodes(query.cx,query.cy).map(n=>playerResourceSite(state,n)),
   balance:{...state.resources},fleet:caravanFleetView(state),active:activeExpeditions(state),history:state.expeditionHistory??[]};
 }

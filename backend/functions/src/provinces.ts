@@ -5,8 +5,9 @@ import type {Gift} from './civic';
 import type {Counter} from './activities';
 import {realmLevelForState} from './realm';
 import {validCoord} from './world';
+import {REGION_SIZE,REGION_COUNT,regionAt} from './logistics';
 
-export const PROVINCE_SIZE=250, PROVINCE_COUNT=16;
+export const PROVINCE_SIZE=REGION_SIZE, PROVINCE_COUNT=REGION_COUNT;
 export type ProvinceMode='PERSONAL'|'SHARED';
 type Property='BUILD'|'WHEAT'|'RESEARCH'|'HEAL';
 type Stage={castle:number;realm:number;activity:number;orders:number;durationMs:number;cost:Resources;reward:Gift};
@@ -30,7 +31,7 @@ const map=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Ar
 function need(ok:unknown,reason='PROVINCE_INTEGRITY'):asserts ok{if(!ok)throw Error(reason);}
 export const validProvince=(p:unknown):p is number=>integer(p,0,PROVINCE_COUNT-1);
 export const provinceWork=(id:unknown)=>PROVINCE_WORKS.find(w=>w.id===id);
-export function provinceAt(x:number,y:number){need(validCoord(x)&&validCoord(y),'INVALID_PROVINCE');return Math.floor(y/PROVINCE_SIZE)*4+Math.floor(x/PROVINCE_SIZE);}
+export function provinceAt(x:number,y:number){need(validCoord(x)&&validCoord(y),'INVALID_PROVINCE');return regionAt(x,y);}
 export function provinceBounds(region:number){need(validProvince(region),'INVALID_PROVINCE');const x=(region%4)*PROVINCE_SIZE,y=Math.floor(region/4)*PROVINCE_SIZE;return {minX:x,maxX:x+249,minY:y,maxY:y+249};}
 export const provinceDirectory=()=>Array.from({length:PROVINCE_COUNT},(_,region)=>({region,...provinceBounds(region)}));
 type StageRecord={orders:number;firstAtMs:number;lastAtMs:number;readyAtMs:number};
