@@ -1616,6 +1616,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
             },LinearLayout.LayoutParams(-1,dp(10)).apply{topMargin=dp(5);bottomMargin=dp(6)})
         }
         if(!joined)button(header,tr("الانضمام إلى التحالف","Join alliance"),true,action("PRACTICE_GUILD_JOIN"),tr("انضمام","Join"))
+        val shared=android.content.Intent().setClassName(packageName,"com.zeekoltd.breakthethrones.SharedAllianceActivity").putExtra("openCharters",true)
+        if(BuildConfig.BTT_OFFLINE_PREVIEW&&shared.resolveActivity(packageManager)!=null){
+            councilButton(header,tr("ديوان المعاهدات المشتركة (محاكي)","Shared charter chamber (emulator)")){startActivity(shared)}
+        }
         content.addView(header,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})
         if(joined){
             val legacy=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=royalTileBackground();setPadding(dp(10),dp(8),dp(10),dp(10))}
@@ -1793,9 +1797,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(adventureName(j.optString("site")),rows,worldLandmarkArt(j.optString("site"))?:adventureArt(j.optString("site")),"${tr("الفيلق", "Formation")} ${j.optInt("slot")} • ${heroName(j.optInt("hero"))} • ${tr("الوحدات", "Units")} $total\n${tr("النقاط عند البدء", "Score at departure")}: ${j.optInt("score")}",liveDeadline=end,onDeadline={showAdventures(2)},backTo={showAdventures(1)})
     }
     private fun titleName(id:String):String=when(id){
+        "PACT_STEWARD","ALLIANCE_LEGATE","ROYAL_ENVOY"->AllianceCharterPresentation.honor(id);
         "ROYAL_HOST"->tr("راعي المناسبات","Royal host");"FESTIVAL_STEWARD"->tr("أمين الاحتفالات","Festival steward");"CROWN_DIPLOMAT"->tr("سفير التاج","Crown diplomat");"FOUNDER"->tr("مؤسس المملكة","Kingdom founder");"ARCHITECT"->tr("مهندس العمران","Royal architect");"SCHOLAR"->tr("عالم المملكة","Kingdom scholar");"MERCHANT"->tr("سيد القوافل","Caravan master");"EXPLORER"->tr("رائد الآفاق","Pathfinder");"PATRON"->tr("راعي الأبطال","Patron of heroes");"CIVIC_STEWARD"->tr("والي العمران","Civic steward");"ACADEMIC"->tr("حكيم الأكاديمية","Academy sage");"CURATOR"->tr("أمين الزينات","Royal curator");"CHRONICLER"->tr("مؤرخ التاج","Crown chronicler");"SOVEREIGN"->tr("صاحب العرش","Sovereign");"LEGACY"->tr("صاحب الإرث الخالد","Eternal legacy");else->tr("بلا لقب","No title")
     }
     private fun titleMetric(id:String):String=when(id){
+        "PACT_CLAIMS"->tr("مراحل معاهدات مستلمة","Claimed charter stages");"PACT_FINISHED"->tr("معاهدات مكتملة الاستلام","Fully claimed charters");"PACT_BREADTH"->tr("أنواع معاهدات مكتملة","Distinct completed charter types");
         "OCCASION_STAGES"->tr("مراحل المناسبات المكتسبة","Earned occasion stages");"OCCASION_COMPLETED"->tr("المناسبات المكتملة","Completed occasions");"OCCASION_BREADTH"->tr("أنواع المناسبات المكتملة","Distinct completed occasion types");"CASTLE"->tr("مستوى القلعة","Castle level");"BUILD"->tr("ترقيات المباني","Building upgrades");"RESEARCH"->tr("الأبحاث المكتملة","Completed research");"DELIVERY"->tr("التسليمات المستلمة","Claimed deliveries");"EXPLORE"->tr("الرحلات المكتملة","Completed expeditions");"HERO"->tr("مستويات الأبطال المكتسبة","Hero levels gained");"HERITAGE"->tr("مستويات العمران","Civic levels");"ACADEMY"->tr("مستويات الأكاديمية","Academy levels");"SKINS"->tr("الزينات المملوكة","Owned skins");else->tr("فصول القصر المستلمة","Claimed chapters")
     }
     private fun titleArt(metric:String):Int=when(metric){"CASTLE"->R.drawable.btt_art_castle;"BUILD"->R.drawable.btt_art_project;"RESEARCH"->R.drawable.btt_art_academy;"ACADEMY"->R.drawable.btt_art_wisdom;"DELIVERY"->R.drawable.btt_art_trade;"EXPLORE"->R.drawable.btt_art_world;"HERO"->R.drawable.btt_art_heroes;"HERITAGE"->R.drawable.btt_art_governance;"SKINS"->R.drawable.btt_art_castle;else->R.drawable.btt_art_titles}
