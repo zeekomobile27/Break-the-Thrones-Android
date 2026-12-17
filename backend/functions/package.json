@@ -46,7 +46,9 @@
     "check:provinces": "npm run check:trials && node scripts/check-provinces45.cjs && node scripts/check-civic-integrity45.cjs",
     "demo:provinces": "node scripts/demo-provinces45.cjs",
     "check:occasions": "npm run check:provinces && node scripts/check-occasions46.cjs",
-    "demo:occasions": "node scripts/demo-occasions46.cjs"
+    "demo:occasions": "node scripts/demo-occasions46.cjs",
+    "check:alliance-charters": "npm run check:occasions && node scripts/check-alliance-charters47.cjs",
+    "demo:alliance-charters": "node scripts/demo-alliance-charters47.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
