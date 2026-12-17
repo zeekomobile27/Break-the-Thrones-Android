@@ -7,10 +7,22 @@ import org.json.JSONObject
 
 /** Separate opt-in emulator smoke test, never part of release APK. */
 class BackendSmokeRunner : Instrumentation() {
-    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
+    private var practiceOnly = false
+    override fun onCreate(arguments: Bundle?) {
+        super.onCreate(arguments)
+        practiceOnly = arguments?.getString("practiceOnly") == "true"
+        start()
+    }
     override fun onStart() {
         val result = Bundle()
         try {
+            if (practiceOnly) {
+                check(BuildConfig.BTT_OFFLINE_PREVIEW)
+                verifyLocalCouncil()
+                result.putString("stream", "\nBTT_LOCAL_COUNCIL_ANDROID_PASS\nBTT_LOCAL_COUNCIL_UI_PASS\n")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             val a = BackendDemoClient(); val b = BackendDemoClient()
             check(a.signInNewDemo() != b.signInNewDemo())
             val initial = a.sync(); check(initial.state.getJSONObject("resources").getLong("wheat") == 10000L)
@@ -256,9 +268,67 @@ class BackendSmokeRunner : Instrumentation() {
         }
     }
 
-    private fun verifySharedAllianceUi(tag: String) {
+    // Fresh emulator only. No Firebase, adb reverse or real credentials.
+    private fun verifyLocalCouncil() {
+        val ownerJournal = DemoSessionJournal(targetContext, "local_council_A")
+        val memberJournal = DemoSessionJournal(targetContext, "local_council_B")
+        val a = BackendDemoClient(ownerJournal, LocalCouncilTransport(targetContext, "A"))
+        val b = BackendDemoClient(memberJournal, LocalCouncilTransport(targetContext, "B"))
+        val tag = "P" + java.util.UUID.randomUUID().toString().replace("-", "").take(6).uppercase(java.util.Locale.ROOT)
+        fun command(type: String, rev: Long, mode: String? = null) = JSONObject().put("type", type).put("tag", tag)
+            .put("revision", rev).put("target", JSONObject.NULL).put("mode", mode ?: JSONObject.NULL)
+        try {
+            check(a.openOrResumeDemo() != b.openOrResumeDemo())
+            val a0 = a.sync(); val b0 = b.sync()
+            check(a0.state.getJSONObject("buildings").getInt("CASTLE") == 18)
+            check(a0.state.getJSONObject("home").getInt("x") != b0.state.getJSONObject("home").getInt("x"))
+            a.allianceAction(java.util.UUID.randomUUID().toString(), command("CREATE", 0L, "OPEN"))
+            b.allianceAction(java.util.UUID.randomUUID().toString(), command("JOIN", 1L))
+            check(b.alliance().getString("membership") == tag)
+            val before = a.sync()
+            val tile = a.worldTile(511, 521)
+            val flag = JSONObject().put("type", "PLANT_FLAG").put("x", 511).put("y", 521).put("landRevision", tile.getLong("landRevision"))
+            val quote = a.preview(flag)
+            check(quote.getJSONObject("balanceDelta").getLong("wheat") == -1200L)
+            check(a.snapshot()!!.revision == before.revision)
+            check(!a.execute(flag).getBoolean("replayed"))
+            check(b.worldTile(511, 521).getJSONObject("territory").getString("tag") == tag)
+            val time = a.sync().serverMs
+            a.advancePracticeHours(1)
+            check(b.sync().serverMs >= time + 3_600_000L)
+        } finally { a.close(); b.close() }
+        val restored = BackendDemoClient(ownerJournal, LocalCouncilTransport(targetContext, "A"))
+        try {
+            check(restored.openOrResumeDemo() == "practice-council-A")
+            restored.sync()
+            check(restored.alliance().getString("membership") == tag)
+            check(restored.worldTile(511, 521).getJSONObject("territory").getString("tag") == tag)
+        } finally { restored.close() }
         LanguageManager.setLanguage(targetContext, "en")
         val intent = android.content.Intent(targetContext, SharedAllianceActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = startActivitySync(intent)
+        try {
+            fun waitText(value: String): android.view.accessibility.AccessibilityNodeInfo {
+                val until = android.os.SystemClock.elapsedRealtime() + 45_000L
+                while (android.os.SystemClock.elapsedRealtime() < until) {
+                    val found = uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(value)?.firstOrNull {
+                        it.text?.toString() == value && it.isVisibleToUser
+                    }
+                    if (found != null) return found
+                    android.os.SystemClock.sleep(150L)
+                }
+                error("Offline practice UI missing: $value")
+            }
+            waitText("Offline practice world • A")
+            waitText(tag)
+            check(waitText("World").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+            waitText("Shared world")
+        } finally { runOnMainSync { activity.finish() } }
+    }
+
+    private fun verifySharedAllianceUi(tag: String) {
+        LanguageManager.setLanguage(targetContext, "en")
+        val intent = android.content.Intent(targetContext, SharedAllianceActivity::class.java).putExtra("externalEmulator", true).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         val activity = startActivitySync(intent)
         try {
             fun waitNode(description: String, finder: (android.view.accessibility.AccessibilityNodeInfo) -> android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo {
