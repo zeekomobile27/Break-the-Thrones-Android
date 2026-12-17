@@ -50,7 +50,9 @@
     "check:alliance-charters": "npm run check:occasions && node scripts/check-alliance-charters47.cjs",
     "demo:alliance-charters": "node scripts/demo-alliance-charters47.cjs",
     "check:logistics": "npm run check:alliance-charters && node scripts/check-logistics48.cjs && node scripts/check-logistics-api48.cjs",
-    "demo:logistics": "node scripts/demo-logistics48.cjs"
+    "demo:logistics": "node scripts/demo-logistics48.cjs",
+    "check:frontier": "npm run check:logistics && node scripts/check-frontier49.cjs && node scripts/check-frontier-api49.cjs",
+    "demo:frontier": "node scripts/demo-frontier49.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
