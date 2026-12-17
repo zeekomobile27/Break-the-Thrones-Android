@@ -55,6 +55,12 @@ class BackendSmokeRunner : Instrumentation() {
             val ah = a.join().state.getJSONObject("home"); val bh = b.join().state.getJSONObject("home")
             check(ah.getInt("x") != bh.getInt("x") || ah.getInt("y") != bh.getInt("y"))
             val sector = a.sector(ah.getInt("x") / 32, ah.getInt("y") / 32)
+            val seat = a.regionalSeat(ah.getInt("y") / 250 * 4 + ah.getInt("x") / 250, null)
+            check(seat.getString("realm") == kingdomId)
+            check(seat.getLong("playerRevision") == a.snapshot()!!.revision)
+            check(!seat.getJSONObject("support").getBoolean("eligible"))
+            check(seat.getJSONObject("fund").getInt("slots") == 20)
+            check(!seat.getJSONObject("award").getBoolean("eligible"))
             val tile = a.worldTile(ah.getInt("x"), ah.getInt("y"))
             check(tile.getString("kind") == "CASTLE" && tile.getBoolean("isHome"))
             check(tile.getString("realm") == kingdomId && !tile.getJSONObject("relocation").getBoolean("eligible"))
@@ -236,7 +242,7 @@ class BackendSmokeRunner : Instrumentation() {
                 verifySharedAllianceUi(uiTag)
                 extra = "BTT_SHARED_ALLIANCE_UI_PASS\nBTT_SHARED_WORLD_UI_PASS\nBTT_MILITARY_UI_PASS\n"
             }
-            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\nBTT_MILITARY_ANDROID_PASS\nBTT_PROGRESSION_ANDROID_PASS\nBTT_PROVINCE_ANDROID_PASS\nBTT_OCCASION_ANDROID_PASS\nBTT_CHARTER_ANDROID_PASS\nBTT_LOGISTICS_ANDROID_PASS\nBTT_FRONTIER_ANDROID_PASS\nBTT_PALACE_CAMPAIGN_ANDROID_PASS\nBTT_EXCHANGE_ANDROID_PASS\nBTT_KINGDOM_ANDROID_PASS\nBTT_WORLD_TILE_ANDROID_PASS\n" + extra)
+            result.putString("stream", "\nBTT_ANDROID_BRIDGE_PASS\nBTT_SHARED_REALM_ANDROID_PASS\nBTT_PALACE_ANDROID_PASS\nBTT_JOURNAL_ANDROID_PASS\nBTT_DASHBOARD_ANDROID_PASS\nBTT_SEASON_ANDROID_PASS\nBTT_DIRECTORY_ANDROID_PASS\nBTT_WORLD_SECTOR_ANDROID_PASS\nBTT_MILITARY_ANDROID_PASS\nBTT_PROGRESSION_ANDROID_PASS\nBTT_PROVINCE_ANDROID_PASS\nBTT_OCCASION_ANDROID_PASS\nBTT_CHARTER_ANDROID_PASS\nBTT_LOGISTICS_ANDROID_PASS\nBTT_FRONTIER_ANDROID_PASS\nBTT_PALACE_CAMPAIGN_ANDROID_PASS\nBTT_EXCHANGE_ANDROID_PASS\nBTT_KINGDOM_ANDROID_PASS\nBTT_WORLD_TILE_ANDROID_PASS\nBTT_REGIONAL_SEAT_ANDROID_PASS\n" + extra)
             finish(Activity.RESULT_OK, result)
         } catch (e: Throwable) {
             result.putString("stream", "\nBTT_ANDROID_BRIDGE_FAIL: ${e.javaClass.simpleName}: ${e.message}\n")
