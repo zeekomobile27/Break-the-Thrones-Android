@@ -278,7 +278,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     busy = false
                     result.fold(onSuccess = { nextSync = SystemClock.elapsedRealtime() + 15000L; safeUi("worker result") { done(it) } }, onFailure = {
                         stale = snapshot == null || it !is StrategyApiError || it.status == "ABORTED"
-                        Toast.makeText(this, tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ") + (OccasionPresentation.error(it.message.orEmpty()) ?: it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ") + (if(it.message=="LOGISTICS_REQUIREMENTS")tr("شروط محطة القوافل غير مكتملة","Station requirements are not met") else OccasionPresentation.error(it.message.orEmpty()) ?: it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
                     })
                     status()
                 }
@@ -323,7 +323,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         for (i in 0 until log.length()) {
             val c = log.getJSONObject(i)
             if (seenCompletions.add(c.getString("id")) && !first) {
-                val name = if(c.getString("kind")=="HERITAGE")heritageName(c.getString("target")) else plots.firstOrNull { it.key == c.getString("target") }?.let { tr(it.ar,it.en) } ?: c.getString("target")
+                val name = if(c.getString("kind")=="LOGISTICS")ProvincePresentation.region(c.getString("target").toIntOrNull() ?: 0) else if(c.getString("kind")=="HERITAGE")heritageName(c.getString("target")) else plots.firstOrNull { it.key == c.getString("target") }?.let { tr(it.ar,it.en) } ?: c.getString("target")
                 Toast.makeText(this, if(c.getString("kind") == "BUILD") tr("تم تطوير $name", "$name upgraded") else tr("اكتملت العملية: $name", "Completed: $name"), Toast.LENGTH_SHORT).show()
             }
         }
@@ -719,6 +719,53 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(tr("ديوان الأقاليم","Province council"),emptyList(),topContent=royalTabs(works.map{ProvincePresentation.work(it.getString("id"))},index){showProvinceWorks(it)},customContent=panel,
             backTo={showWorldTools()},liveDeadline=deadline,onDeadline={showProvinceWorks(index)})
     }
+    private fun showLogistics(selected:Int?=null){
+        val snap=requireNotNull(snapshot)
+        val data=snap.derived.optJSONObject("logistics") ?: return
+        val regions=data.optJSONArray("regions") ?: return
+        val index=(selected ?: data.optInt("homeRegion")).coerceIn(0,15)
+        val r=regions.getJSONObject(index)
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val header=councilCard(panel,R.drawable.btt_art_caravan,tr("شبكة الإمداد الإقليمية","Regional logistics"),tr("مدى القوافل","Caravan range")+" "+data.optInt("range"))
+        header.addView(storeLabel(tr("كل مستوى في إقليم القلعة يوسع المدى 24 وحدة. طرق القوافل المستلمة تخفض زمن السير 2% لكل مرحلة.","Each home station level adds 24 range. Claimed home roads reduce travel time 2% per stage.")))
+        header.addView(storeLabel(tr("تخفيض زمن الطرق","Road travel reduction")+" "+(data.optInt("roadLevels")*2)+"%"))
+        val choices=(0 until regions.length()).map{ i -> ProvincePresentation.region(i)+" • "+regions.getJSONObject(i).optInt("level")+"/4"+(if(regions.getJSONObject(i).optBoolean("reachable")) "" else " • "+tr("بعيد","Distant")) }
+        councilButton(header,tr("اختيار الإقليم","Choose province")){
+            royalChoices(tr("محطات الأقاليم","Regional stations"),choices.mapIndexed{i,label->label to {showLogistics(i)}},rowIcons=choices.map{R.drawable.btt_art_caravan},backTo={showLogistics(index)})
+        }
+        val c=councilCard(panel,R.drawable.btt_art_caravan,ProvincePresentation.region(index),tr("مستوى المحطة","Station level")+" "+r.optInt("level")+"/4",index==data.optInt("homeRegion"))
+        if(!r.optBoolean("reachable"))c.addView(storeLabel(tr("خارج المدى الجغرافي الحالي","Outside current geographic range")))
+        councilProgress(c,r.optLong("level"),4L)
+        c.addView(storeLabel(tr("خفض زمن السير","Travel reduction")+" "+r.optInt("travelReduction")+"% • "+tr("زيادة الحمولة","Cargo bonus")+" "+r.optInt("cargoBonus")+"%"))
+        for(k in listOf("wheat","iron","gold")){
+            c.addView(storeLabel(resourceName(k)+" • "+tr("رحلات","Trips")+" "+r.getJSONObject("trips").optLong(k)+" • "+tr("حمولة مستلمة","Delivered")+" "+r.getJSONObject("delivered").optLong(k)))
+        }
+        val q=r.optJSONObject("next")
+        if(q!=null){
+            val next=councilCard(panel,R.drawable.btt_art_project,tr("ترقية المحطة","Station upgrade"),tr("المستوى","Level")+" "+q.optInt("level"))
+            next.addView(requirementCard(R.drawable.btt_art_castle,tr("القلعة","Castle"),snap.state.getJSONObject("buildings").optLong("CASTLE"),q.optLong("castle")))
+            next.addView(requirementCard(R.drawable.btt_art_caravan,tr("خان القوافل","Caravanserai"),snap.state.optJSONObject("heritage")?.optLong("CARAVANSERAI") ?: 0L,q.optLong("inn")))
+            next.addView(requirementCard(R.drawable.btt_art_caravan,tr("رحلات مكتملة بحمولة","Completed loaded trips"),r.optLong("totalTrips"),q.optLong("trips")))
+            next.addView(requirementCard(R.drawable.btt_art_trade,tr("أنواع الموارد","Resource types"),r.optLong("types"),q.optLong("types")))
+            next.addView(requirementCard(R.drawable.btt_art_granary,tr("إجمالي الحمولة المستلمة","Total delivered"),r.optLong("totalDelivered"),q.optLong("delivered")))
+            next.addView(rewardPanel(JSONObject().put("resources",q.getJSONObject("cost")),true))
+            next.addView(storeLabel(tr("مدة الإنشاء","Construction time")+" "+timer(q.optLong("durationMs"))))
+            if(q.optBoolean("busy"))next.addView(storeLabel(tr("توجد محطة قيد الإنشاء","A station is under construction")))
+            if(!q.optBoolean("affordable"))next.addView(storeLabel(tr("الموارد غير كافية","Insufficient resources")))
+            councilButton(next,tr("معاينة الترقية","Preview upgrade"),q.optBoolean("eligible")){
+                quote(action("UPGRADE_LOGISTICS_STATION","region" to index),ProvincePresentation.region(index)){showLogistics(index)}
+            }
+        }
+        val j=r.optJSONObject("job")
+        if(j!=null){
+            c.addView(storeLabel(tr("المتبقي","Remaining")+" "+timer(snap.remainingMs(j.optLong("endsAtMs")))))
+            councilButton(c,tr("إدارة البناء","Manage construction")){showOperationDetail(j,ProvincePresentation.region(index))}
+        }
+        councilButton(panel,tr("إقليم القلعة","Home province")){showLogistics(data.optInt("homeRegion"))}
+        councilButton(panel,tr("العودة للقوافل","Caravan fleet")){showCaravanFleet()}
+        royalChoices(tr("محطات القوافل","Caravan stations"),emptyList(),customContent=panel,backTo={showWorldTools()},
+            liveDeadline=j?.optLong("endsAtMs") ?: 0L,onDeadline={showLogistics(index)})
+    }
     private fun showWorldTools(){
         val rows=mutableListOf<Pair<String,()->Unit>>(tr("أطلس المملكة","Kingdom atlas") to {showAdventures()},tr("مركز العمليات","Operations") to {showOperations()},tr("سجل الرحلات","Journey journal") to {showExpeditionJournal()},tr("ديوان العمران","Civic works") to {showHeritage()})
         val icons=mutableListOf(R.drawable.btt_art_world,R.drawable.btt_art_operations,R.drawable.btt_art_mail,R.drawable.btt_art_project)
@@ -728,6 +775,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             if(worldLandmarkItems().isNotEmpty()){rows.add(tr("دليل المعالم على الخريطة","Map landmark directory") to {showWorldLandmarkDirectory()});icons.add(R.drawable.btt_art_world)}
         }
         rows.add((if(worldProvinceBorders)tr("إخفاء حدود الأقاليم","Hide province borders") else tr("إظهار حدود الأقاليم","Show province borders")) to {worldProvinceBorders=!worldProvinceBorders;showWorld()});icons.add(R.drawable.btt_art_world)
+        rows.add(tr("شبكة الإمداد","Logistics network") to {showLogistics()});icons.add(R.drawable.btt_art_caravan)
         rows.add(tr("إدارة القوافل","Manage caravans") to {showCaravanFleet()});icons.add(R.drawable.btt_art_caravan)
         rows.add((if(worldAmbient)tr("إيقاف المؤثرات","Reduce motion") else tr("تشغيل المؤثرات","Enable motion")) to {
             worldAmbient=!worldAmbient;getSharedPreferences("btt_offline_world_ui",Context.MODE_PRIVATE).edit().putBoolean("ambient",worldAmbient).apply();showWorld()
@@ -876,6 +924,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             val card=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(8),dp(8),dp(8),dp(8));background=royalTileBackground()}
             card.addView(ImageView(this).apply{setImageResource(R.drawable.btt_art_caravan);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(-1,dp(66)))
             card.addView(storeLabel(caravanName(mode),16f,true))
+            q.optJSONObject("profile")?.let{p->card.addView(storeLabel(tr("خفض زمن السير","Travel reduction")+" "+(5*p.optInt("stationLevel")+2*p.optInt("roadLevels"))+"% • "+tr("زيادة الحمولة","Cargo bonus")+" "+(5*p.optInt("stationLevel"))+"%"))}
             card.addView(requirementCard(R.drawable.btt_art_castle,tr("مستوى القلعة","Castle level"),snap.state.getJSONObject("buildings").optLong("CASTLE"),q.optLong("castle")))
             if(q.optInt("inn")>0)card.addView(requirementCard(R.drawable.btt_art_caravan,tr("خان القوافل","Caravanserai"),snap.state.optJSONObject("heritage")?.optLong("CARAVANSERAI")?:0L,q.optLong("inn")))
             card.addView(storeLabel(tr("الحمولة عند العودة","Cargo on return"),13f,true))
@@ -958,7 +1007,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             panel.addView(card,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
         }
         if(fleet.isEmpty())panel.addView(storeLabel(tr("لا توجد قوافل جارية","No active caravans"),13f))
-        royalChoices(tr("إدارة القوافل","Caravan fleet"),listOf(tr("العودة للخريطة","Back to map") to {showWorld()},tr("سجل الرحلات","Journey journal") to {showExpeditionJournal()}),rowIcons=listOf(R.drawable.btt_art_world,R.drawable.btt_art_mail),customContent=panel,liveDeadline=fleet.minOfOrNull{it.optLong("endsAtMs")}?:0L,onDeadline={showCaravanFleet()},backTo={showWorld()},liveFormatter={left->
+        royalChoices(tr("إدارة القوافل","Caravan fleet"),listOf(tr("العودة للخريطة","Back to map") to {showWorld()},tr("سجل الرحلات","Journey journal") to {showExpeditionJournal()},tr("شبكة الإمداد","Logistics network") to {showLogistics()}),rowIcons=listOf(R.drawable.btt_art_world,R.drawable.btt_art_mail,R.drawable.btt_art_caravan),customContent=panel,liveDeadline=fleet.minOfOrNull{it.optLong("endsAtMs")}?:0L,onDeadline={showCaravanFleet()},backTo={showWorld()},liveFormatter={left->
             for((label,end) in clocks)label.text=timer(snapshot?.remainingMs(end)?:0L)
             tr("أقرب عودة: ","Next return: ")+timer(left)
         })
@@ -1477,16 +1526,16 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun operationName(kind:String):String = when(kind) {
         "HAZM" -> tr("الحزم", "Hazm"); "BUILD" -> tr("البناء", "Construction"); "TRAIN" -> tr("التدريب", "Training"); "PROMOTE" -> tr("الترقية", "Promotion"); "HEAL" -> tr("العلاج", "Healing")
         "RESEARCH","ACADEMY" -> tr("الأبحاث", "Research"); "HERO" -> tr("الأبطال", "Heroes"); "WEAPON" -> tr("المعدات", "Equipment")
-        "HERITAGE" -> tr("العمران", "Civic works"); "EXPLORE","ROYAL_JOURNEY" -> tr("الرحلات", "Journeys"); "CIVIC_DELIVERY" -> tr("التسليم التجاري", "Trade delivery"); "BANNER_TRIAL" -> tr("تحديات الراية","Banner challenges"); else -> kind
+        "LOGISTICS" -> tr("محطات القوافل","Caravan stations"); "HERITAGE" -> tr("العمران", "Civic works"); "EXPLORE","ROYAL_JOURNEY" -> tr("الرحلات", "Journeys"); "CIVIC_DELIVERY" -> tr("التسليم التجاري", "Trade delivery"); "BANNER_TRIAL" -> tr("تحديات الراية","Banner challenges"); else -> kind
     }
-    private fun operationTarget(kind:String,target:String):String=when(kind){"BANNER_TRIAL"->bannerName(target);"HERITAGE"->heritageName(target);"CIVIC_DELIVERY"->civicName(target);"ROYAL_JOURNEY"->adventureName(target);"ACADEMY"->studyName(target);"RESEARCH"->branchName(target);"HERO"->heroName(target.toIntOrNull()?:0);"TRAIN","PROMOTE","HEAL"->troopName(target.substringBefore(':'))+" T"+target.substringAfter(':');"WEAPON"->when(target){"1"->tr("سيف اللهب الملعون","Cursed Flame Sword");"2"->tr("فأس الجليد","Ice Axe");"3"->tr("درع الجبابرة","Titan Shield");"4"->tr("رمح التنين","Dragon Spear");else->tr("المعدات","Equipment")};"EXPLORE"->tr("موقع الموارد","Resource site");else->plots.firstOrNull{it.key==target}?.let{tr(it.ar,it.en)}?:if(target=="ROYAL_CAMP")tr("المعسكر","Camp")else target}
-    private fun operationArt(kind:String,target:String):Int=when(kind){"BANNER_TRIAL"->R.drawable.btt_art_legion;"HERITAGE"->heritageArt(target);"ACADEMY"->R.drawable.btt_art_wisdom;"RESEARCH"->branchArt(target);"BUILD","HAZM"->R.drawable.btt_art_research_construction;"TRAIN"->R.drawable.btt_art_research_training;"PROMOTE"->R.drawable.btt_art_legion;"HEAL"->R.drawable.btt_art_hospital;"HERO"->heroPortraits.getOrNull((target.toIntOrNull()?:0)-1)?:R.drawable.btt_art_heroes;"WEAPON"->R.drawable.btt_art_equipment;"CIVIC_DELIVERY"->R.drawable.btt_art_caravan;"EXPLORE","ROYAL_JOURNEY"->R.drawable.btt_art_world;else->R.drawable.btt_art_operations}
+    private fun operationTarget(kind:String,target:String):String=when(kind){"LOGISTICS"->ProvincePresentation.region(target.toIntOrNull() ?: 0);"BANNER_TRIAL"->bannerName(target);"HERITAGE"->heritageName(target);"CIVIC_DELIVERY"->civicName(target);"ROYAL_JOURNEY"->adventureName(target);"ACADEMY"->studyName(target);"RESEARCH"->branchName(target);"HERO"->heroName(target.toIntOrNull()?:0);"TRAIN","PROMOTE","HEAL"->troopName(target.substringBefore(':'))+" T"+target.substringAfter(':');"WEAPON"->when(target){"1"->tr("سيف اللهب الملعون","Cursed Flame Sword");"2"->tr("فأس الجليد","Ice Axe");"3"->tr("درع الجبابرة","Titan Shield");"4"->tr("رمح التنين","Dragon Spear");else->tr("المعدات","Equipment")};"EXPLORE"->tr("موقع الموارد","Resource site");else->plots.firstOrNull{it.key==target}?.let{tr(it.ar,it.en)}?:if(target=="ROYAL_CAMP")tr("المعسكر","Camp")else target}
+    private fun operationArt(kind:String,target:String):Int=when(kind){"LOGISTICS"->R.drawable.btt_art_caravan;"BANNER_TRIAL"->R.drawable.btt_art_legion;"HERITAGE"->heritageArt(target);"ACADEMY"->R.drawable.btt_art_wisdom;"RESEARCH"->branchArt(target);"BUILD","HAZM"->R.drawable.btt_art_research_construction;"TRAIN"->R.drawable.btt_art_research_training;"PROMOTE"->R.drawable.btt_art_legion;"HEAL"->R.drawable.btt_art_hospital;"HERO"->heroPortraits.getOrNull((target.toIntOrNull()?:0)-1)?:R.drawable.btt_art_heroes;"WEAPON"->R.drawable.btt_art_equipment;"CIVIC_DELIVERY"->R.drawable.btt_art_caravan;"EXPLORE","ROYAL_JOURNEY"->R.drawable.btt_art_world;else->R.drawable.btt_art_operations}
     private fun availableSpeedups(j:JSONObject):List<JSONObject>{val a=snapshot?.derived?.optJSONObject("speedupOptions")?.optJSONArray(j.optString("id"))?:return emptyList();return (0 until a.length()).mapNotNull{a.optJSONObject(it)}}
     private fun showOperations(filter:Int=0) {
         val snap=requireNotNull(snapshot);val all=jobs().sortedBy{it.optLong("endsAtMs")}
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val filters=listOf(tr("الكل","All"),tr("البناء","Construction"),tr("الرحلات","Journeys"),tr("الأبحاث","Research"),tr("أخرى","Other"))
-        fun category(kind:String)=when(kind){"BUILD","HAZM","HERITAGE"->1;"EXPLORE","ROYAL_JOURNEY","CIVIC_DELIVERY","BANNER_TRIAL"->2;"RESEARCH","ACADEMY"->3;else->4}
+        fun category(kind:String)=when(kind){"BUILD","HAZM","HERITAGE","LOGISTICS"->1;"EXPLORE","ROYAL_JOURNEY","CIVIC_DELIVERY","BANNER_TRIAL"->2;"RESEARCH","ACADEMY"->3;else->4}
         val selected=all.filter{filter==0||category(it.optString("kind"))==filter}
         val meters=mutableListOf<OperationMeter>()
         val overview=councilCard(panel,R.drawable.btt_art_operations,tr("الأعمال الجارية","Active work"),"${selected.size} / ${all.size}")
@@ -1872,7 +1921,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(tr("البريد الملكي", "Royal mail"),rows,R.drawable.btt_art_mail,"${tr("رسائل بمكافآت متاحة", "Unclaimed reward letters")}: ${a.optInt("unclaimed")}\n${tr("مرفقات الرحلات لا تنتهي، وتُستلم مرة واحدة. هذا بريد النظام المحلي وليس رسائل لاعبين.", "Journey attachments never expire and can be claimed once. Local system mail, not player messages.")}")
     }
     private fun showReports() {
-        val s=requireNotNull(snapshot).state;val log=s.getJSONArray("completionLog"); val entries=(0 until log.length()).reversed().map { i -> val r=log.getJSONObject(i); "${operationName(r.getString("kind"))} • ${if(r.getString("kind")=="HERITAGE")heritageName(r.getString("target")) else r.getString("target")}" to { Toast.makeText(this,tr("عملية مكتملة", "Completed operation"),Toast.LENGTH_SHORT).show() } }
+        val s=requireNotNull(snapshot).state;val log=s.getJSONArray("completionLog"); val entries=(0 until log.length()).reversed().map { i -> val r=log.getJSONObject(i); "${operationName(r.getString("kind"))} • ${if(r.getString("kind")=="LOGISTICS")ProvincePresentation.region(r.getString("target").toIntOrNull() ?: 0) else if(r.getString("kind")=="HERITAGE")heritageName(r.getString("target")) else r.getString("target")}" to { Toast.makeText(this,tr("عملية مكتملة", "Completed operation"),Toast.LENGTH_SHORT).show() } }
         royalChoices(tr("السجل الملكي", "Royal log"),entries,R.drawable.btt_art_mail,tr("سجل العمليات المحلية المكتملة، وليس بريدًا من لاعبين آخرين.","Local completion log, not messages from other players."))
     }
     private fun quote(a: JSONObject, title: String, after: (() -> Unit)? = null) {
@@ -1895,6 +1944,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 val hero=a.optInt("hero",0);if(hero>0){val from=snapshot?.derived?.optJSONObject("heroStats")?.optJSONObject(hero.toString());val to=q.optJSONObject("projected")?.optJSONObject("heroStats")?.optJSONObject(hero.toString());if(from!=null&&to!=null){for((k,label)in listOf("health" to tr("الحيوية","Health"),"attack" to tr("الهجوم","Attack"),"defense" to tr("الدفاع","Defense"))){val before=from.optInt(k);val afterValue=to.optInt(k);if(before!=afterValue)lines.add("$label: $before → $afterValue")}}}
             }
 
+            if(a.optString("type")=="UPGRADE_LOGISTICS_STATION")lines.add(tr("تبدأ خصائص المحطة بعد اكتمال الإنشاء، ولا تتغير الرحلات الجارية.","Station benefits begin after construction; current journeys do not change."))
             if(a.optString("type")=="PLEDGE_LOCAL_PROVINCE")lines.add(tr("تُصرف المؤونة ويبدأ الإنشاء؛ المكافأة بعد اكتمال الوقت.","Supplies are spent and construction begins; reward is available after completion."))
             if(a.optString("type")=="CLAIM_LOCAL_PROVINCE")lines.add(tr("استحقاق واحد وخاصية دائمة 1%.","One entitlement and permanent 1% property."))
             lines.add(tr("معاينة محلية. النتيجة النهائية بعد التأكيد.", "Offline preview. Final state after confirmation."))
