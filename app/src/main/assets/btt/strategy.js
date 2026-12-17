@@ -24,6 +24,160 @@ exports.WEAPON_TIME_MULT = [2, 2, 4, 4];
 exports.GOLD_SHOP = { VIP_1H: 1000, VIP_8H: 6000, VIP_24H: 16000, VIP_3D: 45000, VIP_7D: 100000, VIP_30D: 400000, SHIELD_8H: 5000, SHIELD_24H: 12000, SHIELD_3D: 30000, SHIELD_7D: 65000, SPEED_BUILD_15M: 2000, SPEED_TRAIN_15M: 1500, SPEED_HEAL_15M: 1000, SPEED_RESEARCH_15M: 1800, SPEED_PROMOTE_15M: 1500, HERO_XP_BOOK: 750, FORGE_MATERIAL: 3000, REFINE_MATERIAL: 2500, SPEED_5M: 500, SPEED_15M: 1500, SPEED_30M: 3000, SPEED_1H: 6000, SPEED_2H: 12000, SPEED_8H: 48000, XP_BOOK: 600, DEVELOPMENT_MEDAL: 4000 };
 
 },
+"./exchange":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.exchangeCommand = exports.liveOffers = exports.emptyExchangeBoard = exports.emptyExchange = exports.validExchangeId = exports.opposite = exports.validExchangeResource = exports.exchangeFee = exports.EXCHANGE_HISTORY_LIMIT = exports.EXCHANGE_BOARD_LIMIT = exports.EXCHANGE_TTL = exports.EXCHANGE_LOTS = void 0;
+exports.stripOwner = stripOwner;
+exports.exchangeAccess = exchangeAccess;
+exports.checkExchange = checkExchange;
+exports.checkExchangeBoard = checkExchangeBoard;
+exports.viewOffer = viewOffer;
+exports.reachable = reachable;
+exports.dayVolume = dayVolume;
+exports.postExchange = postExchange;
+exports.cancelExchange = cancelExchange;
+exports.acceptExchange = acceptExchange;
+const logistics_1 = require("./logistics");
+const allianceCharters_1 = require("./allianceCharters");
+exports.EXCHANGE_LOTS = [{ amount: 500, castle: 3, station: 0, frontier: 0 }, { amount: 1500, castle: 7, station: 1, frontier: 1 }, { amount: 5000, castle: 12, station: 2, frontier: 1 }, { amount: 15000, castle: 18, station: 3, frontier: 2 }];
+exports.EXCHANGE_TTL = 24 * 3600000, exports.EXCHANGE_BOARD_LIMIT = 100, exports.EXCHANGE_HISTORY_LIMIT = 24;
+const exchangeFee = (amount) => Math.ceil(amount * 2 / 100);
+exports.exchangeFee = exchangeFee;
+const validExchangeResource = (x) => x === 'wheat' || x === 'iron';
+exports.validExchangeResource = validExchangeResource;
+const opposite = (r) => r === 'wheat' ? 'iron' : 'wheat';
+exports.opposite = opposite;
+const int = (x, min = 0, max = Number.MAX_SAFE_INTEGER) => typeof x === 'number' && Number.isSafeInteger(x) && x >= min && x <= max;
+const plain = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const exact = (x, keys) => plain(x) && Object.keys(x).length === keys.length && keys.every(k => Object.hasOwn(x, k));
+const tagValid = (x) => typeof x === 'string' && /^[A-Z][A-Z0-9]{2,7}$/.test(x);
+const validExchangeId = (x) => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+exports.validExchangeId = validExchangeId;
+const validEpoch = (x) => typeof x === 'string' && /^\d{1,16}:\d{1,16}$/.test(x) && x.split(':').every(v => int(Number(v)));
+const fail = (r) => { throw Error('EXCHANGE_' + r); };
+const offerKeys = ['id', 'tag', 'give', 'tier', 'region', 'epoch', 'createdAtMs', 'expiresAtMs'];
+const dayAt = (now) => Math.floor(now / 86400000);
+const amount = (o) => exports.EXCHANGE_LOTS[o.tier - 1].amount;
+const checkOffer = (x) => exact(x, offerKeys) && (0, exports.validExchangeId)(x.id) && tagValid(x.tag) && (0, exports.validExchangeResource)(x.give) && int(x.tier, 1, 4) && (0, logistics_1.validRegion)(x.region) && validEpoch(x.epoch) && int(x.createdAtMs) && int(x.expiresAtMs) && x.expiresAtMs === x.createdAtMs + exports.EXCHANGE_TTL && Number(x.epoch.split(':')[0]) <= x.createdAtMs;
+function stripOwner(o) { const { ownerUid, ownerId, ...offer } = o; return offer; }
+const same = (a, b) => offerKeys.every(k => a[k] === b[k]);
+const emptyExchange = () => ({ open: [], history: [], day: 0, dayVolume: 0, completed: 0, volume: 0 });
+exports.emptyExchange = emptyExchange;
+const emptyExchangeBoard = (tag) => ({ tag, revision: 0, offers: [] });
+exports.emptyExchangeBoard = emptyExchangeBoard;
+function exchangeAccess(s) {
+    const region = s.home ? (0, logistics_1.regionAt)(s.home.x, s.home.y) : null, station = (0, logistics_1.homeLevel)(s), frontier = region === null ? 0 : (s.frontier?.regions[String(region)]?.earned.length ?? 0);
+    return { region, station, frontier, castle: s.buildings.CASTLE, slots: 1 + Math.floor(station / 2), dailyCap: 10000 + station * 10000, lots: exports.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exports.exchangeFee)(l.amount), eligible: region !== null && s.buildings.CASTLE >= l.castle && station >= l.station && frontier >= l.frontier })) };
+}
+function checkExchange(s) {
+    const e = s.exchange;
+    if (e === undefined)
+        return;
+    if (!s.home || !exact(e, ['open', 'history', 'day', 'dayVolume', 'completed', 'volume']) || !Array.isArray(e.open) || e.open.length > 3 || e.open.some(o => !checkOffer(o) || o.region !== (0, logistics_1.regionAt)(s.home.x, s.home.y)) || new Set(e.open.map(o => o.id)).size !== e.open.length || !Array.isArray(e.history) || e.history.length > exports.EXCHANGE_HISTORY_LIMIT || !int(e.day, 0, dayAt(Number.MAX_SAFE_INTEGER)) || !int(e.dayVolume, 0, 50000) || e.dayVolume % 500 !== 0 || !int(e.completed) || !int(e.volume) || e.volume % 500 !== 0 || e.volume < e.completed * 500 || e.volume > e.completed * 15000 || e.dayVolume > e.volume || (e.completed === 0 && e.volume !== 0))
+        return fail('STATE_INTEGRITY');
+    const seen = new Set(e.open.map(o => o.id));
+    let recent = 0;
+    for (const h of e.history) {
+        if (!exact(h, ['id', 'tag', 'side', 'give', 'tier', 'status', 'atMs']) || !(0, exports.validExchangeId)(h.id) || !tagValid(h.tag) || !(0, exports.validExchangeResource)(h.give) || !int(h.tier, 1, 4) || !['SELLER', 'BUYER'].includes(h.side) || !['TRADED', 'CANCELLED', 'EXPIRED'].includes(h.status) || !int(h.atMs) || seen.has(h.id) || (h.side === 'BUYER' && h.status !== 'TRADED'))
+            return fail('STATE_INTEGRITY');
+        seen.add(h.id);
+        if (h.status === 'TRADED')
+            recent++;
+    }
+    if (recent > e.completed)
+        return fail('STATE_INTEGRITY');
+}
+function checkExchangeBoard(raw, tag) {
+    const b = raw;
+    if (!exact(b, ['tag', 'revision', 'offers']) || !tagValid(tag) || b.tag !== tag || !int(b.revision) || !Array.isArray(b.offers) || b.offers.length > exports.EXCHANGE_BOARD_LIMIT)
+        return fail('BOARD_INTEGRITY');
+    const ids = new Set();
+    for (const o of b.offers) {
+        if (!exact(o, [...offerKeys, 'ownerUid', 'ownerId']) || !checkOffer(stripOwner(o)) || o.tag !== tag || typeof o.ownerUid !== 'string' || o.ownerUid.length < 1 || o.ownerUid.length > 128 || !(0, exports.validExchangeId)(o.ownerId) || ids.has(o.id))
+            return fail('BOARD_INTEGRITY');
+        ids.add(o.id);
+    }
+    return b;
+}
+const memberMatches = (o, members) => members.some(m => m.id === o.ownerId && (0, allianceCharters_1.membershipEpoch)(m) === o.epoch);
+const liveOffers = (b, members, now) => b.offers.filter(o => now < o.expiresAtMs && memberMatches(o, members));
+exports.liveOffers = liveOffers;
+function viewOffer(o, ownId, access, now) {
+    const { epoch, ...offer } = stripOwner(o);
+    return { ...offer, own: o.ownerId === ownId, amount: amount(o), fee: (0, exports.exchangeFee)(amount(o)), want: (0, exports.opposite)(o.give), reachable: reachable(access.region, o.region, o.tier), eligible: access.lots[o.tier - 1].eligible && reachable(access.region, o.region, o.tier) && o.ownerId !== ownId && now < o.expiresAtMs };
+}
+function reachable(a, b, tier) { if (a === null)
+    return false; if (a === b)
+    return true; return tier >= 3 && Math.abs(a % 4 - b % 4) + Math.abs(Math.floor(a / 4) - Math.floor(b / 4)) === 1; }
+const MAX = 1_000_000_000_000;
+function adjust(s, r, delta) { const n = s.resources[r] + delta; if (!int(n, 0, MAX))
+    return fail(delta < 0 ? 'INSUFFICIENT_RESOURCES' : 'BALANCE_LIMIT'); s.resources[r] = n; }
+function data(s) { return s.exchange ?? (s.exchange = (0, exports.emptyExchange)()); }
+function checkAccess(s, tier) { const a = exchangeAccess(s); if (!a.lots[tier - 1]?.eligible)
+    return fail('REQUIREMENTS'); return a; }
+function history(s, o, side, status, now) {
+    const e = data(s);
+    e.history = [...e.history, { id: o.id, tag: o.tag, side, give: side === 'SELLER' ? o.give : (0, exports.opposite)(o.give), tier: o.tier, status, atMs: now }].slice(-exports.EXCHANGE_HISTORY_LIMIT);
+}
+function dayVolume(s, now) { const e = s.exchange; return e && e.day === dayAt(now) ? e.dayVolume : 0; }
+function useVolume(s, o, now) { const a = exchangeAccess(s), e = data(s), next = dayVolume(s, now) + amount(o); if (next > a.dailyCap)
+    return fail('DAILY_LIMIT'); e.day = dayAt(now); e.dayVolume = next; if (!int(e.completed + 1) || !int(e.volume + amount(o)))
+    return fail('LIMIT'); e.completed++; e.volume += amount(o); }
+function changedBoard(b, offers) { return checkExchangeBoard({ ...b, revision: b.revision + 1, offers }, b.tag); }
+function postExchange(s, b, uid, member, members, id, give, tier, now) {
+    const access = checkAccess(s, tier), e = data(s);
+    if (e.open.length >= access.slots)
+        return fail('SLOTS_FULL');
+    const live = (0, exports.liveOffers)(b, members, now);
+    if (live.length >= exports.EXCHANGE_BOARD_LIMIT)
+        return fail('BOARD_FULL');
+    if (!(0, exports.validExchangeId)(id) || e.open.some(o => o.id === id) || live.some(o => o.id === id))
+        return fail('ID_CONFLICT');
+    const lot = exports.EXCHANGE_LOTS[tier - 1], o = { id, tag: b.tag, give, tier, region: access.region, epoch: (0, allianceCharters_1.membershipEpoch)(member), createdAtMs: now, expiresAtMs: now + exports.EXCHANGE_TTL };
+    adjust(s, give, -lot.amount - (0, exports.exchangeFee)(lot.amount));
+    e.open.push(o);
+    return changedBoard(b, [...live, { ...o, ownerUid: uid, ownerId: member.id }]);
+}
+function cancelExchange(s, b, o, uid, member, now) {
+    const row = b.offers.find(x => x.id === o.id);
+    if (row && (row.ownerUid !== uid || !same(stripOwner(row), o)))
+        return fail('ESCROW_INTEGRITY');
+    if (!row && now < o.expiresAtMs && member && (0, allianceCharters_1.membershipEpoch)(member) === o.epoch)
+        return fail('ESCROW_INTEGRITY');
+    adjust(s, o.give, amount(o));
+    const e = data(s);
+    e.open = e.open.filter(x => x.id !== o.id);
+    history(s, o, 'SELLER', now >= o.expiresAtMs ? 'EXPIRED' : 'CANCELLED', now);
+    return row ? changedBoard(b, b.offers.filter(x => x.id !== o.id)) : b;
+}
+function acceptExchange(buyer, seller, b, o, buyerId, now) {
+    if (o.ownerId === buyerId)
+        return fail('SELF_TRADE');
+    if (now >= o.expiresAtMs)
+        return fail('EXPIRED');
+    const a = checkAccess(buyer, o.tier), z = checkAccess(seller, o.tier);
+    if (z.region !== o.region || !reachable(a.region, o.region, o.tier))
+        return fail('REGION_UNREACHABLE');
+    const escrow = seller.exchange?.open.find(x => x.id === o.id);
+    if (!escrow || !same(escrow, stripOwner(o)))
+        return fail('ESCROW_INTEGRITY');
+    const n = amount(o), want = (0, exports.opposite)(o.give);
+    // Validate all limits before commit; callers work on cloned states.
+    useVolume(buyer, o, now);
+    useVolume(seller, o, now);
+    adjust(buyer, want, -n - (0, exports.exchangeFee)(n));
+    adjust(buyer, o.give, n);
+    adjust(seller, want, n);
+    seller.exchange.open = seller.exchange.open.filter(x => x.id !== o.id);
+    history(seller, o, 'SELLER', 'TRADED', now);
+    history(buyer, o, 'BUYER', 'TRADED', now);
+    return changedBoard(b, b.offers.filter(x => x.id !== o.id));
+}
+const exchangeCommand = (a) => ['POST_EXCHANGE', 'ACCEPT_EXCHANGE', 'CANCEL_EXCHANGE'].includes(a.type);
+exports.exchangeCommand = exchangeCommand;
+
+},
 "./palaceCampaign":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -2646,6 +2800,7 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const exchange_1 = require("./exchange");
 const palaceCampaign_1 = require("./palaceCampaign");
 const frontier_1 = require("./frontier");
 const logistics_1 = require("./logistics");
@@ -2900,6 +3055,15 @@ function settle(state, now) { if (!state.jobs.some(j => j.endsAtMs <= now) && !(
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).length === names.length + 1 && ['type', ...names].every(k => Object.hasOwn(a, k)), 'INVALID_ACTION_FIELDS'); }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'POST_EXCHANGE':
+        fields(a, ['give', 'tier']);
+        need((0, exchange_1.validExchangeResource)(a.give) && int(a.tier, 1, 4), 'INVALID_EXCHANGE');
+        break;
+    case 'ACCEPT_EXCHANGE':
+    case 'CANCEL_EXCHANGE':
+        fields(a, ['offerId']);
+        need((0, exchange_1.validExchangeId)(a.offerId), 'INVALID_EXCHANGE');
+        break;
     case 'CLAIM_PALACE_PRIZE':
         fields(a, ['weekId', 'tier']);
         need(int(a.weekId, 0, Number.MAX_SAFE_INTEGER) && int(a.tier, 1, 4), 'INVALID_PALACE_PRIZE');
@@ -3202,6 +3366,9 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             s.jobs = s.jobs.filter(x => x.id !== j.id);
             break;
         }
+        case 'POST_EXCHANGE':
+        case 'ACCEPT_EXCHANGE':
+        case 'CANCEL_EXCHANGE': throw new GameError('EXCHANGE_SHARED_ONLY');
         case 'CLAIM_PALACE_PRIZE':
             civicAction(() => grantGift(s, (0, palaceCampaign_1.palacePrize)(s, a.weekId, a.tier, prizeContext)));
             break;
@@ -3828,6 +3995,7 @@ function administrationView(state, now) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.strategyCatalog = strategyCatalog;
+const exchange_1 = require("./exchange");
 const palaceCampaign_1 = require("./palaceCampaign");
 const allianceCharters_1 = require("./allianceCharters");
 const occasions_1 = require("./occasions");
@@ -3844,7 +4012,7 @@ const rewards_1 = require("./rewards");
 const catalog_1 = require("./catalog");
 const realm_1 = require("./realm");
 /** Versioned, identical catalog for offline preview and emulator transport. */
-function strategyCatalog() { return { ruleset: catalog_1.RULESET, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
+function strategyCatalog() { return { ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
