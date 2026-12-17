@@ -54,7 +54,9 @@
     "check:frontier": "npm run check:logistics && node scripts/check-frontier49.cjs && node scripts/check-frontier-api49.cjs",
     "demo:frontier": "node scripts/demo-frontier49.cjs",
     "check:palace-campaign": "npm run check:frontier && node scripts/check-palace-campaign50.cjs && node scripts/check-palace-campaign-api50.cjs",
-    "demo:palace-campaign": "node scripts/demo-palace-campaign50.cjs"
+    "demo:palace-campaign": "node scripts/demo-palace-campaign50.cjs",
+    "check:exchange": "npm run check:palace-campaign && node scripts/check-exchange51.cjs && node scripts/check-exchange-api51.cjs && node scripts/check-android-callables51.cjs",
+    "demo:exchange": "node scripts/demo-exchange51.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
