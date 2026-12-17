@@ -1765,6 +1765,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val shared=android.content.Intent().setClassName(packageName,"com.zeekoltd.breakthethrones.SharedAllianceActivity").putExtra("openCharters",true)
         if(BuildConfig.BTT_OFFLINE_PREVIEW&&shared.resolveActivity(packageManager)!=null){
             councilButton(header,tr("ديوان المعاهدات المشتركة (محاكي)","Shared charter chamber (emulator)")){startActivity(shared)}
+            val exchange=android.content.Intent().setClassName(packageName,"com.zeekoltd.breakthethrones.SharedAllianceActivity").putExtra("openExchange",true)
+            councilButton(header,tr("سوق المقايضة الإقليمية (محاكي)","Regional barter market (emulator)")){startActivity(exchange)}
         }
         content.addView(header,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})
         if(joined){
