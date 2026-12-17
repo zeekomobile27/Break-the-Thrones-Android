@@ -146,3 +146,6 @@ council.js في app/src/debug/assets فقط، والبديل المحلي LocalC
 
 ## 0.5.57: حدود الدبلوماسية
 واجهتا getAllianceDiplomacy وdiplomacyAction، مع ACCEPT_TREATY_EXCHANGE عبر gameAction والمعاينة القائمة. علاقة زوجية في realms/{realm}/diplomacyPacts، فهرس محدود في alliances/{tag}/diplomacy/partners، وإيصال تحت اللاعب؛ المسارات الموجودة في التنفيذ التجريبي تبدأ demoRealms وdemoPlayers. قاعدة المنع العام للقراءة والكتابة المباشرة تستمر. يلزم قبل الإنتاج ربط الهوية الحقيقية، ضوابط الحصص ومراقبة الاستعمال والتكاليف، وفحص معاملاتها وحقوقها على خدمة فعلية؛ لا تعطيل لبوابة DEMO_ONLY. هذه الدفعة لا تضيف نشرًا أو مسارًا إنتاجيًا بديلًا.
+
+## 0.5.58: انتقال القلعة والمسيرات
+سجل demoRealms/{realm}/cityOwners/{tileKey} خاص، ويربط معرف UID بالموقع العام دون كشف المعرف. سجل cityMarches/{id} خاص وتتبعه حجزان في وثيقتي demoPlayers. عمليات START_CITY_MARCH / RECALL_CITY_MARCH / SET_CITY_GARRISON عبر gameAction وpreviewGameAction. يحسم syncState نتيجة الطرفين في معاملة واحدة إذا تجاوزت الموعد؛ إعادة الطلب لا تكرر الحجز أو النتيجة. في الإنتاج يجب تجهيز عامل تسوية مؤتمت قابل لإعادة المحاولة، مراقبة السجلات وحدود الإساءة، والتدقيق على مصادقة اللاعب وملكية الخلية والاسترداد الإداري. لم تتغير بوابة DEMO_ONLY.
