@@ -87,8 +87,10 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var provinceRegion: Int? = null
     private var provinceWorkIndex=0
     private var provinceShowPersonal=false
+    private var provinceSeatMode=false
+    private var seatAwardWeek:Long?=null
     private class AcceptedRefreshError(cause: Throwable) : java.io.IOException("ACCEPTED_REFRESH_FAILED", cause)
-    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?,val palaceArchiveWeek:Long?,val exchange:Boolean,val kingdoms:Boolean)
+    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?,val palaceArchiveWeek:Long?,val exchange:Boolean,val kingdoms:Boolean,val seat:Boolean,val seatAwardWeek:Long?)
     private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?,val frontier:JSONObject?,val exchange:JSONObject?,val kingdoms:JSONObject?,val royalCourt:JSONObject)
     private val timerLabels = mutableListOf<Triple<TextView, Long, String>>()
     private val phaseLabels = mutableListOf<Pair<TextView, CaravanTimeline>>()
@@ -121,6 +123,9 @@ class SharedAllianceActivity : AppCompatActivity() {
             if(x in 0..999 && y in 0..999){sectorChoice=SectorRequest(x/32,y/32);worldPose=WorldCameraPose(x.toFloat(),y.toFloat(),2f);worldLandSelection=true}
         }
         kingdomSection = savedInstanceState?.getInt("kingdomSection")?.coerceIn(0,6) ?: 0
+        provinceSeatMode=savedInstanceState?.getBoolean("provinceSeatMode") ?: false
+        provinceRegion=savedInstanceState?.getInt("provinceRegion",-1)?.takeIf{it in 0..15}
+        seatAwardWeek=savedInstanceState?.getLong("seatAwardWeek",-1L)?.takeIf{it>0L}
         greetedTerm = savedInstanceState?.getString("greetedTerm")
         charterSection = savedInstanceState?.getInt("charterSection")?.coerceIn(0,4) ?: if (intent.getBooleanExtra("openExchange",false)) 4 else 0
         screen = LinearLayout(this).apply {
@@ -133,7 +138,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         EdgeToEdgeImmersive.apply(this)
         refresh()
     }
-    override fun onSaveInstanceState(outState: Bundle) { outState.putString("slot", slot); outState.putInt("tab", tab); outState.putInt("charterSection",charterSection); outState.putInt("kingdomSection",kingdomSection); outState.putString("greetedTerm",greetedTerm); super.onSaveInstanceState(outState) }
+    override fun onSaveInstanceState(outState: Bundle) { outState.putString("slot", slot); outState.putInt("tab", tab); outState.putInt("charterSection",charterSection); outState.putInt("kingdomSection",kingdomSection); outState.putString("greetedTerm",greetedTerm); outState.putBoolean("provinceSeatMode",provinceSeatMode);outState.putInt("provinceRegion",provinceRegion ?: -1);outState.putLong("seatAwardWeek",seatAwardWeek ?: -1L); super.onSaveInstanceState(outState) }
     override fun onResume() { super.onResume(); main.removeCallbacks(tick); main.post(tick) }
     override fun onPause() { main.removeCallbacks(tick); super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) EdgeToEdgeImmersive.apply(this) }
@@ -148,7 +153,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         existing.openProfile()
         return existing
     }
-    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection!=4,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5)
+    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection!=4,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5,provinceSeatMode,seatAwardWeek)
     private fun capture(g: EmulatorStrategyGateway, request: Fetch): ViewData {
         val synced = g.sync()
         val snap = if(synced.state.optJSONObject("home")==null)g.joinWorld() else synced
@@ -169,6 +174,12 @@ class SharedAllianceActivity : AppCompatActivity() {
             } else null,
             if(request.provinces)g.province(request.region?:home?.let{it.getInt("y")/250*4+it.getInt("x")/250}?:0).also {
                 if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+                if(request.seat){
+                    val seat=g.regionalSeat(it.getInt("region"),request.seatAwardWeek)
+                    if(seat.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+                    check(seat.getString("realm")==home?.getString("realm"))
+                    it.put("regionalSeat",seat)
+                }
             } else null, if(request.events)g.royalEvents().also {
                 if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
             } else null, if(request.charters)g.allianceCharters(request.charterAfter).also {
@@ -188,7 +199,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val previousHome=profile?.state?.optJSONObject("home")
         val nextHome=v.snapshot.state.optJSONObject("home")
         if(previousHome!=null && previousHome.toString()!=nextHome?.toString()){
-            sectorChoice=null; worldPose=null; sectorPages.clear(); provinceRegion=null; frontierRegion=null; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); cursor=null; previousPages.clear(); greetedTerm=null
+            sectorChoice=null; worldPose=null; sectorPages.clear(); provinceRegion=null; provinceSeatMode=false; seatAwardWeek=null; frontierRegion=null; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); cursor=null; previousPages.clear(); greetedTerm=null
         }
         kingdoms=v.kingdoms;royalCourt=v.royalCourt
         data = v.dashboard; profile = v.snapshot
@@ -233,6 +244,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "EXPEDITION_ACTIVE" -> t("جميع خانات القوافل مشغولة.", "All caravan slots are occupied.")
             reason == "EXPEDITION_SITE_BUSY" -> t("لديك قافلة في هذا الموقع.", "Your caravan already occupies this site.")
             reason == "CARAVAN_REQUIREMENTS" -> t("متطلبات القافلة غير مكتملة.", "Caravan requirements not met.")
+            reason.startsWith("SEAT_") -> seatReason(reason)
             reason.startsWith("LAND_") || reason.startsWith("WILD_") || reason=="WORLD_RESOURCE_RETIRED" -> fieldReason(reason)
             reason == "KINGDOM_CELL_OCCUPIED" -> t("الموقع محجوز بالفعل؛ اختر موقعاً آخر.","Tile is occupied; choose another location.")
             reason == "KINGDOM_CAPACITY" -> t("وصلت المملكة إلى السعة المحددة.","Kingdom capacity reached.")
@@ -297,7 +309,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     if (live) {
                         slot = next; greetedTerm=null; tab = 0; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; exchangeSection=0; exchangePage=0; exchangeFilter=0; prefix = ""; cursor = null; previousPages.clear(); data = null
                         profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null
-                        sectorChoice = null; worldPose = null; worldLandSelection=false; sectorPages.clear(); kingdomSection = 0; occasionSection=0; workSection = 0; armySection=0; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false; showTripHistory = false
+                        sectorChoice = null; worldPose = null; worldLandSelection=false; sectorPages.clear(); kingdomSection = 0; occasionSection=0; workSection = 0; armySection=0; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false;provinceSeatMode=false;seatAwardWeek=null; showTripHistory = false
                         pending = false; busy = false; refresh()
                     }
                 }
@@ -1611,7 +1623,11 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(body,if(worldLandSelection)t("وضع تحديد الأرض: مفعّل","Land selection: on")else t("تحديد أي قطعة أرض","Select any land tile"),selected=worldLandSelection){worldLandSelection=!worldLandSelection;map.setLandSelection(worldLandSelection);render()}
         button(body,if(worldProvinceBorders) t("إخفاء حدود الأقاليم","Hide province borders") else t("إظهار حدود الأقاليم","Show province borders")){worldProvinceBorders=!worldProvinceBorders;map.setProvinceBorders(worldProvinceBorders);render()}
         val regionRows=objects(json,"regions")
-        for(r in regionRows)button(body,ProvincePresentation.region(r.getInt("region"))){openProvince(r.getInt("region"))}
+        for(r in regionRows){
+            val region=r.getInt("region");val navRow=row(body)
+            button(navRow,ProvincePresentation.region(region)){provinceSeatMode=false;openProvince(region)}
+            button(navRow,t("مجلس الإقليم","Regional seat")){provinceSeatMode=true;openProvince(region)}
+        }
         val mapTools=row(body)
         button(mapTools,"−"){map.changeZoom(.8f)}
         button(mapTools,"+"){map.changeZoom(1.25f)}
@@ -1736,6 +1752,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val owner=tile.optJSONObject("territory");val own=tile.optJSONObject("allianceLand")
         val label=when(kind){"CASTLE"->if(tile.optBoolean("isHome"))t("قلعتك","Your castle")else t("قلعة","Castle");"TERRITORY"->t("أرض التحالف","Alliance land")+" "+owner?.optString("tag");"RESOURCE"->t("مورد","Resource");"WILDLIFE"->t("موقع البرية","Wilderness site");"PROTECTED"->t("موقع تاريخي محجوز","Reserved legacy site");else->t("أرض خالية","Open land")}
         rows.add(t("عرض الموقع على الخريطة","Locate on map") to {locate(WorldPoint(x.toFloat(),y.toFloat()))})
+        rows.add(t("مجلس الإقليم","Regional seat") to {provinceSeatMode=true;openProvince(y/250*4+x/250)})
         if(kind=="CASTLE"&&tile.optBoolean("isHome"))rows.add(t("دخول القلعة","Open city") to {tab=4;render()})
         if(kind in setOf("EMPTY","TERRITORY","PROTECTED")){
             tile.optJSONObject("relocation")?.let{r->option(t("نقل القلعة إلى هنا","Relocate castle here"),r.optBoolean("eligible"),blockers(r,"blockers")){
@@ -2011,14 +2028,133 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun openProvince(id:Int){
         if(id !in 0..15)return
-        provinceRegion=id;tab=7;kingdomSection=3;provinceWorkIndex=0;refresh()
+        provinceRegion=id;tab=7;kingdomSection=3;provinceWorkIndex=0;seatAwardWeek=null;refresh()
+    }
+    private fun seatReason(code:String)=when(code){
+        "SEAT_FUND_SPONSOR_CASTLE_REQUIRED" -> t("يتطلب رعاية الصندوق قلعة مستوى 8","Fund sponsorship requires castle level 8")
+        "SEAT_FUND_STEWARD_REQUIRED" -> t("تقتصر الرعاية على قائد التحالف صاحب الرئاسة الحالية","Only the current steward alliance leader may sponsor")
+        "SEAT_FUND_EXISTS" -> t("يوجد صندوق لهذا الأسبوع بالفعل","This week's fund already exists")
+        "SEAT_FUND_NOT_OPEN" -> t("لم يمول صندوق بعد","No funded program yet")
+        "SEAT_FUND_RESIDENT_REQUIRED" -> t("تتطلب المنحة قلعة مستوى 3 في الإقليم","Grant requires a level 3 castle in the province")
+        "SEAT_FUND_ALREADY_RECEIVED" -> t("استلمت حصتك بالفعل","You already received your share")
+        "SEAT_FUND_EMPTY" -> t("وُزعت جميع الحصص","All shares distributed")
+        "SEAT_FUND_SPONSOR_REQUIRED" -> t("الاسترداد لصاحب الإيداع فقط","Only the sponsor can reclaim the reserve")
+        "SEAT_FUND_TERM_ACTIVE" -> t("يُسترد المتبقي بعد انتهاء العهد","Unused reserve can be reclaimed after the term")
+        "SEAT_FUND_TERM_CHANGED" -> t("انتهت نافذة العمل؛ حدّث المجلس","The term changed; refresh the council")
+        "SEAT_FUND_CLOSED" -> t("أغلق الصندوق","Fund closed")
+        "SEAT_CASTLE_REQUIRED" -> t("يتطلب قلعة مستوى 8","Castle level 8 required")
+        "SEAT_ALLIANCE_REQUIRED" -> t("يتطلب عضوية تحالف","Alliance membership required")
+        "SEAT_LAND_REQUIRED" -> t("يتطلب راية تحالف وثلاث قطع مملوكة في الإقليم","Alliance banner and three owned parcels in this province required")
+        "SEAT_PARTICIPATION_PINNED" -> t("مشاركتك لهذا الأسبوع مرتبطة بالإقليم والتحالف الأصليين","Your weekly entry is pinned to the original province and alliance")
+        "SEAT_WEEKLY_LIMIT" -> t("اكتملت مساهمات الأسبوع","Weekly contribution limit reached")
+        "SEAT_DAILY_LIMIT" -> t("اكتملت مساهمات اليوم","Daily contribution limit reached")
+        "SEAT_CAPACITY" -> t("بلغ المجلس سعة المشاركين","Participant limit reached")
+        "SEAT_WEEK_CHANGED" -> t("تغير الأسبوع؛ حدّث المجلس","Week changed; refresh the council")
+        "SEAT_AWARD_WINDOW" -> t("تُستلم المكافأة بعد إغلاق الأسبوع","Award available after the week closes")
+        "SEAT_AWARD_NOT_EARNED" -> t("لم تتحقق شروط الاستحقاق لهذا الأسبوع","Award requirements not met for this week")
+        "SEAT_AWARD_CLAIMED" -> t("تم استلام الاستحقاق سابقًا","Award already claimed")
+        "SEAT_MEMBERSHIP_CHANGED" -> t("تغيرت عضويتك الأصلية في التحالف","Original alliance membership changed")
+        "INSUFFICIENT_RESOURCES" -> t("الموارد غير كافية","Insufficient resources")
+        "BALANCE_LIMIT" -> t("الرصيد لا يتسع لهذه الموارد","The balance cannot hold these resources")
+        else -> t("تعذر اعتماد طلب المجلس؛ حدّث اللوحة","Council request unavailable; refresh the board")
+    }
+    private fun regionalSeatBoard(p:JSONObject){
+        val d=p.optJSONObject("regionalSeat") ?: run{button(body,t("تحميل مجلس الإقليم","Load regional seat")){refresh()};return}
+        val region=d.getInt("region");val week=d.getLong("week")
+        val steward=d.optJSONObject("steward")
+        val head=card(body,t("رئاسة الإقليم","Regional stewardship"),R.drawable.btt_art_governance,ProvincePresentation.region(region),deadline=d.getLong("endsAtMs"))
+        line(head,if(steward==null)t("المقعد شاغر","Seat vacant") else t("التحالف صاحب الرئاسة","Steward alliance")+" • "+steward.getString("tag"),true)
+        line(head,t("الجولة الأسبوعية","Weekly round")+" • "+week)
+        line(head,t("المساهمات المعتمدة فقط؛ يلزم عضوان وست مساهمات لتأهل التحالف.","Only accepted contributions count; two members and six contributions qualify an alliance."))
+        if(!d.isNull("pinnedRegion") && d.getInt("pinnedRegion")!=region){
+            val target=d.getInt("pinnedRegion")
+            button(head,t("إقليمي المشارك","My registered province")+" • "+ProvincePresentation.region(target)){openProvince(target)}
+        }
+        val q=d.getJSONObject("support")
+        val work=card(body,t("دعم مجلس الإقليم","Support regional seat"),R.drawable.btt_art_treasury,
+            t("مساهماتك هذا الأسبوع","Your weekly contributions")+" "+q.getInt("units")+"/12")
+        meter(work,q.getLong("units"),12)
+        line(work,t("اليوم","Today")+" "+q.getInt("today")+"/3")
+        line(work,amounts(q.getJSONObject("cost")))
+        blockers(q,"blockers").forEach{line(work,seatReason(it))}
+        button(work,t("معاينة المساهمة","Preview contribution"),q.getBoolean("eligible")){
+            quote(forceAction("SUPPORT_REGIONAL_SEAT","region" to region,"week" to week,"seatRevision" to d.getLong("revision")),t("دعم الإقليم","Support province"))
+        }
+        val ranking=card(body,t("ترتيب التحالفات","Alliance standings"),R.drawable.btt_art_governance,t("التحالفات المشاركة","Participating alliances")+" "+d.getInt("teamCount"))
+        val ranked=objects(d,"ranking")
+        if(ranked.isEmpty())line(ranking,t("لم تسجل مساهمات بعد","No contributions yet"))
+        for((i,r) in ranked.withIndex()){
+            line(ranking,(i+1).toString()+". "+r.getString("tag")+" • "+r.getInt("units")+" • "+t("الأعضاء","Members")+" "+r.getInt("members")+
+                (if(r.getBoolean("qualified")) " • "+t("مؤهل","Qualified") else " • "+t("غير مؤهل","Not qualified")))
+        }
+        d.optJSONObject("mine")?.let{r->line(ranking,t("تحالفك","Your alliance")+" • "+r.getString("tag")+" • "+r.getInt("units"),true)}
+        d.optJSONObject("fund")?.let{fund->
+            val c=card(body,t("صندوق إعمار الإقليم","Regional civic fund"),R.drawable.btt_art_treasury,
+                t("الحصص الموزعة","Distributed grants")+" "+fund.getInt("distributed")+"/"+fund.getInt("slots"),deadline=fund.getLong("endsAtMs"))
+            line(c,t("تمويل اختياري من موارد قائد التحالف الحاكم؛ يستفيد منه السكان دون اشتراط عضوية تحالف.","Voluntary funding from the steward leader's resources; available to residents regardless of alliance."))
+            val open=fund.getJSONObject("open")
+            val claim=fund.getJSONObject("claim")
+            if(fund.isNull("tag")){
+                line(c,amounts(open.getJSONObject("cost")))
+                blockers(open,"blockers").forEach{line(c,seatReason(it))}
+                button(c,t("معاينة تمويل الصندوق","Preview fund sponsorship"),open.getBoolean("eligible")){
+                    quote(forceAction("OPEN_SEAT_FUND","region" to region,"week" to fund.getLong("week"),"seatRevision" to fund.getLong("revision")),t("تمويل الصندوق","Sponsor fund"))
+                }
+            }else{
+                line(c,t("التحالف الممول","Sponsoring alliance")+" • "+fund.getString("tag"))
+                meter(c,fund.getLong("distributed"),fund.getLong("slots"))
+                line(c,amounts(claim.getJSONObject("reward")))
+                blockers(claim,"blockers").forEach{line(c,seatReason(it))}
+                button(c,t("معاينة استلام الحصة","Preview resident grant"),claim.getBoolean("eligible")){
+                    quote(forceAction("CLAIM_SEAT_FUND","region" to region,"week" to fund.getLong("week"),"seatRevision" to fund.getLong("revision")),t("استلام حصة الإعمار","Claim civic grant"))
+                }
+            }
+        }
+        val award=d.getJSONObject("award")
+        val archive=card(body,t("استحقاق المجلس","Council award"),R.drawable.btt_art_treasury,t("الأسبوع","Week")+" "+award.getLong("week"))
+        award.optJSONObject("winner")?.let{line(archive,t("التحالف الفائز","Winning alliance")+" • "+it.getString("tag"))}
+        line(archive,amounts(award.getJSONObject("reward")))
+        line(archive,t("أوسمة الرئاسة الدائمة","Permanent seat honors")+" "+d.getInt("honors")+"/24")
+        blockers(award,"blockers").forEach{line(archive,seatReason(it))}
+        button(archive,t("معاينة الاستلام","Preview award"),award.getBoolean("eligible")){
+            quote(forceAction("CLAIM_REGIONAL_SEAT","region" to region,"week" to award.getLong("week"),"seatRevision" to award.getLong("revision")),t("استلام الاستحقاق","Claim award"))
+        }
+        if(!d.isNull("awardRegion") && d.getInt("awardRegion")!=region){
+            val target=d.getInt("awardRegion")
+            button(archive,t("إقليم استحقاقي","My award province")+" • "+ProvincePresentation.region(target)){
+                provinceRegion=target;seatAwardWeek=award.getLong("week");refresh()
+            }
+        }
+        val nav=row(archive)
+        button(nav,t("السابق","Previous"),award.getLong("week")>1L){seatAwardWeek=award.getLong("week")-1L;refresh()}
+        button(nav,t("التالي","Next"),award.getLong("week")<week-1L){seatAwardWeek=award.getLong("week")+1L;refresh()}
+        d.optJSONObject("archiveFund")?.let{fund->
+            if(!fund.isNull("tag")){
+                val close=fund.getJSONObject("close")
+                line(archive,t("الصندوق المؤرشف","Archived fund")+" • "+fund.getString("tag")+" • "+fund.getInt("distributed")+"/"+fund.getInt("slots"))
+                if(close.getBoolean("eligible")){
+                    line(archive,t("المتبقي القابل للاسترداد","Refundable reserve")+" • "+amounts(close.getJSONObject("refund")))
+                    button(archive,t("معاينة إغلاق الصندوق","Preview closing fund")){
+                        quote(forceAction("CLOSE_SEAT_FUND","region" to region,"week" to fund.getLong("week"),"seatRevision" to fund.getLong("revision")),t("إغلاق واسترداد المتبقي","Close and reclaim reserve"))
+                    }
+                }
+            }
+        }
+        button(archive,t("آخر أسبوع مغلق","Latest closed week")){seatAwardWeek=null;refresh()}
+        button(archive,t("عرض أسبوع محدد","Open a specific week")){
+            input(t("رقم الأسبوع","Week number"),award.getLong("week").toString(),number=true){v->
+                val n=v.toLongOrNull()
+                if(n!=null && n in 1L until week){seatAwardWeek=n;refresh()} else {status=t("اختر أسبوعًا مغلقًا صالحًا.","Choose a valid closed week.");render()}
+            }
+        }
+        button(body,t("تحديث المجلس","Refresh regional seat")){refresh()}
     }
     private fun provinceBoard(){
         val p=province ?: run{button(body,t("تحميل الأقاليم","Load provinces")){refresh()};return}
         val region=p.getInt("region");val bounds=p.getJSONObject("bounds")
         val head=card(body,ProvincePresentation.region(region),R.drawable.btt_art_world,
             coordinateText(bounds.getInt("minX"),bounds.getInt("minY"))+" – "+coordinateText(bounds.getInt("maxX"),bounds.getInt("maxY")))
-        line(head,t("مشاريع مشتركة؛ لكل لاعب مساهمة واحدة في المرحلة على مستوى العالم.","Shared works; one contribution per player per stage across the world."))
+        if(!provinceSeatMode)line(head,t("مشاريع مشتركة؛ لكل لاعب مساهمة واحدة في المرحلة على مستوى العالم.","Shared works; one contribution per player per stage across the world."))
         val tools=row(head)
         button(tools,t("الأقاليم","Provinces")){
             chooseArmy(t("اختر إقليمًا","Choose province"),(0..15).map{ProvincePresentation.region(it)}){openProvince(it)}
@@ -2030,6 +2166,10 @@ class SharedAllianceActivity : AppCompatActivity() {
             tab=6;goSector(x/32,y/32,WorldCameraPose(x.toFloat(),y.toFloat(),1f))
         }
         if(p.isNull("home"))button(head,t("انضم إلى العالم أولًا","Join world first")){tab=6;refresh()}
+        val modes=row(body)
+        button(modes,t("مشاريع الإقليم","Regional works"),selected=!provinceSeatMode){provinceSeatMode=false;seatAwardWeek=null;render()}
+        button(modes,t("مجلس الإقليم","Regional seat"),selected=provinceSeatMode){provinceSeatMode=true;refresh()}
+        if(provinceSeatMode){regionalSeatBoard(p);return}
         val works=objects(p,"works")
         if(works.isEmpty())return
         val index=provinceWorkIndex.coerceIn(works.indices)
