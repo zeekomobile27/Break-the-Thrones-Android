@@ -1,3 +1,4 @@
+import {checkDuty} from './landContests';
 import {checkWildState} from './wildlife';
 import {validKingdom,checkResidence} from './kingdoms';
 import {checkExchange} from './exchange';
@@ -158,6 +159,7 @@ export function assertPlayerIntegrity(s:State):State {
  try{checkTrials(s);}catch{throw new IntegrityError('trials');}
  if(s.palacePrizes!==undefined)requireField(map(s.palacePrizes)&&Object.keys(s.palacePrizes).length<=5200&&Object.entries(s.palacePrizes).every(([k,v])=>/^(0|[1-9][0-9]*)$/.test(k)&&Number.isSafeInteger(Number(k))&&integer(v,1,15)),'palacePrizes');
  if(s.regionalSeatHonors!==undefined)requireField(integer(s.regionalSeatHonors,0,24),'regionalSeatHonors');
+ try{checkDuty(s);}catch{throw new IntegrityError('landDuty');}
  try{checkWildState(s);}catch{throw new IntegrityError('wildlife');}
  try{checkFrontier(s);}catch{throw new IntegrityError('frontier');}
  try{checkCharterActive(s.activities);charterHonors(s.activities);}catch{throw new IntegrityError('activities.allianceCharter');}

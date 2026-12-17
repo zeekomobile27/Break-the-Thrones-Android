@@ -1,6 +1,7 @@
+import {contestAction,checkContest,checkLock,lockFor,lockMatches,checkContestIndex,indexTransition,checkContestHistory,appendContestHistory,topology,openContestQuote,joinContestQuote,openContest,joinContest,resolveContest,contestView,type Contest,type ContestLock} from './landContests';
 import {fundAction,checkFund,fundView,transitionFund,FUND_ACTIONS} from './seatFunds';
 import {SEAT_RULES,seatAction,seatWeek,checkSeat,checkSeatTicket,seatView,supportSeat,claimSeat,steward,seatLandEligible,type SeatMembership} from './regionalSeats';
-import {landAction,LAND_ACTIONS,checkLandBoard,checkAllianceLand,landQuote,changeLand,protectedLand,parseTile,type LandBoard} from './worldLand';
+import {landAction,LAND_ACTIONS,checkLandBoard,checkAllianceLand,landQuote,changeLand,protectedLand,parseTile,type LandBoard,type Plot} from './worldLand';
 import {wildAnchor,wildAnchorAt,WILD_LIMIT} from './wildlifeMap';
 import {checkWildLease,wildView,wildlife,wildlifeQuote,launchWild,resolveWild} from './wildlife';
 import {AsyncLocalStorage} from 'node:async_hooks';
@@ -32,7 +33,7 @@ function guard(auth:{uid:string}|undefined):string{if(process.env.FUNCTIONS_EMUL
 function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
 function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!exactFields(raw,keys))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
 function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k=>[k,a[k]])));}
-function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&e.message==='BALANCE_LIMIT')throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
+function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&e.message==='BALANCE_LIMIT')throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getCatalog=onCall(options,request=>{guard(request.auth);object(request.data,[]);return strategyCatalog();});
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
@@ -91,11 +92,11 @@ async function execute(uid:string,data:Record<string,unknown>){
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   if(old.revision!==expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const settled=settle(old,now),before=reconcileRealm(base.ledger,base.member,settled);
-  if(worldFieldAction(action)||seatAction(action.type)||fundAction(action.type)){
-   const result=fundAction(action.type)?await planFundAction(tx,uid,settled,action,operationId,now,old.revision):seatAction(action.type)?await planSeatAction(tx,uid,settled,action,operationId,now,old.revision):await planFieldAction(tx,uid,settled,action,operationId,now,old.revision);
+  if(worldFieldAction(action)||seatAction(action.type)||fundAction(action.type)||contestAction(action.type)){
+   const result=contestAction(action.type)?await planContestAction(tx,uid,settled,action,operationId,now,old.revision):fundAction(action.type)?await planFundAction(tx,uid,settled,action,operationId,now,old.revision):seatAction(action.type)?await planSeatAction(tx,uid,settled,action,operationId,now,old.revision):await planFieldAction(tx,uid,settled,action,operationId,now,old.revision);
    const plan=reconcileRealm(base.ledger,base.member,result.state);
    await recordEnrolledPalace(tx,uid,now,plan,result.state);
-   for(const write of result.writes)tx.set(write.ref,write.value);
+   for(const write of result.writes){if(write.value===null)tx.delete(write.ref);else tx.set(write.ref,write.value);}
    tx.set(ref,result.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:result.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
    return {...response(result.state,now,plan),fieldAction:result.view,acceptedRevision:result.state.revision,replayed:false};
   }
@@ -188,7 +189,10 @@ export const getSector=onCall(options,async request=>{
    const land=await readLand(tx,search.cx,search.cy),anchor=wildAnchor(search.cx,search.cy);
    let creatures:ReturnType<typeof wildView>[]=[];
    if(anchor){const [w,c]=await Promise.all([tx.get(wildRef(anchor)),tx.get(cityCell(anchor))]);if(!c.exists)creatures=[wildView(anchor,checkWildLease(w.data(),anchor),now,allianceIdentity(uid))];}
-   return {...view,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
+   const [contestIndex,member]=await Promise.all([readContestIndex(tx,search.cx,search.cy),charterMembership(tx,uid)]);
+   const ownContest=member?await readContestLock(tx,member.tag):null;
+   for(const mark of Object.values(contestIndex.board.items)){const plot=land.board.plots[tileKey(mark.x,mark.y)];if(!plot||plot.tag!==mark.holder||plot.flagLevel!==0)throw Error('CONTEST_INDEX_INTEGRITY');}
+   return {...view,contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
   });
  }catch(e){return worldFailure(e);}
 });
@@ -202,8 +206,8 @@ export const previewGameAction=onCall(options,async request=>{
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now);if(old.revision!==data.expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
-  if(worldFieldAction(action)||seatAction(action.type)||fundAction(action.type)){
-   const next=fundAction(action.type)?await planFundAction(tx,uid,state,action,'preview-field-operation',now,old.revision):seatAction(action.type)?await planSeatAction(tx,uid,state,action,'preview-field-operation',now,old.revision):await planFieldAction(tx,uid,state,action,'preview-field-operation',now,old.revision);
+  if(worldFieldAction(action)||seatAction(action.type)||fundAction(action.type)||contestAction(action.type)){
+   const next=contestAction(action.type)?await planContestAction(tx,uid,state,action,'preview-field-operation',now,old.revision):fundAction(action.type)?await planFundAction(tx,uid,state,action,'preview-field-operation',now,old.revision):seatAction(action.type)?await planSeatAction(tx,uid,state,action,'preview-field-operation',now,old.revision):await planFieldAction(tx,uid,state,action,'preview-field-operation',now,old.revision);
    return {serverTimeMs:now,revision:old.revision,balanceDelta:Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.state.resources[k as keyof State['resources']]-state.resources[k as keyof State['resources']]])),itemDelta:{},heroShardDelta:{},job:null,expedition:null,fieldAction:next.view,projected:derived(withRealm(next.state,plan.ledger.points),now)};
   }
   requireVisibleResource(action);
@@ -399,7 +403,7 @@ export const allianceAction=onCall(options,async request=>{
   if(c.target!==null&&c.type==='APPROVE'&&(await tx.get(realmRef().collection('departedResidents').doc(c.target))).exists)throw Error('KINGDOM_RESIDENT_DEPARTED');
   const now=Date.now(),oldLink=allianceLink(l),oldTarget=targetDoc?allianceLink(targetDoc):undefined;
   const result=transition(g.exists?g.data() as Guild:undefined,id,oldLink,oldTarget,c,now);
-  if(c.type==='CLOSE'){const land=checkAllianceLand((await tx.get(allianceLandRef(c.tag))).data(),c.tag);if(land.plots.length)throw Error('LAND_RELEASE_BEFORE_CLOSE');}
+  if(c.type==='CLOSE'){if(await readContestLock(tx,c.tag))throw Error('LAND_CONTEST_LOCKED');const land=checkAllianceLand((await tx.get(allianceLandRef(c.tag))).data(),c.tag);if(land.plots.length)throw Error('LAND_RELEASE_BEFORE_CLOSE');}
   tx.set(gref,result.guild);if(result.actorLink.tag!==oldLink.tag)tx.set(lref,result.actorLink);if(target&&result.targetLink&&result.targetLink.tag!==oldTarget?.tag)tx.set(target,result.targetLink);
   tx.create(receipt,{key,realm:currentRealm(),revision:result.guild.revision,createdAtMs:now});return {tag:c.tag,acceptedRevision:result.guild.revision,replayed:false};
  });}catch(e){return allianceFailure(e);}
@@ -946,6 +950,7 @@ async function planFieldAction(tx:Transaction,uid:string,settled:State,a:Action,
  const ctx=await fieldTile(tx,uid,state,p,now),writes:{ref:DocumentReference;value:DocumentData}[]=[];
  let view:object;
  if(landAction(a.type)){
+  if(ctx.member&&await readContestLock(tx,ctx.member.tag))throw Error('LAND_CONTEST_LOCKED');
   if(a.landRevision!==ctx.land.board.revision)throw new HttpsError('aborted','LAND_REVISION_CONFLICT');
   if(ctx.own){
    const boards=new Map<string,LandBoard>([[chunkKey(Math.floor(p.x/32),Math.floor(p.y/32)),ctx.land.board]]);
@@ -985,8 +990,16 @@ export const getWorldTile=onCall(options,async request=>{
   const now=Date.now(),old=readPlayer(doc,now),s=settle(old,now),ctx=await fieldTile(tx,uid,s,p,now);
   const blockers=moveBlockers(s,false,false,now,'RELOCATE');
   if(ctx.kind!=='EMPTY')blockers.push('KINGDOM_CELL_OCCUPIED');
-  const landOptions=LAND_ACTIONS.map(type=>landQuote(s,ctx.member?.member.role??null,ctx.own,ctx.land.board,p,ctx.cell.exists,type));
-  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null};
+  const ownContest=ctx.member?await readContestLock(tx,ctx.member.tag):null;
+  const landOptions=LAND_ACTIONS.map(type=>{const q=landQuote(s,ctx.member?.member.role??null,ctx.own,ctx.land.board,p,ctx.cell.exists,type);return ownContest?{...q,eligible:false,blockers:[...q.blockers,'LAND_CONTEST_LOCKED']}:q;});
+  const [contestDoc,historyDoc]=await Promise.all([tx.get(contestRef(p)),tx.get(contestHistoryRef(p))]);
+  const contest=checkContest(contestDoc.data(),p),contestHistory=checkContestHistory(historyDoc.data()),viewer=allianceIdentity(uid);
+  const rival=ctx.plot&&ctx.plot.tag!==ctx.member?.tag?checkAllianceLand((await tx.get(allianceLandRef(ctx.plot.tag))).data(),ctx.plot.tag):null,
+    rivalLock=rival?await readContestLock(tx,rival.tag):null;
+  const challengeOptions=ctx.plot?[1,2,3].map(slot=>openContestQuote(s,ctx.member?.member.role??null,ctx.own,rival,p,ctx.plot,contest,ownContest,rivalLock,now,slot)):[];
+  const joinOptions=contest&&contest.resolvedAtMs===null?[1,2,3].map(slot=>joinContestQuote(s,contest,ctx.member?.tag??null,viewer,slot,now)):[];
+
+  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null};
  });}catch(e){return rethrow(e);}
 });
 
@@ -1002,6 +1015,7 @@ async function verifiedSeatLand(tx:Transaction,tag:string){
   if(!boards.has(chunk))boards.set(chunk,(await readLand(tx,cx,cy)).board);
   const plot=boards.get(chunk)!.plots[key];if(!plot||plot.tag!==tag||plot.flagLevel!==(key===land.flag?land.level:0))throw Error('LAND_INTEGRITY');
  }
+ for(const board of boards.values())for(const [key,plot] of Object.entries(board.plots))if(plot.tag===tag&&!land.plots.includes(key))throw Error('LAND_INTEGRITY');
  return land;
 }
 async function seatMembership(tx:Transaction,uid:string):Promise<SeatMembership>{
@@ -1062,4 +1076,53 @@ async function planFundAction(tx:Transaction,uid:string,settled:State,a:Action,i
  if(result.grant)grantGift(state,{resources:result.grant,items:{}});
  state.revision=rev+1;recordTreasury(state,prior,id,type,'seat-fund:'+region+':'+week,now);assertPlayerIntegrity(state);
  return {state,writes:[{ref,value:result.fund}],view:{type,region,week,grant:result.grant}};
+}
+
+function contestRef(p:Point){return realmRef().collection('landContests').doc(tileKey(p.x,p.y));}
+function contestHistoryRef(p:Point){return realmRef().collection('landContestHistory').doc(tileKey(p.x,p.y));}
+function contestLockRef(tag:string){return allianceRef(tag).collection('territory').doc('contestLock');}
+async function readContestLock(tx:Transaction,tag:string){return checkLock((await tx.get(contestLockRef(tag))).data(),tag);}
+function contestIndexRef(cx:number,cy:number){return realmRef().collection('chunks').doc(chunkKey(cx,cy)).collection('land').doc('contests');}
+async function readContestIndex(tx:Transaction,cx:number,cy:number){const ref=contestIndexRef(cx,cy),doc=await tx.get(ref);return {ref,board:checkContestIndex(doc.data(),cx,cy)};}
+async function readContestGuild(tx:Transaction,tag:string){
+ const d=await tx.get(allianceRef(tag));if(!d.exists||checkGuild(d.data() as Guild,tag).closed)throw Error('CONTEST_GUILD_INTEGRITY');
+ return verifiedSeatLand(tx,tag);
+}
+async function activeContestContext(tx:Transaction,c:Contest,plot:Plot|null){
+ const [challenger,holder,aLock,bLock]=await Promise.all([readContestGuild(tx,c.challenger),readContestGuild(tx,c.holder),readContestLock(tx,c.challenger),readContestLock(tx,c.holder)]);
+ lockMatches(aLock,c,'CHALLENGER');lockMatches(bLock,c,'HOLDER');
+ if(challenger.revision!==c.challengerRevision||holder.revision!==c.holderRevision||holder.level!==c.holderFlagLevel||(plot?.development??0)!==c.holderDevelopment||topology(challenger,holder,c,plot).length)throw Error('CONTEST_LAND_INTEGRITY');
+ return {challenger,holder};
+}
+async function planContestAction(tx:Transaction,uid:string,settled:State,a:Action,id:string,now:number,rev:number){
+ const p={x:a.x as number,y:a.y as number},state=structuredClone(settled),prior={...settled.resources},key=tileKey(p.x,p.y),actor=allianceIdentity(uid);
+ const cx=Math.floor(p.x/32),cy=Math.floor(p.y/32),ref=contestRef(p);
+ const [ctx,doc,index]=await Promise.all([fieldTile(tx,uid,state,p,now),tx.get(ref),readContestIndex(tx,cx,cy)]);
+ const old=checkContest(doc.data(),p);
+ if(a.contestRevision!==(old?.revision??0)||a.landRevision!==ctx.land.board.revision)throw new HttpsError('aborted','CONTEST_REVISION_CONFLICT');
+ const writes:{ref:DocumentReference;value:DocumentData|null}[]=[];let next:Contest;
+ if(a.type==='OPEN_LAND_CONTEST'){
+  if(!ctx.member||!ctx.plot||!ctx.own||ctx.plot.tag===ctx.member.tag)throw Error('CONTEST_RIVAL_REQUIRED');
+  const [challenger,holder,challengerLock,holderLock]=await Promise.all([readContestGuild(tx,ctx.member.tag),readContestGuild(tx,ctx.plot.tag),readContestLock(tx,ctx.member.tag),readContestLock(tx,ctx.plot.tag)]);
+  const identity=createHash('sha256').update('land-contest:'+currentRealm()+':'+uid+':'+id).digest('hex');
+  next=openContest(state,ctx.member.member.role,challenger,holder,p,ctx.plot,old,challengerLock,holderLock,now,a.slot as number,actor,identity);
+  writes.push({ref:contestLockRef(next.challenger),value:lockFor(next,'CHALLENGER')},{ref:contestLockRef(next.holder),value:lockFor(next,'HOLDER')},{ref:index.ref,value:indexTransition(index.board,next,true)});
+ }else{
+  if(!old||old.resolvedAtMs!==null)throw Error('CONTEST_NOT_OPEN');
+  const {challenger,holder}=await activeContestContext(tx,old,ctx.plot);
+  const mark=index.board.items[key];if(!mark||mark.id!==old.id||mark.challenger!==old.challenger||mark.holder!==old.holder||mark.endsAtMs!==old.endsAtMs)throw Error('CONTEST_INDEX_INTEGRITY');
+  if(a.type==='JOIN_LAND_CONTEST')next=joinContest(state,old,ctx.member?.tag??null,actor,a.slot as number,now);
+  else{
+   const result=resolveContest(old,challenger,holder,ctx.land.board,now);next=result.contest;
+   const archive=realmRef().collection('landContestArchive').doc(next.id);
+   const historyRef=contestHistoryRef(p),[archiveDoc,historyDoc]=await Promise.all([tx.get(archive),tx.get(historyRef)]);
+   if(archiveDoc.exists)throw Error('CONTEST_ARCHIVE_INTEGRITY');
+   writes.push({ref:historyRef,value:appendContestHistory(checkContestHistory(historyDoc.data()),next)});
+   writes.push({ref:archive,value:next},{ref:contestLockRef(next.challenger),value:null},{ref:contestLockRef(next.holder),value:null},{ref:index.ref,value:indexTransition(index.board,next,false)});
+   if(result.changed)writes.push({ref:ctx.land.ref,value:result.board},{ref:allianceLandRef(next.challenger),value:result.challenger},{ref:allianceLandRef(next.holder),value:result.holder});
+  }
+ }
+ writes.push({ref,value:next});
+ state.revision=rev+1;recordTreasury(state,prior,id,a.type,key,now);assertPlayerIntegrity(state);
+ return {state,writes,view:{type:a.type,contest:contestView(next,now,actor),duty:state.landDuty??null}};
 }

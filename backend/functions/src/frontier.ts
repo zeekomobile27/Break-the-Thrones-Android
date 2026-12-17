@@ -1,3 +1,4 @@
+import {dutyBusy} from './landContests';
 import {wildlifeBusy} from './wildlife';
 // Original fictional regional commissions. Fixed game points, no random or paid entry.
 import type {State,Job,Resources} from './engine';
@@ -61,7 +62,7 @@ function choices(s:State,region:number,tier:number,slot:number,now:number,n:Reso
  if(a.active)blockers.push('FRONTIER_ACTIVE');
  if(now<a.retryAtMs)blockers.push('FRONTIER_COOLDOWN');
  if(!f.ready||!f.hero||f.count<d.units)blockers.push('FORMATION_NOT_READY');
- if(adventureState(s).active.some(j=>j.slot===slot||j.hero===f.hero)||trialBusyLocal(s,slot,f.hero)||wildlifeBusy(s,slot,f.hero))blockers.push('FORMATION_OR_HERO_AWAY');
+ if(adventureState(s).active.some(j=>j.slot===slot||j.hero===f.hero)||trialBusyLocal(s,slot,f.hero)||wildlifeBusy(s,slot,f.hero)||dutyBusy(s,slot,f.hero))blockers.push('FORMATION_OR_HERO_AWAY');
  if(keys.some(k=>s.resources[k]<d.cost[k]))blockers.push('INSUFFICIENT_RESOURCES');
  return {slot,count:f.count,hero:f.hero,...t,expected:t.score>=d.score?'SUCCESS':'RETRY',eligible:blockers.length===0,blockers};
 }

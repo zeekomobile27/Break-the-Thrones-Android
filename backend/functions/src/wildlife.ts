@@ -1,3 +1,4 @@
+import {dutyBusy} from './landContests';
 // Abstract fictional encounters; all outcomes are deterministic and server-authoritative.
 import type {State,Resources} from './engine';
 import {validKingdom} from './kingdoms';
@@ -43,7 +44,7 @@ export function wildlifeQuote(s:State,p:Point,l:WildLease,now:number,slot:number
  if(a.active)blockers.push('WILD_ACTIVE');
  if(a.day===Math.floor(now/86400000)&&a.attempts>=WILD_LIMIT)blockers.push('WILD_DAILY_LIMIT');
  if(!f.ready||!f.hero||f.count<d.units||score<d.score)blockers.push('FORMATION_NOT_READY');
- if(adventureState(s).active.some(j=>j.slot===slot||j.hero===f.hero)||trials(s).active?.slot===slot||trials(s).active?.hero===f.hero||frontier(s).active?.slot===slot||frontier(s).active?.hero===f.hero)blockers.push('FORMATION_OR_HERO_AWAY');
+ if(adventureState(s).active.some(j=>j.slot===slot||j.hero===f.hero)||trials(s).active?.slot===slot||trials(s).active?.hero===f.hero||frontier(s).active?.slot===slot||frontier(s).active?.hero===f.hero||dutyBusy(s,slot,f.hero))blockers.push('FORMATION_OR_HERO_AWAY');
  if((['wheat','iron','gold'] as const).some(k=>s.resources[k]<d.cost[k]))blockers.push('INSUFFICIENT_RESOURCES');
  const durationMs=d.workMs+Math.max(1,s.home?distance(s.home,p):WILD_RANGE)*20000;
  return {slot,hero:f.hero,score,heroPower,count:f.count,requiredScore:d.score,requiredUnits:d.units,cost:d.cost,reward:d.reward,durationMs,eligible:blockers.length===0,blockers};
