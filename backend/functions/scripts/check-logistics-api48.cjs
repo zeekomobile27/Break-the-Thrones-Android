@@ -31,7 +31,7 @@ const L=require('../lib/logistics'),E=require('../lib/engine');
  // Trusted mature fixture only for progressing timers in the transaction harness.
  const fixture=clone(docs.get('demoPlayers/a'));fixture.buildings.CASTLE=22;fixture.heritage={CARAVANSERAI:4};fixture.resources={wheat:1e8,iron:1e8,gold:1e8};docs.set('demoPlayers/a',fixture);
  let state=await call('a','syncState');
- const candidates=[];for(let y=Math.max(0,cy-2);y<=Math.min(31,cy+2);y++)for(let x=Math.max(0,cx-2);x<=Math.min(31,cx+2);x++)for(const n of w.nodes(x,y))if(w.expeditionQuote(h,n.id)&&L.regionAt(n.x,n.y)===region)candidates.push(n);
+ const candidates=[];for(let y=Math.max(0,cy-2);y<=Math.min(31,cy+2);y++)for(let x=Math.max(0,cx-2);x<=Math.min(31,cx+2);x++)for(const n of w.visibleNodes(x,y))if(w.expeditionQuote(h,n.id)&&L.regionAt(n.x,n.y)===region)candidates.push(n);
  const targets=['wheat','iron','gold'].map(k=>candidates.find(n=>n.resource===k));assert(targets.every(Boolean));
  for(const n of targets){
   const action={type:'EXPLORE_CARAVAN',nodeId:n.id,mode:'ROYAL'},op=randomUUID();const q=await call('a','previewGameAction',{expectedRevision:state.state.revision,action});

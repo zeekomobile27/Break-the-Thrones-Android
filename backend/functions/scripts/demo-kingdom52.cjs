@@ -12,7 +12,7 @@ async function account(){const a=await post('http://127.0.0.1:9099/identitytoolk
  const dest=k.kingdoms.find(r=>r.id!==realm&&r.available);if(dest)await assert.rejects(a.call('previewGameAction',{expectedRevision:joined.state.revision,action:{type:'TRANSFER_KINGDOM',destination:dest.id}}),e=>e.status==='FAILED_PRECONDITION');
  const cx=Math.floor(home.x/32),cy=Math.floor(home.y/32),sector=await a.call('getSector',{cx,cy,after:null});assert.equal(sector.realm,realm);
  let target;outer:for(let y=sector.bounds.minY;y<=sector.bounds.maxY;y++)for(let x=sector.bounds.minX;x<=sector.bounds.maxX;x++){
-  if(!w.reserved(x,y)&&!sector.castles.some(p=>p.x===x&&p.y===y)){target={x,y};break outer;}
+  if(!require('../lib/worldLand').protectedLand(x,y)&&!sector.castles.some(p=>p.x===x&&p.y===y)){target={x,y};break outer;}
  }
  assert(target);const action={type:'RELOCATE_CITY',...target},req={expectedRevision:joined.state.revision,action,operationId:randomUUID()};
  const quote=await a.call('previewGameAction',{expectedRevision:joined.state.revision,action});assert.equal(quote.kingdomMove.to,realm);
