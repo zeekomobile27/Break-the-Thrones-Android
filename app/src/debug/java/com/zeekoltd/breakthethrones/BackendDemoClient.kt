@@ -108,6 +108,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null) {
     @Synchronized fun requestAllianceHelp(jobId: String): JSONObject = enqueue("requestAllianceHelp", JSONObject().put("jobId", jobId))
     @Synchronized fun giveAllianceHelp(ownerId: String, jobId: String): JSONObject =
         enqueue("giveAllianceHelp", JSONObject().put("ownerId", ownerId).put("jobId", jobId))
+    @Synchronized fun royalEvents(): JSONObject = call("getRoyalEvents", JSONObject())
     @Synchronized fun province(region: Int): JSONObject = call("getProvince", JSONObject().put("region", region))
     private fun provinceRequest(command: JSONObject, revision: Long, provinceRevision: Long) = JSONObject()
         .put("command", JSONObject(command.toString())).put("expectedRevision", revision).put("expectedProvinceRevision", provinceRevision)
@@ -145,7 +146,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null) {
         current = Snapshot(JSONObject(state.toString()), result.getLong("serverTimeMs"), SystemClock.elapsedRealtime(), JSONObject(result.getJSONObject("derived").toString()))
     }
     private fun call(name: String, data: JSONObject): JSONObject {
-        check(name in setOf("syncState", "getCatalog", "joinWorld", "getSector", "previewGameAction", "gameAction", "getPalace", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp", "getProvince", "previewProvinceAction", "provinceAction"))
+        check(name in setOf("syncState", "getCatalog", "joinWorld", "getSector", "previewGameAction", "gameAction", "getPalace", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp", "getRoyalEvents", "getProvince", "previewProvinceAction", "provinceAction"))
         val url = "http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name"
         val body = JSONObject().put("data", data)
         return try { post(url, body, requireNotNull(token)).getJSONObject("result") }
