@@ -55,6 +55,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var showTripHistory = false
     private var kingdomSection = 0
     private var workSection = 0
+    private var logisticsRegion: Int? = null
     private var armySection=0
     private var armyTroop="INFANTRY"
     private var armyHero=1
@@ -172,6 +173,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "ALLIANCE_HELP_LIMIT" -> t("بلغ العمل حد المساعدات.", "Help limit reached.")
             reason.startsWith("PROVINCE_") -> t("تعذر اعتماد العمل الإقليمي. حدّث اللوحة وتحقق من الشروط.","Regional work could not be accepted. Refresh and check requirements.")
             reason == "WORLD_CELL_INTEGRITY" -> t("سجل الموقع غير سليم. لم يُعد تخصيص القلعة أو تعديل حفظك.", "World location record is inconsistent. Your castle and save were not reset.")
+            reason == "LOGISTICS_REQUIREMENTS" -> t("شروط محطة القوافل غير مكتملة.","Station requirements are not met.")
             reason == "NODE_UNAVAILABLE" -> t("الموقع خارج نطاق القافلة.", "Site is outside caravan range.")
             reason == "EXPEDITION_ACTIVE" -> t("جميع خانات القوافل مشغولة.", "All caravan slots are occupied.")
             reason == "EXPEDITION_SITE_BUSY" -> t("لديك قافلة في هذا الموقع.", "Your caravan already occupies this site.")
@@ -714,12 +716,14 @@ class SharedAllianceActivity : AppCompatActivity() {
         val service=row(body)
         button(service,t("التجارة","Trade"),selected=workSection==4){workSection=4;render()}
         button(service,t("العمليات","Operations"),selected=workSection==5){workSection=5;render()}
+        button(service,t("الإمداد","Logistics"),selected=workSection==6){workSection=6;render()}
+        if(workSection==6){logisticsBoard(snap);return}
         if(workSection==3){militaryBoard(snap);return}
         if(workSection==4){civicBoard(snap);return}
         if(workSection==5){operationBoard(snap);return}
         for (j in jobs) {
-            val b = card(body, buildingName(j.optString("target")), R.drawable.btt_art_operations, deadline = j.optLong("endsAtMs"))
-            button(b, t("لوحة المساعدة", "Help board")) { tab = 3; render() }
+            val b = card(body, if(j.optString("kind")=="LOGISTICS")ProvincePresentation.region(j.optInt("target")) else buildingName(j.optString("target")), R.drawable.btt_art_operations, deadline = j.optLong("endsAtMs"))
+            if(j.optString("kind")=="LOGISTICS")button(b,t("إدارة المحطة","Manage station")){logisticsRegion=j.optInt("target");workSection=6;render()} else button(b, t("لوحة المساعدة", "Help board")) { tab = 3; render() }
         }
         if(workSection!=0){advancedWorks(snap,workSection==1);return}
         val buildings = snap.state.getJSONObject("buildings")
@@ -1213,7 +1217,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(jobs.isEmpty())line(head,t("لا توجد أعمال جارية.","No active jobs."))
         for(j in jobs){
             val k=j.getString("kind");val id=j.getString("id");val target=j.getString("target")
-            val title=when(k){"BANNER_TRIAL"->trialName(target);"ROYAL_JOURNEY"->expeditionSite(target);"CIVIC_DELIVERY"->civicTitle(target);"HERO"->heroTitle(target.toInt());"WEAPON"->gearName(target.toInt());"TRAIN","PROMOTE","HEAL"->soldierName(target.substringBefore(':'))+" T"+target.substringAfter(':');"EXPLORE"->t("قافلة موارد","Resource caravan");else->buildingName(target)}
+            val title=when(k){"LOGISTICS"->ProvincePresentation.region(target.toIntOrNull() ?: 0);"BANNER_TRIAL"->trialName(target);"ROYAL_JOURNEY"->expeditionSite(target);"CIVIC_DELIVERY"->civicTitle(target);"HERO"->heroTitle(target.toInt());"WEAPON"->gearName(target.toInt());"TRAIN","PROMOTE","HEAL"->soldierName(target.substringBefore(':'))+" T"+target.substringAfter(':');"EXPLORE"->t("قافلة موارد","Resource caravan");else->buildingName(target)}
             val b=card(body,title,R.drawable.btt_art_operations,deadline=j.getLong("endsAtMs"))
             val options=objects(snap.derived.optJSONObject("speedupOptions"),id)
             if(options.isNotEmpty())button(b,t("تسريع مناسب","Eligible speedup")){chooseArmy(title,options.map{itemName(it.getString("item"))+" × "+it.getInt("count")}){i->quote(forceAction("SPEEDUP","jobId" to id,"item" to options[i].getString("item")),title)}}
@@ -1296,6 +1300,43 @@ class SharedAllianceActivity : AppCompatActivity() {
         }}
         dialog.show()
     }
+    private fun logisticsBoard(snap: StrategySnapshot){
+        val data=snap.derived.optJSONObject("logistics") ?: return
+        if(!data.optBoolean("joined")){
+            button(body,t("انضم إلى العالم أولًا","Join world first")){tab=6;refresh()}
+            return
+        }
+        val regions=objects(data,"regions")
+        val index=(logisticsRegion ?: data.optInt("homeRegion")).coerceIn(0,15)
+        val r=regions.getOrNull(index) ?: return
+        val head=card(body,t("شبكة الإمداد الإقليمية","Regional logistics"),R.drawable.btt_art_caravan,t("مدى القوافل","Caravan range")+" "+data.optInt("range"))
+        line(head,t("كل مستوى لمحطة القلعة يضيف 24 وحدة مدى، وكل طريق مستلم يخفض السير 2%.","Each home station level adds 24 range; each claimed home road reduces travel 2%."))
+        line(head,t("خفض زمن الطرق","Road travel reduction")+" "+(data.optInt("roadLevels")*2)+"%")
+        button(head,t("اختيار الإقليم","Choose province")){chooseArmy(t("محطات الأقاليم","Regional stations"),regions.map{ProvincePresentation.region(it.optInt("region"))+" • "+it.optInt("level")+"/4"+(if(it.optBoolean("reachable")) "" else " • "+t("بعيد","Distant"))}){i->logisticsRegion=i;render()}}
+        button(head,t("إقليم القلعة","Home province")){logisticsRegion=data.optInt("homeRegion");render()}
+        val j=r.optJSONObject("job")
+        val c=card(body,ProvincePresentation.region(index),R.drawable.btt_art_caravan,t("المستوى","Level")+" "+r.optInt("level")+"/4",j?.optLong("endsAtMs"))
+        meter(c,r.optLong("level"),4L)
+        if(!r.optBoolean("reachable"))line(c,t("خارج المدى الجغرافي الحالي","Outside current geographic range"))
+        line(c,t("خفض زمن السير","Travel reduction")+" "+r.optInt("travelReduction")+"% • "+t("زيادة الحمولة","Cargo bonus")+" "+r.optInt("cargoBonus")+"%")
+        for(k in resourcesList)line(c,resource(k)+" • "+t("رحلات","Trips")+" "+r.getJSONObject("trips").optLong(k)+" • "+t("حمولة مستلمة","Delivered")+" "+r.getJSONObject("delivered").optLong(k))
+        val q=r.optJSONObject("next")
+        if(q!=null){
+            val b=card(body,t("ترقية المحطة","Station upgrade")+" "+q.optInt("level"),R.drawable.btt_art_project)
+            val checks=listOf(Triple(t("القلعة","Castle"),snap.state.getJSONObject("buildings").optLong("CASTLE"),q.optLong("castle")),
+                Triple(t("خان القوافل","Caravanserai"),snap.state.optJSONObject("heritage")?.optLong("CARAVANSERAI") ?: 0L,q.optLong("inn")),
+                Triple(t("رحلات مكتملة بحمولة","Completed loaded trips"),r.optLong("totalTrips"),q.optLong("trips")),
+                Triple(t("أنواع الموارد","Resource types"),r.optLong("types"),q.optLong("types")),
+                Triple(t("إجمالي الحمولة المستلمة","Total delivered"),r.optLong("totalDelivered"),q.optLong("delivered")))
+            for((label,value,required) in checks){line(b,label+" "+value+"/"+required);if(required>0L)meter(b,value,required)}
+            line(b,amounts(q.optJSONObject("cost")));line(b,t("مدة الإنشاء","Construction time")+" "+duration(q.optLong("durationMs")))
+            if(q.optBoolean("busy"))line(b,t("توجد محطة قيد الإنشاء","A station is under construction"))
+            if(!q.optBoolean("affordable"))line(b,t("الموارد غير كافية","Insufficient resources"))
+            button(b,t("معاينة الترقية","Preview upgrade"),q.optBoolean("eligible")){quote(forceAction("UPGRADE_LOGISTICS_STATION","region" to index),ProvincePresentation.region(index))}
+        }
+        if(j!=null)button(c,t("إدارة البناء","Manage construction")){workSection=5;render()}
+    }
+
     private fun worldBoard() {
         val snap=profile ?: return
         val home=snap.state.optJSONObject("home")
@@ -1315,6 +1356,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val summary=card(body,t("العالم المشترك","Shared world"),R.drawable.btt_art_world,
             t("موقعك", "Your castle")+" • "+coordinateText(home.getInt("x"),home.getInt("y")))
         line(summary,t("القطاع","Sector")+" $cx, $cy • "+coordinateText(current.bounds.minX.toInt(),current.bounds.minY.toInt())+" – "+coordinateText(current.bounds.maxX.toInt(),current.bounds.maxY.toInt()))
+        button(summary,t("شبكة الإمداد","Logistics network")){tab=4;workSection=6;render()}
         line(summary,t("خانات القوافل","Caravan slots")+": "+fleet.getInt("active")+"/"+fleet.getInt("capacity"))
         line(summary,amounts(json.getJSONObject("balance")))
         line(summary,t("الرصيد المتوقع بعد التسوية؛ حدّث الحالة لاعتماده.","Projected balance; refresh to settle."))
