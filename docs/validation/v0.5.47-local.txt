@@ -1,0 +1,14 @@
+v0.5.47 — 2026-12-17 (Asia/Riyadh)
+npm run build: PASS; npm run check:alliance-charters: 329 PASS groups (322 preceding + 7 extended new groups).
+PASS alliance charters: all five routes, 15 stages, exact Monday/window cutoffs, two-component requirements, distinct contributors, adaptive targets, single claims
+PASS alliance charters: membership generation invalidates same-millisecond leave/rejoin; legacy members supported
+PASS alliance charters: verified completion, offline bundle parity, malformed progress rejected
+PASS alliance charter API: authenticated staff, project gate, zero-write preview, duplicate opening replay, three genuine cities and collective thresholds
+PASS alliance charter API: cross-alliance enrollment denied, former member reward preserved, payout replay safe, outsider privacy
+PASS alliance charter API: atomic old-week report, 11 persistent tickets, bounded pagination, late reward and treasury integration
+PASS alliance charter API: corrupt aggregate, authentication and emulator-only gate
+New suites also assert adaptive prestige crossing, no repeat award, higher route prestige gate, legacy/same-time membership generation, permanent honors and tamper rejection.
+Kotlin literal/else regression scanner: PASS (59 files; not compiler).
+Android bridge report parser: PASS (synthetic logs; not instrumentation).
+Actual Android APK, Android instrumentation, Firebase emulators and phone unavailable in local environment. CI workflow includes new emulator and instrumentation contract.
+No change to production guard, application ID, Gradle, camera, image assets, or Firestore rules.
