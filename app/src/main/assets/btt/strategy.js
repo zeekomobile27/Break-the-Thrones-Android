@@ -71,7 +71,7 @@ function moveBlockers(s, member, palaceEnrolled, now, kind) {
     const r = residence(s, now), out = [];
     if (!s.home)
         out.push('JOIN_WORLD_REQUIRED');
-    if (s.jobs.length || s.frontier?.active || s.trials?.active || (s.extraExpeditions?.length ?? 0) || s.expedition)
+    if (s.jobs.length || s.wildlife?.active || s.frontier?.active || s.trials?.active || (s.extraExpeditions?.length ?? 0) || s.expedition)
         out.push('KINGDOM_ACTIVE_WORK');
     if (kind === 'TRANSFER') {
         if (s.buildings.CASTLE !== exports.FREE_TRANSFER_LEVEL || r.freeUsed)
@@ -116,6 +116,609 @@ function detachRegional(s) {
     return { ...bound, ...journeys };
 }
 function kingdomCatalog() { return { kingdoms: exports.KINGDOMS, regionsPerKingdom: 16, freeTransferCastle: exports.FREE_TRANSFER_LEVEL, freeTransferUses: 1, relocationCooldownMs: exports.RELOCATION_COOLDOWN, paidTransferEnabled: false }; }
+
+},
+"./wildlifeMap":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.WILD_RANGE = exports.WILD_LIMIT = exports.WILD_GRACE_MS = exports.WILD_LEVELS = exports.WILD_TYPES = void 0;
+exports.wildAnchor = wildAnchor;
+exports.wildAnchorAt = wildAnchorAt;
+exports.wildTier = wildTier;
+// Fictional historical wildlife sites. Static anchors, dynamic leases per kingdom.
+const world_1 = require("./world");
+exports.WILD_TYPES = ['WOLF', 'BOAR', 'BEAR'];
+exports.WILD_LEVELS = [
+    { level: 1, type: 'WOLF', castle: 3, score: 120, units: 20, workMs: 120000, respawnMs: 300000, cost: { wheat: 100, iron: 20, gold: 0 }, reward: { wheat: 240, iron: 100, gold: 60 } },
+    { level: 2, type: 'BOAR', castle: 7, score: 650, units: 100, workMs: 240000, respawnMs: 600000, cost: { wheat: 300, iron: 100, gold: 0 }, reward: { wheat: 650, iron: 280, gold: 180 } },
+    { level: 3, type: 'BEAR', castle: 12, score: 2500, units: 300, workMs: 480000, respawnMs: 900000, cost: { wheat: 800, iron: 350, gold: 0 }, reward: { wheat: 1600, iron: 850, gold: 500 } }
+];
+exports.WILD_GRACE_MS = 600000, exports.WILD_LIMIT = 8, exports.WILD_RANGE = 64;
+function wildAnchor(cx, cy) {
+    if (!(0, world_1.validChunk)(cx) || !(0, world_1.validChunk)(cy) || (cx + cy * 2) % 4 !== 0)
+        return null;
+    const x = cx * 32 + (cx === 31 ? 7 : 19), y = cy * 32 + (cy === 31 ? 7 : 19);
+    const tier = exports.WILD_LEVELS[(Math.floor(cx / 4) + cy) % 3];
+    return { x, y, level: tier.level, type: tier.type };
+}
+function wildAnchorAt(x, y) { if (!(0, world_1.validCoord)(x) || !(0, world_1.validCoord)(y))
+    return null; const a = wildAnchor(Math.floor(x / 32), Math.floor(y / 32)); return a && a.x === x && a.y === y ? a : null; }
+function wildTier(p) { const a = wildAnchorAt(p.x, p.y); return a ? exports.WILD_LEVELS[a.level - 1] : undefined; }
+
+},
+"./wildlife":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.wildlifeAway = exports.emptyLease = void 0;
+exports.checkWildLease = checkWildLease;
+exports.wildPhase = wildPhase;
+exports.wildView = wildView;
+exports.wildlife = wildlife;
+exports.wildlifeBusy = wildlifeBusy;
+exports.wildlifeQuote = wildlifeQuote;
+exports.launchWild = launchWild;
+exports.expireWild = expireWild;
+exports.resolveWild = resolveWild;
+exports.checkWildState = checkWildState;
+const kingdoms_1 = require("./kingdoms");
+const world_1 = require("./world");
+const wildlifeMap_1 = require("./wildlifeMap");
+const formations_1 = require("./formations");
+const strategy_1 = require("./strategy");
+const adventures_1 = require("./adventures");
+const trials_1 = require("./trials");
+const frontier_1 = require("./frontier");
+const alliance_1 = require("./alliance");
+const fail = (why) => { throw Error('WILD_' + why); };
+const int = (x, min = 0, max = Number.MAX_SAFE_INTEGER) => typeof x === 'number' && Number.isSafeInteger(x) && x >= min && x <= max;
+const map = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+const exact = (x, keys) => map(x) && Object.keys(x).length === keys.length && keys.every(k => Object.hasOwn(x, k));
+const op = (x) => typeof x === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(x) && !/^__.*__$/.test(x);
+const sum = (u) => Object.values(u).reduce((a, b) => a + b, 0);
+function unitPower(u) { return Object.entries(u).reduce((a, [k, n]) => { const [t, l] = k.split(':'); return a + (0, strategy_1.troopStats)(t, Number(l)).power * n; }, 0); }
+const emptyLease = () => ({ revision: 0, owner: null, operation: null, readyAtMs: 0, expiresAtMs: 0, respawnAtMs: 0 });
+exports.emptyLease = emptyLease;
+function checkWildLease(raw, p) {
+    if (!(0, wildlifeMap_1.wildTier)(p))
+        return fail('INTEGRITY');
+    if (raw === undefined)
+        return (0, exports.emptyLease)();
+    const l = raw;
+    if (!exact(l, ['revision', 'owner', 'operation', 'readyAtMs', 'expiresAtMs', 'respawnAtMs']) || ![l.revision, l.readyAtMs, l.expiresAtMs, l.respawnAtMs].every(v => int(v)) ||
+        (l.owner === null ? l.operation !== null || l.readyAtMs !== 0 || l.expiresAtMs !== 0 : !(0, alliance_1.validId)(l.owner) || !op(l.operation) || l.readyAtMs === 0 || l.expiresAtMs !== l.readyAtMs + wildlifeMap_1.WILD_GRACE_MS || l.respawnAtMs !== 0) || l.revision === 0 && (l.owner !== null || l.respawnAtMs !== 0))
+        return fail('INTEGRITY');
+    return l;
+}
+function wildPhase(l, now) { return l.owner !== null && now < l.expiresAtMs ? 'ENGAGED' : now < l.respawnAtMs ? 'RESPAWNING' : 'AVAILABLE'; }
+function wildView(p, l, now, owner) { const a = (0, wildlifeMap_1.wildAnchorAt)(p.x, p.y); return { ...a, revision: l.revision, phase: wildPhase(l, now), nextAtMs: wildPhase(l, now) === 'ENGAGED' ? l.expiresAtMs : wildPhase(l, now) === 'RESPAWNING' ? l.respawnAtMs : null, mine: l.owner === owner && now < l.expiresAtMs }; }
+function wildlife(s, now = 0) { return s.wildlife ?? { day: Math.floor(now / 86400000), attempts: 0, completed: 0, history: [] }; }
+const wildlifeAway = (s) => sum(s.wildlife?.active?.units ?? {});
+exports.wildlifeAway = wildlifeAway;
+function wildlifeBusy(s, slot, hero) { const a = s.wildlife?.active; return !!a && (a.slot === slot || hero > 0 && a.hero === hero); }
+function wildlifeQuote(s, p, l, now, slot, occupied) {
+    const d = (0, wildlifeMap_1.wildTier)(p);
+    if (!d)
+        return fail('INVALID_SITE');
+    const a = wildlife(s, now), f = (0, formations_1.formationSummary)(s, slot), h = (0, strategy_1.heroStats)(s, f.hero), heroPower = h ? Math.floor((h.attack + h.defense + h.health / 10) / 5) + h.skill * 5 : 0;
+    const score = f.power + heroPower, blockers = [];
+    if (occupied)
+        blockers.push('WILD_SITE_OCCUPIED');
+    if (wildPhase(l, now) !== 'AVAILABLE')
+        blockers.push('WILD_NOT_AVAILABLE');
+    if (!s.home || (0, world_1.distance)(s.home, p) > wildlifeMap_1.WILD_RANGE)
+        blockers.push('WILD_RANGE');
+    if (s.buildings.CASTLE < d.castle)
+        blockers.push('CASTLE_LEVEL_REQUIRED');
+    if (a.active)
+        blockers.push('WILD_ACTIVE');
+    if (a.day === Math.floor(now / 86400000) && a.attempts >= wildlifeMap_1.WILD_LIMIT)
+        blockers.push('WILD_DAILY_LIMIT');
+    if (!f.ready || !f.hero || f.count < d.units || score < d.score)
+        blockers.push('FORMATION_NOT_READY');
+    if ((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || (0, trials_1.trials)(s).active?.slot === slot || (0, trials_1.trials)(s).active?.hero === f.hero || (0, frontier_1.frontier)(s).active?.slot === slot || (0, frontier_1.frontier)(s).active?.hero === f.hero)
+        blockers.push('FORMATION_OR_HERO_AWAY');
+    if (['wheat', 'iron', 'gold'].some(k => s.resources[k] < d.cost[k]))
+        blockers.push('INSUFFICIENT_RESOURCES');
+    const durationMs = d.workMs + Math.max(1, s.home ? (0, world_1.distance)(s.home, p) : wildlifeMap_1.WILD_RANGE) * 20000;
+    return { slot, hero: f.hero, score, heroPower, count: f.count, requiredScore: d.score, requiredUnits: d.units, cost: d.cost, reward: d.reward, durationMs, eligible: blockers.length === 0, blockers };
+}
+function launchWild(s, p, l, owner, id, slot, now, occupied) {
+    const q = wildlifeQuote(s, p, l, now, slot, occupied);
+    if (!q.eligible)
+        throw Error(q.blockers[0]);
+    const f = (0, formations_1.getFormation)(s, slot), units = { ...f.units }, a = wildlife(s, now), day = Math.floor(now / 86400000);
+    for (const [k, n] of Object.entries(units))
+        s.troops[k].available -= n;
+    for (const k of ['wheat', 'iron', 'gold'])
+        s.resources[k] -= q.cost[k];
+    const active = { ...p, id, realm: s.home.realm, slot, hero: f.hero, units, score: q.score, heroPower: q.heroPower, level: (0, wildlifeMap_1.wildTier)(p).level, startedAtMs: now, readyAtMs: now + q.durationMs, expiresAtMs: now + q.durationMs + wildlifeMap_1.WILD_GRACE_MS, spawnRevision: l.revision + 1 };
+    s.wildlife = { ...a, day, attempts: (a.day === day ? a.attempts : 0) + 1, active };
+    const lease = { revision: active.spawnRevision, owner, operation: id, readyAtMs: active.readyAtMs, expiresAtMs: active.expiresAtMs, respawnAtMs: 0 };
+    return { lease, active };
+}
+function release(s, status, now) {
+    const a = s.wildlife, t = a.active;
+    for (const [key, n] of Object.entries(t.units))
+        s.troops[key].available += n;
+    a.history = [...a.history, { x: t.x, y: t.y, realm: t.realm, id: t.id, level: t.level, atMs: now, status }].slice(-24);
+    if (status === 'COMPLETE')
+        a.completed++;
+    delete a.active;
+}
+function expireWild(s, now) { if (s.wildlife?.active && now >= s.wildlife.active.expiresAtMs) {
+    release(s, 'EXPIRED', s.wildlife.active.expiresAtMs);
+    return true;
+} return false; }
+function resolveWild(s, p, l, owner, jobId, now, cancel) {
+    const t = s.wildlife?.active;
+    if (!t || t.id !== jobId || t.x !== p.x || t.y !== p.y || t.realm !== s.home?.realm)
+        return fail('NO_ACTIVE');
+    const owns = l.owner === owner && l.operation === t.id && l.revision === t.spawnRevision && l.readyAtMs === t.readyAtMs && l.expiresAtMs === t.expiresAtMs;
+    if (!owns && now < t.expiresAtMs)
+        return fail('LEASE_INTEGRITY');
+    if (!cancel && now < t.readyAtMs)
+        return fail('NOT_READY');
+    if (cancel && !owns) {
+        release(s, 'EXPIRED', now);
+        return { lease: l, changed: false, reward: null };
+    }
+    if (now >= t.expiresAtMs) {
+        release(s, 'EXPIRED', now);
+        return { lease: l, changed: false, reward: null };
+    }
+    const d = (0, wildlifeMap_1.wildTier)(p);
+    release(s, cancel ? 'CANCELLED' : 'COMPLETE', now);
+    return { lease: { ...(0, exports.emptyLease)(), revision: l.revision + 1, respawnAtMs: cancel ? now + 60000 : now + d.respawnMs }, changed: true, reward: cancel ? null : { ...d.reward } };
+}
+function checkWildState(s) {
+    const a = s.wildlife;
+    if (a === undefined)
+        return;
+    if (!map(a) || Object.keys(a).some(k => !['day', 'attempts', 'completed', 'history', 'active'].includes(k)) || !int(a.day) || !int(a.attempts, 0, wildlifeMap_1.WILD_LIMIT) || !int(a.completed, 0, Number.MAX_SAFE_INTEGER - 1) || !Array.isArray(a.history) || a.history.length > 24)
+        return fail('INTEGRITY');
+    let last = 0;
+    const ids = new Set();
+    for (const h of a.history) {
+        if (!exact(h, ['id', 'realm', 'x', 'y', 'level', 'atMs', 'status']) || !op(h.id) || ids.has(h.id) || !(0, kingdoms_1.validKingdom)(h.realm) || (0, wildlifeMap_1.wildTier)(h)?.level !== h.level || !int(h.atMs, last) || !['COMPLETE', 'CANCELLED', 'EXPIRED'].includes(h.status))
+            return fail('INTEGRITY');
+        ids.add(h.id);
+        last = h.atMs;
+    }
+    if (a.completed < a.history.filter(h => h.status === 'COMPLETE').length)
+        return fail('INTEGRITY');
+    const t = a.active;
+    if (!t)
+        return;
+    if (!exact(t, ['id', 'realm', 'x', 'y', 'slot', 'hero', 'units', 'score', 'heroPower', 'level', 'startedAtMs', 'readyAtMs', 'expiresAtMs', 'spawnRevision']) || !s.home || t.realm !== s.home.realm || !op(t.id) || ids.has(t.id) || !int(t.slot, 1, 3) || !int(t.hero, 1, 10) || !s.heroes[String(t.hero)]?.unlocked || !map(t.units) || !Object.keys(t.units).length || Object.entries(t.units).some(([k, n]) => !/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) || !int(n, 1, 10000) || !s.troops[k]) || !int(t.startedAtMs, last) || !int(t.heroPower, 0, 100000) || !int(t.score) || !int(t.spawnRevision, 1) || a.attempts === 0 || a.day !== Math.floor(t.startedAtMs / 86400000))
+        return fail('INTEGRITY');
+    const d = (0, wildlifeMap_1.wildTier)(t);
+    if (!d || d.level !== t.level || s.buildings.CASTLE < d.castle || sum(t.units) < d.units || sum(t.units) > (0, formations_1.formationCapacity)(s) || t.score !== unitPower(t.units) + t.heroPower || t.score < d.score || (0, world_1.distance)(s.home, t) > wildlifeMap_1.WILD_RANGE || t.readyAtMs !== t.startedAtMs + d.workMs + Math.max(1, (0, world_1.distance)(s.home, t)) * 20000 || t.expiresAtMs !== t.readyAtMs + wildlifeMap_1.WILD_GRACE_MS || (0, adventures_1.adventureState)(s).active.some(j => j.slot === t.slot || j.hero === t.hero) || (0, trials_1.trials)(s).active?.slot === t.slot || (0, trials_1.trials)(s).active?.hero === t.hero || (0, frontier_1.frontier)(s).active?.slot === t.slot || (0, frontier_1.frontier)(s).active?.hero === t.hero)
+        return fail('INTEGRITY');
+}
+
+},
+"./worldLand":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.protectedLand = exports.emptyAllianceLand = exports.emptyLand = exports.landAction = exports.LAND_ACTIONS = exports.CLAIM_COST = exports.FLAG_TIERS = exports.LAND_CAP = void 0;
+exports.parseTile = parseTile;
+exports.checkLandBoard = checkLandBoard;
+exports.checkAllianceLand = checkAllianceLand;
+exports.landQuote = landQuote;
+exports.changeLand = changeLand;
+const alliance_1 = require("./alliance");
+const world_1 = require("./world");
+const wildlifeMap_1 = require("./wildlifeMap");
+const fail = (why) => { throw Error('LAND_' + why); };
+const int = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const map = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const exact = (v, keys) => map(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
+exports.LAND_CAP = [0, 8, 16, 32];
+exports.FLAG_TIERS = [{ level: 1, castle: 3, capacity: 8, cost: { wheat: 1200, iron: 800, gold: 200 } }, { level: 2, castle: 8, capacity: 16, cost: { wheat: 5000, iron: 3000, gold: 900 } }, { level: 3, castle: 15, capacity: 32, cost: { wheat: 14000, iron: 10000, gold: 3000 } }];
+exports.CLAIM_COST = { wheat: 250, iron: 150, gold: 25 };
+exports.LAND_ACTIONS = ['CLAIM_LAND', 'PLANT_FLAG', 'UPGRADE_FLAG', 'RELEASE_LAND'];
+const landAction = (v) => exports.LAND_ACTIONS.includes(v);
+exports.landAction = landAction;
+const emptyLand = () => ({ revision: 0, plots: {} });
+exports.emptyLand = emptyLand;
+const emptyAllianceLand = (tag) => ({ tag, revision: 0, plots: [], flag: null, level: 0 });
+exports.emptyAllianceLand = emptyAllianceLand;
+function parseTile(key) {
+    if (!/^\d{1,3}_\d{1,3}$/.test(key))
+        return fail('INTEGRITY');
+    const [x, y] = key.split('_').map(Number);
+    if (!(0, world_1.validCoord)(x) || !(0, world_1.validCoord)(y) || (0, world_1.tileKey)(x, y) !== key)
+        return fail('INTEGRITY');
+    return { x, y };
+}
+const protectedLand = (x, y) => (0, world_1.reserved)(x, y) || !!(0, wildlifeMap_1.wildAnchorAt)(x, y);
+exports.protectedLand = protectedLand;
+function checkLandBoard(raw, cx, cy) {
+    if (raw === undefined)
+        return (0, exports.emptyLand)();
+    const b = raw;
+    if (!exact(b, ['revision', 'plots']) || !int(b.revision) || !map(b.plots) || Object.keys(b.plots).length > 1024 || Object.keys(b.plots).length > b.revision)
+        return fail('INTEGRITY');
+    for (const [key, p] of Object.entries(b.plots)) {
+        const q = parseTile(key);
+        if (!exact(p, ['x', 'y', 'tag', 'claimedAtMs', 'flagLevel']) || p.x !== q.x || p.y !== q.y || Math.floor(q.x / world_1.CHUNK_SIZE) !== cx || Math.floor(q.y / world_1.CHUNK_SIZE) !== cy || (0, exports.protectedLand)(q.x, q.y) || !(0, alliance_1.validTag)(p.tag) || !int(p.claimedAtMs) || !int(p.flagLevel) || p.flagLevel > 3)
+            return fail('INTEGRITY');
+    }
+    return b;
+}
+function neighbors(p) { return [{ x: p.x - 1, y: p.y }, { x: p.x + 1, y: p.y }, { x: p.x, y: p.y - 1 }, { x: p.x, y: p.y + 1 }].filter(q => (0, world_1.validCoord)(q.x) && (0, world_1.validCoord)(q.y)).map(q => (0, world_1.tileKey)(q.x, q.y)); }
+function connected(keys) { if (!keys.length)
+    return true; const left = new Set(keys), queue = [keys[0]]; left.delete(keys[0]); while (queue.length) {
+    for (const k of neighbors(parseTile(queue.shift())))
+        if (left.delete(k))
+            queue.push(k);
+} return left.size === 0; }
+function checkAllianceLand(raw, tag) {
+    if (raw === undefined)
+        return (0, exports.emptyAllianceLand)(tag);
+    const a = raw;
+    if (!exact(a, ['tag', 'revision', 'plots', 'flag', 'level']) || a.tag !== tag || !(0, alliance_1.validTag)(tag) || !int(a.revision) || !int(a.level) || a.level > 3 || !Array.isArray(a.plots) || a.plots.length > (a.level === 0 ? 1 : exports.LAND_CAP[a.level]) || a.revision < a.plots.length || new Set(a.plots).size !== a.plots.length || a.plots.some(k => typeof k !== 'string' || (0, exports.protectedLand)(parseTile(k).x, parseTile(k).y)) || !connected(a.plots) || !(a.level === 0 ? a.flag === null : typeof a.flag === 'string' && a.plots.includes(a.flag)))
+        return fail('INTEGRITY');
+    return a;
+}
+const zero = () => ({ wheat: 0, iron: 0, gold: 0 });
+function landQuote(s, role, a, b, p, occupied, kind) {
+    const key = (0, world_1.tileKey)(p.x, p.y), plot = b.plots[key], blockers = [];
+    let cost = zero(), capacity = a ? (a.level === 0 ? 1 : exports.LAND_CAP[a.level]) : 0;
+    if (!s.home)
+        blockers.push('JOIN_WORLD_REQUIRED');
+    if (!a || !(role === 'LEADER' || role === 'OFFICER'))
+        blockers.push('LAND_STAFF_REQUIRED');
+    if ((0, exports.protectedLand)(p.x, p.y) || occupied)
+        blockers.push('LAND_TILE_RESERVED');
+    if (a && ((plot?.tag === a.tag) !== a.plots.includes(key) || ((a.flag === key) !== Boolean(plot?.tag === a.tag && plot?.flagLevel)) || a.flag === key && a.level !== plot?.flagLevel))
+        return fail('INTEGRITY');
+    if (plot && plot.tag !== a?.tag)
+        blockers.push('LAND_OTHER_ALLIANCE');
+    if (a && s.home) {
+        const mine = plot?.tag === a.tag && a.plots.includes(key);
+        switch (kind) {
+            case 'CLAIM_LAND':
+                cost = { ...exports.CLAIM_COST };
+                if (s.buildings.CASTLE < 3)
+                    blockers.push('LAND_CASTLE_REQUIRED');
+                if (mine)
+                    blockers.push('LAND_ALREADY_OWNED');
+                if (a.plots.length >= capacity)
+                    blockers.push('LAND_CAPACITY');
+                if (a.plots.length === 0 ? (0, world_1.distance)(s.home, p) > 24 : !neighbors(p).some(k => a.plots.includes(k)))
+                    blockers.push('LAND_CONNECTION_REQUIRED');
+                break;
+            case 'PLANT_FLAG':
+                cost = { ...exports.FLAG_TIERS[0].cost };
+                if (s.buildings.CASTLE < exports.FLAG_TIERS[0].castle)
+                    blockers.push('LAND_CASTLE_REQUIRED');
+                if (a.flag !== null)
+                    blockers.push('LAND_FLAG_EXISTS');
+                if (a.plots.length ? !mine : (0, world_1.distance)(s.home, p) > 24)
+                    blockers.push('LAND_CONNECTION_REQUIRED');
+                break;
+            case 'UPGRADE_FLAG': {
+                const tier = a.level === 3 ? undefined : exports.FLAG_TIERS[a.level];
+                if (a.flag !== key || !mine)
+                    blockers.push('LAND_FLAG_REQUIRED');
+                if (!tier)
+                    blockers.push('LAND_LEVEL_LIMIT');
+                else {
+                    cost = { ...tier.cost };
+                    if (s.buildings.CASTLE < tier.castle)
+                        blockers.push('LAND_CASTLE_REQUIRED');
+                }
+                break;
+            }
+            case 'RELEASE_LAND':
+                if (!mine)
+                    blockers.push('LAND_NOT_OWNED');
+                if (a.flag === key && a.plots.length > 1 || !connected(a.plots.filter(k => k !== key)))
+                    blockers.push('LAND_CONNECTION_REQUIRED');
+                break;
+        }
+    }
+    if (['wheat', 'iron', 'gold'].some(k => s.resources[k] < cost[k]))
+        blockers.push('INSUFFICIENT_RESOURCES');
+    return { type: kind, eligible: blockers.length === 0, blockers, cost, capacity };
+}
+function changeLand(s, role, old, board, p, occupied, kind, now) {
+    const q = landQuote(s, role, old, board, p, occupied, kind);
+    if (!q.eligible || !old)
+        throw Error(q.blockers[0] ?? 'LAND_STAFF_REQUIRED');
+    const a = structuredClone(old), b = structuredClone(board), key = (0, world_1.tileKey)(p.x, p.y);
+    for (const k of ['wheat', 'iron', 'gold'])
+        s.resources[k] -= q.cost[k];
+    if (kind === 'RELEASE_LAND') {
+        delete b.plots[key];
+        a.plots = a.plots.filter(k => k !== key);
+        if (a.flag === key) {
+            a.flag = null;
+            a.level = 0;
+        }
+    }
+    else if (kind === 'CLAIM_LAND') {
+        a.plots.push(key);
+        b.plots[key] = { ...p, tag: a.tag, claimedAtMs: now, flagLevel: 0 };
+    }
+    else if (kind === 'PLANT_FLAG') {
+        if (!a.plots.includes(key))
+            a.plots.push(key);
+        a.flag = key;
+        a.level = 1;
+        b.plots[key] = { ...p, tag: a.tag, claimedAtMs: b.plots[key]?.claimedAtMs ?? now, flagLevel: 1 };
+    }
+    else {
+        a.level = (a.level + 1);
+        b.plots[key].flagLevel = a.level;
+    }
+    a.plots.sort();
+    a.revision++;
+    b.revision++;
+    checkAllianceLand(a, a.tag);
+    checkLandBoard(b, Math.floor(p.x / world_1.CHUNK_SIZE), Math.floor(p.y / world_1.CHUNK_SIZE));
+    return { a, b, quote: q };
+}
+
+},
+"./alliance":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.DIRECTORY_PAGE_SIZE = exports.validId = exports.validTag = exports.HISTORY_LIMIT = exports.REQUEST_TTL = exports.REQUEST_LIMIT = exports.MEMBER_LIMIT = void 0;
+exports.parseCommand = parseCommand;
+exports.checkLink = checkLink;
+exports.checkGuild = checkGuild;
+exports.transition = transition;
+exports.viewGuild = viewGuild;
+exports.allianceHistory = allianceHistory;
+exports.directoryQuery = directoryQuery;
+exports.directoryPage = directoryPage;
+// Civilian cooperation groups; pure deterministic transition, emulator only.
+exports.MEMBER_LIMIT = 50, exports.REQUEST_LIMIT = 50, exports.REQUEST_TTL = 7 * 86400000;
+exports.HISTORY_LIMIT = 40;
+const fail = (reason) => { throw new Error('ALLIANCE_' + reason); };
+const validTag = (x) => typeof x === 'string' && /^[A-Z][A-Z0-9]{2,7}$/.test(x);
+exports.validTag = validTag;
+const validId = (x) => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+exports.validId = validId;
+const integer = (x) => typeof x === 'number' && Number.isSafeInteger(x) && x >= 0;
+const types = ['CREATE', 'JOIN', 'REQUEST', 'WITHDRAW', 'APPROVE', 'REJECT', 'PROMOTE', 'DEMOTE', 'TRANSFER', 'REMOVE', 'LEAVE', 'CLOSE', 'MODE'];
+const targets = ['APPROVE', 'REJECT', 'PROMOTE', 'DEMOTE', 'TRANSFER', 'REMOVE'];
+function parseCommand(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return fail('INVALID_COMMAND');
+    const x = raw;
+    if (Object.keys(x).length !== 5 || !['mode', 'revision', 'tag', 'target', 'type'].every(k => Object.hasOwn(x, k)) || typeof x.type !== 'string' || !types.includes(x.type) || !(0, exports.validTag)(x.tag) || !integer(x.revision))
+        return fail('INVALID_COMMAND');
+    if (targets.includes(x.type) ? !(0, exports.validId)(x.target) : x.target !== null)
+        return fail('INVALID_COMMAND');
+    if (['CREATE', 'MODE'].includes(x.type) ? !(x.mode === 'OPEN' || x.mode === 'APPROVAL') : x.mode !== null)
+        return fail('INVALID_COMMAND');
+    return { type: x.type, tag: x.tag, revision: x.revision, target: x.target, mode: x.mode };
+}
+function checkLink(raw) {
+    if (!raw || typeof raw !== 'object' || Object.keys(raw).join(',') !== 'tag')
+        return fail('INTEGRITY');
+    const x = raw.tag;
+    if (x !== null && !(0, exports.validTag)(x))
+        return fail('INTEGRITY');
+    return { tag: x };
+}
+function checkGuild(g, tag) {
+    if (!g || g.tag !== tag || !(0, exports.validTag)(g.tag) || !integer(g.revision) || g.revision < 1 || !integer(g.createdAtMs) || typeof g.closed !== 'boolean' || !['OPEN', 'APPROVAL'].includes(g.mode) || !Array.isArray(g.members) || !Array.isArray(g.requests) || g.members.length > exports.MEMBER_LIMIT || g.requests.length > exports.REQUEST_LIMIT)
+        return fail('INTEGRITY');
+    const ids = new Set(), epochs = new Set();
+    let leaders = 0;
+    for (const m of g.members) {
+        if (!m || !(0, exports.validId)(m.id) || ids.has(m.id) || !integer(m.joinedAtMs) || m.joinedAtMs < g.createdAtMs || (m.joinedRevision !== undefined && (!integer(m.joinedRevision) || m.joinedRevision < 1 || m.joinedRevision > g.revision)) || !['LEADER', 'OFFICER', 'MEMBER'].includes(m.role))
+            return fail('INTEGRITY');
+        ids.add(m.id);
+        if (m.joinedRevision !== undefined) {
+            if (epochs.has(m.joinedRevision))
+                return fail('INTEGRITY');
+            epochs.add(m.joinedRevision);
+        }
+        if (m.role === 'LEADER')
+            leaders++;
+    }
+    for (const r of g.requests) {
+        if (!r || !(0, exports.validId)(r.id) || ids.has(r.id) || !integer(r.atMs) || r.atMs < g.createdAtMs)
+            return fail('INTEGRITY');
+        ids.add(r.id);
+    }
+    if (g.closed ? (g.members.length !== 0 || g.requests.length !== 0) : (leaders !== 1))
+        return fail('INTEGRITY');
+    // Legacy guilds have no journal. The first new command begins a contiguous retained suffix.
+    if (g.history !== undefined) {
+        if (!Array.isArray(g.history) || g.history.length < 1 || g.history.length > exports.HISTORY_LIMIT)
+            return fail('INTEGRITY');
+        let previousTime = g.createdAtMs;
+        for (const [i, e] of g.history.entries()) {
+            if (!e || Object.keys(e).length !== 6 || !integer(e.revision) || e.revision !== g.revision - g.history.length + i + 1 || e.revision < 1 || !integer(e.atMs) || e.atMs < previousTime || !(0, exports.validId)(e.actor))
+                return fail('INTEGRITY');
+            try {
+                parseCommand({ type: e.type, tag: g.tag, revision: e.revision - 1, target: e.target, mode: e.mode });
+            }
+            catch {
+                return fail('INTEGRITY');
+            }
+            if ((e.type === 'CREATE') !== (e.revision === 1))
+                return fail('INTEGRITY');
+            previousTime = e.atMs;
+        }
+    }
+    return g;
+}
+function transition(old, actor, actorLink, targetLink, c, now) {
+    if (!(0, exports.validId)(actor) || !integer(now))
+        return fail('INTEGRITY');
+    const al = checkLink(actorLink);
+    if (c.type === 'CREATE') {
+        if (old || c.revision !== 0)
+            return fail('TAG_RESERVED');
+        if (al.tag !== null)
+            return fail('ALREADY_MEMBER');
+        return { guild: checkGuild({ tag: c.tag, revision: 1, mode: c.mode, closed: false, createdAtMs: now, members: [{ id: actor, role: 'LEADER', joinedAtMs: now, joinedRevision: 1 }], requests: [], history: [{ revision: 1, atMs: now, type: c.type, actor, target: null, mode: c.mode }] }, c.tag), actorLink: { tag: c.tag } };
+    }
+    if (!old)
+        return fail('NOT_FOUND');
+    const g = structuredClone(checkGuild(old, c.tag));
+    if (g.closed)
+        return fail('CLOSED');
+    if (g.revision !== c.revision)
+        return fail('REVISION_CONFLICT');
+    if (now < g.createdAtMs || g.revision >= Number.MAX_SAFE_INTEGER)
+        return fail('INTEGRITY');
+    g.requests = g.requests.filter(r => now - r.atMs < exports.REQUEST_TTL);
+    const me = g.members.find(m => m.id === actor), other = g.members.find(m => m.id === c.target), request = g.requests.find(r => r.id === c.target);
+    if ((al.tag === c.tag) !== Boolean(me))
+        return fail('INTEGRITY');
+    const lead = me?.role === 'LEADER', staff = lead || me?.role === 'OFFICER';
+    let next = al, tl;
+    const requireMember = () => { if (!me)
+        return fail('NOT_MEMBER'); };
+    const requireLeader = () => { if (!lead)
+        return fail('FORBIDDEN'); };
+    const requireStaff = () => { if (!staff)
+        return fail('FORBIDDEN'); };
+    const free = () => { if (al.tag !== null)
+        return fail('ALREADY_MEMBER'); };
+    const room = () => { if (g.members.length >= exports.MEMBER_LIMIT)
+        return fail('FULL'); };
+    const removeRequest = (id) => { g.requests = g.requests.filter(r => r.id !== id); };
+    const add = (id) => { room(); g.members.push({ id, role: 'MEMBER', joinedAtMs: now, joinedRevision: g.revision + 1 }); removeRequest(id); };
+    switch (c.type) {
+        case 'JOIN':
+            free();
+            if (g.mode !== 'OPEN')
+                return fail('APPROVAL_REQUIRED');
+            add(actor);
+            next = { tag: c.tag };
+            break;
+        case 'REQUEST':
+            free();
+            if (g.mode !== 'APPROVAL')
+                return fail('OPEN_JOIN');
+            if (g.requests.some(r => r.id === actor))
+                return fail('ALREADY_REQUESTED');
+            if (g.requests.length >= exports.REQUEST_LIMIT)
+                return fail('REQUESTS_FULL');
+            g.requests.push({ id: actor, atMs: now });
+            break;
+        case 'WITHDRAW':
+            if (!g.requests.some(r => r.id === actor))
+                return fail('NO_REQUEST');
+            removeRequest(actor);
+            break;
+        case 'APPROVE':
+            requireStaff();
+            if (!request || !targetLink)
+                return fail('NO_REQUEST');
+            if (checkLink(targetLink).tag !== null)
+                return fail('ALREADY_MEMBER');
+            add(request.id);
+            tl = { tag: c.tag };
+            break;
+        case 'REJECT':
+            requireStaff();
+            if (!request)
+                return fail('NO_REQUEST');
+            removeRequest(request.id);
+            break;
+        case 'PROMOTE':
+        case 'DEMOTE':
+        case 'TRANSFER':
+        case 'REMOVE': {
+            requireLeader();
+            if (!other || other.id === actor || !targetLink || checkLink(targetLink).tag !== c.tag)
+                return fail('INVALID_TARGET');
+            if (c.type === 'PROMOTE') {
+                if (other.role !== 'MEMBER')
+                    return fail('INVALID_ROLE');
+                other.role = 'OFFICER';
+            }
+            if (c.type === 'DEMOTE') {
+                if (other.role !== 'OFFICER')
+                    return fail('INVALID_ROLE');
+                other.role = 'MEMBER';
+            }
+            if (c.type === 'TRANSFER') {
+                me.role = 'MEMBER';
+                other.role = 'LEADER';
+            }
+            if (c.type === 'REMOVE') {
+                g.members = g.members.filter(m => m.id !== other.id);
+                tl = { tag: null };
+            }
+            break;
+        }
+        case 'LEAVE':
+            requireMember();
+            if (lead)
+                return fail('TRANSFER_OR_CLOSE');
+            g.members = g.members.filter(m => m.id !== actor);
+            next = { tag: null };
+            break;
+        case 'CLOSE':
+            requireLeader();
+            if (g.members.length !== 1)
+                return fail('MEMBERS_REMAIN');
+            g.closed = true;
+            g.members = [];
+            g.requests = [];
+            next = { tag: null };
+            break;
+        case 'MODE':
+            requireLeader();
+            g.mode = c.mode;
+            break;
+        default: return fail('INVALID_COMMAND');
+    }
+    g.revision++;
+    g.history = [...(g.history ?? []), { revision: g.revision, atMs: now, type: c.type, actor, target: c.target, mode: c.mode }].slice(-exports.HISTORY_LIMIT);
+    return { guild: checkGuild(g, c.tag), actorLink: next, ...(tl ? { targetLink: tl } : {}) };
+}
+function viewGuild(g, actor, now) {
+    checkGuild(g, g.tag);
+    const me = g.members.find(m => m.id === actor), staff = me?.role === 'LEADER' || me?.role === 'OFFICER';
+    return { tag: g.tag, revision: g.revision, mode: g.mode, closed: g.closed, memberCount: g.members.length, memberLimit: exports.MEMBER_LIMIT, role: me?.role ?? null, requested: g.requests.some(r => r.id === actor && now - r.atMs < exports.REQUEST_TTL), members: me ? g.members : [], requests: staff ? g.requests.filter(r => now - r.atMs < exports.REQUEST_TTL) : [] };
+}
+// Admission requests are private to the applicant and staff. No free text or raw account UID.
+function allianceHistory(g, actor) {
+    checkGuild(g, g.tag);
+    const me = g.members.find(m => m.id === actor);
+    if (!me)
+        return [];
+    const staff = me.role === 'LEADER' || me.role === 'OFFICER';
+    const privateTypes = new Set(['REQUEST', 'WITHDRAW', 'REJECT', 'APPROVE']);
+    return (g.history ?? []).filter(e => staff || !privateTypes.has(e.type) || e.actor === actor || e.target === actor)
+        .slice().reverse().map(e => ({ ...e }));
+}
+// Bounded public directory, no member IDs, candidate IDs or private contribution data.
+// A tag prefix is optional. Cursor is the last returned tag, scoped to the same search.
+exports.DIRECTORY_PAGE_SIZE = 20;
+function directoryQuery(prefix, after) {
+    if (typeof prefix !== 'string' || !(/^(?:[A-Z][A-Z0-9]{0,7})?$/.test(prefix)))
+        return fail('INVALID_DIRECTORY');
+    if (after !== null && (!(0, exports.validTag)(after) || !after.startsWith(prefix)))
+        return fail('INVALID_DIRECTORY');
+    return { prefix, after: after };
+}
+function directoryPage(rows, query) {
+    if (rows.length > exports.DIRECTORY_PAGE_SIZE + 1)
+        return fail('INTEGRITY');
+    let last = query.after ?? '';
+    for (const row of rows) {
+        const g = checkGuild(row.guild, row.tag);
+        if (g.closed || !row.tag.startsWith(query.prefix) || row.tag <= last)
+            return fail('INTEGRITY');
+        last = row.tag;
+    }
+    const visible = rows.slice(0, exports.DIRECTORY_PAGE_SIZE);
+    return { entries: visible.map(({ guild: g }) => ({ tag: g.tag, revision: g.revision, mode: g.mode, memberCount: g.members.length, memberLimit: exports.MEMBER_LIMIT, full: g.members.length >= exports.MEMBER_LIMIT })),
+        nextCursor: rows.length > exports.DIRECTORY_PAGE_SIZE ? visible[visible.length - 1].tag : null };
+}
 
 },
 "./exchange":function(module,exports,require){
@@ -349,6 +952,7 @@ exports.reportFrontier = reportFrontier;
 exports.frontierMark = frontierMark;
 exports.frontierCommunityGift = frontierCommunityGift;
 exports.checkFrontier = checkFrontier;
+const wildlife_1 = require("./wildlife");
 const formations_1 = require("./formations");
 const adventures_1 = require("./adventures");
 const trials_1 = require("./trials");
@@ -422,7 +1026,7 @@ function choices(s, region, tier, slot, now, n) {
         blockers.push('FRONTIER_COOLDOWN');
     if (!f.ready || !f.hero || f.count < d.units)
         blockers.push('FORMATION_NOT_READY');
-    if ((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || trialBusyLocal(s, slot, f.hero))
+    if ((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || trialBusyLocal(s, slot, f.hero) || (0, wildlife_1.wildlifeBusy)(s, slot, f.hero))
         blockers.push('FORMATION_OR_HERO_AWAY');
     if (keys.some(k => s.resources[k] < d.cost[k]))
         blockers.push('INSUFFICIENT_RESOURCES');
@@ -684,6 +1288,8 @@ function checkLogistics(s) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CARAVANS = exports.distance = exports.tileKey = exports.chunkKey = exports.validChunk = exports.validCoord = exports.REALM = exports.CHUNK_COUNT = exports.CHUNK_SIZE = exports.WORLD_SIZE = void 0;
 exports.nodes = nodes;
+exports.visibleNodes = visibleNodes;
+exports.visibleResource = visibleResource;
 exports.nodeById = nodeById;
 exports.reserved = reserved;
 exports.candidate = candidate;
@@ -723,6 +1329,12 @@ function nodes(cx, cy) {
     }
     return result;
 }
+// Dense canonical identifiers remain readable for accepted legacy journeys. New public sites use a sparse, balanced atlas.
+function visibleNodes(cx, cy) {
+    const all = nodes(cx, cy);
+    return (cx % 4 === 0 && cy % 4 === 0) || (cx % 5 === 0 && cy % 5 === 0) ? all : all.filter((_, i) => i === (cx * 7 + cy * 11) % 3);
+}
+function visibleResource(id) { const n = nodeById(id); return !!n && visibleNodes(Math.floor(n.x / 32), Math.floor(n.y / 32)).some(p => p.id === id); }
 function nodeById(id) { if (typeof id !== 'string' || !/^\d{1,2}_\d{1,2}_[0-2]$/.test(id))
     return; const [x, y] = id.split('_').map(Number); if (!(0, exports.validChunk)(x) || !(0, exports.validChunk)(y))
     return; return nodes(x, y).find(n => n.id === id); }
@@ -1874,6 +2486,7 @@ exports.launch = launch;
 exports.finishJourney = finishJourney;
 exports.cancelJourney = cancelJourney;
 exports.letter = letter;
+const wildlife_1 = require("./wildlife");
 const frontier_1 = require("./frontier");
 const trials_1 = require("./trials");
 const formations_1 = require("./formations");
@@ -1897,7 +2510,7 @@ exports.journeyLimit = journeyLimit;
 const awayCount = (s) => (0, exports.adventureState)(s).active.reduce((n, j) => n + Object.values(j.units).reduce((a, b) => a + b, 0), 0);
 exports.awayCount = awayCount;
 function journeyScore(s, slot) { const f = (0, formations_1.formationSummary)(s, slot); const h = (0, strategy_1.heroStats)(s, f.hero); const hero = h ? Math.floor((h.attack + h.defense + h.health / 10) / 5) + h.skill * 5 : 0; return f.power + hero; }
-function adventureView(s) { const a = (0, exports.adventureState)(s); return { limit: (0, exports.journeyLimit)(s), away: (0, exports.awayCount)(s), active: a.active, mail: a.mail, unclaimed: a.mail.filter(m => !m.claimed).length, sites: exports.SITES.map(site => ({ ...site, open: s.buildings.CASTLE >= site.castle, completed: a.completed.includes(site.id), active: a.active.some(j => j.site === site.id), formations: [1, 2, 3].map(slot => { const f = (0, formations_1.formationSummary)(s, slot); const score = journeyScore(s, slot); return { slot, count: f.count, hero: f.hero, score, ready: s.buildings.CASTLE >= site.castle && !a.completed.includes(site.id) && !a.active.some(j => j.site === site.id) && a.active.length < (0, exports.journeyLimit)(s) && f.ready && f.hero > 0 && !!(0, strategy_1.heroStats)(s, f.hero) && f.count >= site.units && score >= site.score && !a.active.some(j => j.slot === slot || j.hero === f.hero) && !(0, trials_1.trialBusy)(s, slot, f.hero) && !(0, frontier_1.frontierBusy)(s, slot, f.hero) }; }) })) }; }
+function adventureView(s) { const a = (0, exports.adventureState)(s); return { limit: (0, exports.journeyLimit)(s), away: (0, exports.awayCount)(s), active: a.active, mail: a.mail, unclaimed: a.mail.filter(m => !m.claimed).length, sites: exports.SITES.map(site => ({ ...site, open: s.buildings.CASTLE >= site.castle, completed: a.completed.includes(site.id), active: a.active.some(j => j.site === site.id), formations: [1, 2, 3].map(slot => { const f = (0, formations_1.formationSummary)(s, slot); const score = journeyScore(s, slot); return { slot, count: f.count, hero: f.hero, score, ready: s.buildings.CASTLE >= site.castle && !a.completed.includes(site.id) && !a.active.some(j => j.site === site.id) && a.active.length < (0, exports.journeyLimit)(s) && f.ready && f.hero > 0 && !!(0, strategy_1.heroStats)(s, f.hero) && f.count >= site.units && score >= site.score && !a.active.some(j => j.slot === slot || j.hero === f.hero) && !(0, trials_1.trialBusy)(s, slot, f.hero) && !(0, frontier_1.frontierBusy)(s, slot, f.hero) && !(0, wildlife_1.wildlifeBusy)(s, slot, f.hero) }; }) })) }; }
 function check(ok, error) { if (!ok)
     throw Error(error); }
 function launch(s, siteId, slot, id, now) {
@@ -1910,7 +2523,7 @@ function launch(s, siteId, slot, id, now) {
     check(a.active.length < (0, exports.journeyLimit)(s), 'JOURNEY_LIMIT');
     const f = (0, formations_1.getFormation)(s, slot), view = (0, formations_1.formationSummary)(s, slot);
     check(view.ready && f.hero > 0 && !!(0, strategy_1.heroStats)(s, f.hero), 'FORMATION_NOT_READY');
-    check(!a.active.some(j => j.slot === slot || j.hero === f.hero) && !(0, trials_1.trialBusy)(s, slot, f.hero) && !(0, frontier_1.frontierBusy)(s, slot, f.hero), 'FORMATION_OR_HERO_AWAY');
+    check(!a.active.some(j => j.slot === slot || j.hero === f.hero) && !(0, trials_1.trialBusy)(s, slot, f.hero) && !(0, frontier_1.frontierBusy)(s, slot, f.hero) && !(0, wildlife_1.wildlifeBusy)(s, slot, f.hero), 'FORMATION_OR_HERO_AWAY');
     const score = journeyScore(s, slot);
     check(view.count >= site.units && score >= site.score, 'SITE_REQUIREMENTS');
     const units = { ...f.units };
@@ -1941,6 +2554,7 @@ exports.finishTrial = finishTrial;
 exports.cancelTrial = cancelTrial;
 exports.trialGift = trialGift;
 exports.checkTrials = checkTrials;
+const wildlife_1 = require("./wildlife");
 // Original abstract banner challenges. Fixed fictional game scores; no randomness or paid entry.
 const frontier_1 = require("./frontier");
 const formations_1 = require("./formations");
@@ -1997,7 +2611,7 @@ function choices(s, stage, slot, now) {
         blockers.push('TRIAL_COOLDOWN');
     if (!f.ready || !f.hero || f.count < stage.units)
         blockers.push('FORMATION_NOT_READY');
-    if (((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || (0, frontier_1.frontierBusy)(s, slot, f.hero)))
+    if (((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || (0, frontier_1.frontierBusy)(s, slot, f.hero) || (0, wildlife_1.wildlifeBusy)(s, slot, f.hero)))
         blockers.push('FORMATION_OR_HERO_AWAY');
     if (['wheat', 'iron', 'gold'].some(k => stage.cost[k] > s.resources[k]))
         blockers.push('INSUFFICIENT_RESOURCES');
@@ -2685,6 +3299,7 @@ exports.weaponDossiers = weaponDossiers;
 exports.modifiers = modifiers;
 exports.camp = camp;
 exports.derived = derived;
+const wildlife_1 = require("./wildlife");
 const palaceCampaign_1 = require("./palaceCampaign");
 const frontier_1 = require("./frontier");
 const occasions_1 = require("./occasions");
@@ -2791,7 +3406,7 @@ function heroDossiers(s) {
     return Object.fromEntries(Object.entries(s.heroes).map(([key, h]) => {
         const id = Number(key), job = s.jobs.find(j => j.kind === 'HERO' && j.target === key), stats = heroStats(s, id), cost = heroUpgradeCost(id, h.level), gate = (0, characterProgress_1.heroGate)(s, id), levelCap = (0, characterProgress_1.heroLevelCap)(s, id), star = (0, characterProgress_1.starTerms)(s, id), skill = (0, characterProgress_1.skillTerms)(s, id), shards = h.unlocked ? (star?.shards ?? 0) : catalog_1.HERO_SHARDS[id - 1];
         const nextStats = h.unlocked && h.level < 100 ? heroStats({ ...s, heroes: { ...s.heroes, [key]: { ...h, level: h.level + 1 } } }, id) : null;
-        return [key, { ...h, rarity: catalog_1.HERO_RARITIES[id - 1], specialty: exports.HERO_SPECIALTIES[id - 1], active: s.equippedHero === id, away: (0, adventures_1.adventureState)(s).active.some(j => j.hero === id) || (0, trials_1.trials)(s).active?.hero === id || (0, frontier_1.frontier)(s).active?.hero === id, stats, nextStats, job: job ?? null, gate, levelCap, honors: (0, characterProgress_1.heroHonors)(s, id), starRequirement: star, xpRequired: h.level < 100 ? (0, exports.heroXpRequired)(h.level) : 0, shardsRequired: shards, upgrade: h.unlocked && h.level < 100 ? cost : null, skillRequirement: skill, books: s.inventory.HERO_XP_BOOK, canRecruit: !h.unlocked && gate.met && h.shards >= shards, canXp: h.unlocked && h.level < levelCap && !job && s.inventory.HERO_XP_BOOK > 0, canUpgrade: h.unlocked && h.level < levelCap && !job && s.resources.gold >= cost.gold, canStar: h.unlocked && !!star?.met, canSkill: h.unlocked && !!skill?.met }];
+        return [key, { ...h, rarity: catalog_1.HERO_RARITIES[id - 1], specialty: exports.HERO_SPECIALTIES[id - 1], active: s.equippedHero === id, away: (0, adventures_1.adventureState)(s).active.some(j => j.hero === id) || (0, trials_1.trials)(s).active?.hero === id || (0, frontier_1.frontier)(s).active?.hero === id || s.wildlife?.active?.hero === id, stats, nextStats, job: job ?? null, gate, levelCap, honors: (0, characterProgress_1.heroHonors)(s, id), starRequirement: star, xpRequired: h.level < 100 ? (0, exports.heroXpRequired)(h.level) : 0, shardsRequired: shards, upgrade: h.unlocked && h.level < 100 ? cost : null, skillRequirement: skill, books: s.inventory.HERO_XP_BOOK, canRecruit: !h.unlocked && gate.met && h.shards >= shards, canXp: h.unlocked && h.level < levelCap && !job && s.inventory.HERO_XP_BOOK > 0, canUpgrade: h.unlocked && h.level < levelCap && !job && s.resources.gold >= cost.gold, canStar: h.unlocked && !!star?.met, canSkill: h.unlocked && !!skill?.met }];
     }));
 }
 function weaponDossiers(s) {
@@ -2858,7 +3473,7 @@ function modifiers(s, now) {
         totals[x.property] = Math.min(100, totals[x.property] + x.value);
     return { sources, totals };
 }
-function camp(s, now) { const n = s.buildings.ROYAL_CAMP - 1; const capacity = Math.floor((1000 + 500 * n + 100 * n * n) * (100 + modifiers(s, now).totals.CAMP) / 100); let occupied = (0, adventures_1.awayCount)(s) + (0, trials_1.trialAway)(s) + (0, frontier_1.frontierAway)(s), reserved = 0; for (const t of Object.values(s.troops))
+function camp(s, now) { const n = s.buildings.ROYAL_CAMP - 1; const capacity = Math.floor((1000 + 500 * n + 100 * n * n) * (100 + modifiers(s, now).totals.CAMP) / 100); let occupied = (0, adventures_1.awayCount)(s) + (0, trials_1.trialAway)(s) + (0, frontier_1.frontierAway)(s) + (0, wildlife_1.wildlifeAway)(s), reserved = 0; for (const t of Object.values(s.troops))
     occupied += t.available + t.wounded; for (const j of s.jobs) {
     if (j.kind === 'TRAIN')
         reserved += j.amount;
@@ -2872,7 +3487,7 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     if (j.kind === 'HEAL' || j.kind === 'PROMOTE') {
         const [t, tier] = (j.source ?? j.target).split(':');
         troopPower += troopStats(t, Number(tier)).power * j.amount;
-    } for (const j of [...(0, adventures_1.adventureState)(s).active, ...((0, trials_1.trials)(s).active ? [(0, trials_1.trials)(s).active] : []), ...((0, frontier_1.frontier)(s).active ? [(0, frontier_1.frontier)(s).active] : [])])
+    } for (const j of [...(0, adventures_1.adventureState)(s).active, ...((0, trials_1.trials)(s).active ? [(0, trials_1.trials)(s).active] : []), ...((0, frontier_1.frontier)(s).active ? [(0, frontier_1.frontier)(s).active] : []), ...(s.wildlife?.active ? [s.wildlife.active] : [])])
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
@@ -2895,6 +3510,7 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const wildlife_1 = require("./wildlife");
 const kingdoms_1 = require("./kingdoms");
 const exchange_1 = require("./exchange");
 const palaceCampaign_1 = require("./palaceCampaign");
@@ -3138,7 +3754,7 @@ function actionTarget(a) { for (const k of ['weekId', 'region', 'eventId', 'temp
 } return ''; }
 function produceThrough(s, until) { const expiry = s.vip.activeUntilMs; if (expiry > s.production.atMs && expiry < until)
     production(s, expiry); production(s, until); }
-function advance(s, now) { need(Number.isSafeInteger(now) && now >= 0, 'INVALID_TIME'); now = Math.max(now, s.production.atMs); const due = s.jobs.filter(j => j.endsAtMs <= now).sort((a, b) => a.endsAtMs - b.endsAtMs || a.id.localeCompare(b.id)); for (const j of due) {
+function advance(s, now) { need(Number.isSafeInteger(now) && now >= 0, 'INVALID_TIME'); now = Math.max(now, s.production.atMs); (0, wildlife_1.expireWild)(s, now); const due = s.jobs.filter(j => j.endsAtMs <= now).sort((a, b) => a.endsAtMs - b.endsAtMs || a.id.localeCompare(b.id)); for (const j of due) {
     produceThrough(s, Math.max(j.endsAtMs, s.production.atMs));
     const before = { ...s.resources };
     complete(s, j);
@@ -3146,11 +3762,27 @@ function advance(s, now) { need(Number.isSafeInteger(now) && now >= 0, 'INVALID_
     s.completionLog.push({ id: j.id, kind: j.kind, target: j.target, atMs: j.endsAtMs });
     s.completionLog = s.completionLog.slice(-32);
 } s.jobs = s.jobs.filter(j => j.endsAtMs > now); produceThrough(s, now); }
-function settle(state, now) { if (!state.jobs.some(j => j.endsAtMs <= now) && !(state.vip.activeUntilMs > state.production.atMs && state.vip.activeUntilMs <= now) && now - state.production.atMs < 60000)
+function settle(state, now) { if (!(state.wildlife?.active && now >= state.wildlife.active.expiresAtMs) && !state.jobs.some(j => j.endsAtMs <= now) && !(state.vip.activeUntilMs > state.production.atMs && state.vip.activeUntilMs <= now) && now - state.production.atMs < 60000)
     return state; const s = structuredClone(state); advance(s, now); s.revision++; return s; }
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).length === names.length + 1 && ['type', ...names].every(k => Object.hasOwn(a, k)), 'INVALID_ACTION_FIELDS'); }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'CLAIM_LAND':
+    case 'PLANT_FLAG':
+    case 'UPGRADE_FLAG':
+    case 'RELEASE_LAND':
+        fields(a, ['x', 'y', 'landRevision']);
+        need(int(a.x, 0, 999) && int(a.y, 0, 999) && int(a.landRevision, 0, Number.MAX_SAFE_INTEGER), 'INVALID_LAND');
+        break;
+    case 'START_WILD':
+        fields(a, ['x', 'y', 'spawnRevision', 'slot']);
+        need(int(a.x, 0, 999) && int(a.y, 0, 999) && int(a.spawnRevision, 0, Number.MAX_SAFE_INTEGER) && int(a.slot, 1, 3), 'INVALID_WILD');
+        break;
+    case 'FINISH_WILD':
+    case 'CANCEL_WILD':
+        fields(a, ['x', 'y', 'jobId']);
+        need(int(a.x, 0, 999) && int(a.y, 0, 999) && typeof a.jobId === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(a.jobId), 'INVALID_WILD');
+        break;
     case 'TRANSFER_KINGDOM':
         fields(a, ['destination']);
         need((0, kingdoms_1.validKingdom)(a.destination), 'KINGDOM_DESTINATION');
@@ -3460,6 +4092,13 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
     now = Math.max(now, s.production.atMs);
     const balanceBefore = { ...s.resources };
     switch (a.type) {
+        case 'CLAIM_LAND':
+        case 'PLANT_FLAG':
+        case 'UPGRADE_FLAG':
+        case 'RELEASE_LAND':
+        case 'START_WILD':
+        case 'FINISH_WILD':
+        case 'CANCEL_WILD': throw new GameError('WORLD_SHARED_ONLY');
         case 'TRANSFER_KINGDOM':
         case 'RELOCATE_CITY': throw new GameError('KINGDOM_SHARED_ONLY');
         case 'START_FRONTIER':
@@ -4101,6 +4740,8 @@ function administrationView(state, now) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.strategyCatalog = strategyCatalog;
+const worldLand_1 = require("./worldLand");
+const wildlifeMap_1 = require("./wildlifeMap");
 const kingdoms_1 = require("./kingdoms");
 const exchange_1 = require("./exchange");
 const palaceCampaign_1 = require("./palaceCampaign");
@@ -4119,7 +4760,7 @@ const rewards_1 = require("./rewards");
 const catalog_1 = require("./catalog");
 const realm_1 = require("./realm");
 /** Versioned, identical catalog for offline preview and emulator transport. */
-function strategyCatalog() { return { kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
+function strategyCatalog() { return { territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST }, wildlife: { sharedOnly: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
@@ -4127,9 +4768,10 @@ const e=req('./engine'), s=req('./strategy'), c=req('./catalog'), w=req('./world
 g.bttOffline=function(raw){try{const q=JSON.parse(raw), now=q.now; if(!Number.isSafeInteger(now)||now<0)throw Error('INVALID_TIME');
 if(q.method==='catalog')return {ok:true,result:req('./protocol').strategyCatalog()};
 let state=q.state===null?e.initialState(now):e.migrate(q.state,now);delete state.sharedRealmPoints;if(!state.home)state={...state,home:{realm:w.REALM,x:500,y:500}};const t=Math.max(now,state.production.atMs);
+if((q.method==='preview'||q.method==='execute')&&['EXPLORE','EXPLORE_CARAVAN'].includes(q.action?.type)&&!w.visibleResource(q.action.nodeId))throw Error('WORLD_RESOURCE_RETIRED');
 if(q.method==='preview'){if(p.isPractice(q.action)){const base=e.settle(state,t), next=p.practice(base,q.action);const balanceDelta=Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.resources[k]-base.resources[k]]));const itemDelta=Object.fromEntries(Object.keys(next.inventory).map(k=>[k,next.inventory[k]-base.inventory[k]]).filter(([,v])=>v!==0));return {ok:true,result:{balanceDelta,itemDelta,projected:s.derived(next,t),job:null}};}return {ok:true,result:e.previewAction(state,q.action,t)};}
 if(q.method==='execute'){if(state.revision!==q.revision)throw Error('REVISION_CONFLICT');state=p.isPractice(q.action)?p.practice(e.settle(state,t),q.action,q.id,t):e.applyAction(state,q.action,q.id,t);}
 else if(q.method==='sync')state=e.settle(state,t);else throw Error('INVALID_METHOD');
-return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),administration:e.administrationView(state,t),practiceGuild:p.guildView(state),localNodes:(()=>{const list=[],radius=Math.ceil(req('./logistics').routeRange(req('./logistics').homeLevel(state))/32);for(let y=Math.max(0,Math.floor(state.home.y/32)-radius);y<=Math.min(31,Math.floor(state.home.y/32)+radius);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-radius);x<=Math.min(31,Math.floor(state.home.x/32)+radius);x++)for(const n of w.nodes(x,y)){const q=w.playerResourceSite(state,n);if(q.roundTripMs!==null)list.push(q);}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
+return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),administration:e.administrationView(state,t),practiceGuild:p.guildView(state),localNodes:(()=>{const list=[],radius=Math.ceil(req('./logistics').routeRange(req('./logistics').homeLevel(state))/32);for(let y=Math.max(0,Math.floor(state.home.y/32)-radius);y<=Math.min(31,Math.floor(state.home.y/32)+radius);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-radius);x<=Math.min(31,Math.floor(state.home.x/32)+radius);x++)for(const n of w.visibleNodes(x,y)){const q=w.playerResourceSite(state,n);if(q.roundTripMs!==null)list.push(q);}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
 }catch(err){return {ok:false,error:String(err.reason||err.message||err)};}};
 })(typeof globalThis==='undefined'?window:globalThis);
