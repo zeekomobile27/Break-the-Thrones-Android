@@ -65,13 +65,17 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var palace: JSONObject? = null
     private var province: JSONObject? = null
     private var royalEvents: JSONObject? = null
+    private var allianceCharters: JSONObject? = null
+    private var charterAfter:String?=null
+    private val charterPages=mutableListOf<String?>()
+    private var charterSection=0
     private var occasionSection=0
     private var provinceRegion: Int? = null
     private var provinceWorkIndex=0
     private var provinceShowPersonal=false
     private class AcceptedRefreshError(cause: Throwable) : java.io.IOException("ACCEPTED_REFRESH_FAILED", cause)
-    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean)
-    private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?)
+    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?)
+    private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?)
     private val timerLabels = mutableListOf<Triple<TextView, Long, String>>()
     private val phaseLabels = mutableListOf<Pair<TextView, CaravanTimeline>>()
     private val tick = object : Runnable {
@@ -94,7 +98,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (!BuildConfig.BTT_OFFLINE_PREVIEW) { finish(); return }
         LanguageManager.init(this)
         slot = if (savedInstanceState?.getString("slot") == "B") "B" else "A"
-        tab = savedInstanceState?.getInt("tab")?.coerceIn(0, 7) ?: 0
+        tab = savedInstanceState?.getInt("tab")?.coerceIn(0, 8) ?: if(intent.getBooleanExtra("openCharters",false)) 8 else 0
         screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             id = R.id.sceneViewport
@@ -120,7 +124,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         existing.openProfile()
         return existing
     }
-    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4)
+    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8,charterAfter)
     private fun capture(g: EmulatorStrategyGateway, request: Fetch): ViewData {
         val snap = g.sync()
         val dash = g.allianceDashboard()
@@ -138,16 +142,19 @@ class SharedAllianceActivity : AppCompatActivity() {
                 if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
             } else null, if(request.events)g.royalEvents().also {
                 if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+            } else null, if(request.charters)g.allianceCharters(request.charterAfter).also {
+                if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
             } else null)
     }
     private fun accept(v: ViewData) {
         data = v.dashboard; profile = v.snapshot
-        directory = v.directory; detail = v.detail; world = v.sector; palace = v.palace; province=v.province; royalEvents=v.events
+        directory = v.directory; detail = v.detail; world = v.sector; palace = v.palace; province=v.province; royalEvents=v.events; allianceCharters=v.charters
         pending = false
     }
     private fun failure(e: Throwable): String {
         val reason = e.message.orEmpty()
         OccasionPresentation.error(reason)?.let{return it}
+        AllianceCharterPresentation.error(reason)?.let{return it}
         return when {
             e is AcceptedRefreshError -> t("قُبل الطلب في السيرفر، لكن لم يصل تحديث اللوحة. حدّث الحالة ولا تكرر الطلب.", "Request accepted, but the updated board could not be loaded. Refresh; do not submit again.")
             reason == "EMULATOR_OPERATION_PENDING" -> t("توجد عملية لم يُحسم ردها. أعد إرسال الطلب نفسه.", "An operation is unresolved. Retry the same request.")
@@ -194,7 +201,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     if (live) {
                         busy = false; pending = unresolved; status = failure(e)
                         // Never allow modifying from a potentially stale view after any failed request.
-                        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; render()
+                        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null; render()
                     }
                 }
             }
@@ -224,8 +231,8 @@ class SharedAllianceActivity : AppCompatActivity() {
                 gateway?.close(); gateway = null
                 main.post {
                     if (live) {
-                        slot = next; tab = 0; prefix = ""; cursor = null; previousPages.clear(); data = null
-                        profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null
+                        slot = next; tab = 0; charterAfter=null; charterPages.clear(); charterSection=0; prefix = ""; cursor = null; previousPages.clear(); data = null
+                        profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null
                         sectorChoice = null; worldPose = null; sectorPages.clear(); kingdomSection = 0; occasionSection=0; workSection = 0; armySection=0; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false; showTripHistory = false
                         pending = false; busy = false; refresh()
                     }
@@ -356,7 +363,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private fun buildingArt(k: String) = when(k) { "CASTLE" -> R.drawable.btt_art_castle; "FARM_1" -> R.drawable.btt_art_wheat_farm; "MINE_1" -> R.drawable.btt_art_iron_mine; "GOLD_1" -> R.drawable.btt_art_gold_mine; "BARRACKS_1" -> R.drawable.btt_art_infantry; "BARRACKS_2" -> R.drawable.btt_art_cavalry; "ARCHERY_RANGE" -> R.drawable.btt_art_archery; "ROYAL_CAMP" -> R.drawable.btt_art_camp; "CARAVANSERAI", "GRAND_BAZAAR" -> R.drawable.btt_art_caravan; "LIBRARY", "OBSERVATORY" -> R.drawable.btt_art_academy; else -> R.drawable.btt_art_hospital }
     private fun uiError(e: Exception) {
         android.util.Log.e("BTTSharedAlliance", "Shared preview UI", e)
-        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null
+        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null
         status = t("تعذر عرض البيانات. حدّث اللوحة دون إعادة العملية.", "Could not display data. Refresh the board without repeating the action.")
         render()
     }
@@ -365,7 +372,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         try { renderContent() } catch (e: Exception) {
             // Known contract failures should not crash the preview or erase a saved request.
             android.util.Log.e("BTTSharedAlliance", "Render shared preview", e)
-            data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null
+            data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null
             timerLabels.clear(); phaseLabels.clear(); screen.removeAllViews()
             line(screen, t("تعذر عرض البيانات.", "Unable to display data."), true)
             button(screen, if (pending) t("إعادة الطلب المحفوظ", "Retry saved request") else t("تحديث", "Refresh")) { if (pending) retry() else refresh() }
@@ -377,7 +384,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         screen.removeAllViews()
         val head = row(screen)
         button(head, t("رجوع", "Back"), !busy) { finish() }
-        head.addView(label(if(tab>=6)t("مجلس المملكة", "Kingdom chamber")else t("مجلس التحالف", "Alliance chamber"), 18f, true), LinearLayout.LayoutParams(0, -2, 2f))
+        head.addView(label(if(tab in 6..7)t("مجلس المملكة", "Kingdom chamber")else t("مجلس التحالف", "Alliance chamber"), 18f, true), LinearLayout.LayoutParams(0, -2, 2f))
         button(head, t("تحديث", "Refresh"), !busy && !pending) { refresh(detail?.optJSONObject("alliance")?.optString("tag")) }
         val controls = row(screen)
         controls.addView(label(t("محاكي محلي • الحساب $slot", "Local emulator • Profile $slot"), 12f), LinearLayout.LayoutParams(0, -2, 2f))
@@ -394,10 +401,11 @@ class SharedAllianceActivity : AppCompatActivity() {
                 if (i == 1) { cursor = null; previousPages.clear(); refresh() } else if(i>=6)refresh() else render()
             }
         }
+        button(screen,t("معاهدات التحالف","Alliance charters"),selected=tab==8){openAllianceCharters()}
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(16)) }
         screen.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f)); scroll.addView(body, ViewGroup.LayoutParams(-1, -2))
-        when (tab) { 0 -> membership(); 1 -> directory(); 2 -> projects(); 3 -> help(); 4 -> works(); 5 -> history(); 6 -> worldBoard(); 7 -> kingdomBoard() }
+        when (tab) { 0 -> membership(); 1 -> directory(); 2 -> projects(); 3 -> help(); 4 -> works(); 5 -> history(); 6 -> worldBoard(); 7 -> kingdomBoard(); 8 -> allianceCharterBoard() }
     }
     private fun membership() {
         val guild = data?.optJSONObject("alliance")
@@ -478,8 +486,153 @@ class SharedAllianceActivity : AppCompatActivity() {
         val next = directory?.optString("nextCursor")?.takeIf { directory?.isNull("nextCursor") == false && it.isNotEmpty() }
         button(pages, t("التالي", "Next"), next != null) { previousPages.add(cursor); cursor = next; detail = null; refresh() }
     }
+    private fun openAllianceCharters(){
+        if(tab!=8){charterAfter=null;charterPages.clear();charterSection=0}
+        tab=8;detail=null;refresh()
+    }
+    private fun charterQuote(board:JSONObject,c:JSONObject,title:String){
+        val revision=board.getLong("playerRevision")
+        run(t("جارٍ حساب شروط المعاهدة…","Checking charter requirements…"),{it.previewAllianceCharter(c,revision)}){q->
+            render()
+            val changes=q.getJSONObject("itemDelta")
+            val items=changes.keys().asSequence().joinToString("\n"){itemName(it)+" +"+changes.getLong(it)}
+            val note=when(c.getString("type")){
+                "OPEN" -> t("مسار واحد ثابت لهذا الأسبوع؛ لا يمكن استبداله بعد الفتح.","One fixed route for this week; it cannot be replaced after opening.")
+                "ENROLL" -> t("مشاركة واحدة للحساب في الأسبوع. يحتسب العمل المكتمل بعد التسجيل فقط.","One enrollment per account per week. Only work completed after enrollment counts.")
+                "REPORT" -> t("يُرحّل الإنجاز المثبت من حسابك إلى سجل التحالف.","Verified personal progress is recorded in the alliance ledger.")
+                else -> t("المكافأة ثابتة وتستلم مرة واحدة.","Fixed reward, claimed once.")
+            }
+            confirm(title,amounts(q.getJSONObject("balanceDelta"))+"\n"+items+"\n"+note){
+                mutation(t("تم اعتماد المعاهدة.","Charter action accepted.")){it.allianceCharterAction(c,revision)}
+            }
+        }
+    }
+    private fun charterStages(parent:LinearLayout,board:JSONObject,round:JSONObject,progress:JSONObject?=null,requirements:Boolean=false){
+        val route=round.getString("route")
+        for(st in objects(round,"stages")){
+            val tier=st.getInt("tier")
+            val c=card(parent,t("المرحلة","Stage")+" "+tier,AllianceCharterPresentation.art(route),
+                if(st.optBoolean("complete"))t("اكتملت جماعيًا","Collectively completed")else t("قيد الإنجاز","In progress"))
+            val contributed=st.optLong("contributors");val target=st.optLong("target")
+            line(c,t("مدن أنجزت المرحلة","Cities completing stage")+" $contributed / $target");meter(c,contributed,target)
+            if(requirements||progress!=null){
+                val req=st.getJSONObject("requires")
+                for(k in req.keys()){
+                    val n=req.getLong(k);val current=progress?.optLong(k)?:0L
+                    line(c,counterName(k)+" "+current+"/"+n);meter(c,current,n)
+                }
+            }
+            gift(c,st.getJSONObject("reward"))
+            val label=when{
+                st.optBoolean("claimed")->t("تم الاستلام","Claimed")
+                st.optBoolean("canClaim")->t("استلام الاستحقاق","Claim earned reward")
+                st.optBoolean("reported")->t("تم ترحيل مساهمتك","Your contribution recorded")
+                else->t("لم ترحّل هذه المرحلة","Stage not reported")
+            }
+            button(c,label,st.optBoolean("canClaim")){
+                charterQuote(board,forceAction("CLAIM","week" to round.getLong("week"),"tier" to tier),AllianceCharterPresentation.title(route)+" • "+tier)
+            }
+        }
+    }
+    private fun allianceCharterBoard(){
+        val board=allianceCharters?:run{button(body,t("تحميل المعاهدات","Load charters")){refresh()};return}
+        val summary=card(body,t("ديوان المعاهدات","Charter chamber"),R.drawable.btt_art_alliance,
+            if(board.isNull("membership"))t("لا عضوية حالية","No current alliance")else board.getString("membership"),board.getLong("endAtMs"))
+        line(summary,t("عمل فردي موثق • إنجاز جماعي • استحقاقات لا تنتهي","Verified personal work • collective completion • permanent entitlements"))
+        line(summary,t("المملكة","Realm")+" "+board.optInt("realmLevel")+" • "+t("المشاريع","Projects")+" "+board.optInt("projectLevel")+"/10")
+        val prestige=board.optJSONObject("prestige")
+        if(prestige!=null){
+            line(summary,t("سمعة التحالف","Alliance prestige")+" "+prestige.optInt("level")+"/10 • "+t("مراحل مشتركة مكتملة","Collective stages completed")+" "+prestige.optLong("stages"),true)
+            if(!prestige.isNull("nextLevelStages"))meter(summary,prestige.optLong("stages"),prestige.optLong("nextLevelStages"))
+        }
+        val controls=row(body)
+        for((i,title) in listOf(t("الدورة","Cycle"),t("تقدمي","Progress"),t("استحقاقاتي","Entitlements"),t("الألقاب","Honors")).withIndex())button(controls,title,selected=charterSection==i){charterSection=i;render()}
+        when(charterSection){
+            0->{
+                val round=board.optJSONObject("current")
+                if(round==null){
+                    if(board.isNull("membership"))button(body,t("فتح العضوية","Open membership")){tab=0;render()}
+                    else{
+                        if(!board.optBoolean("hasHome"))button(body,t("تخصيص المدينة على العالم","Allocate city on world")){tab=6;refresh()}
+                        val staff=board.optString("role") in listOf("LEADER","OFFICER")
+                        if(!staff)line(summary,t("يفتح القائد أو الضابط المسار لهذا الأسبوع.","Leader or officer opens the weekly route."))
+                        for(template in objects(board,"templates")){
+                            val id=template.getString("id")
+                            val c=card(body,AllianceCharterPresentation.title(id),AllianceCharterPresentation.art(id),
+                                t("القلعة","Castle")+" "+template.optInt("castle")+" • "+t("المملكة","Realm")+" "+template.optInt("realm")+" • "+t("المشاريع","Projects")+" "+template.optInt("projectLevel")+" • "+t("أختام السمعة","Prestige seals")+" "+template.optInt("prestigeRequired"))
+                            for((i,st) in objects(template,"stages").withIndex()){
+                                line(c,t("المرحلة","Stage")+" "+(i+1),true)
+                                val req=st.getJSONObject("requires")
+                                for(k in req.keys())line(c,counterName(k)+" "+req.getLong(k))
+                                gift(c,st.getJSONObject("reward"))
+                            }
+                            button(c,t("معاينة فتح المعاهدة","Preview opening charter"),staff&&template.optBoolean("eligible")){
+                                charterQuote(board,forceAction("OPEN","tag" to board.getString("membership"),"week" to board.getLong("week"),"route" to id,"guildRevision" to board.getLong("guildRevision")),AllianceCharterPresentation.title(id))
+                            }
+                        }
+                        button(body,t("فتح مشاريع التحالف","Open alliance projects")){tab=2;render()}
+                    }
+                }else{
+                    val route=round.getString("route")
+                    val c=card(body,AllianceCharterPresentation.title(route),AllianceCharterPresentation.art(route),t("المدن المسجلة","Enrolled cities")+" "+round.optInt("participants"),round.getLong("endAtMs"))
+                    if(!board.isNull("ownWeek"))line(c,t("مشاركتك لهذا الأسبوع","Your weekly enrollment")+" • "+board.getString("ownWeek"))
+                    button(c,t("معاينة التسجيل المجاني","Preview free enrollment"),board.optBoolean("canEnroll")){
+                        charterQuote(board,forceAction("ENROLL","tag" to round.getString("tag"),"week" to round.getLong("week"),"route" to route),AllianceCharterPresentation.title(route))
+                    }
+                    charterStages(body,board,round,requirements=true)
+                }
+            }
+            1->{
+                val active=board.optJSONObject("active")
+                if(active==null)line(summary,t("لا توجد مشاركة مسجلة.","No active enrollment."))
+                else{
+                    val round=active.getJSONObject("round");val route=active.getString("route")
+                    val c=card(body,AllianceCharterPresentation.title(route),AllianceCharterPresentation.art(route),active.getString("tag"))
+                    line(c,t("المراحل المكتملة","Completed stages")+" "+active.optInt("achieved")+"/3 • "+t("المرحّلة","Reported")+" "+active.optInt("reported"))
+                    meter(c,active.optLong("achieved"),3)
+                    line(c,t("رحّل تقدمك أثناء استمرار العضوية. الاستحقاقات المثبتة تبقى بعد المغادرة.","Report progress while membership is valid. Recorded entitlements remain after leaving."))
+                    if(!active.optBoolean("membershipValid"))line(c,t("تغيرت عضويتك؛ لن يُعتمد تقدم جديد في المعاهدة السابقة.","Membership changed; no new work will be reported to the former charter."),true)
+                    button(c,t("معاينة ترحيل التقدم","Preview progress report"),active.optBoolean("canReport")){
+                        charterQuote(board,forceAction("REPORT","week" to active.getLong("week")),t("ترحيل الإنجاز","Report achievement"))
+                    }
+                    charterStages(body,board,round,active.getJSONObject("progress"))
+                }
+                button(body,t("أعمال المدينة","City works")){tab=4;render()}
+                button(body,t("خريطة العالم","World map")){tab=6;refresh()}
+            }
+            2->{
+                val history=objects(board,"history")
+                if(history.isEmpty())line(summary,t("لا توجد مشاركات سابقة.","No recorded enrollments."))
+                for(round in history.reversed()){
+                    val route=round.getString("route")
+                    val h=card(body,AllianceCharterPresentation.title(route),AllianceCharterPresentation.art(route),round.getString("tag")+" • "+OccasionPresentation.date(round.getLong("openedAtMs")))
+                    charterStages(h,board,round)
+                }
+                val pages=row(body)
+                button(pages,t("السابق","Previous"),charterPages.isNotEmpty()){charterAfter=charterPages.removeAt(charterPages.lastIndex);refresh()}
+                val next=board.optString("nextCursor").takeIf{!board.isNull("nextCursor")&&it.isNotEmpty()}
+                button(pages,t("التالي","Next"),next!=null){charterPages.add(charterAfter);charterAfter=next;refresh()}
+            }
+            else->{
+                val honors=board.getJSONObject("honors")
+                val c=card(body,t("سجل شرف المعاهدات","Charter honors"),R.drawable.btt_art_titles)
+                line(c,t("مراحل مستلمة","Claimed stages")+" "+honors.optLong("claims"))
+                line(c,t("معاهدات مكتملة","Completed charters")+" "+honors.optLong("finished"))
+                line(c,t("أنواع مكتملة","Distinct completed types")+" "+honors.optInt("breadth")+"/5")
+                val titles=profile?.derived?.optJSONObject("royalTitles")
+                for(e in objects(titles,"entries").filter{it.optString("id") in listOf("PACT_STEWARD","ALLIANCE_LEGATE","ROYAL_ENVOY")}){
+                    val id=e.optString("id");val selected=titles?.optString("selected")==id
+                    val h=card(body,AllianceCharterPresentation.honor(id),R.drawable.btt_art_titles,t("الإنجاز","Achievement")+" "+e.optLong("progress")+"/"+e.optLong("target"))
+                    meter(h,e.optLong("progress"),e.optLong("target"))
+                    button(h,if(selected)t("اللقب المختار","Selected title")else t("اختيار اللقب","Select title"),e.optBoolean("unlocked")&&!selected){quote(forceAction("SET_ROYAL_TITLE","title" to id),AllianceCharterPresentation.honor(id))}
+                }
+            }
+        }
+        button(body,t("تحديث المعاهدات","Refresh charters")){refresh()}
+    }
     private fun projects() {
         val dash = data ?: return
+        button(body,t("معاهدات التحالف الأسبوعية","Weekly alliance charters")){openAllianceCharters()}
         val coop = dash.optJSONObject("cooperation")
         if (coop == null) { line(body, t("انضم إلى تحالف لتمويل المشاريع.", "Join an alliance to fund projects.")); return }
         val summary = card(body, t("مستوى التحالف", "Alliance level") + " " + coop.optInt("level") + "/10", R.drawable.btt_art_project)
