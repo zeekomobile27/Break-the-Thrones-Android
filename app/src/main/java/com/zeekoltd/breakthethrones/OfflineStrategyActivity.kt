@@ -1630,7 +1630,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(name,rows,R.drawable.btt_art_events,civicCounterName(c.optString("counter"))+"\n"+tr("المراحل مترابطة؛ استلم مكافأة كل مرحلة بالترتيب.", "Claim milestones in order."))
     }
     private fun operationName(kind:String):String = when(kind) {
-        "HAZM" -> tr("الحزم", "Hazm"); "BUILD" -> tr("البناء", "Construction"); "TRAIN" -> tr("التدريب", "Training"); "PROMOTE" -> tr("الترقية", "Promotion"); "HEAL" -> tr("العلاج", "Healing")
+        "FORTIFICATION" -> tr("التحصينات", "Fortifications"); "HAZM" -> tr("الحزم", "Hazm"); "BUILD" -> tr("البناء", "Construction"); "TRAIN" -> tr("التدريب", "Training"); "PROMOTE" -> tr("الترقية", "Promotion"); "HEAL" -> tr("العلاج", "Healing")
         "RESEARCH","ACADEMY" -> tr("الأبحاث", "Research"); "HERO" -> tr("الأبطال", "Heroes"); "WEAPON" -> tr("المعدات", "Equipment")
         "FRONTIER" -> tr("المهام الميدانية","Regional commissions"); "LOGISTICS" -> tr("محطات القوافل","Caravan stations"); "HERITAGE" -> tr("العمران", "Civic works"); "EXPLORE","ROYAL_JOURNEY" -> tr("الرحلات", "Journeys"); "CIVIC_DELIVERY" -> tr("التسليم التجاري", "Trade delivery"); "BANNER_TRIAL" -> tr("تحديات الراية","Banner challenges"); else -> kind
     }
