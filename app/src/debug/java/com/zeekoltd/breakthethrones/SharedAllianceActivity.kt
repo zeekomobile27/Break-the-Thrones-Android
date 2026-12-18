@@ -1015,11 +1015,12 @@ class SharedAllianceActivity : AppCompatActivity() {
         val own = objects(dash, "ownJobs")
         if (own.isEmpty()) button(body, t("فتح أعمال المدينة", "Open city works")) { tab = 4; render() }
         for (j in own) {
-            val c = card(body, buildingName(j.optString("target")), R.drawable.btt_art_operations, deadline = j.optLong("endsAtMs"))
+            val helpTitle=if(j.optString("kind") in setOf("HEAL","HEAL_GROUP")) t("علاج القوات","Troop treatment") else buildingName(j.optString("target"))
+            val c = card(body, helpTitle, R.drawable.btt_art_operations, deadline = j.optLong("endsAtMs"))
             button(c, if (j.optBoolean("canRequest")) t("طلب مساعدة", "Request help") else t("تم تقديم الطلب", "Request already filed"), j.optBoolean("canRequest")) {
                 val replacement = objects(dash, "requests").any { it.optString("ownerId") == dash.optString("selfId") && it.optString("jobId") != j.optString("id") }
                 val explanation = if (replacement) "\n" + t("طلب جديد يستبدل طلبك السابق، ولا يمكن فتح طلب العمل السابق مرة أخرى.", "A new request replaces your prior request; you cannot reopen that prior job.") else ""
-                confirm(t("طلب المساعدة", "Request help"), buildingName(j.optString("target")) + explanation) {
+                confirm(t("طلب المساعدة", "Request help"), helpTitle + explanation) {
                     mutation(t("تم تسجيل الطلب.", "Request recorded.")) { it.requestAllianceHelp(j.getString("id")) }
                 }
             }
@@ -1028,7 +1029,8 @@ class SharedAllianceActivity : AppCompatActivity() {
         val requests = objects(dash, "requests")
         if (requests.isEmpty()) line(body, t("لا توجد طلبات مساعدة نشطة.", "No active help requests."))
         for (j in requests) {
-            val c = card(body, memberName(j.getString("ownerId")), R.drawable.btt_art_operations, buildingName(j.optString("target")), deadline = j.optLong("deadline"))
+            val helpTitle=if(j.optString("kind") in setOf("HEAL","HEAL_GROUP")) t("علاج القوات","Troop treatment") else buildingName(j.optString("target"))
+            val c = card(body, memberName(j.getString("ownerId")), R.drawable.btt_art_operations, helpTitle, deadline = j.optLong("deadline"))
             line(c, t("المساعدات", "Helps") + ": " + j.optInt("helpCount") + "/" + j.optInt("helpLimit"))
             meter(c, j.optLong("usedMs"), j.optLong("budgetMs"))
             button(c, t("تقديم مساعدة", "Give help"), j.optBoolean("canHelp")) {
@@ -1408,6 +1410,13 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (cooldown>serverNow()) line(header,t("الحماية حتى","Cooldown until")+" • "+utc(cooldown),true)
         button(header,t("خريطة المملكة","World map")){tab=6;refresh()}
         fortificationBoard(snap)
+        val vault=snap.derived.optJSONObject("military")?.optJSONObject("treasuryProtection")
+        if(vault!=null) {
+            val pc=card(body,t("حماية مخازن القلعة","Treasury protection"),R.drawable.btt_art_camp)
+            line(pc,t("محمي","Protected")+" • "+amounts(vault.optJSONObject("protected")))
+            line(pc,t("فوق حد الحماية","Exposed")+" • "+amounts(vault.optJSONObject("exposed")))
+            line(pc,t("حد النقل عند خسارة الدفاع","Transfer limit after defense defeat")+" "+vault.optInt("exposedPercent")+"%")
+        }
         supportBoard(snap)
         val activeMarches=if (board.has("activeMarches")) objects(board,"activeMarches") else listOfNotNull(board.optJSONObject("active"))
         board.optJSONObject("command")?.let { command ->
@@ -1458,6 +1467,33 @@ class SharedAllianceActivity : AppCompatActivity() {
             button(c,t("إدارة العلاج والقوات","Manage treatment & forces")){armySection=0;render()}
         }
     }
+    private fun treatmentLabel(id:String)=when(id){
+        "FAST" -> t("الأسرع علاجًا","Fastest recovery")
+        "ELITE" -> t("الأعلى قوة","Highest power")
+        else -> t("توزيع متوازن","Balanced recovery")
+    }
+    private fun treatmentLines(units:JSONObject?):String {
+        if(units==null)return ""
+        return units.keys().asSequence().map{key->soldierName(key.substringBefore(':'))+" T"+key.substringAfter(':')+" × "+units.optLong(key)}.joinToString("\n")
+    }
+    private fun hospitalBoard(board:JSONObject) {
+        val h=board.optJSONObject("hospital") ?: return
+        val c=card(body,t("دار الشفاء","Hospital"),R.drawable.btt_art_hospital)
+        val capacity=h.optLong("capacity")
+        line(c,t("السعة","Ward capacity")+" "+capacity+" • "+t("داخل السعة","Admitted")+" "+h.optLong("admitted")+" • "+t("قيد العلاج","In treatment")+" "+h.optLong("healing"))
+        meter(c,h.optLong("admitted")+h.optLong("healing"),capacity)
+        line(c,t("بانتظار العلاج","Waiting")+" "+h.optLong("overflow")+" • "+t("في طريق العودة","Returning for treatment")+" "+h.optLong("incoming"))
+        if(h.optLong("overflow")>0) line(c,t("لا تفقد القوات الزائدة؛ تنتظر دور العلاج.","Overflow units are retained until treatment."))
+        for(q in objects(h,"options")) {
+            val policy=q.optString("priority");val n=q.optInt("max")
+            if(n>0 && q.optBoolean("eligible")) {
+                button(c,treatmentLabel(policy)+" • "+n) {
+                    forceQuantity(treatmentLabel(policy),n,initial=n){amount->quote(forceAction("HEAL_GROUP","priority" to policy,"amount" to amount),t("علاج مجموعة قوات","Treat troop group"))}
+                }
+            }
+        }
+        if(h.optJSONObject("active")!=null)line(c,t("عملية علاج جارية؛ راجع العمليات أدناه.","Treatment in progress; see active operations below."))
+    }
     private fun personnelBoard(snap:StrategySnapshot,board:JSONObject) {
         val camp=board.getJSONObject("camp");val counts=board.getJSONObject("totals")
         val c=card(body,t("سجل المعسكر","Camp ledger"),R.drawable.btt_art_camp)
@@ -1468,6 +1504,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         line(c,t("علاج","Healing")+" "+counts.getLong("healing")+" • "+t("ترقية","Promoting")+" "+counts.getLong("promoting")+" • "+t("بعيد","Away")+" "+counts.getLong("away"))
         line(c,t("سعة حرة","Free capacity")+" "+camp.getLong("free"))
         if(board.getLong("overCapacity")>0)line(c,t("السعة أقل من العدد المحجوز؛ لا تُحذف وحدات.","Capacity below commitments; no units removed."))
+        hospitalBoard(board)
         val all=objects(board,"tiers");val types=listOf("INFANTRY","CAVALRY","ARCHER","SIEGE").filter{type->all.any{it.getString("troop")==type}}
         if(armyTroop !in types)armyTroop=types.firstOrNull()?:"INFANTRY"
         button(c,t("الفئة","Troop class")+" • "+soldierName(armyTroop)){chooseArmy(t("فئة القوات","Troop class"),types.map(::soldierName)){armyTroop=types[it];render()}}
@@ -1495,7 +1532,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }
             }
         }
-        characterJobs(snap,objects(board,"jobs").filter{it.getString("kind") in setOf("TRAIN","PROMOTE","HEAL")})
+        characterJobs(snap,objects(board,"jobs").filter{it.getString("kind") in setOf("TRAIN","PROMOTE","HEAL","HEAL_GROUP")})
     }
     private fun characterJobs(snap:StrategySnapshot,jobs:List<JSONObject>) {
         if(jobs.isEmpty())return
@@ -1503,9 +1540,10 @@ class SharedAllianceActivity : AppCompatActivity() {
         val speed=snap.derived.optJSONObject("speedupOptions")
         for(j in jobs){
             val kind=j.getString("kind");val target=j.getString("target");val id=j.getString("id")
-            val name=when(kind){"HERO"->heroTitle(target.toInt());"WEAPON"->gearName(target.toInt());else->soldierName(target.substringBefore(':'))+" T"+target.substringAfter(':')}
-            val action=when(kind){"TRAIN"->t("تدريب","Training");"HEAL"->t("علاج","Healing");"PROMOTE"->t("ترقية","Promotion");else->t("تطوير","Development")}
+            val name=when(kind){"HEAL_GROUP"->t("علاج مجموعة قوات","Group treatment");"HERO"->heroTitle(target.toInt());"WEAPON"->gearName(target.toInt());else->soldierName(target.substringBefore(':'))+" T"+target.substringAfter(':')}
+            val action=when(kind){"TRAIN"->t("تدريب","Training");"HEAL","HEAL_GROUP"->t("علاج","Healing");"PROMOTE"->t("ترقية","Promotion");else->t("تطوير","Development")}
             val c=card(body,name,R.drawable.btt_art_operations,action+" • "+j.getInt("amount"),j.getLong("endsAtMs"))
+            if(kind=="HEAL_GROUP")line(c,treatmentLines(j.optJSONObject("treatment")))
             if(kind=="PROMOTE")line(c,j.getString("source").substringAfter(':')+" → "+target.substringAfter(':'))
             val options=objects(speed,id);val r=row(c)
             button(r,t("تسريع","Speed up"),options.isNotEmpty()){chooseArmy(t("التسريعات المتاحة","Available speedups"),options.map{itemName(it.getString("item"))+" × "+it.getInt("count")}){i->quote(forceAction("SPEEDUP","jobId" to id,"item" to options[i].getString("item")),t("تسريع العملية","Speed up operation"))}}
@@ -1626,6 +1664,8 @@ class SharedAllianceActivity : AppCompatActivity() {
         else -> t("متوازن","Balanced")
     }
     private fun battleBreakdown(c:LinearLayout,data:JSONObject) {
+        val loot=data.optJSONObject("loot")
+        if(loot!=null) line(c,(if(data.optString("role")=="DEFENDER") t("الموارد المنقولة من القلعة","Resources transferred from castle") else t("الموارد المكتسبة","Resources acquired"))+" • "+amounts(loot.optJSONObject("resources")))
         val wear=data.optJSONObject("fortWear")
         if(wear!=null) line(c,t("حالة التحصينات قبل الحسم وبعده","Fortification condition before and after settlement")+" "+(wear.optLong("before")/100.0)+"% → "+(wear.optLong("after")/100.0)+"%",true)
         val match=data.optJSONObject("match")
@@ -1964,7 +2004,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(jobs.isEmpty())line(head,t("لا توجد أعمال جارية.","No active jobs."))
         for(j in jobs){
             val k=j.getString("kind");val id=j.getString("id");val target=j.getString("target")
-            val title=when(k){"FRONTIER"->FrontierPresentation.target(target);"LOGISTICS"->ProvincePresentation.region(target.toIntOrNull() ?: 0);"BANNER_TRIAL"->trialName(target);"ROYAL_JOURNEY"->expeditionSite(target);"CIVIC_DELIVERY"->civicTitle(target);"HERO"->heroTitle(target.toInt());"WEAPON"->gearName(target.toInt());"TRAIN","PROMOTE","HEAL"->soldierName(target.substringBefore(':'))+" T"+target.substringAfter(':');"EXPLORE"->t("قافلة موارد","Resource caravan");else->buildingName(target)}
+            val title=when(k){"FRONTIER"->FrontierPresentation.target(target);"LOGISTICS"->ProvincePresentation.region(target.toIntOrNull() ?: 0);"BANNER_TRIAL"->trialName(target);"ROYAL_JOURNEY"->expeditionSite(target);"CIVIC_DELIVERY"->civicTitle(target);"HERO"->heroTitle(target.toInt());"WEAPON"->gearName(target.toInt());"HEAL_GROUP"->t("علاج مجموعة قوات","Group treatment");"TRAIN","PROMOTE","HEAL"->soldierName(target.substringBefore(':'))+" T"+target.substringAfter(':');"EXPLORE"->t("قافلة موارد","Resource caravan");else->buildingName(target)}
             val b=card(body,title,R.drawable.btt_art_operations,deadline=j.getLong("endsAtMs"))
             val options=objects(snap.derived.optJSONObject("speedupOptions"),id)
             if(options.isNotEmpty())button(b,t("تسريع مناسب","Eligible speedup")){chooseArmy(title,options.map{itemName(it.getString("item"))+" × "+it.getInt("count")}){i->quote(forceAction("SPEEDUP","jobId" to id,"item" to options[i].getString("item")),title)}}
@@ -2008,13 +2048,14 @@ class SharedAllianceActivity : AppCompatActivity() {
             val cancelNote=if(action.optString("type")=="CANCEL_FRONTIER")"\n"+t("تعود الوحدات دون مكافأة أو استرداد المؤونة.","Units return without a reward or supply refund.") else if(action.optString("type")=="START_FRONTIER")"\n"+t("تثبت نقاط المهمة وتعود الوحدات عند النهاية؛ قد تحتاج وحدات إلى العلاج.","Score is locked and units return; some may require care.") else if(action.optString("type")=="CANCEL_EXPEDITION")"\n"+t("تعود المؤونة المحددة ولا تُمنح حمولة أو تقدم موسمي.", "Listed supplies are refunded; no cargo or seasonal progress.")else ""
             val projected=q.optJSONObject("projected")
             val afterCamp=projected?.optJSONObject("camp")
-            val personnel=if(afterCamp!=null&&action.optString("type") in setOf("TRAIN","PROMOTE","HEAL","CANCEL_JOB","START_ROYAL_JOURNEY","CANCEL_ROYAL_JOURNEY","START_BANNER_TRIAL","CANCEL_BANNER_TRIAL","SPEEDUP")) "\n"+t("المعسكر بعد الإجراء","Camp after action")+" "+(afterCamp.getLong("occupied")+afterCamp.getLong("reserved"))+"/"+afterCamp.getLong("capacity")+" • "+t("حر","Free")+" "+afterCamp.getLong("free") else ""
+            val personnel=if(afterCamp!=null&&action.optString("type") in setOf("TRAIN","PROMOTE","HEAL","HEAL_GROUP","CANCEL_JOB","START_ROYAL_JOURNEY","CANCEL_ROYAL_JOURNEY","START_BANNER_TRIAL","CANCEL_BANNER_TRIAL","SPEEDUP")) "\n"+t("المعسكر بعد الإجراء","Camp after action")+" "+(afterCamp.getLong("occupied")+afterCamp.getLong("reserved"))+"/"+afterCamp.getLong("capacity")+" • "+t("حر","Free")+" "+afterCamp.getLong("free") else ""
             val trialNote=when(action.optString("type")){
                 "START_BANNER_TRIAL"->t("\nالنتيجة تعتمد على التقييم المحفوظ. ستعود الوحدات وتحوّل نسبة منها للعلاج.","\nOutcome uses the locked score. Units return; some require care.")
                 "CANCEL_BANNER_TRIAL"->t("\nتعود الوحدات دون مكافأة ولا تُسترد مؤونة التحدي.","\nUnits return; no reward or supply refund.")
                 else->""
             }
-            confirm(title, amounts(cost) + time + cargo + fieldDetail + contestDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
+            val treatment=job?.optJSONObject("treatment")?.let{"\n"+treatmentLines(it)}?:""
+            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + contestDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
         }
     }
     private fun history() {
