@@ -1,3 +1,4 @@
+import {supportBusy} from './reinforcements';
 import {travelTimeline,boostOptions,spendBoost,sameBoosts,type TravelBoost,type TravelPhase} from './marchBoosts';
 import {rallyBusy} from './rallies';
 import {corpsTerms} from './warProperties';
@@ -36,8 +37,8 @@ export const outgoingCount=(s:State)=>cityDuties(s).filter(t=>t.role==='ATTACKER
 export const hasIncoming=(s:State)=>cityDuties(s).some(t=>t.role==='DEFENDER');
 export const dueMarches=(s:State,now:number)=>cityDuties(s).filter(t=>t.returnAtMs===null&&t.arriveAtMs<=now).sort((a,b)=>a.arriveAtMs-b.arriveAtMs||a.id.localeCompare(b.id));
 export const marchAway=(s:State)=>cityDuties(s).reduce((n,t)=>n+marchCount(t.units),0);
-export const marchBusy=(s:State,slot:number,hero:number)=>cityDuties(s).some(t=>t.slot===slot&&slot>0||hero>0&&t.hero===hero);
-export const marchHeroes=(s:State)=>cityDuties(s).map(t=>t.hero).filter(n=>n>0);
+export const marchBusy=(s:State,slot:number,hero:number)=>supportBusy(s,slot,hero)||cityDuties(s).some(t=>t.slot===slot&&slot>0||hero>0&&t.hero===hero);
+export const marchHeroes=(s:State)=>[...cityDuties(s).map(t=>t.hero),s.supportDuty?.hero??0].filter(n=>n>0);
 export const marchDuration=(a:Point,b:Point,speed=8)=>MARCH_RULES.baseMs+Math.ceil(distance(a,b)*MARCH_RULES.tileMs*8/speed);
 const validSpeed=(v:unknown):v is number=>v===8||v===10||v===14;
 type Route=Pick<MarchDuty,'from'|'to'|'speed'|'departAtMs'|'arriveAtMs'|'outboundBoosts'>;
@@ -83,7 +84,7 @@ export function marchQuote(a:State,d:State|null,slot:number,now:number,relationB
  if(d&&Math.abs(a.buildings.CASTLE-d.buildings.CASTLE)>MARCH_RULES.maxCastleGap)blockers.push('MARCH_LEVEL_GAP');
  if(dist>MARCH_RULES.range)blockers.push('MARCH_RANGE');
  // An outbound fleet is not immunity from incoming attacks. A city may defend once while its other corps are away.
- if(hasIncoming(a)||d&&hasIncoming(d)||a.rallyDuty||d?.rallyDuty)blockers.push('MARCH_PARTY_BUSY');
+ if(hasIncoming(a)||d&&hasIncoming(d)||a.rallyDuty||d?.rallyDuty||a.supportDuty)blockers.push('MARCH_PARTY_BUSY');
  if(outgoingCount(a)>=outgoingLimit(a))blockers.push('MARCH_FLEET_FULL');
  if(d?.home&&cityDuties(a).some(t=>t.role==='ATTACKER'&&same(t.to,d.home!)))blockers.push('MARCH_TARGET_ALREADY_BOOKED');
  if((a.cityCooldownUntilMs??0)>now||(d?.cityCooldownUntilMs??0)>now||(a.rallyCooldownUntilMs??0)>now||(d?.rallyCooldownUntilMs??0)>now)blockers.push('MARCH_COOLDOWN');
@@ -111,12 +112,12 @@ function report(s:State,t:MarchDuty,other:MarchDuty,outcome:Outcome,atMs:number,
  s.cityReports=[...(s.cityReports??[]),entry].sort((a,b)=>a.atMs-b.atMs||a.id.localeCompare(b.id)).slice(-MARCH_RULES.historyLimit);
 }
 function release(s:State,t:MarchDuty){for(const [k,n] of Object.entries(t.units)){const w=t.wounded[k]??0;s.troops[k].available+=n-w;s.troops[k].wounded+=w;}setDuties(s,cityDuties(s).filter(j=>j.id!==t.id));}
-export function finishMarch(a:State,d:State,now:number,recall:boolean,id=a.cityMarch?.id){
+export function finishMarch(a:State,d:State,now:number,recall:boolean,id=a.cityMarch?.id,supportScore=0){
  const x=id?cityDuty(a,id):undefined,y=id?cityDuty(d,id):undefined;if(!x||!y||x.role!=='ATTACKER'||y.role!=='DEFENDER'||x.id!==y.id||x.returnAtMs!==null||y.returnAtMs!==null||x.realm!==y.realm||!same(x.from,y.from)||!same(x.to,y.to)||x.departAtMs!==y.departAtMs||x.arriveAtMs!==y.arriveAtMs||x.speed!==y.speed||!sameBoosts(x.outboundBoosts,y.outboundBoosts))return fail('PAIR_INTEGRITY');
  if(!int(now,x.departAtMs)||recall&&now>=x.arriveAtMs||!recall&&now<x.arriveAtMs)return fail('NOT_READY');
- const at=recall?now:x.arriveAtMs,win=x.score>y.score;
+ const at=recall?now:x.arriveAtMs,defense={...y,score:y.score+(recall?0:supportScore)},win=x.score>defense.score;
  const aW=recall?{}:wounds(x.units,win?MARCH_RULES.winnerWoundedPercent:MARCH_RULES.loserWoundedPercent),dW=recall?{}:wounds(y.units,win?MARCH_RULES.loserWoundedPercent:MARCH_RULES.winnerWoundedPercent);
- report(a,x,y,recall?'RECALLED':win?'VICTORY':'DEFEAT',at,aW);report(d,y,x,recall?'RECALLED':win?'DEFEAT':'VICTORY',at,dW);
+ report(a,x,defense,recall?'RECALLED':win?'VICTORY':'DEFEAT',at,aW);report(d,defense,x,recall?'RECALLED':win?'DEFEAT':'VICTORY',at,dW);
  x.wounded=aW;y.wounded=dW;x.returnAtMs=cityReturnBase(x,at,recall);
  a.cityCooldownUntilMs=Math.max(a.cityCooldownUntilMs??0,x.returnAtMs+MARCH_RULES.attackerCooldownMs);if(!recall)d.cityCooldownUntilMs=Math.max(d.cityCooldownUntilMs??0,at+MARCH_RULES.defenderCooldownMs);
  release(d,y);returnMarch(a,now);

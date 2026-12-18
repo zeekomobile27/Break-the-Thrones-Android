@@ -14,7 +14,7 @@ type Units=WarUnits;
 type Outcome='VICTORY'|'DEFEAT'|'CANCELLED'|'LEFT'|'EXPIRED'|'RECALLED';
 type Phase='ASSEMBLY'|'MARCHING'|'CLOSED';
 export type RallyEntry={uid:string;identity:string;epoch:string;home:Point;slot:number;hero:number;count:number;score:number;speed:number;joinedAtMs:number};
-export type RallyRecord={id:string;realm:string;tag:string;revision:number;captain:string;targetUid:string;targetToken:string;target:Point;openedAtMs:number;expiresAtMs:number;maxMembers:number;capacity:number;phase:Phase;entries:Record<string,RallyEntry>;departAtMs:number|null;arriveAtMs:number|null;defenseScore:number|null;closedAtMs:number|null;outcome:Outcome|null;outboundBoosts?:TravelBoost[]};
+export type RallyRecord={id:string;realm:string;tag:string;revision:number;captain:string;targetUid:string;targetToken:string;target:Point;openedAtMs:number;expiresAtMs:number;maxMembers:number;capacity:number;phase:Phase;entries:Record<string,RallyEntry>;departAtMs:number|null;arriveAtMs:number|null;defenseScore:number|null;closedAtMs:number|null;outcome:Outcome|null;outboundBoosts?:TravelBoost[];reinforcementScore?:number};
 export type RallyDuty={id:string;tag:string;realm:string;role:'MEMBER'|'DEFENDER';home:Point;target:Point;slot:number;hero:number;units:Units;score:number;speed:number;joinedAtMs:number;departAtMs:number|null;arriveAtMs:number|null;returnAtMs:number|null;wounded:Units;outboundBoosts?:TravelBoost[];outboundBaseEndMs?:number;returnBoosts?:TravelBoost[];returnStartedAtMs?:number;deadlineVersion?:1};
 export type RallyReport={id:string;tag:string;realm:string;role:RallyDuty['role'];outcome:Outcome;atMs:number;units:number;wounded:number;ownScore:number;groupScore:number;opponentScore:number;target:Point};
 const fail=(r:string):never=>{throw Error('RALLY_'+r);};
@@ -37,7 +37,7 @@ export function rallyQuote(s:State,target:Point,slot:number,now:number,r:RallyRe
  const cost:Resources={wheat:150+f.count+dist*5,iron:60+Math.ceil(f.count/4),gold:35},blockers:string[]=[];
  if(!s.home||dist===0||dist>MARCH_RULES.range)blockers.push('RALLY_RANGE');
  if(s.buildings.CASTLE<RALLY_RULES.castle)blockers.push('RALLY_CASTLE_REQUIRED');
- if(s.cityMarch||s.rallyDuty)blockers.push('RALLY_PARTY_BUSY');
+ if(s.cityMarch||s.rallyDuty||s.supportDuty)blockers.push('RALLY_PARTY_BUSY');
  if(s.shieldUntilMs>now)blockers.push('MARCH_SHIELDED');
  if((s.cityCooldownUntilMs??0)>now||(s.rallyCooldownUntilMs??0)>now)blockers.push('MARCH_COOLDOWN');
  if(!f.ready||!f.hero||f.count<MARCH_RULES.minUnits)blockers.push('FORMATION_NOT_READY');
@@ -140,22 +140,22 @@ export function boostRallyReturn(s:State,item:unknown,now:number){
  const timing=rallyReturnTiming(t),q=spendBoost(s,timing.start,timing.baseEnd,t.returnBoosts,'RETURN',item,now);
  t.returnBoosts=structuredClone(q.steps);t.returnAtMs=q.endsAtMs;t.deadlineVersion=1;return q;
 }
-export function settleRally(r:RallyRecord,players:Map<string,State>,d:State,now:number){
+export function settleRally(r:RallyRecord,players:Map<string,State>,d:State,now:number,supportScore=0){
  if(r.phase!=='MARCHING'||r.arriveAtMs===null||now<r.arriveAtMs)fail('NOT_READY');
  const t=verifyRallyDefender(r,d);
- const total=rallyTotals(r).score,win=total>t!.score,at=r.arriveAtMs!,out=win?'VICTORY':'DEFEAT';
- for(const [id,e] of Object.entries(r.entries)){const p=players.get(id)!,m=verifyRallyMember(p,r,e);wound(m,win?MARCH_RULES.winnerWoundedPercent:MARCH_RULES.loserWoundedPercent);append(p,m,out,at,total,t!.score);m.returnAtMs=at+rallyTravel(m.home,r.target,m.speed);m.deadlineVersion=1;p.rallyCooldownUntilMs=m.returnAtMs+MARCH_RULES.attackerCooldownMs;returnRally(p,now);}
- wound(t!,win?MARCH_RULES.loserWoundedPercent:MARCH_RULES.winnerWoundedPercent);append(d,t!,win?'DEFEAT':'VICTORY',at,t!.score,total);d.rallyCooldownUntilMs=at+MARCH_RULES.defenderCooldownMs;release(d,t!);
- r.phase='CLOSED';r.outcome=out;r.closedAtMs=at;r.revision++;
+ const total=rallyTotals(r).score,defense=t.score+supportScore,win=total>defense,at=r.arriveAtMs!,out=win?'VICTORY':'DEFEAT';
+ for(const [id,e] of Object.entries(r.entries)){const p=players.get(id)!,m=verifyRallyMember(p,r,e);wound(m,win?MARCH_RULES.winnerWoundedPercent:MARCH_RULES.loserWoundedPercent);append(p,m,out,at,total,defense);m.returnAtMs=at+rallyTravel(m.home,r.target,m.speed);m.deadlineVersion=1;p.rallyCooldownUntilMs=m.returnAtMs+MARCH_RULES.attackerCooldownMs;returnRally(p,now);}
+ wound(t!,win?MARCH_RULES.loserWoundedPercent:MARCH_RULES.winnerWoundedPercent);append(d,t!,win?'DEFEAT':'VICTORY',at,defense,total);d.rallyCooldownUntilMs=at+MARCH_RULES.defenderCooldownMs;release(d,t!);
+ r.phase='CLOSED';r.outcome=out;r.closedAtMs=at;r.revision++;if(supportScore>0)r.reinforcementScore=supportScore;
 }
 export function returnRally(s:State,now:number){const t=s.rallyDuty;if(!t||t.returnAtMs===null||now<t.returnAtMs)return false;release(s,t);return true;}
 export function checkRallyRecord(raw:unknown,tag:string):RallyRecord|null{
  if(raw===undefined)return null;const r=raw as RallyRecord;
- if(!exact(r,['id','realm','tag','revision','captain','targetUid','targetToken','target','openedAtMs','expiresAtMs','maxMembers','capacity','phase','entries','departAtMs','arriveAtMs','defenseScore','closedAtMs','outcome',...(r?.outboundBoosts!==undefined?['outboundBoosts']:[])])||!validId(r.id)||!validKingdom(r.realm)||r.tag!==tag||!validTag(tag)||!int(r.revision,1)||!validId(r.captain)||!uid(r.targetUid)||!validId(r.targetToken)||!point(r.target)||!int(r.openedAtMs)||r.expiresAtMs!==r.openedAtMs+RALLY_RULES.assemblyMs||!int(r.maxMembers,3,5)||!int(r.capacity,300,RALLY_RULES.maxCapacity)||!['ASSEMBLY','MARCHING','CLOSED'].includes(r.phase)||!map(r.entries)||!Object.hasOwn(r.entries,r.captain))return fail('RECORD_INTEGRITY');
+ if(!exact(r,['id','realm','tag','revision','captain','targetUid','targetToken','target','openedAtMs','expiresAtMs','maxMembers','capacity','phase','entries','departAtMs','arriveAtMs','defenseScore','closedAtMs','outcome',...(r?.outboundBoosts!==undefined?['outboundBoosts']:[]),...(r?.reinforcementScore!==undefined?['reinforcementScore']:[])])||!validId(r.id)||!validKingdom(r.realm)||r.tag!==tag||!validTag(tag)||!int(r.revision,1)||!validId(r.captain)||!uid(r.targetUid)||!validId(r.targetToken)||!point(r.target)||!int(r.openedAtMs)||r.expiresAtMs!==r.openedAtMs+RALLY_RULES.assemblyMs||!int(r.maxMembers,3,5)||!int(r.capacity,300,RALLY_RULES.maxCapacity)||!['ASSEMBLY','MARCHING','CLOSED'].includes(r.phase)||!map(r.entries)||!Object.hasOwn(r.entries,r.captain))return fail('RECORD_INTEGRITY');
  const ids=new Set<string>();for(const [id,e] of Object.entries(r.entries)){if(!exact(e,['uid','identity','epoch','home','slot','hero','count','score','speed','joinedAtMs'])||!validId(id)||id!==e.identity||!uid(e.uid)||e.uid===r.targetUid||ids.has(e.uid)||typeof e.epoch!=='string'||!/^\d+:\d+$/.test(e.epoch)||!point(e.home)||same(e.home,r.target)||distance(e.home,r.target)>MARCH_RULES.range||!int(e.slot,1,3)||!int(e.hero,1,10)||!int(e.count,MARCH_RULES.minUnits,10000)||!int(e.score,1)||![8,10,14].includes(e.speed)||!int(e.joinedAtMs,r.openedAtMs,r.expiresAtMs-1))return fail('RECORD_INTEGRITY');ids.add(e.uid);}
- const totals=rallyTotals(r);if(totals.members>r.maxMembers||totals.units>r.capacity)return fail('RECORD_INTEGRITY');
+ const totals=rallyTotals(r);if(r.reinforcementScore!==undefined&&(!int(r.reinforcementScore,1)||r.phase!=='CLOSED'||!['VICTORY','DEFEAT'].includes(r.outcome??'')))return fail('RECORD_INTEGRITY');if(totals.members>r.maxMembers||totals.units>r.capacity)return fail('RECORD_INTEGRITY');
  const launched=r.departAtMs!==null;if(launched?(!int(r.departAtMs,r.openedAtMs+RALLY_RULES.minAssemblyMs,r.expiresAtMs-1)||r.arriveAtMs!==travelTimeline(r.departAtMs!,rallyBaseEnd(r),r.outboundBoosts,'OUTBOUND').end||Object.values(r.entries).some(e=>e.joinedAtMs>r.departAtMs!)||!int(r.defenseScore,1)||totals.members<RALLY_RULES.minMembers):r.arriveAtMs!==null||r.defenseScore!==null||r.outboundBoosts!==undefined)return fail('RECORD_INTEGRITY');
- if(r.phase==='ASSEMBLY'?(launched||r.closedAtMs!==null||r.outcome!==null):r.phase==='MARCHING'?(!launched||r.closedAtMs!==null||r.outcome!==null):launched?(r.outcome==='RECALLED'?(!int(r.closedAtMs,r.departAtMs!,r.arriveAtMs!-1)||r.outboundBoosts?.some(b=>b.atMs>r.closedAtMs!)):(r.closedAtMs!==r.arriveAtMs||r.outcome!==(totals.score>r.defenseScore!?'VICTORY':'DEFEAT'))):!(r.outcome==='EXPIRED'?r.closedAtMs===r.expiresAtMs:r.outcome==='CANCELLED'&&int(r.closedAtMs,r.openedAtMs,r.expiresAtMs-1)))return fail('RECORD_INTEGRITY');return r;
+ if(r.phase==='ASSEMBLY'?(launched||r.closedAtMs!==null||r.outcome!==null):r.phase==='MARCHING'?(!launched||r.closedAtMs!==null||r.outcome!==null):launched?(r.outcome==='RECALLED'?(!int(r.closedAtMs,r.departAtMs!,r.arriveAtMs!-1)||r.outboundBoosts?.some(b=>b.atMs>r.closedAtMs!)):(r.closedAtMs!==r.arriveAtMs||r.outcome!==(totals.score>r.defenseScore!+(r.reinforcementScore??0)?'VICTORY':'DEFEAT'))):!(r.outcome==='EXPIRED'?r.closedAtMs===r.expiresAtMs:r.outcome==='CANCELLED'&&int(r.closedAtMs,r.openedAtMs,r.expiresAtMs-1)))return fail('RECORD_INTEGRITY');return r;
 }
 export function checkRallyState(s:State){
  if(s.rallyCooldownUntilMs!==undefined&&!int(s.rallyCooldownUntilMs))fail('STATE_INTEGRITY');
@@ -185,4 +185,4 @@ export function rallyPersonalView(s:State,now:number){
  }
  return {active:t?{...t,speedups,movement,phase:t.returnAtMs!==null?'RETURNING':t.departAtMs===null?'ASSEMBLY':now<t.arriveAtMs!?'MARCHING':'READY'}:null,reports:s.rallyReports??[],cooldownUntilMs:s.rallyCooldownUntilMs??0};
 }
-export function rallyView(r:RallyRecord|null,id:string,now:number){if(!r)return null;const {targetUid,targetToken,entries,...publicFields}=r;return {...publicFields,defenseScore:r.phase==='CLOSED'&&(r.outcome==='VICTORY'||r.outcome==='DEFEAT')?r.defenseScore:null,...rallyTotals(r),mine:Object.hasOwn(entries,id),captainMe:r.captain===id,canRecall:r.phase==='MARCHING'&&r.captain===id&&now<r.arriveAtMs!,canLaunch:r.phase==='ASSEMBLY'&&r.captain===id&&now>=r.openedAtMs+RALLY_RULES.minAssemblyMs&&now<r.expiresAtMs&&rallyTotals(r).members>=RALLY_RULES.minMembers,entries:Object.values(entries).map(({uid,epoch,...e})=>e)};}
+export function rallyView(r:RallyRecord|null,id:string,now:number){if(!r)return null;const {targetUid,targetToken,entries,...publicFields}=r;return {...publicFields,defenseScore:r.phase==='CLOSED'&&(r.outcome==='VICTORY'||r.outcome==='DEFEAT')?r.defenseScore!+(r.reinforcementScore??0):null,...rallyTotals(r),mine:Object.hasOwn(entries,id),captainMe:r.captain===id,canRecall:r.phase==='MARCHING'&&r.captain===id&&now<r.arriveAtMs!,canLaunch:r.phase==='ASSEMBLY'&&r.captain===id&&now>=r.openedAtMs+RALLY_RULES.minAssemblyMs&&now<r.expiresAtMs&&rallyTotals(r).members>=RALLY_RULES.minMembers,entries:Object.values(entries).map(({uid,epoch,...e})=>e)};}

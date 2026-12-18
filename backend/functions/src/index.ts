@@ -1,6 +1,7 @@
+import {supportAction,supportQuote,supportView,supportLinks,threatened,dispatchSupport,verifySupportPair,verifySupportReturn,boostSupportOutbound,boostSupportReturn,beginSupportReturn,returnSupport,checkSupportRecord,checkSupportIndex,type SupportRecord,type SupportOutcome,type BattleKind} from './reinforcements';
 import {rallyGroupKey,rallyReturnKey,rallyGroupDeadline,rallyReturnDeadline,checkRallyDeadline,verifyRallyDeadline,retryRallyDeadline,RALLY_DEADLINE_BATCH} from './rallyDeadlines';
 import {marchDeadline,checkMarchDeadline,verifyMarchDeadline,MARCH_DEADLINE_BATCH} from './marchDeadlines';
-import {rallyAction,rallyQuote,rallyPersonalView,rallyView,checkRallyRecord,verifyRallyMember,verifyRallyDefender,targetBlockers,openRally,enrollRally,leaveRally,closeAssembly,departRally,settleRally,boostRallyOutbound,boostRallyReturn,recallRally,returnRally,type RallyRecord} from './rallies';
+import {rallyAction,rallyQuote,rallyPersonalView,rallyView,checkRallyRecord,verifyRallyMember,verifyRallyDefender,targetBlockers,openRally,enrollRally,leaveRally,closeAssembly,departRally,settleRally,rallyTotals,boostRallyOutbound,boostRallyReturn,recallRally,returnRally,type RallyRecord} from './rallies';
 import {marchAction,marchQuote,launchMarch,finishMarch,verifyMarchPair,checkMarchRecord,marchView,cityDuty,dueMarches,returnMarch,boostCityOutbound,boostCityReturn,type MarchRecord} from './cityMarch';
 import {checkPact,checkDiplomacy,pactKey,pactLive,tradeLive,pactPhase,validatePairIndex,viewPact,parseDiplomacy,diplomacyOptions,transitionDiplomacy,diplomacyCounts,type DiplomacyContext} from './diplomacy';
 import {contestAction,checkContest,checkLock,lockFor,lockMatches,checkContestIndex,indexTransition,checkContestHistory,appendContestHistory,topology,openContestQuote,joinContestQuote,openContest,joinContest,resolveContest,contestView,type Contest,type ContestLock} from './landContests';
@@ -38,7 +39,7 @@ function guard(auth:{uid:string}|undefined):string{if(process.env.FUNCTIONS_EMUL
 function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
 function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!exactFields(raw,keys))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
 function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k=>[k,a[k]])));}
-function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&['BALANCE_LIMIT','FORMATION_NOT_READY','FORMATION_OR_HERO_AWAY','INSUFFICIENT_RESOURCES'].includes(e.message))throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST|DIPLOMACY|MARCH|RALLY)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
+function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&['BALANCE_LIMIT','FORMATION_NOT_READY','FORMATION_OR_HERO_AWAY','INSUFFICIENT_RESOURCES'].includes(e.message))throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST|DIPLOMACY|MARCH|RALLY|SUPPORT)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getCatalog=onCall(options,request=>{guard(request.auth);object(request.data,[]);return strategyCatalog();});
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
@@ -63,7 +64,7 @@ function commitRealm(tx:Transaction,uid:string,plan:ReturnType<typeof reconcileR
 }
 function response(state:State,now:number,plan:ReturnType<typeof reconcileRealm>){
  const player=assertPlayerIntegrity(cleanPlayer(state)),context=withRealm(player,plan.ledger.points);
- return {serverTimeMs:now,state:player,derived:{...derived(context,now),administration:administrationView(context,now),military:militaryView(context,now),cityWar:marchView(player,now),rally:rallyPersonalView(player,now),sharedRealm:sharedRealmView(plan.ledger,plan.member,now)}};
+ return {serverTimeMs:now,state:player,derived:{...derived(context,now),administration:administrationView(context,now),military:militaryView(context,now),cityWar:marchView(player,now),rally:rallyPersonalView(player,now),reinforcements:supportView(player,now),sharedRealm:sharedRealmView(plan.ledger,plan.member,now)}};
 }
 function readPlayer(doc:DocumentSnapshot,now:number){const s=assertPlayerIntegrity(cleanPlayer(migrate(doc.data(),now)));try{if(residenceId(s)!==currentRealm())throw Error('realm');checkProvincePlayer(s,'SHARED');checkOccasions(s.activities,'SHARED');}catch{throw new IntegrityError('shared.mode');}return s;}
 function settledPlayer(doc:DocumentSnapshot,now:number){return assertPlayerIntegrity(settle(doc.exists?readPlayer(doc,now):initialState(now),now));}
@@ -73,15 +74,18 @@ export const syncState=onCall(options,async request=>{
  try{return await scopedTransaction(uid,async tx=>{
   const [doc,r,m]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
   let state=settledPlayer(doc,now);if(!doc.exists)state.kingdom={id:currentRealm(),freeUsed:false,assignedAtMs:now,lastTransferAtMs:null,lastRelocateAtMs:null};const owner=await registerCityPlan(tx,uid,state);
-  const auto=await automaticMarchPlan(tx,uid,state,now);if(auto)state=auto.state;
-  const rally=await automaticRallyPlan(tx,uid,state,now);if(rally)state=rally.state;
+  const supportDefense=await automaticSupportDefensePlan(tx,uid,state,now);
+  const auto=supportDefense?null:await automaticMarchPlan(tx,uid,state,now);if(auto)state=auto.state;
+  const rally=supportDefense?null:await automaticRallyPlan(tx,uid,state,now);if(rally)state=rally.state;
   const rallyRepair=await repairLegacyRallyDeadline(tx,uid,state);
   const base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   await recordEnrolledPalace(tx,uid,now,plan,state);
   if(owner)tx.set(owner,{uid});
+  if(supportDefense)for(const w of supportDefense)commitMarchWrite(tx,w);
   if(auto)for(const w of auto.writes)commitMarchWrite(tx,w);
   if(rally)for(const w of rally.writes)commitMarchWrite(tx,w);
   if(rallyRepair)commitMarchWrite(tx,rallyRepair);
+  const oldSupport=doc.data()?.supportDuty;if(oldSupport?.returnAtMs!=null&&oldSupport.returnAtMs<=now&&state.supportDuty?.id!==oldSupport.id)tx.delete(supportReturnRef(oldSupport.id));
   const priorDuty=doc.data()?.rallyDuty;
   if(priorDuty?.returnAtMs!=null&&priorDuty.returnAtMs<=now&&state.rallyDuty?.id!==priorDuty.id)tx.delete(rallyDeadlineRef(rallyReturnKey(priorDuty.id,uid)));
   if(requiresSync(doc)||state.revision!==doc.data()?.revision)tx.set(ref,state);
@@ -109,8 +113,8 @@ async function execute(uid:string,data:Record<string,unknown>){
   const settled=settle(old,now),before=reconcileRealm(base.ledger,base.member,settled);
   if(dueMarches(settled,now).length)throw Error('MARCH_SYNC_REQUIRED');
   if(settled.rallyDuty?.returnAtMs===null&&settled.rallyDuty.arriveAtMs!==null&&now>=settled.rallyDuty.arriveAtMs)throw Error('RALLY_SYNC_REQUIRED');
-  if(marchAction(action.type)||rallyAction(action.type)){
-   const result=rallyAction(action.type)?await planRallyAction(tx,uid,settled,action,operationId,now,old.revision):await planCityMarch(tx,uid,settled,action,operationId,now,old.revision);
+  if(marchAction(action.type)||rallyAction(action.type)||supportAction(action.type)){
+   const result=supportAction(action.type)?await planSupportAction(tx,uid,settled,action,operationId,now,old.revision):rallyAction(action.type)?await planRallyAction(tx,uid,settled,action,operationId,now,old.revision):await planCityMarch(tx,uid,settled,action,operationId,now,old.revision);
    const remoteMember=result.other?await tx.get(memberRef(result.other.uid)):null;
    const remotePlan=result.other?reconcileRealm(base.ledger,remoteMember?.exists?remoteMember.data() as RealmMember:undefined,result.other.state):null;
    const plan=reconcileRealm(remotePlan?.ledger??base.ledger,base.member,result.state);
@@ -222,7 +226,7 @@ export const getSector=onCall(options,async request=>{
    const [contestIndex,member]=await Promise.all([readContestIndex(tx,search.cx,search.cy),charterMembership(tx,uid)]);
    const ownContest=member?await readContestLock(tx,member.tag):null;
    for(const mark of Object.values(contestIndex.board.items)){const plot=land.board.plots[tileKey(mark.x,mark.y)];if(!plot||plot.tag!==mark.holder||plot.flagLevel!==0)throw Error('CONTEST_INDEX_INTEGRITY');}
-   return {...view,cityWar:marchView(projected,now),rally:rallyPersonalView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
+   return {...view,cityWar:marchView(projected,now),rally:rallyPersonalView(projected,now),reinforcements:supportView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
   });
  }catch(e){return worldFailure(e);}
 });
@@ -238,8 +242,8 @@ export const previewGameAction=onCall(options,async request=>{
   const state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   if(dueMarches(state,now).length)throw Error('MARCH_SYNC_REQUIRED');
   if(state.rallyDuty?.returnAtMs===null&&state.rallyDuty.arriveAtMs!==null&&now>=state.rallyDuty.arriveAtMs)throw Error('RALLY_SYNC_REQUIRED');
-  if(marchAction(action.type)||rallyAction(action.type)){
-   const next=rallyAction(action.type)?await planRallyAction(tx,uid,state,action,'preview-rally',now,old.revision,true):await planCityMarch(tx,uid,state,action,'preview-city-march',now,old.revision,true);
+  if(marchAction(action.type)||rallyAction(action.type)||supportAction(action.type)){
+   const next=supportAction(action.type)?await planSupportAction(tx,uid,state,action,'preview-support',now,old.revision,true):rallyAction(action.type)?await planRallyAction(tx,uid,state,action,'preview-rally',now,old.revision,true):await planCityMarch(tx,uid,state,action,'preview-city-march',now,old.revision,true);
    return {serverTimeMs:now,revision:old.revision,balanceDelta:Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.state.resources[k as keyof State['resources']]-state.resources[k as keyof State['resources']]])),itemDelta:Object.fromEntries(Object.entries(next.state.inventory).map(([k,v])=>[k,v-state.inventory[k as keyof State["inventory"]]]).filter(([,v])=>v!==0)),heroShardDelta:{},job:null,expedition:null,fieldAction:next.view,projected:derived(withRealm(next.state,plan.ledger.points),now)};
   }
   if(worldFieldAction(action)||seatAction(action.type)||fundAction(action.type)||contestAction(action.type)){
@@ -441,6 +445,10 @@ export const allianceAction=onCall(options,async request=>{
   const result=transition(g.exists?g.data() as Guild:undefined,id,oldLink,oldTarget,c,now);
   if(c.type==='LEAVE'||c.type==='REMOVE'){const who=c.type==='LEAVE'?id:c.target!;await assertContestMembershipMutable(tx,c.tag,who,now);const {r}=await readRally(tx,c.tag);if(r&&r.phase!=='CLOSED'&&r.entries[who])throw Error('RALLY_MEMBERSHIP_LOCKED');}
   if(c.type==='CLOSE'){const {r}=await readRally(tx,c.tag);if(r&&r.phase!=='CLOSED')throw Error('RALLY_MEMBERSHIP_LOCKED');if(diplomacyCounts(await readDiplomacyIndex(tx,c.tag),now).active)throw Error('DIPLOMACY_PACT_ACTIVE');if(await readContestLock(tx,c.tag))throw Error('LAND_CONTEST_LOCKED');const land=checkAllianceLand((await tx.get(allianceLandRef(c.tag))).data(),c.tag);if(land.plots.length)throw Error('LAND_RELEASE_BEFORE_CLOSE');}
+  if(['LEAVE','REMOVE','CLOSE'].includes(c.type)){
+   const idx=checkSupportIndex((await tx.get(supportIndexRef(c.tag))).data()),who=c.type==='REMOVE'?c.target:id;
+   if(Object.values(idx).some(x=>c.type==='CLOSE'||x.sender===who||x.host===who))throw Error('SUPPORT_MEMBERSHIP_LOCKED');
+  }
   tx.set(gref,result.guild);if(result.actorLink.tag!==oldLink.tag)tx.set(lref,result.actorLink);if(target&&result.targetLink&&result.targetLink.tag!==oldTarget?.tag)tx.set(target,result.targetLink);
   tx.create(receipt,{key,realm:currentRealm(),revision:result.guild.revision,createdAtMs:now});return {tag:c.tag,acceptedRevision:result.guild.revision,replayed:false};
  });}catch(e){return allianceFailure(e);}
@@ -1058,7 +1066,8 @@ export const getWorldTile=onCall(options,async request=>{
   const attackOptions=ctx.cell.exists&&!(s.home?.x===p.x&&s.home?.y===p.y)?[1,2,3].map(slot=>marchQuote(s,target?.state??null,slot,now,target?.protected??false)):[];
   const board=target&&ctx.member?(await readRally(tx,ctx.member.tag)).r:null;
   const rallyOptions=target&&ctx.member?[1,2,3].map(slot=>{const q=rallyQuote(s,p,slot,now,null),b=[...q.blockers,...targetBlockers(s,target.state,now,target.protected)];if(!['LEADER','OFFICER'].includes(ctx.member!.member.role))b.push('RALLY_STAFF_REQUIRED');if(board&&board.phase!=='CLOSED')b.push('RALLY_ACTIVE');return {...q,eligible:b.length===0,blockers:[...new Set(b)]};}):[];
-  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,rallyOptions,cityTarget:target?{token:target.token,castle:target.state.buildings.CASTLE,alliance:target.tag}:null,attackOptions,cityWar:marchView(s,now),diplomacy:diplomacy&&ctx.member?viewPact(diplomacy,ctx.member.tag,now):null,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null};
+  const reinforcementOptions=target&&ctx.member&&target.tag===ctx.member.tag?[1,2,3].map(slot=>supportQuote(s,target.state,slot,now,true)):[];
+  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,reinforcementOptions,rallyOptions,cityTarget:target?{token:target.token,castle:target.state.buildings.CASTLE,alliance:target.tag}:null,attackOptions,cityWar:marchView(s,now),diplomacy:diplomacy&&ctx.member?viewPact(diplomacy,ctx.member.tag,now):null,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null};
  });}catch(e){return rethrow(e);}
 });
 
@@ -1301,15 +1310,109 @@ async function marchPair(tx:Transaction,uid:string,state:State,now:number,id:str
  if(readCityOwner(ao)!==r.attackerUid||readCityOwner(bo)!==r.defenderUid)throw Error('MARCH_OWNER_INTEGRITY');
  return {ref,r,otherUid,other,a,b};
 }
-async function automaticMarchPlan(tx:Transaction,uid:string,initial:State,now:number){
- const due=dueMarches(initial,now);if(!due.length)return null;
+// Private reserve records, separate from public map cells and bounded alliance index.
+function supportRef(id:string){return realmRef().collection('reinforcements').doc(id);}
+function supportIndexRef(tag:string){return realmRef().collection('reinforcementIndexes').doc(tag);}
+function supportReturnRef(id:string){return realmRef().collection('reinforcementReturns').doc(id);}
+function supportReturnWrite(r:SupportRecord,source:State):MarchWrite{
+ const t=r.duty;return {ref:supportReturnRef(t.id),value:source.supportDuty?.id===t.id?{id:t.id,realm:t.realm,uid:r.senderUid,dueAtMs:t.returnAtMs,runAtMs:t.returnAtMs,attempts:0}:null};
+}
+async function supportMembership(tx:Transaction,r:SupportRecord){
+ const [a,b]=await Promise.all([charterMembership(tx,r.senderUid),charterMembership(tx,r.hostUid)]);
+ if(!a||!b||a.tag!==r.duty.tag||b.tag!==r.duty.tag||allianceIdentity(r.senderUid)!==r.senderIdentity||allianceIdentity(r.hostUid)!==r.hostIdentity||membershipEpoch(a.member)!==r.senderEpoch||membershipEpoch(b.member)!==r.hostEpoch)throw Error('SUPPORT_MEMBERSHIP_CHANGED');
+}
+function requireSupportIndex(r:SupportRecord,idx:ReturnType<typeof checkSupportIndex>){
+ const x=idx[r.duty.id];if(!x||x.sender!==r.senderIdentity||x.host!==r.hostIdentity)throw Error('SUPPORT_INDEX_INTEGRITY');
+}
+async function supportPlayer(tx:Transaction,uid:string,now:number){
+ const doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw Error('SUPPORT_PAIR_INTEGRITY');
+ return structuredClone(readPlayer(doc,now));
+}
+async function readSupport(tx:Transaction,id:string){return checkSupportRecord((await tx.get(supportRef(id))).data(),id,currentRealm());}
+async function planSupportAction(tx:Transaction,uid:string,initial:State,a:Action,op:string,now:number,revision:number,preview=false){
+ const state=structuredClone(initial),writes:MarchWrite[]=[],prior={...state.resources};let view:object;
+ if(a.type==='SEND_REINFORCEMENT'){
+  const p={x:a.x as number,y:a.y as number},target=await cityTarget(tx,uid,state,p,now);
+  const own=await charterMembership(tx,uid);if(!own||!target||target.tag!==own.tag)throw Error('SUPPORT_ALLIANCE_REQUIRED');
+  if(a.targetToken!==target.token)throw Error('MARCH_TARGET_CHANGED');
+  const host=await charterMembership(tx,target.uid);if(!host||host.tag!==own.tag)throw Error('SUPPORT_ALLIANCE_REQUIRED');
+  await verifyRallyHome(tx,uid,state);await verifyRallyHome(tx,target.uid,target.state);
+  const id=createHash('sha256').update((preview?'support-preview:':'support:')+currentRealm()+':'+uid+':'+op).digest('hex'),idxRef=supportIndexRef(own.tag),idx=checkSupportIndex((await tx.get(idxRef)).data());
+  if(!preview&&(await tx.get(supportRef(id))).exists)throw Error('SUPPORT_RECORD_INTEGRITY');
+  if(Object.values(idx).some(x=>x.sender===allianceIdentity(uid)||x.host===allianceIdentity(uid)||x.sender===allianceIdentity(target.uid)))throw Error('SUPPORT_BUSY');
+  const r=dispatchSupport(state,target.state,{senderUid:uid,hostUid:target.uid,senderIdentity:allianceIdentity(uid),hostIdentity:allianceIdentity(target.uid),senderEpoch:membershipEpoch(own.member),hostEpoch:membershipEpoch(host.member)},id,own.tag,a.slot as number,now);
+  idx[id]={sender:r.senderIdentity,host:r.hostIdentity};checkSupportIndex(idx);checkSupportRecord(r,id,currentRealm());target.state.revision++;assertPlayerIntegrity(target.state);
+  writes.push({ref:supportRef(id),value:r},{ref:idxRef,value:idx},{ref:stateRef(target.uid),value:target.state});
+  recordTreasury(state,prior,op,a.type,id,Math.max(now,state.production.atMs));view={type:a.type,reinforcement:state.supportDuty};
+ }else{
+  const id=a.reinforcementId as string,r=await readSupport(tx,id),t=r.duty;
+  if(a.type==='BOOST_REINFORCEMENT'&&a.phase==='RETURN'){
+   if(r.senderUid!==uid)throw Error('SUPPORT_PERMISSION');
+   await verifyRallyHome(tx,uid,state);
+   const boost=boostSupportReturn(r,state,a.item,now);checkSupportRecord(r,id,currentRealm());
+   writes.push({ref:supportRef(id),value:r},supportReturnWrite(r,state));view={type:a.type,boost,reinforcement:state.supportDuty};
+  }else{
+   const dismiss=a.type==='DISMISS_REINFORCEMENT';
+   if(uid!==(dismiss?r.hostUid:r.senderUid)||t.returnAtMs!==null||a.type==='BOOST_REINFORCEMENT'&&a.phase!=='OUTBOUND')throw Error('SUPPORT_PERMISSION');
+   const otherUid=dismiss?r.senderUid:r.hostUid,other=await supportPlayer(tx,otherUid,now),source=dismiss?other:state,host=dismiss?state:other;
+   await supportMembership(tx,r);await verifyRallyHome(tx,r.senderUid,source);await verifyRallyHome(tx,r.hostUid,host);
+   verifySupportPair(r,source,host);if(now>=threatened(host)!.endsAtMs)throw Error('SUPPORT_NO_THREAT');
+   const ref=supportIndexRef(t.tag),idx=checkSupportIndex((await tx.get(ref)).data());requireSupportIndex(r,idx);
+   if(a.type==='BOOST_REINFORCEMENT'){
+    const boost=boostSupportOutbound(r,source,host,a.item,now);view={type:a.type,boost,reinforcement:source.supportDuty};
+   }else{
+    if(a.type!=='RECALL_REINFORCEMENT'&&!dismiss)throw Error('SUPPORT_PERMISSION');
+    beginSupportReturn(r,source,host,now,dismiss?'DISMISSED':'RECALLED',now);delete idx[id];
+    writes.push({ref,value:idx},supportReturnWrite(r,source));view={type:a.type,reinforcement:r.duty};
+   }
+   other.revision++;assertPlayerIntegrity(other);checkSupportRecord(r,id,currentRealm());writes.push({ref:supportRef(id),value:r},{ref:stateRef(otherUid),value:other});
+  }
+ }
+ state.revision=revision+1;assertPlayerIntegrity(state);return {state,writes,view,other:null};
+}
+// Load all attached corps first. Settlement may not use any unverified client value.
+async function closeDefensiveSupports(tx:Transaction,hostUid:string,host:State,battleId:string,kind:BattleKind,at:number,now:number,attack:number,baseDefense:number,recall:boolean,override?:{uid:string,state:State}){
+ const links=supportLinks(host);
+ if(!links.length)return {score:0,writes:[] as MarchWrite[]};
+ const entries:{r:SupportRecord,source:State}[]=[];
+ for(const l of links){
+  const r=await readSupport(tx,l.id);
+  if(r.hostUid!==hostUid||r.duty.battleId!==battleId||r.duty.kind!==kind)throw Error('SUPPORT_PAIR_INTEGRITY');
+  const source=override?.uid===r.senderUid?override.state:await supportPlayer(tx,r.senderUid,now);
+  await supportMembership(tx,r);await verifyRallyHome(tx,r.senderUid,source);verifySupportPair(r,source,host);
+  entries.push({r,source});
+ }
+ const tag=entries[0].r.duty.tag,idxRef=supportIndexRef(tag),idx=checkSupportIndex((await tx.get(idxRef)).data());
+ if(entries.some(x=>x.r.duty.tag!==tag))throw Error('SUPPORT_INDEX_INTEGRITY');
+ const score=recall?0:entries.reduce((n,{r})=>n+(r.duty.arriveAtMs<=at?r.duty.score:0),0),win=attack<=baseDefense+score,writes:MarchWrite[]=[];
+ for(const {r,source} of entries){
+  requireSupportIndex(r,idx);const outcome:SupportOutcome=recall?'CANCELLED':r.duty.arriveAtMs>at?'LATE':win?'VICTORY':'DEFEAT';
+  beginSupportReturn(r,source,host,at,outcome,now);delete idx[r.duty.id];source.revision++;assertPlayerIntegrity(source);checkSupportRecord(r,r.duty.id,currentRealm());
+  writes.push({ref:supportRef(r.duty.id),value:r},supportReturnWrite(r,source));if(override?.uid!==r.senderUid)writes.push({ref:stateRef(r.senderUid),value:source});
+ }
+ writes.push({ref:idxRef,value:idx});return {score,writes};
+}
+async function automaticSupportDefensePlan(tx:Transaction,uid:string,source:State,now:number):Promise<MarchWrite[]|null>{
+ const t=source.supportDuty;if(!t||t.returnAtMs!==null)return null;
+ const r=await readSupport(tx,t.id);if(r.senderUid!==uid)throw Error('SUPPORT_PAIR_INTEGRITY');
+ const host=await supportPlayer(tx,r.hostUid,now);verifySupportPair(r,source,host);
+ const threat=threatened(host)!;if(threat.endsAtMs>now)return null;
+ const plan=t.kind==='CITY'?await automaticMarchPlan(tx,r.hostUid,host,now,t.battleId,{uid,state:source}):await automaticRallyPlan(tx,r.hostUid,host,now,{uid,state:source});
+ if(!plan)throw Error('SUPPORT_PAIR_INTEGRITY');return [{ref:stateRef(r.hostUid),value:plan.state},...plan.writes];
+}
+async function automaticMarchPlan(tx:Transaction,uid:string,initial:State,now:number,onlyId?:string,override?:{uid:string,state:State}){
+ const due=dueMarches(initial,now).filter(t=>onlyId===undefined||t.id===onlyId);if(!due.length)return null;
  const state=structuredClone(initial),writes:MarchWrite[]=[],remotes=new Set<string>();
  for(const t of due){
   const pair=await marchPair(tx,uid,state,now,t.id);
   // Reciprocal simultaneous battles and duplicate city targets are not permitted by launch.
   if(remotes.has(pair.otherUid))throw Error('MARCH_PAIR_INTEGRITY');remotes.add(pair.otherUid);
-  finishMarch(pair.a,pair.b,now,false,t.id);pair.other.revision++;assertPlayerIntegrity(pair.other);
+  if(supportLinks(pair.b).length&&writes.length)break;
+  const x=cityDuty(pair.a,t.id)!,y=cityDuty(pair.b,t.id)!,support=await closeDefensiveSupports(tx,pair.r.defenderUid,pair.b,t.id,'CITY',t.arriveAtMs,now,x.score,y.score,false,override);
+  finishMarch(pair.a,pair.b,now,false,t.id,support.score);pair.other.revision++;assertPlayerIntegrity(pair.other);
+  writes.push(...support.writes);
   const closed:MarchRecord={...pair.r,resolution:'BATTLE',closedAtMs:t.arriveAtMs};writes.push({ref:pair.ref,value:closed},{ref:stateRef(pair.otherUid),value:pair.other},deadlineWrite(closed,now));
+  if(support.writes.length)break;
  }
  state.revision++;assertPlayerIntegrity(state);return {state,writes};
 }
@@ -1348,7 +1451,7 @@ async function planCityMarch(tx:Transaction,uid:string,initial:State,a:Action,op
   }
  }else{
   const t=cityDuty(state,a.marchId as string);if(!t||t.role!=='ATTACKER'||t.returnAtMs!==null)throw Error('MARCH_NO_ACTIVE');
-  const pair=await marchPair(tx,uid,state,now,t.id),result=finishMarch(pair.a,pair.b,now,true,t.id);
+  const pair=await marchPair(tx,uid,state,now,t.id),support=await closeDefensiveSupports(tx,pair.r.defenderUid,pair.b,t.id,'CITY',now,now,0,0,true),result=finishMarch(pair.a,pair.b,now,true,t.id);writes.push(...support.writes);
   pair.other.revision++;assertPlayerIntegrity(pair.other);
   const closed:MarchRecord={...pair.r,closedAtMs:now,resolution:'RECALLED'};writes.push({ref:pair.ref,value:closed},{ref:stateRef(pair.otherUid),value:pair.other},deadlineWrite(closed,now));
   view={type:a.type,...result,march:cityDuty(state,t.id)??null};
@@ -1417,6 +1520,7 @@ async function planRallyAction(tx:Transaction,uid:string,initial:State,a:Action,
    const players=await rallyPlayers(tx,r,uid,state,now),doc=await tx.get(stateRef(r.targetUid));
    if(requiresSync(doc))throw Error('RALLY_PAIR_INTEGRITY');
    const defender=structuredClone(readPlayer(doc,now));await verifyRallyHome(tx,r.targetUid,defender);
+   const support=await closeDefensiveSupports(tx,r.targetUid,defender,r.id,'RALLY',now,now,0,0,true);writes.push(...support.writes);
    recallRally(r,players,defender,now);
    defender.revision++;assertPlayerIntegrity(defender);writes.push({ref:stateRef(r.targetUid),value:defender},...rallyWrites(r,players,uid),...rallyClosedWrites(r,players));
   }else if(a.type==='JOIN_RALLY'){
@@ -1462,7 +1566,7 @@ async function repairLegacyRallyDeadline(tx:Transaction,uid:string,s:State):Prom
  }
  t.deadlineVersion=1;s.revision++;assertPlayerIntegrity(s);return write;
 }
-async function automaticRallyPlan(tx:Transaction,uid:string,initial:State,now:number){
+async function automaticRallyPlan(tx:Transaction,uid:string,initial:State,now:number,override?:{uid:string,state:State}){
  const t=initial.rallyDuty;if(!t||t.returnAtMs!==null||t.arriveAtMs!==null&&now<t.arriveAtMs)return null;
  const state=structuredClone(initial),{ref,r}=await readRally(tx,t.tag);
  if(!r||r.id!==t.id||r.phase==='CLOSED')throw Error('RALLY_PAIR_INTEGRITY');
@@ -1473,7 +1577,8 @@ async function automaticRallyPlan(tx:Transaction,uid:string,initial:State,now:nu
  else{
   const ddoc=r.targetUid===uid?null:await tx.get(stateRef(r.targetUid));if(ddoc&&requiresSync(ddoc))throw Error('RALLY_PAIR_INTEGRITY');
   const d=ddoc?structuredClone(readPlayer(ddoc,now)):state;await verifyRallyHome(tx,r.targetUid,d);
-  settleRally(r,players,d,now);if(ddoc){d.revision++;assertPlayerIntegrity(d);writes.push({ref:stateRef(r.targetUid),value:d});}
+  const support=await closeDefensiveSupports(tx,r.targetUid,d,r.id,'RALLY',r.arriveAtMs!,now,rallyTotals(r).score,r.defenseScore!,false,override);writes.push(...support.writes);
+  settleRally(r,players,d,now,support.score);if(ddoc){d.revision++;assertPlayerIntegrity(d);writes.push({ref:stateRef(r.targetUid),value:d});}
  }
  writes.push(...rallyWrites(r,players,uid));state.revision++;assertPlayerIntegrity(state);checkRallyRecord(r,r.tag);writes.push({ref,value:r},rallyGroupWrite(r),...rallyClosedWrites(r,players));return {state,writes};
 }
@@ -1512,10 +1617,11 @@ async function runCityDeadlineBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
     const state=structuredClone(readPlayer(raw,now));
     if(t.phase==='ARRIVAL'){
      const pair=await marchPair(tx,t.attackerUid,state,now,t.id);
-     finishMarch(pair.a,pair.b,now,false,t.id);state.revision++;pair.other.revision++;
+     const x=cityDuty(pair.a,t.id)!,y=cityDuty(pair.b,t.id)!,support=await closeDefensiveSupports(tx,r.defenderUid,pair.b,t.id,'CITY',r.arriveAtMs,now,x.score,y.score,false);
+     finishMarch(pair.a,pair.b,now,false,t.id,support.score);state.revision++;pair.other.revision++;
      assertPlayerIntegrity(state);assertPlayerIntegrity(pair.other);
      const closed:MarchRecord={...r,resolution:'BATTLE',closedAtMs:r.arriveAtMs};
-     tx.set(marchRef(r.id),closed);tx.set(stateRef(t.attackerUid),state);tx.set(stateRef(pair.otherUid),pair.other);commitMarchWrite(tx,deadlineWrite(closed,now));
+     tx.set(marchRef(r.id),closed);tx.set(stateRef(t.attackerUid),state);tx.set(stateRef(pair.otherUid),pair.other);commitMarchWrite(tx,deadlineWrite(closed,now));for(const w of support.writes)commitMarchWrite(tx,w);
      return 'arrivals' as const;
     }
     const duty=cityDuty(state,t.id);
@@ -1597,10 +1703,54 @@ async function runRallyDeadlineBatch(realm:KingdomId,limit=RALLY_DEADLINE_BATCH)
  }
  return result;
 }
+function checkSupportReturnTask(raw:unknown,id:string,realm:KingdomId){
+ if(!exactFields(raw,['id','realm','uid','dueAtMs','runAtMs','attempts']))throw Error('SUPPORT_DEADLINE_INTEGRITY');
+ const t=raw as {id:string;realm:string;uid:string;dueAtMs:number;runAtMs:number;attempts:number};
+ if(t.id!==id||!/^[a-f0-9]{64}$/.test(id)||t.realm!==realm||typeof t.uid!=='string'||!t.uid||t.uid.length>128||t.uid.includes('/')||!Number.isSafeInteger(t.dueAtMs)||t.dueAtMs<0||!Number.isSafeInteger(t.runAtMs)||t.runAtMs<t.dueAtMs||!Number.isSafeInteger(t.attempts)||t.attempts<0||t.attempts>10||t.attempts===0&&t.runAtMs!==t.dueAtMs)throw Error('SUPPORT_DEADLINE_INTEGRITY');
+ return t;
+}
+async function runSupportReturnBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
+ guard({uid:'internal-support-return-worker'});
+ if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>MARCH_DEADLINE_BATCH)throw Error('SUPPORT_DEADLINE_INVALID_BATCH');
+ const now=Date.now(),page=await realmDoc(realm).collection('reinforcementReturns').orderBy('runAtMs').limit(limit).get(),result={examined:0,returns:0,skipped:0,failed:0,deferred:0,quarantined:0};
+ for(const item of page.docs){
+  const original=item.data();if(typeof original?.runAtMs==='number'&&original.runAtMs>now)break;result.examined++;
+  try{
+   const code=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+    const ref=supportReturnRef(item.id),doc=await tx.get(ref);if(!doc.exists)return 'skipped' as const;
+    const task=checkSupportReturnTask(doc.data(),item.id,realm);
+    if(task.runAtMs>now||task.dueAtMs>now)return 'skipped' as const;
+    const r=await readSupport(tx,item.id);if(r.senderUid!==task.uid||r.duty.returnAtMs!==task.dueAtMs)throw Error('SUPPORT_DEADLINE_INTEGRITY');
+    const raw=await tx.get(stateRef(r.senderUid));if(requiresSync(raw))throw Error('SUPPORT_PAIR_INTEGRITY');
+    if(residenceId(raw.data() as State)!==realm){if(raw.data()?.supportDuty?.id===item.id)throw Error('SUPPORT_DEADLINE_INTEGRITY');tx.delete(ref);return 'returns' as const;}
+    const source=structuredClone(readPlayer(raw,now)),t=source.supportDuty;
+    if(t?.id===item.id){
+     verifySupportReturn(r,source);await verifyRallyHome(tx,r.senderUid,source);
+     if(!returnSupport(source,now))throw Error('SUPPORT_DEADLINE_INTEGRITY');source.revision++;assertPlayerIntegrity(source);tx.set(stateRef(r.senderUid),source);
+    }
+    tx.delete(ref);return 'returns' as const;
+   }));result[code]++;
+  }catch(e){
+   result.failed++;const reason=e instanceof Error?e.message.slice(0,160):'UNKNOWN';
+   console.error('SUPPORT_DEADLINE_RETRY',item.id,reason);
+   try{
+    const kind=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+     const ref=supportReturnRef(item.id),doc=await tx.get(ref);
+     if(!doc.exists||JSON.stringify(doc.data())!==JSON.stringify(original))return null;
+     let t;try{t=checkSupportReturnTask(doc.data(),item.id,realm);}catch{
+      tx.set(realmRef().collection('reinforcementReturnFailures').doc(item.id),{task:doc.data(),failedAtMs:now,reason});tx.delete(ref);return 'quarantined' as const;
+     }
+     const attempts=Math.min(10,t.attempts+1);tx.set(ref,{...t,attempts,runAtMs:Math.max(now,t.dueAtMs)+Math.min(900000,30000*2**(attempts-1))});return 'deferred' as const;
+    }));if(kind)result[kind]++;
+   }catch(retry){console.error('SUPPORT_DEADLINE_BACKOFF_FAILED',item.id,retry instanceof Error?retry.message:'UNKNOWN_ERROR');}
+  }
+ }
+ return result;
+}
 async function runWarDeadlineBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
  guard({uid:'internal-war-deadline-worker'});
  if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>Math.min(MARCH_DEADLINE_BATCH,RALLY_DEADLINE_BATCH))throw Error('MARCH_DEADLINE_INVALID_BATCH');
  const city=await runCityDeadlineBatch(realm,limit),rally=await runRallyDeadlineBatch(realm,limit);
- return {city,rally};
+ const support=await runSupportReturnBatch(realm,limit);return {city,rally,support};
 }
-export const internalWarMaintenance={runRallyDeadlineBatch,runWarDeadlineBatch};
+export const internalWarMaintenance={runRallyDeadlineBatch,runWarDeadlineBatch,runSupportReturnBatch};

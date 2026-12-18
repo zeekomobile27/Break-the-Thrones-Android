@@ -23,7 +23,7 @@ export function chooseKingdom(counts:Record<string,number>):KingdomId{
 export function moveBlockers(s:State,member:boolean,palaceEnrolled:boolean,now:number,kind:'TRANSFER'|'RELOCATE'){
  const r=residence(s,now),out:string[]=[];
  if(!s.home)out.push('JOIN_WORLD_REQUIRED');
- if(s.jobs.length||s.rallyDuty||s.cityMarch||s.landDuty||s.wildlife?.active||s.frontier?.active||s.trials?.active||(s.extraExpeditions?.length??0)||s.expedition)out.push('KINGDOM_ACTIVE_WORK');
+ if(s.jobs.length||s.supportDuty||s.incomingSupports?.length||s.rallyDuty||s.cityMarch||s.landDuty||s.wildlife?.active||s.frontier?.active||s.trials?.active||(s.extraExpeditions?.length??0)||s.expedition)out.push('KINGDOM_ACTIVE_WORK');
  if(kind==='TRANSFER'){
   if(s.buildings.CASTLE!==FREE_TRANSFER_LEVEL||r.freeUsed)out.push('KINGDOM_FREE_TRANSFER_UNAVAILABLE');
   if(member)out.push('KINGDOM_ALLIANCE_MEMBER');

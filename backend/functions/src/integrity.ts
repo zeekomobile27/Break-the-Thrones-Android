@@ -1,3 +1,4 @@
+import {checkSupportState} from './reinforcements';
 import {checkRallyState} from './rallies';
 import {checkCityState} from './cityMarch';
 import {checkDuty} from './landContests';
@@ -163,6 +164,7 @@ export function assertPlayerIntegrity(s:State):State {
  if(s.regionalSeatHonors!==undefined)requireField(integer(s.regionalSeatHonors,0,24),'regionalSeatHonors');
  try{checkRallyState(s);}catch{throw new IntegrityError('rallyDuty');}
  try{checkCityState(s);}catch{throw new IntegrityError('cityMarch');}
+ try{checkSupportState(s);}catch{throw new IntegrityError('supportDuty');}
  try{checkDuty(s);}catch{throw new IntegrityError('landDuty');}
  try{checkWildState(s);}catch{throw new IntegrityError('wildlife');}
  try{checkFrontier(s);}catch{throw new IntegrityError('frontier');}
