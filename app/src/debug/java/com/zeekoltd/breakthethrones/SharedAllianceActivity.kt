@@ -247,6 +247,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "EXCHANGE_BALANCE_LIMIT" -> t("يتجاوز الاستلام سقف الرصيد. لم يتم الخصم.","Receipt exceeds the balance limit. Nothing was deducted.")
             reason == "EXCHANGE_INSUFFICIENT_RESOURCES" -> t("الرصيد غير كافٍ للمقايضة ورسومها.","Balance is insufficient for the exchange and fee.")
             reason == "EXCHANGE_SLOTS_FULL" -> t("كل خانات عروضك مشغولة.","All your offer slots are occupied.")
+            reason.startsWith("SUPPORT_") -> supportReason(reason)
             reason.startsWith("RALLY_") -> rallyReason(reason)
             reason.startsWith("MARCH_") -> marchReason(reason)
             reason.startsWith("DIPLOMACY_") -> diplomacyReason(reason)
@@ -1311,12 +1312,67 @@ class SharedAllianceActivity : AppCompatActivity() {
         "DEFEAT" -> t("هزيمة","Defeat")
         else -> t("استدعاء قبل الوصول","Recalled before arrival")
     }
+    private fun supportReason(code:String)=when(code) {
+        "SUPPORT_ALLIANCE_REQUIRED" -> t("التعزيز لحلفاء التحالف فقط","Reinforcements require the same alliance")
+        "SUPPORT_NO_THREAT" -> t("لا يوجد دفاع قائم يمكن تعزيزه","No active defense can be reinforced")
+        "SUPPORT_TOO_LATE" -> t("لن يصل الفيلق قبل مواجهة القلعة","Corps cannot arrive before the battle")
+        "SUPPORT_CAPACITY" -> t("بلغت القلعة سعة التعزيزات","Reinforcement capacity reached")
+        "SUPPORT_BUSY" -> t("القلعة أو فيلقها ملتزم بعمل عسكري","City or corps has an active commitment")
+        "SUPPORT_MEMBERSHIP_LOCKED" -> t("يجب إنهاء التعزيز القائم قبل تغيير العضوية","Finish active reinforcement before changing membership")
+        "SUPPORT_RANGE" -> t("القلعة خارج نطاق التعزيز","Castle beyond support range")
+        "SUPPORT_CASTLE_REQUIRED" -> t("يتطلب مستوى قلعة 8 للطرفين","Castle level 8 required for both")
+        else -> t("تعذر اعتماد التعزيز. حدّث الحالة","Reinforcement unavailable; refresh")
+    }
+    private fun supportOutcome(code:String)=when(code) {
+        "VICTORY" -> t("دفاع ناجح","Defense victory")
+        "DEFEAT" -> t("دفاع خاسر","Defense defeat")
+        "LATE" -> t("عودة دون مشاركة — فات الموعد","Returned without joining — late")
+        "DISMISSED" -> t("إرجاع بواسطة الحليف","Dismissed by ally")
+        "CANCELLED" -> t("إلغاء المواجهة","Battle cancelled")
+        else -> t("استدعاء الفيلق","Recalled")
+    }
+    private fun supportBoard(snap:StrategySnapshot) {
+        val board=snap.derived.optJSONObject("reinforcements") ?: return
+        if (!externalEmulator) return
+        val header=card(body,t("تعزيزات التحالف","Alliance reinforcements"),R.drawable.btt_art_legion)
+        val threat=board.optJSONObject("threat")
+        if (threat!=null) line(header,t("موعد الدفاع","Defense deadline")+" • "+utc(threat.getLong("endsAtMs")),true)
+        val active=board.optJSONObject("active")
+        if (active!=null) {
+            val phase=active.getString("phase")
+            val end=if (phase=="RETURNING") active.optLong("returnAtMs") else active.optLong("arriveAtMs")
+            val name=when(phase) {
+                "RETURNING" -> t("عودة التعزيز","Reinforcement returning")
+                "STATIONED" -> t("تعزيز متمركز لدى الحليف","Reinforcement stationed")
+                else -> t("التعزيز في الطريق","Reinforcement marching")
+            }
+            val c=card(body,name,R.drawable.btt_art_legion,"",end.takeIf{phase!="STATIONED"})
+            val target=active.getJSONObject("to");val units=active.getJSONObject("units")
+            line(c,coordinateText(target.getInt("x"),target.getInt("y"))+" • "+heroTitle(active.optInt("hero"))+" • "+t("الجنود","Troops")+" "+units.keys().asSequence().sumOf{units.getLong(it)})
+            marchBoostButton(c,active,"BOOST_REINFORCEMENT","reinforcementId",if (phase=="RETURNING") "RETURN" else "OUTBOUND")
+            if (phase!="RETURNING") button(c,t("استدعاء التعزيز","Recall reinforcement")){quote(forceAction("RECALL_REINFORCEMENT","reinforcementId" to active.getString("id")),t("استدعاء التعزيز","Recall reinforcement"))}
+            button(c,t("تحديد الموقع","Locate")){tab=6;locate(WorldPoint(target.getInt("x").toFloat(),target.getInt("y").toFloat()))}
+        }
+        for (entry in objects(board,"incoming")) {
+            val c=card(body,t("تعزيز حليف","Allied reserve"),R.drawable.btt_art_legion,"",entry.getLong("arriveAtMs").takeIf{it>serverNow()})
+            val from=entry.getJSONObject("from")
+            line(c,coordinateText(from.getInt("x"),from.getInt("y"))+" • "+t("القوات","Troops")+" "+entry.getInt("count")+" • "+t("قوة الدعم","Support score")+" "+entry.getLong("score"))
+            line(c,if (entry.getLong("arriveAtMs")<=serverNow()) t("تمركز","Stationed") else t("قادم","Incoming"))
+            button(c,t("إرجاع التعزيز","Dismiss reinforcement")){quote(forceAction("DISMISS_REINFORCEMENT","reinforcementId" to entry.getString("id")),t("إرجاع تعزيز الحليف","Dismiss allied reserve"))}
+        }
+        if (active==null && objects(board,"incoming").isEmpty()) line(header,t("اختر قلعة حليف تواجه هجومًا من خريطة المملكة لإرسال التعزيز","Choose an ally's threatened castle on the world map to send reinforcement"))
+        for (r in objects(board,"reports").asReversed()) {
+            val c=card(body,supportOutcome(r.optString("outcome")),R.drawable.btt_art_battle,utc(r.getLong("atMs")))
+            line(c,t("الجنود","Troops")+" "+r.getInt("count")+" • "+t("للعلاج","For treatment")+" "+r.getInt("wounded"))
+        }
+    }
     private fun cityWarBoard(snap:StrategySnapshot) {
         val board=snap.derived.optJSONObject("cityWar") ?: run{line(body,t("حدّث السيرفر إلى الإصدار المطابق","Update the server to the matching version"));return}
         val header=card(body,t("قيادة المسيرات","March command"),R.drawable.btt_art_battle)
         val cooldown=board.optLong("cooldownUntilMs")
         if (cooldown>serverNow()) line(header,t("الحماية حتى","Cooldown until")+" • "+utc(cooldown),true)
         button(header,t("خريطة المملكة","World map")){tab=6;refresh()}
+        supportBoard(snap)
         val activeMarches=if (board.has("activeMarches")) objects(board,"activeMarches") else listOfNotNull(board.optJSONObject("active"))
         board.optJSONObject("command")?.let { command ->
             val used=command.optInt("used");val limit=command.optInt("limit",1)
@@ -1780,6 +1836,10 @@ class SharedAllianceActivity : AppCompatActivity() {
                 val deadline=if (m.isNull("returnAtMs")) m.getLong("arriveAtMs") else m.getLong("returnAtMs")
                 "\n"+t("موعد الوصول أو العودة","Arrival or return")+" • "+utc(deadline)+"\n"+t("تُحجز القوات حتى العودة. لا تُسترد مؤونة المسير عند الاستدعاء.","Troops stay reserved until return. March supplies are not refunded on recall.")
             } ?: ""
+            val supportDetail=field?.optJSONObject("reinforcement")?.let { r ->
+                val end=if (r.isNull("returnAtMs")) r.getLong("arriveAtMs") else r.getLong("returnAtMs")
+                "\n"+t("الموعد المعتمد","Authoritative deadline")+" • "+utc(end)+"\n"+t("تبقى القوات ملكًا لمرسلها حتى العودة. لا تُسترد مؤونة التعزيز.","Troops remain their sender's property until return. Supplies are not refunded.")
+            } ?: ""
             val recallDetail=if (action.optString("type")=="RECALL_RALLY") "\n"+t("تعود جميع الفيالق وفق مسافاتها الفعلية، دون إصابات أو استرداد المؤونة. تُلغى المواجهة ويبقى الجنود محجوزين حتى العودة.","All corps return according to distance travelled, without wounds or supply refunds. Combat is cancelled; troops remain reserved until return.") else ""
             val boostDetail=field?.optJSONObject("boost")?.let { b ->
                 "\n"+t("الوقت الموفر","Time saved")+" • "+duration(b.getLong("savedMs"))+"\n"+t("الموعد الجديد","New arrival or return")+" • "+utc(b.getLong("endsAtMs"))+"\n"+t("لا تتغير نتيجة المعركة أو فترة الحماية بسبب التسريع.","Acceleration does not change battle results or the cooldown.")
@@ -1800,7 +1860,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 "CANCEL_BANNER_TRIAL"->t("\nتعود الوحدات دون مكافأة ولا تُسترد مؤونة التحدي.","\nUnits return; no reward or supply refund.")
                 else->""
             }
-            confirm(title, amounts(cost) + time + cargo + fieldDetail + contestDetail + marchDetail + boostDetail + recallDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
+            confirm(title, amounts(cost) + time + cargo + fieldDetail + contestDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
         }
     }
     private fun history() {
@@ -1983,7 +2043,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(nav,t("غرب","West"),cx>0){goSector(cx-1,cy)}
         button(nav,t("شرق","East"),cx<31){goSector(cx+1,cy)}
         val map=current.map(this,mapOf("wheat" to resource("wheat"),"iron" to resource("iron"),"gold" to resource("gold"),"castle" to t("قلعة","Castle"),
-            "MARCH" to t("مسير","March"),"RALLY" to t("حشد","Rally"),"WOLF" to wildName("WOLF"),"BOAR" to wildName("BOAR"),"BEAR" to wildName("BEAR"),"CONTEST" to t("أرض متنازع عليها","Disputed parcel")),
+            "MARCH" to t("مسير","March"),"RALLY" to t("حشد","Rally"),"SUPPORT" to t("تعزيز","Support"),"WOLF" to wildName("WOLF"),"BOAR" to wildName("BOAR"),"BEAR" to wildName("BEAR"),"CONTEST" to t("أرض متنازع عليها","Disputed parcel")),
             {tab=4;render()},{x,y->openWorldTile(x,y)}){id->
             if(id.startsWith("castle:")){
                 val p=id.removePrefix("castle:").split("_");if(p.size==2)openWorldTile(p[0].toInt(),p[1].toInt())
@@ -2168,7 +2228,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val rows=mutableListOf<Pair<String,()->Unit>>()
         fun info(message:String){AlertDialog.Builder(this).setTitle(coordinateText(x,y)).setMessage(message).setPositiveButton(t("إغلاق","Close"),null).show()}
         fun option(title:String,ready:Boolean,reasons:List<String>,run:()->Unit){
-            rows.add((if(ready)title else title+" • "+t("غير متاح","Unavailable")) to {if(ready)run()else info(reasons.joinToString("\n"){if (it.startsWith("RALLY_")) rallyReason(it) else if (it.startsWith("MARCH_")) marchReason(it) else if (it.startsWith("FORMATION_") || it=="INSUFFICIENT_RESOURCES") forceBlock(it) else fieldReason(it)})})
+            rows.add((if(ready)title else title+" • "+t("غير متاح","Unavailable")) to {if(ready)run()else info(reasons.joinToString("\n"){if (it.startsWith("SUPPORT_")) supportReason(it) else if (it.startsWith("RALLY_")) rallyReason(it) else if (it.startsWith("MARCH_")) marchReason(it) else if (it.startsWith("FORMATION_") || it=="INSUFFICIENT_RESOURCES") forceBlock(it) else fieldReason(it)})})
         }
         val owner=tile.optJSONObject("territory");val own=tile.optJSONObject("allianceLand")
         val label=when(kind){"CASTLE"->if(tile.optBoolean("isHome"))t("قلعتك","Your castle")else t("قلعة","Castle");"TERRITORY"->t("أرض التحالف","Alliance land")+" "+owner?.optString("tag");"RESOURCE"->t("مورد","Resource");"WILDLIFE"->t("موقع البرية","Wilderness site");"PROTECTED"->t("موقع تاريخي محجوز","Reserved legacy site");else->t("أرض خالية","Open land")}
@@ -2179,6 +2239,12 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (kind=="CASTLE"&&!tile.optBoolean("isHome")){
             val target=tile.optJSONObject("cityTarget")
             if (target!=null) rows.add((t("معلومات القلعة","City information")+" • "+target.getInt("castle")) to {info(t("مستوى القلعة","Castle level")+" "+target.getInt("castle")+(if (target.isNull("alliance")) "" else "\n"+t("التحالف","Alliance")+" "+target.getString("alliance")))})
+            if (externalEmulator && target!=null) for (q in objects(tile,"reinforcementOptions")) {
+                val slot=q.getInt("slot")
+                option(t("تعزيز الحليف بالفيلق","Reinforce ally with corps")+" "+slot+" • "+duration(q.getLong("durationMs"))+" • "+amounts(q.optJSONObject("cost")),q.optBoolean("eligible"),blockers(q,"blockers")){
+                    quote(forceAction("SEND_REINFORCEMENT","x" to x,"y" to y,"slot" to slot,"targetToken" to target.getString("token")),t("إرسال التعزيز","Send reinforcement"))
+                }
+            }
             if (externalEmulator && target!=null) for (q in objects(tile,"rallyOptions")) {
                 val slot=q.getInt("slot")
                 option(t("فتح حشد بالفيلق","Open rally with corps")+" "+slot+" • "+amounts(q.optJSONObject("cost")),q.optBoolean("eligible"),blockers(q,"blockers")){

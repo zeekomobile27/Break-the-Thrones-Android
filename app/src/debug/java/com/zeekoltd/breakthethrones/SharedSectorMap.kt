@@ -72,7 +72,15 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
                     val movement=rally.optJSONObject("movement")
                     CityMarchMark(WorldPoint(from.getInt("x").toFloat(),from.getInt("y").toFloat()),WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()),rally.getLong("departAtMs"),arrival,rally.optLong("returnStartedAtMs",arrival).takeIf{ returnEnd!=null },returnEnd,false,rally.optInt("slot"),movement?.optLong("atMs"),movement?.optInt("progressPpm"),true)
                 } else null
-                setCityMarches(cityMarks+listOfNotNull(rallyMark))
+                val support=json.optJSONObject("reinforcements")?.optJSONObject("active")
+                val supportMark=if (support!=null) {
+                    val from=support.getJSONObject("from");val to=support.getJSONObject("to")
+                    val arrival=support.getLong("arriveAtMs")
+                    val back=if (support.isNull("returnAtMs")) null else support.getLong("returnAtMs")
+                    val movement=support.optJSONObject("movement")
+                    CityMarchMark(WorldPoint(from.getInt("x").toFloat(),from.getInt("y").toFloat()),WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()),support.getLong("departAtMs"),arrival,support.optLong("returnStartedAtMs",arrival).takeIf{back!=null},back,false,support.optInt("slot"),movement?.optLong("atMs"),movement?.optInt("progressPpm"),support=true)
+                } else null
+                setCityMarches(cityMarks+listOfNotNull(rallyMark,supportMark))
 
                 onGroundClick(onGround)
                 setTerritory(objects("territory").map{TerritoryMark(it.getInt("x"),it.getInt("y"),it.getString("tag"),it.getInt("flagLevel"),it.optInt("development",0),(it.getInt("x") to it.getInt("y")) in contested)},
