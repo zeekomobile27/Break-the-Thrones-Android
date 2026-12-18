@@ -159,7 +159,7 @@ const status=uid=>call(uid,'getKingdoms');
  assert.equal(S.supportReturnTiming(raw('ally1').supportDuty).fraction,1000000);
  clock=raw('ally1').supportDuty.returnAtMs;await workers.runSupportReturnBatch(w.REALM);preserve('ally1');
  console.log('PASS recalled rally releases stationed reserve with full return distance and no combat disclosure or injury');
- assert.deepEqual((await workers.runWarDeadlineBatch('demo-realm-2')).support,{examined:0,returns:0,skipped:0,failed:0,deferred:0,quarantined:0});
+ assert.deepEqual((await workers.runWarDeadlineBatch('demo-realm-2')).support,{examined:0,returns:0,stationTransitions:0,skipped:0,failed:0,deferred:0,quarantined:0});
  process.env.FUNCTIONS_EMULATOR='false';await assert.rejects(workers.runSupportReturnBatch(w.REALM),err('DEMO_ONLY'));
  console.log('PASS private support return worker and strict kingdom/environment isolation');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{Date.now=originalNow;});
