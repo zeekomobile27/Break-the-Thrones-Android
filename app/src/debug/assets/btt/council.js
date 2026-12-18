@@ -1119,6 +1119,10 @@ function charterView(s) { const metrics = charterMetrics(s), claimed = s.claimed
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.marchDuration = exports.marchHeroes = exports.marchBusy = exports.marchAway = exports.dueMarches = exports.hasIncoming = exports.outgoingCount = exports.outgoingLimit = exports.cityDuty = exports.cityDuties = exports.marchCount = exports.marchAction = exports.MARCH_ACTIONS = exports.MARCH_RULES = void 0;
+exports.cityOutbound = cityOutbound;
+exports.cityReturnBase = cityReturnBase;
+exports.boostCityOutbound = boostCityOutbound;
+exports.boostCityReturn = boostCityReturn;
 exports.marchSlotBusy = marchSlotBusy;
 exports.marchQuote = marchQuote;
 exports.launchMarch = launchMarch;
@@ -1128,6 +1132,7 @@ exports.checkMarchRecord = checkMarchRecord;
 exports.verifyMarchPair = verifyMarchPair;
 exports.checkCityState = checkCityState;
 exports.marchView = marchView;
+const marchBoosts_1 = require("./marchBoosts");
 const rallies_1 = require("./rallies");
 const warProperties_1 = require("./warProperties");
 const formations_1 = require("./formations");
@@ -1139,7 +1144,7 @@ const adventures_1 = require("./adventures");
 const trials_1 = require("./trials");
 const frontier_1 = require("./frontier");
 exports.MARCH_RULES = { castle: 8, maxCastleGap: 5, range: 120, minUnits: 100, baseMs: 60000, tileMs: 6000, defenderCooldownMs: 6 * 3600000, attackerCooldownMs: 30 * 60000, winnerWoundedPercent: 8, loserWoundedPercent: 25, historyLimit: 24, secondCastle: 12, secondCamp: 10, thirdCastle: 20, thirdCamp: 18, thirdResearch: 6, maxOutgoing: 3 };
-exports.MARCH_ACTIONS = ['START_CITY_MARCH', 'RECALL_CITY_MARCH', 'SET_CITY_GARRISON'];
+exports.MARCH_ACTIONS = ['START_CITY_MARCH', 'RECALL_CITY_MARCH', 'SET_CITY_GARRISON', 'BOOST_CITY_MARCH'];
 const marchAction = (type) => exports.MARCH_ACTIONS.includes(type);
 exports.marchAction = marchAction;
 const fail = (x) => { throw Error('MARCH_' + x); };
@@ -1173,6 +1178,41 @@ exports.marchHeroes = marchHeroes;
 const marchDuration = (a, b, speed = 8) => exports.MARCH_RULES.baseMs + Math.ceil((0, world_1.distance)(a, b) * exports.MARCH_RULES.tileMs * 8 / speed);
 exports.marchDuration = marchDuration;
 const validSpeed = (v) => v === 8 || v === 10 || v === 14;
+function cityOutbound(t) { return (0, marchBoosts_1.travelTimeline)(t.departAtMs, t.departAtMs + (0, exports.marchDuration)(t.from, t.to, t.speed), t.outboundBoosts, 'OUTBOUND'); }
+function cityReturnBase(t, at, recall) {
+    const duration = (0, exports.marchDuration)(t.from, t.to, t.speed);
+    if (!recall)
+        return at + duration;
+    // Old recalls retain exact elapsed-time semantics; accelerated recalls use distance already travelled.
+    return at + Math.max(exports.MARCH_RULES.baseMs, t.outboundBoosts ? Math.ceil(duration * cityOutbound(t).at(at) / 1000000) : at - t.departAtMs);
+}
+function boostCityOutbound(a, d, r, item, now) {
+    verifyMarchPair(r, a, d);
+    const x = (0, exports.cityDuty)(a, r.id), y = (0, exports.cityDuty)(d, r.id);
+    const q = (0, marchBoosts_1.spendBoost)(a, x.departAtMs, x.departAtMs + (0, exports.marchDuration)(x.from, x.to, x.speed), x.outboundBoosts, 'OUTBOUND', item, now);
+    for (const t of [x, y, r]) {
+        t.outboundBoosts = structuredClone(q.steps);
+        t.arriveAtMs = q.endsAtMs;
+    }
+    return q;
+}
+function boostCityReturn(s, r, item, now) {
+    const t = (0, exports.cityDuty)(s, r.id);
+    if (!t || t.role !== 'ATTACKER' || t.returnAtMs === null || r.resolution === null || r.closedAtMs === null || t.realm !== r.realm || !same(t.from, r.from) || !same(t.to, r.to) || t.departAtMs !== r.departAtMs || t.arriveAtMs !== r.arriveAtMs || t.speed !== r.speed || !(0, marchBoosts_1.sameBoosts)(t.outboundBoosts, r.outboundBoosts) || !(0, marchBoosts_1.sameBoosts)(t.returnBoosts, r.returnBoosts))
+        return fail('PAIR_INTEGRITY');
+    const report = s.cityReports?.find(x => x.id === r.id);
+    if (!report || report.atMs !== r.closedAtMs || (report.outcome === 'RECALLED') !== (r.resolution === 'RECALLED'))
+        return fail('PAIR_INTEGRITY');
+    const base = cityReturnBase(r, r.closedAtMs, r.resolution === 'RECALLED');
+    if ((0, marchBoosts_1.travelTimeline)(r.closedAtMs, base, r.returnBoosts, 'RETURN').end !== t.returnAtMs)
+        return fail('PAIR_INTEGRITY');
+    const q = (0, marchBoosts_1.spendBoost)(s, r.closedAtMs, base, t.returnBoosts, 'RETURN', item, now);
+    t.returnBoosts = structuredClone(q.steps);
+    r.returnBoosts = structuredClone(q.steps);
+    t.returnAtMs = q.endsAtMs;
+    // Never shorten existing city protection from another battle or bypass the original cooldown.
+    return q;
+}
 const dutySpeed = (t) => corpsSpeed(t.units);
 function corpsSpeed(units) { return Math.min(...Object.keys(units).map(k => (0, strategy_1.troopStats)(k.split(':')[0], Number(k.split(':')[1])).speed)); }
 function setDuties(s, list) { if (list.length)
@@ -1254,7 +1294,7 @@ function release(s, t) { for (const [k, n] of Object.entries(t.units)) {
 } setDuties(s, (0, exports.cityDuties)(s).filter(j => j.id !== t.id)); }
 function finishMarch(a, d, now, recall, id = a.cityMarch?.id) {
     const x = id ? (0, exports.cityDuty)(a, id) : undefined, y = id ? (0, exports.cityDuty)(d, id) : undefined;
-    if (!x || !y || x.role !== 'ATTACKER' || y.role !== 'DEFENDER' || x.id !== y.id || x.returnAtMs !== null || y.returnAtMs !== null || x.realm !== y.realm || !same(x.from, y.from) || !same(x.to, y.to) || x.departAtMs !== y.departAtMs || x.arriveAtMs !== y.arriveAtMs || x.speed !== y.speed)
+    if (!x || !y || x.role !== 'ATTACKER' || y.role !== 'DEFENDER' || x.id !== y.id || x.returnAtMs !== null || y.returnAtMs !== null || x.realm !== y.realm || !same(x.from, y.from) || !same(x.to, y.to) || x.departAtMs !== y.departAtMs || x.arriveAtMs !== y.arriveAtMs || x.speed !== y.speed || !(0, marchBoosts_1.sameBoosts)(x.outboundBoosts, y.outboundBoosts))
         return fail('PAIR_INTEGRITY');
     if (!int(now, x.departAtMs) || recall && now >= x.arriveAtMs || !recall && now < x.arriveAtMs)
         return fail('NOT_READY');
@@ -1264,7 +1304,7 @@ function finishMarch(a, d, now, recall, id = a.cityMarch?.id) {
     report(d, y, x, recall ? 'RECALLED' : win ? 'DEFEAT' : 'VICTORY', at, dW);
     x.wounded = aW;
     y.wounded = dW;
-    x.returnAtMs = recall ? at + Math.max(exports.MARCH_RULES.baseMs, at - x.departAtMs) : at + (0, exports.marchDuration)(x.from, x.to, x.speed);
+    x.returnAtMs = cityReturnBase(x, at, recall);
     a.cityCooldownUntilMs = Math.max(a.cityCooldownUntilMs ?? 0, x.returnAtMs + exports.MARCH_RULES.attackerCooldownMs);
     if (!recall)
         d.cityCooldownUntilMs = Math.max(d.cityCooldownUntilMs ?? 0, at + exports.MARCH_RULES.defenderCooldownMs);
@@ -1279,14 +1319,16 @@ function returnMarch(s, now) { let changed = false; for (const t of (0, exports.
     } return changed; }
 function checkMarchRecord(raw, id) {
     const r = raw;
-    if (!exact(r, ['id', 'realm', 'attackerUid', 'defenderUid', 'from', 'to', 'departAtMs', 'arriveAtMs', 'closedAtMs', 'resolution', ...(r?.speed !== undefined ? ['speed'] : [])]) || (r?.speed !== undefined && !validSpeed(r.speed)) || !(0, alliance_1.validId)(id) || r.id !== id || !(0, kingdoms_1.validKingdom)(r.realm) || typeof r.attackerUid !== 'string' || typeof r.defenderUid !== 'string' || !r.attackerUid || !r.defenderUid || r.attackerUid === r.defenderUid || !point(r.from) || !point(r.to) || same(r.from, r.to) || (0, world_1.distance)(r.from, r.to) > exports.MARCH_RULES.range || !int(r.departAtMs) || r.arriveAtMs !== r.departAtMs + (0, exports.marchDuration)(r.from, r.to, r.speed) || !(r.resolution === null ? r.closedAtMs === null : r.resolution === 'BATTLE' ? r.closedAtMs === r.arriveAtMs : r.resolution === 'RECALLED' && int(r.closedAtMs, r.departAtMs, r.arriveAtMs - 1)))
+    if (!exact(r, ['id', 'realm', 'attackerUid', 'defenderUid', 'from', 'to', 'departAtMs', 'arriveAtMs', 'closedAtMs', 'resolution', ...(r?.speed !== undefined ? ['speed'] : []), ...(r?.outboundBoosts !== undefined ? ['outboundBoosts'] : []), ...(r?.returnBoosts !== undefined ? ['returnBoosts'] : [])]) || (r?.speed !== undefined && !validSpeed(r.speed)) || !(0, alliance_1.validId)(id) || r.id !== id || !(0, kingdoms_1.validKingdom)(r.realm) || typeof r.attackerUid !== 'string' || typeof r.defenderUid !== 'string' || !r.attackerUid || !r.defenderUid || r.attackerUid === r.defenderUid || !point(r.from) || !point(r.to) || same(r.from, r.to) || (0, world_1.distance)(r.from, r.to) > exports.MARCH_RULES.range || !int(r.departAtMs) || r.arriveAtMs !== cityOutbound(r).end || r.resolution === null && r.returnBoosts !== undefined || r.returnBoosts !== undefined && (r.closedAtMs === null || (0, marchBoosts_1.travelTimeline)(r.closedAtMs, cityReturnBase(r, r.closedAtMs, r.resolution === 'RECALLED'), r.returnBoosts, 'RETURN').end <= r.closedAtMs) || !(r.resolution === null ? r.closedAtMs === null : r.resolution === 'BATTLE' ? r.closedAtMs === r.arriveAtMs : r.resolution === 'RECALLED' && int(r.closedAtMs, r.departAtMs, r.arriveAtMs - 1)))
+        return fail('RECORD_INTEGRITY');
+    if (r.resolution === 'RECALLED' && r.outboundBoosts?.some(b => b.atMs > r.closedAtMs))
         return fail('RECORD_INTEGRITY');
     return r;
 }
 function verifyMarchPair(r, a, b) {
     for (const [s, role, home] of [[a, 'ATTACKER', r.from], [b, 'DEFENDER', r.to]]) {
         const t = (0, exports.cityDuty)(s, r.id);
-        if (!t || r.resolution !== null || t.id !== r.id || t.realm !== r.realm || t.role !== role || !s.home || !same(s.home, home) || !same(t.from, r.from) || !same(t.to, r.to) || t.departAtMs !== r.departAtMs || t.arriveAtMs !== r.arriveAtMs || t.speed !== r.speed || t.returnAtMs !== null)
+        if (!t || r.resolution !== null || t.id !== r.id || t.realm !== r.realm || t.role !== role || !s.home || !same(s.home, home) || !same(t.from, r.from) || !same(t.to, r.to) || t.departAtMs !== r.departAtMs || t.arriveAtMs !== r.arriveAtMs || t.speed !== r.speed || !(0, marchBoosts_1.sameBoosts)(t.outboundBoosts, r.outboundBoosts) || t.returnAtMs !== null)
             return fail('PAIR_INTEGRITY');
     }
 }
@@ -1319,7 +1361,7 @@ function checkCityState(s) {
             slots.add(t.slot);
         if (t.hero > 0)
             heroes.add(t.hero);
-        if (!exact(t, ['id', 'realm', 'role', 'from', 'to', 'slot', 'hero', 'units', 'score', 'departAtMs', 'arriveAtMs', 'returnAtMs', 'wounded', ...(t.speed !== undefined ? ['speed'] : [])]) || (t.speed !== undefined && !validSpeed(t.speed)) || !(0, alliance_1.validId)(t.id) || !s.home || t.realm !== s.home.realm || !point(t.from) || !point(t.to) || same(t.from, t.to) || (0, world_1.distance)(t.from, t.to) > exports.MARCH_RULES.range || !['ATTACKER', 'DEFENDER'].includes(t.role) || !same(s.home, t.role === 'ATTACKER' ? t.from : t.to) || !int(t.slot, 0, 3) || !int(t.hero, 0, 10) || !map(t.units) || !map(t.wounded) || Object.entries(t.units).some(([k, n]) => !/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) || !int(n, 1, 10000) || !s.troops[k]) || Object.entries(t.wounded).some(([k, n]) => !int(n, 1, t.units[k] ?? 0)) || (0, exports.marchCount)(t.units) > (0, formations_1.formationCapacity)(s) || !int(t.score, 1) || !int(t.departAtMs) || t.arriveAtMs !== t.departAtMs + (0, exports.marchDuration)(t.from, t.to, t.speed))
+        if (!exact(t, ['id', 'realm', 'role', 'from', 'to', 'slot', 'hero', 'units', 'score', 'departAtMs', 'arriveAtMs', 'returnAtMs', 'wounded', ...(t.speed !== undefined ? ['speed'] : []), ...(t.outboundBoosts !== undefined ? ['outboundBoosts'] : []), ...(t.returnBoosts !== undefined ? ['returnBoosts'] : [])]) || (t.speed !== undefined && !validSpeed(t.speed)) || !(0, alliance_1.validId)(t.id) || !s.home || t.realm !== s.home.realm || !point(t.from) || !point(t.to) || same(t.from, t.to) || (0, world_1.distance)(t.from, t.to) > exports.MARCH_RULES.range || !['ATTACKER', 'DEFENDER'].includes(t.role) || !same(s.home, t.role === 'ATTACKER' ? t.from : t.to) || !int(t.slot, 0, 3) || !int(t.hero, 0, 10) || !map(t.units) || !map(t.wounded) || Object.entries(t.units).some(([k, n]) => !/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) || !int(n, 1, 10000) || !s.troops[k]) || Object.entries(t.wounded).some(([k, n]) => !int(n, 1, t.units[k] ?? 0)) || (0, exports.marchCount)(t.units) > (0, formations_1.formationCapacity)(s) || !int(t.score, 1) || !int(t.departAtMs) || t.arriveAtMs !== cityOutbound(t).end)
             return fail('STATE_INTEGRITY');
         if (t.role === 'ATTACKER') {
             const key = t.to.x + ':' + t.to.y;
@@ -1329,13 +1371,13 @@ function checkCityState(s) {
         }
         if (t.role === 'ATTACKER' && (t.slot === 0 || t.hero === 0 || (0, exports.marchCount)(t.units) < exports.MARCH_RULES.minUnits) || t.slot === 0 && (t.hero !== 0 || (0, exports.marchCount)(t.units) !== 0) || t.slot > 0 && (!t.hero || !s.heroes[String(t.hero)]?.unlocked || !(0, exports.marchCount)(t.units)))
             return fail('STATE_INTEGRITY');
-        if (t.returnAtMs === null ? (ids.has(t.id) || Object.keys(t.wounded).length > 0) : t.role !== 'ATTACKER' || !ids.has(t.id) || !int(t.returnAtMs, t.departAtMs + exports.MARCH_RULES.baseMs, t.arriveAtMs + (0, exports.marchDuration)(t.from, t.to, t.speed)))
+        if (t.returnAtMs === null ? (ids.has(t.id) || Object.keys(t.wounded).length > 0 || t.returnBoosts !== undefined) : t.role !== 'ATTACKER' || !ids.has(t.id) || !int(t.returnAtMs, t.departAtMs + 1, t.arriveAtMs + (0, exports.marchDuration)(t.from, t.to, t.speed)))
             return fail('STATE_INTEGRITY');
         if (t.returnAtMs !== null) {
             const r = entries.find(x => x.id === t.id);
             const rate = r.outcome === 'RECALLED' ? 0 : r.outcome === 'VICTORY' ? exports.MARCH_RULES.winnerWoundedPercent : exports.MARCH_RULES.loserWoundedPercent;
-            const expectedReturn = r.outcome === 'RECALLED' ? r.atMs + Math.max(exports.MARCH_RULES.baseMs, r.atMs - t.departAtMs) : t.arriveAtMs + (0, exports.marchDuration)(t.from, t.to, t.speed);
-            if (r.realm !== t.realm || r.role !== t.role || !same(r.from, t.from) || !same(r.to, t.to) || r.ownScore !== t.score || r.units !== (0, exports.marchCount)(t.units) || r.wounded !== (0, exports.marchCount)(t.wounded) || Object.keys(wounds(t.units, rate)).some(k => t.wounded[k] !== wounds(t.units, rate)[k]) || Object.keys(t.wounded).length !== Object.keys(wounds(t.units, rate)).length || !int(r.atMs, t.departAtMs, t.arriveAtMs) || r.outcome !== 'RECALLED' && r.atMs !== t.arriveAtMs || r.outcome === 'RECALLED' && r.atMs >= t.arriveAtMs || t.returnAtMs !== expectedReturn || (s.cityCooldownUntilMs ?? 0) < t.returnAtMs + exports.MARCH_RULES.attackerCooldownMs)
+            const expectedReturn = (0, marchBoosts_1.travelTimeline)(r.atMs, cityReturnBase(t, r.atMs, r.outcome === 'RECALLED'), t.returnBoosts, 'RETURN').end;
+            if (r.realm !== t.realm || r.role !== t.role || !same(r.from, t.from) || !same(r.to, t.to) || r.ownScore !== t.score || r.units !== (0, exports.marchCount)(t.units) || r.wounded !== (0, exports.marchCount)(t.wounded) || Object.keys(wounds(t.units, rate)).some(k => t.wounded[k] !== wounds(t.units, rate)[k]) || Object.keys(t.wounded).length !== Object.keys(wounds(t.units, rate)).length || !int(r.atMs, t.departAtMs, t.arriveAtMs) || r.outcome !== 'RECALLED' && r.atMs !== t.arriveAtMs || r.outcome === 'RECALLED' && (r.atMs >= t.arriveAtMs || t.outboundBoosts?.some(b => b.atMs > r.atMs)) || t.returnAtMs !== expectedReturn || (s.cityCooldownUntilMs ?? 0) < cityReturnBase(t, r.atMs, r.outcome === 'RECALLED') + exports.MARCH_RULES.attackerCooldownMs)
                 return fail('STATE_INTEGRITY');
         }
         if (t.slot > 0 && ((0, adventures_1.adventureState)(s).active.some(j => j.slot === t.slot || j.hero === t.hero) || (0, trials_1.trials)(s).active?.slot === t.slot || (0, trials_1.trials)(s).active?.hero === t.hero || (0, frontier_1.frontier)(s).active?.slot === t.slot || (0, frontier_1.frontier)(s).active?.hero === t.hero || s.landDuty?.slot === t.slot || s.landDuty?.hero === t.hero || s.wildlife?.active?.slot === t.slot || s.wildlife?.active?.hero === t.hero))
@@ -1343,7 +1385,13 @@ function checkCityState(s) {
     }
 }
 function marchView(s, now) {
-    const duties = (0, exports.cityDuties)(s).map(t => ({ ...t, phase: t.returnAtMs !== null ? 'RETURNING' : now < t.arriveAtMs ? t.role === 'ATTACKER' ? 'MARCHING' : 'INCOMING' : 'READY' }));
+    const duties = (0, exports.cityDuties)(s).map(t => {
+        const out = cityOutbound(t), r = t.returnAtMs !== null ? s.cityReports?.find(x => x.id === t.id) : undefined;
+        const back = r ? (0, marchBoosts_1.travelTimeline)(r.atMs, cityReturnBase(t, r.atMs, r.outcome === 'RECALLED'), t.returnBoosts, 'RETURN') : null;
+        const ppm = back && r ? Math.floor(out.at(r.atMs) * (1000000 - back.at(now)) / 1000000) : out.at(now);
+        const speedups = t.role !== 'ATTACKER' ? [] : back && r ? (0, marchBoosts_1.boostOptions)(s, r.atMs, cityReturnBase(t, r.atMs, r.outcome === 'RECALLED'), t.returnBoosts, 'RETURN', now) : (0, marchBoosts_1.boostOptions)(s, t.departAtMs, t.departAtMs + (0, exports.marchDuration)(t.from, t.to, t.speed), t.outboundBoosts, 'OUTBOUND', now);
+        return { ...t, phase: t.returnAtMs !== null ? 'RETURNING' : now < t.arriveAtMs ? t.role === 'ATTACKER' ? 'MARCHING' : 'INCOMING' : 'READY', movement: { atMs: now, progressPpm: ppm }, speedups };
+    });
     const limit = (0, exports.outgoingLimit)(s), used = (0, exports.outgoingCount)(s);
     return { garrison: s.cityGarrison ?? 1, cooldownUntilMs: s.cityCooldownUntilMs ?? 0, active: duties[0] ?? null, activeMarches: duties, command: { limit, used, free: Math.max(0, limit - used), incoming: (0, exports.hasIncoming)(s), requirements: { second: { castle: exports.MARCH_RULES.secondCastle, camp: exports.MARCH_RULES.secondCamp }, third: { castle: exports.MARCH_RULES.thirdCastle, camp: exports.MARCH_RULES.thirdCamp, research: exports.MARCH_RULES.thirdResearch } } }, reports: s.cityReports ?? [] };
 }
@@ -1950,6 +1998,7 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const marchBoosts_1 = require("./marchBoosts");
 const strategy_1 = require("./strategy");
 const rallies_1 = require("./rallies");
 const cityMarch_1 = require("./cityMarch");
@@ -2212,6 +2261,11 @@ function settle(state, now) { if (!(state.rallyDuty?.returnAtMs != null && now >
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).length === names.length + 1 && ['type', ...names].every(k => Object.hasOwn(a, k)), 'INVALID_ACTION_FIELDS'); }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'BOOST_CITY_MARCH':
+    case 'BOOST_RALLY_MARCH':
+        fields(a, [a.type === 'BOOST_CITY_MARCH' ? 'marchId' : 'rallyId', 'phase', 'item']);
+        need(typeof a[a.type === 'BOOST_CITY_MARCH' ? 'marchId' : 'rallyId'] === 'string' && /^[a-f0-9]{64}$/.test(a[a.type === 'BOOST_CITY_MARCH' ? 'marchId' : 'rallyId']) && (0, marchBoosts_1.validTravelPhase)(a.phase) && (0, marchBoosts_1.validMarchBoostItem)(a.item), 'INVALID_MARCH_BOOST');
+        break;
     case 'OPEN_RALLY':
         fields(a, ['x', 'y', 'slot', 'targetToken']);
         need(int(a.x, 0, 999) && int(a.y, 0, 999) && int(a.slot, 1, 3) && typeof a.targetToken === 'string' && /^[a-f0-9]{64}$/.test(a.targetToken), 'INVALID_RALLY');
@@ -2579,6 +2633,8 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
     now = Math.max(now, s.production.atMs);
     const balanceBefore = { ...s.resources };
     switch (a.type) {
+        case 'BOOST_CITY_MARCH':
+        case 'BOOST_RALLY_MARCH':
         case 'OPEN_RALLY':
         case 'JOIN_RALLY':
         case 'LEAVE_RALLY':
@@ -4085,7 +4141,7 @@ exports.getSector = (0, https_1.onCall)(options, async (request) => {
                 if (!plot || plot.tag !== mark.holder || plot.flagLevel !== 0)
                     throw Error('CONTEST_INDEX_INTEGRITY');
             }
-            return { ...view, cityWar: (0, cityMarch_1.marchView)(projected, now), contests: Object.values(contestIndex.board.items), ownContest, landDuty: projected.landDuty ?? null, nodes: (0, world_1.visibleNodes)(search.cx, search.cy).map(n => (0, world_1.playerResourceSite)(projected, n)), landRevision: land.board.revision, territory: Object.values(land.board.plots), creatures, wildlife: { active: projected.wildlife?.active ?? null, history: projected.wildlife?.history ?? [], completed: projected.wildlife?.completed ?? 0, dailyLimit: wildlifeMap_1.WILD_LIMIT } };
+            return { ...view, cityWar: (0, cityMarch_1.marchView)(projected, now), rally: (0, rallies_1.rallyPersonalView)(projected, now), contests: Object.values(contestIndex.board.items), ownContest, landDuty: projected.landDuty ?? null, nodes: (0, world_1.visibleNodes)(search.cx, search.cy).map(n => (0, world_1.playerResourceSite)(projected, n)), landRevision: land.board.revision, territory: Object.values(land.board.plots), creatures, wildlife: { active: projected.wildlife?.active ?? null, history: projected.wildlife?.history ?? [], completed: projected.wildlife?.completed ?? 0, dailyLimit: wildlifeMap_1.WILD_LIMIT } };
         });
     }
     catch (e) {
@@ -4123,7 +4179,7 @@ exports.previewGameAction = (0, https_1.onCall)(options, async (request) => {
                 throw Error('RALLY_SYNC_REQUIRED');
             if ((0, cityMarch_1.marchAction)(action.type) || (0, rallies_1.rallyAction)(action.type)) {
                 const next = (0, rallies_1.rallyAction)(action.type) ? await planRallyAction(tx, uid, state, action, 'preview-rally', now, old.revision, true) : await planCityMarch(tx, uid, state, action, 'preview-city-march', now, old.revision, true);
-                return { serverTimeMs: now, revision: old.revision, balanceDelta: Object.fromEntries(['wheat', 'iron', 'gold'].map(k => [k, next.state.resources[k] - state.resources[k]])), itemDelta: {}, heroShardDelta: {}, job: null, expedition: null, fieldAction: next.view, projected: (0, strategy_1.derived)((0, sharedRealm_1.withRealm)(next.state, plan.ledger.points), now) };
+                return { serverTimeMs: now, revision: old.revision, balanceDelta: Object.fromEntries(['wheat', 'iron', 'gold'].map(k => [k, next.state.resources[k] - state.resources[k]])), itemDelta: Object.fromEntries(Object.entries(next.state.inventory).map(([k, v]) => [k, v - state.inventory[k]]).filter(([, v]) => v !== 0)), heroShardDelta: {}, job: null, expedition: null, fieldAction: next.view, projected: (0, strategy_1.derived)((0, sharedRealm_1.withRealm)(next.state, plan.ledger.points), now) };
             }
             if (worldFieldAction(action) || (0, regionalSeats_1.seatAction)(action.type) || (0, seatFunds_1.fundAction)(action.type) || (0, landContests_1.contestAction)(action.type)) {
                 const next = (0, landContests_1.contestAction)(action.type) ? await planContestAction(tx, uid, state, action, 'preview-field-operation', now, old.revision) : (0, seatFunds_1.fundAction)(action.type) ? await planFundAction(tx, uid, state, action, 'preview-field-operation', now, old.revision) : (0, regionalSeats_1.seatAction)(action.type) ? await planSeatAction(tx, uid, state, action, 'preview-field-operation', now, old.revision) : await planFieldAction(tx, uid, state, action, 'preview-field-operation', now, old.revision);
@@ -5838,6 +5894,28 @@ async function planCityMarch(tx, uid, initial, a, op, now, revision, preview = f
         other = { uid: target.uid, state: target.state };
         view = { type: a.type, march: t, quote };
     }
+    else if (a.type === 'BOOST_CITY_MARCH') {
+        const t = (0, cityMarch_1.cityDuty)(state, a.marchId);
+        if (!t || t.role !== 'ATTACKER' || (a.phase === 'RETURN') !== (t.returnAtMs !== null))
+            throw Error('MARCH_BOOST_PHASE');
+        if (a.phase === 'OUTBOUND') {
+            const pair = await marchPair(tx, uid, state, now, t.id), q = (0, cityMarch_1.boostCityOutbound)(pair.a, pair.b, pair.r, a.item, now);
+            (0, cityMarch_1.checkMarchRecord)(pair.r, t.id);
+            pair.other.revision++;
+            (0, integrity_1.assertPlayerIntegrity)(pair.other);
+            writes.push({ ref: pair.ref, value: pair.r }, { ref: stateRef(pair.otherUid), value: pair.other }, deadlineWrite(pair.r, now));
+            view = { type: a.type, boost: q, march: (0, cityMarch_1.cityDuty)(state, t.id) };
+        }
+        else {
+            const ref = marchRef(t.id), r = (0, cityMarch_1.checkMarchRecord)((await tx.get(ref)).data(), t.id);
+            if (r.attackerUid !== uid || r.realm !== currentRealm())
+                throw Error('MARCH_PAIR_INTEGRITY');
+            const q = (0, cityMarch_1.boostCityReturn)(state, r, a.item, now);
+            (0, cityMarch_1.checkMarchRecord)(r, t.id);
+            writes.push({ ref, value: r }, deadlineWrite(r, now));
+            view = { type: a.type, boost: q, march: (0, cityMarch_1.cityDuty)(state, t.id) };
+        }
+    }
     else {
         const t = (0, cityMarch_1.cityDuty)(state, a.marchId);
         if (!t || t.role !== 'ATTACKER' || t.returnAtMs !== null)
@@ -5890,11 +5968,21 @@ function checkRallyTarget(s, target, now, token) { if (!target || target.token !
     throw Error('MARCH_TARGET_CHANGED'); const b = (0, rallies_1.targetBlockers)(s, target.state, now, target.protected); if (b.length)
     throw Error(b[0]); return target; }
 async function planRallyAction(tx, uid, initial, a, op, now, revision, preview = false) {
-    const state = structuredClone(initial), member = await charterMembership(tx, uid);
+    const state = structuredClone(initial);
+    if (a.type === 'BOOST_RALLY_MARCH' && a.phase === 'RETURN') {
+        await verifyRallyHome(tx, uid, state);
+        if (state.rallyDuty?.id !== a.rallyId)
+            throw Error('MARCH_BOOST_PHASE');
+        const boost = (0, rallies_1.boostRallyReturn)(state, a.item, now);
+        state.revision = revision + 1;
+        (0, integrity_1.assertPlayerIntegrity)(state);
+        return { state, writes: [], view: { type: a.type, boost, rallyDuty: state.rallyDuty }, other: null };
+    }
+    const member = await charterMembership(tx, uid);
     if (!member)
         throw Error('RALLY_NOT_MEMBER');
     const id = allianceIdentity(uid), read = await readRally(tx, member.tag), prior = { ...state.resources }, writes = [];
-    let r = read.r, other = null;
+    let r = read.r, other = null, boost;
     await verifyRallyHome(tx, uid, state);
     if (a.type === 'OPEN_RALLY') {
         const p = { x: a.x, y: a.y }, target = checkRallyTarget(state, await cityTarget(tx, uid, state, p, now), now, a.targetToken);
@@ -5904,9 +5992,24 @@ async function planRallyAction(tx, uid, initial, a, op, now, revision, preview =
     else {
         if (!r || r.id !== a.rallyId)
             throw Error('RALLY_NOT_FOUND');
-        if (r.revision !== a.rallyRevision)
+        if (a.type !== 'BOOST_RALLY_MARCH' && r.revision !== a.rallyRevision)
             throw new https_1.HttpsError('aborted', 'RALLY_REVISION_CONFLICT');
-        if (a.type === 'JOIN_RALLY') {
+        if (a.type === 'BOOST_RALLY_MARCH') {
+            if (id !== r.captain || !['LEADER', 'OFFICER'].includes(member.member.role))
+                throw Error('RALLY_STAFF_REQUIRED');
+            if (r.phase !== 'MARCHING' || a.phase !== 'OUTBOUND')
+                throw Error('MARCH_BOOST_PHASE');
+            const players = await rallyPlayers(tx, r, uid, state, now), doc = await tx.get(stateRef(r.targetUid));
+            if (requiresSync(doc))
+                throw Error('RALLY_PAIR_INTEGRITY');
+            const defender = structuredClone(readPlayer(doc, now));
+            await verifyRallyHome(tx, r.targetUid, defender);
+            boost = (0, rallies_1.boostRallyOutbound)(r, players, defender, state, a.item, now);
+            defender.revision++;
+            (0, integrity_1.assertPlayerIntegrity)(defender);
+            writes.push({ ref: stateRef(r.targetUid), value: defender }, ...rallyWrites(r, players, uid));
+        }
+        else if (a.type === 'JOIN_RALLY') {
             const target = checkRallyTarget(state, await cityTarget(tx, uid, state, r.target, now), now, r.targetToken);
             if (target.uid !== r.targetUid)
                 throw Error('MARCH_TARGET_CHANGED');
@@ -5948,7 +6051,7 @@ async function planRallyAction(tx, uid, initial, a, op, now, revision, preview =
     (0, integrity_1.assertPlayerIntegrity)(state);
     (0, rallies_1.checkRallyRecord)(r, r.tag);
     writes.push({ ref: read.ref, value: r });
-    return { state, writes, view: { type: a.type, rally: (0, rallies_1.rallyView)(r, id, now) }, other };
+    return { state, writes, view: { type: a.type, rally: (0, rallies_1.rallyView)(r, id, now), ...(boost ? { boost } : {}) }, other };
 }
 async function automaticRallyPlan(tx, uid, initial, now) {
     const t = initial.rallyDuty;
@@ -6876,6 +6979,69 @@ function checkLogistics(s) {
 }
 
 },
+"./marchBoosts":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.validTravelPhase = exports.validMarchBoostItem = exports.MARCH_BOOST_RULES = void 0;
+exports.travelTimeline = travelTimeline;
+exports.sameBoosts = sameBoosts;
+exports.boostOptions = boostOptions;
+exports.spendBoost = spendBoost;
+exports.MARCH_BOOST_RULES = { items: { SPEED_5M: { percent: 25, capMs: 300000 }, SPEED_15M: { percent: 50, capMs: 900000 } }, maxPerLeg: 5, minOutboundMs: 15000, minReturnMs: 5000, progressScale: 1000000 };
+const validMarchBoostItem = (v) => typeof v === 'string' && Object.hasOwn(exports.MARCH_BOOST_RULES.items, v);
+exports.validMarchBoostItem = validMarchBoostItem;
+const validTravelPhase = (v) => v === 'OUTBOUND' || v === 'RETURN';
+exports.validTravelPhase = validTravelPhase;
+const fail = (r) => { throw Error('MARCH_BOOST_' + r); };
+const integer = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const scale = exports.MARCH_BOOST_RULES.progressScale;
+function shortened(end, now, item, phase) { const remaining = end - now, c = exports.MARCH_BOOST_RULES.items[item], min = phase === 'OUTBOUND' ? exports.MARCH_BOOST_RULES.minOutboundMs : exports.MARCH_BOOST_RULES.minReturnMs; return Math.max(0, Math.min(Math.floor(remaining * c.percent / 100), c.capMs, remaining - min)); }
+function advance(start, end, done, now) { if (now <= start)
+    return done; if (now >= end)
+    return scale; return done + Math.floor((scale - done) * (now - start) / (end - start)); }
+// Replay the exact bounded trail. Both records and participant mirrors use this validator.
+function travelTimeline(start, baseEnd, trail, phase) {
+    if (!integer(start) || !integer(baseEnd) || baseEnd <= start || trail !== undefined && (!Array.isArray(trail) || trail.length < 1 || trail.length > exports.MARCH_BOOST_RULES.maxPerLeg))
+        return fail('INTEGRITY');
+    let end = baseEnd, anchor = start, progress = 0;
+    for (const s of trail ?? []) {
+        if (!s || typeof s !== 'object' || Array.isArray(s) || Object.keys(s).length !== 3 || !Object.hasOwn(s, 'atMs') || !Object.hasOwn(s, 'item') || !Object.hasOwn(s, 'endsAtMs') || !integer(s.atMs) || s.atMs < anchor || s.atMs >= end || !(0, exports.validMarchBoostItem)(s.item) || !integer(s.endsAtMs))
+            return fail('INTEGRITY');
+        const saved = shortened(end, s.atMs, s.item, phase);
+        if (saved <= 0 || s.endsAtMs !== end - saved)
+            return fail('INTEGRITY');
+        progress = advance(anchor, end, progress, s.atMs);
+        anchor = s.atMs;
+        end = s.endsAtMs;
+    }
+    return { end, anchor, progress, at: (now) => advance(anchor, end, progress, now) };
+}
+function sameBoosts(a, b) { return (a?.length ?? 0) === (b?.length ?? 0) && (a ?? []).every((s, i) => s.atMs === b[i].atMs && s.item === b[i].item && s.endsAtMs === b[i].endsAtMs); }
+function boostOptions(s, start, baseEnd, trail, phase, now) {
+    const t = travelTimeline(start, baseEnd, trail, phase);
+    if (now < t.anchor || now >= t.end || (trail?.length ?? 0) >= exports.MARCH_BOOST_RULES.maxPerLeg)
+        return [];
+    return Object.keys(exports.MARCH_BOOST_RULES.items).map(item => ({ item, count: s.inventory[item], percent: exports.MARCH_BOOST_RULES.items[item].percent, savedMs: shortened(t.end, now, item, phase), beforeEndMs: t.end, endsAtMs: t.end - shortened(t.end, now, item, phase) })).filter(q => q.count > 0 && q.savedMs > 0);
+}
+function spendBoost(s, start, baseEnd, trail, phase, item, now) {
+    if (!(0, exports.validMarchBoostItem)(item) || !(0, exports.validTravelPhase)(phase))
+        return fail('ITEM');
+    const t = travelTimeline(start, baseEnd, trail, phase);
+    if (now < t.anchor || now >= t.end)
+        return fail('NOT_READY');
+    if ((trail?.length ?? 0) >= exports.MARCH_BOOST_RULES.maxPerLeg)
+        return fail('LIMIT');
+    if (s.inventory[item] <= 0)
+        return fail('ITEM_NOT_OWNED');
+    const savedMs = shortened(t.end, now, item, phase);
+    if (savedMs <= 0)
+        return fail('MINIMUM');
+    const endsAtMs = t.end - savedMs, steps = [...(trail ?? []), { atMs: now, item, endsAtMs }];
+    s.inventory[item]--;
+    return { phase, item, savedMs, beforeEndMs: t.end, endsAtMs, steps };
+}
+
+},
 "./marchDeadlines":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -6884,6 +7050,7 @@ exports.marchReturnAt = marchReturnAt;
 exports.marchDeadline = marchDeadline;
 exports.checkMarchDeadline = checkMarchDeadline;
 exports.verifyMarchDeadline = verifyMarchDeadline;
+const marchBoosts_1 = require("./marchBoosts");
 // Private server work queue; no account, phone clock or client payload may enqueue a task.
 // New battles are queued in their launch transaction. Legacy battles join at their next resolution.
 const alliance_1 = require("./alliance");
@@ -6891,7 +7058,7 @@ const kingdoms_1 = require("./kingdoms");
 const cityMarch_1 = require("./cityMarch");
 exports.MARCH_DEADLINE_BATCH = 20;
 function marchReturnAt(r) { if (r.resolution === null || r.closedAtMs === null)
-    throw Error('MARCH_DEADLINE_INTEGRITY'); return r.resolution === 'RECALLED' ? r.closedAtMs + Math.max(cityMarch_1.MARCH_RULES.baseMs, r.closedAtMs - r.departAtMs) : r.closedAtMs + (0, cityMarch_1.marchDuration)(r.from, r.to, r.speed); }
+    throw Error('MARCH_DEADLINE_INTEGRITY'); return (0, marchBoosts_1.travelTimeline)(r.closedAtMs, (0, cityMarch_1.cityReturnBase)(r, r.closedAtMs, r.resolution === 'RECALLED'), r.returnBoosts, 'RETURN').end; }
 function marchDeadline(r) {
     if (!(0, kingdoms_1.validKingdom)(r.realm))
         throw Error('MARCH_DEADLINE_INTEGRITY');
@@ -7522,6 +7689,7 @@ function practice(state, raw, id = 'practice-local', now = state.production.atMs
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.strategyCatalog = strategyCatalog;
+const marchBoosts_1 = require("./marchBoosts");
 const rallies_1 = require("./rallies");
 const cityMarch_1 = require("./cityMarch");
 const diplomacy_1 = require("./diplomacy");
@@ -7548,7 +7716,7 @@ const rewards_1 = require("./rewards");
 const catalog_1 = require("./catalog");
 const realm_1 = require("./realm");
 /** Versioned, identical catalog for offline preview and emulator transport. */
-function strategyCatalog() { return { rally: { sharedOnly: true, ...rallies_1.RALLY_RULES }, cityMarch: { sharedOnly: true, ...cityMarch_1.MARCH_RULES }, diplomacy: { sharedOnly: true, kinds: diplomacy_1.PACT_KINDS, ...diplomacy_1.DIPLOMACY_RULES }, landContests: { sharedOnly: true, ...landContests_1.CONTEST_RULES }, regionalSeats: { sharedOnly: true, ...regionalSeats_1.SEAT_RULES, fund: seatFunds_1.FUND_RULES }, territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST, developmentTiers: worldLand_1.LAND_DEVELOP_TIERS }, wildlife: { sharedOnly: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
+function strategyCatalog() { return { marchBoost: { sharedOnly: true, ...marchBoosts_1.MARCH_BOOST_RULES }, rally: { sharedOnly: true, ...rallies_1.RALLY_RULES }, cityMarch: { sharedOnly: true, ...cityMarch_1.MARCH_RULES }, diplomacy: { sharedOnly: true, kinds: diplomacy_1.PACT_KINDS, ...diplomacy_1.DIPLOMACY_RULES }, landContests: { sharedOnly: true, ...landContests_1.CONTEST_RULES }, regionalSeats: { sharedOnly: true, ...regionalSeats_1.SEAT_RULES, fund: seatFunds_1.FUND_RULES }, territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST, developmentTiers: worldLand_1.LAND_DEVELOP_TIERS }, wildlife: { sharedOnly: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
 
 },
 "./provinces":function(module,exports,require,process){
@@ -7733,12 +7901,15 @@ exports.verifyRallyMember = verifyRallyMember;
 exports.departRally = departRally;
 exports.leaveRally = leaveRally;
 exports.closeAssembly = closeAssembly;
+exports.boostRallyOutbound = boostRallyOutbound;
+exports.boostRallyReturn = boostRallyReturn;
 exports.settleRally = settleRally;
 exports.returnRally = returnRally;
 exports.checkRallyRecord = checkRallyRecord;
 exports.checkRallyState = checkRallyState;
 exports.rallyPersonalView = rallyPersonalView;
 exports.rallyView = rallyView;
+const marchBoosts_1 = require("./marchBoosts");
 const world_1 = require("./world");
 const kingdoms_1 = require("./kingdoms");
 const alliance_1 = require("./alliance");
@@ -7746,7 +7917,7 @@ const formations_1 = require("./formations");
 const cityMarch_1 = require("./cityMarch");
 const warProperties_1 = require("./warProperties");
 exports.RALLY_RULES = { castle: 8, minMembers: 2, assemblyMs: 10 * 60000, minAssemblyMs: 2 * 60000, maxMembers: 5, defensePercent: 160, maxCapacity: 30000, historyLimit: 24 };
-exports.RALLY_ACTIONS = ['OPEN_RALLY', 'JOIN_RALLY', 'LEAVE_RALLY', 'CANCEL_RALLY', 'LAUNCH_RALLY'];
+exports.RALLY_ACTIONS = ['OPEN_RALLY', 'JOIN_RALLY', 'LEAVE_RALLY', 'CANCEL_RALLY', 'LAUNCH_RALLY', 'BOOST_RALLY_MARCH'];
 const rallyAction = (v) => exports.RALLY_ACTIONS.includes(v);
 exports.rallyAction = rallyAction;
 const fail = (r) => { throw Error('RALLY_' + r); };
@@ -7845,9 +8016,11 @@ function openRally(s, role, tag, id, realm, user, identity, epoch, targetUid, ta
     const quote = enrollRally(s, r, user, identity, epoch, slot, now);
     return { r, quote };
 }
+const rallyBaseEnd = (r) => r.departAtMs + Math.max(...Object.values(r.entries).map(e => (0, exports.rallyTravel)(e.home, r.target, e.speed)));
+const mirroredBoost = (t, r) => (0, marchBoosts_1.sameBoosts)(t.outboundBoosts, r.outboundBoosts) && t.outboundBaseEndMs === (r.outboundBoosts ? rallyBaseEnd(r) : undefined);
 function verifyRallyMember(s, r, e) {
     const t = s.rallyDuty;
-    if (!t || t.id !== r.id || t.tag !== r.tag || t.realm !== r.realm || t.role !== 'MEMBER' || !same(t.home, e.home) || !same(t.target, r.target) || t.slot !== e.slot || t.hero !== e.hero || t.score !== e.score || t.speed !== e.speed || (0, exports.unitCount)(t.units) !== e.count || t.joinedAtMs !== e.joinedAtMs || t.departAtMs !== r.departAtMs || t.arriveAtMs !== r.arriveAtMs || t.returnAtMs !== null)
+    if (!t || t.id !== r.id || t.tag !== r.tag || t.realm !== r.realm || t.role !== 'MEMBER' || !same(t.home, e.home) || !same(t.target, r.target) || t.slot !== e.slot || t.hero !== e.hero || t.score !== e.score || t.speed !== e.speed || (0, exports.unitCount)(t.units) !== e.count || t.joinedAtMs !== e.joinedAtMs || t.departAtMs !== r.departAtMs || t.arriveAtMs !== r.arriveAtMs || !mirroredBoost(t, r) || t.returnAtMs !== null)
         return fail('PAIR_INTEGRITY');
     return t;
 }
@@ -7902,12 +8075,40 @@ function closeAssembly(r, players, now, expired) {
     r.revision++;
 }
 function wound(t, rate) { t.wounded = Object.fromEntries(Object.entries(t.units).map(([k, n]) => [k, Math.floor(n * rate / 100)]).filter(([, n]) => Number(n) > 0)); }
+function verifyRallyDefender(r, d) {
+    const t = d.rallyDuty;
+    if (!t || t.role !== 'DEFENDER' || t.id !== r.id || t.tag !== r.tag || t.realm !== r.realm || t.score !== r.defenseScore || !same(t.home, r.target) || !same(t.target, r.target) || t.departAtMs !== r.departAtMs || t.arriveAtMs !== r.arriveAtMs || !mirroredBoost(t, r) || t.returnAtMs !== null)
+        return fail('PAIR_INTEGRITY');
+    return t;
+}
+function boostRallyOutbound(r, players, d, captain, item, now) {
+    if (r.phase !== 'MARCHING' || r.departAtMs === null || players.get(r.captain) !== captain)
+        fail('PAIR_INTEGRITY');
+    const duties = [verifyRallyDefender(r, d), ...Object.entries(r.entries).map(([id, e]) => verifyRallyMember(players.get(id), r, e))], base = rallyBaseEnd(r);
+    const q = (0, marchBoosts_1.spendBoost)(captain, r.departAtMs, base, r.outboundBoosts, 'OUTBOUND', item, now);
+    r.outboundBoosts = structuredClone(q.steps);
+    r.arriveAtMs = q.endsAtMs;
+    r.revision++;
+    for (const t of duties) {
+        t.outboundBaseEndMs = base;
+        t.outboundBoosts = structuredClone(q.steps);
+        t.arriveAtMs = q.endsAtMs;
+    }
+    return q;
+}
+function boostRallyReturn(s, item, now) {
+    const t = s.rallyDuty;
+    if (!t || t.role !== 'MEMBER' || t.returnAtMs === null || t.arriveAtMs === null)
+        throw Error('MARCH_BOOST_PHASE');
+    const base = t.arriveAtMs + (0, exports.rallyTravel)(t.home, t.target, t.speed), q = (0, marchBoosts_1.spendBoost)(s, t.arriveAtMs, base, t.returnBoosts, 'RETURN', item, now);
+    t.returnBoosts = structuredClone(q.steps);
+    t.returnAtMs = q.endsAtMs;
+    return q;
+}
 function settleRally(r, players, d, now) {
     if (r.phase !== 'MARCHING' || r.arriveAtMs === null || now < r.arriveAtMs)
         fail('NOT_READY');
-    const t = d.rallyDuty;
-    if (!t || t.role !== 'DEFENDER' || t.id !== r.id || t.tag !== r.tag || t.realm !== r.realm || t.score !== r.defenseScore || !same(t.home, r.target) || !same(t.target, r.target) || t.departAtMs !== r.departAtMs || t.arriveAtMs !== r.arriveAtMs || t.returnAtMs !== null)
-        fail('PAIR_INTEGRITY');
+    const t = verifyRallyDefender(r, d);
     const total = (0, exports.rallyTotals)(r).score, win = total > t.score, at = r.arriveAtMs, out = win ? 'VICTORY' : 'DEFEAT';
     for (const [id, e] of Object.entries(r.entries)) {
         const p = players.get(id), m = verifyRallyMember(p, r, e);
@@ -7932,7 +8133,7 @@ function checkRallyRecord(raw, tag) {
     if (raw === undefined)
         return null;
     const r = raw;
-    if (!exact(r, ['id', 'realm', 'tag', 'revision', 'captain', 'targetUid', 'targetToken', 'target', 'openedAtMs', 'expiresAtMs', 'maxMembers', 'capacity', 'phase', 'entries', 'departAtMs', 'arriveAtMs', 'defenseScore', 'closedAtMs', 'outcome']) || !(0, alliance_1.validId)(r.id) || !(0, kingdoms_1.validKingdom)(r.realm) || r.tag !== tag || !(0, alliance_1.validTag)(tag) || !int(r.revision, 1) || !(0, alliance_1.validId)(r.captain) || !uid(r.targetUid) || !(0, alliance_1.validId)(r.targetToken) || !point(r.target) || !int(r.openedAtMs) || r.expiresAtMs !== r.openedAtMs + exports.RALLY_RULES.assemblyMs || !int(r.maxMembers, 3, 5) || !int(r.capacity, 300, exports.RALLY_RULES.maxCapacity) || !['ASSEMBLY', 'MARCHING', 'CLOSED'].includes(r.phase) || !map(r.entries) || !Object.hasOwn(r.entries, r.captain))
+    if (!exact(r, ['id', 'realm', 'tag', 'revision', 'captain', 'targetUid', 'targetToken', 'target', 'openedAtMs', 'expiresAtMs', 'maxMembers', 'capacity', 'phase', 'entries', 'departAtMs', 'arriveAtMs', 'defenseScore', 'closedAtMs', 'outcome', ...(r?.outboundBoosts !== undefined ? ['outboundBoosts'] : [])]) || !(0, alliance_1.validId)(r.id) || !(0, kingdoms_1.validKingdom)(r.realm) || r.tag !== tag || !(0, alliance_1.validTag)(tag) || !int(r.revision, 1) || !(0, alliance_1.validId)(r.captain) || !uid(r.targetUid) || !(0, alliance_1.validId)(r.targetToken) || !point(r.target) || !int(r.openedAtMs) || r.expiresAtMs !== r.openedAtMs + exports.RALLY_RULES.assemblyMs || !int(r.maxMembers, 3, 5) || !int(r.capacity, 300, exports.RALLY_RULES.maxCapacity) || !['ASSEMBLY', 'MARCHING', 'CLOSED'].includes(r.phase) || !map(r.entries) || !Object.hasOwn(r.entries, r.captain))
         return fail('RECORD_INTEGRITY');
     const ids = new Set();
     for (const [id, e] of Object.entries(r.entries)) {
@@ -7944,7 +8145,7 @@ function checkRallyRecord(raw, tag) {
     if (totals.members > r.maxMembers || totals.units > r.capacity)
         return fail('RECORD_INTEGRITY');
     const launched = r.departAtMs !== null;
-    if (launched ? (!int(r.departAtMs, r.openedAtMs + exports.RALLY_RULES.minAssemblyMs, r.expiresAtMs - 1) || r.arriveAtMs !== r.departAtMs + Math.max(...Object.values(r.entries).map(e => (0, exports.rallyTravel)(e.home, r.target, e.speed))) || Object.values(r.entries).some(e => e.joinedAtMs > r.departAtMs) || !int(r.defenseScore, 1) || totals.members < exports.RALLY_RULES.minMembers) : r.arriveAtMs !== null || r.defenseScore !== null)
+    if (launched ? (!int(r.departAtMs, r.openedAtMs + exports.RALLY_RULES.minAssemblyMs, r.expiresAtMs - 1) || r.arriveAtMs !== (0, marchBoosts_1.travelTimeline)(r.departAtMs, rallyBaseEnd(r), r.outboundBoosts, 'OUTBOUND').end || Object.values(r.entries).some(e => e.joinedAtMs > r.departAtMs) || !int(r.defenseScore, 1) || totals.members < exports.RALLY_RULES.minMembers) : r.arriveAtMs !== null || r.defenseScore !== null || r.outboundBoosts !== undefined)
         return fail('RECORD_INTEGRITY');
     if (r.phase === 'ASSEMBLY' ? (launched || r.closedAtMs !== null || r.outcome !== null) : r.phase === 'MARCHING' ? (!launched || r.closedAtMs !== null || r.outcome !== null) : launched ? (r.closedAtMs !== r.arriveAtMs || r.outcome !== (totals.score > r.defenseScore ? 'VICTORY' : 'DEFEAT')) : !(r.outcome === 'EXPIRED' ? r.closedAtMs === r.expiresAtMs : r.outcome === 'CANCELLED' && int(r.closedAtMs, r.openedAtMs, r.expiresAtMs - 1)))
         return fail('RECORD_INTEGRITY');
@@ -7967,24 +8168,39 @@ function checkRallyState(s) {
     const t = s.rallyDuty;
     if (t === undefined)
         return;
-    if (!exact(t, ['id', 'tag', 'realm', 'role', 'home', 'target', 'slot', 'hero', 'units', 'score', 'speed', 'joinedAtMs', 'departAtMs', 'arriveAtMs', 'returnAtMs', 'wounded']) || !(0, alliance_1.validId)(t.id) || !(0, alliance_1.validTag)(t.tag) || !s.home || t.realm !== s.home.realm || !point(t.home) || !point(t.target) || !same(s.home, t.home) || !['MEMBER', 'DEFENDER'].includes(t.role) || s.cityMarch || !int(t.slot, 0, 3) || !int(t.hero, 0, 10) || !map(t.units) || !map(t.wounded) || Object.entries(t.units).some(([k, n]) => !/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) || !int(n, 1, 10000) || !s.troops[k]) || Object.entries(t.wounded).some(([k, n]) => !int(n, 1, t.units[k] ?? 0)) || (0, exports.unitCount)(t.units) > (0, formations_1.formationCapacity)(s) || !int(t.score, 1) || t.speed !== (0, warProperties_1.corpsTerms)(s, 0, 0, t.units, 0).speed || !int(t.joinedAtMs))
+    if (!exact(t, ['id', 'tag', 'realm', 'role', 'home', 'target', 'slot', 'hero', 'units', 'score', 'speed', 'joinedAtMs', 'departAtMs', 'arriveAtMs', 'returnAtMs', 'wounded', ...(t?.outboundBoosts !== undefined ? ['outboundBoosts', 'outboundBaseEndMs'] : []), ...(t?.returnBoosts !== undefined ? ['returnBoosts'] : [])]) || !(0, alliance_1.validId)(t.id) || !(0, alliance_1.validTag)(t.tag) || !s.home || t.realm !== s.home.realm || !point(t.home) || !point(t.target) || !same(s.home, t.home) || !['MEMBER', 'DEFENDER'].includes(t.role) || s.cityMarch || !int(t.slot, 0, 3) || !int(t.hero, 0, 10) || !map(t.units) || !map(t.wounded) || Object.entries(t.units).some(([k, n]) => !/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) || !int(n, 1, 10000) || !s.troops[k]) || Object.entries(t.wounded).some(([k, n]) => !int(n, 1, t.units[k] ?? 0)) || (0, exports.unitCount)(t.units) > (0, formations_1.formationCapacity)(s) || !int(t.score, 1) || t.speed !== (0, warProperties_1.corpsTerms)(s, 0, 0, t.units, 0).speed || !int(t.joinedAtMs))
         fail('STATE_INTEGRITY');
     if (t.role === 'MEMBER' && (t.slot === 0 || t.hero === 0 || (0, exports.unitCount)(t.units) < cityMarch_1.MARCH_RULES.minUnits || same(t.home, t.target) || (0, world_1.distance)(t.home, t.target) > cityMarch_1.MARCH_RULES.range) || t.role === 'DEFENDER' && (!same(t.home, t.target) || t.departAtMs === null) || t.slot === 0 && (t.hero !== 0 || (0, exports.unitCount)(t.units) !== 0) || t.slot > 0 && (!t.hero || !s.heroes[String(t.hero)]?.unlocked || !(0, exports.unitCount)(t.units)))
         fail('STATE_INTEGRITY');
-    if (t.departAtMs === null ? t.arriveAtMs !== null || t.returnAtMs !== null : !int(t.departAtMs, t.joinedAtMs) || !int(t.arriveAtMs, t.departAtMs + cityMarch_1.MARCH_RULES.baseMs, t.departAtMs + cityMarch_1.MARCH_RULES.baseMs + cityMarch_1.MARCH_RULES.range * cityMarch_1.MARCH_RULES.tileMs))
+    if (t.departAtMs === null ? t.arriveAtMs !== null || t.returnAtMs !== null || t.outboundBoosts !== undefined : !int(t.departAtMs, t.joinedAtMs) || !int(t.arriveAtMs, t.departAtMs + 1, t.departAtMs + cityMarch_1.MARCH_RULES.baseMs + cityMarch_1.MARCH_RULES.range * cityMarch_1.MARCH_RULES.tileMs))
         fail('STATE_INTEGRITY');
-    if (t.returnAtMs === null ? (ids.has(t.id) || Object.keys(t.wounded).length > 0) : t.role !== 'MEMBER' || !ids.has(t.id) || t.arriveAtMs === null || t.returnAtMs !== t.arriveAtMs + (0, exports.rallyTravel)(t.home, t.target, t.speed))
+    if (t.departAtMs !== null) {
+        const base = t.outboundBaseEndMs ?? t.arriveAtMs;
+        if (!int(base, t.departAtMs + cityMarch_1.MARCH_RULES.baseMs, t.departAtMs + cityMarch_1.MARCH_RULES.baseMs + cityMarch_1.MARCH_RULES.range * cityMarch_1.MARCH_RULES.tileMs) || t.role === 'MEMBER' && base < t.departAtMs + (0, exports.rallyTravel)(t.home, t.target, t.speed) || t.arriveAtMs !== (0, marchBoosts_1.travelTimeline)(t.departAtMs, base, t.outboundBoosts, 'OUTBOUND').end)
+            fail('STATE_INTEGRITY');
+    }
+    if (t.returnAtMs === null ? (ids.has(t.id) || Object.keys(t.wounded).length > 0 || t.returnBoosts !== undefined) : t.role !== 'MEMBER' || !ids.has(t.id) || t.arriveAtMs === null || t.returnAtMs !== (0, marchBoosts_1.travelTimeline)(t.arriveAtMs, t.arriveAtMs + (0, exports.rallyTravel)(t.home, t.target, t.speed), t.returnBoosts, 'RETURN').end)
         fail('STATE_INTEGRITY');
     // Check conflict using a copy without its own rally duty.
     if (t.slot > 0 && (0, cityMarch_1.marchSlotBusy)({ ...s, rallyDuty: undefined }, t.slot, t.hero))
         fail('STATE_INTEGRITY');
     if (t.returnAtMs !== null) {
         const r = reports.find(x => x.id === t.id), rate = r.outcome === 'VICTORY' ? cityMarch_1.MARCH_RULES.winnerWoundedPercent : cityMarch_1.MARCH_RULES.loserWoundedPercent;
-        if (!['VICTORY', 'DEFEAT'].includes(r.outcome) || r.atMs !== t.arriveAtMs || r.units !== (0, exports.unitCount)(t.units) || r.wounded !== (0, exports.unitCount)(t.wounded) || r.ownScore !== t.score || r.role !== t.role || r.realm !== t.realm || r.tag !== t.tag || !same(r.target, t.target) || Object.entries(t.units).some(([k, n]) => (t.wounded[k] ?? 0) !== Math.floor(n * rate / 100)) || s.rallyCooldownUntilMs !== t.returnAtMs + cityMarch_1.MARCH_RULES.attackerCooldownMs)
+        if (!['VICTORY', 'DEFEAT'].includes(r.outcome) || r.atMs !== t.arriveAtMs || r.units !== (0, exports.unitCount)(t.units) || r.wounded !== (0, exports.unitCount)(t.wounded) || r.ownScore !== t.score || r.role !== t.role || r.realm !== t.realm || r.tag !== t.tag || !same(r.target, t.target) || Object.entries(t.units).some(([k, n]) => (t.wounded[k] ?? 0) !== Math.floor(n * rate / 100)) || s.rallyCooldownUntilMs !== t.arriveAtMs + (0, exports.rallyTravel)(t.home, t.target, t.speed) + cityMarch_1.MARCH_RULES.attackerCooldownMs)
             fail('STATE_INTEGRITY');
     }
 }
-function rallyPersonalView(s, now) { const t = s.rallyDuty; return { active: t ? { ...t, phase: t.returnAtMs !== null ? 'RETURNING' : t.departAtMs === null ? 'ASSEMBLY' : now < t.arriveAtMs ? 'MARCHING' : 'READY' } : null, reports: s.rallyReports ?? [], cooldownUntilMs: s.rallyCooldownUntilMs ?? 0 }; }
+function rallyPersonalView(s, now) {
+    const t = s.rallyDuty;
+    let speedups = [], movement = null;
+    if (t?.role === 'MEMBER' && t.departAtMs !== null && t.arriveAtMs !== null) {
+        const returning = t.returnAtMs !== null, start = returning ? t.arriveAtMs : t.departAtMs, base = returning ? t.arriveAtMs + (0, exports.rallyTravel)(t.home, t.target, t.speed) : t.outboundBaseEndMs ?? t.arriveAtMs, trail = returning ? t.returnBoosts : t.outboundBoosts, phase = returning ? 'RETURN' : 'OUTBOUND';
+        const progress = (0, marchBoosts_1.travelTimeline)(start, base, trail, phase).at(now);
+        speedups = (0, marchBoosts_1.boostOptions)(s, start, base, trail, phase, now);
+        movement = { atMs: now, progressPpm: returning ? 1000000 - progress : progress };
+    }
+    return { active: t ? { ...t, speedups, movement, phase: t.returnAtMs !== null ? 'RETURNING' : t.departAtMs === null ? 'ASSEMBLY' : now < t.arriveAtMs ? 'MARCHING' : 'READY' } : null, reports: s.rallyReports ?? [], cooldownUntilMs: s.rallyCooldownUntilMs ?? 0 };
+}
 function rallyView(r, id, now) { if (!r)
     return null; const { targetUid, targetToken, entries, ...publicFields } = r; return { ...publicFields, defenseScore: r.phase === 'CLOSED' ? r.defenseScore : null, ...(0, exports.rallyTotals)(r), mine: Object.hasOwn(entries, id), captainMe: r.captain === id, canLaunch: r.phase === 'ASSEMBLY' && r.captain === id && now >= r.openedAtMs + exports.RALLY_RULES.minAssemblyMs && now < r.expiresAtMs && (0, exports.rallyTotals)(r).members >= exports.RALLY_RULES.minMembers, entries: Object.values(entries).map(({ uid, epoch, ...e }) => e) }; }
 
