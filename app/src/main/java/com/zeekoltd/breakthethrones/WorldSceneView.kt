@@ -31,8 +31,15 @@ private object WorldSceneAssets {
 }
 /** World-space markers, never substitute their visual positions for authoritative tile coordinates. */
 internal data class TerritoryMark(val x:Int,val y:Int,val tag:String,val flagLevel:Int,val development:Int=0,val contested:Boolean=false)
-internal data class CityMarchMark(val from:WorldPoint,val to:WorldPoint,val depart:Long,val arrive:Long,val returnStart:Long?,val returnEnd:Long?,val incoming:Boolean,val slot:Int=0) {
+internal data class CityMarchMark(val from:WorldPoint,val to:WorldPoint,val depart:Long,val arrive:Long,val returnStart:Long?,val returnEnd:Long?,val incoming:Boolean,val slot:Int=0,val anchorMs:Long?=null,val progressPpm:Int?=null,val rally:Boolean=false) {
     fun progress(now:Long):Float {
+        if (anchorMs!=null && progressPpm!=null) {
+            val at=progressPpm.coerceIn(0,1000000)/1000000.0
+            val end=returnEnd ?: arrive
+            val fraction=if (now>=end) 1.0 else ((now-anchorMs).toDouble()/(end-anchorMs).coerceAtLeast(1L)).coerceIn(0.0,1.0)
+            return (if (returnEnd==null) at+(1.0-at)*fraction else at*(1.0-fraction)).toFloat()
+        }
+
         if (returnStart==null||returnEnd==null) return ((now-depart).toDouble()/(arrive-depart).coerceAtLeast(1L)).coerceIn(0.0,1.0).toFloat()
         val reached=((returnStart-depart).toDouble()/(arrive-depart).coerceAtLeast(1L)).coerceIn(0.0,1.0)
         val back=((now-returnStart).toDouble()/(returnEnd-returnStart).coerceAtLeast(1L)).coerceIn(0.0,1.0)
@@ -89,7 +96,7 @@ internal open class WorldSceneView(
             val low=projection.screen(sector.minX-.5f,sector.minY-.5f);val high=projection.screen(sector.maxX+.5f,sector.maxY+.5f)
             canvas.clipRect(low.x,low.y,high.x,high.y)
         }
-        marchPaint.color=if (m.incoming) 0xDDB55534.toInt() else 0xDDE7B45E.toInt()
+        marchPaint.color=if (m.incoming) 0xDDB55534.toInt() else if (m.rally) 0xDD8BC9B8.toInt() else 0xDDE7B45E.toInt()
         marchPaint.strokeWidth=2f*density
         marchPaint.pathEffect=android.graphics.DashPathEffect(floatArrayOf(5f*density,3f*density),0f)
         canvas.drawLine(start.x,start.y,end.x,end.y,marchPaint)
@@ -100,7 +107,7 @@ internal open class WorldSceneView(
             val halfW=icon.width*scale/2f;val h=icon.height*scale
             canvas.drawBitmap(icon,null,RectF(at.x-halfW,at.y-h,at.x+halfW,at.y),marchPaint)
             val deadline=m.returnEnd ?: m.arrive
-            label(canvas,(resourceNames["MARCH"] ?: "March")+(if (!m.incoming && m.slot>0) " "+m.slot else "")+" • "+time(deadline-now),at.x,at.y-h-3f*density,true)
+            label(canvas,(if (m.rally) (resourceNames["RALLY"] ?: resourceNames["MARCH"] ?: "Rally") else (resourceNames["MARCH"] ?: "March"))+(if (!m.incoming && m.slot>0) " "+m.slot else "")+" • "+time(deadline-now),at.x,at.y-h-3f*density,true)
         }
         canvas.restore()
     }
