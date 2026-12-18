@@ -1,5 +1,6 @@
+import {marchDeadline,checkMarchDeadline,verifyMarchDeadline,MARCH_DEADLINE_BATCH} from './marchDeadlines';
 import {rallyAction,rallyQuote,rallyPersonalView,rallyView,checkRallyRecord,verifyRallyMember,targetBlockers,openRally,enrollRally,leaveRally,closeAssembly,departRally,settleRally,type RallyRecord} from './rallies';
-import {marchAction,marchQuote,launchMarch,finishMarch,verifyMarchPair,checkMarchRecord,marchView,type MarchRecord} from './cityMarch';
+import {marchAction,marchQuote,launchMarch,finishMarch,verifyMarchPair,checkMarchRecord,marchView,cityDuty,dueMarches,returnMarch,type MarchRecord} from './cityMarch';
 import {checkPact,checkDiplomacy,pactKey,pactLive,tradeLive,pactPhase,validatePairIndex,viewPact,parseDiplomacy,diplomacyOptions,transitionDiplomacy,diplomacyCounts,type DiplomacyContext} from './diplomacy';
 import {contestAction,checkContest,checkLock,lockFor,lockMatches,checkContestIndex,indexTransition,checkContestHistory,appendContestHistory,topology,openContestQuote,joinContestQuote,openContest,joinContest,resolveContest,contestView,type Contest,type ContestLock} from './landContests';
 import {fundAction,checkFund,fundView,transitionFund,FUND_ACTIONS} from './seatFunds';
@@ -76,8 +77,8 @@ export const syncState=onCall(options,async request=>{
   const base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   await recordEnrolledPalace(tx,uid,now,plan,state);
   if(owner)tx.set(owner,{uid});
-  if(auto)for(const w of auto.writes)tx.set(w.ref,w.value);
-  if(rally)for(const w of rally.writes)tx.set(w.ref,w.value);
+  if(auto)for(const w of auto.writes)commitMarchWrite(tx,w);
+  if(rally)for(const w of rally.writes)commitMarchWrite(tx,w);
   if(requiresSync(doc)||state.revision!==doc.data()?.revision)tx.set(ref,state);
   commitRealm(tx,uid,plan);return response(state,now,plan);
  },true);}catch(e){return rethrow(e);}
@@ -101,7 +102,7 @@ async function execute(uid:string,data:Record<string,unknown>){
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   if(old.revision!==expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const settled=settle(old,now),before=reconcileRealm(base.ledger,base.member,settled);
-  if(settled.cityMarch?.returnAtMs===null&&now>=settled.cityMarch.arriveAtMs)throw Error('MARCH_SYNC_REQUIRED');
+  if(dueMarches(settled,now).length)throw Error('MARCH_SYNC_REQUIRED');
   if(settled.rallyDuty?.returnAtMs===null&&settled.rallyDuty.arriveAtMs!==null&&now>=settled.rallyDuty.arriveAtMs)throw Error('RALLY_SYNC_REQUIRED');
   if(marchAction(action.type)||rallyAction(action.type)){
    const result=rallyAction(action.type)?await planRallyAction(tx,uid,settled,action,operationId,now,old.revision):await planCityMarch(tx,uid,settled,action,operationId,now,old.revision);
@@ -110,7 +111,7 @@ async function execute(uid:string,data:Record<string,unknown>){
    const plan=reconcileRealm(remotePlan?.ledger??base.ledger,base.member,result.state);
    await recordEnrolledPalace(tx,uid,now,plan,result.state);
    if(remotePlan?.changed&&result.other){tx.set(memberRef(result.other.uid),remotePlan.member);if(!plan.changed)tx.set(realmRef(),remotePlan.ledger,{merge:true});}
-   for(const w of result.writes)tx.set(w.ref,w.value);
+   for(const w of result.writes)commitMarchWrite(tx,w);
    tx.set(ref,result.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:result.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
    return {...response(result.state,now,plan),fieldAction:result.view,acceptedRevision:result.state.revision,replayed:false};
   }
@@ -230,7 +231,7 @@ export const previewGameAction=onCall(options,async request=>{
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now);if(old.revision!==data.expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
-  if(state.cityMarch?.returnAtMs===null&&now>=state.cityMarch.arriveAtMs)throw Error('MARCH_SYNC_REQUIRED');
+  if(dueMarches(state,now).length)throw Error('MARCH_SYNC_REQUIRED');
   if(state.rallyDuty?.returnAtMs===null&&state.rallyDuty.arriveAtMs!==null&&now>=state.rallyDuty.arriveAtMs)throw Error('RALLY_SYNC_REQUIRED');
   if(marchAction(action.type)||rallyAction(action.type)){
    const next=rallyAction(action.type)?await planRallyAction(tx,uid,state,action,'preview-rally',now,old.revision,true):await planCityMarch(tx,uid,state,action,'preview-city-march',now,old.revision,true);
@@ -1276,9 +1277,13 @@ async function cityTarget(tx:Transaction,uid:string,source:State,p:Point,now:num
  return {uid:targetUid,state,token:marchToken(targetUid,p),tag:b?.tag??null,protected:blocked};
 }
 function marchRef(id:string){return realmRef().collection('cityMarches').doc(id);}
-type MarchWrite={ref:DocumentReference;value:DocumentData};
-async function marchPair(tx:Transaction,uid:string,state:State,now:number){
- const t=state.cityMarch;if(!t||t.returnAtMs!==null)throw Error('MARCH_NO_ACTIVE');
+type MarchWrite={ref:DocumentReference;value:DocumentData|null};
+function commitMarchWrite(tx:Transaction,w:MarchWrite){if(w.value===null)tx.delete(w.ref);else tx.set(w.ref,w.value);}
+function deadlineRef(id:string){return realmRef().collection('cityMarchDeadlines').doc(id);}
+function deadlineWrite(r:MarchRecord,now:number):MarchWrite{const t=marchDeadline(r);return {ref:deadlineRef(r.id),value:t.phase==='RETURN'&&t.dueAtMs<=now?null:t};}
+
+async function marchPair(tx:Transaction,uid:string,state:State,now:number,id:string){
+ const t=cityDuty(state,id);if(!t||t.returnAtMs!==null)throw Error('MARCH_NO_ACTIVE');
  const ref=marchRef(t.id),doc=await tx.get(ref),r=checkMarchRecord(doc.data(),t.id);
  if(r.realm!==currentRealm()||uid!==(t.role==='ATTACKER'?r.attackerUid:r.defenderUid))throw Error('MARCH_PAIR_INTEGRITY');
  const otherUid=t.role==='ATTACKER'?r.defenderUid:r.attackerUid,remote=await tx.get(stateRef(otherUid));
@@ -1292,11 +1297,16 @@ async function marchPair(tx:Transaction,uid:string,state:State,now:number){
  return {ref,r,otherUid,other,a,b};
 }
 async function automaticMarchPlan(tx:Transaction,uid:string,initial:State,now:number){
- const t=initial.cityMarch;if(!t||t.returnAtMs!==null||now<t.arriveAtMs)return null;
- const state=structuredClone(initial),pair=await marchPair(tx,uid,state,now);
- finishMarch(pair.a,pair.b,now,false);state.revision++;pair.other.revision++;
- assertPlayerIntegrity(state);assertPlayerIntegrity(pair.other);
- return {state,writes:[{ref:pair.ref,value:{...pair.r,resolution:'BATTLE',closedAtMs:t.arriveAtMs}},{ref:stateRef(pair.otherUid),value:pair.other}] as MarchWrite[]};
+ const due=dueMarches(initial,now);if(!due.length)return null;
+ const state=structuredClone(initial),writes:MarchWrite[]=[],remotes=new Set<string>();
+ for(const t of due){
+  const pair=await marchPair(tx,uid,state,now,t.id);
+  // Reciprocal simultaneous battles and duplicate city targets are not permitted by launch.
+  if(remotes.has(pair.otherUid))throw Error('MARCH_PAIR_INTEGRITY');remotes.add(pair.otherUid);
+  finishMarch(pair.a,pair.b,now,false,t.id);pair.other.revision++;assertPlayerIntegrity(pair.other);
+  const closed:MarchRecord={...pair.r,resolution:'BATTLE',closedAtMs:t.arriveAtMs};writes.push({ref:pair.ref,value:closed},{ref:stateRef(pair.otherUid),value:pair.other},deadlineWrite(closed,now));
+ }
+ state.revision++;assertPlayerIntegrity(state);return {state,writes};
 }
 async function planCityMarch(tx:Transaction,uid:string,initial:State,a:Action,op:string,now:number,revision:number,preview=false){
  const state=structuredClone(initial),writes:MarchWrite[]=[];let view:object,other:{uid:string,state:State}|null=null;
@@ -1313,17 +1323,17 @@ async function planCityMarch(tx:Transaction,uid:string,initial:State,a:Action,op
   if(a.targetToken!==target.token)throw Error('MARCH_TARGET_CHANGED');
   const id=createHash('sha256').update((preview?'city-march-preview:':'city-march:')+currentRealm()+':'+uid+':'+op).digest('hex');
   const prior={...state.resources},quote=launchMarch(state,target.state,id,a.slot as number,now,target.protected);
-  const t=state.cityMarch!,record:MarchRecord={id,realm:currentRealm(),attackerUid:uid,defenderUid:target.uid,from:t.from,to:t.to,departAtMs:t.departAtMs,arriveAtMs:t.arriveAtMs,closedAtMs:null,resolution:null},ref=marchRef(id);
+  const t=cityDuty(state,id)!,record:MarchRecord={id,realm:currentRealm(),attackerUid:uid,defenderUid:target.uid,from:t.from,to:t.to,speed:t.speed!,departAtMs:t.departAtMs,arriveAtMs:t.arriveAtMs,closedAtMs:null,resolution:null},ref=marchRef(id);
   if(!preview&&(await tx.get(ref)).exists)throw Error('MARCH_RECORD_INTEGRITY');
   target.state.revision++;assertPlayerIntegrity(target.state);recordTreasury(state,prior,op,a.type,tileKey(p.x,p.y),Math.max(now,state.production.atMs));
-  writes.push({ref,value:record},{ref:stateRef(target.uid),value:target.state});other={uid:target.uid,state:target.state};
+  writes.push({ref,value:record},{ref:stateRef(target.uid),value:target.state},deadlineWrite(record,now));other={uid:target.uid,state:target.state};
   view={type:a.type,march:t,quote};
  }else{
-  const t=state.cityMarch;if(!t||t.role!=='ATTACKER'||t.id!==a.marchId||t.returnAtMs!==null)throw Error('MARCH_NO_ACTIVE');
-  const pair=await marchPair(tx,uid,state,now),result=finishMarch(pair.a,pair.b,now,true);
+  const t=cityDuty(state,a.marchId as string);if(!t||t.role!=='ATTACKER'||t.returnAtMs!==null)throw Error('MARCH_NO_ACTIVE');
+  const pair=await marchPair(tx,uid,state,now,t.id),result=finishMarch(pair.a,pair.b,now,true,t.id);
   pair.other.revision++;assertPlayerIntegrity(pair.other);
-  writes.push({ref:pair.ref,value:{...pair.r,closedAtMs:now,resolution:'RECALLED'}},{ref:stateRef(pair.otherUid),value:pair.other});
-  view={type:a.type,...result,march:state.cityMarch??null};
+  const closed:MarchRecord={...pair.r,closedAtMs:now,resolution:'RECALLED'};writes.push({ref:pair.ref,value:closed},{ref:stateRef(pair.otherUid),value:pair.other},deadlineWrite(closed,now));
+  view={type:a.type,...result,march:cityDuty(state,t.id)??null};
  }
  state.revision=revision+1;assertPlayerIntegrity(state);return {state,writes,view,other};
 }
@@ -1403,3 +1413,48 @@ export const getAllianceRally=onCall(options,async request=>{
   return {serverTimeMs:now,playerRevision:old.revision,rally:rallyView(r,id,now),personal:rallyPersonalView(s,now),joinOptions};
  });}catch(e){return rethrow(e);}
 });
+
+// A bounded backend worker, deliberately not exported as an onCall or onRequest endpoint.
+// Production scheduling/deployment is a later integration step, with the same demo guard today.
+async function runCityDeadlineBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
+ guard({uid:'internal-city-deadline-worker'});
+ if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>MARCH_DEADLINE_BATCH)throw Error('MARCH_DEADLINE_INVALID_BATCH');
+ const now=Date.now();
+ const page=await realmDoc(realm).collection('cityMarchDeadlines').orderBy('dueAtMs').limit(limit).get();
+ const result={examined:0,arrivals:0,returns:0,skipped:0,failed:0};
+ for(const item of page.docs){
+  if(typeof item.data()?.dueAtMs==='number'&&item.data()!.dueAtMs>now)break;
+  result.examined++;
+  try{
+   const code=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+    const ref=deadlineRef(item.id),doc=await tx.get(ref);if(!doc.exists)return 'skipped' as const;
+    const t=checkMarchDeadline(doc.data(),item.id,realm);
+    if(t.dueAtMs>now)return 'skipped' as const;
+    const r=checkMarchRecord((await tx.get(marchRef(t.id))).data(),t.id);verifyMarchDeadline(t,r);
+    const raw=await tx.get(stateRef(t.attackerUid));if(requiresSync(raw))throw Error('MARCH_PAIR_INTEGRITY');
+    // A completed return can have been settled on an ordinary request before the worker.
+    // Once the player legitimately changes kingdoms, there can be no old active duty.
+    if(t.phase==='RETURN'&&residenceId(raw.data() as State)!==realm){tx.delete(ref);return 'returns' as const;}
+    const state=structuredClone(readPlayer(raw,now));
+    if(t.phase==='ARRIVAL'){
+     const pair=await marchPair(tx,t.attackerUid,state,now,t.id);
+     finishMarch(pair.a,pair.b,now,false,t.id);state.revision++;pair.other.revision++;
+     assertPlayerIntegrity(state);assertPlayerIntegrity(pair.other);
+     const closed:MarchRecord={...r,resolution:'BATTLE',closedAtMs:r.arriveAtMs};
+     tx.set(marchRef(r.id),closed);tx.set(stateRef(t.attackerUid),state);tx.set(stateRef(pair.otherUid),pair.other);commitMarchWrite(tx,deadlineWrite(closed,now));
+     return 'arrivals' as const;
+    }
+    const duty=cityDuty(state,t.id);
+    if(duty){
+     if(duty.role!=='ATTACKER'||duty.returnAtMs!==t.dueAtMs)throw Error('MARCH_DEADLINE_INTEGRITY');
+     if(!returnMarch(state,now))throw Error('MARCH_DEADLINE_INTEGRITY');
+     state.revision++;assertPlayerIntegrity(state);tx.set(stateRef(t.attackerUid),state);
+    }
+    tx.delete(ref);return 'returns' as const;
+   }));
+   result[code]++;
+  }catch(e){result.failed++;console.error('MARCH_DEADLINE_RETRY',item.id,e instanceof Error?e.message:'UNKNOWN_ERROR');}
+ }
+ return result;
+}
+export const internalCityMaintenance={runCityDeadlineBatch};
