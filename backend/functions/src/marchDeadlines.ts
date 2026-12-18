@@ -1,11 +1,12 @@
+import {travelTimeline} from './marchBoosts';
 // Private server work queue; no account, phone clock or client payload may enqueue a task.
 // New battles are queued in their launch transaction. Legacy battles join at their next resolution.
 import {validId} from './alliance';
 import {validKingdom,type KingdomId} from './kingdoms';
-import {marchDuration,MARCH_RULES,type MarchRecord} from './cityMarch';
+import {cityReturnBase,type MarchRecord} from './cityMarch';
 export const MARCH_DEADLINE_BATCH=20;
 export type MarchDeadline={id:string;realm:KingdomId;attackerUid:string;phase:'ARRIVAL'|'RETURN';dueAtMs:number};
-export function marchReturnAt(r:MarchRecord){if(r.resolution===null||r.closedAtMs===null)throw Error('MARCH_DEADLINE_INTEGRITY');return r.resolution==='RECALLED'?r.closedAtMs+Math.max(MARCH_RULES.baseMs,r.closedAtMs-r.departAtMs):r.closedAtMs+marchDuration(r.from,r.to,r.speed);}
+export function marchReturnAt(r:MarchRecord){if(r.resolution===null||r.closedAtMs===null)throw Error('MARCH_DEADLINE_INTEGRITY');return travelTimeline(r.closedAtMs,cityReturnBase(r,r.closedAtMs,r.resolution==='RECALLED'),r.returnBoosts,'RETURN').end;}
 export function marchDeadline(r:MarchRecord):MarchDeadline {
  if(!validKingdom(r.realm))throw Error('MARCH_DEADLINE_INTEGRITY');
  return {id:r.id,realm:r.realm,attackerUid:r.attackerUid,phase:r.resolution===null?'ARRIVAL':'RETURN',dueAtMs:r.resolution===null?r.arriveAtMs:marchReturnAt(r)};

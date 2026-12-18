@@ -1,6 +1,6 @@
 import {marchDeadline,checkMarchDeadline,verifyMarchDeadline,MARCH_DEADLINE_BATCH} from './marchDeadlines';
-import {rallyAction,rallyQuote,rallyPersonalView,rallyView,checkRallyRecord,verifyRallyMember,targetBlockers,openRally,enrollRally,leaveRally,closeAssembly,departRally,settleRally,type RallyRecord} from './rallies';
-import {marchAction,marchQuote,launchMarch,finishMarch,verifyMarchPair,checkMarchRecord,marchView,cityDuty,dueMarches,returnMarch,type MarchRecord} from './cityMarch';
+import {rallyAction,rallyQuote,rallyPersonalView,rallyView,checkRallyRecord,verifyRallyMember,targetBlockers,openRally,enrollRally,leaveRally,closeAssembly,departRally,settleRally,boostRallyOutbound,boostRallyReturn,type RallyRecord} from './rallies';
+import {marchAction,marchQuote,launchMarch,finishMarch,verifyMarchPair,checkMarchRecord,marchView,cityDuty,dueMarches,returnMarch,boostCityOutbound,boostCityReturn,type MarchRecord} from './cityMarch';
 import {checkPact,checkDiplomacy,pactKey,pactLive,tradeLive,pactPhase,validatePairIndex,viewPact,parseDiplomacy,diplomacyOptions,transitionDiplomacy,diplomacyCounts,type DiplomacyContext} from './diplomacy';
 import {contestAction,checkContest,checkLock,lockFor,lockMatches,checkContestIndex,indexTransition,checkContestHistory,appendContestHistory,topology,openContestQuote,joinContestQuote,openContest,joinContest,resolveContest,contestView,type Contest,type ContestLock} from './landContests';
 import {fundAction,checkFund,fundView,transitionFund,FUND_ACTIONS} from './seatFunds';
@@ -217,7 +217,7 @@ export const getSector=onCall(options,async request=>{
    const [contestIndex,member]=await Promise.all([readContestIndex(tx,search.cx,search.cy),charterMembership(tx,uid)]);
    const ownContest=member?await readContestLock(tx,member.tag):null;
    for(const mark of Object.values(contestIndex.board.items)){const plot=land.board.plots[tileKey(mark.x,mark.y)];if(!plot||plot.tag!==mark.holder||plot.flagLevel!==0)throw Error('CONTEST_INDEX_INTEGRITY');}
-   return {...view,cityWar:marchView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
+   return {...view,cityWar:marchView(projected,now),rally:rallyPersonalView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
   });
  }catch(e){return worldFailure(e);}
 });
@@ -235,7 +235,7 @@ export const previewGameAction=onCall(options,async request=>{
   if(state.rallyDuty?.returnAtMs===null&&state.rallyDuty.arriveAtMs!==null&&now>=state.rallyDuty.arriveAtMs)throw Error('RALLY_SYNC_REQUIRED');
   if(marchAction(action.type)||rallyAction(action.type)){
    const next=rallyAction(action.type)?await planRallyAction(tx,uid,state,action,'preview-rally',now,old.revision,true):await planCityMarch(tx,uid,state,action,'preview-city-march',now,old.revision,true);
-   return {serverTimeMs:now,revision:old.revision,balanceDelta:Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.state.resources[k as keyof State['resources']]-state.resources[k as keyof State['resources']]])),itemDelta:{},heroShardDelta:{},job:null,expedition:null,fieldAction:next.view,projected:derived(withRealm(next.state,plan.ledger.points),now)};
+   return {serverTimeMs:now,revision:old.revision,balanceDelta:Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.state.resources[k as keyof State['resources']]-state.resources[k as keyof State['resources']]])),itemDelta:Object.fromEntries(Object.entries(next.state.inventory).map(([k,v])=>[k,v-state.inventory[k as keyof State["inventory"]]]).filter(([,v])=>v!==0)),heroShardDelta:{},job:null,expedition:null,fieldAction:next.view,projected:derived(withRealm(next.state,plan.ledger.points),now)};
   }
   if(worldFieldAction(action)||seatAction(action.type)||fundAction(action.type)||contestAction(action.type)){
    const next=contestAction(action.type)?await planContestAction(tx,uid,state,action,'preview-field-operation',now,old.revision):fundAction(action.type)?await planFundAction(tx,uid,state,action,'preview-field-operation',now,old.revision):seatAction(action.type)?await planSeatAction(tx,uid,state,action,'preview-field-operation',now,old.revision):await planFieldAction(tx,uid,state,action,'preview-field-operation',now,old.revision);
@@ -1328,6 +1328,19 @@ async function planCityMarch(tx:Transaction,uid:string,initial:State,a:Action,op
   target.state.revision++;assertPlayerIntegrity(target.state);recordTreasury(state,prior,op,a.type,tileKey(p.x,p.y),Math.max(now,state.production.atMs));
   writes.push({ref,value:record},{ref:stateRef(target.uid),value:target.state},deadlineWrite(record,now));other={uid:target.uid,state:target.state};
   view={type:a.type,march:t,quote};
+ }else if(a.type==='BOOST_CITY_MARCH'){
+  const t=cityDuty(state,a.marchId as string);if(!t||t.role!=='ATTACKER'||(a.phase==='RETURN')!==(t.returnAtMs!==null))throw Error('MARCH_BOOST_PHASE');
+  if(a.phase==='OUTBOUND'){
+   const pair=await marchPair(tx,uid,state,now,t.id),q=boostCityOutbound(pair.a,pair.b,pair.r,a.item,now);
+   checkMarchRecord(pair.r,t.id);pair.other.revision++;assertPlayerIntegrity(pair.other);
+   writes.push({ref:pair.ref,value:pair.r},{ref:stateRef(pair.otherUid),value:pair.other},deadlineWrite(pair.r,now));
+   view={type:a.type,boost:q,march:cityDuty(state,t.id)};
+  }else{
+   const ref=marchRef(t.id),r=checkMarchRecord((await tx.get(ref)).data(),t.id);
+   if(r.attackerUid!==uid||r.realm!==currentRealm())throw Error('MARCH_PAIR_INTEGRITY');
+   const q=boostCityReturn(state,r,a.item,now);checkMarchRecord(r,t.id);
+   writes.push({ref,value:r},deadlineWrite(r,now));view={type:a.type,boost:q,march:cityDuty(state,t.id)};
+  }
  }else{
   const t=cityDuty(state,a.marchId as string);if(!t||t.role!=='ATTACKER'||t.returnAtMs!==null)throw Error('MARCH_NO_ACTIVE');
   const pair=await marchPair(tx,uid,state,now,t.id),result=finishMarch(pair.a,pair.b,now,true,t.id);
@@ -1357,8 +1370,15 @@ async function rallyPlayers(tx:Transaction,r:RallyRecord,uid:string,state:State,
 function rallyWrites(r:RallyRecord,players:Map<string,State>,uid:string){const writes:MarchWrite[]=[];for(const [id,s] of players){const e=r.entries[id];if(e.uid!==uid){s.revision++;assertPlayerIntegrity(s);writes.push({ref:stateRef(e.uid),value:s});}}return writes;}
 function checkRallyTarget(s:State,target:Awaited<ReturnType<typeof cityTarget>>,now:number,token:string){if(!target||target.token!==token)throw Error('MARCH_TARGET_CHANGED');const b=targetBlockers(s,target.state,now,target.protected);if(b.length)throw Error(b[0]);return target;}
 async function planRallyAction(tx:Transaction,uid:string,initial:State,a:Action,op:string,now:number,revision:number,preview=false){
- const state=structuredClone(initial),member=await charterMembership(tx,uid);if(!member)throw Error('RALLY_NOT_MEMBER');
- const id=allianceIdentity(uid),read=await readRally(tx,member.tag),prior={...state.resources},writes:MarchWrite[]=[];let r=read.r,other:{uid:string,state:State}|null=null;
+ const state=structuredClone(initial);
+ if(a.type==='BOOST_RALLY_MARCH'&&a.phase==='RETURN'){
+  await verifyRallyHome(tx,uid,state);
+  if(state.rallyDuty?.id!==a.rallyId)throw Error('MARCH_BOOST_PHASE');
+  const boost=boostRallyReturn(state,a.item,now);state.revision=revision+1;assertPlayerIntegrity(state);
+  return {state,writes:[] as MarchWrite[],view:{type:a.type,boost,rallyDuty:state.rallyDuty},other:null};
+ }
+ const member=await charterMembership(tx,uid);if(!member)throw Error('RALLY_NOT_MEMBER');
+ const id=allianceIdentity(uid),read=await readRally(tx,member.tag),prior={...state.resources},writes:MarchWrite[]=[];let r=read.r,other:{uid:string,state:State}|null=null,boost:ReturnType<typeof boostRallyOutbound>|undefined;
  await verifyRallyHome(tx,uid,state);
  if(a.type==='OPEN_RALLY'){
   const p={x:a.x as number,y:a.y as number},target=checkRallyTarget(state,await cityTarget(tx,uid,state,p,now),now,a.targetToken as string);
@@ -1366,8 +1386,16 @@ async function planRallyAction(tx:Transaction,uid:string,initial:State,a:Action,
   r=openRally(state,member.member.role,member.tag,rid,currentRealm(),uid,id,membershipEpoch(member.member),target.uid,target.token,p,r,a.slot as number,now).r;
  }else{
   if(!r||r.id!==a.rallyId)throw Error('RALLY_NOT_FOUND');
-  if(r.revision!==a.rallyRevision)throw new HttpsError('aborted','RALLY_REVISION_CONFLICT');
-  if(a.type==='JOIN_RALLY'){
+  if(a.type!=='BOOST_RALLY_MARCH'&&r.revision!==a.rallyRevision)throw new HttpsError('aborted','RALLY_REVISION_CONFLICT');
+  if(a.type==='BOOST_RALLY_MARCH'){
+   if(id!==r.captain||!['LEADER','OFFICER'].includes(member.member.role))throw Error('RALLY_STAFF_REQUIRED');
+   if(r.phase!=='MARCHING'||a.phase!=='OUTBOUND')throw Error('MARCH_BOOST_PHASE');
+   const players=await rallyPlayers(tx,r,uid,state,now),doc=await tx.get(stateRef(r.targetUid));
+   if(requiresSync(doc))throw Error('RALLY_PAIR_INTEGRITY');
+   const defender=structuredClone(readPlayer(doc,now));await verifyRallyHome(tx,r.targetUid,defender);
+   boost=boostRallyOutbound(r,players,defender,state,a.item,now);
+   defender.revision++;assertPlayerIntegrity(defender);writes.push({ref:stateRef(r.targetUid),value:defender},...rallyWrites(r,players,uid));
+  }else if(a.type==='JOIN_RALLY'){
    const target=checkRallyTarget(state,await cityTarget(tx,uid,state,r.target,now),now,r.targetToken);if(target.uid!==r.targetUid)throw Error('MARCH_TARGET_CHANGED');
    enrollRally(state,r,uid,id,membershipEpoch(member.member),a.slot as number,now);
   }else if(a.type==='LEAVE_RALLY'){leaveRally(state,r,id,now);}
@@ -1386,7 +1414,7 @@ async function planRallyAction(tx:Transaction,uid:string,initial:State,a:Action,
  }
  recordTreasury(state,prior,op,a.type,r.id,Math.max(now,state.production.atMs));
  state.revision=revision+1;assertPlayerIntegrity(state);checkRallyRecord(r,r.tag);writes.push({ref:read.ref,value:r});
- return {state,writes,view:{type:a.type,rally:rallyView(r,id,now)},other};
+ return {state,writes,view:{type:a.type,rally:rallyView(r,id,now),...(boost?{boost}:{})},other};
 }
 async function automaticRallyPlan(tx:Transaction,uid:string,initial:State,now:number){
  const t=initial.rallyDuty;if(!t||t.returnAtMs!==null||t.arriveAtMs!==null&&now<t.arriveAtMs)return null;
