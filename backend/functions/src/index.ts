@@ -1,3 +1,4 @@
+import {rallyAction,rallyQuote,rallyPersonalView,rallyView,checkRallyRecord,verifyRallyMember,targetBlockers,openRally,enrollRally,leaveRally,closeAssembly,departRally,settleRally,type RallyRecord} from './rallies';
 import {marchAction,marchQuote,launchMarch,finishMarch,verifyMarchPair,checkMarchRecord,marchView,type MarchRecord} from './cityMarch';
 import {checkPact,checkDiplomacy,pactKey,pactLive,tradeLive,pactPhase,validatePairIndex,viewPact,parseDiplomacy,diplomacyOptions,transitionDiplomacy,diplomacyCounts,type DiplomacyContext} from './diplomacy';
 import {contestAction,checkContest,checkLock,lockFor,lockMatches,checkContestIndex,indexTransition,checkContestHistory,appendContestHistory,topology,openContestQuote,joinContestQuote,openContest,joinContest,resolveContest,contestView,type Contest,type ContestLock} from './landContests';
@@ -35,7 +36,7 @@ function guard(auth:{uid:string}|undefined):string{if(process.env.FUNCTIONS_EMUL
 function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
 function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!exactFields(raw,keys))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
 function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k=>[k,a[k]])));}
-function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&e.message==='BALANCE_LIMIT')throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST|DIPLOMACY|MARCH)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
+function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&['BALANCE_LIMIT','FORMATION_NOT_READY','FORMATION_OR_HERO_AWAY','INSUFFICIENT_RESOURCES'].includes(e.message))throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST|DIPLOMACY|MARCH|RALLY)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getCatalog=onCall(options,request=>{guard(request.auth);object(request.data,[]);return strategyCatalog();});
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
@@ -60,7 +61,7 @@ function commitRealm(tx:Transaction,uid:string,plan:ReturnType<typeof reconcileR
 }
 function response(state:State,now:number,plan:ReturnType<typeof reconcileRealm>){
  const player=assertPlayerIntegrity(cleanPlayer(state)),context=withRealm(player,plan.ledger.points);
- return {serverTimeMs:now,state:player,derived:{...derived(context,now),administration:administrationView(context,now),military:militaryView(context,now),cityWar:marchView(player,now),sharedRealm:sharedRealmView(plan.ledger,plan.member,now)}};
+ return {serverTimeMs:now,state:player,derived:{...derived(context,now),administration:administrationView(context,now),military:militaryView(context,now),cityWar:marchView(player,now),rally:rallyPersonalView(player,now),sharedRealm:sharedRealmView(plan.ledger,plan.member,now)}};
 }
 function readPlayer(doc:DocumentSnapshot,now:number){const s=assertPlayerIntegrity(cleanPlayer(migrate(doc.data(),now)));try{if(residenceId(s)!==currentRealm())throw Error('realm');checkProvincePlayer(s,'SHARED');checkOccasions(s.activities,'SHARED');}catch{throw new IntegrityError('shared.mode');}return s;}
 function settledPlayer(doc:DocumentSnapshot,now:number){return assertPlayerIntegrity(settle(doc.exists?readPlayer(doc,now):initialState(now),now));}
@@ -71,10 +72,12 @@ export const syncState=onCall(options,async request=>{
   const [doc,r,m]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
   let state=settledPlayer(doc,now);if(!doc.exists)state.kingdom={id:currentRealm(),freeUsed:false,assignedAtMs:now,lastTransferAtMs:null,lastRelocateAtMs:null};const owner=await registerCityPlan(tx,uid,state);
   const auto=await automaticMarchPlan(tx,uid,state,now);if(auto)state=auto.state;
+  const rally=await automaticRallyPlan(tx,uid,state,now);if(rally)state=rally.state;
   const base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   await recordEnrolledPalace(tx,uid,now,plan,state);
   if(owner)tx.set(owner,{uid});
   if(auto)for(const w of auto.writes)tx.set(w.ref,w.value);
+  if(rally)for(const w of rally.writes)tx.set(w.ref,w.value);
   if(requiresSync(doc)||state.revision!==doc.data()?.revision)tx.set(ref,state);
   commitRealm(tx,uid,plan);return response(state,now,plan);
  },true);}catch(e){return rethrow(e);}
@@ -99,8 +102,9 @@ async function execute(uid:string,data:Record<string,unknown>){
   if(old.revision!==expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const settled=settle(old,now),before=reconcileRealm(base.ledger,base.member,settled);
   if(settled.cityMarch?.returnAtMs===null&&now>=settled.cityMarch.arriveAtMs)throw Error('MARCH_SYNC_REQUIRED');
-  if(marchAction(action.type)){
-   const result=await planCityMarch(tx,uid,settled,action,operationId,now,old.revision);
+  if(settled.rallyDuty?.returnAtMs===null&&settled.rallyDuty.arriveAtMs!==null&&now>=settled.rallyDuty.arriveAtMs)throw Error('RALLY_SYNC_REQUIRED');
+  if(marchAction(action.type)||rallyAction(action.type)){
+   const result=rallyAction(action.type)?await planRallyAction(tx,uid,settled,action,operationId,now,old.revision):await planCityMarch(tx,uid,settled,action,operationId,now,old.revision);
    const remoteMember=result.other?await tx.get(memberRef(result.other.uid)):null;
    const remotePlan=result.other?reconcileRealm(base.ledger,remoteMember?.exists?remoteMember.data() as RealmMember:undefined,result.other.state):null;
    const plan=reconcileRealm(remotePlan?.ledger??base.ledger,base.member,result.state);
@@ -227,8 +231,9 @@ export const previewGameAction=onCall(options,async request=>{
   const old=readPlayer(doc,now);if(old.revision!==data.expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   if(state.cityMarch?.returnAtMs===null&&now>=state.cityMarch.arriveAtMs)throw Error('MARCH_SYNC_REQUIRED');
-  if(marchAction(action.type)){
-   const next=await planCityMarch(tx,uid,state,action,'preview-city-march',now,old.revision,true);
+  if(state.rallyDuty?.returnAtMs===null&&state.rallyDuty.arriveAtMs!==null&&now>=state.rallyDuty.arriveAtMs)throw Error('RALLY_SYNC_REQUIRED');
+  if(marchAction(action.type)||rallyAction(action.type)){
+   const next=rallyAction(action.type)?await planRallyAction(tx,uid,state,action,'preview-rally',now,old.revision,true):await planCityMarch(tx,uid,state,action,'preview-city-march',now,old.revision,true);
    return {serverTimeMs:now,revision:old.revision,balanceDelta:Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.state.resources[k as keyof State['resources']]-state.resources[k as keyof State['resources']]])),itemDelta:{},heroShardDelta:{},job:null,expedition:null,fieldAction:next.view,projected:derived(withRealm(next.state,plan.ledger.points),now)};
   }
   if(worldFieldAction(action)||seatAction(action.type)||fundAction(action.type)||contestAction(action.type)){
@@ -428,8 +433,8 @@ export const allianceAction=onCall(options,async request=>{
   if(c.target!==null&&c.type==='APPROVE'&&(await tx.get(realmRef().collection('departedResidents').doc(c.target))).exists)throw Error('KINGDOM_RESIDENT_DEPARTED');
   const now=Date.now(),oldLink=allianceLink(l),oldTarget=targetDoc?allianceLink(targetDoc):undefined;
   const result=transition(g.exists?g.data() as Guild:undefined,id,oldLink,oldTarget,c,now);
-  if(c.type==='LEAVE'||c.type==='REMOVE')await assertContestMembershipMutable(tx,c.tag,c.type==='LEAVE'?id:c.target!,now);
-  if(c.type==='CLOSE'){if(diplomacyCounts(await readDiplomacyIndex(tx,c.tag),now).active)throw Error('DIPLOMACY_PACT_ACTIVE');if(await readContestLock(tx,c.tag))throw Error('LAND_CONTEST_LOCKED');const land=checkAllianceLand((await tx.get(allianceLandRef(c.tag))).data(),c.tag);if(land.plots.length)throw Error('LAND_RELEASE_BEFORE_CLOSE');}
+  if(c.type==='LEAVE'||c.type==='REMOVE'){const who=c.type==='LEAVE'?id:c.target!;await assertContestMembershipMutable(tx,c.tag,who,now);const {r}=await readRally(tx,c.tag);if(r&&r.phase!=='CLOSED'&&r.entries[who])throw Error('RALLY_MEMBERSHIP_LOCKED');}
+  if(c.type==='CLOSE'){const {r}=await readRally(tx,c.tag);if(r&&r.phase!=='CLOSED')throw Error('RALLY_MEMBERSHIP_LOCKED');if(diplomacyCounts(await readDiplomacyIndex(tx,c.tag),now).active)throw Error('DIPLOMACY_PACT_ACTIVE');if(await readContestLock(tx,c.tag))throw Error('LAND_CONTEST_LOCKED');const land=checkAllianceLand((await tx.get(allianceLandRef(c.tag))).data(),c.tag);if(land.plots.length)throw Error('LAND_RELEASE_BEFORE_CLOSE');}
   tx.set(gref,result.guild);if(result.actorLink.tag!==oldLink.tag)tx.set(lref,result.actorLink);if(target&&result.targetLink&&result.targetLink.tag!==oldTarget?.tag)tx.set(target,result.targetLink);
   tx.create(receipt,{key,realm:currentRealm(),revision:result.guild.revision,createdAtMs:now});return {tag:c.tag,acceptedRevision:result.guild.revision,replayed:false};
  });}catch(e){return allianceFailure(e);}
@@ -1045,7 +1050,9 @@ export const getWorldTile=onCall(options,async request=>{
 
   const target=ctx.cell.exists&&!(s.home?.x===p.x&&s.home?.y===p.y)?await cityTarget(tx,uid,s,p,now):null;
   const attackOptions=ctx.cell.exists&&!(s.home?.x===p.x&&s.home?.y===p.y)?[1,2,3].map(slot=>marchQuote(s,target?.state??null,slot,now,target?.protected??false)):[];
-  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,cityTarget:target?{token:target.token,castle:target.state.buildings.CASTLE,alliance:target.tag}:null,attackOptions,cityWar:marchView(s,now),diplomacy:diplomacy&&ctx.member?viewPact(diplomacy,ctx.member.tag,now):null,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null};
+  const board=target&&ctx.member?(await readRally(tx,ctx.member.tag)).r:null;
+  const rallyOptions=target&&ctx.member?[1,2,3].map(slot=>{const q=rallyQuote(s,p,slot,now,null),b=[...q.blockers,...targetBlockers(s,target.state,now,target.protected)];if(!['LEADER','OFFICER'].includes(ctx.member!.member.role))b.push('RALLY_STAFF_REQUIRED');if(board&&board.phase!=='CLOSED')b.push('RALLY_ACTIVE');return {...q,eligible:b.length===0,blockers:[...new Set(b)]};}):[];
+  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,rallyOptions,cityTarget:target?{token:target.token,castle:target.state.buildings.CASTLE,alliance:target.tag}:null,attackOptions,cityWar:marchView(s,now),diplomacy:diplomacy&&ctx.member?viewPact(diplomacy,ctx.member.tag,now):null,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null};
  });}catch(e){return rethrow(e);}
 });
 
@@ -1295,7 +1302,7 @@ async function planCityMarch(tx:Transaction,uid:string,initial:State,a:Action,op
  const state=structuredClone(initial),writes:MarchWrite[]=[];let view:object,other:{uid:string,state:State}|null=null;
  if(a.type==='SET_CITY_GARRISON'){
   if(!state.home||state.buildings.CASTLE<8)throw Error('MARCH_CASTLE_REQUIRED');
-  if(state.cityMarch)throw Error('MARCH_PARTY_BUSY');
+  if(state.cityMarch||state.rallyDuty)throw Error('MARCH_PARTY_BUSY');
   state.cityGarrison=a.slot as number;view={type:a.type,garrison:state.cityGarrison};
  }else if(a.type==='START_CITY_MARCH'){
   if(!state.home)throw Error('MARCH_TARGET_UNAVAILABLE');
@@ -1320,3 +1327,79 @@ async function planCityMarch(tx:Transaction,uid:string,initial:State,a:Action,op
  }
  state.revision=revision+1;assertPlayerIntegrity(state);return {state,writes,view,other};
 }
+
+// Realm-scoped cooperative corps. All participant reservations and outcomes commit atomically.
+function rallyRef(tag:string){return realmRef().collection('allianceRallies').doc(tag);}
+async function readRally(tx:Transaction,tag:string){const ref=rallyRef(tag),r=checkRallyRecord((await tx.get(ref)).data(),tag);if(r&&r.realm!==currentRealm())throw Error('RALLY_RECORD_INTEGRITY');return {ref,r};}
+async function verifyRallyHome(tx:Transaction,uid:string,s:State){if(!s.home)throw Error('RALLY_PAIR_INTEGRITY');const [cell,owner]=await Promise.all([tx.get(cityCell(s.home)),tx.get(cityOwnerRef(s.home))]);checkHomeCell(s.home,cell.data());if(readCityOwner(owner)!==uid)throw Error('RALLY_PAIR_INTEGRITY');}
+async function rallyPlayers(tx:Transaction,r:RallyRecord,uid:string,state:State,now:number){
+ const players=new Map<string,State>();
+ for(const [id,e] of Object.entries(r.entries)){
+  if(allianceIdentity(e.uid)!==id)throw Error('RALLY_PAIR_INTEGRITY');
+  const doc=e.uid===uid?null:await tx.get(stateRef(e.uid));if(doc&&requiresSync(doc))throw Error('RALLY_PAIR_INTEGRITY');
+  const s=doc?structuredClone(readPlayer(doc,now)):state;
+  verifyRallyMember(s,r,e);await verifyRallyHome(tx,e.uid,s);
+  const m=await charterMembership(tx,e.uid);if(!m||m.tag!==r.tag||membershipEpoch(m.member)!==e.epoch)throw Error('RALLY_MEMBERSHIP_CHANGED');
+  players.set(id,s);
+ }
+ return players;
+}
+function rallyWrites(r:RallyRecord,players:Map<string,State>,uid:string){const writes:MarchWrite[]=[];for(const [id,s] of players){const e=r.entries[id];if(e.uid!==uid){s.revision++;assertPlayerIntegrity(s);writes.push({ref:stateRef(e.uid),value:s});}}return writes;}
+function checkRallyTarget(s:State,target:Awaited<ReturnType<typeof cityTarget>>,now:number,token:string){if(!target||target.token!==token)throw Error('MARCH_TARGET_CHANGED');const b=targetBlockers(s,target.state,now,target.protected);if(b.length)throw Error(b[0]);return target;}
+async function planRallyAction(tx:Transaction,uid:string,initial:State,a:Action,op:string,now:number,revision:number,preview=false){
+ const state=structuredClone(initial),member=await charterMembership(tx,uid);if(!member)throw Error('RALLY_NOT_MEMBER');
+ const id=allianceIdentity(uid),read=await readRally(tx,member.tag),prior={...state.resources},writes:MarchWrite[]=[];let r=read.r,other:{uid:string,state:State}|null=null;
+ await verifyRallyHome(tx,uid,state);
+ if(a.type==='OPEN_RALLY'){
+  const p={x:a.x as number,y:a.y as number},target=checkRallyTarget(state,await cityTarget(tx,uid,state,p,now),now,a.targetToken as string);
+  const rid=createHash('sha256').update((preview?'rally-preview:':'rally:')+currentRealm()+':'+uid+':'+op).digest('hex');
+  r=openRally(state,member.member.role,member.tag,rid,currentRealm(),uid,id,membershipEpoch(member.member),target.uid,target.token,p,r,a.slot as number,now).r;
+ }else{
+  if(!r||r.id!==a.rallyId)throw Error('RALLY_NOT_FOUND');
+  if(r.revision!==a.rallyRevision)throw new HttpsError('aborted','RALLY_REVISION_CONFLICT');
+  if(a.type==='JOIN_RALLY'){
+   const target=checkRallyTarget(state,await cityTarget(tx,uid,state,r.target,now),now,r.targetToken);if(target.uid!==r.targetUid)throw Error('MARCH_TARGET_CHANGED');
+   enrollRally(state,r,uid,id,membershipEpoch(member.member),a.slot as number,now);
+  }else if(a.type==='LEAVE_RALLY'){leaveRally(state,r,id,now);}
+  else{
+   if(id!==r.captain||!['LEADER','OFFICER'].includes(member.member.role))throw Error('RALLY_STAFF_REQUIRED');
+   if(r.phase!=='ASSEMBLY')throw Error('RALLY_ASSEMBLY_CLOSED');
+   const players=await rallyPlayers(tx,r,uid,state,now);
+   if(a.type==='CANCEL_RALLY')closeAssembly(r,players,now,false);
+   else if(a.type==='LAUNCH_RALLY'){
+    const target=checkRallyTarget(state,await cityTarget(tx,uid,state,r.target,now),now,r.targetToken);if(target.uid!==r.targetUid)throw Error('MARCH_TARGET_CHANGED');
+    for(const s of players.values()){const b=targetBlockers(s,target.state,now,target.protected);if(b.length)throw Error(b[0]);}
+    departRally(r,players,target.state,now);target.state.revision++;assertPlayerIntegrity(target.state);other={uid:target.uid,state:target.state};writes.push({ref:stateRef(target.uid),value:target.state});
+   }else throw Error('RALLY_INVALID_ACTION');
+   writes.push(...rallyWrites(r,players,uid));
+  }
+ }
+ recordTreasury(state,prior,op,a.type,r.id,Math.max(now,state.production.atMs));
+ state.revision=revision+1;assertPlayerIntegrity(state);checkRallyRecord(r,r.tag);writes.push({ref:read.ref,value:r});
+ return {state,writes,view:{type:a.type,rally:rallyView(r,id,now)},other};
+}
+async function automaticRallyPlan(tx:Transaction,uid:string,initial:State,now:number){
+ const t=initial.rallyDuty;if(!t||t.returnAtMs!==null||t.arriveAtMs!==null&&now<t.arriveAtMs)return null;
+ const state=structuredClone(initial),{ref,r}=await readRally(tx,t.tag);
+ if(!r||r.id!==t.id||r.phase==='CLOSED')throw Error('RALLY_PAIR_INTEGRITY');
+ if(r.phase==='ASSEMBLY'&&now<r.expiresAtMs)return null;
+ if(t.role==='MEMBER'&&!r.entries[allianceIdentity(uid)]||t.role==='DEFENDER'&&r.targetUid!==uid)throw Error('RALLY_PAIR_INTEGRITY');
+ const players=await rallyPlayers(tx,r,uid,state,now),writes:MarchWrite[]=[];
+ if(r.phase==='ASSEMBLY')closeAssembly(r,players,now,true);
+ else{
+  const ddoc=r.targetUid===uid?null:await tx.get(stateRef(r.targetUid));if(ddoc&&requiresSync(ddoc))throw Error('RALLY_PAIR_INTEGRITY');
+  const d=ddoc?structuredClone(readPlayer(ddoc,now)):state;await verifyRallyHome(tx,r.targetUid,d);
+  settleRally(r,players,d,now);if(ddoc){d.revision++;assertPlayerIntegrity(d);writes.push({ref:stateRef(r.targetUid),value:d});}
+ }
+ writes.push(...rallyWrites(r,players,uid));state.revision++;assertPlayerIntegrity(state);checkRallyRecord(r,r.tag);writes.push({ref,value:r});return {state,writes};
+}
+export const getAllianceRally=onCall(options,async request=>{
+ const uid=guard(request.auth);object(request.data,[]);
+ try{return await scopedTransaction(uid,async tx=>{
+  const doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw Error('RALLY_SYNC_REQUIRED');
+  const now=Date.now(),old=readPlayer(doc,now),s=settle(old,now),member=await charterMembership(tx,uid),id=allianceIdentity(uid),r=member?(await readRally(tx,member.tag)).r:null;
+  const target=r&&r.phase==='ASSEMBLY'&&!r.entries[id]?await cityTarget(tx,uid,s,r.target,now):null;
+  const joinOptions=r&&r.phase==='ASSEMBLY'&&!r.entries[id]?[1,2,3].map(slot=>{const q=rallyQuote(s,r.target,slot,now,r),b=[...q.blockers,...targetBlockers(s,target?.state??null,now,target?.protected??false)];if(!target||target.token!==r.targetToken||target.uid!==r.targetUid)b.push('MARCH_TARGET_CHANGED');return {...q,eligible:b.length===0,blockers:[...new Set(b)]};}):[];
+  return {serverTimeMs:now,playerRevision:old.revision,rally:rallyView(r,id,now),personal:rallyPersonalView(s,now),joinOptions};
+ });}catch(e){return rethrow(e);}
+});

@@ -1,3 +1,5 @@
+import {rallyBusy} from './rallies';
+import {corpsTerms} from './warProperties';
 // Rules for the fictional shared-city battle system; only server state determines scores.
 import type {State,Resources} from './engine';
 import type {Troop} from './catalog';
@@ -28,11 +30,9 @@ export const marchCount=(u:Units)=>Object.values(u).reduce((a,b)=>a+b,0);
 export const marchAway=(s:State)=>marchCount(s.cityMarch?.units??{});
 export const marchBusy=(s:State,slot:number,hero:number)=>!!s.cityMarch&&(s.cityMarch.slot===slot&&slot>0||hero>0&&s.cityMarch.hero===hero);
 export const marchDuration=(a:Point,b:Point)=>MARCH_RULES.baseMs+distance(a,b)*MARCH_RULES.tileMs;
-export function marchSlotBusy(s:State,slot:number,hero:number){return marchBusy(s,slot,hero)||adventureState(s).active.some(j=>j.slot===slot||j.hero===hero)||trials(s).active?.slot===slot||trials(s).active?.hero===hero||frontier(s).active?.slot===slot||frontier(s).active?.hero===hero||s.landDuty?.slot===slot||s.landDuty?.hero===hero||s.wildlife?.active?.slot===slot||s.wildlife?.active?.hero===hero;}
+export function marchSlotBusy(s:State,slot:number,hero:number){return marchBusy(s,slot,hero)||rallyBusy(s,slot,hero)||adventureState(s).active.some(j=>j.slot===slot||j.hero===hero)||trials(s).active?.slot===slot||trials(s).active?.hero===hero||frontier(s).active?.slot===slot||frontier(s).active?.hero===hero||s.landDuty?.slot===slot||s.landDuty?.hero===hero||s.wildlife?.active?.slot===slot||s.wildlife?.active?.hero===hero;}
 function combatScore(s:State,units:Units,hero:number,defender:boolean,now:number){
- const bonuses=modifiers(s,now).totals,h=heroStats(s,hero);
- const troop=Object.entries(units).reduce((n,[k,v])=>{const [type,level]=k.split(':'),stats=troopStats(type as Troop,Number(level)),base=(defender?stats.defense:stats.attack)+Math.floor(stats.health/10);return n+Math.floor(v*base*(100+(bonuses[type as 'INFANTRY'|'CAVALRY'|'ARCHER']??0))/100);},0);
- return troop+(h?(defender?h.defense:h.attack)+Math.floor(h.health/10)+h.skill*25:0)+(defender?s.buildings.CASTLE*60+s.buildings.ROYAL_CAMP*20:0);
+ const terms=corpsTerms(s,0,now,units,hero);return defender?terms.defenseScore:terms.attackScore;
 }
 export function marchQuote(a:State,d:State|null,slot:number,now:number,relationBlocked:boolean){
  const f=formationSummary(a,slot),dist=a.home&&d?.home?distance(a.home,d.home):0,durationMs=a.home&&d?.home?marchDuration(a.home,d.home):0;
@@ -42,8 +42,8 @@ export function marchQuote(a:State,d:State|null,slot:number,now:number,relationB
  if(a.buildings.CASTLE<MARCH_RULES.castle||!d||d.buildings.CASTLE<MARCH_RULES.castle)blockers.push('MARCH_CASTLE_REQUIRED');
  if(d&&Math.abs(a.buildings.CASTLE-d.buildings.CASTLE)>MARCH_RULES.maxCastleGap)blockers.push('MARCH_LEVEL_GAP');
  if(dist>MARCH_RULES.range)blockers.push('MARCH_RANGE');
- if(a.cityMarch||d?.cityMarch)blockers.push('MARCH_PARTY_BUSY');
- if((a.cityCooldownUntilMs??0)>now||(d?.cityCooldownUntilMs??0)>now)blockers.push('MARCH_COOLDOWN');
+ if(a.cityMarch||d?.cityMarch||a.rallyDuty||d?.rallyDuty)blockers.push('MARCH_PARTY_BUSY');
+ if((a.cityCooldownUntilMs??0)>now||(d?.cityCooldownUntilMs??0)>now||(a.rallyCooldownUntilMs??0)>now||(d?.rallyCooldownUntilMs??0)>now)blockers.push('MARCH_COOLDOWN');
  if(a.shieldUntilMs>now||(d?.shieldUntilMs??0)>now)blockers.push('MARCH_SHIELDED');
  if(relationBlocked)blockers.push('MARCH_PACT_OR_ALLY');
  if(!f.ready||f.count<MARCH_RULES.minUnits||!f.hero)blockers.push('FORMATION_NOT_READY');

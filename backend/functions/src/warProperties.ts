@@ -1,0 +1,23 @@
+// Original game statistics. Formation hero/equipment are resolved independently of the city's displayed hero.
+import type {State} from './engine';
+import type {Troop} from './catalog';
+import {formationCapacity,getFormation,formationSummary} from './formations';
+import {heroStats,modifiers,troopStats} from './strategy';
+export type WarUnits=Record<string,number>;
+export function corpsTerms(s:State,slot:number,now:number,units:WarUnits=getFormation(s,slot).units,hero=getFormation(s,slot).hero){
+ const h=heroStats(s,hero),weapon=h?.weaponId??0;
+ // The city's selected hero may not be the commander of this corps. Never copy its weapon by accident.
+ const context={...s,equippedHero:hero,equippedWeapon:weapon};
+ const m=modifiers(context,now),rows=Object.entries(units).sort(([a],[b])=>a.localeCompare(b)).map(([key,count])=>{
+  const [type,level]=key.split(':'),t=type as Troop,stats=troopStats(t,Number(level)),bonus=m.totals[t as 'INFANTRY'|'CAVALRY'|'ARCHER']??0;
+  const attack=Math.floor(count*stats.attack*(100+bonus)/100),defense=Math.floor(count*stats.defense*(100+bonus)/100),health=Math.floor(count*stats.health*(100+bonus)/100);
+  return {key,count,type,tier:Number(level),base:stats,bonus,attack,defense,health,load:count*stats.load,speed:stats.speed};
+ });
+ const total=rows.reduce((n,r)=>({count:n.count+r.count,attack:n.attack+r.attack,defense:n.defense+r.defense,health:n.health+r.health,load:n.load+r.load,speed:Math.min(n.speed,r.speed)}),{count:0,attack:0,defense:0,health:0,load:0,speed:1000});
+ const heroAttack=h?h.attack+Math.floor(h.health/10)+h.skill*25:0,heroDefense=h?h.defense+Math.floor(h.health/10)+h.skill*25:0;
+ const walls=s.buildings.CASTLE*60+s.buildings.ROYAL_CAMP*20;
+ return {slot,hero,weapon,heroStats:h,capacity:formationCapacity(s),rows,...total,speed:rows.length?total.speed:0,attackScore:total.attack+Math.floor(total.health/10)+heroAttack,defenseScore:total.defense+Math.floor(total.health/10)+heroDefense+walls,walls,propertySources:m.sources.filter(x=>['INFANTRY','CAVALRY','ARCHER'].includes(x.property)),propertyTotals:{INFANTRY:m.totals.INFANTRY,CAVALRY:m.totals.CAVALRY,ARCHER:m.totals.ARCHER}};
+}
+export function warCorpsView(s:State,now:number){
+ return {presetSlots:3,capacity:formationCapacity(s),capacitySources:{base:200,castle:s.buildings.CASTLE*100,commander:s.commander.level*20,research:s.research.TRAINING*50},corps:[1,2,3].map(slot=>({...corpsTerms(s,slot,now),ready:formationSummary(s,slot).ready}))};
+}

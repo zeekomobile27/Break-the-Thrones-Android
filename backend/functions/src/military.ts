@@ -1,3 +1,4 @@
+import {warCorpsView} from './warProperties';
 import {frontier} from './frontier';
 import {trials} from './trials';
 // Server-only personnel board. Game units are abstract counts; no client supplied outcomes.
@@ -27,7 +28,7 @@ type Ledger={available:number;wounded:number;training:number;healing:number;prom
 const zero=():Ledger=>({available:0,wounded:0,training:0,healing:0,promoting:0,away:0});
 const personnelJobs=new Set<Job['kind']>(['TRAIN','HEAL','PROMOTE']);
 export function militaryView(s:State,now:number){
- const capacity=camp(s,now),journeys=[...adventureState(s).active,...(trials(s).active?[trials(s).active!]:[]),...(frontier(s).active?[frontier(s).active!]:[]),...(s.wildlife?.active?[s.wildlife.active]:[]),...(s.landDuty?[s.landDuty]:[]),...(s.cityMarch?[s.cityMarch]:[])],totals=zero();
+ const capacity=camp(s,now),journeys=[...adventureState(s).active,...(trials(s).active?[trials(s).active!]:[]),...(frontier(s).active?[frontier(s).active!]:[]),...(s.wildlife?.active?[s.wildlife.active]:[]),...(s.landDuty?[s.landDuty]:[]),...(s.cityMarch?[s.cityMarch]:[]),...(s.rallyDuty?[s.rallyDuty]:[])],totals=zero();
  const tiers=types.flatMap(troop=>Array.from({length:10},(_,i)=>{
   const tier=i+1,key=`${troop}:${tier}`,stack=s.troops[key],counts=zero();
   counts.available=stack?.available??0;counts.wounded=stack?.wounded??0;
@@ -61,6 +62,6 @@ export function militaryView(s:State,now:number){
   return {...f,score:journeyScore(s,slot),away,heroAway,operational:f.ready&&f.hero>0&&!away&&!heroAway,blockers};
  });
  const claimed=new Set<string>(s.claimedMilestones??[]);const milestones=Object.entries(MILESTONES).map(([id,m])=>({...m,id,claimed:claimed.has(id),ready:s.buildings.CASTLE>=m.castle&&!claimed.has(id)}));
- return {milestones,totals,camp:capacity,overCapacity:Math.max(0,occupied+reserved-capacity.capacity),
+ return {warCorps:warCorpsView(s,now),milestones,totals,camp:capacity,overCapacity:Math.max(0,occupied+reserved-capacity.capacity),
   tiers,formations,jobs:s.jobs.filter(j=>personnelJobs.has(j.kind)||j.kind==='HERO'||j.kind==='WEAPON'),away:journeys.length};
 }
