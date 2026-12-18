@@ -31,7 +31,7 @@ private object WorldSceneAssets {
 }
 /** World-space markers, never substitute their visual positions for authoritative tile coordinates. */
 internal data class TerritoryMark(val x:Int,val y:Int,val tag:String,val flagLevel:Int,val development:Int=0,val contested:Boolean=false)
-internal data class CityMarchMark(val from:WorldPoint,val to:WorldPoint,val depart:Long,val arrive:Long,val returnStart:Long?,val returnEnd:Long?,val incoming:Boolean) {
+internal data class CityMarchMark(val from:WorldPoint,val to:WorldPoint,val depart:Long,val arrive:Long,val returnStart:Long?,val returnEnd:Long?,val incoming:Boolean,val slot:Int=0) {
     fun progress(now:Long):Float {
         if (returnStart==null||returnEnd==null) return ((now-depart).toDouble()/(arrive-depart).coerceAtLeast(1L)).coerceIn(0.0,1.0).toFloat()
         val reached=((returnStart-depart).toDouble()/(arrive-depart).coerceAtLeast(1L)).coerceIn(0.0,1.0)
@@ -71,11 +71,12 @@ internal open class WorldSceneView(
         pathEffect=android.graphics.DashPathEffect(floatArrayOf(resources.displayMetrics.density*6f,resources.displayMetrics.density*4f),0f)
     }
     fun setProvinceBorders(enabled:Boolean){provinceBorders=enabled;invalidate()}
-    private var cityMarch:CityMarchMark?=null
+    private var cityMarches:List<CityMarchMark> = emptyList()
     private val marchPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    fun setCityMarch(mark:CityMarchMark?){cityMarch=mark;invalidate()}
-    private fun drawCityMarch(canvas:Canvas,now:Long){
-        val m=cityMarch ?: return
+    fun setCityMarch(mark:CityMarchMark?){setCityMarches(listOfNotNull(mark))}
+    fun setCityMarches(marks:List<CityMarchMark>){cityMarches=marks.take(4).toList();invalidate()}
+    private fun drawCityMarch(canvas:Canvas,now:Long){for (m in cityMarches) drawOneCityMarch(canvas,now,m)}
+    private fun drawOneCityMarch(canvas:Canvas,now:Long,m:CityMarchMark){
         if (m.returnEnd!=null&&now>=m.returnEnd) return
         val fraction=m.progress(now)
         val pos=WorldPoint(m.from.x+(m.to.x-m.from.x)*fraction,m.from.y+(m.to.y-m.from.y)*fraction)
@@ -99,7 +100,7 @@ internal open class WorldSceneView(
             val halfW=icon.width*scale/2f;val h=icon.height*scale
             canvas.drawBitmap(icon,null,RectF(at.x-halfW,at.y-h,at.x+halfW,at.y),marchPaint)
             val deadline=m.returnEnd ?: m.arrive
-            label(canvas,(resourceNames["MARCH"] ?: "March")+" • "+time(deadline-now),at.x,at.y-h-3f*density,true)
+            label(canvas,(resourceNames["MARCH"] ?: "March")+(if (!m.incoming && m.slot>0) " "+m.slot else "")+" • "+time(deadline-now),at.x,at.y-h-3f*density,true)
         }
         canvas.restore()
     }
@@ -487,7 +488,7 @@ internal open class WorldSceneView(
             val delay=delays.minOrNull() ?: worldFrameDelay(glide!=null,follow,birds.isNotEmpty(),false,false,false,0L,lifeNearby)
             val landmarkDelay=landmarkStructureDelay(structures.map{it.structure},now)
             val sharedApproach=if(sharedSector!=null&&journeys.any{it.timeline.at(now).phase!=CaravanPhase.COMPLETE})250L else null
-            val marchDelay=if (cityMarch?.moving(now)==true) 100L else null
+            val marchDelay=if (cityMarches.any{it.moving(now)}) 100L else null
             val nextDelay=listOfNotNull(delay,landmarkDelay,sharedApproach,marchDelay).minOrNull()
             if(nextDelay!=null)postInvalidateDelayed(nextDelay)
         }
