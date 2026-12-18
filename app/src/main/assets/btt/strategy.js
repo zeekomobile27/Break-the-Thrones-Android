@@ -2724,6 +2724,7 @@ exports.wildlifeQuote = wildlifeQuote;
 exports.launchWild = launchWild;
 exports.expireWild = expireWild;
 exports.resolveWild = resolveWild;
+exports.recordWildReward = recordWildReward;
 exports.checkWildState = checkWildState;
 const landContests_1 = require("./landContests");
 const kingdoms_1 = require("./kingdoms");
@@ -2750,13 +2751,13 @@ function checkWildLease(raw, p) {
     if (raw === undefined)
         return (0, exports.emptyLease)();
     const l = raw;
-    if (!exact(l, ['revision', 'owner', 'operation', 'readyAtMs', 'expiresAtMs', 'respawnAtMs']) || ![l.revision, l.readyAtMs, l.expiresAtMs, l.respawnAtMs].every(v => int(v)) ||
-        (l.owner === null ? l.operation !== null || l.readyAtMs !== 0 || l.expiresAtMs !== 0 : !(0, alliance_1.validId)(l.owner) || !op(l.operation) || l.readyAtMs === 0 || l.expiresAtMs !== l.readyAtMs + wildlifeMap_1.WILD_GRACE_MS || l.respawnAtMs !== 0) || l.revision === 0 && (l.owner !== null || l.respawnAtMs !== 0))
+    if (!exact(l, ['revision', 'owner', 'operation', 'readyAtMs', 'expiresAtMs', 'respawnAtMs', ...(l?.autoVersion === 1 ? ['autoVersion'] : [])]) || ![l.revision, l.readyAtMs, l.expiresAtMs, l.respawnAtMs].every(v => int(v)) ||
+        (l.owner === null ? l.autoVersion !== undefined || l.operation !== null || l.readyAtMs !== 0 || l.expiresAtMs !== 0 : !(0, alliance_1.validId)(l.owner) || !op(l.operation) || l.readyAtMs === 0 || l.expiresAtMs !== l.readyAtMs + wildlifeMap_1.WILD_GRACE_MS || l.respawnAtMs !== 0) || l.revision === 0 && (l.owner !== null || l.respawnAtMs !== 0))
         return fail('INTEGRITY');
     return l;
 }
-function wildPhase(l, now) { return l.owner !== null && now < l.expiresAtMs ? 'ENGAGED' : now < l.respawnAtMs ? 'RESPAWNING' : 'AVAILABLE'; }
-function wildView(p, l, now, owner) { const a = (0, wildlifeMap_1.wildAnchorAt)(p.x, p.y); return { ...a, revision: l.revision, phase: wildPhase(l, now), nextAtMs: wildPhase(l, now) === 'ENGAGED' ? l.expiresAtMs : wildPhase(l, now) === 'RESPAWNING' ? l.respawnAtMs : null, mine: l.owner === owner && now < l.expiresAtMs }; }
+function wildPhase(l, now) { return l.owner !== null && (l.autoVersion === 1 || now < l.expiresAtMs) ? 'ENGAGED' : now < l.respawnAtMs ? 'RESPAWNING' : 'AVAILABLE'; }
+function wildView(p, l, now, owner) { const a = (0, wildlifeMap_1.wildAnchorAt)(p.x, p.y); return { ...a, revision: l.revision, phase: wildPhase(l, now), nextAtMs: wildPhase(l, now) === 'ENGAGED' ? (l.autoVersion === 1 ? l.readyAtMs : l.expiresAtMs) : wildPhase(l, now) === 'RESPAWNING' ? l.respawnAtMs : null, mine: l.owner === owner && (l.autoVersion === 1 || now < l.expiresAtMs), automatic: l.autoVersion === 1 }; }
 function wildlife(s, now = 0) { return s.wildlife ?? { day: Math.floor(now / 86400000), attempts: 0, completed: 0, history: [] }; }
 const wildlifeAway = (s) => sum(s.wildlife?.active?.units ?? {});
 exports.wildlifeAway = wildlifeAway;
@@ -2788,7 +2789,7 @@ function wildlifeQuote(s, p, l, now, slot, occupied) {
     const durationMs = d.workMs + Math.max(1, s.home ? (0, world_1.distance)(s.home, p) : wildlifeMap_1.WILD_RANGE) * 20000;
     return { slot, hero: f.hero, score, heroPower, count: f.count, requiredScore: d.score, requiredUnits: d.units, cost: d.cost, reward: d.reward, durationMs, eligible: blockers.length === 0, blockers };
 }
-function launchWild(s, p, l, owner, id, slot, now, occupied) {
+function launchWild(s, p, l, owner, id, slot, now, occupied, automatic = false) {
     const q = wildlifeQuote(s, p, l, now, slot, occupied);
     if (!q.eligible)
         throw Error(q.blockers[0]);
@@ -2797,9 +2798,9 @@ function launchWild(s, p, l, owner, id, slot, now, occupied) {
         s.troops[k].available -= n;
     for (const k of ['wheat', 'iron', 'gold'])
         s.resources[k] -= q.cost[k];
-    const active = { ...p, id, realm: s.home.realm, slot, hero: f.hero, units, score: q.score, heroPower: q.heroPower, level: (0, wildlifeMap_1.wildTier)(p).level, startedAtMs: now, readyAtMs: now + q.durationMs, expiresAtMs: now + q.durationMs + wildlifeMap_1.WILD_GRACE_MS, spawnRevision: l.revision + 1 };
+    const active = { ...p, id, realm: s.home.realm, slot, hero: f.hero, units, score: q.score, heroPower: q.heroPower, level: (0, wildlifeMap_1.wildTier)(p).level, startedAtMs: now, readyAtMs: now + q.durationMs, expiresAtMs: now + q.durationMs + wildlifeMap_1.WILD_GRACE_MS, spawnRevision: l.revision + 1, ...(automatic ? { autoVersion: 1 } : {}) };
     s.wildlife = { ...a, day, attempts: (a.day === day ? a.attempts : 0) + 1, active };
-    const lease = { revision: active.spawnRevision, owner, operation: id, readyAtMs: active.readyAtMs, expiresAtMs: active.expiresAtMs, respawnAtMs: 0 };
+    const lease = { revision: active.spawnRevision, owner, operation: id, readyAtMs: active.readyAtMs, expiresAtMs: active.expiresAtMs, respawnAtMs: 0, ...(automatic ? { autoVersion: 1 } : {}) };
     return { lease, active };
 }
 function release(s, status, now) {
@@ -2811,7 +2812,7 @@ function release(s, status, now) {
         a.completed++;
     delete a.active;
 }
-function expireWild(s, now) { if (s.wildlife?.active && now >= s.wildlife.active.expiresAtMs) {
+function expireWild(s, now) { if (s.wildlife?.active && s.wildlife.active.autoVersion !== 1 && now >= s.wildlife.active.expiresAtMs) {
     release(s, 'EXPIRED', s.wildlife.active.expiresAtMs);
     return true;
 } return false; }
@@ -2819,7 +2820,18 @@ function resolveWild(s, p, l, owner, jobId, now, cancel) {
     const t = s.wildlife?.active;
     if (!t || t.id !== jobId || t.x !== p.x || t.y !== p.y || t.realm !== s.home?.realm)
         return fail('NO_ACTIVE');
-    const owns = l.owner === owner && l.operation === t.id && l.revision === t.spawnRevision && l.readyAtMs === t.readyAtMs && l.expiresAtMs === t.expiresAtMs;
+    const owns = l.owner === owner && l.operation === t.id && l.revision === t.spawnRevision && l.readyAtMs === t.readyAtMs && l.expiresAtMs === t.expiresAtMs && l.autoVersion === t.autoVersion;
+    if (t.autoVersion === 1) {
+        if (!owns)
+            return fail('LEASE_INTEGRITY');
+        if (cancel && now >= t.readyAtMs)
+            return fail('AUTO_READY');
+        if (!cancel && now < t.readyAtMs)
+            return fail('NOT_READY');
+        const at = cancel ? now : t.readyAtMs, d = (0, wildlifeMap_1.wildTier)(p);
+        release(s, cancel ? 'CANCELLED' : 'COMPLETE', at);
+        return { lease: { ...(0, exports.emptyLease)(), revision: l.revision + 1, respawnAtMs: at + (cancel ? 60000 : d.respawnMs) }, changed: true, reward: cancel ? null : { ...d.reward } };
+    }
     if (!owns && now < t.expiresAtMs)
         return fail('LEASE_INTEGRITY');
     if (!cancel && now < t.readyAtMs)
@@ -2836,6 +2848,28 @@ function resolveWild(s, p, l, owner, jobId, now, cancel) {
     release(s, cancel ? 'CANCELLED' : 'COMPLETE', now);
     return { lease: { ...(0, exports.emptyLease)(), revision: l.revision + 1, respawnAtMs: cancel ? now + 60000 : now + d.respawnMs }, changed: true, reward: cancel ? null : { ...d.reward } };
 }
+// Record the credited resources and any discarded overflow, not just the catalogue promise.
+function recordWildReward(s, reward) {
+    const h = s.wildlife?.history.at(-1), d = h && (0, wildlifeMap_1.wildTier)(h);
+    if (!h || h.status !== 'COMPLETE' || !d || h.reward || h.overflow)
+        return fail('INTEGRITY');
+    const overflow = { ...reward };
+    for (const k of ['wheat', 'iron', 'gold']) {
+        if (!int(reward[k], 0, d.reward[k]))
+            return fail('INTEGRITY');
+        overflow[k] = d.reward[k] - reward[k];
+    }
+    h.reward = { ...reward };
+    h.overflow = overflow;
+}
+function checkWildReward(h) {
+    if (h.reward === undefined && h.overflow === undefined)
+        return true;
+    const d = (0, wildlifeMap_1.wildTier)(h);
+    if (!d || h.status !== 'COMPLETE' || !exact(h.reward, ['wheat', 'iron', 'gold']) || !exact(h.overflow, ['wheat', 'iron', 'gold']))
+        return false;
+    return ['wheat', 'iron', 'gold'].every(k => int(h.reward[k], 0, d.reward[k]) && int(h.overflow[k], 0, d.reward[k]) && h.reward[k] + h.overflow[k] === d.reward[k]);
+}
 function checkWildState(s) {
     const a = s.wildlife;
     if (a === undefined)
@@ -2845,7 +2879,7 @@ function checkWildState(s) {
     let last = 0;
     const ids = new Set();
     for (const h of a.history) {
-        if (!exact(h, ['id', 'realm', 'x', 'y', 'level', 'atMs', 'status']) || !op(h.id) || ids.has(h.id) || !(0, kingdoms_1.validKingdom)(h.realm) || (0, wildlifeMap_1.wildTier)(h)?.level !== h.level || !int(h.atMs, last) || !['COMPLETE', 'CANCELLED', 'EXPIRED'].includes(h.status))
+        if (!exact(h, ['id', 'realm', 'x', 'y', 'level', 'atMs', 'status', ...(h?.reward !== undefined || h?.overflow !== undefined ? ['reward', 'overflow'] : [])]) || !op(h.id) || ids.has(h.id) || !(0, kingdoms_1.validKingdom)(h.realm) || (0, wildlifeMap_1.wildTier)(h)?.level !== h.level || !int(h.atMs, last) || !['COMPLETE', 'CANCELLED', 'EXPIRED'].includes(h.status) || !checkWildReward(h))
             return fail('INTEGRITY');
         ids.add(h.id);
         last = h.atMs;
@@ -2855,7 +2889,7 @@ function checkWildState(s) {
     const t = a.active;
     if (!t)
         return;
-    if (!exact(t, ['id', 'realm', 'x', 'y', 'slot', 'hero', 'units', 'score', 'heroPower', 'level', 'startedAtMs', 'readyAtMs', 'expiresAtMs', 'spawnRevision']) || !s.home || t.realm !== s.home.realm || !op(t.id) || ids.has(t.id) || !int(t.slot, 1, 3) || !int(t.hero, 1, 10) || !s.heroes[String(t.hero)]?.unlocked || !map(t.units) || !Object.keys(t.units).length || Object.entries(t.units).some(([k, n]) => !/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) || !int(n, 1, 10000) || !s.troops[k]) || !int(t.startedAtMs, last) || !int(t.heroPower, 0, 100000) || !int(t.score) || !int(t.spawnRevision, 1) || a.attempts === 0 || a.day !== Math.floor(t.startedAtMs / 86400000))
+    if (!exact(t, ['id', 'realm', 'x', 'y', 'slot', 'hero', 'units', 'score', 'heroPower', 'level', 'startedAtMs', 'readyAtMs', 'expiresAtMs', 'spawnRevision', ...(t.autoVersion === 1 ? ['autoVersion'] : [])]) || !s.home || t.realm !== s.home.realm || !op(t.id) || ids.has(t.id) || !int(t.slot, 1, 3) || !int(t.hero, 1, 10) || !s.heroes[String(t.hero)]?.unlocked || !map(t.units) || !Object.keys(t.units).length || Object.entries(t.units).some(([k, n]) => !/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) || !int(n, 1, 10000) || !s.troops[k]) || !int(t.startedAtMs, last) || !int(t.heroPower, 0, 100000) || !int(t.score) || !int(t.spawnRevision, 1) || a.attempts === 0 || a.day !== Math.floor(t.startedAtMs / 86400000))
         return fail('INTEGRITY');
     const d = (0, wildlifeMap_1.wildTier)(t);
     if (!d || d.level !== t.level || s.buildings.CASTLE < d.castle || sum(t.units) < d.units || sum(t.units) > (0, formations_1.formationCapacity)(s) || t.score !== unitPower(t.units) + t.heroPower || t.score < d.score || (0, world_1.distance)(s.home, t) > wildlifeMap_1.WILD_RANGE || t.readyAtMs !== t.startedAtMs + d.workMs + Math.max(1, (0, world_1.distance)(s.home, t)) * 20000 || t.expiresAtMs !== t.readyAtMs + wildlifeMap_1.WILD_GRACE_MS || (0, adventures_1.adventureState)(s).active.some(j => j.slot === t.slot || j.hero === t.hero) || (0, trials_1.trials)(s).active?.slot === t.slot || (0, trials_1.trials)(s).active?.hero === t.hero || (0, frontier_1.frontier)(s).active?.slot === t.slot || (0, frontier_1.frontier)(s).active?.hero === t.hero)
@@ -6108,6 +6142,7 @@ exports.quote = quote;
 exports.recordTreasury = recordTreasury;
 exports.settle = settle;
 exports.parseAction = parseAction;
+exports.grantBoundedResources = grantBoundedResources;
 exports.grantGift = grantGift;
 exports.applyProvinceCommand = applyProvinceCommand;
 exports.applyAction = applyAction;
@@ -6389,7 +6424,7 @@ function advance(s, now) { need(Number.isSafeInteger(now) && now >= 0, 'INVALID_
     s.completionLog.push({ id: j.id, kind: j.kind, target: j.target, atMs: j.endsAtMs });
     s.completionLog = s.completionLog.slice(-32);
 } s.jobs = s.jobs.filter(j => j.endsAtMs > now); produceThrough(s, now); }
-function settle(state, now) { if (!(state.supportDuty?.returnAtMs != null && now >= state.supportDuty.returnAtMs) && !(state.rallyDuty?.returnAtMs != null && now >= state.rallyDuty.returnAtMs) && !(0, cityMarch_1.cityDuties)(state).some(t => t.returnAtMs !== null && now >= t.returnAtMs) && !(state.landDuty && now >= state.landDuty.endsAtMs) && !(state.wildlife?.active && now >= state.wildlife.active.expiresAtMs) && !state.jobs.some(j => j.endsAtMs <= now) && !(state.vip.activeUntilMs > state.production.atMs && state.vip.activeUntilMs <= now) && now - state.production.atMs < 60000)
+function settle(state, now) { if (!(state.supportDuty?.returnAtMs != null && now >= state.supportDuty.returnAtMs) && !(state.rallyDuty?.returnAtMs != null && now >= state.rallyDuty.returnAtMs) && !(0, cityMarch_1.cityDuties)(state).some(t => t.returnAtMs !== null && now >= t.returnAtMs) && !(state.landDuty && now >= state.landDuty.endsAtMs) && !(state.wildlife?.active && state.wildlife.active.autoVersion !== 1 && now >= state.wildlife.active.expiresAtMs) && !state.jobs.some(j => j.endsAtMs <= now) && !(state.vip.activeUntilMs > state.production.atMs && state.vip.activeUntilMs <= now) && now - state.production.atMs < 60000)
     return state; const s = structuredClone(state); advance(s, now); s.revision++; return s; }
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).length === names.length + 1 && ['type', ...names].every(k => Object.hasOwn(a, k)), 'INVALID_ACTION_FIELDS'); }
@@ -6476,6 +6511,7 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         fields(a, ['x', 'y', 'landRevision']);
         need(int(a.x, 0, 999) && int(a.y, 0, 999) && int(a.landRevision, 0, Number.MAX_SAFE_INTEGER), 'INVALID_LAND');
         break;
+    case 'START_WILD_AUTO':
     case 'START_WILD':
         fields(a, ['x', 'y', 'spawnRevision', 'slot']);
         need(int(a.x, 0, 999) && int(a.y, 0, 999) && int(a.spawnRevision, 0, Number.MAX_SAFE_INTEGER) && int(a.slot, 1, 3), 'INVALID_WILD');
@@ -6756,6 +6792,10 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         break;
     default: throw new GameError('UNKNOWN_ACTION');
 } return a; }
+function grantBoundedResources(s, c) { const actual = { ...c }; for (const k of KEYS) {
+    need(Number.isSafeInteger(c[k]) && c[k] >= 0, 'INVALID_BALANCE');
+    actual[k] = Math.min(c[k], MAX_BALANCE - s.resources[k]);
+} add(s, actual); return actual; }
 function grantGift(s, g) { add(s, g.resources); for (const [key, n] of Object.entries(g.items)) {
     const k = key;
     need(Number.isSafeInteger(s.inventory[k] + n), 'INVENTORY_LIMIT');
@@ -6853,6 +6893,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
         case 'UPGRADE_FLAG':
         case 'DEVELOP_LAND':
         case 'RELEASE_LAND':
+        case 'START_WILD_AUTO':
         case 'START_WILD':
         case 'FINISH_WILD':
         case 'CANCEL_WILD': throw new GameError('WORLD_SHARED_ONLY');
@@ -7551,7 +7592,7 @@ const rewards_1 = require("./rewards");
 const catalog_1 = require("./catalog");
 const realm_1 = require("./realm");
 /** Versioned, identical catalog for offline preview and emulator transport. */
-function strategyCatalog() { return { warLoot: warLoot_1.WAR_LOOT_RULES, hospital: { priorities: hospital_1.HOSPITAL_PRIORITIES, overflowPreserved: true }, matchup: matchup_1.MATCHUP_RULES, standingGarrison: { sharedOnly: true, actions: garrison_1.GARRISON_ACTIONS }, combatDoctrine: { doctrines: (0, combatDoctrine_1.doctrineCatalog)(), fortification: combatDoctrine_1.FORTIFICATION_RULES }, reinforcements: { sharedOnly: true, ...reinforcements_1.SUPPORT_RULES }, marchBoost: { sharedOnly: true, ...marchBoosts_1.MARCH_BOOST_RULES }, rally: { sharedOnly: true, ...rallies_1.RALLY_RULES }, cityMarch: { sharedOnly: true, ...cityMarch_1.MARCH_RULES }, diplomacy: { sharedOnly: true, kinds: diplomacy_1.PACT_KINDS, ...diplomacy_1.DIPLOMACY_RULES }, landContests: { sharedOnly: true, ...landContests_1.CONTEST_RULES }, regionalSeats: { sharedOnly: true, ...regionalSeats_1.SEAT_RULES, fund: seatFunds_1.FUND_RULES }, territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST, developmentTiers: worldLand_1.LAND_DEVELOP_TIERS }, wildlife: { sharedOnly: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
+function strategyCatalog() { return { warLoot: warLoot_1.WAR_LOOT_RULES, hospital: { priorities: hospital_1.HOSPITAL_PRIORITIES, overflowPreserved: true }, matchup: matchup_1.MATCHUP_RULES, standingGarrison: { sharedOnly: true, actions: garrison_1.GARRISON_ACTIONS }, combatDoctrine: { doctrines: (0, combatDoctrine_1.doctrineCatalog)(), fortification: combatDoctrine_1.FORTIFICATION_RULES }, reinforcements: { sharedOnly: true, ...reinforcements_1.SUPPORT_RULES }, marchBoost: { sharedOnly: true, ...marchBoosts_1.MARCH_BOOST_RULES }, rally: { sharedOnly: true, ...rallies_1.RALLY_RULES }, cityMarch: { sharedOnly: true, ...cityMarch_1.MARCH_RULES }, diplomacy: { sharedOnly: true, kinds: diplomacy_1.PACT_KINDS, ...diplomacy_1.DIPLOMACY_RULES }, landContests: { sharedOnly: true, ...landContests_1.CONTEST_RULES }, regionalSeats: { sharedOnly: true, ...regionalSeats_1.SEAT_RULES, fund: seatFunds_1.FUND_RULES }, territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST, developmentTiers: worldLand_1.LAND_DEVELOP_TIERS }, wildlife: { sharedOnly: true, automaticAction: 'START_WILD_AUTO', automaticSettlement: true, legacyManualSupported: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
