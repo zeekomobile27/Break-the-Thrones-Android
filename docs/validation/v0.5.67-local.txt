@@ -1,0 +1,15 @@
+TypeScript build: PASS
+npm run check:recovery: exit 0; 441 PASS markers including 8 new aggregate markers.
+PASS actual offline JS bridge: sync, group preview and execution/persistence.
+Both JS bundles regenerated; council exact check PASS; offline reproducibility SHA-256 PASS.
+PASS Kotlin literal/else regression scan (61 files; not a compiler)
+Transactional mocks and bundled JS only. No real Firebase deployment or Android build/device test.
+---- New suite ----
+PASS deterministic three-way treatment priority, locked legacy tiers, exact multi-stack allocation, 20 retries, single queue and army/power conservation
+PASS hospital alliance ticket, one helper credit across 12 retries, speedup and stable group composition
+PASS treatment cancellation/refund and 15 concurrent deadline syncs, overflow retained, insufficient resources and client-composition spoof denied
+PASS city settlement transfers existing resources once across 16 workers; protected stock, surviving load, paired reports, ledger and no second award on return
+PASS two-member rally distributes one conserved transfer by bounded cargo, personal reports and defender ledger; recall is zero transfer
+PASS incoming balance cap does not burn resources, protected balances unchanged, defeated participants receive no resources
+PASS in-flight legacy battle remains on prior rules and cannot transfer treasury resources retroactively
+PASS deadline-only city settlement retains each allied adaptive profile and uses one authoritative result for every participant
