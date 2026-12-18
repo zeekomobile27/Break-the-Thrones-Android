@@ -1,3 +1,5 @@
+import {protectionView} from './warLoot';
+import {hospitalView} from './hospital';
 import {cityDuties} from './cityMarch';
 import {warCorpsView} from './warProperties';
 import {frontier} from './frontier';
@@ -27,7 +29,7 @@ function option(s:State,kind:Work,target:string,limit:number,stock:number,unit:{
 }
 type Ledger={stationed:number;available:number;wounded:number;training:number;healing:number;promoting:number;away:number};
 const zero=():Ledger=>({stationed:0,available:0,wounded:0,training:0,healing:0,promoting:0,away:0});
-const personnelJobs=new Set<Job['kind']>(['TRAIN','HEAL','PROMOTE']);
+const personnelJobs=new Set<Job['kind']>(['TRAIN','HEAL','HEAL_GROUP','PROMOTE']);
 export function militaryView(s:State,now:number){
  const capacity=camp(s,now),journeys=[...adventureState(s).active,...(trials(s).active?[trials(s).active!]:[]),...(frontier(s).active?[frontier(s).active!]:[]),...(s.wildlife?.active?[s.wildlife.active]:[]),...(s.landDuty?[s.landDuty]:[]),...cityDuties(s),...(s.rallyDuty?[s.rallyDuty]:[]),...(s.supportDuty?[s.supportDuty]:[])],totals=zero();
  const tiers=types.flatMap(troop=>Array.from({length:10},(_,i)=>{
@@ -35,7 +37,7 @@ export function militaryView(s:State,now:number){
   counts.available=stack?.available??0;counts.wounded=stack?.wounded??0;counts.stationed=s.standingGarrison?.units[key]??0;
   for(const j of s.jobs){
    if(j.kind==='TRAIN'&&j.target===key)counts.training+=j.amount;
-   if(j.kind==='HEAL'&&j.target===key)counts.healing+=j.amount;
+   if(j.kind==='HEAL'&&j.target===key)counts.healing+=j.amount;if(j.kind==='HEAL_GROUP')counts.healing+=j.treatment?.[key]??0;
    if(j.kind==='PROMOTE'&&j.source===key)counts.promoting+=j.amount;
   }
   for(const journey of journeys)counts.away+=journey.units[key]??0;
@@ -63,6 +65,6 @@ export function militaryView(s:State,now:number){
   return {...f,score:journeyScore(s,slot),away,heroAway,operational:f.ready&&f.hero>0&&!away&&!heroAway,blockers};
  });
  const claimed=new Set<string>(s.claimedMilestones??[]);const milestones=Object.entries(MILESTONES).map(([id,m])=>({...m,id,claimed:claimed.has(id),ready:s.buildings.CASTLE>=m.castle&&!claimed.has(id)}));
- return {warCorps:warCorpsView(s,now),milestones,totals,camp:capacity,overCapacity:Math.max(0,occupied+reserved-capacity.capacity),
+ return {treasuryProtection:protectionView(s),hospital:hospitalView(s,now),warCorps:warCorpsView(s,now),milestones,totals,camp:capacity,overCapacity:Math.max(0,occupied+reserved-capacity.capacity),
   tiers,formations,jobs:s.jobs.filter(j=>personnelJobs.has(j.kind)||j.kind==='HERO'||j.kind==='WEAPON'),away:journeys.length};
 }

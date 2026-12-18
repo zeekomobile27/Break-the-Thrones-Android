@@ -575,7 +575,7 @@ export const getAllianceDashboard=onCall(options,async request=>{
   for(const e of board.entries)if(allianceIdentity(e.ownerUid)!==e.ownerId)throw Error('ALLIANCE_HELP_INTEGRITY');
   const ledger=p.exists?checkProjects(p.data(),tag):emptyProjects(tag),personal=m.exists?checkPersonal(m.data(),ledger):emptyPersonal(tag);
   const state=readPlayer(player,now),level=realmLevel((r.exists?r.data() as RealmLedger:emptyRealm()).points);
-  const candidates=state.jobs.filter(j=>['BUILD','HAZM','FORTIFICATION','FORTIFICATION_REPAIR','RESEARCH','ACADEMY','HERITAGE'].includes(j.kind)&&j.startsAtMs<=now&&j.endsAtMs>now);
+  const candidates=state.jobs.filter(j=>['BUILD','HAZM','FORTIFICATION','FORTIFICATION_REPAIR','HEAL','HEAL_GROUP','RESEARCH','ACADEMY','HERITAGE'].includes(j.kind)&&j.startsAtMs<=now&&j.endsAtMs>now);
   // Read only this member's existing tickets, never other players' states.
   const tickets=await Promise.all(candidates.map(j=>tx.get(helpTicket(uid,j.id))));
   const ownJobs=candidates.map((j,i)=>({id:j.id,kind:j.kind,target:j.target,endsAtMs:j.endsAtMs,canRequest:!tickets[i].exists&&j.endsAtMs-j.startsAtMs>=10}));
@@ -1459,7 +1459,7 @@ async function planCityMarch(tx:Transaction,uid:string,initial:State,a:Action,op
   if(a.targetToken!==target.token)throw Error('MARCH_TARGET_CHANGED');
   const id=createHash('sha256').update((preview?'city-march-preview:':'city-march:')+currentRealm()+':'+uid+':'+op).digest('hex');
   const prior={...state.resources},quote=launchMarch(state,target.state,id,a.slot as number,now,target.protected);
-  const t=cityDuty(state,id)!,record:MarchRecord={id,realm:currentRealm(),attackerUid:uid,defenderUid:target.uid,from:t.from,to:t.to,speed:t.speed!,departAtMs:t.departAtMs,arriveAtMs:t.arriveAtMs,closedAtMs:null,resolution:null},ref=marchRef(id);
+  const t=cityDuty(state,id)!,record:MarchRecord={lootVersion:t.lootVersion,id,realm:currentRealm(),attackerUid:uid,defenderUid:target.uid,from:t.from,to:t.to,speed:t.speed!,departAtMs:t.departAtMs,arriveAtMs:t.arriveAtMs,closedAtMs:null,resolution:null},ref=marchRef(id);
   if(!preview&&(await tx.get(ref)).exists)throw Error('MARCH_RECORD_INTEGRITY');
   target.state.revision++;assertPlayerIntegrity(target.state);recordTreasury(state,prior,op,a.type,tileKey(p.x,p.y),Math.max(now,state.production.atMs));
   writes.push({ref,value:record},{ref:stateRef(target.uid),value:target.state},deadlineWrite(record,now));other={uid:target.uid,state:target.state};
@@ -1646,7 +1646,7 @@ async function runCityDeadlineBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
     if(t.phase==='ARRIVAL'){
      const pair=await marchPair(tx,t.attackerUid,state,now,t.id);
      const x=cityDuty(pair.a,t.id)!,y=cityDuty(pair.b,t.id)!,support=await closeDefensiveSupports(tx,r.defenderUid,pair.b,t.id,'CITY',r.arriveAtMs,now,x.score,y.score,false,undefined,{attackers:[{score:x.score,profile:x.profile}],defender:{score:y.score,profile:y.profile}});
-     finishMarch(pair.a,pair.b,now,false,t.id,support.score);state.revision++;pair.other.revision++;
+     finishMarch(pair.a,pair.b,now,false,t.id,support.score,support.match);state.revision++;pair.other.revision++;
      assertPlayerIntegrity(state);assertPlayerIntegrity(pair.other);
      const closed:MarchRecord={...r,resolution:'BATTLE',closedAtMs:r.arriveAtMs};
      tx.set(marchRef(r.id),closed);tx.set(stateRef(t.attackerUid),state);tx.set(stateRef(pair.otherUid),pair.other);commitMarchWrite(tx,deadlineWrite(closed,now));for(const w of support.writes)commitMarchWrite(tx,w);

@@ -1,3 +1,4 @@
+import {checkTreatmentJob} from './hospital';
 import {checkStandingGarrison} from './garrison';
 import {checkDoctrineState} from './combatDoctrine';
 import {checkSupportState} from './reinforcements';
@@ -30,7 +31,7 @@ export class IntegrityError extends Error {
 const limit=1_000_000_000_000;
 const integer=(v:unknown,min=0,max=Number.MAX_SAFE_INTEGER):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max;
 const map=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
-const kinds=new Set<Job['kind']>(['FORTIFICATION_REPAIR','FORTIFICATION','HAZM','BUILD','TRAIN','PROMOTE','HEAL','HERO','WEAPON','RESEARCH','EXPLORE','ROYAL_JOURNEY','ACADEMY','CIVIC_DELIVERY','HERITAGE','BANNER_TRIAL','LOGISTICS','FRONTIER']);
+const kinds=new Set<Job['kind']>(['FORTIFICATION_REPAIR','FORTIFICATION','HAZM','BUILD','TRAIN','PROMOTE','HEAL','HEAL_GROUP','HERO','WEAPON','RESEARCH','EXPLORE','ROYAL_JOURNEY','ACADEMY','CIVIC_DELIVERY','HERITAGE','BANNER_TRIAL','LOGISTICS','FRONTIER']);
 function requireField(ok:unknown,field:string):asserts ok {if(!ok)throw new IntegrityError(field);}
 function amounts(v:unknown,max:number,field:string){requireField(map(v),field);for(const key of ['wheat','iron','gold'])requireField(integer(v[key],0,max),field+'.'+key);}
 function troopKey(v:string){const [kind,tier,...rest]=v.split(':');return !rest.length&&has(TROOPS,kind)&&/^(?:[1-9]|10)$/.test(tier??'');}
@@ -82,7 +83,9 @@ export function assertPlayerIntegrity(s:State):State {
  for(const j of s.jobs){requireField(map(j)&&typeof j.id==='string'&&j.id.length>0&&!ids.has(j.id)&&kinds.has(j.kind)&&typeof j.target==='string'&&j.target.length>0&&integer(j.amount,1)&&integer(j.startsAtMs)&&integer(j.endsAtMs,j.startsAtMs),'job');ids.add(j.id);amounts(j.cost,limit,'job.cost');if(['TRAIN','PROMOTE','HEAL'].includes(j.kind))requireField(troopKey(j.target),'job.troop');if(j.kind==='PROMOTE')requireField(typeof j.source==='string'&&troopKey(j.source),'job.source');}
  const militaryQueues=new Set<string>();
  for(const j of s.jobs){
-  if(j.kind==='TRAIN'||j.kind==='PROMOTE'||j.kind==='HEAL'){
+  try{checkTreatmentJob(s,j);}catch{throw new IntegrityError('hospital.treatment');}
+  if(j.kind==='HEAL_GROUP'){requireField(!militaryQueues.has('HEAL'),'military.queue');militaryQueues.add('HEAL');}
+  else if(j.kind==='TRAIN'||j.kind==='PROMOTE'||j.kind==='HEAL'){
    requireField(integer(j.amount,1,10000),'military.job.amount');
    const [type,tier]=j.target.split(':');
    if(j.kind==='PROMOTE'){
