@@ -1,0 +1,16 @@
+TypeScript build: PASS
+npm run check:stations: exit 0; 433 PASS lines including previous checks; 9 new aggregate PASS markers.
+Transactional mock callable tests; no production Firebase deployment or actual Firebase emulator execution or Android device test.
+Both JS bundles regenerated from compiled TS; council bundle exact check PASS.
+PASS Kotlin literal/else regression scan (61 files; not a compiler)
+Android SDK not available; APK not compiled and visual verification not performed.
+---- New suite ----
+PASS standing reserve without active threat, truthful quote, 20 retries, alliance-only access, ownership and movement/membership locks
+PASS boost, atomic renewal, seven-day cap, two-corps capacity, exact expiry and ten-worker return without casualties or duplicated troops
+PASS standing reserves survive enemy recall, participate alongside ordinary reserves once; battle-linked receipt, actual fortification wear, forged receipt rejection
+PASS repair exact resources, zero-write preview, 20 duplicate requests, shared queue, scoped speedups and deadline-only completion without level inflation
+PASS repair and subsequent rally wear commute, frozen condition controls bonus, fully worn bonus zero, cancellation preserves debt and invalid damage rejected
+PASS late standing reserve remains on contract instead of joining a concluded battle or losing troops
+PASS delayed contract worker settles earlier confirmed combat before expiry and conserves ownership without player login
+PASS exact tie excludes expired reserve even when arrival predates battle, regardless of worker order
+PASS actual multiplayer rally shares standing reserve outcome, applies capped fortification wear once and rejects missing new report
