@@ -237,6 +237,9 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "QUEUE_BUSY" -> t("طابور العمل مشغول.", "Work queue is busy.")
             reason == "CASTLE_LEVEL_REQUIRED" -> t("يلزم رفع مستوى القلعة.", "Castle level requirement not met.")
             reason == "RESEARCH_REQUIREMENTS" -> t("شروط البحث غير مكتملة.", "Research requirements not met.")
+            reason=="FORTIFICATION_REQUIREMENTS" -> t("يتطلب مستوى أعلى للقلعة والمعسكر","Higher castle and camp levels required")
+            reason=="FORTIFICATION_MAX" -> t("بلغت التحصينات الحد الأقصى","Fortifications at maximum level")
+            reason=="INVALID_DOCTRINE" -> t("عقيدة الفيلق غير صالحة","Invalid corps doctrine")
             reason.startsWith("BUILDING_REQUIREMENT:") -> t("يلزم تطوير ", "Upgrade required: ") + buildingName(reason.split(":").getOrElse(1){""}) + " " + reason.split(":").getOrElse(2){""}
             reason == "ALLIANCE_HELP_JOB_UNAVAILABLE" -> t("العمل لم يعد متاحًا للمساعدة.", "This work is no longer eligible for help.")
             reason == "ALLIANCE_HELP_LIMIT" -> t("بلغ العمل حد المساعدات.", "Help limit reached.")
@@ -486,6 +489,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private val resourcesList = listOf("wheat", "iron", "gold")
     private fun amounts(obj: JSONObject?): String = resourcesList.joinToString(" • ") { resource(it) + " " + (obj?.optLong(it) ?: 0L) }
     private fun buildingName(k: String) = when (k) {
+        "WALLS" -> t("تحصينات القلعة","City fortifications")
         "CASTLE" -> t("القلعة", "Castle"); "FARM_1" -> t("مزرعة القمح", "Wheat farm")
         "MINE_1" -> t("منجم الحديد", "Iron mine"); "GOLD_1" -> t("منجم الذهب", "Gold mine")
         "BARRACKS_1" -> t("ثكنة المشاة", "Infantry barracks"); "BARRACKS_2" -> t("ثكنة الفرسان", "Cavalry barracks")
@@ -1066,7 +1070,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val buildings = snap.state.getJSONObject("buildings")
         for (id in listOf("CASTLE","FARM_1","MINE_1","GOLD_1","BARRACKS_1","BARRACKS_2","ARCHERY_RANGE","HOSPITAL","ROYAL_CAMP")) {
             val b = card(body, buildingName(id), buildingArt(id), t("المستوى", "Level") + " " + buildings.optInt(id))
-            if(buildings.optInt(id)<30)button(b,t("معاينة الترقية","Preview upgrade"),jobs.none{it.optString("kind") in setOf("BUILD","HAZM")}){
+            if(buildings.optInt(id)<30)button(b,t("معاينة الترقية","Preview upgrade"),jobs.none{it.optString("kind") in setOf("BUILD","HAZM","FORTIFICATION")}){
                 quote(forceAction("UPGRADE_BUILDING","building" to id),buildingName(id))
             }else {
                 val hazm=objects(snap.derived.optJSONObject("realmProgress"),"hazm").firstOrNull{it.getString("building")==id}
@@ -1175,6 +1179,8 @@ class SharedAllianceActivity : AppCompatActivity() {
         "QUEUE_BUSY"->t("الطابور مشغول","Queue occupied");"TIER_LOCKED"->t("الدرجة مغلقة","Tier locked");"CAMP_CAPACITY"->t("المعسكر ممتلئ","Camp full")
         "NOT_ENOUGH_WOUNDED"->t("لا توجد وحدات مصابة","No wounded units");"NOT_ENOUGH_AVAILABLE"->t("وحدات متاحة غير كافية","Not enough available units")
         "INSUFFICIENT_RESOURCES"->t("الرصيد غير كافٍ","Insufficient resources");"FORMATION_OR_HERO_AWAY"->t("التشكيل أو البطل في رحلة","Formation or hero away")
+        "FORTIFICATION_REQUIREMENTS" -> t("مستوى القلعة أو المعسكر غير كافٍ","Castle or camp level insufficient")
+        "FORTIFICATION_MAX" -> t("التحصينات في أعلى مستوى","Fortifications at maximum level")
         "EMPTY_FORMATION"->t("التشكيل فارغ","Empty formation");"FORMATION_CAPACITY"->t("السعة غير كافية","Formation capacity");"HERO_REQUIRED"->t("يجب تعيين بطل","Assign a hero")
         else->t("تحقق من الشروط","Check requirements")
     }
@@ -1242,6 +1248,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             val c=card(body,label,R.drawable.btt_art_battle,"",end.takeIf{it>0L})
             val units=active.getJSONObject("units")
             line(c,t("القوات المحجوزة","Reserved troops")+" "+units.keys().asSequence().sumOf{units.getLong(it)}+" • "+heroTitle(active.optInt("hero")))
+            battleBreakdown(c,active)
             if (active.optString("role")=="DEFENDER") line(c,t("دفاع ضد حشد وارد","Defending against incoming rally"),true)
             if (active.optString("role")=="MEMBER" && phase=="RETURNING") marchBoostButton(c,active,"BOOST_RALLY_MARCH","rallyId","RETURN")
         }
@@ -1282,6 +1289,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(head,t("تحديث الحشود","Refresh rallies")){refresh()}
         for (e in objects(personal,"reports").asReversed()) {
             val c=card(body,rallyOutcome(e.getString("outcome")),R.drawable.btt_art_battle,utc(e.getLong("atMs")))
+            battleBreakdown(c,e)
             line(c,t("قوة فيلقك","Own corps score")+" "+e.getLong("ownScore")+" • "+t("تقييم المجموعة","Group score")+" "+e.getLong("groupScore"))
             line(c,t("الجنود","Troops")+" "+e.getInt("units")+" • "+t("للعلاج","For treatment")+" "+e.getInt("wounded"))
             button(c,t("إدارة القوات والعلاج","Forces and treatment")){armySection=0;render()}
@@ -1349,6 +1357,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             val c=card(body,name,R.drawable.btt_art_legion,"",end.takeIf{phase!="STATIONED"})
             val target=active.getJSONObject("to");val units=active.getJSONObject("units")
             line(c,coordinateText(target.getInt("x"),target.getInt("y"))+" • "+heroTitle(active.optInt("hero"))+" • "+t("الجنود","Troops")+" "+units.keys().asSequence().sumOf{units.getLong(it)})
+            battleBreakdown(c,active)
             marchBoostButton(c,active,"BOOST_REINFORCEMENT","reinforcementId",if (phase=="RETURNING") "RETURN" else "OUTBOUND")
             if (phase!="RETURNING") button(c,t("استدعاء التعزيز","Recall reinforcement")){quote(forceAction("RECALL_REINFORCEMENT","reinforcementId" to active.getString("id")),t("استدعاء التعزيز","Recall reinforcement"))}
             button(c,t("تحديد الموقع","Locate")){tab=6;locate(WorldPoint(target.getInt("x").toFloat(),target.getInt("y").toFloat()))}
@@ -1363,6 +1372,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (active==null && objects(board,"incoming").isEmpty()) line(header,t("اختر قلعة حليف تواجه هجومًا من خريطة المملكة لإرسال التعزيز","Choose an ally's threatened castle on the world map to send reinforcement"))
         for (r in objects(board,"reports").asReversed()) {
             val c=card(body,supportOutcome(r.optString("outcome")),R.drawable.btt_art_battle,utc(r.getLong("atMs")))
+            battleBreakdown(c,r)
             line(c,t("الجنود","Troops")+" "+r.getInt("count")+" • "+t("للعلاج","For treatment")+" "+r.getInt("wounded"))
         }
     }
@@ -1372,6 +1382,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val cooldown=board.optLong("cooldownUntilMs")
         if (cooldown>serverNow()) line(header,t("الحماية حتى","Cooldown until")+" • "+utc(cooldown),true)
         button(header,t("خريطة المملكة","World map")){tab=6;refresh()}
+        fortificationBoard(snap)
         supportBoard(snap)
         val activeMarches=if (board.has("activeMarches")) objects(board,"activeMarches") else listOfNotNull(board.optJSONObject("active"))
         board.optJSONObject("command")?.let { command ->
@@ -1395,6 +1406,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             line(c,coordinateText(from.getInt("x"),from.getInt("y"))+" → "+coordinateText(to.getInt("x"),to.getInt("y")))
             val units=active.getJSONObject("units")
             line(c,t("القوات المحجوزة","Reserved troops")+" "+units.keys().asSequence().sumOf{units.getLong(it)}+" • "+t("التقييم","Score")+" "+active.getLong("score"))
+            battleBreakdown(c,active)
             line(c,heroTitle(active.optInt("hero"))+" • "+t("سرعة المسير","March speed")+" "+active.optInt("speed",8))
             button(c,t("تحديد الموقع","Locate")){tab=6;locate(WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()))}
             if (attacker) marchBoostButton(c,active,"BOOST_CITY_MARCH","marchId",if (returning) "RETURN" else "OUTBOUND")
@@ -1414,6 +1426,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             val c=card(body,marchOutcome(r.getString("outcome")),R.drawable.btt_art_battle,utc(r.getLong("atMs")))
             val from=r.getJSONObject("from");val to=r.getJSONObject("to")
             line(c,(if (r.getString("role")=="ATTACKER") t("هجوم","Attack") else t("دفاع","Defense"))+" • "+coordinateText(from.getInt("x"),from.getInt("y"))+" → "+coordinateText(to.getInt("x"),to.getInt("y")))
+            battleBreakdown(c,r)
             line(c,t("تقييمك","Your score")+" "+r.getLong("ownScore")+" / "+r.getLong("otherScore"))
             line(c,t("القوات","Troops")+" "+r.getInt("units")+" • "+t("للعلاج","For treatment")+" "+r.getInt("wounded"))
             button(c,t("إدارة العلاج والقوات","Manage treatment & forces")){armySection=0;render()}
@@ -1544,6 +1557,53 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         characterJobs(snap,objects(board,"jobs").filter{it.getString("kind")=="WEAPON"})
     }
+    private fun doctrineName(id:String)=when(id) {
+        "INFANTRY_GUARD" -> t("حرس المشاة","Infantry guard")
+        "CAVALRY_WING" -> t("جناح الفرسان","Cavalry wing")
+        "ARCHER_RANK" -> t("صف الرماة","Archer rank")
+        "COMBINED_ARMS" -> t("الفيلق المختلط","Combined arms")
+        else -> t("متوازن","Balanced")
+    }
+    private fun battleBreakdown(c:LinearLayout,data:JSONObject) {
+        val b=data.optJSONObject("breakdown") ?: return
+        line(c,doctrineName(b.optString("doctrine"))+" • "+t("الأساس","Base")+" "+b.optLong("base")+" • "+t("التشكيل","Doctrine")+" +"+b.optLong("doctrineBonus"))
+        if(b.optLong("walls")>0) line(c,t("الأسوار","Walls")+" "+b.optLong("walls")+" • "+t("التحصينات","Fortifications")+" +"+b.optLong("fortificationBonus"))
+        line(c,t("النتيجة المثبتة عند الإرسال","Locked score")+" "+b.optLong("score")+" • "+b.optInt("scalePercent")+"%")
+        val mode=b.optString("mode")
+        val combined=if(mode=="CITY_DEFENSE")data.optLong("ownScore",b.optLong("score")) else if(mode=="RALLY_DEFENSE")data.optLong("groupScore",b.optLong("score")) else b.optLong("score")
+        if(combined>b.optLong("score")) line(c,t("تعزيزات الحلفاء الواصلة","Arrived allied support")+" +"+(combined-b.optLong("score")))
+    }
+    private fun fortificationBoard(snap:StrategySnapshot) {
+        val q=snap.derived.optJSONObject("military")?.optJSONObject("warCorps")?.optJSONObject("fortification") ?: return
+        val level=q.optInt("level")
+        val c=card(body,t("تحصينات القلعة","City fortifications"),R.drawable.btt_art_camp,"$level/10")
+        meter(c,level.toLong(),10L)
+        line(c,t("قوة التحصينات","Fortification power")+" "+q.optLong("power"))
+        line(c,t("تعزز الأسوار والحامية المحلية فقط؛ لا تنتقل التحصينات مع التعزيزات.","Improves city walls and local garrison only; fortifications do not travel with reinforcements."))
+        line(c,t("تعزيز الأسوار","Wall bonus")+" +"+(level*12)+"% • "+t("دفاع الحامية","Garrison defense")+" +"+(level*2)+"%")
+        val job=q.optJSONObject("active")
+        if(job!=null) {
+            line(c,t("اكتمال الترقية","Upgrade completion")+" • "+utc(job.getLong("endsAtMs")),true)
+            val speeds=snap.derived.optJSONObject("speedupOptions")?.optJSONArray(job.getString("id"))
+            if(speeds!=null && speeds.length()>0) {
+                val options=(0 until speeds.length()).map{speeds.getJSONObject(it)}
+                button(c,t("تسريع التحصينات","Accelerate fortification")) {
+                    chooseArmy(t("أدوات التسريع","Speedup tools"),options.map{itemName(it.getString("item"))+" • "+duration(it.optLong("effectiveMs"))}){i ->
+                        quote(forceAction("SPEEDUP","jobId" to job.getString("id"),"item" to options[i].getString("item")),t("تسريع التحصينات","Accelerate fortification"))
+                    }
+                }
+            }
+            button(c,t("إلغاء البناء","Cancel construction")){quote(forceAction("CANCEL_JOB","jobId" to job.getString("id")),t("إلغاء التحصينات","Cancel fortification"))}
+        } else if(level<10) {
+            val cost=q.optJSONObject("resources")
+            line(c,t("المستوى التالي يتطلب قلعة","Next level requires castle")+" "+q.optInt("castle")+" • "+t("معسكر","Camp")+" "+q.optInt("camp"))
+            if(cost!=null) line(c,listOf("wheat","iron","gold").joinToString(" • "){resource(it)+" "+cost.optLong(it)})
+            line(c,t("المدة الأساسية","Base duration")+" "+duration(q.optLong("durationMs")))
+            val blockers=arrayStrings(q,"blockers")
+            if(blockers.isNotEmpty()) line(c,blockers.joinToString(" • "){forceBlock(it)})
+            button(c,t("معاينة ترقية التحصينات","Preview fortification upgrade"),q.optBoolean("eligible")){quote(forceAction("UPGRADE_FORTIFICATION"),t("ترقية التحصينات","Upgrade fortifications"))}
+        }
+    }
     private fun formationBoard(snap:StrategySnapshot,board:JSONObject) {
         val templates=objects(board,"formations");val heroes=snap.derived.getJSONObject("heroDossiers");val tabs=row(body)
         for(i in 1..3)button(tabs,t("تشكيل","Slot")+" $i",selected=armySlot==i){armySlot=i;render()}
@@ -1559,6 +1619,18 @@ class SharedAllianceActivity : AppCompatActivity() {
             line(wc,heroTitle(terms.optInt("hero"))+" • "+t("السلاح","Weapon")+" "+terms.optInt("weapon"))
             line(wc,t("الهجوم","Attack")+" "+terms.optLong("attack")+" • "+t("الدفاع","Defense")+" "+terms.optLong("defense")+" • "+t("الصحة","Health")+" "+terms.optLong("health"))
             line(wc,t("تقييم الهجوم","Attack score")+" "+terms.optLong("attackScore")+" • "+t("تقييم الدفاع","Defense score")+" "+terms.optLong("defenseScore"))
+            val doctrine=terms.optJSONObject("doctrine")
+            if(doctrine!=null) {
+                val selected=doctrine.optString("doctrine")
+                line(wc,doctrineName(selected)+" • "+t("هجوم إضافي","Attack bonus")+" +"+doctrine.optLong("attackBonus")+" • "+t("دفاع إضافي","Defense bonus")+" +"+doctrine.optLong("defenseBonus"))
+                val choices=objects(war,"doctrines")
+                button(wc,t("اختيار عقيدة الفيلق","Select corps doctrine"),!terms.optBoolean("doctrineLocked")&&choices.isNotEmpty()) {
+                    chooseArmy(t("عقيدة الفيلق","Corps doctrine"),choices.map{doctrineName(it.optString("doctrine"))+" • "+t("هجوم","ATK")+" +"+it.optInt("attackMax")+"% / "+t("دفاع","DEF")+" +"+it.optInt("defenseMax")+"%"}){i ->
+                        val id=choices[i].getString("doctrine");quote(forceAction("SET_WAR_DOCTRINE","slot" to slot,"doctrine" to id),doctrineName(id))
+                    }
+                }
+                line(wc,t("التخصص يفيد الفئة المختارة؛ المختلط يكافئ توزيع القوات على الأنواع الثلاثة.","Specialization benefits its troop class; combined arms rewards all three classes."))
+            }
             line(wc,t("سرعة أبطأ وحدة","Slowest unit speed")+" "+terms.optInt("speed")+" • "+t("الحمولة","Load")+" "+terms.optLong("load"))
             war?.optJSONObject("capacitySources")?.let { v -> line(wc,t("السعة: أساس / قلعة / قائد / بحث","Capacity: base / castle / commander / research")+" "+v.optInt("base")+" / "+v.optInt("castle")+" / "+v.optInt("commander")+" / "+v.optInt("research")) }
             for (src in objects(terms,"propertySources")) {
