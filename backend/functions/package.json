@@ -77,7 +77,8 @@
     "check:doctrine": "npm run check:reinforcements && node scripts/check-doctrine64.cjs",
     "check:garrison": "npm run check:doctrine && node scripts/check-garrison65.cjs",
     "check:stations": "npm run check:garrison && node scripts/check-stations66.cjs",
-    "check:recovery": "npm run check:stations && node scripts/check-recovery67.cjs"
+    "check:recovery": "npm run check:stations && node scripts/check-recovery67.cjs",
+    "check:world-deadlines": "npm run check:recovery && node scripts/check-world-deadlines68.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
