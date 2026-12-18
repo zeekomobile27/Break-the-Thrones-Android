@@ -240,6 +240,9 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason=="FORTIFICATION_REQUIREMENTS" -> t("يتطلب مستوى أعلى للقلعة والمعسكر","Higher castle and camp levels required")
             reason=="FORTIFICATION_MAX" -> t("بلغت التحصينات الحد الأقصى","Fortifications at maximum level")
             reason=="INVALID_DOCTRINE" -> t("عقيدة الفيلق غير صالحة","Invalid corps doctrine")
+            reason=="GARRISON_ALREADY_STATIONED" -> t("فك حجز الحامية الحالية أولًا","Release the existing garrison first")
+            reason=="GARRISON_REPLENISH_UNAVAILABLE" -> t("لا يوجد نقص قابل للتعويض الآن","No units available for replenishment")
+            reason=="GARRISON_RELEASE_UNAVAILABLE" -> t("الحامية غير متاحة حاليًا لفك الحجز","Garrison cannot be released now")
             reason.startsWith("BUILDING_REQUIREMENT:") -> t("يلزم تطوير ", "Upgrade required: ") + buildingName(reason.split(":").getOrElse(1){""}) + " " + reason.split(":").getOrElse(2){""}
             reason == "ALLIANCE_HELP_JOB_UNAVAILABLE" -> t("العمل لم يعد متاحًا للمساعدة.", "This work is no longer eligible for help.")
             reason == "ALLIANCE_HELP_LIMIT" -> t("بلغ العمل حد المساعدات.", "Help limit reached.")
@@ -1181,6 +1184,9 @@ class SharedAllianceActivity : AppCompatActivity() {
         "INSUFFICIENT_RESOURCES"->t("الرصيد غير كافٍ","Insufficient resources");"FORMATION_OR_HERO_AWAY"->t("التشكيل أو البطل في رحلة","Formation or hero away")
         "FORTIFICATION_REQUIREMENTS" -> t("مستوى القلعة أو المعسكر غير كافٍ","Castle or camp level insufficient")
         "FORTIFICATION_MAX" -> t("التحصينات في أعلى مستوى","Fortifications at maximum level")
+        "GARRISON_ALREADY_STATIONED" -> t("توجد حامية دائمة","Standing garrison already assigned")
+        "GARRISON_REPLENISH_UNAVAILABLE" -> t("لا يوجد نقص قابل للتعويض الآن","No replenishment available")
+        "GARRISON_RELEASE_UNAVAILABLE" -> t("الحامية غير متاحة لفك الحجز","Garrison cannot be released")
         "EMPTY_FORMATION"->t("التشكيل فارغ","Empty formation");"FORMATION_CAPACITY"->t("السعة غير كافية","Formation capacity");"HERO_REQUIRED"->t("يجب تعيين بطل","Assign a hero")
         else->t("تحقق من الشروط","Check requirements")
     }
@@ -1416,9 +1422,10 @@ class SharedAllianceActivity : AppCompatActivity() {
             button(c,t("تحديث حالة المسير","Refresh march status")){refresh()}
         }
         val g=card(body,t("حامية القلعة","City garrison"),R.drawable.btt_art_camp)
+        standingGarrisonBoard(g,board)
         line(g,t("اختر تشكيل الدفاع قبل بدء المعركة؛ يُحجز إذا كان جاهزًا. الأسوار تدافع حتى في غياب تشكيل جاهز.","Choose the defensive formation before battle; it is reserved if ready. Walls still defend without a ready formation."))
         val garrison=board.getInt("garrison")
-        for (slot in 0..3) button(g,if (slot==0) t("الأسوار فقط","Walls only") else t("التشكيل","Formation")+" "+slot,activeMarches.isEmpty()&&snap.state.optJSONObject("rallyDuty")==null&&snap.state.getJSONObject("buildings").getInt("CASTLE")>=8,selected=garrison==slot){
+        for (slot in 0..3) button(g,if (slot==0) t("الأسوار فقط","Walls only") else t("التشكيل","Formation")+" "+slot,activeMarches.isEmpty()&&snap.state.optJSONObject("rallyDuty")==null&&board.optJSONObject("standing")?.optJSONObject("active")==null&&snap.state.getJSONObject("buildings").getInt("CASTLE")>=8,selected=garrison==slot){
             quote(forceAction("SET_CITY_GARRISON","slot" to slot),t("اعتماد حامية القلعة","Set city garrison"))
         }
         button(g,t("إعداد التشكيلات","Manage formations")){armySection=3;render()}
@@ -1438,6 +1445,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val occupied=camp.getLong("occupied");val reserved=camp.getLong("reserved");val capacity=camp.getLong("capacity")
         line(c,t("الإشغال","Occupied")+" $occupied + "+t("حجز التدريب","Training reserved")+" $reserved / $capacity");meter(c,occupied+reserved,capacity)
         line(c,t("متاح","Available")+" "+counts.getLong("available")+" • "+t("مصاب","Wounded")+" "+counts.getLong("wounded"))
+        line(c,t("مرابط في القلعة","Stationed at castle")+" "+counts.optLong("stationed"))
         line(c,t("علاج","Healing")+" "+counts.getLong("healing")+" • "+t("ترقية","Promoting")+" "+counts.getLong("promoting")+" • "+t("بعيد","Away")+" "+counts.getLong("away"))
         line(c,t("سعة حرة","Free capacity")+" "+camp.getLong("free"))
         if(board.getLong("overCapacity")>0)line(c,t("السعة أقل من العدد المحجوز؛ لا تُحذف وحدات.","Capacity below commitments; no units removed."))
@@ -1448,6 +1456,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             val tier=e.getInt("tier");val troop=e.getString("troop");val n=e.getJSONObject("counts");val stat=e.getJSONObject("stats")
             val b=card(body,soldierName(troop)+" T$tier",soldierArt(troop),if(e.getBoolean("unlocked")) t("مفتوحة","Unlocked") else t("التدريب مغلق","Training locked"))
             line(b,t("متاح","Available")+" "+n.getLong("available")+" • "+t("مصاب","Wounded")+" "+n.getLong("wounded"))
+            if(n.optLong("stationed")>0) line(b,t("مرابط","Stationed")+" "+n.optLong("stationed"))
             line(b,t("تدريب","Training")+" "+n.getLong("training")+" • "+t("علاج","Healing")+" "+n.getLong("healing")+" • "+t("ترقية","Promoting")+" "+n.getLong("promoting")+" • "+t("رحلات","Away")+" "+n.getLong("away"))
             line(b,t("قوة","Power")+" "+stat.getInt("power")+" • "+t("هجوم","Attack")+" "+stat.getInt("attack")+" • "+t("دفاع","Defense")+" "+stat.getInt("defense"))
             if(!e.getBoolean("unlocked"))line(b,buildingName(e.getString("building"))+" "+e.getInt("requiredNormal")+(if(e.getInt("requiredHazm")>0) " • "+t("حزم","Hazm")+" "+e.getInt("requiredHazm") else ""))
@@ -1557,14 +1566,53 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         characterJobs(snap,objects(board,"jobs").filter{it.getString("kind")=="WEAPON"})
     }
+    private fun standingGarrisonBoard(c:LinearLayout,board:JSONObject) {
+        val standing=board.optJSONObject("standing") ?: return
+        val active=standing.optJSONObject("active")
+        if(standing.optBoolean("committed")) {
+            line(c,t("الحامية الدائمة محجوزة في دفاع قائم؛ ستعود الوحدات السليمة إلى الحامية.","Standing garrison committed to defense; surviving units will return to it."),true)
+            return
+        }
+        if(active!=null) {
+            val ref=standing.optJSONObject("replenish")
+            val n=standing.optLong("stationed")
+            line(c,t("الحامية الدائمة","Standing garrison")+" • "+heroTitle(active.optInt("hero"))+" • "+t("فيلق","Corps")+" "+active.optInt("slot"))
+            line(c,t("مرابطون","Stationed")+" "+n+" / "+(ref?.optLong("target")?:n))
+            line(c,t("تقييم الدفاع الحالي","Current defense score")+" "+standing.optLong("defenseScore"))
+            for(key in active.getJSONObject("units").keys()) {
+                val parts=key.split(":")
+                if(parts.size==2) line(c,soldierName(parts[0])+" T"+parts[1]+" × "+active.getJSONObject("units").getLong(key))
+            }
+            if(ref!=null && ref.optLong("missing")>0) {
+                line(c,t("النقص","Missing")+" "+ref.optLong("missing")+" • "+t("جاهز للتعويض","Available to replenish")+" "+ref.optLong("count"))
+                button(c,t("استكمال الحامية","Replenish garrison"),ref.optBoolean("eligible")){quote(forceAction("REPLENISH_CITY_GARRISON"),t("استكمال الحامية","Replenish garrison"))}
+            }
+            button(c,t("فك حجز الحامية","Release standing garrison"),standing.optBoolean("canRelease")){quote(forceAction("RELEASE_CITY_GARRISON"),t("إعادة الحامية إلى القوات المتاحة","Release garrison to available troops"))}
+        } else {
+            line(c,t("يمكن حجز قوات داخل القلعة بصورة دائمة؛ لا تتاح لمسيرات أخرى حتى فك الحجز.","Reserve troops at the castle permanently; they cannot depart until released."))
+            for(q in objects(standing,"options")) {
+                val slot=q.optInt("slot")
+                button(c,t("تمركز الفيلق","Station corps")+" "+slot+" • "+q.optInt("count"),q.optBoolean("eligible")){quote(forceAction("STATION_CITY_GARRISON","slot" to slot),t("تمركز حامية دائمة","Station standing garrison"))}
+                val blockers=arrayStrings(q,"blockers")
+                if(blockers.isNotEmpty()) line(c,blockers.joinToString(" • "){forceBlock(it)})
+            }
+        }
+    }
     private fun doctrineName(id:String)=when(id) {
         "INFANTRY_GUARD" -> t("حرس المشاة","Infantry guard")
         "CAVALRY_WING" -> t("جناح الفرسان","Cavalry wing")
         "ARCHER_RANK" -> t("صف الرماة","Archer rank")
         "COMBINED_ARMS" -> t("الفيلق المختلط","Combined arms")
+        "ADAPTIVE" -> t("العقيدة التكيفية","Adaptive doctrine")
         else -> t("متوازن","Balanced")
     }
     private fun battleBreakdown(c:LinearLayout,data:JSONObject) {
+        val match=data.optJSONObject("match")
+        if(match!=null) {
+            line(c,t("الحسم التكتيكي","Matchup result"),true)
+            line(c,t("الهجوم الفعلي","Effective attack")+" "+match.optLong("attackEffective")+" • "+t("تغير","Change")+" "+match.optLong("attackDelta"))
+            line(c,t("الدفاع الفعلي","Effective defense")+" "+match.optLong("defenseEffective")+" • "+t("تغير","Change")+" "+match.optLong("defenseDelta"))
+        }
         val b=data.optJSONObject("breakdown") ?: return
         line(c,doctrineName(b.optString("doctrine"))+" • "+t("الأساس","Base")+" "+b.optLong("base")+" • "+t("التشكيل","Doctrine")+" +"+b.optLong("doctrineBonus"))
         if(b.optLong("walls")>0) line(c,t("الأسوار","Walls")+" "+b.optLong("walls")+" • "+t("التحصينات","Fortifications")+" +"+b.optLong("fortificationBonus"))
@@ -1625,11 +1673,12 @@ class SharedAllianceActivity : AppCompatActivity() {
                 line(wc,doctrineName(selected)+" • "+t("هجوم إضافي","Attack bonus")+" +"+doctrine.optLong("attackBonus")+" • "+t("دفاع إضافي","Defense bonus")+" +"+doctrine.optLong("defenseBonus"))
                 val choices=objects(war,"doctrines")
                 button(wc,t("اختيار عقيدة الفيلق","Select corps doctrine"),!terms.optBoolean("doctrineLocked")&&choices.isNotEmpty()) {
-                    chooseArmy(t("عقيدة الفيلق","Corps doctrine"),choices.map{doctrineName(it.optString("doctrine"))+" • "+t("هجوم","ATK")+" +"+it.optInt("attackMax")+"% / "+t("دفاع","DEF")+" +"+it.optInt("defenseMax")+"%"}){i ->
+                    chooseArmy(t("عقيدة الفيلق","Corps doctrine"),choices.map{doctrineName(it.optString("doctrine"))+" • "+(if(it.optBoolean("matchup")) t("تفاعل ±12%","Matchup ±12%") else t("هجوم","ATK")+" +"+it.optInt("attackMax")+"% / "+t("دفاع","DEF")+" +"+it.optInt("defenseMax")+"%")}){i ->
                         val id=choices[i].getString("doctrine");quote(forceAction("SET_WAR_DOCTRINE","slot" to slot,"doctrine" to id),doctrineName(id))
                     }
                 }
                 line(wc,t("التخصص يفيد الفئة المختارة؛ المختلط يكافئ توزيع القوات على الأنواع الثلاثة.","Specialization benefits its troop class; combined arms rewards all three classes."))
+                if(selected=="ADAPTIVE") line(wc,t("تتغير نقاط الجنود فقط عند الحسم وفق توزيع فئات الطرفين؛ الحد ±12% ولا يظهر خصمك قبل المعركة.","Troop points change at settlement based on both sides’ class distribution, bounded to ±12%; opponent details stay hidden before battle."))
             }
             line(wc,t("سرعة أبطأ وحدة","Slowest unit speed")+" "+terms.optInt("speed")+" • "+t("الحمولة","Load")+" "+terms.optLong("load"))
             war?.optJSONObject("capacitySources")?.let { v -> line(wc,t("السعة: أساس / قلعة / قائد / بحث","Capacity: base / castle / commander / research")+" "+v.optInt("base")+" / "+v.optInt("castle")+" / "+v.optInt("commander")+" / "+v.optInt("research")) }
