@@ -1270,7 +1270,9 @@ class SharedAllianceActivity : AppCompatActivity() {
         "MARCH_CASTLE_REQUIRED" -> t("يتطلب مستوى قلعة 8 للطرفين","Castle level 8 required for both cities")
         "MARCH_LEVEL_GAP" -> t("الفارق بين مستويي القلعتين أكبر من الحد المسموح","Castle level gap exceeds the limit")
         "MARCH_RANGE" -> t("القلعة خارج نطاق المسير","Castle beyond march range")
-        "MARCH_PARTY_BUSY" -> t("أحد الطرفين مرتبط بمسير أو دفاع قائم","One side has an active march or defense")
+        "MARCH_PARTY_BUSY" -> t("أحد الطرفين مرتبط بحشد أو دفاع قائم","One side has an active rally or defense")
+        "MARCH_FLEET_FULL" -> t("بلغت حد الفيالق الصادرة؛ انتظر عودة أحدها أو طوّر القيادة","Outgoing corps limit reached; await a return or develop command")
+        "MARCH_TARGET_ALREADY_BOOKED" -> t("يوجد فيلق مخصص لهذا الهدف بالفعل","A corps is already assigned to this target")
         "MARCH_COOLDOWN" -> t("أحد الطرفين في فترة الحماية","One side is in a cooldown period")
         "MARCH_SHIELDED" -> t("توجد حماية قلعة سارية","An active city shield prevents the march")
         "MARCH_PACT_OR_ALLY" -> t("العضوية المشتركة أو المعاهدة تمنع الهجوم","Alliance membership or pact prevents attack")
@@ -1289,18 +1291,29 @@ class SharedAllianceActivity : AppCompatActivity() {
         val cooldown=board.optLong("cooldownUntilMs")
         if (cooldown>serverNow()) line(header,t("الحماية حتى","Cooldown until")+" • "+utc(cooldown),true)
         button(header,t("خريطة المملكة","World map")){tab=6;refresh()}
-        val active=board.optJSONObject("active")
-        if (active!=null){
+        val activeMarches=if (board.has("activeMarches")) objects(board,"activeMarches") else listOfNotNull(board.optJSONObject("active"))
+        board.optJSONObject("command")?.let { command ->
+            val used=command.optInt("used");val limit=command.optInt("limit",1)
+            line(header,t("الفيالق الصادرة","Outgoing corps")+" $used/$limit • "+t("خانات حرة","Free slots")+" "+command.optInt("free"))
+            meter(header,used.toLong(),limit.toLong())
+            if (limit<3) {
+                val req=command.optJSONObject("requirements")?.optJSONObject(if (limit==1) "second" else "third")
+                if (req!=null) line(header,t("فتح خانة إضافية: القلعة","Next slot: castle")+" "+req.optInt("castle")+" • "+t("المعسكر","Camp")+" "+req.optInt("camp")+(if (req.has("research")) " • "+t("بحث التدريب","Training research")+" "+req.optInt("research") else ""))
+            }
+            if (command.optBoolean("incoming")) line(header,t("يوجد دفاع قائم؛ إطلاق مسير جديد متوقف مؤقتًا","Incoming defense; new departures temporarily blocked"),true)
+        }
+        for (active in activeMarches){
             val arriving=active.getLong("arriveAtMs")
             val returning=!active.isNull("returnAtMs")
             val deadline=if (returning) active.getLong("returnAtMs") else arriving
             val attacker=active.getString("role")=="ATTACKER"
             val phase=if (returning) t("عودة القوات","Returning forces") else if (serverNow()>=arriving) t("وصلت القوات — حدّث لاعتماد النتيجة","Arrived — refresh to settle") else if (attacker) t("الجيش في الطريق","Marching to city") else t("مسير وارد إلى قلعتك","Incoming march")
-            val c=card(body,phase,R.drawable.btt_art_battle,"",deadline)
+            val c=card(body,phase+" • "+t("فيلق","Corps")+" "+active.getInt("slot"),R.drawable.btt_art_battle,"",deadline)
             val from=active.getJSONObject("from"); val to=active.getJSONObject("to")
             line(c,coordinateText(from.getInt("x"),from.getInt("y"))+" → "+coordinateText(to.getInt("x"),to.getInt("y")))
             val units=active.getJSONObject("units")
             line(c,t("القوات المحجوزة","Reserved troops")+" "+units.keys().asSequence().sumOf{units.getLong(it)}+" • "+t("التقييم","Score")+" "+active.getLong("score"))
+            line(c,heroTitle(active.optInt("hero"))+" • "+t("سرعة المسير","March speed")+" "+active.optInt("speed",8))
             button(c,t("تحديد الموقع","Locate")){tab=6;locate(WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()))}
             if (attacker&&!returning&&serverNow()<arriving) button(c,t("استدعاء الجيش","Recall army")){
                 quote(forceAction("RECALL_CITY_MARCH","marchId" to active.getString("id")),t("استدعاء الجيش قبل الوصول","Recall army before arrival"))
@@ -1310,7 +1323,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val g=card(body,t("حامية القلعة","City garrison"),R.drawable.btt_art_camp)
         line(g,t("اختر تشكيل الدفاع قبل بدء المعركة؛ يُحجز إذا كان جاهزًا. الأسوار تدافع حتى في غياب تشكيل جاهز.","Choose the defensive formation before battle; it is reserved if ready. Walls still defend without a ready formation."))
         val garrison=board.getInt("garrison")
-        for (slot in 0..3) button(g,if (slot==0) t("الأسوار فقط","Walls only") else t("التشكيل","Formation")+" "+slot,active==null&&snap.state.getJSONObject("buildings").getInt("CASTLE")>=8,selected=garrison==slot){
+        for (slot in 0..3) button(g,if (slot==0) t("الأسوار فقط","Walls only") else t("التشكيل","Formation")+" "+slot,activeMarches.isEmpty()&&snap.state.optJSONObject("rallyDuty")==null&&snap.state.getJSONObject("buildings").getInt("CASTLE")>=8,selected=garrison==slot){
             quote(forceAction("SET_CITY_GARRISON","slot" to slot),t("اعتماد حامية القلعة","Set city garrison"))
         }
         button(g,t("إعداد التشكيلات","Manage formations")){armySection=3;render()}
