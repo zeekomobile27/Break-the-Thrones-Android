@@ -91,6 +91,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
     @Synchronized fun royalCourt(): JSONObject = call("getRoyalCourt", JSONObject())
     @Synchronized fun royalCourtAction(command: JSONObject): JSONObject = enqueue("royalCourtAction", JSONObject().put("operationId", UUID.randomUUID().toString()).put("command", JSONObject(command.toString())))
     @Synchronized fun allianceExchange(marketTag: String? = null): JSONObject = call("getAllianceExchange", JSONObject().apply { if (marketTag != null) put("marketTag",marketTag) })
+    @Synchronized fun allianceRally(): JSONObject = call("getAllianceRally", JSONObject())
     @Synchronized fun diplomacy(partner: String? = null): JSONObject = call("getAllianceDiplomacy", JSONObject().put("partner",partner ?: JSONObject.NULL))
     @Synchronized fun diplomacyAction(command: JSONObject): JSONObject = enqueue("diplomacyAction", JSONObject().put("operationId",UUID.randomUUID().toString()).put("command",JSONObject(command.toString())))
     @Synchronized fun palacePrizes(weekId: Long): JSONObject = call("getPalacePrizes", JSONObject().put("weekId", weekId))
@@ -160,7 +161,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
         current = Snapshot(JSONObject(state.toString()), result.getLong("serverTimeMs"), SystemClock.elapsedRealtime(), JSONObject(result.getJSONObject("derived").toString()))
     }
     private fun call(name: String, data: JSONObject): JSONObject {
-        check(name in setOf("syncState", "getCatalog", "getKingdoms", "getRoyalCourt", "royalCourtAction", "joinWorld", "getSector", "getWorldTile", "getRegionalSeat", "previewGameAction", "gameAction", "getPalace", "getPalacePrizes", "getFrontierRegion", "getAllianceExchange", "getAllianceDiplomacy", "diplomacyAction", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp", "getRoyalEvents", "getAllianceCharters", "previewAllianceCharter", "allianceCharterAction", "getProvince", "previewProvinceAction", "provinceAction"))
+        check(name in setOf("syncState", "getCatalog", "getKingdoms", "getRoyalCourt", "royalCourtAction", "joinWorld", "getSector", "getWorldTile", "getRegionalSeat", "previewGameAction", "gameAction", "getPalace", "getPalacePrizes", "getFrontierRegion", "getAllianceExchange", "getAllianceDiplomacy", "getAllianceRally", "diplomacyAction", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp", "getRoyalEvents", "getAllianceCharters", "previewAllianceCharter", "allianceCharterAction", "getProvince", "previewProvinceAction", "provinceAction"))
         val url = "http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name"
         val body = JSONObject().put("data", data)
         return try { post(url, body, requireNotNull(token)).getJSONObject("result") }

@@ -79,6 +79,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var allianceCharters: JSONObject? = null
     private var allianceExchange: JSONObject? = null
     private var diplomatic: JSONObject? = null
+    private var allianceRally: JSONObject? = null
     private var diplomacyPartner: String? = null
     private var exchangePartner: String? = null
     private var exchangeSection=0
@@ -94,8 +95,8 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var provinceSeatMode=false
     private var seatAwardWeek:Long?=null
     private class AcceptedRefreshError(cause: Throwable) : java.io.IOException("ACCEPTED_REFRESH_FAILED", cause)
-    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?,val palaceArchiveWeek:Long?,val exchange:Boolean,val kingdoms:Boolean,val seat:Boolean,val seatAwardWeek:Long?,val diplomacy:Boolean,val partner:String?,val marketPartner:String?)
-    private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?,val frontier:JSONObject?,val exchange:JSONObject?,val kingdoms:JSONObject?,val royalCourt:JSONObject,val diplomatic:JSONObject?)
+    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?,val palaceArchiveWeek:Long?,val exchange:Boolean,val kingdoms:Boolean,val seat:Boolean,val seatAwardWeek:Long?,val diplomacy:Boolean,val partner:String?,val marketPartner:String?,val rally:Boolean)
+    private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?,val frontier:JSONObject?,val exchange:JSONObject?,val kingdoms:JSONObject?,val royalCourt:JSONObject,val diplomatic:JSONObject?,val rally:JSONObject?)
     private val timerLabels = mutableListOf<Triple<TextView, Long, String>>()
     private val phaseLabels = mutableListOf<Pair<TextView, CaravanTimeline>>()
     private val frontierPhaseLabels = mutableListOf<Pair<TextView,JSONObject>>()
@@ -163,7 +164,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         existing.openProfile()
         return existing
     }
-    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection in 0..3,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5,provinceSeatMode,seatAwardWeek,tab==8&&charterSection==5,diplomacyPartner,exchangePartner)
+    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection in 0..3,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5,provinceSeatMode,seatAwardWeek,tab==8&&charterSection==5,diplomacyPartner,exchangePartner,externalEmulator && tab==4 && workSection==3 && armySection==7)
     private fun capture(g: EmulatorStrategyGateway, request: Fetch): ViewData {
         val synced = g.sync()
         val snap = if(synced.state.optJSONObject("home")==null)g.joinWorld() else synced
@@ -205,6 +206,8 @@ class SharedAllianceActivity : AppCompatActivity() {
                 check(c.getString("realm")==realm)
             }, if (request.diplomacy) g.diplomacy(request.partner?.takeUnless { it == dash.optString("membership") }).also {
                 if (it.getLong("playerRevision") != snap.revision) throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+            } else null, if (request.rally) g.allianceRally().also {
+                if (it.getLong("playerRevision") != snap.revision) throw StrategyApiError("ABORTED","REVISION_CONFLICT")
             } else null)
     }
     private fun accept(v: ViewData) {
@@ -215,7 +218,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         kingdoms=v.kingdoms;royalCourt=v.royalCourt
         data = v.dashboard; profile = v.snapshot
-        directory = v.directory; detail = v.detail; world = v.sector; palace = v.palace; province=v.province; royalEvents=v.events; allianceCharters=v.charters; frontierPublic=v.frontier; allianceExchange=v.exchange; diplomatic=v.diplomatic
+        directory = v.directory; detail = v.detail; world = v.sector; palace = v.palace; province=v.province; royalEvents=v.events; allianceCharters=v.charters; frontierPublic=v.frontier; allianceExchange=v.exchange; diplomatic=v.diplomatic; allianceRally=v.rally
         pending = false
     }
     private fun failure(e: Throwable): String {
@@ -244,6 +247,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "EXCHANGE_BALANCE_LIMIT" -> t("يتجاوز الاستلام سقف الرصيد. لم يتم الخصم.","Receipt exceeds the balance limit. Nothing was deducted.")
             reason == "EXCHANGE_INSUFFICIENT_RESOURCES" -> t("الرصيد غير كافٍ للمقايضة ورسومها.","Balance is insufficient for the exchange and fee.")
             reason == "EXCHANGE_SLOTS_FULL" -> t("كل خانات عروضك مشغولة.","All your offer slots are occupied.")
+            reason.startsWith("RALLY_") -> rallyReason(reason)
             reason.startsWith("MARCH_") -> marchReason(reason)
             reason.startsWith("DIPLOMACY_") -> diplomacyReason(reason)
             reason.startsWith("EXCHANGE_") -> t("تعذر اعتماد المقايضة. تحقق من الشروط وحدّث السوق.","Exchange not accepted. Check requirements and refresh the market.")
@@ -1182,7 +1186,83 @@ class SharedAllianceActivity : AppCompatActivity() {
         val titles=listOf(t("القوات","Forces"),t("الأبطال","Heroes"),t("المعدات","Equipment"),t("التشكيلات","Formations"),t("الرحلات","Journeys"),t("الراية","Banner"))
         for(range in listOf(0..2,3..5)){val nav=row(body);for(i in range)button(nav,titles[i],selected=armySection==i){armySection=i;render()}}
         button(body,t("مسيرات القلاع والدفاع","City marches & defense"),selected=armySection==6){armySection=6;render()}
-        when(armySection){0->personnelBoard(snap,board);1->heroBoard(snap,board);2->equipmentBoard(snap,board);3->formationBoard(snap,board);4->journeyBoard(snap);5->trialBoard(snap);6->cityWarBoard(snap)}
+        button(body,t("الحشود والفيالق المشتركة","Alliance rallies"),selected=armySection==7){armySection=7;refresh()}
+        when(armySection){0->personnelBoard(snap,board);1->heroBoard(snap,board);2->equipmentBoard(snap,board);3->formationBoard(snap,board);4->journeyBoard(snap);5->trialBoard(snap);6->cityWarBoard(snap);7->rallyBoard(snap)}
+    }
+    private fun rallyReason(code:String)=when(code) {
+        "RALLY_NOT_MEMBER","RALLY_STAFF_REQUIRED" -> t("يتطلب عضوية التحالف وصلاحية القيادة لفتح الحشد أو إطلاقه","Alliance membership and command permission required")
+        "RALLY_ACTIVE","RALLY_PARTY_BUSY" -> t("هناك حشد أو مسير قائم","An active rally or march exists")
+        "RALLY_CAPACITY" -> t("بلغ الحشد حد الفيالق أو الجنود","Rally corps or troop capacity reached")
+        "RALLY_CASTLE_REQUIRED" -> t("يتطلب مستوى قلعة 8","Castle level 8 required")
+        "RALLY_RANGE" -> t("الموقع خارج نطاق الحشد","Target beyond rally range")
+        "RALLY_LAUNCH_NOT_READY" -> t("يلزم فيلقان على الأقل ومرور دقيقتين قبل الإطلاق","Two corps and two minutes required before launch")
+        "RALLY_ASSEMBLY_CLOSED","RALLY_REVISION_CONFLICT","RALLY_SYNC_REQUIRED" -> t("تغيرت مرحلة الحشد. حدّث المجلس","Rally phase changed. Refresh the board")
+        "RALLY_MEMBERSHIP_LOCKED" -> t("تنتهي المشاركة في الحشد قبل مغادرة التحالف","Finish the rally commitment before leaving the alliance")
+        "RALLY_ALREADY_JOINED" -> t("لا يمكن الانضمام مجددًا للحشد نفسه","Cannot rejoin this rally")
+        else -> t("تعذر اعتماد الحشد. حدّث الحالة وتحقق من الشروط","Rally unavailable. Check requirements and refresh")
+    }
+    private fun rallyOutcome(code:String)=when(code) {
+        "VICTORY" -> t("انتصار","Victory")
+        "DEFEAT" -> t("هزيمة","Defeat")
+        "CANCELLED" -> t("إلغاء الحشد","Cancelled")
+        "LEFT" -> t("مغادرة الحشد","Left rally")
+        "EXPIRED" -> t("انتهاء التجمع","Assembly expired")
+        else -> t("مغلق","Closed")
+    }
+    private fun rallyBoard(snap:StrategySnapshot) {
+        val head=card(body,t("قيادة الحشود","Rally command"),R.drawable.btt_art_legion)
+        if (!externalEmulator) {
+            line(head,t("الحشود الجماعية تحتاج اتصالًا بالسيرفر المشترك؛ لا يُعتمد حفظ الهاتف فيها.","Alliance rallies require the shared server; device saves are not authoritative."))
+            return
+        }
+        button(head,t("خريطة المملكة","World map")){tab=6;refresh()}
+        button(head,t("إعداد الفيالق","Manage corps")){armySection=3;render()}
+        val personal=snap.derived.optJSONObject("rally")
+        val active=personal?.optJSONObject("active")
+        if (active!=null) {
+            val phase=active.optString("phase")
+            val end=when(phase) {"RETURNING"->active.optLong("returnAtMs");"MARCHING","READY"->active.optLong("arriveAtMs");else->0L}
+            val label=when(phase) {"RETURNING"->t("عودة الفيلق","Corps returning");"MARCHING"->t("مسير الحشد","Rally marching");"READY"->t("بانتظار اعتماد النتيجة","Awaiting settlement");else->t("الفيلق في التجمع","Corps assembling")}
+            val c=card(body,label,R.drawable.btt_art_battle,"",end.takeIf{it>0L})
+            val units=active.getJSONObject("units")
+            line(c,t("القوات المحجوزة","Reserved troops")+" "+units.keys().asSequence().sumOf{units.getLong(it)}+" • "+heroTitle(active.optInt("hero")))
+            if (active.optString("role")=="DEFENDER") line(c,t("دفاع ضد حشد وارد","Defending against incoming rally"),true)
+        }
+        val response=allianceRally
+        val r=response?.optJSONObject("rally")
+        if (r==null) line(head,t("لا يوجد حشد في تحالفك. قائد التحالف أو الضابط يفتح حشدًا من خريطة المملكة.","No alliance rally. A leader or officer may open one from the map."))
+        else {
+            val phase=r.getString("phase")
+            val deadline=when(phase) {"ASSEMBLY"->r.optLong("expiresAtMs");"MARCHING"->r.optLong("arriveAtMs");else->0L}
+            val c=card(body,when(phase) {"ASSEMBLY"->t("تجميع الفيالق","Corps assembly");"MARCHING"->t("الحشد في الطريق","Rally underway");else->rallyOutcome(r.optString("outcome"))},R.drawable.btt_art_battle,"",deadline.takeIf{it>0L})
+            val p=r.getJSONObject("target")
+            line(c,t("الهدف","Target")+" • "+coordinateText(p.getInt("x"),p.getInt("y")))
+            line(c,t("الفيالق","Corps")+" "+r.getInt("members")+"/"+r.getInt("maxMembers")+" • "+t("الجنود","Troops")+" "+r.getInt("units")+"/"+r.getInt("capacity"))
+            meter(c,r.getLong("units"),r.getLong("capacity"))
+            line(c,t("تقييم الحشد","Rally score")+" "+r.getLong("score"))
+            for (e in objects(r,"entries")) line(c,memberName(e.getString("identity"))+" • "+t("فيلق","Corps")+" "+e.getInt("slot")+" • "+e.getInt("count")+" • "+heroTitle(e.getInt("hero")))
+            fun action(type:String)=forceAction(type,"rallyId" to r.getString("id"),"rallyRevision" to r.getLong("revision"))
+            if (phase=="ASSEMBLY" && serverNow()<deadline) {
+                if (r.optBoolean("captainMe")) {
+                    button(c,t("إطلاق الحشد","Launch rally"),r.optBoolean("canLaunch")){quote(action("LAUNCH_RALLY"),t("إطلاق الحشد","Launch rally"))}
+                    button(c,t("إلغاء الحشد","Cancel rally")){quote(action("CANCEL_RALLY"),t("إلغاء الحشد","Cancel rally"))}
+                } else if (r.optBoolean("mine")) button(c,t("سحب الفيلق","Withdraw corps")){quote(action("LEAVE_RALLY"),t("مغادرة الحشد","Leave rally"))}
+                else for (q in objects(response,"joinOptions")) {
+                    val slot=q.getInt("slot")
+                    button(c,t("ضم الفيلق","Join with corps")+" "+slot+" • "+amounts(q.optJSONObject("cost")),q.optBoolean("eligible")){
+                        quote(action("JOIN_RALLY").put("slot",slot),t("الانضمام للحشد","Join rally"))
+                    }
+                    if (!q.optBoolean("eligible")) line(c,blockers(q,"blockers").joinToString(" • "){if (it.startsWith("RALLY_")) rallyReason(it) else if (it.startsWith("MARCH_")) marchReason(it) else forceBlock(it)})
+                }
+            }
+        }
+        button(head,t("تحديث الحشود","Refresh rallies")){refresh()}
+        for (e in objects(personal,"reports").asReversed()) {
+            val c=card(body,rallyOutcome(e.getString("outcome")),R.drawable.btt_art_battle,utc(e.getLong("atMs")))
+            line(c,t("قوة فيلقك","Own corps score")+" "+e.getLong("ownScore")+" • "+t("تقييم المجموعة","Group score")+" "+e.getLong("groupScore"))
+            line(c,t("الجنود","Troops")+" "+e.getInt("units")+" • "+t("للعلاج","For treatment")+" "+e.getInt("wounded"))
+            button(c,t("إدارة القوات والعلاج","Forces and treatment")){armySection=0;render()}
+        }
     }
     private fun marchReason(code:String)=when(code){
         "MARCH_TARGET_UNAVAILABLE" -> t("القلعة غير متاحة أو لم تسجل ملكيتها بعد","Castle unavailable or not yet registered")
@@ -1376,6 +1456,31 @@ class SharedAllianceActivity : AppCompatActivity() {
         line(c,t("الوحدات","Units")+" "+f.getInt("count")+"/"+f.getInt("capacity")+" • "+t("قوة","Power")+" "+f.getLong("power")+" • "+t("تقييم الرحلة","Journey score")+" "+f.getLong("score"))
         meter(c,f.getLong("count"),f.getLong("capacity"));val blockers=arrayStrings(f,"blockers");if(blockers.isNotEmpty())line(c,blockers.joinToString(" • "){forceBlock(it)})
         line(c,t("القوالب لا تحجز وحدات قبل إرسال الرحلة.","Presets do not reserve units until dispatch."))
+        val war=board.optJSONObject("warCorps")
+        val terms=objects(war,"corps").firstOrNull { it.optInt("slot")==slot }
+        if (terms!=null) {
+            val wc=card(body,t("الخصائص الفعلية للفيلق","Effective corps properties"),R.drawable.btt_art_legion)
+            line(wc,heroTitle(terms.optInt("hero"))+" • "+t("السلاح","Weapon")+" "+terms.optInt("weapon"))
+            line(wc,t("الهجوم","Attack")+" "+terms.optLong("attack")+" • "+t("الدفاع","Defense")+" "+terms.optLong("defense")+" • "+t("الصحة","Health")+" "+terms.optLong("health"))
+            line(wc,t("تقييم الهجوم","Attack score")+" "+terms.optLong("attackScore")+" • "+t("تقييم الدفاع","Defense score")+" "+terms.optLong("defenseScore"))
+            line(wc,t("سرعة أبطأ وحدة","Slowest unit speed")+" "+terms.optInt("speed")+" • "+t("الحمولة","Load")+" "+terms.optLong("load"))
+            war?.optJSONObject("capacitySources")?.let { v -> line(wc,t("السعة: أساس / قلعة / قائد / بحث","Capacity: base / castle / commander / research")+" "+v.optInt("base")+" / "+v.optInt("castle")+" / "+v.optInt("commander")+" / "+v.optInt("research")) }
+            for (src in objects(terms,"propertySources")) {
+                val source=src.optString("source")
+                val name=when {
+                    source=="HERO" -> t("البطل","Hero")
+                    source=="WEAPON" -> t("السلاح","Weapon")
+                    source=="SKIN" -> t("الزينة","Decoration")
+                    source=="VIP" -> t("الامتياز","Privilege")
+                    source.startsWith("ACADEMY:") -> t("الأكاديمية","Academy")
+                    source.startsWith("HERITAGE:") -> t("الإرث","Heritage")
+                    source.startsWith("PROVINCE") -> t("الإقليم","Province")
+                    else -> t("خصائص المملكة","Kingdom properties")
+                }
+                line(wc,name+" • "+soldierName(src.optString("property"))+" +"+src.optInt("value")+"%")
+            }
+            for (u in objects(terms,"rows")) line(wc,soldierName(u.getString("type"))+" T"+u.getInt("tier")+" × "+u.getInt("count")+" • +"+u.getInt("bonus")+"%")
+        }
         val eligible=listOf(0)+(1..10).filter{heroes.getJSONObject(it.toString()).getBoolean("unlocked")}
         button(c,heroTitle(f.getInt("hero"))){chooseArmy(t("بطل التشكيل","Formation hero"),eligible.map(::heroTitle)){i->quote(forceAction("SET_FORMATION_HERO","slot" to slot,"hero" to eligible[i]),t("اختيار بطل","Assign hero"))}}
         val units=objects(f,"units")
@@ -2019,7 +2124,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val rows=mutableListOf<Pair<String,()->Unit>>()
         fun info(message:String){AlertDialog.Builder(this).setTitle(coordinateText(x,y)).setMessage(message).setPositiveButton(t("إغلاق","Close"),null).show()}
         fun option(title:String,ready:Boolean,reasons:List<String>,run:()->Unit){
-            rows.add((if(ready)title else title+" • "+t("غير متاح","Unavailable")) to {if(ready)run()else info(reasons.joinToString("\n"){if (it.startsWith("MARCH_")) marchReason(it) else fieldReason(it)})})
+            rows.add((if(ready)title else title+" • "+t("غير متاح","Unavailable")) to {if(ready)run()else info(reasons.joinToString("\n"){if (it.startsWith("RALLY_")) rallyReason(it) else if (it.startsWith("MARCH_")) marchReason(it) else if (it.startsWith("FORMATION_") || it=="INSUFFICIENT_RESOURCES") forceBlock(it) else fieldReason(it)})})
         }
         val owner=tile.optJSONObject("territory");val own=tile.optJSONObject("allianceLand")
         val label=when(kind){"CASTLE"->if(tile.optBoolean("isHome"))t("قلعتك","Your castle")else t("قلعة","Castle");"TERRITORY"->t("أرض التحالف","Alliance land")+" "+owner?.optString("tag");"RESOURCE"->t("مورد","Resource");"WILDLIFE"->t("موقع البرية","Wilderness site");"PROTECTED"->t("موقع تاريخي محجوز","Reserved legacy site");else->t("أرض خالية","Open land")}
@@ -2030,6 +2135,12 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (kind=="CASTLE"&&!tile.optBoolean("isHome")){
             val target=tile.optJSONObject("cityTarget")
             if (target!=null) rows.add((t("معلومات القلعة","City information")+" • "+target.getInt("castle")) to {info(t("مستوى القلعة","Castle level")+" "+target.getInt("castle")+(if (target.isNull("alliance")) "" else "\n"+t("التحالف","Alliance")+" "+target.getString("alliance")))})
+            if (externalEmulator && target!=null) for (q in objects(tile,"rallyOptions")) {
+                val slot=q.getInt("slot")
+                option(t("فتح حشد بالفيلق","Open rally with corps")+" "+slot+" • "+amounts(q.optJSONObject("cost")),q.optBoolean("eligible"),blockers(q,"blockers")){
+                    quote(forceAction("OPEN_RALLY","x" to x,"y" to y,"slot" to slot,"targetToken" to target.getString("token")),t("فتح الحشد","Open alliance rally"))
+                }
+            }
             for (q in objects(tile,"attackOptions")){
                 val slot=q.getInt("slot")
                 option(t("إرسال التشكيل","Send formation")+" "+slot+" • "+duration(q.getLong("durationMs"))+" • "+amounts(q.optJSONObject("cost")),target!=null&&q.optBoolean("eligible"),blockers(q,"blockers")){
