@@ -1209,6 +1209,20 @@ class SharedAllianceActivity : AppCompatActivity() {
         "EXPIRED" -> t("انتهاء التجمع","Assembly expired")
         else -> t("مغلق","Closed")
     }
+    private fun marchBoostButton(parent:LinearLayout,active:JSONObject,actionType:String,idKey:String,phase:String) {
+        val options=objects(active,"speedups")
+        if (options.isEmpty()) return
+        val title=if (phase=="RETURN") t("تسريع العودة","Accelerate return") else t("تسريع الذهاب","Accelerate outbound")
+        val deadline=if (phase=="RETURN") active.optLong("returnAtMs") else active.optLong("arriveAtMs")
+        button(parent,title,serverNow()<deadline) {
+            chooseArmy(title,options.map { q ->
+                itemName(q.getString("item"))+" • "+q.getInt("percent")+"% • "+t("يوفر","Saves")+" "+duration(q.getLong("savedMs"))+" • "+t("متاح","Available")+" "+q.getInt("count")
+            }) { index ->
+                val q=options[index]
+                quote(forceAction(actionType,idKey to active.getString("id"),"phase" to phase,"item" to q.getString("item")),title)
+            }
+        }
+    }
     private fun rallyBoard(snap:StrategySnapshot) {
         val head=card(body,t("قيادة الحشود","Rally command"),R.drawable.btt_art_legion)
         if (!externalEmulator) {
@@ -1227,6 +1241,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             val units=active.getJSONObject("units")
             line(c,t("القوات المحجوزة","Reserved troops")+" "+units.keys().asSequence().sumOf{units.getLong(it)}+" • "+heroTitle(active.optInt("hero")))
             if (active.optString("role")=="DEFENDER") line(c,t("دفاع ضد حشد وارد","Defending against incoming rally"),true)
+            if (active.optString("role")=="MEMBER" && phase=="RETURNING") marchBoostButton(c,active,"BOOST_RALLY_MARCH","rallyId","RETURN")
         }
         val response=allianceRally
         val r=response?.optJSONObject("rally")
@@ -1242,6 +1257,9 @@ class SharedAllianceActivity : AppCompatActivity() {
             line(c,t("تقييم الحشد","Rally score")+" "+r.getLong("score"))
             for (e in objects(r,"entries")) line(c,memberName(e.getString("identity"))+" • "+t("فيلق","Corps")+" "+e.getInt("slot")+" • "+e.getInt("count")+" • "+heroTitle(e.getInt("hero")))
             fun action(type:String)=forceAction(type,"rallyId" to r.getString("id"),"rallyRevision" to r.getLong("revision"))
+            if (phase=="MARCHING" && r.optBoolean("captainMe") && active!=null && active.optString("id")==r.optString("id")) {
+                marchBoostButton(c,active,"BOOST_RALLY_MARCH","rallyId","OUTBOUND")
+            }
             if (phase=="ASSEMBLY" && serverNow()<deadline) {
                 if (r.optBoolean("captainMe")) {
                     button(c,t("إطلاق الحشد","Launch rally"),r.optBoolean("canLaunch")){quote(action("LAUNCH_RALLY"),t("إطلاق الحشد","Launch rally"))}
@@ -1277,6 +1295,10 @@ class SharedAllianceActivity : AppCompatActivity() {
         "MARCH_SHIELDED" -> t("توجد حماية قلعة سارية","An active city shield prevents the march")
         "MARCH_PACT_OR_ALLY" -> t("العضوية المشتركة أو المعاهدة تمنع الهجوم","Alliance membership or pact prevents attack")
         "MARCH_SYNC_REQUIRED" -> t("وصل الجيش؛ حدّث لاعتماد النتيجة","Army arrived; refresh to settle the result")
+        "MARCH_BOOST_PHASE","MARCH_BOOST_NOT_READY" -> t("تغيرت مرحلة المسير؛ حدّث الحالة","March phase changed; refresh")
+        "MARCH_BOOST_ITEM_NOT_OWNED" -> t("لا يتوفر عنصر التسريع في المخزون","Speedup item unavailable")
+        "MARCH_BOOST_MINIMUM" -> t("الوقت المتبقي أقل من حد التسريع","Remaining time is too short to accelerate")
+        "MARCH_BOOST_LIMIT" -> t("بلغت حد التسريع لهذه المرحلة","Acceleration limit reached for this leg")
         "MARCH_NOT_READY" -> t("تغيرت مرحلة المسير. حدّث الحالة","March phase changed; refresh")
         else -> t("لا يمكن اعتماد إجراء المسير. حدّث الحالة","March action unavailable; refresh")
     }
@@ -1315,6 +1337,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             line(c,t("القوات المحجوزة","Reserved troops")+" "+units.keys().asSequence().sumOf{units.getLong(it)}+" • "+t("التقييم","Score")+" "+active.getLong("score"))
             line(c,heroTitle(active.optInt("hero"))+" • "+t("سرعة المسير","March speed")+" "+active.optInt("speed",8))
             button(c,t("تحديد الموقع","Locate")){tab=6;locate(WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()))}
+            if (attacker) marchBoostButton(c,active,"BOOST_CITY_MARCH","marchId",if (returning) "RETURN" else "OUTBOUND")
             if (attacker&&!returning&&serverNow()<arriving) button(c,t("استدعاء الجيش","Recall army")){
                 quote(forceAction("RECALL_CITY_MARCH","marchId" to active.getString("id")),t("استدعاء الجيش قبل الوصول","Recall army before arrival"))
             }
@@ -1753,6 +1776,9 @@ class SharedAllianceActivity : AppCompatActivity() {
                 val deadline=if (m.isNull("returnAtMs")) m.getLong("arriveAtMs") else m.getLong("returnAtMs")
                 "\n"+t("موعد الوصول أو العودة","Arrival or return")+" • "+utc(deadline)+"\n"+t("تُحجز القوات حتى العودة. لا تُسترد مؤونة المسير عند الاستدعاء.","Troops stay reserved until return. March supplies are not refunded on recall.")
             } ?: ""
+            val boostDetail=field?.optJSONObject("boost")?.let { b ->
+                "\n"+t("الوقت الموفر","Time saved")+" • "+duration(b.getLong("savedMs"))+"\n"+t("الموعد الجديد","New arrival or return")+" • "+utc(b.getLong("endsAtMs"))+"\n"+t("لا تتغير نتيجة المعركة أو فترة الحماية بسبب التسريع.","Acceleration does not change battle results or the cooldown.")
+            } ?: ""
             val fieldDetail=field?.optJSONObject("encounter")?.let{ "\n"+t("موعد إتمام المواجهة","Encounter ready at")+" • "+utc(it.getLong("readyAtMs"))+"\n"+t("تُحجز وحدات التشكيل حتى الإتمام أو الإلغاء؛ لا استرداد للمؤونة عند الإلغاء.","Formation units are reserved until completion or cancellation; supplies are not refunded on cancellation.") } ?: ""
             val cargo = q.optJSONObject("expedition")?.let { "\n" + t("حمولة العودة", "Return cargo") + ": " + resource(it.getString("resource")) + " " + it.getLong("amount") } ?: ""
             val changes=q.optJSONObject("itemDelta")
@@ -1769,7 +1795,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 "CANCEL_BANNER_TRIAL"->t("\nتعود الوحدات دون مكافأة ولا تُسترد مؤونة التحدي.","\nUnits return; no reward or supply refund.")
                 else->""
             }
-            confirm(title, amounts(cost) + time + cargo + fieldDetail + contestDetail + marchDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
+            confirm(title, amounts(cost) + time + cargo + fieldDetail + contestDetail + marchDetail + boostDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
         }
     }
     private fun history() {
@@ -1952,7 +1978,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(nav,t("غرب","West"),cx>0){goSector(cx-1,cy)}
         button(nav,t("شرق","East"),cx<31){goSector(cx+1,cy)}
         val map=current.map(this,mapOf("wheat" to resource("wheat"),"iron" to resource("iron"),"gold" to resource("gold"),"castle" to t("قلعة","Castle"),
-            "MARCH" to t("مسير","March"),"WOLF" to wildName("WOLF"),"BOAR" to wildName("BOAR"),"BEAR" to wildName("BEAR"),"CONTEST" to t("أرض متنازع عليها","Disputed parcel")),
+            "MARCH" to t("مسير","March"),"RALLY" to t("حشد","Rally"),"WOLF" to wildName("WOLF"),"BOAR" to wildName("BOAR"),"BEAR" to wildName("BEAR"),"CONTEST" to t("أرض متنازع عليها","Disputed parcel")),
             {tab=4;render()},{x,y->openWorldTile(x,y)}){id->
             if(id.startsWith("castle:")){
                 val p=id.removePrefix("castle:").split("_");if(p.size==2)openWorldTile(p[0].toInt(),p[1].toInt())
