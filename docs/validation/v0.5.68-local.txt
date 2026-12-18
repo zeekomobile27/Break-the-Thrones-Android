@@ -1,0 +1,16 @@
+TypeScript build: PASS
+npm run check:world-deadlines: exit 0; 449 PASS markers (aggregate assertions, not a test-count claim).
+New focused checks: 7 PASS markers, plus additional bundled council automatic wildlife scenario.
+Both JS bundles regenerated; council exact check PASS; offline reproducibility SHA-256 PASS.
+PASS Kotlin literal/else regression scan (61 files; not a compiler)
+Transactional mocks and bundled JS only. No Firebase production deployment, Android build or device test. Expected retry log entries exercise corruption recovery.
+---- New suite ----
+PASS 68 world worker: 12 launch retries, 10 competing sweeps, three absent players returned intact, deadline-based ownership/cooldown/archive/index, no client finalizer, kingdom isolation
+PASS 68 manual fallback and stale duty: identical cutoff, released once, no duplicate archive or troops
+PASS 68 wildlife: absent player, delayed beyond lease grace, fixed return/respawn, no lease overwrite, exact once-only reward and troop return under 12 sweeps
+PASS 68 wildlife: early cancellation deletes job, sync fallback settles from authoritative lease, no later repeated reward
+PASS 68 queue integrity: malformed quarantine, bad lease fail-closed, retry delay, recover, bounded reward at maximum balance
+PASS 68 manual finish versus worker: immutable preview, race settles once, stale task cannot replay reward
+PASS 68 worker authority: no public callable, production guard preserved
+PASS local council: developed parcel, 24-hour contest, automatic private world queue on practice refresh, absent members released, atomic transfer, persistent result and exactly-once settlement
+PASS local council: automatic wildlife for inactive practice account, persisted reward receipt, troop release and respawn
