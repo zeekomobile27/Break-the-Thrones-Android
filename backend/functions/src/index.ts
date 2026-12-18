@@ -1,3 +1,5 @@
+import {resolveMatch,type Side,type MatchResult} from './matchup';
+import {stationGarrison,replenishGarrison,releaseGarrison,garrisonView} from './garrison';
 import {supportAction,supportQuote,supportView,supportLinks,threatened,dispatchSupport,verifySupportPair,verifySupportReturn,boostSupportOutbound,boostSupportReturn,beginSupportReturn,returnSupport,checkSupportRecord,checkSupportIndex,type SupportRecord,type SupportOutcome,type BattleKind} from './reinforcements';
 import {rallyGroupKey,rallyReturnKey,rallyGroupDeadline,rallyReturnDeadline,checkRallyDeadline,verifyRallyDeadline,retryRallyDeadline,RALLY_DEADLINE_BATCH} from './rallyDeadlines';
 import {marchDeadline,checkMarchDeadline,verifyMarchDeadline,MARCH_DEADLINE_BATCH} from './marchDeadlines';
@@ -39,7 +41,7 @@ function guard(auth:{uid:string}|undefined):string{if(process.env.FUNCTIONS_EMUL
 function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
 function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!exactFields(raw,keys))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
 function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k=>[k,a[k]])));}
-function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&['BALANCE_LIMIT','FORMATION_NOT_READY','FORMATION_OR_HERO_AWAY','INSUFFICIENT_RESOURCES'].includes(e.message))throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST|DIPLOMACY|MARCH|RALLY|SUPPORT)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
+function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&['BALANCE_LIMIT','FORMATION_NOT_READY','FORMATION_OR_HERO_AWAY','INSUFFICIENT_RESOURCES'].includes(e.message))throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST|DIPLOMACY|MARCH|RALLY|SUPPORT|GARRISON|MATCHUP)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getCatalog=onCall(options,request=>{guard(request.auth);object(request.data,[]);return strategyCatalog();});
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
@@ -1371,9 +1373,9 @@ async function planSupportAction(tx:Transaction,uid:string,initial:State,a:Actio
  state.revision=revision+1;assertPlayerIntegrity(state);return {state,writes,view,other:null};
 }
 // Load all attached corps first. Settlement may not use any unverified client value.
-async function closeDefensiveSupports(tx:Transaction,hostUid:string,host:State,battleId:string,kind:BattleKind,at:number,now:number,attack:number,baseDefense:number,recall:boolean,override?:{uid:string,state:State}){
+async function closeDefensiveSupports(tx:Transaction,hostUid:string,host:State,battleId:string,kind:BattleKind,at:number,now:number,attack:number,baseDefense:number,recall:boolean,override?:{uid:string,state:State},sides?:{attackers:Side[];defender:Side}){
  const links=supportLinks(host);
- if(!links.length)return {score:0,writes:[] as MarchWrite[]};
+ if(!links.length)return {score:0,writes:[] as MarchWrite[],match:!recall&&sides?resolveMatch(sides.attackers,[sides.defender]):undefined};
  const entries:{r:SupportRecord,source:State}[]=[];
  for(const l of links){
   const r=await readSupport(tx,l.id);
@@ -1384,13 +1386,15 @@ async function closeDefensiveSupports(tx:Transaction,hostUid:string,host:State,b
  }
  const tag=entries[0].r.duty.tag,idxRef=supportIndexRef(tag),idx=checkSupportIndex((await tx.get(idxRef)).data());
  if(entries.some(x=>x.r.duty.tag!==tag))throw Error('SUPPORT_INDEX_INTEGRITY');
- const score=recall?0:entries.reduce((n,{r})=>n+(r.duty.arriveAtMs<=at?r.duty.score:0),0),win=attack<=baseDefense+score,writes:MarchWrite[]=[];
+ const arrived=entries.filter(({r})=>r.duty.arriveAtMs<=at);
+ const score=recall?0:arrived.reduce((n,{r})=>n+r.duty.score,0),match=!recall&&sides?resolveMatch(sides.attackers,[sides.defender,...arrived.map(({r})=>({score:r.duty.score,profile:r.duty.profile}))]):undefined;
+ const win=match?!match.attackerWon:attack<=baseDefense+score,writes:MarchWrite[]=[];
  for(const {r,source} of entries){
   requireSupportIndex(r,idx);const outcome:SupportOutcome=recall?'CANCELLED':r.duty.arriveAtMs>at?'LATE':win?'VICTORY':'DEFEAT';
-  beginSupportReturn(r,source,host,at,outcome,now);delete idx[r.duty.id];source.revision++;assertPlayerIntegrity(source);checkSupportRecord(r,r.duty.id,currentRealm());
+  beginSupportReturn(r,source,host,at,outcome,now,['VICTORY','DEFEAT'].includes(outcome)?match:undefined);delete idx[r.duty.id];source.revision++;assertPlayerIntegrity(source);checkSupportRecord(r,r.duty.id,currentRealm());
   writes.push({ref:supportRef(r.duty.id),value:r},supportReturnWrite(r,source));if(override?.uid!==r.senderUid)writes.push({ref:stateRef(r.senderUid),value:source});
  }
- writes.push({ref:idxRef,value:idx});return {score,writes};
+ writes.push({ref:idxRef,value:idx});return {score,writes,match};
 }
 async function automaticSupportDefensePlan(tx:Transaction,uid:string,source:State,now:number):Promise<MarchWrite[]|null>{
  const t=source.supportDuty;if(!t||t.returnAtMs!==null)return null;
@@ -1408,8 +1412,8 @@ async function automaticMarchPlan(tx:Transaction,uid:string,initial:State,now:nu
   // Reciprocal simultaneous battles and duplicate city targets are not permitted by launch.
   if(remotes.has(pair.otherUid))throw Error('MARCH_PAIR_INTEGRITY');remotes.add(pair.otherUid);
   if(supportLinks(pair.b).length&&writes.length)break;
-  const x=cityDuty(pair.a,t.id)!,y=cityDuty(pair.b,t.id)!,support=await closeDefensiveSupports(tx,pair.r.defenderUid,pair.b,t.id,'CITY',t.arriveAtMs,now,x.score,y.score,false,override);
-  finishMarch(pair.a,pair.b,now,false,t.id,support.score);pair.other.revision++;assertPlayerIntegrity(pair.other);
+  const x=cityDuty(pair.a,t.id)!,y=cityDuty(pair.b,t.id)!,support=await closeDefensiveSupports(tx,pair.r.defenderUid,pair.b,t.id,'CITY',t.arriveAtMs,now,x.score,y.score,false,override,{attackers:[{score:x.score,profile:x.profile}],defender:{score:y.score,profile:y.profile}});
+  finishMarch(pair.a,pair.b,now,false,t.id,support.score,support.match);pair.other.revision++;assertPlayerIntegrity(pair.other);
   writes.push(...support.writes);
   const closed:MarchRecord={...pair.r,resolution:'BATTLE',closedAtMs:t.arriveAtMs};writes.push({ref:pair.ref,value:closed},{ref:stateRef(pair.otherUid),value:pair.other},deadlineWrite(closed,now));
   if(support.writes.length)break;
@@ -1418,7 +1422,14 @@ async function automaticMarchPlan(tx:Transaction,uid:string,initial:State,now:nu
 }
 async function planCityMarch(tx:Transaction,uid:string,initial:State,a:Action,op:string,now:number,revision:number,preview=false){
  const state=structuredClone(initial),writes:MarchWrite[]=[];let view:object,other:{uid:string,state:State}|null=null;
- if(a.type==='SET_CITY_GARRISON'){
+ if(a.type==='STATION_CITY_GARRISON'){
+  stationGarrison(state,a.slot as number,now);view={type:a.type,standing:garrisonView(state,now)};
+ }else if(a.type==='REPLENISH_CITY_GARRISON'){
+  const added=replenishGarrison(state);view={type:a.type,added,standing:garrisonView(state,now)};
+ }else if(a.type==='RELEASE_CITY_GARRISON'){
+  releaseGarrison(state);view={type:a.type,standing:garrisonView(state,now)};
+ }else if(a.type==='SET_CITY_GARRISON'){
+  if(state.standingGarrison)throw Error('GARRISON_ALREADY_STATIONED');
   if(!state.home||state.buildings.CASTLE<8)throw Error('MARCH_CASTLE_REQUIRED');
   if(state.cityMarch||state.rallyDuty)throw Error('MARCH_PARTY_BUSY');
   state.cityGarrison=a.slot as number;view={type:a.type,garrison:state.cityGarrison};
@@ -1577,8 +1588,8 @@ async function automaticRallyPlan(tx:Transaction,uid:string,initial:State,now:nu
  else{
   const ddoc=r.targetUid===uid?null:await tx.get(stateRef(r.targetUid));if(ddoc&&requiresSync(ddoc))throw Error('RALLY_PAIR_INTEGRITY');
   const d=ddoc?structuredClone(readPlayer(ddoc,now)):state;await verifyRallyHome(tx,r.targetUid,d);
-  const support=await closeDefensiveSupports(tx,r.targetUid,d,r.id,'RALLY',r.arriveAtMs!,now,rallyTotals(r).score,r.defenseScore!,false,override);writes.push(...support.writes);
-  settleRally(r,players,d,now,support.score);if(ddoc){d.revision++;assertPlayerIntegrity(d);writes.push({ref:stateRef(r.targetUid),value:d});}
+  const support=await closeDefensiveSupports(tx,r.targetUid,d,r.id,'RALLY',r.arriveAtMs!,now,rallyTotals(r).score,r.defenseScore!,false,override,{attackers:Object.values(r.entries).map(e=>({score:e.score,profile:e.profile})),defender:{score:r.defenseScore!,profile:r.defenseProfile}});writes.push(...support.writes);
+  settleRally(r,players,d,now,support.score,support.match);if(ddoc){d.revision++;assertPlayerIntegrity(d);writes.push({ref:stateRef(r.targetUid),value:d});}
  }
  writes.push(...rallyWrites(r,players,uid));state.revision++;assertPlayerIntegrity(state);checkRallyRecord(r,r.tag);writes.push({ref,value:r},rallyGroupWrite(r),...rallyClosedWrites(r,players));return {state,writes};
 }
@@ -1617,7 +1628,7 @@ async function runCityDeadlineBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
     const state=structuredClone(readPlayer(raw,now));
     if(t.phase==='ARRIVAL'){
      const pair=await marchPair(tx,t.attackerUid,state,now,t.id);
-     const x=cityDuty(pair.a,t.id)!,y=cityDuty(pair.b,t.id)!,support=await closeDefensiveSupports(tx,r.defenderUid,pair.b,t.id,'CITY',r.arriveAtMs,now,x.score,y.score,false);
+     const x=cityDuty(pair.a,t.id)!,y=cityDuty(pair.b,t.id)!,support=await closeDefensiveSupports(tx,r.defenderUid,pair.b,t.id,'CITY',r.arriveAtMs,now,x.score,y.score,false,undefined,{attackers:[{score:x.score,profile:x.profile}],defender:{score:y.score,profile:y.profile}});
      finishMarch(pair.a,pair.b,now,false,t.id,support.score);state.revision++;pair.other.revision++;
      assertPlayerIntegrity(state);assertPlayerIntegrity(pair.other);
      const closed:MarchRecord={...r,resolution:'BATTLE',closedAtMs:r.arriveAtMs};

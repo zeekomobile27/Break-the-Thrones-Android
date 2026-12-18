@@ -1,3 +1,4 @@
+import {checkStandingGarrison} from './garrison';
 import {checkDoctrineState} from './combatDoctrine';
 import {checkSupportState} from './reinforcements';
 import {checkRallyState} from './rallies';
@@ -165,6 +166,7 @@ export function assertPlayerIntegrity(s:State):State {
  if(s.regionalSeatHonors!==undefined)requireField(integer(s.regionalSeatHonors,0,24),'regionalSeatHonors');
  try{checkRallyState(s);}catch{throw new IntegrityError('rallyDuty');}
  try{checkDoctrineState(s);}catch{throw new IntegrityError('combatDoctrine');}
+ try{checkStandingGarrison(s);}catch{throw new IntegrityError('standingGarrison');}
  try{checkCityState(s);}catch{throw new IntegrityError('cityMarch');}
  try{checkSupportState(s);}catch{throw new IntegrityError('supportDuty');}
  try{checkDuty(s);}catch{throw new IntegrityError('landDuty');}

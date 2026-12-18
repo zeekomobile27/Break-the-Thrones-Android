@@ -1,6 +1,6 @@
 // Original fictional-game rules. No target information is used in a corps quote.
 import type {State,Job} from './engine';
-export const DOCTRINES=['BALANCED','INFANTRY_GUARD','CAVALRY_WING','ARCHER_RANK','COMBINED_ARMS'] as const;
+export const DOCTRINES=['BALANCED','INFANTRY_GUARD','CAVALRY_WING','ARCHER_RANK','COMBINED_ARMS','ADAPTIVE'] as const;
 export type Doctrine=typeof DOCTRINES[number];
 export type TroopClass='INFANTRY'|'CAVALRY'|'ARCHER';
 export type DoctrineRow={type:string;count:number;attack:number;defense:number};
@@ -14,7 +14,7 @@ const favored:Partial<Record<Doctrine,{type:TroopClass;attack:number;defense:num
  CAVALRY_WING:{type:'CAVALRY',attack:20,defense:6},
  ARCHER_RANK:{type:'ARCHER',attack:16,defense:12}
 };
-export function doctrineCatalog(){return DOCTRINES.map(doctrine=>({doctrine,focus:favored[doctrine]?.type??null,attackMax:favored[doctrine]?.attack??(doctrine==='COMBINED_ARMS'?15:0),defenseMax:favored[doctrine]?.defense??(doctrine==='COMBINED_ARMS'?18:0)}));}
+export function doctrineCatalog(){return DOCTRINES.map(doctrine=>({doctrine,focus:favored[doctrine]?.type??null,attackMax:favored[doctrine]?.attack??(doctrine==='COMBINED_ARMS'?15:0),defenseMax:favored[doctrine]?.defense??(doctrine==='COMBINED_ARMS'?18:0),matchup:doctrine==='ADAPTIVE'}));}
 export function doctrineTerms(doctrine:Doctrine,rows:DoctrineRow[]){
  const counts={INFANTRY:0,CAVALRY:0,ARCHER:0};
  for(const r of rows)if(Object.hasOwn(counts,r.type))counts[r.type as TroopClass]+=r.count;
@@ -40,7 +40,7 @@ export function fortificationTerms(level:number,walls:number,fieldDefense:number
  return {level,wallBonus:Math.floor(walls*level*FORTIFICATION_RULES.wallPercentPerLevel/100),garrisonBonus:Math.floor(fieldDefense*level*FORTIFICATION_RULES.garrisonPercentPerLevel/100)};
 }
 export function doctrineBusy(s:State,slot:number){
- return [s.cityMarch,...(s.extraCityMarches??[]),s.rallyDuty,s.supportDuty,s.landDuty,s.wildlife?.active].some(d=>d?.slot===slot);
+ return [s.standingGarrison,s.cityMarch,...(s.extraCityMarches??[]),s.rallyDuty,s.supportDuty,s.landDuty,s.wildlife?.active].some(d=>d?.slot===slot);
 }
 export function fortificationQuote(s:State){
  const level=fortificationLevel(s),next=level+1,active=s.jobs.find(j=>j.kind==='FORTIFICATION')??null;
@@ -70,7 +70,7 @@ export function checkScoreBreakdown(b:unknown,score:number,mode:ScoreBreakdown['
  const x=b as ScoreBreakdown;
  if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).length!==9||x.mode!==mode||!validDoctrine(x.doctrine))throw Error('DOCTRINE_SCORE_INTEGRITY');
  for(const k of ['base','doctrineBonus','walls','fortificationLevel','fortificationBonus','scalePercent','score'] as const)if(!Number.isSafeInteger(x[k])||x[k]<0)throw Error('DOCTRINE_SCORE_INTEGRITY');
- if(x.fortificationLevel>10||x.doctrine==='BALANCED'&&x.doctrineBonus!==0||x.doctrineBonus>Math.floor(x.base*20/100)||x.scalePercent!==(mode==='SUPPORT'?80:mode==='RALLY_DEFENSE'?160:100)||(['ATTACK','SUPPORT'].includes(mode)&&(x.walls!==0||x.fortificationLevel!==0||x.fortificationBonus!==0))||x.fortificationLevel===0&&x.fortificationBonus!==0)throw Error('DOCTRINE_SCORE_INTEGRITY');
+ if(x.fortificationLevel>10||['BALANCED','ADAPTIVE'].includes(x.doctrine)&&x.doctrineBonus!==0||x.doctrineBonus>Math.floor(x.base*20/100)||x.scalePercent!==(mode==='SUPPORT'?80:mode==='RALLY_DEFENSE'?160:100)||(['ATTACK','SUPPORT'].includes(mode)&&(x.walls!==0||x.fortificationLevel!==0||x.fortificationBonus!==0))||x.fortificationLevel===0&&x.fortificationBonus!==0)throw Error('DOCTRINE_SCORE_INTEGRITY');
  if((mode==='CITY_DEFENSE'||mode==='RALLY_DEFENSE')&&x.fortificationBonus!==Math.floor(x.walls*x.fortificationLevel*FORTIFICATION_RULES.wallPercentPerLevel/100)+Math.floor((x.base+x.doctrineBonus)*x.fortificationLevel*FORTIFICATION_RULES.garrisonPercentPerLevel/100))throw Error('DOCTRINE_SCORE_INTEGRITY');
  if(x.score!==Math.max(mode==='SUPPORT'?1:0,Math.floor((x.base+x.doctrineBonus+x.walls+x.fortificationBonus)*x.scalePercent/100))||(allowHostSupport?x.score>score:x.score!==score))throw Error('DOCTRINE_SCORE_INTEGRITY');
 }

@@ -1,3 +1,4 @@
+import {profileFor,checkProfile,checkMatch,includesSide,type Profile,type MatchResult} from './matchup';
 import {checkScoreBreakdown,sameScoreBreakdown,type ScoreBreakdown} from './combatDoctrine';
 // Original fictional game: an allied reserve corps may reinforce one pending city/rally defense.
 // Troops remain owned by their sender. Only arrived reserves contribute at the battle deadline.
@@ -15,9 +16,9 @@ export const SUPPORT_ACTIONS=['SEND_REINFORCEMENT','RECALL_REINFORCEMENT','DISMI
 export const supportAction=(v:unknown)=>SUPPORT_ACTIONS.includes(v as typeof SUPPORT_ACTIONS[number]);
 export type BattleKind='CITY'|'RALLY';
 export type SupportOutcome='VICTORY'|'DEFEAT'|'LATE'|'RECALLED'|'DISMISSED'|'CANCELLED';
-export type SupportDuty={breakdown?:ScoreBreakdown;id:string;realm:string;tag:string;from:Point;to:Point;battleId:string;kind:BattleKind;slot:number;hero:number;units:WarUnits;score:number;speed:number;departAtMs:number;arriveAtMs:number;outboundBoosts?:TravelBoost[];returnStartedAtMs:number|null;returnAtMs:number|null;returnBoosts?:TravelBoost[];wounded:WarUnits;outcome:SupportOutcome|null};
+export type SupportDuty={profile?:Profile;breakdown?:ScoreBreakdown;id:string;realm:string;tag:string;from:Point;to:Point;battleId:string;kind:BattleKind;slot:number;hero:number;units:WarUnits;score:number;speed:number;departAtMs:number;arriveAtMs:number;outboundBoosts?:TravelBoost[];returnStartedAtMs:number|null;returnAtMs:number|null;returnBoosts?:TravelBoost[];wounded:WarUnits;outcome:SupportOutcome|null};
 export type SupportLink={id:string;battleId:string;kind:BattleKind;identity:string;from:Point;count:number;score:number;arriveAtMs:number};
-export type SupportReport={breakdown?:ScoreBreakdown;id:string;realm:string;tag:string;to:Point;battleId:string;kind:BattleKind;outcome:SupportOutcome;atMs:number;count:number;wounded:number;score:number};
+export type SupportReport={match?:MatchResult;breakdown?:ScoreBreakdown;id:string;realm:string;tag:string;to:Point;battleId:string;kind:BattleKind;outcome:SupportOutcome;atMs:number;count:number;wounded:number;score:number};
 export type SupportRecord={senderUid:string;hostUid:string;senderIdentity:string;hostIdentity:string;senderEpoch:string;hostEpoch:string;duty:SupportDuty};
 export type SupportIndex=Record<string,{sender:string;host:string}>;
 const fail=(x:string):never=>{throw Error('SUPPORT_'+x);};
@@ -64,7 +65,7 @@ export function dispatchSupport(source:State,host:State,record:Omit<SupportRecor
  const units={...getFormation(source,slot).units};
  for(const [k,n] of Object.entries(units)){if(source.troops[k].available<n)fail('RESERVATION_INTEGRITY');source.troops[k].available-=n;}
  for(const k of ['wheat','iron','gold'] as const)source.resources[k]-=q.cost[k];
- const duty:SupportDuty={id,realm:source.home!.realm,tag,from:xy(source.home!),to:xy(host.home!),battleId:q.battle.id,kind:q.battle.kind,slot,hero:q.hero,units,score:q.score,breakdown:scoreBreakdown(corpsTerms(source,slot,now,units,q.hero),'SUPPORT'),speed:q.speed,departAtMs:now,arriveAtMs:now+q.durationMs,returnStartedAtMs:null,returnAtMs:null,wounded:{},outcome:null};
+ const duty:SupportDuty={id,realm:source.home!.realm,tag,from:xy(source.home!),to:xy(host.home!),battleId:q.battle.id,kind:q.battle.kind,slot,hero:q.hero,units,score:q.score,profile:profileFor(corpsTerms(source,slot,now,units,q.hero),'SUPPORT'),breakdown:scoreBreakdown(corpsTerms(source,slot,now,units,q.hero),'SUPPORT'),speed:q.speed,departAtMs:now,arriveAtMs:now+q.durationMs,returnStartedAtMs:null,returnAtMs:null,wounded:{},outcome:null};
  const r:SupportRecord={...record,duty};source.supportDuty=structuredClone(duty);host.incomingSupports=[...supportLinks(host),supportLink(r)];return r;
 }
 const outbound=(t:SupportDuty)=>travelTimeline(t.departAtMs,t.departAtMs+marchDuration(t.from,t.to,t.speed),t.outboundBoosts,'OUTBOUND');
@@ -91,7 +92,7 @@ export function boostSupportReturn(r:SupportRecord,source:State,item:unknown,now
  const t=r.duty,timing=supportReturnTiming(t),q=spendBoost(source,timing.start,timing.baseEnd,t.returnBoosts,'RETURN',item,now);
  t.returnBoosts=q.steps;t.returnAtMs=q.endsAtMs;source.supportDuty=structuredClone(t);return q;
 }
-export function beginSupportReturn(r:SupportRecord,source:State,host:State,at:number,outcome:SupportOutcome,now:number){
+export function beginSupportReturn(r:SupportRecord,source:State,host:State,at:number,outcome:SupportOutcome,now:number,match?:MatchResult){
  verifySupportPair(r,source,host);const t=r.duty;
  if(at<t.departAtMs||at>now||t.outboundBoosts?.some(b=>b.atMs>at))fail('PAIR_INTEGRITY');
  if(['VICTORY','DEFEAT'].includes(outcome)&&t.arriveAtMs>at||outcome==='LATE'&&t.arriveAtMs<=at)fail('PAIR_INTEGRITY');
@@ -99,7 +100,7 @@ export function beginSupportReturn(r:SupportRecord,source:State,host:State,at:nu
  t.wounded=Object.fromEntries(Object.entries(t.units).map(([k,n])=>[k,Math.floor(n*rate/100)]).filter(([,n])=>Number(n)>0));
  t.returnStartedAtMs=at;t.outcome=outcome;t.returnAtMs=supportReturnTiming(t).baseEnd;
  source.supportDuty=structuredClone(t);
- source.supportReports=[...(source.supportReports??[]),{...(t.breakdown?{breakdown:t.breakdown}:{}),id:t.id,realm:t.realm,tag:t.tag,to:t.to,battleId:t.battleId,kind:t.kind,outcome,atMs:at,count:supportCount(t.units),wounded:supportCount(t.wounded),score:t.score}].slice(-SUPPORT_RULES.historyLimit);
+ source.supportReports=[...(source.supportReports??[]),{...(match?{match}:{}),...(t.breakdown?{breakdown:t.breakdown}:{}),id:t.id,realm:t.realm,tag:t.tag,to:t.to,battleId:t.battleId,kind:t.kind,outcome,atMs:at,count:supportCount(t.units),wounded:supportCount(t.wounded),score:t.score}].slice(-SUPPORT_RULES.historyLimit);
  const rest=supportLinks(host).filter(x=>x.id!==t.id);if(rest.length)host.incomingSupports=rest;else delete host.incomingSupports;
  returnSupport(source,now);
 }
@@ -112,8 +113,8 @@ const kinds=['CITY','RALLY'];
 const validUnits=(u:unknown,limit=10000)=>map(u)&&Object.entries(u).every(([k,n])=>/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k)&&int(n,1,limit));
 function checkDuty(raw:unknown):SupportDuty{
  const t=raw as SupportDuty;
- if(!exact(t,['id','realm','tag','from','to','battleId','kind','slot','hero','units','score','speed','departAtMs','arriveAtMs','returnStartedAtMs','returnAtMs','wounded','outcome',...(t?.breakdown!==undefined?['breakdown']:[]),...(t?.outboundBoosts!==undefined?['outboundBoosts']:[]),...(t?.returnBoosts!==undefined?['returnBoosts']:[])])||!validId(t.id)||!validId(t.battleId)||!validKingdom(t.realm)||!validTag(t.tag)||!point(t.from)||!point(t.to)||same(t.from,t.to)||distance(t.from,t.to)>SUPPORT_RULES.range||!kinds.includes(t.kind)||!int(t.slot,1,3)||!int(t.hero,1,10)||!validUnits(t.units)||!validUnits(t.wounded)||supportCount(t.units)<MARCH_RULES.minUnits||supportCount(t.units)>10000||!int(t.score,1)||![8,10,14].includes(t.speed)||!int(t.departAtMs)||outbound(t).end!==t.arriveAtMs)return fail('STATE_INTEGRITY');
- if(t.breakdown!==undefined)checkScoreBreakdown(t.breakdown,t.score,'SUPPORT');
+ if(!exact(t,['id','realm','tag','from','to','battleId','kind','slot','hero','units','score','speed','departAtMs','arriveAtMs','returnStartedAtMs','returnAtMs','wounded','outcome',...(t?.breakdown!==undefined?['breakdown']:[]),...(t?.profile!==undefined?['profile']:[]),...(t?.outboundBoosts!==undefined?['outboundBoosts']:[]),...(t?.returnBoosts!==undefined?['returnBoosts']:[])])||!validId(t.id)||!validId(t.battleId)||!validKingdom(t.realm)||!validTag(t.tag)||!point(t.from)||!point(t.to)||same(t.from,t.to)||distance(t.from,t.to)>SUPPORT_RULES.range||!kinds.includes(t.kind)||!int(t.slot,1,3)||!int(t.hero,1,10)||!validUnits(t.units)||!validUnits(t.wounded)||supportCount(t.units)<MARCH_RULES.minUnits||supportCount(t.units)>10000||!int(t.score,1)||![8,10,14].includes(t.speed)||!int(t.departAtMs)||outbound(t).end!==t.arriveAtMs)return fail('STATE_INTEGRITY');
+ if(t.breakdown!==undefined)checkScoreBreakdown(t.breakdown,t.score,'SUPPORT');if(t.profile!==undefined)checkProfile(t.profile,t.score,supportCount(t.units),t.units,t.breakdown?.doctrine,t.breakdown?Math.floor(t.breakdown.base*t.breakdown.scalePercent/100):t.score);
  if(t.returnAtMs===null){if(t.returnStartedAtMs!==null||t.outcome!==null||Object.keys(t.wounded).length||t.returnBoosts!==undefined)return fail('STATE_INTEGRITY');}
  else{
   if(t.outcome===null||!outcomes.includes(t.outcome)||!int(t.returnStartedAtMs,t.departAtMs)||t.outboundBoosts?.some(b=>b.atMs>t.returnStartedAtMs!)||['VICTORY','DEFEAT'].includes(t.outcome)&&t.returnStartedAtMs!<t.arriveAtMs||t.outcome==='LATE'&&t.returnStartedAtMs!>=t.arriveAtMs)return fail('STATE_INTEGRITY');
@@ -150,13 +151,13 @@ export function checkSupportState(s:State){
  const reports=s.supportReports??[];if(s.supportReports===null||!Array.isArray(reports)||reports.length>SUPPORT_RULES.historyLimit)fail('STATE_INTEGRITY');
  let last=0;const history=new Set<string>();
  for(const r of reports){
-  if(!exact(r,['id','realm','tag','to','battleId','kind','outcome','atMs','count','wounded','score',...(r?.breakdown!==undefined?['breakdown']:[])])||!validId(r.id)||history.has(r.id)||!validKingdom(r.realm)||!validTag(r.tag)||!point(r.to)||!validId(r.battleId)||!kinds.includes(r.kind)||!outcomes.includes(r.outcome)||!int(r.atMs,last)||!int(r.count,MARCH_RULES.minUnits,10000)||!int(r.wounded,0,r.count)||!['VICTORY','DEFEAT'].includes(r.outcome)&&r.wounded!==0||!int(r.score,1))fail('STATE_INTEGRITY');
-  if(r.breakdown!==undefined)checkScoreBreakdown(r.breakdown,r.score,'SUPPORT');history.add(r.id);last=r.atMs;
+  if(!exact(r,['id','realm','tag','to','battleId','kind','outcome','atMs','count','wounded','score',...(r?.breakdown!==undefined?['breakdown']:[]),...(r?.match!==undefined?['match']:[])])||!validId(r.id)||history.has(r.id)||!validKingdom(r.realm)||!validTag(r.tag)||!point(r.to)||!validId(r.battleId)||!kinds.includes(r.kind)||!outcomes.includes(r.outcome)||!int(r.atMs,last)||!int(r.count,MARCH_RULES.minUnits,10000)||!int(r.wounded,0,r.count)||!['VICTORY','DEFEAT'].includes(r.outcome)&&r.wounded!==0||!int(r.score,1))fail('STATE_INTEGRITY');
+  if(r.breakdown!==undefined)checkScoreBreakdown(r.breakdown,r.score,'SUPPORT');if(r.match!==undefined){if(!['VICTORY','DEFEAT'].includes(r.outcome))fail('STATE_INTEGRITY');checkMatch(r.match,r.match.attackRaw,r.match.defenseRaw,r.outcome==='DEFEAT');if(!r.match.defenders.some(d=>d.score===r.score))fail('STATE_INTEGRITY');}history.add(r.id);last=r.atMs;
  }
  const t=s.supportDuty;if(t===undefined)return;
  checkDuty(t);
  if(!s.home||s.home.realm!==t.realm||!same(s.home,t.from)||!s.heroes[String(t.hero)]?.unlocked||supportCount(t.units)>formationCapacity(s)||Object.keys(t.units).some(k=>!s.troops[k])||corpsTerms(s,0,0,t.units,0).speed!==t.speed||marchSlotBusy({...s,supportDuty:undefined},t.slot,t.hero)||cityDuties(s).some(x=>x.role==='ATTACKER')||s.rallyDuty?.role==='MEMBER')fail('STATE_INTEGRITY');
- if(t.returnAtMs===null?history.has(t.id):!reports.some(r=>r.id===t.id&&r.atMs===t.returnStartedAtMs&&r.outcome===t.outcome&&r.battleId===t.battleId&&r.realm===t.realm&&r.tag===t.tag&&r.kind===t.kind&&same(r.to,t.to)&&r.count===supportCount(t.units)&&r.wounded===supportCount(t.wounded)&&r.score===t.score&&sameScoreBreakdown(t.breakdown,r.breakdown)))fail('STATE_INTEGRITY');
+ if(t.returnAtMs===null?history.has(t.id):!reports.some(r=>r.id===t.id&&r.atMs===t.returnStartedAtMs&&r.outcome===t.outcome&&r.battleId===t.battleId&&r.realm===t.realm&&r.tag===t.tag&&r.kind===t.kind&&same(r.to,t.to)&&r.count===supportCount(t.units)&&r.wounded===supportCount(t.wounded)&&r.score===t.score&&(!r.match||includesSide(r.match.defenders,t.score,t.profile))&&sameScoreBreakdown(t.breakdown,r.breakdown)))fail('STATE_INTEGRITY');
 }
 export function supportView(s:State,now:number){
  const t=s.supportDuty,threat=threatened(s);

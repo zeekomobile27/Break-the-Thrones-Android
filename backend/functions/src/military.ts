@@ -25,14 +25,14 @@ function option(s:State,kind:Work,target:string,limit:number,stock:number,unit:{
  if(affordable===0)blockers.push('INSUFFICIENT_RESOURCES');
  return {limit,stock,affordable,max,costPerUnit:unit.cost,baseMsPerUnit:unit.durationMs,blockers,eligible:max>0};
 }
-type Ledger={available:number;wounded:number;training:number;healing:number;promoting:number;away:number};
-const zero=():Ledger=>({available:0,wounded:0,training:0,healing:0,promoting:0,away:0});
+type Ledger={stationed:number;available:number;wounded:number;training:number;healing:number;promoting:number;away:number};
+const zero=():Ledger=>({stationed:0,available:0,wounded:0,training:0,healing:0,promoting:0,away:0});
 const personnelJobs=new Set<Job['kind']>(['TRAIN','HEAL','PROMOTE']);
 export function militaryView(s:State,now:number){
  const capacity=camp(s,now),journeys=[...adventureState(s).active,...(trials(s).active?[trials(s).active!]:[]),...(frontier(s).active?[frontier(s).active!]:[]),...(s.wildlife?.active?[s.wildlife.active]:[]),...(s.landDuty?[s.landDuty]:[]),...cityDuties(s),...(s.rallyDuty?[s.rallyDuty]:[]),...(s.supportDuty?[s.supportDuty]:[])],totals=zero();
  const tiers=types.flatMap(troop=>Array.from({length:10},(_,i)=>{
   const tier=i+1,key=`${troop}:${tier}`,stack=s.troops[key],counts=zero();
-  counts.available=stack?.available??0;counts.wounded=stack?.wounded??0;
+  counts.available=stack?.available??0;counts.wounded=stack?.wounded??0;counts.stationed=s.standingGarrison?.units[key]??0;
   for(const j of s.jobs){
    if(j.kind==='TRAIN'&&j.target===key)counts.training+=j.amount;
    if(j.kind==='HEAL'&&j.target===key)counts.healing+=j.amount;
@@ -50,10 +50,10 @@ export function militaryView(s:State,now:number){
   });
   return {key,troop,...gate,stats,counts,train,heal,promotions};
  })).filter(r=>r.troop!=='SIEGE'||Object.values(r.counts).some(n=>n>0));
- const occupied=totals.available+totals.wounded+totals.healing+totals.promoting+totals.away,reserved=totals.training;
+ const occupied=totals.available+totals.wounded+totals.healing+totals.promoting+totals.away+totals.stationed,reserved=totals.training;
  if(occupied!==capacity.occupied||reserved!==capacity.reserved||!Number.isSafeInteger(occupied+reserved))throw Error('MILITARY_LEDGER_INTEGRITY');
  const formations=[1,2,3].map(slot=>{
-  const f=formationSummary(s,slot),away=journeys.some(j=>j.slot===slot),heroAway=f.hero>0&&journeys.some(j=>j.hero===f.hero);
+  const f=formationSummary(s,slot),away=journeys.some(j=>j.slot===slot)||s.standingGarrison?.slot===slot,heroAway=f.hero>0&&(journeys.some(j=>j.hero===f.hero)||s.standingGarrison?.hero===f.hero);
   const blockers:string[]=[];
   if(f.count===0)blockers.push('EMPTY_FORMATION');
   if(f.count>f.capacity)blockers.push('FORMATION_CAPACITY');
