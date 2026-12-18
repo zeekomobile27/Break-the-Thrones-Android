@@ -11,7 +11,9 @@ import {fundAction,checkFund,fundView,transitionFund,FUND_ACTIONS} from './seatF
 import {SEAT_RULES,seatAction,seatWeek,checkSeat,checkSeatTicket,seatView,supportSeat,claimSeat,steward,seatLandEligible,type SeatMembership} from './regionalSeats';
 import {landAction,LAND_ACTIONS,checkLandBoard,checkAllianceLand,landQuote,changeLand,protectedLand,parseTile,type LandBoard,type Plot} from './worldLand';
 import {wildAnchor,wildAnchorAt,WILD_LIMIT} from './wildlifeMap';
-import {checkWildLease,wildView,wildlife,wildlifeQuote,launchWild,resolveWild} from './wildlife';
+import {checkWildLease,wildView,wildlife,wildlifeQuote,launchWild,resolveWild,recordWildReward} from './wildlife';
+import {worldDeadline,worldDeadlineKey,checkWorldDeadline,retryWorldDeadline,WORLD_DEADLINE_BATCH,type WorldDeadline} from './worldDeadlines';
+import {expireDuty} from './landContests';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {KINGDOMS,FIRST_KINGDOM,validKingdom,residenceId,residence,chooseKingdom,moveBlockers,transferResidence,detachRegional,RELOCATION_COOLDOWN,type KingdomId} from './kingdoms';
 import {exchangeCommand,exchangeAccess,checkExchangeBoard,emptyExchangeBoard,liveOffers,viewOffer,postExchange,cancelExchange,acceptExchange,dayVolume,opposite,exchangeFee,EXCHANGE_LOTS,type ExchangeBoard} from './exchange';
@@ -80,6 +82,7 @@ export const syncState=onCall(options,async request=>{
   const auto=supportDefense?null:await automaticMarchPlan(tx,uid,state,now);if(auto)state=auto.state;
   const rally=supportDefense?null:await automaticRallyPlan(tx,uid,state,now);if(rally)state=rally.state;
   const rallyRepair=await repairLegacyRallyDeadline(tx,uid,state);
+  const wildAuto=await automaticWildPlan(tx,uid,state,now);if(wildAuto)state=wildAuto.state;
   const base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   await recordEnrolledPalace(tx,uid,now,plan,state);
   if(owner)tx.set(owner,{uid});
@@ -87,6 +90,7 @@ export const syncState=onCall(options,async request=>{
   if(auto)for(const w of auto.writes)commitMarchWrite(tx,w);
   if(rally)for(const w of rally.writes)commitMarchWrite(tx,w);
   if(rallyRepair)commitMarchWrite(tx,rallyRepair);
+  if(wildAuto)for(const w of wildAuto.writes)commitMarchWrite(tx,w);
   const oldSupport=doc.data()?.supportDuty;if(oldSupport?.returnAtMs!=null&&oldSupport.returnAtMs<=now&&state.supportDuty?.id!==oldSupport.id)tx.delete(supportReturnRef(oldSupport.id));
   const priorDuty=doc.data()?.rallyDuty;
   if(priorDuty?.returnAtMs!=null&&priorDuty.returnAtMs<=now&&state.rallyDuty?.id!==priorDuty.id)tx.delete(rallyDeadlineRef(rallyReturnKey(priorDuty.id,uid)));
@@ -113,6 +117,7 @@ async function execute(uid:string,data:Record<string,unknown>){
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   if(old.revision!==expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const settled=settle(old,now),before=reconcileRealm(base.ledger,base.member,settled);
+  if(wildPending(settled,now)&&action.type!=='FINISH_WILD')throw Error('WILD_SYNC_REQUIRED');
   if(dueMarches(settled,now).length)throw Error('MARCH_SYNC_REQUIRED');
   if(settled.rallyDuty?.returnAtMs===null&&settled.rallyDuty.arriveAtMs!==null&&now>=settled.rallyDuty.arriveAtMs)throw Error('RALLY_SYNC_REQUIRED');
   if(marchAction(action.type)||rallyAction(action.type)||supportAction(action.type)){
@@ -242,6 +247,7 @@ export const previewGameAction=onCall(options,async request=>{
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now);if(old.revision!==data.expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
+  if(wildPending(state,now)&&action.type!=='FINISH_WILD')throw Error('WILD_SYNC_REQUIRED');
   if(dueMarches(state,now).length)throw Error('MARCH_SYNC_REQUIRED');
   if(state.rallyDuty?.returnAtMs===null&&state.rallyDuty.arriveAtMs!==null&&now>=state.rallyDuty.arriveAtMs)throw Error('RALLY_SYNC_REQUIRED');
   if(marchAction(action.type)||rallyAction(action.type)||supportAction(action.type)){
@@ -684,7 +690,7 @@ export const getRoyalEvents=onCall(options,async request=>{
 // Normal city actions count elapsed work in the player's private active charter and make no extra DB reads.
 import {ALLIANCE_CHARTERS,CHARTER_PAGE_SIZE,CHARTER_ROUND_LIMIT,charterWeek,charterStart,charterKey,validCharterCursor,charterTemplate,membershipEpoch,checkRound,checkTicket,checkCharterActive,openCharter,enrollCharter,reportCharter,claimCharter,charterRoundView,parseCharterCommand,charterHonors,markCharterHonor,emptyPrestige,checkPrestige,prestigeCrossing,awardPrestige,prestigeView,type CharterPrestige,type CharterRound,type CharterTicket,type CharterCommand} from './allianceCharters';
 import {freshActivities} from './activities';
-import {grantGift} from './engine';
+import {grantGift,grantBoundedResources} from './engine';
 function charterRef(tag:string,week:number){return allianceRef(tag).collection('charters').doc(charterKey(week));}
 function charterTickets(uid:string){return currentRealm()===FIRST_KINGDOM?stateRef(uid).collection('charterTickets'):stateRef(uid).collection('kingdomCharters').doc(currentRealm()).collection('tickets');}
 function charterTicketRef(uid:string,week:number){return charterTickets(uid).doc(charterKey(week));}
@@ -987,7 +993,7 @@ export const royalCourtAction=onCall(options,async request=>{
 });
 
 // World ownership and wildlife share the same realm transaction as the player and castle cell.
-function worldFieldAction(a:Action){return landAction(a.type)||['START_WILD','FINISH_WILD','CANCEL_WILD'].includes(a.type);}
+function worldFieldAction(a:Action){return landAction(a.type)||['START_WILD_AUTO','START_WILD','FINISH_WILD','CANCEL_WILD'].includes(a.type);}
 function requireVisibleResource(a:Action){if((a.type==='EXPLORE'||a.type==='EXPLORE_CARAVAN')&&!visibleResource(a.nodeId))throw Error('WORLD_RESOURCE_RETIRED');}
 function landRef(cx:number,cy:number,realm=currentRealm()){return realmDoc(realm).collection('chunks').doc(chunkKey(cx,cy)).collection('land').doc('board');}
 async function readLand(tx:Transaction,cx:number,cy:number,realm=currentRealm()){const ref=landRef(cx,cy,realm),d=await tx.get(ref);return {ref,board:checkLandBoard(d.data(),cx,cy)};}
@@ -1011,7 +1017,7 @@ async function fieldTile(tx:Transaction,uid:string,s:State,p:Point,now:number){
 }
 async function planFieldAction(tx:Transaction,uid:string,settled:State,a:Action,id:string,now:number,rev:number){
  const p={x:a.x as number,y:a.y as number},state=structuredClone(settled),prior={...state.resources};
- const ctx=await fieldTile(tx,uid,state,p,now),writes:{ref:DocumentReference;value:DocumentData}[]=[];
+ const ctx=await fieldTile(tx,uid,state,p,now),writes:MarchWrite[]=[];
  let view:object;
  if(landAction(a.type)){
   if(ctx.member&&await readContestLock(tx,ctx.member.tag))throw Error('LAND_CONTEST_LOCKED');
@@ -1031,15 +1037,20 @@ async function planFieldAction(tx:Transaction,uid:string,settled:State,a:Action,
  }else{
   if(!ctx.anchor||!ctx.lease)throw Error('WILD_INVALID_SITE');
   const owner=allianceIdentity(uid);
-  if(a.type==='START_WILD'){
+  if(a.type==='START_WILD'||a.type==='START_WILD_AUTO'){
    if(a.spawnRevision!==ctx.lease.revision)throw new HttpsError('aborted','WILD_REVISION_CONFLICT');
-   const result=launchWild(state,p,ctx.lease,owner,id,a.slot as number,now,ctx.cell.exists);
+   const automatic=a.type==='START_WILD_AUTO';
+   const result=launchWild(state,p,ctx.lease,owner,id,a.slot as number,now,ctx.cell.exists,automatic);
+   if(automatic)writes.push(worldDeadlineWrite(worldDeadline(currentRealm(),'WILD',p,id,uid,result.active.readyAtMs)));
    writes.push({ref:wildRef(p),value:result.lease});view={type:a.type,encounter:result.active,site:wildView(p,result.lease,now,owner)};
   }else{
+   const trip=state.wildlife?.active,automatic=trip?.autoVersion===1;
    const result=resolveWild(state,p,ctx.lease,owner,a.jobId as string,now,a.type==='CANCEL_WILD');
-   if(result.reward)grantGift(state,{resources:result.reward,items:{}});
+   let reward:State['resources']|null=result.reward;
+   if(reward){if(automatic){reward=grantBoundedResources(state,reward);recordWildReward(state,reward);}else grantGift(state,{resources:reward,items:{}});}
    if(result.changed)writes.push({ref:wildRef(p),value:result.lease});
-   view={type:a.type,site:wildView(p,result.lease,now,owner),reward:result.reward};
+   if(automatic)writes.push({ref:worldDeadlineRef(worldDeadlineKey(currentRealm(),'WILD',p,trip!.id,uid)),value:null});
+   view={type:a.type,site:wildView(p,result.lease,now,owner),reward};
   }
  }
  state.revision=rev+1;recordTreasury(state,prior,id,a.type,tileKey(p.x,p.y),now);assertPlayerIntegrity(state);
@@ -1196,18 +1207,28 @@ async function planContestAction(tx:Transaction,uid:string,settled:State,a:Actio
   const mark=index.board.items[key];if(!mark||mark.id!==old.id||mark.challenger!==old.challenger||mark.holder!==old.holder||mark.endsAtMs!==old.endsAtMs)throw Error('CONTEST_INDEX_INTEGRITY');
   if(a.type==='JOIN_LAND_CONTEST')next=joinContest(state,old,ctx.member?.tag??null,actor,a.slot as number,now);
   else{
-   const result=resolveContest(old,challenger,holder,ctx.land.board,now);next=result.contest;
-   const archive=realmRef().collection('landContestArchive').doc(next.id);
-   const historyRef=contestHistoryRef(p),[archiveDoc,historyDoc]=await Promise.all([tx.get(archive),tx.get(historyRef)]);
-   if(archiveDoc.exists)throw Error('CONTEST_ARCHIVE_INTEGRITY');
-   writes.push({ref:historyRef,value:appendContestHistory(checkContestHistory(historyDoc.data()),next)});
-   writes.push({ref:archive,value:next},{ref:contestLockRef(next.challenger),value:null},{ref:contestLockRef(next.holder),value:null},{ref:index.ref,value:indexTransition(index.board,next,false)});
-   if(result.changed)writes.push({ref:ctx.land.ref,value:result.board},{ref:allianceLandRef(next.challenger),value:result.challenger},{ref:allianceLandRef(next.holder),value:result.holder});
+   const settlement=await contestSettlementWrites(tx,old,challenger,holder,ctx.land,index,now);
+   next=settlement.contest;writes.push(...settlement.writes);
   }
  }
  writes.push({ref,value:next});
+ if(a.type==='OPEN_LAND_CONTEST')writes.push(worldDeadlineWrite(worldDeadline(currentRealm(),'CONTEST',p,next.id,null,next.endsAtMs)));
+ if(a.type==='OPEN_LAND_CONTEST'||a.type==='JOIN_LAND_CONTEST')writes.push(worldDeadlineWrite(worldDeadline(currentRealm(),'DUTY',p,next.id,uid,next.endsAtMs)));
  state.revision=rev+1;recordTreasury(state,prior,id,a.type,key,now);assertPlayerIntegrity(state);
  return {state,writes,view:{type:a.type,contest:contestView(next,now,actor),duty:state.landDuty??null}};
+}
+
+async function contestSettlementWrites(tx:Transaction,old:Contest,challenger:ReturnType<typeof checkAllianceLand>,holder:ReturnType<typeof checkAllianceLand>,land:Awaited<ReturnType<typeof readLand>>,index:Awaited<ReturnType<typeof readContestIndex>>,now:number){
+ if(now<old.endsAtMs)throw Error('CONTEST_NOT_READY');
+ const mark=index.board.items[tileKey(old.x,old.y)];
+ if(!mark||mark.id!==old.id||mark.challenger!==old.challenger||mark.holder!==old.holder||mark.endsAtMs!==old.endsAtMs)throw Error('CONTEST_INDEX_INTEGRITY');
+ const result=resolveContest(old,challenger,holder,land.board,old.endsAtMs),next=result.contest;
+ const archive=realmRef().collection('landContestArchive').doc(next.id),historyRef=contestHistoryRef(old);
+ const [archiveDoc,historyDoc]=await Promise.all([tx.get(archive),tx.get(historyRef)]);
+ if(archiveDoc.exists)throw Error('CONTEST_ARCHIVE_INTEGRITY');
+ const writes:MarchWrite[]=[{ref:historyRef,value:appendContestHistory(checkContestHistory(historyDoc.data()),next)},{ref:archive,value:next},{ref:contestLockRef(next.challenger),value:null},{ref:contestLockRef(next.holder),value:null},{ref:index.ref,value:indexTransition(index.board,next,false)},{ref:worldDeadlineRef(worldDeadlineKey(currentRealm(),'CONTEST',old,old.id,null)),value:null}];
+ if(result.changed)writes.push({ref:land.ref,value:result.board},{ref:allianceLandRef(next.challenger),value:result.challenger},{ref:allianceLandRef(next.holder),value:result.holder});
+ return {contest:next,writes};
 }
 
 // Inter-alliance agreements are canonical per kingdom and always bilateral.
@@ -1790,3 +1811,103 @@ async function runWarDeadlineBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
  const support=await runSupportReturnBatch(realm,limit);return {city,rally,support};
 }
 export const internalWarMaintenance={runRallyDeadlineBatch,runWarDeadlineBatch,runSupportReturnBatch};
+
+// All realm work is generated by accepted game operations, never a client-provided task.
+function worldDeadlineRef(id:string){return realmRef().collection('worldDeadlines').doc(id);}
+function worldDeadlineWrite(t:WorldDeadline):MarchWrite{return {ref:worldDeadlineRef(t.id),value:t};}
+function wildPending(s:State,now:number){return s.wildlife?.active?.autoVersion===1&&s.wildlife.active.readyAtMs<=now;}
+async function automaticWildPlan(tx:Transaction,uid:string,source:State,now:number){
+ const trip=source.wildlife?.active;if(!trip||trip.autoVersion!==1||now<trip.readyAtMs)return null;
+ const state=structuredClone(source),ref=wildRef(trip),taskId=worldDeadlineKey(currentRealm(),'WILD',trip,trip.id,uid),taskRef=worldDeadlineRef(taskId);
+ const [leaseDoc,task,home]=await Promise.all([tx.get(ref),tx.get(taskRef),tx.get(cityCell(state.home!))]);
+ checkHomeCell(state.home!,home.data());
+ if(task.exists){const t=checkWorldDeadline(task.data(),taskId,currentRealm());if(t.dueAtMs!==trip.readyAtMs)throw Error('WORLD_DEADLINE_INTEGRITY');}
+ const result=resolveWild(state,{x:trip.x,y:trip.y},checkWildLease(leaseDoc.data(),trip),allianceIdentity(uid),trip.id,now,false);
+ if(!result.changed||!result.reward)throw Error('WORLD_DEADLINE_INTEGRITY');
+ const before={...state.resources};const reward=grantBoundedResources(state,result.reward);recordWildReward(state,reward);
+ recordTreasury(state,before,trip.id,'COMPLETE_WILD_AUTO',tileKey(trip.x,trip.y),Math.max(now,state.production.atMs));state.revision++;assertPlayerIntegrity(state);
+ return {state,reward,writes:[{ref,value:result.lease},{ref:taskRef,value:null}] as MarchWrite[]};
+}
+async function readDeadlineContest(tx:Transaction,t:WorldDeadline){
+ const current=checkContest((await tx.get(contestRef(t))).data(),t);
+ if(current?.id===t.eventId){if(current.endsAtMs!==t.dueAtMs)throw Error('WORLD_DEADLINE_INTEGRITY');return current;}
+ const archived=checkContest((await tx.get(realmRef().collection('landContestArchive').doc(t.eventId))).data(),t);
+ if(!archived||archived.id!==t.eventId||archived.endsAtMs!==t.dueAtMs||archived.resolvedAtMs===null)throw Error('WORLD_DEADLINE_INTEGRITY');
+ return archived;
+}
+async function processWorldDeadline(tx:Transaction,t:WorldDeadline,now:number){
+ const ref=worldDeadlineRef(t.id);
+ if(t.kind==='CONTEST'){
+  const contest=await readDeadlineContest(tx,t);
+  if(contest.resolvedAtMs!==null){tx.delete(ref);return 'skipped' as const;}
+  const cx=Math.floor(t.x/32),cy=Math.floor(t.y/32),[land,index]=await Promise.all([readLand(tx,cx,cy),readContestIndex(tx,cx,cy)]);
+  const {challenger,holder}=await activeContestContext(tx,contest,land.board.plots[tileKey(t.x,t.y)]??null);
+  const result=await contestSettlementWrites(tx,contest,challenger,holder,land,index,now);
+  for(const w of result.writes)commitMarchWrite(tx,w);
+  tx.set(contestRef(t),result.contest);return 'contests' as const;
+ }
+ const uid=t.uid!,raw=await tx.get(stateRef(uid));
+ if(requiresSync(raw))throw Error('WORLD_DEADLINE_INTEGRITY');
+ const actualRealm=residenceId(raw.data() as State),actor=allianceIdentity(uid);
+ if(t.kind==='WILD'){
+  const trip=raw.data()?.wildlife?.active,lease=checkWildLease((await tx.get(wildRef(t))).data(),t);
+  if(trip?.id!==t.eventId||trip.realm!==t.realm){
+   // A stale job can never award or clear another encounter.
+   if(lease.owner===actor&&lease.operation===t.eventId)throw Error('WORLD_DEADLINE_INTEGRITY');
+   tx.delete(ref);return 'skipped' as const;
+  }
+  if(actualRealm!==t.realm||trip.x!==t.x||trip.y!==t.y||trip.autoVersion!==1||trip.readyAtMs!==t.dueAtMs)throw Error('WORLD_DEADLINE_INTEGRITY');
+  const result=await automaticWildPlan(tx,uid,readPlayer(raw,now),now);if(!result)throw Error('WORLD_DEADLINE_INTEGRITY');
+  for(const w of result.writes)commitMarchWrite(tx,w);
+  tx.set(stateRef(uid),result.state);return 'wildlife' as const;
+ }
+ const contest=await readDeadlineContest(tx,t),entry=contest.entries[actor],d=raw.data()?.landDuty;
+ if(!entry)throw Error('WORLD_DEADLINE_INTEGRITY');
+ if(d?.id!==t.eventId){tx.delete(ref);return 'skipped' as const;}
+ if(actualRealm!==t.realm)throw Error('WORLD_DEADLINE_INTEGRITY');
+ const state=structuredClone(readPlayer(raw,now)),duty=state.landDuty!;
+ if(duty.x!==t.x||duty.y!==t.y||duty.realm!==t.realm||duty.endsAtMs!==t.dueAtMs||duty.side!==entry.side||duty.score!==entry.score||duty.startedAtMs!==entry.atMs||Object.values(duty.units).reduce((n,v)=>n+v,0)!==entry.units||duty.tag!==(entry.side==='CHALLENGER'?contest.challenger:contest.holder))throw Error('WORLD_DEADLINE_INTEGRITY');
+ if(!expireDuty(state,now))throw Error('WORLD_DEADLINE_INTEGRITY');
+ state.revision++;assertPlayerIntegrity(state);tx.set(stateRef(uid),state);tx.delete(ref);return 'returns' as const;
+}
+async function runWorldDeadlineBatch(realm:KingdomId,limit=WORLD_DEADLINE_BATCH){
+ guard({uid:'internal-world-deadline-worker'});
+ if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>WORLD_DEADLINE_BATCH)throw Error('WORLD_DEADLINE_INVALID_BATCH');
+ const now=Date.now(),page=await realmDoc(realm).collection('worldDeadlines').orderBy('runAtMs').limit(limit).get();
+ const result={examined:0,wildlife:0,contests:0,returns:0,skipped:0,failed:0,deferred:0,quarantined:0};
+ for(const item of page.docs){
+  const original=item.data();if(typeof original?.runAtMs==='number'&&original.runAtMs>now)break;result.examined++;
+  try{
+   const outcome=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+    const doc=await tx.get(worldDeadlineRef(item.id));if(!doc.exists)return 'skipped' as const;
+    const task=checkWorldDeadline(doc.data(),item.id,realm);if(task.runAtMs>now||task.dueAtMs>now)return 'skipped' as const;
+    return processWorldDeadline(tx,task,now);
+   }));result[outcome]++;
+  }catch(e){
+   result.failed++;const reason=e instanceof Error?e.message.slice(0,160):'UNKNOWN';
+   console.error('WORLD_DEADLINE_RETRY',item.id,reason);
+   try{
+    const kind=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+     const ref=worldDeadlineRef(item.id),doc=await tx.get(ref);
+     if(!doc.exists||JSON.stringify(doc.data())!==JSON.stringify(original))return null;
+     let task:WorldDeadline;try{task=checkWorldDeadline(doc.data(),item.id,realm);}catch{
+      tx.set(realmRef().collection('worldDeadlineFailures').doc(item.id),{task:doc.data(),failedAtMs:now,reason});tx.delete(ref);return 'quarantined' as const;
+     }
+     tx.set(ref,retryWorldDeadline(task,now));return 'deferred' as const;
+    }));if(kind)result[kind]++;
+   }catch(e){console.error('WORLD_DEADLINE_BACKOFF_FAILED',item.id,e instanceof Error?e.message:'UNKNOWN');}
+  }
+ }
+ return result;
+}
+export const internalWorldMaintenance={runWorldDeadlineBatch};
+
+async function runRealmMaintenanceCycle(limit=WORLD_DEADLINE_BATCH){
+ guard({uid:'internal-realm-maintenance'});
+ if(!Number.isSafeInteger(limit)||limit<1||limit>WORLD_DEADLINE_BATCH)throw Error('WORLD_DEADLINE_INVALID_BATCH');
+ const realms=[];for(const k of KINGDOMS){
+  const war=await runWarDeadlineBatch(k.id,limit),world=await runWorldDeadlineBatch(k.id,limit);realms.push({realm:k.id,war,world});
+ }
+ return {serverTimeMs:Date.now(),realms};
+}
+export const internalRealmMaintenance={runRealmMaintenanceCycle};
