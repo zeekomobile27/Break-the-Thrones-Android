@@ -74,7 +74,8 @@
     "check:march-boost": "npm run check:city-fleet && node scripts/check-march-boost61.cjs",
     "check:rally-deadlines": "npm run check:march-boost && node scripts/check-rally-deadlines62.cjs",
     "check:reinforcements": "npm run check:rally-deadlines && node scripts/check-reinforcements63.cjs",
-    "check:doctrine": "npm run check:reinforcements && node scripts/check-doctrine64.cjs"
+    "check:doctrine": "npm run check:reinforcements && node scripts/check-doctrine64.cjs",
+    "check:garrison": "npm run check:doctrine && node scripts/check-garrison65.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
