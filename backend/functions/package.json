@@ -72,7 +72,8 @@
     "check:rallies": "npm run check:city-march && node scripts/check-rallies59.cjs",
     "check:city-fleet": "npm run check:rallies && node scripts/check-city-fleet60.cjs",
     "check:march-boost": "npm run check:city-fleet && node scripts/check-march-boost61.cjs",
-    "check:rally-deadlines": "npm run check:march-boost && node scripts/check-rally-deadlines62.cjs"
+    "check:rally-deadlines": "npm run check:march-boost && node scripts/check-rally-deadlines62.cjs",
+    "check:reinforcements": "npm run check:rally-deadlines && node scripts/check-reinforcements63.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
