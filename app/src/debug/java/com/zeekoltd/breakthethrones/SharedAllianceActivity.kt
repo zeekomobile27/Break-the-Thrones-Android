@@ -1196,7 +1196,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         "RALLY_CASTLE_REQUIRED" -> t("يتطلب مستوى قلعة 8","Castle level 8 required")
         "RALLY_RANGE" -> t("الموقع خارج نطاق الحشد","Target beyond rally range")
         "RALLY_LAUNCH_NOT_READY" -> t("يلزم فيلقان على الأقل ومرور دقيقتين قبل الإطلاق","Two corps and two minutes required before launch")
-        "RALLY_ASSEMBLY_CLOSED","RALLY_REVISION_CONFLICT","RALLY_SYNC_REQUIRED" -> t("تغيرت مرحلة الحشد. حدّث المجلس","Rally phase changed. Refresh the board")
+        "RALLY_ASSEMBLY_CLOSED","RALLY_REVISION_CONFLICT","RALLY_SYNC_REQUIRED","RALLY_RECALL_NOT_READY" -> t("تغيرت مرحلة الحشد. حدّث المجلس","Rally phase changed. Refresh the board")
         "RALLY_MEMBERSHIP_LOCKED" -> t("تنتهي المشاركة في الحشد قبل مغادرة التحالف","Finish the rally commitment before leaving the alliance")
         "RALLY_ALREADY_JOINED" -> t("لا يمكن الانضمام مجددًا للحشد نفسه","Cannot rejoin this rally")
         else -> t("تعذر اعتماد الحشد. حدّث الحالة وتحقق من الشروط","Rally unavailable. Check requirements and refresh")
@@ -1207,6 +1207,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         "CANCELLED" -> t("إلغاء الحشد","Cancelled")
         "LEFT" -> t("مغادرة الحشد","Left rally")
         "EXPIRED" -> t("انتهاء التجمع","Assembly expired")
+        "RECALLED" -> t("استدعاء قبل المواجهة","Recalled before combat")
         else -> t("مغلق","Closed")
     }
     private fun marchBoostButton(parent:LinearLayout,active:JSONObject,actionType:String,idKey:String,phase:String) {
@@ -1259,6 +1260,9 @@ class SharedAllianceActivity : AppCompatActivity() {
             fun action(type:String)=forceAction(type,"rallyId" to r.getString("id"),"rallyRevision" to r.getLong("revision"))
             if (phase=="MARCHING" && r.optBoolean("captainMe") && active!=null && active.optString("id")==r.optString("id")) {
                 marchBoostButton(c,active,"BOOST_RALLY_MARCH","rallyId","OUTBOUND")
+                if (r.optBoolean("canRecall") && serverNow()<deadline) {
+                    button(c,t("استدعاء الحشد","Recall rally")){quote(action("RECALL_RALLY"),t("استدعاء جميع الفيالق","Recall all corps"))}
+                }
             }
             if (phase=="ASSEMBLY" && serverNow()<deadline) {
                 if (r.optBoolean("captainMe")) {
@@ -1776,6 +1780,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 val deadline=if (m.isNull("returnAtMs")) m.getLong("arriveAtMs") else m.getLong("returnAtMs")
                 "\n"+t("موعد الوصول أو العودة","Arrival or return")+" • "+utc(deadline)+"\n"+t("تُحجز القوات حتى العودة. لا تُسترد مؤونة المسير عند الاستدعاء.","Troops stay reserved until return. March supplies are not refunded on recall.")
             } ?: ""
+            val recallDetail=if (action.optString("type")=="RECALL_RALLY") "\n"+t("تعود جميع الفيالق وفق مسافاتها الفعلية، دون إصابات أو استرداد المؤونة. تُلغى المواجهة ويبقى الجنود محجوزين حتى العودة.","All corps return according to distance travelled, without wounds or supply refunds. Combat is cancelled; troops remain reserved until return.") else ""
             val boostDetail=field?.optJSONObject("boost")?.let { b ->
                 "\n"+t("الوقت الموفر","Time saved")+" • "+duration(b.getLong("savedMs"))+"\n"+t("الموعد الجديد","New arrival or return")+" • "+utc(b.getLong("endsAtMs"))+"\n"+t("لا تتغير نتيجة المعركة أو فترة الحماية بسبب التسريع.","Acceleration does not change battle results or the cooldown.")
             } ?: ""
@@ -1795,7 +1800,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 "CANCEL_BANNER_TRIAL"->t("\nتعود الوحدات دون مكافأة ولا تُسترد مؤونة التحدي.","\nUnits return; no reward or supply refund.")
                 else->""
             }
-            confirm(title, amounts(cost) + time + cargo + fieldDetail + contestDetail + marchDetail + boostDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
+            confirm(title, amounts(cost) + time + cargo + fieldDetail + contestDetail + marchDetail + boostDetail + recallDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
         }
     }
     private fun history() {

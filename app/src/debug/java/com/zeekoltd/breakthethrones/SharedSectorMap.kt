@@ -70,7 +70,7 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
                     val arrival=rally.getLong("arriveAtMs")
                     val returnEnd=if (rally.isNull("returnAtMs")) null else rally.getLong("returnAtMs")
                     val movement=rally.optJSONObject("movement")
-                    CityMarchMark(WorldPoint(from.getInt("x").toFloat(),from.getInt("y").toFloat()),WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()),rally.getLong("departAtMs"),arrival,arrival.takeIf{ returnEnd!=null },returnEnd,false,rally.optInt("slot"),movement?.optLong("atMs"),movement?.optInt("progressPpm"),true)
+                    CityMarchMark(WorldPoint(from.getInt("x").toFloat(),from.getInt("y").toFloat()),WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()),rally.getLong("departAtMs"),arrival,rally.optLong("returnStartedAtMs",arrival).takeIf{ returnEnd!=null },returnEnd,false,rally.optInt("slot"),movement?.optLong("atMs"),movement?.optInt("progressPpm"),true)
                 } else null
                 setCityMarches(cityMarks+listOfNotNull(rallyMark))
 
