@@ -30,7 +30,7 @@ export class IntegrityError extends Error {
 const limit=1_000_000_000_000;
 const integer=(v:unknown,min=0,max=Number.MAX_SAFE_INTEGER):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max;
 const map=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
-const kinds=new Set<Job['kind']>(['FORTIFICATION','HAZM','BUILD','TRAIN','PROMOTE','HEAL','HERO','WEAPON','RESEARCH','EXPLORE','ROYAL_JOURNEY','ACADEMY','CIVIC_DELIVERY','HERITAGE','BANNER_TRIAL','LOGISTICS','FRONTIER']);
+const kinds=new Set<Job['kind']>(['FORTIFICATION_REPAIR','FORTIFICATION','HAZM','BUILD','TRAIN','PROMOTE','HEAL','HERO','WEAPON','RESEARCH','EXPLORE','ROYAL_JOURNEY','ACADEMY','CIVIC_DELIVERY','HERITAGE','BANNER_TRIAL','LOGISTICS','FRONTIER']);
 function requireField(ok:unknown,field:string):asserts ok {if(!ok)throw new IntegrityError(field);}
 function amounts(v:unknown,max:number,field:string){requireField(map(v),field);for(const key of ['wheat','iron','gold'])requireField(integer(v[key],0,max),field+'.'+key);}
 function troopKey(v:string){const [kind,tier,...rest]=v.split(':');return !rest.length&&has(TROOPS,kind)&&/^(?:[1-9]|10)$/.test(tier??'');}

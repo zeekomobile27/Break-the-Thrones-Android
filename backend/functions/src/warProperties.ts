@@ -1,4 +1,4 @@
-import {doctrineOf,doctrineTerms,fortificationLevel,fortificationTerms,fortificationQuote,doctrineBusy,doctrineCatalog} from './combatDoctrine';
+import {doctrineOf,doctrineTerms,fortificationLevel,fortificationCondition,fortificationTerms,fortificationQuote,doctrineBusy,doctrineCatalog} from './combatDoctrine';
 // Original game statistics. Formation hero/equipment are resolved independently of the city's displayed hero.
 import type {State} from './engine';
 import type {Troop} from './catalog';
@@ -19,7 +19,7 @@ export function corpsTerms(s:State,slot:number,now:number,units:WarUnits=getForm
  const baseWalls=s.buildings.CASTLE*60+s.buildings.ROYAL_CAMP*20;
  const doctrine=doctrineTerms(doctrineOf(s,slot),rows),attackBase=total.attack+Math.floor(total.health/10)+heroAttack,defenseBase=total.defense+Math.floor(total.health/10)+heroDefense;
  const fieldDefenseScore=defenseBase+doctrine.defenseBonus;
- const fortification=fortificationTerms(fortificationLevel(s),baseWalls,fieldDefenseScore);
+ const fortification=fortificationTerms(fortificationLevel(s),baseWalls,fieldDefenseScore,fortificationCondition(s));
  const walls=baseWalls+fortification.wallBonus;
  return {slot,hero,weapon,heroStats:h,capacity:formationCapacity(s),rows,...total,speed:rows.length?total.speed:0,attackScore:attackBase+doctrine.attackBonus,defenseScore:fieldDefenseScore+walls+fortification.garrisonBonus,attackBase,defenseBase,fieldDefenseScore,baseWalls,walls,doctrine,fortification,propertySources:m.sources.filter(x=>['INFANTRY','CAVALRY','ARCHER'].includes(x.property)),propertyTotals:{INFANTRY:m.totals.INFANTRY,CAVALRY:m.totals.CAVALRY,ARCHER:m.totals.ARCHER}};
 }
@@ -32,5 +32,5 @@ export function scoreBreakdown(t:ReturnType<typeof corpsTerms>,mode:import('./co
  const defending=mode==='CITY_DEFENSE'||mode==='RALLY_DEFENSE',attack=mode==='ATTACK',scalePercent=mode==='SUPPORT'?80:mode==='RALLY_DEFENSE'?160:100;
  const base=attack?t.attackBase:t.defenseBase,doctrineBonus=attack?t.doctrine.attackBonus:t.doctrine.defenseBonus;
  const walls=defending?t.baseWalls:0,fortificationLevel=defending?t.fortification.level:0,fortificationBonus=defending?t.fortification.wallBonus+t.fortification.garrisonBonus:0;
- return {mode,doctrine:t.doctrine.doctrine,base,doctrineBonus,walls,fortificationLevel,fortificationBonus,scalePercent,score:Math.max(mode==='SUPPORT'?1:0,Math.floor((base+doctrineBonus+walls+fortificationBonus)*scalePercent/100))};
+ return {mode,doctrine:t.doctrine.doctrine,base,doctrineBonus,walls,fortificationLevel,...(defending?{fortificationCondition:t.fortification.condition}:{}),fortificationBonus,scalePercent,score:Math.max(mode==='SUPPORT'?1:0,Math.floor((base+doctrineBonus+walls+fortificationBonus)*scalePercent/100))};
 }

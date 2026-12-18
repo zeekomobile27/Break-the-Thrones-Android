@@ -1,6 +1,6 @@
 import {profileFor,checkProfile,resolveMatch,checkMatch,includesSide,type Profile,type MatchResult} from './matchup';
 import {stationedBusy,reserveDefense,restoreStanding,checkStandingDuty,garrisonView} from './garrison';
-import {checkScoreBreakdown,sameScoreBreakdown,type ScoreBreakdown} from './combatDoctrine';
+import {checkScoreBreakdown,sameScoreBreakdown,wearFortification,checkFortWear,type FortWear,type ScoreBreakdown} from './combatDoctrine';
 import {supportBusy} from './reinforcements';
 import {travelTimeline,boostOptions,spendBoost,sameBoosts,type TravelBoost,type TravelPhase} from './marchBoosts';
 import {rallyBusy} from './rallies';
@@ -22,7 +22,7 @@ export const marchAction=(type:unknown)=>MARCH_ACTIONS.includes(type as typeof M
 type Units=Record<string,number>;
 type Outcome='VICTORY'|'DEFEAT'|'RECALLED';
 export type MarchDuty={profile?:Profile;standingSince?:number;breakdown?:ScoreBreakdown;id:string;realm:string;role:'ATTACKER'|'DEFENDER';from:Point;to:Point;slot:number;hero:number;units:Units;score:number;speed?:number;outboundBoosts?:TravelBoost[];returnBoosts?:TravelBoost[];departAtMs:number;arriveAtMs:number;returnAtMs:number|null;wounded:Units};
-export type BattleReport={match?:MatchResult;breakdown?:ScoreBreakdown;id:string;realm:string;role:MarchDuty['role'];from:Point;to:Point;outcome:Outcome;atMs:number;ownScore:number;otherScore:number;wounded:number;units:number};
+export type BattleReport={fortWear?:FortWear;match?:MatchResult;breakdown?:ScoreBreakdown;id:string;realm:string;role:MarchDuty['role'];from:Point;to:Point;outcome:Outcome;atMs:number;ownScore:number;otherScore:number;wounded:number;units:number};
 export type MarchRecord={id:string;realm:string;attackerUid:string;defenderUid:string;from:Point;to:Point;speed?:number;outboundBoosts?:TravelBoost[];returnBoosts?:TravelBoost[];departAtMs:number;arriveAtMs:number;closedAtMs:number|null;resolution:'BATTLE'|'RECALLED'|null};
 const fail=(x:string):never=>{throw Error('MARCH_'+x);};
 const int=(x:unknown,min=0,max=Number.MAX_SAFE_INTEGER):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=min&&x<=max;
@@ -107,8 +107,8 @@ export function launchMarch(a:State,d:State,id:string,slot:number,now:number,rel
  return q;
 }
 const wounds=(u:Units,rate:number)=>Object.fromEntries(Object.entries(u).map(([k,n])=>[k,Math.floor(n*rate/100)]).filter(([,n])=>Number(n)>0)) as Units;
-function report(s:State,t:MarchDuty,other:MarchDuty,outcome:Outcome,atMs:number,wounded:Units,match?:MatchResult){
- const entry:BattleReport={...(match?{match}:{}),...(t.breakdown?{breakdown:t.breakdown}:{}),id:t.id,realm:t.realm,role:t.role,from:t.from,to:t.to,outcome,atMs,ownScore:t.score,otherScore:outcome==='RECALLED'?0:other.score,wounded:marchCount(wounded),units:marchCount(t.units)};
+function report(s:State,t:MarchDuty,other:MarchDuty,outcome:Outcome,atMs:number,wounded:Units,match?:MatchResult,fortWear?:FortWear){
+ const entry:BattleReport={...(fortWear?{fortWear}:{}),...(match?{match}:{}),...(t.breakdown?{breakdown:t.breakdown}:{}),id:t.id,realm:t.realm,role:t.role,from:t.from,to:t.to,outcome,atMs,ownScore:t.score,otherScore:outcome==='RECALLED'?0:other.score,wounded:marchCount(wounded),units:marchCount(t.units)};
  s.cityReports=[...(s.cityReports??[]),entry].sort((a,b)=>a.atMs-b.atMs||a.id.localeCompare(b.id)).slice(-MARCH_RULES.historyLimit);
 }
 function release(s:State,t:MarchDuty){if(!restoreStanding(s,t))for(const [k,n] of Object.entries(t.units)){const w=t.wounded[k]??0;s.troops[k].available+=n-w;s.troops[k].wounded+=w;}setDuties(s,cityDuties(s).filter(j=>j.id!==t.id));}
@@ -120,7 +120,7 @@ export function finishMarch(a:State,d:State,now:number,recall:boolean,id=a.cityM
  if(result){checkMatch(result,x.score,defense.score);if(!includesSide(result.attackers,x.score,x.profile)||!includesSide(result.defenders,y.score,y.profile))return fail('PAIR_INTEGRITY');}
  const win=result?.attackerWon??x.score>defense.score;
  const aW=recall?{}:wounds(x.units,win?MARCH_RULES.winnerWoundedPercent:MARCH_RULES.loserWoundedPercent),dW=recall?{}:wounds(y.units,win?MARCH_RULES.loserWoundedPercent:MARCH_RULES.winnerWoundedPercent);
- report(a,x,defense,recall?'RECALLED':win?'VICTORY':'DEFEAT',at,aW,result);report(d,defense,x,recall?'RECALLED':win?'DEFEAT':'VICTORY',at,dW,result);
+ report(a,x,defense,recall?'RECALLED':win?'VICTORY':'DEFEAT',at,aW,result);report(d,defense,x,recall?'RECALLED':win?'DEFEAT':'VICTORY',at,dW,result,recall?undefined:wearFortification(d,y.breakdown,'CITY',!win));
  x.wounded=aW;y.wounded=dW;x.returnAtMs=cityReturnBase(x,at,recall);
  a.cityCooldownUntilMs=Math.max(a.cityCooldownUntilMs??0,x.returnAtMs+MARCH_RULES.attackerCooldownMs);if(!recall)d.cityCooldownUntilMs=Math.max(d.cityCooldownUntilMs??0,at+MARCH_RULES.defenderCooldownMs);
  release(d,y);returnMarch(a,now);
@@ -138,7 +138,7 @@ export function checkCityState(s:State){
  if(s.cityGarrison!==undefined&&!int(s.cityGarrison,0,3)||s.cityCooldownUntilMs!==undefined&&!int(s.cityCooldownUntilMs))return fail('STATE_INTEGRITY');
  const entries=s.cityReports??[];if(!Array.isArray(entries)||entries.length>MARCH_RULES.historyLimit)return fail('STATE_INTEGRITY');
  const ids=new Set<string>();let last=0;
- for(const r of entries){if(!exact(r,['id','realm','role','from','to','outcome','atMs','ownScore','otherScore','wounded','units',...(r?.breakdown!==undefined?['breakdown']:[]),...(r?.match!==undefined?['match']:[])])||!validId(r.id)||ids.has(r.id)||!validKingdom(r.realm)||!point(r.from)||!point(r.to)||!['ATTACKER','DEFENDER'].includes(r.role)||!['VICTORY','DEFEAT','RECALLED'].includes(r.outcome)||!int(r.atMs,last)||!int(r.ownScore)||!int(r.otherScore)||!int(r.units,0,10000)||!int(r.wounded,0,r.units)||r.outcome==='RECALLED'&&(r.wounded!==0||r.otherScore!==0))return fail('STATE_INTEGRITY');if(r.breakdown!==undefined)checkScoreBreakdown(r.breakdown,r.ownScore,r.role==='ATTACKER'?'ATTACK':'CITY_DEFENSE',r.role==='DEFENDER');if(r.match!==undefined){if(r.outcome==='RECALLED')return fail('STATE_INTEGRITY');checkMatch(r.match,r.role==='ATTACKER'?r.ownScore:r.otherScore,r.role==='ATTACKER'?r.otherScore:r.ownScore,r.role==='ATTACKER'?r.outcome==='VICTORY':r.outcome==='DEFEAT');}ids.add(r.id);last=r.atMs;}
+ for(const r of entries){if(!exact(r,['id','realm','role','from','to','outcome','atMs','ownScore','otherScore','wounded','units',...(r?.breakdown!==undefined?['breakdown']:[]),...(r?.match!==undefined?['match']:[]),...(r?.fortWear!==undefined?['fortWear']:[])])||!validId(r.id)||ids.has(r.id)||!validKingdom(r.realm)||!point(r.from)||!point(r.to)||!['ATTACKER','DEFENDER'].includes(r.role)||!['VICTORY','DEFEAT','RECALLED'].includes(r.outcome)||!int(r.atMs,last)||!int(r.ownScore)||!int(r.otherScore)||!int(r.units,0,10000)||!int(r.wounded,0,r.units)||r.outcome==='RECALLED'&&(r.wounded!==0||r.otherScore!==0))return fail('STATE_INTEGRITY');if(r.breakdown!==undefined)checkScoreBreakdown(r.breakdown,r.ownScore,r.role==='ATTACKER'?'ATTACK':'CITY_DEFENSE',r.role==='DEFENDER');if(r.match!==undefined){if(r.outcome==='RECALLED')return fail('STATE_INTEGRITY');checkMatch(r.match,r.role==='ATTACKER'?r.ownScore:r.otherScore,r.role==='ATTACKER'?r.otherScore:r.ownScore,r.role==='ATTACKER'?r.outcome==='VICTORY':r.outcome==='DEFEAT');}if(r.role==='DEFENDER'&&r.outcome!=='RECALLED'&&r.breakdown?.fortificationCondition!==undefined&&r.breakdown.fortificationLevel>0&&r.fortWear===undefined)return fail('STATE_INTEGRITY');if(r.fortWear!==undefined){if(r.role!=='DEFENDER'||r.outcome==='RECALLED')return fail('STATE_INTEGRITY');checkFortWear(r.fortWear,r.breakdown,'CITY',r.outcome==='VICTORY');}ids.add(r.id);last=r.atMs;}
  if(s.cityMarch!==undefined&&!map(s.cityMarch))return fail('STATE_INTEGRITY');
  if(s.extraCityMarches!==undefined&&(!s.cityMarch||!Array.isArray(s.extraCityMarches)||s.extraCityMarches.length<1||s.extraCityMarches.length>3))return fail('STATE_INTEGRITY');
  const duties=cityDuties(s),seen=new Set<string>(),slots=new Set<number>(),heroes=new Set<number>(),targets=new Set<string>();
