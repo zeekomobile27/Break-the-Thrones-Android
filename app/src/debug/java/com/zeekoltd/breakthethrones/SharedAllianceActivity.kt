@@ -2038,7 +2038,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             val boostDetail=field?.optJSONObject("boost")?.let { b ->
                 "\n"+t("الوقت الموفر","Time saved")+" • "+duration(b.getLong("savedMs"))+"\n"+t("الموعد الجديد","New arrival or return")+" • "+utc(b.getLong("endsAtMs"))+"\n"+t("لا تتغير نتيجة المعركة أو فترة الحماية بسبب التسريع.","Acceleration does not change battle results or the cooldown.")
             } ?: ""
-            val fieldDetail=field?.optJSONObject("encounter")?.let{ "\n"+t("موعد إتمام المواجهة","Encounter ready at")+" • "+utc(it.getLong("readyAtMs"))+"\n"+t("تُحجز وحدات التشكيل حتى الإتمام أو الإلغاء؛ لا استرداد للمؤونة عند الإلغاء.","Formation units are reserved until completion or cancellation; supplies are not refunded on cancellation.") } ?: ""
+            val fieldDetail=field?.optJSONObject("encounter")?.let{ "\n"+t("موعد إتمام المواجهة","Encounter ready at")+" • "+utc(it.getLong("readyAtMs"))+"\n"+t("تُحجز الوحدات حتى الموعد المعتمد؛ تُسوى المهمة تلقائيًا ولا تُسترد المؤونة عند الإلغاء.","Units stay reserved until the deadline; the encounter settles automatically, without supply refunds on cancellation.") } ?: ""
             val cargo = q.optJSONObject("expedition")?.let { "\n" + t("حمولة العودة", "Return cargo") + ": " + resource(it.getString("resource")) + " " + it.getLong("amount") } ?: ""
             val changes=q.optJSONObject("itemDelta")
             val itemText=if(changes!=null)changes.keys().asSequence().map { "\n" + itemName(it) + ": " + changes.getLong(it) }.joinToString("") else ""
@@ -2298,8 +2298,27 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         json.optJSONObject("wildlife")?.optJSONObject("active")?.let{trip->
             val c=card(body,t("مهمة البرية الجارية","Active wilderness encounter"),R.drawable.btt_art_world,coordinateText(trip.getInt("x"),trip.getInt("y")),deadline=trip.getLong("readyAtMs"))
-            line(c,t("نهاية مهلة العودة","Return window closes")+" • "+utc(trip.getLong("expiresAtMs")))
+            if (trip.optInt("autoVersion")==1) line(c,t("إتمام المكافأة وعودة القوات تلقائيًا","Automatic reward and troop return"))
+            else line(c,t("نهاية مهلة العودة","Return window closes")+" • "+utc(trip.getLong("expiresAtMs")))
             button(c,t("إدارة المهمة","Manage encounter")){openWorldTile(trip.getInt("x"),trip.getInt("y"))}
+        }
+        json.optJSONObject("wildlife")?.let { wildlife ->
+            val history=objects(wildlife,"history").takeLast(3).reversed()
+            if (history.isNotEmpty()) {
+                val c=card(body,t("سجل مواجهات البرية","Wilderness reports"),R.drawable.btt_art_world,t("المواجهات المكتملة","Completed encounters")+" • "+wildlife.optLong("completed"))
+                for (report in history) {
+                    val status=when (report.optString("status")) {
+                        "COMPLETE"->t("مكتملة","Completed")
+                        "CANCELLED"->t("ملغاة","Cancelled")
+                        else->t("انتهت المهلة","Expired")
+                    }
+                    line(c,status+" • "+coordinateText(report.getInt("x"),report.getInt("y"))+" • "+utc(report.getLong("atMs")))
+                    report.optJSONObject("reward")?.let { reward -> line(c,t("الموارد المستلمة","Credited resources")+" • "+amounts(reward)) }
+                    report.optJSONObject("overflow")?.let { overflow ->
+                        if (listOf("wheat","iron","gold").any { overflow.optLong(it)>0L }) line(c,t("فائض يتجاوز حد الرصيد","Overflow above balance limit")+" • "+amounts(overflow))
+                    }
+                }
+            }
         }
         val list=current.objects("castles")
         button(body,t("دليل قلاع الصفحة","Castles on this page")+" • "+list.size,list.isNotEmpty()){
@@ -2358,7 +2377,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         "OPEN_LAND_CONTEST"->t("فتح منافسة على الأرض","Open land contest")
         "JOIN_LAND_CONTEST"->t("المشاركة في المنافسة","Join land contest")
         "RESOLVE_LAND_CONTEST"->t("اعتماد نتيجة المنافسة","Settle land contest")
-        "START_WILD"->t("بدء مواجهة البرية","Start wilderness encounter")
+        "START_WILD", "START_WILD_AUTO"->t("بدء مواجهة البرية","Start wilderness encounter")
         "FINISH_WILD"->t("إتمام المواجهة واستلام المكافأة","Complete encounter and receive reward")
         else->t("إلغاء المواجهة","Cancel encounter")
     }
@@ -2403,6 +2422,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         "WILD_ACTIVE"->t("لديك مهمة برية جارية","A wilderness encounter is active")
         "WILD_RANGE"->t("الموقع خارج المدى","Site outside range")
         "WILD_DAILY_LIMIT"->t("بلغت حد المهمات اليومية","Daily encounter limit reached")
+        "WILD_AUTO_READY", "WILD_SYNC_REQUIRED"->t("انتهت مدة المواجهة؛ حدّث حالة المملكة لاعتماد النتيجة","Encounter deadline reached; refresh kingdom state")
         "WILD_NOT_READY"->t("لم تنته مدة المهمة","Encounter is not ready")
         "WILD_NO_ACTIVE"->t("لا توجد مهمة قابلة للإتمام","No active encounter to complete")
         "FORMATION_NOT_READY"->t("التشكيل غير جاهز أو قوته غير كافية","Formation not ready or insufficient power")
@@ -2546,14 +2566,15 @@ class SharedAllianceActivity : AppCompatActivity() {
             val active=tile.optJSONObject("active")
             if(active!=null&&active.getInt("x")==x&&active.getInt("y")==y){
                 val ready=tile.getLong("serverTimeMs")>=active.getLong("readyAtMs")
-                for(type in listOf("FINISH_WILD","CANCEL_WILD"))option(fieldTitle(type),type=="CANCEL_WILD"||ready,listOf("WILD_NOT_READY")){
+                val automatic=active.optInt("autoVersion")==1
+                for (type in listOf("FINISH_WILD","CANCEL_WILD")) option(fieldTitle(type),if (type=="CANCEL_WILD") !automatic||!ready else ready,listOf(if (type=="CANCEL_WILD") "WILD_AUTO_READY" else "WILD_NOT_READY")){
                     quote(JSONObject().put("type",type).put("x",x).put("y",y).put("jobId",active.getString("id")),fieldTitle(type))
                 }
             }else for(q in objects(c,"formations")){
                 val slot=q.getInt("slot")
-                val title=fieldTitle("START_WILD")+" "+slot+" • "+q.getLong("score")+"/"+q.getLong("requiredScore")+" • "+duration(q.getLong("durationMs"))
+                val title=fieldTitle("START_WILD_AUTO")+" "+slot+" • "+q.getLong("score")+"/"+q.getLong("requiredScore")+" • "+duration(q.getLong("durationMs"))
                 option(title,q.optBoolean("eligible"),blockers(q,"blockers")){
-                    quote(JSONObject().put("type","START_WILD").put("x",x).put("y",y).put("slot",slot).put("spawnRevision",c.getLong("revision")),fieldTitle("START_WILD"))
+                    quote(JSONObject().put("type","START_WILD_AUTO").put("x",x).put("y",y).put("slot",slot).put("spawnRevision",c.getLong("revision")),fieldTitle("START_WILD_AUTO"))
                 }
             }
         }
