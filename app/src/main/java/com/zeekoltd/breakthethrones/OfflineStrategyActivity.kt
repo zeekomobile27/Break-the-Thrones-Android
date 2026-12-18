@@ -353,7 +353,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     private fun jobFor(p: Plot): JSONObject? = jobs().firstOrNull { j ->
         val kind = j.getString("kind"); val target = j.getString("target")
-        (kind in setOf("BUILD", "HAZM") && target == p.key) || (kind == "HEAL" && p.key == "HOSPITAL") ||
+        (kind in setOf("BUILD", "HAZM") && target == p.key) || (kind in setOf("HEAL","HEAL_GROUP") && p.key == "HOSPITAL") ||
             (kind in setOf("TRAIN", "PROMOTE") && ((p.key == "BARRACKS_1" && target.startsWith("INFANTRY:")) || (p.key == "ARCHERY_RANGE" && target.startsWith("ARCHER:")) || (p.key == "BARRACKS_2" && target.startsWith("CAVALRY:"))))
     }
     private fun timer(ms: Long): String { val sec = (ms.coerceAtLeast(0L) + 999L) / 1000; return String.format(Locale.US, "%02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60) }
@@ -1630,12 +1630,12 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(name,rows,R.drawable.btt_art_events,civicCounterName(c.optString("counter"))+"\n"+tr("المراحل مترابطة؛ استلم مكافأة كل مرحلة بالترتيب.", "Claim milestones in order."))
     }
     private fun operationName(kind:String):String = when(kind) {
-        "FORTIFICATION_REPAIR" -> tr("إصلاح التحصينات", "Fortification repair"); "FORTIFICATION" -> tr("التحصينات", "Fortifications"); "HAZM" -> tr("الحزم", "Hazm"); "BUILD" -> tr("البناء", "Construction"); "TRAIN" -> tr("التدريب", "Training"); "PROMOTE" -> tr("الترقية", "Promotion"); "HEAL" -> tr("العلاج", "Healing")
+        "FORTIFICATION_REPAIR" -> tr("إصلاح التحصينات", "Fortification repair"); "FORTIFICATION" -> tr("التحصينات", "Fortifications"); "HAZM" -> tr("الحزم", "Hazm"); "BUILD" -> tr("البناء", "Construction"); "TRAIN" -> tr("التدريب", "Training"); "PROMOTE" -> tr("الترقية", "Promotion"); "HEAL","HEAL_GROUP" -> tr("العلاج", "Healing")
         "RESEARCH","ACADEMY" -> tr("الأبحاث", "Research"); "HERO" -> tr("الأبطال", "Heroes"); "WEAPON" -> tr("المعدات", "Equipment")
         "FRONTIER" -> tr("المهام الميدانية","Regional commissions"); "LOGISTICS" -> tr("محطات القوافل","Caravan stations"); "HERITAGE" -> tr("العمران", "Civic works"); "EXPLORE","ROYAL_JOURNEY" -> tr("الرحلات", "Journeys"); "CIVIC_DELIVERY" -> tr("التسليم التجاري", "Trade delivery"); "BANNER_TRIAL" -> tr("تحديات الراية","Banner challenges"); else -> kind
     }
     private fun operationTarget(kind:String,target:String):String=when(kind){"FRONTIER"->FrontierPresentation.target(target);"LOGISTICS"->ProvincePresentation.region(target.toIntOrNull() ?: 0);"BANNER_TRIAL"->bannerName(target);"HERITAGE"->heritageName(target);"CIVIC_DELIVERY"->civicName(target);"ROYAL_JOURNEY"->adventureName(target);"ACADEMY"->studyName(target);"RESEARCH"->branchName(target);"HERO"->heroName(target.toIntOrNull()?:0);"TRAIN","PROMOTE","HEAL"->troopName(target.substringBefore(':'))+" T"+target.substringAfter(':');"WEAPON"->when(target){"1"->tr("سيف اللهب الملعون","Cursed Flame Sword");"2"->tr("فأس الجليد","Ice Axe");"3"->tr("درع الجبابرة","Titan Shield");"4"->tr("رمح التنين","Dragon Spear");else->tr("المعدات","Equipment")};"EXPLORE"->tr("موقع الموارد","Resource site");else->plots.firstOrNull{it.key==target}?.let{tr(it.ar,it.en)}?:if(target=="ROYAL_CAMP")tr("المعسكر","Camp")else target}
-    private fun operationArt(kind:String,target:String):Int=when(kind){"FRONTIER"->R.drawable.btt_art_legion;"LOGISTICS"->R.drawable.btt_art_caravan;"BANNER_TRIAL"->R.drawable.btt_art_legion;"HERITAGE"->heritageArt(target);"ACADEMY"->R.drawable.btt_art_wisdom;"RESEARCH"->branchArt(target);"BUILD","HAZM"->R.drawable.btt_art_research_construction;"TRAIN"->R.drawable.btt_art_research_training;"PROMOTE"->R.drawable.btt_art_legion;"HEAL"->R.drawable.btt_art_hospital;"HERO"->heroPortraits.getOrNull((target.toIntOrNull()?:0)-1)?:R.drawable.btt_art_heroes;"WEAPON"->R.drawable.btt_art_equipment;"CIVIC_DELIVERY"->R.drawable.btt_art_caravan;"EXPLORE","ROYAL_JOURNEY"->R.drawable.btt_art_world;else->R.drawable.btt_art_operations}
+    private fun operationArt(kind:String,target:String):Int=when(kind){"FRONTIER"->R.drawable.btt_art_legion;"LOGISTICS"->R.drawable.btt_art_caravan;"BANNER_TRIAL"->R.drawable.btt_art_legion;"HERITAGE"->heritageArt(target);"ACADEMY"->R.drawable.btt_art_wisdom;"RESEARCH"->branchArt(target);"BUILD","HAZM"->R.drawable.btt_art_research_construction;"TRAIN"->R.drawable.btt_art_research_training;"PROMOTE"->R.drawable.btt_art_legion;"HEAL","HEAL_GROUP"->R.drawable.btt_art_hospital;"HERO"->heroPortraits.getOrNull((target.toIntOrNull()?:0)-1)?:R.drawable.btt_art_heroes;"WEAPON"->R.drawable.btt_art_equipment;"CIVIC_DELIVERY"->R.drawable.btt_art_caravan;"EXPLORE","ROYAL_JOURNEY"->R.drawable.btt_art_world;else->R.drawable.btt_art_operations}
     private fun availableSpeedups(j:JSONObject):List<JSONObject>{val a=snapshot?.derived?.optJSONObject("speedupOptions")?.optJSONArray(j.optString("id"))?:return emptyList();return (0 until a.length()).mapNotNull{a.optJSONObject(it)}}
     private fun showOperations(filter:Int=0) {
         val snap=requireNotNull(snapshot);val all=jobs().sortedBy{it.optLong("endsAtMs")}
@@ -2046,7 +2046,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
             if(a.optString("type")=="SET_ROYAL_TITLE")lines.add(tr("اللقب المختار: ","Selected title: ")+titleName(a.optString("title")))
             q.optJSONObject("projected")?.optJSONObject("camp")?.let { lines.add(tr("سعة المعسكر المتاحة: ", "Free camp capacity: ") + it.getLong("free")) }
             q.optJSONObject("expedition")?.let { e -> lines.add("${tr("الحمولة عند العودة", "Cargo on return")}: ${resourceName(e.optString("resource"))} +${e.optLong("amount")}") }
-            q.optJSONObject("job")?.let { lines.add(tr("المدة: ", "Duration: ") + timer(it.getLong("endsAtMs") - it.getLong("startsAtMs"))) }
+            q.optJSONObject("job")?.let { j ->
+                lines.add(tr("المدة: ", "Duration: ") + timer(j.getLong("endsAtMs") - j.getLong("startsAtMs")))
+                j.optJSONObject("treatment")?.let{ u->for(k in u.keys())lines.add(troopName(k.substringBefore(':'))+" T"+k.substringAfter(':')+" × "+u.optLong(k))}
+            }
             if(a.optString("type") in setOf("ASSIGN_WEAPON","EQUIP_WEAPON","EQUIP_HERO","HERO_XP","STAR_HERO","HERO_SKILL","REFINE_WEAPON")) {
                 val old=snapshot?.derived?.optJSONObject("modifiers")?.optJSONObject("totals")
                 val next=q.optJSONObject("projected")?.optJSONObject("modifiers")?.optJSONObject("totals")
@@ -2127,12 +2130,24 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     private fun heal() {
         val troops = requireNotNull(snapshot).state.getJSONObject("troops")
+        val hospital=requireNotNull(snapshot).derived.optJSONObject("hospital")
+        val groups=mutableListOf<Pair<String,()->Unit>>()
+        val options=hospital?.optJSONArray("options")
+        if(options!=null)for(i in 0 until options.length()){
+            val q=options.getJSONObject(i);val policy=q.optString("priority");val n=q.optInt("max")
+            val label=when(policy){"FAST"->tr("الأسرع علاجًا","Fastest recovery");"ELITE"->tr("الأعلى قوة","Highest power");else->tr("علاج متوازن","Balanced treatment")}
+            if(q.optBoolean("eligible")&&n>0)groups.add((label+" • "+n) to {quote(action("HEAL_GROUP","priority" to policy,"amount" to n),label){heal()}})
+        }
         val entries = troops.keys().asSequence().mapNotNull { key ->
             val n = troops.getJSONObject(key).getInt("wounded"); val t = key.substringBefore(':'); val tier = key.substringAfter(':').toIntOrNull() ?: return@mapNotNull null
             if (n > 0) ("${troopName(t)} T$tier • $n" to { quantity("HEAL", t, tier, minOf(n,10000)) }) else null
         }.toList()
-        if (entries.isEmpty()) dialog(AlertDialog.Builder(this).setMessage(tr("لا توجد وحدات مصابة مسجلة", "No wounded units recorded")).setPositiveButton(tr("إغلاق", "Close"), null))
-        else choices(tr("دار الشفاء", "Hospital"), entries)
+        if (entries.isEmpty() && hospital?.optJSONObject("active")==null) dialog(AlertDialog.Builder(this).setMessage(tr("لا توجد وحدات مصابة مسجلة", "No wounded units recorded")).setPositiveButton(tr("إغلاق", "Close"), null))
+        else {
+            if(hospital?.optJSONObject("active")!=null)groups.add(tr("العملية الجارية","Active treatment") to {showOperations()})
+            val summary=if(hospital!=null)tr("السعة","Ward capacity")+" "+hospital.optLong("capacity")+" • "+tr("انتظار","Overflow")+" "+hospital.optLong("overflow")+" • "+tr("العلاج","Treatment")+" "+hospital.optLong("healing") else ""
+            royalChoices(tr("دار الشفاء", "Hospital"), groups+entries,R.drawable.btt_art_hospital,summary)
+        }
     }
     private fun itemGroup(k:String):Int=when {k.startsWith("SPEED_")->0;k.startsWith("VIP_")||k.startsWith("SHIELD_")->1;k.endsWith("XP_BOOK")->2;else->3}
     private fun groupName(g:Int):String=when(g){0->tr("التسريعات","Speedups");1->tr("VIP والحماية","VIP & protection");2->tr("كتب الخبرة","Experience books");else->tr("مواد التطوير","Development materials")}
@@ -2389,7 +2404,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val rows=keys.map{k->"${itemName(k)} × ${inv.optInt(k)}" to {quote(action("SHIELD","item" to k),itemName(k)){showProtection()}}}
         royalChoices(tr("حماية المملكة","Kingdom protection"),rows,R.drawable.btt_art_shield,tr("الدروع تُستهلك عند التفعيل. لا توجد منافسة جماعية في هذه المعاينة.","Shields are consumed on activation. No multiplayer competition in this preview."),rowIcons=keys.map{itemIcon(it)},liveDeadline=if(snap.remainingMs(deadline)>0)deadline else 0L,onDeadline={showProtection()},backTo={showVip()})
     }
-    private fun propertyArt(k:String):Int=when(k){"WHEAT"->R.drawable.btt_art_supply_wheat;"IRON"->R.drawable.btt_art_supply_iron;"GOLD"->R.drawable.btt_art_supply_gold;"BUILD"->R.drawable.btt_art_research_construction;"TRAIN"->R.drawable.btt_art_research_training;"HEAL"->R.drawable.btt_art_hospital;"RESEARCH"->R.drawable.btt_art_academy;"CAMP"->R.drawable.btt_art_camp;"INFANTRY"->R.drawable.btt_art_infantry;"CAVALRY"->R.drawable.btt_art_cavalry;"ARCHER"->R.drawable.btt_art_archery;else->R.drawable.btt_art_governance}
+    private fun propertyArt(k:String):Int=when(k){"WHEAT"->R.drawable.btt_art_supply_wheat;"IRON"->R.drawable.btt_art_supply_iron;"GOLD"->R.drawable.btt_art_supply_gold;"BUILD"->R.drawable.btt_art_research_construction;"TRAIN"->R.drawable.btt_art_research_training;"HEAL","HEAL_GROUP"->R.drawable.btt_art_hospital;"RESEARCH"->R.drawable.btt_art_academy;"CAMP"->R.drawable.btt_art_camp;"INFANTRY"->R.drawable.btt_art_infantry;"CAVALRY"->R.drawable.btt_art_cavalry;"ARCHER"->R.drawable.btt_art_archery;else->R.drawable.btt_art_governance}
     private fun propertyName(k:String):String=when(k){"WHEAT"->tr("إنتاج القمح","Wheat production");"IRON"->tr("إنتاج الحديد","Iron production");"GOLD"->tr("إنتاج الذهب","Gold production");"BUILD"->tr("سرعة البناء","Building speed");"TRAIN"->tr("سرعة التدريب","Training speed");"HEAL"->tr("سرعة العلاج","Healing speed");"RESEARCH"->tr("سرعة البحث","Research speed");"CAMP"->tr("سعة المعسكر","Camp capacity");"INFANTRY","CAVALRY","ARCHER"->troopName(k);else->k}
     private fun modifierSource(id:String):String=when{ id.startsWith("PROVINCE:")->ProvincePresentation.work(id.substringAfter(':'));id.startsWith("HERITAGE:")->heritageName(id.substringAfter(':'));id.startsWith("ACADEMY:")->studyName(id.substringAfter(':'));id=="HERO"->tr("البطل","Hero");id=="WEAPON"->tr("السلاح","Weapon");id=="SKIN"->tr("الزينة","Skin");id=="COMMANDER"->tr("القائد","Commander");id=="RESEARCH"->tr("البحث","Research");id=="VIP"->"VIP";else->id }
     private fun showProperties() {
@@ -2741,7 +2756,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         "ACCEPT_DELIVERY"->tr("تكلفة الطلب التجاري","Trade order cost")
         "BUILD_HERITAGE"->tr("تكلفة مشروع عمراني","Civic project cost")
         "CLAIM_CHARTER"->tr("مكافأة ميثاق ملكي","Royal charter reward")
-        "TRAIN","PROMOTE","HEAL"->operationName(kind)
+        "TRAIN","PROMOTE","HEAL","HEAL_GROUP"->operationName(kind)
         else->when{kind.startsWith("CLAIM_")->tr("استلام مكافأة","Reward claimed");kind.startsWith("PRACTICE_GUILD_")->tr("نشاط التحالف التجريبي","Practice guild activity");else->kind}
     }
     private fun showTreasuryLedger(filter:Int=0,page:Int=0){
