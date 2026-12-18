@@ -573,7 +573,7 @@ export const getAllianceDashboard=onCall(options,async request=>{
   for(const e of board.entries)if(allianceIdentity(e.ownerUid)!==e.ownerId)throw Error('ALLIANCE_HELP_INTEGRITY');
   const ledger=p.exists?checkProjects(p.data(),tag):emptyProjects(tag),personal=m.exists?checkPersonal(m.data(),ledger):emptyPersonal(tag);
   const state=readPlayer(player,now),level=realmLevel((r.exists?r.data() as RealmLedger:emptyRealm()).points);
-  const candidates=state.jobs.filter(j=>['BUILD','HAZM','RESEARCH','ACADEMY','HERITAGE'].includes(j.kind)&&j.startsAtMs<=now&&j.endsAtMs>now);
+  const candidates=state.jobs.filter(j=>['BUILD','HAZM','FORTIFICATION','RESEARCH','ACADEMY','HERITAGE'].includes(j.kind)&&j.startsAtMs<=now&&j.endsAtMs>now);
   // Read only this member's existing tickets, never other players' states.
   const tickets=await Promise.all(candidates.map(j=>tx.get(helpTicket(uid,j.id))));
   const ownJobs=candidates.map((j,i)=>({id:j.id,kind:j.kind,target:j.target,endsAtMs:j.endsAtMs,canRequest:!tickets[i].exists&&j.endsAtMs-j.startsAtMs>=10}));

@@ -1,3 +1,4 @@
+import {doctrineOf,doctrineTerms,fortificationLevel,fortificationTerms,fortificationQuote,doctrineBusy,doctrineCatalog} from './combatDoctrine';
 // Original game statistics. Formation hero/equipment are resolved independently of the city's displayed hero.
 import type {State} from './engine';
 import type {Troop} from './catalog';
@@ -15,9 +16,21 @@ export function corpsTerms(s:State,slot:number,now:number,units:WarUnits=getForm
  });
  const total=rows.reduce((n,r)=>({count:n.count+r.count,attack:n.attack+r.attack,defense:n.defense+r.defense,health:n.health+r.health,load:n.load+r.load,speed:Math.min(n.speed,r.speed)}),{count:0,attack:0,defense:0,health:0,load:0,speed:1000});
  const heroAttack=h?h.attack+Math.floor(h.health/10)+h.skill*25:0,heroDefense=h?h.defense+Math.floor(h.health/10)+h.skill*25:0;
- const walls=s.buildings.CASTLE*60+s.buildings.ROYAL_CAMP*20;
- return {slot,hero,weapon,heroStats:h,capacity:formationCapacity(s),rows,...total,speed:rows.length?total.speed:0,attackScore:total.attack+Math.floor(total.health/10)+heroAttack,defenseScore:total.defense+Math.floor(total.health/10)+heroDefense+walls,walls,propertySources:m.sources.filter(x=>['INFANTRY','CAVALRY','ARCHER'].includes(x.property)),propertyTotals:{INFANTRY:m.totals.INFANTRY,CAVALRY:m.totals.CAVALRY,ARCHER:m.totals.ARCHER}};
+ const baseWalls=s.buildings.CASTLE*60+s.buildings.ROYAL_CAMP*20;
+ const doctrine=doctrineTerms(doctrineOf(s,slot),rows),attackBase=total.attack+Math.floor(total.health/10)+heroAttack,defenseBase=total.defense+Math.floor(total.health/10)+heroDefense;
+ const fieldDefenseScore=defenseBase+doctrine.defenseBonus;
+ const fortification=fortificationTerms(fortificationLevel(s),baseWalls,fieldDefenseScore);
+ const walls=baseWalls+fortification.wallBonus;
+ return {slot,hero,weapon,heroStats:h,capacity:formationCapacity(s),rows,...total,speed:rows.length?total.speed:0,attackScore:attackBase+doctrine.attackBonus,defenseScore:fieldDefenseScore+walls+fortification.garrisonBonus,attackBase,defenseBase,fieldDefenseScore,baseWalls,walls,doctrine,fortification,propertySources:m.sources.filter(x=>['INFANTRY','CAVALRY','ARCHER'].includes(x.property)),propertyTotals:{INFANTRY:m.totals.INFANTRY,CAVALRY:m.totals.CAVALRY,ARCHER:m.totals.ARCHER}};
 }
 export function warCorpsView(s:State,now:number){
- return {presetSlots:3,capacity:formationCapacity(s),capacitySources:{base:200,castle:s.buildings.CASTLE*100,commander:s.commander.level*20,research:s.research.TRAINING*50},corps:[1,2,3].map(slot=>({...corpsTerms(s,slot,now),ready:formationSummary(s,slot).ready}))};
+ return {doctrines:doctrineCatalog(),fortification:fortificationQuote(s),presetSlots:3,capacity:formationCapacity(s),capacitySources:{base:200,castle:s.buildings.CASTLE*100,commander:s.commander.level*20,research:s.research.TRAINING*50},corps:[1,2,3].map(slot=>({...corpsTerms(s,slot,now),ready:formationSummary(s,slot).ready,doctrineLocked:doctrineBusy(s,slot)}))};
+}
+
+// Persist this arithmetic at dispatch. Later hero, research and fortification changes cannot rewrite a battle.
+export function scoreBreakdown(t:ReturnType<typeof corpsTerms>,mode:import('./combatDoctrine').ScoreBreakdown['mode']){
+ const defending=mode==='CITY_DEFENSE'||mode==='RALLY_DEFENSE',attack=mode==='ATTACK',scalePercent=mode==='SUPPORT'?80:mode==='RALLY_DEFENSE'?160:100;
+ const base=attack?t.attackBase:t.defenseBase,doctrineBonus=attack?t.doctrine.attackBonus:t.doctrine.defenseBonus;
+ const walls=defending?t.baseWalls:0,fortificationLevel=defending?t.fortification.level:0,fortificationBonus=defending?t.fortification.wallBonus+t.fortification.garrisonBonus:0;
+ return {mode,doctrine:t.doctrine.doctrine,base,doctrineBonus,walls,fortificationLevel,fortificationBonus,scalePercent,score:Math.max(mode==='SUPPORT'?1:0,Math.floor((base+doctrineBonus+walls+fortificationBonus)*scalePercent/100))};
 }

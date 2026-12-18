@@ -1,7 +1,8 @@
+import {checkScoreBreakdown,sameScoreBreakdown,type ScoreBreakdown} from './combatDoctrine';
 import {supportBusy} from './reinforcements';
 import {travelTimeline,boostOptions,spendBoost,sameBoosts,type TravelBoost,type TravelPhase} from './marchBoosts';
 import {rallyBusy} from './rallies';
-import {corpsTerms} from './warProperties';
+import {scoreBreakdown,corpsTerms} from './warProperties';
 // Rules for the fictional shared-city battle system; only server state determines scores.
 import type {State,Resources} from './engine';
 import type {Troop} from './catalog';
@@ -18,8 +19,8 @@ export const MARCH_ACTIONS=['START_CITY_MARCH','RECALL_CITY_MARCH','SET_CITY_GAR
 export const marchAction=(type:unknown)=>MARCH_ACTIONS.includes(type as typeof MARCH_ACTIONS[number]);
 type Units=Record<string,number>;
 type Outcome='VICTORY'|'DEFEAT'|'RECALLED';
-export type MarchDuty={id:string;realm:string;role:'ATTACKER'|'DEFENDER';from:Point;to:Point;slot:number;hero:number;units:Units;score:number;speed?:number;outboundBoosts?:TravelBoost[];returnBoosts?:TravelBoost[];departAtMs:number;arriveAtMs:number;returnAtMs:number|null;wounded:Units};
-export type BattleReport={id:string;realm:string;role:MarchDuty['role'];from:Point;to:Point;outcome:Outcome;atMs:number;ownScore:number;otherScore:number;wounded:number;units:number};
+export type MarchDuty={breakdown?:ScoreBreakdown;id:string;realm:string;role:'ATTACKER'|'DEFENDER';from:Point;to:Point;slot:number;hero:number;units:Units;score:number;speed?:number;outboundBoosts?:TravelBoost[];returnBoosts?:TravelBoost[];departAtMs:number;arriveAtMs:number;returnAtMs:number|null;wounded:Units};
+export type BattleReport={breakdown?:ScoreBreakdown;id:string;realm:string;role:MarchDuty['role'];from:Point;to:Point;outcome:Outcome;atMs:number;ownScore:number;otherScore:number;wounded:number;units:number};
 export type MarchRecord={id:string;realm:string;attackerUid:string;defenderUid:string;from:Point;to:Point;speed?:number;outboundBoosts?:TravelBoost[];returnBoosts?:TravelBoost[];departAtMs:number;arriveAtMs:number;closedAtMs:number|null;resolution:'BATTLE'|'RECALLED'|null};
 const fail=(x:string):never=>{throw Error('MARCH_'+x);};
 const int=(x:unknown,min=0,max=Number.MAX_SAFE_INTEGER):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=min&&x<=max;
@@ -72,9 +73,7 @@ function setDuties(s:State,list:MarchDuty[]){if(list.length)s.cityMarch=list[0];
 function addDuty(s:State,t:MarchDuty){setDuties(s,[...cityDuties(s),t]);}
 
 export function marchSlotBusy(s:State,slot:number,hero:number){return marchBusy(s,slot,hero)||rallyBusy(s,slot,hero)||adventureState(s).active.some(j=>j.slot===slot||j.hero===hero)||trials(s).active?.slot===slot||trials(s).active?.hero===hero||frontier(s).active?.slot===slot||frontier(s).active?.hero===hero||s.landDuty?.slot===slot||s.landDuty?.hero===hero||s.wildlife?.active?.slot===slot||s.wildlife?.active?.hero===hero;}
-function combatScore(s:State,units:Units,hero:number,defender:boolean,now:number){
- const terms=corpsTerms(s,0,now,units,hero);return defender?terms.defenseScore:terms.attackScore;
-}
+
 export function marchQuote(a:State,d:State|null,slot:number,now:number,relationBlocked:boolean){
  const f=formationSummary(a,slot),terms=corpsTerms(a,slot,now),speed=validSpeed(terms.speed)?terms.speed:8,dist=a.home&&d?.home?distance(a.home,d.home):0,durationMs=a.home&&d?.home?marchDuration(a.home,d.home,speed):0;
  const cost:Resources={wheat:100+f.count+dist*5,iron:50+Math.ceil(f.count/4),gold:25};
@@ -100,15 +99,15 @@ export function launchMarch(a:State,d:State,id:string,slot:number,now:number,rel
  const q=marchQuote(a,d,slot,now,relationBlocked);if(!q.eligible)throw Error(q.blockers[0]);
  const from=xy(a.home!),to=xy(d.home!),base={id,realm:a.home!.realm,from,to,departAtMs:now,arriveAtMs:now+q.durationMs,speed:q.speed,returnAtMs:null,wounded:{}};
  const f=getFormation(a,slot),units={...f.units};reserve(a,units);for(const k of ['wheat','iron','gold'] as const)a.resources[k]-=q.cost[k];
- addDuty(a,{...base,role:'ATTACKER',slot,hero:f.hero,units,score:q.score});
+ addDuty(a,{...base,role:'ATTACKER',slot,hero:f.hero,units,score:q.score,breakdown:scoreBreakdown(corpsTerms(a,slot,now,units,f.hero),'ATTACK')});
  const garrison=d.cityGarrison??1,g=getFormation(d,garrison),ready=garrison>0&&formationSummary(d,garrison).ready&&!!g.hero&&!marchSlotBusy(d,garrison,g.hero);
  const defenders=ready?{...g.units}:{},hero=ready?g.hero:0;
- reserve(d,defenders);addDuty(d,{...base,role:'DEFENDER',slot:ready?garrison:0,hero,units:defenders,score:combatScore(d,defenders,hero,true,now)});
+ reserve(d,defenders);addDuty(d,{...base,role:'DEFENDER',slot:ready?garrison:0,hero,units:defenders,score:corpsTerms(d,ready?garrison:0,now,defenders,hero).defenseScore,breakdown:scoreBreakdown(corpsTerms(d,ready?garrison:0,now,defenders,hero),'CITY_DEFENSE')});
  return q;
 }
 const wounds=(u:Units,rate:number)=>Object.fromEntries(Object.entries(u).map(([k,n])=>[k,Math.floor(n*rate/100)]).filter(([,n])=>Number(n)>0)) as Units;
 function report(s:State,t:MarchDuty,other:MarchDuty,outcome:Outcome,atMs:number,wounded:Units){
- const entry:BattleReport={id:t.id,realm:t.realm,role:t.role,from:t.from,to:t.to,outcome,atMs,ownScore:t.score,otherScore:outcome==='RECALLED'?0:other.score,wounded:marchCount(wounded),units:marchCount(t.units)};
+ const entry:BattleReport={...(t.breakdown?{breakdown:t.breakdown}:{}),id:t.id,realm:t.realm,role:t.role,from:t.from,to:t.to,outcome,atMs,ownScore:t.score,otherScore:outcome==='RECALLED'?0:other.score,wounded:marchCount(wounded),units:marchCount(t.units)};
  s.cityReports=[...(s.cityReports??[]),entry].sort((a,b)=>a.atMs-b.atMs||a.id.localeCompare(b.id)).slice(-MARCH_RULES.historyLimit);
 }
 function release(s:State,t:MarchDuty){for(const [k,n] of Object.entries(t.units)){const w=t.wounded[k]??0;s.troops[k].available+=n-w;s.troops[k].wounded+=w;}setDuties(s,cityDuties(s).filter(j=>j.id!==t.id));}
@@ -135,7 +134,7 @@ export function checkCityState(s:State){
  if(s.cityGarrison!==undefined&&!int(s.cityGarrison,0,3)||s.cityCooldownUntilMs!==undefined&&!int(s.cityCooldownUntilMs))return fail('STATE_INTEGRITY');
  const entries=s.cityReports??[];if(!Array.isArray(entries)||entries.length>MARCH_RULES.historyLimit)return fail('STATE_INTEGRITY');
  const ids=new Set<string>();let last=0;
- for(const r of entries){if(!exact(r,['id','realm','role','from','to','outcome','atMs','ownScore','otherScore','wounded','units'])||!validId(r.id)||ids.has(r.id)||!validKingdom(r.realm)||!point(r.from)||!point(r.to)||!['ATTACKER','DEFENDER'].includes(r.role)||!['VICTORY','DEFEAT','RECALLED'].includes(r.outcome)||!int(r.atMs,last)||!int(r.ownScore)||!int(r.otherScore)||!int(r.units,0,10000)||!int(r.wounded,0,r.units)||r.outcome==='RECALLED'&&(r.wounded!==0||r.otherScore!==0))return fail('STATE_INTEGRITY');ids.add(r.id);last=r.atMs;}
+ for(const r of entries){if(!exact(r,['id','realm','role','from','to','outcome','atMs','ownScore','otherScore','wounded','units',...(r?.breakdown!==undefined?['breakdown']:[])])||!validId(r.id)||ids.has(r.id)||!validKingdom(r.realm)||!point(r.from)||!point(r.to)||!['ATTACKER','DEFENDER'].includes(r.role)||!['VICTORY','DEFEAT','RECALLED'].includes(r.outcome)||!int(r.atMs,last)||!int(r.ownScore)||!int(r.otherScore)||!int(r.units,0,10000)||!int(r.wounded,0,r.units)||r.outcome==='RECALLED'&&(r.wounded!==0||r.otherScore!==0))return fail('STATE_INTEGRITY');if(r.breakdown!==undefined)checkScoreBreakdown(r.breakdown,r.ownScore,r.role==='ATTACKER'?'ATTACK':'CITY_DEFENSE',r.role==='DEFENDER');ids.add(r.id);last=r.atMs;}
  if(s.cityMarch!==undefined&&!map(s.cityMarch))return fail('STATE_INTEGRITY');
  if(s.extraCityMarches!==undefined&&(!s.cityMarch||!Array.isArray(s.extraCityMarches)||s.extraCityMarches.length<1||s.extraCityMarches.length>3))return fail('STATE_INTEGRITY');
  const duties=cityDuties(s),seen=new Set<string>(),slots=new Set<number>(),heroes=new Set<number>(),targets=new Set<string>();
@@ -144,13 +143,14 @@ export function checkCityState(s:State){
  if(!t||seen.has(t.id)||t.slot>0&&slots.has(t.slot)||t.hero>0&&heroes.has(t.hero))return fail('STATE_INTEGRITY');
  seen.add(t.id);if(t.slot>0)slots.add(t.slot);if(t.hero>0)heroes.add(t.hero);
  
- if(!exact(t,['id','realm','role','from','to','slot','hero','units','score','departAtMs','arriveAtMs','returnAtMs','wounded',...(t.speed!==undefined?['speed']:[]),...(t.outboundBoosts!==undefined?['outboundBoosts']:[]),...(t.returnBoosts!==undefined?['returnBoosts']:[])])||(t.speed!==undefined&&!validSpeed(t.speed))||!validId(t.id)||!s.home||t.realm!==s.home.realm||!point(t.from)||!point(t.to)||same(t.from,t.to)||distance(t.from,t.to)>MARCH_RULES.range||!['ATTACKER','DEFENDER'].includes(t.role)||!same(s.home,t.role==='ATTACKER'?t.from:t.to)||!int(t.slot,0,3)||!int(t.hero,0,10)||!map(t.units)||!map(t.wounded)||Object.entries(t.units).some(([k,n])=>!/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k)||!int(n,1,10000)||!s.troops[k])||Object.entries(t.wounded).some(([k,n])=>!int(n,1,t.units[k]??0))||marchCount(t.units)>formationCapacity(s)||!int(t.score,1)||!int(t.departAtMs)||t.arriveAtMs!==cityOutbound(t).end)return fail('STATE_INTEGRITY');
+ if(!exact(t,['id','realm','role','from','to','slot','hero','units','score','departAtMs','arriveAtMs','returnAtMs','wounded',...(t.breakdown!==undefined?['breakdown']:[]),...(t.speed!==undefined?['speed']:[]),...(t.outboundBoosts!==undefined?['outboundBoosts']:[]),...(t.returnBoosts!==undefined?['returnBoosts']:[])])||(t.speed!==undefined&&!validSpeed(t.speed))||!validId(t.id)||!s.home||t.realm!==s.home.realm||!point(t.from)||!point(t.to)||same(t.from,t.to)||distance(t.from,t.to)>MARCH_RULES.range||!['ATTACKER','DEFENDER'].includes(t.role)||!same(s.home,t.role==='ATTACKER'?t.from:t.to)||!int(t.slot,0,3)||!int(t.hero,0,10)||!map(t.units)||!map(t.wounded)||Object.entries(t.units).some(([k,n])=>!/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k)||!int(n,1,10000)||!s.troops[k])||Object.entries(t.wounded).some(([k,n])=>!int(n,1,t.units[k]??0))||marchCount(t.units)>formationCapacity(s)||!int(t.score,1)||!int(t.departAtMs)||t.arriveAtMs!==cityOutbound(t).end)return fail('STATE_INTEGRITY');
+ if(t.breakdown!==undefined)checkScoreBreakdown(t.breakdown,t.score,t.role==='ATTACKER'?'ATTACK':'CITY_DEFENSE');
  if(t.role==='ATTACKER'){const key=t.to.x+':'+t.to.y;if(targets.has(key)||t.speed!==undefined&&t.speed!==dutySpeed(t))return fail('STATE_INTEGRITY');targets.add(key);}
  if(t.role==='ATTACKER'&&(t.slot===0||t.hero===0||marchCount(t.units)<MARCH_RULES.minUnits)||t.slot===0&&(t.hero!==0||marchCount(t.units)!==0)||t.slot>0&&(!t.hero||!s.heroes[String(t.hero)]?.unlocked||!marchCount(t.units)))return fail('STATE_INTEGRITY');
  if(t.returnAtMs===null?(ids.has(t.id)||Object.keys(t.wounded).length>0||t.returnBoosts!==undefined):t.role!=='ATTACKER'||!ids.has(t.id)||!int(t.returnAtMs,t.departAtMs+1,t.arriveAtMs+marchDuration(t.from,t.to,t.speed)))return fail('STATE_INTEGRITY');
  if(t.returnAtMs!==null){const r=entries.find(x=>x.id===t.id)!;const rate=r.outcome==='RECALLED'?0:r.outcome==='VICTORY'?MARCH_RULES.winnerWoundedPercent:MARCH_RULES.loserWoundedPercent;
   const expectedReturn=travelTimeline(r.atMs,cityReturnBase(t,r.atMs,r.outcome==='RECALLED'),t.returnBoosts,'RETURN').end;
-  if(r.realm!==t.realm||r.role!==t.role||!same(r.from,t.from)||!same(r.to,t.to)||r.ownScore!==t.score||r.units!==marchCount(t.units)||r.wounded!==marchCount(t.wounded)||Object.keys(wounds(t.units,rate)).some(k=>t.wounded[k]!==wounds(t.units,rate)[k])||Object.keys(t.wounded).length!==Object.keys(wounds(t.units,rate)).length||!int(r.atMs,t.departAtMs,t.arriveAtMs)||r.outcome!=='RECALLED'&&r.atMs!==t.arriveAtMs||r.outcome==='RECALLED'&&(r.atMs>=t.arriveAtMs||t.outboundBoosts?.some(b=>b.atMs>r.atMs))||t.returnAtMs!==expectedReturn||(s.cityCooldownUntilMs??0)<cityReturnBase(t,r.atMs,r.outcome==='RECALLED')+MARCH_RULES.attackerCooldownMs)return fail('STATE_INTEGRITY');
+  if(r.realm!==t.realm||r.role!==t.role||!same(r.from,t.from)||!same(r.to,t.to)||r.ownScore!==t.score||!sameScoreBreakdown(t.breakdown,r.breakdown)||r.units!==marchCount(t.units)||r.wounded!==marchCount(t.wounded)||Object.keys(wounds(t.units,rate)).some(k=>t.wounded[k]!==wounds(t.units,rate)[k])||Object.keys(t.wounded).length!==Object.keys(wounds(t.units,rate)).length||!int(r.atMs,t.departAtMs,t.arriveAtMs)||r.outcome!=='RECALLED'&&r.atMs!==t.arriveAtMs||r.outcome==='RECALLED'&&(r.atMs>=t.arriveAtMs||t.outboundBoosts?.some(b=>b.atMs>r.atMs))||t.returnAtMs!==expectedReturn||(s.cityCooldownUntilMs??0)<cityReturnBase(t,r.atMs,r.outcome==='RECALLED')+MARCH_RULES.attackerCooldownMs)return fail('STATE_INTEGRITY');
  }
  if(t.slot>0&&(adventureState(s).active.some(j=>j.slot===t.slot||j.hero===t.hero)||trials(s).active?.slot===t.slot||trials(s).active?.hero===t.hero||frontier(s).active?.slot===t.slot||frontier(s).active?.hero===t.hero||s.landDuty?.slot===t.slot||s.landDuty?.hero===t.hero||s.wildlife?.active?.slot===t.slot||s.wildlife?.active?.hero===t.hero))return fail('STATE_INTEGRITY');
  }

@@ -2,7 +2,7 @@ import {validId,validTag,type Guild} from './alliance';
 import {exactFields} from './integrity';
 import {settle,type State,type Job} from './engine';
 export const HELP_LIMIT=5, HELP_STEP_MS=60000;
-const kinds=new Set(['BUILD','HAZM','RESEARCH','ACADEMY','HERITAGE']);
+const kinds=new Set(['BUILD','HAZM','FORTIFICATION','RESEARCH','ACADEMY','HERITAGE']);
 export type HelpEntry={ownerId:string;ownerUid:string;joinedAtMs:number;jobId:string;kind:string;target:string;deadline:number;budgetMs:number;usedMs:number;helpers:string[]};
 export type HelpBoard={tag:string;entries:HelpEntry[]};
 const fail=(s:string):never=>{throw Error('ALLIANCE_HELP_'+s);};

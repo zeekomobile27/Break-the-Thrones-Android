@@ -1,3 +1,4 @@
+import {checkDoctrineState} from './combatDoctrine';
 import {checkSupportState} from './reinforcements';
 import {checkRallyState} from './rallies';
 import {checkCityState} from './cityMarch';
@@ -28,7 +29,7 @@ export class IntegrityError extends Error {
 const limit=1_000_000_000_000;
 const integer=(v:unknown,min=0,max=Number.MAX_SAFE_INTEGER):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max;
 const map=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
-const kinds=new Set<Job['kind']>(['HAZM','BUILD','TRAIN','PROMOTE','HEAL','HERO','WEAPON','RESEARCH','EXPLORE','ROYAL_JOURNEY','ACADEMY','CIVIC_DELIVERY','HERITAGE','BANNER_TRIAL','LOGISTICS','FRONTIER']);
+const kinds=new Set<Job['kind']>(['FORTIFICATION','HAZM','BUILD','TRAIN','PROMOTE','HEAL','HERO','WEAPON','RESEARCH','EXPLORE','ROYAL_JOURNEY','ACADEMY','CIVIC_DELIVERY','HERITAGE','BANNER_TRIAL','LOGISTICS','FRONTIER']);
 function requireField(ok:unknown,field:string):asserts ok {if(!ok)throw new IntegrityError(field);}
 function amounts(v:unknown,max:number,field:string){requireField(map(v),field);for(const key of ['wheat','iron','gold'])requireField(integer(v[key],0,max),field+'.'+key);}
 function troopKey(v:string){const [kind,tier,...rest]=v.split(':');return !rest.length&&has(TROOPS,kind)&&/^(?:[1-9]|10)$/.test(tier??'');}
@@ -163,6 +164,7 @@ export function assertPlayerIntegrity(s:State):State {
  if(s.palacePrizes!==undefined)requireField(map(s.palacePrizes)&&Object.keys(s.palacePrizes).length<=5200&&Object.entries(s.palacePrizes).every(([k,v])=>/^(0|[1-9][0-9]*)$/.test(k)&&Number.isSafeInteger(Number(k))&&integer(v,1,15)),'palacePrizes');
  if(s.regionalSeatHonors!==undefined)requireField(integer(s.regionalSeatHonors,0,24),'regionalSeatHonors');
  try{checkRallyState(s);}catch{throw new IntegrityError('rallyDuty');}
+ try{checkDoctrineState(s);}catch{throw new IntegrityError('combatDoctrine');}
  try{checkCityState(s);}catch{throw new IntegrityError('cityMarch');}
  try{checkSupportState(s);}catch{throw new IntegrityError('supportDuty');}
  try{checkDuty(s);}catch{throw new IntegrityError('landDuty');}
