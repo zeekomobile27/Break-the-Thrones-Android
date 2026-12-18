@@ -1,0 +1,16 @@
+BTT 0.5.65 — local validation
+TypeScript build: PASS
+npm run check:garrison: exit 0; 424 PASS lines including previous checks; 8 new aggregate PASS markers.
+Transactional mock callable tests; no production Firebase deployment or Android device test.
+Both JS bundles regenerated from compiled TS; council bundle exact check PASS.
+PASS Kotlin literal/else regression scan (61 files; not a compiler)
+Android SDK not available; APK not compiled and visual verification not performed.
+---- New suite ----
+PASS bounded signed fictional matchup, favorable and unfavorable cases, even distribution, coalition mix, legacy/no-adaptive neutral, canonical forged result rejection
+PASS standing home garrison read-only preview and 20 idempotent requests, reservation/camp/power conservation, distinct stationed ledger, conflicting actions and relocation denied, unrelated corps allowed
+PASS real callable battle winner reversed by adaptive profile, no opponent leak in preview, frozen standing garrison moved once, concurrent settlement and replenishment, hospital/army conservation
+PASS recall returns entire standing garrison without extra injuries or match disclosure
+PASS rally and arrived allied reserves share one canonical matchup outcome, same hospital results, defender profile hidden until settlement, standing survivors restored
+PASS explicit release restores only surviving stationed units exactly once; every account passes integrity
+PASS standing garrison coexists with unrelated outgoing corps and incoming defense; overtaken reinforcement excluded from matchup with no injury or disclosure
+PASS adaptive rally recall restores persistent home guards unchanged, preserves privacy, and all accounts pass final integrity
