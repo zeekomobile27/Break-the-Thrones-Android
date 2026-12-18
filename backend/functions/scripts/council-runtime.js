@@ -48,9 +48,10 @@ function installCouncil(g, modules) {
  const ref=p=>({path:p,id:p.split('/').at(-1),collection:n=>collection(p+'/'+seg(n))});
  const query=(p,opt={})=>({
   kind:'query',path:p,opt,
-  orderBy(key){if(key!=='__name__')throw Error('LOCAL_QUERY_ORDER');return query(p,{...opt,ordered:true});},
+  orderBy(key){if(key!=='__name__'&&(key!=='runAtMs'||!p.endsWith('/worldDeadlines')))throw Error('LOCAL_QUERY_ORDER');return query(p,{...opt,ordered:key});},
+  async get(){return read(query(p,opt));},
   where(key,op,value){if(key!=='closed'||op!=='=='||value!==false||opt.filter)throw Error('LOCAL_QUERY_FILTER');return query(p,{...opt,filter:true});},
-  startAfter(after){return query(p,{...opt,after:seg(after)});},
+  startAfter(after){if(opt.ordered!=='__name__')throw Error('LOCAL_QUERY_ORDER');return query(p,{...opt,after:seg(after)});},
   limit(limit){if(!Number.isSafeInteger(limit)||limit<1||limit>101)throw Error('LOCAL_QUERY_LIMIT');return query(p,{...opt,limit});}
  });
  const collection=p=>({...query(p),doc:id=>ref(p+'/'+seg(id))});
@@ -59,7 +60,7 @@ function installCouncil(g, modules) {
   if(r.kind==='query'){
    const {ordered,filter,after,limit}=r.opt;
    if(!ordered||!limit)throw Error('LOCAL_UNBOUNDED_QUERY');
-   const keys=[...records.keys()].filter(p=>p.startsWith(r.path+'/')&&!p.slice(r.path.length+1).includes('/')).filter(p=>!filter||records.get(p).closed===false).sort();
+   const keys=[...records.keys()].filter(p=>p.startsWith(r.path+'/')&&!p.slice(r.path.length+1).includes('/')).filter(p=>(!filter||records.get(p).closed===false)&&(ordered==='__name__'||typeof records.get(p)[ordered]==='number')).sort((a,b)=>ordered==='__name__'?(a<b?-1:a>b?1:0):records.get(a)[ordered]-records.get(b)[ordered]||(a<b?-1:a>b?1:0));
    const docs=keys.filter(p=>after===undefined||p.split('/').at(-1)>after).slice(0,limit).map(p=>snap(p,records));
    return {docs,size:docs.length,empty:docs.length===0};
   }
@@ -120,6 +121,11 @@ function installCouncil(g, modules) {
    const q=JSON.parse(raw);
    if(!slots.includes(q.slot)||!Number.isSafeInteger(q.now)||q.now<0||typeof q.initialized!=='boolean'||!callableNames.includes(q.method)||!validObj(q.data))throw new HttpsError('invalid-argument','LOCAL_INVALID_CALL');
    records=load(q);const before=new Map(records);Date.now=()=>q.now;
+   // Only practice mode retimes work when the council refreshes; live maintenance is server-only.
+   if(q.method==='syncState'&&Object.keys(q.data).length===0){
+    const realm=req('./kingdoms').residenceId(records.get('demoPlayers/'+uid(q.slot)));
+    await api.internalWorldMaintenance.runWorldDeadlineBatch(realm);
+   }
    const result=await api[q.method]({auth:{uid:uid(q.slot)},data:q.data});
    const next=[...records];if(new TextEncoder().encode(JSON.stringify(next)).length>MAX_BYTES)throw Error('LOCAL_COUNCIL_STORAGE_LIMIT');
    const changes=q.initialized?next.filter(([p,v])=>!before.has(p)||JSON.stringify(before.get(p))!==JSON.stringify(v)).concat([...before.keys()].filter(p=>!records.has(p)).map(p=>[p,null])):next;

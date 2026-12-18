@@ -92,14 +92,25 @@ const err=reason=>e=>e.message===reason;
  assert.equal((await call('B','getAlliance',{tag:null})).membership,'AAA');
  assert.equal((await sector('C',513,521)).contests.length,1);
  clock=(await tile('E',513,521)).contest.endsAtMs;
- assert.equal((await sync('A')).state.troops['INFANTRY:1'].available,1200);
- await command('B','LEAVE','AAA',2); // expiry lifts roster commitment even before settlement
+ // Any practice account refresh now pumps the same private world queue.
+ assert.equal((await sync('E')).state.home.realm,world.REALM);
+ for(const slot of ['A','B','D']){const raw=records.get('demoPlayers/practice-council-'+slot);assert.equal(raw.troops['INFANTRY:1'].available,1200);assert(!raw.landDuty);}
+ await command('B','LEAVE','AAA',2);
  assert.equal((await call('B','getAlliance',{tag:null})).membership,null);
- const finish=await request('E',action(await tile('E',513,521),'RESOLVE_LAND_CONTEST'));
- assert.equal((await call('E','gameAction',finish)).fieldAction.contest.winner,'AAA');
- boot();assert((await call('E','gameAction',finish)).replayed);
- v=await tile('C',513,521);assert.equal(v.territory.tag,'AAA');assert.equal(v.territory.development,2);assert.equal(v.contestHistory.length,1);assert.equal((await sector('A',513,521)).contests.length,0);
- console.log('PASS local council: developed parcel, real 24-hour contest, advance clock, two-party reservation, roster pin until cutoff, locked land, atomic transfer, persistent result and exactly-once replay');
+ boot();v=await tile('C',513,521);assert.equal(v.contest.phase,'RESOLVED');assert.equal(v.territory.tag,'AAA');assert.equal(v.territory.development,2);assert.equal(v.contestHistory.length,1);assert.equal((await sector('A',513,521)).contests.length,0);
+ await sync('E');assert.equal((await tile('A',513,521)).contestHistory.length,1);
+ console.log('PASS local council: developed parcel, 24-hour contest, automatic private world queue on practice refresh, absent members released, atomic transfer, persistent result and exactly-once settlement');
+ // The same private queue can award another practice profile without its login.
+ const wm=require('../lib/wildlifeMap'),anchor=wm.wildAnchor(16,16),site={x:anchor.x,y:anchor.y};
+ let creature=(await tile('A',site.x,site.y)).creature;
+ const encounter=await game('A',{type:'START_WILD_AUTO',...site,slot:1,spawnRevision:creature.revision});
+ clock=encounter.state.wildlife.active.readyAtMs;
+ await sync('C');boot();
+ const report=records.get('demoPlayers/practice-council-A').wildlife;
+ assert(!report.active);assert.equal(report.completed,1);assert.deepEqual(report.history.at(-1).reward,wm.wildTier(site).reward);
+ assert.equal(records.get('demoPlayers/practice-council-A').troops['INFANTRY:1'].available,1200);
+ assert.equal((await tile('D',site.x,site.y)).creature.phase,'RESPAWNING');
+ console.log('PASS local council: automatic wildlife for inactive practice account, persisted reward receipt, troop release and respawn');
  // Level-five traveler, no virtual purchase and no production configuration.
  const transfer={type:'TRANSFER_KINGDOM',destination:'demo-realm-2'};
  const old=(await sync('E')).state.home;
