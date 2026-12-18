@@ -1,0 +1,36 @@
+BTT 0.5.64 — local validation
+TypeScript build: PASS
+npm run check:doctrine: exit 0; 416 PASS lines (including prior suites); 6 new aggregate markers
+Isolated mock transactional callable tests; not live Firebase deployment or real device tests.
+Both JS bundles regenerated from compiled TS; council bundle exact check PASS.
+Android SDK: not available; no APK built or device/emulator test performed in this workspace.
+PASS Kotlin literal/else regression scan (61 files; not a compiler)
+---- New suite ----
+PASS doctrine preview is read-only, strict action fields and IDs, class-only bonuses, per-slot isolation and bounded combined-arms distribution
+PASS ten permanent levels with increasing requirements and strict level cap
+PASS fortification prerequisite, preview, atomic 20 retries, exact costs, shared construction queue, deadline completion, cancellation and scoped speedups
+PASS locked city doctrines, unrelated-slot changes, reserve score excludes walls, corrupt snapshot rejection, legacy in-flight compatibility, fort completion cannot rewrite committed defense, worker/report consistency
+PASS coalition frozen member doctrines, scaled fortified defense, hidden opponent during travel, reserve integration and report outcome
+PASS all accounts retain valid resource, army, job, duty and report state
+---- Regression summary ----
+12 core suites passed.
+15 total core suites passed.
+16 total core suites passed.
+13 deep strategy suites passed.
+4 additional v0.5.4 suites passed.
+2 additional v0.5.5 core suites passed.
+4 additional v0.5.6 core suites passed.
+2 additional academy suites passed (v0.5.6).
+4 additional civic suites passed (v0.5.7).
+5 additional civic heritage suites passed (v0.5.9).
+61 total deep strategy suites passed.
+66 total deep strategy suites passed (fleet included).
+8 administration suites passed.
+14 construction and treasury suites passed.
+11 realm and Hazm suites passed.
+10 progression v29 suites passed.
+14 character v30 suites passed.
+12 charter and civic v31 suites passed.
+14 shared realm and catalog checks passed.
+24 integrity suites passed.
+9 seasonal core suites passed.
