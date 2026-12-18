@@ -24,7 +24,7 @@ jobs:
       - name: Compile backend
         run: npm run build
       - name: Validate engine
-        run: npm run check:doctrine
+        run: npm run check:garrison
       - name: Simulate provisional economy
         run: npm run simulate
       - name: Run isolated backend on Firebase emulators
