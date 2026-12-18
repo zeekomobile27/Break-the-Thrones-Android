@@ -1,0 +1,624 @@
+BTT v0.5.60 — local validation
+npm run check:city-fleet: exit 0; 391 PASS markers; no actual APK build or deployed production.
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:city-fleet
+> npm run check:rallies && node scripts/check-city-fleet60.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:rallies
+> npm run check:city-march && node scripts/check-rallies59.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:city-march
+> npm run check:diplomacy && node scripts/check-city-march58.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:diplomacy
+> npm run check:local-council && node scripts/check-diplomacy57.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:local-council
+> npm run check:land-contests && node scripts/bundle-council.cjs --check && node scripts/check-local-council56.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:land-contests
+> npm run check:regional-seats && node scripts/check-land-contest55.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:regional-seats
+> npm run check:world-land && node scripts/check-regional-seat54.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:world-land
+> npm run check:kingdoms && node scripts/check-world-atlas.cjs && node scripts/check-world-land-api53.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:kingdoms
+> npm run check:exchange && node scripts/check-kingdom-api52.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:exchange
+> npm run check:palace-campaign && node scripts/check-exchange51.cjs && node scripts/check-exchange-api51.cjs && node scripts/check-android-callables51.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:palace-campaign
+> npm run check:frontier && node scripts/check-palace-campaign50.cjs && node scripts/check-palace-campaign-api50.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:frontier
+> npm run check:logistics && node scripts/check-frontier49.cjs && node scripts/check-frontier-api49.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:logistics
+> npm run check:alliance-charters && node scripts/check-logistics48.cjs && node scripts/check-logistics-api48.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:alliance-charters
+> npm run check:occasions && node scripts/check-alliance-charters47.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:occasions
+> npm run check:provinces && node scripts/check-occasions46.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:provinces
+> npm run check:trials && node scripts/check-provinces45.cjs && node scripts/check-civic-integrity45.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:trials
+> npm run check:military && node scripts/check-trials44.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:military
+> npm run check:world-sector && node scripts/check-military43.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:world-sector
+> npm run check:directory && node scripts/check-world-sector42.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:directory
+> npm run check:season && node scripts/check-directory41.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:season
+> npm run check:dashboard && node scripts/check-season40.cjs && node scripts/check-season-api40.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:dashboard
+> npm run check:help && node scripts/check-dashboard39.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:help
+> npm run check:projects && node scripts/check-help38.cjs && node scripts/check-help-api38.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:projects
+> npm run check:alliance && tsc src/allianceProjects.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-projects37.cjs && node scripts/check-projects-api37.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:alliance
+> npm run check:cutoff && tsc src/alliance.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-alliance36.cjs && node scripts/check-alliance-api36.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:cutoff
+> npm run check:integrity && node scripts/check-cutoff35.cjs && node scripts/check-cutoff-api35.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:integrity
+> npm run check:palace && node scripts/check-integrity34.cjs && node scripts/check-reliability-api34.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:palace
+> npm run check:shared-realm && node scripts/check-palace33.cjs && node scripts/check-palace-api33.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:shared-realm
+> npm run check:charters && node scripts/check-shared-realm32.cjs && node scripts/check-shared-api32.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:charters
+> npm run check:character && node scripts/check-charters31.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:character
+> npm run check:progression && node scripts/check-character30.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:progression
+> npm run check:realm && node scripts/check-progression29.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:realm
+> npm run check:development && node scripts/check-realm.cjs && node scripts/audit-realm-economy.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:development
+> npm run check:administration && node scripts/check-development.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:administration
+> npm run check:core && node scripts/bundle-offline.cjs && node scripts/check-offline.cjs && node scripts/check-administration.cjs
+
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> break-the-thrones-backend@0.5.16 check:core
+> tsc src/engine.ts src/practice.ts src/commerce.ts src/sharedRealm.ts src/protocol.ts src/palace.ts src/integrity.ts src/alliance.ts src/allianceProjects.ts src/allianceHelp.ts src/military.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-core.cjs && node scripts/check-strategy.cjs
+
+PASS castle price and deadline
+PASS castle limit, queue, resources
+PASS production fractional precision, cap and collect
+PASS production changes exactly at upgrade completion
+PASS training, tier, capacity and separate barracks
+PASS heal consumes existing wounded only
+PASS skin prices, ownership and bonus
+PASS hero unlock, stars, level, equipment
+PASS equipment requires owned material and upgrades
+PASS research, commander and inventory
+PASS malformed inputs rejected
+PASS legacy demo migration keeps balance and job
+12 core suites passed.
+PASS world bounds, reserved nodes and unique probes
+PASS fixed milestone requires level and grants once
+PASS expedition deadline and single grant
+15 total core suites passed.
+PASS read-only preview matches actual execution and rejects locked action
+16 total core suites passed.
+PASS all castle anchors and monotonic schedule
+PASS building prerequisites and material gating
+PASS camp training reservations and independent archers
+PASS archer tiers independent; siege not enabled
+PASS promotion reserves existing units and never doubles count
+PASS cancel promotion restores units once and refunds half
+PASS VIP extends once per accepted request and production splits at expiry
+PASS hero experience, equipment refinement, equip and remove modifiers
+PASS daily supply fixed amounts, no client grant, no penalty for missed day
+PASS specialized speedups reject wrong queue and preserve inventory
+PASS old demo migration preserves deadlines and balances
+PASS preview is read only and derived power reconciles
+PASS virtual gold shop charges exact catalog price and previews item delta
+13 deep strategy suites passed.
+PASS weekly rewards survive rollover and cannot be claimed twice
+PASS weekly completion counted in actual completion week, not sync week
+PASS independent hero equipment persists and transfers uniquely
+PASS formation presets validate available units and capacity without duplication
+4 additional v0.5.4 suites passed.
+PASS royal chapters use actual counters, prerequisites, fixed rewards and single claims
+PASS expedition cancellation removes only matching job and gives no resources or progress
+2 additional v0.5.5 core suites passed.
+PASS journey prerequisites, pure preview, reservations and frozen score
+PASS journey serialization and completion return units exactly once and mail is claimed separately
+PASS parallel journeys prohibit reused heroes and reserve independent units; cancellation restores exactly once
+PASS decoration mastery preserves old prices and activates only equipped bonuses
+4 additional v0.5.6 core suites passed.
+PASS advanced academy requires castle and basic research, shares queue and applies only after completion
+PASS academy completion splits production at actual deadline and cancelled study grants no bonus
+2 additional academy suites passed (v0.5.6).
+PASS trade prerequisites, immutable quote and deadline, refund and no duplicate claim
+PASS independent delivery branches respect capacity and no generic acceleration
+PASS campaign baseline, chronological completions and sequential rewards
+PASS overflow rejects reward atomically and preserves entitlement
+4 additional civic suites passed (v0.5.7).
+PASS accepted version remains claimable after catalog retirement
+PASS repeatable delivery cooldown, cancel restoration, replay and save compatibility
+PASS recurring contracts are gated by prior founding offers and use fixed prices
+PASS heritage projects require castle, research and prior works; preview is read-only
+PASS heritage completion settles production at the actual boundary and survives save
+PASS granaries increase actual collection storage without changing existing resource balance
+PASS civic work cancellation refunds half, general speedup completes once, max level enforced
+PASS caravanserai shortens only newly accepted trade deliveries and persists older deadlines
+5 additional civic heritage suites passed (v0.5.9).
+PASS all 28 heritage levels can be completed with correct gates and bounded effects
+PASS late royal chapters use completed civic levels, research, delivered contracts and prior chapter
+PASS trade exposes missing requirements and affordability without altering price or balance
+PASS store catalog covers each existing item exactly once, skins and resources with fixed contents
+PASS every tool remains obtainable for earned gold with authoritative price and read-only quote
+PASS cash and ad catalog IDs never grant rewards through engine actions
+PASS court rewards enumerate existing entitlements without duplicate grants or state writes
+PASS court weekly backlog remains available after rollover and claims one at a time
+PASS all 12 royal titles gated by permanent earned progress, cosmetic and persisted
+PASS titles read real historical metrics across all progression branches
+PASS all 24 permanent goals use actual counters and preserve the original seven rewards
+PASS new permanent tiers preserve old claims and weekly rewards without resets
+PASS new collection milestone is credited only after collecting actual produced resources
+PASS VIP presentation matches authoritative benefits and all 15 thresholds
+PASS supply status follows UTC day, no duplicate or missed-day penalty
+PASS speedup listing matches all queue scopes and effective duration, no mutation
+PASS selected speedup consumes exactly one owned compatible item and finishes once
+PASS hero dossiers preserve state and expose accurate costs, XP and next stats
+PASS equipment dossier exposes matching upgrade and refinement requirements
+PASS direct equipment assignment does not switch active hero or duplicate ownership
+PASS max hero and equipment levels expose no invalid upgrade
+PASS caravan options require both castle and caravanserai; no client supplied price or cargo
+PASS merchant cargo is granted at return, once only; cancellation refunds supplies without cargo
+PASS old expedition snapshots remain valid and royal mode uses frozen cargo and time
+61 total deep strategy suites passed.
+PASS caravan fleet capacity follows both unlock prerequisites
+PASS fleet launches three distinct sites, rejects duplicates and capacity overflow
+PASS targeted cancellation refunds only selected cost and preserves other trips
+PASS serialized fleet settles in deadline order and pays each cargo exactly once
+PASS legacy single trip can be joined by new trip and returns without altered deadline
+66 total deep strategy suites passed (fleet included).
+Exported 1024 sectors and 1242 read-only sites
+PASS offline bundle: initial state, quote, execute, serialized restore, exact completion, no repeated completion, stale revision and catalog
+PASS local v0.5.3: legacy save without home, map, expedition settlement once, tier catalog, practice guild join/donation/reward, goal claims and replay rejection
+PASS goals from three actual completed upgrades; practice actions excluded from server parser
+PASS v0.5.4 offline bundle: persisted formation, untouched troop counts, weekly catalog and next-level requirements
+PASS v0.5.5 offline: legacy guild, project preview/payment/order/claim, serialization, royal chapter and cancellation
+PASS v0.5.6 offline: journey, reservation, return, mail claim, decoration mastery, previous progress
+PASS v0.5.6 offline academy: timed study activates modifier, serialized state
+PASS v0.5.7 offline contracts and campaigns: quote, payment, serialized settlement, completed upgrades, claim once
+PASS v0.5.8 offline: fixed quote, recurring cooldown, serialized restore, second delivery, duplicate claim rejected
+PASS v0.5.9 offline: heritage quote, exact deadline, serialized restore, modifier and single completion
+PASS v0.5.10 offline: late chapter gates and trade affordability are exposed in bundled engine
+PASS v0.5.11 offline: read-only commerce catalog, real-payment/ad grant rejection, existing gold purchase
+PASS v0.5.12 offline: direct reducer parity, reward source claim, persisted cosmetic title, lock rejection
+PASS v0.5.13 offline: all 24 goals, reducer parity, historical claims, new reward one time
+PASS v0.5.14 offline: VIP progression, speedup filtering, state parity, exact completion
+PASS v0.5.15 offline: dossier parity, explicit loadout, deterministic pending replay, stale revision rejection
+PASS v0.5.16 offline: resource site parity, selected cargo, exact cost, serialized return, cancellation and no duplicate grant
+PASS v0.5.23 offline: three concurrent caravans, selective cancellation, serialized settlement and direct engine parity
+PASS council is read-only and uses existing production rates and limits
+PASS individual collection preserves other stock and never duplicates income
+PASS collect rejects invalid resources and client amounts
+PASS council construction ready flag matches reducer for every building
+PASS construction queue, research, medals and resource deficits are independent blockers
+PASS forecasts settle actual completion and VIP expiry without changing source state
+PASS forecast after collection deficit reflects uncollected stock, not free credit
+PASS offline bundle exposes identical council and collection semantics
+8 administration suites passed.
+PASS old saved goals removed without altering balances, revisions or progress
+PASS no arbitrary level or obsolete target actions accepted
+PASS all prerequisites form a descending level graph and every non-castle gains a linked building
+PASS every building requirement is enforced by reducer, status and preview
+Verified 261 sequential building upgrades + 15 research upgrades
+PASS manual single-level upgrades from level 1 to 30 without any dependency deadlock
+PASS linked next-level unlocks are exact and not false promises
+PASS active upgrade does not count as completed prerequisite until deadline; cancellation clears it
+PASS current-level and next-level building effects agree with actual production and camp
+PASS treasury records actual debit, income, balance and does not mutate preview
+PASS cancel refunds and rejected actions never create phantom ledger records
+PASS caravan settlement credits exactly once at its deadline, ledger survives restore
+PASS practice guild uses same ledger but remains excluded from server actions
+PASS bounded history and JSON size retain recent transactions only
+PASS bundled engine has identical next-level construction, no target planner and same treasury
+14 construction and treasury suites passed.
+PASS all 100 realm thresholds strictly increase and cap; invalid values rejected
+PASS high-water contribution delta is repeat-safe and does not decrease; multiple accounts sum
+PASS realm points do not follow balances or pending/cancelled actions
+PASS palace stays locked until level 10; half-open weekly UTC window and next week
+PASS promotion 1 to 3 requires barracks 7, reserves troops and preserves occupancy
+PASS promotion costs and base time equal sum of each intermediate tier for all 3 branches
+PASS promotion cancellation restores original tier once; invalid target and wounded-only refused
+PASS Hazm blocked before 30 and castle-first, ongoing job does not grant tier
+PASS Hazm cancellation, speedup, save and actual treasury consistency
+Verified 90 Hazm upgrades (test resources)
+PASS all nine buildings reach Hazm 10 without circular prerequisites (test resources and contribution)
+PASS offline bundle parity and no real multiplayer state advertised
+11 realm and Hazm suites passed.
+BASE QUEUE AUDIT: nine buildings; resources only; before bonuses; no training, research, rewards or premium purchases.
+phase,wheat,iron,gold,serial_days
+L2,12600,9450,2680,0.02
+L5,27684,20762,5620,0.08
+L10,102782,77087,19312,0.50
+L15,381624,286218,66355,2.47
+L20,1416939,1062703,227989,11.15
+L25,5260992,3945744,783364,29.40
+L30,19533696,14650273,2691621,88.20
+H1,28323863,21242899,3902856,104.00
+H2,33988635,25491478,4683427,118.56
+H3,40786360,30589771,5620110,135.16
+H4,48943631,36707723,6744129,154.08
+H5,58732357,44049268,8092956,175.65
+H6,70478828,52859121,9711544,200.24
+H7,84574592,63430945,11653855,228.28
+H8,101489509,76117134,13984625,260.24
+H9,121787409,91340559,16781551,296.67
+H10,146144891,109608670,20137857,338.20
+ALL_L2_L30,84604014,63453017,12294986,446.83
+ALL_H1_H10,735250075,551437568,101312910,2011.08
+Not a natural-play simulation. Normal-level resource costs are retained; normal durations and Hazm balance were revised in v0.5.29. Base queue and costs are provisional; design requires realistic free-play simulation before production.
+PASS castle levels 3-30 have reproducible varied subsets, never all eight
+PASS T1-T9 schedule and T10 solely after completed Hazm 10 per troop branch
+PASS new training and promotion reject T10 at levels 28,30,H9; other branches stay independent
+PASS existing T10 units and jobs from v28 are preserved; healing remains possible
+PASS normal durations capped consistently; each Hazm level costs and lasts more than previous
+PASS Hazm research, deficit and collection preview are exact and reducer enforced
+Verified 90 Hazm upgrades without fabricated activity points
+PASS all 90 Hazm levels reach completion with natural achievement points, no injected training scores
+PASS T10 not granted during H10 job; cancellation and completion preserve unlock rules
+PASS Hazm resource store increases independently and matches settlement, forecast and derived
+PASS offline engine and TypeScript produce same locked/unlocked tier catalog and Hazm quote
+10 progression v29 suites passed.
+PASS recruit gate matches dossier, no balance or shard changes on failure
+PASS realm is an independent recruitment condition, not a gold balance
+PASS daily supply respects hero gates but existing ownership is retained
+PASS level cap applies equally to timed and XP upgrades
+PASS XP cannot jump over cap and remainder survives save
+PASS stars require hero level, castle and fixed shards; star increases cap
+PASS skill requires stars as well as completed level
+PASS advanced gear forge gate and exact material use
+PASS refinement material scaling and active upgrade queue enforced
+PASS legacy heroes, equipment, skins stay owned, no downgrade
+PASS advanced skin gates preserve original price and no double payment
+PASS honors fixed, sequential, saved, one-time, no client amount
+PASS hero 10 honors require completed Hazm, yield exact 350 shards
+PASS Android bundle exactly matches TypeScript dossiers, honors, and skin gates
+14 character v30 suites passed.
+PASS new account has 12 fixed charters and no pre-earned charter grants
+PASS invalid IDs and caller supplied quantities rejected
+PASS only completed building levels count, exact deadline
+PASS fixed grants, preview immutability, ledger, reward court and one-time restoration
+PASS stages sequential within tracks; different tracks independent
+PASS advanced works require realm independent of resources and castle
+PASS advanced works show exact missing resources; reject missing prerequisite and research
+PASS projects use existing queue, cancel without unlock, and apply bonus only on completion
+PASS all 12 advanced civic levels executable through timed reducer with exact total cost
+PASS all 12 charter claims reachable with mature fixture; no extra reward on re-claim
+PASS advanced works do not substitute for original civic chapter or title totals
+PASS embedded Android engine matches source derived and actual claim, rejects stale revision
+12 charter and civic v31 suites passed.
+PASS new accounts registered once, no fictitious points
+PASS two independent contributors and replay high-water
+PASS lower score never subtracts or grants again
+PASS building points only after completion, exact deadline and replay
+PASS cancelled construction earns no points
+PASS personal score and shared gates are independent
+PASS shared gate cannot waive player building and research prerequisites
+PASS shared context controls actual heritage quote and reducer
+PASS shared context reaches hero and charter views
+PASS shared palace unlock exactly at 10, level cap 100
+PASS corrupt aggregate and overflow fail closed
+PASS offline bundle strips shared authority even from imported JSON
+PASS contribution breakdown preserves exact score and caps
+PASS complete shared catalog parity
+14 shared realm and catalog checks passed.
+PASS actual callable handlers with isolated in-memory transaction adapter: guard, invalid fields, quote, replay, conflicts, time settlement, two accounts, stored context exclusion
+PASS palace: locked before realm level 10
+PASS palace: opening boundary and closing boundary
+PASS palace: stale week rejected
+PASS palace: record requires enrollment
+PASS palace: enrollment excludes all historical achievements
+PASS palace: enrollment replay preserves baseline and count
+PASS palace: unchanged score cannot establish a leader
+PASS palace: record and replay exact delta
+PASS palace: two independent members and tie rule
+PASS palace: reject invalid decrease and invalid identifiers
+PASS palace: view distinguishes recorded and unrecorded points
+PASS palace: close is exact, single settlement, title until next weekly end
+PASS palace: empty or zero-score round has no ruler
+PASS palace: new week requires new enrollment and fresh baseline
+PASS palace: history stays bounded over 20 weekly rounds
+PASS palace: top 20 bounded rankings, late entrant, and ranked updates
+Palace tests: 16
+PASS palace callable transaction suite: auth, schema, gate, two accounts, pending job, settlement, replay, tie, finalization, expiry, stale week, emulator guard
+PASS integrity: initial and serialized snapshots accepted
+PASS integrity: negative balance rejected without mutation
+PASS integrity: unsafe balance rejected without mutation
+PASS integrity: fractional inventory rejected without mutation
+PASS integrity: invalid revision rejected without mutation
+PASS integrity: invalid building rejected without mutation
+PASS integrity: unexpected building rejected without mutation
+PASS integrity: premature hazm rejected without mutation
+PASS integrity: invalid research rejected without mutation
+PASS integrity: invalid production remainder rejected without mutation
+PASS integrity: negative troop stack rejected without mutation
+PASS integrity: unknown troop stack rejected without mutation
+PASS integrity: invalid hero shards rejected without mutation
+PASS integrity: invalid weapon refinement rejected without mutation
+PASS integrity: invalid completion count rejected without mutation
+PASS integrity: duplicate active job and invalid time rejected
+PASS integrity: completed job cannot also be active
+PASS integrity: duplicate completion rejected
+PASS integrity: orphaned expedition rejected
+PASS integrity: exact key comparisons reject comma collisions and inherited fields
+PASS integrity: receipt must correspond to a single committed revision
+PASS integrity: 1000 serial settlements preserve integer balance, production and exactly-once completion
+PASS integrity: training, promotion, healing and cancellation conserve troop counts
+PASS integrity: orphaned royal journey rejected
+24 integrity suites passed.
+PASS reliability callable: malformed fields, reserved ID, 100 replays, 30 conflicting writes, corrupt receipt, corrupt snapshot rollback, 100 settlements, insufficient funds rollback, independent account
+PASS cutoff35: offline jobs counted at close without altering live score
+PASS cutoff35: cancellation can remove a forecast even with unchanged actual points
+PASS cutoff35: forecast increases and decreases independent of completed points
+PASS cutoff35: all participants retained for final ranking after projected leader cancels
+PASS cutoff35: ties at finalization use registration order independent of last sync
+PASS cutoff35: history hides other private forecasts, even for unranked member
+PASS cutoff35: legacy rounds preserved rather than inventing missing projections
+PASS cutoff35: hard bound and full history remain under document size budget
+PASS cutoff35: invalid forecasts and missing projection state rejected
+PASS cutoff35: next week starts clean and prior crown expires on schedule
+PASS cutoff35: malformed projections and live ranking fail closed
+PASS cutoff callable suite: offline result, cancellation, exact boundary, speedup, pre-enrollment exclusion, finalization immutability
+PASS alliance core: capacity, bounded ledger, pure transition, outsider privacy
+PASS alliance core: duplicate members, double leader, inconsistent index, invalid payload
+PASS alliance API: approval, roles, authorization, transfer, removal, leave, close, private roster, idempotency
+PASS alliance API: competing joins, expiry, withdrawal, strict input, revision conflict
+PASS alliance API: player state unchanged and emulator-only gate
+PASS projects: strict command, zero/fractional/oversized amounts, stage, realm, funds, no mutation
+PASS projects: all nine stages, exact resource conservation, fixed budgets, permanent unlocks and level 10
+PASS projects: corrupt storage, excess contribution and wrong tag fail closed
+PASS projects API: 100 duplicate requests, exact debit, treasury ledger, operation ID reuse and conflict with city action
+PASS projects API: cross-account competition, no overfund, rejection rollback, private personal totals
+PASS projects API: leave, replay after leave, rejoin without reset, removal and closure
+PASS projects API: two new accounts complete stage one with exact opening balances, stage advances once
+PASS projects API: emulator gate and production isolation
+PASS help: immutable input, exact reduction, no debit, replay and self restriction
+PASS help: bounded cumulative reduction and helper count
+PASS help: completion settles once, exclusive deadline, membership epoch, corrupt record rejected
+PASS help API: authenticated board, no UID exposure, 100 duplicate requests, single reduction, no resource transfer
+PASS help API: competing helpers, capped time, ticket survives alliance change
+PASS help API: cancellation rollback, final-second completion and no duplicate realm points
+PASS help API: production gate
+PASS dashboard: consistent membership, private admission journal, replay and no outsider access
+PASS dashboard: shared project funding, revision, private contribution and exact balance
+PASS dashboard: actual jobs, ticket status, bounded help and read-only snapshot
+PASS alliance history: legacy migration, bounded contiguous revisions, integrity fail-closed
+PASS help during palace: exclusive deadline, forecast correction, closing and single settlement
+PASS dashboard: access revoked on removal and production remains closed
+PASS season: validated versioned catalog, four distinct paths, twelve fixed tiers, exact Monday boundary
+PASS season: realm 25 and castle gates, stale round and malicious action fields denied
+PASS season: enrollment is free and single choice, earlier activity and another counter do not count
+PASS season: actual builds and collection, cancellation excluded, preview immutable, claims through court exactly once
+PASS season: each path achieves all three stages only when both objectives satisfied; saturates oversized counters
+PASS season: late settlement uses actual completion time before cutoff; exact close does not count
+PASS season: claims survive history eviction; one ordinal per reward; same route next week independent
+PASS season: corrupt ledger, fake unknown rewards, impossible sequence, malformed earned counts rejected
+PASS season: Android bundled reducer uses actual local kingdom contribution; parity and stale revision
+9 seasonal core suites passed.
+PASS season API: shared gate, individual castle requirement, isolated accounts, 20 enrollment retries
+PASS season API: actual operation progress, preview without write, 30 claim retries, exact grants, old ordinal rejected
+PASS season API: closed cycle, archival and new route; no persisted shared authority
+PASS season API: corrupt ledger fails without write; production stays closed
+PASS directory: strict bounded input, cursor scope, authenticated initialized players only
+PASS directory: 27 bounded document reads over two pages, no duplicates, closed guilds excluded and public fields only
+PASS directory: live create, admission, revocation, close and private applicant identity
+PASS directory: corrupt record rejects whole page and production gate remains closed
+PASS world sector: edge bounds, canonical cursor, reserved coordinates, malformed and duplicate cells
+PASS world API: idempotent allocation, unique account locations, missing home fails without resetting data
+PASS world API: dense 100-cell pages, no private fields, query budget, read only, bad cell fails closed
+PASS world API: sector quote equals actual action, cross-account fleet isolation, concurrent replay
+PASS world integrity: canonical destination, cargo, stored timeline, job cost and legacy small caravan
+PASS world API: deadline projection is read-only, return credits exactly once, season progress is linked
+PASS world API: cancel, exact refund, idempotent retry and no seasonal credit
+PASS world integrity: bounded distinct history, canonical sites and credited cargo at balance ceiling
+PASS world API: production remains closed
+PASS military: canonical resource and tier quote, count and independent barracks queue
+PASS military: training settlement, heal and promotion reservations, cancellation conservation
+PASS military: formation availability, exclusive hero journey, return and canonical one-time letter
+PASS military: equipment transfers remain exclusive and corrupt loadouts fail closed
+PASS military: legacy tier preservation and healing without unlocking training
+PASS military API: private account ledger, read-only quote, exact replay and fail-closed malformed preset
+PASS military API: production remains closed
+PASS banner: pure quote, canonical reservation, exclusive hero, tamper rejection, exact deadline and one-time reward
+PASS banner: deterministic insufficient score, recovery ledger, cooldown and cancellation conservation
+PASS daily: capped progress, rollover preserves two earned claims, stale ordinal rejection, exact job timestamp, corrupt ledger rejection
+PASS full banner chain: all twelve reachable, sequential claims, troop conservation and counter consistency
+PASS offline bundle: same daily and banner projections as server
+PASS callable: pure preview, concurrent exact replay for dispatch and claim, account isolation
+PASS production gate remains closed
+PASS province geography: exhaustive million tiles, 16 disjoint regions and four-region boundary sector
+PASS shared province: resource debit once, two independent contributors, fixed construction deadline, one permanent reward and modifier
+PASS province integrity: bad totals, timers, hidden fields, invalid claims, fake activity and cross-mode data rejected
+PASS full shared regional charter: five accounts, 56 distinct accepted contributions, 16 completed stages, bounded public document
+PASS provincial modifier: no retroactive production, exact bounded rate after claim
+PASS personal campaign: all 16 phases, real deadlines, bounded four bonuses, deterministic offline bundle parity
+PASS province callable: zero-write preview, concurrency and replay, exact cap, account isolation, realm credit, corrupt ledger fail closed
+PASS province production gate: remains closed
+PASS civic integrity: canonical catalog and exact active job, settled mail, recurring order cooldown and cancellation rollback
+PASS campaign integrity: real counter baseline, contiguous eligible milestones, canonical rewards
+PASS unified treasury: daily, banner and regional rewards use canonical original actions, no duplicates
+PASS retired catalog: archived legitimate acceptance remains valid and claimable
+PASS occasions: six versioned templates, 18 increasing dual requirements, default rotation and rest, validated bounded custom calendar
+PASS occasions: all 18 reward stages, exact enrollment/closing cutoffs, fixed previews, treasury integration and no duplicate or expired claims
+PASS occasions: 31 rotations, bounded archive, 93 enduring rewards, overlap/ordinal/forged-state rejection
+PASS occasions: real job completion timestamp survives late offline settlement; collection after closing excluded
+PASS occasions: offline WebView and native TypeScript reducer/canonical calendar parity
+PASS occasions API: configured calendar, preview immutable, same receipt replay, two distinct members, real completions, public milestones, no forged reports, independent rewards and shared mode isolation
+PASS alliance charters: all five routes, 15 stages, exact Monday/window cutoffs, two-component requirements, distinct contributors, adaptive targets, single claims
+PASS alliance charters: membership generation invalidates same-millisecond leave/rejoin; legacy members supported
+PASS alliance charters: verified completion, offline bundle parity, malformed progress rejected
+PASS alliance charter API: authenticated staff, project gate, zero-write preview, duplicate opening replay, three genuine cities and collective thresholds
+PASS alliance charter API: cross-alliance enrollment denied, former member reward preserved, payout replay safe, outsider privacy
+PASS alliance charter API: atomic old-week report, 11 persistent tickets, bounded pagination, late reward and treasury integration
+PASS alliance charter API: corrupt aggregate, authentication and emulator-only gate
+PASS logistics: canonical region boundaries, catalog, legacy quote parity, locked and malformed commands, cancellation and zero-credit exclusion
+PASS logistics: all four levels through real trips, exact deadlines, one queue, cancellation refund, speedup, frozen journey, expanded range, forged-state rejection
+PASS logistics: sector and offline VM share personalized quote, route expansion, preview and settlement
+PASS logistics: claimed road bonus, separate destination ledgers, exact credited rather than nominal cargo and reachable region indicator
+PASS logistics callable transactions: immutable preview, three timed deliveries, persisted upgrade, repeated receipts, route quote and account isolation
+PASS frontier: immutable quote, locked score and timing, shared army accounting, exclusive formation, conservation, forged-state rejection
+PASS frontier: failed mission, cooldown, cancellation, no reward or supply refund, unreachable and forged request blocked
+PASS frontier: all 48 regional stages exercised through launches, settlement and claims
+PASS frontier: offline VM canonical preview, distinct member high-water marks, shared rewards inaccessible in offline mode
+PASS frontier callable: five distinct accounts, 15 real timed missions, immutable previews, atomic reports, independent claim and receipt replay, privacy and corrupt aggregate
+PASS palace campaign: independent team eligibility, top five cap, deterministic ties, pinned membership, projected cutoff, privacy, legacy continuity and crown expiry
+PASS palace prizes: four fixed tiers, preview parity, exact-once bitmask, invalid claims, local isolation and integrity
+PASS palace campaign: 500 participants, nine weekly rounds, bounded history and document JSON size 376810
+PASS palace campaign callable: verified enrollment, alliance switch, real frontier completions at cutoff, atomic archive, fixed rewards, preview/replay, account isolation and late claims
+PASS regional exchange: fixed 1:1 escrow, exact fee conservation, membership-safe visibility, duplicate and self rejection
+PASS regional exchange: four progressive lots, station and frontier gates, adjacent regions, membership epoch, expiry recovery, corrupt ledger denial and offline isolation
+PASS regional exchange: all four lots through actual caravan deliveries, station jobs, verified frontier missions, no artificial palace points and daily reset
+PASS regional exchange callable: full-balance and daily-cap failures roll back both accounts, board and receipt; forged amount rejected
+PASS regional exchange callable: real escrow, atomic two-account conservation, competing buyers, exact replay, stale revision, alliance isolation, leave/prune/reclaim, expiry and privacy
+PASS Android transport callable coverage: 35 methods, including frontier and palace archive
+PASS kingdoms: atomic move, 20 retries, portable assets, scoped map and alliances, no duplicated growth
+PASS kingdoms: expired level-six right, stale pending membership denied, one-day local relocation with membership retained
+PASS kingdoms: deterministic capacity allocation, full destination rejection and paid transfer disabled
+PASS court: real palace finalization, leadership-only nomination, optional announcement, replay, cooldown, decree, office, stale revision, cross-realm isolation and expiry
+PASS kingdoms/court: production gate remains closed
+PASS canonical atlas: 1242 nodes, 20 reachable, 1222 read-only, no grants or prices embedded
+PASS world land: immutable preview, twenty retries, cross-chunk ownership, staff, rival, adjacency, flag levels, relocation, safe release and closing
+PASS sparse resources: 1242 visible anchors, retired IDs protected, hidden site rejected for new shared journey, accepted legacy journey settled
+PASS wildlife: immutable preview, reservation, concurrent exclusion, early finish denied, twenty exact replays, respawn, automatic expiry and troop conservation
+PASS wildlife: cancellation without reward, independent kingdom lease and land isolation
+PASS world tile: emulator-only production gate
+PASS regional seats: land qualification, actual resource debit, immutable preview, 20 replays, stale revisions, daily cap, fixed scoring, multi-alliance standings and privacy
+PASS regional fund: leader-only real deposit, immutable quote, public resident grant, 20 exact retries per action, independent of lost title, closed-term refund and resource conservation
+PASS regional fund: 20-slot hard cap, 21st claim rejected, corrupt escrow denied, resource overflow gate
+PASS regional seats: cutoff, frozen result, live stewardship validation, no losing award, award retry, exact realm contribution, epoch pin and non-expiring archived award
+PASS regional seats: cross-kingdom isolation, bounded 500-player board, deterministic tie, corrupt state rejection, offline/production closed
+PASS land development: exact paid preview, 20 retries, flag gate, protected central banner, persistent second tier
+PASS land contests: border-only, age/flag/topology gates, immutable preview, 20 open replays, exact reservations, camp/power conservation, guild locks, privacy, exclusive hero and formation
+PASS land contests: cutoff, neutral finalizer, immutable result preview, 20 settlement retries, atomic cross-chunk ledger transfer, index cleanup, archive, cooldown, single challenger denied, automatic return
+PASS land contests: cross-kingdom isolation, forged result rejected, local and production authority closed
+Bundled isolated shared council: 52 modules, 666258 bytes
+PASS local council: five isolated practice profiles and real callable/identity parity, reentry and arbitrary methods/payloads denied
+PASS local council: every initial chamber read, atlas, regional council, royal court, market and directory works without network
+PASS local council: shared membership, real hash identity, directory query, barter preview, persisted receipt after runtime restart, remote profile settlement
+PASS local council: developed parcel, real 24-hour contest, advance clock, two-party reservation, roster pin until cutoff, locked land, atomic transfer, persistent result and exactly-once replay
+PASS local council: level-five one-time transfer and distinct kingdom records
+PASS local council: error rollback, corrupt store rejection, no implicit reset, bounded chunk protocol, debug-only asset and private storage
+PASS diplomacy: bilateral leader approval, 20 idempotent retries, stale revisions, pending vs protected territory, exact notice expiry and reoffer cooldown
+PASS treaty trade: partner-only regional market, immutable quote, stale pact rejection, two-account exact transfer and 20 replays, immediate cutoff without losing seller escrow
+PASS diplomacy: realm-scoped pair and market, same-tag alliance in a second kingdom sees no first-kingdom contract; production gate remains closed
+PASS diplomacy integrity: active contests cannot be bypassed by acceptance, declined offers release quota, mismatched mirror fails closed, bounded outgoing quota, outsiders see no relation
+PASS city siege: read-only target-bound quote, 20 launch retries, atomic paired reservation, camp and power conservation, defender and attacker locks, exact arrival auto-settlement under 20 sync retries, hospital and return conservation
+PASS city siege: timed recall with no wounds, idempotent recall, active shield, same-alliance and bilateral pact restrictions, no friendly attacks
+PASS city siege: private coordinate registration and atomic relocation, stale target token, shared-authority gate
+PASS city siege: offline late login settles at original arrival and return deadlines, independent kingdom sees no target, production gate remains unchanged
+PASS rally preview, idempotency, capacity, membership, hero/corps identity and troop conservation while assembled
+PASS shared launch, defender reservation, hidden score, concurrent one-time settlement, timed returns, conserved personnel
+PASS leave, duplicate rejoin rejection, captain cancellation, deadline expiry and release
+PASS alliance rally API: equipment isolation, speed, membership pin, shield revalidation, private fields and malformed record rejection
+PASS fleet formation limits, three independent reservations, speed, preview immutability, 20 replays, all equipment locks and corrupted state rejection
+PASS inbound defense during outbound fleet, no duplicate incoming, out-of-order settlement, 20 sync retries, four reports and complete troop conservation
+PASS nonprimary recall, exact selected id, untouched primary and backward-compatible legacy records
+PASS private queued arrival and return, bounded batch, 15 overlapping workers, no player synchronization, cross-realm isolation and production guard
+PASS Kotlin literal/else regression scan (61 files; not a compiler)
+Bundled isolated shared council: 52 modules, 666258 bytes
