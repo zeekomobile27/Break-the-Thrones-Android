@@ -5,7 +5,7 @@ import {resolveMatch,type Side,type MatchResult} from './matchup';
 import {stationGarrison,replenishGarrison,releaseGarrison,garrisonView} from './garrison';
 import {supportAction,supportQuote,supportView,supportLinks,threatened,dispatchSupport,verifySupportPair,verifySupportReturn,boostSupportOutbound,boostSupportReturn,extendStation,beginSupportReturn,returnSupport,checkSupportRecord,checkSupportIndex,type SupportRecord,type SupportOutcome,type BattleKind} from './reinforcements';
 import {rallyGroupKey,rallyReturnKey,rallyGroupDeadline,rallyReturnDeadline,checkRallyDeadline,verifyRallyDeadline,retryRallyDeadline,RALLY_DEADLINE_BATCH} from './rallyDeadlines';
-import {marchDeadline,checkMarchDeadline,verifyMarchDeadline,MARCH_DEADLINE_BATCH} from './marchDeadlines';
+import {marchDeadline,checkMarchDeadline,verifyMarchDeadline,checkMarchRetry,retryMarchDeadline,MARCH_DEADLINE_BATCH,type MarchDeadline} from './marchDeadlines';
 import {rallyAction,rallyQuote,rallyPersonalView,rallyView,checkRallyRecord,verifyRallyMember,verifyRallyDefender,targetBlockers,openRally,enrollRally,leaveRally,closeAssembly,departRally,settleRally,rallyTotals,boostRallyOutbound,boostRallyReturn,recallRally,returnRally,type RallyRecord} from './rallies';
 import {marchAction,marchQuote,launchMarch,finishMarch,verifyMarchPair,checkMarchRecord,marchView,cityDuty,dueMarches,returnMarch,boostCityOutbound,boostCityReturn,type MarchRecord} from './cityMarch';
 import {checkPact,checkDiplomacy,pactKey,pactLive,tradeLive,pactPhase,validatePairIndex,viewPact,parseDiplomacy,diplomacyOptions,transitionDiplomacy,diplomacyCounts,type DiplomacyContext} from './diplomacy';
@@ -41,6 +41,7 @@ import {getFirestore,FieldPath,type Transaction,type DocumentSnapshot,type Docum
 import {emptyRealm,reconcileRealm,withRealm,cleanPlayer,sharedRealmView,type RealmLedger,type RealmMember} from './sharedRealm';
 import {onCall,HttpsError,type CallableRequest} from 'firebase-functions/v2/https';
 import {access,stageAllowed,takeBudget,STAGE_PROTOCOL,type Identity} from './stageAccess';
+import {schedulerProject,eventSlot,readScheduler,claimScheduler,ownsScheduler,finishScheduler,schedulerView,checkSummary,SCHEDULER_REGION,SCHEDULER_BATCH,SCHEDULER_MAX_WAVES,SCHEDULER_SOFT_MS,type ScheduleSummary} from './stageScheduler';
 import {militaryView} from './military';
 import {GameError,initialState,migrate,parseAction,applyAction,applyProvinceCommand,settle,settlePersonal,previewAction,administrationView,Action,State} from './engine';
 import {RULESET} from './catalog';
@@ -1408,11 +1409,14 @@ async function cityTarget(tx:Transaction,uid:string,source:State,p:Point,now:num
 function marchRef(id:string){return realmRef().collection('cityMarches').doc(id);}
 type MarchWrite={ref:DocumentReference;value:DocumentData|null};
 function commitMarchWrite(tx:Transaction,w:MarchWrite){
+ // Any definitive city march revision supersedes an older delayed work record.
+ if(/^demoRealms\/[^/]+\/cityMarchDeadlines\/[^/]+$/.test(w.ref.path))tx.delete(cityDeadlineRetryRef(w.ref.path.split('/').at(-1)!));
  if(w.value===null)tx.delete(w.ref);
  else if(/^demoPlayers\/[^/]+$/.test(w.ref.path))writePlayer(tx,w.ref,w.value as State);
  else tx.set(w.ref,w.value);
 }
 function deadlineRef(id:string){return realmRef().collection('cityMarchDeadlines').doc(id);}
+function cityDeadlineRetryRef(id:string){return realmRef().collection('cityMarchDeadlineRetries').doc(id);}
 function deadlineWrite(r:MarchRecord,now:number):MarchWrite{const t=marchDeadline(r);return {ref:deadlineRef(r.id),value:t.phase==='RETURN'&&t.dueAtMs<=now?null:t};}
 
 async function marchPair(tx:Transaction,uid:string,state:State,now:number,id:string){
@@ -1743,21 +1747,29 @@ async function runCityDeadlineBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
  workerGuard();
  if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>MARCH_DEADLINE_BATCH)throw Error('MARCH_DEADLINE_INVALID_BATCH');
  const now=Date.now();
- const page=await realmDoc(realm).collection('cityMarchDeadlines').orderBy('dueAtMs').limit(limit).get();
- const result={examined:0,arrivals:0,returns:0,skipped:0,failed:0};
- for(const item of page.docs){
-  if(typeof item.data()?.dueAtMs==='number'&&item.data()!.dueAtMs>now)break;
-  result.examined++;
+ const [active,delayed]=await Promise.all([
+  realmDoc(realm).collection('cityMarchDeadlines').orderBy('dueAtMs').limit(limit).get(),
+  realmDoc(realm).collection('cityMarchDeadlineRetries').orderBy('runAtMs').limit(limit).get()
+ ]);
+ const time=(v:unknown)=>typeof v==='number'&&Number.isSafeInteger(v)?v:-1;
+ const page=[...active.docs.map(item=>({item,retry:false,at:time(item.data()?.dueAtMs)})),...delayed.docs.map(item=>({item,retry:true,at:time(item.data()?.runAtMs)}))]
+  .filter(x=>x.at<=now).sort((a,b)=>a.at-b.at||Number(a.retry)-Number(b.retry)||a.item.id.localeCompare(b.item.id)).slice(0,limit);
+ const result={examined:0,arrivals:0,returns:0,skipped:0,failed:0,deferred:0,quarantined:0};
+ for(const {item,retry} of page){
+  const original=item.data();result.examined++;
   try{
    const code=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
-    const ref=deadlineRef(item.id),doc=await tx.get(ref);if(!doc.exists)return 'skipped' as const;
-    const t=checkMarchDeadline(doc.data(),item.id,realm);
-    if(t.dueAtMs>now)return 'skipped' as const;
+    const activeRef=deadlineRef(item.id),retryRef=cityDeadlineRetryRef(item.id),ref=retry?retryRef:activeRef;
+    const doc=await tx.get(ref);if(!doc.exists)return 'skipped' as const;
+    if(retry&&(await tx.get(activeRef)).exists){tx.delete(retryRef);return 'skipped' as const;}
+    const delayedTask=retry?checkMarchRetry(doc.data(),item.id,realm):null;
+    const t=delayedTask?.task??checkMarchDeadline(doc.data(),item.id,realm);
+    if(t.dueAtMs>now||delayedTask&&delayedTask.runAtMs>now)return 'skipped' as const;
     const r=checkMarchRecord((await tx.get(marchRef(t.id))).data(),t.id);verifyMarchDeadline(t,r);
     const raw=await tx.get(stateRef(t.attackerUid));if(requiresSync(raw))throw Error('MARCH_PAIR_INTEGRITY');
     // A completed return can have been settled on an ordinary request before the worker.
     // Once the player legitimately changes kingdoms, there can be no old active duty.
-    if(t.phase==='RETURN'&&residenceId(raw.data() as State)!==realm){tx.delete(ref);return 'returns' as const;}
+    if(t.phase==='RETURN'&&residenceId(raw.data() as State)!==realm){tx.delete(activeRef);tx.delete(retryRef);return 'returns' as const;}
     const state=structuredClone(readPlayer(raw,now));
     if(t.phase==='ARRIVAL'){
      const pair=await marchPair(tx,t.attackerUid,state,now,t.id);
@@ -1774,10 +1786,28 @@ async function runCityDeadlineBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
      if(!returnMarch(state,now))throw Error('MARCH_DEADLINE_INTEGRITY');
      state.revision++;assertPlayerIntegrity(state);writePlayer(tx,stateRef(t.attackerUid),state);
     }
-    tx.delete(ref);return 'returns' as const;
+    tx.delete(activeRef);tx.delete(retryRef);return 'returns' as const;
    }));
    result[code]++;
-  }catch(e){result.failed++;console.error('MARCH_DEADLINE_RETRY',item.id,e instanceof Error?e.message:'UNKNOWN_ERROR');}
+  }catch(e){
+   result.failed++;const reason=e instanceof Error?e.message.slice(0,160):'UNKNOWN_ERROR';
+   console.error('MARCH_DEADLINE_RETRY',item.id,reason);
+   try{
+    const kind=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+     const a=deadlineRef(item.id),r=cityDeadlineRetryRef(item.id),ref=retry?r:a,doc=await tx.get(ref);
+     if(!doc.exists||JSON.stringify(doc.data())!==JSON.stringify(original))return null;
+     if(retry&&(await tx.get(a)).exists){tx.delete(r);return null;}
+     let task:MarchDeadline,attempts=0;
+     try{if(retry){const previous=checkMarchRetry(doc.data(),item.id,realm);task=previous.task;attempts=previous.attempts;}else task=checkMarchDeadline(doc.data(),item.id,realm);}
+     catch{
+      tx.set(realmRef().collection('cityMarchDeadlineFailures').doc((retry?'retry-':'active-')+item.id),{task:doc.data(),failedAtMs:now,reason});
+      tx.delete(ref);return 'quarantined' as const;
+     }
+     tx.set(r,retryMarchDeadline(task,attempts,now));if(!retry)tx.delete(a);return 'deferred' as const;
+    }));
+    if(kind)result[kind]++;
+   }catch(error){console.error('MARCH_DEADLINE_BACKOFF_FAILED',item.id,error instanceof Error?error.message.slice(0,160):'UNKNOWN_ERROR');}
+  }
  }
  return result;
 }
@@ -2353,16 +2383,22 @@ async function runLane(lane:Lane,batch:number):Promise<Record<string,number>>{
 async function runMaintenanceTick(maxLanes=MAX_LANES_PER_TICK,batch=MAX_MAINTENANCE_BATCH){
  operationsLocalGuard();return maintenanceTick(maxLanes,batch);
 }
-async function maintenanceTick(maxLanes:number,batch:number){
+type SchedulerFence={slot:number;epoch:number;token:string};
+function schedulerRef(){return db.collection('demoRealms').doc('demo-operations').collection('scheduler').doc('stageMaintenance');}
+async function maintenanceTick(maxLanes:number,batch:number,exclude:ReadonlySet<string>=new Set(),fence?:SchedulerFence){
  if(!Number.isSafeInteger(maxLanes)||maxLanes<1||maxLanes>MAX_LANES_PER_TICK||!Number.isSafeInteger(batch)||batch<1||batch>MAX_MAINTENANCE_BATCH)throw Error('MAINTENANCE_INVALID_LIMIT');
  const token=randomUUID();
  const selected=await db.runTransaction(async tx=>{
-  const now=Date.now(),docs=await Promise.all(LANES.map(l=>tx.get(laneRef(l)))),invalid:string[]=[],valid=LANES.flatMap((lane,i)=>{
+  const state=fence?readScheduler((await tx.get(schedulerRef())).data()):null;
+  const docs=await Promise.all(LANES.map(l=>tx.get(laneRef(l)))),now=Date.now();
+  if(fence&&(!schedulerProject(process.env)||!ownsScheduler(state,fence.slot,fence.epoch,fence.token,now)))throw Error('STAGE_SCHEDULER_LEASE_LOST');
+  const invalid:string[]=[],valid=LANES.flatMap((lane,i)=>{
    try{return [{lane,state:readLane(lane,docs[i].data())}];}catch{invalid.push(lane.id);return [];}
   });
-  const claims=valid.filter(x=>eligibleAt(x.state)<=now).sort((a,b)=>eligibleAt(a.state)-eligibleAt(b.state)||a.lane.id.localeCompare(b.lane.id)).slice(0,maxLanes).map(({lane,state})=>({lane,state:claimLane(lane,state,token,now)!}));
+  const due=valid.filter(x=>!exclude.has(x.lane.id)&&eligibleAt(x.state)<=now).sort((a,b)=>eligibleAt(a.state)-eligibleAt(b.state)||a.lane.id.localeCompare(b.lane.id));
+  const claims=due.slice(0,maxLanes).map(({lane,state})=>({lane,state:claimLane(lane,state,token,now)!}));
   for(const c of claims)tx.set(laneRef(c.lane),c.state);
-  return {claims,invalid};
+  return {claims,invalid,remainingDue:due.length-claims.length};
  });
  const results=await Promise.all(selected.claims.map(async ({lane,state})=>{
   let counts:Record<string,number>|null=null;
@@ -2375,7 +2411,7 @@ async function maintenanceTick(maxLanes:number,batch:number){
    return {id:lane.id,epoch:state.epoch,status:!updated?'LEASE_LOST':updated.lastFailure?'RETRY':'OK',counts};
   }catch(e){console.error('MAINTENANCE_LANE_FINISH_FAILED',lane.id,e instanceof Error?e.message.slice(0,160):'UNKNOWN');return {id:lane.id,epoch:state.epoch,status:'CHECKPOINT_FAILED',counts};}
  }));
- return {serverTimeMs:Date.now(),results,invalid:selected.invalid};
+ return {serverTimeMs:Date.now(),results,invalid:selected.invalid,remainingDue:selected.remainingDue};
 }
 async function maintenanceHealth(){
  operationsLocalGuard();
@@ -2392,7 +2428,71 @@ async function maintenanceHealth(){
  })};
 }
 export const internalScheduledMaintenance={runMaintenanceTick,maintenanceHealth};
-export const internalStageOperations={async runMaintenanceTick(maxLanes=MAX_LANES_PER_TICK,batch=MAX_MAINTENANCE_BATCH){if(access(process.env).mode!=='STAGE')throw Error('STAGE_ONLY');return maintenanceTick(maxLanes,batch);}};
+// Cloud Scheduler is an additional opt-in on the closed stage project only.
+// No client can choose a lane, tick time, limits, token or operational identity.
+async function runStageScheduled(event:{jobName?:unknown;scheduleTime?:unknown}){
+ const project=schedulerProject(process.env);if(!project)throw Error('STAGE_SCHEDULER_DISABLED');
+ const token=randomUUID(),slot=eventSlot(project,event,Date.now()),ref=schedulerRef();
+ const claimed=await db.runTransaction(async tx=>{
+  const now=Date.now(),prior=readScheduler((await tx.get(ref)).data()),next=claimScheduler(prior,slot,token,now);
+  if(next)tx.set(ref,next);return next;
+ });
+ if(!claimed)return {status:'DUPLICATE_OR_BUSY' as const};
+ const fence={slot,epoch:claimed.epoch,token},seen=new Set<string>(),invalid=new Set<string>();
+ const summary:ScheduleSummary={waves:0,attempted:0,succeeded:0,failed:0,invalid:0,degraded:0,leased:0,saturated:0,remainingDue:0,examined:0,cutoff:false};
+ try{
+  for(let wave=0;wave<SCHEDULER_MAX_WAVES;wave++){
+   if(Date.now()-claimed.startedAtMs>=SCHEDULER_SOFT_MS){summary.cutoff=true;break;}
+   const tick=await maintenanceTick(MAX_LANES_PER_TICK,SCHEDULER_BATCH,seen,fence);
+   summary.waves++;
+   for(const id of tick.invalid)invalid.add(id);
+   summary.remainingDue=tick.remainingDue;
+   for(const r of tick.results){
+    seen.add(r.id);summary.attempted++;if(r.status==='OK')summary.succeeded++;else summary.failed++;
+    summary.examined+=r.counts?.examined??0;
+    // Compensation scans its fixed small active index, not a limited deadline query.
+    if(!r.id.endsWith('-COMPENSATION')&&(r.counts?.examined??0)>=SCHEDULER_BATCH)summary.saturated++;
+   }
+   if(tick.remainingDue===0)break;
+  }
+  // Health includes lanes left in backoff or with a previous lease, even when not selected this minute.
+  const health=await Promise.all(LANES.map(l=>laneRef(l).get())),observedAt=Date.now();
+  summary.remainingDue=0;
+  for(const [i,lane] of LANES.entries()){
+   try{
+    const state=readLane(lane,health[i].data());
+    if(state.lastFailure)summary.degraded++;
+    if(state.lease)summary.leased++;
+    if(!seen.has(lane.id)&&eligibleAt(state)<=observedAt)summary.remainingDue++;
+   }catch{invalid.add(lane.id);}
+  }
+  summary.invalid=invalid.size;
+  const safe=checkSummary(summary);
+  const committed=await db.runTransaction(async tx=>{
+   const prior=readScheduler((await tx.get(ref)).data()),next=finishScheduler(prior,slot,claimed.epoch,token,Date.now(),safe);
+   if(next)tx.set(ref,next);return !!next;
+  });
+  if(!committed)throw Error('STAGE_SCHEDULER_LEASE_LOST');
+  console.info('BTT_STAGE_SCHEDULER',JSON.stringify({slot,epoch:claimed.epoch,...safe}));
+  return {status:'FINISHED' as const,summary:safe};
+ }catch(e){
+  // Never manufacture a successful heartbeat. A crashed run is recovered after its lease.
+  console.error('BTT_STAGE_SCHEDULER_FAILED',slot,claimed.epoch);
+  throw e;
+ }
+}
+export const getStageStatus=playerCall('getStageStatus',async request=>{
+ guard(request.auth);object(request.data,[]);if(access(process.env).mode!=='STAGE')throw new HttpsError('failed-precondition','STAGE_ONLY');
+ const enabled=!!schedulerProject(process.env);
+ return schedulerView(enabled,enabled?(await schedulerRef().get()).data():undefined,Date.now());
+});
+export const internalStageOperations={async runMaintenanceTick(maxLanes=MAX_LANES_PER_TICK,batch=MAX_MAINTENANCE_BATCH){if(access(process.env).mode!=='STAGE')throw Error('STAGE_ONLY');return maintenanceTick(maxLanes,batch);},runStageScheduled};
+// Only the isolated explicitly enabled deployment discovers a scheduler trigger.
+// Dynamic require keeps the local council runtime and previous emulators isolated.
+export const stageMaintenance=schedulerProject(process.env)?
+ (require('firebase-functions/v2/scheduler') as typeof import('firebase-functions/v2/scheduler')).onSchedule({
+  region:SCHEDULER_REGION,schedule:'* * * * *',timeZone:'UTC',timeoutSeconds:120,maxInstances:1,concurrency:1,retryCount:0
+ },async event=>{await runStageScheduled(event);}):undefined;
 
 // Separate content operator allowlist; drafts are private, reviewed, and only then active.
 function calendarAdminGuard(actor:string,role:'ISSUER'|'REVIEWER'|'AUDITOR'){
