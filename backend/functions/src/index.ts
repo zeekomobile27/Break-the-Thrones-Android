@@ -597,19 +597,19 @@ export const getAllianceDashboard=onCall(options,async request=>{
  try{return await scopedTransaction(uid,async tx=>{const id=allianceIdentity(uid);
   const [player,l]=await Promise.all([tx.get(stateRef(uid)),tx.get(allianceLinkRef(id))]);
   if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
-  const tag=allianceLink(l).tag,now=Date.now();
-  if(tag===null)return {serverTimeMs:now,selfId:id,membership:null,alliance:null,cooperation:null,requests:[],history:[],ownJobs:[]};
+  const tag=allianceLink(l).tag,now=Date.now(),state=readPlayer(player,now);
+  if(tag===null)return {serverTimeMs:now,playerRevision:state.revision,realm:currentRealm(),selfId:id,membership:null,alliance:null,cooperation:null,requests:[],history:[],ownJobs:[]};
   const [g,p,m,b,r]=await Promise.all([tx.get(allianceRef(tag)),tx.get(projectRef(tag)),tx.get(projectPersonalRef(tag,id)),tx.get(helpRef(tag)),tx.get(realmRef())]);
   requireProjectMember(g,l,tag,id);
   const guild=checkGuild(g.data() as Guild,tag),board=b.exists?checkHelp(b.data(),tag):emptyHelp(tag);
   for(const e of board.entries)if(allianceIdentity(e.ownerUid)!==e.ownerId)throw Error('ALLIANCE_HELP_INTEGRITY');
   const ledger=p.exists?checkProjects(p.data(),tag):emptyProjects(tag),personal=m.exists?checkPersonal(m.data(),ledger):emptyPersonal(tag);
-  const state=readPlayer(player,now),level=realmLevel((r.exists?r.data() as RealmLedger:emptyRealm()).points);
+  const level=realmLevel((r.exists?r.data() as RealmLedger:emptyRealm()).points);
   const candidates=state.jobs.filter(j=>['BUILD','HAZM','FORTIFICATION','FORTIFICATION_REPAIR','HEAL','HEAL_GROUP','RESEARCH','ACADEMY','HERITAGE'].includes(j.kind)&&j.startsAtMs<=now&&j.endsAtMs>now);
   // Read only this member's existing tickets, never other players' states.
   const tickets=await Promise.all(candidates.map(j=>tx.get(helpTicket(uid,j.id))));
   const ownJobs=candidates.map((j,i)=>({id:j.id,kind:j.kind,target:j.target,endsAtMs:j.endsAtMs,canRequest:!tickets[i].exists&&j.endsAtMs-j.startsAtMs>=10}));
-  return {serverTimeMs:now,selfId:id,membership:tag,alliance:viewGuild(guild,id,now),playerRevision:state.revision,balance:state.resources,realmLevel:level,
+  return {serverTimeMs:now,realm:currentRealm(),selfId:id,membership:tag,alliance:viewGuild(guild,id,now),playerRevision:state.revision,balance:state.resources,realmLevel:level,
    cooperation:projectView(ledger,personal,level),requests:helpView(board,guild,id,now),history:allianceHistory(guild,id),ownJobs};
  });}catch(e){return allianceFailure(e);}
 });
