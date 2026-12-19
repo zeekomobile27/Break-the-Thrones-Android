@@ -1,3 +1,4 @@
+import {fieldMissionView} from './worldFieldMissions';
 import {COMPENSATION_RULES,campaignId,validOperator,checkCampaignSpec,newDraft,checkCampaign,approveCampaign,revokeCampaign,campaignPhase,checkActiveCampaigns,activeAfter,eligibility,receiptOf,checkReceipt,checkAuditReceipt,checkClaimHistory,appendClaim,publicCampaign,type Campaign,type CompensationReceipt} from './compensations';
 import {checkMailbox,dispatches,mailView,markDispatch} from './royalDispatches';
 import {personalDeadline,personalDeadlineKey,checkPersonalDeadline,samePersonalDeadline,retryPersonalDeadline,PERSONAL_DEADLINE_BATCH,type PersonalDeadline} from './personalDeadlines';
@@ -422,7 +423,7 @@ export const getSector=playerCall('getSector',async request=>{
    const ownContest=member?await readContestLock(tx,member.tag):null;
    for(const mark of Object.values(contestIndex.board.items)){const plot=land.board.plots[tileKey(mark.x,mark.y)];if(!plot||plot.tag!==mark.holder||plot.flagLevel!==0)throw Error('CONTEST_INDEX_INTEGRITY');}
    const traffic=await readTraffic(tx,projected,search.cx,search.cy,now);
-   return {...view,traffic,castleAppearances,homeAppearance:cityAppearance(old),cityWar:marchView(projected,now),rally:rallyPersonalView(projected,now),reinforcements:supportView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
+   return {...view,traffic,fieldMissions:fieldMissionView(projected),castleAppearances,homeAppearance:cityAppearance(old),cityWar:marchView(projected,now),rally:rallyPersonalView(projected,now),reinforcements:supportView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
   });
  }catch(e){return worldFailure(e);}
 });
