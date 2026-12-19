@@ -1146,6 +1146,47 @@ function charterMetrics(s) { const heroes = Object.values(s.heroes).filter(h => 
 function charterView(s) { const metrics = charterMetrics(s), claimed = s.claimedCharters ?? []; const entries = exports.CHARTERS.map(c => { const previous = c.stage === 1 || claimed.includes(`${c.track}_${c.stage - 1}`); const done = claimed.includes(c.id); const requirements = Object.entries(c.requirements).map(([key, target]) => ({ key, target, current: metrics[key], met: metrics[key] >= target })); return { ...c, requirements, previous, claimed: done, ready: !done && previous && requirements.every(r => r.met) }; }); return { entries, claimed: entries.filter(c => c.claimed).length, ready: entries.filter(c => c.ready).length, total: entries.length }; }
 
 },
+"./cityAppearance":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.cityAppearance = cityAppearance;
+exports.appearanceRecord = appearanceRecord;
+exports.readCityAppearance = readCityAppearance;
+exports.equalCityAppearance = equalCityAppearance;
+exports.sameCityAppearance = sameCityAppearance;
+const catalog_1 = require("./catalog");
+const kingdoms_1 = require("./kingdoms");
+const world_1 = require("./world");
+const int = (x, min, max) => typeof x === 'number' && Number.isSafeInteger(x) && x >= min && x <= max;
+const validSkin = (x) => typeof x === 'string' && Object.hasOwn(catalog_1.SKINS, x);
+function cityAppearance(s) {
+    const a = { level: s.buildings.CASTLE, skin: s.activeSkin, hazm: s.hazm?.CASTLE ?? 0 };
+    if (!int(a.level, 1, 30) || !validSkin(a.skin) || !int(a.hazm, 0, 10) || a.hazm > 0 && a.level !== 30)
+        throw Error('WORLD_CITY_APPEARANCE_INTEGRITY');
+    return a;
+}
+function appearanceRecord(s) {
+    const h = s.home;
+    if (!h || !(0, kingdoms_1.validKingdom)(h.realm) || !(0, world_1.validCoord)(h.x) || !(0, world_1.validCoord)(h.y))
+        throw Error('WORLD_CITY_APPEARANCE_INTEGRITY');
+    return { version: 1, realm: h.realm, x: h.x, y: h.y, ...cityAppearance(s) };
+}
+// Unknown/corrupt records never become fabricated level-one castles. A single bad visual
+// projection must not deny access to the rest of the sector or to gameplay.
+function readCityAppearance(raw, realm, p) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return null;
+    const r = raw;
+    if (Object.keys(r).length !== 7 || !['version', 'realm', 'x', 'y', 'level', 'skin', 'hazm'].every(k => Object.hasOwn(r, k)) || r.version !== 1 || r.realm !== realm || r.x !== p.x || r.y !== p.y || !int(r.level, 1, 30) || !validSkin(r.skin) || !int(r.hazm, 0, 10) || r.hazm > 0 && r.level !== 30)
+        return null;
+    return { level: r.level, skin: r.skin, hazm: r.hazm };
+}
+function equalCityAppearance(a, b) { return !!a && a.level === b.level && a.skin === b.skin && a.hazm === b.hazm; }
+function sameCityAppearance(before, after) {
+    return !!before?.home && !!after.home && before.home.realm === after.home.realm && before.home.x === after.home.x && before.home.y === after.home.y && equalCityAppearance(cityAppearance(before), cityAppearance(after));
+}
+
+},
 "./cityMarch":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -4688,6 +4729,7 @@ const node_crypto_1 = require("node:crypto");
 const maintenance_1 = require("./maintenance");
 const contentCalendar_1 = require("./contentCalendar");
 const world_1 = require("./world");
+const cityAppearance_1 = require("./cityAppearance");
 const worldSector_1 = require("./worldSector");
 const app_1 = require("firebase-admin/app");
 const firestore_1 = require("firebase-admin/firestore");
@@ -4813,7 +4855,12 @@ async function assertWorkerRealm(realm) {
 function realmDoc(id) { return db.collection('demoRealms').doc(id); }
 function realmRef() { return realmDoc(currentRealm()); }
 function personalDeadlineRef(realm, id) { return realmDoc(realm).collection('personalDeadlines').doc(id); }
-function writePlayer(tx, ref, state) {
+function cityVisualRef(p, realm = currentRealm()) { return realmDoc(realm).collection('cityVisuals').doc((0, world_1.tileKey)(p.x, p.y)); }
+function writeCityVisual(tx, state) {
+    if (state.home)
+        tx.set(cityVisualRef(state.home, (0, kingdoms_1.residenceId)(state)), (0, cityAppearance_1.appearanceRecord)(state));
+}
+function writePlayer(tx, ref, state, previous) {
     const uid = ref.path.split('/')[1];
     if (ref.path !== 'demoPlayers/' + uid)
         throw Error('PERSONAL_DEADLINE_INTEGRITY');
@@ -4823,6 +4870,9 @@ function writePlayer(tx, ref, state) {
         tx.set(work, task);
     else
         tx.delete(work);
+    // Separate from occupancy: a visual record alone can never create a castle.
+    if (state.home && !(0, cityAppearance_1.sameCityAppearance)(previous, state))
+        writeCityVisual(tx, state);
 }
 function memberRef(uid, realm = currentRealm()) { return realmDoc(realm).collection('contributions').doc(uid); }
 function scopedTransaction(uid, fn, allocate = false) {
@@ -4929,6 +4979,14 @@ exports.syncState = playerCall('syncState', async (request) => {
             const base = readRealm(r, m), plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, state);
             const changed = requiresSync(doc) || state.revision !== doc.data()?.revision;
             const task = changed ? null : (0, personalDeadlines_1.personalDeadline)(uid, currentRealm(), state);
+            let repairVisual = false;
+            if (state.home) {
+                const [cell, visual] = await Promise.all([tx.get(cityCell(state.home)), tx.get(cityVisualRef(state.home))]);
+                if (cell.exists) {
+                    (0, worldSector_1.checkHomeCell)(state.home, cell.data());
+                    repairVisual = !(0, cityAppearance_1.equalCityAppearance)((0, cityAppearance_1.readCityAppearance)(visual.data(), currentRealm(), state.home), (0, cityAppearance_1.cityAppearance)(state));
+                }
+            }
             let repairTask = false;
             if (task) {
                 const existing = await tx.get(personalDeadlineRef(currentRealm(), task.id));
@@ -4964,8 +5022,11 @@ exports.syncState = playerCall('syncState', async (request) => {
             const priorDuty = doc.data()?.rallyDuty;
             if (priorDuty?.returnAtMs != null && priorDuty.returnAtMs <= now && state.rallyDuty?.id !== priorDuty.id)
                 tx.delete(rallyDeadlineRef((0, rallyDeadlines_1.rallyReturnKey)(priorDuty.id, uid)));
-            if (requiresSync(doc) || state.revision !== doc.data()?.revision)
-                writePlayer(tx, ref, state);
+            const previous = doc.exists && !requiresSync(doc) ? doc.data() : undefined;
+            if (changed)
+                writePlayer(tx, ref, state, previous);
+            if (repairVisual && (!changed || (0, cityAppearance_1.sameCityAppearance)(previous, state)))
+                writeCityVisual(tx, state);
             commitRealm(tx, uid, plan);
             return response(state, now, plan);
         }, true);
@@ -5007,7 +5068,7 @@ async function execute(uid, data) {
                 const state = (0, engine_1.settle)(old, now), plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, state);
                 await recordEnrolledPalace(tx, uid, now, plan, state);
                 if (requiresSync(doc) || state.revision !== old.revision)
-                    writePlayer(tx, ref, state);
+                    writePlayer(tx, ref, state, old);
                 commitRealm(tx, uid, plan);
                 return { ...response(state, now, plan), acceptedRevision: prior.acceptedRevision, replayed: true };
             }
@@ -5035,7 +5096,7 @@ async function execute(uid, data) {
                 }
                 for (const w of result.writes)
                     commitMarchWrite(tx, w);
-                writePlayer(tx, ref, result.state);
+                writePlayer(tx, ref, result.state, old);
                 tx.create(op, { actionKey: key, expectedRevision, acceptedRevision: result.state.revision, createdAtMs: now });
                 commitRealm(tx, uid, plan);
                 return { ...response(result.state, now, plan), fieldAction: result.view, acceptedRevision: result.state.revision, replayed: false };
@@ -5046,7 +5107,7 @@ async function execute(uid, data) {
                 await recordEnrolledPalace(tx, uid, now, plan, result.state);
                 for (const write of result.writes)
                     commitMarchWrite(tx, write);
-                writePlayer(tx, ref, result.state);
+                writePlayer(tx, ref, result.state, old);
                 tx.create(op, { actionKey: key, expectedRevision, acceptedRevision: result.state.revision, createdAtMs: now });
                 commitRealm(tx, uid, plan);
                 return { ...response(result.state, now, plan), fieldAction: result.view, acceptedRevision: result.state.revision, replayed: false };
@@ -5068,11 +5129,12 @@ async function execute(uid, data) {
                     await recordEnrolledPalace(tx, uid, now, before, move.state);
                     commitRealm(tx, uid, before);
                 }
+                tx.delete(cityVisualRef(settled.home));
                 tx.delete(move.source);
                 tx.create(move.target, { x: move.state.home.x, y: move.state.home.y, kind: 'CASTLE' });
                 tx.delete(move.sourceOwner);
                 tx.create(move.targetOwner, { uid });
-                writePlayer(tx, ref, move.state);
+                writePlayer(tx, ref, move.state, old);
                 tx.create(op, { actionKey: key, expectedRevision, acceptedRevision: move.state.revision, createdAtMs: now });
                 return { ...response(move.state, now, move.plan), acceptedRevision: move.state.revision, replayed: false };
             }
@@ -5088,7 +5150,7 @@ async function execute(uid, data) {
                         tx.set(realmRef(), remotePlan.ledger, { merge: true });
                 }
                 commitExchange(tx, trade);
-                writePlayer(tx, ref, trade.state);
+                writePlayer(tx, ref, trade.state, old);
                 tx.create(op, { actionKey: key, expectedRevision, acceptedRevision: trade.state.revision, createdAtMs: now });
                 commitRealm(tx, uid, plan);
                 return { ...response(trade.state, now, plan), acceptedRevision: trade.state.revision, replayed: false };
@@ -5107,7 +5169,7 @@ async function execute(uid, data) {
                 tx.set(field.ref, fieldReport.public);
                 tx.set(field.member, { achieved: fieldReport.reported });
             }
-            writePlayer(tx, ref, state);
+            writePlayer(tx, ref, state, old);
             tx.create(op, { actionKey: key, expectedRevision, acceptedRevision: state.revision, createdAtMs: now });
             commitRealm(tx, uid, plan);
             return { ...response(state, now, plan), acceptedRevision: state.revision, replayed: false };
@@ -5142,13 +5204,15 @@ exports.joinWorld = playerCall('joinWorld', async (request) => {
             if (old.home) {
                 const h = old.home, cell = await tx.get(cells(Math.floor(h.x / world_1.CHUNK_SIZE), Math.floor(h.y / world_1.CHUNK_SIZE)).doc((0, world_1.tileKey)(h.x, h.y)));
                 (0, worldSector_1.checkHomeCell)(h, cell.data());
-                const owner = await registerCityPlan(tx, uid, settled);
+                const owner = await registerCityPlan(tx, uid, settled), visual = await tx.get(cityVisualRef(h));
                 const plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, settled);
                 await recordEnrolledPalace(tx, uid, now, plan, settled);
                 if (owner)
                     tx.set(owner, { uid });
                 if (settled.revision !== old.revision)
-                    writePlayer(tx, ref, settled);
+                    writePlayer(tx, ref, settled, old);
+                if (!(0, cityAppearance_1.equalCityAppearance)((0, cityAppearance_1.readCityAppearance)(visual.data(), currentRealm(), h), (0, cityAppearance_1.cityAppearance)(settled)) && (settled.revision === old.revision || (0, cityAppearance_1.sameCityAppearance)(old, settled)))
+                    writeCityVisual(tx, settled);
                 commitRealm(tx, uid, plan);
                 return { ...response(settled, now, plan), replayed: true };
             }
@@ -5195,6 +5259,8 @@ exports.getSector = playerCall('getSector', async (request) => {
             // Read-only projection, no speculative writes or new realm contributions on map browsing.
             const projected = (0, integrity_1.assertPlayerIntegrity)((0, engine_1.settle)(old, now));
             const view = (0, worldSector_1.sectorView)(search, page.docs.map(d => ({ id: d.id, data: d.data() })), projected, old.revision, now);
+            const visuals = await Promise.all(view.castles.map(c => tx.get(cityVisualRef(c))));
+            const castleAppearances = view.castles.flatMap((c, i) => { const a = c.x === h.x && c.y === h.y ? (0, cityAppearance_1.cityAppearance)(old) : (0, cityAppearance_1.readCityAppearance)(visuals[i].data(), currentRealm(), c); return a ? [{ x: c.x, y: c.y, appearance: a }] : []; });
             const land = await readLand(tx, search.cx, search.cy), anchor = (0, wildlifeMap_1.wildAnchor)(search.cx, search.cy);
             let creatures = [];
             if (anchor) {
@@ -5209,7 +5275,7 @@ exports.getSector = playerCall('getSector', async (request) => {
                 if (!plot || plot.tag !== mark.holder || plot.flagLevel !== 0)
                     throw Error('CONTEST_INDEX_INTEGRITY');
             }
-            return { ...view, cityWar: (0, cityMarch_1.marchView)(projected, now), rally: (0, rallies_1.rallyPersonalView)(projected, now), reinforcements: (0, reinforcements_1.supportView)(projected, now), contests: Object.values(contestIndex.board.items), ownContest, landDuty: projected.landDuty ?? null, nodes: (0, world_1.visibleNodes)(search.cx, search.cy).map(n => (0, world_1.playerResourceSite)(projected, n)), landRevision: land.board.revision, territory: Object.values(land.board.plots), creatures, wildlife: { active: projected.wildlife?.active ?? null, history: projected.wildlife?.history ?? [], completed: projected.wildlife?.completed ?? 0, dailyLimit: wildlifeMap_1.WILD_LIMIT } };
+            return { ...view, castleAppearances, homeAppearance: (0, cityAppearance_1.cityAppearance)(old), cityWar: (0, cityMarch_1.marchView)(projected, now), rally: (0, rallies_1.rallyPersonalView)(projected, now), reinforcements: (0, reinforcements_1.supportView)(projected, now), contests: Object.values(contestIndex.board.items), ownContest, landDuty: projected.landDuty ?? null, nodes: (0, world_1.visibleNodes)(search.cx, search.cy).map(n => (0, world_1.playerResourceSite)(projected, n)), landRevision: land.board.revision, territory: Object.values(land.board.plots), creatures, wildlife: { active: projected.wildlife?.active ?? null, history: projected.wildlife?.history ?? [], completed: projected.wildlife?.completed ?? 0, dailyLimit: wildlifeMap_1.WILD_LIMIT } };
         });
     }
     catch (e) {
@@ -6653,7 +6719,8 @@ exports.getWorldTile = playerCall('getWorldTile', async (request) => {
                 b.push('RALLY_ACTIVE'); return { ...q, eligible: b.length === 0, blockers: [...new Set(b)] }; }) : [];
             const reinforcementOptions = target && ctx.member && target.tag === ctx.member.tag ? [1, 2, 3].map(slot => (0, reinforcements_1.supportQuote)(s, target.state, slot, now, true)) : [];
             const stationOptions = target && ctx.member && target.tag === ctx.member.tag ? [1, 2, 3].map(slot => (0, reinforcements_1.supportQuote)(s, target.state, slot, now, true, true)) : [];
-            return { realm: currentRealm(), serverTimeMs: now, playerRevision: old.revision, ...p, reinforcementOptions, stationOptions, rallyOptions, cityTarget: target ? { token: target.token, castle: target.state.buildings.CASTLE, alliance: target.tag } : null, attackOptions, cityWar: (0, cityMarch_1.marchView)(s, now), diplomacy: diplomacy && ctx.member ? (0, diplomacy_1.viewPact)(diplomacy, ctx.member.tag, now) : null, contestHistory: contestHistory.results, contest: (0, landContests_1.contestView)(contest, now, viewer), contestRevision: contest?.revision ?? 0, challengeOptions, joinOptions, ownContest, landDuty: s.landDuty ?? null, kind: ctx.kind, isHome: s.home?.x === p.x && s.home?.y === p.y, landRevision: ctx.land.board.revision, territory: ctx.plot, allianceLand: ctx.own, landOptions, relocation: { eligible: blockers.length === 0, blockers }, resource: ctx.resource, creature: ctx.lease ? { ...(0, wildlife_1.wildView)(p, ctx.lease, now, allianceIdentity(uid)), formations: [1, 2, 3].map(slot => (0, wildlife_1.wildlifeQuote)(s, p, ctx.lease, now, slot, ctx.cell.exists)) } : null, active: s.wildlife?.active ?? null };
+            const castleAppearance = target ? (0, cityAppearance_1.cityAppearance)(target.state) : ctx.cell.exists && s.home?.x === p.x && s.home?.y === p.y ? (0, cityAppearance_1.cityAppearance)(s) : null;
+            return { realm: currentRealm(), serverTimeMs: now, playerRevision: old.revision, ...p, castleAppearance, reinforcementOptions, stationOptions, rallyOptions, cityTarget: target ? { token: target.token, castle: target.state.buildings.CASTLE, alliance: target.tag } : null, attackOptions, cityWar: (0, cityMarch_1.marchView)(s, now), diplomacy: diplomacy && ctx.member ? (0, diplomacy_1.viewPact)(diplomacy, ctx.member.tag, now) : null, contestHistory: contestHistory.results, contest: (0, landContests_1.contestView)(contest, now, viewer), contestRevision: contest?.revision ?? 0, challengeOptions, joinOptions, ownContest, landDuty: s.landDuty ?? null, kind: ctx.kind, isHome: s.home?.x === p.x && s.home?.y === p.y, landRevision: ctx.land.board.revision, territory: ctx.plot, allianceLand: ctx.own, landOptions, relocation: { eligible: blockers.length === 0, blockers }, resource: ctx.resource, creature: ctx.lease ? { ...(0, wildlife_1.wildView)(p, ctx.lease, now, allianceIdentity(uid)), formations: [1, 2, 3].map(slot => (0, wildlife_1.wildlifeQuote)(s, p, ctx.lease, now, slot, ctx.cell.exists)) } : null, active: s.wildlife?.active ?? null };
         });
     }
     catch (e) {
