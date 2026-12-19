@@ -49,7 +49,7 @@ function installCouncil(g, modules) {
  const ref=p=>({path:p,id:p.split('/').at(-1),collection:n=>collection(p+'/'+seg(n))});
  const query=(p,opt={})=>({
   kind:'query',path:p,opt,
-  orderBy(key){if(key!=='__name__'&&(key!=='runAtMs'||!p.endsWith('/worldDeadlines')&&!p.endsWith('/occasionForecasts')))throw Error('LOCAL_QUERY_ORDER');return query(p,{...opt,ordered:key});},
+  orderBy(key){if(key!=='__name__'&&(key!=='runAtMs'||!p.endsWith('/worldDeadlines')&&!p.endsWith('/occasionForecasts')&&!p.endsWith('/personalDeadlines')))throw Error('LOCAL_QUERY_ORDER');return query(p,{...opt,ordered:key});},
   async get(){return read(query(p,opt));},
   where(key,op,value){if(key!=='closed'||op!=='=='||value!==false||opt.filter)throw Error('LOCAL_QUERY_FILTER');return query(p,{...opt,filter:true});},
   startAfter(after){if(opt.ordered!=='__name__')throw Error('LOCAL_QUERY_ORDER');return query(p,{...opt,after:seg(after)});},
@@ -127,6 +127,7 @@ function installCouncil(g, modules) {
     const realm=req('./kingdoms').residenceId(records.get('demoPlayers/'+uid(q.slot)));
     await api.internalWorldMaintenance.runWorldDeadlineBatch(realm);
     await api.internalGovernanceMaintenance.runGovernanceDeadlineBatch(realm);
+    await api.internalPersonalMaintenance.runPersonalDeadlineBatch(realm);
    }
    const result=await api[q.method]({auth:{uid:uid(q.slot)},data:q.data});
    const next=[...records];if(new TextEncoder().encode(JSON.stringify(next)).length>MAX_BYTES)throw Error('LOCAL_COUNCIL_STORAGE_LIMIT');
@@ -2201,6 +2202,7 @@ exports.migrate = migrate;
 exports.quote = quote;
 exports.recordTreasury = recordTreasury;
 exports.settle = settle;
+exports.settlePersonal = settlePersonal;
 exports.parseAction = parseAction;
 exports.grantBoundedResources = grantBoundedResources;
 exports.grantGift = grantGift;
@@ -2476,7 +2478,9 @@ function actionTarget(a) { for (const k of ['weekId', 'region', 'eventId', 'temp
 } return ''; }
 function produceThrough(s, until) { const expiry = s.vip.activeUntilMs; if (expiry > s.production.atMs && expiry < until)
     production(s, expiry); production(s, until); }
-function advance(s, now) { need(Number.isSafeInteger(now) && now >= 0, 'INVALID_TIME'); now = Math.max(now, s.production.atMs); (0, wildlife_1.expireWild)(s, now); (0, landContests_1.expireDuty)(s, now); (0, cityMarch_1.returnMarch)(s, now); (0, rallies_1.returnRally)(s, now); (0, reinforcements_1.returnSupport)(s, now); const due = s.jobs.filter(j => j.endsAtMs <= now).sort((a, b) => a.endsAtMs - b.endsAtMs || a.id.localeCompare(b.id)); for (const j of due) {
+function advance(s, now) { need(Number.isSafeInteger(now) && now >= 0, 'INVALID_TIME'); now = Math.max(now, s.production.atMs); (0, wildlife_1.expireWild)(s, now); (0, landContests_1.expireDuty)(s, now); (0, cityMarch_1.returnMarch)(s, now); (0, rallies_1.returnRally)(s, now); (0, reinforcements_1.returnSupport)(s, now); advancePersonal(s, now); }
+// Personal work cannot release field reservations or settle another worker's battle.
+function advancePersonal(s, now) { const due = s.jobs.filter(j => j.endsAtMs <= now).sort((a, b) => a.endsAtMs - b.endsAtMs || a.id.localeCompare(b.id)); for (const j of due) {
     produceThrough(s, Math.max(j.endsAtMs, s.production.atMs));
     const before = { ...s.resources };
     complete(s, j);
@@ -2486,6 +2490,16 @@ function advance(s, now) { need(Number.isSafeInteger(now) && now >= 0, 'INVALID_
 } s.jobs = s.jobs.filter(j => j.endsAtMs > now); produceThrough(s, now); }
 function settle(state, now) { if (!(state.supportDuty?.returnAtMs != null && now >= state.supportDuty.returnAtMs) && !(state.rallyDuty?.returnAtMs != null && now >= state.rallyDuty.returnAtMs) && !(0, cityMarch_1.cityDuties)(state).some(t => t.returnAtMs !== null && now >= t.returnAtMs) && !(state.landDuty && now >= state.landDuty.endsAtMs) && !(state.wildlife?.active && state.wildlife.active.autoVersion !== 1 && now >= state.wildlife.active.expiresAtMs) && !state.jobs.some(j => j.endsAtMs <= now) && !(state.vip.activeUntilMs > state.production.atMs && state.vip.activeUntilMs <= now) && now - state.production.atMs < 60000)
     return state; const s = structuredClone(state); advance(s, now); s.revision++; return s; }
+/** Only called by the private deadline worker; the common engine remains the sole source of job results. */
+function settlePersonal(state, now) {
+    need(Number.isSafeInteger(now) && now >= 0, 'INVALID_TIME');
+    if (!state.jobs.some(j => j.endsAtMs <= now) && !(state.vip.activeUntilMs > state.production.atMs && state.vip.activeUntilMs <= now))
+        return state;
+    const s = structuredClone(state);
+    advancePersonal(s, Math.max(now, s.production.atMs));
+    s.revision++;
+    return s;
+}
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).length === names.length + 1 && ['type', ...names].every(k => Object.hasOwn(a, k)), 'INVALID_ACTION_FIELDS'); }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
@@ -4342,7 +4356,9 @@ function checkTreatmentJob(s, j) {
 "./index":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.internalGovernanceMaintenance = exports.internalRealmMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = void 0;
+exports.royalDispatchAction = exports.getRoyalDispatches = exports.internalGovernanceMaintenance = exports.internalRealmMaintenance = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = void 0;
+const royalDispatches_1 = require("./royalDispatches");
+const personalDeadlines_1 = require("./personalDeadlines");
 const matchup_1 = require("./matchup");
 const garrison_1 = require("./garrison");
 const reinforcements_1 = require("./reinforcements");
@@ -4407,6 +4423,18 @@ function currentRealm() { const id = realmScope.getStore(); if (!id)
     throw Error('KINGDOM_CONTEXT'); return id; }
 function realmDoc(id) { return db.collection('demoRealms').doc(id); }
 function realmRef() { return realmDoc(currentRealm()); }
+function personalDeadlineRef(realm, id) { return realmDoc(realm).collection('personalDeadlines').doc(id); }
+function writePlayer(tx, ref, state) {
+    const uid = ref.path.split('/')[1];
+    if (ref.path !== 'demoPlayers/' + uid)
+        throw Error('PERSONAL_DEADLINE_INTEGRITY');
+    const realm = (0, kingdoms_1.residenceId)(state), task = (0, personalDeadlines_1.personalDeadline)(uid, realm, state), work = personalDeadlineRef(realm, (0, personalDeadlines_1.personalDeadlineKey)(uid));
+    tx.set(ref, state);
+    if (task)
+        tx.set(work, task);
+    else
+        tx.delete(work);
+}
 function memberRef(uid, realm = currentRealm()) { return realmDoc(realm).collection('contributions').doc(uid); }
 function scopedTransaction(uid, fn, allocate = false) {
     return db.runTransaction(async (tx) => {
@@ -4468,7 +4496,21 @@ exports.syncState = (0, https_1.onCall)(options, async (request) => {
             if (wildAuto)
                 state = wildAuto.state;
             const base = readRealm(r, m), plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, state);
+            const changed = requiresSync(doc) || state.revision !== doc.data()?.revision;
+            const task = changed ? null : (0, personalDeadlines_1.personalDeadline)(uid, currentRealm(), state);
+            let repairTask = false;
+            if (task) {
+                const existing = await tx.get(personalDeadlineRef(currentRealm(), task.id));
+                try {
+                    repairTask = !existing.exists || !(0, personalDeadlines_1.samePersonalDeadline)((0, personalDeadlines_1.checkPersonalDeadline)(existing.data(), task.id, currentRealm()), task);
+                }
+                catch {
+                    repairTask = true;
+                }
+            }
             await recordEnrolledPalace(tx, uid, now, plan, state);
+            if (repairTask && task)
+                tx.set(personalDeadlineRef(currentRealm(), task.id), task);
             if (owner)
                 tx.set(owner, { uid });
             if (supportDefense)
@@ -4492,7 +4534,7 @@ exports.syncState = (0, https_1.onCall)(options, async (request) => {
             if (priorDuty?.returnAtMs != null && priorDuty.returnAtMs <= now && state.rallyDuty?.id !== priorDuty.id)
                 tx.delete(rallyDeadlineRef((0, rallyDeadlines_1.rallyReturnKey)(priorDuty.id, uid)));
             if (requiresSync(doc) || state.revision !== doc.data()?.revision)
-                tx.set(ref, state);
+                writePlayer(tx, ref, state);
             commitRealm(tx, uid, plan);
             return response(state, now, plan);
         }, true);
@@ -4534,7 +4576,7 @@ async function execute(uid, data) {
                 const state = (0, engine_1.settle)(old, now), plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, state);
                 await recordEnrolledPalace(tx, uid, now, plan, state);
                 if (requiresSync(doc) || state.revision !== old.revision)
-                    tx.set(ref, state);
+                    writePlayer(tx, ref, state);
                 commitRealm(tx, uid, plan);
                 return { ...response(state, now, plan), acceptedRevision: prior.acceptedRevision, replayed: true };
             }
@@ -4562,7 +4604,7 @@ async function execute(uid, data) {
                 }
                 for (const w of result.writes)
                     commitMarchWrite(tx, w);
-                tx.set(ref, result.state);
+                writePlayer(tx, ref, result.state);
                 tx.create(op, { actionKey: key, expectedRevision, acceptedRevision: result.state.revision, createdAtMs: now });
                 commitRealm(tx, uid, plan);
                 return { ...response(result.state, now, plan), fieldAction: result.view, acceptedRevision: result.state.revision, replayed: false };
@@ -4571,13 +4613,9 @@ async function execute(uid, data) {
                 const result = (0, landContests_1.contestAction)(action.type) ? await planContestAction(tx, uid, settled, action, operationId, now, old.revision) : (0, seatFunds_1.fundAction)(action.type) ? await planFundAction(tx, uid, settled, action, operationId, now, old.revision) : (0, regionalSeats_1.seatAction)(action.type) ? await planSeatAction(tx, uid, settled, action, operationId, now, old.revision) : await planFieldAction(tx, uid, settled, action, operationId, now, old.revision);
                 const plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, result.state);
                 await recordEnrolledPalace(tx, uid, now, plan, result.state);
-                for (const write of result.writes) {
-                    if (write.value === null)
-                        tx.delete(write.ref);
-                    else
-                        tx.set(write.ref, write.value);
-                }
-                tx.set(ref, result.state);
+                for (const write of result.writes)
+                    commitMarchWrite(tx, write);
+                writePlayer(tx, ref, result.state);
                 tx.create(op, { actionKey: key, expectedRevision, acceptedRevision: result.state.revision, createdAtMs: now });
                 commitRealm(tx, uid, plan);
                 return { ...response(result.state, now, plan), fieldAction: result.view, acceptedRevision: result.state.revision, replayed: false };
@@ -4586,6 +4624,7 @@ async function execute(uid, data) {
             if (kingdomMove(action)) {
                 const move = await planKingdomMove(tx, uid, settled, action, now, old.revision, before);
                 if (move.transfer) {
+                    tx.delete(personalDeadlineRef(currentRealm(), (0, personalDeadlines_1.personalDeadlineKey)(uid)));
                     commitRealm(tx, uid, before);
                     tx.set(realmDoc(move.destination), move.plan.ledger, { merge: true });
                     tx.create(memberRef(uid, move.destination), move.plan.member);
@@ -4600,7 +4639,7 @@ async function execute(uid, data) {
                 tx.create(move.target, { x: move.state.home.x, y: move.state.home.y, kind: 'CASTLE' });
                 tx.delete(move.sourceOwner);
                 tx.create(move.targetOwner, { uid });
-                tx.set(ref, move.state);
+                writePlayer(tx, ref, move.state);
                 tx.create(op, { actionKey: key, expectedRevision, acceptedRevision: move.state.revision, createdAtMs: now });
                 return { ...response(move.state, now, move.plan), acceptedRevision: move.state.revision, replayed: false };
             }
@@ -4616,7 +4655,7 @@ async function execute(uid, data) {
                         tx.set(realmRef(), remotePlan.ledger, { merge: true });
                 }
                 commitExchange(tx, trade);
-                tx.set(ref, trade.state);
+                writePlayer(tx, ref, trade.state);
                 tx.create(op, { actionKey: key, expectedRevision, acceptedRevision: trade.state.revision, createdAtMs: now });
                 commitRealm(tx, uid, plan);
                 return { ...response(trade.state, now, plan), acceptedRevision: trade.state.revision, replayed: false };
@@ -4635,7 +4674,7 @@ async function execute(uid, data) {
                 tx.set(field.ref, fieldReport.public);
                 tx.set(field.member, { achieved: fieldReport.reported });
             }
-            tx.set(ref, state);
+            writePlayer(tx, ref, state);
             tx.create(op, { actionKey: key, expectedRevision, acceptedRevision: state.revision, createdAtMs: now });
             commitRealm(tx, uid, plan);
             return { ...response(state, now, plan), acceptedRevision: state.revision, replayed: false };
@@ -4676,7 +4715,7 @@ exports.joinWorld = (0, https_1.onCall)(options, async (request) => {
                 if (owner)
                     tx.set(owner, { uid });
                 if (settled.revision !== old.revision)
-                    tx.set(ref, settled);
+                    writePlayer(tx, ref, settled);
                 commitRealm(tx, uid, plan);
                 return { ...response(settled, now, plan), replayed: true };
             }
@@ -4692,7 +4731,7 @@ exports.joinWorld = (0, https_1.onCall)(options, async (request) => {
                 await recordEnrolledPalace(tx, uid, now, plan, state);
                 tx.create(cell, { x: p.x, y: p.y, kind: 'CASTLE' });
                 tx.create(cityOwnerRef(p), { uid });
-                tx.set(ref, state);
+                writePlayer(tx, ref, state);
                 commitRealm(tx, uid, plan);
                 return { ...response(state, now, plan), replayed: false };
             }
@@ -4983,7 +5022,7 @@ exports.palaceAction = (0, https_1.onCall)(options, async (request) => {
             const result = (0, palace_1.updatePalace)(ledger, member, type, weekId, id, points, level, now, forecast, team);
             await archiveClosedPalace(tx, ledger, result.ledger);
             if (state.revision !== old.revision)
-                tx.set(ref, state);
+                writePlayer(tx, ref, state);
             commitRealm(tx, uid, plan);
             if (result.changed)
                 tx.set(palaceRef(), result.ledger);
@@ -5181,7 +5220,7 @@ exports.donateAllianceProject = (0, https_1.onCall)(options, async (request) => 
                 const state = (0, engine_1.settle)(old, now), plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, state);
                 await recordEnrolledPalace(tx, uid, now, plan, state);
                 if (state.revision !== old.revision)
-                    tx.set(ref, state);
+                    writePlayer(tx, ref, state);
                 commitRealm(tx, uid, plan);
                 return { ...response(state, now, plan), acceptedRevision: prior.acceptedRevision, projectRevision: prior.projectRevision, completed: prior.completed, replayed: true };
             }
@@ -5199,7 +5238,7 @@ exports.donateAllianceProject = (0, https_1.onCall)(options, async (request) => 
             (0, engine_2.recordTreasury)(state, settled.resources, `alliance-project:${op}`, 'ALLIANCE_PROJECT', `${c.tag}:${c.project}:${c.stage}`, Math.max(now, state.production.atMs));
             (0, integrity_1.assertPlayerIntegrity)(state);
             await recordEnrolledPalace(tx, uid, now, plan, state);
-            tx.set(ref, state);
+            writePlayer(tx, ref, state);
             tx.set(pref, result.ledger);
             tx.set(mref, result.personal);
             tx.create(receipt, { key, expectedRevision: c.expectedRevision, acceptedRevision: state.revision, projectRevision: result.ledger.revision, completed: result.completed, createdAtMs: now });
@@ -5287,7 +5326,7 @@ exports.giveAllianceHelp = (0, https_1.onCall)(options, async (request) => {
             const result = (0, allianceHelp_1.applyHelp)(readPlayer(doc, now), e, c.id, now), state = (0, integrity_1.assertPlayerIntegrity)(result.state), base = readRealm(r, m), plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, state);
             const board = (0, allianceHelp_1.checkHelp)({ ...c.board, entries: c.board.entries.map(x => x.ownerId === e.ownerId ? result.entry : x) }, c.tag);
             await recordEnrolledPalace(tx, e.ownerUid, now, plan, state);
-            tx.set(target, state);
+            writePlayer(tx, target, state);
             tx.set(helpRef(c.tag), board);
             commitRealm(tx, e.ownerUid, plan);
             return { replayed: false, reducedMs: result.reducedMs, jobId: e.jobId, helpCount: result.entry.helpers.length };
@@ -5412,7 +5451,7 @@ exports.provinceAction = (0, https_1.onCall)(options, async (request) => {
                 const view = (0, provinces_1.provinceView)((0, sharedRealm_1.withRealm)(settled, before.ledger.points), ledger, now);
                 await recordEnrolledPalace(tx, uid, now, before, settled);
                 if (settled.revision !== old.revision)
-                    tx.set(ref, settled);
+                    writePlayer(tx, ref, settled);
                 commitRealm(tx, uid, before);
                 return { ...response(settled, now, before), province: view, acceptedRevision: prior.acceptedRevision, replayed: true };
             }
@@ -5421,7 +5460,7 @@ exports.provinceAction = (0, https_1.onCall)(options, async (request) => {
             const next = (0, engine_1.applyProvinceCommand)((0, sharedRealm_1.withRealm)({ ...settled, revision: old.revision }, before.ledger.points), ledger, q.command, op, now), state = (0, integrity_1.assertPlayerIntegrity)((0, sharedRealm_1.cleanPlayer)(next.state));
             const plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, state), view = (0, provinces_1.provinceView)((0, sharedRealm_1.withRealm)(state, plan.ledger.points), next.ledger, now);
             await recordEnrolledPalace(tx, uid, now, plan, state);
-            tx.set(ref, state);
+            writePlayer(tx, ref, state);
             if (next.ledger.revision !== ledger.revision)
                 tx.set(pref, next.ledger);
             tx.create(receipt, { actionKey: key, expectedRevision: q.revision, acceptedRevision: state.revision, createdAtMs: now });
@@ -5707,7 +5746,7 @@ exports.allianceCharterAction = (0, https_1.onCall)(options, async (request) => 
                     throw Error('CHARTER_RECEIPT_INTEGRITY');
                 await recordEnrolledPalace(tx, uid, now, before, settled);
                 if (settled.revision !== old.revision)
-                    tx.set(ref, settled);
+                    writePlayer(tx, ref, settled);
                 commitRealm(tx, uid, before);
                 return { ...response(settled, now, before), acceptedRevision: prior.acceptedRevision, replayed: true };
             }
@@ -5716,7 +5755,7 @@ exports.allianceCharterAction = (0, https_1.onCall)(options, async (request) => 
             const out = await planCharter(tx, uid, old, settled, c, now, (0, realm_1.realmLevel)(before.ledger.points), op), plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, out.state);
             await recordEnrolledPalace(tx, uid, now, plan, out.state);
             commitCharter(tx, uid, out.writes, out.prestigeWrites);
-            tx.set(ref, out.state);
+            writePlayer(tx, ref, out.state);
             tx.create(receipt, { key, expectedRevision: rev, acceptedRevision: out.state.revision, createdAtMs: now });
             commitRealm(tx, uid, plan);
             return { ...response(out.state, now, plan), acceptedRevision: out.state.revision, replayed: false };
@@ -5798,7 +5837,7 @@ function commitExchange(tx, plan) {
     if (plan.changed)
         tx.set(exchangeRef(plan.board.tag), plan.board);
     if (plan.partner)
-        tx.set(stateRef(plan.partner.uid), plan.partner.state);
+        writePlayer(tx, stateRef(plan.partner.uid), plan.partner.state);
 }
 exports.getAllianceExchange = (0, https_1.onCall)(options, async (request) => {
     const uid = guard(request.auth), data = object(request.data, Object.hasOwn(request.data ?? {}, 'marketTag') ? ['marketTag'] : []);
@@ -6523,10 +6562,14 @@ async function cityTarget(tx, uid, source, p, now) {
     return { uid: targetUid, state, token: marchToken(targetUid, p), tag: b?.tag ?? null, protected: blocked };
 }
 function marchRef(id) { return realmRef().collection('cityMarches').doc(id); }
-function commitMarchWrite(tx, w) { if (w.value === null)
-    tx.delete(w.ref);
-else
-    tx.set(w.ref, w.value); }
+function commitMarchWrite(tx, w) {
+    if (w.value === null)
+        tx.delete(w.ref);
+    else if (/^demoPlayers\/[^/]+$/.test(w.ref.path))
+        writePlayer(tx, w.ref, w.value);
+    else
+        tx.set(w.ref, w.value);
+}
 function deadlineRef(id) { return realmRef().collection('cityMarchDeadlines').doc(id); }
 function deadlineWrite(r, now) { const t = (0, marchDeadlines_1.marchDeadline)(r); return { ref: deadlineRef(r.id), value: t.phase === 'RETURN' && t.dueAtMs <= now ? null : t }; }
 async function marchPair(tx, uid, state, now, id) {
@@ -7147,8 +7190,8 @@ async function runCityDeadlineBatch(realm, limit = marchDeadlines_1.MARCH_DEADLI
                     (0, integrity_1.assertPlayerIntegrity)(pair.other);
                     const closed = { ...r, resolution: 'BATTLE', closedAtMs: r.arriveAtMs };
                     tx.set(marchRef(r.id), closed);
-                    tx.set(stateRef(t.attackerUid), state);
-                    tx.set(stateRef(pair.otherUid), pair.other);
+                    writePlayer(tx, stateRef(t.attackerUid), state);
+                    writePlayer(tx, stateRef(pair.otherUid), pair.other);
                     commitMarchWrite(tx, deadlineWrite(closed, now));
                     for (const w of support.writes)
                         commitMarchWrite(tx, w);
@@ -7162,7 +7205,7 @@ async function runCityDeadlineBatch(realm, limit = marchDeadlines_1.MARCH_DEADLI
                         throw Error('MARCH_DEADLINE_INTEGRITY');
                     state.revision++;
                     (0, integrity_1.assertPlayerIntegrity)(state);
-                    tx.set(stateRef(t.attackerUid), state);
+                    writePlayer(tx, stateRef(t.attackerUid), state);
                 }
                 tx.delete(ref);
                 return 'returns';
@@ -7217,7 +7260,7 @@ async function runRallyDeadlineBatch(realm, limit = rallyDeadlines_1.RALLY_DEADL
                             throw Error('RALLY_DEADLINE_INTEGRITY');
                         state.revision++;
                         (0, integrity_1.assertPlayerIntegrity)(state);
-                        tx.set(stateRef(t.uid), state);
+                        writePlayer(tx, stateRef(t.uid), state);
                     }
                     // Sync may already have released this reservation, or the player may have a different rally.
                     tx.delete(ref);
@@ -7236,7 +7279,7 @@ async function runRallyDeadlineBatch(realm, limit = rallyDeadlines_1.RALLY_DEADL
                 const plan = await automaticRallyPlan(tx, uid, state, now);
                 if (!plan)
                     throw Error('RALLY_DEADLINE_INTEGRITY');
-                tx.set(stateRef(uid), plan.state);
+                writePlayer(tx, stateRef(uid), plan.state);
                 for (const w of plan.writes)
                     commitMarchWrite(tx, w);
                 return t.phase === 'ASSEMBLY' ? 'assemblies' : 'arrivals';
@@ -7324,7 +7367,7 @@ async function runSupportReturnBatch(realm, limit = marchDeadlines_1.MARCH_DEADL
                         commitMarchWrite(tx, w);
                     if (source.revision !== originalRevision) {
                         (0, integrity_1.assertPlayerIntegrity)(source);
-                        tx.set(stateRef(r.senderUid), source);
+                        writePlayer(tx, stateRef(r.senderUid), source);
                     }
                     return source.supportDuty?.id === item.id && source.supportDuty.returnAtMs === null ? 'skipped' : 'stationTransitions';
                 }
@@ -7335,7 +7378,7 @@ async function runSupportReturnBatch(realm, limit = marchDeadlines_1.MARCH_DEADL
                         throw Error('SUPPORT_DEADLINE_INTEGRITY');
                     source.revision++;
                     (0, integrity_1.assertPlayerIntegrity)(source);
-                    tx.set(stateRef(r.senderUid), source);
+                    writePlayer(tx, stateRef(r.senderUid), source);
                 }
                 tx.delete(ref);
                 return 'returns';
@@ -7458,7 +7501,7 @@ async function processWorldDeadline(tx, t, now) {
             throw Error('WORLD_DEADLINE_INTEGRITY');
         for (const w of result.writes)
             commitMarchWrite(tx, w);
-        tx.set(stateRef(uid), result.state);
+        writePlayer(tx, stateRef(uid), result.state);
         return 'wildlife';
     }
     const contest = await readDeadlineContest(tx, t), entry = contest.entries[actor], d = raw.data()?.landDuty;
@@ -7477,7 +7520,7 @@ async function processWorldDeadline(tx, t, now) {
         throw Error('WORLD_DEADLINE_INTEGRITY');
     state.revision++;
     (0, integrity_1.assertPlayerIntegrity)(state);
-    tx.set(stateRef(uid), state);
+    writePlayer(tx, stateRef(uid), state);
     tx.delete(ref);
     return 'returns';
 }
@@ -7536,6 +7579,137 @@ async function runWorldDeadlineBatch(realm, limit = worldDeadlines_1.WORLD_DEADL
     return result;
 }
 exports.internalWorldMaintenance = { runWorldDeadlineBatch };
+// A player with due jobs is settled from its stored state without the player's presence.
+// Read all required state and contribution records before writes; one transaction per account.
+async function runPersonalDeadlineBatch(realm, limit = personalDeadlines_1.PERSONAL_DEADLINE_BATCH) {
+    guard({ uid: 'internal-personal-maintenance' });
+    if (!(0, kingdoms_1.validKingdom)(realm) || !Number.isSafeInteger(limit) || limit < 1 || limit > personalDeadlines_1.PERSONAL_DEADLINE_BATCH)
+        throw Error('PERSONAL_DEADLINE_INVALID_BATCH');
+    const now = Date.now(), page = await realmDoc(realm).collection('personalDeadlines').orderBy('runAtMs').limit(limit).get();
+    const counts = { examined: 0, settled: 0, completedJobs: 0, rebased: 0, skipped: 0, failed: 0, deferred: 0, quarantined: 0 };
+    for (const row of page.docs) {
+        const original = row.data();
+        if (typeof original?.runAtMs === 'number' && original.runAtMs > now)
+            break;
+        counts.examined++;
+        try {
+            const outcome = await db.runTransaction(tx => realmScope.run(realm, async () => {
+                const ref = personalDeadlineRef(realm, row.id), doc = await tx.get(ref);
+                if (!doc.exists)
+                    return { kind: 'skipped', jobs: 0 };
+                const t = (0, personalDeadlines_1.checkPersonalDeadline)(doc.data(), row.id, realm);
+                if (t.runAtMs > now)
+                    return { kind: 'skipped', jobs: 0 };
+                const p = stateRef(t.uid), [raw, r, m] = await Promise.all([tx.get(p), tx.get(realmRef()), tx.get(memberRef(t.uid))]);
+                if (!raw.exists || (0, kingdoms_1.residenceId)(raw.data()) !== realm) {
+                    tx.delete(ref);
+                    return { kind: 'skipped', jobs: 0 };
+                }
+                if (requiresSync(raw))
+                    throw Error('PERSONAL_DEADLINE_SYNC_REQUIRED');
+                const old = readPlayer(raw, now), expected = (0, personalDeadlines_1.personalDeadline)(t.uid, realm, old);
+                if (!expected) {
+                    tx.delete(ref);
+                    return { kind: 'skipped', jobs: 0 };
+                }
+                if (!(0, personalDeadlines_1.samePersonalDeadline)(t, expected)) {
+                    tx.set(ref, expected);
+                    return { kind: 'rebased', jobs: 0 };
+                }
+                const state = (0, integrity_1.assertPlayerIntegrity)((0, engine_1.settlePersonal)(old, now));
+                if (state === old)
+                    throw Error('PERSONAL_DEADLINE_INTEGRITY');
+                const base = readRealm(r, m), plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, state);
+                await recordEnrolledPalace(tx, t.uid, now, plan, state);
+                writePlayer(tx, p, state);
+                commitRealm(tx, t.uid, plan);
+                return { kind: 'settled', jobs: old.jobs.length - state.jobs.length };
+            }));
+            counts[outcome.kind]++;
+            counts.completedJobs += outcome.jobs;
+        }
+        catch (e) {
+            counts.failed++;
+            const reason = e instanceof Error ? e.message.slice(0, 160) : 'UNKNOWN';
+            console.error('PERSONAL_DEADLINE_RETRY', row.id, reason);
+            try {
+                const kind = await db.runTransaction(tx => realmScope.run(realm, async () => {
+                    const ref = personalDeadlineRef(realm, row.id), doc = await tx.get(ref);
+                    if (!doc.exists || JSON.stringify(doc.data()) !== JSON.stringify(original))
+                        return null;
+                    let task;
+                    try {
+                        task = (0, personalDeadlines_1.checkPersonalDeadline)(doc.data(), row.id, realm);
+                    }
+                    catch {
+                        tx.set(realmRef().collection('personalDeadlineFailures').doc(row.id), { task: doc.data(), failedAtMs: now, reason });
+                        tx.delete(ref);
+                        return 'quarantined';
+                    }
+                    tx.set(ref, (0, personalDeadlines_1.retryPersonalDeadline)(task, now));
+                    return 'deferred';
+                }));
+                if (kind)
+                    counts[kind]++;
+            }
+            catch (retry) {
+                console.error('PERSONAL_DEADLINE_BACKOFF_FAILED', row.id, retry instanceof Error ? retry.message : 'UNKNOWN');
+            }
+        }
+    }
+    return counts;
+}
+// Explicit bounded maintenance for old demo saves that never receive a new mutation.
+// Cursor is a private administrative checkpoint, never exposed as callable input.
+async function backfillPersonalDeadlines(after = null, limit = personalDeadlines_1.PERSONAL_DEADLINE_BATCH) {
+    guard({ uid: 'internal-personal-backfill' });
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > personalDeadlines_1.PERSONAL_DEADLINE_BATCH || (after !== null && (!after || after.length > 128 || after.includes('/') || /^__.*__$/.test(after))))
+        throw Error('PERSONAL_DEADLINE_INVALID_BATCH');
+    let query = db.collection('demoPlayers').orderBy(firestore_1.FieldPath.documentId()).limit(limit);
+    if (after !== null)
+        query = query.startAfter(after);
+    const page = await query.get(), now = Date.now(), result = { examined: 0, repaired: 0, unchanged: 0, unsupported: 0, failed: 0, nextAfter: null };
+    for (const entry of page.docs) {
+        result.examined++;
+        try {
+            const outcome = await db.runTransaction(async (tx) => {
+                const raw = await tx.get(stateRef(entry.id));
+                if (requiresSync(raw))
+                    return 'unsupported';
+                const realm = (0, kingdoms_1.residenceId)(raw.data());
+                return realmScope.run(realm, async () => {
+                    const state = readPlayer(raw, now), expected = (0, personalDeadlines_1.personalDeadline)(entry.id, realm, state);
+                    const ref = personalDeadlineRef(realm, (0, personalDeadlines_1.personalDeadlineKey)(entry.id)), doc = await tx.get(ref);
+                    if (!expected) {
+                        if (doc.exists) {
+                            tx.delete(ref);
+                            return 'repaired';
+                        }
+                        return 'unchanged';
+                    }
+                    if (doc.exists) {
+                        try {
+                            if ((0, personalDeadlines_1.samePersonalDeadline)((0, personalDeadlines_1.checkPersonalDeadline)(doc.data(), expected.id, realm), expected))
+                                return 'unchanged';
+                        }
+                        catch { /* rebuild from verified state */ }
+                    }
+                    tx.set(ref, expected);
+                    return 'repaired';
+                });
+            });
+            result[outcome]++;
+        }
+        catch (e) {
+            result.failed++;
+            console.error('PERSONAL_BACKFILL_FAILED', entry.id, e instanceof Error ? e.message : 'UNKNOWN');
+        }
+    }
+    // A failed page should be retried by its caller; never silently advance over an unprocessed account.
+    result.nextAfter = result.failed ? after : page.docs.length === limit ? page.docs.at(-1).id : null;
+    return result;
+}
+exports.internalPersonalMaintenance = { runPersonalDeadlineBatch, backfillPersonalDeadlines };
 async function runRealmMaintenanceCycle(limit = worldDeadlines_1.WORLD_DEADLINE_BATCH) {
     guard({ uid: 'internal-realm-maintenance' });
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > worldDeadlines_1.WORLD_DEADLINE_BATCH)
@@ -7554,8 +7728,8 @@ async function runRealmMaintenanceCycle(limit = worldDeadlines_1.WORLD_DEADLINE_
                 return null;
             }
         }
-        const governance = await attempt('GOVERNANCE', () => runGovernanceDeadlineBatch(k.id, limit)), war = await attempt('WAR', () => runWarDeadlineBatch(k.id, limit)), world = await attempt('WORLD', () => runWorldDeadlineBatch(k.id, limit));
-        realms.push({ realm: k.id, war, world, governance, failures });
+        const governance = await attempt('GOVERNANCE', () => runGovernanceDeadlineBatch(k.id, limit)), war = await attempt('WAR', () => runWarDeadlineBatch(k.id, limit)), world = await attempt('WORLD', () => runWorldDeadlineBatch(k.id, limit)), personal = await attempt('PERSONAL', () => runPersonalDeadlineBatch(k.id, limit));
+        realms.push({ realm: k.id, war, world, governance, personal, failures });
     }
     return { serverTimeMs: Date.now(), realms };
 }
@@ -7661,6 +7835,50 @@ async function runGovernanceDeadlineBatch(realm, limit = occasionForecasts_1.OCC
     return result;
 }
 exports.internalGovernanceMaintenance = { runGovernanceDeadlineBatch };
+// Private system correspondence. The read model never creates game rewards or modifies the city revision.
+function mailboxRef(uid) { return stateRef(uid).collection('private').doc('royalDispatches'); }
+function mailFailure(e) {
+    if (e instanceof Error && e.message === 'MAIL_INVALID_COMMAND')
+        throw new https_1.HttpsError('invalid-argument', e.message);
+    if (e instanceof Error && e.message === 'MAIL_REVISION_CONFLICT')
+        throw new https_1.HttpsError('aborted', e.message);
+    if (e instanceof Error && e.message.startsWith('MAIL_'))
+        throw new https_1.HttpsError('failed-precondition', e.message);
+    return rethrow(e);
+}
+exports.getRoyalDispatches = (0, https_1.onCall)(options, async (request) => {
+    const uid = guard(request.auth);
+    object(request.data, []);
+    try {
+        return await scopedTransaction(uid, async (tx) => {
+            const [p, m] = await Promise.all([tx.get(stateRef(uid)), tx.get(mailboxRef(uid))]), now = Date.now();
+            if (requiresSync(p))
+                throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
+            const state = readPlayer(p, now), rows = (0, royalDispatches_1.dispatches)(uid, state, now);
+            return { serverTimeMs: now, playerRevision: state.revision, ...(0, royalDispatches_1.mailView)((0, royalDispatches_1.checkMailbox)(m.data()), rows) };
+        });
+    }
+    catch (e) {
+        return mailFailure(e);
+    }
+});
+exports.royalDispatchAction = (0, https_1.onCall)(options, async (request) => {
+    const uid = guard(request.auth), d = object(request.data, ['id', 'status', 'revision']);
+    try {
+        return await scopedTransaction(uid, async (tx) => {
+            const [p, m] = await Promise.all([tx.get(stateRef(uid)), tx.get(mailboxRef(uid))]), now = Date.now();
+            if (requiresSync(p))
+                throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
+            const state = readPlayer(p, now), rows = (0, royalDispatches_1.dispatches)(uid, state, now), result = (0, royalDispatches_1.markDispatch)((0, royalDispatches_1.checkMailbox)(m.data()), rows, d.id, d.status, d.revision);
+            if (result.changed)
+                tx.set(mailboxRef(uid), result.mailbox);
+            return { serverTimeMs: now, playerRevision: state.revision, replayed: !result.changed, ...(0, royalDispatches_1.mailView)(result.mailbox, rows) };
+        });
+    }
+    catch (e) {
+        return mailFailure(e);
+    }
+});
 
 },
 "./integrity":function(module,exports,require,process){
@@ -9347,6 +9565,47 @@ function palacePrize(s, weekId, tier, context) {
 }
 
 },
+"./personalDeadlines":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.PERSONAL_DEADLINE_BATCH = void 0;
+exports.personalDeadlineKey = personalDeadlineKey;
+exports.personalDeadline = personalDeadline;
+exports.checkPersonalDeadline = checkPersonalDeadline;
+exports.samePersonalDeadline = samePersonalDeadline;
+exports.retryPersonalDeadline = retryPersonalDeadline;
+const node_crypto_1 = require("node:crypto");
+const kingdoms_1 = require("./kingdoms");
+exports.PERSONAL_DEADLINE_BATCH = 20;
+const time = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const hash = (v) => (0, node_crypto_1.createHash)('sha256').update(JSON.stringify(v)).digest('hex');
+const validUid = (v) => typeof v === 'string' && v.length > 0 && v.length <= 128 && !/[\/\u0000]/.test(v) && v !== '.' && v !== '..' && !/^__.*__$/.test(v);
+function personalDeadlineKey(uid) { if (!validUid(uid))
+    throw Error('PERSONAL_DEADLINE_INTEGRITY'); return hash(['personal-v1', uid]); }
+// No passive production task, no polling per second, and no device timer. An active
+// construction/training/etc. or a VIP modifier boundary is sufficient to wake the player.
+function personalDeadline(uid, realm, s) {
+    if (!(0, kingdoms_1.validKingdom)(realm))
+        throw Error('PERSONAL_DEADLINE_INTEGRITY');
+    const id = personalDeadlineKey(uid), jobs = s.jobs.map(j => [j.id, j.kind, j.target, j.endsAtMs, j.amount]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+    const vip = s.vip.activeUntilMs > s.production.atMs ? s.vip.activeUntilMs : null;
+    const due = Math.min(...s.jobs.map(j => j.endsAtMs), vip ?? Infinity);
+    if (due === Infinity)
+        return null;
+    if (!time(due))
+        throw Error('PERSONAL_DEADLINE_INTEGRITY');
+    return { id, uid, realm, dueAtMs: due, runAtMs: due, attempts: 0, signature: hash([jobs, vip]) };
+}
+function checkPersonalDeadline(raw, id, realm) {
+    const t = raw;
+    if (!t || typeof t !== 'object' || Array.isArray(t) || Object.keys(t).length !== 7 || !['id', 'uid', 'realm', 'dueAtMs', 'runAtMs', 'attempts', 'signature'].every(k => Object.hasOwn(t, k)) || !validUid(t.uid) || t.id !== id || id !== personalDeadlineKey(t.uid) || t.realm !== realm || !(0, kingdoms_1.validKingdom)(realm) || !time(t.dueAtMs) || !time(t.runAtMs) || t.runAtMs < t.dueAtMs || !time(t.attempts) || t.attempts > 10 || typeof t.signature !== 'string' || !/^[a-f0-9]{64}$/.test(t.signature))
+        throw Error('PERSONAL_DEADLINE_INTEGRITY');
+    return t;
+}
+function samePersonalDeadline(a, b) { return a.id === b.id && a.realm === b.realm && a.dueAtMs === b.dueAtMs && a.signature === b.signature; }
+function retryPersonalDeadline(t, now) { const attempts = Math.min(10, t.attempts + 1); return { ...t, attempts, runAtMs: Math.max(now, t.dueAtMs) + Math.min(900000, 30000 * 2 ** (attempts - 1)) }; }
+
+},
 "./practice":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -10946,6 +11205,91 @@ function appendReignHistory(h, c) {
         return fail('ARCHIVE_INTEGRITY');
     const summary = { weekId: c.weekId, tag: c.tag, startsAtMs: c.startsAtMs, untilMs: c.untilMs, lastAppointedKingId: c.kingId, decisions: c.revision, patronage: c.patronage ?? null };
     return checkReignHistory({ revision: h.revision + 1, terms: [...h.terms, summary].slice(-exports.REIGN_HISTORY_LIMIT) });
+}
+
+},
+"./royalDispatches":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.mailStatus = exports.MAIL_LIMIT = void 0;
+exports.checkMailbox = checkMailbox;
+exports.dispatches = dispatches;
+exports.mailView = mailView;
+exports.markDispatch = markDispatch;
+const node_crypto_1 = require("node:crypto");
+exports.MAIL_LIMIT = 120;
+const fail = () => { throw Error('MAIL_INTEGRITY'); };
+const idValid = (v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
+const integer = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const token = (v, max = 160) => typeof v === 'string' && v.length > 0 && v.length <= max && !/[\u0000-\u001f\u007f]/.test(v);
+const mailStatus = (v) => v === 'UNREAD' || v === 'READ' || v === 'ARCHIVED';
+exports.mailStatus = mailStatus;
+function checkMailbox(raw) {
+    if (raw === undefined)
+        return { version: 1, revision: 0, marks: {} };
+    const m = raw;
+    if (!m || typeof m !== 'object' || Array.isArray(m) || Object.keys(m).length !== 3 || m.version !== 1 || !integer(m.revision) || !m.marks || typeof m.marks !== 'object' || Array.isArray(m.marks) || Object.keys(m.marks).length > exports.MAIL_LIMIT || Object.entries(m.marks).some(([id, status]) => !idValid(id) || status !== 'READ' && status !== 'ARCHIVED'))
+        return fail();
+    return m;
+}
+// The inbox is a bounded read model of authoritative, retained reports; it is not a reward source.
+// No client-authored text, sender, attachment, coordinates, or report contents are accepted.
+function dispatches(uid, s, now) {
+    const rows = [], seen = new Set();
+    function add(category, source, kind, target, atMs, point, units, wounded, resourceChange) {
+        if (!token(source) || !token(kind) || !token(target) || !integer(atMs) || point && (!integer(point.x) || !integer(point.y) || point.x > 999 || point.y > 999) || units !== undefined && !integer(units) || wounded !== undefined && !integer(wounded))
+            return fail();
+        if (resourceChange && (!['wheat', 'iron', 'gold'].every(k => Number.isSafeInteger(resourceChange[k]) && Math.abs(resourceChange[k]) <= 1_000_000_000_000)))
+            return fail();
+        if (atMs > now)
+            return;
+        const id = (0, node_crypto_1.createHash)('sha256').update(JSON.stringify(['dispatch-v1', uid, category, source, kind, target, atMs])).digest('hex');
+        if (seen.has(id))
+            return;
+        seen.add(id);
+        rows.push({ id, category, kind, target, atMs, x: point?.x ?? null, y: point?.y ?? null, units: units ?? null, wounded: wounded ?? null, resourceChange: resourceChange ?? null });
+    }
+    const loot = (r, loss) => r ? { wheat: r.wheat ? (loss ? -r.wheat : r.wheat) : 0, iron: r.iron ? (loss ? -r.iron : r.iron) : 0, gold: r.gold ? (loss ? -r.gold : r.gold) : 0 } : undefined;
+    for (const j of s.completionLog)
+        add('WORK', j.id, j.kind, j.target, j.atMs, undefined, undefined, undefined, s.treasuryLedger?.find(e => e.id === j.id && e.kind === 'COMPLETE_' + j.kind && e.atMs === j.atMs)?.delta);
+    for (const r of s.cityReports ?? [])
+        add('BATTLE', r.id, r.outcome, r.role, r.atMs, r.to, r.units, r.wounded, loot(r.loot?.resources, r.role === 'DEFENDER'));
+    for (const r of s.rallyReports ?? [])
+        add('RALLY', r.id, r.outcome, r.role, r.atMs, r.target, r.units, r.wounded, loot(r.loot?.resources, r.role === 'DEFENDER'));
+    for (const r of s.supportReports ?? [])
+        add('SUPPORT', r.id, r.outcome, r.kind, r.atMs, r.to, r.count, r.wounded);
+    for (const r of s.wildlife?.history ?? [])
+        add('WILDLIFE', r.id, r.status, String(r.level), r.atMs, r, undefined, undefined, r.reward);
+    for (const r of s.exchange?.history ?? [])
+        add('TRADE', r.id, r.status, r.give, r.atMs);
+    // Completed expeditions already have a work receipt. Only canceled caravans need another entry.
+    for (const r of s.expeditionHistory ?? [])
+        if (r.status === 'CANCELLED')
+            add('CARAVAN', r.id, r.status, r.resource, r.atMs, r);
+    return rows.sort((a, b) => b.atMs - a.atMs || a.id.localeCompare(b.id)).slice(0, exports.MAIL_LIMIT);
+}
+function mailView(m, rows) {
+    const messages = rows.map(row => ({ ...row, status: m.marks[row.id] ?? 'UNREAD' }));
+    return { revision: m.revision, unread: messages.filter(x => x.status === 'UNREAD').length, archived: messages.filter(x => x.status === 'ARCHIVED').length, retained: messages.length, messages };
+}
+function markDispatch(m, rows, id, status, revision) {
+    if (!idValid(id) || !(0, exports.mailStatus)(status) || !integer(revision))
+        throw Error('MAIL_INVALID_COMMAND');
+    if (!rows.some(r => r.id === id))
+        throw Error('MAIL_NOT_AVAILABLE');
+    const current = m.marks[id] ?? 'UNREAD';
+    if (current === status)
+        return { mailbox: m, changed: false };
+    if (m.revision !== revision)
+        throw Error('MAIL_REVISION_CONFLICT');
+    if (m.revision >= Number.MAX_SAFE_INTEGER)
+        return fail();
+    const ids = new Set(rows.map(r => r.id)), marks = Object.fromEntries(Object.entries(m.marks).filter(([key]) => ids.has(key)));
+    if (status === 'UNREAD')
+        delete marks[id];
+    else
+        marks[id] = status;
+    return { mailbox: checkMailbox({ version: 1, revision: m.revision + 1, marks }), changed: true };
 }
 
 },
