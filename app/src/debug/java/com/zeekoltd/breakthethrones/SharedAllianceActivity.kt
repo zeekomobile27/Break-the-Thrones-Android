@@ -50,6 +50,8 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var tab = 0
     private var sectorChoice: SectorRequest? = null
     private var world: SharedSectorSnapshot? = null
+    private var stopTrafficTracking:(()->Unit)?=null
+    private var chamberResumed=false
     private var worldPose: WorldCameraPose? = null
     private var worldProvinceBorders=false
     private var worldLandSelection=false
@@ -174,10 +176,11 @@ class SharedAllianceActivity : AppCompatActivity() {
         refresh()
     }
     override fun onSaveInstanceState(outState: Bundle) { outState.putString("slot", slot); outState.putBoolean("externalEmulator", externalEmulator); outState.putInt("tab", tab); outState.putInt("mailSection", mailSection); outState.putInt("workSection", workSection); outState.putInt("armySection", armySection); outState.putInt("charterSection",charterSection); outState.putInt("kingdomSection",kingdomSection); outState.putString("greetedTerm",greetedTerm); outState.putBoolean("provinceSeatMode",provinceSeatMode);outState.putInt("provinceRegion",provinceRegion ?: -1);outState.putLong("seatAwardWeek",seatAwardWeek ?: -1L); super.onSaveInstanceState(outState) }
-    override fun onResume() { super.onResume(); main.removeCallbacks(tick); main.post(tick) }
-    override fun onPause() { main.removeCallbacks(tick); super.onPause() }
+    override fun onResume() { super.onResume(); chamberResumed=true; main.removeCallbacks(tick); main.post(tick) }
+    override fun onPause() { chamberResumed=false; stopTrafficTracking?.invoke(); main.removeCallbacks(tick); super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) EdgeToEdgeImmersive.apply(this) }
     override fun onDestroy() {
+        stopTrafficTracking?.invoke();stopTrafficTracking=null
         main.removeCallbacksAndMessages(null)
         worker.execute { gateway?.close(); gateway = null }
         worker.shutdown()
@@ -606,6 +609,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
     }
     private fun renderContent() {
+        stopTrafficTracking?.invoke();stopTrafficTracking=null
         timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear();royalNoticeLabel=null; royalNoticeUntil=0L
         screen.removeAllViews()
         val head = row(screen)
@@ -2484,7 +2488,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(nav,t("غرب","West"),cx>0){goSector(cx-1,cy)}
         button(nav,t("شرق","East"),cx<31){goSector(cx+1,cy)}
         val map=current.map(this,mapOf("wheat" to resource("wheat"),"iron" to resource("iron"),"gold" to resource("gold"),"castle" to t("قلعة","Castle"),
-            "MARCH" to t("مسير","March"),"RALLY" to t("حشد","Rally"),"SUPPORT" to t("تعزيز","Support"),"WOLF" to wildName("WOLF"),"BOAR" to wildName("BOAR"),"BEAR" to wildName("BEAR"),"CONTEST" to t("أرض متنازع عليها","Disputed parcel"),
+            "OBSERVED" to t("فيلق مرصود","Sighted corps"),"MARCH" to t("مسير","March"),"RALLY" to t("حشد","Rally"),"SUPPORT" to t("تعزيز","Support"),"WOLF" to wildName("WOLF"),"BOAR" to wildName("BOAR"),"BEAR" to wildName("BEAR"),"CONTEST" to t("أرض متنازع عليها","Disputed parcel"),
             "LEVEL" to t("مستوى","Lv"),"HAZM" to t("حزمة","Pack"),"AWAITING" to t("بانتظار التحديث","Awaiting update"),
             "RESPAWNING" to t("تجدد","Respawning"),"ENGAGED" to t("مشغول","Engaged"),"STATIONED" to t("متمركز","Stationed"),
             "INFANTRY" to t("مشاة","Infantry"),"CAVALRY" to t("فرسان","Cavalry"),"ARCHER" to t("رماة","Archers"),
@@ -2499,8 +2503,78 @@ class SharedAllianceActivity : AppCompatActivity() {
         map.setProvinceBorders(worldProvinceBorders)
         map.contentDescription=t("خريطة القطاع التاريخية","Historical sector map")
         map.onMarchClick{tab=4;workSection=3;armySection=6;render()}
+        map.onObservedMarchClick{
+            AlertDialog.Builder(this).setTitle(t("رصد ميداني","Field sighting"))
+                .setMessage(t("فيلق في القطاع من آخر رصد للخادم. لا توجد معلومات عن قواته أو قائده؛ هذا الرصد ليس أمرًا عسكريًا.","A corps sighted in the sector by the server. Its troops and commander are private; a sighting is not a military command."))
+                .setPositiveButton(t("حسنًا","OK"),null).show()
+        }
         map.onCaravanClick{id->current.objects("active").firstOrNull{it.optString("id")==id}?.let{tripOptions(current,it)}}
         body.addView(map,LinearLayout.LayoutParams(-1,dp(280)).apply{setMargins(0,dp(5),0,dp(5))})
+        val trafficLine=label("",12f)
+        fun trafficText(v:ObservedTrafficSnapshot?):String {
+            if(v==null)return t("الرصد الميداني غير متاح بعد.","Field sightings are not yet available.")
+            return t("آخر رصد للقطاع: ","Last sector sighting: ")+v.size+
+                (if(v.limited)t(" • عرض محدود"," • Limited view")else "")+
+                (if(v.degraded)t(" • بعض البيانات غير متاحة"," • Some data unavailable")else "")+
+                t(" • صالح لمدة قصيرة"," • Short-lived snapshot")
+        }
+        trafficLine.text=trafficText(current.traffic);body.addView(trafficLine)
+        var trafficLoading=false
+        var trafficAuto=false
+        var lastTrafficStart=Long.MIN_VALUE
+        var trafficPoll:Runnable?=null
+        val trafficToggle=label(t("متابعة الحركة تلقائيًا: متوقفة","Automatic movement tracking: off"),13f,true).apply{
+            minHeight=dp(48);background=bg();isEnabled=current.traffic!=null;alpha=if(isEnabled)1f else .55f
+            isFocusable=isEnabled;isClickable=isEnabled
+        }
+        fun stopAutoTraffic(){
+            trafficAuto=false;trafficPoll?.let{main.removeCallbacks(it)}
+            trafficToggle.text=t("متابعة الحركة تلقائيًا: متوقفة","Automatic movement tracking: off")
+            trafficToggle.background=bg()
+        }
+        fun mapVisible()=live && chamberResumed && hasWindowFocus() && map.isAttachedToWindow &&
+            map.isShown && map.getGlobalVisibleRect(android.graphics.Rect()) && world===current
+        fun requestTraffic(automatic:Boolean=false){
+            val started=android.os.SystemClock.elapsedRealtime()
+            if(trafficLoading || busy || pending || !live || !chamberResumed || !map.isAttachedToWindow || world!==current ||
+                (automatic && !mapVisible()) || (lastTrafficStart!=Long.MIN_VALUE && started-lastTrafficStart<2500L))return
+            lastTrafficStart=started;trafficLoading=true;trafficLine.text=t("جارٍ رصد القطاع…","Reading sector movements…")
+            worker.execute {
+                val result=runCatching{current.updatedTraffic(connection().sectorTraffic(cx,cy))}
+                main.post {
+                    trafficLoading=false
+                    if(live && chamberResumed && map.isAttachedToWindow && world===current && !busy && !pending){
+                        result.onSuccess{v->
+                            val age=(android.os.SystemClock.elapsedRealtime()-started).coerceAtLeast(0L)
+                            map.setObservedMarches(v.marks(current.now()-age))
+                            trafficLine.text=trafficText(v)
+                        }.onFailure{
+                            stopAutoTraffic();map.setObservedMarches(emptyList())
+                            trafficLine.text=t("تعذر تحديث الرصد. حدّث القطاع إذا تغيرت حالة الحساب.","Could not refresh sightings. Refresh the sector if the account changed.")
+                        }
+                    }
+                }
+            }
+        }
+        trafficPoll=object:Runnable{
+            override fun run(){
+                if(!trafficAuto)return
+                if(!mapVisible()){stopAutoTraffic();return}
+                val now=android.os.SystemClock.elapsedRealtime()
+                if(lastTrafficStart==Long.MIN_VALUE || now-lastTrafficStart>=12000L)requestTraffic(true)
+                if(trafficAuto)main.postDelayed(this,1000L)
+            }
+        }
+        stopTrafficTracking={stopAutoTraffic()}
+        button(body,t("تحديث تحركات القطاع","Refresh sector movements"),current.traffic!=null){requestTraffic()}
+        trafficToggle.setOnClickListener{
+            if(trafficAuto)stopAutoTraffic()
+            else if(!busy && !pending && mapVisible()){
+                trafficAuto=true;trafficToggle.text=t("متابعة الحركة تلقائيًا: مفعّلة","Automatic movement tracking: on")
+                trafficToggle.background=bg(true);trafficPoll?.let{main.post(it)}
+            }else if(!mapVisible())trafficLine.text=t("أظهر الخريطة لتفعيل المتابعة.","Bring the map into view to start tracking.")
+        }
+        body.addView(trafficToggle,LinearLayout.LayoutParams(-1,-2).apply{setMargins(dp(2),dp(3),dp(2),dp(3))})
         button(body,if(worldLandSelection)t("وضع تحديد الأرض: مفعّل","Land selection: on")else t("تحديد أي قطعة أرض","Select any land tile"),selected=worldLandSelection){worldLandSelection=!worldLandSelection;map.setLandSelection(worldLandSelection);render()}
         button(body,if(worldProvinceBorders) t("إخفاء حدود الأقاليم","Hide province borders") else t("إظهار حدود الأقاليم","Show province borders")){worldProvinceBorders=!worldProvinceBorders;map.setProvinceBorders(worldProvinceBorders);render()}
         val regionRows=objects(json,"regions")

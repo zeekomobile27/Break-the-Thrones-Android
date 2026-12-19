@@ -6,6 +6,37 @@ import org.json.JSONObject
 
 /** Exact, paged server coordinates. Never use preview atlas offsets or invent an unloaded castle. */
 internal data class SectorRequest(val cx: Int, val cy: Int, val after: String? = null)
+/** Short, anonymous, sector-local sightings; these are never command targets. */
+internal class ObservedTrafficSnapshot(json:JSONObject,bounds:WorldBounds) {
+    val observedAt=json.getLong("observedAtMs")
+    val limited=json.getBoolean("limited")
+    val degraded=json.getBoolean("degraded")
+    private data class Sight(val kind:String,val point:WorldPoint,val next:WorldPoint,val until:Long)
+    private val sightings:List<Sight> = run {
+        require(observedAt in 0L..(Long.MAX_VALUE-15000L))
+        val rows=json.getJSONArray("sightings");require(rows.length()<=24)
+        fun point(v:JSONObject):WorldPoint {
+            require(v.length()==2 && v.has("x") && v.has("y"))
+            val x=v.getDouble("x");val y=v.getDouble("y")
+            require(x.isFinite() && y.isFinite() && x in 0.0..999.0 && y in 0.0..999.0)
+            require(x in (bounds.minX-.5001).toDouble()..(bounds.maxX+.5001).toDouble() &&
+                y in (bounds.minY-.5001).toDouble()..(bounds.maxY+.5001).toDouble())
+            return WorldPoint(x.toFloat(),y.toFloat())
+        }
+        (0 until rows.length()).map { i ->
+            val r=rows.getJSONObject(i);require(r.length()==6 && listOf("kind","leg","point","next","atMs","untilMs").all{r.has(it)})
+            val kind=r.getString("kind");require(kind in setOf("CITY","RALLY","SUPPORT") && r.getString("leg") in setOf("OUTBOUND","RETURN"))
+            val at=r.getLong("atMs");val until=r.getLong("untilMs")
+            require(at==observedAt && until in (at+1)..(at+15000L))
+            Sight(kind,point(r.getJSONObject("point")),point(r.getJSONObject("next")),until)
+        }
+    }
+    val size get()=sightings.size
+    /** Re-anchor onto the map's monotonic server clock. Do not extend a stale observation. */
+    fun marks(mapAnchor:Long):List<CityMarchMark> = sightings.filter{it.point!=it.next}.map {
+        CityMarchMark(it.point,it.next,mapAnchor,mapAnchor+(it.until-observedAt),null,null,false,rally=it.kind=="RALLY",support=it.kind=="SUPPORT",observed=true)
+    }
+}
 internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt: Long = SystemClock.elapsedRealtime()) {
     val request = SectorRequest(json.getInt("cx"), json.getInt("cy"))
     private val boundsJson = json.getJSONObject("bounds")
@@ -37,6 +68,7 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
         val deadline=if (item.isNull("nextAtMs")) null else item.getLong("nextAtMs")
         return WildlifeMark(item.getInt("x"),item.getInt("y"),item.getString("type"),item.getInt("level"),phase,deadline,item.getLong("revision"))
     }
+    val traffic=json.optJSONObject("traffic")?.let{ObservedTrafficSnapshot(it,bounds)}
     val revision = json.getLong("playerRevision")
     fun now(): Long = json.getLong("serverTimeMs") + (SystemClock.elapsedRealtime() - receivedAt).coerceAtLeast(0L)
     fun objects(key: String): List<JSONObject> {
@@ -54,6 +86,7 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
         require(objects("territory").size <= 1024 && objects("creatures").size <= 1)
         val castlePoints=objects("castles").map { it.getInt("x") to it.getInt("y") }.toSet()
         require(castleAppearances.keys.all { it in castlePoints })
+        require(traffic==null || traffic.observedAt==json.getLong("serverTimeMs"))
         objects("creatures").forEach { wildlife(it) }
         val plots=objects("territory").associateBy{it.getInt("x") to it.getInt("y")}
         val disputes=objects("contests")
@@ -65,6 +98,11 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
         }
         val points = (objects("castles") + objects("nodes") + objects("territory") + objects("creatures")).map { it.getInt("x") to it.getInt("y") }
         require(points.toSet().size == points.size && points.all { it.first.toFloat() in bounds.minX..bounds.maxX && it.second.toFloat() in bounds.minY..bounds.maxY })
+    }
+    fun updatedTraffic(value:JSONObject):ObservedTrafficSnapshot {
+        require(value.getString("realm")==json.getString("realm") && value.getInt("cx")==request.cx && value.getInt("cy")==request.cy)
+        require(value.getLong("playerRevision")==revision)
+        return ObservedTrafficSnapshot(value,bounds)
     }
     fun journeys(): List<WorldMapJourney> = objects("active").map {
         val arrival = it.getLong("arrivesAtMs")
@@ -126,6 +164,7 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
                     CityMarchMark(WorldPoint(from.getInt("x").toFloat(),from.getInt("y").toFloat()),WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()),support.getLong("departAtMs"),arrival,support.optLong("returnStartedAtMs",arrival).takeIf{back!=null},back,false,support.optInt("slot"),movement?.optLong("atMs"),movement?.optInt("progressPpm"),support=true,stationed=support.optString("phase")=="STATIONED",unitCount=details?.first,troopKind=details?.second)
                 } else null
                 setCityMarches(cityMarks+listOfNotNull(rallyMark,supportMark))
+                setObservedMarches(traffic?.let{it.marks(it.observedAt)} ?: emptyList())
 
                 onGroundClick(onGround)
                 setTerritory(objects("territory").map{TerritoryMark(it.getInt("x"),it.getInt("y"),it.getString("tag"),it.getInt("flagLevel"),it.optInt("development",0),(it.getInt("x") to it.getInt("y")) in contested)},

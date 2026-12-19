@@ -35,6 +35,7 @@ class EmulatorStrategyGateway(journal: DemoSessionJournal? = null,local: LocalCo
     @Synchronized fun joinWorld(): StrategySnapshot = call { convert(demo.join()) }
     @Synchronized fun regionalSeat(region:Int,awardWeek:Long?=null):JSONObject = call { demo.regionalSeat(region,awardWeek) }
     @Synchronized fun worldTile(x:Int,y:Int):JSONObject = call { demo.worldTile(x,y) }
+    @Synchronized fun sectorTraffic(cx:Int,cy:Int):JSONObject = call { demo.sectorTraffic(cx,cy) }
     @Synchronized fun sector(cx: Int, cy: Int, after: String? = null): JSONObject = call { demo.sector(cx, cy, after) }
     @Synchronized fun kingdoms(): JSONObject = call { demo.kingdoms() }
     @Synchronized fun compensations(): JSONObject = call { demo.compensations() }
