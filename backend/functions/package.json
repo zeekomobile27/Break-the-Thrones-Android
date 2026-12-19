@@ -92,7 +92,8 @@
     "check:connected-city": "npm run check:operations && node scripts/check-connected-city73.cjs",
     "check:stage": "npm run build && npm run check:connected-city && node scripts/check-stage74.cjs",
     "check:scheduler": "npm run check:stage && node scripts/check-scheduler75.cjs && node scripts/check-scheduler-manifest75.cjs",
-    "check:kingdom-lifecycle": "npm run check:scheduler && node scripts/check-realms76.cjs"
+    "check:kingdom-lifecycle": "npm run check:scheduler && node scripts/check-realms76.cjs",
+    "check:world-visuals": "npm run check:kingdom-lifecycle && node scripts/check-world-visuals77.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
