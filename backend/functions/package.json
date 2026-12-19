@@ -82,7 +82,10 @@
     "check:governance": "npm run check:world-deadlines && node scripts/check-governance69.cjs && node scripts/check-governance-council69.cjs",
     "demo:governance": "node scripts/demo-governance69.cjs",
     "check:personal": "npm run check:governance && node scripts/check-personal70.cjs && node scripts/check-personal-council70.cjs",
-    "demo:personal": "node scripts/demo-personal70.cjs"
+    "demo:personal": "node scripts/demo-personal70.cjs",
+    "check:compensation": "npm run check:personal && node scripts/check-compensation71.cjs && node scripts/check-compensation-council71.cjs",
+    "demo:compensation": "node scripts/demo-compensation71.cjs",
+    "admin:compensation": "node scripts/admin-compensations71.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
