@@ -6459,6 +6459,12 @@ function settlePersonal(state, now) {
 }
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).length === names.length + 1 && ['type', ...names].every(k => Object.hasOwn(a, k)), 'INVALID_ACTION_FIELDS'); }
+function validFormationPlan(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return false;
+    const entries = Object.entries(raw);
+    return entries.length <= 30 && entries.every(([k, n]) => /^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) && int(n, 1, 10000));
+}
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
     case 'STATION_CITY_GARRISON':
         fields(a, ['slot']);
@@ -6696,6 +6702,10 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
     case 'COLLECT_RESOURCE':
         fields(a, ['resource']);
         need(KEYS.includes(a.resource), 'INVALID_RESOURCE');
+        break;
+    case 'SET_FORMATION_PLAN':
+        fields(a, ['slot', 'hero', 'units']);
+        need(int(a.slot, 1, 3) && int(a.hero, 0, 10) && validFormationPlan(a.units), 'INVALID_FORMATION');
         break;
     case 'SET_FORMATION_UNIT':
         fields(a, ['slot', 'troop', 'tier', 'amount']);
@@ -7140,8 +7150,18 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
                 s.production.pending[k] = 0;
             break;
         }
+        case 'SET_FORMATION_PLAN': {
+            const slot = a.slot, hero = a.hero, units = a.units;
+            need(!(0, cityMarch_1.marchSlotBusy)(s, slot, 0), 'FORMATION_OR_HERO_AWAY');
+            need(!hero || s.heroes[String(hero)]?.unlocked, 'HERO_REQUIREMENTS');
+            need(Object.values(units).reduce((n, v) => n + v, 0) <= (0, formations_1.formationCapacity)(s), 'FORMATION_CAPACITY');
+            for (const [k, n] of Object.entries(units))
+                need(n <= (s.troops[k]?.available ?? 0), 'NOT_ENOUGH_AVAILABLE');
+            (s.formations ?? (s.formations = {}))[String(slot)] = { hero, units: { ...units } };
+            break;
+        }
         case 'SET_FORMATION_UNIT': {
-            need(s.rallyDuty?.slot !== a.slot && !(0, cityMarch_1.marchBusy)(s, a.slot, 0), 'FORMATION_OR_HERO_AWAY');
+            need(!(0, cityMarch_1.marchSlotBusy)(s, a.slot, 0), 'FORMATION_OR_HERO_AWAY');
             const f = (0, formations_1.getFormation)(s, a.slot), key = `${a.troop}:${a.tier}`, n = a.amount;
             need(n <= (s.troops[key]?.available ?? 0), 'NOT_ENOUGH_AVAILABLE');
             if (n === 0)
@@ -7153,7 +7173,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             break;
         }
         case 'SET_FORMATION_HERO': {
-            need(s.rallyDuty?.slot !== a.slot && !(0, cityMarch_1.marchBusy)(s, a.slot, 0), 'FORMATION_OR_HERO_AWAY');
+            need(!(0, cityMarch_1.marchSlotBusy)(s, a.slot, 0), 'FORMATION_OR_HERO_AWAY');
             const h = a.hero;
             need(!h || s.heroes[String(h)].unlocked, 'HERO_REQUIREMENTS');
             const f = (0, formations_1.getFormation)(s, a.slot);
@@ -7162,7 +7182,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             break;
         }
         case 'CLEAR_FORMATION':
-            need(s.rallyDuty?.slot !== a.slot && !(0, cityMarch_1.marchBusy)(s, a.slot, 0), 'FORMATION_OR_HERO_AWAY');
+            need(!(0, cityMarch_1.marchSlotBusy)(s, a.slot, 0), 'FORMATION_OR_HERO_AWAY');
             delete (s.formations ?? (s.formations = {}))[String(a.slot)];
             break;
         case 'CLAIM_WEEKLY': {
