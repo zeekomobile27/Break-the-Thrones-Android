@@ -49,7 +49,7 @@ function installCouncil(g, modules) {
  const query=(p,opt={})=>({
   kind:'query',path:p,opt,
   orderBy(key){
-   const timed=key==='runAtMs'&&['/worldDeadlines','/occasionForecasts','/personalDeadlines','/rallyDeadlines','/reinforcementReturns'].some(s=>p.endsWith(s))||key==='dueAtMs'&&p.endsWith('/cityMarchDeadlines');
+   const timed=key==='runAtMs'&&['/worldDeadlines','/occasionForecasts','/personalDeadlines','/rallyDeadlines','/reinforcementReturns','/cityMarchDeadlineRetries'].some(s=>p.endsWith(s))||key==='dueAtMs'&&p.endsWith('/cityMarchDeadlines');
    if(key!=='__name__'&&!timed)throw Error('LOCAL_QUERY_ORDER');return query(p,{...opt,ordered:key});
   },
   async get(){return read(query(p,opt));},
