@@ -1,0 +1,15 @@
+TypeScript build: PASS
+npm run check:compensation: exit 0; 472 PASS markers (scenario/suite markers, not individual-test count).
+Council exact bundle and deterministic offline JS: PASS.
+Kotlin whitespace regression scan: PASS (61 files; not a compiler).
+Admin and real Firebase integration script syntax: PASS. CLI rejected non-emulator execution.
+Real Firebase integration pending in existing CI. No Android emulator added, no Android APK/device build/test, no production deployment, no FCM.
+Administrative roles are trusted test-host configuration; no production operator identity/IAM implemented.
+PASS 71 administration: bounded catalog, strict target and scope, two roles, immutable ID/spec, 20 concurrent draft/review calls, no private admin data in player view
+PASS 71 receipt atomicity: 20 concurrent redemptions, exact amounts, private history/mail, audit pagination, no score or repeated grant after revocation
+PASS 71 frozen collective eligibility: genuine transfers out and in, new account excluded, global portable grant, corrupt residence history fails closed
+PASS 71 time and capacity: future/expired boundaries, replay after expiry, resource and inventory overflow rollback, stale state rejected
+PASS 71 chronology and revision: due work must settle before a new claim; simultaneous city command and grant cannot consume one revision twice
+PASS 71 campaign limits and audit: 16 active, expired index pruned, tampered audit denied, bounded query, sealed admin and production gate
+PASS 71 archival rights: 34 later grants, bounded 32-receipt history, old canonical receipt still prevents a second award after pruning
+PASS 71 bundled council: original fixed samples, account-isolated claims, restart replay, private archived receipt, expiry, old-world fixture migration
