@@ -149,6 +149,7 @@ function installCouncil(g, modules) {
     await api.internalGovernanceMaintenance.runGovernanceDeadlineBatch(realm);
     await api.internalWarMaintenance.runWarDeadlineBatch(realm);
     await api.internalWorldMaintenance.runWorldDeadlineBatch(realm);
+    await api.internalWorldMaintenance.runVisibleRouteCleanup(realm);
     await api.internalPersonalMaintenance.runPersonalDeadlineBatch(realm);
     await api.internalCompensationMaintenance.pruneCompensations();
    }
@@ -4689,8 +4690,8 @@ function checkTreatmentJob(s, j) {
 "./index":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.internalScheduledMaintenance = exports.claimCompensation = exports.getCompensations = exports.internalCompensationMaintenance = exports.internalCompensationAdmin = exports.royalDispatchAction = exports.getRoyalDispatches = exports.internalGovernanceMaintenance = exports.internalRealmMaintenance = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = exports.getSessionContract = void 0;
-exports.internalContentAdmin = exports.stageMaintenance = exports.internalStageOperations = exports.getStageStatus = void 0;
+exports.claimCompensation = exports.getCompensations = exports.internalCompensationMaintenance = exports.internalCompensationAdmin = exports.royalDispatchAction = exports.getRoyalDispatches = exports.internalGovernanceMaintenance = exports.internalRealmMaintenance = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSectorTraffic = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = exports.getSessionContract = void 0;
+exports.internalContentAdmin = exports.stageMaintenance = exports.internalStageOperations = exports.getStageStatus = exports.internalScheduledMaintenance = void 0;
 const compensations_1 = require("./compensations");
 const royalDispatches_1 = require("./royalDispatches");
 const personalDeadlines_1 = require("./personalDeadlines");
@@ -4730,6 +4731,7 @@ const maintenance_1 = require("./maintenance");
 const contentCalendar_1 = require("./contentCalendar");
 const world_1 = require("./world");
 const cityAppearance_1 = require("./cityAppearance");
+const worldTraffic_1 = require("./worldTraffic");
 const worldSector_1 = require("./worldSector");
 const app_1 = require("firebase-admin/app");
 const firestore_1 = require("firebase-admin/firestore");
@@ -4860,6 +4862,58 @@ function writeCityVisual(tx, state) {
     if (state.home)
         tx.set(cityVisualRef(state.home, (0, kingdoms_1.residenceId)(state)), (0, cityAppearance_1.appearanceRecord)(state));
 }
+function trafficCells(realm, cx, cy) { return realmDoc(realm).collection('chunks').doc((0, world_1.chunkKey)(cx, cy)).collection('traffic'); }
+function trafficQueue(realm) { return realmDoc(realm).collection('trafficExpiry'); }
+function writeTraffic(tx, r) {
+    for (const p of (0, worldTraffic_1.routeSectors)(r))
+        tx.set(trafficCells(r.realm, p.x, p.y).doc((0, worldTraffic_1.cleanupKey)(r)), r);
+    tx.set(trafficQueue(r.realm).doc((0, worldTraffic_1.cleanupKey)(r)), r);
+}
+function deleteTraffic(tx, r) {
+    for (const p of (0, worldTraffic_1.routeSectors)(r))
+        tx.delete(trafficCells(r.realm, p.x, p.y).doc((0, worldTraffic_1.cleanupKey)(r)));
+    tx.delete(trafficQueue(r.realm).doc((0, worldTraffic_1.cleanupKey)(r)));
+}
+// Track the already-read canonical player snapshot without any extra Firestore read.
+// This also covers remote participants (recall at the source, group settlement, support
+// dismissal) whose write plan does not carry an explicit previous State.
+const trafficReads = new WeakMap();
+function trafficReadMap(tx) { let map = trafficReads.get(tx); if (!map) {
+    map = new Map();
+    trafficReads.set(tx, map);
+} return map; }
+async function readPlayerDoc(tx, ref) {
+    const doc = await tx.get(ref);
+    if (/^demoPlayers\/[^/]+$/.test(ref.path)) {
+        let prior = [];
+        if (doc.exists && !requiresSync(doc)) {
+            try {
+                prior = (0, worldTraffic_1.routeSnapshots)(doc.data(), Date.now());
+            }
+            catch { /* readPlayer validates the real state */ }
+        }
+        trafficReadMap(tx).set(ref.path, prior);
+    }
+    return doc;
+}
+function updateTraffic(tx, ref, state, previous) {
+    const now = Date.now(), next = (0, worldTraffic_1.routeSnapshots)(state, now), cache = trafficReadMap(tx), prior = cache.get(ref.path) ?? (previous ? (0, worldTraffic_1.routeSnapshots)(previous, now) : []);
+    for (const r of prior) {
+        const n = next.find(x => (0, worldTraffic_1.routeKey)(x) === (0, worldTraffic_1.routeKey)(r) && x.realm === r.realm);
+        if (!n)
+            deleteTraffic(tx, r);
+        else if ((0, worldTraffic_1.cleanupKey)(r) !== (0, worldTraffic_1.cleanupKey)(n))
+            deleteTraffic(tx, r);
+    }
+    for (const r of next)
+        if (!prior.some(p => (0, worldTraffic_1.sameRoute)(p, r)))
+            writeTraffic(tx, r);
+    cache.set(ref.path, next);
+}
+async function readTraffic(tx, player, cx, cy, now) {
+    const realm = currentRealm(), page = await tx.get(trafficCells(realm, cx, cy).orderBy(firestore_1.FieldPath.documentId()).startAfter((0, worldTraffic_1.trafficAfter)(now)).limit(worldTraffic_1.TRAFFIC_RULES.candidates + 1));
+    return (0, worldTraffic_1.trafficView)(page.docs.map(d => ({ id: d.id, data: d.data() })), player, cx, cy, now);
+}
 function writePlayer(tx, ref, state, previous) {
     const uid = ref.path.split('/')[1];
     if (ref.path !== 'demoPlayers/' + uid)
@@ -4873,11 +4927,12 @@ function writePlayer(tx, ref, state, previous) {
     // Separate from occupancy: a visual record alone can never create a castle.
     if (state.home && !(0, cityAppearance_1.sameCityAppearance)(previous, state))
         writeCityVisual(tx, state);
+    updateTraffic(tx, ref, state, previous);
 }
 function memberRef(uid, realm = currentRealm()) { return realmDoc(realm).collection('contributions').doc(uid); }
 function scopedTransaction(uid, fn, allocate = false) {
     return db.runTransaction(async (tx) => {
-        const player = await tx.get(stateRef(uid));
+        const player = await readPlayerDoc(tx, stateRef(uid));
         let id = (0, kingdoms_1.residenceId)(player.exists ? player.data() : undefined);
         let registry = null, changed = false;
         if ((0, stageAccess_1.access)(process.env).mode === 'STAGE') {
@@ -4959,7 +5014,7 @@ exports.syncState = playerCall('syncState', async (request) => {
     const ref = stateRef(uid);
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const [doc, r, m] = await Promise.all([tx.get(ref), tx.get(realmRef()), tx.get(memberRef(uid))]);
+            const [doc, r, m] = await Promise.all([readPlayerDoc(tx, ref), tx.get(realmRef()), tx.get(memberRef(uid))]);
             const now = Date.now();
             let state = settledPlayer(doc, now);
             if (!doc.exists)
@@ -4985,6 +5040,24 @@ exports.syncState = playerCall('syncState', async (request) => {
                 if (cell.exists) {
                     (0, worldSector_1.checkHomeCell)(state.home, cell.data());
                     repairVisual = !(0, cityAppearance_1.equalCityAppearance)((0, cityAppearance_1.readCityAppearance)(visual.data(), currentRealm(), state.home), (0, cityAppearance_1.cityAppearance)(state));
+                }
+            }
+            const trafficRepairs = [];
+            const priorRoutes = doc.exists && !requiresSync(doc) ? (0, worldTraffic_1.routeSnapshots)(doc.data(), now) : [];
+            for (const route of (0, worldTraffic_1.routeSnapshots)(state, now).filter(r => !changed || priorRoutes.some(p => (0, worldTraffic_1.sameRoute)(p, r)))) {
+                const q = await tx.get(trafficQueue(route.realm).doc((0, worldTraffic_1.cleanupKey)(route)));
+                const saved = (0, worldTraffic_1.readRoute)(q.data(), route.realm, (0, worldTraffic_1.cleanupKey)(route), true);
+                if (!saved || !(0, worldTraffic_1.sameRoute)(saved, route)) {
+                    trafficRepairs.push(route);
+                    continue;
+                }
+                // Repair the currently visible sector as well, even if its cleanup task survived.
+                const sector = (0, worldTraffic_1.routeSectors)(route).find(p => (0, worldTraffic_1.sighting)(route, p.x, p.y, now) !== null);
+                if (sector) {
+                    const cell = await tx.get(trafficCells(route.realm, sector.x, sector.y).doc((0, worldTraffic_1.cleanupKey)(route)));
+                    const current = (0, worldTraffic_1.readRoute)(cell.data(), route.realm, (0, worldTraffic_1.cleanupKey)(route), true);
+                    if (!current || !(0, worldTraffic_1.sameRoute)(current, route))
+                        trafficRepairs.push(route);
                 }
             }
             let repairTask = false;
@@ -5027,6 +5100,8 @@ exports.syncState = playerCall('syncState', async (request) => {
                 writePlayer(tx, ref, state, previous);
             if (repairVisual && (!changed || (0, cityAppearance_1.sameCityAppearance)(previous, state)))
                 writeCityVisual(tx, state);
+            for (const route of trafficRepairs)
+                writeTraffic(tx, route);
             commitRealm(tx, uid, plan);
             return response(state, now, plan);
         }, true);
@@ -5053,7 +5128,7 @@ async function execute(uid, data) {
     const key = fingerprint(action), ref = stateRef(uid), op = ref.collection('operations').doc(operationId);
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const [record, doc, r, m] = await Promise.all([tx.get(op), tx.get(ref), tx.get(realmRef()), tx.get(memberRef(uid))]);
+            const [record, doc, r, m] = await Promise.all([tx.get(op), readPlayerDoc(tx, ref), tx.get(realmRef()), tx.get(memberRef(uid))]);
             const now = Date.now();
             if (!doc.exists)
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
@@ -5196,7 +5271,7 @@ exports.joinWorld = playerCall('joinWorld', async (request) => {
     const seed = (0, node_crypto_1.createHash)('sha256').update(uid).digest().readUInt32BE(0);
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const [doc, r, m] = await Promise.all([tx.get(ref), tx.get(realmRef()), tx.get(memberRef(uid))]);
+            const [doc, r, m] = await Promise.all([readPlayerDoc(tx, ref), tx.get(realmRef()), tx.get(memberRef(uid))]);
             const now = Date.now();
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
@@ -5244,7 +5319,7 @@ exports.getSector = playerCall('getSector', async (request) => {
     try {
         const search = (0, worldSector_1.sectorQuery)(data.cx, data.cy, data.after);
         return await scopedTransaction(uid, async (tx) => {
-            const player = await tx.get(stateRef(uid));
+            const player = await readPlayerDoc(tx, stateRef(uid));
             if (requiresSync(player))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const now = Date.now(), old = readPlayer(player, now);
@@ -5275,7 +5350,27 @@ exports.getSector = playerCall('getSector', async (request) => {
                 if (!plot || plot.tag !== mark.holder || plot.flagLevel !== 0)
                     throw Error('CONTEST_INDEX_INTEGRITY');
             }
-            return { ...view, castleAppearances, homeAppearance: (0, cityAppearance_1.cityAppearance)(old), cityWar: (0, cityMarch_1.marchView)(projected, now), rally: (0, rallies_1.rallyPersonalView)(projected, now), reinforcements: (0, reinforcements_1.supportView)(projected, now), contests: Object.values(contestIndex.board.items), ownContest, landDuty: projected.landDuty ?? null, nodes: (0, world_1.visibleNodes)(search.cx, search.cy).map(n => (0, world_1.playerResourceSite)(projected, n)), landRevision: land.board.revision, territory: Object.values(land.board.plots), creatures, wildlife: { active: projected.wildlife?.active ?? null, history: projected.wildlife?.history ?? [], completed: projected.wildlife?.completed ?? 0, dailyLimit: wildlifeMap_1.WILD_LIMIT } };
+            const traffic = await readTraffic(tx, projected, search.cx, search.cy, now);
+            return { ...view, traffic, castleAppearances, homeAppearance: (0, cityAppearance_1.cityAppearance)(old), cityWar: (0, cityMarch_1.marchView)(projected, now), rally: (0, rallies_1.rallyPersonalView)(projected, now), reinforcements: (0, reinforcements_1.supportView)(projected, now), contests: Object.values(contestIndex.board.items), ownContest, landDuty: projected.landDuty ?? null, nodes: (0, world_1.visibleNodes)(search.cx, search.cy).map(n => (0, world_1.playerResourceSite)(projected, n)), landRevision: land.board.revision, territory: Object.values(land.board.plots), creatures, wildlife: { active: projected.wildlife?.active ?? null, history: projected.wildlife?.history ?? [], completed: projected.wildlife?.completed ?? 0, dailyLimit: wildlifeMap_1.WILD_LIMIT } };
+        });
+    }
+    catch (e) {
+        return worldFailure(e);
+    }
+});
+// A map-only request, no sync, no world atlas reads, no automatic background polling.
+exports.getSectorTraffic = playerCall('getSectorTraffic', async (request) => {
+    const uid = guard(request.auth), data = object(request.data, ['cx', 'cy']);
+    try {
+        const search = (0, worldSector_1.sectorQuery)(data.cx, data.cy, null);
+        return await scopedTransaction(uid, async (tx) => {
+            const doc = await readPlayerDoc(tx, stateRef(uid));
+            if (requiresSync(doc))
+                throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
+            const now = Date.now(), player = readPlayer(doc, now);
+            if (!player.home)
+                throw new https_1.HttpsError('failed-precondition', 'JOIN_WORLD_REQUIRED');
+            return { realm: currentRealm(), cx: search.cx, cy: search.cy, playerRevision: player.revision, ...await readTraffic(tx, player, search.cx, search.cy, now) };
         });
     }
     catch (e) {
@@ -5299,7 +5394,7 @@ exports.previewGameAction = playerCall('previewGameAction', async (request) => {
     }
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const [doc, r, m] = await Promise.all([tx.get(stateRef(uid)), tx.get(realmRef()), tx.get(memberRef(uid))]);
+            const [doc, r, m] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(realmRef()), tx.get(memberRef(uid))]);
             const now = Date.now();
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
@@ -5359,7 +5454,7 @@ exports.getFrontierRegion = playerCall('getFrontierRegion', async (request) => {
     const region = data.region;
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const doc = await tx.get(stateRef(uid));
+            const doc = await readPlayerDoc(tx, stateRef(uid));
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const now = Date.now(), old = readPlayer(doc, now), state = (0, engine_1.settle)(old, now);
@@ -5465,7 +5560,7 @@ exports.getPalacePrizes = playerCall('getPalacePrizes', async (request) => {
     const weekId = data.weekId;
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const doc = await tx.get(stateRef(uid)), now = Date.now();
+            const doc = await readPlayerDoc(tx, stateRef(uid)), now = Date.now();
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             return { serverTimeMs: now, award: (0, palaceCampaign_1.prizeView)(readPlayer(doc, now), await readPalacePrize(tx, uid, weekId, now)) };
@@ -5485,7 +5580,7 @@ exports.getPalace = playerCall('getPalace', async (request) => {
     object(request.data, []);
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const [doc, r, m, p, entry] = await Promise.all([tx.get(stateRef(uid)), tx.get(realmRef()), tx.get(memberRef(uid)), tx.get(palaceRef()), tx.get(palaceMemberRef(uid))]);
+            const [doc, r, m, p, entry] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(realmRef()), tx.get(memberRef(uid)), tx.get(palaceRef()), tx.get(palaceMemberRef(uid))]);
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const now = Date.now(), base = readRealm(r, m), old = p.exists ? p.data() : (0, palace_1.emptyPalace)(), ledger = (0, palace_1.advancePalace)(old, now);
@@ -5507,7 +5602,7 @@ exports.palaceAction = playerCall('palaceAction', async (request) => {
     const type = data.type, weekId = data.weekId, ref = stateRef(uid);
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const [doc, r, m, p, entry] = await Promise.all([tx.get(ref), tx.get(realmRef()), tx.get(memberRef(uid)), tx.get(palaceRef()), tx.get(palaceMemberRef(uid))]);
+            const [doc, r, m, p, entry] = await Promise.all([readPlayerDoc(tx, ref), tx.get(realmRef()), tx.get(memberRef(uid)), tx.get(palaceRef()), tx.get(palaceMemberRef(uid))]);
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const now = Date.now(), old = readPlayer(doc, now), state = (0, engine_1.settle)(old, now), base = readRealm(r, m), plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, state);
@@ -5552,7 +5647,7 @@ exports.getAlliance = playerCall('getAlliance', async (request) => {
     try {
         return await scopedTransaction(uid, async (tx) => {
             const id = allianceIdentity(uid);
-            const [player, entry] = await Promise.all([tx.get(stateRef(uid)), tx.get(allianceLinkRef(id))]);
+            const [player, entry] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(allianceLinkRef(id))]);
             if (requiresSync(player))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const link = allianceLink(entry), tag = (data.tag ?? link.tag), now = Date.now();
@@ -5581,7 +5676,7 @@ exports.getAllianceDirectory = playerCall('getAllianceDirectory', async (request
     try {
         const search = (0, alliance_1.directoryQuery)(data.prefix, data.after);
         return await scopedTransaction(uid, async (tx) => {
-            const player = await tx.get(stateRef(uid));
+            const player = await readPlayerDoc(tx, stateRef(uid));
             if (requiresSync(player))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             let query = realmRef().collection('alliances').where('closed', '==', false).orderBy(firestore_1.FieldPath.documentId());
@@ -5607,7 +5702,7 @@ exports.allianceAction = playerCall('allianceAction', async (request) => {
         const c = (0, alliance_1.parseCommand)(data.command), key = JSON.stringify(c);
         return await scopedTransaction(uid, async (tx) => {
             const id = allianceIdentity(uid), gref = allianceRef(c.tag), lref = allianceLinkRef(id), receipt = stateRef(uid).collection('allianceOperations').doc(op), legacy = realmDoc(kingdoms_1.FIRST_KINGDOM).collection('allianceMemberships').doc(allianceIdentity(uid, kingdoms_1.FIRST_KINGDOM)).collection('operations').doc(op);
-            const [player, r, g, l, oldReceipt] = await Promise.all([tx.get(stateRef(uid)), tx.get(receipt), tx.get(gref), tx.get(lref), tx.get(legacy)]);
+            const [player, r, g, l, oldReceipt] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(receipt), tx.get(gref), tx.get(lref), tx.get(legacy)]);
             if (requiresSync(player))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             if (r.exists || oldReceipt.exists) {
@@ -5680,7 +5775,7 @@ exports.getAllianceProjects = playerCall('getAllianceProjects', async (request) 
     try {
         return await scopedTransaction(uid, async (tx) => {
             const id = allianceIdentity(uid);
-            const [player, l, r] = await Promise.all([tx.get(stateRef(uid)), tx.get(allianceLinkRef(id)), tx.get(realmRef())]);
+            const [player, l, r] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(allianceLinkRef(id)), tx.get(realmRef())]);
             if (requiresSync(player))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const tag = allianceLink(l).tag, now = Date.now();
@@ -5705,7 +5800,7 @@ exports.donateAllianceProject = playerCall('donateAllianceProject', async (reque
         const c = (0, allianceProjects_1.parseDonation)(data.donation), key = JSON.stringify(c), ref = stateRef(uid), receipt = ref.collection('projectOperations').doc(op);
         return await scopedTransaction(uid, async (tx) => {
             const id = allianceIdentity(uid);
-            const [doc, record, r, m] = await Promise.all([tx.get(ref), tx.get(receipt), tx.get(realmRef()), tx.get(memberRef(uid))]);
+            const [doc, record, r, m] = await Promise.all([readPlayerDoc(tx, ref), tx.get(receipt), tx.get(realmRef()), tx.get(memberRef(uid))]);
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const now = Date.now(), old = readPlayer(doc, now), base = readRealm(r, m);
@@ -5755,7 +5850,7 @@ const allianceHelp_1 = require("./allianceHelp");
 function helpRef(tag) { return allianceRef(tag).collection('cooperation').doc('help'); }
 function helpTicket(uid, jobId) { return stateRef(uid).collection('helpTickets').doc((0, node_crypto_1.createHash)('sha256').update(jobId).digest('hex')); }
 async function helpContext(tx, uid) {
-    const id = allianceIdentity(uid), [player, link] = await Promise.all([tx.get(stateRef(uid)), tx.get(allianceLinkRef(id))]);
+    const id = allianceIdentity(uid), [player, link] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(allianceLinkRef(id))]);
     if (requiresSync(player))
         throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
     const tag = allianceLink(link).tag;
@@ -5819,7 +5914,7 @@ exports.giveAllianceHelp = playerCall('giveAllianceHelp', async (request) => {
                 throw Error('ALLIANCE_HELP_SELF');
             if (e.helpers.includes(c.id))
                 return { replayed: true, reducedMs: 0, jobId: e.jobId, helpCount: e.helpers.length };
-            const target = stateRef(e.ownerUid), [doc, link, r, m, t] = await Promise.all([tx.get(target), tx.get(allianceLinkRef(e.ownerId)), tx.get(realmRef()), tx.get(memberRef(e.ownerUid)), tx.get(helpTicket(e.ownerUid, e.jobId))]);
+            const target = stateRef(e.ownerUid), [doc, link, r, m, t] = await Promise.all([readPlayerDoc(tx, target), tx.get(allianceLinkRef(e.ownerId)), tx.get(realmRef()), tx.get(memberRef(e.ownerUid)), tx.get(helpTicket(e.ownerUid, e.jobId))]);
             if (requiresSync(doc) || allianceLink(link).tag !== c.tag || !t.exists || t.data()?.tag !== c.tag || t.data()?.jobId !== e.jobId)
                 throw Error('ALLIANCE_HELP_INTEGRITY');
             const result = (0, allianceHelp_1.applyHelp)(readPlayer(doc, now), e, c.id, now), state = (0, integrity_1.assertPlayerIntegrity)(result.state), base = readRealm(r, m), plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, state);
@@ -5842,7 +5937,7 @@ exports.getAllianceDashboard = playerCall('getAllianceDashboard', async (request
     try {
         return await scopedTransaction(uid, async (tx) => {
             const id = allianceIdentity(uid);
-            const [player, l] = await Promise.all([tx.get(stateRef(uid)), tx.get(allianceLinkRef(id))]);
+            const [player, l] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(allianceLinkRef(id))]);
             if (requiresSync(player))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const tag = allianceLink(l).tag, now = Date.now(), state = readPlayer(player, now);
@@ -5884,7 +5979,7 @@ exports.getProvince = playerCall('getProvince', async (request) => {
         throw new https_1.HttpsError('invalid-argument', 'INVALID_PROVINCE');
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const [doc, r, m, p] = await Promise.all([tx.get(stateRef(uid)), tx.get(realmRef()), tx.get(memberRef(uid)), tx.get(provinceRef(region))]);
+            const [doc, r, m, p] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(realmRef()), tx.get(memberRef(uid)), tx.get(provinceRef(region))]);
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const now = Date.now(), old = readPlayer(doc, now), state = (0, engine_1.settle)(old, now), base = readRealm(r, m), plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, state);
@@ -5906,7 +6001,7 @@ exports.previewProvinceAction = playerCall('previewProvinceAction', async (reque
     try {
         const q = provinceRequest(data);
         return await scopedTransaction(uid, async (tx) => {
-            const [doc, r, m, p] = await Promise.all([tx.get(stateRef(uid)), tx.get(realmRef()), tx.get(memberRef(uid)), tx.get(provinceRef(q.command.region))]);
+            const [doc, r, m, p] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(realmRef()), tx.get(memberRef(uid)), tx.get(provinceRef(q.command.region))]);
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const now = Date.now(), old = readPlayer(doc, now), ledger = readProvince(p, q.command.region);
@@ -5932,7 +6027,7 @@ exports.provinceAction = playerCall('provinceAction', async (request) => {
         const q = provinceRequest(data), region = q.command.region, ref = stateRef(uid), receipt = ref.collection('operations').doc(op), key = JSON.stringify({ type: 'PROVINCE_V1', command: q.command, provinceRevision: q.provinceRevision });
         return await scopedTransaction(uid, async (tx) => {
             const pref = provinceRef(region);
-            const [doc, r, m, p, record] = await Promise.all([tx.get(ref), tx.get(realmRef()), tx.get(memberRef(uid)), tx.get(pref), tx.get(receipt)]);
+            const [doc, r, m, p, record] = await Promise.all([readPlayerDoc(tx, ref), tx.get(realmRef()), tx.get(memberRef(uid)), tx.get(pref), tx.get(receipt)]);
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const now = Date.now(), old = readPlayer(doc, now), base = readRealm(r, m), ledger = readProvince(p, region);
@@ -6002,7 +6097,7 @@ exports.getRoyalEvents = playerCall('getRoyalEvents', async (request) => {
     object(request.data, []);
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const [doc, r, m] = await Promise.all([tx.get(stateRef(uid)), tx.get(realmRef()), tx.get(memberRef(uid))]);
+            const [doc, r, m] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(realmRef()), tx.get(memberRef(uid))]);
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const now = Date.now(), old = readPlayer(doc, now), s = (0, engine_1.settle)(old, now), base = readRealm(r, m), plan = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, s);
@@ -6159,7 +6254,7 @@ exports.getAllianceCharters = playerCall('getAllianceCharters', async (request) 
         throw new https_1.HttpsError('invalid-argument', 'CHARTER_INVALID_CURSOR');
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const [doc, r, m] = await Promise.all([tx.get(stateRef(uid)), tx.get(realmRef()), tx.get(memberRef(uid))]);
+            const [doc, r, m] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(realmRef()), tx.get(memberRef(uid))]);
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const now = Date.now(), old = readPlayer(doc, now), s = (0, engine_1.settle)(old, now), base = readRealm(r, m), realm = (0, sharedRealm_1.reconcileRealm)(base.ledger, base.member, s);
@@ -6210,7 +6305,7 @@ exports.previewAllianceCharter = playerCall('previewAllianceCharter', async (req
     try {
         const c = (0, allianceCharters_1.parseCharterCommand)(data.command);
         return await scopedTransaction(uid, async (tx) => {
-            const [doc, r, m] = await Promise.all([tx.get(stateRef(uid)), tx.get(realmRef()), tx.get(memberRef(uid))]);
+            const [doc, r, m] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(realmRef()), tx.get(memberRef(uid))]);
             const now = Date.now();
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
@@ -6233,7 +6328,7 @@ exports.allianceCharterAction = playerCall('allianceCharterAction', async (reque
     try {
         const c = (0, allianceCharters_1.parseCharterCommand)(data.command), key = fingerprint(c), ref = stateRef(uid), receipt = ref.collection('charterOperations').doc(op);
         return await scopedTransaction(uid, async (tx) => {
-            const [doc, rec, r, m] = await Promise.all([tx.get(ref), tx.get(receipt), tx.get(realmRef()), tx.get(memberRef(uid))]);
+            const [doc, rec, r, m] = await Promise.all([readPlayerDoc(tx, ref), tx.get(receipt), tx.get(realmRef()), tx.get(memberRef(uid))]);
             const now = Date.now();
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
@@ -6313,7 +6408,7 @@ async function planExchange(tx, uid, settled, a, op, now, revision) {
                 throw Error('EXCHANGE_SELF_TRADE');
             if (allianceIdentity(offer.ownerUid) !== offer.ownerId)
                 throw Error('EXCHANGE_BOARD_INTEGRITY');
-            const [remote, link] = await Promise.all([tx.get(stateRef(offer.ownerUid)), tx.get(allianceLinkRef(offer.ownerId))]);
+            const [remote, link] = await Promise.all([readPlayerDoc(tx, stateRef(offer.ownerUid)), tx.get(allianceLinkRef(offer.ownerId))]);
             if (requiresSync(remote) || allianceLink(link).tag !== sellerTag)
                 throw Error('EXCHANGE_OFFER_UNAVAILABLE');
             const original = readPlayer(remote, now), prior = (0, engine_1.settle)(original, now), seller = structuredClone(prior);
@@ -6345,7 +6440,7 @@ exports.getAllianceExchange = playerCall('getAllianceExchange', async (request) 
         throw new https_1.HttpsError('invalid-argument', 'EXCHANGE_INVALID_MARKET');
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const doc = await tx.get(stateRef(uid)), now = Date.now();
+            const doc = await readPlayerDoc(tx, stateRef(uid)), now = Date.now();
             if (requiresSync(doc))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const old = readPlayer(doc, now), state = (0, engine_1.settle)(old, now), member = await charterMembership(tx, uid), access = (0, exchange_1.exchangeAccess)(state), id = allianceIdentity(uid);
@@ -6445,7 +6540,7 @@ exports.getKingdoms = playerCall('getKingdoms', async (request) => {
     object(request.data, []);
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const doc = await tx.get(stateRef(uid));
+            const doc = await readPlayerDoc(tx, stateRef(uid));
             if (requiresSync(doc))
                 throw new engine_1.GameError('SYNC_REQUIRED');
             const now = Date.now(), old = readPlayer(doc, now), state = (0, engine_1.settle)(old, now), r = (0, kingdoms_1.residence)(state, now);
@@ -6527,7 +6622,7 @@ function commitRoyalLifecycle(tx, plan, override) {
     }
 }
 async function royalContext(tx, uid, now) {
-    const [player, p, c] = await Promise.all([tx.get(stateRef(uid)), tx.get(palaceRef()), tx.get(royalCourtRef())]);
+    const [player, p, c] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(palaceRef()), tx.get(royalCourtRef())]);
     if (requiresSync(player))
         throw new engine_1.GameError('SYNC_REQUIRED');
     readPlayer(player, now);
@@ -6696,7 +6791,7 @@ exports.getWorldTile = playerCall('getWorldTile', async (request) => {
     const p = { x: data.x, y: data.y };
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const doc = await tx.get(stateRef(uid));
+            const doc = await readPlayerDoc(tx, stateRef(uid));
             if (requiresSync(doc))
                 throw new engine_1.GameError('SYNC_REQUIRED');
             const now = Date.now(), old = readPlayer(doc, now), s = (0, engine_1.settle)(old, now), ctx = await fieldTile(tx, uid, s, p, now);
@@ -6790,7 +6885,7 @@ exports.getRegionalSeat = playerCall('getRegionalSeat', async (request) => {
     const region = data.region;
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const now = Date.now(), week = (0, regionalSeats_1.seatWeek)(now), doc = await tx.get(stateRef(uid));
+            const now = Date.now(), week = (0, regionalSeats_1.seatWeek)(now), doc = await readPlayerDoc(tx, stateRef(uid));
             if (requiresSync(doc))
                 throw new engine_1.GameError('SYNC_REQUIRED');
             const old = readPlayer(doc, now), s = (0, engine_1.settle)(old, now);
@@ -6972,7 +7067,7 @@ exports.getAllianceDiplomacy = playerCall('getAllianceDiplomacy', async (request
         throw new https_1.HttpsError('invalid-argument', 'DIPLOMACY_INVALID_PARTNER');
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const now = Date.now(), doc = await tx.get(stateRef(uid));
+            const now = Date.now(), doc = await readPlayerDoc(tx, stateRef(uid));
             if (requiresSync(doc))
                 throw new engine_1.GameError('SYNC_REQUIRED');
             const player = readPlayer(doc, now), member = await charterMembership(tx, uid);
@@ -7010,7 +7105,7 @@ exports.diplomacyAction = playerCall('diplomacyAction', async (request) => {
     }
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const now = Date.now(), ref = stateRef(uid), receipt = ref.collection('diplomacyOperations').doc(op), [doc, record] = await Promise.all([tx.get(ref), tx.get(receipt)]), key = JSON.stringify(cmd);
+            const now = Date.now(), ref = stateRef(uid), receipt = ref.collection('diplomacyOperations').doc(op), [doc, record] = await Promise.all([readPlayerDoc(tx, ref), tx.get(receipt)]), key = JSON.stringify(cmd);
             if (requiresSync(doc))
                 throw new engine_1.GameError('SYNC_REQUIRED');
             const player = readPlayer(doc, now);
@@ -7066,7 +7161,7 @@ async function cityTarget(tx, uid, source, p, now) {
     const targetUid = readCityOwner(owner);
     if (targetUid === uid)
         return null;
-    const doc = await tx.get(stateRef(targetUid));
+    const doc = await readPlayerDoc(tx, stateRef(targetUid));
     if (requiresSync(doc))
         return null;
     const old = readPlayer(doc, now);
@@ -7099,7 +7194,7 @@ async function marchPair(tx, uid, state, now, id) {
     const ref = marchRef(t.id), doc = await tx.get(ref), r = (0, cityMarch_1.checkMarchRecord)(doc.data(), t.id);
     if (r.realm !== currentRealm() || uid !== (t.role === 'ATTACKER' ? r.attackerUid : r.defenderUid))
         throw Error('MARCH_PAIR_INTEGRITY');
-    const otherUid = t.role === 'ATTACKER' ? r.defenderUid : r.attackerUid, remote = await tx.get(stateRef(otherUid));
+    const otherUid = t.role === 'ATTACKER' ? r.defenderUid : r.attackerUid, remote = await readPlayerDoc(tx, stateRef(otherUid));
     if (requiresSync(remote))
         throw Error('MARCH_PAIR_INTEGRITY');
     const other = structuredClone(readPlayer(remote, now));
@@ -7131,7 +7226,7 @@ function requireSupportIndex(r, idx) {
         throw Error('SUPPORT_INDEX_INTEGRITY');
 }
 async function supportPlayer(tx, uid, now) {
-    const doc = await tx.get(stateRef(uid));
+    const doc = await readPlayerDoc(tx, stateRef(uid));
     if (requiresSync(doc))
         throw Error('SUPPORT_PAIR_INTEGRITY');
     return structuredClone(readPlayer(doc, now));
@@ -7442,7 +7537,7 @@ async function rallyPlayers(tx, r, uid, state, now) {
     for (const [id, e] of Object.entries(r.entries)) {
         if (allianceIdentity(e.uid) !== id)
             throw Error('RALLY_PAIR_INTEGRITY');
-        const doc = e.uid === uid ? null : await tx.get(stateRef(e.uid));
+        const doc = e.uid === uid ? null : await readPlayerDoc(tx, stateRef(e.uid));
         if (doc && requiresSync(doc))
             throw Error('RALLY_PAIR_INTEGRITY');
         const s = doc ? structuredClone(readPlayer(doc, now)) : state;
@@ -7498,7 +7593,7 @@ async function planRallyAction(tx, uid, initial, a, op, now, revision, preview =
                 throw Error('RALLY_STAFF_REQUIRED');
             if (r.phase !== 'MARCHING' || a.phase !== 'OUTBOUND')
                 throw Error('MARCH_BOOST_PHASE');
-            const players = await rallyPlayers(tx, r, uid, state, now), doc = await tx.get(stateRef(r.targetUid));
+            const players = await rallyPlayers(tx, r, uid, state, now), doc = await readPlayerDoc(tx, stateRef(r.targetUid));
             if (requiresSync(doc))
                 throw Error('RALLY_PAIR_INTEGRITY');
             const defender = structuredClone(readPlayer(doc, now));
@@ -7513,7 +7608,7 @@ async function planRallyAction(tx, uid, initial, a, op, now, revision, preview =
                 throw Error('RALLY_STAFF_REQUIRED');
             if (r.phase !== 'MARCHING')
                 throw Error('RALLY_RECALL_NOT_READY');
-            const players = await rallyPlayers(tx, r, uid, state, now), doc = await tx.get(stateRef(r.targetUid));
+            const players = await rallyPlayers(tx, r, uid, state, now), doc = await readPlayerDoc(tx, stateRef(r.targetUid));
             if (requiresSync(doc))
                 throw Error('RALLY_PAIR_INTEGRITY');
             const defender = structuredClone(readPlayer(doc, now));
@@ -7627,7 +7722,7 @@ async function automaticRallyPlan(tx, uid, initial, now, override) {
     if (r.phase === 'ASSEMBLY')
         (0, rallies_1.closeAssembly)(r, players, now, true);
     else {
-        const ddoc = r.targetUid === uid ? null : await tx.get(stateRef(r.targetUid));
+        const ddoc = r.targetUid === uid ? null : await readPlayerDoc(tx, stateRef(r.targetUid));
         if (ddoc && requiresSync(ddoc))
             throw Error('RALLY_PAIR_INTEGRITY');
         const d = ddoc ? structuredClone(readPlayer(ddoc, now)) : state;
@@ -7653,7 +7748,7 @@ exports.getAllianceRally = playerCall('getAllianceRally', async (request) => {
     object(request.data, []);
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const doc = await tx.get(stateRef(uid));
+            const doc = await readPlayerDoc(tx, stateRef(uid));
             if (requiresSync(doc))
                 throw Error('RALLY_SYNC_REQUIRED');
             const now = Date.now(), old = readPlayer(doc, now), s = (0, engine_1.settle)(old, now), member = await charterMembership(tx, uid), id = allianceIdentity(uid), r = member ? (await readRally(tx, member.tag)).r : null;
@@ -7702,7 +7797,7 @@ async function runCityDeadlineBatch(realm, limit = marchDeadlines_1.MARCH_DEADLI
                     return 'skipped';
                 const r = (0, cityMarch_1.checkMarchRecord)((await tx.get(marchRef(t.id))).data(), t.id);
                 (0, marchDeadlines_1.verifyMarchDeadline)(t, r);
-                const raw = await tx.get(stateRef(t.attackerUid));
+                const raw = await readPlayerDoc(tx, stateRef(t.attackerUid));
                 if (requiresSync(raw))
                     throw Error('MARCH_PAIR_INTEGRITY');
                 // A completed return can have been settled on an ordinary request before the worker.
@@ -7814,7 +7909,7 @@ async function runRallyDeadlineBatch(realm, limit = rallyDeadlines_1.RALLY_DEADL
                 if (t.runAtMs > now || t.dueAtMs > now)
                     return 'skipped';
                 if (t.phase === 'RETURN') {
-                    const raw = await tx.get(stateRef(t.uid));
+                    const raw = await readPlayerDoc(tx, stateRef(t.uid));
                     if (requiresSync(raw))
                         throw Error('RALLY_PAIR_INTEGRITY');
                     if ((0, kingdoms_1.residenceId)(raw.data()) !== realm) {
@@ -7841,7 +7936,7 @@ async function runRallyDeadlineBatch(realm, limit = rallyDeadlines_1.RALLY_DEADL
                 if (!r)
                     throw Error('RALLY_DEADLINE_INTEGRITY');
                 (0, rallyDeadlines_1.verifyRallyDeadline)(t, (0, rallyDeadlines_1.rallyGroupDeadline)(r));
-                const uid = r.entries[r.captain].uid, raw = await tx.get(stateRef(uid));
+                const uid = r.entries[r.captain].uid, raw = await readPlayerDoc(tx, stateRef(uid));
                 if (requiresSync(raw))
                     throw Error('RALLY_PAIR_INTEGRITY');
                 const state = structuredClone(readPlayer(raw, now));
@@ -7919,7 +8014,7 @@ async function runSupportReturnBatch(realm, limit = marchDeadlines_1.MARCH_DEADL
                 const r = await readSupport(tx, item.id);
                 if (r.senderUid !== task.uid || (task.phase === 'STATION' ? r.duty.kind !== 'STANDING' || r.duty.returnAtMs !== null || r.duty.stationUntilMs !== task.dueAtMs : r.duty.returnAtMs !== task.dueAtMs))
                     throw Error('SUPPORT_DEADLINE_INTEGRITY');
-                const raw = await tx.get(stateRef(r.senderUid));
+                const raw = await readPlayerDoc(tx, stateRef(r.senderUid));
                 if (requiresSync(raw))
                     throw Error('SUPPORT_PAIR_INTEGRITY');
                 if ((0, kingdoms_1.residenceId)(raw.data()) !== realm) {
@@ -8054,7 +8149,7 @@ async function processWorldDeadline(tx, t, now) {
         tx.set(contestRef(t), result.contest);
         return 'contests';
     }
-    const uid = t.uid, raw = await tx.get(stateRef(uid));
+    const uid = t.uid, raw = await readPlayerDoc(tx, stateRef(uid));
     if (requiresSync(raw))
         throw Error('WORLD_DEADLINE_INTEGRITY');
     const actualRealm = (0, kingdoms_1.residenceId)(raw.data()), actor = allianceIdentity(uid);
@@ -8152,7 +8247,50 @@ async function runWorldDeadlineBatch(realm, limit = worldDeadlines_1.WORLD_DEADL
     }
     return result;
 }
-exports.internalWorldMaintenance = { runWorldDeadlineBatch };
+async function runVisibleRouteCleanup(realm, limit = worldTraffic_1.TRAFFIC_RULES.cleanupBatch) {
+    workerGuard();
+    if (!(0, kingdoms_1.validKingdom)(realm) || !Number.isSafeInteger(limit) || limit < 1 || limit > worldTraffic_1.TRAFFIC_RULES.cleanupBatch)
+        throw Error('WORLD_TRAFFIC_BATCH');
+    await assertWorkerRealm(realm);
+    const now = Date.now(), queue = trafficQueue(realm), page = await queue.orderBy(firestore_1.FieldPath.documentId()).limit(limit).get();
+    const result = { visualExamined: 0, visualCleaned: 0, visualFailed: 0 };
+    for (const item of page.docs) {
+        if (item.id > (0, worldTraffic_1.trafficAfter)(now))
+            break;
+        result.visualExamined++;
+        try {
+            const done = await db.runTransaction(async (tx) => {
+                const ref = queue.doc(item.id), doc = await tx.get(ref);
+                if (!doc.exists)
+                    return false;
+                const r = (0, worldTraffic_1.readRoute)(doc.data(), realm, item.id, true);
+                if (!r) {
+                    tx.delete(ref);
+                    return true;
+                } // disposable malformed queue, never player state
+                if (r.endMs > now)
+                    return false;
+                const refs = (0, worldTraffic_1.routeSectors)(r).map(p => trafficCells(realm, p.x, p.y).doc((0, worldTraffic_1.cleanupKey)(r)));
+                const rows = await Promise.all(refs.map(p => tx.get(p)));
+                for (let i = 0; i < refs.length; i++) {
+                    const current = (0, worldTraffic_1.readRoute)(rows[i].data(), realm, (0, worldTraffic_1.cleanupKey)(r), true);
+                    if (current && (0, worldTraffic_1.sameRoute)(current, r))
+                        tx.delete(refs[i]);
+                }
+                tx.delete(ref);
+                return true;
+            });
+            if (done)
+                result.visualCleaned++;
+        }
+        catch (e) {
+            result.visualFailed++;
+            console.error('WORLD_TRAFFIC_CLEANUP_FAILED', item.id);
+        }
+    }
+    return result;
+}
+exports.internalWorldMaintenance = { runWorldDeadlineBatch, runVisibleRouteCleanup };
 // A player with due jobs is settled from its stored state without the player's presence.
 // Read all required state and contribution records before writes; one transaction per account.
 async function runPersonalDeadlineBatch(realm, limit = personalDeadlines_1.PERSONAL_DEADLINE_BATCH) {
@@ -8175,7 +8313,7 @@ async function runPersonalDeadlineBatch(realm, limit = personalDeadlines_1.PERSO
                 const t = (0, personalDeadlines_1.checkPersonalDeadline)(doc.data(), row.id, realm);
                 if (t.runAtMs > now)
                     return { kind: 'skipped', jobs: 0 };
-                const p = stateRef(t.uid), [raw, r, m] = await Promise.all([tx.get(p), tx.get(realmRef()), tx.get(memberRef(t.uid))]);
+                const p = stateRef(t.uid), [raw, r, m] = await Promise.all([readPlayerDoc(tx, p), tx.get(realmRef()), tx.get(memberRef(t.uid))]);
                 if (!raw.exists || (0, kingdoms_1.residenceId)(raw.data()) !== realm) {
                     tx.delete(ref);
                     return { kind: 'skipped', jobs: 0 };
@@ -8248,7 +8386,7 @@ async function backfillPersonalDeadlines(after = null, limit = personalDeadlines
         result.examined++;
         try {
             const outcome = await db.runTransaction(async (tx) => {
-                const raw = await tx.get(stateRef(entry.id));
+                const raw = await readPlayerDoc(tx, stateRef(entry.id));
                 if (requiresSync(raw))
                     return 'unsupported';
                 const realm = (0, kingdoms_1.residenceId)(raw.data());
@@ -8436,7 +8574,7 @@ exports.getRoyalDispatches = playerCall('getRoyalDispatches', async (request) =>
     object(request.data, []);
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const [p, m, h] = await Promise.all([tx.get(stateRef(uid)), tx.get(mailboxRef(uid)), tx.get(compensationHistoryRef(uid))]), now = Date.now();
+            const [p, m, h] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(mailboxRef(uid)), tx.get(compensationHistoryRef(uid))]), now = Date.now();
             if (requiresSync(p))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const state = readPlayer(p, now), rows = (0, royalDispatches_1.dispatches)(uid, state, now, (0, compensations_1.checkClaimHistory)(h.data(), uid).receipts);
@@ -8451,7 +8589,7 @@ exports.royalDispatchAction = playerCall('royalDispatchAction', async (request) 
     const uid = guard(request.auth), d = object(request.data, ['id', 'status', 'revision']);
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const [p, m, h] = await Promise.all([tx.get(stateRef(uid)), tx.get(mailboxRef(uid)), tx.get(compensationHistoryRef(uid))]), now = Date.now();
+            const [p, m, h] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(mailboxRef(uid)), tx.get(compensationHistoryRef(uid))]), now = Date.now();
             if (requiresSync(p))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const state = readPlayer(p, now), rows = (0, royalDispatches_1.dispatches)(uid, state, now, (0, compensations_1.checkClaimHistory)(h.data(), uid).receipts), result = (0, royalDispatches_1.markDispatch)((0, royalDispatches_1.checkMailbox)(m.data()), rows, d.id, d.status, d.revision);
@@ -8511,7 +8649,7 @@ async function createCompensationDraft(actor, id, spec) {
             return { campaign: c, replayed: true };
         }
         if (draft.spec.scope === 'PLAYER') {
-            const p = await tx.get(stateRef(draft.spec.targetUid));
+            const p = await readPlayerDoc(tx, stateRef(draft.spec.targetUid));
             if (requiresSync(p))
                 throw Error('COMPENSATION_TARGET_UNKNOWN');
             const realm = (0, kingdoms_1.residenceId)(p.data());
@@ -8536,7 +8674,7 @@ async function reviewCompensation(actor, id, kind, expectedRevision) {
         if (prior.revision !== expectedRevision)
             throw Error('COMPENSATION_REVISION_CONFLICT');
         if (kind === 'APPROVE' && prior.spec.scope === 'PLAYER') {
-            const owner = await tx.get(stateRef(prior.spec.targetUid));
+            const owner = await readPlayerDoc(tx, stateRef(prior.spec.targetUid));
             if (requiresSync(owner))
                 throw Error('COMPENSATION_TARGET_UNKNOWN');
         }
@@ -8614,7 +8752,7 @@ exports.getCompensations = playerCall('getCompensations', async (request) => {
     object(request.data, []);
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const [raw, idx, h] = await Promise.all([tx.get(stateRef(uid)), tx.get(compensationIndexRef()), tx.get(compensationHistoryRef(uid))]), now = Date.now();
+            const [raw, idx, h] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(compensationIndexRef()), tx.get(compensationHistoryRef(uid))]), now = Date.now();
             if (requiresSync(raw))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const state = readPlayer(raw, now), index = (0, compensations_1.checkActiveCampaigns)(idx.data()), history = (0, compensations_1.checkClaimHistory)(h.data(), uid);
@@ -8646,7 +8784,7 @@ exports.claimCompensation = playerCall('claimCompensation', async (request) => {
     const id = input.campaignId;
     try {
         return await scopedTransaction(uid, async (tx) => {
-            const p = stateRef(uid), r = compensationReceiptRef(uid, id), h = compensationHistoryRef(uid), [raw, cDoc, prior, hDoc] = await Promise.all([tx.get(p), tx.get(compensationRef(id)), tx.get(r), tx.get(h)]), now = Date.now();
+            const p = stateRef(uid), r = compensationReceiptRef(uid, id), h = compensationHistoryRef(uid), [raw, cDoc, prior, hDoc] = await Promise.all([readPlayerDoc(tx, p), tx.get(compensationRef(id)), tx.get(r), tx.get(h)]), now = Date.now();
             if (requiresSync(raw))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             if (!cDoc.exists)
@@ -8697,7 +8835,13 @@ async function runLane(lane, batch) {
         case 'CITY': return runCityDeadlineBatch(lane.realm, batch);
         case 'RALLY': return runRallyDeadlineBatch(lane.realm, batch);
         case 'SUPPORT': return runSupportReturnBatch(lane.realm, batch);
-        case 'WORLD': return runWorldDeadlineBatch(lane.realm, batch);
+        case 'WORLD': {
+            const base = await runWorldDeadlineBatch(lane.realm, batch), remaining = Math.min(worldTraffic_1.TRAFFIC_RULES.cleanupBatch, batch - base.examined);
+            if (remaining <= 0)
+                return base;
+            const traffic = await runVisibleRouteCleanup(lane.realm, remaining);
+            return { ...base, ...traffic, examined: base.examined + traffic.visualExamined };
+        }
         case 'GOVERNANCE': return runGovernanceDeadlineBatch(lane.realm, batch);
         case 'PERSONAL': return runPersonalDeadlineBatch(lane.realm, batch);
         case 'COMPENSATION': return pruneCompensations();
@@ -14230,6 +14374,193 @@ function sectorView(query, rows, state, persistedRevision, now) {
     return { realm: home.realm, cx: query.cx, cy: query.cy, bounds, regions, homeProvince: (0, provinces_1.provinceAt)(home.x, home.y), home: { ...home }, playerRevision: persistedRevision, serverTimeMs: now,
         ...page, nodes: (0, world_1.nodes)(query.cx, query.cy).map(n => (0, world_1.playerResourceSite)(state, n)),
         balance: { ...state.resources }, fleet: (0, world_1.caravanFleetView)(state), active: (0, world_1.activeExpeditions)(state), history: state.expeditionHistory ?? [] };
+}
+
+},
+"./worldTraffic":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.sameRoute = exports.trafficAfter = exports.cleanupKey = exports.routeKey = exports.TRAFFIC_RULES = void 0;
+exports.readRoute = readRoute;
+exports.routeSnapshots = routeSnapshots;
+exports.routeSectors = routeSectors;
+exports.sighting = sighting;
+exports.trafficView = trafficView;
+const cityMarch_1 = require("./cityMarch");
+const rallies_1 = require("./rallies");
+const reinforcements_1 = require("./reinforcements");
+const marchBoosts_1 = require("./marchBoosts");
+const world_1 = require("./world");
+const kingdoms_1 = require("./kingdoms");
+const alliance_1 = require("./alliance");
+exports.TRAFFIC_RULES = { candidates: 48, visible: 24, horizonMs: 15000, cleanupBatch: 8 };
+const SCALE = 1000000, MAX_TRAVEL = (0, cityMarch_1.marchDuration)({ x: 0, y: 0 }, { x: cityMarch_1.MARCH_RULES.range, y: 0 }, 8);
+const int = (x, min = 0, max = Number.MAX_SAFE_INTEGER) => typeof x === 'number' && Number.isSafeInteger(x) && x >= min && x <= max;
+const exact = (x, k) => !!x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).length === k.length && k.every(y => Object.hasOwn(x, y));
+const point = (x) => exact(x, ['x', 'y']) && (0, world_1.validCoord)(x.x) && (0, world_1.validCoord)(x.y);
+const xy = (p) => ({ x: p.x, y: p.y });
+const fixedExpiry = (r) => r.departMs + 2 * MAX_TRAVEL + (r.kind === 'SUPPORT' ? reinforcements_1.SUPPORT_RULES.maxStationMs : 0);
+const pad = (n) => String(n).padStart(16, '0');
+const routeKey = (r) => pad(fixedExpiry(r)) + '_' + r.kind + '_' + r.id + '_' + r.from.x + '_' + r.from.y;
+exports.routeKey = routeKey;
+const cleanupKey = (r) => pad(r.endMs) + '_' + (0, exports.routeKey)(r);
+exports.cleanupKey = cleanupKey;
+const trafficAfter = (now) => pad(now) + '~';
+exports.trafficAfter = trafficAfter;
+const sameRoute = (a, b) => (0, exports.routeKey)(a) === (0, exports.routeKey)(b) && a.realm === b.realm && a.to.x === b.to.x && a.to.y === b.to.y && a.leg === b.leg && a.anchorMs === b.anchorMs && a.progressPpm === b.progressPpm && a.endMs === b.endMs;
+exports.sameRoute = sameRoute;
+function readRoute(raw, realm, key, cleanup = false) {
+    const r = raw;
+    if (!exact(r, ['version', 'realm', 'kind', 'id', 'from', 'to', 'departMs', 'leg', 'anchorMs', 'progressPpm', 'endMs']) || r.version !== 1 || r.realm !== realm || !(0, kingdoms_1.validKingdom)(r.realm) || !['CITY', 'RALLY', 'SUPPORT'].includes(r.kind) || !(0, alliance_1.validId)(r.id) || !point(r.from) || !point(r.to) || (0, world_1.distance)(r.from, r.to) < 1 || (0, world_1.distance)(r.from, r.to) > cityMarch_1.MARCH_RULES.range || !int(r.departMs) || !int(r.anchorMs, r.departMs) || !int(r.progressPpm, 0, SCALE) || !int(r.endMs, r.anchorMs + 1) || !int(fixedExpiry(r)) || r.endMs > fixedExpiry(r) || !['OUTBOUND', 'RETURN'].includes(r.leg) || r.leg === 'OUTBOUND' && (r.progressPpm === SCALE || r.endMs > r.departMs + MAX_TRAVEL) || r.leg === 'RETURN' && r.progressPpm === 0)
+        return null;
+    return (cleanup ? (0, exports.cleanupKey)(r) : (0, exports.routeKey)(r)) === key ? r : null;
+}
+// Canonical path snapshots use the last authoritative acceleration anchor, not the
+// requesting device's time. Defenders, assembly, stationary support and due work are not moving.
+function routeSnapshots(s, now) {
+    if (!s.home || !(0, kingdoms_1.validKingdom)(s.home.realm))
+        return [];
+    const realm = s.home.realm, result = [];
+    function add(kind, id, from, to, departMs, leg, t, reached = SCALE) {
+        if (t.end <= now)
+            return;
+        const progressPpm = leg === 'OUTBOUND' ? t.progress : Math.floor(reached * (SCALE - t.progress) / SCALE);
+        if (leg === 'RETURN' && progressPpm === 0 || leg === 'OUTBOUND' && progressPpm === SCALE)
+            return;
+        const r = { version: 1, realm, kind, id, from: xy(from), to: xy(to), departMs, leg, anchorMs: t.anchor, progressPpm, endMs: t.end };
+        // Motion is secondary to authoritative gameplay. Unexpected old records are
+        // omitted rather than blocking an otherwise valid operation.
+        if (readRoute(r, realm, (0, exports.routeKey)(r)))
+            result.push(r);
+    }
+    for (const d of (0, cityMarch_1.cityDuties)(s)) {
+        if (d.role !== 'ATTACKER')
+            continue;
+        const out = (0, cityMarch_1.cityOutbound)(d);
+        if (d.returnAtMs === null)
+            add('CITY', d.id, d.from, d.to, d.departAtMs, 'OUTBOUND', out);
+        else {
+            const report = s.cityReports?.find(r => r.id === d.id);
+            if (!report)
+                continue;
+            const back = (0, marchBoosts_1.travelTimeline)(report.atMs, (0, cityMarch_1.cityReturnBase)(d, report.atMs, report.outcome === 'RECALLED'), d.returnBoosts, 'RETURN');
+            add('CITY', d.id, d.from, d.to, d.departAtMs, 'RETURN', back, out.at(report.atMs));
+        }
+    }
+    const r = s.rallyDuty;
+    if (r?.role === 'MEMBER' && r.departAtMs !== null && r.arriveAtMs !== null) {
+        if (r.returnAtMs === null)
+            add('RALLY', r.id, r.home, r.target, r.departAtMs, 'OUTBOUND', (0, marchBoosts_1.travelTimeline)(r.departAtMs, r.outboundBaseEndMs ?? r.arriveAtMs, r.outboundBoosts, 'OUTBOUND'));
+        else {
+            const t = (0, rallies_1.rallyReturnTiming)(r);
+            add('RALLY', r.id, r.home, r.target, r.departAtMs, 'RETURN', (0, marchBoosts_1.travelTimeline)(t.start, t.baseEnd, r.returnBoosts, 'RETURN'), t.fraction);
+        }
+    }
+    const d = s.supportDuty;
+    if (d) {
+        if (d.returnAtMs === null)
+            add('SUPPORT', d.id, d.from, d.to, d.departAtMs, 'OUTBOUND', (0, marchBoosts_1.travelTimeline)(d.departAtMs, d.departAtMs + (0, cityMarch_1.marchDuration)(d.from, d.to, d.speed), d.outboundBoosts, 'OUTBOUND'));
+        else {
+            const t = (0, reinforcements_1.supportReturnTiming)(d);
+            add('SUPPORT', d.id, d.from, d.to, d.departAtMs, 'RETURN', (0, marchBoosts_1.travelTimeline)(t.start, t.baseEnd, d.returnBoosts, 'RETURN'), t.fraction);
+        }
+    }
+    return result;
+}
+const rect = (cx, cy) => ({ left: cx * world_1.CHUNK_SIZE - .5, right: Math.min(world_1.WORLD_SIZE, (cx + 1) * world_1.CHUNK_SIZE) - .5, top: cy * world_1.CHUNK_SIZE - .5, bottom: Math.min(world_1.WORLD_SIZE, (cy + 1) * world_1.CHUNK_SIZE) - .5 });
+// Liang-Barsky interval of a line within the renderer's exact cell bounds.
+function clip(from, to, cx, cy) {
+    const b = rect(cx, cy), dx = to.x - from.x, dy = to.y - from.y;
+    let lo = 0, hi = 1;
+    for (const [p, q] of [[-dx, from.x - b.left], [dx, b.right - from.x], [-dy, from.y - b.top], [dy, b.bottom - from.y]]) {
+        if (p === 0) {
+            if (q < 0)
+                return null;
+            continue;
+        }
+        const t = q / p;
+        if (p < 0)
+            lo = Math.max(lo, t);
+        else
+            hi = Math.min(hi, t);
+        if (lo > hi)
+            return null;
+    }
+    return [lo, hi];
+}
+function routeSectors(r) {
+    const list = [];
+    for (let y = Math.floor(Math.min(r.from.y, r.to.y) / world_1.CHUNK_SIZE); y <= Math.floor(Math.max(r.from.y, r.to.y) / world_1.CHUNK_SIZE); y++)
+        for (let x = Math.floor(Math.min(r.from.x, r.to.x) / world_1.CHUNK_SIZE); x <= Math.floor(Math.max(r.from.x, r.to.x) / world_1.CHUNK_SIZE); x++)
+            if (clip(r.from, r.to, x, y))
+                list.push({ x, y });
+    return list;
+}
+const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+function routeAt(r, now) {
+    const fraction = Math.max(0, Math.min(1, (now - r.anchorMs) / (r.endMs - r.anchorMs)));
+    const p = r.progressPpm / SCALE;
+    return lerp(r.from, r.to, r.leg === 'OUTBOUND' ? p + (1 - p) * fraction : p * (1 - fraction));
+}
+function owned(s, r) {
+    // A defender's local city mirror already represents the incoming army. For rally
+    // the member route is tied to the member's own coordinates, not to the group id alone.
+    if (r.kind === 'CITY')
+        return (0, cityMarch_1.cityDuties)(s).some(t => t.id === r.id);
+    if (r.kind === 'RALLY')
+        return s.rallyDuty?.id === r.id && s.rallyDuty.role === 'MEMBER' && s.rallyDuty.home.x === r.from.x && s.rallyDuty.home.y === r.from.y;
+    return s.supportDuty?.id === r.id;
+}
+function sighting(r, cx, cy, now) {
+    if (!(0, world_1.validChunk)(cx) || !(0, world_1.validChunk)(cy) || now < r.anchorMs || now >= r.endMs)
+        return null;
+    const p = routeAt(r, now), b = rect(cx, cy);
+    if (p.x < b.left || p.x >= b.right || p.y < b.top || p.y >= b.bottom)
+        return null;
+    const end = Math.min(r.endMs, now + exports.TRAFFIC_RULES.horizonMs), next = routeAt(r, end), interval = clip(p, next, cx, cy);
+    if (!interval)
+        return null;
+    const untilMs = now + Math.floor((end - now) * interval[1]);
+    if (untilMs <= now)
+        return null;
+    const q = routeAt(r, untilMs);
+    if (p.x === q.x && p.y === q.y)
+        return null;
+    // No operation id, source/destination tile, account, alliance, count, rank,
+    // speedup inventory, score, hero, route deadline or private combat fields.
+    return { kind: r.kind, leg: r.leg, point: p, next: q, atMs: now, untilMs };
+}
+function trafficView(rows, state, cx, cy, now) {
+    const realm = state.home?.realm;
+    if (!(0, kingdoms_1.validKingdom)(realm))
+        throw Error('JOIN_WORLD_REQUIRED');
+    const visible = [];
+    let degraded = false;
+    const unique = new Map(), conflicts = new Set();
+    for (const row of rows.slice(0, exports.TRAFFIC_RULES.candidates)) {
+        const r = readRoute(row.data, realm, row.id, true);
+        if (!r || !routeSectors(r).some(p => p.x === cx && p.y === cy)) {
+            degraded = true;
+            continue;
+        }
+        const key = (0, exports.routeKey)(r), prior = unique.get(key);
+        if (conflicts.has(key))
+            continue;
+        if (prior) {
+            degraded = true; // fail closed for unexpected conflicting copies; do not draw a duplicate
+            unique.delete(key);
+            conflicts.add(key);
+            continue;
+        }
+        unique.set(key, r);
+    }
+    for (const r of unique.values())
+        if (!owned(state, r)) {
+            const v = sighting(r, cx, cy, now);
+            if (v)
+                visible.push(v);
+        }
+    return { observedAtMs: now, sightings: visible.slice(0, exports.TRAFFIC_RULES.visible), limited: rows.length > exports.TRAFFIC_RULES.candidates || visible.length > exports.TRAFFIC_RULES.visible, degraded };
 }
 
 }});
