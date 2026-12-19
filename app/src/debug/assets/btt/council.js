@@ -2120,6 +2120,111 @@ function readPublication(raw, id, realm) {
 }
 
 },
+"./corpsCommand":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.commandReports = commandReports;
+exports.corpsCommandView = corpsCommandView;
+const formations_1 = require("./formations");
+const cityMarch_1 = require("./cityMarch");
+const rallies_1 = require("./rallies");
+const reinforcements_1 = require("./reinforcements");
+const adventures_1 = require("./adventures");
+const trials_1 = require("./trials");
+const frontier_1 = require("./frontier");
+const worldFieldMissions_1 = require("./worldFieldMissions");
+const count = (u) => Object.values(u).reduce((n, v) => n + v, 0);
+const point = (p) => ({ x: p.x, y: p.y });
+function position(a, b, ppm) {
+    const f = Math.max(0, Math.min(1000000, ppm)) / 1000000;
+    return { x: Math.round((a.x + (b.x - a.x) * f) * 1000) / 1000, y: Math.round((a.y + (b.y - a.y) * f) * 1000) / 1000 };
+}
+const fraction = (now, start, end) => Math.floor(Math.max(0, Math.min(1, (now - start) / Math.max(1, end - start))) * 1000000);
+function phase(now, deadline, p) { return now >= deadline ? 'AWAITING' : p; }
+function entry(base, wounded = {}) {
+    const units = { ...base.units }, unitCount = count(units), pendingWounded = count(wounded);
+    if (!Number.isSafeInteger(unitCount) || !Number.isSafeInteger(pendingWounded) || pendingWounded < 0 || pendingWounded > unitCount ||
+        Object.entries(units).some(([k, n]) => !Number.isSafeInteger(n) || n <= 0 || !(/^(INFANTRY|CAVALRY|ARCHER|SIEGE):(?:[1-9]|10)$/).test(k)) ||
+        Object.entries(wounded).some(([k, n]) => !Number.isSafeInteger(n) || n < 0 || n > (units[k] ?? 0)))
+        throw Error('MILITARY_LEDGER_INTEGRITY');
+    if (base.slot === 0 && (base.role !== 'DEFENDER' || base.hero !== 0 || unitCount !== 0) || base.slot !== 0 && (!Number.isInteger(base.slot) || base.slot < 1 || base.slot > 3 || base.hero < 1 || unitCount < 1))
+        throw Error('MILITARY_LEDGER_INTEGRITY');
+    return { ...base, units, unitCount, pendingWounded };
+}
+function report(id, kind, atMs, status, opts = {}) {
+    return { id, kind, atMs, status, role: 'OWN', unitCount: null, wounded: null, target: null, region: null, detail: null, ...opts };
+}
+function commandReports(s) {
+    const rows = [
+        ...(s.cityReports ?? []).map(r => report(r.id, 'CITY', r.atMs, r.outcome, { role: r.role === 'DEFENDER' ? 'DEFENDER' : 'OWN', unitCount: r.units, wounded: r.wounded, target: point(r.to) })),
+        ...(s.rallyReports ?? []).map(r => report(r.id, 'RALLY', r.atMs, r.outcome, { role: r.role === 'DEFENDER' ? 'DEFENDER' : 'OWN', unitCount: r.units, wounded: r.wounded, target: point(r.target) })),
+        ...(s.supportReports ?? []).map(r => report(r.id, 'SUPPORT', r.atMs, r.outcome, { unitCount: r.count, wounded: r.wounded, target: point(r.to) })),
+        ...(s.wildlife?.history ?? []).map(r => report(r.id, 'WILDLIFE', r.atMs, r.status, { target: point(r), detail: String(r.level) })),
+        ...(0, frontier_1.frontier)(s).history.map(r => report(r.id, 'FRONTIER', r.atMs, r.status, { wounded: r.wounded, region: r.region, detail: String(r.tier) })),
+        ...(0, trials_1.trials)(s).history.map(r => report(r.id, 'TRIAL', r.atMs, r.status, { wounded: r.wounded, detail: r.stage })),
+        ...(0, adventures_1.adventureState)(s).mail.map(r => report(r.id, 'JOURNEY', r.atMs, r.claimed ? 'CLAIMED' : 'UNCLAIMED', { detail: r.site }))
+    ];
+    return rows.sort((a, b) => b.atMs - a.atMs || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id)).slice(0, 24);
+}
+function corpsCommandView(s, now) {
+    const duties = [];
+    for (const m of (0, cityMarch_1.marchView)(s, now).activeMarches) {
+        const defender = m.role === 'DEFENDER', deadline = m.returnAtMs ?? m.arriveAtMs;
+        duties.push(entry({ id: m.id, kind: 'CITY', role: defender ? 'DEFENDER' : 'OWN', slot: m.slot, hero: m.hero, units: m.units,
+            startedAtMs: m.departAtMs, deadlineMs: deadline, phase: phase(now, deadline, defender ? 'DEFENDING' : m.returnAtMs !== null ? 'RETURNING' : 'OUTBOUND'),
+            target: point(m.to), position: defender ? point(m.to) : position(m.from, m.to, m.movement.progressPpm), region: null }, m.wounded));
+    }
+    const r = (0, rallies_1.rallyPersonalView)(s, now).active;
+    if (r) {
+        const defender = r.role === 'DEFENDER', deadline = r.returnAtMs ?? r.arriveAtMs, move = r.movement;
+        duties.push(entry({ id: r.id, kind: 'RALLY', role: defender ? 'DEFENDER' : 'OWN', slot: r.slot, hero: r.hero, units: r.units, startedAtMs: r.joinedAtMs,
+            deadlineMs: deadline, phase: deadline === null ? 'ASSEMBLY' : phase(now, deadline, defender ? 'DEFENDING' : r.returnAtMs !== null ? 'RETURNING' : 'OUTBOUND'),
+            target: point(r.target), position: defender ? point(r.target) : move ? position(r.home, r.target, move.progressPpm) : point(r.home), region: null }, r.wounded));
+    }
+    const support = (0, reinforcements_1.supportView)(s, now).active;
+    if (support) {
+        const returning = support.returnAtMs !== null, arrived = now >= support.arriveAtMs;
+        const deadline = returning ? support.returnAtMs : arrived ? support.stationUntilMs ?? null : support.arriveAtMs;
+        duties.push(entry({ id: support.id, kind: 'SUPPORT', role: 'OWN', slot: support.slot, hero: support.hero, units: support.units,
+            startedAtMs: support.departAtMs, deadlineMs: deadline, phase: deadline !== null && now >= deadline ? 'AWAITING' : returning ? 'RETURNING' : arrived ? 'STATIONED' : 'OUTBOUND',
+            target: point(support.to), position: position(support.from, support.to, support.movement.progressPpm), region: null }, support.wounded));
+    }
+    const g = s.standingGarrison;
+    if (g)
+        duties.push(entry({ id: null, kind: 'GARRISON', role: 'OWN', slot: g.slot, hero: g.hero, units: g.units, startedAtMs: g.assignedAtMs,
+            deadlineMs: null, phase: 'STATIONED', target: s.home ? point(s.home) : null, position: s.home ? point(s.home) : null, region: null }));
+    for (const f of (0, worldFieldMissions_1.fieldMissionView)(s)) {
+        const source = f.kind === 'FRONTIER' ? s.frontier.active : f.kind === 'WILDLIFE' ? s.wildlife.active : s.landDuty;
+        const p = (0, worldFieldMissions_1.fieldMissionPhase)(f, now);
+        const actual = p === 'OUTBOUND' ? position(f.from, f.target, fraction(now, f.startsAtMs, f.arrivesAtMs)) :
+            p === 'RETURNING' ? position(f.target, f.from, fraction(now, f.workEndsAtMs, f.returnAtMs)) : p === 'EXPIRED' && f.kind === 'FRONTIER' ? point(f.from) : point(f.target);
+        const deadline = p === 'OUTBOUND' ? f.arrivesAtMs : p === 'WORKING' || p === 'RESERVED' ? f.workEndsAtMs : p === 'RETURNING' ? f.returnAtMs : f.visibleUntilMs;
+        duties.push(entry({ id: f.id, kind: f.kind, role: 'OWN', slot: f.slot, hero: source.hero, units: source.units, startedAtMs: f.startsAtMs,
+            phase: p === 'EXPIRED' ? 'AWAITING' : p, deadlineMs: deadline, target: point(f.target), position: actual, region: f.kind === 'FRONTIER' ? s.frontier.active.region : null }));
+    }
+    for (const j of (0, adventures_1.adventureState)(s).active)
+        duties.push(entry({ id: j.id, kind: 'JOURNEY', role: 'OWN', slot: j.slot, hero: j.hero, units: j.units,
+            startedAtMs: j.startsAtMs, deadlineMs: j.endsAtMs, phase: phase(now, j.endsAtMs, 'WORKING'), target: null, position: null, region: null }));
+    const trial = (0, trials_1.trials)(s).active;
+    if (trial)
+        duties.push(entry({ id: trial.id, kind: 'TRIAL', role: 'OWN', slot: trial.slot, hero: trial.hero, units: trial.units, startedAtMs: trial.startsAtMs,
+            deadlineMs: trial.endsAtMs, phase: phase(now, trial.endsAtMs, 'WORKING'), target: null, position: null, region: null }));
+    const active = duties.filter(d => d.slot !== 0), slots = new Set(), heroes = new Set();
+    for (const d of active) {
+        if (slots.has(d.slot) || heroes.has(d.hero))
+            throw Error('MILITARY_LEDGER_INTEGRITY');
+        slots.add(d.slot);
+        heroes.add(d.hero);
+    }
+    const slotsView = [1, 2, 3].map(slot => {
+        const template = (0, formations_1.getFormation)(s, slot), own = active.find(d => d.slot === slot), heroDuty = active.find(d => d.hero === template.hero);
+        return { slot, editLocked: !!own, kind: own?.kind ?? null, heroCommittedSlot: heroDuty?.slot ?? null };
+    });
+    const away = duties.filter(d => d.kind !== 'GARRISON').reduce((n, d) => n + d.unitCount, 0), stationed = duties.filter(d => d.kind === 'GARRISON').reduce((n, d) => n + d.unitCount, 0);
+    return { schema: 1, observedAtMs: now, duties: duties.sort((a, b) => a.slot - b.slot || a.kind.localeCompare(b.kind)), slots: slotsView, away, stationed, reports: commandReports(s) };
+}
+
+},
 "./court":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -2836,6 +2941,12 @@ function settlePersonal(state, now) {
 }
 const int = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 function fields(a, names) { need(Object.keys(a).length === names.length + 1 && ['type', ...names].every(k => Object.hasOwn(a, k)), 'INVALID_ACTION_FIELDS'); }
+function validFormationPlan(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return false;
+    const entries = Object.entries(raw);
+    return entries.length <= 30 && entries.every(([k, n]) => /^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) && int(n, 1, 10000));
+}
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
     case 'STATION_CITY_GARRISON':
         fields(a, ['slot']);
@@ -3073,6 +3184,10 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
     case 'COLLECT_RESOURCE':
         fields(a, ['resource']);
         need(KEYS.includes(a.resource), 'INVALID_RESOURCE');
+        break;
+    case 'SET_FORMATION_PLAN':
+        fields(a, ['slot', 'hero', 'units']);
+        need(int(a.slot, 1, 3) && int(a.hero, 0, 10) && validFormationPlan(a.units), 'INVALID_FORMATION');
         break;
     case 'SET_FORMATION_UNIT':
         fields(a, ['slot', 'troop', 'tier', 'amount']);
@@ -3517,8 +3632,18 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
                 s.production.pending[k] = 0;
             break;
         }
+        case 'SET_FORMATION_PLAN': {
+            const slot = a.slot, hero = a.hero, units = a.units;
+            need(!(0, cityMarch_1.marchSlotBusy)(s, slot, 0), 'FORMATION_OR_HERO_AWAY');
+            need(!hero || s.heroes[String(hero)]?.unlocked, 'HERO_REQUIREMENTS');
+            need(Object.values(units).reduce((n, v) => n + v, 0) <= (0, formations_1.formationCapacity)(s), 'FORMATION_CAPACITY');
+            for (const [k, n] of Object.entries(units))
+                need(n <= (s.troops[k]?.available ?? 0), 'NOT_ENOUGH_AVAILABLE');
+            (s.formations ?? (s.formations = {}))[String(slot)] = { hero, units: { ...units } };
+            break;
+        }
         case 'SET_FORMATION_UNIT': {
-            need(s.rallyDuty?.slot !== a.slot && !(0, cityMarch_1.marchBusy)(s, a.slot, 0), 'FORMATION_OR_HERO_AWAY');
+            need(!(0, cityMarch_1.marchSlotBusy)(s, a.slot, 0), 'FORMATION_OR_HERO_AWAY');
             const f = (0, formations_1.getFormation)(s, a.slot), key = `${a.troop}:${a.tier}`, n = a.amount;
             need(n <= (s.troops[key]?.available ?? 0), 'NOT_ENOUGH_AVAILABLE');
             if (n === 0)
@@ -3530,7 +3655,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             break;
         }
         case 'SET_FORMATION_HERO': {
-            need(s.rallyDuty?.slot !== a.slot && !(0, cityMarch_1.marchBusy)(s, a.slot, 0), 'FORMATION_OR_HERO_AWAY');
+            need(!(0, cityMarch_1.marchSlotBusy)(s, a.slot, 0), 'FORMATION_OR_HERO_AWAY');
             const h = a.hero;
             need(!h || s.heroes[String(h)].unlocked, 'HERO_REQUIREMENTS');
             const f = (0, formations_1.getFormation)(s, a.slot);
@@ -3539,7 +3664,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             break;
         }
         case 'CLEAR_FORMATION':
-            need(s.rallyDuty?.slot !== a.slot && !(0, cityMarch_1.marchBusy)(s, a.slot, 0), 'FORMATION_OR_HERO_AWAY');
+            need(!(0, cityMarch_1.marchSlotBusy)(s, a.slot, 0), 'FORMATION_OR_HERO_AWAY');
             delete (s.formations ?? (s.formations = {}))[String(a.slot)];
             break;
         case 'CLAIM_WEEKLY': {
@@ -10181,6 +10306,7 @@ function matchingSides(a, b) { if (a.length !== b.length || a.some(x => !x.profi
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.militaryView = militaryView;
+const corpsCommand_1 = require("./corpsCommand");
 const warLoot_1 = require("./warLoot");
 const hospital_1 = require("./hospital");
 const cityMarch_1 = require("./cityMarch");
@@ -10262,7 +10388,10 @@ function militaryView(s, now) {
     });
     const claimed = new Set(s.claimedMilestones ?? []);
     const milestones = Object.entries(rewards_1.MILESTONES).map(([id, m]) => ({ ...m, id, claimed: claimed.has(id), ready: s.buildings.CASTLE >= m.castle && !claimed.has(id) }));
-    return { treasuryProtection: (0, warLoot_1.protectionView)(s), hospital: (0, hospital_1.hospitalView)(s, now), warCorps: (0, warProperties_1.warCorpsView)(s, now), milestones, totals, camp: capacity, overCapacity: Math.max(0, occupied + reserved - capacity.capacity),
+    const command = (0, corpsCommand_1.corpsCommandView)(s, now);
+    if (command.away !== totals.away || command.stationed !== totals.stationed)
+        throw Error('MILITARY_LEDGER_INTEGRITY');
+    return { command, treasuryProtection: (0, warLoot_1.protectionView)(s), hospital: (0, hospital_1.hospitalView)(s, now), warCorps: (0, warProperties_1.warCorpsView)(s, now), milestones, totals, camp: capacity, overCapacity: Math.max(0, occupied + reserved - capacity.capacity),
         tiers, formations, jobs: s.jobs.filter(j => personnelJobs.has(j.kind) || j.kind === 'HERO' || j.kind === 'WEAPON'), away: journeys.length };
 }
 
