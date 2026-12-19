@@ -276,6 +276,8 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "KINGDOM_DESTINATION" -> t("الموقع أو المملكة غير صالح للنقل.","Invalid relocation or kingdom.")
             reason.startsWith("KINGDOM_") -> moveLabel(reason)
             reason == "COURT_ARRIVAL_COOLDOWN" || reason == "COURT_DECREE_COOLDOWN" -> t("الرجاء انتظار مهلة الديوان.","Please wait for the court cooldown.")
+            reason=="COURT_PATRONAGE_UNAVAILABLE" -> t("لا توجد مناسبة مستقبلية متاحة للرعاية في هذا العهد.","No eligible festival remains for sponsorship in this reign.")
+            reason=="OCCASION_FORECAST_LIMIT" -> t("بلغت المناسبة حد التسجيل المعتمد.","The festival registration capacity has been reached.")
             reason.startsWith("COURT_") -> t("لم تعد الصلاحية أو مدة الحكم متاحة. حدّث الديوان.","Authority or term is no longer available. Refresh the court.")
             reason == "ALLIANCE_FORBIDDEN" -> t("لا تملك الصلاحية لهذه العملية.", "You lack permission for this action.")
             reason == "LOCAL_COUNCIL_STORAGE_LIMIT" -> t("بلغ حفظ التدريب حد مساحته. لم تُعتمد الكتابة الجديدة.", "Practice storage limit reached. The new write was not committed.")
@@ -546,6 +548,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 val caption=when(notice.optString("type")){
                     "ARRIVAL" -> t("أعلن الديوان: دخل ملك المملكة ","The court announces: King ") + memberName(king) + t(" إلى المملكة."," has arrived.")
                     "CROWN" -> t("تم تتويج ملك المملكة ","The kingdom has crowned ") + memberName(king)
+                    "SPONSOR" -> t("أعلن الديوان رعاية مناسبة عامة جديدة.","The court announces a new sponsored festival.")
                     else -> t("صدر مرسوم ملكي جديد.","A royal decree has been issued.")
                 }
                 val lifespan=when(notice.optString("type")){"ARRIVAL"->1800000L;"CROWN"->3600000L;else->7200000L}
@@ -2707,7 +2710,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val c=royalCourt?:return
         val term=c.optJSONObject("term")
         val panel=card(body,t("عرش المملكة","Royal throne"),R.drawable.btt_art_governance)
-        if(term==null){line(panel,t("العرش شاغر حتى تتأهل راية تحالف من نتيجة القصر النهائية.","The throne is vacant until a qualifying alliance wins a final palace round."));return}
+        if(term==null){line(panel,t("العرش شاغر حتى تتأهل راية تحالف من نتيجة القصر النهائية.","The throne is vacant until a qualifying alliance wins a final palace round."));pastRoyalTerms(c);return}
         line(panel,t("التحالف المتوج","Winning alliance")+" • "+term.getString("tag"),true)
         line(panel,t("نهاية العهد","Term ends")+" • "+utc(term.getLong("untilMs")))
         if(c.isNull("kingId"))line(panel,t("بانتظار اختيار قائد التحالف الفائز.","Awaiting nomination by the winning alliance leader."))
@@ -2724,6 +2727,25 @@ class SharedAllianceActivity : AppCompatActivity() {
                 button(agenda,name,c.optBoolean("canDecree")){confirm(name,t("مرسوم توجيهي علني؛ لا يخصم أملاك اللاعبين.","Public advisory decree; does not seize players' assets.")){courtAction("DECREE",value=key)}}
             }
         }
+        val patronage=c.optJSONObject("patronage")
+        if (patronage!=null) {
+            val event=patronage.getJSONObject("window")
+            val p=card(body,t("رعاية الملك للمناسبة العامة","Royal festival patronage"),R.drawable.btt_art_governance,OccasionPresentation.title(event.getString("template")),deadline=event.getLong("endAtMs"))
+            line(p,t("موعد الافتتاح","Opens")+" • "+utc(event.getLong("startAtMs")))
+            line(p,t("الراية الراعية","Sponsoring alliance")+" • "+patronage.getString("tag"))
+            button(p,t("جدول المناسبات","Occasion calendar")){kingdomSection=4;occasionSection=0;refresh()}
+        } else if (c.optBoolean("isKing")) {
+            val options=objects(c,"patronageOptions")
+            val p=card(body,t("رعاية مناسبة للمملكة","Sponsor a kingdom festival"),R.drawable.btt_art_governance)
+            if (options.isEmpty()) line(p,t("لا توجد نافذة مستقبلية متاحة في هذا العهد.","No eligible future window in this reign."))
+            for (option in options) {
+                val event=option.getJSONObject("window")
+                val title=OccasionPresentation.title(event.getString("template"))
+                button(p,title+" • "+utc(event.getLong("startAtMs"))){
+                    confirm(title,t("استبدال المناسبة المستقبلية فقط، بنفس وقتها ومكافآتها المحددة. رعاية واحدة لكل عهد ولا يمكن إلغاؤها بعد الاعتماد.","Replace the future festival only, at its existing time with fixed rewards. One irrevocable sponsorship per reign.")){courtAction("SPONSOR",value=option.getString("policy"))}
+                }
+            }
+        }
         if(!c.isNull("agenda"))line(body,t("الأولوية الملكية","Royal agenda")+" • "+decreeTitle(c.getString("agenda")),true)
         val offices=c.optJSONObject("offices")?:JSONObject()
         for((office,name) in listOf("CHANCELLOR" to t("المستشار","Chancellor"),"TREASURER" to t("أمين الخزينة","Treasurer"),"STEWARD" to t("ناظر الديوان","Steward"))){
@@ -2738,7 +2760,19 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
         }
         val journal=card(body,t("سجل الديوان","Court journal"),R.drawable.btt_art_governance)
-        for(n in objects(c,"history").asReversed())line(journal,when(n.getString("type")){"CROWN"->t("تتويج","Coronation");"ARRIVAL"->t("إعلان الدخول","Arrival");"DECREE"->t("مرسوم","Decree");"APPOINT"->t("تعيين","Appointment");else->t("إخلاء منصب","Office vacated")}+" • "+utc(n.getLong("atMs")))
+        for(n in objects(c,"history").asReversed())line(journal,when(n.getString("type")){"CROWN"->t("تتويج","Coronation");"ARRIVAL"->t("إعلان الدخول","Arrival");"DECREE"->t("مرسوم","Decree");"SPONSOR"->t("رعاية مناسبة","Festival patronage");"APPOINT"->t("تعيين","Appointment");else->t("إخلاء منصب","Office vacated")}+" • "+utc(n.getLong("atMs")))
+        pastRoyalTerms(c)
+    }
+    private fun pastRoyalTerms(c:JSONObject){
+        val terms=objects(c,"pastTerms").takeLast(3).reversed()
+        if (terms.isEmpty()) return
+        val journal=card(body,t("سجل العهود السابقة","Past reigns"),R.drawable.btt_art_governance)
+        for (term in terms) {
+            line(journal,term.getString("tag")+" • "+utc(term.getLong("untilMs")),true)
+            if (!term.isNull("lastAppointedKingId")) line(journal,t("آخر ملك تم تعيينه","Last appointed king")+" • "+memberName(term.getString("lastAppointedKingId")))
+            line(journal,t("قرارات العهد","Recorded decisions")+" • "+term.optLong("decisions"))
+            term.optJSONObject("patronage")?.optJSONObject("window")?.let { event -> line(journal,OccasionPresentation.title(event.getString("template"))) }
+        }
     }
     private fun decreeTitle(key:String)=when(key){"HARVEST"->t("رعاية الحصاد","Harvest");"ROADS"->t("تعمير الطرق","Road works");"SCHOLARSHIP"->t("رعاية العلم","Scholarship");else->t("التعاون","Cooperation")}
     private fun occasionBoard(){
@@ -2757,6 +2791,8 @@ class SharedAllianceActivity : AppCompatActivity() {
                     val id=w.getString("id");val template=w.getString("template");val open=w.getString("status")=="OPEN"
                     val c=card(body,OccasionPresentation.title(template),OccasionPresentation.art(template),OccasionPresentation.date(w.getLong("startAtMs"))+" — "+OccasionPresentation.date(w.getLong("endAtMs")),if(open)w.getLong("endAtMs")else w.getLong("startAtMs"))
                     line(c,t("القلعة","Castle")+" "+w.optInt("castle")+" • "+t("المملكة","Realm")+" "+w.optInt("realm"))
+                    val sponsored=data.optJSONObject("patronage")?.optJSONObject("window")
+                    if (sponsored!=null && sponsored.optString("template")==template && sponsored.optLong("startAtMs")==w.optLong("startAtMs")) line(c,t("برعاية عرش المملكة","Sponsored by the royal throne"),true)
                     for((i,st) in objects(w,"stages").withIndex()){
                         line(c,t("المرحلة","Stage")+" "+(i+1),true)
                         val req=st.getJSONObject("requires");for(k in req.keys())line(c,counterName(k)+" "+req.optLong(k))
@@ -2802,11 +2838,33 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
         }
         }
+        for (f in objects(data,"forecasts")) {
+            val id=f.optString("id")
+            val template=id.substringBefore("-")
+            val status=when (f.optString("status")) {
+                "FINALIZED"->t("النتيجة المثبتة","Finalized result")
+                "AWAITING_FINALIZATION"->t("بانتظار اعتماد السيرفر","Awaiting finalization")
+                else->t("التوقع حتى الإغلاق من الأعمال المقبولة","Cutoff forecast from accepted work")
+            }
+            val c=card(body,OccasionPresentation.title(template),R.drawable.btt_art_governance,status)
+            line(c,t("المدن المسجلة في سجل المواعيد","Cities tracked at cutoff")+" • "+f.optLong("participants"))
+            for (m in objects(f,"milestones")) {
+                line(c,t("المرحلة","Stage")+" "+m.optInt("tier")+" • "+m.optLong("count")+"/"+m.optLong("target"))
+                meter(c,m.optLong("count"),m.optLong("target"))
+            }
+        }
+        if (occasionSection==3) for (f in objects(data,"finalHistory").takeLast(5).reversed()) {
+            val w=f.getJSONObject("window")
+            val c=card(body,OccasionPresentation.title(w.getString("template")),R.drawable.btt_art_governance,utc(f.getLong("closedAtMs")))
+            val tiers=f.getJSONArray("tiers")
+            line(c,t("المدن المسجلة","Tracked cities")+" • "+f.optLong("participants"))
+            for (i in 0..2) line(c,t("المرحلة","Stage")+" "+(i+1)+" • "+tiers.optLong(i))
+        }
         for(a in objects(data,"aggregate")){
             val template=a.getJSONObject("window").getString("template")
             val c=card(body,OccasionPresentation.title(template),R.drawable.btt_art_governance,t("المدن المشاركة","Participating cities")+" "+a.optLong("participants"))
             for(m in objects(a,"milestones")){line(c,t("المساهمة الجماعية • المرحلة","Community milestone • stage")+" "+m.optInt("tier")+"  "+m.optLong("count")+"/"+m.optLong("target"));meter(c,m.optLong("count"),m.optLong("target"))}
-            line(c,t("الأهداف الجماعية للعرض؛ المكافآت الفردية مستقلة.","Community milestones are informational; personal rewards are independent."))
+            line(c,t("سجل التقارير اليدوية؛ نتيجة المواعيد المعتمدة معروضة بشكل مستقل.","Manual reporting register; the automated cutoff result is shown separately."))
         }
         button(body,t("تحديث الجدول والتقدم","Refresh calendar and progress")){refresh()}
     }
