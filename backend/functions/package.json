@@ -94,7 +94,8 @@
     "check:scheduler": "npm run check:stage && node scripts/check-scheduler75.cjs && node scripts/check-scheduler-manifest75.cjs",
     "check:kingdom-lifecycle": "npm run check:scheduler && node scripts/check-realms76.cjs",
     "check:world-visuals": "npm run check:kingdom-lifecycle && node scripts/check-world-visuals77.cjs",
-    "check:world-traffic": "npm run check:world-visuals && node scripts/check-world-traffic78.cjs && node scripts/check-traffic-council78.cjs"
+    "check:world-traffic": "npm run check:world-visuals && node scripts/check-world-traffic78.cjs && node scripts/check-traffic-council78.cjs",
+    "check:world-fields": "npm run check:world-traffic && node scripts/check-world-fields79.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
