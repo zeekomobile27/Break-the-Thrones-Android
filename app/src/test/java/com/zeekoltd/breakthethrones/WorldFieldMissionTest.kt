@@ -1,0 +1,73 @@
+package com.zeekoltd.breakthethrones
+
+import org.junit.Assert.*
+import org.junit.Test
+
+/** JVM coverage of the exact Kotlin timeline used by the map without an Android emulator. */
+class WorldFieldMissionTest {
+    private val home=WorldPoint(100f,200f)
+    private val target=WorldPoint(110f,210f)
+    private val start=1_000L
+    private val arrival=3_000L
+    private val work=5_000L
+    private val back=7_000L
+    private fun frontier()=WorldFieldMission("f",FieldMissionKind.FRONTIER,home,target,1,300,"INFANTRY",start,arrival,work,back,back)
+
+    @Test fun frontierUsesOnlyAuthoritativeLegs(){
+        val m=frontier()
+        assertNull(m.mark(start-1))
+        assertEquals(FieldMissionPhase.OUTBOUND,m.phase(start))
+        assertEquals(WorldPoint(105f,205f),m.position(2_000L))
+        assertEquals(.5f,m.mark(2_000L)!!.progress(2_000L),.0001f)
+        assertEquals(arrival,m.deadline(2_000L))
+        assertEquals(FieldMissionPhase.WORKING,m.phase(arrival))
+        assertEquals(target,m.position(arrival))
+        assertTrue(m.mark(arrival)!!.stationed)
+        assertFalse(m.mark(arrival)!!.moving(arrival))
+        assertEquals(work,m.deadline(arrival))
+        assertEquals(FieldMissionPhase.RETURNING,m.phase(work))
+        val returning=m.mark(6_000L)!!
+        assertEquals(target,returning.from)
+        assertEquals(home,returning.to)
+        assertTrue(returning.moving(6_000L))
+        assertEquals(WorldPoint(105f,205f),m.position(6_000L))
+        assertEquals(back,m.deadline(6_000L))
+        assertEquals(FieldMissionPhase.EXPIRED,m.phase(back))
+        assertNull(m.mark(back));assertEquals(home,m.position(back))
+    }
+    @Test fun automaticHuntHasNoFabricatedReturn(){
+        val m=WorldFieldMission("w",FieldMissionKind.WILDLIFE,home,target,2,80,"ARCHER",start,arrival,work,null,work)
+        assertEquals(FieldMissionPhase.OUTBOUND,m.phase(start))
+        assertEquals(FieldMissionPhase.WORKING,m.phase(arrival))
+        assertEquals(target,m.position(work-1))
+        assertNull(m.mark(work))
+        assertEquals(FieldMissionPhase.EXPIRED,m.phase(work))
+    }
+    @Test fun legacyHuntWaitsAtTargetWithoutMotion(){
+        val m=WorldFieldMission("w",FieldMissionKind.WILDLIFE,home,target,2,80,"ARCHER",start,arrival,work,null,back)
+        assertEquals(FieldMissionPhase.AWAITING,m.phase(work))
+        val mark=m.mark(work)!!
+        assertFalse(mark.moving(work))
+        assertEquals(1f,mark.progress(work),.0001f)
+        assertEquals(back,m.deadline(work))
+        assertNull(m.mark(back))
+    }
+    @Test fun contestIsReservationNotAJourney(){
+        val m=WorldFieldMission("c",FieldMissionKind.CONTEST,home,target,3,40,"CAVALRY",start,null,work,null,work)
+        assertEquals(FieldMissionPhase.RESERVED,m.phase(start))
+        val mark=m.mark(start)!!
+        assertEquals(target,mark.from);assertEquals(target,mark.to)
+        assertFalse(mark.moving(start));assertEquals(40L,mark.unitCount!!)
+        assertEquals("c",mark.fieldId);assertNull(m.mark(work))
+    }
+    @Test fun invalidTimelinesAndCompositionsRejected(){
+        val m=frontier()
+        assertThrows(IllegalArgumentException::class.java){m.copy(slot=4)}
+        assertThrows(IllegalArgumentException::class.java){m.copy(unitCount=0L)}
+        assertThrows(IllegalArgumentException::class.java){m.copy(troopKind="UNKNOWN")}
+        assertThrows(IllegalArgumentException::class.java){m.copy(arrivesAtMs=start)}
+        assertThrows(IllegalArgumentException::class.java){m.copy(returnAtMs=work)}
+        assertThrows(IllegalArgumentException::class.java){m.copy(visibleUntilMs=back+1)}
+        assertThrows(IllegalArgumentException::class.java){m.copy(target=WorldPoint(1.1f,2f))}
+    }
+}
