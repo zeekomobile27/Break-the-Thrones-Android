@@ -36,6 +36,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {LANES,lanesFor,MAX_LANES_PER_TICK,MAX_MAINTENANCE_BATCH,readLane,eligibleAt,claimLane,finishLane,type Lane} from './maintenance';
 import {NOTICE_MS,newCalendarDraft,readCalendarDraft,publishCalendar,readPublication} from './contentCalendar';
 import {CHUNK_SIZE,chunkKey,tileKey,candidate,reserved,visibleNodes,visibleResource,nodeById,playerResourceSite,validCoord,type Point} from './world';
+import {cityAppearance,appearanceRecord,readCityAppearance,equalCityAppearance,sameCityAppearance} from './cityAppearance';
 import {checkHomeCell,sectorQuery,sectorView,SECTOR_PAGE_SIZE} from './worldSector';
 import {initializeApp} from 'firebase-admin/app';
 import {getFirestore,FieldPath,type Transaction,type DocumentSnapshot,type DocumentReference,type DocumentData} from 'firebase-admin/firestore';
@@ -119,10 +120,16 @@ async function assertWorkerRealm(realm:KingdomId){
 function realmDoc(id:KingdomId){return db.collection('demoRealms').doc(id);}
 function realmRef(){return realmDoc(currentRealm());}
 function personalDeadlineRef(realm:KingdomId,id:string){return realmDoc(realm).collection('personalDeadlines').doc(id);}
-function writePlayer(tx:Transaction,ref:DocumentReference,state:State){
+function cityVisualRef(p:Point,realm=currentRealm()){return realmDoc(realm).collection('cityVisuals').doc(tileKey(p.x,p.y));}
+function writeCityVisual(tx:Transaction,state:State){
+ if(state.home)tx.set(cityVisualRef(state.home,residenceId(state)),appearanceRecord(state));
+}
+function writePlayer(tx:Transaction,ref:DocumentReference,state:State,previous?:State){
  const uid=ref.path.split('/')[1];if(ref.path!=='demoPlayers/'+uid)throw Error('PERSONAL_DEADLINE_INTEGRITY');
  const realm=residenceId(state),task=personalDeadline(uid,realm,state),work=personalDeadlineRef(realm,personalDeadlineKey(uid));
  tx.set(ref,state);if(task)tx.set(work,task);else tx.delete(work);
+ // Separate from occupancy: a visual record alone can never create a castle.
+ if(state.home&&!sameCityAppearance(previous,state))writeCityVisual(tx,state);
 }
 function memberRef(uid:string,realm=currentRealm()){return realmDoc(realm).collection('contributions').doc(uid);}
 function scopedTransaction<T>(uid:string,fn:(tx:Transaction)=>Promise<T>,allocate=false){
@@ -192,6 +199,11 @@ export const syncState=playerCall('syncState',async request=>{
   const base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   const changed=requiresSync(doc)||state.revision!==doc.data()?.revision;
   const task=changed?null:personalDeadline(uid,currentRealm(),state);
+  let repairVisual=false;
+  if(state.home){
+   const [cell,visual]=await Promise.all([tx.get(cityCell(state.home)),tx.get(cityVisualRef(state.home))]);
+   if(cell.exists){checkHomeCell(state.home,cell.data());repairVisual=!equalCityAppearance(readCityAppearance(visual.data(),currentRealm(),state.home),cityAppearance(state));}
+  }
   let repairTask=false;
   if(task){
    const existing=await tx.get(personalDeadlineRef(currentRealm(),task.id));
@@ -208,7 +220,9 @@ export const syncState=playerCall('syncState',async request=>{
   const oldSupport=doc.data()?.supportDuty;if(oldSupport?.returnAtMs!=null&&oldSupport.returnAtMs<=now&&state.supportDuty?.id!==oldSupport.id)tx.delete(supportReturnRef(oldSupport.id));
   const priorDuty=doc.data()?.rallyDuty;
   if(priorDuty?.returnAtMs!=null&&priorDuty.returnAtMs<=now&&state.rallyDuty?.id!==priorDuty.id)tx.delete(rallyDeadlineRef(rallyReturnKey(priorDuty.id,uid)));
-  if(requiresSync(doc)||state.revision!==doc.data()?.revision)writePlayer(tx,ref,state);
+  const previous=doc.exists&&!requiresSync(doc)?doc.data() as State:undefined;
+  if(changed)writePlayer(tx,ref,state,previous);
+  if(repairVisual&&(!changed||sameCityAppearance(previous,state)))writeCityVisual(tx,state);
   commitRealm(tx,uid,plan);return response(state,now,plan);
  },true);}catch(e){return rethrow(e);}
 });
@@ -225,7 +239,7 @@ async function execute(uid:string,data:Record<string,unknown>){
    if(priorKey!==key||prior.expectedRevision!==expectedRevision)throw new HttpsError('already-exists','OPERATION_ID_REUSED');
    const state=settle(old,now),plan=reconcileRealm(base.ledger,base.member,state);
    await recordEnrolledPalace(tx,uid,now,plan,state);
-   if(requiresSync(doc)||state.revision!==old.revision)writePlayer(tx,ref,state);
+   if(requiresSync(doc)||state.revision!==old.revision)writePlayer(tx,ref,state,old);
    commitRealm(tx,uid,plan);return {...response(state,now,plan),acceptedRevision:prior.acceptedRevision,replayed:true};
   }
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
@@ -242,7 +256,7 @@ async function execute(uid:string,data:Record<string,unknown>){
    await recordEnrolledPalace(tx,uid,now,plan,result.state);
    if(remotePlan?.changed&&result.other){tx.set(memberRef(result.other.uid),remotePlan.member);if(!plan.changed)tx.set(realmRef(),remotePlan.ledger,{merge:true});}
    for(const w of result.writes)commitMarchWrite(tx,w);
-   writePlayer(tx,ref,result.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:result.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
+   writePlayer(tx,ref,result.state,old);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:result.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
    return {...response(result.state,now,plan),fieldAction:result.view,acceptedRevision:result.state.revision,replayed:false};
   }
   if(worldFieldAction(action)||seatAction(action.type)||fundAction(action.type)||contestAction(action.type)){
@@ -250,7 +264,7 @@ async function execute(uid:string,data:Record<string,unknown>){
    const plan=reconcileRealm(base.ledger,base.member,result.state);
    await recordEnrolledPalace(tx,uid,now,plan,result.state);
    for(const write of result.writes)commitMarchWrite(tx,write);
-   writePlayer(tx,ref,result.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:result.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
+   writePlayer(tx,ref,result.state,old);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:result.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
    return {...response(result.state,now,plan),fieldAction:result.view,acceptedRevision:result.state.revision,replayed:false};
   }
   requireVisibleResource(action);
@@ -264,8 +278,8 @@ async function execute(uid:string,data:Record<string,unknown>){
     tx.create(ref.collection('kingdomTransfers').doc(operationId),{from:currentRealm(),to:move.destination,oldHome:settled.home,newHome:move.state.home,atMs:now,regional:move.archive});
     tx.set(realmRef().collection('departedResidents').doc(allianceIdentity(uid)),{atMs:now});
    }else{await recordEnrolledPalace(tx,uid,now,before,move.state);commitRealm(tx,uid,before);}
-   tx.delete(move.source);tx.create(move.target,{x:move.state.home!.x,y:move.state.home!.y,kind:'CASTLE'});tx.delete(move.sourceOwner);tx.create(move.targetOwner,{uid});
-   writePlayer(tx,ref,move.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:move.state.revision,createdAtMs:now});
+   tx.delete(cityVisualRef(settled.home!));tx.delete(move.source);tx.create(move.target,{x:move.state.home!.x,y:move.state.home!.y,kind:'CASTLE'});tx.delete(move.sourceOwner);tx.create(move.targetOwner,{uid});
+   writePlayer(tx,ref,move.state,old);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:move.state.revision,createdAtMs:now});
    return {...response(move.state,now,move.plan),acceptedRevision:move.state.revision,replayed:false};
   }
   if(exchangeCommand(action)){
@@ -275,7 +289,7 @@ async function execute(uid:string,data:Record<string,unknown>){
    const plan=reconcileRealm(remotePlan?.ledger??base.ledger,base.member,trade.state);
    await recordEnrolledPalace(tx,uid,now,plan,trade.state);
    if(remotePlan?.changed&&trade.partner){tx.set(memberRef(trade.partner.uid),remotePlan.member);if(!plan.changed)tx.set(realmRef(),remotePlan.ledger,{merge:true});}
-   commitExchange(tx,trade);writePlayer(tx,ref,trade.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:trade.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
+   commitExchange(tx,trade);writePlayer(tx,ref,trade.state,old);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:trade.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
    return {...response(trade.state,now,plan),acceptedRevision:trade.state.revision,replayed:false};
   }
   // Preserve the submitted revision contract: settlement and action are one atomic commit.
@@ -287,7 +301,7 @@ async function execute(uid:string,data:Record<string,unknown>){
   const eventWrites=occasionCommand(action)?await planOccasionReports(tx,uid,settled,state):[];
   const plan=reconcileRealm(base.ledger,base.member,state);
   await recordEnrolledPalace(tx,uid,now,plan,state);
-  commitOccasionReports(tx,eventWrites);if(fieldReport?.changed&&field){tx.set(field.ref,fieldReport.public);tx.set(field.member,{achieved:fieldReport.reported});}writePlayer(tx,ref,state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
+  commitOccasionReports(tx,eventWrites);if(fieldReport?.changed&&field){tx.set(field.ref,fieldReport.public);tx.set(field.member,{achieved:fieldReport.reported});}writePlayer(tx,ref,state,old);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
   return {...response(state,now,plan),acceptedRevision:state.revision,replayed:false};
  });}catch(e){return rethrow(e);}
 }
@@ -309,11 +323,12 @@ export const joinWorld=playerCall('joinWorld',async request=>{
   if(old.home){
    const h=old.home,cell=await tx.get(cells(Math.floor(h.x/CHUNK_SIZE),Math.floor(h.y/CHUNK_SIZE)).doc(tileKey(h.x,h.y)));
    checkHomeCell(h,cell.data());
-   const owner=await registerCityPlan(tx,uid,settled);
+   const owner=await registerCityPlan(tx,uid,settled),visual=await tx.get(cityVisualRef(h));
    const plan=reconcileRealm(base.ledger,base.member,settled);
    await recordEnrolledPalace(tx,uid,now,plan,settled);
    if(owner)tx.set(owner,{uid});
-   if(settled.revision!==old.revision)writePlayer(tx,ref,settled);
+   if(settled.revision!==old.revision)writePlayer(tx,ref,settled,old);
+   if(!equalCityAppearance(readCityAppearance(visual.data(),currentRealm(),h),cityAppearance(settled))&&(settled.revision===old.revision||sameCityAppearance(old,settled)))writeCityVisual(tx,settled);
    commitRealm(tx,uid,plan);return {...response(settled,now,plan),replayed:true};
   }
   for(let i=0;i<32;i++){
@@ -343,13 +358,15 @@ export const getSector=playerCall('getSector',async request=>{
    // Read-only projection, no speculative writes or new realm contributions on map browsing.
    const projected=assertPlayerIntegrity(settle(old,now));
    const view=sectorView(search,page.docs.map(d=>({id:d.id,data:d.data()})),projected,old.revision,now);
+   const visuals=await Promise.all(view.castles.map(c=>tx.get(cityVisualRef(c))));
+   const castleAppearances=view.castles.flatMap((c,i)=>{const a=c.x===h.x&&c.y===h.y?cityAppearance(old):readCityAppearance(visuals[i].data(),currentRealm(),c);return a?[{x:c.x,y:c.y,appearance:a}]:[];});
    const land=await readLand(tx,search.cx,search.cy),anchor=wildAnchor(search.cx,search.cy);
    let creatures:ReturnType<typeof wildView>[]=[];
    if(anchor){const [w,c]=await Promise.all([tx.get(wildRef(anchor)),tx.get(cityCell(anchor))]);if(!c.exists)creatures=[wildView(anchor,checkWildLease(w.data(),anchor),now,allianceIdentity(uid))];}
    const [contestIndex,member]=await Promise.all([readContestIndex(tx,search.cx,search.cy),charterMembership(tx,uid)]);
    const ownContest=member?await readContestLock(tx,member.tag):null;
    for(const mark of Object.values(contestIndex.board.items)){const plot=land.board.plots[tileKey(mark.x,mark.y)];if(!plot||plot.tag!==mark.holder||plot.flagLevel!==0)throw Error('CONTEST_INDEX_INTEGRITY');}
-   return {...view,cityWar:marchView(projected,now),rally:rallyPersonalView(projected,now),reinforcements:supportView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
+   return {...view,castleAppearances,homeAppearance:cityAppearance(old),cityWar:marchView(projected,now),rally:rallyPersonalView(projected,now),reinforcements:supportView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
   });
  }catch(e){return worldFailure(e);}
 });
@@ -1250,7 +1267,8 @@ export const getWorldTile=playerCall('getWorldTile',async request=>{
   const rallyOptions=target&&ctx.member?[1,2,3].map(slot=>{const q=rallyQuote(s,p,slot,now,null),b=[...q.blockers,...targetBlockers(s,target.state,now,target.protected)];if(!['LEADER','OFFICER'].includes(ctx.member!.member.role))b.push('RALLY_STAFF_REQUIRED');if(board&&board.phase!=='CLOSED')b.push('RALLY_ACTIVE');return {...q,eligible:b.length===0,blockers:[...new Set(b)]};}):[];
   const reinforcementOptions=target&&ctx.member&&target.tag===ctx.member.tag?[1,2,3].map(slot=>supportQuote(s,target.state,slot,now,true)):[];
   const stationOptions=target&&ctx.member&&target.tag===ctx.member.tag?[1,2,3].map(slot=>supportQuote(s,target.state,slot,now,true,true)):[];
-  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,reinforcementOptions,stationOptions,rallyOptions,cityTarget:target?{token:target.token,castle:target.state.buildings.CASTLE,alliance:target.tag}:null,attackOptions,cityWar:marchView(s,now),diplomacy:diplomacy&&ctx.member?viewPact(diplomacy,ctx.member.tag,now):null,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null};
+  const castleAppearance=target?cityAppearance(target.state):ctx.cell.exists&&s.home?.x===p.x&&s.home?.y===p.y?cityAppearance(s):null;
+  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,castleAppearance,reinforcementOptions,stationOptions,rallyOptions,cityTarget:target?{token:target.token,castle:target.state.buildings.CASTLE,alliance:target.tag}:null,attackOptions,cityWar:marchView(s,now),diplomacy:diplomacy&&ctx.member?viewPact(diplomacy,ctx.member.tag,now):null,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null};
  });}catch(e){return rethrow(e);}
 });
 
