@@ -39,6 +39,10 @@ const F=require('../lib/frontier'),M=require('../lib/military');
    const op=randomUUID(),request={operationId:op,expectedRevision:s.state.revision,action};
    s=await call(uid,'gameAction',request);assert.equal(s.state.frontier.active.endsAtMs,q.job.endsAtMs);assert((await call(uid,'gameAction',request)).replayed);
    const mission=s.state.frontier.active,field=require('../lib/worldFieldMissions');
+   const cmd=s.derived.military.command,out=cmd.duties[0];
+   assert.equal(out.kind,'FRONTIER');assert.equal(out.unitCount,800);assert.equal(out.phase,'OUTBOUND');assert.equal(out.region,region);
+   assert.equal(cmd.slots[0].editLocked,true);assert.equal(out.deadlineMs,mission.arrivesAtMs);
+   await assert.rejects(call(uid,'previewGameAction',{expectedRevision:s.state.revision,action:{type:'SET_FORMATION_PLAN',slot:1,hero:1,units:{'INFANTRY:1':1}}}),err('FORMATION_OR_HERO_AWAY'));
    if(i===0){
     const readBefore=clone([...docs]),own=await sector(uid,16,16),other=await sector('u2',16,16);
     assert.deepEqual([...docs],readBefore);assert.equal(own.fieldMissions.length,1);assert.equal(other.fieldMissions.length,0);
@@ -47,6 +51,7 @@ const F=require('../lib/frontier'),M=require('../lib/military');
     assert.equal(field.fieldMissionPhase(m,mission.arrivesAtMs),'WORKING');
     assert.equal(field.fieldMissionPhase(m,mission.workEndsAtMs),'RETURNING');
     clock=mission.workEndsAtMs;assert.deepEqual((await sector(uid,16,16)).fieldMissions,[m]);assert.deepEqual([...docs],readBefore);
+    const returning=require('../lib/corpsCommand').corpsCommandView(docs.get('demoPlayers/'+uid),clock).duties[0];assert.equal(returning.phase,'RETURNING');assert.equal(returning.deadlineMs,mission.endsAtMs);
     clock=mission.endsAtMs;assert.deepEqual((await sector(uid,16,16)).fieldMissions,[]);assert.deepEqual([...docs],readBefore);
    }
    clock=mission.endsAtMs;s=await call(uid,'syncState');s=await game(uid,s,{type:'CLAIM_FRONTIER',region,tier});
@@ -69,6 +74,7 @@ const F=require('../lib/frontier'),M=require('../lib/military');
  const exposed=JSON.stringify(await board('u2'));assert(!exposed.includes('u1')&&!exposed.includes('members'));
  const pubPath='demoRealms/'+w.REALM+'/frontier/10';const good=clone(docs.get(pubPath));docs.set(pubPath,{...good,tiers:[0,5,5]});await assert.rejects(board('u1'),err('FRONTIER_INTEGRITY'));docs.set(pubPath,good);
  await assert.rejects(call(null,'getFrontierRegion',{region}),err('AUTH_REQUIRED'));
+ console.log('PASS 80 frontier command: all 15 real reservations lock template, return projection honors original deadlines');
  console.log('PASS 79 frontier field projection: three actual timed missions, private exact outbound/work/return, no writes at any read boundary, expiry before sync');
  console.log('PASS frontier callable: five distinct accounts, 15 real timed missions, immutable previews, atomic reports, independent claim and receipt replay, privacy and corrupt aggregate');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>Date.now=originalNow);

@@ -62,6 +62,9 @@ const status=uid=>call(uid,'getKingdoms');
  const field=require('../lib/worldFieldMissions'),beforeFields=clone([...docs]);
  for(const u of ['alpha','beta','guard']){
   const d=docs.get(player(u)).landDuty,rows=(await sector(u,16,16)).fieldMissions;
+  const command=require('../lib/corpsCommand').corpsCommandView(docs.get(player(u)),clock);
+  assert.equal(command.duties[0].phase,'RESERVED');assert.equal(command.duties[0].kind,'CONTEST');
+  assert.equal(command.slots[0].editLocked,true);assert.equal(command.away,1000);
   assert.equal(rows.length,1);const m=rows[0];assert.equal(m.id,d.id);assert.equal(m.kind,'CONTEST');assert.equal(m.unitCount,1000);assert.equal(m.arrivesAtMs,null);assert.equal(m.returnAtMs,null);
   assert.equal(field.fieldMissionPhase(m,clock),'RESERVED');assert.equal(field.fieldMissionPhase(m,d.endsAtMs),'EXPIRED');
  }
@@ -96,6 +99,9 @@ const status=uid=>call(uid,'getKingdoms');
  const launchWild=async u=>{const s=await sync(u),t=await tile(u,site.x,site.y),action={type:'START_WILD_AUTO',...site,slot:1,spawnRevision:t.creature.revision};return game(u,s,action);};
  const first=await launchWild('alpha'),trip=first.state.wildlife.active,leasePath=root1+'/wildlife/'+w.tileKey(site.x,site.y),taskPath=base+worldDeadlineKey(w.REALM,'WILD',site,trip.id,'alpha');
  assert.equal(trip.autoVersion,1);assert.equal(docs.get(taskPath).dueAtMs,trip.readyAtMs);
+ const activeHunt=first.derived.military.command.duties[0];assert.equal(activeHunt.kind,'WILDLIFE');assert.equal(activeHunt.phase,'OUTBOUND');
+ assert.equal(first.derived.military.command.slots[0].editLocked,true);
+ await assert.rejects(call('alpha','previewGameAction',{expectedRevision:first.state.revision,action:{type:'CLEAR_FORMATION',slot:1}}),err('FORMATION_OR_HERO_AWAY'));
  assert.equal(docs.get(leasePath).autoVersion,1);assert.equal((await worker(w.REALM)).examined,0);
  const beforeHunt=clone([...docs]),hunter=(await sector('alpha',16,16)).fieldMissions;
  assert.equal(hunter.length,1);const hunt=hunter[0];assert.equal(hunt.id,trip.id);assert.equal(hunt.kind,'WILDLIFE');
@@ -105,6 +111,7 @@ const status=uid=>call(uid,'getKingdoms');
  assert.deepEqual((await sector('beta',16,16)).fieldMissions,[]);assert.deepEqual([...docs],beforeHunt);
  clock=hunt.arrivesAtMs;assert.deepEqual((await sector('alpha',16,16)).fieldMissions,[hunt]);assert.deepEqual([...docs],beforeHunt);
  clock=trip.readyAtMs;assert.deepEqual((await sector('alpha',16,16)).fieldMissions,[hunt]);assert.deepEqual([...docs],beforeHunt);
+ console.log('PASS 80 contest and hunt registry: exact reserved forces and deadline, slot editing forbidden while wildlife is active');
  console.log('PASS 79 wildlife field projection: actual automatic hunt travel and work, server cutoff, no fake return, privacy and reads do not settle rewards');
  clock=trip.expiresAtMs+2*86400000;
  const freshOther=await tile('beta',site.x,site.y);assert.equal(freshOther.creature.phase,'ENGAGED');assert(freshOther.creature.formations[0].blockers.includes('WILD_NOT_AVAILABLE'));

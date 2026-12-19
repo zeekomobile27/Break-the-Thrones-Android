@@ -1,0 +1,21 @@
+// Static Android source checks, not a claim of compilation or device testing.
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const ui=read('app/src/debug/java/com/zeekoltd/breakthethrones/SharedAllianceActivity.kt'),snapshot=read('app/src/debug/java/com/zeekoltd/breakthethrones/CorpsCommandSnapshot.kt');
+const draft=read('app/src/main/java/com/zeekoltd/breakthethrones/FormationPlanDraft.kt'),city=read('app/src/main/java/com/zeekoltd/breakthethrones/OfflineStrategyActivity.kt'),route=read('app/src/main/java/com/zeekoltd/breakthethrones/PreviewCityRoute.kt');
+assert(route.includes('ARMY, FORMATIONS, COMMAND_REPORTS'));
+assert(city.includes('if(cityRoute!=null){openShared(PreviewCityRoute.Section.FORMATIONS);return}'));
+assert(city.includes('openShared(PreviewCityRoute.Section.COMMAND_REPORTS)'));
+assert(ui.includes('8->commandBoard(snap,board);9->commandReportsBoard(snap,board)'));
+assert(ui.includes('profile?.revision!=snap.revision')&&ui.includes('quote(forceAction("SET_FORMATION_PLAN"')&&ui.includes('formationPreview'));
+const editor=ui.slice(ui.indexOf('private fun editFormationPlan'),ui.indexOf('private fun formationBoard'));
+assert(!editor.includes('SET_FORMATION_UNIT')&&!editor.includes('SET_FORMATION_HERO')&&!editor.includes('execute('));
+assert(editor.includes('draft.check(hero(),texts())')&&editor.includes('if(!result.valid'));
+assert(ui.includes('commandPhaseLabels.clear()')&&ui.includes('commandPhaseLine(d,serverNow())')&&ui.includes('commandLocate(p)'));
+assert(ui.includes('private fun commandReportsBoard')&&ui.includes('Open original records'));
+assert(snapshot.includes('observedAt==serverMs')&&snapshot.includes('integer(totals,"away")==away')&&snapshot.includes('active.map{it.hero}.distinct()'));
+assert(draft.includes('capacityExceeded')&&draft.includes('validHero'));
+assert(read('app/src/test/java/com/zeekoltd/breakthethrones/FormationPlanDraftTest.kt').includes('staleStockAndCapacityNeverSilentlyClamped'));
+const bundles=['app/src/debug/assets/btt/council.js','app/src/main/assets/btt/strategy.js'];
+for(const p of bundles)assert(read(p).includes('SET_FORMATION_PLAN'),p);
+console.log('PASS 80 Android command contracts: actual connected city routes, private reconciled snapshot, one atomic draft action, explicit preview and stale revision rejection, bounded archive, both JS bundles and JVM test source (static only)');

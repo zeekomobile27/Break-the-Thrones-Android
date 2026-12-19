@@ -32,6 +32,9 @@ const start={type:'START_BANNER_TRIAL',stage:'BANNER_01',slot:1},claim={type:'CL
  let s=rich();const old=clone(s);assert(stage(s).formations[0].eligible);assert(!stage(s,1).previous);const q=previewAction(s,start,clock);assert.deepEqual(s,old);assert.equal(q.balanceDelta.wheat,-100);
  const before=militaryView(s,clock).camp.occupied;
  s=act(s,start);const a=s.trials.active;assert.equal(a.units['INFANTRY:1'],40);assert.equal(s.troops['INFANTRY:1'].available,60);assert.equal(militaryView(s,clock).camp.occupied,before);assert.equal(militaryView(s,clock).totals.away,40);assertPlayerIntegrity(s);
+ const command=militaryView(s,clock).command;assert.equal(command.duties[0].kind,'TRIAL');assert.equal(command.duties[0].position,null);assert.equal(command.duties[0].unitCount,40);assert.equal(command.slots[0].editLocked,true);
+ assert.throws(()=>act(s,{type:'SET_FORMATION_PLAN',slot:1,hero:1,units:{'INFANTRY:1':10}}),/FORMATION_OR_HERO_AWAY/);
+ console.log('PASS 80 banner command: abstract challenge remains off geographic map and locks the exact slot');
  assert.throws(()=>act(s,start),/TRIAL_ACTIVE/);
  assert.throws(()=>act(s,{type:'START_ROYAL_JOURNEY',site:'MOON_GARDEN',slot:1}),/FORMATION_OR_HERO_AWAY/);
  assert.throws(()=>act(s,{type:'CANCEL_JOB',jobId:a.id}),/JOB_NOT_FOUND/);assert.throws(()=>act(s,{...start,score:9999}),/INVALID_ACTION_FIELDS/);

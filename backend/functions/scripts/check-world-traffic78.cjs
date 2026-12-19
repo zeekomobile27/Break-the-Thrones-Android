@@ -106,7 +106,10 @@ const status=uid=>call(uid,'getKingdoms');
  await command('ally','JOIN','DEF',1);await command('member','JOIN','DEF',2);
  const open={type:'OPEN_RALLY',x:580,y:520,slot:1,targetToken:(await tile('host',580)).cityTarget.token};
  // City defender at x=500 and the rally target at 580 are different accounts.
- await run('host',open);let group=(await call('host','getAllianceRally')).rally;
+ const assembly=await run('host',open);
+ assert.equal(assembly.derived.military.command.duties[0].phase,'ASSEMBLY');
+ assert.equal(assembly.derived.military.command.duties[0].deadlineMs,null);
+ let group=(await call('host','getAllianceRally')).rally;
  const act=(type,extra={})=>({type,rallyId:group.id,rallyRevision:group.revision,...extra});
  await run('ally',act('JOIN_RALLY',{slot:1}));group=(await call('host','getAllianceRally')).rally;
  assert(!route('host','RALLY')&&!route('ally','RALLY'));
@@ -115,6 +118,10 @@ const status=uid=>call(uid,'getKingdoms');
  group=(await call('host','getAllianceRally')).rally;
  const g1=route('host','RALLY'),g2=route('ally','RALLY');assertCopies(g1);assertCopies(g2);assert.notEqual(T.routeKey(g1),T.routeKey(g2));
  assert(!route('far','RALLY'));
+ const leaderCommand=(await sync('host')).derived.military.command,memberCommand=(await sync('ally')).derived.military.command;
+ assert.equal(leaderCommand.duties[0].phase,'OUTBOUND');assert.equal(memberCommand.duties[0].phase,'OUTBOUND');
+ assert.deepEqual(leaderCommand.duties[0].position,{x:500,y:520});assert.deepEqual(memberCommand.duties[0].position,{x:490,y:520});
+ assert.equal((await sync('observer')).derived.military.command.duties.length,0);
  const seen=(await at('observer',500)).sightings;
  assert.equal(seen.filter(x=>x.kind==='RALLY').length,2);
  assert.equal((await at('host',500)).sightings.filter(x=>x.kind==='RALLY').length,1);
@@ -133,6 +140,7 @@ const status=uid=>call(uid,'getKingdoms');
  clock=Math.max(raw('host').rallyDuty.returnAtMs,raw('ally').rallyDuty.returnAtMs);
  await api.internalWarMaintenance.runRallyDeadlineBatch(w.REALM);
  assert(!raw('host').rallyDuty&&!raw('ally').rallyDuty);assert.equal((await at('observer',500)).sightings.length,0);
+ console.log('PASS 80 rally registry: assembly has no invented deadline, independent member locations, outsider isolated, member return retained by original transactions');
  console.log('PASS 78 rally assembly hidden, independent member routes, captain acceleration mirrors remote members, worker-controlled return, individual acceleration and no duplicate own route');
  // Standing allied support: only the traveling corps is observed. Receiver's immediate dismissal
  // must remove the original route even though the sender is a remote transaction participant.
@@ -148,12 +156,17 @@ const status=uid=>call(uid,'getKingdoms');
  clock+=10000;await run('member',{type:'BOOST_REINFORCEMENT',reinforcementId:support.id,phase:'OUTBOUND',item:'SPEED_5M'});
  assertGone(outbound);assertCopies(route('member','SUPPORT'));
  clock=raw('member').supportDuty.arriveAtMs;assert.equal((await at('observer',500)).sightings.length,0);
+ const stationed=(await sync('member')).derived.military.command.duties[0];
+ assert.equal(stationed.kind,'SUPPORT');assert.equal(stationed.phase,'STATIONED');assert.equal(stationed.deadlineMs,raw('member').supportDuty.stationUntilMs);
+ assert.deepEqual(stationed.position,{x:500,y:520});
+ assert.equal((await sync('host')).derived.military.command.duties.length,0);
  await run('host',{type:'DISMISS_REINFORCEMENT',reinforcementId:support.id});const supportBack=route('member','SUPPORT');assertCopies(supportBack);
  assert.equal((await at('observer',500)).sightings[0].leg,'RETURN');
  clock+=1000;await run('member',{type:'BOOST_REINFORCEMENT',reinforcementId:support.id,phase:'RETURN',item:'SPEED_5M'});
  assertGone(supportBack);const end=raw('member').supportDuty.returnAtMs;clock=end;
  await api.internalWarMaintenance.runSupportReturnBatch(w.REALM);assert(!raw('member').supportDuty);
  assert.equal((await at('observer',500)).sightings.length,0);
+ console.log('PASS 80 support registry: sender retains reserved army, host does not double-count allied troops, exact station expiry, no public appearance while stationed');
  console.log('PASS 78 support travel, immediate remote dismissal removes ghost, stationary corps hidden, receiver-triggered return, both acceleration paths and server release');
  // Existing profiles with missing index backfill on sync without changing combat reservations.
  clock+=24*3600000;d=(await run('attacker',await start())).state.cityMarch;r=route('attacker','CITY');assertCopies(r);
