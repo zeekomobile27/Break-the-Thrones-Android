@@ -18,11 +18,12 @@ import {checkWildLease,wildView,wildlife,wildlifeQuote,launchWild,resolveWild,re
 import {worldDeadline,worldDeadlineKey,checkWorldDeadline,retryWorldDeadline,WORLD_DEADLINE_BATCH,type WorldDeadline} from './worldDeadlines';
 import {expireDuty} from './landContests';
 import {AsyncLocalStorage} from 'node:async_hooks';
+import {registryCapacity,checkedRegistry,bootstrapRegistry,admitRealm,realmEntry,type RealmRegistry} from './realmRegistry';
 import {KINGDOMS,FIRST_KINGDOM,validKingdom,residenceId,residence,chooseKingdom,moveBlockers,transferResidence,detachRegional,RELOCATION_COOLDOWN,type KingdomId} from './kingdoms';
 import {exchangeCommand,exchangeAccess,checkExchangeBoard,emptyExchangeBoard,liveOffers,viewOffer,postExchange,cancelExchange,acceptExchange,dayVolume,opposite,exchangeFee,EXCHANGE_LOTS,type ExchangeBoard} from './exchange';
 import {CAMPAIGN_BASIS,palaceScore,palaceScoreParts,prizeView,type PalacePrizeContext} from './palaceCampaign';
 import {FRONTIER_TARGETS,frontierRegion,emptyFrontierPublic,checkFrontierPublic,frontierMark,reportFrontier,type FrontierContext} from './frontier';
-import {checkOccasions,checkCalendar,defaultCalendar,occasionView,checkPublic,emptyPublic,publicUpdate,publicView,windowId,type Enrollment,type Window} from './occasions';
+import {checkOccasions,checkCalendar,defaultCalendar,foundingCalendar,occasionView,checkPublic,emptyPublic,publicUpdate,publicView,windowId,type Enrollment,type Window} from './occasions';
 import {checkOccasionForecast,updateOccasionForecast,checkOccasionFinal,closeOccasionForecast,retryOccasionForecast,forecastView,checkOccasionHistory,appendOccasionHistory,OCCASION_DEADLINE_BATCH,type OccasionForecast} from './occasionForecasts';
 import {sponsoredCalendar} from './royalPatronage';
 import {validProvince,checkProvince,emptyProvince,provinceView,parseProvinceCommand,checkProvincePlayer} from './provinces';
@@ -32,7 +33,7 @@ import {realmLevel,palaceWindow,contribution} from './realm';
 import {emptyPalace,advancePalace,updatePalace,palaceView,palaceArchive,checkPalaceArchive,type PalaceLedger,type PalaceMember,type PalaceAction} from './palace';
 import {derived} from './strategy';
 import {createHash,randomUUID} from 'node:crypto';
-import {LANES,MAX_LANES_PER_TICK,MAX_MAINTENANCE_BATCH,readLane,eligibleAt,claimLane,finishLane,type Lane} from './maintenance';
+import {LANES,lanesFor,MAX_LANES_PER_TICK,MAX_MAINTENANCE_BATCH,readLane,eligibleAt,claimLane,finishLane,type Lane} from './maintenance';
 import {NOTICE_MS,newCalendarDraft,readCalendarDraft,publishCalendar,readPublication} from './contentCalendar';
 import {CHUNK_SIZE,chunkKey,tileKey,candidate,reserved,visibleNodes,visibleResource,nodeById,playerResourceSite,validCoord,type Point} from './world';
 import {checkHomeCell,sectorQuery,sectorView,SECTOR_PAGE_SIZE} from './worldSector';
@@ -77,11 +78,44 @@ export const getSessionContract=playerCall('getSessionContract',request=>{
  const uid=guard(request.auth);object(request.data,[]);const env=access(process.env);
  return {environment:env.mode,project:env.mode==='STAGE'?env.project:'demo-break-the-thrones',uid,protocolVersion:STAGE_PROTOCOL,ruleset:RULESET,serverTimeMs:Date.now()};
 });
-export const getCatalog=playerCall('getCatalog',request=>{guard(request.auth);object(request.data,[]);return strategyCatalog();});
+export const getCatalog=playerCall('getCatalog',request=>{
+ guard(request.auth);object(request.data,[]);const catalog=strategyCatalog();
+ if(access(process.env).mode!=='STAGE')return catalog;
+ return (async()=>{try{
+  const registry=registryFrom((await registryRef().get()).data(),Date.now());
+  if(registryCapacity(process.env)===null)return catalog;
+  const entries=registry?.entries??[];
+  const legacy=registry?[]:await Promise.all(KINGDOMS.map(k=>realmDoc(k.id).get()));
+  const kingdoms=registry?entries.map(({id,number,capacity})=>({id,number,capacity})):legacy.some(d=>d.exists)?KINGDOMS:[];
+  return {...catalog,kingdoms:{...catalog.kingdoms,kingdoms,dynamic:true}};
+ }catch(e){return rethrow(e);}})();
+});
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
 const realmScope=new AsyncLocalStorage<KingdomId>();
+const registryScope=new AsyncLocalStorage<RealmRegistry|null>();
+function registryRef(){return db.collection('demoRealms').doc('demo-operations').collection('configuration').doc('kingdomRegistry');}
+function fixedRealm(id:KingdomId){return KINGDOMS.find(k=>k.id===id);}
+function validRealmLedger(ledger:RealmLedger){if(![ledger.points,ledger.revision,ledger.contributors].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('KINGDOM_POPULATION_INTEGRITY');return ledger;}
+function registryFrom(raw:unknown,now:number){
+ const capacity=registryCapacity(process.env);
+ if(raw!==undefined&&capacity===null)throw Error('KINGDOM_REGISTRY_MODE');
+ return raw===undefined?null:checkedRegistry(raw,capacity!,now);
+}
+async function activeMaintenanceRealms(){
+ if(access(process.env).mode!=='STAGE')return KINGDOMS.map(k=>k.id);
+ const r=registryFrom((await registryRef().get()).data(),Date.now());
+ // Until bootstrap, old fixed kingdoms still need to be serviced if they exist.
+ if(!r&&registryCapacity(process.env)!==null){
+  const legacy=await Promise.all(KINGDOMS.map(k=>realmDoc(k.id).get()));
+  return legacy.some(d=>d.exists)?KINGDOMS.map(k=>k.id):[];
+ }
+ return r?r.entries.map(e=>e.id):KINGDOMS.map(k=>k.id);
+}
 function currentRealm(){const id=realmScope.getStore();if(!id)throw Error('KINGDOM_CONTEXT');return id;}
+async function assertWorkerRealm(realm:KingdomId){
+ if(!(await activeMaintenanceRealms()).includes(realm))throw Error('KINGDOM_REGISTRY_NOT_OPEN');
+}
 function realmDoc(id:KingdomId){return db.collection('demoRealms').doc(id);}
 function realmRef(){return realmDoc(currentRealm());}
 function personalDeadlineRef(realm:KingdomId,id:string){return realmDoc(realm).collection('personalDeadlines').doc(id);}
@@ -94,8 +128,41 @@ function memberRef(uid:string,realm=currentRealm()){return realmDoc(realm).colle
 function scopedTransaction<T>(uid:string,fn:(tx:Transaction)=>Promise<T>,allocate=false){
  return db.runTransaction(async tx=>{
   const player=await tx.get(stateRef(uid));let id=residenceId(player.exists?player.data() as State:undefined);
+  let registry:RealmRegistry|null=null,changed=false;
+  if(access(process.env).mode==='STAGE'){
+   const now=Date.now(),capacity=registryCapacity(process.env),record=await tx.get(registryRef());
+   registry=registryFrom(record.data(),now);
+   if(capacity!==null){
+    if(!registry){
+     const legacy=await Promise.all(KINGDOMS.map(k=>tx.get(realmDoc(k.id))));
+     registry=bootstrapRegistry(capacity,legacy.map(d=>({exists:d.exists,contributors:d.exists?validRealmLedger(d.data() as RealmLedger).contributors:0})));
+     changed=!!registry;
+     if(player.exists&&!allocate)throw new GameError('SYNC_REQUIRED');
+    }
+    if(allocate&&!player.exists){
+     const admission=admitRealm(registry,capacity,now),prior=registry?.entries.find(e=>e.id===admission.id);
+     const ledger=await tx.get(realmDoc(admission.id));
+     if(admission.created&&ledger.exists||!admission.created&&(ledger.exists?validRealmLedger(ledger.data() as RealmLedger).contributors:0)!==prior!.admitted)throw Error('KINGDOM_REGISTRY_LEDGER');
+     id=admission.id;registry=admission.registry;changed=true;
+    }else if(player.exists){
+     if(!registry)throw Error('KINGDOM_REGISTRY_NOT_OPEN');
+     const entry=realmEntry(registry,id);
+     {
+      const [ledger,member]=await Promise.all([tx.get(realmDoc(id)),tx.get(memberRef(uid,id))]);
+      if(!ledger.exists||!member.exists||validRealmLedger(ledger.data() as RealmLedger).contributors!==entry.admitted)throw Error('KINGDOM_REGISTRY_LEDGER');
+     }
+    }
+    if(allocate||player.exists){
+     const result=await registryScope.run(registry,()=>realmScope.run(id,()=>fn(tx)));
+     // New player and allocation are committed together, after all handler reads.
+     if(changed)tx.set(registryRef(),registry!);
+     return result;
+    }
+   }
+  }
   if(allocate&&!player.exists){const docs=await Promise.all(KINGDOMS.map(k=>tx.get(realmDoc(k.id))));id=chooseKingdom(Object.fromEntries(KINGDOMS.map((k,i)=>[k.id,docs[i].exists?(docs[i].data() as RealmLedger).contributors:0])));}
-  return realmScope.run(id,()=>fn(tx));
+  if(!fixedRealm(id))throw Error('KINGDOM_DESTINATION');
+  return registryScope.run(null,()=>realmScope.run(id,()=>fn(tx)));
  });
 }
 function readRealm(realm:DocumentSnapshot,member:DocumentSnapshot){
@@ -190,6 +257,7 @@ async function execute(uid:string,data:Record<string,unknown>){
   if(kingdomMove(action)){
    const move=await planKingdomMove(tx,uid,settled,action,now,old.revision,before);
    if(move.transfer){
+    if(move.registry)tx.set(registryRef(),move.registry);
     tx.delete(personalDeadlineRef(currentRealm(),personalDeadlineKey(uid)));
     commitRealm(tx,uid,before);
     tx.set(realmDoc(move.destination),move.plan.ledger,{merge:true});tx.create(memberRef(uid,move.destination),move.plan.member);
@@ -709,8 +777,9 @@ export const provinceAction=playerCall('provinceAction',async request=>{
 function occasionCalendarRef(){return realmRef().collection('configuration').doc('royalOccasions');}
 async function readOccasionSchedule(tx:Transaction,now:number){
  const [d,c]=await Promise.all([tx.get(occasionCalendarRef()),tx.get(royalCourtRef())]);
- const config=d.exists?checkCalendar(d.data()):null,base=config?.windows??defaultCalendar(now),patronage=c.exists?storedCourt(c.data()).patronage:undefined;
- return {revision:config?.revision??0,windows:sponsoredCalendar(base,patronage,now),patronage:patronage&&now<patronage.window.endAtMs?patronage:null};
+ const registry=registryScope.getStore(),foundation=registry?realmEntry(registry,currentRealm()).openedAtMs:null;
+ const config=d.exists?checkCalendar(d.data()):null,base=config?.windows??(foundation===null?defaultCalendar(now):foundingCalendar(foundation,now)),patronage=c.exists?storedCourt(c.data()).patronage:undefined;
+ return {revision:config?.revision??0,openedAtMs:foundation,calendarOrigin:config?'PUBLISHED':foundation===null?'LEGACY':'FOUNDING',windows:sponsoredCalendar(base,patronage,now),patronage:patronage&&now<patronage.window.endAtMs?patronage:null};
 }
 async function readOccasionCalendar(tx:Transaction,now:number){return (await readOccasionSchedule(tx,now)).windows;}
 function occasionCommand(a:Action){return a.type==='ENROLL_OCCASION'||a.type==='REPORT_OCCASION';}
@@ -739,7 +808,7 @@ export const getRoyalEvents=playerCall('getRoyalEvents',async request=>{
   if(own){const p=aggregate.find(p=>p.id===own.id)!;publicUpdate(p?{window:p.window,participants:p.participants,tiers:p.tiers,revision:p.revision}:emptyPublic(own),ownMark?.exists?ownMark.data():undefined,own);}
   const forecasts=(await Promise.all(windows.map(w=>readOccasionForecastView(tx,w,now)))).filter(x=>x!==null);
   const finalHistory=checkOccasionHistory((await tx.get(occasionHistoryRef())).data(),currentRealm()).events;
-  return {playerRevision:old.revision,serverTimeMs:now,...occasionView(withRealm(s,plan.ledger.points),now,calendar),calendarRevision:schedule.revision,calendarNoticeMs:NOTICE_MS,calendarCoverageUntilMs:calendar.length?Math.max(...calendar.map(w=>w.endAtMs)):null,patronage:schedule.patronage,forecasts,finalHistory,aggregate,recorded:ownMark?.exists?ownMark.data()!.achieved:null};
+  return {playerRevision:old.revision,serverTimeMs:now,...occasionView(withRealm(s,plan.ledger.points),now,calendar),calendarRevision:schedule.revision,calendarOrigin:schedule.calendarOrigin,openedAtMs:schedule.openedAtMs,calendarNoticeMs:NOTICE_MS,calendarCoverageUntilMs:calendar.length?Math.max(...calendar.map(w=>w.endAtMs)):null,patronage:schedule.patronage,forecasts,finalHistory,aggregate,recorded:ownMark?.exists?ownMark.data()!.achieved:null};
  });}catch(e){return rethrow(e);}
 });
 
@@ -976,14 +1045,19 @@ async function planKingdomMove(tx:Transaction,uid:string,settled:State,a:Action,
  const ctx=await mobilityContext(tx,uid,state,now,before.ledger),blockers=moveBlockers(state,ctx.member,ctx.palaceEnrolled,now,transfer?'TRANSFER':'RELOCATE');
  if(blockers.length)throw new GameError(blockers[0]);
  const h=state.home!,source=cityCell(h);checkHomeCell(h,(await tx.get(source)).data());
+ let registry:RealmRegistry|null=null;
  let destination=prior.id,plan=before,archive:ReturnType<typeof detachRegional>|null=null,point:{x:number;y:number}|undefined;
  if(transfer){
   if(!validKingdom(a.destination)||a.destination===prior.id)throw Error('KINGDOM_DESTINATION');
   destination=a.destination;
+  const catalog=registryScope.getStore(),entry=catalog?realmEntry(catalog,destination):fixedRealm(destination);
+  if(!entry)throw Error('KINGDOM_DESTINATION');
   const [d,m]=await Promise.all([tx.get(realmDoc(destination)),tx.get(memberRef(uid,destination))]);
   const ledger=d.exists?d.data() as RealmLedger:emptyRealm();
   if(m.exists)throw Error('KINGDOM_ALREADY_REGISTERED');
-  if(![ledger.points,ledger.revision,ledger.contributors].every(n=>Number.isSafeInteger(n)&&n>=0)||ledger.contributors>=KINGDOMS.find(k=>k.id===destination)!.capacity)throw Error('KINGDOM_CAPACITY');
+  validRealmLedger(ledger);
+  if(catalog){if(ledger.contributors!==realmEntry(catalog,destination).admitted)throw Error('KINGDOM_REGISTRY_LEDGER');registry=admitRealm(catalog,catalog.capacity,now,destination).registry;}
+  else if(ledger.contributors>=entry.capacity)throw Error('KINGDOM_CAPACITY');
   const seed=createHash('sha256').update(uid+':'+destination).digest().readUInt32BE(0);
   for(let i=0;i<32;i++){const p=candidate(seed,i);if(!protectedLand(p.x,p.y)&&!(await tx.get(cityCell(p,destination))).exists&&!await hasPlot(tx,p,destination)){point=p;break;}}
   if(!point)throw Error('KINGDOM_ALLOCATION_BUSY');
@@ -1000,16 +1074,19 @@ async function planKingdomMove(tx:Transaction,uid:string,settled:State,a:Action,
  assertPlayerIntegrity(state);
  const sourceOwner=cityOwnerRef(h),targetOwner=cityOwnerRef(point,destination),[aOwner,bOwner]=await Promise.all([tx.get(sourceOwner),tx.get(targetOwner)]);
  if(aOwner.exists&&readCityOwner(aOwner)!==uid||bOwner.exists)throw Error('MARCH_OWNER_INTEGRITY');
- return {state,source,target:cityCell(point,destination),sourceOwner,targetOwner,destination,transfer,archive,plan};
+ return {state,source,target:cityCell(point,destination),sourceOwner,targetOwner,destination,transfer,archive,plan,registry};
 }
 export const getKingdoms=playerCall('getKingdoms',async request=>{
  const uid=guard(request.auth);object(request.data,[]);
  try{return await scopedTransaction(uid,async tx=>{
   const doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),state=settle(old,now),r=residence(state,now);
-  const entries=await Promise.all(KINGDOMS.map(k=>tx.get(realmDoc(k.id))));
-  const list=KINGDOMS.map((k,i)=>{const ledger=entries[i].exists?entries[i].data() as RealmLedger:emptyRealm();if(![ledger.points,ledger.revision,ledger.contributors].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('KINGDOM_POPULATION_INTEGRITY');return {...k,registered:ledger.contributors,level:realmLevel(ledger.points),available:ledger.contributors<k.capacity};});
-  const current=entries[KINGDOMS.findIndex(k=>k.id===r.id)],ctx=await mobilityContext(tx,uid,state,now,current.exists?current.data() as RealmLedger:emptyRealm());
+  const registry=registryScope.getStore(),kingdoms=registry?.entries??KINGDOMS;
+  const entries=await Promise.all(kingdoms.map(k=>tx.get(realmDoc(k.id))));
+  const list=kingdoms.map((k,i)=>{const ledger=validRealmLedger(entries[i].exists?entries[i].data() as RealmLedger:emptyRealm()),entry=registry?realmEntry(registry,k.id):null;
+   if(entry&&entry.admitted!==ledger.contributors)throw Error('KINGDOM_REGISTRY_LEDGER');
+   return {id:k.id,number:k.number,capacity:k.capacity,registered:ledger.contributors,level:realmLevel(ledger.points),available:ledger.contributors<k.capacity,openedAtMs:entry?.openedAtMs??null,ageMs:entry?.openedAtMs==null?null:now-entry.openedAtMs,origin:entry?.origin??'LEGACY'};});
+  const current=entries[kingdoms.findIndex(k=>k.id===r.id)],ctx=await mobilityContext(tx,uid,state,now,current.exists?current.data() as RealmLedger:emptyRealm());
   return {realm:r.id,serverTimeMs:now,playerRevision:old.revision,home:state.home??null,castle:state.buildings.CASTLE,freeStatus:r.freeUsed?'USED':state.buildings.CASTLE<5?'LOCKED':state.buildings.CASTLE===5?'AVAILABLE':'EXPIRED',transferBlockers:moveBlockers(state,ctx.member,ctx.palaceEnrolled,now,'TRANSFER'),relocateBlockers:moveBlockers(state,ctx.member,ctx.palaceEnrolled,now,'RELOCATE'),relocateNextAtMs:r.lastRelocateAtMs===null?null:r.lastRelocateAtMs+RELOCATION_COOLDOWN,paidTransferEnabled:false,kingdoms:list};
  });}catch(e){return rethrow(e);}
 });
@@ -1746,6 +1823,7 @@ export const getAllianceRally=playerCall('getAllianceRally',async request=>{
 async function runCityDeadlineBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
  workerGuard();
  if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>MARCH_DEADLINE_BATCH)throw Error('MARCH_DEADLINE_INVALID_BATCH');
+ await assertWorkerRealm(realm);
  const now=Date.now();
  const [active,delayed]=await Promise.all([
   realmDoc(realm).collection('cityMarchDeadlines').orderBy('dueAtMs').limit(limit).get(),
@@ -1818,6 +1896,7 @@ export const internalCityMaintenance={runCityDeadlineBatch};
 async function runRallyDeadlineBatch(realm:KingdomId,limit=RALLY_DEADLINE_BATCH){
  workerGuard();
  if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>RALLY_DEADLINE_BATCH)throw Error('RALLY_DEADLINE_INVALID_BATCH');
+ await assertWorkerRealm(realm);
  const now=Date.now();
  const page=await realmDoc(realm).collection('rallyDeadlines').orderBy('runAtMs').limit(limit).get();
  const result={examined:0,assemblies:0,arrivals:0,returns:0,skipped:0,failed:0,deferred:0,quarantined:0};
@@ -1886,6 +1965,7 @@ function checkSupportReturnTask(raw:unknown,id:string,realm:KingdomId){
 async function runSupportReturnBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
  workerGuard();
  if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>MARCH_DEADLINE_BATCH)throw Error('SUPPORT_DEADLINE_INVALID_BATCH');
+ await assertWorkerRealm(realm);
  const now=Date.now(),page=await realmDoc(realm).collection('reinforcementReturns').orderBy('runAtMs').limit(limit).get(),result={examined:0,returns:0,stationTransitions:0,skipped:0,failed:0,deferred:0,quarantined:0};
  for(const item of page.docs){
   const original=item.data();if(typeof original?.runAtMs==='number'&&original.runAtMs>now)break;result.examined++;
@@ -1932,6 +2012,7 @@ async function runSupportReturnBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH)
 async function runWarDeadlineBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
  workerGuard();
  if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>Math.min(MARCH_DEADLINE_BATCH,RALLY_DEADLINE_BATCH))throw Error('MARCH_DEADLINE_INVALID_BATCH');
+ await assertWorkerRealm(realm);
  const city=await runCityDeadlineBatch(realm,limit),rally=await runRallyDeadlineBatch(realm,limit);
  const support=await runSupportReturnBatch(realm,limit);return {city,rally,support};
 }
@@ -1998,6 +2079,7 @@ async function processWorldDeadline(tx:Transaction,t:WorldDeadline,now:number){
 async function runWorldDeadlineBatch(realm:KingdomId,limit=WORLD_DEADLINE_BATCH){
  workerGuard();
  if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>WORLD_DEADLINE_BATCH)throw Error('WORLD_DEADLINE_INVALID_BATCH');
+ await assertWorkerRealm(realm);
  const now=Date.now(),page=await realmDoc(realm).collection('worldDeadlines').orderBy('runAtMs').limit(limit).get();
  const result={examined:0,wildlife:0,contests:0,returns:0,skipped:0,failed:0,deferred:0,quarantined:0};
  for(const item of page.docs){
@@ -2032,6 +2114,7 @@ export const internalWorldMaintenance={runWorldDeadlineBatch};
 async function runPersonalDeadlineBatch(realm:KingdomId,limit=PERSONAL_DEADLINE_BATCH){
  workerGuard();
  if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>PERSONAL_DEADLINE_BATCH)throw Error('PERSONAL_DEADLINE_INVALID_BATCH');
+ await assertWorkerRealm(realm);
  const now=Date.now(),page=await realmDoc(realm).collection('personalDeadlines').orderBy('runAtMs').limit(limit).get();
  const counts={examined:0,settled:0,completedJobs:0,rebased:0,skipped:0,failed:0,deferred:0,quarantined:0};
  for(const row of page.docs){
@@ -2104,7 +2187,7 @@ export const internalPersonalMaintenance={runPersonalDeadlineBatch,backfillPerso
 async function runRealmMaintenanceCycle(limit=WORLD_DEADLINE_BATCH){
  workerGuard();
  if(!Number.isSafeInteger(limit)||limit<1||limit>WORLD_DEADLINE_BATCH)throw Error('WORLD_DEADLINE_INVALID_BATCH');
- const realms=[];for(const k of KINGDOMS){
+ const realms=[];for(const id of await activeMaintenanceRealms()){const k={id};
   const failures:{worker:string;reason:string}[]=[];
   async function attempt<T>(worker:string,run:()=>Promise<T>){
    try{return await run();}catch(e){const reason=e instanceof Error?e.message.slice(0,160):'UNKNOWN';failures.push({worker,reason});console.error('REALM_MAINTENANCE_FAILED',k.id,worker,reason);return null;}
@@ -2141,6 +2224,7 @@ async function readOccasionForecastView(tx:Transaction,w:Window,now:number){
 async function runGovernanceDeadlineBatch(realm:KingdomId,limit=OCCASION_DEADLINE_BATCH){
  workerGuard();
  if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>OCCASION_DEADLINE_BATCH)throw Error('OCCASION_FORECAST_INVALID_BATCH');
+ await assertWorkerRealm(realm);
  const now=Date.now(),result={palaceClosed:0,reignsStarted:0,reignsExpired:0,palaceFailed:0,examined:0,occasionsClosed:0,skipped:0,failed:0,deferred:0,quarantined:0};
  try{
   const state=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
@@ -2385,14 +2469,14 @@ async function runMaintenanceTick(maxLanes=MAX_LANES_PER_TICK,batch=MAX_MAINTENA
 }
 type SchedulerFence={slot:number;epoch:number;token:string};
 function schedulerRef(){return db.collection('demoRealms').doc('demo-operations').collection('scheduler').doc('stageMaintenance');}
-async function maintenanceTick(maxLanes:number,batch:number,exclude:ReadonlySet<string>=new Set(),fence?:SchedulerFence){
+async function maintenanceTick(maxLanes:number,batch:number,exclude:ReadonlySet<string>=new Set(),fence?:SchedulerFence,lanes:readonly Lane[]=LANES){
  if(!Number.isSafeInteger(maxLanes)||maxLanes<1||maxLanes>MAX_LANES_PER_TICK||!Number.isSafeInteger(batch)||batch<1||batch>MAX_MAINTENANCE_BATCH)throw Error('MAINTENANCE_INVALID_LIMIT');
  const token=randomUUID();
  const selected=await db.runTransaction(async tx=>{
   const state=fence?readScheduler((await tx.get(schedulerRef())).data()):null;
-  const docs=await Promise.all(LANES.map(l=>tx.get(laneRef(l)))),now=Date.now();
+  const docs=await Promise.all(lanes.map(l=>tx.get(laneRef(l)))),now=Date.now();
   if(fence&&(!schedulerProject(process.env)||!ownsScheduler(state,fence.slot,fence.epoch,fence.token,now)))throw Error('STAGE_SCHEDULER_LEASE_LOST');
-  const invalid:string[]=[],valid=LANES.flatMap((lane,i)=>{
+  const invalid:string[]=[],valid=lanes.flatMap((lane,i)=>{
    try{return [{lane,state:readLane(lane,docs[i].data())}];}catch{invalid.push(lane.id);return [];}
   });
   const due=valid.filter(x=>!exclude.has(x.lane.id)&&eligibleAt(x.state)<=now).sort((a,b)=>eligibleAt(a.state)-eligibleAt(b.state)||a.lane.id.localeCompare(b.lane.id));
@@ -2433,6 +2517,7 @@ export const internalScheduledMaintenance={runMaintenanceTick,maintenanceHealth}
 async function runStageScheduled(event:{jobName?:unknown;scheduleTime?:unknown}){
  const project=schedulerProject(process.env);if(!project)throw Error('STAGE_SCHEDULER_DISABLED');
  const token=randomUUID(),slot=eventSlot(project,event,Date.now()),ref=schedulerRef();
+ const lanes=lanesFor(await activeMaintenanceRealms());
  const claimed=await db.runTransaction(async tx=>{
   const now=Date.now(),prior=readScheduler((await tx.get(ref)).data()),next=claimScheduler(prior,slot,token,now);
   if(next)tx.set(ref,next);return next;
@@ -2443,7 +2528,7 @@ async function runStageScheduled(event:{jobName?:unknown;scheduleTime?:unknown})
  try{
   for(let wave=0;wave<SCHEDULER_MAX_WAVES;wave++){
    if(Date.now()-claimed.startedAtMs>=SCHEDULER_SOFT_MS){summary.cutoff=true;break;}
-   const tick=await maintenanceTick(MAX_LANES_PER_TICK,SCHEDULER_BATCH,seen,fence);
+   const tick=await maintenanceTick(MAX_LANES_PER_TICK,SCHEDULER_BATCH,seen,fence,lanes);
    summary.waves++;
    for(const id of tick.invalid)invalid.add(id);
    summary.remainingDue=tick.remainingDue;
@@ -2456,9 +2541,9 @@ async function runStageScheduled(event:{jobName?:unknown;scheduleTime?:unknown})
    if(tick.remainingDue===0)break;
   }
   // Health includes lanes left in backoff or with a previous lease, even when not selected this minute.
-  const health=await Promise.all(LANES.map(l=>laneRef(l).get())),observedAt=Date.now();
+  const health=await Promise.all(lanes.map(l=>laneRef(l).get())),observedAt=Date.now();
   summary.remainingDue=0;
-  for(const [i,lane] of LANES.entries()){
+  for(const [i,lane] of lanes.entries()){
    try{
     const state=readLane(lane,health[i].data());
     if(state.lastFailure)summary.degraded++;
@@ -2486,7 +2571,7 @@ export const getStageStatus=playerCall('getStageStatus',async request=>{
  const enabled=!!schedulerProject(process.env);
  return schedulerView(enabled,enabled?(await schedulerRef().get()).data():undefined,Date.now());
 });
-export const internalStageOperations={async runMaintenanceTick(maxLanes=MAX_LANES_PER_TICK,batch=MAX_MAINTENANCE_BATCH){if(access(process.env).mode!=='STAGE')throw Error('STAGE_ONLY');return maintenanceTick(maxLanes,batch);},runStageScheduled};
+export const internalStageOperations={async runMaintenanceTick(maxLanes=MAX_LANES_PER_TICK,batch=MAX_MAINTENANCE_BATCH){if(access(process.env).mode!=='STAGE')throw Error('STAGE_ONLY');return maintenanceTick(maxLanes,batch,new Set(),undefined,lanesFor(await activeMaintenanceRealms()));},runStageScheduled};
 // Only the isolated explicitly enabled deployment discovers a scheduler trigger.
 // Dynamic require keeps the local council runtime and previous emulators isolated.
 export const stageMaintenance=schedulerProject(process.env)?
@@ -2502,7 +2587,7 @@ function calendarDraftRef(realm:KingdomId,id:string){return realmDoc(realm).coll
 function calendarPublicationRef(realm:KingdomId,id:string){return realmDoc(realm).collection('calendarPublications').doc(id);}
 function calendarRefFor(realm:KingdomId){return realmDoc(realm).collection('configuration').doc('royalOccasions');}
 function contentIdentity(realm:unknown,id:unknown):asserts realm is KingdomId{
- if(!validKingdom(realm)||!campaignId(id))throw Error('CONTENT_INVALID_DRAFT');
+ if(!validKingdom(realm)||!fixedRealm(realm)||!campaignId(id))throw Error('CONTENT_INVALID_DRAFT');
 }
 async function draftCalendar(actor:string,realm:KingdomId,id:string,expected:number,requested:unknown){
  calendarAdminGuard(actor,'ISSUER');contentIdentity(realm,id);

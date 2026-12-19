@@ -53,6 +53,12 @@ export function defaultCalendar(now:number):Window[]{
  const cycle=Math.floor(now/CYCLE);
  return Array.from({length:5},(_,i)=>cycle+i-1).filter(i=>i>=0).map(i=>({template:OCCASIONS[i%OCCASIONS.length].id,startAtMs:i*CYCLE,endAtMs:i*CYCLE+DURATION}));
 }
+/** Each newly founded realm starts at cycle zero, regardless of global calendar age. */
+export function foundingCalendar(openedAtMs:number,now:number):Window[]{
+ if(!int(openedAtMs,0,now)||!int(now,0,Number.MAX_SAFE_INTEGER-5*CYCLE))return fail('INVALID_TIME');
+ const cycle=Math.floor((now-openedAtMs)/CYCLE);
+ return Array.from({length:5},(_,i)=>cycle+i-1).filter(i=>i>=0).map(i=>({template:OCCASIONS[i%OCCASIONS.length].id,startAtMs:openedAtMs+i*CYCLE,endAtMs:openedAtMs+i*CYCLE+DURATION}));
+}
 const reached=(t:Template,p:Progress)=>t.stages.filter(s=>Object.entries(s.requires).every(([k,v])=>(p[k as Counter]??0)>=v)).length;
 function checkEnrollment(x:unknown):Enrollment{
  if(!exact(x,['template','startAtMs','endAtMs','id','joinedAtMs','progress','achieved']))return fail('OCCASION_INTEGRITY');

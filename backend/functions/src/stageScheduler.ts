@@ -1,6 +1,6 @@
 // Persistent scheduler coordination, not game state. Lane transactions own all game changes.
 import {access,type Env} from './stageAccess';
-import {LANES,MAX_LANES_PER_TICK,MAX_MAINTENANCE_BATCH} from './maintenance';
+import {LANES,MAX_REGISTRY_LANES,MAX_LANES_PER_TICK,MAX_MAINTENANCE_BATCH} from './maintenance';
 export const SCHEDULER_REGION='us-central1',SCHEDULER_NAME='stageMaintenance';
 export const SCHEDULER_INTERVAL_MS=60_000,SCHEDULER_LEASE_MS=180_000,SCHEDULER_SOFT_MS=45_000,SCHEDULER_STALE_MS=180_000;
 export const SCHEDULER_MAX_WAVES=Math.ceil(LANES.length/MAX_LANES_PER_TICK);
@@ -27,7 +27,7 @@ export function checkSummary(raw:unknown):ScheduleSummary{
  const r=raw as ScheduleSummary;
  if(!exact(r,['waves','attempted','succeeded','failed','invalid','degraded','leased','saturated','remainingDue','examined','cutoff'])||
   !['waves','attempted','succeeded','failed','invalid','degraded','leased','saturated','remainingDue','examined'].every(k=>int(r[k as keyof ScheduleSummary]))||
-  r.waves>SCHEDULER_MAX_WAVES||r.attempted>LANES.length||r.attempted>r.waves*MAX_LANES_PER_TICK||r.succeeded+r.failed!==r.attempted||r.saturated>r.attempted||r.invalid>LANES.length||r.degraded>LANES.length||r.leased>LANES.length||r.remainingDue>LANES.length||r.examined>10000||typeof r.cutoff!=='boolean')return fail();
+  r.waves>SCHEDULER_MAX_WAVES||r.attempted>SCHEDULER_MAX_WAVES*MAX_LANES_PER_TICK||r.attempted>r.waves*MAX_LANES_PER_TICK||r.succeeded+r.failed!==r.attempted||r.saturated>r.attempted||r.invalid>MAX_REGISTRY_LANES||r.degraded>MAX_REGISTRY_LANES||r.leased>MAX_REGISTRY_LANES||r.remainingDue>MAX_REGISTRY_LANES||r.examined>10000||typeof r.cutoff!=='boolean')return fail();
  return r;
 }
 export function readScheduler(raw:unknown):SchedulerState|null{

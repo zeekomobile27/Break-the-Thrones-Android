@@ -2,8 +2,10 @@
 import type {State} from './engine';
 export const KINGDOMS=[{id:'demo-realm-1',number:1,capacity:500},{id:'demo-realm-2',number:2,capacity:500},{id:'demo-realm-3',number:3,capacity:500}] as const;
 export const FIRST_KINGDOM=KINGDOMS[0].id;
-export type KingdomId=typeof KINGDOMS[number]['id'];
-export const validKingdom=(v:unknown):v is KingdomId=>KINGDOMS.some(k=>k.id===v);
+export const MAX_KINGDOMS=32;
+export type KingdomId=`demo-realm-${number}`;
+// Syntax only; shared operations separately check that the registry contains the realm.
+export const validKingdom=(v:unknown):v is KingdomId=>typeof v==='string'&&/^demo-realm-[1-9][0-9]?$/.test(v)&&Number(v.slice(11))<=MAX_KINGDOMS;
 export const FREE_TRANSFER_LEVEL=5,RELOCATION_COOLDOWN=86400000;
 export type KingdomResidence={id:KingdomId;freeUsed:boolean;assignedAtMs:number;lastTransferAtMs:number|null;lastRelocateAtMs:number|null};
 const int=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0;

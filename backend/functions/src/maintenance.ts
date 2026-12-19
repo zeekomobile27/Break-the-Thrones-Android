@@ -1,10 +1,12 @@
 // Persistent scheduling metadata only; domain workers retain their own transactional idempotency.
-import {KINGDOMS,type KingdomId} from './kingdoms';
+import {KINGDOMS,MAX_KINGDOMS,type KingdomId} from './kingdoms';
 export const LEASE_MS=10*60_000,MAX_LANES_PER_TICK=4,MAX_MAINTENANCE_BATCH=8;
 export const WORKERS=['CITY','RALLY','SUPPORT','WORLD','GOVERNANCE','PERSONAL'] as const;
 export type Worker=typeof WORKERS[number]|'COMPENSATION';
 export type Lane={id:string;realm:KingdomId|null;worker:Worker};
-export const LANES:readonly Lane[]=[...KINGDOMS.flatMap(k=>WORKERS.map(worker=>({id:k.id+'-'+worker,realm:k.id,worker}))),{id:'global-COMPENSATION',realm:null,worker:'COMPENSATION'}];
+export const lanesFor=(ids:readonly KingdomId[]):readonly Lane[]=>[...ids.flatMap(id=>WORKERS.map(worker=>({id:id+'-'+worker,realm:id,worker}))),{id:'global-COMPENSATION',realm:null,worker:'COMPENSATION'}];
+export const LANES=lanesFor(KINGDOMS.map(k=>k.id));
+export const MAX_REGISTRY_LANES=MAX_KINGDOMS*WORKERS.length+1;
 type Lease={token:string;untilMs:number};
 export type LaneState={version:1;id:string;epoch:number;lease:Lease|null;nextAtMs:number;lastStartAtMs:number|null;lastFinishAtMs:number|null;lastSuccessAtMs:number|null;failures:number;recoveries:number;lastFailure:string|null;lastCounts:Record<string,number>|null};
 const fail=():never=>{throw Error('MAINTENANCE_STATE_INTEGRITY');};
