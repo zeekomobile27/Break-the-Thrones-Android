@@ -68,6 +68,36 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
         val deadline=if (item.isNull("nextAtMs")) null else item.getLong("nextAtMs")
         return WildlifeMark(item.getInt("x"),item.getInt("y"),item.getString("type"),item.getInt("level"),phase,deadline,item.getLong("revision"))
     }
+    val fieldMissions:List<WorldFieldMission> = run {
+        val a=json.optJSONArray("fieldMissions")
+        require(a!=null || !json.has("fieldMissions"))
+        if(a==null)emptyList() else {
+            require(a.length()<=3)
+            fun point(v:JSONObject):WorldPoint {
+                require(v.length()==2 && v.has("x") && v.has("y"))
+                val x=v.getDouble("x");val y=v.getDouble("y")
+                require(x in 0.0..999.0 && y in 0.0..999.0 && x==x.toInt().toDouble() && y==y.toInt().toDouble())
+                return WorldPoint(x.toFloat(),y.toFloat())
+            }
+            (0 until a.length()).map { i->
+                val v=a.getJSONObject(i)
+                require(v.length()==12 && v.has("arrivesAtMs") && v.has("returnAtMs"))
+                fun integer(key:String):Long{
+                    val raw=v.get(key);require(raw is Number)
+                    val n=raw.toDouble();require(n in 0.0..9_007_199_254_740_991.0 && n==raw.toLong().toDouble())
+                    return raw.toLong()
+                }
+                fun optionalTime(key:String)=if(v.isNull(key))null else integer(key)
+                val slot=integer("slot");require(slot in 1L..3L)
+                WorldFieldMission(v.getString("id"),FieldMissionKind.valueOf(v.getString("kind")),point(v.getJSONObject("from")),
+                    point(v.getJSONObject("target")),slot.toInt(),integer("unitCount"),v.getString("troopKind"),
+                    integer("startsAtMs"),optionalTime("arrivesAtMs"),integer("workEndsAtMs"),optionalTime("returnAtMs"),integer("visibleUntilMs"))
+            }.also { missions->
+                require(missions.all{it.from==home && it.startsAtMs<=json.getLong("serverTimeMs")})
+                require(missions.map{it.id}.distinct().size==missions.size && missions.map{it.kind}.distinct().size==missions.size && missions.map{it.slot}.distinct().size==missions.size)
+            }
+        }
+    }
     val traffic=json.optJSONObject("traffic")?.let{ObservedTrafficSnapshot(it,bounds)}
     val revision = json.getLong("playerRevision")
     fun now(): Long = json.getLong("serverTimeMs") + (SystemClock.elapsedRealtime() - receivedAt).coerceAtLeast(0L)
@@ -164,6 +194,7 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
                     CityMarchMark(WorldPoint(from.getInt("x").toFloat(),from.getInt("y").toFloat()),WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()),support.getLong("departAtMs"),arrival,support.optLong("returnStartedAtMs",arrival).takeIf{back!=null},back,false,support.optInt("slot"),movement?.optLong("atMs"),movement?.optInt("progressPpm"),support=true,stationed=support.optString("phase")=="STATIONED",unitCount=details?.first,troopKind=details?.second)
                 } else null
                 setCityMarches(cityMarks+listOfNotNull(rallyMark,supportMark))
+                setFieldMissions(fieldMissions)
                 setObservedMarches(traffic?.let{it.marks(it.observedAt)} ?: emptyList())
 
                 onGroundClick(onGround)

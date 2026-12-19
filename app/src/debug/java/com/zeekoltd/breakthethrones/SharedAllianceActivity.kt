@@ -2492,7 +2492,11 @@ class SharedAllianceActivity : AppCompatActivity() {
             "LEVEL" to t("مستوى","Lv"),"HAZM" to t("حزمة","Pack"),"AWAITING" to t("بانتظار التحديث","Awaiting update"),
             "RESPAWNING" to t("تجدد","Respawning"),"ENGAGED" to t("مشغول","Engaged"),"STATIONED" to t("متمركز","Stationed"),
             "INFANTRY" to t("مشاة","Infantry"),"CAVALRY" to t("فرسان","Cavalry"),"ARCHER" to t("رماة","Archers"),
-            "SIEGE" to t("حصار","Siege"),"MIXED" to t("مختلط","Mixed")),
+            "SIEGE" to t("حصار","Siege"),"MIXED" to t("مختلط","Mixed"),
+            "FRONTIER" to t("مهمة إقليمية","Provincial mission"),"WILDLIFE" to t("صيد","Hunt"),
+            "CONTEST_RESERVE" to t("منافسة أرض","Land contest"),"OUTBOUND" to t("ذهاب","Outbound"),
+            "WORKING" to t("تنفيذ","Working"),"RETURNING" to t("عودة","Returning"),
+            "RESERVED" to t("محجوز","Reserved")),
             {tab=4;render()},{x,y->openWorldTile(x,y)}){id->
             if(id.startsWith("castle:")){
                 val p=id.removePrefix("castle:").split("_");if(p.size==2)openWorldTile(p[0].toInt(),p[1].toInt())
@@ -2503,6 +2507,13 @@ class SharedAllianceActivity : AppCompatActivity() {
         map.setProvinceBorders(worldProvinceBorders)
         map.contentDescription=t("خريطة القطاع التاريخية","Historical sector map")
         map.onMarchClick{tab=4;workSection=3;armySection=6;render()}
+        fun openFieldMission(m:WorldFieldMission){
+            if(m.kind==FieldMissionKind.FRONTIER){
+                frontierRegion=(m.target.y.toInt()/250)*4+m.target.x.toInt()/250;tab=4;workSection=7;refresh()
+            }else openWorldTile(m.target.x.toInt(),m.target.y.toInt())
+        }
+        map.onFieldMarchClick{id->current.fieldMissions.firstOrNull{it.id==id}?.let(::openFieldMission)}
+
         map.onObservedMarchClick{
             AlertDialog.Builder(this).setTitle(t("رصد ميداني","Field sighting"))
                 .setMessage(t("فيلق في القطاع من آخر رصد للخادم. لا توجد معلومات عن قواته أو قائده؛ هذا الرصد ليس أمرًا عسكريًا.","A corps sighted in the sector by the server. Its troops and commander are private; a sighting is not a military command."))
@@ -2589,6 +2600,51 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(mapTools,t("موقعي","Home")){locate(current.home)}
         button(mapTools,t("إحداثيات","Coordinates")){coordinates()}
         line(body,t("المس الأرض للاستعلام عن موقعها. وضع تحديد الأرض يتجاوز الأصول المرئية لتحديد الإحداثي الدقيق.","Tap the ground for tile options. Land selection bypasses sprites and selects exact coordinates."))
+        if(current.fieldMissions.isNotEmpty()){
+            line(body,t("مهامي الميدانية","My field missions"),true)
+            for(m in current.fieldMissions){
+                val missionName=when(m.kind){
+                    FieldMissionKind.FRONTIER->t("مهمة إقليمية","Provincial mission")
+                    FieldMissionKind.WILDLIFE->t("صيد","Hunt")
+                    FieldMissionKind.CONTEST->t("تشكيل محجوز للمنافسة","Formation reserved for contest")
+                }
+                val image=when(m.troopKind){
+                    "INFANTRY"->R.drawable.btt_world_infantry_s_0
+                    "CAVALRY"->R.drawable.btt_world_cavalry_s_0
+                    "ARCHER"->R.drawable.btt_world_archer_s_0
+                    else->R.drawable.btt_world_corps_s
+                }
+                val c=card(body,missionName,image,coordinateText(m.target.x.toInt(),m.target.y.toInt()))
+                line(c,t("الفيلق","Corps")+" "+m.slot+" • "+t("الجنود","Troops")+" "+m.unitCount)
+                val status=label("",13f,true)
+                c.addView(status)
+                // Phase transitions follow the same clock as the sprites; no command is sent by a timer.
+                val updateStatus=object:Runnable{
+                    override fun run(){
+                    if(!status.isAttachedToWindow || world!==current || !live)return
+                    val now=current.now()
+                    val phase=when(m.phase(now)){
+                        FieldMissionPhase.OUTBOUND->t("ذهاب","Outbound")
+                        FieldMissionPhase.WORKING->t("تنفيذ المهمة","Working")
+                        FieldMissionPhase.RETURNING->t("عودة","Returning")
+                        FieldMissionPhase.RESERVED->t("محجوز حتى النتيجة","Reserved until result")
+                        FieldMissionPhase.AWAITING->t("بانتظار الإنهاء","Awaiting completion")
+                        FieldMissionPhase.EXPIRED->t("بانتظار تحديث الخادم","Awaiting server update")
+                    }
+                    status.text=phase+(if(now<m.deadline(now))" • "+duration(m.deadline(now)-now) else "")
+                    if(m.phase(now)!=FieldMissionPhase.EXPIRED)status.postDelayed(this,1000L)
+                    }
+                }
+                status.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener{
+                    override fun onViewAttachedToWindow(v:View){status.removeCallbacks(updateStatus);updateStatus.run()}
+                    override fun onViewDetachedFromWindow(v:View){status.removeCallbacks(updateStatus)}
+                })
+                if(status.isAttachedToWindow)updateStatus.run()
+                val controls=row(c)
+                button(controls,t("تحديد الموقع","Locate")){locate(m.position(current.now()))}
+                button(controls,t("إدارة المهمة","Manage mission")){openFieldMission(m)}
+            }
+        }
         val plots=current.objects("territory")
         if(plots.isNotEmpty()){
             val counts=plots.groupingBy{it.getString("tag")}.eachCount()
