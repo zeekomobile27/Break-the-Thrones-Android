@@ -199,7 +199,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
         findViewById<View>(R.id.layoutTavernClick).safeClick { if (uiReady) showRoyalMail() }
         findViewById<View>(R.id.layoutWeeklyQuestsClick).safeClick { if (uiReady) showWeekly() }
         findViewById<TextView>(R.id.strategyBanner).text = cityRoute?.let {
-            if (it.external) tr("مدينة مشتركة تجريبية • ${it.slot}", "Shared test city • ${it.slot}")
+            if (BuildConfig.BTT_STAGE_PREVIEW) tr("مدينة اختبار الخادم", "Server staging city")
+            else if (it.external) tr("مدينة مشتركة تجريبية • ${it.slot}", "Shared test city • ${it.slot}")
             else tr("مدينة المملكة • تدريب محلي ${it.slot}", "Kingdom city • local practice ${it.slot}")
         } ?: tr("مجلس المملكة • معاينة محلية", "Kingdom council • offline preview")
         findViewById<View>(R.id.layoutVipClick).safeClick { if (uiReady) showVip() }
@@ -367,7 +368,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val s = state.state
         cityRoute?.let { route ->
             val realm = s.optJSONObject("home")?.optString("realm").orEmpty().substringAfterLast('-')
-            val label = if (route.external) tr("اختبار مشترك", "Shared test") else tr("تدريب محلي", "Local practice")
+            val label = if (BuildConfig.BTT_STAGE_PREVIEW) tr("اختبار الخادم", "Server staging") else if (route.external) tr("اختبار مشترك", "Shared test") else tr("تدريب محلي", "Local practice")
             findViewById<TextView>(R.id.strategyBanner).text = tr("المملكة $realm", "Kingdom $realm") + " • ${route.slot} • $label"
         }
         findViewById<View>(R.id.badgeTavern)?.visibility = if ((state.derived.optJSONObject("courtRewards")?.optInt("count") ?: 0) > 0) View.VISIBLE else View.INVISIBLE

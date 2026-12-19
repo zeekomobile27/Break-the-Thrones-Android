@@ -38,6 +38,11 @@ class SplashActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (BuildConfig.BTT_STAGE_PREVIEW) {
+            startActivity(Intent().setClassName(packageName, "com.zeekoltd.breakthethrones.StageEntryActivity"))
+            finish()
+            return
+        }
         if (BuildConfig.BTT_OFFLINE_PREVIEW) {
             startActivity(Intent(this, OfflineStrategyActivity::class.java))
             finish()
