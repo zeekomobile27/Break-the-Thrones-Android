@@ -41,6 +41,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         Plot("HOSPITAL", R.id.plotHospitalM2, R.drawable.city_building_hospital, "دار الشفاء", "Hospital")
     )
     private lateinit var client: StrategyGateway
+    private var cityRoute: PreviewCityRoute? = null
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private var snapshot: StrategySnapshot? = null
@@ -108,7 +109,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 focusedLandmarkId=saved.getString("btt.map.landmark")
             }
         }
-        client = OfflineStrategyClient(this)
+        cityRoute = try { PreviewCityRoute.read(intent) } catch (_: IllegalArgumentException) {
+            finish(); return
+        }
+        client = PreviewCityGatewayFactory.create(this, cityRoute)
         setContentView(R.layout.activity_offline_strategy)
         SceneViewportController.bind(this)
         EdgeToEdgeImmersive.apply(this)
@@ -164,7 +168,12 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 // Debug preview only: independent practice or external emulator accounts; no local save import.
                 val shared = android.content.Intent().setClassName(packageName, "com.zeekoltd.breakthethrones.SharedAllianceActivity")
                 if (BuildConfig.BTT_OFFLINE_PREVIEW && shared.resolveActivity(packageManager) != null) {
-                    items.add(tr("مجلس التحالف — عالم التدريب", "Alliance chamber — practice world") to { startActivity(shared) })
+                    if (cityRoute == null) {
+                        items.add(tr("المدينة والمملكة المترابطتان — الحساب A", "Connected city & kingdom — Profile A") to {
+                            startActivity(PreviewCityRoute("A", false).city(this))
+                        })
+                        items.add(tr("مجلس التحالف — عالم التدريب", "Alliance chamber — practice world") to { startActivity(shared) })
+                    } else items.add(tr("مجلس الحساب الحالي", "Current profile chamber") to { openShared(PreviewCityRoute.Section.ALLIANCE) })
                 }
                 choices(tr("لغة المعاينة", "Preview language"), items)
             }
@@ -189,7 +198,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
         findViewById<View>(R.id.btnNavPalace).safeClick { if (uiReady) showPalace() }
         findViewById<View>(R.id.layoutTavernClick).safeClick { if (uiReady) showRoyalMail() }
         findViewById<View>(R.id.layoutWeeklyQuestsClick).safeClick { if (uiReady) showWeekly() }
-        findViewById<TextView>(R.id.strategyBanner).text = tr("مجلس المملكة • معاينة محلية", "Kingdom council • offline preview")
+        findViewById<TextView>(R.id.strategyBanner).text = cityRoute?.let {
+            if (it.external) tr("مدينة مشتركة تجريبية • ${it.slot}", "Shared test city • ${it.slot}")
+            else tr("مدينة المملكة • تدريب محلي ${it.slot}", "Kingdom city • local practice ${it.slot}")
+        } ?: tr("مجلس المملكة • معاينة محلية", "Kingdom council • offline preview")
         findViewById<View>(R.id.layoutVipClick).safeClick { if (uiReady) showVip() }
         findViewById<View>(R.id.btnNavHeroes).safeClick { if (uiReady) showHeroes() }
         findViewById<View>(R.id.layoutWeaponsClick).safeClick { if (uiReady) showWeapons() }
@@ -215,7 +227,42 @@ class OfflineStrategyActivity : AppCompatActivity() {
     override fun onResume() { super.onResume(); foreground = true; handler.removeCallbacks(tick); handler.post(tick) }
     override fun onPause() { foreground = false; handler.removeCallbacks(tick); super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) EdgeToEdgeImmersive.apply(this) }
-    override fun onDestroy() { handler.removeCallbacksAndMessages(null); activeDialog?.dismiss(); worker.shutdown(); if (::client.isInitialized) client.close(); super.onDestroy() }
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        activeDialog?.dismiss()
+        if (::client.isInitialized) {
+            // The shared client's WebView completes on main; never wait for its worker on main.
+            if (cityRoute != null) worker.execute { client.close() } else client.close()
+        }
+        worker.shutdown()
+        super.onDestroy()
+    }
+
+    private fun openShared(section: PreviewCityRoute.Section) {
+        val route = cityRoute ?: return
+        if (busy || stale || isFinishing || isDestroyed) return
+        val target = route.council(this, section)
+        if (section == PreviewCityRoute.Section.WORLD) {
+            target.putExtra("openWorld", true)
+            worldCamera?.let {
+                if (it.x.isFinite() && it.y.isFinite()) {
+                    target.putExtra("tileX", it.x.toInt().coerceIn(0, 999))
+                    target.putExtra("tileY", it.y.toInt().coerceIn(0, 999))
+                }
+            }
+        }
+        if (target.resolveActivity(packageManager) == null) return
+        activeDialog?.dismiss()
+        activeDialog = null
+        // Release ownership before opening the new screen. A pending request cannot be replaced.
+        work({
+            if (client.hasPending()) throw java.io.IOException("EMULATOR_OPERATION_PENDING")
+            client.close()
+        }) {
+            startActivity(target)
+            finish()
+        }
+    }
     private val tick = object : Runnable {
         override fun run() {
             renderTimers()
@@ -264,7 +311,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun status() {
         findViewById<TextView>(R.id.tvMainTotalPower).text = when {
             busy -> tr("تحديث…", "Updating…")
-            stale -> tr("تعذر تحميل المعاينة", "Preview unavailable")
+            stale -> if (cityRoute != null) tr("حدّث اتصال المدينة", "Refresh city session") else tr("تعذر تحميل المعاينة", "Preview unavailable")
             else -> snapshot?.derived?.optLong("power")?.toString() ?: "—"
         }
     }
@@ -295,7 +342,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             }
             if (client.hasPending()) client.retryPending()
             val synced=client.sync()
-            prepareOfflineAtlas(synced)
+            if (cityRoute == null) prepareOfflineAtlas(synced)
             synced
         }) { accept(it); after?.invoke() }
     }
@@ -318,6 +365,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val first = snapshot == null
         snapshot = state; stale = false
         val s = state.state
+        cityRoute?.let { route ->
+            val realm = s.optJSONObject("home")?.optString("realm").orEmpty().substringAfterLast('-')
+            val label = if (route.external) tr("اختبار مشترك", "Shared test") else tr("تدريب محلي", "Local practice")
+            findViewById<TextView>(R.id.strategyBanner).text = tr("المملكة $realm", "Kingdom $realm") + " • ${route.slot} • $label"
+        }
         findViewById<View>(R.id.badgeTavern)?.visibility = if ((state.derived.optJSONObject("courtRewards")?.optInt("count") ?: 0) > 0) View.VISIBLE else View.INVISIBLE
         val log = s.getJSONArray("completionLog")
         for (i in 0 until log.length()) {
@@ -333,8 +385,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tvTotalGold).text = res.getLong("gold").toString()
         val commander = s.getJSONObject("commander"); val level = commander.getInt("level")
         findViewById<TextView>(R.id.tvPlayerLevel).text = tr("مستوى $level", "Lv. $level")
-        val required = (100 * level.toDouble().pow(1.45)).roundToLong().coerceAtLeast(1L)
-        findViewById<ProgressBar>(R.id.pbPlayerMP).progress = if (level >= 100) 100 else (100 * commander.getLong("xp") / required).toInt().coerceIn(0, 100)
+        val commanderProgress = state.derived.getJSONObject("commanderProgress")
+        check(commanderProgress.getInt("level") == level && commanderProgress.getLong("xp") == commander.getLong("xp"))
+        findViewById<ProgressBar>(R.id.pbPlayerMP).progress = commanderProgress.getInt("percent").coerceIn(0, 100)
         val building = s.getJSONObject("buildings"); val pending = s.getJSONObject("production").getJSONObject("pending")
         for (p in plots) {
             val v = findViewById<View>(p.slot)
@@ -617,6 +670,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     private fun resourceName(k: String) = when(k) { "wheat" -> tr("قمح", "Wheat"); "iron" -> tr("حديد", "Iron"); else -> tr("ذهب", "Gold") }
     private fun showWorld() {
+        if (cityRoute != null) { openShared(PreviewCityRoute.Section.WORLD); return }
         val snap=requireNotNull(snapshot)
         val home=snap.state.optJSONObject("home") ?: return
         val nodes=snap.derived.optJSONArray("localNodes") ?: org.json.JSONArray()
@@ -680,6 +734,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         worldDialog=activeDialog
     }
     private fun showProvinceWorks(selected:Int=0){
+        if (cityRoute != null) { openShared(PreviewCityRoute.Section.PROVINCES); return }
         val snap=requireNotNull(snapshot);val p=snap.derived.optJSONObject("provincePersonal")?:return
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val bounds=p.getJSONObject("bounds");val region=p.getInt("region")
@@ -776,6 +831,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             liveDeadline=j?.optLong("endsAtMs") ?: 0L,onDeadline={showLogistics(index)})
     }
     private fun showFrontier(region:Int?=null){
+        if (cityRoute != null) { openShared(PreviewCityRoute.Section.FRONTIER); return }
         val snap=requireNotNull(snapshot);val data=snap.derived.optJSONObject("frontier") ?: return
         val rs=data.optJSONArray("regions") ?: return
         val home=snap.state.optJSONObject("home") ?: return
@@ -1144,6 +1200,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(tr("القصر الملكي","Royal palace"),listOf(tr("مجلس إدارة المملكة","Kingdom council") to {showAdministration()},tr("مستوى المملكة وموعد القصر","Realm level & palace schedule") to {showRealmProgress()},tr("راية القصر والتحالفات","Palace alliance banner") to {showPalaceCampaign()})+rows,R.drawable.img_grand_palace,"${tr("الفصول المستلمة","Claimed chapters")}: ${list.count { it.optBoolean("claimed") }}/${list.size}",rowIcons=listOf(R.drawable.btt_art_governance,R.drawable.img_grand_palace,R.drawable.btt_art_alliance)+list.map { chapterArt(it.optString("id")) })
     }
     private fun showPalaceCampaign() {
+        if (cityRoute != null) { openShared(PreviewCityRoute.Section.PALACE); return }
         val parts=requireNotNull(snapshot).derived.optJSONObject("palaceScoreParts") ?: JSONObject()
         val panel=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         panel.addView(storeLabel(tr("رصيد الإنجاز الشخصي — معاينة فقط","Personal achievement basis — preview only"),16f,true))
@@ -1447,6 +1504,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         return tr("${hours/24} يوم • ${hours%24} ساعة","${hours/24}d • ${hours%24}h")
     }
     private fun showRoyalOccasions(tab:Int=0,detail:String=""){
+        if (cityRoute != null) { openShared(PreviewCityRoute.Section.OCCASIONS); return }
         val snap=snapshot?:return
         val view=snap.derived.optJSONObject("royalEvents")?:return
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -1748,6 +1806,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(tr("المهام الملكية","Royal missions"),links,rowIcons=listOf(R.drawable.btt_art_treasury),topContent=royalTabs(listOf(tr("الأهداف الدائمة","Permanent goals"),tr("المهام الأسبوعية","Weekly missions")),if(weeklyMode)1 else 0){showMissionPage(it==1)},customContent=missionBoard(weeklyMode,category),backTo={showEventSection(0)})
     }
     private fun showAlliance() {
+        if (cityRoute != null) { openShared(PreviewCityRoute.Section.ALLIANCE); return }
         val snap=snapshot ?: return
         val g=snap.derived.optJSONObject("practiceGuild") ?: return
         val joined=g.optBoolean("joined");val n=g.optInt("contribution")
@@ -1773,6 +1832,15 @@ class OfflineStrategyActivity : AppCompatActivity() {
         if(!joined)button(header,tr("الانضمام إلى التحالف","Join alliance"),true,action("PRACTICE_GUILD_JOIN"),tr("انضمام","Join"))
         val shared=android.content.Intent().setClassName(packageName,"com.zeekoltd.breakthethrones.SharedAllianceActivity").putExtra("openCharters",true)
         if(BuildConfig.BTT_OFFLINE_PREVIEW&&shared.resolveActivity(packageManager)!=null){
+            val enterCity=storeLabel(tr("دخول مدينة المملكة المترابطة • الحساب A","Enter connected kingdom city • Profile A"),15f,true).apply {
+                minHeight=dp(46)
+                background=royalTileBackground()
+                safeClick {
+                    activeDialog?.dismiss()
+                    startActivity(PreviewCityRoute("A", false).city(this@OfflineStrategyActivity))
+                }
+            }
+            header.addView(enterCity,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
             val chamber=android.content.Intent().setClassName(packageName,"com.zeekoltd.breakthethrones.SharedAllianceActivity")
             councilButton(header,tr("فتح مجلس التحالف — عالم التدريب","Open alliance chamber — practice world")){startActivity(chamber)}
             councilButton(header,tr("ديوان المعاهدات — عالم التدريب","Shared charter chamber — practice world")){startActivity(shared)}
@@ -2020,6 +2088,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun showRoyalMail() {
         val snap=requireNotNull(snapshot);val a=snap.derived.optJSONObject("adventures") ?: JSONObject();val mail=a.optJSONArray("mail") ?: org.json.JSONArray()
         val rows=mutableListOf<Pair<String,()->Unit>>()
+        if (cityRoute != null) rows.add(tr("البريد الملكي المشترك والتعويضات", "Kingdom mail & compensations") to { openShared(PreviewCityRoute.Section.MAIL) })
         rows.add(tr("خزانة الاستحقاقات", "Reward treasury") to { showCourtRewards(0) })
         rows.add(tr("تحديث البريد", "Refresh mail") to { refresh { showRoyalMail() } })
         rows.add(tr("سجل العمليات الملكية", "Royal operations log") to { showReports() })
@@ -2028,7 +2097,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             val status=if(claimed)tr("مستلمة", "Claimed") else tr("استلام المرفقات", "Claim attachments")
             rows.add("$name • $status\n${rewardText(reward)}" to { if(!claimed)quote(action("CLAIM_ROYAL_LETTER","site" to m.optString("site")),name) else showRoyalMail() })
         }
-        royalChoices(tr("البريد الملكي", "Royal mail"),rows,R.drawable.btt_art_mail,"${tr("رسائل بمكافآت متاحة", "Unclaimed reward letters")}: ${a.optInt("unclaimed")}\n${tr("مرفقات الرحلات لا تنتهي، وتُستلم مرة واحدة. هذا بريد النظام المحلي وليس رسائل لاعبين.", "Journey attachments never expire and can be claimed once. Local system mail, not player messages.")}")
+        royalChoices(tr("البريد الملكي", "Royal mail"),rows,R.drawable.btt_art_mail,"${tr("رسائل بمكافآت متاحة", "Unclaimed reward letters")}: ${a.optInt("unclaimed")}\n${tr("مرفقات الرحلات لا تنتهي، وتُستلم مرة واحدة. هذا بريد النظام وليس رسائل لاعبين.", "Journey attachments never expire and can be claimed once. System mail, not player messages.")}")
     }
     private fun showReports() {
         val s=requireNotNull(snapshot).state;val log=s.getJSONArray("completionLog"); val entries=(0 until log.length()).reversed().map { i -> val r=log.getJSONObject(i); "${operationName(r.getString("kind"))} • ${if(r.getString("kind")=="FRONTIER")FrontierPresentation.target(r.getString("target")) else if(r.getString("kind")=="LOGISTICS")ProvincePresentation.region(r.getString("target").toIntOrNull() ?: 0) else if(r.getString("kind")=="HERITAGE")heritageName(r.getString("target")) else r.getString("target")}" to { Toast.makeText(this,tr("عملية مكتملة", "Completed operation"),Toast.LENGTH_SHORT).show() } }
@@ -2036,7 +2105,18 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     private fun quote(a: JSONObject, title: String, after: (() -> Unit)? = null) {
         if (busy || stale) return
-        work({ client.preview(a) }) { q ->
+        val actionJson = a.toString()
+        val visibleRevision = snapshot?.revision ?: return
+        work({
+            if (client.snapshot()?.revision != visibleRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
+            client.preview(JSONObject(actionJson))
+        }) { q ->
+            val quotedRevision = q.getLong("revision")
+            if (quotedRevision != visibleRevision) {
+                stale = true
+                status()
+                return@work
+            }
             val delta = q.getJSONObject("balanceDelta")
             val lines = listOf("wheat" to tr("قمح", "Wheat"), "iron" to tr("حديد", "Iron"), "gold" to tr("ذهب", "Gold")).map { (k, label) ->
                 val n = delta.getLong(k); "$label: ${if (n > 0) "+" else ""}$n"
@@ -2062,10 +2142,15 @@ class OfflineStrategyActivity : AppCompatActivity() {
             if(a.optString("type")=="UPGRADE_LOGISTICS_STATION")lines.add(tr("تبدأ خصائص المحطة بعد اكتمال الإنشاء، ولا تتغير الرحلات الجارية.","Station benefits begin after construction; current journeys do not change."))
             if(a.optString("type")=="PLEDGE_LOCAL_PROVINCE")lines.add(tr("تُصرف المؤونة ويبدأ الإنشاء؛ المكافأة بعد اكتمال الوقت.","Supplies are spent and construction begins; reward is available after completion."))
             if(a.optString("type")=="CLAIM_LOCAL_PROVINCE")lines.add(tr("استحقاق واحد وخاصية دائمة 1%.","One entitlement and permanent 1% property."))
-            lines.add(tr("معاينة محلية. النتيجة النهائية بعد التأكيد.", "Offline preview. Final state after confirmation."))
+            lines.add(if (cityRoute != null) tr("حساب المملكة نفسه؛ يعتمد المحرك النتيجة بعد التأكيد.", "Same kingdom profile; the engine commits only after confirmation.")
+                else tr("معاينة محلية. النتيجة النهائية بعد التأكيد.", "Offline preview. Final state after confirmation."))
             dialog(AlertDialog.Builder(this).setTitle(itemName(title)).setMessage(lines.joinToString("\n"))
                 .setNegativeButton(tr("إلغاء", "Cancel"), null).setPositiveButton(tr("تأكيد", "Confirm")) { _, _ ->
-                    work({ client.execute(a); requireNotNull(client.snapshot()) }) { accept(it); after?.invoke() }
+                    work({
+                        if (client.snapshot()?.revision != quotedRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
+                        client.execute(JSONObject(actionJson))
+                        requireNotNull(client.snapshot())
+                    }) { accept(it); after?.invoke() }
                 })
         }
     }
@@ -2353,6 +2438,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val level = s.getJSONObject("buildings").getInt("ROYAL_CAMP")
         val entries = mutableListOf<Pair<String, () -> Unit>>()
         val j = jobs().firstOrNull { it.getString("target") == "ROYAL_CAMP" }
+        if (cityRoute != null) entries.add(tr("قيادة الفيالق والمسيرات والحشود", "Corps, marches & rallies") to { openShared(PreviewCityRoute.Section.ARMY) })
         entries.add(if (j == null) tr("ترقية المعسكر", "Upgrade camp") to { showCouncilBuilding("ROYAL_CAMP") } else tr("تسريع المعسكر", "Speed up camp") to { speedups(j) })
         val ts = s.getJSONObject("troops")
         for (k in ts.keys().asSequence().sorted()) {
@@ -2599,6 +2685,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(tr("مواثيق المملكة","Royal charters"),emptyList(),topContent=royalTabs(listOf(tr("الاقتصاد","Economy"),tr("العلوم","Knowledge"),tr("التجارة","Trade"),tr("الإرث","Legacy")),selected){showCharters(it)},customContent=panel,backTo={showEvents()})
     }
     private fun showRealmProgress(){
+        if (cityRoute != null) { openShared(PreviewCityRoute.Section.PALACE); return }
         val snap=snapshot?:return;val realm=snap.derived.optJSONObject("realmProgress")?:return
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val level=realm.optInt("level",1);val points=realm.optLong("points");val base=realm.optLong("threshold");val next=realm.optLong("nextThreshold",base)
