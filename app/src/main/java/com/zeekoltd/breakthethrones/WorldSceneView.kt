@@ -31,7 +31,7 @@ private object WorldSceneAssets {
 }
 /** World-space markers, never substitute their visual positions for authoritative tile coordinates. */
 internal data class TerritoryMark(val x:Int,val y:Int,val tag:String,val flagLevel:Int,val development:Int=0,val contested:Boolean=false)
-internal data class CityMarchMark(val from:WorldPoint,val to:WorldPoint,val depart:Long,val arrive:Long,val returnStart:Long?,val returnEnd:Long?,val incoming:Boolean,val slot:Int=0,val anchorMs:Long?=null,val progressPpm:Int?=null,val rally:Boolean=false,val support:Boolean=false,val stationed:Boolean=false,val unitCount:Long?=null,val troopKind:String?=null) {
+internal data class CityMarchMark(val from:WorldPoint,val to:WorldPoint,val depart:Long,val arrive:Long,val returnStart:Long?,val returnEnd:Long?,val incoming:Boolean,val slot:Int=0,val anchorMs:Long?=null,val progressPpm:Int?=null,val rally:Boolean=false,val support:Boolean=false,val stationed:Boolean=false,val unitCount:Long?=null,val troopKind:String?=null,val observed:Boolean=false) {
     fun progress(now:Long):Float {
         if (anchorMs!=null && progressPpm!=null) {
             val at=progressPpm.coerceIn(0,1000000)/1000000.0
@@ -89,9 +89,11 @@ internal open class WorldSceneView(
     }
     fun setProvinceBorders(enabled:Boolean){provinceBorders=enabled;invalidate()}
     private var cityMarches:List<CityMarchMark> = emptyList()
+    private var observedMarches:List<CityMarchMark> = emptyList()
     private val marchPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     fun setCityMarch(mark:CityMarchMark?){setCityMarches(listOfNotNull(mark))}
     fun setCityMarches(marks:List<CityMarchMark>){cityMarches=marks.take(6).toList();invalidate()}
+    fun setObservedMarches(marks:List<CityMarchMark>){observedMarches=marks.filter{it.observed}.take(24).toList();invalidate()}
     private fun marchPosition(m:CityMarchMark,now:Long):WorldPoint=worldLerp(m.from,m.to,m.progress(now))
     private fun marchColor(m:CityMarchMark)=if (m.incoming) 0xDDB55534.toInt() else if (m.support) 0xDDB4BA76.toInt() else if (m.rally) 0xDD8BC9B8.toInt() else 0xDDE7B45E.toInt()
     private fun clipSector(canvas:Canvas) {
@@ -123,7 +125,8 @@ internal open class WorldSceneView(
     }
     private fun renderCorps(now:Long):List<RenderCorps> {
         val t=projection()
-        return cityMarches.mapNotNull { m ->
+        return (cityMarches+observedMarches).mapNotNull { m ->
+            if(m.observed && (now<m.depart || now>=m.arrive))return@mapNotNull null
             if(m.returnEnd!=null && now>=m.returnEnd) return@mapNotNull null
             val world=marchPosition(m,now)
             if(!inSharedSector(world))return@mapNotNull null
@@ -145,6 +148,10 @@ internal open class WorldSceneView(
         val m=corps.mark
         val deadline=m.returnEnd ?: m.arrive
         val name=if(m.support)resourceNames["SUPPORT"] ?: "Support" else if(m.rally)resourceNames["RALLY"] ?: "Rally" else resourceNames["MARCH"] ?: "March"
+        if(m.observed){
+            label(canvas,(resourceNames["OBSERVED"] ?: "Sighted")+" • "+name,corps.point.x,corps.box.top-3f*density,true)
+            return
+        }
         val status=if(m.stationed)resourceNames["STATIONED"] ?: "Stationed" else if(now>=deadline)resourceNames["AWAITING"] ?: "Awaiting update" else time(deadline-now)
         val composition=if(!m.incoming && m.unitCount!=null && pose.zoom>=1.55f) " • "+(m.troopKind?.let{resourceNames[it]} ?: resourceNames["MIXED"] ?: "Corps")+" "+m.unitCount else ""
         label(canvas,name+(if(!m.incoming && m.slot>0)" "+m.slot else "")+" • "+status+composition,corps.point.x,corps.box.top-3f*density,true)
@@ -268,6 +275,8 @@ internal open class WorldSceneView(
     private var selectedJourneyId:String?=null
     private var marchClick:(()->Unit)?=null
     fun onMarchClick(listener:()->Unit){marchClick=listener}
+    private var observedMarchClick:(()->Unit)?=null
+    fun onObservedMarchClick(listener:()->Unit){observedMarchClick=listener}
     private var caravanClick:((String)->Unit)?=null
     fun onCaravanClick(listener:(String)->Unit){caravanClick=listener}
     private fun selectedJourney()=journeys.firstOrNull{it.id==selectedJourneyId} ?: journeys.firstOrNull()
@@ -573,7 +582,7 @@ internal open class WorldSceneView(
         val wildlife=renderWild(now)
         drawMarchPaths(canvas,now)
         val moving=(carts.map{cart->MovingLayer("cart:"+cart.journey.id,cart.point.y){drawAnimatedCart(canvas,cart.point,cart.motion)}}+
-            corps.mapIndexed{index,mark->MovingLayer("corps:"+index,mark.point.y){drawCorps(canvas,mark)}}+
+            corps.mapIndexed{index,mark->MovingLayer((if(mark.mark.observed)"corps:0:" else "corps:1:")+index,mark.point.y){drawCorps(canvas,mark)}}+
             wildlife.map{mark->MovingLayer("wild:"+mark.mark.x+":"+mark.mark.y,mark.point.y){drawWild(canvas,mark)}})
             .sortedWith(compareBy<MovingLayer>{it.depth}.thenBy{it.key})
         var nextMoving=0
@@ -600,7 +609,7 @@ internal open class WorldSceneView(
             val delay=delays.minOrNull() ?: worldFrameDelay(glide!=null,follow,birds.isNotEmpty(),false,false,false,0L,lifeNearby)
             val landmarkDelay=landmarkStructureDelay(structures.map{it.structure},now)
             val sharedApproach=if(sharedSector!=null&&journeys.any{it.timeline.at(now).phase!=CaravanPhase.COMPLETE})250L else null
-            val marchDelay=if (corps.any{it.mark.moving(now)}) 100L else if(cityMarches.any{it.moving(now)}) 500L else null
+            val marchDelay=if (corps.any{it.mark.moving(now)}) 100L else if((cityMarches+observedMarches).any{it.moving(now)}) 500L else null
             val wildlifeDelay=if(wildlife.isNotEmpty())125L else if(creatures.any{it.phase=="RESPAWNING" && (it.nextAtMs ?: 0L)>now})500L else null
             val nextDelay=listOfNotNull(delay,landmarkDelay,sharedApproach,marchDelay,wildlifeDelay).minOrNull()
             if(nextDelay!=null)postInvalidateDelayed(nextDelay)
@@ -658,11 +667,13 @@ internal open class WorldSceneView(
                     val corpsHit=renderCorps(clock()).filter { mark ->
                         val x=if(mark.heading==WorldHeading.W || mark.heading==WorldHeading.NW)2*mark.point.x-event.x else event.x
                         opaqueHit(art(corpsArt(mark.heading)),mark.box,x,event.y)
-                    }.maxByOrNull{it.point.y}
+                    }.maxWithOrNull(compareBy<RenderCorps>{it.point.y}.thenBy{!it.mark.observed})
                     val cartHit=renderCarts(clock()).filter{opaqueCartHit(it,event.x,event.y)}.maxWithOrNull(compareBy<RenderCart>{it.point.y}.thenBy{it.journey.id})
                     val pickedLandmark=top?.landmark
                     when {
-                        corpsHit!=null && corpsHit.point.y>=(top?.depth ?: Float.NEGATIVE_INFINITY) && corpsHit.point.y>=(cartHit?.point?.y ?: Float.NEGATIVE_INFINITY) && marchClick!=null->marchClick?.invoke()
+                        corpsHit!=null && corpsHit.point.y>=(top?.depth ?: Float.NEGATIVE_INFINITY) && corpsHit.point.y>=(cartHit?.point?.y ?: Float.NEGATIVE_INFINITY) && (marchClick!=null||observedMarchClick!=null)->{
+                            if(corpsHit.mark.observed)observedMarchClick?.invoke() else marchClick?.invoke()
+                        }
                         cartHit!=null&&cartHit.point.y>=(top?.depth?:Float.NEGATIVE_INFINITY)&&caravanClick!=null->caravanClick?.invoke(cartHit.journey.id)
                         pickedLandmark!=null->landmarkClick?.invoke(pickedLandmark.id)
                         top?.isHome==true->onHome()
