@@ -2002,6 +2002,78 @@ function publicCampaign(c, now, claimed) {
 }
 
 },
+"./contentCalendar":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.HORIZON_MS = exports.DRAFT_TTL_MS = exports.NOTICE_MS = void 0;
+exports.planCalendar = planCalendar;
+exports.newCalendarDraft = newCalendarDraft;
+exports.readCalendarDraft = readCalendarDraft;
+exports.publishCalendar = publishCalendar;
+exports.readPublication = readPublication;
+// Reviewed, bounded event-calendar changes. Existing open/near-term windows are frozen.
+const occasions_1 = require("./occasions");
+const compensations_1 = require("./compensations");
+const kingdoms_1 = require("./kingdoms");
+exports.NOTICE_MS = 24 * 3600_000, exports.DRAFT_TTL_MS = 24 * 3600_000, exports.HORIZON_MS = 180 * exports.NOTICE_MS;
+const fail = (code) => { throw Error('CONTENT_' + code); };
+const int = (n) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+const exact = (x, keys) => !!x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).length === keys.length && keys.every(k => Object.hasOwn(x, k));
+const same = (a, b) => a.revision === b.revision && a.windows.length === b.windows.length && a.windows.every((w, i) => (0, occasions_1.windowId)(w) === (0, occasions_1.windowId)(b.windows[i]));
+function future(input, now) {
+    if (!Array.isArray(input) || input.length < 1 || input.length > 24 || !int(now) || now > Number.MAX_SAFE_INTEGER - exports.HORIZON_MS)
+        return fail('INVALID_SCHEDULE');
+    const list = input.map(occasions_1.checkedWindow);
+    if (list.some(w => w.startAtMs < now + exports.NOTICE_MS || w.endAtMs > now + exports.HORIZON_MS))
+        return fail('NOTICE_OR_HORIZON');
+    return (0, occasions_1.checkCalendar)({ version: 1, revision: 1, windows: list }).windows;
+}
+function planCalendar(previous, requested, expected, now, p) {
+    if (!int(expected) || expected !== (previous?.revision ?? 0) || !int(expected + 1))
+        return fail('REVISION_CONFLICT');
+    const list = future(requested, now), old = previous ? (0, occasions_1.checkCalendar)(previous).windows : (0, occasions_1.defaultCalendar)(now), live = p && p.window.endAtMs > now ? p : undefined;
+    if (live && list.some(w => w.startAtMs < live.window.endAtMs && w.endAtMs > live.window.startAtMs))
+        return fail('PATRONAGE_PROTECTED');
+    const keep = old.filter(w => w.endAtMs > now && (w.startAtMs < now + exports.NOTICE_MS || live && w.startAtMs < live.window.endAtMs && w.endAtMs > live.window.startAtMs));
+    return (0, occasions_1.checkCalendar)({ version: 1, revision: expected + 1, windows: [...keep, ...list].sort((a, b) => a.startAtMs - b.startAtMs) });
+}
+function newCalendarDraft(id, realm, issuer, expected, requested, now, previous, p) {
+    if (!(0, compensations_1.campaignId)(id) || !(0, kingdoms_1.validKingdom)(realm) || !(0, compensations_1.validOperator)(issuer))
+        return fail('INVALID_DRAFT');
+    return { version: 1, id, realm, issuer, createdAtMs: now, expectedRevision: expected, requested: future(requested, now), preview: planCalendar(previous, requested, expected, now, p) };
+}
+function readCalendarDraft(raw, id, realm) {
+    const d = raw;
+    if (!exact(d, ['version', 'id', 'realm', 'issuer', 'createdAtMs', 'expectedRevision', 'requested', 'preview']) || d.version !== 1 || d.id !== id || !(0, compensations_1.campaignId)(id) || d.realm !== realm || !(0, kingdoms_1.validKingdom)(realm) || !(0, compensations_1.validOperator)(d.issuer) || !int(d.createdAtMs) || !int(d.expectedRevision))
+        return fail('DRAFT_INTEGRITY');
+    const r = future(d.requested, d.createdAtMs), preview = (0, occasions_1.checkCalendar)(d.preview);
+    if (preview.revision !== d.expectedRevision + 1 || r.some(w => !preview.windows.some(x => (0, occasions_1.windowId)(w) === (0, occasions_1.windowId)(x))))
+        return fail('DRAFT_INTEGRITY');
+    return d;
+}
+function publishCalendar(d, reviewer, now, previous, p) {
+    if (!(0, compensations_1.validOperator)(reviewer) || reviewer === d.issuer)
+        return fail('SEPARATION_REQUIRED');
+    if (!int(now) || now < d.createdAtMs || now >= d.createdAtMs + exports.DRAFT_TTL_MS)
+        return fail('DRAFT_EXPIRED');
+    const calendar = planCalendar(previous, d.requested, d.expectedRevision, now, p);
+    // An event crossing the freeze threshold, expiring, or being sponsored after review began
+    // invalidates the preview rather than silently changing the reviewed terms.
+    if (!same(calendar, d.preview))
+        return fail('PREVIEW_CHANGED');
+    return { version: 1, draft: d, reviewer, publishedAtMs: now, calendar };
+}
+function readPublication(raw, id, realm) {
+    const p = raw;
+    if (!exact(p, ['version', 'draft', 'reviewer', 'publishedAtMs', 'calendar']) || p.version !== 1 || !(0, compensations_1.validOperator)(p.reviewer) || !int(p.publishedAtMs))
+        return fail('PUBLICATION_INTEGRITY');
+    const d = readCalendarDraft(p.draft, id, realm);
+    if (p.reviewer === d.issuer || p.publishedAtMs < d.createdAtMs || p.publishedAtMs >= d.createdAtMs + exports.DRAFT_TTL_MS || !same((0, occasions_1.checkCalendar)(p.calendar), d.preview))
+        return fail('PUBLICATION_INTEGRITY');
+    return p;
+}
+
+},
 "./court":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -4572,7 +4644,7 @@ function checkTreatmentJob(s, j) {
 "./index":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.claimCompensation = exports.getCompensations = exports.internalCompensationMaintenance = exports.internalCompensationAdmin = exports.royalDispatchAction = exports.getRoyalDispatches = exports.internalGovernanceMaintenance = exports.internalRealmMaintenance = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = void 0;
+exports.internalContentAdmin = exports.internalScheduledMaintenance = exports.claimCompensation = exports.getCompensations = exports.internalCompensationMaintenance = exports.internalCompensationAdmin = exports.royalDispatchAction = exports.getRoyalDispatches = exports.internalGovernanceMaintenance = exports.internalRealmMaintenance = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = void 0;
 const compensations_1 = require("./compensations");
 const royalDispatches_1 = require("./royalDispatches");
 const personalDeadlines_1 = require("./personalDeadlines");
@@ -4607,6 +4679,8 @@ const realm_1 = require("./realm");
 const palace_1 = require("./palace");
 const strategy_1 = require("./strategy");
 const node_crypto_1 = require("node:crypto");
+const maintenance_1 = require("./maintenance");
+const contentCalendar_1 = require("./contentCalendar");
 const world_1 = require("./world");
 const worldSector_1 = require("./worldSector");
 const app_1 = require("firebase-admin/app");
@@ -5693,8 +5767,8 @@ exports.provinceAction = (0, https_1.onCall)(options, async (request) => {
 function occasionCalendarRef() { return realmRef().collection('configuration').doc('royalOccasions'); }
 async function readOccasionSchedule(tx, now) {
     const [d, c] = await Promise.all([tx.get(occasionCalendarRef()), tx.get(royalCourtRef())]);
-    const base = d.exists ? (0, occasions_1.checkCalendar)(d.data()).windows : (0, occasions_1.defaultCalendar)(now), patronage = c.exists ? (0, royalCourt_1.storedCourt)(c.data()).patronage : undefined;
-    return { windows: (0, royalPatronage_1.sponsoredCalendar)(base, patronage, now), patronage: patronage && now < patronage.window.endAtMs ? patronage : null };
+    const config = d.exists ? (0, occasions_1.checkCalendar)(d.data()) : null, base = config?.windows ?? (0, occasions_1.defaultCalendar)(now), patronage = c.exists ? (0, royalCourt_1.storedCourt)(c.data()).patronage : undefined;
+    return { revision: config?.revision ?? 0, windows: (0, royalPatronage_1.sponsoredCalendar)(base, patronage, now), patronage: patronage && now < patronage.window.endAtMs ? patronage : null };
 }
 async function readOccasionCalendar(tx, now) { return (await readOccasionSchedule(tx, now)).windows; }
 function occasionCommand(a) { return a.type === 'ENROLL_OCCASION' || a.type === 'REPORT_OCCASION'; }
@@ -5733,7 +5807,7 @@ exports.getRoyalEvents = (0, https_1.onCall)(options, async (request) => {
             }
             const forecasts = (await Promise.all(windows.map(w => readOccasionForecastView(tx, w, now)))).filter(x => x !== null);
             const finalHistory = (0, occasionForecasts_1.checkOccasionHistory)((await tx.get(occasionHistoryRef())).data(), currentRealm()).events;
-            return { playerRevision: old.revision, serverTimeMs: now, ...(0, occasions_1.occasionView)((0, sharedRealm_1.withRealm)(s, plan.ledger.points), now, calendar), patronage: schedule.patronage, forecasts, finalHistory, aggregate, recorded: ownMark?.exists ? ownMark.data().achieved : null };
+            return { playerRevision: old.revision, serverTimeMs: now, ...(0, occasions_1.occasionView)((0, sharedRealm_1.withRealm)(s, plan.ledger.points), now, calendar), calendarRevision: schedule.revision, calendarNoticeMs: contentCalendar_1.NOTICE_MS, calendarCoverageUntilMs: calendar.length ? Math.max(...calendar.map(w => w.endAtMs)) : null, patronage: schedule.patronage, forecasts, finalHistory, aggregate, recorded: ownMark?.exists ? ownMark.data().achieved : null };
         });
     }
     catch (e) {
@@ -8122,13 +8196,13 @@ function compensationFailure(e) {
 }
 // Separation of duties for trusted emulator-host operators; not a player role or a production IAM policy.
 // Neither this object nor any admin function is exported as a callable.
-function adminCompensationGuard(actor, role) {
+function adminCompensationGuard(actor, role, roleEnv = 'BTT_DEMO_COMPENSATION_ROLES') {
     guard({ uid: 'internal-compensation-administration' });
     if (!['127.0.0.1:8080', 'localhost:8080'].includes(process.env.FIRESTORE_EMULATOR_HOST ?? '') || !['127.0.0.1:9099', 'localhost:9099'].includes(process.env.FIREBASE_AUTH_EMULATOR_HOST ?? ''))
         throw Error('COMPENSATION_ADMIN_LOCAL_ONLY');
     let roles;
     try {
-        roles = JSON.parse(process.env.BTT_DEMO_COMPENSATION_ROLES ?? '{}');
+        roles = JSON.parse(process.env[roleEnv] ?? '{}');
     }
     catch {
         throw Error('COMPENSATION_ADMIN_FORBIDDEN');
@@ -8325,6 +8399,149 @@ exports.claimCompensation = (0, https_1.onCall)(options, async (request) => {
         return compensationFailure(e);
     }
 });
+// Local operator-only coordination. Never an onCall endpoint or production scheduler.
+function operationsLocalGuard() {
+    guard({ uid: 'internal-scheduled-operations' });
+    if (!['127.0.0.1:8080', 'localhost:8080'].includes(process.env.FIRESTORE_EMULATOR_HOST ?? '') || !['127.0.0.1:9099', 'localhost:9099'].includes(process.env.FIREBASE_AUTH_EMULATOR_HOST ?? ''))
+        throw Error('MAINTENANCE_LOCAL_ONLY');
+}
+function laneRef(lane) { return db.collection('demoRealms').doc('demo-operations').collection('maintenanceLanes').doc(lane.id); }
+async function runLane(lane, batch) {
+    switch (lane.worker) {
+        case 'CITY': return runCityDeadlineBatch(lane.realm, batch);
+        case 'RALLY': return runRallyDeadlineBatch(lane.realm, batch);
+        case 'SUPPORT': return runSupportReturnBatch(lane.realm, batch);
+        case 'WORLD': return runWorldDeadlineBatch(lane.realm, batch);
+        case 'GOVERNANCE': return runGovernanceDeadlineBatch(lane.realm, batch);
+        case 'PERSONAL': return runPersonalDeadlineBatch(lane.realm, batch);
+        case 'COMPENSATION': return pruneCompensations();
+    }
+}
+async function runMaintenanceTick(maxLanes = maintenance_1.MAX_LANES_PER_TICK, batch = maintenance_1.MAX_MAINTENANCE_BATCH) {
+    operationsLocalGuard();
+    if (!Number.isSafeInteger(maxLanes) || maxLanes < 1 || maxLanes > maintenance_1.MAX_LANES_PER_TICK || !Number.isSafeInteger(batch) || batch < 1 || batch > maintenance_1.MAX_MAINTENANCE_BATCH)
+        throw Error('MAINTENANCE_INVALID_LIMIT');
+    const token = (0, node_crypto_1.randomUUID)();
+    const selected = await db.runTransaction(async (tx) => {
+        const now = Date.now(), docs = await Promise.all(maintenance_1.LANES.map(l => tx.get(laneRef(l)))), invalid = [], valid = maintenance_1.LANES.flatMap((lane, i) => {
+            try {
+                return [{ lane, state: (0, maintenance_1.readLane)(lane, docs[i].data()) }];
+            }
+            catch {
+                invalid.push(lane.id);
+                return [];
+            }
+        });
+        const claims = valid.filter(x => (0, maintenance_1.eligibleAt)(x.state) <= now).sort((a, b) => (0, maintenance_1.eligibleAt)(a.state) - (0, maintenance_1.eligibleAt)(b.state) || a.lane.id.localeCompare(b.lane.id)).slice(0, maxLanes).map(({ lane, state }) => ({ lane, state: (0, maintenance_1.claimLane)(lane, state, token, now) }));
+        for (const c of claims)
+            tx.set(laneRef(c.lane), c.state);
+        return { claims, invalid };
+    });
+    const results = await Promise.all(selected.claims.map(async ({ lane, state }) => {
+        let counts = null;
+        try {
+            counts = await runLane(lane, batch);
+        }
+        catch (e) {
+            console.error('MAINTENANCE_LANE_WORKER_FAILED', lane.id, e instanceof Error ? e.message.slice(0, 160) : 'UNKNOWN');
+        }
+        try {
+            const updated = await db.runTransaction(async (tx) => {
+                const ref = laneRef(lane), d = await tx.get(ref), prior = (0, maintenance_1.readLane)(lane, d.data()), next = (0, maintenance_1.finishLane)(lane, prior, state.epoch, token, Date.now(), counts, batch);
+                if (next)
+                    tx.set(ref, next);
+                return next;
+            });
+            return { id: lane.id, epoch: state.epoch, status: !updated ? 'LEASE_LOST' : updated.lastFailure ? 'RETRY' : 'OK', counts };
+        }
+        catch (e) {
+            console.error('MAINTENANCE_LANE_FINISH_FAILED', lane.id, e instanceof Error ? e.message.slice(0, 160) : 'UNKNOWN');
+            return { id: lane.id, epoch: state.epoch, status: 'CHECKPOINT_FAILED', counts };
+        }
+    }));
+    return { serverTimeMs: Date.now(), results, invalid: selected.invalid };
+}
+async function maintenanceHealth() {
+    operationsLocalGuard();
+    const [docs, calendars] = await Promise.all([Promise.all(maintenance_1.LANES.map(l => laneRef(l).get())), Promise.all(kingdoms_1.KINGDOMS.map(k => calendarRefFor(k.id).get()))]), now = Date.now();
+    const content = kingdoms_1.KINGDOMS.map((k, i) => {
+        try {
+            if (!calendars[i].exists)
+                return { realm: k.id, revision: 0, status: 'DEFAULT_ROTATION', coverageUntilMs: null };
+            const config = (0, occasions_1.checkCalendar)(calendars[i].data()), end = config.windows.at(-1)?.endAtMs ?? 0;
+            return { realm: k.id, revision: config.revision, status: end <= now ? 'COVERAGE_EXPIRED' : end - now <= 7 * contentCalendar_1.NOTICE_MS ? 'COVERAGE_ENDING' : 'PUBLISHED', coverageUntilMs: end || null };
+        }
+        catch {
+            return { realm: k.id, status: 'INTEGRITY_ERROR' };
+        }
+    });
+    return { serverTimeMs: now, content, lanes: maintenance_1.LANES.map((lane, i) => {
+            try {
+                const s = (0, maintenance_1.readLane)(lane, docs[i].data());
+                return { ...lane, ...s, lease: s.lease ? { untilMs: s.lease.untilMs } : null, status: s.lease ? s.lease.untilMs <= now ? 'RECOVERABLE' : 'RUNNING' : s.lastFailure ? 'DEGRADED' : s.epoch === 0 ? 'NEW' : (0, maintenance_1.eligibleAt)(s) <= now ? 'DUE' : 'WAITING' };
+            }
+            catch {
+                return { ...lane, status: 'INTEGRITY_ERROR' };
+            }
+        }) };
+}
+exports.internalScheduledMaintenance = { runMaintenanceTick, maintenanceHealth };
+// Separate content operator allowlist; drafts are private, reviewed, and only then active.
+function calendarAdminGuard(actor, role) {
+    adminCompensationGuard(actor, role, 'BTT_DEMO_CONTENT_ROLES');
+}
+function calendarDraftRef(realm, id) { return realmDoc(realm).collection('calendarDrafts').doc(id); }
+function calendarPublicationRef(realm, id) { return realmDoc(realm).collection('calendarPublications').doc(id); }
+function calendarRefFor(realm) { return realmDoc(realm).collection('configuration').doc('royalOccasions'); }
+function contentIdentity(realm, id) {
+    if (!(0, kingdoms_1.validKingdom)(realm) || !(0, compensations_1.campaignId)(id))
+        throw Error('CONTENT_INVALID_DRAFT');
+}
+async function draftCalendar(actor, realm, id, expected, requested) {
+    calendarAdminGuard(actor, 'ISSUER');
+    contentIdentity(realm, id);
+    return db.runTransaction(tx => realmScope.run(realm, async () => {
+        const ref = calendarDraftRef(realm, id), [old, active, court] = await Promise.all([tx.get(ref), tx.get(calendarRefFor(realm)), tx.get(royalCourtRef())]);
+        if (old.exists) {
+            const draft = (0, contentCalendar_1.readCalendarDraft)(old.data(), id, realm);
+            if (draft.issuer !== actor || draft.expectedRevision !== expected || !Array.isArray(requested) || requested.length !== draft.requested.length || !requested.every((w, i) => w && Object.keys(w).length === 3 && w.template === draft.requested[i].template && w.startAtMs === draft.requested[i].startAtMs && w.endAtMs === draft.requested[i].endAtMs))
+                throw Error('CONTENT_ID_REUSED');
+            return { draft, replayed: true };
+        }
+        const draft = (0, contentCalendar_1.newCalendarDraft)(id, realm, actor, expected, requested, Date.now(), active.exists ? (0, occasions_1.checkCalendar)(active.data()) : undefined, court.exists ? (0, royalCourt_1.storedCourt)(court.data()).patronage : undefined);
+        tx.create(ref, draft);
+        return { draft, replayed: false };
+    }));
+}
+async function approveCalendar(actor, realm, id) {
+    calendarAdminGuard(actor, 'REVIEWER');
+    contentIdentity(realm, id);
+    return db.runTransaction(tx => realmScope.run(realm, async () => {
+        const target = calendarRefFor(realm), pub = calendarPublicationRef(realm, id), [raw, prior, old, court] = await Promise.all([tx.get(calendarDraftRef(realm, id)), tx.get(pub), tx.get(target), tx.get(royalCourtRef())]);
+        if (!raw.exists)
+            throw Error('CONTENT_DRAFT_NOT_FOUND');
+        const draft = (0, contentCalendar_1.readCalendarDraft)(raw.data(), id, realm);
+        if (draft.issuer === actor)
+            throw Error('CONTENT_SEPARATION_REQUIRED');
+        if (prior.exists)
+            return { publication: (0, contentCalendar_1.readPublication)(prior.data(), id, realm), replayed: true };
+        const publication = (0, contentCalendar_1.publishCalendar)(draft, actor, Date.now(), old.exists ? (0, occasions_1.checkCalendar)(old.data()) : undefined, court.exists ? (0, royalCourt_1.storedCourt)(court.data()).patronage : undefined);
+        tx.create(pub, publication);
+        tx.set(target, publication.calendar);
+        return { publication, replayed: false };
+    }));
+}
+async function inspectCalendar(actor, realm, id) {
+    calendarAdminGuard(actor, 'AUDITOR');
+    contentIdentity(realm, id);
+    return db.runTransaction(async (tx) => {
+        const [raw, prior, active] = await Promise.all([tx.get(calendarDraftRef(realm, id)), tx.get(calendarPublicationRef(realm, id)), tx.get(calendarRefFor(realm))]);
+        if (!raw.exists)
+            throw Error('CONTENT_DRAFT_NOT_FOUND');
+        return { draft: (0, contentCalendar_1.readCalendarDraft)(raw.data(), id, realm), publication: prior.exists ? (0, contentCalendar_1.readPublication)(prior.data(), id, realm) : null, activeRevision: active.exists ? (0, occasions_1.checkCalendar)(active.data()).revision : 0 };
+    });
+}
+exports.internalContentAdmin = { draftCalendar, approveCalendar, inspectCalendar };
 
 },
 "./integrity":function(module,exports,require,process){
@@ -9157,6 +9374,59 @@ function checkLogistics(s) {
         const region = Number(j.target), q = stationQuote(s, region);
         need(q && q.met && String(region) === j.target && j.amount === q.level && j.endsAtMs <= j.startsAtMs + q.durationMs && j.endsAtMs >= j.startsAtMs && keys.every(k => j.cost[k] === q.cost[k]));
     }
+}
+
+},
+"./maintenance":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.eligibleAt = exports.LANES = exports.WORKERS = exports.MAX_MAINTENANCE_BATCH = exports.MAX_LANES_PER_TICK = exports.LEASE_MS = void 0;
+exports.readLane = readLane;
+exports.claimLane = claimLane;
+exports.finishLane = finishLane;
+// Persistent scheduling metadata only; domain workers retain their own transactional idempotency.
+const kingdoms_1 = require("./kingdoms");
+exports.LEASE_MS = 10 * 60_000, exports.MAX_LANES_PER_TICK = 4, exports.MAX_MAINTENANCE_BATCH = 8;
+exports.WORKERS = ['CITY', 'RALLY', 'SUPPORT', 'WORLD', 'GOVERNANCE', 'PERSONAL'];
+exports.LANES = [...kingdoms_1.KINGDOMS.flatMap(k => exports.WORKERS.map(worker => ({ id: k.id + '-' + worker, realm: k.id, worker }))), { id: 'global-COMPENSATION', realm: null, worker: 'COMPENSATION' }];
+const fail = () => { throw Error('MAINTENANCE_STATE_INTEGRITY'); };
+const int = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const nullableTime = (v) => v === null || int(v);
+const exact = (v, keys) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
+const tokenOk = (v) => typeof v === 'string' && /^[a-f0-9-]{36}$/.test(v);
+const countsOk = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length <= 20 && Object.entries(v).every(([k, n]) => /^[a-zA-Z][a-zA-Z0-9]{0,39}$/.test(k) && int(n));
+const at = (v) => { if (!int(v))
+    return fail(); return v; };
+function readLane(lane, raw) {
+    if (raw === undefined)
+        return { version: 1, id: lane.id, epoch: 0, lease: null, nextAtMs: 0, lastStartAtMs: null, lastFinishAtMs: null, lastSuccessAtMs: null, failures: 0, recoveries: 0, lastFailure: null, lastCounts: null };
+    const s = raw;
+    if (!exact(s, ['version', 'id', 'epoch', 'lease', 'nextAtMs', 'lastStartAtMs', 'lastFinishAtMs', 'lastSuccessAtMs', 'failures', 'recoveries', 'lastFailure', 'lastCounts']) || s.version !== 1 || s.id !== lane.id || !int(s.epoch) || !int(s.nextAtMs) || !nullableTime(s.lastStartAtMs) || !nullableTime(s.lastFinishAtMs) || !nullableTime(s.lastSuccessAtMs) || !int(s.failures) || s.failures > 12 || !int(s.recoveries) || s.recoveries > s.epoch || !(s.lastFailure === null || typeof s.lastFailure === 'string' && /^[A-Z_]{1,48}$/.test(s.lastFailure)) || !(s.lastCounts === null || countsOk(s.lastCounts)))
+        return fail();
+    if (s.lease !== null && (!exact(s.lease, ['token', 'untilMs']) || !tokenOk(s.lease.token) || !int(s.lease.untilMs) || s.lastStartAtMs === null || s.lease.untilMs !== s.lastStartAtMs + exports.LEASE_MS || s.epoch === 0))
+        return fail();
+    if (s.lastSuccessAtMs !== null && (s.lastFinishAtMs === null || s.lastSuccessAtMs > s.lastFinishAtMs) || s.lastFinishAtMs !== null && (s.lastStartAtMs === null || s.lastFinishAtMs > s.lastStartAtMs && s.lease !== null))
+        return fail();
+    return s;
+}
+const eligibleAt = (s) => s.lease ? s.lease.untilMs : s.nextAtMs;
+exports.eligibleAt = eligibleAt;
+function claimLane(lane, prior, token, now) {
+    if (!tokenOk(token) || !int(now) || now > Number.MAX_SAFE_INTEGER - exports.LEASE_MS)
+        return fail();
+    if ((0, exports.eligibleAt)(prior) > now)
+        return null;
+    return readLane(lane, { ...prior, epoch: at(prior.epoch + 1), lease: { token, untilMs: now + exports.LEASE_MS }, lastStartAtMs: now, recoveries: at(prior.recoveries + Number(prior.lease !== null)) });
+}
+function finishLane(lane, prior, epoch, token, now, counts, batch) {
+    if (!int(now) || !int(batch) || batch < 1 || batch > exports.MAX_MAINTENANCE_BATCH || counts !== null && !countsOk(counts))
+        return fail();
+    if (!prior.lease || prior.epoch !== epoch || prior.lease.token !== token || now >= prior.lease.untilMs || now < prior.lastStartAtMs)
+        return null;
+    const partial = counts !== null && Object.entries(counts).some(([k, v]) => /failed$|quarantined$/i.test(k) && v > 0), ok = counts !== null && !partial;
+    const failures = ok ? 0 : Math.min(12, prior.failures + 1);
+    const delay = ok ? (lane.worker === 'COMPENSATION' ? 300_000 : (counts.examined ?? 0) >= batch ? 5_000 : 30_000) : Math.min(300_000, 5_000 * 2 ** (failures - 1));
+    return readLane(lane, { ...prior, lease: null, nextAtMs: at(now + delay), lastFinishAtMs: now, lastSuccessAtMs: ok ? now : prior.lastSuccessAtMs, failures, lastFailure: ok ? null : partial ? 'WORKER_PARTIAL_FAILURE' : 'WORKER_EXCEPTION', lastCounts: counts });
 }
 
 },
