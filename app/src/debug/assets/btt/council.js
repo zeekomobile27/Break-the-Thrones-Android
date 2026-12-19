@@ -49,7 +49,10 @@ function installCouncil(g, modules) {
  const ref=p=>({path:p,id:p.split('/').at(-1),collection:n=>collection(p+'/'+seg(n))});
  const query=(p,opt={})=>({
   kind:'query',path:p,opt,
-  orderBy(key){if(key!=='__name__'&&(key!=='runAtMs'||!p.endsWith('/worldDeadlines')&&!p.endsWith('/occasionForecasts')&&!p.endsWith('/personalDeadlines')))throw Error('LOCAL_QUERY_ORDER');return query(p,{...opt,ordered:key});},
+  orderBy(key){
+   const timed=key==='runAtMs'&&['/worldDeadlines','/occasionForecasts','/personalDeadlines','/rallyDeadlines','/reinforcementReturns'].some(s=>p.endsWith(s))||key==='dueAtMs'&&p.endsWith('/cityMarchDeadlines');
+   if(key!=='__name__'&&!timed)throw Error('LOCAL_QUERY_ORDER');return query(p,{...opt,ordered:key});
+  },
   async get(){return read(query(p,opt));},
   where(key,op,value){if(key!=='closed'||op!=='=='||value!==false||opt.filter)throw Error('LOCAL_QUERY_FILTER');return query(p,{...opt,filter:true});},
   startAfter(after){if(opt.ordered!=='__name__')throw Error('LOCAL_QUERY_ORDER');return query(p,{...opt,after:seg(after)});},
@@ -143,8 +146,9 @@ function installCouncil(g, modules) {
    // Only practice mode retimes work when the council refreshes; live maintenance is server-only.
    if(q.method==='syncState'&&Object.keys(q.data).length===0){
     const realm=req('./kingdoms').residenceId(records.get('demoPlayers/'+uid(q.slot)));
-    await api.internalWorldMaintenance.runWorldDeadlineBatch(realm);
     await api.internalGovernanceMaintenance.runGovernanceDeadlineBatch(realm);
+    await api.internalWarMaintenance.runWarDeadlineBatch(realm);
+    await api.internalWorldMaintenance.runWorldDeadlineBatch(realm);
     await api.internalPersonalMaintenance.runPersonalDeadlineBatch(realm);
     await api.internalCompensationMaintenance.pruneCompensations();
    }
@@ -2609,7 +2613,7 @@ function quote(b, level) { need((0, exports.isBuilding)(b) && Number.isInteger(l
 function researchQuote(level) { return { cost: cost(1000 * (level + 1), 800 * (level + 1), 250 * (level + 1)), durationMs: 60000 * (level + 1) }; }
 function speed(s, kind, target, now) { const m = (0, strategy_2.modifiers)(s, now).totals; return 100 + ((kind === 'BUILD' || kind === 'HAZM' || kind === 'FORTIFICATION' || kind === 'FORTIFICATION_REPAIR') ? m.BUILD : kind === 'TRAIN' || kind === 'PROMOTE' ? m.TRAIN : (kind === 'HEAL' || kind === 'HEAL_GROUP') ? m.HEAL : (kind === 'RESEARCH' || kind === 'ACADEMY') ? m.RESEARCH : 0) + (kind === 'TRAIN' && target.startsWith('CAVALRY') ? Math.min(100 - m.TRAIN, m.CAVALRY) : 0); }
 function addXp(s, xp) { s.commander.xp += xp; while (s.commander.level < 100) {
-    const req = Math.round(100 * s.commander.level ** 1.45);
+    const req = (0, strategy_1.commanderXpRequired)(s.commander.level);
     if (s.commander.xp < req)
         break;
     s.commander.xp -= req;
@@ -5637,9 +5641,9 @@ exports.getAllianceDashboard = (0, https_1.onCall)(options, async (request) => {
             const [player, l] = await Promise.all([tx.get(stateRef(uid)), tx.get(allianceLinkRef(id))]);
             if (requiresSync(player))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
-            const tag = allianceLink(l).tag, now = Date.now();
+            const tag = allianceLink(l).tag, now = Date.now(), state = readPlayer(player, now);
             if (tag === null)
-                return { serverTimeMs: now, selfId: id, membership: null, alliance: null, cooperation: null, requests: [], history: [], ownJobs: [] };
+                return { serverTimeMs: now, playerRevision: state.revision, realm: currentRealm(), selfId: id, membership: null, alliance: null, cooperation: null, requests: [], history: [], ownJobs: [] };
             const [g, p, m, b, r] = await Promise.all([tx.get(allianceRef(tag)), tx.get(projectRef(tag)), tx.get(projectPersonalRef(tag, id)), tx.get(helpRef(tag)), tx.get(realmRef())]);
             requireProjectMember(g, l, tag, id);
             const guild = (0, alliance_1.checkGuild)(g.data(), tag), board = b.exists ? (0, allianceHelp_1.checkHelp)(b.data(), tag) : (0, allianceHelp_1.emptyHelp)(tag);
@@ -5647,12 +5651,12 @@ exports.getAllianceDashboard = (0, https_1.onCall)(options, async (request) => {
                 if (allianceIdentity(e.ownerUid) !== e.ownerId)
                     throw Error('ALLIANCE_HELP_INTEGRITY');
             const ledger = p.exists ? (0, allianceProjects_1.checkProjects)(p.data(), tag) : (0, allianceProjects_1.emptyProjects)(tag), personal = m.exists ? (0, allianceProjects_1.checkPersonal)(m.data(), ledger) : (0, allianceProjects_1.emptyPersonal)(tag);
-            const state = readPlayer(player, now), level = (0, realm_1.realmLevel)((r.exists ? r.data() : (0, sharedRealm_1.emptyRealm)()).points);
+            const level = (0, realm_1.realmLevel)((r.exists ? r.data() : (0, sharedRealm_1.emptyRealm)()).points);
             const candidates = state.jobs.filter(j => ['BUILD', 'HAZM', 'FORTIFICATION', 'FORTIFICATION_REPAIR', 'HEAL', 'HEAL_GROUP', 'RESEARCH', 'ACADEMY', 'HERITAGE'].includes(j.kind) && j.startsAtMs <= now && j.endsAtMs > now);
             // Read only this member's existing tickets, never other players' states.
             const tickets = await Promise.all(candidates.map(j => tx.get(helpTicket(uid, j.id))));
             const ownJobs = candidates.map((j, i) => ({ id: j.id, kind: j.kind, target: j.target, endsAtMs: j.endsAtMs, canRequest: !tickets[i].exists && j.endsAtMs - j.startsAtMs >= 10 }));
-            return { serverTimeMs: now, selfId: id, membership: tag, alliance: (0, alliance_1.viewGuild)(guild, id, now), playerRevision: state.revision, balance: state.resources, realmLevel: level,
+            return { serverTimeMs: now, realm: currentRealm(), selfId: id, membership: tag, alliance: (0, alliance_1.viewGuild)(guild, id, now), playerRevision: state.revision, balance: state.resources, realmLevel: level,
                 cooperation: (0, allianceProjects_1.projectView)(ledger, personal, level), requests: (0, allianceHelp_1.helpView)(board, guild, id, now), history: (0, alliance_1.allianceHistory)(guild, id), ownJobs };
         });
     }
@@ -12379,7 +12383,7 @@ function sharedRealmView(ledger, member, now) {
 "./strategy":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.heroXpRequired = exports.VIP_THRESHOLDS = exports.HERO_SPECIALTIES = exports.TROOP_BASE_STATS = exports.TROOP_BUILDING = exports.CASTLE_TIME_ANCHORS = void 0;
+exports.commanderXpRequired = exports.heroXpRequired = exports.VIP_THRESHOLDS = exports.HERO_SPECIALTIES = exports.TROOP_BASE_STATS = exports.TROOP_BUILDING = exports.CASTLE_TIME_ANCHORS = void 0;
 exports.castleSeconds = castleSeconds;
 exports.prerequisites = prerequisites;
 exports.troopBatchLimit = troopBatchLimit;
@@ -12399,6 +12403,7 @@ exports.heroDossiers = heroDossiers;
 exports.weaponDossiers = weaponDossiers;
 exports.modifiers = modifiers;
 exports.camp = camp;
+exports.commanderProgress = commanderProgress;
 exports.derived = derived;
 const garrison_1 = require("./garrison");
 const combatDoctrine_1 = require("./combatDoctrine");
@@ -12587,6 +12592,12 @@ function camp(s, now) { const n = s.buildings.ROYAL_CAMP - 1; const capacity = M
     else if (j.kind === 'HEAL' || j.kind === 'HEAL_GROUP' || j.kind === 'PROMOTE')
         occupied += j.amount;
 } return { capacity, occupied, reserved, free: Math.max(0, capacity - occupied - reserved) }; }
+const commanderXpRequired = (level) => Math.round(100 * level ** 1.45);
+exports.commanderXpRequired = commanderXpRequired;
+function commanderProgress(s) {
+    const { level, xp } = s.commander, required = level < 100 ? (0, exports.commanderXpRequired)(level) : null;
+    return { level, xp, required, percent: required === null ? 100 : Math.min(100, Math.floor(100 * xp / required)) };
+}
 function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for (const [key, v] of Object.entries(s.troops)) {
     const [t, tier] = key.split(':');
     troopPower += troopStats(t, Number(tier)).power * (v.available + v.wounded);
@@ -12604,7 +12615,7 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
-    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0) + Object.values(s.hazm ?? {}).reduce((a, l) => a + l * 5000, 0) + (0, combatDoctrine_1.fortificationLevel)(s) ** 2 * 90, troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { palaceScoreParts: (0, palaceCampaign_1.palaceScoreParts)(s), frontier: (0, frontier_1.frontierView)(s, now), logistics: (0, logistics_1.logisticsView)(s), provincePersonal: s.sharedRealmPoints === undefined && s.province?.mode !== 'SHARED' && s.home ? (0, provinces_1.provinceView)(s, (0, provinces_1.localProvince)(s), now) : null, daily: (0, daily_1.dailyView)(s.activities ?? (0, activities_1.freshActivities)(), now), trials: (0, trials_1.trialView)(s, now), season: (0, season_1.seasonView)(s, now), royalEvents: (0, occasions_1.occasionView)(s, now), charters: (0, charters_1.charterView)(s), realmProgress: (0, realm_1.realmView)(s, now), caravanFleet: (0, world_1.caravanFleetView)(s), caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1, 'FARM_1'), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1, 'MINE_1'), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1, 'GOLD_1') }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => ({ ...troopStats(t, i + 1), ...(0, realm_1.troopTierView)(s, t, i + 1) }))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0) + Object.values(s.hazm ?? {}).reduce((a, l) => a + l * 5000, 0) + (0, combatDoctrine_1.fortificationLevel)(s) ** 2 * 90, troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { commanderProgress: commanderProgress(s), palaceScoreParts: (0, palaceCampaign_1.palaceScoreParts)(s), frontier: (0, frontier_1.frontierView)(s, now), logistics: (0, logistics_1.logisticsView)(s), provincePersonal: s.sharedRealmPoints === undefined && s.province?.mode !== 'SHARED' && s.home ? (0, provinces_1.provinceView)(s, (0, provinces_1.localProvince)(s), now) : null, daily: (0, daily_1.dailyView)(s.activities ?? (0, activities_1.freshActivities)(), now), trials: (0, trials_1.trialView)(s, now), season: (0, season_1.seasonView)(s, now), royalEvents: (0, occasions_1.occasionView)(s, now), charters: (0, charters_1.charterView)(s), realmProgress: (0, realm_1.realmView)(s, now), caravanFleet: (0, world_1.caravanFleetView)(s), caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1, 'FARM_1'), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1, 'MINE_1'), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1, 'GOLD_1') }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => ({ ...troopStats(t, i + 1), ...(0, realm_1.troopTierView)(s, t, i + 1) }))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
 
 },
 "./trials":function(module,exports,require,process){
