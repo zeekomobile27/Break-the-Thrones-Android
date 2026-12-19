@@ -145,7 +145,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             PreviewCityRoute.Section.WORLD -> 6
             PreviewCityRoute.Section.PALACE, PreviewCityRoute.Section.PROVINCES, PreviewCityRoute.Section.OCCASIONS -> 7
             PreviewCityRoute.Section.MAIL -> 5
-            PreviewCityRoute.Section.FRONTIER, PreviewCityRoute.Section.ARMY, PreviewCityRoute.Section.FORMATIONS, PreviewCityRoute.Section.COMMAND_REPORTS -> 4
+            PreviewCityRoute.Section.FRONTIER, PreviewCityRoute.Section.ARMY, PreviewCityRoute.Section.FORMATIONS, PreviewCityRoute.Section.HEROES, PreviewCityRoute.Section.EQUIPMENT, PreviewCityRoute.Section.COMMAND_REPORTS -> 4
             PreviewCityRoute.Section.CHARTERS, PreviewCityRoute.Section.DIPLOMACY -> 8
             PreviewCityRoute.Section.ALLIANCE -> 0
             null -> if (intent.getBooleanExtra("openWorld", false)) 6 else if (intent.getBooleanExtra("openPalace", false)) 7 else if (intent.getBooleanExtra("openExchange", false) || intent.getBooleanExtra("openCharters", false)) 8 else 0
@@ -162,12 +162,14 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         mailSection = savedInstanceState?.getInt("mailSection")?.coerceIn(0, 2) ?: if (section == PreviewCityRoute.Section.MAIL) 1 else 0
         workSection = savedInstanceState?.getInt("workSection")?.coerceIn(0, 7) ?: when (section) {
-            PreviewCityRoute.Section.ARMY, PreviewCityRoute.Section.FORMATIONS, PreviewCityRoute.Section.COMMAND_REPORTS -> 3
+            PreviewCityRoute.Section.ARMY, PreviewCityRoute.Section.FORMATIONS, PreviewCityRoute.Section.HEROES, PreviewCityRoute.Section.EQUIPMENT, PreviewCityRoute.Section.COMMAND_REPORTS -> 3
             PreviewCityRoute.Section.FRONTIER -> 7
             else -> 0
         }
         armySection = savedInstanceState?.getInt("armySection")?.coerceIn(0, 9) ?: when(section){
             PreviewCityRoute.Section.FORMATIONS -> 3
+            PreviewCityRoute.Section.HEROES -> 1
+            PreviewCityRoute.Section.EQUIPMENT -> 2
             PreviewCityRoute.Section.COMMAND_REPORTS -> 9
             else -> 8
         }
@@ -1444,6 +1446,9 @@ class SharedAllianceActivity : AppCompatActivity() {
             line(c,utc(r.atMs)+(if(r.defender)" • "+t("دفاع","Defense") else ""))
             r.unitCount?.let{line(c,t("القوات","Troops")+" "+it)}
             r.wounded?.let{line(c,t("المصابون في التقرير","Reported wounded")+" "+it)}
+            r.ownScore?.let{line(c,t("التقييم المثبت في التقرير","Recorded score")+" "+it)}
+            r.groupScore?.let{line(c,t("تقييم الحشد","Rally score")+" "+it)}
+            r.opponentScore?.let{line(c,t("تقييم الطرف الآخر","Opponent score")+" "+it)}
             r.target?.let{line(c,coordinateText(it.x.toInt(),it.y.toInt()))}
             r.region?.let{line(c,ProvincePresentation.region(it))}
             if(r.kind==CorpsKind.JOURNEY && r.detail!=null)line(c,expeditionSite(r.detail))
@@ -1826,6 +1831,16 @@ class SharedAllianceActivity : AppCompatActivity() {
             val stats=h.getJSONObject("stats")
             line(c,t("الصحة","Health")+" "+stats.getInt("health")+" • "+t("الهجوم","Attack")+" "+stats.getInt("attack")+" • "+t("الدفاع","Defense")+" "+stats.getInt("defense"))
             line(c,t("المعدات","Equipment")+" • "+gearName(stats.getInt("weaponId")))
+            objects(board.optJSONObject("characters"),"heroes").firstOrNull{it.optInt("id")==id}?.let{record->
+                record.optJSONObject("equipmentBonus")?.let{b->line(c,t("إضافة السلاح","Equipment contribution")+" • "+t("صحة","Health")+" +"+b.getInt("health")+" • "+t("هجوم","Attack")+" +"+b.getInt("attack")+" • "+t("دفاع","Defense")+" +"+b.getInt("defense"))}
+                val presets=record.optJSONArray("presets")
+                if(presets!=null && presets.length()>0)line(c,t("قوالب الفيالق","Corps presets")+" • "+(0 until presets.length()).joinToString(", "){presets.getInt(it).toString()})
+                record.optJSONObject("duty")?.let{d->
+                    if(!d.isNull("lockedScore"))line(c,t("تقييم المهمة المثبت","Locked mission score")+" "+d.getLong("lockedScore"))
+                    line(c,t("المعدات محمية حتى انتهاء الالتزام. الخصائص الحالية ليست إعادة حساب للمواجهة القائمة.","Equipment is locked until release. Current stats do not recalculate the active encounter."),true)
+                }
+            }
+            button(c,t("توزيع أسلحة الأبطال","Hero loadouts")){armySection=2;render()}
             val acts=row(c)
             button(acts,t("تطوير","Upgrade"),h.getBoolean("canUpgrade")){quote(forceAction("UPGRADE_HERO","hero" to id),heroTitle(id))}
             button(acts,t("كتاب خبرة","XP book")+" ("+h.getInt("books")+")",h.getBoolean("canXp")){quote(forceAction("HERO_XP","hero" to id),heroTitle(id))}
@@ -1854,8 +1869,65 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         characterJobs(snap,objects(board,"jobs").filter{it.getString("kind")=="HERO"})
     }
+    private fun editEquipmentPlan(snap:StrategySnapshot,board:JSONObject){
+        val data=board.optJSONObject("characters") ?: return
+        val assignment=data.getJSONObject("assignments")
+        val original=assignment.keys().asSequence().associate{it.toInt() to assignment.getInt(it)}.toSortedMap()
+        val heroes=objects(data,"heroes")
+        val weapons=objects(data,"weapons")
+        val draft=runCatching{EquipmentPlanDraft(original,weapons.filter{it.getBoolean("owned")}.map{it.getInt("id")}.toSet(),heroes.filter{it.getBoolean("locked")}.map{it.getInt("id")}.toSet())}.getOrNull()
+        if(draft==null || original.isEmpty()){status=t("تعذر اعتماد سجل التجهيز.","Unable to verify equipment roster.");refresh();return}
+        val stack=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(12),dp(16),dp(12))}
+        line(stack,t("وزّع الأسلحة على جميع الأبطال ثم عاين الحفظ. لا يمكن وضع السلاح نفسه لدى بطلين.","Assign weapons across heroes and preview. Each weapon can have only one owner."))
+        val choices=(listOf(0)+draft.owned.sorted())
+        val pickers=linkedMapOf<Int,Spinner>()
+        for((id,weapon) in original){
+            val r=row(stack)
+            r.addView(ImageView(this).apply{setImageResource(heroArt(id));scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(dp(44),dp(44)))
+            r.addView(label(heroTitle(id)+(if(id in draft.locked)" • "+t("محجوز","Committed") else ""),14f,true),LinearLayout.LayoutParams(0,-2,1f))
+            val picker=Spinner(this)
+            picker.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_item,choices.map(::gearName)).apply{setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)}
+            r.addView(picker,LinearLayout.LayoutParams(dp(144),dp(48)))
+            picker.setSelection(choices.indexOf(weapon));picker.isEnabled=id !in draft.locked;pickers[id]=picker
+        }
+        val feedback=label("",13f,true);stack.addView(feedback)
+        val dialog=AlertDialog.Builder(this).setTitle(t("توزيع الأسلحة","Equipment loadouts"))
+            .setView(ScrollView(this).apply{addView(stack)})
+            .setNegativeButton(t("إلغاء","Cancel"),null).setPositiveButton(t("معاينة","Preview"),null).create()
+        fun next()=pickers.mapValues{(_,p)->choices.getOrElse(p.selectedItemPosition){0}}
+        fun validate():Boolean{
+            val n=next();val valid=draft.valid(n)
+            feedback.text=when{
+                n==original->t("لم يتغير التوزيع.","No changes.")
+                n.values.filter{it>0}.distinct().size!=n.values.count{it>0}->t("أزل تكرار السلاح قبل الحفظ.","Resolve duplicate weapons before saving.")
+                valid->t("التوزيع جاهز للمعاينة.","Ready to preview.")
+                else->t("التوزيع غير صالح.","Invalid loadout.")
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled=valid
+            return valid
+        }
+        dialog.setOnShowListener{
+            for(p in pickers.values)p.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+                override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){validate()}
+                override fun onNothingSelected(parent:AdapterView<*>?){validate()}
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+                if(!validate() || busy || pending || !live)return@setOnClickListener
+                if(profile?.revision!=snap.revision){dialog.dismiss();refresh();return@setOnClickListener}
+                val loadouts=JSONObject();next().forEach{(id,weapon)->loadouts.put(id.toString(),weapon)}
+                dialog.dismiss();quote(forceAction("SET_HERO_LOADOUTS","loadouts" to loadouts),t("اعتماد توزيع الأسلحة","Apply equipment loadouts"))
+            }
+            validate()
+        }
+        dialog.show()
+    }
     private fun equipmentBoard(snap:StrategySnapshot,board:JSONObject) {
         val weapons=snap.derived.getJSONObject("weaponDossiers");val heroes=snap.derived.getJSONObject("heroDossiers")
+        val registry=board.optJSONObject("characters")
+        val roster=objects(registry,"heroes")
+        val head=card(body,t("تجهيز الأبطال","Hero loadouts"),R.drawable.btt_art_equipment,t("توزيع فريد لكل سلاح","Unique weapon assignment"))
+        button(head,t("تعديل التوزيع كاملًا","Edit complete loadout"),registry!=null&&roster.any{!it.optBoolean("locked")}){editEquipmentPlan(snap,board)}
+        for(h in roster){line(head,heroTitle(h.getInt("id"))+" • "+gearName(h.getInt("weapon"))+(if(h.getBoolean("locked"))" • "+t("محجوز","Committed") else ""))}
         for(id in 1..4){
             val w=weapons.getJSONObject(id.toString());val owned=w.getBoolean("owned")
             val c=card(body,gearName(id),R.drawable.btt_art_equipment,if(owned) t("المستوى","Level")+" "+w.getInt("level")+"/"+w.getInt("levelCap") else t("غير مملوك","Not owned"))
@@ -1868,11 +1940,13 @@ class SharedAllianceActivity : AppCompatActivity() {
                 val r=row(c)
                 button(r,t("تطوير","Upgrade"),w.getBoolean("canUpgrade")){quote(forceAction("UPGRADE_WEAPON","weapon" to id),gearName(id))}
                 button(r,t("صقل","Refine"),w.getBoolean("canRefine")){quote(forceAction("REFINE_WEAPON","weapon" to id),gearName(id))}
-                val eligible=(1..10).filter{heroes.getJSONObject(it.toString()).getBoolean("unlocked")}
-                button(c,t("تعيين أو نقل للبطل","Assign or transfer"),eligible.isNotEmpty()){
+                val locked=owner>0 && heroes.getJSONObject(owner.toString()).getBoolean("away")
+                val eligible=(1..10).filter{heroes.getJSONObject(it.toString()).getBoolean("unlocked")&&!heroes.getJSONObject(it.toString()).getBoolean("away")}
+                if(locked)line(c,t("السلاح محجوز مع بطله.","Weapon committed with its hero."),true)
+                button(c,t("تعيين أو نقل للبطل","Assign or transfer"),eligible.isNotEmpty()&&!locked){
                     chooseArmy(gearName(id),eligible.map(::heroTitle)){i->val hero=eligible[i];quote(forceAction("ASSIGN_WEAPON","hero" to hero,"weapon" to id),gearName(id)+" → "+heroTitle(hero))}
                 }
-                if(owner>0)button(c,t("إزالة التجهيز","Unequip")){quote(forceAction("ASSIGN_WEAPON","hero" to owner,"weapon" to 0),gearName(id))}
+                if(owner>0)button(c,t("إزالة التجهيز","Unequip"),!locked){quote(forceAction("ASSIGN_WEAPON","hero" to owner,"weapon" to 0),gearName(id))}
             }
         }
         characterJobs(snap,objects(board,"jobs").filter{it.getString("kind")=="WEAPON"})
@@ -1989,7 +2063,9 @@ class SharedAllianceActivity : AppCompatActivity() {
             .associate{it.getString("key") to it.getJSONObject("counts").getInt("available")}
             .filter{it.value>0 || it.key in old}
         val heroes=snap.derived.getJSONObject("heroDossiers")
-        val eligible=(1..10).filter{heroes.getJSONObject(it.toString()).getBoolean("unlocked")}.toSet()
+        val locked=owner>0 && heroes.getJSONObject(owner.toString()).getBoolean("away")
+                val eligible=(1..10).filter{heroes.getJSONObject(it.toString()).getBoolean("unlocked")&&!heroes.getJSONObject(it.toString()).getBoolean("away")}
+                if(locked)line(c,t("السلاح محجوز مع بطله.","Weapon committed with its hero."),true).toSet()
         val heroIds=listOf(0)+eligible.sorted()
         val draft=FormationPlanDraft(f.getInt("capacity"),supply,eligible)
         val stack=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(6),dp(12),dp(12))}
@@ -2413,7 +2489,14 @@ class SharedAllianceActivity : AppCompatActivity() {
                     "\n"+t("يحفظ القالب فقط؛ لا يرسل جيشًا أو يحجز قوات.","Saves the preset only; does not dispatch or reserve troops.")
             }else ""
 
-            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + contestDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
+            val equipmentPreview=if(action.optString("type")=="SET_HERO_LOADOUTS"){
+                val preview=q.optJSONObject("equipmentPreview")
+                if(preview==null){status=t("لا توجد معاينة موثقة للتجهيز.","Equipment preview unavailable.");refresh();return@run}
+                objects(preview,"changes").joinToString(""){d->"\n"+heroTitle(d.getInt("hero"))+" • "+gearName(d.getInt("before"))+" → "+gearName(d.getInt("after"))}+
+                    objects(preview,"corps").joinToString(""){d->"\n"+t("الفيلق","Corps")+" "+d.getInt("slot")+" • "+t("هجوم","Attack")+" "+d.getLong("attackBefore")+" → "+d.getLong("attackAfter")+" • "+t("دفاع","Defense")+" "+d.getLong("defenseBefore")+" → "+d.getLong("defenseAfter")}+
+                    "\n"+t("التقييم للقوالب المستقبلية فقط؛ لا تتغير نتائج المهام القائمة.","Scores apply to future presets only; active missions are unchanged.")
+            }else ""
+            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + contestDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
                 if (g.snapshot()?.revision != quotedRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
                 g.execute(JSONObject(actionJson))
             } }
