@@ -1,3 +1,4 @@
+import {COMPENSATION_RULES,campaignId,validOperator,checkCampaignSpec,newDraft,checkCampaign,approveCampaign,revokeCampaign,campaignPhase,checkActiveCampaigns,activeAfter,eligibility,receiptOf,checkReceipt,checkAuditReceipt,checkClaimHistory,appendClaim,publicCampaign,type Campaign,type CompensationReceipt} from './compensations';
 import {checkMailbox,dispatches,mailView,markDispatch} from './royalDispatches';
 import {personalDeadline,personalDeadlineKey,checkPersonalDeadline,samePersonalDeadline,retryPersonalDeadline,PERSONAL_DEADLINE_BATCH,type PersonalDeadline} from './personalDeadlines';
 import {resolveMatch,type Side,type MatchResult} from './matchup';
@@ -2054,7 +2055,9 @@ async function runRealmMaintenanceCycle(limit=WORLD_DEADLINE_BATCH){
   const governance=await attempt('GOVERNANCE',()=>runGovernanceDeadlineBatch(k.id,limit)),war=await attempt('WAR',()=>runWarDeadlineBatch(k.id,limit)),world=await attempt('WORLD',()=>runWorldDeadlineBatch(k.id,limit)),personal=await attempt('PERSONAL',()=>runPersonalDeadlineBatch(k.id,limit));
   realms.push({realm:k.id,war,world,governance,personal,failures});
  }
- return {serverTimeMs:Date.now(),realms};
+ let compensations:null|Awaited<ReturnType<typeof pruneCompensations>>=null,compensationFailureReason:string|null=null;
+ try{compensations=await pruneCompensations();}catch(e){compensationFailureReason=e instanceof Error?e.message.slice(0,160):'UNKNOWN';console.error('COMPENSATION_MAINTENANCE_FAILED',compensationFailureReason);}
+ return {serverTimeMs:Date.now(),realms,compensations,compensationFailureReason};
 }
 export const internalRealmMaintenance={runRealmMaintenanceCycle};
 
@@ -2132,19 +2135,173 @@ function mailFailure(e:unknown):never{
 export const getRoyalDispatches=onCall(options,async request=>{
  const uid=guard(request.auth);object(request.data,[]);
  try{return await scopedTransaction(uid,async tx=>{
-  const [p,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(mailboxRef(uid))]),now=Date.now();
+  const [p,m,h]=await Promise.all([tx.get(stateRef(uid)),tx.get(mailboxRef(uid)),tx.get(compensationHistoryRef(uid))]),now=Date.now();
   if(requiresSync(p))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
-  const state=readPlayer(p,now),rows=dispatches(uid,state,now);
+  const state=readPlayer(p,now),rows=dispatches(uid,state,now,checkClaimHistory(h.data(),uid).receipts);
   return {serverTimeMs:now,playerRevision:state.revision,...mailView(checkMailbox(m.data()),rows)};
  });}catch(e){return mailFailure(e);}
 });
 export const royalDispatchAction=onCall(options,async request=>{
  const uid=guard(request.auth),d=object(request.data,['id','status','revision']);
  try{return await scopedTransaction(uid,async tx=>{
-  const [p,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(mailboxRef(uid))]),now=Date.now();
+  const [p,m,h]=await Promise.all([tx.get(stateRef(uid)),tx.get(mailboxRef(uid)),tx.get(compensationHistoryRef(uid))]),now=Date.now();
   if(requiresSync(p))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
-  const state=readPlayer(p,now),rows=dispatches(uid,state,now),result=markDispatch(checkMailbox(m.data()),rows,d.id,d.status,d.revision);
+  const state=readPlayer(p,now),rows=dispatches(uid,state,now,checkClaimHistory(h.data(),uid).receipts),result=markDispatch(checkMailbox(m.data()),rows,d.id,d.status,d.revision);
   if(result.changed)tx.set(mailboxRef(uid),result.mailbox);
   return {serverTimeMs:now,playerRevision:state.revision,replayed:!result.changed,...mailView(result.mailbox,rows)};
  });}catch(e){return mailFailure(e);}
+});
+
+// Administrative records are separate from all playable kingdoms, never exposed as direct Firestore access.
+function compensationRoot(){return db.collection('demoRealms').doc('demo-operations');}
+function compensationRef(id:string){return compensationRoot().collection('compensationCampaigns').doc(id);}
+function compensationIndexRef(){return compensationRoot().collection('administration').doc('activeCompensations');}
+function compensationReceiptRef(uid:string,id:string){return stateRef(uid).collection('compensationReceipts').doc(id);}
+function compensationHistoryRef(uid:string){return stateRef(uid).collection('private').doc('compensationHistory');}
+function compensationAuditRef(c:Campaign,r:CompensationReceipt){return compensationRef(c.id).collection('redemptions').doc(r.id);}
+function compensationFailure(e:unknown):never{
+ if(e instanceof Error&&e.message==='COMPENSATION_INVALID_COMMAND')throw new HttpsError('invalid-argument',e.message);
+ if(e instanceof Error&&e.message==='COMPENSATION_REVISION_CONFLICT')throw new HttpsError('aborted',e.message);
+ if(e instanceof Error&&e.message.startsWith('COMPENSATION_'))throw new HttpsError('failed-precondition',e.message);
+ return rethrow(e);
+}
+// Separation of duties for trusted emulator-host operators; not a player role or a production IAM policy.
+// Neither this object nor any admin function is exported as a callable.
+function adminCompensationGuard(actor:string,role:'ISSUER'|'REVIEWER'|'AUDITOR'){
+ guard({uid:'internal-compensation-administration'});
+ if(!['127.0.0.1:8080','localhost:8080'].includes(process.env.FIRESTORE_EMULATOR_HOST??'')||!['127.0.0.1:9099','localhost:9099'].includes(process.env.FIREBASE_AUTH_EMULATOR_HOST??''))throw Error('COMPENSATION_ADMIN_LOCAL_ONLY');
+ let roles:unknown;try{roles=JSON.parse(process.env.BTT_DEMO_COMPENSATION_ROLES??'{}');}catch{throw Error('COMPENSATION_ADMIN_FORBIDDEN');}
+ if(!validOperator(actor)||!roles||typeof roles!=='object'||Array.isArray(roles)||Object.keys(roles).length>20||!Object.hasOwn(roles,actor))throw Error('COMPENSATION_ADMIN_FORBIDDEN');
+ const actual=(roles as Record<string,unknown>)[actor];
+ if(role==='AUDITOR'?actual!=='AUDITOR'&&actual!=='REVIEWER':actual!==role)throw Error('COMPENSATION_ADMIN_FORBIDDEN');
+}
+async function createCompensationDraft(actor:string,id:string,spec:unknown){
+ adminCompensationGuard(actor,'ISSUER');
+ const draft=newDraft(id,spec,actor,Date.now()),ref=compensationRef(id);
+ return db.runTransaction(async tx=>{
+  const prior=await tx.get(ref);
+  if(prior.exists){const c=checkCampaign(prior.data(),id);if(c.createdBy!==actor||JSON.stringify(c.spec)!==JSON.stringify(draft.spec))throw Error('COMPENSATION_ID_REUSED');return {campaign:c,replayed:true};}
+  if(draft.spec.scope==='PLAYER'){
+   const p=await tx.get(stateRef(draft.spec.targetUid!));if(requiresSync(p))throw Error('COMPENSATION_TARGET_UNKNOWN');
+   const realm=residenceId(p.data() as State);await realmScope.run(realm,async()=>readPlayer(p,Date.now()));
+  }
+  tx.create(ref,draft);return {campaign:draft,replayed:false};
+ });
+}
+async function reviewCompensation(actor:string,id:string,kind:'APPROVE'|'REVOKE',expectedRevision:number){
+ adminCompensationGuard(actor,'REVIEWER');
+ if(!campaignId(id)||!['APPROVE','REVOKE'].includes(kind)||!Number.isSafeInteger(expectedRevision)||expectedRevision<0||expectedRevision>2)throw Error('COMPENSATION_INVALID_COMMAND');
+ return db.runTransaction(async tx=>{
+  const ref=compensationRef(id),index=compensationIndexRef(),[raw,idx]=await Promise.all([tx.get(ref),tx.get(index)]),now=Date.now();
+  if(!raw.exists)throw Error('COMPENSATION_NOT_AVAILABLE');
+  const prior=checkCampaign(raw.data(),id),active=checkActiveCampaigns(idx.data());
+  const next=kind==='APPROVE'?approveCampaign(prior,actor,now):revokeCampaign(prior,actor,now);
+  if(next===prior)return {campaign:prior,replayed:true};
+  if(prior.revision!==expectedRevision)throw Error('COMPENSATION_REVISION_CONFLICT');
+  if(kind==='APPROVE'&&prior.spec.scope==='PLAYER'){
+   const owner=await tx.get(stateRef(prior.spec.targetUid!));if(requiresSync(owner))throw Error('COMPENSATION_TARGET_UNKNOWN');
+  }
+  const nextActive=activeAfter(active,next,now);
+  tx.set(ref,checkCampaign(next,id));tx.set(index,nextActive);
+  return {campaign:next,replayed:false};
+ });
+}
+async function inspectCompensation(actor:string,id:string){
+ adminCompensationGuard(actor,'AUDITOR');if(!campaignId(id))throw Error('COMPENSATION_INVALID_COMMAND');
+ return db.runTransaction(async tx=>{const p=await tx.get(compensationRef(id));if(!p.exists)throw Error('COMPENSATION_NOT_AVAILABLE');const c=checkCampaign(p.data(),id);return {campaign:c,phase:campaignPhase(c,Date.now())};});
+}
+async function compensationAuditPage(actor:string,id:string,after:string|null=null,limit=40){
+ adminCompensationGuard(actor,'AUDITOR');
+ if(!campaignId(id)||after!==null&&!/^[a-f0-9]{64}$/.test(after)||!Number.isSafeInteger(limit)||limit<1||limit>40)throw Error('COMPENSATION_INVALID_COMMAND');
+ return db.runTransaction(async tx=>{
+  const p=await tx.get(compensationRef(id));if(!p.exists)throw Error('COMPENSATION_NOT_AVAILABLE');
+  const c=checkCampaign(p.data(),id);let q=compensationRef(id).collection('redemptions').orderBy(FieldPath.documentId()).limit(limit);
+  if(after!==null)q=q.startAfter(after);
+  const page=await tx.get(q),rows=page.docs.map(d=>{
+   const v=checkAuditReceipt(d.data(),d.id,c);
+   return {id:d.id,atMs:v.claimedAtMs,reward:c.spec.reward};
+  });
+  const totals={resources:Object.fromEntries(Object.entries(c.spec.reward.resources).map(([k,n])=>[k,n*rows.length])),items:Object.fromEntries(Object.entries(c.spec.reward.items).map(([k,n])=>[k,n*rows.length]))};
+  return {campaignId:id,count:rows.length,totals,rows,nextAfter:rows.length===limit?rows.at(-1)!.id:null};
+ });
+}
+export const internalCompensationAdmin={createCompensationDraft,reviewCompensation,inspectCompensation,compensationAuditPage};
+async function pruneCompensations(){
+ guard({uid:'internal-compensation-maintenance'});
+ return db.runTransaction(async tx=>{
+  const ref=compensationIndexRef(),doc=await tx.get(ref),now=Date.now(),index=checkActiveCampaigns(doc.data());
+  const expired=index.ids.filter(x=>x.endsAtMs<=now);
+  const records=await Promise.all(expired.map(x=>tx.get(compensationRef(x.id))));
+  for(let i=0;i<expired.length;i++){
+   const c=checkCampaign(records[i].data(),expired[i].id);
+   if(c.endsAtMs!==expired[i].endsAtMs||c.approvedAtMs===null||c.revokedBy!==null)throw Error('COMPENSATION_INTEGRITY');
+  }
+  if(expired.length)tx.set(ref,{version:1,ids:index.ids.filter(x=>x.endsAtMs>now)});
+  return {examined:index.ids.length,expired:expired.length,remaining:index.ids.length-expired.length};
+ });
+}
+export const internalCompensationMaintenance={pruneCompensations};
+// Return the original realm at the approved cutoff for the current one-transfer contract.
+async function compensationFormerRealm(tx:Transaction,uid:string,s:State){
+ const k=s.kingdom;if(!k||k.lastTransferAtMs===null)throw Error('COMPENSATION_RESIDENCE_HISTORY');
+ const page=await tx.get(stateRef(uid).collection('kingdomTransfers').orderBy(FieldPath.documentId()).limit(2));
+ if(page.docs.length!==1)throw Error('COMPENSATION_RESIDENCE_HISTORY');
+ const r=page.docs[0].data();
+ if(!validKingdom(r.from)||r.from===k.id||r.to!==k.id||r.atMs!==k.lastTransferAtMs)throw Error('COMPENSATION_RESIDENCE_HISTORY');
+ return r.from as KingdomId;
+}
+async function compensationEligible(tx:Transaction,uid:string,s:State,c:Campaign){
+ const k=s.kingdom;
+ const former=c.spec.scope==='KINGDOM'&&c.approvedAtMs!==null&&k&&k.assignedAtMs<=c.approvedAtMs&&k.lastTransferAtMs!==null&&k.lastTransferAtMs>c.approvedAtMs?await compensationFormerRealm(tx,uid,s):undefined;
+ return eligibility(c,uid,s,former);
+}
+export const getCompensations=onCall(options,async request=>{
+ const uid=guard(request.auth);object(request.data,[]);
+ try{return await scopedTransaction(uid,async tx=>{
+  const [raw,idx,h]=await Promise.all([tx.get(stateRef(uid)),tx.get(compensationIndexRef()),tx.get(compensationHistoryRef(uid))]),now=Date.now();
+  if(requiresSync(raw))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const state=readPlayer(raw,now),index=checkActiveCampaigns(idx.data()),history=checkClaimHistory(h.data(),uid);
+  const candidates=index.ids.filter(x=>x.endsAtMs>now);
+  const docs=await Promise.all(candidates.map(x=>tx.get(compensationRef(x.id))));
+  const available=[];
+  for(let i=0;i<docs.length;i++){
+   const c=checkCampaign(docs[i].data(),candidates[i].id);
+   if(c.endsAtMs!==candidates[i].endsAtMs||c.revokedBy!==null||c.approvedBy===null)throw Error('COMPENSATION_INTEGRITY');
+   if(!await compensationEligible(tx,uid,state,c))continue;
+   const prior=await tx.get(compensationReceiptRef(uid,c.id));
+   if(prior.exists)checkReceipt(prior.data(),uid,c,state.revision);
+   available.push(publicCampaign(c,now,prior.exists));
+  }
+  return {serverTimeMs:now,playerRevision:state.revision,unclaimed:available.filter(c=>c.phase==='OPEN').length,available:available.sort((a,b)=>a.endsAtMs!-b.endsAtMs!||a.id.localeCompare(b.id)),history:history.receipts.slice().reverse()};
+ });}catch(e){return compensationFailure(e);}
+});
+export const claimCompensation=onCall(options,async request=>{
+ const uid=guard(request.auth),input=object(request.data,['campaignId','expectedRevision']);
+ if(!campaignId(input.campaignId)||typeof input.expectedRevision!=='number'||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<0)throw new HttpsError('invalid-argument','COMPENSATION_INVALID_COMMAND');
+ const id=input.campaignId;
+ try{return await scopedTransaction(uid,async tx=>{
+  const p=stateRef(uid),r=compensationReceiptRef(uid,id),h=compensationHistoryRef(uid),[raw,cDoc,prior,hDoc]=await Promise.all([tx.get(p),tx.get(compensationRef(id)),tx.get(r),tx.get(h)]),now=Date.now();
+  if(requiresSync(raw))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  if(!cDoc.exists)throw Error('COMPENSATION_NOT_AVAILABLE');
+  const old=readPlayer(raw,now),c=checkCampaign(cDoc.data(),id),history=checkClaimHistory(hDoc.data(),uid);
+  if(prior.exists){
+   const receipt=checkReceipt(prior.data(),uid,c,old.revision),audit=await tx.get(compensationAuditRef(c,receipt));
+   if(!audit.exists||JSON.stringify(checkReceipt(audit.data(),uid,c,old.revision))!==JSON.stringify(receipt))throw Error('COMPENSATION_INTEGRITY');
+   return {serverTimeMs:now,playerRevision:old.revision,receipt,replayed:true};
+  }
+  if(campaignPhase(c,now)!=='OPEN'||!await compensationEligible(tx,uid,old,c))throw Error('COMPENSATION_NOT_AVAILABLE');
+  if(old.revision!==input.expectedRevision)throw Error('COMPENSATION_REVISION_CONFLICT');
+  // Preserve the chronological order of due work and field transactions. The client can refresh
+  // and claim again; an existing receipt always replays even when unrelated work is due.
+  if(old.jobs.some(j=>j.endsAtMs<=now)||old.vip.activeUntilMs>old.production.atMs&&old.vip.activeUntilMs<=now||wildPending(old,now)||dueMarches(old,now).length||old.rallyDuty?.returnAtMs===null&&old.rallyDuty.arriveAtMs!==null&&old.rallyDuty.arriveAtMs<=now)throw Error('COMPENSATION_SYNC_REQUIRED');
+  // A compensation is not a gameplay accomplishment. Do not complete jobs, change
+  // activity counters or grant palace/occasion points while issuing the exact virtual gift.
+  const state=structuredClone(old),before={...state.resources};
+  grantGift(state,c.spec.reward);state.revision++;
+  const receipt=receiptOf(c,uid,now,state.revision),nextHistory=appendClaim(history,receipt,uid);
+  recordTreasury(state,before,receipt.id,'COMPENSATION',c.id,Math.max(now,state.production.atMs));assertPlayerIntegrity(state);
+  writePlayer(tx,p,state);
+  tx.create(r,receipt);tx.create(compensationAuditRef(c,receipt),receipt);tx.set(h,nextHistory);
+  return {serverTimeMs:now,playerRevision:state.revision,receipt,replayed:false};
+ });}catch(e){return compensationFailure(e);}
 });

@@ -1,9 +1,10 @@
+import type {CompensationReceipt} from './compensations';
 import {createHash} from 'node:crypto';
 import type {State,Resources} from './engine';
 
 export const MAIL_LIMIT=120;
 export type MailStatus='UNREAD'|'READ'|'ARCHIVED';
-export type Dispatch={id:string;category:'WORK'|'BATTLE'|'RALLY'|'SUPPORT'|'WILDLIFE'|'TRADE'|'CARAVAN';kind:string;target:string;atMs:number;x:number|null;y:number|null;units:number|null;wounded:number|null;resourceChange:Resources|null};
+export type Dispatch={id:string;category:'WORK'|'BATTLE'|'RALLY'|'SUPPORT'|'WILDLIFE'|'TRADE'|'CARAVAN'|'COMPENSATION';kind:string;target:string;atMs:number;x:number|null;y:number|null;units:number|null;wounded:number|null;resourceChange:Resources|null};
 export type Mailbox={version:1;revision:number;marks:Partial<Record<string,Exclude<MailStatus,'UNREAD'>>>};
 const fail=():never=>{throw Error('MAIL_INTEGRITY');};
 const idValid=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -18,7 +19,7 @@ export function checkMailbox(raw:unknown):Mailbox{
 }
 // The inbox is a bounded read model of authoritative, retained reports; it is not a reward source.
 // No client-authored text, sender, attachment, coordinates, or report contents are accepted.
-export function dispatches(uid:string,s:State,now:number):Dispatch[]{
+export function dispatches(uid:string,s:State,now:number,compensations:CompensationReceipt[]=[]):Dispatch[]{
  const rows:Dispatch[]=[],seen=new Set<string>();
  function add(category:Dispatch['category'],source:string,kind:string,target:string,atMs:number,point?:{x:number;y:number},units?:number,wounded?:number,resourceChange?:Resources){
   if(!token(source)||!token(kind)||!token(target)||!integer(atMs)||point&&(!integer(point.x)||!integer(point.y)||point.x>999||point.y>999)||units!==undefined&&!integer(units)||wounded!==undefined&&!integer(wounded))return fail();
@@ -37,6 +38,7 @@ export function dispatches(uid:string,s:State,now:number):Dispatch[]{
  for(const r of s.exchange?.history??[])add('TRADE',r.id,r.status,r.give,r.atMs);
  // Completed expeditions already have a work receipt. Only canceled caravans need another entry.
  for(const r of s.expeditionHistory??[])if(r.status==='CANCELLED')add('CARAVAN',r.id,r.status,r.resource,r.atMs,r);
+ for(const r of compensations)add('COMPENSATION',r.id,r.reason,r.scope,r.claimedAtMs,undefined,undefined,undefined,r.reward.resources);
  return rows.sort((a,b)=>b.atMs-a.atMs||a.id.localeCompare(b.id)).slice(0,MAIL_LIMIT);
 }
 export function mailView(m:Mailbox,rows:Dispatch[]){
