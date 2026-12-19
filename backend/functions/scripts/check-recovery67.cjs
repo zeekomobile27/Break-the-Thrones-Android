@@ -116,6 +116,12 @@ const status=uid=>call(uid,'getKingdoms');
  assert.deepEqual(add(a0,d0),add(raw('enemy').resources,raw('host').resources));
  assert.equal(ar.loot.resources.gold,0);assert.equal(raw('host').resources.gold,100000);
  assert.equal(raw('enemy').treasuryLedger.filter(x=>x.kind==='WAR_LOOT_GAIN'&&x.target===attack.id).length,1);
+ const beforeMail=clone([...docs]),attackerMail=(await call('enemy','getRoyalDispatches')).messages.find(x=>x.category==='BATTLE'&&x.atMs===ar.atMs),defenderMail=(await call('host','getRoyalDispatches')).messages.find(x=>x.category==='BATTLE'&&x.atMs===dr.atMs);
+ assert.deepEqual(attackerMail.resourceChange,ar.loot.resources);
+ assert.deepEqual(defenderMail.resourceChange,Object.fromEntries(Object.entries(dr.loot.resources).map(([k,v])=>[k,v?-v:0])));
+ assert.notEqual(attackerMail.id,defenderMail.id);assert.deepEqual([...docs],beforeMail);
+ console.log('PASS 70 battle correspondence: committed gain/loss, private identity, read-only treasury, no claim or repeated award');
+
  const rbad=clone(raw('enemy'));rbad.cityReports.at(-1).loot.capacity++;assert.throws(()=>assertPlayerIntegrity(rbad),/STATE_INTEGRITY_FAILED/);
  clock=raw('enemy').cityMarch.returnAtMs;await cityWorker(w.REALM);assert.deepEqual(sub(raw('enemy').resources,a0),ar.loot.resources);
  console.log('PASS city settlement transfers existing resources once across 16 workers; protected stock, surviving load, paired reports, ledger and no second award on return');

@@ -53,7 +53,7 @@ const err=reason=>e=>e.message===reason;
  let f=(await call('C','getRoyalEvents')).forecasts[0];assert.deepEqual(f.tiers,[1,0,0]);assert.equal(f.actual[0],0);
  clock=event.endAtMs;await sync('C');boot();
  const finals=(await call('C','getRoyalEvents')).finalHistory;assert.equal(finals.at(-1).id,eventId);assert.deepEqual(finals.at(-1).tiers,[1,0,0]);
- assert.equal(records.get('demoPlayers/practice-council-A').activities.occasions.active.achieved,0);
+ assert.equal(records.get('demoPlayers/practice-council-A').activities.occasions.active.achieved,1);
  assert.equal((await sync('A')).state.activities.occasions.active.achieved,1);
  await game('A',{type:'CLAIM_OCCASION',template:event.template,tier:1,claimNumber:1});
  clock=end+604800000;await sync('E');boot();v=await court('C');assert.equal(v.term,null);assert.equal(v.pastTerms.at(-1).tag,'ROY');
