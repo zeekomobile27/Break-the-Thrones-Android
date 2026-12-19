@@ -37,6 +37,7 @@ import {LANES,lanesFor,MAX_LANES_PER_TICK,MAX_MAINTENANCE_BATCH,readLane,eligibl
 import {NOTICE_MS,newCalendarDraft,readCalendarDraft,publishCalendar,readPublication} from './contentCalendar';
 import {CHUNK_SIZE,chunkKey,tileKey,candidate,reserved,visibleNodes,visibleResource,nodeById,playerResourceSite,validCoord,type Point} from './world';
 import {cityAppearance,appearanceRecord,readCityAppearance,equalCityAppearance,sameCityAppearance} from './cityAppearance';
+import {TRAFFIC_RULES,routeSnapshots,routeKey,cleanupKey,sameRoute,readRoute,trafficAfter,routeSectors,sighting,trafficView,type RouteSnapshot} from './worldTraffic';
 import {checkHomeCell,sectorQuery,sectorView,SECTOR_PAGE_SIZE} from './worldSector';
 import {initializeApp} from 'firebase-admin/app';
 import {getFirestore,FieldPath,type Transaction,type DocumentSnapshot,type DocumentReference,type DocumentData} from 'firebase-admin/firestore';
@@ -124,17 +125,56 @@ function cityVisualRef(p:Point,realm=currentRealm()){return realmDoc(realm).coll
 function writeCityVisual(tx:Transaction,state:State){
  if(state.home)tx.set(cityVisualRef(state.home,residenceId(state)),appearanceRecord(state));
 }
+function trafficCells(realm:KingdomId,cx:number,cy:number){return realmDoc(realm).collection('chunks').doc(chunkKey(cx,cy)).collection('traffic');}
+function trafficQueue(realm:KingdomId){return realmDoc(realm).collection('trafficExpiry');}
+function writeTraffic(tx:Transaction,r:RouteSnapshot){
+ for(const p of routeSectors(r))tx.set(trafficCells(r.realm,p.x,p.y).doc(cleanupKey(r)),r);
+ tx.set(trafficQueue(r.realm).doc(cleanupKey(r)),r);
+}
+function deleteTraffic(tx:Transaction,r:RouteSnapshot){
+ for(const p of routeSectors(r))tx.delete(trafficCells(r.realm,p.x,p.y).doc(cleanupKey(r)));
+ tx.delete(trafficQueue(r.realm).doc(cleanupKey(r)));
+}
+// Track the already-read canonical player snapshot without any extra Firestore read.
+// This also covers remote participants (recall at the source, group settlement, support
+// dismissal) whose write plan does not carry an explicit previous State.
+const trafficReads=new WeakMap<Transaction,Map<string,RouteSnapshot[]>>();
+function trafficReadMap(tx:Transaction){let map=trafficReads.get(tx);if(!map){map=new Map();trafficReads.set(tx,map);}return map;}
+async function readPlayerDoc(tx:Transaction,ref:DocumentReference){
+ const doc=await tx.get(ref);
+ if(/^demoPlayers\/[^/]+$/.test(ref.path)){
+  let prior:RouteSnapshot[]=[];
+  if(doc.exists&&!requiresSync(doc)){try{prior=routeSnapshots(doc.data() as State,Date.now());}catch{/* readPlayer validates the real state */}}
+  trafficReadMap(tx).set(ref.path,prior);
+ }
+ return doc;
+}
+function updateTraffic(tx:Transaction,ref:DocumentReference,state:State,previous?:State){
+ const now=Date.now(),next=routeSnapshots(state,now),cache=trafficReadMap(tx),prior=cache.get(ref.path)??(previous?routeSnapshots(previous,now):[]);
+ for(const r of prior){
+  const n=next.find(x=>routeKey(x)===routeKey(r)&&x.realm===r.realm);
+  if(!n)deleteTraffic(tx,r);
+  else if(cleanupKey(r)!==cleanupKey(n))deleteTraffic(tx,r);
+ }
+ for(const r of next)if(!prior.some(p=>sameRoute(p,r)))writeTraffic(tx,r);
+ cache.set(ref.path,next);
+}
+async function readTraffic(tx:Transaction,player:State,cx:number,cy:number,now:number){
+ const realm=currentRealm(),page=await tx.get(trafficCells(realm,cx,cy).orderBy(FieldPath.documentId()).startAfter(trafficAfter(now)).limit(TRAFFIC_RULES.candidates+1));
+ return trafficView(page.docs.map(d=>({id:d.id,data:d.data()})),player,cx,cy,now);
+}
 function writePlayer(tx:Transaction,ref:DocumentReference,state:State,previous?:State){
  const uid=ref.path.split('/')[1];if(ref.path!=='demoPlayers/'+uid)throw Error('PERSONAL_DEADLINE_INTEGRITY');
  const realm=residenceId(state),task=personalDeadline(uid,realm,state),work=personalDeadlineRef(realm,personalDeadlineKey(uid));
  tx.set(ref,state);if(task)tx.set(work,task);else tx.delete(work);
  // Separate from occupancy: a visual record alone can never create a castle.
  if(state.home&&!sameCityAppearance(previous,state))writeCityVisual(tx,state);
+ updateTraffic(tx,ref,state,previous);
 }
 function memberRef(uid:string,realm=currentRealm()){return realmDoc(realm).collection('contributions').doc(uid);}
 function scopedTransaction<T>(uid:string,fn:(tx:Transaction)=>Promise<T>,allocate=false){
  return db.runTransaction(async tx=>{
-  const player=await tx.get(stateRef(uid));let id=residenceId(player.exists?player.data() as State:undefined);
+  const player=await readPlayerDoc(tx,stateRef(uid));let id=residenceId(player.exists?player.data() as State:undefined);
   let registry:RealmRegistry|null=null,changed=false;
   if(access(process.env).mode==='STAGE'){
    const now=Date.now(),capacity=registryCapacity(process.env),record=await tx.get(registryRef());
@@ -189,7 +229,7 @@ function requiresSync(doc:DocumentSnapshot){const raw=doc.data();return !doc.exi
 export const syncState=playerCall('syncState',async request=>{
  const uid=guard(request.auth);object(request.data,[]);const ref=stateRef(uid);
  try{return await scopedTransaction(uid,async tx=>{
-  const [doc,r,m]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
+  const [doc,r,m]=await Promise.all([readPlayerDoc(tx,ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
   let state=settledPlayer(doc,now);if(!doc.exists)state.kingdom={id:currentRealm(),freeUsed:false,assignedAtMs:now,lastTransferAtMs:null,lastRelocateAtMs:null};const owner=await registerCityPlan(tx,uid,state);
   const supportDefense=await automaticSupportDefensePlan(tx,uid,state,now);
   const auto=supportDefense?null:await automaticMarchPlan(tx,uid,state,now);if(auto)state=auto.state;
@@ -203,6 +243,20 @@ export const syncState=playerCall('syncState',async request=>{
   if(state.home){
    const [cell,visual]=await Promise.all([tx.get(cityCell(state.home)),tx.get(cityVisualRef(state.home))]);
    if(cell.exists){checkHomeCell(state.home,cell.data());repairVisual=!equalCityAppearance(readCityAppearance(visual.data(),currentRealm(),state.home),cityAppearance(state));}
+  }
+  const trafficRepairs:RouteSnapshot[]=[];
+  const priorRoutes=doc.exists&&!requiresSync(doc)?routeSnapshots(doc.data() as State,now):[];
+  for(const route of routeSnapshots(state,now).filter(r=>!changed||priorRoutes.some(p=>sameRoute(p,r)))){
+   const q=await tx.get(trafficQueue(route.realm).doc(cleanupKey(route)));
+   const saved=readRoute(q.data(),route.realm,cleanupKey(route),true);
+   if(!saved||!sameRoute(saved,route)){trafficRepairs.push(route);continue;}
+   // Repair the currently visible sector as well, even if its cleanup task survived.
+   const sector=routeSectors(route).find(p=>sighting(route,p.x,p.y,now)!==null);
+   if(sector){
+    const cell=await tx.get(trafficCells(route.realm,sector.x,sector.y).doc(cleanupKey(route)));
+    const current=readRoute(cell.data(),route.realm,cleanupKey(route),true);
+    if(!current||!sameRoute(current,route))trafficRepairs.push(route);
+   }
   }
   let repairTask=false;
   if(task){
@@ -223,6 +277,7 @@ export const syncState=playerCall('syncState',async request=>{
   const previous=doc.exists&&!requiresSync(doc)?doc.data() as State:undefined;
   if(changed)writePlayer(tx,ref,state,previous);
   if(repairVisual&&(!changed||sameCityAppearance(previous,state)))writeCityVisual(tx,state);
+  for(const route of trafficRepairs)writeTraffic(tx,route);
   commitRealm(tx,uid,plan);return response(state,now,plan);
  },true);}catch(e){return rethrow(e);}
 });
@@ -232,7 +287,7 @@ async function execute(uid:string,data:Record<string,unknown>){
  let action:Action;try{action=parseAction(data.action);if(action.type==='PLEDGE_LOCAL_PROVINCE'||action.type==='CLAIM_LOCAL_PROVINCE')throw new GameError('PROVINCE_LOCAL_ONLY');}catch(e){if(e instanceof GameError)throw new HttpsError('invalid-argument',e.reason);throw e;}
  const key=fingerprint(action),ref=stateRef(uid),op=ref.collection('operations').doc(operationId);
  try{return await scopedTransaction(uid,async tx=>{
-  const [record,doc,r,m]=await Promise.all([tx.get(op),tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
+  const [record,doc,r,m]=await Promise.all([tx.get(op),readPlayerDoc(tx,ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
   if(!doc.exists)throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now),base=readRealm(r,m);
   if(record.exists){const prior=record.data()!;if(!validReceipt(prior,old.revision))throw new HttpsError('failed-precondition','OPERATION_RECEIPT_INCONSISTENT');const priorKey=prior.actionKey??fingerprint({type:'UPGRADE_BUILDING',building:prior.building});
@@ -318,7 +373,7 @@ export const joinWorld=playerCall('joinWorld',async request=>{
  const uid=guard(request.auth);object(request.data,[]);const ref=stateRef(uid);
  const seed=createHash('sha256').update(uid).digest().readUInt32BE(0);
  try{return await scopedTransaction(uid,async tx=>{
-  const [doc,r,m]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const [doc,r,m]=await Promise.all([readPlayerDoc(tx,ref),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now),settled=assertPlayerIntegrity(settle(old,now)),base=readRealm(r,m);
   if(old.home){
    const h=old.home,cell=await tx.get(cells(Math.floor(h.x/CHUNK_SIZE),Math.floor(h.y/CHUNK_SIZE)).doc(tileKey(h.x,h.y)));
@@ -347,7 +402,7 @@ export const getSector=playerCall('getSector',async request=>{
  try{
   const search=sectorQuery(data.cx,data.cy,data.after);
   return await scopedTransaction(uid,async tx=>{
-   const player=await tx.get(stateRef(uid));if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+   const player=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
    const now=Date.now(),old=readPlayer(player,now);
    if(!old.home)throw new HttpsError('failed-precondition','JOIN_WORLD_REQUIRED');
    const h=old.home;
@@ -366,17 +421,31 @@ export const getSector=playerCall('getSector',async request=>{
    const [contestIndex,member]=await Promise.all([readContestIndex(tx,search.cx,search.cy),charterMembership(tx,uid)]);
    const ownContest=member?await readContestLock(tx,member.tag):null;
    for(const mark of Object.values(contestIndex.board.items)){const plot=land.board.plots[tileKey(mark.x,mark.y)];if(!plot||plot.tag!==mark.holder||plot.flagLevel!==0)throw Error('CONTEST_INDEX_INTEGRITY');}
-   return {...view,castleAppearances,homeAppearance:cityAppearance(old),cityWar:marchView(projected,now),rally:rallyPersonalView(projected,now),reinforcements:supportView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
+   const traffic=await readTraffic(tx,projected,search.cx,search.cy,now);
+   return {...view,traffic,castleAppearances,homeAppearance:cityAppearance(old),cityWar:marchView(projected,now),rally:rallyPersonalView(projected,now),reinforcements:supportView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
   });
  }catch(e){return worldFailure(e);}
 });
 
+// A map-only request, no sync, no world atlas reads, no automatic background polling.
+export const getSectorTraffic=playerCall('getSectorTraffic',async request=>{
+ const uid=guard(request.auth),data=object(request.data,['cx','cy']);
+ try{
+  const search=sectorQuery(data.cx,data.cy,null);
+  return await scopedTransaction(uid,async tx=>{
+   const doc=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+   const now=Date.now(),player=readPlayer(doc,now);
+   if(!player.home)throw new HttpsError('failed-precondition','JOIN_WORLD_REQUIRED');
+   return {realm:currentRealm(),cx:search.cx,cy:search.cy,playerRevision:player.revision,...await readTraffic(tx,player,search.cx,search.cy,now)};
+  });
+ }catch(e){return worldFailure(e);}
+});
 export const previewGameAction=playerCall('previewGameAction',async request=>{
  const uid=guard(request.auth),data=object(request.data,['action','expectedRevision']);
  if(typeof data.expectedRevision!=='number'||!Number.isSafeInteger(data.expectedRevision)||data.expectedRevision<0)throw new HttpsError('invalid-argument','INVALID_REVISION');
  let action:Action;try{action=parseAction(data.action);if(action.type==='PLEDGE_LOCAL_PROVINCE'||action.type==='CLAIM_LOCAL_PROVINCE')throw new GameError('PROVINCE_LOCAL_ONLY');}catch(e){if(e instanceof GameError)throw new HttpsError('invalid-argument',e.reason);throw e;}
  try{return await scopedTransaction(uid,async tx=>{
-  const [doc,r,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
+  const [doc,r,m]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now);if(old.revision!==data.expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
@@ -422,7 +491,7 @@ export const getFrontierRegion=playerCall('getFrontierRegion',async request=>{
  const uid=guard(request.auth),data=object(request.data,['region']);if(!validProvince(data.region))throw new HttpsError('invalid-argument','INVALID_FRONTIER');
  const region=data.region;
  try{return await scopedTransaction(uid,async tx=>{
-  const doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const doc=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),state=settle(old,now);if(!state.home)throw new GameError('JOIN_WORLD_REQUIRED');
   const {context}=await readFrontierContext(tx,uid,state,region),r=frontierRegion(state,region);
   return {playerRevision:old.revision,serverTimeMs:now,region,reported:context.reported,completed:r.earned.length,communityClaimed:r.communityClaimed,canReport:r.earned.length>context.reported,
@@ -492,7 +561,7 @@ export const getPalacePrizes=playerCall('getPalacePrizes',async request=>{
  const uid=guard(request.auth),data=object(request.data,['weekId']);if(typeof data.weekId!=='number'||!Number.isSafeInteger(data.weekId)||data.weekId<0)throw new HttpsError('invalid-argument','INVALID_PALACE_ACTION');
  const weekId=data.weekId;
  try{return await scopedTransaction(uid,async tx=>{
-  const doc=await tx.get(stateRef(uid)),now=Date.now();if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const doc=await readPlayerDoc(tx,stateRef(uid)),now=Date.now();if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   return {serverTimeMs:now,award:prizeView(readPlayer(doc,now),await readPalacePrize(tx,uid,weekId,now))};
  });}catch(e){return palaceFailure(e);}
 });
@@ -503,7 +572,7 @@ function palaceFailure(e:unknown):never{
 export const getPalace=playerCall('getPalace',async request=>{
  const uid=guard(request.auth);object(request.data,[]);
  try{return await scopedTransaction(uid,async tx=>{
-  const [doc,r,m,p,entry]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(palaceRef()),tx.get(palaceMemberRef(uid))]);
+  const [doc,r,m,p,entry]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(palaceRef()),tx.get(palaceMemberRef(uid))]);
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),base=readRealm(r,m),old=p.exists?p.data() as PalaceLedger:emptyPalace(),ledger=advancePalace(old,now);
   const state=settle(readPlayer(doc,now),now),points=Math.max(base.member?.points??0,contribution(state));
@@ -517,7 +586,7 @@ export const palaceAction=playerCall('palaceAction',async request=>{
  if((data.type!=='JOIN'&&data.type!=='RECORD')||typeof data.weekId!=='number'||!Number.isSafeInteger(data.weekId)||data.weekId<0)throw new HttpsError('invalid-argument','INVALID_PALACE_ACTION');
  const type=data.type as PalaceAction,weekId=data.weekId,ref=stateRef(uid);
  try{return await scopedTransaction(uid,async tx=>{
-  const [doc,r,m,p,entry]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(palaceRef()),tx.get(palaceMemberRef(uid))]);
+  const [doc,r,m,p,entry]=await Promise.all([readPlayerDoc(tx,ref),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(palaceRef()),tx.get(palaceMemberRef(uid))]);
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   const id=palaceIdentity(uid),level=realmLevel(plan.ledger.points),ledger=p.exists?p.data() as PalaceLedger:emptyPalace();
@@ -551,7 +620,7 @@ export const getAlliance=playerCall('getAlliance',async request=>{
  const uid=guard(request.auth),data=object(request.data,['tag']);
  if(data.tag!==null&&!validTag(data.tag))throw new HttpsError('invalid-argument','ALLIANCE_INVALID_TAG');
  try{return await scopedTransaction(uid,async tx=>{
-  const id=allianceIdentity(uid);const [player,entry]=await Promise.all([tx.get(stateRef(uid)),tx.get(allianceLinkRef(id))]);if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const id=allianceIdentity(uid);const [player,entry]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(allianceLinkRef(id))]);if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const link=allianceLink(entry),tag=(data.tag??link.tag) as string|null,now=Date.now();
   if(tag===null)return {serverTimeMs:now,selfId:id,membership:link.tag,alliance:null};
   const doc=await tx.get(allianceRef(tag));if(!doc.exists){if(link.tag===tag)throw Error('ALLIANCE_INTEGRITY');return {serverTimeMs:now,selfId:id,membership:link.tag,alliance:null};}
@@ -565,7 +634,7 @@ export const getAllianceDirectory=playerCall('getAllianceDirectory',async reques
  const uid=guard(request.auth),data=object(request.data,['prefix','after']);
  try{
   const search=directoryQuery(data.prefix,data.after);
-  return await scopedTransaction(uid,async tx=>{const player=await tx.get(stateRef(uid));if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  return await scopedTransaction(uid,async tx=>{const player=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   let query=realmRef().collection('alliances').where('closed','==',false).orderBy(FieldPath.documentId());
   if(search.after!==null)query=query.startAfter(search.after);
   else if(search.prefix)query=query.startAt(search.prefix);
@@ -579,7 +648,7 @@ export const allianceAction=playerCall('allianceAction',async request=>{
  if(typeof op!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(op)||/^__.*__$/.test(op))throw new HttpsError('invalid-argument','INVALID_INPUT');
  try{const c=parseCommand(data.command),key=JSON.stringify(c);
  return await scopedTransaction(uid,async tx=>{const id=allianceIdentity(uid),gref=allianceRef(c.tag),lref=allianceLinkRef(id),receipt=stateRef(uid).collection('allianceOperations').doc(op),legacy=realmDoc(FIRST_KINGDOM).collection('allianceMemberships').doc(allianceIdentity(uid,FIRST_KINGDOM)).collection('operations').doc(op);
-  const [player,r,g,l,oldReceipt]=await Promise.all([tx.get(stateRef(uid)),tx.get(receipt),tx.get(gref),tx.get(lref),tx.get(legacy)]);
+  const [player,r,g,l,oldReceipt]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(receipt),tx.get(gref),tx.get(lref),tx.get(legacy)]);
   if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   if(r.exists||oldReceipt.exists){const prior=(r.exists?r:oldReceipt).data()!;if(prior.key!==key)throw new HttpsError('already-exists','OPERATION_ID_REUSED');if(!Number.isSafeInteger(prior.revision)||prior.revision<1)throw Error('ALLIANCE_INTEGRITY');return {tag:c.tag,acceptedRevision:prior.revision,replayed:true};}
   const target=c.target===null?undefined:allianceLinkRef(c.target),targetDoc=target?await tx.get(target):undefined;
@@ -611,7 +680,7 @@ function requireProjectMember(g:DocumentSnapshot,l:DocumentSnapshot,tag:string,i
 export const getAllianceProjects=playerCall('getAllianceProjects',async request=>{
  const uid=guard(request.auth);object(request.data,[]);
  try{return await scopedTransaction(uid,async tx=>{const id=allianceIdentity(uid);
-  const [player,l,r]=await Promise.all([tx.get(stateRef(uid)),tx.get(allianceLinkRef(id)),tx.get(realmRef())]);
+  const [player,l,r]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(allianceLinkRef(id)),tx.get(realmRef())]);
   if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const tag=allianceLink(l).tag,now=Date.now();if(tag===null)throw Error('ALLIANCE_NOT_MEMBER');
   const [g,p,m]=await Promise.all([tx.get(allianceRef(tag)),tx.get(projectRef(tag)),tx.get(projectPersonalRef(tag,id))]);
@@ -627,7 +696,7 @@ export const donateAllianceProject=playerCall('donateAllianceProject',async requ
  try{
   const c=parseDonation(data.donation),key=JSON.stringify(c),ref=stateRef(uid),receipt=ref.collection('projectOperations').doc(op);
   return await scopedTransaction(uid,async tx=>{
-   const id=allianceIdentity(uid);const [doc,record,r,m]=await Promise.all([tx.get(ref),tx.get(receipt),tx.get(realmRef()),tx.get(memberRef(uid))]);
+   const id=allianceIdentity(uid);const [doc,record,r,m]=await Promise.all([readPlayerDoc(tx,ref),tx.get(receipt),tx.get(realmRef()),tx.get(memberRef(uid))]);
    if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
    const now=Date.now(),old=readPlayer(doc,now),base=readRealm(r,m);
    if(record.exists){
@@ -664,7 +733,7 @@ import {emptyHelp,checkHelp,helpView,openHelp,applyHelp,validJobId} from './alli
 function helpRef(tag:string){return allianceRef(tag).collection('cooperation').doc('help');}
 function helpTicket(uid:string,jobId:string){return stateRef(uid).collection('helpTickets').doc(createHash('sha256').update(jobId).digest('hex'));}
 async function helpContext(tx:Transaction,uid:string){
- const id=allianceIdentity(uid),[player,link]=await Promise.all([tx.get(stateRef(uid)),tx.get(allianceLinkRef(id))]);
+ const id=allianceIdentity(uid),[player,link]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(allianceLinkRef(id))]);
  if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
  const tag=allianceLink(link).tag;if(!tag)throw Error('ALLIANCE_NOT_MEMBER');
  const [g,b]=await Promise.all([tx.get(allianceRef(tag)),tx.get(helpRef(tag))]);
@@ -693,7 +762,7 @@ export const giveAllianceHelp=playerCall('giveAllianceHelp',async request=>{
   if(!e||!c.guild.members.some(m=>m.id===e.ownerId&&m.joinedAtMs===e.joinedAtMs))throw Error('ALLIANCE_HELP_JOB_UNAVAILABLE');
   if(e.ownerId===c.id)throw Error('ALLIANCE_HELP_SELF');
   if(e.helpers.includes(c.id))return {replayed:true,reducedMs:0,jobId:e.jobId,helpCount:e.helpers.length};
-  const target=stateRef(e.ownerUid),[doc,link,r,m,t]=await Promise.all([tx.get(target),tx.get(allianceLinkRef(e.ownerId)),tx.get(realmRef()),tx.get(memberRef(e.ownerUid)),tx.get(helpTicket(e.ownerUid,e.jobId))]);
+  const target=stateRef(e.ownerUid),[doc,link,r,m,t]=await Promise.all([readPlayerDoc(tx,target),tx.get(allianceLinkRef(e.ownerId)),tx.get(realmRef()),tx.get(memberRef(e.ownerUid)),tx.get(helpTicket(e.ownerUid,e.jobId))]);
   if(requiresSync(doc)||allianceLink(link).tag!==c.tag||!t.exists||t.data()?.tag!==c.tag||t.data()?.jobId!==e.jobId)throw Error('ALLIANCE_HELP_INTEGRITY');
   const result=applyHelp(readPlayer(doc,now),e,c.id,now),state=assertPlayerIntegrity(result.state),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   const board=checkHelp({...c.board,entries:c.board.entries.map(x=>x.ownerId===e.ownerId?result.entry:x)},c.tag);
@@ -706,7 +775,7 @@ export const giveAllianceHelp=playerCall('giveAllianceHelp',async request=>{
 export const getAllianceDashboard=playerCall('getAllianceDashboard',async request=>{
  const uid=guard(request.auth);object(request.data,[]);
  try{return await scopedTransaction(uid,async tx=>{const id=allianceIdentity(uid);
-  const [player,l]=await Promise.all([tx.get(stateRef(uid)),tx.get(allianceLinkRef(id))]);
+  const [player,l]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(allianceLinkRef(id))]);
   if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const tag=allianceLink(l).tag,now=Date.now(),state=readPlayer(player,now);
   if(tag===null)return {serverTimeMs:now,playerRevision:state.revision,realm:currentRealm(),selfId:id,membership:null,alliance:null,cooperation:null,requests:[],history:[],ownJobs:[]};
@@ -737,7 +806,7 @@ export const getProvince=playerCall('getProvince',async request=>{
  const uid=guard(request.auth),data=object(request.data,['region']),region=data.region;
  if(!validProvince(region))throw new HttpsError('invalid-argument','INVALID_PROVINCE');
  try{return await scopedTransaction(uid,async tx=>{
-  const [doc,r,m,p]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(provinceRef(region))]);if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const [doc,r,m,p]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(provinceRef(region))]);if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),state=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   return {playerRevision:old.revision,balance:state.resources,...provinceView(withRealm(state,plan.ledger.points),readProvince(p,region),now)};
  });}catch(e){return provinceFailure(e);}
@@ -750,7 +819,7 @@ function provinceRequest(raw:Record<string,unknown>){
 export const previewProvinceAction=playerCall('previewProvinceAction',async request=>{
  const uid=guard(request.auth),data=object(request.data,['expectedRevision','expectedProvinceRevision','command']);
  try{const q=provinceRequest(data);return await scopedTransaction(uid,async tx=>{
-  const [doc,r,m,p]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(provinceRef(q.command.region))]);if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const [doc,r,m,p]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(provinceRef(q.command.region))]);if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),ledger=readProvince(p,q.command.region);if(old.revision!==q.revision||ledger.revision!==q.provinceRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
   const settled=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,settled),state=withRealm({...settled,revision:old.revision},plan.ledger.points);
   const projected=applyProvinceCommand(state,ledger,q.command,'preview-province',now);
@@ -765,7 +834,7 @@ export const provinceAction=playerCall('provinceAction',async request=>{
  if(typeof op!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(op)||/^__.*__$/.test(op))throw new HttpsError('invalid-argument','INVALID_INPUT');
  try{const q=provinceRequest(data),region=q.command.region,ref=stateRef(uid),receipt=ref.collection('operations').doc(op),key=JSON.stringify({type:'PROVINCE_V1',command:q.command,provinceRevision:q.provinceRevision});
   return await scopedTransaction(uid,async tx=>{
-   const pref=provinceRef(region);const [doc,r,m,p,record]=await Promise.all([tx.get(ref),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(pref),tx.get(receipt)]);if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+   const pref=provinceRef(region);const [doc,r,m,p,record]=await Promise.all([readPlayerDoc(tx,ref),tx.get(realmRef()),tx.get(memberRef(uid)),tx.get(pref),tx.get(receipt)]);if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
    const now=Date.now(),old=readPlayer(doc,now),base=readRealm(r,m),ledger=readProvince(p,region);
    if(!old.home)throw Error('JOIN_WORLD_REQUIRED');
    const h=old.home;checkHomeCell(h,(await tx.get(cells(Math.floor(h.x/CHUNK_SIZE),Math.floor(h.y/CHUNK_SIZE)).doc(tileKey(h.x,h.y)))).data());
@@ -815,7 +884,7 @@ function commitOccasionReports(tx:Transaction,rows:Awaited<ReturnType<typeof pla
 export const getRoyalEvents=playerCall('getRoyalEvents',async request=>{
  const uid=guard(request.auth);object(request.data,[]);
  try{return await scopedTransaction(uid,async tx=>{
-  const [doc,r,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);
+  const [doc,r,m]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),s=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,s);
   const schedule=await readOccasionSchedule(tx,now),calendar=schedule.windows,own=checkOccasions(s.activities,'SHARED')?.active;
@@ -920,7 +989,7 @@ export const getAllianceCharters=playerCall('getAllianceCharters',async request=
  const uid=guard(request.auth),data=object(request.data,['after']);
  if(data.after!==null&&!validCharterCursor(data.after))throw new HttpsError('invalid-argument','CHARTER_INVALID_CURSOR');
  try{return await scopedTransaction(uid,async tx=>{
-  const [doc,r,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);
+  const [doc,r,m]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),s=settle(old,now),base=readRealm(r,m),realm=reconcileRealm(base.ledger,base.member,s);
   const level=realmLevel(realm.ledger.points),week=charterWeek(now),active=checkCharterActive(s.activities),member=await charterMembership(tx,uid);
@@ -952,7 +1021,7 @@ function charterRevision(x:unknown):number{if(typeof x!=='number'||!Number.isSaf
 export const previewAllianceCharter=playerCall('previewAllianceCharter',async request=>{
  const uid=guard(request.auth),data=object(request.data,['expectedRevision','command']),rev=charterRevision(data.expectedRevision);
  try{const c=parseCharterCommand(data.command);return await scopedTransaction(uid,async tx=>{
-  const [doc,r,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
+  const [doc,r,m]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');const old=readPlayer(doc,now);
   if(old.revision!==rev)throw new HttpsError('aborted','REVISION_CONFLICT');
   const settled=settle(old,now),base=readRealm(r,m),realm=reconcileRealm(base.ledger,base.member,settled);
@@ -965,7 +1034,7 @@ export const allianceCharterAction=playerCall('allianceCharterAction',async requ
  if(typeof op!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(op)||/^__.*__$/.test(op))throw new HttpsError('invalid-argument','INVALID_INPUT');
  try{const c=parseCharterCommand(data.command),key=fingerprint(c),ref=stateRef(uid),receipt=ref.collection('charterOperations').doc(op);
  return await scopedTransaction(uid,async tx=>{
-  const [doc,rec,r,m]=await Promise.all([tx.get(ref),tx.get(receipt),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
+  const [doc,rec,r,m]=await Promise.all([readPlayerDoc(tx,ref),tx.get(receipt),tx.get(realmRef()),tx.get(memberRef(uid))]);const now=Date.now();
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now),settled=settle(old,now),base=readRealm(r,m),before=reconcileRealm(base.ledger,base.member,settled);
   if(rec.exists){const prior=rec.data()!;
@@ -1016,7 +1085,7 @@ async function planExchange(tx:Transaction,uid:string,settled:State,a:Action,op:
    if(!offer)throw Error('EXCHANGE_OFFER_UNAVAILABLE');
    if(offer.ownerUid===uid||offer.ownerId===id)throw Error('EXCHANGE_SELF_TRADE');
    if(allianceIdentity(offer.ownerUid)!==offer.ownerId)throw Error('EXCHANGE_BOARD_INTEGRITY');
-   const [remote,link]=await Promise.all([tx.get(stateRef(offer.ownerUid)),tx.get(allianceLinkRef(offer.ownerId))]);
+   const [remote,link]=await Promise.all([readPlayerDoc(tx,stateRef(offer.ownerUid)),tx.get(allianceLinkRef(offer.ownerId))]);
    if(requiresSync(remote)||allianceLink(link).tag!==sellerTag)throw Error('EXCHANGE_OFFER_UNAVAILABLE');
    const original=readPlayer(remote,now),prior=settle(original,now),seller=structuredClone(prior);
    next=acceptExchange(state,seller,board,offer,id,now);target=offer.id;
@@ -1036,7 +1105,7 @@ export const getAllianceExchange=playerCall('getAllianceExchange',async request=
  const uid=guard(request.auth),data=object(request.data,Object.hasOwn(request.data??{},'marketTag')?['marketTag']:[]);
  if(data.marketTag!==undefined&&data.marketTag!==null&&!validTag(data.marketTag))throw new HttpsError('invalid-argument','EXCHANGE_INVALID_MARKET');
  try{return await scopedTransaction(uid,async tx=>{
-  const doc=await tx.get(stateRef(uid)),now=Date.now();if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const doc=await readPlayerDoc(tx,stateRef(uid)),now=Date.now();if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const old=readPlayer(doc,now),state=settle(old,now),member=await charterMembership(tx,uid),access=exchangeAccess(state),id=allianceIdentity(uid);
   const marketTag=(data.marketTag??member?.tag??null) as string|null,foreign=!!marketTag&&marketTag!==member?.tag;
   const pact=member&&foreign?(await readPactPair(tx,member.tag,marketTag!,now)).pact:null;
@@ -1096,7 +1165,7 @@ async function planKingdomMove(tx:Transaction,uid:string,settled:State,a:Action,
 export const getKingdoms=playerCall('getKingdoms',async request=>{
  const uid=guard(request.auth);object(request.data,[]);
  try{return await scopedTransaction(uid,async tx=>{
-  const doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');
+  const doc=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),state=settle(old,now),r=residence(state,now);
   const registry=registryScope.getStore(),kingdoms=registry?.entries??KINGDOMS;
   const entries=await Promise.all(kingdoms.map(k=>tx.get(realmDoc(k.id))));
@@ -1147,7 +1216,7 @@ function commitRoyalLifecycle(tx:Transaction,plan:Awaited<ReturnType<typeof plan
  else if(plan.changed){if(plan.court)tx.set(royalCourtRef(),plan.court);else tx.delete(royalCourtRef());}
 }
 async function royalContext(tx:Transaction,uid:string,now:number){
- const [player,p,c]=await Promise.all([tx.get(stateRef(uid)),tx.get(palaceRef()),tx.get(royalCourtRef())]);
+ const [player,p,c]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(palaceRef()),tx.get(royalCourtRef())]);
  if(requiresSync(player))throw new GameError('SYNC_REQUIRED');readPlayer(player,now);
  const prior=p.exists?p.data() as PalaceLedger:emptyPalace(),ledger=advancePalace(prior,now),lifecycle=await planRoyalLifecycle(tx,prior,ledger,c,now,true),court=lifecycle.court,id=allianceIdentity(uid);
  if(!court)return {prior,ledger,court:null,guild:null,id,lifecycle,calendarEditable:false};
@@ -1247,7 +1316,7 @@ export const getWorldTile=playerCall('getWorldTile',async request=>{
  if(!validCoord(data.x)||!validCoord(data.y))throw new HttpsError('invalid-argument','INVALID_TILE');
  const p={x:data.x,y:data.y};
  try{return await scopedTransaction(uid,async tx=>{
-  const doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');
+  const doc=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),s=settle(old,now),ctx=await fieldTile(tx,uid,s,p,now);
   const blockers=moveBlockers(s,false,false,now,'RELOCATE');
   if(ctx.kind!=='EMPTY')blockers.push('KINGDOM_CELL_OCCUPIED');
@@ -1310,7 +1379,7 @@ async function planSeatAction(tx:Transaction,uid:string,settled:State,a:Action,i
 export const getRegionalSeat=playerCall('getRegionalSeat',async request=>{
  const uid=guard(request.auth),data=object(request.data,['region','awardWeek']);if(!validProvince(data.region))throw new HttpsError('invalid-argument','INVALID_REGION');const region=data.region;
  try{return await scopedTransaction(uid,async tx=>{
-  const now=Date.now(),week=seatWeek(now),doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');
+  const now=Date.now(),week=seatWeek(now),doc=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');
   const old=readPlayer(doc,now),s=settle(old,now);if(!s.home)throw new GameError('JOIN_WORLD_REQUIRED');
   const awardWeek=data.awardWeek===null?week-1:data.awardWeek;
   if(typeof awardWeek!=='number'||!Number.isSafeInteger(awardWeek)||awardWeek<1||awardWeek>=week)throw new HttpsError('invalid-argument','INVALID_SEAT_WEEK');
@@ -1443,7 +1512,7 @@ export const getAllianceDiplomacy=playerCall('getAllianceDiplomacy',async reques
  const uid=guard(request.auth),data=object(request.data,['partner']);
  if(data.partner!==null&&!validTag(data.partner))throw new HttpsError('invalid-argument','DIPLOMACY_INVALID_PARTNER');
  try{return await scopedTransaction(uid,async tx=>{
-  const now=Date.now(),doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');
+  const now=Date.now(),doc=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');
   const player=readPlayer(doc,now),member=await charterMembership(tx,uid);
   if(!member)return {realm:currentRealm(),serverTimeMs:now,playerRevision:player.revision,membership:null,role:null,counts:null,relations:[],selected:null};
   const board=await readDiplomacyIndex(tx,member.tag);
@@ -1462,7 +1531,7 @@ export const diplomacyAction=playerCall('diplomacyAction',async request=>{
  if(typeof op!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(op)||/^__.*__$/.test(op))throw new HttpsError('invalid-argument','INVALID_INPUT');
  let cmd:ReturnType<typeof parseDiplomacy>;try{cmd=parseDiplomacy(data.command);}catch{throw new HttpsError('invalid-argument','DIPLOMACY_INVALID_COMMAND');}
  try{return await scopedTransaction(uid,async tx=>{
-  const now=Date.now(),ref=stateRef(uid),receipt=ref.collection('diplomacyOperations').doc(op),[doc,record]=await Promise.all([tx.get(ref),tx.get(receipt)]),key=JSON.stringify(cmd);
+  const now=Date.now(),ref=stateRef(uid),receipt=ref.collection('diplomacyOperations').doc(op),[doc,record]=await Promise.all([readPlayerDoc(tx,ref),tx.get(receipt)]),key=JSON.stringify(cmd);
   if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');const player=readPlayer(doc,now);
   if(record.exists){
    const prior=record.data()!;if(prior.key!==key||prior.realm!==currentRealm())throw new HttpsError('already-exists','OPERATION_ID_REUSED');
@@ -1494,7 +1563,7 @@ async function cityTarget(tx:Transaction,uid:string,source:State,p:Point,now:num
  const [cell,owner]=await Promise.all([tx.get(cityCell(p)),tx.get(cityOwnerRef(p))]);
  if(!cell.exists||!owner.exists)return null;checkHomeCell({...p,realm:currentRealm()},cell.data());
  const targetUid=readCityOwner(owner);if(targetUid===uid)return null;
- const doc=await tx.get(stateRef(targetUid));if(requiresSync(doc))return null;
+ const doc=await readPlayerDoc(tx,stateRef(targetUid));if(requiresSync(doc))return null;
  const old=readPlayer(doc,now);if(!old.home||old.home.x!==p.x||old.home.y!==p.y)throw Error('MARCH_OWNER_INTEGRITY');
  // Project due training/healing and completed returns before booking the garrison.
  const state=structuredClone(settle(old,now)),a=await charterMembership(tx,uid),b=await charterMembership(tx,targetUid);
@@ -1518,7 +1587,7 @@ async function marchPair(tx:Transaction,uid:string,state:State,now:number,id:str
  const t=cityDuty(state,id);if(!t||t.returnAtMs!==null)throw Error('MARCH_NO_ACTIVE');
  const ref=marchRef(t.id),doc=await tx.get(ref),r=checkMarchRecord(doc.data(),t.id);
  if(r.realm!==currentRealm()||uid!==(t.role==='ATTACKER'?r.attackerUid:r.defenderUid))throw Error('MARCH_PAIR_INTEGRITY');
- const otherUid=t.role==='ATTACKER'?r.defenderUid:r.attackerUid,remote=await tx.get(stateRef(otherUid));
+ const otherUid=t.role==='ATTACKER'?r.defenderUid:r.attackerUid,remote=await readPlayerDoc(tx,stateRef(otherUid));
  if(requiresSync(remote))throw Error('MARCH_PAIR_INTEGRITY');
  const other=structuredClone(readPlayer(remote,now));
  const a=t.role==='ATTACKER'?state:other,b=t.role==='ATTACKER'?other:state;
@@ -1544,7 +1613,7 @@ function requireSupportIndex(r:SupportRecord,idx:ReturnType<typeof checkSupportI
  const x=idx[r.duty.id];if(!x||x.sender!==r.senderIdentity||x.host!==r.hostIdentity)throw Error('SUPPORT_INDEX_INTEGRITY');
 }
 async function supportPlayer(tx:Transaction,uid:string,now:number){
- const doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw Error('SUPPORT_PAIR_INTEGRITY');
+ const doc=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(doc))throw Error('SUPPORT_PAIR_INTEGRITY');
  return structuredClone(readPlayer(doc,now));
 }
 async function readSupport(tx:Transaction,id:string){return checkSupportRecord((await tx.get(supportRef(id))).data(),id,currentRealm());}
@@ -1721,7 +1790,7 @@ async function rallyPlayers(tx:Transaction,r:RallyRecord,uid:string,state:State,
  const players=new Map<string,State>();
  for(const [id,e] of Object.entries(r.entries)){
   if(allianceIdentity(e.uid)!==id)throw Error('RALLY_PAIR_INTEGRITY');
-  const doc=e.uid===uid?null:await tx.get(stateRef(e.uid));if(doc&&requiresSync(doc))throw Error('RALLY_PAIR_INTEGRITY');
+  const doc=e.uid===uid?null:await readPlayerDoc(tx,stateRef(e.uid));if(doc&&requiresSync(doc))throw Error('RALLY_PAIR_INTEGRITY');
   const s=doc?structuredClone(readPlayer(doc,now)):state;
   verifyRallyMember(s,r,e);await verifyRallyHome(tx,e.uid,s);
   const m=await charterMembership(tx,e.uid);if(!m||m.tag!==r.tag||membershipEpoch(m.member)!==e.epoch)throw Error('RALLY_MEMBERSHIP_CHANGED');
@@ -1752,7 +1821,7 @@ async function planRallyAction(tx:Transaction,uid:string,initial:State,a:Action,
   if(a.type==='BOOST_RALLY_MARCH'){
    if(id!==r.captain||!['LEADER','OFFICER'].includes(member.member.role))throw Error('RALLY_STAFF_REQUIRED');
    if(r.phase!=='MARCHING'||a.phase!=='OUTBOUND')throw Error('MARCH_BOOST_PHASE');
-   const players=await rallyPlayers(tx,r,uid,state,now),doc=await tx.get(stateRef(r.targetUid));
+   const players=await rallyPlayers(tx,r,uid,state,now),doc=await readPlayerDoc(tx,stateRef(r.targetUid));
    if(requiresSync(doc))throw Error('RALLY_PAIR_INTEGRITY');
    const defender=structuredClone(readPlayer(doc,now));await verifyRallyHome(tx,r.targetUid,defender);
    boost=boostRallyOutbound(r,players,defender,state,a.item,now);
@@ -1760,7 +1829,7 @@ async function planRallyAction(tx:Transaction,uid:string,initial:State,a:Action,
   }else if(a.type==='RECALL_RALLY'){
    if(id!==r.captain||!['LEADER','OFFICER'].includes(member.member.role))throw Error('RALLY_STAFF_REQUIRED');
    if(r.phase!=='MARCHING')throw Error('RALLY_RECALL_NOT_READY');
-   const players=await rallyPlayers(tx,r,uid,state,now),doc=await tx.get(stateRef(r.targetUid));
+   const players=await rallyPlayers(tx,r,uid,state,now),doc=await readPlayerDoc(tx,stateRef(r.targetUid));
    if(requiresSync(doc))throw Error('RALLY_PAIR_INTEGRITY');
    const defender=structuredClone(readPlayer(doc,now));await verifyRallyHome(tx,r.targetUid,defender);
    const support=await closeDefensiveSupports(tx,r.targetUid,defender,r.id,'RALLY',now,now,0,0,true);writes.push(...support.writes);
@@ -1818,7 +1887,7 @@ async function automaticRallyPlan(tx:Transaction,uid:string,initial:State,now:nu
  const players=await rallyPlayers(tx,r,uid,state,now),writes:MarchWrite[]=[];
  if(r.phase==='ASSEMBLY')closeAssembly(r,players,now,true);
  else{
-  const ddoc=r.targetUid===uid?null:await tx.get(stateRef(r.targetUid));if(ddoc&&requiresSync(ddoc))throw Error('RALLY_PAIR_INTEGRITY');
+  const ddoc=r.targetUid===uid?null:await readPlayerDoc(tx,stateRef(r.targetUid));if(ddoc&&requiresSync(ddoc))throw Error('RALLY_PAIR_INTEGRITY');
   const d=ddoc?structuredClone(readPlayer(ddoc,now)):state;await verifyRallyHome(tx,r.targetUid,d);
   const support=await closeDefensiveSupports(tx,r.targetUid,d,r.id,'RALLY',r.arriveAtMs!,now,rallyTotals(r).score,r.defenseScore!,false,override,{attackers:Object.values(r.entries).map(e=>({score:e.score,profile:e.profile})),defender:{score:r.defenseScore!,profile:r.defenseProfile}});writes.push(...support.writes);
   settleRally(r,players,d,now,support.score,support.match);if(ddoc){d.revision++;assertPlayerIntegrity(d);writes.push({ref:stateRef(r.targetUid),value:d});}
@@ -1828,7 +1897,7 @@ async function automaticRallyPlan(tx:Transaction,uid:string,initial:State,now:nu
 export const getAllianceRally=playerCall('getAllianceRally',async request=>{
  const uid=guard(request.auth);object(request.data,[]);
  try{return await scopedTransaction(uid,async tx=>{
-  const doc=await tx.get(stateRef(uid));if(requiresSync(doc))throw Error('RALLY_SYNC_REQUIRED');
+  const doc=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(doc))throw Error('RALLY_SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),s=settle(old,now),member=await charterMembership(tx,uid),id=allianceIdentity(uid),r=member?(await readRally(tx,member.tag)).r:null;
   const target=r&&r.phase==='ASSEMBLY'&&!r.entries[id]?await cityTarget(tx,uid,s,r.target,now):null;
   const joinOptions=r&&r.phase==='ASSEMBLY'&&!r.entries[id]?[1,2,3].map(slot=>{const q=rallyQuote(s,r.target,slot,now,r),b=[...q.blockers,...targetBlockers(s,target?.state??null,now,target?.protected??false)];if(!target||target.token!==r.targetToken||target.uid!==r.targetUid)b.push('MARCH_TARGET_CHANGED');return {...q,eligible:b.length===0,blockers:[...new Set(b)]};}):[];
@@ -1862,7 +1931,7 @@ async function runCityDeadlineBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
     const t=delayedTask?.task??checkMarchDeadline(doc.data(),item.id,realm);
     if(t.dueAtMs>now||delayedTask&&delayedTask.runAtMs>now)return 'skipped' as const;
     const r=checkMarchRecord((await tx.get(marchRef(t.id))).data(),t.id);verifyMarchDeadline(t,r);
-    const raw=await tx.get(stateRef(t.attackerUid));if(requiresSync(raw))throw Error('MARCH_PAIR_INTEGRITY');
+    const raw=await readPlayerDoc(tx,stateRef(t.attackerUid));if(requiresSync(raw))throw Error('MARCH_PAIR_INTEGRITY');
     // A completed return can have been settled on an ordinary request before the worker.
     // Once the player legitimately changes kingdoms, there can be no old active duty.
     if(t.phase==='RETURN'&&residenceId(raw.data() as State)!==realm){tx.delete(activeRef);tx.delete(retryRef);return 'returns' as const;}
@@ -1928,7 +1997,7 @@ async function runRallyDeadlineBatch(realm:KingdomId,limit=RALLY_DEADLINE_BATCH)
     const t=checkRallyDeadline(doc.data(),item.id,realm);
     if(t.runAtMs>now||t.dueAtMs>now)return 'skipped' as const;
     if(t.phase==='RETURN'){
-     const raw=await tx.get(stateRef(t.uid!));if(requiresSync(raw))throw Error('RALLY_PAIR_INTEGRITY');
+     const raw=await readPlayerDoc(tx,stateRef(t.uid!));if(requiresSync(raw))throw Error('RALLY_PAIR_INTEGRITY');
      if(residenceId(raw.data() as State)!==realm){
       if(raw.data()?.rallyDuty?.id===t.rallyId)throw Error('RALLY_DEADLINE_INTEGRITY');
       tx.delete(ref);return 'returns' as const;
@@ -1944,7 +2013,7 @@ async function runRallyDeadlineBatch(realm:KingdomId,limit=RALLY_DEADLINE_BATCH)
     }
     const {r}=await readRally(tx,t.tag);if(!r)throw Error('RALLY_DEADLINE_INTEGRITY');
     verifyRallyDeadline(t,rallyGroupDeadline(r));
-    const uid=r.entries[r.captain].uid,raw=await tx.get(stateRef(uid));if(requiresSync(raw))throw Error('RALLY_PAIR_INTEGRITY');
+    const uid=r.entries[r.captain].uid,raw=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(raw))throw Error('RALLY_PAIR_INTEGRITY');
     const state=structuredClone(readPlayer(raw,now));
     if(state.rallyDuty?.id!==r.id)throw Error('RALLY_PAIR_INTEGRITY');
     const plan=await automaticRallyPlan(tx,uid,state,now);
@@ -1993,7 +2062,7 @@ async function runSupportReturnBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH)
     const task=checkSupportReturnTask(doc.data(),item.id,realm);
     if(task.runAtMs>now||task.dueAtMs>now)return 'skipped' as const;
     const r=await readSupport(tx,item.id);if(r.senderUid!==task.uid||(task.phase==='STATION'?r.duty.kind!=='STANDING'||r.duty.returnAtMs!==null||r.duty.stationUntilMs!==task.dueAtMs:r.duty.returnAtMs!==task.dueAtMs))throw Error('SUPPORT_DEADLINE_INTEGRITY');
-    const raw=await tx.get(stateRef(r.senderUid));if(requiresSync(raw))throw Error('SUPPORT_PAIR_INTEGRITY');
+    const raw=await readPlayerDoc(tx,stateRef(r.senderUid));if(requiresSync(raw))throw Error('SUPPORT_PAIR_INTEGRITY');
     if(residenceId(raw.data() as State)!==realm){if(raw.data()?.supportDuty?.id===item.id)throw Error('SUPPORT_DEADLINE_INTEGRITY');tx.delete(ref);return 'returns' as const;}
     const source=structuredClone(readPlayer(raw,now)),t=source.supportDuty;
     if(task.phase==='STATION'){
@@ -2070,7 +2139,7 @@ async function processWorldDeadline(tx:Transaction,t:WorldDeadline,now:number){
   for(const w of result.writes)commitMarchWrite(tx,w);
   tx.set(contestRef(t),result.contest);return 'contests' as const;
  }
- const uid=t.uid!,raw=await tx.get(stateRef(uid));
+ const uid=t.uid!,raw=await readPlayerDoc(tx,stateRef(uid));
  if(requiresSync(raw))throw Error('WORLD_DEADLINE_INTEGRITY');
  const actualRealm=residenceId(raw.data() as State),actor=allianceIdentity(uid);
  if(t.kind==='WILD'){
@@ -2125,7 +2194,34 @@ async function runWorldDeadlineBatch(realm:KingdomId,limit=WORLD_DEADLINE_BATCH)
  }
  return result;
 }
-export const internalWorldMaintenance={runWorldDeadlineBatch};
+async function runVisibleRouteCleanup(realm:KingdomId,limit:number=TRAFFIC_RULES.cleanupBatch){
+ workerGuard();if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>TRAFFIC_RULES.cleanupBatch)throw Error('WORLD_TRAFFIC_BATCH');
+ await assertWorkerRealm(realm);
+ const now=Date.now(),queue=trafficQueue(realm),page=await queue.orderBy(FieldPath.documentId()).limit(limit).get();
+ const result={visualExamined:0,visualCleaned:0,visualFailed:0};
+ for(const item of page.docs){
+  if(item.id>trafficAfter(now))break;
+  result.visualExamined++;
+  try{
+   const done=await db.runTransaction(async tx=>{
+    const ref=queue.doc(item.id),doc=await tx.get(ref);if(!doc.exists)return false;
+    const r=readRoute(doc.data(),realm,item.id,true);
+    if(!r){tx.delete(ref);return true;} // disposable malformed queue, never player state
+    if(r.endMs>now)return false;
+    const refs=routeSectors(r).map(p=>trafficCells(realm,p.x,p.y).doc(cleanupKey(r)));
+    const rows=await Promise.all(refs.map(p=>tx.get(p)));
+    for(let i=0;i<refs.length;i++){
+     const current=readRoute(rows[i].data(),realm,cleanupKey(r),true);
+     if(current&&sameRoute(current,r))tx.delete(refs[i]);
+    }
+    tx.delete(ref);return true;
+   });
+   if(done)result.visualCleaned++;
+  }catch(e){result.visualFailed++;console.error('WORLD_TRAFFIC_CLEANUP_FAILED',item.id);}
+ }
+ return result;
+}
+export const internalWorldMaintenance={runWorldDeadlineBatch,runVisibleRouteCleanup};
 
 // A player with due jobs is settled from its stored state without the player's presence.
 // Read all required state and contribution records before writes; one transaction per account.
@@ -2141,7 +2237,7 @@ async function runPersonalDeadlineBatch(realm:KingdomId,limit=PERSONAL_DEADLINE_
    const outcome=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
     const ref=personalDeadlineRef(realm,row.id),doc=await tx.get(ref);if(!doc.exists)return {kind:'skipped' as const,jobs:0};
     const t=checkPersonalDeadline(doc.data(),row.id,realm);if(t.runAtMs>now)return {kind:'skipped' as const,jobs:0};
-    const p=stateRef(t.uid),[raw,r,m]=await Promise.all([tx.get(p),tx.get(realmRef()),tx.get(memberRef(t.uid))]);
+    const p=stateRef(t.uid),[raw,r,m]=await Promise.all([readPlayerDoc(tx,p),tx.get(realmRef()),tx.get(memberRef(t.uid))]);
     if(!raw.exists||residenceId(raw.data() as State)!==realm){tx.delete(ref);return {kind:'skipped' as const,jobs:0};}
     if(requiresSync(raw))throw Error('PERSONAL_DEADLINE_SYNC_REQUIRED');
     const old=readPlayer(raw,now),expected=personalDeadline(t.uid,realm,old);
@@ -2183,7 +2279,7 @@ async function backfillPersonalDeadlines(after:string|null=null,limit=PERSONAL_D
   result.examined++;
   try{
    const outcome=await db.runTransaction(async tx=>{
-    const raw=await tx.get(stateRef(entry.id));
+    const raw=await readPlayerDoc(tx,stateRef(entry.id));
     if(requiresSync(raw))return 'unsupported' as const;
     const realm=residenceId(raw.data() as State);
     return realmScope.run(realm,async()=>{
@@ -2294,7 +2390,7 @@ function mailFailure(e:unknown):never{
 export const getRoyalDispatches=playerCall('getRoyalDispatches',async request=>{
  const uid=guard(request.auth);object(request.data,[]);
  try{return await scopedTransaction(uid,async tx=>{
-  const [p,m,h]=await Promise.all([tx.get(stateRef(uid)),tx.get(mailboxRef(uid)),tx.get(compensationHistoryRef(uid))]),now=Date.now();
+  const [p,m,h]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(mailboxRef(uid)),tx.get(compensationHistoryRef(uid))]),now=Date.now();
   if(requiresSync(p))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const state=readPlayer(p,now),rows=dispatches(uid,state,now,checkClaimHistory(h.data(),uid).receipts);
   return {serverTimeMs:now,playerRevision:state.revision,...mailView(checkMailbox(m.data()),rows)};
@@ -2303,7 +2399,7 @@ export const getRoyalDispatches=playerCall('getRoyalDispatches',async request=>{
 export const royalDispatchAction=playerCall('royalDispatchAction',async request=>{
  const uid=guard(request.auth),d=object(request.data,['id','status','revision']);
  try{return await scopedTransaction(uid,async tx=>{
-  const [p,m,h]=await Promise.all([tx.get(stateRef(uid)),tx.get(mailboxRef(uid)),tx.get(compensationHistoryRef(uid))]),now=Date.now();
+  const [p,m,h]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(mailboxRef(uid)),tx.get(compensationHistoryRef(uid))]),now=Date.now();
   if(requiresSync(p))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const state=readPlayer(p,now),rows=dispatches(uid,state,now,checkClaimHistory(h.data(),uid).receipts),result=markDispatch(checkMailbox(m.data()),rows,d.id,d.status,d.revision);
   if(result.changed)tx.set(mailboxRef(uid),result.mailbox);
@@ -2341,7 +2437,7 @@ async function createCompensationDraft(actor:string,id:string,spec:unknown){
   const prior=await tx.get(ref);
   if(prior.exists){const c=checkCampaign(prior.data(),id);if(c.createdBy!==actor||JSON.stringify(c.spec)!==JSON.stringify(draft.spec))throw Error('COMPENSATION_ID_REUSED');return {campaign:c,replayed:true};}
   if(draft.spec.scope==='PLAYER'){
-   const p=await tx.get(stateRef(draft.spec.targetUid!));if(requiresSync(p))throw Error('COMPENSATION_TARGET_UNKNOWN');
+   const p=await readPlayerDoc(tx,stateRef(draft.spec.targetUid!));if(requiresSync(p))throw Error('COMPENSATION_TARGET_UNKNOWN');
    const realm=residenceId(p.data() as State);await realmScope.run(realm,async()=>readPlayer(p,Date.now()));
   }
   tx.create(ref,draft);return {campaign:draft,replayed:false};
@@ -2358,7 +2454,7 @@ async function reviewCompensation(actor:string,id:string,kind:'APPROVE'|'REVOKE'
   if(next===prior)return {campaign:prior,replayed:true};
   if(prior.revision!==expectedRevision)throw Error('COMPENSATION_REVISION_CONFLICT');
   if(kind==='APPROVE'&&prior.spec.scope==='PLAYER'){
-   const owner=await tx.get(stateRef(prior.spec.targetUid!));if(requiresSync(owner))throw Error('COMPENSATION_TARGET_UNKNOWN');
+   const owner=await readPlayerDoc(tx,stateRef(prior.spec.targetUid!));if(requiresSync(owner))throw Error('COMPENSATION_TARGET_UNKNOWN');
   }
   const nextActive=activeAfter(active,next,now);
   tx.set(ref,checkCampaign(next,id));tx.set(index,nextActive);
@@ -2417,7 +2513,7 @@ async function compensationEligible(tx:Transaction,uid:string,s:State,c:Campaign
 export const getCompensations=playerCall('getCompensations',async request=>{
  const uid=guard(request.auth);object(request.data,[]);
  try{return await scopedTransaction(uid,async tx=>{
-  const [raw,idx,h]=await Promise.all([tx.get(stateRef(uid)),tx.get(compensationIndexRef()),tx.get(compensationHistoryRef(uid))]),now=Date.now();
+  const [raw,idx,h]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(compensationIndexRef()),tx.get(compensationHistoryRef(uid))]),now=Date.now();
   if(requiresSync(raw))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const state=readPlayer(raw,now),index=checkActiveCampaigns(idx.data()),history=checkClaimHistory(h.data(),uid);
   const candidates=index.ids.filter(x=>x.endsAtMs>now);
@@ -2439,7 +2535,7 @@ export const claimCompensation=playerCall('claimCompensation',async request=>{
  if(!campaignId(input.campaignId)||typeof input.expectedRevision!=='number'||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<0)throw new HttpsError('invalid-argument','COMPENSATION_INVALID_COMMAND');
  const id=input.campaignId;
  try{return await scopedTransaction(uid,async tx=>{
-  const p=stateRef(uid),r=compensationReceiptRef(uid,id),h=compensationHistoryRef(uid),[raw,cDoc,prior,hDoc]=await Promise.all([tx.get(p),tx.get(compensationRef(id)),tx.get(r),tx.get(h)]),now=Date.now();
+  const p=stateRef(uid),r=compensationReceiptRef(uid,id),h=compensationHistoryRef(uid),[raw,cDoc,prior,hDoc]=await Promise.all([readPlayerDoc(tx,p),tx.get(compensationRef(id)),tx.get(r),tx.get(h)]),now=Date.now();
   if(requiresSync(raw))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   if(!cDoc.exists)throw Error('COMPENSATION_NOT_AVAILABLE');
   const old=readPlayer(raw,now),c=checkCampaign(cDoc.data(),id),history=checkClaimHistory(hDoc.data(),uid);
@@ -2476,7 +2572,7 @@ async function runLane(lane:Lane,batch:number):Promise<Record<string,number>>{
   case 'CITY':return runCityDeadlineBatch(lane.realm!,batch);
   case 'RALLY':return runRallyDeadlineBatch(lane.realm!,batch);
   case 'SUPPORT':return runSupportReturnBatch(lane.realm!,batch);
-  case 'WORLD':return runWorldDeadlineBatch(lane.realm!,batch);
+  case 'WORLD':{const base=await runWorldDeadlineBatch(lane.realm!,batch),remaining=Math.min(TRAFFIC_RULES.cleanupBatch,batch-base.examined);if(remaining<=0)return base;const traffic=await runVisibleRouteCleanup(lane.realm!,remaining);return {...base,...traffic,examined:base.examined+traffic.visualExamined};}
   case 'GOVERNANCE':return runGovernanceDeadlineBatch(lane.realm!,batch);
   case 'PERSONAL':return runPersonalDeadlineBatch(lane.realm!,batch);
   case 'COMPENSATION':return pruneCompensations();
