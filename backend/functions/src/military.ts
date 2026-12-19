@@ -1,3 +1,4 @@
+import {corpsCommandView} from './corpsCommand';
 import {protectionView} from './warLoot';
 import {hospitalView} from './hospital';
 import {cityDuties} from './cityMarch';
@@ -65,6 +66,8 @@ export function militaryView(s:State,now:number){
   return {...f,score:journeyScore(s,slot),away,heroAway,operational:f.ready&&f.hero>0&&!away&&!heroAway,blockers};
  });
  const claimed=new Set<string>(s.claimedMilestones??[]);const milestones=Object.entries(MILESTONES).map(([id,m])=>({...m,id,claimed:claimed.has(id),ready:s.buildings.CASTLE>=m.castle&&!claimed.has(id)}));
- return {treasuryProtection:protectionView(s),hospital:hospitalView(s,now),warCorps:warCorpsView(s,now),milestones,totals,camp:capacity,overCapacity:Math.max(0,occupied+reserved-capacity.capacity),
+ const command=corpsCommandView(s,now);
+ if(command.away!==totals.away||command.stationed!==totals.stationed)throw Error('MILITARY_LEDGER_INTEGRITY');
+ return {command,treasuryProtection:protectionView(s),hospital:hospitalView(s,now),warCorps:warCorpsView(s,now),milestones,totals,camp:capacity,overCapacity:Math.max(0,occupied+reserved-capacity.capacity),
   tiers,formations,jobs:s.jobs.filter(j=>personnelJobs.has(j.kind)||j.kind==='HERO'||j.kind==='WEAPON'),away:journeys.length};
 }
