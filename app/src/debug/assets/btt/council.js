@@ -4692,6 +4692,7 @@ function checkTreatmentJob(s, j) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.claimCompensation = exports.getCompensations = exports.internalCompensationMaintenance = exports.internalCompensationAdmin = exports.royalDispatchAction = exports.getRoyalDispatches = exports.internalGovernanceMaintenance = exports.internalRealmMaintenance = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSectorTraffic = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = exports.getSessionContract = void 0;
 exports.internalContentAdmin = exports.stageMaintenance = exports.internalStageOperations = exports.getStageStatus = exports.internalScheduledMaintenance = void 0;
+const worldFieldMissions_1 = require("./worldFieldMissions");
 const compensations_1 = require("./compensations");
 const royalDispatches_1 = require("./royalDispatches");
 const personalDeadlines_1 = require("./personalDeadlines");
@@ -5351,7 +5352,7 @@ exports.getSector = playerCall('getSector', async (request) => {
                     throw Error('CONTEST_INDEX_INTEGRITY');
             }
             const traffic = await readTraffic(tx, projected, search.cx, search.cy, now);
-            return { ...view, traffic, castleAppearances, homeAppearance: (0, cityAppearance_1.cityAppearance)(old), cityWar: (0, cityMarch_1.marchView)(projected, now), rally: (0, rallies_1.rallyPersonalView)(projected, now), reinforcements: (0, reinforcements_1.supportView)(projected, now), contests: Object.values(contestIndex.board.items), ownContest, landDuty: projected.landDuty ?? null, nodes: (0, world_1.visibleNodes)(search.cx, search.cy).map(n => (0, world_1.playerResourceSite)(projected, n)), landRevision: land.board.revision, territory: Object.values(land.board.plots), creatures, wildlife: { active: projected.wildlife?.active ?? null, history: projected.wildlife?.history ?? [], completed: projected.wildlife?.completed ?? 0, dailyLimit: wildlifeMap_1.WILD_LIMIT } };
+            return { ...view, traffic, fieldMissions: (0, worldFieldMissions_1.fieldMissionView)(projected), castleAppearances, homeAppearance: (0, cityAppearance_1.cityAppearance)(old), cityWar: (0, cityMarch_1.marchView)(projected, now), rally: (0, rallies_1.rallyPersonalView)(projected, now), reinforcements: (0, reinforcements_1.supportView)(projected, now), contests: Object.values(contestIndex.board.items), ownContest, landDuty: projected.landDuty ?? null, nodes: (0, world_1.visibleNodes)(search.cx, search.cy).map(n => (0, world_1.playerResourceSite)(projected, n)), landRevision: land.board.revision, territory: Object.values(land.board.plots), creatures, wildlife: { active: projected.wildlife?.active ?? null, history: projected.wildlife?.history ?? [], completed: projected.wildlife?.completed ?? 0, dailyLimit: wildlifeMap_1.WILD_LIMIT } };
         });
     }
     catch (e) {
@@ -14117,6 +14118,67 @@ function checkWorldDeadline(raw, id, realm) {
     return t;
 }
 function retryWorldDeadline(t, now) { const attempts = Math.min(10, t.attempts + 1); return { ...t, attempts, runAtMs: Math.max(now, t.dueAtMs) + Math.min(900000, 30000 * 2 ** (attempts - 1)) }; }
+
+},
+"./worldFieldMissions":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.fieldMissionPhase = fieldMissionPhase;
+exports.fieldMissionView = fieldMissionView;
+const wildlifeMap_1 = require("./wildlifeMap");
+const kinds = new Set(['INFANTRY', 'CAVALRY', 'ARCHER', 'SIEGE']);
+function composition(units) {
+    let unitCount = 0;
+    const types = new Set();
+    for (const [key, count] of Object.entries(units)) {
+        const type = key.split(':')[0];
+        if (!kinds.has(type) || !Number.isSafeInteger(count) || count < 0)
+            throw new Error('Invalid field mission units');
+        if (count > 0) {
+            types.add(type);
+            unitCount += count;
+        }
+    }
+    if (!Number.isSafeInteger(unitCount) || unitCount <= 0)
+        throw new Error('Invalid field mission count');
+    return { unitCount, troopKind: (types.size === 1 ? [...types][0] : 'MIXED') };
+}
+function fieldMissionPhase(m, now) {
+    if (now >= m.visibleUntilMs)
+        return 'EXPIRED';
+    if (m.kind === 'CONTEST')
+        return 'RESERVED';
+    if (now < (m.arrivesAtMs ?? m.workEndsAtMs))
+        return 'OUTBOUND';
+    if (now < m.workEndsAtMs)
+        return 'WORKING';
+    return m.returnAtMs !== null ? 'RETURNING' : 'AWAITING';
+}
+function fieldMissionView(s) {
+    const home = s.home;
+    if (!home)
+        return [];
+    const from = { x: home.x, y: home.y }, rows = [];
+    const f = s.frontier?.active;
+    if (f)
+        rows.push({ id: f.id, kind: 'FRONTIER', from, target: { x: f.x, y: f.y }, slot: f.slot, ...composition(f.units),
+            startsAtMs: f.startsAtMs, arrivesAtMs: f.arrivesAtMs, workEndsAtMs: f.workEndsAtMs, returnAtMs: f.endsAtMs, visibleUntilMs: f.endsAtMs });
+    const w = s.wildlife?.active;
+    if (w && w.realm === home.realm) {
+        const tier = wildlifeMap_1.WILD_LEVELS[w.level - 1];
+        if (!tier)
+            throw new Error('Invalid wildlife tier');
+        // Wildlife uses travel + work; its server completion releases units, not a return journey.
+        rows.push({ id: w.id, kind: 'WILDLIFE', from, target: { x: w.x, y: w.y }, slot: w.slot, ...composition(w.units),
+            startsAtMs: w.startedAtMs, arrivesAtMs: w.readyAtMs - tier.workMs, workEndsAtMs: w.readyAtMs, returnAtMs: null,
+            visibleUntilMs: w.autoVersion === 1 ? w.readyAtMs : w.expiresAtMs });
+    }
+    const l = s.landDuty;
+    if (l && l.realm === home.realm)
+        rows.push({ id: l.id, kind: 'CONTEST', from, target: { x: l.x, y: l.y }, slot: l.slot, ...composition(l.units),
+            startsAtMs: l.startedAtMs, arrivesAtMs: null, workEndsAtMs: l.endsAtMs, returnAtMs: null, visibleUntilMs: l.endsAtMs });
+    return rows;
+}
 
 },
 "./worldLand":function(module,exports,require,process){
