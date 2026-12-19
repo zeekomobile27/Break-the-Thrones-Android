@@ -4322,6 +4322,7 @@ function prestigeView(p) { checkPrestige(p, p.tag); const level = Math.min(10, 1
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.COMMUNITY_TARGETS = exports.validEventId = exports.windowId = exports.occasionTemplate = exports.OCCASIONS = void 0;
+exports.checkedWindow = checkedWindow;
 exports.checkCalendar = checkCalendar;
 exports.nextCalendar = nextCalendar;
 exports.defaultCalendar = defaultCalendar;
