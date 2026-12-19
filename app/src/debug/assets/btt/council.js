@@ -4648,7 +4648,8 @@ function checkTreatmentJob(s, j) {
 "./index":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.internalContentAdmin = exports.internalScheduledMaintenance = exports.claimCompensation = exports.getCompensations = exports.internalCompensationMaintenance = exports.internalCompensationAdmin = exports.royalDispatchAction = exports.getRoyalDispatches = exports.internalGovernanceMaintenance = exports.internalRealmMaintenance = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = void 0;
+exports.internalScheduledMaintenance = exports.claimCompensation = exports.getCompensations = exports.internalCompensationMaintenance = exports.internalCompensationAdmin = exports.royalDispatchAction = exports.getRoyalDispatches = exports.internalGovernanceMaintenance = exports.internalRealmMaintenance = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = exports.getSessionContract = void 0;
+exports.internalContentAdmin = exports.internalStageOperations = void 0;
 const compensations_1 = require("./compensations");
 const royalDispatches_1 = require("./royalDispatches");
 const personalDeadlines_1 = require("./personalDeadlines");
@@ -4691,15 +4692,54 @@ const app_1 = require("firebase-admin/app");
 const firestore_1 = require("firebase-admin/firestore");
 const sharedRealm_1 = require("./sharedRealm");
 const https_1 = require("firebase-functions/v2/https");
+const stageAccess_1 = require("./stageAccess");
 const military_1 = require("./military");
 const engine_1 = require("./engine");
 const catalog_1 = require("./catalog");
-(0, app_1.initializeApp)();
+const bootAccess = (0, stageAccess_1.access)(process.env);
+if (bootAccess.mode === 'STAGE')
+    (0, app_1.initializeApp)({ projectId: bootAccess.project });
+else
+    (0, app_1.initializeApp)();
 const db = (0, firestore_1.getFirestore)();
 const options = { region: 'us-central1', maxInstances: 2, timeoutSeconds: 20 };
-function guard(auth) { if (process.env.FUNCTIONS_EMULATOR !== 'true' || !process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_HOST || process.env.GCLOUD_PROJECT !== 'demo-break-the-thrones')
-    throw new https_1.HttpsError('failed-precondition', 'DEMO_ONLY'); if (!auth)
-    throw new https_1.HttpsError('unauthenticated', 'AUTH_REQUIRED'); return auth.uid; }
+function guard(auth) {
+    const mode = (0, stageAccess_1.access)(process.env);
+    if (mode.mode === 'CLOSED')
+        throw new https_1.HttpsError('failed-precondition', 'DEMO_ONLY');
+    if (!auth)
+        throw new https_1.HttpsError('unauthenticated', 'AUTH_REQUIRED');
+    if (mode.mode === 'STAGE' && !(0, stageAccess_1.stageAllowed)(mode, auth))
+        throw new https_1.HttpsError('permission-denied', 'STAGE_FORBIDDEN');
+    return auth.uid;
+}
+function demoGuard() { if ((0, stageAccess_1.access)(process.env).mode !== 'DEMO')
+    throw new https_1.HttpsError('failed-precondition', 'DEMO_ONLY'); }
+function workerGuard() { if ((0, stageAccess_1.access)(process.env).mode === 'CLOSED')
+    throw new https_1.HttpsError('failed-precondition', 'DEMO_ONLY'); }
+async function stageBudget(uid, name, data) {
+    if (Buffer.byteLength(JSON.stringify(data ?? null), 'utf8') > 32_768)
+        throw new https_1.HttpsError('invalid-argument', 'STAGE_REQUEST_TOO_LARGE');
+    const ref = db.collection('demoRealms').doc('demo-operations').collection('stageRequestLimits').doc(uid);
+    try {
+        await db.runTransaction(async (tx) => { const d = await tx.get(ref); const next = (0, stageAccess_1.takeBudget)(d.exists ? d.data() : undefined, Date.now(), /^(get|preview)/.test(name)); tx.set(ref, next); });
+    }
+    catch (e) {
+        if (e instanceof Error && e.message === 'STAGE_RATE_LIMIT')
+            throw new https_1.HttpsError('resource-exhausted', 'STAGE_RATE_LIMIT');
+        if (e instanceof Error && e.message === 'STAGE_BUDGET_INTEGRITY')
+            throw new https_1.HttpsError('unavailable', 'STAGE_BUDGET_INTEGRITY');
+        throw e;
+    }
+}
+function playerCall(name, handler) {
+    return (0, https_1.onCall)(options, request => {
+        if ((0, stageAccess_1.access)(process.env).mode !== 'STAGE')
+            return handler(request);
+        const uid = guard(request.auth);
+        return stageBudget(uid, name, request.data).then(() => handler(request));
+    });
+}
 function stateRef(uid) { return db.collection('demoPlayers').doc(uid); }
 function object(raw, keys) { if (!(0, integrity_1.exactFields)(raw, keys))
     throw new https_1.HttpsError('invalid-argument', 'INVALID_FIELDS'); return raw; }
@@ -4710,7 +4750,13 @@ function rethrow(e) { if (e instanceof https_1.HttpsError)
     throw new https_1.HttpsError('failed-precondition', 'STATE_INTEGRITY_FAILED'); if (e instanceof Error && ['BALANCE_LIMIT', 'FORMATION_NOT_READY', 'FORMATION_OR_HERO_AWAY', 'INSUFFICIENT_RESOURCES'].includes(e.message))
     throw new https_1.HttpsError('failed-precondition', e.message); if (e instanceof Error && /^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST|DIPLOMACY|MARCH|RALLY|SUPPORT|GARRISON|MATCHUP)_[A-Z_]+$/.test(e.message))
     throw new https_1.HttpsError('failed-precondition', e.message); throw e; }
-exports.getCatalog = (0, https_1.onCall)(options, request => { guard(request.auth); object(request.data, []); return (0, protocol_1.strategyCatalog)(); });
+exports.getSessionContract = playerCall('getSessionContract', request => {
+    const uid = guard(request.auth);
+    object(request.data, []);
+    const env = (0, stageAccess_1.access)(process.env);
+    return { environment: env.mode, project: env.mode === 'STAGE' ? env.project : 'demo-break-the-thrones', uid, protocolVersion: stageAccess_1.STAGE_PROTOCOL, ruleset: catalog_1.RULESET, serverTimeMs: Date.now() };
+});
+exports.getCatalog = playerCall('getCatalog', request => { guard(request.auth); object(request.data, []); return (0, protocol_1.strategyCatalog)(); });
 // The same transaction owns the player, operation receipt and contribution high-water mark.
 // Clients cannot provide any of these records or a kingdom score.
 const realmScope = new node_async_hooks_1.AsyncLocalStorage();
@@ -4767,7 +4813,7 @@ catch {
 } return s; }
 function settledPlayer(doc, now) { return (0, integrity_1.assertPlayerIntegrity)((0, engine_1.settle)(doc.exists ? readPlayer(doc, now) : (0, engine_1.initialState)(now), now)); }
 function requiresSync(doc) { const raw = doc.data(); return !doc.exists || raw?.schemaVersion !== 2 || raw?.ruleset !== catalog_1.RULESET || Object.hasOwn(raw ?? {}, 'developmentTargets') || Object.hasOwn(raw ?? {}, 'sharedRealmPoints'); }
-exports.syncState = (0, https_1.onCall)(options, async (request) => {
+exports.syncState = playerCall('syncState', async (request) => {
     const uid = guard(request.auth);
     object(request.data, []);
     const ref = stateRef(uid);
@@ -4979,8 +5025,8 @@ async function execute(uid, data) {
         return rethrow(e);
     }
 }
-exports.gameAction = (0, https_1.onCall)(options, request => execute(guard(request.auth), object(request.data, ['operationId', 'expectedRevision', 'action'])));
-exports.upgradeBuilding = (0, https_1.onCall)(options, request => { const uid = guard(request.auth), data = object(request.data, ['operationId', 'expectedRevision', 'building']); return execute(uid, { operationId: data.operationId, expectedRevision: data.expectedRevision, action: { type: 'UPGRADE_BUILDING', building: data.building } }); });
+exports.gameAction = playerCall('gameAction', request => execute(guard(request.auth), object(request.data, ['operationId', 'expectedRevision', 'action'])));
+exports.upgradeBuilding = playerCall('upgradeBuilding', request => { const uid = guard(request.auth), data = object(request.data, ['operationId', 'expectedRevision', 'building']); return execute(uid, { operationId: data.operationId, expectedRevision: data.expectedRevision, action: { type: 'UPGRADE_BUILDING', building: data.building } }); });
 function cells(cx, cy, realm = currentRealm()) { return realmDoc(realm).collection('chunks').doc((0, world_1.chunkKey)(cx, cy)).collection('cells'); }
 function worldFailure(e) {
     if (e instanceof Error && e.message === 'INVALID_SECTOR')
@@ -4989,7 +5035,7 @@ function worldFailure(e) {
         throw new https_1.HttpsError('failed-precondition', e.message);
     return rethrow(e);
 }
-exports.joinWorld = (0, https_1.onCall)(options, async (request) => {
+exports.joinWorld = playerCall('joinWorld', async (request) => {
     const uid = guard(request.auth);
     object(request.data, []);
     const ref = stateRef(uid);
@@ -5037,7 +5083,7 @@ exports.joinWorld = (0, https_1.onCall)(options, async (request) => {
         return worldFailure(e);
     }
 });
-exports.getSector = (0, https_1.onCall)(options, async (request) => {
+exports.getSector = playerCall('getSector', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['cx', 'cy', 'after']);
     try {
         const search = (0, worldSector_1.sectorQuery)(data.cx, data.cy, data.after);
@@ -5078,7 +5124,7 @@ exports.getSector = (0, https_1.onCall)(options, async (request) => {
         return worldFailure(e);
     }
 });
-exports.previewGameAction = (0, https_1.onCall)(options, async (request) => {
+exports.previewGameAction = playerCall('previewGameAction', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['action', 'expectedRevision']);
     if (typeof data.expectedRevision !== 'number' || !Number.isSafeInteger(data.expectedRevision) || data.expectedRevision < 0)
         throw new https_1.HttpsError('invalid-argument', 'INVALID_REVISION');
@@ -5148,7 +5194,7 @@ async function readFrontierContext(tx, uid, state, region) {
     const context = { public: pub, reported: (0, frontier_1.frontierMark)(pub, mark, (0, frontier_1.frontierRegion)(state, region).earned.length) };
     return { ref, member, mark, context };
 }
-exports.getFrontierRegion = (0, https_1.onCall)(options, async (request) => {
+exports.getFrontierRegion = playerCall('getFrontierRegion', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['region']);
     if (!(0, provinces_1.validProvince)(data.region))
         throw new https_1.HttpsError('invalid-argument', 'INVALID_FRONTIER');
@@ -5254,7 +5300,7 @@ function palaceResponse(ledger, entry, state, basePoints, level, now, id) {
     const parts = (0, palaceCampaign_1.palaceScoreParts)(state, basePoints);
     return { ...(0, palace_1.palaceView)(ledger, entry, campaign ? (0, palaceCampaign_1.palaceScore)(state, basePoints) : basePoints, level, now, id), scoreParts: parts, awards: ledger.history.filter(r => r.basis === palaceCampaign_1.CAMPAIGN_BASIS).map(r => (0, palaceCampaign_1.prizeView)(state, { weekId: r.weekId, points: r.finalScores?.find(x => x.id === id)?.points ?? 0, winner: r.teamResult?.winningIds.includes(id) ?? false })) };
 }
-exports.getPalacePrizes = (0, https_1.onCall)(options, async (request) => {
+exports.getPalacePrizes = playerCall('getPalacePrizes', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['weekId']);
     if (typeof data.weekId !== 'number' || !Number.isSafeInteger(data.weekId) || data.weekId < 0)
         throw new https_1.HttpsError('invalid-argument', 'INVALID_PALACE_ACTION');
@@ -5276,7 +5322,7 @@ function palaceFailure(e) {
         throw new https_1.HttpsError('failed-precondition', e.message);
     return rethrow(e);
 }
-exports.getPalace = (0, https_1.onCall)(options, async (request) => {
+exports.getPalace = playerCall('getPalace', async (request) => {
     const uid = guard(request.auth);
     object(request.data, []);
     try {
@@ -5296,7 +5342,7 @@ exports.getPalace = (0, https_1.onCall)(options, async (request) => {
         return palaceFailure(e);
     }
 });
-exports.palaceAction = (0, https_1.onCall)(options, async (request) => {
+exports.palaceAction = playerCall('palaceAction', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['type', 'weekId']);
     if ((data.type !== 'JOIN' && data.type !== 'RECORD') || typeof data.weekId !== 'number' || !Number.isSafeInteger(data.weekId) || data.weekId < 0)
         throw new https_1.HttpsError('invalid-argument', 'INVALID_PALACE_ACTION');
@@ -5341,7 +5387,7 @@ function allianceFailure(e) {
         throw new https_1.HttpsError(e.message === 'ALLIANCE_REVISION_CONFLICT' ? 'aborted' : ['ALLIANCE_INVALID_COMMAND', 'ALLIANCE_INVALID_PROJECT_COMMAND', 'ALLIANCE_INVALID_DIRECTORY'].includes(e.message) ? 'invalid-argument' : 'failed-precondition', e.message);
     return rethrow(e);
 }
-exports.getAlliance = (0, https_1.onCall)(options, async (request) => {
+exports.getAlliance = playerCall('getAlliance', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['tag']);
     if (data.tag !== null && !(0, alliance_1.validTag)(data.tag))
         throw new https_1.HttpsError('invalid-argument', 'ALLIANCE_INVALID_TAG');
@@ -5372,7 +5418,7 @@ exports.getAlliance = (0, https_1.onCall)(options, async (request) => {
 });
 // Public filtered directory with a fixed upper read budget; no enumeration of roster contents.
 // A fresh getAlliance view is required before the caller submits an admission command.
-exports.getAllianceDirectory = (0, https_1.onCall)(options, async (request) => {
+exports.getAllianceDirectory = playerCall('getAllianceDirectory', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['prefix', 'after']);
     try {
         const search = (0, alliance_1.directoryQuery)(data.prefix, data.after);
@@ -5395,7 +5441,7 @@ exports.getAllianceDirectory = (0, https_1.onCall)(options, async (request) => {
         return allianceFailure(e);
     }
 });
-exports.allianceAction = (0, https_1.onCall)(options, async (request) => {
+exports.allianceAction = playerCall('allianceAction', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['operationId', 'command']), op = data.operationId;
     if (typeof op !== 'string' || !/^[A-Za-z0-9_-]{16,80}$/.test(op) || /^__.*__$/.test(op))
         throw new https_1.HttpsError('invalid-argument', 'INVALID_INPUT');
@@ -5470,7 +5516,7 @@ function requireProjectMember(g, l, tag, id) {
     if (guild.closed || !guild.members.some(m => m.id === id))
         throw Error('ALLIANCE_INTEGRITY');
 }
-exports.getAllianceProjects = (0, https_1.onCall)(options, async (request) => {
+exports.getAllianceProjects = playerCall('getAllianceProjects', async (request) => {
     const uid = guard(request.auth);
     object(request.data, []);
     try {
@@ -5493,7 +5539,7 @@ exports.getAllianceProjects = (0, https_1.onCall)(options, async (request) => {
         return allianceFailure(e);
     }
 });
-exports.donateAllianceProject = (0, https_1.onCall)(options, async (request) => {
+exports.donateAllianceProject = playerCall('donateAllianceProject', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['operationId', 'donation']), op = data.operationId;
     if (typeof op !== 'string' || !/^[A-Za-z0-9_-]{16,80}$/.test(op) || /^__.*__$/.test(op))
         throw new https_1.HttpsError('invalid-argument', 'INVALID_INPUT');
@@ -5565,7 +5611,7 @@ async function helpContext(tx, uid) {
             throw Error('ALLIANCE_HELP_INTEGRITY');
     return { id, player, tag, guild, board };
 }
-exports.getAllianceHelp = (0, https_1.onCall)(options, async (request) => {
+exports.getAllianceHelp = playerCall('getAllianceHelp', async (request) => {
     const uid = guard(request.auth);
     object(request.data, []);
     try {
@@ -5575,7 +5621,7 @@ exports.getAllianceHelp = (0, https_1.onCall)(options, async (request) => {
         return allianceFailure(e);
     }
 });
-exports.requestAllianceHelp = (0, https_1.onCall)(options, async (request) => {
+exports.requestAllianceHelp = playerCall('requestAllianceHelp', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['jobId']);
     if (!(0, allianceHelp_1.validJobId)(data.jobId))
         throw new https_1.HttpsError('invalid-argument', 'ALLIANCE_HELP_INVALID_JOB');
@@ -5602,7 +5648,7 @@ exports.requestAllianceHelp = (0, https_1.onCall)(options, async (request) => {
         return allianceFailure(e);
     }
 });
-exports.giveAllianceHelp = (0, https_1.onCall)(options, async (request) => {
+exports.giveAllianceHelp = playerCall('giveAllianceHelp', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['ownerId', 'jobId']);
     if (!(0, alliance_2.validId)(data.ownerId) || !(0, allianceHelp_1.validJobId)(data.jobId))
         throw new https_1.HttpsError('invalid-argument', 'ALLIANCE_HELP_INVALID_JOB');
@@ -5632,7 +5678,7 @@ exports.giveAllianceHelp = (0, https_1.onCall)(options, async (request) => {
     }
 });
 // One read-only consistent snapshot for the royal alliance panel. No extra reads on normal city actions.
-exports.getAllianceDashboard = (0, https_1.onCall)(options, async (request) => {
+exports.getAllianceDashboard = playerCall('getAllianceDashboard', async (request) => {
     const uid = guard(request.auth);
     object(request.data, []);
     try {
@@ -5674,7 +5720,7 @@ function provinceFailure(e) {
     return rethrow(e);
 }
 function readProvince(p, region) { return p.exists ? (0, provinces_1.checkProvince)(p.data(), region, 'SHARED') : (0, provinces_1.emptyProvince)(region, 'SHARED'); }
-exports.getProvince = (0, https_1.onCall)(options, async (request) => {
+exports.getProvince = playerCall('getProvince', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['region']), region = data.region;
     if (!(0, provinces_1.validProvince)(region))
         throw new https_1.HttpsError('invalid-argument', 'INVALID_PROVINCE');
@@ -5697,7 +5743,7 @@ function provinceRequest(raw) {
         throw new https_1.HttpsError('invalid-argument', 'INVALID_REVISION');
     return { command, revision, provinceRevision };
 }
-exports.previewProvinceAction = (0, https_1.onCall)(options, async (request) => {
+exports.previewProvinceAction = playerCall('previewProvinceAction', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['expectedRevision', 'expectedProvinceRevision', 'command']);
     try {
         const q = provinceRequest(data);
@@ -5720,7 +5766,7 @@ exports.previewProvinceAction = (0, https_1.onCall)(options, async (request) => 
         return provinceFailure(e);
     }
 });
-exports.provinceAction = (0, https_1.onCall)(options, async (request) => {
+exports.provinceAction = playerCall('provinceAction', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['operationId', 'expectedRevision', 'expectedProvinceRevision', 'command']), op = data.operationId;
     if (typeof op !== 'string' || !/^[A-Za-z0-9_-]{16,80}$/.test(op) || /^__.*__$/.test(op))
         throw new https_1.HttpsError('invalid-argument', 'INVALID_INPUT');
@@ -5792,7 +5838,7 @@ function commitOccasionReports(tx, rows) { for (const r of rows)
         tx.set(r.ref, r.ledger);
         tx.set(r.member, r.mark);
     } }
-exports.getRoyalEvents = (0, https_1.onCall)(options, async (request) => {
+exports.getRoyalEvents = playerCall('getRoyalEvents', async (request) => {
     const uid = guard(request.auth);
     object(request.data, []);
     try {
@@ -5948,7 +5994,7 @@ function commitCharter(tx, uid, writes, prestigeWrites) {
         }
     }
 }
-exports.getAllianceCharters = (0, https_1.onCall)(options, async (request) => {
+exports.getAllianceCharters = playerCall('getAllianceCharters', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['after']);
     if (data.after !== null && !(0, allianceCharters_1.validCharterCursor)(data.after))
         throw new https_1.HttpsError('invalid-argument', 'CHARTER_INVALID_CURSOR');
@@ -6000,7 +6046,7 @@ exports.getAllianceCharters = (0, https_1.onCall)(options, async (request) => {
 });
 function charterRevision(x) { if (typeof x !== 'number' || !Number.isSafeInteger(x) || x < 0)
     throw new https_1.HttpsError('invalid-argument', 'INVALID_REVISION'); return x; }
-exports.previewAllianceCharter = (0, https_1.onCall)(options, async (request) => {
+exports.previewAllianceCharter = playerCall('previewAllianceCharter', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['expectedRevision', 'command']), rev = charterRevision(data.expectedRevision);
     try {
         const c = (0, allianceCharters_1.parseCharterCommand)(data.command);
@@ -6021,7 +6067,7 @@ exports.previewAllianceCharter = (0, https_1.onCall)(options, async (request) =>
         return charterFailure(e);
     }
 });
-exports.allianceCharterAction = (0, https_1.onCall)(options, async (request) => {
+exports.allianceCharterAction = playerCall('allianceCharterAction', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['operationId', 'expectedRevision', 'command']), rev = charterRevision(data.expectedRevision), op = data.operationId;
     if (typeof op !== 'string' || !/^[A-Za-z0-9_-]{16,80}$/.test(op) || /^__.*__$/.test(op))
         throw new https_1.HttpsError('invalid-argument', 'INVALID_INPUT');
@@ -6134,7 +6180,7 @@ function commitExchange(tx, plan) {
     if (plan.partner)
         writePlayer(tx, stateRef(plan.partner.uid), plan.partner.state);
 }
-exports.getAllianceExchange = (0, https_1.onCall)(options, async (request) => {
+exports.getAllianceExchange = playerCall('getAllianceExchange', async (request) => {
     const uid = guard(request.auth), data = object(request.data, Object.hasOwn(request.data ?? {}, 'marketTag') ? ['marketTag'] : []);
     if (data.marketTag !== undefined && data.marketTag !== null && !(0, alliance_1.validTag)(data.marketTag))
         throw new https_1.HttpsError('invalid-argument', 'EXCHANGE_INVALID_MARKET');
@@ -6225,7 +6271,7 @@ async function planKingdomMove(tx, uid, settled, a, now, revision, before) {
         throw Error('MARCH_OWNER_INTEGRITY');
     return { state, source, target: cityCell(point, destination), sourceOwner, targetOwner, destination, transfer, archive, plan };
 }
-exports.getKingdoms = (0, https_1.onCall)(options, async (request) => {
+exports.getKingdoms = playerCall('getKingdoms', async (request) => {
     const uid = guard(request.auth);
     object(request.data, []);
     try {
@@ -6318,7 +6364,7 @@ async function royalContext(tx, uid, now) {
     const calendarEditable = (0, royalCourt_1.courtView)(court, guild, id, now).isKing && !court.patronage && !(await tx.get(occasionCalendarRef())).exists;
     return { prior, ledger, court, guild, id, lifecycle, calendarEditable };
 }
-exports.getRoyalCourt = (0, https_1.onCall)(options, async (request) => {
+exports.getRoyalCourt = playerCall('getRoyalCourt', async (request) => {
     const uid = guard(request.auth);
     object(request.data, []);
     try {
@@ -6335,7 +6381,7 @@ exports.getRoyalCourt = (0, https_1.onCall)(options, async (request) => {
         return rethrow(e);
     }
 });
-exports.royalCourtAction = (0, https_1.onCall)(options, async (request) => {
+exports.royalCourtAction = playerCall('royalCourtAction', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['operationId', 'command']), op = data.operationId;
     if (typeof op !== 'string' || !/^[A-Za-z0-9_-]{16,80}$/.test(op) || /^__.*__$/.test(op))
         throw new https_1.HttpsError('invalid-argument', 'INVALID_INPUT');
@@ -6469,7 +6515,7 @@ async function planFieldAction(tx, uid, settled, a, id, now, rev) {
     (0, integrity_1.assertPlayerIntegrity)(state);
     return { state, writes, view };
 }
-exports.getWorldTile = (0, https_1.onCall)(options, async (request) => {
+exports.getWorldTile = playerCall('getWorldTile', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['x', 'y']);
     if (!(0, world_1.validCoord)(data.x) || !(0, world_1.validCoord)(data.y))
         throw new https_1.HttpsError('invalid-argument', 'INVALID_TILE');
@@ -6562,7 +6608,7 @@ async function planSeatAction(tx, uid, settled, a, id, now, rev) {
     (0, integrity_1.assertPlayerIntegrity)(state);
     return { state, writes, view };
 }
-exports.getRegionalSeat = (0, https_1.onCall)(options, async (request) => {
+exports.getRegionalSeat = playerCall('getRegionalSeat', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['region', 'awardWeek']);
     if (!(0, provinces_1.validProvince)(data.region))
         throw new https_1.HttpsError('invalid-argument', 'INVALID_REGION');
@@ -6745,7 +6791,7 @@ async function diplomacyContext(tx, uid, state, partner, now) {
     const ctx = { tag, role: member.member.role, castle: state.buildings.CASTLE, hasHome: !!state.home, ownMembers: member.guild.members.length, otherMembers: other?.members.length ?? 0, ownFlag: !!ownLand.flag, otherFlag: !!otherLand.flag, rivalExists: !!other && !other.closed, contest };
     return { ...pair, ctx };
 }
-exports.getAllianceDiplomacy = (0, https_1.onCall)(options, async (request) => {
+exports.getAllianceDiplomacy = playerCall('getAllianceDiplomacy', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['partner']);
     if (data.partner !== null && !(0, alliance_1.validTag)(data.partner))
         throw new https_1.HttpsError('invalid-argument', 'DIPLOMACY_INVALID_PARTNER');
@@ -6776,7 +6822,7 @@ exports.getAllianceDiplomacy = (0, https_1.onCall)(options, async (request) => {
         return rethrow(e);
     }
 });
-exports.diplomacyAction = (0, https_1.onCall)(options, async (request) => {
+exports.diplomacyAction = playerCall('diplomacyAction', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['operationId', 'command']), op = data.operationId;
     if (typeof op !== 'string' || !/^[A-Za-z0-9_-]{16,80}$/.test(op) || /^__.*__$/.test(op))
         throw new https_1.HttpsError('invalid-argument', 'INVALID_INPUT');
@@ -7423,7 +7469,7 @@ async function automaticRallyPlan(tx, uid, initial, now, override) {
     writes.push({ ref, value: r }, rallyGroupWrite(r), ...rallyClosedWrites(r, players));
     return { state, writes };
 }
-exports.getAllianceRally = (0, https_1.onCall)(options, async (request) => {
+exports.getAllianceRally = playerCall('getAllianceRally', async (request) => {
     const uid = guard(request.auth);
     object(request.data, []);
     try {
@@ -7445,7 +7491,7 @@ exports.getAllianceRally = (0, https_1.onCall)(options, async (request) => {
 // A bounded backend worker, deliberately not exported as an onCall or onRequest endpoint.
 // Production scheduling/deployment is a later integration step, with the same demo guard today.
 async function runCityDeadlineBatch(realm, limit = marchDeadlines_1.MARCH_DEADLINE_BATCH) {
-    guard({ uid: 'internal-city-deadline-worker' });
+    workerGuard();
     if (!(0, kingdoms_1.validKingdom)(realm) || !Number.isSafeInteger(limit) || limit < 1 || limit > marchDeadlines_1.MARCH_DEADLINE_BATCH)
         throw Error('MARCH_DEADLINE_INVALID_BATCH');
     const now = Date.now();
@@ -7518,7 +7564,7 @@ exports.internalCityMaintenance = { runCityDeadlineBatch };
 // Same realm and transaction guards as every interactive military operation.
 // No callable endpoint or scheduler is activated in the preview project.
 async function runRallyDeadlineBatch(realm, limit = rallyDeadlines_1.RALLY_DEADLINE_BATCH) {
-    guard({ uid: 'internal-rally-deadline-worker' });
+    workerGuard();
     if (!(0, kingdoms_1.validKingdom)(realm) || !Number.isSafeInteger(limit) || limit < 1 || limit > rallyDeadlines_1.RALLY_DEADLINE_BATCH)
         throw Error('RALLY_DEADLINE_INVALID_BATCH');
     const now = Date.now();
@@ -7622,7 +7668,7 @@ function checkSupportReturnTask(raw, id, realm) {
     return t;
 }
 async function runSupportReturnBatch(realm, limit = marchDeadlines_1.MARCH_DEADLINE_BATCH) {
-    guard({ uid: 'internal-support-return-worker' });
+    workerGuard();
     if (!(0, kingdoms_1.validKingdom)(realm) || !Number.isSafeInteger(limit) || limit < 1 || limit > marchDeadlines_1.MARCH_DEADLINE_BATCH)
         throw Error('SUPPORT_DEADLINE_INVALID_BATCH');
     const now = Date.now(), page = await realmDoc(realm).collection('reinforcementReturns').orderBy('runAtMs').limit(limit).get(), result = { examined: 0, returns: 0, stationTransitions: 0, skipped: 0, failed: 0, deferred: 0, quarantined: 0 };
@@ -7713,7 +7759,7 @@ async function runSupportReturnBatch(realm, limit = marchDeadlines_1.MARCH_DEADL
     return result;
 }
 async function runWarDeadlineBatch(realm, limit = marchDeadlines_1.MARCH_DEADLINE_BATCH) {
-    guard({ uid: 'internal-war-deadline-worker' });
+    workerGuard();
     if (!(0, kingdoms_1.validKingdom)(realm) || !Number.isSafeInteger(limit) || limit < 1 || limit > Math.min(marchDeadlines_1.MARCH_DEADLINE_BATCH, rallyDeadlines_1.RALLY_DEADLINE_BATCH))
         throw Error('MARCH_DEADLINE_INVALID_BATCH');
     const city = await runCityDeadlineBatch(realm, limit), rally = await runRallyDeadlineBatch(realm, limit);
@@ -7820,7 +7866,7 @@ async function processWorldDeadline(tx, t, now) {
     return 'returns';
 }
 async function runWorldDeadlineBatch(realm, limit = worldDeadlines_1.WORLD_DEADLINE_BATCH) {
-    guard({ uid: 'internal-world-deadline-worker' });
+    workerGuard();
     if (!(0, kingdoms_1.validKingdom)(realm) || !Number.isSafeInteger(limit) || limit < 1 || limit > worldDeadlines_1.WORLD_DEADLINE_BATCH)
         throw Error('WORLD_DEADLINE_INVALID_BATCH');
     const now = Date.now(), page = await realmDoc(realm).collection('worldDeadlines').orderBy('runAtMs').limit(limit).get();
@@ -7877,7 +7923,7 @@ exports.internalWorldMaintenance = { runWorldDeadlineBatch };
 // A player with due jobs is settled from its stored state without the player's presence.
 // Read all required state and contribution records before writes; one transaction per account.
 async function runPersonalDeadlineBatch(realm, limit = personalDeadlines_1.PERSONAL_DEADLINE_BATCH) {
-    guard({ uid: 'internal-personal-maintenance' });
+    workerGuard();
     if (!(0, kingdoms_1.validKingdom)(realm) || !Number.isSafeInteger(limit) || limit < 1 || limit > personalDeadlines_1.PERSONAL_DEADLINE_BATCH)
         throw Error('PERSONAL_DEADLINE_INVALID_BATCH');
     const now = Date.now(), page = await realmDoc(realm).collection('personalDeadlines').orderBy('runAtMs').limit(limit).get();
@@ -7957,7 +8003,7 @@ async function runPersonalDeadlineBatch(realm, limit = personalDeadlines_1.PERSO
 // Explicit bounded maintenance for old demo saves that never receive a new mutation.
 // Cursor is a private administrative checkpoint, never exposed as callable input.
 async function backfillPersonalDeadlines(after = null, limit = personalDeadlines_1.PERSONAL_DEADLINE_BATCH) {
-    guard({ uid: 'internal-personal-backfill' });
+    workerGuard();
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > personalDeadlines_1.PERSONAL_DEADLINE_BATCH || (after !== null && (!after || after.length > 128 || after.includes('/') || /^__.*__$/.test(after))))
         throw Error('PERSONAL_DEADLINE_INVALID_BATCH');
     let query = db.collection('demoPlayers').orderBy(firestore_1.FieldPath.documentId()).limit(limit);
@@ -8006,7 +8052,7 @@ async function backfillPersonalDeadlines(after = null, limit = personalDeadlines
 }
 exports.internalPersonalMaintenance = { runPersonalDeadlineBatch, backfillPersonalDeadlines };
 async function runRealmMaintenanceCycle(limit = worldDeadlines_1.WORLD_DEADLINE_BATCH) {
-    guard({ uid: 'internal-realm-maintenance' });
+    workerGuard();
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > worldDeadlines_1.WORLD_DEADLINE_BATCH)
         throw Error('WORLD_DEADLINE_INVALID_BATCH');
     const realms = [];
@@ -8061,7 +8107,7 @@ async function readOccasionForecastView(tx, w, now) {
     return (0, occasionForecasts_1.forecastView)(f.exists ? (0, occasionForecasts_1.checkOccasionForecast)(f.data(), id, currentRealm()) : null, a.exists ? (0, occasionForecasts_1.checkOccasionFinal)(a.data(), id, currentRealm()) : null, now);
 }
 async function runGovernanceDeadlineBatch(realm, limit = occasionForecasts_1.OCCASION_DEADLINE_BATCH) {
-    guard({ uid: 'internal-governance-maintenance' });
+    workerGuard();
     if (!(0, kingdoms_1.validKingdom)(realm) || !Number.isSafeInteger(limit) || limit < 1 || limit > occasionForecasts_1.OCCASION_DEADLINE_BATCH)
         throw Error('OCCASION_FORECAST_INVALID_BATCH');
     const now = Date.now(), result = { palaceClosed: 0, reignsStarted: 0, reignsExpired: 0, palaceFailed: 0, examined: 0, occasionsClosed: 0, skipped: 0, failed: 0, deferred: 0, quarantined: 0 };
@@ -8149,7 +8195,7 @@ function mailFailure(e) {
         throw new https_1.HttpsError('failed-precondition', e.message);
     return rethrow(e);
 }
-exports.getRoyalDispatches = (0, https_1.onCall)(options, async (request) => {
+exports.getRoyalDispatches = playerCall('getRoyalDispatches', async (request) => {
     const uid = guard(request.auth);
     object(request.data, []);
     try {
@@ -8165,7 +8211,7 @@ exports.getRoyalDispatches = (0, https_1.onCall)(options, async (request) => {
         return mailFailure(e);
     }
 });
-exports.royalDispatchAction = (0, https_1.onCall)(options, async (request) => {
+exports.royalDispatchAction = playerCall('royalDispatchAction', async (request) => {
     const uid = guard(request.auth), d = object(request.data, ['id', 'status', 'revision']);
     try {
         return await scopedTransaction(uid, async (tx) => {
@@ -8201,7 +8247,7 @@ function compensationFailure(e) {
 // Separation of duties for trusted emulator-host operators; not a player role or a production IAM policy.
 // Neither this object nor any admin function is exported as a callable.
 function adminCompensationGuard(actor, role, roleEnv = 'BTT_DEMO_COMPENSATION_ROLES') {
-    guard({ uid: 'internal-compensation-administration' });
+    demoGuard();
     if (!['127.0.0.1:8080', 'localhost:8080'].includes(process.env.FIRESTORE_EMULATOR_HOST ?? '') || !['127.0.0.1:9099', 'localhost:9099'].includes(process.env.FIREBASE_AUTH_EMULATOR_HOST ?? ''))
         throw Error('COMPENSATION_ADMIN_LOCAL_ONLY');
     let roles;
@@ -8293,7 +8339,7 @@ async function compensationAuditPage(actor, id, after = null, limit = 40) {
 }
 exports.internalCompensationAdmin = { createCompensationDraft, reviewCompensation, inspectCompensation, compensationAuditPage };
 async function pruneCompensations() {
-    guard({ uid: 'internal-compensation-maintenance' });
+    workerGuard();
     return db.runTransaction(async (tx) => {
         const ref = compensationIndexRef(), doc = await tx.get(ref), now = Date.now(), index = (0, compensations_1.checkActiveCampaigns)(doc.data());
         const expired = index.ids.filter(x => x.endsAtMs <= now);
@@ -8327,7 +8373,7 @@ async function compensationEligible(tx, uid, s, c) {
     const former = c.spec.scope === 'KINGDOM' && c.approvedAtMs !== null && k && k.assignedAtMs <= c.approvedAtMs && k.lastTransferAtMs !== null && k.lastTransferAtMs > c.approvedAtMs ? await compensationFormerRealm(tx, uid, s) : undefined;
     return (0, compensations_1.eligibility)(c, uid, s, former);
 }
-exports.getCompensations = (0, https_1.onCall)(options, async (request) => {
+exports.getCompensations = playerCall('getCompensations', async (request) => {
     const uid = guard(request.auth);
     object(request.data, []);
     try {
@@ -8357,7 +8403,7 @@ exports.getCompensations = (0, https_1.onCall)(options, async (request) => {
         return compensationFailure(e);
     }
 });
-exports.claimCompensation = (0, https_1.onCall)(options, async (request) => {
+exports.claimCompensation = playerCall('claimCompensation', async (request) => {
     const uid = guard(request.auth), input = object(request.data, ['campaignId', 'expectedRevision']);
     if (!(0, compensations_1.campaignId)(input.campaignId) || typeof input.expectedRevision !== 'number' || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)
         throw new https_1.HttpsError('invalid-argument', 'COMPENSATION_INVALID_COMMAND');
@@ -8405,7 +8451,7 @@ exports.claimCompensation = (0, https_1.onCall)(options, async (request) => {
 });
 // Local operator-only coordination. Never an onCall endpoint or production scheduler.
 function operationsLocalGuard() {
-    guard({ uid: 'internal-scheduled-operations' });
+    demoGuard();
     if (!['127.0.0.1:8080', 'localhost:8080'].includes(process.env.FIRESTORE_EMULATOR_HOST ?? '') || !['127.0.0.1:9099', 'localhost:9099'].includes(process.env.FIREBASE_AUTH_EMULATOR_HOST ?? ''))
         throw Error('MAINTENANCE_LOCAL_ONLY');
 }
@@ -8423,6 +8469,9 @@ async function runLane(lane, batch) {
 }
 async function runMaintenanceTick(maxLanes = maintenance_1.MAX_LANES_PER_TICK, batch = maintenance_1.MAX_MAINTENANCE_BATCH) {
     operationsLocalGuard();
+    return maintenanceTick(maxLanes, batch);
+}
+async function maintenanceTick(maxLanes, batch) {
     if (!Number.isSafeInteger(maxLanes) || maxLanes < 1 || maxLanes > maintenance_1.MAX_LANES_PER_TICK || !Number.isSafeInteger(batch) || batch < 1 || batch > maintenance_1.MAX_MAINTENANCE_BATCH)
         throw Error('MAINTENANCE_INVALID_LIMIT');
     const token = (0, node_crypto_1.randomUUID)();
@@ -8490,6 +8539,8 @@ async function maintenanceHealth() {
         }) };
 }
 exports.internalScheduledMaintenance = { runMaintenanceTick, maintenanceHealth };
+exports.internalStageOperations = { async runMaintenanceTick(maxLanes = maintenance_1.MAX_LANES_PER_TICK, batch = maintenance_1.MAX_MAINTENANCE_BATCH) { if ((0, stageAccess_1.access)(process.env).mode !== 'STAGE')
+        throw Error('STAGE_ONLY'); return maintenanceTick(maxLanes, batch); } };
 // Separate content operator allowlist; drafts are private, reviewed, and only then active.
 function calendarAdminGuard(actor, role) {
     adminCompensationGuard(actor, role, 'BTT_DEMO_CONTENT_ROLES');
@@ -12377,6 +12428,67 @@ function reconcileRealm(ledger, member, state) {
 function sharedRealmView(ledger, member, now) {
     const level = (0, realm_1.realmLevel)(ledger.points);
     return { mode: 'SHARED_EMULATOR', ...ledger, level, personalPoints: member.points, threshold: (0, realm_1.realmThreshold)(level), nextThreshold: level === 100 ? null : (0, realm_1.realmThreshold)(level + 1), gates: realm_1.REALM_GATES.map(g => ({ ...g, unlocked: level >= g.level })), palace: (0, realm_1.palaceWindow)(now, level) };
+}
+
+},
+"./stageAccess":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.STAGE_WRITE_LIMIT = exports.STAGE_READ_LIMIT = exports.STAGE_WINDOW_MS = exports.STAGE_PROTOCOL = void 0;
+exports.access = access;
+exports.stageAllowed = stageAllowed;
+exports.takeBudget = takeBudget;
+exports.STAGE_PROTOCOL = 1;
+const stageProject = /^btt-stage-[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?$/;
+const safeUid = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v) && !/^(internal-|practice-|demo-)/i.test(v);
+function access(env) {
+    if (env.BTT_STAGE_ENABLED !== 'true') {
+        return env.FUNCTIONS_EMULATOR === 'true' && !!env.FIRESTORE_EMULATOR_HOST && !!env.FIREBASE_AUTH_EMULATOR_HOST && env.GCLOUD_PROJECT === 'demo-break-the-thrones' ? { mode: 'DEMO' } : { mode: 'CLOSED' };
+    }
+    const project = env.BTT_STAGE_PROJECT;
+    if (!project || !stageProject.test(project) || env.GCLOUD_PROJECT !== project || (env.GOOGLE_CLOUD_PROJECT !== undefined && env.GOOGLE_CLOUD_PROJECT !== project) || env.FUNCTIONS_EMULATOR === 'true' || env.FIRESTORE_EMULATOR_HOST !== undefined || env.FIREBASE_AUTH_EMULATOR_HOST !== undefined || env.DATASTORE_EMULATOR_HOST !== undefined)
+        return { mode: 'CLOSED' };
+    try {
+        if (env.FIREBASE_CONFIG !== undefined && JSON.parse(env.FIREBASE_CONFIG)?.projectId !== project)
+            return { mode: 'CLOSED' };
+        const ids = JSON.parse(env.BTT_STAGE_UIDS ?? '[]');
+        if (!Array.isArray(ids) || ids.length < 1 || ids.length > 20 || !ids.every(safeUid) || new Set(ids).size !== ids.length)
+            return { mode: 'CLOSED' };
+        return { mode: 'STAGE', project, uids: new Set(ids) };
+    }
+    catch {
+        return { mode: 'CLOSED' };
+    }
+}
+function stageAllowed(config, auth) {
+    if (!safeUid(auth.uid) || !config.uids.has(auth.uid) || !auth.token || typeof auth.token !== 'object')
+        return false;
+    const t = auth.token, f = t.firebase;
+    return t.aud === config.project && t.iss === 'https://securetoken.google.com/' + config.project && t.sub === auth.uid && t.email_verified === true && t.bttStage === true && (f?.sign_in_provider === 'password' || f?.sign_in_provider === 'google.com');
+}
+exports.STAGE_WINDOW_MS = 60_000;
+exports.STAGE_READ_LIMIT = 150, exports.STAGE_WRITE_LIMIT = 45;
+function takeBudget(raw, now, read) {
+    if (!Number.isSafeInteger(now) || now < 0)
+        throw Error('STAGE_BUDGET_INTEGRITY');
+    const window = Math.floor(now / exports.STAGE_WINDOW_MS);
+    let b = { version: 1, window, reads: 0, writes: 0 };
+    if (raw !== undefined) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+            throw Error('STAGE_BUDGET_INTEGRITY');
+        const r = raw;
+        if (Object.keys(r).sort().join(',') !== 'reads,version,window,writes' || r.version !== 1 || !Number.isSafeInteger(r.window) || r.window < 0 || r.window > window || !Number.isSafeInteger(r.reads) || r.reads < 0 || r.reads > exports.STAGE_READ_LIMIT || !Number.isSafeInteger(r.writes) || r.writes < 0 || r.writes > exports.STAGE_WRITE_LIMIT)
+            throw Error('STAGE_BUDGET_INTEGRITY');
+        if (r.window === window)
+            b = { ...r };
+    }
+    if (read ? b.reads >= exports.STAGE_READ_LIMIT : b.writes >= exports.STAGE_WRITE_LIMIT)
+        throw Error('STAGE_RATE_LIMIT');
+    if (read)
+        b.reads++;
+    else
+        b.writes++;
+    return b;
 }
 
 },
