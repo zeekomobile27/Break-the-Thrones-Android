@@ -90,7 +90,8 @@
     "demo:operations": "node scripts/demo-operations72.cjs",
     "admin:operations": "node scripts/admin-operations72.cjs",
     "check:connected-city": "npm run check:operations && node scripts/check-connected-city73.cjs",
-    "check:stage": "npm run build && npm run check:connected-city && node scripts/check-stage74.cjs"
+    "check:stage": "npm run build && npm run check:connected-city && node scripts/check-stage74.cjs",
+    "check:scheduler": "npm run check:stage && node scripts/check-scheduler75.cjs && node scripts/check-scheduler-manifest75.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
