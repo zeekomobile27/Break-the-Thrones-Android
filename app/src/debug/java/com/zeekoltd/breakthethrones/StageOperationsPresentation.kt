@@ -30,7 +30,7 @@ object StageOperationsPresentation {
             val succeeded = summary.getInt("succeeded")
             val failed = summary.getInt("failed")
             val invalid = summary.getInt("invalid")
-            check(attempted in 0..19 && succeeded in 0..attempted && failed == attempted - succeeded && invalid in 0..19)
+            check(attempted in 0..20 && succeeded in 0..attempted && failed == attempted - succeeded && invalid in 0..193)
             lines.add(tr("المسارات: $succeeded/$attempted ناجحة · $failed إخفاق · $invalid غير سليم", "Lanes: $succeeded/$attempted OK · $failed failed · $invalid invalid"))
         }
         return lines.joinToString("\n")

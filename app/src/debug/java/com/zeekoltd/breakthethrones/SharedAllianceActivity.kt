@@ -311,6 +311,8 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason.startsWith("SEAT_") -> seatReason(reason)
             reason.startsWith("CONTEST_") || reason.startsWith("LAND_") || reason.startsWith("WILD_") || reason=="WORLD_RESOURCE_RETIRED" -> fieldReason(reason)
             reason == "KINGDOM_CELL_OCCUPIED" -> t("الموقع محجوز بالفعل؛ اختر موقعاً آخر.","Tile is occupied; choose another location.")
+            reason == "KINGDOM_REGISTRY_NOT_OPEN" -> t("هذه المملكة لم تُفتح بعد.","This kingdom has not opened.")
+            reason == "KINGDOM_REGISTRY_LIMIT" -> t("وصل عالم الاختبار إلى الحد الأقصى للممالك.","The test world has reached its realm limit.")
             reason == "KINGDOM_CAPACITY" -> t("وصلت المملكة إلى السعة المحددة.","Kingdom capacity reached.")
             reason == "KINGDOM_DESTINATION" -> t("الموقع أو المملكة غير صالح للنقل.","Invalid relocation or kingdom.")
             reason.startsWith("KINGDOM_") -> moveLabel(reason)
@@ -2905,7 +2907,14 @@ class SharedAllianceActivity : AppCompatActivity() {
         for(r in objects(k,"kingdoms")){
             val active=r.getString("id")==current
             val c=card(body,t("المملكة","Kingdom")+" "+r.getInt("number"),R.drawable.btt_art_governance,if(active)t("المملكة الحالية","Current kingdom")else "")
-            line(c,t("تقدم المملكة","Kingdom level")+" "+r.getInt("level")+" • "+t("السجل","Registered")+" "+r.getInt("registered")+"/"+r.getInt("capacity"))
+            line(c,t("تقدم المملكة","Kingdom level")+" "+r.getInt("level")+" • "+t("القبول التراكمي","Lifetime admissions")+" "+r.getInt("registered")+"/"+r.getInt("capacity"))
+            if(r.optString("origin")=="FOUNDING" && !r.isNull("openedAtMs")){
+                val age=r.optLong("ageMs").coerceAtLeast(0L)
+                val days=age/86_400_000L
+                val hours=(age/3_600_000L)%24L
+                line(c,t("عمر المملكة: $days يوم و $hours ساعة","Kingdom age: $days d $hours h"))
+                line(c,t("تأسست في","Founded")+": "+OccasionPresentation.date(r.getLong("openedAtMs")))
+            }
             if(!active)button(c,t("النقل المجاني","Free transfer"),blocked.isEmpty()&&r.optBoolean("available")){
                 val a=JSONObject().put("type","TRANSFER_KINGDOM").put("destination",r.getString("id"))
                 kingdomMoveQuote(a,t("نقل القلعة إلى مملكة أخرى","Transfer castle to another kingdom"))
@@ -3029,6 +3038,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             0->{
                 val rev=data.optInt("calendarRevision",0)
                 val coverage=data.optLong("calendarCoverageUntilMs",0)
+                if(data.optString("calendarOrigin")=="FOUNDING")line(head,t("دورة المناسبات تبدأ من تأسيس مملكتك.","Festival cycle begins at your kingdom’s founding."))
                 if(rev>0 && coverage>0L)line(head,t("جدول المملكة المعتمد حتى","Kingdom schedule published through")+" "+OccasionPresentation.date(coverage))
                 if(objects(data,"windows").none{it.optString("status")=="OPEN"})line(head,t("لا توجد مناسبة مفتوحة الآن.","No occasion is open now."))
                 for(w in objects(data,"windows")){
