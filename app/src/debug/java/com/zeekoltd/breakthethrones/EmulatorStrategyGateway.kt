@@ -37,6 +37,8 @@ class EmulatorStrategyGateway(journal: DemoSessionJournal? = null,local: LocalCo
     @Synchronized fun worldTile(x:Int,y:Int):JSONObject = call { demo.worldTile(x,y) }
     @Synchronized fun sector(cx: Int, cy: Int, after: String? = null): JSONObject = call { demo.sector(cx, cy, after) }
     @Synchronized fun kingdoms(): JSONObject = call { demo.kingdoms() }
+    @Synchronized fun compensations(): JSONObject = call { demo.compensations() }
+    @Synchronized fun claimCompensation(id:String,revision:Long): JSONObject = call { demo.claimCompensation(id,revision) }
     @Synchronized fun royalDispatches(): JSONObject = call { demo.royalDispatches() }
     @Synchronized fun royalDispatchAction(command: JSONObject): JSONObject = call { demo.royalDispatchAction(command) }
     @Synchronized fun royalCourt(): JSONObject = call { demo.royalCourt() }

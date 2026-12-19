@@ -24,7 +24,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
     private var current: Snapshot? = null
     private data class Queued(val name: String, val data: String)
     private var queued: Queued? = null
-    private val queuedNames = setOf("joinWorld", "palaceAction", "gameAction", "donateAllianceProject", "allianceAction", "requestAllianceHelp", "giveAllianceHelp", "provinceAction", "allianceCharterAction", "royalCourtAction", "diplomacyAction", "royalDispatchAction")
+    private val queuedNames = setOf("joinWorld", "palaceAction", "gameAction", "donateAllianceProject", "allianceAction", "requestAllianceHelp", "giveAllianceHelp", "provinceAction", "allianceCharterAction", "royalCourtAction", "diplomacyAction", "royalDispatchAction", "claimCompensation")
 
     // All calls are serialized and intended for a worker thread. Only opt-in demo slots persist.
     @Synchronized fun signInNewDemo(): String {
@@ -88,6 +88,8 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
     @Synchronized fun sector(cx: Int, cy: Int, after: String? = null): JSONObject = call("getSector", JSONObject().put("cx", cx).put("cy", cy).put("after", after ?: JSONObject.NULL))
     /** Palace actions are idempotent for a given week and cannot accept a client score. */
     @Synchronized fun kingdoms(): JSONObject = call("getKingdoms", JSONObject())
+    @Synchronized fun compensations(): JSONObject = call("getCompensations", JSONObject())
+    @Synchronized fun claimCompensation(id:String,revision:Long): JSONObject = enqueue("claimCompensation", JSONObject().put("campaignId",id).put("expectedRevision",revision))
     @Synchronized fun royalDispatches(): JSONObject = call("getRoyalDispatches", JSONObject())
     @Synchronized fun royalDispatchAction(command: JSONObject): JSONObject = enqueue("royalDispatchAction", JSONObject(command.toString()))
     @Synchronized fun royalCourt(): JSONObject = call("getRoyalCourt", JSONObject())
@@ -163,7 +165,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
         current = Snapshot(JSONObject(state.toString()), result.getLong("serverTimeMs"), SystemClock.elapsedRealtime(), JSONObject(result.getJSONObject("derived").toString()))
     }
     private fun call(name: String, data: JSONObject): JSONObject {
-        check(name in setOf("syncState", "getCatalog", "getKingdoms", "getRoyalCourt", "royalCourtAction", "getRoyalDispatches", "royalDispatchAction", "joinWorld", "getSector", "getWorldTile", "getRegionalSeat", "previewGameAction", "gameAction", "getPalace", "getPalacePrizes", "getFrontierRegion", "getAllianceExchange", "getAllianceDiplomacy", "getAllianceRally", "diplomacyAction", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp", "getRoyalEvents", "getAllianceCharters", "previewAllianceCharter", "allianceCharterAction", "getProvince", "previewProvinceAction", "provinceAction"))
+        check(name in setOf("syncState", "getCatalog", "getKingdoms", "getRoyalCourt", "royalCourtAction", "getRoyalDispatches", "royalDispatchAction", "getCompensations", "claimCompensation", "joinWorld", "getSector", "getWorldTile", "getRegionalSeat", "previewGameAction", "gameAction", "getPalace", "getPalacePrizes", "getFrontierRegion", "getAllianceExchange", "getAllianceDiplomacy", "getAllianceRally", "diplomacyAction", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp", "getRoyalEvents", "getAllianceCharters", "previewAllianceCharter", "allianceCharterAction", "getProvince", "previewProvinceAction", "provinceAction"))
         val url = "http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name"
         val body = JSONObject().put("data", data)
         return try { post(url, body, requireNotNull(token)).getJSONObject("result") }

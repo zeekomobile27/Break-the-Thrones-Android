@@ -59,6 +59,8 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var kingdoms: JSONObject? = null
     private var royalCourt: JSONObject? = null
     private var royalDispatches: JSONObject? = null
+    private var compensationData: JSONObject? = null
+    private var compensationHistoryPage=0
     private var mailSection = 0
     private var mailPage = 0
     private var mailFilter = 0
@@ -100,7 +102,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var seatAwardWeek:Long?=null
     private class AcceptedRefreshError(cause: Throwable) : java.io.IOException("ACCEPTED_REFRESH_FAILED", cause)
     private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?,val palaceArchiveWeek:Long?,val exchange:Boolean,val kingdoms:Boolean,val seat:Boolean,val seatAwardWeek:Long?,val diplomacy:Boolean,val partner:String?,val marketPartner:String?,val rally:Boolean,val mail:Boolean)
-    private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?,val frontier:JSONObject?,val exchange:JSONObject?,val kingdoms:JSONObject?,val royalCourt:JSONObject,val diplomatic:JSONObject?,val rally:JSONObject?,val mail:JSONObject?)
+    private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?,val frontier:JSONObject?,val exchange:JSONObject?,val kingdoms:JSONObject?,val royalCourt:JSONObject,val diplomatic:JSONObject?,val rally:JSONObject?,val mail:JSONObject?,val compensations:JSONObject?)
     private val timerLabels = mutableListOf<Triple<TextView, Long, String>>()
     private val phaseLabels = mutableListOf<Pair<TextView, CaravanTimeline>>()
     private val frontierPhaseLabels = mutableListOf<Pair<TextView,JSONObject>>()
@@ -168,7 +170,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         existing.openProfile()
         return existing
     }
-    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection in 0..3,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5,provinceSeatMode,seatAwardWeek,tab==8&&charterSection==5,diplomacyPartner,exchangePartner,externalEmulator && tab==4 && workSection==3 && armySection==7,tab==5 && mailSection==1)
+    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection in 0..3,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5,provinceSeatMode,seatAwardWeek,tab==8&&charterSection==5,diplomacyPartner,exchangePartner,externalEmulator && tab==4 && workSection==3 && armySection==7,tab==5)
     private fun capture(g: EmulatorStrategyGateway, request: Fetch): ViewData {
         val synced = g.sync()
         val snap = if(synced.state.optJSONObject("home")==null)g.joinWorld() else synced
@@ -214,6 +216,8 @@ class SharedAllianceActivity : AppCompatActivity() {
                 if (it.getLong("playerRevision") != snap.revision) throw StrategyApiError("ABORTED","REVISION_CONFLICT")
             } else null, if(request.mail)g.royalDispatches().also {
                 if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+            } else null, if(request.mail)g.compensations().also {
+                if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
             } else null)
     }
     private fun accept(v: ViewData) {
@@ -222,7 +226,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(previousHome!=null && previousHome.toString()!=nextHome?.toString()){
             sectorChoice=null; worldPose=null; sectorPages.clear(); provinceRegion=null; provinceSeatMode=false; seatAwardWeek=null; frontierRegion=null; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); cursor=null; previousPages.clear(); greetedTerm=null; diplomacyPartner=null; exchangePartner=null
         }
-        kingdoms=v.kingdoms;royalCourt=v.royalCourt;royalDispatches=v.mail
+        kingdoms=v.kingdoms;royalCourt=v.royalCourt;royalDispatches=v.mail;compensationData=v.compensations
         data = v.dashboard; profile = v.snapshot
         directory = v.directory; detail = v.detail; world = v.sector; palace = v.palace; province=v.province; royalEvents=v.events; allianceCharters=v.charters; frontierPublic=v.frontier; allianceExchange=v.exchange; diplomatic=v.diplomatic; allianceRally=v.rally
         pending = false
@@ -259,6 +263,10 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "EXCHANGE_BALANCE_LIMIT" -> t("يتجاوز الاستلام سقف الرصيد. لم يتم الخصم.","Receipt exceeds the balance limit. Nothing was deducted.")
             reason == "EXCHANGE_INSUFFICIENT_RESOURCES" -> t("الرصيد غير كافٍ للمقايضة ورسومها.","Balance is insufficient for the exchange and fee.")
             reason == "EXCHANGE_SLOTS_FULL" -> t("كل خانات عروضك مشغولة.","All your offer slots are occupied.")
+            reason == "COMPENSATION_NOT_AVAILABLE" -> t("انتهى الاستحقاق أو لم يعد متاحًا لحسابك. حدّث القائمة.","This entitlement has ended or is unavailable for your profile. Refresh.")
+            reason == "BALANCE_LIMIT" || reason == "INVENTORY_LIMIT" -> t("لا توجد سعة كافية لاستلام الحزمة كاملة. لم تُصرف أي مكافأة.","Insufficient capacity to receive the full reward. Nothing was granted.")
+            reason == "COMPENSATION_SYNC_REQUIRED" -> t("توجد أعمال حل موعدها. حدّث المدينة أولًا ثم أعد طلب التعويض.","Due work must settle first. Refresh the city, then claim again.")
+            reason.startsWith("COMPENSATION_") -> t("تعذر اعتماد التعويض. حدّث القائمة وتحقق من الاستحقاق.","Compensation could not be accepted. Refresh and check eligibility.")
             reason == "MAIL_NOT_AVAILABLE" -> t("لم يعد التقرير ضمن السجل المتاح. حدّث البريد.", "This report is no longer retained. Refresh the inbox.")
             reason.startsWith("MAIL_") -> t("تعذر تحديث البريد. حدّث القائمة.", "Could not update correspondence. Refresh the inbox.")
             reason.startsWith("SUPPORT_") -> supportReason(reason)
@@ -316,7 +324,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     if (live) {
                         busy = false; pending = unresolved; status = failure(e)
                         // Never allow modifying from a potentially stale view after any failed request.
-                        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null; render()
+                        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null;compensationData=null; render()
                     }
                 }
             }
@@ -355,8 +363,8 @@ class SharedAllianceActivity : AppCompatActivity() {
                 gateway?.close(); gateway = null
                 main.post {
                     if (live) {
-                        slot = next; mailSection=0;mailPage=0;mailFilter=0;diplomacyPartner=null; exchangePartner=null; greetedTerm=null; tab = 0; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; exchangeSection=0; exchangePage=0; exchangeFilter=0; prefix = ""; cursor = null; previousPages.clear(); data = null
-                        profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null
+                        slot = next; mailSection=0;mailPage=0;mailFilter=0;compensationHistoryPage=0;diplomacyPartner=null; exchangePartner=null; greetedTerm=null; tab = 0; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; exchangeSection=0; exchangePage=0; exchangeFilter=0; prefix = ""; cursor = null; previousPages.clear(); data = null
+                        profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null;compensationData=null
                         sectorChoice = null; worldPose = null; worldLandSelection=false; sectorPages.clear(); kingdomSection = 0; occasionSection=0; workSection = 0; armySection=0; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false;provinceSeatMode=false;seatAwardWeek=null; showTripHistory = false
                         pending = false; busy = false; refresh()
                     }
@@ -519,7 +527,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private fun buildingArt(k: String) = when(k) { "CASTLE" -> R.drawable.btt_art_castle; "FARM_1" -> R.drawable.btt_art_wheat_farm; "MINE_1" -> R.drawable.btt_art_iron_mine; "GOLD_1" -> R.drawable.btt_art_gold_mine; "BARRACKS_1" -> R.drawable.btt_art_infantry; "BARRACKS_2" -> R.drawable.btt_art_cavalry; "ARCHERY_RANGE" -> R.drawable.btt_art_archery; "ROYAL_CAMP" -> R.drawable.btt_art_camp; "CARAVANSERAI", "GRAND_BAZAAR" -> R.drawable.btt_art_caravan; "LIBRARY", "OBSERVATORY" -> R.drawable.btt_art_academy; else -> R.drawable.btt_art_hospital }
     private fun uiError(e: Exception) {
         android.util.Log.e("BTTSharedAlliance", "Shared preview UI", e)
-        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null
+        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null;compensationData=null
         status = t("تعذر عرض البيانات. حدّث اللوحة دون إعادة العملية.", "Could not display data. Refresh the board without repeating the action.")
         render()
     }
@@ -528,7 +536,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         try { renderContent() } catch (e: Exception) {
             // Known contract failures should not crash the preview or erase a saved request.
             android.util.Log.e("BTTSharedAlliance", "Render shared preview", e)
-            data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null
+            data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null;compensationData=null
             timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear();royalNoticeLabel=null; royalNoticeUntil=0L; screen.removeAllViews()
             line(screen, t("تعذر عرض البيانات.", "Unable to display data."), true)
             button(screen, if (pending) t("إعادة الطلب المحفوظ", "Retry saved request") else t("تحديث", "Refresh")) { if (pending) retry() else refresh() }
@@ -571,7 +579,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             val tabs = row(screen)
             for (i in start..start+3) button(tabs, titles[i], selected = tab == i) {
                 tab = i; detail = null
-                if (i == 1) { cursor = null; previousPages.clear(); refresh() } else if(i>=6 || i==5&&mailSection==1)refresh() else render()
+                if (i == 1) { cursor = null; previousPages.clear(); refresh() } else if(i>=5)refresh() else render()
             }
         }
         button(screen,t("المعاهدات والتجارة والدبلوماسية","Charters, trade & diplomacy"),selected=tab==8){openAllianceCharters()}
@@ -2073,7 +2081,11 @@ class SharedAllianceActivity : AppCompatActivity() {
         val nav=row(body)
         button(nav,t("سجل التحالف","Alliance history"),selected=mailSection==0){mailSection=0;render()}
         button(nav,t("البريد الملكي","Royal dispatches"),selected=mailSection==1){mailSection=1;mailPage=0;refresh()}
+        val pendingClaims=compensationData?.optInt("unclaimed")?:0
+        val caption=t("التعويضات والاستحقاقات","Compensations & entitlements")+(if(pendingClaims>0)" ($pendingClaims)" else "")
+        button(body,caption,selected=mailSection==2){mailSection=2;compensationHistoryPage=0;refresh()}
         if(mailSection==1){mailBoard();return}
+        if(mailSection==2){compensationBoard();return}
         val logs = objects(data, "history")
         if (logs.isEmpty()) line(body, t("لا توجد عمليات ظاهرة في السجل.", "No visible governance entries."))
         for (log in logs) {
@@ -2089,9 +2101,11 @@ class SharedAllianceActivity : AppCompatActivity() {
         "SUPPORT" -> t("تقرير تعزيز","Reinforcement report")
         "WILDLIFE" -> t("تقرير البرية","Wilderness report")
         "TRADE" -> t("تقرير المقايضة","Trade report")
+        "COMPENSATION" -> t("إيصال تعويض","Compensation receipt")
         else -> t("تقرير قافلة","Caravan report")
     }
     private fun dispatchKind(kind:String)=when(kind){
+        "MAINTENANCE","SERVICE_INTERRUPTION","CORRECTION","KINGDOM_CELEBRATION" -> compensationReason(kind)
         "BUILD","HAZM" -> t("اكتمال تطوير","Upgrade complete")
         "TRAIN" -> t("اكتمال تدريب","Training complete")
         "PROMOTE" -> t("اكتمال ترقية القوات","Promotion complete")
@@ -2138,6 +2152,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             line(c,format.format(java.util.Date(entry.optLong("atMs")))+" UTC")
             val target=entry.optString("target")
             val subject=when(target){
+                "PLAYER","KINGDOM","ALL" -> compensationScope(target)
                 "ATTACKER" -> t("المهاجم","Attacker")
                 "DEFENDER" -> t("المدافع","Defender")
                 "MEMBER" -> t("فيلق التحالف","Alliance corps")
@@ -2173,6 +2188,55 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(pager,t("السابق","Previous"),mailPage>0){mailPage--;render()}
         pager.addView(label("${mailPage+1} / ${(rows.size+size-1)/size}",12f),LinearLayout.LayoutParams(0,-2,1f))
         button(pager,t("التالي","Next"),(mailPage+1)*size<rows.size){mailPage++;render()}
+    }
+    private fun compensationReason(id:String)=when(id){
+        "MAINTENANCE" -> t("تعويض الصيانة","Maintenance compensation")
+        "SERVICE_INTERRUPTION" -> t("تعويض انقطاع الخدمة","Service interruption compensation")
+        "CORRECTION" -> t("تصحيح استحقاق","Entitlement correction")
+        "KINGDOM_CELEBRATION" -> t("هدية احتفال المملكة","Kingdom celebration gift")
+        else -> t("تعويض إداري","Administration compensation")
+    }
+    private fun compensationScope(id:String)=when(id){
+        "PLAYER" -> t("استحقاق فردي","Individual entitlement")
+        "KINGDOM" -> t("سكان المملكة المؤهلون","Eligible kingdom residents")
+        else -> t("استحقاق عام","General entitlement")
+    }
+    private fun compensationBoard(){
+        val info=compensationData?:return
+        val panel=card(body,t("ديوان الاستحقاقات","Entitlements office"),R.drawable.btt_art_governance)
+        line(panel,t("جاهز للاستلام: ","Ready to claim: ")+info.optInt("unclaimed"),true)
+        val available=objects(info,"available").filter{it.optString("phase")!="CLAIMED"}
+        if(available.isEmpty())line(panel,t("لا توجد حزم متاحة الآن.","No available compensations."))
+        for(campaign in available){
+            val id=campaign.getString("id")
+            val open=campaign.optString("phase")=="OPEN" && serverNow()<campaign.optLong("endsAtMs")
+            val reason=compensationReason(campaign.getString("reason"))
+            val c=card(body,reason,R.drawable.btt_art_governance,compensationScope(campaign.getString("scope")))
+            gift(c,campaign.getJSONObject("reward"))
+            line(c,t("البداية: ","Starts: ")+utc(campaign.optLong("startsAtMs")))
+            line(c,t("نهاية الاستلام: ","Claim deadline: ")+utc(campaign.optLong("endsAtMs")))
+            if(open){
+                button(c,t("استلام التعويض","Claim compensation")){
+                    val rev=profile?.revision?:return@button
+                    confirm(reason,t("سيضيف السيرفر جميع الموارد والأدوات المحددة مرة واحدة فقط.","The server awards the entire listed bundle once.")){
+                        mutation(t("تم تسجيل التعويض وإضافته إلى الخزينة.","Compensation credited and recorded.")){it.claimCompensation(id,rev)}
+                    }
+                }
+            } else line(c,t("حدّث القائمة عند حلول موعد الاستلام.","Refresh when the claim window opens."))
+        }
+        val receipts=objects(info,"history")
+        val archive=card(body,t("إيصالات الاستلام","Claim receipts"),R.drawable.btt_art_governance)
+        if(receipts.isEmpty()){line(archive,t("لم تُستلم تعويضات بعد.","No claims yet."));return}
+        val size=8;compensationHistoryPage=compensationHistoryPage.coerceIn(0,(receipts.size-1)/size)
+        for(receipt in receipts.drop(compensationHistoryPage*size).take(size)){
+            val c=card(body,compensationReason(receipt.getString("reason")),R.drawable.btt_art_governance,t("تم الاستلام","Received"))
+            line(c,utc(receipt.getLong("claimedAtMs"))+" • "+compensationScope(receipt.getString("scope")))
+            gift(c,receipt.getJSONObject("reward"))
+        }
+        val pager=row(body)
+        button(pager,t("السابق","Previous"),compensationHistoryPage>0){compensationHistoryPage--;render()}
+        pager.addView(label("${compensationHistoryPage+1} / ${(receipts.size+size-1)/size}",12f),LinearLayout.LayoutParams(0,-2,1f))
+        button(pager,t("التالي","Next"),(compensationHistoryPage+1)*size<receipts.size){compensationHistoryPage++;render()}
     }
     private fun serverNow(): Long = profile?.let { it.serverMs + (android.os.SystemClock.elapsedRealtime()-it.receivedElapsedMs).coerceAtLeast(0L) } ?: 0L
     private fun phaseName(phase: CaravanPhase): String = when(phase) {
@@ -3264,6 +3328,11 @@ class SharedAllianceActivity : AppCompatActivity() {
     private fun counterName(key:String)=when(key){"build"->t("أعمال بناء مكتملة","Completed upgrades");"collect"->t("موارد مجموعَة","Resources collected");"explore"->t("رحلات مكتملة","Completed journeys");"research"->t("أبحاث مكتملة","Completed research");"hero"->t("تطوير الأبطال","Hero upgrades");"train"->t("وحدات مدربة","Units trained");"promote"->t("وحدات مرقاة","Units promoted");"trial"->t("تحديات ناجحة","Successful challenges");"heritage"->t("المعالم","Heritage");"academy"->t("الأبحاث المتقدمة","Academy");"deliveries"->t("التسليمات","Deliveries");"skins"->t("زينات مملوكة","Owned decorations");else->t("إنجازات","Achievements")}
     private fun itemName(id:String)=when(id){
         "FORGE_MATERIAL"->t("مواد الحدادة","Forge material");"REFINE_MATERIAL"->t("مواد الصقل","Refine material");"HERO_XP_BOOK"->t("كتاب خبرة بطل","Hero XP book");"DEVELOPMENT_MEDAL"->t("وسام التطوير","Development medal")
+        "XP_BOOK"->t("كتاب خبرة القائد","Commander XP book")
+        "SPEED_5M"->t("تسريع 5 دقائق","Speedup 5m");"SPEED_15M"->t("تسريع 15 دقيقة","Speedup 15m")
+        "SPEED_1H"->t("تسريع ساعة","Speedup 1h");"SPEED_2H"->t("تسريع ساعتين","Speedup 2h");"SPEED_8H"->t("تسريع 8 ساعات","Speedup 8h")
+        "SPEED_HEAL_15M"->t("تسريع علاج 15 دقيقة","Treatment speedup 15m")
+        "SHIELD_8H"->t("حماية 8 ساعات","Shield 8h");"SHIELD_24H"->t("حماية يوم","Shield 24h");"SHIELD_3D"->t("حماية 3 أيام","Shield 3d");"SHIELD_7D"->t("حماية 7 أيام","Shield 7d")
         "SPEED_BUILD_15M"->t("تسريع بناء 15 دقيقة","Build speedup 15m");"SPEED_30M"->t("تسريع 30 دقيقة","Speedup 30m");"SPEED_RESEARCH_15M"->t("تسريع بحث 15 دقيقة","Research speedup 15m");"SPEED_TRAIN_15M"->t("تسريع تدريب 15 دقيقة","Training speedup 15m");"SPEED_PROMOTE_15M"->t("تسريع ترقية 15 دقيقة","Promotion speedup 15m")
         else->id
     }
