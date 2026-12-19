@@ -75,4 +75,19 @@ const err=reason=>e=>e.message===reason;
  const replay=await call('A','gameAction',requestPlan);assert(replay.replayed);assert.equal(snapshot(),persistedPlan);
  assert.equal(raw('B').formations['1'].units['INFANTRY:1'],1000);
  console.log('PASS 80 actual council VM: atomic complete preset preview, commit, persistent replay and independent account formation');
+ // Fixture owns earned test weapons. The actual WebView callable validates and commits the complete roster.
+ const char=structuredClone(raw('A'));char.heroes['2'].unlocked=true;char.heroes['2'].stars=1;
+ char.weapons['1'].owned=true;char.weapons['2'].owned=true;char.equippedHero=1;char.equippedWeapon=1;char.heroLoadouts={'1':1,'2':2};
+ records.set('demoPlayers/practice-council-A',char);
+ const roster=(await sync('A')).derived.military.characters.assignments;
+ const loadout={type:'SET_HERO_LOADOUTS',loadouts:{...roster,'1':2,'2':1}},weaponRequest=await request('A',loadout),beforeLoadout=snapshot();
+ const weaponQuote=await call('A','previewGameAction',{action:loadout,expectedRevision:weaponRequest.expectedRevision});
+ assert.deepEqual(weaponQuote.equipmentPreview.assignments,loadout.loadouts);assert.equal(snapshot(),beforeLoadout);
+ const bBefore=JSON.stringify(raw('B'));
+ const savedWeapons=await call('A','gameAction',weaponRequest);assert.equal(savedWeapons.state.equippedWeapon,2);
+ const weaponsPersisted=snapshot();boot();
+ assert((await call('A','gameAction',weaponRequest)).replayed);assert.equal(snapshot(),weaponsPersisted);
+ assert.equal(JSON.stringify(raw('B')),bBefore);
+ console.log('PASS 81 actual council VM: zero-write equipment preview, atomic swap, replay after restart, separate account roster');
+
 })().catch(e=>{console.error(e);process.exitCode=1;});
