@@ -2398,6 +2398,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(tr("التسريعات","Speedups"),entries,R.drawable.btt_art_speed,rowIcons=options.map{itemIcon(it.optString("item"))},liveDeadline=job.optLong("endsAtMs"),onDeadline={showOperations()})
     }
     private fun showFormations() {
+        if(cityRoute!=null){openShared(PreviewCityRoute.Section.FORMATIONS);return}
         val list = requireNotNull(snapshot).derived.optJSONArray("formations") ?: org.json.JSONArray()
         val entries = (0 until list.length()).mapNotNull { list.optJSONObject(it) }.map { f ->
             val slot = f.optInt("slot")
@@ -2439,7 +2440,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val level = s.getJSONObject("buildings").getInt("ROYAL_CAMP")
         val entries = mutableListOf<Pair<String, () -> Unit>>()
         val j = jobs().firstOrNull { it.getString("target") == "ROYAL_CAMP" }
-        if (cityRoute != null) entries.add(tr("قيادة الفيالق والمسيرات والحشود", "Corps, marches & rallies") to { openShared(PreviewCityRoute.Section.ARMY) })
+        if (cityRoute != null) {
+            entries.add(tr("قيادة الفيالق والمسيرات والحشود", "Corps, marches & rallies") to { openShared(PreviewCityRoute.Section.ARMY) })
+            entries.add(tr("تقارير الجيش الميدانية", "Army field reports") to { openShared(PreviewCityRoute.Section.COMMAND_REPORTS) })
+        }
         entries.add(if (j == null) tr("ترقية المعسكر", "Upgrade camp") to { showCouncilBuilding("ROYAL_CAMP") } else tr("تسريع المعسكر", "Speed up camp") to { speedups(j) })
         val ts = s.getJSONObject("troops")
         for (k in ts.keys().asSequence().sorted()) {
@@ -2454,7 +2458,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 else Toast.makeText(this,tr("لا توجد ترقية متاحة", "No promotion available"),Toast.LENGTH_SHORT).show()
             })
         }
-        royalChoices(tr("المعسكر", "Camp"),entries,R.drawable.btt_art_camp,"$level • ${camp.getLong("occupied")} + ${camp.getLong("reserved")} / ${camp.getLong("capacity")}\n${tr("وحدات في الرحلات", "Units on journeys")}: ${snap.derived.optJSONObject("adventures")?.optLong("away") ?: 0L}")
+        royalChoices(tr("المعسكر", "Camp"),entries,R.drawable.btt_art_camp,"$level • ${camp.getLong("occupied")} + ${camp.getLong("reserved")} / ${camp.getLong("capacity")}\n${tr("وحدات في الرحلات", "Units on journeys")}: ${snap.derived.optJSONObject("military")?.optJSONObject("totals")?.optLong("away") ?: snap.derived.optJSONObject("adventures")?.optLong("away") ?: 0L}")
     }
     private fun showVip() {
         val snap=requireNotNull(snapshot);val v=snap.derived.optJSONObject("vipStatus")?:return
