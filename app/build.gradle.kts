@@ -1,4 +1,5 @@
 import groovy.json.JsonSlurper
+import groovy.json.JsonOutput
 import java.io.File
 
 plugins {
@@ -6,6 +7,23 @@ plugins {
 }
 
 val bttOfflinePreview = providers.gradleProperty("bttOfflinePreview").orNull == "true"
+val bttStagePreview = providers.gradleProperty("bttStagePreview").orNull == "true"
+require(!bttStagePreview || !bttOfflinePreview) { "Select only one preview mode" }
+val stageConfig: Map<String, String> = if (bttStagePreview) {
+    val config = JsonSlurper().parse(file("btt-stage-google-services.json")) as Map<*, *>
+    val projectInfo = config["project_info"] as Map<*, *>
+    val project = projectInfo["project_id"] as String
+    val number = projectInfo["project_number"] as String
+    require(Regex("btt-stage-[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?").matches(project)) { "Stage project must be isolated" }
+    val client = (config["client"] as List<*>).map { it as Map<*, *> }.single {
+        val info = it["client_info"] as Map<*, *>
+        (info["android_client_info"] as Map<*, *>)["package_name"] == "com.zeekoltd.breakthethrones.stagepreview"
+    }
+    val appId = (client["client_info"] as Map<*, *>)["mobilesdk_app_id"] as String
+    val key = ((client["api_key"] as List<*>).single() as Map<*, *>)["current_key"] as String
+    require(number.matches(Regex("[0-9]+")) && appId.startsWith("1:$number:android:") && key.isNotBlank())
+    mapOf("PROJECT" to project, "APP_ID" to appId, "API_KEY" to key)
+} else emptyMap()
 val googleServicesFile = file("google-services.json")
 val firebasePackageIsCorrect = googleServicesFile.exists() && runCatching {
     val config = JsonSlurper().parse(googleServicesFile) as Map<*, *>
@@ -17,7 +35,7 @@ val firebasePackageIsCorrect = googleServicesFile.exists() && runCatching {
     }
 }.getOrDefault(false)
 
-if (firebasePackageIsCorrect && !bttOfflinePreview) {
+if (firebasePackageIsCorrect && !bttOfflinePreview && !bttStagePreview) {
     apply(plugin = "com.google.gms.google-services")
 }
 
@@ -57,14 +75,25 @@ android {
 
     buildTypes {
         debug {
-            if (bttOfflinePreview) {
+            if (bttStagePreview) {
+                applicationIdSuffix = ".stagepreview"
+                versionNameSuffix = "-stage"
+            } else if (bttOfflinePreview) {
                 applicationIdSuffix = ".preview"
                 versionNameSuffix = "-offline"
             }
-            buildConfigField("boolean", "BTT_OFFLINE_PREVIEW", bttOfflinePreview.toString())
+            buildConfigField("boolean", "BTT_OFFLINE_PREVIEW", (bttOfflinePreview || bttStagePreview).toString())
+            buildConfigField("boolean", "BTT_STAGE_PREVIEW", bttStagePreview.toString())
+            listOf("PROJECT", "APP_ID", "API_KEY").forEach {
+                buildConfigField("String", "BTT_STAGE_"+it, JsonOutput.toJson(stageConfig[it].orEmpty()))
+            }
         }
         release {
             buildConfigField("boolean", "BTT_OFFLINE_PREVIEW", "false")
+            buildConfigField("boolean", "BTT_STAGE_PREVIEW", "false")
+            listOf("PROJECT", "APP_ID", "API_KEY").forEach {
+                buildConfigField("String", "BTT_STAGE_"+it, JsonOutput.toJson(""))
+            }
             signingConfig = signingConfigs.getByName("production")
             isMinifyEnabled = !bttReferenceMeasurement
             isShrinkResources = !bttReferenceMeasurement
@@ -86,7 +115,7 @@ android {
 
 tasks.register("verifyFirebaseConfigForRelease") {
     doLast {
-        if (bttOfflinePreview) throw GradleException("Offline preview cannot be built as release")
+        if (bttOfflinePreview || bttStagePreview) throw GradleException("Preview cannot be built as release")
         if (!firebasePackageIsCorrect) {
             throw GradleException("Production build blocked: add the Firebase google-services.json registered for com.zeekoltd.breakthethrones to app/google-services.json. The attached file was for the old package and was removed.")
         }
