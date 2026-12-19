@@ -88,7 +88,8 @@
     "admin:compensation": "node scripts/admin-compensations71.cjs",
     "check:operations": "npm run check:compensation && node scripts/check-operations72.cjs",
     "demo:operations": "node scripts/demo-operations72.cjs",
-    "admin:operations": "node scripts/admin-operations72.cjs"
+    "admin:operations": "node scripts/admin-operations72.cjs",
+    "check:connected-city": "npm run check:operations && node scripts/check-connected-city73.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
