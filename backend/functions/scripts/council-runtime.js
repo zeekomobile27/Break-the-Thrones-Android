@@ -111,6 +111,24 @@ function installCouncil(g, modules) {
   for(const slot of slots)if(!m.has('demoPlayers/'+uid(slot)))throw Error('LOCAL_COUNCIL_CORRUPT');
   return m;
  }
+ // Fixed practice-only compensation samples. No admin callable, no arbitrary reward
+ // constructor exposed to Android. Install once without resetting existing saves.
+ function installCompensationFixture(now){
+  const root='demoRealms/demo-operations/',marker=root+'administration/practiceCompensationFixture',index=root+'administration/activeCompensations';
+  if(records.has(marker)||records.has(index))return;
+  const C=req('./compensations');
+  let active=C.checkActiveCampaigns(undefined);
+  const specs=[
+   ['practice-compensation-all-v1',{scope:'ALL',realm:null,targetUid:null,reason:'MAINTENANCE',reward:{resources:{wheat:1200,iron:1000,gold:500},items:{SPEED_BUILD_15M:1}},delayMs:0,durationMs:7*86400000}],
+   ['practice-compensation-A-v1',{scope:'PLAYER',realm:null,targetUid:uid('A'),reason:'CORRECTION',reward:{resources:{wheat:0,iron:0,gold:500},items:{FORGE_MATERIAL:1}},delayMs:0,durationMs:7*86400000}]
+  ];
+  for(const [id,spec] of specs){
+   const path=root+'compensationCampaigns/'+id;if(records.has(path))throw Error('LOCAL_COMPENSATION_FIXTURE_INTEGRITY');
+   const c=C.approveCampaign(C.newDraft(id,spec,'practice-issuer',now),'practice-reviewer',now);
+   records.set(path,c);active=C.activeAfter(active,c,now);
+  }
+  records.set(index,active);records.set(marker,{version:1,installedAtMs:now});
+ }
  const callableNames=Object.keys(api).filter(n=>typeof api[n]==='function');
  let inFlight=false;
  async function dispatch(raw){
@@ -120,13 +138,14 @@ function installCouncil(g, modules) {
    if(typeof raw!=='string'||raw.length>MAX_BYTES+10000)throw Error('LOCAL_COUNCIL_STORAGE_LIMIT');
    const q=JSON.parse(raw);
    if(!slots.includes(q.slot)||!Number.isSafeInteger(q.now)||q.now<0||typeof q.initialized!=='boolean'||!callableNames.includes(q.method)||!validObj(q.data))throw new HttpsError('invalid-argument','LOCAL_INVALID_CALL');
-   records=load(q);const before=new Map(records);Date.now=()=>q.now;
+   records=load(q);const before=new Map(records);Date.now=()=>q.now;installCompensationFixture(q.now);
    // Only practice mode retimes work when the council refreshes; live maintenance is server-only.
    if(q.method==='syncState'&&Object.keys(q.data).length===0){
     const realm=req('./kingdoms').residenceId(records.get('demoPlayers/'+uid(q.slot)));
     await api.internalWorldMaintenance.runWorldDeadlineBatch(realm);
     await api.internalGovernanceMaintenance.runGovernanceDeadlineBatch(realm);
     await api.internalPersonalMaintenance.runPersonalDeadlineBatch(realm);
+    await api.internalCompensationMaintenance.pruneCompensations();
    }
    const result=await api[q.method]({auth:{uid:uid(q.slot)},data:q.data});
    const next=[...records];if(new TextEncoder().encode(JSON.stringify(next)).length>MAX_BYTES)throw Error('LOCAL_COUNCIL_STORAGE_LIMIT');

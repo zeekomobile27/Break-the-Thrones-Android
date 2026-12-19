@@ -1,0 +1,38 @@
+// Real Firestore concurrency coverage in the existing isolated CI emulator only.
+const assert=require('node:assert/strict'),{randomUUID}=require('node:crypto');
+const project='demo-break-the-thrones';
+if((process.env.GCLOUD_PROJECT&&process.env.GCLOUD_PROJECT!==project)||(process.env.FIRESTORE_EMULATOR_HOST&&!['127.0.0.1:8080','localhost:8080'].includes(process.env.FIRESTORE_EMULATOR_HOST))||(process.env.FIREBASE_AUTH_EMULATOR_HOST&&!['127.0.0.1:9099','localhost:9099'].includes(process.env.FIREBASE_AUTH_EMULATOR_HOST)))throw Error('DEMO_COMPENSATION_ISOLATION_REQUIRED');
+let app,db;
+(async()=>{
+ await fetch('http://127.0.0.1:8080/',{signal:AbortSignal.timeout(3000)});
+ await fetch('http://127.0.0.1:9099/',{signal:AbortSignal.timeout(3000)});
+ Object.assign(process.env,{GCLOUD_PROJECT:project,FIRESTORE_EMULATOR_HOST:'127.0.0.1:8080',FIREBASE_AUTH_EMULATOR_HOST:'127.0.0.1:9099',FUNCTIONS_EMULATOR:'true',BTT_DEMO_COMPENSATION_ROLES:JSON.stringify({'integration-issuer':'ISSUER','integration-reviewer':'REVIEWER','integration-auditor':'AUDITOR'})});
+ const api=require('../lib/index'),{getApp}=require('firebase-admin/app'),{getFirestore}=require('firebase-admin/firestore');
+ app=getApp();db=getFirestore(app);assert.equal(app.options.projectId??process.env.GCLOUD_PROJECT,project);
+ const A=api.internalCompensationAdmin,uid='compensation71-'+randomUUID(),other='compensation71-'+randomUUID(),id=randomUUID();
+ const invoke=(u,n,data={})=>api[n].run({auth:{uid:u},data});
+ const state=(await invoke(uid,'syncState')).state;await invoke(other,'syncState');
+ const reward={resources:{wheat:100,iron:200,gold:300},items:{SPEED_BUILD_15M:2}};
+ const spec={scope:'PLAYER',realm:null,targetUid:uid,reason:'CORRECTION',reward,delayMs:0,durationMs:600000};
+ const drafts=await Promise.all(Array.from({length:4},()=>A.createCompensationDraft('integration-issuer',id,spec)));
+ assert.equal(drafts.filter(x=>!x.replayed).length,1);
+ const reviews=await Promise.all(Array.from({length:4},()=>A.reviewCompensation('integration-reviewer',id,'APPROVE',0)));
+ assert.equal(reviews.filter(x=>!x.replayed).length,1);
+ assert((await invoke(uid,'getCompensations')).available.some(x=>x.id===id));
+ assert(!(await invoke(other,'getCompensations')).available.some(x=>x.id===id));
+ const req={campaignId:id,expectedRevision:state.revision};
+ const claims=await Promise.all(Array.from({length:6},()=>invoke(uid,'claimCompensation',req)));
+ assert.equal(claims.filter(x=>!x.replayed).length,1);
+ const p=db.collection('demoPlayers').doc(uid),after=(await p.get()).data(),receipt=claims[0].receipt;
+ for(const k of Object.keys(reward.resources))assert.equal(after.resources[k],state.resources[k]+reward.resources[k]);
+ assert.equal(after.inventory.SPEED_BUILD_15M,state.inventory.SPEED_BUILD_15M+2);
+ assert.equal(after.revision,state.revision+1);
+ assert.deepEqual((await p.collection('compensationReceipts').doc(id).get()).data().reward,reward);
+ const audit=await A.compensationAuditPage('integration-auditor',id);
+ assert.equal(audit.count,1);assert.equal(audit.rows[0].id,receipt.id);assert.deepEqual(audit.totals,reward);
+ await A.reviewCompensation('integration-reviewer',id,'REVOKE',1);
+ assert((await invoke(uid,'claimCompensation',req)).replayed);
+ assert.equal((await p.get()).data().revision,after.revision);
+ assert((await invoke(uid,'getRoyalDispatches')).messages.some(x=>x.category==='COMPENSATION'));
+ console.log('PASS BTT_COMPENSATION_EMULATOR: real draft/review/claim concurrency, exact virtual reward, private receipt and paginated audit');
+})().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{if(db)await db.terminate();if(app)await require('firebase-admin/app').deleteApp(app);});
