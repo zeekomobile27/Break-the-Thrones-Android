@@ -9,6 +9,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ScrollView
 import com.google.android.gms.tasks.Tasks
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -35,10 +36,11 @@ class StageEntryActivity : Activity() {
         val password = EditText(this).apply { hint = text("كلمة مرور حساب الاختبار", "Test account password"); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD; setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY); isSaveEnabled = false }
         val enter = Button(this).apply { this.text = text("دخول", "Sign in") }
         val resume = Button(this).apply { this.text = text("متابعة الجلسة", "Resume session") }
+        val diagnostics = Button(this).apply { this.text = text("فحص تشغيل الخادم", "Check server operations") }
         val logout = Button(this).apply { this.text = text("إنهاء الجلسة", "Sign out") }
-        listOf<View>(title,status,email,password,enter,resume,logout).forEach { root.addView(it) }
-        setContentView(root)
-        fun setBusy(value: Boolean) { busy = value; enter.isEnabled = !value; resume.isEnabled = !value; logout.isEnabled = !value }
+        listOf<View>(title,status,email,password,enter,resume,diagnostics,logout).forEach { root.addView(it) }
+        setContentView(ScrollView(this).apply { isFillViewport = true; addView(root) })
+        fun setBusy(value: Boolean) { busy = value; enter.isEnabled = !value; resume.isEnabled = !value; logout.isEnabled = !value; diagnostics.isEnabled = !value }
         fun start(signIn: Boolean) {
             if (busy) return
             val address = email.text.toString().trim()
@@ -68,6 +70,26 @@ class StageEntryActivity : Activity() {
         }
         enter.setOnClickListener { start(true) }
         resume.setOnClickListener { start(false) }
+        diagnostics.setOnClickListener {
+            if (!busy) {
+                setBusy(true)
+                status.text = text("جارٍ التحقق من التشغيل المركزي…", "Checking central operations…")
+                worker.execute {
+                    val result = runCatching {
+                        val transport = StageCallableTransport(StageSession.auth(applicationContext))
+                        transport.open()
+                        StageOperationsPresentation.describe(transport.call("getStageStatus", org.json.JSONObject()))
+                    }
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            setBusy(false)
+                            status.text = result.getOrElse { text("تعذر فحص التشغيل؛ تحقق من حساب الاختبار والاتصال.", "Unable to check operations; verify test account and connection.") }
+                        }
+                    }
+                }
+            }
+        }
+
         logout.setOnClickListener {
             if (!busy) {
                 runCatching { StageSession.auth(applicationContext).signOut() }
