@@ -7,8 +7,8 @@ import java.io.IOException
  * No production credentials, no GameState, no offline save import and no release route.
  * Optional demo journal persists session and pending request; default is memory only.
  */
-class EmulatorStrategyGateway(journal: DemoSessionJournal? = null,local: LocalCouncilTransport? = null) : StrategyGateway {
-    private val demo = BackendDemoClient(journal,local)
+class EmulatorStrategyGateway(journal: DemoSessionJournal? = null,local: LocalCouncilTransport? = null, stage: StageCallableTransport? = null) : StrategyGateway {
+    private val demo = BackendDemoClient(journal,local,stage)
     private var uid: String? = null
     private var closed = false
     private fun <T> call(block: () -> T): T {

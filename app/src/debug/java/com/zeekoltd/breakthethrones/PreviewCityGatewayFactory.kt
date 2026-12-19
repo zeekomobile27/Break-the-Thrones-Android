@@ -9,10 +9,15 @@ import java.io.IOException
  */
 object PreviewCityGatewayFactory {
     fun create(context: Context, route: PreviewCityRoute?): StrategyGateway =
-        if (route == null) OfflineStrategyClient(context) else SharedCityGateway(context.applicationContext, route)
+        if (route == null) { check(!BuildConfig.BTT_STAGE_PREVIEW); OfflineStrategyClient(context) } else SharedCityGateway(context.applicationContext, route)
 
     fun shared(context: Context, route: PreviewCityRoute): EmulatorStrategyGateway {
         check(BuildConfig.BTT_OFFLINE_PREVIEW)
+        if (BuildConfig.BTT_STAGE_PREVIEW) {
+            check(route.slot == "S" && !route.external)
+            val transport = StageCallableTransport(StageSession.auth(context))
+            return EmulatorStrategyGateway(DemoSessionJournal(context, transport.journalSlot()), null, transport)
+        }
         val name = (if (route.external) "shared_alliance_" else "local_council_") + route.slot
         val journal = DemoSessionJournal(context, name)
         val transport = if (route.external) null else LocalCouncilTransport(context, route.slot)

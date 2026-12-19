@@ -9,7 +9,7 @@ import java.net.URLEncoder
 import java.util.UUID
 
 /** Debug source set only. No production Firebase SDK, credentials, GameState or cloud save access. */
-class BackendDemoClient(private val journal: DemoSessionJournal? = null, private val local: LocalCouncilTransport? = null) {
+class BackendDemoClient(private val journal: DemoSessionJournal? = null, private val local: LocalCouncilTransport? = null, private val stage: StageCallableTransport? = null) {
     class ApiError(val status: String, message: String) : IOException(message)
     data class Snapshot(val state: JSONObject, val serverMs: Long, val receivedElapsedMs: Long, val derived: JSONObject) {
         val revision: Long get() = state.getLong("revision")
@@ -34,6 +34,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
         catch (e: Exception) { journal?.release(journalOwner); throw e }
     }
     private fun signInNewDemoOwned(): String {
+        check(stage == null)
         check(!hasPending()) { "Resolve pending operation before switching account" }
         check(journal?.read() == null) { "Resume the existing demo slot" }
         val result = post("http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key", JSONObject().put("returnSecureToken", true), null)
@@ -50,6 +51,19 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
         catch (e: Exception) { journal?.release(journalOwner); throw e }
     }
     private fun openOwned(): String {
+        stage?.let { transport ->
+            transport.open()
+            val saved = journal?.read()
+            if (saved != null) {
+                check(saved.getInt("version") == 2 && saved.getString("uid") == transport.uid && saved.getString("project") == transport.project)
+                queued = saved.optJSONObject("pending")?.let {
+                    Queued(it.getString("name"), it.getString("data")).also { q -> check(q.name in queuedNames); JSONObject(q.data) }
+                }
+            }
+            uid = transport.uid
+            current = null
+            return transport.uid
+        }
         val saved = journal?.read() ?: return signInNewDemoOwned()
         check(saved.getInt("version") == 1)
         val savedUid = saved.getString("uid")
@@ -67,9 +81,9 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
     }
     private fun persist(next: Queued?) {
         journal?.assertOwner(journalOwner)
-        journal?.write(JSONObject().put("version", 1).put("uid", requireNotNull(uid))
-            .put("refreshToken", requireNotNull(refreshToken))
-            .put("pending", next?.let { JSONObject().put("name", it.name).put("data", it.data) } ?: JSONObject.NULL))
+        val record = JSONObject().put("version", if (stage == null) 1 else 2).put("uid", requireNotNull(uid))
+        if (stage == null) record.put("refreshToken", requireNotNull(refreshToken)) else record.put("project", stage.project)
+        journal?.write(record.put("pending", next?.let { JSONObject().put("name", it.name).put("data", it.data) } ?: JSONObject.NULL))
         queued = next
     }
     private fun refreshSession() {
@@ -163,7 +177,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
             return response
         } catch (e: ApiError) {
             // Only definite server rejections permit a new operation. Unknown outcomes stay queued.
-            if (e.status in setOf("INVALID_ARGUMENT", "FAILED_PRECONDITION", "ABORTED", "ALREADY_EXISTS")) persist(null)
+            if (e.status in setOf("INVALID_ARGUMENT", "FAILED_PRECONDITION", "ABORTED", "ALREADY_EXISTS") && !(stage != null && e.message == "DEMO_ONLY")) persist(null)
             throw e
         }
     }
@@ -184,6 +198,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
     private fun call(name: String, data: JSONObject): JSONObject {
         journal?.assertOwner(journalOwner)
         check(name in setOf("syncState", "getCatalog", "getKingdoms", "getRoyalCourt", "royalCourtAction", "getRoyalDispatches", "royalDispatchAction", "getCompensations", "claimCompensation", "joinWorld", "getSector", "getWorldTile", "getRegionalSeat", "previewGameAction", "gameAction", "getPalace", "getPalacePrizes", "getFrontierRegion", "getAllianceExchange", "getAllianceDiplomacy", "getAllianceRally", "diplomacyAction", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp", "getRoyalEvents", "getAllianceCharters", "previewAllianceCharter", "allianceCharterAction", "getProvince", "previewProvinceAction", "provinceAction"))
+        stage?.let { return it.call(name, data) }
         val url = "http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name"
         val body = JSONObject().put("data", data)
         return try { post(url, body, requireNotNull(token)).getJSONObject("result") }
