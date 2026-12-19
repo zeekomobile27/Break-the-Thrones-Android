@@ -2484,7 +2484,11 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(nav,t("غرب","West"),cx>0){goSector(cx-1,cy)}
         button(nav,t("شرق","East"),cx<31){goSector(cx+1,cy)}
         val map=current.map(this,mapOf("wheat" to resource("wheat"),"iron" to resource("iron"),"gold" to resource("gold"),"castle" to t("قلعة","Castle"),
-            "MARCH" to t("مسير","March"),"RALLY" to t("حشد","Rally"),"SUPPORT" to t("تعزيز","Support"),"WOLF" to wildName("WOLF"),"BOAR" to wildName("BOAR"),"BEAR" to wildName("BEAR"),"CONTEST" to t("أرض متنازع عليها","Disputed parcel")),
+            "MARCH" to t("مسير","March"),"RALLY" to t("حشد","Rally"),"SUPPORT" to t("تعزيز","Support"),"WOLF" to wildName("WOLF"),"BOAR" to wildName("BOAR"),"BEAR" to wildName("BEAR"),"CONTEST" to t("أرض متنازع عليها","Disputed parcel"),
+            "LEVEL" to t("مستوى","Lv"),"HAZM" to t("حزمة","Pack"),"AWAITING" to t("بانتظار التحديث","Awaiting update"),
+            "RESPAWNING" to t("تجدد","Respawning"),"ENGAGED" to t("مشغول","Engaged"),"STATIONED" to t("متمركز","Stationed"),
+            "INFANTRY" to t("مشاة","Infantry"),"CAVALRY" to t("فرسان","Cavalry"),"ARCHER" to t("رماة","Archers"),
+            "SIEGE" to t("حصار","Siege"),"MIXED" to t("مختلط","Mixed")),
             {tab=4;render()},{x,y->openWorldTile(x,y)}){id->
             if(id.startsWith("castle:")){
                 val p=id.removePrefix("castle:").split("_");if(p.size==2)openWorldTile(p[0].toInt(),p[1].toInt())
@@ -2494,6 +2498,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         map.restoreCamera(worldPose,null){pose,_->worldPose=pose}
         map.setProvinceBorders(worldProvinceBorders)
         map.contentDescription=t("خريطة القطاع التاريخية","Historical sector map")
+        map.onMarchClick{tab=4;workSection=3;armySection=6;render()}
         map.onCaravanClick{id->current.objects("active").firstOrNull{it.optString("id")==id}?.let{tripOptions(current,it)}}
         body.addView(map,LinearLayout.LayoutParams(-1,dp(280)).apply{setMargins(0,dp(5),0,dp(5))})
         button(body,if(worldLandSelection)t("وضع تحديد الأرض: مفعّل","Land selection: on")else t("تحديد أي قطعة أرض","Select any land tile"),selected=worldLandSelection){worldLandSelection=!worldLandSelection;map.setLandSelection(worldLandSelection);render()}
@@ -2568,9 +2573,14 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         val list=current.objects("castles")
         button(body,t("دليل قلاع الصفحة","Castles on this page")+" • "+list.size,list.isNotEmpty()){
-            val names=list.map{coordinateText(it.getInt("x"),it.getInt("y"))+if(it.getInt("x").toFloat()==current.home.x&&it.getInt("y").toFloat()==current.home.y)" • "+t("موقعي","Home")else ""}
+            val names=list.map{tile->
+                val x=tile.getInt("x");val y=tile.getInt("y")
+                val appearance=current.castleAppearance(x,y)
+                val level=appearance?.let{" • "+t("مستوى","Lv")+" "+it.level+(if(it.hazm>0)" / "+t("حزمة","Pack")+" "+it.hazm else "")} ?: ""
+                coordinateText(x,y)+level+(if(x.toFloat()==current.home.x&&y.toFloat()==current.home.y)" • "+t("موقعي","Home")else "")
+            }
             AlertDialog.Builder(this).setTitle(t("قلاع القطاع","Sector castles")).setItems(names.toTypedArray()){_,i->
-                val tile=list[i];worldPose=WorldCameraPose(tile.getInt("x").toFloat(),tile.getInt("y").toFloat(),2f);render()
+                val tile=list[i];worldPose=WorldCameraPose(tile.getInt("x").toFloat(),tile.getInt("y").toFloat(),2f);openWorldTile(tile.getInt("x"),tile.getInt("y"))
             }.setNegativeButton(t("إغلاق","Close"),null).show()
         }
         val pagination=row(body)
@@ -2695,6 +2705,17 @@ class SharedAllianceActivity : AppCompatActivity() {
         val label=when(kind){"CASTLE"->if(tile.optBoolean("isHome"))t("قلعتك","Your castle")else t("قلعة","Castle");"TERRITORY"->t("أرض التحالف","Alliance land")+" "+owner?.optString("tag");"RESOURCE"->t("مورد","Resource");"WILDLIFE"->t("موقع البرية","Wilderness site");"PROTECTED"->t("موقع تاريخي محجوز","Reserved legacy site");else->t("أرض خالية","Open land")}
         rows.add(t("عرض الموقع على الخريطة","Locate on map") to {locate(WorldPoint(x.toFloat(),y.toFloat()))})
         rows.add(t("مجلس الإقليم","Regional seat") to {provinceSeatMode=true;openProvince(y/250*4+x/250)})
+        if(kind=="CASTLE"){
+            val appearance=tile.optJSONObject("castleAppearance")
+            if(appearance!=null){
+                val skin=CastleSkin.values().firstOrNull{it.name==appearance.optString("skin")}
+                val level=appearance.getInt("level");val hazm=appearance.getInt("hazm")
+                val text=t("مستوى القلعة","Castle level")+" "+level+
+                    (if(hazm>0)" • "+t("حزمة","Pack")+" "+hazm else "")+
+                    (skin?.let{"\n"+t("الزينة","Appearance")+" • "+it.title()} ?: "")
+                rows.add((t("مظهر القلعة","Castle appearance")+" • "+level) to {info(text)})
+            }
+        }
         if(kind=="CASTLE"&&tile.optBoolean("isHome"))rows.add(t("دخول القلعة","Open city") to {openCityScene()})
         if (kind=="CASTLE"&&tile.optBoolean("isHome"))rows.add(t("قيادة المسيرات والحامية","March command & garrison") to {tab=4;workSection=3;armySection=6;render()})
         if (kind=="CASTLE"&&!tile.optBoolean("isHome")){
