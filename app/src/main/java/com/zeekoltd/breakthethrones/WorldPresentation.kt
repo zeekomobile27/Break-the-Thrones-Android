@@ -151,7 +151,14 @@ internal fun caravanScenePose(home:WorldPoint,approach:WorldPoint,factor:Float,t
     }
 }
 internal fun worldLerp(from:WorldPoint,to:WorldPoint,t:Float)=WorldPoint(from.x+(to.x-from.x)*t.coerceIn(0f,1f),from.y+(to.y-from.y)*t.coerceIn(0f,1f))
-internal data class WorldMapSite(val id:String,val x:Int,val y:Int,val resource:String,val visualPoint:WorldPoint=WorldPoint(x.toFloat(),y.toFloat()))
+/** Optional public appearance from the persisted server projection, never a guessed level. */
+internal data class WorldCastleAppearance(val level:Int,val skin:String,val hazm:Int=0) {
+    init {
+        require(level in 1..30 && hazm in 0..10 && (hazm==0 || level==30))
+        require(skin in setOf("DEFAULT","AMETHYST","EMERALD","INFERNO","LUNAR","COSMIC"))
+    }
+}
+internal data class WorldMapSite(val id:String,val x:Int,val y:Int,val resource:String,val visualPoint:WorldPoint=WorldPoint(x.toFloat(),y.toFloat()),val appearance:WorldCastleAppearance?=null)
 /** Legacy nodes are clustered 2 units apart. Reserve stable display footprints only in preview;
  * production should reserve real footprints when allocating world coordinates. Never mutate node IDs,
  * canonical coordinates, travel times or resource amounts. The renderer uses these anchors for taps and paths.
