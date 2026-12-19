@@ -85,7 +85,10 @@
     "demo:personal": "node scripts/demo-personal70.cjs",
     "check:compensation": "npm run check:personal && node scripts/check-compensation71.cjs && node scripts/check-compensation-council71.cjs",
     "demo:compensation": "node scripts/demo-compensation71.cjs",
-    "admin:compensation": "node scripts/admin-compensations71.cjs"
+    "admin:compensation": "node scripts/admin-compensations71.cjs",
+    "check:operations": "npm run check:compensation && node scripts/check-operations72.cjs",
+    "demo:operations": "node scripts/demo-operations72.cjs",
+    "admin:operations": "node scripts/admin-operations72.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
