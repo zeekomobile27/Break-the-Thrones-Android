@@ -1,3 +1,5 @@
+import {checkMailbox,dispatches,mailView,markDispatch} from './royalDispatches';
+import {personalDeadline,personalDeadlineKey,checkPersonalDeadline,samePersonalDeadline,retryPersonalDeadline,PERSONAL_DEADLINE_BATCH,type PersonalDeadline} from './personalDeadlines';
 import {resolveMatch,type Side,type MatchResult} from './matchup';
 import {stationGarrison,replenishGarrison,releaseGarrison,garrisonView} from './garrison';
 import {supportAction,supportQuote,supportView,supportLinks,threatened,dispatchSupport,verifySupportPair,verifySupportReturn,boostSupportOutbound,boostSupportReturn,extendStation,beginSupportReturn,returnSupport,checkSupportRecord,checkSupportIndex,type SupportRecord,type SupportOutcome,type BattleKind} from './reinforcements';
@@ -36,7 +38,7 @@ import {getFirestore,FieldPath,type Transaction,type DocumentSnapshot,type Docum
 import {emptyRealm,reconcileRealm,withRealm,cleanPlayer,sharedRealmView,type RealmLedger,type RealmMember} from './sharedRealm';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
 import {militaryView} from './military';
-import {GameError,initialState,migrate,parseAction,applyAction,applyProvinceCommand,settle,previewAction,administrationView,Action,State} from './engine';
+import {GameError,initialState,migrate,parseAction,applyAction,applyProvinceCommand,settle,settlePersonal,previewAction,administrationView,Action,State} from './engine';
 import {RULESET} from './catalog';
 initializeApp();
 const db=getFirestore();
@@ -53,6 +55,12 @@ const realmScope=new AsyncLocalStorage<KingdomId>();
 function currentRealm(){const id=realmScope.getStore();if(!id)throw Error('KINGDOM_CONTEXT');return id;}
 function realmDoc(id:KingdomId){return db.collection('demoRealms').doc(id);}
 function realmRef(){return realmDoc(currentRealm());}
+function personalDeadlineRef(realm:KingdomId,id:string){return realmDoc(realm).collection('personalDeadlines').doc(id);}
+function writePlayer(tx:Transaction,ref:DocumentReference,state:State){
+ const uid=ref.path.split('/')[1];if(ref.path!=='demoPlayers/'+uid)throw Error('PERSONAL_DEADLINE_INTEGRITY');
+ const realm=residenceId(state),task=personalDeadline(uid,realm,state),work=personalDeadlineRef(realm,personalDeadlineKey(uid));
+ tx.set(ref,state);if(task)tx.set(work,task);else tx.delete(work);
+}
 function memberRef(uid:string,realm=currentRealm()){return realmDoc(realm).collection('contributions').doc(uid);}
 function scopedTransaction<T>(uid:string,fn:(tx:Transaction)=>Promise<T>,allocate=false){
  return db.runTransaction(async tx=>{
@@ -86,7 +94,15 @@ export const syncState=onCall(options,async request=>{
   const rallyRepair=await repairLegacyRallyDeadline(tx,uid,state);
   const wildAuto=await automaticWildPlan(tx,uid,state,now);if(wildAuto)state=wildAuto.state;
   const base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
+  const changed=requiresSync(doc)||state.revision!==doc.data()?.revision;
+  const task=changed?null:personalDeadline(uid,currentRealm(),state);
+  let repairTask=false;
+  if(task){
+   const existing=await tx.get(personalDeadlineRef(currentRealm(),task.id));
+   try{repairTask=!existing.exists||!samePersonalDeadline(checkPersonalDeadline(existing.data(),task.id,currentRealm()),task);}catch{repairTask=true;}
+  }
   await recordEnrolledPalace(tx,uid,now,plan,state);
+  if(repairTask&&task)tx.set(personalDeadlineRef(currentRealm(),task.id),task);
   if(owner)tx.set(owner,{uid});
   if(supportDefense)for(const w of supportDefense)commitMarchWrite(tx,w);
   if(auto)for(const w of auto.writes)commitMarchWrite(tx,w);
@@ -96,7 +112,7 @@ export const syncState=onCall(options,async request=>{
   const oldSupport=doc.data()?.supportDuty;if(oldSupport?.returnAtMs!=null&&oldSupport.returnAtMs<=now&&state.supportDuty?.id!==oldSupport.id)tx.delete(supportReturnRef(oldSupport.id));
   const priorDuty=doc.data()?.rallyDuty;
   if(priorDuty?.returnAtMs!=null&&priorDuty.returnAtMs<=now&&state.rallyDuty?.id!==priorDuty.id)tx.delete(rallyDeadlineRef(rallyReturnKey(priorDuty.id,uid)));
-  if(requiresSync(doc)||state.revision!==doc.data()?.revision)tx.set(ref,state);
+  if(requiresSync(doc)||state.revision!==doc.data()?.revision)writePlayer(tx,ref,state);
   commitRealm(tx,uid,plan);return response(state,now,plan);
  },true);}catch(e){return rethrow(e);}
 });
@@ -113,7 +129,7 @@ async function execute(uid:string,data:Record<string,unknown>){
    if(priorKey!==key||prior.expectedRevision!==expectedRevision)throw new HttpsError('already-exists','OPERATION_ID_REUSED');
    const state=settle(old,now),plan=reconcileRealm(base.ledger,base.member,state);
    await recordEnrolledPalace(tx,uid,now,plan,state);
-   if(requiresSync(doc)||state.revision!==old.revision)tx.set(ref,state);
+   if(requiresSync(doc)||state.revision!==old.revision)writePlayer(tx,ref,state);
    commitRealm(tx,uid,plan);return {...response(state,now,plan),acceptedRevision:prior.acceptedRevision,replayed:true};
   }
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
@@ -130,28 +146,29 @@ async function execute(uid:string,data:Record<string,unknown>){
    await recordEnrolledPalace(tx,uid,now,plan,result.state);
    if(remotePlan?.changed&&result.other){tx.set(memberRef(result.other.uid),remotePlan.member);if(!plan.changed)tx.set(realmRef(),remotePlan.ledger,{merge:true});}
    for(const w of result.writes)commitMarchWrite(tx,w);
-   tx.set(ref,result.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:result.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
+   writePlayer(tx,ref,result.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:result.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
    return {...response(result.state,now,plan),fieldAction:result.view,acceptedRevision:result.state.revision,replayed:false};
   }
   if(worldFieldAction(action)||seatAction(action.type)||fundAction(action.type)||contestAction(action.type)){
    const result=contestAction(action.type)?await planContestAction(tx,uid,settled,action,operationId,now,old.revision):fundAction(action.type)?await planFundAction(tx,uid,settled,action,operationId,now,old.revision):seatAction(action.type)?await planSeatAction(tx,uid,settled,action,operationId,now,old.revision):await planFieldAction(tx,uid,settled,action,operationId,now,old.revision);
    const plan=reconcileRealm(base.ledger,base.member,result.state);
    await recordEnrolledPalace(tx,uid,now,plan,result.state);
-   for(const write of result.writes){if(write.value===null)tx.delete(write.ref);else tx.set(write.ref,write.value);}
-   tx.set(ref,result.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:result.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
+   for(const write of result.writes)commitMarchWrite(tx,write);
+   writePlayer(tx,ref,result.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:result.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
    return {...response(result.state,now,plan),fieldAction:result.view,acceptedRevision:result.state.revision,replayed:false};
   }
   requireVisibleResource(action);
   if(kingdomMove(action)){
    const move=await planKingdomMove(tx,uid,settled,action,now,old.revision,before);
    if(move.transfer){
+    tx.delete(personalDeadlineRef(currentRealm(),personalDeadlineKey(uid)));
     commitRealm(tx,uid,before);
     tx.set(realmDoc(move.destination),move.plan.ledger,{merge:true});tx.create(memberRef(uid,move.destination),move.plan.member);
     tx.create(ref.collection('kingdomTransfers').doc(operationId),{from:currentRealm(),to:move.destination,oldHome:settled.home,newHome:move.state.home,atMs:now,regional:move.archive});
     tx.set(realmRef().collection('departedResidents').doc(allianceIdentity(uid)),{atMs:now});
    }else{await recordEnrolledPalace(tx,uid,now,before,move.state);commitRealm(tx,uid,before);}
    tx.delete(move.source);tx.create(move.target,{x:move.state.home!.x,y:move.state.home!.y,kind:'CASTLE'});tx.delete(move.sourceOwner);tx.create(move.targetOwner,{uid});
-   tx.set(ref,move.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:move.state.revision,createdAtMs:now});
+   writePlayer(tx,ref,move.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:move.state.revision,createdAtMs:now});
    return {...response(move.state,now,move.plan),acceptedRevision:move.state.revision,replayed:false};
   }
   if(exchangeCommand(action)){
@@ -161,7 +178,7 @@ async function execute(uid:string,data:Record<string,unknown>){
    const plan=reconcileRealm(remotePlan?.ledger??base.ledger,base.member,trade.state);
    await recordEnrolledPalace(tx,uid,now,plan,trade.state);
    if(remotePlan?.changed&&trade.partner){tx.set(memberRef(trade.partner.uid),remotePlan.member);if(!plan.changed)tx.set(realmRef(),remotePlan.ledger,{merge:true});}
-   commitExchange(tx,trade);tx.set(ref,trade.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:trade.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
+   commitExchange(tx,trade);writePlayer(tx,ref,trade.state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:trade.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
    return {...response(trade.state,now,plan),acceptedRevision:trade.state.revision,replayed:false};
   }
   // Preserve the submitted revision contract: settlement and action are one atomic commit.
@@ -173,7 +190,7 @@ async function execute(uid:string,data:Record<string,unknown>){
   const eventWrites=occasionCommand(action)?await planOccasionReports(tx,uid,settled,state):[];
   const plan=reconcileRealm(base.ledger,base.member,state);
   await recordEnrolledPalace(tx,uid,now,plan,state);
-  commitOccasionReports(tx,eventWrites);if(fieldReport?.changed&&field){tx.set(field.ref,fieldReport.public);tx.set(field.member,{achieved:fieldReport.reported});}tx.set(ref,state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
+  commitOccasionReports(tx,eventWrites);if(fieldReport?.changed&&field){tx.set(field.ref,fieldReport.public);tx.set(field.member,{achieved:fieldReport.reported});}writePlayer(tx,ref,state);tx.create(op,{actionKey:key,expectedRevision,acceptedRevision:state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
   return {...response(state,now,plan),acceptedRevision:state.revision,replayed:false};
  });}catch(e){return rethrow(e);}
 }
@@ -199,7 +216,7 @@ export const joinWorld=onCall(options,async request=>{
    const plan=reconcileRealm(base.ledger,base.member,settled);
    await recordEnrolledPalace(tx,uid,now,plan,settled);
    if(owner)tx.set(owner,{uid});
-   if(settled.revision!==old.revision)tx.set(ref,settled);
+   if(settled.revision!==old.revision)writePlayer(tx,ref,settled);
    commitRealm(tx,uid,plan);return {...response(settled,now,plan),replayed:true};
   }
   for(let i=0;i<32;i++){
@@ -209,7 +226,7 @@ export const joinWorld=onCall(options,async request=>{
    const state:State={...settled,home:{...p,realm:currentRealm()},revision:settled.revision+1};
    const plan=reconcileRealm(base.ledger,base.member,state);
    await recordEnrolledPalace(tx,uid,now,plan,state);
-   tx.create(cell,{x:p.x,y:p.y,kind:'CASTLE'});tx.create(cityOwnerRef(p),{uid});tx.set(ref,state);commitRealm(tx,uid,plan);return {...response(state,now,plan),replayed:false};
+   tx.create(cell,{x:p.x,y:p.y,kind:'CASTLE'});tx.create(cityOwnerRef(p),{uid});writePlayer(tx,ref,state);commitRealm(tx,uid,plan);return {...response(state,now,plan),replayed:false};
   }throw new HttpsError('resource-exhausted','WORLD_ALLOCATION_BUSY');
  });}catch(e){return worldFailure(e);}
 });
@@ -398,7 +415,7 @@ export const palaceAction=onCall(options,async request=>{
   const team=campaign&&window.phase==='OPEN'&&type==='JOIN'&&member?.weekId!==weekId?{tag:await registeredPalaceTeam(tx,uid)}:undefined;
   const result=updatePalace(ledger,member,type,weekId,id,points,level,now,forecast,team);
   await archiveClosedPalace(tx,ledger,result.ledger);
-  if(state.revision!==old.revision)tx.set(ref,state);
+  if(state.revision!==old.revision)writePlayer(tx,ref,state);
   commitRealm(tx,uid,plan);
   if(result.changed)tx.set(palaceRef(),result.ledger);
   if(result.memberChanged)tx.set(palaceMemberRef(uid),result.member);
@@ -506,7 +523,7 @@ export const donateAllianceProject=onCall(options,async request=>{
     // Replay is safe even after leaving the alliance; no private project or roster data returned.
     const state=settle(old,now),plan=reconcileRealm(base.ledger,base.member,state);
     await recordEnrolledPalace(tx,uid,now,plan,state);
-    if(state.revision!==old.revision)tx.set(ref,state);commitRealm(tx,uid,plan);
+    if(state.revision!==old.revision)writePlayer(tx,ref,state);commitRealm(tx,uid,plan);
     return {...response(state,now,plan),acceptedRevision:prior.acceptedRevision,projectRevision:prior.projectRevision,completed:prior.completed,replayed:true};
    }
    if(old.revision!==c.expectedRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
@@ -520,7 +537,7 @@ export const donateAllianceProject=onCall(options,async request=>{
    recordTreasury(state,settled.resources,`alliance-project:${op}`,'ALLIANCE_PROJECT',`${c.tag}:${c.project}:${c.stage}`,Math.max(now,state.production.atMs));
    assertPlayerIntegrity(state);
    await recordEnrolledPalace(tx,uid,now,plan,state);
-   tx.set(ref,state);tx.set(pref,result.ledger);tx.set(mref,result.personal);
+   writePlayer(tx,ref,state);tx.set(pref,result.ledger);tx.set(mref,result.personal);
    tx.create(receipt,{key,expectedRevision:c.expectedRevision,acceptedRevision:state.revision,projectRevision:result.ledger.revision,completed:result.completed,createdAtMs:now});commitRealm(tx,uid,plan);
    return {...response(state,now,plan),acceptedRevision:state.revision,projectRevision:result.ledger.revision,completed:result.completed,replayed:false};
   });
@@ -566,7 +583,7 @@ export const giveAllianceHelp=onCall(options,async request=>{
   if(requiresSync(doc)||allianceLink(link).tag!==c.tag||!t.exists||t.data()?.tag!==c.tag||t.data()?.jobId!==e.jobId)throw Error('ALLIANCE_HELP_INTEGRITY');
   const result=applyHelp(readPlayer(doc,now),e,c.id,now),state=assertPlayerIntegrity(result.state),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
   const board=checkHelp({...c.board,entries:c.board.entries.map(x=>x.ownerId===e.ownerId?result.entry:x)},c.tag);
-  await recordEnrolledPalace(tx,e.ownerUid,now,plan,state);tx.set(target,state);tx.set(helpRef(c.tag),board);commitRealm(tx,e.ownerUid,plan);
+  await recordEnrolledPalace(tx,e.ownerUid,now,plan,state);writePlayer(tx,target,state);tx.set(helpRef(c.tag),board);commitRealm(tx,e.ownerUid,plan);
   return {replayed:false,reducedMs:result.reducedMs,jobId:e.jobId,helpCount:result.entry.helpers.length};
  });}catch(e){return allianceFailure(e);}
 });
@@ -645,14 +662,14 @@ export const provinceAction=onCall(options,async request=>{
     if(prior.actionKey!==key||prior.expectedRevision!==q.revision)throw new HttpsError('already-exists','OPERATION_ID_REUSED');
     const view=provinceView(withRealm(settled,before.ledger.points),ledger,now);
     await recordEnrolledPalace(tx,uid,now,before,settled);
-    if(settled.revision!==old.revision)tx.set(ref,settled);commitRealm(tx,uid,before);
+    if(settled.revision!==old.revision)writePlayer(tx,ref,settled);commitRealm(tx,uid,before);
     return {...response(settled,now,before),province:view,acceptedRevision:prior.acceptedRevision,replayed:true};
    }
    if(old.revision!==q.revision||ledger.revision!==q.provinceRevision)throw new HttpsError('aborted','REVISION_CONFLICT');
    const next=applyProvinceCommand(withRealm({...settled,revision:old.revision},before.ledger.points),ledger,q.command,op,now),state=assertPlayerIntegrity(cleanPlayer(next.state));
    const plan=reconcileRealm(base.ledger,base.member,state),view=provinceView(withRealm(state,plan.ledger.points),next.ledger,now);
    await recordEnrolledPalace(tx,uid,now,plan,state);
-   tx.set(ref,state);if(next.ledger.revision!==ledger.revision)tx.set(pref,next.ledger);
+   writePlayer(tx,ref,state);if(next.ledger.revision!==ledger.revision)tx.set(pref,next.ledger);
    tx.create(receipt,{actionKey:key,expectedRevision:q.revision,acceptedRevision:state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
    return {...response(state,now,plan),province:view,acceptedRevision:state.revision,replayed:false};
   });
@@ -840,13 +857,13 @@ export const allianceCharterAction=onCall(options,async request=>{
    if(prior.key!==key||prior.expectedRevision!==rev)throw new HttpsError('already-exists','OPERATION_ID_REUSED');
    if(!validReceipt(prior,old.revision))throw Error('CHARTER_RECEIPT_INTEGRITY');
    await recordEnrolledPalace(tx,uid,now,before,settled);
-   if(settled.revision!==old.revision)tx.set(ref,settled);commitRealm(tx,uid,before);
+   if(settled.revision!==old.revision)writePlayer(tx,ref,settled);commitRealm(tx,uid,before);
    return {...response(settled,now,before),acceptedRevision:prior.acceptedRevision,replayed:true};
   }
   if(old.revision!==rev)throw new HttpsError('aborted','REVISION_CONFLICT');
   const out=await planCharter(tx,uid,old,settled,c,now,realmLevel(before.ledger.points),op),plan=reconcileRealm(base.ledger,base.member,out.state);
   await recordEnrolledPalace(tx,uid,now,plan,out.state);
-  commitCharter(tx,uid,out.writes,out.prestigeWrites);tx.set(ref,out.state);tx.create(receipt,{key,expectedRevision:rev,acceptedRevision:out.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
+  commitCharter(tx,uid,out.writes,out.prestigeWrites);writePlayer(tx,ref,out.state);tx.create(receipt,{key,expectedRevision:rev,acceptedRevision:out.state.revision,createdAtMs:now});commitRealm(tx,uid,plan);
   return {...response(out.state,now,plan),acceptedRevision:out.state.revision,replayed:false};
  });}catch(e){return charterFailure(e);}
 });
@@ -898,7 +915,7 @@ async function planExchange(tx:Transaction,uid:string,settled:State,a:Action,op:
 }
 function commitExchange(tx:Transaction,plan:ExchangePlan){
  if(plan.changed)tx.set(exchangeRef(plan.board.tag),plan.board);
- if(plan.partner)tx.set(stateRef(plan.partner.uid),plan.partner.state);
+ if(plan.partner)writePlayer(tx,stateRef(plan.partner.uid),plan.partner.state);
 }
 export const getAllianceExchange=onCall(options,async request=>{
  const uid=guard(request.auth),data=object(request.data,Object.hasOwn(request.data??{},'marketTag')?['marketTag']:[]);
@@ -1362,7 +1379,11 @@ async function cityTarget(tx:Transaction,uid:string,source:State,p:Point,now:num
 }
 function marchRef(id:string){return realmRef().collection('cityMarches').doc(id);}
 type MarchWrite={ref:DocumentReference;value:DocumentData|null};
-function commitMarchWrite(tx:Transaction,w:MarchWrite){if(w.value===null)tx.delete(w.ref);else tx.set(w.ref,w.value);}
+function commitMarchWrite(tx:Transaction,w:MarchWrite){
+ if(w.value===null)tx.delete(w.ref);
+ else if(/^demoPlayers\/[^/]+$/.test(w.ref.path))writePlayer(tx,w.ref,w.value as State);
+ else tx.set(w.ref,w.value);
+}
 function deadlineRef(id:string){return realmRef().collection('cityMarchDeadlines').doc(id);}
 function deadlineWrite(r:MarchRecord,now:number):MarchWrite{const t=marchDeadline(r);return {ref:deadlineRef(r.id),value:t.phase==='RETURN'&&t.dueAtMs<=now?null:t};}
 
@@ -1716,14 +1737,14 @@ async function runCityDeadlineBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
      finishMarch(pair.a,pair.b,now,false,t.id,support.score,support.match);state.revision++;pair.other.revision++;
      assertPlayerIntegrity(state);assertPlayerIntegrity(pair.other);
      const closed:MarchRecord={...r,resolution:'BATTLE',closedAtMs:r.arriveAtMs};
-     tx.set(marchRef(r.id),closed);tx.set(stateRef(t.attackerUid),state);tx.set(stateRef(pair.otherUid),pair.other);commitMarchWrite(tx,deadlineWrite(closed,now));for(const w of support.writes)commitMarchWrite(tx,w);
+     tx.set(marchRef(r.id),closed);writePlayer(tx,stateRef(t.attackerUid),state);writePlayer(tx,stateRef(pair.otherUid),pair.other);commitMarchWrite(tx,deadlineWrite(closed,now));for(const w of support.writes)commitMarchWrite(tx,w);
      return 'arrivals' as const;
     }
     const duty=cityDuty(state,t.id);
     if(duty){
      if(duty.role!=='ATTACKER'||duty.returnAtMs!==t.dueAtMs)throw Error('MARCH_DEADLINE_INTEGRITY');
      if(!returnMarch(state,now))throw Error('MARCH_DEADLINE_INTEGRITY');
-     state.revision++;assertPlayerIntegrity(state);tx.set(stateRef(t.attackerUid),state);
+     state.revision++;assertPlayerIntegrity(state);writePlayer(tx,stateRef(t.attackerUid),state);
     }
     tx.delete(ref);return 'returns' as const;
    }));
@@ -1761,7 +1782,7 @@ async function runRallyDeadlineBatch(realm:KingdomId,limit=RALLY_DEADLINE_BATCH)
      if(duty?.id===t.rallyId){
       verifyRallyDeadline(t,rallyReturnDeadline(t.uid!,duty));await verifyRallyHome(tx,t.uid!,state);
       if(!returnRally(state,now))throw Error('RALLY_DEADLINE_INTEGRITY');
-      state.revision++;assertPlayerIntegrity(state);tx.set(stateRef(t.uid!),state);
+      state.revision++;assertPlayerIntegrity(state);writePlayer(tx,stateRef(t.uid!),state);
      }
      // Sync may already have released this reservation, or the player may have a different rally.
      tx.delete(ref);return 'returns' as const;
@@ -1773,7 +1794,7 @@ async function runRallyDeadlineBatch(realm:KingdomId,limit=RALLY_DEADLINE_BATCH)
     if(state.rallyDuty?.id!==r.id)throw Error('RALLY_PAIR_INTEGRITY');
     const plan=await automaticRallyPlan(tx,uid,state,now);
     if(!plan)throw Error('RALLY_DEADLINE_INTEGRITY');
-    tx.set(stateRef(uid),plan.state);for(const w of plan.writes)commitMarchWrite(tx,w);
+    writePlayer(tx,stateRef(uid),plan.state);for(const w of plan.writes)commitMarchWrite(tx,w);
     return t.phase==='ASSEMBLY'?'assemblies' as const:'arrivals' as const;
    }));
    result[code]++;
@@ -1824,12 +1845,12 @@ async function runSupportReturnBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH)
      const originalRevision=source.revision,writes=await automaticSupportDefensePlan(tx,r.senderUid,source,now);
      if(!writes)throw Error('SUPPORT_DEADLINE_INTEGRITY');
      for(const w of writes)commitMarchWrite(tx,w);
-     if(source.revision!==originalRevision){assertPlayerIntegrity(source);tx.set(stateRef(r.senderUid),source);}
+     if(source.revision!==originalRevision){assertPlayerIntegrity(source);writePlayer(tx,stateRef(r.senderUid),source);}
      return source.supportDuty?.id===item.id&&source.supportDuty.returnAtMs===null?'skipped' as const:'stationTransitions' as const;
     }
     if(t?.id===item.id){
      verifySupportReturn(r,source);await verifyRallyHome(tx,r.senderUid,source);
-     if(!returnSupport(source,now))throw Error('SUPPORT_DEADLINE_INTEGRITY');source.revision++;assertPlayerIntegrity(source);tx.set(stateRef(r.senderUid),source);
+     if(!returnSupport(source,now))throw Error('SUPPORT_DEADLINE_INTEGRITY');source.revision++;assertPlayerIntegrity(source);writePlayer(tx,stateRef(r.senderUid),source);
     }
     tx.delete(ref);return 'returns' as const;
    }));result[code]++;
@@ -1905,7 +1926,7 @@ async function processWorldDeadline(tx:Transaction,t:WorldDeadline,now:number){
   if(actualRealm!==t.realm||trip.x!==t.x||trip.y!==t.y||trip.autoVersion!==1||trip.readyAtMs!==t.dueAtMs)throw Error('WORLD_DEADLINE_INTEGRITY');
   const result=await automaticWildPlan(tx,uid,readPlayer(raw,now),now);if(!result)throw Error('WORLD_DEADLINE_INTEGRITY');
   for(const w of result.writes)commitMarchWrite(tx,w);
-  tx.set(stateRef(uid),result.state);return 'wildlife' as const;
+  writePlayer(tx,stateRef(uid),result.state);return 'wildlife' as const;
  }
  const contest=await readDeadlineContest(tx,t),entry=contest.entries[actor],d=raw.data()?.landDuty;
  if(!entry)throw Error('WORLD_DEADLINE_INTEGRITY');
@@ -1914,7 +1935,7 @@ async function processWorldDeadline(tx:Transaction,t:WorldDeadline,now:number){
  const state=structuredClone(readPlayer(raw,now)),duty=state.landDuty!;
  if(duty.x!==t.x||duty.y!==t.y||duty.realm!==t.realm||duty.endsAtMs!==t.dueAtMs||duty.side!==entry.side||duty.score!==entry.score||duty.startedAtMs!==entry.atMs||Object.values(duty.units).reduce((n,v)=>n+v,0)!==entry.units||duty.tag!==(entry.side==='CHALLENGER'?contest.challenger:contest.holder))throw Error('WORLD_DEADLINE_INTEGRITY');
  if(!expireDuty(state,now))throw Error('WORLD_DEADLINE_INTEGRITY');
- state.revision++;assertPlayerIntegrity(state);tx.set(stateRef(uid),state);tx.delete(ref);return 'returns' as const;
+ state.revision++;assertPlayerIntegrity(state);writePlayer(tx,stateRef(uid),state);tx.delete(ref);return 'returns' as const;
 }
 async function runWorldDeadlineBatch(realm:KingdomId,limit=WORLD_DEADLINE_BATCH){
  guard({uid:'internal-world-deadline-worker'});
@@ -1948,6 +1969,80 @@ async function runWorldDeadlineBatch(realm:KingdomId,limit=WORLD_DEADLINE_BATCH)
 }
 export const internalWorldMaintenance={runWorldDeadlineBatch};
 
+// A player with due jobs is settled from its stored state without the player's presence.
+// Read all required state and contribution records before writes; one transaction per account.
+async function runPersonalDeadlineBatch(realm:KingdomId,limit=PERSONAL_DEADLINE_BATCH){
+ guard({uid:'internal-personal-maintenance'});
+ if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>PERSONAL_DEADLINE_BATCH)throw Error('PERSONAL_DEADLINE_INVALID_BATCH');
+ const now=Date.now(),page=await realmDoc(realm).collection('personalDeadlines').orderBy('runAtMs').limit(limit).get();
+ const counts={examined:0,settled:0,completedJobs:0,rebased:0,skipped:0,failed:0,deferred:0,quarantined:0};
+ for(const row of page.docs){
+  const original=row.data();if(typeof original?.runAtMs==='number'&&original.runAtMs>now)break;counts.examined++;
+  try{
+   const outcome=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+    const ref=personalDeadlineRef(realm,row.id),doc=await tx.get(ref);if(!doc.exists)return {kind:'skipped' as const,jobs:0};
+    const t=checkPersonalDeadline(doc.data(),row.id,realm);if(t.runAtMs>now)return {kind:'skipped' as const,jobs:0};
+    const p=stateRef(t.uid),[raw,r,m]=await Promise.all([tx.get(p),tx.get(realmRef()),tx.get(memberRef(t.uid))]);
+    if(!raw.exists||residenceId(raw.data() as State)!==realm){tx.delete(ref);return {kind:'skipped' as const,jobs:0};}
+    if(requiresSync(raw))throw Error('PERSONAL_DEADLINE_SYNC_REQUIRED');
+    const old=readPlayer(raw,now),expected=personalDeadline(t.uid,realm,old);
+    if(!expected){tx.delete(ref);return {kind:'skipped' as const,jobs:0};}
+    if(!samePersonalDeadline(t,expected)){tx.set(ref,expected);return {kind:'rebased' as const,jobs:0};}
+    const state=assertPlayerIntegrity(settlePersonal(old,now));
+    if(state===old)throw Error('PERSONAL_DEADLINE_INTEGRITY');
+    const base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,state);
+    await recordEnrolledPalace(tx,t.uid,now,plan,state);
+    writePlayer(tx,p,state);commitRealm(tx,t.uid,plan);
+    return {kind:'settled' as const,jobs:old.jobs.length-state.jobs.length};
+   }));
+   counts[outcome.kind]++;counts.completedJobs+=outcome.jobs;
+  }catch(e){
+   counts.failed++;const reason=e instanceof Error?e.message.slice(0,160):'UNKNOWN';
+   console.error('PERSONAL_DEADLINE_RETRY',row.id,reason);
+   try{
+    const kind=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+     const ref=personalDeadlineRef(realm,row.id),doc=await tx.get(ref);if(!doc.exists||JSON.stringify(doc.data())!==JSON.stringify(original))return null;
+     let task:PersonalDeadline;try{task=checkPersonalDeadline(doc.data(),row.id,realm);}catch{
+      tx.set(realmRef().collection('personalDeadlineFailures').doc(row.id),{task:doc.data(),failedAtMs:now,reason});tx.delete(ref);return 'quarantined' as const;
+     }
+     tx.set(ref,retryPersonalDeadline(task,now));return 'deferred' as const;
+    }));if(kind)counts[kind]++;
+   }catch(retry){console.error('PERSONAL_DEADLINE_BACKOFF_FAILED',row.id,retry instanceof Error?retry.message:'UNKNOWN');}
+  }
+ }
+ return counts;
+}
+// Explicit bounded maintenance for old demo saves that never receive a new mutation.
+// Cursor is a private administrative checkpoint, never exposed as callable input.
+async function backfillPersonalDeadlines(after:string|null=null,limit=PERSONAL_DEADLINE_BATCH){
+ guard({uid:'internal-personal-backfill'});
+ if(!Number.isSafeInteger(limit)||limit<1||limit>PERSONAL_DEADLINE_BATCH||(after!==null&&(!after||after.length>128||after.includes('/')||/^__.*__$/.test(after))))throw Error('PERSONAL_DEADLINE_INVALID_BATCH');
+ let query=db.collection('demoPlayers').orderBy(FieldPath.documentId()).limit(limit);
+ if(after!==null)query=query.startAfter(after);
+ const page=await query.get(),now=Date.now(),result={examined:0,repaired:0,unchanged:0,unsupported:0,failed:0,nextAfter:null as string|null};
+ for(const entry of page.docs){
+  result.examined++;
+  try{
+   const outcome=await db.runTransaction(async tx=>{
+    const raw=await tx.get(stateRef(entry.id));
+    if(requiresSync(raw))return 'unsupported' as const;
+    const realm=residenceId(raw.data() as State);
+    return realmScope.run(realm,async()=>{
+     const state=readPlayer(raw,now),expected=personalDeadline(entry.id,realm,state);
+     const ref=personalDeadlineRef(realm,personalDeadlineKey(entry.id)),doc=await tx.get(ref);
+     if(!expected){if(doc.exists){tx.delete(ref);return 'repaired' as const;}return 'unchanged' as const;}
+     if(doc.exists){try{if(samePersonalDeadline(checkPersonalDeadline(doc.data(),expected.id,realm),expected))return 'unchanged' as const;}catch{/* rebuild from verified state */}}
+     tx.set(ref,expected);return 'repaired' as const;
+    });
+   });result[outcome]++;
+  }catch(e){result.failed++;console.error('PERSONAL_BACKFILL_FAILED',entry.id,e instanceof Error?e.message:'UNKNOWN');}
+ }
+ // A failed page should be retried by its caller; never silently advance over an unprocessed account.
+ result.nextAfter=result.failed?after:page.docs.length===limit?page.docs.at(-1)!.id:null;
+ return result;
+}
+export const internalPersonalMaintenance={runPersonalDeadlineBatch,backfillPersonalDeadlines};
+
 async function runRealmMaintenanceCycle(limit=WORLD_DEADLINE_BATCH){
  guard({uid:'internal-realm-maintenance'});
  if(!Number.isSafeInteger(limit)||limit<1||limit>WORLD_DEADLINE_BATCH)throw Error('WORLD_DEADLINE_INVALID_BATCH');
@@ -1956,8 +2051,8 @@ async function runRealmMaintenanceCycle(limit=WORLD_DEADLINE_BATCH){
   async function attempt<T>(worker:string,run:()=>Promise<T>){
    try{return await run();}catch(e){const reason=e instanceof Error?e.message.slice(0,160):'UNKNOWN';failures.push({worker,reason});console.error('REALM_MAINTENANCE_FAILED',k.id,worker,reason);return null;}
   }
-  const governance=await attempt('GOVERNANCE',()=>runGovernanceDeadlineBatch(k.id,limit)),war=await attempt('WAR',()=>runWarDeadlineBatch(k.id,limit)),world=await attempt('WORLD',()=>runWorldDeadlineBatch(k.id,limit));
-  realms.push({realm:k.id,war,world,governance,failures});
+  const governance=await attempt('GOVERNANCE',()=>runGovernanceDeadlineBatch(k.id,limit)),war=await attempt('WAR',()=>runWarDeadlineBatch(k.id,limit)),world=await attempt('WORLD',()=>runWorldDeadlineBatch(k.id,limit)),personal=await attempt('PERSONAL',()=>runPersonalDeadlineBatch(k.id,limit));
+  realms.push({realm:k.id,war,world,governance,personal,failures});
  }
  return {serverTimeMs:Date.now(),realms};
 }
@@ -2025,3 +2120,31 @@ async function runGovernanceDeadlineBatch(realm:KingdomId,limit=OCCASION_DEADLIN
  return result;
 }
 export const internalGovernanceMaintenance={runGovernanceDeadlineBatch};
+
+// Private system correspondence. The read model never creates game rewards or modifies the city revision.
+function mailboxRef(uid:string){return stateRef(uid).collection('private').doc('royalDispatches');}
+function mailFailure(e:unknown):never{
+ if(e instanceof Error&&e.message==='MAIL_INVALID_COMMAND')throw new HttpsError('invalid-argument',e.message);
+ if(e instanceof Error&&e.message==='MAIL_REVISION_CONFLICT')throw new HttpsError('aborted',e.message);
+ if(e instanceof Error&&e.message.startsWith('MAIL_'))throw new HttpsError('failed-precondition',e.message);
+ return rethrow(e);
+}
+export const getRoyalDispatches=onCall(options,async request=>{
+ const uid=guard(request.auth);object(request.data,[]);
+ try{return await scopedTransaction(uid,async tx=>{
+  const [p,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(mailboxRef(uid))]),now=Date.now();
+  if(requiresSync(p))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const state=readPlayer(p,now),rows=dispatches(uid,state,now);
+  return {serverTimeMs:now,playerRevision:state.revision,...mailView(checkMailbox(m.data()),rows)};
+ });}catch(e){return mailFailure(e);}
+});
+export const royalDispatchAction=onCall(options,async request=>{
+ const uid=guard(request.auth),d=object(request.data,['id','status','revision']);
+ try{return await scopedTransaction(uid,async tx=>{
+  const [p,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(mailboxRef(uid))]),now=Date.now();
+  if(requiresSync(p))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const state=readPlayer(p,now),rows=dispatches(uid,state,now),result=markDispatch(checkMailbox(m.data()),rows,d.id,d.status,d.revision);
+  if(result.changed)tx.set(mailboxRef(uid),result.mailbox);
+  return {serverTimeMs:now,playerRevision:state.revision,replayed:!result.changed,...mailView(result.mailbox,rows)};
+ });}catch(e){return mailFailure(e);}
+});
