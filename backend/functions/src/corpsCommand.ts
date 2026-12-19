@@ -35,18 +35,18 @@ function entry(base:Omit<Duty,'unitCount'|'pendingWounded'>,wounded:Units={}):Du
  if(base.slot===0&&(base.role!=='DEFENDER'||base.hero!==0||unitCount!==0)||base.slot!==0&&(!Number.isInteger(base.slot)||base.slot<1||base.slot>3||base.hero<1||unitCount<1))throw Error('MILITARY_LEDGER_INTEGRITY');
  return {...base,units,unitCount,pendingWounded};
 }
-type CommandReport={id:string;kind:CommandKind;atMs:number;status:string;role:'OWN'|'DEFENDER';unitCount:number|null;wounded:number|null;target:Point|null;region:number|null;detail:string|null};
+type CommandReport={id:string;kind:CommandKind;atMs:number;status:string;role:'OWN'|'DEFENDER';unitCount:number|null;wounded:number|null;target:Point|null;region:number|null;detail:string|null;ownScore:number|null;opponentScore:number|null;groupScore:number|null};
 function report(id:string,kind:CommandKind,atMs:number,status:string,opts:Partial<Omit<CommandReport,'id'|'kind'|'atMs'|'status'>>={}):CommandReport{
- return {id,kind,atMs,status,role:'OWN',unitCount:null,wounded:null,target:null,region:null,detail:null,...opts};
+ return {id,kind,atMs,status,role:'OWN',unitCount:null,wounded:null,target:null,region:null,detail:null,ownScore:null,opponentScore:null,groupScore:null,...opts};
 }
 export function commandReports(s:State):CommandReport[]{
  const rows=[
-  ...(s.cityReports??[]).map(r=>report(r.id,'CITY',r.atMs,r.outcome,{role:r.role==='DEFENDER'?'DEFENDER':'OWN',unitCount:r.units,wounded:r.wounded,target:point(r.to)})),
-  ...(s.rallyReports??[]).map(r=>report(r.id,'RALLY',r.atMs,r.outcome,{role:r.role==='DEFENDER'?'DEFENDER':'OWN',unitCount:r.units,wounded:r.wounded,target:point(r.target)})),
-  ...(s.supportReports??[]).map(r=>report(r.id,'SUPPORT',r.atMs,r.outcome,{unitCount:r.count,wounded:r.wounded,target:point(r.to)})),
+  ...(s.cityReports??[]).map(r=>report(r.id,'CITY',r.atMs,r.outcome,{role:r.role==='DEFENDER'?'DEFENDER':'OWN',unitCount:r.units,wounded:r.wounded,target:point(r.to),ownScore:r.ownScore,opponentScore:r.otherScore})),
+  ...(s.rallyReports??[]).map(r=>report(r.id,'RALLY',r.atMs,r.outcome,{role:r.role==='DEFENDER'?'DEFENDER':'OWN',unitCount:r.units,wounded:r.wounded,target:point(r.target),ownScore:r.ownScore,opponentScore:r.opponentScore,groupScore:r.groupScore})),
+  ...(s.supportReports??[]).map(r=>report(r.id,'SUPPORT',r.atMs,r.outcome,{unitCount:r.count,wounded:r.wounded,target:point(r.to),ownScore:r.score})),
   ...(s.wildlife?.history??[]).map(r=>report(r.id,'WILDLIFE',r.atMs,r.status,{target:point(r),detail:String(r.level)})),
-  ...frontier(s).history.map(r=>report(r.id,'FRONTIER',r.atMs,r.status,{wounded:r.wounded,region:r.region,detail:String(r.tier)})),
-  ...trials(s).history.map(r=>report(r.id,'TRIAL',r.atMs,r.status,{wounded:r.wounded,detail:r.stage})),
+  ...frontier(s).history.map(r=>report(r.id,'FRONTIER',r.atMs,r.status,{wounded:r.wounded,region:r.region,detail:String(r.tier),ownScore:r.score})),
+  ...trials(s).history.map(r=>report(r.id,'TRIAL',r.atMs,r.status,{wounded:r.wounded,detail:r.stage,ownScore:r.score})),
   ...adventureState(s).mail.map(r=>report(r.id,'JOURNEY',r.atMs,r.claimed?'CLAIMED':'UNCLAIMED',{detail:r.site}))
  ];
  return rows.sort((a,b)=>b.atMs-a.atMs||a.kind.localeCompare(b.kind)||a.id.localeCompare(b.id)).slice(0,24);

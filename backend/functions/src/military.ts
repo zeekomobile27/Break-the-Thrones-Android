@@ -1,3 +1,4 @@
+import {characterCommandView} from './characterCommand';
 import {corpsCommandView} from './corpsCommand';
 import {protectionView} from './warLoot';
 import {hospitalView} from './hospital';
@@ -68,6 +69,14 @@ export function militaryView(s:State,now:number){
  const claimed=new Set<string>(s.claimedMilestones??[]);const milestones=Object.entries(MILESTONES).map(([id,m])=>({...m,id,claimed:claimed.has(id),ready:s.buildings.CASTLE>=m.castle&&!claimed.has(id)}));
  const command=corpsCommandView(s,now);
  if(command.away!==totals.away||command.stationed!==totals.stationed)throw Error('MILITARY_LEDGER_INTEGRITY');
- return {command,treasuryProtection:protectionView(s),hospital:hospitalView(s,now),warCorps:warCorpsView(s,now),milestones,totals,camp:capacity,overCapacity:Math.max(0,occupied+reserved-capacity.capacity),
+ // Reconcile each troop type/tier, not just coincidentally equal army totals.
+ const ledger=new Map(tiers.map(t=>[t.key,{away:t.counts.away,stationed:t.counts.stationed}]));
+ for(const d of command.duties)for(const [key,n] of Object.entries(d.units)){
+  const row=ledger.get(key);if(!row)throw Error('MILITARY_LEDGER_INTEGRITY');
+  const field=d.kind==='GARRISON'?'stationed':'away';row[field]-=n;
+  if(row[field]<0)throw Error('MILITARY_LEDGER_INTEGRITY');
+ }
+ if([...ledger.values()].some(t=>t.away!==0||t.stationed!==0))throw Error('MILITARY_LEDGER_INTEGRITY');
+ return {command,characters:characterCommandView(s,command),treasuryProtection:protectionView(s),hospital:hospitalView(s,now),warCorps:warCorpsView(s,now),milestones,totals,camp:capacity,overCapacity:Math.max(0,occupied+reserved-capacity.capacity),
   tiers,formations,jobs:s.jobs.filter(j=>personnelJobs.has(j.kind)||j.kind==='HERO'||j.kind==='WEAPON'),away:journeys.length};
 }

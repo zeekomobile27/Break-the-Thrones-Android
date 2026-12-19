@@ -1,3 +1,4 @@
+import {heroCommitted} from './characterCommand';
 import {stationedCount} from './garrison';
 import {fortificationLevel} from './combatDoctrine';
 import {supportAway} from './reinforcements';
@@ -96,7 +97,7 @@ export function weaponUpgradeCost(id:number,level:number){return {iron:Math.ceil
 export function heroDossiers(s:State){return Object.fromEntries(Object.entries(s.heroes).map(([key,h])=>{
  const id=Number(key),job=s.jobs.find(j=>j.kind==='HERO'&&j.target===key),stats=heroStats(s,id),cost=heroUpgradeCost(id,h.level),gate=heroGate(s,id),levelCap=heroLevelCap(s,id),star=starTerms(s,id),skill=skillTerms(s,id),shards=h.unlocked?(star?.shards??0):HERO_SHARDS[id-1];
  const nextStats=h.unlocked&&h.level<100?heroStats({...s,heroes:{...s.heroes,[key]:{...h,level:h.level+1}}},id):null;
- return [key,{...h,rarity:HERO_RARITIES[id-1],specialty:HERO_SPECIALTIES[id-1],active:s.equippedHero===id,away:adventureState(s).active.some(j=>j.hero===id)||trials(s).active?.hero===id||frontier(s).active?.hero===id||s.wildlife?.active?.hero===id||s.landDuty?.hero===id||marchBusy(s,0,id)||s.rallyDuty?.hero===id,stats,nextStats,job:job??null,gate,levelCap,honors:heroHonors(s,id),starRequirement:star,xpRequired:h.level<100?heroXpRequired(h.level):0,shardsRequired:shards,upgrade:h.unlocked&&h.level<100?cost:null,skillRequirement:skill,books:s.inventory.HERO_XP_BOOK,canRecruit:!h.unlocked&&gate.met&&h.shards>=shards,canXp:h.unlocked&&h.level<levelCap&&!job&&s.inventory.HERO_XP_BOOK>0,canUpgrade:h.unlocked&&h.level<levelCap&&!job&&s.resources.gold>=cost.gold,canStar:h.unlocked&&!!star?.met,canSkill:h.unlocked&&!!skill?.met}];
+ return [key,{...h,rarity:HERO_RARITIES[id-1],specialty:HERO_SPECIALTIES[id-1],active:s.equippedHero===id,away:heroCommitted(s,id),stats,nextStats,job:job??null,gate,levelCap,honors:heroHonors(s,id),starRequirement:star,xpRequired:h.level<100?heroXpRequired(h.level):0,shardsRequired:shards,upgrade:h.unlocked&&h.level<100?cost:null,skillRequirement:skill,books:s.inventory.HERO_XP_BOOK,canRecruit:!h.unlocked&&gate.met&&h.shards>=shards,canXp:h.unlocked&&h.level<levelCap&&!job&&s.inventory.HERO_XP_BOOK>0,canUpgrade:h.unlocked&&h.level<levelCap&&!job&&s.resources.gold>=cost.gold,canStar:h.unlocked&&!!star?.met,canSkill:h.unlocked&&!!skill?.met}];
 }));}
 export function weaponDossiers(s:State){return Object.fromEntries(Object.entries(s.weapons).map(([key,w])=>{
  const id=Number(key),refine=w.refine??0,job=s.jobs.find(j=>j.kind==='WEAPON'&&j.target===key),cost=weaponUpgradeCost(id,w.level),assigned=Object.keys(s.heroes).find(h=>heroStats(s,Number(h))?.weaponId===id),gate=gearGate(s,id),forgeRequired=gearForgeMaterials(id),levelCap=gearLevelCap(s),refineTerms=gearRefineTerms(s,id);
