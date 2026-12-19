@@ -2575,6 +2575,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         add("RECRUIT_HERO",tr("تجنيد البطل","Recruit hero"),R.drawable.btt_art_shards,h.optBoolean("canRecruit"))
         add("HERO_XP",tr("استخدام كتاب الخبرة","Use XP book"),R.drawable.btt_art_xp,h.optBoolean("canXp"));add("UPGRADE_HERO",tr("ترقية المستوى","Upgrade level"),R.drawable.btt_art_project,h.optBoolean("canUpgrade"));add("STAR_HERO",tr("ترقية النجوم","Upgrade stars"),R.drawable.btt_art_medal,h.optBoolean("canStar"));add("HERO_SKILL",tr("ترقية المهارة","Upgrade skill"),R.drawable.btt_art_academy,h.optBoolean("canSkill"));add("EQUIP_HERO",tr("اختيار بطل نشط","Set active hero"),R.drawable.btt_art_heroes,unlocked&&!h.optBoolean("active"))
         if(unlocked){rows.add(tr("اختيار معدات البطل","Choose hero equipment") to {showHeroEquipment(id)});icons.add(R.drawable.btt_art_equipment)}
+        if(cityRoute!=null){rows.add(tr("إدارة الأبطال والفيالق","Hero & corps management") to {openShared(PreviewCityRoute.Section.HEROES)});icons.add(R.drawable.btt_art_legion)}
         val job=h.optJSONObject("job");if(job!=null){rows.add(tr("تفاصيل التطوير الجاري","Active upgrade details") to {showOperations()});icons.add(R.drawable.btt_art_operations)}
         royalChoices(heroName(id),rows,rowIcons=icons,customContent=panel,backTo={showHeroes()},liveDeadline=job?.optLong("endsAtMs")?:0L,onDeadline={showHeroDetail(id)})
     }
@@ -2586,6 +2587,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             rows.add(label to {val title=if(owner>0&&owner!=hero)tr("نقل ${weaponName(id)} من ${heroName(owner)} إلى ${heroName(hero)}","Transfer ${weaponName(id)} from ${heroName(owner)} to ${heroName(hero)}")else tr("تجهيز ${heroName(hero)}","Equip ${heroName(hero)}");quote(action("ASSIGN_WEAPON","hero" to hero,"weapon" to id),title){showHeroDetail(hero)}});icons.add(weaponArts[id-1])
         }
         rows.add(tr("نزع تجهيز البطل","Remove hero equipment") to {quote(action("ASSIGN_WEAPON","hero" to hero,"weapon" to 0),tr("نزع التجهيز","Unequip")){showHeroDetail(hero)}});icons.add(R.drawable.btt_art_equipment)
+        if(cityRoute!=null){rows.add(tr("توزيع جميع الأسلحة دفعة واحدة","Edit all weapon assignments") to {openShared(PreviewCityRoute.Section.EQUIPMENT)});icons.add(R.drawable.btt_art_equipment)}
         royalChoices(heroName(hero),rows,rowIcons=icons,backTo={showHeroDetail(hero)},detail=tr("يحتفظ كل بطل بتجهيزه؛ النقل لا يغير البطل النشط.","Each hero keeps their equipment; transfer does not change the active hero."))
     }
     private fun showWeapons(){
