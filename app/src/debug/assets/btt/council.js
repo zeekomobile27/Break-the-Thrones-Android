@@ -50,7 +50,7 @@ function installCouncil(g, modules) {
  const query=(p,opt={})=>({
   kind:'query',path:p,opt,
   orderBy(key){
-   const timed=key==='runAtMs'&&['/worldDeadlines','/occasionForecasts','/personalDeadlines','/rallyDeadlines','/reinforcementReturns'].some(s=>p.endsWith(s))||key==='dueAtMs'&&p.endsWith('/cityMarchDeadlines');
+   const timed=key==='runAtMs'&&['/worldDeadlines','/occasionForecasts','/personalDeadlines','/rallyDeadlines','/reinforcementReturns','/cityMarchDeadlineRetries'].some(s=>p.endsWith(s))||key==='dueAtMs'&&p.endsWith('/cityMarchDeadlines');
    if(key!=='__name__'&&!timed)throw Error('LOCAL_QUERY_ORDER');return query(p,{...opt,ordered:key});
   },
   async get(){return read(query(p,opt));},
@@ -4649,7 +4649,7 @@ function checkTreatmentJob(s, j) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.internalScheduledMaintenance = exports.claimCompensation = exports.getCompensations = exports.internalCompensationMaintenance = exports.internalCompensationAdmin = exports.royalDispatchAction = exports.getRoyalDispatches = exports.internalGovernanceMaintenance = exports.internalRealmMaintenance = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = exports.getSessionContract = void 0;
-exports.internalContentAdmin = exports.internalStageOperations = void 0;
+exports.internalContentAdmin = exports.stageMaintenance = exports.internalStageOperations = exports.getStageStatus = void 0;
 const compensations_1 = require("./compensations");
 const royalDispatches_1 = require("./royalDispatches");
 const personalDeadlines_1 = require("./personalDeadlines");
@@ -4693,6 +4693,7 @@ const firestore_1 = require("firebase-admin/firestore");
 const sharedRealm_1 = require("./sharedRealm");
 const https_1 = require("firebase-functions/v2/https");
 const stageAccess_1 = require("./stageAccess");
+const stageScheduler_1 = require("./stageScheduler");
 const military_1 = require("./military");
 const engine_1 = require("./engine");
 const catalog_1 = require("./catalog");
@@ -6904,6 +6905,9 @@ async function cityTarget(tx, uid, source, p, now) {
 }
 function marchRef(id) { return realmRef().collection('cityMarches').doc(id); }
 function commitMarchWrite(tx, w) {
+    // Any definitive city march revision supersedes an older delayed work record.
+    if (/^demoRealms\/[^/]+\/cityMarchDeadlines\/[^/]+$/.test(w.ref.path))
+        tx.delete(cityDeadlineRetryRef(w.ref.path.split('/').at(-1)));
     if (w.value === null)
         tx.delete(w.ref);
     else if (/^demoPlayers\/[^/]+$/.test(w.ref.path))
@@ -6912,6 +6916,7 @@ function commitMarchWrite(tx, w) {
         tx.set(w.ref, w.value);
 }
 function deadlineRef(id) { return realmRef().collection('cityMarchDeadlines').doc(id); }
+function cityDeadlineRetryRef(id) { return realmRef().collection('cityMarchDeadlineRetries').doc(id); }
 function deadlineWrite(r, now) { const t = (0, marchDeadlines_1.marchDeadline)(r); return { ref: deadlineRef(r.id), value: t.phase === 'RETURN' && t.dueAtMs <= now ? null : t }; }
 async function marchPair(tx, uid, state, now, id) {
     const t = (0, cityMarch_1.cityDuty)(state, id);
@@ -7495,19 +7500,30 @@ async function runCityDeadlineBatch(realm, limit = marchDeadlines_1.MARCH_DEADLI
     if (!(0, kingdoms_1.validKingdom)(realm) || !Number.isSafeInteger(limit) || limit < 1 || limit > marchDeadlines_1.MARCH_DEADLINE_BATCH)
         throw Error('MARCH_DEADLINE_INVALID_BATCH');
     const now = Date.now();
-    const page = await realmDoc(realm).collection('cityMarchDeadlines').orderBy('dueAtMs').limit(limit).get();
-    const result = { examined: 0, arrivals: 0, returns: 0, skipped: 0, failed: 0 };
-    for (const item of page.docs) {
-        if (typeof item.data()?.dueAtMs === 'number' && item.data().dueAtMs > now)
-            break;
+    const [active, delayed] = await Promise.all([
+        realmDoc(realm).collection('cityMarchDeadlines').orderBy('dueAtMs').limit(limit).get(),
+        realmDoc(realm).collection('cityMarchDeadlineRetries').orderBy('runAtMs').limit(limit).get()
+    ]);
+    const time = (v) => typeof v === 'number' && Number.isSafeInteger(v) ? v : -1;
+    const page = [...active.docs.map(item => ({ item, retry: false, at: time(item.data()?.dueAtMs) })), ...delayed.docs.map(item => ({ item, retry: true, at: time(item.data()?.runAtMs) }))]
+        .filter(x => x.at <= now).sort((a, b) => a.at - b.at || Number(a.retry) - Number(b.retry) || a.item.id.localeCompare(b.item.id)).slice(0, limit);
+    const result = { examined: 0, arrivals: 0, returns: 0, skipped: 0, failed: 0, deferred: 0, quarantined: 0 };
+    for (const { item, retry } of page) {
+        const original = item.data();
         result.examined++;
         try {
             const code = await db.runTransaction(tx => realmScope.run(realm, async () => {
-                const ref = deadlineRef(item.id), doc = await tx.get(ref);
+                const activeRef = deadlineRef(item.id), retryRef = cityDeadlineRetryRef(item.id), ref = retry ? retryRef : activeRef;
+                const doc = await tx.get(ref);
                 if (!doc.exists)
                     return 'skipped';
-                const t = (0, marchDeadlines_1.checkMarchDeadline)(doc.data(), item.id, realm);
-                if (t.dueAtMs > now)
+                if (retry && (await tx.get(activeRef)).exists) {
+                    tx.delete(retryRef);
+                    return 'skipped';
+                }
+                const delayedTask = retry ? (0, marchDeadlines_1.checkMarchRetry)(doc.data(), item.id, realm) : null;
+                const t = delayedTask?.task ?? (0, marchDeadlines_1.checkMarchDeadline)(doc.data(), item.id, realm);
+                if (t.dueAtMs > now || delayedTask && delayedTask.runAtMs > now)
                     return 'skipped';
                 const r = (0, cityMarch_1.checkMarchRecord)((await tx.get(marchRef(t.id))).data(), t.id);
                 (0, marchDeadlines_1.verifyMarchDeadline)(t, r);
@@ -7517,7 +7533,8 @@ async function runCityDeadlineBatch(realm, limit = marchDeadlines_1.MARCH_DEADLI
                 // A completed return can have been settled on an ordinary request before the worker.
                 // Once the player legitimately changes kingdoms, there can be no old active duty.
                 if (t.phase === 'RETURN' && (0, kingdoms_1.residenceId)(raw.data()) !== realm) {
-                    tx.delete(ref);
+                    tx.delete(activeRef);
+                    tx.delete(retryRef);
                     return 'returns';
                 }
                 const state = structuredClone(readPlayer(raw, now));
@@ -7548,14 +7565,51 @@ async function runCityDeadlineBatch(realm, limit = marchDeadlines_1.MARCH_DEADLI
                     (0, integrity_1.assertPlayerIntegrity)(state);
                     writePlayer(tx, stateRef(t.attackerUid), state);
                 }
-                tx.delete(ref);
+                tx.delete(activeRef);
+                tx.delete(retryRef);
                 return 'returns';
             }));
             result[code]++;
         }
         catch (e) {
             result.failed++;
-            console.error('MARCH_DEADLINE_RETRY', item.id, e instanceof Error ? e.message : 'UNKNOWN_ERROR');
+            const reason = e instanceof Error ? e.message.slice(0, 160) : 'UNKNOWN_ERROR';
+            console.error('MARCH_DEADLINE_RETRY', item.id, reason);
+            try {
+                const kind = await db.runTransaction(tx => realmScope.run(realm, async () => {
+                    const a = deadlineRef(item.id), r = cityDeadlineRetryRef(item.id), ref = retry ? r : a, doc = await tx.get(ref);
+                    if (!doc.exists || JSON.stringify(doc.data()) !== JSON.stringify(original))
+                        return null;
+                    if (retry && (await tx.get(a)).exists) {
+                        tx.delete(r);
+                        return null;
+                    }
+                    let task, attempts = 0;
+                    try {
+                        if (retry) {
+                            const previous = (0, marchDeadlines_1.checkMarchRetry)(doc.data(), item.id, realm);
+                            task = previous.task;
+                            attempts = previous.attempts;
+                        }
+                        else
+                            task = (0, marchDeadlines_1.checkMarchDeadline)(doc.data(), item.id, realm);
+                    }
+                    catch {
+                        tx.set(realmRef().collection('cityMarchDeadlineFailures').doc((retry ? 'retry-' : 'active-') + item.id), { task: doc.data(), failedAtMs: now, reason });
+                        tx.delete(ref);
+                        return 'quarantined';
+                    }
+                    tx.set(r, (0, marchDeadlines_1.retryMarchDeadline)(task, attempts, now));
+                    if (!retry)
+                        tx.delete(a);
+                    return 'deferred';
+                }));
+                if (kind)
+                    result[kind]++;
+            }
+            catch (error) {
+                console.error('MARCH_DEADLINE_BACKOFF_FAILED', item.id, error instanceof Error ? error.message.slice(0, 160) : 'UNKNOWN_ERROR');
+            }
         }
     }
     return result;
@@ -8471,12 +8525,17 @@ async function runMaintenanceTick(maxLanes = maintenance_1.MAX_LANES_PER_TICK, b
     operationsLocalGuard();
     return maintenanceTick(maxLanes, batch);
 }
-async function maintenanceTick(maxLanes, batch) {
+function schedulerRef() { return db.collection('demoRealms').doc('demo-operations').collection('scheduler').doc('stageMaintenance'); }
+async function maintenanceTick(maxLanes, batch, exclude = new Set(), fence) {
     if (!Number.isSafeInteger(maxLanes) || maxLanes < 1 || maxLanes > maintenance_1.MAX_LANES_PER_TICK || !Number.isSafeInteger(batch) || batch < 1 || batch > maintenance_1.MAX_MAINTENANCE_BATCH)
         throw Error('MAINTENANCE_INVALID_LIMIT');
     const token = (0, node_crypto_1.randomUUID)();
     const selected = await db.runTransaction(async (tx) => {
-        const now = Date.now(), docs = await Promise.all(maintenance_1.LANES.map(l => tx.get(laneRef(l)))), invalid = [], valid = maintenance_1.LANES.flatMap((lane, i) => {
+        const state = fence ? (0, stageScheduler_1.readScheduler)((await tx.get(schedulerRef())).data()) : null;
+        const docs = await Promise.all(maintenance_1.LANES.map(l => tx.get(laneRef(l)))), now = Date.now();
+        if (fence && (!(0, stageScheduler_1.schedulerProject)(process.env) || !(0, stageScheduler_1.ownsScheduler)(state, fence.slot, fence.epoch, fence.token, now)))
+            throw Error('STAGE_SCHEDULER_LEASE_LOST');
+        const invalid = [], valid = maintenance_1.LANES.flatMap((lane, i) => {
             try {
                 return [{ lane, state: (0, maintenance_1.readLane)(lane, docs[i].data()) }];
             }
@@ -8485,10 +8544,11 @@ async function maintenanceTick(maxLanes, batch) {
                 return [];
             }
         });
-        const claims = valid.filter(x => (0, maintenance_1.eligibleAt)(x.state) <= now).sort((a, b) => (0, maintenance_1.eligibleAt)(a.state) - (0, maintenance_1.eligibleAt)(b.state) || a.lane.id.localeCompare(b.lane.id)).slice(0, maxLanes).map(({ lane, state }) => ({ lane, state: (0, maintenance_1.claimLane)(lane, state, token, now) }));
+        const due = valid.filter(x => !exclude.has(x.lane.id) && (0, maintenance_1.eligibleAt)(x.state) <= now).sort((a, b) => (0, maintenance_1.eligibleAt)(a.state) - (0, maintenance_1.eligibleAt)(b.state) || a.lane.id.localeCompare(b.lane.id));
+        const claims = due.slice(0, maxLanes).map(({ lane, state }) => ({ lane, state: (0, maintenance_1.claimLane)(lane, state, token, now) }));
         for (const c of claims)
             tx.set(laneRef(c.lane), c.state);
-        return { claims, invalid };
+        return { claims, invalid, remainingDue: due.length - claims.length };
     });
     const results = await Promise.all(selected.claims.map(async ({ lane, state }) => {
         let counts = null;
@@ -8512,7 +8572,7 @@ async function maintenanceTick(maxLanes, batch) {
             return { id: lane.id, epoch: state.epoch, status: 'CHECKPOINT_FAILED', counts };
         }
     }));
-    return { serverTimeMs: Date.now(), results, invalid: selected.invalid };
+    return { serverTimeMs: Date.now(), results, invalid: selected.invalid, remainingDue: selected.remainingDue };
 }
 async function maintenanceHealth() {
     operationsLocalGuard();
@@ -8539,8 +8599,101 @@ async function maintenanceHealth() {
         }) };
 }
 exports.internalScheduledMaintenance = { runMaintenanceTick, maintenanceHealth };
+// Cloud Scheduler is an additional opt-in on the closed stage project only.
+// No client can choose a lane, tick time, limits, token or operational identity.
+async function runStageScheduled(event) {
+    const project = (0, stageScheduler_1.schedulerProject)(process.env);
+    if (!project)
+        throw Error('STAGE_SCHEDULER_DISABLED');
+    const token = (0, node_crypto_1.randomUUID)(), slot = (0, stageScheduler_1.eventSlot)(project, event, Date.now()), ref = schedulerRef();
+    const claimed = await db.runTransaction(async (tx) => {
+        const now = Date.now(), prior = (0, stageScheduler_1.readScheduler)((await tx.get(ref)).data()), next = (0, stageScheduler_1.claimScheduler)(prior, slot, token, now);
+        if (next)
+            tx.set(ref, next);
+        return next;
+    });
+    if (!claimed)
+        return { status: 'DUPLICATE_OR_BUSY' };
+    const fence = { slot, epoch: claimed.epoch, token }, seen = new Set(), invalid = new Set();
+    const summary = { waves: 0, attempted: 0, succeeded: 0, failed: 0, invalid: 0, degraded: 0, leased: 0, saturated: 0, remainingDue: 0, examined: 0, cutoff: false };
+    try {
+        for (let wave = 0; wave < stageScheduler_1.SCHEDULER_MAX_WAVES; wave++) {
+            if (Date.now() - claimed.startedAtMs >= stageScheduler_1.SCHEDULER_SOFT_MS) {
+                summary.cutoff = true;
+                break;
+            }
+            const tick = await maintenanceTick(maintenance_1.MAX_LANES_PER_TICK, stageScheduler_1.SCHEDULER_BATCH, seen, fence);
+            summary.waves++;
+            for (const id of tick.invalid)
+                invalid.add(id);
+            summary.remainingDue = tick.remainingDue;
+            for (const r of tick.results) {
+                seen.add(r.id);
+                summary.attempted++;
+                if (r.status === 'OK')
+                    summary.succeeded++;
+                else
+                    summary.failed++;
+                summary.examined += r.counts?.examined ?? 0;
+                // Compensation scans its fixed small active index, not a limited deadline query.
+                if (!r.id.endsWith('-COMPENSATION') && (r.counts?.examined ?? 0) >= stageScheduler_1.SCHEDULER_BATCH)
+                    summary.saturated++;
+            }
+            if (tick.remainingDue === 0)
+                break;
+        }
+        // Health includes lanes left in backoff or with a previous lease, even when not selected this minute.
+        const health = await Promise.all(maintenance_1.LANES.map(l => laneRef(l).get())), observedAt = Date.now();
+        summary.remainingDue = 0;
+        for (const [i, lane] of maintenance_1.LANES.entries()) {
+            try {
+                const state = (0, maintenance_1.readLane)(lane, health[i].data());
+                if (state.lastFailure)
+                    summary.degraded++;
+                if (state.lease)
+                    summary.leased++;
+                if (!seen.has(lane.id) && (0, maintenance_1.eligibleAt)(state) <= observedAt)
+                    summary.remainingDue++;
+            }
+            catch {
+                invalid.add(lane.id);
+            }
+        }
+        summary.invalid = invalid.size;
+        const safe = (0, stageScheduler_1.checkSummary)(summary);
+        const committed = await db.runTransaction(async (tx) => {
+            const prior = (0, stageScheduler_1.readScheduler)((await tx.get(ref)).data()), next = (0, stageScheduler_1.finishScheduler)(prior, slot, claimed.epoch, token, Date.now(), safe);
+            if (next)
+                tx.set(ref, next);
+            return !!next;
+        });
+        if (!committed)
+            throw Error('STAGE_SCHEDULER_LEASE_LOST');
+        console.info('BTT_STAGE_SCHEDULER', JSON.stringify({ slot, epoch: claimed.epoch, ...safe }));
+        return { status: 'FINISHED', summary: safe };
+    }
+    catch (e) {
+        // Never manufacture a successful heartbeat. A crashed run is recovered after its lease.
+        console.error('BTT_STAGE_SCHEDULER_FAILED', slot, claimed.epoch);
+        throw e;
+    }
+}
+exports.getStageStatus = playerCall('getStageStatus', async (request) => {
+    guard(request.auth);
+    object(request.data, []);
+    if ((0, stageAccess_1.access)(process.env).mode !== 'STAGE')
+        throw new https_1.HttpsError('failed-precondition', 'STAGE_ONLY');
+    const enabled = !!(0, stageScheduler_1.schedulerProject)(process.env);
+    return (0, stageScheduler_1.schedulerView)(enabled, enabled ? (await schedulerRef().get()).data() : undefined, Date.now());
+});
 exports.internalStageOperations = { async runMaintenanceTick(maxLanes = maintenance_1.MAX_LANES_PER_TICK, batch = maintenance_1.MAX_MAINTENANCE_BATCH) { if ((0, stageAccess_1.access)(process.env).mode !== 'STAGE')
-        throw Error('STAGE_ONLY'); return maintenanceTick(maxLanes, batch); } };
+        throw Error('STAGE_ONLY'); return maintenanceTick(maxLanes, batch); }, runStageScheduled };
+// Only the isolated explicitly enabled deployment discovers a scheduler trigger.
+// Dynamic require keeps the local council runtime and previous emulators isolated.
+exports.stageMaintenance = (0, stageScheduler_1.schedulerProject)(process.env) ?
+    require('firebase-functions/v2/scheduler').onSchedule({
+        region: stageScheduler_1.SCHEDULER_REGION, schedule: '* * * * *', timeZone: 'UTC', timeoutSeconds: 120, maxInstances: 1, concurrency: 1, retryCount: 0
+    }, async (event) => { await runStageScheduled(event); }) : undefined;
 // Separate content operator allowlist; drafts are private, reviewed, and only then active.
 function calendarAdminGuard(actor, role) {
     adminCompensationGuard(actor, role, 'BTT_DEMO_CONTENT_ROLES');
@@ -9556,6 +9709,8 @@ exports.marchReturnAt = marchReturnAt;
 exports.marchDeadline = marchDeadline;
 exports.checkMarchDeadline = checkMarchDeadline;
 exports.verifyMarchDeadline = verifyMarchDeadline;
+exports.checkMarchRetry = checkMarchRetry;
+exports.retryMarchDeadline = retryMarchDeadline;
 const marchBoosts_1 = require("./marchBoosts");
 // Private server work queue; no account, phone clock or client payload may enqueue a task.
 // New battles are queued in their launch transaction. Legacy battles join at their next resolution.
@@ -9579,6 +9734,21 @@ function checkMarchDeadline(raw, id, realm) {
 }
 function verifyMarchDeadline(t, r) { const expected = marchDeadline(r); if (t.id !== expected.id || t.realm !== expected.realm || t.attackerUid !== expected.attackerUid || t.phase !== expected.phase || t.dueAtMs !== expected.dueAtMs)
     throw Error('MARCH_DEADLINE_INTEGRITY'); }
+function checkMarchRetry(raw, id, realm) {
+    const r = raw;
+    if (!r || typeof r !== 'object' || Array.isArray(r) || Object.keys(r).length !== 4 || !['version', 'task', 'runAtMs', 'attempts'].every(k => Object.hasOwn(r, k)) || r.version !== 1 || !Number.isSafeInteger(r.attempts) || r.attempts < 1 || r.attempts > 10 || !Number.isSafeInteger(r.runAtMs))
+        throw Error('MARCH_RETRY_INTEGRITY');
+    const task = checkMarchDeadline(r.task, id, realm);
+    if (r.runAtMs <= task.dueAtMs)
+        throw Error('MARCH_RETRY_INTEGRITY');
+    return r;
+}
+function retryMarchDeadline(t, priorAttempts, now) {
+    if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(priorAttempts) || priorAttempts < 0 || priorAttempts > 10)
+        throw Error('MARCH_RETRY_INTEGRITY');
+    const attempts = Math.min(10, priorAttempts + 1), runAtMs = Math.max(now, t.dueAtMs) + Math.min(900000, 30000 * 2 ** (attempts - 1));
+    return checkMarchRetry({ version: 1, task: t, runAtMs, attempts }, t.id, t.realm);
+}
 
 },
 "./matchup":function(module,exports,require,process){
@@ -12489,6 +12659,107 @@ function takeBudget(raw, now, read) {
     else
         b.writes++;
     return b;
+}
+
+},
+"./stageScheduler":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.SCHEDULER_BATCH = exports.SCHEDULER_MAX_WAVES = exports.SCHEDULER_STALE_MS = exports.SCHEDULER_SOFT_MS = exports.SCHEDULER_LEASE_MS = exports.SCHEDULER_INTERVAL_MS = exports.SCHEDULER_NAME = exports.SCHEDULER_REGION = void 0;
+exports.schedulerProject = schedulerProject;
+exports.eventSlot = eventSlot;
+exports.checkSummary = checkSummary;
+exports.readScheduler = readScheduler;
+exports.claimScheduler = claimScheduler;
+exports.ownsScheduler = ownsScheduler;
+exports.finishScheduler = finishScheduler;
+exports.schedulerView = schedulerView;
+// Persistent scheduler coordination, not game state. Lane transactions own all game changes.
+const stageAccess_1 = require("./stageAccess");
+const maintenance_1 = require("./maintenance");
+exports.SCHEDULER_REGION = 'us-central1', exports.SCHEDULER_NAME = 'stageMaintenance';
+exports.SCHEDULER_INTERVAL_MS = 60_000, exports.SCHEDULER_LEASE_MS = 180_000, exports.SCHEDULER_SOFT_MS = 45_000, exports.SCHEDULER_STALE_MS = 180_000;
+exports.SCHEDULER_MAX_WAVES = Math.ceil(maintenance_1.LANES.length / maintenance_1.MAX_LANES_PER_TICK);
+exports.SCHEDULER_BATCH = maintenance_1.MAX_MAINTENANCE_BATCH;
+const int = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const tok = (v) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
+const exact = (v, k) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === k.length && k.every(x => Object.hasOwn(v, x));
+const fail = () => { throw Error('STAGE_SCHEDULER_INTEGRITY'); };
+function schedulerProject(env) {
+    const cfg = (0, stageAccess_1.access)(env);
+    return cfg.mode === 'STAGE' && env.BTT_STAGE_SCHEDULER_ENABLED === 'true' ? cfg.project : null;
+}
+function eventSlot(project, event, now) {
+    const name = 'projects/' + project + '/locations/' + exports.SCHEDULER_REGION + '/jobs/firebase-schedule-' + exports.SCHEDULER_NAME + '-' + exports.SCHEDULER_REGION;
+    if (event.jobName !== name || typeof event.scheduleTime !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(event.scheduleTime) || !int(now))
+        throw Error('STAGE_SCHEDULER_EVENT');
+    const at = Date.parse(event.scheduleTime);
+    if (!int(at) || at > now + 15_000 || now - at > 3 * exports.SCHEDULER_INTERVAL_MS)
+        throw Error('STAGE_SCHEDULER_EVENT');
+    return Math.floor(at / exports.SCHEDULER_INTERVAL_MS);
+}
+function checkSummary(raw) {
+    const r = raw;
+    if (!exact(r, ['waves', 'attempted', 'succeeded', 'failed', 'invalid', 'degraded', 'leased', 'saturated', 'remainingDue', 'examined', 'cutoff']) ||
+        !['waves', 'attempted', 'succeeded', 'failed', 'invalid', 'degraded', 'leased', 'saturated', 'remainingDue', 'examined'].every(k => int(r[k])) ||
+        r.waves > exports.SCHEDULER_MAX_WAVES || r.attempted > maintenance_1.LANES.length || r.attempted > r.waves * maintenance_1.MAX_LANES_PER_TICK || r.succeeded + r.failed !== r.attempted || r.saturated > r.attempted || r.invalid > maintenance_1.LANES.length || r.degraded > maintenance_1.LANES.length || r.leased > maintenance_1.LANES.length || r.remainingDue > maintenance_1.LANES.length || r.examined > 10000 || typeof r.cutoff !== 'boolean')
+        return fail();
+    return r;
+}
+function readScheduler(raw) {
+    if (raw === undefined)
+        return null;
+    const s = raw;
+    if (!exact(s, ['version', 'epoch', 'slot', 'startedAtMs', 'lease', 'recoveries', 'last']) || s.version !== 1 || !int(s.epoch) || s.epoch < 1 || !int(s.slot) || !int(s.startedAtMs) || s.startedAtMs > Number.MAX_SAFE_INTEGER - exports.SCHEDULER_LEASE_MS || s.slot > Math.floor((s.startedAtMs + 15000) / exports.SCHEDULER_INTERVAL_MS) || !int(s.recoveries) || s.recoveries >= s.epoch)
+        return fail();
+    if (s.lease !== null && (!exact(s.lease, ['token', 'untilMs']) || !tok(s.lease.token) || !int(s.lease.untilMs) || s.lease.untilMs !== s.startedAtMs + exports.SCHEDULER_LEASE_MS))
+        return fail();
+    if (s.last !== null) {
+        if (!exact(s.last, ['slot', 'finishedAtMs', 'summary']) || !int(s.last.slot) || !int(s.last.finishedAtMs) || s.last.slot > s.slot || s.last.finishedAtMs + 15000 < s.last.slot * exports.SCHEDULER_INTERVAL_MS)
+            return fail();
+        checkSummary(s.last.summary);
+        if (s.lease === null ? (s.last.slot !== s.slot || s.last.finishedAtMs < s.startedAtMs || s.last.finishedAtMs >= s.startedAtMs + exports.SCHEDULER_LEASE_MS) : (s.last.slot >= s.slot || s.last.finishedAtMs > s.startedAtMs))
+            return fail();
+    }
+    else if (s.lease === null)
+        return fail();
+    return s;
+}
+function claimScheduler(prior, slot, token, now) {
+    if (!int(slot) || !tok(token) || !int(now) || now > Number.MAX_SAFE_INTEGER - exports.SCHEDULER_LEASE_MS || slot > Math.floor((now + 15000) / exports.SCHEDULER_INTERVAL_MS))
+        return fail();
+    if (prior && now < prior.startedAtMs)
+        return fail();
+    if (prior && (slot <= prior.slot || prior.lease && prior.lease.untilMs > now))
+        return null;
+    return readScheduler({ version: 1, epoch: (prior?.epoch ?? 0) + 1, slot, startedAtMs: now, lease: { token, untilMs: now + exports.SCHEDULER_LEASE_MS }, recoveries: (prior?.recoveries ?? 0) + Number(!!prior?.lease), last: prior?.last ?? null });
+}
+function ownsScheduler(prior, slot, epoch, token, now) {
+    return !!prior?.lease && prior.slot === slot && prior.epoch === epoch && prior.lease.token === token && now >= prior.startedAtMs && now < prior.lease.untilMs;
+}
+function finishScheduler(prior, slot, epoch, token, now, summary) {
+    checkSummary(summary);
+    if (!ownsScheduler(prior, slot, epoch, token, now))
+        return null;
+    return readScheduler({ ...prior, lease: null, last: { slot, finishedAtMs: now, summary } });
+}
+function schedulerView(enabled, raw, now) {
+    const base = { serverTimeMs: now, enabled, intervalMs: exports.SCHEDULER_INTERVAL_MS, status: 'DISABLED', lastStartAtMs: null, lastFinishAtMs: null, summary: null };
+    if (!enabled)
+        return base;
+    try {
+        const s = readScheduler(raw);
+        if (!s)
+            return { ...base, status: 'AWAITING_FIRST_TICK' };
+        const last = s.last, summary = last?.summary ?? null;
+        const status = now < s.startedAtMs || last && now < last.finishedAtMs ? 'INTEGRITY_ERROR' : s.lease ? (s.lease.untilMs <= now ? 'STALE' : 'RUNNING') :
+            !last || now - last.finishedAtMs >= exports.SCHEDULER_STALE_MS ? 'STALE' :
+                summary.failed || summary.invalid || summary.degraded ? 'DEGRADED' : summary.cutoff || summary.remainingDue || summary.saturated || summary.leased ? 'PARTIAL' : 'HEALTHY';
+        return { ...base, status, lastStartAtMs: s.startedAtMs, lastFinishAtMs: last?.finishedAtMs ?? null, summary };
+    }
+    catch {
+        return { ...base, status: 'INTEGRITY_ERROR' };
+    }
 }
 
 },
