@@ -48,7 +48,10 @@ function installCouncil(g, modules) {
  const ref=p=>({path:p,id:p.split('/').at(-1),collection:n=>collection(p+'/'+seg(n))});
  const query=(p,opt={})=>({
   kind:'query',path:p,opt,
-  orderBy(key){if(key!=='__name__'&&(key!=='runAtMs'||!p.endsWith('/worldDeadlines')&&!p.endsWith('/occasionForecasts')&&!p.endsWith('/personalDeadlines')))throw Error('LOCAL_QUERY_ORDER');return query(p,{...opt,ordered:key});},
+  orderBy(key){
+   const timed=key==='runAtMs'&&['/worldDeadlines','/occasionForecasts','/personalDeadlines','/rallyDeadlines','/reinforcementReturns'].some(s=>p.endsWith(s))||key==='dueAtMs'&&p.endsWith('/cityMarchDeadlines');
+   if(key!=='__name__'&&!timed)throw Error('LOCAL_QUERY_ORDER');return query(p,{...opt,ordered:key});
+  },
   async get(){return read(query(p,opt));},
   where(key,op,value){if(key!=='closed'||op!=='=='||value!==false||opt.filter)throw Error('LOCAL_QUERY_FILTER');return query(p,{...opt,filter:true});},
   startAfter(after){if(opt.ordered!=='__name__')throw Error('LOCAL_QUERY_ORDER');return query(p,{...opt,after:seg(after)});},
@@ -142,8 +145,9 @@ function installCouncil(g, modules) {
    // Only practice mode retimes work when the council refreshes; live maintenance is server-only.
    if(q.method==='syncState'&&Object.keys(q.data).length===0){
     const realm=req('./kingdoms').residenceId(records.get('demoPlayers/'+uid(q.slot)));
-    await api.internalWorldMaintenance.runWorldDeadlineBatch(realm);
     await api.internalGovernanceMaintenance.runGovernanceDeadlineBatch(realm);
+    await api.internalWarMaintenance.runWarDeadlineBatch(realm);
+    await api.internalWorldMaintenance.runWorldDeadlineBatch(realm);
     await api.internalPersonalMaintenance.runPersonalDeadlineBatch(realm);
     await api.internalCompensationMaintenance.pruneCompensations();
    }
