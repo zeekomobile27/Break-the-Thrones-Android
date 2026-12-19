@@ -1,0 +1,14 @@
+TypeScript build: PASS
+npm run check:personal: exit 0; 464 PASS markers (suite/scenario markers, not a count of individual tests).
+Council exact bundle check and offline strategy deterministic SHA-256: PASS.
+Kotlin literal/else scan: PASS (61 files; not a compiler).
+Real Firestore integration script syntax: PASS. Actual Firebase emulator run is pending in existing CI; no Android emulator added, no APK/device test, no production deployment.
+Legacy transaction adapters gained deferred tx.delete support; old assertions were preserved except one deliberately updated v69 expectation: an absent player now completes accepted work automatically.
+PASS 70 battle correspondence: committed gain/loss, private identity, read-only treasury, no claim or repeated award
+PASS 70 personal deadlines: 4 independent queues, exact cutoff, 22 overlapping workers, precise engine results without login or duplicate troops
+PASS 70 queue lifecycle: read-only preview, bounded legacy backfill and sync repair, help reduces deadline, cancel and stale task cannot grant, speedup completes once
+PASS 70 deadline resilience: quarantine malformed task, exponential retry on corrupt player, independent healthy work, realm isolation
+PASS 70 correspondence: private committed receipts, replay, read/archive/restore, stale revision, cross-account denial, no city revision or rewards
+PASS 70 bounded mail and VIP: retention pruning, no unbounded markers, one modifier expiry, no passive production wakeups
+PASS 70 production guard and private worker entry
+PASS 70 bundled council: absent player completion, private mailbox across switch/restart, archive and restore without repeat reward
