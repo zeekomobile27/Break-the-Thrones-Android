@@ -1,0 +1,13 @@
+TypeScript build: PASS
+npm run check:governance: exit 0; 456 PASS markers (aggregate suite/scenario markers, not individual test count).
+Both JS bundles regenerated; council exact check PASS; offline reproducibility SHA-256 PASS.
+PASS Kotlin literal/else regression scan (61 files; not a compiler)
+Real Firestore integration script syntax check: PASS; real Firestore emulator execution deferred to existing GitHub workflow. No Android build/device test and no production deployment.
+---- New suite ----
+PASS 69 palace: 12 overlapping worker cycles, cutoff scores and immutable award archive, no player login, reign initialized atomically, realm isolation
+PASS 69 patronage: archive tamper denied, leader-only nomination, king-only sponsorship, 15 receipt replays, immutable existing window, administrator priority, fixed schedule and one sponsorship per reign
+PASS 69 occasion cutoff: accepted builds and real collection, projection decreases on cancellation, 14 overlapping workers, absent cities included, independent personal claim and immutable public history
+PASS 69 reign rollover: verified membership epoch, immutable sponsorship under successor, 10 expiry cycles, archived old appointments, vacant throne and no stale authority
+PASS 69 capacity and realm isolation: 500-member bounded projection, overflow rejection, simulated query outage does not stop war, world or other kingdoms
+PASS 69 governance resilience: separate corrupt task quarantine and delayed retry, immutable closure, server-only entry and production guard
+PASS 69 bundled council: automatic palace, sponsorship, cutoff forecast and absent profile, reward claim, persisted reign archive after WebView restart
