@@ -2592,7 +2592,7 @@ function appendContestHistory(old, c) {
 "./kingdoms":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.RELOCATION_COOLDOWN = exports.FREE_TRANSFER_LEVEL = exports.validKingdom = exports.FIRST_KINGDOM = exports.KINGDOMS = void 0;
+exports.RELOCATION_COOLDOWN = exports.FREE_TRANSFER_LEVEL = exports.validKingdom = exports.MAX_KINGDOMS = exports.FIRST_KINGDOM = exports.KINGDOMS = void 0;
 exports.residenceId = residenceId;
 exports.residence = residence;
 exports.checkResidence = checkResidence;
@@ -2603,7 +2603,9 @@ exports.detachRegional = detachRegional;
 exports.kingdomCatalog = kingdomCatalog;
 exports.KINGDOMS = [{ id: 'demo-realm-1', number: 1, capacity: 500 }, { id: 'demo-realm-2', number: 2, capacity: 500 }, { id: 'demo-realm-3', number: 3, capacity: 500 }];
 exports.FIRST_KINGDOM = exports.KINGDOMS[0].id;
-const validKingdom = (v) => exports.KINGDOMS.some(k => k.id === v);
+exports.MAX_KINGDOMS = 32;
+// Syntax only; shared operations separately check that the registry contains the realm.
+const validKingdom = (v) => typeof v === 'string' && /^demo-realm-[1-9][0-9]?$/.test(v) && Number(v.slice(11)) <= exports.MAX_KINGDOMS;
 exports.validKingdom = validKingdom;
 exports.FREE_TRANSFER_LEVEL = 5, exports.RELOCATION_COOLDOWN = 86400000;
 const int = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
@@ -4326,6 +4328,7 @@ exports.checkedWindow = checkedWindow;
 exports.checkCalendar = checkCalendar;
 exports.nextCalendar = nextCalendar;
 exports.defaultCalendar = defaultCalendar;
+exports.foundingCalendar = foundingCalendar;
 exports.checkOccasions = checkOccasions;
 exports.enrollOccasion = enrollOccasion;
 exports.recordOccasion = recordOccasion;
@@ -4392,6 +4395,13 @@ function defaultCalendar(now) {
         return fail('INVALID_TIME');
     const cycle = Math.floor(now / CYCLE);
     return Array.from({ length: 5 }, (_, i) => cycle + i - 1).filter(i => i >= 0).map(i => ({ template: exports.OCCASIONS[i % exports.OCCASIONS.length].id, startAtMs: i * CYCLE, endAtMs: i * CYCLE + DURATION }));
+}
+/** Each newly founded realm starts at cycle zero, regardless of global calendar age. */
+function foundingCalendar(openedAtMs, now) {
+    if (!int(openedAtMs, 0, now) || !int(now, 0, Number.MAX_SAFE_INTEGER - 5 * CYCLE))
+        return fail('INVALID_TIME');
+    const cycle = Math.floor((now - openedAtMs) / CYCLE);
+    return Array.from({ length: 5 }, (_, i) => cycle + i - 1).filter(i => i >= 0).map(i => ({ template: exports.OCCASIONS[i % exports.OCCASIONS.length].id, startAtMs: openedAtMs + i * CYCLE, endAtMs: openedAtMs + i * CYCLE + DURATION }));
 }
 const reached = (t, p) => t.stages.filter(s => Object.entries(s.requires).every(([k, v]) => (p[k] ?? 0) >= v)).length;
 function checkEnrollment(x) {
