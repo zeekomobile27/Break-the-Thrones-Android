@@ -9,6 +9,7 @@ local.properties
 
 # Firebase config is downloaded from the actual Firebase project and must not be committed
 app/google-services.json
+app/btt-stage-google-services.json
 app/src/*/google-services.json
 
 # Signing material and local secrets
