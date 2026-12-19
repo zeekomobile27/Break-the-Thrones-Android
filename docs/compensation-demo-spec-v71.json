@@ -1,0 +1,12 @@
+{
+  "scope": "ALL",
+  "realm": null,
+  "targetUid": null,
+  "reason": "MAINTENANCE",
+  "reward": {
+    "resources": {"wheat": 1200, "iron": 1000, "gold": 500},
+    "items": {"SPEED_BUILD_15M": 1}
+  },
+  "delayMs": 0,
+  "durationMs": 86400000
+}
