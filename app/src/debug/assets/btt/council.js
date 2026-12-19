@@ -1060,6 +1060,105 @@ exports.WEAPON_TIME_MULT = [2, 2, 4, 4];
 exports.GOLD_SHOP = { VIP_1H: 1000, VIP_8H: 6000, VIP_24H: 16000, VIP_3D: 45000, VIP_7D: 100000, VIP_30D: 400000, SHIELD_8H: 5000, SHIELD_24H: 12000, SHIELD_3D: 30000, SHIELD_7D: 65000, SPEED_BUILD_15M: 2000, SPEED_TRAIN_15M: 1500, SPEED_HEAL_15M: 1000, SPEED_RESEARCH_15M: 1800, SPEED_PROMOTE_15M: 1500, HERO_XP_BOOK: 750, FORGE_MATERIAL: 3000, REFINE_MATERIAL: 2500, SPEED_5M: 500, SPEED_15M: 1500, SPEED_30M: 3000, SPEED_1H: 6000, SPEED_2H: 12000, SPEED_8H: 48000, XP_BOOK: 600, DEVELOPMENT_MEDAL: 4000 };
 
 },
+"./characterCommand":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.heroCommitted = void 0;
+exports.equipmentAssignments = equipmentAssignments;
+exports.validEquipmentPlan = validEquipmentPlan;
+exports.equipmentPlanError = equipmentPlanError;
+exports.commitEquipmentPlan = commitEquipmentPlan;
+exports.characterCommandView = characterCommandView;
+exports.equipmentPlanPreview = equipmentPlanPreview;
+const warProperties_1 = require("./warProperties");
+const cityMarch_1 = require("./cityMarch");
+const strategy_1 = require("./strategy");
+const adventures_1 = require("./adventures");
+const frontier_1 = require("./frontier");
+const trials_1 = require("./trials");
+const formations_1 = require("./formations");
+const heroCommitted = (s, hero) => hero > 0 && (0, cityMarch_1.marchSlotBusy)(s, -1, hero);
+exports.heroCommitted = heroCommitted;
+function equipmentAssignments(s) {
+    return Object.fromEntries(Array.from({ length: 10 }, (_, i) => i + 1).filter(id => s.heroes[String(id)].unlocked)
+        .map(id => [String(id), id === s.equippedHero ? s.equippedWeapon : s.heroLoadouts?.[String(id)] ?? 0]));
+}
+function validEquipmentPlan(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return false;
+    const pairs = Object.entries(raw);
+    return pairs.length <= 10 && pairs.every(([k, v]) => /^(?:[1-9]|10)$/.test(k) && Number.isInteger(v) && v >= 0 && v <= 4);
+}
+// Validate the entire next roster before any mutation. Zero means unequipped, never an item.
+function equipmentPlanError(s, next) {
+    const current = equipmentAssignments(s), keys = Object.keys(current);
+    if (Object.keys(next).length !== keys.length || keys.some(k => !Object.hasOwn(next, k)))
+        return 'LOADOUT_ROSTER_CHANGED';
+    const assigned = new Set();
+    for (const k of keys) {
+        const weapon = next[k];
+        if (weapon && !s.weapons[String(weapon)]?.owned)
+            return 'WEAPON_REQUIREMENTS';
+        if (weapon && assigned.has(weapon))
+            return 'WEAPON_ASSIGNED';
+        if (weapon)
+            assigned.add(weapon);
+        if (weapon !== current[k] && (0, exports.heroCommitted)(s, Number(k)))
+            return 'FORMATION_OR_HERO_AWAY';
+    }
+    return null;
+}
+function commitEquipmentPlan(s, next) {
+    // Call only after validation. Preserve legacy loose city equipment unless reassigned.
+    const loose = s.equippedHero === 0 && !Object.values(next).includes(s.equippedWeapon) ? s.equippedWeapon : 0;
+    s.heroLoadouts = { ...next };
+    s.equippedWeapon = s.equippedHero ? next[String(s.equippedHero)] ?? 0 : loose;
+}
+// Scores are from the immutable mission snapshot, never reconstructed from today's character stats.
+function committedScore(s, d) {
+    switch (d.kind) {
+        case 'CITY': return (0, cityMarch_1.cityDuties)(s).find(t => t.id === d.id)?.score ?? null;
+        case 'RALLY': return s.rallyDuty?.score ?? null;
+        case 'SUPPORT': return s.supportDuty?.score ?? null;
+        case 'FRONTIER': return (0, frontier_1.frontier)(s).active?.terms.score ?? null;
+        case 'WILDLIFE': return s.wildlife?.active?.score ?? null;
+        case 'CONTEST': return s.landDuty?.score ?? null;
+        case 'JOURNEY': return (0, adventures_1.adventureState)(s).active.find(t => t.id === d.id)?.score ?? null;
+        case 'TRIAL': return (0, trials_1.trials)(s).active?.terms.score ?? null;
+        case 'GARRISON': return null; // live standing defence, not a dispatched battle
+    }
+}
+function characterCommandView(s, command) {
+    const assignments = equipmentAssignments(s);
+    const heroes = Object.entries(assignments).map(([key, weapon]) => {
+        const id = Number(key), base = (0, strategy_1.heroStats)(s, id, false), stats = (0, strategy_1.heroStats)(s, id);
+        const duty = command.duties.find(d => d.hero === id && d.slot > 0);
+        if ((0, exports.heroCommitted)(s, id) !== !!duty)
+            throw Error('MILITARY_LEDGER_INTEGRITY');
+        return { id, weapon, city: s.equippedHero === id, locked: (0, exports.heroCommitted)(s, id),
+            presets: [1, 2, 3].filter(slot => (0, formations_1.getFormation)(s, slot).hero === id),
+            duty: duty ? { id: duty.id, kind: duty.kind, slot: duty.slot, phase: duty.phase, deadlineMs: duty.deadlineMs, lockedScore: committedScore(s, duty) } : null,
+            equipmentBonus: { health: stats.health - base.health, attack: stats.attack - base.attack, defense: stats.defense - base.defense } };
+    });
+    const weapons = Array.from({ length: 4 }, (_, i) => {
+        const id = i + 1, owner = heroes.find(h => h.weapon === id);
+        return { id, owned: s.weapons[String(id)].owned, owner: owner?.id ?? 0, locked: owner?.locked ?? false,
+            looseCity: s.equippedHero === 0 && s.equippedWeapon === id };
+    });
+    return { assignments, heroes, weapons };
+}
+// Preview only changes to future corps templates. Existing duty scores are unaffected.
+function equipmentPlanPreview(before, after, now) {
+    const old = equipmentAssignments(before), next = equipmentAssignments(after);
+    const changes = Object.keys(next).filter(k => old[k] !== next[k]).map(k => ({ hero: Number(k), before: old[k], after: next[k] }));
+    const corps = [1, 2, 3].filter(slot => changes.some(c => c.hero === (0, formations_1.getFormation)(after, slot).hero)).map(slot => {
+        const a = (0, warProperties_1.corpsTerms)(before, slot, now), b = (0, warProperties_1.corpsTerms)(after, slot, now);
+        return { slot, hero: b.hero, attackBefore: a.attackScore, attackAfter: b.attackScore, defenseBefore: a.defenseScore, defenseAfter: b.defenseScore };
+    });
+    return { assignments: next, changes, corps };
+}
+
+},
 "./characterProgress":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -2152,16 +2251,16 @@ function entry(base, wounded = {}) {
     return { ...base, units, unitCount, pendingWounded };
 }
 function report(id, kind, atMs, status, opts = {}) {
-    return { id, kind, atMs, status, role: 'OWN', unitCount: null, wounded: null, target: null, region: null, detail: null, ...opts };
+    return { id, kind, atMs, status, role: 'OWN', unitCount: null, wounded: null, target: null, region: null, detail: null, ownScore: null, opponentScore: null, groupScore: null, ...opts };
 }
 function commandReports(s) {
     const rows = [
-        ...(s.cityReports ?? []).map(r => report(r.id, 'CITY', r.atMs, r.outcome, { role: r.role === 'DEFENDER' ? 'DEFENDER' : 'OWN', unitCount: r.units, wounded: r.wounded, target: point(r.to) })),
-        ...(s.rallyReports ?? []).map(r => report(r.id, 'RALLY', r.atMs, r.outcome, { role: r.role === 'DEFENDER' ? 'DEFENDER' : 'OWN', unitCount: r.units, wounded: r.wounded, target: point(r.target) })),
-        ...(s.supportReports ?? []).map(r => report(r.id, 'SUPPORT', r.atMs, r.outcome, { unitCount: r.count, wounded: r.wounded, target: point(r.to) })),
+        ...(s.cityReports ?? []).map(r => report(r.id, 'CITY', r.atMs, r.outcome, { role: r.role === 'DEFENDER' ? 'DEFENDER' : 'OWN', unitCount: r.units, wounded: r.wounded, target: point(r.to), ownScore: r.ownScore, opponentScore: r.otherScore })),
+        ...(s.rallyReports ?? []).map(r => report(r.id, 'RALLY', r.atMs, r.outcome, { role: r.role === 'DEFENDER' ? 'DEFENDER' : 'OWN', unitCount: r.units, wounded: r.wounded, target: point(r.target), ownScore: r.ownScore, opponentScore: r.opponentScore, groupScore: r.groupScore })),
+        ...(s.supportReports ?? []).map(r => report(r.id, 'SUPPORT', r.atMs, r.outcome, { unitCount: r.count, wounded: r.wounded, target: point(r.to), ownScore: r.score })),
         ...(s.wildlife?.history ?? []).map(r => report(r.id, 'WILDLIFE', r.atMs, r.status, { target: point(r), detail: String(r.level) })),
-        ...(0, frontier_1.frontier)(s).history.map(r => report(r.id, 'FRONTIER', r.atMs, r.status, { wounded: r.wounded, region: r.region, detail: String(r.tier) })),
-        ...(0, trials_1.trials)(s).history.map(r => report(r.id, 'TRIAL', r.atMs, r.status, { wounded: r.wounded, detail: r.stage })),
+        ...(0, frontier_1.frontier)(s).history.map(r => report(r.id, 'FRONTIER', r.atMs, r.status, { wounded: r.wounded, region: r.region, detail: String(r.tier), ownScore: r.score })),
+        ...(0, trials_1.trials)(s).history.map(r => report(r.id, 'TRIAL', r.atMs, r.status, { wounded: r.wounded, detail: r.stage, ownScore: r.score })),
         ...(0, adventures_1.adventureState)(s).mail.map(r => report(r.id, 'JOURNEY', r.atMs, r.claimed ? 'CLAIMED' : 'UNCLAIMED', { detail: r.site }))
     ];
     return rows.sort((a, b) => b.atMs - a.atMs || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id)).slice(0, 24);
@@ -2650,6 +2749,7 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const characterCommand_1 = require("./characterCommand");
 const hospital_1 = require("./hospital");
 const combatDoctrine_1 = require("./combatDoctrine");
 const reinforcements_1 = require("./reinforcements");
@@ -3262,6 +3362,10 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         fields(a, ['hero']);
         need(int(a.hero, a.type === 'EQUIP_HERO' ? 0 : 1, 10), 'INVALID_HERO');
         break;
+    case 'SET_HERO_LOADOUTS':
+        fields(a, ['loadouts']);
+        need((0, characterCommand_1.validEquipmentPlan)(a.loadouts), 'INVALID_LOADOUT');
+        break;
     case 'ASSIGN_WEAPON':
         fields(a, ['hero', 'weapon']);
         need(int(a.hero, 1, 10) && int(a.weapon, 0, 4), 'INVALID_ASSIGNMENT');
@@ -3869,8 +3973,10 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             const load = s.heroLoadouts ?? (s.heroLoadouts = {});
             if (old)
                 load[String(old)] = s.equippedWeapon;
-            else if (s.equippedWeapon && a.hero && !Object.values(load).includes(s.equippedWeapon))
+            else if (s.equippedWeapon && a.hero && !Object.values(load).includes(s.equippedWeapon)) {
+                need(!(0, characterCommand_1.heroCommitted)(s, a.hero), 'FORMATION_OR_HERO_AWAY');
                 load[String(a.hero)] = s.equippedWeapon;
+            }
             s.equippedHero = a.hero;
             s.equippedWeapon = load[String(a.hero)] ?? 0;
             break;
@@ -3893,9 +3999,15 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             job(s, id, 'WEAPON', String(a.weapon), 1, cost(0, q.iron, q.gold), q.durationMs, now);
             break;
         }
+        case 'SET_HERO_LOADOUTS': {
+            const next = a.loadouts, error = (0, characterCommand_1.equipmentPlanError)(s, next);
+            need(!error, error ?? 'INVALID_LOADOUT');
+            (0, characterCommand_1.commitEquipmentPlan)(s, next);
+            break;
+        }
         case 'ASSIGN_WEAPON': {
             const hero = a.hero, weapon = a.weapon;
-            const committed = [...(0, cityMarch_1.marchHeroes)(s), s.rallyDuty?.hero ?? 0].filter(n => n > 0);
+            const committed = Array.from({ length: 10 }, (_, i) => i + 1).filter(h => (0, characterCommand_1.heroCommitted)(s, h));
             need(committed.every(h => hero !== h && (!weapon || (0, strategy_1.heroStats)(s, h)?.weaponId !== weapon)), 'FORMATION_OR_HERO_AWAY');
             need(s.heroes[String(hero)].unlocked, 'HERO_REQUIREMENTS');
             need(!weapon || s.weapons[String(weapon)].owned, 'WEAPON_REQUIREMENTS');
@@ -3915,7 +4027,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             break;
         }
         case 'EQUIP_WEAPON': {
-            const committed = [...(0, cityMarch_1.marchHeroes)(s), s.rallyDuty?.hero ?? 0].filter(n => n > 0);
+            const committed = Array.from({ length: 10 }, (_, i) => i + 1).filter(h => (0, characterCommand_1.heroCommitted)(s, h));
             need(committed.every(h => s.equippedHero !== h && (!a.weapon || (0, strategy_1.heroStats)(s, h)?.weaponId !== a.weapon)), 'FORMATION_OR_HERO_AWAY');
             need(a.weapon === 0 || s.weapons[String(a.weapon)].owned, 'WEAPON_REQUIREMENTS');
             const load = s.heroLoadouts ?? (s.heroLoadouts = {});
@@ -4018,7 +4130,7 @@ function previewAction(state, raw, now, calendar, frontierContext, prizeContext)
     const job = projected.jobs.find(j => j.id === id);
     const itemDelta = Object.fromEntries(Object.keys(catalog_1.ITEMS).map(k => [k, projected.inventory[k] - baseline.inventory[k]]).filter(([, v]) => v !== 0));
     const heroShardDelta = Object.fromEntries(Object.keys(projected.heroes).map(k => [k, projected.heroes[k].shards - baseline.heroes[k].shards]).filter(([, v]) => v !== 0));
-    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, ...(job?.kind === 'FRONTIER' ? { frontierMission: (0, frontier_1.frontier)(projected).active } : {}), expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_2.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost, ...(job.treatment ? { treatment: job.treatment } : {}) } : null };
+    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, ...(action.type === 'SET_HERO_LOADOUTS' ? { equipmentPreview: (0, characterCommand_1.equipmentPlanPreview)(baseline, projected, now) } : {}), ...(job?.kind === 'FRONTIER' ? { frontierMission: (0, frontier_1.frontier)(projected).active } : {}), expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_2.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost, ...(job.treatment ? { treatment: job.treatment } : {}) } : null };
 }
 /** Read-only council projections. All settlement is performed on disposable copies.
  * No automatic collection, spending, grants or changes to player state. */
@@ -10306,6 +10418,7 @@ function matchingSides(a, b) { if (a.length !== b.length || a.some(x => !x.profi
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.militaryView = militaryView;
+const characterCommand_1 = require("./characterCommand");
 const corpsCommand_1 = require("./corpsCommand");
 const warLoot_1 = require("./warLoot");
 const hospital_1 = require("./hospital");
@@ -10391,7 +10504,21 @@ function militaryView(s, now) {
     const command = (0, corpsCommand_1.corpsCommandView)(s, now);
     if (command.away !== totals.away || command.stationed !== totals.stationed)
         throw Error('MILITARY_LEDGER_INTEGRITY');
-    return { command, treasuryProtection: (0, warLoot_1.protectionView)(s), hospital: (0, hospital_1.hospitalView)(s, now), warCorps: (0, warProperties_1.warCorpsView)(s, now), milestones, totals, camp: capacity, overCapacity: Math.max(0, occupied + reserved - capacity.capacity),
+    // Reconcile each troop type/tier, not just coincidentally equal army totals.
+    const ledger = new Map(tiers.map(t => [t.key, { away: t.counts.away, stationed: t.counts.stationed }]));
+    for (const d of command.duties)
+        for (const [key, n] of Object.entries(d.units)) {
+            const row = ledger.get(key);
+            if (!row)
+                throw Error('MILITARY_LEDGER_INTEGRITY');
+            const field = d.kind === 'GARRISON' ? 'stationed' : 'away';
+            row[field] -= n;
+            if (row[field] < 0)
+                throw Error('MILITARY_LEDGER_INTEGRITY');
+        }
+    if ([...ledger.values()].some(t => t.away !== 0 || t.stationed !== 0))
+        throw Error('MILITARY_LEDGER_INTEGRITY');
+    return { command, characters: (0, characterCommand_1.characterCommandView)(s, command), treasuryProtection: (0, warLoot_1.protectionView)(s), hospital: (0, hospital_1.hospitalView)(s, now), warCorps: (0, warProperties_1.warCorpsView)(s, now), milestones, totals, camp: capacity, overCapacity: Math.max(0, occupied + reserved - capacity.capacity),
         tiers, formations, jobs: s.jobs.filter(j => personnelJobs.has(j.kind) || j.kind === 'HERO' || j.kind === 'WEAPON'), away: journeys.length };
 }
 
@@ -13338,6 +13465,7 @@ exports.modifiers = modifiers;
 exports.camp = camp;
 exports.commanderProgress = commanderProgress;
 exports.derived = derived;
+const characterCommand_1 = require("./characterCommand");
 const garrison_1 = require("./garrison");
 const combatDoctrine_1 = require("./combatDoctrine");
 const reinforcements_1 = require("./reinforcements");
@@ -13451,7 +13579,7 @@ function heroDossiers(s) {
     return Object.fromEntries(Object.entries(s.heroes).map(([key, h]) => {
         const id = Number(key), job = s.jobs.find(j => j.kind === 'HERO' && j.target === key), stats = heroStats(s, id), cost = heroUpgradeCost(id, h.level), gate = (0, characterProgress_1.heroGate)(s, id), levelCap = (0, characterProgress_1.heroLevelCap)(s, id), star = (0, characterProgress_1.starTerms)(s, id), skill = (0, characterProgress_1.skillTerms)(s, id), shards = h.unlocked ? (star?.shards ?? 0) : catalog_1.HERO_SHARDS[id - 1];
         const nextStats = h.unlocked && h.level < 100 ? heroStats({ ...s, heroes: { ...s.heroes, [key]: { ...h, level: h.level + 1 } } }, id) : null;
-        return [key, { ...h, rarity: catalog_1.HERO_RARITIES[id - 1], specialty: exports.HERO_SPECIALTIES[id - 1], active: s.equippedHero === id, away: (0, adventures_1.adventureState)(s).active.some(j => j.hero === id) || (0, trials_1.trials)(s).active?.hero === id || (0, frontier_1.frontier)(s).active?.hero === id || s.wildlife?.active?.hero === id || s.landDuty?.hero === id || (0, cityMarch_1.marchBusy)(s, 0, id) || s.rallyDuty?.hero === id, stats, nextStats, job: job ?? null, gate, levelCap, honors: (0, characterProgress_1.heroHonors)(s, id), starRequirement: star, xpRequired: h.level < 100 ? (0, exports.heroXpRequired)(h.level) : 0, shardsRequired: shards, upgrade: h.unlocked && h.level < 100 ? cost : null, skillRequirement: skill, books: s.inventory.HERO_XP_BOOK, canRecruit: !h.unlocked && gate.met && h.shards >= shards, canXp: h.unlocked && h.level < levelCap && !job && s.inventory.HERO_XP_BOOK > 0, canUpgrade: h.unlocked && h.level < levelCap && !job && s.resources.gold >= cost.gold, canStar: h.unlocked && !!star?.met, canSkill: h.unlocked && !!skill?.met }];
+        return [key, { ...h, rarity: catalog_1.HERO_RARITIES[id - 1], specialty: exports.HERO_SPECIALTIES[id - 1], active: s.equippedHero === id, away: (0, characterCommand_1.heroCommitted)(s, id), stats, nextStats, job: job ?? null, gate, levelCap, honors: (0, characterProgress_1.heroHonors)(s, id), starRequirement: star, xpRequired: h.level < 100 ? (0, exports.heroXpRequired)(h.level) : 0, shardsRequired: shards, upgrade: h.unlocked && h.level < 100 ? cost : null, skillRequirement: skill, books: s.inventory.HERO_XP_BOOK, canRecruit: !h.unlocked && gate.met && h.shards >= shards, canXp: h.unlocked && h.level < levelCap && !job && s.inventory.HERO_XP_BOOK > 0, canUpgrade: h.unlocked && h.level < levelCap && !job && s.resources.gold >= cost.gold, canStar: h.unlocked && !!star?.met, canSkill: h.unlocked && !!skill?.met }];
     }));
 }
 function weaponDossiers(s) {
