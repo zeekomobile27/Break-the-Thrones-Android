@@ -1,0 +1,58 @@
+// Tests the actual bundled WebView callable transport, not a hand-written replica of its API.
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),crypto=require('node:crypto');
+const bundle=fs.readFileSync(path.join(__dirname,'../../../app/src/debug/assets/btt/council.js'),'utf8');
+const world=require('../lib/world'),C=require('../lib/landContests'),W=require('../lib/worldLand');
+let ctx,records=new Map(),clock=Date.parse('2026-12-18T00:30:00Z'),initialized=false,sequence=0;
+function boot(){ctx=vm.createContext({TextEncoder});vm.runInContext(bundle,ctx);}
+boot();
+const snapshot=()=>JSON.stringify([...records]);
+async function send(slot,method,data={},override={}){
+ const key='r'+(++sequence),q={slot,method,data,now:clock,initialized,records:[...records],...override};
+ assert(ctx.bttCouncilPrepare(key));const input=JSON.stringify(q);
+ for(let i=0;i<input.length;i+=32000)assert(ctx.bttCouncilAppend(key,input.slice(i,i+32000)));
+ assert(ctx.bttCouncilStart(key));
+ assert(!ctx.bttCouncilPrepare('concurrent'),'must serialize calls');
+ let n;for(let i=0;i<500;i++){n=ctx.bttCouncilLength(key);if(n>=0)break;await new Promise(r=>setTimeout(r,2));}
+ assert(n>0,method+' did not complete');
+ let out='';for(let i=0;i<n;i+=32000)out+=ctx.bttCouncilChunk(key,i,32000);
+ assert.equal(out.length,n);assert(ctx.bttCouncilClear(key));return JSON.parse(out);
+}
+async function call(slot,method,data={}){
+ const r=await send(slot,method,data);
+ if(!r.ok){const e=Error(r.reason);e.status=r.status;throw e;}
+ for(const [p,v] of r.changes){if(v===null)records.delete(p);else records.set(p,v);}
+ initialized=true;return r.result;
+}
+const sync=slot=>call(slot,'syncState');
+const tile=(slot,x,y)=>call(slot,'getWorldTile',{x,y});
+const sector=(slot,x,y)=>call(slot,'getSector',{cx:Math.floor(x/32),cy:Math.floor(y/32),after:null});
+const command=(slot,type,tag,revision,mode=null,target=null)=>call(slot,'allianceAction',{operationId:crypto.randomUUID(),command:{type,tag,revision,mode,target}});
+const request=async(slot,action)=>({operationId:crypto.randomUUID(),expectedRevision:(await sync(slot)).state.revision,action});
+const game=async(slot,action)=>call(slot,'gameAction',await request(slot,action));
+const land=async(slot,type,x,y)=>game(slot,{type,x,y,landRevision:(await tile(slot,x,y)).landRevision});
+const err=reason=>e=>e.message===reason;
+(async()=>{
+ const T=require('../lib/worldTraffic'),raw=slot=>records.get('demoPlayers/practice-council-'+slot);
+ for(const slot of ['A','B','C'])await sync(slot);
+ const q=await tile('A',504,520);assert(q.attackOptions[0].eligible,JSON.stringify(q.attackOptions));
+ const action={type:'START_CITY_MARCH',x:504,y:520,slot:1,targetToken:q.cityTarget.token};
+ const req=await request('A',action),before=snapshot();
+ assert(await call('A','previewGameAction',{expectedRevision:req.expectedRevision,action}));assert.equal(snapshot(),before);
+ const launched=await call('A','gameAction',req);assert(!launched.replayed);
+ const r=T.routeSnapshots(raw('A'),clock)[0];assert(r);assert.equal(r.kind,'CITY');
+ const traffic=()=>call('C','getSectorTraffic',{cx:15,cy:16});
+ const v=await traffic();assert.equal(v.sightings.length,1);assert.equal(v.sightings[0].kind,'CITY');
+ assert.equal((await call('B','getSectorTraffic',{cx:15,cy:16})).sightings.length,0);
+ const persisted=snapshot();boot();
+ assert((await call('A','gameAction',req)).replayed);assert.deepEqual((await traffic()).sightings,v.sightings);
+ assert.equal(snapshot(),persisted);
+ clock+=5000;const pos=(await traffic()).sightings[0].point.x;
+ await game('A',{type:'RECALL_CITY_MARCH',marchId:launched.state.cityMarch.id});
+ const ret=(await traffic()).sightings[0];assert.equal(ret.leg,'RETURN');assert(Math.abs(ret.point.x-pos)<.001);assert(ret.next.x<ret.point.x);
+ const r2=T.routeSnapshots(raw('A'),clock)[0];assert(r2);
+ clock=r2.endMs;assert.deepEqual((await traffic()).sightings,[]);
+ assert(raw('A').cityMarch,'read-only traffic must not settle duties');
+ await sync('C');assert(!raw('A').cityMarch);
+ assert(![...records.keys()].some(k=>k.endsWith('/'+T.cleanupKey(r2))));
+ console.log('PASS 78 actual offline council VM: authenticated practice profiles, persisted route and replay across reload, anonymous light read, recall, automatic queue cleanup and troop release on normal sync');
+})().catch(e=>{console.error(e);process.exitCode=1;});

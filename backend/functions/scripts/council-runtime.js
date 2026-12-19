@@ -148,6 +148,7 @@ function installCouncil(g, modules) {
     await api.internalGovernanceMaintenance.runGovernanceDeadlineBatch(realm);
     await api.internalWarMaintenance.runWarDeadlineBatch(realm);
     await api.internalWorldMaintenance.runWorldDeadlineBatch(realm);
+    await api.internalWorldMaintenance.runVisibleRouteCleanup(realm);
     await api.internalPersonalMaintenance.runPersonalDeadlineBatch(realm);
     await api.internalCompensationMaintenance.pruneCompensations();
    }
