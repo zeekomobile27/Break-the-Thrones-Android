@@ -31,7 +31,9 @@ import {strategyCatalog} from './protocol';
 import {realmLevel,palaceWindow,contribution} from './realm';
 import {emptyPalace,advancePalace,updatePalace,palaceView,palaceArchive,checkPalaceArchive,type PalaceLedger,type PalaceMember,type PalaceAction} from './palace';
 import {derived} from './strategy';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
+import {LANES,MAX_LANES_PER_TICK,MAX_MAINTENANCE_BATCH,readLane,eligibleAt,claimLane,finishLane,type Lane} from './maintenance';
+import {NOTICE_MS,newCalendarDraft,readCalendarDraft,publishCalendar,readPublication} from './contentCalendar';
 import {CHUNK_SIZE,chunkKey,tileKey,candidate,reserved,visibleNodes,visibleResource,nodeById,playerResourceSite,validCoord,type Point} from './world';
 import {checkHomeCell,sectorQuery,sectorView,SECTOR_PAGE_SIZE} from './worldSector';
 import {initializeApp} from 'firebase-admin/app';
@@ -681,8 +683,8 @@ export const provinceAction=onCall(options,async request=>{
 function occasionCalendarRef(){return realmRef().collection('configuration').doc('royalOccasions');}
 async function readOccasionSchedule(tx:Transaction,now:number){
  const [d,c]=await Promise.all([tx.get(occasionCalendarRef()),tx.get(royalCourtRef())]);
- const base=d.exists?checkCalendar(d.data()).windows:defaultCalendar(now),patronage=c.exists?storedCourt(c.data()).patronage:undefined;
- return {windows:sponsoredCalendar(base,patronage,now),patronage:patronage&&now<patronage.window.endAtMs?patronage:null};
+ const config=d.exists?checkCalendar(d.data()):null,base=config?.windows??defaultCalendar(now),patronage=c.exists?storedCourt(c.data()).patronage:undefined;
+ return {revision:config?.revision??0,windows:sponsoredCalendar(base,patronage,now),patronage:patronage&&now<patronage.window.endAtMs?patronage:null};
 }
 async function readOccasionCalendar(tx:Transaction,now:number){return (await readOccasionSchedule(tx,now)).windows;}
 function occasionCommand(a:Action){return a.type==='ENROLL_OCCASION'||a.type==='REPORT_OCCASION';}
@@ -711,7 +713,7 @@ export const getRoyalEvents=onCall(options,async request=>{
   if(own){const p=aggregate.find(p=>p.id===own.id)!;publicUpdate(p?{window:p.window,participants:p.participants,tiers:p.tiers,revision:p.revision}:emptyPublic(own),ownMark?.exists?ownMark.data():undefined,own);}
   const forecasts=(await Promise.all(windows.map(w=>readOccasionForecastView(tx,w,now)))).filter(x=>x!==null);
   const finalHistory=checkOccasionHistory((await tx.get(occasionHistoryRef())).data(),currentRealm()).events;
-  return {playerRevision:old.revision,serverTimeMs:now,...occasionView(withRealm(s,plan.ledger.points),now,calendar),patronage:schedule.patronage,forecasts,finalHistory,aggregate,recorded:ownMark?.exists?ownMark.data()!.achieved:null};
+  return {playerRevision:old.revision,serverTimeMs:now,...occasionView(withRealm(s,plan.ledger.points),now,calendar),calendarRevision:schedule.revision,calendarNoticeMs:NOTICE_MS,calendarCoverageUntilMs:calendar.length?Math.max(...calendar.map(w=>w.endAtMs)):null,patronage:schedule.patronage,forecasts,finalHistory,aggregate,recorded:ownMark?.exists?ownMark.data()!.achieved:null};
  });}catch(e){return rethrow(e);}
 });
 
@@ -2167,10 +2169,10 @@ function compensationFailure(e:unknown):never{
 }
 // Separation of duties for trusted emulator-host operators; not a player role or a production IAM policy.
 // Neither this object nor any admin function is exported as a callable.
-function adminCompensationGuard(actor:string,role:'ISSUER'|'REVIEWER'|'AUDITOR'){
+function adminCompensationGuard(actor:string,role:'ISSUER'|'REVIEWER'|'AUDITOR',roleEnv='BTT_DEMO_COMPENSATION_ROLES'){
  guard({uid:'internal-compensation-administration'});
  if(!['127.0.0.1:8080','localhost:8080'].includes(process.env.FIRESTORE_EMULATOR_HOST??'')||!['127.0.0.1:9099','localhost:9099'].includes(process.env.FIREBASE_AUTH_EMULATOR_HOST??''))throw Error('COMPENSATION_ADMIN_LOCAL_ONLY');
- let roles:unknown;try{roles=JSON.parse(process.env.BTT_DEMO_COMPENSATION_ROLES??'{}');}catch{throw Error('COMPENSATION_ADMIN_FORBIDDEN');}
+ let roles:unknown;try{roles=JSON.parse(process.env[roleEnv]??'{}');}catch{throw Error('COMPENSATION_ADMIN_FORBIDDEN');}
  if(!validOperator(actor)||!roles||typeof roles!=='object'||Array.isArray(roles)||Object.keys(roles).length>20||!Object.hasOwn(roles,actor))throw Error('COMPENSATION_ADMIN_FORBIDDEN');
  const actual=(roles as Record<string,unknown>)[actor];
  if(role==='AUDITOR'?actual!=='AUDITOR'&&actual!=='REVIEWER':actual!==role)throw Error('COMPENSATION_ADMIN_FORBIDDEN');
@@ -2305,3 +2307,105 @@ export const claimCompensation=onCall(options,async request=>{
   return {serverTimeMs:now,playerRevision:state.revision,receipt,replayed:false};
  });}catch(e){return compensationFailure(e);}
 });
+
+// Local operator-only coordination. Never an onCall endpoint or production scheduler.
+function operationsLocalGuard(){
+ guard({uid:'internal-scheduled-operations'});
+ if(!['127.0.0.1:8080','localhost:8080'].includes(process.env.FIRESTORE_EMULATOR_HOST??'')||!['127.0.0.1:9099','localhost:9099'].includes(process.env.FIREBASE_AUTH_EMULATOR_HOST??''))throw Error('MAINTENANCE_LOCAL_ONLY');
+}
+function laneRef(lane:Lane){return db.collection('demoRealms').doc('demo-operations').collection('maintenanceLanes').doc(lane.id);}
+async function runLane(lane:Lane,batch:number):Promise<Record<string,number>>{
+ switch(lane.worker){
+  case 'CITY':return runCityDeadlineBatch(lane.realm!,batch);
+  case 'RALLY':return runRallyDeadlineBatch(lane.realm!,batch);
+  case 'SUPPORT':return runSupportReturnBatch(lane.realm!,batch);
+  case 'WORLD':return runWorldDeadlineBatch(lane.realm!,batch);
+  case 'GOVERNANCE':return runGovernanceDeadlineBatch(lane.realm!,batch);
+  case 'PERSONAL':return runPersonalDeadlineBatch(lane.realm!,batch);
+  case 'COMPENSATION':return pruneCompensations();
+ }
+}
+async function runMaintenanceTick(maxLanes=MAX_LANES_PER_TICK,batch=MAX_MAINTENANCE_BATCH){
+ operationsLocalGuard();
+ if(!Number.isSafeInteger(maxLanes)||maxLanes<1||maxLanes>MAX_LANES_PER_TICK||!Number.isSafeInteger(batch)||batch<1||batch>MAX_MAINTENANCE_BATCH)throw Error('MAINTENANCE_INVALID_LIMIT');
+ const token=randomUUID();
+ const selected=await db.runTransaction(async tx=>{
+  const now=Date.now(),docs=await Promise.all(LANES.map(l=>tx.get(laneRef(l)))),invalid:string[]=[],valid=LANES.flatMap((lane,i)=>{
+   try{return [{lane,state:readLane(lane,docs[i].data())}];}catch{invalid.push(lane.id);return [];}
+  });
+  const claims=valid.filter(x=>eligibleAt(x.state)<=now).sort((a,b)=>eligibleAt(a.state)-eligibleAt(b.state)||a.lane.id.localeCompare(b.lane.id)).slice(0,maxLanes).map(({lane,state})=>({lane,state:claimLane(lane,state,token,now)!}));
+  for(const c of claims)tx.set(laneRef(c.lane),c.state);
+  return {claims,invalid};
+ });
+ const results=await Promise.all(selected.claims.map(async ({lane,state})=>{
+  let counts:Record<string,number>|null=null;
+  try{counts=await runLane(lane,batch);}catch(e){console.error('MAINTENANCE_LANE_WORKER_FAILED',lane.id,e instanceof Error?e.message.slice(0,160):'UNKNOWN');}
+  try{
+   const updated=await db.runTransaction(async tx=>{
+    const ref=laneRef(lane),d=await tx.get(ref),prior=readLane(lane,d.data()),next=finishLane(lane,prior,state.epoch,token,Date.now(),counts,batch);
+    if(next)tx.set(ref,next);return next;
+   });
+   return {id:lane.id,epoch:state.epoch,status:!updated?'LEASE_LOST':updated.lastFailure?'RETRY':'OK',counts};
+  }catch(e){console.error('MAINTENANCE_LANE_FINISH_FAILED',lane.id,e instanceof Error?e.message.slice(0,160):'UNKNOWN');return {id:lane.id,epoch:state.epoch,status:'CHECKPOINT_FAILED',counts};}
+ }));
+ return {serverTimeMs:Date.now(),results,invalid:selected.invalid};
+}
+async function maintenanceHealth(){
+ operationsLocalGuard();
+ const [docs,calendars]=await Promise.all([Promise.all(LANES.map(l=>laneRef(l).get())),Promise.all(KINGDOMS.map(k=>calendarRefFor(k.id).get()))]),now=Date.now();
+ const content=KINGDOMS.map((k,i)=>{
+  try{
+   if(!calendars[i].exists)return {realm:k.id,revision:0,status:'DEFAULT_ROTATION',coverageUntilMs:null};
+   const config=checkCalendar(calendars[i].data()),end=config.windows.at(-1)?.endAtMs??0;
+   return {realm:k.id,revision:config.revision,status:end<=now?'COVERAGE_EXPIRED':end-now<=7*NOTICE_MS?'COVERAGE_ENDING':'PUBLISHED',coverageUntilMs:end||null};
+  }catch{return {realm:k.id,status:'INTEGRITY_ERROR'};}
+ });
+ return {serverTimeMs:now,content,lanes:LANES.map((lane,i)=>{
+  try{const s=readLane(lane,docs[i].data());return {...lane,...s,lease:s.lease?{untilMs:s.lease.untilMs}:null,status:s.lease?s.lease.untilMs<=now?'RECOVERABLE':'RUNNING':s.lastFailure?'DEGRADED':s.epoch===0?'NEW':eligibleAt(s)<=now?'DUE':'WAITING'};}catch{return {...lane,status:'INTEGRITY_ERROR'};}
+ })};
+}
+export const internalScheduledMaintenance={runMaintenanceTick,maintenanceHealth};
+
+// Separate content operator allowlist; drafts are private, reviewed, and only then active.
+function calendarAdminGuard(actor:string,role:'ISSUER'|'REVIEWER'|'AUDITOR'){
+ adminCompensationGuard(actor,role,'BTT_DEMO_CONTENT_ROLES');
+}
+function calendarDraftRef(realm:KingdomId,id:string){return realmDoc(realm).collection('calendarDrafts').doc(id);}
+function calendarPublicationRef(realm:KingdomId,id:string){return realmDoc(realm).collection('calendarPublications').doc(id);}
+function calendarRefFor(realm:KingdomId){return realmDoc(realm).collection('configuration').doc('royalOccasions');}
+function contentIdentity(realm:unknown,id:unknown):asserts realm is KingdomId{
+ if(!validKingdom(realm)||!campaignId(id))throw Error('CONTENT_INVALID_DRAFT');
+}
+async function draftCalendar(actor:string,realm:KingdomId,id:string,expected:number,requested:unknown){
+ calendarAdminGuard(actor,'ISSUER');contentIdentity(realm,id);
+ return db.runTransaction(tx=>realmScope.run(realm,async()=>{
+  const ref=calendarDraftRef(realm,id),[old,active,court]=await Promise.all([tx.get(ref),tx.get(calendarRefFor(realm)),tx.get(royalCourtRef())]);
+  if(old.exists){
+   const draft=readCalendarDraft(old.data(),id,realm);
+   if(draft.issuer!==actor||draft.expectedRevision!==expected||!Array.isArray(requested)||requested.length!==draft.requested.length||!requested.every((w,i)=>w&&Object.keys(w).length===3&&w.template===draft.requested[i].template&&w.startAtMs===draft.requested[i].startAtMs&&w.endAtMs===draft.requested[i].endAtMs))throw Error('CONTENT_ID_REUSED');
+   return {draft,replayed:true};
+  }
+  const draft=newCalendarDraft(id,realm,actor,expected,requested,Date.now(),active.exists?checkCalendar(active.data()):undefined,court.exists?storedCourt(court.data()).patronage:undefined);
+  tx.create(ref,draft);return {draft,replayed:false};
+ }));
+}
+async function approveCalendar(actor:string,realm:KingdomId,id:string){
+ calendarAdminGuard(actor,'REVIEWER');contentIdentity(realm,id);
+ return db.runTransaction(tx=>realmScope.run(realm,async()=>{
+  const target=calendarRefFor(realm),pub=calendarPublicationRef(realm,id),[raw,prior,old,court]=await Promise.all([tx.get(calendarDraftRef(realm,id)),tx.get(pub),tx.get(target),tx.get(royalCourtRef())]);
+  if(!raw.exists)throw Error('CONTENT_DRAFT_NOT_FOUND');
+  const draft=readCalendarDraft(raw.data(),id,realm);if(draft.issuer===actor)throw Error('CONTENT_SEPARATION_REQUIRED');
+  if(prior.exists)return {publication:readPublication(prior.data(),id,realm),replayed:true};
+  const publication=publishCalendar(draft,actor,Date.now(),old.exists?checkCalendar(old.data()):undefined,court.exists?storedCourt(court.data()).patronage:undefined);
+  tx.create(pub,publication);tx.set(target,publication.calendar);return {publication,replayed:false};
+ }));
+}
+async function inspectCalendar(actor:string,realm:KingdomId,id:string){
+ calendarAdminGuard(actor,'AUDITOR');contentIdentity(realm,id);
+ return db.runTransaction(async tx=>{
+  const [raw,prior,active]=await Promise.all([tx.get(calendarDraftRef(realm,id)),tx.get(calendarPublicationRef(realm,id)),tx.get(calendarRefFor(realm))]);
+  if(!raw.exists)throw Error('CONTENT_DRAFT_NOT_FOUND');
+  return {draft:readCalendarDraft(raw.data(),id,realm),publication:prior.exists?readPublication(prior.data(),id,realm):null,activeRevision:active.exists?checkCalendar(active.data()).revision:0};
+ });
+}
+export const internalContentAdmin={draftCalendar,approveCalendar,inspectCalendar};
