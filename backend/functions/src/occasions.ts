@@ -31,7 +31,7 @@ export const windowId=(w:Window)=>w.template+'-'+w.startAtMs+'-'+w.endAtMs;
 export const validEventId=(id:unknown):id is string=>typeof id==='string'&&id.length<=100&&/^[A-Z_0-9]+-[0-9]+-[0-9]+$/.test(id);
 const key=(t:string,i:number)=>t+':'+i;
 const allKeys=new Set(OCCASIONS.flatMap(t=>t.stages.map((_,i)=>key(t.id,i+1))));
-function checkedWindow(x:unknown):Window{
+export function checkedWindow(x:unknown):Window{
  if(!exact(x,['template','startAtMs','endAtMs'])||!occasionTemplate(x.template)||!int(x.startAtMs)||!int(x.endAtMs)||x.endAtMs-x.startAtMs<24*HOUR||x.endAtMs-x.startAtMs>7*24*HOUR) return fail('OCCASION_CALENDAR_INTEGRITY');
  return x as Window;
 }

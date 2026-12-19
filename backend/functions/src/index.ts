@@ -20,6 +20,8 @@ import {exchangeCommand,exchangeAccess,checkExchangeBoard,emptyExchangeBoard,liv
 import {CAMPAIGN_BASIS,palaceScore,palaceScoreParts,prizeView,type PalacePrizeContext} from './palaceCampaign';
 import {FRONTIER_TARGETS,frontierRegion,emptyFrontierPublic,checkFrontierPublic,frontierMark,reportFrontier,type FrontierContext} from './frontier';
 import {checkOccasions,checkCalendar,defaultCalendar,occasionView,checkPublic,emptyPublic,publicUpdate,publicView,windowId,type Enrollment,type Window} from './occasions';
+import {checkOccasionForecast,updateOccasionForecast,checkOccasionFinal,closeOccasionForecast,retryOccasionForecast,forecastView,checkOccasionHistory,appendOccasionHistory,OCCASION_DEADLINE_BATCH,type OccasionForecast} from './occasionForecasts';
+import {sponsoredCalendar} from './royalPatronage';
 import {validProvince,checkProvince,emptyProvince,provinceView,parseProvinceCommand,checkProvincePlayer} from './provinces';
 import {assertPlayerIntegrity,exactFields,IntegrityError,validReceipt} from './integrity';
 import {strategyCatalog} from './protocol';
@@ -306,17 +308,19 @@ function palaceIdentity(uid:string){return createHash('sha256').update(`palace:$
  * Must run before any transaction write; at most one extra read for non-members.
  */
 async function recordEnrolledPalace(tx:Transaction,uid:string,now:number,plan:ReturnType<typeof reconcileRealm>,state:State){
+ const forecastWrite=await planOccasionForecast(tx,uid,state,now);
  const level=realmLevel(plan.ledger.points),window=palaceWindow(now,level);
- if(window.phase!=='OPEN')return;
+ if(window.phase!=='OPEN'){if(forecastWrite)commitMarchWrite(tx,forecastWrite);return;}
  const entry=await tx.get(palaceMemberRef(uid));
  const member=entry.exists?entry.data() as PalaceMember:undefined;
- if(!member||member.weekId!==window.weekId)return;
+ if(!member||member.weekId!==window.weekId){if(forecastWrite)commitMarchWrite(tx,forecastWrite);return;}
  const p=await tx.get(palaceRef());
  const ledger=p.exists?p.data() as PalaceLedger:emptyPalace();
  if(ledger.round?.weekId!==window.weekId)throw new HttpsError('failed-precondition','PALACE_STATE_INCONSISTENT');
  const campaign=ledger.round.basis===CAMPAIGN_BASIS,points=campaign?palaceScore(state,plan.member.points):plan.member.points;
  const forecast=palaceForecast(state,plan.member.points,window.endAtMs,campaign);
  const result=updatePalace(ledger,member,'RECORD',window.weekId,palaceIdentity(uid),points,level,now,forecast);
+ if(forecastWrite)commitMarchWrite(tx,forecastWrite);
  if(result.changed)tx.set(palaceRef(),result.ledger);
  if(result.memberChanged)tx.set(palaceMemberRef(uid),result.member);
 }
@@ -657,7 +661,12 @@ export const provinceAction=onCall(options,async request=>{
 
 // Calendar overrides are administrator-provisioned emulator records, never client writes.
 function occasionCalendarRef(){return realmRef().collection('configuration').doc('royalOccasions');}
-async function readOccasionCalendar(tx:Transaction,now:number){const d=await tx.get(occasionCalendarRef());return d.exists?checkCalendar(d.data()).windows:defaultCalendar(now);}
+async function readOccasionSchedule(tx:Transaction,now:number){
+ const [d,c]=await Promise.all([tx.get(occasionCalendarRef()),tx.get(royalCourtRef())]);
+ const base=d.exists?checkCalendar(d.data()).windows:defaultCalendar(now),patronage=c.exists?storedCourt(c.data()).patronage:undefined;
+ return {windows:sponsoredCalendar(base,patronage,now),patronage:patronage&&now<patronage.window.endAtMs?patronage:null};
+}
+async function readOccasionCalendar(tx:Transaction,now:number){return (await readOccasionSchedule(tx,now)).windows;}
 function occasionCommand(a:Action){return a.type==='ENROLL_OCCASION'||a.type==='REPORT_OCCASION';}
 function eventRef(id:string){return realmRef().collection('royalOccasions').doc(id);}
 function eventMemberRef(id:string,uid:string){return eventRef(id).collection('members').doc(uid);}
@@ -677,12 +686,14 @@ export const getRoyalEvents=onCall(options,async request=>{
   const [doc,r,m]=await Promise.all([tx.get(stateRef(uid)),tx.get(realmRef()),tx.get(memberRef(uid))]);
   if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),s=settle(old,now),base=readRealm(r,m),plan=reconcileRealm(base.ledger,base.member,s);
-  const calendar=await readOccasionCalendar(tx,now),own=checkOccasions(s.activities,'SHARED')?.active;
+  const schedule=await readOccasionSchedule(tx,now),calendar=schedule.windows,own=checkOccasions(s.activities,'SHARED')?.active;
   const current=calendar.find(w=>w.startAtMs<=now&&now<w.endAtMs),windows=[...(current?[current]:[]),...(own&&windowId(own)!==(current?windowId(current):'')?[own]:[])];
   const aggregate=await Promise.all(windows.map(async w=>publicView(readPublic(await tx.get(eventRef(windowId(w))),w))));
   const ownMark=own?await tx.get(eventMemberRef(own.id,uid)):undefined;
   if(own){const p=aggregate.find(p=>p.id===own.id)!;publicUpdate(p?{window:p.window,participants:p.participants,tiers:p.tiers,revision:p.revision}:emptyPublic(own),ownMark?.exists?ownMark.data():undefined,own);}
-  return {playerRevision:old.revision,serverTimeMs:now,...occasionView(withRealm(s,plan.ledger.points),now,calendar),aggregate,recorded:ownMark?.exists?ownMark.data()!.achieved:null};
+  const forecasts=(await Promise.all(windows.map(w=>readOccasionForecastView(tx,w,now)))).filter(x=>x!==null);
+  const finalHistory=checkOccasionHistory((await tx.get(occasionHistoryRef())).data(),currentRealm()).events;
+  return {playerRevision:old.revision,serverTimeMs:now,...occasionView(withRealm(s,plan.ledger.points),now,calendar),patronage:schedule.patronage,forecasts,finalHistory,aggregate,recorded:ownMark?.exists?ownMark.data()!.achieved:null};
  });}catch(e){return rethrow(e);}
 });
 
@@ -958,23 +969,58 @@ export const getKingdoms=onCall(options,async request=>{
 });
 
 // The king is nominated by the leader of this kingdom's winning alliance after finalization.
-import {royalTerm,readCourt,courtView,transitionCourt,parseCourt} from './royalCourt';
+import {royalTerm,readCourt,courtView,transitionCourt,parseCourt,storedCourt,courtArchive,checkReignHistory,appendReignHistory,type Court} from './royalCourt';
 function royalCourtRef(){return realmRef().collection('governance').doc('royalCourt');}
+function courtHistoryRef(){return realmRef().collection('governance').doc('royalReignHistory');}
+function courtArchiveRef(weekId:number){return realmRef().collection('royalCourtArchives').doc(String(weekId));}
+async function verifyRoyalArchive(tx:Transaction,prior:PalaceLedger,ledger:PalaceLedger,weekId:number){
+ // A newly closed round is being archived in this very transaction.
+ if(prior.round?.weekId===weekId&&ledger.round?.weekId!==weekId)return;
+ const result=ledger.history.find(r=>r.weekId===weekId);
+ if(!result)throw Error('PALACE_ARCHIVE_INVALID');const expected=palaceArchive(result);
+ const raw=await tx.get(palaceArchiveRef(weekId));if(!expected||!raw.exists)throw Error('PALACE_ARCHIVE_INVALID');
+ const archived=checkPalaceArchive(raw.data(),weekId);
+ if(archived.scores.length!==expected.scores.length||archived.scores.some((x,i)=>x.id!==expected.scores[i].id||x.points!==expected.scores[i].points)||archived.winningIds.length!==expected.winningIds.length||archived.winningIds.some((x,i)=>x!==expected.winningIds[i])||(archived.winningTag!==undefined&&archived.winningTag!==expected.winningTag))throw Error('PALACE_ARCHIVE_INVALID');
+}
+async function planRoyalLifecycle(tx:Transaction,prior:PalaceLedger,ledger:PalaceLedger,doc:DocumentSnapshot,now:number,includeHistory=false){
+ const term=royalTerm(ledger,now),old=doc.exists?storedCourt(doc.data()):null;
+ if(term)await verifyRoyalArchive(tx,prior,ledger,term.weekId);
+ if(old&&now<old.startsAtMs)throw Error('COURT_INTEGRITY');
+ const expired=!!old&&now>=old.untilMs;
+ if(old&&!expired&&(!term||term.weekId!==old.weekId||term.tag!==old.tag))throw Error('COURT_INTEGRITY');
+ if(old&&expired&&term&&term.weekId<=old.weekId)throw Error('COURT_INTEGRITY');
+ let history=checkReignHistory(undefined),archive:null|{ref:DocumentReference;value:ReturnType<typeof courtArchive>}=null;
+ if(expired||includeHistory){
+  const h=await tx.get(courtHistoryRef());history=checkReignHistory(h.data());
+ }
+ if(expired){
+  const ref=courtArchiveRef(old!.weekId);if((await tx.get(ref)).exists)throw Error('COURT_ARCHIVE_INTEGRITY');
+  archive={ref,value:courtArchive(old!)};history=appendReignHistory(history,old!);
+ }
+ const court=term?readCourt(old&&!expired?old:undefined,term):null;
+ const started=!!court&&(!old||expired);
+ return {court,history,archive,expired,started,changed:expired||started};
+}
+function commitRoyalLifecycle(tx:Transaction,plan:Awaited<ReturnType<typeof planRoyalLifecycle>>,override?:Court){
+ if(plan.archive){tx.create(plan.archive.ref,plan.archive.value);tx.set(courtHistoryRef(),plan.history);}
+ if(override)tx.set(royalCourtRef(),override);
+ else if(plan.changed){if(plan.court)tx.set(royalCourtRef(),plan.court);else tx.delete(royalCourtRef());}
+}
 async function royalContext(tx:Transaction,uid:string,now:number){
  const [player,p,c]=await Promise.all([tx.get(stateRef(uid)),tx.get(palaceRef()),tx.get(royalCourtRef())]);
- if(requiresSync(player))throw new GameError('SYNC_REQUIRED');
- readPlayer(player,now);
- const prior=p.exists?p.data() as PalaceLedger:emptyPalace(),ledger=advancePalace(prior,now),term=royalTerm(ledger,now);
- if(!term)return {prior,ledger,court:null,guild:null,id:allianceIdentity(uid)};
- const g=await tx.get(allianceRef(term.tag)),guild=g.exists?checkGuild(g.data() as Guild,term.tag):null;
- return {prior,ledger,court:readCourt(c.exists?c.data():undefined,term),guild,id:allianceIdentity(uid)};
+ if(requiresSync(player))throw new GameError('SYNC_REQUIRED');readPlayer(player,now);
+ const prior=p.exists?p.data() as PalaceLedger:emptyPalace(),ledger=advancePalace(prior,now),lifecycle=await planRoyalLifecycle(tx,prior,ledger,c,now,true),court=lifecycle.court,id=allianceIdentity(uid);
+ if(!court)return {prior,ledger,court:null,guild:null,id,lifecycle,calendarEditable:false};
+ const g=await tx.get(allianceRef(court.tag)),guild=g.exists?checkGuild(g.data() as Guild,court.tag):null;
+ const calendarEditable=courtView(court,guild,id,now).isKing&&!court.patronage&&!(await tx.get(occasionCalendarRef())).exists;
+ return {prior,ledger,court,guild,id,lifecycle,calendarEditable};
 }
 export const getRoyalCourt=onCall(options,async request=>{
  const uid=guard(request.auth);object(request.data,[]);
  try{return await scopedTransaction(uid,async tx=>{
   const now=Date.now(),c=await royalContext(tx,uid,now);
-  await archiveClosedPalace(tx,c.prior,c.ledger);if(c.ledger!==c.prior)tx.set(palaceRef(),c.ledger);
-  return {realm:currentRealm(),serverTimeMs:now,...courtView(c.court,c.guild,c.id,now)};
+  await archiveClosedPalace(tx,c.prior,c.ledger);if(c.ledger!==c.prior)tx.set(palaceRef(),c.ledger);commitRoyalLifecycle(tx,c.lifecycle);
+  return {realm:currentRealm(),serverTimeMs:now,...courtView(c.court,c.guild,c.id,now,c.calendarEditable),pastTerms:c.lifecycle.history.terms};
  });}catch(e){return rethrow(e);}
 });
 export const royalCourtAction=onCall(options,async request=>{
@@ -983,12 +1029,12 @@ export const royalCourtAction=onCall(options,async request=>{
  let command:ReturnType<typeof parseCourt>;try{command=parseCourt(data.command);}catch{throw new HttpsError('invalid-argument','COURT_INVALID_COMMAND');}
  try{return await scopedTransaction(uid,async tx=>{
   const receipt=stateRef(uid).collection('royalOperations').doc(op),record=await tx.get(receipt),key=JSON.stringify(command),now=Date.now(),c=await royalContext(tx,uid,now);
-  if(record.exists){const saved=record.data()!;if(saved.key!==key||saved.realm!==currentRealm())throw new HttpsError('already-exists','OPERATION_ID_REUSED');return {realm:currentRealm(),serverTimeMs:now,...courtView(c.court,c.guild,c.id,now),replayed:true};}
+  if(record.exists){const saved=record.data()!;if(saved.key!==key||saved.realm!==currentRealm())throw new HttpsError('already-exists','OPERATION_ID_REUSED');await archiveClosedPalace(tx,c.prior,c.ledger);if(c.ledger!==c.prior)tx.set(palaceRef(),c.ledger);commitRoyalLifecycle(tx,c.lifecycle);return {realm:currentRealm(),serverTimeMs:now,...courtView(c.court,c.guild,c.id,now,c.calendarEditable),pastTerms:c.lifecycle.history.terms,replayed:true};}
   if(!c.court)throw Error('COURT_NO_TERM');
-  const next=transitionCourt(c.court,c.guild,c.id,command,now);
+  const next=transitionCourt(c.court,c.guild,c.id,command,now,c.calendarEditable);
   await archiveClosedPalace(tx,c.prior,c.ledger);if(c.ledger!==c.prior)tx.set(palaceRef(),c.ledger);
-  tx.set(royalCourtRef(),next);tx.create(receipt,{key,realm:currentRealm(),weekId:next.weekId,revision:next.revision,atMs:now});
-  return {realm:currentRealm(),serverTimeMs:now,...courtView(next,c.guild,c.id,now),replayed:false};
+  commitRoyalLifecycle(tx,c.lifecycle,next);tx.create(receipt,{key,realm:currentRealm(),weekId:next.weekId,revision:next.revision,atMs:now});
+  return {realm:currentRealm(),serverTimeMs:now,...courtView(next,c.guild,c.id,now,c.calendarEditable),pastTerms:c.lifecycle.history.terms,replayed:false};
  });}catch(e){if(e instanceof Error&&e.message==='COURT_REVISION_CONFLICT')throw new HttpsError('aborted',e.message);return rethrow(e);}
 });
 
@@ -1906,8 +1952,76 @@ async function runRealmMaintenanceCycle(limit=WORLD_DEADLINE_BATCH){
  guard({uid:'internal-realm-maintenance'});
  if(!Number.isSafeInteger(limit)||limit<1||limit>WORLD_DEADLINE_BATCH)throw Error('WORLD_DEADLINE_INVALID_BATCH');
  const realms=[];for(const k of KINGDOMS){
-  const war=await runWarDeadlineBatch(k.id,limit),world=await runWorldDeadlineBatch(k.id,limit);realms.push({realm:k.id,war,world});
+  const failures:{worker:string;reason:string}[]=[];
+  async function attempt<T>(worker:string,run:()=>Promise<T>){
+   try{return await run();}catch(e){const reason=e instanceof Error?e.message.slice(0,160):'UNKNOWN';failures.push({worker,reason});console.error('REALM_MAINTENANCE_FAILED',k.id,worker,reason);return null;}
+  }
+  const governance=await attempt('GOVERNANCE',()=>runGovernanceDeadlineBatch(k.id,limit)),war=await attempt('WAR',()=>runWarDeadlineBatch(k.id,limit)),world=await attempt('WORLD',()=>runWorldDeadlineBatch(k.id,limit));
+  realms.push({realm:k.id,war,world,governance,failures});
  }
  return {serverTimeMs:Date.now(),realms};
 }
 export const internalRealmMaintenance={runRealmMaintenanceCycle};
+
+// The forecast is calculated at each committed player mutation, using only accepted work.
+function occasionForecastRef(id:string){return realmRef().collection('occasionForecasts').doc(id);}
+function occasionFinalRef(id:string){return realmRef().collection('occasionFinals').doc(id);}
+function occasionHistoryRef(){return realmRef().collection('governance').doc('occasionFinalHistory');}
+async function planOccasionForecast(tx:Transaction,uid:string,state:State,now:number):Promise<MarchWrite|null>{
+ const e=checkOccasions(state.activities,'SHARED')?.active;
+ if(!e||now>=e.endAtMs)return null;
+ const ref=occasionForecastRef(e.id),[doc,archive]=await Promise.all([tx.get(ref),tx.get(occasionFinalRef(e.id))]);
+ if(archive.exists)throw Error('OCCASION_FORECAST_INTEGRITY');
+ const prior=doc.exists?checkOccasionForecast(doc.data(),e.id,currentRealm()):undefined;
+ const future=settle(state,e.endAtMs-1),projected=checkOccasions(future.activities,'SHARED')?.active;
+ if(!projected||projected.id!==e.id)throw Error('OCCASION_FORECAST_INTEGRITY');
+ const identity=createHash('sha256').update(JSON.stringify([currentRealm(),e.id,uid])).digest('hex');
+ const result=updateOccasionForecast(prior,currentRealm(),e,identity,projected.achieved,now);
+ return result.changed?{ref,value:result.forecast}:null;
+}
+async function readOccasionForecastView(tx:Transaction,w:Window,now:number){
+ const id=windowId(w),[f,a]=await Promise.all([tx.get(occasionForecastRef(id)),tx.get(occasionFinalRef(id))]);
+ return forecastView(f.exists?checkOccasionForecast(f.data(),id,currentRealm()):null,a.exists?checkOccasionFinal(a.data(),id,currentRealm()):null,now);
+}
+async function runGovernanceDeadlineBatch(realm:KingdomId,limit=OCCASION_DEADLINE_BATCH){
+ guard({uid:'internal-governance-maintenance'});
+ if(!validKingdom(realm)||!Number.isSafeInteger(limit)||limit<1||limit>OCCASION_DEADLINE_BATCH)throw Error('OCCASION_FORECAST_INVALID_BATCH');
+ const now=Date.now(),result={palaceClosed:0,reignsStarted:0,reignsExpired:0,palaceFailed:0,examined:0,occasionsClosed:0,skipped:0,failed:0,deferred:0,quarantined:0};
+ try{
+  const state=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+   const [p,c]=await Promise.all([tx.get(palaceRef()),tx.get(royalCourtRef())]),prior=p.exists?p.data() as PalaceLedger:emptyPalace(),ledger=advancePalace(prior,now);
+   const lifecycle=await planRoyalLifecycle(tx,prior,ledger,c,now);
+   await archiveClosedPalace(tx,prior,ledger);
+   if(ledger!==prior)tx.set(palaceRef(),ledger);
+   commitRoyalLifecycle(tx,lifecycle);
+   return {palaceClosed:Number(ledger!==prior),reignsStarted:Number(lifecycle.started),reignsExpired:Number(lifecycle.expired)};
+  }));Object.assign(result,state);
+ }catch(e){result.palaceFailed++;console.error('GOVERNANCE_PALACE_FAILED',realm,e instanceof Error?e.message:'UNKNOWN');}
+ const page=await realmDoc(realm).collection('occasionForecasts').orderBy('runAtMs').limit(limit).get();
+ for(const item of page.docs){
+  const original=item.data();if(typeof original?.runAtMs==='number'&&original.runAtMs>now)break;result.examined++;
+  try{
+   const outcome=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+    const ref=occasionForecastRef(item.id),doc=await tx.get(ref);if(!doc.exists)return 'skipped' as const;
+    const f=checkOccasionForecast(doc.data(),item.id,realm);if(now<f.runAtMs||now<f.window.endAtMs)return 'skipped' as const;
+    const archive=occasionFinalRef(item.id),historyRef=occasionHistoryRef(),[prior,h]=await Promise.all([tx.get(archive),tx.get(historyRef)]);if(prior.exists)throw Error('OCCASION_FORECAST_INTEGRITY');
+    const final=closeOccasionForecast(f,now),history=appendOccasionHistory(checkOccasionHistory(h.data(),realm),final);
+    tx.create(archive,final);tx.set(historyRef,history);tx.delete(ref);return 'occasionsClosed' as const;
+   }));result[outcome]++;
+  }catch(e){
+   result.failed++;const reason=e instanceof Error?e.message.slice(0,160):'UNKNOWN';
+   console.error('OCCASION_FORECAST_RETRY',item.id,reason);
+   try{
+    const category=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+     const ref=occasionForecastRef(item.id),doc=await tx.get(ref);if(!doc.exists||JSON.stringify(doc.data())!==JSON.stringify(original))return null;
+     let f:OccasionForecast;try{f=checkOccasionForecast(doc.data(),item.id,realm);}catch{
+      tx.set(realmRef().collection('occasionForecastFailures').doc(item.id),{task:doc.data(),failedAtMs:now,reason});tx.delete(ref);return 'quarantined' as const;
+     }
+     tx.set(ref,retryOccasionForecast(f,now));return 'deferred' as const;
+    }));if(category)result[category]++;
+   }catch(retry){console.error('OCCASION_FORECAST_BACKOFF_FAILED',item.id,retry instanceof Error?retry.message:'UNKNOWN');}
+  }
+ }
+ return result;
+}
+export const internalGovernanceMaintenance={runGovernanceDeadlineBatch};

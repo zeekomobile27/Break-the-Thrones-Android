@@ -28,7 +28,7 @@ export const PALACE_PARTICIPANT_LIMIT=500;
 function valid(n:number){return Number.isSafeInteger(n)&&n>=0;}
 function fail(reason:string):never{throw new Error(reason);}
 // The same UTC week anchor as palaceWindow. End is Saturday 19:00 UTC.
-function endOf(weekId:number){return weekId*WEEK-259200000+5*86400000+19*3600000;}
+export function palaceEndOf(weekId:number){return weekId*WEEK-259200000+5*86400000+19*3600000;}
 function validLeader(x:unknown):x is PalaceLeader{
  if(!x||typeof x!=='object')return false;
  const row=x as PalaceLeader;
@@ -54,10 +54,10 @@ function assertActiveRound(r:PalaceRound){
 
 export function advancePalace(old:PalaceLedger,now:number):PalaceLedger {
  if(!valid(now))fail('PALACE_INVALID_TIME');
- const r=old.round;if(!r)return old;assertActiveRound(r);if(now<endOf(r.weekId))return old;
+ const r=old.round;if(!r)return old;assertActiveRound(r);if(now<palaceEndOf(r.weekId))return old;
  const {projections,teamRoster,...round}=r;
  const ranking=projections?rank(projections).slice(0,PALACE_RANKING_LIMIT):round.ranking;
- return {round:null,history:[{...round,ranking,leader:ranking[0]??null,closedAtMs:endOf(r.weekId),scoring:projections?'CUTOFF' as const:'LEGACY' as const,...(projections?{finalScores:projections}:{}),...(teamRoster?{teamResult:rankTeams(teamRoster,projections)}:{})},...old.history].slice(0,PALACE_HISTORY_LIMIT)};
+ return {round:null,history:[{...round,ranking,leader:ranking[0]??null,closedAtMs:palaceEndOf(r.weekId),scoring:projections?'CUTOFF' as const:'LEGACY' as const,...(projections?{finalScores:projections}:{}),...(teamRoster?{teamResult:rankTeams(teamRoster,projections)}:{})},...old.history].slice(0,PALACE_HISTORY_LIMIT)};
 }
 export function updatePalace(old:PalaceLedger,member:PalaceMember|undefined,action:PalaceAction,weekId:number,id:string,personalPoints:number,realmLevel:number,now:number,forecastPoints?:number,campaign?:{tag:string|null}){
  if(forecastPoints!==undefined&&(!valid(forecastPoints)||forecastPoints<personalPoints))fail('PALACE_INVALID_FORECAST');
@@ -121,14 +121,33 @@ export function palaceView(old:PalaceLedger,member:PalaceMember|undefined,person
  return {...window,mode:'SHARED_EMULATOR',contest:'STEWARDSHIP',participants:r?.participants??(last?.weekId===window.weekId?last.participants:0),leader:r?.leader??(last?.weekId===window.weekId?last.leader:null),ranking:r?.ranking??(last?.weekId===window.weekId?last.ranking:[]),joined:!!mine,personalPoints:finalRank?.points??mine?.points??0,personalRank:currentResult?(finalRankIndex>=0?finalRankIndex+1:null):(liveRankIndex>=0?liveRankIndex+1:null),lastPersonalResult:last&&lastPersonal?{weekId:last.weekId,points:lastPersonal.points}:null,scoring:r?.projections||currentResult?.scoring==='CUTOFF'?'CUTOFF':'LEGACY',rankingProvisional:window.phase==='OPEN',projectedPersonalPoints:projected?.points??null,unrecordedPoints:window.phase==='OPEN'&&mine?Math.max(0,personalPoints-mine.baseline-mine.points):0,crown,isRuler:crown?.id===id,basis:r?.basis??currentResult?.basis??'LEGACY',nextBasis:CAMPAIGN_BASIS,teamTag:mine?.teamTag??null,teams:teams?publicTeams(teams):null,projectedTeams:forecastTeams?publicTeams(forecastTeams):null,teamCrown,history:ledger.history.map(({finalScores,teamResult,...result})=>({...result,...(teamResult?{teamResult:publicTeams(teamResult)}:{})}))};
 }
 
-export type PalaceArchive={weekId:number;closedAtMs:number;scores:PalaceLeader[];winningIds:string[]};
+export type PalaceArchive={weekId:number;closedAtMs:number;scores:PalaceLeader[];winningIds:string[];winningTag?:string|null;winningPoints?:number};
 export function palaceArchive(result:PalaceResult):PalaceArchive|null{
  if(result.basis!==CAMPAIGN_BASIS)return null;
  if(!result.finalScores||!result.teamResult)fail('PALACE_ARCHIVE_INVALID');
- return checkPalaceArchive({weekId:result.weekId,closedAtMs:result.closedAtMs,scores:result.finalScores,winningIds:result.teamResult.winningIds},result.weekId);
+ return checkPalaceArchive({weekId:result.weekId,closedAtMs:result.closedAtMs,scores:result.finalScores,winningIds:result.teamResult.winningIds,winningTag:result.teamResult.leader?.tag??null,winningPoints:result.teamResult.leader?.points??0},result.weekId);
 }
 export function checkPalaceArchive(raw:unknown,weekId:number):PalaceArchive{
  const a=raw as PalaceArchive;
- if(!a||a.weekId!==weekId||!valid(weekId)||a.closedAtMs!==endOf(weekId)||!Array.isArray(a.scores)||a.scores.length>PALACE_PARTICIPANT_LIMIT||a.scores.some(x=>!validLeader(x))||new Set(a.scores.map(x=>x.id)).size!==a.scores.length||!Array.isArray(a.winningIds)||a.winningIds.length>5||a.winningIds.length===1||new Set(a.winningIds).size!==a.winningIds.length||a.winningIds.some(id=>!a.scores.some(x=>x.id===id&&x.points>0)))fail('PALACE_ARCHIVE_INVALID');
+ if(!a||a.weekId!==weekId||!valid(weekId)||a.closedAtMs!==palaceEndOf(weekId)||!Array.isArray(a.scores)||a.scores.length>PALACE_PARTICIPANT_LIMIT||a.scores.some(x=>!validLeader(x))||new Set(a.scores.map(x=>x.id)).size!==a.scores.length||!Array.isArray(a.winningIds)||a.winningIds.length>5||a.winningIds.length===1||new Set(a.winningIds).size!==a.winningIds.length||a.winningIds.some(id=>!a.scores.some(x=>x.id===id&&x.points>0)))fail('PALACE_ARCHIVE_INVALID');
+ if(a.winningTag!==undefined||a.winningPoints!==undefined){
+  const points=a.winningIds.reduce((n,id)=>n+a.scores.find(x=>x.id===id)!.points,0);
+  if(a.winningPoints!==points||!valid(points)||(a.winningIds.length? !validTag(a.winningTag):a.winningTag!==null))fail('PALACE_ARCHIVE_INVALID');
+ }
  return a;
+}
+
+// A finalized campaign is the sole source of the royal term. Validate the winning
+// alliance summary against the frozen individual cutoff scores before granting authority.
+export function checkPalaceWinner(r:PalaceResult):string|null{
+ if(!r.teamResult)return null;
+ const t=r.teamResult,a=palaceArchive(r);
+ if(!a||!Array.isArray(t.ranking)||t.ranking.length>PALACE_RANKING_LIMIT||!valid(t.teams)||t.teams>r.participants||!valid(t.eligible)||t.eligible>t.teams||t.eligible>Math.floor(r.participants/2)||a.scores.length!==r.participants||t.ranking.length!==Math.min(t.eligible,PALACE_RANKING_LIMIT)||new Set(t.ranking.map(x=>x.tag)).size!==t.ranking.length)fail('PALACE_ARCHIVE_INVALID');
+ for(const [i,row] of t.ranking.entries()){
+  if(!validTag(row.tag)||!valid(row.points)||row.points===0||!valid(row.contributors)||row.contributors<2||row.contributors>r.participants||row.counted!==Math.min(5,row.contributors)||i>0&&(t.ranking[i-1].points<row.points||t.ranking[i-1].points===row.points&&t.ranking[i-1].tag>=row.tag))fail('PALACE_ARCHIVE_INVALID');
+ }
+ const head=t.ranking[0];
+ if(!head){if(t.leader!==null||a.winningIds.length)fail('PALACE_ARCHIVE_INVALID');return null;}
+ if(!t.leader||t.leader.tag!==head.tag||t.leader.points!==head.points||t.leader.contributors!==head.contributors||t.leader.counted!==head.counted||a.winningIds.length!==head.counted||a.scores.length!==r.participants||a.winningIds.reduce((n,id)=>n+a.scores.find(x=>x.id===id)!.points,0)!==head.points)fail('PALACE_ARCHIVE_INVALID');
+ return head.tag;
 }
