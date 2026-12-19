@@ -2954,6 +2954,9 @@ class SharedAllianceActivity : AppCompatActivity() {
         for((i,name) in listOf(t("الجدول","Calendar"),t("تقدمي","Progress"),t("المكافآت","Rewards"),t("السجل","History")).withIndex())button(nav,name,selected=occasionSection==i){occasionSection=i;render()}
         when(occasionSection){
             0->{
+                val rev=data.optInt("calendarRevision",0)
+                val coverage=data.optLong("calendarCoverageUntilMs",0)
+                if(rev>0 && coverage>0L)line(head,t("جدول المملكة المعتمد حتى","Kingdom schedule published through")+" "+OccasionPresentation.date(coverage))
                 if(objects(data,"windows").none{it.optString("status")=="OPEN"})line(head,t("لا توجد مناسبة مفتوحة الآن.","No occasion is open now."))
                 for(w in objects(data,"windows")){
                     val id=w.getString("id");val template=w.getString("template");val open=w.getString("status")=="OPEN"
