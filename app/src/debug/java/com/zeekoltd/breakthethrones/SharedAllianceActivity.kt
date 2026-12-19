@@ -127,20 +127,42 @@ class SharedAllianceActivity : AppCompatActivity() {
         // Release has neither this source nor its manifest entry. Normal debug builds also stop here.
         if (!BuildConfig.BTT_OFFLINE_PREVIEW) { finish(); return }
         LanguageManager.init(this)
-        externalEmulator = savedInstanceState?.getBoolean("externalEmulator") ?: intent.getBooleanExtra("externalEmulator", false)
+        val route = try { PreviewCityRoute.read(intent) } catch (_: IllegalArgumentException) { finish(); return }
+        externalEmulator = savedInstanceState?.getBoolean("externalEmulator") ?: route?.external ?: intent.getBooleanExtra("externalEmulator", false)
         val allowedSlots = if (externalEmulator) listOf("A", "B") else LocalCouncilTransport.slots
-        slot = savedInstanceState?.getString("slot")?.takeIf { it in allowedSlots } ?: "A"
-        tab = savedInstanceState?.getInt("tab")?.coerceIn(0, 8) ?: if (intent.getBooleanExtra("openWorld",false)) 6 else if (intent.getBooleanExtra("openPalace",false)) 7 else if (intent.getBooleanExtra("openExchange",false) || intent.getBooleanExtra("openCharters",false)) 8 else 0
+        slot = savedInstanceState?.getString("slot")?.takeIf { it in allowedSlots } ?: route?.slot ?: "A"
+        val section = if (route == null) null else PreviewCityRoute.section(intent)
+        val startTab = when (section) {
+            PreviewCityRoute.Section.WORLD -> 6
+            PreviewCityRoute.Section.PALACE, PreviewCityRoute.Section.PROVINCES, PreviewCityRoute.Section.OCCASIONS -> 7
+            PreviewCityRoute.Section.MAIL -> 5
+            PreviewCityRoute.Section.FRONTIER, PreviewCityRoute.Section.ARMY -> 4
+            PreviewCityRoute.Section.CHARTERS, PreviewCityRoute.Section.DIPLOMACY -> 8
+            PreviewCityRoute.Section.ALLIANCE -> 0
+            null -> if (intent.getBooleanExtra("openWorld", false)) 6 else if (intent.getBooleanExtra("openPalace", false)) 7 else if (intent.getBooleanExtra("openExchange", false) || intent.getBooleanExtra("openCharters", false)) 8 else 0
+        }
+        tab = savedInstanceState?.getInt("tab")?.coerceIn(0, 8) ?: startTab
         if(tab==6&&intent.getBooleanExtra("openWorld",false)){
             val x=intent.getIntExtra("tileX",-1);val y=intent.getIntExtra("tileY",-1)
             if(x in 0..999 && y in 0..999){sectorChoice=SectorRequest(x/32,y/32);worldPose=WorldCameraPose(x.toFloat(),y.toFloat(),2f);worldLandSelection=true}
         }
-        kingdomSection = savedInstanceState?.getInt("kingdomSection")?.coerceIn(0,6) ?: 0
+        kingdomSection = savedInstanceState?.getInt("kingdomSection")?.coerceIn(0,6) ?: when (section) {
+            PreviewCityRoute.Section.PROVINCES -> 3
+            PreviewCityRoute.Section.OCCASIONS -> 4
+            else -> 0
+        }
+        mailSection = savedInstanceState?.getInt("mailSection")?.coerceIn(0, 2) ?: if (section == PreviewCityRoute.Section.MAIL) 1 else 0
+        workSection = savedInstanceState?.getInt("workSection")?.coerceIn(0, 7) ?: when (section) {
+            PreviewCityRoute.Section.ARMY -> 3
+            PreviewCityRoute.Section.FRONTIER -> 7
+            else -> 0
+        }
+        armySection = savedInstanceState?.getInt("armySection")?.coerceIn(0, 7) ?: if (section == PreviewCityRoute.Section.ARMY) 6 else 0
         provinceSeatMode=savedInstanceState?.getBoolean("provinceSeatMode") ?: false
         provinceRegion=savedInstanceState?.getInt("provinceRegion",-1)?.takeIf{it in 0..15}
         seatAwardWeek=savedInstanceState?.getLong("seatAwardWeek",-1L)?.takeIf{it>0L}
         greetedTerm = savedInstanceState?.getString("greetedTerm")
-        charterSection = savedInstanceState?.getInt("charterSection")?.coerceIn(0,5) ?: if (intent.getBooleanExtra("openExchange",false)) 4 else 0
+        charterSection = savedInstanceState?.getInt("charterSection")?.coerceIn(0,5) ?: if (section == PreviewCityRoute.Section.DIPLOMACY) 5 else if (intent.getBooleanExtra("openExchange",false)) 4 else 0
         screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             id = R.id.sceneViewport
@@ -151,7 +173,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         EdgeToEdgeImmersive.apply(this)
         refresh()
     }
-    override fun onSaveInstanceState(outState: Bundle) { outState.putString("slot", slot); outState.putBoolean("externalEmulator", externalEmulator); outState.putInt("tab", tab); outState.putInt("charterSection",charterSection); outState.putInt("kingdomSection",kingdomSection); outState.putString("greetedTerm",greetedTerm); outState.putBoolean("provinceSeatMode",provinceSeatMode);outState.putInt("provinceRegion",provinceRegion ?: -1);outState.putLong("seatAwardWeek",seatAwardWeek ?: -1L); super.onSaveInstanceState(outState) }
+    override fun onSaveInstanceState(outState: Bundle) { outState.putString("slot", slot); outState.putBoolean("externalEmulator", externalEmulator); outState.putInt("tab", tab); outState.putInt("mailSection", mailSection); outState.putInt("workSection", workSection); outState.putInt("armySection", armySection); outState.putInt("charterSection",charterSection); outState.putInt("kingdomSection",kingdomSection); outState.putString("greetedTerm",greetedTerm); outState.putBoolean("provinceSeatMode",provinceSeatMode);outState.putInt("provinceRegion",provinceRegion ?: -1);outState.putLong("seatAwardWeek",seatAwardWeek ?: -1L); super.onSaveInstanceState(outState) }
     override fun onResume() { super.onResume(); main.removeCallbacks(tick); main.post(tick) }
     override fun onPause() { main.removeCallbacks(tick); super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) EdgeToEdgeImmersive.apply(this) }
@@ -163,19 +185,19 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun connection(): EmulatorStrategyGateway {
         val existing = gateway ?: run {
-            val local = if (externalEmulator) null else LocalCouncilTransport(applicationContext, slot)
-            val journal = DemoSessionJournal(applicationContext, (if (externalEmulator) "shared_alliance_" else "local_council_") + slot)
-            EmulatorStrategyGateway(journal, local).also { gateway = it }
+            PreviewCityGatewayFactory.shared(applicationContext, PreviewCityRoute(slot, externalEmulator)).also { gateway = it }
         }
         existing.openProfile()
         return existing
     }
-    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection in 0..3,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5,provinceSeatMode,seatAwardWeek,tab==8&&charterSection==5,diplomacyPartner,exchangePartner,externalEmulator && tab==4 && workSection==3 && armySection==7,tab==5)
+    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection in 0..3,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5,provinceSeatMode,seatAwardWeek,tab==8&&charterSection==5,diplomacyPartner,exchangePartner,tab==4 && workSection==3 && armySection==7,tab==5)
     private fun capture(g: EmulatorStrategyGateway, request: Fetch): ViewData {
         val synced = g.sync()
         val snap = if(synced.state.optJSONObject("home")==null)g.joinWorld() else synced
         val dash = g.allianceDashboard()
         val home = snap.state.optJSONObject("home")
+        if (dash.getLong("playerRevision") != snap.revision || dash.getString("realm") != home?.getString("realm"))
+            throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
         val sector = if(request.world && home != null) {
             val selected = request.sector ?: SectorRequest(home.getInt("x") / 32, home.getInt("y") / 32)
             SharedSectorSnapshot(g.sector(selected.cx, selected.cy, selected.after)).also {
@@ -237,6 +259,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         AllianceCharterPresentation.error(reason)?.let{return it}
         return when {
             e is AcceptedRefreshError -> t("قُبل الطلب في السيرفر، لكن لم يصل تحديث اللوحة. حدّث الحالة ولا تكرر الطلب.", "Request accepted, but the updated board could not be loaded. Refresh; do not submit again.")
+            reason == "CITY_SESSION_BUSY" -> t("الحساب مفتوح في شاشة أخرى. انتظر إغلاقها ثم حدّث المجلس.", "This profile is open in another screen. Close it, then refresh.")
             reason == "EMULATOR_OPERATION_PENDING" -> t("توجد عملية لم يُحسم ردها. أعد إرسال الطلب نفسه.", "An operation is unresolved. Retry the same request.")
             e is StrategyApiError && e.status == "ABORTED" -> t("تغيرت الحالة في السيرفر. حدّث البيانات ثم أكد قرارًا جديدًا.", "Server state changed. Refresh and confirm a new decision.")
             reason == "ALLIANCE_FULL" -> t("اكتمل عدد أعضاء التحالف.", "Alliance membership is full.")
@@ -344,6 +367,37 @@ class SharedAllianceActivity : AppCompatActivity() {
             if (hadPending) g.retryPending()
             try { capture(g, request) } catch (e: Exception) { if (hadPending) throw AcceptedRefreshError(e) else throw e }
         }) { accept(it); status = t("حُسم الطلب وتحدثت الحالة.", "Request resolved; state refreshed."); render() }
+    }
+    private fun openCityScene() {
+        if (busy || pending || profile == null || !live) return
+        val route = PreviewCityRoute(slot, externalEmulator)
+        busy = true
+        status = t("جارٍ فتح المدينة…", "Opening city…")
+        render()
+        worker.execute {
+            try {
+                val g = requireNotNull(gateway)
+                if (g.hasPending()) throw java.io.IOException("EMULATOR_OPERATION_PENDING")
+                g.close()
+                gateway = null
+                main.post {
+                    if (live) {
+                        startActivity(route.city(this))
+                        finish()
+                    }
+                }
+            } catch (e: Exception) {
+                val unresolved = runCatching { gateway?.hasPending() == true }.getOrDefault(false)
+                main.post {
+                    if (live) {
+                        busy = false
+                        pending = unresolved
+                        status = failure(e)
+                        render()
+                    }
+                }
+            }
+        }
     }
     private fun swap() {
         if (busy || pending) return
@@ -547,7 +601,9 @@ class SharedAllianceActivity : AppCompatActivity() {
         timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear();royalNoticeLabel=null; royalNoticeUntil=0L
         screen.removeAllViews()
         val head = row(screen)
-        button(head, t("رجوع", "Back"), !busy) { finish() }
+        button(head, t("رجوع", "Back"), !busy) {
+            if (PreviewCityRoute.read(intent) != null && !pending && profile != null) openCityScene() else finish()
+        }
         head.addView(label(if(tab in 6..7)t("مجلس المملكة", "Kingdom chamber")else t("مجلس التحالف", "Alliance chamber"), 18f, true), LinearLayout.LayoutParams(0, -2, 2f))
         button(head, t("تحديث", "Refresh"), !busy && !pending) { refresh(detail?.optJSONObject("alliance")?.optString("tag")) }
         val controls = row(screen)
@@ -574,6 +630,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }
             }
         }
+        button(screen, t("دخول مدينتي", "Enter my city")) { openCityScene() }
         val titles = listOf(t("العضوية", "Membership"), t("الدليل", "Directory"), t("المشاريع", "Projects"), t("المساعدة", "Help"), t("الأعمال", "City works"), t("البريد والسجل", "Mail & history"), t("العالم", "World"), t("المملكة", "Kingdom"))
         for (start in listOf(0, 4)) {
             val tabs = row(screen)
@@ -1261,10 +1318,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun rallyBoard(snap:StrategySnapshot) {
         val head=card(body,t("قيادة الحشود","Rally command"),R.drawable.btt_art_legion)
-        if (!externalEmulator) {
-            line(head,t("الحشود الجماعية تحتاج اتصالًا بالسيرفر المشترك؛ لا يُعتمد حفظ الهاتف فيها.","Alliance rallies require the shared server; device saves are not authoritative."))
-            return
-        }
+        if (!externalEmulator) line(head, t("تدريب محلي بالقواعد نفسها؛ لا يُنقل إلى السيرفر الحقيقي.", "Local practice uses the same rules; progress is not transferred to the live server."))
         button(head,t("خريطة المملكة","World map")){tab=6;refresh()}
         button(head,t("إعداد الفيالق","Manage corps")){armySection=3;render()}
         val personal=snap.derived.optJSONObject("rally")
@@ -1373,7 +1427,6 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun supportBoard(snap:StrategySnapshot) {
         val board=snap.derived.optJSONObject("reinforcements") ?: return
-        if (!externalEmulator) return
         val header=card(body,t("تعزيزات التحالف","Alliance reinforcements"),R.drawable.btt_art_legion)
         val threat=board.optJSONObject("threat")
         if (threat!=null) line(header,t("موعد الدفاع","Defense deadline")+" • "+utc(threat.getLong("endsAtMs")),true)
@@ -2035,7 +2088,18 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
 
     private fun quote(action: JSONObject, title: String) {
-        run(t("جارٍ حساب الشروط والتكلفة…", "Calculating requirements and cost…"), { it.preview(action) }) { q ->
+        val actionJson = action.toString()
+        val visibleRevision = profile?.revision ?: return
+        run(t("جارٍ حساب الشروط والتكلفة…", "Calculating requirements and cost…"), { g ->
+            if (g.snapshot()?.revision != visibleRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
+            g.preview(JSONObject(actionJson))
+        }) { q ->
+            val quotedRevision = q.getLong("revision")
+            if (quotedRevision != visibleRevision) {
+                status = t("تغيرت الحالة. حدّث المجلس.", "State changed. Refresh the chamber.")
+                refresh()
+                return@run
+            }
             render()
             val cost = q.getJSONObject("balanceDelta")
             val job = q.optJSONObject("job")
@@ -2074,7 +2138,10 @@ class SharedAllianceActivity : AppCompatActivity() {
                 else->""
             }
             val treatment=job?.optJSONObject("treatment")?.let{"\n"+treatmentLines(it)}?:""
-            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + contestDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { it.execute(action) } }
+            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + contestDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
+                if (g.snapshot()?.revision != quotedRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
+                g.execute(JSONObject(actionJson))
+            } }
         }
     }
     private fun history() {
@@ -2620,24 +2687,24 @@ class SharedAllianceActivity : AppCompatActivity() {
         val label=when(kind){"CASTLE"->if(tile.optBoolean("isHome"))t("قلعتك","Your castle")else t("قلعة","Castle");"TERRITORY"->t("أرض التحالف","Alliance land")+" "+owner?.optString("tag");"RESOURCE"->t("مورد","Resource");"WILDLIFE"->t("موقع البرية","Wilderness site");"PROTECTED"->t("موقع تاريخي محجوز","Reserved legacy site");else->t("أرض خالية","Open land")}
         rows.add(t("عرض الموقع على الخريطة","Locate on map") to {locate(WorldPoint(x.toFloat(),y.toFloat()))})
         rows.add(t("مجلس الإقليم","Regional seat") to {provinceSeatMode=true;openProvince(y/250*4+x/250)})
-        if(kind=="CASTLE"&&tile.optBoolean("isHome"))rows.add(t("دخول القلعة","Open city") to {tab=4;render()})
+        if(kind=="CASTLE"&&tile.optBoolean("isHome"))rows.add(t("دخول القلعة","Open city") to {openCityScene()})
         if (kind=="CASTLE"&&tile.optBoolean("isHome"))rows.add(t("قيادة المسيرات والحامية","March command & garrison") to {tab=4;workSection=3;armySection=6;render()})
         if (kind=="CASTLE"&&!tile.optBoolean("isHome")){
             val target=tile.optJSONObject("cityTarget")
             if (target!=null) rows.add((t("معلومات القلعة","City information")+" • "+target.getInt("castle")) to {info(t("مستوى القلعة","Castle level")+" "+target.getInt("castle")+(if (target.isNull("alliance")) "" else "\n"+t("التحالف","Alliance")+" "+target.getString("alliance")))})
-            if (externalEmulator && target!=null) for (q in objects(tile,"reinforcementOptions")) {
+            if (target!=null) for (q in objects(tile,"reinforcementOptions")) {
                 val slot=q.getInt("slot")
                 option(t("تعزيز الحليف بالفيلق","Reinforce ally with corps")+" "+slot+" • "+duration(q.getLong("durationMs"))+" • "+amounts(q.optJSONObject("cost")),q.optBoolean("eligible"),blockers(q,"blockers")){
                     quote(forceAction("SEND_REINFORCEMENT","x" to x,"y" to y,"slot" to slot,"targetToken" to target.getString("token")),t("إرسال التعزيز","Send reinforcement"))
                 }
             }
-            if (externalEmulator && target!=null) for (q in objects(tile,"stationOptions")) {
+            if (target!=null) for (q in objects(tile,"stationOptions")) {
                 val slot=q.getInt("slot")
                 option(t("تمركز حليف 24 ساعة بالفيلق","Station allied corps for 24h")+" "+slot+" • "+duration(q.getLong("durationMs"))+" • "+amounts(q.optJSONObject("cost")),q.optBoolean("eligible"),blockers(q,"blockers")){
                     quote(forceAction("STATION_REINFORCEMENT","x" to x,"y" to y,"slot" to slot,"targetToken" to target.getString("token")),t("تمركز حامية الحليف","Station allied reserve"))
                 }
             }
-            if (externalEmulator && target!=null) for (q in objects(tile,"rallyOptions")) {
+            if (target!=null) for (q in objects(tile,"rallyOptions")) {
                 val slot=q.getInt("slot")
                 option(t("فتح حشد بالفيلق","Open rally with corps")+" "+slot+" • "+amounts(q.optJSONObject("cost")),q.optBoolean("eligible"),blockers(q,"blockers")){
                     quote(forceAction("OPEN_RALLY","x" to x,"y" to y,"slot" to slot,"targetToken" to target.getString("token")),t("فتح الحشد","Open alliance rally"))

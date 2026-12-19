@@ -18,6 +18,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
     data class Pending(val operationId: String, val revision: Long, val actionJson: String) {
         fun request() = JSONObject().put("operationId", operationId).put("expectedRevision", revision).put("action", JSONObject(actionJson))
     }
+    private val journalOwner = Any()
     private var token: String? = null
     private var uid: String? = null
     private var refreshToken: String? = null
@@ -28,6 +29,11 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
 
     // All calls are serialized and intended for a worker thread. Only opt-in demo slots persist.
     @Synchronized fun signInNewDemo(): String {
+        journal?.acquire(journalOwner)
+        try { return signInNewDemoOwned() }
+        catch (e: Exception) { journal?.release(journalOwner); throw e }
+    }
+    private fun signInNewDemoOwned(): String {
         check(!hasPending()) { "Resolve pending operation before switching account" }
         check(journal?.read() == null) { "Resume the existing demo slot" }
         val result = post("http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key", JSONObject().put("returnSecureToken", true), null)
@@ -39,7 +45,12 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
         return uid!!
     }
     @Synchronized fun openOrResumeDemo(): String {
-        val saved = journal?.read() ?: return signInNewDemo()
+        journal?.acquire(journalOwner)
+        try { return openOwned() }
+        catch (e: Exception) { journal?.release(journalOwner); throw e }
+    }
+    private fun openOwned(): String {
+        val saved = journal?.read() ?: return signInNewDemoOwned()
         check(saved.getInt("version") == 1)
         val savedUid = saved.getString("uid")
         val savedRefresh = saved.getString("refreshToken")
@@ -55,6 +66,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
         return savedUid
     }
     private fun persist(next: Queued?) {
+        journal?.assertOwner(journalOwner)
         journal?.write(JSONObject().put("version", 1).put("uid", requireNotNull(uid))
             .put("refreshToken", requireNotNull(refreshToken))
             .put("pending", next?.let { JSONObject().put("name", it.name).put("data", it.data) } ?: JSONObject.NULL))
@@ -156,7 +168,12 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
         }
     }
     @Synchronized fun advancePracticeHours(hours: Int) { check(!hasPending()); requireNotNull(local).advanceHours(hours) }
-    @Synchronized fun close() { local?.close(); token = null; uid = null; refreshToken = null; current = null; queued = null }
+    @Synchronized fun close() { 
+        try { local?.close() } finally {
+            token = null; uid = null; refreshToken = null; current = null; queued = null
+            journal?.release(journalOwner)
+        }
+    }
     private fun accept(result: JSONObject) {
         val state = result.getJSONObject("state")
         check(state.getInt("schemaVersion") == 2)
@@ -165,6 +182,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
         current = Snapshot(JSONObject(state.toString()), result.getLong("serverTimeMs"), SystemClock.elapsedRealtime(), JSONObject(result.getJSONObject("derived").toString()))
     }
     private fun call(name: String, data: JSONObject): JSONObject {
+        journal?.assertOwner(journalOwner)
         check(name in setOf("syncState", "getCatalog", "getKingdoms", "getRoyalCourt", "royalCourtAction", "getRoyalDispatches", "royalDispatchAction", "getCompensations", "claimCompensation", "joinWorld", "getSector", "getWorldTile", "getRegionalSeat", "previewGameAction", "gameAction", "getPalace", "getPalacePrizes", "getFrontierRegion", "getAllianceExchange", "getAllianceDiplomacy", "getAllianceRally", "diplomacyAction", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp", "getRoyalEvents", "getAllianceCharters", "previewAllianceCharter", "allianceCharterAction", "getProvince", "previewProvinceAction", "provinceAction"))
         val url = "http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name"
         val body = JSONObject().put("data", data)
