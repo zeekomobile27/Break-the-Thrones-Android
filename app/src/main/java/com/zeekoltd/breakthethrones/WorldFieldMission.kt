@@ -12,17 +12,21 @@ internal data class WorldFieldMission(
         require(id.length in 1..128 && slot in 1..3 && unitCount in 1L..9_007_199_254_740_991L)
         require(troopKind in setOf("INFANTRY","CAVALRY","ARCHER","SIEGE","MIXED"))
         require(listOf(from,target).all{it.x in 0f..999f && it.y in 0f..999f && it.x==it.x.toInt().toFloat() && it.y==it.y.toInt().toFloat()})
-        require(startsAtMs>=0L && workEndsAtMs>startsAtMs && visibleUntilMs>=workEndsAtMs)
+        require(startsAtMs>=0L && workEndsAtMs>=startsAtMs && visibleUntilMs>=workEndsAtMs)
         when(kind){
-            FieldMissionKind.CONTEST -> require(arrivesAtMs==null && returnAtMs==null && visibleUntilMs==workEndsAtMs)
-            FieldMissionKind.WILDLIFE -> require(arrivesAtMs!=null && arrivesAtMs>startsAtMs && arrivesAtMs<workEndsAtMs && returnAtMs==null)
+            FieldMissionKind.CONTEST -> require(workEndsAtMs>startsAtMs && arrivesAtMs==null && returnAtMs==null && visibleUntilMs==workEndsAtMs)
+            FieldMissionKind.WILDLIFE -> {
+                require(arrivesAtMs!=null && arrivesAtMs>startsAtMs)
+                if(returnAtMs==null)require(arrivesAtMs<workEndsAtMs)
+                else require(returnAtMs>workEndsAtMs && visibleUntilMs==returnAtMs)
+            }
             FieldMissionKind.FRONTIER -> require(arrivesAtMs!=null && arrivesAtMs>startsAtMs && arrivesAtMs<workEndsAtMs && returnAtMs!=null && returnAtMs>workEndsAtMs && visibleUntilMs==returnAtMs)
         }
     }
     fun phase(now:Long):FieldMissionPhase=when {
         now>=visibleUntilMs -> FieldMissionPhase.EXPIRED
         kind==FieldMissionKind.CONTEST -> FieldMissionPhase.RESERVED
-        arrivesAtMs!=null && now<arrivesAtMs -> FieldMissionPhase.OUTBOUND
+        arrivesAtMs!=null && now<minOf(arrivesAtMs,workEndsAtMs) -> FieldMissionPhase.OUTBOUND
         now<workEndsAtMs -> FieldMissionPhase.WORKING
         returnAtMs!=null -> FieldMissionPhase.RETURNING
         else -> FieldMissionPhase.AWAITING
@@ -34,10 +38,12 @@ internal data class WorldFieldMission(
         FieldMissionPhase.AWAITING,FieldMissionPhase.EXPIRED -> visibleUntilMs
     }
     private fun fraction(now:Long,start:Long,end:Long)=((now-start).toDouble()/(end-start).coerceAtLeast(1L)).coerceIn(0.0,1.0).toFloat()
+    private fun returnOrigin():WorldPoint=if(arrivesAtMs!=null && workEndsAtMs<arrivesAtMs)
+        worldLerp(from,target,fraction(workEndsAtMs,startsAtMs,arrivesAtMs)) else target
     fun position(now:Long):WorldPoint=when(phase(now)){
         FieldMissionPhase.OUTBOUND -> worldLerp(from,target,fraction(now,startsAtMs,arrivesAtMs!!))
-        FieldMissionPhase.RETURNING -> worldLerp(target,from,fraction(now,workEndsAtMs,returnAtMs!!))
-        FieldMissionPhase.EXPIRED -> if(kind==FieldMissionKind.FRONTIER)from else target
+        FieldMissionPhase.RETURNING -> worldLerp(returnOrigin(),from,fraction(now,workEndsAtMs,returnAtMs!!))
+        FieldMissionPhase.EXPIRED -> if(returnAtMs!=null)from else target
         else -> target
     }
     fun mark(now:Long):CityMarchMark? {
@@ -48,7 +54,7 @@ internal data class WorldFieldMission(
         val moving=back || phase==FieldMissionPhase.OUTBOUND
         val start=if(back)workEndsAtMs else startsAtMs
         val end=if(back)returnAtMs!! else arrivesAtMs ?: workEndsAtMs
-        val origin=when {back || kind==FieldMissionKind.CONTEST -> target;else -> from}
+        val origin=when {back -> returnOrigin();kind==FieldMissionKind.CONTEST -> target;else -> from}
         val goal=if(back)from else target
         return CityMarchMark(origin,goal,start,end,null,null,false,slot,
             stationed=!moving,unitCount=unitCount,troopKind=troopKind,fieldId=id,
