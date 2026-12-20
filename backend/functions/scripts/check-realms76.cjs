@@ -128,8 +128,8 @@ const command=(uid,tag)=>call(uid,'allianceAction',{operationId:randomUUID(),com
  assert(anchors.length);const p=anchors[0],point={x:p.x,y:p.y},tile=uid=>call(uid,'getWorldTile',point);
  const beforeHunt=await tile(newest);assert.equal(beforeHunt.creature.phase,'AVAILABLE');
  const oldSite=await tile(b);assert.equal(oldSite.creature.revision,0);
- const queued=await game(newest,{type:'START_WILD_AUTO',...point,slot:1,spawnRevision:beforeHunt.creature.revision});
- assert.equal((await tile(b)).creature.phase,'AVAILABLE');
+ const queued=await game(newest,{type:'START_WILD_ROUND_TRIP',...point,slot:1,spawnRevision:beforeHunt.creature.revision});
+ assert.equal(queued.state.wildlife.active.autoVersion,2);assert.equal((await tile(b)).creature.phase,'AVAILABLE');
  const build=await game(newest,{type:'UPGRADE_BUILDING',building:'FARM_1'});
  const due=Math.max(queued.state.wildlife.active.readyAtMs,...build.state.jobs.map(j=>j.endsAtMs));
  clock=align(due);

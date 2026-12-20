@@ -55,6 +55,17 @@ function env(values){for(const k of ['BTT_STAGE_ENABLED','BTT_STAGE_PROJECT','GC
  await assert.rejects(invoke('syncState',auth(),{uid:v}),err('INVALID_FIELDS'));
  await assert.rejects(invoke('gameAction',auth(),{x:'x'.repeat(33000)}),err('STAGE_REQUEST_TOO_LARGE'));
  console.log('PASS 74 real handlers with staged identities: separate players, server quote/transaction, receipt replay, stale revision and injected identity rejected');
+ // Stage clients cannot bypass real return by invoking old launch commands.
+ const staged=await invoke('syncState'),stateBefore=clone(docs.get('demoPlayers/'+u));
+ for(const type of ['START_WILD','START_WILD_AUTO']){
+  const legacy={type,x:531,y:531,slot:1,spawnRevision:0};
+  await assert.rejects(invoke('previewGameAction',auth(),{expectedRevision:staged.state.revision,action:legacy}),err('WILD_ROUND_TRIP_REQUIRED'));
+  await assert.rejects(invoke('gameAction',auth(),{operationId:randomUUID(),expectedRevision:staged.state.revision,action:legacy}),err('WILD_ROUND_TRIP_REQUIRED'));
+ }
+ assert.deepEqual(docs.get('demoPlayers/'+u),stateBefore);
+ const catalogue=await invoke('getCatalog');
+ assert.equal(catalogue.wildlife.automaticAction,'START_WILD_ROUND_TRIP');
+ console.log('PASS 86 isolated stage handlers reject legacy launch shortcut before writes, catalogue advertises the real round trip');
  await assert.rejects(api.internalScheduledMaintenance.runMaintenanceTick(),err('DEMO_ONLY'));
  await assert.rejects(api.internalCompensationAdmin.createCompensationDraft('operator','campaign',{}),err('DEMO_ONLY'));
  const tick=await api.internalStageOperations.runMaintenanceTick(1,1);assert.equal(tick.results.length,1);assert.equal(tick.results[0].status,'OK');

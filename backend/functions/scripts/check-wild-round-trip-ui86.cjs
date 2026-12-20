@@ -1,0 +1,16 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debug/java/com/zeekoltd/breakthethrones/';
+const ui=read(debug+'SharedAllianceActivity.kt'),timeline=read(main+'WorldFieldMission.kt'),report=read(debug+'MilitaryReportSnapshot.kt'),command=read(debug+'CorpsCommandSnapshot.kt');
+assert(ui.includes('showWildEncounter(tile);return')&&ui.includes('R.drawable.btt_art_monster')&&ui.includes('forceAction("START_WILD_ROUND_TRIP"'));
+assert(ui.includes('q.getLong("roundTripMs")')&&ui.includes('q.getJSONObject("reward")')&&ui.includes('tile.optJSONObject("activeTimeline")'));
+assert(ui.includes('!recalled && time<timeline.getLong("naturalWorkEnd")')&&ui.includes('forceAction("CANCEL_WILD"')&&ui.includes('wildJourneyDetail'));
+assert(ui.includes('it.getString("realm")!=realm || it.getInt("x")!=x || it.getInt("y")!=y'));
+assert(timeline.includes('worldLerp(returnOrigin(),from')&&timeline.includes('workEndsAtMs<arrivesAtMs'));
+assert(command.match(/CorpsKind\.WILDLIFE ->[^\n]+CorpsPhase\.RETURNING/));
+assert(report.includes('reportPoint(j,"from")==from')&&report.includes('returned==at')&&report.includes('status=="CANCELLED" && recall==work && delta==null'));
+assert(ui.includes('d.wildJourney?.let')&&ui.includes('journey.returned'));
+assert(read('app/src/debug/assets/btt/council.js').includes('START_WILD_ROUND_TRIP')&&read('app/src/main/assets/btt/strategy.js').includes('START_WILD_ROUND_TRIP'));
+assert(JSON.parse(read('backend/functions/package.json')).scripts['check:wild-round-trip'].startsWith('npm run check:city-agenda'));
+assert(read('.github/workflows/backend-local.yml').includes('npm run check:wild-round-trip')&&read('.github/workflows/android-offline-preview.yml').includes('*WorldFieldMissionTest'));
+console.log('PASS 86 Android source contracts: encounter card, authoritative quotes, scoped tile, exact recall animation, private report validation and CI coverage');
