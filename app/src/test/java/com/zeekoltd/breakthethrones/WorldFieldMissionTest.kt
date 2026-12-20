@@ -13,6 +13,21 @@ class WorldFieldMissionTest {
     private val back=7_000L
     private fun frontier()=WorldFieldMission("f",FieldMissionKind.FRONTIER,home,target,1,300,"INFANTRY",start,arrival,work,back,back)
 
+    @Test fun palaceOccupationPreservesMixedRanksAndReturnsOnServerTimeline(){
+        val ranks=ArmyRanks(120,80,100)
+        val m=WorldFieldMission("palace",FieldMissionKind.PALACE,home,target,1,300,"MIXED",start,arrival,work,back,back,ranks=ranks)
+        assertEquals(FieldMissionPhase.OUTBOUND,m.phase(start))
+        assertEquals(ranks,m.mark(start)!!.ranks)
+        assertEquals("PALACE",m.mark(arrival)!!.fieldKind)
+        assertEquals(FieldMissionPhase.WORKING,m.phase(arrival))
+        assertEquals(target,m.position(work-1))
+        assertEquals(FieldMissionPhase.RETURNING,m.phase(work))
+        assertEquals(home,m.mark(back-1)!!.to)
+        assertEquals(FieldMissionPhase.EXPIRED,m.phase(back))
+        assertNull(m.mark(back))
+        assertEquals(home,m.position(back))
+    }
+
     @Test fun frontierUsesOnlyAuthoritativeLegs(){
         val m=frontier()
         assertNull(m.mark(start-1))
