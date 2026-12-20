@@ -8,7 +8,7 @@ import {stationGarrison,replenishGarrison,releaseGarrison,garrisonView} from './
 import {supportAction,supportQuote,supportView,supportLinks,threatened,dispatchSupport,verifySupportPair,verifySupportReturn,boostSupportOutbound,boostSupportReturn,extendStation,beginSupportReturn,returnSupport,checkSupportRecord,checkSupportIndex,type SupportRecord,type SupportOutcome,type BattleKind} from './reinforcements';
 import {rallyGroupKey,rallyReturnKey,rallyGroupDeadline,rallyReturnDeadline,checkRallyDeadline,verifyRallyDeadline,retryRallyDeadline,RALLY_DEADLINE_BATCH} from './rallyDeadlines';
 import {marchDeadline,checkMarchDeadline,verifyMarchDeadline,checkMarchRetry,retryMarchDeadline,MARCH_DEADLINE_BATCH,type MarchDeadline} from './marchDeadlines';
-import {rallyAction,rallyQuote,rallyPersonalView,rallyView,checkRallyRecord,verifyRallyMember,verifyRallyDefender,targetBlockers,openRally,enrollRally,leaveRally,closeAssembly,departRally,settleRally,rallyTotals,boostRallyOutbound,boostRallyReturn,recallRally,returnRally,type RallyRecord} from './rallies';
+import {swapRallyCorps,swapRallyOptions,rallyAction,rallyQuote,rallyPersonalView,rallyView,checkRallyRecord,verifyRallyMember,verifyRallyDefender,targetBlockers,openRally,enrollRally,leaveRally,closeAssembly,departRally,settleRally,rallyTotals,boostRallyOutbound,boostRallyReturn,recallRally,returnRally,type RallyRecord} from './rallies';
 import {marchAction,marchQuote,launchMarch,finishMarch,verifyMarchPair,checkMarchRecord,marchView,cityDuty,dueMarches,returnMarch,boostCityOutbound,boostCityReturn,type MarchRecord} from './cityMarch';
 import {checkPact,checkDiplomacy,pactKey,pactLive,tradeLive,pactPhase,validatePairIndex,viewPact,parseDiplomacy,diplomacyOptions,transitionDiplomacy,diplomacyCounts,type DiplomacyContext} from './diplomacy';
 import {contestAction,checkContest,checkLock,lockFor,lockMatches,checkContestIndex,indexTransition,checkContestHistory,appendContestHistory,topology,openContestQuote,joinContestQuote,openContest,joinContest,resolveContest,contestView,type Contest,type ContestLock} from './landContests';
@@ -1819,6 +1819,7 @@ async function planRallyAction(tx:Transaction,uid:string,initial:State,a:Action,
   const boost=boostRallyReturn(state,a.item,now);state.revision=revision+1;assertPlayerIntegrity(state);
   return {state,writes:[rallyReturnWrite(uid,state)],view:{type:a.type,boost,rallyDuty:state.rallyDuty},other:null};
  }
+ let swap:ReturnType<typeof swapRallyCorps>|undefined;
  const member=await charterMembership(tx,uid);if(!member)throw Error('RALLY_NOT_MEMBER');
  const id=allianceIdentity(uid),read=await readRally(tx,member.tag),prior={...state.resources},writes:MarchWrite[]=[];let r=read.r,other:{uid:string,state:State}|null=null,boost:ReturnType<typeof boostRallyOutbound>|undefined;
  await verifyRallyHome(tx,uid,state);
@@ -1846,9 +1847,11 @@ async function planRallyAction(tx:Transaction,uid:string,initial:State,a:Action,
    const support=await closeDefensiveSupports(tx,r.targetUid,defender,r.id,'RALLY',now,now,0,0,true);writes.push(...support.writes);
    recallRally(r,players,defender,now);
    defender.revision++;assertPlayerIntegrity(defender);writes.push({ref:stateRef(r.targetUid),value:defender},...rallyWrites(r,players,uid),...rallyClosedWrites(r,players));
-  }else if(a.type==='JOIN_RALLY'){
+  }else if(a.type==='JOIN_RALLY'||a.type==='SWAP_RALLY_CORPS'){
+   if(a.type==='SWAP_RALLY_CORPS'&&(r.phase!=='ASSEMBLY'||now>=r.expiresAtMs))throw Error('RALLY_ASSEMBLY_CLOSED');
    const target=checkRallyTarget(state,await cityTarget(tx,uid,state,r.target,now),now,r.targetToken);if(target.uid!==r.targetUid)throw Error('MARCH_TARGET_CHANGED');
-   enrollRally(state,r,uid,id,membershipEpoch(member.member),a.slot as number,now);
+   if(a.type==='SWAP_RALLY_CORPS')swap=swapRallyCorps(state,r,uid,id,membershipEpoch(member.member),a.slot as number,now);
+   else enrollRally(state,r,uid,id,membershipEpoch(member.member),a.slot as number,now);
   }else if(a.type==='LEAVE_RALLY'){leaveRally(state,r,id,now);}
   else{
    if(id!==r.captain||!['LEADER','OFFICER'].includes(member.member.role))throw Error('RALLY_STAFF_REQUIRED');
@@ -1865,7 +1868,7 @@ async function planRallyAction(tx:Transaction,uid:string,initial:State,a:Action,
  }
  recordTreasury(state,prior,op,a.type,r.id,Math.max(now,state.production.atMs));
  state.revision=revision+1;assertPlayerIntegrity(state);checkRallyRecord(r,r.tag);writes.push({ref:read.ref,value:r},rallyGroupWrite(r));
- return {state,writes,view:{type:a.type,rally:rallyView(r,id,now),...(boost?{boost}:{})},other};
+ return {state,writes,view:{type:a.type,rally:rallyView(r,id,now),...(swap?{swap}:{}),...(boost?{boost}:{})},other};
 }
 // v0.5.61 duties lacked a private queue. Repair once on a real authenticated sync,
 // after checking the canonical state and ownership. New duties already carry the marker.
@@ -1910,9 +1913,14 @@ export const getAllianceRally=playerCall('getAllianceRally',async request=>{
  try{return await scopedTransaction(uid,async tx=>{
   const doc=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(doc))throw Error('RALLY_SYNC_REQUIRED');
   const now=Date.now(),old=readPlayer(doc,now),s=settle(old,now),member=await charterMembership(tx,uid),id=allianceIdentity(uid),r=member?(await readRally(tx,member.tag)).r:null;
-  const target=r&&r.phase==='ASSEMBLY'&&!r.entries[id]?await cityTarget(tx,uid,s,r.target,now):null;
+  const target=r&&r.phase==='ASSEMBLY'?await cityTarget(tx,uid,s,r.target,now):null;
   const joinOptions=r&&r.phase==='ASSEMBLY'&&!r.entries[id]?[1,2,3].map(slot=>{const q=rallyQuote(s,r.target,slot,now,r),b=[...q.blockers,...targetBlockers(s,target?.state??null,now,target?.protected??false)];if(!target||target.token!==r.targetToken||target.uid!==r.targetUid)b.push('MARCH_TARGET_CHANGED');return {...q,eligible:b.length===0,blockers:[...new Set(b)]};}):[];
-  return {serverTimeMs:now,playerRevision:old.revision,rally:rallyView(r,id,now),personal:rallyPersonalView(s,now),joinOptions};
+  const swapOptions=r&&member&&r.phase==='ASSEMBLY'&&r.entries[id]?swapRallyOptions(s,r,uid,id,membershipEpoch(member.member),now).map(q=>{
+   const blockers=[...new Set([...q.blockers,...targetBlockers(s,target?.state??null,now,target?.protected??false)])];
+   if(!target||target.token!==r.targetToken||target.uid!==r.targetUid)blockers.push('MARCH_TARGET_CHANGED');
+   return {...q,eligible:blockers.length===0,blockers};
+  }):[];
+  return {serverTimeMs:now,playerRevision:old.revision,rally:rallyView(r,id,now),personal:rallyPersonalView(s,now),joinOptions,swapOptions};
  });}catch(e){return rethrow(e);}
 });
 

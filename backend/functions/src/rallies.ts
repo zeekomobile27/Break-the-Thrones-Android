@@ -12,7 +12,7 @@ import {formationSummary,getFormation,formationCapacity} from './formations';
 import {marchSlotBusy,marchDuration,MARCH_RULES} from './cityMarch';
 import {scoreBreakdown,corpsTerms,type WarUnits} from './warProperties';
 export const RALLY_RULES={castle:8,minMembers:2,assemblyMs:10*60000,minAssemblyMs:2*60000,maxMembers:5,defensePercent:160,maxCapacity:30000,historyLimit:24} as const;
-export const RALLY_ACTIONS=['OPEN_RALLY','JOIN_RALLY','LEAVE_RALLY','CANCEL_RALLY','LAUNCH_RALLY','RECALL_RALLY','BOOST_RALLY_MARCH'] as const;
+export const RALLY_ACTIONS=['OPEN_RALLY','SWAP_RALLY_CORPS','JOIN_RALLY','LEAVE_RALLY','CANCEL_RALLY','LAUNCH_RALLY','RECALL_RALLY','BOOST_RALLY_MARCH'] as const;
 export const rallyAction=(v:unknown)=>RALLY_ACTIONS.includes(v as typeof RALLY_ACTIONS[number]);
 type Units=WarUnits;
 type Outcome='VICTORY'|'DEFEAT'|'CANCELLED'|'LEFT'|'EXPIRED'|'RECALLED';
@@ -36,9 +36,12 @@ export const rallyAway=(s:State)=>unitCount(s.rallyDuty?.units??{});
 export const rallyBusy=(s:State,slot:number,hero:number)=>!!s.rallyDuty&&(slot>0&&s.rallyDuty.slot===slot||hero>0&&s.rallyDuty.hero===hero);
 export const rallyLimits=(s:State)=>({maxMembers:Math.min(5,3+Number(s.buildings.CASTLE>=15)+Number(s.buildings.CASTLE>=22)),capacity:Math.min(RALLY_RULES.maxCapacity,formationCapacity(s)*(s.buildings.CASTLE>=22?4:3))});
 export const rallyTotals=(r:RallyRecord)=>Object.values(r.entries).reduce((a,e)=>({units:a.units+e.count,score:a.score+e.score,members:a.members+1}),{units:0,score:0,members:0});
-export function rallyQuote(s:State,target:Point,slot:number,now:number,r:RallyRecord|null){
+export function rallyQuote(s:State,target:Point,slot:number,now:number,r:RallyRecord|null,previousCount?:number){
  const f=formationSummary(s,slot),terms=corpsTerms(s,slot,now),dist=s.home?distance(s.home,target):999;
- const cost:Resources={wheat:150+f.count+dist*5,iron:60+Math.ceil(f.count/4),gold:35},blockers:string[]=[];
+ // Reuse the already paid mobilization cost. Shrinking never refunds supplies.
+ const cost:Resources=previousCount!==undefined?
+  {wheat:Math.max(0,f.count-previousCount),iron:Math.max(0,Math.ceil(f.count/4)-Math.ceil(previousCount/4)),gold:0}:
+  {wheat:150+f.count+dist*5,iron:60+Math.ceil(f.count/4),gold:35},blockers:string[]=[];
  if(!s.home||dist===0||dist>MARCH_RULES.range)blockers.push('RALLY_RANGE');
  if(s.buildings.CASTLE<RALLY_RULES.castle)blockers.push('RALLY_CASTLE_REQUIRED');
  if(s.cityMarch||s.rallyDuty||s.supportDuty)blockers.push('RALLY_PARTY_BUSY');
@@ -49,7 +52,10 @@ export function rallyQuote(s:State,target:Point,slot:number,now:number,r:RallyRe
  if(r&&(r.phase!=='ASSEMBLY'||now>=r.expiresAtMs))blockers.push('RALLY_ASSEMBLY_CLOSED');
  if(r&&(rallyTotals(r).members>=r.maxMembers||rallyTotals(r).units+f.count>r.capacity))blockers.push('RALLY_CAPACITY');
  if((['wheat','iron','gold'] as const).some(k=>s.resources[k]<cost[k]))blockers.push('INSUFFICIENT_RESOURCES');
- return {slot,hero:f.hero,count:f.count,score:terms.attackScore,speed:terms.speed,durationMs:terms.speed?rallyTravel(s.home??target,target,terms.speed):0,cost,distance:dist,eligible:!blockers.length,blockers};
+ const durationMs=terms.speed?rallyTravel(s.home??target,target,terms.speed):0;
+ const groupMs=Math.max(durationMs,r?assemblyPlan(r,now).durationMs:0);
+ const room=r?r.capacity-rallyTotals(r).units:rallyLimits(s).capacity;
+ return {slot,hero:f.hero,count:f.count,score:terms.attackScore,speed:terms.speed,durationMs,groupMs,roomAfter:room-f.count,cost,distance:dist,eligible:!blockers.length,blockers};
 }
 export function targetBlockers(captain:State,target:State|null,now:number,protectedRelation:boolean){
  const b:string[]=[];
@@ -64,8 +70,8 @@ export function targetBlockers(captain:State,target:State|null,now:number,protec
  return b;
 }
 function reserve(s:State,units:Units){for(const [k,n] of Object.entries(units)){if(!s.troops[k]||s.troops[k].available<n)fail('RESERVATION_INTEGRITY');s.troops[k].available-=n;}}
-export function enrollRally(s:State,r:RallyRecord,user:string,identity:string,epoch:string,slot:number,now:number){
- const q=rallyQuote(s,r.target,slot,now,r);if(!q.eligible)throw Error(q.blockers[0]);
+export function enrollRally(s:State,r:RallyRecord,user:string,identity:string,epoch:string,slot:number,now:number,previousCount?:number){
+ const q=rallyQuote(s,r.target,slot,now,r,previousCount);if(!q.eligible)throw Error(q.blockers[0]);
  if(Object.hasOwn(r.entries,identity)||s.rallyReports?.some(x=>x.id===r.id))fail('ALREADY_JOINED');
  const units={...getFormation(s,slot).units};reserve(s,units);for(const k of ['wheat','iron','gold'] as const)s.resources[k]-=q.cost[k];
  const profile=profileFor(corpsTerms(s,slot,now,units,q.hero),'ATTACK');const home=xy(s.home!);r.entries[identity]={profile,uid:user,identity,epoch,home,slot,hero:q.hero,count:q.count,score:q.score,speed:q.speed,joinedAtMs:now};r.revision++;
@@ -85,7 +91,7 @@ export function verifyRallyMember(s:State,r:RallyRecord,e:RallyEntry){
 export function departRally(r:RallyRecord,players:Map<string,State>,d:State,now:number){
  if(r.phase!=='ASSEMBLY'||now<r.openedAtMs+RALLY_RULES.minAssemblyMs||now>=r.expiresAtMs||rallyTotals(r).members<RALLY_RULES.minMembers)fail('LAUNCH_NOT_READY');
  for(const [id,e] of Object.entries(r.entries))verifyRallyMember(players.get(id)!,r,e);
- const duration=Math.max(...Object.values(r.entries).map(e=>rallyTravel(e.home,r.target,e.speed)));
+ const duration=assemblyPlan(r,now).durationMs;
  r.phase='MARCHING';r.lootVersion=1;r.departAtMs=now;r.arriveAtMs=now+duration;r.revision++;
  for(const s of players.values()){s.rallyDuty!.departAtMs=now;s.rallyDuty!.arriveAtMs=r.arriveAtMs;s.rallyDuty!.deadlineVersion=1;s.rallyDuty!.lootVersion=1;}
  const guard=reserveDefense(d),terms=corpsTerms(d,guard.slot,now,guard.units,guard.hero),score=Math.floor(terms.defenseScore*RALLY_RULES.defensePercent/100);
@@ -200,4 +206,41 @@ export function rallyPersonalView(s:State,now:number){
  }
  return {active:t?{...t,speedups,movement,phase:t.returnAtMs!==null?'RETURNING':t.departAtMs===null?'ASSEMBLY':now<t.arriveAtMs!?'MARCHING':'READY'}:null,reports:s.rallyReports??[],cooldownUntilMs:s.rallyCooldownUntilMs??0};
 }
-export function rallyView(r:RallyRecord|null,id:string,now:number){if(!r)return null;const {targetUid,targetToken,defenseProfile,entries,...publicFields}=r;return {...publicFields,defenseScore:r.phase==='CLOSED'&&(r.outcome==='VICTORY'||r.outcome==='DEFEAT')?r.defenseScore!+(r.reinforcementScore??0):null,...rallyTotals(r),mine:Object.hasOwn(entries,id),captainMe:r.captain===id,canRecall:r.phase==='MARCHING'&&r.captain===id&&now<r.arriveAtMs!,canLaunch:r.phase==='ASSEMBLY'&&r.captain===id&&now>=r.openedAtMs+RALLY_RULES.minAssemblyMs&&now<r.expiresAtMs&&rallyTotals(r).members>=RALLY_RULES.minMembers,entries:Object.values(entries).map(({uid,epoch,...e})=>e)};}
+export function rallyView(r:RallyRecord|null,id:string,now:number){if(!r)return null;const {targetUid,targetToken,defenseProfile,entries,...publicFields}=r;return {...publicFields,...(r.phase==='ASSEMBLY'?{assembly:assemblyPlan(r,now)}:{}),defenseScore:r.phase==='CLOSED'&&(r.outcome==='VICTORY'||r.outcome==='DEFEAT')?r.defenseScore!+(r.reinforcementScore??0):null,...rallyTotals(r),mine:Object.hasOwn(entries,id),captainMe:r.captain===id,canRecall:r.phase==='MARCHING'&&r.captain===id&&now<r.arriveAtMs!,canLaunch:r.phase==='ASSEMBLY'&&r.captain===id&&now>=r.openedAtMs+RALLY_RULES.minAssemblyMs&&now<r.expiresAtMs&&rallyTotals(r).members>=RALLY_RULES.minMembers,entries:Object.values(entries).map(({uid,epoch,...e})=>e)};}
+// Timings use the longest route, identical to departRally. No defender data enters this projection.
+export function assemblyPlan(r:RallyRecord,now:number){
+ const routes=Object.values(r.entries).map(e=>rallyTravel(e.home,r.target,e.speed));
+ const total=rallyTotals(r),durationMs=Math.max(0,...routes);
+ const launchAtMs=Math.max(now,r.openedAtMs+RALLY_RULES.minAssemblyMs);
+ return {durationMs,launchAtMs,firstArrivalMs:launchAtMs+durationMs,
+  missing:Math.max(0,RALLY_RULES.minMembers-total.members),freeMembers:r.maxMembers-total.members,
+  freeUnits:r.capacity-total.units,windowOpen:launchAtMs<r.expiresAtMs};
+}
+
+function detachForSwap(s:State,r:RallyRecord,user:string,id:string,epoch:string,now:number){
+ if(r.phase!=='ASSEMBLY'||now>=r.expiresAtMs)fail('ASSEMBLY_CLOSED');
+ const e=r.entries[id];
+ if(!e||e.uid!==user||e.identity!==id||e.epoch!==epoch)fail('MEMBERSHIP_CHANGED');
+ const duty=verifyRallyMember(s,r,e);
+ if(Object.keys(duty.wounded).length||duty.departAtMs!==null)fail('PAIR_INTEGRITY');
+ release(s,duty);
+ delete r.entries[id];
+ return e;
+}
+
+// Run on transaction-local drafts only. A failed enrollment never writes either document.
+export function swapRallyCorps(s:State,r:RallyRecord,user:string,id:string,epoch:string,slot:number,now:number){
+ const old=detachForSwap(s,r,user,id,epoch,now);
+ if(old.slot===slot)fail('SAME_CORPS');
+ const q=enrollRally(s,r,user,id,epoch,slot,now,old.count);
+ r.entries[id].joinedAtMs=old.joinedAtMs;
+ s.rallyDuty!.joinedAtMs=old.joinedAtMs;
+ return {previousSlot:old.slot,previousCount:old.count,slot,count:q.count,cost:q.cost};
+}
+
+export function swapRallyOptions(source:State,record:RallyRecord,user:string,id:string,epoch:string,now:number){
+ if(record.phase!=='ASSEMBLY'||now>=record.expiresAtMs||!record.entries[id])return [];
+ const s=structuredClone(source),r=structuredClone(record);
+ const old=detachForSwap(s,r,user,id,epoch,now);
+ return [1,2,3].filter(slot=>slot!==old.slot).map(slot=>rallyQuote(s,r.target,slot,now,r,old.count));
+}
