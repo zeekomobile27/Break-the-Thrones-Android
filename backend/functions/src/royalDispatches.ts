@@ -1,10 +1,11 @@
 import type {CompensationReceipt} from './compensations';
 import {createHash} from 'node:crypto';
 import type {State,Resources} from './engine';
+import {militaryReportRows,militaryReportRef,type MilitaryReport} from './militaryReports';
 
 export const MAIL_LIMIT=120;
 export type MailStatus='UNREAD'|'READ'|'ARCHIVED';
-export type Dispatch={id:string;category:'WORK'|'BATTLE'|'RALLY'|'SUPPORT'|'WILDLIFE'|'TRADE'|'CARAVAN'|'COMPENSATION';kind:string;target:string;atMs:number;x:number|null;y:number|null;units:number|null;wounded:number|null;resourceChange:Resources|null};
+export type Dispatch={id:string;category:'WORK'|'BATTLE'|'RALLY'|'SUPPORT'|'WILDLIFE'|'TRADE'|'CARAVAN'|'COMPENSATION'|'FIELD';kind:string;target:string;atMs:number;x:number|null;y:number|null;units:number|null;wounded:number|null;resourceChange:Resources|null;military?:MilitaryReport};
 export type Mailbox={version:1;revision:number;marks:Partial<Record<string,Exclude<MailStatus,'UNREAD'>>>};
 const fail=():never=>{throw Error('MAIL_INTEGRITY');};
 const idValid=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -21,20 +22,30 @@ export function checkMailbox(raw:unknown):Mailbox{
 // No client-authored text, sender, attachment, coordinates, or report contents are accepted.
 export function dispatches(uid:string,s:State,now:number,compensations:CompensationReceipt[]=[]):Dispatch[]{
  const rows:Dispatch[]=[],seen=new Set<string>();
- function add(category:Dispatch['category'],source:string,kind:string,target:string,atMs:number,point?:{x:number;y:number},units?:number,wounded?:number,resourceChange?:Resources){
+ const reports=militaryReportRows(s),byRef=new Map(reports.map(r=>[r.ref,r]));
+ function add(category:Dispatch['category'],source:string,kind:string,target:string,atMs:number,point?:{x:number;y:number},units?:number,wounded?:number,resourceChange?:Resources,military?:MilitaryReport){
   if(!token(source)||!token(kind)||!token(target)||!integer(atMs)||point&&(!integer(point.x)||!integer(point.y)||point.x>999||point.y>999)||units!==undefined&&!integer(units)||wounded!==undefined&&!integer(wounded))return fail();
   if(resourceChange&&(!['wheat','iron','gold'].every(k=>Number.isSafeInteger(resourceChange[k as keyof Resources])&&Math.abs(resourceChange[k as keyof Resources])<=1_000_000_000_000)))return fail();
   if(atMs>now)return;
   const id=createHash('sha256').update(JSON.stringify(['dispatch-v1',uid,category,source,kind,target,atMs])).digest('hex');
   if(seen.has(id))return;seen.add(id);
-  rows.push({id,category,kind,target,atMs,x:point?.x??null,y:point?.y??null,units:units??null,wounded:wounded??null,resourceChange:resourceChange??null});
+  rows.push({id,category,kind,target,atMs,x:point?.x??null,y:point?.y??null,units:units??null,wounded:wounded??null,resourceChange:resourceChange??null,...(military?{military}:{})});
  }
  const loot=(r:Resources|undefined,loss:boolean)=>r?{wheat:r.wheat?(loss?-r.wheat:r.wheat):0,iron:r.iron?(loss?-r.iron:r.iron):0,gold:r.gold?(loss?-r.gold:r.gold):0}:undefined;
- for(const j of s.completionLog)add('WORK',j.id,j.kind,j.target,j.atMs,undefined,undefined,undefined,s.treasuryLedger?.find(e=>e.id===j.id&&e.kind==='COMPLETE_'+j.kind&&e.atMs===j.atMs)?.delta);
- for(const r of s.cityReports??[])add('BATTLE',r.id,r.outcome,r.role,r.atMs,r.to,r.units,r.wounded,loot(r.loot?.resources,r.role==='DEFENDER'));
- for(const r of s.rallyReports??[])add('RALLY',r.id,r.outcome,r.role,r.atMs,r.target,r.units,r.wounded,loot(r.loot?.resources,r.role==='DEFENDER'));
- for(const r of s.supportReports??[])add('SUPPORT',r.id,r.outcome,r.kind,r.atMs,r.to,r.count,r.wounded);
- for(const r of s.wildlife?.history??[])add('WILDLIFE',r.id,r.status,String(r.level),r.atMs,r,undefined,undefined,r.reward);
+ // Preserve the original dispatch IDs and status marks. Enrich rather than duplicate
+ // completed mission mail already represented by a city work receipt.
+ for(const j of s.completionLog){
+  const m=j.kind==='FRONTIER'?byRef.get(militaryReportRef('FRONTIER',j.id,j.atMs)):
+   j.kind==='BANNER_TRIAL'?byRef.get(militaryReportRef('TRIAL',j.id,j.atMs)):
+   j.kind==='ROYAL_JOURNEY'?reports.find(r=>r.kind==='JOURNEY'&&r.detail===j.target&&r.atMs===j.atMs):undefined;
+  add('WORK',j.id,j.kind,j.target,j.atMs,undefined,undefined,undefined,s.treasuryLedger?.find(e=>e.id===j.id&&e.kind==='COMPLETE_'+j.kind&&e.atMs===j.atMs)?.delta,m);
+ }
+ for(const r of s.cityReports??[])add('BATTLE',r.id,r.outcome,r.role,r.atMs,r.to,r.units,r.wounded,loot(r.loot?.resources,r.role==='DEFENDER'),byRef.get(militaryReportRef('CITY',r.id,r.atMs,r.role==='DEFENDER'?'DEFENDER':'OWN')));
+ for(const r of s.rallyReports??[])add('RALLY',r.id,r.outcome,r.role,r.atMs,r.target,r.units,r.wounded,loot(r.loot?.resources,r.role==='DEFENDER'),byRef.get(militaryReportRef('RALLY',r.id,r.atMs,r.role==='DEFENDER'?'DEFENDER':'OWN')));
+ for(const r of s.supportReports??[])add('SUPPORT',r.id,r.outcome,r.kind,r.atMs,r.to,r.count,r.wounded,undefined,byRef.get(militaryReportRef('SUPPORT',r.id,r.atMs)));
+ for(const r of s.wildlife?.history??[])add('WILDLIFE',r.id,r.status,String(r.level),r.atMs,r,undefined,undefined,r.reward,byRef.get(militaryReportRef('WILDLIFE',r.id,r.atMs)));
+ // Canceled field missions have no completion log; add exactly one informational receipt.
+ for(const r of reports)if((r.kind==='FRONTIER'||r.kind==='TRIAL')&&r.status==='CANCELLED')add('FIELD',r.id,r.status,r.kind,r.atMs,undefined,undefined,r.wounded??undefined,undefined,r);
  for(const r of s.exchange?.history??[])add('TRADE',r.id,r.status,r.give,r.atMs);
  // Completed expeditions already have a work receipt. Only canceled caravans need another entry.
  for(const r of s.expeditionHistory??[])if(r.status==='CANCELLED')add('CARAVAN',r.id,r.status,r.resource,r.atMs,r);
