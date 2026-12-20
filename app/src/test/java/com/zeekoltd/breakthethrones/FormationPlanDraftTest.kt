@@ -14,6 +14,13 @@ class FormationPlanDraftTest {
         assertTrue(result.valid);assertEquals(200L,result.total)
         assertTrue(draft.check(0,mapOf(inf to "0",cav to "0")).valid)
     }
+    @Test fun garrisonRequiresCommanderAndMinimumWithoutChangingOrdinaryPresets(){
+        assertTrue(draft.check(1,mapOf(inf to "100")).canStation(1,100))
+        assertFalse(draft.check(1,mapOf(inf to "99")).canStation(1,100))
+        assertFalse(draft.check(0,mapOf(inf to "100")).canStation(0,100))
+        assertFalse(draft.check(3,mapOf(inf to "100")).canStation(3,100))
+        assertFalse(draft.check(1,mapOf(inf to "151")).canStation(1,100))
+    }
     @Test fun staleStockAndCapacityNeverSilentlyClamped(){
         val excess=draft.check(2,mapOf(inf to "151",cav to "50"))
         assertFalse(excess.valid);assertEquals(setOf(inf),excess.invalidKeys);assertTrue(excess.capacityExceeded)
