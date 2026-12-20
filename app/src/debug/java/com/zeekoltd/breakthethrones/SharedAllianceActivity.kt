@@ -1539,6 +1539,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     line(history,t("نهاية المواجهة","Encounter ends")+" • "+utc(journey.workEnd))
                 }else line(history,t("الاستدعاء","Recall")+" • "+utc(journey.recalled))
                 line(history,t("العودة إلى القلعة","Return to castle")+" • "+utc(journey.returned),true)
+                if(journey.outboundBoostCount+journey.returnBoostCount>0)line(history,t("تسريعات الذهاب / العودة","Outbound / return boosts")+" • "+journey.outboundBoostCount+" / "+journey.returnBoostCount)
             }
             d.from?.let{line(stack,t("نقطة الانطلاق المسجلة","Recorded origin")+" • "+coordinateText(it.x.toInt(),it.y.toInt()))}
             if(r.kind==CorpsKind.SUPPORT && r.detail!=null)line(stack,t("نوع التعزيز","Support type")+" • "+dispatchKind(r.detail))
@@ -3500,10 +3501,12 @@ class SharedAllianceActivity : AppCompatActivity() {
         "JOIN_LAND_CONTEST"->t("المشاركة في المنافسة","Join land contest")
         "RESOLVE_LAND_CONTEST"->t("اعتماد نتيجة المنافسة","Settle land contest")
         "START_WILD", "START_WILD_AUTO", "START_WILD_ROUND_TRIP"->t("بدء مواجهة البرية","Start wilderness encounter")
+        "BOOST_WILD_MARCH"->t("تسريع مسيرة البرية","Accelerate wilderness march")
         "FINISH_WILD"->t("إتمام المواجهة واستلام المكافأة","Complete encounter and receive reward")
         else->t("إلغاء المواجهة","Cancel encounter")
     }
     private fun fieldReason(code:String)=when(code){
+        "WILD_BOOST_PHASE"->t("تغيرت مرحلة المسيرة؛ حدّث الموقع","March phase changed; refresh the site")
         "CONTEST_PACT_ACTIVE"->t("تمنع المعاهدة السارية المنافسة على أرض الشريك","An active pact protects partner territory")
         "LAND_CONTEST_LOCKED"->t("الأراضي مقفلة حتى اعتماد نتيجة المنافسة","Territory is locked until the contest settles")
         "LAND_DEVELOP_PARCEL_REQUIRED"->t("يتطلب قطعة غير الراية ضمن تحالف ذي راية","Requires a non-banner parcel in a banner alliance")
@@ -3596,6 +3599,16 @@ class SharedAllianceActivity : AppCompatActivity() {
                 if(!recalled){line(m,t("الوصول إلى الهدف","Target arrival")+" • "+utc(arrival));line(m,t("نهاية المواجهة","Encounter ends")+" • "+utc(workEnd))}
                 line(m,t("الوصول إلى القلعة","Return to castle")+" • "+utc(finish))
                 line(m,if(recalled)t("استدعاء مؤكد • لا مكافأة ولا استرداد للمؤونة","Recall confirmed • no reward or supply refund")else t("تُضاف المكافأة بعد العودة المعتمدة فقط","Rewards credited only after confirmed return"))
+                tile.optJSONObject("activeSpeedups")?.let{speedups->
+                    val leg=speedups.getString("phase")
+                    val current=when{time>=finish->"";time>=workEnd->"RETURN";time<arrival->"OUTBOUND";else->""}
+                    if(leg==current && current.isNotEmpty())for(q in objects(speedups,"options")){
+                        val item=q.getString("item")
+                        val title=t("تسريع المسيرة","Accelerate march")+" • "+itemName(item)
+                        line(m,itemName(item)+" × "+q.getInt("count")+" • "+t("الوقت الموفر","Time saved")+" "+duration(q.getLong("savedMs")))
+                        button(m,title){dialog.dismiss();quote(forceAction("BOOST_WILD_MARCH","x" to x,"y" to y,"jobId" to active.getString("id"),"phase" to leg,"item" to item),title)}
+                    }
+                }
                 button(m,t("استدعاء الفيلق","Recall corps"),!recalled && time<timeline.getLong("naturalWorkEnd")){
                     dialog.dismiss();quote(forceAction("CANCEL_WILD","x" to x,"y" to y,"jobId" to active.getString("id")),t("استدعاء الفيلق","Recall corps"))
                 }

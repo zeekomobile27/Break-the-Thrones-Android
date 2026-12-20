@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Same strict read model used by the command archive and the private mailbox. */
-internal data class WildJourneyDossier(val slot:Int,val hero:Int,val start:Long,val arrival:Long,val workEnd:Long,val returned:Long,val recalled:Long?)
+internal data class WildJourneyDossier(val slot:Int,val hero:Int,val start:Long,val arrival:Long,val workEnd:Long,val returned:Long,val recalled:Long?,val outboundBoostCount:Int=0,val returnBoostCount:Int=0)
 internal data class MilitaryDossier(
     val ref:String,val realm:String?,val from:WorldPoint?,val resourceDelta:Map<String,Long>?,
     val overflow:Map<String,Long>?,val cargoCapacity:Long?,val breakdown:JSONObject?,val fortWear:JSONObject?,val match:JSONObject?,val wildJourney:WildJourneyDossier?=null
@@ -90,14 +90,29 @@ internal fun parseMilitaryReport(o:JSONObject,observedAt:Long):CorpsReport{
         val wild=if(o.has("wildJourney")){
             require(kind==CorpsKind.WILDLIFE && from!=null && target!=null && count!=null && count>0L && wounded==0L)
             val j=o.getJSONObject("wildJourney")
-            require(j.length()==10 && reportPoint(j,"from")==from && reportNumber(j,"unitCount")==count && reportNumber(j,"score")==legacyScore("ownScore"))
+            require(j.length()==10+(if(j.has("outboundBoosts"))1 else 0)+(if(j.has("returnBoosts"))1 else 0) && reportPoint(j,"from")==from && reportNumber(j,"unitCount")==count && reportNumber(j,"score")==legacyScore("ownScore"))
             val slot=reportNumber(j,"slot",1,3).toInt();val hero=reportNumber(j,"hero",1,10).toInt()
             val start=reportNumber(j,"startedAtMs");val arrival=reportNumber(j,"arrivesAtMs");val work=reportNumber(j,"workEndsAtMs");val returned=reportNumber(j,"returnsAtMs")
             val recall=reportNullable(j,"recalledAtMs")
             require(start<arrival && work>=start && returned>work && returned==at)
             if(recall==null)require(status=="COMPLETE" && work>arrival && delta!=null && overflow!=null)
             else require(status=="CANCELLED" && recall==work && delta==null && overflow==null)
-            WildJourneyDossier(slot,hero,start,arrival,work,returned,recall)
+            fun trail(key:String,legStart:Long,legEnd:Long,latest:Long):Int {
+                if(!j.has(key))return 0
+                val a=j.getJSONArray(key);require(a.length() in 1..5)
+                var last=legStart
+                var previousEnd=Long.MAX_VALUE
+                for(i in 0 until a.length()){
+                    val step=a.getJSONObject(i);require(step.length()==3 && step.getString("item") in setOf("SPEED_5M","SPEED_15M"))
+                    val atMs=reportNumber(step,"atMs");val end=reportNumber(step,"endsAtMs")
+                    require(atMs>=last && atMs<=latest && atMs<end && end<previousEnd)
+                    last=atMs;previousEnd=end
+                }
+                require(previousEnd==legEnd)
+                return a.length()
+            }
+            WildJourneyDossier(slot,hero,start,arrival,work,returned,recall,
+                trail("outboundBoosts",start,arrival,minOf(arrival,work)),trail("returnBoosts",work,returned,returned))
         }else null
         MilitaryDossier(ref,realm,from,delta,overflow,cargo,reportBreakdown(o),reportWear(o),reportMatch(o),wild)
     }

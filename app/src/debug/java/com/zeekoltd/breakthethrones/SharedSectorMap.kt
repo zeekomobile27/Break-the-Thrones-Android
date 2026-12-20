@@ -108,17 +108,25 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
             }
             (0 until a.length()).map { i->
                 val v=a.getJSONObject(i)
-                require(v.length()==12 && v.has("arrivesAtMs") && v.has("returnAtMs"))
-                fun integer(key:String):Long{
-                    val raw=v.get(key);require(raw is Number)
+                require(v.length()==12+(if(v.has("motion"))1 else 0) && v.has("arrivesAtMs") && v.has("returnAtMs"))
+                fun integer(key:String,o:JSONObject=v):Long{
+                    val raw=o.get(key);require(raw is Number)
                     val n=raw.toDouble();require(n in 0.0..9_007_199_254_740_991.0 && n==raw.toLong().toDouble())
                     return raw.toLong()
                 }
                 fun optionalTime(key:String)=if(v.isNull(key))null else integer(key)
                 val slot=integer("slot");require(slot in 1L..3L)
+                val motion=if(v.has("motion")){
+                    val m=v.getJSONObject("motion");require(m.length()==5)
+                    fun ppm(key:String)=integer(key,m).also{require(it<=1000000L)}.toInt()
+                    FieldMotion(integer("outboundAnchorMs",m),ppm("outboundProgressPpm"),integer("returnAnchorMs",m),ppm("returnProgressPpm"),ppm("turnPpm")).also{
+                        val now=json.getLong("serverTimeMs")
+                        require(it.outboundAnchorMs<=now && (it.returnAnchorMs==integer("workEndsAtMs") || it.returnAnchorMs<=now))
+                    }
+                }else null
                 WorldFieldMission(v.getString("id"),FieldMissionKind.valueOf(v.getString("kind")),point(v.getJSONObject("from")),
                     point(v.getJSONObject("target")),slot.toInt(),integer("unitCount"),v.getString("troopKind"),
-                    integer("startsAtMs"),optionalTime("arrivesAtMs"),integer("workEndsAtMs"),optionalTime("returnAtMs"),integer("visibleUntilMs"))
+                    integer("startsAtMs"),optionalTime("arrivesAtMs"),integer("workEndsAtMs"),optionalTime("returnAtMs"),integer("visibleUntilMs"),motion)
             }.also { missions->
                 require(missions.all{it.from==home && it.startsAtMs<=json.getLong("serverTimeMs")})
                 require(missions.map{it.id}.distinct().size==missions.size && missions.map{it.kind}.distinct().size==missions.size && missions.map{it.slot}.distinct().size==missions.size)
