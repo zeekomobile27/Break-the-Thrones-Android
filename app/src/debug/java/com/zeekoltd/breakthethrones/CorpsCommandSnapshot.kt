@@ -16,7 +16,8 @@ internal data class CorpsSlot(val slot:Int,val editLocked:Boolean,val kind:Corps
 internal data class CorpsReport(
     val id:String,val kind:CorpsKind,val atMs:Long,val status:String,val defender:Boolean,
     val unitCount:Long?,val wounded:Long?,val target:WorldPoint?,val region:Int?,val detail:String?,
-    val ownScore:Long?=null,val opponentScore:Long?=null,val groupScore:Long?=null
+    val ownScore:Long?=null,val opponentScore:Long?=null,val groupScore:Long?=null,
+    val dossier:MilitaryDossier?=null
 )
 internal class CorpsCommandSnapshot(board:JSONObject,serverMs:Long){
     private val raw=board.getJSONObject("command")
@@ -89,17 +90,7 @@ internal class CorpsCommandSnapshot(board:JSONObject,serverMs:Long){
         require(heroSlot==null || heroSlot in 1..3)
         CorpsSlot(slot,locked,kind,heroSlot)
     }
-    val reports:List<CorpsReport> = rows("reports",24).map{o->
-        val status=string(o,"status",40);require(Regex("[A-Z_]+").matches(status))
-        val at=integer(o,"atMs");require(at<=observedAt)
-        val count=nullable(o,"unitCount");val wounded=nullable(o,"wounded")
-        require(count==null || wounded==null || wounded<=count)
-        CorpsReport(string(o,"id"),CorpsKind.valueOf(string(o,"kind")),at,status,role(o),count,wounded,
-            point(o,"target",true),nullable(o,"region",15)?.toInt(),nullableString(o,"detail"),
-            if(o.has("ownScore"))nullable(o,"ownScore")else null,
-            if(o.has("opponentScore"))nullable(o,"opponentScore")else null,
-            if(o.has("groupScore"))nullable(o,"groupScore")else null)
-    }
+    val reports:List<CorpsReport> = rows("reports",24).map{parseMilitaryReport(it,observedAt)}
     init{
         require(integer(raw,"schema")==1L && observedAt==serverMs)
         val active=duties.filter{it.slot>0}

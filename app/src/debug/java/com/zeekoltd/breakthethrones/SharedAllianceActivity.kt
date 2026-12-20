@@ -72,6 +72,10 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var mailSection = 0
     private var mailPage = 0
     private var mailFilter = 0
+    private var mailMilitaryOnly=false
+    private var mailSelectedRef:String?=null
+    private var commandReportFilter=0
+    private var commandReportPage=0
     private var greetedTerm: String? = null
     private var royalNoticeLabel: TextView? = null
     private var royalNoticeUntil=0L
@@ -264,6 +268,8 @@ class SharedAllianceActivity : AppCompatActivity() {
                 if (it.getLong("playerRevision") != snap.revision) throw StrategyApiError("ABORTED","REVISION_CONFLICT")
             } else null, if(request.mail)g.royalDispatches().also {
                 if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+                val entries=objects(it,"messages");require(entries.size<=120)
+                entries.forEach{entry->parseMilitaryMail(entry,it.getLong("serverTimeMs"))}
             } else null, if(request.mail)g.compensations().also {
                 if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
             } else null)
@@ -449,7 +455,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 gateway?.close(); gateway = null
                 main.post {
                     if (live) {
-                        slot = next; mailSection=0;mailPage=0;mailFilter=0;compensationHistoryPage=0;diplomacyPartner=null; exchangePartner=null; greetedTerm=null; tab = 0; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; exchangeSection=0; exchangePage=0; exchangeFilter=0; prefix = ""; cursor = null; previousPages.clear(); data = null
+                        slot = next; mailSection=0;mailPage=0;mailFilter=0;mailMilitaryOnly=false;mailSelectedRef=null;commandReportFilter=0;commandReportPage=0;compensationHistoryPage=0;diplomacyPartner=null; exchangePartner=null; greetedTerm=null; tab = 0; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; exchangeSection=0; exchangePage=0; exchangeFilter=0; prefix = ""; cursor = null; previousPages.clear(); data = null
                         profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null;compensationData=null
                         sectorChoice = null; worldPose = null; worldLandSelection=false; sectorPages.clear(); kingdomSection = 0; occasionSection=0; workSection = 0; armySection=8; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false;provinceSeatMode=false;seatAwardWeek=null; showTripHistory = false
                         pending = false; busy = false; refresh()
@@ -1444,33 +1450,94 @@ class SharedAllianceActivity : AppCompatActivity() {
             else->t("تقرير مسجل","Recorded report")
         }
     }
+    private fun reportRealm():String?=profile?.state?.optJSONObject("home")?.optString("realm")?.takeIf{it.isNotEmpty()}
+    private fun reportCanLocate(r:CorpsReport)=canLocateMilitaryReport(r.dossier?.realm,reportRealm(),r.target!=null)
+
+    private fun reportSummary(c:LinearLayout,r:CorpsReport){
+        line(c,utc(r.atMs)+(if(r.defender)" • "+t("دفاع","Defense") else ""))
+        r.unitCount?.let{line(c,t("القوات","Troops")+" "+it)}
+        r.wounded?.let{line(c,t("المصابون في التقرير","Reported wounded")+" "+it)}
+        r.ownScore?.let{line(c,t("التقييم المثبت في التقرير","Recorded score")+" "+it)}
+        r.target?.let{line(c,coordinateText(it.x.toInt(),it.y.toInt()))}
+        r.region?.let{line(c,ProvincePresentation.region(it))}
+        if(r.kind==CorpsKind.JOURNEY && r.detail!=null)line(c,expeditionSite(r.detail))
+        if(r.kind==CorpsKind.TRIAL && r.detail!=null)line(c,t("مرحلة","Stage")+" "+r.detail.substringAfterLast('_'))
+        if(r.kind==CorpsKind.WILDLIFE && r.detail!=null)line(c,t("الدرجة","Tier")+" "+r.detail)
+        r.dossier?.realm?.let{realm->
+            line(c,t("مملكة التقرير","Report kingdom")+" • "+realm.substringAfterLast("-")+
+                (if(realm!=reportRealm())" • "+t("مملكة سابقة","Previous kingdom") else ""))
+        }
+    }
+    private fun signedReportResources(values:Map<String,Long>):String=resourcesList.joinToString(" • "){k->
+        val value=values.getValue(k);resource(k)+" "+(if(value>0)"+" else "")+value
+    }
+    private fun showMilitaryDossier(r:CorpsReport){
+        val stack=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(12))}
+        reportSummary(stack,r)
+        r.groupScore?.let{line(stack,t("تقييم الحشد","Rally score")+" "+it)}
+        r.opponentScore?.let{line(stack,t("تقييم الطرف الآخر","Opponent score")+" "+it)}
+        val d=r.dossier
+        if(d!=null){
+            d.from?.let{line(stack,t("نقطة الانطلاق المسجلة","Recorded origin")+" • "+coordinateText(it.x.toInt(),it.y.toInt()))}
+            if(r.kind==CorpsKind.SUPPORT && r.detail!=null)line(stack,t("نوع التعزيز","Support type")+" • "+dispatchKind(r.detail))
+            d.resourceDelta?.let{line(stack,t("الموارد المعتمدة في التقرير","Recorded resource change")+" • "+signedReportResources(it),true)}
+            d.overflow?.let{line(stack,t("فائض غير مضاف","Uncredited overflow")+" • "+signedReportResources(it))}
+            d.cargoCapacity?.let{line(stack,t("سعة الحمولة في التقرير","Recorded cargo capacity")+" "+it)}
+            val data=JSONObject()
+            d.breakdown?.let{data.put("breakdown",it)}
+            d.fortWear?.let{data.put("fortWear",it)}
+            d.match?.let{data.put("match",it)}
+            r.ownScore?.let{data.put("ownScore",it)};r.groupScore?.let{data.put("groupScore",it)}
+            battleBreakdown(stack,data)
+        }else line(stack,t("هذا تقرير قديم محدود التفاصيل.","This older report has limited detail."))
+        line(stack,t("التقرير للقراءة فقط؛ لا يضيف مكافآت أو يغير القوات.","Read-only report; it does not grant rewards or modify troops."))
+        AlertDialog.Builder(this).setTitle(commandKind(r.kind)+" • "+commandReportStatus(r.status))
+            .setView(ScrollView(this).apply{addView(stack)}).setPositiveButton(t("إغلاق","Close"),null).show()
+    }
+    private fun openReportMail(r:CorpsReport){
+        val ref=r.dossier?.ref ?: return
+        mailSelectedRef=ref;mailPage=0;mailSection=1;tab=5;refresh()
+    }
+    private fun reportNavigation(c:LinearLayout,r:CorpsReport,fromMail:Boolean){
+        val nav=row(c)
+        button(nav,t("التفاصيل","Details")){showMilitaryDossier(r)}
+        if(!fromMail && r.dossier!=null)button(nav,t("فتح البريد","Open mail")){openReportMail(r)}
+        if(fromMail)button(nav,t("أرشيف الجيش","Army archive")){tab=4;workSection=3;armySection=9;commandReportFilter=0;commandReportPage=0;render()}
+        if(r.target!=null){
+            button(c,t("عرض موقع التقرير","Locate report"),reportCanLocate(r)){
+                if(reportCanLocate(r))commandLocate(r.target)
+            }
+            if(!reportCanLocate(r))line(c,t("لا يمكن فتح إحداثيات تقرير من مملكة غير مؤكدة أو سابقة.","Coordinates from an unconfirmed or previous kingdom cannot be opened."))
+        }
+        if(!fromMail && r.kind !in setOf(CorpsKind.WILDLIFE,CorpsKind.CONTEST)){
+            button(c,t("فتح السجل الأصلي","Open original records")){
+                commandManage(r.kind,if(r.kind==CorpsKind.FRONTIER)null else r.region,null)
+            }
+        }
+    }
     private fun commandReportsBoard(snap:StrategySnapshot,board:JSONObject){
         val command=commandSnapshot(snap,board)
         if(command==null){line(body,t("يلزم تحديث الخادم.","Update the server."));return}
         val head=card(body,t("الأرشيف الميداني الخاص","Private field archive"),R.drawable.btt_art_mail,t("أحدث 24 تقريرًا من سجل السيرفر","Latest 24 server records"))
         button(head,t("تحديث التقارير","Refresh reports")){refresh()}
-        if(command.reports.isEmpty()){line(head,t("لا توجد تقارير بعد.","No reports yet."));return}
-        for(r in command.reports){
-            val c=card(body,commandKind(r.kind),commandArt(r.kind),commandReportStatus(r.status))
-            line(c,utc(r.atMs)+(if(r.defender)" • "+t("دفاع","Defense") else ""))
-            r.unitCount?.let{line(c,t("القوات","Troops")+" "+it)}
-            r.wounded?.let{line(c,t("المصابون في التقرير","Reported wounded")+" "+it)}
-            r.ownScore?.let{line(c,t("التقييم المثبت في التقرير","Recorded score")+" "+it)}
-            r.groupScore?.let{line(c,t("تقييم الحشد","Rally score")+" "+it)}
-            r.opponentScore?.let{line(c,t("تقييم الطرف الآخر","Opponent score")+" "+it)}
-            r.target?.let{line(c,coordinateText(it.x.toInt(),it.y.toInt()))}
-            r.region?.let{line(c,ProvincePresentation.region(it))}
-            if(r.kind==CorpsKind.JOURNEY && r.detail!=null)line(c,expeditionSite(r.detail))
-            if(r.kind==CorpsKind.TRIAL && r.detail!=null)line(c,t("مرحلة","Stage")+" "+r.detail.substringAfterLast('_'))
-            if(r.kind==CorpsKind.WILDLIFE && r.detail!=null)line(c,t("الدرجة","Tier")+" "+r.detail)
-            val nav=row(c)
-            button(nav,t("فتح السجل الأصلي","Open original records")){
-                // These links navigate only. No award or battle outcome can be claimed here.
-                if(r.kind==CorpsKind.WILDLIFE || r.kind==CorpsKind.CONTEST){
-                    if(r.target!=null)commandLocate(r.target) else {tab=6;refresh()}
-                }else commandManage(r.kind,r.region,r.target)
-            }
+        val filters=row(head)
+        listOf(t("الكل","All"),t("الحروب","Wars"),t("المهام","Missions")).forEachIndexed{i,title->
+            button(filters,title,selected=commandReportFilter==i){commandReportFilter=i;commandReportPage=0;render()}
         }
+        val records=command.reports.filter{r->
+            val war=r.kind in setOf(CorpsKind.CITY,CorpsKind.RALLY,CorpsKind.SUPPORT)
+            when(commandReportFilter){1->war;2->!war;else->true}
+        }
+        if(records.isEmpty()){line(head,t("لا توجد تقارير بعد.","No reports yet."));return}
+        val page=archivePage(records.size,commandReportPage,6);commandReportPage=page.index
+        for(r in records.subList(page.from,page.until)){
+            val c=card(body,commandKind(r.kind),commandArt(r.kind),commandReportStatus(r.status))
+            reportSummary(c,r);reportNavigation(c,r,false)
+        }
+        val pager=row(body)
+        button(pager,t("السابق","Previous"),page.index>0){commandReportPage--;render()}
+        pager.addView(label("${page.index+1} / ${page.total}",12f),LinearLayout.LayoutParams(0,-2,1f))
+        button(pager,t("التالي","Next"),page.index+1<page.total){commandReportPage++;render()}
     }
     private fun rallyReason(code:String)=when(code) {
         "RALLY_NOT_MEMBER","RALLY_STAFF_REQUIRED" -> t("يتطلب عضوية التحالف وصلاحية القيادة لفتح الحشد أو إطلاقه","Alliance membership and command permission required")
@@ -2642,7 +2709,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private fun history() {
         val nav=row(body)
         button(nav,t("سجل التحالف","Alliance history"),selected=mailSection==0){mailSection=0;render()}
-        button(nav,t("البريد الملكي","Royal dispatches"),selected=mailSection==1){mailSection=1;mailPage=0;refresh()}
+        button(nav,t("البريد الملكي","Royal dispatches"),selected=mailSection==1){mailSection=1;mailPage=0;mailSelectedRef=null;refresh()}
         val pendingClaims=compensationData?.optInt("unclaimed")?:0
         val caption=t("التعويضات والاستحقاقات","Compensations & entitlements")+(if(pendingClaims>0)" ($pendingClaims)" else "")
         button(body,caption,selected=mailSection==2){mailSection=2;compensationHistoryPage=0;refresh()}
@@ -2662,6 +2729,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         "RALLY" -> t("تقرير حشد","Rally report")
         "SUPPORT" -> t("تقرير تعزيز","Reinforcement report")
         "WILDLIFE" -> t("تقرير البرية","Wilderness report")
+        "FIELD" -> t("تقرير مهمة ميدانية","Field mission report")
         "TRADE" -> t("تقرير المقايضة","Trade report")
         "COMPENSATION" -> t("إيصال تعويض","Compensation receipt")
         else -> t("تقرير قافلة","Caravan report")
@@ -2699,17 +2767,27 @@ class SharedAllianceActivity : AppCompatActivity() {
         line(top,t("أحدث 120 تقريرًا محفوظًا. لا تُصرف مكافآت من البريد.","Up to 120 retained reports. No rewards are granted by mail."))
         val filters=row(top)
         listOf(t("الوارد","Inbox"),t("غير مقروء","Unread"),t("الأرشيف","Archive")).forEachIndexed{i,title->
-            button(filters,title,selected=mailFilter==i){mailFilter=i;mailPage=0;render()}
+            button(filters,title,selected=mailSelectedRef==null && mailFilter==i){mailSelectedRef=null;mailFilter=i;mailPage=0;render()}
         }
-        val rows=objects(data,"messages").filter{
-            when(mailFilter){1 -> it.optString("status")=="UNREAD";2 -> it.optString("status")=="ARCHIVED";else -> it.optString("status")!="ARCHIVED"}
+        if(mailSelectedRef!=null){
+            button(top,t("إظهار جميع المراسلات","Show all dispatches")){mailSelectedRef=null;mailMilitaryOnly=false;mailFilter=0;mailPage=0;render()}
+        }else button(top,if(mailMilitaryOnly)t("كل أنواع البريد","All correspondence")else t("التقارير العسكرية فقط","Military reports only"),selected=mailMilitaryOnly){
+            mailMilitaryOnly=!mailMilitaryOnly;mailPage=0;render()
         }
-        if(rows.isEmpty()){line(top,t("لا توجد مراسلات هنا.","No correspondence here."));return}
-        val size=10
-        mailPage=mailPage.coerceIn(0,(rows.size-1)/size)
-        for(entry in rows.drop(mailPage*size).take(size)){
+        val rows=objects(data,"messages").filter{entry->
+            val legacy=entry.optString("category") in setOf("BATTLE","RALLY","SUPPORT","WILDLIFE","FIELD")
+            militaryMailMatches(entry.optJSONObject("military")?.optString("ref"),mailSelectedRef,mailMilitaryOnly,entry.optString("status"),mailFilter,legacy)
+        }
+        if(rows.isEmpty()){
+            line(top,if(mailSelectedRef!=null)t("التقرير غير موجود ضمن آخر 120 مراسلة محفوظة.","This report is not among the retained 120 dispatches.")else t("لا توجد مراسلات هنا.","No correspondence here."))
+            return
+        }
+        val page=archivePage(rows.size,mailPage,10);mailPage=page.index
+        for(entry in rows.subList(page.from,page.until)){
             val category=entry.optString("category")
-            val c=card(body,dispatchCategory(category),R.drawable.btt_art_governance,dispatchKind(entry.optString("kind")))
+            val dossier=parseMilitaryMail(entry,data.getLong("serverTimeMs"))
+            val c=card(body,dispatchCategory(category),if(dossier!=null)commandArt(dossier.kind)else R.drawable.btt_art_governance,
+                if(dossier!=null)commandReportStatus(dossier.status)else dispatchKind(entry.optString("kind")))
             val format=java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).apply{timeZone=java.util.TimeZone.getTimeZone("UTC")}
             line(c,format.format(java.util.Date(entry.optLong("atMs")))+" UTC")
             val target=entry.optString("target")
@@ -2721,12 +2799,16 @@ class SharedAllianceActivity : AppCompatActivity() {
                 "CITY" -> t("دفاع القلعة","City defense")
                 "RALLY" -> t("دفاع الحشد","Rally defense")
                 "STANDING" -> t("تمركز دائم","Standing support")
+                "FRONTIER" -> t("مهمة إقليمية","Regional mission")
+                "TRIAL" -> t("اختبار الراية","Banner trial")
                 "wheat","iron","gold" -> resource(target)
                 else -> if(category=="WORK")buildingName(target) else target
             }
             line(c,t("موضوع: ","Subject: ")+subject)
             if(!entry.isNull("x")&&!entry.isNull("y"))line(c,coordinateText(entry.optInt("x"),entry.optInt("y")))
-            if(!entry.isNull("units"))line(c,t("القوات: ","Units: ")+entry.optInt("units")+"  •  "+t("المصابون: ","Wounded: ")+entry.optInt("wounded"))
+            if(!entry.isNull("units"))line(c,t("القوات: ","Units: ")+entry.getLong("units"))
+            if(!entry.isNull("wounded"))line(c,t("المصابون: ","Wounded: ")+entry.getLong("wounded"))
+            if(dossier!=null)reportNavigation(c,dossier,true)
             entry.optJSONObject("resourceChange")?.let{ change ->
                 line(c,t("تغير الخزينة: ","Treasury change: ")+resourcesList.joinToString(" • "){k->
                     val value=change.optLong(k)
@@ -2748,8 +2830,8 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         val pager=row(body)
         button(pager,t("السابق","Previous"),mailPage>0){mailPage--;render()}
-        pager.addView(label("${mailPage+1} / ${(rows.size+size-1)/size}",12f),LinearLayout.LayoutParams(0,-2,1f))
-        button(pager,t("التالي","Next"),(mailPage+1)*size<rows.size){mailPage++;render()}
+        pager.addView(label("${page.index+1} / ${page.total}",12f),LinearLayout.LayoutParams(0,-2,1f))
+        button(pager,t("التالي","Next"),page.index+1<page.total){mailPage++;render()}
     }
     private fun compensationReason(id:String)=when(id){
         "MAINTENANCE" -> t("تعويض الصيانة","Maintenance compensation")
