@@ -2187,6 +2187,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
         if(p.key=="CASTLE")entries.add(tr("مجلس إدارة المملكة","Kingdom council") to {showAdministration()})
         if (p.key in setOf("BARRACKS_1", "BARRACKS_2", "ARCHERY_RANGE")) entries.add(tr("تدريب", "Train") to { train(p) })
         if (p.key == "HOSPITAL") entries.add(tr("علاج", "Heal") to { heal() })
+        if(cityRoute!=null && p.key in setOf("BARRACKS_1","BARRACKS_2","ARCHERY_RANGE","HOSPITAL"))
+            entries.add(tr("قيادة التدريب والترقية والعلاج","Personnel operations") to {openShared(PreviewCityRoute.Section.PERSONNEL)})
         royalChoices("${tr(p.ar,p.en)} • $level", entries,p.sprite,details.joinToString("\n"))
     }
     private fun troopName(t: String): String = when(t) { "INFANTRY" -> tr("مشاة", "Infantry"); "CAVALRY" -> tr("فرسان", "Cavalry"); "ARCHER" -> tr("رماة", "Archers"); else -> tr("حصار", "Siege") }
@@ -2442,6 +2444,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val j = jobs().firstOrNull { it.getString("target") == "ROYAL_CAMP" }
         if (cityRoute != null) {
             entries.add(tr("قيادة الفيالق والمسيرات والحشود", "Corps, marches & rallies") to { openShared(PreviewCityRoute.Section.ARMY) })
+            entries.add(tr("إدارة التجنيد والعلاج والترقية","Recruitment, healing & promotion") to {openShared(PreviewCityRoute.Section.PERSONNEL)})
             entries.add(tr("تقارير الجيش الميدانية", "Army field reports") to { openShared(PreviewCityRoute.Section.COMMAND_REPORTS) })
         }
         entries.add(if (j == null) tr("ترقية المعسكر", "Upgrade camp") to { showCouncilBuilding("ROYAL_CAMP") } else tr("تسريع المعسكر", "Speed up camp") to { speedups(j) })
