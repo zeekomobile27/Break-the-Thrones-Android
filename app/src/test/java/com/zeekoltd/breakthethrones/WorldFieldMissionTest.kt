@@ -43,6 +43,29 @@ class WorldFieldMissionTest {
         assertNull(m.mark(work))
         assertEquals(FieldMissionPhase.EXPIRED,m.phase(work))
     }
+    @Test fun roundTripHuntHasActualReturningLeg(){
+        val m=WorldFieldMission("w2",FieldMissionKind.WILDLIFE,home,target,2,80,"ARCHER",start,arrival,work,back,back)
+        assertEquals(FieldMissionPhase.WORKING,m.phase(arrival))
+        assertEquals(FieldMissionPhase.RETURNING,m.phase(work))
+        assertEquals(WorldPoint(105f,205f),m.position(6_000L))
+        assertEquals(target,m.mark(work)!!.from)
+        assertEquals(home,m.mark(work)!!.to)
+        assertNull(m.mark(back));assertEquals(home,m.position(back))
+    }
+    @Test fun recalledHuntStartsReturnAtTheActualPartialPosition(){
+        val turn=2_000L
+        val end=3_000L
+        val m=WorldFieldMission("recall",FieldMissionKind.WILDLIFE,home,target,2,80,"ARCHER",start,arrival,turn,end,end)
+        assertEquals(FieldMissionPhase.RETURNING,m.phase(turn))
+        assertEquals(WorldPoint(105f,205f),m.position(turn))
+        assertEquals(WorldPoint(105f,205f),m.mark(turn)!!.from)
+        assertEquals(WorldPoint(102.5f,202.5f),m.position(2_500L))
+        assertNull(m.mark(end))
+        val immediate=m.copy(workEndsAtMs=start,returnAtMs=start+1000,visibleUntilMs=start+1000)
+        assertEquals(home,immediate.position(start))
+        assertEquals(FieldMissionPhase.RETURNING,immediate.phase(start))
+        assertThrows(IllegalArgumentException::class.java){m.copy(returnAtMs=turn)}
+    }
     @Test fun legacyHuntWaitsAtTargetWithoutMotion(){
         val m=WorldFieldMission("w",FieldMissionKind.WILDLIFE,home,target,2,80,"ARCHER",start,arrival,work,null,back)
         assertEquals(FieldMissionPhase.AWAITING,m.phase(work))
