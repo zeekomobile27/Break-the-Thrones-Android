@@ -88,3 +88,44 @@ export function changeLand(s:State,role:Role|null,old:AllianceLand|null,board:La
  a.plots.sort();a.revision++;b.revision++;
  checkAllianceLand(a,a.tag);checkLandBoard(b,Math.floor(p.x/CHUNK_SIZE),Math.floor(p.y/CHUNK_SIZE));return {a,b,quote:q};
 }
+
+// Bounded orders for the alliance's own connected territory. No client cost or result.
+export const TERRITORY_PLAN_LIMIT=6,TERRITORY_PAGE_SIZE=12;
+export type TerritoryStep=Point & {type:'CLAIM_LAND'|'DEVELOP_LAND';boardRevision:number};
+export function validTerritoryPlan(raw:unknown):raw is TerritoryStep[]{
+ if(!Array.isArray(raw)||raw.length<1||raw.length>TERRITORY_PLAN_LIMIT)return false;
+ const keys=new Set<string>();
+ for(const p of raw){
+  if(!exact(p,['type','x','y','boardRevision'])||!['CLAIM_LAND','DEVELOP_LAND'].includes(p.type as string)||
+   !validCoord(p.x)||!validCoord(p.y)||!int(p.boardRevision))return false;
+  const k=tileKey(p.x,p.y);if(keys.has(k))return false;keys.add(k);
+ }
+ return true;
+}
+export const landCapacity=(a:AllianceLand)=>a.level===0?1:LAND_CAP[a.level];
+export function territoryBorder(a:AllianceLand){
+ const own=new Set(a.plots);
+ return [...new Set(a.plots.flatMap(k=>neighbors(parseTile(k))))].filter(k=>!own.has(k)&&!protectedLand(parseTile(k).x,parseTile(k).y)).map(parseTile).sort((a,b)=>a.y-b.y||a.x-b.x);
+}
+export function territoryShape(a:AllianceLand,plots:Plot[]){
+ if(plots.length!==a.plots.length||new Set(plots.map(p=>tileKey(p.x,p.y))).size!==plots.length||plots.some(p=>!a.plots.includes(tileKey(p.x,p.y))||p.tag!==a.tag||p.flagLevel!==(a.flag===tileKey(p.x,p.y)?a.level:0)))return fail('INTEGRITY');
+ const levels=plots.reduce((n,p)=>n+(p.development??0),0),developed=plots.filter(p=>p.development).length;
+ return {used:a.plots.length,capacity:landCapacity(a),level:a.level,developed,developmentLevels:levels,frontier:territoryBorder(a).length};
+}
+// Reuses each existing single-tile rule, accumulating the actual costs. The input player's
+// balance and original boards remain unchanged if any step is invalid.
+export function territoryPlan(s:State,role:Role|null,old:AllianceLand,boards:Map<string,LandBoard>,occupied:Set<string>,steps:TerritoryStep[],now:number){
+ if(!validTerritoryPlan(steps))return fail('INVALID_PLAN');
+ const working={...s,resources:{...s.resources}},nextBoards=new Map(boards);let a=old;
+ const rows:{type:TerritoryStep['type'];x:number;y:number;before:Plot|null;after:Plot;cost:Resources}[]=[];
+ for(const p of steps){
+  const cx=Math.floor(p.x/CHUNK_SIZE),cy=Math.floor(p.y/CHUNK_SIZE),chunk=cx+'_'+cy,key=tileKey(p.x,p.y);
+  const original=boards.get(chunk),b=nextBoards.get(chunk);
+  if(!original||!b||original.revision!==p.boardRevision)return fail('REVISION_CONFLICT');
+  const before=b.plots[key]??null,q=changeLand(working,role,a,b,{x:p.x,y:p.y},occupied.has(key),p.type,now);
+  a=q.a;nextBoards.set(chunk,q.b);
+  rows.push({type:p.type,x:p.x,y:p.y,before,after:q.b.plots[key],cost:q.quote.cost});
+ }
+ const cost=Object.fromEntries((['wheat','iron','gold'] as const).map(k=>[k,s.resources[k]-working.resources[k]])) as Resources;
+ return {a,boards:nextBoards,rows,cost,balance:working.resources};
+}

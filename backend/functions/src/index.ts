@@ -11,10 +11,10 @@ import {marchDeadline,checkMarchDeadline,verifyMarchDeadline,checkMarchRetry,ret
 import {swapRallyCorps,swapRallyOptions,rallyAction,rallyQuote,rallyPersonalView,rallyView,checkRallyRecord,verifyRallyMember,verifyRallyDefender,targetBlockers,openRally,enrollRally,leaveRally,closeAssembly,departRally,settleRally,rallyTotals,boostRallyOutbound,boostRallyReturn,recallRally,returnRally,type RallyRecord} from './rallies';
 import {marchAction,marchQuote,launchMarch,finishMarch,verifyMarchPair,checkMarchRecord,marchView,cityDuty,dueMarches,returnMarch,boostCityOutbound,boostCityReturn,type MarchRecord} from './cityMarch';
 import {checkPact,checkDiplomacy,pactKey,pactLive,tradeLive,pactPhase,validatePairIndex,viewPact,parseDiplomacy,diplomacyOptions,transitionDiplomacy,diplomacyCounts,type DiplomacyContext} from './diplomacy';
-import {contestAction,checkContest,checkLock,lockFor,lockMatches,checkContestIndex,indexTransition,checkContestHistory,appendContestHistory,topology,openContestQuote,joinContestQuote,openContest,joinContest,resolveContest,contestView,type Contest,type ContestLock} from './landContests';
+import {CONTEST_RULES,contestAction,checkContest,checkLock,lockFor,lockMatches,checkContestIndex,indexTransition,checkContestHistory,appendContestHistory,topology,openContestQuote,joinContestQuote,openContest,joinContest,resolveContest,contestView,type Contest,type ContestLock} from './landContests';
 import {fundAction,checkFund,fundView,transitionFund,FUND_ACTIONS} from './seatFunds';
 import {SEAT_RULES,seatAction,seatWeek,checkSeat,checkSeatTicket,seatView,supportSeat,claimSeat,steward,seatLandEligible,type SeatMembership} from './regionalSeats';
-import {landAction,LAND_ACTIONS,checkLandBoard,checkAllianceLand,landQuote,changeLand,protectedLand,parseTile,type LandBoard,type Plot} from './worldLand';
+import {connected,territoryPlan,territoryBorder,territoryShape,landCapacity,TERRITORY_PAGE_SIZE,TERRITORY_PLAN_LIMIT,type TerritoryStep,landAction,LAND_ACTIONS,checkLandBoard,checkAllianceLand,landQuote,changeLand,protectedLand,parseTile,type LandBoard,type Plot} from './worldLand';
 import {wildAnchor,wildAnchorAt,nearbyWildAnchors,WILD_LIMIT} from './wildlifeMap';
 import {checkWildLease,wildView,wildlife,wildlifeQuote,launchWild,resolveWild,recordWildReward,automaticWild,recallWild,wildTimeline,wildSpeedups,boostWild} from './wildlife';
 import {worldDeadline,worldDeadlineKey,checkWorldDeadline,retryWorldDeadline,WORLD_DEADLINE_BATCH,type WorldDeadline} from './worldDeadlines';
@@ -23,16 +23,16 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import {registryCapacity,checkedRegistry,bootstrapRegistry,admitRealm,realmEntry,type RealmRegistry} from './realmRegistry';
 import {KINGDOMS,FIRST_KINGDOM,validKingdom,residenceId,residence,chooseKingdom,moveBlockers,transferResidence,detachRegional,RELOCATION_COOLDOWN,type KingdomId} from './kingdoms';
 import {exchangeCommand,exchangeAccess,checkExchangeBoard,emptyExchangeBoard,liveOffers,viewOffer,postExchange,cancelExchange,acceptExchange,dayVolume,opposite,exchangeFee,EXCHANGE_LOTS,type ExchangeBoard} from './exchange';
-import {CAMPAIGN_BASIS,palaceScore,palaceScoreParts,prizeView,type PalacePrizeContext} from './palaceCampaign';
+import {CAMPAIGN_BASIS,campaignProgress,palaceScore,palaceScoreParts,prizeView,type PalacePrizeContext} from './palaceCampaign';
 import {FRONTIER_TARGETS,frontierRegion,emptyFrontierPublic,checkFrontierPublic,frontierMark,reportFrontier,type FrontierContext} from './frontier';
 import {checkOccasions,checkCalendar,defaultCalendar,foundingCalendar,occasionView,checkPublic,emptyPublic,publicUpdate,publicView,windowId,type Enrollment,type Window} from './occasions';
 import {checkOccasionForecast,updateOccasionForecast,checkOccasionFinal,closeOccasionForecast,retryOccasionForecast,forecastView,checkOccasionHistory,appendOccasionHistory,OCCASION_DEADLINE_BATCH,type OccasionForecast} from './occasionForecasts';
 import {sponsoredCalendar} from './royalPatronage';
-import {validProvince,checkProvince,emptyProvince,provinceView,parseProvinceCommand,checkProvincePlayer} from './provinces';
+import {provinceAt,validProvince,checkProvince,emptyProvince,provinceView,parseProvinceCommand,checkProvincePlayer} from './provinces';
 import {assertPlayerIntegrity,exactFields,IntegrityError,validReceipt} from './integrity';
 import {strategyCatalog} from './protocol';
 import {realmLevel,palaceWindow,contribution} from './realm';
-import {emptyPalace,advancePalace,updatePalace,palaceView,palaceArchive,checkPalaceArchive,type PalaceLedger,type PalaceMember,type PalaceAction} from './palace';
+import {emptyPalace,advancePalace,updatePalace,palaceView,palaceTeamRace,palaceArchive,checkPalaceArchive,type PalaceLedger,type PalaceMember,type PalaceAction} from './palace';
 import {derived} from './strategy';
 import {createHash,randomUUID} from 'node:crypto';
 import {LANES,lanesFor,MAX_LANES_PER_TICK,MAX_MAINTENANCE_BATCH,readLane,eligibleAt,claimLane,finishLane,type Lane} from './maintenance';
@@ -556,8 +556,14 @@ async function registeredPalaceTeam(tx:Transaction,uid:string){
 }
 function palaceResponse(ledger:PalaceLedger,entry:PalaceMember|undefined,state:State,basePoints:number,level:number,now:number,id:string){
  const window=palaceWindow(now,level),campaign=ledger.round?.weekId===window.weekId?ledger.round.basis===CAMPAIGN_BASIS:entry?.weekId===window.weekId&&entry.basis===CAMPAIGN_BASIS;
- const parts=palaceScoreParts(state,basePoints);
- return {...palaceView(ledger,entry,campaign?palaceScore(state,basePoints):basePoints,level,now,id),scoreParts:parts,awards:ledger.history.filter(r=>r.basis===CAMPAIGN_BASIS).map(r=>prizeView(state,{weekId:r.weekId,points:r.finalScores?.find(x=>x.id===id)?.points??0,winner:r.teamResult?.winningIds.includes(id)??false}))};
+ const parts=palaceScoreParts(state,basePoints),active=window.phase==='OPEN'&&entry?.weekId===window.weekId&&campaign;
+ let progress=null;
+ if(active&&entry?.baselineParts){
+  const future=settle(state,window.endAtMs-1),futureParts=palaceScoreParts(future,Math.max(basePoints,contribution(future)));
+  progress=campaignProgress(entry.baselineParts,parts,futureParts,entry.points,entry.baseline);
+ }
+ const teamRace=active?palaceTeamRace(ledger.round,entry,id):null;
+ return {...palaceView(ledger,entry,campaign?palaceScore(state,basePoints):basePoints,level,now,id),scoreParts:parts,campaignProgress:progress,teamRace,awards:ledger.history.filter(r=>r.basis===CAMPAIGN_BASIS).map(r=>prizeView(state,{weekId:r.weekId,points:r.finalScores?.find(x=>x.id===id)?.points??0,winner:r.teamResult?.winningIds.includes(id)??false}))};
 }
 export const getPalacePrizes=playerCall('getPalacePrizes',async request=>{
  const uid=guard(request.auth),data=object(request.data,['weekId']);if(typeof data.weekId!=='number'||!Number.isSafeInteger(data.weekId)||data.weekId<0)throw new HttpsError('invalid-argument','INVALID_PALACE_ACTION');
@@ -597,7 +603,7 @@ export const palaceAction=playerCall('palaceAction',async request=>{
   const campaign=ledger.round?.weekId===window.weekId?ledger.round.basis===CAMPAIGN_BASIS:true;
   const points=campaign?palaceScore(state,plan.member.points):plan.member.points;
   const forecast=window.phase==='OPEN'?palaceForecast(state,plan.member.points,window.endAtMs,campaign):undefined;
-  const team=campaign&&window.phase==='OPEN'&&type==='JOIN'&&member?.weekId!==weekId?{tag:await registeredPalaceTeam(tx,uid)}:undefined;
+  const team=campaign&&window.phase==='OPEN'&&type==='JOIN'&&member?.weekId!==weekId?{tag:await registeredPalaceTeam(tx,uid),baselineParts:palaceScoreParts(state,plan.member.points)}:undefined;
   const result=updatePalace(ledger,member,type,weekId,id,points,level,now,forecast,team);
   await archiveClosedPalace(tx,ledger,result.ledger);
   if(state.revision!==old.revision)writePlayer(tx,ref,state);
@@ -1250,7 +1256,7 @@ export const royalCourtAction=playerCall('royalCourtAction',async request=>{
 });
 
 // World ownership and wildlife share the same realm transaction as the player and castle cell.
-function worldFieldAction(a:Action){return landAction(a.type)||['START_WILD_ROUND_TRIP','START_WILD_AUTO','START_WILD','FINISH_WILD','CANCEL_WILD','BOOST_WILD_MARCH'].includes(a.type);}
+function worldFieldAction(a:Action){return landAction(a.type)||['APPLY_TERRITORY_PLAN','START_WILD_ROUND_TRIP','START_WILD_AUTO','START_WILD','FINISH_WILD','CANCEL_WILD','BOOST_WILD_MARCH'].includes(a.type);}
 function requireVisibleResource(a:Action){if((a.type==='EXPLORE'||a.type==='EXPLORE_CARAVAN')&&!visibleResource(a.nodeId))throw Error('WORLD_RESOURCE_RETIRED');}
 function landRef(cx:number,cy:number,realm=currentRealm()){return realmDoc(realm).collection('chunks').doc(chunkKey(cx,cy)).collection('land').doc('board');}
 async function readLand(tx:Transaction,cx:number,cy:number,realm=currentRealm()){const ref=landRef(cx,cy,realm),d=await tx.get(ref);return {ref,board:checkLandBoard(d.data(),cx,cy)};}
@@ -1273,6 +1279,7 @@ async function fieldTile(tx:Transaction,uid:string,s:State,p:Point,now:number){
  return {p,cell,land,member,ownRef,own,plot,anchor,lease,resource,kind,now};
 }
 async function planFieldAction(tx:Transaction,uid:string,settled:State,a:Action,id:string,now:number,rev:number){
+ if(a.type==='APPLY_TERRITORY_PLAN')return planAllianceTerritory(tx,uid,settled,a,id,now,rev);
  // Legacy launches remain available only in isolated rehearsal. Existing trips may finish.
  if(access(process.env).mode==='STAGE'&&['START_WILD','START_WILD_AUTO'].includes(a.type))throw Error('WILD_ROUND_TRIP_REQUIRED');
  const p={x:a.x as number,y:a.y as number},state=structuredClone(settled),prior={...state.resources};
@@ -1356,17 +1363,75 @@ export const getWorldTile=playerCall('getWorldTile',async request=>{
 // A private player ticket pins exactly one region and one membership epoch per week.
 function seatRef(region:number,week:number){return realmRef().collection('regionalSeats').doc(region+'_'+week);}
 function seatTicketRef(uid:string,week:number){return stateRef(uid).collection('regionalSeatTickets').doc(String(week));}
-async function verifiedSeatLand(tx:Transaction,tag:string){
- const land=checkAllianceLand((await tx.get(allianceLandRef(tag))).data(),tag);
- // Every claimed parcel, including the flag, must actually exist on the sector board.
- const boards=new Map<string,LandBoard>();
- for(const key of land.plots){const p=parseTile(key),cx=Math.floor(p.x/32),cy=Math.floor(p.y/32),chunk=chunkKey(cx,cy);
-  if(!boards.has(chunk))boards.set(chunk,(await readLand(tx,cx,cy)).board);
-  const plot=boards.get(chunk)!.plots[key];if(!plot||plot.tag!==tag||plot.flagLevel!==(key===land.flag?land.level:0))throw Error('LAND_INTEGRITY');
+// Read only the exact chunk documents needed by the connected territory and requested border.
+async function verifiedTerritory(tx:Transaction,tag:string,extra:Point[]=[]){
+ const land=checkAllianceLand((await tx.get(allianceLandRef(tag))).data(),tag),boards=new Map<string,LandBoard>();
+ for(const p of [...land.plots.map(parseTile),...extra]){
+  const cx=Math.floor(p.x/32),cy=Math.floor(p.y/32),key=chunkKey(cx,cy);
+  if(!boards.has(key))boards.set(key,(await readLand(tx,cx,cy)).board);
  }
- for(const board of boards.values())for(const [key,plot] of Object.entries(board.plots))if(plot.tag===tag&&!land.plots.includes(key))throw Error('LAND_INTEGRITY');
- return land;
+ const plots=land.plots.map(key=>{const p=parseTile(key),plot=boards.get(chunkKey(Math.floor(p.x/32),Math.floor(p.y/32)))!.plots[key];
+  if(!plot||plot.tag!==tag||plot.flagLevel!==(key===land.flag?land.level:0))throw Error('LAND_INTEGRITY');return plot;});
+ for(const board of boards.values())for(const [key,p] of Object.entries(board.plots))if(p.tag===tag&&!land.plots.includes(key))throw Error('LAND_INTEGRITY');
+ return {land,boards,plots};
 }
+async function verifiedSeatLand(tx:Transaction,tag:string){return (await verifiedTerritory(tx,tag)).land;}
+async function planAllianceTerritory(tx:Transaction,uid:string,settled:State,a:Action,id:string,now:number,rev:number){
+ const state=structuredClone(settled),before={...state.resources},steps=a.steps as TerritoryStep[];
+ if(!state.home)throw Error('JOIN_WORLD_REQUIRED');
+ const member=await charterMembership(tx,uid);if(!member||!['LEADER','OFFICER'].includes(member.member.role))throw Error('LAND_STAFF_REQUIRED');
+ if(a.tag!==member.tag)throw new HttpsError('aborted','LAND_REVISION_CONFLICT');
+ if(await readContestLock(tx,member.tag))throw Error('LAND_CONTEST_LOCKED');
+ const {land,boards}=await verifiedTerritory(tx,member.tag,steps);
+ if(a.allianceRevision!==land.revision)throw new HttpsError('aborted','LAND_REVISION_CONFLICT');
+ const cells=await Promise.all(steps.map(p=>tx.get(cityCell(p)))),occupied=new Set<string>();
+ for(const [i,d] of cells.entries())if(d.exists){const p=steps[i];checkHomeCell({...p,realm:currentRealm()},d.data());occupied.add(tileKey(p.x,p.y));}
+ for(const p of steps)if(boards.get(chunkKey(Math.floor(p.x/32),Math.floor(p.y/32)))!.revision!==p.boardRevision)throw new HttpsError('aborted','LAND_REVISION_CONFLICT');
+ const result=territoryPlan(state,member.member.role,land,boards,occupied,steps,now);
+ const writes:MarchWrite[]=[{ref:allianceLandRef(member.tag),value:result.a}];
+ for(const [key,board] of result.boards)if(board!==boards.get(key)){const [cx,cy]=key.split('_').map(Number);writes.push({ref:landRef(cx,cy),value:board});}
+ state.resources=result.balance;state.revision=rev+1;recordTreasury(state,before,id,a.type,member.tag,now);assertPlayerIntegrity(state);
+ return {state,writes,view:{type:a.type,territoryPlan:{tag:member.tag,steps:result.rows,cost:result.cost,before:{used:land.plots.length,capacity:landCapacity(land),revision:land.revision},after:{used:result.a.plots.length,capacity:landCapacity(result.a),revision:result.a.revision}}}};
+}
+export const getAllianceTerritory=playerCall('getAllianceTerritory',async request=>{
+ const uid=guard(request.auth),data=object(request.data,['page']),page=data.page;
+ if(typeof page!=='number'||!Number.isSafeInteger(page)||page<0||page>6)throw new HttpsError('invalid-argument','LAND_INVALID_PAGE');
+ try{return await scopedTransaction(uid,async tx=>{
+  const [doc,member]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),charterMembership(tx,uid)]);
+  if(requiresSync(doc))throw new GameError('SYNC_REQUIRED');
+  const now=Date.now(),old=readPlayer(doc,now),s=settle(old,now);
+  const base={realm:currentRealm(),playerRevision:old.revision,serverTimeMs:now};
+  if(!member)return {...base,territory:null};
+  if(!s.home)throw Error('JOIN_WORLD_REQUIRED');
+  const home=await tx.get(cityCell(s.home));checkHomeCell(s.home,home.data());
+  const {land,boards,plots}=await verifiedTerritory(tx,member.tag),shape=territoryShape(land,plots);
+  const border=territoryBorder(land),pages=Math.max(1,Math.ceil(border.length/TERRITORY_PAGE_SIZE)),selected=Math.min(page,pages-1),candidates=border.slice(selected*TERRITORY_PAGE_SIZE,(selected+1)*TERRITORY_PAGE_SIZE);
+  const lock=await readContestLock(tx,member.tag);let contest=null;
+  if(lock){const c=checkContest((await tx.get(contestRef(lock))).data(),lock);if(!c||c.resolvedAtMs!==null)throw Error('CONTEST_LOCK_INTEGRITY');lockMatches(lock,c,lock.side);
+   if(land.revision!==(lock.side==='CHALLENGER'?c.challengerRevision:c.holderRevision))throw Error('CONTEST_LAND_INTEGRITY');
+   contest=contestView(c,now,allianceIdentity(uid));}
+  const candidatesCells=await Promise.all(candidates.map(p=>tx.get(cityCell(p))));
+  for(const p of candidates){const cx=Math.floor(p.x/32),cy=Math.floor(p.y/32),key=chunkKey(cx,cy);
+   if(!boards.has(key))boards.set(key,(await readLand(tx,cx,cy)).board);}
+  for(const b of boards.values())for(const [key,p] of Object.entries(b.plots))if(p.tag===member.tag&&!land.plots.includes(key))throw Error('LAND_INTEGRITY');
+  function quote(p:Point,type:'CLAIM_LAND'|'DEVELOP_LAND'|'UPGRADE_FLAG'|'RELEASE_LAND'|'PLANT_FLAG',occupied:boolean){
+   const b=boards.get(chunkKey(Math.floor(p.x/32),Math.floor(p.y/32)))!,q=landQuote(s,member!.member.role,land,b,p,occupied,type);
+   return {...q,...(lock?{eligible:false,blockers:[...q.blockers,'LAND_CONTEST_LOCKED']}:{}),boardRevision:b.revision};
+  }
+  const rows=plots.map(p=>({...p,region:provinceAt(p.x,p.y),critical:!connected(land.plots.filter(k=>k!==tileKey(p.x,p.y)))||p.flagLevel>0&&land.plots.length>1,
+   defense:land.level*CONTEST_RULES.flagDefense+(p.development??0)*CONTEST_RULES.developmentDefense,
+   option:quote(p,p.flagLevel?'UPGRADE_FLAG':land.flag?'DEVELOP_LAND':'PLANT_FLAG',false),release:quote(p,'RELEASE_LAND',false)}));
+  const expansion=candidates.map((p,i)=>{
+   const cell=candidatesCells[i],b=boards.get(chunkKey(Math.floor(p.x/32),Math.floor(p.y/32)))!,plot=b.plots[tileKey(p.x,p.y)];
+   if(cell.exists){checkHomeCell({...p,realm:currentRealm()},cell.data());if(plot)throw Error('LAND_INTEGRITY');}
+   return {...p,region:provinceAt(p.x,p.y),kind:cell.exists?'CASTLE':plot?'TERRITORY':'EMPTY',tag:plot?.tag??null,option:quote(p,'CLAIM_LAND',cell.exists)};
+  });
+  const region=land.flag?provinceAt(parseTile(land.flag).x,parseTile(land.flag).y):null;
+  const seat=region===null?null:{region,parcels:rows.filter(p=>p.region===region).length,required:SEAT_RULES.minLand,eligible:seatLandEligible(land,region),castle:SEAT_RULES.castle,
+   steward:steward(checkSeat((await tx.get(seatRef(region,seatWeek(now)-1))).data(),region,seatWeek(now)-1))};
+  return {...base,territory:{tag:member.tag,role:member.member.role,revision:land.revision,flag:land.flag,shape,rows,expansion,page:selected,pages,planLimit:TERRITORY_PLAN_LIMIT,contest,seat,balance:s.resources}};
+ });}catch(e){return worldFailure(e);}
+});
 async function seatMembership(tx:Transaction,uid:string):Promise<SeatMembership>{
  const m=await charterMembership(tx,uid);if(!m)return null;
  return {tag:m.tag,member:m.member,land:await verifiedSeatLand(tx,m.tag)};

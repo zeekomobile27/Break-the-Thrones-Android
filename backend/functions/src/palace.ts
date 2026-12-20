@@ -1,5 +1,5 @@
 import {palaceWindow} from './realm';
-import {CAMPAIGN_BASIS} from './palaceCampaign';
+import {CAMPAIGN_BASIS,checkPalaceParts,type PalaceScoreParts} from './palaceCampaign';
 /** Server-owned weekly stewardship contest. No client scores or paid entries. */
 export const PALACE_REQUIRED_LEVEL=10;
 const WEEK=604800000;
@@ -19,7 +19,7 @@ function publicTeams(result:TeamResult){const {winningIds,...view}=result;return
 export type PalaceRound={weekId:number;participants:number;leader:PalaceLeader|null;ranking:PalaceLeader[];projections?:PalaceLeader[];basis?:typeof CAMPAIGN_BASIS;teamRoster?:TeamMember[]};
 export type PalaceResult=Omit<PalaceRound,'projections'|'teamRoster'> & {closedAtMs:number;scoring?:'CUTOFF'|'LEGACY';finalScores?:PalaceLeader[];teamResult?:TeamResult};
 export type PalaceLedger={round:PalaceRound|null;history:PalaceResult[]};
-export type PalaceMember={weekId:number;baseline:number;points:number;basis?:typeof CAMPAIGN_BASIS;teamTag?:string|null};
+export type PalaceMember={weekId:number;baseline:number;points:number;basis?:typeof CAMPAIGN_BASIS;teamTag?:string|null;baselineParts?:PalaceScoreParts};
 export type PalaceAction='JOIN'|'RECORD';
 export const emptyPalace=():PalaceLedger=>({round:null,history:[]});
 export const PALACE_HISTORY_LIMIT=8, PALACE_RANKING_LIMIT=20;
@@ -59,7 +59,7 @@ export function advancePalace(old:PalaceLedger,now:number):PalaceLedger {
  const ranking=projections?rank(projections).slice(0,PALACE_RANKING_LIMIT):round.ranking;
  return {round:null,history:[{...round,ranking,leader:ranking[0]??null,closedAtMs:palaceEndOf(r.weekId),scoring:projections?'CUTOFF' as const:'LEGACY' as const,...(projections?{finalScores:projections}:{}),...(teamRoster?{teamResult:rankTeams(teamRoster,projections)}:{})},...old.history].slice(0,PALACE_HISTORY_LIMIT)};
 }
-export function updatePalace(old:PalaceLedger,member:PalaceMember|undefined,action:PalaceAction,weekId:number,id:string,personalPoints:number,realmLevel:number,now:number,forecastPoints?:number,campaign?:{tag:string|null}){
+export function updatePalace(old:PalaceLedger,member:PalaceMember|undefined,action:PalaceAction,weekId:number,id:string,personalPoints:number,realmLevel:number,now:number,forecastPoints?:number,campaign?:{tag:string|null;baselineParts?:PalaceScoreParts}){
  if(forecastPoints!==undefined&&(!valid(forecastPoints)||forecastPoints<personalPoints))fail('PALACE_INVALID_FORECAST');
  if(!valid(personalPoints)||!valid(weekId)||!/^[a-f0-9]{64}$/.test(id))fail('PALACE_INVALID_DATA');
  const window=palaceWindow(now,realmLevel);
@@ -68,13 +68,15 @@ export function updatePalace(old:PalaceLedger,member:PalaceMember|undefined,acti
  const base=advancePalace(old,now);const r:PalaceRound=base.round??{weekId,participants:0,leader:null,ranking:[],...(forecastPoints!==undefined?{projections:[]} : {}),...(campaign?{basis:CAMPAIGN_BASIS,teamRoster:[]}:{})};
  if(r.weekId!==weekId)fail('PALACE_WEEK_CHANGED');
  const existing=member?.weekId===weekId?member:undefined;
+ if(existing?.baselineParts!==undefined){if(existing.basis!==CAMPAIGN_BASIS)fail('PALACE_INVALID_MEMBER');checkPalaceParts(existing.baselineParts,existing.baseline);}
  if(action==='JOIN'){
   if(existing)return {ledger:base,member:existing,changed:base!==old,memberChanged:false};
   if(r.basis===CAMPAIGN_BASIS&&(!campaign||(campaign.tag!==null&&!validTag(campaign.tag))||forecastPoints===undefined))fail('PALACE_INVALID_TEAM');
+  if(campaign?.baselineParts!==undefined)checkPalaceParts(campaign.baselineParts,personalPoints);
   const participants=r.participants+1;if(!valid(participants)||(r.projections&&participants>PALACE_PARTICIPANT_LIMIT))fail('PALACE_LIMIT');
   if(r.projections&&(forecastPoints===undefined||r.projections.length!==r.participants||r.projections.some(x=>x.id===id)))fail('PALACE_STATE_INCONSISTENT');
   const nextRound={...r,participants,...(r.teamRoster&&campaign?.tag?{teamRoster:[...r.teamRoster,{id,tag:campaign.tag,points:0}]}:{}),...(r.projections?{projections:[...r.projections,{id,points:forecastPoints!-personalPoints}]}:{})};
-  return {ledger:{...base,round:nextRound},member:{weekId,baseline:personalPoints,points:0,...(r.basis===CAMPAIGN_BASIS?{basis:CAMPAIGN_BASIS,teamTag:campaign!.tag}:{})},changed:true,memberChanged:true};
+  return {ledger:{...base,round:nextRound},member:{weekId,baseline:personalPoints,points:0,...(r.basis===CAMPAIGN_BASIS?{basis:CAMPAIGN_BASIS,teamTag:campaign!.tag,...(campaign!.baselineParts?{baselineParts:{...campaign!.baselineParts}}:{})}:{})},changed:true,memberChanged:true};
  }
  if(action!=='RECORD')fail('PALACE_INVALID_ACTION');
  if(!existing)fail('PALACE_JOIN_REQUIRED');
@@ -99,6 +101,18 @@ export function updatePalace(old:PalaceLedger,member:PalaceMember|undefined,acti
  const rankingChanged=ranking.length!==r.ranking.length||ranking.some((x,i)=>x.id!==r.ranking[i]?.id||x.points!==r.ranking[i]?.points);
  const leader=ranking[0]??null;
  return {ledger:rankingChanged||projectionChanged||teamChanged?{...base,round:{...r,ranking,leader,...(teamRoster?{teamRoster}:{}),...(projections?{projections}:{})}}:base,member:{...existing,points},changed:base!==old||rankingChanged||projectionChanged||teamChanged,memberChanged:true};
+}
+// Team's own race planning only: no private opponent membership or per-player points.
+export function palaceTeamRace(r:PalaceRound|null,member:PalaceMember|undefined,id:string){
+ if(!r?.teamRoster||!r.projections||!member?.teamTag||member.weekId!==r.weekId)return null;
+ assertActiveRound(r);
+ const team=r.teamRoster.filter(x=>x.tag===member.teamTag),projected=new Map(r.projections.map(x=>[x.id,x.points]));
+ if(!team.some(x=>x.id===id))fail('PALACE_INVALID_MEMBER');
+ const best=rank(team.map(x=>({id:x.id,points:projected.get(x.id)!}))),counted=best.slice(0,5),points=counted.reduce((n,m)=>n+m.points,0);
+ const result=rankTeams(r.teamRoster,r.projections),leader=result.leader,position=result.ranking.findIndex(x=>x.tag===member.teamTag);
+ return {tag:member.teamTag,registered:team.length,contributors:best.length,requiredContributors:2,counted:counted.length,cap:5,
+  projectedPoints:points,ownCounted:counted.some(x=>x.id===id),qualified:best.length>=2,projectedRank:position<0?null:position+1,
+  leader:leader?{tag:leader.tag,points:leader.points}:null,gapToLead:leader?.tag===member.teamTag?0:leader?Math.max(0,leader.points-points+1):0};
 }
 export function palaceView(old:PalaceLedger,member:PalaceMember|undefined,personalPoints:number,realmLevel:number,now:number,id:string){
  const ledger=advancePalace(old,now),window=palaceWindow(now,realmLevel);
