@@ -1070,6 +1070,7 @@ exports.equipmentPlanError = equipmentPlanError;
 exports.commitEquipmentPlan = commitEquipmentPlan;
 exports.characterCommandView = characterCommandView;
 exports.equipmentPlanPreview = equipmentPlanPreview;
+exports.formationComparison = formationComparison;
 const warProperties_1 = require("./warProperties");
 const cityMarch_1 = require("./cityMarch");
 const strategy_1 = require("./strategy");
@@ -1156,6 +1157,17 @@ function equipmentPlanPreview(before, after, now) {
         return { slot, hero: b.hero, attackBefore: a.attackScore, attackAfter: b.attackScore, defenseBefore: a.defenseScore, defenseAfter: b.defenseScore };
     });
     return { assignments: next, changes, corps };
+}
+// Both sides use one settlement time and the same combat calculations as dispatch.
+function formationComparison(before, after, slot, now) {
+    const stats = (s) => {
+        const t = (0, warProperties_1.corpsTerms)(s, slot, now);
+        return { count: t.count, attackScore: t.attackScore, fieldDefenseScore: t.fieldDefenseScore,
+            health: t.health, load: t.load, speed: t.speed, doctrine: t.doctrine.doctrine,
+            attackBonus: t.doctrine.attackBonus, defenseBonus: t.doctrine.defenseBonus,
+            slowest: t.rows.filter(row => row.speed === t.speed).map(row => row.key) };
+    };
+    return { slot, before: stats(before), after: stats(after) };
 }
 
 },
@@ -3096,6 +3108,12 @@ function validFormationPlan(raw) {
     const entries = Object.entries(raw);
     return entries.length <= 30 && entries.every(([k, n]) => /^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) && int(n, 1, 10000));
 }
+function validGroupPlans(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return false;
+    const rows = Object.entries(raw);
+    return rows.length >= 2 && rows.length <= 3 && rows.every(([key, u]) => /^[123]$/.test(key) && validFormationPlan(u) && Object.keys(u).length > 0);
+}
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
     case 'STATION_CITY_GARRISON':
         fields(a, ['slot']);
@@ -3338,6 +3356,10 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
     case 'COLLECT_RESOURCE':
         fields(a, ['resource']);
         need(KEYS.includes(a.resource), 'INVALID_RESOURCE');
+        break;
+    case 'SET_CORPS_GROUP':
+        fields(a, ['plans', 'reserve']);
+        need(validGroupPlans(a.plans) && int(a.reserve, 0, 50) && [0, 10, 25, 50].includes(a.reserve), 'INVALID_FORMATION');
         break;
     case 'SET_FORMATION_PLAN':
         fields(a, ['slot', 'hero', 'units']);
@@ -3834,6 +3856,31 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
                 s.production.pending[k] = 0;
             break;
         }
+        case 'SET_CORPS_GROUP': {
+            const plans = a.plans;
+            const totals = {}, heroes = new Set();
+            for (const [key, units] of Object.entries(plans)) {
+                const slot = Number(key), hero = (0, formations_1.getFormation)(s, slot).hero;
+                need(!(0, cityMarch_1.marchSlotBusy)(s, slot, hero), 'FORMATION_OR_HERO_AWAY');
+                need(!hero || !heroes.has(hero), 'DUPLICATE_COMMANDER');
+                if (hero)
+                    heroes.add(hero);
+                need(Object.values(units).reduce((n, v) => n + v, 0) <= (0, formations_1.formationCapacity)(s), 'FORMATION_CAPACITY');
+                for (const [k, n] of Object.entries(units))
+                    totals[k] = (totals[k] ?? 0) + n;
+            }
+            for (const [k, n] of Object.entries(totals)) {
+                const available = s.troops[k]?.available ?? 0;
+                need(n <= available, 'NOT_ENOUGH_AVAILABLE');
+                need(n <= Math.floor(available * (100 - Number(a.reserve)) / 100), 'RESERVE_TOO_LOW');
+            }
+            // No writes before validating every member. Preserve each preset's chosen commander.
+            const next = { ...s.formations };
+            for (const [key, units] of Object.entries(plans))
+                next[key] = { hero: (0, formations_1.getFormation)(s, Number(key)).hero, units: { ...units } };
+            s.formations = next;
+            break;
+        }
         case 'SET_FORMATION_PLAN': {
             const slot = a.slot, hero = a.hero, units = a.units;
             need(!(0, cityMarch_1.marchSlotBusy)(s, slot, 0), 'FORMATION_OR_HERO_AWAY');
@@ -4225,7 +4272,7 @@ function previewAction(state, raw, now, calendar, frontierContext, prizeContext)
     const job = action.type === 'START_PERSONNEL_PLAN' ? undefined : projected.jobs.find(j => j.id === id);
     const itemDelta = Object.fromEntries(Object.keys(catalog_1.ITEMS).map(k => [k, projected.inventory[k] - baseline.inventory[k]]).filter(([, v]) => v !== 0));
     const heroShardDelta = Object.fromEntries(Object.keys(projected.heroes).map(k => [k, projected.heroes[k].shards - baseline.heroes[k].shards]).filter(([, v]) => v !== 0));
-    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, ...(action.type === 'START_PERSONNEL_PLAN' ? { personnelPlan: { jobs: (0, personnelPlan_1.personnelPlanJobs)(projected, id), campBefore: (0, strategy_2.camp)(baseline, now), campAfter: (0, strategy_2.camp)(projected, now) } } : {}), ...(action.type === 'SET_HERO_LOADOUTS' ? { equipmentPreview: (0, characterCommand_1.equipmentPlanPreview)(baseline, projected, now) } : {}), ...(job?.kind === 'FRONTIER' ? { frontierMission: (0, frontier_1.frontier)(projected).active } : {}), expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_2.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost, ...(job.treatment ? { treatment: job.treatment } : {}) } : null };
+    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, ...(action.type === 'SET_CORPS_GROUP' ? { corpsGroup: Object.keys(action.plans).map(slot => (0, characterCommand_1.formationComparison)(baseline, projected, Number(slot), now)) } : {}), ...(action.type === 'SET_FORMATION_PLAN' ? { formationComparison: (0, characterCommand_1.formationComparison)(baseline, projected, Number(action.slot), now) } : {}), ...(action.type === 'START_PERSONNEL_PLAN' ? { personnelPlan: { jobs: (0, personnelPlan_1.personnelPlanJobs)(projected, id), campBefore: (0, strategy_2.camp)(baseline, now), campAfter: (0, strategy_2.camp)(projected, now) } } : {}), ...(action.type === 'SET_HERO_LOADOUTS' ? { equipmentPreview: (0, characterCommand_1.equipmentPlanPreview)(baseline, projected, now) } : {}), ...(job?.kind === 'FRONTIER' ? { frontierMission: (0, frontier_1.frontier)(projected).active } : {}), expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_2.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost, ...(job.treatment ? { treatment: job.treatment } : {}) } : null };
 }
 /** Read-only council projections. All settlement is performed on disposable copies.
  * No automatic collection, spending, grants or changes to player state. */
@@ -14748,6 +14795,7 @@ const wildlife_1 = require("./wildlife");
 const wildlifeMap_1 = require("./wildlifeMap");
 const kinds = new Set(['INFANTRY', 'CAVALRY', 'ARCHER', 'SIEGE']);
 function composition(units) {
+    const ranks = { INFANTRY: 0, CAVALRY: 0, ARCHER: 0, SIEGE: 0 };
     let unitCount = 0;
     const types = new Set();
     for (const [key, count] of Object.entries(units)) {
@@ -14757,11 +14805,12 @@ function composition(units) {
         if (count > 0) {
             types.add(type);
             unitCount += count;
+            ranks[type] += count;
         }
     }
     if (!Number.isSafeInteger(unitCount) || unitCount <= 0)
         throw new Error('Invalid field mission count');
-    return { unitCount, troopKind: (types.size === 1 ? [...types][0] : 'MIXED') };
+    return { unitCount, ranks, troopKind: (types.size === 1 ? [...types][0] : 'MIXED') };
 }
 function fieldMissionPhase(m, now) {
     if (now >= m.visibleUntilMs)
