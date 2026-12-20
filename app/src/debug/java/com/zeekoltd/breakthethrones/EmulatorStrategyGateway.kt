@@ -57,6 +57,7 @@ class EmulatorStrategyGateway(journal: DemoSessionJournal? = null,local: LocalCo
     @Synchronized fun allianceAction(operationId: String, command: JSONObject): JSONObject =
         call { demo.allianceAction(operationId, command) }
     @Synchronized fun allianceDashboard(): JSONObject = call { demo.allianceDashboard() }
+    @Synchronized fun allianceTerritory(page:Int): JSONObject = call { demo.allianceTerritory(page) }
     @Synchronized fun allianceProjects(): JSONObject = call { demo.allianceProjects() }
     @Synchronized fun donateAllianceProject(operationId: String, donation: JSONObject): JSONObject =
         call { demo.donateAllianceProject(operationId, donation) }
