@@ -1,0 +1,16 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debug/java/com/zeekoltd/breakthethrones/';
+const city=read(main+'OfflineStrategyActivity.kt'),agenda=read(main+'CityAgendaSnapshot.kt'),map=read(debug+'SharedAllianceActivity.kt'),policy=read(main+'CityAgendaPolicy.kt');
+assert(agenda.includes('observedAt==snap.serverMs')&&agenda.includes('number(raw,"playerRevision")==snap.revision')&&agenda.includes('linked.toSet()==jobs.keys'));
+assert(agenda.includes('row.phase.name==d.getString("phase")')&&agenda.includes('row.nextAtMs==optionalNumber(d,"deadlineMs")')&&agenda.includes('nextAtMs==rows.mapNotNull{it.nextAtMs}.minOrNull()'));
+assert(city.includes('if(cityRoute!=null)CityAgendaSnapshot(state)else null')&&city.includes('stale=true;cityAgenda=null;throw e'));
+assert(city.includes('CityAgendaPolicy.shouldSync(elapsed,nextSync,lastAgendaSync')&&policy.includes('45_000L')&&policy.includes('5_000L'));
+assert(city.includes('Awaiting server update')&&city.includes('manageAgenda(r)')&&city.includes('AgendaGroup.CARAVAN->showExpedition(current.id)'));
+assert(city.includes('PreviewCityRoute.Section.CITY_MARCHES')&&city.includes('PreviewCityRoute.Section.RALLIES')&&city.includes('PreviewCityRoute.Section.JOURNEYS')&&city.includes('PreviewCityRoute.Section.TRIALS'));
+assert(map.includes('request.sectorRealm==null || request.sectorRealm==home.getString("realm")')&&map.includes('sectorIntentRealm!=nextHome?.optString("realm")'));
+assert(map.includes('outState.putString("sectorRealm",savedRealm)')&&city.includes('"btt.world.realm"'));
+const pkg=JSON.parse(read('backend/functions/package.json'));
+assert(pkg.scripts['check:city-agenda'].startsWith('npm run check:military-correspondence')&&read('.github/workflows/backend-local.yml').includes('npm run check:city-agenda'));
+assert(read('.github/workflows/android-offline-preview.yml').includes('*CityAgendaPolicyTest')&&read('app/src/debug/assets/btt/council.js').includes('CITY_OPERATION_VIEW_INTEGRITY'));
+console.log('PASS 85 Android static contracts: revision-bound agenda, strict duty links, server refresh policy, section routing, realm-scoped map restore and CI chain');
