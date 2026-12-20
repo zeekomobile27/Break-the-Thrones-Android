@@ -68,6 +68,33 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
         val deadline=if (item.isNull("nextAtMs")) null else item.getLong("nextAtMs")
         return WildlifeMark(item.getInt("x"),item.getInt("y"),item.getString("type"),item.getInt("level"),phase,deadline,item.getLong("revision"))
     }
+    data class WildlifeTarget(val x:Int,val y:Int,val type:String,val level:Int,val distance:Int)
+    /** Static coordinates only, never claim that a creature is currently available. */
+    val wildlifeDirectory:List<WildlifeTarget> = run {
+        val a=json.optJSONArray("wildlifeDirectory")
+        require(a!=null || !json.has("wildlifeDirectory"))
+        if(a==null)emptyList() else {
+            require(a.length()<=25)
+            val targets=(0 until a.length()).map{i->
+                val v=a.getJSONObject(i)
+                require(v.length()==5)
+                fun integer(k:String):Int {
+                    val value=v.get(k);require(value is Number)
+                    val d=value.toDouble();require(d.isFinite() && d==value.toInt().toDouble())
+                    return value.toInt()
+                }
+                val x=integer("x");val y=integer("y");val level=integer("level");val distance=integer("distance")
+                val type=v.getString("type")
+                require(x in 0..999 && y in 0..999 && distance in 0..64)
+                require(type==when(level){1->"WOLF";2->"BOAR";3->"BEAR";else->""})
+                require(distance==maxOf(kotlin.math.abs(home.x.toInt()-x),kotlin.math.abs(home.y.toInt()-y)))
+                WildlifeTarget(x,y,type,level,distance)
+            }
+            require(targets.map{it.x to it.y}.distinct().size==targets.size)
+            require(targets==targets.sortedWith(compareBy<WildlifeTarget>{it.distance}.thenBy{it.y}.thenBy{it.x}))
+            targets
+        }
+    }
     val fieldMissions:List<WorldFieldMission> = run {
         val a=json.optJSONArray("fieldMissions")
         require(a!=null || !json.has("fieldMissions"))

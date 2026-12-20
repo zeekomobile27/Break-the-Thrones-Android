@@ -58,6 +58,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var stopTrafficTracking:(()->Unit)?=null
     private var chamberResumed=false
     private var worldPose: WorldCameraPose? = null
+    private var worldExpanded=false
     private var worldProvinceBorders=false
     private var worldLandSelection=false
     private val sectorPages = mutableListOf<String?>()
@@ -151,6 +152,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             null -> if (intent.getBooleanExtra("openWorld", false)) 6 else if (intent.getBooleanExtra("openPalace", false)) 7 else if (intent.getBooleanExtra("openExchange", false) || intent.getBooleanExtra("openCharters", false)) 8 else 0
         }
         tab = savedInstanceState?.getInt("tab")?.coerceIn(0, 8) ?: startTab
+        worldExpanded=savedInstanceState?.getBoolean("worldExpanded") ?: false
         if(tab==6&&intent.getBooleanExtra("openWorld",false)){
             val x=intent.getIntExtra("tileX",-1);val y=intent.getIntExtra("tileY",-1)
             if(x in 0..999 && y in 0..999){sectorChoice=SectorRequest(x/32,y/32);worldPose=WorldCameraPose(x.toFloat(),y.toFloat(),2f);worldLandSelection=true}
@@ -191,7 +193,12 @@ class SharedAllianceActivity : AppCompatActivity() {
         EdgeToEdgeImmersive.apply(this)
         refresh()
     }
-    override fun onSaveInstanceState(outState: Bundle) { outState.putString("slot", slot); outState.putBoolean("externalEmulator", externalEmulator); outState.putInt("tab", tab); outState.putInt("mailSection", mailSection); outState.putInt("workSection", workSection); outState.putInt("armySection", armySection); outState.putInt("armySlot",armySlot);outState.putInt("armyHero",armyHero); outState.putInt("charterSection",charterSection); outState.putInt("kingdomSection",kingdomSection); outState.putString("greetedTerm",greetedTerm); outState.putBoolean("provinceSeatMode",provinceSeatMode);outState.putInt("provinceRegion",provinceRegion ?: -1);outState.putLong("seatAwardWeek",seatAwardWeek ?: -1L); super.onSaveInstanceState(outState) }
+    @Deprecated("Android back compatibility")
+    override fun onBackPressed() {
+        if(tab==6 && worldExpanded && !busy){worldExpanded=false;render();return}
+        super.onBackPressed()
+    }
+    override fun onSaveInstanceState(outState: Bundle) { outState.putString("slot", slot); outState.putBoolean("externalEmulator", externalEmulator); outState.putInt("tab", tab); outState.putBoolean("worldExpanded",worldExpanded); outState.putInt("mailSection", mailSection); outState.putInt("workSection", workSection); outState.putInt("armySection", armySection); outState.putInt("armySlot",armySlot);outState.putInt("armyHero",armyHero); outState.putInt("charterSection",charterSection); outState.putInt("kingdomSection",kingdomSection); outState.putString("greetedTerm",greetedTerm); outState.putBoolean("provinceSeatMode",provinceSeatMode);outState.putInt("provinceRegion",provinceRegion ?: -1);outState.putLong("seatAwardWeek",seatAwardWeek ?: -1L); super.onSaveInstanceState(outState) }
     override fun onResume() { super.onResume(); chamberResumed=true; main.removeCallbacks(tick); main.post(tick) }
     override fun onPause() { chamberResumed=false; stopTrafficTracking?.invoke(); main.removeCallbacks(tick); super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) EdgeToEdgeImmersive.apply(this) }
@@ -628,6 +635,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         stopTrafficTracking?.invoke();stopTrafficTracking=null
         timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear();commandPhaseLabels.clear();royalNoticeLabel=null; royalNoticeUntil=0L
         screen.removeAllViews()
+        if(tab==6 && worldExpanded){renderExpandedWorld();return}
         val head = row(screen)
         button(head, t("رجوع", "Back"), !busy) {
             if (PreviewCityRoute.read(intent) != null && !pending && profile != null) openCityScene() else finish()
@@ -2815,7 +2823,12 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun locate(point: WorldPoint) {
         val x=point.x.coerceIn(0f,999f); val y=point.y.coerceIn(0f,999f)
-        goSector((x+.5f).toInt().coerceIn(0,999)/32,(y+.5f).toInt().coerceIn(0,999)/32,WorldCameraPose(x,y,1.65f))
+        val cx=(x+.5f).toInt().coerceIn(0,999)/32;val cy=(y+.5f).toInt().coerceIn(0,999)/32
+        val focus=WorldCameraPose(x,y,1.65f)
+        // Keep the currently loaded page when locating an object already shown on it.
+        if(tab==6 && !busy && world?.request?.cx==cx && world?.request?.cy==cy){
+            worldPose=focus;render()
+        }else goSector(cx,cy,focus)
     }
     private fun coordinates() {
         val entries=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
@@ -2932,6 +2945,129 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(j!=null)button(c,t("إدارة البناء","Manage construction")){workSection=5;render()}
     }
 
+    private fun openFieldMission(m:WorldFieldMission){
+        if(m.kind==FieldMissionKind.FRONTIER){
+            frontierRegion=(m.target.y.toInt()/250)*4+m.target.x.toInt()/250;tab=4;workSection=7;refresh()
+        }else openWorldTile(m.target.x.toInt(),m.target.y.toInt())
+    }
+    private fun makeWorldMap(current:SharedSectorSnapshot):WorldSceneView {
+        val map=current.map(this,mapOf("wheat" to resource("wheat"),"iron" to resource("iron"),"gold" to resource("gold"),"castle" to t("قلعة","Castle"),
+            "OBSERVED" to t("فيلق مرصود","Sighted corps"),"MARCH" to t("مسير","March"),"RALLY" to t("حشد","Rally"),"SUPPORT" to t("تعزيز","Support"),"WOLF" to wildName("WOLF"),"BOAR" to wildName("BOAR"),"BEAR" to wildName("BEAR"),"CONTEST" to t("أرض متنازع عليها","Disputed parcel"),
+            "LEVEL" to t("مستوى","Lv"),"HAZM" to t("حزمة","Pack"),"AWAITING" to t("بانتظار التحديث","Awaiting update"),
+            "RESPAWNING" to t("تجدد","Respawning"),"ENGAGED" to t("مشغول","Engaged"),"STATIONED" to t("متمركز","Stationed"),
+            "INFANTRY" to t("مشاة","Infantry"),"CAVALRY" to t("فرسان","Cavalry"),"ARCHER" to t("رماة","Archers"),
+            "SIEGE" to t("حصار","Siege"),"MIXED" to t("مختلط","Mixed"),
+            "FRONTIER" to t("مهمة إقليمية","Provincial mission"),"WILDLIFE" to t("صيد","Hunt"),
+            "CONTEST_RESERVE" to t("منافسة أرض","Land contest"),"OUTBOUND" to t("ذهاب","Outbound"),
+            "WORKING" to t("تنفيذ","Working"),"RETURNING" to t("عودة","Returning"),
+            "RESERVED" to t("محجوز","Reserved")),
+            {openWorldTile(current.home.x.toInt(),current.home.y.toInt())},{x,y->openWorldTile(x,y)}){id->
+            if(id.startsWith("castle:")){
+                val p=id.removePrefix("castle:").split("_");if(p.size==2)openWorldTile(p[0].toInt(),p[1].toInt())
+            }else current.objects("nodes").firstOrNull{it.optString("id")==id}?.let{nodeOptions(current,it)}
+        }
+        map.setLandSelection(worldLandSelection)
+        map.restoreCamera(worldPose,null){pose,_->worldPose=pose}
+        map.setProvinceBorders(worldProvinceBorders)
+        map.contentDescription=t("خريطة القطاع التاريخية","Historical sector map")
+        map.onMarchClick{tab=4;workSection=3;armySection=6;render()}
+        map.onFieldMarchClick{id->current.fieldMissions.firstOrNull{it.id==id}?.let(::openFieldMission)}
+
+        map.onObservedMarchClick{
+            AlertDialog.Builder(this).setTitle(t("رصد ميداني","Field sighting"))
+                .setMessage(t("فيلق في القطاع من آخر رصد للخادم. لا توجد معلومات عن قواته أو قائده؛ هذا الرصد ليس أمرًا عسكريًا.","A corps sighted in the sector by the server. Its troops and commander are private; a sighting is not a military command."))
+                .setPositiveButton(t("حسنًا","OK"),null).show()
+        }
+        map.onCaravanClick{id->current.objects("active").firstOrNull{it.optString("id")==id}?.let{tripOptions(current,it)}}
+        return map
+    }
+
+    private fun sectorContents(current:SharedSectorSnapshot):String =
+        t("قلاع الصفحة","Page castles")+" "+current.objects("castles").size+" • "+
+        t("الموارد","Resources")+" "+current.objects("nodes").size+" • "+
+        t("مواقع البرية","Wild sites")+" "+current.objects("creatures").size
+
+    /** Directory entries are coordinates, not action authorization. Every choice calls the
+     * existing world tile API to obtain a fresh, revision-checked server response. */
+    private fun worldTargets(current:SharedSectorSnapshot){
+        val targets=mutableListOf<Triple<Int,Int,String>>()
+        val castles=current.objects("castles")
+        val homeX=current.home.x.toInt();val homeY=current.home.y.toInt()
+        targets.add(Triple(homeX,homeY,t("قلعتي","My castle")+" • "+coordinateText(homeX,homeY)))
+        val wild=current.wildlifeDirectory
+        for(w in wild){
+            targets.add(Triple(w.x,w.y,wildName(w.type)+" • "+t("مستوى","Lv")+" "+w.level+" • "+t("المسافة","Range")+" "+w.distance+" • "+coordinateText(w.x,w.y)))
+        }
+        val known=wild.map{it.x to it.y}.toSet()
+        for(w in current.objects("creatures")){
+            val x=w.getInt("x");val y=w.getInt("y")
+            if((x to y) in known)continue
+            targets.add(Triple(x,y,wildName(w.getString("type"))+" • "+coordinateText(x,y)))
+        }
+        for(c in castles){
+            val x=c.getInt("x");val y=c.getInt("y")
+            if(x==homeX&&y==homeY)continue
+            val a=current.castleAppearance(x,y)
+            targets.add(Triple(x,y,t("قلعة","Castle")+(a?.let{" • "+t("مستوى","Lv")+" "+it.level} ?: "")+" • "+coordinateText(x,y)))
+        }
+        for(n in current.objects("nodes")){
+            val x=n.getInt("x");val y=n.getInt("y")
+            targets.add(Triple(x,y,resource(n.getString("resource"))+" • "+coordinateText(x,y)))
+        }
+        AlertDialog.Builder(this).setTitle(t("أهداف المملكة","World targets"))
+            .setItems(targets.map{it.third}.toTypedArray()){_,i->
+                val (x,y,name)=targets[i]
+                AlertDialog.Builder(this).setTitle(name)
+                    .setMessage(t("افحص حالة الموقع الحالية قبل إرسال أي فيلق. مواقع البرية قد تكون مشغولة أو بانتظار التجدد.","Inspect the current tile before sending a corps. Wild sites may be engaged or awaiting respawn."))
+                    .setPositiveButton(t("فحص الهدف","Inspect target")){_,_->openWorldTile(x,y)}
+                    .setNeutralButton(t("عرض الموقع","Locate")){_,_->locate(WorldPoint(x.toFloat(),y.toFloat()))}
+                    .setNegativeButton(t("إغلاق","Close"),null).show()
+            }.setNegativeButton(t("إغلاق","Close"),null).show()
+    }
+
+    /** Dedicated viewport, uses the same verified map and command handlers as the council. */
+    private fun renderExpandedWorld(){
+        val head=row(screen)
+        button(head,t("رجوع","Back"),!busy){worldExpanded=false;render()}
+        head.addView(label(t("خريطة المملكة","Kingdom map"),17f,true),LinearLayout.LayoutParams(0,-2,2f))
+        button(head,t("تحديث","Refresh"),!pending){refresh(detail?.optJSONObject("alliance")?.optString("tag"))}
+        if(status.isNotEmpty())line(screen,status,true)
+        if(busy){screen.addView(ProgressBar(this),LinearLayout.LayoutParams(dp(28),dp(28)).apply{gravity=Gravity.CENTER});return}
+        if(pending){button(screen,t("إعادة الطلب المحفوظ","Retry saved request")){retry()};return}
+        val current=world
+        if(data==null||profile==null||current==null){
+            line(screen,t("لم يتم تحميل القطاع بعد.","Sector has not loaded yet."))
+            button(screen,t("تحميل القطاع","Load sector")){refresh()}
+            return
+        }
+        val cx=current.request.cx;val cy=current.request.cy
+        line(screen,t("القطاع","Sector")+" $cx, $cy • "+sectorContents(current),true)
+        val toolbar=row(screen)
+        button(toolbar,t("موقعي","Home")){locate(current.home)}
+        button(toolbar,t("الأهداف","Targets")){worldTargets(current)}
+        button(toolbar,t("إحداثيات","Coordinates")){coordinates()}
+        val map=makeWorldMap(current)
+        screen.addView(map,LinearLayout.LayoutParams(-1,0,1f).apply{setMargins(0,dp(3),0,dp(3))})
+        val nav=row(screen)
+        button(nav,t("شمال","North"),cy>0){goSector(cx,cy-1)}
+        button(nav,t("جنوب","South"),cy<31){goSector(cx,cy+1)}
+        button(nav,t("غرب","West"),cx>0){goSector(cx-1,cy)}
+        button(nav,t("شرق","East"),cx<31){goSector(cx+1,cy)}
+        val controls=row(screen)
+        button(controls,t("تحديد الأرض","Select tile"),selected=worldLandSelection){worldLandSelection=!worldLandSelection;map.setLandSelection(worldLandSelection);render()}
+        button(controls,t("المسيرات","Marches")){tab=4;workSection=3;armySection=6;render()}
+        val next=current.json.optString("nextCursor").takeIf{!current.json.isNull("nextCursor")&&it.isNotEmpty()}
+        if(sectorPages.isNotEmpty()||next!=null){
+            val pages=row(screen)
+            button(pages,t("الصفحة السابقة","Previous page"),sectorPages.isNotEmpty()){
+                sectorChoice=SectorRequest(cx,cy,sectorPages.removeAt(sectorPages.lastIndex));refresh()
+            }
+            button(pages,t("الصفحة التالية","Next page"),next!=null){
+                sectorPages.add(sectorChoice?.after);sectorChoice=SectorRequest(cx,cy,next);refresh()
+            }
+        }
+    }
+
     private fun worldBoard() {
         val snap=profile ?: return
         val home=snap.state.optJSONObject("home")
@@ -2962,39 +3098,11 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(nav,t("جنوب","South"),cy<31){goSector(cx,cy+1)}
         button(nav,t("غرب","West"),cx>0){goSector(cx-1,cy)}
         button(nav,t("شرق","East"),cx<31){goSector(cx+1,cy)}
-        val map=current.map(this,mapOf("wheat" to resource("wheat"),"iron" to resource("iron"),"gold" to resource("gold"),"castle" to t("قلعة","Castle"),
-            "OBSERVED" to t("فيلق مرصود","Sighted corps"),"MARCH" to t("مسير","March"),"RALLY" to t("حشد","Rally"),"SUPPORT" to t("تعزيز","Support"),"WOLF" to wildName("WOLF"),"BOAR" to wildName("BOAR"),"BEAR" to wildName("BEAR"),"CONTEST" to t("أرض متنازع عليها","Disputed parcel"),
-            "LEVEL" to t("مستوى","Lv"),"HAZM" to t("حزمة","Pack"),"AWAITING" to t("بانتظار التحديث","Awaiting update"),
-            "RESPAWNING" to t("تجدد","Respawning"),"ENGAGED" to t("مشغول","Engaged"),"STATIONED" to t("متمركز","Stationed"),
-            "INFANTRY" to t("مشاة","Infantry"),"CAVALRY" to t("فرسان","Cavalry"),"ARCHER" to t("رماة","Archers"),
-            "SIEGE" to t("حصار","Siege"),"MIXED" to t("مختلط","Mixed"),
-            "FRONTIER" to t("مهمة إقليمية","Provincial mission"),"WILDLIFE" to t("صيد","Hunt"),
-            "CONTEST_RESERVE" to t("منافسة أرض","Land contest"),"OUTBOUND" to t("ذهاب","Outbound"),
-            "WORKING" to t("تنفيذ","Working"),"RETURNING" to t("عودة","Returning"),
-            "RESERVED" to t("محجوز","Reserved")),
-            {tab=4;render()},{x,y->openWorldTile(x,y)}){id->
-            if(id.startsWith("castle:")){
-                val p=id.removePrefix("castle:").split("_");if(p.size==2)openWorldTile(p[0].toInt(),p[1].toInt())
-            }else current.objects("nodes").firstOrNull{it.optString("id")==id}?.let{nodeOptions(current,it)}
-        }
-        map.setLandSelection(worldLandSelection)
-        map.restoreCamera(worldPose,null){pose,_->worldPose=pose}
-        map.setProvinceBorders(worldProvinceBorders)
-        map.contentDescription=t("خريطة القطاع التاريخية","Historical sector map")
-        map.onMarchClick{tab=4;workSection=3;armySection=6;render()}
-        fun openFieldMission(m:WorldFieldMission){
-            if(m.kind==FieldMissionKind.FRONTIER){
-                frontierRegion=(m.target.y.toInt()/250)*4+m.target.x.toInt()/250;tab=4;workSection=7;refresh()
-            }else openWorldTile(m.target.x.toInt(),m.target.y.toInt())
-        }
-        map.onFieldMarchClick{id->current.fieldMissions.firstOrNull{it.id==id}?.let(::openFieldMission)}
-
-        map.onObservedMarchClick{
-            AlertDialog.Builder(this).setTitle(t("رصد ميداني","Field sighting"))
-                .setMessage(t("فيلق في القطاع من آخر رصد للخادم. لا توجد معلومات عن قواته أو قائده؛ هذا الرصد ليس أمرًا عسكريًا.","A corps sighted in the sector by the server. Its troops and commander are private; a sighting is not a military command."))
-                .setPositiveButton(t("حسنًا","OK"),null).show()
-        }
-        map.onCaravanClick{id->current.objects("active").firstOrNull{it.optString("id")==id}?.let{tripOptions(current,it)}}
+        val exploration=row(body)
+        button(exploration,t("خريطة موسعة","Expand map")){worldExpanded=true;render()}
+        button(exploration,t("أهداف المملكة","World targets")){worldTargets(current)}
+        line(body,sectorContents(current))
+        val map=makeWorldMap(current)
         body.addView(map,LinearLayout.LayoutParams(-1,dp(280)).apply{setMargins(0,dp(5),0,dp(5))})
         val trafficLine=label("",12f)
         fun trafficText(v:ObservedTrafficSnapshot?):String {
