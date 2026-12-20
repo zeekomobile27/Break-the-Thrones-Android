@@ -5981,6 +5981,42 @@ function equipmentPlanPreview(before, after, now) {
 }
 
 },
+"./personnelPlan":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.validWorkJobId = exports.personnelChildId = exports.personnelTarget = exports.PLAN_TROOPS = void 0;
+exports.validPersonnelPlan = validPersonnelPlan;
+exports.personnelPlanJobs = personnelPlanJobs;
+const realm_1 = require("./realm");
+exports.PLAN_TROOPS = ['INFANTRY', 'CAVALRY', 'ARCHER'];
+const integer = (v, min, max) => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
+const map = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+function validPersonnelPlan(barracks, treatment) {
+    if (!map(barracks) || !map(treatment))
+        return false;
+    const orders = Object.entries(barracks), healing = Object.entries(treatment);
+    if (orders.length > 3 || healing.length > 40 || orders.length + healing.length === 0)
+        return false;
+    if (!orders.every(([k, v]) => exports.PLAN_TROOPS.includes(k) && map(v) && Object.keys(v).length === 3 && ['kind', 'tier', 'amount'].every(x => Object.hasOwn(v, x)) &&
+        (v.kind === 'TRAIN' || v.kind === 'PROMOTE') && integer(v.tier, 1, v.kind === 'PROMOTE' ? 9 : 10) && integer(v.amount, 1, 10000)))
+        return false;
+    return healing.every(([k, v]) => /^(INFANTRY|CAVALRY|ARCHER|SIEGE):(?:[1-9]|10)$/.test(k) && integer(v, 1, 10000)) && healing.reduce((n, [, v]) => n + v, 0) <= 10000;
+}
+const personnelTarget = (s, t) => (0, realm_1.trainingTier)(s, t);
+exports.personnelTarget = personnelTarget;
+// ':' is excluded from callable operation IDs, so child IDs cannot be another operation's ID.
+// Keep hospital at the original ID to preserve existing alliance-help ticket contract.
+const suffix = { INFANTRY: 'I', CAVALRY: 'C', ARCHER: 'A' };
+const personnelChildId = (operationId, t) => operationId + ':' + suffix[t];
+exports.personnelChildId = personnelChildId;
+const validWorkJobId = (v) => typeof v === 'string' && v.length > 0 && (v.length <= 80 || /^[A-Za-z0-9_-]{80}:[ICA]$/.test(v) || /^[A-Za-z0-9_-]{79}:[ICA]$/.test(v));
+exports.validWorkJobId = validWorkJobId;
+function personnelPlanJobs(s, id) {
+    const ids = new Set([id, ...exports.PLAN_TROOPS.map(t => (0, exports.personnelChildId)(id, t))]);
+    return s.jobs.filter(j => ids.has(j.id));
+}
+
+},
 "./charters":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -6268,6 +6304,7 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const personnelPlan_1 = require("./personnelPlan");
 const characterCommand_1 = require("./characterCommand");
 const hospital_1 = require("./hospital");
 const combatDoctrine_1 = require("./combatDoctrine");
@@ -6828,6 +6865,10 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         fields(a, ['goal']);
         need((0, catalog_1.has)(activities_1.GOALS, a.goal), 'INVALID_GOAL');
         break;
+    case 'START_PERSONNEL_PLAN':
+        fields(a, ['barracks', 'treatment']);
+        need((0, personnelPlan_1.validPersonnelPlan)(a.barracks, a.treatment), 'INVALID_PERSONNEL_PLAN');
+        break;
     case 'HEAL_GROUP':
         fields(a, ['priority', 'amount']);
         need((0, hospital_1.validHospitalPriority)(a.priority) && int(a.amount, 1, 10000), 'INVALID_TREATMENT');
@@ -6858,7 +6899,7 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         break;
     case 'CANCEL_JOB':
         fields(a, ['jobId']);
-        need(typeof a.jobId === 'string' && a.jobId.length <= 80, 'INVALID_JOB');
+        need((0, personnelPlan_1.validWorkJobId)(a.jobId), 'INVALID_JOB');
         break;
     case 'REFINE_WEAPON':
         fields(a, ['weapon']);
@@ -6902,7 +6943,7 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         break;
     case 'SPEEDUP':
         fields(a, ['jobId', 'item']);
-        need(typeof a.jobId === 'string' && a.jobId.length <= 80 && (0, catalog_1.has)(catalog_1.ITEMS, a.item) && a.item.startsWith('SPEED_'), 'INVALID_SPEEDUP');
+        need((0, personnelPlan_1.validWorkJobId)(a.jobId) && (0, catalog_1.has)(catalog_1.ITEMS, a.item) && a.item.startsWith('SPEED_'), 'INVALID_SPEEDUP');
         break;
     case 'SHIELD':
         fields(a, ['item']);
@@ -6959,6 +7000,44 @@ catch (e) {
 } }
 function use(s, i) { need(s.inventory[i] > 0, 'ITEM_NOT_OWNED'); s.inventory[i]--; }
 function job(s, id, kind, target, amount, c, ms, now, source) { need(!(0, strategy_2.jobQueueBusy)(s, kind, target), 'QUEUE_BUSY'); pay(s, c); s.jobs.push({ id, kind, target, amount, startsAtMs: now, endsAtMs: now + Math.max(1000, Math.ceil(ms * 100 / speed(s, kind, target, now) / 1000) * 1000), ruleset: catalog_1.RULESET, cost: c, ...(source ? { source } : {}) }); }
+// Shared single/batch reducer. The outer transaction commits only after every order succeeds.
+function queueTroop(s, id, t, tier, n, kind, now, toTier = tier + 1) {
+    const key = `${t}:${tier}`;
+    if (kind === 'PROMOTE') {
+        need(t !== 'SIEGE', 'SIEGE_NOT_ENABLED');
+        need(toTier > tier && (0, realm_1.troopTierView)(s, t, toTier).unlocked, 'TIER_LOCKED');
+        need(n <= (0, strategy_2.troopBatchLimit)(s, t, kind), 'CAPACITY');
+        need(stack(s, key).available >= n, 'NOT_ENOUGH_AVAILABLE');
+        const q = (0, realm_1.promotionTerms)(t, tier, toTier, n);
+        stack(s, key).available -= n;
+        job(s, id, kind, `${t}:${toTier}`, n, q.cost, q.durationMs, now, key);
+        return;
+    }
+    need(n <= (0, strategy_2.troopBatchLimit)(s, t, kind), 'CAPACITY');
+    if (kind === 'TRAIN') {
+        need(t !== 'SIEGE', 'SIEGE_NOT_ENABLED');
+        need((0, realm_1.troopTierView)(s, t, tier).unlocked, 'TIER_LOCKED');
+        need((0, strategy_2.camp)(s, now).free >= n, 'CAMP_CAPACITY');
+    }
+    else {
+        need(stack(s, key).wounded >= n, 'NOT_ENOUGH_WOUNDED');
+        stack(s, key).wounded -= n;
+    }
+    const q = (0, strategy_2.troopWorkTerms)(t, tier, n, kind === 'HEAL');
+    job(s, id, kind, key, n, q.cost, q.durationMs, now);
+}
+function queueExactTreatment(s, id, units, now) {
+    const n = Object.values(units).reduce((a, b) => a + b, 0);
+    need(n > 0 && n <= Math.min((0, hospital_1.hospitalCapacity)(s), (0, strategy_2.troopBatchLimit)(s, 'INFANTRY', 'HEAL')), 'CAPACITY');
+    need(!(0, strategy_2.jobQueueBusy)(s, 'HEAL_GROUP', 'HOSPITAL'), 'QUEUE_BUSY');
+    for (const [key, amount] of Object.entries(units))
+        need((s.troops[key]?.wounded ?? 0) >= amount, 'NOT_ENOUGH_WOUNDED');
+    const q = (0, hospital_1.treatmentTerms)(units);
+    for (const [key, amount] of Object.entries(units))
+        stack(s, key).wounded -= amount;
+    job(s, id, 'HEAL_GROUP', 'HOSPITAL', n, q.cost, q.durationMs, now);
+    s.jobs.at(-1).treatment = { ...units };
+}
 // Only the dedicated server transaction may supply a SHARED province ledger.
 function applyProvinceCommand(state, ledger, raw, id, now) {
     const s = structuredClone(state);
@@ -7318,31 +7397,28 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
         }
         case 'TRAIN':
         case 'HEAL': {
-            const t = a.troop, tier = a.tier, n = a.amount, key = `${t}:${tier}`, healing = a.type === 'HEAL';
-            need(n <= (0, strategy_2.troopBatchLimit)(s, t, healing ? 'HEAL' : 'TRAIN'), 'CAPACITY');
-            if (!healing) {
-                need(t !== 'SIEGE', 'SIEGE_NOT_ENABLED');
-                need((0, realm_1.troopTierView)(s, t, tier).unlocked, 'TIER_LOCKED');
-                need((0, strategy_2.camp)(s, now).free >= n, 'CAMP_CAPACITY');
-            }
-            else {
-                need(stack(s, key).wounded >= n, 'NOT_ENOUGH_WOUNDED');
-                stack(s, key).wounded -= n;
-            }
-            const q = (0, strategy_2.troopWorkTerms)(t, tier, n, healing);
-            job(s, id, healing ? 'HEAL' : 'TRAIN', key, n, q.cost, q.durationMs, now);
+            queueTroop(s, id, a.troop, a.tier, a.amount, a.type, now);
             break;
         }
         case 'PROMOTE': {
-            const t = a.troop, tier = a.tier, n = a.amount, target = (a.toTier ?? tier + 1);
-            need(t !== 'SIEGE', 'SIEGE_NOT_ENABLED');
-            const from = `${t}:${tier}`, to = `${t}:${target}`;
-            need((0, realm_1.troopTierView)(s, t, target).unlocked, 'TIER_LOCKED');
-            need(n <= (0, strategy_2.troopBatchLimit)(s, t, 'PROMOTE'), 'CAPACITY');
-            need(stack(s, from).available >= n, 'NOT_ENOUGH_AVAILABLE');
-            const q = (0, realm_1.promotionTerms)(t, tier, target, n);
-            stack(s, from).available -= n;
-            job(s, id, 'PROMOTE', to, n, q.cost, q.durationMs, now, from);
+            queueTroop(s, id, a.troop, a.tier, a.amount, 'PROMOTE', now, (a.toTier ?? a.tier + 1));
+            break;
+        }
+        case 'START_PERSONNEL_PLAN': {
+            const barracks = a.barracks, treatment = a.treatment;
+            // Child IDs are independent jobs. No partial plan is ever persisted if a later queue is invalid.
+            for (const t of personnelPlan_1.PLAN_TROOPS) {
+                const order = barracks[t];
+                if (!order)
+                    continue;
+                const child = (0, personnelPlan_1.personnelChildId)(id, t);
+                need(!s.jobs.some(j => j.id === child) && !s.completionLog.some(j => j.id === child), 'JOB_ALREADY_EXISTS');
+                queueTroop(s, child, t, order.tier, order.amount, order.kind, now, order.kind === 'PROMOTE' ? (0, personnelPlan_1.personnelTarget)(s, t) : order.tier + 1);
+            }
+            if (Object.keys(treatment).length) {
+                need(!s.jobs.some(j => j.id === id) && !s.completionLog.some(j => j.id === id), 'JOB_ALREADY_EXISTS');
+                queueExactTreatment(s, id, treatment, now);
+            }
             break;
         }
         case 'VIP_ACTIVATE': {
@@ -7646,10 +7722,10 @@ function previewAction(state, raw, now, calendar, frontierContext, prizeContext)
     const balanceDelta = zero();
     for (const k of KEYS)
         balanceDelta[k] = projected.resources[k] - baseline.resources[k];
-    const job = projected.jobs.find(j => j.id === id);
+    const job = action.type === 'START_PERSONNEL_PLAN' ? undefined : projected.jobs.find(j => j.id === id);
     const itemDelta = Object.fromEntries(Object.keys(catalog_1.ITEMS).map(k => [k, projected.inventory[k] - baseline.inventory[k]]).filter(([, v]) => v !== 0));
     const heroShardDelta = Object.fromEntries(Object.keys(projected.heroes).map(k => [k, projected.heroes[k].shards - baseline.heroes[k].shards]).filter(([, v]) => v !== 0));
-    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, ...(action.type === 'SET_HERO_LOADOUTS' ? { equipmentPreview: (0, characterCommand_1.equipmentPlanPreview)(baseline, projected, now) } : {}), ...(job?.kind === 'FRONTIER' ? { frontierMission: (0, frontier_1.frontier)(projected).active } : {}), expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_2.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost, ...(job.treatment ? { treatment: job.treatment } : {}) } : null };
+    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, ...(action.type === 'START_PERSONNEL_PLAN' ? { personnelPlan: { jobs: (0, personnelPlan_1.personnelPlanJobs)(projected, id), campBefore: (0, strategy_2.camp)(baseline, now), campAfter: (0, strategy_2.camp)(projected, now) } } : {}), ...(action.type === 'SET_HERO_LOADOUTS' ? { equipmentPreview: (0, characterCommand_1.equipmentPlanPreview)(baseline, projected, now) } : {}), ...(job?.kind === 'FRONTIER' ? { frontierMission: (0, frontier_1.frontier)(projected).active } : {}), expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_2.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost, ...(job.treatment ? { treatment: job.treatment } : {}) } : null };
 }
 /** Read-only council projections. All settlement is performed on disposable copies.
  * No automatic collection, spending, grants or changes to player state. */
