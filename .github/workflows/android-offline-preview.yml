@@ -33,7 +33,7 @@ jobs:
       - name: Build installable offline APK
         run: ./gradlew --no-daemon -PbttOfflinePreview=true :app:assembleDebug
       - name: Verify JVM tests (bounded Central retry)
-        run: bash backend/scripts/run-android-unit-tests.sh --no-daemon -PbttOfflinePreview=true :app:testDebugUnitTest --tests "*FormationPlanDraftTest" --tests "*EquipmentPlanDraftTest" --tests "*PersonnelPlanDraftTest" --tests "*SharedSceneLayoutTest" --tests "*MilitaryArchiveNavigationTest" --tests "*CityAgendaPolicyTest" --tests "*WorldFieldMissionTest" --tests "*TroopReceiptTest"
+        run: bash backend/scripts/run-android-unit-tests.sh --no-daemon -PbttOfflinePreview=true :app:testDebugUnitTest --tests "*FormationPlanDraftTest" --tests "*EquipmentPlanDraftTest" --tests "*PersonnelPlanDraftTest" --tests "*SharedSceneLayoutTest" --tests "*MilitaryArchiveNavigationTest" --tests "*CityAgendaPolicyTest" --tests "*WorldFieldMissionTest" --tests "*TroopReceiptTest" --tests "*TerritoryPlanDraftTest"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
