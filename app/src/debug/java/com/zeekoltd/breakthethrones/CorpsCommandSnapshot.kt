@@ -3,7 +3,7 @@ package com.zeekoltd.breakthethrones
 import org.json.JSONObject
 
 /** Validated private command snapshot; never mutates a troop stack or infers settlement. */
-internal enum class CorpsKind { CITY, RALLY, SUPPORT, GARRISON, FRONTIER, WILDLIFE, CONTEST, JOURNEY, TRIAL }
+internal enum class CorpsKind { CITY, RALLY, SUPPORT, GARRISON, FRONTIER, WILDLIFE, CONTEST, PALACE, JOURNEY, TRIAL }
 internal enum class CorpsPhase { OUTBOUND, RETURNING, ASSEMBLY, STATIONED, DEFENDING, WORKING, RESERVED, AWAITING }
 internal data class CorpsDuty(
     val id:String?,val kind:CorpsKind,val defender:Boolean,val slot:Int,val hero:Int,val units:Map<String,Long>,
@@ -75,7 +75,7 @@ internal class CorpsCommandSnapshot(board:JSONObject,serverMs:Long){
             CorpsKind.RALLY -> require(target!=null && position!=null && (deadline==null)==(phase==CorpsPhase.ASSEMBLY) && phase in setOf(CorpsPhase.ASSEMBLY,CorpsPhase.OUTBOUND,CorpsPhase.RETURNING,CorpsPhase.DEFENDING,CorpsPhase.AWAITING))
             CorpsKind.SUPPORT -> require(target!=null && position!=null && phase in setOf(CorpsPhase.OUTBOUND,CorpsPhase.RETURNING,CorpsPhase.STATIONED,CorpsPhase.AWAITING))
             CorpsKind.GARRISON -> require(deadline==null && target!=null && position==target && phase==CorpsPhase.STATIONED)
-            CorpsKind.FRONTIER -> require(deadline!=null && target!=null && position!=null && phase in setOf(CorpsPhase.OUTBOUND,CorpsPhase.WORKING,CorpsPhase.RETURNING,CorpsPhase.AWAITING))
+            CorpsKind.FRONTIER, CorpsKind.PALACE -> require(deadline!=null && target!=null && position!=null && phase in setOf(CorpsPhase.OUTBOUND,CorpsPhase.WORKING,CorpsPhase.RETURNING,CorpsPhase.AWAITING))
             CorpsKind.WILDLIFE -> require(deadline!=null && target!=null && position!=null && phase in setOf(CorpsPhase.OUTBOUND,CorpsPhase.WORKING,CorpsPhase.RETURNING,CorpsPhase.AWAITING))
             CorpsKind.CONTEST -> require(deadline!=null && target!=null && position==target && phase in setOf(CorpsPhase.RESERVED,CorpsPhase.AWAITING))
             CorpsKind.JOURNEY,CorpsKind.TRIAL -> require(deadline!=null && target==null && position==null && phase in setOf(CorpsPhase.WORKING,CorpsPhase.AWAITING))

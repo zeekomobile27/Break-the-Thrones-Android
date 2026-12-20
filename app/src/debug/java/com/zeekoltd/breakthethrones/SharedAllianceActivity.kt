@@ -291,11 +291,12 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
         } else null
         return ViewData(dash, snap, if(request.listing)g.allianceDirectory(request.query,request.after)else null, request.tag?.let{g.alliance(it)},
-            sector, if (request.palace) g.palace().getJSONObject("palace").also { p ->
+            sector, if (request.palace) g.palace().let { response -> response.getJSONObject("palace").also { p ->
+                response.optJSONObject("siege")?.let { p.put("siege",it) }
                 request.palaceArchiveWeek?.let { week ->
                     if (objects(p, "awards").none { it.getLong("weekId") == week }) p.put("archiveAward", g.palacePrizes(week).getJSONObject("award"))
                 }
-            } else null,
+            } } else null,
             if(request.provinces)g.province(request.region?:home?.let{it.getInt("y")/250*4+it.getInt("x")/250}?:0).also {
                 if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
                 if(request.seat){
@@ -1537,11 +1538,13 @@ class SharedAllianceActivity : AppCompatActivity() {
         CorpsKind.FRONTIER->t("مهمة إقليمية","Provincial mission")
         CorpsKind.WILDLIFE->t("صيد البرية","Wildlife hunt")
         CorpsKind.CONTEST->t("منافسة الأرض","Land contest")
+        CorpsKind.PALACE->t("احتلال القصر","Palace occupation")
         CorpsKind.JOURNEY->t("رحلة ملكية","Royal journey")
         CorpsKind.TRIAL->t("تحدي الراية","Banner trial")
     }
     private fun commandArt(k:CorpsKind)=when(k){
         CorpsKind.CITY,CorpsKind.RALLY->R.drawable.btt_art_battle
+        CorpsKind.PALACE->R.drawable.btt_art_palace
         CorpsKind.SUPPORT,CorpsKind.GARRISON,CorpsKind.CONTEST->R.drawable.btt_art_legion
         CorpsKind.FRONTIER,CorpsKind.WILDLIFE->R.drawable.btt_art_world
         CorpsKind.JOURNEY->R.drawable.btt_art_caravan
@@ -1580,6 +1583,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     refresh(after={if(tab==6 && world?.request?.cx==x/32 && world?.request?.cy==y/32)openWorldTile(x,y)})
                 }else {tab=6;refresh()}
             }
+            CorpsKind.PALACE->{tab=7;kingdomSection=0;refresh()}
             CorpsKind.JOURNEY->{armySection=4;render()}
             CorpsKind.TRIAL->{armySection=5;render()}
         }
@@ -3270,6 +3274,9 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }
                 change+"\n"+t("إجمالي قوات الحشد","Rally troops")+" "+group.getInt("units")+" • "+t("التقييم","Score")+" "+group.getLong("score")+timing
             } ?: ""
+            val palaceDetail=if(action.optString("type")=="JOIN_PALACE_SIEGE")field?.optJSONObject("duty")?.let { d ->
+                "\n"+t("الوصول","Arrival")+" • "+utc(d.getLong("arrivesAtMs"))+"\n"+t("العودة","Return")+" • "+utc(d.getLong("returnAtMs"))+"\n"+t("الهجوم","Attack")+" "+d.getLong("attack")+" • "+t("الدفاع","Defense")+" "+d.getLong("defense")+"\n"+t("حجز الفيلق حتى العودة. لا استدعاء أو استرداد مؤونة؛ تعود الوحدات كاملة.","Corps reserved until return. No recall or supply refund; units return intact.")
+            }?:"" else ""
             val contestDetail=field?.optJSONObject("contest")?.let{c->
                 if(action.optString("type")=="RESOLVE_LAND_CONTEST")"\n"+t("الفائز المتوقع وفق النتيجة المغلقة","Winner from the closed result")+" • "+c.optString("winner")
                 else "\n"+t("ينتهي الحجز","Reservation ends")+" • "+utc(c.getLong("endsAtMs"))+"\n"+t("تُحجز الوحدات حتى نهاية المدة وتعود كاملة. لا تُسترد تكاليف المشاركة.","Units are reserved until the deadline and return intact. Participation costs are not refunded.")
@@ -3344,7 +3351,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }+"\n"+t("المعسكر بعد الحجز","Camp after reservation")+" "+(after.getLong("occupied")+after.getLong("reserved"))+"/"+after.getLong("capacity")+
                     "\n"+t("ستبدأ العمليات معًا؛ لكل عملية موعد إتمام مستقل.","All orders start together, each with its own deadline.")
             }else ""
-            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + territoryDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
+            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + palaceDetail + territoryDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
                 if (g.snapshot()?.revision != quotedRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
                 g.execute(JSONObject(actionJson))
             } }
@@ -3686,6 +3693,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     m.fieldKind=="WILDLIFE"->t("صيد","Hunt")
                     m.fieldKind=="FRONTIER"->t("مهمة إقليمية","Provincial mission")
                     m.fieldKind=="CONTEST"->t("منافسة","Contest")
+                    m.fieldKind=="PALACE"->t("القصر","Palace")
                     else->t("مسير","March")
                 }
                 val phase=when{
@@ -3727,7 +3735,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             "INFANTRY" to t("مشاة","Infantry"),"CAVALRY" to t("فرسان","Cavalry"),"ARCHER" to t("رماة","Archers"),
             "SIEGE" to t("حصار","Siege"),"MIXED" to t("مختلط","Mixed"),
             "FRONTIER" to t("مهمة إقليمية","Provincial mission"),"WILDLIFE" to t("صيد","Hunt"),
-            "CONTEST_RESERVE" to t("منافسة أرض","Land contest"),"OUTBOUND" to t("ذهاب","Outbound"),
+            "PALACE" to t("احتلال القصر","Palace occupation"),"CONTEST_RESERVE" to t("منافسة أرض","Land contest"),"OUTBOUND" to t("ذهاب","Outbound"),
             "WORKING" to t("تنفيذ","Working"),"RETURNING" to t("عودة","Returning"),
             "RESERVED" to t("محجوز","Reserved")),
             {openWorldTile(current.home.x.toInt(),current.home.y.toInt())},{x,y->openWorldTile(x,y)}){id->
@@ -3961,6 +3969,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     FieldMissionKind.FRONTIER->t("مهمة إقليمية","Provincial mission")
                     FieldMissionKind.WILDLIFE->t("صيد","Hunt")
                     FieldMissionKind.CONTEST->t("تشكيل محجوز للمنافسة","Formation reserved for contest")
+                    FieldMissionKind.PALACE->t("فيلق احتلال القصر","Palace occupation corps")
                 }
                 val image=when(m.troopKind){
                     "INFANTRY"->R.drawable.btt_world_infantry_s_0
@@ -4953,12 +4962,74 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
         }
     }
+    private fun palaceSiegeBoard(s:JSONObject) {
+        val phase=s.getString("phase")
+        val title=when(phase){"OPEN"->t("المنافسة مفتوحة","Occupation open");"LOCKED"->t("المملكة 10 مطلوبة","Requires realm 10");"SCHEDULED"->t("بانتظار الموعد","Scheduled");else->t("انتهت المنافسة","Occupation closed")}
+        val c=card(body,t("احتلال القصر الملكي","Royal palace occupation"),R.drawable.btt_art_palace,title)
+        line(c,utc(s.getLong("startAtMs"))+" – "+utc(s.getLong("endAtMs")))
+        val target=s.getJSONObject("target");val x=target.getInt("x");val y=target.getInt("y")
+        button(c,t("موقع المنافسة","Occupation location")+" • "+coordinateText(x,y),profile?.state?.optJSONObject("home")!=null){
+            tab=6;goSector(x/32,y/32,WorldCameraPose(x.toFloat(),y.toFloat(),1.65f))
+        }
+        val rules=s.getJSONObject("rules")
+        line(c,t("التحالف الفائز بأطول مدة سيطرة يتولى الحكم عند وصول تحالفين مؤهلين.","The longest occupation earns the throne when two alliances qualify."))
+        line(c,t("القلعة","Castle")+" "+rules.getInt("castle")+" • "+t("أقل جنود","Minimum troops")+" "+rules.getInt("minUnits")+" • "+t("الفيالق المطلوبة لكل تحالف","Corps per alliance")+" "+rules.getInt("minMembers")+"–"+rules.getInt("teamLimit"))
+        val board=s.getJSONObject("board")
+        line(c,t("المسيطر الحالي","Current holder")+" • "+if(board.isNull("holder"))t("لا أحد","None")else board.getString("holder"),true)
+        if(phase=="CLOSED")line(c,if(board.isNull("winner"))t("لا نتيجة عسكرية مؤهلة؛ يبقى معيار الإنجازات.","No qualified military result; achievement rules apply.")else t("التحالف الفائز","Winning alliance")+" • "+board.getString("winner"),true)
+        for((i,r) in objects(board,"ranking").withIndex()){
+            val total=(s.getLong("endAtMs")-s.getLong("startAtMs")).coerceAtLeast(1L)
+            line(c,"#"+(i+1)+" • "+r.getString("tag")+" • "+t("السيطرة","Control")+" "+duration(r.getLong("controlMs")),true)
+            meter(c,r.getLong("controlMs"),total)
+            line(c,t("وصل","Arrived")+" "+r.getInt("arrived")+"/"+r.getInt("joined")+" • "+t("الهجوم","Attack")+" "+r.getLong("attack")+" • "+t("الدفاع","Defense")+" "+r.getLong("defense"))
+        }
+        val changes=objects(board,"changes")
+        if(changes.isNotEmpty()){
+            val history=card(body,t("سجل انتقال السيطرة","Occupation history"),R.drawable.btt_art_governance)
+            for(e in changes.takeLast(10).asReversed()){
+                line(history,utc(e.getLong("atMs"))+" • "+(if(e.isNull("from"))t("شاغر","Vacant")else e.getString("from"))+" → "+e.getString("to"),true)
+                line(history,t("قوة الهجوم","Attack")+" "+e.getLong("attack")+" • "+t("دفاع المسيطر السابق","Previous defense")+" "+e.getLong("opposingDefense"))
+            }
+        }
+        s.optJSONObject("previous")?.let{previous->line(c,t("الأسبوع السابق","Previous week")+" • "+previous.getLong("weekId")+" • "+if(previous.isNull("winner"))t("لا فائز عسكري","No military winner")else previous.getString("winner"))}
+        s.optJSONObject("duty")?.let{d->
+            val own=card(body,t("فيلقي المشارك","My occupation corps"),R.drawable.btt_art_legion,d.getString("tag")+" • "+d.getInt("slot"))
+            val units=d.getJSONObject("units");val ranks=ArmyRanks.fromUnits(units.keys().asSequence().associateWith{units.getLong(it)})
+            armyPreview(own)(ranks);line(own,rankSummary(ranks))
+            line(own,t("الوصول","Arrival")+" "+utc(d.getLong("arrivesAtMs"))+" • "+t("العودة","Return")+" "+utc(d.getLong("returnAtMs")))
+        }
+        if(phase=="OPEN"&&!s.optBoolean("registered")&&s.isNull("duty")){
+            for(o in objects(s,"options")){
+                val slot=o.getInt("slot");val army=card(body,t("الفيلق","Corps")+" "+slot,R.drawable.btt_art_legion,heroTitle(o.getInt("hero")))
+                val ranks=ArmyRanks.fromUnits(objects(o,"units").associate{it.getString("key") to it.getLong("count")})
+                if(ranks.total>0){armyPreview(army)(ranks);line(army,rankSummary(ranks))}
+                line(army,t("الهجوم","Attack")+" "+o.getLong("attack")+" • "+t("الدفاع","Defense")+" "+o.getLong("defense"))
+                line(army,amounts(o.getJSONObject("cost")))
+                if(o.getLong("travelMs")>0)line(army,t("زمن المسير","Travel time")+" "+duration(o.getLong("travelMs")))
+                if(!o.getBoolean("eligible"))line(army,(o.getJSONArray("blockers").let{a->(0 until a.length()).map{a.getString(it)}}).joinToString(" • "){reason->when(reason){
+                    "PALACE_SIEGE_MEMBERSHIP_REQUIRED"->t("يلزم الانضمام للتحالف والعالم","Alliance and world required")
+                    "PALACE_SIEGE_CASTLE_REQUIRED"->t("يلزم تطوير القلعة","Upgrade castle")
+                    "PALACE_SIEGE_CAPACITY"->t("اكتملت السعة","Capacity reached")
+                    "PALACE_SIEGE_TOO_LATE"->t("لن يصل الفيلق في الموعد","Corps cannot arrive in time")
+                    "FORMATION_NOT_READY"->t("الفيلق غير جاهز","Formation not ready")
+                    "FORMATION_OR_HERO_AWAY"->t("الفيلق أو القائد محجوز","Formation or hero reserved")
+                    "INSUFFICIENT_RESOURCES"->t("الموارد غير كافية","Insufficient resources")
+                    else->t("المشاركة غير متاحة","Enrollment unavailable")
+                }})
+                button(army,t("معاينة إرسال الفيلق","Preview dispatch"),o.getBoolean("eligible")&&!s.isNull("tag")){
+                    quote(forceAction("JOIN_PALACE_SIEGE","weekId" to s.getLong("weekId"),"slot" to slot,"siegeRevision" to s.getLong("revision"),"tag" to s.getString("tag")),t("إرسال فيلق القصر","Dispatch palace corps"))
+                }
+            }
+        }
+        button(c,t("تحديث المنافسة","Refresh occupation")){refresh()}
+    }
     private fun palaceBoard() {
         val p=palace ?: run{button(body,t("تحميل حالة القصر","Load palace")){refresh()};return}
+        p.optJSONObject("siege")?.let{palaceSiegeBoard(it)}
         val phase=p.getString("phase")
         val text=when(phase){"OPEN"->t("الجولة مفتوحة","Round open");"LOCKED"->t("يفتح عند المملكة 10","Unlocks at realm 10");"SCHEDULED"->t("بانتظار موعد الجولة","Round scheduled");else->t("الجولة مغلقة","Round closed")}
         val c=card(body,t("مجلس إدارة المملكة","Stewardship contest"),R.drawable.btt_art_palace,text)
-        line(c,t("مسابقة إنجازات المملكة؛ ليست معركة احتلال.","Kingdom achievement contest; not an occupation battle."))
+        line(c,t("مسابقة الإنجازات المستقلة؛ تحكم المملكة عند عدم تأهل نتيجة عسكرية.","Separate achievement contest; determines the throne only without a qualified military result."))
         line(c,utc(p.getLong("startAtMs"))+" – "+utc(p.getLong("endAtMs")))
         line(c,t("المشاركون","Participants")+" "+p.getInt("participants")+" • "+t("نقاطك","Your score")+" "+p.getLong("personalPoints"))
         if(!p.isNull("personalRank"))line(c,t("ترتيبك","Your rank")+" #"+p.getInt("personalRank"))
