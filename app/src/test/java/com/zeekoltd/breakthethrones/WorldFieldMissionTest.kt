@@ -201,4 +201,28 @@ class WorldFieldMissionTest {
         assertEquals(.15f,recalled.progress(4000),.001f)
         assertEquals(.5f,recalled.legProgress(4000),.001f)
     }
+    @Test fun dispatchRankingUsesEligibleCorpsAndRechecksArrival(){
+        val a=DispatchChoice(1,500,500,50,20,1,true,1500)
+        val b=DispatchChoice(2,200,100,10,30,5,true)
+        val c=DispatchChoice(3,900,50,2,1,0,false)
+        val choices=listOf(c,b,a)
+        assertEquals(0L,a.slack(1000))
+        assertTrue(a.ready(1000))
+        assertFalse(a.ready(1001))
+        assertEquals(listOf(1,2,3),sortedChoices(choices,DispatchOrder.POWER,1000).map{it.slot})
+        for(order in DispatchOrder.entries)assertEquals(2,sortedChoices(choices,order,1001).first().slot)
+        assertEquals(2,sortedChoices(choices,DispatchOrder.SUPPLY,500).first().slot)
+        assertEquals(2,sortedChoices(choices,DispatchOrder.SPEED,500).first().slot)
+        assertTrue(runCatching{sortedChoices(listOf(a,a),DispatchOrder.POWER,500)}.isFailure)
+    }
+    @Test fun assemblyWindowIsHalfOpen(){
+        assertFalse(assemblyReady(499,500,600,0))
+        assertFalse(assemblyReady(500,500,600,1))
+        assertTrue(assemblyReady(500,500,600,0))
+        assertTrue(assemblyReady(599,500,600,0))
+        assertFalse(assemblyReady(600,500,600,0))
+        val row=DispatchChoice(1,100,200,100,10,1,true,assemblyEndMs=600)
+        assertTrue(row.ready(599))
+        assertFalse(row.ready(600))
+    }
 }
