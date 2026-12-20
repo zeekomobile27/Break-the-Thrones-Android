@@ -1,5 +1,6 @@
 import {fieldMissionView} from './worldFieldMissions';
 import {COMPENSATION_RULES,campaignId,validOperator,checkCampaignSpec,newDraft,checkCampaign,approveCampaign,revokeCampaign,campaignPhase,checkActiveCampaigns,activeAfter,eligibility,receiptOf,checkReceipt,checkAuditReceipt,checkClaimHistory,appendClaim,publicCampaign,type Campaign,type CompensationReceipt} from './compensations';
+import {cityOperations} from './cityOperations';
 import {checkMailbox,dispatches,mailView,markDispatch} from './royalDispatches';
 import {personalDeadline,personalDeadlineKey,checkPersonalDeadline,samePersonalDeadline,retryPersonalDeadline,PERSONAL_DEADLINE_BATCH,type PersonalDeadline} from './personalDeadlines';
 import {resolveMatch,type Side,type MatchResult} from './matchup';
@@ -221,8 +222,8 @@ function commitRealm(tx:Transaction,uid:string,plan:ReturnType<typeof reconcileR
  if(plan.changed){tx.set(realmRef(),plan.ledger,{merge:true});tx.set(memberRef(uid),plan.member);}
 }
 function response(state:State,now:number,plan:ReturnType<typeof reconcileRealm>){
- const player=assertPlayerIntegrity(cleanPlayer(state)),context=withRealm(player,plan.ledger.points);
- return {serverTimeMs:now,state:player,derived:{...derived(context,now),administration:administrationView(context,now),military:militaryView(context,now),cityWar:marchView(player,now),rally:rallyPersonalView(player,now),reinforcements:supportView(player,now),sharedRealm:sharedRealmView(plan.ledger,plan.member,now)}};
+ const player=assertPlayerIntegrity(cleanPlayer(state)),context=withRealm(player,plan.ledger.points),military=militaryView(context,now);
+ return {serverTimeMs:now,state:player,derived:{...derived(context,now),administration:administrationView(context,now),military,cityOperations:cityOperations(player,now,military.command),cityWar:marchView(player,now),rally:rallyPersonalView(player,now),reinforcements:supportView(player,now),sharedRealm:sharedRealmView(plan.ledger,plan.member,now)}};
 }
 function readPlayer(doc:DocumentSnapshot,now:number){const s=assertPlayerIntegrity(cleanPlayer(migrate(doc.data(),now)));try{if(residenceId(s)!==currentRealm())throw Error('realm');checkProvincePlayer(s,'SHARED');checkOccasions(s.activities,'SHARED');}catch{throw new IntegrityError('shared.mode');}return s;}
 function settledPlayer(doc:DocumentSnapshot,now:number){return assertPlayerIntegrity(settle(doc.exists?readPlayer(doc,now):initialState(now),now));}
