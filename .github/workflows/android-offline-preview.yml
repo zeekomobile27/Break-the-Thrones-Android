@@ -18,6 +18,8 @@ jobs:
           cache: gradle
       - name: Check Kotlin literal keyword spacing
         run: python3 backend/scripts/check-kotlin-keyword-spacing.py
+      - name: Verify bounded dependency retry policy
+        run: python3 backend/scripts/check-android-test-retry.py
       - name: Prepare Android SDK
         shell: bash
         run: |
@@ -30,8 +32,8 @@ jobs:
           chmod +x gradlew
       - name: Build installable offline APK
         run: ./gradlew --no-daemon -PbttOfflinePreview=true :app:assembleDebug
-      - name: Verify army editor JVM tests
-        run: ./gradlew --no-daemon -PbttOfflinePreview=true :app:testDebugUnitTest --tests "*FormationPlanDraftTest" --tests "*EquipmentPlanDraftTest" --tests "*PersonnelPlanDraftTest" --tests "*SharedSceneLayoutTest" --tests "*MilitaryArchiveNavigationTest" --tests "*CityAgendaPolicyTest" --tests "*WorldFieldMissionTest"
+      - name: Verify JVM tests (bounded Central retry)
+        run: bash backend/scripts/run-android-unit-tests.sh --no-daemon -PbttOfflinePreview=true :app:testDebugUnitTest --tests "*FormationPlanDraftTest" --tests "*EquipmentPlanDraftTest" --tests "*PersonnelPlanDraftTest" --tests "*SharedSceneLayoutTest" --tests "*MilitaryArchiveNavigationTest" --tests "*CityAgendaPolicyTest" --tests "*WorldFieldMissionTest"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
