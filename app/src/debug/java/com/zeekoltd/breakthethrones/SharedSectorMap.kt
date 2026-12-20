@@ -108,7 +108,7 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
             }
             (0 until a.length()).map { i->
                 val v=a.getJSONObject(i)
-                require(v.length()==12+(if(v.has("motion"))1 else 0) && v.has("arrivesAtMs") && v.has("returnAtMs"))
+                require(v.length()==12+(if(v.has("motion"))1 else 0)+(if(v.has("ranks"))1 else 0) && v.has("arrivesAtMs") && v.has("returnAtMs"))
                 fun integer(key:String,o:JSONObject=v):Long{
                     val raw=o.get(key);require(raw is Number)
                     val n=raw.toDouble();require(n in 0.0..9_007_199_254_740_991.0 && n==raw.toLong().toDouble())
@@ -124,9 +124,14 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
                         require(it.outboundAnchorMs<=now && (it.returnAnchorMs==integer("workEndsAtMs") || it.returnAnchorMs<=now))
                     }
                 }else null
+                val ranks=if(v.has("ranks")){
+                    val counts=v.getJSONObject("ranks")
+                    require(counts.length()==4)
+                    ArmyRanks.fromUnits(ArmyRanks.types.associateWith{integer(it,counts)})
+                }else null
                 WorldFieldMission(v.getString("id"),FieldMissionKind.valueOf(v.getString("kind")),point(v.getJSONObject("from")),
                     point(v.getJSONObject("target")),slot.toInt(),integer("unitCount"),v.getString("troopKind"),
-                    integer("startsAtMs"),optionalTime("arrivesAtMs"),integer("workEndsAtMs"),optionalTime("returnAtMs"),integer("visibleUntilMs"),motion)
+                    integer("startsAtMs"),optionalTime("arrivesAtMs"),integer("workEndsAtMs"),optionalTime("returnAtMs"),integer("visibleUntilMs"),motion,ranks)
             }.also { missions->
                 require(missions.all{it.from==home && it.startsAtMs<=json.getLong("serverTimeMs")})
                 require(missions.map{it.id}.distinct().size==missions.size && missions.map{it.kind}.distinct().size==missions.size && missions.map{it.slot}.distinct().size==missions.size)
@@ -176,16 +181,9 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
     }
     /** Only the moving player's own corps data may describe the army; an incoming defender
      * record contains the local garrison, not the rival's private troop composition. */
-    private fun composition(duty:JSONObject):Pair<Long,String>? {
+    private fun composition(duty:JSONObject):ArmyRanks? {
         val units=duty.optJSONObject("units") ?: return null
-        var total=0L
-        val types=linkedSetOf<String>()
-        for(key in units.keys()){
-            val type=key.substringBefore(':');val count=units.getLong(key)
-            require(type in setOf("INFANTRY","CAVALRY","ARCHER","SIEGE") && count>=0L)
-            if(count>0L){types.add(type);total=Math.addExact(total,count)}
-        }
-        return if(total==0L)null else total to (types.singleOrNull() ?: "MIXED")
+        return ArmyRanks.fromUnits(units.keys().asSequence().associateWith{units.getLong(it)}).takeIf{it.total>0L}
     }
     fun map(context: Context, labels: Map<String,String>, onHome: () -> Unit, onGround: (Int,Int) -> Unit, onPick: (String) -> Unit): WorldSceneView {
         val contested=objects("contests").map{it.getInt("x") to it.getInt("y")}.toSet()
@@ -208,7 +206,7 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
                     val returnStart=if (returnEnd==null) null else (0 until (reports?.length() ?: 0)).mapNotNull{reports?.optJSONObject(it)}.lastOrNull{it.optString("id")==active.getString("id")}?.optLong("atMs") ?: active.getLong("arriveAtMs")
                     val movement=active.optJSONObject("movement")
                     val details=if(active.getString("role")=="ATTACKER")composition(active) else null
-                    CityMarchMark(WorldPoint(from.getInt("x").toFloat(),from.getInt("y").toFloat()),WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()),active.getLong("departAtMs"),active.getLong("arriveAtMs"),returnStart,returnEnd,active.getString("role")=="DEFENDER",active.optInt("slot"),movement?.optLong("atMs"),movement?.optInt("progressPpm"),unitCount=details?.first,troopKind=details?.second)
+                    CityMarchMark(WorldPoint(from.getInt("x").toFloat(),from.getInt("y").toFloat()),WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()),active.getLong("departAtMs"),active.getLong("arriveAtMs"),returnStart,returnEnd,active.getString("role")=="DEFENDER",active.optInt("slot"),movement?.optLong("atMs"),movement?.optInt("progressPpm"),unitCount=details?.total,troopKind=details?.kind,ranks=details)
                 }
                 val rally=json.optJSONObject("rally")?.optJSONObject("active")
                 val rallyMark=if (rally!=null && rally.optString("role")=="MEMBER" && !rally.isNull("departAtMs") && !rally.isNull("arriveAtMs")) {
@@ -217,7 +215,7 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
                     val returnEnd=if (rally.isNull("returnAtMs")) null else rally.getLong("returnAtMs")
                     val movement=rally.optJSONObject("movement")
                     val details=composition(rally)
-                    CityMarchMark(WorldPoint(from.getInt("x").toFloat(),from.getInt("y").toFloat()),WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()),rally.getLong("departAtMs"),arrival,rally.optLong("returnStartedAtMs",arrival).takeIf{ returnEnd!=null },returnEnd,false,rally.optInt("slot"),movement?.optLong("atMs"),movement?.optInt("progressPpm"),true,unitCount=details?.first,troopKind=details?.second)
+                    CityMarchMark(WorldPoint(from.getInt("x").toFloat(),from.getInt("y").toFloat()),WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()),rally.getLong("departAtMs"),arrival,rally.optLong("returnStartedAtMs",arrival).takeIf{ returnEnd!=null },returnEnd,false,rally.optInt("slot"),movement?.optLong("atMs"),movement?.optInt("progressPpm"),true,unitCount=details?.total,troopKind=details?.kind,ranks=details)
                 } else null
                 val support=json.optJSONObject("reinforcements")?.optJSONObject("active")
                 val supportMark=if (support!=null) {
@@ -226,7 +224,7 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
                     val back=if (support.isNull("returnAtMs")) null else support.getLong("returnAtMs")
                     val movement=support.optJSONObject("movement")
                     val details=composition(support)
-                    CityMarchMark(WorldPoint(from.getInt("x").toFloat(),from.getInt("y").toFloat()),WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()),support.getLong("departAtMs"),arrival,support.optLong("returnStartedAtMs",arrival).takeIf{back!=null},back,false,support.optInt("slot"),movement?.optLong("atMs"),movement?.optInt("progressPpm"),support=true,stationed=support.optString("phase")=="STATIONED",unitCount=details?.first,troopKind=details?.second)
+                    CityMarchMark(WorldPoint(from.getInt("x").toFloat(),from.getInt("y").toFloat()),WorldPoint(to.getInt("x").toFloat(),to.getInt("y").toFloat()),support.getLong("departAtMs"),arrival,support.optLong("returnStartedAtMs",arrival).takeIf{back!=null},back,false,support.optInt("slot"),movement?.optLong("atMs"),movement?.optInt("progressPpm"),support=true,stationed=support.optString("phase")=="STATIONED",unitCount=details?.total,troopKind=details?.kind,ranks=details)
                 } else null
                 setCityMarches(cityMarks+listOfNotNull(rallyMark,supportMark))
                 setFieldMissions(fieldMissions)
