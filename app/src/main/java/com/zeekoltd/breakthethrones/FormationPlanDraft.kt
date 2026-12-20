@@ -8,6 +8,7 @@ internal class FormationPlanDraft(val capacity:Int,val available:Map<String,Int>
     }
     internal data class Check(val total:Long,val invalidKeys:Set<String>,val capacityExceeded:Boolean,val validHero:Boolean){
         val valid:Boolean get()=invalidKeys.isEmpty()&&!capacityExceeded&&validHero
+        fun canStation(hero:Int,minUnits:Int)=valid&&hero>0&&minUnits>0&&total>=minUnits
     }
     fun check(hero:Int,inputs:Map<String,String>):Check{
         val invalid=linkedSetOf<String>();var total=0L
