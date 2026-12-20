@@ -469,7 +469,7 @@ function checkStandingGarrison(s) {
     const f = (0, formations_1.getFormation)(s, g.slot);
     if (f.hero !== g.hero || count(g.units) < 1 || count(g.units) > (0, formations_1.formationCapacity)(s) || Object.entries(g.units).some(([k, n]) => !/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) || !s.troops[k] || !Number.isSafeInteger(n) || n < 1 || n > (f.units[k] ?? 0)))
         fail('GARRISON_STATE_INTEGRITY');
-    if ((0, cityMarch_1.hasIncoming)(s) || s.rallyDuty?.role === 'DEFENDER' || [...(0, cityMarch_1.cityDuties)(s), s.rallyDuty, s.supportDuty, s.landDuty, s.wildlife?.active, (0, trials_1.trials)(s).active, (0, frontier_1.frontier)(s).active, ...(0, adventures_1.adventureState)(s).active].some(t => t && (t.slot === g.slot || t.hero === g.hero)))
+    if ((0, cityMarch_1.hasIncoming)(s) || s.rallyDuty?.role === 'DEFENDER' || [...(0, cityMarch_1.cityDuties)(s), s.rallyDuty, s.supportDuty, s.landDuty, s.palaceDuty, s.wildlife?.active, (0, trials_1.trials)(s).active, (0, frontier_1.frontier)(s).active, ...(0, adventures_1.adventureState)(s).active].some(t => t && (t.slot === g.slot || t.hero === g.hero)))
         fail('GARRISON_STATE_INTEGRITY');
 }
 function garrisonView(s, now = s.production.atMs) {
@@ -633,7 +633,7 @@ function finishRepair(s, j) {
     s.fortificationDamage = (0, exports.fortificationDamage)(s) - j.amount;
 }
 function doctrineBusy(s, slot) {
-    return [s.standingGarrison, s.cityMarch, ...(s.extraCityMarches ?? []), s.rallyDuty, s.supportDuty, s.landDuty, s.wildlife?.active].some(d => d?.slot === slot);
+    return [s.standingGarrison, s.cityMarch, ...(s.extraCityMarches ?? []), s.rallyDuty, s.supportDuty, s.landDuty, s.palaceDuty, s.wildlife?.active].some(d => d?.slot === slot);
 }
 function fortificationQuote(s) {
     const level = (0, exports.fortificationLevel)(s), next = level + 1, active = s.jobs.find(j => j.kind === 'FORTIFICATION') ?? null;
@@ -1756,7 +1756,7 @@ else
 else
     delete s.extraCityMarches; }
 function addDuty(s, t) { setDuties(s, [...(0, exports.cityDuties)(s), t]); }
-function marchSlotBusy(s, slot, hero) { return (0, exports.marchBusy)(s, slot, hero) || (0, rallies_1.rallyBusy)(s, slot, hero) || (0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === hero) || (0, trials_1.trials)(s).active?.slot === slot || (0, trials_1.trials)(s).active?.hero === hero || (0, frontier_1.frontier)(s).active?.slot === slot || (0, frontier_1.frontier)(s).active?.hero === hero || s.landDuty?.slot === slot || s.landDuty?.hero === hero || s.wildlife?.active?.slot === slot || s.wildlife?.active?.hero === hero; }
+function marchSlotBusy(s, slot, hero) { return (0, exports.marchBusy)(s, slot, hero) || (0, rallies_1.rallyBusy)(s, slot, hero) || (0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === hero) || (0, trials_1.trials)(s).active?.slot === slot || (0, trials_1.trials)(s).active?.hero === hero || (0, frontier_1.frontier)(s).active?.slot === slot || (0, frontier_1.frontier)(s).active?.hero === hero || s.palaceDuty?.slot === slot || s.palaceDuty?.hero === hero || s.landDuty?.slot === slot || s.landDuty?.hero === hero || s.wildlife?.active?.slot === slot || s.wildlife?.active?.hero === hero; }
 function marchQuote(a, d, slot, now, relationBlocked) {
     const f = (0, formations_1.formationSummary)(a, slot), terms = (0, warProperties_1.corpsTerms)(a, slot, now), speed = validSpeed(terms.speed) ? terms.speed : 8, dist = a.home && d?.home ? (0, world_1.distance)(a.home, d.home) : 0, durationMs = a.home && d?.home ? (0, exports.marchDuration)(a.home, d.home, speed) : 0;
     const cost = { wheat: 100 + f.count + dist * 5, iron: 50 + Math.ceil(f.count / 4), gold: 25 };
@@ -2588,8 +2588,8 @@ function topology(a, b, p, plot) {
         blockers.push('CONTEST_HOLDER_CONNECTION');
     return blockers;
 }
-function dutyBusy(s, slot, hero) { const d = s.landDuty; return !!d && (d.slot === slot || hero > 0 && d.hero === hero) || (0, cityMarch_1.marchBusy)(s, slot, hero) || (0, rallies_1.rallyBusy)(s, slot, hero); }
-const dutyAway = (s) => count(s.landDuty?.units ?? {});
+function dutyBusy(s, slot, hero) { const d = s.landDuty, p = s.palaceDuty; return !!p && (p.slot === slot || hero > 0 && p.hero === hero) || !!d && (d.slot === slot || hero > 0 && d.hero === hero) || (0, cityMarch_1.marchBusy)(s, slot, hero) || (0, rallies_1.rallyBusy)(s, slot, hero); }
+const dutyAway = (s) => count(s.landDuty?.units ?? {}) + count(s.palaceDuty?.units ?? {});
 exports.dutyAway = dutyAway;
 function dutyQuote(s, slot, cost) {
     const f = (0, formations_1.formationSummary)(s, slot), blockers = [];
@@ -2601,7 +2601,7 @@ function dutyQuote(s, slot, cost) {
         blockers.push('CONTEST_DUTY_ACTIVE');
     if (!f.ready || !f.hero || f.count < exports.CONTEST_RULES.minUnits || f.power < exports.CONTEST_RULES.minPower)
         blockers.push('FORMATION_NOT_READY');
-    if ((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || (0, trials_1.trials)(s).active?.slot === slot || (0, trials_1.trials)(s).active?.hero === f.hero || (0, frontier_1.frontier)(s).active?.slot === slot || (0, frontier_1.frontier)(s).active?.hero === f.hero || (0, wildlife_1.wildlifeBusy)(s, slot, f.hero) || (0, cityMarch_1.marchBusy)(s, slot, f.hero) || (0, rallies_1.rallyBusy)(s, slot, f.hero))
+    if ((0, adventures_1.adventureState)(s).active.some(j => j.slot === slot || j.hero === f.hero) || (0, trials_1.trials)(s).active?.slot === slot || (0, trials_1.trials)(s).active?.hero === f.hero || (0, frontier_1.frontier)(s).active?.slot === slot || (0, frontier_1.frontier)(s).active?.hero === f.hero || (0, wildlife_1.wildlifeBusy)(s, slot, f.hero) || s.palaceDuty?.slot === slot || s.palaceDuty?.hero === f.hero || (0, cityMarch_1.marchBusy)(s, slot, f.hero) || (0, rallies_1.rallyBusy)(s, slot, f.hero))
         blockers.push('FORMATION_OR_HERO_AWAY');
     if (['wheat', 'iron', 'gold'].some(k => s.resources[k] < cost[k]))
         blockers.push('INSUFFICIENT_RESOURCES');
@@ -2778,7 +2778,7 @@ function moveBlockers(s, member, palaceEnrolled, now, kind) {
     const r = residence(s, now), out = [];
     if (!s.home)
         out.push('JOIN_WORLD_REQUIRED');
-    if (s.jobs.length || s.standingGarrison || s.supportDuty || s.incomingSupports?.length || s.rallyDuty || s.cityMarch || s.landDuty || s.wildlife?.active || s.frontier?.active || s.trials?.active || (s.extraExpeditions?.length ?? 0) || s.expedition)
+    if (s.jobs.length || s.standingGarrison || s.supportDuty || s.incomingSupports?.length || s.rallyDuty || s.cityMarch || s.landDuty || s.palaceDuty || s.wildlife?.active || s.frontier?.active || s.trials?.active || (s.extraExpeditions?.length ?? 0) || s.expedition)
         out.push('KINGDOM_ACTIVE_WORK');
     if (kind === 'TRANSFER') {
         if (s.buildings.CASTLE !== exports.FREE_TRANSFER_LEVEL || r.freeUsed)
@@ -3900,6 +3900,377 @@ function palacePrize(s, weekId, tier, context) {
         throw Error('PALACE_PRIZE_LIMIT');
     claims[key] = (claims[key] ?? 0) | (1 << (tier - 1));
     return p.reward;
+}
+
+},
+"./palace":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.PALACE_PARTICIPANT_LIMIT = exports.PALACE_RANKING_LIMIT = exports.PALACE_HISTORY_LIMIT = exports.emptyPalace = exports.PALACE_REQUIRED_LEVEL = void 0;
+exports.rankTeams = rankTeams;
+exports.palaceEndOf = palaceEndOf;
+exports.advancePalace = advancePalace;
+exports.updatePalace = updatePalace;
+exports.palaceTeamRace = palaceTeamRace;
+exports.palaceView = palaceView;
+exports.palaceArchive = palaceArchive;
+exports.checkPalaceArchive = checkPalaceArchive;
+exports.checkPalaceWinner = checkPalaceWinner;
+const realm_1 = require("./realm");
+const palaceCampaign_1 = require("./palaceCampaign");
+/** Server-owned weekly stewardship contest. No client scores or paid entries. */
+exports.PALACE_REQUIRED_LEVEL = 10;
+const WEEK = 604800000;
+const validTag = (x) => typeof x === 'string' && /^[A-Z][A-Z0-9]{2,7}$/.test(x);
+function rankTeams(roster, projection) {
+    const scores = projection ? new Map(projection.map(p => [p.id, p.points])) : null;
+    const groups = new Map();
+    for (const m of roster) {
+        const members = groups.get(m.tag) ?? [];
+        members.push({ id: m.id, points: scores?.get(m.id) ?? m.points });
+        groups.set(m.tag, members);
+    }
+    const entries = [...groups].map(([tag, members]) => { const positive = rank(members), best = positive.slice(0, 5), points = best.reduce((n, m) => n + m.points, 0); if (!valid(points))
+        fail('PALACE_INVALID_SCORE'); return { row: { tag, points, contributors: positive.length, counted: best.length }, ids: best.map(m => m.id) }; }).filter(x => x.row.contributors >= 2).sort((a, b) => b.row.points - a.row.points || (a.row.tag < b.row.tag ? -1 : a.row.tag > b.row.tag ? 1 : 0));
+    return { teams: groups.size, eligible: entries.length, ranking: entries.slice(0, 20).map(x => x.row), leader: entries[0]?.row ?? null, winningIds: entries[0]?.ids ?? [] };
+}
+function publicTeams(result) { const { winningIds, ...view } = result; return view; }
+const emptyPalace = () => ({ round: null, history: [] });
+exports.emptyPalace = emptyPalace;
+exports.PALACE_HISTORY_LIMIT = 8, exports.PALACE_RANKING_LIMIT = 20;
+// Bounded single-document emulator implementation; production must shard/index registrations.
+exports.PALACE_PARTICIPANT_LIMIT = 500;
+function valid(n) { return Number.isSafeInteger(n) && n >= 0; }
+function fail(reason) { throw new Error(reason); }
+// The same UTC week anchor as palaceWindow. End is Saturday 19:00 UTC.
+function palaceEndOf(weekId) { return weekId * WEEK - 259200000 + 5 * 86400000 + 19 * 3600000; }
+function validLeader(x) {
+    if (!x || typeof x !== 'object')
+        return false;
+    const row = x;
+    return typeof row.id === 'string' && /^[a-f0-9]{64}$/.test(row.id) && valid(row.points);
+}
+function rank(scores) { return scores.filter(x => x.points > 0).sort((a, b) => b.points - a.points); }
+function assertActiveRound(r) {
+    if (!valid(r.weekId) || !valid(r.participants) || !Array.isArray(r.ranking) || r.ranking.length > exports.PALACE_RANKING_LIMIT || r.ranking.length > r.participants || r.ranking.some((x, i) => !validLeader(x) || x.points === 0 || (i > 0 && r.ranking[i - 1].points < x.points)) || new Set(r.ranking.map(x => x.id)).size !== r.ranking.length)
+        fail('PALACE_STATE_INCONSISTENT');
+    if (r.basis !== undefined && r.basis !== palaceCampaign_1.CAMPAIGN_BASIS)
+        fail('PALACE_STATE_INCONSISTENT');
+    if (r.basis === palaceCampaign_1.CAMPAIGN_BASIS) {
+        if (!Array.isArray(r.teamRoster) || !Array.isArray(r.projections) || r.teamRoster.length > r.participants)
+            fail('PALACE_STATE_INCONSISTENT');
+        const scores = new Map(r.projections.map(x => [x.id, x.points]));
+        if (r.teamRoster.some(x => !validLeader(x) || !validTag(x.tag) || (scores.get(x.id) ?? -1) < x.points) || new Set(r.teamRoster.map(x => x.id)).size !== r.teamRoster.length)
+            fail('PALACE_STATE_INCONSISTENT');
+    }
+    else if (r.teamRoster !== undefined)
+        fail('PALACE_STATE_INCONSISTENT');
+    const first = r.ranking[0];
+    if (first ? (!validLeader(r.leader) || r.leader.id !== first.id || r.leader.points !== first.points) : r.leader !== null)
+        fail('PALACE_STATE_INCONSISTENT');
+    if (r.projections !== undefined) {
+        if (!Array.isArray(r.projections) || r.participants > exports.PALACE_PARTICIPANT_LIMIT || r.projections.length !== r.participants || r.projections.some(x => !validLeader(x)))
+            fail('PALACE_STATE_INCONSISTENT');
+        const scores = new Map(r.projections.map(x => [x.id, x.points]));
+        if (scores.size !== r.participants || r.ranking.some(x => (scores.get(x.id) ?? -1) < x.points))
+            fail('PALACE_STATE_INCONSISTENT');
+    }
+}
+function advancePalace(old, now) {
+    if (!valid(now))
+        fail('PALACE_INVALID_TIME');
+    const r = old.round;
+    if (!r)
+        return old;
+    assertActiveRound(r);
+    if (now < palaceEndOf(r.weekId))
+        return old;
+    const { projections, teamRoster, ...round } = r;
+    const ranking = projections ? rank(projections).slice(0, exports.PALACE_RANKING_LIMIT) : round.ranking;
+    return { round: null, history: [{ ...round, ranking, leader: ranking[0] ?? null, closedAtMs: palaceEndOf(r.weekId), scoring: projections ? 'CUTOFF' : 'LEGACY', ...(projections ? { finalScores: projections } : {}), ...(teamRoster ? { teamResult: rankTeams(teamRoster, projections) } : {}) }, ...old.history].slice(0, exports.PALACE_HISTORY_LIMIT) };
+}
+function updatePalace(old, member, action, weekId, id, personalPoints, realmLevel, now, forecastPoints, campaign) {
+    if (forecastPoints !== undefined && (!valid(forecastPoints) || forecastPoints < personalPoints))
+        fail('PALACE_INVALID_FORECAST');
+    if (!valid(personalPoints) || !valid(weekId) || !/^[a-f0-9]{64}$/.test(id))
+        fail('PALACE_INVALID_DATA');
+    const window = (0, realm_1.palaceWindow)(now, realmLevel);
+    if (weekId !== window.weekId)
+        fail('PALACE_WEEK_CHANGED');
+    if (window.phase !== 'OPEN')
+        fail('PALACE_NOT_OPEN');
+    const base = advancePalace(old, now);
+    const r = base.round ?? { weekId, participants: 0, leader: null, ranking: [], ...(forecastPoints !== undefined ? { projections: [] } : {}), ...(campaign ? { basis: palaceCampaign_1.CAMPAIGN_BASIS, teamRoster: [] } : {}) };
+    if (r.weekId !== weekId)
+        fail('PALACE_WEEK_CHANGED');
+    const existing = member?.weekId === weekId ? member : undefined;
+    if (existing?.baselineParts !== undefined) {
+        if (existing.basis !== palaceCampaign_1.CAMPAIGN_BASIS)
+            fail('PALACE_INVALID_MEMBER');
+        (0, palaceCampaign_1.checkPalaceParts)(existing.baselineParts, existing.baseline);
+    }
+    if (action === 'JOIN') {
+        if (existing)
+            return { ledger: base, member: existing, changed: base !== old, memberChanged: false };
+        if (r.basis === palaceCampaign_1.CAMPAIGN_BASIS && (!campaign || (campaign.tag !== null && !validTag(campaign.tag)) || forecastPoints === undefined))
+            fail('PALACE_INVALID_TEAM');
+        if (campaign?.baselineParts !== undefined)
+            (0, palaceCampaign_1.checkPalaceParts)(campaign.baselineParts, personalPoints);
+        const participants = r.participants + 1;
+        if (!valid(participants) || (r.projections && participants > exports.PALACE_PARTICIPANT_LIMIT))
+            fail('PALACE_LIMIT');
+        if (r.projections && (forecastPoints === undefined || r.projections.length !== r.participants || r.projections.some(x => x.id === id)))
+            fail('PALACE_STATE_INCONSISTENT');
+        const nextRound = { ...r, participants, ...(r.teamRoster && campaign?.tag ? { teamRoster: [...r.teamRoster, { id, tag: campaign.tag, points: 0 }] } : {}), ...(r.projections ? { projections: [...r.projections, { id, points: forecastPoints - personalPoints }] } : {}) };
+        return { ledger: { ...base, round: nextRound }, member: { weekId, baseline: personalPoints, points: 0, ...(r.basis === palaceCampaign_1.CAMPAIGN_BASIS ? { basis: palaceCampaign_1.CAMPAIGN_BASIS, teamTag: campaign.tag, ...(campaign.baselineParts ? { baselineParts: { ...campaign.baselineParts } } : {}) } : {}) }, changed: true, memberChanged: true };
+    }
+    if (action !== 'RECORD')
+        fail('PALACE_INVALID_ACTION');
+    if (!existing)
+        fail('PALACE_JOIN_REQUIRED');
+    if (!valid(existing.baseline) || !valid(existing.points) || personalPoints < existing.baseline || existing.points > personalPoints - existing.baseline)
+        fail('PALACE_INVALID_MEMBER');
+    if (r.basis === palaceCampaign_1.CAMPAIGN_BASIS) {
+        const row = r.teamRoster.find(x => x.id === id);
+        if (existing.basis !== palaceCampaign_1.CAMPAIGN_BASIS || existing.teamTag === undefined || (existing.teamTag !== null && !validTag(existing.teamTag)) || (row?.tag ?? null) !== existing.teamTag || (row && row.points !== existing.points))
+            fail('PALACE_INVALID_MEMBER');
+    }
+    const points = personalPoints - existing.baseline;
+    const teamChanged = !!r.teamRoster?.some(x => x.id === id && x.points !== points);
+    const teamRoster = teamChanged ? r.teamRoster.map(x => x.id === id ? { ...x, points } : x) : r.teamRoster;
+    let projectionChanged = false;
+    let projections = r.projections;
+    if (projections) {
+        if (forecastPoints === undefined || projections.length !== r.participants || !projections.some(x => x.id === id))
+            fail('PALACE_STATE_INCONSISTENT');
+        const projected = forecastPoints - existing.baseline;
+        projectionChanged = projections.some(x => x.id === id && x.points !== projected);
+        if (projectionChanged)
+            projections = projections.map(x => x.id === id ? { id, points: projected } : x);
+    }
+    if (points === existing.points)
+        return { ledger: projectionChanged ? { ...base, round: { ...r, projections } } : base, member: existing, changed: base !== old || projectionChanged, memberChanged: false };
+    // Stable sort: first to record an equal score keeps precedence. Keep only the top 20.
+    const ranking = [...r.ranking.filter(x => x.id !== id), { id, points }].sort((a, b) => b.points - a.points).slice(0, exports.PALACE_RANKING_LIMIT);
+    const rankingChanged = ranking.length !== r.ranking.length || ranking.some((x, i) => x.id !== r.ranking[i]?.id || x.points !== r.ranking[i]?.points);
+    const leader = ranking[0] ?? null;
+    return { ledger: rankingChanged || projectionChanged || teamChanged ? { ...base, round: { ...r, ranking, leader, ...(teamRoster ? { teamRoster } : {}), ...(projections ? { projections } : {}) } } : base, member: { ...existing, points }, changed: base !== old || rankingChanged || projectionChanged || teamChanged, memberChanged: true };
+}
+// Team's own race planning only: no private opponent membership or per-player points.
+function palaceTeamRace(r, member, id) {
+    if (!r?.teamRoster || !r.projections || !member?.teamTag || member.weekId !== r.weekId)
+        return null;
+    assertActiveRound(r);
+    const team = r.teamRoster.filter(x => x.tag === member.teamTag), projected = new Map(r.projections.map(x => [x.id, x.points]));
+    if (!team.some(x => x.id === id))
+        fail('PALACE_INVALID_MEMBER');
+    const best = rank(team.map(x => ({ id: x.id, points: projected.get(x.id) }))), counted = best.slice(0, 5), points = counted.reduce((n, m) => n + m.points, 0);
+    const result = rankTeams(r.teamRoster, r.projections), leader = result.leader, position = result.ranking.findIndex(x => x.tag === member.teamTag);
+    return { tag: member.teamTag, registered: team.length, contributors: best.length, requiredContributors: 2, counted: counted.length, cap: 5,
+        projectedPoints: points, ownCounted: counted.some(x => x.id === id), qualified: best.length >= 2, projectedRank: position < 0 ? null : position + 1,
+        leader: leader ? { tag: leader.tag, points: leader.points } : null, gapToLead: leader?.tag === member.teamTag ? 0 : leader ? Math.max(0, leader.points - points + 1) : 0 };
+}
+function palaceView(old, member, personalPoints, realmLevel, now, id) {
+    const ledger = advancePalace(old, now), window = (0, realm_1.palaceWindow)(now, realmLevel);
+    const r = ledger.round?.weekId === window.weekId ? ledger.round : null;
+    const mine = member?.weekId === window.weekId ? member : undefined;
+    const last = ledger.history[0] ?? null;
+    const currentResult = ledger.history.find(x => x.weekId === window.weekId);
+    const projected = r?.projections?.find(x => x.id === id);
+    // Closed score must include cutoff completions even when the member never returned.
+    const finalRank = currentResult?.finalScores?.find(x => x.id === id) ?? currentResult?.ranking.find(x => x.id === id);
+    const finalRankIndex = currentResult ? rank(currentResult.finalScores ?? currentResult.ranking).findIndex(x => x.id === id) : -1;
+    const liveRankIndex = r?.ranking.findIndex(x => x.id === id) ?? -1;
+    const lastPersonal = last?.finalScores?.find(x => x.id === id) ?? last?.ranking.find(x => x.id === id);
+    // A term expires at the end of the next weekly contest, even if it has no entrants.
+    const liveTeams = r?.teamRoster ? rankTeams(r.teamRoster) : null;
+    const forecastTeams = r?.teamRoster ? rankTeams(r.teamRoster, r.projections) : null;
+    const teams = liveTeams ?? currentResult?.teamResult ?? null;
+    const teamCrown = last?.teamResult?.leader && now < last.closedAtMs + WEEK ? { ...last.teamResult.leader, untilMs: last.closedAtMs + WEEK } : null;
+    const crown = last?.leader && now < last.closedAtMs + WEEK ? { ...last.leader, untilMs: last.closedAtMs + WEEK } : null;
+    return { ...window, mode: 'SHARED_EMULATOR', contest: 'STEWARDSHIP', participants: r?.participants ?? (last?.weekId === window.weekId ? last.participants : 0), leader: r?.leader ?? (last?.weekId === window.weekId ? last.leader : null), ranking: r?.ranking ?? (last?.weekId === window.weekId ? last.ranking : []), joined: !!mine, personalPoints: finalRank?.points ?? mine?.points ?? 0, personalRank: currentResult ? (finalRankIndex >= 0 ? finalRankIndex + 1 : null) : (liveRankIndex >= 0 ? liveRankIndex + 1 : null), lastPersonalResult: last && lastPersonal ? { weekId: last.weekId, points: lastPersonal.points } : null, scoring: r?.projections || currentResult?.scoring === 'CUTOFF' ? 'CUTOFF' : 'LEGACY', rankingProvisional: window.phase === 'OPEN', projectedPersonalPoints: projected?.points ?? null, unrecordedPoints: window.phase === 'OPEN' && mine ? Math.max(0, personalPoints - mine.baseline - mine.points) : 0, crown, isRuler: crown?.id === id, basis: r?.basis ?? currentResult?.basis ?? 'LEGACY', nextBasis: palaceCampaign_1.CAMPAIGN_BASIS, teamTag: mine?.teamTag ?? null, teams: teams ? publicTeams(teams) : null, projectedTeams: forecastTeams ? publicTeams(forecastTeams) : null, teamCrown, history: ledger.history.map(({ finalScores, teamResult, ...result }) => ({ ...result, ...(teamResult ? { teamResult: publicTeams(teamResult) } : {}) })) };
+}
+function palaceArchive(result) {
+    if (result.basis !== palaceCampaign_1.CAMPAIGN_BASIS)
+        return null;
+    if (!result.finalScores || !result.teamResult)
+        fail('PALACE_ARCHIVE_INVALID');
+    return checkPalaceArchive({ weekId: result.weekId, closedAtMs: result.closedAtMs, scores: result.finalScores, winningIds: result.teamResult.winningIds, winningTag: result.teamResult.leader?.tag ?? null, winningPoints: result.teamResult.leader?.points ?? 0 }, result.weekId);
+}
+function checkPalaceArchive(raw, weekId) {
+    const a = raw;
+    if (!a || a.weekId !== weekId || !valid(weekId) || a.closedAtMs !== palaceEndOf(weekId) || !Array.isArray(a.scores) || a.scores.length > exports.PALACE_PARTICIPANT_LIMIT || a.scores.some(x => !validLeader(x)) || new Set(a.scores.map(x => x.id)).size !== a.scores.length || !Array.isArray(a.winningIds) || a.winningIds.length > 5 || a.winningIds.length === 1 || new Set(a.winningIds).size !== a.winningIds.length || a.winningIds.some(id => !a.scores.some(x => x.id === id && x.points > 0)))
+        fail('PALACE_ARCHIVE_INVALID');
+    if (a.winningTag !== undefined || a.winningPoints !== undefined) {
+        const points = a.winningIds.reduce((n, id) => n + a.scores.find(x => x.id === id).points, 0);
+        if (a.winningPoints !== points || !valid(points) || (a.winningIds.length ? !validTag(a.winningTag) : a.winningTag !== null))
+            fail('PALACE_ARCHIVE_INVALID');
+    }
+    return a;
+}
+// A finalized campaign is the sole source of the royal term. Validate the winning
+// alliance summary against the frozen individual cutoff scores before granting authority.
+function checkPalaceWinner(r) {
+    if (!r.teamResult)
+        return null;
+    const t = r.teamResult, a = palaceArchive(r);
+    if (!a || !Array.isArray(t.ranking) || t.ranking.length > exports.PALACE_RANKING_LIMIT || !valid(t.teams) || t.teams > r.participants || !valid(t.eligible) || t.eligible > t.teams || t.eligible > Math.floor(r.participants / 2) || a.scores.length !== r.participants || t.ranking.length !== Math.min(t.eligible, exports.PALACE_RANKING_LIMIT) || new Set(t.ranking.map(x => x.tag)).size !== t.ranking.length)
+        fail('PALACE_ARCHIVE_INVALID');
+    for (const [i, row] of t.ranking.entries()) {
+        if (!validTag(row.tag) || !valid(row.points) || row.points === 0 || !valid(row.contributors) || row.contributors < 2 || row.contributors > r.participants || row.counted !== Math.min(5, row.contributors) || i > 0 && (t.ranking[i - 1].points < row.points || t.ranking[i - 1].points === row.points && t.ranking[i - 1].tag >= row.tag))
+            fail('PALACE_ARCHIVE_INVALID');
+    }
+    const head = t.ranking[0];
+    if (!head) {
+        if (t.leader !== null || a.winningIds.length)
+            fail('PALACE_ARCHIVE_INVALID');
+        return null;
+    }
+    if (!t.leader || t.leader.tag !== head.tag || t.leader.points !== head.points || t.leader.contributors !== head.contributors || t.leader.counted !== head.counted || a.winningIds.length !== head.counted || a.scores.length !== r.participants || a.winningIds.reduce((n, id) => n + a.scores.find(x => x.id === id).points, 0) !== head.points)
+        fail('PALACE_ARCHIVE_INVALID');
+    return head.tag;
+}
+
+},
+"./palaceSiege":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.SIEGE_RULES = exports.SIEGE_POINT = void 0;
+exports.siegeResult = siegeResult;
+exports.readSiege = readSiege;
+exports.siegeQuote = siegeQuote;
+exports.siegeEntry = siegeEntry;
+exports.joinSiege = joinSiege;
+exports.releaseSiege = releaseSiege;
+exports.checkSiegeDuty = checkSiegeDuty;
+const palace_1 = require("./palace");
+const realm_1 = require("./realm");
+const formations_1 = require("./formations");
+const warProperties_1 = require("./warProperties");
+const cityMarch_1 = require("./cityMarch");
+const alliance_1 = require("./alliance");
+const kingdoms_1 = require("./kingdoms");
+const world_1 = require("./world");
+exports.SIEGE_POINT = { x: 500, y: 500 };
+exports.SIEGE_RULES = { castle: 10, minUnits: 100, minMembers: 2, teamLimit: 5, roundLimit: 100 };
+const int = (x, min = 0, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(x) && Number(x) >= min && Number(x) <= max;
+const obj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
+const exact = (x, keys) => obj(x) && Object.keys(x).length === keys.length && keys.every(k => Object.hasOwn(x, k));
+const idOk = (x) => typeof x === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(x) && !/^__.*__$/.test(x);
+const count = (u) => Object.values(u).reduce((a, b) => a + b, 0);
+const fail = () => { throw Error('PALACE_SIEGE_INTEGRITY'); };
+const tagOrder = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const timeKeys = ['startedAtMs', 'arrivesAtMs', 'returnAtMs'];
+function validEntry(e, week) {
+    const end = (0, palace_1.palaceEndOf)(week);
+    return exact(e, ['id', 'tag', 'slot', 'hero', 'attack', 'defense', 'speed', 'count', ...timeKeys]) && idOk(e.id) && (0, alliance_1.validTag)(e.tag) && int(e.slot, 1, 3) && int(e.hero, 1, 10) && int(e.attack, 1, 1e12) && int(e.defense, 1, 1e12) && int(e.speed, 1, 1000) && int(e.count, exports.SIEGE_RULES.minUnits, 300000) && int(e.startedAtMs, end - 14400000, end - 1) && int(e.arrivesAtMs, e.startedAtMs + 1, end - 1) && e.returnAtMs === end + e.arrivesAtMs - e.startedAtMs;
+}
+function siegeResult(r, now) {
+    const end = (0, palace_1.palaceEndOf)(r.weekId), cut = Math.min(now, end), entries = Object.values(r.entries), rows = new Map();
+    for (const e of entries) {
+        if (!rows.has(e.tag))
+            rows.set(e.tag, { tag: e.tag, joined: 0, arrived: 0, attack: 0, defense: 0, controlMs: 0 });
+        rows.get(e.tag).joined++;
+    }
+    const arrivals = entries.filter(e => e.arrivesAtMs <= cut).sort((a, b) => a.arrivesAtMs - b.arrivesAtMs);
+    const changes = [];
+    let holder = null, previous = cut;
+    for (let i = 0; i < arrivals.length;) {
+        const at = arrivals[i].arrivesAtMs;
+        if (holder)
+            rows.get(holder).controlMs += at - previous;
+        const arriving = new Set();
+        do {
+            const e = arrivals[i++], row = rows.get(e.tag);
+            arriving.add(e.tag);
+            row.arrived++;
+            row.attack += e.attack;
+            row.defense += e.defense;
+        } while (i < arrivals.length && arrivals[i].arrivesAtMs === at);
+        const challengers = [...rows.values()].filter(row => row.arrived >= exports.SIEGE_RULES.minMembers && row.tag !== holder && arriving.has(row.tag)).sort((a, b) => b.attack - a.attack || tagOrder(a.tag, b.tag));
+        const opposingDefense = holder ? rows.get(holder).defense : 0;
+        if (challengers.length && (!holder || challengers[0].attack > opposingDefense)) {
+            changes.push({ atMs: at, from: holder, to: challengers[0].tag, attack: challengers[0].attack, opposingDefense });
+            holder = challengers[0].tag;
+        }
+        previous = at;
+    }
+    if (holder)
+        rows.get(holder).controlMs += cut - previous;
+    const ranking = [...rows.values()].sort((a, b) => b.controlMs - a.controlMs || Number(b.tag === holder) - Number(a.tag === holder) || tagOrder(a.tag, b.tag));
+    const competitive = ranking.filter(r => r.arrived >= exports.SIEGE_RULES.minMembers).length >= 2;
+    return { holder, winner: now >= end && competitive ? ranking[0]?.tag ?? null : null, competitive, ranking, changes };
+}
+function readSiege(raw, week) {
+    if (raw === undefined)
+        return { weekId: week, revision: 0, entries: {} };
+    const r = raw;
+    if (!exact(r, ['weekId', 'revision', 'entries', ...(r?.result !== undefined ? ['result'] : [])]) || r.weekId !== week || !int(week) || !obj(r.entries) || !int(r.revision, 0, exports.SIEGE_RULES.roundLimit) || Object.keys(r.entries).length !== r.revision)
+        return fail();
+    const teams = new Map(), ids = new Set();
+    for (const [id, e] of Object.entries(r.entries)) {
+        if (!(0, alliance_1.validId)(id) || !validEntry(e, week) || ids.has(e.id))
+            return fail();
+        ids.add(e.id);
+        const n = (teams.get(e.tag) ?? 0) + 1;
+        if (n > exports.SIEGE_RULES.teamLimit)
+            return fail();
+        teams.set(e.tag, n);
+    }
+    if (r.result !== undefined) {
+        const canonical = siegeResult(r, (0, palace_1.palaceEndOf)(week));
+        if (!exact(r.result, ['holder', 'winner', 'competitive', 'ranking', 'changes']) || r.result.holder !== canonical.holder || r.result.winner !== canonical.winner || r.result.competitive !== canonical.competitive || !Array.isArray(r.result.ranking) || r.result.ranking.length !== canonical.ranking.length || r.result.ranking.some((v, i) => !exact(v, Object.keys(canonical.ranking[i])) || Object.entries(canonical.ranking[i]).some(([k, n]) => v[k] !== n)) || !Array.isArray(r.result.changes) || r.result.changes.length !== canonical.changes.length || r.result.changes.some((v, i) => !exact(v, Object.keys(canonical.changes[i])) || Object.entries(canonical.changes[i]).some(([k, n]) => v[k] !== n)))
+            return fail();
+    }
+    return r;
+}
+function siegeQuote(s, r, tag, actor, slot, level, now) {
+    const window = (0, realm_1.palaceWindow)(now, level), f = (0, formations_1.formationSummary)(s, slot), terms = (0, warProperties_1.corpsTerms)(s, slot, now), travelMs = s.home && terms.speed ? (0, cityMarch_1.marchDuration)(s.home, exports.SIEGE_POINT, terms.speed) : 0;
+    const arrivesAtMs = now + travelMs, returnAtMs = window.endAtMs + travelMs, cost = { wheat: 100 + 2 * f.count, iron: 50 + Math.ceil(f.count / 2), gold: 30 }, blockers = [];
+    if (window.phase !== 'OPEN' || r.result || r.weekId !== window.weekId)
+        blockers.push('PALACE_SIEGE_NOT_OPEN');
+    if (!s.home || !tag)
+        blockers.push('PALACE_SIEGE_MEMBERSHIP_REQUIRED');
+    if (s.buildings.CASTLE < exports.SIEGE_RULES.castle)
+        blockers.push('PALACE_SIEGE_CASTLE_REQUIRED');
+    if (s.palaceDuty || r.entries[actor])
+        blockers.push('PALACE_SIEGE_ALREADY_JOINED');
+    if (r.revision >= exports.SIEGE_RULES.roundLimit || Object.values(r.entries).filter(e => e.tag === tag).length >= exports.SIEGE_RULES.teamLimit)
+        blockers.push('PALACE_SIEGE_CAPACITY');
+    if (!f.ready || !f.hero || f.count < exports.SIEGE_RULES.minUnits)
+        blockers.push('FORMATION_NOT_READY');
+    if ((0, cityMarch_1.marchSlotBusy)(s, slot, f.hero))
+        blockers.push('FORMATION_OR_HERO_AWAY');
+    if (!travelMs || arrivesAtMs >= window.endAtMs)
+        blockers.push('PALACE_SIEGE_TOO_LATE');
+    if (s.resources.wheat < cost.wheat || s.resources.iron < cost.iron || s.resources.gold < cost.gold)
+        blockers.push('INSUFFICIENT_RESOURCES');
+    return { slot, hero: f.hero, count: f.count, units: f.units, attack: terms.attackScore, defense: terms.fieldDefenseScore, speed: terms.speed, travelMs, arrivesAtMs, returnAtMs, cost, eligible: !blockers.length, blockers };
+}
+function siegeEntry(d) { const { realm, weekId, endsAtMs, units, ...rest } = d; return { ...rest, count: count(units) }; }
+function joinSiege(s, r, tag, actor, slot, level, id, now) {
+    const q = siegeQuote(s, r, tag, actor, slot, level, now);
+    if (!q.eligible)
+        throw Error(q.blockers[0]);
+    const units = structuredClone((0, formations_1.getFormation)(s, slot).units);
+    for (const [k, n] of Object.entries(units))
+        s.troops[k].available -= n;
+    for (const k of ['wheat', 'iron', 'gold'])
+        s.resources[k] -= q.cost[k];
+    const d = { id, realm: s.home.realm, weekId: r.weekId, tag, slot, hero: q.hero, units, attack: q.attack, defense: q.defense, speed: q.speed, startedAtMs: now, arrivesAtMs: q.arrivesAtMs, endsAtMs: (0, palace_1.palaceEndOf)(r.weekId), returnAtMs: q.returnAtMs };
+    s.palaceDuty = d;
+    const round = readSiege({ ...r, revision: r.revision + 1, entries: { ...r.entries, [actor]: siegeEntry(d) } }, r.weekId);
+    return { round, duty: d, quote: q };
+}
+function releaseSiege(s, now) { const d = s.palaceDuty; if (!d || now < d.returnAtMs)
+    return false; for (const [k, n] of Object.entries(d.units))
+    s.troops[k].available += n; delete s.palaceDuty; return true; }
+function checkSiegeDuty(s) {
+    const d = s.palaceDuty;
+    if (d === undefined)
+        return;
+    if (!exact(d, ['id', 'realm', 'weekId', 'tag', 'slot', 'hero', 'units', 'attack', 'defense', 'speed', 'startedAtMs', 'arrivesAtMs', 'endsAtMs', 'returnAtMs']) || !(0, kingdoms_1.validKingdom)(d.realm) || !s.home || d.realm !== s.home.realm || !(0, world_1.validCoord)(s.home.x) || !(0, world_1.validCoord)(s.home.y) || !int(d.weekId) || d.endsAtMs !== (0, palace_1.palaceEndOf)(d.weekId) || !obj(d.units) || !Object.keys(d.units).length || Object.entries(d.units).some(([k, n]) => !/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) || !int(n, 1, 10000) || !s.troops[k]) || !validEntry(siegeEntry(d), d.weekId) || !s.heroes[String(d.hero)]?.unlocked || count(d.units) > (0, formations_1.formationCapacity)(s) || s.buildings.CASTLE < exports.SIEGE_RULES.castle || d.speed !== (0, warProperties_1.corpsTerms)(s, d.slot, 0, d.units, d.hero).speed || d.arrivesAtMs - d.startedAtMs !== (0, cityMarch_1.marchDuration)(s.home, exports.SIEGE_POINT, d.speed) || (0, cityMarch_1.marchSlotBusy)({ ...s, palaceDuty: undefined }, d.slot, d.hero))
+        return fail();
 }
 
 },
@@ -6307,6 +6678,7 @@ function committedScore(s, d) {
         case 'SUPPORT': return s.supportDuty?.score ?? null;
         case 'FRONTIER': return (0, frontier_1.frontier)(s).active?.terms.score ?? null;
         case 'WILDLIFE': return s.wildlife?.active?.score ?? null;
+        case 'PALACE': return s.palaceDuty?.attack ?? null;
         case 'CONTEST': return s.landDuty?.score ?? null;
         case 'JOURNEY': return (0, adventures_1.adventureState)(s).active.find(t => t.id === d.id)?.score ?? null;
         case 'TRIAL': return (0, trials_1.trials)(s).active?.terms.score ?? null;
@@ -6653,7 +7025,7 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     else if (j.kind === 'HEAL' || j.kind === 'PROMOTE') {
         const [t, tier] = (j.source ?? j.target).split(':');
         troopPower += troopStats(t, Number(tier)).power * j.amount;
-    } for (const j of [...(0, adventures_1.adventureState)(s).active, ...((0, trials_1.trials)(s).active ? [(0, trials_1.trials)(s).active] : []), ...((0, frontier_1.frontier)(s).active ? [(0, frontier_1.frontier)(s).active] : []), ...(s.wildlife?.active ? [s.wildlife.active] : []), ...(s.landDuty ? [s.landDuty] : []), ...(0, cityMarch_1.cityDuties)(s), ...(s.rallyDuty ? [s.rallyDuty] : []), ...(s.supportDuty ? [s.supportDuty] : []), ...(s.standingGarrison ? [s.standingGarrison] : [])])
+    } for (const j of [...(0, adventures_1.adventureState)(s).active, ...((0, trials_1.trials)(s).active ? [(0, trials_1.trials)(s).active] : []), ...((0, frontier_1.frontier)(s).active ? [(0, frontier_1.frontier)(s).active] : []), ...(s.wildlife?.active ? [s.wildlife.active] : []), ...(s.landDuty ? [s.landDuty] : []), ...(s.palaceDuty ? [s.palaceDuty] : []), ...(0, cityMarch_1.cityDuties)(s), ...(s.rallyDuty ? [s.rallyDuty] : []), ...(s.supportDuty ? [s.supportDuty] : []), ...(s.standingGarrison ? [s.standingGarrison] : [])])
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
@@ -6688,6 +7060,7 @@ const marchBoosts_1 = require("./marchBoosts");
 const strategy_1 = require("./strategy");
 const rallies_1 = require("./rallies");
 const cityMarch_1 = require("./cityMarch");
+const palaceSiege_1 = require("./palaceSiege");
 const landContests_1 = require("./landContests");
 const provinces_1 = require("./provinces");
 const wildlife_1 = require("./wildlife");
@@ -6948,7 +7321,7 @@ function actionTarget(a) { for (const k of ['weekId', 'region', 'eventId', 'temp
 } return ''; }
 function produceThrough(s, until) { const expiry = s.vip.activeUntilMs; if (expiry > s.production.atMs && expiry < until)
     production(s, expiry); production(s, until); }
-function advance(s, now) { need(Number.isSafeInteger(now) && now >= 0, 'INVALID_TIME'); now = Math.max(now, s.production.atMs); (0, wildlife_1.expireWild)(s, now); (0, landContests_1.expireDuty)(s, now); (0, cityMarch_1.returnMarch)(s, now); (0, rallies_1.returnRally)(s, now); (0, reinforcements_1.returnSupport)(s, now); advancePersonal(s, now); }
+function advance(s, now) { need(Number.isSafeInteger(now) && now >= 0, 'INVALID_TIME'); now = Math.max(now, s.production.atMs); (0, wildlife_1.expireWild)(s, now); (0, landContests_1.expireDuty)(s, now); (0, palaceSiege_1.releaseSiege)(s, now); (0, cityMarch_1.returnMarch)(s, now); (0, rallies_1.returnRally)(s, now); (0, reinforcements_1.returnSupport)(s, now); advancePersonal(s, now); }
 // Personal work cannot release field reservations or settle another worker's battle.
 function advancePersonal(s, now) { const due = s.jobs.filter(j => j.endsAtMs <= now).sort((a, b) => a.endsAtMs - b.endsAtMs || a.id.localeCompare(b.id)); for (const j of due) {
     produceThrough(s, Math.max(j.endsAtMs, s.production.atMs));
@@ -6958,7 +7331,7 @@ function advancePersonal(s, now) { const due = s.jobs.filter(j => j.endsAtMs <= 
     s.completionLog.push({ id: j.id, kind: j.kind, target: j.target, atMs: j.endsAtMs });
     s.completionLog = s.completionLog.slice(-32);
 } s.jobs = s.jobs.filter(j => j.endsAtMs > now); produceThrough(s, now); }
-function settle(state, now) { if (!(state.supportDuty?.returnAtMs != null && now >= state.supportDuty.returnAtMs) && !(state.rallyDuty?.returnAtMs != null && now >= state.rallyDuty.returnAtMs) && !(0, cityMarch_1.cityDuties)(state).some(t => t.returnAtMs !== null && now >= t.returnAtMs) && !(state.landDuty && now >= state.landDuty.endsAtMs) && !(state.wildlife?.active && state.wildlife.active.autoVersion !== 1 && state.wildlife.active.autoVersion !== 2 && now >= state.wildlife.active.expiresAtMs) && !state.jobs.some(j => j.endsAtMs <= now) && !(state.vip.activeUntilMs > state.production.atMs && state.vip.activeUntilMs <= now) && now - state.production.atMs < 60000)
+function settle(state, now) { if (!(state.supportDuty?.returnAtMs != null && now >= state.supportDuty.returnAtMs) && !(state.rallyDuty?.returnAtMs != null && now >= state.rallyDuty.returnAtMs) && !(0, cityMarch_1.cityDuties)(state).some(t => t.returnAtMs !== null && now >= t.returnAtMs) && !(state.palaceDuty && now >= state.palaceDuty.returnAtMs) && !(state.landDuty && now >= state.landDuty.endsAtMs) && !(state.wildlife?.active && state.wildlife.active.autoVersion !== 1 && state.wildlife.active.autoVersion !== 2 && now >= state.wildlife.active.expiresAtMs) && !state.jobs.some(j => j.endsAtMs <= now) && !(state.vip.activeUntilMs > state.production.atMs && state.vip.activeUntilMs <= now) && now - state.production.atMs < 60000)
     return state; const s = structuredClone(state); advance(s, now); s.revision++; return s; }
 /** Only called by the private deadline worker; the common engine remains the sole source of job results. */
 function settlePersonal(state, now) {
@@ -6985,6 +7358,10 @@ function validGroupPlans(raw) {
     return rows.length >= 2 && rows.length <= 3 && rows.every(([key, u]) => /^[123]$/.test(key) && validFormationPlan(u) && Object.keys(u).length > 0);
 }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'JOIN_PALACE_SIEGE':
+        fields(a, ['weekId', 'slot', 'siegeRevision', 'tag']);
+        need(int(a.weekId, 0, Number.MAX_SAFE_INTEGER) && int(a.slot, 1, 3) && int(a.siegeRevision, 0, 100) && typeof a.tag === 'string' && /^[A-Z][A-Z0-9]{2,7}$/.test(a.tag), 'INVALID_PALACE_ACTION');
+        break;
     case 'APPLY_TERRITORY_PLAN':
         fields(a, ['tag', 'allianceRevision', 'steps']);
         need(typeof a.tag === 'string' && /^[A-Z][A-Z0-9]{2,7}$/.test(a.tag) && int(a.allianceRevision, 0, Number.MAX_SAFE_INTEGER) && (0, worldLand_1.validTerritoryPlan)(a.steps), 'LAND_INVALID_PLAN');
@@ -7484,6 +7861,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             job(s, id, 'FORTIFICATION', 'WALLS', 1, q.resources, q.durationMs, now);
             break;
         }
+        case 'JOIN_PALACE_SIEGE':
         case 'APPLY_TERRITORY_PLAN':
         case 'SET_GARRISON_PLAN':
         case 'STATION_CITY_GARRISON':
