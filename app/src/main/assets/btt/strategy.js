@@ -1054,6 +1054,9 @@ exports.checkRallyRecord = checkRallyRecord;
 exports.checkRallyState = checkRallyState;
 exports.rallyPersonalView = rallyPersonalView;
 exports.rallyView = rallyView;
+exports.assemblyPlan = assemblyPlan;
+exports.swapRallyCorps = swapRallyCorps;
+exports.swapRallyOptions = swapRallyOptions;
 const warLoot_1 = require("./warLoot");
 const matchup_1 = require("./matchup");
 const garrison_1 = require("./garrison");
@@ -1066,7 +1069,7 @@ const formations_1 = require("./formations");
 const cityMarch_1 = require("./cityMarch");
 const warProperties_1 = require("./warProperties");
 exports.RALLY_RULES = { castle: 8, minMembers: 2, assemblyMs: 10 * 60000, minAssemblyMs: 2 * 60000, maxMembers: 5, defensePercent: 160, maxCapacity: 30000, historyLimit: 24 };
-exports.RALLY_ACTIONS = ['OPEN_RALLY', 'JOIN_RALLY', 'LEAVE_RALLY', 'CANCEL_RALLY', 'LAUNCH_RALLY', 'RECALL_RALLY', 'BOOST_RALLY_MARCH'];
+exports.RALLY_ACTIONS = ['OPEN_RALLY', 'SWAP_RALLY_CORPS', 'JOIN_RALLY', 'LEAVE_RALLY', 'CANCEL_RALLY', 'LAUNCH_RALLY', 'RECALL_RALLY', 'BOOST_RALLY_MARCH'];
 const rallyAction = (v) => exports.RALLY_ACTIONS.includes(v);
 exports.rallyAction = rallyAction;
 const fail = (r) => { throw Error('RALLY_' + r); };
@@ -1090,9 +1093,12 @@ const rallyLimits = (s) => ({ maxMembers: Math.min(5, 3 + Number(s.buildings.CAS
 exports.rallyLimits = rallyLimits;
 const rallyTotals = (r) => Object.values(r.entries).reduce((a, e) => ({ units: a.units + e.count, score: a.score + e.score, members: a.members + 1 }), { units: 0, score: 0, members: 0 });
 exports.rallyTotals = rallyTotals;
-function rallyQuote(s, target, slot, now, r) {
+function rallyQuote(s, target, slot, now, r, previousCount) {
     const f = (0, formations_1.formationSummary)(s, slot), terms = (0, warProperties_1.corpsTerms)(s, slot, now), dist = s.home ? (0, world_1.distance)(s.home, target) : 999;
-    const cost = { wheat: 150 + f.count + dist * 5, iron: 60 + Math.ceil(f.count / 4), gold: 35 }, blockers = [];
+    // Reuse the already paid mobilization cost. Shrinking never refunds supplies.
+    const cost = previousCount !== undefined ?
+        { wheat: Math.max(0, f.count - previousCount), iron: Math.max(0, Math.ceil(f.count / 4) - Math.ceil(previousCount / 4)), gold: 0 } :
+        { wheat: 150 + f.count + dist * 5, iron: 60 + Math.ceil(f.count / 4), gold: 35 }, blockers = [];
     if (!s.home || dist === 0 || dist > cityMarch_1.MARCH_RULES.range)
         blockers.push('RALLY_RANGE');
     if (s.buildings.CASTLE < exports.RALLY_RULES.castle)
@@ -1113,7 +1119,10 @@ function rallyQuote(s, target, slot, now, r) {
         blockers.push('RALLY_CAPACITY');
     if (['wheat', 'iron', 'gold'].some(k => s.resources[k] < cost[k]))
         blockers.push('INSUFFICIENT_RESOURCES');
-    return { slot, hero: f.hero, count: f.count, score: terms.attackScore, speed: terms.speed, durationMs: terms.speed ? (0, exports.rallyTravel)(s.home ?? target, target, terms.speed) : 0, cost, distance: dist, eligible: !blockers.length, blockers };
+    const durationMs = terms.speed ? (0, exports.rallyTravel)(s.home ?? target, target, terms.speed) : 0;
+    const groupMs = Math.max(durationMs, r ? assemblyPlan(r, now).durationMs : 0);
+    const room = r ? r.capacity - (0, exports.rallyTotals)(r).units : (0, exports.rallyLimits)(s).capacity;
+    return { slot, hero: f.hero, count: f.count, score: terms.attackScore, speed: terms.speed, durationMs, groupMs, roomAfter: room - f.count, cost, distance: dist, eligible: !blockers.length, blockers };
 }
 function targetBlockers(captain, target, now, protectedRelation) {
     const b = [];
@@ -1140,8 +1149,8 @@ function reserve(s, units) { for (const [k, n] of Object.entries(units)) {
         fail('RESERVATION_INTEGRITY');
     s.troops[k].available -= n;
 } }
-function enrollRally(s, r, user, identity, epoch, slot, now) {
-    const q = rallyQuote(s, r.target, slot, now, r);
+function enrollRally(s, r, user, identity, epoch, slot, now, previousCount) {
+    const q = rallyQuote(s, r.target, slot, now, r, previousCount);
     if (!q.eligible)
         throw Error(q.blockers[0]);
     if (Object.hasOwn(r.entries, identity) || s.rallyReports?.some(x => x.id === r.id))
@@ -1179,7 +1188,7 @@ function departRally(r, players, d, now) {
         fail('LAUNCH_NOT_READY');
     for (const [id, e] of Object.entries(r.entries))
         verifyRallyMember(players.get(id), r, e);
-    const duration = Math.max(...Object.values(r.entries).map(e => (0, exports.rallyTravel)(e.home, r.target, e.speed)));
+    const duration = assemblyPlan(r, now).durationMs;
     r.phase = 'MARCHING';
     r.lootVersion = 1;
     r.departAtMs = now;
@@ -1463,7 +1472,46 @@ function rallyPersonalView(s, now) {
     return { active: t ? { ...t, speedups, movement, phase: t.returnAtMs !== null ? 'RETURNING' : t.departAtMs === null ? 'ASSEMBLY' : now < t.arriveAtMs ? 'MARCHING' : 'READY' } : null, reports: s.rallyReports ?? [], cooldownUntilMs: s.rallyCooldownUntilMs ?? 0 };
 }
 function rallyView(r, id, now) { if (!r)
-    return null; const { targetUid, targetToken, defenseProfile, entries, ...publicFields } = r; return { ...publicFields, defenseScore: r.phase === 'CLOSED' && (r.outcome === 'VICTORY' || r.outcome === 'DEFEAT') ? r.defenseScore + (r.reinforcementScore ?? 0) : null, ...(0, exports.rallyTotals)(r), mine: Object.hasOwn(entries, id), captainMe: r.captain === id, canRecall: r.phase === 'MARCHING' && r.captain === id && now < r.arriveAtMs, canLaunch: r.phase === 'ASSEMBLY' && r.captain === id && now >= r.openedAtMs + exports.RALLY_RULES.minAssemblyMs && now < r.expiresAtMs && (0, exports.rallyTotals)(r).members >= exports.RALLY_RULES.minMembers, entries: Object.values(entries).map(({ uid, epoch, ...e }) => e) }; }
+    return null; const { targetUid, targetToken, defenseProfile, entries, ...publicFields } = r; return { ...publicFields, ...(r.phase === 'ASSEMBLY' ? { assembly: assemblyPlan(r, now) } : {}), defenseScore: r.phase === 'CLOSED' && (r.outcome === 'VICTORY' || r.outcome === 'DEFEAT') ? r.defenseScore + (r.reinforcementScore ?? 0) : null, ...(0, exports.rallyTotals)(r), mine: Object.hasOwn(entries, id), captainMe: r.captain === id, canRecall: r.phase === 'MARCHING' && r.captain === id && now < r.arriveAtMs, canLaunch: r.phase === 'ASSEMBLY' && r.captain === id && now >= r.openedAtMs + exports.RALLY_RULES.minAssemblyMs && now < r.expiresAtMs && (0, exports.rallyTotals)(r).members >= exports.RALLY_RULES.minMembers, entries: Object.values(entries).map(({ uid, epoch, ...e }) => e) }; }
+// Timings use the longest route, identical to departRally. No defender data enters this projection.
+function assemblyPlan(r, now) {
+    const routes = Object.values(r.entries).map(e => (0, exports.rallyTravel)(e.home, r.target, e.speed));
+    const total = (0, exports.rallyTotals)(r), durationMs = Math.max(0, ...routes);
+    const launchAtMs = Math.max(now, r.openedAtMs + exports.RALLY_RULES.minAssemblyMs);
+    return { durationMs, launchAtMs, firstArrivalMs: launchAtMs + durationMs,
+        missing: Math.max(0, exports.RALLY_RULES.minMembers - total.members), freeMembers: r.maxMembers - total.members,
+        freeUnits: r.capacity - total.units, windowOpen: launchAtMs < r.expiresAtMs };
+}
+function detachForSwap(s, r, user, id, epoch, now) {
+    if (r.phase !== 'ASSEMBLY' || now >= r.expiresAtMs)
+        fail('ASSEMBLY_CLOSED');
+    const e = r.entries[id];
+    if (!e || e.uid !== user || e.identity !== id || e.epoch !== epoch)
+        fail('MEMBERSHIP_CHANGED');
+    const duty = verifyRallyMember(s, r, e);
+    if (Object.keys(duty.wounded).length || duty.departAtMs !== null)
+        fail('PAIR_INTEGRITY');
+    release(s, duty);
+    delete r.entries[id];
+    return e;
+}
+// Run on transaction-local drafts only. A failed enrollment never writes either document.
+function swapRallyCorps(s, r, user, id, epoch, slot, now) {
+    const old = detachForSwap(s, r, user, id, epoch, now);
+    if (old.slot === slot)
+        fail('SAME_CORPS');
+    const q = enrollRally(s, r, user, id, epoch, slot, now, old.count);
+    r.entries[id].joinedAtMs = old.joinedAtMs;
+    s.rallyDuty.joinedAtMs = old.joinedAtMs;
+    return { previousSlot: old.slot, previousCount: old.count, slot, count: q.count, cost: q.cost };
+}
+function swapRallyOptions(source, record, user, id, epoch, now) {
+    if (record.phase !== 'ASSEMBLY' || now >= record.expiresAtMs || !record.entries[id])
+        return [];
+    const s = structuredClone(source), r = structuredClone(record);
+    const old = detachForSwap(s, r, user, id, epoch, now);
+    return [1, 2, 3].filter(slot => slot !== old.slot).map(slot => rallyQuote(s, r.target, slot, now, r, old.count));
+}
 
 },
 "./warProperties":function(module,exports,require){
@@ -6807,13 +6855,14 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         fields(a, ['x', 'y', 'slot', 'targetToken']);
         need(int(a.x, 0, 999) && int(a.y, 0, 999) && int(a.slot, 1, 3) && typeof a.targetToken === 'string' && /^[a-f0-9]{64}$/.test(a.targetToken), 'INVALID_RALLY');
         break;
+    case 'SWAP_RALLY_CORPS':
     case 'JOIN_RALLY':
     case 'LEAVE_RALLY':
     case 'CANCEL_RALLY':
     case 'LAUNCH_RALLY':
     case 'RECALL_RALLY':
-        fields(a, a.type === 'JOIN_RALLY' ? ['rallyId', 'rallyRevision', 'slot'] : ['rallyId', 'rallyRevision']);
-        need(typeof a.rallyId === 'string' && /^[a-f0-9]{64}$/.test(a.rallyId) && int(a.rallyRevision, 1, Number.MAX_SAFE_INTEGER) && (a.type !== 'JOIN_RALLY' || int(a.slot, 1, 3)), 'INVALID_RALLY');
+        fields(a, (a.type === 'JOIN_RALLY' || a.type === 'SWAP_RALLY_CORPS') ? ['rallyId', 'rallyRevision', 'slot'] : ['rallyId', 'rallyRevision']);
+        need(typeof a.rallyId === 'string' && /^[a-f0-9]{64}$/.test(a.rallyId) && int(a.rallyRevision, 1, Number.MAX_SAFE_INTEGER) && ((a.type !== 'JOIN_RALLY' && a.type !== 'SWAP_RALLY_CORPS') || int(a.slot, 1, 3)), 'INVALID_RALLY');
         break;
     case 'START_CITY_MARCH':
         fields(a, ['x', 'y', 'slot', 'targetToken']);
@@ -7269,6 +7318,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
         case 'BOOST_CITY_MARCH':
         case 'BOOST_RALLY_MARCH':
         case 'OPEN_RALLY':
+        case 'SWAP_RALLY_CORPS':
         case 'JOIN_RALLY':
         case 'LEAVE_RALLY':
         case 'CANCEL_RALLY':
