@@ -90,4 +90,19 @@ const err=reason=>e=>e.message===reason;
  assert.equal(JSON.stringify(raw('B')),bBefore);
  console.log('PASS 81 actual council VM: zero-write equipment preview, atomic swap, replay after restart, separate account roster');
 
+ // Actual bundled callable: mixed barracks and hospital order, persistent replay and separate account.
+ const planFixture=structuredClone(raw('A'));planFixture.troops['INFANTRY:1'].wounded=30;
+ planFixture.troops['CAVALRY:1']={available:100,wounded:10};
+ records.set('demoPlayers/practice-council-A',planFixture);
+ const personnel={type:'START_PERSONNEL_PLAN',barracks:{INFANTRY:{kind:'TRAIN',tier:1,amount:40},CAVALRY:{kind:'PROMOTE',tier:1,amount:20}},treatment:{'INFANTRY:1':10,'CAVALRY:1':5}};
+ const personnelReq=await request('A',personnel),beforePersonnel=snapshot();
+ const personnelQuote=await call('A','previewGameAction',{action:personnel,expectedRevision:personnelReq.expectedRevision});
+ assert.equal(personnelQuote.personnelPlan.jobs.length,3);assert.equal(snapshot(),beforePersonnel);
+ const bRoster=JSON.stringify(raw('B'));
+ const queued=await call('A','gameAction',personnelReq);
+ assert.equal(queued.state.jobs.filter(j=>j.kind==='TRAIN'||j.kind==='PROMOTE'||j.kind==='HEAL_GROUP').length,3);
+ const personnelSaved=snapshot();boot();
+ assert((await call('A','gameAction',personnelReq)).replayed);assert.equal(snapshot(),personnelSaved);assert.equal(JSON.stringify(raw('B')),bRoster);
+ console.log('PASS 82 actual council VM: atomic personnel plan, exact preview, receipt replay after runtime restart and independent account');
+
 })().catch(e=>{console.error(e);process.exitCode=1;});

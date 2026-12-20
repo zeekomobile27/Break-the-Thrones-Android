@@ -1,0 +1,21 @@
+// Static source contracts (not a Kotlin compiler); catches the exact v81 formation scope regression.
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const ui=read('app/src/debug/java/com/zeekoltd/breakthethrones/SharedAllianceActivity.kt');
+const form=ui.slice(ui.indexOf('private fun editFormationPlan'),ui.indexOf('private fun formationBoard'));
+assert(!form.includes('owner')&&!form.includes('if(locked)line(c,')&&form.includes('.toSet()')&&form.includes('FormationPlanDraft(f.getInt("capacity"),supply,eligible)'));
+const editor=ui.slice(ui.indexOf('private fun editPersonnelPlan'),ui.indexOf('private fun personnelBoard'));
+assert(editor.includes('draft.check(it)')&&editor.includes('profile?.revision!=snap.revision')&&editor.includes('quote(forceAction("START_PERSONNEL_PLAN"')&&!editor.includes('execute('));
+assert(editor.includes('toTier")==highest')&&editor.includes('treatment.put(o.troop+":"+o.tier,n)'));
+const city=read('app/src/main/java/com/zeekoltd/breakthethrones/OfflineStrategyActivity.kt');
+assert(city.includes('openShared(PreviewCityRoute.Section.PERSONNEL)')&&ui.includes('PreviewCityRoute.Section.PERSONNEL -> 0'));
+assert(ui.includes('q.optJSONObject("personnelPlan")')&&ui.includes('utc(j.getLong("endsAtMs"))'));
+const draft=read('app/src/main/java/com/zeekoltd/breakthethrones/PersonnelPlanDraft.kt');
+assert(draft.includes('if(train>free)')&&draft.includes('if(heal>treatmentLimit)')&&draft.includes('total.any'));
+assert(read('app/src/test/java/com/zeekoltd/breakthethrones/PersonnelPlanDraftTest.kt').includes('rejectsSharedCapacity'));
+const pkg=JSON.parse(read('backend/functions/package.json'));
+for(const name of ['check:command-center','check:character-command','check:personnel-plan'])assert(pkg.scripts[name],name);
+assert(read('.github/workflows/backend-local.yml').includes('npm run check:personnel-plan'));
+assert(read('.github/workflows/android-offline-preview.yml').includes('*PersonnelPlanDraftTest'));
+for(const f of ['app/src/main/assets/btt/strategy.js','app/src/debug/assets/btt/council.js'])assert(read(f).includes('START_PERSONNEL_PLAN'),f);
+console.log('PASS 82 Android/CI contracts: formation regression fixed, three city routes, atomic draft, real preview, both bundles, previous CI scripts, targeted JVM source checks (static only)');
