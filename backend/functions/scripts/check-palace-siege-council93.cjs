@@ -1,0 +1,57 @@
+// Tests the actual bundled WebView callable transport, not a hand-written replica of its API.
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),crypto=require('node:crypto');
+const bundle=fs.readFileSync(path.join(__dirname,'../../../app/src/debug/assets/btt/council.js'),'utf8');
+const world=require('../lib/world'),C=require('../lib/landContests'),W=require('../lib/worldLand');
+let ctx,records=new Map(),clock=Date.parse('2026-12-18T00:30:00Z'),initialized=false,sequence=0;
+function boot(){ctx=vm.createContext({TextEncoder});vm.runInContext(bundle,ctx);}
+boot();
+const snapshot=()=>JSON.stringify([...records]);
+async function send(slot,method,data={},override={}){
+ const key='r'+(++sequence),q={slot,method,data,now:clock,initialized,records:[...records],...override};
+ assert(ctx.bttCouncilPrepare(key));const input=JSON.stringify(q);
+ for(let i=0;i<input.length;i+=32000)assert(ctx.bttCouncilAppend(key,input.slice(i,i+32000)));
+ assert(ctx.bttCouncilStart(key));
+ assert(!ctx.bttCouncilPrepare('concurrent'),'must serialize calls');
+ let n;for(let i=0;i<500;i++){n=ctx.bttCouncilLength(key);if(n>=0)break;await new Promise(r=>setTimeout(r,2));}
+ assert(n>0,method+' did not complete');
+ let out='';for(let i=0;i<n;i+=32000)out+=ctx.bttCouncilChunk(key,i,32000);
+ assert.equal(out.length,n);assert(ctx.bttCouncilClear(key));return JSON.parse(out);
+}
+async function call(slot,method,data={}){
+ const r=await send(slot,method,data);
+ if(!r.ok){const e=Error(r.reason);e.status=r.status;throw e;}
+ for(const [p,v] of r.changes){if(v===null)records.delete(p);else records.set(p,v);}
+ initialized=true;return r.result;
+}
+const sync=slot=>call(slot,'syncState');
+const tile=(slot,x,y)=>call(slot,'getWorldTile',{x,y});
+const sector=(slot,x,y)=>call(slot,'getSector',{cx:Math.floor(x/32),cy:Math.floor(y/32),after:null});
+const command=(slot,type,tag,revision,mode=null,target=null)=>call(slot,'allianceAction',{operationId:crypto.randomUUID(),command:{type,tag,revision,mode,target}});
+const request=async(slot,action)=>({operationId:crypto.randomUUID(),expectedRevision:(await sync(slot)).state.revision,action});
+const game=async(slot,action)=>call(slot,'gameAction',await request(slot,action));
+const land=async(slot,type,x,y)=>game(slot,{type,x,y,landRevision:(await tile(slot,x,y)).landRevision});
+const err=reason=>e=>e.message===reason;
+(async()=>{
+ clock=Date.parse('2026-12-19T15:00:00Z');const end=clock+4*3600000;
+ for(const u of ['A','B','C','D','E'])await sync(u);
+ await command('A','CREATE','ROY',0,'OPEN');await command('B','JOIN','ROY',1);
+ await command('C','CREATE','SUN',0,'OPEN');await command('D','JOIN','SUN',1);
+ const board=async u=>(await call(u,'getPalace')).siege;
+ const first=await board('A'),weekId=first.weekId;
+ assert(first.options[0].eligible);assert(!(await board('E')).options[0].eligible);
+ const launch=async u=>{const b=await board(u);return game(u,{type:'JOIN_PALACE_SIEGE',tag:b.tag,weekId:b.weekId,slot:1,siegeRevision:b.revision});};
+ const a=await launch('A'),b=await launch('B');
+ assert.equal(a.state.troops['INFANTRY:1'].available,200);
+ assert.equal(a.derived.military.command.duties[0].kind,'PALACE');
+ const aTime=Math.max(a.state.palaceDuty.arrivesAtMs,b.state.palaceDuty.arrivesAtMs);
+ clock=aTime;boot();assert.equal((await board('C')).board.holder,'ROY');
+ assert.equal((await board('C')).duty,null);
+ clock+=2*3600000;const c=await launch('C'),d=await launch('D');
+ const latest=Math.max(a.state.palaceDuty.returnAtMs,b.state.palaceDuty.returnAtMs,c.state.palaceDuty.returnAtMs,d.state.palaceDuty.returnAtMs);
+ clock=end;boot();const closed=await board('E');assert.equal(closed.board.winner,'ROY');assert.equal((await call('A','getRoyalCourt')).term.tag,'ROY');
+ const path='demoRealms/demo-realm-1/palaceSieges/'+weekId,archive=JSON.stringify(records.get(path));assert(archive.includes('"winner":"ROY"'));
+ clock=latest;await sync('E');boot();
+ for(const slot of ['A','B','C','D']){const s=await sync(slot);assert.equal(s.state.palaceDuty,undefined);assert.equal(s.state.troops['INFANTRY:1'].available,1200);assert.equal(s.derived.military.command.away,0);}
+ assert.equal(JSON.stringify(records.get(path)),archive);
+ console.log('PASS 93 bundled council: four practice profiles, server-code preview, timed occupation, restart persistence, crown and complete troop return');
+})().catch(e=>{console.error(e);process.exitCode=1;});

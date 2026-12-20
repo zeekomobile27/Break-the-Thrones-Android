@@ -1,0 +1,106 @@
+// Test the production callable code with bounded, transactional in-memory document and query reads.
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),Module=require('node:module'),ts=require('typescript'),{randomUUID}=require('node:crypto');
+const w=require('../lib/world'),{sectorQuery,sectorBounds,sectorPage,checkCell,SECTOR_PAGE_SIZE}=require('../lib/worldSector');
+const {initialState,applyAction}=require('../lib/engine'),{assertPlayerIntegrity}=require('../lib/integrity'),{realmThreshold}=require('../lib/realm'),{seasonWeek}=require('../lib/season');
+const docs=new Map(),clone=x=>x===undefined?undefined:structuredClone(x),read=p=>({id:p.split('/').at(-1),exists:docs.has(p),data:()=>clone(docs.get(p))});
+let queue=Promise.resolve(),clock=Date.parse('2026-12-14T00:30:00Z'),queryReads=0,largest=0;
+function query(p,c){const n=(x)=>query(p,{...c,...x});return {query:true,orderBy:f=>{assert(['__name__','dueAtMs','runAtMs'].includes(f));return n({ordered:true,field:f});},limit:limit=>n({limit}),startAfter:after=>n({after}),get:async()=>{
+ assert(c.ordered&&c.limit<=101);largest=Math.max(c.limit,largest);
+ const rows=[...docs.keys()].filter(k=>k.startsWith(p+'/')&&!k.slice(p.length+1).includes('/')).map(read).sort((a,b)=>c.field!=='__name__'?a.data()[c.field]-b.data()[c.field]||a.id.localeCompare(b.id):a.id<b.id?-1:a.id>b.id?1:0).filter(d=>c.after===undefined||d.id>c.after).slice(0,c.limit);
+ queryReads+=rows.length;return {docs:rows,size:rows.length};
+ }};}
+function collection(p){return {doc:id=>ref(p+'/'+id),orderBy:f=>query(p,{}).orderBy(f)};}
+function ref(p){return {path:p,collection:n=>collection(p+'/'+n),get:async()=>read(p)};}
+const db={collection,runTransaction(fn){const next=queue.then(async()=>{const writes=[];let write=false;const tx={get:async r=>{assert(!write,'read after write');return r.query?r.get():read(r.path);},set:(r,data,options)=>{write=true;writes.push(()=>docs.set(r.path,clone(options?.merge?{...docs.get(r.path),...data}:data)));},delete:(r)=>{write=true;writes.push(()=>docs.delete(r.path));},create:(r,data)=>{write=true;writes.push(()=>{assert(!docs.has(r.path));docs.set(r.path,clone(data));});}};const val=await fn(tx);writes.forEach(f=>f());return val;});queue=next.catch(()=>{});return next;}};
+class HttpsError extends Error{constructor(code,message){super(message);this.code=code;}}
+const loader=Module._load;Module._load=function(id,...args){if(id==='firebase-admin/app')return {initializeApp(){}};if(id==='firebase-admin/firestore')return {getFirestore:()=>db,FieldPath:{documentId:()=>'__name__'}};if(id==='firebase-functions/v2/https')return {onCall:(_o,f)=>f,HttpsError};return loader.call(this,id,...args);};
+const file=path.resolve(__dirname,'../lib/index.mock.cjs'),m=new Module(file,module);m.filename=file;m.paths=Module._nodeModulePaths(path.dirname(file));try{m._compile(ts.transpileModule(fs.readFileSync(path.resolve(__dirname,'../src/index.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,file);}finally{Module._load=loader;}
+const api=m.exports;Object.assign(process.env,{FUNCTIONS_EMULATOR:'true',FIRESTORE_EMULATOR_HOST:'127.0.0.1:8080',FIREBASE_AUTH_EMULATOR_HOST:'127.0.0.1:9099',GCLOUD_PROJECT:'demo-break-the-thrones'});const originalNow=Date.now;Date.now=()=>clock;
+const call=(uid,name,data={})=>api[name]({auth:uid?{uid}:undefined,data});
+const err=(reason,code)=>e=>e.message===reason&&(!code||e.code===code);
+const sector=(uid,cx,cy,after=null)=>call(uid,'getSector',{cx,cy,after});
+const game=(uid,s,action,operationId=randomUUID())=>call(uid,'gameAction',{operationId,expectedRevision:s.state.revision,action});
+const cellPath=(x,y)=>'demoRealms/demo-realm-1/chunks/'+w.chunkKey(Math.floor(x/32),Math.floor(y/32))+'/cells/'+w.tileKey(x,y);
+const L=require('../lib/logistics'),E=require('../lib/engine');
+const F=require('../lib/frontier'),M=require('../lib/military');
+const root1='demoRealms/demo-realm-1',root2='demoRealms/demo-realm-2',root3='demoRealms/demo-realm-3';
+const root=realm=>'demoRealms/'+realm;
+const cp=(h)=>root(h.realm)+'/chunks/'+w.chunkKey(Math.floor(h.x/32),Math.floor(h.y/32))+'/cells/'+w.tileKey(h.x,h.y);
+const player=uid=>'demoPlayers/'+uid;
+const setCastle=async(uid,l)=>{const s=clone(docs.get(player(uid)));s.buildings.CASTLE=l;docs.set(player(uid),s);return call(uid,'syncState');};
+const command=(uid,type,tag,revision,target=null,mode=null)=>call(uid,'allianceAction',{operationId:randomUUID(),command:{type,tag,revision,target,mode}});
+const status=uid=>call(uid,'getKingdoms');
+(async()=>{
+ const S=require('../lib/palaceSiege'),start=Date.parse('2026-12-19T15:00:00Z'),end=start+14400000;
+ clock=start;const users=['alpha','beta','holder','guard','outsider'];
+ for(const [i,uid] of users.entries()){
+  await call(uid,'syncState');await call(uid,'joinWorld');const s=clone(docs.get(player(uid))),old=cp(s.home),cell=clone(docs.get(old));docs.delete(old);
+  s.home={realm:w.REALM,x:530+i,y:530};docs.set(cp(s.home),{...cell,x:s.home.x,y:s.home.y});
+  for(const k of Object.keys(s.buildings))s.buildings[k]=30;
+  s.resources={wheat:100000000,iron:100000000,gold:100000000};
+  s.troops['INFANTRY:1']={available:1500,wounded:0};s.troops['ARCHER:1']={available:1500,wounded:0};
+  s.formations={'1':{hero:1,units:{'INFANTRY:1':i<2?300:750,'ARCHER:1':i<2?200:500}}};
+  docs.set(player(uid),s);await call(uid,'syncState');
+ }
+ await command('alpha','CREATE','AAA',0,null,'OPEN');await command('beta','JOIN','AAA',1);await command('holder','CREATE','BBB',0,null,'OPEN');await command('guard','JOIN','BBB',1);
+ const board=async u=>(await call(u,'getPalace')).siege,sync=u=>call(u,'syncState');
+ const first=await board('alpha'),week=first.weekId;assert.equal(first.phase,'OPEN');assert(first.options[0].eligible);assert(!((await board('outsider')).options[0].eligible));
+ const key=root1+'/palaceSieges/'+week;
+ const action=(b,slot=1)=>({type:'JOIN_PALACE_SIEGE',weekId:week,tag:b.tag,siegeRevision:b.revision,slot});
+ const a=await sync('alpha'),req={operationId:randomUUID(),expectedRevision:a.state.revision,action:action(first)};
+ const frozen=clone([...docs]),preview=await call('alpha','previewGameAction',{expectedRevision:a.state.revision,action:req.action});
+ assert.deepEqual([...docs],frozen);assert.equal(preview.fieldAction.duty.units['ARCHER:1'],200);
+ const results=await Promise.all(Array.from({length:20},()=>call('alpha','gameAction',req)));assert.equal(results.filter(x=>!x.replayed).length,1);
+ const joined=results.find(x=>!x.replayed),d=joined.state.palaceDuty;
+ assert.equal(joined.state.troops['INFANTRY:1'].available,1200);assert.equal(joined.state.troops['ARCHER:1'].available,1300);
+ assert.equal(joined.derived.military.command.duties[0].kind,'PALACE');assert.equal(joined.derived.military.command.away,500);
+ assert.equal(joined.derived.cityOperations.rows.find(r=>r.kind==='PALACE').phase,'OUTBOUND');
+ assert.equal(joined.derived.military.command.slots[0].editLocked,true);
+ assert.equal(d.arrivesAtMs,first.options[0].arrivesAtMs);
+ const privateView=await board('beta');assert.equal(privateView.duty,null);assert(!JSON.stringify(privateView.board).includes(d.id));
+ await assert.rejects(game('beta',await sync('beta'),action(first)),err('PALACE_SIEGE_REVISION_CONFLICT','aborted'));
+ await assert.rejects(game('alpha',await sync('alpha'),{type:'CLEAR_FORMATION',slot:1}),err('FORMATION_OR_HERO_AWAY'));
+ await assert.rejects(game('alpha',await sync('alpha'),action(await board('alpha'))),err('PALACE_SIEGE_ALREADY_JOINED'));
+ await assert.rejects(game('beta',await sync('beta'),{...action(await board('beta')),tag:'BBB'}),err('PALACE_SIEGE_MEMBERSHIP_REQUIRED'));
+ const b=await game('beta',await sync('beta'),action(await board('beta')));assert.equal(b.state.palaceDuty.tag,'AAA');
+ await assert.rejects(command('beta','LEAVE','AAA',2),err('PALACE_SIEGE_MEMBER_RESERVED'));
+ const alphaArrival=Math.max(d.arrivesAtMs,b.state.palaceDuty.arrivesAtMs);clock=alphaArrival;
+ assert.equal((await board('alpha')).board.holder,'AAA');assert.equal((await board('alpha')).board.winner,null);
+ clock=start+3600000;
+ const c=await game('holder',await sync('holder'),action(await board('holder')));
+ const g=await game('guard',await sync('guard'),action(await board('guard')));
+ const betaArrival=Math.max(c.state.palaceDuty.arrivesAtMs,g.state.palaceDuty.arrivesAtMs);
+ clock=betaArrival;assert.equal((await board('holder')).board.holder,'BBB');
+ assert.equal((await board('holder')).board.competitive,true);
+ clock=end-1;assert(!(await board('outsider')).options[0].eligible);assert.equal((await board('holder')).board.winner,null);
+ clock=end;
+ const closed=await board('alpha'),rank=closed.board.ranking;
+ assert.equal(closed.board.winner,'BBB');assert.equal(rank[0].controlMs,end-betaArrival);assert.equal(rank[1].controlMs,betaArrival-alphaArrival);assert.deepEqual(closed.board.changes.map(x=>[x.from,x.to,x.atMs]),[[null,'AAA',alphaArrival],['AAA','BBB',betaArrival]]);
+ const court=await call('holder','getRoyalCourt');assert.equal(court.term.tag,'BBB');assert.equal(court.term.weekId,week);
+ assert.equal(docs.get(key).result.winner,'BBB');assert.equal((await call('alpha','getRoyalCourt')).term.tag,'BBB');
+ assert(court.canCrown);assert(!(await call('alpha','getRoyalCourt')).canCrown);
+ const nominee=(await call('guard','getAlliance',{tag:null})).selfId;
+ const crown={operationId:randomUUID(),command:{type:'CROWN',weekId:week,revision:0,target:nominee,value:null}};
+ await assert.rejects(call('alpha','royalCourtAction',crown),e=>e.code==='failed-precondition');
+ const appointed=await call('holder','royalCourtAction',crown);assert.equal(appointed.kingId,nominee);
+ assert((await call('guard','getRoyalCourt')).isKing);
+ const result=clone(docs.get(key));const altered=clone(result);altered.result.ranking[0].controlMs++;
+ docs.set(key,altered);await assert.rejects(board('alpha'),err('PALACE_SIEGE_INTEGRITY'));docs.set(key,result);
+ await command('beta','LEAVE','AAA',2);
+ clock=Math.max(...[d,b.state.palaceDuty,c.state.palaceDuty,g.state.palaceDuty].map(v=>v.returnAtMs));
+ const worker=api.internalWorldMaintenance.runWorldDeadlineBatch;
+ const done=await worker(w.REALM,20);assert.equal(done.returns,4);assert.equal(done.failed,0);
+ for(const uid of users.slice(0,4)){const s=await sync(uid);assert.equal(s.state.palaceDuty,undefined);assert.equal(s.state.troops['INFANTRY:1'].available,1500);assert.equal(s.state.troops['ARCHER:1'].available,1500);assert.equal(s.derived.military.command.away,0);}
+ assert.equal((await worker(w.REALM,20)).returns,0);
+ assert.deepEqual(docs.get(key),result);
+ const single=clone(result);delete single.result;single.entries=Object.fromEntries(Object.entries(single.entries).filter(([,e])=>e.tag==='AAA'));single.revision=2;
+ assert.equal(S.siegeResult(S.readSiege(single,week),end).winner,null);
+ const synthetic=clone(result);delete synthetic.result;const entries=Object.values(synthetic.entries);
+ // All arrive together with equal attack/defense: lexicographically first qualified tag holds and an exact tie cannot dislodge it.
+ for(const e of entries){e.attack=e.defense=100;e.startedAtMs=start;e.arrivesAtMs=start+60000;e.returnAtMs=end+60000;}
+ const tied=S.siegeResult(S.readSiege(synthetic,week),end);
+ assert.equal(tied.winner,'AAA');assert.equal(tied.changes.length,1);assert.equal(tied.ranking[0].controlMs,14400000-60000);
+ const swapped={...synthetic,entries:Object.fromEntries(Object.entries(synthetic.entries).reverse())};
+ assert.deepEqual(tied,S.siegeResult(S.readSiege(swapped,week),end));
+ console.log('PASS 93 palace occupation: real mixed troops, unique reservations, 20 replays, private board, army and city agenda, locked alliance, timed occupation, crown, immutable result, offline returns and fallback');
+})().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>Date.now=originalNow);
