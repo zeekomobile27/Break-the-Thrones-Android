@@ -7,7 +7,7 @@ import org.json.JSONObject
 internal data class WildJourneyDossier(val slot:Int,val hero:Int,val start:Long,val arrival:Long,val workEnd:Long,val returned:Long,val recalled:Long?,val outboundBoostCount:Int=0,val returnBoostCount:Int=0)
 internal data class MilitaryDossier(
     val ref:String,val realm:String?,val from:WorldPoint?,val resourceDelta:Map<String,Long>?,
-    val overflow:Map<String,Long>?,val cargoCapacity:Long?,val breakdown:JSONObject?,val fortWear:JSONObject?,val match:JSONObject?,val wildJourney:WildJourneyDossier?=null
+    val overflow:Map<String,Long>?,val cargoCapacity:Long?,val breakdown:JSONObject?,val fortWear:JSONObject?,val match:JSONObject?,val wildJourney:WildJourneyDossier?=null,val troopReceipt:JSONObject?=null
 )
 private val reportResourceKeys=listOf("wheat","iron","gold")
 private fun reportNumber(o:JSONObject,k:String,min:Long=0L,max:Long=9_007_199_254_740_991L):Long{
@@ -56,6 +56,17 @@ private fun reportMatch(o:JSONObject):JSONObject?=reportObject(o,"match")?.also{
     val ae=reportNumber(m,"attackEffective");val de=reportNumber(m,"defenseEffective")
     val ad=reportNumber(m,"attackDelta",-9_007_199_254_740_991L);val dd=reportNumber(m,"defenseDelta",-9_007_199_254_740_991L)
     val won=m.get("attackerWon");require(won is Boolean && a+ad==ae && d+dd==de && won==(ae>de))
+}
+/** Exact own troop counts after settlement, with no inferred rows for old reports. */
+internal fun parseTroopReceipt(o:JSONObject,count:Long,wounded:Long,status:String):JSONObject{
+    require(o.length()<=30)
+    val rows=o.keys().asSequence().map{k->
+        val row=o.getJSONObject(k);require(row.length()==2)
+        val n=reportNumber(row,"sent",1,10000);val w=reportNumber(row,"wounded",0,n)
+        TroopReceiptRow(k,n,w)
+    }.toList()
+    require(validTroopReceipt(rows,count,wounded,status))
+    return JSONObject(o.toString())
 }
 internal fun parseMilitaryReport(o:JSONObject,observedAt:Long):CorpsReport{
     val kind=CorpsKind.valueOf(reportString(o,"kind"));val id=reportString(o,"id")
@@ -114,7 +125,11 @@ internal fun parseMilitaryReport(o:JSONObject,observedAt:Long):CorpsReport{
             WildJourneyDossier(slot,hero,start,arrival,work,returned,recall,
                 trail("outboundBoosts",start,arrival,minOf(arrival,work)),trail("returnBoosts",work,returned,returned))
         }else null
-        MilitaryDossier(ref,realm,from,delta,overflow,cargo,reportBreakdown(o),reportWear(o),reportMatch(o),wild)
+        val receipt=if(o.has("troopReceipt")){
+            require(kind in setOf(CorpsKind.CITY,CorpsKind.RALLY,CorpsKind.SUPPORT) && count!=null && wounded!=null)
+            parseTroopReceipt(o.getJSONObject("troopReceipt"),count,wounded,status)
+        }else null
+        MilitaryDossier(ref,realm,from,delta,overflow,cargo,reportBreakdown(o),reportWear(o),reportMatch(o),wild,receipt)
     }
     return CorpsReport(id,kind,at,status,defender,count,wounded,target,region,detail,legacyScore("ownScore"),legacyScore("opponentScore"),legacyScore("groupScore"),dossier)
 }

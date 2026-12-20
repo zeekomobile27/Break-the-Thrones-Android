@@ -1550,6 +1550,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             d.breakdown?.let{data.put("breakdown",it)}
             d.fortWear?.let{data.put("fortWear",it)}
             d.match?.let{data.put("match",it)}
+            d.troopReceipt?.let{data.put("troopReceipt",it)}
             r.ownScore?.let{data.put("ownScore",it)};r.groupScore?.let{data.put("groupScore",it)}
             battleBreakdown(stack,data)
         }else line(stack,t("هذا تقرير قديم محدود التفاصيل.","This older report has limited detail."))
@@ -2011,7 +2012,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             button(c,t("تحديث حالة المسير","Refresh march status")){refresh()}
         }
         val g=card(body,t("حامية القلعة","City garrison"),R.drawable.btt_art_camp)
-        standingGarrisonBoard(g,board)
+        standingGarrisonBoard(g,board,snap)
         line(g,t("اختر تشكيل الدفاع قبل بدء المعركة؛ يُحجز إذا كان جاهزًا. الأسوار تدافع حتى في غياب تشكيل جاهز.","Choose the defensive formation before battle; it is reserved if ready. Walls still defend without a ready formation."))
         val garrison=board.getInt("garrison")
         for (slot in 0..3) button(g,if (slot==0) t("الأسوار فقط","Walls only") else t("التشكيل","Formation")+" "+slot,activeMarches.isEmpty()&&snap.state.optJSONObject("rallyDuty")==null&&board.optJSONObject("standing")?.optJSONObject("active")==null&&snap.state.getJSONObject("buildings").getInt("CASTLE")>=8,selected=garrison==slot){
@@ -2373,7 +2374,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         characterJobs(snap,objects(board,"jobs").filter{it.getString("kind")=="WEAPON"})
     }
-    private fun standingGarrisonBoard(c:LinearLayout,board:JSONObject) {
+    private fun standingGarrisonBoard(c:LinearLayout,board:JSONObject,snap:StrategySnapshot) {
         val standing=board.optJSONObject("standing") ?: return
         val active=standing.optJSONObject("active")
         if(standing.optBoolean("committed")) {
@@ -2385,6 +2386,9 @@ class SharedAllianceActivity : AppCompatActivity() {
             val n=standing.optLong("stationed")
             line(c,t("الحامية الدائمة","Standing garrison")+" • "+heroTitle(active.optInt("hero"))+" • "+t("فيلق","Corps")+" "+active.optInt("slot"))
             line(c,t("مرابطون","Stationed")+" "+n+" / "+(ref?.optLong("target")?:n))
+            val preview=armyPreview(c)
+            val units=active.getJSONObject("units")
+            preview(ArmyRanks.fromUnits(units.keys().asSequence().associateWith{units.getLong(it)}))
             line(c,t("تقييم الدفاع الحالي","Current defense score")+" "+standing.optLong("defenseScore"))
             for(key in active.getJSONObject("units").keys()) {
                 val parts=key.split(":")
@@ -2404,6 +2408,27 @@ class SharedAllianceActivity : AppCompatActivity() {
                 if(blockers.isNotEmpty()) line(c,blockers.joinToString(" • "){forceBlock(it)})
             }
         }
+        val planning=standing.optJSONObject("planning") ?: return
+        val strength=standing.optJSONObject("strength")
+        val slots=planning.optJSONArray("slots") ?: return
+        val leaders=planning.optJSONArray("heroes") ?: return
+        val supply=planning.optJSONObject("supply") ?: return
+        if(strength!=null && (active!=null || slots.length()>0)){
+            line(c,t("دفاع القلعة المتوقع","Projected city defense")+" "+strength.getLong("defense"),true)
+            line(c,t("الدفاع الميداني","Field defense")+" "+strength.getLong("field")+" • "+t("الأسوار","Walls")+" "+strength.getLong("walls")+" • "+t("التحصينات","Fortification")+" +"+strength.getLong("fortBonus"))
+            line(c,doctrineName(strength.getString("doctrine"))+" • "+t("قائد","Commander")+" "+heroTitle(strength.getInt("hero")))
+        }
+        val ready=slots.length()>0 && leaders.length()>0 &&
+            supply.keys().asSequence().sumOf{supply.getLong(it)}>=planning.getLong("minUnits") && planning.getInt("capacity")>=planning.getInt("minUnits")
+        button(c,t("إدارة تشكيل الحامية","Manage garrison formation"),ready){
+            if(profile?.revision!=snap.revision){refresh();return@button}
+            val military=snap.derived.optJSONObject("military") ?: return@button
+            val formations=objects(military,"formations").filter{f->(0 until slots.length()).any{slots.getInt(it)==f.getInt("slot")}}
+            if(formations.isNotEmpty())chooseArmy(t("اختر فيلق الحامية","Choose garrison corps"),formations.map{f->
+                t("فيلق","Corps")+" "+f.getInt("slot")+(if(active?.optInt("slot")==f.getInt("slot"))" • "+t("الحامية الحالية","Current garrison") else "")
+            }){i->editFormationPlan(snap,military,formations[i],planning)}
+        }
+        if(!ready)line(c,t("يتطلب قائدًا متاحًا وفيلقًا غير مشغول وقلعة مؤهلة و","Requires an available commander, free corps, eligible castle and ")+planning.getInt("minUnits")+" "+t("جندي على الأقل","troops minimum"))
     }
     private fun doctrineName(id:String)=when(id) {
         "INFANTRY_GUARD" -> t("حرس المشاة","Infantry guard")
@@ -2414,6 +2439,19 @@ class SharedAllianceActivity : AppCompatActivity() {
         else -> t("متوازن","Balanced")
     }
     private fun battleBreakdown(c:LinearLayout,data:JSONObject) {
+        data.optJSONObject("troopReceipt")?.let{receipt->
+            line(c,t("كشف جنودي حسب الدرجة","My troop receipt by tier"),true)
+            if(receipt.length()==0)line(c,t("دفاع بالأسوار دون جنود","Walls-only defense"))
+            for(kind in listOf("INFANTRY","CAVALRY","ARCHER")){
+                for(tier in 1..10){
+                    val r=receipt.optJSONObject("$kind:$tier") ?: continue
+                    val sent=r.getLong("sent");val wounded=r.getLong("wounded")
+                    val strip=row(c)
+                    strip.addView(ImageView(this).apply{setImageResource(soldierArt(kind));scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(dp(36),dp(36)))
+                    strip.addView(label(soldierName(kind)+" T"+tier+" • "+sent+"\n"+t("سليم","Healthy")+" "+(sent-wounded)+" • "+t("مصاب","Wounded")+" "+wounded,13f),LinearLayout.LayoutParams(0,-2,1f))
+                }
+            }
+        }
         val loot=data.optJSONObject("loot")
         if(loot!=null) line(c,(if(data.optString("role")=="DEFENDER") t("الموارد المنقولة من القلعة","Resources transferred from castle") else t("الموارد المكتسبة","Resources acquired"))+" • "+amounts(loot.optJSONObject("resources")))
         val wear=data.optJSONObject("fortWear")
@@ -2520,25 +2558,32 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         return ::display
     }
-    private fun editFormationPlan(snap:StrategySnapshot,board:JSONObject,f:JSONObject){
+    private fun editFormationPlan(snap:StrategySnapshot,board:JSONObject,f:JSONObject,garrisonPlan:JSONObject?=null){
         if(busy || pending || !live)return
         val slot=f.getInt("slot")
         val command=commandSnapshot(snap,board)
-        if(command?.slots?.firstOrNull{it.slot==slot}?.editLocked==true || f.optBoolean("away"))return
+        if(garrisonPlan==null && (command?.slots?.firstOrNull{it.slot==slot}?.editLocked==true || f.optBoolean("away")))return
         val old=objects(f,"units").associate{it.getString("key") to it.getInt("count")}
-        val supply=objects(board,"tiers").filter{it.getString("troop") in setOf("INFANTRY","CAVALRY","ARCHER")}
+        val ordinarySupply=objects(board,"tiers").filter{it.getString("troop") in setOf("INFANTRY","CAVALRY","ARCHER")}
             .associate{it.getString("key") to it.getJSONObject("counts").getInt("available")}
             .filter{it.value>0 || it.key in old}
         val heroes=snap.derived.getJSONObject("heroDossiers")
-        val eligible=(1..10).filter{heroes.getJSONObject(it.toString()).getBoolean("unlocked")&&!heroes.getJSONObject(it.toString()).getBoolean("away")}.toSet()
-        val heroIds=listOf(0)+eligible.sorted()
+        val plannedHeroes=garrisonPlan?.getJSONArray("heroes")
+        val eligible=if(plannedHeroes!=null)(0 until plannedHeroes.length()).map{plannedHeroes.getInt(it)}.toSet()
+            else (1..10).filter{heroes.getJSONObject(it.toString()).getBoolean("unlocked")&&!heroes.getJSONObject(it.toString()).getBoolean("away")}.toSet()
+        val supplied=garrisonPlan?.getJSONObject("supply")
+        val supply=if(supplied!=null)supplied.keys().asSequence().associateWith{supplied.getInt(it)} else ordinarySupply
+        val minUnits=garrisonPlan?.getInt("minUnits")?:0
+        val heroIds=(if(garrisonPlan==null)listOf(0) else emptyList())+eligible.sorted()
+        if(heroIds.isEmpty())return
         val draft=FormationPlanDraft(f.getInt("capacity"),supply,eligible)
         val stack=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(6),dp(12),dp(12))}
-        line(stack,t("اختر قائد الفيلق وعدد كل درجة. لن تُحجز القوات قبل الإرسال.","Choose the hero and each tier count. Troops are not reserved until dispatch."))
+        line(stack,if(garrisonPlan!=null)t("حدد القائد والقوات. يُستبدل قالب الفيلق وتُعاد موازنة حجز الحامية عند التأكيد فقط.","Choose the commander and troops. The corps preset and garrison reservation are replaced only on confirmation.")
+            else t("اختر قائد الفيلق وعدد كل درجة. لن تُحجز القوات قبل الإرسال.","Choose the hero and each tier count. Troops are not reserved until dispatch."))
         val picker=Spinner(this)
         val heroNames=heroIds.map{id->
             val committed=command?.duties?.firstOrNull{it.hero==id && id>0}
-            heroTitle(id)+(if(committed!=null)" • "+t("محجوز بالفيلق","Committed to corps")+" "+committed.slot else "")
+            heroTitle(id)+(if(committed!=null && garrisonPlan==null)" • "+t("محجوز بالفيلق","Committed to corps")+" "+committed.slot else "")
         }
         picker.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_item,heroNames).apply{setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)}
         stack.addView(picker,LinearLayout.LayoutParams(-1,dp(48)))
@@ -2570,14 +2615,15 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         if(inputs.isEmpty())line(stack,t("لا توجد قوات متاحة. يمكنك حفظ قائد بلا قوات كقالب غير جاهز.","No troops available. A hero-only preset can be saved but is not ready for dispatch."))
         val scroll=ScrollView(this).apply{isFillViewport=false;addView(stack)}
-        val dialog=AlertDialog.Builder(this).setTitle(t("تجهيز الفيلق","Prepare corps")+" "+slot).setView(scroll)
+        val dialog=AlertDialog.Builder(this).setTitle((if(garrisonPlan!=null)t("تشكيل الحامية","Garrison formation") else t("تجهيز الفيلق","Prepare corps"))+" "+slot).setView(scroll)
             .setNegativeButton(t("إلغاء","Cancel"),null).setNeutralButton(t("تفريغ","Clear"),null).setPositiveButton(t("معاينة الحفظ","Preview save"),null).create()
         fun hero()=heroIds.getOrElse(picker.selectedItemPosition){0}
         fun texts()=inputs.mapValues{(_,e)->e.text.toString()}
         fun validate():FormationPlanDraft.Check{
             val result=draft.check(hero(),texts())
             summary.text=t("إجمالي التشكيل","Preset total")+" "+result.total+" / "+draft.capacity+
-                (if(result.capacityExceeded)" • "+t("تجاوز السعة","Capacity exceeded") else "")
+                (if(result.capacityExceeded)" • "+t("تجاوز السعة","Capacity exceeded") else "")+
+                (if(garrisonPlan!=null && result.total<minUnits)" • "+t("الحد الأدنى","Minimum")+" "+minUnits else "")
             for((key,e) in inputs){
                 if(key in result.invalidKeys)e.error="0–"+minOf(supply.getValue(key),draft.capacity)
                 else if(e.error!=null)e.error=null
@@ -2586,7 +2632,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             preview(ranks)
             mix.text=if(ranks==null || ranks.total==0L)"" else rankSummary(ranks)+"\n"+
                 t("اضغط الجيش لتغيير الاتجاه","Tap the army to change direction")
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled=result.valid
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled=if(garrisonPlan!=null)result.canStation(hero(),minUnits) else result.valid
             return result
         }
         val choices=(1..7).map{mask->ArmyRanks.types.take(3).filterIndexed{i,_->(mask and (1 shl i))!=0}}
@@ -2620,7 +2666,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
                 val result=validate()
-                if(!result.valid || busy || pending || !live)return@setOnClickListener
+                if(!result.valid || (garrisonPlan!=null && !result.canStation(hero(),minUnits)) || busy || pending || !live)return@setOnClickListener
                 if(profile?.revision!=snap.revision){dialog.dismiss();refresh();return@setOnClickListener}
                 val units=JSONObject()
                 for((key,text) in texts()){
@@ -2628,7 +2674,8 @@ class SharedAllianceActivity : AppCompatActivity() {
                     if(n>0)units.put(key,n)
                 }
                 dialog.dismiss()
-                quote(forceAction("SET_FORMATION_PLAN","slot" to slot,"hero" to hero(),"units" to units),t("حفظ التشكيل كاملًا","Save complete formation"))
+                if(garrisonPlan!=null)quote(forceAction("SET_GARRISON_PLAN","slot" to slot,"hero" to hero(),"units" to units),t("تأكيد تشكيل الحامية","Confirm garrison formation"))
+                else quote(forceAction("SET_FORMATION_PLAN","slot" to slot,"hero" to hero(),"units" to units),t("حفظ التشكيل كاملًا","Save complete formation"))
             }
             validate()
         }
@@ -3039,6 +3086,19 @@ class SharedAllianceActivity : AppCompatActivity() {
             val job = q.optJSONObject("job")
             val time = if (job != null) "\n" + t("المدة بالثواني", "Duration in seconds") + ": " + ((job.getLong("endsAtMs") - job.getLong("startsAtMs")) / 1000L) else ""
             val field=q.optJSONObject("fieldAction")
+            val garrisonDetail=field?.optJSONObject("garrisonComparison")?.let{comparison->
+                val before=comparison.getJSONObject("before")
+                val after=comparison.getJSONObject("after")
+                val delta=comparison.getJSONObject("availableDelta")
+                "\n"+t("قائد الحامية","Garrison commander")+" "+heroTitle(before.getInt("hero"))+" → "+heroTitle(after.getInt("hero"))+
+                    listOf("count" to t("الجنود","Troops"),"defense" to t("دفاع القلعة","City defense"),"field" to t("دفاع ميداني","Field defense"),"walls" to t("الأسوار","Walls"),"fortBonus" to t("التحصينات","Fortifications")).joinToString(""){(key,label)->
+                        "\n"+label+" "+before.getLong(key)+" → "+after.getLong(key)
+                    }+"\n"+t("تغير القوات المتاحة (الموجب يعود للمخزون)","Available troop changes (positive returns to stock)")+
+                    delta.keys().asSequence().sorted().joinToString(""){key->
+                        val n=delta.getLong(key)
+                        "\n"+soldierName(key.substringBefore(':'))+" T"+key.substringAfter(':')+" "+(if(n>0)"+" else "")+n
+                    }+"\n"+t("الفيلق المختار يصبح قالب التعويض الجديد.","Selected corps becomes the replenishment preset.")
+            } ?: ""
             val rallyDetail=field?.optJSONObject("rally")?.let{group->
                 val swap=field.optJSONObject("swap")
                 val plan=group.optJSONObject("assembly")
@@ -3126,7 +3186,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }+"\n"+t("المعسكر بعد الحجز","Camp after reservation")+" "+(after.getLong("occupied")+after.getLong("reserved"))+"/"+after.getLong("capacity")+
                     "\n"+t("ستبدأ العمليات معًا؛ لكل عملية موعد إتمام مستقل.","All orders start together, each with its own deadline.")
             }else ""
-            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + rallyDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
+            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
                 if (g.snapshot()?.revision != quotedRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
                 g.execute(JSONObject(actionJson))
             } }
