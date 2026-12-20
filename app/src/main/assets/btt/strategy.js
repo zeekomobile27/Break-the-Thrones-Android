@@ -3187,7 +3187,7 @@ function checkWildState(s) {
 "./worldLand":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.protectedLand = exports.emptyAllianceLand = exports.emptyLand = exports.landAction = exports.LAND_ACTIONS = exports.CLAIM_COST = exports.LAND_DEVELOP_TIERS = exports.FLAG_TIERS = exports.LAND_CAP = void 0;
+exports.landCapacity = exports.TERRITORY_PAGE_SIZE = exports.TERRITORY_PLAN_LIMIT = exports.protectedLand = exports.emptyAllianceLand = exports.emptyLand = exports.landAction = exports.LAND_ACTIONS = exports.CLAIM_COST = exports.LAND_DEVELOP_TIERS = exports.FLAG_TIERS = exports.LAND_CAP = void 0;
 exports.parseTile = parseTile;
 exports.checkLandBoard = checkLandBoard;
 exports.neighbors = neighbors;
@@ -3195,6 +3195,10 @@ exports.connected = connected;
 exports.checkAllianceLand = checkAllianceLand;
 exports.landQuote = landQuote;
 exports.changeLand = changeLand;
+exports.validTerritoryPlan = validTerritoryPlan;
+exports.territoryBorder = territoryBorder;
+exports.territoryShape = territoryShape;
+exports.territoryPlan = territoryPlan;
 const alliance_1 = require("./alliance");
 const world_1 = require("./world");
 const wildlifeMap_1 = require("./wildlifeMap");
@@ -3369,6 +3373,56 @@ function changeLand(s, role, old, board, p, occupied, kind, now) {
     checkAllianceLand(a, a.tag);
     checkLandBoard(b, Math.floor(p.x / world_1.CHUNK_SIZE), Math.floor(p.y / world_1.CHUNK_SIZE));
     return { a, b, quote: q };
+}
+// Bounded orders for the alliance's own connected territory. No client cost or result.
+exports.TERRITORY_PLAN_LIMIT = 6, exports.TERRITORY_PAGE_SIZE = 12;
+function validTerritoryPlan(raw) {
+    if (!Array.isArray(raw) || raw.length < 1 || raw.length > exports.TERRITORY_PLAN_LIMIT)
+        return false;
+    const keys = new Set();
+    for (const p of raw) {
+        if (!exact(p, ['type', 'x', 'y', 'boardRevision']) || !['CLAIM_LAND', 'DEVELOP_LAND'].includes(p.type) ||
+            !(0, world_1.validCoord)(p.x) || !(0, world_1.validCoord)(p.y) || !int(p.boardRevision))
+            return false;
+        const k = (0, world_1.tileKey)(p.x, p.y);
+        if (keys.has(k))
+            return false;
+        keys.add(k);
+    }
+    return true;
+}
+const landCapacity = (a) => a.level === 0 ? 1 : exports.LAND_CAP[a.level];
+exports.landCapacity = landCapacity;
+function territoryBorder(a) {
+    const own = new Set(a.plots);
+    return [...new Set(a.plots.flatMap(k => neighbors(parseTile(k))))].filter(k => !own.has(k) && !(0, exports.protectedLand)(parseTile(k).x, parseTile(k).y)).map(parseTile).sort((a, b) => a.y - b.y || a.x - b.x);
+}
+function territoryShape(a, plots) {
+    if (plots.length !== a.plots.length || new Set(plots.map(p => (0, world_1.tileKey)(p.x, p.y))).size !== plots.length || plots.some(p => !a.plots.includes((0, world_1.tileKey)(p.x, p.y)) || p.tag !== a.tag || p.flagLevel !== (a.flag === (0, world_1.tileKey)(p.x, p.y) ? a.level : 0)))
+        return fail('INTEGRITY');
+    const levels = plots.reduce((n, p) => n + (p.development ?? 0), 0), developed = plots.filter(p => p.development).length;
+    return { used: a.plots.length, capacity: (0, exports.landCapacity)(a), level: a.level, developed, developmentLevels: levels, frontier: territoryBorder(a).length };
+}
+// Reuses each existing single-tile rule, accumulating the actual costs. The input player's
+// balance and original boards remain unchanged if any step is invalid.
+function territoryPlan(s, role, old, boards, occupied, steps, now) {
+    if (!validTerritoryPlan(steps))
+        return fail('INVALID_PLAN');
+    const working = { ...s, resources: { ...s.resources } }, nextBoards = new Map(boards);
+    let a = old;
+    const rows = [];
+    for (const p of steps) {
+        const cx = Math.floor(p.x / world_1.CHUNK_SIZE), cy = Math.floor(p.y / world_1.CHUNK_SIZE), chunk = cx + '_' + cy, key = (0, world_1.tileKey)(p.x, p.y);
+        const original = boards.get(chunk), b = nextBoards.get(chunk);
+        if (!original || !b || original.revision !== p.boardRevision)
+            return fail('REVISION_CONFLICT');
+        const before = b.plots[key] ?? null, q = changeLand(working, role, a, b, { x: p.x, y: p.y }, occupied.has(key), p.type, now);
+        a = q.a;
+        nextBoards.set(chunk, q.b);
+        rows.push({ type: p.type, x: p.x, y: p.y, before, after: q.b.plots[key], cost: q.quote.cost });
+    }
+    const cost = Object.fromEntries(['wheat', 'iron', 'gold'].map(k => [k, s.resources[k] - working.resources[k]]));
+    return { a, boards: nextBoards, rows, cost, balance: working.resources };
 }
 
 },
@@ -3791,6 +3845,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.PALACE_PRIZES = exports.PALACE_TRIAL_POINTS = exports.PALACE_LOGISTICS_POINTS = exports.PALACE_FRONTIER_POINTS = exports.CAMPAIGN_BASIS = void 0;
 exports.palaceScoreParts = palaceScoreParts;
 exports.palaceScore = palaceScore;
+exports.checkPalaceParts = checkPalaceParts;
+exports.campaignProgress = campaignProgress;
 exports.prizeView = prizeView;
 exports.palacePrize = palacePrize;
 const realm_1 = require("./realm");
@@ -3800,6 +3856,27 @@ function palaceScoreParts(s, realmPoints = (0, realm_1.contribution)(s)) {
     return { development: realmPoints, frontier: Object.values(s.frontier?.regions ?? {}).reduce((n, r) => n + exports.PALACE_FRONTIER_POINTS[r.earned.length], 0), logistics: Object.values(s.logistics ?? {}).reduce((n, r) => n + exports.PALACE_LOGISTICS_POINTS[r.level], 0), trials: Object.keys(s.trials?.earned ?? {}).length * exports.PALACE_TRIAL_POINTS };
 }
 function palaceScore(s, realmPoints) { return Object.values(palaceScoreParts(s, realmPoints)).reduce((a, b) => a + b, 0); }
+const SCORE_KEYS = ['development', 'frontier', 'logistics', 'trials'];
+function checkPalaceParts(raw, expected) {
+    const p = raw;
+    if (!p || typeof p !== 'object' || Array.isArray(p) || Object.keys(p).length !== SCORE_KEYS.length || SCORE_KEYS.some(k => !Number.isSafeInteger(p[k]) || p[k] < 0) || !Number.isSafeInteger(SCORE_KEYS.reduce((n, k) => n + p[k], 0)) || expected !== undefined && SCORE_KEYS.reduce((n, k) => n + p[k], 0) !== expected)
+        throw Error('PALACE_INVALID_MEMBER');
+    return p;
+}
+function campaignProgress(baseline, current, future, recorded, baselineTotal) {
+    checkPalaceParts(baseline, baselineTotal);
+    checkPalaceParts(current);
+    checkPalaceParts(future);
+    const sources = SCORE_KEYS.map(key => {
+        if (current[key] < baseline[key] || future[key] < current[key])
+            throw Error('PALACE_INVALID_FORECAST');
+        return { key, baseline: baseline[key], earned: current[key] - baseline[key], pending: future[key] - current[key], projected: future[key] - baseline[key] };
+    });
+    const earned = sources.reduce((n, x) => n + x.earned, 0), projected = sources.reduce((n, x) => n + x.projected, 0);
+    if (!Number.isSafeInteger(recorded) || recorded < 0 || recorded > earned)
+        throw Error('PALACE_INVALID_MEMBER');
+    return { sources, earned, recorded, pending: projected - earned, projected };
+}
 exports.PALACE_PRIZES = [
     { tier: 1, minimum: 30, team: false, reward: { resources: { wheat: 1000, iron: 1000, gold: 500 }, items: { SPEED_BUILD_15M: 1 } } },
     { tier: 2, minimum: 250, team: false, reward: { resources: { wheat: 3500, iron: 3500, gold: 1750 }, items: { SPEED_RESEARCH_15M: 2 } } },
@@ -6601,6 +6678,7 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const worldLand_1 = require("./worldLand");
 const personnelPlan_1 = require("./personnelPlan");
 const characterCommand_1 = require("./characterCommand");
 const hospital_1 = require("./hospital");
@@ -6907,6 +6985,10 @@ function validGroupPlans(raw) {
     return rows.length >= 2 && rows.length <= 3 && rows.every(([key, u]) => /^[123]$/.test(key) && validFormationPlan(u) && Object.keys(u).length > 0);
 }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'APPLY_TERRITORY_PLAN':
+        fields(a, ['tag', 'allianceRevision', 'steps']);
+        need(typeof a.tag === 'string' && /^[A-Z][A-Z0-9]{2,7}$/.test(a.tag) && int(a.allianceRevision, 0, Number.MAX_SAFE_INTEGER) && (0, worldLand_1.validTerritoryPlan)(a.steps), 'LAND_INVALID_PLAN');
+        break;
     case 'SET_GARRISON_PLAN':
         fields(a, ['slot', 'hero', 'units']);
         need(int(a.slot, 1, 3) && int(a.hero, 1, 10) && validFormationPlan(a.units), 'INVALID_GARRISON');
@@ -7402,6 +7484,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             job(s, id, 'FORTIFICATION', 'WALLS', 1, q.resources, q.durationMs, now);
             break;
         }
+        case 'APPLY_TERRITORY_PLAN':
         case 'SET_GARRISON_PLAN':
         case 'STATION_CITY_GARRISON':
         case 'REPLENISH_CITY_GARRISON':
