@@ -5629,7 +5629,7 @@ exports.getSector = playerCall('getSector', async (request) => {
                     throw Error('CONTEST_INDEX_INTEGRITY');
             }
             const traffic = await readTraffic(tx, projected, search.cx, search.cy, now);
-            return { ...view, traffic, fieldMissions: (0, worldFieldMissions_1.fieldMissionView)(projected), castleAppearances, homeAppearance: (0, cityAppearance_1.cityAppearance)(old), cityWar: (0, cityMarch_1.marchView)(projected, now), rally: (0, rallies_1.rallyPersonalView)(projected, now), reinforcements: (0, reinforcements_1.supportView)(projected, now), contests: Object.values(contestIndex.board.items), ownContest, landDuty: projected.landDuty ?? null, nodes: (0, world_1.visibleNodes)(search.cx, search.cy).map(n => (0, world_1.playerResourceSite)(projected, n)), landRevision: land.board.revision, territory: Object.values(land.board.plots), creatures, wildlife: { active: projected.wildlife?.active ?? null, history: projected.wildlife?.history ?? [], completed: projected.wildlife?.completed ?? 0, dailyLimit: wildlifeMap_1.WILD_LIMIT } };
+            return { ...view, traffic, fieldMissions: (0, worldFieldMissions_1.fieldMissionView)(projected), castleAppearances, homeAppearance: (0, cityAppearance_1.cityAppearance)(old), cityWar: (0, cityMarch_1.marchView)(projected, now), rally: (0, rallies_1.rallyPersonalView)(projected, now), reinforcements: (0, reinforcements_1.supportView)(projected, now), contests: Object.values(contestIndex.board.items), ownContest, landDuty: projected.landDuty ?? null, nodes: (0, world_1.visibleNodes)(search.cx, search.cy).map(n => (0, world_1.playerResourceSite)(projected, n)), landRevision: land.board.revision, territory: Object.values(land.board.plots), creatures, wildlifeDirectory: (0, wildlifeMap_1.nearbyWildAnchors)(h), wildlife: { active: projected.wildlife?.active ?? null, history: projected.wildlife?.history ?? [], completed: projected.wildlife?.completed ?? 0, dailyLimit: wildlifeMap_1.WILD_LIMIT } };
         });
     }
     catch (e) {
@@ -14313,6 +14313,7 @@ exports.WILD_RANGE = exports.WILD_LIMIT = exports.WILD_GRACE_MS = exports.WILD_L
 exports.wildAnchor = wildAnchor;
 exports.wildAnchorAt = wildAnchorAt;
 exports.wildTier = wildTier;
+exports.nearbyWildAnchors = nearbyWildAnchors;
 // Fictional historical wildlife sites. Static anchors, dynamic leases per kingdom.
 const world_1 = require("./world");
 exports.WILD_TYPES = ['WOLF', 'BOAR', 'BEAR'];
@@ -14332,6 +14333,24 @@ function wildAnchor(cx, cy) {
 function wildAnchorAt(x, y) { if (!(0, world_1.validCoord)(x) || !(0, world_1.validCoord)(y))
     return null; const a = wildAnchor(Math.floor(x / 32), Math.floor(y / 32)); return a && a.x === x && a.y === y ? a : null; }
 function wildTier(p) { const a = wildAnchorAt(p.x, p.y); return a ? exports.WILD_LEVELS[a.level - 1] : undefined; }
+/** Static discovery only: actual availability, lease and command eligibility come from the tile API. */
+function nearbyWildAnchors(home) {
+    if (!(0, world_1.validCoord)(home.x) || !(0, world_1.validCoord)(home.y))
+        return [];
+    const minX = Math.max(0, Math.floor((home.x - exports.WILD_RANGE) / 32)), maxX = Math.min(31, Math.floor((home.x + exports.WILD_RANGE) / 32));
+    const minY = Math.max(0, Math.floor((home.y - exports.WILD_RANGE) / 32)), maxY = Math.min(31, Math.floor((home.y + exports.WILD_RANGE) / 32));
+    const sites = [];
+    for (let cy = minY; cy <= maxY; cy++)
+        for (let cx = minX; cx <= maxX; cx++) {
+            const a = wildAnchor(cx, cy);
+            if (!a)
+                continue;
+            const d = (0, world_1.distance)(home, a);
+            if (d <= exports.WILD_RANGE)
+                sites.push({ ...a, distance: d });
+        }
+    return sites.sort((a, b) => a.distance - b.distance || a.y - b.y || a.x - b.x);
+}
 
 },
 "./world":function(module,exports,require,process){
