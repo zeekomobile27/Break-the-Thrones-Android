@@ -97,7 +97,8 @@
     "check:world-traffic": "npm run check:world-visuals && node scripts/check-world-traffic78.cjs && node scripts/check-traffic-council78.cjs",
     "check:world-fields": "npm run check:world-traffic && node scripts/check-world-fields79.cjs",
     "check:command-center": "npm run check:world-fields && node scripts/check-command80.cjs && node scripts/check-command-ui80.cjs",
-    "check:character-command": "npm run check:command-center && node scripts/check-character81.cjs && node scripts/check-character-ui81.cjs"
+    "check:character-command": "npm run check:command-center && node scripts/check-character81.cjs && node scripts/check-character-ui81.cjs",
+    "check:personnel-plan": "npm run check:character-command && node scripts/check-personnel82.cjs && node scripts/check-personnel-ui82.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
