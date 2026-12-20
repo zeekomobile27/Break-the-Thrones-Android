@@ -46,7 +46,7 @@ const F=require('../lib/frontier'),M=require('../lib/military');
    if(i===0){
     const readBefore=clone([...docs]),own=await sector(uid,16,16),other=await sector('u2',16,16);
     assert.deepEqual([...docs],readBefore);assert.equal(own.fieldMissions.length,1);assert.equal(other.fieldMissions.length,0);
-    const m=own.fieldMissions[0];assert.deepEqual(m,{id:mission.id,kind:'FRONTIER',from:{x:530,y:530},target:{x:mission.x,y:mission.y},slot:1,unitCount:800,troopKind:'INFANTRY',startsAtMs:mission.startsAtMs,arrivesAtMs:mission.arrivesAtMs,workEndsAtMs:mission.workEndsAtMs,returnAtMs:mission.endsAtMs,visibleUntilMs:mission.endsAtMs});
+    const m=own.fieldMissions[0];assert.deepEqual(m,{id:mission.id,kind:'FRONTIER',from:{x:530,y:530},target:{x:mission.x,y:mission.y},slot:1,unitCount:800,ranks:{INFANTRY:800,CAVALRY:0,ARCHER:0,SIEGE:0},troopKind:'INFANTRY',startsAtMs:mission.startsAtMs,arrivesAtMs:mission.arrivesAtMs,workEndsAtMs:mission.workEndsAtMs,returnAtMs:mission.endsAtMs,visibleUntilMs:mission.endsAtMs});
     assert.equal(field.fieldMissionPhase(m,mission.arrivesAtMs-1),'OUTBOUND');
     assert.equal(field.fieldMissionPhase(m,mission.arrivesAtMs),'WORKING');
     assert.equal(field.fieldMissionPhase(m,mission.workEndsAtMs),'RETURNING');

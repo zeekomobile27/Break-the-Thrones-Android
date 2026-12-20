@@ -52,12 +52,42 @@ const status=uid=>call(uid,'getKingdoms');
   s.formations={};s.heroes['2'].unlocked=true;s.heroes['2'].stars=1;
   docs.set(player(u),s);consistency(await sync(u));
  }
+ const group={type:'SET_CORPS_GROUP',reserve:25,plans:{
+  '1':{'INFANTRY:1':300,'CAVALRY:1':150},'2':{'INFANTRY:1':300,'CAVALRY:1':150},'3':{'INFANTRY:1':300,'CAVALRY:1':150}}};
+ const base=await sync('watcher'),unchanged=clone([...docs]);
+ const batch={operationId:randomUUID(),expectedRevision:base.state.revision,action:group};
+ const offer=await call('watcher','previewGameAction',{expectedRevision:batch.expectedRevision,action:group});
+ assert.deepEqual(offer.corpsGroup.map(x=>x.after.count),[450,450,450]);
+ for(const [action,reason] of [
+  [{...group,reserve:-1},'INVALID_FORMATION'],[{...group,reserve:99},'INVALID_FORMATION'],
+  [{...group,plans:{1:group.plans[1]}},'INVALID_FORMATION'],
+  [{...group,plans:{1:group.plans[1],4:group.plans[2]}},'INVALID_FORMATION'],
+  [{...group,plans:{...group.plans,3:{}}},'INVALID_FORMATION'],
+  [{...group,plans:{...group.plans,3:{'ARCHER:2':-1}}},'INVALID_FORMATION'],
+  [{...group,plans:{...group.plans,3:{'INFANTRY:1':301}}},'RESERVE_TOO_LOW'],
+  [{...group,plans:{...group.plans,3:{'INFANTRY:1':601}}},'NOT_ENOUGH_AVAILABLE'],
+  [{...group,plans:{...group.plans,3:{'ARCHER:1':3001}}},'FORMATION_CAPACITY'],
+  [{...group,hero:1},'INVALID_ACTION_FIELDS']
+ ])await assert.rejects(call('watcher','gameAction',{...batch,operationId:randomUUID(),action}),err(reason));
+ assert.deepEqual([...docs],unchanged);
+ const saves=await Promise.all(Array.from({length:20},()=>call('watcher','gameAction',batch)));
+ assert.equal(saves.filter(x=>!x.replayed).length,1);
+ const drawn=raw('watcher');
+ assert.deepEqual(drawn.troops,base.state.troops);assert.deepEqual(drawn.resources,base.state.resources);
+ for(const slot of ['1','2','3'])assert.deepEqual(drawn.formations[slot].units,group.plans[slot]);
+ await assert.rejects(call('watcher','gameAction',{...batch,operationId:randomUUID()}),err('REVISION_CONFLICT'));
+ const pair={type:'SET_CORPS_GROUP',reserve:50,plans:{1:{'ARCHER:1':125},2:{'ARCHER:1':125}}};
+ await run('watcher',pair);assert.deepEqual(raw('watcher').formations['3'],drawn.formations['3']);
+ console.log('PASS 89 atomic two/three corps, exact reserve, malformed plans, stock conservation, stale revisions and 20 retries');
  const plan={type:'SET_FORMATION_PLAN',slot:1,hero:1,units:{'INFANTRY:1':500,'CAVALRY:1':200,'ARCHER:1':100}};
  const start=await sync('leader'),startDocs=clone([...docs]);
  const req={operationId:randomUUID(),expectedRevision:start.state.revision,action:plan};
  const preview=await call('leader','previewGameAction',{expectedRevision:req.expectedRevision,action:plan});
  assert.deepEqual([...docs],startDocs);assert.deepEqual(preview.balanceDelta,{wheat:0,iron:0,gold:0});
  assert.equal(preview.projected.formations[0].count,800);assert.equal(preview.projected.formations[0].hero,1);
+ const comparison=preview.formationComparison;
+ assert.equal(comparison.slot,1);assert.equal(comparison.before.count,0);assert.equal(comparison.after.count,800);
+ assert(comparison.after.slowest.length>0);
  const rejects=[
   [{...plan,units:[]},'INVALID_FORMATION'],
   [{...plan,units:{'INFANTRY:1':0}},'INVALID_FORMATION'],
@@ -77,6 +107,12 @@ const status=uid=>call(uid,'getKingdoms');
  assert.deepEqual([...docs],startDocs);
  const results=await Promise.all(Array.from({length:20},()=>call('leader','gameAction',req)));
  assert.equal(results.filter(x=>!x.replayed).length,1);
+ const committed=(await sync('leader')).derived.military.warCorps.corps[0];
+ for(const key of ['attackScore','fieldDefenseScore','health','load','speed','count'])assert.equal(comparison.after[key],committed[key]);
+ assert.deepEqual(comparison.after.slowest,committed.rows.filter(r=>r.speed===committed.speed).map(r=>r.key));
+ assert.equal(comparison.after.attackBonus,committed.doctrine.attackBonus);
+ assert.equal(comparison.after.defenseBonus,committed.doctrine.defenseBonus);
+ console.log('PASS 88 private tactical comparison matches committed corps, slowest tiers, field scores, capacity and doctrine');
  assert.deepEqual(raw('leader').formations['1'],{hero:1,units:plan.units});
  assert.deepEqual(raw('leader').troops,start.state.troops);assert.deepEqual(raw('leader').resources,start.state.resources);
  await assert.rejects(call('leader','gameAction',{...req,operationId:randomUUID()}),err('REVISION_CONFLICT'));
@@ -84,6 +120,7 @@ const status=uid=>call(uid,'getKingdoms');
  console.log('PASS 80 atomic full formation: immutable preview, strict 12 invalid inputs, 20 concurrent receipt replays, zero stock or resource reservation, stale revision and changed receipt rejected');
  // Different presets may name the same hero; dispatch locks only the actual committed hero.
  await run('leader',{type:'SET_FORMATION_PLAN',slot:2,hero:1,units:{'ARCHER:1':200}});
+ await assert.rejects(run('leader',pair),err('DUPLICATE_COMMANDER'));
  const target=await tile('leader',500);
  const launched=await run('leader',{type:'START_CITY_MARCH',x:500,y:520,slot:1,targetToken:target.cityTarget.token});
  let c=consistency(launched);
@@ -92,7 +129,7 @@ const status=uid=>call(uid,'getKingdoms');
  assert.equal(c.slots[0].editLocked,true);assert.equal(c.slots[1].heroCommittedSlot,1);assert.equal(c.slots[1].editLocked,false);
  const def=consistency(await sync('target'));assert.equal(def.duties[0].role,'DEFENDER');assert.equal(def.duties[0].slot,0);assert.equal(def.duties[0].unitCount,0);assert.equal(def.duties[0].phase,'DEFENDING');
  assert.equal(consistency(await sync('watcher')).duties.length,0);
- for(const action of [plan,{type:'SET_FORMATION_UNIT',slot:1,troop:'INFANTRY',tier:1,amount:1},{type:'SET_FORMATION_HERO',slot:1,hero:2},{type:'CLEAR_FORMATION',slot:1}])
+ for(const action of [pair,plan,{type:'SET_FORMATION_UNIT',slot:1,troop:'INFANTRY',tier:1,amount:1},{type:'SET_FORMATION_HERO',slot:1,hero:2},{type:'CLEAR_FORMATION',slot:1}])
   await assert.rejects(run('leader',action),err('FORMATION_OR_HERO_AWAY'));
  await run('leader',{type:'SET_FORMATION_PLAN',slot:2,hero:2,units:{'ARCHER:1':200}});
  c=consistency(await sync('leader'));assert.equal(c.slots[1].heroCommittedSlot,null);
