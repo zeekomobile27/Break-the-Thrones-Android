@@ -2811,6 +2811,7 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const worldLand_1 = require("./worldLand");
 const personnelPlan_1 = require("./personnelPlan");
 const characterCommand_1 = require("./characterCommand");
 const hospital_1 = require("./hospital");
@@ -3117,6 +3118,10 @@ function validGroupPlans(raw) {
     return rows.length >= 2 && rows.length <= 3 && rows.every(([key, u]) => /^[123]$/.test(key) && validFormationPlan(u) && Object.keys(u).length > 0);
 }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'APPLY_TERRITORY_PLAN':
+        fields(a, ['tag', 'allianceRevision', 'steps']);
+        need(typeof a.tag === 'string' && /^[A-Z][A-Z0-9]{2,7}$/.test(a.tag) && int(a.allianceRevision, 0, Number.MAX_SAFE_INTEGER) && (0, worldLand_1.validTerritoryPlan)(a.steps), 'LAND_INVALID_PLAN');
+        break;
     case 'SET_GARRISON_PLAN':
         fields(a, ['slot', 'hero', 'units']);
         need(int(a.slot, 1, 3) && int(a.hero, 1, 10) && validFormationPlan(a.units), 'INVALID_GARRISON');
@@ -3612,6 +3617,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             job(s, id, 'FORTIFICATION', 'WALLS', 1, q.resources, q.durationMs, now);
             break;
         }
+        case 'APPLY_TERRITORY_PLAN':
         case 'SET_GARRISON_PLAN':
         case 'STATION_CITY_GARRISON':
         case 'REPLENISH_CITY_GARRISON':
@@ -5135,8 +5141,8 @@ function checkTreatmentJob(s, j) {
 "./index":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.claimCompensation = exports.getCompensations = exports.internalCompensationMaintenance = exports.internalCompensationAdmin = exports.royalDispatchAction = exports.getRoyalDispatches = exports.internalGovernanceMaintenance = exports.internalRealmMaintenance = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSectorTraffic = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = exports.getSessionContract = void 0;
-exports.internalContentAdmin = exports.stageMaintenance = exports.internalStageOperations = exports.getStageStatus = exports.internalScheduledMaintenance = void 0;
+exports.getCompensations = exports.internalCompensationMaintenance = exports.internalCompensationAdmin = exports.royalDispatchAction = exports.getRoyalDispatches = exports.internalGovernanceMaintenance = exports.internalRealmMaintenance = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getAllianceTerritory = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSectorTraffic = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = exports.getSessionContract = void 0;
+exports.internalContentAdmin = exports.stageMaintenance = exports.internalStageOperations = exports.getStageStatus = exports.internalScheduledMaintenance = exports.claimCompensation = void 0;
 const worldFieldMissions_1 = require("./worldFieldMissions");
 const compensations_1 = require("./compensations");
 const cityOperations_1 = require("./cityOperations");
@@ -5997,8 +6003,14 @@ async function registeredPalaceTeam(tx, uid) {
 }
 function palaceResponse(ledger, entry, state, basePoints, level, now, id) {
     const window = (0, realm_1.palaceWindow)(now, level), campaign = ledger.round?.weekId === window.weekId ? ledger.round.basis === palaceCampaign_1.CAMPAIGN_BASIS : entry?.weekId === window.weekId && entry.basis === palaceCampaign_1.CAMPAIGN_BASIS;
-    const parts = (0, palaceCampaign_1.palaceScoreParts)(state, basePoints);
-    return { ...(0, palace_1.palaceView)(ledger, entry, campaign ? (0, palaceCampaign_1.palaceScore)(state, basePoints) : basePoints, level, now, id), scoreParts: parts, awards: ledger.history.filter(r => r.basis === palaceCampaign_1.CAMPAIGN_BASIS).map(r => (0, palaceCampaign_1.prizeView)(state, { weekId: r.weekId, points: r.finalScores?.find(x => x.id === id)?.points ?? 0, winner: r.teamResult?.winningIds.includes(id) ?? false })) };
+    const parts = (0, palaceCampaign_1.palaceScoreParts)(state, basePoints), active = window.phase === 'OPEN' && entry?.weekId === window.weekId && campaign;
+    let progress = null;
+    if (active && entry?.baselineParts) {
+        const future = (0, engine_1.settle)(state, window.endAtMs - 1), futureParts = (0, palaceCampaign_1.palaceScoreParts)(future, Math.max(basePoints, (0, realm_1.contribution)(future)));
+        progress = (0, palaceCampaign_1.campaignProgress)(entry.baselineParts, parts, futureParts, entry.points, entry.baseline);
+    }
+    const teamRace = active ? (0, palace_1.palaceTeamRace)(ledger.round, entry, id) : null;
+    return { ...(0, palace_1.palaceView)(ledger, entry, campaign ? (0, palaceCampaign_1.palaceScore)(state, basePoints) : basePoints, level, now, id), scoreParts: parts, campaignProgress: progress, teamRace, awards: ledger.history.filter(r => r.basis === palaceCampaign_1.CAMPAIGN_BASIS).map(r => (0, palaceCampaign_1.prizeView)(state, { weekId: r.weekId, points: r.finalScores?.find(x => x.id === id)?.points ?? 0, winner: r.teamResult?.winningIds.includes(id) ?? false })) };
 }
 exports.getPalacePrizes = playerCall('getPalacePrizes', async (request) => {
     const uid = guard(request.auth), data = object(request.data, ['weekId']);
@@ -6059,7 +6071,7 @@ exports.palaceAction = playerCall('palaceAction', async (request) => {
             const campaign = ledger.round?.weekId === window.weekId ? ledger.round.basis === palaceCampaign_1.CAMPAIGN_BASIS : true;
             const points = campaign ? (0, palaceCampaign_1.palaceScore)(state, plan.member.points) : plan.member.points;
             const forecast = window.phase === 'OPEN' ? palaceForecast(state, plan.member.points, window.endAtMs, campaign) : undefined;
-            const team = campaign && window.phase === 'OPEN' && type === 'JOIN' && member?.weekId !== weekId ? { tag: await registeredPalaceTeam(tx, uid) } : undefined;
+            const team = campaign && window.phase === 'OPEN' && type === 'JOIN' && member?.weekId !== weekId ? { tag: await registeredPalaceTeam(tx, uid), baselineParts: (0, palaceCampaign_1.palaceScoreParts)(state, plan.member.points) } : undefined;
             const result = (0, palace_1.updatePalace)(ledger, member, type, weekId, id, points, level, now, forecast, team);
             await archiveClosedPalace(tx, ledger, result.ledger);
             if (state.revision !== old.revision)
@@ -7139,7 +7151,7 @@ exports.royalCourtAction = playerCall('royalCourtAction', async (request) => {
     }
 });
 // World ownership and wildlife share the same realm transaction as the player and castle cell.
-function worldFieldAction(a) { return (0, worldLand_1.landAction)(a.type) || ['START_WILD_ROUND_TRIP', 'START_WILD_AUTO', 'START_WILD', 'FINISH_WILD', 'CANCEL_WILD', 'BOOST_WILD_MARCH'].includes(a.type); }
+function worldFieldAction(a) { return (0, worldLand_1.landAction)(a.type) || ['APPLY_TERRITORY_PLAN', 'START_WILD_ROUND_TRIP', 'START_WILD_AUTO', 'START_WILD', 'FINISH_WILD', 'CANCEL_WILD', 'BOOST_WILD_MARCH'].includes(a.type); }
 function requireVisibleResource(a) { if ((a.type === 'EXPLORE' || a.type === 'EXPLORE_CARAVAN') && !(0, world_1.visibleResource)(a.nodeId))
     throw Error('WORLD_RESOURCE_RETIRED'); }
 function landRef(cx, cy, realm = currentRealm()) { return realmDoc(realm).collection('chunks').doc((0, world_1.chunkKey)(cx, cy)).collection('land').doc('board'); }
@@ -7166,6 +7178,8 @@ async function fieldTile(tx, uid, s, p, now) {
     return { p, cell, land, member, ownRef, own, plot, anchor, lease, resource, kind, now };
 }
 async function planFieldAction(tx, uid, settled, a, id, now, rev) {
+    if (a.type === 'APPLY_TERRITORY_PLAN')
+        return planAllianceTerritory(tx, uid, settled, a, id, now, rev);
     // Legacy launches remain available only in isolated rehearsal. Existing trips may finish.
     if ((0, stageAccess_1.access)(process.env).mode === 'STAGE' && ['START_WILD', 'START_WILD_AUTO'].includes(a.type))
         throw Error('WILD_ROUND_TRIP_REQUIRED');
@@ -7286,24 +7300,130 @@ exports.getWorldTile = playerCall('getWorldTile', async (request) => {
 // A private player ticket pins exactly one region and one membership epoch per week.
 function seatRef(region, week) { return realmRef().collection('regionalSeats').doc(region + '_' + week); }
 function seatTicketRef(uid, week) { return stateRef(uid).collection('regionalSeatTickets').doc(String(week)); }
-async function verifiedSeatLand(tx, tag) {
-    const land = (0, worldLand_1.checkAllianceLand)((await tx.get(allianceLandRef(tag))).data(), tag);
-    // Every claimed parcel, including the flag, must actually exist on the sector board.
-    const boards = new Map();
-    for (const key of land.plots) {
-        const p = (0, worldLand_1.parseTile)(key), cx = Math.floor(p.x / 32), cy = Math.floor(p.y / 32), chunk = (0, world_1.chunkKey)(cx, cy);
-        if (!boards.has(chunk))
-            boards.set(chunk, (await readLand(tx, cx, cy)).board);
-        const plot = boards.get(chunk).plots[key];
+// Read only the exact chunk documents needed by the connected territory and requested border.
+async function verifiedTerritory(tx, tag, extra = []) {
+    const land = (0, worldLand_1.checkAllianceLand)((await tx.get(allianceLandRef(tag))).data(), tag), boards = new Map();
+    for (const p of [...land.plots.map(worldLand_1.parseTile), ...extra]) {
+        const cx = Math.floor(p.x / 32), cy = Math.floor(p.y / 32), key = (0, world_1.chunkKey)(cx, cy);
+        if (!boards.has(key))
+            boards.set(key, (await readLand(tx, cx, cy)).board);
+    }
+    const plots = land.plots.map(key => {
+        const p = (0, worldLand_1.parseTile)(key), plot = boards.get((0, world_1.chunkKey)(Math.floor(p.x / 32), Math.floor(p.y / 32))).plots[key];
         if (!plot || plot.tag !== tag || plot.flagLevel !== (key === land.flag ? land.level : 0))
             throw Error('LAND_INTEGRITY');
-    }
+        return plot;
+    });
     for (const board of boards.values())
-        for (const [key, plot] of Object.entries(board.plots))
-            if (plot.tag === tag && !land.plots.includes(key))
+        for (const [key, p] of Object.entries(board.plots))
+            if (p.tag === tag && !land.plots.includes(key))
                 throw Error('LAND_INTEGRITY');
-    return land;
+    return { land, boards, plots };
 }
+async function verifiedSeatLand(tx, tag) { return (await verifiedTerritory(tx, tag)).land; }
+async function planAllianceTerritory(tx, uid, settled, a, id, now, rev) {
+    const state = structuredClone(settled), before = { ...state.resources }, steps = a.steps;
+    if (!state.home)
+        throw Error('JOIN_WORLD_REQUIRED');
+    const member = await charterMembership(tx, uid);
+    if (!member || !['LEADER', 'OFFICER'].includes(member.member.role))
+        throw Error('LAND_STAFF_REQUIRED');
+    if (a.tag !== member.tag)
+        throw new https_1.HttpsError('aborted', 'LAND_REVISION_CONFLICT');
+    if (await readContestLock(tx, member.tag))
+        throw Error('LAND_CONTEST_LOCKED');
+    const { land, boards } = await verifiedTerritory(tx, member.tag, steps);
+    if (a.allianceRevision !== land.revision)
+        throw new https_1.HttpsError('aborted', 'LAND_REVISION_CONFLICT');
+    const cells = await Promise.all(steps.map(p => tx.get(cityCell(p)))), occupied = new Set();
+    for (const [i, d] of cells.entries())
+        if (d.exists) {
+            const p = steps[i];
+            (0, worldSector_1.checkHomeCell)({ ...p, realm: currentRealm() }, d.data());
+            occupied.add((0, world_1.tileKey)(p.x, p.y));
+        }
+    for (const p of steps)
+        if (boards.get((0, world_1.chunkKey)(Math.floor(p.x / 32), Math.floor(p.y / 32))).revision !== p.boardRevision)
+            throw new https_1.HttpsError('aborted', 'LAND_REVISION_CONFLICT');
+    const result = (0, worldLand_1.territoryPlan)(state, member.member.role, land, boards, occupied, steps, now);
+    const writes = [{ ref: allianceLandRef(member.tag), value: result.a }];
+    for (const [key, board] of result.boards)
+        if (board !== boards.get(key)) {
+            const [cx, cy] = key.split('_').map(Number);
+            writes.push({ ref: landRef(cx, cy), value: board });
+        }
+    state.resources = result.balance;
+    state.revision = rev + 1;
+    (0, engine_2.recordTreasury)(state, before, id, a.type, member.tag, now);
+    (0, integrity_1.assertPlayerIntegrity)(state);
+    return { state, writes, view: { type: a.type, territoryPlan: { tag: member.tag, steps: result.rows, cost: result.cost, before: { used: land.plots.length, capacity: (0, worldLand_1.landCapacity)(land), revision: land.revision }, after: { used: result.a.plots.length, capacity: (0, worldLand_1.landCapacity)(result.a), revision: result.a.revision } } } };
+}
+exports.getAllianceTerritory = playerCall('getAllianceTerritory', async (request) => {
+    const uid = guard(request.auth), data = object(request.data, ['page']), page = data.page;
+    if (typeof page !== 'number' || !Number.isSafeInteger(page) || page < 0 || page > 6)
+        throw new https_1.HttpsError('invalid-argument', 'LAND_INVALID_PAGE');
+    try {
+        return await scopedTransaction(uid, async (tx) => {
+            const [doc, member] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), charterMembership(tx, uid)]);
+            if (requiresSync(doc))
+                throw new engine_1.GameError('SYNC_REQUIRED');
+            const now = Date.now(), old = readPlayer(doc, now), s = (0, engine_1.settle)(old, now);
+            const base = { realm: currentRealm(), playerRevision: old.revision, serverTimeMs: now };
+            if (!member)
+                return { ...base, territory: null };
+            if (!s.home)
+                throw Error('JOIN_WORLD_REQUIRED');
+            const home = await tx.get(cityCell(s.home));
+            (0, worldSector_1.checkHomeCell)(s.home, home.data());
+            const { land, boards, plots } = await verifiedTerritory(tx, member.tag), shape = (0, worldLand_1.territoryShape)(land, plots);
+            const border = (0, worldLand_1.territoryBorder)(land), pages = Math.max(1, Math.ceil(border.length / worldLand_1.TERRITORY_PAGE_SIZE)), selected = Math.min(page, pages - 1), candidates = border.slice(selected * worldLand_1.TERRITORY_PAGE_SIZE, (selected + 1) * worldLand_1.TERRITORY_PAGE_SIZE);
+            const lock = await readContestLock(tx, member.tag);
+            let contest = null;
+            if (lock) {
+                const c = (0, landContests_1.checkContest)((await tx.get(contestRef(lock))).data(), lock);
+                if (!c || c.resolvedAtMs !== null)
+                    throw Error('CONTEST_LOCK_INTEGRITY');
+                (0, landContests_1.lockMatches)(lock, c, lock.side);
+                if (land.revision !== (lock.side === 'CHALLENGER' ? c.challengerRevision : c.holderRevision))
+                    throw Error('CONTEST_LAND_INTEGRITY');
+                contest = (0, landContests_1.contestView)(c, now, allianceIdentity(uid));
+            }
+            const candidatesCells = await Promise.all(candidates.map(p => tx.get(cityCell(p))));
+            for (const p of candidates) {
+                const cx = Math.floor(p.x / 32), cy = Math.floor(p.y / 32), key = (0, world_1.chunkKey)(cx, cy);
+                if (!boards.has(key))
+                    boards.set(key, (await readLand(tx, cx, cy)).board);
+            }
+            for (const b of boards.values())
+                for (const [key, p] of Object.entries(b.plots))
+                    if (p.tag === member.tag && !land.plots.includes(key))
+                        throw Error('LAND_INTEGRITY');
+            function quote(p, type, occupied) {
+                const b = boards.get((0, world_1.chunkKey)(Math.floor(p.x / 32), Math.floor(p.y / 32))), q = (0, worldLand_1.landQuote)(s, member.member.role, land, b, p, occupied, type);
+                return { ...q, ...(lock ? { eligible: false, blockers: [...q.blockers, 'LAND_CONTEST_LOCKED'] } : {}), boardRevision: b.revision };
+            }
+            const rows = plots.map(p => ({ ...p, region: (0, provinces_1.provinceAt)(p.x, p.y), critical: !(0, worldLand_1.connected)(land.plots.filter(k => k !== (0, world_1.tileKey)(p.x, p.y))) || p.flagLevel > 0 && land.plots.length > 1,
+                defense: land.level * landContests_1.CONTEST_RULES.flagDefense + (p.development ?? 0) * landContests_1.CONTEST_RULES.developmentDefense,
+                option: quote(p, p.flagLevel ? 'UPGRADE_FLAG' : land.flag ? 'DEVELOP_LAND' : 'PLANT_FLAG', false), release: quote(p, 'RELEASE_LAND', false) }));
+            const expansion = candidates.map((p, i) => {
+                const cell = candidatesCells[i], b = boards.get((0, world_1.chunkKey)(Math.floor(p.x / 32), Math.floor(p.y / 32))), plot = b.plots[(0, world_1.tileKey)(p.x, p.y)];
+                if (cell.exists) {
+                    (0, worldSector_1.checkHomeCell)({ ...p, realm: currentRealm() }, cell.data());
+                    if (plot)
+                        throw Error('LAND_INTEGRITY');
+                }
+                return { ...p, region: (0, provinces_1.provinceAt)(p.x, p.y), kind: cell.exists ? 'CASTLE' : plot ? 'TERRITORY' : 'EMPTY', tag: plot?.tag ?? null, option: quote(p, 'CLAIM_LAND', cell.exists) };
+            });
+            const region = land.flag ? (0, provinces_1.provinceAt)((0, worldLand_1.parseTile)(land.flag).x, (0, worldLand_1.parseTile)(land.flag).y) : null;
+            const seat = region === null ? null : { region, parcels: rows.filter(p => p.region === region).length, required: regionalSeats_1.SEAT_RULES.minLand, eligible: (0, regionalSeats_1.seatLandEligible)(land, region), castle: regionalSeats_1.SEAT_RULES.castle,
+                steward: (0, regionalSeats_1.steward)((0, regionalSeats_1.checkSeat)((await tx.get(seatRef(region, (0, regionalSeats_1.seatWeek)(now) - 1))).data(), region, (0, regionalSeats_1.seatWeek)(now) - 1)) };
+            return { ...base, territory: { tag: member.tag, role: member.member.role, revision: land.revision, flag: land.flag, shape, rows, expansion, page: selected, pages, planLimit: worldLand_1.TERRITORY_PLAN_LIMIT, contest, seat, balance: s.resources } };
+        });
+    }
+    catch (e) {
+        return worldFailure(e);
+    }
+});
 async function seatMembership(tx, uid) {
     const m = await charterMembership(tx, uid);
     if (!m)
@@ -11161,6 +11281,7 @@ exports.rankTeams = rankTeams;
 exports.palaceEndOf = palaceEndOf;
 exports.advancePalace = advancePalace;
 exports.updatePalace = updatePalace;
+exports.palaceTeamRace = palaceTeamRace;
 exports.palaceView = palaceView;
 exports.palaceArchive = palaceArchive;
 exports.checkPalaceArchive = checkPalaceArchive;
@@ -11253,18 +11374,25 @@ function updatePalace(old, member, action, weekId, id, personalPoints, realmLeve
     if (r.weekId !== weekId)
         fail('PALACE_WEEK_CHANGED');
     const existing = member?.weekId === weekId ? member : undefined;
+    if (existing?.baselineParts !== undefined) {
+        if (existing.basis !== palaceCampaign_1.CAMPAIGN_BASIS)
+            fail('PALACE_INVALID_MEMBER');
+        (0, palaceCampaign_1.checkPalaceParts)(existing.baselineParts, existing.baseline);
+    }
     if (action === 'JOIN') {
         if (existing)
             return { ledger: base, member: existing, changed: base !== old, memberChanged: false };
         if (r.basis === palaceCampaign_1.CAMPAIGN_BASIS && (!campaign || (campaign.tag !== null && !validTag(campaign.tag)) || forecastPoints === undefined))
             fail('PALACE_INVALID_TEAM');
+        if (campaign?.baselineParts !== undefined)
+            (0, palaceCampaign_1.checkPalaceParts)(campaign.baselineParts, personalPoints);
         const participants = r.participants + 1;
         if (!valid(participants) || (r.projections && participants > exports.PALACE_PARTICIPANT_LIMIT))
             fail('PALACE_LIMIT');
         if (r.projections && (forecastPoints === undefined || r.projections.length !== r.participants || r.projections.some(x => x.id === id)))
             fail('PALACE_STATE_INCONSISTENT');
         const nextRound = { ...r, participants, ...(r.teamRoster && campaign?.tag ? { teamRoster: [...r.teamRoster, { id, tag: campaign.tag, points: 0 }] } : {}), ...(r.projections ? { projections: [...r.projections, { id, points: forecastPoints - personalPoints }] } : {}) };
-        return { ledger: { ...base, round: nextRound }, member: { weekId, baseline: personalPoints, points: 0, ...(r.basis === palaceCampaign_1.CAMPAIGN_BASIS ? { basis: palaceCampaign_1.CAMPAIGN_BASIS, teamTag: campaign.tag } : {}) }, changed: true, memberChanged: true };
+        return { ledger: { ...base, round: nextRound }, member: { weekId, baseline: personalPoints, points: 0, ...(r.basis === palaceCampaign_1.CAMPAIGN_BASIS ? { basis: palaceCampaign_1.CAMPAIGN_BASIS, teamTag: campaign.tag, ...(campaign.baselineParts ? { baselineParts: { ...campaign.baselineParts } } : {}) } : {}) }, changed: true, memberChanged: true };
     }
     if (action !== 'RECORD')
         fail('PALACE_INVALID_ACTION');
@@ -11297,6 +11425,20 @@ function updatePalace(old, member, action, weekId, id, personalPoints, realmLeve
     const rankingChanged = ranking.length !== r.ranking.length || ranking.some((x, i) => x.id !== r.ranking[i]?.id || x.points !== r.ranking[i]?.points);
     const leader = ranking[0] ?? null;
     return { ledger: rankingChanged || projectionChanged || teamChanged ? { ...base, round: { ...r, ranking, leader, ...(teamRoster ? { teamRoster } : {}), ...(projections ? { projections } : {}) } } : base, member: { ...existing, points }, changed: base !== old || rankingChanged || projectionChanged || teamChanged, memberChanged: true };
+}
+// Team's own race planning only: no private opponent membership or per-player points.
+function palaceTeamRace(r, member, id) {
+    if (!r?.teamRoster || !r.projections || !member?.teamTag || member.weekId !== r.weekId)
+        return null;
+    assertActiveRound(r);
+    const team = r.teamRoster.filter(x => x.tag === member.teamTag), projected = new Map(r.projections.map(x => [x.id, x.points]));
+    if (!team.some(x => x.id === id))
+        fail('PALACE_INVALID_MEMBER');
+    const best = rank(team.map(x => ({ id: x.id, points: projected.get(x.id) }))), counted = best.slice(0, 5), points = counted.reduce((n, m) => n + m.points, 0);
+    const result = rankTeams(r.teamRoster, r.projections), leader = result.leader, position = result.ranking.findIndex(x => x.tag === member.teamTag);
+    return { tag: member.teamTag, registered: team.length, contributors: best.length, requiredContributors: 2, counted: counted.length, cap: 5,
+        projectedPoints: points, ownCounted: counted.some(x => x.id === id), qualified: best.length >= 2, projectedRank: position < 0 ? null : position + 1,
+        leader: leader ? { tag: leader.tag, points: leader.points } : null, gapToLead: leader?.tag === member.teamTag ? 0 : leader ? Math.max(0, leader.points - points + 1) : 0 };
 }
 function palaceView(old, member, personalPoints, realmLevel, now, id) {
     const ledger = advancePalace(old, now), window = (0, realm_1.palaceWindow)(now, realmLevel);
@@ -11366,6 +11508,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.PALACE_PRIZES = exports.PALACE_TRIAL_POINTS = exports.PALACE_LOGISTICS_POINTS = exports.PALACE_FRONTIER_POINTS = exports.CAMPAIGN_BASIS = void 0;
 exports.palaceScoreParts = palaceScoreParts;
 exports.palaceScore = palaceScore;
+exports.checkPalaceParts = checkPalaceParts;
+exports.campaignProgress = campaignProgress;
 exports.prizeView = prizeView;
 exports.palacePrize = palacePrize;
 const realm_1 = require("./realm");
@@ -11375,6 +11519,27 @@ function palaceScoreParts(s, realmPoints = (0, realm_1.contribution)(s)) {
     return { development: realmPoints, frontier: Object.values(s.frontier?.regions ?? {}).reduce((n, r) => n + exports.PALACE_FRONTIER_POINTS[r.earned.length], 0), logistics: Object.values(s.logistics ?? {}).reduce((n, r) => n + exports.PALACE_LOGISTICS_POINTS[r.level], 0), trials: Object.keys(s.trials?.earned ?? {}).length * exports.PALACE_TRIAL_POINTS };
 }
 function palaceScore(s, realmPoints) { return Object.values(palaceScoreParts(s, realmPoints)).reduce((a, b) => a + b, 0); }
+const SCORE_KEYS = ['development', 'frontier', 'logistics', 'trials'];
+function checkPalaceParts(raw, expected) {
+    const p = raw;
+    if (!p || typeof p !== 'object' || Array.isArray(p) || Object.keys(p).length !== SCORE_KEYS.length || SCORE_KEYS.some(k => !Number.isSafeInteger(p[k]) || p[k] < 0) || !Number.isSafeInteger(SCORE_KEYS.reduce((n, k) => n + p[k], 0)) || expected !== undefined && SCORE_KEYS.reduce((n, k) => n + p[k], 0) !== expected)
+        throw Error('PALACE_INVALID_MEMBER');
+    return p;
+}
+function campaignProgress(baseline, current, future, recorded, baselineTotal) {
+    checkPalaceParts(baseline, baselineTotal);
+    checkPalaceParts(current);
+    checkPalaceParts(future);
+    const sources = SCORE_KEYS.map(key => {
+        if (current[key] < baseline[key] || future[key] < current[key])
+            throw Error('PALACE_INVALID_FORECAST');
+        return { key, baseline: baseline[key], earned: current[key] - baseline[key], pending: future[key] - current[key], projected: future[key] - baseline[key] };
+    });
+    const earned = sources.reduce((n, x) => n + x.earned, 0), projected = sources.reduce((n, x) => n + x.projected, 0);
+    if (!Number.isSafeInteger(recorded) || recorded < 0 || recorded > earned)
+        throw Error('PALACE_INVALID_MEMBER');
+    return { sources, earned, recorded, pending: projected - earned, projected };
+}
 exports.PALACE_PRIZES = [
     { tier: 1, minimum: 30, team: false, reward: { resources: { wheat: 1000, iron: 1000, gold: 500 }, items: { SPEED_BUILD_15M: 1 } } },
     { tier: 2, minimum: 250, team: false, reward: { resources: { wheat: 3500, iron: 3500, gold: 1750 }, items: { SPEED_RESEARCH_15M: 2 } } },
@@ -15018,7 +15183,7 @@ function fieldMissionView(s) {
 "./worldLand":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.protectedLand = exports.emptyAllianceLand = exports.emptyLand = exports.landAction = exports.LAND_ACTIONS = exports.CLAIM_COST = exports.LAND_DEVELOP_TIERS = exports.FLAG_TIERS = exports.LAND_CAP = void 0;
+exports.landCapacity = exports.TERRITORY_PAGE_SIZE = exports.TERRITORY_PLAN_LIMIT = exports.protectedLand = exports.emptyAllianceLand = exports.emptyLand = exports.landAction = exports.LAND_ACTIONS = exports.CLAIM_COST = exports.LAND_DEVELOP_TIERS = exports.FLAG_TIERS = exports.LAND_CAP = void 0;
 exports.parseTile = parseTile;
 exports.checkLandBoard = checkLandBoard;
 exports.neighbors = neighbors;
@@ -15026,6 +15191,10 @@ exports.connected = connected;
 exports.checkAllianceLand = checkAllianceLand;
 exports.landQuote = landQuote;
 exports.changeLand = changeLand;
+exports.validTerritoryPlan = validTerritoryPlan;
+exports.territoryBorder = territoryBorder;
+exports.territoryShape = territoryShape;
+exports.territoryPlan = territoryPlan;
 const alliance_1 = require("./alliance");
 const world_1 = require("./world");
 const wildlifeMap_1 = require("./wildlifeMap");
@@ -15200,6 +15369,56 @@ function changeLand(s, role, old, board, p, occupied, kind, now) {
     checkAllianceLand(a, a.tag);
     checkLandBoard(b, Math.floor(p.x / world_1.CHUNK_SIZE), Math.floor(p.y / world_1.CHUNK_SIZE));
     return { a, b, quote: q };
+}
+// Bounded orders for the alliance's own connected territory. No client cost or result.
+exports.TERRITORY_PLAN_LIMIT = 6, exports.TERRITORY_PAGE_SIZE = 12;
+function validTerritoryPlan(raw) {
+    if (!Array.isArray(raw) || raw.length < 1 || raw.length > exports.TERRITORY_PLAN_LIMIT)
+        return false;
+    const keys = new Set();
+    for (const p of raw) {
+        if (!exact(p, ['type', 'x', 'y', 'boardRevision']) || !['CLAIM_LAND', 'DEVELOP_LAND'].includes(p.type) ||
+            !(0, world_1.validCoord)(p.x) || !(0, world_1.validCoord)(p.y) || !int(p.boardRevision))
+            return false;
+        const k = (0, world_1.tileKey)(p.x, p.y);
+        if (keys.has(k))
+            return false;
+        keys.add(k);
+    }
+    return true;
+}
+const landCapacity = (a) => a.level === 0 ? 1 : exports.LAND_CAP[a.level];
+exports.landCapacity = landCapacity;
+function territoryBorder(a) {
+    const own = new Set(a.plots);
+    return [...new Set(a.plots.flatMap(k => neighbors(parseTile(k))))].filter(k => !own.has(k) && !(0, exports.protectedLand)(parseTile(k).x, parseTile(k).y)).map(parseTile).sort((a, b) => a.y - b.y || a.x - b.x);
+}
+function territoryShape(a, plots) {
+    if (plots.length !== a.plots.length || new Set(plots.map(p => (0, world_1.tileKey)(p.x, p.y))).size !== plots.length || plots.some(p => !a.plots.includes((0, world_1.tileKey)(p.x, p.y)) || p.tag !== a.tag || p.flagLevel !== (a.flag === (0, world_1.tileKey)(p.x, p.y) ? a.level : 0)))
+        return fail('INTEGRITY');
+    const levels = plots.reduce((n, p) => n + (p.development ?? 0), 0), developed = plots.filter(p => p.development).length;
+    return { used: a.plots.length, capacity: (0, exports.landCapacity)(a), level: a.level, developed, developmentLevels: levels, frontier: territoryBorder(a).length };
+}
+// Reuses each existing single-tile rule, accumulating the actual costs. The input player's
+// balance and original boards remain unchanged if any step is invalid.
+function territoryPlan(s, role, old, boards, occupied, steps, now) {
+    if (!validTerritoryPlan(steps))
+        return fail('INVALID_PLAN');
+    const working = { ...s, resources: { ...s.resources } }, nextBoards = new Map(boards);
+    let a = old;
+    const rows = [];
+    for (const p of steps) {
+        const cx = Math.floor(p.x / world_1.CHUNK_SIZE), cy = Math.floor(p.y / world_1.CHUNK_SIZE), chunk = cx + '_' + cy, key = (0, world_1.tileKey)(p.x, p.y);
+        const original = boards.get(chunk), b = nextBoards.get(chunk);
+        if (!original || !b || original.revision !== p.boardRevision)
+            return fail('REVISION_CONFLICT');
+        const before = b.plots[key] ?? null, q = changeLand(working, role, a, b, { x: p.x, y: p.y }, occupied.has(key), p.type, now);
+        a = q.a;
+        nextBoards.set(chunk, q.b);
+        rows.push({ type: p.type, x: p.x, y: p.y, before, after: q.b.plots[key], cost: q.quote.cost });
+    }
+    const cost = Object.fromEntries(['wheat', 'iron', 'gold'].map(k => [k, s.resources[k] - working.resources[k]]));
+    return { a, boards: nextBoards, rows, cost, balance: working.resources };
 }
 
 },
