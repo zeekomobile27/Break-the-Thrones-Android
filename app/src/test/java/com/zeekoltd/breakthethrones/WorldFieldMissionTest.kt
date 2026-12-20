@@ -111,4 +111,94 @@ class WorldFieldMissionTest {
         assertEquals(WorldPoint(103.75f,203.75f),m.position(3500))
         assertThrows(IllegalArgumentException::class.java){m.copy(motion=m.motion!!.copy(turnPpm=1000000))}
     }
+
+    @Test fun sevenCompositionsEightBearingsAndReturn(){
+        for(mask in 1..7){
+            val units=ArmyRanks.types.take(3).mapIndexed{i,k->"$k:1" to if(mask and (1 shl i)!=0)100L else 0L}.toMap()
+            val ranks=ArmyRanks.fromUnits(units)
+            val duty=frontier().copy(unitCount=ranks.total,troopKind=ranks.kind,ranks=ranks)
+            assertEquals(ranks,duty.mark(start)?.ranks)
+            assertEquals(ranks,duty.mark(work)?.ranks)
+            val rows=ranks.ranks()
+            assertEquals(16,rows.size)
+            assertEquals(mask and 1!=0,2 in rows)
+            assertEquals(mask and 2!=0,1 in rows)
+            assertEquals(mask and 4!=0,3 in rows)
+            for(h in WorldHeading.entries)for(beat in 0..2){
+                val figures=armyLayout(rows,h,beat)
+                assertEquals(17,figures.size)
+                val leader=figures.single{it.role==0}
+                assertTrue(figures.all{it.x in 40f..344f && it.foot>=it.height && it.foot<384})
+                assertTrue(figures.zipWithNext().all{(a,b)->a.foot<=b.foot})
+                val back=armyLayout(rows,h.opposite(),0).single{it.role==0}
+                assertEquals(442f,leader.foot+back.foot,3.1f)
+            }
+        }
+    }
+
+    @Test fun rejectInconsistentRanksAndKeepRareArms(){
+        val r=ArmyRanks.fromUnits(mapOf("ARCHER:1" to 1L,"CAVALRY:10" to 9000L,"CAVALRY:1" to 999L))
+        assertEquals(9999L,r.cavalry)
+        assertEquals(1,r.ranks().count{it==3})
+        assertTrue(runCatching{frontier().copy(ranks=r)}.isFailure)
+        assertTrue(runCatching{frontier().copy(unitCount=r.total,ranks=r)}.isFailure)
+        assertTrue(runCatching{ArmyRanks(-1,0,0)}.isFailure)
+        assertEquals(listOf(2),ArmyRanks(1,0,0).ranks())
+    }
+
+    @Test fun balancedFillUsesHighestAvailableAndRespectsSelections(){
+        val supply=mapOf("INFANTRY:1" to 99,"INFANTRY:10" to 8,"CAVALRY:3" to 1,"ARCHER:2" to 70)
+        val draft=FormationPlanDraft(21,supply,emptySet())
+        val plan=draft.fillRanks(ArmyRanks.types.take(3).toSet())
+        assertEquals(mapOf("INFANTRY:10" to 8,"INFANTRY:1" to 2,"CAVALRY:3" to 1,"ARCHER:2" to 10),plan)
+        assertEquals(mapOf("CAVALRY:3" to 1),draft.fillRanks(setOf("CAVALRY")))
+        for(cap in 1..200)for(mask in 1..7){
+            val d=FormationPlanDraft(cap,supply,emptySet())
+            val selected=ArmyRanks.types.take(3).filterIndexed{i,_->mask and (1 shl i)!=0}.toSet()
+            val result=d.fillRanks(selected)
+            assertTrue(result.keys.all{it.substringBefore(':') in selected})
+            assertTrue(d.check(0,result.mapValues{it.value.toString()}).valid)
+            assertEquals(minOf(cap,supply.filterKeys{it.substringBefore(':') in selected}.values.sum()),result.values.sum())
+        }
+    }
+    @Test fun sharedTierDistributionRespectsCapacityAndReserve(){
+        val supply=mapOf("INFANTRY:10" to 12,"INFANTRY:2" to 53,"CAVALRY:7" to 17,"ARCHER:4" to 23)
+        for(group in listOf(listOf(1,2),listOf(1,3),listOf(2,3),listOf(1,2,3)))
+        for(reserve in listOf(0,10,25,50))for(cap in listOf(1,5,10,10000))
+        for(focus in listOf(null,"INFANTRY","CAVALRY","ARCHER")){
+            val draft=distributeCorps(group,cap,supply,reserve,focus)
+            assertEquals(group,draft.plans.keys.toList())
+            val sizes=draft.plans.values.map{it.values.sum()}
+            assertTrue(sizes.max()-sizes.min()<=1 && sizes.max()<=cap)
+            assertEquals(minOf(cap*group.size,supply.values.sumOf{it*(100-reserve)/100}),sizes.sum())
+            for((k,n) in supply){
+                val used=draft.plans.values.sumOf{it[k]?:0}
+                assertTrue(used<=n*(100-reserve)/100)
+                assertEquals(n-used,draft.remaining.getValue(k))
+            }
+            if(draft.remaining.getValue("INFANTRY:2")<53)assertEquals(12-12*(100-reserve)/100,draft.remaining.getValue("INFANTRY:10"))
+        }
+        assertTrue(runCatching{distributeCorps(listOf(2,2),10,supply,10)}.isFailure)
+        assertTrue(runCatching{distributeCorps(listOf(2,3),10,supply,-1)}.isFailure)
+    }
+
+    @Test fun trackingUsesPrivateLegAndStopsAtReturn(){
+        val m=frontier()
+        val outbound=m.mark(2000)!!
+        assertTrue(outbound.canTrack(2000))
+        assertFalse(outbound.copy(incoming=true).canTrack(2000))
+        assertFalse(outbound.copy(observed=true).canTrack(2000))
+        assertEquals(.5f,outbound.legProgress(2000),.001f)
+        val returning=m.mark(6000)!!
+        assertTrue(returning.canTrack(6000))
+        assertEquals(.5f,returning.legProgress(6000),.001f)
+        assertFalse(returning.canTrack(7000))
+        val city=CityMarchMark(home,target,1000,5000,3000,5000,false,1)
+        assertEquals(0f,city.legProgress(3000),.001f)
+        assertEquals(.5f,city.legProgress(4000),.001f)
+        assertFalse(city.canTrack(5000))
+        val recalled=city.copy(anchorMs=3000,progressPpm=300000)
+        assertEquals(.15f,recalled.progress(4000),.001f)
+        assertEquals(.5f,recalled.legProgress(4000),.001f)
+    }
 }
