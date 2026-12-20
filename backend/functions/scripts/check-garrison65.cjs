@@ -86,6 +86,41 @@ const status=uid=>call(uid,'getKingdoms');
  const stationed=await sync('host');assert.equal(stationed.state.standingGarrison.units['ARCHER:1'],500);
  assert.equal(troop('host','ARCHER:1').available,1900);assert.equal(stationed.derived.camp.occupied,before.derived.camp.occupied);assert.equal(stationed.derived.power,before.derived.power);
  assert.equal(stationed.derived.military.totals.stationed,500);assert.equal(stationed.derived.military.totals.away,0);
+ const replacement={type:'SET_GARRISON_PLAN',slot:2,hero:2,units:{'INFANTRY:1':160,'CAVALRY:1':300,'ARCHER:1':250}};
+ const prev=clone([...docs]),preview=await call('host','previewGameAction',{expectedRevision:stationed.state.revision,action:replacement});
+ assert.deepEqual([...docs],prev);
+ const comparison=preview.fieldAction.garrisonComparison;
+ assert.equal(comparison.before.count,500);assert.equal(comparison.after.count,710);
+ assert.equal(comparison.before.hero,1);assert.equal(comparison.after.hero,2);
+ assert.deepEqual(comparison.availableDelta,{'INFANTRY:1':-160,'CAVALRY:1':-300,'ARCHER:1':250});
+ const replaceReq={operationId:randomUUID(),expectedRevision:stationed.state.revision,action:replacement};
+ const replaced=await Promise.all(Array.from({length:20},()=>call('host','gameAction',replaceReq)));
+ assert.equal(replaced.filter(r=>!r.replayed).length,1);
+ const replacementState=await sync('host');
+ assert.deepEqual(replacementState.state.standingGarrison.units,replacement.units);
+ assert.deepEqual(replacementState.state.formations['2'],{hero:2,units:replacement.units});
+ assert.equal(replacementState.derived.camp.occupied,before.derived.camp.occupied);
+ assert.equal(replacementState.derived.power,before.derived.power);
+ assert.equal(troop('host','INFANTRY:1').available,2240);assert.equal(troop('host','ARCHER:1').available,2150);assert.equal(troop('host','CAVALRY:1').available,2100);
+ assert.equal(G.garrisonView(raw('host'),clock).strength.defense,comparison.after.defense);
+ const locked=clone(raw('host'));locked.heroes['3'].unlocked=false;
+ assert(!G.garrisonPlanning(locked).heroes.includes(3));
+ for(const [action,reason] of [
+  [{...replacement,units:{'ARCHER:1':99}},'FORMATION_NOT_READY'],
+  [{...replacement,units:{'ARCHER:1':2800}},'FORMATION_CAPACITY'],
+  [{...replacement,units:{'ARCHER:1':2401}},'NOT_ENOUGH_AVAILABLE'],
+  [{...replacement,hero:10},'HERO_REQUIREMENTS'],
+  [{...replacement,hero:0},'INVALID_GARRISON'],
+  [{...replacement,units:{'SIEGE:1':100}},'INVALID_GARRISON']
+ ]){
+  const saved=clone(raw('host'));await assert.rejects(game('host',replacementState,action),err(reason));assert.deepEqual(raw('host'),saved);
+ }
+ await assert.rejects(game('host',stationed,replacement),err('REVISION_CONFLICT'));
+ await run('host',{type:'SET_GARRISON_PLAN',slot:1,hero:1,units:{'ARCHER:1':500}});
+ setTemplate('host',2,2,{'CAVALRY:1':800});
+ assert.equal(troop('host','ARCHER:1').available,1900);
+ assert.equal(troop('host','INFANTRY:1').available,2400);assert.equal(troop('host','CAVALRY:1').available,2400);
+ console.log('PASS atomic garrison replacement with exact tier ledger, preview score, 20 retries, stale revision, invalid plans and full conservation');
  await assert.rejects(run('host',station),err('GARRISON_ALREADY_STATIONED'));
  await assert.rejects(run('host',replenish),err('GARRISON_REPLENISH_UNAVAILABLE'));
  await assert.rejects(run('host',{type:'CLEAR_FORMATION',slot:1}),err('FORMATION_OR_HERO_AWAY'));
@@ -113,10 +148,24 @@ const status=uid=>call(uid,'getKingdoms');
  assert.equal(troop('host','ARCHER:1').available,1900);
  assert.equal(def.units['ARCHER:1'],500);assert.equal(def.profile.archer,500);
  await assert.rejects(run('host',release),err('GARRISON_RELEASE_UNAVAILABLE'));
+ await assert.rejects(run('host',replacement),err('MARCH_PARTY_BUSY'));assert.deepEqual(G.garrisonPlanning(raw('host')).slots,[]);
  const forged=clone(raw('host'));forged.cityMarch.profile.archer++;assert.throws(()=>assertPlayerIntegrity(forged),/STATE_INTEGRITY_FAILED/);
  clock=attack.arriveAtMs;const workersRun=await Promise.all(Array.from({length:15},()=>cityWorker(w.REALM)));assert.equal(workersRun.reduce((a,v)=>a+v.arrivals,0),1);
  const ar=raw('enemy').cityReports.at(-1),dr=raw('host').cityReports.at(-1);
  assert.equal(ar.outcome,'VICTORY');assert.equal(dr.outcome,'DEFEAT');assert.deepEqual(ar.match,expected);assert.deepEqual(dr.match,expected);
+ assert.deepEqual(dr.troopReceipt,{'ARCHER:1':{sent:500,wounded:125}});
+ assert.deepEqual(ar.troopReceipt,{'CAVALRY:1':{sent:selected,wounded:Math.floor(selected*0.08)}});
+ const dossier=(await sync('host')).derived.military.command.reports.find(r=>r.id===dr.id);
+ assert.deepEqual(dossier.troopReceipt,dr.troopReceipt);
+ const dispatch=(await call('host','getRoyalDispatches')).messages.find(m=>m.military?.ref===dossier.ref);
+ assert.deepEqual(dispatch.military.troopReceipt,dr.troopReceipt);
+ for(const bad of [null,[],{'ARCHER:1':{sent:500,wounded:124}},{'SIEGE:1':{sent:500,wounded:125}},{'ARCHER:1':{sent:500,wounded:125,foreign:1}}]){
+  const forged=clone(raw('host'));forged.cityReports.at(-1).troopReceipt=bad;assert.throws(()=>assertPlayerIntegrity(forged),/STATE_INTEGRITY_FAILED/);
+ }
+ const legacy=clone(raw('host'));delete legacy.cityReports.at(-1).troopReceipt;assertPlayerIntegrity(legacy);
+ const fake=clone(raw('enemy'));fake.cityReports.at(-1).troopReceipt={'ARCHER:1':{sent:selected,wounded:Math.floor(selected*0.08)}};
+ assert.throws(()=>assertPlayerIntegrity(fake),/STATE_INTEGRITY_FAILED/,'active returning duty must match tier receipt');
+ console.log('PASS private per-tier report in battle archive and mailbox, legacy compatibility, forged receipt and return-ledger mismatch denied');
  assert.equal(raw('host').standingGarrison.units['ARCHER:1'],375);assert.equal(troop('host','ARCHER:1').wounded,125);assert.equal(troop('host','ARCHER:1').available,1900);
  assert.equal((await sync('host')).derived.camp.occupied,before.derived.camp.occupied);
  const r0=await sync('host'),rq={operationId:randomUUID(),expectedRevision:r0.state.revision,action:replenish};
@@ -144,6 +193,8 @@ const status=uid=>call(uid,'getKingdoms');
  await Promise.all(Array.from({length:10},()=>sync('ally1')));
  const closed=await board();assert.deepEqual(closed.match,computed);assert.equal(closed.outcome,computed.attackerWon?'VICTORY':'DEFEAT');
  assert.equal(closed.defenseScore,guard.score+reinforcement.score);
+ assert.deepEqual(raw('host').rallyReports.at(-1).troopReceipt,{'ARCHER:1':{sent:500,wounded:Math.floor(500*(computed.attackerWon?25:8)/100)}});
+ assert.deepEqual(raw('ally1').supportReports.at(-1).troopReceipt,{'INFANTRY:1':{sent:1000,wounded:Math.floor(1000*(computed.attackerWon?25:8)/100)}});
  assert.deepEqual(raw('host').rallyReports.at(-1).match,computed);assert.deepEqual(raw('ally1').supportReports.at(-1).match,computed);
  assert.equal(raw('ally1').supportReports.at(-1).outcome,computed.attackerWon?'DEFEAT':'VICTORY');
  assert.equal(raw('host').standingGarrison.units['ARCHER:1'],500-Math.floor(500*(computed.attackerWon?25:8)/100));
@@ -163,12 +214,16 @@ const status=uid=>call(uid,'getKingdoms');
  setTemplate('enemy',1,1,{'INFANTRY:1':500});
  const hostAttack=(await run('host',{type:'START_CITY_MARCH',x:470,y:520,slot:2,targetToken:(await tile('host',470)).cityTarget.token})).state.cityMarch;
  assert.equal(hostAttack.slot,2);assert(raw('host').standingGarrison);
+ const availablePlan=G.garrisonPlanning(raw('host'));assert(!availablePlan.slots.includes(2));assert(!availablePlan.heroes.includes(2));
+ assert(availablePlan.slots.includes(1)&&availablePlan.heroes.includes(1));
+ await assert.rejects(run('host',replacement),err('FORMATION_OR_HERO_AWAY'));
  const incoming=(await start()).state.cityMarch,far=(await run('ally3',await send('ally3'))).state.supportDuty;
  assert(!raw('host').standingGarrison&&C.cityDuties(raw('host')).length===2);
  clock+=1000;const fast=(await run('enemy',{type:'BOOST_CITY_MARCH',marchId:incoming.id,phase:'OUTBOUND',item:'SPEED_15M'})).state.cityMarch;
  assert(fast.arriveAtMs<far.arriveAtMs);
  clock=fast.arriveAtMs;await sync('ally3');
  const late=raw('ally3').supportReports.at(-1),actual=raw('enemy').cityReports.at(-1);
+ assert.deepEqual(late.troopReceipt,{'INFANTRY:1':{sent:1000,wounded:0}});
  assert.equal(late.outcome,'LATE');assert.equal(late.match,undefined);assert.equal(late.wounded,0);assert.equal(actual.match.defenders.length,1);
  assert(raw('host').standingGarrison);assertPlayerIntegrity(raw('host'));
  console.log('PASS standing garrison coexists with unrelated outgoing corps and incoming defense; overtaken reinforcement excluded from matchup with no injury or disclosure');
@@ -184,4 +239,23 @@ const status=uid=>call(uid,'getKingdoms');
  assert.equal(raw('host').rallyReports.at(-1).match,undefined);
  for(const u of users)assertPlayerIntegrity(raw(u));
  console.log('PASS adaptive rally recall restores persistent home guards unchanged, preserves privacy, and all accounts pass final integrity');
+ // A real mixed-tier defense produces the same per-tier counts in reservation, hospital and report.
+ clock+=24*3600000;await Promise.all(users.map(sync));
+ const mixed={type:'SET_GARRISON_PLAN',slot:1,hero:1,units:{'INFANTRY:1':113,'CAVALRY:1':211,'ARCHER:1':157}};
+ const mixedBefore=await sync('host');assert.equal(mixedBefore.derived.camp.occupied,before.derived.camp.occupied);
+ await run('host',mixed);
+ const garrison=clone(raw('host').standingGarrison),oldHospital=Object.fromEntries(Object.keys(mixed.units).map(k=>[k,troop('host',k).wounded]));
+ const finalAttack=(await start()).state.cityMarch;assert.deepEqual(raw('host').cityMarch.units,mixed.units);
+ clock=finalAttack.arriveAtMs;await cityWorker(w.REALM);
+ const finalReport=raw('host').cityReports.at(-1),rate=finalReport.outcome==='VICTORY'?8:25;
+ for(const [key,n] of Object.entries(garrison.units)){
+  const w=Math.floor(n*rate/100);assert.deepEqual(finalReport.troopReceipt[key],{sent:n,wounded:w});
+  assert.equal(troop('host',key).wounded-oldHospital[key],w);
+  assert.equal(raw('host').standingGarrison.units[key],n-w);
+ }
+ assertPlayerIntegrity(raw('host'));
+ const ui=fs.readFileSync(path.resolve(__dirname,'../../../app/src/debug/java/com/zeekoltd/breakthethrones/SharedAllianceActivity.kt'),'utf8');
+ for(const expected of ['standingGarrisonBoard(g,board,snap)','editFormationPlan(snap,military,formations[i],planning)','result.canStation(hero(),minUnits)','quote(forceAction("SET_GARRISON_PLAN"','garrisonComparison','garrisonDetail','d.troopReceipt?.let'])assert(ui.includes(expected),expected);
+ console.log('PASS mixed three-class defense settles each tier exactly to hospital and standing survivors; UI action and receipt contracts linked (static UI checks)');
+
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{Date.now=originalNow;});

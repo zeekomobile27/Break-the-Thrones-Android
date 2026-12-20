@@ -127,6 +127,23 @@ const board=slot=>call(slot,'getAllianceRally');
  clock=returnedFast.state.cityMarch.returnAtMs;await sync('E');
  assert(!raw('A').cityMarch);assert.deepEqual(raw('A').cityReports[0],battle);assert.equal(raw('A').cityReports.length,1);
  console.log('PASS 73 bundled direct march: virtual speed items, exact mirrored outbound and return deadlines, remote account settlement, one report');
+ // Persist an actual change to the standing garrison through the same Android council bundle.
+ const guardAction={type:'SET_GARRISON_PLAN',slot:1,hero:1,units:{'INFANTRY:1':150}};
+ const guardReq=await request('A',guardAction),guardBefore=snapshot(),peer=structuredClone(raw('B'));
+ const guardQuote=await call('A','previewGameAction',{expectedRevision:guardReq.expectedRevision,action:guardAction});
+ assert.equal(snapshot(),guardBefore);assert.equal(guardQuote.fieldAction.garrisonComparison.after.count,150);
+ const guard=await call('A','gameAction',guardReq);
+ assert.equal(guard.state.standingGarrison.units['INFANTRY:1'],150);
+ assert.equal(guard.derived.cityWar.standing.strength.defense,guardQuote.fieldAction.garrisonComparison.after.defense);
+ assert.deepEqual(raw('B'),peer);const guardSaved=snapshot();boot();
+ assert((await call('A','gameAction',guardReq)).replayed);assert.equal(snapshot(),guardSaved);
+ const aGuard=await sync('A');assert.equal(aGuard.derived.cityWar.standing.planning.supply['INFANTRY:1'],aGuard.state.troops['INFANTRY:1'].available+150);
+ assert.deepEqual(aGuard.state.cityReports[0].troopReceipt,battle.troopReceipt);
+ assert.deepEqual(aGuard.derived.military.command.reports.find(r=>r.id===battle.id).troopReceipt,battle.troopReceipt);
+ const aMail=await call('A','getRoyalDispatches');assert.deepEqual(aMail.messages.find(m=>m.military?.id===battle.id).military.troopReceipt,battle.troopReceipt);
+ await game('A',{type:'RELEASE_CITY_GARRISON'});assert(!raw('A').standingGarrison);
+ console.log('PASS 91 real bundled council: garrison preview, atomic commitment, replay through reboot, restored stock, separate peer, original tier receipt in archive and mail');
+
  await game('E',{type:'TRANSFER_KINGDOM',destination:'demo-realm-2'});
  boot();const moved=await sync('E'),movedDash=await call('E','getAllianceDashboard');
  assert.equal(moved.state.home.realm,'demo-realm-2');assert.equal(movedDash.realm,moved.state.home.realm);assert.equal(movedDash.playerRevision,moved.state.revision);
