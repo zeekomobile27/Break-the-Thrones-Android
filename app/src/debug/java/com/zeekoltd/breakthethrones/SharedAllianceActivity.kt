@@ -1530,6 +1530,16 @@ class SharedAllianceActivity : AppCompatActivity() {
         r.opponentScore?.let{line(stack,t("تقييم الطرف الآخر","Opponent score")+" "+it)}
         val d=r.dossier
         if(d!=null){
+            d.wildJourney?.let{journey->
+                val history=card(stack,t("مسار المهمة المعتمد","Confirmed mission timeline"),R.drawable.btt_art_monster,
+                    t("الفيلق","Corps")+" "+journey.slot+" • "+heroTitle(journey.hero))
+                line(history,t("المغادرة","Departure")+" • "+utc(journey.start))
+                if(journey.recalled==null){
+                    line(history,t("الوصول إلى الهدف","Target arrival")+" • "+utc(journey.arrival))
+                    line(history,t("نهاية المواجهة","Encounter ends")+" • "+utc(journey.workEnd))
+                }else line(history,t("الاستدعاء","Recall")+" • "+utc(journey.recalled))
+                line(history,t("العودة إلى القلعة","Return to castle")+" • "+utc(journey.returned),true)
+            }
             d.from?.let{line(stack,t("نقطة الانطلاق المسجلة","Recorded origin")+" • "+coordinateText(it.x.toInt(),it.y.toInt()))}
             if(r.kind==CorpsKind.SUPPORT && r.detail!=null)line(stack,t("نوع التعزيز","Support type")+" • "+dispatchKind(r.detail))
             d.resourceDelta?.let{line(stack,t("الموارد المعتمدة في التقرير","Recorded resource change")+" • "+signedReportResources(it),true)}
@@ -2705,6 +2715,14 @@ class SharedAllianceActivity : AppCompatActivity() {
             val boostDetail=field?.optJSONObject("boost")?.let { b ->
                 "\n"+t("الوقت الموفر","Time saved")+" • "+duration(b.getLong("savedMs"))+"\n"+t("الموعد الجديد","New arrival or return")+" • "+utc(b.getLong("endsAtMs"))+"\n"+t("لا تتغير نتيجة المعركة أو فترة الحماية بسبب التسريع.","Acceleration does not change battle results or the cooldown.")
             } ?: ""
+            val wildJourneyDetail=field?.optJSONObject("timeline")?.let{timeline->
+                val encounter=field?.optJSONObject("encounter")
+                if(encounter?.optInt("autoVersion")==2){
+                    val recalled=encounter.has("recallAtMs")
+                    (if(recalled)"\n"+t("استدعاء دون مكافأة أو استرداد مؤونة","Recall without rewards or supply refund") else "\n"+t("وصول الهدف","Target arrival")+" • "+utc(timeline.getLong("arrival"))+"\n"+t("نهاية المواجهة","Encounter ends")+" • "+utc(timeline.getLong("workEnd")))+
+                        "\n"+t("عودة الفيلق والتسوية","Corps return and settlement")+" • "+utc(timeline.getLong("finishAt"))
+                }else ""
+            } ?: ""
             val fieldDetail=field?.optJSONObject("encounter")?.let{ "\n"+t("موعد إتمام المواجهة","Encounter ready at")+" • "+utc(it.getLong("readyAtMs"))+"\n"+t("تُحجز الوحدات حتى الموعد المعتمد؛ تُسوى المهمة تلقائيًا ولا تُسترد المؤونة عند الإلغاء.","Units stay reserved until the deadline; the encounter settles automatically, without supply refunds on cancellation.") } ?: ""
             val cargo = q.optJSONObject("expedition")?.let { "\n" + t("حمولة العودة", "Return cargo") + ": " + resource(it.getString("resource")) + " " + it.getLong("amount") } ?: ""
             val changes=q.optJSONObject("itemDelta")
@@ -2752,7 +2770,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }+"\n"+t("المعسكر بعد الحجز","Camp after reservation")+" "+(after.getLong("occupied")+after.getLong("reserved"))+"/"+after.getLong("capacity")+
                     "\n"+t("ستبدأ العمليات معًا؛ لكل عملية موعد إتمام مستقل.","All orders start together, each with its own deadline.")
             }else ""
-            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + contestDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
+            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
                 if (g.snapshot()?.revision != quotedRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
                 g.execute(JSONObject(actionJson))
             } }
@@ -3396,7 +3414,8 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         json.optJSONObject("wildlife")?.optJSONObject("active")?.let{trip->
             val c=card(body,t("مهمة البرية الجارية","Active wilderness encounter"),R.drawable.btt_art_world,coordinateText(trip.getInt("x"),trip.getInt("y")),deadline=trip.getLong("readyAtMs"))
-            if (trip.optInt("autoVersion")==1) line(c,t("إتمام المكافأة وعودة القوات تلقائيًا","Automatic reward and troop return"))
+            if (trip.optInt("autoVersion")==2) line(c,t("عودة الفيلق والتسوية تلقائيًا عند وصوله","Corps returns and settles on arrival"))
+            else if (trip.optInt("autoVersion")==1) line(c,t("إتمام المكافأة وعودة القوات تلقائيًا","Automatic reward and troop return"))
             else line(c,t("نهاية مهلة العودة","Return window closes")+" • "+utc(trip.getLong("expiresAtMs")))
             button(c,t("إدارة المهمة","Manage encounter")){openWorldTile(trip.getInt("x"),trip.getInt("y"))}
         }
@@ -3480,7 +3499,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         "OPEN_LAND_CONTEST"->t("فتح منافسة على الأرض","Open land contest")
         "JOIN_LAND_CONTEST"->t("المشاركة في المنافسة","Join land contest")
         "RESOLVE_LAND_CONTEST"->t("اعتماد نتيجة المنافسة","Settle land contest")
-        "START_WILD", "START_WILD_AUTO"->t("بدء مواجهة البرية","Start wilderness encounter")
+        "START_WILD", "START_WILD_AUTO", "START_WILD_ROUND_TRIP"->t("بدء مواجهة البرية","Start wilderness encounter")
         "FINISH_WILD"->t("إتمام المواجهة واستلام المكافأة","Complete encounter and receive reward")
         else->t("إلغاء المواجهة","Cancel encounter")
     }
@@ -3526,6 +3545,9 @@ class SharedAllianceActivity : AppCompatActivity() {
         "WILD_RANGE"->t("الموقع خارج المدى","Site outside range")
         "WILD_DAILY_LIMIT"->t("بلغت حد المهمات اليومية","Daily encounter limit reached")
         "WILD_AUTO_READY", "WILD_SYNC_REQUIRED"->t("انتهت مدة المواجهة؛ حدّث حالة المملكة لاعتماد النتيجة","Encounter deadline reached; refresh kingdom state")
+        "WILD_ROUND_TRIP_REQUIRED"->t("حدّث التطبيق لإرسال رحلة ذهاب وعودة","Update the app to dispatch a round trip")
+        "WILD_RECALL_UNAVAILABLE"->t("بدأت العودة أو حُسمت المواجهة؛ انتظر عودة الفيلق","Returning or encounter resolved; await the corps")
+        "WILD_RECALL_REQUIRED"->t("يتطلب الأمر استدعاءً عبر السيرفر","Server recall required")
         "WILD_NOT_READY"->t("لم تنته مدة المهمة","Encounter is not ready")
         "WILD_NO_ACTIVE"->t("لا توجد مهمة قابلة للإتمام","No active encounter to complete")
         "FORMATION_NOT_READY"->t("التشكيل غير جاهز أو قوته غير كافية","Formation not ready or insufficient power")
@@ -3537,12 +3559,99 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun openWorldTile(x:Int,y:Int){
         val rev=profile?.revision ?:return
+        val realm=profile?.state?.optJSONObject("home")?.optString("realm") ?:return
         run(t("جارٍ فحص الأرض…","Inspecting world tile…"),{g->g.worldTile(x,y).also{
-            if(it.getLong("playerRevision")!=rev)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+            if(it.getLong("playerRevision")!=rev || it.getString("realm")!=realm || it.getInt("x")!=x || it.getInt("y")!=y)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
         }}){tile->render();showWorldTile(tile)}
+    }
+    private fun showWildEncounter(tile:JSONObject){
+        val c=tile.getJSONObject("creature")
+        val x=tile.getInt("x");val y=tile.getInt("y")
+        val time=tile.getLong("serverTimeMs");val observedElapsed=android.os.SystemClock.elapsedRealtime()
+        var nextDeadline:Long?=if(c.isNull("nextAtMs"))null else c.getLong("nextAtMs")
+        val stack=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(6),dp(12),dp(12))}
+        val head=card(stack,wildName(c.getString("type")),R.drawable.btt_art_monster,
+            t("المستوى","Level")+" "+c.getInt("level")+" • "+coordinateText(x,y))
+        line(head,wildPhaseLabel(c.getString("phase")),true)
+        val countdown=label("",14f,true);head.addView(countdown)
+        if(!c.isNull("nextAtMs"))line(head,t("التحديث التالي","Next update")+" • "+utc(c.getLong("nextAtMs")))
+        lateinit var dialog:AlertDialog
+        button(head,t("تحديث الموقع","Refresh site")){dialog.dismiss();refresh(after={openWorldTile(x,y)})}
+        button(head,t("عرض الموقع على الخريطة","Locate site")){dialog.dismiss();locate(WorldPoint(x.toFloat(),y.toFloat()))}
+        val active=tile.optJSONObject("active")?.takeIf{it.getInt("x")==x && it.getInt("y")==y}
+        if(active!=null){
+            val timeline=tile.optJSONObject("activeTimeline")
+            val round=active.optInt("autoVersion")==2
+            val m=card(stack,t("الفيلق","Corps")+" "+active.getInt("slot"),R.drawable.btt_art_legion,heroTitle(active.getInt("hero")))
+            val units=active.getJSONObject("units")
+            line(m,t("القوات المحجوزة","Reserved troops")+" • "+units.keys().asSequence().sumOf{units.getLong(it)})
+            line(m,t("القوة المعتمدة","Committed power")+" • "+active.getLong("score"))
+            if(round && timeline!=null){
+                val arrival=timeline.getLong("arrival");val workEnd=timeline.getLong("workEnd");val finish=timeline.getLong("finishAt")
+                val recalled=active.has("recallAtMs")
+                val phase=when{time>=finish->t("بانتظار تحديث السيرفر","Awaiting server update");time>=workEnd->t("في طريق العودة","Returning");time>=arrival->t("تنفيذ المواجهة","Encounter");else->t("في طريق الذهاب","Outbound")}
+                line(m,phase,true)
+                nextDeadline=when{time>=finish->finish;time>=workEnd->finish;time>=arrival->workEnd;else->minOf(arrival,workEnd)}
+                meter(m,(time-active.getLong("startedAtMs")).coerceAtLeast(0L),(finish-active.getLong("startedAtMs")).coerceAtLeast(1L))
+                if(!recalled){line(m,t("الوصول إلى الهدف","Target arrival")+" • "+utc(arrival));line(m,t("نهاية المواجهة","Encounter ends")+" • "+utc(workEnd))}
+                line(m,t("الوصول إلى القلعة","Return to castle")+" • "+utc(finish))
+                line(m,if(recalled)t("استدعاء مؤكد • لا مكافأة ولا استرداد للمؤونة","Recall confirmed • no reward or supply refund")else t("تُضاف المكافأة بعد العودة المعتمدة فقط","Rewards credited only after confirmed return"))
+                button(m,t("استدعاء الفيلق","Recall corps"),!recalled && time<timeline.getLong("naturalWorkEnd")){
+                    dialog.dismiss();quote(forceAction("CANCEL_WILD","x" to x,"y" to y,"jobId" to active.getString("id")),t("استدعاء الفيلق","Recall corps"))
+                }
+            }else{
+                val ready=time>=active.getLong("readyAtMs")
+                line(m,t("الموعد المعتمد","Authoritative deadline")+" • "+utc(active.getLong("readyAtMs")))
+                button(m,t("إلغاء المهمة","Cancel encounter"),active.optInt("autoVersion")!=1 || !ready){
+                    dialog.dismiss();quote(forceAction("CANCEL_WILD","x" to x,"y" to y,"jobId" to active.getString("id")),fieldTitle("CANCEL_WILD"))
+                }
+                if(active.optInt("autoVersion")!=1)button(m,t("إتمام المهمة","Finish encounter"),ready){
+                    dialog.dismiss();quote(forceAction("FINISH_WILD","x" to x,"y" to y,"jobId" to active.getString("id")),fieldTitle("FINISH_WILD"))
+                }
+            }
+        }else{
+            for(q in objects(c,"formations")){
+                val slot=q.getInt("slot")
+                val m=card(stack,t("الفيلق","Corps")+" "+slot,R.drawable.btt_art_legion,
+                    if(q.optBoolean("eligible"))t("جاهز للإرسال","Ready to dispatch")else t("غير جاهز","Not ready"))
+                val hero=q.getInt("hero")
+                if(hero>0)line(m,heroTitle(hero))
+                line(m,t("القوات","Troops")+" "+q.getLong("count")+"/"+q.getLong("requiredUnits"))
+                meter(m,q.getLong("count"),q.getLong("requiredUnits"))
+                line(m,t("القوة","Power")+" "+q.getLong("score")+"/"+q.getLong("requiredScore"))
+                meter(m,q.getLong("score"),q.getLong("requiredScore"))
+                line(m,t("المؤونة","Supplies")+" • "+amounts(q.getJSONObject("cost")))
+                line(m,t("المكافأة قبل حد التخزين","Reward before storage cap")+" • "+amounts(q.getJSONObject("reward")))
+                line(m,t("الذهاب","Outbound")+" • "+duration(q.getLong("travelMs"))+" | "+t("المواجهة","Encounter")+" • "+duration(q.getLong("workMs")))
+                line(m,t("العودة","Return")+" • "+duration(q.getLong("travelMs"))+" | "+t("الإجمالي","Total")+" • "+duration(q.getLong("roundTripMs")))
+                val reasons=blockers(q,"blockers");if(reasons.isNotEmpty())line(m,reasons.joinToString(" • "){fieldReason(it)})
+                button(m,t("معاينة الإرسال","Preview dispatch"),q.optBoolean("eligible")){
+                    dialog.dismiss();quote(forceAction("START_WILD_ROUND_TRIP","x" to x,"y" to y,"slot" to slot,"spawnRevision" to c.getLong("revision")),fieldTitle("START_WILD_ROUND_TRIP"))
+                }
+            }
+            button(stack,t("إدارة تشكيلات الجيش","Manage formations")){dialog.dismiss();tab=4;workSection=3;armySection=3;render()}
+        }
+        button(stack,t("أرشيف تقارير البرية","Field report archive")){dialog.dismiss();tab=4;workSection=3;armySection=9;commandReportFilter=2;commandReportPage=0;render()}
+        dialog=AlertDialog.Builder(this).setTitle(t("ديوان مواجهات البرية","Wilderness encounter"))
+            .setView(ScrollView(this).apply{addView(stack)}).setNegativeButton(t("إغلاق","Close"),null).create()
+        dialog.show()
+        val tick=object:Runnable{
+            override fun run(){
+                if(!dialog.isShowing || isFinishing || isDestroyed)return
+                val end=nextDeadline
+                if(end==null){countdown.visibility=View.GONE;return}
+                val estimated=time+(android.os.SystemClock.elapsedRealtime()-observedElapsed).coerceAtLeast(0L)
+                val left=(end-estimated).coerceAtLeast(0L)
+                countdown.text=if(left==0L)t("بانتظار تحديث السيرفر","Awaiting server update")else t("المرحلة التالية بعد","Next transition in")+" • "+duration(left)
+                if(left>0L)main.postDelayed(this,1000L)
+            }
+        }
+        dialog.setOnDismissListener{main.removeCallbacks(tick)}
+        tick.run()
     }
     private fun showWorldTile(tile:JSONObject){
         val x=tile.getInt("x");val y=tile.getInt("y");val kind=tile.getString("kind")
+        if(kind=="WILDLIFE" && tile.optJSONObject("creature")!=null){showWildEncounter(tile);return}
         val rows=mutableListOf<Pair<String,()->Unit>>()
         fun info(message:String){AlertDialog.Builder(this).setTitle(coordinateText(x,y)).setMessage(message).setPositiveButton(t("إغلاق","Close"),null).show()}
         fun option(title:String,ready:Boolean,reasons:List<String>,run:()->Unit){
@@ -3680,15 +3789,15 @@ class SharedAllianceActivity : AppCompatActivity() {
             val active=tile.optJSONObject("active")
             if(active!=null&&active.getInt("x")==x&&active.getInt("y")==y){
                 val ready=tile.getLong("serverTimeMs")>=active.getLong("readyAtMs")
-                val automatic=active.optInt("autoVersion")==1
+                val automatic=active.optInt("autoVersion") in 1..2
                 for (type in listOf("FINISH_WILD","CANCEL_WILD")) option(fieldTitle(type),if (type=="CANCEL_WILD") !automatic||!ready else ready,listOf(if (type=="CANCEL_WILD") "WILD_AUTO_READY" else "WILD_NOT_READY")){
                     quote(JSONObject().put("type",type).put("x",x).put("y",y).put("jobId",active.getString("id")),fieldTitle(type))
                 }
             }else for(q in objects(c,"formations")){
                 val slot=q.getInt("slot")
-                val title=fieldTitle("START_WILD_AUTO")+" "+slot+" • "+q.getLong("score")+"/"+q.getLong("requiredScore")+" • "+duration(q.getLong("durationMs"))
+                val title=fieldTitle("START_WILD_ROUND_TRIP")+" "+slot+" • "+q.getLong("score")+"/"+q.getLong("requiredScore")+" • "+duration(q.getLong("roundTripMs"))
                 option(title,q.optBoolean("eligible"),blockers(q,"blockers")){
-                    quote(JSONObject().put("type","START_WILD_AUTO").put("x",x).put("y",y).put("slot",slot).put("spawnRevision",c.getLong("revision")),fieldTitle("START_WILD_AUTO"))
+                    quote(JSONObject().put("type","START_WILD_ROUND_TRIP").put("x",x).put("y",y).put("slot",slot).put("spawnRevision",c.getLong("revision")),fieldTitle("START_WILD_ROUND_TRIP"))
                 }
             }
         }

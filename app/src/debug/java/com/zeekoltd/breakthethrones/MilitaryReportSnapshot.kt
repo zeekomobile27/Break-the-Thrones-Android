@@ -4,9 +4,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Same strict read model used by the command archive and the private mailbox. */
+internal data class WildJourneyDossier(val slot:Int,val hero:Int,val start:Long,val arrival:Long,val workEnd:Long,val returned:Long,val recalled:Long?)
 internal data class MilitaryDossier(
     val ref:String,val realm:String?,val from:WorldPoint?,val resourceDelta:Map<String,Long>?,
-    val overflow:Map<String,Long>?,val cargoCapacity:Long?,val breakdown:JSONObject?,val fortWear:JSONObject?,val match:JSONObject?
+    val overflow:Map<String,Long>?,val cargoCapacity:Long?,val breakdown:JSONObject?,val fortWear:JSONObject?,val match:JSONObject?,val wildJourney:WildJourneyDossier?=null
 )
 private val reportResourceKeys=listOf("wheat","iron","gold")
 private fun reportNumber(o:JSONObject,k:String,min:Long=0L,max:Long=9_007_199_254_740_991L):Long{
@@ -77,7 +78,7 @@ internal fun parseMilitaryReport(o:JSONObject,observedAt:Long):CorpsReport{
         }
         val from=reportPoint(o,"from")
         require((realm!=null)==(kind in setOf(CorpsKind.CITY,CorpsKind.RALLY,CorpsKind.SUPPORT,CorpsKind.WILDLIFE)))
-        require((from!=null)==(kind==CorpsKind.CITY))
+        require((from!=null)==(kind==CorpsKind.CITY || (kind==CorpsKind.WILDLIFE && o.has("wildJourney"))))
         require(realm==null || target!=null)
         require(!defender || kind in setOf(CorpsKind.CITY,CorpsKind.RALLY))
         val delta=reportResources(o,"resourceDelta",true)
@@ -86,7 +87,19 @@ internal fun parseMilitaryReport(o:JSONObject,observedAt:Long):CorpsReport{
         val cargo=reportNullable(o,"cargoCapacity",5_000_000)
         require(cargo==null || (delta!=null && delta.values.sumOf{kotlin.math.abs(it)}<=cargo))
         require(overflow==null || kind==CorpsKind.WILDLIFE)
-        MilitaryDossier(ref,realm,from,delta,overflow,cargo,reportBreakdown(o),reportWear(o),reportMatch(o))
+        val wild=if(o.has("wildJourney")){
+            require(kind==CorpsKind.WILDLIFE && from!=null && target!=null && count!=null && count>0L && wounded==0L)
+            val j=o.getJSONObject("wildJourney")
+            require(j.length()==10 && reportPoint(j,"from")==from && reportNumber(j,"unitCount")==count && reportNumber(j,"score")==legacyScore("ownScore"))
+            val slot=reportNumber(j,"slot",1,3).toInt();val hero=reportNumber(j,"hero",1,10).toInt()
+            val start=reportNumber(j,"startedAtMs");val arrival=reportNumber(j,"arrivesAtMs");val work=reportNumber(j,"workEndsAtMs");val returned=reportNumber(j,"returnsAtMs")
+            val recall=reportNullable(j,"recalledAtMs")
+            require(start<arrival && work>=start && returned>work && returned==at)
+            if(recall==null)require(status=="COMPLETE" && work>arrival && delta!=null && overflow!=null)
+            else require(status=="CANCELLED" && recall==work && delta==null && overflow==null)
+            WildJourneyDossier(slot,hero,start,arrival,work,returned,recall)
+        }else null
+        MilitaryDossier(ref,realm,from,delta,overflow,cargo,reportBreakdown(o),reportWear(o),reportMatch(o),wild)
     }
     return CorpsReport(id,kind,at,status,defender,count,wounded,target,region,detail,legacyScore("ownScore"),legacyScore("opponentScore"),legacyScore("groupScore"),dossier)
 }

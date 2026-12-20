@@ -76,7 +76,7 @@ internal class CorpsCommandSnapshot(board:JSONObject,serverMs:Long){
             CorpsKind.SUPPORT -> require(target!=null && position!=null && phase in setOf(CorpsPhase.OUTBOUND,CorpsPhase.RETURNING,CorpsPhase.STATIONED,CorpsPhase.AWAITING))
             CorpsKind.GARRISON -> require(deadline==null && target!=null && position==target && phase==CorpsPhase.STATIONED)
             CorpsKind.FRONTIER -> require(deadline!=null && target!=null && position!=null && phase in setOf(CorpsPhase.OUTBOUND,CorpsPhase.WORKING,CorpsPhase.RETURNING,CorpsPhase.AWAITING))
-            CorpsKind.WILDLIFE -> require(deadline!=null && target!=null && position!=null && phase in setOf(CorpsPhase.OUTBOUND,CorpsPhase.WORKING,CorpsPhase.AWAITING))
+            CorpsKind.WILDLIFE -> require(deadline!=null && target!=null && position!=null && phase in setOf(CorpsPhase.OUTBOUND,CorpsPhase.WORKING,CorpsPhase.RETURNING,CorpsPhase.AWAITING))
             CorpsKind.CONTEST -> require(deadline!=null && target!=null && position==target && phase in setOf(CorpsPhase.RESERVED,CorpsPhase.AWAITING))
             CorpsKind.JOURNEY,CorpsKind.TRIAL -> require(deadline!=null && target==null && position==null && phase in setOf(CorpsPhase.WORKING,CorpsPhase.AWAITING))
         }
