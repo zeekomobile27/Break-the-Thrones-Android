@@ -151,6 +151,20 @@ const status=uid=>call(uid,'getKingdoms');
  const result=await board();assert.equal(result.defenseScore,total);assert.equal(result.outcome,r.score>total?'VICTORY':'DEFEAT');
  assert.deepEqual(raw('enemy').rallyReports.at(-1).breakdown,member.breakdown);
  assert.deepEqual(raw('host').rallyReports.at(-1).breakdown,g.breakdown);
+ // 0.5.84: same real callable receipts, including the 160% defense and allied support.
+ for(const [uid,kind] of [['enemy','RALLY'],['host','RALLY'],['ally2','SUPPORT']]){
+  const snapshot=await sync(uid),report=snapshot.derived.military.command.reports.find(x=>x.kind===kind);
+  assert(report?.breakdown,uid);
+  const prior=clone([...docs]),mail=await call(uid,'getRoyalDispatches');
+  const entry=mail.messages.find(m=>m.military?.ref===report.ref);
+  assert(entry);assert.deepEqual(entry.military,report);assert.deepEqual([...docs],prior);
+  const records=kind==='RALLY'?raw(uid).rallyReports:raw(uid).supportReports;
+  const source=records.find(x=>x.id===report.id);assert(source);
+  assert.deepEqual(report.breakdown,source.breakdown);
+  assert.equal(report.breakdown.scalePercent,uid==='host'?160:uid==='ally2'?80:100);
+ }
+ console.log('PASS 84 real callable rally and allied support dossiers: committed personal breakdown, 160% defense, 80% support, exact private mail and no writes');
+
  console.log('PASS coalition frozen member doctrines, scaled fortified defense, hidden opponent during travel, reserve integration and report outcome');
  for(const u of users)assertPlayerIntegrity(raw(u));
  console.log('PASS all accounts retain valid resource, army, job, duty and report state');

@@ -1,0 +1,15 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debug/java/com/zeekoltd/breakthethrones/';
+const parser=read(debug+'MilitaryReportSnapshot.kt'),ui=read(debug+'SharedAllianceActivity.kt'),nav=read(main+'MilitaryArchiveNavigation.kt');
+assert(parser.includes('parseMilitaryReport(entry.getJSONObject("military"),observedAt)')&&parser.includes('key.getString(0)=="military-report-v1"')&&parser.includes('reportResources(entry,"resourceChange",true)==r.dossier.resourceDelta'));
+assert(parser.includes('"RALLY_DEFENSE"->160L')&&parser.includes('m.length()==7')&&parser.includes('a+ad==ae && d+dd==de'));
+assert(ui.includes('entries.forEach{entry->parseMilitaryMail(entry,it.getLong("serverTimeMs"))}')&&ui.includes('militaryMailMatches('));
+assert(ui.includes('mailSelectedRef=ref;mailPage=0;mailSection=1;tab=5;refresh()')&&ui.includes('if(reportCanLocate(r))commandLocate(r.target)'));
+assert(nav.includes('reportRealm==currentRealm')&&nav.includes('selectedReference!=null)return reference==selectedReference'));
+const details=ui.slice(ui.indexOf('private fun showMilitaryDossier'),ui.indexOf('private fun openReportMail'));
+assert(!details.includes('mutation(')&&!details.includes('quote(')&&details.includes('battleBreakdown(stack,data)'));
+assert(read(debug+'CorpsCommandSnapshot.kt').includes('parseMilitaryReport(it,observedAt)'));
+assert(read('app/src/debug/assets/btt/council.js').includes('military-report-v1')&&read('app/src/main/assets/btt/strategy.js').includes('START_PERSONNEL_PLAN'));
+assert(read('.github/workflows/backend-local.yml').includes('npm run check:military-correspondence')&&read('.github/workflows/android-offline-preview.yml').includes('*MilitaryArchiveNavigationTest'));
+console.log('PASS 84 Android static contracts: shared private parser, correct rally scaling, exact report mail navigation, historical realm lock, read-only details, council bundle and CI wiring');
