@@ -31,7 +31,7 @@ jobs:
       - name: Build installable offline APK
         run: ./gradlew --no-daemon -PbttOfflinePreview=true :app:assembleDebug
       - name: Verify army editor JVM tests
-        run: ./gradlew --no-daemon -PbttOfflinePreview=true :app:testDebugUnitTest --tests "*FormationPlanDraftTest" --tests "*EquipmentPlanDraftTest" --tests "*PersonnelPlanDraftTest" --tests "*SharedSceneLayoutTest"
+        run: ./gradlew --no-daemon -PbttOfflinePreview=true :app:testDebugUnitTest --tests "*FormationPlanDraftTest" --tests "*EquipmentPlanDraftTest" --tests "*PersonnelPlanDraftTest" --tests "*SharedSceneLayoutTest" --tests "*MilitaryArchiveNavigationTest"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
