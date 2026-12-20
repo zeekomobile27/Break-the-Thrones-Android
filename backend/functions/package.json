@@ -102,7 +102,8 @@
     "check:world-exploration": "npm run check:personnel-plan && node scripts/check-world-map83.cjs && node scripts/check-map-ui83.cjs",
     "check:military-correspondence": "npm run check:world-exploration && node scripts/check-military-mail84.cjs && node scripts/check-military-ui84.cjs",
     "check:city-agenda": "npm run check:military-correspondence && node scripts/check-city-agenda85.cjs && node scripts/check-city-agenda-ui85.cjs",
-    "check:wild-round-trip": "npm run check:city-agenda && node scripts/check-wild-round-trip86.cjs && node scripts/check-wild-round-trip-ui86.cjs"
+    "check:wild-round-trip": "npm run check:city-agenda && node scripts/check-wild-round-trip86.cjs && node scripts/check-wild-round-trip-ui86.cjs",
+    "check:wild-boost": "npm run check:wild-round-trip && node scripts/check-wild-boost87.cjs && node scripts/check-wild-boost-ui87.cjs && python3 ../scripts/check-android-test-retry.py"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
