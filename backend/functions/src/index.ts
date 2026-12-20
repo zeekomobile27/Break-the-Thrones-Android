@@ -16,7 +16,7 @@ import {fundAction,checkFund,fundView,transitionFund,FUND_ACTIONS} from './seatF
 import {SEAT_RULES,seatAction,seatWeek,checkSeat,checkSeatTicket,seatView,supportSeat,claimSeat,steward,seatLandEligible,type SeatMembership} from './regionalSeats';
 import {landAction,LAND_ACTIONS,checkLandBoard,checkAllianceLand,landQuote,changeLand,protectedLand,parseTile,type LandBoard,type Plot} from './worldLand';
 import {wildAnchor,wildAnchorAt,nearbyWildAnchors,WILD_LIMIT} from './wildlifeMap';
-import {checkWildLease,wildView,wildlife,wildlifeQuote,launchWild,resolveWild,recordWildReward} from './wildlife';
+import {checkWildLease,wildView,wildlife,wildlifeQuote,launchWild,resolveWild,recordWildReward,automaticWild,recallWild,wildTimeline} from './wildlife';
 import {worldDeadline,worldDeadlineKey,checkWorldDeadline,retryWorldDeadline,WORLD_DEADLINE_BATCH,type WorldDeadline} from './worldDeadlines';
 import {expireDuty} from './landContests';
 import {AsyncLocalStorage} from 'node:async_hooks';
@@ -1250,7 +1250,7 @@ export const royalCourtAction=playerCall('royalCourtAction',async request=>{
 });
 
 // World ownership and wildlife share the same realm transaction as the player and castle cell.
-function worldFieldAction(a:Action){return landAction(a.type)||['START_WILD_AUTO','START_WILD','FINISH_WILD','CANCEL_WILD'].includes(a.type);}
+function worldFieldAction(a:Action){return landAction(a.type)||['START_WILD_ROUND_TRIP','START_WILD_AUTO','START_WILD','FINISH_WILD','CANCEL_WILD'].includes(a.type);}
 function requireVisibleResource(a:Action){if((a.type==='EXPLORE'||a.type==='EXPLORE_CARAVAN')&&!visibleResource(a.nodeId))throw Error('WORLD_RESOURCE_RETIRED');}
 function landRef(cx:number,cy:number,realm=currentRealm()){return realmDoc(realm).collection('chunks').doc(chunkKey(cx,cy)).collection('land').doc('board');}
 async function readLand(tx:Transaction,cx:number,cy:number,realm=currentRealm()){const ref=landRef(cx,cy,realm),d=await tx.get(ref);return {ref,board:checkLandBoard(d.data(),cx,cy)};}
@@ -1273,6 +1273,8 @@ async function fieldTile(tx:Transaction,uid:string,s:State,p:Point,now:number){
  return {p,cell,land,member,ownRef,own,plot,anchor,lease,resource,kind,now};
 }
 async function planFieldAction(tx:Transaction,uid:string,settled:State,a:Action,id:string,now:number,rev:number){
+ // Legacy launches remain available only in isolated rehearsal. Existing trips may finish.
+ if(access(process.env).mode==='STAGE'&&['START_WILD','START_WILD_AUTO'].includes(a.type))throw Error('WILD_ROUND_TRIP_REQUIRED');
  const p={x:a.x as number,y:a.y as number},state=structuredClone(settled),prior={...state.resources};
  const ctx=await fieldTile(tx,uid,state,p,now),writes:MarchWrite[]=[];
  let view:object;
@@ -1294,14 +1296,20 @@ async function planFieldAction(tx:Transaction,uid:string,settled:State,a:Action,
  }else{
   if(!ctx.anchor||!ctx.lease)throw Error('WILD_INVALID_SITE');
   const owner=allianceIdentity(uid);
-  if(a.type==='START_WILD'||a.type==='START_WILD_AUTO'){
+  if(a.type==='START_WILD'||a.type==='START_WILD_AUTO'||a.type==='START_WILD_ROUND_TRIP'){
    if(a.spawnRevision!==ctx.lease.revision)throw new HttpsError('aborted','WILD_REVISION_CONFLICT');
-   const automatic=a.type==='START_WILD_AUTO';
+   const automatic=a.type==='START_WILD_ROUND_TRIP'?2:a.type==='START_WILD_AUTO';
    const result=launchWild(state,p,ctx.lease,owner,id,a.slot as number,now,ctx.cell.exists,automatic);
    if(automatic)writes.push(worldDeadlineWrite(worldDeadline(currentRealm(),'WILD',p,id,uid,result.active.readyAtMs)));
-   writes.push({ref:wildRef(p),value:result.lease});view={type:a.type,encounter:result.active,site:wildView(p,result.lease,now,owner)};
+   writes.push({ref:wildRef(p),value:result.lease});view={type:a.type,encounter:result.active,timeline:wildTimeline(result.active,state.home!),site:wildView(p,result.lease,now,owner)};
+   }else if(a.type==='CANCEL_WILD'&&state.wildlife?.active?.autoVersion===2){
+   const trip=state.wildlife.active,taskId=worldDeadlineKey(currentRealm(),'WILD',p,trip.id,uid),task=await tx.get(worldDeadlineRef(taskId));
+   if(task.exists&&checkWorldDeadline(task.data(),taskId,currentRealm()).dueAtMs!==trip.readyAtMs)throw Error('WORLD_DEADLINE_INTEGRITY');
+   const result=recallWild(state,p,ctx.lease,owner,a.jobId as string,now);
+   writes.push({ref:wildRef(p),value:result.lease},worldDeadlineWrite(worldDeadline(currentRealm(),'WILD',p,result.active.id,uid,result.active.readyAtMs)));
+   view={type:a.type,encounter:result.active,timeline:wildTimeline(result.active,state.home!),site:wildView(p,result.lease,now,owner),reward:null};
   }else{
-   const trip=state.wildlife?.active,automatic=trip?.autoVersion===1;
+   const trip=state.wildlife?.active,automatic=automaticWild(trip?.autoVersion);
    const result=resolveWild(state,p,ctx.lease,owner,a.jobId as string,now,a.type==='CANCEL_WILD');
    let reward:State['resources']|null=result.reward;
    if(reward){if(automatic){reward=grantBoundedResources(state,reward);recordWildReward(state,reward);}else grantGift(state,{resources:reward,items:{}});}
@@ -1339,7 +1347,7 @@ export const getWorldTile=playerCall('getWorldTile',async request=>{
   const reinforcementOptions=target&&ctx.member&&target.tag===ctx.member.tag?[1,2,3].map(slot=>supportQuote(s,target.state,slot,now,true)):[];
   const stationOptions=target&&ctx.member&&target.tag===ctx.member.tag?[1,2,3].map(slot=>supportQuote(s,target.state,slot,now,true,true)):[];
   const castleAppearance=target?cityAppearance(target.state):ctx.cell.exists&&s.home?.x===p.x&&s.home?.y===p.y?cityAppearance(s):null;
-  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,castleAppearance,reinforcementOptions,stationOptions,rallyOptions,cityTarget:target?{token:target.token,castle:target.state.buildings.CASTLE,alliance:target.tag}:null,attackOptions,cityWar:marchView(s,now),diplomacy:diplomacy&&ctx.member?viewPact(diplomacy,ctx.member.tag,now):null,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null};
+  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,castleAppearance,reinforcementOptions,stationOptions,rallyOptions,cityTarget:target?{token:target.token,castle:target.state.buildings.CASTLE,alliance:target.tag}:null,attackOptions,cityWar:marchView(s,now),diplomacy:diplomacy&&ctx.member?viewPact(diplomacy,ctx.member.tag,now):null,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null,activeTimeline:s.wildlife?.active?wildTimeline(s.wildlife.active,s.home!):null};
  });}catch(e){return rethrow(e);}
 });
 
@@ -2110,17 +2118,17 @@ export const internalWarMaintenance={runRallyDeadlineBatch,runWarDeadlineBatch,r
 // All realm work is generated by accepted game operations, never a client-provided task.
 function worldDeadlineRef(id:string){return realmRef().collection('worldDeadlines').doc(id);}
 function worldDeadlineWrite(t:WorldDeadline):MarchWrite{return {ref:worldDeadlineRef(t.id),value:t};}
-function wildPending(s:State,now:number){return s.wildlife?.active?.autoVersion===1&&s.wildlife.active.readyAtMs<=now;}
+function wildPending(s:State,now:number){return !!s.wildlife?.active&&automaticWild(s.wildlife.active.autoVersion)&&s.wildlife.active.readyAtMs<=now;}
 async function automaticWildPlan(tx:Transaction,uid:string,source:State,now:number){
- const trip=source.wildlife?.active;if(!trip||trip.autoVersion!==1||now<trip.readyAtMs)return null;
+ const trip=source.wildlife?.active;if(!trip||!automaticWild(trip.autoVersion)||now<trip.readyAtMs)return null;
  const state=structuredClone(source),ref=wildRef(trip),taskId=worldDeadlineKey(currentRealm(),'WILD',trip,trip.id,uid),taskRef=worldDeadlineRef(taskId);
  const [leaseDoc,task,home]=await Promise.all([tx.get(ref),tx.get(taskRef),tx.get(cityCell(state.home!))]);
  checkHomeCell(state.home!,home.data());
  if(task.exists){const t=checkWorldDeadline(task.data(),taskId,currentRealm());if(t.dueAtMs!==trip.readyAtMs)throw Error('WORLD_DEADLINE_INTEGRITY');}
  const result=resolveWild(state,{x:trip.x,y:trip.y},checkWildLease(leaseDoc.data(),trip),allianceIdentity(uid),trip.id,now,false);
- if(!result.changed||!result.reward)throw Error('WORLD_DEADLINE_INTEGRITY');
- const before={...state.resources};const reward=grantBoundedResources(state,result.reward);recordWildReward(state,reward);
- recordTreasury(state,before,trip.id,'COMPLETE_WILD_AUTO',tileKey(trip.x,trip.y),Math.max(now,state.production.atMs));state.revision++;assertPlayerIntegrity(state);
+ if(!result.changed||(!result.reward&&trip.recallAtMs===undefined))throw Error('WORLD_DEADLINE_INTEGRITY');
+ const before={...state.resources};const reward=result.reward?grantBoundedResources(state,result.reward):null;if(reward)recordWildReward(state,reward);
+ recordTreasury(state,before,trip.id,trip.recallAtMs!==undefined?'CANCEL_WILD':'COMPLETE_WILD_AUTO',tileKey(trip.x,trip.y),Math.max(now,state.production.atMs));state.revision++;assertPlayerIntegrity(state);
  return {state,reward,writes:[{ref,value:result.lease},{ref:taskRef,value:null}] as MarchWrite[]};
 }
 async function readDeadlineContest(tx:Transaction,t:WorldDeadline){
@@ -2151,7 +2159,7 @@ async function processWorldDeadline(tx:Transaction,t:WorldDeadline,now:number){
    if(lease.owner===actor&&lease.operation===t.eventId)throw Error('WORLD_DEADLINE_INTEGRITY');
    tx.delete(ref);return 'skipped' as const;
   }
-  if(actualRealm!==t.realm||trip.x!==t.x||trip.y!==t.y||trip.autoVersion!==1||trip.readyAtMs!==t.dueAtMs)throw Error('WORLD_DEADLINE_INTEGRITY');
+  if(actualRealm!==t.realm||trip.x!==t.x||trip.y!==t.y||!automaticWild(trip.autoVersion)||trip.readyAtMs!==t.dueAtMs)throw Error('WORLD_DEADLINE_INTEGRITY');
   const result=await automaticWildPlan(tx,uid,readPlayer(raw,now),now);if(!result)throw Error('WORLD_DEADLINE_INTEGRITY');
   for(const w of result.writes)commitMarchWrite(tx,w);
   writePlayer(tx,stateRef(uid),result.state);return 'wildlife' as const;

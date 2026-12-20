@@ -4,6 +4,7 @@ import type {Point} from './world';
 import type {CommandKind} from './corpsCommand';
 import type {MatchResult} from './matchup';
 import type {ScoreBreakdown,FortWear} from './combatDoctrine';
+import type {WildJourneyReceipt} from './wildlife';
 import type {LootReceipt} from './warLoot';
 import {frontier} from './frontier';
 import {trials} from './trials';
@@ -14,7 +15,7 @@ type AggregateMatch=Pick<MatchResult,'attackRaw'|'defenseRaw'|'attackDelta'|'def
 export type MilitaryReport={
  ref:string;id:string;kind:CommandKind;atMs:number;status:string;role:Role;realm:string|null;from:Point|null;target:Point|null;
  unitCount:number|null;wounded:number|null;region:number|null;detail:string|null;ownScore:number|null;opponentScore:number|null;groupScore:number|null;
- resourceDelta:Resources|null;overflow:Resources|null;cargoCapacity:number|null;breakdown:ScoreBreakdown|null;fortWear:FortWear|null;match:AggregateMatch|null;
+ resourceDelta:Resources|null;overflow:Resources|null;cargoCapacity:number|null;breakdown:ScoreBreakdown|null;fortWear:FortWear|null;match:AggregateMatch|null;wildJourney?:WildJourneyReceipt;
 };
 export function militaryReportRef(kind:CommandKind,id:string,atMs:number,role:Role='OWN'){
  return JSON.stringify(['military-report-v1',kind,id,atMs,role]);
@@ -54,7 +55,8 @@ export function militaryReportRows(s:State):MilitaryReport[]{
   ...(s.supportReports??[]).map(r=>report(r.id,'SUPPORT',r.atMs,r.outcome,{realm:r.realm,target:point(r.to),unitCount:r.count,wounded:r.wounded,
    detail:r.kind,ownScore:r.score,...combat(r)})),
   ...(s.wildlife?.history??[]).map(r=>report(r.id,'WILDLIFE',r.atMs,r.status,{realm:r.realm,target:point(r),detail:String(r.level),
-   resourceDelta:r.reward?resources(r.reward):null,overflow:r.overflow?resources(r.overflow):null})),
+   resourceDelta:r.reward?resources(r.reward):null,overflow:r.overflow?resources(r.overflow):null,
+   ...(r.journey?{from:point(r.journey.from),unitCount:r.journey.unitCount,wounded:0,ownScore:r.journey.score,wildJourney:structuredClone(r.journey)}:{})})),
   ...frontier(s).history.map(r=>report(r.id,'FRONTIER',r.atMs,r.status,{wounded:r.wounded,region:r.region,detail:String(r.tier),ownScore:r.score})),
   ...trials(s).history.map(r=>report(r.id,'TRIAL',r.atMs,r.status,{wounded:r.wounded,detail:r.stage,ownScore:r.score})),
   ...adventureState(s).mail.map(r=>report(r.id,'JOURNEY',r.atMs,r.claimed?'CLAIMED':'UNCLAIMED',{detail:r.site,ownScore:r.score}))

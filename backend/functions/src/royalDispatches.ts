@@ -43,7 +43,7 @@ export function dispatches(uid:string,s:State,now:number,compensations:Compensat
  for(const r of s.cityReports??[])add('BATTLE',r.id,r.outcome,r.role,r.atMs,r.to,r.units,r.wounded,loot(r.loot?.resources,r.role==='DEFENDER'),byRef.get(militaryReportRef('CITY',r.id,r.atMs,r.role==='DEFENDER'?'DEFENDER':'OWN')));
  for(const r of s.rallyReports??[])add('RALLY',r.id,r.outcome,r.role,r.atMs,r.target,r.units,r.wounded,loot(r.loot?.resources,r.role==='DEFENDER'),byRef.get(militaryReportRef('RALLY',r.id,r.atMs,r.role==='DEFENDER'?'DEFENDER':'OWN')));
  for(const r of s.supportReports??[])add('SUPPORT',r.id,r.outcome,r.kind,r.atMs,r.to,r.count,r.wounded,undefined,byRef.get(militaryReportRef('SUPPORT',r.id,r.atMs)));
- for(const r of s.wildlife?.history??[])add('WILDLIFE',r.id,r.status,String(r.level),r.atMs,r,undefined,undefined,r.reward,byRef.get(militaryReportRef('WILDLIFE',r.id,r.atMs)));
+ for(const r of s.wildlife?.history??[])add('WILDLIFE',r.id,r.status,String(r.level),r.atMs,r,r.journey?.unitCount,r.journey?0:undefined,r.reward,byRef.get(militaryReportRef('WILDLIFE',r.id,r.atMs)));
  // Canceled field missions have no completion log; add exactly one informational receipt.
  for(const r of reports)if((r.kind==='FRONTIER'||r.kind==='TRIAL')&&r.status==='CANCELLED')add('FIELD',r.id,r.status,r.kind,r.atMs,undefined,undefined,r.wounded??undefined,undefined,r);
  for(const r of s.exchange?.history??[])add('TRADE',r.id,r.status,r.give,r.atMs);

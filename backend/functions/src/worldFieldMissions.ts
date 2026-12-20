@@ -2,6 +2,7 @@
 // settlement, movement authority, storage, or publication to other players.
 import type {State} from './engine';
 import type {Point} from './world';
+import {automaticWild,wildTimeline} from './wildlife';
 import {WILD_LEVELS} from './wildlifeMap';
 
 export type FieldKind='FRONTIER'|'WILDLIFE'|'CONTEST';
@@ -25,7 +26,7 @@ function composition(units:Record<string,number>):Pick<FieldMission,'unitCount'|
 export function fieldMissionPhase(m:FieldMission,now:number):FieldPhase{
  if(now>=m.visibleUntilMs)return 'EXPIRED';
  if(m.kind==='CONTEST')return 'RESERVED';
- if(now<(m.arrivesAtMs??m.workEndsAtMs))return 'OUTBOUND';
+ if(now<Math.min(m.arrivesAtMs??m.workEndsAtMs,m.workEndsAtMs))return 'OUTBOUND';
  if(now<m.workEndsAtMs)return 'WORKING';
  return m.returnAtMs!==null?'RETURNING':'AWAITING';
 }
@@ -37,11 +38,12 @@ export function fieldMissionView(s:State):FieldMission[]{
   startsAtMs:f.startsAtMs,arrivesAtMs:f.arrivesAtMs,workEndsAtMs:f.workEndsAtMs,returnAtMs:f.endsAtMs,visibleUntilMs:f.endsAtMs});
  const w=s.wildlife?.active;
  if(w&&w.realm===home.realm){
-  const tier=WILD_LEVELS[w.level-1];if(!tier)throw new Error('Invalid wildlife tier');
-  // Wildlife uses travel + work; its server completion releases units, not a return journey.
+  const tier=WILD_LEVELS[w.level-1];if(!tier)throw Error("Invalid wildlife tier");
+  const time=w.autoVersion===2?wildTimeline(w,home):{arrival:w.readyAtMs-tier.workMs,workEnd:w.readyAtMs,returnAt:null};
+  // V2 retains the formation for a real return leg; legacy tasks retain their original deadline.
   rows.push({id:w.id,kind:'WILDLIFE',from,target:{x:w.x,y:w.y},slot:w.slot,...composition(w.units),
-   startsAtMs:w.startedAtMs,arrivesAtMs:w.readyAtMs-tier.workMs,workEndsAtMs:w.readyAtMs,returnAtMs:null,
-   visibleUntilMs:w.autoVersion===1?w.readyAtMs:w.expiresAtMs});
+   startsAtMs:w.startedAtMs,arrivesAtMs:time.arrival,workEndsAtMs:time.workEnd,returnAtMs:time.returnAt,
+   visibleUntilMs:automaticWild(w.autoVersion)?w.readyAtMs:w.expiresAtMs});
  }
  const l=s.landDuty;
  if(l&&l.realm===home.realm)rows.push({id:l.id,kind:'CONTEST',from,target:{x:l.x,y:l.y},slot:l.slot,...composition(l.units),
