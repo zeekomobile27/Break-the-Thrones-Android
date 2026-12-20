@@ -82,3 +82,15 @@ export function equipmentPlanPreview(before:State,after:State,now:number){
  });
  return {assignments:next,changes,corps};
 }
+
+// Both sides use one settlement time and the same combat calculations as dispatch.
+export function formationComparison(before:State,after:State,slot:number,now:number){
+ const stats=(s:State)=>{
+  const t=corpsTerms(s,slot,now);
+  return {count:t.count,attackScore:t.attackScore,fieldDefenseScore:t.fieldDefenseScore,
+   health:t.health,load:t.load,speed:t.speed,doctrine:t.doctrine.doctrine,
+   attackBonus:t.doctrine.attackBonus,defenseBonus:t.doctrine.defenseBonus,
+   slowest:t.rows.filter(row=>row.speed===t.speed).map(row=>row.key)};
+ };
+ return {slot,before:stats(before),after:stats(after)};
+}

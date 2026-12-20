@@ -10,19 +10,21 @@ export type FieldPhase='OUTBOUND'|'WORKING'|'RETURNING'|'RESERVED'|'AWAITING'|'E
 export type FieldMotion={outboundAnchorMs:number;outboundProgressPpm:number;returnAnchorMs:number;returnProgressPpm:number;turnPpm:number};
 export type FieldMission={
  id:string;kind:FieldKind;from:Point;target:Point;slot:number;unitCount:number;
+ ranks:Record<'INFANTRY'|'CAVALRY'|'ARCHER'|'SIEGE',number>;
  troopKind:'INFANTRY'|'CAVALRY'|'ARCHER'|'SIEGE'|'MIXED';
  startsAtMs:number;arrivesAtMs:number|null;workEndsAtMs:number;returnAtMs:number|null;visibleUntilMs:number;motion?:FieldMotion;
 };
 const kinds=new Set(['INFANTRY','CAVALRY','ARCHER','SIEGE']);
-function composition(units:Record<string,number>):Pick<FieldMission,'unitCount'|'troopKind'> {
+function composition(units:Record<string,number>):Pick<FieldMission,'unitCount'|'troopKind'|'ranks'> {
+ const ranks={INFANTRY:0,CAVALRY:0,ARCHER:0,SIEGE:0};
  let unitCount=0;const types=new Set<string>();
  for(const [key,count] of Object.entries(units)){
   const type=key.split(':')[0];
   if(!kinds.has(type)||!Number.isSafeInteger(count)||count<0)throw new Error('Invalid field mission units');
-  if(count>0){types.add(type);unitCount+=count;}
+  if(count>0){types.add(type);unitCount+=count;ranks[type as keyof typeof ranks]+=count;}
  }
  if(!Number.isSafeInteger(unitCount)||unitCount<=0)throw new Error('Invalid field mission count');
- return {unitCount,troopKind:(types.size===1?[...types][0]:'MIXED') as FieldMission['troopKind']};
+ return {unitCount,ranks,troopKind:(types.size===1?[...types][0]:'MIXED') as FieldMission['troopKind']};
 }
 export function fieldMissionPhase(m:FieldMission,now:number):FieldPhase{
  if(now>=m.visibleUntilMs)return 'EXPIRED';
