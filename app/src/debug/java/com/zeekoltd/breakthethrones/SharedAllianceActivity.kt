@@ -58,6 +58,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var stopTrafficTracking:(()->Unit)?=null
     private var chamberResumed=false
     private var worldPose: WorldCameraPose? = null
+    private var sectorIntentRealm:String?=null
     private var worldExpanded=false
     private var worldProvinceBorders=false
     private var worldLandSelection=false
@@ -113,7 +114,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var provinceSeatMode=false
     private var seatAwardWeek:Long?=null
     private class AcceptedRefreshError(cause: Throwable) : java.io.IOException("ACCEPTED_REFRESH_FAILED", cause)
-    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?,val palaceArchiveWeek:Long?,val exchange:Boolean,val kingdoms:Boolean,val seat:Boolean,val seatAwardWeek:Long?,val diplomacy:Boolean,val partner:String?,val marketPartner:String?,val rally:Boolean,val mail:Boolean)
+    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?,val palaceArchiveWeek:Long?,val exchange:Boolean,val kingdoms:Boolean,val seat:Boolean,val seatAwardWeek:Long?,val diplomacy:Boolean,val partner:String?,val marketPartner:String?,val rally:Boolean,val mail:Boolean,val sectorRealm:String?)
     private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?,val frontier:JSONObject?,val exchange:JSONObject?,val kingdoms:JSONObject?,val royalCourt:JSONObject,val diplomatic:JSONObject?,val rally:JSONObject?,val mail:JSONObject?,val compensations:JSONObject?)
     private val timerLabels = mutableListOf<Triple<TextView, Long, String>>()
     private val phaseLabels = mutableListOf<Pair<TextView, CaravanTimeline>>()
@@ -150,16 +151,36 @@ class SharedAllianceActivity : AppCompatActivity() {
             PreviewCityRoute.Section.WORLD -> 6
             PreviewCityRoute.Section.PALACE, PreviewCityRoute.Section.PROVINCES, PreviewCityRoute.Section.OCCASIONS -> 7
             PreviewCityRoute.Section.MAIL -> 5
-            PreviewCityRoute.Section.FRONTIER, PreviewCityRoute.Section.ARMY, PreviewCityRoute.Section.FORMATIONS, PreviewCityRoute.Section.HEROES, PreviewCityRoute.Section.EQUIPMENT, PreviewCityRoute.Section.PERSONNEL, PreviewCityRoute.Section.COMMAND_REPORTS -> 4
+            PreviewCityRoute.Section.FRONTIER, PreviewCityRoute.Section.ARMY, PreviewCityRoute.Section.FORMATIONS, PreviewCityRoute.Section.HEROES, PreviewCityRoute.Section.EQUIPMENT, PreviewCityRoute.Section.PERSONNEL, PreviewCityRoute.Section.COMMAND_REPORTS, PreviewCityRoute.Section.CITY_MARCHES, PreviewCityRoute.Section.RALLIES, PreviewCityRoute.Section.JOURNEYS, PreviewCityRoute.Section.TRIALS, PreviewCityRoute.Section.OPERATIONS -> 4
             PreviewCityRoute.Section.CHARTERS, PreviewCityRoute.Section.DIPLOMACY -> 8
             PreviewCityRoute.Section.ALLIANCE -> 0
             null -> if (intent.getBooleanExtra("openWorld", false)) 6 else if (intent.getBooleanExtra("openPalace", false)) 7 else if (intent.getBooleanExtra("openExchange", false) || intent.getBooleanExtra("openCharters", false)) 8 else 0
         }
         tab = savedInstanceState?.getInt("tab")?.coerceIn(0, 8) ?: startTab
         worldExpanded=savedInstanceState?.getBoolean("worldExpanded") ?: false
-        if(tab==6&&intent.getBooleanExtra("openWorld",false)){
-            val x=intent.getIntExtra("tileX",-1);val y=intent.getIntExtra("tileY",-1)
-            if(x in 0..999 && y in 0..999){sectorChoice=SectorRequest(x/32,y/32);worldPose=WorldCameraPose(x.toFloat(),y.toFloat(),2f);worldLandSelection=true}
+        if(tab==6){
+            val savedRealm=savedInstanceState?.getString("sectorRealm")
+            val requestedRealm=if(savedInstanceState!=null)savedRealm else intent.getStringExtra("btt.world.realm")
+            val x=savedInstanceState?.getFloat("sectorX",-1f) ?: intent.getIntExtra("tileX",-1).toFloat()
+            val y=savedInstanceState?.getFloat("sectorY",-1f) ?: intent.getIntExtra("tileY",-1).toFloat()
+            val focus=if(requestedRealm!=null && x in 0f..999f && y in 0f..999f)
+                runCatching{KingdomFocus(requestedRealm,x.toInt(),y.toInt())}.getOrNull() else null
+            if(focus!=null){
+                sectorIntentRealm=focus.realm
+                val sx=savedInstanceState?.getInt("sectorChunkX",focus.x/32) ?: focus.x/32
+                val sy=savedInstanceState?.getInt("sectorChunkY",focus.y/32) ?: focus.y/32
+                if(sx in 0..31 && sy in 0..31){
+                    sectorChoice=SectorRequest(sx,sy)
+                    val zoom=savedInstanceState?.getFloat("sectorZoom",2f)?.takeIf{it.isFinite()} ?: 2f
+                    worldPose=WorldCameraPose(x,y,zoom.coerceIn(WorldSceneScale.MIN_ZOOM,WorldSceneScale.MAX_ZOOM))
+                    worldLandSelection=savedInstanceState?.getBoolean("sectorLand") ?: false
+                    worldProvinceBorders=savedInstanceState?.getBoolean("sectorBorders") ?: false
+                    worldExpanded=savedInstanceState?.getBoolean("worldExpanded") ?: true
+                }
+            }else if(route==null && !BuildConfig.BTT_STAGE_PREVIEW && intent.getBooleanExtra("openWorld",false)&&x in 0f..999f&&y in 0f..999f){
+                // Older isolated practice routes only; never use unscoped coordinates for a staging account.
+                sectorChoice=SectorRequest(x.toInt()/32,y.toInt()/32);worldPose=WorldCameraPose(x,y,2f);worldLandSelection=true
+            }
         }
         kingdomSection = savedInstanceState?.getInt("kingdomSection")?.coerceIn(0,6) ?: when (section) {
             PreviewCityRoute.Section.PROVINCES -> 3
@@ -168,7 +189,8 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         mailSection = savedInstanceState?.getInt("mailSection")?.coerceIn(0, 2) ?: if (section == PreviewCityRoute.Section.MAIL) 1 else 0
         workSection = savedInstanceState?.getInt("workSection")?.coerceIn(0, 7) ?: when (section) {
-            PreviewCityRoute.Section.ARMY, PreviewCityRoute.Section.FORMATIONS, PreviewCityRoute.Section.HEROES, PreviewCityRoute.Section.EQUIPMENT, PreviewCityRoute.Section.PERSONNEL, PreviewCityRoute.Section.COMMAND_REPORTS -> 3
+            PreviewCityRoute.Section.ARMY, PreviewCityRoute.Section.FORMATIONS, PreviewCityRoute.Section.HEROES, PreviewCityRoute.Section.EQUIPMENT, PreviewCityRoute.Section.PERSONNEL, PreviewCityRoute.Section.COMMAND_REPORTS, PreviewCityRoute.Section.CITY_MARCHES, PreviewCityRoute.Section.RALLIES, PreviewCityRoute.Section.JOURNEYS, PreviewCityRoute.Section.TRIALS -> 3
+            PreviewCityRoute.Section.OPERATIONS -> 5
             PreviewCityRoute.Section.FRONTIER -> 7
             else -> 0
         }
@@ -178,6 +200,10 @@ class SharedAllianceActivity : AppCompatActivity() {
             PreviewCityRoute.Section.EQUIPMENT -> 2
             PreviewCityRoute.Section.PERSONNEL -> 0
             PreviewCityRoute.Section.COMMAND_REPORTS -> 9
+            PreviewCityRoute.Section.CITY_MARCHES -> 6
+            PreviewCityRoute.Section.RALLIES -> 7
+            PreviewCityRoute.Section.JOURNEYS -> 4
+            PreviewCityRoute.Section.TRIALS -> 5
             else -> 8
         }
         armySlot=savedInstanceState?.getInt("armySlot",1)?.coerceIn(1,3) ?: 1
@@ -202,7 +228,25 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(tab==6 && worldExpanded && !busy){worldExpanded=false;render();return}
         super.onBackPressed()
     }
-    override fun onSaveInstanceState(outState: Bundle) { outState.putString("slot", slot); outState.putBoolean("externalEmulator", externalEmulator); outState.putInt("tab", tab); outState.putBoolean("worldExpanded",worldExpanded); outState.putInt("mailSection", mailSection); outState.putInt("workSection", workSection); outState.putInt("armySection", armySection); outState.putInt("armySlot",armySlot);outState.putInt("armyHero",armyHero); outState.putInt("charterSection",charterSection); outState.putInt("kingdomSection",kingdomSection); outState.putString("greetedTerm",greetedTerm); outState.putBoolean("provinceSeatMode",provinceSeatMode);outState.putInt("provinceRegion",provinceRegion ?: -1);outState.putLong("seatAwardWeek",seatAwardWeek ?: -1L); super.onSaveInstanceState(outState) }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("slot",slot);outState.putBoolean("externalEmulator",externalEmulator);outState.putInt("tab",tab)
+        outState.putBoolean("worldExpanded",worldExpanded)
+        val savedRealm=sectorIntentRealm ?: profile?.state?.optJSONObject("home")?.optString("realm")
+        val pose=worldPose
+        if(savedRealm!=null && pose!=null){
+            outState.putString("sectorRealm",savedRealm)
+            outState.putFloat("sectorX",pose.x);outState.putFloat("sectorY",pose.y);outState.putFloat("sectorZoom",pose.zoom)
+            val selected=sectorChoice ?: world?.request
+            outState.putInt("sectorChunkX",selected?.cx ?: pose.x.toInt()/32)
+            outState.putInt("sectorChunkY",selected?.cy ?: pose.y.toInt()/32)
+            outState.putBoolean("sectorLand",worldLandSelection);outState.putBoolean("sectorBorders",worldProvinceBorders)
+        }
+        outState.putInt("mailSection",mailSection);outState.putInt("workSection",workSection);outState.putInt("armySection",armySection)
+        outState.putInt("armySlot",armySlot);outState.putInt("armyHero",armyHero);outState.putInt("charterSection",charterSection);outState.putInt("kingdomSection",kingdomSection)
+        outState.putString("greetedTerm",greetedTerm);outState.putBoolean("provinceSeatMode",provinceSeatMode);outState.putInt("provinceRegion",provinceRegion ?: -1)
+        outState.putLong("seatAwardWeek",seatAwardWeek ?: -1L)
+        super.onSaveInstanceState(outState)
+    }
     override fun onResume() { super.onResume(); chamberResumed=true; main.removeCallbacks(tick); main.post(tick) }
     override fun onPause() { chamberResumed=false; stopTrafficTracking?.invoke(); main.removeCallbacks(tick); super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) EdgeToEdgeImmersive.apply(this) }
@@ -220,7 +264,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         existing.openProfile()
         return existing
     }
-    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection in 0..3,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5,provinceSeatMode,seatAwardWeek,tab==8&&charterSection==5,diplomacyPartner,exchangePartner,tab==4 && workSection==3 && armySection==7,tab==5)
+    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection in 0..3,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5,provinceSeatMode,seatAwardWeek,tab==8&&charterSection==5,diplomacyPartner,exchangePartner,tab==4 && workSection==3 && armySection==7,tab==5,sectorIntentRealm ?: profile?.state?.optJSONObject("home")?.optString("realm"))
     private fun capture(g: EmulatorStrategyGateway, request: Fetch): ViewData {
         val synced = g.sync()
         val snap = if(synced.state.optJSONObject("home")==null)g.joinWorld() else synced
@@ -229,7 +273,8 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (dash.getLong("playerRevision") != snap.revision || dash.getString("realm") != home?.getString("realm"))
             throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
         val sector = if(request.world && home != null) {
-            val selected = request.sector ?: SectorRequest(home.getInt("x") / 32, home.getInt("y") / 32)
+            val selected = request.sector?.takeIf{request.sectorRealm==null || request.sectorRealm==home.getString("realm")}
+                ?: SectorRequest(home.getInt("x") / 32, home.getInt("y") / 32)
             SharedSectorSnapshot(g.sector(selected.cx, selected.cy, selected.after)).also {
                 if(it.revision != snap.revision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
                 check(it.home.x==home.getInt("x").toFloat() && it.home.y==home.getInt("y").toFloat() && it.json.getString("realm")==home.getString("realm"))
@@ -277,6 +322,13 @@ class SharedAllianceActivity : AppCompatActivity() {
     private fun accept(v: ViewData) {
         val previousHome=profile?.state?.optJSONObject("home")
         val nextHome=v.snapshot.state.optJSONObject("home")
+        if(sectorIntentRealm!=null && v.sector!=null){
+            if(sectorIntentRealm!=nextHome?.optString("realm")){
+                // A migration between scenes invalidates the historical map request.
+                sectorChoice=null;worldPose=null;sectorPages.clear();worldLandSelection=false
+            }
+            sectorIntentRealm=null
+        }
         if(previousHome!=null && previousHome.toString()!=nextHome?.toString()){
             sectorChoice=null; worldPose=null; sectorPages.clear(); provinceRegion=null; provinceSeatMode=false; seatAwardWeek=null; frontierRegion=null; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); cursor=null; previousPages.clear(); greetedTerm=null; diplomacyPartner=null; exchangePartner=null
         }
@@ -457,7 +509,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     if (live) {
                         slot = next; mailSection=0;mailPage=0;mailFilter=0;mailMilitaryOnly=false;mailSelectedRef=null;commandReportFilter=0;commandReportPage=0;compensationHistoryPage=0;diplomacyPartner=null; exchangePartner=null; greetedTerm=null; tab = 0; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; exchangeSection=0; exchangePage=0; exchangeFilter=0; prefix = ""; cursor = null; previousPages.clear(); data = null
                         profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null;compensationData=null
-                        sectorChoice = null; worldPose = null; worldLandSelection=false; sectorPages.clear(); kingdomSection = 0; occasionSection=0; workSection = 0; armySection=8; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false;provinceSeatMode=false;seatAwardWeek=null; showTripHistory = false
+                        sectorChoice = null; worldPose = null; sectorIntentRealm=null; worldLandSelection=false; sectorPages.clear(); kingdomSection = 0; occasionSection=0; workSection = 0; armySection=8; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false;provinceSeatMode=false;seatAwardWeek=null; showTripHistory = false
                         pending = false; busy = false; refresh()
                     }
                 }
@@ -2901,7 +2953,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private fun coordinateText(x: Int, y: Int) = "X: $x • Y: $y"
     private fun goSector(cx: Int, cy: Int, focus: WorldCameraPose? = null) {
         if(cx !in 0..31 || cy !in 0..31 || busy) return
-        sectorChoice = SectorRequest(cx,cy); sectorPages.clear(); worldPose=focus; refresh()
+        sectorChoice = SectorRequest(cx,cy); sectorIntentRealm=null; sectorPages.clear(); worldPose=focus; refresh()
     }
     private fun locate(point: WorldPoint) {
         val x=point.x.coerceIn(0f,999f); val y=point.y.coerceIn(0f,999f)
