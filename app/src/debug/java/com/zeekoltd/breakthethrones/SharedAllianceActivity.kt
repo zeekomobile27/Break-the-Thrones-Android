@@ -1603,6 +1603,8 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(pager,t("التالي","Next"),page.index+1<page.total){commandReportPage++;render()}
     }
     private fun rallyReason(code:String)=when(code) {
+        "RALLY_SAME_CORPS" -> t("اختر فيلقًا مختلفًا","Select another corps")
+        "RALLY_MEMBERSHIP_CHANGED" -> t("تغيّرت العضوية، حدّث المجلس","Membership changed, refresh")
         "RALLY_NOT_MEMBER","RALLY_STAFF_REQUIRED" -> t("يتطلب عضوية التحالف وصلاحية القيادة لفتح الحشد أو إطلاقه","Alliance membership and command permission required")
         "RALLY_ACTIVE","RALLY_PARTY_BUSY" -> t("هناك حشد أو مسير قائم","An active rally or march exists")
         "RALLY_CAPACITY" -> t("بلغ الحشد حد الفيالق أو الجنود","Rally corps or troop capacity reached")
@@ -1637,6 +1639,155 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
         }
     }
+    private fun dispatchReason(code:String)=when {
+        code.startsWith("RALLY_")->rallyReason(code)
+        code.startsWith("MARCH_")->marchReason(code)
+        code.startsWith("SUPPORT_")->supportReason(code)
+        else->forceBlock(code)
+    }
+
+    /** One timer per visible panel. No periodic server reads or automatic orders. */
+    private fun countdownWhileAttached(view:View,update:()->Boolean){
+        val tick=object:Runnable{
+            override fun run(){
+                if(!view.isAttachedToWindow || !live)return
+                if(update())view.postDelayed(this,1000L)
+            }
+        }
+        view.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener{
+            override fun onViewAttachedToWindow(v:View){v.removeCallbacks(tick);tick.run()}
+            override fun onViewDetachedFromWindow(v:View){v.removeCallbacks(tick)}
+        })
+        if(view.isAttachedToWindow)tick.run()
+    }
+
+    private fun rallyLaunchControl(parent:LinearLayout,r:JSONObject,plan:JSONObject,launch:()->Unit){
+        val earliest=plan.getLong("launchAtMs")
+        val end=r.getLong("expiresAtMs")
+        val missing=plan.getInt("missing")
+        val control=label("",14f,true).apply{minHeight=dp(48);background=bg(true);isEnabled=false}
+        parent.addView(control,LinearLayout.LayoutParams(-1,-2))
+        control.setOnClickListener{
+            if(live && !pending && !busy && assemblyReady(serverNow(),earliest,end,missing))launch()
+        }
+        countdownWhileAttached(control){
+            val now=serverNow()
+            control.isEnabled=!busy && !pending && assemblyReady(now,earliest,end,missing)
+            control.alpha=if(control.isEnabled)1f else .65f
+            control.text=when{
+                now>=end->t("انتهى التجميع، حدّث المجلس","Assembly ended, refresh")
+                missing>0->t("فيالق مطلوبة للإطلاق","Corps needed to launch")+" "+missing
+                now<earliest->t("يتاح الإطلاق بعد","Launch available in")+" "+duration(earliest-now)
+                else->t("إطلاق الحشد","Launch rally")+" • "+t("وصول متوقع","Estimated arrival")+" "+utc(now+plan.getLong("durationMs"))
+            }
+            now<end
+        }
+    }
+
+    private fun compareDispatch(title:String,source:JSONObject,key:String,action:(Int)->JSONObject){
+        val snapshot=profile ?: return
+        if(pending||busy||!live)return
+        if(snapshot.revision!=source.optLong("playerRevision",-1)){refresh();return}
+        val assembly=source.optJSONObject("rally")
+        val cutoff=assembly?.optLong("expiresAtMs")
+        val options=objects(source,key)
+        if(options.isEmpty())return
+        val corps=objects(snapshot.derived.optJSONObject("military"),"formations").associateBy{it.getInt("slot")}
+        val rows=options.map{q->
+            val cost=q.getJSONObject("cost")
+            val battle=if(key=="reinforcementOptions")q.optJSONObject("battle") else null
+            DispatchChoice(q.getInt("slot"),q.getLong("score"),q.optLong("groupMs",q.getLong("durationMs")),
+                cost.getLong("wheat"),cost.getLong("iron"),cost.getLong("gold"),q.getBoolean("eligible"),
+                battle?.getLong("endsAtMs"),cutoff)
+        }
+        val base=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(10),dp(6),dp(10),dp(8))}
+        val tabs=row(base)
+        val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val scroll=ScrollView(this).apply{addView(content)}
+        base.addView(scroll,LinearLayout.LayoutParams(-1,-2))
+        val dialog=AlertDialog.Builder(this).setTitle(title).setView(base)
+            .setNegativeButton(t("إغلاق","Close"),null).create()
+        val peak=rows.maxOf{it.score}.coerceAtLeast(1)
+        val support=key=="reinforcementOptions" || key=="stationOptions"
+        fun show(order:DispatchOrder){
+            content.removeAllViews()
+            tabs.removeAllViews()
+            for(mode in DispatchOrder.entries){
+                val text=when(mode){
+                    DispatchOrder.POWER->t("الأقوى","Power")
+                    DispatchOrder.SPEED->t("الأسرع","Speed")
+                    DispatchOrder.SUPPLY->t("أقل مؤونة","Supply")
+                }
+                button(tabs,text,selected=order==mode){show(mode)}
+            }
+            if(order==DispatchOrder.SUPPLY)line(content,t("حسب القمح ثم الحديد ثم الذهب","By wheat, then iron, then gold"))
+            if(key=="swapOptions")line(content,t("تدفع فرق زيادة القوات فقط. تقليل العدد لا يعيد المؤونة ولا يمدّد التجميع.","Only increases cost extra. Reducing troops gives no refund or extra time."))
+            if(key=="rallyOptions")line(content,t("مدة المسير بعد الإطلاق تتغير بانضمام فيالق أخرى.","Travel after launch can change as others join."))
+            for(choice in sortedChoices(rows,order,serverNow())){
+                val slot=choice.slot
+                val q=options.single{it.getInt("slot")==slot}
+                val box=card(content,t("الفيلق","Corps")+" "+slot,R.drawable.btt_art_legion,
+                    heroTitle(q.getInt("hero"))+" • "+t("الجنود","Troops")+" "+q.getInt("count"))
+                val formation=corps[slot]
+                if(formation!=null && formation.getInt("count")==q.getInt("count") && q.getInt("count")>0){
+                    val ranks=ArmyRanks.fromUnits(objects(formation,"units").associate{it.getString("key") to it.getLong("count")})
+                    armyPreview(box).invoke(ranks)
+                    line(box,rankSummary(ranks))
+                }
+                line(box,(if(support)t("مساهمة الدفاع","Defense contribution") else t("تقييم الهجوم","Attack score"))+" "+choice.score,true)
+                meter(box,choice.score,peak)
+                if(q.getInt("count")>0){
+                    line(box,t("مدة المسير","Travel time")+" "+duration(q.getLong("durationMs")))
+                    if(q.has("groupMs")){
+                        line(box,t("مدة الحشد بعد الإطلاق","Group travel after launch")+" "+duration(choice.durationMs))
+                        val previous=assembly?.optJSONObject("assembly")?.optLong("durationMs")
+                        if(previous!=null && previous!=choice.durationMs){
+                            line(box,(if(choice.durationMs>previous)t("تأخير المجموعة","Group delayed by") else t("توفير للمجموعة","Group faster by"))+" "+duration(kotlin.math.abs(choice.durationMs-previous)))
+                        }
+                        val free=q.getLong("roomAfter")
+                        line(box,(if(free>=0)t("أماكن متبقية","Free troop capacity") else t("فائض عن السعة","Over capacity"))+" "+kotlin.math.abs(free))
+                    }
+                }
+                line(box,amounts(q.getJSONObject("cost")))
+                if(!choice.eligible)line(box,blockers(q,"blockers").map{dispatchReason(it)}.distinct().joinToString(" • "))
+                else {
+                    val margin=label("",13f,true)
+                    box.addView(margin)
+                    button(box,t("معاينة الأمر","Preview order")){
+                        if(profile?.revision!=snapshot.revision || !choice.ready(serverNow())){
+                            dialog.dismiss();refresh()
+                        }else if(!busy && !pending){
+                            dialog.dismiss()
+                            quote(action(slot),title)
+                        }
+                    }
+                    val send=box.getChildAt(box.childCount-1)
+                    fun status():Boolean {
+                        val now=serverNow()
+                        val slack=choice.slack(now)
+                        val ready=choice.ready(now)
+                        send.isEnabled=ready
+                        send.alpha=if(ready)1f else .5f
+                        margin.text=when{
+                            !ready->t("انتهت مهلة الإرسال، حدّث البيانات","Dispatch window closed, refresh")
+                            slack!=null->t("مهلة الإرسال قبل فوات الدفاع","Time left to send in time")+" "+duration(slack)
+                            choice.assemblyEndMs!=null->t("باقي التجميع","Assembly left")+" "+duration(choice.assemblyEndMs-now)
+                            else->t("وصول تقديري عند الإرسال الآن","Estimated arrival if sent now")+" "+utc(now+choice.durationMs)
+                        }
+                        if(key=="rallyOptions")margin.visibility=View.GONE
+                        return ready && key!="rallyOptions"
+                    }
+                    status()
+                    countdownWhileAttached(margin){status()}
+                }
+            }
+            scroll.scrollTo(0,0)
+        }
+        show(DispatchOrder.POWER)
+        dialog.show()
+        dialog.window?.setLayout(-1,(resources.displayMetrics.heightPixels*.88f).toInt())
+    }
+
     private fun rallyBoard(snap:StrategySnapshot) {
         val head=card(body,t("قيادة الحشود","Rally command"),R.drawable.btt_art_legion)
         if (!BuildConfig.BTT_STAGE_PREVIEW && !externalEmulator) line(head, t("تدريب محلي بالقواعد نفسها؛ لا يُنقل إلى السيرفر الحقيقي.", "Local practice uses the same rules; progress is not transferred to the live server."))
@@ -1676,8 +1827,25 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }
             }
             if (phase=="ASSEMBLY" && serverNow()<deadline) {
+                val schedule=r.optJSONObject("assembly")
+                if(schedule!=null){
+                    line(c,t("سعة الجنود المتبقية","Remaining troop capacity")+" "+schedule.getInt("freeUnits")+" • "+t("خانات الفيالق","Free corps slots")+" "+schedule.getInt("freeMembers"))
+                    line(c,t("مدة المسير الجماعي","Group travel time")+" "+duration(schedule.getLong("durationMs")))
+                    if(!r.optBoolean("captainMe") && schedule.getInt("missing")>0)line(c,t("فيالق مطلوبة","Corps needed")+" "+schedule.getInt("missing"))
+                }
+                if(r.optBoolean("mine") && objects(response,"swapOptions").isNotEmpty()){
+                    button(c,t("تبديل فيلقي قبل الانطلاق","Change my corps before launch")){
+                        compareDispatch(t("تبديل الفيلق","Change corps"),response,"swapOptions"){slot->action("SWAP_RALLY_CORPS").put("slot",slot)}
+                    }
+                }
+                if(!r.optBoolean("mine") && objects(response,"joinOptions").isNotEmpty()){
+                    button(c,t("مقارنة الفيالق للانضمام","Compare joining corps")){
+                        compareDispatch(t("الانضمام للحشد","Join rally"),response,"joinOptions"){slot->action("JOIN_RALLY").put("slot",slot)}
+                    }
+                }
                 if (r.optBoolean("captainMe")) {
-                    button(c,t("إطلاق الحشد","Launch rally"),r.optBoolean("canLaunch")){quote(action("LAUNCH_RALLY"),t("إطلاق الحشد","Launch rally"))}
+                    if(schedule!=null)rallyLaunchControl(c,r,schedule){quote(action("LAUNCH_RALLY"),t("إطلاق الحشد","Launch rally"))}
+                    else button(c,t("إطلاق الحشد","Launch rally"),r.optBoolean("canLaunch")){quote(action("LAUNCH_RALLY"),t("إطلاق الحشد","Launch rally"))}
                     button(c,t("إلغاء الحشد","Cancel rally")){quote(action("CANCEL_RALLY"),t("إلغاء الحشد","Cancel rally"))}
                 } else if (r.optBoolean("mine")) button(c,t("سحب الفيلق","Withdraw corps")){quote(action("LEAVE_RALLY"),t("مغادرة الحشد","Leave rally"))}
                 else for (q in objects(response,"joinOptions")) {
@@ -2871,6 +3039,19 @@ class SharedAllianceActivity : AppCompatActivity() {
             val job = q.optJSONObject("job")
             val time = if (job != null) "\n" + t("المدة بالثواني", "Duration in seconds") + ": " + ((job.getLong("endsAtMs") - job.getLong("startsAtMs")) / 1000L) else ""
             val field=q.optJSONObject("fieldAction")
+            val rallyDetail=field?.optJSONObject("rally")?.let{group->
+                val swap=field.optJSONObject("swap")
+                val plan=group.optJSONObject("assembly")
+                val change=if(swap==null)"" else "\n"+t("استبدال الفيلق","Replace corps")+" "+swap.getInt("previousSlot")+" "+t("بالفيلق","with corps")+" "+swap.getInt("slot")+
+                    "\n"+t("قواتي السابقة","Previous troops")+" "+swap.getInt("previousCount")+" • "+t("الجديدة","New troops")+" "+swap.getInt("count")
+                val timing=when {
+                    plan!=null->"\n"+t("مدة المسير بعد الإطلاق","Travel after launch")+" "+duration(plan.getLong("durationMs"))+
+                        "\n"+t("سعة متبقية","Free capacity")+" "+plan.getInt("freeUnits")
+                    group.optString("phase")=="MARCHING"->"\n"+t("موعد الوصول","Arrival")+" "+utc(group.getLong("arriveAtMs"))
+                    else->""
+                }
+                change+"\n"+t("إجمالي قوات الحشد","Rally troops")+" "+group.getInt("units")+" • "+t("التقييم","Score")+" "+group.getLong("score")+timing
+            } ?: ""
             val contestDetail=field?.optJSONObject("contest")?.let{c->
                 if(action.optString("type")=="RESOLVE_LAND_CONTEST")"\n"+t("الفائز المتوقع وفق النتيجة المغلقة","Winner from the closed result")+" • "+c.optString("winner")
                 else "\n"+t("ينتهي الحجز","Reservation ends")+" • "+utc(c.getLong("endsAtMs"))+"\n"+t("تُحجز الوحدات حتى نهاية المدة وتعود كاملة. لا تُسترد تكاليف المشاركة.","Units are reserved until the deadline and return intact. Participation costs are not refunded.")
@@ -2945,7 +3126,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }+"\n"+t("المعسكر بعد الحجز","Camp after reservation")+" "+(after.getLong("occupied")+after.getLong("reserved"))+"/"+after.getLong("capacity")+
                     "\n"+t("ستبدأ العمليات معًا؛ لكل عملية موعد إتمام مستقل.","All orders start together, each with its own deadline.")
             }else ""
-            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
+            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + rallyDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
                 if (g.snapshot()?.revision != quotedRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
                 g.execute(JSONObject(actionJson))
             } }
@@ -3912,6 +4093,20 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (kind=="CASTLE"&&!tile.optBoolean("isHome")){
             val target=tile.optJSONObject("cityTarget")
             if (target!=null) rows.add((t("معلومات القلعة","City information")+" • "+target.getInt("castle")) to {info(t("مستوى القلعة","Castle level")+" "+target.getInt("castle")+(if (target.isNull("alliance")) "" else "\n"+t("التحالف","Alliance")+" "+target.getString("alliance")))})
+            if(target!=null){
+                fun compare(key:String,type:String,title:String){
+                    if(objects(tile,key).isEmpty())return
+                    rows.add(title to {
+                        compareDispatch(title,tile,key){slot->
+                            forceAction(type,"x" to x,"y" to y,"slot" to slot,"targetToken" to target.getString("token"))
+                        }
+                    })
+                }
+                compare("reinforcementOptions","SEND_REINFORCEMENT",t("مقارنة فيالق التعزيز","Compare reinforcements"))
+                compare("stationOptions","STATION_REINFORCEMENT",t("مقارنة فيالق التمركز","Compare stationed reserves"))
+                compare("rallyOptions","OPEN_RALLY",t("مقارنة فيالق الحشد","Compare rally corps"))
+                compare("attackOptions","START_CITY_MARCH",t("مقارنة فيالق الهجوم","Compare attack corps"))
+            }
             if (target!=null) for (q in objects(tile,"reinforcementOptions")) {
                 val slot=q.getInt("slot")
                 option(t("تعزيز الحليف بالفيلق","Reinforce ally with corps")+" "+slot+" • "+duration(q.getLong("durationMs"))+" • "+amounts(q.optJSONObject("cost")),q.optBoolean("eligible"),blockers(q,"blockers")){
