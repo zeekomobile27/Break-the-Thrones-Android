@@ -1,0 +1,88 @@
+// Original weekly fictional occupation league. Canonical, bounded realm ledger; no client scores.
+import type {State} from './engine';
+import {palaceEndOf} from './palace';
+import {palaceWindow} from './realm';
+import {formationCapacity,formationSummary,getFormation} from './formations';
+import {corpsTerms} from './warProperties';
+import {marchDuration,marchSlotBusy} from './cityMarch';
+import {validTag,validId} from './alliance';
+import {validKingdom} from './kingdoms';
+import {validCoord} from './world';
+export const SIEGE_POINT={x:500,y:500} as const;
+export const SIEGE_RULES={castle:10,minUnits:100,minMembers:2,teamLimit:5,roundLimit:100} as const;
+export type SiegeDuty={id:string;realm:string;weekId:number;tag:string;slot:number;hero:number;units:Record<string,number>;attack:number;defense:number;speed:number;startedAtMs:number;arrivesAtMs:number;endsAtMs:number;returnAtMs:number};
+type Entry=Omit<SiegeDuty,'units'|'realm'|'weekId'|'endsAtMs'> & {count:number};
+type Standing={tag:string;joined:number;arrived:number;attack:number;defense:number;controlMs:number};
+type ControlChange={atMs:number;from:string|null;to:string;attack:number;opposingDefense:number};
+type Result={holder:string|null;winner:string|null;competitive:boolean;ranking:Standing[];changes:ControlChange[]};
+export type SiegeRound={weekId:number;revision:number;entries:Record<string,Entry>;result?:Result};
+const int=(x:unknown,min=0,max=Number.MAX_SAFE_INTEGER):x is number=>Number.isSafeInteger(x)&&Number(x)>=min&&Number(x)<=max;
+const obj=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x);
+const exact=(x:unknown,keys:string[])=>obj(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
+const idOk=(x:unknown)=>typeof x==='string'&&/^[A-Za-z0-9_-]{16,80}$/.test(x)&&!/^__.*__$/.test(x);
+const count=(u:Record<string,number>)=>Object.values(u).reduce((a,b)=>a+b,0);
+const fail=():never=>{throw Error('PALACE_SIEGE_INTEGRITY');};
+const tagOrder=(a:string,b:string)=>a<b?-1:a>b?1:0;
+const timeKeys=['startedAtMs','arrivesAtMs','returnAtMs'];
+function validEntry(e:Entry,week:number){
+ const end=palaceEndOf(week);
+ return exact(e,['id','tag','slot','hero','attack','defense','speed','count',...timeKeys])&&idOk(e.id)&&validTag(e.tag)&&int(e.slot,1,3)&&int(e.hero,1,10)&&int(e.attack,1,1e12)&&int(e.defense,1,1e12)&&int(e.speed,1,1000)&&int(e.count,SIEGE_RULES.minUnits,300000)&&int(e.startedAtMs,end-14400000,end-1)&&int(e.arrivesAtMs,e.startedAtMs+1,end-1)&&e.returnAtMs===end+e.arrivesAtMs-e.startedAtMs;
+}
+export function siegeResult(r:SiegeRound,now:number):Result{
+ const end=palaceEndOf(r.weekId),cut=Math.min(now,end),entries=Object.values(r.entries),rows=new Map<string,Standing>();
+ for(const e of entries){if(!rows.has(e.tag))rows.set(e.tag,{tag:e.tag,joined:0,arrived:0,attack:0,defense:0,controlMs:0});rows.get(e.tag)!.joined++;}
+ const arrivals=entries.filter(e=>e.arrivesAtMs<=cut).sort((a,b)=>a.arrivesAtMs-b.arrivesAtMs);
+ const changes:ControlChange[]=[];let holder:string|null=null,previous=cut;
+ for(let i=0;i<arrivals.length;){
+  const at=arrivals[i].arrivesAtMs;if(holder)rows.get(holder)!.controlMs+=at-previous;
+  const arriving=new Set<string>();
+  do{const e=arrivals[i++],row=rows.get(e.tag)!;arriving.add(e.tag);row.arrived++;row.attack+=e.attack;row.defense+=e.defense;}while(i<arrivals.length&&arrivals[i].arrivesAtMs===at);
+  const challengers=[...rows.values()].filter(row=>row.arrived>=SIEGE_RULES.minMembers&&row.tag!==holder&&arriving.has(row.tag)).sort((a,b)=>b.attack-a.attack||tagOrder(a.tag,b.tag));
+  const opposingDefense=holder?rows.get(holder)!.defense:0;
+  if(challengers.length&&(!holder||challengers[0].attack>opposingDefense)){changes.push({atMs:at,from:holder,to:challengers[0].tag,attack:challengers[0].attack,opposingDefense});holder=challengers[0].tag;}
+  previous=at;
+ }
+ if(holder)rows.get(holder)!.controlMs+=cut-previous;
+ const ranking=[...rows.values()].sort((a,b)=>b.controlMs-a.controlMs||Number(b.tag===holder)-Number(a.tag===holder)||tagOrder(a.tag,b.tag));
+ const competitive=ranking.filter(r=>r.arrived>=SIEGE_RULES.minMembers).length>=2;
+ return {holder,winner:now>=end&&competitive?ranking[0]?.tag??null:null,competitive,ranking,changes};
+}
+export function readSiege(raw:unknown,week:number):SiegeRound{
+ if(raw===undefined)return {weekId:week,revision:0,entries:{}};
+ const r=raw as SiegeRound;
+ if(!exact(r,['weekId','revision','entries',...(r?.result!==undefined?['result']:[])])||r.weekId!==week||!int(week)||!obj(r.entries)||!int(r.revision,0,SIEGE_RULES.roundLimit)||Object.keys(r.entries).length!==r.revision)return fail();
+ const teams=new Map<string,number>(),ids=new Set<string>();
+ for(const [id,e] of Object.entries(r.entries)){if(!validId(id)||!validEntry(e,week)||ids.has(e.id))return fail();ids.add(e.id);const n=(teams.get(e.tag)??0)+1;if(n>SIEGE_RULES.teamLimit)return fail();teams.set(e.tag,n);}
+ if(r.result!==undefined){const canonical=siegeResult(r,palaceEndOf(week));if(!exact(r.result,['holder','winner','competitive','ranking','changes'])||r.result.holder!==canonical.holder||r.result.winner!==canonical.winner||r.result.competitive!==canonical.competitive||!Array.isArray(r.result.ranking)||r.result.ranking.length!==canonical.ranking.length||r.result.ranking.some((v,i)=>!exact(v,Object.keys(canonical.ranking[i]))||Object.entries(canonical.ranking[i]).some(([k,n])=>v[k as keyof Standing]!==n))||!Array.isArray(r.result.changes)||r.result.changes.length!==canonical.changes.length||r.result.changes.some((v,i)=>!exact(v,Object.keys(canonical.changes[i]))||Object.entries(canonical.changes[i]).some(([k,n])=>v[k as keyof ControlChange]!==n)))return fail();}
+ return r;
+}
+export function siegeQuote(s:State,r:SiegeRound,tag:string|null,actor:string,slot:number,level:number,now:number){
+ const window=palaceWindow(now,level),f=formationSummary(s,slot),terms=corpsTerms(s,slot,now),travelMs=s.home&&terms.speed?marchDuration(s.home,SIEGE_POINT,terms.speed):0;
+ const arrivesAtMs=now+travelMs,returnAtMs=window.endAtMs+travelMs,cost={wheat:100+2*f.count,iron:50+Math.ceil(f.count/2),gold:30},blockers:string[]=[];
+ if(window.phase!=='OPEN'||r.result||r.weekId!==window.weekId)blockers.push('PALACE_SIEGE_NOT_OPEN');
+ if(!s.home||!tag)blockers.push('PALACE_SIEGE_MEMBERSHIP_REQUIRED');
+ if(s.buildings.CASTLE<SIEGE_RULES.castle)blockers.push('PALACE_SIEGE_CASTLE_REQUIRED');
+ if(s.palaceDuty||r.entries[actor])blockers.push('PALACE_SIEGE_ALREADY_JOINED');
+ if(r.revision>=SIEGE_RULES.roundLimit||Object.values(r.entries).filter(e=>e.tag===tag).length>=SIEGE_RULES.teamLimit)blockers.push('PALACE_SIEGE_CAPACITY');
+ if(!f.ready||!f.hero||f.count<SIEGE_RULES.minUnits)blockers.push('FORMATION_NOT_READY');
+ if(marchSlotBusy(s,slot,f.hero))blockers.push('FORMATION_OR_HERO_AWAY');
+ if(!travelMs||arrivesAtMs>=window.endAtMs)blockers.push('PALACE_SIEGE_TOO_LATE');
+ if(s.resources.wheat<cost.wheat||s.resources.iron<cost.iron||s.resources.gold<cost.gold)blockers.push('INSUFFICIENT_RESOURCES');
+ return {slot,hero:f.hero,count:f.count,units:f.units,attack:terms.attackScore,defense:terms.fieldDefenseScore,speed:terms.speed,travelMs,arrivesAtMs,returnAtMs,cost,eligible:!blockers.length,blockers};
+}
+export function siegeEntry(d:SiegeDuty):Entry{const {realm,weekId,endsAtMs,units,...rest}=d;return {...rest,count:count(units)};}
+export function joinSiege(s:State,r:SiegeRound,tag:string,actor:string,slot:number,level:number,id:string,now:number){
+ const q=siegeQuote(s,r,tag,actor,slot,level,now);if(!q.eligible)throw Error(q.blockers[0]);
+ const units=structuredClone(getFormation(s,slot).units);
+ for(const [k,n] of Object.entries(units))s.troops[k].available-=n;
+ for(const k of ['wheat','iron','gold'] as const)s.resources[k]-=q.cost[k];
+ const d:SiegeDuty={id,realm:s.home!.realm,weekId:r.weekId,tag,slot,hero:q.hero,units,attack:q.attack,defense:q.defense,speed:q.speed,startedAtMs:now,arrivesAtMs:q.arrivesAtMs,endsAtMs:palaceEndOf(r.weekId),returnAtMs:q.returnAtMs};
+ s.palaceDuty=d;
+ const round=readSiege({...r,revision:r.revision+1,entries:{...r.entries,[actor]:siegeEntry(d)}},r.weekId);
+ return {round,duty:d,quote:q};
+}
+export function releaseSiege(s:State,now:number){const d=s.palaceDuty;if(!d||now<d.returnAtMs)return false;for(const [k,n] of Object.entries(d.units))s.troops[k].available+=n;delete s.palaceDuty;return true;}
+export function checkSiegeDuty(s:State){
+ const d=s.palaceDuty;if(d===undefined)return;
+ if(!exact(d,['id','realm','weekId','tag','slot','hero','units','attack','defense','speed','startedAtMs','arrivesAtMs','endsAtMs','returnAtMs'])||!validKingdom(d.realm)||!s.home||d.realm!==s.home.realm||!validCoord(s.home.x)||!validCoord(s.home.y)||!int(d.weekId)||d.endsAtMs!==palaceEndOf(d.weekId)||!obj(d.units)||!Object.keys(d.units).length||Object.entries(d.units).some(([k,n])=>!/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k)||!int(n,1,10000)||!s.troops[k])||!validEntry(siegeEntry(d),d.weekId)||!s.heroes[String(d.hero)]?.unlocked||count(d.units)>formationCapacity(s)||s.buildings.CASTLE<SIEGE_RULES.castle||d.speed!==corpsTerms(s,d.slot,0,d.units,d.hero).speed||d.arrivesAtMs-d.startedAtMs!==marchDuration(s.home,SIEGE_POINT,d.speed)||marchSlotBusy({...s,palaceDuty:undefined},d.slot,d.hero))return fail();
+}

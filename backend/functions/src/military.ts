@@ -33,7 +33,7 @@ type Ledger={stationed:number;available:number;wounded:number;training:number;he
 const zero=():Ledger=>({stationed:0,available:0,wounded:0,training:0,healing:0,promoting:0,away:0});
 const personnelJobs=new Set<Job['kind']>(['TRAIN','HEAL','HEAL_GROUP','PROMOTE']);
 export function militaryView(s:State,now:number){
- const capacity=camp(s,now),journeys=[...adventureState(s).active,...(trials(s).active?[trials(s).active!]:[]),...(frontier(s).active?[frontier(s).active!]:[]),...(s.wildlife?.active?[s.wildlife.active]:[]),...(s.landDuty?[s.landDuty]:[]),...cityDuties(s),...(s.rallyDuty?[s.rallyDuty]:[]),...(s.supportDuty?[s.supportDuty]:[])],totals=zero();
+ const capacity=camp(s,now),journeys=[...adventureState(s).active,...(trials(s).active?[trials(s).active!]:[]),...(frontier(s).active?[frontier(s).active!]:[]),...(s.wildlife?.active?[s.wildlife.active]:[]),...(s.landDuty?[s.landDuty]:[]),...(s.palaceDuty?[s.palaceDuty]:[]),...cityDuties(s),...(s.rallyDuty?[s.rallyDuty]:[]),...(s.supportDuty?[s.supportDuty]:[])],totals=zero();
  const tiers=types.flatMap(troop=>Array.from({length:10},(_,i)=>{
   const tier=i+1,key=`${troop}:${tier}`,stack=s.troops[key],counts=zero();
   counts.available=stack?.available??0;counts.wounded=stack?.wounded??0;counts.stationed=s.standingGarrison?.units[key]??0;

@@ -12,7 +12,7 @@ import {fieldMissionPhase,fieldMissionView} from './worldFieldMissions';
 import {militaryReportRows} from './militaryReports';
 
 type Units=Record<string,number>;
-export type CommandKind='CITY'|'RALLY'|'SUPPORT'|'GARRISON'|'FRONTIER'|'WILDLIFE'|'CONTEST'|'JOURNEY'|'TRIAL';
+export type CommandKind='CITY'|'RALLY'|'SUPPORT'|'GARRISON'|'FRONTIER'|'WILDLIFE'|'CONTEST'|'PALACE'|'JOURNEY'|'TRIAL';
 export type CommandPhase='OUTBOUND'|'RETURNING'|'ASSEMBLY'|'STATIONED'|'DEFENDING'|'WORKING'|'RESERVED'|'AWAITING';
 type Position={x:number;y:number};
 type Duty={
@@ -66,7 +66,7 @@ export function corpsCommandView(s:State,now:number){
  if(g) duties.push(entry({id:null,kind:'GARRISON',role:'OWN',slot:g.slot,hero:g.hero,units:g.units,startedAtMs:g.assignedAtMs,
   deadlineMs:null,phase:'STATIONED',target:s.home?point(s.home):null,position:s.home?point(s.home):null,region:null}));
  for(const f of fieldMissionView(s)){
-  const source=f.kind==='FRONTIER'?s.frontier!.active!:f.kind==='WILDLIFE'?s.wildlife!.active!:s.landDuty!;
+  const source=f.kind==='FRONTIER'?s.frontier!.active!:f.kind==='WILDLIFE'?s.wildlife!.active!:f.kind==='PALACE'?s.palaceDuty!:s.landDuty!;
   const p=fieldMissionPhase(f,now);
   const motion=f.motion,advance=(anchor:number,end:number,done:number)=>now<=anchor?done:now>=end?1000000:done+Math.floor((1000000-done)*(now-anchor)/(end-anchor));
   const turn=f.workEndsAtMs<f.arrivesAtMs!?position(f.from,f.target,motion?.turnPpm??fraction(f.workEndsAtMs,f.startsAtMs,f.arrivesAtMs!)):f.target;

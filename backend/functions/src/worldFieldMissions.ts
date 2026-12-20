@@ -1,11 +1,12 @@
 // Private presentation of the requesting player's existing duties. No new reservations,
 // settlement, movement authority, storage, or publication to other players.
+import {SIEGE_POINT} from './palaceSiege';
 import type {State} from './engine';
 import type {Point} from './world';
 import {automaticWild,wildTimeline,wildMotion} from './wildlife';
 import {WILD_LEVELS} from './wildlifeMap';
 
-export type FieldKind='FRONTIER'|'WILDLIFE'|'CONTEST';
+export type FieldKind='FRONTIER'|'WILDLIFE'|'CONTEST'|'PALACE';
 export type FieldPhase='OUTBOUND'|'WORKING'|'RETURNING'|'RESERVED'|'AWAITING'|'EXPIRED';
 export type FieldMotion={outboundAnchorMs:number;outboundProgressPpm:number;returnAnchorMs:number;returnProgressPpm:number;turnPpm:number};
 export type FieldMission={
@@ -49,6 +50,8 @@ export function fieldMissionView(s:State):FieldMission[]{
    startsAtMs:w.startedAtMs,arrivesAtMs:time.arrival,workEndsAtMs:time.workEnd,returnAtMs:time.returnAt,
    visibleUntilMs:automaticWild(w.autoVersion)?w.readyAtMs:w.expiresAtMs,...(motion?{motion}:{})});
  }
+ const p=s.palaceDuty;
+ if(p&&p.realm===home.realm)rows.push({id:p.id,kind:'PALACE',from,target:SIEGE_POINT,slot:p.slot,...composition(p.units),startsAtMs:p.startedAtMs,arrivesAtMs:p.arrivesAtMs,workEndsAtMs:p.endsAtMs,returnAtMs:p.returnAtMs,visibleUntilMs:p.returnAtMs});
  const l=s.landDuty;
  if(l&&l.realm===home.realm)rows.push({id:l.id,kind:'CONTEST',from,target:{x:l.x,y:l.y},slot:l.slot,...composition(l.units),
   startsAtMs:l.startedAtMs,arrivesAtMs:null,workEndsAtMs:l.endsAtMs,returnAtMs:null,visibleUntilMs:l.endsAtMs});

@@ -4,6 +4,7 @@ import {checkDoctrineState} from './combatDoctrine';
 import {checkSupportState} from './reinforcements';
 import {checkRallyState} from './rallies';
 import {checkCityState} from './cityMarch';
+import {checkSiegeDuty} from './palaceSiege';
 import {checkDuty} from './landContests';
 import {checkWildState} from './wildlife';
 import {validKingdom,checkResidence} from './kingdoms';
@@ -172,6 +173,7 @@ export function assertPlayerIntegrity(s:State):State {
  try{checkStandingGarrison(s);}catch{throw new IntegrityError('standingGarrison');}
  try{checkCityState(s);}catch{throw new IntegrityError('cityMarch');}
  try{checkSupportState(s);}catch{throw new IntegrityError('supportDuty');}
+ try{checkSiegeDuty(s);}catch{throw new IntegrityError('palaceDuty');}
  try{checkDuty(s);}catch{throw new IntegrityError('landDuty');}
  try{checkWildState(s);}catch{throw new IntegrityError('wildlife');}
  try{checkFrontier(s);}catch{throw new IntegrityError('frontier');}

@@ -75,7 +75,7 @@ function corpsSpeed(units:Units){return Math.min(...Object.keys(units).map(k=>tr
 function setDuties(s:State,list:MarchDuty[]){if(list.length)s.cityMarch=list[0];else delete s.cityMarch;if(list.length>1)s.extraCityMarches=list.slice(1);else delete s.extraCityMarches;}
 function addDuty(s:State,t:MarchDuty){setDuties(s,[...cityDuties(s),t]);}
 
-export function marchSlotBusy(s:State,slot:number,hero:number){return marchBusy(s,slot,hero)||rallyBusy(s,slot,hero)||adventureState(s).active.some(j=>j.slot===slot||j.hero===hero)||trials(s).active?.slot===slot||trials(s).active?.hero===hero||frontier(s).active?.slot===slot||frontier(s).active?.hero===hero||s.landDuty?.slot===slot||s.landDuty?.hero===hero||s.wildlife?.active?.slot===slot||s.wildlife?.active?.hero===hero;}
+export function marchSlotBusy(s:State,slot:number,hero:number){return marchBusy(s,slot,hero)||rallyBusy(s,slot,hero)||adventureState(s).active.some(j=>j.slot===slot||j.hero===hero)||trials(s).active?.slot===slot||trials(s).active?.hero===hero||frontier(s).active?.slot===slot||frontier(s).active?.hero===hero||s.palaceDuty?.slot===slot||s.palaceDuty?.hero===hero||s.landDuty?.slot===slot||s.landDuty?.hero===hero||s.wildlife?.active?.slot===slot||s.wildlife?.active?.hero===hero;}
 
 export function marchQuote(a:State,d:State|null,slot:number,now:number,relationBlocked:boolean){
  const f=formationSummary(a,slot),terms=corpsTerms(a,slot,now),speed=validSpeed(terms.speed)?terms.speed:8,dist=a.home&&d?.home?distance(a.home,d.home):0,durationMs=a.home&&d?.home?marchDuration(a.home,d.home,speed):0;

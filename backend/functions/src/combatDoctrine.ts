@@ -70,7 +70,7 @@ export function finishRepair(s:State,j:Job){
  s.fortificationDamage=fortificationDamage(s)-j.amount;
 }
 export function doctrineBusy(s:State,slot:number){
- return [s.standingGarrison,s.cityMarch,...(s.extraCityMarches??[]),s.rallyDuty,s.supportDuty,s.landDuty,s.wildlife?.active].some(d=>d?.slot===slot);
+ return [s.standingGarrison,s.cityMarch,...(s.extraCityMarches??[]),s.rallyDuty,s.supportDuty,s.landDuty,s.palaceDuty,s.wildlife?.active].some(d=>d?.slot===slot);
 }
 export function fortificationQuote(s:State){
  const level=fortificationLevel(s),next=level+1,active=s.jobs.find(j=>j.kind==='FORTIFICATION')??null;

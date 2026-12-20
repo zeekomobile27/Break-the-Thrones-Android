@@ -47,6 +47,7 @@ function committedScore(s:State,d:ReturnType<typeof corpsCommandView>['duties'][
   case 'SUPPORT': return s.supportDuty?.score??null;
   case 'FRONTIER': return frontier(s).active?.terms.score??null;
   case 'WILDLIFE': return s.wildlife?.active?.score??null;
+  case 'PALACE': return s.palaceDuty?.attack??null;
   case 'CONTEST': return s.landDuty?.score??null;
   case 'JOURNEY': return adventureState(s).active.find(t=>t.id===d.id)?.score??null;
   case 'TRIAL': return trials(s).active?.terms.score??null;

@@ -71,7 +71,7 @@ export function checkStandingGarrison(s:State){
  if(!g||Array.isArray(g)||typeof g!=='object'||Object.keys(g).length!==4||!s.home||s.buildings.CASTLE<MARCH_RULES.castle||!Number.isSafeInteger(g.slot)||g.slot<1||g.slot>3||s.cityGarrison!==g.slot||!Number.isSafeInteger(g.hero)||g.hero<1||g.hero>10||!s.heroes[String(g.hero)]?.unlocked||!Number.isSafeInteger(g.assignedAtMs)||g.assignedAtMs<0||!g.units||typeof g.units!=='object'||Array.isArray(g.units))fail('GARRISON_STATE_INTEGRITY');
  const f=getFormation(s,g.slot);
  if(f.hero!==g.hero||count(g.units)<1||count(g.units)>formationCapacity(s)||Object.entries(g.units).some(([k,n])=>!/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k)||!s.troops[k]||!Number.isSafeInteger(n)||n<1||n>(f.units[k]??0)))fail('GARRISON_STATE_INTEGRITY');
- if(hasIncoming(s)||s.rallyDuty?.role==='DEFENDER'||[...cityDuties(s),s.rallyDuty,s.supportDuty,s.landDuty,s.wildlife?.active,trials(s).active,frontier(s).active,...adventureState(s).active].some(t=>t&&(t.slot===g.slot||t.hero===g.hero)))fail('GARRISON_STATE_INTEGRITY');
+ if(hasIncoming(s)||s.rallyDuty?.role==='DEFENDER'||[...cityDuties(s),s.rallyDuty,s.supportDuty,s.landDuty,s.palaceDuty,s.wildlife?.active,trials(s).active,frontier(s).active,...adventureState(s).active].some(t=>t&&(t.slot===g.slot||t.hero===g.hero)))fail('GARRISON_STATE_INTEGRITY');
 }
 export function garrisonView(s:State,now=s.production.atMs){
  const g=s.standingGarrison;
