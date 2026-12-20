@@ -1,0 +1,12 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debug/java/com/zeekoltd/breakthethrones/';
+const ui=read(debug+'SharedAllianceActivity.kt'),motion=read(main+'WorldFieldMission.kt'),report=read(debug+'MilitaryReportSnapshot.kt'),sector=read(debug+'SharedSectorMap.kt');
+assert(ui.includes('forceAction("BOOST_WILD_MARCH"')&&ui.includes('tile.optJSONObject("activeSpeedups")')&&ui.includes('journey.outboundBoostCount'));
+assert(motion.includes('outboundProgressPpm')&&motion.includes('returnProgressPpm')&&motion.includes('it.turnPpm/1000000f')&&motion.includes('anchorMs=if(moving)'));
+assert(sector.includes('FieldMotion(integer("outboundAnchorMs",m)')&&report.includes('trail("outboundBoosts"')&&report.includes('trail("returnBoosts"'));
+const gradle=read('settings.gradle.kts'),workflow=read('.github/workflows/android-offline-preview.yml');
+assert(gradle.includes('exclusiveContent')&&gradle.includes('includeGroup("junit")')&&gradle.includes('includeGroup("org.hamcrest")')&&gradle.includes('https://repo.maven.apache.org/maven2')&&gradle.includes('https://repo1.maven.org/maven2'));
+assert(workflow.includes('run-android-unit-tests.sh')&&workflow.includes(':app:testDebugUnitTest')&&workflow.includes('*WorldFieldMissionTest')&&workflow.includes(':app:assembleDebug'));
+assert(read('.github/workflows/backend-local.yml').includes('npm run check:wild-boost'));
+console.log('PASS 87 Android contracts: active server quotes, anchored map paths and historical boosts, scoped official repositories, tests remain mandatory');

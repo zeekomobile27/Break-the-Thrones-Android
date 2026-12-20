@@ -15,7 +15,7 @@ assert(draft.includes('if(train>free)')&&draft.includes('if(heal>treatmentLimit)
 assert(read('app/src/test/java/com/zeekoltd/breakthethrones/PersonnelPlanDraftTest.kt').includes('rejectsSharedCapacity'));
 const pkg=JSON.parse(read('backend/functions/package.json'));
 for(const name of ['check:command-center','check:character-command','check:personnel-plan'])assert(pkg.scripts[name],name);
-assert(read('.github/workflows/backend-local.yml').includes('npm run check:wild-round-trip')&&JSON.parse(read('backend/functions/package.json')).scripts['check:military-correspondence'].startsWith('npm run check:world-exploration')&&pkg.scripts['check:world-exploration'].startsWith('npm run check:personnel-plan'));
+assert(read('.github/workflows/backend-local.yml').includes('npm run check:wild-boost')&&JSON.parse(read('backend/functions/package.json')).scripts['check:military-correspondence'].startsWith('npm run check:world-exploration')&&pkg.scripts['check:world-exploration'].startsWith('npm run check:personnel-plan'));
 assert(read('.github/workflows/android-offline-preview.yml').includes('*PersonnelPlanDraftTest'));
 for(const f of ['app/src/main/assets/btt/strategy.js','app/src/debug/assets/btt/council.js'])assert(read(f).includes('START_PERSONNEL_PLAN'),f);
 console.log('PASS 82 Android/CI contracts: formation regression fixed, three city routes, atomic draft, real preview, both bundles, previous CI scripts, targeted JVM source checks (static only)');

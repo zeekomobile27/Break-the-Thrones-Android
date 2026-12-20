@@ -12,5 +12,5 @@ assert(report.includes('reportPoint(j,"from")==from')&&report.includes('returned
 assert(ui.includes('d.wildJourney?.let')&&ui.includes('journey.returned'));
 assert(read('app/src/debug/assets/btt/council.js').includes('START_WILD_ROUND_TRIP')&&read('app/src/main/assets/btt/strategy.js').includes('START_WILD_ROUND_TRIP'));
 assert(JSON.parse(read('backend/functions/package.json')).scripts['check:wild-round-trip'].startsWith('npm run check:city-agenda'));
-assert(read('.github/workflows/backend-local.yml').includes('npm run check:wild-round-trip')&&read('.github/workflows/android-offline-preview.yml').includes('*WorldFieldMissionTest'));
+assert(read('.github/workflows/backend-local.yml').includes('npm run check:wild-boost')&&read('.github/workflows/android-offline-preview.yml').includes('*WorldFieldMissionTest'));
 console.log('PASS 86 Android source contracts: encounter card, authoritative quotes, scoped tile, exact recall animation, private report validation and CI coverage');

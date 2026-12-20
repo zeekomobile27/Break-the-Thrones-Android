@@ -11,5 +11,5 @@ const details=ui.slice(ui.indexOf('private fun showMilitaryDossier'),ui.indexOf(
 assert(!details.includes('mutation(')&&!details.includes('quote(')&&details.includes('battleBreakdown(stack,data)'));
 assert(read(debug+'CorpsCommandSnapshot.kt').includes('parseMilitaryReport(it,observedAt)'));
 assert(read('app/src/debug/assets/btt/council.js').includes('military-report-v1')&&read('app/src/main/assets/btt/strategy.js').includes('START_PERSONNEL_PLAN'));
-assert(read('.github/workflows/backend-local.yml').includes('npm run check:wild-round-trip')&&read('.github/workflows/android-offline-preview.yml').includes('*MilitaryArchiveNavigationTest'));
+assert(read('.github/workflows/backend-local.yml').includes('npm run check:wild-boost')&&read('.github/workflows/android-offline-preview.yml').includes('*MilitaryArchiveNavigationTest'));
 console.log('PASS 84 Android static contracts: shared private parser, correct rally scaling, exact report mail navigation, historical realm lock, read-only details, council bundle and CI wiring');
