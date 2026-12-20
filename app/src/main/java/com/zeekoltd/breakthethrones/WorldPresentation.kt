@@ -52,6 +52,27 @@ internal fun worldSpriteRect(point:WorldPoint,factor:Float,worldWidth:Float,aspe
     val w=worldWidth*factor;val h=w*aspect
     return WorldSpriteRect(point.x-w/2f,point.y-h*anchor,point.x+w/2f,point.y+h*(1f-anchor))
 }
+/** A canonical anchor may shrink proportionally, but must never move or disappear. */
+internal data class WorldVisualAnchor(val id:String,val point:WorldPoint,val width:Float,val aspect:Float)
+internal fun sharedSpriteWidths(anchors:List<WorldVisualAnchor>):Map<String,Float> {
+    require(anchors.map{it.id}.distinct().size==anchors.size)
+    require(anchors.all{it.width>0f && it.aspect>0f && it.point.x.isFinite() && it.point.y.isFinite()})
+    val scales=FloatArray(anchors.size){1f}
+    for(i in anchors.indices) for(j in i+1 until anchors.size){
+        val a=anchors[i];val b=anchors[j]
+        val dx=kotlin.math.abs(a.point.x-b.point.x)
+        val dy=kotlin.math.abs(a.point.y-b.point.y)*WorldSceneScale.GROUND_Y
+        val upper=if(a.point.y<=b.point.y)a else b
+        val lower=if(a.point.y<=b.point.y)b else a
+        val vertical=upper.width*upper.aspect*(1f-WorldSceneScale.FOOT_ANCHOR)+lower.width*lower.aspect*WorldSceneScale.FOOT_ANCHOR
+        val separation=maxOf(dx/((a.width+b.width)/2f),dy/vertical)
+        // Keep a little breathing room between sprites at every zoom. For malformed
+        // coincident input, do not produce zero-sized bitmaps; server snapshots reject it.
+        val scale=(separation*.88f).coerceIn(.001f,1f)
+        scales[i]=minOf(scales[i],scale);scales[j]=minOf(scales[j],scale)
+    }
+    return anchors.mapIndexed{i,a->a.id to a.width*scales[i]}.toMap()
+}
 /** Map a touch to the exact bitmap pixel. Transparent sprite corners are not occupied. */
 internal fun spritePixel(box:WorldSpriteRect,x:Float,y:Float,w:Int,h:Int):Pair<Int,Int>? {
     if(w<=0||h<=0||box.width<=0f||box.height<=0f||!x.isFinite()||!y.isFinite()||!box.contains(x,y))return null

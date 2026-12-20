@@ -346,6 +346,13 @@ internal open class WorldSceneView(
     private val castle=art(R.drawable.city_building_castle,2)
     private fun castleArt(appearance:WorldCastleAppearance?)=if(appearance==null)castle else art(CastleSkin.valueOf(appearance.skin).sprite,2)
     private val homeCastle=castleArt(homeAppearance)
+    private val sharedWidths by lazy {
+        if(sharedSector==null)emptyMap() else sharedSpriteWidths(
+            (if(renderHome)listOf(WorldVisualAnchor("home",home,WorldSceneScale.CASTLE_WIDTH,aspect(homeCastle)))else emptyList())+
+            nodes.filter{inSharedSector(it.visualPoint)}.map{n->
+                WorldVisualAnchor(n.id,n.visualPoint,if(n.resource=="castle")WorldSceneScale.CASTLE_WIDTH else WorldSceneScale.SITE_WIDTH,aspect(bitmapFor(n)))
+            })
+    }
     private val wheat=art(R.drawable.city_building_wheat)
     private val iron=art(R.drawable.city_building_iron)
     private val gold=art(R.drawable.city_building_gold)
@@ -358,7 +365,6 @@ internal open class WorldSceneView(
     private val matrix=Matrix()
     private val rect=RectF()
     private var positioned=emptyList<DrawSite>()
-    private var compactSites=emptyList<DrawSite>()
     private var groundDetails=emptyList<Pair<Bitmap,WorldSpriteRect>>()
     private var homeContact=Path()
     private val contactPaint=Paint(Paint.ANTI_ALIAS_FLAG).apply{strokeJoin=Paint.Join.ROUND;strokeCap=Paint.Cap.ROUND}
@@ -376,7 +382,7 @@ internal open class WorldSceneView(
         geometryDirty=false
         val t=projection();factor=t.factor
         homePoint=t.screen(home.x,home.y)
-        homeBox=worldSpriteRect(homePoint,factor,WorldSceneScale.CASTLE_WIDTH,aspect(homeCastle))
+        homeBox=worldSpriteRect(homePoint,factor,sharedWidths["home"] ?: WorldSceneScale.CASTLE_WIDTH,aspect(homeCastle))
         homeContact=buildContactPath(homeBox,"castle")
         // Use immutable world-space anchors supplied by the source; never shift with zoom.
         val near=t.world(0f,0f);val far=t.world(width.toFloat(),height.toFloat())
@@ -386,22 +392,12 @@ internal open class WorldSceneView(
         val visible=index.visible(near.x-18f,near.y-30f,far.x+18f,far.y+30f)
         val candidates=visible.filter{inSharedSector(it.visualPoint)}.map{n->
             val point=t.screen(n.visualPoint.x,n.visualPoint.y);val bitmap=bitmapFor(n)
-            val width=if(n.resource=="castle")WorldSceneScale.CASTLE_WIDTH else WorldSceneScale.SITE_WIDTH
+            val width=sharedWidths[n.id] ?: if(n.resource=="castle")WorldSceneScale.CASTLE_WIDTH else WorldSceneScale.SITE_WIDTH
             val box=worldSpriteRect(point,factor,width,aspect(bitmap))
             DrawSite(n,point,bitmap,box,buildContactPath(box,n.resource))
         }.sortedWith(compareBy<DrawSite>{it.point.y}.thenBy{it.site.id})
-        // Shared positions are canonical, unlike the local visual atlas. Do not shift or resize
-        // historical buildings to hide crowded cells. All entries remain available in the directory.
-        positioned=if(sharedSector==null)candidates else {
-            val occupied=ArrayList<WorldSpriteRect>();if(renderHome)occupied.add(homeBox)
-            val displayed=ArrayList<DrawSite>()
-            for(n in candidates.sortedWith(compareBy<DrawSite>{it.site.resource!="castle"}.thenBy{it.site.id})){
-                if(occupied.none{overlaps(it,n.box)}){occupied.add(n.box);displayed.add(n)}
-            }
-            displayed.sortedWith(compareBy<DrawSite>{it.point.y}.thenBy{it.site.id})
-        }
-        val visibleIds=positioned.map{it.site.id}.toSet()
-        compactSites=if(sharedSector==null)emptyList() else candidates.filter{it.site.id !in visibleIds}
+        // Keep all canonical sites as historical sprites, never replace them with dots.
+        positioned=candidates
         staticLayers=((if(renderHome)listOf(SceneLayer("home",homePoint.y,homeCastle,homeBox,isHome=true))else emptyList())+
             positioned.filter{resourceVisible(it.site.resource)}.map{SceneLayer("site:"+it.site.id,it.point.y,it.bitmap,it.box,site=it.site)}+
             structures.map{SceneLayer("landmark:"+it.structure.landmark.id,it.structure.anchor.y,it.bitmap,it.structure.box,landmark=it.structure.landmark)})
@@ -417,19 +413,6 @@ internal open class WorldSceneView(
     private fun castleLabel(a:WorldCastleAppearance?):String {
         val title=resourceNames["castle"] ?: "Castle"
         return if(a==null)title else title+" • "+(resourceNames["LEVEL"] ?: "Lv")+" "+a.level+(if(a.hazm>0)" · "+(resourceNames["HAZM"] ?: "Pack")+" "+a.hazm else "")
-    }
-    private fun drawCompactSites(c:Canvas){
-        val radius=(factor*.36f).coerceIn(3f*density,8f*density)
-        for(n in compactSites.filter{resourceVisible(it.site.resource)}){
-            val q=n.point
-            if(q.x !in 0f..width.toFloat()||q.y !in 0f..height.toFloat())continue
-            territoryPaint.color=0xEE35291C.toInt()
-            c.drawCircle(q.x,q.y,radius,territoryPaint)
-            territoryPaint.color=when(n.site.resource){"castle"->0xFFFFD782.toInt();"wheat"->0xFFADB86B.toInt();"iron"->0xFFB4B6C0.toInt();else->0xFFD6AF57.toInt()}
-            territoryPaint.style=Paint.Style.STROKE;territoryPaint.strokeWidth=density
-            c.drawCircle(q.x,q.y,radius,territoryPaint);territoryPaint.style=Paint.Style.FILL
-            tileMarkerHits.add(TileMarkerHit(n.site.x,n.site.y,RectF(q.x-radius,q.y-radius,q.x+radius,q.y+radius)))
-        }
     }
     private fun drawSprite(c:Canvas,b:Bitmap,box:WorldSpriteRect){
         if(box.right<0f||box.left>width||box.bottom<0f||box.top>height)return
@@ -617,7 +600,6 @@ internal open class WorldSceneView(
         // Draw permanent labels first. At close zoom, skip lower-priority labels that would overlap.
         drawnLabels.clear();drawnPlates.clear()
         drawTerritoryMarkers(canvas)
-        drawCompactSites(canvas)
         drawWildLabels(canvas,wildlife,now)
         corps.forEach { drawCorpsLabel(canvas,it,now) }
         label(canvas,"X: ${pose.x.toInt()}   Y: ${pose.y.toInt()}",width/2f,height-12f*density)
