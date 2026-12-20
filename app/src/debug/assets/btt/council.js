@@ -2230,8 +2230,8 @@ const rallies_1 = require("./rallies");
 const reinforcements_1 = require("./reinforcements");
 const adventures_1 = require("./adventures");
 const trials_1 = require("./trials");
-const frontier_1 = require("./frontier");
 const worldFieldMissions_1 = require("./worldFieldMissions");
+const militaryReports_1 = require("./militaryReports");
 const count = (u) => Object.values(u).reduce((n, v) => n + v, 0);
 const point = (p) => ({ x: p.x, y: p.y });
 function position(a, b, ppm) {
@@ -2250,20 +2250,8 @@ function entry(base, wounded = {}) {
         throw Error('MILITARY_LEDGER_INTEGRITY');
     return { ...base, units, unitCount, pendingWounded };
 }
-function report(id, kind, atMs, status, opts = {}) {
-    return { id, kind, atMs, status, role: 'OWN', unitCount: null, wounded: null, target: null, region: null, detail: null, ownScore: null, opponentScore: null, groupScore: null, ...opts };
-}
 function commandReports(s) {
-    const rows = [
-        ...(s.cityReports ?? []).map(r => report(r.id, 'CITY', r.atMs, r.outcome, { role: r.role === 'DEFENDER' ? 'DEFENDER' : 'OWN', unitCount: r.units, wounded: r.wounded, target: point(r.to), ownScore: r.ownScore, opponentScore: r.otherScore })),
-        ...(s.rallyReports ?? []).map(r => report(r.id, 'RALLY', r.atMs, r.outcome, { role: r.role === 'DEFENDER' ? 'DEFENDER' : 'OWN', unitCount: r.units, wounded: r.wounded, target: point(r.target), ownScore: r.ownScore, opponentScore: r.opponentScore, groupScore: r.groupScore })),
-        ...(s.supportReports ?? []).map(r => report(r.id, 'SUPPORT', r.atMs, r.outcome, { unitCount: r.count, wounded: r.wounded, target: point(r.to), ownScore: r.score })),
-        ...(s.wildlife?.history ?? []).map(r => report(r.id, 'WILDLIFE', r.atMs, r.status, { target: point(r), detail: String(r.level) })),
-        ...(0, frontier_1.frontier)(s).history.map(r => report(r.id, 'FRONTIER', r.atMs, r.status, { wounded: r.wounded, region: r.region, detail: String(r.tier), ownScore: r.score })),
-        ...(0, trials_1.trials)(s).history.map(r => report(r.id, 'TRIAL', r.atMs, r.status, { wounded: r.wounded, detail: r.stage, ownScore: r.score })),
-        ...(0, adventures_1.adventureState)(s).mail.map(r => report(r.id, 'JOURNEY', r.atMs, r.claimed ? 'CLAIMED' : 'UNCLAIMED', { detail: r.site }))
-    ];
-    return rows.sort((a, b) => b.atMs - a.atMs || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id)).slice(0, 24);
+    return (0, militaryReports_1.militaryReportRows)(s).slice(0, 24);
 }
 function corpsCommandView(s, now) {
     const duties = [];
@@ -10563,6 +10551,64 @@ function militaryView(s, now) {
 }
 
 },
+"./militaryReports":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.militaryReportRef = militaryReportRef;
+exports.militaryReportRows = militaryReportRows;
+const frontier_1 = require("./frontier");
+const trials_1 = require("./trials");
+const adventures_1 = require("./adventures");
+function militaryReportRef(kind, id, atMs, role = 'OWN') {
+    return JSON.stringify(['military-report-v1', kind, id, atMs, role]);
+}
+const point = (p) => ({ x: p.x, y: p.y });
+const resources = (r, loss = false) => ({ wheat: loss ? -r.wheat || 0 : r.wheat, iron: loss ? -r.iron || 0 : r.iron, gold: loss ? -r.gold || 0 : r.gold });
+function aggregate(m) {
+    // Intentionally exclude attackers/defenders arrays and profiles from this correspondence surface.
+    return m ? { attackRaw: m.attackRaw, defenseRaw: m.defenseRaw, attackDelta: m.attackDelta, defenseDelta: m.defenseDelta, attackEffective: m.attackEffective, defenseEffective: m.defenseEffective, attackerWon: m.attackerWon } : null;
+}
+function breakdown(b) {
+    if (!b)
+        return null;
+    return { mode: b.mode, doctrine: b.doctrine, base: b.base, doctrineBonus: b.doctrineBonus, walls: b.walls, fortificationLevel: b.fortificationLevel,
+        fortificationBonus: b.fortificationBonus, scalePercent: b.scalePercent, score: b.score,
+        ...(b.fortificationCondition === undefined ? {} : { fortificationCondition: b.fortificationCondition }) };
+}
+function wear(w) {
+    return w ? { snapshotCondition: w.snapshotCondition, damage: w.damage, before: w.before, after: w.after } : null;
+}
+function combat(r, loss = false) {
+    return { resourceDelta: r.loot ? resources(r.loot.resources, loss) : null, cargoCapacity: r.loot?.capacity ?? null,
+        breakdown: breakdown(r.breakdown), fortWear: wear(r.fortWear), match: aggregate(r.match) };
+}
+function report(id, kind, atMs, status, opts = {}) {
+    const role = opts.role ?? 'OWN';
+    return { ref: militaryReportRef(kind, id, atMs, role), id, kind, atMs, status, role, realm: null, from: null, target: null,
+        unitCount: null, wounded: null, region: null, detail: null, ownScore: null, opponentScore: null, groupScore: null, resourceDelta: null, overflow: null, cargoCapacity: null,
+        breakdown: null, fortWear: null, match: null, ...opts };
+}
+/** The complete bounded canonical source history; consumers retain their own limits. */
+function militaryReportRows(s) {
+    const rows = [
+        ...(s.cityReports ?? []).map(r => report(r.id, 'CITY', r.atMs, r.outcome, { role: r.role === 'DEFENDER' ? 'DEFENDER' : 'OWN', realm: r.realm, from: point(r.from),
+            target: point(r.to), unitCount: r.units, wounded: r.wounded, ownScore: r.ownScore, opponentScore: r.otherScore, ...combat(r, r.role === 'DEFENDER') })),
+        ...(s.rallyReports ?? []).map(r => report(r.id, 'RALLY', r.atMs, r.outcome, { role: r.role === 'DEFENDER' ? 'DEFENDER' : 'OWN', realm: r.realm,
+            target: point(r.target), unitCount: r.units, wounded: r.wounded, ownScore: r.ownScore, groupScore: r.groupScore, opponentScore: r.opponentScore, ...combat(r, r.role === 'DEFENDER') })),
+        ...(s.supportReports ?? []).map(r => report(r.id, 'SUPPORT', r.atMs, r.outcome, { realm: r.realm, target: point(r.to), unitCount: r.count, wounded: r.wounded,
+            detail: r.kind, ownScore: r.score, ...combat(r) })),
+        ...(s.wildlife?.history ?? []).map(r => report(r.id, 'WILDLIFE', r.atMs, r.status, { realm: r.realm, target: point(r), detail: String(r.level),
+            resourceDelta: r.reward ? resources(r.reward) : null, overflow: r.overflow ? resources(r.overflow) : null })),
+        ...(0, frontier_1.frontier)(s).history.map(r => report(r.id, 'FRONTIER', r.atMs, r.status, { wounded: r.wounded, region: r.region, detail: String(r.tier), ownScore: r.score })),
+        ...(0, trials_1.trials)(s).history.map(r => report(r.id, 'TRIAL', r.atMs, r.status, { wounded: r.wounded, detail: r.stage, ownScore: r.score })),
+        ...(0, adventures_1.adventureState)(s).mail.map(r => report(r.id, 'JOURNEY', r.atMs, r.claimed ? 'CLAIMED' : 'UNCLAIMED', { detail: r.site, ownScore: r.score }))
+    ];
+    const seen = new Set();
+    return rows.sort((a, b) => b.atMs - a.atMs || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id)).filter(r => { if (seen.has(r.ref))
+        return false; seen.add(r.ref); return true; });
+}
+
+},
 "./occasionForecasts":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -12911,6 +12957,7 @@ exports.dispatches = dispatches;
 exports.mailView = mailView;
 exports.markDispatch = markDispatch;
 const node_crypto_1 = require("node:crypto");
+const militaryReports_1 = require("./militaryReports");
 exports.MAIL_LIMIT = 120;
 const fail = () => { throw Error('MAIL_INTEGRITY'); };
 const idValid = (v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
@@ -12930,7 +12977,8 @@ function checkMailbox(raw) {
 // No client-authored text, sender, attachment, coordinates, or report contents are accepted.
 function dispatches(uid, s, now, compensations = []) {
     const rows = [], seen = new Set();
-    function add(category, source, kind, target, atMs, point, units, wounded, resourceChange) {
+    const reports = (0, militaryReports_1.militaryReportRows)(s), byRef = new Map(reports.map(r => [r.ref, r]));
+    function add(category, source, kind, target, atMs, point, units, wounded, resourceChange, military) {
         if (!token(source) || !token(kind) || !token(target) || !integer(atMs) || point && (!integer(point.x) || !integer(point.y) || point.x > 999 || point.y > 999) || units !== undefined && !integer(units) || wounded !== undefined && !integer(wounded))
             return fail();
         if (resourceChange && (!['wheat', 'iron', 'gold'].every(k => Number.isSafeInteger(resourceChange[k]) && Math.abs(resourceChange[k]) <= 1_000_000_000_000)))
@@ -12941,19 +12989,29 @@ function dispatches(uid, s, now, compensations = []) {
         if (seen.has(id))
             return;
         seen.add(id);
-        rows.push({ id, category, kind, target, atMs, x: point?.x ?? null, y: point?.y ?? null, units: units ?? null, wounded: wounded ?? null, resourceChange: resourceChange ?? null });
+        rows.push({ id, category, kind, target, atMs, x: point?.x ?? null, y: point?.y ?? null, units: units ?? null, wounded: wounded ?? null, resourceChange: resourceChange ?? null, ...(military ? { military } : {}) });
     }
     const loot = (r, loss) => r ? { wheat: r.wheat ? (loss ? -r.wheat : r.wheat) : 0, iron: r.iron ? (loss ? -r.iron : r.iron) : 0, gold: r.gold ? (loss ? -r.gold : r.gold) : 0 } : undefined;
-    for (const j of s.completionLog)
-        add('WORK', j.id, j.kind, j.target, j.atMs, undefined, undefined, undefined, s.treasuryLedger?.find(e => e.id === j.id && e.kind === 'COMPLETE_' + j.kind && e.atMs === j.atMs)?.delta);
+    // Preserve the original dispatch IDs and status marks. Enrich rather than duplicate
+    // completed mission mail already represented by a city work receipt.
+    for (const j of s.completionLog) {
+        const m = j.kind === 'FRONTIER' ? byRef.get((0, militaryReports_1.militaryReportRef)('FRONTIER', j.id, j.atMs)) :
+            j.kind === 'BANNER_TRIAL' ? byRef.get((0, militaryReports_1.militaryReportRef)('TRIAL', j.id, j.atMs)) :
+                j.kind === 'ROYAL_JOURNEY' ? reports.find(r => r.kind === 'JOURNEY' && r.detail === j.target && r.atMs === j.atMs) : undefined;
+        add('WORK', j.id, j.kind, j.target, j.atMs, undefined, undefined, undefined, s.treasuryLedger?.find(e => e.id === j.id && e.kind === 'COMPLETE_' + j.kind && e.atMs === j.atMs)?.delta, m);
+    }
     for (const r of s.cityReports ?? [])
-        add('BATTLE', r.id, r.outcome, r.role, r.atMs, r.to, r.units, r.wounded, loot(r.loot?.resources, r.role === 'DEFENDER'));
+        add('BATTLE', r.id, r.outcome, r.role, r.atMs, r.to, r.units, r.wounded, loot(r.loot?.resources, r.role === 'DEFENDER'), byRef.get((0, militaryReports_1.militaryReportRef)('CITY', r.id, r.atMs, r.role === 'DEFENDER' ? 'DEFENDER' : 'OWN')));
     for (const r of s.rallyReports ?? [])
-        add('RALLY', r.id, r.outcome, r.role, r.atMs, r.target, r.units, r.wounded, loot(r.loot?.resources, r.role === 'DEFENDER'));
+        add('RALLY', r.id, r.outcome, r.role, r.atMs, r.target, r.units, r.wounded, loot(r.loot?.resources, r.role === 'DEFENDER'), byRef.get((0, militaryReports_1.militaryReportRef)('RALLY', r.id, r.atMs, r.role === 'DEFENDER' ? 'DEFENDER' : 'OWN')));
     for (const r of s.supportReports ?? [])
-        add('SUPPORT', r.id, r.outcome, r.kind, r.atMs, r.to, r.count, r.wounded);
+        add('SUPPORT', r.id, r.outcome, r.kind, r.atMs, r.to, r.count, r.wounded, undefined, byRef.get((0, militaryReports_1.militaryReportRef)('SUPPORT', r.id, r.atMs)));
     for (const r of s.wildlife?.history ?? [])
-        add('WILDLIFE', r.id, r.status, String(r.level), r.atMs, r, undefined, undefined, r.reward);
+        add('WILDLIFE', r.id, r.status, String(r.level), r.atMs, r, undefined, undefined, r.reward, byRef.get((0, militaryReports_1.militaryReportRef)('WILDLIFE', r.id, r.atMs)));
+    // Canceled field missions have no completion log; add exactly one informational receipt.
+    for (const r of reports)
+        if ((r.kind === 'FRONTIER' || r.kind === 'TRIAL') && r.status === 'CANCELLED')
+            add('FIELD', r.id, r.status, r.kind, r.atMs, undefined, undefined, r.wounded ?? undefined, undefined, r);
     for (const r of s.exchange?.history ?? [])
         add('TRADE', r.id, r.status, r.give, r.atMs);
     // Completed expeditions already have a work receipt. Only canceled caravans need another entry.
