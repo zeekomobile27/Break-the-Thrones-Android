@@ -34,3 +34,24 @@ export function scoreBreakdown(t:ReturnType<typeof corpsTerms>,mode:import('./co
  const walls=defending?t.baseWalls:0,fortificationLevel=defending?t.fortification.level:0,fortificationBonus=defending?t.fortification.wallBonus+t.fortification.garrisonBonus:0;
  return {mode,doctrine:t.doctrine.doctrine,base,doctrineBonus,walls,fortificationLevel,...(defending?{fortificationCondition:t.fortification.condition}:{}),fortificationBonus,scalePercent,score:Math.max(mode==='SUPPORT'?1:0,Math.floor((base+doctrineBonus+walls+fortificationBonus)*scalePercent/100))};
 }
+
+// Own fictional army receipt, frozen at settlement. Never includes another player's tiers.
+export type TroopReceipt=Record<string,{sent:number;wounded:number}>;
+export function troopReceipt(units:WarUnits,wounds:WarUnits):TroopReceipt{
+ return Object.fromEntries(Object.keys(units).sort().map(key=>[key,{sent:units[key],wounded:wounds[key]??0}]));
+}
+export function checkTroopReceipt(raw:unknown,total:number,wounded:number,rate:number,units?:WarUnits,wounds?:WarUnits){
+ if(raw===undefined)return; // Historical saves before this release have aggregate counts only.
+ const fail=()=>{throw Error('TROOP_RECEIPT_INTEGRITY');};
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))return fail();
+ const rows=Object.entries(raw as TroopReceipt);
+ if(rows.length>30||units&&rows.length!==Object.keys(units).length)return fail();
+ let sent=0,injured=0;
+ for(const [key,row] of rows){
+  if(!/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(key)||!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).length!==2||
+   !Number.isSafeInteger(row.sent)||row.sent<1||row.sent>10000||!Number.isSafeInteger(row.wounded)||row.wounded!==Math.floor(row.sent*rate/100)||
+   units&&row.sent!==units[key]||wounds&&row.wounded!==(wounds[key]??0))return fail();
+  sent+=row.sent;injured+=row.wounded;
+ }
+ if(sent!==total||injured!==wounded)return fail();
+}

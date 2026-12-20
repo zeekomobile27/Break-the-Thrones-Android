@@ -8,7 +8,7 @@ import {distance,validCoord} from './world';
 import {validId,validTag} from './alliance';
 import {validKingdom} from './kingdoms';
 import {formationCapacity,formationSummary,getFormation} from './formations';
-import {scoreBreakdown,corpsTerms,type WarUnits} from './warProperties';
+import {troopReceipt,checkTroopReceipt,type TroopReceipt,scoreBreakdown,corpsTerms,type WarUnits} from './warProperties';
 import {cityDuties,marchSlotBusy,marchDuration,MARCH_RULES} from './cityMarch';
 import {travelTimeline,spendBoost,boostOptions,type TravelBoost} from './marchBoosts';
 export const SUPPORT_RULES={castle:8,maxCorps:2,scorePercent:80,historyLimit:24,range:120,stationMs:24*3600000,maxStationMs:7*24*3600000} as const;
@@ -20,7 +20,7 @@ export type Engagement={kind:BattleKind;battleId:string};
 export type SupportOutcome='VICTORY'|'DEFEAT'|'LATE'|'RECALLED'|'DISMISSED'|'CANCELLED'|'EXPIRED';
 export type SupportDuty={stationUntilMs?:number;engagement?:Engagement;profile?:Profile;breakdown?:ScoreBreakdown;id:string;realm:string;tag:string;from:Point;to:Point;battleId:string;kind:SupportKind;slot:number;hero:number;units:WarUnits;score:number;speed:number;departAtMs:number;arriveAtMs:number;outboundBoosts?:TravelBoost[];returnStartedAtMs:number|null;returnAtMs:number|null;returnBoosts?:TravelBoost[];wounded:WarUnits;outcome:SupportOutcome|null};
 export type SupportLink={stationUntilMs?:number;id:string;battleId:string;kind:SupportKind;identity:string;from:Point;count:number;score:number;arriveAtMs:number};
-export type SupportReport={engagement?:Engagement;match?:MatchResult;breakdown?:ScoreBreakdown;id:string;realm:string;tag:string;to:Point;battleId:string;kind:SupportKind;outcome:SupportOutcome;atMs:number;count:number;wounded:number;score:number};
+export type SupportReport={troopReceipt?:TroopReceipt;engagement?:Engagement;match?:MatchResult;breakdown?:ScoreBreakdown;id:string;realm:string;tag:string;to:Point;battleId:string;kind:SupportKind;outcome:SupportOutcome;atMs:number;count:number;wounded:number;score:number};
 export type SupportRecord={senderUid:string;hostUid:string;senderIdentity:string;hostIdentity:string;senderEpoch:string;hostEpoch:string;duty:SupportDuty};
 export type SupportIndex=Record<string,{sender:string;host:string}>;
 const fail=(x:string):never=>{throw Error('SUPPORT_'+x);};
@@ -119,7 +119,7 @@ export function beginSupportReturn(r:SupportRecord,source:State,host:State,at:nu
  t.wounded=Object.fromEntries(Object.entries(t.units).map(([k,n])=>[k,Math.floor(n*rate/100)]).filter(([,n])=>Number(n)>0));
  t.returnStartedAtMs=at;t.outcome=outcome;t.returnAtMs=supportReturnTiming(t).baseEnd;
  source.supportDuty=structuredClone(t);
- source.supportReports=[...(source.supportReports??[]),{...(t.engagement?{engagement:t.engagement}:{}),...(match?{match}:{}),...(t.breakdown?{breakdown:t.breakdown}:{}),id:t.id,realm:t.realm,tag:t.tag,to:t.to,battleId:t.battleId,kind:t.kind,outcome,atMs:at,count:supportCount(t.units),wounded:supportCount(t.wounded),score:t.score}].slice(-SUPPORT_RULES.historyLimit);
+ source.supportReports=[...(source.supportReports??[]),{troopReceipt:troopReceipt(t.units,t.wounded),...(t.engagement?{engagement:t.engagement}:{}),...(match?{match}:{}),...(t.breakdown?{breakdown:t.breakdown}:{}),id:t.id,realm:t.realm,tag:t.tag,to:t.to,battleId:t.battleId,kind:t.kind,outcome,atMs:at,count:supportCount(t.units),wounded:supportCount(t.wounded),score:t.score}].slice(-SUPPORT_RULES.historyLimit);
  const rest=supportLinks(host).filter(x=>x.id!==t.id);if(rest.length)host.incomingSupports=rest;else delete host.incomingSupports;
  returnSupport(source,now);
 }
@@ -173,13 +173,14 @@ export function checkSupportState(s:State){
  const reports=s.supportReports??[];if(s.supportReports===null||!Array.isArray(reports)||reports.length>SUPPORT_RULES.historyLimit)fail('STATE_INTEGRITY');
  let last=0;const history=new Set<string>();
  for(const r of reports){
-  if(!exact(r,['id','realm','tag','to','battleId','kind','outcome','atMs','count','wounded','score',...(r?.engagement!==undefined?['engagement']:[]),...(r?.breakdown!==undefined?['breakdown']:[]),...(r?.match!==undefined?['match']:[])])||!validId(r.id)||history.has(r.id)||!validKingdom(r.realm)||!validTag(r.tag)||!point(r.to)||!validId(r.battleId)||!kinds.includes(r.kind)||!outcomes.includes(r.outcome)||!int(r.atMs,last)||!int(r.count,MARCH_RULES.minUnits,10000)||!int(r.wounded,0,r.count)||!['VICTORY','DEFEAT'].includes(r.outcome)&&r.wounded!==0||!int(r.score,1)||r.kind==='STANDING'&&r.battleId!==r.id||!validClosure(r.kind,r.outcome,r.engagement))fail('STATE_INTEGRITY');
-  if(r.breakdown!==undefined)checkScoreBreakdown(r.breakdown,r.score,'SUPPORT');if(r.match!==undefined){if(!['VICTORY','DEFEAT'].includes(r.outcome))fail('STATE_INTEGRITY');checkMatch(r.match,r.match.attackRaw,r.match.defenseRaw,r.outcome==='DEFEAT');if(!r.match.defenders.some(d=>d.score===r.score))fail('STATE_INTEGRITY');}history.add(r.id);last=r.atMs;
+  if(!exact(r,['id','realm','tag','to','battleId','kind','outcome','atMs','count','wounded','score',...(r?.engagement!==undefined?['engagement']:[]),...(r?.troopReceipt!==undefined?['troopReceipt']:[]),...(r?.breakdown!==undefined?['breakdown']:[]),...(r?.match!==undefined?['match']:[])])||!validId(r.id)||history.has(r.id)||!validKingdom(r.realm)||!validTag(r.tag)||!point(r.to)||!validId(r.battleId)||!kinds.includes(r.kind)||!outcomes.includes(r.outcome)||!int(r.atMs,last)||!int(r.count,MARCH_RULES.minUnits,10000)||!int(r.wounded,0,r.count)||!['VICTORY','DEFEAT'].includes(r.outcome)&&r.wounded!==0||!int(r.score,1)||r.kind==='STANDING'&&r.battleId!==r.id||!validClosure(r.kind,r.outcome,r.engagement))fail('STATE_INTEGRITY');
+  checkTroopReceipt(r.troopReceipt,r.count,r.wounded,r.outcome==='VICTORY'?MARCH_RULES.winnerWoundedPercent:r.outcome==='DEFEAT'?MARCH_RULES.loserWoundedPercent:0);if(r.breakdown!==undefined)checkScoreBreakdown(r.breakdown,r.score,'SUPPORT');if(r.match!==undefined){if(!['VICTORY','DEFEAT'].includes(r.outcome))fail('STATE_INTEGRITY');checkMatch(r.match,r.match.attackRaw,r.match.defenseRaw,r.outcome==='DEFEAT');if(!r.match.defenders.some(d=>d.score===r.score))fail('STATE_INTEGRITY');}history.add(r.id);last=r.atMs;
  }
  const t=s.supportDuty;if(t===undefined)return;
  checkDuty(t);
  if(!s.home||s.home.realm!==t.realm||!same(s.home,t.from)||!s.heroes[String(t.hero)]?.unlocked||supportCount(t.units)>formationCapacity(s)||Object.keys(t.units).some(k=>!s.troops[k])||corpsTerms(s,0,0,t.units,0).speed!==t.speed||marchSlotBusy({...s,supportDuty:undefined},t.slot,t.hero)||cityDuties(s).some(x=>x.role==='ATTACKER')||s.rallyDuty?.role==='MEMBER')fail('STATE_INTEGRITY');
  if(t.returnAtMs===null?history.has(t.id):!reports.some(r=>r.id===t.id&&r.atMs===t.returnStartedAtMs&&r.outcome===t.outcome&&r.battleId===t.battleId&&r.realm===t.realm&&r.tag===t.tag&&r.kind===t.kind&&canonical(r.engagement??null)===canonical(t.engagement??null)&&same(r.to,t.to)&&r.count===supportCount(t.units)&&r.wounded===supportCount(t.wounded)&&r.score===t.score&&(!r.match||includesSide(r.match.defenders,t.score,t.profile))&&sameScoreBreakdown(t.breakdown,r.breakdown)))fail('STATE_INTEGRITY');
+ if(t.returnAtMs!==null){const r=reports.find(r=>r.id===t.id)!;checkTroopReceipt(r.troopReceipt,r.count,r.wounded,r.outcome==='VICTORY'?MARCH_RULES.winnerWoundedPercent:r.outcome==='DEFEAT'?MARCH_RULES.loserWoundedPercent:0,t.units,t.wounded);}
 }
 export function supportView(s:State,now:number){
  const t=s.supportDuty,threat=threatened(s);

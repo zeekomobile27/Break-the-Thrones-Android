@@ -5,6 +5,7 @@ import type {CommandKind} from './corpsCommand';
 import type {MatchResult} from './matchup';
 import type {ScoreBreakdown,FortWear} from './combatDoctrine';
 import type {WildJourneyReceipt} from './wildlife';
+import type {TroopReceipt} from './warProperties';
 import type {LootReceipt} from './warLoot';
 import {frontier} from './frontier';
 import {trials} from './trials';
@@ -15,7 +16,7 @@ type AggregateMatch=Pick<MatchResult,'attackRaw'|'defenseRaw'|'attackDelta'|'def
 export type MilitaryReport={
  ref:string;id:string;kind:CommandKind;atMs:number;status:string;role:Role;realm:string|null;from:Point|null;target:Point|null;
  unitCount:number|null;wounded:number|null;region:number|null;detail:string|null;ownScore:number|null;opponentScore:number|null;groupScore:number|null;
- resourceDelta:Resources|null;overflow:Resources|null;cargoCapacity:number|null;breakdown:ScoreBreakdown|null;fortWear:FortWear|null;match:AggregateMatch|null;wildJourney?:WildJourneyReceipt;
+ resourceDelta:Resources|null;overflow:Resources|null;cargoCapacity:number|null;breakdown:ScoreBreakdown|null;fortWear:FortWear|null;match:AggregateMatch|null;wildJourney?:WildJourneyReceipt;troopReceipt?:TroopReceipt;
 };
 export function militaryReportRef(kind:CommandKind,id:string,atMs:number,role:Role='OWN'){
  return JSON.stringify(['military-report-v1',kind,id,atMs,role]);
@@ -35,9 +36,9 @@ function breakdown(b:ScoreBreakdown|undefined):ScoreBreakdown|null{
 function wear(w:FortWear|undefined):FortWear|null{
  return w?{snapshotCondition:w.snapshotCondition,damage:w.damage,before:w.before,after:w.after}:null;
 }
-function combat(r:{loot?:LootReceipt;breakdown?:ScoreBreakdown;fortWear?:FortWear;match?:MatchResult},loss=false){
+function combat(r:{loot?:LootReceipt;breakdown?:ScoreBreakdown;fortWear?:FortWear;match?:MatchResult;troopReceipt?:TroopReceipt},loss=false){
  return {resourceDelta:r.loot?resources(r.loot.resources,loss):null,cargoCapacity:r.loot?.capacity??null,
-  breakdown:breakdown(r.breakdown),fortWear:wear(r.fortWear),match:aggregate(r.match)};
+  breakdown:breakdown(r.breakdown),fortWear:wear(r.fortWear),match:aggregate(r.match),...(r.troopReceipt?{troopReceipt:structuredClone(r.troopReceipt)}:{})};
 }
 function report(id:string,kind:CommandKind,atMs:number,status:string,opts:Partial<Omit<MilitaryReport,'ref'|'id'|'kind'|'atMs'|'status'>>={}):MilitaryReport{
  const role=opts.role??'OWN';

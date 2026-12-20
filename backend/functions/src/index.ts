@@ -4,7 +4,7 @@ import {cityOperations} from './cityOperations';
 import {checkMailbox,dispatches,mailView,markDispatch} from './royalDispatches';
 import {personalDeadline,personalDeadlineKey,checkPersonalDeadline,samePersonalDeadline,retryPersonalDeadline,PERSONAL_DEADLINE_BATCH,type PersonalDeadline} from './personalDeadlines';
 import {resolveMatch,type Side,type MatchResult} from './matchup';
-import {stationGarrison,replenishGarrison,releaseGarrison,garrisonView} from './garrison';
+import {setGarrisonPlan,stationGarrison,replenishGarrison,releaseGarrison,garrisonView} from './garrison';
 import {supportAction,supportQuote,supportView,supportLinks,threatened,dispatchSupport,verifySupportPair,verifySupportReturn,boostSupportOutbound,boostSupportReturn,extendStation,beginSupportReturn,returnSupport,checkSupportRecord,checkSupportIndex,type SupportRecord,type SupportOutcome,type BattleKind} from './reinforcements';
 import {rallyGroupKey,rallyReturnKey,rallyGroupDeadline,rallyReturnDeadline,checkRallyDeadline,verifyRallyDeadline,retryRallyDeadline,RALLY_DEADLINE_BATCH} from './rallyDeadlines';
 import {marchDeadline,checkMarchDeadline,verifyMarchDeadline,checkMarchRetry,retryMarchDeadline,MARCH_DEADLINE_BATCH,type MarchDeadline} from './marchDeadlines';
@@ -1734,7 +1734,10 @@ async function automaticMarchPlan(tx:Transaction,uid:string,initial:State,now:nu
 }
 async function planCityMarch(tx:Transaction,uid:string,initial:State,a:Action,op:string,now:number,revision:number,preview=false){
  const state=structuredClone(initial),writes:MarchWrite[]=[];let view:object,other:{uid:string,state:State}|null=null;
- if(a.type==='STATION_CITY_GARRISON'){
+ if(a.type==='SET_GARRISON_PLAN'){
+  const comparison=setGarrisonPlan(state,a.slot as number,a.hero as number,a.units as Record<string,number>,now);
+  view={type:a.type,garrisonComparison:comparison,standing:garrisonView(state,now)};
+ }else if(a.type==='STATION_CITY_GARRISON'){
   stationGarrison(state,a.slot as number,now);view={type:a.type,standing:garrisonView(state,now)};
  }else if(a.type==='REPLENISH_CITY_GARRISON'){
   const added=replenishGarrison(state);view={type:a.type,added,standing:garrisonView(state,now)};

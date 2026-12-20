@@ -8,7 +8,7 @@ import {trials} from './trials';
 import {frontier} from './frontier';
 export type StandingGarrison={slot:number;hero:number;units:Record<string,number>;assignedAtMs:number};
 type DefenseDuty={slot:number;hero:number;units:Record<string,number>;wounded:Record<string,number>;standingSince?:number;role:string};
-export const GARRISON_ACTIONS=['STATION_CITY_GARRISON','REPLENISH_CITY_GARRISON','RELEASE_CITY_GARRISON'] as const;
+export const GARRISON_ACTIONS=['SET_GARRISON_PLAN','STATION_CITY_GARRISON','REPLENISH_CITY_GARRISON','RELEASE_CITY_GARRISON'] as const;
 const count=(units:Record<string,number>)=>Object.values(units).reduce((n,v)=>n+v,0);
 export const stationedCount=(s:State)=>count(s.standingGarrison?.units??{});
 export const stationedBusy=(s:State,slot:number,hero:number)=>!!s.standingGarrison&&(slot>0&&s.standingGarrison.slot===slot||hero>0&&s.standingGarrison.hero===hero);
@@ -76,5 +76,52 @@ export function checkStandingGarrison(s:State){
 export function garrisonView(s:State,now=s.production.atMs){
  const g=s.standingGarrison;
  const defense=cityDuties(s).find(t=>t.standingSince!==undefined)??(s.rallyDuty?.standingSince!==undefined?s.rallyDuty:undefined);
- return {active:g??null,committed:!!defense,stationed:stationedCount(s),defenseScore:g?corpsTerms(s,g.slot,now,g.units,g.hero).defenseScore:null,replenish:replenishQuote(s),options:[1,2,3].map(slot=>stationQuote(s,slot)),canRelease:!!g&&!hasIncoming(s)&&s.rallyDuty?.role!=='DEFENDER'};
+ return {active:g??null,planning:garrisonPlanning(s),strength:garrisonStrength(s,now),committed:!!defense,stationed:stationedCount(s),defenseScore:g?corpsTerms(s,g.slot,now,g.units,g.hero).defenseScore:null,replenish:replenishQuote(s),options:[1,2,3].map(slot=>stationQuote(s,slot)),canRelease:!!g&&!hasIncoming(s)&&s.rallyDuty?.role!=='DEFENDER'};
+}
+
+// The old standing reservation may be reused only in this private replacement plan.
+export function garrisonPlanning(s:State){
+ const locked=!s.home||s.buildings.CASTLE<MARCH_RULES.castle||hasIncoming(s)||s.rallyDuty?.role==='DEFENDER';
+ const open={...s,standingGarrison:undefined};
+ const slots=locked?[]:[1,2,3].filter(slot=>!marchSlotBusy(open,slot,-1));
+ const heroes=locked?[]:Array.from({length:10},(_,i)=>i+1).filter(hero=>s.heroes[String(hero)]?.unlocked&&!marchSlotBusy(open,-1,hero));
+ const supply=Object.fromEntries(Object.entries(s.troops)
+  .filter(([key])=>/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(key))
+  .map(([key,t])=>[key,t.available+(s.standingGarrison?.units[key]??0)]).filter(([,n])=>Number(n)>0));
+ return {slots,heroes,supply,capacity:formationCapacity(s),minUnits:MARCH_RULES.minUnits};
+}
+
+export function garrisonStrength(s:State,now:number){
+ // Same selection as reserveDefense, without mutating the authoritative ledger.
+ const g=s.standingGarrison,slot=g?.slot??s.cityGarrison??1,f=getFormation(s,slot);
+ const ready=!!g||slot>0&&formationSummary(s,slot).ready&&!!f.hero&&!marchSlotBusy(s,slot,f.hero);
+ const hero=g?.hero??(ready?f.hero:0),units=g?.units??(ready?f.units:{});
+ const terms=corpsTerms(s,ready?slot:0,now,units,hero);
+ return {slot:ready?slot:0,hero,count:count(units),units:{...units},stationed:!!g,
+  defense:terms.defenseScore,field:terms.fieldDefenseScore,walls:terms.walls,
+  fortBonus:terms.fortification.garrisonBonus,health:terms.health,doctrine:terms.doctrine.doctrine};
+}
+
+export function setGarrisonPlan(s:State,slot:number,hero:number,units:Record<string,number>,now:number){
+ if(!s.home||s.buildings.CASTLE<MARCH_RULES.castle)fail('MARCH_CASTLE_REQUIRED');
+ if(hasIncoming(s)||s.rallyDuty?.role==='DEFENDER')fail('MARCH_PARTY_BUSY');
+ const planning=garrisonPlanning(s);
+ if(!planning.slots.includes(slot))fail('FORMATION_OR_HERO_AWAY');
+ if(!s.heroes[String(hero)]?.unlocked)fail('HERO_REQUIREMENTS');
+ if(!planning.heroes.includes(hero))fail('FORMATION_OR_HERO_AWAY');
+ const total=count(units);
+ if(!Number.isSafeInteger(total)||total<planning.minUnits)fail('FORMATION_NOT_READY');
+ if(total>planning.capacity)fail('FORMATION_CAPACITY');
+ for(const [key,n] of Object.entries(units)){
+  if(!/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(key)||!Number.isSafeInteger(n)||n<1)fail('INVALID_GARRISON');
+  if(n>(planning.supply[key]??0))fail('NOT_ENOUGH_AVAILABLE');
+ }
+ const before=garrisonStrength(s,now);
+ const old=s.standingGarrison?.units??{};
+ const delta=Object.fromEntries([...new Set([...Object.keys(old),...Object.keys(units)])].sort().map(key=>[key,(old[key]??0)-(units[key]??0)]).filter(([,n])=>n!==0));
+ // All checks precede release. The chosen slot becomes the new replenish target.
+ if(s.standingGarrison)releaseGarrison(s);
+ (s.formations??(s.formations={}))[String(slot)]={hero,units:{...units}};
+ stationGarrison(s,slot,now);
+ return {before,after:garrisonStrength(s,now),availableDelta:delta};
 }
