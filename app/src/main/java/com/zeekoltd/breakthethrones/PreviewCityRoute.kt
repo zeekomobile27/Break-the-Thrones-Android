@@ -14,7 +14,7 @@ data class PreviewCityRoute(val slot: String, val external: Boolean) {
             .putExtra(SLOT, slot).putExtra(EXTERNAL, external).putExtra(SECTION, section.name)
 
     enum class Section {
-        ALLIANCE, WORLD, PALACE, MAIL, OCCASIONS, PROVINCES, FRONTIER, ARMY, FORMATIONS, COMMAND_REPORTS, HEROES, EQUIPMENT, PERSONNEL, DIPLOMACY, CHARTERS
+        ALLIANCE, WORLD, PALACE, MAIL, OCCASIONS, PROVINCES, FRONTIER, ARMY, FORMATIONS, COMMAND_REPORTS, HEROES, EQUIPMENT, PERSONNEL, DIPLOMACY, CHARTERS, CITY_MARCHES, RALLIES, JOURNEYS, TRIALS, OPERATIONS
     }
     companion object {
         private const val SLOT = "btt.preview.city.slot"
