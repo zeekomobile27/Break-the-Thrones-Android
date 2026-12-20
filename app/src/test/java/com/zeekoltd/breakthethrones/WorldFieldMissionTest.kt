@@ -93,4 +93,22 @@ class WorldFieldMissionTest {
         assertThrows(IllegalArgumentException::class.java){m.copy(visibleUntilMs=back+1)}
         assertThrows(IllegalArgumentException::class.java){m.copy(target=WorldPoint(1.1f,2f))}
     }
+    @Test fun boostedJourneyRetainsAnchoredMovementInBothLegs(){
+        val m=WorldFieldMission("boost",FieldMissionKind.WILDLIFE,home,target,2,80,"ARCHER",1000,2500,4500,6000,6000,
+            FieldMotion(2000,500000,5500,500000,1000000))
+        assertEquals(WorldPoint(105f,205f),m.position(2000))
+        assertEquals(.5f,m.mark(2000)!!.progress(2000),.0001f)
+        assertEquals(WorldPoint(107.5f,207.5f),m.position(2250))
+        assertEquals(WorldPoint(105f,205f),m.position(5500))
+        assertEquals(.5f,m.mark(5500)!!.progress(5500),.0001f)
+        assertEquals(home,m.position(6000));assertNull(m.mark(6000))
+    }
+    @Test fun boostedRecallUsesActualTurnPosition(){
+        val m=WorldFieldMission("recall-boost",FieldMissionKind.WILDLIFE,home,target,2,80,"ARCHER",1000,3000,2500,4500,4500,
+            FieldMotion(2000,500000,2500,0,750000))
+        assertEquals(WorldPoint(107.5f,207.5f),m.position(2500))
+        assertEquals(WorldPoint(107.5f,207.5f),m.mark(2500)!!.from)
+        assertEquals(WorldPoint(103.75f,203.75f),m.position(3500))
+        assertThrows(IllegalArgumentException::class.java){m.copy(motion=m.motion!!.copy(turnPpm=1000000))}
+    }
 }
