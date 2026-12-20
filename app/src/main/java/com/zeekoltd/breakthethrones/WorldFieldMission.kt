@@ -7,10 +7,11 @@ internal data class FieldMotion(val outboundAnchorMs:Long,val outboundProgressPp
 internal data class WorldFieldMission(
     val id:String,val kind:FieldMissionKind,val from:WorldPoint,val target:WorldPoint,
     val slot:Int,val unitCount:Long,val troopKind:String,val startsAtMs:Long,val arrivesAtMs:Long?,
-    val workEndsAtMs:Long,val returnAtMs:Long?,val visibleUntilMs:Long,val motion:FieldMotion?=null
+    val workEndsAtMs:Long,val returnAtMs:Long?,val visibleUntilMs:Long,val motion:FieldMotion?=null,val ranks:ArmyRanks?=null
 ) {
     init {
         require(id.length in 1..128 && slot in 1..3 && unitCount in 1L..9_007_199_254_740_991L)
+        require(ranks==null || ranks.total==unitCount && ranks.kind==troopKind)
         require(troopKind in setOf("INFANTRY","CAVALRY","ARCHER","SIEGE","MIXED"))
         require(listOf(from,target).all{it.x in 0f..999f && it.y in 0f..999f && it.x==it.x.toInt().toFloat() && it.y==it.y.toInt().toFloat()})
         require(startsAtMs>=0L && workEndsAtMs>=startsAtMs && visibleUntilMs>=workEndsAtMs)
@@ -73,7 +74,22 @@ internal data class WorldFieldMission(
         return CityMarchMark(origin,goal,start,end,null,null,false,slot,
             anchorMs=if(moving)motion?.let{if(back)it.returnAnchorMs else it.outboundAnchorMs}else null,
             progressPpm=if(moving)motion?.let{if(back)it.returnProgressPpm else it.outboundProgressPpm}else null,
-            stationed=!moving,unitCount=unitCount,troopKind=troopKind,fieldId=id,
+            stationed=!moving,unitCount=unitCount,troopKind=troopKind,fieldId=id,ranks=ranks,
             fieldKind=kind.name,fieldPhase=phase.name,fieldDeadline=deadline(now),fieldExpires=visibleUntilMs)
     }
+}
+
+/** Private map selection only. A return leg already reversed by mark() must not flip twice. */
+internal fun CityMarchMark.canTrack(now:Long):Boolean =
+    slot in 1..3 && !incoming && !observed && now>=depart &&
+    (fieldExpires==null || now<fieldExpires) && (returnEnd==null || now<returnEnd) &&
+    (fieldId!=null || stationed || moving(now))
+
+internal fun CityMarchMark.legProgress(now:Long):Float {
+    if(!moving(now))return 1f
+    // Return paths may start at a boosted turnaround point. Use the confirmed
+    // return window for the indicator, never infer that point from elapsed travel time.
+    val end=returnEnd ?: return progress(now).coerceIn(0f,1f)
+    val turn=returnStart ?: return 0f
+    return ((now-turn).toDouble()/(end-turn).coerceAtLeast(1L)).coerceIn(0.0,1.0).toFloat()
 }
