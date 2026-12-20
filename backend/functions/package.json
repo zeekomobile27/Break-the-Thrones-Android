@@ -53,7 +53,7 @@
     "demo:logistics": "node scripts/demo-logistics48.cjs",
     "check:frontier": "npm run check:logistics && node scripts/check-frontier49.cjs && node scripts/check-frontier-api49.cjs",
     "demo:frontier": "node scripts/demo-frontier49.cjs",
-    "check:palace-campaign": "npm run check:frontier && node scripts/check-palace-campaign50.cjs && node scripts/check-palace-campaign-api50.cjs",
+    "check:palace-campaign": "npm run check:frontier && node scripts/check-palace-campaign50.cjs && node scripts/check-palace-campaign-api50.cjs && node scripts/check-palace-siege93.cjs",
     "demo:palace-campaign": "node scripts/demo-palace-campaign50.cjs",
     "check:exchange": "npm run check:palace-campaign && node scripts/check-exchange51.cjs && node scripts/check-exchange-api51.cjs && node scripts/check-android-callables51.cjs",
     "demo:exchange": "node scripts/demo-exchange51.cjs",
@@ -103,7 +103,7 @@
     "check:military-correspondence": "npm run check:world-exploration && node scripts/check-military-mail84.cjs && node scripts/check-military-ui84.cjs",
     "check:city-agenda": "npm run check:military-correspondence && node scripts/check-city-agenda85.cjs && node scripts/check-city-agenda-ui85.cjs",
     "check:wild-round-trip": "npm run check:city-agenda && node scripts/check-wild-round-trip86.cjs && node scripts/check-wild-round-trip-ui86.cjs",
-    "check:wild-boost": "npm run check:wild-round-trip && node scripts/check-wild-boost87.cjs && node scripts/check-wild-boost-ui87.cjs && python3 ../scripts/check-android-test-retry.py"
+    "check:wild-boost": "npm run check:wild-round-trip && node scripts/check-wild-boost87.cjs && node scripts/check-wild-boost-ui87.cjs && python3 ../scripts/check-android-test-retry.py && node scripts/check-palace-siege-council93.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
