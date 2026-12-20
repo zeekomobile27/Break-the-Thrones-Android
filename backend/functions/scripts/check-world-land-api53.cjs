@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const w=require('../lib/world'),{sectorQuery,sectorBounds,sectorPage,checkCell,SECTOR_PAGE_SIZE}=require('../lib/worldSector');
 const {initialState,applyAction}=require('../lib/engine'),{assertPlayerIntegrity}=require('../lib/integrity'),{realmThreshold}=require('../lib/realm'),{seasonWeek}=require('../lib/season');
 const docs=new Map(),clone=x=>x===undefined?undefined:structuredClone(x),read=p=>({id:p.split('/').at(-1),exists:docs.has(p),data:()=>clone(docs.get(p))});
-let queue=Promise.resolve(),clock=Date.parse('2026-12-14T00:30:00Z'),queryReads=0,largest=0;
+let queue=Promise.resolve(),clock=Date.parse('2026-12-14T00:30:00Z'),queryReads=0,largest=0,docReads=0;
 function query(p,c){const n=(x)=>query(p,{...c,...x});return {query:true,orderBy:f=>{assert.equal(f,'__name__');return n({ordered:true});},limit:limit=>n({limit}),startAfter:after=>n({after}),get:async()=>{
  assert(c.ordered&&c.limit<=101);largest=Math.max(c.limit,largest);
  const rows=[...docs.keys()].filter(k=>k.startsWith(p+'/')&&!k.slice(p.length+1).includes('/')).map(read).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).filter(d=>c.after===undefined||d.id>c.after).slice(0,c.limit);
@@ -11,7 +11,7 @@ function query(p,c){const n=(x)=>query(p,{...c,...x});return {query:true,orderBy
  }};}
 function collection(p){return {doc:id=>ref(p+'/'+id),orderBy:f=>query(p,{}).orderBy(f)};}
 function ref(p){return {path:p,collection:n=>collection(p+'/'+n),get:async()=>read(p)};}
-const db={collection,runTransaction(fn){const next=queue.then(async()=>{const writes=[];let write=false;const tx={get:async r=>{assert(!write,'read after write');return r.query?r.get():read(r.path);},set:(r,data,options)=>{write=true;writes.push(()=>docs.set(r.path,clone(options?.merge?{...docs.get(r.path),...data}:data)));},delete:(r)=>{write=true;writes.push(()=>docs.delete(r.path));},create:(r,data)=>{write=true;writes.push(()=>{assert(!docs.has(r.path));docs.set(r.path,clone(data));});}};const val=await fn(tx);writes.forEach(f=>f());return val;});queue=next.catch(()=>{});return next;}};
+const db={collection,runTransaction(fn){const next=queue.then(async()=>{const writes=[];let write=false;const tx={get:async r=>{assert(!write,'read after write');if(!r.query)docReads++;return r.query?r.get():read(r.path);},set:(r,data,options)=>{write=true;writes.push(()=>docs.set(r.path,clone(options?.merge?{...docs.get(r.path),...data}:data)));},delete:(r)=>{write=true;writes.push(()=>docs.delete(r.path));},create:(r,data)=>{write=true;writes.push(()=>{assert(!docs.has(r.path));docs.set(r.path,clone(data));});}};const val=await fn(tx);writes.forEach(f=>f());return val;});queue=next.catch(()=>{});return next;}};
 class HttpsError extends Error{constructor(code,message){super(message);this.code=code;}}
 const loader=Module._load;Module._load=function(id,...args){if(id==='firebase-admin/app')return {initializeApp(){}};if(id==='firebase-admin/firestore')return {getFirestore:()=>db,FieldPath:{documentId:()=>'__name__'}};if(id==='firebase-functions/v2/https')return {onCall:(_o,f)=>f,HttpsError};return loader.call(this,id,...args);};
 const file=path.resolve(__dirname,'../lib/index.mock.cjs'),m=new Module(file,module);m.filename=file;m.paths=Module._nodeModulePaths(path.dirname(file));try{m._compile(ts.transpileModule(fs.readFileSync(path.resolve(__dirname,'../src/index.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,file);}finally{Module._load=loader;}
@@ -62,6 +62,48 @@ const status=uid=>call(uid,'getKingdoms');
  await apply('alpha','UPGRADE_FLAG',511,520);await apply('alpha','UPGRADE_FLAG',511,520);
  assert.equal((await tile('alpha',511,520)).territory.flagLevel,3);
  await assert.rejects(apply('alpha','UPGRADE_FLAG',511,520),err('LAND_LEVEL_LIMIT'));
+ const territory=(uid,page=0)=>call(uid,'getAllianceTerritory',{page});
+ const viewBefore=clone([...docs]),readsBefore=docReads,boardView=(await territory('alpha')).territory;
+ assert(docReads-readsBefore<=32,'territory dashboard must remain a bounded explicit read');
+ assert.deepEqual([...docs],viewBefore);assert.equal(boardView.tag,'AAA');assert.equal(boardView.shape.used,3);assert.equal(boardView.shape.capacity,32);
+ assert(boardView.rows.find(p=>p.x===512).critical);assert(boardView.rows.find(p=>p.flagLevel===3).critical);
+ assert.equal(boardView.seat.eligible,true);assert.equal(boardView.seat.parcels,3);
+ assert((await territory('member')).territory.expansion.every(p=>!p.option.eligible));
+ assert.equal((await territory('other')).territory,null);assert.equal((await territory('rival')).territory.tag,'BBB');
+ await assert.rejects(territory('alpha',7),err('LAND_INVALID_PAGE','invalid-argument'));
+ await assert.rejects(call('alpha','getAllianceTerritory',{page:0,tag:'BBB'}),err('INVALID_FIELDS'));
+ const step=(p)=>({type:p.option.type,x:p.x,y:p.y,boardRevision:p.option.boardRevision});
+ const west=boardView.expansion.find(p=>p.x<512&&p.option.eligible),east=boardView.expansion.find(p=>p.x>=512&&p.option.eligible);
+ const develop=boardView.rows.find(p=>p.x===512);assert(west&&east&&develop.option.eligible);
+ const batch={type:'APPLY_TERRITORY_PLAN',tag:'AAA',allianceRevision:boardView.revision,steps:[step(west),step(east),step(develop)]};
+ const owner=await sync('alpha'),saved=clone([...docs]);
+ const q=await call('alpha','previewGameAction',{action:batch,expectedRevision:owner.state.revision});
+ assert.deepEqual([...docs],saved);assert.deepEqual(q.balanceDelta,{wheat:-2500,iron:-1500,gold:-200});
+ assert.equal(q.fieldAction.territoryPlan.after.used,5);assert.equal(q.fieldAction.territoryPlan.steps[2].after.development,1);
+ const bads=[
+  [{...batch,steps:[step(west),{...step(east),type:'DEVELOP_LAND'}]},'LAND_NOT_OWNED'],
+  [{...batch,steps:[...batch.steps,step(west)]},'LAND_INVALID_PLAN'],
+  [{...batch,allianceRevision:batch.allianceRevision-1},'LAND_REVISION_CONFLICT'],
+  [{...batch,tag:'BBB'},'LAND_REVISION_CONFLICT'],
+  [{...batch,steps:[step(west),{...step(east),boardRevision:east.option.boardRevision+1}]},'LAND_REVISION_CONFLICT'],
+  [{...batch,steps:[{...step(west),cost:0}]},'LAND_INVALID_PLAN']
+ ];
+ for(const [action,reason] of bads){await assert.rejects(game('alpha',owner,action),err(reason));assert.deepEqual([...docs],saved);}
+ await assert.rejects(game('member',await sync('member'),batch),err('LAND_STAFF_REQUIRED'));
+ const poor=clone(docs.get(player('alpha')));poor.resources={wheat:300,iron:150,gold:30};docs.set(player('alpha'),poor);
+ const low=await sync('alpha'),lowBefore=clone([...docs]);await assert.rejects(game('alpha',low,batch),err('INSUFFICIENT_RESOURCES'));assert.deepEqual([...docs],lowBefore);
+ docs.set(player('alpha'),clone(saved.find(([key])=>key===player('alpha'))[1])); // fixture only: restore the pre-attempt player, not realm or land.
+ const refreshed=await sync('alpha'),batchReq={operationId:randomUUID(),action:batch,expectedRevision:refreshed.state.revision};
+ const attempts=await Promise.all(Array.from({length:20},()=>call('alpha','gameAction',batchReq)));assert.equal(attempts.filter(p=>!p.replayed).length,1);
+ const newBoard=(await territory('alpha')).territory;
+ assert.equal(newBoard.shape.used,5);assert.equal(newBoard.shape.developed,1);assert.equal(newBoard.shape.developmentLevels,1);assert.equal(newBoard.rows.find(p=>p.x===512&&p.y===520).defense,1800);
+ assert.deepEqual(newBoard.rows.find(p=>p.x===512&&p.y===520).development,1);assert.equal(newBoard.revision,boardView.revision+3);
+ assert.equal(attempts[0].state.resources.wheat,refreshed.state.resources.wheat-2500);
+ await assert.rejects(game('alpha',await sync('alpha'),batch),err('LAND_REVISION_CONFLICT'));
+ for(const p of [east,west])await apply('alpha','RELEASE_LAND',p.x,p.y);
+ assert.equal((await territory('alpha')).territory.shape.used,3);
+ console.log('PASS 92 alliance territory: read-only bounded own board, critical links, regional seat qualification, role privacy, mixed batch across chunks, exact cost, whole-plan rollback, stale revisions, 20 retries and safe release');
+
  await assert.rejects(game('rival',await sync('rival'),{type:'RELOCATE_CITY',x:512,y:520}),err('KINGDOM_CELL_OCCUPIED'));
  const board=await sector('alpha',16,16);assert(board.territory.some(p=>p.x===512&&p.y===520&&p.tag==='AAA'));
  await command('member','LEAVE','AAA',2);await assert.rejects(command('alpha','CLOSE','AAA',3),err('LAND_RELEASE_BEFORE_CLOSE'));
@@ -105,7 +147,7 @@ const status=uid=>call(uid,'getKingdoms');
  // Use capacity routing, not a forged kingdom parameter.
  docs.set(root1,{...docs.get(root1),contributors:500});await call('newrealm','syncState');await call('newrealm','joinWorld');
  const independent=await tile('newrealm',p.x,p.y);assert.equal(independent.realm,'demo-realm-2');assert.equal(independent.creature.revision,0);assert.equal(independent.creature.phase,'AVAILABLE');
- assert.equal((await tile('newrealm',511,520)).kind,'EMPTY');
+ assert.equal((await tile('newrealm',511,520)).kind,'EMPTY');assert.equal((await territory('newrealm')).territory,null);
  console.log('PASS wildlife: cancellation without reward, independent kingdom lease and land isolation');
- process.env.FUNCTIONS_EMULATOR='false';await assert.rejects(tile('alpha',p.x,p.y),err('DEMO_ONLY'));console.log('PASS world tile: emulator-only production gate');
+ process.env.FUNCTIONS_EMULATOR='false';await assert.rejects(tile('alpha',p.x,p.y),err('DEMO_ONLY'));await assert.rejects(territory('rival'),err('DEMO_ONLY'));console.log('PASS world tile: emulator-only production gate');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>Date.now=originalNow);

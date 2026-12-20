@@ -10,6 +10,13 @@ join(9,'CCC');record(9,1000);join(10,null);record(10,900);
 let v=P.palaceView(l,members.get(1),200,10,start,id(1));
 assert.equal(v.teams.teams,3);assert.equal(v.teams.eligible,2);assert.equal(v.teams.leader.tag,'AAA');assert.equal(v.teams.leader.points,500);assert.equal(v.teams.leader.counted,5);assert.equal(v.teams.leader.contributors,6);assert(!JSON.stringify(v).includes('winningIds'));assert(!JSON.stringify(v).includes('teamRoster'));
 record(8,250,500);assert.equal(P.palaceView(l,members.get(8),350,10,start,id(8)).projectedTeams.leader.tag,'BBB');
+ const race=P.palaceTeamRace(l.round,members.get(6),id(6));assert.equal(race.projectedPoints,500);assert.equal(race.gapToLead,251);assert.equal(race.contributors,6);assert.equal(race.counted,5);assert.equal(race.ownCounted,false);assert.equal(race.projectedRank,2);
+ const baseline={development:100,frontier:0,logistics:80,trials:0},current={...baseline,frontier:120},future={...current,logistics:200};
+ const planned=C.campaignProgress(baseline,current,future,120,180);assert.equal(planned.earned,120);assert.equal(planned.pending,120);assert.equal(planned.projected,240);
+ const canceled=C.campaignProgress(baseline,current,current,120,180);assert.equal(canceled.pending,0);assert.equal(canceled.projected,120);
+ assert.throws(()=>C.campaignProgress(baseline,current,{...current,frontier:0},120,180),/PALACE_INVALID_FORECAST/);
+ console.log('PASS 92 palace source forecast and team top-five contribution, removal of cancelled forecast and private exact gap');
+
 const replay=P.updatePalace(l,members.get(1),'JOIN',week,id(1),200,10,start,200,{tag:'CCC'});assert.equal(replay.member.teamTag,'AAA');assert(!replay.changed);
 assert.throws(()=>P.updatePalace(l,{...members.get(1),teamTag:'CCC'},'RECORD',week,id(1),200,10,start,200),/PALACE_INVALID_MEMBER/);
 assert.strictEqual(P.advancePalace(l,end-1),l);

@@ -52,6 +52,25 @@ const board=slot=>call(slot,'getAllianceRally');
  console.log('PASS 73 connected city: immutable quote, one receipt across scene restart, stale confirmation denied, shared worker completion, resources and home agree, separate profile unchanged');
  await command('A','CREATE','AAA',0,'OPEN');await command('B','JOIN','AAA',1);
  await command('C','CREATE','BBB',0,'OPEN');await command('D','JOIN','BBB',1);
+ const seedTile=await tile('A',511,520);assert.equal(seedTile.kind,'EMPTY');
+ await game('A',{type:'PLANT_FLAG',x:511,y:520,landRevision:seedTile.landRevision});
+ const initialLand=(await call('A','getAllianceTerritory',{page:0})).territory;
+ const step=p=>({type:p.option.type,x:p.x,y:p.y,boardRevision:p.option.boardRevision});
+ const choices=initialLand.expansion.filter(p=>p.option.eligible).slice(0,2);assert.equal(choices.length,2);
+ const expansion={type:'APPLY_TERRITORY_PLAN',tag:'AAA',allianceRevision:initialLand.revision,steps:choices.map(step)};
+ const expansionReq=await request('A',expansion),landBefore=snapshot(),bBefore=structuredClone(raw('B'));
+ const expansionQuote=await call('A','previewGameAction',{action:expansion,expectedRevision:expansionReq.expectedRevision});assert.equal(snapshot(),landBefore);
+ assert.equal(expansionQuote.fieldAction.territoryPlan.after.used,3);
+ await call('A','gameAction',expansionReq);const landSaved=snapshot();boot();assert((await call('A','gameAction',expansionReq)).replayed);assert.equal(snapshot(),landSaved);
+ const afterExpansion=(await call('A','getAllianceTerritory',{page:0})).territory;
+ assert.equal(afterExpansion.shape.used,3);assert(afterExpansion.seat.eligible);
+ assert.deepEqual(raw('B'),bBefore);assert((await call('B','getAllianceTerritory',{page:0})).territory.rows.every(p=>!p.option.eligible));
+ const development={type:'APPLY_TERRITORY_PLAN',tag:'AAA',allianceRevision:afterExpansion.revision,steps:afterExpansion.rows.filter(p=>p.flagLevel===0).map(step)};
+ await game('A',development);assert.equal((await call('A','getAllianceTerritory',{page:0})).territory.shape.developmentLevels,2);
+ for(const p of [...choices,{x:511,y:520}]){const q=await tile('A',p.x,p.y);await game('A',{type:'RELEASE_LAND',x:p.x,y:p.y,landRevision:q.landRevision});}
+ assert.equal((await call('A','getAllianceTerritory',{page:0})).territory.shape.used,0);
+ console.log('PASS 92 actual council VM: private territory page, atomic batch and preview, persisted replay after restart, regional seat eligibility, role privacy and exact development');
+
  // Start research in the visual city's data model and accelerate it via a different alliance member.
  const research=await game('A',{type:'RESEARCH',branch:'ECONOMY'});
  const job=research.state.jobs.find(j=>j.kind==='RESEARCH');assert(job);

@@ -37,11 +37,23 @@ const F=require('../lib/frontier'),M=require('../lib/military');
  const view=async uid=>(await call(uid,'getPalace')).palace;
  const weekId=(await view('a')).weekId;
  await assert.rejects(call('a','palaceAction',{type:'JOIN',weekId,tag:'BBB'}),err('INVALID_FIELDS'));
- for(const uid of users){const r=await call(uid,'palaceAction',{type:'JOIN',weekId});assert.equal(r.palace.teamTag,uid==='a'||uid==='b'?'AAA':'BBB');}
+ for(const uid of users){const r=await call(uid,'palaceAction',{type:'JOIN',weekId});assert.equal(r.palace.teamTag,uid==='a'||uid==='b'?'AAA':'BBB');assert.equal(r.palace.campaignProgress.earned,0);assert.equal(r.palace.campaignProgress.sources.length,4);assert.equal(r.palace.teamRace.contributors,0);}
  await command('b','LEAVE','AAA',2);await command('b','JOIN','BBB',2);
  assert.equal((await call('b','palaceAction',{type:'JOIN',weekId})).palace.teamTag,'AAA');
  // Three actual accepted frontier missions across three accounts. Close without settling the offline city.
  for(const uid of ['a','b','c']){const s=await call(uid,'syncState');const n=await game(uid,s,{type:'START_FRONTIER',region:10,tier:1,slot:1});assert(n.state.frontier.active.endsAtMs<end);assert.equal((await view(uid)).projectedPersonalPoints,120);}
+ const aProgress=await view('a'),cProgress=await view('c');
+ assert.equal(aProgress.campaignProgress.pending,120);assert.equal(aProgress.campaignProgress.earned,0);
+ assert.deepEqual(aProgress.campaignProgress.sources.find(x=>x.key==='frontier'),{key:'frontier',baseline:0,earned:0,pending:120,projected:120});
+ assert.equal(aProgress.teamRace.tag,'AAA');assert.equal(aProgress.teamRace.projectedPoints,240);assert.equal(aProgress.teamRace.contributors,2);assert(aProgress.teamRace.qualified&&aProgress.teamRace.ownCounted);
+ assert.equal(cProgress.teamRace.contributors,1);assert(!cProgress.teamRace.qualified);assert.equal(cProgress.teamRace.gapToLead,121);
+ assert(!JSON.stringify(aProgress.teamRace).includes('winningIds'));assert(!JSON.stringify(aProgress.teamRace).includes('teamRoster'));
+ const same=clone([...docs]);await view('a');assert.deepEqual([...docs],same);
+ const oldMember=clone(docs.get(palacePath+'/members/a'));delete oldMember.baselineParts;docs.set(palacePath+'/members/a',oldMember);
+ assert.equal((await view('a')).campaignProgress,null);assert((await view('a')).teamRace.qualified);
+ const invalid=clone(oldMember);invalid.baselineParts={development:-1,frontier:0,logistics:0,trials:0};docs.set(palacePath+'/members/a',invalid);
+ await assert.rejects(view('a'),err('PALACE_INVALID_MEMBER'));docs.set(palacePath+'/members/a',oldMember);
+ console.log('PASS 92 palace dashboard: baseline earned/pending by source, pinned team projected contributors and exact lead gap, no read writes, legacy and corrupted baseline checks');
  assert.equal((await view('a')).projectedTeams.leader.tag,'AAA');assert.equal((await view('a')).teams.leader,null);
  await assert.rejects(call('a','getPalacePrizes',{weekId}),err('PALACE_PRIZE_NOT_FINALIZED'));
  clock=end;const closed=await view('c');assert.equal(closed.teams.leader.tag,'AAA');assert.equal(closed.teams.leader.points,240);assert.equal(closed.teamCrown.tag,'AAA');assert.equal(docs.get('demoPlayers/a').frontier.active.tier,1);
