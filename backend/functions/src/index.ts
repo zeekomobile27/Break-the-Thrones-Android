@@ -14,7 +14,7 @@ import {contestAction,checkContest,checkLock,lockFor,lockMatches,checkContestInd
 import {fundAction,checkFund,fundView,transitionFund,FUND_ACTIONS} from './seatFunds';
 import {SEAT_RULES,seatAction,seatWeek,checkSeat,checkSeatTicket,seatView,supportSeat,claimSeat,steward,seatLandEligible,type SeatMembership} from './regionalSeats';
 import {landAction,LAND_ACTIONS,checkLandBoard,checkAllianceLand,landQuote,changeLand,protectedLand,parseTile,type LandBoard,type Plot} from './worldLand';
-import {wildAnchor,wildAnchorAt,WILD_LIMIT} from './wildlifeMap';
+import {wildAnchor,wildAnchorAt,nearbyWildAnchors,WILD_LIMIT} from './wildlifeMap';
 import {checkWildLease,wildView,wildlife,wildlifeQuote,launchWild,resolveWild,recordWildReward} from './wildlife';
 import {worldDeadline,worldDeadlineKey,checkWorldDeadline,retryWorldDeadline,WORLD_DEADLINE_BATCH,type WorldDeadline} from './worldDeadlines';
 import {expireDuty} from './landContests';
@@ -423,7 +423,7 @@ export const getSector=playerCall('getSector',async request=>{
    const ownContest=member?await readContestLock(tx,member.tag):null;
    for(const mark of Object.values(contestIndex.board.items)){const plot=land.board.plots[tileKey(mark.x,mark.y)];if(!plot||plot.tag!==mark.holder||plot.flagLevel!==0)throw Error('CONTEST_INDEX_INTEGRITY');}
    const traffic=await readTraffic(tx,projected,search.cx,search.cy,now);
-   return {...view,traffic,fieldMissions:fieldMissionView(projected),castleAppearances,homeAppearance:cityAppearance(old),cityWar:marchView(projected,now),rally:rallyPersonalView(projected,now),reinforcements:supportView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
+   return {...view,traffic,fieldMissions:fieldMissionView(projected),castleAppearances,homeAppearance:cityAppearance(old),cityWar:marchView(projected,now),rally:rallyPersonalView(projected,now),reinforcements:supportView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlifeDirectory:nearbyWildAnchors(h),wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
   });
  }catch(e){return worldFailure(e);}
 });
