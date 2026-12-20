@@ -68,8 +68,10 @@ export function corpsCommandView(s:State,now:number){
  for(const f of fieldMissionView(s)){
   const source=f.kind==='FRONTIER'?s.frontier!.active!:f.kind==='WILDLIFE'?s.wildlife!.active!:s.landDuty!;
   const p=fieldMissionPhase(f,now);
-  const actual=p==='OUTBOUND'?position(f.from,f.target,fraction(now,f.startsAtMs,f.arrivesAtMs!)):
-   p==='RETURNING'?position(f.workEndsAtMs<f.arrivesAtMs!?position(f.from,f.target,fraction(f.workEndsAtMs,f.startsAtMs,f.arrivesAtMs!)):f.target,f.from,fraction(now,f.workEndsAtMs,f.returnAtMs!)):p==='EXPIRED'&&f.returnAtMs!==null?point(f.from):point(f.target);
+  const motion=f.motion,advance=(anchor:number,end:number,done:number)=>now<=anchor?done:now>=end?1000000:done+Math.floor((1000000-done)*(now-anchor)/(end-anchor));
+  const turn=f.workEndsAtMs<f.arrivesAtMs!?position(f.from,f.target,motion?.turnPpm??fraction(f.workEndsAtMs,f.startsAtMs,f.arrivesAtMs!)):f.target;
+  const actual=p==='OUTBOUND'?position(f.from,f.target,motion?advance(motion.outboundAnchorMs,f.arrivesAtMs!,motion.outboundProgressPpm):fraction(now,f.startsAtMs,f.arrivesAtMs!)):
+   p==='RETURNING'?position(turn,f.from,motion?advance(motion.returnAnchorMs,f.returnAtMs!,motion.returnProgressPpm):fraction(now,f.workEndsAtMs,f.returnAtMs!)):p==='EXPIRED'&&f.returnAtMs!==null?point(f.from):point(f.target);
   const deadline=p==='OUTBOUND'?f.arrivesAtMs:p==='WORKING'||p==='RESERVED'?f.workEndsAtMs:p==='RETURNING'?f.returnAtMs:f.visibleUntilMs;
   duties.push(entry({id:f.id,kind:f.kind,role:'OWN',slot:f.slot,hero:source.hero,units:source.units,startedAtMs:f.startsAtMs,
    phase:p==='EXPIRED'?'AWAITING':p,deadlineMs:deadline,target:point(f.target),position:actual,region:f.kind==='FRONTIER'?s.frontier!.active!.region:null}));

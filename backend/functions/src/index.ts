@@ -16,7 +16,7 @@ import {fundAction,checkFund,fundView,transitionFund,FUND_ACTIONS} from './seatF
 import {SEAT_RULES,seatAction,seatWeek,checkSeat,checkSeatTicket,seatView,supportSeat,claimSeat,steward,seatLandEligible,type SeatMembership} from './regionalSeats';
 import {landAction,LAND_ACTIONS,checkLandBoard,checkAllianceLand,landQuote,changeLand,protectedLand,parseTile,type LandBoard,type Plot} from './worldLand';
 import {wildAnchor,wildAnchorAt,nearbyWildAnchors,WILD_LIMIT} from './wildlifeMap';
-import {checkWildLease,wildView,wildlife,wildlifeQuote,launchWild,resolveWild,recordWildReward,automaticWild,recallWild,wildTimeline} from './wildlife';
+import {checkWildLease,wildView,wildlife,wildlifeQuote,launchWild,resolveWild,recordWildReward,automaticWild,recallWild,wildTimeline,wildSpeedups,boostWild} from './wildlife';
 import {worldDeadline,worldDeadlineKey,checkWorldDeadline,retryWorldDeadline,WORLD_DEADLINE_BATCH,type WorldDeadline} from './worldDeadlines';
 import {expireDuty} from './landContests';
 import {AsyncLocalStorage} from 'node:async_hooks';
@@ -460,7 +460,7 @@ export const previewGameAction=playerCall('previewGameAction',async request=>{
   }
   if(worldFieldAction(action)||seatAction(action.type)||fundAction(action.type)||contestAction(action.type)){
    const next=contestAction(action.type)?await planContestAction(tx,uid,state,action,'preview-field-operation',now,old.revision):fundAction(action.type)?await planFundAction(tx,uid,state,action,'preview-field-operation',now,old.revision):seatAction(action.type)?await planSeatAction(tx,uid,state,action,'preview-field-operation',now,old.revision):await planFieldAction(tx,uid,state,action,'preview-field-operation',now,old.revision);
-   return {serverTimeMs:now,revision:old.revision,balanceDelta:Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.state.resources[k as keyof State['resources']]-state.resources[k as keyof State['resources']]])),itemDelta:{},heroShardDelta:{},job:null,expedition:null,fieldAction:next.view,projected:derived(withRealm(next.state,plan.ledger.points),now)};
+   return {serverTimeMs:now,revision:old.revision,balanceDelta:Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.state.resources[k as keyof State['resources']]-state.resources[k as keyof State['resources']]])),itemDelta:Object.fromEntries(Object.entries(next.state.inventory).map(([k,v])=>[k,v-state.inventory[k as keyof State['inventory']]]).filter(([,v])=>v!==0)),heroShardDelta:{},job:null,expedition:null,fieldAction:next.view,projected:derived(withRealm(next.state,plan.ledger.points),now)};
   }
   requireVisibleResource(action);
   if(kingdomMove(action)){
@@ -1250,7 +1250,7 @@ export const royalCourtAction=playerCall('royalCourtAction',async request=>{
 });
 
 // World ownership and wildlife share the same realm transaction as the player and castle cell.
-function worldFieldAction(a:Action){return landAction(a.type)||['START_WILD_ROUND_TRIP','START_WILD_AUTO','START_WILD','FINISH_WILD','CANCEL_WILD'].includes(a.type);}
+function worldFieldAction(a:Action){return landAction(a.type)||['START_WILD_ROUND_TRIP','START_WILD_AUTO','START_WILD','FINISH_WILD','CANCEL_WILD','BOOST_WILD_MARCH'].includes(a.type);}
 function requireVisibleResource(a:Action){if((a.type==='EXPLORE'||a.type==='EXPLORE_CARAVAN')&&!visibleResource(a.nodeId))throw Error('WORLD_RESOURCE_RETIRED');}
 function landRef(cx:number,cy:number,realm=currentRealm()){return realmDoc(realm).collection('chunks').doc(chunkKey(cx,cy)).collection('land').doc('board');}
 async function readLand(tx:Transaction,cx:number,cy:number,realm=currentRealm()){const ref=landRef(cx,cy,realm),d=await tx.get(ref);return {ref,board:checkLandBoard(d.data(),cx,cy)};}
@@ -1302,13 +1302,14 @@ async function planFieldAction(tx:Transaction,uid:string,settled:State,a:Action,
    const result=launchWild(state,p,ctx.lease,owner,id,a.slot as number,now,ctx.cell.exists,automatic);
    if(automatic)writes.push(worldDeadlineWrite(worldDeadline(currentRealm(),'WILD',p,id,uid,result.active.readyAtMs)));
    writes.push({ref:wildRef(p),value:result.lease});view={type:a.type,encounter:result.active,timeline:wildTimeline(result.active,state.home!),site:wildView(p,result.lease,now,owner)};
-   }else if(a.type==='CANCEL_WILD'&&state.wildlife?.active?.autoVersion===2){
+   }else if((a.type==='CANCEL_WILD'||a.type==='BOOST_WILD_MARCH')&&state.wildlife?.active?.autoVersion===2){
    const trip=state.wildlife.active,taskId=worldDeadlineKey(currentRealm(),'WILD',p,trip.id,uid),task=await tx.get(worldDeadlineRef(taskId));
    if(task.exists&&checkWorldDeadline(task.data(),taskId,currentRealm()).dueAtMs!==trip.readyAtMs)throw Error('WORLD_DEADLINE_INTEGRITY');
-   const result=recallWild(state,p,ctx.lease,owner,a.jobId as string,now);
+   const result=a.type==='BOOST_WILD_MARCH'?boostWild(state,p,ctx.lease,owner,a.jobId as string,a.phase as 'OUTBOUND'|'RETURN',a.item,now):recallWild(state,p,ctx.lease,owner,a.jobId as string,now);
    writes.push({ref:wildRef(p),value:result.lease},worldDeadlineWrite(worldDeadline(currentRealm(),'WILD',p,result.active.id,uid,result.active.readyAtMs)));
-   view={type:a.type,encounter:result.active,timeline:wildTimeline(result.active,state.home!),site:wildView(p,result.lease,now,owner),reward:null};
+   view={type:a.type,encounter:result.active,timeline:wildTimeline(result.active,state.home!),site:wildView(p,result.lease,now,owner),reward:null,...('boost' in result?{boost:result.boost}:{})};
   }else{
+   if(a.type==='BOOST_WILD_MARCH')throw Error('WILD_NO_ACTIVE');
    const trip=state.wildlife?.active,automatic=automaticWild(trip?.autoVersion);
    const result=resolveWild(state,p,ctx.lease,owner,a.jobId as string,now,a.type==='CANCEL_WILD');
    let reward:State['resources']|null=result.reward;
@@ -1347,7 +1348,7 @@ export const getWorldTile=playerCall('getWorldTile',async request=>{
   const reinforcementOptions=target&&ctx.member&&target.tag===ctx.member.tag?[1,2,3].map(slot=>supportQuote(s,target.state,slot,now,true)):[];
   const stationOptions=target&&ctx.member&&target.tag===ctx.member.tag?[1,2,3].map(slot=>supportQuote(s,target.state,slot,now,true,true)):[];
   const castleAppearance=target?cityAppearance(target.state):ctx.cell.exists&&s.home?.x===p.x&&s.home?.y===p.y?cityAppearance(s):null;
-  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,castleAppearance,reinforcementOptions,stationOptions,rallyOptions,cityTarget:target?{token:target.token,castle:target.state.buildings.CASTLE,alliance:target.tag}:null,attackOptions,cityWar:marchView(s,now),diplomacy:diplomacy&&ctx.member?viewPact(diplomacy,ctx.member.tag,now):null,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null,activeTimeline:s.wildlife?.active?wildTimeline(s.wildlife.active,s.home!):null};
+  return {realm:currentRealm(),serverTimeMs:now,playerRevision:old.revision,...p,castleAppearance,reinforcementOptions,stationOptions,rallyOptions,cityTarget:target?{token:target.token,castle:target.state.buildings.CASTLE,alliance:target.tag}:null,attackOptions,cityWar:marchView(s,now),diplomacy:diplomacy&&ctx.member?viewPact(diplomacy,ctx.member.tag,now):null,contestHistory:contestHistory.results,contest:contestView(contest,now,viewer),contestRevision:contest?.revision??0,challengeOptions,joinOptions,ownContest,landDuty:s.landDuty??null,kind:ctx.kind,isHome:s.home?.x===p.x&&s.home?.y===p.y,landRevision:ctx.land.board.revision,territory:ctx.plot,allianceLand:ctx.own,landOptions,relocation:{eligible:blockers.length===0,blockers},resource:ctx.resource,creature:ctx.lease?{...wildView(p,ctx.lease,now,allianceIdentity(uid)),formations:[1,2,3].map(slot=>wildlifeQuote(s,p,ctx.lease!,now,slot,ctx.cell.exists))}:null,active:s.wildlife?.active??null,activeTimeline:s.wildlife?.active?wildTimeline(s.wildlife.active,s.home!):null,activeSpeedups:wildSpeedups(s,now)};
  });}catch(e){return rethrow(e);}
 });
 

@@ -2,15 +2,16 @@
 // settlement, movement authority, storage, or publication to other players.
 import type {State} from './engine';
 import type {Point} from './world';
-import {automaticWild,wildTimeline} from './wildlife';
+import {automaticWild,wildTimeline,wildMotion} from './wildlife';
 import {WILD_LEVELS} from './wildlifeMap';
 
 export type FieldKind='FRONTIER'|'WILDLIFE'|'CONTEST';
 export type FieldPhase='OUTBOUND'|'WORKING'|'RETURNING'|'RESERVED'|'AWAITING'|'EXPIRED';
+export type FieldMotion={outboundAnchorMs:number;outboundProgressPpm:number;returnAnchorMs:number;returnProgressPpm:number;turnPpm:number};
 export type FieldMission={
  id:string;kind:FieldKind;from:Point;target:Point;slot:number;unitCount:number;
  troopKind:'INFANTRY'|'CAVALRY'|'ARCHER'|'SIEGE'|'MIXED';
- startsAtMs:number;arrivesAtMs:number|null;workEndsAtMs:number;returnAtMs:number|null;visibleUntilMs:number;
+ startsAtMs:number;arrivesAtMs:number|null;workEndsAtMs:number;returnAtMs:number|null;visibleUntilMs:number;motion?:FieldMotion;
 };
 const kinds=new Set(['INFANTRY','CAVALRY','ARCHER','SIEGE']);
 function composition(units:Record<string,number>):Pick<FieldMission,'unitCount'|'troopKind'> {
@@ -41,9 +42,10 @@ export function fieldMissionView(s:State):FieldMission[]{
   const tier=WILD_LEVELS[w.level-1];if(!tier)throw Error("Invalid wildlife tier");
   const time=w.autoVersion===2?wildTimeline(w,home):{arrival:w.readyAtMs-tier.workMs,workEnd:w.readyAtMs,returnAt:null};
   // V2 retains the formation for a real return leg; legacy tasks retain their original deadline.
+  const motion=w.autoVersion===2?wildMotion(w,home):undefined;
   rows.push({id:w.id,kind:'WILDLIFE',from,target:{x:w.x,y:w.y},slot:w.slot,...composition(w.units),
    startsAtMs:w.startedAtMs,arrivesAtMs:time.arrival,workEndsAtMs:time.workEnd,returnAtMs:time.returnAt,
-   visibleUntilMs:automaticWild(w.autoVersion)?w.readyAtMs:w.expiresAtMs});
+   visibleUntilMs:automaticWild(w.autoVersion)?w.readyAtMs:w.expiresAtMs,...(motion?{motion}:{})});
  }
  const l=s.landDuty;
  if(l&&l.realm===home.realm)rows.push({id:l.id,kind:'CONTEST',from,target:{x:l.x,y:l.y},slot:l.slot,...composition(l.units),

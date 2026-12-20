@@ -1,4 +1,5 @@
 import {dutyBusy} from './landContests';
+import {travelTimeline,boostOptions,spendBoost,type TravelBoost,type TravelPhase} from './marchBoosts';
 // Abstract fictional encounters; all outcomes are deterministic and server-authoritative.
 import type {State,Resources} from './engine';
 import {validKingdom} from './kingdoms';
@@ -19,17 +20,40 @@ const op=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z0-9_-]{16,80}$/.
 const sum=(u:Record<string,number>)=>Object.values(u).reduce((a,b)=>a+b,0);
 function unitPower(u:Record<string,number>){return Object.entries(u).reduce((a,[k,n])=>{const [t,l]=k.split(':');return a+troopStats(t as Troop,Number(l)).power*n;},0);}
 export type WildLease={revision:number;owner:string|null;operation:string|null;readyAtMs:number;expiresAtMs:number;respawnAtMs:number;autoVersion?:1|2};
-export type WildTrip=Point & {id:string;realm:string;slot:number;hero:number;units:Record<string,number>;score:number;heroPower:number;level:number;startedAtMs:number;readyAtMs:number;expiresAtMs:number;spawnRevision:number;autoVersion?:1|2;recallAtMs?:number};
-export type WildJourneyReceipt={from:Point;slot:number;hero:number;unitCount:number;score:number;startedAtMs:number;arrivesAtMs:number;workEndsAtMs:number;returnsAtMs:number;recalledAtMs:number|null};
+export type WildTrip=Point & {id:string;realm:string;slot:number;hero:number;units:Record<string,number>;score:number;heroPower:number;level:number;startedAtMs:number;readyAtMs:number;expiresAtMs:number;spawnRevision:number;autoVersion?:1|2;recallAtMs?:number;outboundBoosts?:TravelBoost[];returnBoosts?:TravelBoost[]};
+export type WildJourneyReceipt={from:Point;slot:number;hero:number;unitCount:number;score:number;startedAtMs:number;arrivesAtMs:number;workEndsAtMs:number;returnsAtMs:number;recalledAtMs:number|null;outboundBoosts?:TravelBoost[];returnBoosts?:TravelBoost[]};
 export type WildResult=Point & {id:string;realm:string;level:number;atMs:number;status:'COMPLETE'|'CANCELLED'|'EXPIRED';reward?:Resources;overflow?:Resources;journey?:WildJourneyReceipt};
 export type WildState={day:number;attempts:number;completed:number;active?:WildTrip;history:WildResult[]};
 export const automaticWild=(v:1|2|undefined)=>v===1||v===2;
-export function wildTimeline(t:WildTrip,home:Point){
+type WildTiming=Point & Pick<WildTrip,'startedAtMs'|'autoVersion'|'recallAtMs'|'outboundBoosts'|'returnBoosts'>;
+function wildTracks(t:WildTiming,home:Point){
  const d=wildTier(t);if(!d)return fail('INTEGRITY');
- const travel=Math.max(1,distance(home,t))*20000,arrival=t.startedAtMs+travel,naturalWorkEnd=arrival+d.workMs;
- const workEnd=t.recallAtMs??naturalWorkEnd;
- const returnAt=t.autoVersion===2?workEnd+(t.recallAtMs===undefined?travel:Math.max(1000,Math.min(travel,workEnd-t.startedAtMs))):null;
- return {travel,arrival,naturalWorkEnd,workEnd,returnAt,finishAt:returnAt??naturalWorkEnd};
+ const travel=Math.max(1,distance(home,t))*20000;
+ if(t.autoVersion!==2&&(t.recallAtMs!==undefined||t.outboundBoosts!==undefined||t.returnBoosts!==undefined))return fail('INTEGRITY');
+ const out=travelTimeline(t.startedAtMs,t.startedAtMs+travel,t.outboundBoosts,'OUTBOUND'),arrival=out.end,naturalWorkEnd=arrival+d.workMs;
+ if(t.recallAtMs!==undefined&&(!int(t.recallAtMs,t.startedAtMs,naturalWorkEnd-1)||out.anchor>t.recallAtMs))return fail('INTEGRITY');
+ const workEnd=t.recallAtMs??naturalWorkEnd,turnPpm=t.recallAtMs===undefined?1000000:out.at(t.recallAtMs);
+ // Historical unboosted recalls retain their exact elapsed-ms duration. A boosted
+ // leg returns from the actual reached fraction, at the ordinary unboosted rate.
+ const returnDuration=t.recallAtMs===undefined?travel:Math.max(1000,t.outboundBoosts?Math.ceil(travel*turnPpm/1000000):Math.min(travel,workEnd-t.startedAtMs));
+ const baseReturn=workEnd+returnDuration;
+ const back=t.autoVersion===2?travelTimeline(workEnd,baseReturn,t.returnBoosts,'RETURN'):null;
+ const returnAt=back?.end??null;
+ return {out,back,baseReturn,turnPpm,timeline:{travel,arrival,naturalWorkEnd,workEnd,returnAt,finishAt:returnAt??naturalWorkEnd}};
+}
+export function wildTimeline(t:WildTiming,home:Point){return wildTracks(t,home).timeline;}
+export function wildMotion(t:WildTrip,home:Point){
+ if(!t.outboundBoosts&&!t.returnBoosts)return undefined;
+ const a=wildTracks(t,home);if(!a.back)return fail('INTEGRITY');
+ return {outboundAnchorMs:a.out.anchor,outboundProgressPpm:a.out.progress,returnAnchorMs:a.back.anchor,returnProgressPpm:a.back.progress,turnPpm:a.turnPpm};
+}
+export function wildSpeedups(s:State,now:number){
+ const t=s.wildlife?.active;if(!t||t.autoVersion!==2||!s.home)return null;
+ const a=wildTracks(t,s.home),v=a.timeline;
+ if(now<t.startedAtMs||now>=v.finishAt)return null;
+ if(now<Math.min(v.arrival,v.workEnd))return {phase:'OUTBOUND' as const,options:boostOptions(s,t.startedAtMs,t.startedAtMs+v.travel,t.outboundBoosts,'OUTBOUND',now)};
+ if(now>=v.workEnd)return {phase:'RETURN' as const,options:boostOptions(s,v.workEnd,a.baseReturn,t.returnBoosts,'RETURN',now)};
+ return null;
 }
 export const emptyLease=():WildLease=>({revision:0,owner:null,operation:null,readyAtMs:0,expiresAtMs:0,respawnAtMs:0});
 export function checkWildLease(raw:unknown,p:Point):WildLease{
@@ -72,7 +96,7 @@ function release(s:State,status:WildResult['status'],now:number){
  const a=s.wildlife!,t=a.active!;for(const [key,n] of Object.entries(t.units))s.troops[key].available+=n;
  const time=t.autoVersion===2?wildTimeline(t,s.home!):null;
  const journey:WildJourneyReceipt|undefined=time?{from:{x:s.home!.x,y:s.home!.y},slot:t.slot,hero:t.hero,unitCount:sum(t.units),score:t.score,
-  startedAtMs:t.startedAtMs,arrivesAtMs:time.arrival,workEndsAtMs:time.workEnd,returnsAtMs:time.finishAt,recalledAtMs:t.recallAtMs??null}:undefined;
+  startedAtMs:t.startedAtMs,arrivesAtMs:time.arrival,workEndsAtMs:time.workEnd,returnsAtMs:time.finishAt,recalledAtMs:t.recallAtMs??null,...(t.outboundBoosts?{outboundBoosts:structuredClone(t.outboundBoosts)}:{}),...(t.returnBoosts?{returnBoosts:structuredClone(t.returnBoosts)}:{})}:undefined;
  a.history=[...a.history,{x:t.x,y:t.y,realm:t.realm,id:t.id,level:t.level,atMs:now,status,...(journey?{journey}:{})}].slice(-24);
  if(status==='COMPLETE')a.completed++;delete a.active;
 }
@@ -107,6 +131,21 @@ export function recallWild(s:State,p:Point,l:WildLease,owner:string,id:string,no
  t.recallAtMs=now;t.readyAtMs=wildTimeline(t,s.home!).finishAt;t.expiresAtMs=t.readyAtMs+WILD_GRACE_MS;t.spawnRevision++;
  return {active:t,lease:{...l,revision:t.spawnRevision,readyAtMs:t.readyAtMs,expiresAtMs:t.expiresAtMs}};
 }
+/** Atomic acceleration of only the currently moving leg, spending an existing inventory item. */
+export function boostWild(s:State,p:Point,l:WildLease,owner:string,id:string,phase:TravelPhase,item:unknown,now:number){
+ const t=s.wildlife?.active;
+ if(!t||t.autoVersion!==2||t.id!==id||t.realm!==s.home?.realm||t.x!==p.x||t.y!==p.y)return fail('NO_ACTIVE');
+ if(l.owner!==owner||l.operation!==id||l.revision!==t.spawnRevision||l.readyAtMs!==t.readyAtMs||l.expiresAtMs!==t.expiresAtMs||l.autoVersion!==2)return fail('LEASE_INTEGRITY');
+ const a=wildTracks(t,s.home!),v=a.timeline;
+ const activePhase=now>=t.startedAtMs&&now<Math.min(v.arrival,v.workEnd)?'OUTBOUND':now>=v.workEnd&&now<v.finishAt?'RETURN':null;
+ if(phase!==activePhase)return fail('BOOST_PHASE');
+ const boost=phase==='OUTBOUND'?spendBoost(s,t.startedAtMs,t.startedAtMs+v.travel,t.outboundBoosts,phase,item,now):
+  spendBoost(s,v.workEnd,a.baseReturn,t.returnBoosts,phase,item,now);
+ if(phase==='OUTBOUND')t.outboundBoosts=boost.steps;else t.returnBoosts=boost.steps;
+ t.readyAtMs=wildTimeline(t,s.home!).finishAt;t.expiresAtMs=t.readyAtMs+WILD_GRACE_MS;t.spawnRevision++;
+ const {steps,...receipt}=boost;
+ return {active:t,lease:{...l,revision:t.spawnRevision,readyAtMs:t.readyAtMs,expiresAtMs:t.expiresAtMs},boost:receipt};
+}
 // Record the credited resources and any discarded overflow, not just the catalogue promise.
 export function recordWildReward(s:State,reward:Resources){
  const h=s.wildlife?.history.at(-1),d=h&&wildTier(h);if(!h||h.status!=='COMPLETE'||!d||h.reward||h.overflow)return fail('INTEGRITY');
@@ -118,16 +157,20 @@ function checkWildReward(h:WildResult){
  const d=wildTier(h);if(!d||h.status!=='COMPLETE'||!exact(h.reward,['wheat','iron','gold'])||!exact(h.overflow,['wheat','iron','gold']))return false;
  return (['wheat','iron','gold'] as const).every(k=>int(h.reward![k],0,d.reward[k])&&int(h.overflow![k],0,d.reward[k])&&h.reward![k]+h.overflow![k]===d.reward[k]);
 }
+function boostKeys(t:{outboundBoosts?:TravelBoost[];returnBoosts?:TravelBoost[]}){
+ return [...(t.outboundBoosts!==undefined?['outboundBoosts']:[]),...(t.returnBoosts!==undefined?['returnBoosts']:[])];
+}
 function checkWildJourney(h:WildResult){
- const j=h.journey;if(j===undefined)return true;const d=wildTier(h);
- if(!d||!exact(j,['from','slot','hero','unitCount','score','startedAtMs','arrivesAtMs','workEndsAtMs','returnsAtMs','recalledAtMs'])||
+ const j=h.journey;if(j===undefined)return true;if(!map(j))return false;const d=wildTier(h);
+ if(!d||!exact(j,['from','slot','hero','unitCount','score','startedAtMs','arrivesAtMs','workEndsAtMs','returnsAtMs','recalledAtMs',...boostKeys(j)])||
  !exact(j.from,['x','y'])||!int(j.from.x,0,999)||!int(j.from.y,0,999)||distance(j.from,h)>WILD_RANGE||
  !int(j.slot,1,3)||!int(j.hero,1,10)||!int(j.unitCount,d.units)||!int(j.score,d.score)||!int(j.startedAtMs)||!int(j.arrivesAtMs)||!int(j.workEndsAtMs)||!int(j.returnsAtMs))return false;
- const travel=Math.max(1,distance(j.from,h))*20000,arrive=j.startedAtMs+travel,work=arrive+d.workMs;
- if(j.arrivesAtMs!==arrive||j.returnsAtMs!==h.atMs)return false;
- if(j.recalledAtMs===null)return h.status==='COMPLETE'&&j.workEndsAtMs===work&&j.returnsAtMs===work+travel&&!!h.reward&&!!h.overflow;
- return h.status==='CANCELLED'&&int(j.recalledAtMs,j.startedAtMs,work-1)&&j.workEndsAtMs===j.recalledAtMs&&
- j.returnsAtMs===j.recalledAtMs+Math.max(1000,Math.min(travel,j.recalledAtMs-j.startedAtMs))&&h.reward===undefined&&h.overflow===undefined;
+ try{
+  const time=wildTimeline({x:h.x,y:h.y,autoVersion:2,startedAtMs:j.startedAtMs,recallAtMs:j.recalledAtMs??undefined,outboundBoosts:j.outboundBoosts,returnBoosts:j.returnBoosts},j.from);
+  if(j.arrivesAtMs!==time.arrival||j.workEndsAtMs!==time.workEnd||j.returnsAtMs!==time.finishAt||j.returnsAtMs!==h.atMs)return false;
+  if(j.recalledAtMs===null)return h.status==='COMPLETE'&&!!h.reward&&!!h.overflow;
+  return h.status==='CANCELLED'&&int(j.recalledAtMs)&&h.reward===undefined&&h.overflow===undefined;
+ }catch{return false;}
 }
 export function checkWildState(s:State){
  const a=s.wildlife;if(a===undefined)return;
@@ -136,6 +179,7 @@ export function checkWildState(s:State){
  for(const h of a.history){if(!exact(h,['id','realm','x','y','level','atMs','status',...(h?.reward!==undefined||h?.overflow!==undefined?['reward','overflow']:[]),...(h?.journey!==undefined?['journey']:[])])||!op(h.id)||ids.has(h.id)||!validKingdom(h.realm)||wildTier(h)?.level!==h.level||!int(h.atMs,last)||!['COMPLETE','CANCELLED','EXPIRED'].includes(h.status)||!checkWildReward(h)||!checkWildJourney(h))return fail('INTEGRITY');ids.add(h.id);last=h.atMs;}
  if(a.completed<a.history.filter(h=>h.status==='COMPLETE').length)return fail('INTEGRITY');
  const t=a.active;if(!t)return;
- if(!exact(t,['id','realm','x','y','slot','hero','units','score','heroPower','level','startedAtMs','readyAtMs','expiresAtMs','spawnRevision',...(automaticWild(t.autoVersion)?['autoVersion']:[]),...(t.autoVersion===2&&t.recallAtMs!==undefined?['recallAtMs']:[])])||!s.home||t.realm!==s.home.realm||!op(t.id)||ids.has(t.id)||!int(t.slot,1,3)||!int(t.hero,1,10)||!s.heroes[String(t.hero)]?.unlocked||!map(t.units)||!Object.keys(t.units).length||Object.entries(t.units).some(([k,n])=>!/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k)||!int(n,1,10000)||!s.troops[k])||!int(t.startedAtMs,last)||!int(t.heroPower,0,100000)||!int(t.score)||!int(t.spawnRevision,1)||a.attempts===0||a.day!==Math.floor(t.startedAtMs/86400000))return fail('INTEGRITY');
- const d=wildTier(t);if(!d||d.level!==t.level||s.buildings.CASTLE<d.castle||sum(t.units)<d.units||sum(t.units)>formationCapacity(s)||t.score!==unitPower(t.units)+t.heroPower||t.score<d.score||distance(s.home,t)>WILD_RANGE||t.readyAtMs!==wildTimeline(t,s.home).finishAt||t.recallAtMs!==undefined&&(!int(t.recallAtMs,t.startedAtMs,wildTimeline(t,s.home).naturalWorkEnd-1)||t.autoVersion!==2)||t.expiresAtMs!==t.readyAtMs+WILD_GRACE_MS||adventureState(s).active.some(j=>j.slot===t.slot||j.hero===t.hero)||trials(s).active?.slot===t.slot||trials(s).active?.hero===t.hero||frontier(s).active?.slot===t.slot||frontier(s).active?.hero===t.hero)return fail('INTEGRITY');
+ if(!exact(t,['id','realm','x','y','slot','hero','units','score','heroPower','level','startedAtMs','readyAtMs','expiresAtMs','spawnRevision',...(automaticWild(t.autoVersion)?['autoVersion']:[]),...(t.autoVersion===2&&t.recallAtMs!==undefined?['recallAtMs']:[]),...(t.autoVersion===2?boostKeys(t):[])])||!s.home||t.realm!==s.home.realm||!op(t.id)||ids.has(t.id)||!int(t.slot,1,3)||!int(t.hero,1,10)||!s.heroes[String(t.hero)]?.unlocked||!map(t.units)||!Object.keys(t.units).length||Object.entries(t.units).some(([k,n])=>!/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k)||!int(n,1,10000)||!s.troops[k])||!int(t.startedAtMs,last)||!int(t.heroPower,0,100000)||!int(t.score)||!int(t.spawnRevision,1)||a.attempts===0||a.day!==Math.floor(t.startedAtMs/86400000))return fail('INTEGRITY');
+ let expected:ReturnType<typeof wildTimeline>;try{expected=wildTimeline(t,s.home);}catch{return fail('INTEGRITY');}
+ const d=wildTier(t);if(!d||d.level!==t.level||s.buildings.CASTLE<d.castle||sum(t.units)<d.units||sum(t.units)>formationCapacity(s)||t.score!==unitPower(t.units)+t.heroPower||t.score<d.score||distance(s.home,t)>WILD_RANGE||t.readyAtMs!==expected.finishAt||t.recallAtMs!==undefined&&(!int(t.recallAtMs,t.startedAtMs,expected.naturalWorkEnd-1)||t.autoVersion!==2)||t.expiresAtMs!==t.readyAtMs+WILD_GRACE_MS||adventureState(s).active.some(j=>j.slot===t.slot||j.hero===t.hero)||trials(s).active?.slot===t.slot||trials(s).active?.hero===t.hero||frontier(s).active?.slot===t.slot||frontier(s).active?.hero===t.hero)return fail('INTEGRITY');
 }
