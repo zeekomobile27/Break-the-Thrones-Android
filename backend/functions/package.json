@@ -98,7 +98,8 @@
     "check:world-fields": "npm run check:world-traffic && node scripts/check-world-fields79.cjs",
     "check:command-center": "npm run check:world-fields && node scripts/check-command80.cjs && node scripts/check-command-ui80.cjs",
     "check:character-command": "npm run check:command-center && node scripts/check-character81.cjs && node scripts/check-character-ui81.cjs",
-    "check:personnel-plan": "npm run check:character-command && node scripts/check-personnel82.cjs && node scripts/check-personnel-ui82.cjs"
+    "check:personnel-plan": "npm run check:character-command && node scripts/check-personnel82.cjs && node scripts/check-personnel-ui82.cjs",
+    "check:world-exploration": "npm run check:personnel-plan && node scripts/check-world-map83.cjs && node scripts/check-map-ui83.cjs"
   },
   "dependencies": {
     "firebase-admin": "^13.0.0",
