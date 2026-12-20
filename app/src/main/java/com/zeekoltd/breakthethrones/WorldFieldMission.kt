@@ -1,7 +1,7 @@
 package com.zeekoltd.breakthethrones
 
 /** Private, server-issued timeline; rendering never releases troops or awards rewards. */
-internal enum class FieldMissionKind { FRONTIER, WILDLIFE, CONTEST }
+internal enum class FieldMissionKind { FRONTIER, WILDLIFE, CONTEST, PALACE }
 internal enum class FieldMissionPhase { OUTBOUND, WORKING, RETURNING, RESERVED, AWAITING, EXPIRED }
 internal data class FieldMotion(val outboundAnchorMs:Long,val outboundProgressPpm:Int,val returnAnchorMs:Long,val returnProgressPpm:Int,val turnPpm:Int)
 internal data class WorldFieldMission(
@@ -22,7 +22,7 @@ internal data class WorldFieldMission(
                 if(returnAtMs==null)require(arrivesAtMs<workEndsAtMs)
                 else require(returnAtMs>workEndsAtMs && visibleUntilMs==returnAtMs)
             }
-            FieldMissionKind.FRONTIER -> require(arrivesAtMs!=null && arrivesAtMs>startsAtMs && arrivesAtMs<workEndsAtMs && returnAtMs!=null && returnAtMs>workEndsAtMs && visibleUntilMs==returnAtMs)
+            FieldMissionKind.FRONTIER, FieldMissionKind.PALACE -> require(arrivesAtMs!=null && arrivesAtMs>startsAtMs && arrivesAtMs<workEndsAtMs && returnAtMs!=null && returnAtMs>workEndsAtMs && visibleUntilMs==returnAtMs)
         }
         motion?.let { m ->
             require(kind==FieldMissionKind.WILDLIFE && arrivesAtMs!=null && returnAtMs!=null)

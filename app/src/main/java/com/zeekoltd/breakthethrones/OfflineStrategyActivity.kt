@@ -1757,6 +1757,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             "FRONTIER"->tr("مهمة إقليمية","Regional mission")
             "WILDLIFE"->tr("مواجهة البرية","Wilderness encounter")
             "CONTEST"->tr("منافسة أرض","Land contest")
+            "PALACE"->tr("احتلال القصر","Palace occupation")
             "JOURNEY"->tr("رحلة ملكية","Royal journey")
             "TRIAL"->tr("تحدي الراية","Banner trial")
             else->tr("مهمة الجيش","Army duty")
@@ -1783,6 +1784,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 "FRONTIER"->openShared(PreviewCityRoute.Section.FRONTIER)
                 "JOURNEY"->openShared(PreviewCityRoute.Section.JOURNEYS)
                 "TRIAL"->openShared(PreviewCityRoute.Section.TRIALS)
+                "PALACE"->openShared(PreviewCityRoute.Section.PALACE)
                 "WILDLIFE","CONTEST"->openShared(PreviewCityRoute.Section.WORLD,current.target)
                 else->openShared(PreviewCityRoute.Section.ARMY)
             }
