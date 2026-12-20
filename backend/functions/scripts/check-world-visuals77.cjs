@@ -114,7 +114,7 @@ const gameSnapshot=()=>clone([...docs].filter(([p])=>!p.includes('/stageRequestL
  const renderer=readFile('app/src/main/java/com/zeekoltd/breakthethrones/WorldSceneView.kt');
  const bridge=readFile('app/src/debug/java/com/zeekoltd/breakthethrones/SharedSectorMap.kt');
  assert(renderer.includes('marks.take(6)')&&renderer.includes('worldHeading(to.x-from.x,to.y-from.y)')&&renderer.includes('it.opposite()'));
- assert(renderer.includes('drawMarchPaths(canvas,now)')&&renderer.includes('compactSites=')&&renderer.includes('drawWildLabels'));
+ assert(renderer.includes('drawMarchPaths(canvas,now)')&&renderer.includes('positioned=candidates')&&renderer.includes('sharedSpriteWidths(')&&renderer.includes('drawWildLabels'));
  assert(renderer.includes('worldSpriteRect(q,factor')&&renderer.includes('phase!="RESPAWNING"')&&renderer.includes('spriteBox'));
  assert(bridge.includes('homeAppearance=homeAppearance')&&bridge.includes('castleAppearances.keys.all')&&bridge.includes('nextAtMs'));
  assert(bridge.includes('if(active.getString("role")=="ATTACKER")composition(active) else null')&&renderer.includes('!m.incoming && m.unitCount!=null'));

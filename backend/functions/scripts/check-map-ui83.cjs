@@ -1,0 +1,17 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debug/java/com/zeekoltd/breakthethrones/';
+const view=read(main+'WorldSceneView.kt'),math=read(main+'WorldPresentation.kt'),ui=read(debug+'SharedAllianceActivity.kt'),map=read(debug+'SharedSectorMap.kt');
+assert(view.includes('positioned=candidates')&&!view.includes('compactSites')&&!view.includes('drawCompactSites'));
+assert(view.includes('sharedWidths[n.id]')&&view.includes('sharedWidths["home"]')&&view.includes('t.screen(n.visualPoint.x,n.visualPoint.y)'));
+assert(math.includes('sharedSpriteWidths')&&math.includes('GROUND_Y')&&math.includes('width*scales[i]'));
+assert(ui.includes('if(tab==6 && worldExpanded){renderExpandedWorld();return}')&&ui.includes('screen.addView(map,LinearLayout.LayoutParams(-1,0,1f)'));
+assert.equal((ui.match(/val map=makeWorldMap\(current\)/g)||[]).length,2);
+const targets=ui.slice(ui.indexOf('private fun worldTargets'),ui.indexOf('private fun renderExpandedWorld'));
+assert(targets.includes('current.wildlifeDirectory')&&targets.includes('openWorldTile(x,y)')&&targets.includes('locate(WorldPoint'));
+assert(!targets.includes('mutation(')&&!targets.includes('quote(')&&!targets.includes('execute('));
+assert(map.includes('distance in 0..64')&&map.includes('targets.map{it.x to it.y}.distinct()')&&map.includes('targets==targets.sortedWith'));
+assert(read('.github/workflows/backend-local.yml').includes('npm run check:world-exploration'));
+assert(read('.github/workflows/android-offline-preview.yml').includes('*SharedSceneLayoutTest'));
+assert(read('app/src/debug/assets/btt/council.js').includes('wildlifeDirectory'));
+console.log('PASS 83 Android/UI static contracts: real sprites, canonical projection, complete map viewport, read-only inspected targets, bounds and CI wiring (not Android execution)');
