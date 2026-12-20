@@ -145,7 +145,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             PreviewCityRoute.Section.WORLD -> 6
             PreviewCityRoute.Section.PALACE, PreviewCityRoute.Section.PROVINCES, PreviewCityRoute.Section.OCCASIONS -> 7
             PreviewCityRoute.Section.MAIL -> 5
-            PreviewCityRoute.Section.FRONTIER, PreviewCityRoute.Section.ARMY, PreviewCityRoute.Section.FORMATIONS, PreviewCityRoute.Section.HEROES, PreviewCityRoute.Section.EQUIPMENT, PreviewCityRoute.Section.COMMAND_REPORTS -> 4
+            PreviewCityRoute.Section.FRONTIER, PreviewCityRoute.Section.ARMY, PreviewCityRoute.Section.FORMATIONS, PreviewCityRoute.Section.HEROES, PreviewCityRoute.Section.EQUIPMENT, PreviewCityRoute.Section.PERSONNEL, PreviewCityRoute.Section.COMMAND_REPORTS -> 4
             PreviewCityRoute.Section.CHARTERS, PreviewCityRoute.Section.DIPLOMACY -> 8
             PreviewCityRoute.Section.ALLIANCE -> 0
             null -> if (intent.getBooleanExtra("openWorld", false)) 6 else if (intent.getBooleanExtra("openPalace", false)) 7 else if (intent.getBooleanExtra("openExchange", false) || intent.getBooleanExtra("openCharters", false)) 8 else 0
@@ -162,7 +162,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         mailSection = savedInstanceState?.getInt("mailSection")?.coerceIn(0, 2) ?: if (section == PreviewCityRoute.Section.MAIL) 1 else 0
         workSection = savedInstanceState?.getInt("workSection")?.coerceIn(0, 7) ?: when (section) {
-            PreviewCityRoute.Section.ARMY, PreviewCityRoute.Section.FORMATIONS, PreviewCityRoute.Section.HEROES, PreviewCityRoute.Section.EQUIPMENT, PreviewCityRoute.Section.COMMAND_REPORTS -> 3
+            PreviewCityRoute.Section.ARMY, PreviewCityRoute.Section.FORMATIONS, PreviewCityRoute.Section.HEROES, PreviewCityRoute.Section.EQUIPMENT, PreviewCityRoute.Section.PERSONNEL, PreviewCityRoute.Section.COMMAND_REPORTS -> 3
             PreviewCityRoute.Section.FRONTIER -> 7
             else -> 0
         }
@@ -170,6 +170,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             PreviewCityRoute.Section.FORMATIONS -> 3
             PreviewCityRoute.Section.HEROES -> 1
             PreviewCityRoute.Section.EQUIPMENT -> 2
+            PreviewCityRoute.Section.PERSONNEL -> 0
             PreviewCityRoute.Section.COMMAND_REPORTS -> 9
             else -> 8
         }
@@ -1748,6 +1749,120 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         if(h.optJSONObject("active")!=null)line(c,t("عملية علاج جارية؛ راجع العمليات أدناه.","Treatment in progress; see active operations below."))
     }
+    private fun editPersonnelPlan(snap:StrategySnapshot,board:JSONObject){
+        if(busy || pending || !live)return
+        val all=objects(board,"tiers")
+        val h=board.getJSONObject("hospital")
+        val types=listOf("INFANTRY","CAVALRY","ARCHER")
+        val options=mutableListOf<PersonnelOrderOption>()
+        fun addOption(troop:String,kind:String,tier:Int,target:Int,q:JSONObject){
+            val max=q.optInt("max");if(max<=0 || !q.optBoolean("eligible"))return
+            val cost=q.getJSONObject("costPerUnit")
+            options.add(PersonnelOrderOption("$troop:$kind:$tier",troop,kind,tier,target,max,listOf("wheat","iron","gold").associateWith{cost.getLong(it)}))
+        }
+        for(troop in types){
+            val rows=all.filter{it.getString("troop")==troop}
+            val highest=rows.filter{it.getBoolean("unlocked")}.maxOfOrNull{it.getInt("tier")}?:0
+            for(e in rows){
+                val tier=e.getInt("tier")
+                addOption(troop,"TRAIN",tier,tier,e.getJSONObject("train"))
+                objects(e,"promotions").firstOrNull{it.getInt("toTier")==highest}?.let{addOption(troop,"PROMOTE",tier,highest,it)}
+            }
+        }
+        for(e in all)addOption(e.getString("troop"),"HEAL",e.getInt("tier"),e.getInt("tier"),e.getJSONObject("heal"))
+        val bank=snap.state.getJSONObject("resources")
+        val limit=minOf(h.getLong("capacity"),h.getLong("limit"),10000L).toInt()
+        val draft=PersonnelPlanDraft(options,board.getJSONObject("camp").getLong("free"),limit,listOf("wheat","iron","gold").associateWith{bank.getLong(it)})
+        if(options.isEmpty()){status=t("لا توجد عملية متاحة حاليًا.","No available personnel work.");render();return}
+        val stack=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(10),dp(14),dp(10))}
+        line(stack,t("اختر عملية واحدة لكل ثكنة، وعلاج درجات محددة في المستشفى. تعتمد جميعها معًا أو لا تعتمد أي عملية.","Choose one order per barracks and exact hospital stacks. All orders commit together or none do."))
+        fun entry()=EditText(this).apply{
+            inputType=InputType.TYPE_CLASS_NUMBER;filters=arrayOf<InputFilter>(InputFilter.LengthFilter(5));setSingleLine(true)
+            setText("0");setTextSize(16f);gravity=Gravity.CENTER
+        }
+        val barracks=linkedMapOf<String,Triple<List<PersonnelOrderOption>,Spinner,EditText>>()
+        for(troop in types){
+            val troopOptions=options.filter{it.troop==troop && it.kind!="HEAL"}
+            line(stack,soldierName(troop),true)
+            if(troopOptions.isEmpty()){line(stack,t("لا توجد عملية متاحة.","No available order."));continue}
+            val r=row(stack)
+            val picker=Spinner(this)
+            picker.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_item,listOf(t("بلا عملية","No order"))+troopOptions.map{o->
+                (if(o.kind=="TRAIN")t("تدريب","Train")+" T"+o.tier else t("ترقية","Promote")+" T"+o.tier+" → T"+o.targetTier)+" • "+o.max
+            }).apply{setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)}
+            r.addView(picker,LinearLayout.LayoutParams(0,dp(48),1f))
+            val count=entry();r.addView(count,LinearLayout.LayoutParams(dp(84),-2))
+            barracks[troop]=Triple(troopOptions,picker,count)
+        }
+        val heal=linkedMapOf<PersonnelOrderOption,EditText>()
+        line(stack,t("علاج محدد بالدرجة","Exact hospital treatment"),true)
+        line(stack,t("حد العلاج المشترك","Shared treatment limit")+" "+limit)
+        for(o in options.filter{it.kind=="HEAL"}){
+            val r=row(stack);r.addView(label(soldierName(o.troop)+" T"+o.tier+" • "+o.max,14f),LinearLayout.LayoutParams(0,-2,1f))
+            val count=entry();r.addView(count,LinearLayout.LayoutParams(dp(84),-2));heal[o]=count
+        }
+        if(heal.isEmpty())line(stack,t("لا يوجد علاج متاح.","No treatment available."))
+        val feedback=label("",14f,true);stack.addView(feedback)
+        val dialog=AlertDialog.Builder(this).setTitle(t("خطة تجهيز الجيش","Army work plan"))
+            .setView(ScrollView(this).apply{addView(stack)}).setNegativeButton(t("إلغاء","Cancel"),null)
+            .setPositiveButton(t("معاينة الخطة","Preview plan"),null).create()
+        fun selections():Map<String,Int>?{
+            val chosen=linkedMapOf<String,Int>()
+            for((_,triple) in barracks){
+                val (opts,picker,count)=triple;val n=count.text.toString().trim().toIntOrNull()?:return null
+                if(n<0)return null
+                if(n>0){val o=opts.getOrNull(picker.selectedItemPosition-1)?:return null;chosen[o.key]=n}
+            }
+            for((o,count) in heal){val n=count.text.toString().trim().toIntOrNull()?:return null;if(n<0)return null;if(n>0)chosen[o.key]=n}
+            return chosen
+        }
+        fun validate():Map<String,Int>?{
+            val selected=selections()
+            val result=selected?.let{draft.check(it)}
+            feedback.text=if(result==null)t("أدخل كمية صحيحة واختر العملية.","Choose an order and enter a valid amount.") else
+                t("تدريب جديد","New training")+" "+result.training+" / "+draft.free+" • "+t("علاج","Healing")+" "+result.healing+" / "+limit+"\n"+
+                result.cost.entries.joinToString(" • "){resource(it.key)+" "+it.value}+"\n"+when(result.reason){
+                    ""->t("جاهزة للمعاينة","Ready to preview")
+                    "EMPTY"->t("اختر عملية واحدة على الأقل.","Choose at least one order.")
+                    "CAMP"->t("تجاوز سعة المعسكر.","Camp capacity exceeded.")
+                    "HOSPITAL"->t("تجاوز سعة العلاج.","Hospital capacity exceeded.")
+                    "RESOURCES"->t("الموارد الإجمالية غير كافية.","Combined resources insufficient.")
+                    else->t("راجع الكميات والعمليات.","Check quantities and queues.")
+                }
+            val valid=result?.valid==true
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled=valid
+            return if(valid)selected else null
+        }
+        dialog.setOnShowListener{
+            val watcher=object:TextWatcher{
+                override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){}
+                override fun afterTextChanged(s:Editable?){validate()}
+            }
+            for((_,p,e) in barracks.values){
+                e.addTextChangedListener(watcher)
+                p.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+                    override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){validate()}
+                    override fun onNothingSelected(parent:AdapterView<*>?){validate()}
+                }
+            }
+            heal.values.forEach{it.addTextChangedListener(watcher)}
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+                val selected=validate()?:return@setOnClickListener
+                if(busy || pending || !live)return@setOnClickListener
+                if(profile?.revision!=snap.revision){dialog.dismiss();refresh();return@setOnClickListener}
+                val orders=JSONObject();val treatment=JSONObject()
+                for((key,n) in selected){
+                    val o=options.single{it.key==key}
+                    if(o.kind=="HEAL")treatment.put(o.troop+":"+o.tier,n)
+                    else orders.put(o.troop,JSONObject().put("kind",o.kind).put("tier",o.tier).put("amount",n))
+                }
+                dialog.dismiss();quote(forceAction("START_PERSONNEL_PLAN","barracks" to orders,"treatment" to treatment),t("اعتماد خطة تجهيز الجيش","Approve personnel plan"))
+            }
+            validate()
+        }
+        dialog.show()
+    }
     private fun personnelBoard(snap:StrategySnapshot,board:JSONObject) {
         val camp=board.getJSONObject("camp");val counts=board.getJSONObject("totals")
         val c=card(body,t("سجل المعسكر","Camp ledger"),R.drawable.btt_art_camp)
@@ -1758,6 +1873,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         line(c,t("علاج","Healing")+" "+counts.getLong("healing")+" • "+t("ترقية","Promoting")+" "+counts.getLong("promoting")+" • "+t("بعيد","Away")+" "+counts.getLong("away"))
         line(c,t("سعة حرة","Free capacity")+" "+camp.getLong("free"))
         if(board.getLong("overCapacity")>0)line(c,t("السعة أقل من العدد المحجوز؛ لا تُحذف وحدات.","Capacity below commitments; no units removed."))
+        button(c,t("خطة تدريب وترقية وعلاج موحّدة","Combined training, promotion & treatment")){editPersonnelPlan(snap,board)}
         hospitalBoard(board)
         val all=objects(board,"tiers");val types=listOf("INFANTRY","CAVALRY","ARCHER","SIEGE").filter{type->all.any{it.getString("troop")==type}}
         if(armyTroop !in types)armyTroop=types.firstOrNull()?:"INFANTRY"
@@ -2063,9 +2179,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             .associate{it.getString("key") to it.getJSONObject("counts").getInt("available")}
             .filter{it.value>0 || it.key in old}
         val heroes=snap.derived.getJSONObject("heroDossiers")
-        val locked=owner>0 && heroes.getJSONObject(owner.toString()).getBoolean("away")
-                val eligible=(1..10).filter{heroes.getJSONObject(it.toString()).getBoolean("unlocked")&&!heroes.getJSONObject(it.toString()).getBoolean("away")}
-                if(locked)line(c,t("السلاح محجوز مع بطله.","Weapon committed with its hero."),true).toSet()
+        val eligible=(1..10).filter{heroes.getJSONObject(it.toString()).getBoolean("unlocked")&&!heroes.getJSONObject(it.toString()).getBoolean("away")}.toSet()
         val heroIds=listOf(0)+eligible.sorted()
         val draft=FormationPlanDraft(f.getInt("capacity"),supply,eligible)
         val stack=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(6),dp(12),dp(12))}
@@ -2496,7 +2610,22 @@ class SharedAllianceActivity : AppCompatActivity() {
                     objects(preview,"corps").joinToString(""){d->"\n"+t("الفيلق","Corps")+" "+d.getInt("slot")+" • "+t("هجوم","Attack")+" "+d.getLong("attackBefore")+" → "+d.getLong("attackAfter")+" • "+t("دفاع","Defense")+" "+d.getLong("defenseBefore")+" → "+d.getLong("defenseAfter")}+
                     "\n"+t("التقييم للقوالب المستقبلية فقط؛ لا تتغير نتائج المهام القائمة.","Scores apply to future presets only; active missions are unchanged.")
             }else ""
-            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + contestDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
+            val personnelPlan=if(action.optString("type")=="START_PERSONNEL_PLAN"){
+                val plan=q.optJSONObject("personnelPlan")
+                if(plan==null){status=t("تعذرت معاينة خطة الجيش.","Personnel preview unavailable.");refresh();return@run}
+                val after=plan.getJSONObject("campAfter")
+                objects(plan,"jobs").joinToString(""){j->
+                    val kind=j.getString("kind");val target=j.getString("target")
+                    val name=if(kind=="HEAL_GROUP")t("علاج محدد","Exact treatment") else soldierName(target.substringBefore(':'))+" T"+target.substringAfter(':')
+                    val actionName=when(kind){"TRAIN"->t("تدريب","Train");"PROMOTE"->t("ترقية","Promote");else->t("علاج","Heal")}
+                    "\n"+actionName+" • "+name+" × "+j.getInt("amount")+" • "+utc(j.getLong("endsAtMs"))+
+                        "\n"+t("التكلفة","Cost")+": "+amounts(j.getJSONObject("cost"))+
+                        (if(kind=="PROMOTE")" • T"+j.getString("source").substringAfter(':')+" → T"+target.substringAfter(':') else "")+
+                        (if(kind=="HEAL_GROUP")"\n"+treatmentLines(j.optJSONObject("treatment")) else "")
+                }+"\n"+t("المعسكر بعد الحجز","Camp after reservation")+" "+(after.getLong("occupied")+after.getLong("reserved"))+"/"+after.getLong("capacity")+
+                    "\n"+t("ستبدأ العمليات معًا؛ لكل عملية موعد إتمام مستقل.","All orders start together, each with its own deadline.")
+            }else ""
+            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + contestDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
                 if (g.snapshot()?.revision != quotedRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
                 g.execute(JSONObject(actionJson))
             } }
