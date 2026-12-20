@@ -3,10 +3,11 @@ package com.zeekoltd.breakthethrones
 /** Private, server-issued timeline; rendering never releases troops or awards rewards. */
 internal enum class FieldMissionKind { FRONTIER, WILDLIFE, CONTEST }
 internal enum class FieldMissionPhase { OUTBOUND, WORKING, RETURNING, RESERVED, AWAITING, EXPIRED }
+internal data class FieldMotion(val outboundAnchorMs:Long,val outboundProgressPpm:Int,val returnAnchorMs:Long,val returnProgressPpm:Int,val turnPpm:Int)
 internal data class WorldFieldMission(
     val id:String,val kind:FieldMissionKind,val from:WorldPoint,val target:WorldPoint,
     val slot:Int,val unitCount:Long,val troopKind:String,val startsAtMs:Long,val arrivesAtMs:Long?,
-    val workEndsAtMs:Long,val returnAtMs:Long?,val visibleUntilMs:Long
+    val workEndsAtMs:Long,val returnAtMs:Long?,val visibleUntilMs:Long,val motion:FieldMotion?=null
 ) {
     init {
         require(id.length in 1..128 && slot in 1..3 && unitCount in 1L..9_007_199_254_740_991L)
@@ -21,6 +22,13 @@ internal data class WorldFieldMission(
                 else require(returnAtMs>workEndsAtMs && visibleUntilMs==returnAtMs)
             }
             FieldMissionKind.FRONTIER -> require(arrivesAtMs!=null && arrivesAtMs>startsAtMs && arrivesAtMs<workEndsAtMs && returnAtMs!=null && returnAtMs>workEndsAtMs && visibleUntilMs==returnAtMs)
+        }
+        motion?.let { m ->
+            require(kind==FieldMissionKind.WILDLIFE && arrivesAtMs!=null && returnAtMs!=null)
+            require(m.outboundAnchorMs>=startsAtMs && m.outboundAnchorMs<arrivesAtMs && m.outboundAnchorMs<=workEndsAtMs)
+            require(m.returnAnchorMs>=workEndsAtMs && m.returnAnchorMs<returnAtMs)
+            require(m.outboundProgressPpm in 0..999999 && m.returnProgressPpm in 0..999999 && m.turnPpm in 0..1000000)
+            require(if(workEndsAtMs>=arrivesAtMs)m.turnPpm==1000000 else m.turnPpm in m.outboundProgressPpm..999999)
         }
     }
     fun phase(now:Long):FieldMissionPhase=when {
@@ -38,11 +46,17 @@ internal data class WorldFieldMission(
         FieldMissionPhase.AWAITING,FieldMissionPhase.EXPIRED -> visibleUntilMs
     }
     private fun fraction(now:Long,start:Long,end:Long)=((now-start).toDouble()/(end-start).coerceAtLeast(1L)).coerceIn(0.0,1.0).toFloat()
+    private fun anchored(now:Long,start:Long,end:Long,ppm:Int):Float {
+        val at=ppm/1000000.0
+        return (at+(1.0-at)*fraction(now,start,end)).toFloat()
+    }
+    private fun outbound(now:Long)=motion?.let{anchored(now,it.outboundAnchorMs,arrivesAtMs!!,it.outboundProgressPpm)}?:fraction(now,startsAtMs,arrivesAtMs!!)
+    private fun returning(now:Long)=motion?.let{anchored(now,it.returnAnchorMs,returnAtMs!!,it.returnProgressPpm)}?:fraction(now,workEndsAtMs,returnAtMs!!)
     private fun returnOrigin():WorldPoint=if(arrivesAtMs!=null && workEndsAtMs<arrivesAtMs)
-        worldLerp(from,target,fraction(workEndsAtMs,startsAtMs,arrivesAtMs)) else target
+        worldLerp(from,target,motion?.let{it.turnPpm/1000000f}?:fraction(workEndsAtMs,startsAtMs,arrivesAtMs)) else target
     fun position(now:Long):WorldPoint=when(phase(now)){
-        FieldMissionPhase.OUTBOUND -> worldLerp(from,target,fraction(now,startsAtMs,arrivesAtMs!!))
-        FieldMissionPhase.RETURNING -> worldLerp(returnOrigin(),from,fraction(now,workEndsAtMs,returnAtMs!!))
+        FieldMissionPhase.OUTBOUND -> worldLerp(from,target,outbound(now))
+        FieldMissionPhase.RETURNING -> worldLerp(returnOrigin(),from,returning(now))
         FieldMissionPhase.EXPIRED -> if(returnAtMs!=null)from else target
         else -> target
     }
@@ -57,6 +71,8 @@ internal data class WorldFieldMission(
         val origin=when {back -> returnOrigin();kind==FieldMissionKind.CONTEST -> target;else -> from}
         val goal=if(back)from else target
         return CityMarchMark(origin,goal,start,end,null,null,false,slot,
+            anchorMs=if(moving)motion?.let{if(back)it.returnAnchorMs else it.outboundAnchorMs}else null,
+            progressPpm=if(moving)motion?.let{if(back)it.returnProgressPpm else it.outboundProgressPpm}else null,
             stationed=!moving,unitCount=unitCount,troopKind=troopKind,fieldId=id,
             fieldKind=kind.name,fieldPhase=phase.name,fieldDeadline=deadline(now),fieldExpires=visibleUntilMs)
     }
