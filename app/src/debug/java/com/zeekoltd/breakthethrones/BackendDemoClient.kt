@@ -106,6 +106,12 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
         accept(call("syncState", JSONObject())); return snapshot()!!
     }
     @Synchronized fun catalog(): JSONObject = call("getCatalog", JSONObject())
+    @Synchronized fun recoveryStatus(): JSONObject = call("getRecoveryStatus", JSONObject())
+    // Idempotent server-side repair of disposable queue records; never an economic mutation.
+    @Synchronized fun recoverDeadlines(): JSONObject {
+        check(!hasPending()) { "Resolve pending operation first" }
+        return call("recoverDeadlines", JSONObject())
+    }
     @Synchronized fun join(): Snapshot {
         check(!hasPending()); enqueue("joinWorld", JSONObject()); return snapshot()!!
     }
@@ -200,7 +206,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
     }
     private fun call(name: String, data: JSONObject): JSONObject {
         journal?.assertOwner(journalOwner)
-        check(name in setOf("syncState", "getCatalog", "getKingdoms", "getRoyalCourt", "royalCourtAction", "getRoyalDispatches", "royalDispatchAction", "getCompensations", "claimCompensation", "joinWorld", "getSector", "getSectorTraffic", "getWorldTile", "getRegionalSeat", "previewGameAction", "gameAction", "getPalace", "getPalacePrizes", "getPalaceSiegeReport", "getFrontierRegion", "getAllianceExchange", "getAllianceDiplomacy", "getAllianceRally", "diplomacyAction", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceTerritory", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp", "getRoyalEvents", "getAllianceCharters", "previewAllianceCharter", "allianceCharterAction", "getProvince", "previewProvinceAction", "provinceAction"))
+        check(name in setOf("syncState", "getCatalog", "getRecoveryStatus", "recoverDeadlines", "getKingdoms", "getRoyalCourt", "royalCourtAction", "getRoyalDispatches", "royalDispatchAction", "getCompensations", "claimCompensation", "joinWorld", "getSector", "getSectorTraffic", "getWorldTile", "getRegionalSeat", "previewGameAction", "gameAction", "getPalace", "getPalacePrizes", "getPalaceSiegeReport", "getFrontierRegion", "getAllianceExchange", "getAllianceDiplomacy", "getAllianceRally", "diplomacyAction", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceTerritory", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp", "getRoyalEvents", "getAllianceCharters", "previewAllianceCharter", "allianceCharterAction", "getProvince", "previewProvinceAction", "provinceAction"))
         stage?.let { return it.call(name, data) }
         val url = "http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name"
         val body = JSONObject().put("data", data)

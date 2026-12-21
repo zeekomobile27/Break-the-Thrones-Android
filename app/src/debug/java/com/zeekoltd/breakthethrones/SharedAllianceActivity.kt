@@ -481,6 +481,34 @@ class SharedAllianceActivity : AppCompatActivity() {
             capture(g, request)
         }) { accept(it); render(); if(after==null)maybeRoyalGreeting() else if(live && profile!=null)after() }
     }
+    private fun recoveryConsole(repair:Boolean=false) {
+        if(busy || pending || !live)return
+        run(t("جارٍ فحص مواعيد الأعمال المحفوظة…","Checking saved deadlines…"), { g ->
+            if(g.hasPending())throw java.io.IOException("EMULATOR_OPERATION_PENDING")
+            if(repair)g.recoverDeadlines() else g.recoveryStatus()
+        }) { report ->
+            // A report contains no snapshot and never unlocks stale controls.
+            status=if(repair)t("تم فحص الطوابير وإصلاح السجلات القابلة للاستعادة.","Recoverable scheduling records checked and repaired.")else ""
+            render()
+            val parts=mutableListOf<String>()
+            parts.add(t("مراجعة الحساب المحفوظة","Stored account revision")+" "+report.getLong("playerRevision"))
+            val rows=objects(report,"rows")
+            if(rows.isEmpty())parts.add(t("لا توجد طوابير مستحقة للفحص حاليًا.","No scheduled work to inspect."))
+            for(r in rows){
+                parts.add(RecoveryPresentation.kind(r.getString("kind"))+" • "+RecoveryPresentation.phase(r.getString("phase"))+" • "+RecoveryPresentation.status(r.getString("status")))
+                if(!r.isNull("dueAtMs"))parts.add(t("الموعد الأصلي","Original deadline")+" "+utc(r.getLong("dueAtMs")))
+                if(!r.isNull("runAtMs") && r.optLong("runAtMs")!=r.optLong("dueAtMs"))parts.add(t("موعد المحاولة","Retry time")+" "+utc(r.getLong("runAtMs")))
+            }
+            parts.add(t("القابلة للإصلاح","Repairable")+" "+report.getInt("repairable")+" • "+t("تم الإصلاح","Repaired")+" "+report.getInt("repaired")+" • "+t("تحتاج فحصًا","Unverified")+" "+report.getInt("unverified"))
+            parts.add(t("الإصلاح يعيد جدولة الأعمال المحفوظة فقط. لا يغير القوات أو الموارد أو نتيجة المهمة.","Recovery only restores scheduling of saved work. It does not change troops, resources or the mission outcome."))
+            if(report.getInt("unverified")>0)parts.add(t("بعض السجلات الأصلية تحتاج فحص السيرفر. لم يتم إصلاحها تلقائيًا.","Some canonical records need server investigation and were not repaired."))
+            val dialog=AlertDialog.Builder(this).setTitle(t("سلامة العمليات المحفوظة","Saved work integrity")).setMessage(parts.joinToString("\n"))
+                .setNegativeButton(t("إغلاق","Close"),null)
+            if(!repair && report.getInt("repairable")>0)dialog.setPositiveButton(t("إصلاح الطوابير","Repair queues")){_,_->recoveryConsole(true)}
+            else if(repair)dialog.setPositiveButton(t("تحديث الحالة","Refresh state")){_,_->refresh()}
+            dialog.show()
+        }
+    }
     private fun retry() {
         val request = fetch()
         run(t("جارٍ حسم الطلب السابق…", "Resolving the prior request…"), { g ->
@@ -719,6 +747,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear();commandPhaseLabels.clear();royalNoticeLabel=null; royalNoticeUntil=0L; screen.removeAllViews()
             line(screen, t("تعذر عرض البيانات.", "Unable to display data."), true)
             button(screen, if (pending) t("إعادة الطلب المحفوظ", "Retry saved request") else t("تحديث", "Refresh")) { if (pending) retry() else refresh() }
+            if(!pending && !busy)button(screen,t("سلامة العمليات المحفوظة","Saved work integrity")){recoveryConsole()}
             button(screen, t("رجوع", "Back")) { finish() }
         }
     }
@@ -740,6 +769,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (status.isNotEmpty()) line(screen, status, true)
         if (busy) { screen.addView(ProgressBar(this), LinearLayout.LayoutParams(dp(28), dp(28)).apply { gravity = Gravity.CENTER }); return }
         if (pending) { button(screen, t("إعادة الطلب المحفوظ", "Retry saved request")) { retry() }; return }
+        button(screen,t("سلامة العمليات المحفوظة","Saved work integrity")){recoveryConsole()}
         if (data == null) { line(screen, if (BuildConfig.BTT_STAGE_PREVIEW) t("الاختبار يعتمد على الخادم فقط؛ لا يوجد حفظ لعبة محلي.", "Server-only staging; no local game save.") else if (externalEmulator) t("اتصال محاكي Firebase فقط؛ لا تُرسل بيانات حساب اللعبة.", "Firebase emulator only; no actual game account data is sent.") else t("هذا العالم مستقل ومحلي؛ لا يحتاج إلى الإنترنت أو Firebase.", "This practice world is local and independent; no internet or Firebase required.")); return }
         royalCourt?.let { court ->
             court.optJSONObject("notice")?.let { notice ->

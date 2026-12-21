@@ -28,6 +28,8 @@ class EmulatorStrategyGateway(journal: DemoSessionJournal? = null,local: LocalCo
         convert(demo.sync())
     }
     @Synchronized override fun catalog(): JSONObject = call { demo.catalog() }
+    @Synchronized fun recoveryStatus(): JSONObject = call { demo.recoveryStatus() }
+    @Synchronized fun recoverDeadlines(): JSONObject = call { demo.recoverDeadlines() }
     @Synchronized override fun preview(action: JSONObject): JSONObject = call { demo.preview(action) }
     @Synchronized override fun execute(action: JSONObject): JSONObject = call { demo.execute(action) }
     @Synchronized override fun hasPending(): Boolean = call { demo.hasPending() }
