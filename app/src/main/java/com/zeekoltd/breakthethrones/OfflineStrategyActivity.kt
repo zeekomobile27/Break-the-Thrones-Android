@@ -52,6 +52,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private var stale = true
     private var nextSync = 0L
     private var cityAgenda:CityAgendaSnapshot?=null
+    private val developmentDraft=CityDevelopmentDraft()
     private var agendaDialog:android.app.Dialog?=null
     private var agendaFilter=0
     private val agendaTimers=mutableListOf<Pair<TextView,Long>>()
@@ -358,7 +359,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     busy = false
                     result.fold(onSuccess = { nextSync = SystemClock.elapsedRealtime() + (if(cityRoute==null)15000L else CityAgendaPolicy.SHARED_IDLE_MS); safeUi("worker result") { done(it) } }, onFailure = {
                         stale = snapshot == null || it !is StrategyApiError || it.status == "ABORTED"
-                        Toast.makeText(this, tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ") + (if(it.message=="LOGISTICS_REQUIREMENTS")tr("شروط محطة القوافل غير مكتملة","Station requirements are not met") else CommandPlanPresentation.error(it.message.orEmpty()) ?: WorkOrderPresentation.error(it.message.orEmpty()) ?: OccasionPresentation.error(it.message.orEmpty()) ?: it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ") + (if(it.message=="LOGISTICS_REQUIREMENTS")tr("شروط محطة القوافل غير مكتملة","Station requirements are not met") else CityDevelopmentPresentation.error(it.message.orEmpty()) ?: CommandPlanPresentation.error(it.message.orEmpty()) ?: WorkOrderPresentation.error(it.message.orEmpty()) ?: OccasionPresentation.error(it.message.orEmpty()) ?: it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
                     })
                     status()
                 }
@@ -1908,6 +1909,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val heading=councilCard(panel,R.drawable.btt_art_operations,tr("إدارة الأعمال","Work desk"),tr("الطوابير والحجوزات","Queues & reservations"))
         councilButton(heading,tr("تحديث البيانات","Refresh data")){refresh{showWorkDesk(history)}}
+        if(!history)councilButton(heading,tr("خطة تطوير المدينة","City development plan")){showDevelopmentPlan()}
         if(history){
             val records=councilArray(d,"history")
             if(records.isEmpty())panel.addView(storeLabel(tr("لا توجد إيصالات جديدة بعد","No new receipts yet")))
@@ -2370,6 +2372,17 @@ class OfflineStrategyActivity : AppCompatActivity() {
             q.optJSONObject("job")?.let { j ->
                 lines.add(tr("المدة: ", "Duration: ") + timer(j.getLong("endsAtMs") - j.getLong("startsAtMs")))
                 j.optJSONObject("treatment")?.let{ u->for(k in u.keys())lines.add(troopName(k.substringBefore(':'))+" T"+k.substringAfter(':')+" × "+u.optLong(k))}
+            }
+            if(a.optString("type")=="START_DEVELOPMENT_PLAN"){
+                val plan=q.optJSONObject("developmentPlan")?:run{stale=true;status();return@work}
+                for(j in councilArray(plan,"jobs")){
+                    lines.add(workDeskTitle(j)+" × "+j.getLong("amount")+" • "+timer(j.getLong("endsAtMs")-j.getLong("startsAtMs")))
+                    lines.add(workDeskResources(j.getJSONObject("cost")))
+                    j.optJSONObject("treatment")?.let{lines.add(workDeskUnits(it))}
+                    j.optString("source").takeIf{it.isNotEmpty()}?.let{lines.add(tr("من الدرجة","From tier")+" T"+it.substringAfter(':'))}
+                }
+                lines.add(tr("الرصيد بعد اعتماد جميع الأعمال","Balance after all orders")+": "+workDeskResources(plan.getJSONObject("balanceAfter")))
+                lines.add(tr("إما بدء جميع الأعمال معًا أو رفضها جميعًا. لا تُنشأ أعمال مستقبلية.","All orders start together or none start. No future orders are scheduled."))
             }
             if(a.optString("type")=="SET_COMMAND_PLAN"){
                 val plan=q.optJSONObject("commandPlan")?:run{stale=true;status();return@work}
@@ -3108,6 +3121,83 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }else card.addView(storeLabel(tr("الحزم 10 مكتملة","Hazm 10 complete")))
         royalChoices(councilName(key),emptyList(),customContent=panel,backTo={showHazmList()},liveDeadline=running?.optLong("endsAtMs")?:0L,onDeadline={showHazm(key)})
     }
+    private fun developmentChoiceTitle(o:JSONObject):String {
+        val a=o.getJSONObject("action")
+        val level=if(o.isNull("toLevel"))"" else " → "+o.getInt("toLevel")
+        val from=if(a.optString("type")=="PROMOTE")" T"+a.getInt("tier")+" → T"+a.getInt("toTier") else ""
+        val treatment=if(a.optString("type")=="HEAL_GROUP")" • "+(if(a.optString("priority")=="FAST")tr("الأسرع","Fastest") else tr("الأعلى قوة","Elite first"))+" × "+a.getInt("amount") else ""
+        return workDeskTitle(o)+level+from+treatment
+    }
+    private fun showDevelopmentPlan(){
+        val snap=snapshot?:return
+        val d=snap.derived.optJSONObject("administration")?.optJSONObject("development")?:return
+        developmentDraft.bind("city",snap.revision)
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val header=councilCard(panel,R.drawable.btt_art_operations,tr("الأعمال المتوازية","Parallel development"),tr("عمل واحد لكل طابور مستقل","One order per independent queue"))
+        councilButton(header,tr("تحديث الخيارات","Refresh options")){activeDialog?.dismiss();refresh{showDevelopmentPlan()}}
+        for(g in councilArray(d,"groups")){
+            val group=g.getString("group");val choices=councilArray(g,"choices")
+            val selected=developmentDraft.get(group)
+            val c=councilCard(panel,R.drawable.btt_art_operations,CityDevelopmentPresentation.group(group),selected?.let{it.label+" × "+it.amount}?:tr("لم يُحدد عمل","No order selected"))
+            if(choices.isEmpty())c.addView(storeLabel(tr("لا توجد أعمال متاحة بالشروط والرصيد الحاليين.","No work available with current requirements and balance.")))
+            else councilButton(c,tr("اختيار العمل","Choose work")){
+                royalChoices(CityDevelopmentPresentation.group(group),choices.map{o->
+                    val label=developmentChoiceTitle(o)
+                    (label+"\n"+workDeskResources(o.getJSONObject("cost"))+(if(o.getInt("maxAmount")>1&&o.getJSONObject("action").optString("type")!="HEAL_GROUP")" • "+tr("للوحدة","per unit") else "")) to {
+                        val max=o.getInt("maxAmount")
+                        fun select(n:Int){
+                            if(snapshot?.revision!=snap.revision){showDevelopmentPlan();return}
+                            val a=JSONObject(o.getJSONObject("action").toString())
+                            if(a.has("amount"))a.put("amount",n)
+                            developmentDraft.select(group,a.toString(),label,n,max);showDevelopmentPlan()
+                        }
+                        if(o.getJSONObject("action").optString("type")=="HEAL_GROUP")select(max)
+                        else if(max==1)select(1)
+                        else {
+                            val edit=EditText(this).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER;setSingleLine(true);setText(minOf(max,100).toString())}
+                            activeDialog?.dismiss()
+                            dialog(AlertDialog.Builder(this).setTitle(label).setMessage("1 – $max").setView(edit)
+                                .setNegativeButton(tr("رجوع","Back")){_,_->showDevelopmentPlan()}
+                                .setPositiveButton(tr("اختيار","Select")){_,_-> val n=edit.text.toString().toIntOrNull();if(n!=null&&n in 1..max)select(n) else {Toast.makeText(this,tr("عدد غير صالح","Invalid quantity"),Toast.LENGTH_SHORT).show();showDevelopmentPlan()}})
+                        }
+                    }
+                },R.drawable.btt_art_operations,backTo={showDevelopmentPlan()})
+            }
+            if(selected!=null)councilButton(c,tr("إزالة الاختيار","Remove choice")){developmentDraft.clear(group);showDevelopmentPlan()}
+        }
+        val orders=developmentDraft.orders()
+        councilButton(panel,tr("معاينة الخطة كاملة","Preview complete plan")+" ("+orders.size+")",orders.isNotEmpty()){
+            val list=org.json.JSONArray();orders.forEach{list.put(JSONObject(it.actionJson))}
+            quote(action("START_DEVELOPMENT_PLAN","orders" to list),tr("اعتماد الأعمال المتوازية","Start parallel development")){showDevelopmentPlan()}
+        }
+        royalChoices(tr("خطة تطوير المدينة","City development plan"),emptyList(),customContent=panel,backTo={showAdministration()})
+    }
+    private fun showCastleRoadmap(){
+        val snap=snapshot?:return
+        val d=snap.derived.optJSONObject("administration")?.optJSONObject("castleRoadmap")?:return
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val cap=d.isNull("target")
+        val h=councilCard(panel,R.drawable.btt_art_governance,tr("خارطة تطوير القلعة","Castle roadmap"),
+            if(cap)tr("اكتملت المستويات العادية","Normal levels complete") else d.getInt("current").toString()+" → "+d.getInt("target"))
+        councilButton(h,tr("تحديث الخارطة","Refresh roadmap")){activeDialog?.dismiss();refresh{showCastleRoadmap()}}
+        if(cap)councilButton(h,tr("مستويات الحزم","Hazm levels")){showHazm("CASTLE")}
+        else {
+            h.addView(storeLabel(tr("التكلفة المتبقية","Remaining cost")+": "+workDeskResources(d.getJSONObject("remainingCost"))))
+            h.addView(storeLabel(tr("الموارد الناقصة حاليًا","Current shortfall")+": "+workDeskResources(d.getJSONObject("missing"))))
+            h.addView(storeLabel(tr("ميداليات مطلوبة / ناقصة","Medals required / missing")+" "+d.getInt("medals")+" / "+d.getInt("missingMedals")))
+            h.addView(storeLabel(tr("إجمالي أزمنة العمل الأساسية، وليس موعد انتهاء","Total base work time, not completion ETA")+": "+timer(d.getLong("baseWorkMs"))))
+            for(j in councilArray(d,"steps")){
+                val c=councilCard(panel,operationArt(j.getString("kind"),j.getString("target")),workDeskTitle(j),j.getInt("from").toString()+" → "+j.getInt("to"))
+                if(j.getString("status")=="RUNNING")c.addView(storeLabel(tr("قيد التنفيذ","In progress")+" • "+OccasionPresentation.date(j.getLong("endsAtMs"))))
+                else {
+                    c.addView(storeLabel(workDeskResources(j.getJSONObject("cost"))))
+                    if(j.getBoolean("readyNow"))councilButton(c,tr("معاينة بدء العمل","Preview start")){quote(j.getJSONObject("action"),workDeskTitle(j)){showCastleRoadmap()}}
+                    else c.addView(storeLabel(tr("بانتظار الشروط أو الطابور أو الموارد","Waiting for requirements, queue or resources")))
+                }
+            }
+        }
+        royalChoices(tr("خارطة القلعة","Castle roadmap"),emptyList(),customContent=panel,backTo={showAdministration(2)})
+    }
     private fun showAdministration(tab:Int=0,onlyReady:Boolean=false){
         val snap=snapshot?:return;val data=snap.derived.optJSONObject("administration")?:return
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -3118,6 +3208,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
         fun reload(){activeDialog?.dismiss();refresh{showAdministration(tab,onlyReady)}}
         val head=councilCard(panel,R.drawable.btt_art_governance,labels[tab],tr("آخر قراءة منذ ${(now-data.optLong("asOfMs",now)).coerceAtLeast(0)/1000} ثانية","Snapshot ${(now-data.optLong("asOfMs",now)).coerceAtLeast(0)/1000}s ago"))
         councilButton(head,tr("تحديث البيانات","Refresh data")){reload()}
+        if(tab==0||tab==2){
+            councilButton(head,tr("خطة تطوير المدينة","City development plan")){showDevelopmentPlan()}
+            councilButton(head,tr("خارطة تطوير القلعة","Castle roadmap")){showCastleRoadmap()}
+        }
         if(tab==0){
             if(cityRoute!=null && cityAgenda!=null)councilButton(head,tr("ديوان العمليات الموحد","Unified operation desk")){showCityAgenda()}
             councilButton(head,tr("مستوى المملكة والحزم","Realm level & Hazm")){showRealmProgress()}
