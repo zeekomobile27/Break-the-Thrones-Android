@@ -9,9 +9,10 @@ import {marchDuration,marchSlotBusy} from './cityMarch';
 import {validTag,validId} from './alliance';
 import {validKingdom} from './kingdoms';
 import {validCoord} from './world';
+import {travelTimeline,boostOptions,spendBoost,sameBoosts,type TravelBoost,type TravelPhase} from './marchBoosts';
 export const SIEGE_POINT={x:500,y:500} as const;
 export const SIEGE_RULES={castle:10,minUnits:100,minMembers:2,teamLimit:5,roundLimit:100} as const;
-export type SiegeDuty={id:string;realm:string;weekId:number;tag:string;slot:number;hero:number;units:Record<string,number>;attack:number;defense:number;speed:number;startedAtMs:number;arrivesAtMs:number;endsAtMs:number;returnAtMs:number};
+export type SiegeDuty={id:string;realm:string;weekId:number;tag:string;slot:number;hero:number;units:Record<string,number>;attack:number;defense:number;speed:number;startedAtMs:number;arrivesAtMs:number;endsAtMs:number;returnAtMs:number;baseTravelMs?:number;outboundBoosts?:TravelBoost[];returnBoosts?:TravelBoost[]};
 type Entry=Omit<SiegeDuty,'units'|'realm'|'weekId'|'endsAtMs'> & {count:number;manifest?:Record<string,number>};
 type Standing={tag:string;joined:number;arrived:number;attack:number;defense:number;controlMs:number};
 type ControlChange={atMs:number;from:string|null;to:string;attack:number;opposingDefense:number};
@@ -25,9 +26,19 @@ const count=(u:Record<string,number>)=>Object.values(u).reduce((a,b)=>a+b,0);
 const fail=():never=>{throw Error('PALACE_SIEGE_INTEGRITY');};
 const tagOrder=(a:string,b:string)=>a<b?-1:a>b?1:0;
 const timeKeys=['startedAtMs','arrivesAtMs','returnAtMs'];
+const boostKeys=(e:Entry|SiegeDuty)=>['baseTravelMs','outboundBoosts','returnBoosts'].filter(k=>Object.hasOwn(e,k));
+export function siegeTimeline(d:Pick<SiegeDuty,'weekId'|'startedAtMs'|'arrivesAtMs'|'returnAtMs'|'baseTravelMs'|'outboundBoosts'|'returnBoosts'>){
+ const end=palaceEndOf(d.weekId),base=d.baseTravelMs??d.arrivesAtMs-d.startedAtMs;
+ if(!int(base,1,14400000)||d.baseTravelMs!==undefined&&(!int(d.baseTravelMs,1,14400000)||!d.outboundBoosts&&!d.returnBoosts)||d.baseTravelMs===undefined&&(d.outboundBoosts!==undefined||d.returnBoosts!==undefined))return fail();
+ const outbound=travelTimeline(d.startedAtMs,d.startedAtMs+base,d.outboundBoosts,'OUTBOUND');
+ const returning=travelTimeline(end,end+base,d.returnBoosts,'RETURN');
+ if(outbound.end!==d.arrivesAtMs||returning.end!==d.returnAtMs||outbound.end>=end)return fail();
+ return {base,outbound,returning};
+}
+function validTimeline(e:Entry,week:number){try{siegeTimeline({...e,weekId:week});return true;}catch{return false;}}
 function validEntry(e:Entry,week:number){
  const end=palaceEndOf(week);
- return exact(e,['id','tag','slot','hero','attack','defense','speed','count',...timeKeys,...(e?.manifest!==undefined?['manifest']:[])])&&idOk(e.id)&&validTag(e.tag)&&int(e.slot,1,3)&&int(e.hero,1,10)&&int(e.attack,1,1e12)&&int(e.defense,1,1e12)&&int(e.speed,1,1000)&&int(e.count,SIEGE_RULES.minUnits,300000)&&int(e.startedAtMs,end-14400000,end-1)&&int(e.arrivesAtMs,e.startedAtMs+1,end-1)&&e.returnAtMs===end+e.arrivesAtMs-e.startedAtMs&&(e.manifest===undefined||obj(e.manifest)&&Object.keys(e.manifest).length<=30&&Object.entries(e.manifest).every(([k,n])=>/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k)&&int(n,1,10000))&&count(e.manifest)===e.count);
+ return exact(e,['id','tag','slot','hero','attack','defense','speed','count',...timeKeys,...boostKeys(e??{} as Entry),...(e?.manifest!==undefined?['manifest']:[])])&&idOk(e.id)&&validTag(e.tag)&&int(e.slot,1,3)&&int(e.hero,1,10)&&int(e.attack,1,1e12)&&int(e.defense,1,1e12)&&int(e.speed,1,1000)&&int(e.count,SIEGE_RULES.minUnits,300000)&&int(e.startedAtMs,end-14400000,end-1)&&int(e.arrivesAtMs,e.startedAtMs+1,end-1)&&validTimeline(e,week)&&(e.manifest===undefined||obj(e.manifest)&&Object.keys(e.manifest).length<=30&&Object.entries(e.manifest).every(([k,n])=>/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k)&&int(n,1,10000))&&count(e.manifest)===e.count);
 }
 export function siegeResult(r:SiegeRound,now:number):Result{
  const end=palaceEndOf(r.weekId),cut=Math.min(now,end),entries=Object.values(r.entries),rows=new Map<string,Standing>();
@@ -82,10 +93,39 @@ export function joinSiege(s:State,r:SiegeRound,tag:string,actor:string,slot:numb
  const round=readSiege({...r,revision:r.revision+1,entries:{...r.entries,[actor]:{...siegeEntry(d),manifest:structuredClone(units)}}},r.weekId);
  return {round,duty:d,quote:q};
 }
+// The ledger mirrors the same travel trail. A boost never rewrites the
+// occupied interval retrospectively and a return boost cannot change the winner.
+export function matchesSiegeEntry(entry:Entry|undefined,d:SiegeDuty){
+ if(!entry)return false;
+ const expected=siegeEntry(d);
+ return Object.entries(expected).every(([k,v])=>k==='outboundBoosts'||k==='returnBoosts'||entry[k as keyof Entry]===v)&&
+  entry.baseTravelMs===d.baseTravelMs&&sameBoosts(entry.outboundBoosts,d.outboundBoosts)&&sameBoosts(entry.returnBoosts,d.returnBoosts)&&
+  (!entry.manifest||Object.keys(entry.manifest).length===Object.keys(d.units).length&&Object.entries(d.units).every(([k,n])=>entry.manifest![k]===n));
+}
+export function siegeSpeedups(s:State,now:number){
+ const d=s.palaceDuty;if(!d)return null;
+ const t=siegeTimeline(d),phase=now<d.arrivesAtMs?'OUTBOUND':now>=d.endsAtMs&&now<d.returnAtMs?'RETURN':null;
+ return phase?{id:d.id,phase,options:phase==='OUTBOUND'?boostOptions(s,d.startedAtMs,d.startedAtMs+t.base,d.outboundBoosts,phase,now):boostOptions(s,d.endsAtMs,d.endsAtMs+t.base,d.returnBoosts,phase,now)}:null;
+}
+export function boostSiege(s:State,round:SiegeRound,actor:string,id:string,phase:TravelPhase,item:unknown,now:number){
+ const d=s.palaceDuty;
+ if(!d||d.id!==id||d.weekId!==round.weekId||!matchesSiegeEntry(round.entries[actor],d))throw Error('PALACE_SIEGE_DUTY_CHANGED');
+ const t=siegeTimeline(d),actual=siegeSpeedups(s,now);
+ if(!actual||actual.phase!==phase||phase==='OUTBOUND'&&round.result)throw Error('PALACE_SIEGE_TRAVEL_REQUIRED');
+ const boost=phase==='OUTBOUND'?spendBoost(s,d.startedAtMs,d.startedAtMs+t.base,d.outboundBoosts,phase,item,now):spendBoost(s,d.endsAtMs,d.endsAtMs+t.base,d.returnBoosts,phase,item,now);
+ d.baseTravelMs=t.base;
+ if(phase==='OUTBOUND'){d.outboundBoosts=boost.steps;d.arrivesAtMs=boost.endsAtMs;}
+ else {d.returnBoosts=boost.steps;d.returnAtMs=boost.endsAtMs;}
+ const updated=readSiege({...round,entries:{...round.entries,[actor]:{...round.entries[actor],...siegeEntry(d)}}},round.weekId);
+ return {round:updated,duty:d,boost};
+}
+export function siegeMotion(d:SiegeDuty){
+ const t=siegeTimeline(d);return {outboundAnchorMs:t.outbound.anchor,outboundProgressPpm:t.outbound.progress,returnAnchorMs:t.returning.anchor,returnProgressPpm:t.returning.progress,turnPpm:1000000};
+}
 export function releaseSiege(s:State,now:number){const d=s.palaceDuty;if(!d||now<d.returnAtMs)return false;for(const [k,n] of Object.entries(d.units))s.troops[k].available+=n;delete s.palaceDuty;return true;}
 export function checkSiegeDuty(s:State){
  const d=s.palaceDuty;if(d===undefined)return;
- if(!exact(d,['id','realm','weekId','tag','slot','hero','units','attack','defense','speed','startedAtMs','arrivesAtMs','endsAtMs','returnAtMs'])||!validKingdom(d.realm)||!s.home||d.realm!==s.home.realm||!validCoord(s.home.x)||!validCoord(s.home.y)||!int(d.weekId)||d.endsAtMs!==palaceEndOf(d.weekId)||!obj(d.units)||!Object.keys(d.units).length||Object.entries(d.units).some(([k,n])=>!/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k)||!int(n,1,10000)||!s.troops[k])||!validEntry(siegeEntry(d),d.weekId)||!s.heroes[String(d.hero)]?.unlocked||count(d.units)>formationCapacity(s)||s.buildings.CASTLE<SIEGE_RULES.castle||d.speed!==corpsTerms(s,d.slot,0,d.units,d.hero).speed||d.arrivesAtMs-d.startedAtMs!==marchDuration(s.home,SIEGE_POINT,d.speed)||marchSlotBusy({...s,palaceDuty:undefined},d.slot,d.hero))return fail();
+ if(!exact(d,['id','realm','weekId','tag','slot','hero','units','attack','defense','speed','startedAtMs','arrivesAtMs','endsAtMs','returnAtMs',...boostKeys(d)])||!validKingdom(d.realm)||!s.home||d.realm!==s.home.realm||!validCoord(s.home.x)||!validCoord(s.home.y)||!int(d.weekId)||d.endsAtMs!==palaceEndOf(d.weekId)||!obj(d.units)||!Object.keys(d.units).length||Object.entries(d.units).some(([k,n])=>!/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k)||!int(n,1,10000)||!s.troops[k])||!validEntry(siegeEntry(d),d.weekId)||!s.heroes[String(d.hero)]?.unlocked||count(d.units)>formationCapacity(s)||s.buildings.CASTLE<SIEGE_RULES.castle||d.speed!==corpsTerms(s,d.slot,0,d.units,d.hero).speed||siegeTimeline(d).base!==marchDuration(s.home,SIEGE_POINT,d.speed)||marchSlotBusy({...s,palaceDuty:undefined},d.slot,d.hero))return fail();
 }
 
 
