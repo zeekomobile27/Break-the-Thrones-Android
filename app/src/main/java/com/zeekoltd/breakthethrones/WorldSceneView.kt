@@ -33,6 +33,9 @@ private object WorldSceneAssets {
 internal data class TerritoryMark(val x:Int,val y:Int,val tag:String,val flagLevel:Int,val development:Int=0,val contested:Boolean=false)
 internal data class CityMarchMark(val from:WorldPoint,val to:WorldPoint,val depart:Long,val arrive:Long,val returnStart:Long?,val returnEnd:Long?,val incoming:Boolean,val slot:Int=0,val anchorMs:Long?=null,val progressPpm:Int?=null,val rally:Boolean=false,val support:Boolean=false,val stationed:Boolean=false,val unitCount:Long?=null,val troopKind:String?=null,val observed:Boolean=false,val fieldId:String?=null,val fieldKind:String?=null,val fieldPhase:String?=null,val fieldDeadline:Long?=null,val fieldExpires:Long?=null,val ranks:ArmyRanks?=null) {
     fun progress(now:Long):Float {
+        // Field marks already use leg-relative endpoints, including the return leg.
+        if (fieldId!=null && returnEnd==null && anchorMs!=null && progressPpm!=null)
+            return fieldLegProgress(now,depart,arrive,anchorMs,progressPpm)
         if (anchorMs!=null && progressPpm!=null) {
             val at=progressPpm.coerceIn(0,1000000)/1000000.0
             val end=returnEnd ?: arrive

@@ -4,6 +4,19 @@ package com.zeekoltd.breakthethrones
 internal enum class FieldMissionKind { FRONTIER, WILDLIFE, CONTEST, PALACE }
 internal enum class FieldMissionPhase { OUTBOUND, WORKING, RETURNING, RESERVED, AWAITING, EXPIRED }
 internal data class FieldMotion(val outboundAnchorMs:Long,val outboundProgressPpm:Int,val returnAnchorMs:Long,val returnProgressPpm:Int,val turnPpm:Int)
+/**
+ * Reconstruct a field leg from its start, latest confirmed anchor and deadline.
+ * Before the anchor this is visual interpolation, not a reconstruction of all
+ * historical boosts. At and after the anchor use the server-confirmed progress.
+ */
+internal fun fieldLegProgress(now:Long,start:Long,end:Long,anchor:Long?,ppm:Int?):Float {
+    fun fraction(a:Long,b:Long)=((now-a).toDouble()/(b-a).coerceAtLeast(1L)).coerceIn(0.0,1.0)
+    if (anchor==null || ppm==null) return fraction(start,end).toFloat()
+    if (now>=end) return 1f
+    val at=ppm.coerceIn(0,1000000)/1000000.0
+    return (if (now<anchor) at*fraction(start,anchor) else at+(1.0-at)*fraction(anchor,end)).toFloat()
+}
+
 internal data class WorldFieldMission(
     val id:String,val kind:FieldMissionKind,val from:WorldPoint,val target:WorldPoint,
     val slot:Int,val unitCount:Long,val troopKind:String,val startsAtMs:Long,val arrivesAtMs:Long?,
@@ -51,12 +64,8 @@ internal data class WorldFieldMission(
         FieldMissionPhase.AWAITING,FieldMissionPhase.EXPIRED -> visibleUntilMs
     }
     private fun fraction(now:Long,start:Long,end:Long)=((now-start).toDouble()/(end-start).coerceAtLeast(1L)).coerceIn(0.0,1.0).toFloat()
-    private fun anchored(now:Long,start:Long,end:Long,ppm:Int):Float {
-        val at=ppm/1000000.0
-        return (at+(1.0-at)*fraction(now,start,end)).toFloat()
-    }
-    private fun outbound(now:Long)=motion?.let{anchored(now,it.outboundAnchorMs,arrivesAtMs!!,it.outboundProgressPpm)}?:fraction(now,startsAtMs,arrivesAtMs!!)
-    private fun returning(now:Long)=motion?.let{anchored(now,it.returnAnchorMs,returnAtMs!!,it.returnProgressPpm)}?:fraction(now,workEndsAtMs,returnAtMs!!)
+    private fun outbound(now:Long)=fieldLegProgress(now,startsAtMs,arrivesAtMs!!,motion?.outboundAnchorMs,motion?.outboundProgressPpm)
+    private fun returning(now:Long)=fieldLegProgress(now,workEndsAtMs,returnAtMs!!,motion?.returnAnchorMs,motion?.returnProgressPpm)
     private fun returnOrigin():WorldPoint=if(arrivesAtMs!=null && workEndsAtMs<arrivesAtMs)
         worldLerp(from,target,motion?.let{it.turnPpm/1000000f}?:fraction(workEndsAtMs,startsAtMs,arrivesAtMs)) else target
     fun position(now:Long):WorldPoint=when(phase(now)){
