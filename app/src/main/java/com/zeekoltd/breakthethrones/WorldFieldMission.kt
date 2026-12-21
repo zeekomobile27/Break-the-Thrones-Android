@@ -25,7 +25,7 @@ internal data class WorldFieldMission(
             FieldMissionKind.FRONTIER, FieldMissionKind.PALACE -> require(arrivesAtMs!=null && arrivesAtMs>startsAtMs && arrivesAtMs<workEndsAtMs && returnAtMs!=null && returnAtMs>workEndsAtMs && visibleUntilMs==returnAtMs)
         }
         motion?.let { m ->
-            require(kind==FieldMissionKind.WILDLIFE && arrivesAtMs!=null && returnAtMs!=null)
+            require(kind in setOf(FieldMissionKind.WILDLIFE,FieldMissionKind.PALACE) && arrivesAtMs!=null && returnAtMs!=null)
             require(m.outboundAnchorMs>=startsAtMs && m.outboundAnchorMs<arrivesAtMs && m.outboundAnchorMs<=workEndsAtMs)
             require(m.returnAnchorMs>=workEndsAtMs && m.returnAnchorMs<returnAtMs)
             require(m.outboundProgressPpm in 0..999999 && m.returnProgressPpm in 0..999999 && m.turnPpm in 0..1000000)
