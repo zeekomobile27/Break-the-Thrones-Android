@@ -411,6 +411,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "PALACE_PRIZE_NOT_FINALIZED" -> t("هذا الأسبوع غير مؤرشف أو لم يغلق بعد.","This week is not archived or has not closed.")
             reason == "PALACE_PRIZE_CLAIMED" -> t("سبق استلام هذه المكافأة.","This prize has already been claimed.")
             reason == "PALACE_PRIZE_LOCKED" -> t("لم تحقق شروط المكافأة.","Prize conditions were not met.")
+            reason == "PALACE_SIEGE_RECALL_UNAVAILABLE" -> t("انتهت فترة الاستدعاء أو سبق استدعاء الفيلق.","Recall window ended or corps was already recalled.")
             reason == "PALACE_NOT_OPEN" -> t("الجولة ليست مفتوحة.","The round is not open.")
             reason.startsWith("PALACE_") -> t("تعذر اعتماد طلب القصر. حدّث الحالة.","The palace request was not accepted. Refresh the board.")
             reason.startsWith("FRONTIER_") -> t("تعذر اعتماد المهمة أو الاستحقاق. حدّث اللوحة وتحقق من الشروط.","Commission or entitlement not accepted. Refresh and check requirements.")
@@ -3283,7 +3284,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 change+"\n"+t("إجمالي قوات الحشد","Rally troops")+" "+group.getInt("units")+" • "+t("التقييم","Score")+" "+group.getLong("score")+timing
             } ?: ""
             val palaceDetail=if(action.optString("type")=="JOIN_PALACE_SIEGE")field?.optJSONObject("duty")?.let { d ->
-                "\n"+t("الوصول","Arrival")+" • "+utc(d.getLong("arrivesAtMs"))+"\n"+t("العودة","Return")+" • "+utc(d.getLong("returnAtMs"))+"\n"+t("الهجوم","Attack")+" "+d.getLong("attack")+" • "+t("الدفاع","Defense")+" "+d.getLong("defense")+"\n"+t("حجز الفيلق حتى العودة. لا استدعاء أو استرداد مؤونة؛ تعود الوحدات كاملة.","Corps reserved until return. No recall or supply refund; units return intact.")
+                "\n"+t("الوصول","Arrival")+" • "+utc(d.getLong("arrivesAtMs"))+"\n"+t("العودة","Return")+" • "+utc(d.getLong("returnAtMs"))+"\n"+t("الهجوم","Attack")+" "+d.getLong("attack")+" • "+t("الدفاع","Defense")+" "+d.getLong("defense")+"\n"+t("حجز الفيلق حتى العودة. يمكن استدعاؤه قبل إغلاق الجولة دون مكافأة أو استرداد مؤونة.","Corps reserved until return. Recall is allowed before cutoff without reward or supply refund.")
             }?:"" else ""
             val contestDetail=field?.optJSONObject("contest")?.let{c->
                 if(action.optString("type")=="RESOLVE_LAND_CONTEST")"\n"+t("الفائز المتوقع وفق النتيجة المغلقة","Winner from the closed result")+" • "+c.optString("winner")
@@ -3297,7 +3298,10 @@ class SharedAllianceActivity : AppCompatActivity() {
                 val end=if (r.isNull("returnAtMs")) r.getLong("arriveAtMs") else r.getLong("returnAtMs")
                 "\n"+t("الموعد المعتمد","Authoritative deadline")+" • "+utc(end)+"\n"+t("تبقى القوات ملكًا لمرسلها حتى العودة. لا تُسترد مؤونة التعزيز.","Troops remain their sender's property until return. Supplies are not refunded.")
             } ?: ""
-            val recallDetail=if (action.optString("type")=="RECALL_RALLY") "\n"+t("تعود جميع الفيالق وفق مسافاتها الفعلية، دون إصابات أو استرداد المؤونة. تُلغى المواجهة ويبقى الجنود محجوزين حتى العودة.","All corps return according to distance travelled, without wounds or supply refunds. Combat is cancelled; troops remain reserved until return.") else ""
+            val recallDetail=if(action.optString("type")=="RECALL_PALACE_CORPS")field?.optJSONObject("recall")?.let{r->
+                "\n"+t("موعد العودة الجديد","New return time")+" • "+utc(r.getLong("returnAtMs"))+
+                    "\n"+t("تنتهي مشاركتك الآن، وتُحفظ السيطرة السابقة لتحالفك. لا مكافأة أو استرداد مؤونة أو إعادة تسجيل هذا الأسبوع.","Your participation ends now; prior alliance control is preserved. No reward, supply refund or re-enrollment this week.")
+            }?:"" else if (action.optString("type")=="RECALL_RALLY") "\n"+t("تعود جميع الفيالق وفق مسافاتها الفعلية، دون إصابات أو استرداد المؤونة. تُلغى المواجهة ويبقى الجنود محجوزين حتى العودة.","All corps return according to distance travelled, without wounds or supply refunds. Combat is cancelled; troops remain reserved until return.") else ""
             val boostDetail=field?.optJSONObject("boost")?.let { b ->
                 "\n"+t("الوقت الموفر","Time saved")+" • "+duration(b.getLong("savedMs"))+"\n"+t("الموعد الجديد","New arrival or return")+" • "+utc(b.getLong("endsAtMs"))+"\n"+
                     (if(action.optString("type")=="BOOST_PALACE_MARCH"){
@@ -3403,6 +3407,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         "PALACE_PARTICIPATION" -> t("اكتملت مشاركتك المؤهلة","Qualified participation complete")
         "PALACE_NO_CONTEST" -> t("لم تكتمل شروط المنافسة","Competition conditions not met")
         "PALACE_UNQUALIFIED" -> t("لم يتأهل تحالفك","Your alliance did not qualify")
+        "PALACE_WITHDRAWAL" -> t("تم استدعاء فيلق القصر","Palace corps recalled")
         "PALACE_RETURN_DUE" -> t("حل موعد عودة الفيلق","Corps return deadline reached")
         "MAINTENANCE","SERVICE_INTERRUPTION","CORRECTION","KINGDOM_CELEBRATION" -> compensationReason(kind)
         "BUILD","HAZM" -> t("اكتمال تطوير","Upgrade complete")
@@ -4993,6 +4998,8 @@ class SharedAllianceActivity : AppCompatActivity() {
         val status=report.getString("status")
         val week=report.getLong("weekId")
         val subtitle=when(status){
+            "WITHDRAWING"->t("استدعاء مؤكد • في طريق العودة","Recall confirmed • returning")
+            "WITHDRAWN"->t("انسحب الفيلق • لا مكافأة","Corps withdrawn • no reward")
             "PENDING"->t("بانتظار حسم المنافسة","Awaiting final result")
             "RETURNING"->t("تستحقها بعد عودة الفيلق","Available after corps returns")
             "AVAILABLE"->t("مكافأة مستحقة","Reward available")
@@ -5012,7 +5019,8 @@ class SharedAllianceActivity : AppCompatActivity() {
                 for((key,n) in units.toSortedMap())line(c,soldierName(key.substringBefore(':'))+" T"+key.substringAfter(':')+" × "+n)
             } ?: line(c,t("تقرير قديم لا يحتوي على تفاصيل الدرجات.","Legacy report has no tier detail."))
             line(c,t("الهجوم المثبت","Locked attack")+" "+e.getLong("attack")+" • "+t("الدفاع","Defense")+" "+e.getLong("defense"))
-            line(c,t("الوصول","Arrival")+" "+utc(e.getLong("arrivesAtMs"))+" • "+t("العودة","Return")+" "+utc(e.getLong("returnAtMs")))
+            line(c,(if(e.has("recallAtMs")&&e.getLong("recallAtMs")<=e.getLong("arrivesAtMs"))t("الوصول الملغى","Cancelled arrival")else t("الوصول","Arrival"))+" "+utc(e.getLong("arrivesAtMs"))+" • "+t("العودة","Return")+" "+utc(e.getLong("returnAtMs")))
+            if(e.has("recallAtMs"))line(c,t("وقت الاستدعاء","Recalled at")+" • "+utc(e.getLong("recallAtMs")))
             val outbound=objects(e,"outboundBoosts")
             val returning=objects(e,"returnBoosts")
             if(outbound.isNotEmpty()||returning.isNotEmpty()){
@@ -5022,8 +5030,13 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }
             }
         }
+        report.optJSONObject("participation")?.let{p->
+            line(c,t("مدة وجود فيلقي بالموقع","My corps time at site")+" • "+duration(p.getLong("presenceMs")))
+            if(!p.isNull("arrivedAtMs"))line(c,t("الوصول الفعلي","Actual arrival")+" • "+utc(p.getLong("arrivedAtMs")))
+            if(!p.isNull("leftAtMs"))line(c,t("انتهاء المشاركة","Participation ended")+" • "+utc(p.getLong("leftAtMs")))
+        }
         report.optJSONObject("standing")?.let { r ->
-            line(c,t("مدة سيطرة التحالف","Alliance control time")+" "+duration(r.getLong("controlMs"))+" • "+t("الفيالق الواصلة","Corps arrived")+" "+r.getInt("arrived"))
+            line(c,t("مدة سيطرة التحالف","Alliance control time")+" "+duration(r.getLong("controlMs"))+" • "+t("الفيالق الباقية بالموقع","Corps present at cutoff")+" "+r.getInt("arrived"))
         }
         report.optJSONObject("reward")?.let { reward ->
             line(c,if(report.optString("kind")=="WINNER")t("مكافأة التحالف المنتصر","Winning alliance reward")else t("مكافأة المشاركة المؤهلة","Qualified participation reward"),true)
@@ -5044,22 +5057,27 @@ class SharedAllianceActivity : AppCompatActivity() {
             tab=6;goSector(x/32,y/32,WorldCameraPose(x.toFloat(),y.toFloat(),1.65f))
         }
         val rules=s.getJSONObject("rules")
-        line(c,t("التحالف الفائز بأطول مدة سيطرة يتولى الحكم عند وصول تحالفين مؤهلين.","The longest occupation earns the throne when two alliances qualify."))
+        line(c,t("يتولى الحكم صاحب أطول مدة سيطرة بين التحالفات المؤهلة عند إغلاق الجولة، بشرط تأهل تحالفين على الأقل.","The longest control among qualified alliances at cutoff earns the throne if at least two qualify."))
         line(c,t("القلعة","Castle")+" "+rules.getInt("castle")+" • "+t("أقل جنود","Minimum troops")+" "+rules.getInt("minUnits")+" • "+t("الفيالق المطلوبة لكل تحالف","Corps per alliance")+" "+rules.getInt("minMembers")+"–"+rules.getInt("teamLimit"))
         val board=s.getJSONObject("board")
         line(c,t("المسيطر الحالي","Current holder")+" • "+if(board.isNull("holder"))t("لا أحد","None")else board.getString("holder"),true)
         if(phase=="CLOSED")line(c,if(board.isNull("winner"))t("لا نتيجة عسكرية مؤهلة؛ يبقى معيار الإنجازات.","No qualified military result; achievement rules apply.")else t("التحالف الفائز","Winning alliance")+" • "+board.getString("winner"),true)
+        val attendance=objects(s,"attendance").associateBy{it.getString("tag")}
         for((i,r) in objects(board,"ranking").withIndex()){
             val total=(s.getLong("endAtMs")-s.getLong("startAtMs")).coerceAtLeast(1L)
             line(c,"#"+(i+1)+" • "+r.getString("tag")+" • "+t("السيطرة","Control")+" "+duration(r.getLong("controlMs")),true)
             meter(c,r.getLong("controlMs"),total)
-            line(c,t("وصل","Arrived")+" "+r.getInt("arrived")+"/"+r.getInt("joined")+" • "+t("الهجوم","Attack")+" "+r.getLong("attack")+" • "+t("الدفاع","Defense")+" "+r.getLong("defense"))
+            line(c,t("في الموقع / المسجلون","Present / registered")+" "+r.getInt("arrived")+"/"+r.getInt("joined")+" • "+t("الهجوم","Attack")+" "+r.getLong("attack")+" • "+t("الدفاع","Defense")+" "+r.getLong("defense"))
+            attendance[r.getString("tag")]?.let{a->
+                line(c,t("في الطريق","En route")+" "+a.getInt("enRoute")+" • "+t("انسحب","Withdrawn")+" "+a.getInt("withdrawn")+" • "+if(a.getBoolean("qualified"))t("مؤهل","Qualified")else t("غير مؤهل","Not qualified"))
+                if(phase=="OPEN"&&r.optString("tag")==s.optString("tag"))line(c,t("خانات تسجيل متبقية","Registration slots left")+" "+a.getInt("slotsLeft"))
+            }
         }
         val changes=objects(board,"changes")
         if(changes.isNotEmpty()){
             val history=card(body,t("سجل انتقال السيطرة","Occupation history"),R.drawable.btt_art_governance)
             for(e in changes.takeLast(10).asReversed()){
-                line(history,utc(e.getLong("atMs"))+" • "+(if(e.isNull("from"))t("شاغر","Vacant")else e.getString("from"))+" → "+e.getString("to"),true)
+                line(history,utc(e.getLong("atMs"))+" • "+(if(e.isNull("from"))t("شاغر","Vacant")else e.getString("from"))+" → "+(if(e.isNull("to"))t("شاغر","Vacant")else e.getString("to")),true)
                 line(history,t("قوة الهجوم","Attack")+" "+e.getLong("attack")+" • "+t("دفاع المسيطر السابق","Previous defense")+" "+e.getLong("opposingDefense"))
             }
         }
@@ -5067,10 +5085,15 @@ class SharedAllianceActivity : AppCompatActivity() {
         s.optJSONObject("duty")?.let { duty ->
             val now=serverNow()
             val arrival=duty.getLong("arrivesAtMs");val cutoff=duty.getLong("endsAtMs");val back=duty.getLong("returnAtMs")
-            val phaseNow=when{now<arrival->"OUTBOUND";now<cutoff->"OCCUPATION";now<back->"RETURN";else->"COMPLETE"}
+            val recalled=duty.has("recallAtMs");val workEnd=if(recalled)duty.getLong("recallAtMs")else cutoff
+            val phaseNow=when{now<minOf(arrival,workEnd)->"OUTBOUND";now<workEnd->"OCCUPATION";now<back->"RETURN";else->"COMPLETE"}
             val timeline=card(body,t("مسيرة فيلق القصر","Palace corps march"),R.drawable.btt_art_legion)
             line(timeline,when(phaseNow){"OUTBOUND"->t("في طريق الذهاب","Outbound");"OCCUPATION"->t("في موقع المنافسة","At occupation site");"RETURN"->t("في طريق العودة","Returning");else->t("بانتظار تحديث السيرفر","Awaiting server refresh")},true)
-            line(timeline,t("الوصول","Arrival")+" • "+utc(arrival))
+            line(timeline,(if(recalled&&workEnd<=arrival)t("الوصول الملغى","Cancelled arrival")else t("الوصول","Arrival"))+" • "+utc(arrival))
+            if(recalled)line(timeline,t("وقت الاستدعاء","Recalled at")+" • "+utc(workEnd))
+            else if(now<cutoff)button(timeline,t("استدعاء الفيلق","Recall corps")){
+                quote(forceAction("RECALL_PALACE_CORPS","jobId" to duty.getString("id")),t("استدعاء فيلق القصر","Recall palace corps"))
+            }
             line(timeline,t("العودة","Return")+" • "+utc(back))
             s.optJSONObject("speedups")?.takeIf{it.optString("id")==duty.optString("id")&&it.optString("phase")==phaseNow}?.let{speed->
                 for(q in objects(speed,"options")){
