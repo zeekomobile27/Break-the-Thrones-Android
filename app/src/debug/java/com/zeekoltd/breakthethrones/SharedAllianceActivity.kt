@@ -1979,7 +1979,6 @@ class SharedAllianceActivity : AppCompatActivity() {
                 if(formation!=null && formation.getInt("count")==q.getInt("count") && q.getInt("count")>0){
                     val ranks=ArmyRanks.fromUnits(objects(formation,"units").associate{it.getString("key") to it.getLong("count")})
                     armyPreview(box).invoke(ranks)
-                    line(box,rankSummary(ranks))
                 }
                 line(box,(if(support)t("مساهمة الدفاع","Defense contribution") else t("تقييم الهجوم","Attack score"))+" "+choice.score,true)
                 meter(box,choice.score,peak)
@@ -2860,27 +2859,9 @@ class SharedAllianceActivity : AppCompatActivity() {
         .filter{it.second>0}.joinToString(" • "){(kind,n)->soldierName(kind)+" "+n}
 
     private fun armyPreview(parent:LinearLayout): (ArmyRanks?)->Unit {
-        val picture=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER}
-        parent.addView(picture,LinearLayout.LayoutParams(-1,dp(154)))
-        var direction=WorldHeading.SE
-        var current:ArmyRanks?=null
-        fun display(rank:ArmyRanks?){
-            current=rank
-            if(rank==null || rank.total==0L){
-                picture.visibility=View.GONE
-                picture.setImageDrawable(null)
-                return
-            }
-            picture.visibility=View.VISIBLE
-            picture.scaleX=if(direction.ordinal>4)-1f else 1f
-            picture.contentDescription=rankSummary(rank)+" • "+direction.name+" • "+t("تغيير الاتجاه","Change direction")
-            picture.setImageBitmap(ArmyArt.frame(resources,rank,direction,0))
-        }
-        picture.setOnClickListener{
-            direction=WorldHeading.entries[(direction.ordinal+1)%8]
-            display(current)
-        }
-        return ::display
+        val panel=ArmyPreviewPanel(this,::soldierName)
+        parent.addView(panel,LinearLayout.LayoutParams(-1,-2))
+        return panel::showRanks
     }
     private fun editFormationPlan(snap:StrategySnapshot,board:JSONObject,f:JSONObject,garrisonPlan:JSONObject?=null){
         if(busy || pending || !live)return
@@ -2914,8 +2895,6 @@ class SharedAllianceActivity : AppCompatActivity() {
         picker.setSelection(heroIds.indexOf(f.getInt("hero")).coerceAtLeast(0))
         val summary=label("",15f,true);stack.addView(summary)
         val preview=armyPreview(stack)
-        val mix=label("",13f)
-        stack.addView(mix)
         val actions=row(stack)
         val inputs=linkedMapOf<String,EditText>()
         var filling=false
@@ -2954,8 +2933,6 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
             val ranks=if(result.valid) ArmyRanks.fromUnits(texts().mapValues{it.value.trim().toLong()}) else null
             preview(ranks)
-            mix.text=if(ranks==null || ranks.total==0L)"" else rankSummary(ranks)+"\n"+
-                t("اضغط الجيش لتغيير الاتجاه","Tap the army to change direction")
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled=if(garrisonPlan!=null)result.canStation(hero(),minUnits) else result.valid
             return result
         }
@@ -2992,11 +2969,8 @@ class SharedAllianceActivity : AppCompatActivity() {
                 val result=validate()
                 if(!result.valid || (garrisonPlan!=null && !result.canStation(hero(),minUnits)) || busy || pending || !live)return@setOnClickListener
                 if(profile?.revision!=snap.revision){dialog.dismiss();refresh();return@setOnClickListener}
-                val units=JSONObject()
-                for((key,text) in texts()){
-                    val n=text.trim().toInt()
-                    if(n>0)units.put(key,n)
-                }
+                val canonical=draft.unitsForSave(hero(),texts())?:return@setOnClickListener
+                val units=JSONObject().apply{canonical.forEach{(key,n)->put(key,n)}}
                 dialog.dismiss()
                 if(garrisonPlan!=null)quote(forceAction("SET_GARRISON_PLAN","slot" to slot,"hero" to hero(),"units" to units),t("تأكيد تشكيل الحامية","Confirm garrison formation"))
                 else quote(forceAction("SET_FORMATION_PLAN","slot" to slot,"hero" to hero(),"units" to units),t("حفظ التشكيل كاملًا","Save complete formation"))
@@ -3057,7 +3031,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             for((slot,units) in plan.plans){
                 val r=ArmyRanks.fromUnits(units.mapValues{it.value.toLong()})
                 line(results,t("الفيلق","Corps")+" "+slot+" • "+heroTitle(templates.getValue(slot).getInt("hero"))+" • "+r.total,true)
-                if(r.total>0){armyPreview(results).invoke(r);line(results,rankSummary(r))}
+                if(r.total>0){armyPreview(results).invoke(r)}
             }
             val home=ArmyRanks.fromUnits(plan.remaining.mapValues{it.value.toLong()})
             line(results,t("المتبقي خارج الخطة","Outside this plan")+" • "+home.total,true)
@@ -3164,8 +3138,6 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(f.getInt("count")>0){
             val ranks=ArmyRanks.fromUnits(objects(f,"units").associate{it.getString("key") to it.getLong("count")})
             armyPreview(c).invoke(ranks)
-            line(c,rankSummary(ranks))
-            line(c,t("اضغط الجيش لتغيير الاتجاه","Tap the army to change direction"))
         }
         meter(c,f.getLong("count"),f.getLong("capacity"));val blockers=arrayStrings(f,"blockers");if(blockers.isNotEmpty())line(c,blockers.joinToString(" • "){forceBlock(it)})
         line(c,t("القوالب لا تحجز وحدات قبل إرسال الرحلة.","Presets do not reserve units until dispatch."))
@@ -5694,14 +5666,14 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(!s.has("personal"))s.optJSONObject("duty")?.let{d->
             val own=card(body,t("فيلقي المشارك","My occupation corps"),R.drawable.btt_art_legion,d.getString("tag")+" • "+d.getInt("slot"))
             val units=d.getJSONObject("units");val ranks=ArmyRanks.fromUnits(units.keys().asSequence().associateWith{units.getLong(it)})
-            armyPreview(own)(ranks);line(own,rankSummary(ranks))
+            armyPreview(own)(ranks)
             line(own,t("الوصول","Arrival")+" "+utc(d.getLong("arrivesAtMs"))+" • "+t("العودة","Return")+" "+utc(d.getLong("returnAtMs")))
         }
         if(phase=="OPEN"&&!s.optBoolean("registered")&&s.isNull("duty")){
             for(o in objects(s,"options")){
                 val slot=o.getInt("slot");val army=card(body,t("الفيلق","Corps")+" "+slot,R.drawable.btt_art_legion,heroTitle(o.getInt("hero")))
                 val ranks=ArmyRanks.fromUnits(objects(o,"units").associate{it.getString("key") to it.getLong("count")})
-                if(ranks.total>0){armyPreview(army)(ranks);line(army,rankSummary(ranks))}
+                if(ranks.total>0){armyPreview(army)(ranks)}
                 line(army,t("الهجوم","Attack")+" "+o.getLong("attack")+" • "+t("الدفاع","Defense")+" "+o.getLong("defense"))
                 line(army,amounts(o.getJSONObject("cost")))
                 if(o.getLong("travelMs")>0)line(army,t("زمن المسير","Travel time")+" "+duration(o.getLong("travelMs")))
