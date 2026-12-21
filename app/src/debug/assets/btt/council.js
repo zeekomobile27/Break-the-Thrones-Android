@@ -5056,6 +5056,8 @@ exports.treatmentTerms = treatmentTerms;
 exports.treatmentQuote = treatmentQuote;
 exports.hospitalView = hospitalView;
 exports.checkTreatmentJob = checkTreatmentJob;
+// All units are fictional counters. One hospital queue; no unit is discarded by overflow.
+const palaceRecovery_1 = require("./palaceRecovery");
 const strategy_1 = require("./strategy");
 exports.HOSPITAL_PRIORITIES = ['FAST', 'ELITE', 'BALANCED'];
 const keys = ['wheat', 'iron', 'gold'];
@@ -5142,8 +5144,13 @@ function hospitalView(s, now) {
         const q = treatmentQuote(s, p, limit, now);
         return q.max > 0 && q.max !== limit ? treatmentQuote(s, p, q.max, now) : q;
     }) : [];
-    const incoming = [...([s.cityMarch, ...(s.extraCityMarches ?? []), s.rallyDuty, s.supportDuty].filter(t => t?.returnAtMs != null))].reduce((n, t) => n + count(t.wounded), 0);
-    return { capacity, admitted, overflow: waiting - admitted, waiting, healing, incoming, active, limit: (0, strategy_1.troopBatchLimit)(s, 'INFANTRY', 'HEAL'), options };
+    const duty = s.palaceDuty, care = duty ? (0, palaceRecovery_1.palaceRecoveryView)(duty, duty.units, duty.endsAtMs, now) : null;
+    const palaceIncoming = care && care.phase === 'CONFIRMED' ? care.wounded : 0;
+    const incoming = palaceIncoming + [...([s.cityMarch, ...(s.extraCityMarches ?? []), s.rallyDuty, s.supportDuty].filter(t => t?.returnAtMs != null))].reduce((n, t) => n + count(t.wounded), 0);
+    const palaceArrival = care && care.phase === 'CONFIRMED' && care.wounded > 0 ? { returnAtMs: care.returnAtMs, units: care.woundedUnits, count: care.wounded, ...treatmentTerms(care.woundedUnits) } : null;
+    // Snapshot pressure only: future treatment/upgrade orders may change available space.
+    const overflowIfArrivedNow = Math.max(0, waiting + healing + incoming - capacity);
+    return { capacity, admitted, overflow: waiting - admitted, waiting, healing, incoming, palaceIncoming, palaceArrival, overflowIfArrivedNow, active, limit: (0, strategy_1.troopBatchLimit)(s, 'INFANTRY', 'HEAL'), options };
 }
 function checkTreatmentJob(s, j) {
     if (j.kind !== 'HEAL_GROUP') {
@@ -7296,7 +7303,7 @@ async function planFieldAction(tx, uid, settled, a, id, now, rev) {
         const writes = [{ ref, value: result.round }];
         if (result.duty.returnAtMs !== priorTask.dueAtMs)
             writes.push(worldDeadlineWrite((0, worldDeadlines_1.worldDeadline)(currentRealm(), 'PALACE', palaceSiege_1.SIEGE_POINT, duty.id, uid, result.duty.returnAtMs)));
-        return { state, writes, view: { type: a.type, duty: result.duty, ...('recall' in result ? { recall: result.recall } : { boost: result.boost }), board: (0, palaceSiege_1.siegeResult)(result.round, now) } };
+        return { state, writes, view: { type: a.type, duty: result.duty, recovery: result.recovery, ...('recall' in result ? { recall: result.recall } : { boost: result.boost }), board: (0, palaceSiege_1.siegeResult)(result.round, now) } };
     }
     if (a.type === 'CLAIM_PALACE_SIEGE_PRIZE')
         return planSiegePrize(tx, uid, settled, a, id, now, rev);
@@ -11731,6 +11738,46 @@ function palacePrize(s, weekId, tier, context) {
 }
 
 },
+"./palaceRecovery":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.PALACE_RECOVERY_RULES = exports.PALACE_RECOVERY_BASIS = void 0;
+exports.palaceRecovery = palaceRecovery;
+exports.palaceRecoveryView = palaceRecoveryView;
+// Server-owned virtual recovery rules. No fatalities or discarded units.
+// Freeze the ruleset at dispatch: old rounds retain their original full-ready return.
+exports.PALACE_RECOVERY_BASIS = 'FIELD_RECOVERY_V1';
+exports.PALACE_RECOVERY_RULES = { basis: exports.PALACE_RECOVERY_BASIS, stepMs: 15 * 60 * 1000, stepBps: 100, maxBps: 1200 };
+const sum = (units) => Object.values(units).reduce((a, b) => a + b, 0);
+const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+/** Allocate the exact whole-army treatment count proportionally by tier.
+ * Largest remainder, then stable key order: insertion order cannot change the result.
+ */
+function palaceRecovery(units, presenceMs, basis) {
+    const total = sum(units), duration = Math.max(0, presenceMs);
+    const rateBps = basis === exports.PALACE_RECOVERY_BASIS ? Math.min(exports.PALACE_RECOVERY_RULES.maxBps, Math.floor(duration / exports.PALACE_RECOVERY_RULES.stepMs) * exports.PALACE_RECOVERY_RULES.stepBps) : 0;
+    const wounded = Math.floor(total * rateBps / 10000), woundedUnits = {}, readyUnits = {};
+    const rows = Object.entries(units).map(([key, count]) => ({ key, count, base: total ? Math.floor(wounded * count / total) : 0, remainder: total ? wounded * count % total : 0 }));
+    rows.sort((a, b) => b.remainder - a.remainder || order(a.key, b.key));
+    let residual = wounded - rows.reduce((n, r) => n + r.base, 0);
+    for (const row of rows) {
+        const n = row.base + (residual > 0 ? 1 : 0);
+        if (residual > 0)
+            residual--;
+        if (n)
+            woundedUnits[row.key] = n;
+        if (row.count - n)
+            readyUnits[row.key] = row.count - n;
+    }
+    return { basis: basis ?? 'LEGACY_FULL_READY', presenceMs: duration, rateBps, total, ready: total - wounded, wounded, woundedUnits, readyUnits };
+}
+function palaceRecoveryView(d, units, cutoff, now) {
+    const leaveAtMs = d.recallAtMs ?? cutoff;
+    return { ...palaceRecovery(units, Math.max(0, leaveAtMs - d.arrivesAtMs), d.recoveryBasis), leaveAtMs, returnAtMs: d.returnAtMs,
+        phase: now >= d.returnAtMs ? 'RETURN_DUE' : now >= leaveAtMs ? 'CONFIRMED' : 'FORECAST' };
+}
+
+},
 "./palaceSiege":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -11760,8 +11807,9 @@ const alliance_1 = require("./alliance");
 const kingdoms_1 = require("./kingdoms");
 const world_1 = require("./world");
 const marchBoosts_1 = require("./marchBoosts");
+const palaceRecovery_1 = require("./palaceRecovery");
 exports.SIEGE_POINT = { x: 500, y: 500 };
-exports.SIEGE_RULES = { castle: 10, minUnits: 100, minMembers: 2, teamLimit: 5, roundLimit: 100 };
+exports.SIEGE_RULES = { castle: 10, minUnits: 100, minMembers: 2, teamLimit: 5, roundLimit: 100, recovery: palaceRecovery_1.PALACE_RECOVERY_RULES };
 const int = (x, min = 0, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(x) && Number(x) >= min && Number(x) <= max;
 const obj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
 const exact = (x, keys) => obj(x) && Object.keys(x).length === keys.length && keys.every(k => Object.hasOwn(x, k));
@@ -11770,7 +11818,7 @@ const count = (u) => Object.values(u).reduce((a, b) => a + b, 0);
 const fail = () => { throw Error('PALACE_SIEGE_INTEGRITY'); };
 const tagOrder = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const timeKeys = ['startedAtMs', 'arrivesAtMs', 'returnAtMs'];
-const boostKeys = (e) => ['recallAtMs', 'baseTravelMs', 'outboundBoosts', 'returnBoosts'].filter(k => Object.hasOwn(e, k));
+const boostKeys = (e) => ['recoveryBasis', 'recallAtMs', 'baseTravelMs', 'outboundBoosts', 'returnBoosts'].filter(k => Object.hasOwn(e, k));
 function siegeTimeline(d) {
     const end = (0, palace_1.palaceEndOf)(d.weekId), base = d.baseTravelMs ?? d.arrivesAtMs - d.startedAtMs;
     if (!int(base, 1, 14400000) || d.baseTravelMs !== undefined && (!int(d.baseTravelMs, 1, 14400000) || !d.outboundBoosts && !d.returnBoosts) || d.baseTravelMs === undefined && (d.outboundBoosts !== undefined || d.returnBoosts !== undefined))
@@ -11787,6 +11835,7 @@ function siegeTimeline(d) {
         return fail();
     return { base, outbound, returning, workEnd, baseReturn, turnPpm };
 }
+function recoveryBasisForRound(r) { return Object.values(r.entries).some(e => e.recoveryBasis === undefined) ? undefined : palaceRecovery_1.PALACE_RECOVERY_BASIS; }
 function validTimeline(e, week) { try {
     siegeTimeline({ ...e, weekId: week });
     return true;
@@ -11796,7 +11845,7 @@ catch {
 } }
 function validEntry(e, week) {
     const end = (0, palace_1.palaceEndOf)(week);
-    return exact(e, ['id', 'tag', 'slot', 'hero', 'attack', 'defense', 'speed', 'count', ...timeKeys, ...boostKeys(e ?? {}), ...(e?.manifest !== undefined ? ['manifest'] : [])]) && idOk(e.id) && (0, alliance_1.validTag)(e.tag) && int(e.slot, 1, 3) && int(e.hero, 1, 10) && int(e.attack, 1, 1e12) && int(e.defense, 1, 1e12) && int(e.speed, 1, 1000) && int(e.count, exports.SIEGE_RULES.minUnits, 300000) && int(e.startedAtMs, end - 14400000, end - 1) && int(e.arrivesAtMs, e.startedAtMs + 1, end - 1) && validTimeline(e, week) && (e.manifest === undefined || obj(e.manifest) && Object.keys(e.manifest).length <= 30 && Object.entries(e.manifest).every(([k, n]) => /^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) && int(n, 1, 10000)) && count(e.manifest) === e.count);
+    return exact(e, ['id', 'tag', 'slot', 'hero', 'attack', 'defense', 'speed', 'count', ...timeKeys, ...boostKeys(e ?? {}), ...(e?.manifest !== undefined ? ['manifest'] : [])]) && idOk(e.id) && (0, alliance_1.validTag)(e.tag) && int(e.slot, 1, 3) && int(e.hero, 1, 10) && int(e.attack, 1, 1e12) && int(e.defense, 1, 1e12) && int(e.speed, 1, 1000) && int(e.count, exports.SIEGE_RULES.minUnits, 300000) && int(e.startedAtMs, end - 14400000, end - 1) && int(e.arrivesAtMs, e.startedAtMs + 1, end - 1) && validTimeline(e, week) && (!Object.hasOwn(e, 'recoveryBasis') || e.recoveryBasis === palaceRecovery_1.PALACE_RECOVERY_BASIS) && (e.manifest === undefined || obj(e.manifest) && Object.keys(e.manifest).length <= 30 && Object.entries(e.manifest).every(([k, n]) => /^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) && int(n, 1, 10000)) && count(e.manifest) === e.count);
 }
 function siegeResult(r, now) {
     const end = (0, palace_1.palaceEndOf)(r.weekId), cut = Math.min(now, end), entries = Object.values(r.entries), rows = new Map();
@@ -11866,7 +11915,7 @@ function readSiege(raw, week) {
         return fail();
     const teams = new Map(), ids = new Set();
     for (const [id, e] of Object.entries(r.entries)) {
-        if (!(0, alliance_1.validId)(id) || !validEntry(e, week) || ids.has(e.id))
+        if (!(0, alliance_1.validId)(id) || !validEntry(e, week) || e.recoveryBasis !== undefined && e.manifest === undefined || ids.has(e.id))
             return fail();
         ids.add(e.id);
         const n = (teams.get(e.tag) ?? 0) + 1;
@@ -11874,6 +11923,9 @@ function readSiege(raw, week) {
             return fail();
         teams.set(e.tag, n);
     }
+    const recoveryBasis = recoveryBasisForRound(r);
+    if (Object.values(r.entries).some(e => e.recoveryBasis !== recoveryBasis))
+        return fail();
     if (r.result !== undefined) {
         const canonical = siegeResult(r, (0, palace_1.palaceEndOf)(week));
         if (!exact(r.result, ['holder', 'winner', 'competitive', 'ranking', 'changes']) || r.result.holder !== canonical.holder || r.result.winner !== canonical.winner || r.result.competitive !== canonical.competitive || !Array.isArray(r.result.ranking) || r.result.ranking.length !== canonical.ranking.length || r.result.ranking.some((v, i) => !exact(v, Object.keys(canonical.ranking[i])) || Object.entries(canonical.ranking[i]).some(([k, n]) => v[k] !== n)) || !Array.isArray(r.result.changes) || r.result.changes.length !== canonical.changes.length || r.result.changes.some((v, i) => !exact(v, Object.keys(canonical.changes[i])) || Object.entries(canonical.changes[i]).some(([k, n]) => v[k] !== n)))
@@ -11902,7 +11954,8 @@ function siegeQuote(s, r, tag, actor, slot, level, now) {
         blockers.push('PALACE_SIEGE_TOO_LATE');
     if (s.resources.wheat < cost.wheat || s.resources.iron < cost.iron || s.resources.gold < cost.gold)
         blockers.push('INSUFFICIENT_RESOURCES');
-    return { slot, hero: f.hero, count: f.count, units: f.units, attack: terms.attackScore, defense: terms.fieldDefenseScore, speed: terms.speed, travelMs, arrivesAtMs, returnAtMs, cost, eligible: !blockers.length, blockers };
+    const recovery = (0, palaceRecovery_1.palaceRecoveryView)({ arrivesAtMs, returnAtMs, recoveryBasis: recoveryBasisForRound(r) }, Object.fromEntries(f.units.map(u => [u.key, u.count])), window.endAtMs, now);
+    return { slot, hero: f.hero, count: f.count, units: f.units, recovery, attack: terms.attackScore, defense: terms.fieldDefenseScore, speed: terms.speed, travelMs, arrivesAtMs, returnAtMs, cost, eligible: !blockers.length, blockers };
 }
 function siegeEntry(d) { const { realm, weekId, endsAtMs, units, ...rest } = d; return { ...rest, count: count(units) }; }
 function joinSiege(s, r, tag, actor, slot, level, id, now) {
@@ -11914,7 +11967,8 @@ function joinSiege(s, r, tag, actor, slot, level, id, now) {
         s.troops[k].available -= n;
     for (const k of ['wheat', 'iron', 'gold'])
         s.resources[k] -= q.cost[k];
-    const d = { id, realm: s.home.realm, weekId: r.weekId, tag, slot, hero: q.hero, units, attack: q.attack, defense: q.defense, speed: q.speed, startedAtMs: now, arrivesAtMs: q.arrivesAtMs, endsAtMs: (0, palace_1.palaceEndOf)(r.weekId), returnAtMs: q.returnAtMs };
+    const basis = recoveryBasisForRound(r);
+    const d = { ...(basis ? { recoveryBasis: basis } : {}), id, realm: s.home.realm, weekId: r.weekId, tag, slot, hero: q.hero, units, attack: q.attack, defense: q.defense, speed: q.speed, startedAtMs: now, arrivesAtMs: q.arrivesAtMs, endsAtMs: (0, palace_1.palaceEndOf)(r.weekId), returnAtMs: q.returnAtMs };
     s.palaceDuty = d;
     const round = readSiege({ ...r, revision: r.revision + 1, entries: { ...r.entries, [actor]: { ...siegeEntry(d), manifest: structuredClone(units) } } }, r.weekId);
     return { round, duty: d, quote: q };
@@ -11926,7 +11980,7 @@ function matchesSiegeEntry(entry, d) {
         return false;
     const expected = siegeEntry(d);
     return Object.entries(expected).every(([k, v]) => k === 'outboundBoosts' || k === 'returnBoosts' || entry[k] === v) &&
-        entry.recallAtMs === d.recallAtMs && entry.baseTravelMs === d.baseTravelMs && (0, marchBoosts_1.sameBoosts)(entry.outboundBoosts, d.outboundBoosts) && (0, marchBoosts_1.sameBoosts)(entry.returnBoosts, d.returnBoosts) &&
+        entry.recoveryBasis === d.recoveryBasis && entry.recallAtMs === d.recallAtMs && entry.baseTravelMs === d.baseTravelMs && (0, marchBoosts_1.sameBoosts)(entry.outboundBoosts, d.outboundBoosts) && (0, marchBoosts_1.sameBoosts)(entry.returnBoosts, d.returnBoosts) &&
         (!entry.manifest || Object.keys(entry.manifest).length === Object.keys(d.units).length && Object.entries(d.units).every(([k, n]) => entry.manifest[k] === n));
 }
 function siegeSpeedups(s, now) {
@@ -11954,7 +12008,7 @@ function boostSiege(s, round, actor, id, phase, item, now) {
         d.returnAtMs = boost.endsAtMs;
     }
     const updated = readSiege({ ...round, entries: { ...round.entries, [actor]: { ...round.entries[actor], ...siegeEntry(d) } } }, round.weekId);
-    return { round: updated, duty: d, boost };
+    return { round: updated, duty: d, boost, recovery: (0, palaceRecovery_1.palaceRecoveryView)(d, d.units, d.endsAtMs, now) };
 }
 function recallSiege(s, round, actor, id, now) {
     const d = s.palaceDuty;
@@ -11968,15 +12022,25 @@ function recallSiege(s, round, actor, id, now) {
     if (d.returnAtMs > previousEndMs)
         throw Error('PALACE_SIEGE_INTEGRITY');
     const updated = readSiege({ ...round, entries: { ...round.entries, [actor]: { ...round.entries[actor], ...siegeEntry(d) } } }, round.weekId);
-    return { round: updated, duty: d, recall: { atMs: now, turnPpm, previousEndMs, returnAtMs: d.returnAtMs } };
+    return { round: updated, duty: d, recovery: (0, palaceRecovery_1.palaceRecoveryView)(d, d.units, d.endsAtMs, now), recall: { atMs: now, turnPpm, previousEndMs, returnAtMs: d.returnAtMs } };
 }
 function siegeMotion(d) {
     const t = siegeTimeline(d);
     return { outboundAnchorMs: t.outbound.anchor, outboundProgressPpm: t.outbound.progress, returnAnchorMs: t.returning.anchor, returnProgressPpm: t.returning.progress, turnPpm: t.turnPpm };
 }
-function releaseSiege(s, now) { const d = s.palaceDuty; if (!d || now < d.returnAtMs)
-    return false; for (const [k, n] of Object.entries(d.units))
-    s.troops[k].available += n; delete s.palaceDuty; return true; }
+function releaseSiege(s, now) {
+    const d = s.palaceDuty;
+    if (!d || now < d.returnAtMs)
+        return false;
+    const care = (0, palaceRecovery_1.palaceRecoveryView)(d, d.units, d.endsAtMs, now);
+    for (const [k, n] of Object.entries(d.units)) {
+        const injured = care.woundedUnits[k] ?? 0;
+        s.troops[k].available += n - injured;
+        s.troops[k].wounded += injured;
+    }
+    delete s.palaceDuty;
+    return true;
+}
 function checkSiegeDuty(s) {
     const d = s.palaceDuty;
     if (d === undefined)
@@ -12011,7 +12075,12 @@ function siegePersonalReport(round, actor, raw, now) {
     const actualArrival = e && e.arrivesAtMs <= now && (e.recallAtMs === undefined || e.recallAtMs > e.arrivesAtMs) ? e.arrivesAtMs : null;
     const leftAt = e && Math.min(e.recallAtMs ?? cutoff, cutoff) <= now ? Math.min(e.recallAtMs ?? cutoff, cutoff) : null;
     const participation = e ? { arrivedAtMs: actualArrival, leftAtMs: leftAt, presenceMs: actualArrival === null ? 0 : Math.max(0, Math.min(now, leftAt ?? cutoff) - actualArrival) } : null;
-    return { weekId: round.weekId, cutoff, closed, entry: e ?? null, participation, standing: e && final ? final.ranking.find(r => r.tag === e.tag) ?? null : null, winner: final?.winner ?? null, status, kind, reward: kind ? structuredClone(exports.SIEGE_AWARDS[kind]) : null, claimedAtMs: claim?.claimedAtMs ?? null };
+    const recovery = e ? (0, palaceRecovery_1.palaceRecoveryView)(e, e.manifest ?? {}, cutoff, now) : null;
+    if (recovery && e && !e.manifest) {
+        recovery.total = e.count;
+        recovery.ready = e.count;
+    }
+    return { weekId: round.weekId, cutoff, closed, entry: e ?? null, participation, recovery, standing: e && final ? final.ranking.find(r => r.tag === e.tag) ?? null : null, winner: final?.winner ?? null, status, kind, reward: kind ? structuredClone(exports.SIEGE_AWARDS[kind]) : null, claimedAtMs: claim?.claimedAtMs ?? null };
 }
 function claimSiegePrize(round, actor, raw, now) {
     const report = siegePersonalReport(round, actor, raw, now);
@@ -13917,10 +13986,10 @@ function dispatches(uid, s, now, compensations = [], palace = []) {
         if (r.entry && (r.closed || r.entry.recallAtMs !== undefined)) {
             const e = r.entry, target = String(r.weekId), kind = r.kind === 'WINNER' ? 'PALACE_VICTORY' : r.kind === 'PARTICIPANT' ? 'PALACE_PARTICIPATION' : r.status === 'NO_CONTEST' ? 'PALACE_NO_CONTEST' : 'PALACE_UNQUALIFIED';
             if (e.recallAtMs !== undefined)
-                add('PALACE', e.id, 'PALACE_WITHDRAWAL', target, e.recallAtMs, palaceSiege_1.SIEGE_POINT, e.count, 0);
+                add('PALACE', e.id, 'PALACE_WITHDRAWAL', target, e.recallAtMs, palaceSiege_1.SIEGE_POINT, e.count, r.recovery?.wounded ?? 0);
             else
-                add('PALACE', e.id, kind, target, r.cutoff, palaceSiege_1.SIEGE_POINT, e.count, 0);
-            add('PALACE', e.id, 'PALACE_RETURN_DUE', target, e.returnAtMs, palaceSiege_1.SIEGE_POINT, e.count, 0);
+                add('PALACE', e.id, kind, target, r.cutoff, palaceSiege_1.SIEGE_POINT, e.count, r.recovery?.wounded ?? 0);
+            add('PALACE', e.id, 'PALACE_RETURN_DUE', target, e.returnAtMs, palaceSiege_1.SIEGE_POINT, e.count, r.recovery?.wounded ?? 0);
         }
     return rows.sort((a, b) => b.atMs - a.atMs || a.id.localeCompare(b.id)).slice(0, exports.MAIL_LIMIT);
 }
