@@ -52,9 +52,10 @@ export function dispatches(uid:string,s:State,now:number,compensations:Compensat
  for(const r of s.expeditionHistory??[])if(r.status==='CANCELLED')add('CARAVAN',r.id,r.status,r.resource,r.atMs,r);
  for(const r of compensations)add('COMPENSATION',r.id,r.reason,r.scope,r.claimedAtMs,undefined,undefined,undefined,r.reward.resources);
  // Stable IDs derive from the frozen registration, not the mutable claim status.
- for(const r of palace)if(r.closed&&r.entry){
+ for(const r of palace)if(r.entry&&(r.closed||r.entry.recallAtMs!==undefined)){
   const e=r.entry,target=String(r.weekId),kind=r.kind==='WINNER'?'PALACE_VICTORY':r.kind==='PARTICIPANT'?'PALACE_PARTICIPATION':r.status==='NO_CONTEST'?'PALACE_NO_CONTEST':'PALACE_UNQUALIFIED';
-  add('PALACE',e.id,kind,target,r.cutoff,SIEGE_POINT,e.count,0);
+  if(e.recallAtMs!==undefined)add('PALACE',e.id,'PALACE_WITHDRAWAL',target,e.recallAtMs,SIEGE_POINT,e.count,0);
+  else add('PALACE',e.id,kind,target,r.cutoff,SIEGE_POINT,e.count,0);
   add('PALACE',e.id,'PALACE_RETURN_DUE',target,e.returnAtMs,SIEGE_POINT,e.count,0);
  }
  return rows.sort((a,b)=>b.atMs-a.atMs||a.id.localeCompare(b.id)).slice(0,MAIL_LIMIT);

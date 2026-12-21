@@ -12,10 +12,10 @@ import {validCoord} from './world';
 import {travelTimeline,boostOptions,spendBoost,sameBoosts,type TravelBoost,type TravelPhase} from './marchBoosts';
 export const SIEGE_POINT={x:500,y:500} as const;
 export const SIEGE_RULES={castle:10,minUnits:100,minMembers:2,teamLimit:5,roundLimit:100} as const;
-export type SiegeDuty={id:string;realm:string;weekId:number;tag:string;slot:number;hero:number;units:Record<string,number>;attack:number;defense:number;speed:number;startedAtMs:number;arrivesAtMs:number;endsAtMs:number;returnAtMs:number;baseTravelMs?:number;outboundBoosts?:TravelBoost[];returnBoosts?:TravelBoost[]};
+export type SiegeDuty={id:string;realm:string;weekId:number;tag:string;slot:number;hero:number;units:Record<string,number>;attack:number;defense:number;speed:number;startedAtMs:number;arrivesAtMs:number;endsAtMs:number;returnAtMs:number;recallAtMs?:number;baseTravelMs?:number;outboundBoosts?:TravelBoost[];returnBoosts?:TravelBoost[]};
 type Entry=Omit<SiegeDuty,'units'|'realm'|'weekId'|'endsAtMs'> & {count:number;manifest?:Record<string,number>};
 type Standing={tag:string;joined:number;arrived:number;attack:number;defense:number;controlMs:number};
-type ControlChange={atMs:number;from:string|null;to:string;attack:number;opposingDefense:number};
+type ControlChange={atMs:number;from:string|null;to:string|null;attack:number;opposingDefense:number};
 type Result={holder:string|null;winner:string|null;competitive:boolean;ranking:Standing[];changes:ControlChange[]};
 export type SiegeRound={weekId:number;revision:number;entries:Record<string,Entry>;result?:Result};
 const int=(x:unknown,min=0,max=Number.MAX_SAFE_INTEGER):x is number=>Number.isSafeInteger(x)&&Number(x)>=min&&Number(x)<=max;
@@ -26,14 +26,19 @@ const count=(u:Record<string,number>)=>Object.values(u).reduce((a,b)=>a+b,0);
 const fail=():never=>{throw Error('PALACE_SIEGE_INTEGRITY');};
 const tagOrder=(a:string,b:string)=>a<b?-1:a>b?1:0;
 const timeKeys=['startedAtMs','arrivesAtMs','returnAtMs'];
-const boostKeys=(e:Entry|SiegeDuty)=>['baseTravelMs','outboundBoosts','returnBoosts'].filter(k=>Object.hasOwn(e,k));
-export function siegeTimeline(d:Pick<SiegeDuty,'weekId'|'startedAtMs'|'arrivesAtMs'|'returnAtMs'|'baseTravelMs'|'outboundBoosts'|'returnBoosts'>){
+const boostKeys=(e:Entry|SiegeDuty)=>['recallAtMs','baseTravelMs','outboundBoosts','returnBoosts'].filter(k=>Object.hasOwn(e,k));
+export function siegeTimeline(d:Pick<SiegeDuty,'weekId'|'startedAtMs'|'arrivesAtMs'|'returnAtMs'|'recallAtMs'|'baseTravelMs'|'outboundBoosts'|'returnBoosts'>){
  const end=palaceEndOf(d.weekId),base=d.baseTravelMs??d.arrivesAtMs-d.startedAtMs;
  if(!int(base,1,14400000)||d.baseTravelMs!==undefined&&(!int(d.baseTravelMs,1,14400000)||!d.outboundBoosts&&!d.returnBoosts)||d.baseTravelMs===undefined&&(d.outboundBoosts!==undefined||d.returnBoosts!==undefined))return fail();
  const outbound=travelTimeline(d.startedAtMs,d.startedAtMs+base,d.outboundBoosts,'OUTBOUND');
- const returning=travelTimeline(end,end+base,d.returnBoosts,'RETURN');
+ if(d.recallAtMs!==undefined&&(!int(d.recallAtMs,d.startedAtMs,end-1)||outbound.anchor>d.recallAtMs))return fail();
+ const workEnd=d.recallAtMs??end,turnPpm=d.recallAtMs===undefined?1000000:outbound.at(workEnd);
+ // Recall keeps the original route and turn fraction; the return uses the normal
+ // rate for the actual traveled fraction, with a minimum one-second reservation.
+ const baseReturn=workEnd+(d.recallAtMs===undefined?base:Math.max(1000,Math.ceil(base*turnPpm/1000000)));
+ const returning=travelTimeline(workEnd,baseReturn,d.returnBoosts,'RETURN');
  if(outbound.end!==d.arrivesAtMs||returning.end!==d.returnAtMs||outbound.end>=end)return fail();
- return {base,outbound,returning};
+ return {base,outbound,returning,workEnd,baseReturn,turnPpm};
 }
 function validTimeline(e:Entry,week:number){try{siegeTimeline({...e,weekId:week});return true;}catch{return false;}}
 function validEntry(e:Entry,week:number){
@@ -43,21 +48,40 @@ function validEntry(e:Entry,week:number){
 export function siegeResult(r:SiegeRound,now:number):Result{
  const end=palaceEndOf(r.weekId),cut=Math.min(now,end),entries=Object.values(r.entries),rows=new Map<string,Standing>();
  for(const e of entries){if(!rows.has(e.tag))rows.set(e.tag,{tag:e.tag,joined:0,arrived:0,attack:0,defense:0,controlMs:0});rows.get(e.tag)!.joined++;}
- const arrivals=entries.filter(e=>e.arrivesAtMs<=cut).sort((a,b)=>a.arrivesAtMs-b.arrivesAtMs);
+ // One deterministic event per arrival or departure. Simultaneous events
+ // are applied as a group before comparing fictional team scores.
+ const events=entries.flatMap(e=>e.recallAtMs!==undefined&&e.recallAtMs<=e.arrivesAtMs?[]:[
+  {at:e.arrivesAtMs,e,delta:1},...(e.recallAtMs!==undefined?[{at:e.recallAtMs,e,delta:-1}]:[])
+ ]).filter(v=>v.at<=cut).sort((a,b)=>a.at-b.at);
  const changes:ControlChange[]=[];let holder:string|null=null,previous=cut;
- for(let i=0;i<arrivals.length;){
-  const at=arrivals[i].arrivesAtMs;if(holder)rows.get(holder)!.controlMs+=at-previous;
-  const arriving=new Set<string>();
-  do{const e=arrivals[i++],row=rows.get(e.tag)!;arriving.add(e.tag);row.arrived++;row.attack+=e.attack;row.defense+=e.defense;}while(i<arrivals.length&&arrivals[i].arrivesAtMs===at);
-  const challengers=[...rows.values()].filter(row=>row.arrived>=SIEGE_RULES.minMembers&&row.tag!==holder&&arriving.has(row.tag)).sort((a,b)=>b.attack-a.attack||tagOrder(a.tag,b.tag));
-  const opposingDefense=holder?rows.get(holder)!.defense:0;
-  if(challengers.length&&(!holder||challengers[0].attack>opposingDefense)){changes.push({atMs:at,from:holder,to:challengers[0].tag,attack:challengers[0].attack,opposingDefense});holder=challengers[0].tag;}
+ for(let i=0;i<events.length;){
+  const at=events[i].at;if(holder)rows.get(holder)!.controlMs+=at-previous;
+  const arriving=new Set<string>(),departing=new Set<string>();
+  do{const {e,delta}=events[i++],row=rows.get(e.tag)!;(delta===1?arriving:departing).add(row.tag);row.arrived+=delta;row.attack+=delta*e.attack;row.defense+=delta*e.defense;}while(i<events.length&&events[i].at===at);
+  const prior:string|null=holder,opposingDefense:number=prior?rows.get(prior)!.defense:0;
+  if(holder&&rows.get(holder)!.arrived<SIEGE_RULES.minMembers)holder=null;
+  const reconsider:boolean=!holder||!!prior&&departing.has(prior);
+  const challengers:Standing[]=[...rows.values()].filter(row=>row.arrived>=SIEGE_RULES.minMembers&&row.tag!==holder&&(reconsider||arriving.has(row.tag))).sort((a,b)=>b.attack-a.attack||tagOrder(a.tag,b.tag));
+  if(challengers.length&&(!holder||challengers[0].attack>opposingDefense))holder=challengers[0].tag;
+  if(holder!==prior)changes.push({atMs:at,from:prior,to:holder,attack:holder?rows.get(holder)!.attack:0,opposingDefense});
   previous=at;
  }
  if(holder)rows.get(holder)!.controlMs+=cut-previous;
- const ranking=[...rows.values()].sort((a,b)=>b.controlMs-a.controlMs||Number(b.tag===holder)-Number(a.tag===holder)||tagOrder(a.tag,b.tag));
+ const ranking=[...rows.values()].sort((a,b)=>(entries.some(e=>e.recallAtMs!==undefined)?Number(b.arrived>=SIEGE_RULES.minMembers)-Number(a.arrived>=SIEGE_RULES.minMembers):0)||b.controlMs-a.controlMs||Number(b.tag===holder)-Number(a.tag===holder)||tagOrder(a.tag,b.tag));
  const competitive=ranking.filter(r=>r.arrived>=SIEGE_RULES.minMembers).length>=2;
- return {holder,winner:now>=end&&competitive?ranking[0]?.tag??null:null,competitive,ranking,changes};
+ return {holder,winner:now>=end&&competitive?ranking.find(r=>r.arrived>=SIEGE_RULES.minMembers)?.tag??null:null,competitive,ranking,changes};
+}
+// Aggregate attendance never exposes player IDs, unit manifests or route times.
+export function siegeAttendance(r:SiegeRound,now:number){
+ const cut=Math.min(now,palaceEndOf(r.weekId)),teams=new Map<string,{tag:string;registered:number;atSite:number;enRoute:number;withdrawn:number}>();
+ for(const e of Object.values(r.entries)){
+  if(!teams.has(e.tag))teams.set(e.tag,{tag:e.tag,registered:0,atSite:0,enRoute:0,withdrawn:0});
+  const row=teams.get(e.tag)!;row.registered++;
+  if(e.recallAtMs!==undefined&&e.recallAtMs<=cut)row.withdrawn++;
+  else if(e.arrivesAtMs<=cut)row.atSite++;
+  else row.enRoute++;
+ }
+ return [...teams.values()].sort((a,b)=>tagOrder(a.tag,b.tag)).map(r=>({...r,qualified:r.atSite>=SIEGE_RULES.minMembers,slotsLeft:SIEGE_RULES.teamLimit-r.registered}));
 }
 export function readSiege(raw:unknown,week:number):SiegeRound{
  if(raw===undefined)return {weekId:week,revision:0,entries:{}};
@@ -99,28 +123,38 @@ export function matchesSiegeEntry(entry:Entry|undefined,d:SiegeDuty){
  if(!entry)return false;
  const expected=siegeEntry(d);
  return Object.entries(expected).every(([k,v])=>k==='outboundBoosts'||k==='returnBoosts'||entry[k as keyof Entry]===v)&&
-  entry.baseTravelMs===d.baseTravelMs&&sameBoosts(entry.outboundBoosts,d.outboundBoosts)&&sameBoosts(entry.returnBoosts,d.returnBoosts)&&
+  entry.recallAtMs===d.recallAtMs&&entry.baseTravelMs===d.baseTravelMs&&sameBoosts(entry.outboundBoosts,d.outboundBoosts)&&sameBoosts(entry.returnBoosts,d.returnBoosts)&&
   (!entry.manifest||Object.keys(entry.manifest).length===Object.keys(d.units).length&&Object.entries(d.units).every(([k,n])=>entry.manifest![k]===n));
 }
 export function siegeSpeedups(s:State,now:number){
  const d=s.palaceDuty;if(!d)return null;
- const t=siegeTimeline(d),phase=now<d.arrivesAtMs?'OUTBOUND':now>=d.endsAtMs&&now<d.returnAtMs?'RETURN':null;
- return phase?{id:d.id,phase,options:phase==='OUTBOUND'?boostOptions(s,d.startedAtMs,d.startedAtMs+t.base,d.outboundBoosts,phase,now):boostOptions(s,d.endsAtMs,d.endsAtMs+t.base,d.returnBoosts,phase,now)}:null;
+ const t=siegeTimeline(d),phase=now<Math.min(d.arrivesAtMs,t.workEnd)?'OUTBOUND':now>=t.workEnd&&now<d.returnAtMs?'RETURN':null;
+ return phase?{id:d.id,phase,options:phase==='OUTBOUND'?boostOptions(s,d.startedAtMs,d.startedAtMs+t.base,d.outboundBoosts,phase,now):boostOptions(s,t.workEnd,t.baseReturn,d.returnBoosts,phase,now)}:null;
 }
 export function boostSiege(s:State,round:SiegeRound,actor:string,id:string,phase:TravelPhase,item:unknown,now:number){
  const d=s.palaceDuty;
  if(!d||d.id!==id||d.weekId!==round.weekId||!matchesSiegeEntry(round.entries[actor],d))throw Error('PALACE_SIEGE_DUTY_CHANGED');
  const t=siegeTimeline(d),actual=siegeSpeedups(s,now);
  if(!actual||actual.phase!==phase||phase==='OUTBOUND'&&round.result)throw Error('PALACE_SIEGE_TRAVEL_REQUIRED');
- const boost=phase==='OUTBOUND'?spendBoost(s,d.startedAtMs,d.startedAtMs+t.base,d.outboundBoosts,phase,item,now):spendBoost(s,d.endsAtMs,d.endsAtMs+t.base,d.returnBoosts,phase,item,now);
+ const boost=phase==='OUTBOUND'?spendBoost(s,d.startedAtMs,d.startedAtMs+t.base,d.outboundBoosts,phase,item,now):spendBoost(s,t.workEnd,t.baseReturn,d.returnBoosts,phase,item,now);
  d.baseTravelMs=t.base;
  if(phase==='OUTBOUND'){d.outboundBoosts=boost.steps;d.arrivesAtMs=boost.endsAtMs;}
  else {d.returnBoosts=boost.steps;d.returnAtMs=boost.endsAtMs;}
  const updated=readSiege({...round,entries:{...round.entries,[actor]:{...round.entries[actor],...siegeEntry(d)}}},round.weekId);
  return {round:updated,duty:d,boost};
 }
+export function recallSiege(s:State,round:SiegeRound,actor:string,id:string,now:number){
+ const d=s.palaceDuty;
+ if(!d||d.id!==id||d.weekId!==round.weekId||!matchesSiegeEntry(round.entries[actor],d))throw Error('PALACE_SIEGE_DUTY_CHANGED');
+ if(d.recallAtMs!==undefined||round.result||now<d.startedAtMs||now>=d.endsAtMs)throw Error('PALACE_SIEGE_RECALL_UNAVAILABLE');
+ const t=siegeTimeline(d),turnPpm=t.outbound.at(now),previousEndMs=d.returnAtMs;
+ d.recallAtMs=now;d.returnAtMs=now+Math.max(1000,Math.ceil(t.base*turnPpm/1000000));
+ if(d.returnAtMs>previousEndMs)throw Error('PALACE_SIEGE_INTEGRITY');
+ const updated=readSiege({...round,entries:{...round.entries,[actor]:{...round.entries[actor],...siegeEntry(d)}}},round.weekId);
+ return {round:updated,duty:d,recall:{atMs:now,turnPpm,previousEndMs,returnAtMs:d.returnAtMs}};
+}
 export function siegeMotion(d:SiegeDuty){
- const t=siegeTimeline(d);return {outboundAnchorMs:t.outbound.anchor,outboundProgressPpm:t.outbound.progress,returnAnchorMs:t.returning.anchor,returnProgressPpm:t.returning.progress,turnPpm:1000000};
+ const t=siegeTimeline(d);return {outboundAnchorMs:t.outbound.anchor,outboundProgressPpm:t.outbound.progress,returnAnchorMs:t.returning.anchor,returnProgressPpm:t.returning.progress,turnPpm:t.turnPpm};
 }
 export function releaseSiege(s:State,now:number){const d=s.palaceDuty;if(!d||now<d.returnAtMs)return false;for(const [k,n] of Object.entries(d.units))s.troops[k].available+=n;delete s.palaceDuty;return true;}
 export function checkSiegeDuty(s:State){
@@ -140,7 +174,7 @@ export const SIEGE_AWARDS:Record<AwardKind,Gift>={
 export type SiegeClaim={basis:typeof SIEGE_REWARD_BASIS;weekId:number;dutyId:string;kind:AwardKind;claimedAtMs:number};
 function awardKind(round:SiegeRound,actor:string):AwardKind|null{
  const e=round.entries[actor],result=siegeResult(round,palaceEndOf(round.weekId));
- if(!e||!result.competitive||!result.winner||!result.ranking.some(r=>r.tag===e.tag&&r.arrived>=SIEGE_RULES.minMembers))return null;
+ if(!e||e.recallAtMs!==undefined||!result.competitive||!result.winner||!result.ranking.some(r=>r.tag===e.tag&&r.arrived>=SIEGE_RULES.minMembers))return null;
  return result.winner===e.tag?'WINNER':'PARTICIPANT';
 }
 export function siegePersonalReport(round:SiegeRound,actor:string,raw:unknown,now:number){
@@ -152,8 +186,11 @@ export function siegePersonalReport(round:SiegeRound,actor:string,raw:unknown,no
   if(!exact(c,['basis','weekId','dutyId','kind','claimedAtMs'])||!e||!kind||c.basis!==SIEGE_REWARD_BASIS||c.weekId!==round.weekId||c.dutyId!==e.id||c.kind!==kind||!int(c.claimedAtMs,e.returnAtMs,now)||!round.result)return fail();
   claim=c;
  }
- const status=!e?'NOT_JOINED':!closed?'PENDING':!final!.competitive?'NO_CONTEST':!kind?'UNQUALIFIED':claim?'CLAIMED':now<e.returnAtMs?'RETURNING':'AVAILABLE';
- return {weekId:round.weekId,cutoff,closed,entry:e??null,standing:e&&final?final.ranking.find(r=>r.tag===e.tag)??null:null,winner:final?.winner??null,status,kind,reward:kind?structuredClone(SIEGE_AWARDS[kind]):null,claimedAtMs:claim?.claimedAtMs??null};
+ const status=!e?'NOT_JOINED':e.recallAtMs!==undefined?(now<e.returnAtMs?'WITHDRAWING':'WITHDRAWN'):!closed?'PENDING':!final!.competitive?'NO_CONTEST':!kind?'UNQUALIFIED':claim?'CLAIMED':now<e.returnAtMs?'RETURNING':'AVAILABLE';
+ const actualArrival=e&&e.arrivesAtMs<=now&&(e.recallAtMs===undefined||e.recallAtMs>e.arrivesAtMs)?e.arrivesAtMs:null;
+ const leftAt=e&&Math.min(e.recallAtMs??cutoff,cutoff)<=now?Math.min(e.recallAtMs??cutoff,cutoff):null;
+ const participation=e?{arrivedAtMs:actualArrival,leftAtMs:leftAt,presenceMs:actualArrival===null?0:Math.max(0,Math.min(now,leftAt??cutoff)-actualArrival)}:null;
+ return {weekId:round.weekId,cutoff,closed,entry:e??null,participation,standing:e&&final?final.ranking.find(r=>r.tag===e.tag)??null:null,winner:final?.winner??null,status,kind,reward:kind?structuredClone(SIEGE_AWARDS[kind]):null,claimedAtMs:claim?.claimedAtMs??null};
 }
 export function claimSiegePrize(round:SiegeRound,actor:string,raw:unknown,now:number){
  const report=siegePersonalReport(round,actor,raw,now);
