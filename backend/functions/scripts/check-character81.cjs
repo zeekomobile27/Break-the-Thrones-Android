@@ -121,4 +121,13 @@ const status=uid=>call(uid,'getKingdoms');
  const keep=E.applyAction(legacy,{type:'SET_HERO_LOADOUTS',loadouts:{'1':0,'2':0,'3':1}},'legacy82',clock);
  assert.equal(keep.equippedWeapon,2);
  console.log('PASS 81 legacy loose city weapon: explicitly transferred or preserved, no ownership duplication');
+ // v100: one authenticated atomic plan with actual future mission properties.
+ const s100=await sync(u),p100=s100.derived.commandPlanner.options.find(p=>p.reserve===10),b100=clone(raw(target));assert(p100&&Object.keys(p100.slots).length>=2);
+ const a100={type:'SET_COMMAND_PLAN',slots:p100.slots,loadouts:p100.loadouts,reserve:p100.reserve},op100={operationId:randomUUID(),expectedRevision:s100.state.revision,action:a100},before100=clone([...docs]);
+ const q100=await call(u,'previewGameAction',{expectedRevision:s100.state.revision,action:a100});assert.deepEqual([...docs],before100);assert(q100.commandPlan.readiness.ready);
+ const results100=await Promise.all(Array.from({length:20},()=>call(u,'gameAction',op100)));assert.equal(results100.filter(x=>!x.replayed).length,1);
+ const done100=await sync(u);assert.deepEqual(done100.state.troops,s100.state.troops);assert.deepEqual(done100.state.resources,s100.state.resources);assert.deepEqual(C.equipmentAssignments(done100.state),a100.loadouts);assert.deepEqual(raw(target),b100);
+ for(const r of q100.commandPlan.rows)assert.equal(W.corpsTerms(done100.state,r.slot,clock).attackScore,r.after.attackScore);
+ console.log('PASS 100 actual callable: immutable atomic roster preview, twenty concurrent receipts apply once, independent account and exact effective corps properties');
+
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>Date.now=originalNow);

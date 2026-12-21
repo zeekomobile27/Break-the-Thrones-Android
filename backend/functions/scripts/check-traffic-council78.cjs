@@ -129,6 +129,19 @@ const err=reason=>e=>e.message===reason;
  if(pending99.length){const cancelled99=await game('A',{type:'CANCEL_WORK_PLAN',orders:pending99.map(j=>({jobId:j.id,endsAtMs:j.endsAtMs}))});for(const j of pending99)assert(cancelled99.state.workHistory.some(r=>r.id===j.id&&r.status==='CANCELLED'));}
  const recorded99=JSON.stringify(raw('A').workHistory);boot();assert.equal(JSON.stringify((await sync('A')).state.workHistory),recorded99);assert.equal(JSON.stringify(raw('B')),b99);
  console.log('PASS 99 actual council VM: exact shared speed quote, persistent operation replay, live deadline and cancellation receipts after restart, private account isolation');
+ // v100: exact joint command plan in the actual bundled authenticated practice runtime.
+ const f100=structuredClone(raw('A'));for(let i=1;i<=3;i++){f100.heroes[String(i)].unlocked=true;f100.heroes[String(i)].stars=1;}
+ for(let i=1;i<=3;i++){f100.weapons[String(i)].owned=true;f100.weapons[String(i)].level=3;}
+ f100.troops['INFANTRY:1']={available:1000,wounded:5};f100.troops['CAVALRY:1']={available:500,wounded:0};f100.troops['ARCHER:1']={available:500,wounded:0};
+ records.set('demoPlayers/practice-council-A',f100);
+ const setup100=await sync('A'),p100=setup100.derived.commandPlanner.options.find(p=>p.reserve===10);assert(p100&&Object.keys(p100.slots).length===3);
+ const plan100={type:'SET_COMMAND_PLAN',slots:p100.slots,loadouts:p100.loadouts,reserve:p100.reserve},req100=await request('A',plan100),before100=snapshot(),b100=JSON.stringify(raw('B'));
+ const quote100=await call('A','previewGameAction',{expectedRevision:req100.expectedRevision,action:plan100});assert(quote100.commandPlan.readiness.ready);assert.equal(snapshot(),before100);
+ const applied100=await call('A','gameAction',req100),saved100=snapshot();boot();assert((await call('A','gameAction',req100)).replayed);assert.equal(snapshot(),saved100);
+ assert.deepEqual(applied100.state.troops,setup100.state.troops);assert.equal(JSON.stringify(raw('B')),b100);
+ for(const r of quote100.commandPlan.rows)assert.equal(applied100.derived.military.warCorps.corps.find(c=>c.slot===r.slot).attackScore,r.after.attackScore);
+ console.log('PASS 100 actual council VM: joint plan with exact canonical evaluations, private roster, persisted replay across restart and no troop reservation before dispatch');
+
 
 
 

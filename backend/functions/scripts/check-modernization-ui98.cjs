@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
 const ui=read('app/src/debug/java/com/zeekoltd/breakthethrones/SharedAllianceActivity.kt'),city=read('app/src/main/java/com/zeekoltd/breakthethrones/OfflineStrategyActivity.kt');
-assert(ui.includes('10->modernizationBoard(snap)')&&ui.includes('coerceIn(0, 10)')&&ui.includes('promotionSourceText(j)'));
+assert(ui.includes('10->modernizationBoard(snap)')&&ui.includes('coerceIn(0, 11)')&&ui.includes('promotionSourceText(j)'));
 const planner=ui.slice(ui.indexOf('private fun modernizationBoard'),ui.indexOf('private fun personnelBoard'));
 assert(planner.includes('forceAction("START_MODERNIZATION"')&&planner.includes('quote(')&&!planner.includes('execute('));
 for(const token of ['nextTier','requiredHazm','development','totalAvailable','powerGain','effectiveMs','constructionResearch','medalsMissing'])assert(planner.includes(token),token);
