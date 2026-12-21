@@ -13,8 +13,23 @@ data class PreviewCityRoute(val slot: String, val external: Boolean) {
         Intent().setClassName(context.packageName, "com.zeekoltd.breakthethrones.SharedAllianceActivity")
             .putExtra(SLOT, slot).putExtra(EXTERNAL, external).putExtra(SECTION, section.name)
 
-    enum class Section {
-        ALLIANCE, WORLD, PALACE, MAIL, OCCASIONS, PROVINCES, FRONTIER, ARMY, FORMATIONS, COMMAND_REPORTS, HEROES, EQUIPMENT, PERSONNEL, DIPLOMACY, CHARTERS, CITY_MARCHES, RALLIES, JOURNEYS, TRIALS, OPERATIONS
+    enum class Section(val destination: ConnectedCityDestination? = null) {
+        ALLIANCE, WORLD, PALACE, MAIL, OCCASIONS, PROVINCES, FRONTIER, ARMY, FORMATIONS, COMMAND_REPORTS, HEROES, EQUIPMENT, PERSONNEL, DIPLOMACY, CHARTERS, CITY_MARCHES, RALLIES, JOURNEYS, TRIALS, OPERATIONS,
+        KINGDOMS(ConnectedCityDestination.KINGDOMS),
+        ROYAL_COURT(ConnectedCityDestination.ROYAL_COURT),
+        SEASONS(ConnectedCityDestination.SEASONS),
+        TERRITORY(ConnectedCityDestination.TERRITORY),
+        EXCHANGE(ConnectedCityDestination.EXCHANGE),
+        DEVELOPMENT(ConnectedCityDestination.DEVELOPMENT),
+        CASTLE_ROADMAP(ConnectedCityDestination.CASTLE_ROADMAP),
+        WORK_SPEEDUPS(ConnectedCityDestination.WORK_SPEEDUPS),
+        WORK_RECEIPTS(ConnectedCityDestination.WORK_RECEIPTS),
+        PRODUCTION(ConnectedCityDestination.PRODUCTION),
+        LOGISTICS(ConnectedCityDestination.LOGISTICS),
+        TRADE(ConnectedCityDestination.TRADE),
+        HERITAGE(ConnectedCityDestination.HERITAGE),
+        ACADEMY(ConnectedCityDestination.ACADEMY),
+        COMPENSATIONS(ConnectedCityDestination.COMPENSATIONS)
     }
     companion object {
         private const val SLOT = "btt.preview.city.slot"

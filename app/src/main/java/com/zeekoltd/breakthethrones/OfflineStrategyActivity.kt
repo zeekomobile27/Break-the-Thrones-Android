@@ -85,7 +85,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private val seenCompletions = mutableSetOf<String>()
     var activeDialog: android.app.Dialog? = null
         private set
-    val uiReady: Boolean get() = snapshot != null && !busy && !stale && activeDialog == null
+    private var cityRequestPending = false
+    val uiReady: Boolean get() = snapshot != null && !busy && !stale && !cityRequestPending && activeDialog == null
     private fun safeUi(name: String, block: () -> Unit) {
         if (isFinishing || isDestroyed) return
         try { block() } catch (e: Exception) {
@@ -132,7 +133,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         listOf(R.id.tvTotalWheat,R.id.tvTotalIron,R.id.tvTotalGold).forEach { id ->
             (findViewById<View>(id).parent as? View)?.safeClick { if(uiReady)showAdministration(1) }
         }
-        findViewById<View>(R.id.strategyBanner).safeClick { if(uiReady){if(cityRoute!=null)showCityAgenda()else showAdministration()}else refresh() }
+        findViewById<View>(R.id.strategyBanner).safeClick { if(cityRequestPending)showCityPending() else if(uiReady){if(cityRoute!=null)showCityAgenda()else showAdministration()}else refresh() }
         listOf(R.id.badgeBag, R.id.badgeCastleRewards, R.id.badgeQuests, R.id.badgeStore,
             R.id.badgeTavern, R.id.badgeWeeklyQuests, R.id.imgFloatingCastleEvent, R.id.pbPlayerHP).forEach { id ->
             findViewById<View>(id)?.visibility = View.INVISIBLE
@@ -167,6 +168,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.btnSettings).setOnLongClickListener { refresh(); true }
         findViewById<View>(R.id.btnSettings).safeClick {
+            if (cityRequestPending) { showCityPending(); return@safeClick }
             if (uiReady) {
                 val items = mutableListOf<Pair<String, () -> Unit>>(
                     "العربية" to { LanguageManager.setLanguage(this, "ar"); recreate() },
@@ -181,9 +183,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
                             startActivity(PreviewCityRoute("A", false).city(this))
                         })
                         items.add(tr("مجلس التحالف — عالم التدريب", "Alliance chamber — practice world") to { startActivity(shared) })
-                    } else items.add(tr("مجلس الحساب الحالي", "Current profile chamber") to { openShared(PreviewCityRoute.Section.ALLIANCE) })
+                    } else items.add(tr("دليل أنظمة المملكة", "Kingdom systems directory") to { showConnectedDirectory() })
                 }
-                choices(tr("لغة المعاينة", "Preview language"), items)
+                choices(tr("إعدادات المعاينة", "Preview settings"), items)
             }
         }
         sideIcon(R.id.btnRoyalCamp, R.drawable.btt_art_camp, tr("المعسكر", "Camp")) { showCamp() }
@@ -251,9 +253,67 @@ class OfflineStrategyActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    /** All links retain the current city journal/profile, including the authenticated stage slot. */
+    private fun showConnectedDirectory(group: Int = 0) {
+        if (cityRoute == null || busy || stale || cityRequestPending) return
+        activeDialog?.dismiss()
+        val title = tr("دليل أنظمة المملكة", "Kingdom systems directory")
+        fun link(ar: String, en: String, section: PreviewCityRoute.Section): Pair<String, () -> Unit> =
+            tr(ar, en) to { openShared(section) }
+        val entries: List<Pair<String, () -> Unit>> = when (group) {
+            1 -> listOf(
+                link("خطة تطوير المدينة", "City development plan", PreviewCityRoute.Section.DEVELOPMENT),
+                link("خارطة تطوير القلعة", "Castle roadmap", PreviewCityRoute.Section.CASTLE_ROADMAP),
+                link("الإنتاج وتوقعات الموارد", "Production and forecasts", PreviewCityRoute.Section.PRODUCTION),
+                link("مركز التسريعات", "Speedup desk", PreviewCityRoute.Section.WORK_SPEEDUPS),
+                link("إيصالات الأعمال", "Work receipts", PreviewCityRoute.Section.WORK_RECEIPTS),
+                link("الأبحاث", "Academy", PreviewCityRoute.Section.ACADEMY),
+                link("المعالم والتراث", "Heritage", PreviewCityRoute.Section.HERITAGE)
+            )
+            2 -> listOf(
+                link("مجلس التحالف", "Alliance chamber", PreviewCityRoute.Section.ALLIANCE),
+                link("أراضي التحالف", "Alliance territory", PreviewCityRoute.Section.TERRITORY),
+                link("المعاهدات", "Charters", PreviewCityRoute.Section.CHARTERS),
+                link("الدبلوماسية", "Diplomacy", PreviewCityRoute.Section.DIPLOMACY),
+                link("سوق المقايضة", "Barter market", PreviewCityRoute.Section.EXCHANGE),
+                link("التجارة", "Trade", PreviewCityRoute.Section.TRADE),
+                link("شبكة الإمداد", "Logistics", PreviewCityRoute.Section.LOGISTICS)
+            )
+            3 -> listOf(
+                link("خريطة العالم", "World map", PreviewCityRoute.Section.WORLD),
+                link("الممالك والانتقال", "Kingdoms and relocation", PreviewCityRoute.Section.KINGDOMS),
+                link("العرش الملكي", "Royal throne", PreviewCityRoute.Section.ROYAL_COURT),
+                link("القصر", "Palace", PreviewCityRoute.Section.PALACE),
+                link("المواسم", "Seasons", PreviewCityRoute.Section.SEASONS),
+                link("الأقاليم", "Provinces", PreviewCityRoute.Section.PROVINCES),
+                link("المناسبات الملكية", "Royal occasions", PreviewCityRoute.Section.OCCASIONS),
+                link("التعويضات", "Compensations", PreviewCityRoute.Section.COMPENSATIONS)
+            )
+            4 -> listOf(
+                link("قيادة الفيالق", "Corps command", PreviewCityRoute.Section.ARMY),
+                link("التشكيلات", "Formations", PreviewCityRoute.Section.FORMATIONS),
+                link("الأبطال", "Heroes", PreviewCityRoute.Section.HEROES),
+                link("المعدات", "Equipment", PreviewCityRoute.Section.EQUIPMENT),
+                link("شؤون القوات", "Personnel", PreviewCityRoute.Section.PERSONNEL),
+                link("المسيرات", "Marches", PreviewCityRoute.Section.CITY_MARCHES),
+                link("الحشود", "Rallies", PreviewCityRoute.Section.RALLIES),
+                link("التقارير", "Reports", PreviewCityRoute.Section.COMMAND_REPORTS),
+                link("البريد الملكي", "Royal mail", PreviewCityRoute.Section.MAIL)
+            )
+            else -> listOf(
+                tr("العمران والاقتصاد", "Development & economy") to { showConnectedDirectory(1) },
+                tr("التحالف والتجارة والإمداد", "Alliance, trade & logistics") to { showConnectedDirectory(2) },
+                tr("العالم والممالك والعرش", "World, kingdoms & throne") to { showConnectedDirectory(3) },
+                tr("الجيش والقيادة والمراسلات", "Army, command & correspondence") to { showConnectedDirectory(4) },
+                tr("سلامة العمليات المحفوظة", "Saved work integrity") to { showCityRecovery() }
+            )
+        }
+        choices(title, if (group == 0) entries else entries + (tr("العودة إلى الدليل", "Back to directory") to { showConnectedDirectory() }))
+    }
+
     private fun openShared(section: PreviewCityRoute.Section,focus:KingdomFocus?=null) {
         val route = cityRoute ?: return
-        if (busy || stale || isFinishing || isDestroyed) return
+        if (busy || stale || cityRequestPending || isFinishing || isDestroyed) return
         val target = route.council(this, section)
         if (section == PreviewCityRoute.Section.WORLD) {
             target.putExtra("openWorld", true)
@@ -343,8 +403,14 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
     }
     private fun status() {
+        if (cityRequestPending) findViewById<TextView>(R.id.strategyBanner).apply {
+            text = tr("طلب محفوظ • اضغط للتحقق", "Saved request • tap to recover")
+            contentDescription = text
+            SceneViewportController.fitText(this)
+        }
         findViewById<TextView>(R.id.tvMainTotalPower).text = when {
             busy -> tr("تحديث…", "Updating…")
+            cityRequestPending -> tr("طلب محفوظ ينتظر التحقق", "Saved request pending")
             stale -> if (cityRoute != null) tr("حدّث اتصال المدينة", "Refresh city session") else tr("تعذر تحميل المعاينة", "Preview unavailable")
             else -> snapshot?.derived?.optLong("power")?.toString() ?: "—"
         }
@@ -354,11 +420,16 @@ class OfflineStrategyActivity : AppCompatActivity() {
         busy = true; status()
         worker.execute {
             val result = runCatching(block)
+            // Read the persistent journal on its owning worker, never in a UI callback.
+            val pendingAtEnd = if (cityRoute != null && opened) runCatching { client.hasPending() }.getOrNull() else null
             handler.post {
                 if (!isFinishing && !isDestroyed) {
                     busy = false
+                    if (pendingAtEnd != null) cityRequestPending = pendingAtEnd
+                    if (cityRequestPending) stale = true
                     result.fold(onSuccess = { nextSync = SystemClock.elapsedRealtime() + (if(cityRoute==null)15000L else CityAgendaPolicy.SHARED_IDLE_MS); safeUi("worker result") { done(it) } }, onFailure = {
-                        stale = snapshot == null || it !is StrategyApiError || it.status == "ABORTED"
+                        stale = stale || cityRequestPending || snapshot == null || it !is StrategyApiError || it.status == "ABORTED"
+                        if (cityRequestPending) { activeDialog?.dismiss(); activeDialog = null }
                         Toast.makeText(this, tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ") + (if(it.message=="LOGISTICS_REQUIREMENTS")tr("شروط محطة القوافل غير مكتملة","Station requirements are not met") else CityDevelopmentPresentation.error(it.message.orEmpty()) ?: CommandPlanPresentation.error(it.message.orEmpty()) ?: WorkOrderPresentation.error(it.message.orEmpty()) ?: OccasionPresentation.error(it.message.orEmpty()) ?: it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
                     })
                     status()
@@ -366,6 +437,107 @@ class OfflineStrategyActivity : AppCompatActivity() {
             }
         }
     }
+    private fun showCityRecovery(repair: Boolean = false) {
+        if (cityRoute == null || busy || stale || cityRequestPending) return
+        val revision = snapshot?.revision ?: return
+        activeDialog?.dismiss()
+        work({
+            if (client.hasPending()) throw java.io.IOException("EMULATOR_OPERATION_PENDING")
+            if (client.snapshot()?.revision != revision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
+            if (repair) client.recoverDeadlines() else client.recoveryStatus()
+        }) { report ->
+            val rows = councilArray(report, "rows")
+            val repairable = report.getInt("repairable")
+            val repaired = report.getInt("repaired")
+            val unverified = report.getInt("unverified")
+            val matches = report.getLong("playerRevision") == revision
+            val lines = mutableListOf<String>()
+            lines.add(tr("مراجعة الحساب", "Account revision") + ": " + report.getLong("playerRevision"))
+            lines.add(tr("قابل للإصلاح", "Repairable") + ": $repairable • " +
+                tr("أُصلح", "Repaired") + ": $repaired • " + tr("تعذر التحقق", "Unverified") + ": $unverified")
+            if (rows.isEmpty()) lines.add(tr("لا توجد سجلات جدولة للفحص.", "No scheduling records to inspect."))
+            for (row in rows) {
+                lines.add(CityRecoveryPresentation.kind(row.getString("kind")) + " • " +
+                    CityRecoveryPresentation.phase(row.getString("phase")) + " • " +
+                    CityRecoveryPresentation.status(row.getString("status")))
+                if (!row.isNull("dueAtMs")) lines.add(tr("الموعد الأصلي: ", "Original deadline: ") + OccasionPresentation.date(row.getLong("dueAtMs")))
+                if (!row.isNull("runAtMs") && row.optLong("runAtMs") != row.optLong("dueAtMs"))
+                    lines.add(tr("المحاولة التالية: ", "Next retry: ") + OccasionPresentation.date(row.getLong("runAtMs")))
+            }
+            lines.add(tr("الإصلاح يعيد جدولة السجلات المؤكدة فقط، دون منح قوات أو موارد أو تغيير النتائج.", "Repair only restores verified scheduling records, without granting troops or resources or changing outcomes."))
+            if (unverified > 0) lines.add(tr("السجلات غير المؤكدة تحتاج فحص الخادم ولم يُصلحها النظام تلقائيًا.", "Unverified canonical records require server investigation and were not automatically repaired."))
+            if (!matches) {
+                stale = true
+                lines.add(tr("تغيرت مراجعة الحساب؛ حدّث المدينة قبل إجراء آخر.", "Account revision changed; refresh the city before another action."))
+            }
+            val builder = AlertDialog.Builder(this).setTitle(tr("سلامة العمليات المحفوظة", "Saved work integrity"))
+                .setMessage(lines.joinToString("\n\n")).setNegativeButton(tr("إغلاق", "Close"), null)
+            if (!repair && matches && repairable > 0) {
+                builder.setPositiveButton(tr("إصلاح الجدولة", "Repair scheduling")) { _, _ ->
+                    activeDialog?.dismiss()
+                    dialog(AlertDialog.Builder(this).setTitle(tr("تأكيد الإصلاح", "Confirm repair"))
+                        .setMessage(tr("سيعيد الخادم بناء الطوابير القابلة للتحقق فقط.", "The server will restore verified scheduling records only."))
+                        .setNegativeButton(tr("رجوع", "Back"), null)
+                        .setPositiveButton(tr("تأكيد", "Confirm")) { _, _ -> showCityRecovery(true) })
+                }
+            } else if (repair || !matches) {
+                builder.setPositiveButton(tr("تحديث المدينة", "Refresh city")) { _, _ ->
+                    activeDialog?.dismiss(); refresh()
+                }
+            }
+            dialog(builder)
+        }
+    }
+
+    private fun showCityPending() {
+        if (cityRoute == null || busy || !cityRequestPending) return
+        activeDialog?.dismiss()
+        choices(tr("استعادة العملية المحفوظة", "Recover saved operation"), listOf(
+            tr("فحص إيصال السيرفر", "Check server receipt") to { inspectCityPending(false) },
+            tr("إعادة الطلب الأصلي وتحديث الحالة", "Retry original request and refresh") to {
+                activeDialog?.dismiss(); refresh()
+            }
+        ))
+    }
+
+    private fun inspectCityPending(close: Boolean) {
+        if (cityRoute == null || busy || !cityRequestPending) return
+        activeDialog?.dismiss()
+        work({
+            if (!client.hasPending()) throw java.io.IOException("NO_PENDING_OPERATION")
+            if (close) client.closePending() else client.pendingStatus()
+        }) { receipt ->
+            val result = receipt.getString("status")
+            // CLOSED is the only fence that permits abandoning an unaccepted request.
+            // ACCEPTED always uses the existing exact-replay recovery path.
+            stale = true
+            val message = when (result) {
+                "ACCEPTED" -> tr("اعتمد السيرفر الطلب. استعد الحالة دون تنفيذ جديد.", "Server accepted the request. Restore state without a new execution.")
+                "CLOSED" -> tr("أغلق السيرفر الطلب غير المعتمد ومنع تنفيذه لاحقًا.", "Server fenced the unaccepted request against future execution.")
+                "NOT_FOUND" -> tr("لا يوجد إيصال مؤكد؛ قد يكون الطلب قيد المعالجة.", "No confirmed receipt yet; the request may still be in flight.")
+                "LEGACY" -> tr("طلب قديم بلا إيصال موحد؛ أعد الطلب نفسه فقط.", "Legacy request without a universal receipt; retry the same request only.")
+                "CONFLICT" -> tr("معرف الطلب مرتبط بمحتوى مختلف. لم يُحذف الطلب.", "Request ID conflicts with another payload. The request was retained.")
+                else -> tr("لم يمكن التحقق من الطلب. بقي محفوظًا.", "The request could not be verified and remains saved.")
+            }
+            val builder = AlertDialog.Builder(this).setTitle(tr("إيصال العملية", "Operation receipt"))
+                .setMessage(message).setNegativeButton(tr("إغلاق", "Close"), null)
+            when (result) {
+                "ACCEPTED", "CLOSED", "LEGACY" -> builder.setPositiveButton(tr("استعادة وتحديث", "Restore & refresh")) { _, _ ->
+                    activeDialog?.dismiss(); refresh()
+                }
+                "NOT_FOUND" -> builder.setPositiveButton(tr("إغلاق الطلب غير المعتمد", "Fence unaccepted request")) { _, _ ->
+                    activeDialog?.dismiss()
+                    dialog(AlertDialog.Builder(this)
+                        .setTitle(tr("تأكيد إغلاق الطلب", "Confirm request closure"))
+                        .setMessage(tr("يمنع هذا تنفيذ الطلب لاحقًا إن لم يكن معتمدًا؛ ولا يلغي أي عملية سبق اعتمادها.", "This prevents future execution if unaccepted; it cannot undo an already accepted operation."))
+                        .setNegativeButton(tr("رجوع", "Back"), null)
+                        .setPositiveButton(tr("تأكيد", "Confirm")) { _, _ -> inspectCityPending(true) })
+                }
+            }
+            dialog(builder)
+        }
+    }
+
     private fun refresh(after: (() -> Unit)? = null) {
         if (activeDialog?.isShowing == true) return
         activeDialog = null
@@ -1803,6 +1975,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         if(counts.incoming>0)head.addView(storeLabel(tr("دفاع نشط: ${counts.incoming}","Active defense: ${counts.incoming}"),15f,true))
         head.addView(storeLabel(if(BuildConfig.BTT_STAGE_PREVIEW)tr("حالة الخادم المعتمدة","Server-confirmed snapshot")else tr("حالة عالم التدريب المعزول","Isolated practice snapshot"),12f))
         councilButton(head,tr("تحديث العمليات","Refresh operations")){activeDialog?.dismiss();refresh{showCityAgenda(filter)}}
+        councilButton(head,tr("سلامة العمليات المحفوظة","Saved work integrity")){showCityRecovery()}
         val filters=listOf(tr("الكل","All"),tr("أعمال المدينة","City works"),tr("الجيش","Army"),tr("القوافل","Caravans"),tr("الحماية","Protection"))
         for(indices in listOf(0..2,3..4)){
             val filterRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
@@ -1837,6 +2010,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             if(r.target!=null && r.target.matches(agenda.realm))councilButton(c,tr("عرض الهدف على الخريطة","Locate target")){openShared(PreviewCityRoute.Section.WORLD,r.target)}
         }
         val links=councilCard(panel,R.drawable.btt_art_governance,tr("مجلس القيادة","Command council"),"")
+        councilButton(links,tr("دليل أنظمة المملكة","Kingdom systems directory")){showConnectedDirectory()}
         councilButton(links,tr("قيادة الفيالق","Corps command")){openShared(PreviewCityRoute.Section.ARMY)}
         councilButton(links,tr("البريد والتقارير","Mail & reports")){openShared(PreviewCityRoute.Section.COMMAND_REPORTS)}
         councilButton(links,tr("إدارة المدينة","City administration")){showAdministration()}
@@ -2347,7 +2521,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(tr("السجل الملكي", "Royal log"),entries,R.drawable.btt_art_mail,tr("سجل العمليات المحلية المكتملة، وليس بريدًا من لاعبين آخرين.","Local completion log, not messages from other players."))
     }
     private fun quote(a: JSONObject, title: String, after: (() -> Unit)? = null) {
-        if (busy || stale) return
+        if (busy || stale || cityRequestPending) return
         val actionJson = a.toString()
         val visibleRevision = snapshot?.revision ?: return
         work({
@@ -3213,7 +3387,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
             councilButton(head,tr("خارطة تطوير القلعة","Castle roadmap")){showCastleRoadmap()}
         }
         if(tab==0){
-            if(cityRoute!=null && cityAgenda!=null)councilButton(head,tr("ديوان العمليات الموحد","Unified operation desk")){showCityAgenda()}
+            if(cityRoute!=null && cityAgenda!=null){
+                councilButton(head,tr("ديوان العمليات الموحد","Unified operation desk")){showCityAgenda()}
+                councilButton(head,tr("دليل أنظمة المملكة","Kingdom systems directory")){showConnectedDirectory()}
+            }
             councilButton(head,tr("مستوى المملكة والحزم","Realm level & Hazm")){showRealmProgress()}
         }
         when(tab){

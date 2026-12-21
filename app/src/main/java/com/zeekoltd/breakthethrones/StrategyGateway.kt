@@ -18,6 +18,10 @@ interface StrategyGateway {
     fun preview(action: JSONObject): JSONObject
     fun execute(action: JSONObject): JSONObject
     fun hasPending(): Boolean
+    fun recoveryStatus(): JSONObject = throw IOException("RECOVERY_UNAVAILABLE")
+    fun recoverDeadlines(): JSONObject = throw IOException("RECOVERY_UNAVAILABLE")
+    fun pendingStatus(): JSONObject = throw IOException("RECEIPT_UNAVAILABLE")
+    fun closePending(): JSONObject = throw IOException("RECEIPT_UNAVAILABLE")
     fun retryPending(): JSONObject
     fun close()
 }
