@@ -1349,7 +1349,7 @@ async function planFieldAction(tx:Transaction,uid:string,settled:State,a:Action,
   state.revision=rev+1;assertPlayerIntegrity(state);
   const writes:MarchWrite[]=[{ref,value:result.round}];
   if(result.duty.returnAtMs!==priorTask.dueAtMs)writes.push(worldDeadlineWrite(worldDeadline(currentRealm(),'PALACE',SIEGE_POINT,duty.id,uid,result.duty.returnAtMs)));
-  return {state,writes,view:{type:a.type,duty:result.duty,...('recall' in result?{recall:result.recall}:{boost:result.boost}),board:siegeResult(result.round,now)}};
+  return {state,writes,view:{type:a.type,duty:result.duty,recovery:result.recovery,...('recall' in result?{recall:result.recall}:{boost:result.boost}),board:siegeResult(result.round,now)}};
  }
  if(a.type==='CLAIM_PALACE_SIEGE_PRIZE')return planSiegePrize(tx,uid,settled,a,id,now,rev);
  if(a.type==='JOIN_PALACE_SIEGE')return planSiegeAction(tx,uid,settled,a,id,now,rev);

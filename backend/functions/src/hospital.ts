@@ -1,4 +1,5 @@
 // All units are fictional counters. One hospital queue; no unit is discarded by overflow.
+import {palaceRecoveryView} from './palaceRecovery';
 import type {State,Resources,Job} from './engine';
 import type {Troop} from './catalog';
 import {troopWorkTerms,troopStats,troopBatchLimit,jobQueueBusy,modifiers} from './strategy';
@@ -54,8 +55,13 @@ export function hospitalView(s:State,now:number){
  const options=limit>0?HOSPITAL_PRIORITIES.map(p=>{
   const q=treatmentQuote(s,p,limit,now);return q.max>0&&q.max!==limit?treatmentQuote(s,p,q.max,now):q;
  }):[];
- const incoming=[...([s.cityMarch,...(s.extraCityMarches??[]),s.rallyDuty,s.supportDuty].filter(t=>t?.returnAtMs!=null))].reduce((n,t)=>n+count(t!.wounded),0);
- return {capacity,admitted,overflow:waiting-admitted,waiting,healing,incoming,active,limit:troopBatchLimit(s,'INFANTRY','HEAL'),options};
+ const duty=s.palaceDuty,care=duty?palaceRecoveryView(duty,duty.units,duty.endsAtMs,now):null;
+ const palaceIncoming=care&&care.phase==='CONFIRMED'?care.wounded:0;
+ const incoming=palaceIncoming+[...([s.cityMarch,...(s.extraCityMarches??[]),s.rallyDuty,s.supportDuty].filter(t=>t?.returnAtMs!=null))].reduce((n,t)=>n+count(t!.wounded),0);
+ const palaceArrival=care&&care.phase==='CONFIRMED'&&care.wounded>0?{returnAtMs:care.returnAtMs,units:care.woundedUnits,count:care.wounded,...treatmentTerms(care.woundedUnits)}:null;
+ // Snapshot pressure only: future treatment/upgrade orders may change available space.
+ const overflowIfArrivedNow=Math.max(0,waiting+healing+incoming-capacity);
+ return {capacity,admitted,overflow:waiting-admitted,waiting,healing,incoming,palaceIncoming,palaceArrival,overflowIfArrivedNow,active,limit:troopBatchLimit(s,'INFANTRY','HEAL'),options};
 }
 export function checkTreatmentJob(s:State,j:Job){
  if(j.kind!=='HEAL_GROUP'){if(j.treatment!==undefined)throw Error('TREATMENT_INTEGRITY');return;}
