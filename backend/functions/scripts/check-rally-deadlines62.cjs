@@ -60,6 +60,8 @@ const status=uid=>call(uid,'getKingdoms');
  await open('captain',590);let r=await board('captain');
  await run('member',seq(r,'JOIN_RALLY',{slot:1}));r=await board('captain');
  const id=r.id;
+ const {exerciseRecovery,snapshot:recoverySnapshot}=require('./recovery-test-helpers101.cjs');
+ await exerciseRecovery(call,docs,'member','RALLY',[group(r)],'ASSEMBLY');
  // Restore a v61-style unqueued assembly via a single authenticated sync.
  docs.delete(group(r));for(const uid of ['captain','member']){const old=clone(docs.get(player(uid)));delete old.rallyDuty.deadlineVersion;docs.set(player(uid),old);}
  assert.equal((await sync('member')).state.rallyDuty.deadlineVersion,1);
@@ -88,6 +90,8 @@ const status=uid=>call(uid,'getKingdoms');
  assert.equal(docs.get(boardPath+'AAA').closedAtMs,r.arriveAtMs);
  for(const u of ['captain','member']){const duty=docs.get(player(u)).rallyDuty,task=docs.get(ret(r,u));assert.equal(task.phase,'RETURN');assert.equal(task.dueAtMs,duty.returnAtMs);}
  assert(!docs.has(ret(r,'defender')));assert(!docs.get(player('defender')).rallyDuty);
+ await exerciseRecovery(call,docs,'member','RALLY',[ret(r,'member')],'RETURN');
+ console.log('PASS 101 rally queue restoration: shared assembly and individual return, exact canonical deadlines and 10 racing repairs');
  const captainOld=docs.get(ret(r,'captain')).dueAtMs,memberOld=docs.get(ret(r,'member')).dueAtMs;
  const legacyReturn=clone(docs.get(player('member')));delete legacyReturn.rallyDuty.deadlineVersion;docs.set(player('member'),legacyReturn);docs.delete(ret(r,'member'));
  assert.equal((await sync('member')).state.rallyDuty.deadlineVersion,1);assert.equal(docs.get(ret(r,'member')).dueAtMs,memberOld);

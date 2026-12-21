@@ -40,6 +40,13 @@ const err=reason=>e=>e.message===reason;
  assert(await call('A','previewGameAction',{expectedRevision:req.expectedRevision,action}));assert.equal(snapshot(),before);
  const launched=await call('A','gameAction',req);assert(!launched.replayed);
  const r=T.routeSnapshots(raw('A'),clock)[0];assert(r);assert.equal(r.kind,'CITY');
+ // This VM transport serializes calls, so exercise its exact persistence separately.
+ const path='demoRealms/demo-realm-1/cityMarchDeadlines/'+launched.state.cityMarch.id,original=structuredClone(records.get(path)),stateBefore=JSON.stringify(raw('A'));
+ assert(original);records.delete(path);
+ const missing=snapshot();assert.equal((await call('A','getRecoveryStatus')).rows.find(r=>r.kind==='CITY').status,'MISSING');assert.equal(snapshot(),missing);
+ assert.equal((await call('A','recoverDeadlines')).documentsChanged,1);assert.deepEqual(records.get(path),original);assert.equal(JSON.stringify(raw('A')),stateBefore);
+ boot();assert.equal((await call('A','recoverDeadlines')).documentsChanged,0);
+ console.log('PASS 101 actual council VM queue repair and restart, no mutation of saved game state');
  const traffic=()=>call('C','getSectorTraffic',{cx:15,cy:16});
  const v=await traffic();assert.equal(v.sightings.length,1);assert.equal(v.sightings[0].kind,'CITY');
  assert.equal((await call('B','getSectorTraffic',{cx:15,cy:16})).sightings.length,0);

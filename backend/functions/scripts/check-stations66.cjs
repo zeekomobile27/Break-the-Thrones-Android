@@ -72,6 +72,8 @@ const status=uid=>call(uid,'getKingdoms');
  assert.equal(answers.filter(x=>!x.replayed).length,1);
  let t=raw('ally1').supportDuty;assert.equal(t.kind,'STANDING');assert.equal(t.id,t.battleId);assert.equal(t.stationUntilMs,t.departAtMs+24*H);
  assert.equal(docs.get(ret(t.id)).phase,'STATION');assert.equal(docs.get(ret(t.id)).dueAtMs,t.stationUntilMs);
+ const {exerciseRecovery,snapshot:recoverySnapshot}=require('./recovery-test-helpers101.cjs');
+ await exerciseRecovery(call,docs,'ally1','SUPPORT',[ret(t.id)],'STATION');
  assert.equal(raw('host').incomingSupports[0].stationUntilMs,t.stationUntilMs);assert.equal(troops('ally1').available,1400);
  assert.equal((await sync('ally1')).derived.camp.occupied,a.derived.camp.occupied);
  await assert.rejects(run('ally1',{type:'CLEAR_FORMATION',slot:1}),err('FORMATION_OR_HERO_AWAY'));
@@ -96,6 +98,8 @@ const status=uid=>call(uid,'getKingdoms');
  assert.equal(expired.reduce((n,x)=>n+x.stationTransitions,0),1);
  assert.equal(raw('ally1').supportDuty.outcome,'EXPIRED');assert.equal(raw('ally1').supportReports.at(-1).wounded,0);assert.equal(raw('ally1').supportDuty.returnStartedAtMs,t.stationUntilMs);
  assert(!raw('host').incomingSupports);assert.equal(docs.get(ret(t.id)).phase,undefined);
+ await exerciseRecovery(call,docs,'ally1','SUPPORT',[ret(t.id)],'RETURN');
+ console.log('PASS 101 standing reinforcement and return deadlines regenerated from verified sender, host, membership and canonical record');
  await completeReturns('ally1');assert(!docs.has(ret(t.id)));assert.deepEqual(docs.get(index),{});
  console.log('PASS boost, atomic renewal, seven-day cap, two-corps capacity, exact expiry and ten-worker return without casualties or duplicated troops');
  // A recalled attack must leave a standing contract alone; an actual battle uses it once.

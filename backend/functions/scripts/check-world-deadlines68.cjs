@@ -59,6 +59,11 @@ const status=uid=>call(uid,'getKingdoms');
  await game('beta',await sync('beta'),make(await get('beta'),'JOIN_LAND_CONTEST'));
  await game('guard',await sync('guard'),make(await get('guard'),'JOIN_LAND_CONTEST'));
  const contest=clone(docs.get(contestPath));assert.equal(tasks().length,4);
+ const {exerciseRecovery,snapshot:recoverySnapshot}=require('./recovery-test-helpers101.cjs');
+ await exerciseRecovery(call,docs,'alpha','LAND',[base+worldDeadlineKey(w.REALM,'CONTEST',p,contest.id,null),base+worldDeadlineKey(w.REALM,'DUTY',p,contest.id,'alpha')]);
+ assert(!docs.get(player('holder')).landDuty);
+ await exerciseRecovery(call,docs,'holder','CONTEST',[base+worldDeadlineKey(w.REALM,'CONTEST',p,contest.id,null)],'SETTLEMENT');
+ console.log('PASS 101 contest settlement and personal release task restoration with verified territory, ownership and index');
  const field=require('../lib/worldFieldMissions'),beforeFields=clone([...docs]);
  for(const u of ['alpha','beta','guard']){
   const d=docs.get(player(u)).landDuty,rows=(await sector(u,16,16)).fieldMissions;
@@ -99,6 +104,13 @@ const status=uid=>call(uid,'getKingdoms');
  const launchWild=async u=>{const s=await sync(u),t=await tile(u,site.x,site.y),action={type:'START_WILD_AUTO',...site,slot:1,spawnRevision:t.creature.revision};return game(u,s,action);};
  const first=await launchWild('alpha'),trip=first.state.wildlife.active,leasePath=root1+'/wildlife/'+w.tileKey(site.x,site.y),taskPath=base+worldDeadlineKey(w.REALM,'WILD',site,trip.id,'alpha');
  assert.equal(trip.autoVersion,1);assert.equal(docs.get(taskPath).dueAtMs,trip.readyAtMs);
+ await exerciseRecovery(call,docs,'alpha','WILD',[taskPath],'RETURN');
+ // Missing queue cannot be rebuilt from a corrupt lease or another account.
+ const goodLease=clone(docs.get(leasePath)),goodTask=clone(docs.get(taskPath));docs.delete(taskPath);docs.set(leasePath,{...goodLease,revision:goodLease.revision+1});
+ const broken=recoverySnapshot(docs);const blocked=await call('alpha','recoverDeadlines');assert.equal(blocked.unverified,1);assert.equal(blocked.documentsChanged,0);
+ assert.equal((await call('beta','recoverDeadlines')).documentsChanged,0);assert.deepEqual(recoverySnapshot(docs),broken);
+ docs.set(leasePath,goodLease);assert.equal((await call('alpha','recoverDeadlines')).documentsChanged,1);assert.deepEqual(docs.get(taskPath),goodTask);
+ console.log('PASS 101 wilderness queue restoration refuses damaged canonical lease or other account and never awards during recovery');
  const activeHunt=first.derived.military.command.duties[0];assert.equal(activeHunt.kind,'WILDLIFE');assert.equal(activeHunt.phase,'OUTBOUND');
  assert.equal(first.derived.military.command.slots[0].editLocked,true);
  await assert.rejects(call('alpha','previewGameAction',{expectedRevision:first.state.revision,action:{type:'CLEAR_FORMATION',slot:1}}),err('FORMATION_OR_HERO_AWAY'));

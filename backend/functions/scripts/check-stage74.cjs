@@ -26,6 +26,7 @@ const err=(reason,code)=>e=>e.message===reason&&(!code||e.code===code);
 function env(values){for(const k of ['BTT_STAGE_ENABLED','BTT_STAGE_PROJECT','GCLOUD_PROJECT','GOOGLE_CLOUD_PROJECT','BTT_STAGE_UIDS','FIREBASE_CONFIG','FUNCTIONS_EMULATOR','FIRESTORE_EMULATOR_HOST','FIREBASE_AUTH_EMULATOR_HOST','DATASTORE_EMULATOR_HOST'])delete process.env[k];Object.assign(process.env,values);}
 (async()=>{
  env({}); await assert.rejects(invoke('getCatalog'),err('DEMO_ONLY','failed-precondition'));
+ for(const name of ['getRecoveryStatus','recoverDeadlines'])await assert.rejects(invoke(name),err('DEMO_ONLY','failed-precondition'));
  env({FUNCTIONS_EMULATOR:'true',GCLOUD_PROJECT:'demo-break-the-thrones',FIRESTORE_EMULATOR_HOST:'isolated',FIREBASE_AUTH_EMULATOR_HOST:'isolated'});
  assert.equal((await invoke('getSessionContract',{uid:'practice-council-A'})).environment,'DEMO');
  for(const patch of [{GCLOUD_PROJECT:'btt-production'},{GOOGLE_CLOUD_PROJECT:'production'},{FIREBASE_CONFIG:'{"projectId":"other"}'},{FIREBASE_CONFIG:'bad'},{BTT_STAGE_PROJECT:'demo-break-the-thrones'},{FUNCTIONS_EMULATOR:'true'},{FIRESTORE_EMULATOR_HOST:'x'},{FIREBASE_AUTH_EMULATOR_HOST:'x'},{DATASTORE_EMULATOR_HOST:'x'},{BTT_STAGE_UIDS:'[]'},{BTT_STAGE_UIDS:'["x","x"]'},{BTT_STAGE_UIDS:'["internal-worker"]'},{BTT_STAGE_UIDS:'["a/b"]'}]){
@@ -54,6 +55,15 @@ function env(values){for(const k of ['BTT_STAGE_ENABLED','BTT_STAGE_PROJECT','GC
  await assert.rejects(invoke('gameAction',auth(),{...request,operationId:randomUUID()}),err('REVISION_CONFLICT','aborted'));
  await assert.rejects(invoke('syncState',auth(),{uid:v}),err('INVALID_FIELDS'));
  await assert.rejects(invoke('gameAction',auth(),{x:'x'.repeat(33000)}),err('STAGE_REQUEST_TOO_LARGE'));
+ const recoveryTask='demoRealms/'+result.state.kingdom.id+'/personalDeadlines/'+require('../lib/personalDeadlines').personalDeadlineKey(u);
+ const savedRecovery=clone(docs.get(recoveryTask));assert(savedRecovery);docs.delete(recoveryTask);
+ const held=clone(docs.get('demoPlayers/'+u));
+ assert.equal((await invoke('getRecoveryStatus')).repairable,1);
+ assert.equal((await invoke('recoverDeadlines',auth(v))).documentsChanged,0);
+ await assert.rejects(invoke('recoverDeadlines',auth('Unapproved')),err('STAGE_FORBIDDEN','permission-denied'));
+ assert.equal((await invoke('recoverDeadlines')).repaired,1);assert.deepEqual(docs.get(recoveryTask),savedRecovery);
+ assert.deepEqual(docs.get('demoPlayers/'+u),held);
+ console.log('PASS 101 isolated stage recovery: approved account only, no cross-account repair, no player mutation and production guard');
  console.log('PASS 74 real handlers with staged identities: separate players, server quote/transaction, receipt replay, stale revision and injected identity rejected');
  // Stage clients cannot bypass real return by invoking old launch commands.
  const staged=await invoke('syncState'),stateBefore=clone(docs.get('demoPlayers/'+u));

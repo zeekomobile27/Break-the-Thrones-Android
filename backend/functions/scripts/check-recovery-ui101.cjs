@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const kotlin='app/src/debug/java/com/zeekoltd/breakthethrones/';
+const screen=read(kotlin+'SharedAllianceActivity.kt'),client=read(kotlin+'BackendDemoClient.kt'),gw=read(kotlin+'EmulatorStrategyGateway.kt'),labels=read(kotlin+'RecoveryPresentation.kt');
+const server=read('backend/functions/src/index.ts'),bundle=read('app/src/debug/assets/btt/council.js');
+for(const key of ['getRecoveryStatus','recoverDeadlines'])assert(client.includes('"'+key+'"')&&server.includes("playerCall('"+key+"'")&&bundle.includes(key));
+assert(gw.includes('demo.recoveryStatus()')&&gw.includes('demo.recoverDeadlines()'));
+assert(screen.includes('g.hasPending())throw')&&screen.includes('recoveryConsole(true)')&&screen.includes('report.getInt("repairable")>0')&&screen.includes('report.getInt("unverified")>0'));
+assert(screen.indexOf('button(screen,t("سلامة العمليات المحفوظة"')<screen.indexOf('if (data == null) { line(screen'));
+for(const s of ['HEALTHY','DEFERRED','MISSING','MISMATCHED','STALE','REPAIRED','UNVERIFIED'])assert(labels.includes('"'+s+'"'));
+assert(!labels.includes('uid'));
+assert(server.includes('export const internalRecovery={backfillRecovery}'));
+assert(!server.includes("playerCall('backfillRecovery'"));
+console.log('PASS 101 Android and server recovery contracts: localized report, opt-in repair, pending guard, recovery available when normal data load fails, private backfill (static source checks)');
