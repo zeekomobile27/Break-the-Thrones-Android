@@ -73,6 +73,29 @@ const err=reason=>e=>e.message===reason;
  assert.equal(snapshot(),before);assert.equal(quote.balanceDelta.gold,300);
  await call('A','gameAction',requestPrize);boot();assert.equal((await report('A')).status,'CLAIMED');assert((await call('A','gameAction',requestPrize)).replayed);
  assert((await call('A','getRoyalDispatches')).messages.some(m=>m.category==='PALACE'&&m.kind==='PALACE_RETURN_DUE'));assert.equal((await report('B')).status,'AVAILABLE');assert.equal((await report('E')).status,'NOT_JOINED');
+ // Next weekly occupation: withdrawal is persisted in the real bundled
+ // transport, including a partial route, immediate mail and a vacant board.
+ clock=Date.parse('2026-12-26T15:00:00Z');const nextEnd=clock+4*3600000;
+ const nextWeek=(await board('A')).weekId;assert.equal(nextWeek,weekId+1);
+ const nextLaunch=async u=>{const x=await board(u);return game(u,{type:'JOIN_PALACE_SIEGE',tag:x.tag,weekId:x.weekId,slot:1,siegeRevision:x.revision});};
+ await game('A',{type:'BUY_ITEM',item:'SPEED_5M',amount:1});
+ const nextA=await nextLaunch('A'),nextB=await nextLaunch('B'),nextC=await nextLaunch('C'),nextD=await nextLaunch('D');
+ const recallAct={type:'RECALL_PALACE_CORPS',jobId:nextA.state.palaceDuty.id};
+ clock+=Math.floor((nextA.state.palaceDuty.arrivesAtMs-nextA.state.palaceDuty.startedAtMs)/2);
+ const recallReq=await request('A',recallAct),recallSnapshot=snapshot(),quoteRecall=await call('A','previewGameAction',{action:recallAct,expectedRevision:recallReq.expectedRevision});
+ assert.equal(snapshot(),recallSnapshot);assert.equal(quoteRecall.balanceDelta.gold,0);assert(quoteRecall.fieldAction.recall.turnPpm>0);
+ const withdrawn=await call('A','gameAction',recallReq);boot();assert((await call('A','gameAction',recallReq)).replayed);
+ assert.equal((await board('A')).personal.status,'WITHDRAWING');assert((await call('A','getRoyalDispatches')).messages.some(m=>m.kind==='PALACE_WITHDRAWAL'));
+ const partial=(await sector('A',500,500)).fieldMissions.find(m=>m.kind==='PALACE');assert(partial.motion.turnPpm<1000000);assert.equal(partial.workEndsAtMs,clock);
+ clock+=1000;const returning=await game('A',{type:'BOOST_PALACE_MARCH',jobId:nextA.state.palaceDuty.id,phase:'RETURN',item:'SPEED_5M'});boot();
+ assert(returning.state.palaceDuty.returnAtMs<withdrawn.state.palaceDuty.returnAtMs);
+ clock=returning.state.palaceDuty.returnAtMs;await sync('A');boot();assert.equal((await board('A')).personal.status,'WITHDRAWN');assert.equal((await sync('A')).state.troops['INFANTRY:1'].available,1200);
+ clock=Math.max(clock,nextB.state.palaceDuty.arrivesAtMs,nextC.state.palaceDuty.arrivesAtMs,nextD.state.palaceDuty.arrivesAtMs);
+ assert.equal((await board('E')).board.holder,'SUN');clock+=60000;
+ const leave=await game('C',{type:'RECALL_PALACE_CORPS',jobId:nextC.state.palaceDuty.id});assert.equal(leave.fieldAction.board.holder,null);assert.equal(leave.fieldAction.board.changes.at(-1).to,null);
+ clock=nextEnd;boot();assert.equal((await board('E')).board.winner,null);assert.equal((await board('A')).personal.reward,null);
+ assert.equal((await report('A')).status,'CLAIMED'); // previous week's receipt survives.
+ console.log('PASS 96 bundled recall: next week, private partial route, preview and replay after restart, early return boost, withdrawal mail, vacancy and preserved previous claim');
  console.log('PASS 94 bundled council: historical manifest, immutable preview, isolated reward receipt across WebView restart, duplicate delivery denied');
  console.log('PASS 93 bundled council: four practice profiles, server-code preview, timed occupation, restart persistence, crown and complete troop return');
 })().catch(e=>{console.error(e);process.exitCode=1;});
