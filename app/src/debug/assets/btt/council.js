@@ -5503,8 +5503,9 @@ function checkTreatmentJob(s, j) {
 "./index":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getRoyalDispatches = exports.internalGovernanceMaintenance = exports.internalRealmMaintenance = exports.internalRecovery = exports.recoverDeadlines = exports.getRecoveryStatus = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getAllianceTerritory = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalaceSiegeReport = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSectorTraffic = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.getCatalog = exports.getSessionContract = void 0;
-exports.internalContentAdmin = exports.stageMaintenance = exports.internalStageOperations = exports.getStageStatus = exports.internalScheduledMaintenance = exports.claimCompensation = exports.getCompensations = exports.internalCompensationMaintenance = exports.internalCompensationAdmin = exports.royalDispatchAction = void 0;
+exports.internalRealmMaintenance = exports.internalRecovery = exports.recoverDeadlines = exports.getRecoveryStatus = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getAllianceTerritory = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalaceSiegeReport = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSectorTraffic = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.closePendingOperation = exports.getPendingOperation = exports.getCatalog = exports.getSessionContract = void 0;
+exports.internalContentAdmin = exports.stageMaintenance = exports.internalStageOperations = exports.getStageStatus = exports.internalScheduledMaintenance = exports.claimCompensation = exports.getCompensations = exports.internalCompensationMaintenance = exports.internalCompensationAdmin = exports.royalDispatchAction = exports.getRoyalDispatches = exports.internalGovernanceMaintenance = void 0;
+const operationJournal_1 = require("./operationJournal");
 const palaceSiege_1 = require("./palaceSiege");
 const worldFieldMissions_1 = require("./worldFieldMissions");
 const compensations_1 = require("./compensations");
@@ -5594,12 +5595,27 @@ async function stageBudget(uid, name, data) {
         throw e;
     }
 }
+const journalScope = new node_async_hooks_1.AsyncLocalStorage();
+function journalRequest(method, raw) {
+    try {
+        return (0, operationJournal_1.parseJournal)(method, raw);
+    }
+    catch (e) {
+        throw new https_1.HttpsError('invalid-argument', e instanceof Error ? e.message : 'JOURNAL_INVALID_REQUEST');
+    }
+}
 function playerCall(name, handler) {
     return (0, https_1.onCall)(options, request => {
+        const invoke = () => {
+            if (!operationJournal_1.JOURNALED_METHODS.has(name) || !(0, operationJournal_1.hasRequestId)(request.data))
+                return handler(request);
+            const uid = guard(request.auth), j = journalRequest(name, request.data);
+            return journalScope.run({ ...j, uid }, () => handler({ ...request, data: j.payload }));
+        };
         if ((0, stageAccess_1.access)(process.env).mode !== 'STAGE')
-            return handler(request);
+            return invoke();
         const uid = guard(request.auth);
-        return stageBudget(uid, name, request.data).then(() => handler(request));
+        return stageBudget(uid, name, request.data).then(invoke);
     });
 }
 function stateRef(uid) { return db.collection('demoPlayers').doc(uid); }
@@ -5616,7 +5632,7 @@ exports.getSessionContract = playerCall('getSessionContract', request => {
     const uid = guard(request.auth);
     object(request.data, []);
     const env = (0, stageAccess_1.access)(process.env);
-    return { environment: env.mode, project: env.mode === 'STAGE' ? env.project : 'demo-break-the-thrones', uid, protocolVersion: stageAccess_1.STAGE_PROTOCOL, ruleset: catalog_1.RULESET, serverTimeMs: Date.now() };
+    return { environment: env.mode, project: env.mode === 'STAGE' ? env.project : 'demo-break-the-thrones', uid, protocolVersion: stageAccess_1.STAGE_PROTOCOL, operationJournalVersion: 1, ruleset: catalog_1.RULESET, serverTimeMs: Date.now() };
 });
 exports.getCatalog = playerCall('getCatalog', request => {
     guard(request.auth);
@@ -5747,58 +5763,100 @@ function writePlayer(tx, ref, state, previous) {
 }
 function memberRef(uid, realm = currentRealm()) { return realmDoc(realm).collection('contributions').doc(uid); }
 function scopedTransaction(uid, fn, allocate = false) {
+    const j = journalScope.getStore();
+    if (j && j.uid !== uid)
+        throw new https_1.HttpsError('internal', 'JOURNAL_SCOPE_INVALID');
     return db.runTransaction(async (tx) => {
-        const player = await readPlayerDoc(tx, stateRef(uid));
-        let id = (0, kingdoms_1.residenceId)(player.exists ? player.data() : undefined);
-        let registry = null, changed = false;
-        if ((0, stageAccess_1.access)(process.env).mode === 'STAGE') {
-            const now = Date.now(), capacity = (0, realmRegistry_1.registryCapacity)(process.env), record = await tx.get(registryRef());
-            registry = registryFrom(record.data(), now);
-            if (capacity !== null) {
-                if (!registry) {
-                    const legacy = await Promise.all(kingdoms_1.KINGDOMS.map(k => tx.get(realmDoc(k.id))));
-                    registry = (0, realmRegistry_1.bootstrapRegistry)(capacity, legacy.map(d => ({ exists: d.exists, contributors: d.exists ? validRealmLedger(d.data()).contributors : 0 })));
-                    changed = !!registry;
-                    if (player.exists && !allocate)
-                        throw new engine_1.GameError('SYNC_REQUIRED');
-                }
-                if (allocate && !player.exists) {
-                    const admission = (0, realmRegistry_1.admitRealm)(registry, capacity, now), prior = registry?.entries.find(e => e.id === admission.id);
-                    const ledger = await tx.get(realmDoc(admission.id));
-                    if (admission.created && ledger.exists || !admission.created && (ledger.exists ? validRealmLedger(ledger.data()).contributors : 0) !== prior.admitted)
-                        throw Error('KINGDOM_REGISTRY_LEDGER');
-                    id = admission.id;
-                    registry = admission.registry;
-                    changed = true;
-                }
-                else if (player.exists) {
-                    if (!registry)
-                        throw Error('KINGDOM_REGISTRY_NOT_OPEN');
-                    const entry = (0, realmRegistry_1.realmEntry)(registry, id);
-                    {
-                        const [ledger, member] = await Promise.all([tx.get(realmDoc(id)), tx.get(memberRef(uid, id))]);
-                        if (!ledger.exists || !member.exists || validRealmLedger(ledger.data()).contributors !== entry.admitted)
+        const receipt = j ? stateRef(uid).collection('requestReceipts').doc(j.id) : null;
+        if (j && receipt) {
+            const existing = await tx.get(receipt), status = (0, operationJournal_1.journalStatus)(j, existing.data(), existing.exists).status;
+            if (status === 'ACCEPTED')
+                throw new https_1.HttpsError('already-exists', 'JOURNAL_ALREADY_ACCEPTED');
+            if (status === 'CLOSED')
+                throw new https_1.HttpsError('failed-precondition', 'JOURNAL_CLOSED');
+            if (status === 'CONFLICT')
+                throw new https_1.HttpsError('failed-precondition', 'JOURNAL_ID_REUSED');
+            if (status === 'UNVERIFIED')
+                throw new https_1.HttpsError('unavailable', 'JOURNAL_RECEIPT_INCONSISTENT');
+        }
+        const invoke = async () => {
+            const player = await readPlayerDoc(tx, stateRef(uid));
+            let id = (0, kingdoms_1.residenceId)(player.exists ? player.data() : undefined);
+            let registry = null, changed = false;
+            if ((0, stageAccess_1.access)(process.env).mode === 'STAGE') {
+                const now = Date.now(), capacity = (0, realmRegistry_1.registryCapacity)(process.env), record = await tx.get(registryRef());
+                registry = registryFrom(record.data(), now);
+                if (capacity !== null) {
+                    if (!registry) {
+                        const legacy = await Promise.all(kingdoms_1.KINGDOMS.map(k => tx.get(realmDoc(k.id))));
+                        registry = (0, realmRegistry_1.bootstrapRegistry)(capacity, legacy.map(d => ({ exists: d.exists, contributors: d.exists ? validRealmLedger(d.data()).contributors : 0 })));
+                        changed = !!registry;
+                        if (player.exists && !allocate)
+                            throw new engine_1.GameError('SYNC_REQUIRED');
+                    }
+                    if (allocate && !player.exists) {
+                        const admission = (0, realmRegistry_1.admitRealm)(registry, capacity, now), prior = registry?.entries.find(e => e.id === admission.id);
+                        const ledger = await tx.get(realmDoc(admission.id));
+                        if (admission.created && ledger.exists || !admission.created && (ledger.exists ? validRealmLedger(ledger.data()).contributors : 0) !== prior.admitted)
                             throw Error('KINGDOM_REGISTRY_LEDGER');
+                        id = admission.id;
+                        registry = admission.registry;
+                        changed = true;
+                    }
+                    else if (player.exists) {
+                        if (!registry)
+                            throw Error('KINGDOM_REGISTRY_NOT_OPEN');
+                        const entry = (0, realmRegistry_1.realmEntry)(registry, id);
+                        {
+                            const [ledger, member] = await Promise.all([tx.get(realmDoc(id)), tx.get(memberRef(uid, id))]);
+                            if (!ledger.exists || !member.exists || validRealmLedger(ledger.data()).contributors !== entry.admitted)
+                                throw Error('KINGDOM_REGISTRY_LEDGER');
+                        }
+                    }
+                    if (allocate || player.exists) {
+                        const result = await registryScope.run(registry, () => realmScope.run(id, () => fn(tx)));
+                        // New player and allocation are committed together, after all handler reads.
+                        if (changed)
+                            tx.set(registryRef(), registry);
+                        return result;
                     }
                 }
-                if (allocate || player.exists) {
-                    const result = await registryScope.run(registry, () => realmScope.run(id, () => fn(tx)));
-                    // New player and allocation are committed together, after all handler reads.
-                    if (changed)
-                        tx.set(registryRef(), registry);
-                    return result;
-                }
             }
+            if (allocate && !player.exists) {
+                const docs = await Promise.all(kingdoms_1.KINGDOMS.map(k => tx.get(realmDoc(k.id))));
+                id = (0, kingdoms_1.chooseKingdom)(Object.fromEntries(kingdoms_1.KINGDOMS.map((k, i) => [k.id, docs[i].exists ? docs[i].data().contributors : 0])));
+            }
+            if (!fixedRealm(id))
+                throw Error('KINGDOM_DESTINATION');
+            return registryScope.run(null, () => realmScope.run(id, () => fn(tx)));
+        };
+        const result = await invoke();
+        if (j && receipt) {
+            const record = (0, operationJournal_1.newReceipt)(j, 'ACCEPTED', Date.now());
+            tx.create(receipt, record);
+            return { ...result, journalReceipt: { method: j.method, requestId: j.id, status: record.status, recordedAtMs: record.recordedAtMs } };
         }
-        if (allocate && !player.exists) {
-            const docs = await Promise.all(kingdoms_1.KINGDOMS.map(k => tx.get(realmDoc(k.id))));
-            id = (0, kingdoms_1.chooseKingdom)(Object.fromEntries(kingdoms_1.KINGDOMS.map((k, i) => [k.id, docs[i].exists ? docs[i].data().contributors : 0])));
-        }
-        if (!fixedRealm(id))
-            throw Error('KINGDOM_DESTINATION');
-        return registryScope.run(null, () => realmScope.run(id, () => fn(tx)));
+        return result;
     });
 }
+// Status remains readable even if the player moved kingdoms, lost membership, or
+// the gameplay state cannot be loaded. Closing fences late in-flight execution.
+async function resolveJournal(request, close) {
+    const uid = guard(request.auth), data = object(request.data, ['method', 'request']), j = journalRequest(data.method, data.request);
+    const ref = stateRef(uid).collection('requestReceipts').doc(j.id);
+    return db.runTransaction(async (tx) => {
+        const existing = await tx.get(ref);
+        let result = (0, operationJournal_1.journalStatus)(j, existing.data(), existing.exists);
+        if (close && result.status === 'NOT_FOUND') {
+            const record = (0, operationJournal_1.newReceipt)(j, 'CLOSED', Date.now());
+            tx.create(ref, record);
+            result = { status: record.status, recordedAtMs: record.recordedAtMs };
+        }
+        return { ...result, method: j.method, requestId: j.id, serverTimeMs: Date.now() };
+    });
+}
+exports.getPendingOperation = playerCall('getPendingOperation', request => resolveJournal(request, false));
+exports.closePendingOperation = playerCall('closePendingOperation', request => resolveJournal(request, true));
 function readRealm(realm, member) {
     const ledger = realm.exists ? realm.data() : (0, sharedRealm_1.emptyRealm)();
     return { ledger, member: member.exists ? member.data() : undefined };
@@ -12271,6 +12329,77 @@ function publicUpdate(publicDoc, prior, e) {
     return { ledger: checkPublic(p, e), mark: { joinedAtMs: e.joinedAtMs, achieved: e.achieved }, changed };
 }
 function publicView(p) { return { ...p, id: (0, exports.windowId)(p.window), milestones: p.tiers.map((count, i) => ({ tier: i + 1, count, target: exports.COMMUNITY_TARGETS[i], reached: count >= exports.COMMUNITY_TARGETS[i] })) }; }
+
+},
+"./operationJournal":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.JOURNALED_METHODS = void 0;
+exports.hasRequestId = hasRequestId;
+exports.parseJournal = parseJournal;
+exports.newReceipt = newReceipt;
+exports.journalStatus = journalStatus;
+// A receipt binds one authenticated user's request ID to an immutable method and
+// canonical JSON digest. No response snapshot, personal data or raw action is stored.
+const node_crypto_1 = require("node:crypto");
+exports.JOURNALED_METHODS = new Set([
+    'joinWorld', 'palaceAction', 'gameAction', 'donateAllianceProject', 'allianceAction',
+    'requestAllianceHelp', 'giveAllianceHelp', 'provinceAction', 'allianceCharterAction',
+    'royalCourtAction', 'diplomacyAction', 'royalDispatchAction', 'claimCompensation'
+]);
+function plain(raw) {
+    return raw !== null && typeof raw === 'object' && !Array.isArray(raw) && (Object.getPrototypeOf(raw) === Object.prototype || Object.getPrototypeOf(raw) === null);
+}
+function hasRequestId(raw) { return plain(raw) && Object.hasOwn(raw, 'requestId'); }
+function parseJournal(method, raw) {
+    if (typeof method !== 'string' || !exports.JOURNALED_METHODS.has(method) || !plain(raw) || typeof raw.requestId !== 'string' || !(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(raw.requestId)))
+        throw Error('JOURNAL_INVALID_REQUEST');
+    const { requestId: id, ...payload } = raw;
+    // Limit traversal before sorting or hashing. Strings and keys are bounded by the
+    // encoded JSON budget, with a conservative cumulative UTF-16 count during traversal.
+    let items = 0, chars = 0;
+    function encode(v, depth) {
+        if (++items > 2048 || depth > 12)
+            throw Error('JOURNAL_REQUEST_TOO_LARGE');
+        if (v === null || typeof v === 'boolean' || typeof v === 'number' && Number.isFinite(v))
+            return JSON.stringify(v);
+        if (typeof v === 'string') {
+            chars += v.length;
+            if (chars > 32768)
+                throw Error('JOURNAL_REQUEST_TOO_LARGE');
+            return JSON.stringify(v);
+        }
+        if (Array.isArray(v))
+            return '[' + v.map(x => encode(x, depth + 1)).join(',') + ']';
+        if (!plain(v))
+            throw Error('JOURNAL_INVALID_REQUEST');
+        const keys = Object.keys(v);
+        if (keys.length > 2048 - items)
+            throw Error('JOURNAL_REQUEST_TOO_LARGE');
+        return '{' + keys.sort().map(k => encode(k, depth + 1) + ':' + encode(v[k], depth + 1)).join(',') + '}';
+    }
+    const encoded = encode(payload, 0);
+    let bytes = 0;
+    for (const c of encoded) {
+        const p = c.codePointAt(0);
+        bytes += p <= 127 ? 1 : p <= 2047 ? 2 : p <= 65535 ? 3 : 4;
+    }
+    if (bytes > 32768)
+        throw Error('JOURNAL_REQUEST_TOO_LARGE');
+    return { method, id: id.toLowerCase(), digest: (0, node_crypto_1.createHash)('sha256').update(encoded).digest('hex'), payload };
+}
+function newReceipt(j, status, now) {
+    return { version: 1, method: j.method, digest: j.digest, status, recordedAtMs: now };
+}
+function journalStatus(j, raw, exists) {
+    if (!exists)
+        return { status: 'NOT_FOUND', recordedAtMs: null };
+    if (!plain(raw) || Object.keys(raw).length !== 5 || raw.version !== 1 || typeof raw.method !== 'string' || !exports.JOURNALED_METHODS.has(raw.method) || typeof raw.digest !== 'string' || !(/^[a-f0-9]{64}$/.test(raw.digest)) || (raw.status !== 'ACCEPTED' && raw.status !== 'CLOSED') || typeof raw.recordedAtMs !== 'number' || !Number.isSafeInteger(raw.recordedAtMs) || raw.recordedAtMs < 0)
+        return { status: 'UNVERIFIED', recordedAtMs: null };
+    if (raw.method !== j.method || raw.digest !== j.digest)
+        return { status: 'CONFLICT', recordedAtMs: null };
+    return { status: raw.status, recordedAtMs: raw.recordedAtMs };
+}
 
 },
 "./palace":function(module,exports,require,process){
