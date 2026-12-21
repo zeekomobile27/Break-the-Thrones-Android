@@ -102,7 +102,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
           BADGING=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")
           grep -q "^package: name='com.zeekoltd.breakthethrones'" <<< "$BADGING"
-          bash backend/scripts/verify-apk-update.sh "$APK" com.zeekoltd.breakthethrones 95 "${BTT_PRODUCTION_CERT_SHA256:-}" "$RUNNER_TEMP/btt-production-update-identity.txt"
+          bash backend/scripts/verify-apk-update.sh "$APK" com.zeekoltd.breakthethrones 96 "${BTT_PRODUCTION_CERT_SHA256:-}" "$RUNNER_TEMP/btt-production-update-identity.txt"
           echo "APK signature and package: PASS"
           echo "result=PASS" >> "$GITHUB_OUTPUT"
       - name: Verify APK zip alignment (16 KB)
