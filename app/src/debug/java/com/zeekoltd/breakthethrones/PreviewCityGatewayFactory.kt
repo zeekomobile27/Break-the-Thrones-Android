@@ -47,6 +47,10 @@ private class SharedCityGateway(private val app: Context, private val route: Pre
     override fun preview(action: JSONObject): JSONObject = existing().preview(action)
     override fun execute(action: JSONObject): JSONObject = existing().execute(action)
     override fun hasPending(): Boolean = existing().hasPending()
+    override fun recoveryStatus(): JSONObject = existing().recoveryStatus()
+    override fun recoverDeadlines(): JSONObject = existing().recoverDeadlines()
+    override fun pendingStatus(): JSONObject = existing().pendingStatus()
+    override fun closePending(): JSONObject = existing().closePending()
     override fun retryPending(): JSONObject = existing().retryPending()
     override fun close() { closed = true; gateway?.close(); gateway = null }
 }

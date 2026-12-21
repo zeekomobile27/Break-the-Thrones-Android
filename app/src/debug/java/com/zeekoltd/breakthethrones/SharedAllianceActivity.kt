@@ -157,7 +157,8 @@ class SharedAllianceActivity : AppCompatActivity() {
         val allowedSlots = if (BuildConfig.BTT_STAGE_PREVIEW) listOf("S") else if (externalEmulator) listOf("A", "B") else LocalCouncilTransport.slots
         slot = if (BuildConfig.BTT_STAGE_PREVIEW) "S" else savedInstanceState?.getString("slot")?.takeIf { it in allowedSlots } ?: route?.slot ?: "A"
         val section = if (route == null) null else PreviewCityRoute.section(intent)
-        val startTab = when (section) {
+        val destination = section?.destination
+        val startTab = destination?.tab ?: when (section) {
             PreviewCityRoute.Section.WORLD -> 6
             PreviewCityRoute.Section.PALACE, PreviewCityRoute.Section.PROVINCES, PreviewCityRoute.Section.OCCASIONS -> 7
             PreviewCityRoute.Section.MAIL -> 5
@@ -165,6 +166,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             PreviewCityRoute.Section.CHARTERS, PreviewCityRoute.Section.DIPLOMACY -> 8
             PreviewCityRoute.Section.ALLIANCE -> 0
             null -> if (intent.getBooleanExtra("openWorld", false)) 6 else if (intent.getBooleanExtra("openPalace", false)) 7 else if (intent.getBooleanExtra("openExchange", false) || intent.getBooleanExtra("openCharters", false)) 8 else 0
+            else -> error("Missing connected city destination")
         }
         tab = savedInstanceState?.getInt("tab")?.coerceIn(0, 8) ?: startTab
         worldExpanded=savedInstanceState?.getBoolean("worldExpanded") ?: false
@@ -192,19 +194,19 @@ class SharedAllianceActivity : AppCompatActivity() {
                 sectorChoice=SectorRequest(x.toInt()/32,y.toInt()/32);worldPose=WorldCameraPose(x,y,2f);worldLandSelection=true
             }
         }
-        kingdomSection = savedInstanceState?.getInt("kingdomSection")?.coerceIn(0,6) ?: when (section) {
+        kingdomSection = savedInstanceState?.getInt("kingdomSection")?.coerceIn(0,6) ?: destination?.kingdom ?: when (section) {
             PreviewCityRoute.Section.PROVINCES -> 3
             PreviewCityRoute.Section.OCCASIONS -> 4
             else -> 0
         }
-        mailSection = savedInstanceState?.getInt("mailSection")?.coerceIn(0, 2) ?: if (section == PreviewCityRoute.Section.MAIL) 1 else 0
-        workSection = savedInstanceState?.getInt("workSection")?.coerceIn(0, 7) ?: when (section) {
+        mailSection = savedInstanceState?.getInt("mailSection")?.coerceIn(0, 2) ?: destination?.mail ?: if (section == PreviewCityRoute.Section.MAIL) 1 else 0
+        workSection = savedInstanceState?.getInt("workSection")?.coerceIn(0, 7) ?: destination?.work ?: when (section) {
             PreviewCityRoute.Section.ARMY, PreviewCityRoute.Section.FORMATIONS, PreviewCityRoute.Section.HEROES, PreviewCityRoute.Section.EQUIPMENT, PreviewCityRoute.Section.PERSONNEL, PreviewCityRoute.Section.COMMAND_REPORTS, PreviewCityRoute.Section.CITY_MARCHES, PreviewCityRoute.Section.RALLIES, PreviewCityRoute.Section.JOURNEYS, PreviewCityRoute.Section.TRIALS -> 3
             PreviewCityRoute.Section.OPERATIONS -> 5
             PreviewCityRoute.Section.FRONTIER -> 7
             else -> 0
         }
-        operationSection = savedInstanceState?.getInt("operationSection")?.coerceIn(0, 5) ?: 0
+        operationSection = savedInstanceState?.getInt("operationSection")?.coerceIn(0, 5) ?: destination?.operation ?: 0
         commandPlanChoice = savedInstanceState?.getInt("commandPlanChoice")?.coerceIn(0, 3) ?: 0
         armySection = savedInstanceState?.getInt("armySection")?.coerceIn(0, 11) ?: when(section){
             PreviewCityRoute.Section.FORMATIONS -> 3
@@ -221,13 +223,13 @@ class SharedAllianceActivity : AppCompatActivity() {
         armySlot=savedInstanceState?.getInt("armySlot",1)?.coerceIn(1,3) ?: 1
         armyHero=savedInstanceState?.getInt("armyHero",1)?.coerceIn(1,10) ?: 1
         provinceSeatMode=savedInstanceState?.getBoolean("provinceSeatMode") ?: false
-        territoryMode=savedInstanceState?.getBoolean("territoryMode") ?: false
+        territoryMode=savedInstanceState?.getBoolean("territoryMode") ?: destination?.territory ?: false
         territoryPage=(savedInstanceState?.getInt("territoryPage")?:0).coerceIn(0,6)
         territorySection=(savedInstanceState?.getInt("territorySection")?:0).coerceIn(0,1)
         provinceRegion=savedInstanceState?.getInt("provinceRegion",-1)?.takeIf{it in 0..15}
         seatAwardWeek=savedInstanceState?.getLong("seatAwardWeek",-1L)?.takeIf{it>0L}
         greetedTerm = savedInstanceState?.getString("greetedTerm")
-        charterSection = savedInstanceState?.getInt("charterSection")?.coerceIn(0,5) ?: if (section == PreviewCityRoute.Section.DIPLOMACY) 5 else if (intent.getBooleanExtra("openExchange",false)) 4 else 0
+        charterSection = savedInstanceState?.getInt("charterSection")?.coerceIn(0,5) ?: destination?.charter ?: if (section == PreviewCityRoute.Section.DIPLOMACY) 5 else if (intent.getBooleanExtra("openExchange",false)) 4 else 0
         screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             id = R.id.sceneViewport
