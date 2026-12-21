@@ -4136,11 +4136,16 @@ function checkPalaceWinner(r) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SIEGE_AWARDS = exports.SIEGE_REWARD_BASIS = exports.SIEGE_RULES = exports.SIEGE_POINT = void 0;
+exports.siegeTimeline = siegeTimeline;
 exports.siegeResult = siegeResult;
 exports.readSiege = readSiege;
 exports.siegeQuote = siegeQuote;
 exports.siegeEntry = siegeEntry;
 exports.joinSiege = joinSiege;
+exports.matchesSiegeEntry = matchesSiegeEntry;
+exports.siegeSpeedups = siegeSpeedups;
+exports.boostSiege = boostSiege;
+exports.siegeMotion = siegeMotion;
 exports.releaseSiege = releaseSiege;
 exports.checkSiegeDuty = checkSiegeDuty;
 exports.siegePersonalReport = siegePersonalReport;
@@ -4153,6 +4158,7 @@ const cityMarch_1 = require("./cityMarch");
 const alliance_1 = require("./alliance");
 const kingdoms_1 = require("./kingdoms");
 const world_1 = require("./world");
+const marchBoosts_1 = require("./marchBoosts");
 exports.SIEGE_POINT = { x: 500, y: 500 };
 exports.SIEGE_RULES = { castle: 10, minUnits: 100, minMembers: 2, teamLimit: 5, roundLimit: 100 };
 const int = (x, min = 0, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(x) && Number(x) >= min && Number(x) <= max;
@@ -4163,9 +4169,27 @@ const count = (u) => Object.values(u).reduce((a, b) => a + b, 0);
 const fail = () => { throw Error('PALACE_SIEGE_INTEGRITY'); };
 const tagOrder = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const timeKeys = ['startedAtMs', 'arrivesAtMs', 'returnAtMs'];
+const boostKeys = (e) => ['baseTravelMs', 'outboundBoosts', 'returnBoosts'].filter(k => Object.hasOwn(e, k));
+function siegeTimeline(d) {
+    const end = (0, palace_1.palaceEndOf)(d.weekId), base = d.baseTravelMs ?? d.arrivesAtMs - d.startedAtMs;
+    if (!int(base, 1, 14400000) || d.baseTravelMs !== undefined && (!int(d.baseTravelMs, 1, 14400000) || !d.outboundBoosts && !d.returnBoosts) || d.baseTravelMs === undefined && (d.outboundBoosts !== undefined || d.returnBoosts !== undefined))
+        return fail();
+    const outbound = (0, marchBoosts_1.travelTimeline)(d.startedAtMs, d.startedAtMs + base, d.outboundBoosts, 'OUTBOUND');
+    const returning = (0, marchBoosts_1.travelTimeline)(end, end + base, d.returnBoosts, 'RETURN');
+    if (outbound.end !== d.arrivesAtMs || returning.end !== d.returnAtMs || outbound.end >= end)
+        return fail();
+    return { base, outbound, returning };
+}
+function validTimeline(e, week) { try {
+    siegeTimeline({ ...e, weekId: week });
+    return true;
+}
+catch {
+    return false;
+} }
 function validEntry(e, week) {
     const end = (0, palace_1.palaceEndOf)(week);
-    return exact(e, ['id', 'tag', 'slot', 'hero', 'attack', 'defense', 'speed', 'count', ...timeKeys, ...(e?.manifest !== undefined ? ['manifest'] : [])]) && idOk(e.id) && (0, alliance_1.validTag)(e.tag) && int(e.slot, 1, 3) && int(e.hero, 1, 10) && int(e.attack, 1, 1e12) && int(e.defense, 1, 1e12) && int(e.speed, 1, 1000) && int(e.count, exports.SIEGE_RULES.minUnits, 300000) && int(e.startedAtMs, end - 14400000, end - 1) && int(e.arrivesAtMs, e.startedAtMs + 1, end - 1) && e.returnAtMs === end + e.arrivesAtMs - e.startedAtMs && (e.manifest === undefined || obj(e.manifest) && Object.keys(e.manifest).length <= 30 && Object.entries(e.manifest).every(([k, n]) => /^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) && int(n, 1, 10000)) && count(e.manifest) === e.count);
+    return exact(e, ['id', 'tag', 'slot', 'hero', 'attack', 'defense', 'speed', 'count', ...timeKeys, ...boostKeys(e ?? {}), ...(e?.manifest !== undefined ? ['manifest'] : [])]) && idOk(e.id) && (0, alliance_1.validTag)(e.tag) && int(e.slot, 1, 3) && int(e.hero, 1, 10) && int(e.attack, 1, 1e12) && int(e.defense, 1, 1e12) && int(e.speed, 1, 1000) && int(e.count, exports.SIEGE_RULES.minUnits, 300000) && int(e.startedAtMs, end - 14400000, end - 1) && int(e.arrivesAtMs, e.startedAtMs + 1, end - 1) && validTimeline(e, week) && (e.manifest === undefined || obj(e.manifest) && Object.keys(e.manifest).length <= 30 && Object.entries(e.manifest).every(([k, n]) => /^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) && int(n, 1, 10000)) && count(e.manifest) === e.count);
 }
 function siegeResult(r, now) {
     const end = (0, palace_1.palaceEndOf)(r.weekId), cut = Math.min(now, end), entries = Object.values(r.entries), rows = new Map();
@@ -4264,6 +4288,47 @@ function joinSiege(s, r, tag, actor, slot, level, id, now) {
     const round = readSiege({ ...r, revision: r.revision + 1, entries: { ...r.entries, [actor]: { ...siegeEntry(d), manifest: structuredClone(units) } } }, r.weekId);
     return { round, duty: d, quote: q };
 }
+// The ledger mirrors the same travel trail. A boost never rewrites the
+// occupied interval retrospectively and a return boost cannot change the winner.
+function matchesSiegeEntry(entry, d) {
+    if (!entry)
+        return false;
+    const expected = siegeEntry(d);
+    return Object.entries(expected).every(([k, v]) => k === 'outboundBoosts' || k === 'returnBoosts' || entry[k] === v) &&
+        entry.baseTravelMs === d.baseTravelMs && (0, marchBoosts_1.sameBoosts)(entry.outboundBoosts, d.outboundBoosts) && (0, marchBoosts_1.sameBoosts)(entry.returnBoosts, d.returnBoosts) &&
+        (!entry.manifest || Object.keys(entry.manifest).length === Object.keys(d.units).length && Object.entries(d.units).every(([k, n]) => entry.manifest[k] === n));
+}
+function siegeSpeedups(s, now) {
+    const d = s.palaceDuty;
+    if (!d)
+        return null;
+    const t = siegeTimeline(d), phase = now < d.arrivesAtMs ? 'OUTBOUND' : now >= d.endsAtMs && now < d.returnAtMs ? 'RETURN' : null;
+    return phase ? { id: d.id, phase, options: phase === 'OUTBOUND' ? (0, marchBoosts_1.boostOptions)(s, d.startedAtMs, d.startedAtMs + t.base, d.outboundBoosts, phase, now) : (0, marchBoosts_1.boostOptions)(s, d.endsAtMs, d.endsAtMs + t.base, d.returnBoosts, phase, now) } : null;
+}
+function boostSiege(s, round, actor, id, phase, item, now) {
+    const d = s.palaceDuty;
+    if (!d || d.id !== id || d.weekId !== round.weekId || !matchesSiegeEntry(round.entries[actor], d))
+        throw Error('PALACE_SIEGE_DUTY_CHANGED');
+    const t = siegeTimeline(d), actual = siegeSpeedups(s, now);
+    if (!actual || actual.phase !== phase || phase === 'OUTBOUND' && round.result)
+        throw Error('PALACE_SIEGE_TRAVEL_REQUIRED');
+    const boost = phase === 'OUTBOUND' ? (0, marchBoosts_1.spendBoost)(s, d.startedAtMs, d.startedAtMs + t.base, d.outboundBoosts, phase, item, now) : (0, marchBoosts_1.spendBoost)(s, d.endsAtMs, d.endsAtMs + t.base, d.returnBoosts, phase, item, now);
+    d.baseTravelMs = t.base;
+    if (phase === 'OUTBOUND') {
+        d.outboundBoosts = boost.steps;
+        d.arrivesAtMs = boost.endsAtMs;
+    }
+    else {
+        d.returnBoosts = boost.steps;
+        d.returnAtMs = boost.endsAtMs;
+    }
+    const updated = readSiege({ ...round, entries: { ...round.entries, [actor]: { ...round.entries[actor], ...siegeEntry(d) } } }, round.weekId);
+    return { round: updated, duty: d, boost };
+}
+function siegeMotion(d) {
+    const t = siegeTimeline(d);
+    return { outboundAnchorMs: t.outbound.anchor, outboundProgressPpm: t.outbound.progress, returnAnchorMs: t.returning.anchor, returnProgressPpm: t.returning.progress, turnPpm: 1000000 };
+}
 function releaseSiege(s, now) { const d = s.palaceDuty; if (!d || now < d.returnAtMs)
     return false; for (const [k, n] of Object.entries(d.units))
     s.troops[k].available += n; delete s.palaceDuty; return true; }
@@ -4271,7 +4336,7 @@ function checkSiegeDuty(s) {
     const d = s.palaceDuty;
     if (d === undefined)
         return;
-    if (!exact(d, ['id', 'realm', 'weekId', 'tag', 'slot', 'hero', 'units', 'attack', 'defense', 'speed', 'startedAtMs', 'arrivesAtMs', 'endsAtMs', 'returnAtMs']) || !(0, kingdoms_1.validKingdom)(d.realm) || !s.home || d.realm !== s.home.realm || !(0, world_1.validCoord)(s.home.x) || !(0, world_1.validCoord)(s.home.y) || !int(d.weekId) || d.endsAtMs !== (0, palace_1.palaceEndOf)(d.weekId) || !obj(d.units) || !Object.keys(d.units).length || Object.entries(d.units).some(([k, n]) => !/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) || !int(n, 1, 10000) || !s.troops[k]) || !validEntry(siegeEntry(d), d.weekId) || !s.heroes[String(d.hero)]?.unlocked || count(d.units) > (0, formations_1.formationCapacity)(s) || s.buildings.CASTLE < exports.SIEGE_RULES.castle || d.speed !== (0, warProperties_1.corpsTerms)(s, d.slot, 0, d.units, d.hero).speed || d.arrivesAtMs - d.startedAtMs !== (0, cityMarch_1.marchDuration)(s.home, exports.SIEGE_POINT, d.speed) || (0, cityMarch_1.marchSlotBusy)({ ...s, palaceDuty: undefined }, d.slot, d.hero))
+    if (!exact(d, ['id', 'realm', 'weekId', 'tag', 'slot', 'hero', 'units', 'attack', 'defense', 'speed', 'startedAtMs', 'arrivesAtMs', 'endsAtMs', 'returnAtMs', ...boostKeys(d)]) || !(0, kingdoms_1.validKingdom)(d.realm) || !s.home || d.realm !== s.home.realm || !(0, world_1.validCoord)(s.home.x) || !(0, world_1.validCoord)(s.home.y) || !int(d.weekId) || d.endsAtMs !== (0, palace_1.palaceEndOf)(d.weekId) || !obj(d.units) || !Object.keys(d.units).length || Object.entries(d.units).some(([k, n]) => !/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) || !int(n, 1, 10000) || !s.troops[k]) || !validEntry(siegeEntry(d), d.weekId) || !s.heroes[String(d.hero)]?.unlocked || count(d.units) > (0, formations_1.formationCapacity)(s) || s.buildings.CASTLE < exports.SIEGE_RULES.castle || d.speed !== (0, warProperties_1.corpsTerms)(s, d.slot, 0, d.units, d.hero).speed || siegeTimeline(d).base !== (0, cityMarch_1.marchDuration)(s.home, exports.SIEGE_POINT, d.speed) || (0, cityMarch_1.marchSlotBusy)({ ...s, palaceDuty: undefined }, d.slot, d.hero))
         return fail();
 }
 // Private immutable participation record and fixed virtual (non-purchasable) rewards.
@@ -7396,6 +7461,10 @@ function validGroupPlans(raw) {
     return rows.length >= 2 && rows.length <= 3 && rows.every(([key, u]) => /^[123]$/.test(key) && validFormationPlan(u) && Object.keys(u).length > 0);
 }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'BOOST_PALACE_MARCH':
+        fields(a, ['jobId', 'phase', 'item']);
+        need(typeof a.jobId === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(a.jobId) && (0, marchBoosts_1.validTravelPhase)(a.phase) && (0, marchBoosts_1.validMarchBoostItem)(a.item), 'INVALID_PALACE_ACTION');
+        break;
     case 'CLAIM_PALACE_SIEGE_PRIZE':
         fields(a, ['weekId']);
         need(int(a.weekId, 0, Number.MAX_SAFE_INTEGER), 'INVALID_PALACE_ACTION');
@@ -7903,6 +7972,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             job(s, id, 'FORTIFICATION', 'WALLS', 1, q.resources, q.durationMs, now);
             break;
         }
+        case 'BOOST_PALACE_MARCH':
         case 'CLAIM_PALACE_SIEGE_PRIZE':
         case 'JOIN_PALACE_SIEGE':
         case 'APPLY_TERRITORY_PLAN':
