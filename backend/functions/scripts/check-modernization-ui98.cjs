@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const ui=read('app/src/debug/java/com/zeekoltd/breakthethrones/SharedAllianceActivity.kt'),city=read('app/src/main/java/com/zeekoltd/breakthethrones/OfflineStrategyActivity.kt');
+assert(ui.includes('10->modernizationBoard(snap)')&&ui.includes('coerceIn(0, 10)')&&ui.includes('promotionSourceText(j)'));
+const planner=ui.slice(ui.indexOf('private fun modernizationBoard'),ui.indexOf('private fun personnelBoard'));
+assert(planner.includes('forceAction("START_MODERNIZATION"')&&planner.includes('quote(')&&!planner.includes('execute('));
+for(const token of ['nextTier','requiredHazm','development','totalAvailable','powerGain','effectiveMs','constructionResearch','medalsMissing'])assert(planner.includes(token),token);
+assert(city.includes('private fun showModernization()')&&city.includes('action("START_MODERNIZATION"')&&city.includes('showCouncilBuilding(first.getString("building"))'));
+assert(city.includes('promotionSources')&&ui.includes('modernizationPreview'));
+for(const f of ['app/src/main/assets/btt/strategy.js','app/src/debug/assets/btt/council.js'])assert(read(f).includes('START_MODERNIZATION'),f);
+assert(JSON.parse(read('backend/functions/package.json')).scripts['check:personnel-plan'].includes('check-modernization98.cjs'));
+console.log('PASS 98 UI source contracts: separate persisted readiness screen, server-only quote, tier and construction guidance, both executable bundles (not Android compile)');

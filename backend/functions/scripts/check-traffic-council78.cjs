@@ -104,5 +104,19 @@ const err=reason=>e=>e.message===reason;
  const personnelSaved=snapshot();boot();
  assert((await call('A','gameAction',personnelReq)).replayed);assert.equal(snapshot(),personnelSaved);assert.equal(JSON.stringify(raw('B')),bRoster);
  console.log('PASS 82 actual council VM: atomic personnel plan, exact preview, receipt replay after runtime restart and independent account');
+ // Finish the old plan, then reserve multiple source tiers in one barracks.
+ clock=Math.max(clock,...queued.state.jobs.map(j=>j.endsAtMs));const afterPersonnel=await sync('A');
+ const fixture=structuredClone(afterPersonnel.state);fixture.buildings.CASTLE=20;fixture.buildings.BARRACKS_1=20;fixture.resources={wheat:10000000,iron:10000000,gold:10000000};
+ fixture.troops['INFANTRY:1']={available:150,wounded:10};fixture.troops['INFANTRY:3']={available:80,wounded:0};records.set('demoPlayers/practice-council-A',fixture);
+ const upgrade={type:'START_MODERNIZATION',groups:{INFANTRY:{targetTier:7,units:{'INFANTRY:1':60,'INFANTRY:3':40}}},treatment:{'INFANTRY:1':10}};
+ const req98=await request('A',upgrade),frozen98=snapshot(),q98=await call('A','previewGameAction',{expectedRevision:req98.expectedRevision,action:upgrade});
+ assert.deepEqual(q98.personnelPlan.jobs.find(j=>j.kind==='PROMOTE').promotionSources,upgrade.groups.INFANTRY.units);assert.equal(snapshot(),frozen98);
+ const committed98=await call('A','gameAction',req98),job98=committed98.state.jobs.find(j=>j.promotionSources),saved98=snapshot();boot();
+ assert((await call('A','gameAction',req98)).replayed);assert.equal(snapshot(),saved98);
+ const cancel98=await game('A',{type:'CANCEL_JOB',jobId:job98.id});boot();
+ assert.equal(cancel98.state.troops['INFANTRY:1'].available,150);assert.equal(cancel98.state.troops['INFANTRY:3'].available,80);
+ assert.equal((await sync('A')).state.jobs.filter(j=>j.kind==='PROMOTE').length,0);
+ console.log('PASS 98 actual council VM: multiple tier reservations, exact preview and restored source stacks after restart and cancellation');
+
 
 })().catch(e=>{console.error(e);process.exitCode=1;});
