@@ -2285,6 +2285,18 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 lines.add(tr("المدة: ", "Duration: ") + timer(j.getLong("endsAtMs") - j.getLong("startsAtMs")))
                 j.optJSONObject("treatment")?.let{ u->for(k in u.keys())lines.add(troopName(k.substringBefore(':'))+" T"+k.substringAfter(':')+" × "+u.optLong(k))}
             }
+            if(a.optString("type")=="START_MODERNIZATION"){
+                val plan=q.optJSONObject("personnelPlan")
+                if(plan==null){stale=true;status();return@work}
+                for(j in councilArray(plan,"jobs")){
+                    val kind=j.getString("kind");val target=j.getString("target")
+                    lines.add(operationName(kind)+" • "+operationTarget(kind,target)+" × "+j.getLong("amount")+" • "+timer(j.getLong("endsAtMs")-j.getLong("startsAtMs")))
+                    val manifest=j.optJSONObject("promotionSources")?:j.optJSONObject("treatment")
+                    if(manifest!=null)for(key in manifest.keys())lines.add(troopName(key.substringBefore(':'))+" T"+key.substringAfter(':')+" × "+manifest.getLong(key))
+                }
+                val gain=councilArray(q,"modernizationPreview").sumOf{it.getLong("powerGain")}
+                if(gain>0L)lines.add(tr("القوة المكتسبة عند اكتمال الترقيات","Power gained on promotion completion")+" +"+gain)
+            }
             if(a.optString("type") in setOf("ASSIGN_WEAPON","EQUIP_WEAPON","EQUIP_HERO","HERO_XP","STAR_HERO","HERO_SKILL","REFINE_WEAPON")) {
                 val old=snapshot?.derived?.optJSONObject("modifiers")?.optJSONObject("totals")
                 val next=q.optJSONObject("projected")?.optJSONObject("modifiers")?.optJSONObject("totals")
@@ -2591,10 +2603,50 @@ class OfflineStrategyActivity : AppCompatActivity() {
             val n=edit.text.toString().toIntOrNull();if(n!=null&&n in 0..max)quote(action("SET_FORMATION_UNIT","slot" to slot,"troop" to troop,"tier" to tier,"amount" to n),tr("حفظ التشكيل", "Save formation")) else Toast.makeText(this,tr("عدد غير صالح", "Invalid amount"),Toast.LENGTH_SHORT).show()
         } })
     }
+    private fun showModernization() {
+        val snap=snapshot?:return
+        val m=snap.derived.optJSONObject("modernization")?:return
+        val entries=mutableListOf<Pair<String,()->Unit>>()
+        val ready=m.getJSONObject("readiness")
+        if(ready.getLong("totalWork")>0)entries.add((tr("خطة الجاهزية المتكاملة","Combined readiness plan")+"\n"+tr("علاج","Heal")+" "+ready.getLong("treatCount")+" • "+tr("ترقية","Promote")+" "+ready.getLong("promoteCount")+" • "+tr("تدريب","Train")+" "+ready.getLong("trainCount")) to {
+            quote(action("START_MODERNIZATION","groups" to ready.getJSONObject("groups"),"training" to ready.getJSONObject("training"),"treatment" to ready.getJSONObject("treatment")),tr("خطة الجاهزية","Readiness plan")){showModernization()}
+        })
+        val all=m.getJSONObject("combined")
+        if(all.getLong("count")>0)entries.add((tr("ترقية جميع الثكنات","Promote across barracks")+" • "+all.getLong("count")+" • "+tr("قوة","Power")+" +"+all.getLong("powerGain")) to {
+            quote(action("START_MODERNIZATION","groups" to all.getJSONObject("groups")),tr("ترقية جماعية","Grouped promotion")){showModernization()}
+        })
+        for(r in councilArray(m,"rows")){
+            val troop=r.getString("troop");val tier=r.getInt("targetTier");val building=r.getString("building")
+            val stats=r.getJSONObject("stats")
+            val title=troopName(troop)+" T"+tier+" • ATK "+stats.getInt("attack")+" • DEF "+stats.getInt("defense")+" • HP "+stats.getInt("health")
+            val proposal=r.optJSONObject("proposal")
+            val opts=mutableListOf<Pair<String,()->Unit>>()
+            val train=r.getJSONObject("training").getInt("available")
+            if(train>0)opts.add(tr("تدريب أعلى درجة","Train highest tier")+" T"+tier+" • "+train to {quantity("TRAIN",troop,tier,train)})
+            if(proposal!=null)opts.add(tr("ترقية الدرجات القديمة","Promote old tiers")+" • "+r.getJSONObject("quote").getLong("count") to {
+                quote(action("START_MODERNIZATION","groups" to JSONObject().put(troop,proposal)),title){showModernization()}
+            })
+            r.optJSONObject("development")?.optJSONObject("normal")?.let{route->
+                val steps=councilArray(route,"steps")
+                if(steps.isNotEmpty()){
+                    val first=steps.first()
+                    opts.add(tr("الخطوة التالية لفتح الدرجة","Next step to unlock tier")+" • "+councilName(first.getString("building"))+" "+first.getInt("level") to {showCouncilBuilding(first.getString("building")){showModernization()}})
+                }
+            }
+            opts.add(tr("تطوير الثكنة","Upgrade barracks") to {showCouncilBuilding(building){showModernization()}})
+            entries.add(title to {
+                val target=r.optJSONObject("nextTier")
+                val info=if(target!=null)tr("فتح الدرجة التالية","Next tier")+" T"+target.getInt("tier")+" • "+tierRequirement(target)else tr("أعلى درجة مفتوحة","Highest tier unlocked")
+                royalChoices(title,opts,R.drawable.btt_art_camp,info+"\n"+tr("درجات قديمة متاحة","Available lower tiers")+" "+r.getLong("totalAvailable")+" • "+tr("بانتظار العلاج","Awaiting treatment")+" "+r.getLong("totalWounded"))
+            })
+        }
+        royalChoices(tr("تجهيز الجيش","Army readiness"),entries,R.drawable.btt_art_camp,tr("تعتمد جميع الأوامر معًا بعد معاينة التكلفة والموعد. لا ترقية للوحدات المحجوزة أو المصابة.","All orders commit together after cost and deadline preview. Reserved or wounded units cannot be promoted."),backTo={showCamp()})
+    }
     private fun showCamp() {
         val snap = requireNotNull(snapshot); val s = snap.state; val camp = snap.derived.getJSONObject("camp")
         val level = s.getJSONObject("buildings").getInt("ROYAL_CAMP")
         val entries = mutableListOf<Pair<String, () -> Unit>>()
+        if(snap.derived.optJSONObject("modernization")!=null)entries.add(tr("خطة الجاهزية العسكرية","Army readiness plan") to {showModernization()})
         val j = jobs().firstOrNull { it.getString("target") == "ROYAL_CAMP" }
         if (cityRoute != null) {
             entries.add(tr("ديوان العمليات الموحد","Unified operation desk") to {showCityAgenda(2)})
