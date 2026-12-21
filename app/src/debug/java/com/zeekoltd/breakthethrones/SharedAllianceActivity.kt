@@ -2209,6 +2209,15 @@ class SharedAllianceActivity : AppCompatActivity() {
         line(c,t("السعة","Ward capacity")+" "+capacity+" • "+t("داخل السعة","Admitted")+" "+h.optLong("admitted")+" • "+t("قيد العلاج","In treatment")+" "+h.optLong("healing"))
         meter(c,h.optLong("admitted")+h.optLong("healing"),capacity)
         line(c,t("بانتظار العلاج","Waiting")+" "+h.optLong("overflow")+" • "+t("في طريق العودة","Returning for treatment")+" "+h.optLong("incoming"))
+        h.optJSONObject("palaceArrival")?.let{arrival->
+            line(c,t("دفعة علاج فيلق القصر","Incoming palace treatment")+" • "+arrival.optLong("count"),true)
+            line(c,t("موعد الوصول","Arrival")+" • "+utc(arrival.optLong("returnAtMs")))
+            line(c,treatmentLines(arrival.optJSONObject("units")))
+            arrival.optJSONObject("cost")?.let{line(c,t("مؤونة العلاج الأساسية","Base treatment supplies")+" • "+amounts(it))}
+            line(c,t("إجمالي وقت العلاج الأساسي (قبل الخصائص)","Total base treatment time (before modifiers)")+" • "+duration(arrival.optLong("durationMs")))
+        }
+        if(h.optLong("incoming")>0&&h.optLong("overflowIfArrivedNow")>0)
+            line(c,t("انتظار متوقع وفق السعة الحالية إن وصلت جميع القوات الآن","Expected overflow if all incoming troops arrived now")+" • "+h.optLong("overflowIfArrivedNow"))
         if(h.optLong("overflow")>0) line(c,t("لا تفقد القوات الزائدة؛ تنتظر دور العلاج.","Overflow units are retained until treatment."))
         for(q in objects(h,"options")) {
             val policy=q.optString("priority");val n=q.optInt("max")
@@ -3298,6 +3307,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 val end=if (r.isNull("returnAtMs")) r.getLong("arriveAtMs") else r.getLong("returnAtMs")
                 "\n"+t("الموعد المعتمد","Authoritative deadline")+" • "+utc(end)+"\n"+t("تبقى القوات ملكًا لمرسلها حتى العودة. لا تُسترد مؤونة التعزيز.","Troops remain their sender's property until return. Supplies are not refunded.")
             } ?: ""
+            val recoveryDetail=(field?.optJSONObject("recovery")?:field?.optJSONObject("quote")?.optJSONObject("recovery"))?.let{"\n"+palaceRecoveryText(it)}?:""
             val recallDetail=if(action.optString("type")=="RECALL_PALACE_CORPS")field?.optJSONObject("recall")?.let{r->
                 "\n"+t("موعد العودة الجديد","New return time")+" • "+utc(r.getLong("returnAtMs"))+
                     "\n"+t("تنتهي مشاركتك الآن، وتُحفظ السيطرة السابقة لتحالفك. لا مكافأة أو استرداد مؤونة أو إعادة تسجيل هذا الأسبوع.","Your participation ends now; prior alliance control is preserved. No reward, supply refund or re-enrollment this week.")
@@ -3367,7 +3377,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }+"\n"+t("المعسكر بعد الحجز","Camp after reservation")+" "+(after.getLong("occupied")+after.getLong("reserved"))+"/"+after.getLong("capacity")+
                     "\n"+t("ستبدأ العمليات معًا؛ لكل عملية موعد إتمام مستقل.","All orders start together, each with its own deadline.")
             }else ""
-            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + palaceDetail + territoryDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
+            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + palaceDetail + territoryDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + recoveryDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
                 if (g.snapshot()?.revision != quotedRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
                 g.execute(JSONObject(actionJson))
             } }
@@ -3484,7 +3494,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             line(c,t("موضوع: ","Subject: ")+subject)
             if(!entry.isNull("x")&&!entry.isNull("y"))line(c,coordinateText(entry.optInt("x"),entry.optInt("y")))
             if(!entry.isNull("units"))line(c,t("القوات: ","Units: ")+entry.getLong("units"))
-            if(!entry.isNull("wounded"))line(c,t("المصابون: ","Wounded: ")+entry.getLong("wounded"))
+            if(!entry.isNull("wounded"))line(c,(if(category=="PALACE")t("وحدات للعلاج: ","Units for treatment: ")else t("المصابون: ","Wounded: "))+entry.getLong("wounded"))
             if(dossier!=null)reportNavigation(c,dossier,true)
             if(category=="PALACE"){
                 val week=target.toLongOrNull()
@@ -4994,6 +5004,28 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
         }
     }
+    private fun palaceRecoveryText(plan:JSONObject):String {
+        val phase=when(plan.optString("phase")){
+            "FORECAST"->t("توقع عند انتهاء الجولة","Forecast at round cutoff")
+            "CONFIRMED"->t("معتمد عند العودة","Confirmed for return")
+            else->t("كشف العودة","Return statement")
+        }
+        return phase+" • "+t("جاهزون","Ready")+" "+plan.optLong("ready")+" / "+t("للعلاج","For treatment")+" "+plan.optLong("wounded")+
+            "\n"+t("مدة البقاء المحتسبة","Counted time at site")+" • "+duration(plan.optLong("presenceMs"))+
+            "\n"+t("موعد تسوية القوات","Troop settlement time")+" • "+utc(plan.optLong("returnAtMs"))
+    }
+    private fun palaceRecoveryCard(parent:LinearLayout,plan:JSONObject,details:Boolean) {
+        line(parent,palaceRecoveryText(plan),true)
+        if(plan.optLong("total")>0)meter(parent,plan.optLong("wounded"),plan.optLong("total"))
+        if(details&&plan.optLong("wounded")>0){
+            val tiers=treatmentLines(plan.optJSONObject("woundedUnits"))
+            if(tiers.isNotBlank())line(parent,tiers)
+            val ready=treatmentLines(plan.optJSONObject("readyUnits"))
+            if(ready.isNotBlank())line(parent,t("الوحدات الجاهزة","Ready units")+"\n"+ready)
+        }
+        if(details&&plan.optString("phase")!="FORECAST"&&plan.optLong("wounded")>0)
+            button(parent,t("فتح دار الشفاء","Open hospital")){tab=4;workSection=3;armySection=0;refresh()}
+    }
     private fun palaceSiegeReportCard(report:JSONObject,archive:Boolean=false) {
         val status=report.getString("status")
         val week=report.getLong("weekId")
@@ -5035,6 +5067,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             if(!p.isNull("arrivedAtMs"))line(c,t("الوصول الفعلي","Actual arrival")+" • "+utc(p.getLong("arrivedAtMs")))
             if(!p.isNull("leftAtMs"))line(c,t("انتهاء المشاركة","Participation ended")+" • "+utc(p.getLong("leftAtMs")))
         }
+        report.optJSONObject("recovery")?.let{plan->palaceRecoveryCard(c,plan,true)}
         report.optJSONObject("standing")?.let { r ->
             line(c,t("مدة سيطرة التحالف","Alliance control time")+" "+duration(r.getLong("controlMs"))+" • "+t("الفيالق الباقية بالموقع","Corps present at cutoff")+" "+r.getInt("arrived"))
         }
@@ -5059,6 +5092,9 @@ class SharedAllianceActivity : AppCompatActivity() {
         val rules=s.getJSONObject("rules")
         line(c,t("يتولى الحكم صاحب أطول مدة سيطرة بين التحالفات المؤهلة عند إغلاق الجولة، بشرط تأهل تحالفين على الأقل.","The longest control among qualified alliances at cutoff earns the throne if at least two qualify."))
         line(c,t("القلعة","Castle")+" "+rules.getInt("castle")+" • "+t("أقل جنود","Minimum troops")+" "+rules.getInt("minUnits")+" • "+t("الفيالق المطلوبة لكل تحالف","Corps per alliance")+" "+rules.getInt("minMembers")+"–"+rules.getInt("teamLimit"))
+        rules.optJSONObject("recovery")?.let{
+            line(c,t("المشاركات الجديدة: علاج 1% لكل 15 دقيقة في الموقع، حتى 12%. لا تُفقد أي وحدة نهائيًا؛ يُحفظ نظام الجولات الأقدم.","New rounds: 1% treatment per 15 minutes at the site, up to 12%. No permanent unit loss; older rounds keep their rules."))
+        }
         val board=s.getJSONObject("board")
         line(c,t("المسيطر الحالي","Current holder")+" • "+if(board.isNull("holder"))t("لا أحد","None")else board.getString("holder"),true)
         if(phase=="CLOSED")line(c,if(board.isNull("winner"))t("لا نتيجة عسكرية مؤهلة؛ يبقى معيار الإنجازات.","No qualified military result; achievement rules apply.")else t("التحالف الفائز","Winning alliance")+" • "+board.getString("winner"),true)
@@ -5128,6 +5164,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 line(army,t("الهجوم","Attack")+" "+o.getLong("attack")+" • "+t("الدفاع","Defense")+" "+o.getLong("defense"))
                 line(army,amounts(o.getJSONObject("cost")))
                 if(o.getLong("travelMs")>0)line(army,t("زمن المسير","Travel time")+" "+duration(o.getLong("travelMs")))
+                if(o.optBoolean("eligible"))o.optJSONObject("recovery")?.let{palaceRecoveryCard(army,it,false)}
                 if(!o.getBoolean("eligible"))line(army,(o.getJSONArray("blockers").let{a->(0 until a.length()).map{a.getString(it)}}).joinToString(" • "){reason->when(reason){
                     "PALACE_SIEGE_MEMBERSHIP_REQUIRED"->t("يلزم الانضمام للتحالف والعالم","Alliance and world required")
                     "PALACE_SIEGE_CASTLE_REQUIRED"->t("يلزم تطوير القلعة","Upgrade castle")
