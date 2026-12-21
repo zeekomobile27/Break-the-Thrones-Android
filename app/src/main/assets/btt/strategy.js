@@ -3514,10 +3514,16 @@ exports.residenceId = residenceId;
 exports.residence = residence;
 exports.checkResidence = checkResidence;
 exports.chooseKingdom = chooseKingdom;
+exports.activeMobilityWork = activeMobilityWork;
+exports.freeTransferStatus = freeTransferStatus;
+exports.regionalPending = regionalPending;
 exports.moveBlockers = moveBlockers;
 exports.transferResidence = transferResidence;
 exports.detachRegional = detachRegional;
 exports.kingdomCatalog = kingdomCatalog;
+exports.mobilityEffects = mobilityEffects;
+exports.checkedMobilityReceipt = checkedMobilityReceipt;
+exports.mobilityCandidates = mobilityCandidates;
 exports.KINGDOMS = [{ id: 'demo-realm-1', number: 1, capacity: 500 }, { id: 'demo-realm-2', number: 2, capacity: 500 }, { id: 'demo-realm-3', number: 3, capacity: 500 }];
 exports.FIRST_KINGDOM = exports.KINGDOMS[0].id;
 exports.MAX_KINGDOMS = 32;
@@ -3551,14 +3557,42 @@ function chooseKingdom(counts) {
     }
     return fail('CAPACITY');
 }
+function activeMobilityWork(s) {
+    const rows = [];
+    const group = (kind, ends) => { if (ends.length)
+        rows.push({ kind, count: ends.length, untilMs: ends.includes(null) ? null : Math.max(...ends) }); };
+    for (const kind of new Set(s.jobs.map(j => j.kind)))
+        group('JOB_' + kind, s.jobs.filter(j => j.kind === kind).map(j => j.endsAtMs));
+    group('CITY_MARCH', [...(s.cityMarch ? [s.cityMarch] : []), ...(s.extraCityMarches ?? [])].map(d => d.returnAtMs));
+    group('GARRISON', s.standingGarrison ? [null] : []);
+    group('SUPPORT_OUT', s.supportDuty ? [s.supportDuty.returnAtMs] : []);
+    group('SUPPORT_IN', (s.incomingSupports ?? []).map(() => null));
+    group('RALLY', s.rallyDuty ? [s.rallyDuty.returnAtMs] : []);
+    group('LAND', s.landDuty ? [s.landDuty.endsAtMs] : []);
+    group('PALACE', s.palaceDuty ? [s.palaceDuty.returnAtMs] : []);
+    group('WILDLIFE', s.wildlife?.active ? [s.wildlife.active.expiresAtMs] : []);
+    group('FRONTIER', s.frontier?.active ? [s.frontier.active.endsAtMs] : []);
+    group('TRIAL', s.trials?.active ? [s.trials.active.endsAtMs] : []);
+    group('CARAVAN', [...(s.expedition ? [s.expedition] : []), ...(s.extraExpeditions ?? [])].map(d => d.endsAtMs));
+    return rows;
+}
+function freeTransferStatus(s, now) {
+    return residence(s, now).freeUsed ? 'USED' : s.buildings.CASTLE <= exports.FREE_TRANSFER_LEVEL ? 'AVAILABLE' : 'EXPIRED';
+}
+function regionalPending(s) {
+    return { frontier: Object.values(s.frontier?.regions ?? {}).reduce((n, r) => n + r.earned.filter(e => !e.claimed).length, 0),
+        province: Object.values(s.province?.entries ?? {}).filter(e => e.claimedAtMs === null).length,
+        occasions: Object.entries(s.activities?.occasions?.earned ?? {}).reduce((n, [k, v]) => n + Math.max(0, v - (s.activities?.occasions?.claimed[k] ?? 0)), 0),
+        exchange: s.exchange?.open.length ?? 0 };
+}
 function moveBlockers(s, member, palaceEnrolled, now, kind) {
     const r = residence(s, now), out = [];
     if (!s.home)
         out.push('JOIN_WORLD_REQUIRED');
-    if (s.jobs.length || s.standingGarrison || s.supportDuty || s.incomingSupports?.length || s.rallyDuty || s.cityMarch || s.landDuty || s.palaceDuty || s.wildlife?.active || s.frontier?.active || s.trials?.active || (s.extraExpeditions?.length ?? 0) || s.expedition)
+    if (activeMobilityWork(s).length)
         out.push('KINGDOM_ACTIVE_WORK');
     if (kind === 'TRANSFER') {
-        if (s.buildings.CASTLE !== exports.FREE_TRANSFER_LEVEL || r.freeUsed)
+        if (s.buildings.CASTLE > exports.FREE_TRANSFER_LEVEL || r.freeUsed)
             out.push('KINGDOM_FREE_TRANSFER_UNAVAILABLE');
         if (member)
             out.push('KINGDOM_ALLIANCE_MEMBER');
@@ -3566,7 +3600,8 @@ function moveBlockers(s, member, palaceEnrolled, now, kind) {
             out.push('KINGDOM_PALACE_ENROLLED');
         if (s.exchange?.open.length)
             out.push('KINGDOM_ESCROW_OPEN');
-        if (Object.values(s.frontier?.regions ?? {}).some(r => r.earned.some(e => !e.claimed)) || Object.values(s.province?.entries ?? {}).some(e => e.claimedAtMs === null) || Object.entries(s.activities?.occasions?.earned ?? {}).some(([k, v]) => v > (s.activities?.occasions?.claimed[k] ?? 0)))
+        const pending = regionalPending(s);
+        if (pending.frontier || pending.province || pending.occasions)
             out.push('KINGDOM_UNCLAIMED_REWARDS');
     }
     else if (r.lastRelocateAtMs !== null && now < r.lastRelocateAtMs + exports.RELOCATION_COOLDOWN)
@@ -3577,7 +3612,7 @@ function transferResidence(s, to, now) {
     const prior = residence(s, now);
     if (prior.id === to || !(0, exports.validKingdom)(to))
         return fail('DESTINATION');
-    if (s.buildings.CASTLE !== exports.FREE_TRANSFER_LEVEL || prior.freeUsed)
+    if (s.buildings.CASTLE > exports.FREE_TRANSFER_LEVEL || prior.freeUsed)
         return fail('FREE_TRANSFER_UNAVAILABLE');
     return { ...prior, id: to, freeUsed: true, lastTransferAtMs: now, lastRelocateAtMs: null };
 }
@@ -3599,7 +3634,28 @@ function detachRegional(s) {
     delete s.lastExpedition;
     return { ...bound, ...journeys };
 }
-function kingdomCatalog() { return { kingdoms: exports.KINGDOMS, regionsPerKingdom: 16, freeTransferCastle: exports.FREE_TRANSFER_LEVEL, freeTransferUses: 1, relocationCooldownMs: exports.RELOCATION_COOLDOWN, paidTransferEnabled: false }; }
+function kingdomCatalog() { return { kingdoms: exports.KINGDOMS, regionsPerKingdom: 16, freeTransferCastle: exports.FREE_TRANSFER_LEVEL, freeTransferMinCastle: 1, freeTransferUses: 1, relocationCooldownMs: exports.RELOCATION_COOLDOWN, paidTransferEnabled: false }; }
+// Counts are an explanation of the actual archive, not a new inventory transfer.
+function mobilityEffects(s) {
+    const regional = detachRegional(structuredClone(s));
+    return { retained: ['CITY', 'RESOURCES', 'TROOPS', 'HEROES', 'EQUIPMENT', 'RESEARCH', 'INVENTORY', 'SKINS'],
+        archived: Object.keys(regional).sort(), availableTroops: Object.values(s.troops).reduce((n, t) => n + t.available, 0),
+        woundedTroops: Object.values(s.troops).reduce((n, t) => n + t.wounded, 0), resources: { ...s.resources } };
+}
+function checkedMobilityReceipt(raw, kind, s, now) {
+    if (raw === undefined)
+        return null;
+    const r = raw, point = (p) => p && Object.keys(p).length === 3 && (0, exports.validKingdom)(p.realm) && int(p.x) && p.x < 1000 && int(p.y) && p.y < 1000;
+    const k = residence(s, now), at = kind === 'TRANSFER' ? k.lastTransferAtMs : k.lastRelocateAtMs;
+    if (!r || Object.keys(r).length !== 5 || r.kind !== kind || !point(r.from) || !point(r.to) || !int(r.atMs) || r.atMs !== at || r.atMs > now || !int(r.revision) || r.revision > s.revision || r.to.realm !== k.id || (kind === 'TRANSFER' ? r.from.realm === r.to.realm : r.from.realm !== r.to.realm || r.from.x === r.to.x && r.from.y === r.to.y))
+        return fail('RECEIPT_INTEGRITY');
+    return r;
+}
+// At most sixteen distinct probes. No random sampling, no disclosure of residents.
+function mobilityCandidates(x, y) {
+    const dirs = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]];
+    return [8, 16].flatMap(d => dirs.map(([dx, dy]) => ({ x: x + d * dx, y: y + d * dy, distance: d }))).filter(p => p.x >= 0 && p.x < 1000 && p.y >= 0 && p.y < 1000);
+}
 
 },
 "./wildlifeMap":function(module,exports,require){
