@@ -27,31 +27,26 @@ with tempfile.TemporaryDirectory(prefix="btt-sign-test-") as d:
     assert len(fingerprint) == 64 and key.stat().st_mode & 0o077 == 0
     run("create-preview-signing.sh", [created], stdin=pw+"\n", ok=False)
     assert key.read_bytes() == owner_bytes
+    # Temporary test fixture only. Never generates or replaces any real project key.
     env = dict(os.environ, RUNNER_TEMP=str(temp), GITHUB_ENV=str(temp/"github.env"),
-               BTT_PREVIEW_KEYSTORE_BASE64=(created/"btt-preview.base64").read_text(),
-               BTT_PREVIEW_KEYSTORE_PASSWORD=pw, BTT_PREVIEW_KEY_ALIAS="btt-preview",
-               BTT_PREVIEW_KEY_PASSWORD=pw, BTT_PREVIEW_CERT_SHA256=fingerprint)
+               BTT_SIGNING_SOURCE="existing_owner",
+               KEYSTORE_BASE64=(created/"btt-preview.base64").read_text(),
+               KEYSTORE_PASSWORD=pw, KEY_ALIAS="btt-preview", KEY_PASSWORD=pw,
+               BTT_PRODUCTION_CERT_SHA256=fingerprint)
     for _ in range(2):
         proc = run("prepare-preview-signing.sh", env=env)
         assert fingerprint in proc.stdout and pw not in proc.stdout
         assert (temp/"btt-preview-signing.keystore").read_bytes() == owner_bytes
     assert "BTT_EXPECTED_PREVIEW_CERT="+fingerprint in (temp/"github.env").read_text()
-    wrong = dict(env, BTT_PREVIEW_CERT_SHA256="0"*64)
-    run("prepare-preview-signing.sh", env=wrong, ok=False)
-    run("prepare-preview-signing.sh", env=dict(env, BTT_PREVIEW_CERT_SHA256=""), ok=False)
-    run("prepare-preview-signing.sh", env=dict(env, BTT_PREVIEW_KEYSTORE_BASE64=""), ok=False)
-    run("prepare-preview-signing.sh", env=dict(env, BTT_PREVIEW_KEY_ALIAS="missing"), ok=False)
-    assert key.read_bytes() == owner_bytes
-    owner_env=dict(env,BTT_SIGNING_SOURCE="existing_owner",KEYSTORE_BASE64=env["BTT_PREVIEW_KEYSTORE_BASE64"],KEYSTORE_PASSWORD=pw,KEY_ALIAS="btt-preview",KEY_PASSWORD=pw,BTT_PRODUCTION_CERT_SHA256="")
-    # No duplicate preview secret or public variable needed in explicitly selected owner mode.
-    owner_env={k:v for k,v in owner_env.items() if not k.startswith("BTT_PREVIEW_")}
-    run("prepare-preview-signing.sh",env=owner_env)
-    assert (temp/"btt-preview-signing.keystore").read_bytes()==owner_bytes
     assert "BTT_PREVIEW_SIGNING_SOURCE=existing_owner" in (temp/"github.env").read_text()
-    run("prepare-preview-signing.sh",env=dict(owner_env,BTT_PRODUCTION_CERT_SHA256="0"*64),ok=False)
-    run("prepare-preview-signing.sh",env=dict(owner_env,KEYSTORE_BASE64="",BTT_PREVIEW_KEYSTORE_BASE64=env["BTT_PREVIEW_KEYSTORE_BASE64"]),ok=False)
-    print("PASS 95 existing owner secrets: real encrypted key without duplicate secrets, optional pin, no automatic fallback")
-    print("PASS 94 stable signing: real PKCS12, identical fingerprint across runs, refuses replacement, missing secret, wrong alias and wrong pin")
+    run("prepare-preview-signing.sh", env=dict(env, BTT_PRODUCTION_CERT_SHA256=""), ok=True)
+    for override in [{"BTT_PRODUCTION_CERT_SHA256":"0"*64}, {"KEYSTORE_BASE64":""},
+                     {"KEYSTORE_PASSWORD":""}, {"KEY_ALIAS":"missing"}, {"KEY_PASSWORD":""},
+                     {"BTT_SIGNING_SOURCE":"dedicated_preview"},
+                     {"KEYSTORE_BASE64":"", "BTT_PREVIEW_KEYSTORE_BASE64":env["KEYSTORE_BASE64"]}]:
+        run("prepare-preview-signing.sh", env=dict(env, **override), ok=False)
+    assert key.read_bytes() == owner_bytes
+    print("PASS 105 owner-only signing: same encrypted fixture across runs; optional pin; no fallback or additional secrets")
 
     # Test inspector parsing and rejection on synthetic tool output; SDK/apksigner not required.
     tools = temp/"sdk/build-tools/36.0.0"; tools.mkdir(parents=True)
@@ -83,19 +78,47 @@ echo "Signer #1 certificate SHA-256 digest: $MOCK_CERT"
         assert not meta.exists()
     run("verify-apk-update.sh", [*args,"sealed"], e)
     run("verify-apk-update.sh", [*args,"sealed"],dict(e,MOCK_DEBUG="1"),ok=False)
+    assert not meta.exists()
+    run("verify-apk-update.sh", [fake,pkg,94,"",meta,"sealed"],e,ok=False)
+    assert not meta.exists()
     print("PASS 95 sealed APK gate rejects debuggable package")
     print("PASS 94 APK identity gate (tool-output fixtures): matching package, code and cert; rejects wrong package, downgrade, wrong signer, multiple signers and bad signature")
 
-# Check both distributable preview pipelines rely on persistent key and guard artifact.
-for workflow in ["android-offline-preview.yml","android-offline-council.yml"]:
+# The runner and the regression suite read the actual Gradle version, not a release-specific literal.
+reader = SCRIPTS/"read-preview-version.py"
+def version_check(path=None, ok=True):
+    args = [os.sys.executable, str(reader)]
+    if path is not None:
+        args += ["--gradle", str(path)]
+    result = subprocess.run(args, cwd=ROOT, text=True, capture_output=True)
+    assert (result.returncode == 0) == ok, (result.stdout, result.stderr)
+    return int(result.stdout) if ok else None
+
+version = version_check()
+gradle = (ROOT/"app/build.gradle.kts").read_text()
+with tempfile.TemporaryDirectory(prefix="btt-version-fixture-") as d:
+    fixture = pathlib.Path(d)/"build.gradle.kts"
+    declaration = f"val bttMinimumVersionCode = {version}"
+    for number, succeeds in [(104, False), (version+1, True), (2100000001, False)]:
+        fixture.write_text(gradle.replace(declaration, f"val bttMinimumVersionCode = {number}"))
+        assert version_check(fixture, succeeds) == (number if succeeds else None)
+    for malformed in [gradle.replace(declaration, "// "+declaration),
+                      gradle+"\n"+declaration, gradle.replace("0.5.$bttMinimumVersionCode", "0.5.104"),
+                      gradle.replace("versionCode = bttVersionCode", "versionCode = 96")]:
+        fixture.write_text(malformed)
+        version_check(fixture, False)
+for workflow in ["android-offline-preview.yml", "android-offline-council.yml"]:
     source=(ROOT/".github/workflows"/workflow).read_text()
     assert "prepare-preview-signing.sh" in source and "-PbttStablePreviewSigning=true" in source
-    assert "verify-apk-update.sh" in source and "update-identity.txt" in source
+    assert "verify-apk-update.sh" in source and "update-identity.txt sealed" in source
     assert source.index("Verify update identity") < source.index("uses: actions/upload-artifact")
-    assert "BTT_PREVIEW_KEYSTORE_BASE64" in source and "btt-preview-signing.keystore" in source
-assert "bttMinimumVersionCode = 104" in (ROOT/"app/build.gradle.kts").read_text()
-print("PASS 94 distributed preview pipelines: stable key, monotonic code, verified identity and runner key cleanup")
-
-offline=(ROOT/".github/workflows/android-offline-preview.yml").read_text()
-assert "default: existing_owner" in offline and "-PbttSealedPreview=true" in offline and "update-identity.txt sealed" in offline
-assert "if (bttSealedPreview) isDebuggable = false" in (ROOT/"app/build.gradle.kts").read_text()
+    assert "read-preview-version.py" in source and '"$BTT_EXPECTED_VERSION_CODE"' in source
+    assert "-PbttSealedPreview=true" in source and "btt-preview-signing.keystore" in source
+    assert "dedicated_preview" not in source and "secrets.BTT_PREVIEW_" not in source
+    for secret in ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"):
+        assert "secrets."+secret in source
+    assert "android-emulator-runner" not in source
+assert "if (bttSealedPreview) isDebuggable = false" in gradle
+backend=(ROOT/".github/workflows/backend-local.yml").read_text()
+assert backend.index("read-preview-version.py") < backend.index("npm install")
+print(f"PASS 105 version contract: Gradle {version}, future version accepted, stale and inconsistent versions rejected, same owner key in both sealed APK pipelines")

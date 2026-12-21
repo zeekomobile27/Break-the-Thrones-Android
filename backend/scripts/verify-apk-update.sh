@@ -2,6 +2,8 @@
 # Verify actual APK, not a guessed build configuration. Report only public metadata.
 set -euo pipefail
 apk="${1:?APK path}"; expected_package="${2:?package}"; min_code="${3:?minimum version code}"; expected_cert="${4:-}"; report="${5:?report path}"
+rm -f -- "$report"
+[[ $min_code =~ ^[1-9][0-9]*$ && $min_code -le 2100000000 ]] || { echo "Invalid required APK version" >&2; exit 1; }
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 tools="$sdk/build-tools/36.0.0"
 test -s "$apk"
@@ -15,6 +17,9 @@ cert=$(printf '%s\n' "$signatures" | sed -n 's/^Signer #1 certificate SHA-256 di
 count=$(printf '%s\n' "$signatures" | grep -c '^Signer #[0-9][0-9]* certificate SHA-256 digest:')
 pin=$(printf '%s' "$expected_cert" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
 [[ $pkg == "$expected_package" && $code =~ ^[0-9]+$ && $code -ge $min_code && $count == 1 && $cert =~ ^[0-9a-f]{64}$ ]] || { echo '::error::APK package, version or signer validation failed.' >&2; exit 1; }
+if [[ "${6:-}" == sealed && ! $pin =~ ^[0-9a-f]{64}$ ]]; then
+  echo "::error::Sealed APK must have an expected owner certificate." >&2; exit 1
+fi
 [[ -z $pin || $pin == "$cert" ]] || { echo '::error::APK signer does not match expected certificate. Do not install this as an update.' >&2; exit 1; }
 debuggable=false
 if grep -q '^application-debuggable' <<< "$badging"; then debuggable=true; fi
