@@ -54,7 +54,7 @@ val previewKeyPassword = System.getenv("BTT_PREVIEW_KEY_PASSWORD")
 val bttSealedPreview = providers.gradleProperty("bttSealedPreview").orNull == "true"
 require(!bttSealedPreview || bttOfflinePreview && bttStablePreviewSigning) { "Sealed preview requires offline mode and stable signing" }
 require(System.getenv("BTT_PREVIEW_SIGNING_SOURCE") != "existing_owner" || bttSealedPreview) { "Owner key is permitted only for sealed offline preview" }
-val bttMinimumVersionCode = 100
+val bttMinimumVersionCode = 101
 val bttVersionOverride = providers.gradleProperty("bttVersionCode").orNull
 val bttVersionCode = bttVersionOverride?.toIntOrNull() ?: bttMinimumVersionCode
 require(bttVersionOverride == null || bttVersionOverride.toIntOrNull() != null) { "Invalid bttVersionCode" }
@@ -94,7 +94,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = bttVersionCode
-        versionName = if (bttOfflinePreview || bttStagePreview) "0.5.100" else "1.0.0"
+        versionName = if (bttOfflinePreview || bttStagePreview) "0.5.101" else "1.0.0"
         testInstrumentationRunner = "com.zeekoltd.breakthethrones.BackendSmokeRunner"
     }
 
