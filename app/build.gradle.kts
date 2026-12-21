@@ -54,7 +54,7 @@ val previewKeyPassword = System.getenv("BTT_PREVIEW_KEY_PASSWORD")
 val bttSealedPreview = providers.gradleProperty("bttSealedPreview").orNull == "true"
 require(!bttSealedPreview || bttOfflinePreview && bttStablePreviewSigning) { "Sealed preview requires offline mode and stable signing" }
 require(System.getenv("BTT_PREVIEW_SIGNING_SOURCE") != "existing_owner" || bttSealedPreview) { "Owner key is permitted only for sealed offline preview" }
-val bttMinimumVersionCode = 106
+val bttMinimumVersionCode = 107
 val bttVersionOverride = providers.gradleProperty("bttVersionCode").orNull
 val bttVersionCode = bttVersionOverride?.toIntOrNull() ?: bttMinimumVersionCode
 require(bttVersionOverride == null || bttVersionOverride.toIntOrNull() != null) { "Invalid bttVersionCode" }
