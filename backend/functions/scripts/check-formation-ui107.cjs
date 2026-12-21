@@ -1,0 +1,21 @@
+// Verify the shared visual/atomic editor contracts. These checks do not compile Android.
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const read=n=>fs.readFileSync(path.resolve(__dirname,'../../..',n),'utf8');
+const main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debug/java/com/zeekoltd/breakthethrones/';
+const city=read(main+'OfflineStrategyActivity.kt'),shared=read(debug+'SharedAllianceActivity.kt'),panel=read(main+'ArmyPreviewPanel.kt'),world=read(main+'WorldSceneView.kt');
+const editor=city.slice(city.indexOf('private fun editFormation(slot:Int)'),city.indexOf('private fun showModernization()'));
+for(const key of ['FormationPlanDraft(f.getInt("capacity"),supply,eligible)','draft.check(hero(),texts())','draft.unitsForSave(hero(),texts())','draft.fillRanks(group.toSet())','snapshot?.revision!=snap.revision','quote(action("SET_FORMATION_PLAN"','preview.showRanks','applyCounts(old)','inputs.values.forEach'])assert(editor.includes(key),key);
+assert(!editor.includes('SET_FORMATION_UNIT')&&!editor.includes('SET_FORMATION_HERO')&&!editor.includes('CLEAR_FORMATION'));
+assert(city.includes('formationUnits(target)!=expected')&&city.includes('target.optInt("hero",-1)!=a.getInt("hero")'));
+assert(shared.includes('draft.unitsForSave(hero(),texts())'));
+assert(shared.includes('ArmyPreviewPanel(this,::soldierName)')&&city.includes('ArmyPreviewPanel(this,::troopName)'));
+for(const key of ['ArmyArt.frame(resources, rank, direction, beat)','WorldHeading.entries[(direction.ordinal + step + 8) % 8]','direction.ordinal > 4','postDelayed(this, 200L)','!isAttachedToWindow','windowVisibility != View.VISIBLE','onDetachedFromWindow()','removeCallbacks(tick)','rank?.takeIf { it.total > 0L }'])assert(panel.includes(key),key);
+assert(world.includes('ArmyArt.frame(resources,ranks,heading,beat)'));
+const workflow=read('.github/workflows/backend-local.yml');
+assert(workflow.includes('npm --prefix functions run demo:kingdoms')&&workflow.includes('npm --prefix functions run demo:caravan-plan'));
+const kingdom=read('backend/functions/scripts/demo-kingdom52.cjs');
+assert(kingdom.includes('assert.equal(s.state.buildings.CASTLE,1)')&&kingdom.includes("assert.equal(now.freeStatus,'USED')"));
+assert(kingdom.includes("assert.equal(quote.kingdomMove.to,dest.id)")&&kingdom.includes("denied('KINGDOM_FREE_TRANSFER_UNAVAILABLE')"));
+assert(read('backend/functions/scripts/check-mobility104.cjs').includes('await exerciseKingdom('));
+assert(read('backend/functions/scripts/check-caravan-plan-api106.cjs').includes('await exerciseCaravan('));
+console.log('PASS 107 Android source contracts: atomic local formation draft, exact committed preview, one shared eight-bearing art panel, lifecycle-bound march motion and emulator scenario wiring (static only)');

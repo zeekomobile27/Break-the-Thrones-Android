@@ -59,4 +59,12 @@ const D=require('../lib/personalDeadlines'),P=require('../lib/caravanPlan'),W=re
  assert(!docs.has(task));assert.deepEqual(docs.get(player('b')),other);
  await worker(W.REALM,10);assert.deepEqual(docs.get(player('a')),done);
  console.log('PASS 106 authenticated callable: read-only quote, 20 identical submissions, one charge, journal and cross-account isolation, independent cancel, concurrent worker returns exactly once without player login');
+ const {exerciseCaravan}=require('./demo-caravan-plan107.cjs');
+ const account=uid=>async(name,data={})=>{
+  try{return await call(uid,name,data);}
+  catch(e){e.status=e.code?.toUpperCase().replaceAll('-','_');throw e;}
+ };
+ await exerciseCaravan(account('emulator-caravan-a'),account('emulator-caravan-b'));
+ console.log('PASS 107 shared new-city caravan integration scenario on actual callable handlers (in-memory transactions): locked capacity, exact quote, private journal and child cancellation');
+
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>Date.now=originalNow);

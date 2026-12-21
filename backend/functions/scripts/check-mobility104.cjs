@@ -79,6 +79,14 @@ const K=require('../lib/kingdoms'),W=require('../lib/worldLand');
  await assert.rejects(game('second',results[0],{...transfer,destination:'demo-realm-3'}),err('KINGDOM_FREE_TRANSFER_UNAVAILABLE'));
  const path=player('second')+'/mobility/TRANSFER',saved=clone(docs.get(path));docs.set(path,{...saved,revision:saved.revision+1000});await assert.rejects(status('second'),err('KINGDOM_RECEIPT_INTEGRITY'));docs.set(path,saved);
  console.log('PASS 104 immediate level-one transfer, twenty identical attempts, exact asset preservation, old relocation cleared, corrupted receipt rejected');
+ // Execute the exact real-emulator scenario against the same production callable handlers.
+ // HTTP/Auth/Firestore rules still require the real emulator; only transport is adapted here.
+ const {exerciseKingdom}=require('./demo-kingdom52.cjs');
+ await exerciseKingdom({call:async(name,data={})=>{
+  try{return await call('emulator-regression-107',name,data);}
+  catch(e){e.status=e.code?.toUpperCase().replaceAll('-','_');throw e;}
+ }});
+ console.log('PASS 107 shared kingdom integration scenario on actual callable handlers (in-memory transactions): free transfer, replay, no second transfer, relocate and receipt preservation');
  await assert.rejects(call(null,'getKingdoms'),e=>e.code==='unauthenticated');
  process.env.FUNCTIONS_EMULATOR='false';await assert.rejects(status('first'),err('DEMO_ONLY'));
  console.log('PASS 104 authenticated account isolation and sealed production gate');
