@@ -28,6 +28,19 @@ class WorldFieldMissionTest {
         assertEquals(home,m.position(back))
     }
 
+    @Test fun palaceBoostsKeepActualPositionAndDoNotShortenOccupation(){
+        val m=WorldFieldMission("palace-boost",FieldMissionKind.PALACE,home,target,1,300,"MIXED",1000,2500,5000,6500,6500,
+            FieldMotion(2000,500000,6000,500000,1000000),ArmyRanks(120,80,100))
+        assertEquals(WorldPoint(105f,205f),m.position(2000))
+        assertEquals(target,m.position(4999))
+        assertEquals(target,m.position(5000))
+        assertEquals(WorldPoint(105f,205f),m.position(6000))
+        assertEquals(home,m.position(6500))
+        assertNull(m.mark(6500))
+        assertThrows(IllegalArgumentException::class.java){m.copy(motion=m.motion!!.copy(turnPpm=750000))}
+        assertThrows(IllegalArgumentException::class.java){m.copy(kind=FieldMissionKind.FRONTIER)}
+    }
+
     @Test fun frontierUsesOnlyAuthoritativeLegs(){
         val m=frontier()
         assertNull(m.mark(start-1))
