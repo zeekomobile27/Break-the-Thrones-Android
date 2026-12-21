@@ -3528,6 +3528,8 @@ class SharedAllianceActivity : AppCompatActivity() {
         val h=card(body,t("خارطة تطوير القلعة","Castle roadmap"),R.drawable.btt_art_governance,
             if(cap)t("اكتملت المستويات العادية","Normal levels complete")else d.getInt("current").toString()+" → "+d.getInt("target"))
         if(cap){line(h,t("تابع تطوير مستويات الحزم في مجلس المملكة.","Continue Hazm development in the kingdom council."));return}
+        if(KingdomMobilityPolicy.expiresOnCastleUpgrade(d.optInt("current"),profile?.state?.optJSONObject("kingdom")?.optBoolean("freeUsed"),true))
+            line(h,t("ترقية القلعة إلى 6 تنهي حق الانتقال المجاني إن لم تستخدمه.","Completing castle level 6 expires any unused free transfer."),true)
         line(h,t("التكلفة المتبقية","Remaining cost")+": "+amounts(d.getJSONObject("remainingCost")))
         line(h,t("الموارد الناقصة","Current shortfall")+": "+amounts(d.getJSONObject("missing")))
         line(h,t("ميداليات مطلوبة / ناقصة","Medals required / missing")+" "+d.getInt("medals")+" / "+d.getInt("missingMedals"))
@@ -3744,7 +3746,13 @@ class SharedAllianceActivity : AppCompatActivity() {
                 (r.optJSONObject("units")?.let{"\n"+treatmentLines(it)}?:"")}
             val gain=objects(q,"modernizationPreview").sumOf{it.getLong("powerGain")}
             val modernizationGain=if(gain>0)"\n"+t("القوة المكتسبة عند اكتمال الترقيات","Power gained when promotions complete")+" +"+gain else ""
-            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + palaceDetail + territoryDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + recoveryDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan + modernizationGain + workPlanDetail + cancelledWork + commandPlanDetail + developmentDetail) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
+            val buildingJob=listOfNotNull(job)+objects(q.optJSONObject("developmentPlan"),"jobs")
+            val expiryWarn=if(KingdomMobilityPolicy.expiresOnCastleUpgrade(
+                profile?.state?.optJSONObject("buildings")?.optInt("CASTLE")?:0,
+                profile?.state?.optJSONObject("kingdom")?.optBoolean("freeUsed"),
+                buildingJob.any{it.optString("kind")=="BUILD"&&it.optString("target")=="CASTLE"}))
+                "\n"+t("عند اكتمال ترقية القلعة إلى 6 تفقد حق النقل المجاني غير المستخدم.","Completing castle level 6 expires your unused free transfer.") else ""
+            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + palaceDetail + territoryDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + recoveryDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan + modernizationGain + workPlanDetail + cancelledWork + commandPlanDetail + developmentDetail + expiryWarn) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
                 if (g.snapshot()?.revision != quotedRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
                 g.execute(JSONObject(actionJson))
             } }
@@ -4925,7 +4933,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private fun moveLabel(reason:String)=when(reason){
         "JOIN_WORLD_REQUIRED" -> t("ادخل خريطة العالم أولاً","Join the world first")
         "KINGDOM_ACTIVE_WORK" -> t("انتظر اكتمال الأعمال والرحلات","Wait for active work and journeys")
-        "KINGDOM_FREE_TRANSFER_UNAVAILABLE" -> t("النقل المجاني متاح مرة واحدة في مستوى 5 فقط","Free transfer is available once at level 5 only")
+        "KINGDOM_FREE_TRANSFER_UNAVAILABLE" -> t("النقل المجاني مرة واحدة من المستوى 1 إلى 5","One free transfer through castle level 5")
         "KINGDOM_ALLIANCE_MEMBER" -> t("غادر التحالف أولاً","Leave your alliance first")
         "KINGDOM_PALACE_ENROLLED" -> t("انتظر إغلاق جولة القصر الحالية","Wait for the palace round to close")
         "KINGDOM_UNCLAIMED_REWARDS" -> t("طالب بالمكافآت والأعمال المستحقة قبل النقل","Claim outstanding regional work and rewards before transfer")
@@ -4937,6 +4945,84 @@ class SharedAllianceActivity : AppCompatActivity() {
         val a=p.optJSONArray(key)?:return emptyList()
         return (0 until a.length()).map{a.getString(it)}
     }
+    private fun mobilityWorkName(kind:String)=when(kind){
+        "CITY_MARCH"->t("فيالق القلاع","City corps")
+        "GARRISON"->t("الحامية الدائمة","Standing garrison")
+        "SUPPORT_OUT"->t("تعزيزات مرسلة","Outgoing support")
+        "SUPPORT_IN"->t("تعزيزات مستقبلة","Incoming support")
+        "RALLY"->t("الحشود","Rallies")
+        "LAND"->t("مهام الأراضي","Territory duties")
+        "PALACE"->t("حملة القصر","Palace campaign")
+        "WILDLIFE"->t("رحلات البرية","Wilderness trips")
+        "FRONTIER","JOB_FRONTIER"->t("مهام الأقاليم","Frontier duties")
+        "TRIAL","JOB_BANNER_TRIAL"->t("تحديات الراية","Banner trials")
+        "CARAVAN","JOB_EXPLORE"->t("قوافل الموارد","Resource caravans")
+        "JOB_BUILD","JOB_HAZM"->t("تطوير المباني","Building upgrades")
+        "JOB_FORTIFICATION","JOB_FORTIFICATION_REPAIR"->t("التحصينات","Fortifications")
+        "JOB_TRAIN"->t("تدريب الجنود","Training")
+        "JOB_PROMOTE"->t("ترقية الجنود","Promotion")
+        "JOB_HEAL","JOB_HEAL_GROUP"->t("العلاج","Treatment")
+        "JOB_HERO","JOB_WEAPON"->t("الأبطال والمعدات","Heroes & equipment")
+        "JOB_RESEARCH","JOB_ACADEMY"->t("الأبحاث","Research")
+        "JOB_HERITAGE"->t("التراث","Heritage")
+        "JOB_LOGISTICS"->t("محطات الإمداد","Supply stations")
+        "JOB_ROYAL_JOURNEY"->t("الرحلات الملكية","Royal journeys")
+        "JOB_CIVIC_DELIVERY"->t("التسليم المدني","Civic delivery")
+        else->t("عمل جارٍ","Active work")
+    }
+    private fun mobilityArchiveName(kind:String)=when(kind){
+        "frontier"->t("مهام الأقاليم","Frontier records")
+        "logistics"->t("محطات الإمداد","Supply routes")
+        "province"->t("التقدم الإقليمي","Province progress")
+        "allianceCharter"->t("مواثيق التحالف","Alliance charters")
+        "occasions"->t("المناسبات","Occasions")
+        "palacePrizes"->t("سجل جوائز القصر","Palace prize history")
+        "expeditionHistory","lastExpedition"->t("سجل القوافل","Caravan history")
+        else->t("سجل إقليمي","Regional record")
+    }
+    private fun mobilityReceipt(c:LinearLayout,r:JSONObject){
+        val from=r.getJSONObject("from");val to=r.getJSONObject("to")
+        line(c,if(r.getString("kind")=="TRANSFER")t("آخر انتقال بين الممالك","Last kingdom transfer")else t("آخر نقل داخلي","Last relocation"),true)
+        line(c,t("من","From")+" "+from.getString("realm").substringAfterLast("-")+" • "+coordinateText(from.getInt("x"),from.getInt("y")))
+        line(c,t("إلى","To")+" "+to.getString("realm").substringAfterLast("-")+" • "+coordinateText(to.getInt("x"),to.getInt("y")))
+        line(c,utc(r.getLong("atMs"))+" • "+t("مراجعة","Revision")+" "+r.getLong("revision"))
+    }
+    private fun mobilityClearance(k:JSONObject){
+        val d=k.optJSONObject("clearance")?:return
+        val c=card(body,t("ديوان جاهزية النقل","Mobility clearance"),R.drawable.btt_art_operations)
+        val rows=objects(d,"work")
+        for(w in rows){
+            line(c,mobilityWorkName(w.getString("kind"))+" × "+w.getInt("count")+
+                if(w.isNull("untilMs"))" • "+t("يلزم إنهاء الالتزام","Resolve commitment")
+                else " • "+utc(w.getLong("untilMs")))
+        }
+        if(rows.isNotEmpty()){
+            line(c,t("المواعيد قد تتغير؛ يلزم اعتماد التسوية قبل النقل.","Deadlines may change; settlement must be confirmed before moving."))
+            val nav=row(c)
+            button(nav,t("طوابير الأعمال","Work queues")){tab=4;workSection=5;operationSection=0;render()}
+            button(nav,t("قيادة الفيالق","Corps command")){tab=4;workSection=3;armySection=8;render()}
+        }
+        val pending=d.optJSONObject("pending")
+        if(pending!=null){
+            for((key,name) in listOf("frontier" to t("مهام إقليمية","Frontier"),"province" to t("حقوق الأقاليم","Provinces"),"occasions" to t("المناسبات","Occasions"),"exchange" to t("عروض المقايضة","Exchange"))){
+                val n=pending.optLong(key)
+                if(n>0L)line(c,name+" • "+n)
+            }
+        }
+        d.optJSONObject("effects")?.let{e->
+            line(c,t("القوات والموارد التي تنتقل","Portable troops and resources"),true)
+            line(c,t("متاح","Available")+" "+e.optLong("availableTroops")+" • "+t("مصاب","Wounded")+" "+e.optLong("woundedTroops"))
+            line(c,amounts(e.optJSONObject("resources")))
+            line(c,t("تحتفظ بالأبنية والأبطال والعتاد والأبحاث والمخزون والزينة.","Buildings, heroes, equipment, research, inventory and skins are retained."))
+            val a=blockers(e,"archived").map{mobilityArchiveName(it)}.distinct()
+            if(a.isNotEmpty())line(c,t("سجلات تبقى في المملكة السابقة","Records archived in the former kingdom")+": "+a.joinToString(" • "))
+        }
+        val receipts=listOfNotNull(d.optJSONObject("transferReceipt"),d.optJSONObject("relocateReceipt"))
+        if(receipts.isNotEmpty()){
+            val history=card(body,t("إيصالات النقل","Mobility receipts"),R.drawable.btt_art_governance)
+            receipts.forEach{mobilityReceipt(history,it)}
+        }
+    }
     private fun kingdomMobilityBoard(){
         val k=kingdoms?:run{button(body,t("تحميل الممالك","Load kingdoms")){refresh()};return}
         val current=k.getString("realm")
@@ -4946,13 +5032,17 @@ class SharedAllianceActivity : AppCompatActivity() {
             "AVAILABLE"->t("حق النقل المجاني متاح الآن","Free transfer is available now")
             "USED"->t("استُخدم حق النقل المجاني","Free transfer used")
             "EXPIRED"->t("انتهى حق النقل المجاني عند تجاوز مستوى 5","Free transfer expired after level 5")
-            else->t("يفتح النقل المجاني عند مستوى القلعة 5","Free transfer unlocks at castle level 5")
+            else->t("يتاح النقل المجاني حتى مستوى القلعة 5","Free transfer is available through level 5")
         })
         val blocked=blockers(k,"transferBlockers");blocked.forEach{line(head,moveLabel(it))}
+        if(k.optString("freeStatus")=="AVAILABLE"&&k.optInt("castle")==5)line(head,t("عند اكتمال ترقية القلعة إلى المستوى 6 ينتهي هذا الحق.","This right expires when castle level 6 completes."),true)
+        mobilityClearance(k)
         for(r in objects(k,"kingdoms")){
             val active=r.getString("id")==current
             val c=card(body,t("المملكة","Kingdom")+" "+r.getInt("number"),R.drawable.btt_art_governance,if(active)t("المملكة الحالية","Current kingdom")else "")
             line(c,t("تقدم المملكة","Kingdom level")+" "+r.getInt("level")+" • "+t("القبول التراكمي","Lifetime admissions")+" "+r.getInt("registered")+"/"+r.getInt("capacity"))
+            val vacant=(r.getInt("capacity")-r.getInt("registered")).coerceAtLeast(0)
+            line(c,if(vacant==0)t("اكتملت سعة القبول","Admission capacity reached")else t("أماكن استقبال متبقية","Remaining admissions")+" "+vacant)
             if(r.optString("origin")=="FOUNDING" && !r.isNull("openedAtMs")){
                 val age=r.optLong("ageMs").coerceAtLeast(0L)
                 val days=age/86_400_000L
@@ -4968,6 +5058,18 @@ class SharedAllianceActivity : AppCompatActivity() {
         val local=card(body,t("النقل داخل المملكة","Relocate within kingdom"),R.drawable.btt_art_governance)
         val localBlocks=blockers(k,"relocateBlockers");localBlocks.forEach{line(local,moveLabel(it))}
         if(!k.isNull("relocateNextAtMs"))line(local,t("النقل التالي","Next relocation")+" • "+utc(k.getLong("relocateNextAtMs")))
+        val candidates=objects(k.optJSONObject("clearance"),"suggestions").filter{KingdomMobilityPolicy.validCandidate(it.optInt("x",-1),it.optInt("y",-1),it.optInt("distance",-1))}
+        if(candidates.isNotEmpty()){
+            line(local,t("مواقع قريبة خالية عند آخر فحص","Nearby sites open at last check"),true)
+            for(p in candidates){
+                val x=p.getInt("x");val y=p.getInt("y")
+                val r=row(local)
+                button(r,coordinateText(x,y)){tab=6;locate(WorldPoint(x.toFloat(),y.toFloat()))}
+                button(r,t("معاينة النقل","Preview move"),localBlocks.isEmpty()){
+                    kingdomMoveQuote(JSONObject().put("type","RELOCATE_CITY").put("x",x).put("y",y),t("نقل القلعة","Relocate castle"))
+                }
+            }
+        }
         button(local,t("اختيار موقع فارغ","Choose empty location"),localBlocks.isEmpty()){
             input(t("إحداثي X (0–999)","X (0–999)"),"500",true,true){x ->
                 input(t("إحداثي Y (0–999)","Y (0–999)"),"500",true,true){y ->
@@ -4979,12 +5081,29 @@ class SharedAllianceActivity : AppCompatActivity() {
         line(body,t("النقل المدفوع غير متاح في هذه النسخة.","Paid transfer is not available in this build."))
     }
     private fun kingdomMoveQuote(a:JSONObject,title:String){
-        run(t("جارٍ التحقق من الموقع…","Checking location…"),{it.preview(a)}){q->
+        val quotedAction=a.toString()
+        val revision=profile?.revision?:return
+        val quoteSlot=slot
+        val quoteRealm=reportRealm()?:return
+        run(t("جارٍ التحقق من الموقع…","Checking location…"),{g->
+            val current=g.snapshot()
+            if(!KingdomMobilityPolicy.sameQuote(revision,quoteRealm,quoteSlot,current?.revision,current?.state?.optJSONObject("home")?.optString("realm"),slot))throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+            g.preview(JSONObject(quotedAction))
+        }){q->
+            if(!KingdomMobilityPolicy.sameQuote(revision,quoteRealm,quoteSlot,q.getLong("revision"),reportRealm(),slot)){status=t("تغيرت الحالة. حدّث المجلس.","State changed. Refresh the chamber.");refresh();return@run}
             render()
             val move=q.getJSONObject("kingdomMove");val h=move.getJSONObject("home")
-            val note=if(move.optBoolean("regionalArchive"))t("تنتقل المدينة وممتلكاتها؛ تحفظ أعمال المملكة السابقة في الأرشيف ولا تُنقل حقوقها إلى المملكة الجديدة. موضع القلعة تقديري حتى تأكيد السيرفر. هذا الحق يستخدم مرة واحدة.","City and possessions transfer; old regional records are archived, not carried into the new kingdom. Location is provisional until confirmed. This right can be used once.")else t("نقل مجاني داخل المملكة؛ المهلة التالية 24 ساعة.","Free relocation within this kingdom; next relocation after 24 hours.")
+            var note=if(move.optBoolean("regionalArchive"))t("تنتقل المدينة وممتلكاتها؛ تحفظ أعمال المملكة السابقة في الأرشيف ولا تُنقل حقوقها إلى المملكة الجديدة. موضع القلعة تقديري حتى تأكيد السيرفر. هذا الحق يستخدم مرة واحدة.","City and possessions transfer; old regional records are archived, not carried into the new kingdom. Location is provisional until confirmed. This right can be used once.")else t("نقل مجاني داخل المملكة؛ المهلة التالية 24 ساعة.","Free relocation within this kingdom; next relocation after 24 hours.")
+            move.optJSONObject("effects")?.let{e->
+                val archived=blockers(e,"archived").map{mobilityArchiveName(it)}.distinct()
+                if(archived.isNotEmpty())note+="\n"+t("الأرشيف","Archive")+": "+archived.joinToString(" • ")
+            }
             confirm(title,note+"\n"+h.getInt("x")+","+h.getInt("y")){
-                mutation(t("تم النقل.","Relocation confirmed.")){it.execute(a)}
+                mutation(t("تم النقل.","Relocation confirmed.")){g->
+                    val current=g.snapshot()
+                    if(!KingdomMobilityPolicy.sameQuote(revision,quoteRealm,quoteSlot,current?.revision,current?.state?.optJSONObject("home")?.optString("realm"),slot))throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+                    g.execute(JSONObject(quotedAction))
+                }
             }
         }
     }
