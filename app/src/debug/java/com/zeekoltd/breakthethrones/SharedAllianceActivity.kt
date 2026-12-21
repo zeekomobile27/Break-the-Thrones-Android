@@ -95,6 +95,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var operationSection=0
     private var palace: JSONObject? = null
     private var palaceArchiveWeek: Long? = null
+    private var siegeArchiveWeek: Long? = null
     private var province: JSONObject? = null
     private var royalEvents: JSONObject? = null
     private var allianceCharters: JSONObject? = null
@@ -121,7 +122,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var territoryOwnedPage=0
     private var territoryData:JSONObject?=null
     private class AcceptedRefreshError(cause: Throwable) : java.io.IOException("ACCEPTED_REFRESH_FAILED", cause)
-    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?,val palaceArchiveWeek:Long?,val exchange:Boolean,val kingdoms:Boolean,val seat:Boolean,val seatAwardWeek:Long?,val diplomacy:Boolean,val partner:String?,val marketPartner:String?,val rally:Boolean,val mail:Boolean,val sectorRealm:String?,val territory:Boolean,val territoryPage:Int)
+    private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?,val palaceArchiveWeek:Long?,val siegeArchiveWeek:Long?,val exchange:Boolean,val kingdoms:Boolean,val seat:Boolean,val seatAwardWeek:Long?,val diplomacy:Boolean,val partner:String?,val marketPartner:String?,val rally:Boolean,val mail:Boolean,val sectorRealm:String?,val territory:Boolean,val territoryPage:Int)
     private data class ViewData(val dashboard: JSONObject, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?,val frontier:JSONObject?,val exchange:JSONObject?,val kingdoms:JSONObject?,val royalCourt:JSONObject,val diplomatic:JSONObject?,val rally:JSONObject?,val mail:JSONObject?,val compensations:JSONObject?,val territory:JSONObject?)
     private val timerLabels = mutableListOf<Triple<TextView, Long, String>>()
     private val phaseLabels = mutableListOf<Pair<TextView, CaravanTimeline>>()
@@ -274,7 +275,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         existing.openProfile()
         return existing
     }
-    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection in 0..3,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5,provinceSeatMode,seatAwardWeek,tab==8&&charterSection==5,diplomacyPartner,exchangePartner,tab==4 && workSection==3 && armySection==7,tab==5,sectorIntentRealm ?: profile?.state?.optJSONObject("home")?.optString("realm"),tab==0&&territoryMode,territoryPage)
+    private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection in 0..3,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,siegeArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5,provinceSeatMode,seatAwardWeek,tab==8&&charterSection==5,diplomacyPartner,exchangePartner,tab==4 && workSection==3 && armySection==7,tab==5,sectorIntentRealm ?: profile?.state?.optJSONObject("home")?.optString("realm"),tab==0&&territoryMode,territoryPage)
     private fun capture(g: EmulatorStrategyGateway, request: Fetch): ViewData {
         val synced = g.sync()
         val snap = if(synced.state.optJSONObject("home")==null)g.joinWorld() else synced
@@ -292,7 +293,14 @@ class SharedAllianceActivity : AppCompatActivity() {
         } else null
         return ViewData(dash, snap, if(request.listing)g.allianceDirectory(request.query,request.after)else null, request.tag?.let{g.alliance(it)},
             sector, if (request.palace) g.palace().let { response -> response.getJSONObject("palace").also { p ->
-                response.optJSONObject("siege")?.let { p.put("siege",it) }
+                response.optJSONObject("siege")?.let { siege ->
+                    request.siegeArchiveWeek?.let { week ->
+                        val archive=g.palaceSiegeReport(week)
+                        check(home==null || archive.getString("realm")==home.optString("realm"))
+                        siege.put("archive",archive.getJSONObject("report"))
+                    }
+                    p.put("siege",siege)
+                }
                 request.palaceArchiveWeek?.let { week ->
                     if (objects(p, "awards").none { it.getLong("weekId") == week }) p.put("archiveAward", g.palacePrizes(week).getJSONObject("award"))
                 }
@@ -345,7 +353,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             sectorIntentRealm=null
         }
         if(previousHome!=null && previousHome.toString()!=nextHome?.toString()){
-            sectorChoice=null; worldPose=null; sectorPages.clear(); provinceRegion=null; provinceSeatMode=false; seatAwardWeek=null; frontierRegion=null; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); cursor=null; previousPages.clear(); greetedTerm=null; diplomacyPartner=null; exchangePartner=null; territoryMode=false; territoryPage=0; territorySection=0
+            sectorChoice=null; worldPose=null; sectorPages.clear(); provinceRegion=null; provinceSeatMode=false; seatAwardWeek=null; frontierRegion=null; palaceArchiveWeek=null;siegeArchiveWeek=null; charterAfter=null; charterPages.clear(); cursor=null; previousPages.clear(); greetedTerm=null; diplomacyPartner=null; exchangePartner=null; territoryMode=false; territoryPage=0; territorySection=0
         }
         kingdoms=v.kingdoms;royalCourt=v.royalCourt;royalDispatches=v.mail;compensationData=v.compensations
         if(data?.optString("membership")!=v.dashboard.optString("membership") && data!=null){territoryMode=false;territoryPage=0;territorySection=0}
@@ -526,7 +534,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 gateway?.close(); gateway = null
                 main.post {
                     if (live) {
-                        slot = next; mailSection=0;mailPage=0;mailFilter=0;mailMilitaryOnly=false;mailSelectedRef=null;commandReportFilter=0;commandReportPage=0;compensationHistoryPage=0;diplomacyPartner=null; exchangePartner=null; greetedTerm=null; tab = 0; palaceArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; exchangeSection=0; exchangePage=0; exchangeFilter=0; prefix = ""; cursor = null; previousPages.clear(); data = null
+                        slot = next; mailSection=0;mailPage=0;mailFilter=0;mailMilitaryOnly=false;mailSelectedRef=null;commandReportFilter=0;commandReportPage=0;compensationHistoryPage=0;diplomacyPartner=null; exchangePartner=null; greetedTerm=null; tab = 0; palaceArchiveWeek=null;siegeArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; exchangeSection=0; exchangePage=0; exchangeFilter=0; prefix = ""; cursor = null; previousPages.clear(); data = null
                         profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null;compensationData=null
                         sectorChoice = null; worldPose = null; sectorIntentRealm=null; worldLandSelection=false; sectorPages.clear(); territoryMode=false;territoryPage=0;territoryOwnedPage=0;territorySection=0;territoryData=null; kingdomSection = 0; occasionSection=0; workSection = 0; armySection=8; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false;provinceSeatMode=false;seatAwardWeek=null; showTripHistory = false
                         pending = false; busy = false; refresh()
@@ -3381,11 +3389,17 @@ class SharedAllianceActivity : AppCompatActivity() {
         "SUPPORT" -> t("تقرير تعزيز","Reinforcement report")
         "WILDLIFE" -> t("تقرير البرية","Wilderness report")
         "FIELD" -> t("تقرير مهمة ميدانية","Field mission report")
+        "PALACE" -> t("تقرير القصر الملكي","Royal palace report")
         "TRADE" -> t("تقرير المقايضة","Trade report")
         "COMPENSATION" -> t("إيصال تعويض","Compensation receipt")
         else -> t("تقرير قافلة","Caravan report")
     }
     private fun dispatchKind(kind:String)=when(kind){
+        "PALACE_VICTORY" -> t("انتصار تحالفك المسجل","Your registered alliance won")
+        "PALACE_PARTICIPATION" -> t("اكتملت مشاركتك المؤهلة","Qualified participation complete")
+        "PALACE_NO_CONTEST" -> t("لم تكتمل شروط المنافسة","Competition conditions not met")
+        "PALACE_UNQUALIFIED" -> t("لم يتأهل تحالفك","Your alliance did not qualify")
+        "PALACE_RETURN_DUE" -> t("حل موعد عودة الفيلق","Corps return deadline reached")
         "MAINTENANCE","SERVICE_INTERRUPTION","CORRECTION","KINGDOM_CELEBRATION" -> compensationReason(kind)
         "BUILD","HAZM" -> t("اكتمال تطوير","Upgrade complete")
         "TRAIN" -> t("اكتمال تدريب","Training complete")
@@ -3426,7 +3440,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             mailMilitaryOnly=!mailMilitaryOnly;mailPage=0;render()
         }
         val rows=objects(data,"messages").filter{entry->
-            val legacy=entry.optString("category") in setOf("BATTLE","RALLY","SUPPORT","WILDLIFE","FIELD")
+            val legacy=entry.optString("category") in setOf("BATTLE","RALLY","SUPPORT","WILDLIFE","FIELD","PALACE")
             militaryMailMatches(entry.optJSONObject("military")?.optString("ref"),mailSelectedRef,mailMilitaryOnly,entry.optString("status"),mailFilter,legacy)
         }
         if(rows.isEmpty()){
@@ -3442,7 +3456,9 @@ class SharedAllianceActivity : AppCompatActivity() {
             val format=java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).apply{timeZone=java.util.TimeZone.getTimeZone("UTC")}
             line(c,format.format(java.util.Date(entry.optLong("atMs")))+" UTC")
             val target=entry.optString("target")
-            val subject=when(target){
+            val subject=when {
+                category=="PALACE" -> t("الأسبوع","Week")+" "+target
+                else -> when(target){
                 "PLAYER","KINGDOM","ALL" -> compensationScope(target)
                 "ATTACKER" -> t("المهاجم","Attacker")
                 "DEFENDER" -> t("المدافع","Defender")
@@ -3454,12 +3470,19 @@ class SharedAllianceActivity : AppCompatActivity() {
                 "TRIAL" -> t("اختبار الراية","Banner trial")
                 "wheat","iron","gold" -> resource(target)
                 else -> if(category=="WORK")buildingName(target) else target
+                }
             }
             line(c,t("موضوع: ","Subject: ")+subject)
             if(!entry.isNull("x")&&!entry.isNull("y"))line(c,coordinateText(entry.optInt("x"),entry.optInt("y")))
             if(!entry.isNull("units"))line(c,t("القوات: ","Units: ")+entry.getLong("units"))
             if(!entry.isNull("wounded"))line(c,t("المصابون: ","Wounded: ")+entry.getLong("wounded"))
             if(dossier!=null)reportNavigation(c,dossier,true)
+            if(category=="PALACE"){
+                val week=target.toLongOrNull()
+                if(week!=null&&week>=0L)button(c,t("التقرير والمكافأة","Report and reward")){
+                    siegeArchiveWeek=week;tab=7;kingdomSection=0;refresh()
+                }
+            }
             entry.optJSONObject("resourceChange")?.let{ change ->
                 line(c,t("تغير الخزينة: ","Treasury change: ")+resourcesList.joinToString(" • "){k->
                     val value=change.optLong(k)
@@ -4962,6 +4985,43 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
         }
     }
+    private fun palaceSiegeReportCard(report:JSONObject,archive:Boolean=false) {
+        val status=report.getString("status")
+        val week=report.getLong("weekId")
+        val subtitle=when(status){
+            "PENDING"->t("بانتظار حسم المنافسة","Awaiting final result")
+            "RETURNING"->t("تستحقها بعد عودة الفيلق","Available after corps returns")
+            "AVAILABLE"->t("مكافأة مستحقة","Reward available")
+            "CLAIMED"->t("تم استلام المكافأة","Reward claimed")
+            "NO_CONTEST"->t("لم يتأهل تحالفان","Fewer than two qualified alliances")
+            "UNQUALIFIED"->t("لم يتأهل تحالفك المسجل","Your registered alliance did not qualify")
+            else->t("لا توجد مشاركة مسجلة","No recorded participation")
+        }
+        val c=card(body,(if(archive)t("أرشيف مشاركتي","My occupation archive")else t("تقرير فيلقي","My corps report"))+" • "+week,R.drawable.btt_art_legion,subtitle)
+        report.optJSONObject("entry")?.let { e ->
+            line(c,t("التحالف المسجل","Registered alliance")+" "+e.getString("tag")+" • "+t("الفيلق","Corps")+" "+e.getInt("slot"))
+            line(c,heroTitle(e.getInt("hero"))+" • "+t("الجنود","Troops")+" "+e.getLong("count"),true)
+            e.optJSONObject("manifest")?.let{manifest->
+                val units=manifest.keys().asSequence().associateWith{manifest.getLong(it)}
+                val ranks=ArmyRanks.fromUnits(units)
+                armyPreview(c)(ranks)
+                for((key,n) in units.toSortedMap())line(c,soldierName(key.substringBefore(':'))+" T"+key.substringAfter(':')+" × "+n)
+            } ?: line(c,t("تقرير قديم لا يحتوي على تفاصيل الدرجات.","Legacy report has no tier detail."))
+            line(c,t("الهجوم المثبت","Locked attack")+" "+e.getLong("attack")+" • "+t("الدفاع","Defense")+" "+e.getLong("defense"))
+            line(c,t("الوصول","Arrival")+" "+utc(e.getLong("arrivesAtMs"))+" • "+t("العودة","Return")+" "+utc(e.getLong("returnAtMs")))
+        }
+        report.optJSONObject("standing")?.let { r ->
+            line(c,t("مدة سيطرة التحالف","Alliance control time")+" "+duration(r.getLong("controlMs"))+" • "+t("الفيالق الواصلة","Corps arrived")+" "+r.getInt("arrived"))
+        }
+        report.optJSONObject("reward")?.let { reward ->
+            line(c,if(report.optString("kind")=="WINNER")t("مكافأة التحالف المنتصر","Winning alliance reward")else t("مكافأة المشاركة المؤهلة","Qualified participation reward"),true)
+            gift(c,reward)
+            if(status=="CLAIMED")line(c,t("تاريخ الاستلام","Claimed at")+" "+utc(report.getLong("claimedAtMs")))
+            button(c,if(status=="CLAIMED")t("مستلمة","Claimed")else t("استلام المكافأة","Claim reward"),status=="AVAILABLE"){
+                quote(forceAction("CLAIM_PALACE_SIEGE_PRIZE","weekId" to week),t("مكافأة احتلال القصر","Palace occupation reward"))
+            }
+        }
+    }
     private fun palaceSiegeBoard(s:JSONObject) {
         val phase=s.getString("phase")
         val title=when(phase){"OPEN"->t("المنافسة مفتوحة","Occupation open");"LOCKED"->t("المملكة 10 مطلوبة","Requires realm 10");"SCHEDULED"->t("بانتظار الموعد","Scheduled");else->t("انتهت المنافسة","Occupation closed")}
@@ -4992,7 +5052,17 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
         }
         s.optJSONObject("previous")?.let{previous->line(c,t("الأسبوع السابق","Previous week")+" • "+previous.getLong("weekId")+" • "+if(previous.isNull("winner"))t("لا فائز عسكري","No military winner")else previous.getString("winner"))}
-        s.optJSONObject("duty")?.let{d->
+        s.optJSONObject("personal")?.takeIf{it.optString("status")!="NOT_JOINED"}?.let{palaceSiegeReportCard(it)}
+        s.optJSONObject("previousPersonal")?.takeIf{it.optString("status")!="NOT_JOINED"}?.let{palaceSiegeReportCard(it,true)}
+        s.optJSONObject("archive")?.takeIf{it.optLong("weekId")!=s.optJSONObject("personal")?.takeIf{r->r.optString("status")!="NOT_JOINED"}?.optLong("weekId") && it.optLong("weekId")!=s.optJSONObject("previousPersonal")?.takeIf{r->r.optString("status")!="NOT_JOINED"}?.optLong("weekId")}?.let{palaceSiegeReportCard(it,true)}
+        button(c,t("أرشيف مكافآت الاحتلال","Occupation reward archive")){
+            input(t("رقم أسبوع المنافسة","Occupation week number"),(s.getLong("weekId")-1L).coerceAtLeast(0L).toString(),true){value->
+                val week=value.toLongOrNull()
+                if(week!=null&&week in 0L..s.getLong("weekId")){siegeArchiveWeek=week;refresh()}
+                else {status=t("اختر رقم أسبوع صحيحًا.","Choose a valid week.");render()}
+            }
+        }
+        if(!s.has("personal"))s.optJSONObject("duty")?.let{d->
             val own=card(body,t("فيلقي المشارك","My occupation corps"),R.drawable.btt_art_legion,d.getString("tag")+" • "+d.getInt("slot"))
             val units=d.getJSONObject("units");val ranks=ArmyRanks.fromUnits(units.keys().asSequence().associateWith{units.getLong(it)})
             armyPreview(own)(ranks);line(own,rankSummary(ranks))
