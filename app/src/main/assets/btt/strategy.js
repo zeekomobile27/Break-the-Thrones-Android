@@ -4135,7 +4135,7 @@ function checkPalaceWinner(r) {
 "./palaceSiege":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SIEGE_RULES = exports.SIEGE_POINT = void 0;
+exports.SIEGE_AWARDS = exports.SIEGE_REWARD_BASIS = exports.SIEGE_RULES = exports.SIEGE_POINT = void 0;
 exports.siegeResult = siegeResult;
 exports.readSiege = readSiege;
 exports.siegeQuote = siegeQuote;
@@ -4143,6 +4143,8 @@ exports.siegeEntry = siegeEntry;
 exports.joinSiege = joinSiege;
 exports.releaseSiege = releaseSiege;
 exports.checkSiegeDuty = checkSiegeDuty;
+exports.siegePersonalReport = siegePersonalReport;
+exports.claimSiegePrize = claimSiegePrize;
 const palace_1 = require("./palace");
 const realm_1 = require("./realm");
 const formations_1 = require("./formations");
@@ -4163,7 +4165,7 @@ const tagOrder = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const timeKeys = ['startedAtMs', 'arrivesAtMs', 'returnAtMs'];
 function validEntry(e, week) {
     const end = (0, palace_1.palaceEndOf)(week);
-    return exact(e, ['id', 'tag', 'slot', 'hero', 'attack', 'defense', 'speed', 'count', ...timeKeys]) && idOk(e.id) && (0, alliance_1.validTag)(e.tag) && int(e.slot, 1, 3) && int(e.hero, 1, 10) && int(e.attack, 1, 1e12) && int(e.defense, 1, 1e12) && int(e.speed, 1, 1000) && int(e.count, exports.SIEGE_RULES.minUnits, 300000) && int(e.startedAtMs, end - 14400000, end - 1) && int(e.arrivesAtMs, e.startedAtMs + 1, end - 1) && e.returnAtMs === end + e.arrivesAtMs - e.startedAtMs;
+    return exact(e, ['id', 'tag', 'slot', 'hero', 'attack', 'defense', 'speed', 'count', ...timeKeys, ...(e?.manifest !== undefined ? ['manifest'] : [])]) && idOk(e.id) && (0, alliance_1.validTag)(e.tag) && int(e.slot, 1, 3) && int(e.hero, 1, 10) && int(e.attack, 1, 1e12) && int(e.defense, 1, 1e12) && int(e.speed, 1, 1000) && int(e.count, exports.SIEGE_RULES.minUnits, 300000) && int(e.startedAtMs, end - 14400000, end - 1) && int(e.arrivesAtMs, e.startedAtMs + 1, end - 1) && e.returnAtMs === end + e.arrivesAtMs - e.startedAtMs && (e.manifest === undefined || obj(e.manifest) && Object.keys(e.manifest).length <= 30 && Object.entries(e.manifest).every(([k, n]) => /^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) && int(n, 1, 10000)) && count(e.manifest) === e.count);
 }
 function siegeResult(r, now) {
     const end = (0, palace_1.palaceEndOf)(r.weekId), cut = Math.min(now, end), entries = Object.values(r.entries), rows = new Map();
@@ -4259,7 +4261,7 @@ function joinSiege(s, r, tag, actor, slot, level, id, now) {
         s.resources[k] -= q.cost[k];
     const d = { id, realm: s.home.realm, weekId: r.weekId, tag, slot, hero: q.hero, units, attack: q.attack, defense: q.defense, speed: q.speed, startedAtMs: now, arrivesAtMs: q.arrivesAtMs, endsAtMs: (0, palace_1.palaceEndOf)(r.weekId), returnAtMs: q.returnAtMs };
     s.palaceDuty = d;
-    const round = readSiege({ ...r, revision: r.revision + 1, entries: { ...r.entries, [actor]: siegeEntry(d) } }, r.weekId);
+    const round = readSiege({ ...r, revision: r.revision + 1, entries: { ...r.entries, [actor]: { ...siegeEntry(d), manifest: structuredClone(units) } } }, r.weekId);
     return { round, duty: d, quote: q };
 }
 function releaseSiege(s, now) { const d = s.palaceDuty; if (!d || now < d.returnAtMs)
@@ -4271,6 +4273,42 @@ function checkSiegeDuty(s) {
         return;
     if (!exact(d, ['id', 'realm', 'weekId', 'tag', 'slot', 'hero', 'units', 'attack', 'defense', 'speed', 'startedAtMs', 'arrivesAtMs', 'endsAtMs', 'returnAtMs']) || !(0, kingdoms_1.validKingdom)(d.realm) || !s.home || d.realm !== s.home.realm || !(0, world_1.validCoord)(s.home.x) || !(0, world_1.validCoord)(s.home.y) || !int(d.weekId) || d.endsAtMs !== (0, palace_1.palaceEndOf)(d.weekId) || !obj(d.units) || !Object.keys(d.units).length || Object.entries(d.units).some(([k, n]) => !/^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k) || !int(n, 1, 10000) || !s.troops[k]) || !validEntry(siegeEntry(d), d.weekId) || !s.heroes[String(d.hero)]?.unlocked || count(d.units) > (0, formations_1.formationCapacity)(s) || s.buildings.CASTLE < exports.SIEGE_RULES.castle || d.speed !== (0, warProperties_1.corpsTerms)(s, d.slot, 0, d.units, d.hero).speed || d.arrivesAtMs - d.startedAtMs !== (0, cityMarch_1.marchDuration)(s.home, exports.SIEGE_POINT, d.speed) || (0, cityMarch_1.marchSlotBusy)({ ...s, palaceDuty: undefined }, d.slot, d.hero))
         return fail();
+}
+// Private immutable participation record and fixed virtual (non-purchasable) rewards.
+// No eligibility from the current alliance, mutable player power or a client-supplied score.
+exports.SIEGE_REWARD_BASIS = 'OCCUPATION_V1';
+exports.SIEGE_AWARDS = {
+    WINNER: { resources: { wheat: 6000, iron: 4000, gold: 300 }, items: { FORGE_MATERIAL: 2, DEVELOPMENT_MEDAL: 1 } },
+    PARTICIPANT: { resources: { wheat: 2000, iron: 1200, gold: 80 }, items: { SPEED_15M: 2 } },
+};
+function awardKind(round, actor) {
+    const e = round.entries[actor], result = siegeResult(round, (0, palace_1.palaceEndOf)(round.weekId));
+    if (!e || !result.competitive || !result.winner || !result.ranking.some(r => r.tag === e.tag && r.arrived >= exports.SIEGE_RULES.minMembers))
+        return null;
+    return result.winner === e.tag ? 'WINNER' : 'PARTICIPANT';
+}
+function siegePersonalReport(round, actor, raw, now) {
+    const e = round.entries[actor], cutoff = (0, palace_1.palaceEndOf)(round.weekId), closed = now >= cutoff, final = closed ? siegeResult(round, cutoff) : null;
+    const kind = closed ? awardKind(round, actor) : null;
+    let claim = null;
+    if (raw !== undefined) {
+        const c = raw;
+        if (!exact(c, ['basis', 'weekId', 'dutyId', 'kind', 'claimedAtMs']) || !e || !kind || c.basis !== exports.SIEGE_REWARD_BASIS || c.weekId !== round.weekId || c.dutyId !== e.id || c.kind !== kind || !int(c.claimedAtMs, e.returnAtMs, now) || !round.result)
+            return fail();
+        claim = c;
+    }
+    const status = !e ? 'NOT_JOINED' : !closed ? 'PENDING' : !final.competitive ? 'NO_CONTEST' : !kind ? 'UNQUALIFIED' : claim ? 'CLAIMED' : now < e.returnAtMs ? 'RETURNING' : 'AVAILABLE';
+    return { weekId: round.weekId, cutoff, closed, entry: e ?? null, standing: e && final ? final.ranking.find(r => r.tag === e.tag) ?? null : null, winner: final?.winner ?? null, status, kind, reward: kind ? structuredClone(exports.SIEGE_AWARDS[kind]) : null, claimedAtMs: claim?.claimedAtMs ?? null };
+}
+function claimSiegePrize(round, actor, raw, now) {
+    const report = siegePersonalReport(round, actor, raw, now);
+    if (report.status === 'CLAIMED')
+        throw Error('PALACE_SIEGE_PRIZE_CLAIMED');
+    if (report.status !== 'AVAILABLE')
+        throw Error('PALACE_SIEGE_PRIZE_LOCKED');
+    const closed = round.result ? round : readSiege({ ...round, result: siegeResult(round, (0, palace_1.palaceEndOf)(round.weekId)) }, round.weekId);
+    const receipt = { basis: exports.SIEGE_REWARD_BASIS, weekId: round.weekId, dutyId: report.entry.id, kind: report.kind, claimedAtMs: now };
+    return { round: closed, receipt, reward: report.reward, report: siegePersonalReport(closed, actor, receipt, now) };
 }
 
 },
@@ -7358,6 +7396,10 @@ function validGroupPlans(raw) {
     return rows.length >= 2 && rows.length <= 3 && rows.every(([key, u]) => /^[123]$/.test(key) && validFormationPlan(u) && Object.keys(u).length > 0);
 }
 function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArray(raw), 'INVALID_ACTION'); const a = raw; need(typeof a.type === 'string', 'INVALID_ACTION'); switch (a.type) {
+    case 'CLAIM_PALACE_SIEGE_PRIZE':
+        fields(a, ['weekId']);
+        need(int(a.weekId, 0, Number.MAX_SAFE_INTEGER), 'INVALID_PALACE_ACTION');
+        break;
     case 'JOIN_PALACE_SIEGE':
         fields(a, ['weekId', 'slot', 'siegeRevision', 'tag']);
         need(int(a.weekId, 0, Number.MAX_SAFE_INTEGER) && int(a.slot, 1, 3) && int(a.siegeRevision, 0, 100) && typeof a.tag === 'string' && /^[A-Z][A-Z0-9]{2,7}$/.test(a.tag), 'INVALID_PALACE_ACTION');
@@ -7861,6 +7903,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             job(s, id, 'FORTIFICATION', 'WALLS', 1, q.resources, q.durationMs, now);
             break;
         }
+        case 'CLAIM_PALACE_SIEGE_PRIZE':
         case 'JOIN_PALACE_SIEGE':
         case 'APPLY_TERRITORY_PLAN':
         case 'SET_GARRISON_PLAN':
