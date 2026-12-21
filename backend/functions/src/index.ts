@@ -1,3 +1,4 @@
+import {JOURNALED_METHODS,hasRequestId,parseJournal,newReceipt,journalStatus,type JournalRequest} from './operationJournal';
 import {SIEGE_POINT,SIEGE_RULES,readSiege,siegeResult,siegeAttendance,siegeQuote,joinSiege,releaseSiege,matchesSiegeEntry,boostSiege,recallSiege,siegeSpeedups,siegePersonalReport,claimSiegePrize} from './palaceSiege';
 import {fieldMissionView} from './worldFieldMissions';
 import {COMPENSATION_RULES,campaignId,validOperator,checkCampaignSpec,newDraft,checkCampaign,approveCampaign,revokeCampaign,campaignPhase,checkActiveCampaigns,activeAfter,eligibility,receiptOf,checkReceipt,checkAuditReceipt,checkClaimHistory,appendClaim,publicCampaign,type Campaign,type CompensationReceipt} from './compensations';
@@ -69,10 +70,19 @@ async function stageBudget(uid:string,name:string,data:unknown){
  try{await db.runTransaction(async tx=>{const d=await tx.get(ref);const next=takeBudget(d.exists?d.data():undefined,Date.now(),/^(get|preview)/.test(name));tx.set(ref,next);});}
  catch(e){if(e instanceof Error&&e.message==='STAGE_RATE_LIMIT')throw new HttpsError('resource-exhausted','STAGE_RATE_LIMIT');if(e instanceof Error&&e.message==='STAGE_BUDGET_INTEGRITY')throw new HttpsError('unavailable','STAGE_BUDGET_INTEGRITY');throw e;}
 }
+const journalScope=new AsyncLocalStorage<JournalRequest&{uid:string}>();
+function journalRequest(method:unknown,raw:unknown){
+ try{return parseJournal(method,raw);}catch(e){throw new HttpsError('invalid-argument',e instanceof Error?e.message:'JOURNAL_INVALID_REQUEST');}
+}
 function playerCall<R>(name:string,handler:(request:CallableRequest<unknown>)=>R){
  return onCall(options,request=>{
-  if(access(process.env).mode!=='STAGE')return handler(request);
-  const uid=guard(request.auth);return stageBudget(uid,name,request.data).then(()=>handler(request));
+  const invoke=()=>{
+   if(!JOURNALED_METHODS.has(name)||!hasRequestId(request.data))return handler(request);
+   const uid=guard(request.auth),j=journalRequest(name,request.data);
+   return journalScope.run({...j,uid},()=>handler({...request,data:j.payload}));
+  };
+  if(access(process.env).mode!=='STAGE')return invoke();
+  const uid=guard(request.auth);return stageBudget(uid,name,request.data).then(invoke);
  });
 }
 function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
@@ -81,7 +91,7 @@ function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.k
 function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&['BALANCE_LIMIT','FORMATION_NOT_READY','FORMATION_OR_HERO_AWAY','INSUFFICIENT_RESOURCES'].includes(e.message))throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST|DIPLOMACY|MARCH|RALLY|SUPPORT|GARRISON|MATCHUP)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getSessionContract=playerCall('getSessionContract',request=>{
  const uid=guard(request.auth);object(request.data,[]);const env=access(process.env);
- return {environment:env.mode,project:env.mode==='STAGE'?env.project:'demo-break-the-thrones',uid,protocolVersion:STAGE_PROTOCOL,ruleset:RULESET,serverTimeMs:Date.now()};
+ return {environment:env.mode,project:env.mode==='STAGE'?env.project:'demo-break-the-thrones',uid,protocolVersion:STAGE_PROTOCOL,operationJournalVersion:1,ruleset:RULESET,serverTimeMs:Date.now()};
 });
 export const getCatalog=playerCall('getCatalog',request=>{
  guard(request.auth);object(request.data,[]);const catalog=strategyCatalog();
@@ -176,7 +186,18 @@ function writePlayer(tx:Transaction,ref:DocumentReference,state:State,previous?:
 }
 function memberRef(uid:string,realm=currentRealm()){return realmDoc(realm).collection('contributions').doc(uid);}
 function scopedTransaction<T>(uid:string,fn:(tx:Transaction)=>Promise<T>,allocate=false){
+ const j=journalScope.getStore();
+ if(j&&j.uid!==uid)throw new HttpsError('internal','JOURNAL_SCOPE_INVALID');
  return db.runTransaction(async tx=>{
+  const receipt=j?stateRef(uid).collection('requestReceipts').doc(j.id):null;
+  if(j&&receipt){
+   const existing=await tx.get(receipt),status=journalStatus(j,existing.data(),existing.exists).status;
+   if(status==='ACCEPTED')throw new HttpsError('already-exists','JOURNAL_ALREADY_ACCEPTED');
+   if(status==='CLOSED')throw new HttpsError('failed-precondition','JOURNAL_CLOSED');
+   if(status==='CONFLICT')throw new HttpsError('failed-precondition','JOURNAL_ID_REUSED');
+   if(status==='UNVERIFIED')throw new HttpsError('unavailable','JOURNAL_RECEIPT_INCONSISTENT');
+  }
+  const invoke=async()=>{
   const player=await readPlayerDoc(tx,stateRef(uid));let id=residenceId(player.exists?player.data() as State:undefined);
   let registry:RealmRegistry|null=null,changed=false;
   if(access(process.env).mode==='STAGE'){
@@ -213,8 +234,31 @@ function scopedTransaction<T>(uid:string,fn:(tx:Transaction)=>Promise<T>,allocat
   if(allocate&&!player.exists){const docs=await Promise.all(KINGDOMS.map(k=>tx.get(realmDoc(k.id))));id=chooseKingdom(Object.fromEntries(KINGDOMS.map((k,i)=>[k.id,docs[i].exists?(docs[i].data() as RealmLedger).contributors:0])));}
   if(!fixedRealm(id))throw Error('KINGDOM_DESTINATION');
   return registryScope.run(null,()=>realmScope.run(id,()=>fn(tx)));
+  };
+  const result=await invoke();
+  if(j&&receipt){
+   const record=newReceipt(j,'ACCEPTED',Date.now());tx.create(receipt,record);
+   return {...result,journalReceipt:{method:j.method,requestId:j.id,status:record.status,recordedAtMs:record.recordedAtMs}};
+  }
+  return result;
  });
 }
+// Status remains readable even if the player moved kingdoms, lost membership, or
+// the gameplay state cannot be loaded. Closing fences late in-flight execution.
+async function resolveJournal(request:CallableRequest<unknown>,close:boolean){
+ const uid=guard(request.auth),data=object(request.data,['method','request']),j=journalRequest(data.method,data.request);
+ const ref=stateRef(uid).collection('requestReceipts').doc(j.id);
+ return db.runTransaction(async tx=>{
+  const existing=await tx.get(ref);let result=journalStatus(j,existing.data(),existing.exists);
+  if(close&&result.status==='NOT_FOUND'){
+   const record=newReceipt(j,'CLOSED',Date.now());tx.create(ref,record);result={status:record.status,recordedAtMs:record.recordedAtMs};
+  }
+  return {...result,method:j.method,requestId:j.id,serverTimeMs:Date.now()};
+ });
+}
+export const getPendingOperation=playerCall('getPendingOperation',request=>resolveJournal(request,false));
+export const closePendingOperation=playerCall('closePendingOperation',request=>resolveJournal(request,true));
+
 function readRealm(realm:DocumentSnapshot,member:DocumentSnapshot){
  const ledger=realm.exists?realm.data() as RealmLedger:emptyRealm();
  return {ledger,member:member.exists?member.data() as RealmMember:undefined};
