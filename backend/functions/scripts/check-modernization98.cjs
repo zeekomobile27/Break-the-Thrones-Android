@@ -134,4 +134,20 @@ const status=uid=>call(uid,'getKingdoms');
  const out=local({method:'execute',state:fixture,now:start.serverTimeMs,action,id:'local-readiness98',revision:fixture.revision});assert(out.ok,JSON.stringify(out));
  assert.deepEqual(out.result.state.jobs,E.applyAction(fixture,action,'local-readiness98',start.serverTimeMs).jobs);
  console.log('PASS 98 actual offline runtime: authoritative readiness proposal, multi-tier quote and exact job parity');
+ // v99: a new server-side plan with shared owned inventory, explicit receipt replay and cancellation.
+ const f99=clone(raw(u));f99.inventory.SPEED_5M=100;f99.inventory.SPEED_PROMOTE_15M=5;f99.resources={wheat:1e8,iron:1e8,gold:1e8};
+ f99.troops['INFANTRY:1']={available:300,wounded:40};f99.troops['CAVALRY:2']={available:100,wounded:20};docs.set(player(u),f99);
+ const s99=await sync(u),r99=s99.derived.modernization.readiness;
+ const jobs99=await game(u,s99,{type:'START_MODERNIZATION',groups:r99.groups,training:r99.training,treatment:r99.treatment});
+ const plan99=jobs99.derived.workOrders.shared;assert(plan99&&plan99.orders.length>=2);
+ const boost99={type:'SPEEDUP_WORK_PLAN',orders:plan99.orders},id99=randomUUID(),req99={operationId:id99,expectedRevision:jobs99.state.revision,action:boost99},pre99=clone([...docs]);
+ const quote99=await call(u,'previewGameAction',{expectedRevision:jobs99.state.revision,action:boost99});assert.deepEqual(quote99.workPlan.rows,plan99.rows);assert.deepEqual([...docs],pre99);
+ const results99=await Promise.all(Array.from({length:20},()=>call(u,'gameAction',req99)));assert.equal(results99.filter(r=>!r.replayed).length,1);
+ const accelerated99=await sync(u);for(const [k,n] of Object.entries(plan99.used))assert.equal(accelerated99.state.inventory[k],jobs99.state.inventory[k]-n);
+ assert.deepEqual((await sync(v)).state.troops,roster);
+ const cancel99={type:'CANCEL_WORK_PLAN',orders:accelerated99.state.jobs.slice(0,2).map(j=>({jobId:j.id,endsAtMs:j.endsAtMs}))};
+ assert(cancel99.orders.length>0);const cq99=await call(u,'previewGameAction',{expectedRevision:accelerated99.state.revision,action:cancel99});assert.equal(cq99.cancelledWork.length,cancel99.orders.length);
+ const c99=await game(u,accelerated99,cancel99);assertPlayerIntegrity(c99.state);for(const r of cancel99.orders)assert(c99.state.workHistory.some(h=>h.id===r.jobId&&h.status==='CANCELLED'));
+ console.log('PASS 99 real callable: read-only shared quote, twenty concurrent retries debit once, foreign account isolation and exact selected cancellation receipts');
+
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>Date.now=originalNow);

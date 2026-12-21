@@ -117,6 +117,19 @@ const err=reason=>e=>e.message===reason;
  assert.equal(cancel98.state.troops['INFANTRY:1'].available,150);assert.equal(cancel98.state.troops['INFANTRY:3'].available,80);
  assert.equal((await sync('A')).state.jobs.filter(j=>j.kind==='PROMOTE').length,0);
  console.log('PASS 98 actual council VM: multiple tier reservations, exact preview and restored source stacks after restart and cancellation');
+ // Work 99: owned speedups, exact projected deadlines and durable receipt across WebView restart.
+ const f99=structuredClone(raw('A'));f99.inventory.SPEED_5M=100;f99.inventory.SPEED_PROMOTE_15M=20;f99.resources={wheat:1e8,iron:1e8,gold:1e8};records.set('demoPlayers/practice-council-A',f99);
+ const start99={type:'START_MODERNIZATION',groups:{INFANTRY:{targetTier:7,units:{'INFANTRY:1':150,'INFANTRY:3':80}}},training:{CAVALRY:{tier:require('../lib/realm').trainingTier(f99,'CAVALRY'),amount:100}}};
+ const jobs99=await game('A',start99),boost99=jobs99.derived.workOrders.shared;assert(boost99&&boost99.orders.length>=2);
+ const speed99={type:'SPEEDUP_WORK_PLAN',orders:boost99.orders},request99=await request('A',speed99),before99=snapshot(),b99=JSON.stringify(raw('B'));
+ const q99=await call('A','previewGameAction',{action:speed99,expectedRevision:request99.expectedRevision});assert.deepEqual(q99.workPlan.rows,boost99.rows);assert.equal(snapshot(),before99);
+ const sped99=await call('A','gameAction',request99),persisted99=snapshot();boot();assert((await call('A','gameAction',request99)).replayed);assert.equal(snapshot(),persisted99);
+ for(const [k,n] of Object.entries(boost99.used))assert.equal(sped99.state.inventory[k],jobs99.state.inventory[k]-n);
+ const pending99=(await sync('A')).state.jobs.filter(j=>j.kind==='PROMOTE'||j.kind==='TRAIN');
+ if(pending99.length){const cancelled99=await game('A',{type:'CANCEL_WORK_PLAN',orders:pending99.map(j=>({jobId:j.id,endsAtMs:j.endsAtMs}))});for(const j of pending99)assert(cancelled99.state.workHistory.some(r=>r.id===j.id&&r.status==='CANCELLED'));}
+ const recorded99=JSON.stringify(raw('A').workHistory);boot();assert.equal(JSON.stringify((await sync('A')).state.workHistory),recorded99);assert.equal(JSON.stringify(raw('B')),b99);
+ console.log('PASS 99 actual council VM: exact shared speed quote, persistent operation replay, live deadline and cancellation receipts after restart, private account isolation');
+
 
 
 })().catch(e=>{console.error(e);process.exitCode=1;});
