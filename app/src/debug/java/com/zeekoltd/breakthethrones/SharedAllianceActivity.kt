@@ -84,6 +84,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var royalNoticeUntil=0L
     private var workSection = 0
     private var logisticsRegion: Int? = null
+    private var caravanPlannerOpen = false
     private var frontierRegion: Int? = null
     private var frontierPublic: JSONObject? = null
     private var armySection=8
@@ -207,6 +208,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             else -> 0
         }
         operationSection = savedInstanceState?.getInt("operationSection")?.coerceIn(0, 5) ?: destination?.operation ?: 0
+        caravanPlannerOpen = savedInstanceState?.getBoolean("caravanPlannerOpen") ?: false
         commandPlanChoice = savedInstanceState?.getInt("commandPlanChoice")?.coerceIn(0, 3) ?: 0
         armySection = savedInstanceState?.getInt("armySection")?.coerceIn(0, 11) ?: when(section){
             PreviewCityRoute.Section.FORMATIONS -> 3
@@ -258,6 +260,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             outState.putInt("sectorChunkY",selected?.cy ?: pose.y.toInt()/32)
             outState.putBoolean("sectorLand",worldLandSelection);outState.putBoolean("sectorBorders",worldProvinceBorders)
         }
+        outState.putBoolean("caravanPlannerOpen",caravanPlannerOpen)
         outState.putInt("mailSection",mailSection);outState.putInt("workSection",workSection);outState.putInt("armySection",armySection);outState.putInt("operationSection",operationSection);outState.putInt("commandPlanChoice",commandPlanChoice)
         outState.putInt("armySlot",armySlot);outState.putInt("armyHero",armyHero);outState.putInt("charterSection",charterSection);outState.putInt("kingdomSection",kingdomSection)
         outState.putBoolean("territoryMode",territoryMode);outState.putInt("territoryPage",territoryPage);outState.putInt("territorySection",territorySection);outState.putString("greetedTerm",greetedTerm);outState.putBoolean("provinceSeatMode",provinceSeatMode);outState.putInt("provinceRegion",provinceRegion ?: -1)
@@ -359,6 +362,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             sectorIntentRealm=null
         }
         if(previousHome!=null && previousHome.toString()!=nextHome?.toString()){
+            caravanPlannerOpen=false;caravanPlanDraft.clear()
             sectorChoice=null; worldPose=null; sectorPages.clear(); provinceRegion=null; provinceSeatMode=false; seatAwardWeek=null; frontierRegion=null; palaceArchiveWeek=null;siegeArchiveWeek=null; charterAfter=null; charterPages.clear(); cursor=null; previousPages.clear(); greetedTerm=null; diplomacyPartner=null; exchangePartner=null; territoryMode=false; territoryPage=0; territorySection=0
         }
         kingdoms=v.kingdoms;royalCourt=v.royalCourt;royalDispatches=v.mail;compensationData=v.compensations
@@ -609,7 +613,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 gateway?.close(); gateway = null
                 main.post {
                     if (live) {
-                        slot = next; mailSection=0;mailPage=0;mailFilter=0;mailMilitaryOnly=false;mailSelectedRef=null;commandReportFilter=0;commandReportPage=0;compensationHistoryPage=0;diplomacyPartner=null; exchangePartner=null; greetedTerm=null; tab = 0; palaceArchiveWeek=null;siegeArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; exchangeSection=0; exchangePage=0; exchangeFilter=0; prefix = ""; cursor = null; previousPages.clear(); data = null
+                        slot = next; caravanPlannerOpen=false;caravanPlanDraft.clear();mailSection=0;mailPage=0;mailFilter=0;mailMilitaryOnly=false;mailSelectedRef=null;commandReportFilter=0;commandReportPage=0;compensationHistoryPage=0;diplomacyPartner=null; exchangePartner=null; greetedTerm=null; tab = 0; palaceArchiveWeek=null;siegeArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; exchangeSection=0; exchangePage=0; exchangeFilter=0; prefix = ""; cursor = null; previousPages.clear(); data = null
                         profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null;compensationData=null
                         sectorChoice = null; worldPose = null; sectorIntentRealm=null; worldLandSelection=false; sectorPages.clear(); territoryMode=false;territoryPage=0;territoryOwnedPage=0;territorySection=0;territoryData=null; kingdomSection = 0; occasionSection=0; workSection = 0; armySection=8; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false;provinceSeatMode=false;seatAwardWeek=null; showTripHistory = false
                         pending = false; busy = false; refresh()
@@ -1467,7 +1471,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val service=row(body)
         button(service,t("التجارة","Trade"),selected=workSection==4){workSection=4;render()}
         button(service,t("العمليات","Operations"),selected=workSection==5){workSection=5;render()}
-        button(service,t("الإمداد","Logistics"),selected=workSection==6){workSection=6;render()}
+        button(service,t("الإمداد","Logistics"),selected=workSection==6){caravanPlannerOpen=false;workSection=6;render()}
         button(body,t("المهام الميدانية","Regional commissions"),selected=workSection==7){workSection=7;refresh()}
         if(workSection==7){frontierBoard(snap);return}
         if(workSection==6){logisticsBoard(snap);return}
@@ -1476,7 +1480,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(workSection==5){operationBoard(snap);return}
         for (j in jobs) {
             val b = card(body, if(j.optString("kind")=="FRONTIER")FrontierPresentation.target(j.optString("target")) else if(j.optString("kind")=="LOGISTICS")ProvincePresentation.region(j.optInt("target")) else buildingName(j.optString("target")), R.drawable.btt_art_operations, deadline = j.optLong("endsAtMs"))
-            if(j.optString("kind")=="FRONTIER")button(b,t("إدارة المهمة","Manage commission")){frontierRegion=j.optString("target").substringBefore(':').toIntOrNull();workSection=7;refresh()} else if(j.optString("kind")=="LOGISTICS")button(b,t("إدارة المحطة","Manage station")){logisticsRegion=j.optInt("target");workSection=6;render()} else button(b, t("لوحة المساعدة", "Help board")) { tab = 3; render() }
+            if(j.optString("kind")=="FRONTIER")button(b,t("إدارة المهمة","Manage commission")){frontierRegion=j.optString("target").substringBefore(':').toIntOrNull();workSection=7;refresh()} else if(j.optString("kind")=="LOGISTICS")button(b,t("إدارة المحطة","Manage station")){logisticsRegion=j.optInt("target");caravanPlannerOpen=false;workSection=6;render()} else button(b, t("لوحة المساعدة", "Help board")) { tab = 3; render() }
         }
         if(workSection!=0){advancedWorks(snap,workSection==1);return}
         val buildings = snap.state.getJSONObject("buildings")
@@ -3725,6 +3729,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }+"\n"+t("المعسكر بعد الحجز","Camp after reservation")+" "+(after.getLong("occupied")+after.getLong("reserved"))+"/"+after.getLong("capacity")+
                     "\n"+t("ستبدأ العمليات معًا؛ لكل عملية موعد إتمام مستقل.","All orders start together, each with its own deadline.")
             }else ""
+            val caravanPlanDetail=if(action.optString("type")=="START_CARAVAN_PLAN")"\n"+CaravanPlanPresentation.quoteText(JSONObject(actionJson),q) else ""
             val developmentDetail=if(action.optString("type")=="START_DEVELOPMENT_PLAN"){
                 val plan=q.optJSONObject("developmentPlan")
                 if(plan==null){status=t("تعذرت معاينة التطوير","Development preview unavailable");refresh();return@run}
@@ -3754,7 +3759,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 profile?.state?.optJSONObject("kingdom")?.optBoolean("freeUsed"),
                 buildingJob.any{it.optString("kind")=="BUILD"&&it.optString("target")=="CASTLE"}))
                 "\n"+t("عند اكتمال ترقية القلعة إلى 6 تفقد حق النقل المجاني غير المستخدم.","Completing castle level 6 expires your unused free transfer.") else ""
-            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + palaceDetail + territoryDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + recoveryDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan + modernizationGain + workPlanDetail + cancelledWork + commandPlanDetail + developmentDetail + expiryWarn) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
+            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + palaceDetail + territoryDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + recoveryDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan + modernizationGain + workPlanDetail + cancelledWork + commandPlanDetail + developmentDetail + caravanPlanDetail + expiryWarn) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
                 if (g.snapshot()?.revision != quotedRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
                 g.execute(JSONObject(actionJson))
             } }
@@ -4060,7 +4065,53 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
     }
 
+    private val caravanPlanDraft = CaravanPlanDraft()
+    private fun showCaravanPlan() {
+        if (busy || pending || !live || profile == null) return
+        tab=4;workSection=6;caravanPlannerOpen=true;render()
+    }
+    private fun caravanPlanBoard(snap: StrategySnapshot) {
+        val data=CaravanPlanData(snap)
+        if(!data.joined){button(body,t("انضم إلى العالم أولًا","Join world first")){tab=6;refresh()};return}
+        caravanPlanDraft.bind(slot+":"+data.realm,snap.revision,data.free,data.options,data.balance)
+        val head=card(body,CaravanPlanPresentation.title(),R.drawable.btt_art_caravan,
+            t("القوافل الجارية","Active caravans")+" ${data.active}/${data.capacity} • "+t("الخانات الحرة","Free slots")+" ${data.free}")
+        meter(head,data.active.toLong(),data.capacity.toLong())
+        line(head,t("المؤونة مشتركة لجميع الرحلات، ولا تُعتمد الحمولة إلا عند العودة.","All trips share the supply budget; cargo is credited only at each return."))
+        button(head,t("العودة إلى شبكة الإمداد","Back to logistics")){caravanPlannerOpen=false;render()}
+        button(head,t("اقتراح متوازن للخانات الحرة","Suggest balanced free slots"),caravanPlanDraft.canFill()){
+            caravanPlanDraft.suggest();render()
+        }
+        button(head,t("تحديث الخيارات","Refresh options")){refresh()}
+        for(kind in resourcesList){
+            val options=data.options.filter{it.resource==kind && caravanPlanDraft.canSelect(it)}
+            val art=when(kind){"wheat"->R.drawable.img_node_wheat;"iron"->R.drawable.img_node_iron;else->R.drawable.img_node_gold}
+            val c=card(body,resource(kind),art)
+            button(c,t("اختيار موقع وقافلة","Choose site and caravan"),options.isNotEmpty()){
+                chooseArmy(resource(kind),options.map{CaravanPlanPresentation.choice(it)+" • "+duration(it.durationMs)+"\n"+CaravanPlanPresentation.supplies(it.cost)}){i->
+                    if(profile?.revision==snap.revision&&caravanPlanDraft.select(options[i]))render() else refresh()
+                }
+            }
+            button(c,t("تعبئة الخانات بهذا المورد","Fill remaining slots with this resource"),caravanPlanDraft.canFill(kind)){
+                caravanPlanDraft.suggest(kind);render()
+            }
+        }
+        val selected=caravanPlanDraft.orders()
+        for(q in selected){
+            val c=card(body,CaravanPlanPresentation.choice(q),R.drawable.btt_art_caravan,duration(q.durationMs))
+            line(c,CaravanPlanPresentation.supplies(q.cost))
+            button(c,t("إزالة من الخطة","Remove from plan")){caravanPlanDraft.remove(q.nodeId);render()}
+        }
+        val summary=card(body,t("مراجعة الخطة","Plan summary"),R.drawable.btt_art_treasury,"${selected.size}/${data.free}")
+        line(summary,t("إجمالي المؤونة: ","Total supplies: ")+CaravanPlanPresentation.supplies(caravanPlanDraft.cost()))
+        line(summary,t("الحمولة الاسمية: ","Nominal cargo: ")+CaravanPlanPresentation.supplies(caravanPlanDraft.nominalCargo()))
+        button(summary,t("معاينة الخطة كاملة","Preview complete plan"),selected.isNotEmpty()){
+            quote(CaravanPlanPresentation.action(caravanPlanDraft),CaravanPlanPresentation.title())
+        }
+    }
+
     private fun logisticsBoard(snap: StrategySnapshot){
+        if(caravanPlannerOpen){caravanPlanBoard(snap);return}
         val data=snap.derived.optJSONObject("logistics") ?: return
         if(!data.optBoolean("joined")){
             button(body,t("انضم إلى العالم أولًا","Join world first")){tab=6;refresh()}
@@ -4072,6 +4123,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val head=card(body,t("شبكة الإمداد الإقليمية","Regional logistics"),R.drawable.btt_art_caravan,t("مدى القوافل","Caravan range")+" "+data.optInt("range"))
         line(head,t("كل مستوى لمحطة القلعة يضيف 24 وحدة مدى، وكل طريق مستلم يخفض السير 2%.","Each home station level adds 24 range; each claimed home road reduces travel 2%."))
         line(head,t("خفض زمن الطرق","Road travel reduction")+" "+(data.optInt("roadLevels")*2)+"%")
+        button(head,CaravanPlanPresentation.title()){showCaravanPlan()}
         button(head,t("اختيار الإقليم","Choose province")){chooseArmy(t("محطات الأقاليم","Regional stations"),regions.map{ProvincePresentation.region(it.optInt("region"))+" • "+it.optInt("level")+"/4"+(if(it.optBoolean("reachable")) "" else " • "+t("بعيد","Distant"))}){i->logisticsRegion=i;render()}}
         button(head,t("إقليم القلعة","Home province")){logisticsRegion=data.optInt("homeRegion");render()}
         val j=r.optJSONObject("job")
@@ -4515,6 +4567,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             button(c,t("خيارات القافلة","Caravan options"),!node.isNull("roundTripMs")){nodeOptions(current,node)}
         }
         line(body,t("قوافلي الحالية","My active caravans"),true)
+        button(body,CaravanPlanPresentation.title()){showCaravanPlan()}
         val active=current.objects("active")
         if(active.isEmpty())line(body,t("لا توجد قوافل جارية.","No active caravans."))
         for(e in active){
