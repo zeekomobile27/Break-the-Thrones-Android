@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
 const kotlin='app/src/debug/java/com/zeekoltd/breakthethrones/';
-const screen=read(kotlin+'SharedAllianceActivity.kt'),client=read(kotlin+'BackendDemoClient.kt'),gw=read(kotlin+'EmulatorStrategyGateway.kt'),labels=read(kotlin+'RecoveryPresentation.kt');
+const screen=read(kotlin+'SharedAllianceActivity.kt'),client=read(kotlin+'BackendDemoClient.kt'),gw=read(kotlin+'EmulatorStrategyGateway.kt'),labels=read('app/src/main/java/com/zeekoltd/breakthethrones/CityRecoveryPresentation.kt');
 const server=read('backend/functions/src/index.ts'),bundle=read('app/src/debug/assets/btt/council.js');
 for(const key of ['getRecoveryStatus','recoverDeadlines'])assert(client.includes('"'+key+'"')&&server.includes("playerCall('"+key+"'")&&bundle.includes(key));
 assert(gw.includes('demo.recoveryStatus()')&&gw.includes('demo.recoverDeadlines()'));
