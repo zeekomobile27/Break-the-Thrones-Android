@@ -41,6 +41,32 @@ class WorldFieldMissionTest {
         assertThrows(IllegalArgumentException::class.java){m.copy(kind=FieldMissionKind.FRONTIER)}
     }
 
+    @Test fun boostedFieldMarksAgreeWithPositionAcrossBothLegs(){
+        for(kind in listOf(FieldMissionKind.PALACE,FieldMissionKind.WILDLIFE)){
+            val m=WorldFieldMission("anchors",kind,home,target,1,300,"MIXED",1000,2500,5000,6500,6500,
+                FieldMotion(2000,500000,6000,500000,1000000),ArmyRanks(120,80,100))
+            assertEquals(home,m.position(1000))
+            assertEquals(WorldPoint(102.5f,202.5f),m.position(1500))
+            assertEquals(WorldPoint(105f,205f),m.position(2000))
+            assertEquals(WorldPoint(107.5f,207.5f),m.position(2250))
+            assertEquals(target,m.position(2500))
+            assertEquals(target,m.position(4999))
+            assertEquals(target,m.position(5000))
+            assertEquals(0f,m.mark(5000)!!.progress(5000),.0001f)
+            assertEquals(WorldPoint(107.5f,207.5f),m.position(5500))
+            assertEquals(.25f,m.mark(5500)!!.progress(5500),.0001f)
+            assertEquals(WorldPoint(105f,205f),m.position(6000))
+            assertEquals(WorldPoint(102.5f,202.5f),m.position(6250))
+            assertEquals(home,m.position(6500))
+            assertNull(m.mark(6500))
+            for(now in 1000L until 6500L){
+                val mark=m.mark(now)!!
+                val rendered=worldLerp(mark.from,mark.to,mark.progress(now))
+                assertEquals(m.position(now),rendered)
+            }
+        }
+    }
+
     @Test fun palacePartialRecallTurnsAtActualPositionAndRetainsRanks(){
         val ranks=ArmyRanks(120,80,100)
         val m=WorldFieldMission("palace-recall",FieldMissionKind.PALACE,home,target,1,300,"MIXED",1000,3000,2000,3000,3000,
