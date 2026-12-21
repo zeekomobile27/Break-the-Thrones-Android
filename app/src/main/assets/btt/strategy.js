@@ -2317,6 +2317,7 @@ exports.marchDuration = exports.marchHeroes = exports.marchBusy = exports.marchA
 exports.cityOutbound = cityOutbound;
 exports.cityReturnBase = cityReturnBase;
 exports.boostCityOutbound = boostCityOutbound;
+exports.verifyCityReturn = verifyCityReturn;
 exports.boostCityReturn = boostCityReturn;
 exports.marchSlotBusy = marchSlotBusy;
 exports.marchQuote = marchQuote;
@@ -2396,7 +2397,7 @@ function boostCityOutbound(a, d, r, item, now) {
     }
     return q;
 }
-function boostCityReturn(s, r, item, now) {
+function verifyCityReturn(s, r) {
     const t = (0, exports.cityDuty)(s, r.id);
     if (!t || t.role !== 'ATTACKER' || t.returnAtMs === null || r.resolution === null || r.closedAtMs === null || t.realm !== r.realm || !same(t.from, r.from) || !same(t.to, r.to) || t.departAtMs !== r.departAtMs || t.arriveAtMs !== r.arriveAtMs || t.speed !== r.speed || t.lootVersion !== r.lootVersion || !(0, marchBoosts_1.sameBoosts)(t.outboundBoosts, r.outboundBoosts) || !(0, marchBoosts_1.sameBoosts)(t.returnBoosts, r.returnBoosts))
         return fail('PAIR_INTEGRITY');
@@ -2406,7 +2407,11 @@ function boostCityReturn(s, r, item, now) {
     const base = cityReturnBase(r, r.closedAtMs, r.resolution === 'RECALLED');
     if ((0, marchBoosts_1.travelTimeline)(r.closedAtMs, base, r.returnBoosts, 'RETURN').end !== t.returnAtMs)
         return fail('PAIR_INTEGRITY');
-    const q = (0, marchBoosts_1.spendBoost)(s, r.closedAtMs, base, t.returnBoosts, 'RETURN', item, now);
+    return { t, base, closedAtMs: r.closedAtMs };
+}
+function boostCityReturn(s, r, item, now) {
+    const { t, base, closedAtMs } = verifyCityReturn(s, r);
+    const q = (0, marchBoosts_1.spendBoost)(s, closedAtMs, base, t.returnBoosts, 'RETURN', item, now);
     t.returnBoosts = structuredClone(q.steps);
     r.returnBoosts = structuredClone(q.steps);
     t.returnAtMs = q.endsAtMs;
