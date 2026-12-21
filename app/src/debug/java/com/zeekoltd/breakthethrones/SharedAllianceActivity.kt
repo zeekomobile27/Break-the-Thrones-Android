@@ -202,7 +202,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             PreviewCityRoute.Section.FRONTIER -> 7
             else -> 0
         }
-        armySection = savedInstanceState?.getInt("armySection")?.coerceIn(0, 9) ?: when(section){
+        armySection = savedInstanceState?.getInt("armySection")?.coerceIn(0, 10) ?: when(section){
             PreviewCityRoute.Section.FORMATIONS -> 3
             PreviewCityRoute.Section.HEROES -> 1
             PreviewCityRoute.Section.EQUIPMENT -> 2
@@ -1533,11 +1533,12 @@ class SharedAllianceActivity : AppCompatActivity() {
         val commandNav=row(body)
         button(commandNav,t("قيادة الجيش","Army command"),selected=armySection==8){armySection=8;render()}
         button(commandNav,t("التقارير","Reports"),selected=armySection==9){armySection=9;render()}
+        button(body,t("خطة الجاهزية العسكرية","Army readiness plan"),selected=armySection==10){armySection=10;render()}
         val titles=listOf(t("القوات","Forces"),t("الأبطال","Heroes"),t("المعدات","Equipment"),t("التشكيلات","Formations"),t("الرحلات","Journeys"),t("الراية","Banner"))
         for(range in listOf(0..2,3..5)){val nav=row(body);for(i in range)button(nav,titles[i],selected=armySection==i){armySection=i;render()}}
         button(body,t("مسيرات القلاع والدفاع","City marches & defense"),selected=armySection==6){armySection=6;render()}
         button(body,t("الحشود والفيالق المشتركة","Alliance rallies"),selected=armySection==7){armySection=7;refresh()}
-        when(armySection){0->personnelBoard(snap,board);1->heroBoard(snap,board);2->equipmentBoard(snap,board);3->formationBoard(snap,board);4->journeyBoard(snap);5->trialBoard(snap);6->cityWarBoard(snap);7->rallyBoard(snap);8->commandBoard(snap,board);9->commandReportsBoard(snap,board)}
+        when(armySection){0->personnelBoard(snap,board);1->heroBoard(snap,board);2->equipmentBoard(snap,board);3->formationBoard(snap,board);4->journeyBoard(snap);5->trialBoard(snap);6->cityWarBoard(snap);7->rallyBoard(snap);8->commandBoard(snap,board);9->commandReportsBoard(snap,board);10->modernizationBoard(snap)}
     }
     private fun commandKind(k:CorpsKind)=when(k){
         CorpsKind.CITY->t("مسير القلعة","Castle march")
@@ -2343,6 +2344,71 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         dialog.show()
     }
+    private fun promotionSourceText(j:JSONObject):String {
+        val target=j.getString("target").substringAfter(':')
+        val manifest=j.optJSONObject("promotionSources")
+        return if(manifest!=null)treatmentLines(manifest)+" → T"+target
+        else "T"+j.optString("source").substringAfter(':')+" → T"+target
+    }
+    private fun modernizationBoard(snap:StrategySnapshot){
+        val m=snap.derived.optJSONObject("modernization")?:return
+        val unified=m.getJSONObject("readiness")
+        val command=card(body,t("خطة الجاهزية العسكرية","Army readiness plan"),R.drawable.btt_art_camp)
+        line(command,t("علاج ثم ترقية الدرجات القديمة ثم تدريب في الثكنات الحرة","Treatment first, then modernization and training in free barracks"))
+        line(command,t("العلاج","Treatment")+" "+unified.getLong("treatCount")+" • "+t("الترقية","Promotion")+" "+unified.getLong("promoteCount")+" • "+t("التدريب","Training")+" "+unified.getLong("trainCount"),true)
+        line(command,amounts(unified.getJSONObject("cost"))+" • "+duration(unified.getLong("durationMs")))
+        if(unified.getLong("totalWork")>0)button(command,t("معاينة خطة الجاهزية","Preview readiness plan")){
+            quote(forceAction("START_MODERNIZATION","groups" to unified.getJSONObject("groups"),"training" to unified.getJSONObject("training"),"treatment" to unified.getJSONObject("treatment")),t("اعتماد خطة الجاهزية","Approve readiness plan"))
+        }
+        val combined=m.getJSONObject("combined")
+        if(combined.getLong("count")>0){
+            line(command,t("ترقية جماعية فقط","Promotion only")+" • "+combined.getLong("count")+" • "+t("القوة بعد الإتمام","Power on completion")+" +"+combined.getLong("powerGain"))
+            button(command,t("معاينة ترقية جميع الثكنات","Preview all-barracks promotion")){
+                quote(forceAction("START_MODERNIZATION","groups" to combined.getJSONObject("groups")),t("ترقية الدرجات القديمة","Modernize old tiers"))
+            }
+        }
+        for(r in objects(m,"rows")){
+            val troop=r.getString("troop");val building=r.getString("building");val tier=r.getInt("targetTier")
+            val c=card(body,buildingName(building)+" • "+r.getInt("level"),buildingArt(building),soldierName(troop)+" • T"+tier)
+            val stat=r.getJSONObject("stats")
+            line(c,t("الهجوم","Attack")+" "+stat.getInt("attack")+" • "+t("الدفاع","Defense")+" "+stat.getInt("defense")+" • "+t("الحيوية","Health")+" "+stat.getInt("health"))
+            line(c,t("السرعة","Speed")+" "+stat.getInt("speed")+" • "+t("الحمولة","Load")+" "+stat.getInt("load")+" • "+t("القوة","Power")+" "+stat.getInt("power"))
+            r.optJSONObject("nextTier")?.let{next->
+                line(c,t("فتح الدرجة التالية","Next tier unlock")+" T"+next.getInt("tier")+" • "+buildingName(building)+" "+next.getInt("requiredNormal")+
+                    (if(next.getInt("requiredHazm")>0)" • "+t("حزم","Hazm")+" "+next.getInt("requiredHazm")else ""))
+                r.optJSONObject("development")?.let{dev->
+                    val route=dev.getJSONObject("normal")
+                    route.optJSONObject("active")?.let{active->line(c,t("تنتهي عملية البناء الحالية","Current construction ends")+" • "+utc(active.getLong("endsAtMs")))}
+                    if(route.optInt("stepCount")>0){
+                        line(c,t("مسار فتح الدرجة","Tier development route")+" • "+route.getInt("stepCount")+" • "+t("وقت الإنشاء الأساسي","Base construction time")+" "+duration(route.getLong("durationMs")),true)
+                        for(step in objects(route,"steps"))line(c,buildingName(step.getString("building"))+" → "+step.getInt("level"))
+                        line(c,t("مؤونة الإنشاءات الكلية","Total building supplies")+" • "+amounts(route.getJSONObject("cost")))
+                        if(route.optInt("researchMissing")>0)line(c,t("بحث البناء المطلوب","Construction research required")+" "+route.getInt("constructionResearch"))
+                        if(route.optInt("medalsMissing")>0)line(c,t("أوسمة تطوير ناقصة","Missing development medals")+" "+route.getInt("medalsMissing"))
+                    }
+                    if(dev.optInt("hazmRemaining")>0)line(c,t("الحزم المتبقية لفتح الدرجة","Hazm steps remaining")+" "+dev.getInt("hazmRemaining"))
+                }
+                button(c,t("شروط تطوير المباني","Building requirements")){tab=4;workSection=0;render()}
+            } ?: line(c,t("أعلى درجة مفتوحة","Highest tier unlocked"))
+            val training=r.getJSONObject("training")
+            val max=training.getInt("available")
+            line(c,t("سعة دفعة التدريب","Training batch")+" "+training.getInt("limit")+" • "+t("المتاح الآن","Available now")+" "+max+" • "+t("سرعة التدريب","Training bonus")+" +"+training.getInt("trainSpeed")+"%")
+            if(max>0)line(c,t("مؤونة الوحدة","Supplies per unit")+" • "+amounts(training.getJSONObject("unit").getJSONObject("cost"))+" • "+t("مدة الدفعة القصوى","Max batch duration")+" "+duration(training.getLong("effectiveMs")))
+            if(max>0)button(c,t("تدريب أعلى درجة","Train highest tier")+" T"+tier){
+                forceQuantity(t("تدريب أعلى درجة","Train highest tier"),max){n->quote(forceAction("TRAIN","troop" to troop,"tier" to tier,"amount" to n),soldierName(troop)+" T"+tier)}
+            }
+            line(c,t("الدرجات الأدنى المتاحة","Available lower tiers")+" "+r.getLong("totalAvailable")+" • "+t("بحاجة للعلاج","Awaiting treatment")+" "+r.getLong("totalWounded"))
+            val proposal=r.optJSONObject("proposal");val q=r.optJSONObject("quote")
+            if(proposal!=null&&q!=null){
+                line(c,treatmentLines(proposal.getJSONObject("units"))+" → T"+tier,true)
+                line(c,amounts(q.getJSONObject("cost"))+" • "+duration(r.getLong("effectiveMs")))
+                line(c,t("القوة المكتسبة بعد الإتمام","Power gained on completion")+" +"+q.getLong("powerGain"))
+                button(c,t("معاينة ترقية الثكنة","Preview barracks promotion")){
+                    quote(forceAction("START_MODERNIZATION","groups" to JSONObject().put(troop,proposal)),soldierName(troop)+" → T"+tier)
+                }
+            }else if(r.getBoolean("busy"))line(c,t("طابور الثكنة مشغول","Barracks queue occupied"))
+        }
+    }
     private fun personnelBoard(snap:StrategySnapshot,board:JSONObject) {
         val camp=board.getJSONObject("camp");val counts=board.getJSONObject("totals")
         val c=card(body,t("سجل المعسكر","Camp ledger"),R.drawable.btt_art_camp)
@@ -2354,6 +2420,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         line(c,t("سعة حرة","Free capacity")+" "+camp.getLong("free"))
         if(board.getLong("overCapacity")>0)line(c,t("السعة أقل من العدد المحجوز؛ لا تُحذف وحدات.","Capacity below commitments; no units removed."))
         button(c,t("خطة تدريب وترقية وعلاج موحّدة","Combined training, promotion & treatment")){editPersonnelPlan(snap,board)}
+        button(c,t("خطة الجاهزية العسكرية","Army readiness plan")){armySection=10;render()}
         hospitalBoard(board)
         val all=objects(board,"tiers");val types=listOf("INFANTRY","CAVALRY","ARCHER","SIEGE").filter{type->all.any{it.getString("troop")==type}}
         if(armyTroop !in types)armyTroop=types.firstOrNull()?:"INFANTRY"
@@ -2365,6 +2432,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             if(n.optLong("stationed")>0) line(b,t("مرابط","Stationed")+" "+n.optLong("stationed"))
             line(b,t("تدريب","Training")+" "+n.getLong("training")+" • "+t("علاج","Healing")+" "+n.getLong("healing")+" • "+t("ترقية","Promoting")+" "+n.getLong("promoting")+" • "+t("رحلات","Away")+" "+n.getLong("away"))
             line(b,t("قوة","Power")+" "+stat.getInt("power")+" • "+t("هجوم","Attack")+" "+stat.getInt("attack")+" • "+t("دفاع","Defense")+" "+stat.getInt("defense"))
+            line(b,t("الحيوية","Health")+" "+stat.getInt("health")+" • "+t("السرعة","Speed")+" "+stat.getInt("speed")+" • "+t("الحمولة","Load")+" "+stat.getInt("load"))
             if(!e.getBoolean("unlocked"))line(b,buildingName(e.getString("building"))+" "+e.getInt("requiredNormal")+(if(e.getInt("requiredHazm")>0) " • "+t("حزم","Hazm")+" "+e.getInt("requiredHazm") else ""))
             val train=e.getJSONObject("train");val heal=e.getJSONObject("heal");val r=row(b)
             button(r,t("تدريب","Train")+" ("+train.getInt("max")+")",train.getBoolean("eligible")){
@@ -2374,7 +2442,8 @@ class SharedAllianceActivity : AppCompatActivity() {
                 forceQuantity(t("علاج","Heal")+" T$tier",heal.getInt("max")){q->quote(forceAction("HEAL","troop" to troop,"tier" to tier,"amount" to q),t("علاج الوحدات","Heal units"))}
             }
             if(e.getBoolean("unlocked")&&!train.getBoolean("eligible"))line(b,arrayStrings(train,"blockers").joinToString(" • "){forceBlock(it)})
-            val promote=objects(e,"promotions").filter{it.getBoolean("eligible")}
+            val highest=all.filter{it.getString("troop")==troop&&it.getBoolean("unlocked")}.maxOfOrNull{it.getInt("tier")}?:0
+            val promote=objects(e,"promotions").filter{it.getBoolean("eligible")&&it.getInt("toTier")==highest}
             if(promote.isNotEmpty())button(b,t("ترقية وحدات موجودة","Promote existing units")){
                 chooseArmy(t("اختر الدرجة الجديدة","Choose target tier"),promote.map{"T"+it.getInt("toTier")+" • "+t("الحد","Max")+" "+it.getInt("max")}){i->
                     val option=promote[i];val target=option.getInt("toTier")
@@ -2394,7 +2463,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             val action=when(kind){"TRAIN"->t("تدريب","Training");"HEAL","HEAL_GROUP"->t("علاج","Healing");"PROMOTE"->t("ترقية","Promotion");else->t("تطوير","Development")}
             val c=card(body,name,R.drawable.btt_art_operations,action+" • "+j.getInt("amount"),j.getLong("endsAtMs"))
             if(kind=="HEAL_GROUP")line(c,treatmentLines(j.optJSONObject("treatment")))
-            if(kind=="PROMOTE")line(c,j.getString("source").substringAfter(':')+" → "+target.substringAfter(':'))
+            if(kind=="PROMOTE")line(c,promotionSourceText(j))
             val options=objects(speed,id);val r=row(c)
             button(r,t("تسريع","Speed up"),options.isNotEmpty()){chooseArmy(t("التسريعات المتاحة","Available speedups"),options.map{itemName(it.getString("item"))+" × "+it.getInt("count")}){i->quote(forceAction("SPEEDUP","jobId" to id,"item" to options[i].getString("item")),t("تسريع العملية","Speed up operation"))}}
             button(r,t("إلغاء العمل","Cancel work")){quote(forceAction("CANCEL_JOB","jobId" to id),t("إلغاء العمل","Cancel work"))}
@@ -3362,7 +3431,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     objects(preview,"corps").joinToString(""){d->"\n"+t("الفيلق","Corps")+" "+d.getInt("slot")+" • "+t("هجوم","Attack")+" "+d.getLong("attackBefore")+" → "+d.getLong("attackAfter")+" • "+t("دفاع","Defense")+" "+d.getLong("defenseBefore")+" → "+d.getLong("defenseAfter")}+
                     "\n"+t("التقييم للقوالب المستقبلية فقط؛ لا تتغير نتائج المهام القائمة.","Scores apply to future presets only; active missions are unchanged.")
             }else ""
-            val personnelPlan=if(action.optString("type")=="START_PERSONNEL_PLAN"){
+            val personnelPlan=if(action.optString("type") in setOf("START_PERSONNEL_PLAN","START_MODERNIZATION")){
                 val plan=q.optJSONObject("personnelPlan")
                 if(plan==null){status=t("تعذرت معاينة خطة الجيش.","Personnel preview unavailable.");refresh();return@run}
                 val after=plan.getJSONObject("campAfter")
@@ -3372,12 +3441,14 @@ class SharedAllianceActivity : AppCompatActivity() {
                     val actionName=when(kind){"TRAIN"->t("تدريب","Train");"PROMOTE"->t("ترقية","Promote");else->t("علاج","Heal")}
                     "\n"+actionName+" • "+name+" × "+j.getInt("amount")+" • "+utc(j.getLong("endsAtMs"))+
                         "\n"+t("التكلفة","Cost")+": "+amounts(j.getJSONObject("cost"))+
-                        (if(kind=="PROMOTE")" • T"+j.getString("source").substringAfter(':')+" → T"+target.substringAfter(':') else "")+
+                        (if(kind=="PROMOTE")"\n"+promotionSourceText(j) else "")+
                         (if(kind=="HEAL_GROUP")"\n"+treatmentLines(j.optJSONObject("treatment")) else "")
                 }+"\n"+t("المعسكر بعد الحجز","Camp after reservation")+" "+(after.getLong("occupied")+after.getLong("reserved"))+"/"+after.getLong("capacity")+
                     "\n"+t("ستبدأ العمليات معًا؛ لكل عملية موعد إتمام مستقل.","All orders start together, each with its own deadline.")
             }else ""
-            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + palaceDetail + territoryDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + recoveryDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
+            val gain=objects(q,"modernizationPreview").sumOf{it.getLong("powerGain")}
+            val modernizationGain=if(gain>0)"\n"+t("القوة المكتسبة عند اكتمال الترقيات","Power gained when promotions complete")+" +"+gain else ""
+            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + palaceDetail + territoryDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + recoveryDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan + modernizationGain) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
                 if (g.snapshot()?.revision != quotedRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
                 g.execute(JSONObject(actionJson))
             } }
