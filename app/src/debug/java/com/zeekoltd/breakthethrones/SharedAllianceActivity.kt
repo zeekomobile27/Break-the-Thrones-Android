@@ -202,6 +202,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             PreviewCityRoute.Section.FRONTIER -> 7
             else -> 0
         }
+        operationSection = savedInstanceState?.getInt("operationSection")?.coerceIn(0, 3) ?: 0
         armySection = savedInstanceState?.getInt("armySection")?.coerceIn(0, 10) ?: when(section){
             PreviewCityRoute.Section.FORMATIONS -> 3
             PreviewCityRoute.Section.HEROES -> 1
@@ -252,7 +253,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             outState.putInt("sectorChunkY",selected?.cy ?: pose.y.toInt()/32)
             outState.putBoolean("sectorLand",worldLandSelection);outState.putBoolean("sectorBorders",worldProvinceBorders)
         }
-        outState.putInt("mailSection",mailSection);outState.putInt("workSection",workSection);outState.putInt("armySection",armySection)
+        outState.putInt("mailSection",mailSection);outState.putInt("workSection",workSection);outState.putInt("armySection",armySection);outState.putInt("operationSection",operationSection)
         outState.putInt("armySlot",armySlot);outState.putInt("armyHero",armyHero);outState.putInt("charterSection",charterSection);outState.putInt("kingdomSection",kingdomSection)
         outState.putBoolean("territoryMode",territoryMode);outState.putInt("territoryPage",territoryPage);outState.putInt("territorySection",territorySection);outState.putString("greetedTerm",greetedTerm);outState.putBoolean("provinceSeatMode",provinceSeatMode);outState.putInt("provinceRegion",provinceRegion ?: -1)
         outState.putLong("seatAwardWeek",seatAwardWeek ?: -1L)
@@ -366,6 +367,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun failure(e: Throwable): String {
         val reason = e.message.orEmpty()
+        WorkOrderPresentation.error(reason)?.let{return it}
         OccasionPresentation.error(reason)?.let{return it}
         AllianceCharterPresentation.error(reason)?.let{return it}
         return when {
@@ -2352,6 +2354,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun modernizationBoard(snap:StrategySnapshot){
         val m=snap.derived.optJSONObject("modernization")?:return
+        button(body,t("إدارة الطوابير والتسريعات","Queue & speedup desk")){tab=4;workSection=5;operationSection=2;render()}
         val unified=m.getJSONObject("readiness")
         val command=card(body,t("خطة الجاهزية العسكرية","Army readiness plan"),R.drawable.btt_art_camp)
         line(command,t("علاج ثم ترقية الدرجات القديمة ثم تدريب في الثكنات الحرة","Treatment first, then modernization and training in free barracks"))
@@ -3276,10 +3279,91 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
         }
     }
+    private fun workTitle(j:JSONObject):String {
+        val kind=j.getString("kind");val target=j.getString("target")
+        val name=when(kind){
+            "TRAIN"->t("تدريب","Training");"PROMOTE"->t("ترقية","Promotion");"HEAL","HEAL_GROUP"->t("علاج","Treatment")
+            "BUILD"->t("بناء","Building");"HAZM"->t("حزم","Hazm");"HERO"->t("بطل","Hero");"WEAPON"->t("معدات","Equipment")
+            "RESEARCH","ACADEMY"->t("بحث","Research");else->t("عمل","Work")
+        }
+        val subject=when(kind){
+            "TRAIN","PROMOTE","HEAL"->soldierName(target.substringBefore(':'))+" T"+target.substringAfter(':')
+            "HEAL_GROUP"->t("دار الشفاء","Hospital");"HERO"->heroTitle(target.toIntOrNull()?:0);"WEAPON"->gearName(target.toIntOrNull()?:0)
+            "FRONTIER"->FrontierPresentation.target(target);"LOGISTICS"->ProvincePresentation.region(target.toIntOrNull()?:0)
+            else->buildingName(target)
+        }
+        return "$name • $subject"
+    }
+    private fun workDesk(snap:StrategySnapshot,history:Boolean){
+        val d=snap.derived.optJSONObject("workOrders")?:return
+        if(history){
+            val rows=objects(d,"history")
+            if(rows.isEmpty())line(body,t("لا توجد إيصالات جديدة بعد","No new receipts yet"))
+            for(j in rows){
+                val done=j.getString("status")=="COMPLETE"
+                val c=card(body,workTitle(j),R.drawable.btt_art_operations,if(done)t("مكتمل","Completed")else t("ملغى","Cancelled"))
+                line(c,utc(j.getLong("atMs"))+" • "+t("الكمية","Amount")+" "+j.getLong("amount"))
+                j.optJSONObject("units")?.let{line(c,treatmentLines(it))}
+                line(c,t("تكلفة العملية","Original cost")+" • "+amounts(j.getJSONObject("cost")))
+                if(!done)line(c,t("المسترد","Refund")+" • "+amounts(j.getJSONObject("refund")))
+            }
+            return
+        }
+        d.optJSONObject("shared")?.let{plan->
+            val c=card(body,t("التسريع المشترك","Shared speedup plan"),R.drawable.btt_art_speed)
+            line(c,t("الوقت الإجمالي المختصر","Total time saved")+" • "+duration(plan.getLong("effectiveMs")))
+            button(c,t("معاينة التسريع المشترك","Preview shared speedup")){quote(forceAction("SPEEDUP_WORK_PLAN","orders" to plan.getJSONArray("orders")),t("تسريع الطوابير","Speed up queues"))}
+        }
+        val f=card(body,t("توقعات جاهزية القوات","Army readiness forecast"),R.drawable.btt_art_camp)
+        for(r in objects(d,"horizons"))line(f,t("خلال ساعات","Hours ahead")+" "+r.getInt("hours")+" • "+t("تدريب","Train")+" "+r.getLong("trained")+" • "+t("ترقية","Promote")+" "+r.getLong("promoted")+" • "+t("علاج","Heal")+" "+r.getLong("healed"))
+        val rows=objects(d,"rows")
+        for(j in rows){
+            val c=card(body,workTitle(j),R.drawable.btt_art_operations,deadline=j.getLong("endsAtMs"))
+            line(c,t("الكمية","Amount")+" "+j.getLong("amount"))
+            j.optJSONObject("units")?.let{line(c,treatmentLines(it))}
+            for(key in listOf("noWaste","finish")){
+                val plan=j.optJSONObject(key)?:continue
+                if(key=="finish" && j.optJSONObject("noWaste")?.optInt("completed")==1)continue
+                val name=if(key=="finish")t("معاينة الإتمام","Preview completion") else t("تسريع دون هدر","Speed up without waste")
+                button(c,name+" • "+duration(plan.getLong("effectiveMs"))){quote(forceAction("SPEEDUP_WORK_PLAN","orders" to plan.getJSONArray("orders")),workTitle(j))}
+            }
+            val choices=objects(snap.derived.optJSONObject("speedupOptions"),j.getString("id"))
+                .filter{WorkOrderPresentation.maxQuantity(snap.remainingMs(j.getLong("endsAtMs")),it.getLong("durationMs"),it.getInt("count"))>0}
+            if(choices.isNotEmpty())button(c,t("اختيار عدد التسريعات","Choose speedup quantity")){
+                chooseArmy(workTitle(j),choices.map{itemName(it.getString("item"))+" × "+it.getInt("count")}){i->
+                    val o=choices[i];val key=o.getString("item")
+                    val max=WorkOrderPresentation.maxQuantity(snap.remainingMs(j.getLong("endsAtMs")),o.getLong("durationMs"),o.getInt("count"))
+                    forceQuantity(itemName(key),max,initial=1){n->
+                        val order=JSONObject().put("jobId",j.getString("id")).put("endsAtMs",j.getLong("endsAtMs")).put("items",JSONObject().put(key,n))
+                        quote(forceAction("SPEEDUP_WORK_PLAN","orders" to JSONArray().put(order)),workTitle(j))
+                    }
+                }
+            }
+            j.optJSONObject("refundable")?.let{refund->
+                line(c,t("الاسترداد عند الإلغاء","Cancellation refund")+" • "+amounts(refund))
+                button(c,t("معاينة الإلغاء","Preview cancellation")){quote(forceAction("CANCEL_JOB","jobId" to j.getString("id")),workTitle(j))}
+            }
+        }
+        val cancellable=rows.filter{it.optJSONObject("refundable")!=null}.take(16)
+        if(cancellable.size>1)button(body,t("اختيار أعمال للإلغاء","Select work to cancel")){
+            val checks=BooleanArray(cancellable.size)
+            val d=AlertDialog.Builder(this).setTitle(t("اختر الأعمال فقط","Select work orders")).setMultiChoiceItems(cancellable.map{workTitle(it)}.toTypedArray(),checks){_,i,on->checks[i]=on}
+                .setNegativeButton(t("رجوع","Back"),null).setPositiveButton(t("معاينة","Preview")){_,_->
+                    val selected=JSONArray()
+                    for(i in cancellable.indices)if(checks[i]){val j=cancellable[i];selected.put(JSONObject().put("jobId",j.getString("id")).put("endsAtMs",j.getLong("endsAtMs")))}
+                    if(selected.length()>0)quote(forceAction("CANCEL_WORK_PLAN","orders" to selected),t("إلغاء الأعمال المحددة","Cancel selected work"))
+                }.create()
+            d.show()
+        }
+    }
     private fun operationBoard(snap:StrategySnapshot) {
         val a=snap.derived.optJSONObject("administration")?:return
         val head=card(body,t("مركز إدارة العمليات","Operations council"),R.drawable.btt_art_operations,t("الأعمال الجارية","Active jobs")+" "+a.getInt("activeJobs"))
         val nav=row(head);button(nav,t("الطوابير","Queues"),selected=operationSection==0){operationSection=0;render()};button(nav,t("الإنتاج والتوقعات","Production & forecasts"),selected=operationSection==1){operationSection=1;render()}
+        val deskNav=row(head)
+        button(deskNav,t("التسريعات","Speedup desk"),selected=operationSection==2){operationSection=2;render()}
+        button(deskNav,t("الإيصالات","Receipts"),selected=operationSection==3){operationSection=3;render()}
+        if(operationSection>=2){workDesk(snap,operationSection==3);return}
         if(operationSection==1){
             for(p in objects(a,"production")){
                 val k=p.getString("resource");val b=card(body,resource(k),buildingArt(p.getString("building")),t("المستوى","Level")+" "+p.getInt("level"))
@@ -3446,9 +3530,17 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }+"\n"+t("المعسكر بعد الحجز","Camp after reservation")+" "+(after.getLong("occupied")+after.getLong("reserved"))+"/"+after.getLong("capacity")+
                     "\n"+t("ستبدأ العمليات معًا؛ لكل عملية موعد إتمام مستقل.","All orders start together, each with its own deadline.")
             }else ""
+            val workPlanDetail=if(action.optString("type")=="SPEEDUP_WORK_PLAN"){
+                val plan=q.optJSONObject("workPlan")
+                if(plan==null){status=t("تعذرت معاينة الأعمال","Work preview unavailable");refresh();return@run}
+                objects(plan,"rows").joinToString(""){r->"\n"+workTitle(r)+" • "+t("الوقت المختصر","Time saved")+" "+duration(r.getLong("effectiveMs"))+
+                    " • "+t("الموعد الجديد","New deadline")+" "+utc(r.getLong("newEndsAtMs"))+" • "+t("وقت غير مستخدم","Unused time")+" "+duration(r.getLong("wastedMs"))}
+            }else ""
+            val cancelledWork=objects(q,"cancelledWork").joinToString(""){r->"\n"+workTitle(r)+" × "+r.getLong("amount")+" • "+amounts(r.getJSONObject("refund"))+
+                (r.optJSONObject("units")?.let{"\n"+treatmentLines(it)}?:"")}
             val gain=objects(q,"modernizationPreview").sumOf{it.getLong("powerGain")}
             val modernizationGain=if(gain>0)"\n"+t("القوة المكتسبة عند اكتمال الترقيات","Power gained when promotions complete")+" +"+gain else ""
-            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + palaceDetail + territoryDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + recoveryDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan + modernizationGain) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
+            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + palaceDetail + territoryDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + recoveryDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan + modernizationGain + workPlanDetail + cancelledWork) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
                 if (g.snapshot()?.revision != quotedRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
                 g.execute(JSONObject(actionJson))
             } }
