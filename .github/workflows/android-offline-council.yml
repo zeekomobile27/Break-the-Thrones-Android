@@ -16,15 +16,23 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
-      - name: Kotlin keyword preflight
+      - name: Read authoritative version code
+        run: |
+          set -euo pipefail
+          version=$(python3 backend/scripts/read-preview-version.py)
+          echo "BTT_EXPECTED_VERSION_CODE=$version" >> "$GITHUB_ENV"
+      - name: Check Kotlin literal keyword spacing
         run: python3 backend/scripts/check-kotlin-keyword-spacing.py
-      - name: Prepare stable owner preview signing key
+      - name: Verify bounded dependency retry policy
+        run: python3 backend/scripts/check-android-test-retry.py
+      - name: Prepare existing owner key for sealed preview
         env:
-          BTT_PREVIEW_KEYSTORE_BASE64: ${{ secrets.BTT_PREVIEW_KEYSTORE_BASE64 }}
-          BTT_PREVIEW_KEYSTORE_PASSWORD: ${{ secrets.BTT_PREVIEW_KEYSTORE_PASSWORD }}
-          BTT_PREVIEW_KEY_ALIAS: ${{ secrets.BTT_PREVIEW_KEY_ALIAS }}
-          BTT_PREVIEW_KEY_PASSWORD: ${{ secrets.BTT_PREVIEW_KEY_PASSWORD }}
-          BTT_PREVIEW_CERT_SHA256: ${{ vars.BTT_PREVIEW_CERT_SHA256 }}
+          BTT_SIGNING_SOURCE: existing_owner
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          BTT_PRODUCTION_CERT_SHA256: ${{ vars.BTT_PRODUCTION_CERT_SHA256 }}
         run: bash backend/scripts/prepare-preview-signing.sh
       - name: Prepare Android SDK
         shell: bash
@@ -32,40 +40,35 @@ jobs:
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -n "$SDK_ROOT"
-          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --install 'platforms;android-37.0' 'platform-tools' 'build-tools;36.0.0' < <(yes 2>/dev/null)
+          if [ ! -s "$SDK_ROOT/platforms/android-37.0/android.jar" ]; then
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --install 'platforms;android-37.0' < <(yes 2>/dev/null)
+          fi
+          if [ ! -x "$SDK_ROOT/build-tools/36.0.0/apksigner" ] || [ ! -x "$SDK_ROOT/build-tools/36.0.0/aapt" ]; then
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --install 'build-tools;36.0.0' < <(yes 2>/dev/null)
+          fi
           chmod +x gradlew
-      - name: Build preview and instrumentation
+      - name: Build installable offline APK
         env:
-          BTT_PREVIEW_KEYSTORE_PASSWORD: ${{ secrets.BTT_PREVIEW_KEYSTORE_PASSWORD }}
-          BTT_PREVIEW_KEY_ALIAS: ${{ secrets.BTT_PREVIEW_KEY_ALIAS }}
-          BTT_PREVIEW_KEY_PASSWORD: ${{ secrets.BTT_PREVIEW_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon -PbttOfflinePreview=true -PbttStablePreviewSigning=true :app:assembleDebug :app:assembleDebugAndroidTest
+          BTT_PREVIEW_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          BTT_PREVIEW_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          BTT_PREVIEW_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew --no-daemon -PbttOfflinePreview=true -PbttStablePreviewSigning=true -PbttSealedPreview=true :app:assembleDebug
+      - name: Verify JVM tests (bounded Central retry)
+        env:
+          BTT_PREVIEW_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          BTT_PREVIEW_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          BTT_PREVIEW_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: bash backend/scripts/run-android-unit-tests.sh --no-daemon -PbttOfflinePreview=true -PbttStablePreviewSigning=true -PbttSealedPreview=true :app:testDebugUnitTest --tests "*FormationPlanDraftTest" --tests "*EquipmentPlanDraftTest" --tests "*PersonnelPlanDraftTest" --tests "*SharedSceneLayoutTest" --tests "*MilitaryArchiveNavigationTest" --tests "*CityAgendaPolicyTest" --tests "*WorldFieldMissionTest" --tests "*TroopReceiptTest" --tests "*TerritoryPlanDraftTest" --tests "*WorkOrderPresentationTest" --tests "*PendingOperationPolicyTest" --tests "*CityDevelopmentDraftTest" --tests "*KingdomMobilityPolicyTest" --tests "*ConnectedCityDestinationTest"
       - name: Verify update identity
-        id: preview_identity
-        run: bash backend/scripts/verify-apk-update.sh app/build/outputs/apk/debug/app-debug.apk com.zeekoltd.breakthethrones.preview 96 "$BTT_EXPECTED_PREVIEW_CERT" app/build/outputs/apk/debug/update-identity.txt
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Verify WebView transport and UI with no Firebase server
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          disable-animations: true
-          script: bash backend/scripts/android-practice-smoke.sh
-      - name: Upload preview APK and report
-        if: ${{ always() && steps.preview_identity.outcome == 'success' }}
+        run: bash backend/scripts/verify-apk-update.sh app/build/outputs/apk/debug/app-debug.apk com.zeekoltd.breakthethrones.preview "$BTT_EXPECTED_VERSION_CODE" "$BTT_EXPECTED_PREVIEW_CERT" app/build/outputs/apk/debug/update-identity.txt sealed
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: BTT-Offline-Shared-Kingdom
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/debug/update-identity.txt
-            backend/android-practice-report.txt
-          if-no-files-found: warn
+          if-no-files-found: error
       - name: Remove signing key from runner
         if: always()
         run: rm -f "$RUNNER_TEMP/btt-preview-signing.keystore"

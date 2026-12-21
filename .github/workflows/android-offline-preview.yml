@@ -1,14 +1,6 @@
 name: BTT Installable Offline Strategy APK
 on:
   workflow_dispatch:
-    inputs:
-      signing_source:
-        description: "Use existing owner secrets (sealed APK) or previously pinned dedicated preview key"
-        type: choice
-        options:
-          - existing_owner
-          - dedicated_preview
-        default: existing_owner
 permissions:
   contents: read
 env:
@@ -24,12 +16,16 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: gradle
+      - name: Read authoritative version code
+        run: |
+          set -euo pipefail
+          version=$(python3 backend/scripts/read-preview-version.py)
+          echo "BTT_EXPECTED_VERSION_CODE=$version" >> "$GITHUB_ENV"
       - name: Check Kotlin literal keyword spacing
         run: python3 backend/scripts/check-kotlin-keyword-spacing.py
       - name: Verify bounded dependency retry policy
         run: python3 backend/scripts/check-android-test-retry.py
       - name: Prepare existing owner key for sealed preview
-        if: ${{ inputs.signing_source == 'existing_owner' }}
         env:
           BTT_SIGNING_SOURCE: existing_owner
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -37,16 +33,6 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           BTT_PRODUCTION_CERT_SHA256: ${{ vars.BTT_PRODUCTION_CERT_SHA256 }}
-        run: bash backend/scripts/prepare-preview-signing.sh
-      - name: Prepare pinned dedicated preview key
-        if: ${{ inputs.signing_source == 'dedicated_preview' }}
-        env:
-          BTT_SIGNING_SOURCE: dedicated_preview
-          BTT_PREVIEW_KEYSTORE_BASE64: ${{ secrets.BTT_PREVIEW_KEYSTORE_BASE64 }}
-          BTT_PREVIEW_KEYSTORE_PASSWORD: ${{ secrets.BTT_PREVIEW_KEYSTORE_PASSWORD }}
-          BTT_PREVIEW_KEY_ALIAS: ${{ secrets.BTT_PREVIEW_KEY_ALIAS }}
-          BTT_PREVIEW_KEY_PASSWORD: ${{ secrets.BTT_PREVIEW_KEY_PASSWORD }}
-          BTT_PREVIEW_CERT_SHA256: ${{ vars.BTT_PREVIEW_CERT_SHA256 }}
         run: bash backend/scripts/prepare-preview-signing.sh
       - name: Prepare Android SDK
         shell: bash
@@ -63,18 +49,18 @@ jobs:
           chmod +x gradlew
       - name: Build installable offline APK
         env:
-          BTT_PREVIEW_KEYSTORE_PASSWORD: ${{ inputs.signing_source == 'existing_owner' && secrets.KEYSTORE_PASSWORD || secrets.BTT_PREVIEW_KEYSTORE_PASSWORD }}
-          BTT_PREVIEW_KEY_ALIAS: ${{ inputs.signing_source == 'existing_owner' && secrets.KEY_ALIAS || secrets.BTT_PREVIEW_KEY_ALIAS }}
-          BTT_PREVIEW_KEY_PASSWORD: ${{ inputs.signing_source == 'existing_owner' && secrets.KEY_PASSWORD || secrets.BTT_PREVIEW_KEY_PASSWORD }}
+          BTT_PREVIEW_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          BTT_PREVIEW_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          BTT_PREVIEW_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew --no-daemon -PbttOfflinePreview=true -PbttStablePreviewSigning=true -PbttSealedPreview=true :app:assembleDebug
       - name: Verify JVM tests (bounded Central retry)
         env:
-          BTT_PREVIEW_KEYSTORE_PASSWORD: ${{ inputs.signing_source == 'existing_owner' && secrets.KEYSTORE_PASSWORD || secrets.BTT_PREVIEW_KEYSTORE_PASSWORD }}
-          BTT_PREVIEW_KEY_ALIAS: ${{ inputs.signing_source == 'existing_owner' && secrets.KEY_ALIAS || secrets.BTT_PREVIEW_KEY_ALIAS }}
-          BTT_PREVIEW_KEY_PASSWORD: ${{ inputs.signing_source == 'existing_owner' && secrets.KEY_PASSWORD || secrets.BTT_PREVIEW_KEY_PASSWORD }}
-        run: bash backend/scripts/run-android-unit-tests.sh --no-daemon -PbttOfflinePreview=true -PbttStablePreviewSigning=true -PbttSealedPreview=true :app:testDebugUnitTest --tests "*FormationPlanDraftTest" --tests "*EquipmentPlanDraftTest" --tests "*PersonnelPlanDraftTest" --tests "*SharedSceneLayoutTest" --tests "*MilitaryArchiveNavigationTest" --tests "*CityAgendaPolicyTest" --tests "*WorldFieldMissionTest" --tests "*TroopReceiptTest" --tests "*TerritoryPlanDraftTest" --tests "*WorkOrderPresentationTest" --tests "*PendingOperationPolicyTest" --tests "*CityDevelopmentDraftTest" --tests "*KingdomMobilityPolicyTest"
+          BTT_PREVIEW_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          BTT_PREVIEW_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          BTT_PREVIEW_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: bash backend/scripts/run-android-unit-tests.sh --no-daemon -PbttOfflinePreview=true -PbttStablePreviewSigning=true -PbttSealedPreview=true :app:testDebugUnitTest --tests "*FormationPlanDraftTest" --tests "*EquipmentPlanDraftTest" --tests "*PersonnelPlanDraftTest" --tests "*SharedSceneLayoutTest" --tests "*MilitaryArchiveNavigationTest" --tests "*CityAgendaPolicyTest" --tests "*WorldFieldMissionTest" --tests "*TroopReceiptTest" --tests "*TerritoryPlanDraftTest" --tests "*WorkOrderPresentationTest" --tests "*PendingOperationPolicyTest" --tests "*CityDevelopmentDraftTest" --tests "*KingdomMobilityPolicyTest" --tests "*ConnectedCityDestinationTest"
       - name: Verify update identity
-        run: bash backend/scripts/verify-apk-update.sh app/build/outputs/apk/debug/app-debug.apk com.zeekoltd.breakthethrones.preview 96 "$BTT_EXPECTED_PREVIEW_CERT" app/build/outputs/apk/debug/update-identity.txt sealed
+        run: bash backend/scripts/verify-apk-update.sh app/build/outputs/apk/debug/app-debug.apk com.zeekoltd.breakthethrones.preview "$BTT_EXPECTED_VERSION_CODE" "$BTT_EXPECTED_PREVIEW_CERT" app/build/outputs/apk/debug/update-identity.txt sealed
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

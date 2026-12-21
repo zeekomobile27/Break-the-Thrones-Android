@@ -19,6 +19,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      - name: Validate Android version contract
+        run: python3 ../scripts/read-preview-version.py
       - name: Install backend dependencies
         run: npm install --no-audit --no-fund
       - name: Compile backend
