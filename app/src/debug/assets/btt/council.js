@@ -6283,7 +6283,9 @@ async function execute(uid, data) {
             requireVisibleResource(action);
             if (kingdomMove(action)) {
                 const move = await planKingdomMove(tx, uid, settled, action, now, old.revision, before);
+                const receipt = { kind: move.transfer ? 'TRANSFER' : 'RELOCATE', from: settled.home, to: move.state.home, atMs: now, revision: move.state.revision };
                 if (move.transfer) {
+                    tx.delete(ref.collection('mobility').doc('RELOCATE'));
                     if (move.registry)
                         tx.set(registryRef(), move.registry);
                     tx.delete(personalDeadlineRef(currentRealm(), (0, personalDeadlines_1.personalDeadlineKey)(uid)));
@@ -6297,6 +6299,7 @@ async function execute(uid, data) {
                     await recordEnrolledPalace(tx, uid, now, before, move.state);
                     commitRealm(tx, uid, before);
                 }
+                tx.set(ref.collection('mobility').doc(receipt.kind), receipt);
                 tx.delete(cityVisualRef(settled.home));
                 tx.delete(move.source);
                 tx.create(move.target, { x: move.state.home.x, y: move.state.home.y, kind: 'CASTLE' });
@@ -6512,7 +6515,7 @@ exports.previewGameAction = playerCall('previewGameAction', async (request) => {
             requireVisibleResource(action);
             if (kingdomMove(action)) {
                 const move = await planKingdomMove(tx, uid, state, action, now, old.revision, plan);
-                return { serverTimeMs: now, revision: old.revision, balanceDelta: { wheat: 0, iron: 0, gold: 0 }, itemDelta: {}, heroShardDelta: {}, job: null, expedition: null, kingdomMove: { from: currentRealm(), to: move.destination, home: move.state.home, regionalArchive: move.transfer }, projected: (0, strategy_1.derived)((0, sharedRealm_1.withRealm)(move.state, move.plan.ledger.points), now) };
+                return { serverTimeMs: now, revision: old.revision, balanceDelta: { wheat: 0, iron: 0, gold: 0 }, itemDelta: {}, heroShardDelta: {}, job: null, expedition: null, kingdomMove: { from: currentRealm(), to: move.destination, home: move.state.home, regionalArchive: move.transfer, effects: move.transfer ? (0, kingdoms_1.mobilityEffects)(state) : null }, projected: (0, strategy_1.derived)((0, sharedRealm_1.withRealm)(move.state, move.plan.ledger.points), now) };
             }
             if ((0, exchange_1.exchangeCommand)(action)) {
                 const trade = await planExchange(tx, uid, state, action, 'preview-exchange', now, old.revision);
@@ -7667,6 +7670,22 @@ async function planKingdomMove(tx, uid, settled, a, now, revision, before) {
         throw Error('MARCH_OWNER_INTEGRITY');
     return { state, source, target: cityCell(point, destination), sourceOwner, targetOwner, destination, transfer, archive, plan, registry };
 }
+async function nearbyRelocations(tx, state) {
+    if (!state.home)
+        return [];
+    const candidates = (0, kingdoms_1.mobilityCandidates)(state.home.x, state.home.y).filter(p => !(0, worldLand_1.protectedLand)(p.x, p.y));
+    const chunks = new Map();
+    for (const p of candidates) {
+        const cx = Math.floor(p.x / 32), cy = Math.floor(p.y / 32), key = (0, world_1.chunkKey)(cx, cy);
+        if (!chunks.has(key))
+            chunks.set(key, readLand(tx, cx, cy));
+    }
+    const results = await Promise.all(candidates.map(async (p) => {
+        const [cell, land, owner] = await Promise.all([tx.get(cityCell(p)), chunks.get((0, world_1.chunkKey)(Math.floor(p.x / 32), Math.floor(p.y / 32))), tx.get(cityOwnerRef(p))]);
+        return !cell.exists && !owner.exists && !land.board.plots[(0, world_1.tileKey)(p.x, p.y)] ? p : null;
+    }));
+    return results.filter(p => p !== null).slice(0, 6);
+}
 exports.getKingdoms = playerCall('getKingdoms', async (request) => {
     const uid = guard(request.auth);
     object(request.data, []);
@@ -7685,7 +7704,10 @@ exports.getKingdoms = playerCall('getKingdoms', async (request) => {
                 return { id: k.id, number: k.number, capacity: k.capacity, registered: ledger.contributors, level: (0, realm_1.realmLevel)(ledger.points), available: ledger.contributors < k.capacity, openedAtMs: entry?.openedAtMs ?? null, ageMs: entry?.openedAtMs == null ? null : now - entry.openedAtMs, origin: entry?.origin ?? 'LEGACY' };
             });
             const current = entries[kingdoms.findIndex(k => k.id === r.id)], ctx = await mobilityContext(tx, uid, state, now, current.exists ? current.data() : (0, sharedRealm_1.emptyRealm)());
-            return { realm: r.id, serverTimeMs: now, playerRevision: old.revision, home: state.home ?? null, castle: state.buildings.CASTLE, freeStatus: r.freeUsed ? 'USED' : state.buildings.CASTLE < 5 ? 'LOCKED' : state.buildings.CASTLE === 5 ? 'AVAILABLE' : 'EXPIRED', transferBlockers: (0, kingdoms_1.moveBlockers)(state, ctx.member, ctx.palaceEnrolled, now, 'TRANSFER'), relocateBlockers: (0, kingdoms_1.moveBlockers)(state, ctx.member, ctx.palaceEnrolled, now, 'RELOCATE'), relocateNextAtMs: r.lastRelocateAtMs === null ? null : r.lastRelocateAtMs + kingdoms_1.RELOCATION_COOLDOWN, paidTransferEnabled: false, kingdoms: list };
+            const transferBlockers = (0, kingdoms_1.moveBlockers)(state, ctx.member, ctx.palaceEnrolled, now, 'TRANSFER'), relocateBlockers = (0, kingdoms_1.moveBlockers)(state, ctx.member, ctx.palaceEnrolled, now, 'RELOCATE'), receiptRef = stateRef(uid).collection('mobility');
+            const [transferReceipt, relocateReceipt, suggestions] = await Promise.all([tx.get(receiptRef.doc('TRANSFER')), tx.get(receiptRef.doc('RELOCATE')), relocateBlockers.length ? Promise.resolve([]) : nearbyRelocations(tx, state)]);
+            const clearance = { work: (0, kingdoms_1.activeMobilityWork)(state), pending: (0, kingdoms_1.regionalPending)(state), effects: (0, kingdoms_1.mobilityEffects)(state), transferReceipt: (0, kingdoms_1.checkedMobilityReceipt)(transferReceipt.data(), 'TRANSFER', state, now), relocateReceipt: (0, kingdoms_1.checkedMobilityReceipt)(relocateReceipt.data(), 'RELOCATE', state, now), suggestions };
+            return { realm: r.id, serverTimeMs: now, playerRevision: old.revision, home: state.home ?? null, castle: state.buildings.CASTLE, freeStatus: (0, kingdoms_1.freeTransferStatus)(state, now), transferBlockers, relocateBlockers, relocateNextAtMs: r.lastRelocateAtMs === null ? null : r.lastRelocateAtMs + kingdoms_1.RELOCATION_COOLDOWN, paidTransferEnabled: false, kingdoms: list, clearance };
         });
     }
     catch (e) {
@@ -11118,10 +11140,16 @@ exports.residenceId = residenceId;
 exports.residence = residence;
 exports.checkResidence = checkResidence;
 exports.chooseKingdom = chooseKingdom;
+exports.activeMobilityWork = activeMobilityWork;
+exports.freeTransferStatus = freeTransferStatus;
+exports.regionalPending = regionalPending;
 exports.moveBlockers = moveBlockers;
 exports.transferResidence = transferResidence;
 exports.detachRegional = detachRegional;
 exports.kingdomCatalog = kingdomCatalog;
+exports.mobilityEffects = mobilityEffects;
+exports.checkedMobilityReceipt = checkedMobilityReceipt;
+exports.mobilityCandidates = mobilityCandidates;
 exports.KINGDOMS = [{ id: 'demo-realm-1', number: 1, capacity: 500 }, { id: 'demo-realm-2', number: 2, capacity: 500 }, { id: 'demo-realm-3', number: 3, capacity: 500 }];
 exports.FIRST_KINGDOM = exports.KINGDOMS[0].id;
 exports.MAX_KINGDOMS = 32;
@@ -11155,14 +11183,42 @@ function chooseKingdom(counts) {
     }
     return fail('CAPACITY');
 }
+function activeMobilityWork(s) {
+    const rows = [];
+    const group = (kind, ends) => { if (ends.length)
+        rows.push({ kind, count: ends.length, untilMs: ends.includes(null) ? null : Math.max(...ends) }); };
+    for (const kind of new Set(s.jobs.map(j => j.kind)))
+        group('JOB_' + kind, s.jobs.filter(j => j.kind === kind).map(j => j.endsAtMs));
+    group('CITY_MARCH', [...(s.cityMarch ? [s.cityMarch] : []), ...(s.extraCityMarches ?? [])].map(d => d.returnAtMs));
+    group('GARRISON', s.standingGarrison ? [null] : []);
+    group('SUPPORT_OUT', s.supportDuty ? [s.supportDuty.returnAtMs] : []);
+    group('SUPPORT_IN', (s.incomingSupports ?? []).map(() => null));
+    group('RALLY', s.rallyDuty ? [s.rallyDuty.returnAtMs] : []);
+    group('LAND', s.landDuty ? [s.landDuty.endsAtMs] : []);
+    group('PALACE', s.palaceDuty ? [s.palaceDuty.returnAtMs] : []);
+    group('WILDLIFE', s.wildlife?.active ? [s.wildlife.active.expiresAtMs] : []);
+    group('FRONTIER', s.frontier?.active ? [s.frontier.active.endsAtMs] : []);
+    group('TRIAL', s.trials?.active ? [s.trials.active.endsAtMs] : []);
+    group('CARAVAN', [...(s.expedition ? [s.expedition] : []), ...(s.extraExpeditions ?? [])].map(d => d.endsAtMs));
+    return rows;
+}
+function freeTransferStatus(s, now) {
+    return residence(s, now).freeUsed ? 'USED' : s.buildings.CASTLE <= exports.FREE_TRANSFER_LEVEL ? 'AVAILABLE' : 'EXPIRED';
+}
+function regionalPending(s) {
+    return { frontier: Object.values(s.frontier?.regions ?? {}).reduce((n, r) => n + r.earned.filter(e => !e.claimed).length, 0),
+        province: Object.values(s.province?.entries ?? {}).filter(e => e.claimedAtMs === null).length,
+        occasions: Object.entries(s.activities?.occasions?.earned ?? {}).reduce((n, [k, v]) => n + Math.max(0, v - (s.activities?.occasions?.claimed[k] ?? 0)), 0),
+        exchange: s.exchange?.open.length ?? 0 };
+}
 function moveBlockers(s, member, palaceEnrolled, now, kind) {
     const r = residence(s, now), out = [];
     if (!s.home)
         out.push('JOIN_WORLD_REQUIRED');
-    if (s.jobs.length || s.standingGarrison || s.supportDuty || s.incomingSupports?.length || s.rallyDuty || s.cityMarch || s.landDuty || s.palaceDuty || s.wildlife?.active || s.frontier?.active || s.trials?.active || (s.extraExpeditions?.length ?? 0) || s.expedition)
+    if (activeMobilityWork(s).length)
         out.push('KINGDOM_ACTIVE_WORK');
     if (kind === 'TRANSFER') {
-        if (s.buildings.CASTLE !== exports.FREE_TRANSFER_LEVEL || r.freeUsed)
+        if (s.buildings.CASTLE > exports.FREE_TRANSFER_LEVEL || r.freeUsed)
             out.push('KINGDOM_FREE_TRANSFER_UNAVAILABLE');
         if (member)
             out.push('KINGDOM_ALLIANCE_MEMBER');
@@ -11170,7 +11226,8 @@ function moveBlockers(s, member, palaceEnrolled, now, kind) {
             out.push('KINGDOM_PALACE_ENROLLED');
         if (s.exchange?.open.length)
             out.push('KINGDOM_ESCROW_OPEN');
-        if (Object.values(s.frontier?.regions ?? {}).some(r => r.earned.some(e => !e.claimed)) || Object.values(s.province?.entries ?? {}).some(e => e.claimedAtMs === null) || Object.entries(s.activities?.occasions?.earned ?? {}).some(([k, v]) => v > (s.activities?.occasions?.claimed[k] ?? 0)))
+        const pending = regionalPending(s);
+        if (pending.frontier || pending.province || pending.occasions)
             out.push('KINGDOM_UNCLAIMED_REWARDS');
     }
     else if (r.lastRelocateAtMs !== null && now < r.lastRelocateAtMs + exports.RELOCATION_COOLDOWN)
@@ -11181,7 +11238,7 @@ function transferResidence(s, to, now) {
     const prior = residence(s, now);
     if (prior.id === to || !(0, exports.validKingdom)(to))
         return fail('DESTINATION');
-    if (s.buildings.CASTLE !== exports.FREE_TRANSFER_LEVEL || prior.freeUsed)
+    if (s.buildings.CASTLE > exports.FREE_TRANSFER_LEVEL || prior.freeUsed)
         return fail('FREE_TRANSFER_UNAVAILABLE');
     return { ...prior, id: to, freeUsed: true, lastTransferAtMs: now, lastRelocateAtMs: null };
 }
@@ -11203,7 +11260,28 @@ function detachRegional(s) {
     delete s.lastExpedition;
     return { ...bound, ...journeys };
 }
-function kingdomCatalog() { return { kingdoms: exports.KINGDOMS, regionsPerKingdom: 16, freeTransferCastle: exports.FREE_TRANSFER_LEVEL, freeTransferUses: 1, relocationCooldownMs: exports.RELOCATION_COOLDOWN, paidTransferEnabled: false }; }
+function kingdomCatalog() { return { kingdoms: exports.KINGDOMS, regionsPerKingdom: 16, freeTransferCastle: exports.FREE_TRANSFER_LEVEL, freeTransferMinCastle: 1, freeTransferUses: 1, relocationCooldownMs: exports.RELOCATION_COOLDOWN, paidTransferEnabled: false }; }
+// Counts are an explanation of the actual archive, not a new inventory transfer.
+function mobilityEffects(s) {
+    const regional = detachRegional(structuredClone(s));
+    return { retained: ['CITY', 'RESOURCES', 'TROOPS', 'HEROES', 'EQUIPMENT', 'RESEARCH', 'INVENTORY', 'SKINS'],
+        archived: Object.keys(regional).sort(), availableTroops: Object.values(s.troops).reduce((n, t) => n + t.available, 0),
+        woundedTroops: Object.values(s.troops).reduce((n, t) => n + t.wounded, 0), resources: { ...s.resources } };
+}
+function checkedMobilityReceipt(raw, kind, s, now) {
+    if (raw === undefined)
+        return null;
+    const r = raw, point = (p) => p && Object.keys(p).length === 3 && (0, exports.validKingdom)(p.realm) && int(p.x) && p.x < 1000 && int(p.y) && p.y < 1000;
+    const k = residence(s, now), at = kind === 'TRANSFER' ? k.lastTransferAtMs : k.lastRelocateAtMs;
+    if (!r || Object.keys(r).length !== 5 || r.kind !== kind || !point(r.from) || !point(r.to) || !int(r.atMs) || r.atMs !== at || r.atMs > now || !int(r.revision) || r.revision > s.revision || r.to.realm !== k.id || (kind === 'TRANSFER' ? r.from.realm === r.to.realm : r.from.realm !== r.to.realm || r.from.x === r.to.x && r.from.y === r.to.y))
+        return fail('RECEIPT_INTEGRITY');
+    return r;
+}
+// At most sixteen distinct probes. No random sampling, no disclosure of residents.
+function mobilityCandidates(x, y) {
+    const dirs = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]];
+    return [8, 16].flatMap(d => dirs.map(([dx, dy]) => ({ x: x + d * dx, y: y + d * dy, distance: d }))).filter(p => p.x >= 0 && p.x < 1000 && p.y >= 0 && p.y < 1000);
+}
 
 },
 "./landContests":function(module,exports,require,process){
