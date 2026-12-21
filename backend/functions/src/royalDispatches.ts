@@ -1,3 +1,4 @@
+import {SIEGE_POINT,type siegePersonalReport} from './palaceSiege';
 import type {CompensationReceipt} from './compensations';
 import {createHash} from 'node:crypto';
 import type {State,Resources} from './engine';
@@ -5,7 +6,7 @@ import {militaryReportRows,militaryReportRef,type MilitaryReport} from './milita
 
 export const MAIL_LIMIT=120;
 export type MailStatus='UNREAD'|'READ'|'ARCHIVED';
-export type Dispatch={id:string;category:'WORK'|'BATTLE'|'RALLY'|'SUPPORT'|'WILDLIFE'|'TRADE'|'CARAVAN'|'COMPENSATION'|'FIELD';kind:string;target:string;atMs:number;x:number|null;y:number|null;units:number|null;wounded:number|null;resourceChange:Resources|null;military?:MilitaryReport};
+export type Dispatch={id:string;category:'WORK'|'BATTLE'|'RALLY'|'SUPPORT'|'WILDLIFE'|'TRADE'|'CARAVAN'|'COMPENSATION'|'FIELD'|'PALACE';kind:string;target:string;atMs:number;x:number|null;y:number|null;units:number|null;wounded:number|null;resourceChange:Resources|null;military?:MilitaryReport};
 export type Mailbox={version:1;revision:number;marks:Partial<Record<string,Exclude<MailStatus,'UNREAD'>>>};
 const fail=():never=>{throw Error('MAIL_INTEGRITY');};
 const idValid=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -20,7 +21,7 @@ export function checkMailbox(raw:unknown):Mailbox{
 }
 // The inbox is a bounded read model of authoritative, retained reports; it is not a reward source.
 // No client-authored text, sender, attachment, coordinates, or report contents are accepted.
-export function dispatches(uid:string,s:State,now:number,compensations:CompensationReceipt[]=[]):Dispatch[]{
+export function dispatches(uid:string,s:State,now:number,compensations:CompensationReceipt[]=[],palace:ReturnType<typeof siegePersonalReport>[]=[]):Dispatch[]{
  const rows:Dispatch[]=[],seen=new Set<string>();
  const reports=militaryReportRows(s),byRef=new Map(reports.map(r=>[r.ref,r]));
  function add(category:Dispatch['category'],source:string,kind:string,target:string,atMs:number,point?:{x:number;y:number},units?:number,wounded?:number,resourceChange?:Resources,military?:MilitaryReport){
@@ -50,6 +51,12 @@ export function dispatches(uid:string,s:State,now:number,compensations:Compensat
  // Completed expeditions already have a work receipt. Only canceled caravans need another entry.
  for(const r of s.expeditionHistory??[])if(r.status==='CANCELLED')add('CARAVAN',r.id,r.status,r.resource,r.atMs,r);
  for(const r of compensations)add('COMPENSATION',r.id,r.reason,r.scope,r.claimedAtMs,undefined,undefined,undefined,r.reward.resources);
+ // Stable IDs derive from the frozen registration, not the mutable claim status.
+ for(const r of palace)if(r.closed&&r.entry){
+  const e=r.entry,target=String(r.weekId),kind=r.kind==='WINNER'?'PALACE_VICTORY':r.kind==='PARTICIPANT'?'PALACE_PARTICIPATION':r.status==='NO_CONTEST'?'PALACE_NO_CONTEST':'PALACE_UNQUALIFIED';
+  add('PALACE',e.id,kind,target,r.cutoff,SIEGE_POINT,e.count,0);
+  add('PALACE',e.id,'PALACE_RETURN_DUE',target,e.returnAtMs,SIEGE_POINT,e.count,0);
+ }
  return rows.sort((a,b)=>b.atMs-a.atMs||a.id.localeCompare(b.id)).slice(0,MAIL_LIMIT);
 }
 export function mailView(m:Mailbox,rows:Dispatch[]){

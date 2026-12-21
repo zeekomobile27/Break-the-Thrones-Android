@@ -1,4 +1,4 @@
-import {SIEGE_POINT,SIEGE_RULES,readSiege,siegeResult,siegeQuote,joinSiege,releaseSiege,siegeEntry} from './palaceSiege';
+import {SIEGE_POINT,SIEGE_RULES,readSiege,siegeResult,siegeQuote,joinSiege,releaseSiege,siegeEntry,siegePersonalReport,claimSiegePrize} from './palaceSiege';
 import {fieldMissionView} from './worldFieldMissions';
 import {COMPENSATION_RULES,campaignId,validOperator,checkCampaignSpec,newDraft,checkCampaign,approveCampaign,revokeCampaign,campaignPhase,checkActiveCampaigns,activeAfter,eligibility,receiptOf,checkReceipt,checkAuditReceipt,checkClaimHistory,appendClaim,publicCampaign,type Campaign,type CompensationReceipt} from './compensations';
 import {cityOperations} from './cityOperations';
@@ -504,6 +504,7 @@ export const getFrontierRegion=playerCall('getFrontierRegion',async request=>{
 
 // Palace records are separate from player saves. Read-only outside these callables.
 function siegeRef(week:number){return realmRef().collection('palaceSieges').doc(String(week));}
+function siegeClaimRef(week:number,actor:string){return siegeRef(week).collection('claims').doc(actor);}
 function palaceRef(){return realmRef().collection('governance').doc('palace');}
 function palaceMemberRef(uid:string){return palaceRef().collection('members').doc(uid);}
 function palaceIdentity(uid:string){return createHash('sha256').update(`palace:${currentRealm()}:${uid}`).digest('hex');}
@@ -579,6 +580,21 @@ function palaceFailure(e:unknown):never{
  if(e instanceof Error&&e.message.startsWith('PALACE_'))throw new HttpsError('failed-precondition',e.message);
  return rethrow(e);
 }
+async function personalSiegeReport(tx:Transaction,round:ReturnType<typeof readSiege>,actor:string,now:number){
+ const raw=round.entries[actor]?(await tx.get(siegeClaimRef(round.weekId,actor))).data():undefined;
+ return siegePersonalReport(round,actor,raw,now);
+}
+export const getPalaceSiegeReport=playerCall('getPalaceSiegeReport',async request=>{
+ const uid=guard(request.auth),data=object(request.data,['weekId']),week=data.weekId;
+ if(typeof week!=='number'||!Number.isSafeInteger(week)||week<0)throw new HttpsError('invalid-argument','INVALID_PALACE_ACTION');
+ try{return await scopedTransaction(uid,async tx=>{
+  const now=Date.now(),player=await readPlayerDoc(tx,stateRef(uid));
+  if(requiresSync(player))throw new GameError('SYNC_REQUIRED');readPlayer(player,now);
+  if(week>palaceWindow(now,10).weekId)throw Error('PALACE_WEEK_CHANGED');
+  const round=readSiege((await tx.get(siegeRef(week))).data(),week);
+  return {realm:currentRealm(),serverTimeMs:now,report:await personalSiegeReport(tx,round,allianceIdentity(uid),now)};
+ });}catch(e){return palaceFailure(e);}
+});
 export const getPalace=playerCall('getPalace',async request=>{
  const uid=guard(request.auth);object(request.data,[]);
  try{return await scopedTransaction(uid,async tx=>{
@@ -589,7 +605,8 @@ export const getPalace=playerCall('getPalace',async request=>{
   const level=realmLevel(base.ledger.points),window=palaceWindow(now,level),actor=allianceIdentity(uid);
   const [roundDoc,previousDoc,membership]=await Promise.all([tx.get(siegeRef(window.weekId)),window.weekId>0?tx.get(siegeRef(window.weekId-1)):Promise.resolve(null),charterMembership(tx,uid)]);
   const round=readSiege(roundDoc.data(),window.weekId),previous=previousDoc?.exists?readSiege(previousDoc.data(),window.weekId-1):null;
-  const siege={...window,rules:SIEGE_RULES,target:SIEGE_POINT,revision:round.revision,tag:membership?.tag??null,registered:!!round.entries[actor],duty:state.palaceDuty??null,board:siegeResult(round,now),previous:previous?{weekId:previous.weekId,...siegeResult(previous,now)}:null,options:[1,2,3].map(slot=>siegeQuote(state,round,membership?.tag??null,actor,slot,level,now))};
+  const [personal,previousPersonal]=await Promise.all([personalSiegeReport(tx,round,actor,now),previous?personalSiegeReport(tx,previous,actor,now):Promise.resolve(null)]);
+  const siege={...window,personal,previousPersonal,rules:SIEGE_RULES,target:SIEGE_POINT,revision:round.revision,tag:membership?.tag??null,registered:!!round.entries[actor],duty:state.palaceDuty??null,board:siegeResult(round,now),previous:previous?{weekId:previous.weekId,...siegeResult(previous,now)}:null,options:[1,2,3].map(slot=>siegeQuote(state,round,membership?.tag??null,actor,slot,level,now))};
   await archiveClosedPalace(tx,old,ledger);
   if(ledger!==old)tx.set(palaceRef(),ledger);
   return {serverTimeMs:now,palace:palaceResponse(ledger,entry.exists?entry.data() as PalaceMember:undefined,state,points,realmLevel(base.ledger.points),now,palaceIdentity(uid)),siege};
@@ -1270,7 +1287,7 @@ export const royalCourtAction=playerCall('royalCourtAction',async request=>{
 });
 
 // World ownership and wildlife share the same realm transaction as the player and castle cell.
-function worldFieldAction(a:Action){return landAction(a.type)||['JOIN_PALACE_SIEGE','APPLY_TERRITORY_PLAN','START_WILD_ROUND_TRIP','START_WILD_AUTO','START_WILD','FINISH_WILD','CANCEL_WILD','BOOST_WILD_MARCH'].includes(a.type);}
+function worldFieldAction(a:Action){return landAction(a.type)||['CLAIM_PALACE_SIEGE_PRIZE','JOIN_PALACE_SIEGE','APPLY_TERRITORY_PLAN','START_WILD_ROUND_TRIP','START_WILD_AUTO','START_WILD','FINISH_WILD','CANCEL_WILD','BOOST_WILD_MARCH'].includes(a.type);}
 function requireVisibleResource(a:Action){if((a.type==='EXPLORE'||a.type==='EXPLORE_CARAVAN')&&!visibleResource(a.nodeId))throw Error('WORLD_RESOURCE_RETIRED');}
 function landRef(cx:number,cy:number,realm=currentRealm()){return realmDoc(realm).collection('chunks').doc(chunkKey(cx,cy)).collection('land').doc('board');}
 async function readLand(tx:Transaction,cx:number,cy:number,realm=currentRealm()){const ref=landRef(cx,cy,realm),d=await tx.get(ref);return {ref,board:checkLandBoard(d.data(),cx,cy)};}
@@ -1292,6 +1309,17 @@ async function fieldTile(tx:Transaction,uid:string,s:State,p:Point,now:number){
  const kind=cell.exists?'CASTLE':plot?'TERRITORY':resource?'RESOURCE':anchor?'WILDLIFE':canonical?'PROTECTED':'EMPTY';
  return {p,cell,land,member,ownRef,own,plot,anchor,lease,resource,kind,now};
 }
+async function planSiegePrize(tx:Transaction,uid:string,settled:State,a:Action,id:string,now:number,rev:number){
+ const week=a.weekId as number;if(week>palaceWindow(now,10).weekId)throw Error('PALACE_WEEK_CHANGED');
+ const actor=allianceIdentity(uid),ref=siegeRef(week),receipt=siegeClaimRef(week,actor);
+ const [r,c]=await Promise.all([tx.get(ref),tx.get(receipt)]),round=readSiege(r.data(),week);
+ const result=claimSiegePrize(round,actor,c.data(),now),state=structuredClone(settled),prior={...state.resources};
+ grantGift(state,result.reward);
+ state.revision=rev+1;recordTreasury(state,prior,id,a.type,'palace-siege:'+week,now);assertPlayerIntegrity(state);
+ const writes:MarchWrite[]=[{ref:receipt,value:result.receipt}];
+ if(result.round!==round)writes.push({ref,value:result.round});
+ return {state,writes,view:{type:a.type,palaceSiegeReport:result.report}};
+}
 async function planSiegeAction(tx:Transaction,uid:string,settled:State,a:Action,id:string,now:number,rev:number){
  const state=structuredClone(settled),prior={...state.resources};
  if(!state.home)throw Error('JOIN_WORLD_REQUIRED');
@@ -1309,6 +1337,7 @@ async function planSiegeAction(tx:Transaction,uid:string,settled:State,a:Action,
  return {state,writes,view:{type:a.type,duty:result.duty,quote:result.quote,board:siegeResult(result.round,now)}};
 }
 async function planFieldAction(tx:Transaction,uid:string,settled:State,a:Action,id:string,now:number,rev:number){
+ if(a.type==='CLAIM_PALACE_SIEGE_PRIZE')return planSiegePrize(tx,uid,settled,a,id,now,rev);
  if(a.type==='JOIN_PALACE_SIEGE')return planSiegeAction(tx,uid,settled,a,id,now,rev);
  if(a.type==='APPLY_TERRITORY_PLAN')return planAllianceTerritory(tx,uid,settled,a,id,now,rev);
  // Legacy launches remain available only in isolated rehearsal. Existing trips may finish.
@@ -2282,7 +2311,7 @@ async function processWorldDeadline(tx:Transaction,t:WorldDeadline,now:number){
   if(d?.id!==t.eventId){tx.delete(ref);return 'skipped' as const;}
   if(actualRealm!==t.realm||t.x!==SIEGE_POINT.x||t.y!==SIEGE_POINT.y||d.returnAtMs!==t.dueAtMs)throw Error('WORLD_DEADLINE_INTEGRITY');
   const state=structuredClone(readPlayer(raw,now)),duty=state.palaceDuty!,r=readSiege((await tx.get(siegeRef(duty.weekId))).data(),duty.weekId),entry=r.entries[actor],expected=siegeEntry(duty);
-  if(!entry||Object.entries(expected).some(([k,v])=>entry[k as keyof typeof expected]!==v)||!releaseSiege(state,now))throw Error('WORLD_DEADLINE_INTEGRITY');
+  if(!entry||Object.entries(expected).some(([k,v])=>entry[k as keyof typeof expected]!==v)||entry.manifest&&(Object.keys(entry.manifest).length!==Object.keys(duty.units).length||Object.entries(duty.units).some(([k,n])=>entry.manifest![k]!==n))||!releaseSiege(state,now))throw Error('WORLD_DEADLINE_INTEGRITY');
   state.revision++;assertPlayerIntegrity(state);writePlayer(tx,stateRef(uid),state);tx.delete(ref);return 'returns' as const;
  }
  const contest=await readDeadlineContest(tx,t),entry=contest.entries[actor],d=raw.data()?.landDuty;
@@ -2518,12 +2547,20 @@ function mailFailure(e:unknown):never{
  if(e instanceof Error&&e.message.startsWith('MAIL_'))throw new HttpsError('failed-precondition',e.message);
  return rethrow(e);
 }
+// The mailbox reads only recent weekly occupation ledgers. The full personal archive
+// remains available from getPalaceSiegeReport regardless of this inbox window.
+async function recentSiegeMail(tx:Transaction,uid:string,now:number){
+ const window=palaceWindow(now,10),recent=now>=window.endAtMs?window.weekId:window.weekId-1;
+ const weeks=[recent,recent-1].filter(w=>w>=0),actor=allianceIdentity(uid);
+ const docs=await Promise.all(weeks.map(w=>tx.get(siegeRef(w))));
+ return docs.flatMap((d,i)=>{if(!d.exists)return [];const round=readSiege(d.data(),weeks[i]);return round.entries[actor]?[siegePersonalReport(round,actor,undefined,now)]:[];});
+}
 export const getRoyalDispatches=playerCall('getRoyalDispatches',async request=>{
  const uid=guard(request.auth);object(request.data,[]);
  try{return await scopedTransaction(uid,async tx=>{
   const [p,m,h]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(mailboxRef(uid)),tx.get(compensationHistoryRef(uid))]),now=Date.now();
   if(requiresSync(p))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
-  const state=readPlayer(p,now),rows=dispatches(uid,state,now,checkClaimHistory(h.data(),uid).receipts);
+  const state=readPlayer(p,now),rows=dispatches(uid,state,now,checkClaimHistory(h.data(),uid).receipts,await recentSiegeMail(tx,uid,now));
   return {serverTimeMs:now,playerRevision:state.revision,...mailView(checkMailbox(m.data()),rows)};
  });}catch(e){return mailFailure(e);}
 });
@@ -2532,7 +2569,7 @@ export const royalDispatchAction=playerCall('royalDispatchAction',async request=
  try{return await scopedTransaction(uid,async tx=>{
   const [p,m,h]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(mailboxRef(uid)),tx.get(compensationHistoryRef(uid))]),now=Date.now();
   if(requiresSync(p))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
-  const state=readPlayer(p,now),rows=dispatches(uid,state,now,checkClaimHistory(h.data(),uid).receipts),result=markDispatch(checkMailbox(m.data()),rows,d.id,d.status,d.revision);
+  const state=readPlayer(p,now),rows=dispatches(uid,state,now,checkClaimHistory(h.data(),uid).receipts,await recentSiegeMail(tx,uid,now)),result=markDispatch(checkMailbox(m.data()),rows,d.id,d.status,d.revision);
   if(result.changed)tx.set(mailboxRef(uid),result.mailbox);
   return {serverTimeMs:now,playerRevision:state.revision,replayed:!result.changed,...mailView(result.mailbox,rows)};
  });}catch(e){return mailFailure(e);}
