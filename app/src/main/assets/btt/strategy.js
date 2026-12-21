@@ -1,7 +1,63 @@
 (function(g){'use strict';
 if(!g.structuredClone)g.structuredClone=x=>JSON.parse(JSON.stringify(x));
 if(!Object.fromEntries)Object.fromEntries=xs=>{const o={};for(const [k,v] of xs)o[k]=v;return o;};
-const mods={"./cityDevelopment":function(module,exports,require){
+const mods={"./caravanPlan":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.caravanChildId = exports.CARAVAN_SITE_PER_RESOURCE = exports.CARAVAN_PLAN_LIMIT = void 0;
+exports.validCaravanPlan = validCaravanPlan;
+exports.caravanPlanView = caravanPlanView;
+exports.caravanPlanPreview = caravanPlanPreview;
+const world_1 = require("./world");
+const logistics_1 = require("./logistics");
+exports.CARAVAN_PLAN_LIMIT = 3;
+exports.CARAVAN_SITE_PER_RESOURCE = 4;
+const KEYS = ['wheat', 'iron', 'gold'];
+const zero = () => ({ wheat: 0, iron: 0, gold: 0 });
+const map = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+function validCaravanPlan(raw) {
+    return Array.isArray(raw) && raw.length >= 1 && raw.length <= exports.CARAVAN_PLAN_LIMIT && raw.every(o => map(o) && Object.keys(o).length === 2 && Object.hasOwn(o, 'nodeId') && Object.hasOwn(o, 'mode') &&
+        typeof o.nodeId === 'string' && /^\d{1,2}_\d{1,2}_[0-2]$/.test(o.nodeId) && (0, world_1.caravanMode)(o.mode)) && new Set(raw.map(o => o.nodeId)).size === raw.length;
+}
+// A colon cannot appear in a callable operation ID. Children retain independent deadlines and cancellation.
+const caravanChildId = (id, index) => id + ':V' + (index + 1);
+exports.caravanChildId = caravanChildId;
+function caravanPlanView(s) {
+    const fleet = (0, world_1.activeExpeditions)(s), capacity = (0, world_1.caravanCapacity)(s), occupied = new Set(fleet.map(e => e.nodeId));
+    const base = { joined: !!s.home, revision: s.revision, capacity, active: fleet.length, free: capacity - fleet.length };
+    if (!s.home)
+        return { ...base, sites: [] };
+    const h = s.home, range = (0, logistics_1.routeRange)((0, logistics_1.homeLevel)(s));
+    const min = (v) => Math.max(0, Math.floor((v - range) / world_1.CHUNK_SIZE));
+    const max = (v) => Math.min(world_1.CHUNK_COUNT - 1, Math.floor((v + range) / world_1.CHUNK_SIZE));
+    const nodes = [];
+    for (let cy = min(h.y); cy <= max(h.y); cy++)
+        for (let cx = min(h.x); cx <= max(h.x); cx++)
+            for (const n of (0, world_1.visibleNodes)(cx, cy))
+                if (!occupied.has(n.id) && (0, world_1.distance)(h, n) <= range)
+                    nodes.push(n);
+    // Bounded, deterministic nearest-first suggestions per resource. All other visible sites remain
+    // accessible from the ordinary world map and the same batch reducer.
+    nodes.sort((a, b) => (0, world_1.distance)(h, a) - (0, world_1.distance)(h, b) || a.y - b.y || a.x - b.x);
+    const sites = KEYS.flatMap(k => nodes.filter(n => n.resource === k).slice(0, exports.CARAVAN_SITE_PER_RESOURCE)).map(n => (0, world_1.playerResourceSite)(s, n));
+    return { ...base, sites };
+}
+function caravanPlanPreview(s, id, orders) {
+    const cost = zero(), cargo = zero();
+    const trips = orders.map((o, i) => {
+        const e = (0, world_1.activeExpeditions)(s).find(e => e.id === (0, exports.caravanChildId)(id, i)), j = s.jobs.find(j => j.id === (0, exports.caravanChildId)(id, i));
+        if (!e || !j || e.nodeId !== o.nodeId || e.mode !== o.mode || !(0, world_1.visibleResource)(e.nodeId))
+            throw Error('CARAVAN_PLAN_INTEGRITY');
+        for (const k of KEYS)
+            cost[k] += j.cost[k];
+        cargo[e.resource] += e.amount;
+        return { ...e, cost: j.cost };
+    });
+    return { trips, cost, cargo, balanceAfter: { ...s.resources }, latestReturnAtMs: Math.max(...trips.map(t => t.endsAtMs)), fleet: (0, world_1.caravanCapacity)(s), active: (0, world_1.activeExpeditions)(s).length };
+}
+
+},
+"./cityDevelopment":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.developmentChildId = exports.DEVELOPMENT_GROUPS = void 0;
@@ -7762,7 +7818,7 @@ exports.personnelTarget = personnelTarget;
 const suffix = { INFANTRY: 'I', CAVALRY: 'C', ARCHER: 'A' };
 const personnelChildId = (operationId, t) => operationId + ':' + suffix[t];
 exports.personnelChildId = personnelChildId;
-const validWorkJobId = (v) => typeof v === 'string' && v.length > 0 && (v.length <= 80 || /^[A-Za-z0-9_-]{80}:[ICA]$/.test(v) || /^[A-Za-z0-9_-]{79}:[ICA]$/.test(v) || /^[A-Za-z0-9_-]{78,80}:D[0-9]$/.test(v));
+const validWorkJobId = (v) => typeof v === 'string' && v.length > 0 && (v.length <= 80 || /^[A-Za-z0-9_-]{80}:[ICA]$/.test(v) || /^[A-Za-z0-9_-]{79}:[ICA]$/.test(v) || /^[A-Za-z0-9_-]{78,80}:D[0-9]$/.test(v) || /^[A-Za-z0-9_-]{78,80}:V[1-3]$/.test(v));
 exports.validWorkJobId = validWorkJobId;
 function personnelPlanJobs(s, id) {
     const ids = new Set([id, ...exports.PLAN_TROOPS.map(t => (0, exports.personnelChildId)(id, t))]);
@@ -7826,6 +7882,7 @@ exports.modifiers = modifiers;
 exports.camp = camp;
 exports.commanderProgress = commanderProgress;
 exports.derived = derived;
+const caravanPlan_1 = require("./caravanPlan");
 const commandPlanner_1 = require("./commandPlanner");
 const workOrders_1 = require("./workOrders");
 const modernization_1 = require("./modernization");
@@ -8051,7 +8108,7 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
-    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0) + Object.values(s.hazm ?? {}).reduce((a, l) => a + l * 5000, 0) + (0, combatDoctrine_1.fortificationLevel)(s) ** 2 * 90, troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { commandPlanner: (0, commandPlanner_1.commandPlannerView)(s, now), workOrders: (0, workOrders_1.workOrdersView)(s, now), modernization: (0, modernization_1.modernizationView)(s, now), commanderProgress: commanderProgress(s), palaceScoreParts: (0, palaceCampaign_1.palaceScoreParts)(s), frontier: (0, frontier_1.frontierView)(s, now), logistics: (0, logistics_1.logisticsView)(s), provincePersonal: s.sharedRealmPoints === undefined && s.province?.mode !== 'SHARED' && s.home ? (0, provinces_1.provinceView)(s, (0, provinces_1.localProvince)(s), now) : null, daily: (0, daily_1.dailyView)(s.activities ?? (0, activities_1.freshActivities)(), now), trials: (0, trials_1.trialView)(s, now), season: (0, season_1.seasonView)(s, now), royalEvents: (0, occasions_1.occasionView)(s, now), charters: (0, charters_1.charterView)(s), realmProgress: (0, realm_1.realmView)(s, now), caravanFleet: (0, world_1.caravanFleetView)(s), caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1, 'FARM_1'), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1, 'MINE_1'), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1, 'GOLD_1') }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => ({ ...troopStats(t, i + 1), ...(0, realm_1.troopTierView)(s, t, i + 1) }))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0) + Object.values(s.hazm ?? {}).reduce((a, l) => a + l * 5000, 0) + (0, combatDoctrine_1.fortificationLevel)(s) ** 2 * 90, troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { commandPlanner: (0, commandPlanner_1.commandPlannerView)(s, now), workOrders: (0, workOrders_1.workOrdersView)(s, now), modernization: (0, modernization_1.modernizationView)(s, now), commanderProgress: commanderProgress(s), palaceScoreParts: (0, palaceCampaign_1.palaceScoreParts)(s), frontier: (0, frontier_1.frontierView)(s, now), logistics: (0, logistics_1.logisticsView)(s), provincePersonal: s.sharedRealmPoints === undefined && s.province?.mode !== 'SHARED' && s.home ? (0, provinces_1.provinceView)(s, (0, provinces_1.localProvince)(s), now) : null, daily: (0, daily_1.dailyView)(s.activities ?? (0, activities_1.freshActivities)(), now), trials: (0, trials_1.trialView)(s, now), season: (0, season_1.seasonView)(s, now), royalEvents: (0, occasions_1.occasionView)(s, now), charters: (0, charters_1.charterView)(s), realmProgress: (0, realm_1.realmView)(s, now), caravanFleet: (0, world_1.caravanFleetView)(s), caravanPlan: (0, caravanPlan_1.caravanPlanView)(s), caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1, 'FARM_1'), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1, 'MINE_1'), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1, 'GOLD_1') }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => ({ ...troopStats(t, i + 1), ...(0, realm_1.troopTierView)(s, t, i + 1) }))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
 
 },
 "./engine":function(module,exports,require){
@@ -8073,6 +8130,7 @@ exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.developmentChoices = developmentChoices;
 exports.administrationView = administrationView;
+const caravanPlan_1 = require("./caravanPlan");
 const cityDevelopment_1 = require("./cityDevelopment");
 const commandPlanner_1 = require("./commandPlanner");
 const workOrders_1 = require("./workOrders");
@@ -8801,10 +8859,14 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
     case 'CANCEL_EXPEDITION':
         if (Object.hasOwn(a, 'jobId')) {
             fields(a, ['jobId']);
-            need(typeof a.jobId === 'string' && a.jobId.length > 0 && a.jobId.length <= 80, 'INVALID_JOB');
+            need((0, personnelPlan_1.validWorkJobId)(a.jobId), 'INVALID_JOB');
         }
         else
             fields(a, []);
+        break;
+    case 'START_CARAVAN_PLAN':
+        fields(a, ['orders']);
+        need((0, caravanPlan_1.validCaravanPlan)(a.orders), 'INVALID_CARAVAN_PLAN');
         break;
     case 'EXPLORE_CARAVAN':
         need((0, world_1.caravanMode)(a.mode), 'INVALID_CARAVAN');
@@ -8917,6 +8979,10 @@ function checkedSpeedPlan(s, orders, now) { try {
 catch (e) {
     throw new GameError(e.message);
 } }
+function startCaravan(s, nodeId, mode, id, now) { need(s.home, 'JOIN_WORLD_REQUIRED'); const fleet = (0, world_1.activeExpeditions)(s); need(fleet.length < (0, world_1.caravanCapacity)(s), 'EXPEDITION_ACTIVE'); need(!fleet.some(e => e.nodeId === nodeId), 'EXPEDITION_SITE_BUSY'); const q = (0, world_1.playerCaravanQuote)(s, nodeId, mode); need(q, 'NODE_UNAVAILABLE'); need(q.unlocked, 'CARAVAN_REQUIREMENTS'); pay(s, q.cost); const n = q.node; const endsAtMs = now + q.roundTripMs; const e = { id, nodeId: n.id, startsAtMs: now, arrivesAtMs: now + q.travelMs, gatherEndsAtMs: now + q.travelMs + q.gatherMs, mode, ...(q.profile && (q.profile.homeLevel || q.profile.stationLevel || q.profile.roadLevels) ? { profile: q.profile } : {}), endsAtMs, x: n.x, y: n.y, resource: n.resource, amount: q.amount }; if (!s.expedition)
+    s.expedition = e;
+else
+    (s.extraExpeditions ?? (s.extraExpeditions = [])).push(e); s.jobs.push({ id, kind: 'EXPLORE', target: n.id, amount: 1, startsAtMs: now, endsAtMs, ruleset: catalog_1.RULESET, cost: q.cost }); }
 function applyAction(state, raw, id, now, calendar, frontierContext, prizeContext) {
     const a = parseAction(raw);
     let s = structuredClone(state);
@@ -9640,27 +9706,26 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             claimed.push(m);
             break;
         }
-        case 'EXPLORE':
-        case 'EXPLORE_CARAVAN': {
+        case 'START_CARAVAN_PLAN': {
+            const orders = a.orders;
             need(s.home, 'JOIN_WORLD_REQUIRED');
-            const fleet = (0, world_1.activeExpeditions)(s);
-            need(fleet.length < (0, world_1.caravanCapacity)(s), 'EXPEDITION_ACTIVE');
-            need(!fleet.some(e => e.nodeId === a.nodeId), 'EXPEDITION_SITE_BUSY');
-            const mode = a.type === 'EXPLORE' ? 'SMALL' : a.mode;
-            const q = (0, world_1.playerCaravanQuote)(s, a.nodeId, mode);
-            need(q, 'NODE_UNAVAILABLE');
-            need(q.unlocked, 'CARAVAN_REQUIREMENTS');
-            pay(s, q.cost);
-            const n = q.node;
-            const endsAtMs = now + q.roundTripMs;
-            const e = { id, nodeId: n.id, startsAtMs: now, arrivesAtMs: now + q.travelMs, gatherEndsAtMs: now + q.travelMs + q.gatherMs, mode, ...(q.profile && (q.profile.homeLevel || q.profile.stationLevel || q.profile.roadLevels) ? { profile: q.profile } : {}), endsAtMs, x: n.x, y: n.y, resource: n.resource, amount: q.amount };
-            if (!s.expedition)
-                s.expedition = e;
-            else
-                (s.extraExpeditions ?? (s.extraExpeditions = [])).push(e);
-            s.jobs.push({ id, kind: 'EXPLORE', target: n.id, amount: 1, startsAtMs: now, endsAtMs, ruleset: catalog_1.RULESET, cost: q.cost });
+            need((0, world_1.activeExpeditions)(s).length + orders.length <= (0, world_1.caravanCapacity)(s), 'EXPEDITION_ACTIVE');
+            // Validate every selected destination before reserving any work, then use the canonical single-caravan reducer.
+            for (let i = 0; i < orders.length; i++) {
+                const o = orders[i], child = (0, caravanPlan_1.caravanChildId)(id, i);
+                need((0, world_1.visibleResource)(o.nodeId), 'WORLD_RESOURCE_RETIRED');
+                need(!s.jobs.some(j => j.id === child) && !s.completionLog.some(j => j.id === child) && !(s.expeditionHistory ?? []).some(e => e.id === child), 'JOB_ALREADY_EXISTS');
+            }
+            for (let i = 0; i < orders.length; i++) {
+                const o = orders[i];
+                startCaravan(s, o.nodeId, o.mode, (0, caravanPlan_1.caravanChildId)(id, i), now);
+            }
             break;
         }
+        case 'EXPLORE':
+        case 'EXPLORE_CARAVAN':
+            startCaravan(s, a.nodeId, a.type === 'EXPLORE' ? 'SMALL' : a.mode, id, now);
+            break;
     }
     if (a.type !== 'SPEEDUP' && a.type !== 'SPEEDUP_WORK_PLAN' && a.type !== 'START_DEVELOPMENT_PLAN')
         recordTreasury(s, balanceBefore, id, a.type, actionTarget(a), now);
@@ -9677,12 +9742,12 @@ function previewAction(state, raw, now, calendar, frontierContext, prizeContext)
     const balanceDelta = zero();
     for (const k of KEYS)
         balanceDelta[k] = projected.resources[k] - baseline.resources[k];
-    const job = ['START_PERSONNEL_PLAN', 'START_MODERNIZATION', 'START_DEVELOPMENT_PLAN'].includes(action.type) ? undefined : projected.jobs.find(j => j.id === id);
+    const job = ['START_PERSONNEL_PLAN', 'START_MODERNIZATION', 'START_DEVELOPMENT_PLAN', 'START_CARAVAN_PLAN'].includes(action.type) ? undefined : projected.jobs.find(j => j.id === id);
     const itemDelta = Object.fromEntries(Object.keys(catalog_1.ITEMS).map(k => [k, projected.inventory[k] - baseline.inventory[k]]).filter(([, v]) => v !== 0));
     const heroShardDelta = Object.fromEntries(Object.keys(projected.heroes).map(k => [k, projected.heroes[k].shards - baseline.heroes[k].shards]).filter(([, v]) => v !== 0));
     const workPlan = action.type === 'SPEEDUP_WORK_PLAN' ? checkedSpeedPlan(baseline, action.orders, baseline.production.atMs) : null;
     const cancelled = action.type === 'CANCEL_WORK_PLAN' || action.type === 'CANCEL_JOB' ? baseline.jobs.filter(j => action.type === 'CANCEL_JOB' ? j.id === action.jobId : action.orders.some(r => r.jobId === j.id)).map(j => ({ id: j.id, kind: j.kind, target: j.target, amount: j.amount, refund: (0, workOrders_1.refundFor)(j), units: j.kind === 'PROMOTE' ? (0, modernization_1.promotionSources)(j) : j.kind === 'HEAL_GROUP' ? j.treatment : j.kind === 'HEAL' ? { [j.target]: j.amount } : null })) : null;
-    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, ...(workPlan ? { workPlan } : {}), ...(cancelled ? { cancelledWork: cancelled } : {}), ...(action.type === 'START_DEVELOPMENT_PLAN' ? { developmentPlan: { jobs: (0, cityDevelopment_1.developmentJobs)(projected, id, action.orders), campBefore: (0, strategy_2.camp)(baseline, now), campAfter: (0, strategy_2.camp)(projected, now), balanceAfter: projected.resources } } : {}), ...(action.type === 'SET_COMMAND_PLAN' ? { commandPlan: (0, commandPlanner_1.commandPlanPreview)(baseline, projected, action.slots, now, Number(action.reserve)) } : {}), ...(action.type === 'SET_CORPS_GROUP' ? { corpsGroup: Object.keys(action.plans).map(slot => (0, characterCommand_1.formationComparison)(baseline, projected, Number(slot), now)) } : {}), ...(action.type === 'SET_FORMATION_PLAN' ? { formationComparison: (0, characterCommand_1.formationComparison)(baseline, projected, Number(action.slot), now) } : {}), ...(['START_PERSONNEL_PLAN', 'START_MODERNIZATION'].includes(action.type) ? { personnelPlan: { jobs: (0, personnelPlan_1.personnelPlanJobs)(projected, id), campBefore: (0, strategy_2.camp)(baseline, now), campAfter: (0, strategy_2.camp)(projected, now) } } : {}), ...(action.type === 'START_MODERNIZATION' ? { modernizationPreview: (0, personnelPlan_1.personnelPlanJobs)(projected, id).filter(j => j.kind === 'PROMOTE' && j.promotionSources).map(j => ({ target: j.target, ...(0, modernization_1.groupTerms)(j.target.split(':')[0], Number(j.target.split(':')[1]), j.promotionSources) })) } : {}), ...(action.type === 'SET_HERO_LOADOUTS' ? { equipmentPreview: (0, characterCommand_1.equipmentPlanPreview)(baseline, projected, now) } : {}), ...(job?.kind === 'FRONTIER' ? { frontierMission: (0, frontier_1.frontier)(projected).active } : {}), expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_2.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost, ...(job.treatment ? { treatment: job.treatment } : {}) } : null };
+    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, ...(action.type === 'START_CARAVAN_PLAN' ? { caravanPlan: (0, caravanPlan_1.caravanPlanPreview)(projected, id, action.orders) } : {}), ...(workPlan ? { workPlan } : {}), ...(cancelled ? { cancelledWork: cancelled } : {}), ...(action.type === 'START_DEVELOPMENT_PLAN' ? { developmentPlan: { jobs: (0, cityDevelopment_1.developmentJobs)(projected, id, action.orders), campBefore: (0, strategy_2.camp)(baseline, now), campAfter: (0, strategy_2.camp)(projected, now), balanceAfter: projected.resources } } : {}), ...(action.type === 'SET_COMMAND_PLAN' ? { commandPlan: (0, commandPlanner_1.commandPlanPreview)(baseline, projected, action.slots, now, Number(action.reserve)) } : {}), ...(action.type === 'SET_CORPS_GROUP' ? { corpsGroup: Object.keys(action.plans).map(slot => (0, characterCommand_1.formationComparison)(baseline, projected, Number(slot), now)) } : {}), ...(action.type === 'SET_FORMATION_PLAN' ? { formationComparison: (0, characterCommand_1.formationComparison)(baseline, projected, Number(action.slot), now) } : {}), ...(['START_PERSONNEL_PLAN', 'START_MODERNIZATION'].includes(action.type) ? { personnelPlan: { jobs: (0, personnelPlan_1.personnelPlanJobs)(projected, id), campBefore: (0, strategy_2.camp)(baseline, now), campAfter: (0, strategy_2.camp)(projected, now) } } : {}), ...(action.type === 'START_MODERNIZATION' ? { modernizationPreview: (0, personnelPlan_1.personnelPlanJobs)(projected, id).filter(j => j.kind === 'PROMOTE' && j.promotionSources).map(j => ({ target: j.target, ...(0, modernization_1.groupTerms)(j.target.split(':')[0], Number(j.target.split(':')[1]), j.promotionSources) })) } : {}), ...(action.type === 'SET_HERO_LOADOUTS' ? { equipmentPreview: (0, characterCommand_1.equipmentPlanPreview)(baseline, projected, now) } : {}), ...(job?.kind === 'FRONTIER' ? { frontierMission: (0, frontier_1.frontier)(projected).active } : {}), expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_2.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost, ...(job.treatment ? { treatment: job.treatment } : {}) } : null };
 }
 function developmentChoices(s, now) {
     const rows = [];
@@ -9848,6 +9913,7 @@ function administrationView(state, now) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.strategyCatalog = strategyCatalog;
+const caravanPlan_1 = require("./caravanPlan");
 const cityDevelopment_1 = require("./cityDevelopment");
 const warLoot_1 = require("./warLoot");
 const hospital_1 = require("./hospital");
@@ -9882,7 +9948,7 @@ const rewards_1 = require("./rewards");
 const catalog_1 = require("./catalog");
 const realm_1 = require("./realm");
 /** Versioned, identical catalog for offline preview and emulator transport. */
-function strategyCatalog() { return { cityDevelopment: { groups: cityDevelopment_1.DEVELOPMENT_GROUPS, maxOrders: cityDevelopment_1.DEVELOPMENT_GROUPS.length, atomic: true, action: "START_DEVELOPMENT_PLAN" }, warLoot: warLoot_1.WAR_LOOT_RULES, hospital: { priorities: hospital_1.HOSPITAL_PRIORITIES, overflowPreserved: true }, matchup: matchup_1.MATCHUP_RULES, standingGarrison: { sharedOnly: true, actions: garrison_1.GARRISON_ACTIONS }, combatDoctrine: { doctrines: (0, combatDoctrine_1.doctrineCatalog)(), fortification: combatDoctrine_1.FORTIFICATION_RULES }, reinforcements: { sharedOnly: true, ...reinforcements_1.SUPPORT_RULES }, marchBoost: { sharedOnly: true, ...marchBoosts_1.MARCH_BOOST_RULES }, rally: { sharedOnly: true, ...rallies_1.RALLY_RULES }, cityMarch: { sharedOnly: true, ...cityMarch_1.MARCH_RULES }, diplomacy: { sharedOnly: true, kinds: diplomacy_1.PACT_KINDS, ...diplomacy_1.DIPLOMACY_RULES }, landContests: { sharedOnly: true, ...landContests_1.CONTEST_RULES }, regionalSeats: { sharedOnly: true, ...regionalSeats_1.SEAT_RULES, fund: seatFunds_1.FUND_RULES }, territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST, developmentTiers: worldLand_1.LAND_DEVELOP_TIERS }, wildlife: { sharedOnly: true, automaticAction: 'START_WILD_ROUND_TRIP', legacyAutomaticAction: 'START_WILD_AUTO', legacyLaunchDemoOnly: true, roundTripAction: 'START_WILD_ROUND_TRIP', recallBeforeWorkEnd: true, settleAtReturn: true, boostAction: 'BOOST_WILD_MARCH', boostLegs: ['OUTBOUND', 'RETURN'], automaticSettlement: true, legacyManualSupported: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
+function strategyCatalog() { return { caravanPlan: { action: 'START_CARAVAN_PLAN', maxOrders: caravanPlan_1.CARAVAN_PLAN_LIMIT, sitesPerResource: caravanPlan_1.CARAVAN_SITE_PER_RESOURCE, atomic: true }, cityDevelopment: { groups: cityDevelopment_1.DEVELOPMENT_GROUPS, maxOrders: cityDevelopment_1.DEVELOPMENT_GROUPS.length, atomic: true, action: "START_DEVELOPMENT_PLAN" }, warLoot: warLoot_1.WAR_LOOT_RULES, hospital: { priorities: hospital_1.HOSPITAL_PRIORITIES, overflowPreserved: true }, matchup: matchup_1.MATCHUP_RULES, standingGarrison: { sharedOnly: true, actions: garrison_1.GARRISON_ACTIONS }, combatDoctrine: { doctrines: (0, combatDoctrine_1.doctrineCatalog)(), fortification: combatDoctrine_1.FORTIFICATION_RULES }, reinforcements: { sharedOnly: true, ...reinforcements_1.SUPPORT_RULES }, marchBoost: { sharedOnly: true, ...marchBoosts_1.MARCH_BOOST_RULES }, rally: { sharedOnly: true, ...rallies_1.RALLY_RULES }, cityMarch: { sharedOnly: true, ...cityMarch_1.MARCH_RULES }, diplomacy: { sharedOnly: true, kinds: diplomacy_1.PACT_KINDS, ...diplomacy_1.DIPLOMACY_RULES }, landContests: { sharedOnly: true, ...landContests_1.CONTEST_RULES }, regionalSeats: { sharedOnly: true, ...regionalSeats_1.SEAT_RULES, fund: seatFunds_1.FUND_RULES }, territory: { sharedOnly: true, flagTiers: worldLand_1.FLAG_TIERS, claimCost: worldLand_1.CLAIM_COST, developmentTiers: worldLand_1.LAND_DEVELOP_TIERS }, wildlife: { sharedOnly: true, automaticAction: 'START_WILD_ROUND_TRIP', legacyAutomaticAction: 'START_WILD_AUTO', legacyLaunchDemoOnly: true, roundTripAction: 'START_WILD_ROUND_TRIP', recallBeforeWorkEnd: true, settleAtReturn: true, boostAction: 'BOOST_WILD_MARCH', boostLegs: ['OUTBOUND', 'RETURN'], automaticSettlement: true, legacyManualSupported: true, levels: wildlifeMap_1.WILD_LEVELS, dailyLimit: wildlifeMap_1.WILD_LIMIT, range: wildlifeMap_1.WILD_RANGE }, kingdoms: (0, kingdoms_1.kingdomCatalog)(), ruleset: catalog_1.RULESET, regionalExchange: { sharedOnly: true, boardLimit: exchange_1.EXCHANGE_BOARD_LIMIT, ttlMs: exchange_1.EXCHANGE_TTL, lots: exchange_1.EXCHANGE_LOTS.map((l, i) => ({ ...l, tier: i + 1, fee: (0, exchange_1.exchangeFee)(l.amount) })) }, palaceCampaign: { basis: palaceCampaign_1.CAMPAIGN_BASIS, minimumTeamContributors: 2, maximumCounted: 5, frontierPoints: palaceCampaign_1.PALACE_FRONTIER_POINTS, logisticsPoints: palaceCampaign_1.PALACE_LOGISTICS_POINTS, trialPoints: palaceCampaign_1.PALACE_TRIAL_POINTS, prizes: palaceCampaign_1.PALACE_PRIZES, sharedOnly: true }, frontier: { stages: frontier_1.FRONTIER_STAGES, communityTargets: frontier_1.FRONTIER_TARGETS }, logistics: { regions: logistics_1.REGION_COUNT, levels: logistics_1.STATION_LEVELS, ranges: [0, 1, 2, 3, 4].map(logistics_1.routeRange) }, allianceCharters: { templates: allianceCharters_1.ALLIANCE_CHARTERS, weekMs: allianceCharters_1.CHARTER_WEEK_MS, maxParticipants: allianceCharters_1.CHARTER_ROUND_LIMIT }, royalOccasions: { templates: occasions_1.OCCASIONS, communityTargets: occasions_1.COMMUNITY_TARGETS }, provinces: { directory: (0, provinces_1.provinceDirectory)(), works: provinces_1.PROVINCE_WORKS }, bannerTrials: trials_1.TRIALS, dailyTasks: daily_1.DAILY, seasonal: { requiredRealm: season_1.SEASON_REALM_LEVEL, weekMs: season_1.SEASON_WEEK_MS, routes: season_1.SEASON_ROUTES }, buildings: catalog_1.BUILDINGS, troops: catalog_1.TROOPS, heroShards: catalog_1.HERO_SHARDS, heroRarities: catalog_1.HERO_RARITIES, heroCostMultipliers: catalog_1.HERO_COST_MULT, heroTimeMultipliers: catalog_1.HERO_TIME_MULT, weaponCostMultipliers: catalog_1.WEAPON_COST_MULT, weaponTimeMultipliers: catalog_1.WEAPON_TIME_MULT, skins: catalog_1.SKINS, items: catalog_1.ITEMS, goldShop: catalog_1.GOLD_SHOP, commerce: commerce_1.COMMERCE, research: catalog_1.RESEARCH, milestones: rewards_1.MILESTONES, strategy: { castleTimes: strategy_1.CASTLE_TIME_ANCHORS, troopBuildings: strategy_1.TROOP_BUILDING, troopBaseStats: strategy_1.TROOP_BASE_STATS, heroSpecialties: strategy_1.HERO_SPECIALTIES, vipThresholds: strategy_1.VIP_THRESHOLDS, buildingRequirements: Object.fromEntries(Object.keys(catalog_1.BUILDINGS).map(b => [b, Array.from({ length: 29 }, (_, i) => (0, strategy_1.prerequisites)(b, i + 2))])), troopTiers: Object.fromEntries(Object.keys(catalog_1.TROOPS).map(t => [t, Array.from({ length: 10 }, (_, i) => (0, strategy_1.troopStats)(t, i + 1))])) }, world: { realm: world_1.REALM, size: world_1.WORLD_SIZE, chunkSize: world_1.CHUNK_SIZE, caravans: world_1.CARAVANS }, realmProgress: { maxLevel: realm_1.REALM_MAX, gates: realm_1.REALM_GATES, thresholds: Array.from({ length: realm_1.REALM_MAX }, (_, i) => (0, realm_1.realmThreshold)(i + 1)), troopNormalLevels: realm_1.TROOP_NORMAL_LEVELS, maxHazm: realm_1.HAZM_MAX } }; }
 
 }}, cache={};
 function req(k){if(cache[k])return cache[k].exports;if(!mods[k])throw Error('MODULE_NOT_ALLOWED');const m={exports:{}};cache[k]=m;mods[k](m,m.exports,req);return m.exports;}
