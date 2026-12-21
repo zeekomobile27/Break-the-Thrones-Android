@@ -41,6 +41,21 @@ class WorldFieldMissionTest {
         assertThrows(IllegalArgumentException::class.java){m.copy(kind=FieldMissionKind.FRONTIER)}
     }
 
+    @Test fun palacePartialRecallTurnsAtActualPositionAndRetainsRanks(){
+        val ranks=ArmyRanks(120,80,100)
+        val m=WorldFieldMission("palace-recall",FieldMissionKind.PALACE,home,target,1,300,"MIXED",1000,3000,2000,3000,3000,
+            FieldMotion(1500,250000,2000,0,500000),ranks)
+        assertEquals(FieldMissionPhase.RETURNING,m.phase(2000))
+        assertEquals(WorldPoint(105f,205f),m.position(2000))
+        assertEquals(WorldPoint(102.5f,202.5f),m.position(2500))
+        assertEquals(ranks,m.mark(2500)!!.ranks)
+        assertEquals(home,m.position(3000))
+        assertNull(m.mark(3000))
+        assertThrows(IllegalArgumentException::class.java){m.copy(motion=null)}
+        val immediate=m.copy(workEndsAtMs=1000,returnAtMs=2000,visibleUntilMs=2000,motion=FieldMotion(1000,0,1000,0,0))
+        assertEquals(home,immediate.position(1000))
+    }
+
     @Test fun frontierUsesOnlyAuthoritativeLegs(){
         val m=frontier()
         assertNull(m.mark(start-1))
