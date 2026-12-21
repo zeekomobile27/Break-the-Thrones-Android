@@ -10,7 +10,7 @@ import {supportAction,supportQuote,supportView,supportLinks,threatened,dispatchS
 import {rallyGroupKey,rallyReturnKey,rallyGroupDeadline,rallyReturnDeadline,checkRallyDeadline,verifyRallyDeadline,retryRallyDeadline,RALLY_DEADLINE_BATCH} from './rallyDeadlines';
 import {marchDeadline,checkMarchDeadline,verifyMarchDeadline,checkMarchRetry,retryMarchDeadline,MARCH_DEADLINE_BATCH,type MarchDeadline} from './marchDeadlines';
 import {swapRallyCorps,swapRallyOptions,rallyAction,rallyQuote,rallyPersonalView,rallyView,checkRallyRecord,verifyRallyMember,verifyRallyDefender,targetBlockers,openRally,enrollRally,leaveRally,closeAssembly,departRally,settleRally,rallyTotals,boostRallyOutbound,boostRallyReturn,recallRally,returnRally,type RallyRecord} from './rallies';
-import {marchAction,marchQuote,launchMarch,finishMarch,verifyMarchPair,checkMarchRecord,marchView,cityDuty,dueMarches,returnMarch,boostCityOutbound,boostCityReturn,type MarchRecord} from './cityMarch';
+import {marchAction,marchQuote,launchMarch,finishMarch,verifyMarchPair,verifyCityReturn,checkMarchRecord,marchView,cityDuties,cityDuty,dueMarches,returnMarch,boostCityOutbound,boostCityReturn,type MarchRecord} from './cityMarch';
 import {checkPact,checkDiplomacy,pactKey,pactLive,tradeLive,pactPhase,validatePairIndex,viewPact,parseDiplomacy,diplomacyOptions,transitionDiplomacy,diplomacyCounts,type DiplomacyContext} from './diplomacy';
 import {CONTEST_RULES,contestAction,checkContest,checkLock,lockFor,lockMatches,checkContestIndex,indexTransition,checkContestHistory,appendContestHistory,topology,openContestQuote,joinContestQuote,openContest,joinContest,resolveContest,contestView,type Contest,type ContestLock} from './landContests';
 import {fundAction,checkFund,fundView,transitionFund,FUND_ACTIONS} from './seatFunds';
@@ -2471,6 +2471,157 @@ async function backfillPersonalDeadlines(after:string|null=null,limit=PERSONAL_D
  return result;
 }
 export const internalPersonalMaintenance={runPersonalDeadlineBatch,backfillPersonalDeadlines};
+
+// Queue recovery is separate from settlement: only disposable scheduling documents
+// are repaired, never conserved inventories, combat records, player revisions or rewards.
+// All reads precede writes; an ordinary worker or action racing recovery retries the
+// transaction against fresh canonical records. A legitimate deferred retry is retained.
+type RecoveryKind='PERSONAL'|'CITY'|'RALLY'|'SUPPORT'|'WILD'|'PALACE'|'CONTEST'|'DUTY';
+type RecoveryStatus='HEALTHY'|'DEFERRED'|'MISSING'|'MISMATCHED'|'STALE'|'UNVERIFIED'|'REPAIRED';
+type RecoveryRow={kind:RecoveryKind;phase:string;dueAtMs:number|null;runAtMs:number|null;status:RecoveryStatus};
+type RecoveryWrite={ref:DocumentReference;value:DocumentData|null};
+async function planAccountRecovery(tx:Transaction,uid:string,state:State,now:number){
+ const realm=currentRealm(),rows:RecoveryRow[]=[],writes:RecoveryWrite[]=[];
+ const note=(kind:RecoveryKind,phase:string,dueAtMs:number|null,status:RecoveryStatus,runAtMs:number|null=null)=>rows.push({kind,phase,dueAtMs,status,runAtMs});
+ // An invalid dependency cannot authorize a repair. Keep checking independent queues.
+ const inspect=async(kind:RecoveryKind,phase:string,due:number|null,fn:()=>Promise<void>)=>{
+  try{await fn();}catch(e){if(!(e instanceof Error))throw e;note(kind,phase,due,'UNVERIFIED');}
+ };
+ const task=async(kind:RecoveryKind,phase:string,ref:DocumentReference,expected:DocumentData,verify:(raw:unknown)=>{runAtMs:number;attempts:number})=>{
+  const doc=await tx.get(ref);
+  if(doc.exists){try{const v=verify(doc.data());note(kind,phase,expected.dueAtMs,v.attempts>0?'DEFERRED':'HEALTHY',v.runAtMs);return;}catch{/* validated canonical expectation below */}}
+  note(kind,phase,expected.dueAtMs,doc.exists?'MISMATCHED':'MISSING',expected.runAtMs??expected.dueAtMs);
+  writes.push({ref,value:expected});
+ };
+ const personal=personalDeadline(uid,realm,state),personalRef=personalDeadlineRef(realm,personalDeadlineKey(uid));
+ if(personal)await inspect('PERSONAL','WORK',personal.dueAtMs,()=>task('PERSONAL','WORK',personalRef,personal,raw=>{
+  const t=checkPersonalDeadline(raw,personal.id,realm);if(!samePersonalDeadline(t,personal)||t.attempts===0&&t.runAtMs!==t.dueAtMs)throw Error('PERSONAL_DEADLINE_INTEGRITY');return t;
+ }));
+ else {const doc=await tx.get(personalRef);if(doc.exists){note('PERSONAL','WORK',null,'STALE');writes.push({ref:personalRef,value:null});}}
+ for(const d of cityDuties(state))await inspect('CITY',d.returnAtMs===null?'ARRIVAL':'RETURN',d.returnAtMs??d.arriveAtMs,async()=>{
+  let record:MarchRecord;
+  if(d.returnAtMs===null)record=(await marchPair(tx,uid,state,now,d.id)).r;
+  else{
+   record=checkMarchRecord((await tx.get(marchRef(d.id))).data(),d.id);
+   if(record.realm!==realm||record.attackerUid!==uid)throw Error('MARCH_PAIR_INTEGRITY');
+   verifyCityReturn(state,record);await verifyRallyHome(tx,uid,state);
+  }
+  const expected=marchDeadline(record),active=deadlineRef(expected.id),retry=cityDeadlineRetryRef(expected.id);
+  const [a,b]=await Promise.all([tx.get(active),tx.get(retry)]);
+  const activeValid=()=>{try{verifyMarchDeadline(checkMarchDeadline(a.data(),expected.id,realm),record);return true;}catch{return false;}};
+  const validRetry=()=>{try{const q=checkMarchRetry(b.data(),expected.id,realm);verifyMarchDeadline(q.task,record);return q;}catch{return null;}};
+  if(a.exists&&activeValid()){
+   if(b.exists){note('CITY',expected.phase,expected.dueAtMs,'STALE',expected.dueAtMs);writes.push({ref:retry,value:null});}
+   else note('CITY',expected.phase,expected.dueAtMs,'HEALTHY',expected.dueAtMs);
+   return;
+  }
+  const deferred=validRetry();
+  if(deferred){
+   if(a.exists){note('CITY',expected.phase,expected.dueAtMs,'MISMATCHED',deferred.runAtMs);writes.push({ref:active,value:null});}
+   else note('CITY',expected.phase,expected.dueAtMs,'DEFERRED',deferred.runAtMs);
+   return;
+  }
+  note('CITY',expected.phase,expected.dueAtMs,a.exists||b.exists?'MISMATCHED':'MISSING',expected.dueAtMs);
+  writes.push({ref:active,value:expected});if(b.exists)writes.push({ref:retry,value:null});
+ });
+ const rally=state.rallyDuty;
+ if(rally)await inspect('RALLY',rally.returnAtMs!==null?'RETURN':rally.arriveAtMs===null?'ASSEMBLY':'ARRIVAL',rally.returnAtMs??rally.arriveAtMs,async()=>{
+  await verifyRallyHome(tx,uid,state);let expected;
+  if(rally.returnAtMs!==null)expected=rallyReturnDeadline(uid,rally);
+  else{
+   const {r}=await readRally(tx,rally.tag);
+   if(!r||r.id!==rally.id||r.phase==='CLOSED')throw Error('RALLY_PAIR_INTEGRITY');
+   if(rally.role==='MEMBER'){const entry=r.entries[allianceIdentity(uid)];if(!entry||entry.uid!==uid)throw Error('RALLY_PAIR_INTEGRITY');verifyRallyMember(state,r,entry);}
+   else{if(r.targetUid!==uid)throw Error('RALLY_PAIR_INTEGRITY');verifyRallyDefender(r,state);}
+   expected=rallyGroupDeadline(r);if(!expected)throw Error('RALLY_DEADLINE_INTEGRITY');
+  }
+  await task('RALLY',expected.phase,rallyDeadlineRef(expected.id),expected,raw=>{const t=checkRallyDeadline(raw,expected.id,realm);verifyRallyDeadline(t,expected);return t;});
+ });
+ const support=state.supportDuty;
+ if(support&&(support.returnAtMs!==null||support.kind==='STANDING'))await inspect('SUPPORT',support.returnAtMs===null?'STATION':'RETURN',support.returnAtMs??support.stationUntilMs??null,async()=>{
+  const r=await readSupport(tx,support.id);if(r.senderUid!==uid)throw Error('SUPPORT_PAIR_INTEGRITY');
+  await verifyRallyHome(tx,uid,state);
+  if(support.returnAtMs!==null)verifySupportReturn(r,state);
+  else{
+   const host=await supportPlayer(tx,r.hostUid,now);verifySupportPair(r,state,host);await verifyRallyHome(tx,r.hostUid,host);await supportMembership(tx,r);
+   requireSupportIndex(r,checkSupportIndex((await tx.get(supportIndexRef(support.tag))).data()));
+  }
+  const w=supportReturnWrite(r,state);if(!w.value)throw Error('SUPPORT_DEADLINE_INTEGRITY');const expected=w.value;
+  await task('SUPPORT',expected.phase??'RETURN',w.ref,expected,raw=>{const t=checkSupportReturnTask(raw,support.id,realm);
+   if(t.uid!==uid||t.phase!==expected.phase||t.dueAtMs!==expected.dueAtMs)throw Error('SUPPORT_DEADLINE_INTEGRITY');return t;});
+ });
+ const worldTask=(expected:WorldDeadline)=>task(expected.kind,expected.kind==='CONTEST'?'SETTLEMENT':'RETURN',worldDeadlineRef(expected.id),expected,raw=>{
+  const t=checkWorldDeadline(raw,expected.id,realm);if(t.dueAtMs!==expected.dueAtMs||t.attempts===0&&t.runAtMs!==t.dueAtMs)throw Error('WORLD_DEADLINE_INTEGRITY');return t;
+ });
+ const trip=state.wildlife?.active;
+ if(trip&&automaticWild(trip.autoVersion))await inspect('WILD','RETURN',trip.readyAtMs,async()=>{
+  await verifyRallyHome(tx,uid,state);const lease=checkWildLease((await tx.get(wildRef(trip))).data(),trip);
+  if(lease.owner!==allianceIdentity(uid)||lease.operation!==trip.id||lease.revision!==trip.spawnRevision||lease.readyAtMs!==trip.readyAtMs||lease.expiresAtMs!==trip.expiresAtMs||lease.autoVersion!==trip.autoVersion)throw Error('WILD_LEASE_INTEGRITY');
+  await worldTask(worldDeadline(realm,'WILD',trip,trip.id,uid,trip.readyAtMs));
+ });
+ const palace=state.palaceDuty;
+ if(palace)await inspect('PALACE','RETURN',palace.returnAtMs,async()=>{
+  await verifyRallyHome(tx,uid,state);const r=readSiege((await tx.get(siegeRef(palace.weekId))).data(),palace.weekId);
+  if(!matchesSiegeEntry(r.entries[allianceIdentity(uid)],palace))throw Error('WORLD_DEADLINE_INTEGRITY');
+  await worldTask(worldDeadline(realm,'PALACE',SIEGE_POINT,palace.id,uid,palace.returnAtMs));
+ });
+ const contestTask=async(contest:Contest)=>{
+  const cx=Math.floor(contest.x/32),cy=Math.floor(contest.y/32),[land,index]=await Promise.all([readLand(tx,cx,cy),readContestIndex(tx,cx,cy)]);
+  await activeContestContext(tx,contest,land.board.plots[tileKey(contest.x,contest.y)]??null);
+  const mark=index.board.items[tileKey(contest.x,contest.y)];
+  if(!mark||mark.id!==contest.id||mark.challenger!==contest.challenger||mark.holder!==contest.holder||mark.endsAtMs!==contest.endsAtMs)throw Error('CONTEST_INDEX_INTEGRITY');
+  await worldTask(worldDeadline(realm,'CONTEST',contest,contest.id,null,contest.endsAtMs));
+ };
+ const landDuty=state.landDuty;
+ if(landDuty){
+  let verified:Contest|null=null;
+  await inspect('DUTY','RETURN',landDuty.endsAtMs,async()=>{
+   await verifyRallyHome(tx,uid,state);
+   const t=worldDeadline(realm,'DUTY',landDuty,landDuty.id,uid,landDuty.endsAtMs),contest=await readDeadlineContest(tx,t),entry=contest.entries[allianceIdentity(uid)];
+   if(!entry||landDuty.side!==entry.side||landDuty.score!==entry.score||landDuty.startedAtMs!==entry.atMs||Object.values(landDuty.units).reduce((n,v)=>n+v,0)!==entry.units||landDuty.tag!==(entry.side==='CHALLENGER'?contest.challenger:contest.holder))throw Error('WORLD_DEADLINE_INTEGRITY');
+   verified=contest;await worldTask(t);
+  });
+  const contest=verified as Contest|null;
+  if(contest&&contest.resolvedAtMs===null)await inspect('CONTEST','SETTLEMENT',contest.endsAtMs,()=>contestTask(contest));
+ }else{
+  // A prior sync may already have released every personal duty, even though the
+  // shared contest still has an outstanding canonical alliance lock. A verified
+  // member of either alliance can restore only that shared scheduling record.
+  await inspect('CONTEST','SETTLEMENT',null,async()=>{
+   const member=await charterMembership(tx,uid);if(!member)return;
+   const lock=await readContestLock(tx,member.tag);if(!lock)return;
+   const contest=checkContest((await tx.get(contestRef(lock))).data(),lock);
+   if(!contest||contest.resolvedAtMs!==null)throw Error('CONTEST_LOCK_INTEGRITY');
+   lockMatches(lock,contest,lock.side);
+   await contestTask(contest);
+  });
+ }
+ return {rows,writes};
+}
+async function recoverAccount(uid:string,repair:boolean){
+ return scopedTransaction(uid,async tx=>{
+  const raw=await readPlayerDoc(tx,stateRef(uid)),now=Date.now();
+  if(requiresSync(raw))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+  const state=readPlayer(raw,now),p=await planAccountRecovery(tx,uid,state,now);
+  if(repair)for(const w of p.writes){if(w.value===null)tx.delete(w.ref);else tx.set(w.ref,w.value);}
+  const rows=p.rows.map(r=>repair&&['MISSING','MISMATCHED','STALE'].includes(r.status)?{...r,status:'REPAIRED' as const}:r);
+  return {serverTimeMs:now,playerRevision:state.revision,rows,repairable:rows.filter(r=>['MISSING','MISMATCHED','STALE'].includes(r.status)).length,repaired:rows.filter(r=>r.status==='REPAIRED').length,unverified:rows.filter(r=>r.status==='UNVERIFIED').length,documentsChanged:repair?p.writes.length:0};
+ });
+}
+export const getRecoveryStatus=playerCall('getRecoveryStatus',async request=>{const uid=guard(request.auth);object(request.data,[]);try{return await recoverAccount(uid,false);}catch(e){return rethrow(e);}});
+export const recoverDeadlines=playerCall('recoverDeadlines',async request=>{const uid=guard(request.auth);object(request.data,[]);try{return await recoverAccount(uid,true);}catch(e){return rethrow(e);}});
+async function backfillRecovery(after:string|null=null,limit=10){
+ workerGuard();
+ if(!Number.isSafeInteger(limit)||limit<1||limit>10||after!==null&&(!after||after.length>128||after.includes('/')||/^__.*__$/.test(after)))throw Error('RECOVERY_INVALID_BATCH');
+ let query=db.collection('demoPlayers').orderBy(FieldPath.documentId()).limit(limit);if(after!==null)query=query.startAfter(after);
+ const page=await query.get(),result={examined:0,repaired:0,documentsChanged:0,unverified:0,failed:0,nextAfter:null as string|null};
+ for(const doc of page.docs){result.examined++;try{const r=await recoverAccount(doc.id,true);result.repaired+=r.repaired;result.documentsChanged+=r.documentsChanged;result.unverified+=r.unverified;}catch{result.failed++;}}
+ // Return the cursor even when some accounts require investigation, avoiding starvation.
+ // Counts expose incomplete recovery; the operator can restart a sweep after investigation.
+ result.nextAfter=page.docs.length===limit?page.docs.at(-1)!.id:null;return result;
+}
+export const internalRecovery={backfillRecovery};
+
 
 async function runRealmMaintenanceCycle(limit=WORLD_DEADLINE_BATCH){
  workerGuard();

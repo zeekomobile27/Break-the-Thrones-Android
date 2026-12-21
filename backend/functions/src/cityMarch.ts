@@ -59,12 +59,16 @@ export function boostCityOutbound(a:State,d:State,r:MarchRecord,item:unknown,now
  for(const t of [x,y,r]){t.outboundBoosts=structuredClone(q.steps);t.arriveAtMs=q.endsAtMs;}
  return q;
 }
-export function boostCityReturn(s:State,r:MarchRecord,item:unknown,now:number){
+export function verifyCityReturn(s:State,r:MarchRecord){
  const t=cityDuty(s,r.id);if(!t||t.role!=='ATTACKER'||t.returnAtMs===null||r.resolution===null||r.closedAtMs===null||t.realm!==r.realm||!same(t.from,r.from)||!same(t.to,r.to)||t.departAtMs!==r.departAtMs||t.arriveAtMs!==r.arriveAtMs||t.speed!==r.speed||t.lootVersion!==r.lootVersion||!sameBoosts(t.outboundBoosts,r.outboundBoosts)||!sameBoosts(t.returnBoosts,r.returnBoosts))return fail('PAIR_INTEGRITY');
  const report=s.cityReports?.find(x=>x.id===r.id);if(!report||report.atMs!==r.closedAtMs||(report.outcome==='RECALLED')!==(r.resolution==='RECALLED'))return fail('PAIR_INTEGRITY');
  const base=cityReturnBase(r,r.closedAtMs,r.resolution==='RECALLED');
  if(travelTimeline(r.closedAtMs,base,r.returnBoosts,'RETURN').end!==t.returnAtMs)return fail('PAIR_INTEGRITY');
- const q=spendBoost(s,r.closedAtMs,base,t.returnBoosts,'RETURN',item,now);
+ return {t,base,closedAtMs:r.closedAtMs};
+}
+export function boostCityReturn(s:State,r:MarchRecord,item:unknown,now:number){
+ const {t,base,closedAtMs}=verifyCityReturn(s,r);
+ const q=spendBoost(s,closedAtMs,base,t.returnBoosts,'RETURN',item,now);
  t.returnBoosts=structuredClone(q.steps);r.returnBoosts=structuredClone(q.steps);t.returnAtMs=q.endsAtMs;
  // Never shorten existing city protection from another battle or bypass the original cooldown.
  return q;
