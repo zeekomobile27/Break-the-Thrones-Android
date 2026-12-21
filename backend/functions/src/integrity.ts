@@ -1,3 +1,4 @@
+import {validWorkHistory} from './workOrders';
 import {checkModernizationJob} from './modernization';
 import {checkTreatmentJob} from './hospital';
 import {checkStandingGarrison} from './garrison';
@@ -103,6 +104,7 @@ export function assertPlayerIntegrity(s:State):State {
   }
  }
  const completed=new Set<string>();for(const j of s.completionLog){requireField(map(j)&&typeof j.id==='string'&&!ids.has(j.id)&&!completed.has(j.id)&&integer(j.atMs),'completionLog');completed.add(j.id);}
+ requireField(validWorkHistory(s),'workHistory');
  checkResidence(s);
  if(s.home!==undefined)requireField(map(s.home)&&validKingdom(s.home.realm)&&validCoord(s.home.x)&&validCoord(s.home.y),'home');
  try{checkProvincePlayer(s);}catch{throw new IntegrityError('province');}
