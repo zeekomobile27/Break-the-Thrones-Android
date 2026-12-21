@@ -358,7 +358,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     busy = false
                     result.fold(onSuccess = { nextSync = SystemClock.elapsedRealtime() + (if(cityRoute==null)15000L else CityAgendaPolicy.SHARED_IDLE_MS); safeUi("worker result") { done(it) } }, onFailure = {
                         stale = snapshot == null || it !is StrategyApiError || it.status == "ABORTED"
-                        Toast.makeText(this, tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ") + (if(it.message=="LOGISTICS_REQUIREMENTS")tr("شروط محطة القوافل غير مكتملة","Station requirements are not met") else WorkOrderPresentation.error(it.message.orEmpty()) ?: OccasionPresentation.error(it.message.orEmpty()) ?: it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ") + (if(it.message=="LOGISTICS_REQUIREMENTS")tr("شروط محطة القوافل غير مكتملة","Station requirements are not met") else CommandPlanPresentation.error(it.message.orEmpty()) ?: WorkOrderPresentation.error(it.message.orEmpty()) ?: OccasionPresentation.error(it.message.orEmpty()) ?: it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
                     })
                     status()
                 }
@@ -2371,6 +2371,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 lines.add(tr("المدة: ", "Duration: ") + timer(j.getLong("endsAtMs") - j.getLong("startsAtMs")))
                 j.optJSONObject("treatment")?.let{ u->for(k in u.keys())lines.add(troopName(k.substringBefore(':'))+" T"+k.substringAfter(':')+" × "+u.optLong(k))}
             }
+            if(a.optString("type")=="SET_COMMAND_PLAN"){
+                val plan=q.optJSONObject("commandPlan")?:run{stale=true;status();return@work}
+                lines.addAll(commandPlanRows(plan))
+                lines.add(tr("تُحفظ القوالب المختارة دون إرسال القوات أو تغيير المهام الجارية.","Selected templates are saved without dispatching troops or altering active duties."))
+            }
             if(a.optString("type")=="SPEEDUP_WORK_PLAN"){
                 val plan=q.optJSONObject("workPlan")?:run{stale=true;status();return@work}
                 for(r in councilArray(plan,"rows")){
@@ -2662,6 +2667,57 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val entries=options.map{o->val k=o.optString("item");"${itemName(k)} × ${o.optInt("count")}\n${tr("الوقت المختصر","Time saved")}: ${timer(o.optLong("effectiveMs"))}" to {quote(action("SPEEDUP","jobId" to job.optString("id"),"item" to k),itemName(k)){showOperations()}}}
         royalChoices(tr("التسريعات","Speedups"),entries,R.drawable.btt_art_speed,rowIcons=options.map{itemIcon(it.optString("item"))},liveDeadline=job.optLong("endsAtMs"),onDeadline={showOperations()})
     }
+    private fun commandPlanRows(q:JSONObject):List<String> {
+        val lines=mutableListOf<String>()
+        for(r in councilArray(q,"rows")){
+            val old=r.getJSONObject("before");val next=r.getJSONObject("after")
+            val weapon=r.getInt("weapon")
+            lines.add(tr("الفيلق","Corps")+" "+r.getInt("slot")+" • "+heroName(r.getInt("hero"))+" • "+(if(weapon>0)operationTarget("WEAPON",weapon.toString())else tr("بلا معدات","No equipment")))
+            lines.add(CommandPlanPresentation.doctrine(r.getString("doctrine"))+" • "+tr("العدد","Units")+" "+next.getLong("count"))
+            val units=r.getJSONObject("units");lines.add(workDeskUnits(units))
+            lines.add(tr("الهجوم","Attack")+" "+old.getLong("attackScore")+" → "+next.getLong("attackScore")+" • "+tr("الدفاع الميداني","Field defense")+" "+old.getLong("fieldDefenseScore")+" → "+next.getLong("fieldDefenseScore"))
+            lines.add(tr("الحيوية","Health")+" "+old.getLong("health")+" → "+next.getLong("health"))
+            lines.add(tr("تقييم الرحلة","Journey score")+" "+r.getLong("journeyBefore")+" → "+r.getLong("journeyAfter")+" • "+tr("السرعة","Speed")+" "+next.getLong("speed")+" • "+tr("الحمولة","Load")+" "+next.getLong("load"))
+            val totals=r.getJSONObject("propertyTotals")
+            lines.add(listOf("INFANTRY","CAVALRY","ARCHER").joinToString(" • "){k->troopName(k)+" +"+totals.getInt(k)+"%"})
+        }
+        for(e in councilArray(q,"equipment"))lines.add(heroName(e.getInt("hero"))+" • "+tr("معدات","Equipment")+" "+e.getInt("before")+" → "+e.getInt("after"))
+        for(r in councilArray(q,"otherCorps"))lines.add(tr("تأثير المعدات على قالب آخر","Equipment effect on another preset")+" "+r.getInt("slot")+" • "+r.getJSONObject("before").getLong("attackScore")+" → "+r.getJSONObject("after").getLong("attackScore"))
+        for(e in councilArray(q,"cityProperties"))lines.add(propertyName(e.getString("key"))+" "+e.getInt("before")+"% → "+e.getInt("after")+"%")
+        return lines
+    }
+    private fun showCommandPlanner(selected:Int=0) {
+        val p=snapshot?.derived?.optJSONObject("commandPlanner")?:return
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val head=councilCard(panel,R.drawable.btt_art_legion,tr("الجاهزية المشتركة","Joint readiness"),tr("القوات والقادة المتاحون حاليًا","Available troops and commanders now"))
+        for(g in councilArray(p,"current")){
+            val group=g.getJSONArray("group")
+            if(group.length()<2)continue
+            val name=(0 until group.length()).joinToString(" + "){group.getInt(it).toString()}
+            val c=councilCard(panel,R.drawable.btt_art_legion,tr("الفيالق","Corps")+" "+name,if(g.getBoolean("ready"))tr("جاهزة معًا","Jointly ready")else tr("غير جاهزة معًا","Not jointly ready"))
+            c.addView(storeLabel(tr("المطلوب","Requested")+" "+g.getLong("count")+" • "+tr("المتاح","Available")+" "+g.getLong("available")))
+            for(b in councilArray(g,"blockers"))c.addView(storeLabel(tr("الفيلق","Corps")+" "+b.getInt("slot")+" • "+(CommandPlanPresentation.error(b.getString("reason"))?:b.getString("reason"))))
+            for(r in councilArray(g,"tiers"))c.addView(storeLabel(troopName(r.getString("key").substringBefore(':'))+" T"+r.getString("key").substringAfter(':')+" • "+tr("النقص","Deficit")+" "+r.getLong("deficit")))
+        }
+        val options=councilArray(p,"options")
+        val active=selected.coerceIn(0,(options.size-1).coerceAtLeast(0))
+        if(options.isEmpty())panel.addView(storeLabel(tr("لا توجد قوات أو قادة متاحون للتخطيط","No troops or commanders available for planning")))
+        for((i,o) in options.withIndex()){
+            val g=o.getJSONObject("readiness")
+            val c=councilCard(panel,R.drawable.btt_art_camp,CommandPlanPresentation.profile(o.getString("profile")),tr("احتياطي كل درجة","Reserve per tier")+" "+o.getInt("reserve")+"%")
+            c.addView(storeLabel(tr("داخل الخطة","In plan")+" "+g.getLong("count")+" • "+tr("خارج الخطة","Outside plan")+" "+g.getLong("remaining")))
+            if(i!=active){
+                councilButton(c,tr("عرض تفاصيل الخطة","Show plan details")){showCommandPlanner(i)}
+                continue
+            }
+            for(l in commandPlanRows(o))c.addView(storeLabel(l))
+            councilButton(c,tr("معاينة اعتماد القادة والمعدات والتشكيلات","Preview entire command plan")){
+                quote(action("SET_COMMAND_PLAN","slots" to o.getJSONObject("slots"),"loadouts" to o.getJSONObject("loadouts"),"reserve" to o.getInt("reserve")),tr("حفظ خطة القيادة","Save command plan")){showCommandPlanner(active)}
+            }
+        }
+        councilButton(head,tr("تحديث البيانات","Refresh data")){refresh{showCommandPlanner()}}
+        royalChoices(tr("ديوان قيادة الفيالق","Joint command planner"),emptyList(),customContent=panel,backTo={showFormations()})
+    }
     private fun showFormations() {
         if(cityRoute!=null){openShared(PreviewCityRoute.Section.FORMATIONS);return}
         val list = requireNotNull(snapshot).derived.optJSONArray("formations") ?: org.json.JSONArray()
@@ -2669,7 +2725,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             val slot = f.optInt("slot")
             "${tr("الفيلق", "Formation")} $slot • ${f.optInt("count")}/${f.optInt("capacity")} • ${if (f.optBoolean("ready")) tr("جاهز", "Ready") else tr("غير جاهز", "Not ready")}" to { editFormation(f) }
         }
-        royalChoices(tr("الفيالق", "Formations"), entries + listOf(tr("الرحلات الملكية والتحديات", "Royal journeys & challenges") to { showAdventures() }), R.drawable.btt_art_legion, tr("ثلاث تشكيلات محفوظة. تحجز الرحلات الملكية وحداتها حتى عودتها؛ المسيرات الجماعية غير مفعلة بعد.", "Three saved templates. Royal journeys reserve units until return; multiplayer marches are not enabled."))
+        royalChoices(tr("الفيالق", "Formations"), listOf(tr("خطة القيادة المشتركة","Joint command plan") to {showCommandPlanner()}) + entries + listOf(tr("الرحلات الملكية والتحديات", "Royal journeys & challenges") to { showAdventures() }), R.drawable.btt_art_legion, tr("ثلاث تشكيلات محفوظة. تحجز الرحلات الملكية وحداتها حتى عودتها؛ المسيرات الجماعية غير مفعلة بعد.", "Three saved templates. Royal journeys reserve units until return; multiplayer marches are not enabled."))
     }
     private fun editFormation(f: JSONObject) {
         val slot = f.getInt("slot"); val units = f.getJSONArray("units"); val troops = requireNotNull(snapshot).state.getJSONObject("troops")
