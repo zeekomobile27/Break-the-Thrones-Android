@@ -65,7 +65,7 @@ const err=reason=>e=>e.message===reason;
  assert.deepEqual(records.get(path).result,JSON.parse(archive).result);archive=JSON.stringify(records.get(path));
  console.log('PASS 95 bundled palace: earned inventory, restart and replay, private anchored map timeline, return acceleration preserves final ranking');
  clock=latest;await sync('E');boot();
- for(const slot of ['A','B','C','D']){const s=await sync(slot);assert.equal(s.state.palaceDuty,undefined);assert.equal(s.state.troops['INFANTRY:1'].available,1200);assert.equal(s.derived.military.command.away,0);}
+ for(const slot of ['A','B','C','D']){const s=await sync(slot);assert.equal(s.state.palaceDuty,undefined);const tier=s.state.troops['INFANTRY:1'];assert(tier.wounded>0);assert.equal(tier.available+tier.wounded,1200);assert.equal(s.derived.military.command.away,0);}
  assert.equal(JSON.stringify(records.get(path)),archive);
  const action={type:'CLAIM_PALACE_SIEGE_PRIZE',weekId},report=async slot=>(await call(slot,'getPalaceSiegeReport',{weekId})).report;
  assert.equal((await report('A')).status,'AVAILABLE');assert.equal((await report('C')).kind,'PARTICIPANT');
@@ -73,6 +73,17 @@ const err=reason=>e=>e.message===reason;
  assert.equal(snapshot(),before);assert.equal(quote.balanceDelta.gold,300);
  await call('A','gameAction',requestPrize);boot();assert.equal((await report('A')).status,'CLAIMED');assert((await call('A','gameAction',requestPrize)).replayed);
  assert((await call('A','getRoyalDispatches')).messages.some(m=>m.category==='PALACE'&&m.kind==='PALACE_RETURN_DUE'));assert.equal((await report('B')).status,'AVAILABLE');assert.equal((await report('E')).status,'NOT_JOINED');
+ // Treat the exact returned wounded before the next round. The queue survives restart.
+ let latestTreatment=clock;
+ for(const slot of ['A','B','C','D']){
+  const state=await sync(slot),n=state.state.troops['INFANTRY:1'].wounded;
+  const care=(await report(slot)).recovery;assert.equal(care.woundedUnits['INFANTRY:1'],n);
+  const h=await game(slot,{type:'HEAL',troop:'INFANTRY',tier:1,amount:n});
+  const job=h.state.jobs.find(j=>j.kind==='HEAL');assert(job);latestTreatment=Math.max(latestTreatment,job.endsAtMs);
+ }
+ clock=latestTreatment;boot();
+ for(const slot of ['A','B','C','D']){const healed=await sync(slot);assert.equal(healed.state.troops['INFANTRY:1'].available,1200);assert.equal(healed.state.troops['INFANTRY:1'].wounded,0);}
+ console.log('PASS 97 bundled palace recovery: exact tier treatment, persisted hospital jobs and fully restored ready roster');
  // Next weekly occupation: withdrawal is persisted in the real bundled
  // transport, including a partial route, immediate mail and a vacant board.
  clock=Date.parse('2026-12-26T15:00:00Z');const nextEnd=clock+4*3600000;

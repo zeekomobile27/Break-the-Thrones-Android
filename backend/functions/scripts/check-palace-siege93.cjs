@@ -50,6 +50,7 @@ const status=uid=>call(uid,'getKingdoms');
  const a=await sync('alpha'),req={operationId:randomUUID(),expectedRevision:a.state.revision,action:action(first)};
  const frozen=clone([...docs]),preview=await call('alpha','previewGameAction',{expectedRevision:a.state.revision,action:req.action});
  assert.deepEqual([...docs],frozen);assert.equal(preview.fieldAction.duty.units['ARCHER:1'],200);
+ assert.equal(preview.fieldAction.quote.recovery.phase,'FORECAST');assert.equal(preview.fieldAction.quote.recovery.wounded,60);
  const results=await Promise.all(Array.from({length:20},()=>call('alpha','gameAction',req)));assert.equal(results.filter(x=>!x.replayed).length,1);
  const joined=results.find(x=>!x.replayed);let d=joined.state.palaceDuty;
  assert.equal(joined.state.troops['INFANTRY:1'].available,1200);assert.equal(joined.state.troops['ARCHER:1'].available,1300);
@@ -134,11 +135,16 @@ const status=uid=>call(uid,'getKingdoms');
  console.log('PASS 95 palace travel acceleration: private options, immutable preview, 20 replays, continuous movement, canonical trail, immutable winner and rescheduled return worker');
  const worker=api.internalWorldMaintenance.runWorldDeadlineBatch;
  clock=returned.returnAtMs-1;assert.equal((await worker(w.REALM,20)).returns,0);assert.equal((await report('guard')).status,'RETURNING');
+ const incoming=await sync('guard'),careBefore=(await report('guard')).recovery;
+ assert.equal(careBefore.phase,'CONFIRMED');assert.equal(incoming.derived.military.hospital.palaceIncoming,careBefore.wounded);
+ assert.equal(incoming.derived.military.hospital.palaceArrival.returnAtMs,returned.returnAtMs);
  clock++;const early=await worker(w.REALM,20);assert.equal(early.returns,1);assert.equal(early.failed,0);
  assert.equal((await sync('guard')).state.palaceDuty,undefined);assert.equal((await report('guard')).status,'AVAILABLE');
+ assert.equal((await sync('guard')).derived.military.hospital.palaceIncoming,0);
  clock=Math.max(...[d,b.state.palaceDuty,c.state.palaceDuty,g.state.palaceDuty].map(v=>v.returnAtMs));
  const done=await worker(w.REALM,20);assert.equal(done.returns,3);assert.equal(done.failed,0);
- for(const uid of users.slice(0,4)){const s=await sync(uid);assert.equal(s.state.palaceDuty,undefined);assert.equal(s.state.troops['INFANTRY:1'].available,1500);assert.equal(s.state.troops['ARCHER:1'].available,1500);assert.equal(s.derived.military.command.away,0);}
+ for(const uid of users.slice(0,4)){const s=await sync(uid);assert.equal(s.state.palaceDuty,undefined);const care=(await report(uid)).recovery;assert.equal(care.phase,'RETURN_DUE');assert(care.wounded>0);
+ for(const k of ['INFANTRY:1','ARCHER:1']){assert.equal(s.state.troops[k].wounded,care.woundedUnits[k]??0);assert.equal(s.state.troops[k].available+s.state.troops[k].wounded,1500);}assert.equal(s.derived.military.command.away,0);}
  assert.equal((await worker(w.REALM,20)).returns,0);
  assert.deepEqual(docs.get(key),result);
  assert.equal((await report('beta')).status,'AVAILABLE');assert.equal((await report('outsider')).status,'NOT_JOINED');
@@ -165,7 +171,8 @@ const status=uid=>call(uid,'getKingdoms');
  const guardBefore=clone(docs.get(player('guard'))),full=clone(guardBefore);full.resources.gold=1000000000000;docs.set(player('guard'),full);
  const guardState=await sync('guard'),beforeOverflow=clone([...docs]);
  await assert.rejects(game('guard',guardState,claimAction),err('BALANCE_LIMIT'));assert.deepEqual([...docs],beforeOverflow);
- assert.equal((await report('guard')).status,'AVAILABLE');docs.set(player('guard'),guardBefore);
+ assert.equal((await report('guard')).status,'AVAILABLE');
+ assert.equal((await sync('guard')).derived.military.hospital.palaceIncoming,0);docs.set(player('guard'),guardBefore);
  const rawRound=clone(result);delete rawRound.result;
  const winnerActor=Object.entries(rawRound.entries).find(([,e])=>e.tag==='BBB')[0];
  const finalized=S.claimSiegePrize(S.readSiege(rawRound,week),winnerActor,undefined,clock);
@@ -180,8 +187,13 @@ const status=uid=>call(uid,'getKingdoms');
  const single=clone(result);delete single.result;single.entries=Object.fromEntries(Object.entries(single.entries).filter(([,e])=>e.tag==='AAA'));single.revision=2;
  assert.equal(S.siegeResult(S.readSiege(single,week),end).winner,null);
  const own=Object.keys(single.entries)[0];assert.equal(S.siegePersonalReport(single,own,undefined,clock).status,'NO_CONTEST');
- for(const e of Object.values(single.entries))delete e.manifest;
- assert.equal(S.readSiege(single,week).entries[own].manifest,undefined);
+ const missing=clone(single);delete missing.entries[own].manifest;
+ assert.throws(()=>S.readSiege(missing,week),/PALACE_SIEGE_INTEGRITY/);
+ const mixed=clone(single);delete mixed.entries[own].recoveryBasis;
+ assert.throws(()=>S.readSiege(mixed,week),/PALACE_SIEGE_INTEGRITY/);
+ for(const e of Object.values(single.entries)){delete e.manifest;delete e.recoveryBasis;}
+ assert.equal(S.readSiege(single,week).entries[own].manifest,undefined);assert.equal(S.siegePersonalReport(single,own,undefined,clock).recovery.wounded,0);
+ console.log('PASS 97 palace API: preview, incoming hospital forecast, immutable roster, legacy archive and tamper rejection');
 
  const synthetic=clone(result);delete synthetic.result;const entries=Object.values(synthetic.entries);
  // All arrive together with equal attack/defense: lexicographically first qualified tag holds and an exact tie cannot dislodge it.

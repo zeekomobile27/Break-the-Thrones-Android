@@ -62,7 +62,7 @@ const status=uid=>call(uid,'getKingdoms');
  assert.equal(recalled.derived.military.command.duties[0].phase,'RETURNING');assert.equal(recalled.derived.military.command.away,1350);
  const field=(await call('third','getSector',{cx:15,cy:15,after:null})).fieldMissions.find(m=>m.kind==='PALACE');
  assert.equal(field.workEndsAtMs,clock);assert(field.motion.turnPpm>0&&field.motion.turnPpm<1000000);
- assert.equal((await report('third')).status,'WITHDRAWING');assert.equal((await report('third')).reward,null);assert.deepEqual((await report('third')).participation,{arrivedAtMs:null,leftAtMs:clock,presenceMs:0});
+ assert.equal((await report('third')).status,'WITHDRAWING');assert.equal((await report('third')).recovery.wounded,0);assert.equal(recalled.fieldAction.recovery.wounded,0);assert.equal((await report('third')).reward,null);assert.deepEqual((await report('third')).participation,{arrivedAtMs:null,leftAtMs:clock,presenceMs:0});
  const attendance=(await board('outsider')).attendance.find(r=>r.tag==='AAA');assert.deepEqual(attendance,{tag:'AAA',registered:3,atSite:0,enRoute:2,withdrawn:1,qualified:false,slotsLeft:2});
  assert((await mail('third')).some(m=>m.kind==='PALACE_WITHDRAWAL'));assert.equal((await mail('outsider')).length,0);
  assert(!JSON.stringify((await board('outsider')).board).includes(d.id));
@@ -90,6 +90,9 @@ const status=uid=>call(uid,'getKingdoms');
  const beforeStation=await sync('alpha'),station=await game('alpha',beforeStation,recall(a.state.palaceDuty.id)),stationDuty=station.state.palaceDuty;
  assert.equal(station.fieldAction.recall.turnPpm,1000000);assert.deepEqual(station.derived.military.command.duties[0].position,{x:500,y:500});
  const publicAfter=await board('holder'),after=publicAfter.board;assert.deepEqual(publicAfter.attendance.find(r=>r.tag==='AAA'),{tag:'AAA',registered:3,atSite:1,enRoute:0,withdrawn:2,qualified:false,slotsLeft:2});assert.equal(after.holder,'BBB');assert.equal(after.ranking.find(r=>r.tag==='AAA').arrived,1);assert.equal(after.ranking.find(r=>r.tag==='AAA').controlMs,oldControl);assert.equal((await report('alpha')).participation.presenceMs,clock-a.state.palaceDuty.arrivesAtMs);
+ const treatment=(await report('alpha')).recovery,expectedBps=Math.min(1200,Math.floor((clock-a.state.palaceDuty.arrivesAtMs)/900000)*100);
+ assert.equal(treatment.rateBps,expectedBps);assert.equal(treatment.wounded,Math.floor(1350*expectedBps/10000));assert(treatment.wounded>0);
+ assert.deepEqual(station.fieldAction.recovery,treatment);assert.equal(station.derived.military.hospital.palaceIncoming,treatment.wounded);
  assert.deepEqual(after.changes.at(-1).from,'AAA');assert.equal(after.changes.at(-1).to,'BBB');
  // Simulate a sole qualified team withdrawing: a vacant interval is not credited to any team.
  const single=clone(docs.get(key));single.entries=Object.fromEntries(Object.entries(single.entries).filter(([,e])=>e.tag==='AAA'));single.revision=3;
@@ -111,6 +114,11 @@ const status=uid=>call(uid,'getKingdoms');
  // Simultaneous recall events are deterministic across insertion order.
  const mirror=clone(docs.get(key));mirror.entries=Object.fromEntries(Object.entries(mirror.entries).reverse());assert.deepEqual(S.siegeResult(mirror,clock),after);
  clock=stationDuty.returnAtMs;assert.equal((await worker(w.REALM,20)).returns,1);assert.equal((await report('alpha')).status,'WITHDRAWN');
+ const settledAlpha=await sync('alpha');for(const k of Object.keys(stationDuty.units)){
+  const row=settledAlpha.state.troops[k];assert.equal(row.available+row.wounded,1500);assert.equal(row.wounded,treatment.woundedUnits[k]??0);
+ }
+ assert.equal(settledAlpha.derived.military.hospital.palaceIncoming,0);assert.equal((await mail('alpha')).find(m=>m.kind==='PALACE_RETURN_DUE').wounded,treatment.wounded);
+ console.log('PASS 97 on-site recall: treatment freezes at recall, actual tier split, mail and hospital agree');
  clock=end;const final=(await board('holder')).board;assert(final.competitive);assert.equal(final.winner,'BBB');assert.equal(final.ranking.find(r=>r.tag==='AAA').controlMs,oldControl);
  assert.equal((await report('beta')).status,'UNQUALIFIED');assert.equal((await report('alpha')).reward,null);
  assert.equal((await call('holder','getRoyalCourt')).term.tag,'BBB');
