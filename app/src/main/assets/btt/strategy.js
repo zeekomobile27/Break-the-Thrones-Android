@@ -1,7 +1,177 @@
 (function(g){'use strict';
 if(!g.structuredClone)g.structuredClone=x=>JSON.parse(JSON.stringify(x));
 if(!Object.fromEntries)Object.fromEntries=xs=>{const o={};for(const [k,v] of xs)o[k]=v;return o;};
-const mods={"./modernization":function(module,exports,require){
+const mods={"./workOrders":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.MAX_SPEED_ITEMS = exports.MAX_SPEED_ORDERS = void 0;
+exports.validSpeedPlan = validSpeedPlan;
+exports.validCancelPlan = validCancelPlan;
+exports.canCancel = canCancel;
+exports.refundFor = refundFor;
+exports.speedPlanQuote = speedPlanQuote;
+exports.recordWork = recordWork;
+exports.validWorkHistory = validWorkHistory;
+exports.workOrdersView = workOrdersView;
+const catalog_1 = require("./catalog");
+const strategy_1 = require("./strategy");
+const personnelPlan_1 = require("./personnelPlan");
+const modernization_1 = require("./modernization");
+const keys = ['wheat', 'iron', 'gold'];
+const SPEED_ITEMS = Object.keys(catalog_1.ITEMS).filter(k => k.startsWith('SPEED_'));
+const specific = (k) => /^SPEED_(BUILD|TRAIN|PROMOTE|HEAL|RESEARCH)_/.test(k);
+const map = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const int = (v, min = 0, max = Number.MAX_SAFE_INTEGER) => Number.isSafeInteger(v) && Number(v) >= min && Number(v) <= max;
+exports.MAX_SPEED_ORDERS = 16;
+exports.MAX_SPEED_ITEMS = 1000;
+function validSpeedPlan(raw) {
+    if (!Array.isArray(raw) || raw.length < 1 || raw.length > exports.MAX_SPEED_ORDERS)
+        return false;
+    const seen = new Set();
+    return raw.every(r => {
+        if (!map(r) || Object.keys(r).length !== 3 || !(0, personnelPlan_1.validWorkJobId)(r.jobId) || seen.has(r.jobId) || !int(r.endsAtMs) || !map(r.items))
+            return false;
+        seen.add(r.jobId);
+        const items = Object.entries(r.items);
+        return items.length >= 1 && items.length <= SPEED_ITEMS.length && items.every(([k, n]) => SPEED_ITEMS.includes(k) && int(n, 1, exports.MAX_SPEED_ITEMS)) && items.reduce((a, [, n]) => a + Number(n), 0) <= exports.MAX_SPEED_ITEMS;
+    });
+}
+function validCancelPlan(raw) {
+    return Array.isArray(raw) && raw.length >= 1 && raw.length <= exports.MAX_SPEED_ORDERS && new Set(raw.map(r => r?.jobId)).size === raw.length && raw.every(r => map(r) && Object.keys(r).length === 2 && (0, personnelPlan_1.validWorkJobId)(r.jobId) && int(r.endsAtMs));
+}
+function canCancel(kind) { return (0, strategy_1.supportsSpeedup)(kind); }
+function refundFor(j) { return { wheat: Math.floor(j.cost.wheat / 2), iron: Math.floor(j.cost.iron / 2), gold: Math.floor(j.cost.gold / 2) }; }
+function orderMs(r) { return Object.entries(r.items).reduce((n, [k, v]) => n + catalog_1.ITEMS[k] * v, 0); }
+function speedPlanQuote(s, orders, now) {
+    const used = {};
+    const rows = orders.map(r => {
+        const j = s.jobs.find(j => j.id === r.jobId);
+        if (!j || j.endsAtMs <= now || j.endsAtMs !== r.endsAtMs)
+            throw Error('WORK_ORDER_CHANGED');
+        if (!(0, strategy_1.supportsSpeedup)(j.kind))
+            throw Error('EXPEDITION_SPEEDUP_UNSUPPORTED');
+        for (const [key, n] of Object.entries(r.items)) {
+            const k = key;
+            if (!(0, strategy_1.speedupMatches)(j.kind, k))
+                throw Error('SPEEDUP_KIND_MISMATCH');
+            used[k] = (used[k] ?? 0) + n;
+            if (used[k] > s.inventory[k])
+                throw Error('ITEM_NOT_OWNED');
+        }
+        const remaining = j.endsAtMs - now, allocated = orderMs(r), effectiveMs = Math.min(remaining, allocated), wastedMs = allocated - effectiveMs;
+        // At most one final rounding item. Never consume a redundant whole item.
+        if (wastedMs >= Math.min(...Object.keys(r.items).map(k => catalog_1.ITEMS[k])))
+            throw Error('SPEEDUP_EXCESS');
+        return { jobId: j.id, kind: j.kind, target: j.target, amount: j.amount, items: r.items, endsAtMs: j.endsAtMs, newEndsAtMs: j.endsAtMs - effectiveMs, effectiveMs, wastedMs, finishes: effectiveMs === remaining };
+    });
+    return { rows, used, effectiveMs: rows.reduce((a, r) => a + r.effectiveMs, 0), wastedMs: rows.reduce((a, r) => a + r.wastedMs, 0), completed: rows.filter(r => r.finishes).length };
+}
+// Greedy bounded suggestion. Specialized tools first to preserve flexible tools.
+// A shared no-rounding plan cannot waste a unit of time; user may choose a
+// single-job finish proposal that explicitly quotes possible final rounding.
+function suggest(j, stock, now, finish) {
+    if (!(0, strategy_1.supportsSpeedup)(j.kind) || j.endsAtMs <= now)
+        return null;
+    const order = { jobId: j.id, endsAtMs: j.endsAtMs, items: {} };
+    const candidates = SPEED_ITEMS.filter(k => (0, strategy_1.speedupMatches)(j.kind, k)).sort((a, b) => Number(specific(b)) - Number(specific(a)) || catalog_1.ITEMS[b] - catalog_1.ITEMS[a] || a.localeCompare(b));
+    let left = j.endsAtMs - now, budget = exports.MAX_SPEED_ITEMS;
+    for (const k of candidates) {
+        const n = Math.min(stock[k], Math.floor(left / catalog_1.ITEMS[k]), budget);
+        if (n > 0) {
+            order.items[k] = n;
+            stock[k] -= n;
+            budget -= n;
+            left -= n * catalog_1.ITEMS[k];
+        }
+    }
+    if (finish && left > 0 && budget > 0) {
+        const smallest = candidates.filter(k => stock[k] > 0 && catalog_1.ITEMS[k] >= left).sort((a, b) => catalog_1.ITEMS[a] - catalog_1.ITEMS[b] || Number(specific(b)) - Number(specific(a)) || a.localeCompare(b))[0];
+        if (smallest) {
+            // If this item would make a previously chosen whole item redundant,
+            // leave the finish suggestion unavailable instead of hiding the waste.
+            const waste = catalog_1.ITEMS[smallest] - left;
+            if (Object.keys(order.items).every(k => catalog_1.ITEMS[k] > waste)) {
+                order.items[smallest] = (order.items[smallest] ?? 0) + 1;
+                stock[smallest]--;
+                left = 0;
+            }
+        }
+    }
+    if (finish && left > 0)
+        return null;
+    return Object.keys(order.items).length ? order : null;
+}
+const personnel = (kind) => ['TRAIN', 'PROMOTE', 'HEAL', 'HEAL_GROUP'].includes(kind);
+function unitsFor(j) {
+    if (j.kind === 'PROMOTE')
+        return (0, modernization_1.promotionSources)(j);
+    if (j.kind === 'HEAL_GROUP')
+        return j.treatment;
+    if (j.kind === 'TRAIN' || j.kind === 'HEAL')
+        return { [j.target]: j.amount };
+    return undefined;
+}
+function recordWork(s, j, atMs, status) {
+    if (!(0, strategy_1.supportsSpeedup)(j.kind))
+        return;
+    const units = unitsFor(j), receipt = { id: j.id, kind: j.kind, target: j.target, amount: j.amount, startsAtMs: j.startsAtMs, atMs, status, cost: { ...j.cost }, refund: status === 'CANCELLED' ? refundFor(j) : { wheat: 0, iron: 0, gold: 0 }, ...(units ? { units: { ...units } } : {}) };
+    s.workHistory = [...(s.workHistory ?? []).filter(r => r.id !== j.id), receipt].slice(-48);
+}
+const unitKey = (k) => /^(INFANTRY|CAVALRY|ARCHER|SIEGE):(?:[1-9]|10)$/.test(k);
+function validWorkHistory(s) {
+    if (s.workHistory === undefined)
+        return true;
+    if (!Array.isArray(s.workHistory) || s.workHistory.length > 48)
+        return false;
+    const seen = new Set(), kinds = ['FORTIFICATION_REPAIR', 'FORTIFICATION', 'HAZM', 'BUILD', 'TRAIN', 'PROMOTE', 'HEAL', 'HEAL_GROUP', 'HERO', 'WEAPON', 'RESEARCH', 'ACADEMY', 'HERITAGE', 'LOGISTICS'];
+    return s.workHistory.every(r => {
+        if (!map(r) || !(0, personnelPlan_1.validWorkJobId)(r.id) || seen.has(r.id) || !kinds.includes(r.kind) || typeof r.target !== 'string' || r.target.length < 1 || r.target.length > 96 || !int(r.amount, 1) || !int(r.startsAtMs) || !int(r.atMs, r.startsAtMs, s.production.atMs) || !['COMPLETE', 'CANCELLED'].includes(r.status))
+            return false;
+        seen.add(r.id);
+        if (!map(r.cost) || !map(r.refund) || Object.keys(r.cost).length !== 3 || Object.keys(r.refund).length !== 3 || !keys.every(k => int(r.cost[k], 0, 1e12) && r.refund[k] === (r.status === 'COMPLETE' ? 0 : Math.floor(r.cost[k] / 2))))
+            return false;
+        if (Object.keys(r).length !== (personnel(r.kind) ? 10 : 9))
+            return false;
+        if (!personnel(r.kind))
+            return r.units === undefined;
+        if (!int(r.amount, 1, 10000) || !map(r.units) || Object.keys(r.units).length < 1 || Object.keys(r.units).length > 40 || !Object.entries(r.units).every(([k, n]) => unitKey(k) && int(n, 1, 10000)) || Object.values(r.units).reduce((n, v) => n + v, 0) !== r.amount)
+            return false;
+        if (r.kind === 'PROMOTE') {
+            const [type, tier] = r.target.split(':');
+            return unitKey(r.target) && (0, modernization_1.validPromotionSources)(type, Number(tier), r.units);
+        }
+        if (r.kind === 'HEAL_GROUP')
+            return r.target === 'HOSPITAL';
+        return unitKey(r.target) && Object.keys(r.units).length === 1 && r.units[r.target] === r.amount;
+    });
+}
+function workOrdersView(s, now) {
+    const time = Math.max(now, s.production.atMs), jobs = s.jobs.filter(j => j.endsAtMs > time).sort((a, b) => a.endsAtMs - b.endsAtMs || a.id.localeCompare(b.id)), stock = { ...s.inventory };
+    const orders = [];
+    // Earliest deadline first, shared inventory, no tool rounded past deadline.
+    for (const j of jobs) {
+        if (orders.length === exports.MAX_SPEED_ORDERS)
+            break;
+        const p = suggest(j, stock, time, false);
+        if (p)
+            orders.push(p);
+    }
+    const rows = jobs.map(j => {
+        const one = suggest(j, { ...s.inventory }, time, false), finish = suggest(j, { ...s.inventory }, time, true);
+        return { id: j.id, kind: j.kind, target: j.target, amount: j.amount, startsAtMs: j.startsAtMs, endsAtMs: j.endsAtMs, remainingMs: j.endsAtMs - time,
+            cost: j.cost, refundable: canCancel(j.kind) ? refundFor(j) : null, units: unitsFor(j) ?? null,
+            noWaste: one ? { orders: [one], ...speedPlanQuote(s, [one], time) } : null,
+            finish: finish ? { orders: [finish], ...speedPlanQuote(s, [finish], time) } : null };
+    });
+    const horizons = [1, 6, 24].map(hours => {
+        const until = time + hours * 3600000, due = jobs.filter(j => j.endsAtMs <= until);
+        return { hours, atMs: until, orders: due.length, trained: due.filter(j => j.kind === 'TRAIN').reduce((n, j) => n + j.amount, 0), promoted: due.filter(j => j.kind === 'PROMOTE').reduce((n, j) => n + j.amount, 0), healed: due.filter(j => j.kind === 'HEAL' || j.kind === 'HEAL_GROUP').reduce((n, j) => n + j.amount, 0) };
+    });
+    return { atMs: time, rows, horizons, shared: orders.length ? { orders, ...speedPlanQuote(s, orders, time) } : null, history: [...(s.workHistory ?? [])].reverse() };
+}
+
+},
+"./modernization":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.validReadinessPlan = validReadinessPlan;
@@ -7253,6 +7423,7 @@ exports.modifiers = modifiers;
 exports.camp = camp;
 exports.commanderProgress = commanderProgress;
 exports.derived = derived;
+const workOrders_1 = require("./workOrders");
 const modernization_1 = require("./modernization");
 const characterCommand_1 = require("./characterCommand");
 const garrison_1 = require("./garrison");
@@ -7476,7 +7647,7 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
-    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0) + Object.values(s.hazm ?? {}).reduce((a, l) => a + l * 5000, 0) + (0, combatDoctrine_1.fortificationLevel)(s) ** 2 * 90, troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { modernization: (0, modernization_1.modernizationView)(s, now), commanderProgress: commanderProgress(s), palaceScoreParts: (0, palaceCampaign_1.palaceScoreParts)(s), frontier: (0, frontier_1.frontierView)(s, now), logistics: (0, logistics_1.logisticsView)(s), provincePersonal: s.sharedRealmPoints === undefined && s.province?.mode !== 'SHARED' && s.home ? (0, provinces_1.provinceView)(s, (0, provinces_1.localProvince)(s), now) : null, daily: (0, daily_1.dailyView)(s.activities ?? (0, activities_1.freshActivities)(), now), trials: (0, trials_1.trialView)(s, now), season: (0, season_1.seasonView)(s, now), royalEvents: (0, occasions_1.occasionView)(s, now), charters: (0, charters_1.charterView)(s), realmProgress: (0, realm_1.realmView)(s, now), caravanFleet: (0, world_1.caravanFleetView)(s), caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1, 'FARM_1'), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1, 'MINE_1'), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1, 'GOLD_1') }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => ({ ...troopStats(t, i + 1), ...(0, realm_1.troopTierView)(s, t, i + 1) }))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0) + Object.values(s.hazm ?? {}).reduce((a, l) => a + l * 5000, 0) + (0, combatDoctrine_1.fortificationLevel)(s) ** 2 * 90, troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { workOrders: (0, workOrders_1.workOrdersView)(s, now), modernization: (0, modernization_1.modernizationView)(s, now), commanderProgress: commanderProgress(s), palaceScoreParts: (0, palaceCampaign_1.palaceScoreParts)(s), frontier: (0, frontier_1.frontierView)(s, now), logistics: (0, logistics_1.logisticsView)(s), provincePersonal: s.sharedRealmPoints === undefined && s.province?.mode !== 'SHARED' && s.home ? (0, provinces_1.provinceView)(s, (0, provinces_1.localProvince)(s), now) : null, daily: (0, daily_1.dailyView)(s.activities ?? (0, activities_1.freshActivities)(), now), trials: (0, trials_1.trialView)(s, now), season: (0, season_1.seasonView)(s, now), royalEvents: (0, occasions_1.occasionView)(s, now), charters: (0, charters_1.charterView)(s), realmProgress: (0, realm_1.realmView)(s, now), caravanFleet: (0, world_1.caravanFleetView)(s), caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1, 'FARM_1'), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1, 'MINE_1'), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1, 'GOLD_1') }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => ({ ...troopStats(t, i + 1), ...(0, realm_1.troopTierView)(s, t, i + 1) }))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
 
 },
 "./engine":function(module,exports,require){
@@ -7497,6 +7668,7 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const workOrders_1 = require("./workOrders");
 const modernization_1 = require("./modernization");
 const worldLand_1 = require("./worldLand");
 const personnelPlan_1 = require("./personnelPlan");
@@ -7775,6 +7947,7 @@ function advancePersonal(s, now) { const due = s.jobs.filter(j => j.endsAtMs <= 
     produceThrough(s, Math.max(j.endsAtMs, s.production.atMs));
     const before = { ...s.resources };
     complete(s, j);
+    (0, workOrders_1.recordWork)(s, j, j.endsAtMs, 'COMPLETE');
     recordTreasury(s, before, j.id, 'COMPLETE_' + j.kind, j.target, j.endsAtMs);
     s.completionLog.push({ id: j.id, kind: j.kind, target: j.target, atMs: j.endsAtMs });
     s.completionLog = s.completionLog.slice(-32);
@@ -8137,6 +8310,14 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         fields(a, ['item', 'amount']);
         need((0, catalog_1.has)(catalog_1.GOLD_SHOP, a.item) && int(a.amount, 1, 100), 'INVALID_SHOP_ITEM');
         break;
+    case 'SPEEDUP_WORK_PLAN':
+        fields(a, ['orders']);
+        need((0, workOrders_1.validSpeedPlan)(a.orders), 'INVALID_WORK_PLAN');
+        break;
+    case 'CANCEL_WORK_PLAN':
+        fields(a, ['orders']);
+        need((0, workOrders_1.validCancelPlan)(a.orders), 'INVALID_WORK_PLAN');
+        break;
     case 'CANCEL_JOB':
         fields(a, ['jobId']);
         need((0, personnelPlan_1.validWorkJobId)(a.jobId), 'INVALID_JOB');
@@ -8300,6 +8481,25 @@ function applyProvinceMutation(s, ledger, raw, now) {
     s.province = r.player;
     return r.ledger;
 }
+function cancelWork(s, j, now) {
+    if (j.kind === 'PROMOTE')
+        for (const [key, n] of Object.entries((0, modernization_1.promotionSources)(j)))
+            stack(s, key).available += n;
+    if (j.kind === 'HEAL')
+        stack(s, j.target).wounded += j.amount;
+    if (j.kind === 'HEAL_GROUP')
+        for (const [key, n] of Object.entries(j.treatment))
+            stack(s, key).wounded += n;
+    add(s, (0, workOrders_1.refundFor)(j));
+    (0, workOrders_1.recordWork)(s, j, now, 'CANCELLED');
+    s.jobs = s.jobs.filter(x => x.id !== j.id);
+}
+function checkedSpeedPlan(s, orders, now) { try {
+    return (0, workOrders_1.speedPlanQuote)(s, orders, now);
+}
+catch (e) {
+    throw new GameError(e.message);
+} }
 function applyAction(state, raw, id, now, calendar, frontierContext, prizeContext) {
     const a = parseAction(raw);
     const s = structuredClone(state);
@@ -8763,17 +8963,24 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
         }
         case 'CANCEL_JOB': {
             const j = s.jobs.find(j => j.id === a.jobId);
-            need(j && j.kind !== 'EXPLORE' && j.kind !== 'ROYAL_JOURNEY' && j.kind !== 'CIVIC_DELIVERY' && j.kind !== 'BANNER_TRIAL' && j.kind !== 'FRONTIER', 'JOB_NOT_FOUND');
-            if (j.kind === 'PROMOTE')
-                for (const [key, n] of Object.entries((0, modernization_1.promotionSources)(j)))
-                    stack(s, key).available += n;
-            if (j.kind === 'HEAL')
-                stack(s, j.target).wounded += j.amount;
-            if (j.kind === 'HEAL_GROUP')
-                for (const [k, n] of Object.entries(j.treatment))
-                    stack(s, k).wounded += n;
-            add(s, cost(Math.floor(j.cost.wheat / 2), Math.floor(j.cost.iron / 2), Math.floor(j.cost.gold / 2)));
-            s.jobs = s.jobs.filter(x => x.id !== j.id);
+            need(j && (0, workOrders_1.canCancel)(j.kind), 'JOB_NOT_FOUND');
+            cancelWork(s, j, now);
+            break;
+        }
+        case 'CANCEL_WORK_PLAN': {
+            const orders = a.orders;
+            const selected = orders.map(r => { const j = s.jobs.find(j => j.id === r.jobId); need(j && j.endsAtMs === r.endsAtMs && (0, workOrders_1.canCancel)(j.kind), 'WORK_ORDER_CHANGED'); return j; });
+            for (const j of selected)
+                cancelWork(s, j, now);
+            break;
+        }
+        case 'SPEEDUP_WORK_PLAN': {
+            const q = checkedSpeedPlan(s, a.orders, now);
+            for (const [k, n] of Object.entries(q.used))
+                s.inventory[k] -= n;
+            for (const r of q.rows)
+                s.jobs.find(j => j.id === r.jobId).endsAtMs = r.newEndsAtMs;
+            advance(s, now);
             break;
         }
         case 'REFINE_WEAPON': {
@@ -9018,7 +9225,7 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
             break;
         }
     }
-    if (a.type !== 'SPEEDUP')
+    if (a.type !== 'SPEEDUP' && a.type !== 'SPEEDUP_WORK_PLAN')
         recordTreasury(s, balanceBefore, id, a.type, actionTarget(a), now);
     s.revision = state.revision + 1;
     return s;
@@ -9036,7 +9243,9 @@ function previewAction(state, raw, now, calendar, frontierContext, prizeContext)
     const job = ['START_PERSONNEL_PLAN', 'START_MODERNIZATION'].includes(action.type) ? undefined : projected.jobs.find(j => j.id === id);
     const itemDelta = Object.fromEntries(Object.keys(catalog_1.ITEMS).map(k => [k, projected.inventory[k] - baseline.inventory[k]]).filter(([, v]) => v !== 0));
     const heroShardDelta = Object.fromEntries(Object.keys(projected.heroes).map(k => [k, projected.heroes[k].shards - baseline.heroes[k].shards]).filter(([, v]) => v !== 0));
-    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, ...(action.type === 'SET_CORPS_GROUP' ? { corpsGroup: Object.keys(action.plans).map(slot => (0, characterCommand_1.formationComparison)(baseline, projected, Number(slot), now)) } : {}), ...(action.type === 'SET_FORMATION_PLAN' ? { formationComparison: (0, characterCommand_1.formationComparison)(baseline, projected, Number(action.slot), now) } : {}), ...(['START_PERSONNEL_PLAN', 'START_MODERNIZATION'].includes(action.type) ? { personnelPlan: { jobs: (0, personnelPlan_1.personnelPlanJobs)(projected, id), campBefore: (0, strategy_2.camp)(baseline, now), campAfter: (0, strategy_2.camp)(projected, now) } } : {}), ...(action.type === 'START_MODERNIZATION' ? { modernizationPreview: (0, personnelPlan_1.personnelPlanJobs)(projected, id).filter(j => j.kind === 'PROMOTE' && j.promotionSources).map(j => ({ target: j.target, ...(0, modernization_1.groupTerms)(j.target.split(':')[0], Number(j.target.split(':')[1]), j.promotionSources) })) } : {}), ...(action.type === 'SET_HERO_LOADOUTS' ? { equipmentPreview: (0, characterCommand_1.equipmentPlanPreview)(baseline, projected, now) } : {}), ...(job?.kind === 'FRONTIER' ? { frontierMission: (0, frontier_1.frontier)(projected).active } : {}), expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_2.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost, ...(job.treatment ? { treatment: job.treatment } : {}) } : null };
+    const workPlan = action.type === 'SPEEDUP_WORK_PLAN' ? checkedSpeedPlan(baseline, action.orders, baseline.production.atMs) : null;
+    const cancelled = action.type === 'CANCEL_WORK_PLAN' || action.type === 'CANCEL_JOB' ? baseline.jobs.filter(j => action.type === 'CANCEL_JOB' ? j.id === action.jobId : action.orders.some(r => r.jobId === j.id)).map(j => ({ id: j.id, kind: j.kind, target: j.target, amount: j.amount, refund: (0, workOrders_1.refundFor)(j), units: j.kind === 'PROMOTE' ? (0, modernization_1.promotionSources)(j) : j.kind === 'HEAL_GROUP' ? j.treatment : j.kind === 'HEAL' ? { [j.target]: j.amount } : null })) : null;
+    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, ...(workPlan ? { workPlan } : {}), ...(cancelled ? { cancelledWork: cancelled } : {}), ...(action.type === 'SET_CORPS_GROUP' ? { corpsGroup: Object.keys(action.plans).map(slot => (0, characterCommand_1.formationComparison)(baseline, projected, Number(slot), now)) } : {}), ...(action.type === 'SET_FORMATION_PLAN' ? { formationComparison: (0, characterCommand_1.formationComparison)(baseline, projected, Number(action.slot), now) } : {}), ...(['START_PERSONNEL_PLAN', 'START_MODERNIZATION'].includes(action.type) ? { personnelPlan: { jobs: (0, personnelPlan_1.personnelPlanJobs)(projected, id), campBefore: (0, strategy_2.camp)(baseline, now), campAfter: (0, strategy_2.camp)(projected, now) } } : {}), ...(action.type === 'START_MODERNIZATION' ? { modernizationPreview: (0, personnelPlan_1.personnelPlanJobs)(projected, id).filter(j => j.kind === 'PROMOTE' && j.promotionSources).map(j => ({ target: j.target, ...(0, modernization_1.groupTerms)(j.target.split(':')[0], Number(j.target.split(':')[1]), j.promotionSources) })) } : {}), ...(action.type === 'SET_HERO_LOADOUTS' ? { equipmentPreview: (0, characterCommand_1.equipmentPlanPreview)(baseline, projected, now) } : {}), ...(job?.kind === 'FRONTIER' ? { frontierMission: (0, frontier_1.frontier)(projected).active } : {}), expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_2.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost, ...(job.treatment ? { treatment: job.treatment } : {}) } : null };
 }
 /** Read-only council projections. All settlement is performed on disposable copies.
  * No automatic collection, spending, grants or changes to player state. */
