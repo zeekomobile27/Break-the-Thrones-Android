@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const read=n=>fs.readFileSync(path.resolve(__dirname,'../../..',n),'utf8');
+const m='app/src/main/java/com/zeekoltd/breakthethrones/',d='app/src/debug/java/com/zeekoltd/breakthethrones/';
+const city=read(m+'OfflineStrategyActivity.kt'),chamber=read(d+'SharedAllianceActivity.kt'),draft=read(m+'CaravanPlanDraft.kt'),presentation=read(m+'CaravanPlanPresentation.kt');
+assert(city.includes('CaravanPlanData(snap)')&&chamber.includes('CaravanPlanData(snap)'));
+assert(city.includes('caravanPlanDraft.bind((cityRoute?.slot ?: "solo")+":"+data.realm,snap.revision')&&chamber.includes('caravanPlanDraft.bind(slot+":"+data.realm,snap.revision'));
+assert(city.includes('quote(CaravanPlanPresentation.action(caravanPlanDraft)')&&chamber.includes('quote(CaravanPlanPresentation.action(caravanPlanDraft)'));
+assert(city.includes('CaravanPlanPresentation.quoteText(JSONObject(actionJson),q)')&&chamber.includes('CaravanPlanPresentation.quoteText(JSONObject(actionJson),q)'));
+assert(presentation.includes('orders.zip(trips).all')&&presentation.includes('balanceDelta.getLong("wheat") == -total.wheat')&&presentation.includes('latestReturnAtMs'));
+assert(draft.includes('selected.size >= free')&&draft.includes('.fits(budget)')&&draft.includes('identity != accountAndRealm || revision != currentRevision'));
+assert(draft.includes('fun suggest(priority: String? = null)')&&draft.includes('it.nodeId !in selected')&&city.includes('caravanPlanDraft.suggest(kind)')&&chamber.includes('caravanPlanDraft.suggest(kind)'));
+assert(city.includes('CaravanPlanPresentation.title()){showCaravanPlan()}')&&chamber.includes('CaravanPlanPresentation.title()){showCaravanPlan()}'));
+assert(read('backend/functions/scripts/bundle-offline.cjs').includes("'caravanPlan'"));
+for(const asset of ['app/src/main/assets/btt/strategy.js','app/src/debug/assets/btt/council.js'])assert(read(asset).includes('START_CARAVAN_PLAN'));
+for(const wf of ['android-offline-preview.yml','android-offline-council.yml'])assert(read('.github/workflows/'+wf).includes('--tests "*CaravanPlanDraftTest"'));
+console.log('PASS 106 two Android screens, bounded account/revision draft, aggregate affordability, exact preview rows, confirmation gate, generated engines and JVM test registration (static checks)');
