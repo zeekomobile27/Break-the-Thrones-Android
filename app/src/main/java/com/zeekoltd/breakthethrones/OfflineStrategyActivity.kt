@@ -358,7 +358,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     busy = false
                     result.fold(onSuccess = { nextSync = SystemClock.elapsedRealtime() + (if(cityRoute==null)15000L else CityAgendaPolicy.SHARED_IDLE_MS); safeUi("worker result") { done(it) } }, onFailure = {
                         stale = snapshot == null || it !is StrategyApiError || it.status == "ABORTED"
-                        Toast.makeText(this, tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ") + (if(it.message=="LOGISTICS_REQUIREMENTS")tr("شروط محطة القوافل غير مكتملة","Station requirements are not met") else OccasionPresentation.error(it.message.orEmpty()) ?: it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ") + (if(it.message=="LOGISTICS_REQUIREMENTS")tr("شروط محطة القوافل غير مكتملة","Station requirements are not met") else WorkOrderPresentation.error(it.message.orEmpty()) ?: OccasionPresentation.error(it.message.orEmpty()) ?: it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
                     })
                     status()
                 }
@@ -1858,6 +1858,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val selected=all.filter{filter==0||category(it.optString("kind"))==filter}
         val meters=mutableListOf<OperationMeter>()
         val overview=councilCard(panel,R.drawable.btt_art_operations,tr("الأعمال الجارية","Active work"),"${selected.size} / ${all.size}")
+        councilButton(overview,tr("إدارة الطوابير والتسريعات","Queue & speedup desk")){showWorkDesk()}
         councilButton(overview,tr("تحديث البيانات","Refresh data")){refresh{showOperations(filter)}}
         for(j in selected){
             val kind=j.optString("kind");val target=j.optString("target");val name=operationTarget(kind,target)
@@ -1872,6 +1873,91 @@ class OfflineStrategyActivity : AppCompatActivity() {
         councilButton(panel,tr("سجل العمليات المكتملة","Completed operations")){showAdministration(4)}
         royalChoices(tr("مركز العمليات","Operations center"),emptyList(),customContent=panel,topContent=royalTabs(filters,filter){showOperations(it)},backTo={showAdministration()})
         operationsDialog=activeDialog;operationMeters.clear();operationMeters.addAll(meters);operationFilter=filter
+    }
+    private fun workDeskTitle(j:JSONObject):String {
+        val kind=j.getString("kind");val target=j.getString("target")
+        return operationName(kind)+" • "+operationTarget(kind,target)
+    }
+    private fun workDeskResources(o:JSONObject):String = listOf("wheat","iron","gold").joinToString(" • "){k->resourceName(k)+" "+o.getLong(k)}
+    private fun workDeskUnits(o:JSONObject?):String {
+        val units=o?:return ""
+        return units.keys().asSequence().sorted().joinToString(" • "){k->troopName(k.substringBefore(':'))+" T"+k.substringAfter(':')+" × "+units.getLong(k)}
+    }
+    private fun showWorkManual(j:JSONObject) {
+        val options=availableSpeedups(j)
+        val left=snapshot?.remainingMs(j.getLong("endsAtMs"))?:0L
+        val entries=options.mapNotNull{o->
+            val key=o.getString("item")
+            val max=WorkOrderPresentation.maxQuantity(left,o.getLong("durationMs"),o.getInt("count"))
+            if(max<=0) null else itemName(key)+" × "+max to {
+                val edit=EditText(this).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER;setSingleLine(true);setText("1")}
+                dialog(AlertDialog.Builder(this).setTitle(itemName(key)).setMessage("1 – $max").setView(edit)
+                    .setNegativeButton(tr("إلغاء","Cancel"),null).setPositiveButton(tr("معاينة","Preview")){_,_->
+                        val n=edit.text.toString().toIntOrNull()
+                        if(n!=null&&n in 1..max){
+                            val order=JSONObject().put("jobId",j.getString("id")).put("endsAtMs",j.getLong("endsAtMs")).put("items",JSONObject().put(key,n))
+                            quote(action("SPEEDUP_WORK_PLAN","orders" to org.json.JSONArray().put(order)),workDeskTitle(j)){showWorkDesk()}
+                        }else{Toast.makeText(this,tr("عدد غير صالح","Invalid quantity"),Toast.LENGTH_SHORT).show();showWorkDesk()}
+                    })
+            }
+        }
+        royalChoices(tr("اختيار أدوات التسريع","Choose speedups"),entries,R.drawable.btt_art_speed,backTo={showWorkDesk()})
+    }
+    private fun showWorkDesk(history:Boolean=false) {
+        val d=snapshot?.derived?.optJSONObject("workOrders")?:return
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val heading=councilCard(panel,R.drawable.btt_art_operations,tr("إدارة الأعمال","Work desk"),tr("الطوابير والحجوزات","Queues & reservations"))
+        councilButton(heading,tr("تحديث البيانات","Refresh data")){refresh{showWorkDesk(history)}}
+        if(history){
+            val records=councilArray(d,"history")
+            if(records.isEmpty())panel.addView(storeLabel(tr("لا توجد إيصالات جديدة بعد","No new receipts yet")))
+            for(j in records){
+                val done=j.getString("status")=="COMPLETE"
+                val c=councilCard(panel,operationArt(j.getString("kind"),j.getString("target")),workDeskTitle(j),if(done)tr("مكتمل","Completed") else tr("ملغى","Cancelled"))
+                c.addView(storeLabel(OccasionPresentation.date(j.getLong("atMs"))+" • "+tr("الكمية","Amount")+" "+j.getLong("amount")))
+                val units=workDeskUnits(j.optJSONObject("units"))
+                if(units.isNotEmpty())c.addView(storeLabel(units))
+                c.addView(storeLabel(tr("التكلفة الأصلية","Original cost")+" • "+workDeskResources(j.getJSONObject("cost"))))
+                if(!done)c.addView(storeLabel(tr("المسترد","Refund")+" • "+workDeskResources(j.getJSONObject("refund"))))
+            }
+        }else{
+            val shared=d.optJSONObject("shared")
+            if(shared!=null){
+                val c=councilCard(panel,R.drawable.btt_art_speed,tr("التسريع المشترك","Shared speedup plan"),tr("دون تجاوز المواعيد في الاقتراح","Suggested without overshooting deadlines"))
+                c.addView(storeLabel(tr("الوقت الإجمالي المختصر","Total time saved")+" • "+timer(shared.getLong("effectiveMs"))))
+                councilButton(c,tr("معاينة التسريع المشترك","Preview shared speedup")){quote(action("SPEEDUP_WORK_PLAN","orders" to shared.getJSONArray("orders")),tr("تسريع الطوابير","Speed up queues")){showWorkDesk()}}
+            }
+            for(f in councilArray(d,"horizons")){
+                val c=councilCard(panel,R.drawable.btt_art_camp,tr("توقع اكتمال الأعمال","Projected completions"),tr("خلال ساعات","Hours ahead")+" "+f.getInt("hours"))
+                c.addView(storeLabel(tr("تدريب","Training")+" "+f.getLong("trained")+" • "+tr("ترقية","Promotion")+" "+f.getLong("promoted")+" • "+tr("علاج","Healing")+" "+f.getLong("healed")))
+            }
+            val rows=councilArray(d,"rows")
+            for(j in rows){
+                val c=councilCard(panel,operationArt(j.getString("kind"),j.getString("target")),workDeskTitle(j),tr("متبقٍ عند التحديث","Remaining at refresh")+" "+timer(j.getLong("remainingMs")))
+                c.addView(storeLabel(tr("الكمية","Amount")+" "+j.getLong("amount")))
+                val units=workDeskUnits(j.optJSONObject("units"));if(units.isNotEmpty())c.addView(storeLabel(units))
+                for(key in listOf("noWaste","finish")){
+                    val plan=j.optJSONObject(key)?:continue
+                    if(key=="finish" && j.optJSONObject("noWaste")?.optInt("completed")==1)continue
+                    val name=if(key=="finish")tr("معاينة الإتمام","Preview completion") else tr("تسريع دون هدر","Speed up without waste")
+                    councilButton(c,name+" • "+timer(plan.getLong("effectiveMs"))){quote(action("SPEEDUP_WORK_PLAN","orders" to plan.getJSONArray("orders")),workDeskTitle(j)){showWorkDesk()}}
+                }
+                if(availableSpeedups(j).isNotEmpty())councilButton(c,tr("اختيار عدد التسريعات","Choose speedup quantity")){showWorkManual(j)}
+                val refund=j.optJSONObject("refundable")
+                if(refund!=null)councilButton(c,tr("معاينة الإلغاء","Preview cancellation")){quote(action("CANCEL_JOB","jobId" to j.getString("id")),workDeskTitle(j)){showWorkDesk()}}
+            }
+            val cancellable=rows.filter{it.optJSONObject("refundable")!=null}.take(16)
+            if(cancellable.size>1)councilButton(panel,tr("اختيار أعمال للإلغاء","Select work to cancel")){
+                val checks=BooleanArray(cancellable.size)
+                dialog(AlertDialog.Builder(this).setTitle(tr("اختر الأعمال فقط","Select work orders")).setMultiChoiceItems(cancellable.map{workDeskTitle(it)}.toTypedArray(),checks){_,i,on->checks[i]=on}
+                    .setNegativeButton(tr("رجوع","Back"),null).setPositiveButton(tr("معاينة","Preview")){_,_->
+                        val selected=org.json.JSONArray()
+                        for(i in cancellable.indices)if(checks[i]){val j=cancellable[i];selected.put(JSONObject().put("jobId",j.getString("id")).put("endsAtMs",j.getLong("endsAtMs")))}
+                        if(selected.length()>0)quote(action("CANCEL_WORK_PLAN","orders" to selected),tr("إلغاء الأعمال المحددة","Cancel selected work")){showWorkDesk()}
+                    })
+            }
+        }
+        royalChoices(tr("ديوان الطوابير","Work desk"),emptyList(),customContent=panel,topContent=royalTabs(listOf(tr("الأعمال","Work"),tr("الإيصالات","Receipts")),if(history)1 else 0){showWorkDesk(it==1)},backTo={showOperations()})
     }
     private fun showOperationDetail(j:JSONObject,label:String){
         val kind=j.optString("kind");val id=j.optString("id");val options=availableSpeedups(j)
@@ -2285,6 +2371,17 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 lines.add(tr("المدة: ", "Duration: ") + timer(j.getLong("endsAtMs") - j.getLong("startsAtMs")))
                 j.optJSONObject("treatment")?.let{ u->for(k in u.keys())lines.add(troopName(k.substringBefore(':'))+" T"+k.substringAfter(':')+" × "+u.optLong(k))}
             }
+            if(a.optString("type")=="SPEEDUP_WORK_PLAN"){
+                val plan=q.optJSONObject("workPlan")?:run{stale=true;status();return@work}
+                for(r in councilArray(plan,"rows")){
+                    lines.add(workDeskTitle(r)+" • "+tr("الوقت المختصر","Time saved")+" "+timer(r.getLong("effectiveMs")))
+                    lines.add(tr("الموعد الجديد","New deadline")+" "+OccasionPresentation.date(r.getLong("newEndsAtMs"))+" • "+tr("وقت غير مستخدم","Unused time")+" "+timer(r.getLong("wastedMs")))
+                }
+            }
+            for(r in councilArray(q,"cancelledWork")){
+                lines.add(workDeskTitle(r)+" × "+r.getLong("amount")+" • "+tr("المسترد","Refund")+" "+workDeskResources(r.getJSONObject("refund")))
+                val units=workDeskUnits(r.optJSONObject("units"));if(units.isNotEmpty())lines.add(units)
+            }
             if(a.optString("type")=="START_MODERNIZATION"){
                 val plan=q.optJSONObject("personnelPlan")
                 if(plan==null){stale=true;status();return@work}
@@ -2607,6 +2704,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val snap=snapshot?:return
         val m=snap.derived.optJSONObject("modernization")?:return
         val entries=mutableListOf<Pair<String,()->Unit>>()
+        entries.add(tr("إدارة الطوابير والتسريعات","Queue & speedup desk") to {showWorkDesk()})
         val ready=m.getJSONObject("readiness")
         if(ready.getLong("totalWork")>0)entries.add((tr("خطة الجاهزية المتكاملة","Combined readiness plan")+"\n"+tr("علاج","Heal")+" "+ready.getLong("treatCount")+" • "+tr("ترقية","Promote")+" "+ready.getLong("promoteCount")+" • "+tr("تدريب","Train")+" "+ready.getLong("trainCount")) to {
             quote(action("START_MODERNIZATION","groups" to ready.getJSONObject("groups"),"training" to ready.getJSONObject("training"),"treatment" to ready.getJSONObject("treatment")),tr("خطة الجاهزية","Readiness plan")){showModernization()}
