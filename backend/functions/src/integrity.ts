@@ -1,3 +1,4 @@
+import {checkModernizationJob} from './modernization';
 import {checkTreatmentJob} from './hospital';
 import {checkStandingGarrison} from './garrison';
 import {checkDoctrineState} from './combatDoctrine';
@@ -81,15 +82,16 @@ export function assertPlayerIntegrity(s:State):State {
  }
  requireField(Array.isArray(s.jobs)&&Array.isArray(s.completionLog),'jobs');
  const ids=new Set<string>();
- for(const j of s.jobs){requireField(map(j)&&typeof j.id==='string'&&j.id.length>0&&!ids.has(j.id)&&kinds.has(j.kind)&&typeof j.target==='string'&&j.target.length>0&&integer(j.amount,1)&&integer(j.startsAtMs)&&integer(j.endsAtMs,j.startsAtMs),'job');ids.add(j.id);amounts(j.cost,limit,'job.cost');if(['TRAIN','PROMOTE','HEAL'].includes(j.kind))requireField(troopKey(j.target),'job.troop');if(j.kind==='PROMOTE')requireField(typeof j.source==='string'&&troopKey(j.source),'job.source');}
+ for(const j of s.jobs){requireField(map(j)&&typeof j.id==='string'&&j.id.length>0&&!ids.has(j.id)&&kinds.has(j.kind)&&typeof j.target==='string'&&j.target.length>0&&integer(j.amount,1)&&integer(j.startsAtMs)&&integer(j.endsAtMs,j.startsAtMs),'job');ids.add(j.id);amounts(j.cost,limit,'job.cost');if(['TRAIN','PROMOTE','HEAL'].includes(j.kind))requireField(troopKey(j.target),'job.troop');if(j.kind==='PROMOTE'&&!Object.hasOwn(j,'promotionSources'))requireField(typeof j.source==='string'&&troopKey(j.source),'job.source');}
  const militaryQueues=new Set<string>();
  for(const j of s.jobs){
   try{checkTreatmentJob(s,j);}catch{throw new IntegrityError('hospital.treatment');}
+  try{checkModernizationJob(s,j);}catch{throw new IntegrityError('military.promotion.manifest');}
   if(j.kind==='HEAL_GROUP'){requireField(!militaryQueues.has('HEAL'),'military.queue');militaryQueues.add('HEAL');}
   else if(j.kind==='TRAIN'||j.kind==='PROMOTE'||j.kind==='HEAL'){
    requireField(integer(j.amount,1,10000),'military.job.amount');
    const [type,tier]=j.target.split(':');
-   if(j.kind==='PROMOTE'){
+   if(j.kind==='PROMOTE'&&!Object.hasOwn(j,'promotionSources')){
     const [from,level]=j.source!.split(':');
     requireField(type===from&&Number(level)<Number(tier)&&type!=='SIEGE','military.promotion.source');
    }

@@ -1,3 +1,4 @@
+import {promotionSources} from './modernization';
 import {characterCommandView} from './characterCommand';
 import {corpsCommandView} from './corpsCommand';
 import {protectionView} from './warLoot';
@@ -40,7 +41,7 @@ export function militaryView(s:State,now:number){
   for(const j of s.jobs){
    if(j.kind==='TRAIN'&&j.target===key)counts.training+=j.amount;
    if(j.kind==='HEAL'&&j.target===key)counts.healing+=j.amount;if(j.kind==='HEAL_GROUP')counts.healing+=j.treatment?.[key]??0;
-   if(j.kind==='PROMOTE'&&j.source===key)counts.promoting+=j.amount;
+   if(j.kind==='PROMOTE')counts.promoting+=promotionSources(j)[key]??0;
   }
   for(const journey of journeys)counts.away+=journey.units[key]??0;
   for(const field of Object.keys(counts) as (keyof Ledger)[])totals[field]+=counts[field];
