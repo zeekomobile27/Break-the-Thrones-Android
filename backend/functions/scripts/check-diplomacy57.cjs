@@ -1,3 +1,4 @@
+const {journaled}=require('./journal-test-helpers102.cjs');
 // Test the production callable code with bounded, transactional in-memory document and query reads.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),Module=require('node:module'),ts=require('typescript'),{randomUUID}=require('node:crypto');
 const w=require('../lib/world'),{sectorQuery,sectorBounds,sectorPage,checkCell,SECTOR_PAGE_SIZE}=require('../lib/worldSector');
@@ -66,7 +67,7 @@ const status=uid=>call(uid,'getKingdoms');
  assert.equal((await selected('holder','AAA')).pact.phase,'OFFER');
  assert.equal((await market('alpha','BBB')).marketAvailable,false);
  assert.equal((await get('alpha')).challengeOptions[0].eligible,true);
- await action('holder','ACCEPT','AAA',1);
+ await journaled(call,'holder','diplomacyAction',req('ACCEPT','AAA',1),docs);
  assert.equal((await board('alpha')).counts.active,1);
  assert.equal((await selected('alpha','BBB')).pact.protection,true);
  assert.equal((await selected('holder','AAA')).pact.trade,false);

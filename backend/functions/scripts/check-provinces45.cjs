@@ -1,3 +1,4 @@
+const {journaled}=require('./journal-test-helpers102.cjs');
 // Test the production callable code with bounded, transactional in-memory document and query reads.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),Module=require('node:module'),ts=require('typescript'),{randomUUID}=require('node:crypto');
 const w=require('../lib/world'),{sectorQuery,sectorBounds,sectorPage,checkCell,SECTOR_PAGE_SIZE}=require('../lib/worldSector');
@@ -103,7 +104,7 @@ const entry=(s,work,tier)=>s.province.entries[work+':'+tier];
  const claim=make(await board('p1'),'CLAIM',claimReq.operationId);
  const rr=await Promise.all([call('p1','provinceAction',claim),call('p1','provinceAction',claim)]);
  assert.equal(rr.filter(z=>z.replayed).length,1);assert.equal(rr[0].derived.sharedRealm.personalPoints,oldPoints+100);assert.equal(rr[0].province.revision,2);
- await call(winner,'provinceAction',make(await board(winner),'CLAIM'));
+ await journaled(call,winner,'provinceAction',make(await board(winner),'CLAIM'),docs);
  await assert.rejects(call(loser,'provinceAction',make(await board(loser),'CLAIM')),err('PROVINCE_REWARD_UNAVAILABLE','failed-precondition'));
  await assert.rejects(game('p1',await call('p1','syncState'),{type:'PLEDGE_LOCAL_PROVINCE',work:'ROADS_V1',tier:2}),err('PROVINCE_LOCAL_ONLY','invalid-argument'));
  const outsider=await board(loser);assert(!JSON.stringify(outsider).includes('p1'));assert(!JSON.stringify(outsider).includes('p2'));

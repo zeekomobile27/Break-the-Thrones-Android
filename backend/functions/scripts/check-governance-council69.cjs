@@ -1,3 +1,4 @@
+const {journaled}=require('./journal-test-helpers102.cjs');
 // Tests the actual bundled WebView callable transport, not a hand-written replica of its API.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),crypto=require('node:crypto');
 const bundle=fs.readFileSync(path.join(__dirname,'../../../app/src/debug/assets/btt/council.js'),'utf8');
@@ -34,17 +35,17 @@ const err=reason=>e=>e.message===reason;
 (async()=>{
  clock=Date.parse('2026-12-19T15:00:00Z');const end=clock+4*3600000;
  for(const u of ['A','B','C','E'])await sync(u);
- await command('A','CREATE','ROY',0,'OPEN');await command('B','JOIN','ROY',1);
+ await journaled(call,'A','allianceAction',{operationId:crypto.randomUUID(),command:{type:'CREATE',tag:'ROY',revision:0,mode:'OPEN',target:null}},records);await command('B','JOIN','ROY',1);
  const weekId=(await call('A','getPalace')).palace.weekId;
  for(const u of ['A','B']){
-  await call(u,'palaceAction',{type:'JOIN',weekId});await game(u,{type:'RESEARCH',branch:'ECONOMY'});
+  await journaled(call,u,'palaceAction',{type:'JOIN',weekId},records);await game(u,{type:'RESEARCH',branch:'ECONOMY'});
  }
  clock=end;await sync('E');boot();
  const court=slot=>call(slot,'getRoyalCourt');
  let v=await court('A');assert.equal(v.term.tag,'ROY');assert(v.canCrown);
  const b=(await call('B','getAlliance',{tag:null})).selfId;
  const cmd=(type,revision,target=null,value=null)=>({operationId:crypto.randomUUID(),command:{type,weekId,revision,target,value}});
- await call('A','royalCourtAction',cmd('CROWN',0,b));v=await court('B');assert(v.isKing);assert(v.patronageOptions.some(x=>x.policy==='SCHOLARSHIP'));
+ await journaled(call,'A','royalCourtAction',cmd('CROWN',0,b),records);v=await court('B');assert(v.isKing);assert(v.patronageOptions.some(x=>x.policy==='SCHOLARSHIP'));
  await call('B','royalCourtAction',cmd('SPONSOR',1,null,'SCHOLARSHIP'));boot();
  const event=(await court('C')).patronage.window,eventId=require('../lib/occasions').windowId(event);
  assert((await call('C','getRoyalEvents')).windows.some(x=>x.id===eventId));

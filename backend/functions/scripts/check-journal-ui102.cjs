@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'../../..'),read=n=>fs.readFileSync(path.join(root,n),'utf8'),base='app/src/debug/java/com/zeekoltd/breakthethrones/';
+const client=read(base+'BackendDemoClient.kt'),gateway=read(base+'EmulatorStrategyGateway.kt'),ui=read(base+'SharedAllianceActivity.kt'),stage=read(base+'StageCallableTransport.kt'),server=read('backend/functions/src/index.ts');
+const queued=client.match(/private val queuedNames = setOf\(([^\n]+)\)/)[1].match(/"[^"]+"/g).map(s=>JSON.parse(s)).sort();
+assert.deepEqual(queued,[...require('../lib/operationJournal').JOURNALED_METHODS].sort());
+assert(client.indexOf('persist(Queued(name, enveloped.toString()))')<client.indexOf('return submitPending(checkFirst = false)'));
+assert(client.includes('checkPendingReceipt(q)?.let { return it }')&&client.includes('validateReceipt(q, response.getJSONObject("journalReceipt"))'));
+assert(client.indexOf('accept(response)',client.indexOf('private fun recoverAccepted()'))<client.indexOf('persist(null)',client.indexOf('private fun recoverAccepted()')));
+assert(client.includes('journalStatus(q, close = true)')&&client.includes('PendingOperationPolicy.legacyCanDiscard'));
+for(const name of ['getPendingOperation','closePendingOperation'])assert(client.includes('"'+name+'"')&&server.includes("playerCall('"+name+"'"));
+assert(gateway.includes('demo.pendingStatus()')&&gateway.includes('demo.closePending()'));
+assert(ui.includes('pendingControls(screen)')&&ui.includes('inspectPending(true)')&&ui.includes('"NOT_FOUND" -> dialog.setPositiveButton'));
+assert(stage.includes('c.optInt("operationJournalVersion") != 1')&&server.includes('operationJournalVersion:1'));
+assert(read('.github/workflows/android-offline-preview.yml').includes('--tests "*PendingOperationPolicyTest"'));
+console.log('PASS 102 Android static integration: 13 matching routes, save-before-send, exact receipt validation, recover-before-clear, bilingual fenced close, stage handshake and unit-test workflow');

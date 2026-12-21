@@ -1,3 +1,4 @@
+const {journaled}=require('./journal-test-helpers102.cjs');
 // Runs the actual callable handlers with an isolated transactional in-memory adapter.
 // This is not a substitute for Firestore emulator integration or SDK type checking.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),Module=require('node:module'),ts=require('typescript'),{randomUUID}=require('node:crypto');
@@ -25,15 +26,15 @@ const api=m.exports;Object.assign(process.env,{FUNCTIONS_EMULATOR:'true',FIRESTO
  await assert.rejects(call('d','getAllianceDashboard',{tag:'BTT'}),err('INVALID_FIELDS'));
  console.log('PASS dashboard: consistent membership, private admission journal, replay and no outsider access');
  const donation={tag:'BTT',project:'GRANARY',stage:1,resource:'wheat',amount:1000,expectedRevision:member.playerRevision};
- await call('b','donateAllianceProject',{operationId:randomUUID(),donation});
+ await journaled(call,'b','donateAllianceProject',{operationId:randomUUID(),donation},docs);
  const bfund=await get('b'),afund=await get('a');
  assert.equal(bfund.balance.wheat,member.balance.wheat-1000);assert.equal(bfund.cooperation.personalTotal.wheat,1000);assert.equal(afund.cooperation.personalTotal.wheat,0);
  assert.equal(afund.cooperation.projects[0].funded.wheat,1000);assert.equal(bfund.cooperation.revision,afund.cooperation.revision);
  console.log('PASS dashboard: shared project funding, revision, private contribution and exact balance');
  const a=await call('a','syncState'),started=await game('a',a,{type:'UPGRADE_BUILDING',building:'CASTLE'}),job=started.state.jobs[0];
- assert.equal((await get('a')).ownJobs[0].canRequest,true);await call('a','requestAllianceHelp',{jobId:job.id});
+ assert.equal((await get('a')).ownJobs[0].canRequest,true);await journaled(call,'a','requestAllianceHelp',{jobId:job.id},docs);
  assert.equal((await get('a')).ownJobs[0].canRequest,false);const board=await get('b');assert.equal(board.requests[0].jobId,job.id);assert(board.requests[0].canHelp);
- await call('b','giveAllianceHelp',{ownerId:a0.selfId,jobId:job.id});assert(!(await get('b')).requests[0].canHelp);
+ await journaled(call,'b','giveAllianceHelp',{ownerId:a0.selfId,jobId:job.id},docs);assert(!(await get('b')).requests[0].canHelp);
  const before=structuredClone([...docs]);await get('a');await get('b');assert.deepEqual([...docs],before);
  console.log('PASS dashboard: actual jobs, ticket status, bounded help and read-only snapshot');
  const {checkGuild,transition,allianceHistory,HISTORY_LIMIT}=require('../lib/alliance');

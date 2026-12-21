@@ -1,3 +1,4 @@
+const {journaled}=require('./journal-test-helpers102.cjs');
 // Tests the actual bundled WebView callable transport, not a hand-written replica of its API.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),crypto=require('node:crypto');
 const bundle=fs.readFileSync(path.join(__dirname,'../../../app/src/debug/assets/btt/council.js'),'utf8');
@@ -40,13 +41,13 @@ const err=reason=>e=>e.message===reason;
  assert(general&&personal);assert(!b.available.some(x=>x.id===personal.id));
  let snap=records.get('demoPlayers/practice-council-A'),oldGold=snap.resources.gold;
  const req={campaignId:personal.id,expectedRevision:snap.revision};
- const receipt=await call('A','claimCompensation',req);assert(!receipt.replayed);boot();
+ const receipt=await journaled(call,'A','claimCompensation',req,records);assert(!receipt.replayed);boot();
  assert.equal((await call('A','claimCompensation',req)).replayed,true);
  assert.equal(records.get('demoPlayers/practice-council-A').resources.gold,oldGold+personal.reward.resources.gold);
  assert.equal((await call('A','getCompensations')).history.length,1);
  await assert.rejects(call('B','claimCompensation',{campaignId:personal.id,expectedRevision:records.get('demoPlayers/practice-council-B').revision}),err('COMPENSATION_NOT_AVAILABLE'));
  const mail=await call('A','getRoyalDispatches'),m=mail.messages.find(x=>x.category==='COMPENSATION');assert(m);
- await call('A','royalDispatchAction',{id:m.id,status:'ARCHIVED',revision:mail.revision});boot();
+ await journaled(call,'A','royalDispatchAction',{id:m.id,status:'ARCHIVED',revision:mail.revision},records);boot();
  assert.equal((await call('A','getRoyalDispatches')).archived,1);
  assert.equal((await call('B','getRoyalDispatches')).retained,0);
  const forged=await send('A','createCompensationDraft',{id:'invalid-campaign-71'});

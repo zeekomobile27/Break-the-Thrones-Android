@@ -26,7 +26,7 @@ const err=(reason,code)=>e=>e.message===reason&&(!code||e.code===code);
 function env(values){for(const k of ['BTT_STAGE_ENABLED','BTT_STAGE_PROJECT','GCLOUD_PROJECT','GOOGLE_CLOUD_PROJECT','BTT_STAGE_UIDS','FIREBASE_CONFIG','FUNCTIONS_EMULATOR','FIRESTORE_EMULATOR_HOST','FIREBASE_AUTH_EMULATOR_HOST','DATASTORE_EMULATOR_HOST'])delete process.env[k];Object.assign(process.env,values);}
 (async()=>{
  env({}); await assert.rejects(invoke('getCatalog'),err('DEMO_ONLY','failed-precondition'));
- for(const name of ['getRecoveryStatus','recoverDeadlines'])await assert.rejects(invoke(name),err('DEMO_ONLY','failed-precondition'));
+ for(const name of ['getRecoveryStatus','recoverDeadlines','getPendingOperation','closePendingOperation'])await assert.rejects(invoke(name),err('DEMO_ONLY','failed-precondition'));
  env({FUNCTIONS_EMULATOR:'true',GCLOUD_PROJECT:'demo-break-the-thrones',FIRESTORE_EMULATOR_HOST:'isolated',FIREBASE_AUTH_EMULATOR_HOST:'isolated'});
  assert.equal((await invoke('getSessionContract',{uid:'practice-council-A'})).environment,'DEMO');
  for(const patch of [{GCLOUD_PROJECT:'btt-production'},{GOOGLE_CLOUD_PROJECT:'production'},{FIREBASE_CONFIG:'{"projectId":"other"}'},{FIREBASE_CONFIG:'bad'},{BTT_STAGE_PROJECT:'demo-break-the-thrones'},{FUNCTIONS_EMULATOR:'true'},{FIRESTORE_EMULATOR_HOST:'x'},{FIREBASE_AUTH_EMULATOR_HOST:'x'},{DATASTORE_EMULATOR_HOST:'x'},{BTT_STAGE_UIDS:'[]'},{BTT_STAGE_UIDS:'["x","x"]'},{BTT_STAGE_UIDS:'["internal-worker"]'},{BTT_STAGE_UIDS:'["a/b"]'}]){
@@ -38,7 +38,7 @@ function env(values){for(const k of ['BTT_STAGE_ENABLED','BTT_STAGE_PROJECT','GC
   await assert.rejects(invoke('syncState',identity),err('STAGE_FORBIDDEN','permission-denied'));
  }
  assert.equal(docs.size,0);
- const session=await invoke('getSessionContract');assert.deepEqual(session,{environment:'STAGE',project,uid:u,protocolVersion:1,ruleset:'gdd-0.2-strategy-demo',serverTimeMs:clock});
+ const session=await invoke('getSessionContract');assert.deepEqual(session,{environment:'STAGE',project,uid:u,protocolVersion:1,operationJournalVersion:1,ruleset:'gdd-0.2-strategy-demo',serverTimeMs:clock});
  assert.equal((await invoke('getSessionContract',auth(v,{firebase:{sign_in_provider:'google.com'}}))).uid,v);
  console.log('PASS 74 stage closed-by-default, explicit isolated project, verified allowlist/claim/token identity, no emulator credential mixing, protocol handshake');
  let p=await invoke('syncState'),b=await invoke('syncState',auth(v));
@@ -65,6 +65,17 @@ function env(values){for(const k of ['BTT_STAGE_ENABLED','BTT_STAGE_PROJECT','GC
  assert.deepEqual(docs.get('demoPlayers/'+u),held);
  console.log('PASS 101 isolated stage recovery: approved account only, no cross-account repair, no player mutation and production guard');
  console.log('PASS 74 real handlers with staged identities: separate players, server quote/transaction, receipt replay, stale revision and injected identity rejected');
+ const journal={requestId:randomUUID()},lookup={method:'joinWorld',request:journal};
+ assert.equal((await invoke('joinWorld',auth(),journal)).journalReceipt.status,'ACCEPTED');
+ assert.equal((await invoke('getPendingOperation',auth(),lookup)).status,'ACCEPTED');
+ assert.equal((await invoke('getPendingOperation',auth(v),lookup)).status,'NOT_FOUND');
+ await assert.rejects(invoke('closePendingOperation',auth('Unapproved'),lookup),err('STAGE_FORBIDDEN','permission-denied'));
+ assert.equal((await invoke('closePendingOperation',auth(),lookup)).status,'ACCEPTED');
+ const closed={requestId:randomUUID()},fence={method:'joinWorld',request:closed};
+ assert.equal((await invoke('closePendingOperation',auth(v),fence)).status,'CLOSED');
+ await assert.rejects(invoke('joinWorld',auth(v),closed),err('JOURNAL_CLOSED'));
+ console.log('PASS 102 isolated stage journal: authenticated receipt, cross-account isolation, denied unapproved close, and fenced late execution');
+
  // Stage clients cannot bypass real return by invoking old launch commands.
  const staged=await invoke('syncState'),stateBefore=clone(docs.get('demoPlayers/'+u));
  for(const type of ['START_WILD','START_WILD_AUTO']){

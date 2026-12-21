@@ -1,3 +1,4 @@
+const {journaled}=require('./journal-test-helpers102.cjs');
 // Test the production callable code with bounded, transactional in-memory document and query reads.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),Module=require('node:module'),ts=require('typescript'),{randomUUID}=require('node:crypto');
 const w=require('../lib/world'),{sectorQuery,sectorBounds,sectorPage,checkCell,SECTOR_PAGE_SIZE}=require('../lib/worldSector');
@@ -104,7 +105,7 @@ const cmdEnroll=(b,route)=>({type:'ENROLL',tag:b.membership,week:b.week,route});
  await assert.rejects(charter('b',bb,{type:'REPORT',week}),err('CHARTER_MEMBERSHIP_CHANGED'));
  await charter('b',bb,cmdOpen(bb,route));bb=await board('b');await assert.rejects(charter('b',bb,cmdEnroll(bb,route)),err('CHARTER_ALREADY_ENROLLED'));
  const claim={operationId:randomUUID(),expectedRevision:bb.playerRevision,command:{type:'CLAIM',week,tier:1}};
- const oldGold=(await call('b','syncState')).state.resources.gold;const out=await call('b','allianceCharterAction',claim);assert.equal(out.state.resources.gold,oldGold+X.ALLIANCE_CHARTERS[0].stages[0].reward.resources.gold);
+ const oldGold=(await call('b','syncState')).state.resources.gold;const out=await journaled(call,'b','allianceCharterAction',claim,docs);assert.equal(out.state.resources.gold,oldGold+X.ALLIANCE_CHARTERS[0].stages[0].reward.resources.gold);
  assert((await call('b','allianceCharterAction',claim)).replayed);bb=await board('b');assert.equal(bb.history[0].stages[0].claimed,true);assert.equal(bb.honors.claims,1);await assert.rejects(charter('b',bb,{type:'CLAIM',week,tier:1}),err('CHARTER_REWARD_UNAVAILABLE'));
  await assert.rejects(charter('outsider',await board('outsider'),{type:'CLAIM',week,tier:1}),err('CHARTER_NOT_ENROLLED'));
  console.log('PASS alliance charter API: cross-alliance enrollment denied, former member reward preserved, payout replay safe, outsider privacy');

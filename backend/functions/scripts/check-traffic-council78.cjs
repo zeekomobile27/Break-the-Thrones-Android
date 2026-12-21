@@ -47,6 +47,15 @@ const err=reason=>e=>e.message===reason;
  assert.equal((await call('A','recoverDeadlines')).documentsChanged,1);assert.deepEqual(records.get(path),original);assert.equal(JSON.stringify(raw('A')),stateBefore);
  boot();assert.equal((await call('A','recoverDeadlines')).documentsChanged,0);
  console.log('PASS 101 actual council VM queue repair and restart, no mutation of saved game state');
+ const journalRequest={requestId:crypto.randomUUID()},lookup={method:'joinWorld',request:journalRequest};
+ const journal=await call('A','joinWorld',journalRequest);assert.equal(journal.journalReceipt.status,'ACCEPTED');
+ const journalSaved=snapshot();boot();assert.equal((await call('A','getPendingOperation',lookup)).status,'ACCEPTED');
+ await assert.rejects(call('A','joinWorld',journalRequest),err('JOURNAL_ALREADY_ACCEPTED'));assert.equal(snapshot(),journalSaved);
+ const closed={requestId:crypto.randomUUID()},closeLookup={method:'joinWorld',request:closed};
+ assert.equal((await call('A','closePendingOperation',closeLookup)).status,'CLOSED');boot();
+ await assert.rejects(call('A','joinWorld',closed),err('JOURNAL_CLOSED'));
+ console.log('PASS 102 actual bundled council: accepted and closed receipts persist across VM restart with no duplicate gameplay writes');
+
  const traffic=()=>call('C','getSectorTraffic',{cx:15,cy:16});
  const v=await traffic();assert.equal(v.sightings.length,1);assert.equal(v.sightings[0].kind,'CITY');
  assert.equal((await call('B','getSectorTraffic',{cx:15,cy:16})).sightings.length,0);
