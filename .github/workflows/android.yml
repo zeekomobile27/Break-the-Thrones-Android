@@ -92,6 +92,8 @@ jobs:
         run: ./gradlew --no-daemon clean assembleRelease bundleRelease
       - name: Verify signed APK and package
         id: apk_signature
+        env:
+          BTT_PRODUCTION_CERT_SHA256: ${{ vars.BTT_PRODUCTION_CERT_SHA256 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -100,6 +102,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
           BADGING=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")
           grep -q "^package: name='com.zeekoltd.breakthethrones'" <<< "$BADGING"
+          bash backend/scripts/verify-apk-update.sh "$APK" com.zeekoltd.breakthethrones 95 "${BTT_PRODUCTION_CERT_SHA256:-}" "$RUNNER_TEMP/btt-production-update-identity.txt"
           echo "APK signature and package: PASS"
           echo "result=PASS" >> "$GITHUB_OUTPUT"
       - name: Verify APK zip alignment (16 KB)
@@ -201,6 +204,7 @@ jobs:
           cp "$RUNNER_TEMP/btt-elf-alignment.log" "$DEST/elf-alignment.log"
           cp "$RUNNER_TEMP/btt-zipalign.log" "$DEST/zipalign.log"
           cp "$RUNNER_TEMP/btt-aab-signature.log" "$DEST/aab-signature.log"
+          cp "$RUNNER_TEMP/btt-production-update-identity.txt" "$DEST/update-identity.txt"
       - name: Upload production APK
         uses: actions/upload-artifact@v4
         with:
@@ -213,6 +217,12 @@ jobs:
           name: Break-the-Thrones-AAB
           if-no-files-found: error
           path: ${{ runner.temp }}/btt-production/app-release.aab
+      - name: Upload public APK update identity
+        uses: actions/upload-artifact@v4
+        with:
+          name: BTT-Production-Update-Identity
+          path: ${{ runner.temp }}/btt-production/update-identity.txt
+          if-no-files-found: error
       - name: Report R8 metrics from signed AAB
         id: r8_metrics
         continue-on-error: true

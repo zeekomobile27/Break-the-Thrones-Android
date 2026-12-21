@@ -18,6 +18,14 @@ jobs:
           cache: gradle
       - name: Kotlin keyword preflight
         run: python3 backend/scripts/check-kotlin-keyword-spacing.py
+      - name: Prepare stable owner preview signing key
+        env:
+          BTT_PREVIEW_KEYSTORE_BASE64: ${{ secrets.BTT_PREVIEW_KEYSTORE_BASE64 }}
+          BTT_PREVIEW_KEYSTORE_PASSWORD: ${{ secrets.BTT_PREVIEW_KEYSTORE_PASSWORD }}
+          BTT_PREVIEW_KEY_ALIAS: ${{ secrets.BTT_PREVIEW_KEY_ALIAS }}
+          BTT_PREVIEW_KEY_PASSWORD: ${{ secrets.BTT_PREVIEW_KEY_PASSWORD }}
+          BTT_PREVIEW_CERT_SHA256: ${{ vars.BTT_PREVIEW_CERT_SHA256 }}
+        run: bash backend/scripts/prepare-preview-signing.sh
       - name: Prepare Android SDK
         shell: bash
         run: |
@@ -27,7 +35,14 @@ jobs:
           "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --install 'platforms;android-37.0' 'platform-tools' 'build-tools;36.0.0' < <(yes 2>/dev/null)
           chmod +x gradlew
       - name: Build preview and instrumentation
-        run: ./gradlew --no-daemon -PbttOfflinePreview=true :app:assembleDebug :app:assembleDebugAndroidTest
+        env:
+          BTT_PREVIEW_KEYSTORE_PASSWORD: ${{ secrets.BTT_PREVIEW_KEYSTORE_PASSWORD }}
+          BTT_PREVIEW_KEY_ALIAS: ${{ secrets.BTT_PREVIEW_KEY_ALIAS }}
+          BTT_PREVIEW_KEY_PASSWORD: ${{ secrets.BTT_PREVIEW_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon -PbttOfflinePreview=true -PbttStablePreviewSigning=true :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify update identity
+        id: preview_identity
+        run: bash backend/scripts/verify-apk-update.sh app/build/outputs/apk/debug/app-debug.apk com.zeekoltd.breakthethrones.preview 95 "$BTT_EXPECTED_PREVIEW_CERT" app/build/outputs/apk/debug/update-identity.txt
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -42,11 +57,15 @@ jobs:
           disable-animations: true
           script: bash backend/scripts/android-practice-smoke.sh
       - name: Upload preview APK and report
-        if: always()
+        if: ${{ always() && steps.preview_identity.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: BTT-Offline-Shared-Kingdom
           path: |
-            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/update-identity.txt
             backend/android-practice-report.txt
           if-no-files-found: warn
+      - name: Remove signing key from runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/btt-preview-signing.keystore"
