@@ -33,4 +33,13 @@ class FormationPlanDraftTest {
         assertFalse(draft.check(1,mapOf("INFANTRY:2" to "1")).valid)
         assertFalse(draft.check(3,mapOf(inf to "50")).valid)
     }
+    @Test fun canonicalPayloadOmitsZeroAndRejectsEveryInvalidDraft(){
+        assertEquals(mapOf(inf to 125,arch to 75),draft.unitsForSave(1,mapOf(inf to " 125 ",cav to "0",arch to "75")))
+        assertEquals(emptyMap<String,Int>(),draft.unitsForSave(0,mapOf(inf to "0")))
+        assertNull(draft.unitsForSave(3,mapOf(inf to "125")))
+        assertNull(draft.unitsForSave(1,mapOf(inf to "151")))
+        assertNull(draft.unitsForSave(1,mapOf(inf to "125",arch to "80")))
+        assertNull(draft.unitsForSave(1,mapOf(inf to "1.5")))
+    }
+
 }
