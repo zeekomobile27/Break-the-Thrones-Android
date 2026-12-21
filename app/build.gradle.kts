@@ -43,6 +43,23 @@ val releaseStorePath = System.getenv("BTT_KEYSTORE_PATH")
 val releaseStorePassword = System.getenv("KEYSTORE_PASSWORD")
 val releaseKeyAlias = System.getenv("KEY_ALIAS")
 val releaseKeyPassword = System.getenv("KEY_PASSWORD")
+// The owner supplies a separate durable test key for distributed preview APKs.
+// Local-only debug builds may still use the workstation debug key.
+val bttStablePreviewSigning = providers.gradleProperty("bttStablePreviewSigning").orNull == "true"
+require(!bttStablePreviewSigning || bttOfflinePreview || bttStagePreview) { "Stable preview signing requires an isolated preview mode" }
+val previewStorePath = System.getenv("BTT_PREVIEW_KEYSTORE_PATH")
+val previewStorePassword = System.getenv("BTT_PREVIEW_KEYSTORE_PASSWORD")
+val previewKeyAlias = System.getenv("BTT_PREVIEW_KEY_ALIAS")
+val previewKeyPassword = System.getenv("BTT_PREVIEW_KEY_PASSWORD")
+val bttSealedPreview = providers.gradleProperty("bttSealedPreview").orNull == "true"
+require(!bttSealedPreview || bttOfflinePreview && bttStablePreviewSigning) { "Sealed preview requires offline mode and stable signing" }
+require(System.getenv("BTT_PREVIEW_SIGNING_SOURCE") != "existing_owner" || bttSealedPreview) { "Owner key is permitted only for sealed offline preview" }
+val bttMinimumVersionCode = 95
+val bttVersionOverride = providers.gradleProperty("bttVersionCode").orNull
+val bttVersionCode = bttVersionOverride?.toIntOrNull() ?: bttMinimumVersionCode
+require(bttVersionOverride == null || bttVersionOverride.toIntOrNull() != null) { "Invalid bttVersionCode" }
+require(bttVersionCode in bttMinimumVersionCode..2100000000) { "bttVersionCode must not be below the project version code" }
+
 // Measurement builds are opt-in and isolated to a separate Gradle build directory.
 // The normal production configuration remains minified and resource-shrunk.
 val bttReferenceMeasurement = providers.gradleProperty("bttReferenceMeasurement").orNull == "true"
@@ -50,6 +67,14 @@ providers.gradleProperty("bttBuildDir").orNull?.let { layout.buildDirectory.set(
 
 android {
     signingConfigs {
+        if (bttStablePreviewSigning) {
+            create("stablePreview") {
+                if (!previewStorePath.isNullOrBlank()) storeFile = file(previewStorePath)
+                if (!previewStorePassword.isNullOrBlank()) storePassword = previewStorePassword
+                if (!previewKeyAlias.isNullOrBlank()) keyAlias = previewKeyAlias
+                if (!previewKeyPassword.isNullOrBlank()) keyPassword = previewKeyPassword
+            }
+        }
         create("production") {
             if (!releaseStorePath.isNullOrBlank()) storeFile = file(releaseStorePath)
             if (!releaseStorePassword.isNullOrBlank()) storePassword = releaseStorePassword
@@ -68,13 +93,15 @@ android {
         applicationId = "com.zeekoltd.breakthethrones"
         minSdk = 26
         targetSdk = 37
-        versionCode = 7
-        versionName = "1.0.0"
+        versionCode = bttVersionCode
+        versionName = if (bttOfflinePreview || bttStagePreview) "0.5.95" else "1.0.0"
         testInstrumentationRunner = "com.zeekoltd.breakthethrones.BackendSmokeRunner"
     }
 
     buildTypes {
         debug {
+            if (bttSealedPreview) isDebuggable = false
+            if (bttStablePreviewSigning) signingConfig = signingConfigs.getByName("stablePreview")
             if (bttStagePreview) {
                 applicationIdSuffix = ".stagepreview"
                 versionNameSuffix = "-stage"
@@ -132,7 +159,21 @@ tasks.register("verifyProductionSigning") {
     }
 }
 
+tasks.register("verifyStablePreviewSigning") {
+    doLast {
+        if (bttStablePreviewSigning) {
+            if (previewStorePath.isNullOrBlank() || !File(previewStorePath).isFile ||
+                listOf(previewStorePassword, previewKeyAlias, previewKeyPassword).any { it.isNullOrBlank() }) {
+                throw GradleException("Stable preview signing blocked: configure the owner's persistent PREVIEW signing secrets. Never replace the key between updates.")
+            }
+        }
+    }
+}
+
 tasks.configureEach {
+    if (bttStablePreviewSigning && (name.startsWith("assembleDebug") || name.startsWith("packageDebug"))) {
+        dependsOn("verifyStablePreviewSigning")
+    }
     if ((name.contains("Release", ignoreCase = true) && name.startsWith("assemble", ignoreCase = true)) ||
         (name.contains("Release", ignoreCase = true) && name.startsWith("bundle", ignoreCase = true))) {
         dependsOn("verifyFirebaseConfigForRelease", "verifyProductionSigning")
