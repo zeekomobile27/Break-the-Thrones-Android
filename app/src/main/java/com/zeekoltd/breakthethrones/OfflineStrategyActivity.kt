@@ -53,6 +53,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private var nextSync = 0L
     private var cityAgenda:CityAgendaSnapshot?=null
     private val developmentDraft=CityDevelopmentDraft()
+    private val caravanPlanDraft=CaravanPlanDraft()
     private var agendaDialog:android.app.Dialog?=null
     private var agendaFilter=0
     private val agendaTimers=mutableListOf<Pair<TextView,Long>>()
@@ -1341,10 +1342,55 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
         royalChoices(tr("سجل الرحلات", "Expedition journal"),rows,R.drawable.btt_art_mail,tr("آخر 24 رحلة مكتملة أو ملغاة منذ هذا التحديث، دون احتساب الرحلات القديمة مرة أخرى.","Last 24 completed or cancelled expeditions since this update; old trips are not counted again."))
     }
+    private fun showCaravanPlan() {
+        val snap = snapshot ?: return
+        val data = CaravanPlanData(snap)
+        if (!data.joined) return
+        caravanPlanDraft.bind((cityRoute?.slot ?: "solo")+":"+data.realm,snap.revision,data.free,data.options,data.balance)
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val head=councilCard(panel,R.drawable.btt_art_caravan,CaravanPlanPresentation.title(),
+            tr("جارية","Active")+" ${data.active}/${data.capacity} • "+tr("متاحة","Free")+" ${data.free}")
+        head.addView(storeLabel(tr("المؤونة المشتركة يجب أن تكفي جميع الرحلات، والحمولة تُمنح عند العودة.","Shared supplies must cover every trip; cargo is credited on return."),13f))
+        councilButton(head,tr("اقتراح متوازن للخانات الحرة","Suggest balanced free slots"),caravanPlanDraft.canFill()){
+            caravanPlanDraft.suggest();showCaravanPlan()
+        }
+        councilButton(head,tr("تحديث الخيارات","Refresh options")){activeDialog?.dismiss();refresh{showCaravanPlan()}}
+        for(kind in listOf("wheat","iron","gold")){
+            val c=councilCard(panel,resourceSiteArt(kind),resourceName(kind),"")
+            val choices=data.options.filter{it.resource==kind && caravanPlanDraft.canSelect(it)}
+            councilButton(c,tr("اختيار موقع وقافلة","Choose site and caravan"),choices.isNotEmpty()){
+                royalChoices(resourceName(kind),choices.map{ q ->
+                    (CaravanPlanPresentation.choice(q)+"\n"+timer(q.durationMs)+" • "+CaravanPlanPresentation.supplies(q.cost)) to {
+                        if(snapshot?.revision==snap.revision&&caravanPlanDraft.select(q))showCaravanPlan()
+                        else {activeDialog?.dismiss();refresh{showCaravanPlan()}}
+                    }
+                },rowIcons=choices.map{resourceSiteArt(it.resource)},backTo={showCaravanPlan()})
+            }
+            councilButton(c,tr("تعبئة الخانات بهذا المورد","Fill remaining slots with this resource"),caravanPlanDraft.canFill(kind)){
+                caravanPlanDraft.suggest(kind);showCaravanPlan()
+            }
+        }
+        val selected=caravanPlanDraft.orders()
+        for(q in selected){
+            val c=councilCard(panel,resourceSiteArt(q.resource),CaravanPlanPresentation.choice(q),timer(q.durationMs))
+            c.addView(storeLabel(CaravanPlanPresentation.supplies(q.cost),13f))
+            councilButton(c,tr("إزالة من الخطة","Remove from plan")){caravanPlanDraft.remove(q.nodeId);showCaravanPlan()}
+        }
+        panel.addView(storeLabel(tr("المؤونة الكلية: ","Total supplies: ")+CaravanPlanPresentation.supplies(caravanPlanDraft.cost()),14f,true))
+        panel.addView(storeLabel(tr("الحمولة الاسمية: ","Nominal cargo: ")+CaravanPlanPresentation.supplies(caravanPlanDraft.nominalCargo()),14f,true))
+        councilButton(panel,tr("معاينة وإطلاق الخطة","Preview and dispatch plan")+" (${selected.size}/${data.free})",selected.isNotEmpty()){
+            activeDialog?.dismiss()
+            quote(CaravanPlanPresentation.action(caravanPlanDraft),CaravanPlanPresentation.title()){
+                caravanPlanDraft.clear();showCaravanFleet()
+            }
+        }
+        royalChoices(CaravanPlanPresentation.title(),emptyList(),customContent=panel,backTo={showCaravanFleet()})
+    }
     private fun showCaravanFleet(){
         val snap=requireNotNull(snapshot);val fleet=activeCaravans();val limit=caravanLimit()
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         panel.addView(storeLabel("${tr("القوافل الجارية","Active caravans")} ${fleet.size}/$limit",16f,true))
+        councilButton(panel,CaravanPlanPresentation.title()){showCaravanPlan()}
         val slots=snap.derived.optJSONObject("caravanFleet")?.optJSONArray("slots") ?: org.json.JSONArray()
         if(limit<slots.length()){
             val next=slots.optJSONObject(limit)
@@ -2547,6 +2593,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 lines.add(tr("المدة: ", "Duration: ") + timer(j.getLong("endsAtMs") - j.getLong("startsAtMs")))
                 j.optJSONObject("treatment")?.let{ u->for(k in u.keys())lines.add(troopName(k.substringBefore(':'))+" T"+k.substringAfter(':')+" × "+u.optLong(k))}
             }
+            if(a.optString("type")=="START_CARAVAN_PLAN"){
+                lines.add(CaravanPlanPresentation.quoteText(JSONObject(actionJson),q))
+            }
             if(a.optString("type")=="START_DEVELOPMENT_PLAN"){
                 val plan=q.optJSONObject("developmentPlan")?:run{stale=true;status();return@work}
                 for(j in councilArray(plan,"jobs")){
@@ -3480,7 +3529,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         "COLLECT","COLLECT_RESOURCE"->tr("جمع الإنتاج","Production collected")
         "UPGRADE_BUILDING"->tr("تكلفة تطوير مبنى","Building upgrade cost")
         "RESEARCH","STUDY_ACADEMY"->tr("تكلفة البحث","Research cost")
-        "EXPLORE","EXPLORE_CARAVAN"->tr("تكلفة القافلة","Caravan cost")
+        "EXPLORE","EXPLORE_CARAVAN","START_CARAVAN_PLAN"->tr("تكلفة القافلة","Caravan cost")
         "COMPLETE_EXPLORE"->tr("عودة القافلة","Caravan return")
         "CANCEL_JOB","CANCEL_EXPEDITION","CANCEL_DELIVERY"->tr("استرداد بعد الإلغاء","Cancellation refund")
         "BUY_ITEM","BUY_SKIN"->tr("شراء من المتجر","Store purchase")
