@@ -22,7 +22,7 @@ export const personnelTarget=(s:State,t:PlanTroop)=>trainingTier(s,t);
 // Keep hospital at the original ID to preserve existing alliance-help ticket contract.
 const suffix:Record<PlanTroop,string>={INFANTRY:'I',CAVALRY:'C',ARCHER:'A'};
 export const personnelChildId=(operationId:string,t:PlanTroop)=>operationId+':'+suffix[t];
-export const validWorkJobId=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&(v.length<=80||/^[A-Za-z0-9_-]{80}:[ICA]$/.test(v)||/^[A-Za-z0-9_-]{79}:[ICA]$/.test(v));
+export const validWorkJobId=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&(v.length<=80||/^[A-Za-z0-9_-]{80}:[ICA]$/.test(v)||/^[A-Za-z0-9_-]{79}:[ICA]$/.test(v)||/^[A-Za-z0-9_-]{78,80}:D[0-9]$/.test(v));
 export function personnelPlanJobs(s:State,id:string):Job[]{
  const ids=new Set([id,...PLAN_TROOPS.map(t=>personnelChildId(id,t))]);
  return s.jobs.filter(j=>ids.has(j.id));

@@ -1,3 +1,4 @@
+import {validWorkJobId} from './personnelPlan';
 import {validId,validTag,type Guild} from './alliance';
 import {exactFields} from './integrity';
 import {settle,type State,type Job} from './engine';
@@ -8,7 +9,7 @@ export type HelpBoard={tag:string;entries:HelpEntry[]};
 const fail=(s:string):never=>{throw Error('ALLIANCE_HELP_'+s);};
 const int=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0;
 const str=(x:unknown,max:number):x is string=>typeof x==='string'&&x.length>0&&x.length<=max;
-export const validJobId=(x:unknown):x is string=>str(x,80);
+export const validJobId=validWorkJobId;
 export const emptyHelp=(tag:string):HelpBoard=>({tag,entries:[]});
 export function checkHelp(raw:unknown,tag:string):HelpBoard{
  if(!validTag(tag)||!exactFields(raw,['tag','entries'])||raw.tag!==tag||!Array.isArray(raw.entries)||raw.entries.length>50)return fail('INTEGRITY');
