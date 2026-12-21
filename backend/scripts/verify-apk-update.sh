@@ -16,9 +16,15 @@ count=$(printf '%s\n' "$signatures" | grep -c '^Signer #[0-9][0-9]* certificate 
 pin=$(printf '%s' "$expected_cert" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
 [[ $pkg == "$expected_package" && $code =~ ^[0-9]+$ && $code -ge $min_code && $count == 1 && $cert =~ ^[0-9a-f]{64}$ ]] || { echo '::error::APK package, version or signer validation failed.' >&2; exit 1; }
 [[ -z $pin || $pin == "$cert" ]] || { echo '::error::APK signer does not match expected certificate. Do not install this as an update.' >&2; exit 1; }
+debuggable=false
+if grep -q '^application-debuggable' <<< "$badging"; then debuggable=true; fi
+if [[ "${6:-}" == sealed && "$debuggable" == true ]]; then
+  echo '::error::Owner-signed offline preview must not be debuggable.' >&2; exit 1
+fi
 mkdir -p "$(dirname "$report")"
 {
   printf 'Application ID: %s\nVersion code: %s\nVersion name: %s\nSigner SHA-256: %s\nAPK SHA-256: %s\n' "$pkg" "$code" "$name" "$cert" "$(sha256sum "$apk" | cut -d' ' -f1)"
+  printf 'Debuggable: %s\n' "$debuggable"
   echo 'Compare Application ID and signer SHA-256 with the currently installed APK. New version code must be at least the installed code.'
 } | tee "$report"
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
