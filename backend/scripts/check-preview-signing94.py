@@ -93,7 +93,7 @@ for workflow in ["android-offline-preview.yml","android-offline-council.yml"]:
     assert "verify-apk-update.sh" in source and "update-identity.txt" in source
     assert source.index("Verify update identity") < source.index("uses: actions/upload-artifact")
     assert "BTT_PREVIEW_KEYSTORE_BASE64" in source and "btt-preview-signing.keystore" in source
-assert "bttMinimumVersionCode = 96" in (ROOT/"app/build.gradle.kts").read_text()
+assert "bttMinimumVersionCode = 97" in (ROOT/"app/build.gradle.kts").read_text()
 print("PASS 94 distributed preview pipelines: stable key, monotonic code, verified identity and runner key cleanup")
 
 offline=(ROOT/".github/workflows/android-offline-preview.yml").read_text()
