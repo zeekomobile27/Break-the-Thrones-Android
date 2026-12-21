@@ -2002,6 +2002,243 @@ function sameScoreBreakdown(a, b) {
 }
 
 },
+"./commandPlanner":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.RESERVE_OPTIONS = void 0;
+exports.validCommandPlan = validCommandPlan;
+exports.groupReadiness = groupReadiness;
+exports.commandPlanError = commandPlanError;
+exports.commitCommandPlan = commitCommandPlan;
+exports.commandPlanPreview = commandPlanPreview;
+exports.commandPlannerView = commandPlannerView;
+const formations_1 = require("./formations");
+const adventures_1 = require("./adventures");
+const cityMarch_1 = require("./cityMarch");
+const characterCommand_1 = require("./characterCommand");
+const combatDoctrine_1 = require("./combatDoctrine");
+const warProperties_1 = require("./warProperties");
+const strategy_1 = require("./strategy");
+exports.RESERVE_OPTIONS = [0, 10, 25, 50];
+const SLOTS = [1, 2, 3];
+const map = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const int = (v, min, max) => Number.isSafeInteger(v) && Number(v) >= min && Number(v) <= max;
+const keyValid = (k) => /^(INFANTRY|CAVALRY|ARCHER):(?:[1-9]|10)$/.test(k);
+const total = (r) => Object.values(r).reduce((n, v) => n + v, 0);
+const usableCount = (n, reserve) => Math.floor(n / 100) * (100 - reserve) + Math.floor((n % 100) * (100 - reserve) / 100);
+const countStock = (s) => Object.fromEntries(Object.entries(s.troops).filter(([k, v]) => keyValid(k) && v.available > 0).map(([k, v]) => [k, v.available]));
+const slotPlan = (s, slot) => ({ ...(0, formations_1.getFormation)(s, slot), doctrine: (0, combatDoctrine_1.doctrineOf)(s, slot) });
+function validCommandPlan(slots, loadouts, reserve) {
+    if (!map(slots) || !(0, characterCommand_1.validEquipmentPlan)(loadouts) || !exports.RESERVE_OPTIONS.includes(reserve))
+        return false;
+    const rows = Object.entries(slots);
+    return rows.length > 0 && rows.length <= 3 && rows.every(([k, row]) => {
+        if (!/^[123]$/.test(k) || !map(row) || Object.keys(row).length !== 3 || !int(row.hero, 1, 10) || !(0, combatDoctrine_1.validDoctrine)(row.doctrine) || !map(row.units))
+            return false;
+        const u = Object.entries(row.units);
+        return u.length > 0 && u.length <= 30 && u.every(([key, n]) => keyValid(key) && int(n, 1, 10000)) && u.reduce((a, [, n]) => a + Number(n), 0) <= 10000;
+    });
+}
+/** Canonical group availability. Individual templates may share troops, but a
+ * claimed simultaneous-ready subset must not over-allocate any exact grade. */
+function groupReadiness(s, slots, reserve = 0) {
+    const cap = (0, formations_1.formationCapacity)(s), stock = countStock(s), requested = {}, leaders = new Map(), blockers = [];
+    const rows = Object.entries(slots).sort(([a], [b]) => Number(a) - Number(b)).map(([k, p]) => {
+        const slot = Number(k), n = total(p.units), reasons = [];
+        if (!n)
+            reasons.push('EMPTY_FORMATION');
+        if (n > cap)
+            reasons.push('FORMATION_CAPACITY');
+        if (!p.hero || !s.heroes[String(p.hero)]?.unlocked)
+            reasons.push('HERO_REQUIRED');
+        if ((0, cityMarch_1.marchSlotBusy)(s, slot, 0) || (0, characterCommand_1.heroCommitted)(s, p.hero))
+            reasons.push('FORMATION_OR_HERO_AWAY');
+        if (p.hero)
+            leaders.set(p.hero, (leaders.get(p.hero) ?? 0) + 1);
+        for (const [key, count] of Object.entries(p.units))
+            requested[key] = (requested[key] ?? 0) + count;
+        return { slot, hero: p.hero, count: n, capacity: cap, reasons };
+    });
+    for (const row of rows) {
+        if (row.hero && (leaders.get(row.hero) ?? 0) > 1)
+            row.reasons.push('DUPLICATE_COMMANDER');
+        for (const reason of row.reasons)
+            blockers.push({ slot: row.slot, reason });
+    }
+    const tiers = [...new Set([...Object.keys(stock), ...Object.keys(requested)])].sort().map(key => {
+        const available = stock[key] ?? 0, used = requested[key] ?? 0, usable = usableCount(available, reserve);
+        return { key, available, requested: used, remaining: Math.max(0, available - used), requiredReserve: available - usable, deficit: Math.max(0, used - usable) };
+    });
+    return { slots: rows, ready: rows.length > 0 && !blockers.length && !tiers.some(r => r.deficit > 0), count: total(requested), available: total(stock), remaining: tiers.reduce((n, r) => n + r.remaining, 0), reserve, blockers, tiers: tiers.filter(r => r.available > 0 || r.requested > 0) };
+}
+function commandPlanError(s, slots, loadouts, reserve) {
+    const eq = (0, characterCommand_1.equipmentPlanError)(s, loadouts);
+    if (eq)
+        return eq;
+    const selected = new Set(Object.values(slots).map(p => String(p.hero))), current = (0, characterCommand_1.equipmentAssignments)(s);
+    if (Object.keys(current).some(k => !selected.has(k) && loadouts[k] !== current[k]))
+        return 'COMMAND_UNSELECTED_LOADOUT';
+    if (s.equippedHero === 0 && s.equippedWeapon > 0 && Object.values(loadouts).includes(s.equippedWeapon))
+        return 'COMMAND_LOOSE_WEAPON';
+    const group = groupReadiness(s, slots, reserve);
+    if (group.blockers.length)
+        return group.blockers[0].reason;
+    if (group.tiers.some(r => r.requested > r.available))
+        return 'NOT_ENOUGH_AVAILABLE';
+    if (group.tiers.some(r => r.deficit > 0))
+        return 'RESERVE_TOO_LOW';
+    return null;
+}
+function commitCommandPlan(s, slots, loadouts) {
+    const formations = { ...s.formations }, doctrines = { ...s.warDoctrines };
+    for (const [k, p] of Object.entries(slots)) {
+        formations[k] = { hero: p.hero, units: { ...p.units } };
+        doctrines[k] = p.doctrine;
+    }
+    s.formations = formations;
+    s.warDoctrines = doctrines;
+    (0, characterCommand_1.commitEquipmentPlan)(s, loadouts);
+}
+const objective = (v) => v.attackScore + v.fieldDefenseScore;
+const sortPower = (a, b) => {
+    const stat = (k) => { const [t, n] = k.split(':'); return (0, strategy_1.troopStats)(t, Number(n)).power; };
+    return stat(b) - stat(a) || a.localeCompare(b);
+};
+/** Deterministic bulk allocation, not a per-unit loop. Equalize the count
+ * across selected slots; balanced retains proportional original type mix,
+ * high-tier uses the strongest game grades first. */
+function distribute(stock, slots, cap, reserve, profile) {
+    const usable = Object.fromEntries(Object.entries(stock).map(([k, n]) => [k, usableCount(n, reserve)]).filter(([, n]) => Number(n) > 0));
+    const max = Math.min(slots.length * cap, total(usable)), keys = Object.keys(usable).sort(sortPower), selected = {};
+    let left = max;
+    if (profile === 'BALANCED' && total(usable) > 0) {
+        const sum = total(usable);
+        for (const k of keys) {
+            const n = Number.isSafeInteger(usable[k] * max) ? Math.floor(usable[k] * max / sum) : Number(BigInt(usable[k]) * BigInt(max) / BigInt(sum));
+            if (n > 0)
+                selected[k] = n;
+            left -= n;
+        }
+        for (const k of keys) {
+            if (left <= 0)
+                break;
+            const room = usable[k] - (selected[k] ?? 0), n = Math.min(room, 1, left);
+            if (n > 0)
+                selected[k] = (selected[k] ?? 0) + n;
+            left -= n;
+        }
+    }
+    else
+        for (const k of keys) {
+            const n = Math.min(left, usable[k]);
+            if (n > 0)
+                selected[k] = n;
+            left -= n;
+            if (!left)
+                break;
+        }
+    const plans = Object.fromEntries(slots.map(slot => [String(slot), {}])), counts = Object.fromEntries(slots.map(slot => [String(slot), 0]));
+    for (const k of keys) {
+        const n = selected[k] ?? 0;
+        if (!n)
+            continue;
+        const even = Math.floor(n / slots.length);
+        for (const slot of slots) {
+            const id = String(slot);
+            if (even) {
+                plans[id][k] = even;
+                counts[id] += even;
+            }
+        }
+        for (let r = 0; r < n % slots.length; r++) {
+            const id = String([...slots].sort((a, b) => counts[String(a)] - counts[String(b)] || a - b)[0]);
+            plans[id][k] = (plans[id][k] ?? 0) + 1;
+            counts[id]++;
+        }
+    }
+    if (Object.values(counts).some(n => n > cap) || Object.values(counts).reduce((a, b) => a + b, 0) !== max)
+        throw Error('COMMAND_PLAN_INTEGRITY');
+    return plans;
+}
+function bestDoctrine(s, slot, units, hero, now) {
+    const rows = (0, warProperties_1.corpsTerms)(s, slot, now, units, hero).rows, original = (0, combatDoctrine_1.doctrineOf)(s, slot);
+    // ADAPTIVE depends on opponents; do not invent target-dependent benefits.
+    const candidates = combatDoctrine_1.DOCTRINES.filter(d => d !== 'ADAPTIVE').map(d => ({ d, q: (0, combatDoctrine_1.doctrineTerms)(d, rows) }));
+    return candidates.sort((a, b) => (b.q.attackBonus + b.q.defenseBonus) - (a.q.attackBonus + a.q.defenseBonus) || Number(b.d === original) - Number(a.d === original) || a.d.localeCompare(b.d))[0].d;
+}
+function proposal(s, now, reserve, profile) {
+    const stock = countStock(s), free = SLOTS.filter(slot => !(0, cityMarch_1.marchSlotBusy)(s, slot, 0)), heroes = Object.keys((0, characterCommand_1.equipmentAssignments)(s)).map(Number).filter(id => !(0, characterCommand_1.heroCommitted)(s, id)).sort((a, b) => a - b);
+    const slots = free.slice(0, Math.min(free.length, heroes.length, Object.values(stock).reduce((n, v) => n + usableCount(v, reserve), 0)));
+    if (!slots.length)
+        return null;
+    const units = distribute(stock, slots, (0, formations_1.formationCapacity)(s), reserve, profile), plans = {}, remaining = [...heroes];
+    // Choose the highest actual current-template evaluation for each apportioned slot.
+    for (const slot of slots) {
+        const key = String(slot), u = units[key];
+        if (!total(u))
+            continue;
+        const choices = remaining.map(h => ({ h, score: objective((0, warProperties_1.corpsTerms)(s, slot, now, u, h)) })).sort((a, b) => b.score - a.score || a.h - b.h);
+        const hero = choices[0].h;
+        remaining.splice(remaining.indexOf(hero), 1);
+        plans[key] = { hero, units: u, doctrine: bestDoctrine(s, slot, u, hero, now) };
+    }
+    const old = (0, characterCommand_1.equipmentAssignments)(s), loadouts = { ...old }, selected = new Set(Object.values(plans).map(p => String(p.hero)));
+    const retained = new Set(Object.entries(old).filter(([k, v]) => !selected.has(k) && v > 0).map(([, v]) => v));
+    if (s.equippedHero === 0 && s.equippedWeapon > 0)
+        retained.add(s.equippedWeapon);
+    const pool = [1, 2, 3, 4].filter(id => s.weapons[String(id)]?.owned && !retained.has(id));
+    // Only equipment that is unassigned or owned by selected/busy-free leaders can be moved.
+    for (const k of selected)
+        loadouts[k] = 0;
+    const projected = { ...s, heroLoadouts: { ...loadouts }, equippedWeapon: s.equippedHero ? loadouts[String(s.equippedHero)] ?? 0 : s.equippedWeapon,
+        formations: { ...s.formations }, warDoctrines: { ...s.warDoctrines } };
+    for (const [k, p] of Object.entries(plans)) {
+        const slot = Number(k), id = String(p.hero);
+        projected.warDoctrines[k] = p.doctrine;
+        const candidates = [0, ...pool].map(w => {
+            const context = { ...projected, heroLoadouts: { ...projected.heroLoadouts, [id]: w }, equippedWeapon: p.hero === projected.equippedHero ? w : projected.equippedWeapon };
+            return { w, score: objective((0, warProperties_1.corpsTerms)(context, slot, now, p.units, p.hero)) };
+        }).sort((a, b) => b.score - a.score || Number(b.w === old[id]) - Number(a.w === old[id]) || a.w - b.w);
+        const w = candidates[0].w;
+        loadouts[id] = w;
+        if (w)
+            pool.splice(pool.indexOf(w), 1);
+        projected.heroLoadouts[id] = w;
+        if (p.hero === projected.equippedHero)
+            projected.equippedWeapon = w;
+        p.doctrine = bestDoctrine(projected, slot, p.units, p.hero, now);
+    }
+    const error = commandPlanError(s, plans, loadouts, reserve);
+    if (error)
+        throw Error('COMMAND_PLAN_INTEGRITY:' + error);
+    const copy = { ...s, formations: { ...s.formations }, warDoctrines: { ...s.warDoctrines } };
+    commitCommandPlan(copy, plans, loadouts);
+    return { profile, reserve, slots: plans, loadouts, ...commandPlanPreview(s, copy, plans, now, reserve) };
+}
+function commandPlanPreview(before, after, slots, now, reserve) {
+    const rows = Object.keys(slots).sort().map(key => {
+        const slot = Number(key), t = (0, warProperties_1.corpsTerms)(after, slot, now);
+        return { ...(0, characterCommand_1.formationComparison)(before, after, slot, now), heroBefore: (0, formations_1.getFormation)(before, slot).hero, hero: t.hero, weapon: t.weapon,
+            doctrine: t.doctrine.doctrine, journeyBefore: (0, adventures_1.journeyScore)(before, slot), journeyAfter: (0, adventures_1.journeyScore)(after, slot), units: (0, formations_1.getFormation)(after, slot).units, propertyTotals: t.propertyTotals, propertySources: t.propertySources };
+    });
+    const a = (0, strategy_1.modifiers)(before, now).totals, b = (0, strategy_1.modifiers)(after, now).totals;
+    const equipment = (0, characterCommand_1.equipmentPlanPreview)(before, after, now).changes;
+    const otherCorps = SLOTS.filter(slot => !Object.hasOwn(slots, String(slot)) && equipment.some(e => e.hero === (0, formations_1.getFormation)(before, slot).hero))
+        .map(slot => (0, characterCommand_1.formationComparison)(before, after, slot, now));
+    return { rows, readiness: groupReadiness(after, slots, reserve), equipment, otherCorps,
+        cityProperties: Object.keys(b).filter(k => a[k] !== b[k]).map(k => ({ key: k, before: a[k], after: b[k] })),
+        campBefore: (0, strategy_1.camp)(before, now), campAfter: (0, strategy_1.camp)(after, now), untouched: SLOTS.filter(slot => !Object.hasOwn(slots, String(slot))) };
+}
+function commandPlannerView(s, now) {
+    const groups = [[1], [2], [3], [1, 2], [1, 3], [2, 3], [1, 2, 3]];
+    const current = groups.map(slots => { const g = groupReadiness(s, Object.fromEntries(slots.map(slot => [String(slot), slotPlan(s, slot)]))); return { group: slots, ...g, tiers: g.tiers.filter(r => r.deficit > 0) }; });
+    const availableHeroes = Object.keys((0, characterCommand_1.equipmentAssignments)(s)).map(Number).filter(id => !(0, characterCommand_1.heroCommitted)(s, id));
+    const availableSlots = SLOTS.filter(slot => !(0, cityMarch_1.marchSlotBusy)(s, slot, 0));
+    const options = [proposal(s, now, 0, 'HIGH_TIER'), proposal(s, now, 10, 'BALANCED'), proposal(s, now, 25, 'HIGH_TIER'), proposal(s, now, 50, 'BALANCED')].filter(p => p !== null);
+    return { current, availableHeroes, availableSlots, options };
+}
+
+},
 "./commerce":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -2812,6 +3049,7 @@ exports.applyAction = applyAction;
 exports.startUpgrade = startUpgrade;
 exports.previewAction = previewAction;
 exports.administrationView = administrationView;
+const commandPlanner_1 = require("./commandPlanner");
 const workOrders_1 = require("./workOrders");
 const modernization_1 = require("./modernization");
 const worldLand_1 = require("./worldLand");
@@ -3390,6 +3628,10 @@ function parseAction(raw) { need(raw && typeof raw === 'object' && !Array.isArra
         fields(a, ['resource']);
         need(KEYS.includes(a.resource), 'INVALID_RESOURCE');
         break;
+    case 'SET_COMMAND_PLAN':
+        fields(a, ['slots', 'loadouts', 'reserve']);
+        need((0, commandPlanner_1.validCommandPlan)(a.slots, a.loadouts, a.reserve), 'INVALID_COMMAND_PLAN');
+        break;
     case 'SET_CORPS_GROUP':
         fields(a, ['plans', 'reserve']);
         need(validGroupPlans(a.plans) && int(a.reserve, 0, 50) && [0, 10, 25, 50].includes(a.reserve), 'INVALID_FORMATION');
@@ -3927,6 +4169,12 @@ function applyAction(state, raw, id, now, calendar, frontierContext, prizeContex
                 s.production.pending[k] = 0;
             break;
         }
+        case 'SET_COMMAND_PLAN': {
+            const slots = a.slots, loadouts = a.loadouts, error = (0, commandPlanner_1.commandPlanError)(s, slots, loadouts, Number(a.reserve));
+            need(!error, error ?? 'INVALID_COMMAND_PLAN');
+            (0, commandPlanner_1.commitCommandPlan)(s, slots, loadouts);
+            break;
+        }
         case 'SET_CORPS_GROUP': {
             const plans = a.plans;
             const totals = {}, heroes = new Set();
@@ -4389,7 +4637,7 @@ function previewAction(state, raw, now, calendar, frontierContext, prizeContext)
     const heroShardDelta = Object.fromEntries(Object.keys(projected.heroes).map(k => [k, projected.heroes[k].shards - baseline.heroes[k].shards]).filter(([, v]) => v !== 0));
     const workPlan = action.type === 'SPEEDUP_WORK_PLAN' ? checkedSpeedPlan(baseline, action.orders, baseline.production.atMs) : null;
     const cancelled = action.type === 'CANCEL_WORK_PLAN' || action.type === 'CANCEL_JOB' ? baseline.jobs.filter(j => action.type === 'CANCEL_JOB' ? j.id === action.jobId : action.orders.some(r => r.jobId === j.id)).map(j => ({ id: j.id, kind: j.kind, target: j.target, amount: j.amount, refund: (0, workOrders_1.refundFor)(j), units: j.kind === 'PROMOTE' ? (0, modernization_1.promotionSources)(j) : j.kind === 'HEAL_GROUP' ? j.treatment : j.kind === 'HEAL' ? { [j.target]: j.amount } : null })) : null;
-    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, ...(workPlan ? { workPlan } : {}), ...(cancelled ? { cancelledWork: cancelled } : {}), ...(action.type === 'SET_CORPS_GROUP' ? { corpsGroup: Object.keys(action.plans).map(slot => (0, characterCommand_1.formationComparison)(baseline, projected, Number(slot), now)) } : {}), ...(action.type === 'SET_FORMATION_PLAN' ? { formationComparison: (0, characterCommand_1.formationComparison)(baseline, projected, Number(action.slot), now) } : {}), ...(['START_PERSONNEL_PLAN', 'START_MODERNIZATION'].includes(action.type) ? { personnelPlan: { jobs: (0, personnelPlan_1.personnelPlanJobs)(projected, id), campBefore: (0, strategy_2.camp)(baseline, now), campAfter: (0, strategy_2.camp)(projected, now) } } : {}), ...(action.type === 'START_MODERNIZATION' ? { modernizationPreview: (0, personnelPlan_1.personnelPlanJobs)(projected, id).filter(j => j.kind === 'PROMOTE' && j.promotionSources).map(j => ({ target: j.target, ...(0, modernization_1.groupTerms)(j.target.split(':')[0], Number(j.target.split(':')[1]), j.promotionSources) })) } : {}), ...(action.type === 'SET_HERO_LOADOUTS' ? { equipmentPreview: (0, characterCommand_1.equipmentPlanPreview)(baseline, projected, now) } : {}), ...(job?.kind === 'FRONTIER' ? { frontierMission: (0, frontier_1.frontier)(projected).active } : {}), expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_2.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost, ...(job.treatment ? { treatment: job.treatment } : {}) } : null };
+    return { revision: state.revision, balanceDelta, itemDelta, heroShardDelta, ...(workPlan ? { workPlan } : {}), ...(cancelled ? { cancelledWork: cancelled } : {}), ...(action.type === 'SET_COMMAND_PLAN' ? { commandPlan: (0, commandPlanner_1.commandPlanPreview)(baseline, projected, action.slots, now, Number(action.reserve)) } : {}), ...(action.type === 'SET_CORPS_GROUP' ? { corpsGroup: Object.keys(action.plans).map(slot => (0, characterCommand_1.formationComparison)(baseline, projected, Number(slot), now)) } : {}), ...(action.type === 'SET_FORMATION_PLAN' ? { formationComparison: (0, characterCommand_1.formationComparison)(baseline, projected, Number(action.slot), now) } : {}), ...(['START_PERSONNEL_PLAN', 'START_MODERNIZATION'].includes(action.type) ? { personnelPlan: { jobs: (0, personnelPlan_1.personnelPlanJobs)(projected, id), campBefore: (0, strategy_2.camp)(baseline, now), campAfter: (0, strategy_2.camp)(projected, now) } } : {}), ...(action.type === 'START_MODERNIZATION' ? { modernizationPreview: (0, personnelPlan_1.personnelPlanJobs)(projected, id).filter(j => j.kind === 'PROMOTE' && j.promotionSources).map(j => ({ target: j.target, ...(0, modernization_1.groupTerms)(j.target.split(':')[0], Number(j.target.split(':')[1]), j.promotionSources) })) } : {}), ...(action.type === 'SET_HERO_LOADOUTS' ? { equipmentPreview: (0, characterCommand_1.equipmentPlanPreview)(baseline, projected, now) } : {}), ...(job?.kind === 'FRONTIER' ? { frontierMission: (0, frontier_1.frontier)(projected).active } : {}), expedition: job?.kind === 'EXPLORE' ? (0, world_1.activeExpeditions)(projected).find(e => e.id === id) ?? null : null, projected: (0, strategy_2.derived)(projected, now), job: job ? { kind: job.kind, target: job.target, startsAtMs: job.startsAtMs, endsAtMs: job.endsAtMs, cost: job.cost, ...(job.treatment ? { treatment: job.treatment } : {}) } : null };
 }
 /** Read-only council projections. All settlement is performed on disposable copies.
  * No automatic collection, spending, grants or changes to player state. */
@@ -14874,6 +15122,7 @@ exports.modifiers = modifiers;
 exports.camp = camp;
 exports.commanderProgress = commanderProgress;
 exports.derived = derived;
+const commandPlanner_1 = require("./commandPlanner");
 const workOrders_1 = require("./workOrders");
 const modernization_1 = require("./modernization");
 const characterCommand_1 = require("./characterCommand");
@@ -15098,7 +15347,7 @@ function derived(s, now) { const m = modifiers(s, now); let troopPower = 0; for 
     for (const [key, n] of Object.entries(j.units)) {
         const [t, tier] = key.split(':');
         troopPower += troopStats(t, Number(tier)).power * n;
-    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0) + Object.values(s.hazm ?? {}).reduce((a, l) => a + l * 5000, 0) + (0, combatDoctrine_1.fortificationLevel)(s) ** 2 * 90, troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { workOrders: (0, workOrders_1.workOrdersView)(s, now), modernization: (0, modernization_1.modernizationView)(s, now), commanderProgress: commanderProgress(s), palaceScoreParts: (0, palaceCampaign_1.palaceScoreParts)(s), frontier: (0, frontier_1.frontierView)(s, now), logistics: (0, logistics_1.logisticsView)(s), provincePersonal: s.sharedRealmPoints === undefined && s.province?.mode !== 'SHARED' && s.home ? (0, provinces_1.provinceView)(s, (0, provinces_1.localProvince)(s), now) : null, daily: (0, daily_1.dailyView)(s.activities ?? (0, activities_1.freshActivities)(), now), trials: (0, trials_1.trialView)(s, now), season: (0, season_1.seasonView)(s, now), royalEvents: (0, occasions_1.occasionView)(s, now), charters: (0, charters_1.charterView)(s), realmProgress: (0, realm_1.realmView)(s, now), caravanFleet: (0, world_1.caravanFleetView)(s), caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1, 'FARM_1'), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1, 'MINE_1'), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1, 'GOLD_1') }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => ({ ...troopStats(t, i + 1), ...(0, realm_1.troopTierView)(s, t, i + 1) }))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
+    } const components = { buildings: Object.values(s.buildings).reduce((a, l) => a + l * l * 50, 0) + Object.values(s.hazm ?? {}).reduce((a, l) => a + l * 5000, 0) + (0, combatDoctrine_1.fortificationLevel)(s) ** 2 * 90, troops: troopPower, commander: s.commander.level * 100, heroes: Object.keys(s.heroes).reduce((a, k) => { const h = heroStats(s, Number(k), false); return a + (h ? h.attack + h.defense + Math.floor(h.health / 10) : 0); }, 0), equipment: Object.values(s.weapons).reduce((a, w) => a + (w.owned ? w.level * 50 + (w.refine ?? 0) * 100 : 0), 0), research: Object.values(s.research).reduce((a, l) => a + l * 100, 0) + Object.values(s.academy ?? {}).reduce((a, l) => a + l * 150, 0), heritage: Object.values(s.heritage ?? {}).reduce((a, l) => a + l * 200, 0), skins: s.skins.reduce((n, k) => n + (0, decoration_1.skinLevel)(s, k) * 100, 0) }; return { commandPlanner: (0, commandPlanner_1.commandPlannerView)(s, now), workOrders: (0, workOrders_1.workOrdersView)(s, now), modernization: (0, modernization_1.modernizationView)(s, now), commanderProgress: commanderProgress(s), palaceScoreParts: (0, palaceCampaign_1.palaceScoreParts)(s), frontier: (0, frontier_1.frontierView)(s, now), logistics: (0, logistics_1.logisticsView)(s), provincePersonal: s.sharedRealmPoints === undefined && s.province?.mode !== 'SHARED' && s.home ? (0, provinces_1.provinceView)(s, (0, provinces_1.localProvince)(s), now) : null, daily: (0, daily_1.dailyView)(s.activities ?? (0, activities_1.freshActivities)(), now), trials: (0, trials_1.trialView)(s, now), season: (0, season_1.seasonView)(s, now), royalEvents: (0, occasions_1.occasionView)(s, now), charters: (0, charters_1.charterView)(s), realmProgress: (0, realm_1.realmView)(s, now), caravanFleet: (0, world_1.caravanFleetView)(s), caravans: (0, world_1.caravanOptions)(s.buildings.CASTLE, (0, heritage_1.heritageLevel)(s, 'CARAVANSERAI')), heroDossiers: heroDossiers(s), weaponDossiers: weaponDossiers(s), vipStatus: vipView(s, now), speedupOptions: speedupOptions(s, now), courtRewards: (0, court_1.courtRewards)(s, now), royalTitles: (0, court_1.titleView)(s), heritage: (0, heritage_1.heritageView)(s), heritageStorageBonus: (0, heritage_1.heritageBonus)(s, 'STORAGE'), heritageTradeBonus: (0, heritage_1.heritageBonus)(s, 'TRADE'), storage: { wheat: (0, heritage_1.storageCapacity)(s, s.buildings.FARM_1, 'FARM_1'), iron: (0, heritage_1.storageCapacity)(s, s.buildings.MINE_1, 'MINE_1'), gold: (0, heritage_1.storageCapacity)(s, s.buildings.GOLD_1, 'GOLD_1') }, civic: (0, civic_1.civicView)(s, now), academy: (0, academy_1.academyView)(s), decorations: (0, decoration_1.decorations)(s), adventures: (0, adventures_1.adventureView)(s), royalChapters: (0, royal_1.royalChapters)(s), formations: [1, 2, 3].map(slot => (0, formations_1.formationSummary)(s, slot)), weekly: (0, activities_1.weeklyGoals)(s.activities ?? (0, activities_1.freshActivities)(), now), buildingRequirements: Object.fromEntries(Object.entries(s.buildings).map(([b, l]) => [b, l >= 30 ? null : prerequisites(b, l + 1)])), goals: (0, activities_1.goals)(s.activities ?? (0, activities_1.freshActivities)()), troopCatalog: Object.fromEntries(Object.keys(catalog_1.TROOPS).filter(t => t !== 'SIEGE').map(t => [t, Array.from({ length: 10 }, (_, i) => ({ ...troopStats(t, i + 1), ...(0, realm_1.troopTierView)(s, t, i + 1) }))])), heroStats: Object.fromEntries(Object.keys(s.heroes).map(k => [k, heroStats(s, Number(k))])), camp: camp(s, now), modifiers: m, vipLevel: vipLevel(s.vip.points), vipActive: s.vip.activeUntilMs > now, shieldActive: s.shieldUntilMs > now, power: Object.values(components).reduce((a, v) => a + v, 0), components }; }
 
 },
 "./trials":function(module,exports,require,process){
