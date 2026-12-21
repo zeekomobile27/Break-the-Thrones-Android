@@ -14,6 +14,13 @@ import android.graphics.drawable.ColorDrawable
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.EditText
+import android.widget.ArrayAdapter
+import android.widget.Spinner
+import android.widget.AdapterView
+import android.text.TextWatcher
+import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ProgressBar
@@ -2607,6 +2614,19 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 lines.add(tr("الرصيد بعد اعتماد جميع الأعمال","Balance after all orders")+": "+workDeskResources(plan.getJSONObject("balanceAfter")))
                 lines.add(tr("إما بدء جميع الأعمال معًا أو رفضها جميعًا. لا تُنشأ أعمال مستقبلية.","All orders start together or none start. No future orders are scheduled."))
             }
+            if(a.optString("type")=="SET_FORMATION_PLAN"){
+                val target=q.optJSONObject("projected")?.let{councilArray(it,"formations")}?.firstOrNull{it.optInt("slot")==a.getInt("slot")}
+                val requested=a.getJSONObject("units")
+                val expected=requested.keys().asSequence().associateWith{requested.getInt(it)}
+                if(target==null||target.optInt("hero",-1)!=a.getInt("hero")||formationUnits(target)!=expected){
+                    stale=true;status();return@work
+                }
+                lines.add(tr("الفيلق","Corps")+" "+target.getInt("slot")+" • "+formationHeroName(target.getInt("hero")))
+                lines.add(tr("العدد","Units")+" "+target.getInt("count")+"/"+target.getInt("capacity"))
+                lines.add(tr("قوة الوحدات","Unit power")+" "+target.getLong("power"))
+                lines.add(workDeskUnits(requested))
+                lines.add(tr("لا تُحجز القوات قبل الإرسال","Troops are not reserved until dispatch"))
+            }
             if(a.optString("type")=="SET_COMMAND_PLAN"){
                 val plan=q.optJSONObject("commandPlan")?:run{stale=true;status();return@work}
                 lines.addAll(commandPlanRows(plan))
@@ -2954,43 +2974,125 @@ class OfflineStrategyActivity : AppCompatActivity() {
         councilButton(head,tr("تحديث البيانات","Refresh data")){refresh{showCommandPlanner()}}
         royalChoices(tr("ديوان قيادة الفيالق","Joint command planner"),emptyList(),customContent=panel,backTo={showFormations()})
     }
+    private fun formationHeroName(id:Int)=if(id==0)tr("دون بطل","No hero") else heroName(id)
+    private fun formationUnits(f:JSONObject)=councilArray(f,"units").associate{it.getString("key") to it.getInt("count")}
     private fun showFormations() {
         if(cityRoute!=null){openShared(PreviewCityRoute.Section.FORMATIONS);return}
-        val list = requireNotNull(snapshot).derived.optJSONArray("formations") ?: org.json.JSONArray()
-        val entries = (0 until list.length()).mapNotNull { list.optJSONObject(it) }.map { f ->
-            val slot = f.optInt("slot")
-            "${tr("الفيلق", "Formation")} $slot • ${f.optInt("count")}/${f.optInt("capacity")} • ${if (f.optBoolean("ready")) tr("جاهز", "Ready") else tr("غير جاهز", "Not ready")}" to { editFormation(f) }
+        val snap=snapshot?:return
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        councilButton(panel,tr("خطة القيادة المشتركة","Joint command plan")){showCommandPlanner()}
+        for(f in councilArray(snap.derived,"formations")){
+            val slot=f.getInt("slot")
+            val c=councilCard(panel,R.drawable.btt_art_legion,tr("الفيلق","Corps")+" "+slot,
+                formationHeroName(f.getInt("hero"))+" • "+f.getInt("count")+"/"+f.getInt("capacity"))
+            val ranks=ArmyRanks.fromUnits(formationUnits(f).mapValues{it.value.toLong()})
+            if(ranks.total>0L)c.addView(ArmyPreviewPanel(this,::troopName).apply{showRanks(ranks)},LinearLayout.LayoutParams(-1,-2))
+            c.addView(storeLabel(tr("قوة الوحدات","Unit power")+" "+f.getLong("power")))
+            councilProgress(c,f.getLong("count"),f.getLong("capacity"))
+            councilButton(c,tr("تجهيز الفيلق","Prepare corps")){editFormation(slot)}
         }
-        royalChoices(tr("الفيالق", "Formations"), listOf(tr("خطة القيادة المشتركة","Joint command plan") to {showCommandPlanner()}) + entries + listOf(tr("الرحلات الملكية والتحديات", "Royal journeys & challenges") to { showAdventures() }), R.drawable.btt_art_legion, tr("ثلاث تشكيلات محفوظة. تحجز الرحلات الملكية وحداتها حتى عودتها؛ المسيرات الجماعية غير مفعلة بعد.", "Three saved templates. Royal journeys reserve units until return; multiplayer marches are not enabled."))
+        councilButton(panel,tr("الرحلات الملكية والتحديات","Royal journeys & challenges")){showAdventures()}
+        royalChoices(tr("الفيالق","Formations"),emptyList(),customContent=panel)
     }
-    private fun editFormation(f: JSONObject) {
-        val slot = f.getInt("slot"); val units = f.getJSONArray("units"); val troops = requireNotNull(snapshot).state.getJSONObject("troops")
-        val rows = mutableListOf<Pair<String, () -> Unit>>()
-        val selected = (0 until units.length()).map { units.getJSONObject(it) }.associate { it.getString("key") to it.getInt("count") }
-        val keys = (troops.keys().asSequence().toList() + selected.keys).distinct().sorted()
-        for (key in keys) {
-            val t=key.substringBefore(':'); val tier=key.substringAfter(':').toIntOrNull() ?: continue
-            if (t !in setOf("INFANTRY","CAVALRY","ARCHER") || tier !in 1..10) continue
-            val available=troops.optJSONObject(key)?.optInt("available") ?: 0; val count=selected[key] ?: 0
-            if (available>0 || count>0) rows.add("${troopName(t)} T$tier • $count / $available" to { formationQuantity(slot,t,tier,count,available) })
+    private fun editFormation(slot:Int) {
+        val snap=snapshot?:return
+        val f=councilArray(snap.derived,"formations").firstOrNull{it.getInt("slot")==slot}?:return
+        val old=formationUnits(f)
+        val troops=snap.state.getJSONObject("troops")
+        val supply=(troops.keys().asSequence().toList()+old.keys).distinct()
+            .filter{Regex("(INFANTRY|CAVALRY|ARCHER):([1-9]|10)").matches(it)}
+            .associateWith{troops.optJSONObject(it)?.optInt("available")?:0}
+            .filter{it.value>0||it.key in old}
+        val heroes=snap.state.getJSONObject("heroes")
+        val eligible=(1..10).filter{heroes.optJSONObject(it.toString())?.optBoolean("unlocked")==true}.toSet()
+        val heroIds=listOf(0)+eligible.sorted()
+        val draft=FormationPlanDraft(f.getInt("capacity"),supply,eligible)
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        val head=councilCard(panel,R.drawable.btt_art_legion,tr("تجهيز الفيلق","Prepare corps")+" "+slot,
+            tr("التشكيل محفوظ دون حجز القوات أو إرسالها","A saved preset does not reserve or dispatch troops"))
+        val picker=Spinner(this)
+        picker.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_item,heroIds.map(::formationHeroName)).apply{
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
-        rows.add(tr("اختيار قائد الفيلق", "Choose formation hero") to {
-            val heroes=requireNotNull(snapshot).state.getJSONObject("heroes")
-            val namesAr=listOf("صقر البيداء","ضرغام الليل","غضب الجبال","رعد الصحراء","سيف العاصفة","كاسر الأمواج","أميرة الحرب","ساحرة المجد","ملحمي","خرافي")
-            val namesEn=listOf("Desert Falcon","Night Lion","Mountain Wrath","Desert Thunder","Storm Sword","Wave Breaker","War Princess","Glory Witch","Epic","Mythic")
-            val options=mutableListOf<Pair<String,()->Unit>>()
-            options.add(tr("دون بطل", "No hero") to { quote(action("SET_FORMATION_HERO","slot" to slot,"hero" to 0),tr("تعيين البطل", "Assign hero")) })
-            for (id in 1..10) if(heroes.optJSONObject(id.toString())?.optBoolean("unlocked")==true) options.add(tr(namesAr[id-1],namesEn[id-1]) to { quote(action("SET_FORMATION_HERO","slot" to slot,"hero" to id),tr("تعيين البطل", "Assign hero")) })
-            royalChoices(tr("قائد الفيلق", "Formation hero"),options,R.drawable.btt_art_heroes)
-        })
-        rows.add(tr("مسح التشكيل", "Clear formation") to { quote(action("CLEAR_FORMATION","slot" to slot),tr("مسح التشكيل", "Clear formation")) })
-        royalChoices("${tr("الفيلق", "Formation")} $slot",rows,R.drawable.btt_art_camp,"${tr("السعة", "Capacity")}: ${f.optInt("count")}/${f.optInt("capacity")}\n${tr("قوة الوحدات", "Unit power")}: ${f.optLong("power")} • ${tr("معرف البطل", "Hero ID")}: ${f.optInt("hero")}")
-    }
-    private fun formationQuantity(slot:Int,troop:String,tier:Int,count:Int,max:Int) {
-        val edit=EditText(this).apply { inputType=android.text.InputType.TYPE_CLASS_NUMBER; setText(count.coerceIn(0,max).toString()); hint="0–$max" }
-        dialog(AlertDialog.Builder(this).setTitle("${troopName(troop)} T$tier").setMessage(tr("أدخل عدد الوحدات؛ صفر للإزالة.", "Enter units; zero removes the entry.")).setView(edit).setNegativeButton(tr("إلغاء", "Cancel"),null).setPositiveButton(tr("حفظ", "Save")) { _, _ -> safeUi("formation quantity") {
-            val n=edit.text.toString().toIntOrNull();if(n!=null&&n in 0..max)quote(action("SET_FORMATION_UNIT","slot" to slot,"troop" to troop,"tier" to tier,"amount" to n),tr("حفظ التشكيل", "Save formation")) else Toast.makeText(this,tr("عدد غير صالح", "Invalid amount"),Toast.LENGTH_SHORT).show()
-        } })
+        head.addView(picker,LinearLayout.LayoutParams(-1,dp(48)))
+        picker.setSelection(heroIds.indexOf(f.getInt("hero")).coerceAtLeast(0))
+        val summary=storeLabel("",15f,true)
+        head.addView(summary)
+        val preview=ArmyPreviewPanel(this,::troopName)
+        head.addView(preview,LinearLayout.LayoutParams(-1,-2))
+        val choices=(1..7).map{mask->ArmyRanks.types.take(3).filterIndexed{i,_->mask and (1 shl i)!=0}}
+            .filter{group->group.size<=draft.capacity && group.all{kind->supply.any{it.key.startsWith("$kind:")&&it.value>0}}}
+        val mix=Spinner(this)
+        mix.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_item,listOf(tr("اختر نوع التعبئة","Choose troop mix"))+
+            choices.map{it.joinToString(" + "){kind->troopName(kind)}}).apply{setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)}
+        head.addView(mix,LinearLayout.LayoutParams(-1,dp(48)))
+        fun localButton(parent:LinearLayout,label:String,run:()->Unit):TextView=storeLabel(label,14f,true).apply{
+            minHeight=dp(46);background=royalTileBackground(true);isFocusable=true
+            parent.addView(this,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
+            setOnClickListener{run()}
+        }
+        val inputs=linkedMapOf<String,EditText>()
+        var filling=false
+        for(kind in ArmyRanks.types.take(3)){
+            val keys=supply.keys.filter{it.startsWith("$kind:")}.sortedBy{it.substringAfter(':').toInt()}
+            if(keys.isEmpty())continue
+            val art=when(kind){"INFANTRY"->R.drawable.btt_art_infantry;"CAVALRY"->R.drawable.btt_art_cavalry;else->R.drawable.btt_art_archery}
+            val c=councilCard(panel,art,troopName(kind),tr("اختر عدد كل درجة","Choose each tier count"))
+            for(key in keys){
+                val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+                row.addView(storeLabel("T"+key.substringAfter(':')+" • "+tr("متاح","Available")+" "+supply.getValue(key)),LinearLayout.LayoutParams(0,-2,1f))
+                val e=EditText(this).apply{
+                    inputType=InputType.TYPE_CLASS_NUMBER;filters=arrayOf<InputFilter>(InputFilter.LengthFilter(5));setSingleLine(true)
+                    setText((old[key]?:0).toString());setTextColor(0xFFFFE6AD.toInt());gravity=Gravity.CENTER
+                    hint="0–"+minOf(supply.getValue(key),draft.capacity)
+                }
+                row.addView(e,LinearLayout.LayoutParams(dp(92),-2));c.addView(row);inputs[key]=e
+            }
+        }
+        if(inputs.isEmpty())head.addView(storeLabel(tr("لا توجد قوات متاحة","No available troops")))
+        fun hero()=heroIds.getOrElse(picker.selectedItemPosition){0}
+        fun texts()=inputs.mapValues{it.value.text.toString()}
+        var submit:TextView?=null
+        fun validate():FormationPlanDraft.Check{
+            val checked=draft.check(hero(),texts())
+            summary.text=tr("إجمالي التشكيل","Preset total")+" "+checked.total+"/"+draft.capacity+
+                if(checked.capacityExceeded) " • "+tr("تجاوز السعة","Capacity exceeded") else ""
+            for((key,e) in inputs)e.error=if(key in checked.invalidKeys)"0–"+minOf(supply.getValue(key),draft.capacity) else null
+            preview.showRanks(if(checked.valid)ArmyRanks.fromUnits(texts().mapValues{it.value.trim().toLong()}) else null)
+            submit?.apply{isEnabled=checked.valid;alpha=if(checked.valid)1f else .55f}
+            return checked
+        }
+        fun applyCounts(counts:Map<String,Int>){
+            filling=true
+            try{inputs.forEach{(key,e)->e.setText((counts[key]?:0).toString())}} finally{filling=false}
+            validate()
+        }
+        localButton(head,tr("تعبئة بأعلى الدرجات المتاحة","Fill highest available tiers")){
+            val group=choices.getOrNull(mix.selectedItemPosition-1)?:return@localButton
+            applyCounts(draft.fillRanks(group.toSet()))
+        }.apply{isEnabled=choices.isNotEmpty();alpha=if(isEnabled)1f else .55f}
+        localButton(head,tr("استعادة الأعداد المحفوظة","Restore saved counts")){applyCounts(old)}
+        localButton(head,tr("تفريغ المسودة","Clear draft")){applyCounts(emptyMap());picker.setSelection(0)}
+        submit=localButton(panel,tr("معاينة حفظ التشكيل","Preview formation save")){
+            if(!validate().valid||busy||stale||cityRequestPending)return@localButton
+            if(snapshot?.revision!=snap.revision){activeDialog?.dismiss();refresh{showFormations()};return@localButton}
+            val canonical=draft.unitsForSave(hero(),texts())?:return@localButton
+            val units=JSONObject().apply{canonical.forEach{(key,n)->put(key,n)}}
+            activeDialog?.dismiss()
+            quote(action("SET_FORMATION_PLAN","slot" to slot,"hero" to hero(),"units" to units),tr("حفظ التشكيل كاملًا","Save complete formation")){showFormations()}
+        }
+        val watcher=object:TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){}
+            override fun afterTextChanged(s:Editable?){if(!filling)validate()}
+        }
+        inputs.values.forEach{it.addTextChangedListener(watcher)}
+        picker.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){validate()}
+            override fun onNothingSelected(parent:AdapterView<*>?){validate()}
+        }
+        validate()
+        royalChoices(tr("تشكيل الفيلق","Corps formation")+" "+slot,emptyList(),customContent=panel,backTo={showFormations()})
     }
     private fun showModernization() {
         val snap=snapshot?:return

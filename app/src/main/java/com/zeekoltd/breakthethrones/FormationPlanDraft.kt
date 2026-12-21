@@ -19,5 +19,10 @@ internal class FormationPlanDraft(val capacity:Int,val available:Map<String,Int>
         }
         return Check(total,invalid,total>capacity,hero==0 || hero in unlockedHeroes)
     }
+    /** The payload is assembled only from the same validated draft shown by the editor. */
+    fun unitsForSave(hero:Int,inputs:Map<String,String>):Map<String,Int>? {
+        if(!check(hero,inputs).valid)return null
+        return inputs.mapValues{it.value.trim().toInt()}.filterValues{it>0}
+    }
     private fun validKey(key:String)=Regex("(INFANTRY|CAVALRY|ARCHER):([1-9]|10)").matches(key)
 }
