@@ -53,5 +53,12 @@ const err=reason=>e=>e.message===reason;
  clock=latest;await sync('E');boot();
  for(const slot of ['A','B','C','D']){const s=await sync(slot);assert.equal(s.state.palaceDuty,undefined);assert.equal(s.state.troops['INFANTRY:1'].available,1200);assert.equal(s.derived.military.command.away,0);}
  assert.equal(JSON.stringify(records.get(path)),archive);
+ const action={type:'CLAIM_PALACE_SIEGE_PRIZE',weekId},report=async slot=>(await call(slot,'getPalaceSiegeReport',{weekId})).report;
+ assert.equal((await report('A')).status,'AVAILABLE');assert.equal((await report('C')).kind,'PARTICIPANT');
+ const requestPrize=await request('A',action),before=snapshot(),quote=await call('A','previewGameAction',{action,expectedRevision:requestPrize.expectedRevision});
+ assert.equal(snapshot(),before);assert.equal(quote.balanceDelta.gold,300);
+ await call('A','gameAction',requestPrize);boot();assert.equal((await report('A')).status,'CLAIMED');assert((await call('A','gameAction',requestPrize)).replayed);
+ assert((await call('A','getRoyalDispatches')).messages.some(m=>m.category==='PALACE'&&m.kind==='PALACE_RETURN_DUE'));assert.equal((await report('B')).status,'AVAILABLE');assert.equal((await report('E')).status,'NOT_JOINED');
+ console.log('PASS 94 bundled council: historical manifest, immutable preview, isolated reward receipt across WebView restart, duplicate delivery denied');
  console.log('PASS 93 bundled council: four practice profiles, server-code preview, timed occupation, restart persistence, crown and complete troop return');
 })().catch(e=>{console.error(e);process.exitCode=1;});

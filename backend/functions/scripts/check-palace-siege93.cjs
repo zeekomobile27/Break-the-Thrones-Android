@@ -58,6 +58,14 @@ const status=uid=>call(uid,'getKingdoms');
  assert.equal(joined.derived.military.command.slots[0].editLocked,true);
  assert.equal(d.arrivesAtMs,first.options[0].arrivesAtMs);
  const privateView=await board('beta');assert.equal(privateView.duty,null);assert(!JSON.stringify(privateView.board).includes(d.id));
+ const report=async u=>(await call(u,'getPalaceSiegeReport',{weekId:week})).report,claimAction={type:'CLAIM_PALACE_SIEGE_PRIZE',weekId:week};
+ assert.equal((await report('alpha')).status,'PENDING');
+ assert.deepEqual((await report('alpha')).entry.manifest,{'INFANTRY:1':300,'ARCHER:1':200});
+ assert.equal((await report('beta')).entry,null);
+ await assert.rejects(game('alpha',await sync('alpha'),claimAction),err('PALACE_SIEGE_PRIZE_LOCKED'));
+ await assert.rejects(call('beta','getPalaceSiegeReport',{weekId:week+1}),err('PALACE_WEEK_CHANGED'));
+ await assert.rejects(call('beta','getPalaceSiegeReport',{weekId:week,id:d.id}),err('INVALID_FIELDS'));
+ assert(!JSON.stringify(privateView.board).includes('manifest'));
  await assert.rejects(game('beta',await sync('beta'),action(first)),err('PALACE_SIEGE_REVISION_CONFLICT','aborted'));
  await assert.rejects(game('alpha',await sync('alpha'),{type:'CLEAR_FORMATION',slot:1}),err('FORMATION_OR_HERO_AWAY'));
  await assert.rejects(game('alpha',await sync('alpha'),action(await board('alpha'))),err('PALACE_SIEGE_ALREADY_JOINED'));
@@ -75,6 +83,18 @@ const status=uid=>call(uid,'getKingdoms');
  clock=end-1;assert(!(await board('outsider')).options[0].eligible);assert.equal((await board('holder')).board.winner,null);
  clock=end;
  const closed=await board('alpha'),rank=closed.board.ranking;
+ assert.equal(closed.personal.status,'RETURNING');assert.equal(closed.personal.kind,'PARTICIPANT');
+ assert.equal((await report('holder')).kind,'WINNER');
+ const palaceMail=async u=>(await call(u,'getRoyalDispatches')).messages.filter(m=>m.category==='PALACE');
+ const winNotice=(await palaceMail('holder')).find(m=>m.kind==='PALACE_VICTORY');
+ assert(winNotice);assert.equal(winNotice.units,1250);assert.equal(winNotice.target,String(week));assert.equal(winNotice.resourceChange,null);
+ assert.equal((await palaceMail('outsider')).length,0);
+ assert.equal((await palaceMail('alpha'))[0].kind,'PALACE_PARTICIPATION');
+ const mailBefore=await call('holder','getRoyalDispatches');
+ await call('holder','royalDispatchAction',{id:winNotice.id,status:'READ',revision:mailBefore.revision});
+ assert.equal((await palaceMail('holder'))[0].status,'READ');
+
+ await assert.rejects(game('holder',await sync('holder'),claimAction),err('PALACE_SIEGE_PRIZE_LOCKED'));
  assert.equal(closed.board.winner,'BBB');assert.equal(rank[0].controlMs,end-betaArrival);assert.equal(rank[1].controlMs,betaArrival-alphaArrival);assert.deepEqual(closed.board.changes.map(x=>[x.from,x.to,x.atMs]),[[null,'AAA',alphaArrival],['AAA','BBB',betaArrival]]);
  const court=await call('holder','getRoyalCourt');assert.equal(court.term.tag,'BBB');assert.equal(court.term.weekId,week);
  assert.equal(docs.get(key).result.winner,'BBB');assert.equal((await call('alpha','getRoyalCourt')).term.tag,'BBB');
@@ -93,8 +113,48 @@ const status=uid=>call(uid,'getKingdoms');
  for(const uid of users.slice(0,4)){const s=await sync(uid);assert.equal(s.state.palaceDuty,undefined);assert.equal(s.state.troops['INFANTRY:1'].available,1500);assert.equal(s.state.troops['ARCHER:1'].available,1500);assert.equal(s.derived.military.command.away,0);}
  assert.equal((await worker(w.REALM,20)).returns,0);
  assert.deepEqual(docs.get(key),result);
+ assert.equal((await report('beta')).status,'AVAILABLE');assert.equal((await report('outsider')).status,'NOT_JOINED');
+ await assert.rejects(game('outsider',await sync('outsider'),claimAction),err('PALACE_SIEGE_PRIZE_LOCKED'));
+ // Actual preview, reward grant and separate immutable claim; membership changes after cutoff do not rewrite eligibility.
+ const loser=await sync('beta'),loserBefore=clone([...docs]),lp=await call('beta','previewGameAction',{expectedRevision:loser.state.revision,action:claimAction});
+ assert.deepEqual([...docs],loserBefore);assert.equal(lp.balanceDelta.gold,80);assert.equal(lp.itemDelta.SPEED_15M,2);
+ const win=await sync('holder'),reqPrize={operationId:randomUUID(),expectedRevision:win.state.revision,action:claimAction};
+ const winning=await Promise.all(Array.from({length:20},()=>call('holder','gameAction',reqPrize)));
+ const accepted=winning.find(x=>!x.replayed);assert.equal(winning.filter(x=>!x.replayed).length,1);
+ assert.equal(accepted.state.resources.gold,win.state.resources.gold+300);assert.equal(accepted.state.inventory.FORGE_MATERIAL,win.state.inventory.FORGE_MATERIAL+2);
+ assert.equal((await report('holder')).status,'CLAIMED');assert.equal((await board('holder')).personal.status,'CLAIMED');
+ const messages=await palaceMail('holder');
+ assert(messages.some(m=>m.id===winNotice.id&&m.status==='READ'));assert(messages.some(m=>m.kind==='PALACE_RETURN_DUE'));
+ assert.equal(messages.filter(m=>m.kind==='PALACE_VICTORY').length,1);
+ console.log('PASS 94 palace correspondence: private cutoff and return notices, stable read mark after claim, no award through mail, outsider isolated');
+
+ await assert.rejects(game('holder',await sync('holder'),claimAction),err('PALACE_SIEGE_PRIZE_CLAIMED'));
+ const lost=await game('beta',loser,claimAction);assert.equal(lost.state.resources.gold,loser.state.resources.gold+80);
+ assert.equal((await report('beta')).status,'CLAIMED');assert.deepEqual(docs.get(key),result);
+ const claimPath=[...docs.keys()].find(k=>k.startsWith(key+'/claims/')&&docs.get(k).kind==='WINNER'),saved=clone(docs.get(claimPath));
+ docs.set(claimPath,{...saved,kind:'PARTICIPANT'});await assert.rejects(report('holder'),err('PALACE_SIEGE_INTEGRITY'));docs.set(claimPath,saved);
+ // Reject reward overflow without consuming one-time entitlement, then permit retry.
+ const guardBefore=clone(docs.get(player('guard'))),full=clone(guardBefore);full.resources.gold=1000000000000;docs.set(player('guard'),full);
+ const guardState=await sync('guard'),beforeOverflow=clone([...docs]);
+ await assert.rejects(game('guard',guardState,claimAction),err('BALANCE_LIMIT'));assert.deepEqual([...docs],beforeOverflow);
+ assert.equal((await report('guard')).status,'AVAILABLE');docs.set(player('guard'),guardBefore);
+ const rawRound=clone(result);delete rawRound.result;
+ const winnerActor=Object.entries(rawRound.entries).find(([,e])=>e.tag==='BBB')[0];
+ const finalized=S.claimSiegePrize(S.readSiege(rawRound,week),winnerActor,undefined,clock);
+ assert.deepEqual(finalized.round.result,result.result);assert.equal(finalized.report.status,'CLAIMED');assert.equal(rawRound.result,undefined);
+ const badManifest=clone(result);badManifest.entries[winnerActor].manifest['ARCHER:1']++;
+ assert.throws(()=>S.readSiege(badManifest,week),/PALACE_SIEGE_INTEGRITY/);
+ console.log('PASS 94 occupation reward atomicity: full-balance rejection keeps entitlement, on-demand finalization, malformed manifest denied');
+ clock=end+3*604800000;
+ assert.equal((await report('holder')).status,'CLAIMED');assert.equal((await report('alpha')).status,'AVAILABLE');
+ const late=await game('alpha',await sync('alpha'),claimAction);assert.equal(late.fieldAction.palaceSiegeReport.status,'CLAIMED');
+ console.log('PASS 94 occupation prizes: frozen private manifest, no premature/nonmember award, two reward tiers, read-only preview, 20 replays, alliance-change retention, tamper rejection and late archive claim');
  const single=clone(result);delete single.result;single.entries=Object.fromEntries(Object.entries(single.entries).filter(([,e])=>e.tag==='AAA'));single.revision=2;
  assert.equal(S.siegeResult(S.readSiege(single,week),end).winner,null);
+ const own=Object.keys(single.entries)[0];assert.equal(S.siegePersonalReport(single,own,undefined,clock).status,'NO_CONTEST');
+ for(const e of Object.values(single.entries))delete e.manifest;
+ assert.equal(S.readSiege(single,week).entries[own].manifest,undefined);
+
  const synthetic=clone(result);delete synthetic.result;const entries=Object.values(synthetic.entries);
  // All arrive together with equal attack/defense: lexicographically first qualified tag holds and an exact tie cannot dislodge it.
  for(const e of entries){e.attack=e.defense=100;e.startedAtMs=start;e.arrivesAtMs=start+60000;e.returnAtMs=end+60000;}
