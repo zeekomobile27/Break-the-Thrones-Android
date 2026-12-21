@@ -49,7 +49,7 @@ class StageCallableTransport(private val auth: FirebaseAuth) {
     fun open() {
         val c = post("getSessionContract", JSONObject(), true)
         if (c.optString("environment") != "STAGE" || c.optString("project") != project ||
-            c.optString("uid") != uid || c.optInt("protocolVersion") != 1 ||
+            c.optString("uid") != uid || c.optInt("protocolVersion") != 1 || c.optInt("operationJournalVersion") != 1 ||
             c.optString("ruleset") != "gdd-0.2-strategy-demo")
             throw IOException("STAGE_CONTRACT_MISMATCH")
         opened = true

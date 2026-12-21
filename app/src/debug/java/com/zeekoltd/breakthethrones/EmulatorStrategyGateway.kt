@@ -34,6 +34,8 @@ class EmulatorStrategyGateway(journal: DemoSessionJournal? = null,local: LocalCo
     @Synchronized override fun execute(action: JSONObject): JSONObject = call { demo.execute(action) }
     @Synchronized override fun hasPending(): Boolean = call { demo.hasPending() }
     @Synchronized override fun retryPending(): JSONObject = call { demo.retryPending() }
+    @Synchronized fun pendingStatus(): JSONObject = call { demo.pendingStatus() }
+    @Synchronized fun closePending(): JSONObject = call { demo.closePending() }
     @Synchronized fun joinWorld(): StrategySnapshot = call { convert(demo.join()) }
     @Synchronized fun regionalSeat(region:Int,awardWeek:Long?=null):JSONObject = call { demo.regionalSeat(region,awardWeek) }
     @Synchronized fun worldTile(x:Int,y:Int):JSONObject = call { demo.worldTile(x,y) }

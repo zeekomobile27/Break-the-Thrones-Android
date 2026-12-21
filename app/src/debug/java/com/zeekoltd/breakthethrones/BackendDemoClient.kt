@@ -97,8 +97,9 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
     private fun enqueue(name: String, request: JSONObject): JSONObject {
         check(!hasPending()) { "Resolve pending operation first" }
         require(name in queuedNames)
-        persist(Queued(name, request.toString()))
-        return retryPending()
+        val enveloped = JSONObject(request.toString()).put("requestId", UUID.randomUUID().toString())
+        persist(Queued(name, enveloped.toString()))
+        return submitPending(checkFirst = false)
     }
     @Synchronized fun snapshot(): Snapshot? = current?.let { it.copy(state = JSONObject(it.state.toString()), derived = JSONObject(it.derived.toString())) }
     @Synchronized fun sync(): Snapshot {
@@ -177,16 +178,81 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
     }
     @Synchronized fun execute(action: JSONObject): JSONObject = enqueue("gameAction", Pending(UUID.randomUUID().toString(), requireNotNull(current).revision, action.toString()).request())
     @Synchronized fun hasPending(): Boolean = queued != null
-    @Synchronized fun retryPending(): JSONObject {
+    @Synchronized fun pendingStatus(): JSONObject {
         val q = requireNotNull(queued)
+        if (!JSONObject(q.data).has("requestId")) return JSONObject().put("status", "LEGACY").put("method", q.name)
+        val receipt = journalStatus(q, close = false)
+        if (receipt.getString("status") == "CLOSED") { persist(null); current = null }
+        return receipt
+    }
+    @Synchronized fun closePending(): JSONObject {
+        val q = requireNotNull(queued)
+        if (!JSONObject(q.data).has("requestId")) return JSONObject().put("status", "LEGACY").put("method", q.name)
+        val receipt = journalStatus(q, close = true)
+        if (receipt.getString("status") == "CLOSED") { persist(null); current = null }
+        return receipt
+    }
+    private fun validateReceipt(q: Queued, receipt: JSONObject): String {
+        val status = receipt.getString("status")
+        check(PendingOperationPolicy.validReceipt(status, receipt.getString("method"), receipt.getString("requestId"),
+            q.name, JSONObject(q.data).getString("requestId"))) { "JOURNAL_RECEIPT_INCONSISTENT" }
+        return status
+    }
+    private fun journalStatus(q: Queued, close: Boolean): JSONObject {
+        val result = call(if (close) "closePendingOperation" else "getPendingOperation",
+            JSONObject().put("method", q.name).put("request", JSONObject(q.data)))
+        validateReceipt(q, result)
+        return result
+    }
+    private fun recoverAccepted(): JSONObject {
+        // Do not use the saved revision or an old response. Keep the pending
+        // envelope until a fresh authoritative snapshot was actually accepted.
+        val response = call("syncState", JSONObject())
+        accept(response)
+        persist(null)
+        return response.put("replayed", true).put("acceptedReceipt", true)
+    }
+    private fun checkPendingReceipt(q: Queued): JSONObject? = when (journalStatus(q, close = false).getString("status")) {
+        "ACCEPTED" -> recoverAccepted()
+        "NOT_FOUND" -> null // an earlier attempt could still be in flight; retry exactly
+        "CLOSED" -> { persist(null); current = null; throw ApiError("FAILED_PRECONDITION", "JOURNAL_CLOSED") }
+        "CONFLICT" -> throw ApiError("FAILED_PRECONDITION", "JOURNAL_ID_REUSED")
+        else -> throw ApiError("UNAVAILABLE", "JOURNAL_RECEIPT_INCONSISTENT")
+    }
+    @Synchronized fun retryPending(): JSONObject = submitPending(checkFirst = true)
+    private fun submitPending(checkFirst: Boolean): JSONObject {
+        val q = requireNotNull(queued)
+        val payload = JSONObject(q.data)
+        val enveloped = payload.has("requestId")
+        if (enveloped && checkFirst) checkPendingReceipt(q)?.let { return it }
         try {
-            val response = call(q.name, JSONObject(q.data))
+            val response = call(q.name, payload)
+            if (enveloped) {
+                check(validateReceipt(q, response.getJSONObject("journalReceipt")) == "ACCEPTED")
+            }
             if (q.name in setOf("gameAction", "donateAllianceProject", "joinWorld", "palaceAction", "provinceAction", "allianceCharterAction")) accept(response)
             persist(null)
             return response
         } catch (e: ApiError) {
-            // Only definite server rejections permit a new operation. Unknown outcomes stay queued.
-            if (e.status in setOf("INVALID_ARGUMENT", "FAILED_PRECONDITION", "ABORTED", "ALREADY_EXISTS") && !(stage != null && e.message == "DEMO_ONLY")) persist(null)
+            val reason = e.message.orEmpty()
+            if (!enveloped) {
+                // Never attach a new ID to an ambiguous request from an older APK.
+                if (PendingOperationPolicy.legacyCanDiscard(e.status, reason)) persist(null)
+                throw e
+            }
+            if (reason == "JOURNAL_ALREADY_ACCEPTED" || reason == "JOURNAL_CLOSED") {
+                checkPendingReceipt(q)?.let { return it }
+                throw e
+            }
+            if (PendingOperationPolicy.mayFenceRejection(e.status, reason)) {
+                // Only an atomic fence proves the operation cannot still commit.
+                when (journalStatus(q, close = true).getString("status")) {
+                    "ACCEPTED" -> return recoverAccepted()
+                    "CLOSED" -> { persist(null); current = null }
+                    "CONFLICT" -> throw ApiError("FAILED_PRECONDITION", "JOURNAL_ID_REUSED")
+                    else -> throw ApiError("UNAVAILABLE", "JOURNAL_RECEIPT_INCONSISTENT")
+                }
+            }
             throw e
         }
     }
@@ -206,7 +272,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
     }
     private fun call(name: String, data: JSONObject): JSONObject {
         journal?.assertOwner(journalOwner)
-        check(name in setOf("syncState", "getCatalog", "getRecoveryStatus", "recoverDeadlines", "getKingdoms", "getRoyalCourt", "royalCourtAction", "getRoyalDispatches", "royalDispatchAction", "getCompensations", "claimCompensation", "joinWorld", "getSector", "getSectorTraffic", "getWorldTile", "getRegionalSeat", "previewGameAction", "gameAction", "getPalace", "getPalacePrizes", "getPalaceSiegeReport", "getFrontierRegion", "getAllianceExchange", "getAllianceDiplomacy", "getAllianceRally", "diplomacyAction", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceTerritory", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp", "getRoyalEvents", "getAllianceCharters", "previewAllianceCharter", "allianceCharterAction", "getProvince", "previewProvinceAction", "provinceAction"))
+        check(name in setOf("syncState", "getCatalog", "getPendingOperation", "closePendingOperation", "getRecoveryStatus", "recoverDeadlines", "getKingdoms", "getRoyalCourt", "royalCourtAction", "getRoyalDispatches", "royalDispatchAction", "getCompensations", "claimCompensation", "joinWorld", "getSector", "getSectorTraffic", "getWorldTile", "getRegionalSeat", "previewGameAction", "gameAction", "getPalace", "getPalacePrizes", "getPalaceSiegeReport", "getFrontierRegion", "getAllianceExchange", "getAllianceDiplomacy", "getAllianceRally", "diplomacyAction", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceTerritory", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp", "getRoyalEvents", "getAllianceCharters", "previewAllianceCharter", "allianceCharterAction", "getProvince", "previewProvinceAction", "provinceAction"))
         stage?.let { return it.call(name, data) }
         val url = "http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name"
         val body = JSONObject().put("data", data)

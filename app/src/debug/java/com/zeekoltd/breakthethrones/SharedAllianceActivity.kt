@@ -376,6 +376,9 @@ class SharedAllianceActivity : AppCompatActivity() {
         return when {
             e is AcceptedRefreshError -> t("قُبل الطلب في السيرفر، لكن لم يصل تحديث اللوحة. حدّث الحالة ولا تكرر الطلب.", "Request accepted, but the updated board could not be loaded. Refresh; do not submit again.")
             reason == "CITY_SESSION_BUSY" -> t("الحساب مفتوح في شاشة أخرى. انتظر إغلاقها ثم حدّث المجلس.", "This profile is open in another screen. Close it, then refresh.")
+            reason == "JOURNAL_CLOSED" -> t("أُغلق الطلب دون تنفيذ. حدّث الحالة قبل تقديم طلب آخر.", "The request was closed without acceptance. Refresh before submitting another.")
+            reason == "JOURNAL_ID_REUSED" || reason == "JOURNAL_RECEIPT_INCONSISTENT" -> t("تعذر مطابقة إيصال السيرفر؛ بقي الطلب محفوظًا دون تنفيذ مكرر.", "The server receipt could not be matched; the request remains saved without duplicate execution.")
+            reason == "STAGE_CONTRACT_MISMATCH" -> t("نسخة السيرفر غير متوافقة مع هذا التطبيق. حدّث السيرفر أولًا.", "Server contract does not match this app. Update the server first.")
             reason == "EMULATOR_OPERATION_PENDING" -> t("توجد عملية لم يُحسم ردها. أعد إرسال الطلب نفسه.", "An operation is unresolved. Retry the same request.")
             e is StrategyApiError && e.status == "ABORTED" -> t("تغيرت الحالة في السيرفر. حدّث البيانات ثم أكد قرارًا جديدًا.", "Server state changed. Refresh and confirm a new decision.")
             reason == "ALLIANCE_FULL" -> t("اكتمل عدد أعضاء التحالف.", "Alliance membership is full.")
@@ -508,6 +511,40 @@ class SharedAllianceActivity : AppCompatActivity() {
             else if(repair)dialog.setPositiveButton(t("تحديث الحالة","Refresh state")){_,_->refresh()}
             dialog.show()
         }
+    }
+    private fun inspectPending(close: Boolean = false) {
+        if (busy || !pending || !live) return
+        run(t("جارٍ التحقق من إيصال الطلب…", "Checking request receipt…"), { g ->
+            if (close) g.closePending() else g.pendingStatus()
+        }) { result ->
+            val receipt = result.getString("status")
+            val description = when (receipt) {
+                "ACCEPTED" -> t("اعتمد السيرفر العملية بالفعل. استعد أحدث حالة دون تكرار التنفيذ.", "Server accepted this request. Restore the latest state without repeating it.")
+                "CLOSED" -> t("لم تُنفذ العملية المُغلقة ولن تُنفذ لاحقًا.", "The closed request was not accepted and cannot execute later.")
+                "NOT_FOUND" -> t("لا يوجد إيصال حتى الآن. قد يكون الطلب قيد المعالجة؛ أعد المحاولة أو أغلق الطلب بحاجز السيرفر.", "No receipt yet. The request may be in flight; retry or close it using the server fence.")
+                "CONFLICT" -> t("المعرف مرتبط بطلب مختلف. بقي الطلب محفوظًا للتحقق.", "The ID belongs to a different payload. The saved request remains held.")
+                "LEGACY" -> t("هذا طلب من إصدار سابق بلا إيصال موحد. لا يمكن إغلاقه بأمان؛ أعد الطلب الأصلي نفسه.", "This older request has no universal receipt. It cannot be safely closed; retry the original request.")
+                else -> t("تعذر التحقق من الإيصال. لم نحذف الطلب.", "The receipt could not be verified. The request was retained.")
+            }
+            if (receipt == "CLOSED") { profile = null; data = null; detail = null }
+            render()
+            val dialog = AlertDialog.Builder(this).setTitle(t("إيصال العملية", "Operation receipt"))
+                .setMessage(description).setNegativeButton(t("إغلاق", "Close"), null)
+            when (receipt) {
+                "ACCEPTED" -> dialog.setPositiveButton(t("استعادة الحالة", "Restore state")) { _, _ -> retry() }
+                "CLOSED" -> dialog.setPositiveButton(t("تحديث", "Refresh")) { _, _ -> if (pending) retry() else refresh() }
+                "NOT_FOUND" -> dialog.setPositiveButton(t("إغلاق الطلب غير المنفذ", "Close unaccepted request")) { _, _ ->
+                    if (live && pending && !busy) AlertDialog.Builder(this)
+                        .setMessage(t("سيمنع السيرفر تنفيذ الطلب مستقبلًا إن لم يكن معتمدًا. لا يلغي هذا أي عملية معتمدة.", "The server will prevent later execution if this request is unaccepted. This does not undo an accepted operation."))
+                        .setNegativeButton(t("رجوع", "Back"), null).setPositiveButton(t("تأكيد", "Confirm")) { _, _ -> inspectPending(true) }.show()
+                }
+            }
+            dialog.show()
+        }
+    }
+    private fun pendingControls(parent: LinearLayout) {
+        button(parent, t("إعادة الطلب المحفوظ", "Retry saved request"), !busy) { retry() }
+        button(parent, t("فحص إيصال العملية", "Check operation receipt"), !busy) { inspectPending() }
     }
     private fun retry() {
         val request = fetch()
@@ -746,7 +783,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null;compensationData=null;territoryData=null
             timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear();commandPhaseLabels.clear();royalNoticeLabel=null; royalNoticeUntil=0L; screen.removeAllViews()
             line(screen, t("تعذر عرض البيانات.", "Unable to display data."), true)
-            button(screen, if (pending) t("إعادة الطلب المحفوظ", "Retry saved request") else t("تحديث", "Refresh")) { if (pending) retry() else refresh() }
+            if (pending) pendingControls(screen) else button(screen, t("تحديث", "Refresh")) { refresh() }
             if(!pending && !busy)button(screen,t("سلامة العمليات المحفوظة","Saved work integrity")){recoveryConsole()}
             button(screen, t("رجوع", "Back")) { finish() }
         }
@@ -768,7 +805,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (!BuildConfig.BTT_STAGE_PREVIEW && !busy && !pending && (!externalEmulator || data == null)) button(screen, if (externalEmulator) t("فتح عالم التدريب دون اتصال", "Open offline practice") else t("أدوات التدريب ووقت المحاكاة", "Practice tools & clock")) { practiceTools() }
         if (status.isNotEmpty()) line(screen, status, true)
         if (busy) { screen.addView(ProgressBar(this), LinearLayout.LayoutParams(dp(28), dp(28)).apply { gravity = Gravity.CENTER }); return }
-        if (pending) { button(screen, t("إعادة الطلب المحفوظ", "Retry saved request")) { retry() }; return }
+        if (pending) { pendingControls(screen); return }
         button(screen,t("سلامة العمليات المحفوظة","Saved work integrity")){recoveryConsole()}
         if (data == null) { line(screen, if (BuildConfig.BTT_STAGE_PREVIEW) t("الاختبار يعتمد على الخادم فقط؛ لا يوجد حفظ لعبة محلي.", "Server-only staging; no local game save.") else if (externalEmulator) t("اتصال محاكي Firebase فقط؛ لا تُرسل بيانات حساب اللعبة.", "Firebase emulator only; no actual game account data is sent.") else t("هذا العالم مستقل ومحلي؛ لا يحتاج إلى الإنترنت أو Firebase.", "This practice world is local and independent; no internet or Firebase required.")); return }
         royalCourt?.let { court ->
@@ -4108,7 +4145,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(head,t("تحديث","Refresh"),!pending){refresh(detail?.optJSONObject("alliance")?.optString("tag"))}
         if(status.isNotEmpty())line(screen,status,true)
         if(busy){screen.addView(ProgressBar(this),LinearLayout.LayoutParams(dp(28),dp(28)).apply{gravity=Gravity.CENTER});return}
-        if(pending){button(screen,t("إعادة الطلب المحفوظ","Retry saved request")){retry()};return}
+        if(pending){pendingControls(screen);return}
         val current=world
         if(data==null||profile==null||current==null){
             line(screen,t("لم يتم تحميل القطاع بعد.","Sector has not loaded yet."))
