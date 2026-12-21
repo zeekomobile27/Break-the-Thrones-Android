@@ -2043,7 +2043,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         "MARCH_SHIELDED" -> t("توجد حماية قلعة سارية","An active city shield prevents the march")
         "MARCH_PACT_OR_ALLY" -> t("العضوية المشتركة أو المعاهدة تمنع الهجوم","Alliance membership or pact prevents attack")
         "MARCH_SYNC_REQUIRED" -> t("وصل الجيش؛ حدّث لاعتماد النتيجة","Army arrived; refresh to settle the result")
-        "MARCH_BOOST_PHASE","MARCH_BOOST_NOT_READY" -> t("تغيرت مرحلة المسير؛ حدّث الحالة","March phase changed; refresh")
+        "PALACE_SIEGE_TRAVEL_REQUIRED","PALACE_SIEGE_DUTY_CHANGED","MARCH_BOOST_PHASE","MARCH_BOOST_NOT_READY" -> t("تغيرت مرحلة المسير؛ حدّث الحالة","March phase changed; refresh")
         "MARCH_BOOST_ITEM_NOT_OWNED" -> t("لا يتوفر عنصر التسريع في المخزون","Speedup item unavailable")
         "MARCH_BOOST_MINIMUM" -> t("الوقت المتبقي أقل من حد التسريع","Remaining time is too short to accelerate")
         "MARCH_BOOST_LIMIT" -> t("بلغت حد التسريع لهذه المرحلة","Acceleration limit reached for this leg")
@@ -3299,7 +3299,11 @@ class SharedAllianceActivity : AppCompatActivity() {
             } ?: ""
             val recallDetail=if (action.optString("type")=="RECALL_RALLY") "\n"+t("تعود جميع الفيالق وفق مسافاتها الفعلية، دون إصابات أو استرداد المؤونة. تُلغى المواجهة ويبقى الجنود محجوزين حتى العودة.","All corps return according to distance travelled, without wounds or supply refunds. Combat is cancelled; troops remain reserved until return.") else ""
             val boostDetail=field?.optJSONObject("boost")?.let { b ->
-                "\n"+t("الوقت الموفر","Time saved")+" • "+duration(b.getLong("savedMs"))+"\n"+t("الموعد الجديد","New arrival or return")+" • "+utc(b.getLong("endsAtMs"))+"\n"+t("لا تتغير نتيجة المعركة أو فترة الحماية بسبب التسريع.","Acceleration does not change battle results or the cooldown.")
+                "\n"+t("الوقت الموفر","Time saved")+" • "+duration(b.getLong("savedMs"))+"\n"+t("الموعد الجديد","New arrival or return")+" • "+utc(b.getLong("endsAtMs"))+"\n"+
+                    (if(action.optString("type")=="BOOST_PALACE_MARCH"){
+                        if(action.optString("phase")=="OUTBOUND")t("يُقدم موعد وصول الفيلق فقط؛ تبقى نهاية الجولة ومدة العودة الأصلية ثابتتين.","Only the arrival advances; the round cutoff and original return duration stay fixed.")
+                        else t("تتقدم عودة الفيلق دون تغيير النتيجة النهائية أو أهلية المكافأة.","Return advances without changing the final result or reward qualification.")
+                    }else t("لا تتغير نتيجة المعركة أو فترة الحماية بسبب التسريع.","Acceleration does not change battle results or the cooldown."))
             } ?: ""
             val wildJourneyDetail=field?.optJSONObject("timeline")?.let{timeline->
                 val encounter=field?.optJSONObject("encounter")
@@ -5009,6 +5013,14 @@ class SharedAllianceActivity : AppCompatActivity() {
             } ?: line(c,t("تقرير قديم لا يحتوي على تفاصيل الدرجات.","Legacy report has no tier detail."))
             line(c,t("الهجوم المثبت","Locked attack")+" "+e.getLong("attack")+" • "+t("الدفاع","Defense")+" "+e.getLong("defense"))
             line(c,t("الوصول","Arrival")+" "+utc(e.getLong("arrivesAtMs"))+" • "+t("العودة","Return")+" "+utc(e.getLong("returnAtMs")))
+            val outbound=objects(e,"outboundBoosts")
+            val returning=objects(e,"returnBoosts")
+            if(outbound.isNotEmpty()||returning.isNotEmpty()){
+                line(c,t("تسريعات الذهاب / العودة","Outbound / return boosts")+" • "+outbound.size+" / "+returning.size)
+                for((leg,steps) in listOf(t("الذهاب","Outbound") to outbound,t("العودة","Return") to returning)){
+                    for(step in steps)line(c,leg+" • "+itemName(step.getString("item"))+" • "+utc(step.getLong("atMs")))
+                }
+            }
         }
         report.optJSONObject("standing")?.let { r ->
             line(c,t("مدة سيطرة التحالف","Alliance control time")+" "+duration(r.getLong("controlMs"))+" • "+t("الفيالق الواصلة","Corps arrived")+" "+r.getInt("arrived"))
@@ -5052,6 +5064,23 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
         }
         s.optJSONObject("previous")?.let{previous->line(c,t("الأسبوع السابق","Previous week")+" • "+previous.getLong("weekId")+" • "+if(previous.isNull("winner"))t("لا فائز عسكري","No military winner")else previous.getString("winner"))}
+        s.optJSONObject("duty")?.let { duty ->
+            val now=serverNow()
+            val arrival=duty.getLong("arrivesAtMs");val cutoff=duty.getLong("endsAtMs");val back=duty.getLong("returnAtMs")
+            val phaseNow=when{now<arrival->"OUTBOUND";now<cutoff->"OCCUPATION";now<back->"RETURN";else->"COMPLETE"}
+            val timeline=card(body,t("مسيرة فيلق القصر","Palace corps march"),R.drawable.btt_art_legion)
+            line(timeline,when(phaseNow){"OUTBOUND"->t("في طريق الذهاب","Outbound");"OCCUPATION"->t("في موقع المنافسة","At occupation site");"RETURN"->t("في طريق العودة","Returning");else->t("بانتظار تحديث السيرفر","Awaiting server refresh")},true)
+            line(timeline,t("الوصول","Arrival")+" • "+utc(arrival))
+            line(timeline,t("العودة","Return")+" • "+utc(back))
+            s.optJSONObject("speedups")?.takeIf{it.optString("id")==duty.optString("id")&&it.optString("phase")==phaseNow}?.let{speed->
+                for(q in objects(speed,"options")){
+                    val item=q.getString("item")
+                    val title=t("تسريع فيلق القصر","Accelerate palace corps")+" • "+itemName(item)
+                    line(timeline,itemName(item)+" × "+q.getInt("count")+" • "+t("الوقت الموفر","Time saved")+" "+duration(q.getLong("savedMs")))
+                    button(timeline,title){quote(forceAction("BOOST_PALACE_MARCH","jobId" to duty.getString("id"),"phase" to phaseNow,"item" to item),title)}
+                }
+            }
+        }
         s.optJSONObject("personal")?.takeIf{it.optString("status")!="NOT_JOINED"}?.let{palaceSiegeReportCard(it)}
         s.optJSONObject("previousPersonal")?.takeIf{it.optString("status")!="NOT_JOINED"}?.let{palaceSiegeReportCard(it,true)}
         s.optJSONObject("archive")?.takeIf{it.optLong("weekId")!=s.optJSONObject("personal")?.takeIf{r->r.optString("status")!="NOT_JOINED"}?.optLong("weekId") && it.optLong("weekId")!=s.optJSONObject("previousPersonal")?.takeIf{r->r.optString("status")!="NOT_JOINED"}?.optLong("weekId")}?.let{palaceSiegeReportCard(it,true)}
