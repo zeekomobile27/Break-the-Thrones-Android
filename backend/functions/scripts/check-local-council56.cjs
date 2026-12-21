@@ -114,12 +114,20 @@ const err=reason=>e=>e.message===reason;
  // Level-five traveler, no virtual purchase and no production configuration.
  const transfer={type:'TRANSFER_KINGDOM',destination:'demo-realm-2'};
  const old=(await sync('E')).state.home;
+ const clearance=await call('E','getKingdoms');assert.equal(clearance.freeStatus,'AVAILABLE');assert(clearance.clearance.suggestions.length>0);
+ const clean=snapshot();await call('E','getKingdoms');assert.equal(snapshot(),clean);
  const moved=await game('E',transfer);assert.equal(moved.state.home.realm,'demo-realm-2');assert(moved.state.kingdom.freeUsed);
  assert.equal((await tile('E',513,521)).territory,null);
  assert.equal((await tile('A',513,521)).territory.tag,'AAA');
  assert.equal((await tile('A',old.x,old.y)).isHome,false);
  await assert.rejects(game('E',{...transfer,destination:'demo-realm-3'}),err('KINGDOM_FREE_TRANSFER_UNAVAILABLE'));
- console.log('PASS local council: level-five one-time transfer and distinct kingdom records');
+ boot();
+ const relocated=await call('E','getKingdoms');assert.equal(relocated.clearance.transferReceipt.from.realm,world.REALM);assert.equal(relocated.clearance.transferReceipt.to.realm,'demo-realm-2');
+ const point=relocated.clearance.suggestions[0];assert(point);
+ await game('E',{type:'RELOCATE_CITY',x:point.x,y:point.y});boot();
+ const reloaded=await call('E','getKingdoms');assert.equal(reloaded.clearance.relocateReceipt.to.x,point.x);assert(reloaded.relocateBlockers.includes('KINGDOM_RELOCATE_COOLDOWN'));assert(!reloaded.clearance.suggestions.length);
+ assert.equal((await call('A','getKingdoms')).clearance.transferReceipt,null);
+ console.log('PASS local council: level-five one-time transfer, distinct kingdom records, read-only suggestions and both receipts after WebView restart');
  // An invalid write or corrupt world is never accepted by host. Failed call returns no changes.
  const unchanged=snapshot(),failure=await send('A','gameAction',{operationId:crypto.randomUUID(),expectedRevision:0,action:{type:'COLLECT'}});
  assert(!failure.ok&&!failure.changes);assert.equal(snapshot(),unchanged);

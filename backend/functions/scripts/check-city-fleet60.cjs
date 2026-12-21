@@ -52,7 +52,7 @@ const status=uid=>call(uid,'getKingdoms');
  const before=clone([...docs]);await call('alpha','previewGameAction',{action:two,expectedRevision:first.state.revision});assert.deepEqual([...docs],before);
  const req={operationId:randomUUID(),expectedRevision:first.state.revision,action:two};const accepted=await Promise.all(Array.from({length:20},()=>call('alpha','gameAction',req)));assert.equal(accepted.filter(x=>!x.replayed).length,1);
  const second=await sync('alpha'),d2=second.state.extraCityMarches[0];assert.equal(d2.speed,14);assert.equal(d2.arriveAtMs,clock+C.marchDuration(d2.from,d2.to,14));assert(C.marchDuration(d2.from,d2.to,14)<C.marchDuration(d2.from,d2.to,8));
- const third=await run('alpha',three),d3=third.state.extraCityMarches[1];assert.equal(third.derived.cityWar.activeMarches.length,3);assert.equal(third.derived.cityWar.command.free,0);assert.equal(third.derived.power,p);assert.equal(third.derived.camp.occupied,camp);assert.equal(third.derived.military.totals.away,3000);
+ const third=await run('alpha',three),d3=third.state.extraCityMarches[1];assert.equal(third.derived.cityWar.activeMarches.length,3);assert.equal(third.derived.cityWar.command.free,0);assert.equal(third.derived.power,p);assert.equal(third.derived.camp.occupied,camp);assert.equal(third.derived.military.totals.away,3000);assert.equal((await call('alpha','getKingdoms')).clearance.work.find(w=>w.kind==='CITY_MARCH').count,3);
  const full=await tile('alpha',516);assert(full.attackOptions[0].blockers.includes('MARCH_FLEET_FULL'));
  await assert.rejects(run('alpha',{type:'CLEAR_FORMATION',slot:2}),err('FORMATION_OR_HERO_AWAY'));
  await assert.rejects(run('alpha',{type:'ASSIGN_WEAPON',hero:3,weapon:0}),err('FORMATION_OR_HERO_AWAY'));
@@ -63,7 +63,7 @@ const status=uid=>call(uid,'getKingdoms');
  console.log('PASS fleet formation limits, three independent reservations, speed, preview immutability, 20 replays, all equipment locks and corrupted state rejection');
  const inbound=await tile('echo',500);assert(inbound.attackOptions[0].eligible,JSON.stringify(inbound.attackOptions[0]));
  const incoming=await run('echo',await start('echo',500,1));const defense=(await sync('alpha')).state.extraCityMarches.find(x=>x.role==='DEFENDER');
- assert(defense);assert.equal(defense.slot,0);assert.deepEqual(defense.units,{});assert.equal((await sync('alpha')).derived.cityWar.activeMarches.length,4);
+ assert(defense);assert.equal(defense.slot,0);assert.deepEqual(defense.units,{});assert.equal((await sync('alpha')).derived.cityWar.activeMarches.length,4);assert.equal((await call('alpha','getKingdoms')).clearance.work.find(w=>w.kind==='CITY_MARCH').count,4);
  const denied=await tile('foxtrot',500);assert(denied.attackOptions[0].blockers.includes('MARCH_PARTY_BUSY'));
  // A later arrival can settle from a remote account before earlier arrivals; ordering and cooldown remain valid.
  clock=Math.max(d1.arriveAtMs,d2.arriveAtMs,d3.arriveAtMs,defense.arriveAtMs);

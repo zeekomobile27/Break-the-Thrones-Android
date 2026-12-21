@@ -8,7 +8,7 @@ async function account(){const a=await post('http://127.0.0.1:9099/identitytoolk
  const a=await account(),s=await a.call('syncState'),realm=s.state.kingdom.id;
  assert(['demo-realm-1','demo-realm-2','demo-realm-3'].includes(realm));
  const joined=await a.call('joinWorld'),home=joined.state.home;assert.equal(home.realm,realm);
- const k=await a.call('getKingdoms'),c=await a.call('getRoyalCourt');assert.equal(k.realm,realm);assert.equal(k.freeStatus,'LOCKED');assert.equal(k.kingdoms.length,3);assert.equal(c.realm,realm);assert.equal(k.paidTransferEnabled,false);
+ const k=await a.call('getKingdoms'),c=await a.call('getRoyalCourt');assert.equal(k.realm,realm);assert.equal(k.freeStatus,'AVAILABLE');assert.equal(k.kingdoms.length,3);assert.equal(c.realm,realm);assert.equal(k.paidTransferEnabled,false);
  const dest=k.kingdoms.find(r=>r.id!==realm&&r.available);if(dest)await assert.rejects(a.call('previewGameAction',{expectedRevision:joined.state.revision,action:{type:'TRANSFER_KINGDOM',destination:dest.id}}),e=>e.status==='FAILED_PRECONDITION');
  const cx=Math.floor(home.x/32),cy=Math.floor(home.y/32),sector=await a.call('getSector',{cx,cy,after:null});assert.equal(sector.realm,realm);
  let target;outer:for(let y=sector.bounds.minY;y<=sector.bounds.maxY;y++)for(let x=sector.bounds.minX;x<=sector.bounds.maxX;x++){
