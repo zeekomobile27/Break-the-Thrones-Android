@@ -18,6 +18,8 @@ app/src/*/google-services.json
 *.pem
 *.p12
 secrets.properties
+btt-preview.base64
+btt-preview-signing/
 
 # JavaScript dependencies and Firebase local-emulator logs
 node_modules/
