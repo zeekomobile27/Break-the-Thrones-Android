@@ -120,6 +120,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var provinceSeatMode=false
     private var seatAwardWeek:Long?=null
     private var territoryMode=false
+    private var coordinationMode=false
     private var territoryPage=0
     private var territorySection=0
     private var territoryOwnedPage=0
@@ -226,6 +227,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         armyHero=savedInstanceState?.getInt("armyHero",1)?.coerceIn(1,10) ?: 1
         provinceSeatMode=savedInstanceState?.getBoolean("provinceSeatMode") ?: false
         territoryMode=savedInstanceState?.getBoolean("territoryMode") ?: destination?.territory ?: false
+        coordinationMode=savedInstanceState?.getBoolean("coordinationMode") ?: destination?.coordination ?: false
         territoryPage=(savedInstanceState?.getInt("territoryPage")?:0).coerceIn(0,6)
         territorySection=(savedInstanceState?.getInt("territorySection")?:0).coerceIn(0,1)
         provinceRegion=savedInstanceState?.getInt("provinceRegion",-1)?.takeIf{it in 0..15}
@@ -263,7 +265,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         outState.putBoolean("caravanPlannerOpen",caravanPlannerOpen)
         outState.putInt("mailSection",mailSection);outState.putInt("workSection",workSection);outState.putInt("armySection",armySection);outState.putInt("operationSection",operationSection);outState.putInt("commandPlanChoice",commandPlanChoice)
         outState.putInt("armySlot",armySlot);outState.putInt("armyHero",armyHero);outState.putInt("charterSection",charterSection);outState.putInt("kingdomSection",kingdomSection)
-        outState.putBoolean("territoryMode",territoryMode);outState.putInt("territoryPage",territoryPage);outState.putInt("territorySection",territorySection);outState.putString("greetedTerm",greetedTerm);outState.putBoolean("provinceSeatMode",provinceSeatMode);outState.putInt("provinceRegion",provinceRegion ?: -1)
+        outState.putBoolean("coordinationMode",coordinationMode);outState.putBoolean("territoryMode",territoryMode);outState.putInt("territoryPage",territoryPage);outState.putInt("territorySection",territorySection);outState.putString("greetedTerm",greetedTerm);outState.putBoolean("provinceSeatMode",provinceSeatMode);outState.putInt("provinceRegion",provinceRegion ?: -1)
         outState.putLong("seatAwardWeek",seatAwardWeek ?: -1L)
         super.onSaveInstanceState(outState)
     }
@@ -363,12 +365,12 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         if(previousHome!=null && previousHome.toString()!=nextHome?.toString()){
             caravanPlannerOpen=false;caravanPlanDraft.clear()
-            sectorChoice=null; worldPose=null; sectorPages.clear(); provinceRegion=null; provinceSeatMode=false; seatAwardWeek=null; frontierRegion=null; palaceArchiveWeek=null;siegeArchiveWeek=null; charterAfter=null; charterPages.clear(); cursor=null; previousPages.clear(); greetedTerm=null; diplomacyPartner=null; exchangePartner=null; territoryMode=false; territoryPage=0; territorySection=0
+            sectorChoice=null; worldPose=null; sectorPages.clear(); provinceRegion=null; provinceSeatMode=false; seatAwardWeek=null; frontierRegion=null; palaceArchiveWeek=null;siegeArchiveWeek=null; charterAfter=null; charterPages.clear(); cursor=null; previousPages.clear(); greetedTerm=null; diplomacyPartner=null; exchangePartner=null; territoryMode=false;coordinationMode=false; territoryPage=0; territorySection=0
         }
         kingdoms=v.kingdoms;royalCourt=v.royalCourt;royalDispatches=v.mail;compensationData=v.compensations
-        if(data?.optString("membership")!=v.dashboard.optString("membership") && data!=null){territoryMode=false;territoryPage=0;territorySection=0}
+        if(data?.optString("membership")!=v.dashboard.optString("membership") && data!=null){territoryMode=false;coordinationMode=false;territoryPage=0;territorySection=0}
         territoryData=v.territory
-        if(v.dashboard.isNull("membership")){territoryMode=false;territoryPage=0}
+        if(v.dashboard.isNull("membership")){territoryMode=false;coordinationMode=false;territoryPage=0}
         territoryData?.optJSONObject("territory")?.let{territoryPage=it.getInt("page")}
         data = v.dashboard; profile = v.snapshot
         directory = v.directory; detail = v.detail; world = v.sector; palace = v.palace; province=v.province; royalEvents=v.events; allianceCharters=v.charters; frontierPublic=v.frontier; allianceExchange=v.exchange; diplomatic=v.diplomatic; allianceRally=v.rally
@@ -389,6 +391,8 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "STAGE_CONTRACT_MISMATCH" -> t("نسخة السيرفر غير متوافقة مع هذا التطبيق. حدّث السيرفر أولًا.", "Server contract does not match this app. Update the server first.")
             reason == "EMULATOR_OPERATION_PENDING" -> t("توجد عملية لم يُحسم ردها. أعد إرسال الطلب نفسه.", "An operation is unresolved. Retry the same request.")
             e is StrategyApiError && e.status == "ABORTED" -> t("تغيرت الحالة في السيرفر. حدّث البيانات ثم أكد قرارًا جديدًا.", "Server state changed. Refresh and confirm a new decision.")
+            reason == "ALLIANCE_COORDINATION_COOLDOWN" -> t("انتظر انتهاء مهلة التنسيق وحدّث اللوحة.","Wait for the coordination cooldown and refresh.")
+            reason == "ALLIANCE_COORDINATION_UNCHANGED" -> t("الإشارة لم تتغير. حدّث اللوحة.","Signal is unchanged. Refresh the board.")
             reason == "ALLIANCE_FULL" -> t("اكتمل عدد أعضاء التحالف.", "Alliance membership is full.")
             reason == "ALLIANCE_ALREADY_MEMBER" -> t("أنت عضو في تحالف بالفعل.", "Already an alliance member.")
             reason == "ALLIANCE_PROJECT_OVERFUND" || reason == "ALLIANCE_PROJECT_STAGE_CHANGED" -> t("تغير تمويل المرحلة. حدّث اللوحة.", "Project funding changed. Refresh the board.")
@@ -615,7 +619,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     if (live) {
                         slot = next; caravanPlannerOpen=false;caravanPlanDraft.clear();mailSection=0;mailPage=0;mailFilter=0;mailMilitaryOnly=false;mailSelectedRef=null;commandReportFilter=0;commandReportPage=0;compensationHistoryPage=0;diplomacyPartner=null; exchangePartner=null; greetedTerm=null; tab = 0; palaceArchiveWeek=null;siegeArchiveWeek=null; charterAfter=null; charterPages.clear(); charterSection=0; exchangeSection=0; exchangePage=0; exchangeFilter=0; prefix = ""; cursor = null; previousPages.clear(); data = null
                         profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null;compensationData=null
-                        sectorChoice = null; worldPose = null; sectorIntentRealm=null; worldLandSelection=false; sectorPages.clear(); territoryMode=false;territoryPage=0;territoryOwnedPage=0;territorySection=0;territoryData=null; kingdomSection = 0; occasionSection=0; workSection = 0; armySection=8; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false;provinceSeatMode=false;seatAwardWeek=null; showTripHistory = false
+                        sectorChoice = null; worldPose = null; sectorIntentRealm=null; worldLandSelection=false; sectorPages.clear(); territoryMode=false;coordinationMode=false;territoryPage=0;territoryOwnedPage=0;territorySection=0;territoryData=null; kingdomSection = 0; occasionSection=0; workSection = 0; armySection=8; armyTroop="INFANTRY"; armyHero=1; armySlot=1; progressSection=0; civicSection=0; operationSection=0; provinceRegion=null;provinceWorkIndex=0;provinceShowPersonal=false;provinceSeatMode=false;seatAwardWeek=null; showTripHistory = false
                         pending = false; busy = false; refresh()
                     }
                 }
@@ -838,7 +842,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             val tabs = row(screen)
             for (i in start..start+3) button(tabs, titles[i], selected = tab == i) {
                 tab = i; detail = null
-                if (i == 1) { cursor = null; previousPages.clear(); refresh() } else if(i>=5 || i==0&&territoryMode)refresh() else render()
+                if (i == 1) { cursor = null; previousPages.clear(); refresh() } else if(i>=5 || i==0&&(territoryMode||coordinationMode))refresh() else render()
             }
         }
         button(screen,t("المعاهدات والتجارة والدبلوماسية","Charters, trade & diplomacy"),selected=tab==8){openAllianceCharters()}
@@ -861,12 +865,14 @@ class SharedAllianceActivity : AppCompatActivity() {
             }
             return
         }
+        if(coordinationMode){coordinationBoard(guild);return}
         if(territoryMode){territoryBoard(guild);return}
         val tag = guild.getString("tag"); val revision = guild.getLong("revision"); val role = guild.optString("role")
         val c = card(body, tag, R.drawable.btt_art_alliance, roleName(role) + " • " + modeName(guild.optString("mode")))
         line(c, t("الأعضاء", "Members") + ": " + guild.optInt("memberCount") + "/" + guild.optInt("memberLimit"))
         meter(c, guild.optLong("memberCount"), guild.optLong("memberLimit"))
-        button(c,t("إدارة أراضي التحالف","Alliance territory")){territoryMode=true;territoryPage=0;territoryOwnedPage=0;territorySection=0;refresh()}
+        button(c,t("تنسيق التحالف","Alliance coordination")){coordinationMode=true;territoryMode=false;refresh()}
+        button(c,t("إدارة أراضي التحالف","Alliance territory")){coordinationMode=false;territoryMode=true;territoryPage=0;territoryOwnedPage=0;territorySection=0;refresh()}
         if (role == "LEADER") {
             button(c, t("تغيير طريقة الانضمام", "Change admission mode")) { command("MODE", tag, revision, mode = if (guild.optString("mode") == "OPEN") "APPROVAL" else "OPEN") }
             button(c, t("إغلاق التحالف", "Close alliance"), guild.optInt("memberCount") == 1) { command("CLOSE", tag, revision) }
@@ -902,6 +908,131 @@ class SharedAllianceActivity : AppCompatActivity() {
         return TerritoryOrder(q.getString("type"),p.getInt("x"),p.getInt("y"),q.getLong("boardRevision"),
             TerritoryFunds(cost.getLong("wheat"),cost.getLong("iron"),cost.getLong("gold")))
     }
+    private fun coordinationTitle(kind:CoordinationKind):String=when(kind){
+        CoordinationKind.CITY_WORKS->t("أعمال المدينة والمساعدة","City works & help")
+        CoordinationKind.PROJECTS->t("مشاريع التحالف","Alliance projects")
+        CoordinationKind.REINFORCEMENTS->t("التعزيز والدفاع","Reinforcement & defense")
+        CoordinationKind.RALLIES->t("الحشود المشتركة","Alliance rallies")
+        CoordinationKind.TERRITORY->t("أراضي التحالف","Alliance territory")
+        CoordinationKind.PALACE->t("منافسة القصر","Palace competition")
+    }
+    private fun coordinationArt(kind:CoordinationKind):Int=when(kind){
+        CoordinationKind.CITY_WORKS->R.drawable.btt_art_castle
+        CoordinationKind.PROJECTS->R.drawable.btt_art_alliance
+        CoordinationKind.REINFORCEMENTS->R.drawable.btt_art_shield
+        CoordinationKind.RALLIES->R.drawable.btt_art_legion
+        CoordinationKind.TERRITORY->R.drawable.btt_art_governance
+        CoordinationKind.PALACE->R.drawable.btt_art_palace
+    }
+    private fun openCoordinationTarget(kind:CoordinationKind){
+        coordinationMode=false
+        when(kind){
+            CoordinationKind.CITY_WORKS->{tab=3;render()}
+            CoordinationKind.PROJECTS->{tab=2;render()}
+            CoordinationKind.REINFORCEMENTS->{tab=4;workSection=3;armySection=6;render()}
+            CoordinationKind.RALLIES->{tab=4;workSection=3;armySection=7;refresh()}
+            CoordinationKind.TERRITORY->{tab=0;coordinationMode=false;territoryMode=true;territoryPage=0;territoryOwnedPage=0;territorySection=0;refresh()}
+            CoordinationKind.PALACE->{tab=7;kingdomSection=0;refresh()}
+        }
+    }
+    private fun coordinationBoard(guild:JSONObject){
+        val head=card(body,t("تنسيق التحالف","Alliance coordination"),R.drawable.btt_art_alliance,guild.getString("tag"))
+        val nav=row(head)
+        button(nav,t("العضوية","Membership")){coordinationMode=false;render()}
+        button(nav,t("تحديث اللوحة","Refresh board")){refresh()}
+        val board=guild.optJSONObject("coordination") ?: run{
+            line(head,t("حدّث السيرفر إلى الإصدار المطابق.","Update the server to the matching version."));return
+        }
+        val tag=guild.getString("tag")
+        val revision=guild.getLong("revision")
+        val boardRevision=board.getLong("revision")
+        val snapshotTime=data?.optLong("serverTimeMs",0L) ?: 0L
+        require(revision>0L && boardRevision>=0L && snapshotTime>0L)
+        fun window(key:String):CoordinationWindow {
+            val o=board.getJSONObject(key)
+            return CoordinationWindow(if(o.isNull("kind"))null else CoordinationKind.valueOf(o.getString("kind")),
+                if(o.isNull("untilMs"))null else o.getLong("untilMs"),o.getLong("nextAtMs"))
+        }
+        val rows=objects(board,"counts")
+        require(rows.size==CoordinationKind.entries.size)
+        val counts=CoordinationCounts(board.getInt("memberCount"),rows.associate{CoordinationKind.valueOf(it.getString("kind")) to it.getInt("count")})
+        require(counts.membership==guild.getInt("memberCount"))
+        val own=window("own")
+        val focus=window("focus")
+        val staff=board.getBoolean("canSetFocus")
+        require(staff==(guild.getString("role") in setOf("LEADER","OFFICER")))
+        line(head,t("إشارات نوايا اللعب فقط؛ لا تحجز قوات أو موارد.","Game intents only; they reserve no troops or resources."))
+        line(head,t("أعداد الأعضاء عند آخر تحديث","Member counts at last refresh")+" • "+utc(snapshotTime))
+        fun edit(kind:CoordinationKind?,lead:Boolean){
+            if(!live||pending||busy)return
+            val scope=if(lead)focus else own
+            if(lead&&!staff || !scope.canSet(kind,serverNow()))return
+            val title=if(lead)t("تعديل أولوية التحالف","Change alliance priority")else t("تحديث نيتي","Update my intent")
+            val caption=kind?.let(::coordinationTitle) ?: t("مسح الإشارة","Clear signal")
+            confirm(title,caption){
+                val current=data?.optJSONObject("alliance")
+                if(current==null || current.optString("tag")!=tag || current.optLong("revision",-1)!=revision ||
+                    current.optJSONObject("coordination")?.optLong("revision",-1)!=boardRevision || !scope.canSet(kind,serverNow())) {
+                    refresh();return@confirm
+                }
+                val payload=JSONObject().put("type",if(lead)"COORDINATION_FOCUS" else "COORDINATION_SIGNAL")
+                    .put("tag",tag).put("revision",revision).put("boardRevision",boardRevision).put("kind",kind?.name ?: JSONObject.NULL)
+                mutation(t("تم تحديث التنسيق.","Coordination updated.")){g->g.allianceAction(UUID.randomUUID().toString(),payload)}
+            }
+        }
+        fun controls(title:String,w:CoordinationWindow,lead:Boolean){
+            val c=card(body,title,R.drawable.btt_art_governance)
+            val statusLine=label("",14f,true);c.addView(statusLine)
+            val selections=row(c)
+            button(selections,t("اختيار","Choose"),!lead||staff){
+                val now=serverNow()
+                val choices=CoordinationKind.entries.filter{w.canSet(it,now)}
+                if(choices.isEmpty()){refresh();return@button}
+                AlertDialog.Builder(this).setTitle(title).setItems(choices.map(::coordinationTitle).toTypedArray()){_,which->edit(choices[which],lead)}
+                    .setNegativeButton(t("إلغاء","Cancel"),null).show()
+            }
+            button(selections,t("مسح","Clear"),(!lead||staff)&&w.canSet(null,serverNow())){edit(null,lead)}
+            val choose=selections.getChildAt(0)
+            val clear=selections.getChildAt(1)
+            countdownWhileAttached(statusLine){
+                val now=serverNow()
+                val active=w.active(now)
+                val available=live && !busy && !pending && (!lead || staff)
+                fun availability(v:View,enabled:Boolean){
+                    v.isEnabled=enabled
+                    v.isClickable=enabled
+                    v.isFocusable=enabled
+                    v.alpha=if(enabled)1f else .55f
+                }
+                availability(choose,available && CoordinationKind.entries.any{w.canSet(it,now)})
+                availability(clear,available && w.canSet(null,now))
+                statusLine.text=(active?.let(::coordinationTitle) ?: t("غير محدد","Not set"))+
+                    (if(active!=null)" • "+duration(requireNotNull(w.untilMs)-now)else "")+
+                    (if(now<w.nextAtMs)"\n"+t("يمكن التعديل بعد","Can update in")+" "+duration(w.nextAtMs-now)else "")
+                active!=null || now<w.nextAtMs
+            }
+        }
+        if(staff)controls(t("أولوية القيادة","Leadership priority"),focus,true)
+        else {
+            val c=card(body,t("أولوية القيادة","Leadership priority"),R.drawable.btt_art_governance)
+            val statusLine=label("",14f,true);c.addView(statusLine)
+            countdownWhileAttached(statusLine){
+                val now=serverNow();val active=focus.active(now)
+                statusLine.text=(active?.let(::coordinationTitle) ?: t("غير محددة","Not set"))+
+                    (if(active!=null)" • "+duration(requireNotNull(focus.untilMs)-now)else "")
+                active!=null
+            }
+        }
+        controls(t("نيتي في اللعب","My game intent"),own,false)
+        for(kind in CoordinationKind.entries){
+            val n=counts.counts.getValue(kind)
+            val c=card(body,coordinationTitle(kind),coordinationArt(kind),
+                t("الأعضاء الذين اختاروا هذا النشاط","Members choosing this activity")+" • "+n+"/"+counts.membership)
+            meter(c,n.toLong(),counts.membership.toLong())
+            button(c,t("فتح القسم","Open section")){openCoordinationTarget(kind)}
+        }
+    }
+
     private fun territoryBoard(guild:JSONObject){
         val panel=card(body,t("ديوان أراضي التحالف","Alliance territory office")+" • "+guild.getString("tag"),R.drawable.btt_art_alliance)
         button(panel,t("العودة إلى العضوية","Back to membership")){territoryMode=false;territoryData=null;render()}
@@ -5763,7 +5894,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 line(team,t("المتصدر المتوقع","Projected leader")+" • "+leader.getString("tag")+" "+leader.getLong("points"))
                 if(leader.getString("tag")!=race.getString("tag"))line(team,t("نقاط إضافية لتجاوز المتصدر (لا تضمن الفوز)","Additional points to surpass leader (not a guarantee)")+" "+race.getLong("gapToLead"),true)
             }
-            if(data?.optString("membership")==race.getString("tag"))button(team,t("إدارة أراضي التحالف","Alliance territory")){tab=0;territoryMode=true;territoryPage=0;refresh()}
+            if(data?.optString("membership")==race.getString("tag"))button(team,t("إدارة أراضي التحالف","Alliance territory")){tab=0;coordinationMode=false;territoryMode=true;territoryPage=0;refresh()}
         }
         val alliance = card(body,t("راية التحالف","Alliance standings"),R.drawable.btt_art_governance,t("أفضل خمسة مساهمين؛ يلزم عضوان بنقاط موجبة","Top five contributors; two positive scores required"))
         if (!p.isNull("teamTag")) line(alliance,t("تحالف التسجيل","Enrolled alliance")+" • "+p.getString("teamTag"),true)
