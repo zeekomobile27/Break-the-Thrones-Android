@@ -9,8 +9,16 @@ assert(!editor.includes('SET_FORMATION_UNIT')&&!editor.includes('SET_FORMATION_H
 assert(city.includes('formationUnits(target)!=expected')&&city.includes('target.optInt("hero",-1)!=a.getInt("hero")'));
 assert(shared.includes('draft.unitsForSave(hero(),texts())'));
 assert(shared.includes('ArmyPreviewPanel(this,::soldierName)')&&city.includes('ArmyPreviewPanel(this,::troopName)'));
-for(const key of ['ArmyArt.frame(resources, rank, direction, beat)','WorldHeading.entries[(direction.ordinal + step + 8) % 8]','direction.ordinal > 4','postDelayed(this, 200L)','!isAttachedToWindow','windowVisibility != View.VISIBLE','onDetachedFromWindow()','removeCallbacks(tick)','rank?.takeIf { it.total > 0L }'])assert(panel.includes(key),key);
+for(const key of ['ArmyArt.frame(resources, rank, direction, beat)','direction.mirrored','postDelayed(this, delay)','if (moving) 200L else 1000L','lastFrame==key','!isAttachedToWindow','windowVisibility != View.VISIBLE','onDetachedFromWindow()','removeCallbacks(tick)','rank?.takeIf { it.total > 0L }','armyHeadingToward(origin,target)','mark.heading(now)','mark.moving(now)'])assert(panel.includes(key),key);
+assert(!/Previous bearing|Next bearing|الاتجاه السابق|الاتجاه التالي|fun rotate\(|setOnClickListener|setPlaying/.test(panel));
 assert(world.includes('ArmyArt.frame(resources,ranks,heading,beat)'));
+assert(world.includes('val heading=m.heading(now)')&&world.includes('val goal=m.goal(now)')&&world.includes('val deadline=m.deadline(now)')&&world.includes('it.nextTransitionDelay(now)')&&world.includes('listOfNotNull(animationDelay,transitionDelay).minOrNull()'));
+assert(world.includes('if(corps.heading.mirrored)')&&world.includes('if(mark.heading.mirrored)'));
+assert(shared.includes('preview.showPlan(ranks,origin,target)')&&shared.includes('preview.showMission(m,current::now)'));
+const presentation=read(main+'WorldPresentation.kt');
+assert(presentation.includes('worldHeading(goal.x-origin.x,goal.y-origin.y)')&&presentation.includes('if(origin==goal)WorldHeading.S'));
+const tests=read('app/src/test/java/com/zeekoltd/breakthethrones/WorldFieldMissionTest.kt');
+for(const test of ['automaticFacingForAllDirections','automaticFacingUsesActualReturnBoundary','automaticFacingUsesFieldLegAndPublicSightings','automaticFacingWithAnchoredRecall'])assert(tests.includes('fun '+test+'('),test);
 const workflow=read('.github/workflows/backend-local.yml');
 assert(workflow.includes('npm --prefix functions run demo:kingdoms')&&workflow.includes('npm --prefix functions run demo:caravan-plan'));
 const kingdom=read('backend/functions/scripts/demo-kingdom52.cjs');
@@ -18,4 +26,4 @@ assert(kingdom.includes('assert.equal(s.state.buildings.CASTLE,1)')&&kingdom.inc
 assert(kingdom.includes("assert.equal(quote.kingdomMove.to,dest.id)")&&kingdom.includes("denied('KINGDOM_FREE_TRANSFER_UNAVAILABLE')"));
 assert(read('backend/functions/scripts/check-mobility104.cjs').includes('await exerciseKingdom('));
 assert(read('backend/functions/scripts/check-caravan-plan-api106.cjs').includes('await exerciseCaravan('));
-console.log('PASS 107 Android source contracts: atomic local formation draft, exact committed preview, one shared eight-bearing art panel, lifecycle-bound march motion and emulator scenario wiring (static only)');
+console.log('PASS 107 Android source contracts: atomic local formation draft, exact committed preview, automatic route-facing composition and lifecycle-bound active march motion and emulator scenario wiring (static only)');
