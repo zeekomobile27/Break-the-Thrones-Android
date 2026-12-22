@@ -294,4 +294,101 @@ class WorldFieldMissionTest {
         assertTrue(row.ready(599))
         assertFalse(row.ready(600))
     }
+    @Test fun automaticFacingForAllDirections(){
+        val center=WorldPoint(500f,500f)
+        val offsets=listOf(0 to -1,1 to -1,1 to 0,1 to 1,0 to 1,-1 to 1,-1 to 0,-1 to -1)
+        for((index,offset) in offsets.withIndex()){
+            for(distance in listOf(1f,17f,499f)){
+                val goal=WorldPoint(center.x+distance*offset.first,center.y+distance*offset.second)
+                val h=WorldHeading.entries[index]
+                assertEquals(h,armyHeadingToward(center,goal))
+                assertEquals(h.opposite(),armyHeadingToward(goal,center))
+                assertEquals(index>4,h.mirrored)
+                val m=CityMarchMark(center,goal,100L,200L,300L,400L,false)
+                assertEquals(h,m.heading(150))
+                assertEquals(h,m.heading(299))
+                assertEquals(h.opposite(),m.heading(300))
+                assertEquals(goal,m.goal(299))
+                assertEquals(center,m.goal(300))
+            }
+        }
+        // Logical bearing remains independent of the ground's perspective scale.
+        assertEquals(WorldHeading.NE,armyHeadingToward(center,WorldPoint(510f,480f)))
+        assertEquals(WorldHeading.S,armyHeadingToward(center,center))
+    }
+
+    @Test fun automaticFacingUsesActualReturnBoundary(){
+        val m=CityMarchMark(home,target,1000,3000,5000,7000,false,1)
+        for(mark in listOf(m,m.copy(rally=true),m.copy(support=true),m.copy(incoming=true))){
+            assertFalse(mark.moving(999))
+            assertEquals(1L,mark.nextTransitionDelay(999)!!)
+            assertTrue(mark.moving(1000))
+            assertEquals(.5f,mark.progress(2000),.001f)
+            assertEquals(.5f,mark.legProgress(2000),.001f)
+            assertEquals(WorldHeading.SE,mark.heading(2999))
+            assertFalse(mark.moving(3000))
+            assertEquals(2000L,mark.nextTransitionDelay(3000)!!)
+            assertEquals(1L,mark.nextTransitionDelay(4999)!!)
+            assertEquals(1f,mark.progress(4999),.001f)
+            assertEquals(3000L,mark.deadline(4999))
+            assertEquals(WorldHeading.SE,mark.heading(4999))
+            assertEquals(WorldHeading.NW,mark.heading(5000))
+            assertTrue(mark.moving(5000))
+            assertEquals(7000L,mark.deadline(5000))
+            assertEquals(1f,mark.progress(5000),.001f)
+            assertEquals(.5f,mark.progress(6000),.001f)
+            assertEquals(.5f,mark.legProgress(6000),.001f)
+            assertFalse(mark.moving(7000))
+            assertNull(mark.nextTransitionDelay(7000))
+            assertEquals(0f,mark.progress(7000),.001f)
+        }
+        val stationed=m.copy(returnStart=null,returnEnd=null,support=true,stationed=true)
+        assertEquals(WorldHeading.SE,stationed.heading(8000))
+        assertEquals(1f,stationed.progress(8000),.001f)
+        assertFalse(stationed.moving(8000))
+    }
+
+    @Test fun automaticFacingUsesFieldLegAndPublicSightings(){
+        for(kind in listOf(FieldMissionKind.FRONTIER,FieldMissionKind.PALACE,FieldMissionKind.WILDLIFE)){
+            val m=frontier().copy(kind=kind)
+            assertEquals(WorldHeading.SE,m.mark(start)!!.heading(start))
+            assertEquals(WorldHeading.SE,m.mark(arrival)!!.heading(arrival))
+            assertFalse(m.mark(arrival)!!.moving(arrival))
+            val returning=m.mark(work)!!
+            assertEquals(WorldHeading.NW,returning.heading(work))
+            assertEquals(home,returning.goal(work))
+            assertEquals(target,returning.from)
+            assertNull(m.mark(back))
+        }
+        val reserved=frontier().copy(kind=FieldMissionKind.CONTEST,arrivesAtMs=null,returnAtMs=null,visibleUntilMs=work)
+        val reserve=reserved.mark(start)!!
+        assertEquals(WorldHeading.S,reserve.heading(start))
+        assertFalse(reserve.moving(start))
+        val public=CityMarchMark(target,home,1000,3000,null,null,false,observed=true)
+        assertEquals(WorldHeading.NW,public.heading(1000))
+        assertFalse(public.canTrack(2000))
+        assertFalse(public.moving(3000))
+    }
+
+    @Test fun automaticFacingWithAnchoredRecall(){
+        val m=CityMarchMark(home,target,1000,5000,3000,5000,false,1,anchorMs=3000,progressPpm=300000)
+        assertEquals(WorldHeading.SE,m.heading(2999))
+        assertEquals(WorldHeading.NW,m.heading(3000))
+        assertEquals(.3f,m.progress(3000),.001f)
+        assertEquals(m.progress(2999),m.progress(3000),.001f)
+        assertEquals(.15f,m.progress(4000),.001f)
+        val boosted=m.copy(anchorMs=4000,progressPpm=80000,returnEnd=4500)
+        assertEquals(WorldHeading.NW,boosted.heading(4000))
+        assertEquals(.08f,boosted.progress(4000),.001f)
+        assertEquals(.04f,boosted.progress(4250),.001f)
+        assertFalse(boosted.moving(4500))
+        val field=frontier().copy(kind=FieldMissionKind.WILDLIFE,workEndsAtMs=2000,returnAtMs=4000,
+            visibleUntilMs=4000,motion=FieldMotion(1000,0,2000,0,500000))
+        val returning=field.mark(2000)!!
+        assertEquals(WorldHeading.NW,returning.heading(2000))
+        assertEquals(worldLerp(home,target,.5f),returning.from)
+        assertEquals(home,returning.goal(2000))
+        assertEquals(field.position(1999).x,field.position(2000).x,.01f)
+    }
+
 }
