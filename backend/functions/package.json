@@ -25,7 +25,7 @@
     "check:integrity": "npm run check:palace && node scripts/check-integrity34.cjs && node scripts/check-reliability-api34.cjs",
     "demo:reliability": "node scripts/demo-reliability34.cjs",
     "check:cutoff": "npm run check:integrity && node scripts/check-cutoff35.cjs && node scripts/check-cutoff-api35.cjs",
-    "check:alliance": "npm run check:cutoff && tsc src/alliance.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-alliance36.cjs && node scripts/check-alliance-api36.cjs",
+    "check:alliance": "npm run check:cutoff && tsc src/alliance.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-alliance36.cjs && node scripts/check-alliance-coordination109.cjs && node scripts/check-alliance-api36.cjs",
     "demo:alliance": "node scripts/demo-alliance36.cjs",
     "check:projects": "npm run check:alliance && tsc src/allianceProjects.ts --target ES2022 --module commonjs --strict --outDir lib && node scripts/check-projects37.cjs && node scripts/check-projects-api37.cjs",
     "demo:projects": "node scripts/demo-projects37.cjs",
