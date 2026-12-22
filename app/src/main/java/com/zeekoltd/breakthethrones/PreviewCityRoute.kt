@@ -19,6 +19,7 @@ data class PreviewCityRoute(val slot: String, val external: Boolean) {
         ROYAL_COURT(ConnectedCityDestination.ROYAL_COURT),
         SEASONS(ConnectedCityDestination.SEASONS),
         TERRITORY(ConnectedCityDestination.TERRITORY),
+        ALLIANCE_COORDINATION(ConnectedCityDestination.ALLIANCE_COORDINATION),
         EXCHANGE(ConnectedCityDestination.EXCHANGE),
         DEVELOPMENT(ConnectedCityDestination.DEVELOPMENT),
         CASTLE_ROADMAP(ConnectedCityDestination.CASTLE_ROADMAP),

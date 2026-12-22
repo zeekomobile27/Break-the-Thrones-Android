@@ -10,12 +10,14 @@ enum class ConnectedCityDestination(
     val kingdom: Int = 0,
     val charter: Int = 0,
     val mail: Int = 0,
-    val territory: Boolean = false
+    val territory: Boolean = false,
+    val coordination: Boolean = false
 ) {
     KINGDOMS(7, kingdom = 5),
     ROYAL_COURT(7, kingdom = 6),
     SEASONS(7, kingdom = 1),
     TERRITORY(0, territory = true),
+    ALLIANCE_COORDINATION(0, coordination = true),
     EXCHANGE(8, charter = 4),
     DEVELOPMENT(4, work = 5, operation = 4),
     CASTLE_ROADMAP(4, work = 5, operation = 5),

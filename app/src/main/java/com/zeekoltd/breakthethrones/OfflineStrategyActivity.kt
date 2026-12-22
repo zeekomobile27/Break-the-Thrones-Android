@@ -280,6 +280,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             )
             2 -> listOf(
                 link("مجلس التحالف", "Alliance chamber", PreviewCityRoute.Section.ALLIANCE),
+                link("تنسيق التحالف", "Alliance coordination", PreviewCityRoute.Section.ALLIANCE_COORDINATION),
                 link("أراضي التحالف", "Alliance territory", PreviewCityRoute.Section.TERRITORY),
                 link("المعاهدات", "Charters", PreviewCityRoute.Section.CHARTERS),
                 link("الدبلوماسية", "Diplomacy", PreviewCityRoute.Section.DIPLOMACY),
