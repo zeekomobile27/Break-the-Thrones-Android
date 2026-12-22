@@ -32,23 +32,42 @@ private object WorldSceneAssets {
 /** World-space markers, never substitute their visual positions for authoritative tile coordinates. */
 internal data class TerritoryMark(val x:Int,val y:Int,val tag:String,val flagLevel:Int,val development:Int=0,val contested:Boolean=false)
 internal data class CityMarchMark(val from:WorldPoint,val to:WorldPoint,val depart:Long,val arrive:Long,val returnStart:Long?,val returnEnd:Long?,val incoming:Boolean,val slot:Int=0,val anchorMs:Long?=null,val progressPpm:Int?=null,val rally:Boolean=false,val support:Boolean=false,val stationed:Boolean=false,val unitCount:Long?=null,val troopKind:String?=null,val observed:Boolean=false,val fieldId:String?=null,val fieldKind:String?=null,val fieldPhase:String?=null,val fieldDeadline:Long?=null,val fieldExpires:Long?=null,val ranks:ArmyRanks?=null) {
-    fun progress(now:Long):Float {
-        // Field marks already use leg-relative endpoints, including the return leg.
-        if (fieldId!=null && returnEnd==null && anchorMs!=null && progressPpm!=null)
-            return fieldLegProgress(now,depart,arrive,anchorMs,progressPpm)
-        if (anchorMs!=null && progressPpm!=null) {
-            val at=progressPpm.coerceIn(0,1000000)/1000000.0
-            val end=returnEnd ?: arrive
-            val fraction=if (now>=end) 1.0 else ((now-anchorMs).toDouble()/(end-anchorMs).coerceAtLeast(1L)).coerceIn(0.0,1.0)
-            return (if (returnEnd==null) at+(1.0-at)*fraction else at*(1.0-fraction)).toFloat()
-        }
+    // Older city/rally/support records retain home-to-target endpoints.
+    // Field and public sighting records instead carry the actual leg endpoints.
+    fun isReturning(now:Long):Boolean = returnStart!=null && returnEnd!=null && now>=returnStart
+    fun goal(now:Long):WorldPoint = if(isReturning(now))from else to
+    fun heading(now:Long):WorldHeading =
+        if(isReturning(now)) armyHeadingToward(to,from) else armyHeadingToward(from,to)
+    fun deadline(now:Long):Long = fieldDeadline ?: if(isReturning(now)) requireNotNull(returnEnd) else arrive
+    private fun fraction(now:Long,start:Long,end:Long):Double =
+        ((now-start).toDouble()/(end-start).coerceAtLeast(1L)).coerceIn(0.0,1.0)
 
-        if (returnStart==null||returnEnd==null) return ((now-depart).toDouble()/(arrive-depart).coerceAtLeast(1L)).coerceIn(0.0,1.0).toFloat()
-        val reached=((returnStart-depart).toDouble()/(arrive-depart).coerceAtLeast(1L)).coerceIn(0.0,1.0)
-        val back=((now-returnStart).toDouble()/(returnEnd-returnStart).coerceAtLeast(1L)).coerceIn(0.0,1.0)
-        return (reached*(1.0-back)).toFloat()
+    fun progress(now:Long):Float {
+        if (stationed) return 1f
+        val turn=returnStart
+        val end=returnEnd
+        if (turn!=null && end!=null) {
+            val reached=fraction(turn,depart,arrive)
+            val at=if(anchorMs!=null && progressPpm!=null && anchorMs>=turn && anchorMs<end)
+                progressPpm.coerceIn(0,1000000)/1000000.0 else null
+            // A confirmed turnaround anchor supersedes an estimated position.
+            // Before any later anchor, use a continuous visual estimate only.
+            val visualTurn=if(at!=null && anchorMs==turn)at else maxOf(reached,at ?: 0.0)
+            if(now<turn)return (visualTurn*fraction(now,depart,minOf(turn,arrive))).toFloat()
+            if(now>=end)return 0f
+            if(at!=null && anchorMs!=null) {
+                return (if(now>=anchorMs)at*(1.0-fraction(now,anchorMs,end))
+                    else visualTurn+(at-visualTurn)*fraction(now,turn,anchorMs)).toFloat()
+            }
+            return (visualTurn*(1.0-fraction(now,turn,end))).toFloat()
+        }
+        return fieldLegProgress(now,depart,arrive,anchorMs,progressPpm)
     }
-    fun moving(now:Long)=!stationed && now>=depart && (if (returnEnd==null) now<arrive else now<returnEnd)
+    fun moving(now:Long):Boolean = !stationed && from!=to && now>=depart &&
+        (if(isReturning(now))now<requireNotNull(returnEnd) else now<arrive)
+    // A parked or off-screen corps still needs a wakeup at the next real boundary.
+    fun nextTransitionDelay(now:Long):Long? =
+        listOfNotNull(depart,arrive,returnStart,returnEnd).filter{it>now}.minOrNull()?.minus(now)
 }
 internal data class WildlifeMark(val x:Int,val y:Int,val type:String,val level:Int,val phase:String,val nextAtMs:Long?=null,val revision:Long=0) {
     init {
@@ -115,7 +134,7 @@ internal open class WorldSceneView(
         marchPaint.strokeWidth=2f*density
         marchPaint.pathEffect=android.graphics.DashPathEffect(floatArrayOf(5f*density,3f*density),0f)
         for(m in (cityMarches+fieldMissions.mapNotNull{it.mark(now)}).filter { it.moving(now) }) {
-            val world=marchPosition(m,now);val goal=if(m.returnEnd!=null)m.from else m.to
+            val world=marchPosition(m,now);val goal=m.goal(now)
             val at=t.screen(world.x,world.y);val end=t.screen(goal.x,goal.y)
             marchPaint.color=marchColor(m);canvas.drawLine(at.x,at.y,end.x,end.y,marchPaint)
         }
@@ -129,8 +148,7 @@ internal open class WorldSceneView(
             val world=marchPosition(m,now)
             if(!inSharedSector(world))return@mapNotNull null
             val at=t.screen(world.x,world.y)
-            val from=t.screen(m.from.x,m.from.y);val to=t.screen(m.to.x,m.to.y)
-            val heading=if(m.fieldKind=="CONTEST")WorldHeading.S else worldHeading(to.x-from.x,to.y-from.y).let { if(m.returnEnd==null)it else it.opposite() }
+            val heading=m.heading(now)
             val box=worldSpriteRect(at,factor,8.4f,1f,.575f)
             if(box.right<0f || box.left>width || box.bottom<0f || box.top>height)return@mapNotNull null
             val ranks=if(m.observed || m.incoming) ArmyRanks.unknown else m.ranks ?:
@@ -150,13 +168,13 @@ internal open class WorldSceneView(
     })+index
     private fun drawCorps(canvas:Canvas,corps:RenderCorps){
         canvas.save()
-        if(corps.heading==WorldHeading.SW || corps.heading==WorldHeading.W || corps.heading==WorldHeading.NW)canvas.scale(-1f,1f,corps.point.x,corps.point.y)
+        if(corps.heading.mirrored)canvas.scale(-1f,1f,corps.point.x,corps.point.y)
         drawSprite(canvas,corps.bitmap,corps.box)
         canvas.restore()
     }
     private fun drawCorpsLabel(canvas:Canvas,corps:RenderCorps,now:Long){
         val m=corps.mark
-        val deadline=m.fieldDeadline ?: m.returnEnd ?: m.arrive
+        val deadline=m.deadline(now)
         val name=if(m.fieldKind!=null)resourceNames[if(m.fieldKind=="CONTEST")"CONTEST_RESERVE" else m.fieldKind] ?: m.fieldKind else if(m.support)resourceNames["SUPPORT"] ?: "Support" else if(m.rally)resourceNames["RALLY"] ?: "Rally" else resourceNames["MARCH"] ?: "March"
         if(m.observed){
             label(canvas,(resourceNames["OBSERVED"] ?: "Sighted")+" • "+name,corps.point.x,corps.box.top-3f*density,true)
@@ -653,7 +671,12 @@ internal open class WorldSceneView(
             val delay=delays.minOrNull() ?: worldFrameDelay(glide!=null,follow,birds.isNotEmpty(),false,false,false,0L,lifeNearby)
             val landmarkDelay=landmarkStructureDelay(structures.map{it.structure},now)
             val sharedApproach=if(sharedSector!=null&&journeys.any{it.timeline.at(now).phase!=CaravanPhase.COMPLETE})250L else null
-            val marchDelay=if (corps.any{it.mark.moving(now)}) (if(trackedSlot!=null)50L else 80L) else if((cityMarches+observedMarches).any{it.moving(now)} || fieldMissions.any{now<it.visibleUntilMs}) 500L else null
+            val routes=cityMarches+observedMarches
+            val animationDelay=if (corps.any{it.mark.moving(now)}) (if(trackedSlot!=null)50L else 80L) else if(routes.any{it.moving(now)} || fieldMissions.any{now<it.visibleUntilMs}) 500L else null
+            val transitionDelay=(routes.mapNotNull{it.nextTransitionDelay(now)}+
+                fieldMissions.mapNotNull{m->if(now<m.startsAtMs)m.startsAtMs-now else if(now<m.visibleUntilMs)m.deadline(now)-now else null})
+                .filter{it>0L}.minOrNull()
+            val marchDelay=listOfNotNull(animationDelay,transitionDelay).minOrNull()
             val wildlifeDelay=if(wildlife.isNotEmpty())125L else if(creatures.any{it.phase=="RESPAWNING" && (it.nextAtMs ?: 0L)>now})500L else null
             val nextDelay=listOfNotNull(delay,landmarkDelay,sharedApproach,marchDelay,wildlifeDelay).minOrNull()
             if(nextDelay!=null)postInvalidateDelayed(nextDelay)
@@ -711,7 +734,7 @@ internal open class WorldSceneView(
                     val hitNow=clock()
                     val corpsHit=drawnCorps.filter { mark ->
                         if(mark.mark.fieldExpires?.let{hitNow>=it}==true || mark.mark.observed && hitNow>=mark.mark.arrive || mark.mark.returnEnd?.let{hitNow>=it}==true)return@filter false
-                        val x=if(mark.heading==WorldHeading.SW || mark.heading==WorldHeading.W || mark.heading==WorldHeading.NW)2*mark.point.x-event.x else event.x
+                        val x=if(mark.heading.mirrored)2*mark.point.x-event.x else event.x
                         opaqueHit(mark.bitmap,mark.box,x,event.y)
                     }.lastOrNull()
                     val cartHit=renderCarts(clock()).filter{opaqueCartHit(it,event.x,event.y)}.maxWithOrNull(compareBy<RenderCart>{it.point.y}.thenBy{it.journey.id})

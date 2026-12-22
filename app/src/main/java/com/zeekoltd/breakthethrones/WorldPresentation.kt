@@ -81,6 +81,7 @@ internal fun spritePixel(box:WorldSpriteRect,x:Float,y:Float,w:Int,h:Int):Pair<I
 internal fun overlaps(a:WorldSpriteRect,b:WorldSpriteRect):Boolean=a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top
 internal enum class WorldHeading { N, NE, E, SE, S, SW, W, NW;
     fun opposite()=entries[(ordinal+4)%8]
+    val mirrored:Boolean get()=ordinal>4
 }
 /** Direction from projected travel vector. North is screen up; never rotate the sprite. */
 internal fun worldHeading(dx:Float,dy:Float):WorldHeading {
@@ -88,6 +89,12 @@ internal fun worldHeading(dx:Float,dy:Float):WorldHeading {
     val degrees=Math.toDegrees(atan2(dx.toDouble(),-dy.toDouble()))
     return WorldHeading.entries[((degrees/45.0).roundToInt()+8)%8]
 }
+/** Army ranks and their art share world axes. The camera projects those axes once,
+ * so neither zoom nor perspective compression can alter a formation's heading.
+ * A reservation with no geographic displacement has a neutral presentation. */
+internal fun armyHeadingToward(origin:WorldPoint,goal:WorldPoint):WorldHeading =
+    if(origin==goal)WorldHeading.S else worldHeading(goal.x-origin.x,goal.y-origin.y)
+
 /** Normalize directional views by authored long axis, not by forcing equal width. */
 internal fun cartWorldWidth(heading:WorldHeading,aspect:Float):Float {
     val length=WorldSceneScale.CART_LENGTH

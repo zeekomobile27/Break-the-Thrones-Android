@@ -102,7 +102,8 @@ internal fun CityMarchMark.legProgress(now:Long):Float {
     if(!moving(now))return 1f
     // Return paths may start at a boosted turnaround point. Use the confirmed
     // return window for the indicator, never infer that point from elapsed travel time.
-    val end=returnEnd ?: return progress(now).coerceIn(0f,1f)
+    if(!isReturning(now))return progress(now).coerceIn(0f,1f)
+    val end=returnEnd ?: return 0f
     val turn=returnStart ?: return 0f
     return ((now-turn).toDouble()/(end-turn).coerceAtLeast(1L)).coerceIn(0.0,1.0).toFloat()
 }

@@ -1,8 +1,6 @@
 package com.zeekoltd.breakthethrones
 
 import android.content.Context
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
@@ -10,112 +8,109 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.roundToInt
 
-/** A disposable visual inspection panel. Uses the world-map art, not a second army model. */
+/** The same directional art as the field. There is no user-selectable bearing. */
 internal class ArmyPreviewPanel(context: Context, private val troopTitle: (String) -> String) : LinearLayout(context) {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
-    private fun tr(ar: String, en: String) = LanguageManager.tr(ar, en)
     private val picture = ImageView(context).apply {
         scaleType = ImageView.ScaleType.FIT_CENTER
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    private fun label() = TextView(context).apply {
+    private val legend = TextView(context).apply {
         gravity = Gravity.CENTER
         setTextColor(0xFFFFE6AD.toInt())
         textSize = 13f
         setPadding(dp(5), dp(4), dp(5), dp(4))
     }
-    private val legend = label()
-    private val bearing = label().apply { setTypeface(typeface, Typeface.BOLD) }
-    private fun control(title: String, click: () -> Unit) = label().apply {
-        text = title
-        minHeight = dp(44)
-        isFocusable = true
-        background = GradientDrawable().apply {
-            setColor(0xFF332820.toInt())
-            setStroke(dp(1), 0xFF9F7D45.toInt())
-            cornerRadius = dp(6).toFloat()
-        }
-        setOnClickListener { click() }
-    }
-    private var direction = WorldHeading.SE
     private var current: ArmyRanks? = null
-    private var playing = false
-    private var beat = 0
-    private val playback = control(tr("حركة", "March")) { setPlaying(!playing) }
+    private var lastFrame: Pair<WorldHeading,Int>? = null
+    private var mission: WorldFieldMission? = null
+    private var clock: (() -> Long)? = null
     private val tick = object : Runnable {
         override fun run() {
-            if (!playing || !isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE) {
-                setPlaying(false)
+            if (!isAttachedToWindow || !isShown || windowVisibility != View.VISIBLE) return
+            val active = mission ?: return
+            val now = clock?.invoke() ?: return
+            if (now < active.startsAtMs) {
+                drawPreview(armyHeadingToward(active.from,active.target),0)
+                postDelayed(this,minOf(1000L,active.startsAtMs-now))
                 return
             }
-            beat = if (beat == 1) 2 else 1
-            drawPreview()
-            postDelayed(this, 200L)
+            val mark = active.mark(now)
+            if (mark == null) {
+                picture.setImageDrawable(null)
+                visibility = GONE
+                return
+            }
+            val moving=mark.moving(now)
+            drawPreview(mark.heading(now), if (moving) 1+((now/200L+mark.slot)%2).toInt() else 0)
+            val cadence=if (moving) 200L else 1000L
+            val delay=minOf(cadence,(active.deadline(now)-now).coerceAtLeast(1L))
+            postDelayed(this, delay)
         }
     }
     init {
         orientation = VERTICAL
         setPadding(dp(4), dp(4), dp(4), dp(6))
-        addView(bearing, LayoutParams(-1, -2))
         addView(picture, LayoutParams(-1, dp(178)))
         addView(legend, LayoutParams(-1, -2))
-        val controls = LinearLayout(context).apply { orientation = HORIZONTAL }
-        fun addControl(v: View) {
-            controls.addView(v, LayoutParams(0, -2, 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
-        }
-        addControl(control(tr("الاتجاه السابق", "Previous bearing")) { rotate(-1) })
-        addControl(playback)
-        addControl(control(tr("الاتجاه التالي", "Next bearing")) { rotate(1) })
-        addView(controls, LayoutParams(-1, -2))
         visibility = GONE
     }
-    private fun rotate(step: Int) {
-        direction = WorldHeading.entries[(direction.ordinal + step + 8) % 8]
-        drawPreview()
-    }
-    private fun setPlaying(value: Boolean) {
-        removeCallbacks(tick)
-        playing = value && current != null && isAttachedToWindow && isShown && windowVisibility == View.VISIBLE
-        beat = if (playing) 1 else 0
-        playback.text = if (playing) tr("إيقاف", "Pause") else tr("حركة", "March")
-        drawPreview()
-        if (playing) postDelayed(tick, 200L)
-    }
-    private fun bearingName() = when (direction) {
-        WorldHeading.N -> tr("شمال", "North")
-        WorldHeading.NE -> tr("شمال شرق", "North-east")
-        WorldHeading.E -> tr("شرق", "East")
-        WorldHeading.SE -> tr("جنوب شرق", "South-east")
-        WorldHeading.S -> tr("جنوب", "South")
-        WorldHeading.SW -> tr("جنوب غرب", "South-west")
-        WorldHeading.W -> tr("غرب", "West")
-        WorldHeading.NW -> tr("شمال غرب", "North-west")
-    }
-    private fun drawPreview() {
+    private fun drawPreview(direction: WorldHeading, beat: Int) {
         val rank = current ?: return
-        bearing.text = tr("اتجاه المسير: ", "March bearing: ") + bearingName()
-        picture.scaleX = if (direction.ordinal > 4) -1f else 1f
+        val key=direction to beat
+        if (lastFrame==key) return
+        picture.scaleX = if (direction.mirrored) -1f else 1f
         picture.setImageBitmap(ArmyArt.frame(resources, rank, direction, beat))
+        lastFrame=key
     }
-    fun showRanks(rank: ArmyRanks?) {
+    private fun setRanks(rank: ArmyRanks?) {
         current = rank?.takeIf { it.total > 0L }
+        lastFrame = null
         if (current == null) {
-            setPlaying(false)
             picture.setImageDrawable(null)
             legend.text = ""
             visibility = GONE
             return
         }
-        visibility = VISIBLE
         legend.text = ArmyRanks.types.zip(requireNotNull(current).counts).filter { it.second > 0 }
             .joinToString(" • ") { (kind, count) -> troopTitle(kind) + " " + count }
-        drawPreview()
+        visibility = VISIBLE
+    }
+    /** No destination yet: show a planted composition, not a fabricated route. */
+    fun showRanks(rank: ArmyRanks?) {
+        showPlan(rank, null, null)
+    }
+    fun showPlan(rank: ArmyRanks?, origin: WorldPoint?, target: WorldPoint?) {
+        removeCallbacks(tick)
+        mission = null
+        clock = null
+        val heading = if (origin != null && target != null) armyHeadingToward(origin,target) else WorldHeading.S
+        setRanks(rank)
+        drawPreview(heading, 0)
+    }
+    /** Active field cards use the authoritative route clock and face its current leg. */
+    fun showMission(active: WorldFieldMission, now: () -> Long) {
+        removeCallbacks(tick)
+        mission = active
+        clock = now
+        setRanks(active.ranks)
+        if (current != null) restartMotion()
+    }
+    private fun restartMotion() {
+        removeCallbacks(tick)
+        if (current == null || mission == null) return
+        if (isAttachedToWindow && isShown && windowVisibility == View.VISIBLE) tick.run()
+    }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        restartMotion()
+    }
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == View.VISIBLE) restartMotion() else removeCallbacks(tick)
     }
     override fun onDetachedFromWindow() {
         removeCallbacks(tick)
-        playing = false
-        beat = 0
-        playback.text = tr("حركة", "March")
         super.onDetachedFromWindow()
     }
 }
