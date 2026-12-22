@@ -327,7 +327,11 @@ function letter(s, id) { return (0, exports.adventureState)(s).mail.find(m => m.
 "./alliance":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DIRECTORY_PAGE_SIZE = exports.validId = exports.validTag = exports.HISTORY_LIMIT = exports.REQUEST_TTL = exports.REQUEST_LIMIT = exports.MEMBER_LIMIT = void 0;
+exports.DIRECTORY_PAGE_SIZE = exports.COORDINATION_FOCUS_COOLDOWN = exports.COORDINATION_MEMBER_COOLDOWN = exports.COORDINATION_FOCUS_MS = exports.COORDINATION_MEMBER_MS = exports.COORDINATION_KINDS = exports.validId = exports.validTag = exports.HISTORY_LIMIT = exports.REQUEST_TTL = exports.REQUEST_LIMIT = exports.MEMBER_LIMIT = void 0;
+exports.isCoordination = isCoordination;
+exports.parseCoordination = parseCoordination;
+exports.coordinationView = coordinationView;
+exports.coordinate = coordinate;
 exports.parseCommand = parseCommand;
 exports.checkLink = checkLink;
 exports.checkGuild = checkGuild;
@@ -347,6 +351,110 @@ exports.validId = validId;
 const integer = (x) => typeof x === 'number' && Number.isSafeInteger(x) && x >= 0;
 const types = ['CREATE', 'JOIN', 'REQUEST', 'WITHDRAW', 'APPROVE', 'REJECT', 'PROMOTE', 'DEMOTE', 'TRANSFER', 'REMOVE', 'LEAVE', 'CLOSE', 'MODE'];
 const targets = ['APPROVE', 'REJECT', 'PROMOTE', 'DEMOTE', 'TRANSFER', 'REMOVE'];
+// Fixed in-game coordination only: no arbitrary text, addresses, recipient IDs or player data.
+exports.COORDINATION_KINDS = ['CITY_WORKS', 'PROJECTS', 'REINFORCEMENTS', 'RALLIES', 'TERRITORY', 'PALACE'];
+exports.COORDINATION_MEMBER_MS = 2 * 60 * 60000, exports.COORDINATION_FOCUS_MS = 6 * 60 * 60000;
+exports.COORDINATION_MEMBER_COOLDOWN = 60000, exports.COORDINATION_FOCUS_COOLDOWN = 5 * 60000;
+const exact = (x, keys) => !!x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).length === keys.length && keys.every(k => Object.hasOwn(x, k));
+const kind = (x) => x === null || exports.COORDINATION_KINDS.includes(x);
+const staff = (m) => m.role === 'LEADER' || m.role === 'OFFICER';
+const emptyCoordination = () => ({ revision: 0, members: [], focus: null });
+function isCoordination(raw) {
+    return !!raw && typeof raw === 'object' && ['COORDINATION_SIGNAL', 'COORDINATION_FOCUS'].includes(raw.type);
+}
+function parseCoordination(raw) {
+    if (!exact(raw, ['type', 'tag', 'revision', 'boardRevision', 'kind']) || !isCoordination(raw) || !(0, exports.validTag)(raw.tag) || !integer(raw.revision) || raw.revision < 1 || !integer(raw.boardRevision) || !kind(raw.kind))
+        return fail('INVALID_COMMAND');
+    return { type: raw.type, tag: raw.tag, revision: raw.revision, boardRevision: raw.boardRevision, kind: raw.kind };
+}
+function checkCoordination(g) {
+    if (g.coordination === undefined)
+        return emptyCoordination();
+    const b = g.coordination;
+    if (!exact(b, ['revision', 'members', 'focus']) || !integer(b.revision) || b.revision < 1 || !Array.isArray(b.members) || b.members.length > exports.MEMBER_LIMIT)
+        return fail('COORDINATION_INTEGRITY');
+    function signal(e, lead) {
+        if (!exact(e, ['id', 'kind', 'atMs']) || !(0, exports.validId)(e.id) || !kind(e.kind) || !integer(e.atMs) || e.atMs > Number.MAX_SAFE_INTEGER - exports.COORDINATION_FOCUS_MS)
+            return fail('COORDINATION_INTEGRITY');
+        const member = g.members.find(m => m.id === e.id);
+        if (!member || e.atMs < member.joinedAtMs || g.closed || lead && !staff(member))
+            return fail('COORDINATION_INTEGRITY');
+    }
+    const ids = new Set();
+    for (const e of b.members) {
+        signal(e, false);
+        if (ids.has(e.id))
+            return fail('COORDINATION_INTEGRITY');
+        ids.add(e.id);
+    }
+    if (b.focus !== null)
+        signal(b.focus, true);
+    return b;
+}
+function bumpBoard(b) { if (b.revision >= Number.MAX_SAFE_INTEGER)
+    return fail('COORDINATION_INTEGRITY'); b.revision++; }
+function pruneCoordination(g) {
+    const b = g.coordination;
+    if (!b)
+        return;
+    const n = b.members.length, focus = b.focus;
+    b.members = b.members.filter(e => g.members.some(m => m.id === e.id && m.joinedAtMs <= e.atMs));
+    if (b.focus && !g.members.some(m => m.id === b.focus.id && m.joinedAtMs <= b.focus.atMs && staff(m)))
+        b.focus = null;
+    if (n !== b.members.length || focus !== b.focus)
+        bumpBoard(b);
+}
+function signalView(e, now, ttl, cooldown) {
+    if (e && e.atMs > now)
+        return fail('COORDINATION_INTEGRITY');
+    const active = !!e && e.kind !== null && now - e.atMs < ttl;
+    return { kind: active ? e.kind : null, untilMs: active ? e.atMs + ttl : null, nextAtMs: e ? Math.max(now, e.atMs + cooldown) : now };
+}
+function coordinationView(g, actor, now) {
+    const me = g.members.find(m => m.id === actor);
+    if (!me || g.closed)
+        return null;
+    const b = checkCoordination(g);
+    const counts = exports.COORDINATION_KINDS.map(k => ({ kind: k, count: b.members.filter(e => signalView(e, now, exports.COORDINATION_MEMBER_MS, exports.COORDINATION_MEMBER_COOLDOWN).kind === k).length }));
+    return { revision: b.revision, memberCount: g.members.length, counts, own: signalView(b.members.find(e => e.id === actor), now, exports.COORDINATION_MEMBER_MS, exports.COORDINATION_MEMBER_COOLDOWN), focus: signalView(b.focus, now, exports.COORDINATION_FOCUS_MS, exports.COORDINATION_FOCUS_COOLDOWN), canSetFocus: staff(me) };
+}
+function coordinate(old, actor, link, raw, now) {
+    const c = parseCoordination(raw);
+    if (!(0, exports.validId)(actor) || !integer(now))
+        return fail('COORDINATION_INTEGRITY');
+    if (checkLink(link).tag !== c.tag)
+        return fail('NOT_MEMBER');
+    if (!old)
+        return fail('NOT_FOUND');
+    const g = structuredClone(checkGuild(old, c.tag)), me = g.members.find(m => m.id === actor);
+    if (!me || g.closed)
+        return fail('NOT_MEMBER');
+    if (c.revision !== g.revision)
+        return fail('REVISION_CONFLICT');
+    const b = checkCoordination(g);
+    if (c.boardRevision !== b.revision)
+        return fail('REVISION_CONFLICT');
+    const focus = c.type === 'COORDINATION_FOCUS';
+    if (focus && !staff(me))
+        return fail('FORBIDDEN');
+    if (now < me.joinedAtMs || now > Number.MAX_SAFE_INTEGER - exports.COORDINATION_FOCUS_MS)
+        return fail('COORDINATION_INTEGRITY');
+    const prev = focus ? b.focus : b.members.find(e => e.id === actor);
+    const v = signalView(prev, now, focus ? exports.COORDINATION_FOCUS_MS : exports.COORDINATION_MEMBER_MS, focus ? exports.COORDINATION_FOCUS_COOLDOWN : exports.COORDINATION_MEMBER_COOLDOWN);
+    if (c.kind === v.kind)
+        return fail('COORDINATION_UNCHANGED');
+    // Clear immediately; a fresh signal still respects cooldown. No economy or gameplay change.
+    if (c.kind !== null && now < v.nextAtMs)
+        return fail('COORDINATION_COOLDOWN');
+    const e = { id: actor, kind: c.kind, atMs: now };
+    if (focus)
+        b.focus = e;
+    else
+        b.members = [...b.members.filter(x => x.id !== actor), e];
+    bumpBoard(b);
+    g.coordination = b;
+    return checkGuild(g, c.tag);
+}
 function parseCommand(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw))
         return fail('INVALID_COMMAND');
@@ -410,6 +518,7 @@ function checkGuild(g, tag) {
             previousTime = e.atMs;
         }
     }
+    checkCoordination(g);
     return g;
 }
 function transition(old, actor, actorLink, targetLink, c, now) {
@@ -538,13 +647,14 @@ function transition(old, actor, actorLink, targetLink, c, now) {
         default: return fail('INVALID_COMMAND');
     }
     g.revision++;
+    pruneCoordination(g);
     g.history = [...(g.history ?? []), { revision: g.revision, atMs: now, type: c.type, actor, target: c.target, mode: c.mode }].slice(-exports.HISTORY_LIMIT);
     return { guild: checkGuild(g, c.tag), actorLink: next, ...(tl ? { targetLink: tl } : {}) };
 }
 function viewGuild(g, actor, now) {
     checkGuild(g, g.tag);
     const me = g.members.find(m => m.id === actor), staff = me?.role === 'LEADER' || me?.role === 'OFFICER';
-    return { tag: g.tag, revision: g.revision, mode: g.mode, closed: g.closed, memberCount: g.members.length, memberLimit: exports.MEMBER_LIMIT, role: me?.role ?? null, requested: g.requests.some(r => r.id === actor && now - r.atMs < exports.REQUEST_TTL), members: me ? g.members : [], requests: staff ? g.requests.filter(r => now - r.atMs < exports.REQUEST_TTL) : [] };
+    return { tag: g.tag, revision: g.revision, mode: g.mode, closed: g.closed, memberCount: g.members.length, memberLimit: exports.MEMBER_LIMIT, role: me?.role ?? null, requested: g.requests.some(r => r.id === actor && now - r.atMs < exports.REQUEST_TTL), members: me ? g.members : [], requests: staff ? g.requests.filter(r => now - r.atMs < exports.REQUEST_TTL) : [], coordination: me ? coordinationView(g, actor, now) : null };
 }
 // Admission requests are private to the applicant and staff. No free text or raw account UID.
 function allianceHistory(g, actor) {
@@ -6896,7 +7006,7 @@ exports.allianceAction = playerCall('allianceAction', async (request) => {
     if (typeof op !== 'string' || !/^[A-Za-z0-9_-]{16,80}$/.test(op) || /^__.*__$/.test(op))
         throw new https_1.HttpsError('invalid-argument', 'INVALID_INPUT');
     try {
-        const c = (0, alliance_1.parseCommand)(data.command), key = JSON.stringify(c);
+        const c = (0, alliance_1.isCoordination)(data.command) ? (0, alliance_1.parseCoordination)(data.command) : (0, alliance_1.parseCommand)(data.command), key = JSON.stringify(c);
         return await scopedTransaction(uid, async (tx) => {
             const id = allianceIdentity(uid), gref = allianceRef(c.tag), lref = allianceLinkRef(id), receipt = stateRef(uid).collection('allianceOperations').doc(op), legacy = realmDoc(kingdoms_1.FIRST_KINGDOM).collection('allianceMemberships').doc(allianceIdentity(uid, kingdoms_1.FIRST_KINGDOM)).collection('operations').doc(op);
             const [player, r, g, l, oldReceipt] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(receipt), tx.get(gref), tx.get(lref), tx.get(legacy)]);
@@ -6909,6 +7019,12 @@ exports.allianceAction = playerCall('allianceAction', async (request) => {
                 if (!Number.isSafeInteger(prior.revision) || prior.revision < 1)
                     throw Error('ALLIANCE_INTEGRITY');
                 return { tag: c.tag, acceptedRevision: prior.revision, replayed: true };
+            }
+            if ('boardRevision' in c) {
+                const now = Date.now(), guild = (0, alliance_1.coordinate)(g.exists ? g.data() : undefined, id, allianceLink(l), c, now);
+                tx.set(gref, guild);
+                tx.create(receipt, { key, realm: currentRealm(), revision: guild.revision, createdAtMs: now });
+                return { tag: c.tag, acceptedRevision: guild.revision, replayed: false };
             }
             const target = c.target === null ? undefined : allianceLinkRef(c.target), targetDoc = target ? await tx.get(target) : undefined;
             if (c.target !== null && c.type === 'APPROVE' && (await tx.get(realmRef().collection('departedResidents').doc(c.target))).exists)
