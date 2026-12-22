@@ -128,6 +128,20 @@ const err=reason=>e=>e.message===reason;
  const reloaded=await call('E','getKingdoms');assert.equal(reloaded.clearance.relocateReceipt.to.x,point.x);assert(reloaded.relocateBlockers.includes('KINGDOM_RELOCATE_COOLDOWN'));assert(!reloaded.clearance.suggestions.length);
  assert.equal((await call('A','getKingdoms')).clearance.transferReceipt,null);
  console.log('PASS local council: level-five one-time transfer, distinct kingdom records, read-only suggestions and both receipts after WebView restart');
+ // Exercise the actual packaged coordination handlers after a restart and realm migration.
+ const coordGet=slot=>call(slot,'getAllianceDashboard');
+ const coordA=await coordGet('A'),coordC=await coordGet('C');
+ const coordCmd={type:'COORDINATION_FOCUS',tag:coordA.membership,revision:coordA.alliance.revision,boardRevision:coordA.alliance.coordination.revision,kind:'PALACE'};
+ const coordRequest={operationId:crypto.randomUUID(),command:coordCmd},originalCity=(await sync('A')).state;
+ assert.equal((await call('A','allianceAction',coordRequest)).replayed,false);
+ boot();
+ assert.equal((await call('A','allianceAction',coordRequest)).replayed,true);
+ assert.equal((await coordGet('A')).alliance.coordination.focus.kind,'PALACE');
+ assert.notEqual(coordA.membership,coordC.membership);
+ assert.equal((await coordGet('C')).alliance.coordination.focus.kind,null);
+ assert.equal((await call('E','getAllianceDashboard')).alliance,null);
+ assert.deepEqual((await sync('A')).state,originalCity);
+ console.log('PASS 109 actual council VM: fixed priority survives WebView restart, replay, different alliance and kingdom isolation, no player-state mutation');
  // An invalid write or corrupt world is never accepted by host. Failed call returns no changes.
  const unchanged=snapshot(),failure=await send('A','gameAction',{operationId:crypto.randomUUID(),expectedRevision:0,action:{type:'COLLECT'}});
  assert(!failure.ok&&!failure.changes);assert.equal(snapshot(),unchanged);
