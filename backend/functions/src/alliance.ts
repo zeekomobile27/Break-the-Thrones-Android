@@ -5,7 +5,7 @@ export type Member={id:string;role:Role;joinedAtMs:number;joinedRevision?:number
 export type Request={id:string;atMs:number};
 export const HISTORY_LIMIT=40;
 export type AllianceHistory={revision:number;atMs:number;type:Command["type"];actor:string;target:string|null;mode:Command["mode"]};
-export type Guild={tag:string;revision:number;mode:'OPEN'|'APPROVAL';closed:boolean;createdAtMs:number;members:Member[];requests:Request[];history?:AllianceHistory[]};
+export type Guild={tag:string;revision:number;mode:'OPEN'|'APPROVAL';closed:boolean;createdAtMs:number;members:Member[];requests:Request[];history?:AllianceHistory[];coordination?:CoordinationBoard};
 export type Link={tag:string|null};
 export type Command={type:'CREATE'|'JOIN'|'REQUEST'|'WITHDRAW'|'APPROVE'|'REJECT'|'PROMOTE'|'DEMOTE'|'TRANSFER'|'REMOVE'|'LEAVE'|'CLOSE'|'MODE';tag:string;revision:number;target:string|null;mode:'OPEN'|'APPROVAL'|null};
 const fail=(reason:string):never=>{throw new Error('ALLIANCE_'+reason);};
@@ -14,6 +14,81 @@ export const validId=(x:unknown):x is string=>typeof x==='string'&&/^[a-f0-9]{64
 const integer=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0;
 const types=['CREATE','JOIN','REQUEST','WITHDRAW','APPROVE','REJECT','PROMOTE','DEMOTE','TRANSFER','REMOVE','LEAVE','CLOSE','MODE'];
 const targets=['APPROVE','REJECT','PROMOTE','DEMOTE','TRANSFER','REMOVE'];
+// Fixed in-game coordination only: no arbitrary text, addresses, recipient IDs or player data.
+export const COORDINATION_KINDS=['CITY_WORKS','PROJECTS','REINFORCEMENTS','RALLIES','TERRITORY','PALACE'] as const;
+export type CoordinationKind=typeof COORDINATION_KINDS[number];
+export const COORDINATION_MEMBER_MS=2*60*60000,COORDINATION_FOCUS_MS=6*60*60000;
+export const COORDINATION_MEMBER_COOLDOWN=60000,COORDINATION_FOCUS_COOLDOWN=5*60000;
+type Signal={id:string;kind:CoordinationKind|null;atMs:number};
+export type CoordinationBoard={revision:number;members:Signal[];focus:Signal|null};
+export type CoordinationCommand={type:'COORDINATION_SIGNAL'|'COORDINATION_FOCUS';tag:string;revision:number;boardRevision:number;kind:CoordinationKind|null};
+const exact=(x:unknown,keys:string[]):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
+const kind=(x:unknown):x is CoordinationKind|null=>x===null||COORDINATION_KINDS.includes(x as CoordinationKind);
+const staff=(m:Member)=>m.role==='LEADER'||m.role==='OFFICER';
+const emptyCoordination=():CoordinationBoard=>({revision:0,members:[],focus:null});
+export function isCoordination(raw:unknown):boolean{
+ return !!raw&&typeof raw==='object'&&['COORDINATION_SIGNAL','COORDINATION_FOCUS'].includes((raw as Record<string,unknown>).type as string);
+}
+export function parseCoordination(raw:unknown):CoordinationCommand{
+ if(!exact(raw,['type','tag','revision','boardRevision','kind'])||!isCoordination(raw)||!validTag(raw.tag)||!integer(raw.revision)||raw.revision<1||!integer(raw.boardRevision)||!kind(raw.kind))return fail('INVALID_COMMAND');
+ return {type:raw.type as CoordinationCommand['type'],tag:raw.tag,revision:raw.revision,boardRevision:raw.boardRevision,kind:raw.kind};
+}
+function checkCoordination(g:Guild):CoordinationBoard{
+ if(g.coordination===undefined)return emptyCoordination();
+ const b=g.coordination;
+ if(!exact(b,['revision','members','focus'])||!integer(b.revision)||b.revision<1||!Array.isArray(b.members)||b.members.length>MEMBER_LIMIT)return fail('COORDINATION_INTEGRITY');
+ function signal(e:Signal,lead:boolean){
+  if(!exact(e,['id','kind','atMs'])||!validId(e.id)||!kind(e.kind)||!integer(e.atMs)||e.atMs>Number.MAX_SAFE_INTEGER-COORDINATION_FOCUS_MS)return fail('COORDINATION_INTEGRITY');
+  const member=g.members.find(m=>m.id===e.id);
+  if(!member||e.atMs<member.joinedAtMs||g.closed||lead&&!staff(member))return fail('COORDINATION_INTEGRITY');
+ }
+ const ids=new Set<string>();
+ for(const e of b.members){signal(e,false);if(ids.has(e.id))return fail('COORDINATION_INTEGRITY');ids.add(e.id);}
+ if(b.focus!==null)signal(b.focus,true);
+ return b;
+}
+function bumpBoard(b:CoordinationBoard){if(b.revision>=Number.MAX_SAFE_INTEGER)return fail('COORDINATION_INTEGRITY');b.revision++;}
+function pruneCoordination(g:Guild){
+ const b=g.coordination;if(!b)return;
+ const n=b.members.length,focus=b.focus;
+ b.members=b.members.filter(e=>g.members.some(m=>m.id===e.id&&m.joinedAtMs<=e.atMs));
+ if(b.focus&&!g.members.some(m=>m.id===b.focus!.id&&m.joinedAtMs<=b.focus!.atMs&&staff(m)))b.focus=null;
+ if(n!==b.members.length||focus!==b.focus)bumpBoard(b);
+}
+function signalView(e:Signal|undefined|null,now:number,ttl:number,cooldown:number){
+ if(e&&e.atMs>now)return fail('COORDINATION_INTEGRITY');
+ const active=!!e&&e.kind!==null&&now-e.atMs<ttl;
+ return {kind:active?e!.kind:null,untilMs:active?e!.atMs+ttl:null,nextAtMs:e?Math.max(now,e.atMs+cooldown):now};
+}
+export function coordinationView(g:Guild,actor:string,now:number){
+ const me=g.members.find(m=>m.id===actor);
+ if(!me||g.closed)return null;
+ const b=checkCoordination(g);
+ const counts=COORDINATION_KINDS.map(k=>({kind:k,count:b.members.filter(e=>signalView(e,now,COORDINATION_MEMBER_MS,COORDINATION_MEMBER_COOLDOWN).kind===k).length}));
+ return {revision:b.revision,memberCount:g.members.length,counts,own:signalView(b.members.find(e=>e.id===actor),now,COORDINATION_MEMBER_MS,COORDINATION_MEMBER_COOLDOWN),focus:signalView(b.focus,now,COORDINATION_FOCUS_MS,COORDINATION_FOCUS_COOLDOWN),canSetFocus:staff(me)};
+}
+export function coordinate(old:Guild|undefined,actor:string,link:Link,raw:CoordinationCommand,now:number):Guild{
+ const c=parseCoordination(raw);
+ if(!validId(actor)||!integer(now))return fail('COORDINATION_INTEGRITY');
+ if(checkLink(link).tag!==c.tag)return fail('NOT_MEMBER');
+ if(!old)return fail('NOT_FOUND');
+ const g=structuredClone(checkGuild(old,c.tag)),me=g.members.find(m=>m.id===actor);
+ if(!me||g.closed)return fail('NOT_MEMBER');
+ if(c.revision!==g.revision)return fail('REVISION_CONFLICT');
+ const b=checkCoordination(g);if(c.boardRevision!==b.revision)return fail('REVISION_CONFLICT');
+ const focus=c.type==='COORDINATION_FOCUS';
+ if(focus&&!staff(me))return fail('FORBIDDEN');
+ if(now<me.joinedAtMs||now>Number.MAX_SAFE_INTEGER-COORDINATION_FOCUS_MS)return fail('COORDINATION_INTEGRITY');
+ const prev=focus?b.focus:b.members.find(e=>e.id===actor);
+ const v=signalView(prev,now,focus?COORDINATION_FOCUS_MS:COORDINATION_MEMBER_MS,focus?COORDINATION_FOCUS_COOLDOWN:COORDINATION_MEMBER_COOLDOWN);
+ if(c.kind===v.kind)return fail('COORDINATION_UNCHANGED');
+ // Clear immediately; a fresh signal still respects cooldown. No economy or gameplay change.
+ if(c.kind!==null&&now<v.nextAtMs)return fail('COORDINATION_COOLDOWN');
+ const e={id:actor,kind:c.kind,atMs:now};
+ if(focus)b.focus=e;else b.members=[...b.members.filter(x=>x.id!==actor),e];
+ bumpBoard(b);g.coordination=b;
+ return checkGuild(g,c.tag);
+}
 export function parseCommand(raw:unknown):Command{
  if(!raw||typeof raw!=='object'||Array.isArray(raw))return fail('INVALID_COMMAND');
  const x=raw as Record<string,unknown>;
@@ -43,6 +118,7 @@ export function checkGuild(g:Guild,tag:string):Guild{
    previousTime=e.atMs;
   }
  }
+ checkCoordination(g);
  return g;
 }
 export function transition(old:Guild|undefined,actor:string,actorLink:Link,targetLink:Link|undefined,c:Command,now:number):{guild:Guild;actorLink:Link;targetLink?:Link}{
@@ -82,11 +158,11 @@ export function transition(old:Guild|undefined,actor:string,actorLink:Link,targe
  case 'MODE':requireLeader();g.mode=c.mode!;break;
  default:return fail('INVALID_COMMAND');
  }
- g.revision++;g.history=[...(g.history??[]),{revision:g.revision,atMs:now,type:c.type,actor,target:c.target,mode:c.mode}].slice(-HISTORY_LIMIT);return {guild:checkGuild(g,c.tag),actorLink:next,...(tl?{targetLink:tl}:{})};
+ g.revision++;pruneCoordination(g);g.history=[...(g.history??[]),{revision:g.revision,atMs:now,type:c.type,actor,target:c.target,mode:c.mode}].slice(-HISTORY_LIMIT);return {guild:checkGuild(g,c.tag),actorLink:next,...(tl?{targetLink:tl}:{})};
 }
 export function viewGuild(g:Guild,actor:string,now:number){
  checkGuild(g,g.tag);const me=g.members.find(m=>m.id===actor),staff=me?.role==='LEADER'||me?.role==='OFFICER';
- return {tag:g.tag,revision:g.revision,mode:g.mode,closed:g.closed,memberCount:g.members.length,memberLimit:MEMBER_LIMIT,role:me?.role??null,requested:g.requests.some(r=>r.id===actor&&now-r.atMs<REQUEST_TTL),members:me?g.members:[],requests:staff?g.requests.filter(r=>now-r.atMs<REQUEST_TTL):[]};
+ return {tag:g.tag,revision:g.revision,mode:g.mode,closed:g.closed,memberCount:g.members.length,memberLimit:MEMBER_LIMIT,role:me?.role??null,requested:g.requests.some(r=>r.id===actor&&now-r.atMs<REQUEST_TTL),members:me?g.members:[],requests:staff?g.requests.filter(r=>now-r.atMs<REQUEST_TTL):[],coordination:me?coordinationView(g,actor,now):null};
 }
 
 // Admission requests are private to the applicant and staff. No free text or raw account UID.

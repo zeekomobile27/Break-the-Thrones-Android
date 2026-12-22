@@ -685,7 +685,7 @@ export const palaceAction=playerCall('palaceAction',async request=>{
 });
 
 // Alliance API: separate ledgers, no extra reads in regular city/game actions.
-import {parseCommand,checkGuild,checkLink,transition,viewGuild,allianceHistory,directoryQuery,directoryPage,DIRECTORY_PAGE_SIZE,validTag,type Guild,type Link} from './alliance';
+import {parseCommand,isCoordination,parseCoordination,coordinate,checkGuild,checkLink,transition,viewGuild,allianceHistory,directoryQuery,directoryPage,DIRECTORY_PAGE_SIZE,validTag,type Guild,type Link} from './alliance';
 function allianceIdentity(uid:string,realm=currentRealm()){return createHash('sha256').update(`alliance:${realm}:${uid}`).digest('hex');}
 function allianceRef(tag:string){return realmRef().collection('alliances').doc(tag);}
 function allianceLinkRef(id:string){return realmRef().collection('allianceMemberships').doc(id);}
@@ -724,11 +724,16 @@ export const getAllianceDirectory=playerCall('getAllianceDirectory',async reques
 export const allianceAction=playerCall('allianceAction',async request=>{
  const uid=guard(request.auth),data=object(request.data,['operationId','command']),op=data.operationId;
  if(typeof op!=='string'||!/^[A-Za-z0-9_-]{16,80}$/.test(op)||/^__.*__$/.test(op))throw new HttpsError('invalid-argument','INVALID_INPUT');
- try{const c=parseCommand(data.command),key=JSON.stringify(c);
+ try{const c=isCoordination(data.command)?parseCoordination(data.command):parseCommand(data.command),key=JSON.stringify(c);
  return await scopedTransaction(uid,async tx=>{const id=allianceIdentity(uid),gref=allianceRef(c.tag),lref=allianceLinkRef(id),receipt=stateRef(uid).collection('allianceOperations').doc(op),legacy=realmDoc(FIRST_KINGDOM).collection('allianceMemberships').doc(allianceIdentity(uid,FIRST_KINGDOM)).collection('operations').doc(op);
   const [player,r,g,l,oldReceipt]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(receipt),tx.get(gref),tx.get(lref),tx.get(legacy)]);
   if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   if(r.exists||oldReceipt.exists){const prior=(r.exists?r:oldReceipt).data()!;if(prior.key!==key)throw new HttpsError('already-exists','OPERATION_ID_REUSED');if(!Number.isSafeInteger(prior.revision)||prior.revision<1)throw Error('ALLIANCE_INTEGRITY');return {tag:c.tag,acceptedRevision:prior.revision,replayed:true};}
+  if('boardRevision' in c){
+   const now=Date.now(),guild=coordinate(g.exists?g.data() as Guild:undefined,id,allianceLink(l),c,now);
+   tx.set(gref,guild);tx.create(receipt,{key,realm:currentRealm(),revision:guild.revision,createdAtMs:now});
+   return {tag:c.tag,acceptedRevision:guild.revision,replayed:false};
+  }
   const target=c.target===null?undefined:allianceLinkRef(c.target),targetDoc=target?await tx.get(target):undefined;
   if(c.target!==null&&c.type==='APPROVE'&&(await tx.get(realmRef().collection('departedResidents').doc(c.target))).exists)throw Error('KINGDOM_RESIDENT_DEPARTED');
   const now=Date.now(),oldLink=allianceLink(l),oldTarget=targetDoc?allianceLink(targetDoc):undefined;
