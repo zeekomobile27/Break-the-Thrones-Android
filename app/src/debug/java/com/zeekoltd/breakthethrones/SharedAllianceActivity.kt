@@ -1936,6 +1936,13 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(pending||busy||!live)return
         if(snapshot.revision!=source.optLong("playerRevision",-1)){refresh();return}
         val assembly=source.optJSONObject("rally")
+        fun point(value:JSONObject?):WorldPoint? {
+            val x=value?.optInt("x",-1) ?: -1
+            val y=value?.optInt("y",-1) ?: -1
+            return if(x in 0..999 && y in 0..999) WorldPoint(x.toFloat(),y.toFloat()) else null
+        }
+        val origin=point(snapshot.state.optJSONObject("home"))
+        val target=point(assembly?.optJSONObject("target")) ?: point(source)
         val cutoff=assembly?.optLong("expiresAtMs")
         val options=objects(source,key)
         if(options.isEmpty())return
@@ -1978,7 +1985,9 @@ class SharedAllianceActivity : AppCompatActivity() {
                 val formation=corps[slot]
                 if(formation!=null && formation.getInt("count")==q.getInt("count") && q.getInt("count")>0){
                     val ranks=ArmyRanks.fromUnits(objects(formation,"units").associate{it.getString("key") to it.getLong("count")})
-                    armyPreview(box).invoke(ranks)
+                    val preview=ArmyPreviewPanel(this,::soldierName)
+                    box.addView(preview,LinearLayout.LayoutParams(-1,-2))
+                    preview.showPlan(ranks,origin,target)
                 }
                 line(box,(if(support)t("مساهمة الدفاع","Defense contribution") else t("تقييم الهجوم","Attack score"))+" "+choice.score,true)
                 meter(box,choice.score,peak)
@@ -4140,7 +4149,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     else->t("مسير","March")
                 }
                 val phase=when{
-                    m.returnEnd!=null || m.fieldPhase=="RETURNING"->t("عودة","Returning")
+                    m.isReturning(current.now()) || m.fieldPhase=="RETURNING"->t("عودة","Returning")
                     m.stationed->t("في الموقع","On site")
                     else->t("ذهاب","Outbound")
                 }
@@ -4422,7 +4431,11 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }
                 val c=card(body,missionName,image,coordinateText(m.target.x.toInt(),m.target.y.toInt()))
                 line(c,t("الفيلق","Corps")+" "+m.slot+" • "+t("الجنود","Troops")+" "+m.unitCount)
-                m.ranks?.let{line(c,rankSummary(it))}
+                if(m.ranks!=null){
+                    val preview=ArmyPreviewPanel(this,::soldierName)
+                    c.addView(preview,LinearLayout.LayoutParams(-1,-2))
+                    preview.showMission(m,current::now)
+                }
                 val status=label("",13f,true)
                 c.addView(status)
                 // Phase transitions follow the same clock as the sprites; no command is sent by a timer.
