@@ -6,8 +6,8 @@ import org.junit.Test
 class ConnectedCityDestinationTest {
     @Test fun everyDestinationIsUniqueAndBounded() {
         val all = ConnectedCityDestination.values().toList()
-        assertEquals(15, all.size)
-        assertEquals(all.size, all.map { listOf(it.tab, it.work, it.operation, it.kingdom, it.charter, it.mail, it.territory) }.distinct().size)
+        assertEquals(16, all.size)
+        assertEquals(all.size, all.map { listOf(it.tab, it.work, it.operation, it.kingdom, it.charter, it.mail, it.territory, it.coordination) }.distinct().size)
         for (d in all) {
             assertTrue(d.tab in 0..8)
             assertTrue(d.work in 0..7 && d.operation in 0..5)
@@ -18,6 +18,7 @@ class ConnectedCityDestinationTest {
             assertTrue(d.charter == 0 || d.tab == 8)
             assertTrue(d.mail == 0 || d.tab == 5)
             assertTrue(!d.territory || d.tab == 0)
+            assertTrue(!d.coordination || d.tab == 0 && !d.territory)
             assertEquals(d, PreviewCityRoute.Section.valueOf(d.name).destination)
         }
     }
@@ -33,6 +34,7 @@ class ConnectedCityDestinationTest {
         assertEquals(4, ConnectedCityDestination.EXCHANGE.charter)
         assertEquals(2, ConnectedCityDestination.COMPENSATIONS.mail)
         assertTrue(ConnectedCityDestination.TERRITORY.territory)
+        assertTrue(ConnectedCityDestination.ALLIANCE_COORDINATION.coordination)
         assertNull(PreviewCityRoute.Section.WORLD.destination)
         assertNull(PreviewCityRoute.Section.ARMY.destination)
     }
