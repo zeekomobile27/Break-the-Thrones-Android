@@ -104,6 +104,31 @@ const jobAction=(u,s,action)=>game(u,s,action);
  await assert.rejects(call(null,'getRoyalDispatches'),err('AUTH_REQUIRED'));
  assert.deepEqual(docs.get(player('a')),stateBefore);assert.equal(docs.get(stamp('a')).revision,3);
  console.log('PASS 70 correspondence: private committed receipts, replay, read/archive/restore, stale revision, cross-account denial, no city revision or rewards');
+ {
+ const beforeDigest=clone([...docs]),full=await mail('a'),digest=await call('a','getRoyalDispatches',{summary:true});
+ const {messages,...expectedDigest}=full;assert.deepEqual(digest,expectedDigest);assert(!('messages' in digest));assert.equal(digest.realm,'demo-realm-1');assert.deepEqual([...docs],beforeDigest);
+ await assert.rejects(call('a','getRoyalDispatches',{summary:false}),err('INVALID_FIELDS'));
+ await assert.rejects(call('a','getRoyalDispatches',{summary:true,uid:'b'}),err('INVALID_FIELDS'));
+ await assert.rejects(call(null,'getRoyalDispatches',{summary:true}),err('AUTH_REQUIRED'));
+ const [first,second,third,fourth]=messages.map(x=>x.id);
+ const archived=await call('a','royalDispatchAction',{id:fourth,status:'ARCHIVED',revision:full.revision});
+ const selected={ids:[first,second],status:'READ',revision:archived.revision};
+ const beforeMalformed=clone([...docs]);
+ for(const cmd of [{...selected,ids:[]},{...selected,ids:[first,first]},{...selected,ids:Array(121).fill(first)},{...selected,status:'ARCHIVED'},{...selected,ids:[first,third],revision:full.revision},{...selected,ids:[first,fourth]},{...selected,ids:[first,'f'.repeat(64)]}]){
+  await assert.rejects(call('a','royalDispatchAction',cmd));
+  assert.deepEqual([...docs],beforeMalformed);
+ }
+ await assert.rejects(call('b','royalDispatchAction',selected),err('MAIL_NOT_AVAILABLE'));
+ const mass=await Promise.all(Array.from({length:20},()=>call('a','royalDispatchAction',selected)));
+ assert.equal(mass.filter(x=>!x.replayed).length,1);
+ const final=await mail('a');assert.equal(final.unread,1);assert.equal(final.archived,1);assert.equal(final.revision,archived.revision+1);
+ assert.equal(final.messages.find(x=>x.id===third).status,'UNREAD');
+ assert.equal(final.messages.find(x=>x.id===fourth).status,'ARCHIVED');
+ assert.deepEqual(docs.get(player('a')),stateBefore);
+ assert.deepEqual(await call('a','getRoyalDispatches',{summary:true}),Object.fromEntries(Object.entries(final).filter(([k])=>k!=='messages')));
+ console.log('PASS 110 compact private mail digest and exact batch read: zero writes on summary, malformed/stale/foreign/archived IDs rejected, 20 retries, unselected letters and player unchanged');
+ }
+
  // VIP expires on the boundary without generating a timer for passive resource production.
  const c=clone(docs.get(player('c')));c.vip.activeUntilMs=clock+1000;docs.set(player('c'),c);await sync('c');assert.equal(docs.get(task('c')).dueAtMs,c.vip.activeUntilMs);
  clock=c.vip.activeUntilMs;assert.equal((await worker(w.REALM)).settled,1);assert(!docs.has(task('c')));

@@ -46,4 +46,16 @@ const err=reason=>e=>e.message===reason;
  assert.equal((await call('A','getRoyalDispatches')).unread,1);
  assert.equal(records.get('demoPlayers/practice-council-A').research.ECONOMY,1);
  console.log('PASS 70 bundled council: absent player completion, private mailbox across switch/restart, archive and restore without repeat reward');
+ box=await call('A','getRoyalDispatches');const digest=await call('A','getRoyalDispatches',{summary:true});
+ assert.equal(digest.unread,1);assert.equal(digest.realm,'demo-realm-1');assert.equal(digest.playerRevision,box.playerRevision);assert(!('messages' in digest));
+ const requestId=crypto.randomUUID(),cmd={requestId,ids:[id],status:'READ',revision:box.revision};
+ await call('A','royalDispatchAction',cmd);boot();
+ assert.equal((await call('A','getRoyalDispatches',{summary:true})).unread,0);
+ assert.equal((await call('A','getPendingOperation',{method:'royalDispatchAction',request:cmd})).status,'ACCEPTED');
+ await assert.rejects(call('A','royalDispatchAction',cmd),err('JOURNAL_ALREADY_ACCEPTED'));
+ assert.equal((await call('A','getRoyalDispatches',{summary:true})).revision,box.revision+1);
+ assert.equal((await call('B','getRoyalDispatches',{summary:true})).retained,0);
+ assert.equal(records.get('demoPlayers/practice-council-A').research.ECONOMY,1);
+ console.log('PASS 110 actual council VM: scoped digest, bulk mark receipt and persisted replay after restart, independent mailbox');
+
 })().catch(e=>{console.error(e);process.exitCode=1;});
