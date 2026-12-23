@@ -47,4 +47,15 @@ const err=reason=>e=>e.message===reason;
  clock=Math.max(...result.state.jobs.map(j=>j.endsAtMs));await sync('B');
  const done=await sync('A');assert.equal(done.state.jobs.length,0);assert.equal(done.state.workHistory.length,options.length);
  console.log('PASS 103 bundled council actual VM: simultaneous private jobs persist across restart, receipt prevents duplicate charge, inactive city completes deadlines');
+ const independent=await sync('B');
+ const claims=done.derived.courtRewards.entries.slice(0,24).map(r=>({id:r.id,count:1}));assert(claims.length>=2);
+ const rewards={type:'CLAIM_REWARD_PLAN',claims},rewardReq={operationId:crypto.randomUUID(),requestId:crypto.randomUUID(),expectedRevision:done.state.revision,action:rewards},prior=snapshot();
+ const rewardQuote=await call('A','previewGameAction',{action:rewards,expectedRevision:done.state.revision});assert.equal(snapshot(),prior);assert.equal(rewardQuote.rewardPlan.totalClaims,claims.length);
+ const granted=await call('A','gameAction',rewardReq);assert.equal(granted.state.revision,done.state.revision+1);
+ for(const k of ['wheat','iron','gold'])assert.equal(granted.state.resources[k]-done.state.resources[k],rewardQuote.balanceDelta[k]);
+ const saved=snapshot();boot();assert.equal((await call('A','getPendingOperation',{method:'gameAction',request:rewardReq})).status,'ACCEPTED');
+ await assert.rejects(call('A','gameAction',rewardReq),err('JOURNAL_ALREADY_ACCEPTED'));assert.equal(snapshot(),saved);
+ assert.deepEqual((await sync('B')).derived.courtRewards,independent.derived.courtRewards);
+ console.log('PASS 111 actual council: earned rewards, aggregate preview, atomic receipt and persisted replay after restart, isolated second account');
+
 })().catch(e=>{console.error(e);process.exitCode=1;});

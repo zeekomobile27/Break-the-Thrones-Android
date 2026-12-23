@@ -139,3 +139,20 @@ assert.equal(run({method:'sync',state:s7,now:t7}).result.derived.civic.campaigns
  const e=require('../lib/engine'),w=require('../lib/world');let s=run({method:'sync',state:null,now}).result.state;s.buildings.CASTLE=22;s.heritage={CARAVANSERAI:4};const sites=w.nodes(15,15);for(let i=0;i<3;i++){const action={type:'EXPLORE_CARAVAN',nodeId:sites[i].id,mode:'SMALL'};const id='fleet-'+i;const r=run({method:'execute',state:s,now,revision:s.revision,id,action});assert(r.ok,JSON.stringify(r));assert.deepEqual(r.result.state,e.applyAction(s,action,id,now));s=r.result.state;assert.equal(r.result.derived.caravanFleet.active,i+1);}
  const target=s.extraExpeditions[0].id;const action={type:'CANCEL_EXPEDITION',jobId:target};const r=run({method:'execute',state:s,now:now+1,revision:s.revision,id:'fleet-cancel',action});assert(r.ok);assert.deepEqual(r.result.state,e.applyAction(s,action,'fleet-cancel',now+1));s=r.result.state;const end=Math.max(...w.activeExpeditions(s).map(t=>t.endsAtMs));const restored=run({method:'sync',state:JSON.parse(JSON.stringify(s)),now:end});assert(restored.ok);assert.deepEqual(restored.result.state,e.settle(s,end));assert.equal(restored.result.derived.caravanFleet.active,0);console.log('PASS v0.5.23 offline: three concurrent caravans, selective cancellation, serialized settlement and direct engine parity');
 }
+
+ // 111: actual embedded engine, legitimate completion, bulk grant and save/revision parity.
+ {
+ const E=require('../lib/engine'),C=require('../lib/court');let clock=Date.UTC(2026,11,1),s=run({method:'sync',state:null,now:clock}).result.state;
+ for(const b of ['CASTLE','FARM_1','MINE_1']){
+  const a={type:'UPGRADE_BUILDING',building:b},r=run({method:'execute',state:s,now:clock,action:a,revision:s.revision,id:'actual-'+b});
+  assert(r.ok,JSON.stringify(r));s=r.result.state;clock=s.jobs[0].endsAtMs;
+  s=run({method:'sync',state:s,now:clock}).result.state;
+ }
+ const claims=C.courtRewards(s,clock).entries.slice(0,24).map(r=>({id:r.id,count:1}));assert(claims.length>=3);
+ const a={type:'CLAIM_REWARD_PLAN',claims},before=JSON.stringify(s),quote=run({method:'preview',state:s,now:clock,action:a});assert(quote.ok,JSON.stringify(quote));assert.equal(quote.result.rewardPlan.totalClaims,claims.length);assert.equal(JSON.stringify(s),before);
+ const receipt=run({method:'execute',state:s,now:clock,action:a,revision:s.revision,id:'batch-actual'});assert(receipt.ok,JSON.stringify(receipt));
+ const direct=E.applyAction(s,a,'batch-actual',clock);assert.deepEqual(receipt.result.state,direct);assert.equal(receipt.result.state.revision,s.revision+1);
+ const restored=run({method:'sync',state:JSON.parse(JSON.stringify(receipt.result.state)),now:clock});assert(restored.ok);assert.deepEqual(restored.result.state,receipt.result.state);
+ assert(!run({method:'execute',state:restored.result.state,now:clock,action:a,revision:s.revision,id:'batch-retry'}).ok);
+ console.log('PASS 111 actual offline engine: real building completions, complete multi-source claim parity, persistent saved state and stale rejection');
+ }

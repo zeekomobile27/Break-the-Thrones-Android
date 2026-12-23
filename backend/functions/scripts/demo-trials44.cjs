@@ -17,4 +17,22 @@ async function account(){const d=await post('http://127.0.0.1:9099/identitytoolk
  assert.equal((await b('syncState')).derived.daily.tasks.find(t=>t.id==='TRAIN_25').earned,0);
  await assert.rejects(a('previewGameAction',{expectedRevision:s.state.revision,action:{type:'START_BANNER_TRIAL',stage:'BANNER_01',slot:1}}),e=>e.status==='FAILED_PRECONDITION');
  console.log('PASS BTT_TRIALS_EMULATOR: daily entitlement, concurrent replay, isolation, locked early challenge');
+ let bState=await b('syncState');const bAct=async(action,operationId=randomUUID())=>{bState=await b('gameAction',{operationId,expectedRevision:bState.state.revision,action});return bState;};
+ await bAct({type:'CLAIM_SUPPLY'});
+ await bAct({type:'BUY_ITEM',item:'SPEED_5M',amount:1});
+ for(const action of [{type:'TRAIN',troop:'INFANTRY',tier:1,amount:25},{type:'RESEARCH',branch:'ECONOMY'}]){
+  const id=randomUUID();await bAct(action,id);await bAct({type:'SPEEDUP',jobId:id,item:'SPEED_5M'});
+ }
+ const ids=['daily:TRAIN_25','daily:RESEARCH_1'];
+ const claimRows=bState.derived.courtRewards.entries;for(const id of ids)assert(claimRows.some(r=>r.id===id));
+ const batch={type:'CLAIM_REWARD_PLAN',claims:ids.map(id=>({id,count:1}))};
+ const preview=await b('previewGameAction',{action:batch,expectedRevision:bState.state.revision});
+ assert.equal(preview.rewardPlan.totalClaims,2);
+ const payload={operationId:randomUUID(),expectedRevision:bState.state.revision,action:batch};
+ const pair=await Promise.all([b('gameAction',payload),b('gameAction',payload)]);
+ assert.equal(pair.filter(x=>x.replayed).length,1);assert.equal(pair[0].state.revision,bState.state.revision+1);
+ for(const k of ['wheat','iron','gold'])assert.equal(pair[0].state.resources[k]-bState.state.resources[k],preview.balanceDelta[k]);
+ assert.equal((await b('syncState')).derived.courtRewards.entries.filter(r=>ids.includes(r.id)).length,0);
+ console.log('PASS BTT_REWARD_PLAN_EMULATOR: real HTTP and Firestore, two earned sources, immutable preview, concurrent exact-once grant');
+
 })().catch(e=>{console.error(e);process.exitCode=1;});

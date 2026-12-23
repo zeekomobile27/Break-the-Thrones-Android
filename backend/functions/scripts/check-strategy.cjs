@@ -212,6 +212,29 @@ test('court rewards enumerate existing entitlements without duplicate grants or 
  const before=JSON.stringify(s),r=derived(s,now).courtRewards;assert.equal(JSON.stringify(s),before);assert.equal(new Set(r.entries.map(x=>x.id)).size,r.entries.length);assert.deepEqual(new Set(r.entries.map(x=>x.group)),new Set(['GOAL','WEEKLY','CASTLE','CHAPTER','TRADE','CAMPAIGN','LETTER']));assert.equal(r.count,r.entries.reduce((n,e)=>n+e.available,0));
  for(const e of r.entries){const b=JSON.stringify(s),q=previewAction(s,e.action,now);assert.equal(JSON.stringify(s),b);for(const k of ['wheat','iron','gold'])assert.equal(q.balanceDelta[k],e.reward.resources[k]);for(const [k,n] of Object.entries(e.reward.items))assert.equal(q.itemDelta[k],n);if(e.reward.hero!==undefined)assert.equal(q.heroShardDelta[String(e.reward.hero)],e.reward.shards);const next=act(s,e.action);if(e.group==='WEEKLY'){assert.equal(derived(next,now).courtRewards.entries.find(x=>x.id===e.id).available,1);}else{assert(!derived(next,now).courtRewards.entries.some(x=>x.id===e.id));assert.throws(()=>act(next,e.action));}}
 });
+test('111 heterogeneous reward plan matches original reducers, one revision, no new entitlement cascade',()=>{
+ let s=rich();s.buildings.CASTLE=5;s.activities.counts={build:3,collect:1000};s.activities.weekly={week:require('../lib/activities').weekId(now),counts:{},earned:{BUILD_3:2},claimed:{}};
+ const {OFFERS,CAMPAIGNS}=require('../lib/civic');const o=OFFERS.find(x=>x.id==='GRAIN_ROAD'),c=CAMPAIGNS.find(x=>x.id==='BUILDERS');
+ s.civic={deliveries:{GRAIN_ROAD:{offer:o,jobId:'ready-delivery',status:'READY'}},enrollments:{BUILDERS:{campaign:c,baseline:0,claimed:[]}}};
+ const site=require('../lib/adventures').SITES[0];s.adventures={active:[],completed:[site.id],mail:[{id:site.id,site:site.id,atMs:now,reward:site.reward,claimed:false,score:100}]};
+ const rows=derived(s,now).courtRewards.entries,claims=rows.map(r=>({id:r.id,count:r.available})),action={type:'CLAIM_REWARD_PLAN',claims};
+ const original=JSON.stringify(s),q=previewAction(s,action,now),id='parent-'+'x'.repeat(73);assert.equal(q.rewardPlan.totalClaims,claims.reduce((n,r)=>n+r.count,0));assert.deepEqual(q.rewardPlan.rows.map(({id,count})=>({id,count})),claims);
+ assert.equal(JSON.stringify(s),original);
+ let serial=s,i=0;for(const c of claims)for(let n=0;n<c.count;n++){const row=derived(serial,now).courtRewards.entries.find(r=>r.id===c.id);serial=applyAction(serial,row.action,id+':Q'+i++,now);}
+ const next=applyAction(s,action,id,now);assert.deepEqual(next,{...serial,revision:s.revision+1});assert.equal(JSON.stringify(s),original);
+ for(const c of claims)assert(!derived(next,now).courtRewards.entries.some(r=>r.id===c.id));
+ assert.equal(next.revision,s.revision+1);assert.throws(()=>applyAction(next,action,'again',now),/REWARD_PLAN_CHANGED/);
+ for(const bad of [{claims:[]},{claims:[claims[0],claims[0]]},{claims:[{id:claims[0].id,count:0}]},{claims:[{id:claims[0].id,count:1.5}]},{claims:[{id:claims[0].id,count:25}]},{claims:[{id:claims[0].id,count:1,amount:100}]},{claims:[{id:claims[0].id,count:24},{id:claims[1].id,count:1}]},{claims:[{id:'castle:CASTLE_30',count:1}]},{claims:[{id:'cash:PAID',count:1}]}]){
+  assert.throws(()=>applyAction(s,{type:'CLAIM_REWARD_PLAN',...bad},'bad',now),/INVALID_REWARD_PLAN|REWARD_PLAN_CHANGED/);assert.equal(JSON.stringify(s),original);
+ }
+ const g=rows.find(r=>r.group==='GOAL'),w=rows.find(r=>r.group==='WEEKLY');
+ const cap=structuredClone(s);cap.resources.gold=1e12-g.reward.resources.gold;
+ const capOriginal=JSON.stringify(cap);assert.throws(()=>applyAction(cap,{type:'CLAIM_REWARD_PLAN',claims:[{id:g.id,count:1},{id:w.id,count:1}]},'overflow',now),/BALANCE_LIMIT/);assert.equal(JSON.stringify(cap),capOriginal);
+ const milestone=rows.find(r=>r.group==='CASTLE'),over=structuredClone(s);over.heroes[String(milestone.reward.hero)].shards=Number.MAX_SAFE_INTEGER;
+ assert.throws(()=>applyAction(over,milestone.action,'overflow-shards',now),/INVENTORY_LIMIT/);
+ const overSupply=structuredClone(s);overSupply.inventory.HERO_XP_BOOK=Number.MAX_SAFE_INTEGER;delete overSupply.lastSupplyDay;
+ assert.throws(()=>applyAction(overSupply,{type:'CLAIM_SUPPLY'},'supply-overflow',now),/INVENTORY_LIMIT/);
+});
 test('court weekly backlog remains available after rollover and claims one at a time',()=>{
  let s=rich();const week=require('../lib/activities').weekId(now);s.activities.weekly={week,counts:{},earned:{BUILD_3:2},claimed:{}};let t=now+604800000;
  for(let i=2;i>0;i--){const e=derived(s,t).courtRewards.entries.find(x=>x.id==='weekly:BUILD_3');assert.equal(e.available,i);s=act(s,e.action,t);}
