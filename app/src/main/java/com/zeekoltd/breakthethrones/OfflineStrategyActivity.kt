@@ -2575,6 +2575,12 @@ class OfflineStrategyActivity : AppCompatActivity() {
         body.addView(storeLabel(tr("المكافآت المتاحة","Available rewards")+": ${court.optInt("count")}",17f,true),LinearLayout.LayoutParams(-1,-2))
         body.addView(storeLabel(tr("تُستلم من مصدرها الأصلي مرة واحدة؛ لا مكافآت مكررة.","Claims use their original source; no duplicate rewards."),11f),LinearLayout.LayoutParams(-1,-2))
         if(visible.isEmpty())body.addView(storeLabel(tr("لا توجد استحقاقات جاهزة هنا.","No ready rewards here."),14f),LinearLayout.LayoutParams(-1,-2))
+        RewardPlanPresentation.action(visible)?.let { plan ->
+            body.addView(storeLabel(tr("معاينة استلام دفعة", "Preview reward batch") + " • " + RewardPlanPresentation.total(plan),15f,true).apply {
+                minHeight=dp(48);background=royalTileBackground(true)
+                safeClick { activeDialog?.dismiss();quote(plan,tr("استلام دفعة استحقاقات", "Claim reward batch")){showCourtRewards(selected)} }
+            },LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+        }
         for(e in visible){
             val g=e.optString("group");val r=e.optJSONObject("reward")?:JSONObject();val a=e.optJSONObject("action")?:continue
             val card=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=royalTileBackground(true);setPadding(dp(8),dp(8),dp(8),dp(8))}
@@ -2587,6 +2593,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
             if(r.optInt("shards")>0)chips.add(R.drawable.btt_art_shards to "${heroName(r.optInt("hero"))} ×${r.optInt("shards")}")
             for(chunk in chips.chunked(3)){val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL};for((art,label)in chunk)row.addView(missionRewardChip(art,label),LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(3)});repeat(3-chunk.size){row.addView(View(this),LinearLayout.LayoutParams(0,1,1f))};card.addView(row,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(3)})}
             card.addView(storeLabel(tr("استلام مكافأة واحدة","Claim one reward"),14f,true).apply{minHeight=dp(44);background=royalTileBackground(true);safeClick{activeDialog?.dismiss();quote(a,courtSubject(e)){showCourtRewards(selected)}}},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})
+            if(e.optLong("available")>1L)RewardPlanPresentation.action(listOf(e))?.let { plan ->
+                card.addView(storeLabel(tr("معاينة استلام المتراكم", "Preview backlog claim") + " • " + RewardPlanPresentation.total(plan),13f,true).apply {
+                    minHeight=dp(44);background=royalTileBackground();safeClick{activeDialog?.dismiss();quote(plan,courtSubject(e)){showCourtRewards(selected)}}
+                },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
+            }
             body.addView(card,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
         }
         royalChoices(tr("خزانة الاستحقاقات","Reward treasury"),listOf(tr("تحديث الاستحقاقات","Refresh rewards") to {refresh{showCourtRewards(selected)}}),topContent=royalTabs(listOf(tr("الكل","All"),tr("المهام","Missions"),tr("العالم","World"),tr("القصر","Palace")),selected){showCourtRewards(it)},customContent=body,backTo={showRoyalMail()})
@@ -2639,6 +2650,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
             q.optJSONObject("job")?.let { j ->
                 lines.add(tr("المدة: ", "Duration: ") + timer(j.getLong("endsAtMs") - j.getLong("startsAtMs")))
                 j.optJSONObject("treatment")?.let{ u->for(k in u.keys())lines.add(troopName(k.substringBefore(':'))+" T"+k.substringAfter(':')+" × "+u.optLong(k))}
+            }
+            if(a.optString("type")=="CLAIM_REWARD_PLAN"){
+                lines.add(tr("الاستحقاقات المحددة فقط:", "Selected earned rewards only:"))
+                lines.addAll(RewardPlanPresentation.detail(JSONObject(actionJson),q){r->courtGroup(r.getString("group"))+" • "+courtSubject(r)})
+                lines.add(tr("تُستلم دفعة واحدة أو تُرفض بالكامل؛ لا تُستلم أي مكافأة أخرى.", "The entire batch commits or is rejected; no other rewards are claimed."))
             }
             if(a.optString("type")=="START_CARAVAN_PLAN"){
                 lines.add(CaravanPlanPresentation.quoteText(JSONObject(actionJson),q))
