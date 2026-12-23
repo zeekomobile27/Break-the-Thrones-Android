@@ -41,6 +41,30 @@ export function courtRewards(s:State,now:number){
  return {entries:rows,count:rows.reduce((n,r)=>n+r.available,0)};
 }
 
+// An explicit set of earned entitlements, never a client-supplied grant.
+// A bounded count allows old weekly/daily backlogs without unbounded processing.
+export const REWARD_CLAIM_LIMIT=24;
+export type RewardClaim={id:string;count:number};
+export function validRewardClaims(raw:unknown):raw is RewardClaim[]{
+ if(!Array.isArray(raw)||raw.length<1||raw.length>REWARD_CLAIM_LIMIT)return false;
+ const seen=new Set<string>();let total=0;
+ for(const row of raw){
+  if(!row||typeof row!=='object'||Array.isArray(row)||Object.keys(row).length!==2||!Object.hasOwn(row,'id')||!Object.hasOwn(row,'count')||typeof row.id!=='string'||!(/^[a-z]+:[A-Za-z0-9_:-]{1,120}$/).test(row.id)||!Number.isSafeInteger(row.count)||row.count<1||row.count>REWARD_CLAIM_LIMIT||seen.has(row.id))return false;
+  seen.add(row.id);total+=row.count;if(total>REWARD_CLAIM_LIMIT)return false;
+ }
+ return true;
+}
+export function rewardClaimPlan(s:State,claims:RewardClaim[],now:number){
+ if(!validRewardClaims(claims))return null;
+ const entries=new Map(courtRewards(s,now).entries.map(r=>[r.id,r]));
+ const rows=[];
+ for(const c of claims){const r=entries.get(c.id);if(!r||r.available<c.count)return null;
+  const {id,group,subject,tier,reward}=r;
+  rows.push({id,group,subject,...(tier===undefined?{}:{tier}),count:c.count,reward});
+ }
+ return {totalClaims:claims.reduce((n,r)=>n+r.count,0),rows};
+}
+
 // Titles are earned only through permanent progression; cosmetic, no paid advantage.
 export const TITLES=[
  {id:'FOUNDER',metric:'CASTLE',target:2}, {id:'ARCHITECT',metric:'BUILD',target:25},
