@@ -10416,15 +10416,21 @@ async function recentSiegeMail(tx, uid, now) {
         return []; const round = (0, palaceSiege_1.readSiege)(d.data(), weeks[i]); return round.entries[actor] ? [(0, palaceSiege_1.siegePersonalReport)(round, actor, undefined, now)] : []; });
 }
 exports.getRoyalDispatches = playerCall('getRoyalDispatches', async (request) => {
-    const uid = guard(request.auth);
-    object(request.data, []);
+    const uid = guard(request.auth), summary = (0, integrity_1.exactFields)(request.data, ['summary']);
+    if (summary) {
+        if (object(request.data, ['summary']).summary !== true)
+            throw new https_1.HttpsError('invalid-argument', 'INVALID_FIELDS');
+    }
+    else
+        object(request.data, []);
     try {
         return await scopedTransaction(uid, async (tx) => {
             const [p, m, h] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(mailboxRef(uid)), tx.get(compensationHistoryRef(uid))]), now = Date.now();
             if (requiresSync(p))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
             const state = readPlayer(p, now), rows = (0, royalDispatches_1.dispatches)(uid, state, now, (0, compensations_1.checkClaimHistory)(h.data(), uid).receipts, await recentSiegeMail(tx, uid, now));
-            return { serverTimeMs: now, playerRevision: state.revision, ...(0, royalDispatches_1.mailView)((0, royalDispatches_1.checkMailbox)(m.data()), rows) };
+            const mailbox = (0, royalDispatches_1.checkMailbox)(m.data());
+            return { serverTimeMs: now, playerRevision: state.revision, realm: currentRealm(), ...(summary ? (0, royalDispatches_1.mailSummary)(mailbox, rows) : (0, royalDispatches_1.mailView)(mailbox, rows)) };
         });
     }
     catch (e) {
@@ -10432,16 +10438,18 @@ exports.getRoyalDispatches = playerCall('getRoyalDispatches', async (request) =>
     }
 });
 exports.royalDispatchAction = playerCall('royalDispatchAction', async (request) => {
-    const uid = guard(request.auth), d = object(request.data, ['id', 'status', 'revision']);
+    const uid = guard(request.auth), batch = (0, integrity_1.exactFields)(request.data, ['ids', 'status', 'revision']), d = object(request.data, batch ? ['ids', 'status', 'revision'] : ['id', 'status', 'revision']);
+    if (batch && d.status !== 'READ')
+        throw new https_1.HttpsError('invalid-argument', 'MAIL_INVALID_COMMAND');
     try {
         return await scopedTransaction(uid, async (tx) => {
             const [p, m, h] = await Promise.all([readPlayerDoc(tx, stateRef(uid)), tx.get(mailboxRef(uid)), tx.get(compensationHistoryRef(uid))]), now = Date.now();
             if (requiresSync(p))
                 throw new https_1.HttpsError('failed-precondition', 'SYNC_REQUIRED');
-            const state = readPlayer(p, now), rows = (0, royalDispatches_1.dispatches)(uid, state, now, (0, compensations_1.checkClaimHistory)(h.data(), uid).receipts, await recentSiegeMail(tx, uid, now)), result = (0, royalDispatches_1.markDispatch)((0, royalDispatches_1.checkMailbox)(m.data()), rows, d.id, d.status, d.revision);
+            const state = readPlayer(p, now), rows = (0, royalDispatches_1.dispatches)(uid, state, now, (0, compensations_1.checkClaimHistory)(h.data(), uid).receipts, await recentSiegeMail(tx, uid, now)), result = batch ? (0, royalDispatches_1.markDispatchesRead)((0, royalDispatches_1.checkMailbox)(m.data()), rows, d.ids, d.revision) : (0, royalDispatches_1.markDispatch)((0, royalDispatches_1.checkMailbox)(m.data()), rows, d.id, d.status, d.revision);
             if (result.changed)
                 tx.set(mailboxRef(uid), result.mailbox);
-            return { serverTimeMs: now, playerRevision: state.revision, replayed: !result.changed, ...(0, royalDispatches_1.mailView)(result.mailbox, rows) };
+            return { serverTimeMs: now, playerRevision: state.revision, realm: currentRealm(), replayed: !result.changed, ...(0, royalDispatches_1.mailView)(result.mailbox, rows) };
         });
     }
     catch (e) {
@@ -15350,7 +15358,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.mailStatus = exports.MAIL_LIMIT = void 0;
 exports.checkMailbox = checkMailbox;
 exports.dispatches = dispatches;
+exports.mailSummary = mailSummary;
 exports.mailView = mailView;
+exports.markDispatchesRead = markDispatchesRead;
 exports.markDispatch = markDispatch;
 const palaceSiege_1 = require("./palaceSiege");
 const node_crypto_1 = require("node:crypto");
@@ -15429,9 +15439,41 @@ function dispatches(uid, s, now, compensations = [], palace = []) {
         }
     return rows.sort((a, b) => b.atMs - a.atMs || a.id.localeCompare(b.id)).slice(0, exports.MAIL_LIMIT);
 }
+function mailSummary(m, rows) {
+    let unread = 0, archived = 0;
+    for (const row of rows) {
+        const status = m.marks[row.id] ?? 'UNREAD';
+        if (status === 'UNREAD')
+            unread++;
+        else if (status === 'ARCHIVED')
+            archived++;
+    }
+    return { revision: m.revision, unread, archived, retained: rows.length };
+}
 function mailView(m, rows) {
     const messages = rows.map(row => ({ ...row, status: m.marks[row.id] ?? 'UNREAD' }));
-    return { revision: m.revision, unread: messages.filter(x => x.status === 'UNREAD').length, archived: messages.filter(x => x.status === 'ARCHIVED').length, retained: messages.length, messages };
+    return { ...mailSummary(m, rows), messages };
+}
+// Only explicitly observed IDs may be marked read. Newly arrived letters and
+// archived letters are never included implicitly; no gameplay state is changed.
+function markDispatchesRead(m, rows, ids, revision) {
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > exports.MAIL_LIMIT || !ids.every(idValid) || new Set(ids).size !== ids.length || !integer(revision))
+        throw Error('MAIL_INVALID_COMMAND');
+    const retained = new Set(rows.map(r => r.id));
+    if (ids.some(id => !retained.has(id)))
+        throw Error('MAIL_NOT_AVAILABLE');
+    if (ids.every(id => m.marks[id] === 'READ'))
+        return { mailbox: m, changed: false };
+    if (m.revision !== revision)
+        throw Error('MAIL_REVISION_CONFLICT');
+    if (ids.some(id => m.marks[id] === 'ARCHIVED'))
+        throw Error('MAIL_NOT_AVAILABLE');
+    if (m.revision >= Number.MAX_SAFE_INTEGER)
+        return fail();
+    const marks = Object.fromEntries(Object.entries(m.marks).filter(([id]) => retained.has(id)));
+    for (const id of ids)
+        marks[id] = 'READ';
+    return { mailbox: checkMailbox({ version: 1, revision: m.revision + 1, marks }), changed: true };
 }
 function markDispatch(m, rows, id, status, revision) {
     if (!idValid(id) || !(0, exports.mailStatus)(status) || !integer(revision))
