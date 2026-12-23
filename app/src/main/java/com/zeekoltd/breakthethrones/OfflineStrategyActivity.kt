@@ -59,6 +59,27 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private var stale = true
     private var nextSync = 0L
     private var cityAgenda:CityAgendaSnapshot?=null
+    private var cityMailDigest: CityMailDigest? = null
+    private var lastMailAttempt = -1L // Worker only; never driven by the countdown.
+    private data class CityRefresh(val snapshot: StrategySnapshot, val mailAttempted: Boolean, val mail: CityMailDigest?)
+    private fun mailRealm(s: StrategySnapshot): String? =
+        s.state.optJSONObject("kingdom")?.optString("id")?.takeIf { it.isNotEmpty() }
+            ?: s.state.optJSONObject("home")?.optString("realm")?.takeIf { it.isNotEmpty() }
+    private fun visibleMail(): CityMailDigest? {
+        val s = snapshot ?: return null
+        if (stale || cityRequestPending || cityRoute == null) return null
+        return cityMailDigest?.takeIf { it.validFor(mailRealm(s), s.revision, SystemClock.elapsedRealtime()) }
+    }
+    private fun renderMailIndicator() {
+        val digest = visibleMail()
+        val rewards = (snapshot?.derived?.optJSONObject("courtRewards")?.optInt("count") ?: 0) > 0
+        val visible = !stale && !cityRequestPending && (rewards || (digest?.unread ?: 0) > 0)
+        findViewById<View>(R.id.badgeTavern)?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        findViewById<View>(R.id.layoutTavernClick)?.contentDescription = when {
+            digest != null -> tr("البريد • غير مقروء: ", "Mail • unread: ") + digest.unread
+            else -> tr("البريد", "Mail")
+        }
+    }
     private val developmentDraft=CityDevelopmentDraft()
     private val caravanPlanDraft=CaravanPlanDraft()
     private var agendaDialog:android.app.Dialog?=null
@@ -346,6 +367,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private val tick = object : Runnable {
         override fun run() {
             renderTimers()
+            renderMailIndicator()
             val ops=operationsDialog
             if(ops?.isShowing==true&&activeDialog===ops){
                 val current=snapshot
@@ -559,8 +581,21 @@ class OfflineStrategyActivity : AppCompatActivity() {
             if (client.hasPending()) client.retryPending()
             val synced=client.sync()
             if (cityRoute == null) prepareOfflineAtlas(synced)
-            synced
-        }) { accept(it); after?.invoke() }
+            val elapsed = SystemClock.elapsedRealtime()
+            val attempt = cityRoute != null && CityMailDigest.shouldRead(elapsed, lastMailAttempt)
+            val mail = if (attempt) {
+                lastMailAttempt = elapsed
+                runCatching {
+                    val raw = client.royalMailSummary()
+                    CityMailDigest.parse(raw.keys().asSequence().associateWith { raw.get(it) }, requireNotNull(mailRealm(synced)),
+                        synced.revision, synced.serverMs, SystemClock.elapsedRealtime())
+                }.getOrNull()
+            } else null
+            CityRefresh(synced, attempt, mail)
+        }) {
+            if (it.mailAttempted) cityMailDigest = it.mail
+            accept(it.snapshot); after?.invoke()
+        }
     }
     private fun prepareOfflineAtlas(snap:StrategySnapshot) {
         val home=snap.state.optJSONObject("home") ?: return
@@ -592,7 +627,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 SceneViewportController.fitText(this)
             }
         }
-        findViewById<View>(R.id.badgeTavern)?.visibility = if ((state.derived.optJSONObject("courtRewards")?.optInt("count") ?: 0) > 0) View.VISIBLE else View.INVISIBLE
+        renderMailIndicator()
         val log = s.getJSONArray("completionLog")
         for (i in 0 until log.length()) {
             val c = log.getJSONObject(i)
@@ -2559,7 +2594,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun showRoyalMail() {
         val snap=requireNotNull(snapshot);val a=snap.derived.optJSONObject("adventures") ?: JSONObject();val mail=a.optJSONArray("mail") ?: org.json.JSONArray()
         val rows=mutableListOf<Pair<String,()->Unit>>()
-        if (cityRoute != null) rows.add(tr("البريد الملكي المشترك والتعويضات", "Kingdom mail & compensations") to { openShared(PreviewCityRoute.Section.MAIL) })
+        if (cityRoute != null) {
+            val digest = visibleMail()
+            val count = digest?.let { " • " + tr("غير مقروء: ", "Unread: ") + it.unread }.orEmpty()
+            rows.add((tr("البريد الملكي المشترك والتعويضات", "Kingdom mail & compensations") + count) to { openShared(PreviewCityRoute.Section.MAIL) })
+        }
         rows.add(tr("خزانة الاستحقاقات", "Reward treasury") to { showCourtRewards(0) })
         rows.add(tr("تحديث البريد", "Refresh mail") to { refresh { showRoyalMail() } })
         rows.add(tr("سجل العمليات الملكية", "Royal operations log") to { showReports() })
