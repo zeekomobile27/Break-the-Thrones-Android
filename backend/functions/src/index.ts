@@ -3,7 +3,7 @@ import {SIEGE_POINT,SIEGE_RULES,readSiege,siegeResult,siegeAttendance,siegeQuote
 import {fieldMissionView} from './worldFieldMissions';
 import {COMPENSATION_RULES,campaignId,validOperator,checkCampaignSpec,newDraft,checkCampaign,approveCampaign,revokeCampaign,campaignPhase,checkActiveCampaigns,activeAfter,eligibility,receiptOf,checkReceipt,checkAuditReceipt,checkClaimHistory,appendClaim,publicCampaign,type Campaign,type CompensationReceipt} from './compensations';
 import {cityOperations} from './cityOperations';
-import {checkMailbox,dispatches,mailView,markDispatch} from './royalDispatches';
+import {checkMailbox,dispatches,mailView,mailSummary,markDispatch,markDispatchesRead} from './royalDispatches';
 import {personalDeadline,personalDeadlineKey,checkPersonalDeadline,samePersonalDeadline,retryPersonalDeadline,PERSONAL_DEADLINE_BATCH,type PersonalDeadline} from './personalDeadlines';
 import {resolveMatch,type Side,type MatchResult} from './matchup';
 import {setGarrisonPlan,stationGarrison,replenishGarrison,releaseGarrison,garrisonView} from './garrison';
@@ -2787,22 +2787,25 @@ async function recentSiegeMail(tx:Transaction,uid:string,now:number){
  return docs.flatMap((d,i)=>{if(!d.exists)return [];const round=readSiege(d.data(),weeks[i]);return round.entries[actor]?[siegePersonalReport(round,actor,undefined,now)]:[];});
 }
 export const getRoyalDispatches=playerCall('getRoyalDispatches',async request=>{
- const uid=guard(request.auth);object(request.data,[]);
+ const uid=guard(request.auth),summary=exactFields(request.data,['summary']);
+ if(summary){if(object(request.data,['summary']).summary!==true)throw new HttpsError('invalid-argument','INVALID_FIELDS');}else object(request.data,[]);
  try{return await scopedTransaction(uid,async tx=>{
   const [p,m,h]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(mailboxRef(uid)),tx.get(compensationHistoryRef(uid))]),now=Date.now();
   if(requiresSync(p))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
   const state=readPlayer(p,now),rows=dispatches(uid,state,now,checkClaimHistory(h.data(),uid).receipts,await recentSiegeMail(tx,uid,now));
-  return {serverTimeMs:now,playerRevision:state.revision,...mailView(checkMailbox(m.data()),rows)};
+  const mailbox=checkMailbox(m.data());
+  return {serverTimeMs:now,playerRevision:state.revision,realm:currentRealm(),...(summary?mailSummary(mailbox,rows):mailView(mailbox,rows))};
  });}catch(e){return mailFailure(e);}
 });
 export const royalDispatchAction=playerCall('royalDispatchAction',async request=>{
- const uid=guard(request.auth),d=object(request.data,['id','status','revision']);
+ const uid=guard(request.auth),batch=exactFields(request.data,['ids','status','revision']),d=object(request.data,batch?['ids','status','revision']:['id','status','revision']);
+ if(batch&&d.status!=='READ')throw new HttpsError('invalid-argument','MAIL_INVALID_COMMAND');
  try{return await scopedTransaction(uid,async tx=>{
   const [p,m,h]=await Promise.all([readPlayerDoc(tx,stateRef(uid)),tx.get(mailboxRef(uid)),tx.get(compensationHistoryRef(uid))]),now=Date.now();
   if(requiresSync(p))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
-  const state=readPlayer(p,now),rows=dispatches(uid,state,now,checkClaimHistory(h.data(),uid).receipts,await recentSiegeMail(tx,uid,now)),result=markDispatch(checkMailbox(m.data()),rows,d.id,d.status,d.revision);
+  const state=readPlayer(p,now),rows=dispatches(uid,state,now,checkClaimHistory(h.data(),uid).receipts,await recentSiegeMail(tx,uid,now)),result=batch?markDispatchesRead(checkMailbox(m.data()),rows,d.ids,d.revision):markDispatch(checkMailbox(m.data()),rows,d.id,d.status,d.revision);
   if(result.changed)tx.set(mailboxRef(uid),result.mailbox);
-  return {serverTimeMs:now,playerRevision:state.revision,replayed:!result.changed,...mailView(result.mailbox,rows)};
+  return {serverTimeMs:now,playerRevision:state.revision,realm:currentRealm(),replayed:!result.changed,...mailView(result.mailbox,rows)};
  });}catch(e){return mailFailure(e);}
 });
 

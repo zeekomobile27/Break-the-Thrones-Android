@@ -60,9 +60,28 @@ export function dispatches(uid:string,s:State,now:number,compensations:Compensat
  }
  return rows.sort((a,b)=>b.atMs-a.atMs||a.id.localeCompare(b.id)).slice(0,MAIL_LIMIT);
 }
+export function mailSummary(m:Mailbox,rows:Dispatch[]){
+ let unread=0,archived=0;
+ for(const row of rows){const status=m.marks[row.id]??'UNREAD';if(status==='UNREAD')unread++;else if(status==='ARCHIVED')archived++;}
+ return {revision:m.revision,unread,archived,retained:rows.length};
+}
 export function mailView(m:Mailbox,rows:Dispatch[]){
  const messages=rows.map(row=>({...row,status:m.marks[row.id]??'UNREAD' as MailStatus}));
- return {revision:m.revision,unread:messages.filter(x=>x.status==='UNREAD').length,archived:messages.filter(x=>x.status==='ARCHIVED').length,retained:messages.length,messages};
+ return {...mailSummary(m,rows),messages};
+}
+// Only explicitly observed IDs may be marked read. Newly arrived letters and
+// archived letters are never included implicitly; no gameplay state is changed.
+export function markDispatchesRead(m:Mailbox,rows:Dispatch[],ids:unknown,revision:unknown){
+ if(!Array.isArray(ids)||ids.length===0||ids.length>MAIL_LIMIT||!ids.every(idValid)||new Set(ids).size!==ids.length||!integer(revision))throw Error('MAIL_INVALID_COMMAND');
+ const retained=new Set(rows.map(r=>r.id));
+ if(ids.some(id=>!retained.has(id)))throw Error('MAIL_NOT_AVAILABLE');
+ if(ids.every(id=>m.marks[id]==='READ'))return {mailbox:m,changed:false};
+ if(m.revision!==revision)throw Error('MAIL_REVISION_CONFLICT');
+ if(ids.some(id=>m.marks[id]==='ARCHIVED'))throw Error('MAIL_NOT_AVAILABLE');
+ if(m.revision>=Number.MAX_SAFE_INTEGER)return fail();
+ const marks=Object.fromEntries(Object.entries(m.marks).filter(([id])=>retained.has(id))) as Mailbox['marks'];
+ for(const id of ids)marks[id]='READ';
+ return {mailbox:checkMailbox({version:1,revision:m.revision+1,marks}),changed:true};
 }
 export function markDispatch(m:Mailbox,rows:Dispatch[],id:unknown,status:unknown,revision:unknown){
  if(!idValid(id)||!mailStatus(status)||!integer(revision))throw Error('MAIL_INVALID_COMMAND');
