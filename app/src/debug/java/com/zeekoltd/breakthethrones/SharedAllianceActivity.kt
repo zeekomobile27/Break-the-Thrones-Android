@@ -3427,6 +3427,28 @@ class SharedAllianceActivity : AppCompatActivity() {
         val count=id.substringAfterLast('_').toIntOrNull()?:0
         return counterName(id.substringBefore('_').lowercase(Locale.ROOT))+" • "+count
     }
+    private fun rewardCourtGroup(group:String) = when(group){
+        "DAILY"->t("يومية","Daily");"WEEKLY"->t("أسبوعية","Weekly");"GOAL"->t("دائمة","Goal")
+        "BANNER"->t("تحديات","Challenges");"TRADE"->t("تجارة","Trade");"CAMPAIGN"->t("حملة","Campaign")
+        "SEASON"->t("موسمية","Season");"OCCASION"->t("مناسبة","Occasion");"CASTLE"->t("القلعة","Castle")
+        "LETTER"->t("رسالة","Letter");"CHARTER"->t("ميثاق","Charter");"PROVINCE"->t("إقليم","Province")
+        else->t("فصل ملكي","Royal chapter")
+    }
+    private fun rewardCourtName(r:JSONObject):String {
+        val group=r.getString("group");val id=r.getString("subject")
+        return when(group){
+            "DAILY","GOAL","WEEKLY"->missionLabel(id)
+            "BANNER"->trialName(id)
+            "TRADE","CAMPAIGN"->civicTitle(id)
+            "SEASON"->seasonName(id)+" • "+r.optInt("tier")
+            "OCCASION"->OccasionPresentation.title(id)+" • "+r.optInt("tier")
+            "CASTLE"->buildingName("CASTLE")+" "+id.substringAfterLast('_')
+            "LETTER"->expeditionSite(id)
+            "CHARTER"->t("ميثاق","Charter")+" "+id
+            "PROVINCE"->ProvincePresentation.work(id)+" • "+r.optInt("tier")
+            else->t("فصل ملكي","Royal chapter")+" "+id.substringAfterLast('_')
+        }
+    }
     private fun progressBoard(snap:StrategySnapshot) {
         val options=row(body)
         for((index,title) in listOf(t("يومية","Daily"),t("أسبوعية","Weekly"),t("دائمة","Goals"),t("مواثيق","Charters")).withIndex())
@@ -3436,21 +3458,20 @@ class SharedAllianceActivity : AppCompatActivity() {
             val court=snap.derived.optJSONObject("courtRewards")?:return
             val summary=card(body,t("خزانة الاستحقاقات","Reward treasury"),R.drawable.btt_art_treasury,t("المتاحة","Available")+" "+court.optLong("count"))
             line(summary,t("استلام المكافأة من مصدرها الأصلي؛ للأقاليم المشتركة سجلها الخاص.","Claims use the original source; shared provinces have their own board."))
-            for(r in objects(court,"entries")){
-                val group=r.getString("group");val id=r.getString("subject");val name=when(group){
-                    "DAILY","GOAL","WEEKLY"->missionLabel(id)
-                    "BANNER"->trialName(id)
-                    "TRADE","CAMPAIGN"->civicTitle(id)
-                    "SEASON"->seasonName(id)
-                    "OCCASION"->OccasionPresentation.title(id)+" • "+r.optInt("tier")
-                    "CASTLE"->buildingName("CASTLE")+" "+id.substringAfterLast('_')
-                    "LETTER"->expeditionSite(id)
-                    "CHARTER"->t("ميثاق","Charter")+" "+id.substringAfterLast('_')
-                    else->t("فصل ملكي","Royal chapter")+" "+id.substringAfterLast('_')
+            val entries=objects(court,"entries")
+            RewardPlanPresentation.action(entries)?.let { plan ->
+                button(summary,t("معاينة استلام دفعة","Preview reward batch")+" • "+RewardPlanPresentation.total(plan)){
+                    quote(plan,t("استلام دفعة استحقاقات","Claim reward batch"))
                 }
+            }
+            for(r in entries){
+                val name=rewardCourtName(r)
                 val c=card(body,name,R.drawable.btt_art_treasury,t("استحقاقات","Entitlements")+" "+r.getLong("available"))
                 gift(c,r.getJSONObject("reward"))
                 button(c,t("استلام واحدة","Claim one")){quote(r.getJSONObject("action"),name)}
+                if(r.getLong("available")>1L)RewardPlanPresentation.action(listOf(r))?.let { plan ->
+                    button(c,t("معاينة استلام المتراكم","Preview backlog claim")+" • "+RewardPlanPresentation.total(plan)){quote(plan,name)}
+                }
             }
             return
         }
@@ -3873,7 +3894,12 @@ class SharedAllianceActivity : AppCompatActivity() {
                 profile?.state?.optJSONObject("kingdom")?.optBoolean("freeUsed"),
                 buildingJob.any{it.optString("kind")=="BUILD"&&it.optString("target")=="CASTLE"}))
                 "\n"+t("عند اكتمال ترقية القلعة إلى 6 تفقد حق النقل المجاني غير المستخدم.","Completing castle level 6 expires your unused free transfer.") else ""
-            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + palaceDetail + territoryDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + recoveryDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan + modernizationGain + workPlanDetail + cancelledWork + commandPlanDetail + developmentDetail + caravanPlanDetail + expiryWarn) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
+            val rewardDetail=if(action.optString("type")=="CLAIM_REWARD_PLAN"){
+                "\n"+t("الاستحقاقات المحددة فقط:","Selected earned rewards only:")+"\n"+
+                    RewardPlanPresentation.detail(JSONObject(actionJson),q){r->rewardCourtGroup(r.getString("group"))+" • "+rewardCourtName(r)}.joinToString("\n")+
+                    "\n"+t("تُستلم الدفعة كاملة أو تُرفض بالكامل.","The entire batch commits or is rejected.")
+            }else ""
+            confirm(title, amounts(cost) + time + treatment + cargo + fieldDetail + wildJourneyDetail + contestDetail + palaceDetail + territoryDetail + garrisonDetail + rallyDetail + marchDetail + boostDetail + recallDetail + recoveryDetail + supportDetail + itemText + shardText + cancellation + cancelNote + personnel + trialNote + formationPreview + equipmentPreview + personnelPlan + modernizationGain + workPlanDetail + cancelledWork + commandPlanDetail + developmentDetail + caravanPlanDetail + rewardDetail + expiryWarn) { mutation(t("تم اعتماد العمل.", "Work accepted.")) { g ->
                 if (g.snapshot()?.revision != quotedRevision) throw StrategyApiError("ABORTED", "REVISION_CONFLICT")
                 g.execute(JSONObject(actionJson))
             } }
