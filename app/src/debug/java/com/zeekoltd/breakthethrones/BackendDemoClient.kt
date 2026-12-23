@@ -125,6 +125,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
     @Synchronized fun compensations(): JSONObject = call("getCompensations", JSONObject())
     @Synchronized fun claimCompensation(id:String,revision:Long): JSONObject = enqueue("claimCompensation", JSONObject().put("campaignId",id).put("expectedRevision",revision))
     @Synchronized fun royalDispatches(): JSONObject = call("getRoyalDispatches", JSONObject())
+    @Synchronized fun royalMailSummary(): JSONObject = call("getRoyalDispatches", JSONObject().put("summary", true))
     @Synchronized fun royalDispatchAction(command: JSONObject): JSONObject = enqueue("royalDispatchAction", JSONObject(command.toString()))
     @Synchronized fun royalCourt(): JSONObject = call("getRoyalCourt", JSONObject())
     @Synchronized fun royalCourtAction(command: JSONObject): JSONObject = enqueue("royalCourtAction", JSONObject().put("operationId", UUID.randomUUID().toString()).put("command", JSONObject(command.toString())))

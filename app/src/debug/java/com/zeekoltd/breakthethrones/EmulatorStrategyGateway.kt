@@ -44,6 +44,7 @@ class EmulatorStrategyGateway(journal: DemoSessionJournal? = null,local: LocalCo
     @Synchronized fun kingdoms(): JSONObject = call { demo.kingdoms() }
     @Synchronized fun compensations(): JSONObject = call { demo.compensations() }
     @Synchronized fun claimCompensation(id:String,revision:Long): JSONObject = call { demo.claimCompensation(id,revision) }
+    @Synchronized override fun royalMailSummary(): JSONObject = call { demo.royalMailSummary() }
     @Synchronized fun royalDispatches(): JSONObject = call { demo.royalDispatches() }
     @Synchronized fun royalDispatchAction(command: JSONObject): JSONObject = call { demo.royalDispatchAction(command) }
     @Synchronized fun royalCourt(): JSONObject = call { demo.royalCourt() }

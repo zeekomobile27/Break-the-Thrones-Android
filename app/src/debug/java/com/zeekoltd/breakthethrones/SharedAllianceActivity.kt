@@ -343,6 +343,8 @@ class SharedAllianceActivity : AppCompatActivity() {
                 if (it.getLong("playerRevision") != snap.revision) throw StrategyApiError("ABORTED","REVISION_CONFLICT")
             } else null, if(request.mail)g.royalDispatches().also {
                 if(it.getLong("playerRevision")!=snap.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+                val realm = snap.state.optJSONObject("kingdom")?.optString("id") ?: home?.optString("realm")
+                check(it.getString("realm") == realm)
                 val entries=objects(it,"messages");require(entries.size<=120)
                 entries.forEach{entry->parseMilitaryMail(entry,it.getLong("serverTimeMs"))}
             } else null, if(request.mail)g.compensations().also {
@@ -3959,6 +3961,16 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(rows.isEmpty()){
             line(top,if(mailSelectedRef!=null)t("التقرير غير موجود ضمن آخر 120 مراسلة محفوظة.","This report is not among the retained 120 dispatches.")else t("لا توجد مراسلات هنا.","No correspondence here."))
             return
+        }
+        val unreadIds = rows.filter { it.optString("status") == "UNREAD" }.map { it.getString("id") }
+        if (unreadIds.isNotEmpty() && mailSelectedRef == null) {
+            button(top, t("تحديد مراسلات هذا التصنيف كمقروءة", "Mark filtered dispatches read") + " (" + unreadIds.size + ")") {
+                val cmd = JSONObject().put("ids", org.json.JSONArray(unreadIds)).put("status", "READ").put("revision", data.getLong("revision"))
+                confirm(t("تحديد كمقروء", "Mark read"),
+                    t("تحديد المراسلات غير المقروءة في هذا التصنيف فقط؟ لن تُؤرشف ولن تُصرف مكافآت.", "Mark unread dispatches in this filter only? No archive or reward changes.")) {
+                    mutation(t("تم تحديث حالة المراسلات.", "Dispatch status updated.")) { it.royalDispatchAction(cmd) }
+                }
+            }
         }
         val page=archivePage(rows.size,mailPage,10);mailPage=page.index
         for(entry in rows.subList(page.from,page.until)){
