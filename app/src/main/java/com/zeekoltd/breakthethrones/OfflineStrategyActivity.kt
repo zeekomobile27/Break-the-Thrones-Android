@@ -49,6 +49,13 @@ class OfflineStrategyActivity : AppCompatActivity() {
     )
     private lateinit var client: StrategyGateway
     private var cityRoute: PreviewCityRoute? = null
+    private var reminderSession = ""
+    private val reminderControls = OperationReminderControls(this) { reconcileReminder() }
+    private fun reconcileReminder() {
+        val confirmed = snapshot ?: return
+        if (!foreground && !busy && !stale && !cityRequestPending)
+            OperationReminderManager.reconcile(this, reminderSession, cityRoute, confirmed)
+    }
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private var snapshot: StrategySnapshot? = null
@@ -150,6 +157,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         cityRoute = try { PreviewCityRoute.read(intent) } catch (_: IllegalArgumentException) {
             finish(); return
         }
+        reminderSession = OperationReminderManager.activate(this)
         client = PreviewCityGatewayFactory.create(this, cityRoute)
         setContentView(R.layout.activity_offline_strategy)
         SceneViewportController.bind(this)
@@ -162,7 +170,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         listOf(R.id.tvTotalWheat,R.id.tvTotalIron,R.id.tvTotalGold).forEach { id ->
             (findViewById<View>(id).parent as? View)?.safeClick { if(uiReady)showAdministration(1) }
         }
-        findViewById<View>(R.id.strategyBanner).safeClick { if(cityRequestPending)showCityPending() else if(uiReady){if(cityRoute!=null)showCityAgenda()else showAdministration()}else refresh() }
+        findViewById<View>(R.id.strategyBanner).safeClick { if(cityRequestPending)showCityPending() else if(uiReady){showCityAgenda()}else refresh() }
         listOf(R.id.badgeBag, R.id.badgeCastleRewards, R.id.badgeQuests, R.id.badgeStore,
             R.id.badgeTavern, R.id.badgeWeeklyQuests, R.id.imgFloatingCastleEvent, R.id.pbPlayerHP).forEach { id ->
             findViewById<View>(id)?.visibility = View.INVISIBLE
@@ -266,10 +274,16 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     override fun onResume() {
         super.onResume();foreground=true
-        if(cityRoute!=null && pausedAt>=0L && SystemClock.elapsedRealtime()-pausedAt>=CityAgendaPolicy.RETRY_GAP_MS)resumeSync=true
+        if (!OperationReminderManager.current(this, reminderSession)) {
+            reminderSession = OperationReminderManager.activate(this)
+            resumeSync = true
+        }
+        OperationReminderManager.pauseSchedule(this, reminderSession)
+        OperationReminderManager.dismissNotice(this)
+        if(pausedAt>=0L && SystemClock.elapsedRealtime()-pausedAt>=CityAgendaPolicy.RETRY_GAP_MS)resumeSync=true
         handler.removeCallbacks(tick);handler.post(tick)
     }
-    override fun onPause() { foreground=false;pausedAt=SystemClock.elapsedRealtime();handler.removeCallbacks(tick);super.onPause() }
+    override fun onPause() { foreground=false;pausedAt=SystemClock.elapsedRealtime();handler.removeCallbacks(tick);reconcileReminder();super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) EdgeToEdgeImmersive.apply(this) }
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
@@ -406,7 +420,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             if(agendaShown!=null){
                 for((label,end) in agendaTimers){
                     val left=snapshot?.remainingMs(end) ?: 0L
-                    label.text=if(left==0L)tr("بانتظار تحديث السيرفر","Awaiting server update")else tr("المرحلة التالية بعد: ","Next transition: ")+timer(left)
+                    label.text=if(left==0L)agendaPhase(AgendaPhase.AWAITING)else tr("المرحلة التالية بعد: ","Next transition: ")+timer(left)
                 }
             }
             if (foreground && !busy && !stale) {
@@ -425,7 +439,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
                         lastAgendaSync=elapsed
                         work({client.sync()}){updated->accept(updated)}
                     }
-                }else if(activeDialog==null && (elapsed>=nextSync || due || vipDue))refresh()
+                }else if(agendaShown!=null && elapsed>=nextSync && (resumeSync||due||vipDue||agenda?.nextAtMs?.let{snapshot?.remainingMs(it)==0L}==true)){
+                    work({client.sync()}){updated->accept(updated);if(activeDialog===agendaShown)showCityAgenda(agendaFilter)}
+                }else if(activeDialog==null && (elapsed>=nextSync || due || vipDue || resumeSync))refresh()
                 else if(activeDialog!=null && activeDialog !is AlertDialog && (due||vipDue) && elapsed>=nextSync){
                     work({client.sync()}){updated->accept(updated)}
                 }
@@ -448,6 +464,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     private fun <T> work(block: () -> T, done: (T) -> Unit) {
         if (busy || isFinishing || isDestroyed) return
+        OperationReminderManager.pauseSchedule(this, reminderSession)
         busy = true; status()
         worker.execute {
             val result = runCatching(block)
@@ -458,7 +475,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     busy = false
                     if (pendingAtEnd != null) cityRequestPending = pendingAtEnd
                     if (cityRequestPending) stale = true
-                    result.fold(onSuccess = { nextSync = SystemClock.elapsedRealtime() + (if(cityRoute==null)15000L else CityAgendaPolicy.SHARED_IDLE_MS); safeUi("worker result") { done(it) } }, onFailure = {
+                    result.fold(onSuccess = { nextSync = SystemClock.elapsedRealtime() + (if(cityRoute==null)15000L else CityAgendaPolicy.SHARED_IDLE_MS); safeUi("worker result") { done(it); reconcileReminder() } }, onFailure = {
                         stale = stale || cityRequestPending || snapshot == null || it !is StrategyApiError || it.status == "ABORTED"
                         if (cityRequestPending) { activeDialog?.dismiss(); activeDialog = null }
                         Toast.makeText(this, tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ") + (if(it.message=="LOGISTICS_REQUIREMENTS")tr("شروط محطة القوافل غير مكتملة","Station requirements are not met") else CityDevelopmentPresentation.error(it.message.orEmpty()) ?: CommandPlanPresentation.error(it.message.orEmpty()) ?: WorkOrderPresentation.error(it.message.orEmpty()) ?: OccasionPresentation.error(it.message.orEmpty()) ?: it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
@@ -614,7 +631,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     private fun accept(state: StrategySnapshot) {
         val first = snapshot == null
-        val agenda=try{if(cityRoute!=null)CityAgendaSnapshot(state)else null}catch(e:Exception){stale=true;cityAgenda=null;throw e}
+        val agenda=try{CityAgendaSnapshot(state)}catch(e:Exception){stale=true;cityAgenda=null;throw e}
         cityAgenda=agenda;resumeSync=false
         snapshot = state; stale = false
         val s = state.state
@@ -626,6 +643,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 contentDescription=tr("ديوان عمليات المدينة • $label","City operation desk • $label")
                 SceneViewportController.fitText(this)
             }
+        }
+        if(cityRoute==null)findViewById<TextView>(R.id.strategyBanner).apply {
+            text=tr("عمليات المدينة","City operations")+" • "+agenda.rows.size
+            contentDescription=tr("ديوان عمليات المدينة","City operation desk")
+            SceneViewportController.fitText(this)
         }
         renderMailIndicator()
         val log = s.getJSONArray("completionLog")
@@ -1997,7 +2019,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun agendaPhase(phase:AgendaPhase):String=when(phase){
         AgendaPhase.RUNNING->tr("قيد التنفيذ","Running")
         AgendaPhase.ACTIVE->tr("مفعّل","Active")
-        AgendaPhase.AWAITING->tr("بانتظار تحديث السيرفر","Awaiting server update")
+        AgendaPhase.AWAITING->if(cityRoute!=null)tr("بانتظار تحديث السيرفر","Awaiting server update")else tr("بانتظار تحديث المدينة","Awaiting city refresh")
         AgendaPhase.OUTBOUND->tr("في طريق الذهاب","Outbound")
         AgendaPhase.RETURNING->tr("في طريق العودة","Returning")
         AgendaPhase.ASSEMBLY->tr("تجميع الحشد","Assembly")
@@ -2037,15 +2059,19 @@ class OfflineStrategyActivity : AppCompatActivity() {
             AgendaGroup.CARAVAN->showExpedition(current.id)
             AgendaGroup.WORK->{
                 val job=jobs().firstOrNull{it.optString("id")==current.jobId} ?: return
-                showOperationDetail(job,agendaTitle(current))
+                when(job.getString("kind")){
+                    "CIVIC_DELIVERY"->showTrade()
+                    "LOGISTICS"->showLogistics(job.optString("target").toIntOrNull())
+                    else->showOperationDetail(job,operationTarget(current.kind,current.subject.orEmpty()))
+                }
             }
             AgendaGroup.PROTECTION->if(current.kind=="VIP")showVip()else showProtection()
             AgendaGroup.ARMY->when(current.kind){
+                "FRONTIER"->if(cityRoute!=null)openShared(PreviewCityRoute.Section.FRONTIER)else showFrontier(current.region)
+                "JOURNEY"->if(cityRoute!=null)openShared(PreviewCityRoute.Section.JOURNEYS)else showAdventures(1)
+                "TRIAL"->if(cityRoute!=null)openShared(PreviewCityRoute.Section.TRIALS)else showBannerTrials()
                 "CITY","SUPPORT","GARRISON"->openShared(PreviewCityRoute.Section.CITY_MARCHES)
                 "RALLY"->openShared(PreviewCityRoute.Section.RALLIES)
-                "FRONTIER"->openShared(PreviewCityRoute.Section.FRONTIER)
-                "JOURNEY"->openShared(PreviewCityRoute.Section.JOURNEYS)
-                "TRIAL"->openShared(PreviewCityRoute.Section.TRIALS)
                 "PALACE"->openShared(PreviewCityRoute.Section.PALACE)
                 "WILDLIFE","CONTEST"->openShared(PreviewCityRoute.Section.WORLD,current.target)
                 else->openShared(PreviewCityRoute.Section.ARMY)
@@ -2062,9 +2088,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
             tr("أعمال ${counts.jobs} • فيالق ${counts.army} • قوافل ${counts.caravans}","Jobs ${counts.jobs} • Duties ${counts.army} • Caravans ${counts.caravans}"))
         head.addView(storeLabel(tr("خارج المعسكر: ${counts.away} • الحامية: ${counts.stationed}","Away: ${counts.away} • Garrison: ${counts.stationed}"),13f))
         if(counts.incoming>0)head.addView(storeLabel(tr("دفاع نشط: ${counts.incoming}","Active defense: ${counts.incoming}"),15f,true))
-        head.addView(storeLabel(if(BuildConfig.BTT_STAGE_PREVIEW)tr("حالة الخادم المعتمدة","Server-confirmed snapshot")else tr("حالة عالم التدريب المعزول","Isolated practice snapshot"),12f))
+        head.addView(storeLabel(if(BuildConfig.BTT_STAGE_PREVIEW)tr("حالة الخادم المعتمدة","Server-confirmed snapshot")else if(cityRoute!=null)tr("حالة عالم التدريب المعزول","Isolated practice snapshot")else tr("حالة المدينة الفردية","Solo city snapshot"),12f))
         councilButton(head,tr("تحديث العمليات","Refresh operations")){activeDialog?.dismiss();refresh{showCityAgenda(filter)}}
-        councilButton(head,tr("سلامة العمليات المحفوظة","Saved work integrity")){showCityRecovery()}
+        if(cityRoute!=null)councilButton(head,tr("سلامة العمليات المحفوظة","Saved work integrity")){showCityRecovery()}
+        councilButton(head,tr("إعدادات تذكيرات العمليات","Operation reminder settings")){reminderControls.show()}
         val filters=listOf(tr("الكل","All"),tr("أعمال المدينة","City works"),tr("الجيش","Army"),tr("القوافل","Caravans"),tr("الحماية","Protection"))
         for(indices in listOf(0..2,3..4)){
             val filterRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
@@ -2092,16 +2119,21 @@ class OfflineStrategyActivity : AppCompatActivity() {
             r.target?.let{c.addView(storeLabel("X: ${it.x} • Y: ${it.y}",13f))}
             r.nextAtMs?.let{end->
                 val left=snap.remainingMs(end)
-                val clock=storeLabel(if(left==0L)tr("بانتظار تحديث السيرفر","Awaiting server update")else tr("المرحلة التالية بعد: ","Next transition: ")+timer(left),14f,true)
+                val clock=storeLabel(if(left==0L)agendaPhase(AgendaPhase.AWAITING)else tr("المرحلة التالية بعد: ","Next transition: ")+timer(left),14f,true)
                 c.addView(clock);clocks.add(clock to end)
             }
             councilButton(c,tr("إدارة العملية","Manage operation")){manageAgenda(r)}
-            if(r.target!=null && r.target.matches(agenda.realm))councilButton(c,tr("عرض الهدف على الخريطة","Locate target")){openShared(PreviewCityRoute.Section.WORLD,r.target)}
+            if(cityRoute!=null && r.target!=null && r.target.matches(agenda.realm))councilButton(c,tr("عرض الهدف على الخريطة","Locate target")){openShared(PreviewCityRoute.Section.WORLD,r.target)}
         }
         val links=councilCard(panel,R.drawable.btt_art_governance,tr("مجلس القيادة","Command council"),"")
-        councilButton(links,tr("دليل أنظمة المملكة","Kingdom systems directory")){showConnectedDirectory()}
-        councilButton(links,tr("قيادة الفيالق","Corps command")){openShared(PreviewCityRoute.Section.ARMY)}
-        councilButton(links,tr("البريد والتقارير","Mail & reports")){openShared(PreviewCityRoute.Section.COMMAND_REPORTS)}
+        if(cityRoute!=null){
+            councilButton(links,tr("دليل أنظمة المملكة","Kingdom systems directory")){showConnectedDirectory()}
+            councilButton(links,tr("قيادة الفيالق","Corps command")){openShared(PreviewCityRoute.Section.ARMY)}
+            councilButton(links,tr("البريد والتقارير","Mail & reports")){openShared(PreviewCityRoute.Section.COMMAND_REPORTS)}
+        }else{
+            councilButton(links,tr("التشكيلات","Formations")){showFormations()}
+            councilButton(links,tr("البريد والتقارير","Mail & reports")){showRoyalMail()}
+        }
         councilButton(links,tr("إدارة المدينة","City administration")){showAdministration()}
         royalChoices(tr("عمليات المملكة","Kingdom operations"),emptyList(),customContent=panel)
         agendaDialog=activeDialog;agendaTimers.clear();agendaTimers.addAll(clocks)
@@ -2123,6 +2155,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val meters=mutableListOf<OperationMeter>()
         val overview=councilCard(panel,R.drawable.btt_art_operations,tr("الأعمال الجارية","Active work"),"${selected.size} / ${all.size}")
         councilButton(overview,tr("إدارة الطوابير والتسريعات","Queue & speedup desk")){showWorkDesk()}
+        councilButton(overview,tr("إعدادات تذكيرات العمليات","Operation reminder settings")){reminderControls.show()}
         councilButton(overview,tr("تحديث البيانات","Refresh data")){refresh{showOperations(filter)}}
         for(j in selected){
             val kind=j.optString("kind");val target=j.optString("target");val name=operationTarget(kind,target)
@@ -2228,7 +2261,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val kind=j.optString("kind");val id=j.optString("id");val options=availableSpeedups(j)
         val rows=options.map{o->val k=o.optString("item");"${itemName(k)} ×${o.optInt("count")}\n${tr("الوقت المختصر","Time saved")}: ${timer(o.optLong("effectiveMs"))}" to {quote(action("SPEEDUP","jobId" to id,"item" to k),label){showOperations()}}}.toMutableList()
         val arts=options.map{itemIcon(it.optString("item"))}.toMutableList()
-        rows.add(tr("إلغاء العملية (استرجاع نصف الموارد)","Cancel operation (half resource refund)") to {quote(action("CANCEL_JOB","jobId" to id),label){showOperations()}});arts.add(R.drawable.btt_art_operations)
+        val cancellable=councilArray(snapshot?.derived?.optJSONObject("workOrders") ?: JSONObject(),"rows").any{it.optString("id")==id && it.optJSONObject("refundable")!=null}
+        if(cancellable){
+            rows.add(tr("معاينة إلغاء العملية والاسترداد","Preview operation cancellation and refund") to {quote(action("CANCEL_JOB","jobId" to id),label){showOperations()}})
+            arts.add(R.drawable.btt_art_operations)
+        }
         rows.add(tr("العودة إلى العمليات","Back to operations") to {showOperations()});arts.add(R.drawable.btt_art_operations)
         royalChoices(operationName(kind),rows,operationArt(kind,j.optString("target")),label,rowIcons=arts,liveDeadline=j.optLong("endsAtMs"),onDeadline={showOperations()},backTo={showOperations()})
     }
@@ -3594,9 +3631,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
             councilButton(head,tr("خارطة تطوير القلعة","Castle roadmap")){showCastleRoadmap()}
         }
         if(tab==0){
-            if(cityRoute!=null && cityAgenda!=null){
+            if(cityAgenda!=null){
                 councilButton(head,tr("ديوان العمليات الموحد","Unified operation desk")){showCityAgenda()}
-                councilButton(head,tr("دليل أنظمة المملكة","Kingdom systems directory")){showConnectedDirectory()}
+                if(cityRoute!=null)councilButton(head,tr("دليل أنظمة المملكة","Kingdom systems directory")){showConnectedDirectory()}
             }
             councilButton(head,tr("مستوى المملكة والحزم","Realm level & Hazm")){showRealmProgress()}
         }
