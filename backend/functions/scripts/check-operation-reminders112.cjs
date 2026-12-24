@@ -1,0 +1,70 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
+const ctx=vm.createContext({});vm.runInContext(read('app/src/main/assets/btt/strategy.js'),ctx);
+const run=q=>JSON.parse(JSON.stringify(ctx.bttOffline(JSON.stringify(q))));
+const {cityOperations}=require('../lib/cityOperations'),{corpsCommandView}=require('../lib/corpsCommand');
+let now=Date.UTC(2026,0,5),r=run({method:'sync',state:null,now}),state=r.result.state,seq=0;
+function verify(result){
+ assert(result.ok,JSON.stringify(result));const {state,derived,serverTimeMs}=result.result;
+ const actual=derived.cityOperations,expected=cityOperations(state,serverTimeMs,corpsCommandView(state,serverTimeMs));
+ assert.deepEqual(actual,expected);assert.equal(actual.playerRevision,state.revision);assert.equal(actual.observedAtMs,serverTimeMs);
+ assert.deepEqual(actual.rows.flatMap(r=>r.jobId?[r.jobId]:[]).sort(),state.jobs.map(j=>j.id).sort());
+ assert(!actual.rows.some(r=>r.kind==='CITY'||r.kind==='RALLY'||r.kind==='SUPPORT'));
+ return actual;
+}
+function act(action){
+ r=run({method:'execute',state,now,action,revision:state.revision,id:'reminder112-'+(++seq)});
+ const a=verify(r);state=r.result.state;return a;
+}
+function sync(t=now){
+ now=t;r=run({method:'sync',state:JSON.parse(JSON.stringify(state)),now});const a=verify(r);state=r.result.state;return a;
+}
+verify(r);act({type:'CLAIM_SUPPLY'});
+const b=act({type:'UPGRADE_BUILDING',building:'CASTLE'}).rows.find(x=>x.kind==='BUILD');
+const research=act({type:'RESEARCH',branch:'ECONOMY'}).rows.find(x=>x.kind==='RESEARCH');
+const troop=act({type:'TRAIN',troop:'INFANTRY',tier:1,amount:25}).rows.find(x=>x.kind==='TRAIN');
+assert(b&&research&&troop);assert.equal(b.finishAtMs,b.nextAtMs);
+act({type:'VIP_ACTIVATE',item:'VIP_1H'});act({type:'SHIELD',item:'SHIELD_8H'});
+const node=r.result.derived.localNodes[0];
+const caravan=act({type:'EXPLORE_CARAVAN',nodeId:node.id,mode:'SMALL'}).rows.find(x=>x.group==='CARAVAN');
+assert(caravan.finishAtMs>caravan.nextAtMs);assert.equal(caravan.finishAtMs,state.expedition.endsAtMs);
+const snapshot=JSON.stringify(state);const before=sync();
+assert.equal(JSON.stringify(state),snapshot);assert.deepEqual(before,verify(r));assert.equal(before.counts.protection,2);
+const shortened=act({type:'SPEEDUP',jobId:troop.jobId,item:'SPEED_5M'});
+assert(!shortened.rows.some(x=>x.jobId===troop.jobId));
+assert(shortened.rows.some(x=>x.jobId===research.jobId));
+const canceled=act({type:'CANCEL_JOB',jobId:research.jobId});
+assert(!canceled.rows.some(x=>x.jobId===research.jobId));
+assert(canceled.rows.some(x=>x.jobId===b.jobId));
+assert(!verify(run({method:'sync',state:null,now})).rows.length);
+const atArrival=sync(caravan.nextAtMs).rows.find(x=>x.key===caravan.key);
+assert.equal(atArrival.phase,'GATHERING');assert.equal(atArrival.finishAtMs,caravan.finishAtMs);
+assert(!sync(caravan.finishAtMs).rows.some(x=>x.key===caravan.key));
+assert(!sync(Math.max(now,b.finishAtMs)).rows.some(x=>x.jobId===b.jobId));
+assert.equal(sync(Date.UTC(2026,0,6)).counts.protection,0);
+assert.equal(state.buildings.CASTLE,2);assert(state.troops['INFANTRY:1'].available>=25);
+act({type:'SET_FORMATION_UNIT',slot:1,troop:'INFANTRY',tier:1,amount:25});
+act({type:'SET_FORMATION_HERO',slot:1,hero:1});
+const journey=act({type:'START_ROYAL_JOURNEY',site:'MOON_GARDEN',slot:1});
+const duty=journey.rows.find(x=>x.kind==='JOURNEY');assert(duty&&duty.group==='ARMY'&&duty.slot===1);
+assert.equal(journey.rows.filter(x=>x.jobId===duty.jobId).length,1);assert.equal(journey.counts.away,25);
+assert(!sync(duty.finishAtMs).rows.some(x=>x.jobId===duty.jobId));assert(state.troops['INFANTRY:1'].available>=25);
+const challenge=act({type:'START_BANNER_TRIAL',stage:'BANNER_01',slot:1});
+const trial=challenge.rows.find(x=>x.kind==='TRIAL');assert(trial&&trial.group==='ARMY'&&trial.slot===1);
+assert.equal(challenge.rows.filter(x=>x.jobId===trial.jobId).length,1);
+assert(!sync(trial.finishAtMs).rows.some(x=>x.jobId===trial.jobId));
+assert.equal(state.troops['INFANTRY:1'].available+state.troops['INFANTRY:1'].wounded,25);
+console.log('PASS 112 actual offline agenda: private canonical jobs, speedup and cancellation, caravan phase/return, protection expiry, journey and trial reservations, serialized restore and no fabricated multiplayer duty');
+const main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debug/java/com/zeekoltd/breakthethrones/';
+const mgr=read(main+'OperationReminderManager.kt'),policy=read(main+'OperationReminderPolicy.kt'),city=read(main+'OfflineStrategyActivity.kt'),shared=read(debug+'SharedAllianceActivity.kt'),stage=read(debug+'StageEntryActivity.kt'),manifest=read('app/src/main/AndroidManifest.xml');
+for(const x of ['ELAPSED_REALTIME_WAKEUP','SystemClock.elapsedRealtime()','FLAG_IMMUTABLE','FLAG_NO_CREATE','OperationReminderPolicy.matches','OperationReminderPolicy.deliverable','MobsApplication.isActivityVisible()','CityAgendaSnapshot(s).rows','r.finishAtMs ?: r.nextAtMs','remove("alarm").commit()','POST_NOTIFICATIONS','ActivityResultContracts.RequestPermission()','getBoolean("enabled", false)','ACTION_BOOT_COMPLETED','OperationReminderManager.invalidate(context)','Open the game to verify.'])assert(mgr.includes(x),x);
+assert(!mgr.includes('RTC_WAKEUP')&&!mgr.includes('System.currentTimeMillis()')&&!mgr.includes('setExact')&&!mgr.includes('FirebaseAuth')&&!mgr.includes('gameAction'));
+assert(policy.includes('MAX_SNAPSHOT_AGE_MS')&&policy.includes('MAX_LATE_MS')&&policy.includes('nearest - serverMs'));
+for(const code of [city,shared])for(const x of ['OperationReminderManager.activate(this)','OperationReminderManager.pauseSchedule(this, reminderSession)','OperationReminderManager.reconcile(this, reminderSession','reconcileReminder()','reminderControls.show()'])assert(code.includes(x),x);
+assert(city.includes('if (!foreground && !busy && !stale && !cityRequestPending)')&&shared.includes('if (!chamberResumed && !busy && !pending)'));
+assert(city.includes('try{CityAgendaSnapshot(state)}')&&city.includes('else showAdventures(1)')&&city.includes('else showBannerTrials()'));
+assert(stage.includes('OperationReminderManager.invalidate(this)\n                runCatching { StageSession.auth(applicationContext).signOut() }'));
+assert(manifest.includes('android:name=".OperationReminderReceiver" android:exported="false"'));
+for(const workflow of ['android-offline-preview.yml','android-offline-council.yml'])assert(read('.github/workflows/'+workflow).includes('*OperationReminderPolicyTest'));
+assert(read('app/src/test/java/com/zeekoltd/breakthethrones/OperationReminderPolicyTest.kt').includes('replacedAndForeignBroadcastsCannotDeliver'));
+console.log('PASS 112 reminder source contracts: explicit opt-in, elapsed alarm, one-shot token/session fence, both strategy screens, no completion or background network, restart/sign-out clear (not Android execution)');

@@ -4,7 +4,7 @@ const main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debu
 const city=read(main+'OfflineStrategyActivity.kt'),agenda=read(main+'CityAgendaSnapshot.kt'),map=read(debug+'SharedAllianceActivity.kt'),policy=read(main+'CityAgendaPolicy.kt');
 assert(agenda.includes('observedAt==snap.serverMs')&&agenda.includes('number(raw,"playerRevision")==snap.revision')&&agenda.includes('linked.toSet()==jobs.keys'));
 assert(agenda.includes('row.phase.name==d.getString("phase")')&&agenda.includes('row.nextAtMs==optionalNumber(d,"deadlineMs")')&&agenda.includes('nextAtMs==rows.mapNotNull{it.nextAtMs}.minOrNull()'));
-assert(city.includes('if(cityRoute!=null)CityAgendaSnapshot(state)else null')&&city.includes('stale=true;cityAgenda=null;throw e'));
+assert(city.includes('try{CityAgendaSnapshot(state)}')&&city.includes('stale=true;cityAgenda=null;throw e'));
 assert(city.includes('CityAgendaPolicy.shouldSync(elapsed,nextSync,lastAgendaSync')&&policy.includes('45_000L')&&policy.includes('5_000L'));
 assert(city.includes('Awaiting server update')&&city.includes('manageAgenda(r)')&&city.includes('AgendaGroup.CARAVAN->showExpedition(current.id)'));
 assert(city.includes('PreviewCityRoute.Section.CITY_MARCHES')&&city.includes('PreviewCityRoute.Section.RALLIES')&&city.includes('PreviewCityRoute.Section.JOURNEYS')&&city.includes('PreviewCityRoute.Section.TRIALS'));

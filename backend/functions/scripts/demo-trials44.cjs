@@ -21,7 +21,12 @@ async function account(){const d=await post('http://127.0.0.1:9099/identitytoolk
  await bAct({type:'CLAIM_SUPPLY'});
  await bAct({type:'BUY_ITEM',item:'SPEED_5M',amount:1});
  for(const action of [{type:'TRAIN',troop:'INFANTRY',tier:1,amount:25},{type:'RESEARCH',branch:'ECONOMY'}]){
-  const id=randomUUID();await bAct(action,id);await bAct({type:'SPEEDUP',jobId:id,item:'SPEED_5M'});
+  const id=randomUUID();await bAct(action,id);
+  const job=bState.state.jobs.find(j=>j.id===id);assert(job);
+  const agenda=bState.derived.cityOperations;assert.equal(agenda.playerRevision,bState.state.revision);assert.equal(agenda.observedAtMs,bState.serverTimeMs);
+  const own=agenda.rows.find(r=>r.jobId===id);assert(own&&own.group==='WORK');assert.equal(own.nextAtMs,job.endsAtMs);assert.equal(own.finishAtMs,job.endsAtMs);
+  assert(!(await a('syncState')).derived.cityOperations.rows.some(r=>r.jobId===id));
+  await bAct({type:'SPEEDUP',jobId:id,item:'SPEED_5M'});assert(!bState.derived.cityOperations.rows.some(r=>r.jobId===id));
  }
  const ids=['daily:TRAIN_25','daily:RESEARCH_1'];
  const claimRows=bState.derived.courtRewards.entries;for(const id of ids)assert(claimRows.some(r=>r.id===id));
@@ -33,6 +38,7 @@ async function account(){const d=await post('http://127.0.0.1:9099/identitytoolk
  assert.equal(pair.filter(x=>x.replayed).length,1);assert.equal(pair[0].state.revision,bState.state.revision+1);
  for(const k of ['wheat','iron','gold'])assert.equal(pair[0].state.resources[k]-bState.state.resources[k],preview.balanceDelta[k]);
  assert.equal((await b('syncState')).derived.courtRewards.entries.filter(r=>ids.includes(r.id)).length,0);
+ console.log('PASS BTT_OPERATION_AGENDA_EMULATOR: authenticated private job deadlines, real speedup and independent account');
  console.log('PASS BTT_REWARD_PLAN_EMULATOR: real HTTP and Firestore, two earned sources, immutable preview, concurrent exact-once grant');
 
 })().catch(e=>{console.error(e);process.exitCode=1;});
