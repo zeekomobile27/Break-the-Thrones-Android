@@ -21,6 +21,7 @@ class StageEntryActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!BuildConfig.BTT_STAGE_PREVIEW) { finish(); return }
+        OperationReminderManager.invalidate(this)
         LanguageManager.init(this)
         EdgeToEdgeImmersive.apply(this)
         val root = LinearLayout(this).apply {
@@ -92,6 +93,7 @@ class StageEntryActivity : Activity() {
 
         logout.setOnClickListener {
             if (!busy) {
+                OperationReminderManager.invalidate(this)
                 runCatching { StageSession.auth(applicationContext).signOut() }
                 password.text.clear()
                 status.text = text("تم طلب إنهاء الجلسة؛ الطلبات المعلقة تبقى مرتبطة بحسابها.", "Session sign-out requested; pending requests remain tied to their account.")

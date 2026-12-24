@@ -43,6 +43,13 @@ class SharedAllianceActivity : AppCompatActivity() {
     private lateinit var body: LinearLayout
     private var gateway: EmulatorStrategyGateway? = null // worker-only
     private var slot = "A"
+    private var reminderSession = ""
+    private val reminderControls = OperationReminderControls(this) { reconcileReminder(); if (live) render() }
+    private fun reconcileReminder() {
+        val confirmed = profile ?: return
+        if (!chamberResumed && !busy && !pending)
+            OperationReminderManager.reconcile(this, reminderSession, PreviewCityRoute(slot, externalEmulator), confirmed)
+    }
     private var externalEmulator = false
     private var busy = false
     private var pending = false
@@ -158,6 +165,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         externalEmulator = if (BuildConfig.BTT_STAGE_PREVIEW) false else savedInstanceState?.getBoolean("externalEmulator") ?: route?.external ?: intent.getBooleanExtra("externalEmulator", false)
         val allowedSlots = if (BuildConfig.BTT_STAGE_PREVIEW) listOf("S") else if (externalEmulator) listOf("A", "B") else LocalCouncilTransport.slots
         slot = if (BuildConfig.BTT_STAGE_PREVIEW) "S" else savedInstanceState?.getString("slot")?.takeIf { it in allowedSlots } ?: route?.slot ?: "A"
+        reminderSession = OperationReminderManager.activate(this)
         val section = if (route == null) null else PreviewCityRoute.section(intent)
         val destination = section?.destination
         val startTab = destination?.tab ?: when (section) {
@@ -269,8 +277,14 @@ class SharedAllianceActivity : AppCompatActivity() {
         outState.putLong("seatAwardWeek",seatAwardWeek ?: -1L)
         super.onSaveInstanceState(outState)
     }
-    override fun onResume() { super.onResume(); chamberResumed=true; main.removeCallbacks(tick); main.post(tick) }
-    override fun onPause() { chamberResumed=false; stopTrafficTracking?.invoke(); main.removeCallbacks(tick); super.onPause() }
+    override fun onResume() {
+        super.onResume(); chamberResumed=true
+        if (!OperationReminderManager.current(this, reminderSession)) reminderSession = OperationReminderManager.activate(this)
+        OperationReminderManager.pauseSchedule(this, reminderSession)
+        OperationReminderManager.dismissNotice(this)
+        main.removeCallbacks(tick); main.post(tick)
+    }
+    override fun onPause() { chamberResumed=false; stopTrafficTracking?.invoke(); main.removeCallbacks(tick); reconcileReminder(); super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) EdgeToEdgeImmersive.apply(this) }
     override fun onDestroy() {
         stopTrafficTracking?.invoke();stopTrafficTracking=null
@@ -467,6 +481,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun <T> run(loading: String, call: (EmulatorStrategyGateway) -> T, done: (T) -> Unit) {
         if (busy || !live) return
+        OperationReminderManager.pauseSchedule(this, reminderSession)
         busy = true; status = loading; render()
         worker.execute {
             try {
@@ -476,7 +491,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 main.post {
                     if (live) {
                         busy = false; pending = unresolved; status = ""
-                        try { done(result) } catch (e: Exception) { uiError(e) }
+                        try { done(result); reconcileReminder() } catch (e: Exception) { uiError(e) }
                     }
                 }
             } catch (e: Exception) {
@@ -614,6 +629,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (BuildConfig.BTT_STAGE_PREVIEW) return
         if (busy || pending || next == slot) return
         confirm(t("الحساب التجريبي $next", "Demo profile $next"), t("حساب تدريب مستقل؛ لا ينقل تقدم المدينة الشخصية.", "Independent practice profile; no personal city progress is transferred.")) {
+            reminderSession = OperationReminderManager.activate(this)
             busy = true; status = t("جارٍ تبديل الحساب…", "Switching profile…"); render()
             worker.execute {
                 gateway?.close(); gateway = null
@@ -3688,6 +3704,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private fun operationBoard(snap:StrategySnapshot) {
         val a=snap.derived.optJSONObject("administration")?:return
         val head=card(body,t("مركز إدارة العمليات","Operations council"),R.drawable.btt_art_operations,t("الأعمال الجارية","Active jobs")+" "+a.getInt("activeJobs"))
+        button(head,reminderControls.label()){reminderControls.show()}
         val nav=row(head);button(nav,t("الطوابير","Queues"),selected=operationSection==0){operationSection=0;render()};button(nav,t("الإنتاج والتوقعات","Production & forecasts"),selected=operationSection==1){operationSection=1;render()}
         val deskNav=row(head)
         button(deskNav,t("التسريعات","Speedup desk"),selected=operationSection==2){operationSection=2;render()}
