@@ -1,7 +1,291 @@
 (function(g){'use strict';
 if(!g.structuredClone)g.structuredClone=x=>JSON.parse(JSON.stringify(x));
 if(!Object.fromEntries)Object.fromEntries=xs=>{const o={};for(const [k,v] of xs)o[k]=v;return o;};
-const mods={"./caravanPlan":function(module,exports,require){
+const mods={"./cityOperations":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.cityOperations = cityOperations;
+const world_1 = require("./world");
+const point = (p) => ({ x: p.x, y: p.y });
+const fail = () => { throw Error('CITY_OPERATION_VIEW_INTEGRITY'); };
+const linkedKinds = { FRONTIER: 'FRONTIER', TRIAL: 'BANNER_TRIAL', JOURNEY: 'ROYAL_JOURNEY' };
+function cityOperations(s, now, command) {
+    if (command.observedAtMs !== now)
+        return fail();
+    const rows = [], consumed = new Set(), jobs = new Map(s.jobs.map(j => [j.id, j]));
+    function link(id, kind) {
+        const job = id === null ? undefined : jobs.get(id);
+        if (!job || job.kind !== kind || consumed.has(job.id))
+            return fail();
+        consumed.add(job.id);
+        return job;
+    }
+    for (const d of command.duties) {
+        const linked = linkedKinds[d.kind], job = linked ? link(d.id, linked) : null;
+        rows.push({ key: JSON.stringify(['ARMY', d.kind, d.id, d.slot, d.role]), group: 'ARMY', kind: d.kind, id: d.id, jobId: job?.id ?? null, subject: job?.target ?? null,
+            phase: d.phase, nextAtMs: d.deadlineMs, finishAtMs: job?.endsAtMs ?? (d.phase === 'RETURNING' ? d.deadlineMs : null),
+            target: d.target ? point(d.target) : null, slot: d.slot, unitCount: d.unitCount, defender: d.role === 'DEFENDER', region: d.region });
+    }
+    for (const e of (0, world_1.activeExpeditions)(s)) {
+        const job = link(e.id, 'EXPLORE'), gather = e.gatherEndsAtMs ?? e.arrivesAtMs + 60000;
+        const phase = now >= e.endsAtMs ? 'AWAITING' : now >= gather ? 'RETURNING' : now >= e.arrivesAtMs ? 'GATHERING' : 'OUTBOUND';
+        const next = phase === 'OUTBOUND' ? e.arrivesAtMs : phase === 'GATHERING' ? gather : e.endsAtMs;
+        rows.push({ key: JSON.stringify(['CARAVAN', e.id]), group: 'CARAVAN', kind: e.mode ?? 'SMALL', id: e.id, jobId: job.id, subject: e.resource, phase,
+            nextAtMs: next, finishAtMs: job.endsAtMs, target: { x: e.x, y: e.y }, slot: null, unitCount: null, defender: false, region: null });
+    }
+    for (const j of s.jobs)
+        if (!consumed.has(j.id)) {
+            if (['FRONTIER', 'ROYAL_JOURNEY', 'BANNER_TRIAL', 'EXPLORE'].includes(j.kind))
+                return fail();
+            consumed.add(j.id);
+            rows.push({ key: JSON.stringify(['WORK', j.id]), group: 'WORK', kind: j.kind, id: j.id, jobId: j.id, subject: j.target, phase: now >= j.endsAtMs ? 'AWAITING' : 'RUNNING',
+                nextAtMs: j.endsAtMs, finishAtMs: j.endsAtMs, target: null, slot: null, unitCount: null, defender: false, region: null });
+        }
+    for (const [kind, end] of [['VIP', s.vip.activeUntilMs], ['SHIELD', s.shieldUntilMs]])
+        if (end > now) {
+            rows.push({ key: JSON.stringify(['PROTECTION', kind]), group: 'PROTECTION', kind, id: null, jobId: null, subject: null, phase: 'ACTIVE',
+                nextAtMs: end, finishAtMs: end, target: null, slot: null, unitCount: null, defender: false, region: null });
+        }
+    if (consumed.size !== jobs.size || new Set(rows.map(r => r.key)).size !== rows.length)
+        return fail();
+    if (rows.some(r => r.nextAtMs !== null && (!Number.isSafeInteger(r.nextAtMs) || r.nextAtMs < 0) || r.finishAtMs !== null && (!Number.isSafeInteger(r.finishAtMs) || r.finishAtMs < 0)))
+        return fail();
+    const timed = rows.filter(r => r.nextAtMs !== null);
+    return { schema: 1, observedAtMs: now, playerRevision: s.revision, realm: s.home?.realm ?? null, home: s.home ? point(s.home) : null,
+        counts: { jobs: s.jobs.length, army: command.duties.length, caravans: rows.filter(r => r.group === 'CARAVAN').length, protection: rows.filter(r => r.group === 'PROTECTION').length,
+            incoming: command.duties.filter(d => d.role === 'DEFENDER').length, away: command.away, stationed: command.stationed },
+        nextAtMs: timed.length ? Math.min(...timed.map(r => r.nextAtMs)) : null,
+        rows: rows.sort((a, b) => (a.nextAtMs ?? Number.MAX_SAFE_INTEGER) - (b.nextAtMs ?? Number.MAX_SAFE_INTEGER) || a.key.localeCompare(b.key)) };
+}
+
+},
+"./corpsCommand":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.commandReports = commandReports;
+exports.corpsCommandView = corpsCommandView;
+const formations_1 = require("./formations");
+const cityMarch_1 = require("./cityMarch");
+const rallies_1 = require("./rallies");
+const reinforcements_1 = require("./reinforcements");
+const adventures_1 = require("./adventures");
+const trials_1 = require("./trials");
+const worldFieldMissions_1 = require("./worldFieldMissions");
+const militaryReports_1 = require("./militaryReports");
+const count = (u) => Object.values(u).reduce((n, v) => n + v, 0);
+const point = (p) => ({ x: p.x, y: p.y });
+function position(a, b, ppm) {
+    const f = Math.max(0, Math.min(1000000, ppm)) / 1000000;
+    return { x: Math.round((a.x + (b.x - a.x) * f) * 1000) / 1000, y: Math.round((a.y + (b.y - a.y) * f) * 1000) / 1000 };
+}
+const fraction = (now, start, end) => Math.floor(Math.max(0, Math.min(1, (now - start) / Math.max(1, end - start))) * 1000000);
+function phase(now, deadline, p) { return now >= deadline ? 'AWAITING' : p; }
+function entry(base, wounded = {}) {
+    const units = { ...base.units }, unitCount = count(units), pendingWounded = count(wounded);
+    if (!Number.isSafeInteger(unitCount) || !Number.isSafeInteger(pendingWounded) || pendingWounded < 0 || pendingWounded > unitCount ||
+        Object.entries(units).some(([k, n]) => !Number.isSafeInteger(n) || n <= 0 || !(/^(INFANTRY|CAVALRY|ARCHER|SIEGE):(?:[1-9]|10)$/).test(k)) ||
+        Object.entries(wounded).some(([k, n]) => !Number.isSafeInteger(n) || n < 0 || n > (units[k] ?? 0)))
+        throw Error('MILITARY_LEDGER_INTEGRITY');
+    if (base.slot === 0 && (base.role !== 'DEFENDER' || base.hero !== 0 || unitCount !== 0) || base.slot !== 0 && (!Number.isInteger(base.slot) || base.slot < 1 || base.slot > 3 || base.hero < 1 || unitCount < 1))
+        throw Error('MILITARY_LEDGER_INTEGRITY');
+    return { ...base, units, unitCount, pendingWounded };
+}
+function commandReports(s) {
+    return (0, militaryReports_1.militaryReportRows)(s).slice(0, 24);
+}
+function corpsCommandView(s, now) {
+    const duties = [];
+    for (const m of (0, cityMarch_1.marchView)(s, now).activeMarches) {
+        const defender = m.role === 'DEFENDER', deadline = m.returnAtMs ?? m.arriveAtMs;
+        duties.push(entry({ id: m.id, kind: 'CITY', role: defender ? 'DEFENDER' : 'OWN', slot: m.slot, hero: m.hero, units: m.units,
+            startedAtMs: m.departAtMs, deadlineMs: deadline, phase: phase(now, deadline, defender ? 'DEFENDING' : m.returnAtMs !== null ? 'RETURNING' : 'OUTBOUND'),
+            target: point(m.to), position: defender ? point(m.to) : position(m.from, m.to, m.movement.progressPpm), region: null }, m.wounded));
+    }
+    const r = (0, rallies_1.rallyPersonalView)(s, now).active;
+    if (r) {
+        const defender = r.role === 'DEFENDER', deadline = r.returnAtMs ?? r.arriveAtMs, move = r.movement;
+        duties.push(entry({ id: r.id, kind: 'RALLY', role: defender ? 'DEFENDER' : 'OWN', slot: r.slot, hero: r.hero, units: r.units, startedAtMs: r.joinedAtMs,
+            deadlineMs: deadline, phase: deadline === null ? 'ASSEMBLY' : phase(now, deadline, defender ? 'DEFENDING' : r.returnAtMs !== null ? 'RETURNING' : 'OUTBOUND'),
+            target: point(r.target), position: defender ? point(r.target) : move ? position(r.home, r.target, move.progressPpm) : point(r.home), region: null }, r.wounded));
+    }
+    const support = (0, reinforcements_1.supportView)(s, now).active;
+    if (support) {
+        const returning = support.returnAtMs !== null, arrived = now >= support.arriveAtMs;
+        const deadline = returning ? support.returnAtMs : arrived ? support.stationUntilMs ?? null : support.arriveAtMs;
+        duties.push(entry({ id: support.id, kind: 'SUPPORT', role: 'OWN', slot: support.slot, hero: support.hero, units: support.units,
+            startedAtMs: support.departAtMs, deadlineMs: deadline, phase: deadline !== null && now >= deadline ? 'AWAITING' : returning ? 'RETURNING' : arrived ? 'STATIONED' : 'OUTBOUND',
+            target: point(support.to), position: position(support.from, support.to, support.movement.progressPpm), region: null }, support.wounded));
+    }
+    const g = s.standingGarrison;
+    if (g)
+        duties.push(entry({ id: null, kind: 'GARRISON', role: 'OWN', slot: g.slot, hero: g.hero, units: g.units, startedAtMs: g.assignedAtMs,
+            deadlineMs: null, phase: 'STATIONED', target: s.home ? point(s.home) : null, position: s.home ? point(s.home) : null, region: null }));
+    for (const f of (0, worldFieldMissions_1.fieldMissionView)(s)) {
+        const source = f.kind === 'FRONTIER' ? s.frontier.active : f.kind === 'WILDLIFE' ? s.wildlife.active : f.kind === 'PALACE' ? s.palaceDuty : s.landDuty;
+        const p = (0, worldFieldMissions_1.fieldMissionPhase)(f, now);
+        const motion = f.motion, advance = (anchor, end, done) => now <= anchor ? done : now >= end ? 1000000 : done + Math.floor((1000000 - done) * (now - anchor) / (end - anchor));
+        const turn = f.workEndsAtMs < f.arrivesAtMs ? position(f.from, f.target, motion?.turnPpm ?? fraction(f.workEndsAtMs, f.startsAtMs, f.arrivesAtMs)) : f.target;
+        const actual = p === 'OUTBOUND' ? position(f.from, f.target, motion ? advance(motion.outboundAnchorMs, f.arrivesAtMs, motion.outboundProgressPpm) : fraction(now, f.startsAtMs, f.arrivesAtMs)) :
+            p === 'RETURNING' ? position(turn, f.from, motion ? advance(motion.returnAnchorMs, f.returnAtMs, motion.returnProgressPpm) : fraction(now, f.workEndsAtMs, f.returnAtMs)) : p === 'EXPIRED' && f.returnAtMs !== null ? point(f.from) : point(f.target);
+        const deadline = p === 'OUTBOUND' ? f.arrivesAtMs : p === 'WORKING' || p === 'RESERVED' ? f.workEndsAtMs : p === 'RETURNING' ? f.returnAtMs : f.visibleUntilMs;
+        duties.push(entry({ id: f.id, kind: f.kind, role: 'OWN', slot: f.slot, hero: source.hero, units: source.units, startedAtMs: f.startsAtMs,
+            phase: p === 'EXPIRED' ? 'AWAITING' : p, deadlineMs: deadline, target: point(f.target), position: actual, region: f.kind === 'FRONTIER' ? s.frontier.active.region : null }));
+    }
+    for (const j of (0, adventures_1.adventureState)(s).active)
+        duties.push(entry({ id: j.id, kind: 'JOURNEY', role: 'OWN', slot: j.slot, hero: j.hero, units: j.units,
+            startedAtMs: j.startsAtMs, deadlineMs: j.endsAtMs, phase: phase(now, j.endsAtMs, 'WORKING'), target: null, position: null, region: null }));
+    const trial = (0, trials_1.trials)(s).active;
+    if (trial)
+        duties.push(entry({ id: trial.id, kind: 'TRIAL', role: 'OWN', slot: trial.slot, hero: trial.hero, units: trial.units, startedAtMs: trial.startsAtMs,
+            deadlineMs: trial.endsAtMs, phase: phase(now, trial.endsAtMs, 'WORKING'), target: null, position: null, region: null }));
+    const active = duties.filter(d => d.slot !== 0), slots = new Set(), heroes = new Set();
+    for (const d of active) {
+        if (slots.has(d.slot) || heroes.has(d.hero))
+            throw Error('MILITARY_LEDGER_INTEGRITY');
+        slots.add(d.slot);
+        heroes.add(d.hero);
+    }
+    const slotsView = [1, 2, 3].map(slot => {
+        const template = (0, formations_1.getFormation)(s, slot), own = active.find(d => d.slot === slot), heroDuty = active.find(d => d.hero === template.hero);
+        return { slot, editLocked: !!own, kind: own?.kind ?? null, heroCommittedSlot: heroDuty?.slot ?? null };
+    });
+    const away = duties.filter(d => d.kind !== 'GARRISON').reduce((n, d) => n + d.unitCount, 0), stationed = duties.filter(d => d.kind === 'GARRISON').reduce((n, d) => n + d.unitCount, 0);
+    return { schema: 1, observedAtMs: now, duties: duties.sort((a, b) => a.slot - b.slot || a.kind.localeCompare(b.kind)), slots: slotsView, away, stationed, reports: commandReports(s) };
+}
+
+},
+"./militaryReports":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.militaryReportRef = militaryReportRef;
+exports.militaryReportRows = militaryReportRows;
+const frontier_1 = require("./frontier");
+const trials_1 = require("./trials");
+const adventures_1 = require("./adventures");
+function militaryReportRef(kind, id, atMs, role = 'OWN') {
+    return JSON.stringify(['military-report-v1', kind, id, atMs, role]);
+}
+const point = (p) => ({ x: p.x, y: p.y });
+const resources = (r, loss = false) => ({ wheat: loss ? -r.wheat || 0 : r.wheat, iron: loss ? -r.iron || 0 : r.iron, gold: loss ? -r.gold || 0 : r.gold });
+function aggregate(m) {
+    // Intentionally exclude attackers/defenders arrays and profiles from this correspondence surface.
+    return m ? { attackRaw: m.attackRaw, defenseRaw: m.defenseRaw, attackDelta: m.attackDelta, defenseDelta: m.defenseDelta, attackEffective: m.attackEffective, defenseEffective: m.defenseEffective, attackerWon: m.attackerWon } : null;
+}
+function breakdown(b) {
+    if (!b)
+        return null;
+    return { mode: b.mode, doctrine: b.doctrine, base: b.base, doctrineBonus: b.doctrineBonus, walls: b.walls, fortificationLevel: b.fortificationLevel,
+        fortificationBonus: b.fortificationBonus, scalePercent: b.scalePercent, score: b.score,
+        ...(b.fortificationCondition === undefined ? {} : { fortificationCondition: b.fortificationCondition }) };
+}
+function wear(w) {
+    return w ? { snapshotCondition: w.snapshotCondition, damage: w.damage, before: w.before, after: w.after } : null;
+}
+function combat(r, loss = false) {
+    return { resourceDelta: r.loot ? resources(r.loot.resources, loss) : null, cargoCapacity: r.loot?.capacity ?? null,
+        breakdown: breakdown(r.breakdown), fortWear: wear(r.fortWear), match: aggregate(r.match), ...(r.troopReceipt ? { troopReceipt: structuredClone(r.troopReceipt) } : {}) };
+}
+function report(id, kind, atMs, status, opts = {}) {
+    const role = opts.role ?? 'OWN';
+    return { ref: militaryReportRef(kind, id, atMs, role), id, kind, atMs, status, role, realm: null, from: null, target: null,
+        unitCount: null, wounded: null, region: null, detail: null, ownScore: null, opponentScore: null, groupScore: null, resourceDelta: null, overflow: null, cargoCapacity: null,
+        breakdown: null, fortWear: null, match: null, ...opts };
+}
+/** The complete bounded canonical source history; consumers retain their own limits. */
+function militaryReportRows(s) {
+    const rows = [
+        ...(s.cityReports ?? []).map(r => report(r.id, 'CITY', r.atMs, r.outcome, { role: r.role === 'DEFENDER' ? 'DEFENDER' : 'OWN', realm: r.realm, from: point(r.from),
+            target: point(r.to), unitCount: r.units, wounded: r.wounded, ownScore: r.ownScore, opponentScore: r.otherScore, ...combat(r, r.role === 'DEFENDER') })),
+        ...(s.rallyReports ?? []).map(r => report(r.id, 'RALLY', r.atMs, r.outcome, { role: r.role === 'DEFENDER' ? 'DEFENDER' : 'OWN', realm: r.realm,
+            target: point(r.target), unitCount: r.units, wounded: r.wounded, ownScore: r.ownScore, groupScore: r.groupScore, opponentScore: r.opponentScore, ...combat(r, r.role === 'DEFENDER') })),
+        ...(s.supportReports ?? []).map(r => report(r.id, 'SUPPORT', r.atMs, r.outcome, { realm: r.realm, target: point(r.to), unitCount: r.count, wounded: r.wounded,
+            detail: r.kind, ownScore: r.score, ...combat(r) })),
+        ...(s.wildlife?.history ?? []).map(r => report(r.id, 'WILDLIFE', r.atMs, r.status, { realm: r.realm, target: point(r), detail: String(r.level),
+            resourceDelta: r.reward ? resources(r.reward) : null, overflow: r.overflow ? resources(r.overflow) : null,
+            ...(r.journey ? { from: point(r.journey.from), unitCount: r.journey.unitCount, wounded: 0, ownScore: r.journey.score, wildJourney: structuredClone(r.journey) } : {}) })),
+        ...(0, frontier_1.frontier)(s).history.map(r => report(r.id, 'FRONTIER', r.atMs, r.status, { wounded: r.wounded, region: r.region, detail: String(r.tier), ownScore: r.score })),
+        ...(0, trials_1.trials)(s).history.map(r => report(r.id, 'TRIAL', r.atMs, r.status, { wounded: r.wounded, detail: r.stage, ownScore: r.score })),
+        ...(0, adventures_1.adventureState)(s).mail.map(r => report(r.id, 'JOURNEY', r.atMs, r.claimed ? 'CLAIMED' : 'UNCLAIMED', { detail: r.site, ownScore: r.score }))
+    ];
+    const seen = new Set();
+    return rows.sort((a, b) => b.atMs - a.atMs || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id)).filter(r => { if (seen.has(r.ref))
+        return false; seen.add(r.ref); return true; });
+}
+
+},
+"./worldFieldMissions":function(module,exports,require){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.fieldMissionPhase = fieldMissionPhase;
+exports.fieldMissionView = fieldMissionView;
+// Private presentation of the requesting player's existing duties. No new reservations,
+// settlement, movement authority, storage, or publication to other players.
+const palaceSiege_1 = require("./palaceSiege");
+const wildlife_1 = require("./wildlife");
+const wildlifeMap_1 = require("./wildlifeMap");
+const kinds = new Set(['INFANTRY', 'CAVALRY', 'ARCHER', 'SIEGE']);
+function composition(units) {
+    const ranks = { INFANTRY: 0, CAVALRY: 0, ARCHER: 0, SIEGE: 0 };
+    let unitCount = 0;
+    const types = new Set();
+    for (const [key, count] of Object.entries(units)) {
+        const type = key.split(':')[0];
+        if (!kinds.has(type) || !Number.isSafeInteger(count) || count < 0)
+            throw new Error('Invalid field mission units');
+        if (count > 0) {
+            types.add(type);
+            unitCount += count;
+            ranks[type] += count;
+        }
+    }
+    if (!Number.isSafeInteger(unitCount) || unitCount <= 0)
+        throw new Error('Invalid field mission count');
+    return { unitCount, ranks, troopKind: (types.size === 1 ? [...types][0] : 'MIXED') };
+}
+function fieldMissionPhase(m, now) {
+    if (now >= m.visibleUntilMs)
+        return 'EXPIRED';
+    if (m.kind === 'CONTEST')
+        return 'RESERVED';
+    if (now < Math.min(m.arrivesAtMs ?? m.workEndsAtMs, m.workEndsAtMs))
+        return 'OUTBOUND';
+    if (now < m.workEndsAtMs)
+        return 'WORKING';
+    return m.returnAtMs !== null ? 'RETURNING' : 'AWAITING';
+}
+function fieldMissionView(s) {
+    const home = s.home;
+    if (!home)
+        return [];
+    const from = { x: home.x, y: home.y }, rows = [];
+    const f = s.frontier?.active;
+    if (f)
+        rows.push({ id: f.id, kind: 'FRONTIER', from, target: { x: f.x, y: f.y }, slot: f.slot, ...composition(f.units),
+            startsAtMs: f.startsAtMs, arrivesAtMs: f.arrivesAtMs, workEndsAtMs: f.workEndsAtMs, returnAtMs: f.endsAtMs, visibleUntilMs: f.endsAtMs });
+    const w = s.wildlife?.active;
+    if (w && w.realm === home.realm) {
+        const tier = wildlifeMap_1.WILD_LEVELS[w.level - 1];
+        if (!tier)
+            throw Error("Invalid wildlife tier");
+        const time = w.autoVersion === 2 ? (0, wildlife_1.wildTimeline)(w, home) : { arrival: w.readyAtMs - tier.workMs, workEnd: w.readyAtMs, returnAt: null };
+        // V2 retains the formation for a real return leg; legacy tasks retain their original deadline.
+        const motion = w.autoVersion === 2 ? (0, wildlife_1.wildMotion)(w, home) : undefined;
+        rows.push({ id: w.id, kind: 'WILDLIFE', from, target: { x: w.x, y: w.y }, slot: w.slot, ...composition(w.units),
+            startsAtMs: w.startedAtMs, arrivesAtMs: time.arrival, workEndsAtMs: time.workEnd, returnAtMs: time.returnAt,
+            visibleUntilMs: (0, wildlife_1.automaticWild)(w.autoVersion) ? w.readyAtMs : w.expiresAtMs, ...(motion ? { motion } : {}) });
+    }
+    const p = s.palaceDuty;
+    if (p && p.realm === home.realm)
+        rows.push({ id: p.id, kind: 'PALACE', from, target: palaceSiege_1.SIEGE_POINT, slot: p.slot, ...composition(p.units), startsAtMs: p.startedAtMs, arrivesAtMs: p.arrivesAtMs, workEndsAtMs: p.recallAtMs ?? p.endsAtMs, returnAtMs: p.returnAtMs, visibleUntilMs: p.returnAtMs, ...(p.baseTravelMs !== undefined || p.recallAtMs !== undefined ? { motion: (0, palaceSiege_1.siegeMotion)(p) } : {}) });
+    const l = s.landDuty;
+    if (l && l.realm === home.realm)
+        rows.push({ id: l.id, kind: 'CONTEST', from, target: { x: l.x, y: l.y }, slot: l.slot, ...composition(l.units),
+            startsAtMs: l.startedAtMs, arrivesAtMs: null, workEndsAtMs: l.endsAtMs, returnAtMs: null, visibleUntilMs: l.endsAtMs });
+    return rows;
+}
+
+},
+"./caravanPlan":function(module,exports,require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.caravanChildId = exports.CARAVAN_SITE_PER_RESOURCE = exports.CARAVAN_PLAN_LIMIT = void 0;
@@ -10103,6 +10387,7 @@ if((q.method==='preview'||q.method==='execute')&&['EXPLORE','EXPLORE_CARAVAN'].i
 if(q.method==='preview'){if(p.isPractice(q.action)){const base=e.settle(state,t), next=p.practice(base,q.action);const balanceDelta=Object.fromEntries(['wheat','iron','gold'].map(k=>[k,next.resources[k]-base.resources[k]]));const itemDelta=Object.fromEntries(Object.keys(next.inventory).map(k=>[k,next.inventory[k]-base.inventory[k]]).filter(([,v])=>v!==0));return {ok:true,result:{balanceDelta,itemDelta,projected:s.derived(next,t),job:null}};}return {ok:true,result:e.previewAction(state,q.action,t)};}
 if(q.method==='execute'){if(state.revision!==q.revision)throw Error('REVISION_CONFLICT');state=p.isPractice(q.action)?p.practice(e.settle(state,t),q.action,q.id,t):e.applyAction(state,q.action,q.id,t);}
 else if(q.method==='sync')state=e.settle(state,t);else throw Error('INVALID_METHOD');
-return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),hospital:req('./hospital').hospitalView(state,t),administration:e.administrationView(state,t),practiceGuild:p.guildView(state),localNodes:(()=>{const list=[],radius=Math.ceil(req('./logistics').routeRange(req('./logistics').homeLevel(state))/32);for(let y=Math.max(0,Math.floor(state.home.y/32)-radius);y<=Math.min(31,Math.floor(state.home.y/32)+radius);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-radius);x<=Math.min(31,Math.floor(state.home.x/32)+radius);x++)for(const n of w.visibleNodes(x,y)){const q=w.playerResourceSite(state,n);if(q.roundTripMs!==null)list.push(q);}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
+const command=req('./corpsCommand').corpsCommandView(state,t);
+return {ok:true,result:{state,serverTimeMs:t,derived:{...s.derived(state,t),military:{command},cityOperations:req('./cityOperations').cityOperations(state,t,command),hospital:req('./hospital').hospitalView(state,t),administration:e.administrationView(state,t),practiceGuild:p.guildView(state),localNodes:(()=>{const list=[],radius=Math.ceil(req('./logistics').routeRange(req('./logistics').homeLevel(state))/32);for(let y=Math.max(0,Math.floor(state.home.y/32)-radius);y<=Math.min(31,Math.floor(state.home.y/32)+radius);y++)for(let x=Math.max(0,Math.floor(state.home.x/32)-radius);x<=Math.min(31,Math.floor(state.home.x/32)+radius);x++)for(const n of w.visibleNodes(x,y)){const q=w.playerResourceSite(state,n);if(q.roundTripMs!==null)list.push(q);}return list.sort((a,b)=>a.roundTripMs-b.roundTripMs);})()}}};
 }catch(err){return {ok:false,error:String(err.reason||err.message||err)};}};
 })(typeof globalThis==='undefined'?window:globalThis);
