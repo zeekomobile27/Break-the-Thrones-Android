@@ -15,7 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Verify cumulative source upload
-        run: python3 backend/scripts/check-release-upload114.py
+        run: |
+          test -s backend/scripts/check-release-upload115.py || { echo "Upload backend/scripts/check-release-upload115.py from the 115 ZIP"; exit 1; }
+          python3 backend/scripts/check-release-upload115.py
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -63,9 +65,11 @@ jobs:
             echo "Production build blocked: upload the Firebase configuration for com.zeekoltd.breakthethrones to app/google-services.json." >&2
             exit 1
           fi
-          python3 backend/scripts/live-preflight114.py --project break-the-thrones
+          python3 backend/scripts/live-preflight115.py --project break-the-thrones
           echo "BTT_EXPECTED_VERSION_CODE=$(python3 backend/scripts/read-preview-version.py)" >> "$GITHUB_ENV"
           echo "result=PASS" >> "$GITHUB_OUTPUT"
+      - name: Validate Android unit tests (no preview APK)
+        run: bash backend/scripts/run-android-unit-tests.sh --no-daemon :app:testDebugUnitTest --tests "*FormationPlanDraftTest" --tests "*EquipmentPlanDraftTest" --tests "*PersonnelPlanDraftTest" --tests "*SharedSceneLayoutTest" --tests "*MilitaryArchiveNavigationTest" --tests "*CityAgendaPolicyTest" --tests "*WorldFieldMissionTest" --tests "*TroopReceiptTest" --tests "*TerritoryPlanDraftTest" --tests "*WorkOrderPresentationTest" --tests "*PendingOperationPolicyTest" --tests "*CityDevelopmentDraftTest" --tests "*KingdomMobilityPolicyTest" --tests "*ConnectedCityDestinationTest" --tests "*CaravanPlanDraftTest" --tests "*AllianceCoordinationTest" --tests "*RewardClaimPlanTest" --tests "*OperationReminderPolicyTest"
       - name: Prepare the owner's existing signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -83,7 +87,7 @@ jobs:
           chmod 600 "$KEY_PATH"
           OWNER_CERT=$(keytool -exportcert -keystore "$KEY_PATH" -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD | sha256sum | cut -d' ' -f1)
           OWNER_SHA1=$(keytool -exportcert -keystore "$KEY_PATH" -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD | sha1sum | cut -d' ' -f1)
-          python3 backend/scripts/live-preflight114.py --project break-the-thrones --owner-sha1 "$OWNER_SHA1"
+          python3 backend/scripts/live-preflight115.py --project break-the-thrones --owner-sha1 "$OWNER_SHA1"
           echo "BTT_EXPECTED_OWNER_CERT=$OWNER_CERT" >> "$GITHUB_ENV"
           echo "BTT_KEYSTORE_PATH=$KEY_PATH" >> "$GITHUB_ENV"
       - name: Build signed APK and AAB
@@ -436,13 +440,6 @@ jobs:
             ${{ runner.temp }}/btt-aab-signature.log
             ${{ runner.temp }}/btt-elf-alignment.log
             app/build/outputs/bundle/release/alignment-config.txt
-      - name: Preserve signed APK for local testing only on verification failure
-        if: ${{ failure() && steps.apk_signature.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: signed-apk-test-only-not-production-verified
-          if-no-files-found: error
-          path: app/build/outputs/apk/release/app-release.apk
       - name: Remove temporary signing material
         if: always()
         run: rm -f "$RUNNER_TEMP/btt-production-signing.jks" "$RUNNER_TEMP/bundletool.jar"
