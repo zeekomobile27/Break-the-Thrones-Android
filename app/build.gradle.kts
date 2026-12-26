@@ -1,10 +1,50 @@
 import groovy.json.JsonSlurper
 import groovy.json.JsonOutput
 import java.io.File
+import javax.inject.Inject
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.FileSystemOperations
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
 
 plugins {
     id("com.android.application")
 }
+
+// Keep the canonical chamber UI in its existing location for debug and backend source checks.
+// Only these presentation/policy files are copied into the generated production Kotlin source set.
+abstract class PrepareLiveChamberSources : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val chamberSources: ConfigurableFileCollection
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+    @get:Inject
+    abstract val fileOperations: FileSystemOperations
+
+    @TaskAction
+    fun prepare() {
+        val expected = setOf("SharedAllianceActivity.kt", "SharedSectorMap.kt", "CorpsCommandSnapshot.kt",
+            "MilitaryReportSnapshot.kt", "RecoveryPresentation.kt", "PendingOperationPolicy.kt")
+        check(chamberSources.files.map { it.name }.toSet() == expected && chamberSources.files.all { it.isFile && it.length() > 0 }) {
+            "Incomplete shared chamber source upload"
+        }
+        val forbidden = Regex("""\b(BackendDemoClient|EmulatorStrategyGateway|LocalCouncilTransport|DemoSessionJournal|StageCallableTransport|StageSession)\b""")
+        check(chamberSources.files.none { forbidden.containsMatchIn(it.readText()) }) {
+            "Shared production UI must not depend on a preview transport"
+        }
+        fileOperations.sync {
+            from(chamberSources) { into("com/zeekoltd/breakthethrones") }
+            into(outputDirectory.get().asFile)
+        }
+    }
+}
+
+
 
 val bttOfflinePreview = providers.gradleProperty("bttOfflinePreview").orNull == "true"
 val bttStagePreview = providers.gradleProperty("bttStagePreview").orNull == "true"
@@ -104,9 +144,10 @@ android {
 
     // Shared canonical city/chamber sources are compiled into the real Release as well.
     // No debug assets, emulator policy or debug manifest is merged into production.
-    sourceSets.getByName("release").java.setSrcDirs(listOf("src/debug/java"))
     sourceSets.getByName("release").res.srcDir("src/stage/res")
     if (bttStageRelease) {
+        // Historical isolated Stage path (not used by original production).
+        sourceSets.getByName("release").java.setSrcDirs(listOf("src/debug/java"))
         sourceSets.getByName("release").manifest.srcFile("src/stage/AndroidManifest.xml")
     } else {
         sourceSets.getByName("release").manifest.srcFile("src/live/AndroidManifest.xml")
@@ -162,6 +203,22 @@ android {
     buildFeatures {
         viewBinding = true
         buildConfig = true
+    }
+}
+
+// AGP 9 built-in Kotlin must use the Kotlin variant source API, not java.setSrcDirs.
+// Do not include the debug source directory: only six explicitly selected UI/policy files.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        if (!bttStageRelease) {
+            val selected = listOf("SharedAllianceActivity.kt", "SharedSectorMap.kt", "CorpsCommandSnapshot.kt",
+                "MilitaryReportSnapshot.kt", "RecoveryPresentation.kt", "PendingOperationPolicy.kt")
+            val prepare = tasks.register<PrepareLiveChamberSources>("prepareLiveChamberSources") {
+                chamberSources.from(selected.map { file("src/debug/java/com/zeekoltd/breakthethrones/$it") })
+                outputDirectory.set(layout.buildDirectory.dir("generated/bttLiveChamber"))
+            }
+            variant.sources.kotlin!!.addGeneratedSourceDirectory(prepare, PrepareLiveChamberSources::outputDirectory)
+        }
     }
 }
 
