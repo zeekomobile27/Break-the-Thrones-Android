@@ -58,7 +58,7 @@ class LiveEntryActivity : AppCompatActivity() {
             enable(false)
             status.text=tr("جارٍ التحقق من الخادم…","Verifying server access…")
             worker.execute {
-                val result=runCatching { LiveCallableTransport(applicationContext).open() }
+                val result=runCatching { LiveCallableTransport(applicationContext).apply { open(); call("getLiveProfile", org.json.JSONObject()) } }
                 runOnUiThread {
                     if(isFinishing||isDestroyed)return@runOnUiThread
                     enable(true)
@@ -78,6 +78,7 @@ class LiveEntryActivity : AppCompatActivity() {
         enter.setOnClickListener {
             if(busy)return@setOnClickListener
             enable(false)
+            LiveSession.invalidate()
             GoogleSignInFlow.signIn(this){ error ->
                 runOnUiThread {
                     if(isFinishing||isDestroyed)return@runOnUiThread
@@ -89,6 +90,7 @@ class LiveEntryActivity : AppCompatActivity() {
         resume.setOnClickListener { connect() }
         change.setOnClickListener {
             if(!busy){
+                LiveSession.invalidate()
                 runCatching { LiveSession.auth(this).signOut() }
                 status.text=tr("تم إنهاء الجلسة. اختر حسابًا آخر.","Session signed out. Choose another account.")
             }
@@ -100,6 +102,7 @@ class LiveEntryActivity : AppCompatActivity() {
     companion object {
         fun signOutAndExit(activity:AppCompatActivity){
             OperationReminderManager.invalidate(activity)
+            LiveSession.invalidate()
             runCatching { LiveSession.auth(activity).signOut() }
             activity.startActivity(Intent(activity,LiveEntryActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
             activity.finish()

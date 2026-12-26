@@ -1,6 +1,7 @@
 package com.zeekoltd.breakthethrones
 
 import android.content.Context
+import android.os.SystemClock
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -15,6 +16,16 @@ import org.json.JSONObject
 
 /** The original app authenticates only against its registered default Firebase project. */
 object LiveSession {
+    // No credentials or gameplay state are cached; only the successful protocol check.
+    private var checkedUser: FirebaseUser? = null
+    private var checkedAt = -1L
+    @Synchronized internal fun contractValid(user: FirebaseUser): Boolean =
+        checkedUser === user && LiveReadPolicy.fresh(checkedAt, SystemClock.elapsedRealtime(), 120_000L)
+    @Synchronized internal fun confirmContract(user: FirebaseUser) {
+        checkedUser = user; checkedAt = SystemClock.elapsedRealtime()
+    }
+    @Synchronized fun invalidate() { checkedUser = null; checkedAt = -1L }
+
     fun auth(context: Context): FirebaseAuth {
         check(BuildConfig.BTT_LIVE_SERVER && !BuildConfig.BTT_STAGE_PREVIEW && !BuildConfig.BTT_OFFLINE_PREVIEW)
         check(context.packageName == "com.zeekoltd.breakthethrones")
@@ -50,13 +61,16 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
         return "live_" + bytes.take(16).joinToString("") { "%02x".format(it.toInt() and 255) }
     }
     override fun open() {
-        val c = post("getSessionContract", JSONObject(), true)
+        verifyIdentity()
+        if (LiveSession.contractValid(user)) { opened = true; return }
+        val c = request("getSessionContract", JSONObject())
         if (c.optString("environment") != "LIVE" || c.optString("project") != project || c.optString("region") != "europe-west1" ||
             c.optString("uid") != uid || c.optInt("protocolVersion") != 1 || c.optInt("operationJournalVersion") != 1 ||
             c.optString("ruleset") != "gdd-0.2-strategy-demo")
             throw IOException("LIVE_CONTRACT_MISMATCH")
+        verifyIdentity()
+        LiveSession.confirmContract(user)
         opened = true
-        try { call("getLiveProfile", JSONObject()) } catch (e: Exception) { opened = false; throw e }
     }
     override fun call(name: String, data: JSONObject): JSONObject {
         check(opened)
@@ -64,7 +78,10 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
     }
     private fun request(name: String, data: JSONObject): JSONObject {
         require(name.matches(Regex("[A-Za-z][A-Za-z0-9]{1,60}")))
-        return retryLiveAuthentication { refresh -> post(name, data, refresh) }
+        return retryLiveAuthentication { refresh ->
+            if (refresh) LiveSession.invalidate()
+            post(name, data, refresh)
+        }
     }
     private fun post(name: String, data: JSONObject, refresh: Boolean): JSONObject {
         verifyIdentity()
@@ -74,6 +91,7 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
         val body = JSONObject().put("data", data).toString().toByteArray(Charsets.UTF_8)
         if (body.size > 32_768) throw IOException("LIVE_REQUEST_TOO_LARGE")
         val c = URL("https://europe-west1-break-the-thrones.cloudfunctions.net/$name").openConnection() as HttpsURLConnection
+        var consumed = false
         try {
             c.instanceFollowRedirects = false
             c.connectTimeout = 10000
@@ -97,6 +115,7 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
                 }
                 out.toByteArray()
             }
+            consumed = true
             verifyIdentity()
             val response = try { JSONObject(String(bytes, Charsets.UTF_8)) }
             catch (e: org.json.JSONException) {
@@ -109,6 +128,10 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
             if (code == 401) throw StrategyApiError("UNAUTHENTICATED", "LIVE_HTTP_401")
             if (code !in 200..299) throw IOException("LIVE_HTTP_$code")
             return response.getJSONObject("result")
-        } finally { c.disconnect() }
+        } finally {
+            // A fully consumed response returns its socket to the HTTPS pool.
+            // Broken/partial responses are never reused.
+            if (!consumed) c.disconnect()
+        }
     }
 }

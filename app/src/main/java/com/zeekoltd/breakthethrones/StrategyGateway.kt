@@ -14,6 +14,7 @@ interface StrategyGateway {
     fun openProfile(): String
     fun snapshot(): StrategySnapshot?
     fun sync(): StrategySnapshot
+    fun syncAfterAcceptedMutation(): StrategySnapshot = sync()
     fun catalog(): JSONObject
     fun preview(action: JSONObject): JSONObject
     fun execute(action: JSONObject): JSONObject

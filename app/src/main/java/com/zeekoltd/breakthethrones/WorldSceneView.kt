@@ -378,6 +378,21 @@ internal open class WorldSceneView(
     fun setLandmarks(items:List<WorldLandmark>,onClick:(String)->Unit){landmarks=items;landmarkClick=onClick;invalidateGeometry()}
     private fun resourceVisible(resource:String)=filter==null||filter==resource
     private fun landmarksVisible()=filter==null||filter=="landmarks"
+    private var sectorSwipe: ((SectorDestination) -> Unit)? = null
+    private var excessX = 0f
+    private var excessY = 0f
+    internal fun onSectorSwipe(listener: (SectorDestination) -> Unit) { sectorSwipe = listener }
+    private fun dragCamera(dx: Float, dy: Float) {
+        val projection = projection()
+        val next = projection.pan(dx,dy,bounds)
+        if (sectorSwipe != null && !hadMultiple) {
+            val extraX = -dx - (next.x - pose.x) * projection.factor
+            val extraY = -dy - (next.y - pose.y) * projection.verticalFactor
+            excessX = if (kotlin.math.abs(extraX) < .01f || excessX * extraX < 0) extraX else excessX + extraX
+            excessY = if (kotlin.math.abs(extraY) < .01f || excessY * extraY < 0) extraY else excessY + extraY
+        }
+        updatePose(next)
+    }
     private var onCameraChanged:((WorldCameraPose,String?)->Unit)?=null
     internal fun restoreCamera(saved:WorldCameraPose?,savedFilter:String?,listener:(WorldCameraPose,String?)->Unit){
         if(saved!=null&&saved.x.isFinite()&&saved.y.isFinite()&&saved.zoom.isFinite())pose=bounds.clamp(saved)
@@ -605,7 +620,7 @@ internal open class WorldSceneView(
             val projected=projection();val a=projected.screen(sector.minX-.5f,sector.minY-.5f);val b=projected.screen(sector.maxX+.5f,sector.maxY+.5f)
             val left=a.x.coerceIn(0f,width.toFloat());val right=b.x.coerceIn(0f,width.toFloat())
             val top=a.y.coerceIn(0f,height.toFloat());val bottom=b.y.coerceIn(0f,height.toFloat())
-            p.color=0xD82B2018.toInt()
+            p.color=if(sectorSwipe!=null)0x55362A1B.toInt() else 0xD82B2018.toInt()
             canvas.drawRect(0f,0f,width.toFloat(),top,p);canvas.drawRect(0f,bottom,width.toFloat(),height.toFloat(),p)
             canvas.drawRect(0f,top,left,bottom,p);canvas.drawRect(right,top,width.toFloat(),bottom,p)
             p.color=0xFFDCB57C.toInt();p.style=Paint.Style.STROKE;p.strokeWidth=density
@@ -707,16 +722,22 @@ internal open class WorldSceneView(
         }
     }).apply{isQuickScaleEnabled=false}
     override fun onTouchEvent(event:MotionEvent):Boolean{
-        if(event.actionMasked==MotionEvent.ACTION_DOWN){tracker?.recycle();tracker=VelocityTracker.obtain();hadMultiple=false;glide=null}
+        if(event.actionMasked==MotionEvent.ACTION_DOWN){tracker?.recycle();tracker=VelocityTracker.obtain();hadMultiple=false;glide=null;excessX=0f;excessY=0f}
         tracker?.addMovement(event)
         scale.onTouchEvent(event)
         when(event.actionMasked){
             MotionEvent.ACTION_DOWN->{parent?.requestDisallowInterceptTouchEvent(true);activePointer=event.getPointerId(0);lastX=event.x;lastY=event.y;downX=event.x;downY=event.y;moved=false}
             MotionEvent.ACTION_POINTER_DOWN->{moved=true;hadMultiple=true;stopFollow()}
-            MotionEvent.ACTION_MOVE->{val i=event.findPointerIndex(activePointer);if(i>=0){val x=event.getX(i);val y=event.getY(i);if(hypot(x-downX,y-downY)>slop)moved=true;if(moved&&!scale.isInProgress&&event.pointerCount==1){stopFollow();updatePose(projection().pan(x-lastX,y-lastY,bounds))};lastX=x;lastY=y}}
+            MotionEvent.ACTION_MOVE->{val i=event.findPointerIndex(activePointer);if(i>=0){val x=event.getX(i);val y=event.getY(i);if(hypot(x-downX,y-downY)>slop)moved=true;if(moved&&!scale.isInProgress&&event.pointerCount==1){stopFollow();dragCamera(x-lastX,y-lastY)};lastX=x;lastY=y}}
             MotionEvent.ACTION_POINTER_UP->{moved=true;val i=if(event.actionIndex==0)1 else 0;if(i<event.pointerCount){activePointer=event.getPointerId(i);lastX=event.getX(i);lastY=event.getY(i)}}
             MotionEvent.ACTION_UP->{
                 parent?.requestDisallowInterceptTouchEvent(false);activePointer=-1
+                val destination = if (moved && !hadMultiple && sectorSwipe != null) WorldSectorNavigation.next(bounds,pose,excessX,excessY,48f*density) else null
+                if (destination != null) {
+                    tracker?.recycle(); tracker=null; glide=null
+                    sectorSwipe?.invoke(destination)
+                    return true
+                }
                 if(moved&&!hadMultiple&&ambientEnabled){tracker?.computeCurrentVelocity(1000);glide=tracker?.let{cameraGlide(projection(),it.xVelocity,it.yVelocity,SystemClock.elapsedRealtime())};if(glide!=null)invalidate()}
                 tracker?.recycle();tracker=null
                 if(!moved){

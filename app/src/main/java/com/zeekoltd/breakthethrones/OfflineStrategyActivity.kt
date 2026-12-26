@@ -71,6 +71,52 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private data class CityRefresh(val snapshot: StrategySnapshot, val mailAttempted: Boolean, val mail: CityMailDigest?, val account: JSONObject? = null)
     private var liveProfile: JSONObject? = null
     private var profileDirty = true
+    private var profileScreenOpen = false
+    private var liveDetailsRunning = false
+    private val liveDetailsWorker = Executors.newSingleThreadExecutor()
+    private var liveDetailsTransport: LiveCallableTransport? = null // read-only worker
+    private var lastProfileAttempt = -1L
+    // Optional reads never hold the city loading gate or change economic state.
+    private fun loadLiveDetails() {
+        if (!BuildConfig.BTT_LIVE_SERVER || !foreground || profileScreenOpen || busy || stale || cityRequestPending || liveDetailsRunning || isFinishing || isDestroyed) return
+        val confirmed = snapshot ?: return
+        val elapsed = SystemClock.elapsedRealtime()
+        val account = profileDirty && !LiveReadPolicy.fresh(lastProfileAttempt, elapsed, 30_000L)
+        val mail = !account && !LiveReadPolicy.fresh(lastMailAttempt,elapsed,60_000L)
+        if (!account && !mail) return
+        liveDetailsRunning = true
+        if (account) lastProfileAttempt = elapsed else lastMailAttempt = elapsed
+        liveDetailsWorker.execute {
+            val result = runCatching {
+                // These two independently authenticated, read-only views never take
+                // the mutation journal's lock or delay the player's command queue.
+                val transport=liveDetailsTransport ?: LiveCallableTransport(applicationContext).also{ it.open();liveDetailsTransport=it }
+                if (account) transport.call("getLiveProfile",JSONObject()).getJSONObject("profile")
+                else transport.call("getRoyalDispatches",JSONObject().put("summary",true))
+            }
+            handler.post {
+                liveDetailsRunning = false
+                if (!isFinishing && !isDestroyed && foreground && !profileScreenOpen && !stale && !cityRequestPending && snapshot?.revision == confirmed.revision && mailRealm(snapshot ?: confirmed) == mailRealm(confirmed)) {
+                    result.getOrNull()?.let { raw ->
+                        if (account) {
+                            liveProfile = raw; profileDirty = false
+                            LiveProfileArt.bind(findViewById<ImageView>(R.id.imgMainPlayerAvatar), raw)
+                            val realm=mailRealm(confirmed).orEmpty().substringAfterLast('-')
+                            findViewById<TextView>(R.id.strategyBanner).apply {
+                                text=tr("المملكة $realm","Kingdom $realm")+" • "+raw.optString("displayName")+" • "+tr("العمليات","Operations")+" "+(cityAgenda?.rows?.size ?: 0)
+                                SceneViewportController.fitText(this)
+                            }
+                        } else {
+                            cityMailDigest = runCatching {
+                                CityMailDigest.parse(raw.keys().asSequence().associateWith { raw.get(it) }, requireNotNull(mailRealm(confirmed)), confirmed.revision, confirmed.serverMs, SystemClock.elapsedRealtime())
+                            }.getOrNull()
+                            renderMailIndicator()
+                        }
+                    }
+                }
+            }
+        }
+    }
     private fun mailRealm(s: StrategySnapshot): String? =
         s.state.optJSONObject("kingdom")?.optString("id")?.takeIf { it.isNotEmpty() }
             ?: s.state.optJSONObject("home")?.optString("realm")?.takeIf { it.isNotEmpty() }
@@ -216,7 +262,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 )
                 if(BuildConfig.BTT_LIVE_SERVER){
                     items.add(tr("الملف الشخصي","Player profile") to {
-                        profileDirty=true
+                        profileDirty=true;profileScreenOpen=true
                         startActivity(android.content.Intent(this,LiveProfileActivity::class.java))
                     })
                     items.add(tr("تسجيل الخروج","Sign out") to {LiveEntryActivity.signOutAndExit(this)})
@@ -286,7 +332,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     override fun onResume() {
         super.onResume();foreground=true
-        if(BuildConfig.BTT_LIVE_SERVER&&profileDirty)resumeSync=true
+        if(BuildConfig.BTT_LIVE_SERVER){
+            if(profileScreenOpen){profileScreenOpen=false;profileDirty=true}
+            if(profileDirty)lastProfileAttempt=-1L
+        }
         if (!OperationReminderManager.current(this, reminderSession)) {
             reminderSession = OperationReminderManager.activate(this)
             resumeSync = true
@@ -306,6 +355,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             if (cityRoute != null) worker.execute { client.close() } else client.close()
         }
         worker.shutdown()
+        liveDetailsWorker.shutdownNow()
         super.onDestroy()
     }
 
@@ -459,7 +509,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     work({client.sync()}){updated->accept(updated)}
                 }
             }
-            if (foreground) handler.postDelayed(this, 1000L)
+            if (foreground) {
+                loadLiveDetails()
+                handler.postDelayed(this, 1000L)
+            }
         }
     }
     private fun status() {
@@ -469,7 +522,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             SceneViewportController.fitText(this)
         }
         findViewById<TextView>(R.id.tvMainTotalPower).text = when {
-            busy -> tr("تحديث…", "Updating…")
+            busy && snapshot == null -> tr("تحديث…", "Updating…")
             cityRequestPending -> tr("طلب محفوظ ينتظر التحقق", "Saved request pending")
             stale -> if (cityRoute != null) tr("حدّث اتصال المدينة", "Refresh city session") else tr("تعذر تحميل المعاينة", "Preview unavailable")
             else -> snapshot?.derived?.optLong("power")?.toString() ?: "—"
@@ -603,6 +656,18 @@ class OfflineStrategyActivity : AppCompatActivity() {
         if (activeDialog?.isShowing == true) return
         activeDialog = null
         if(cityRoute!=null && !busy)lastAgendaSync=SystemClock.elapsedRealtime()
+        if (BuildConfig.BTT_LIVE_SERVER) {
+            work({
+                if (!opened) { client.openProfile(); opened = true }
+                if (client.hasPending()) { client.retryPending(); client.syncAfterAcceptedMutation() }
+                else client.sync()
+            }) { confirmed ->
+                accept(confirmed)
+                after?.invoke()
+                handler.postDelayed({loadLiveDetails()}, 500L)
+            }
+            return
+        }
         work({
             if (!opened) { client.openProfile(); opened = true }
             if (shopPrices == null || commerceCatalog == null) {
@@ -698,7 +763,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val list = snapshot?.state?.getJSONArray("jobs") ?: return emptyList()
         return (0 until list.length()).map { list.getJSONObject(it) }
     }
-    private fun jobFor(p: Plot): JSONObject? = jobs().firstOrNull { j ->
+    private fun jobFor(p: Plot, currentJobs: List<JSONObject> = jobs()): JSONObject? = currentJobs.firstOrNull { j ->
         val kind = j.getString("kind"); val target = j.getString("target")
         (kind in setOf("BUILD", "HAZM") && target == p.key) || (kind in setOf("HEAL","HEAL_GROUP") && p.key == "HOSPITAL") ||
             (kind in setOf("TRAIN", "PROMOTE") && ((p.key == "BARRACKS_1" && target.startsWith("INFANTRY:")) || (p.key == "ARCHERY_RANGE" && target.startsWith("ARCHER:")) || (p.key == "BARRACKS_2" && target.startsWith("CAVALRY:"))))
@@ -708,8 +773,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val s = snapshot ?: return
         val vip = s.state.getJSONObject("vip")
         findViewById<TextView>(R.id.tvVipTimerUI).text = timer(s.remainingMs(vip.getLong("activeUntilMs")))
+        val currentJobs = jobs()
         for (p in plots) {
-            val v = findViewById<View>(p.slot); val job = jobFor(p)
+            val v = findViewById<View>(p.slot); val job = jobFor(p, currentJobs)
             val panel = v.findViewById<View>(R.id.layoutUpgradeProgress)
             panel.visibility = if (job == null) View.GONE else View.VISIBLE
             if (job != null) {
@@ -2921,7 +2987,16 @@ class OfflineStrategyActivity : AppCompatActivity() {
         return parts.joinToString("\n")
     }
     private fun showShopHub() = showStoreCategory(0)
+    private fun loadLiveCatalog(then: () -> Unit) {
+        if (shopPrices != null && commerceCatalog != null) { then(); return }
+        work({client.catalog()}) { catalog ->
+            shopPrices = catalog.getJSONObject("goldShop")
+            commerceCatalog = catalog.getJSONObject("commerce")
+            then()
+        }
+    }
     private fun showStoreCategory(selected:Int) {
+        if (BuildConfig.BTT_LIVE_SERVER && commerceCatalog == null) { loadLiveCatalog { showStoreCategory(selected) }; return }
         val data=commerceCatalog ?: return
         val cats=listOf("resources","speedups","royal","heroes","materials","skins","packs")
         val g=selected.coerceIn(0,cats.lastIndex)
@@ -2929,7 +3004,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val list=(0 until products.length()).mapNotNull {products.optJSONObject(it)}.filter {it.optString("category")==cats[g]}
         val container=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
         val balance=requireNotNull(snapshot).state.getJSONObject("resources")
-        val banner=storeLabel(tr("كتالوج معاينة • الدفع غير مفعّل","Catalog preview • Payments disabled"),12f,true)
+        val banner=storeLabel(if(BuildConfig.BTT_LIVE_SERVER)tr("المشتريات النقدية غير متاحة حاليًا","Cash purchases currently unavailable")else tr("كتالوج معاينة • الدفع غير مفعّل","Catalog preview • Payments disabled"),12f,true)
         container.addView(banner,LinearLayout.LayoutParams(-1,-2))
         container.addView(storeLabel("${resourceName("gold")}: ${balance.optLong("gold")}   |   ${resourceName("wheat")}: ${balance.optLong("wheat")}   |   ${resourceName("iron")}: ${balance.optLong("iron")}",11f),LinearLayout.LayoutParams(-1,-2))
         var line:LinearLayout?=null
@@ -2963,7 +3038,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
         if(p.optString("skin").isNotBlank())actions.add(tr("عرض الزينة وشراء بذهب اللعبة","View skin & buy with gold") to {showSkins()})
         actions.add(tr("العودة إلى المتجر","Back to shop") to {showStoreCategory(category)})
-        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};panel.addView(ImageView(this).apply{setImageResource(storeProductIcon(p));scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(-1,dp(122)));panel.addView(storeLabel(tr("محتويات المنتج","Product contents"),15f,true),LinearLayout.LayoutParams(-1,-2));panel.addView(rewardPanel(p),LinearLayout.LayoutParams(-1,-2));if(p.optString("skin").isNotBlank())panel.addView(storeLabel(tr("زينة قلعة واحدة","One castle skin")),LinearLayout.LayoutParams(-1,-2));panel.addView(storeLabel(tr("السعر المقترح: ","Draft price: ")+draftPrice(p),18f,true),LinearLayout.LayoutParams(-1,-2));panel.addView(storeLabel(tr("الدفع غير مفعّل في المعاينة","Payments disabled in preview")),LinearLayout.LayoutParams(-1,-2))
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};panel.addView(ImageView(this).apply{setImageResource(storeProductIcon(p));scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(-1,dp(122)));panel.addView(storeLabel(tr("محتويات المنتج","Product contents"),15f,true),LinearLayout.LayoutParams(-1,-2));panel.addView(rewardPanel(p),LinearLayout.LayoutParams(-1,-2));if(p.optString("skin").isNotBlank())panel.addView(storeLabel(tr("زينة قلعة واحدة","One castle skin")),LinearLayout.LayoutParams(-1,-2));panel.addView(storeLabel(tr("السعر المقترح: ","Draft price: ")+draftPrice(p),18f,true),LinearLayout.LayoutParams(-1,-2));panel.addView(storeLabel(if(BuildConfig.BTT_LIVE_SERVER)tr("الدفع النقدي غير متاح حاليًا","Cash payment currently unavailable")else tr("الدفع غير مفعّل في المعاينة","Payments disabled in preview")),LinearLayout.LayoutParams(-1,-2))
         royalChoices(storeProductName(p),actions,customContent=panel,backTo={showStoreCategory(category)})
     }
     private fun showResourceAdCatalog() {
@@ -2972,6 +3047,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(tr("مكافآت الموارد","Resource rewards"),rows,detail=tr("الإعلانات المقترحة تمنح الموارد فقط عند التحقق الفعلي لاحقًا؛ لا تمنح VIP أو أدوات أو زينات.","Proposed ads reward resources only after verification; no VIP, tools or skins."),rowIcons=listOf(R.drawable.btt_art_supply_wheat,R.drawable.btt_art_supply_iron,R.drawable.btt_art_supply_gold),backTo={showStoreCategory(0)})
     }
     private fun showGoldShop(group:Int=-1) {
+        if (BuildConfig.BTT_LIVE_SERVER && shopPrices == null) { loadLiveCatalog { showGoldShop(group) }; return }
         val prices=shopPrices ?: return
         val keys=prices.keys().asSequence().sorted().filter { group<0||itemGroup(it)==group }.toList()
         val rows=keys.map { k->"${itemName(k)}\n${prices.getLong(k)} ${tr("ذهب","gold")}" to { quote(action("BUY_ITEM","item" to k,"amount" to 1),itemName(k)) } }+listOf(tr("العودة للمتجر","Back to shop") to { showShopHub() })
