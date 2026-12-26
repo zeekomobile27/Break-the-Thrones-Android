@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application android:usesCleartextTraffic="false">
+        <activity android:name=".LiveEntryActivity" android:exported="false" android:screenOrientation="portrait" android:theme="@style/Theme.BreakTheThrones.Fullscreen" />
+        <activity android:name=".LiveProfileActivity" android:exported="false" android:screenOrientation="portrait" android:theme="@style/Theme.BreakTheThrones.Fullscreen" />
+        <activity android:name=".SharedAllianceActivity" android:exported="false" android:screenOrientation="portrait" android:theme="@style/Theme.BreakTheThrones.Fullscreen" />
+        <!-- Old local simulation screens are retained in source for reference only and are not reachable in production. -->
+        <activity android:name=".MainActivity" tools:node="remove" />
+        <activity android:name=".ArenaActivity" tools:node="remove" />
+        <activity android:name=".BattlefieldActivity" tools:node="remove" />
+        <activity android:name=".PalaceActivity" tools:node="remove" />
+        <receiver android:name=".NotificationReceiver" tools:node="remove" />
+    </application>
+</manifest>
