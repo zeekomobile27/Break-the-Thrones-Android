@@ -14,7 +14,7 @@ async function emulatorUser() {
 
 test('functions emulator rejects unsigned client competitive claims', async () => {
   const project = process.env.GCLOUD_PROJECT || 'demo-break-thrones';
-  const response = await fetch(`http://127.0.0.1:5001/${project}/us-central1/submitCompetitiveResult`, {
+  const response = await fetch(`http://127.0.0.1:5001/${project}/europe-west1/submitCompetitiveResult`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ data: { requestId: 'request_1234567890', matchId: 'match_12345678', result: { winner: 'client' } } })
   });
@@ -32,7 +32,7 @@ test('trusted operation is atomically applied once by the functions emulator', a
   const operationRef = db.doc(`trustedOperations/${user.localId}/pending/${operationId}`);
   await playerRef.set({ schemaVersion: 1, revision: 1, resources: { gold: 10, iron: 20, wheat: 30 } });
   await operationRef.set({ status: 'verified', trust: 'server_verified', reward: { gold: 7, iron: 2 } });
-  const endpoint = `http://127.0.0.1:5001/${project}/us-central1/claimVerifiedOperation`;
+  const endpoint = `http://127.0.0.1:5001/${project}/europe-west1/claimVerifiedOperation`;
   const invoke = () => fetch(endpoint, {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${user.idToken}` },
     body: JSON.stringify({ data: { operationId, reward: { gold: 999999 } } })
