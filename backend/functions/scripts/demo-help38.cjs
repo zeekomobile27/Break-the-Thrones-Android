@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),{randomUUID,randomBytes}=require('node:crypto');
 const project='demo-break-the-thrones';
 async function post(url,body,token){const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json',...(token?{authorization:`Bearer ${token}`}:{})},body:JSON.stringify(body)});const d=await r.json();if(!r.ok||d.error){const e=Error(JSON.stringify(d));e.status=d.error?.status;throw e;}return d;}
-async function account(){const a=await post('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key',{returnSecureToken:true});return {token:a.idToken,call:async(name,data={})=>(await post(`http://127.0.0.1:5001/${project}/us-central1/${name}`,{data},a.idToken)).result};}
+async function account(){const a=await post('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key',{returnSecureToken:true});return {token:a.idToken,call:async(name,data={})=>(await post(`http://127.0.0.1:5001/${project}/europe-west1/${name}`,{data},a.idToken)).result};}
 (async()=>{
  const [a,b,c]=await Promise.all([account(),account(),account()]);const [as]=await Promise.all([a,b,c].map(x=>x.call('syncState')));
  const tag='H'+randomBytes(3).toString('hex').toUpperCase(),cmd=(x,type,revision,mode=null)=>x.call('allianceAction',{operationId:randomUUID(),command:{type,tag,revision,target:null,mode}});

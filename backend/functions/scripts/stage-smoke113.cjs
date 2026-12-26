@@ -14,7 +14,7 @@ const key=client[0].api_key[0].current_key;
 const tokens=['A','B'].map(slot=>process.env['BTT_STAGE_TOKEN_'+slot]);
 if(tokens.some(t=>!t)||tokens[0]===tokens[1])throw Error('STAGE_TWO_DISTINCT_TOKENS_REQUIRED');
 async function call(token,name,data={}){
- const res=await fetch('https://us-central1-'+project+'.cloudfunctions.net/'+name,{method:'POST',redirect:'error',
+ const res=await fetch('https://europe-west1-'+project+'.cloudfunctions.net/'+name,{method:'POST',redirect:'error',
   headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
   body:JSON.stringify({data}),signal:AbortSignal.timeout(60000)});
  const json=await res.json();if(!res.ok||json.error){const e=Error('STAGE_CALL_'+name);e.status=json.error?.status;throw e;}

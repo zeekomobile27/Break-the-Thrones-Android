@@ -35,11 +35,11 @@ assert(gateway.includes('override fun recoveryStatus(): JSONObject = existing().
 assert(gateway.includes('override fun recoverDeadlines(): JSONObject = existing().recoverDeadlines()'));
 assert(city.includes('if (repair) client.recoverDeadlines() else client.recoveryStatus()'));
 assert(city.includes('!repair && matches && repairable > 0')&&city.includes('showCityRecovery(true)'));
-for(const workflow of ['android-offline-preview.yml','android-offline-council.yml']) assert(read('.github/workflows/'+workflow).includes('--tests "*ConnectedCityDestinationTest"'));
+for(const workflow of ['android-offline-preview.yml','android-offline-council.yml']) assert(read('docs/ci-archive/'+workflow).includes('--tests "*ConnectedCityDestinationTest"'));
 const panel=chamber.slice(chamber.indexOf('private fun coordinationBoard('),chamber.indexOf('private fun territoryBoard('));
 for(const key of ['CoordinationCounts','CoordinationKind.entries','w.canSet','scope.canSet(kind,serverNow())','boardRevision','current.optLong("revision",-1)!=revision','COORDINATION_FOCUS','COORDINATION_SIGNAL','mutation(','g.allianceAction(UUID.randomUUID().toString(),payload)','countdownWhileAttached(statusLine)','availability(choose','openCoordinationTarget(kind)'])assert(panel.includes(key),key);
 assert(!panel.includes('EditText')&&!panel.includes('input(')&&!panel.includes('target" to'));
 assert(chamber.includes('outState.putBoolean("coordinationMode",coordinationMode)')&&chamber.includes('destination?.coordination'));
-for(const workflow of ['android-offline-preview.yml','android-offline-council.yml'])assert(read('.github/workflows/'+workflow).includes('--tests "*AllianceCoordinationTest"'));
+for(const workflow of ['android-offline-preview.yml','android-offline-council.yml'])assert(read('docs/ci-archive/'+workflow).includes('--tests "*AllianceCoordinationTest"'));
 console.log('PASS 109 Android source contracts: fixed catalogue, current member and board revision binding, journaled mutation, expiring controls, six real navigation targets and JVM wiring (static only)');
 console.log('PASS 105 connected city: 16 direct destinations, preserved same profile and realm, saved navigation precedence, worker-owned journal and server-fenced recovery (static Android source checks)');

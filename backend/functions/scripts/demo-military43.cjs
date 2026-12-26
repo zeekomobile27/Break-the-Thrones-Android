@@ -1,7 +1,7 @@
 // Firebase emulator only. Uses anonymous isolated profiles and legal game actions.
 const assert=require('node:assert/strict'),{randomUUID}=require('node:crypto');
 async function post(url,body,token){const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},body:JSON.stringify(body)}),d=await r.json();if(!r.ok||d.error){const e=Error(JSON.stringify(d));e.status=d.error?.status;throw e;}return d;}
-async function account(){const d=await post('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key',{returnSecureToken:true});return async(name,data={})=>(await post('http://127.0.0.1:5001/demo-break-the-thrones/us-central1/'+name,{data},d.idToken)).result;}
+async function account(){const d=await post('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key',{returnSecureToken:true});return async(name,data={})=>(await post('http://127.0.0.1:5001/demo-break-the-thrones/europe-west1/'+name,{data},d.idToken)).result;}
 (async()=>{
  const [a,b]=await Promise.all([account(),account()]);let s=await a('syncState');await b('syncState');
  const act=async action=>{s=await a('gameAction',{operationId:randomUUID(),expectedRevision:s.state.revision,action});return s;};

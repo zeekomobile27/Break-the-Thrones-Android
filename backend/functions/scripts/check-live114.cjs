@@ -19,32 +19,45 @@ const file=path.resolve(__dirname,'../lib/index.mock.cjs'),m=new Module(file,mod
 const api=m.exports;Object.assign(process.env,{FUNCTIONS_EMULATOR:'true',FIRESTORE_EMULATOR_HOST:'127.0.0.1:8080',FIREBASE_AUTH_EMULATOR_HOST:'127.0.0.1:9099',GCLOUD_PROJECT:'demo-break-the-thrones'});const originalNow=Date.now;Date.now=()=>clock;
 const A=require('../lib/stageAccess');
 const project='break-the-thrones',u='LivePlayerA',v='LivePlayerB';
-const liveEnv={BTT_LIVE_ENABLED:'true',BTT_LIVE_PROJECT:project,GCLOUD_PROJECT:project,BTT_LIVE_UIDS:JSON.stringify([u,v]),FIREBASE_CONFIG:JSON.stringify({projectId:project})};
-const auth=(uid=u,patch={})=>({uid,token:{aud:project,iss:'https://securetoken.google.com/'+project,sub:uid,email_verified:true,bttLive:true,firebase:{sign_in_provider:'google.com'},name:'Ruler '+uid,auth_time:Math.floor(clock/1000),...patch}});
+const liveEnv={BTT_LIVE_ENABLED:'true',BTT_LIVE_PROJECT:project,GCLOUD_PROJECT:project,FIREBASE_CONFIG:JSON.stringify({projectId:project})};
+const auth=(uid=u,patch={})=>({uid,token:{aud:project,iss:'https://securetoken.google.com/'+project,sub:uid,email_verified:true,firebase:{sign_in_provider:'google.com'},name:'Ruler '+uid,auth_time:Math.floor(clock/1000),...patch}});
 const invoke=(name,identity=auth(),data={})=>Promise.resolve().then(()=>api[name]({auth:identity,data}));
 const err=reason=>e=>e.message===reason;
 function env(values){for(const k of Object.keys(process.env))if(k.startsWith('BTT_STAGE_')||k.startsWith('BTT_LIVE_')||k.endsWith('EMULATOR_HOST')||['FIREBASE_CONFIG','GCLOUD_PROJECT','GOOGLE_CLOUD_PROJECT','FUNCTIONS_EMULATOR'].includes(k))delete process.env[k];Object.assign(process.env,values);}
 (async()=>{
  env({});await assert.rejects(invoke('getSessionContract'),err('DEMO_ONLY'));
- for(const patch of [{GCLOUD_PROJECT:'other'},{GOOGLE_CLOUD_PROJECT:'other'},{FIREBASE_CONFIG:'bad'},{FUNCTIONS_EMULATOR:'true'},{FIRESTORE_EMULATOR_HOST:'local'},{BTT_STAGE_ENABLED:'true'},{BTT_LIVE_UIDS:'[]'},{BTT_LIVE_UIDS:'["a","a"]'}]){
+ for(const patch of [{GCLOUD_PROJECT:'other'},{GOOGLE_CLOUD_PROJECT:'other'},{FIREBASE_CONFIG:'bad'},{FUNCTIONS_EMULATOR:'true'},{FIRESTORE_EMULATOR_HOST:'local'},{BTT_STAGE_ENABLED:'true'}]){
   env({...liveEnv,...patch});assert.equal(A.access(process.env).mode,'CLOSED');await assert.rejects(invoke('syncState'),err('DEMO_ONLY'));
  }
  env(liveEnv);
- for(const identity of [auth('Unapproved'),auth(u,{bttLive:false}),auth(u,{email_verified:false}),auth(u,{aud:'other'}),auth(u,{iss:'other'}),auth(u,{sub:v}),auth(u,{firebase:{sign_in_provider:'password'}})])await assert.rejects(invoke('getSessionContract',identity),err('LIVE_FORBIDDEN'));
+ for(const identity of [auth('bad/uid'),auth('practice-abuse'),auth(u,{firebase:{sign_in_provider:'anonymous'}}),auth(u,{email_verified:false}),auth(u,{aud:'other'}),auth(u,{iss:'other'}),auth(u,{sub:v}),auth(u,{firebase:{sign_in_provider:'password'}})])await assert.rejects(invoke('getSessionContract',identity),err('LIVE_FORBIDDEN'));
  assert.equal(docs.size,0);
- assert.equal((await invoke('getSessionContract')).environment,'LIVE');
- await assert.rejects(invoke('syncState'),err('LIVE_PROFILE_REQUIRED'));
+ const contract=await invoke('getSessionContract');assert.equal(contract.environment,'LIVE');assert.equal(contract.region,'europe-west1');
+ // No UID allowlist: independently authenticated accounts beyond the old twenty-account ceiling.
+ for(let i=0;i<25;i++){const identity=auth('GooglePlayer'+i);assert.equal((await invoke('getSessionContract',identity)).uid,identity.uid);const state=await invoke('syncState',identity);assert.equal(state.state.resources.gold,5000);assert(docs.has('livePlayers/'+identity.uid));}
+ assert.equal((await invoke('getSessionContract',auth('PreviouslyUnapproved',{bttLive:false}))).environment,'LIVE');
+ await assert.rejects(invoke('syncState',auth(),{resources:{gold:99999999}}),err('INVALID_FIELDS'));
+ docs.set('users/BlockedLegacy',{ownerUid:'BlockedLegacy',deletionPending:true});
+ await assert.rejects(invoke('syncState',auth('BlockedLegacy')),err('LIVE_ACCOUNT_DISABLED'));
+ assert(!docs.has('liveAccounts/BlockedLegacy')&&!docs.has('livePlayers/BlockedLegacy'));
  docs.set('users/'+u,{ownerUid:u,deletionPending:false});
  docs.set('users/'+u+'/saves/current',{gold:999999999});
  docs.set('demoPlayers/'+u,{gold:888888888});
- const profile=await invoke('getLiveProfile');assert.equal(profile.revision,1);
+ const concurrent=await Promise.all(Array.from({length:6},()=>invoke('syncState')));
+ let a=concurrent[0],b=await invoke('syncState',auth(v));
+ assert(concurrent.every(r=>JSON.stringify(r.state)===JSON.stringify(a.state)));
+ assert.equal((await invoke('getLiveProfile')).revision,1);
  assert.equal((await invoke('getLiveProfile',auth(v))).revision,1);
- let a=await invoke('syncState'),b=await invoke('syncState',auth(v));
+ assert.equal(docs.get('liveAccounts/'+u).ownerUid,u);
+ assert.equal(docs.get('liveAccounts/'+v).ownerUid,v);
  if(!a.state.home)a=await invoke('joinWorld');
  if(!b.state.home)b=await invoke('joinWorld',auth(v));
  assert.equal(a.state.kingdom.id,b.state.kingdom.id);
  assert.deepEqual(a.state.resources,{wheat:10000,iron:10000,gold:5000});
  assert.notDeepEqual(a.state.home,b.state.home);
+ for(const action of [{type:'CLAIM_AD_REWARD',amount:999999},{type:'PURCHASE',productId:'btt_supply_gold',purchaseToken:'fake'},{type:'SET_RESOURCES',gold:99999999}]){
+  await assert.rejects(invoke('gameAction',auth(),{operationId:randomUUID(),expectedRevision:a.state.revision,action}));
+ }
  const priorB=clone(docs.get('livePlayers/'+v)),action={type:'UPGRADE_BUILDING',building:'CASTLE'};
  const q=await invoke('previewGameAction',auth(),{expectedRevision:a.state.revision,action});
  const request={operationId:randomUUID(),expectedRevision:q.revision,action};
@@ -58,14 +71,24 @@ function env(values){for(const k of Object.keys(process.env))if(k.startsWith('BT
  const job=first.state.jobs.find(j=>j.target==='CASTLE');assert(job);
  clock=job.endsAtMs-1;
  assert.equal((await invoke('syncState')).state.buildings.CASTLE,1);
- clock=job.endsAtMs;
+ clock=Math.ceil(job.endsAtMs/60000)*60000;
+ env({...liveEnv,BTT_LIVE_SCHEDULER_ENABLED:'true'});
+ const workerEvent={jobName:'projects/'+project+'/locations/europe-west1/jobs/firebase-schedule-stageMaintenance-europe-west1',scheduleTime:new Date(clock).toISOString()};
+ const worker=await api.internalStageOperations.runStageScheduled(workerEvent);
+ assert.equal(worker.status,'FINISHED');assert.equal(worker.summary.failed,0);
+ assert.equal(docs.get('livePlayers/'+u).buildings.CASTLE,2);
+ env(liveEnv);
  const settled=await invoke('syncState');assert.equal(settled.state.buildings.CASTLE,2);
  assert.equal((await invoke('syncState')).state.completionLog.filter(j=>j.id===job.id).length,1);
  const scheduler=require('../lib/stageScheduler');
  assert.equal(scheduler.schedulerProject(liveEnv),null);
  assert.equal(scheduler.schedulerProject({...liveEnv,BTT_LIVE_SCHEDULER_ENABLED:'true'}),project);
+ assert.equal(scheduler.SCHEDULER_REGION,'europe-west1');
+ const event={jobName:'projects/'+project+'/locations/europe-west1/jobs/firebase-schedule-stageMaintenance-europe-west1',scheduleTime:new Date(Math.floor(clock/60000)*60000).toISOString()};
+ assert.equal(scheduler.eventSlot(project,event,clock),Math.floor(clock/60000));
+ assert.throws(()=>scheduler.eventSlot(project,{...event,jobName:event.jobName.replaceAll('europe-west1','us-central1')},clock));
 
- console.log('PASS 114 original project closed by default, verified Google allowlist and claim, isolated live state and kingdom, old data untouched, exact action receipt');
+ console.log('PASS 115 verified Google open admission, 25+ identities, concurrent automatic server registration, legacy deletion fence, isolated live state, no client snapshot, exact action receipt and scheduled completion without login');
  const p={displayName:'New Ruler',avatarKind:'builtin',avatarResource:'king',avatarBase64:''},op={operationId:randomUUID(),expectedRevision:1,profile:p};
  const saved=await invoke('updateLiveProfile',auth(),op);assert.equal(saved.revision,2);assert.deepEqual(saved.profile,p);
  assert.equal((await invoke('updateLiveProfile',auth(),op)).replayed,true);
@@ -79,11 +102,15 @@ function env(values){for(const k of Object.keys(process.env))if(k.startsWith('BT
  assert(docs.has('liveDeletionRequests/'+u));assert(docs.has('livePlayers/'+u));
  await assert.rejects(invoke('syncState'),err('LIVE_ACCOUNT_DISABLED'));
  assert.equal((await invoke('getLiveProfile',auth(v))).revision,1);
- console.log('PASS 114 private profile identity, exact revision/concurrent replay, forged profile denial, recent-auth deletion fence and durable owner review');
+ const budgetIdentity=auth('RateProbe');
+ for(let i=0;i<90;i++)await invoke('getSessionContract',budgetIdentity);
+ await assert.rejects(invoke('getSessionContract',budgetIdentity),err('STAGE_RATE_LIMIT'));
+ clock+=60000;assert.equal((await invoke('getSessionContract',budgetIdentity)).uid,budgetIdentity.uid);
+ console.log('PASS 115 private profile identity, exact revision/concurrent replay, forged profile denial, recent-auth deletion fence and durable owner review');
  const root=path.resolve(__dirname,'../../..'),readFile=f=>fs.readFileSync(path.join(root,f),'utf8');
  const gradle=readFile('app/build.gradle.kts'),manifest=readFile('app/src/live/AndroidManifest.xml'),transport=readFile('app/src/main/java/com/zeekoltd/breakthethrones/LiveCallableTransport.kt');
- const version=Number(require('node:child_process').execFileSync('python3',[path.join(root,'backend/scripts/read-preview-version.py')],{encoding:'utf8'}).trim());assert(version>=114);assert(gradle.includes('BTT_LIVE_SERVER'));assert(manifest.includes('android:usesCleartextTraffic="false"'));assert(manifest.includes('.LiveEntryActivity'));
- assert(transport.includes('break-the-thrones')&&transport.includes('https://'));
+ const version=Number(require('node:child_process').execFileSync('python3',[path.join(root,'backend/scripts/read-preview-version.py')],{encoding:'utf8'}).trim());assert(version>=115);assert(gradle.includes('BTT_LIVE_SERVER'));assert(manifest.includes('android:usesCleartextTraffic="false"'));assert(manifest.includes('.LiveEntryActivity'));
+ assert(transport.includes('https://europe-west1-break-the-thrones.cloudfunctions.net/')&&transport.includes('c.optString("region")'));
  assert(readFile('backend/firestore.live.rules').includes('allow read, write: if false;'));
- console.log('PASS 114 original release routing, pinned HTTPS and final direct-Firestore denial (source contract)');
+ console.log('PASS 115 original release routing, pinned HTTPS and final direct-Firestore denial (source contract)');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{Date.now=originalNow;});

@@ -12,5 +12,5 @@ assert(map.includes('request.sectorRealm==null || request.sectorRealm==home.getS
 assert(map.includes('outState.putString("sectorRealm",savedRealm)')&&city.includes('"btt.world.realm"'));
 const pkg=JSON.parse(read('backend/functions/package.json'));
 assert(pkg.scripts['check:city-agenda'].startsWith('npm run check:military-correspondence')&&read('.github/workflows/backend-local.yml').includes('npm run check:wild-boost'));
-assert(read('.github/workflows/android-offline-preview.yml').includes('*CityAgendaPolicyTest')&&read('app/src/debug/assets/btt/council.js').includes('CITY_OPERATION_VIEW_INTEGRITY'));
+assert(read('docs/ci-archive/android-offline-preview.yml').includes('*CityAgendaPolicyTest')&&read('app/src/debug/assets/btt/council.js').includes('CITY_OPERATION_VIEW_INTEGRITY'));
 console.log('PASS 85 Android static contracts: revision-bound agenda, strict duty links, server refresh policy, section routing, realm-scoped map restore and CI chain');

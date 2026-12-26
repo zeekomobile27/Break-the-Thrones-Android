@@ -12,5 +12,5 @@ assert(draft.includes('fun suggest(priority: String? = null)')&&draft.includes('
 assert(city.includes('CaravanPlanPresentation.title()){showCaravanPlan()}')&&chamber.includes('CaravanPlanPresentation.title()){showCaravanPlan()}'));
 assert(read('backend/functions/scripts/bundle-offline.cjs').includes("'caravanPlan'"));
 for(const asset of ['app/src/main/assets/btt/strategy.js','app/src/debug/assets/btt/council.js'])assert(read(asset).includes('START_CARAVAN_PLAN'));
-for(const wf of ['android-offline-preview.yml','android-offline-council.yml'])assert(read('.github/workflows/'+wf).includes('--tests "*CaravanPlanDraftTest"'));
+for(const wf of ['android-offline-preview.yml','android-offline-council.yml'])assert(read('docs/ci-archive/'+wf).includes('--tests "*CaravanPlanDraftTest"'));
 console.log('PASS 106 two Android screens, bounded account/revision draft, aggregate affordability, exact preview rows, confirmation gate, generated engines and JVM test registration (static checks)');

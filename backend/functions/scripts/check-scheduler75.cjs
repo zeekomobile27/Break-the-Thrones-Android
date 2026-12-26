@@ -46,7 +46,7 @@ const root='demoRealms/demo-realm-1',player=uid=>'demoPlayers/'+uid,raw=uid=>doc
 const cell=h=>root+'/chunks/'+w.chunkKey(Math.floor(h.x/32),Math.floor(h.y/32))+'/cells/'+w.tileKey(h.x,h.y);
 const checkpoint='demoRealms/demo-operations/scheduler/stageMaintenance',lanes='demoRealms/demo-operations/maintenanceLanes/';
 const active=root+'/cityMarchDeadlines/',retries=root+'/cityMarchDeadlineRetries/';
-const event=(at=clock)=>({jobName:'projects/'+project+'/locations/us-central1/jobs/firebase-schedule-stageMaintenance-us-central1',scheduleTime:new Date(Math.floor(at/60000)*60000).toISOString()});
+const event=(at=clock)=>({jobName:'projects/'+project+'/locations/europe-west1/jobs/firebase-schedule-stageMaintenance-europe-west1',scheduleTime:new Date(Math.floor(at/60000)*60000).toISOString()});
 const run=()=>api.stageMaintenance.run(event());
 const status=()=>call(a,'getStageStatus');
 const emptySummary={waves:1,attempted:0,succeeded:0,failed:0,invalid:0,degraded:0,leased:0,saturated:0,remainingDue:0,examined:0,cutoff:false};

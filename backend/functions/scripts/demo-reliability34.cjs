@@ -2,7 +2,7 @@ const assert=require('node:assert/strict');const {randomUUID}=require('node:cryp
 const project='demo-break-the-thrones';
 async function post(url,body,token){const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json',...(token?{authorization:`Bearer ${token}`}:{})},body:JSON.stringify(body)});const d=await r.json();if(!r.ok||d.error){const e=Error(JSON.stringify(d));e.status=d.error?.status;throw e;}return d;}
 async function account(){return post('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key',{returnSecureToken:true});}
-async function call(name,data,token){return (await post(`http://127.0.0.1:5001/${project}/us-central1/${name}`,{data},token)).result;}
+async function call(name,data,token){return (await post(`http://127.0.0.1:5001/${project}/europe-west1/${name}`,{data},token)).result;}
 const expect=(p,status)=>assert.rejects(p,e=>e.status===status);
 (async()=>{
  const a=await account(),b=await account();const c=(name,data)=>call(name,data,a.idToken),d=(name,data)=>call(name,data,b.idToken);

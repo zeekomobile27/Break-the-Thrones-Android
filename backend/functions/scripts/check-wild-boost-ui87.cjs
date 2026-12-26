@@ -5,7 +5,7 @@ const ui=read(debug+'SharedAllianceActivity.kt'),motion=read(main+'WorldFieldMis
 assert(ui.includes('forceAction("BOOST_WILD_MARCH"')&&ui.includes('tile.optJSONObject("activeSpeedups")')&&ui.includes('journey.outboundBoostCount'));
 assert(motion.includes('outboundProgressPpm')&&motion.includes('returnProgressPpm')&&motion.includes('it.turnPpm/1000000f')&&motion.includes('anchorMs=if(moving)'));
 assert(sector.includes('FieldMotion(integer("outboundAnchorMs",m)')&&report.includes('trail("outboundBoosts"')&&report.includes('trail("returnBoosts"'));
-const gradle=read('settings.gradle.kts'),workflow=read('.github/workflows/android-offline-preview.yml');
+const gradle=read('settings.gradle.kts'),workflow=read('docs/ci-archive/android-offline-preview.yml');
 assert(gradle.includes('exclusiveContent')&&gradle.includes('includeGroup("junit")')&&gradle.includes('includeGroup("org.hamcrest")')&&gradle.includes('https://repo.maven.apache.org/maven2')&&gradle.includes('https://repo1.maven.org/maven2'));
 assert(workflow.includes('run-android-unit-tests.sh')&&workflow.includes(':app:testDebugUnitTest')&&workflow.includes('*WorldFieldMissionTest')&&workflow.includes(':app:assembleDebug'));
 assert(read('.github/workflows/backend-local.yml').includes('npm run check:wild-boost'));

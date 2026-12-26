@@ -9,7 +9,7 @@ async function post(url,body,token){
 }
 async function account(){
  const a=await post('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key',{returnSecureToken:true});
- return {uid:a.localId,token:a.idToken,call:async(name,data={})=>(await post(`http://127.0.0.1:5001/${project}/us-central1/${name}`,{data},a.idToken)).result};
+ return {uid:a.localId,token:a.idToken,call:async(name,data={})=>(await post(`http://127.0.0.1:5001/${project}/europe-west1/${name}`,{data},a.idToken)).result};
 }
 const request=(state,action)=>({expectedRevision:state.revision,action,operationId:randomUUID()});
 const denied=reason=>e=>e.status==='FAILED_PRECONDITION'&&e.message.includes(reason);

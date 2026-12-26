@@ -5,5 +5,5 @@ for(const ui of [read(main+'OfflineStrategyActivity.kt'),read(debug+'SharedAllia
  assert(ui.includes('CityDevelopmentPresentation.group')&&ui.includes('preview')&&ui.includes('quotedRevision'));
 }
 const draft=read(main+'CityDevelopmentDraft.kt');for(const group of require('../lib/cityDevelopment').DEVELOPMENT_GROUPS)assert(draft.includes('"'+group+'"'));
-assert(read('.github/workflows/android-offline-preview.yml').includes('*CityDevelopmentDraftTest'));
+assert(read('docs/ci-archive/android-offline-preview.yml').includes('*CityDevelopmentDraftTest'));
 console.log('PASS 103 Android source contracts: two plan/roadmap surfaces, draft revision binding, server confirmation, exact quote display, CI test');

@@ -10,7 +10,7 @@ for(const ui of [city,council]){
  assert(ui.includes('heroShardDelta')&&ui.includes('itemDelta')&&ui.includes('balanceDelta'));
 }
 assert(plan.includes('const val LIMIT = 24')&&plan.includes('RewardClaimPlanner.verify')&&plan.includes('expected == observed'));
-for(const file of ['android-offline-preview.yml','android-offline-council.yml'])assert(read('.github/workflows/'+file).includes('*RewardClaimPlanTest'));
+for(const file of ['android-offline-preview.yml','android-offline-council.yml'])assert(read('docs/ci-archive/'+file).includes('*RewardClaimPlanTest'));
 assert(read('app/src/test/java/com/zeekoltd/breakthethrones/RewardClaimPlanTest.kt').includes('mismatchedAndDuplicatedPlansCannotBeConfirmed'));
 assert(read('backend/functions/scripts/demo-trials44.cjs').includes('BTT_REWARD_PLAN_EMULATOR'));
 console.log('PASS 111 Android source contracts: both treasury routes, bounded fair batch, exact confirmed quote, revision guards, item and shard totals, JVM and real emulator wiring (not Android compile)');

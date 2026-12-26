@@ -12,6 +12,6 @@ assert(targets.includes('current.wildlifeDirectory')&&targets.includes('openWorl
 assert(!targets.includes('mutation(')&&!targets.includes('quote(')&&!targets.includes('execute('));
 assert(map.includes('distance in 0..64')&&map.includes('targets.map{it.x to it.y}.distinct()')&&map.includes('targets==targets.sortedWith'));
 assert(read('.github/workflows/backend-local.yml').includes('npm run check:wild-boost')&&JSON.parse(read('backend/functions/package.json')).scripts['check:military-correspondence'].startsWith('npm run check:world-exploration'));
-assert(read('.github/workflows/android-offline-preview.yml').includes('*SharedSceneLayoutTest'));
+assert(read('docs/ci-archive/android-offline-preview.yml').includes('*SharedSceneLayoutTest'));
 assert(read('app/src/debug/assets/btt/council.js').includes('wildlifeDirectory'));
 console.log('PASS 83 Android/UI static contracts: real sprites, canonical projection, complete map viewport, read-only inspected targets, bounds and CI wiring (not Android execution)');

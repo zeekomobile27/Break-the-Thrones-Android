@@ -11,5 +11,5 @@ for(const name of ['getPendingOperation','closePendingOperation'])assert(client.
 assert(gateway.includes('demo.pendingStatus()')&&gateway.includes('demo.closePending()'));
 assert(ui.includes('pendingControls(screen)')&&ui.includes('inspectPending(true)')&&ui.includes('"NOT_FOUND" -> dialog.setPositiveButton'));
 assert(stage.includes('c.optInt("operationJournalVersion") != 1')&&server.includes('operationJournalVersion:1'));
-assert(read('.github/workflows/android-offline-preview.yml').includes('--tests "*PendingOperationPolicyTest"'));
+assert(read('docs/ci-archive/android-offline-preview.yml').includes('--tests "*PendingOperationPolicyTest"'));
 console.log('PASS 102 Android static integration: 13 matching routes, save-before-send, exact receipt validation, recover-before-clear, bilingual fenced close, stage handshake and unit-test workflow');

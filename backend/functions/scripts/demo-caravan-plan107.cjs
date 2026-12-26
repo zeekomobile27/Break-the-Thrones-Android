@@ -7,7 +7,7 @@ async function post(url,body,token){
 }
 async function account(){
  const d=await post('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key',{returnSecureToken:true});
- return async(name,data={})=>(await post('http://127.0.0.1:5001/demo-break-the-thrones/us-central1/'+name,{data},d.idToken)).result;
+ return async(name,data={})=>(await post('http://127.0.0.1:5001/demo-break-the-thrones/europe-west1/'+name,{data},d.idToken)).result;
 }
 async function exerciseCaravan(a,b){
  await Promise.all([a('syncState'),b('syncState')]);

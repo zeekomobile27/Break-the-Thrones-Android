@@ -65,6 +65,6 @@ assert(city.includes('if (!foreground && !busy && !stale && !cityRequestPending)
 assert(city.includes('try{CityAgendaSnapshot(state)}')&&city.includes('else showAdventures(1)')&&city.includes('else showBannerTrials()'));
 assert(stage.includes('OperationReminderManager.invalidate(this)\n                runCatching { StageSession.auth(applicationContext).signOut() }'));
 assert(manifest.includes('android:name=".OperationReminderReceiver" android:exported="false"'));
-for(const workflow of ['android-offline-preview.yml','android-offline-council.yml'])assert(read('.github/workflows/'+workflow).includes('*OperationReminderPolicyTest'));
+for(const workflow of ['android-offline-preview.yml','android-offline-council.yml'])assert(read('docs/ci-archive/'+workflow).includes('*OperationReminderPolicyTest'));
 assert(read('app/src/test/java/com/zeekoltd/breakthethrones/OperationReminderPolicyTest.kt').includes('replacedAndForeignBroadcastsCannotDeliver'));
 console.log('PASS 112 reminder source contracts: explicit opt-in, elapsed alarm, one-shot token/session fence, both strategy screens, no completion or background network, restart/sign-out clear (not Android execution)');

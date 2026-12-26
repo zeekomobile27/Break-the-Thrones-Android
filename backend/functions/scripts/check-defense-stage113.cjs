@@ -23,7 +23,7 @@ for(let i=0;i<100;i++){
  assert(supportEligibleAt({kind:'STANDING',arriveAtMs:at,stationUntilMs:at+1},at));
 }
 console.log('PASS 113 shared defense selection: exact reservation, pure preview, walls only, embedded offline parity and 400 cutoff boundary cases');
-const gradle=read('app/build.gradle.kts'),stageManifest=read('app/src/stage/AndroidManifest.xml'),workflow=read('.github/workflows/android-stage-release.yml');
+const gradle=read('app/build.gradle.kts'),stageManifest=read('app/src/stage/AndroidManifest.xml'),workflow=read('docs/ci-archive/android-stage-release.yml');
 for(const t of ['!bttStageRelease || bttStagePreview','sourceSets.getByName("release").java.setSrcDirs','src/stage/AndroidManifest.xml','isMinifyEnabled = bttStageRelease || !bttReferenceMeasurement','isShrinkResources = bttStageRelease || !bttReferenceMeasurement','BTT_STAGE_PREVIEW", "true"','BTT_OFFLINE_PREVIEW", "false"'])assert(gradle.includes(t),t);
 for(const t of ['android:usesCleartextTraffic="false"','android:name=".StageEntryActivity"','android:name=".MainActivity" tools:node="remove"','android:name=".NotificationReceiver" tools:node="remove"'])assert(stageManifest.includes(t),t);
 assert(!stageManifest.includes('btt_emulator_network'));
