@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "minimumVersionCode": 115,
+  "minimumVersionCode": 117,
   "requiredFiles": [
     ".github/workflows/android.yml",
     ".github/workflows/backend-local.yml",
@@ -846,6 +846,10 @@
     "settings.gradle.kts",
     "app/src/main/java/com/zeekoltd/breakthethrones/LiveReadPolicy.kt",
     "app/src/main/java/com/zeekoltd/breakthethrones/WorldSectorNavigation.kt",
-    "app/src/test/java/com/zeekoltd/breakthethrones/LiveWorldNavigationTest.kt"
+    "app/src/test/java/com/zeekoltd/breakthethrones/LiveWorldNavigationTest.kt",
+    "app/src/main/java/com/zeekoltd/breakthethrones/LiveCityCommandPolicy.kt",
+    "app/src/main/java/com/zeekoltd/breakthethrones/LivePerformanceTrace.kt",
+    "app/src/test/java/com/zeekoltd/breakthethrones/LiveCityCommandPolicyTest.kt",
+    "backend/functions/scripts/check-live-city117.cjs"
   ]
 }
