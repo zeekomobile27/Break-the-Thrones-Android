@@ -34,6 +34,10 @@ export const supportCount=(u:WarUnits)=>Object.values(u).reduce((a,b)=>a+b,0);
 export const supportAway=(s:State)=>supportCount(s.supportDuty?.units??{});
 export const supportBusy=(s:State,slot:number,hero:number)=>!!s.supportDuty&&(slot>0&&s.supportDuty.slot===slot||hero>0&&s.supportDuty.hero===hero);
 export const supportLinks=(s:State)=>s.incomingSupports??[];
+// Arrival is inclusive, station expiry is exclusive, in both projection and settlement.
+export function supportEligibleAt(link:Pick<SupportLink,'kind'|'arriveAtMs'|'stationUntilMs'>,at:number):boolean{
+ return link.arriveAtMs<=at&&(link.kind!=='STANDING'||link.stationUntilMs!>at);
+}
 export function threatened(s:State):{id:string,kind:BattleKind,endsAtMs:number}|null{
  const c=cityDuties(s).find(t=>t.role==='DEFENDER'&&t.returnAtMs===null);
  if(c)return {id:c.id,kind:'CITY',endsAtMs:c.arriveAtMs};

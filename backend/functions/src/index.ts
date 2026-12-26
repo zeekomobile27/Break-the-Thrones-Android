@@ -7,7 +7,7 @@ import {checkMailbox,dispatches,mailView,mailSummary,markDispatch,markDispatches
 import {personalDeadline,personalDeadlineKey,checkPersonalDeadline,samePersonalDeadline,retryPersonalDeadline,PERSONAL_DEADLINE_BATCH,type PersonalDeadline} from './personalDeadlines';
 import {resolveMatch,type Side,type MatchResult} from './matchup';
 import {setGarrisonPlan,stationGarrison,replenishGarrison,releaseGarrison,garrisonView} from './garrison';
-import {supportAction,supportQuote,supportView,supportLinks,threatened,dispatchSupport,verifySupportPair,verifySupportReturn,boostSupportOutbound,boostSupportReturn,extendStation,beginSupportReturn,returnSupport,checkSupportRecord,checkSupportIndex,type SupportRecord,type SupportOutcome,type BattleKind} from './reinforcements';
+import {supportAction,supportQuote,supportView,supportLinks,supportEligibleAt,threatened,dispatchSupport,verifySupportPair,verifySupportReturn,boostSupportOutbound,boostSupportReturn,extendStation,beginSupportReturn,returnSupport,checkSupportRecord,checkSupportIndex,type SupportRecord,type SupportOutcome,type BattleKind} from './reinforcements';
 import {rallyGroupKey,rallyReturnKey,rallyGroupDeadline,rallyReturnDeadline,checkRallyDeadline,verifyRallyDeadline,retryRallyDeadline,RALLY_DEADLINE_BATCH} from './rallyDeadlines';
 import {marchDeadline,checkMarchDeadline,verifyMarchDeadline,checkMarchRetry,retryMarchDeadline,MARCH_DEADLINE_BATCH,type MarchDeadline} from './marchDeadlines';
 import {swapRallyCorps,swapRallyOptions,rallyAction,rallyQuote,rallyPersonalView,rallyView,checkRallyRecord,verifyRallyMember,verifyRallyDefender,targetBlockers,openRally,enrollRally,leaveRally,closeAssembly,departRally,settleRally,rallyTotals,boostRallyOutbound,boostRallyReturn,recallRally,returnRally,type RallyRecord} from './rallies';
@@ -1898,7 +1898,7 @@ async function closeDefensiveSupports(tx:Transaction,hostUid:string,host:State,b
  }
  const tag=entries[0].r.duty.tag,idxRef=supportIndexRef(tag),idx=checkSupportIndex((await tx.get(idxRef)).data());
  if(entries.some(x=>x.r.duty.tag!==tag))throw Error('SUPPORT_INDEX_INTEGRITY');
- const arrived=entries.filter(({r})=>r.duty.arriveAtMs<=at&&(r.duty.kind!=='STANDING'||r.duty.stationUntilMs!>at));
+ const arrived=entries.filter(({r})=>supportEligibleAt(r.duty,at));
  const score=recall?0:arrived.reduce((n,{r})=>n+r.duty.score,0),match=!recall&&sides?resolveMatch(sides.attackers,[sides.defender,...arrived.map(({r})=>({score:r.duty.score,profile:r.duty.profile}))]):undefined;
  const win=match?!match.attackerWon:attack<=baseDefense+score,writes:MarchWrite[]=[];
  for(const {r,source} of entries){

@@ -48,10 +48,18 @@ export function releaseGarrison(s:State){
  for(const [k,n] of Object.entries(g.units))s.troops[k].available+=n;delete s.standingGarrison;
  // Deliberately leave the chosen ordinary garrison slot unchanged.
 }
-export function reserveDefense(s:State){
- const standing=s.standingGarrison;if(standing){delete s.standingGarrison;return {slot:standing.slot,hero:standing.hero,units:{...standing.units},standingSince:standing.assignedAtMs};}
+// A single canonical selection serves both an actual reservation and the read-only readiness view.
+export function defenseSelection(s:State){
+ const standing=s.standingGarrison;
+ if(standing)return {slot:standing.slot,hero:standing.hero,units:{...standing.units},standingSince:standing.assignedAtMs};
  const slot=s.cityGarrison??1,f=getFormation(s,slot),ready=slot>0&&formationSummary(s,slot).ready&&!!f.hero&&!marchSlotBusy(s,slot,f.hero);
- const units=ready?{...f.units}:{},hero=ready?f.hero:0;reserve(s,units);return {slot:ready?slot:0,hero,units};
+ return {slot:ready?slot:0,hero:ready?f.hero:0,units:ready?{...f.units}:{}};
+}
+export function reserveDefense(s:State){
+ const guard=defenseSelection(s);
+ if(s.standingGarrison)delete s.standingGarrison;
+ else reserve(s,guard.units);
+ return guard;
 }
 export function restoreStanding(s:State,t:DefenseDuty){
  if(t.standingSince===undefined)return false;
@@ -92,12 +100,9 @@ export function garrisonPlanning(s:State){
 }
 
 export function garrisonStrength(s:State,now:number){
- // Same selection as reserveDefense, without mutating the authoritative ledger.
- const g=s.standingGarrison,slot=g?.slot??s.cityGarrison??1,f=getFormation(s,slot);
- const ready=!!g||slot>0&&formationSummary(s,slot).ready&&!!f.hero&&!marchSlotBusy(s,slot,f.hero);
- const hero=g?.hero??(ready?f.hero:0),units=g?.units??(ready?f.units:{});
- const terms=corpsTerms(s,ready?slot:0,now,units,hero);
- return {slot:ready?slot:0,hero,count:count(units),units:{...units},stationed:!!g,
+ const g=s.standingGarrison,{slot,hero,units}=defenseSelection(s);
+ const terms=corpsTerms(s,slot,now,units,hero);
+ return {slot,hero,count:count(units),units,stationed:!!g,
   defense:terms.defenseScore,field:terms.fieldDefenseScore,walls:terms.walls,
   fortBonus:terms.fortification.garrisonBonus,health:terms.health,doctrine:terms.doctrine.doctrine};
 }

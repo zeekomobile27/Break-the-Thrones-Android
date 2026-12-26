@@ -1,3 +1,4 @@
+import {defenseReadiness} from './defenseReadiness';
 import {promotionSources} from './modernization';
 import {characterCommandView} from './characterCommand';
 import {corpsCommandView} from './corpsCommand';
@@ -78,6 +79,6 @@ export function militaryView(s:State,now:number){
   if(row[field]<0)throw Error('MILITARY_LEDGER_INTEGRITY');
  }
  if([...ledger.values()].some(t=>t.away!==0||t.stationed!==0))throw Error('MILITARY_LEDGER_INTEGRITY');
- return {command,characters:characterCommandView(s,command),treasuryProtection:protectionView(s),hospital:hospitalView(s,now),warCorps:warCorpsView(s,now),milestones,totals,camp:capacity,overCapacity:Math.max(0,occupied+reserved-capacity.capacity),
+ return {command,defense: defenseReadiness(s,now),characters:characterCommandView(s,command),treasuryProtection:protectionView(s),hospital:hospitalView(s,now),warCorps:warCorpsView(s,now),milestones,totals,camp:capacity,overCapacity:Math.max(0,occupied+reserved-capacity.capacity),
   tiers,formations,jobs:s.jobs.filter(j=>personnelJobs.has(j.kind)||j.kind==='HERO'||j.kind==='WEAPON'),away:journeys.length};
 }
