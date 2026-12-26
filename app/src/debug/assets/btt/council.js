@@ -6039,7 +6039,7 @@ if (bootAccess.mode === 'STAGE' || bootAccess.mode === 'LIVE')
 else
     (0, app_1.initializeApp)();
 const db = (0, firestore_1.getFirestore)();
-const options = { region: 'us-central1', maxInstances: 2, timeoutSeconds: 20 };
+const options = { region: stageScheduler_1.SCHEDULER_REGION, maxInstances: 2, timeoutSeconds: 20 };
 function guard(auth) {
     const mode = (0, stageAccess_1.access)(process.env);
     if (mode.mode === 'CLOSED')
@@ -6064,8 +6064,8 @@ async function stageBudget(uid, name, data) {
         await db.runTransaction(async (tx) => {
             const d = await tx.get(ref);
             if (liveMode())
-                await liveAccountFence(tx, uid, name === 'getSessionContract' || name === 'getLiveProfile', name === 'requestLiveDeletion');
-            const read = /^(get|preview)/.test(name), now = Date.now();
+                await liveAccountFence(tx, uid, name === 'getSessionContract' || name === 'getLiveProfile' || name === 'syncState', name === 'requestLiveDeletion');
+            const read = /^(get|preview)/.test(name) && name !== 'getLiveProfile', now = Date.now();
             if (liveMode()) {
                 const global = db.collection(realmCollection()).doc('demo-operations').collection('liveLimits').doc('aggregate');
                 const total = await tx.get(global), all = (0, stageAccess_1.takeBudget)(total.exists ? total.data() : undefined, now, read, 400, 120);
@@ -6152,7 +6152,7 @@ exports.getSessionContract = playerCall('getSessionContract', request => {
     const uid = guard(request.auth);
     object(request.data, []);
     const env = (0, stageAccess_1.access)(process.env);
-    return { environment: env.mode, project: env.mode === 'STAGE' || env.mode === 'LIVE' ? env.project : 'demo-break-the-thrones', uid, protocolVersion: stageAccess_1.STAGE_PROTOCOL, operationJournalVersion: 1, ruleset: catalog_1.RULESET, serverTimeMs: Date.now() };
+    return { environment: env.mode, ...(env.mode === 'LIVE' ? { region: stageScheduler_1.SCHEDULER_REGION } : {}), project: env.mode === 'STAGE' || env.mode === 'LIVE' ? env.project : 'demo-break-the-thrones', uid, protocolVersion: stageAccess_1.STAGE_PROTOCOL, operationJournalVersion: 1, ruleset: catalog_1.RULESET, serverTimeMs: Date.now() };
 });
 // Profile/account endpoints are deliberately LIVE-only, never callable in demo/stage.
 exports.getLiveProfile = playerCall('getLiveProfile', async (request) => {
@@ -6345,12 +6345,13 @@ function writePlayer(tx, ref, state, previous) {
     updateTraffic(tx, ref, state, previous);
 }
 function memberRef(uid, realm = currentRealm()) { return realmDoc(realm).collection('contributions').doc(uid); }
-function scopedTransaction(uid, fn, allocate = false) {
+function scopedTransaction(uid, fn, allocate = false, registrationToken) {
     const j = journalScope.getStore();
     if (j && j.uid !== uid)
         throw new https_1.HttpsError('internal', 'JOURNAL_SCOPE_INVALID');
     return db.runTransaction(async (tx) => {
-        await liveAccountFence(tx, uid);
+        const account = await liveAccountFence(tx, uid, allocate && registrationToken !== undefined);
+        const fresh = liveMode() && allocate && registrationToken !== undefined && !account ? (0, liveAccount_1.initialLiveAccount)(uid, registrationToken, Date.now()) : null;
         const receipt = j ? stateRef(uid).collection('requestReceipts').doc(j.id) : null;
         if (j && receipt) {
             const existing = await tx.get(receipt), status = (0, operationJournal_1.journalStatus)(j, existing.data(), existing.exists).status;
@@ -6417,6 +6418,8 @@ function scopedTransaction(uid, fn, allocate = false) {
             return registryScope.run(null, () => realmScope.run(id, () => fn(tx)));
         };
         const result = await invoke();
+        if (fresh)
+            tx.create(liveAccountRef(uid), fresh);
         if (j && receipt) {
             const record = (0, operationJournal_1.newReceipt)(j, 'ACCEPTED', Date.now());
             tx.create(receipt, record);
@@ -6565,7 +6568,7 @@ exports.syncState = playerCall('syncState', async (request) => {
                 writeTraffic(tx, route);
             commitRealm(tx, uid, plan);
             return response(state, now, plan);
-        }, true);
+        }, true, request.auth?.token);
     }
     catch (e) {
         return rethrow(e);
@@ -16135,10 +16138,7 @@ function access(env) {
         try {
             if (env.FIREBASE_CONFIG !== undefined && JSON.parse(env.FIREBASE_CONFIG)?.projectId !== 'break-the-thrones')
                 return { mode: 'CLOSED' };
-            const ids = JSON.parse(env.BTT_LIVE_UIDS ?? '[]');
-            if (!Array.isArray(ids) || ids.length < 1 || ids.length > 20 || !ids.every(safeUid) || new Set(ids).size !== ids.length)
-                return { mode: 'CLOSED' };
-            return { mode: 'LIVE', project: 'break-the-thrones', uids: new Set(ids) };
+            return { mode: 'LIVE', project: 'break-the-thrones' };
         }
         catch {
             return { mode: 'CLOSED' };
@@ -16171,10 +16171,10 @@ function stageAllowed(config, auth) {
     return t.aud === config.project && t.iss === 'https://securetoken.google.com/' + config.project && t.sub === auth.uid && t.email_verified === true && t.bttStage === true && (f?.sign_in_provider === 'password' || f?.sign_in_provider === 'google.com');
 }
 function liveAllowed(config, auth) {
-    if (!safeUid(auth.uid) || !config.uids.has(auth.uid) || !auth.token || typeof auth.token !== 'object')
+    if (!safeUid(auth.uid) || !auth.token || typeof auth.token !== 'object')
         return false;
     const t = auth.token, f = t.firebase;
-    return t.aud === config.project && t.iss === 'https://securetoken.google.com/' + config.project && t.sub === auth.uid && t.email_verified === true && t.bttLive === true && f?.sign_in_provider === 'google.com';
+    return t.aud === config.project && t.iss === 'https://securetoken.google.com/' + config.project && t.sub === auth.uid && t.email_verified === true && f?.sign_in_provider === 'google.com';
 }
 exports.STAGE_WINDOW_MS = 60_000;
 exports.STAGE_READ_LIMIT = 150, exports.STAGE_WRITE_LIMIT = 45;
@@ -16217,7 +16217,7 @@ exports.schedulerView = schedulerView;
 // Persistent scheduler coordination, not game state. Lane transactions own all game changes.
 const stageAccess_1 = require("./stageAccess");
 const maintenance_1 = require("./maintenance");
-exports.SCHEDULER_REGION = 'us-central1', exports.SCHEDULER_NAME = 'stageMaintenance';
+exports.SCHEDULER_REGION = 'europe-west1', exports.SCHEDULER_NAME = 'stageMaintenance';
 exports.SCHEDULER_INTERVAL_MS = 60_000, exports.SCHEDULER_LEASE_MS = 180_000, exports.SCHEDULER_SOFT_MS = 45_000, exports.SCHEDULER_STALE_MS = 180_000;
 exports.SCHEDULER_MAX_WAVES = Math.ceil(maintenance_1.LANES.length / maintenance_1.MAX_LANES_PER_TICK);
 exports.SCHEDULER_BATCH = maintenance_1.MAX_MAINTENANCE_BATCH;
