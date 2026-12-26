@@ -8,6 +8,8 @@ plugins {
 
 val bttOfflinePreview = providers.gradleProperty("bttOfflinePreview").orNull == "true"
 val bttStagePreview = providers.gradleProperty("bttStagePreview").orNull == "true"
+val bttStageRelease = providers.gradleProperty("bttStageRelease").orNull == "true"
+require(!bttStageRelease || bttStagePreview) { "Connected release requires isolated Stage mode" }
 require(!bttStagePreview || !bttOfflinePreview) { "Select only one preview mode" }
 val stageConfig: Map<String, String> = if (bttStagePreview) {
     val config = JsonSlurper().parse(file("btt-stage-google-services.json")) as Map<*, *>
@@ -27,11 +29,13 @@ val stageConfig: Map<String, String> = if (bttStagePreview) {
 val googleServicesFile = file("google-services.json")
 val firebasePackageIsCorrect = googleServicesFile.exists() && runCatching {
     val config = JsonSlurper().parse(googleServicesFile) as Map<*, *>
+    val projectInfo = config["project_info"] as? Map<*, *>
+    require(projectInfo?.get("project_id") == "break-the-thrones" && projectInfo?.get("project_number") == "695103021887")
     val clients = config["client"] as? List<*> ?: emptyList<Any>()
     clients.any { client ->
         val info = (client as? Map<*, *>)?.get("client_info") as? Map<*, *>
         val android = info?.get("android_client_info") as? Map<*, *>
-        android?.get("package_name") == "com.zeekoltd.breakthethrones"
+        android?.get("package_name") == "com.zeekoltd.breakthethrones" && info?.get("mobilesdk_app_id") == "1:695103021887:android:b0395c33bde3d222f9e98a"
     }
 }.getOrDefault(false)
 
@@ -54,7 +58,7 @@ val previewKeyPassword = System.getenv("BTT_PREVIEW_KEY_PASSWORD")
 val bttSealedPreview = providers.gradleProperty("bttSealedPreview").orNull == "true"
 require(!bttSealedPreview || bttOfflinePreview && bttStablePreviewSigning) { "Sealed preview requires offline mode and stable signing" }
 require(System.getenv("BTT_PREVIEW_SIGNING_SOURCE") != "existing_owner" || bttSealedPreview) { "Owner key is permitted only for sealed offline preview" }
-val bttMinimumVersionCode = 112
+val bttMinimumVersionCode = 114
 val bttVersionOverride = providers.gradleProperty("bttVersionCode").orNull
 val bttVersionCode = bttVersionOverride?.toIntOrNull() ?: bttMinimumVersionCode
 require(bttVersionOverride == null || bttVersionOverride.toIntOrNull() != null) { "Invalid bttVersionCode" }
@@ -98,6 +102,16 @@ android {
         testInstrumentationRunner = "com.zeekoltd.breakthethrones.BackendSmokeRunner"
     }
 
+    // Shared canonical city/chamber sources are compiled into the real Release as well.
+    // No debug assets, emulator policy or debug manifest is merged into production.
+    sourceSets.getByName("release").java.setSrcDirs(listOf("src/debug/java"))
+    sourceSets.getByName("release").res.srcDir("src/stage/res")
+    if (bttStageRelease) {
+        sourceSets.getByName("release").manifest.srcFile("src/stage/AndroidManifest.xml")
+    } else {
+        sourceSets.getByName("release").manifest.srcFile("src/live/AndroidManifest.xml")
+    }
+
     buildTypes {
         debug {
             if (bttSealedPreview) isDebuggable = false
@@ -109,21 +123,32 @@ android {
                 applicationIdSuffix = ".preview"
                 versionNameSuffix = "-offline"
             }
-            buildConfigField("boolean", "BTT_OFFLINE_PREVIEW", (bttOfflinePreview || bttStagePreview).toString())
+            buildConfigField("boolean", "BTT_LIVE_SERVER", "false")
+            buildConfigField("boolean", "BTT_OFFLINE_PREVIEW", bttOfflinePreview.toString())
             buildConfigField("boolean", "BTT_STAGE_PREVIEW", bttStagePreview.toString())
             listOf("PROJECT", "APP_ID", "API_KEY").forEach {
                 buildConfigField("String", "BTT_STAGE_"+it, JsonOutput.toJson(stageConfig[it].orEmpty()))
             }
         }
         release {
+            buildConfigField("boolean", "BTT_LIVE_SERVER", (!bttStageRelease).toString())
             buildConfigField("boolean", "BTT_OFFLINE_PREVIEW", "false")
-            buildConfigField("boolean", "BTT_STAGE_PREVIEW", "false")
-            listOf("PROJECT", "APP_ID", "API_KEY").forEach {
-                buildConfigField("String", "BTT_STAGE_"+it, JsonOutput.toJson(""))
+            if (bttStageRelease) {
+                applicationIdSuffix = ".stagepreview"
+                versionNameSuffix = "-stage"
+                buildConfigField("boolean", "BTT_STAGE_PREVIEW", "true")
+                listOf("PROJECT", "APP_ID", "API_KEY").forEach {
+                    buildConfigField("String", "BTT_STAGE_"+it, JsonOutput.toJson(stageConfig.getValue(it)))
+                }
+            } else {
+                buildConfigField("boolean", "BTT_STAGE_PREVIEW", "false")
+                listOf("PROJECT", "APP_ID", "API_KEY").forEach {
+                    buildConfigField("String", "BTT_STAGE_"+it, JsonOutput.toJson(""))
+                }
             }
             signingConfig = signingConfigs.getByName("production")
-            isMinifyEnabled = !bttReferenceMeasurement
-            isShrinkResources = !bttReferenceMeasurement
+            isMinifyEnabled = bttStageRelease || !bttReferenceMeasurement
+            isShrinkResources = bttStageRelease || !bttReferenceMeasurement
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -142,6 +167,10 @@ android {
 
 tasks.register("verifyFirebaseConfigForRelease") {
     doLast {
+        if (bttStageRelease) {
+            require(bttStagePreview && !bttOfflinePreview && stageConfig.isNotEmpty()) { "Invalid Stage release configuration" }
+            return@doLast
+        }
         if (bttOfflinePreview || bttStagePreview) throw GradleException("Preview cannot be built as release")
         if (!firebasePackageIsCorrect) {
             throw GradleException("Production build blocked: add the Firebase google-services.json registered for com.zeekoltd.breakthethrones to app/google-services.json. The attached file was for the old package and was removed.")
