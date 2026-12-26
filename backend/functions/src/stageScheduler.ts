@@ -14,7 +14,7 @@ const exact=(v:unknown,k:string[])=>!!v&&typeof v==='object'&&!Array.isArray(v)&
 const fail=():never=>{throw Error('STAGE_SCHEDULER_INTEGRITY');};
 export function schedulerProject(env:Env):string|null{
  const cfg=access(env);
- return cfg.mode==='STAGE'&&env.BTT_STAGE_SCHEDULER_ENABLED==='true'?cfg.project:null;
+ return (cfg.mode==='STAGE'&&env.BTT_STAGE_SCHEDULER_ENABLED==='true'||cfg.mode==='LIVE'&&env.BTT_LIVE_SCHEDULER_ENABLED==='true')?cfg.project:null;
 }
 export function eventSlot(project:string,event:{jobName?:unknown,scheduleTime?:unknown},now:number):number{
  const name='projects/'+project+'/locations/'+SCHEDULER_REGION+'/jobs/firebase-schedule-'+SCHEDULER_NAME+'-'+SCHEDULER_REGION;

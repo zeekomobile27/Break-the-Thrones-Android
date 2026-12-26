@@ -1,3 +1,4 @@
+import {checkLiveAccount,checkedProfile,initialLiveAccount,profileView,recentAuthentication,type LiveAccount} from './liveAccount';
 import {JOURNALED_METHODS,hasRequestId,parseJournal,newReceipt,journalStatus,type JournalRequest} from './operationJournal';
 import {SIEGE_POINT,SIEGE_RULES,readSiege,siegeResult,siegeAttendance,siegeQuote,joinSiege,releaseSiege,matchesSiegeEntry,boostSiege,recallSiege,siegeSpeedups,siegePersonalReport,claimSiegePrize} from './palaceSiege';
 import {fieldMissionView} from './worldFieldMissions';
@@ -47,27 +48,36 @@ import {initializeApp} from 'firebase-admin/app';
 import {getFirestore,FieldPath,type Transaction,type DocumentSnapshot,type DocumentReference,type DocumentData} from 'firebase-admin/firestore';
 import {emptyRealm,reconcileRealm,withRealm,cleanPlayer,sharedRealmView,type RealmLedger,type RealmMember} from './sharedRealm';
 import {onCall,HttpsError,type CallableRequest} from 'firebase-functions/v2/https';
-import {access,stageAllowed,takeBudget,STAGE_PROTOCOL,type Identity} from './stageAccess';
+import {access,stageAllowed,liveAllowed,takeBudget,STAGE_PROTOCOL,type Identity} from './stageAccess';
 import {schedulerProject,eventSlot,readScheduler,claimScheduler,ownsScheduler,finishScheduler,schedulerView,checkSummary,SCHEDULER_REGION,SCHEDULER_BATCH,SCHEDULER_MAX_WAVES,SCHEDULER_SOFT_MS,type ScheduleSummary} from './stageScheduler';
 import {militaryView} from './military';
 import {GameError,initialState,migrate,parseAction,applyAction,applyProvinceCommand,settle,settlePersonal,previewAction,administrationView,Action,State} from './engine';
 import {RULESET} from './catalog';
 const bootAccess=access(process.env);
-if(bootAccess.mode==='STAGE')initializeApp({projectId:bootAccess.project});else initializeApp();
+if(bootAccess.mode==='STAGE'||bootAccess.mode==='LIVE')initializeApp({projectId:bootAccess.project});else initializeApp();
 const db=getFirestore();
 const options={region:'us-central1',maxInstances:2,timeoutSeconds:20} as const;
 function guard(auth:Identity|undefined):string{
  const mode=access(process.env);if(mode.mode==='CLOSED')throw new HttpsError('failed-precondition','DEMO_ONLY');
  if(!auth)throw new HttpsError('unauthenticated','AUTH_REQUIRED');
  if(mode.mode==='STAGE'&&!stageAllowed(mode,auth))throw new HttpsError('permission-denied','STAGE_FORBIDDEN');
+ if(mode.mode==='LIVE'&&!liveAllowed(mode,auth))throw new HttpsError('permission-denied','LIVE_FORBIDDEN');
  return auth.uid;
 }
 function demoGuard(){if(access(process.env).mode!=='DEMO')throw new HttpsError('failed-precondition','DEMO_ONLY');}
 function workerGuard(){if(access(process.env).mode==='CLOSED')throw new HttpsError('failed-precondition','DEMO_ONLY');}
 async function stageBudget(uid:string,name:string,data:unknown){
  if(Buffer.byteLength(JSON.stringify(data??null),'utf8')>32_768)throw new HttpsError('invalid-argument','STAGE_REQUEST_TOO_LARGE');
- const ref=db.collection('demoRealms').doc('demo-operations').collection('stageRequestLimits').doc(uid);
- try{await db.runTransaction(async tx=>{const d=await tx.get(ref);const next=takeBudget(d.exists?d.data():undefined,Date.now(),/^(get|preview)/.test(name));tx.set(ref,next);});}
+ const ref=db.collection(realmCollection()).doc('demo-operations').collection('stageRequestLimits').doc(uid);
+ try{await db.runTransaction(async tx=>{const d=await tx.get(ref);
+  if(liveMode())await liveAccountFence(tx,uid,name==='getSessionContract'||name==='getLiveProfile',name==='requestLiveDeletion');
+  const read=/^(get|preview)/.test(name),now=Date.now();
+  if(liveMode()){
+   const global=db.collection(realmCollection()).doc('demo-operations').collection('liveLimits').doc('aggregate');
+   const total=await tx.get(global),all=takeBudget(total.exists?total.data():undefined,now,read,400,120);
+   const next=takeBudget(d.exists?d.data():undefined,now,read,90,30);
+   tx.set(global,all);tx.set(ref,next);
+  }else tx.set(ref,takeBudget(d.exists?d.data():undefined,now,read));});}
  catch(e){if(e instanceof Error&&e.message==='STAGE_RATE_LIMIT')throw new HttpsError('resource-exhausted','STAGE_RATE_LIMIT');if(e instanceof Error&&e.message==='STAGE_BUDGET_INTEGRITY')throw new HttpsError('unavailable','STAGE_BUDGET_INTEGRITY');throw e;}
 }
 const journalScope=new AsyncLocalStorage<JournalRequest&{uid:string}>();
@@ -81,17 +91,77 @@ function playerCall<R>(name:string,handler:(request:CallableRequest<unknown>)=>R
    const uid=guard(request.auth),j=journalRequest(name,request.data);
    return journalScope.run({...j,uid},()=>handler({...request,data:j.payload}));
   };
-  if(access(process.env).mode!=='STAGE')return invoke();
+  const mode=access(process.env).mode;
+  if(mode!=='STAGE'&&mode!=='LIVE')return invoke();
   const uid=guard(request.auth);return stageBudget(uid,name,request.data).then(invoke);
  });
 }
-function stateRef(uid:string){return db.collection('demoPlayers').doc(uid);}
+function liveMode(){return access(process.env).mode==='LIVE';}
+function playerCollection(){return liveMode()?'livePlayers':'demoPlayers';}
+function realmCollection(){return liveMode()?'liveRealms':'demoRealms';}
+function liveAccountRef(uid:string){return db.collection('liveAccounts').doc(uid);}
+function liveOnly(){if(!liveMode())throw new HttpsError('failed-precondition','LIVE_ONLY');}
+// Read both tombstones in the same transaction as mutations; never ingest old saves or balances.
+async function liveAccountFence(tx:Transaction,uid:string,allowMissing=false,allowPending=false):Promise<LiveAccount|null>{
+ if(!liveMode())return null;
+ const [a,legacy]=await Promise.all([tx.get(liveAccountRef(uid)),tx.get(db.collection('users').doc(uid))]);
+ if(legacy.exists&&(legacy.data()?.ownerUid!==uid||legacy.data()?.deletionPending!==false))throw new HttpsError('permission-denied','LIVE_ACCOUNT_DISABLED');
+ if(!a.exists){if(allowMissing)return null;throw new HttpsError('failed-precondition','LIVE_PROFILE_REQUIRED');}
+ let account:LiveAccount;
+ try{account=checkLiveAccount(a.data(),uid);}catch{throw new HttpsError('failed-precondition','LIVE_ACCOUNT_INTEGRITY');}
+ if(account.deletionPending&&!allowPending)throw new HttpsError('permission-denied','LIVE_ACCOUNT_DISABLED');
+ return account;
+}
+function stateRef(uid:string){return db.collection(playerCollection()).doc(uid);}
 function object(raw:unknown,keys:string[]):Record<string,unknown>{if(!exactFields(raw,keys))throw new HttpsError('invalid-argument','INVALID_FIELDS');return raw as Record<string,unknown>;}
 function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k=>[k,a[k]])));}
 function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&['BALANCE_LIMIT','FORMATION_NOT_READY','FORMATION_OR_HERO_AWAY','INSUFFICIENT_RESOURCES'].includes(e.message))throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST|DIPLOMACY|MARCH|RALLY|SUPPORT|GARRISON|MATCHUP)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getSessionContract=playerCall('getSessionContract',request=>{
  const uid=guard(request.auth);object(request.data,[]);const env=access(process.env);
- return {environment:env.mode,project:env.mode==='STAGE'?env.project:'demo-break-the-thrones',uid,protocolVersion:STAGE_PROTOCOL,operationJournalVersion:1,ruleset:RULESET,serverTimeMs:Date.now()};
+ return {environment:env.mode,project:env.mode==='STAGE'||env.mode==='LIVE'?env.project:'demo-break-the-thrones',uid,protocolVersion:STAGE_PROTOCOL,operationJournalVersion:1,ruleset:RULESET,serverTimeMs:Date.now()};
+});
+// Profile/account endpoints are deliberately LIVE-only, never callable in demo/stage.
+export const getLiveProfile=playerCall('getLiveProfile',async request=>{
+ liveOnly();const uid=guard(request.auth);object(request.data,[]);
+ return db.runTransaction(async tx=>{
+  const old=await liveAccountFence(tx,uid,true);
+  if(old)return profileView(old);
+  const fresh=initialLiveAccount(uid,request.auth?.token,Date.now());
+  tx.create(liveAccountRef(uid),fresh);return profileView(fresh);
+ });
+});
+export const updateLiveProfile=playerCall('updateLiveProfile',async request=>{
+ liveOnly();const uid=guard(request.auth),data=object(request.data,['operationId','expectedRevision','profile']);
+ const op=data.operationId,rev=data.expectedRevision;
+ if(typeof op!=='string'||!/^[-a-zA-Z0-9_]{16,80}$/.test(op)||typeof rev!=='number'||!Number.isSafeInteger(rev)||rev<1)throw new HttpsError('invalid-argument','LIVE_PROFILE_INPUT');
+ let profile;try{profile=checkedProfile(data.profile);}catch{throw new HttpsError('invalid-argument','LIVE_PROFILE_INPUT');}
+ const fingerprint=createHash('sha256').update(JSON.stringify({rev,profile:{displayName:profile.displayName,avatarKind:profile.avatarKind,avatarResource:profile.avatarResource,avatarBase64:profile.avatarBase64}})).digest('hex');
+ const receipt=liveAccountRef(uid).collection('profileReceipts').doc(op);
+ return db.runTransaction(async tx=>{
+  const a=(await liveAccountFence(tx,uid))!,prior=await tx.get(receipt);
+  if(prior.exists){
+   const p=prior.data();if(p?.fingerprint!==fingerprint)throw new HttpsError('already-exists','LIVE_PROFILE_OPERATION_REUSED');
+   if(!Number.isSafeInteger(p.revision)||p.revision> a.revision)throw new HttpsError('failed-precondition','LIVE_ACCOUNT_INTEGRITY');
+   return {...profileView(a),acceptedRevision:p.revision,replayed:true};
+  }
+  if(a.revision!==rev)throw new HttpsError('aborted','LIVE_PROFILE_CONFLICT');
+  const next=checkLiveAccount({...a,revision:a.revision+1,updatedAtMs:Date.now(),profile},uid);
+  tx.set(liveAccountRef(uid),next);tx.create(receipt,{fingerprint,revision:next.revision,atMs:next.updatedAtMs});
+  return {...profileView(next),acceptedRevision:next.revision,replayed:false};
+ });
+});
+export const requestLiveDeletion=playerCall('requestLiveDeletion',async request=>{
+ liveOnly();const uid=guard(request.auth),data=object(request.data,['confirm']);
+ if(data.confirm!==true||!recentAuthentication(request.auth?.token,Date.now()))throw new HttpsError('failed-precondition','LIVE_RECENT_AUTH_REQUIRED');
+ return db.runTransaction(async tx=>{
+  const a=(await liveAccountFence(tx,uid,false,true))!;
+  if(a.deletionPending)return {deletionPending:true,requestedAtMs:a.updatedAtMs,replayed:true};
+  const now=Date.now(),next=checkLiveAccount({...a,deletionPending:true,revision:a.revision+1,updatedAtMs:now},uid);
+  tx.set(liveAccountRef(uid),next);
+  // Durable owner-review queue: no automatic erase, refund or release of shared assets.
+  tx.create(db.collection('liveDeletionRequests').doc(uid),{schemaVersion:1,ownerUid:uid,requestedAtMs:now,status:'PENDING_REVIEW'});
+  return {deletionPending:true,requestedAtMs:now,replayed:false};
+ });
 });
 export const getCatalog=playerCall('getCatalog',request=>{
  guard(request.auth);object(request.data,[]);const catalog=strategyCatalog();
@@ -109,7 +179,7 @@ export const getCatalog=playerCall('getCatalog',request=>{
 // Clients cannot provide any of these records or a kingdom score.
 const realmScope=new AsyncLocalStorage<KingdomId>();
 const registryScope=new AsyncLocalStorage<RealmRegistry|null>();
-function registryRef(){return db.collection('demoRealms').doc('demo-operations').collection('configuration').doc('kingdomRegistry');}
+function registryRef(){return db.collection(realmCollection()).doc('demo-operations').collection('configuration').doc('kingdomRegistry');}
 function fixedRealm(id:KingdomId){return KINGDOMS.find(k=>k.id===id);}
 function validRealmLedger(ledger:RealmLedger){if(![ledger.points,ledger.revision,ledger.contributors].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('KINGDOM_POPULATION_INTEGRITY');return ledger;}
 function registryFrom(raw:unknown,now:number){
@@ -131,7 +201,7 @@ function currentRealm(){const id=realmScope.getStore();if(!id)throw Error('KINGD
 async function assertWorkerRealm(realm:KingdomId){
  if(!(await activeMaintenanceRealms()).includes(realm))throw Error('KINGDOM_REGISTRY_NOT_OPEN');
 }
-function realmDoc(id:KingdomId){return db.collection('demoRealms').doc(id);}
+function realmDoc(id:KingdomId){return db.collection(realmCollection()).doc(id);}
 function realmRef(){return realmDoc(currentRealm());}
 function personalDeadlineRef(realm:KingdomId,id:string){return realmDoc(realm).collection('personalDeadlines').doc(id);}
 function cityVisualRef(p:Point,realm=currentRealm()){return realmDoc(realm).collection('cityVisuals').doc(tileKey(p.x,p.y));}
@@ -155,7 +225,7 @@ const trafficReads=new WeakMap<Transaction,Map<string,RouteSnapshot[]>>();
 function trafficReadMap(tx:Transaction){let map=trafficReads.get(tx);if(!map){map=new Map();trafficReads.set(tx,map);}return map;}
 async function readPlayerDoc(tx:Transaction,ref:DocumentReference){
  const doc=await tx.get(ref);
- if(/^demoPlayers\/[^/]+$/.test(ref.path)){
+ if(ref.path.split('/').length===2&&ref.path.split('/')[0]===playerCollection()){
   let prior:RouteSnapshot[]=[];
   if(doc.exists&&!requiresSync(doc)){try{prior=routeSnapshots(doc.data() as State,Date.now());}catch{/* readPlayer validates the real state */}}
   trafficReadMap(tx).set(ref.path,prior);
@@ -177,7 +247,7 @@ async function readTraffic(tx:Transaction,player:State,cx:number,cy:number,now:n
  return trafficView(page.docs.map(d=>({id:d.id,data:d.data()})),player,cx,cy,now);
 }
 function writePlayer(tx:Transaction,ref:DocumentReference,state:State,previous?:State){
- const uid=ref.path.split('/')[1];if(ref.path!=='demoPlayers/'+uid)throw Error('PERSONAL_DEADLINE_INTEGRITY');
+ const uid=ref.path.split('/')[1];if(ref.path!==playerCollection()+'/'+uid)throw Error('PERSONAL_DEADLINE_INTEGRITY');
  const realm=residenceId(state),task=personalDeadline(uid,realm,state),work=personalDeadlineRef(realm,personalDeadlineKey(uid));
  tx.set(ref,state);if(task)tx.set(work,task);else tx.delete(work);
  // Separate from occupancy: a visual record alone can never create a castle.
@@ -189,6 +259,7 @@ function scopedTransaction<T>(uid:string,fn:(tx:Transaction)=>Promise<T>,allocat
  const j=journalScope.getStore();
  if(j&&j.uid!==uid)throw new HttpsError('internal','JOURNAL_SCOPE_INVALID');
  return db.runTransaction(async tx=>{
+  await liveAccountFence(tx,uid);
   const receipt=j?stateRef(uid).collection('requestReceipts').doc(j.id):null;
   if(j&&receipt){
    const existing=await tx.get(receipt),status=journalStatus(j,existing.data(),existing.exists).status;
@@ -231,7 +302,8 @@ function scopedTransaction<T>(uid:string,fn:(tx:Transaction)=>Promise<T>,allocat
     }
    }
   }
-  if(allocate&&!player.exists){const docs=await Promise.all(KINGDOMS.map(k=>tx.get(realmDoc(k.id))));id=chooseKingdom(Object.fromEntries(KINGDOMS.map((k,i)=>[k.id,docs[i].exists?(docs[i].data() as RealmLedger).contributors:0])));}
+  if(allocate&&!player.exists&&liveMode())id=FIRST_KINGDOM;
+  else if(allocate&&!player.exists){const docs=await Promise.all(KINGDOMS.map(k=>tx.get(realmDoc(k.id))));id=chooseKingdom(Object.fromEntries(KINGDOMS.map((k,i)=>[k.id,docs[i].exists?(docs[i].data() as RealmLedger).contributors:0])));}
   if(!fixedRealm(id))throw Error('KINGDOM_DESTINATION');
   return registryScope.run(null,()=>realmScope.run(id,()=>fn(tx)));
   };
@@ -249,6 +321,7 @@ async function resolveJournal(request:CallableRequest<unknown>,close:boolean){
  const uid=guard(request.auth),data=object(request.data,['method','request']),j=journalRequest(data.method,data.request);
  const ref=stateRef(uid).collection('requestReceipts').doc(j.id);
  return db.runTransaction(async tx=>{
+  await liveAccountFence(tx,uid);
   const existing=await tx.get(ref);let result=journalStatus(j,existing.data(),existing.exists);
   if(close&&result.status==='NOT_FOUND'){
    const record=newReceipt(j,'CLOSED',Date.now());tx.create(ref,record);result={status:record.status,recordedAtMs:record.recordedAtMs};
@@ -1421,7 +1494,7 @@ async function planFieldAction(tx:Transaction,uid:string,settled:State,a:Action,
  if(a.type==='JOIN_PALACE_SIEGE')return planSiegeAction(tx,uid,settled,a,id,now,rev);
  if(a.type==='APPLY_TERRITORY_PLAN')return planAllianceTerritory(tx,uid,settled,a,id,now,rev);
  // Legacy launches remain available only in isolated rehearsal. Existing trips may finish.
- if(access(process.env).mode==='STAGE'&&['START_WILD','START_WILD_AUTO'].includes(a.type))throw Error('WILD_ROUND_TRIP_REQUIRED');
+ if((access(process.env).mode==='STAGE'||liveMode())&&['START_WILD','START_WILD_AUTO'].includes(a.type))throw Error('WILD_ROUND_TRIP_REQUIRED');
  const p={x:a.x as number,y:a.y as number},state=structuredClone(settled),prior={...state.resources};
  const ctx=await fieldTile(tx,uid,state,p,now),writes:MarchWrite[]=[];
  let view:object;
@@ -1795,9 +1868,9 @@ function marchRef(id:string){return realmRef().collection('cityMarches').doc(id)
 type MarchWrite={ref:DocumentReference;value:DocumentData|null};
 function commitMarchWrite(tx:Transaction,w:MarchWrite){
  // Any definitive city march revision supersedes an older delayed work record.
- if(/^demoRealms\/[^/]+\/cityMarchDeadlines\/[^/]+$/.test(w.ref.path))tx.delete(cityDeadlineRetryRef(w.ref.path.split('/').at(-1)!));
+ if(w.ref.path.split('/').length===4&&w.ref.path.split('/')[0]===realmCollection()&&w.ref.path.split('/')[2]==='cityMarchDeadlines')tx.delete(cityDeadlineRetryRef(w.ref.path.split('/').at(-1)!));
  if(w.value===null)tx.delete(w.ref);
- else if(/^demoPlayers\/[^/]+$/.test(w.ref.path))writePlayer(tx,w.ref,w.value as State);
+ else if(w.ref.path.split('/').length===2&&w.ref.path.split('/')[0]===playerCollection())writePlayer(tx,w.ref,w.value as State);
  else tx.set(w.ref,w.value);
 }
 function deadlineRef(id:string){return realmRef().collection('cityMarchDeadlines').doc(id);}
@@ -2512,7 +2585,7 @@ async function runPersonalDeadlineBatch(realm:KingdomId,limit=PERSONAL_DEADLINE_
 async function backfillPersonalDeadlines(after:string|null=null,limit=PERSONAL_DEADLINE_BATCH){
  workerGuard();
  if(!Number.isSafeInteger(limit)||limit<1||limit>PERSONAL_DEADLINE_BATCH||(after!==null&&(!after||after.length>128||after.includes('/')||/^__.*__$/.test(after))))throw Error('PERSONAL_DEADLINE_INVALID_BATCH');
- let query=db.collection('demoPlayers').orderBy(FieldPath.documentId()).limit(limit);
+ let query=db.collection(playerCollection()).orderBy(FieldPath.documentId()).limit(limit);
  if(after!==null)query=query.startAfter(after);
  const page=await query.get(),now=Date.now(),result={examined:0,repaired:0,unchanged:0,unsupported:0,failed:0,nextAfter:null as string|null};
  for(const entry of page.docs){
@@ -2679,7 +2752,7 @@ export const recoverDeadlines=playerCall('recoverDeadlines',async request=>{cons
 async function backfillRecovery(after:string|null=null,limit=10){
  workerGuard();
  if(!Number.isSafeInteger(limit)||limit<1||limit>10||after!==null&&(!after||after.length>128||after.includes('/')||/^__.*__$/.test(after)))throw Error('RECOVERY_INVALID_BATCH');
- let query=db.collection('demoPlayers').orderBy(FieldPath.documentId()).limit(limit);if(after!==null)query=query.startAfter(after);
+ let query=db.collection(playerCollection()).orderBy(FieldPath.documentId()).limit(limit);if(after!==null)query=query.startAfter(after);
  const page=await query.get(),result={examined:0,repaired:0,documentsChanged:0,unverified:0,failed:0,nextAfter:null as string|null};
  for(const doc of page.docs){result.examined++;try{const r=await recoverAccount(doc.id,true);result.repaired+=r.repaired;result.documentsChanged+=r.documentsChanged;result.unverified+=r.unverified;}catch{result.failed++;}}
  // Return the cursor even when some accounts require investigation, avoiding starvation.
@@ -2810,7 +2883,7 @@ export const royalDispatchAction=playerCall('royalDispatchAction',async request=
 });
 
 // Administrative records are separate from all playable kingdoms, never exposed as direct Firestore access.
-function compensationRoot(){return db.collection('demoRealms').doc('demo-operations');}
+function compensationRoot(){return db.collection(realmCollection()).doc('demo-operations');}
 function compensationRef(id:string){return compensationRoot().collection('compensationCampaigns').doc(id);}
 function compensationIndexRef(){return compensationRoot().collection('administration').doc('activeCompensations');}
 function compensationReceiptRef(uid:string,id:string){return stateRef(uid).collection('compensationReceipts').doc(id);}
@@ -2968,7 +3041,7 @@ function operationsLocalGuard(){
  demoGuard();
  if(!['127.0.0.1:8080','localhost:8080'].includes(process.env.FIRESTORE_EMULATOR_HOST??'')||!['127.0.0.1:9099','localhost:9099'].includes(process.env.FIREBASE_AUTH_EMULATOR_HOST??''))throw Error('MAINTENANCE_LOCAL_ONLY');
 }
-function laneRef(lane:Lane){return db.collection('demoRealms').doc('demo-operations').collection('maintenanceLanes').doc(lane.id);}
+function laneRef(lane:Lane){return db.collection(realmCollection()).doc('demo-operations').collection('maintenanceLanes').doc(lane.id);}
 async function runLane(lane:Lane,batch:number):Promise<Record<string,number>>{
  switch(lane.worker){
   case 'CITY':return runCityDeadlineBatch(lane.realm!,batch);
@@ -2984,7 +3057,7 @@ async function runMaintenanceTick(maxLanes=MAX_LANES_PER_TICK,batch=MAX_MAINTENA
  operationsLocalGuard();return maintenanceTick(maxLanes,batch);
 }
 type SchedulerFence={slot:number;epoch:number;token:string};
-function schedulerRef(){return db.collection('demoRealms').doc('demo-operations').collection('scheduler').doc('stageMaintenance');}
+function schedulerRef(){return db.collection(realmCollection()).doc('demo-operations').collection('scheduler').doc('stageMaintenance');}
 async function maintenanceTick(maxLanes:number,batch:number,exclude:ReadonlySet<string>=new Set(),fence?:SchedulerFence,lanes:readonly Lane[]=LANES){
  if(!Number.isSafeInteger(maxLanes)||maxLanes<1||maxLanes>MAX_LANES_PER_TICK||!Number.isSafeInteger(batch)||batch<1||batch>MAX_MAINTENANCE_BATCH)throw Error('MAINTENANCE_INVALID_LIMIT');
  const token=randomUUID();
