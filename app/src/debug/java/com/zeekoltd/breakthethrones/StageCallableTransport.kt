@@ -31,10 +31,11 @@ object StageSession {
 }
 
 /** One pinned account for this gateway instance; no bearer or game state written to the journal. */
-class StageCallableTransport(private val auth: FirebaseAuth) {
-    val project: String = BuildConfig.BTT_STAGE_PROJECT
+class StageCallableTransport(private val auth: FirebaseAuth) : ConnectedCallableTransport {
+    override val environment = "STAGE"
+    override val project: String = BuildConfig.BTT_STAGE_PROJECT
     private val user: FirebaseUser = auth.currentUser ?: throw IOException("STAGE_AUTH_REQUIRED")
-    val uid: String = user.uid
+    override val uid: String = user.uid
     private var opened = false
     init { check(BuildConfig.BTT_STAGE_PREVIEW); verifyIdentity() }
     private fun verifyIdentity() {
@@ -42,11 +43,11 @@ class StageCallableTransport(private val auth: FirebaseAuth) {
         if (current == null || current.uid != uid || current.isAnonymous || !current.isEmailVerified)
             throw IOException("STAGE_AUTH_REQUIRED")
     }
-    fun journalSlot(): String {
+    override fun journalSlot(): String {
         val bytes = MessageDigest.getInstance("SHA-256").digest(("$project:$uid").toByteArray(Charsets.UTF_8))
         return "stage_" + bytes.take(16).joinToString("") { "%02x".format(it.toInt() and 255) }
     }
-    fun open() {
+    override fun open() {
         val c = post("getSessionContract", JSONObject(), true)
         if (c.optString("environment") != "STAGE" || c.optString("project") != project ||
             c.optString("uid") != uid || c.optInt("protocolVersion") != 1 || c.optInt("operationJournalVersion") != 1 ||
@@ -54,7 +55,7 @@ class StageCallableTransport(private val auth: FirebaseAuth) {
             throw IOException("STAGE_CONTRACT_MISMATCH")
         opened = true
     }
-    fun call(name: String, data: JSONObject): JSONObject {
+    override fun call(name: String, data: JSONObject): JSONObject {
         check(opened)
         return request(name, data)
     }

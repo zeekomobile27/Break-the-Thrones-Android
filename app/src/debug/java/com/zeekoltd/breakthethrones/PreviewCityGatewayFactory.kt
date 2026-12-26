@@ -12,7 +12,12 @@ object PreviewCityGatewayFactory {
         if (route == null) { check(BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW); OfflineStrategyClient(context) } else SharedCityGateway(context.applicationContext, route)
 
     fun shared(context: Context, route: PreviewCityRoute): EmulatorStrategyGateway {
-        check(BuildConfig.BTT_OFFLINE_PREVIEW || BuildConfig.BTT_STAGE_PREVIEW)
+        check(BuildConfig.BTT_OFFLINE_PREVIEW || BuildConfig.BTT_STAGE_PREVIEW || BuildConfig.BTT_LIVE_SERVER)
+        if (BuildConfig.BTT_LIVE_SERVER) {
+            check(route.slot == "P" && !route.external)
+            val transport = LiveCallableTransport(context)
+            return EmulatorStrategyGateway(DemoSessionJournal(context, transport.journalSlot()), null, transport)
+        }
         if (BuildConfig.BTT_STAGE_PREVIEW) {
             check(route.slot == "S" && !route.external)
             val transport = StageCallableTransport(StageSession.auth(context))
@@ -47,6 +52,8 @@ private class SharedCityGateway(private val app: Context, private val route: Pre
     override fun preview(action: JSONObject): JSONObject = existing().preview(action)
     override fun execute(action: JSONObject): JSONObject = existing().execute(action)
     override fun hasPending(): Boolean = existing().hasPending()
+    override fun accountProfile(): JSONObject = existing().accountProfile()
+    override fun royalMailSummary(): JSONObject = existing().royalMailSummary()
     override fun recoveryStatus(): JSONObject = existing().recoveryStatus()
     override fun recoverDeadlines(): JSONObject = existing().recoverDeadlines()
     override fun pendingStatus(): JSONObject = existing().pendingStatus()

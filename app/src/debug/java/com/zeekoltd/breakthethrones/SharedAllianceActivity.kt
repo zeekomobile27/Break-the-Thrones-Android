@@ -158,13 +158,13 @@ class SharedAllianceActivity : AppCompatActivity() {
     override fun attachBaseContext(newBase: Context) = super.attachBaseContext(LanguageManager.localizedContext(newBase))
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Release has neither this source nor its manifest entry. Normal debug builds also stop here.
-        if (!BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW) { finish(); return }
+        // This canonical chamber is also compiled into the connected original release; ordinary debug stops here.
+        if (!BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW && !BuildConfig.BTT_LIVE_SERVER) { finish(); return }
         LanguageManager.init(this)
         val route = try { PreviewCityRoute.read(intent) } catch (_: IllegalArgumentException) { finish(); return }
-        externalEmulator = if (BuildConfig.BTT_STAGE_PREVIEW) false else savedInstanceState?.getBoolean("externalEmulator") ?: route?.external ?: intent.getBooleanExtra("externalEmulator", false)
-        val allowedSlots = if (BuildConfig.BTT_STAGE_PREVIEW) listOf("S") else if (externalEmulator) listOf("A", "B") else LocalCouncilTransport.slots
-        slot = if (BuildConfig.BTT_STAGE_PREVIEW) "S" else savedInstanceState?.getString("slot")?.takeIf { it in allowedSlots } ?: route?.slot ?: "A"
+        externalEmulator = if (BuildConfig.BTT_LIVE_SERVER || BuildConfig.BTT_STAGE_PREVIEW) false else savedInstanceState?.getBoolean("externalEmulator") ?: route?.external ?: intent.getBooleanExtra("externalEmulator", false)
+        val allowedSlots = if (BuildConfig.BTT_LIVE_SERVER) listOf("P") else if (BuildConfig.BTT_STAGE_PREVIEW) listOf("S") else if (externalEmulator) listOf("A", "B") else LocalCouncilTransport.slots
+        slot = if (BuildConfig.BTT_LIVE_SERVER) "P" else if (BuildConfig.BTT_STAGE_PREVIEW) "S" else savedInstanceState?.getString("slot")?.takeIf { it in allowedSlots } ?: route?.slot ?: "A"
         reminderSession = OperationReminderManager.activate(this)
         val section = if (route == null) null else PreviewCityRoute.section(intent)
         val destination = section?.destination
@@ -179,7 +179,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             else -> error("Missing connected city destination")
         }
         tab = savedInstanceState?.getInt("tab")?.coerceIn(0, 8) ?: startTab
-        worldExpanded=savedInstanceState?.getBoolean("worldExpanded") ?: false
+        worldExpanded=savedInstanceState?.getBoolean("worldExpanded") ?: (BuildConfig.BTT_LIVE_SERVER && tab==6)
         if(tab==6){
             val savedRealm=savedInstanceState?.getString("sectorRealm")
             val requestedRealm=if(savedInstanceState!=null)savedRealm else intent.getStringExtra("btt.world.realm")
@@ -199,7 +199,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     worldProvinceBorders=savedInstanceState?.getBoolean("sectorBorders") ?: false
                     worldExpanded=savedInstanceState?.getBoolean("worldExpanded") ?: true
                 }
-            }else if(route==null && !BuildConfig.BTT_STAGE_PREVIEW && intent.getBooleanExtra("openWorld",false)&&x in 0f..999f&&y in 0f..999f){
+            }else if(route==null && !BuildConfig.BTT_STAGE_PREVIEW && !BuildConfig.BTT_LIVE_SERVER && intent.getBooleanExtra("openWorld",false)&&x in 0f..999f&&y in 0f..999f){
                 // Older isolated practice routes only; never use unscoped coordinates for a staging account.
                 sectorChoice=SectorRequest(x.toInt()/32,y.toInt()/32);worldPose=WorldCameraPose(x,y,2f);worldLandSelection=true
             }
@@ -254,7 +254,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     @Deprecated("Android back compatibility")
     override fun onBackPressed() {
-        if(tab==6 && worldExpanded && !busy){worldExpanded=false;render();return}
+        if(tab==6 && worldExpanded && !busy){if(BuildConfig.BTT_LIVE_SERVER){finish();return};worldExpanded=false;render();return}
         super.onBackPressed()
     }
     override fun onSaveInstanceState(outState: Bundle) {
@@ -473,7 +473,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             reason == "LOCAL_COUNCIL_CORRUPT" || reason == "LOCAL_COUNCIL_SAVE_FAILED" -> t("تعذر التحقق من حفظ التدريب. لم تتم إعادة ضبطه تلقائيًا.", "Practice save could not be verified. It has not been reset automatically.")
             reason.startsWith("LOCAL_COUNCIL_") -> t("تعذر تشغيل محرك التدريب المحلي. أعد المحاولة.", "Local practice engine could not complete the request. Retry.") + " (" + reason + ")"
             reason == "STAGE_RATE_LIMIT" -> t("بلغت حد الطلبات؛ انتظر دقيقة ثم أعد المحاولة.", "Request limit reached; wait a minute and retry.")
-            BuildConfig.BTT_STAGE_PREVIEW -> t("تعذر اعتماد اتصال الخادم أو الجلسة. لم يتم تحويلك للتدريب المحلي.", "Server connection or session unavailable. No offline fallback.")
+            BuildConfig.BTT_LIVE_SERVER || BuildConfig.BTT_STAGE_PREVIEW -> t("تعذر اعتماد اتصال الخادم أو الجلسة. لم يتم تحويلك للتدريب المحلي.", "Server connection or session unavailable. No offline fallback.")
             e is StrategyApiError -> t("رفض المحرك العملية. تحقق من الشروط وحدّث اللوحة.", "Engine rejected the action. Check requirements and refresh.")
             externalEmulator -> t("لا يوجد اتصال بمحاكي Firebase على الهاتف. شغّل المحاكي على حاسوب واربط المنافذ 9099 و5001، أو افتح عالم التدريب دون اتصال.", "Firebase emulator unavailable. Start it on a computer and reverse ports 9099 and 5001, or open offline practice.")
             else -> t("تعذر تشغيل عالم التدريب أو قراءة الحفظ المحلي. حدّث المجلس.", "Could not load the offline practice world. Refresh the chamber.")
@@ -616,6 +616,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun swap() {
         if (BuildConfig.BTT_STAGE_PREVIEW) return
+        if (BuildConfig.BTT_LIVE_SERVER) return
         if (busy || pending) return
         if (externalEmulator) { switchProfile(if (slot == "A") "B" else "A"); return }
         val accounts = LocalCouncilTransport.slots.filter { it != slot }
@@ -627,6 +628,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun switchProfile(next: String) {
         if (BuildConfig.BTT_STAGE_PREVIEW) return
+        if (BuildConfig.BTT_LIVE_SERVER) return
         if (busy || pending || next == slot) return
         confirm(t("الحساب التجريبي $next", "Demo profile $next"), t("حساب تدريب مستقل؛ لا ينقل تقدم المدينة الشخصية.", "Independent practice profile; no personal city progress is transferred.")) {
             reminderSession = OperationReminderManager.activate(this)
@@ -646,6 +648,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun switchConnection() {
         if (BuildConfig.BTT_STAGE_PREVIEW) return
+        if (BuildConfig.BTT_LIVE_SERVER) return
         if (busy || pending) return
         val next = !externalEmulator
         val message = if (next) t("هذا المسار يحتاج محاكي Firebase على حاسوب وربط منافذ USB. حفظ التدريب لن يُرسل إليه.", "Requires a running Firebase emulator and USB port forwarding. Practice saves are not sent.")
@@ -657,6 +660,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun practiceTools() {
         if (BuildConfig.BTT_STAGE_PREVIEW) return
+        if (BuildConfig.BTT_LIVE_SERVER) return
         if (busy || pending) return
         if (externalEmulator) { switchConnection(); return }
         val hours = listOf(1, 24, 168)
@@ -830,14 +834,14 @@ class SharedAllianceActivity : AppCompatActivity() {
         head.addView(label(if(tab in 6..7)t("مجلس المملكة", "Kingdom chamber")else t("مجلس التحالف", "Alliance chamber"), 18f, true), LinearLayout.LayoutParams(0, -2, 2f))
         button(head, t("تحديث", "Refresh"), !busy && !pending) { refresh(detail?.optJSONObject("alliance")?.optString("tag")) }
         val controls = row(screen)
-        controls.addView(label(if (BuildConfig.BTT_STAGE_PREVIEW) t("اختبار الخادم • حساب معتمد", "Server staging • approved account") else if (externalEmulator) t("محاكي خارجي • الحساب $slot", "External emulator • Profile $slot") else t("عالم تدريب دون اتصال • $slot", "Offline practice world • $slot"), 12f).apply { id = R.id.btt_council_mode }, LinearLayout.LayoutParams(0, -2, 2f))
-        if (!BuildConfig.BTT_STAGE_PREVIEW) button(controls, t("تبديل الحساب", "Switch profile"), !busy && !pending) { swap() }
-        if (!BuildConfig.BTT_STAGE_PREVIEW && !busy && !pending && (!externalEmulator || data == null)) button(screen, if (externalEmulator) t("فتح عالم التدريب دون اتصال", "Open offline practice") else t("أدوات التدريب ووقت المحاكاة", "Practice tools & clock")) { practiceTools() }
+        controls.addView(label(if (BuildConfig.BTT_LIVE_SERVER) t("المملكة • حساب معتمد","Kingdom • approved account") else if (BuildConfig.BTT_STAGE_PREVIEW) t("اختبار الخادم • حساب معتمد", "Server staging • approved account") else if (externalEmulator) t("محاكي خارجي • الحساب $slot", "External emulator • Profile $slot") else t("عالم تدريب دون اتصال • $slot", "Offline practice world • $slot"), 12f).apply { id = R.id.btt_council_mode }, LinearLayout.LayoutParams(0, -2, 2f))
+        if (!BuildConfig.BTT_STAGE_PREVIEW && !BuildConfig.BTT_LIVE_SERVER) button(controls, t("تبديل الحساب", "Switch profile"), !busy && !pending) { swap() }
+        if (!BuildConfig.BTT_STAGE_PREVIEW && !BuildConfig.BTT_LIVE_SERVER && !busy && !pending && (!externalEmulator || data == null)) button(screen, if (externalEmulator) t("فتح عالم التدريب دون اتصال", "Open offline practice") else t("أدوات التدريب ووقت المحاكاة", "Practice tools & clock")) { practiceTools() }
         if (status.isNotEmpty()) line(screen, status, true)
         if (busy) { screen.addView(ProgressBar(this), LinearLayout.LayoutParams(dp(28), dp(28)).apply { gravity = Gravity.CENTER }); return }
         if (pending) { pendingControls(screen); return }
         button(screen,t("سلامة العمليات المحفوظة","Saved work integrity")){recoveryConsole()}
-        if (data == null) { line(screen, if (BuildConfig.BTT_STAGE_PREVIEW) t("الاختبار يعتمد على الخادم فقط؛ لا يوجد حفظ لعبة محلي.", "Server-only staging; no local game save.") else if (externalEmulator) t("اتصال محاكي Firebase فقط؛ لا تُرسل بيانات حساب اللعبة.", "Firebase emulator only; no actual game account data is sent.") else t("هذا العالم مستقل ومحلي؛ لا يحتاج إلى الإنترنت أو Firebase.", "This practice world is local and independent; no internet or Firebase required.")); return }
+        if (data == null) { line(screen, if (BuildConfig.BTT_LIVE_SERVER) t("الاتصال بالخادم مطلوب لدخول المملكة.","Server connection required to enter the kingdom.") else if (BuildConfig.BTT_STAGE_PREVIEW) t("الاختبار يعتمد على الخادم فقط؛ لا يوجد حفظ لعبة محلي.", "Server-only staging; no local game save.") else if (externalEmulator) t("اتصال محاكي Firebase فقط؛ لا تُرسل بيانات حساب اللعبة.", "Firebase emulator only; no actual game account data is sent.") else t("هذا العالم مستقل ومحلي؛ لا يحتاج إلى الإنترنت أو Firebase.", "This practice world is local and independent; no internet or Firebase required.")); return }
         royalCourt?.let { court ->
             court.optJSONObject("notice")?.let { notice ->
                 val king=court.optString("kingId")
@@ -2195,7 +2199,7 @@ class SharedAllianceActivity : AppCompatActivity() {
 
     private fun rallyBoard(snap:StrategySnapshot) {
         val head=card(body,t("قيادة الحشود","Rally command"),R.drawable.btt_art_legion)
-        if (!BuildConfig.BTT_STAGE_PREVIEW && !externalEmulator) line(head, t("تدريب محلي بالقواعد نفسها؛ لا يُنقل إلى السيرفر الحقيقي.", "Local practice uses the same rules; progress is not transferred to the live server."))
+        if (!BuildConfig.BTT_STAGE_PREVIEW && !BuildConfig.BTT_LIVE_SERVER && !externalEmulator) line(head, t("تدريب محلي بالقواعد نفسها؛ لا يُنقل إلى السيرفر الحقيقي.", "Local practice uses the same rules; progress is not transferred to the live server."))
         button(head,t("خريطة المملكة","World map")){tab=6;refresh()}
         button(head,t("إعداد الفيالق","Manage corps")){armySection=3;render()}
         val personal=snap.derived.optJSONObject("rally")
@@ -4507,7 +4511,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     /** Dedicated viewport, uses the same verified map and command handlers as the council. */
     private fun renderExpandedWorld(){
         val head=row(screen)
-        button(head,t("رجوع","Back"),!busy){worldExpanded=false;render()}
+        button(head,t("رجوع","Back"),!busy){if(BuildConfig.BTT_LIVE_SERVER)finish() else {worldExpanded=false;render()}}
         head.addView(label(t("خريطة المملكة","Kingdom map"),17f,true),LinearLayout.LayoutParams(0,-2,2f))
         button(head,t("تحديث","Refresh"),!pending){refresh(detail?.optJSONObject("alliance")?.optString("tag"))}
         if(status.isNotEmpty())line(screen,status,true)

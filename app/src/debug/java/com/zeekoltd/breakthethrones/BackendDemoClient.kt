@@ -8,8 +8,8 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.UUID
 
-/** Debug source set only. No production Firebase SDK, credentials, GameState or cloud save access. */
-class BackendDemoClient(private val journal: DemoSessionJournal? = null, private val local: LocalCouncilTransport? = null, private val stage: StageCallableTransport? = null) {
+/** Shared receipt-backed client. Original Release requires the separate LIVE transport. */
+class BackendDemoClient(private val journal: DemoSessionJournal? = null, private val local: LocalCouncilTransport? = null, private val stage: ConnectedCallableTransport? = null) {
     class ApiError(val status: String, message: String) : IOException(message)
     data class Snapshot(val state: JSONObject, val serverMs: Long, val receivedElapsedMs: Long, val derived: JSONObject) {
         val revision: Long get() = state.getLong("revision")
@@ -34,7 +34,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
         catch (e: Exception) { journal?.release(journalOwner); throw e }
     }
     private fun signInNewDemoOwned(): String {
-        check(stage == null)
+        check(stage == null && !BuildConfig.BTT_LIVE_SERVER && !BuildConfig.BTT_STAGE_PREVIEW)
         check(!hasPending()) { "Resolve pending operation before switching account" }
         check(journal?.read() == null) { "Resume the existing demo slot" }
         val result = post("http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key", JSONObject().put("returnSecureToken", true), null)
@@ -53,6 +53,9 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
     private fun openOwned(): String {
         if (BuildConfig.BTT_STAGE_PREVIEW && (stage == null || local != null))
             throw IOException("STAGE_TRANSPORT_REQUIRED")
+        if (BuildConfig.BTT_LIVE_SERVER && (stage?.environment != "LIVE" || local != null))
+            throw IOException("LIVE_TRANSPORT_REQUIRED")
+        if (BuildConfig.BTT_STAGE_PREVIEW && stage?.environment != "STAGE") throw IOException("STAGE_TRANSPORT_REQUIRED")
         stage?.let { transport ->
             transport.open()
             val saved = journal?.read()
@@ -104,6 +107,10 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
         return submitPending(checkFirst = false)
     }
     @Synchronized fun snapshot(): Snapshot? = current?.let { it.copy(state = JSONObject(it.state.toString()), derived = JSONObject(it.derived.toString())) }
+    @Synchronized fun accountProfile(): JSONObject {
+        check(BuildConfig.BTT_LIVE_SERVER && stage?.environment == "LIVE")
+        return call("getLiveProfile",JSONObject())
+    }
     @Synchronized fun sync(): Snapshot {
         check(!hasPending()) { "Resolve pending operation first" }
         accept(call("syncState", JSONObject())); return snapshot()!!
@@ -275,8 +282,10 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
     }
     private fun call(name: String, data: JSONObject): JSONObject {
         journal?.assertOwner(journalOwner)
-        check(name in setOf("syncState", "getCatalog", "getPendingOperation", "closePendingOperation", "getRecoveryStatus", "recoverDeadlines", "getKingdoms", "getRoyalCourt", "royalCourtAction", "getRoyalDispatches", "royalDispatchAction", "getCompensations", "claimCompensation", "joinWorld", "getSector", "getSectorTraffic", "getWorldTile", "getRegionalSeat", "previewGameAction", "gameAction", "getPalace", "getPalacePrizes", "getPalaceSiegeReport", "getFrontierRegion", "getAllianceExchange", "getAllianceDiplomacy", "getAllianceRally", "diplomacyAction", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceTerritory", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp", "getRoyalEvents", "getAllianceCharters", "previewAllianceCharter", "allianceCharterAction", "getProvince", "previewProvinceAction", "provinceAction"))
+        check(name in setOf("getLiveProfile", "syncState", "getCatalog", "getPendingOperation", "closePendingOperation", "getRecoveryStatus", "recoverDeadlines", "getKingdoms", "getRoyalCourt", "royalCourtAction", "getRoyalDispatches", "royalDispatchAction", "getCompensations", "claimCompensation", "joinWorld", "getSector", "getSectorTraffic", "getWorldTile", "getRegionalSeat", "previewGameAction", "gameAction", "getPalace", "getPalacePrizes", "getPalaceSiegeReport", "getFrontierRegion", "getAllianceExchange", "getAllianceDiplomacy", "getAllianceRally", "diplomacyAction", "palaceAction", "getAlliance", "getAllianceDirectory", "allianceAction", "getAllianceDashboard", "getAllianceTerritory", "getAllianceProjects", "donateAllianceProject", "getAllianceHelp", "requestAllianceHelp", "giveAllianceHelp", "getRoyalEvents", "getAllianceCharters", "previewAllianceCharter", "allianceCharterAction", "getProvince", "previewProvinceAction", "provinceAction"))
+        if (name == "getLiveProfile") check(BuildConfig.BTT_LIVE_SERVER && stage?.environment == "LIVE")
         stage?.let { return it.call(name, data) }
+        check(!BuildConfig.BTT_LIVE_SERVER && !BuildConfig.BTT_STAGE_PREVIEW)
         val url = "http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name"
         val body = JSONObject().put("data", data)
         return try { post(url, body, requireNotNull(token)).getJSONObject("result") }
