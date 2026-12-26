@@ -7,7 +7,10 @@ import java.io.IOException
 /** The scene and chamber use precisely the same persisted profile and callable journal.
  * The gateway is acquired on the city's worker thread, never on the UI thread.
  */
+typealias ChamberStrategyGateway = EmulatorStrategyGateway
+
 object PreviewCityGatewayFactory {
+    val practiceSlots get() = LocalCouncilTransport.slots
     fun create(context: Context, route: PreviewCityRoute?): StrategyGateway =
         if (route == null) { check(BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW); OfflineStrategyClient(context) } else SharedCityGateway(context.applicationContext, route)
 

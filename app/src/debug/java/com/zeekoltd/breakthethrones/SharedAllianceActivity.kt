@@ -32,7 +32,7 @@ import java.util.UUID
 import java.util.concurrent.Executors
 
 /**
- * Private debug-only royal chamber. Default: isolated on-device callable rehearsal.
+ * Shared royal chamber. Production uses the authenticated server gateway.
  * An explicit external emulator mode retains real loopback integration tests.
  * Neither shares personal city saves or production Firebase accounts.
  */
@@ -41,7 +41,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var screen: LinearLayout
     private lateinit var body: LinearLayout
-    private var gateway: EmulatorStrategyGateway? = null // worker-only
+    private var gateway: ChamberStrategyGateway? = null // worker-only
     private var slot = "A"
     private var reminderSession = ""
     private val reminderControls = OperationReminderControls(this) { reconcileReminder(); if (live) render() }
@@ -163,7 +163,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         LanguageManager.init(this)
         val route = try { PreviewCityRoute.read(intent) } catch (_: IllegalArgumentException) { finish(); return }
         externalEmulator = if (BuildConfig.BTT_LIVE_SERVER || BuildConfig.BTT_STAGE_PREVIEW) false else savedInstanceState?.getBoolean("externalEmulator") ?: route?.external ?: intent.getBooleanExtra("externalEmulator", false)
-        val allowedSlots = if (BuildConfig.BTT_LIVE_SERVER) listOf("P") else if (BuildConfig.BTT_STAGE_PREVIEW) listOf("S") else if (externalEmulator) listOf("A", "B") else LocalCouncilTransport.slots
+        val allowedSlots = if (BuildConfig.BTT_LIVE_SERVER) listOf("P") else if (BuildConfig.BTT_STAGE_PREVIEW) listOf("S") else if (externalEmulator) listOf("A", "B") else PreviewCityGatewayFactory.practiceSlots
         slot = if (BuildConfig.BTT_LIVE_SERVER) "P" else if (BuildConfig.BTT_STAGE_PREVIEW) "S" else savedInstanceState?.getString("slot")?.takeIf { it in allowedSlots } ?: route?.slot ?: "A"
         reminderSession = OperationReminderManager.activate(this)
         val section = if (route == null) null else PreviewCityRoute.section(intent)
@@ -293,7 +293,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         worker.shutdown()
         super.onDestroy()
     }
-    private fun connection(): EmulatorStrategyGateway {
+    private fun connection(): ChamberStrategyGateway {
         val existing = gateway ?: run {
             PreviewCityGatewayFactory.shared(applicationContext, PreviewCityRoute(slot, externalEmulator)).also { gateway = it }
         }
@@ -301,7 +301,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         return existing
     }
     private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection in 0..3,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,siegeArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5,provinceSeatMode,seatAwardWeek,tab==8&&charterSection==5,diplomacyPartner,exchangePartner,tab==4 && workSection==3 && armySection==7,tab==5,sectorIntentRealm ?: profile?.state?.optJSONObject("home")?.optString("realm"),tab==0&&territoryMode,territoryPage)
-    private fun capture(g: EmulatorStrategyGateway, request: Fetch): ViewData {
+    private fun capture(g: ChamberStrategyGateway, request: Fetch): ViewData {
         val synced = g.sync()
         val snap = if(synced.state.optJSONObject("home")==null)g.joinWorld() else synced
         val dash = g.allianceDashboard()
@@ -479,7 +479,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             else -> t("تعذر تشغيل عالم التدريب أو قراءة الحفظ المحلي. حدّث المجلس.", "Could not load the offline practice world. Refresh the chamber.")
         }
     }
-    private fun <T> run(loading: String, call: (EmulatorStrategyGateway) -> T, done: (T) -> Unit) {
+    private fun <T> run(loading: String, call: (ChamberStrategyGateway) -> T, done: (T) -> Unit) {
         if (busy || !live) return
         OperationReminderManager.pauseSchedule(this, reminderSession)
         busy = true; status = loading; render()
@@ -619,7 +619,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (BuildConfig.BTT_LIVE_SERVER) return
         if (busy || pending) return
         if (externalEmulator) { switchProfile(if (slot == "A") "B" else "A"); return }
-        val accounts = LocalCouncilTransport.slots.filter { it != slot }
+        val accounts = PreviewCityGatewayFactory.practiceSlots.filter { it != slot }
         val names = accounts.map { name ->
             name + " • " + if (name == "E") t("قلعة البداية 5", "Starting castle 5") else t("قلعة البداية 18", "Starting castle 18")
         }
@@ -681,7 +681,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }
             }.setNegativeButton(t("إغلاق", "Close"), null).show()
     }
-    private fun mutation(label: String, tag: String? = null, action: (EmulatorStrategyGateway) -> Unit) {
+    private fun mutation(label: String, tag: String? = null, action: (ChamberStrategyGateway) -> Unit) {
         val request = fetch(tag)
         run(t("جارٍ تنفيذ الطلب…", "Submitting request…"), { g ->
             if (g.hasPending()) throw java.io.IOException("EMULATOR_OPERATION_PENDING")
