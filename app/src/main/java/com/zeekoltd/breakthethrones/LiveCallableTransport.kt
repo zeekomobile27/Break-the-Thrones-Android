@@ -85,13 +85,24 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
     }
     private fun post(name: String, data: JSONObject, refresh: Boolean): JSONObject {
         verifyIdentity()
-        val token = Tasks.await(user.getIdToken(refresh), 15, TimeUnit.SECONDS).token
-            ?: throw IOException("LIVE_AUTH_REQUIRED")
+        val tokenStarted = SystemClock.elapsedRealtime()
+        val token = try {
+            (Tasks.await(user.getIdToken(refresh), 15, TimeUnit.SECONDS).token
+                ?: throw IOException("LIVE_AUTH_REQUIRED")).also {
+                LivePerformanceTrace.record("auth_token",SystemClock.elapsedRealtime()-tokenStarted)
+            }
+        } catch (e: Exception) {
+            LivePerformanceTrace.record("auth_token",SystemClock.elapsedRealtime()-tokenStarted,ok=false)
+            throw e
+        }
         verifyIdentity()
         val body = JSONObject().put("data", data).toString().toByteArray(Charsets.UTF_8)
         if (body.size > 32_768) throw IOException("LIVE_REQUEST_TOO_LARGE")
         val c = URL("https://europe-west1-break-the-thrones.cloudfunctions.net/$name").openConnection() as HttpsURLConnection
         var consumed = false
+        var responseBytes = 0
+        var succeeded = false
+        val started = SystemClock.elapsedRealtime()
         try {
             c.instanceFollowRedirects = false
             c.connectTimeout = 10000
@@ -116,6 +127,7 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
                 out.toByteArray()
             }
             consumed = true
+            responseBytes = bytes.size
             verifyIdentity()
             val response = try { JSONObject(String(bytes, Charsets.UTF_8)) }
             catch (e: org.json.JSONException) {
@@ -127,8 +139,9 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
             }
             if (code == 401) throw StrategyApiError("UNAUTHENTICATED", "LIVE_HTTP_401")
             if (code !in 200..299) throw IOException("LIVE_HTTP_$code")
-            return response.getJSONObject("result")
+            return response.getJSONObject("result").also { succeeded = true }
         } finally {
+            LivePerformanceTrace.record(name,SystemClock.elapsedRealtime()-started,responseBytes,succeeded)
             // A fully consumed response returns its socket to the HTTPS pool.
             // Broken/partial responses are never reused.
             if (!consumed) c.disconnect()

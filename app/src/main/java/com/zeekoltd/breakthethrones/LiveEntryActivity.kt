@@ -51,20 +51,43 @@ class LiveEntryActivity : AppCompatActivity() {
         val resume=Button(this).apply {text=tr("متابعة إلى المملكة","Continue to kingdom")}
         val change=Button(this).apply {text=tr("تسجيل الخروج","Sign out")}
         listOf(title,status,enter,resume,change).forEach { panel.addView(it,LinearLayout.LayoutParams(-1,ViewGroup.LayoutParams.WRAP_CONTENT)) }
+        val loading = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK); isClickable=true; isFocusable=true
+            visibility=android.view.View.GONE
+        }
+        val loadingCard=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
+            setPadding(dp(24),dp(22),dp(24),dp(22));setBackgroundResource(R.drawable.bg_store_card)
+            addView(android.widget.ProgressBar(this@LiveEntryActivity),LinearLayout.LayoutParams(dp(44),dp(44)))
+            addView(TextView(this@LiveEntryActivity).apply{
+                text=tr("يرجى الانتظار","Please wait");setTextColor(0xffffd780.toInt());textSize=18f;gravity=Gravity.CENTER
+            })
+            addView(TextView(this@LiveEntryActivity).apply{
+                text=tr("جارٍ التحقق من الاتصال بالخادم","Verifying server connection");setTextColor(Color.WHITE);gravity=Gravity.CENTER
+            })
+        }
+        loading.addView(loadingCard,FrameLayout.LayoutParams(-2,-2,Gravity.CENTER))
+        frame.addView(loading,FrameLayout.LayoutParams(-1,-1))
         setContentView(frame)
         fun enable(value:Boolean){busy=!value;enter.isEnabled=value;resume.isEnabled=value;change.isEnabled=value}
         fun connect(){
             if(busy)return
             enable(false)
             status.text=tr("جارٍ التحقق من الخادم…","Verifying server access…")
+            loading.visibility=android.view.View.VISIBLE
+            panel.importantForAccessibility=android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             worker.execute {
-                val result=runCatching { LiveCallableTransport(applicationContext).apply { open(); call("getLiveProfile", org.json.JSONObject()) } }
+                val started = android.os.SystemClock.elapsedRealtime()
+                val result=runCatching { LiveCallableTransport(applicationContext).open() }
+                LivePerformanceTrace.record("entry_contract",android.os.SystemClock.elapsedRealtime()-started,ok=result.isSuccess)
                 runOnUiThread {
                     if(isFinishing||isDestroyed)return@runOnUiThread
                     enable(true)
                     if(result.isSuccess){
                         startActivity(PreviewCityRoute("P",false).city(this));finish()
                     }else{
+                        loading.visibility=android.view.View.GONE
+                        panel.importantForAccessibility=android.view.View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                         val error=result.exceptionOrNull()
                         status.text=when((error as? StrategyApiError)?.status){
                             "PERMISSION_DENIED" -> tr("الحساب غير موثّق أو غير متاح لدخول المملكة.","This account is not verified or is unavailable.")

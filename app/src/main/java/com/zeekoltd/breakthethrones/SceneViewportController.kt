@@ -11,6 +11,9 @@ import android.widget.TextView
 
 /** HUD children remain inside their real hit-test parent; artwork is fitted separately. */
 internal object SceneViewportController {
+    // HUD TextViews live across thousands of clock/snapshot updates. Install at
+    // most one fitter per view, retaining the original design font size.
+    private val fitted = java.util.WeakHashMap<TextView, Boolean>()
     fun bind(activity: Activity) {
         val scene = activity.findViewById<ViewGroup>(R.id.sceneViewport) ?: return
         scene.clipChildren = true
@@ -49,6 +52,7 @@ internal object SceneViewportController {
         }
     }
     fun fitText(text: TextView) {
+        if (fitted.put(text,true)==true) return
         val original = text.textSize
         val paint = android.text.TextPaint(text.paint)
         val min = minOf(original, 7f * text.resources.displayMetrics.scaledDensity)

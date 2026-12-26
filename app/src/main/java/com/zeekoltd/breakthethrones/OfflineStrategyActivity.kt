@@ -78,7 +78,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private var lastProfileAttempt = -1L
     // Optional reads never hold the city loading gate or change economic state.
     private fun loadLiveDetails() {
-        if (!BuildConfig.BTT_LIVE_SERVER || !foreground || profileScreenOpen || busy || stale || cityRequestPending || liveDetailsRunning || isFinishing || isDestroyed) return
+        if (!BuildConfig.BTT_LIVE_SERVER || !foreground || profileScreenOpen || activeDialog != null || busy || stale || cityRequestPending || liveDetailsRunning || isFinishing || isDestroyed) return
         val confirmed = snapshot ?: return
         val elapsed = SystemClock.elapsedRealtime()
         val account = profileDirty && !LiveReadPolicy.fresh(lastProfileAttempt, elapsed, 30_000L)
@@ -170,7 +170,36 @@ class OfflineStrategyActivity : AppCompatActivity() {
     var activeDialog: android.app.Dialog? = null
         private set
     private var cityRequestPending = false
-    val uiReady: Boolean get() = snapshot != null && !busy && !stale && !cityRequestPending && activeDialog == null
+    private var startupUid: String? = null
+    private var startupStarted = 0L
+    private var transitioning = false
+    private val livePreviewEpoch = java.util.concurrent.atomic.AtomicLong()
+    private fun loadingVisible() = BuildConfig.BTT_LIVE_SERVER && findViewById<View>(R.id.startupLoadingOverlay).visibility == View.VISIBLE
+    private fun startupStage(message: String) {
+        if (!loadingVisible() || isFinishing || isDestroyed) return
+        findViewById<TextView>(R.id.tvStartupLoadingMessage).text = message
+    }
+    private fun showLoading(message: String) {
+        if (!BuildConfig.BTT_LIVE_SERVER) return
+        findViewById<View>(R.id.startupLoadingOverlay).apply { visibility = View.VISIBLE; bringToFront(); requestFocus() }
+        findViewById<View>(R.id.sceneViewport).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        findViewById<TextView>(R.id.tvStartupLoadingTitle).text = tr("يرجى الانتظار", "Please wait")
+        startupStage(message)
+        findViewById<View>(R.id.startupLoadingProgress).visibility = View.VISIBLE
+        findViewById<View>(R.id.startupRetry).visibility = View.GONE
+        findViewById<View>(R.id.startupChangeAccount).visibility = View.GONE
+    }
+    private fun startupFailure() {
+        if (!loadingVisible()) return
+        findViewById<View>(R.id.startupLoadingProgress).visibility = View.GONE
+        startupStage(if (cityRequestPending) tr("توجد عملية محفوظة. تحقق من إيصال الخادم قبل المتابعة.", "A saved operation needs server receipt verification.") else tr("تعذر تحديث بيانات اللعبة. تحقق من الاتصال وأعد المحاولة.", "Could not update game data. Check your connection and retry."))
+        findViewById<TextView>(R.id.startupRetry).apply {
+            visibility = View.VISIBLE
+            text = if (cityRequestPending) tr("استعادة العملية", "Recover operation") else tr("إعادة المحاولة", "Retry")
+        }
+        findViewById<View>(R.id.startupChangeAccount).visibility = View.VISIBLE
+    }
+    val uiReady: Boolean get() = snapshot != null && !busy && !stale && !cityRequestPending && activeDialog == null && !transitioning && !loadingVisible()
     private fun safeUi(name: String, block: () -> Unit) {
         if (isFinishing || isDestroyed) return
         try { block() } catch (e: Exception) {
@@ -178,6 +207,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             getSharedPreferences("btt_offline_ui_diagnostics", Context.MODE_PRIVATE).edit()
                 .putString("last", "$name\n${android.util.Log.getStackTraceString(e).take(12000)}").apply()
             activeDialog?.dismiss(); activeDialog = null
+            if (loadingVisible()) { stale = true; startupFailure() }
             Toast.makeText(this, tr("تعذر فتح النافذة. يمكنك متابعة اللعب وإعادة المحاولة.", "Could not open window. You can keep playing and retry."), Toast.LENGTH_LONG).show()
         }
     }
@@ -206,8 +236,29 @@ class OfflineStrategyActivity : AppCompatActivity() {
             finish(); return
         }
         reminderSession = OperationReminderManager.activate(this)
-        client = PreviewCityGatewayFactory.create(this, cityRoute)
+        if (BuildConfig.BTT_LIVE_SERVER && runCatching { LiveSession.auth(this).currentUser }.getOrNull() == null) {
+            LiveEntryActivity.signOutAndExit(this); return
+        }
+        try { client = PreviewCityGatewayFactory.create(this, cityRoute) }
+        catch (e: Exception) {
+            if (BuildConfig.BTT_LIVE_SERVER) { LiveEntryActivity.signOutAndExit(this); return }
+            throw e
+        }
         setContentView(R.layout.activity_offline_strategy)
+        if (BuildConfig.BTT_LIVE_SERVER) {
+            startupUid = LiveSession.auth(this).currentUser?.uid
+            startupStarted = SystemClock.elapsedRealtime()
+            showLoading(tr("جارٍ تحديث بيانات اللعبة • الاتصال بالخادم", "Updating game data • connecting"))
+            findViewById<View>(R.id.startupRetry).setOnClickListener {
+                if (!busy) {
+                    if (cityRequestPending) showCityPending()
+                    else { showLoading(tr("جارٍ الاتصال بالخادم", "Connecting to server")); refresh() }
+                }
+            }
+            findViewById<View>(R.id.startupChangeAccount).setOnClickListener {
+                if (!busy) LiveEntryActivity.signOutAndExit(this)
+            }
+        }
         SceneViewportController.bind(this)
         EdgeToEdgeImmersive.apply(this)
         listOf(R.id.layoutVipClick,R.id.layoutCastleRewardsClick,R.id.layoutWeeklyQuestsClick,R.id.btnNavArena,R.id.layoutTavernClick,R.id.layoutWeaponsClick,R.id.layoutFormationClick,R.id.btnNavPalace,R.id.btnRoyalCamp,R.id.btnStrategyAlliance,R.id.btnStrategyEvents).forEach { id ->
@@ -265,6 +316,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                         profileDirty=true;profileScreenOpen=true
                         startActivity(android.content.Intent(this,LiveProfileActivity::class.java))
                     })
+                    items.add(tr("قياس الأداء","Performance measurements") to {showLivePerformance()})
                     items.add(tr("تسجيل الخروج","Sign out") to {LiveEntryActivity.signOutAndExit(this)})
                     items.add(tr("تحديث اتصال الخادم","Retry server connection") to {activeDialog?.dismiss();refresh()})
                     if(uiReady)items.add(tr("دليل أنظمة المملكة","Kingdom systems directory") to {showConnectedDirectory()})
@@ -322,7 +374,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.imgImperialGate).visibility = View.INVISIBLE
         findViewById<View>(R.id.sceneViewport).visibility = View.VISIBLE
-        refresh()
+        if (BuildConfig.BTT_LIVE_SERVER) findViewById<View>(R.id.startupLoadingOverlay).postOnAnimation { if (!isFinishing && !isDestroyed) refresh() }
+        else refresh()
     }
     override fun onSaveInstanceState(outState: Bundle) {
         worldCamera?.let { pose->outState.putFloat("btt.map.x",pose.x);outState.putFloat("btt.map.y",pose.y);outState.putFloat("btt.map.zoom",pose.zoom) }
@@ -432,10 +485,17 @@ class OfflineStrategyActivity : AppCompatActivity() {
         if (target.resolveActivity(packageManager) == null) return
         activeDialog?.dismiss()
         activeDialog = null
+        if (BuildConfig.BTT_LIVE_SERVER && section == PreviewCityRoute.Section.WORLD) {
+            transitioning = true
+            findViewById<View>(R.id.imgImperialGate).apply { visibility = View.VISIBLE; bringToFront() }
+        }
         // Release ownership before opening the new screen. A pending request cannot be replaced.
         work({
             if (client.hasPending()) throw java.io.IOException("EMULATOR_OPERATION_PENDING")
             client.close()
+        }, failure = {
+            transitioning = false
+            findViewById<View>(R.id.imgImperialGate).visibility = View.INVISIBLE
         }) {
             startActivity(target)
             finish()
@@ -521,6 +581,17 @@ class OfflineStrategyActivity : AppCompatActivity() {
             contentDescription = text
             SceneViewportController.fitText(this)
         }
+        if (BuildConfig.BTT_LIVE_SERVER && snapshot != null) {
+            // Network/pending indicators belong to the status strip, not the
+            // confirmed economic counters. Stale state remains non-actionable.
+            findViewById<TextView>(R.id.tvMainTotalPower).text = snapshot?.derived?.optLong("power")?.toString() ?: "—"
+            if(stale && !cityRequestPending)findViewById<TextView>(R.id.strategyBanner).apply {
+                text=tr("بيانات مؤكدة سابقة • اضغط للتحديث","Last confirmed data • tap to refresh")
+                contentDescription=text
+                SceneViewportController.fitText(this)
+            }
+            return
+        }
         findViewById<TextView>(R.id.tvMainTotalPower).text = when {
             busy && snapshot == null -> tr("تحديث…", "Updating…")
             cityRequestPending -> tr("طلب محفوظ ينتظر التحقق", "Saved request pending")
@@ -528,7 +599,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             else -> snapshot?.derived?.optLong("power")?.toString() ?: "—"
         }
     }
-    private fun <T> work(block: () -> T, done: (T) -> Unit) {
+    private fun <T> work(block: () -> T, failure: ((Throwable) -> Unit)? = null, done: (T) -> Unit) {
         if (busy || isFinishing || isDestroyed) return
         OperationReminderManager.pauseSchedule(this, reminderSession)
         busy = true; status()
@@ -544,7 +615,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     result.fold(onSuccess = { nextSync = SystemClock.elapsedRealtime() + (if(cityRoute==null)15000L else CityAgendaPolicy.SHARED_IDLE_MS); safeUi("worker result") { done(it); reconcileReminder() } }, onFailure = {
                         stale = stale || cityRequestPending || snapshot == null || it !is StrategyApiError || it.status == "ABORTED"
                         if (cityRequestPending) { activeDialog?.dismiss(); activeDialog = null }
-                        Toast.makeText(this, tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ") + (if(it.message=="LOGISTICS_REQUIREMENTS")tr("شروط محطة القوافل غير مكتملة","Station requirements are not met") else CityDevelopmentPresentation.error(it.message.orEmpty()) ?: CommandPlanPresentation.error(it.message.orEmpty()) ?: WorkOrderPresentation.error(it.message.orEmpty()) ?: OccasionPresentation.error(it.message.orEmpty()) ?: it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
+                        if (loadingVisible()) startupFailure()
+                        failure?.invoke(it)
+                        if (failure == null && !loadingVisible()) Toast.makeText(this, tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ") + (if(it.message=="LOGISTICS_REQUIREMENTS")tr("شروط محطة القوافل غير مكتملة","Station requirements are not met") else CityDevelopmentPresentation.error(it.message.orEmpty()) ?: CommandPlanPresentation.error(it.message.orEmpty()) ?: WorkOrderPresentation.error(it.message.orEmpty()) ?: OccasionPresentation.error(it.message.orEmpty()) ?: it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
                     })
                     status()
                 }
@@ -657,10 +730,20 @@ class OfflineStrategyActivity : AppCompatActivity() {
         activeDialog = null
         if(cityRoute!=null && !busy)lastAgendaSync=SystemClock.elapsedRealtime()
         if (BuildConfig.BTT_LIVE_SERVER) {
+            if (loadingVisible() && !busy) showLoading(tr("جارٍ تحديث بيانات اللعبة","Updating game data"))
             work({
-                if (!opened) { client.openProfile(); opened = true }
-                if (client.hasPending()) { client.retryPending(); client.syncAfterAcceptedMutation() }
-                else client.sync()
+                if (!opened) {
+                    val uid = client.openProfile()
+                    check(uid == startupUid) { "LIVE_AUTH_REQUIRED" }
+                    opened = true
+                }
+                if (client.hasPending()) {
+                    handler.post { startupStage(tr("جارٍ التحقق من العملية المحفوظة", "Verifying saved operation")) }
+                    client.retryPending(); client.syncAfterAcceptedMutation()
+                } else {
+                    handler.post { startupStage(tr("جارٍ تحميل بيانات المدينة", "Loading confirmed city data")) }
+                    client.sync()
+                }
             }) { confirmed ->
                 accept(confirmed)
                 after?.invoke()
@@ -711,6 +794,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     private fun accept(state: StrategySnapshot) {
         val first = snapshot == null
+        if (BuildConfig.BTT_LIVE_SERVER) {
+            check(startupUid != null && LiveSession.auth(this).currentUser?.uid == startupUid && state.revision >= 0L && state.serverMs > 0L && !cityRequestPending) { "LIVE_CITY_IDENTITY_OR_PENDING" }
+        }
+        val renderStarted = SystemClock.elapsedRealtime()
         val agenda=try{CityAgendaSnapshot(state)}catch(e:Exception){stale=true;cityAgenda=null;throw e}
         cityAgenda=agenda;resumeSync=false
         snapshot = state; stale = false
@@ -758,6 +845,16 @@ class OfflineStrategyActivity : AppCompatActivity() {
             v.findViewById<View>(R.id.imgCollect).visibility = if (p.resource != null && pending.getLong(p.resource) > 0L) View.VISIBLE else View.GONE
         }
         renderTimers(); status()
+        if (BuildConfig.BTT_LIVE_SERVER) {
+            LivePerformanceTrace.record("city_render", SystemClock.elapsedRealtime() - renderStarted)
+            if (loadingVisible()) {
+                findViewById<View>(R.id.startupLoadingOverlay).visibility = View.GONE
+                findViewById<View>(R.id.sceneViewport).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                findViewById<View>(R.id.sceneViewport).postOnAnimation {
+                    if (!isDestroyed) LivePerformanceTrace.record("city_first_frame", SystemClock.elapsedRealtime() - startupStarted)
+                }
+            }
+        }
     }
     private fun jobs(): List<JSONObject> {
         val list = snapshot?.state?.getJSONArray("jobs") ?: return emptyList()
@@ -2743,8 +2840,361 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val s=requireNotNull(snapshot).state;val log=s.getJSONArray("completionLog"); val entries=(0 until log.length()).reversed().map { i -> val r=log.getJSONObject(i); "${operationName(r.getString("kind"))} • ${if(r.getString("kind")=="FRONTIER")FrontierPresentation.target(r.getString("target")) else if(r.getString("kind")=="LOGISTICS")ProvincePresentation.region(r.getString("target").toIntOrNull() ?: 0) else if(r.getString("kind")=="HERITAGE")heritageName(r.getString("target")) else r.getString("target")}" to { Toast.makeText(this,tr("عملية مكتملة", "Completed operation"),Toast.LENGTH_SHORT).show() } }
         royalChoices(tr("السجل الملكي", "Royal log"),entries,R.drawable.btt_art_mail,tr("سجل العمليات المحلية المكتملة، وليس بريدًا من لاعبين آخرين.","Local completion log, not messages from other players."))
     }
+    private data class LiveCommandChoice(val label: String, val action: JSONObject, val max: Int = 0,
+                                         val unitTerms: JSONObject? = null, val trainSpeed: Int = 0)
+
+    private fun liveCommandError(error: Throwable): String {
+        val reason=error.message.orEmpty()
+        return CityDevelopmentPresentation.error(reason) ?: WorkOrderPresentation.error(reason) ?: when(reason) {
+            "INSUFFICIENT", "INSUFFICIENT_RESOURCES" -> tr("الموارد غير كافية","Insufficient resources")
+            "QUEUE_BUSY" -> tr("يوجد عمل جارٍ في الطابور نفسه","This queue already has an active order")
+            "CAPACITY", "CAMP_CAPACITY" -> tr("العدد يتجاوز السعة المتاحة","Available capacity exceeded")
+            "TIER_LOCKED" -> tr("درجة الجنود غير مفتوحة","Troop tier is locked")
+            "NOT_ENOUGH_WOUNDED" -> tr("العدد أكبر من المصابين","Not enough wounded troops")
+            "NOT_ENOUGH_AVAILABLE" -> tr("القوات المتاحة غير كافية","Not enough available troops")
+            "CASTLE_LEVEL_REQUIRED" -> tr("يرجى تطوير القلعة أولاً","Upgrade the castle first")
+            else -> tr("راجع الشروط والاتصال","Check requirements and connection")
+        }
+    }
+    private fun showLivePerformance() {
+        val report = LivePerformanceTrace.report().ifBlank { tr("لا توجد قياسات بعد", "No measurements yet") }
+        val scroll = ScrollView(this).apply { addView(storeLabel(report, 12f).apply { setTextIsSelectable(true); setPadding(dp(12), dp(12), dp(12), dp(12)) }) }
+        dialog(AlertDialog.Builder(this).setTitle(tr("قياس الأداء • هذه الجلسة", "Performance • this process"))
+            .setView(scroll).setNegativeButton(tr("إغلاق","Close"),null)
+            .setPositiveButton(tr("نسخ التقرير","Copy report")) { _,_ ->
+                (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("BTT timings", report))
+            })
+    }
+
+    private fun showLiveBuilding(p: Plot) {
+        val snap = snapshot ?: return
+        val b = snap.derived.optJSONObject("administration")?.let { councilArray(it,"buildings") }?.firstOrNull { it.optString("building")==p.key }
+        val level = snap.state.getJSONObject("buildings").getInt(p.key)
+        if (level >= 30) { showHazm(p.key); return }
+        val detail = mutableListOf(tr("المستوى","Level")+" $level → "+(level+1))
+        b?.let {
+            detail.add(tr("آخر سعر مؤكد • قبل المعاينة", "Last confirmed estimate • before quote")+": "+councilResources(it.optJSONObject("cost")))
+            detail.add(tr("المدة المقدرة", "Estimated duration")+": "+timer(it.optLong("durationMs")))
+            for (r in councilArray(it,"requirementsStatus")) detail.add((if(r.optBoolean("met")) "✓ " else "• ")+councilName(r.optString("building"))+" "+r.optInt("current")+"/"+r.optInt("required"))
+            it.optJSONArray("blockers")?.let { a -> for(i in 0 until a.length()) detail.add(councilBlocker(a.optString(i))) }
+        }
+        val extras = mutableListOf<Pair<String,()->Unit>>()
+        p.resource?.let { k -> extras.add(tr("جمع المورد","Collect resource") to {quote(action("COLLECT_RESOURCE","resource" to k),tr("جمع المورد","Collect resource"))}) }
+        extras.add(tr("تفاصيل المبنى وبقية الوظائف","Building details & other actions") to {openPlot(p,true)})
+        showLiveCommand(tr(p.ar,p.en)+" • "+tr("تطوير","Upgrade"),listOf(LiveCommandChoice(tr("تطوير","Upgrade"),action("UPGRADE_BUILDING","building" to p.key))),
+            art=p.sprite, initialDetail=detail.joinToString("\n"), extra=extras)
+    }
+
+    /**
+     * Open immediately from a confirmed snapshot. Only the final server quote unlocks
+     * the single journaled mutation. A changing draft never applies an older response.
+     */
+    private fun showLiveCommand(title: String, choices: List<LiveCommandChoice>, art: Int = 0,
+                                initialDetail: String = "", extra: List<Pair<String,()->Unit>> = emptyList(),
+                                after: (() -> Unit)? = null) {
+        val snap = snapshot ?: return
+        if (!foreground || busy || stale || cityRequestPending || choices.isEmpty() || isFinishing || isDestroyed) return
+        val openedAt = SystemClock.elapsedRealtime()
+        activeDialog?.dismiss()
+        val policy = LiveCityCommandPolicy(snap.revision)
+        val container = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(12)); setBackgroundResource(R.drawable.bg_store_gradient) }
+        val header = storeLabel(itemName(title),20f,true).apply { gravity=Gravity.CENTER; setTextColor(0xffffd780.toInt()) }
+        container.addView(header)
+        val scroll = ScrollView(this).apply { isFillViewport=false }
+        val content = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(0,dp(8),0,dp(8)) }
+        scroll.addView(content)
+        container.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        if (art != 0) content.addView(ImageView(this).apply { setImageResource(art); scaleType=ImageView.ScaleType.FIT_CENTER; contentDescription=title },LinearLayout.LayoutParams(-1,dp(132)))
+        val balance = snap.state.getJSONObject("resources")
+        val balanceRow = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setBackgroundResource(R.drawable.bg_store_card); setPadding(dp(8),dp(8),dp(8),dp(8)) }
+        listOf("wheat" to R.drawable.ic_resource_wheat,"iron" to R.drawable.ic_resource_iron,"gold" to R.drawable.ic_resource_gold).forEach { (k,icon) ->
+            val col = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER }
+            col.addView(ImageView(this).apply{setImageResource(icon);scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription=resourceName(k)},LinearLayout.LayoutParams(dp(28),dp(28)))
+            col.addView(storeLabel(councilNumber(balance.getLong(k)),12f,true).apply{gravity=Gravity.CENTER})
+            balanceRow.addView(col,LinearLayout.LayoutParams(0,-2,1f))
+        }
+        content.addView(balanceRow)
+        if(initialDetail.isNotBlank())content.addView(storeLabel(initialDetail,14f))
+        val select = Spinner(this).apply { adapter=ArrayAdapter(this@OfflineStrategyActivity,android.R.layout.simple_spinner_dropdown_item,choices.map{it.label}) }
+        if(choices.size>1)content.addView(select,LinearLayout.LayoutParams(-1,dp(54)))
+        val amount = EditText(this).apply { inputType=InputType.TYPE_CLASS_NUMBER; setSingleLine(); filters=arrayOf(InputFilter.LengthFilter(5)); setText("1"); setTextColor(Color.WHITE) }
+        val qty = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
+        qty.addView(storeLabel(tr("العدد","Quantity"),14f,true))
+        qty.addView(amount,LinearLayout.LayoutParams(0,dp(52),1f))
+        val maxButton=android.widget.Button(this).apply{text=tr("الحد الأقصى","Max");setBackgroundResource(R.drawable.hall_dark_button);setTextColor(0xffffd780.toInt())}
+        qty.addView(maxButton)
+        val limit=storeLabel("",12f)
+        content.addView(qty);content.addView(limit)
+        val estimate = storeLabel("",13f).apply { visibility=View.GONE }
+        content.addView(estimate)
+        val resultCard=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setBackgroundResource(R.drawable.bg_store_card);setPadding(dp(12),dp(12),dp(12),dp(12)) }
+        val result=storeLabel(tr("جارٍ التحقق من الخادم…","Checking server quote…"),14f,true)
+        resultCard.addView(result)
+        val progress=ProgressBar(this).apply { isIndeterminate=true;visibility=View.GONE }
+        resultCard.addView(progress,LinearLayout.LayoutParams(dp(30),dp(30)).apply{gravity=Gravity.CENTER})
+        content.addView(resultCard)
+        val footer=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+        val confirm=android.widget.Button(this).apply { text=tr("تأكيد","Confirm");isEnabled=false;setBackgroundResource(R.drawable.hall_gold_button);setTextColor(0xff241609.toInt()) }
+        val retry=android.widget.Button(this).apply { text=tr("إعادة التحقق","Refresh quote");visibility=View.GONE;setBackgroundResource(R.drawable.hall_dark_button);setTextColor(0xffffd780.toInt()) }
+        val close=android.widget.Button(this).apply {text=tr("رجوع","Back");setBackgroundResource(R.drawable.hall_dark_button);setTextColor(0xffffd780.toInt())}
+        val extraButtons=extra.map { (label, action) -> android.widget.Button(this).apply {text=label;setBackgroundResource(R.drawable.hall_dark_button);setTextColor(0xffffd780.toInt());content.addView(this);setOnClickListener{ if(!busy) { activeDialog?.dismiss(); action() } }} }
+        footer.addView(confirm);footer.addView(retry);footer.addView(close);container.addView(footer)
+        val d=AlertDialog.Builder(this).setView(container).create()
+        var inFlight=false
+        var waiting: LiveCityCommandPolicy.Ticket?=null
+        var lastPayload:String?=null
+        var draftInitialized=false
+        var eligibleAt=0L
+        var blocked=false
+        var submitting=false
+        fun current()=activeDialog===d && d.isShowing && !isDestroyed && !isFinishing
+        fun revision()=snapshot?.revision ?: -1L
+        fun valid()=current() && foreground && !busy && !stale && !cityRequestPending && !resumeSync && revision()==snap.revision
+        fun needsRefresh(){
+            blocked=true;waiting=null;policy.select(null);confirm.isEnabled=false;progress.visibility=View.GONE;retry.visibility=View.VISIBLE
+            retry.text=tr("تحديث حالة المدينة","Refresh city state")
+            result.text=tr("تغيرت الحالة أو انتهت الجلسة؛ أعد تحديث المدينة قبل الطلب.","State or session changed; refresh the city before requesting again.")
+        }
+        lateinit var launch: Runnable
+        val expiry=Runnable {
+            if(current()&&!submitting&&!policy.ready(revision(),SystemClock.elapsedRealtime())){
+                confirm.isEnabled=false;retry.visibility=View.VISIBLE
+                if(!blocked){retry.text=tr("إعادة التحقق","Refresh quote");result.text=tr("انتهت صلاحية المعاينة، أعد التحقق.","Quote expired; refresh it.")}
+            }
+        }
+        launch=Runnable {
+            if(!current()||inFlight||submitting||blocked)return@Runnable
+            val ticket=waiting ?: return@Runnable
+            if(!valid()){needsRefresh();return@Runnable}
+            val delay=eligibleAt-SystemClock.elapsedRealtime()
+            if(delay>0){handler.postDelayed(launch,delay);return@Runnable}
+            waiting=null;inFlight=true;progress.visibility=View.VISIBLE
+            val started=SystemClock.elapsedRealtime()
+            val epoch=livePreviewEpoch.get()
+            worker.execute {
+                val response=runCatching {
+                    check(livePreviewEpoch.get()==epoch) { "QUOTE_SUPERSEDED" }
+                    check(!client.hasPending())
+                    if(client.snapshot()?.revision!=ticket.revision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+                    client.preview(JSONObject(ticket.payload))
+                }
+                LivePerformanceTrace.record("command_quote",SystemClock.elapsedRealtime()-started,ok=response.isSuccess)
+                handler.post {
+                    inFlight=false
+                    if(!current())return@post
+                    if(!valid()){needsRefresh();return@post}
+                    if(policy.isCurrent(ticket)) {
+                        progress.visibility=View.GONE
+                        val q=response.getOrNull()
+                        if(q!=null){
+                            val detail=runCatching{quoteLines(JSONObject(ticket.payload),q)}
+                            if(detail.isSuccess&&policy.accepts(ticket,q.optLong("revision",-1L),revision(),SystemClock.elapsedRealtime())){
+                                result.text=detail.getOrThrow().joinToString("\n")
+                                confirm.isEnabled=true;retry.visibility=View.GONE
+                                handler.removeCallbacks(expiry);handler.postDelayed(expiry,LiveCityCommandPolicy.QUOTE_TTL_MS)
+                            }else needsRefresh()
+                        }else{
+                            val error=response.exceptionOrNull()
+                            if(error is StrategyApiError && error.status=="ABORTED") needsRefresh()
+                            else {
+                                result.text=tr("لم يعتمد الخادم المعاينة: ","Server did not authorize this quote: ")+(error?.let{liveCommandError(it)}?:tr("راجع الشروط والاتصال","Check requirements and connection"))
+                                confirm.isEnabled=false;retry.visibility=View.VISIBLE;retry.text=tr("إعادة التحقق","Refresh quote")
+                            }
+                        }
+                    }
+                    if(waiting!=null)handler.post(launch)
+                }
+            }
+        }
+        fun change(immediate:Boolean=false){
+            if(!current()||submitting||blocked)return
+            if(!valid()){needsRefresh();return}
+            val choice=choices[select.selectedItemPosition.coerceIn(0,choices.lastIndex)]
+            val count=amount.text.toString().toIntOrNull()
+            qty.visibility=if(choice.max>0)View.VISIBLE else View.GONE
+            limit.visibility=qty.visibility
+            limit.text=tr("متاح حتى ","Available up to ")+choice.max
+            val payload=if(choice.max>0&&(count==null||count !in 1..choice.max))null else JSONObject(choice.action.toString()).apply{if(choice.max>0)put("amount",count!!)}.toString()
+            // Only server-provided unit terms for this exact tier are used for
+            // estimates. Other tiers wait for the authoritative quote.
+            estimate.visibility=View.GONE
+            val terms=choice.unitTerms
+            if(payload!=null && count!=null && choice.max>0 && terms!=null){
+                val cost=terms.optJSONObject("cost")
+                val duration=terms.optLong("durationMs")
+                if(cost!=null&&duration>0L&&choice.trainSpeed in 0..100){
+                    val total=JSONObject()
+                    for(k in listOf("wheat","iron","gold"))total.put(k,cost.getLong(k)*count)
+                    val ms=kotlin.math.ceil(duration.toDouble()*count*100/(100+choice.trainSpeed)/1000).toLong()*1000
+                    estimate.text=tr("تقدير من آخر بيانات معتمدة: ","Estimate from last confirmed data: ")+councilResources(total)+" • "+timer(ms)
+                    estimate.visibility=View.VISIBLE
+                }
+            }
+            // Spinner initialization and equal text callbacks must not schedule
+            // a second read for an identical draft. Explicit retry may re-quote.
+            if(!immediate && draftInitialized && payload==lastPayload)return
+            draftInitialized=true;lastPayload=payload
+            handler.removeCallbacks(launch);handler.removeCallbacks(expiry)
+            livePreviewEpoch.incrementAndGet()
+            waiting=policy.select(payload);confirm.isEnabled=false;retry.visibility=View.GONE
+            result.text=if(payload==null)tr("أدخل عدداً صالحاً","Enter a valid quantity") else tr("جارٍ التحقق من السعر والمدة…","Checking cost and duration…")
+            progress.visibility=if(payload==null)View.GONE else View.VISIBLE
+            eligibleAt=SystemClock.elapsedRealtime()+if(immediate)0L else LiveCityCommandPolicy.DEBOUNCE_MS
+            if(waiting!=null&&!inFlight)handler.postDelayed(launch,(eligibleAt-SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+        }
+        select.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){change()}
+            override fun onNothingSelected(parent:AdapterView<*>?){}
+        }
+        amount.addTextChangedListener(object:TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){change()}
+            override fun afterTextChanged(s:Editable?){}
+        })
+        maxButton.setOnClickListener{amount.setText(choices[select.selectedItemPosition.coerceIn(0,choices.lastIndex)].max.toString())}
+        retry.setOnClickListener {
+            if(blocked){d.dismiss();refresh()}else change(true)
+        }
+        close.setOnClickListener{if(!submitting)d.dismiss()}
+        confirm.setOnClickListener {
+            if(!valid()){needsRefresh();return@setOnClickListener}
+            val ticket=policy.begin(revision(),SystemClock.elapsedRealtime()) ?: run {change(true);return@setOnClickListener}
+            submitting=true;handler.removeCallbacks(launch);handler.removeCallbacks(expiry)
+            confirm.isEnabled=false;retry.visibility=View.GONE;close.isEnabled=false;select.isEnabled=false;amount.isEnabled=false;maxButton.isEnabled=false
+            extraButtons.forEach{it.isEnabled=false};d.setCancelable(false);d.setCanceledOnTouchOutside(false)
+            progress.visibility=View.VISIBLE;result.text=tr("جارٍ اعتماد العملية…","Committing operation…")
+            val started=SystemClock.elapsedRealtime()
+            work({
+                if(client.snapshot()?.revision!=ticket.revision || client.hasPending())throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+                client.execute(JSONObject(ticket.payload))
+                requireNotNull(client.snapshot())
+            }, failure = {
+                LivePerformanceTrace.record("command_commit",SystemClock.elapsedRealtime()-started,ok=false)
+                submitting=false
+                if(cityRequestPending){showCityPending()}else if(current()){
+                    d.setCancelable(true);close.isEnabled=true;needsRefresh()
+                }
+            }) { confirmed ->
+                LivePerformanceTrace.record("command_commit",SystemClock.elapsedRealtime()-started)
+                accept(confirmed);d.dismiss()
+                if(foreground)after?.invoke()
+            }
+        }
+        activeDialog=d
+        d.setOnDismissListener{
+            livePreviewEpoch.incrementAndGet()
+            handler.removeCallbacks(launch);handler.removeCallbacks(expiry);waiting=null
+            if(activeDialog===d)activeDialog=null
+        }
+        d.show()
+        d.window?.apply{
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setLayout((resources.displayMetrics.widthPixels-dp(24)).coerceAtLeast(dp(240)),minOf((resources.displayMetrics.heightPixels*0.88f).toInt(),dp(710)))
+            setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        content.post { if(current())LivePerformanceTrace.record("command_open",SystemClock.elapsedRealtime()-openedAt) }
+        change(true)
+    }
+
+    private fun quoteLines(a: JSONObject, q: JSONObject): List<String> {
+        val actionJson = a.toString()
+    val delta = q.getJSONObject("balanceDelta")
+    val lines = listOf("wheat" to tr("قمح", "Wheat"), "iron" to tr("حديد", "Iron"), "gold" to tr("ذهب", "Gold")).map { (k, label) ->
+        val n = delta.getLong(k); "$label: ${if (n > 0) "+" else ""}$n"
+    }.toMutableList()
+    q.optJSONObject("itemDelta")?.let { changes -> for(k in changes.keys()) lines.add("${itemName(k)}: ${changes.getLong(k)}") }
+    q.optJSONObject("heroShardDelta")?.let { changes -> for(k in changes.keys()) { val n=changes.optLong(k);lines.add("${tr("شظايا", "Shards")} ${heroName(k.toIntOrNull()?:0)}: ${if(n>0) "+" else ""}$n") } }
+    if(a.optString("type")=="SET_ROYAL_TITLE")lines.add(tr("اللقب المختار: ","Selected title: ")+titleName(a.optString("title")))
+    q.optJSONObject("projected")?.optJSONObject("camp")?.let { lines.add(tr("سعة المعسكر المتاحة: ", "Free camp capacity: ") + it.getLong("free")) }
+    q.optJSONObject("expedition")?.let { e -> lines.add("${tr("الحمولة عند العودة", "Cargo on return")}: ${resourceName(e.optString("resource"))} +${e.optLong("amount")}") }
+    q.optJSONObject("job")?.let { j ->
+        lines.add(tr("المدة: ", "Duration: ") + timer(j.getLong("endsAtMs") - j.getLong("startsAtMs")))
+        j.optJSONObject("treatment")?.let{ u->for(k in u.keys())lines.add(troopName(k.substringBefore(':'))+" T"+k.substringAfter(':')+" × "+u.optLong(k))}
+    }
+    if(a.optString("type")=="CLAIM_REWARD_PLAN"){
+        lines.add(tr("الاستحقاقات المحددة فقط:", "Selected earned rewards only:"))
+        lines.addAll(RewardPlanPresentation.detail(JSONObject(actionJson),q){r->courtGroup(r.getString("group"))+" • "+courtSubject(r)})
+        lines.add(tr("تُستلم دفعة واحدة أو تُرفض بالكامل؛ لا تُستلم أي مكافأة أخرى.", "The entire batch commits or is rejected; no other rewards are claimed."))
+    }
+    if(a.optString("type")=="START_CARAVAN_PLAN"){
+        lines.add(CaravanPlanPresentation.quoteText(JSONObject(actionJson),q))
+    }
+    if(a.optString("type")=="START_DEVELOPMENT_PLAN"){
+        val plan=q.optJSONObject("developmentPlan")?:run{throw StrategyApiError("ABORTED", "PREVIEW_MISMATCH")}
+        for(j in councilArray(plan,"jobs")){
+            lines.add(workDeskTitle(j)+" × "+j.getLong("amount")+" • "+timer(j.getLong("endsAtMs")-j.getLong("startsAtMs")))
+            lines.add(workDeskResources(j.getJSONObject("cost")))
+            j.optJSONObject("treatment")?.let{lines.add(workDeskUnits(it))}
+            j.optString("source").takeIf{it.isNotEmpty()}?.let{lines.add(tr("من الدرجة","From tier")+" T"+it.substringAfter(':'))}
+        }
+        lines.add(tr("الرصيد بعد اعتماد جميع الأعمال","Balance after all orders")+": "+workDeskResources(plan.getJSONObject("balanceAfter")))
+        lines.add(tr("إما بدء جميع الأعمال معًا أو رفضها جميعًا. لا تُنشأ أعمال مستقبلية.","All orders start together or none start. No future orders are scheduled."))
+    }
+    if(a.optString("type")=="SET_FORMATION_PLAN"){
+        val target=q.optJSONObject("projected")?.let{councilArray(it,"formations")}?.firstOrNull{it.optInt("slot")==a.getInt("slot")}
+        val requested=a.getJSONObject("units")
+        val expected=requested.keys().asSequence().associateWith{requested.getInt(it)}
+        if(target==null||target.optInt("hero",-1)!=a.getInt("hero")||formationUnits(target)!=expected){
+            throw StrategyApiError("ABORTED", "PREVIEW_MISMATCH")
+        }
+        lines.add(tr("الفيلق","Corps")+" "+target.getInt("slot")+" • "+formationHeroName(target.getInt("hero")))
+        lines.add(tr("العدد","Units")+" "+target.getInt("count")+"/"+target.getInt("capacity"))
+        lines.add(tr("قوة الوحدات","Unit power")+" "+target.getLong("power"))
+        lines.add(workDeskUnits(requested))
+        lines.add(tr("لا تُحجز القوات قبل الإرسال","Troops are not reserved until dispatch"))
+    }
+    if(a.optString("type")=="SET_COMMAND_PLAN"){
+        val plan=q.optJSONObject("commandPlan")?:run{throw StrategyApiError("ABORTED", "PREVIEW_MISMATCH")}
+        lines.addAll(commandPlanRows(plan))
+        lines.add(tr("تُحفظ القوالب المختارة دون إرسال القوات أو تغيير المهام الجارية.","Selected templates are saved without dispatching troops or altering active duties."))
+    }
+    if(a.optString("type")=="SPEEDUP_WORK_PLAN"){
+        val plan=q.optJSONObject("workPlan")?:run{throw StrategyApiError("ABORTED", "PREVIEW_MISMATCH")}
+        for(r in councilArray(plan,"rows")){
+            lines.add(workDeskTitle(r)+" • "+tr("الوقت المختصر","Time saved")+" "+timer(r.getLong("effectiveMs")))
+            lines.add(tr("الموعد الجديد","New deadline")+" "+OccasionPresentation.date(r.getLong("newEndsAtMs"))+" • "+tr("وقت غير مستخدم","Unused time")+" "+timer(r.getLong("wastedMs")))
+        }
+    }
+    for(r in councilArray(q,"cancelledWork")){
+        lines.add(workDeskTitle(r)+" × "+r.getLong("amount")+" • "+tr("المسترد","Refund")+" "+workDeskResources(r.getJSONObject("refund")))
+        val units=workDeskUnits(r.optJSONObject("units"));if(units.isNotEmpty())lines.add(units)
+    }
+    if(a.optString("type")=="START_MODERNIZATION"){
+        val plan=q.optJSONObject("personnelPlan")
+        if(plan==null){throw StrategyApiError("ABORTED", "PREVIEW_MISMATCH")}
+        for(j in councilArray(plan,"jobs")){
+            val kind=j.getString("kind");val target=j.getString("target")
+            lines.add(operationName(kind)+" • "+operationTarget(kind,target)+" × "+j.getLong("amount")+" • "+timer(j.getLong("endsAtMs")-j.getLong("startsAtMs")))
+            val manifest=j.optJSONObject("promotionSources")?:j.optJSONObject("treatment")
+            if(manifest!=null)for(key in manifest.keys())lines.add(troopName(key.substringBefore(':'))+" T"+key.substringAfter(':')+" × "+manifest.getLong(key))
+        }
+        val gain=councilArray(q,"modernizationPreview").sumOf{it.getLong("powerGain")}
+        if(gain>0L)lines.add(tr("القوة المكتسبة عند اكتمال الترقيات","Power gained on promotion completion")+" +"+gain)
+    }
+    if(a.optString("type") in setOf("ASSIGN_WEAPON","EQUIP_WEAPON","EQUIP_HERO","HERO_XP","STAR_HERO","HERO_SKILL","REFINE_WEAPON")) {
+        val old=snapshot?.derived?.optJSONObject("modifiers")?.optJSONObject("totals")
+        val next=q.optJSONObject("projected")?.optJSONObject("modifiers")?.optJSONObject("totals")
+        if(old!=null&&next!=null) for(k in next.keys()) { val from=old.optInt(k);val to=next.optInt(k);if(from!=to)lines.add("${propertyName(k)}: $from% → $to%") }
+        val hero=a.optInt("hero",0);if(hero>0){val from=snapshot?.derived?.optJSONObject("heroStats")?.optJSONObject(hero.toString());val to=q.optJSONObject("projected")?.optJSONObject("heroStats")?.optJSONObject(hero.toString());if(from!=null&&to!=null){for((k,label)in listOf("health" to tr("الحيوية","Health"),"attack" to tr("الهجوم","Attack"),"defense" to tr("الدفاع","Defense"))){val before=from.optInt(k);val afterValue=to.optInt(k);if(before!=afterValue)lines.add("$label: $before → $afterValue")}}}
+    }
+
+    if(a.optString("type")=="START_FRONTIER")lines.add(tr("تثبت نقاط المهمة وتعود الوحدات عند النهاية؛ قد تحتاج وحدات إلى العلاج. المؤونة لا تسترد عند الإلغاء.","Score is locked and units return at completion; some may require care. Supplies are not refunded on cancellation."))
+    if(a.optString("type")=="CANCEL_FRONTIER")lines.add(tr("تعود جميع الوحدات دون مكافأة أو استرداد المؤونة.","All units return without a reward or supply refund."))
+    if(a.optString("type")=="UPGRADE_LOGISTICS_STATION")lines.add(tr("تبدأ خصائص المحطة بعد اكتمال الإنشاء، ولا تتغير الرحلات الجارية.","Station benefits begin after construction; current journeys do not change."))
+    if(a.optString("type")=="PLEDGE_LOCAL_PROVINCE")lines.add(tr("تُصرف المؤونة ويبدأ الإنشاء؛ المكافأة بعد اكتمال الوقت.","Supplies are spent and construction begins; reward is available after completion."))
+    if(a.optString("type")=="CLAIM_LOCAL_PROVINCE")lines.add(tr("استحقاق واحد وخاصية دائمة 1%.","One entitlement and permanent 1% property."))
+    lines.add(if (cityRoute != null) tr("حساب المملكة نفسه؛ يعتمد المحرك النتيجة بعد التأكيد.", "Same kingdom profile; the engine commits only after confirmation.")
+        else tr("معاينة محلية. النتيجة النهائية بعد التأكيد.", "Offline preview. Final state after confirmation."))
+        return lines
+    }
+
     private fun quote(a: JSONObject, title: String, after: (() -> Unit)? = null) {
         if (busy || stale || cityRequestPending) return
+        if (BuildConfig.BTT_LIVE_SERVER) {
+            showLiveCommand(title, listOf(LiveCommandChoice(title, a)), after = after)
+            return
+        }
         val actionJson = a.toString()
         val visibleRevision = snapshot?.revision ?: return
         work({
@@ -2757,93 +3207,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 status()
                 return@work
             }
-            val delta = q.getJSONObject("balanceDelta")
-            val lines = listOf("wheat" to tr("قمح", "Wheat"), "iron" to tr("حديد", "Iron"), "gold" to tr("ذهب", "Gold")).map { (k, label) ->
-                val n = delta.getLong(k); "$label: ${if (n > 0) "+" else ""}$n"
-            }.toMutableList()
-            q.optJSONObject("itemDelta")?.let { changes -> for(k in changes.keys()) lines.add("${itemName(k)}: ${changes.getLong(k)}") }
-            q.optJSONObject("heroShardDelta")?.let { changes -> for(k in changes.keys()) { val n=changes.optLong(k);lines.add("${tr("شظايا", "Shards")} ${heroName(k.toIntOrNull()?:0)}: ${if(n>0) "+" else ""}$n") } }
-            if(a.optString("type")=="SET_ROYAL_TITLE")lines.add(tr("اللقب المختار: ","Selected title: ")+titleName(a.optString("title")))
-            q.optJSONObject("projected")?.optJSONObject("camp")?.let { lines.add(tr("سعة المعسكر المتاحة: ", "Free camp capacity: ") + it.getLong("free")) }
-            q.optJSONObject("expedition")?.let { e -> lines.add("${tr("الحمولة عند العودة", "Cargo on return")}: ${resourceName(e.optString("resource"))} +${e.optLong("amount")}") }
-            q.optJSONObject("job")?.let { j ->
-                lines.add(tr("المدة: ", "Duration: ") + timer(j.getLong("endsAtMs") - j.getLong("startsAtMs")))
-                j.optJSONObject("treatment")?.let{ u->for(k in u.keys())lines.add(troopName(k.substringBefore(':'))+" T"+k.substringAfter(':')+" × "+u.optLong(k))}
-            }
-            if(a.optString("type")=="CLAIM_REWARD_PLAN"){
-                lines.add(tr("الاستحقاقات المحددة فقط:", "Selected earned rewards only:"))
-                lines.addAll(RewardPlanPresentation.detail(JSONObject(actionJson),q){r->courtGroup(r.getString("group"))+" • "+courtSubject(r)})
-                lines.add(tr("تُستلم دفعة واحدة أو تُرفض بالكامل؛ لا تُستلم أي مكافأة أخرى.", "The entire batch commits or is rejected; no other rewards are claimed."))
-            }
-            if(a.optString("type")=="START_CARAVAN_PLAN"){
-                lines.add(CaravanPlanPresentation.quoteText(JSONObject(actionJson),q))
-            }
-            if(a.optString("type")=="START_DEVELOPMENT_PLAN"){
-                val plan=q.optJSONObject("developmentPlan")?:run{stale=true;status();return@work}
-                for(j in councilArray(plan,"jobs")){
-                    lines.add(workDeskTitle(j)+" × "+j.getLong("amount")+" • "+timer(j.getLong("endsAtMs")-j.getLong("startsAtMs")))
-                    lines.add(workDeskResources(j.getJSONObject("cost")))
-                    j.optJSONObject("treatment")?.let{lines.add(workDeskUnits(it))}
-                    j.optString("source").takeIf{it.isNotEmpty()}?.let{lines.add(tr("من الدرجة","From tier")+" T"+it.substringAfter(':'))}
-                }
-                lines.add(tr("الرصيد بعد اعتماد جميع الأعمال","Balance after all orders")+": "+workDeskResources(plan.getJSONObject("balanceAfter")))
-                lines.add(tr("إما بدء جميع الأعمال معًا أو رفضها جميعًا. لا تُنشأ أعمال مستقبلية.","All orders start together or none start. No future orders are scheduled."))
-            }
-            if(a.optString("type")=="SET_FORMATION_PLAN"){
-                val target=q.optJSONObject("projected")?.let{councilArray(it,"formations")}?.firstOrNull{it.optInt("slot")==a.getInt("slot")}
-                val requested=a.getJSONObject("units")
-                val expected=requested.keys().asSequence().associateWith{requested.getInt(it)}
-                if(target==null||target.optInt("hero",-1)!=a.getInt("hero")||formationUnits(target)!=expected){
-                    stale=true;status();return@work
-                }
-                lines.add(tr("الفيلق","Corps")+" "+target.getInt("slot")+" • "+formationHeroName(target.getInt("hero")))
-                lines.add(tr("العدد","Units")+" "+target.getInt("count")+"/"+target.getInt("capacity"))
-                lines.add(tr("قوة الوحدات","Unit power")+" "+target.getLong("power"))
-                lines.add(workDeskUnits(requested))
-                lines.add(tr("لا تُحجز القوات قبل الإرسال","Troops are not reserved until dispatch"))
-            }
-            if(a.optString("type")=="SET_COMMAND_PLAN"){
-                val plan=q.optJSONObject("commandPlan")?:run{stale=true;status();return@work}
-                lines.addAll(commandPlanRows(plan))
-                lines.add(tr("تُحفظ القوالب المختارة دون إرسال القوات أو تغيير المهام الجارية.","Selected templates are saved without dispatching troops or altering active duties."))
-            }
-            if(a.optString("type")=="SPEEDUP_WORK_PLAN"){
-                val plan=q.optJSONObject("workPlan")?:run{stale=true;status();return@work}
-                for(r in councilArray(plan,"rows")){
-                    lines.add(workDeskTitle(r)+" • "+tr("الوقت المختصر","Time saved")+" "+timer(r.getLong("effectiveMs")))
-                    lines.add(tr("الموعد الجديد","New deadline")+" "+OccasionPresentation.date(r.getLong("newEndsAtMs"))+" • "+tr("وقت غير مستخدم","Unused time")+" "+timer(r.getLong("wastedMs")))
-                }
-            }
-            for(r in councilArray(q,"cancelledWork")){
-                lines.add(workDeskTitle(r)+" × "+r.getLong("amount")+" • "+tr("المسترد","Refund")+" "+workDeskResources(r.getJSONObject("refund")))
-                val units=workDeskUnits(r.optJSONObject("units"));if(units.isNotEmpty())lines.add(units)
-            }
-            if(a.optString("type")=="START_MODERNIZATION"){
-                val plan=q.optJSONObject("personnelPlan")
-                if(plan==null){stale=true;status();return@work}
-                for(j in councilArray(plan,"jobs")){
-                    val kind=j.getString("kind");val target=j.getString("target")
-                    lines.add(operationName(kind)+" • "+operationTarget(kind,target)+" × "+j.getLong("amount")+" • "+timer(j.getLong("endsAtMs")-j.getLong("startsAtMs")))
-                    val manifest=j.optJSONObject("promotionSources")?:j.optJSONObject("treatment")
-                    if(manifest!=null)for(key in manifest.keys())lines.add(troopName(key.substringBefore(':'))+" T"+key.substringAfter(':')+" × "+manifest.getLong(key))
-                }
-                val gain=councilArray(q,"modernizationPreview").sumOf{it.getLong("powerGain")}
-                if(gain>0L)lines.add(tr("القوة المكتسبة عند اكتمال الترقيات","Power gained on promotion completion")+" +"+gain)
-            }
-            if(a.optString("type") in setOf("ASSIGN_WEAPON","EQUIP_WEAPON","EQUIP_HERO","HERO_XP","STAR_HERO","HERO_SKILL","REFINE_WEAPON")) {
-                val old=snapshot?.derived?.optJSONObject("modifiers")?.optJSONObject("totals")
-                val next=q.optJSONObject("projected")?.optJSONObject("modifiers")?.optJSONObject("totals")
-                if(old!=null&&next!=null) for(k in next.keys()) { val from=old.optInt(k);val to=next.optInt(k);if(from!=to)lines.add("${propertyName(k)}: $from% → $to%") }
-                val hero=a.optInt("hero",0);if(hero>0){val from=snapshot?.derived?.optJSONObject("heroStats")?.optJSONObject(hero.toString());val to=q.optJSONObject("projected")?.optJSONObject("heroStats")?.optJSONObject(hero.toString());if(from!=null&&to!=null){for((k,label)in listOf("health" to tr("الحيوية","Health"),"attack" to tr("الهجوم","Attack"),"defense" to tr("الدفاع","Defense"))){val before=from.optInt(k);val afterValue=to.optInt(k);if(before!=afterValue)lines.add("$label: $before → $afterValue")}}}
-            }
-
-            if(a.optString("type")=="START_FRONTIER")lines.add(tr("تثبت نقاط المهمة وتعود الوحدات عند النهاية؛ قد تحتاج وحدات إلى العلاج. المؤونة لا تسترد عند الإلغاء.","Score is locked and units return at completion; some may require care. Supplies are not refunded on cancellation."))
-            if(a.optString("type")=="CANCEL_FRONTIER")lines.add(tr("تعود جميع الوحدات دون مكافأة أو استرداد المؤونة.","All units return without a reward or supply refund."))
-            if(a.optString("type")=="UPGRADE_LOGISTICS_STATION")lines.add(tr("تبدأ خصائص المحطة بعد اكتمال الإنشاء، ولا تتغير الرحلات الجارية.","Station benefits begin after construction; current journeys do not change."))
-            if(a.optString("type")=="PLEDGE_LOCAL_PROVINCE")lines.add(tr("تُصرف المؤونة ويبدأ الإنشاء؛ المكافأة بعد اكتمال الوقت.","Supplies are spent and construction begins; reward is available after completion."))
-            if(a.optString("type")=="CLAIM_LOCAL_PROVINCE")lines.add(tr("استحقاق واحد وخاصية دائمة 1%.","One entitlement and permanent 1% property."))
-            lines.add(if (cityRoute != null) tr("حساب المملكة نفسه؛ يعتمد المحرك النتيجة بعد التأكيد.", "Same kingdom profile; the engine commits only after confirmation.")
-                else tr("معاينة محلية. النتيجة النهائية بعد التأكيد.", "Offline preview. Final state after confirmation."))
+            val lines = quoteLines(JSONObject(actionJson), q)
             dialog(AlertDialog.Builder(this).setTitle(itemName(title)).setMessage(lines.joinToString("\n"))
                 .setNegativeButton(tr("إلغاء", "Cancel"), null).setPositiveButton(tr("تأكيد", "Confirm")) { _, _ ->
                     work({
@@ -2854,8 +3218,19 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 })
         }
     }
-    private fun openPlot(p: Plot) {
+    private fun openPlot(p: Plot, legacyMenu: Boolean = false) {
         if (!uiReady) return
+        if (BuildConfig.BTT_LIVE_SERVER && !legacyMenu && jobFor(p) == null) {
+            when (p.key) {
+                "BARRACKS_1", "BARRACKS_2", "ARCHERY_RANGE" -> { train(p); return }
+                "HOSPITAL" -> { heal(p); return }
+            }
+            val level = snapshot?.state?.getJSONObject("buildings")?.getInt(p.key) ?: return
+            if (level < 30) {
+                showLiveBuilding(p)
+                return
+            }
+        }
         val s = requireNotNull(snapshot).state
         val level = s.getJSONObject("buildings").getInt(p.key)
         val upgrade = tr("تطوير المبنى", "Upgrade building")
@@ -2892,6 +3267,30 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     private fun troopName(t: String): String = when(t) { "INFANTRY" -> tr("مشاة", "Infantry"); "CAVALRY" -> tr("فرسان", "Cavalry"); "ARCHER" -> tr("رماة", "Archers"); else -> tr("حصار", "Siege") }
     private fun train(p: Plot) {
+        if (BuildConfig.BTT_LIVE_SERVER) {
+            val snap = snapshot ?: return
+            val t = when(p.key) { "BARRACKS_1" -> "INFANTRY"; "ARCHERY_RANGE" -> "ARCHER"; else -> "CAVALRY" }
+            val level = snap.state.getJSONObject("buildings").getInt(p.key)
+            val row=snap.derived.optJSONObject("modernization")?.let{councilArray(it,"rows")}?.firstOrNull{it.optString("troop")==t}
+            val training=row?.optJSONObject("training")
+            val batch=training?.optInt("limit")?.takeIf{it in 1..10000} ?: when { level<5 -> 500; level<10 -> 1000; level<15 -> 2500; level<25 -> 5000; else -> 10000 }
+            val capacity = minOf(batch,snap.derived.getJSONObject("camp").optLong("free").coerceIn(0,10000).toInt())
+            val rows = snap.derived.getJSONObject("troopCatalog").getJSONArray(t)
+            val options = (1..rows.length()).mapNotNull { tier ->
+                val stats = rows.getJSONObject(tier-1)
+                if (!stats.optBoolean("unlocked") || capacity == 0) null else LiveCommandChoice(
+                    "T$tier • ATK "+stats.getInt("attack")+" • DEF "+stats.getInt("defense")+" • HP "+stats.getInt("health"),
+                    action("TRAIN", "troop" to t, "tier" to tier), capacity,
+                    unitTerms=training?.optJSONObject("unit")?.takeIf{row?.optInt("targetTier")==tier},
+                    trainSpeed=training?.optInt("trainSpeed") ?: 0)
+            }
+            if (options.isNotEmpty()) {
+            showLiveCommand(tr(p.ar,p.en)+" • "+tr("تدريب", "Train"), options, art = p.sprite,
+                initialDetail = tr("المساحة المتاحة: ", "Available space: ")+capacity,
+                extra = listOf(tr("تطوير الثكنة", "Upgrade barracks") to {showLiveBuilding(p)}, tr("إدارة الثكنة", "Barracks management") to {openPlot(p,true)}))
+            return
+            }
+        }
         val types = when(p.key) { "BARRACKS_1" -> listOf("INFANTRY"); "ARCHERY_RANGE" -> listOf("ARCHER"); else -> listOf("CAVALRY") }
         choices(tr("نوع الوحدة", "Unit type"), types.map { t -> troopName(t) to {
             val level = requireNotNull(snapshot).state.getJSONObject("buildings").getInt(p.key)
@@ -2909,13 +3308,35 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun quantity(type: String, troop: String, tier: Int, max: Int, toTier: Int? = null) {
         val edit = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; setText("1"); hint = "1–$max" }
         val title = "${when(type) { "TRAIN" -> tr("تدريب", "Train"); "PROMOTE" -> tr("ترقية القوات", "Promote"); else -> tr("علاج", "Heal") }} ${troopName(troop)} T$tier" + (toTier?.let { " → T$it" } ?: "")
+        if (BuildConfig.BTT_LIVE_SERVER) {
+            val a = action(type,"troop" to troop,"tier" to tier)
+            if(type=="PROMOTE" && toTier!=null)a.put("toTier",toTier)
+            showLiveCommand(title,listOf(LiveCommandChoice(title,a,max)),after={if(type=="PROMOTE")showCamp()})
+            return
+        }
         dialog(AlertDialog.Builder(this).setTitle(title).setView(edit).setNegativeButton(tr("إلغاء", "Cancel"), null).setPositiveButton(tr("معاينة", "Preview")) { _, _ ->
             val count = edit.text.toString().toIntOrNull()
             if (count != null && count in 1..max) { val request=action(type, "troop" to troop, "tier" to tier, "amount" to count); if(type=="PROMOTE" && toTier!=null)request.put("toTier",toTier); quote(request,title) { if(type=="PROMOTE")showCamp() } }
             else Toast.makeText(this, tr("عدد غير صالح", "Invalid amount"), Toast.LENGTH_SHORT).show()
         })
     }
-    private fun heal() {
+    private fun heal(plot: Plot? = null) {
+        if (BuildConfig.BTT_LIVE_SERVER && plot != null) {
+            val snap = snapshot ?: return
+            val troops = snap.state.getJSONObject("troops")
+            val hospital=snap.derived.optJSONObject("hospital")
+            val limit=(hospital?.optInt("limit") ?: 10000).coerceIn(0,10000)
+            val opts = troops.keys().asSequence().sorted().mapNotNull { key ->
+                val n = troops.getJSONObject(key).getInt("wounded")
+                val tier = key.substringAfter(':').toIntOrNull() ?: return@mapNotNull null
+                val t = key.substringBefore(':')
+                if (n <= 0 || limit==0) null else LiveCommandChoice(troopName(t)+" T$tier • $n",action("HEAL","troop" to t,"tier" to tier),minOf(n,limit))
+            }.toList()
+            if (opts.isEmpty() || snap.derived.optJSONObject("hospital")?.optJSONObject("active") != null) {openPlot(plot,true);return}
+            showLiveCommand(tr("دار الشفاء","Hospital"),opts,art=plot.sprite,
+                extra=listOf(tr("تطوير المستشفى","Upgrade hospital") to {showLiveBuilding(plot)},tr("العلاج الجماعي وإدارة المستشفى","Group care & hospital management") to {heal()}))
+            return
+        }
         val troops = requireNotNull(snapshot).state.getJSONObject("troops")
         val hospital=requireNotNull(snapshot).derived.optJSONObject("hospital")
         val groups=mutableListOf<Pair<String,()->Unit>>()
