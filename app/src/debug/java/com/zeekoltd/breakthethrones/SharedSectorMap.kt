@@ -185,16 +185,20 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
         val units=duty.optJSONObject("units") ?: return null
         return ArmyRanks.fromUnits(units.keys().asSequence().associateWith{units.getLong(it)}).takeIf{it.total>0L}
     }
-    fun map(context: Context, labels: Map<String,String>, onHome: () -> Unit, onGround: (Int,Int) -> Unit, onPick: (String) -> Unit): WorldSceneView {
-        val contested=objects("contests").map{it.getInt("x") to it.getInt("y")}.toSet()
-        val sites = objects("nodes").map {
+    fun visualSites():List<WorldMapSite> = objects("nodes").map {
             WorldMapSite(it.getString("id"), it.getInt("x"), it.getInt("y"), it.getString("resource"))
         } + objects("castles").mapNotNull {
             val x=it.getInt("x"); val y=it.getInt("y")
             if (x.toFloat()==home.x && y.toFloat()==home.y) null else WorldMapSite("castle:${x}_${y}",x,y,"castle",appearance=castleAppearance(x,y))
         }
-        return WorldSceneView(context, home, sites, journeys(), ::now, labels, onHome,
-            { ids -> ids.firstOrNull()?.let(onPick) }, sharedSector=bounds,homeAppearance=homeAppearance).apply {
+    fun visualTerritory():List<TerritoryMark> {
+        val contested=objects("contests").map{it.getInt("x") to it.getInt("y")}.toSet()
+        return objects("territory").map{TerritoryMark(it.getInt("x"),it.getInt("y"),it.getString("tag"),it.getInt("flagLevel"),it.optInt("development",0),(it.getInt("x") to it.getInt("y")) in contested)}
+    }
+    fun visualWildlife():List<WildlifeMark> = objects("creatures").map{wildlife(it)}
+    fun map(context: Context, labels: Map<String,String>, onHome: () -> Unit, onGround: (Int,Int) -> Unit, onPick: (String) -> Unit): WorldSceneView {
+        return WorldSceneView(context, home, visualSites(), journeys(), ::now, labels, onHome,
+            { ids -> ids.firstOrNull()?.let(onPick) }, sharedSector=bounds,homeAppearance=homeAppearance,continuous=BuildConfig.BTT_LIVE_SERVER).apply {
                 setAmbientEnabled(false)
                 val war=json.optJSONObject("cityWar")
                 val list=war?.optJSONArray("activeMarches")
@@ -231,8 +235,7 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
                 setObservedMarches(traffic?.let{it.marks(it.observedAt)} ?: emptyList())
 
                 onGroundClick(onGround)
-                setTerritory(objects("territory").map{TerritoryMark(it.getInt("x"),it.getInt("y"),it.getString("tag"),it.getInt("flagLevel"),it.optInt("development",0),(it.getInt("x") to it.getInt("y")) in contested)},
-                    objects("creatures").map{wildlife(it)})
+                setTerritory(visualTerritory(),visualWildlife())
             }
     }
 }
