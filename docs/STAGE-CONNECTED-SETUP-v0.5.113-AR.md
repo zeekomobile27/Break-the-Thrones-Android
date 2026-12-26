@@ -1,3 +1,5 @@
+> **أرشيف تاريخي فقط — لا تتبع أوامر هذا الملف في 115. المرجع الجديد: UPLOAD-v0.5.115-AR.md.**
+
 # خطة تشغيل النسخة المتصلة — 0.5.113
 ## 1. حدود المعرفة الحالية
 من ملف Firebase الموجود محليًا: project ID = break-the-thrones؛ project number = 695103021887؛ Android app ID = 1:695103021887:android:b0395c33bde3d222f9e98a؛ package = com.zeekoltd.breakthethrones. رابط Realtime Database في europe-west1 ولا يثبت موقع Firestore. Cloud Functions الموجودة تستخدم us-central1. يلزم تحقق المالك من موقع Firestore الفعلي في Firebase Console → Firestore Database → Database location، ومن منطقة الوظائف في Cloud Console. لا ننقل قاعدة قائمة ولا ننشئ قاعدة جديدة عشوائيًا.
