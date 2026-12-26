@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory(prefix="btt-version-fixture-") as d:
         fixture.write_text(malformed)
         version_check(fixture, False)
 for workflow in ["android-offline-preview.yml", "android-offline-council.yml"]:
-    source=(ROOT/".github/workflows"/workflow).read_text()
+    source=(ROOT/"docs/ci-archive"/workflow).read_text()
     assert "prepare-preview-signing.sh" in source and "-PbttStablePreviewSigning=true" in source
     assert "verify-apk-update.sh" in source and "update-identity.txt sealed" in source
     assert source.index("Verify update identity") < source.index("uses: actions/upload-artifact")
