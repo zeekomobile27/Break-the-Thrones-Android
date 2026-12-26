@@ -675,7 +675,7 @@
         android:src="@drawable/img_imperial_gate"
         android:clickable="true"
         android:focusable="true"
-        android:scaleType="fitXY"
+        android:scaleType="fitCenter"
         android:background="#17100B"
         android:elevation="100dp"
         android:visibility="invisible"
@@ -704,6 +704,7 @@
             android:paddingVertical="24dp"
             android:background="@drawable/bg_store_card">
             <ProgressBar
+                android:id="@+id/startupLoadingProgress"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:indeterminate="true"
@@ -725,6 +726,22 @@
                 android:gravity="center"
                 android:textColor="#FFFFFF"
                 android:textSize="14sp" />
+            <Button
+                android:id="@+id/startupRetry"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:visibility="gone"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/hall_gold_button"
+                android:textColor="#25180B" />
+            <Button
+                android:id="@+id/startupChangeAccount"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:visibility="gone"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/hall_dark_button"
+                android:textColor="#FFD780" />
         </LinearLayout>
     </FrameLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>
