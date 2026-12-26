@@ -56,7 +56,7 @@ import {RULESET} from './catalog';
 const bootAccess=access(process.env);
 if(bootAccess.mode==='STAGE'||bootAccess.mode==='LIVE')initializeApp({projectId:bootAccess.project});else initializeApp();
 const db=getFirestore();
-const options={region:'us-central1',maxInstances:2,timeoutSeconds:20} as const;
+const options={region:SCHEDULER_REGION,maxInstances:2,timeoutSeconds:20} as const;
 function guard(auth:Identity|undefined):string{
  const mode=access(process.env);if(mode.mode==='CLOSED')throw new HttpsError('failed-precondition','DEMO_ONLY');
  if(!auth)throw new HttpsError('unauthenticated','AUTH_REQUIRED');
@@ -70,8 +70,8 @@ async function stageBudget(uid:string,name:string,data:unknown){
  if(Buffer.byteLength(JSON.stringify(data??null),'utf8')>32_768)throw new HttpsError('invalid-argument','STAGE_REQUEST_TOO_LARGE');
  const ref=db.collection(realmCollection()).doc('demo-operations').collection('stageRequestLimits').doc(uid);
  try{await db.runTransaction(async tx=>{const d=await tx.get(ref);
-  if(liveMode())await liveAccountFence(tx,uid,name==='getSessionContract'||name==='getLiveProfile',name==='requestLiveDeletion');
-  const read=/^(get|preview)/.test(name),now=Date.now();
+  if(liveMode())await liveAccountFence(tx,uid,name==='getSessionContract'||name==='getLiveProfile'||name==='syncState',name==='requestLiveDeletion');
+  const read=/^(get|preview)/.test(name)&&name!=='getLiveProfile',now=Date.now();
   if(liveMode()){
    const global=db.collection(realmCollection()).doc('demo-operations').collection('liveLimits').doc('aggregate');
    const total=await tx.get(global),all=takeBudget(total.exists?total.data():undefined,now,read,400,120);
@@ -118,7 +118,7 @@ function fingerprint(a:Action){return JSON.stringify(Object.fromEntries(Object.k
 function rethrow(e:unknown):never{if(e instanceof HttpsError)throw e;if(e instanceof GameError)throw new HttpsError('failed-precondition',e.reason);if(e instanceof IntegrityError)throw new HttpsError('failed-precondition','STATE_INTEGRITY_FAILED');if(e instanceof Error&&['BALANCE_LIMIT','FORMATION_NOT_READY','FORMATION_OR_HERO_AWAY','INSUFFICIENT_RESOURCES'].includes(e.message))throw new HttpsError('failed-precondition',e.message);if(e instanceof Error&&/^(PALACE|OCCASION|FRONTIER|EXCHANGE|KINGDOM|COURT|LAND|WILD|WORLD|SEAT|CONTEST|DIPLOMACY|MARCH|RALLY|SUPPORT|GARRISON|MATCHUP)_[A-Z_]+$/.test(e.message))throw new HttpsError('failed-precondition',e.message);throw e;}
 export const getSessionContract=playerCall('getSessionContract',request=>{
  const uid=guard(request.auth);object(request.data,[]);const env=access(process.env);
- return {environment:env.mode,project:env.mode==='STAGE'||env.mode==='LIVE'?env.project:'demo-break-the-thrones',uid,protocolVersion:STAGE_PROTOCOL,operationJournalVersion:1,ruleset:RULESET,serverTimeMs:Date.now()};
+ return {environment:env.mode,...(env.mode==='LIVE'?{region:SCHEDULER_REGION}:{}),project:env.mode==='STAGE'||env.mode==='LIVE'?env.project:'demo-break-the-thrones',uid,protocolVersion:STAGE_PROTOCOL,operationJournalVersion:1,ruleset:RULESET,serverTimeMs:Date.now()};
 });
 // Profile/account endpoints are deliberately LIVE-only, never callable in demo/stage.
 export const getLiveProfile=playerCall('getLiveProfile',async request=>{
@@ -255,11 +255,12 @@ function writePlayer(tx:Transaction,ref:DocumentReference,state:State,previous?:
  updateTraffic(tx,ref,state,previous);
 }
 function memberRef(uid:string,realm=currentRealm()){return realmDoc(realm).collection('contributions').doc(uid);}
-function scopedTransaction<T>(uid:string,fn:(tx:Transaction)=>Promise<T>,allocate=false){
+function scopedTransaction<T>(uid:string,fn:(tx:Transaction)=>Promise<T>,allocate=false,registrationToken?:unknown){
  const j=journalScope.getStore();
  if(j&&j.uid!==uid)throw new HttpsError('internal','JOURNAL_SCOPE_INVALID');
  return db.runTransaction(async tx=>{
-  await liveAccountFence(tx,uid);
+  const account=await liveAccountFence(tx,uid,allocate&&registrationToken!==undefined);
+  const fresh=liveMode()&&allocate&&registrationToken!==undefined&&!account?initialLiveAccount(uid,registrationToken,Date.now()):null;
   const receipt=j?stateRef(uid).collection('requestReceipts').doc(j.id):null;
   if(j&&receipt){
    const existing=await tx.get(receipt),status=journalStatus(j,existing.data(),existing.exists).status;
@@ -308,6 +309,7 @@ function scopedTransaction<T>(uid:string,fn:(tx:Transaction)=>Promise<T>,allocat
   return registryScope.run(null,()=>realmScope.run(id,()=>fn(tx)));
   };
   const result=await invoke();
+  if(fresh)tx.create(liveAccountRef(uid),fresh);
   if(j&&receipt){
    const record=newReceipt(j,'ACCEPTED',Date.now());tx.create(receipt,record);
    return {...result,journalReceipt:{method:j.method,requestId:j.id,status:record.status,recordedAtMs:record.recordedAtMs}};
@@ -399,7 +401,7 @@ export const syncState=playerCall('syncState',async request=>{
   if(repairVisual&&(!changed||sameCityAppearance(previous,state)))writeCityVisual(tx,state);
   for(const route of trafficRepairs)writeTraffic(tx,route);
   commitRealm(tx,uid,plan);return response(state,now,plan);
- },true);}catch(e){return rethrow(e);}
+ },true,request.auth?.token);}catch(e){return rethrow(e);}
 });
 async function execute(uid:string,data:Record<string,unknown>){
  const {operationId,expectedRevision}=data;

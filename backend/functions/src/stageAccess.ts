@@ -1,6 +1,6 @@
-// Closed beta only: no production project, emulator token, or player-supplied identity.
+// Separate authenticated production, isolated historical Stage and local test identities.
 export type Env=Record<string,string|undefined>;
-export type Access={mode:'DEMO'}|{mode:'STAGE',project:string,uids:ReadonlySet<string>}|{mode:'LIVE',project:'break-the-thrones',uids:ReadonlySet<string>}|{mode:'CLOSED'};
+export type Access={mode:'DEMO'}|{mode:'STAGE',project:string,uids:ReadonlySet<string>}|{mode:'LIVE',project:'break-the-thrones'}|{mode:'CLOSED'};
 export type Identity={uid:string,token?:unknown};
 export const STAGE_PROTOCOL=1;
 const stageProject=/^btt-stage-[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?$/;
@@ -13,9 +13,7 @@ export function access(env:Env):Access {
     Object.keys(env).some(k=>k.endsWith('EMULATOR_HOST')&&env[k]!==undefined))return {mode:'CLOSED'};
   try{
    if(env.FIREBASE_CONFIG!==undefined&&JSON.parse(env.FIREBASE_CONFIG)?.projectId!=='break-the-thrones')return {mode:'CLOSED'};
-   const ids:unknown=JSON.parse(env.BTT_LIVE_UIDS??'[]');
-   if(!Array.isArray(ids)||ids.length<1||ids.length>20||!ids.every(safeUid)||new Set(ids).size!==ids.length)return {mode:'CLOSED'};
-   return {mode:'LIVE',project:'break-the-thrones',uids:new Set(ids)};
+   return {mode:'LIVE',project:'break-the-thrones'};
   }catch{return {mode:'CLOSED'};}
  }
  if(env.BTT_LIVE_ENABLED!==undefined&&env.BTT_LIVE_ENABLED!=='false')return {mode:'CLOSED'};
@@ -38,9 +36,9 @@ export function stageAllowed(config:Extract<Access,{mode:'STAGE'}>,auth:Identity
  return t.aud===config.project&&t.iss==='https://securetoken.google.com/'+config.project&&t.sub===auth.uid&&t.email_verified===true&&t.bttStage===true&&(f?.sign_in_provider==='password'||f?.sign_in_provider==='google.com');
 }
 export function liveAllowed(config:Extract<Access,{mode:'LIVE'}>,auth:Identity):boolean {
- if(!safeUid(auth.uid)||!config.uids.has(auth.uid)||!auth.token||typeof auth.token!=='object')return false;
+ if(!safeUid(auth.uid)||!auth.token||typeof auth.token!=='object')return false;
  const t=auth.token as Record<string,unknown>,f=t.firebase as Record<string,unknown>|undefined;
- return t.aud===config.project&&t.iss==='https://securetoken.google.com/'+config.project&&t.sub===auth.uid&&t.email_verified===true&&t.bttLive===true&&f?.sign_in_provider==='google.com';
+ return t.aud===config.project&&t.iss==='https://securetoken.google.com/'+config.project&&t.sub===auth.uid&&t.email_verified===true&&f?.sign_in_provider==='google.com';
 }
 export const STAGE_WINDOW_MS=60_000;
 export const STAGE_READ_LIMIT=150,STAGE_WRITE_LIMIT=45;

@@ -1,7 +1,7 @@
 // Persistent scheduler coordination, not game state. Lane transactions own all game changes.
 import {access,type Env} from './stageAccess';
 import {LANES,MAX_REGISTRY_LANES,MAX_LANES_PER_TICK,MAX_MAINTENANCE_BATCH} from './maintenance';
-export const SCHEDULER_REGION='us-central1',SCHEDULER_NAME='stageMaintenance';
+export const SCHEDULER_REGION='europe-west1',SCHEDULER_NAME='stageMaintenance';
 export const SCHEDULER_INTERVAL_MS=60_000,SCHEDULER_LEASE_MS=180_000,SCHEDULER_SOFT_MS=45_000,SCHEDULER_STALE_MS=180_000;
 export const SCHEDULER_MAX_WAVES=Math.ceil(LANES.length/MAX_LANES_PER_TICK);
 export const SCHEDULER_BATCH=MAX_MAINTENANCE_BATCH;
