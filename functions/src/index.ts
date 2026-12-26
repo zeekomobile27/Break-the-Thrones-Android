@@ -12,7 +12,7 @@ const adminDb = getFirestore();
  * Blaze is explicitly enabled and a deterministic server combat resolver is reviewed.
  * It intentionally writes nothing and rejects all match claims in this Spark release.
  */
-export const submitCompetitiveResult = onCall({ enforceAppCheck: true }, async (request) => {
+export const submitCompetitiveResult = onCall({ region: "europe-west1", enforceAppCheck: true }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Sign-in is required.");
   const problem = validateCompetitiveResultRequest(request.data ?? {});
   if (problem) throw new HttpsError("invalid-argument", problem);
@@ -30,7 +30,7 @@ export const submitCompetitiveResult = onCall({ enforceAppCheck: true }, async (
  * deny client access to both trusted collections. This endpoint is intended for Emulator
  * verification and future Blaze deployment after operational review.
  */
-export const claimVerifiedOperation = onCall({ enforceAppCheck: true }, async (request) => {
+export const claimVerifiedOperation = onCall({ region: "europe-west1", enforceAppCheck: true }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Sign-in is required.");
   const uid = request.auth.uid;
   const operationId = request.data?.operationId;
