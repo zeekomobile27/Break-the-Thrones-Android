@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Final cutover only. Admin SDK transactions are the exclusive authority.
+    // Includes legacy user/profile/snapshot paths; no documents are deleted.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

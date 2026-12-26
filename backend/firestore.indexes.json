@@ -1,4 +1,20 @@
 {
   "indexes": [],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    {
+      "collectionGroup": "saves",
+      "fieldPath": "payload.snapshot",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "playerProfile",
+      "fieldPath": "avatarBase64",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "liveAccounts",
+      "fieldPath": "profile.avatarBase64",
+      "indexes": []
+    }
+  ]
 }
