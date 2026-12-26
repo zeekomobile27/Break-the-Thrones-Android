@@ -24,6 +24,13 @@ object LiveSession {
     }
 }
 
+/** Retry only an explicit authentication rejection, once, without changing the request. */
+internal fun <T> retryLiveAuthentication(post: (Boolean) -> T): T =
+    try { post(false) } catch (e: StrategyApiError) {
+        if (e.status != "UNAUTHENTICATED") throw e
+        post(true)
+    }
+
 /** One pinned account for this gateway instance; no bearer or game state written to the journal. */
 class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
     override val environment = "LIVE"
@@ -57,10 +64,7 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
     }
     private fun request(name: String, data: JSONObject): JSONObject {
         require(name.matches(Regex("[A-Za-z][A-Za-z0-9]{1,60}")))
-        return try { post(name, data, false) } catch (e: BackendDemoClient.ApiError) {
-            if (e.status != "UNAUTHENTICATED") throw e
-            post(name, data, true)
-        }
+        return retryLiveAuthentication { refresh -> post(name, data, refresh) }
     }
     private fun post(name: String, data: JSONObject, refresh: Boolean): JSONObject {
         verifyIdentity()
@@ -80,7 +84,8 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
             c.setRequestProperty("Authorization", "Bearer $token")
             c.outputStream.use { it.write(body) }
             val code = c.responseCode
-            val input = (if (code in 200..299) c.inputStream else c.errorStream) ?: throw IOException("LIVE_HTTP_$code")
+            val input = (if (code in 200..299) c.inputStream else c.errorStream)
+                ?: if (code == 401) throw StrategyApiError("UNAUTHENTICATED", "LIVE_HTTP_401") else throw IOException("LIVE_HTTP_$code")
             val bytes = input.use { stream ->
                 val out = ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
@@ -93,10 +98,15 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
                 out.toByteArray()
             }
             verifyIdentity()
-            val response = JSONObject(String(bytes, Charsets.UTF_8))
-            response.optJSONObject("error")?.let {
-                throw BackendDemoClient.ApiError(it.optString("status", "UNKNOWN"), it.optString("message", "LIVE_REJECTED"))
+            val response = try { JSONObject(String(bytes, Charsets.UTF_8)) }
+            catch (e: org.json.JSONException) {
+                if (code == 401) throw StrategyApiError("UNAUTHENTICATED", "LIVE_HTTP_401")
+                throw e
             }
+            response.optJSONObject("error")?.let {
+                throw StrategyApiError(it.optString("status", if (code == 401) "UNAUTHENTICATED" else "UNKNOWN"), it.optString("message", "LIVE_REJECTED"))
+            }
+            if (code == 401) throw StrategyApiError("UNAUTHENTICATED", "LIVE_HTTP_401")
             if (code !in 200..299) throw IOException("LIVE_HTTP_$code")
             return response.getJSONObject("result")
         } finally { c.disconnect() }

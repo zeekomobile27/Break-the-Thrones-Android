@@ -66,9 +66,11 @@ class LiveEntryActivity : AppCompatActivity() {
                         startActivity(PreviewCityRoute("P",false).city(this));finish()
                     }else{
                         val error=result.exceptionOrNull()
-                        status.text=if(error is BackendDemoClient.ApiError&&error.status=="PERMISSION_DENIED")
-                            tr("الحساب غير موثّق أو غير متاح لدخول المملكة.","This account is not verified or is unavailable.")
-                        else tr("تعذر الاتصال أو التحقق من الحساب. تحقق من الإنترنت ثم أعد المحاولة.","Connection or account verification failed. Check your internet and retry.")
+                        status.text=when((error as? StrategyApiError)?.status){
+                            "PERMISSION_DENIED" -> tr("الحساب غير موثّق أو غير متاح لدخول المملكة.","This account is not verified or is unavailable.")
+                            "UNAUTHENTICATED" -> tr("تعذر تجديد جلسة Google. سجّل الدخول مجددًا.","Could not renew the Google session. Sign in again.")
+                            else -> tr("تعذر الاتصال أو التحقق من الحساب. تحقق من الإنترنت ثم أعد المحاولة.","Connection or account verification failed. Check your internet and retry.")
+                        }
                     }
                 }
             }
