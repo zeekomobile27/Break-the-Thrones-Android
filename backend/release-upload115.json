@@ -843,6 +843,9 @@
     "gradlew",
     "package-lock.json",
     "package.json",
-    "settings.gradle.kts"
+    "settings.gradle.kts",
+    "app/src/main/java/com/zeekoltd/breakthethrones/LiveReadPolicy.kt",
+    "app/src/main/java/com/zeekoltd/breakthethrones/WorldSectorNavigation.kt",
+    "app/src/test/java/com/zeekoltd/breakthethrones/LiveWorldNavigationTest.kt"
   ]
 }
