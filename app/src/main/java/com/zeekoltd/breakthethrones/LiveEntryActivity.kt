@@ -46,7 +46,7 @@ class LiveEntryActivity : AppCompatActivity() {
         }
         frame.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(20),0,dp(20),dp(30)) })
         val title=TextView(this).apply { text=tr("كسر العروش","Break the Thrones");textSize=24f;setTextColor(0xfff5d79a.toInt());setTypeface(null,Typeface.BOLD);gravity=Gravity.CENTER }
-        val status=TextView(this).apply { text=tr("اتصل بحساب Google المعتمد لدخول المملكة.","Connect your approved Google account to enter the kingdom.");textSize=14f;setTextColor(Color.WHITE);gravity=Gravity.CENTER;setPadding(0,dp(8),0,dp(8)) }
+        val status=TextView(this).apply { text=tr("اتصل بحساب Google الموثّق لدخول المملكة.","Connect your verified Google account to enter the kingdom.");textSize=14f;setTextColor(Color.WHITE);gravity=Gravity.CENTER;setPadding(0,dp(8),0,dp(8)) }
         val enter=Button(this).apply {text=tr("دخول باستخدام Google","Sign in with Google")}
         val resume=Button(this).apply {text=tr("متابعة إلى المملكة","Continue to kingdom")}
         val change=Button(this).apply {text=tr("تسجيل الخروج","Sign out")}
@@ -67,8 +67,8 @@ class LiveEntryActivity : AppCompatActivity() {
                     }else{
                         val error=result.exceptionOrNull()
                         status.text=if(error is BackendDemoClient.ApiError&&error.status=="PERMISSION_DENIED")
-                            tr("الحساب غير معتمد أو غير متاح لدخول المملكة.","This account is not approved or is unavailable.")
-                        else tr("تعذر الاتصال أو اعتماد الحساب. تحقق من الإنترنت ثم أعد المحاولة.","Connection or account verification failed. Check your internet and retry.")
+                            tr("الحساب غير موثّق أو غير متاح لدخول المملكة.","This account is not verified or is unavailable.")
+                        else tr("تعذر الاتصال أو التحقق من الحساب. تحقق من الإنترنت ثم أعد المحاولة.","Connection or account verification failed. Check your internet and retry.")
                     }
                 }
             }

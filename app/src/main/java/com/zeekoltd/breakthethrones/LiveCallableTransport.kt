@@ -44,7 +44,7 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
     }
     override fun open() {
         val c = post("getSessionContract", JSONObject(), true)
-        if (c.optString("environment") != "LIVE" || c.optString("project") != project ||
+        if (c.optString("environment") != "LIVE" || c.optString("project") != project || c.optString("region") != "europe-west1" ||
             c.optString("uid") != uid || c.optInt("protocolVersion") != 1 || c.optInt("operationJournalVersion") != 1 ||
             c.optString("ruleset") != "gdd-0.2-strategy-demo")
             throw IOException("LIVE_CONTRACT_MISMATCH")
@@ -69,7 +69,7 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
         verifyIdentity()
         val body = JSONObject().put("data", data).toString().toByteArray(Charsets.UTF_8)
         if (body.size > 32_768) throw IOException("LIVE_REQUEST_TOO_LARGE")
-        val c = URL("https://us-central1-break-the-thrones.cloudfunctions.net/$name").openConnection() as HttpsURLConnection
+        val c = URL("https://europe-west1-break-the-thrones.cloudfunctions.net/$name").openConnection() as HttpsURLConnection
         try {
             c.instanceFollowRedirects = false
             c.connectTimeout = 10000
