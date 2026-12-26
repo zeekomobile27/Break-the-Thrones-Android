@@ -300,7 +300,7 @@ class WorldFieldMissionTest {
         for((index,offset) in offsets.withIndex()){
             for(distance in listOf(1f,17f,499f)){
                 val goal=WorldPoint(center.x+distance*offset.first,center.y+distance*offset.second)
-                val h=WorldHeading.entries[index]
+                val h=WorldHeading.entries[index*2]
                 assertEquals(h,armyHeadingToward(center,goal))
                 assertEquals(h.opposite(),armyHeadingToward(goal,center))
                 assertEquals(index>4,h.mirrored)
@@ -313,7 +313,7 @@ class WorldFieldMissionTest {
             }
         }
         // Logical bearing remains independent of the ground's perspective scale.
-        assertEquals(WorldHeading.NE,armyHeadingToward(center,WorldPoint(510f,480f)))
+        assertEquals(WorldHeading.NNE,armyHeadingToward(center,WorldPoint(510f,480f)))
         assertEquals(WorldHeading.S,armyHeadingToward(center,center))
     }
 

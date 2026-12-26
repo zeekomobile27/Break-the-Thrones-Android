@@ -20,13 +20,13 @@ class LiveWorldNavigationTest {
         assertEquals(1,north.cx);assertEquals(1,north.cy)
         assertEquals(WorldCameraPose(63f,62f,2.2f),north.pose)
     }
-    @Test fun routeDirectionIsAutomaticInAllEightSectors() {
+    @Test fun routeDirectionIsAutomaticInAllSixteenSectors() {
         val origin=WorldPoint(400f,400f)
-        val vectors=listOf(0f to -1f,1f to -1f,1f to 0f,1f to 1f,0f to 1f,-1f to 1f,-1f to 0f,-1f to -1f)
+        val vectors=(0 until 16).map { i -> val angle=i*Math.PI/8; kotlin.math.sin(angle).toFloat()*100f to -kotlin.math.cos(angle).toFloat()*100f }
         vectors.forEachIndexed { index,(dx,dy) ->
             val target=WorldPoint(origin.x+dx,origin.y+dy)
             assertEquals(WorldHeading.entries[index],armyHeadingToward(origin,target))
-            assertEquals(WorldHeading.entries[(index+4)%8],armyHeadingToward(target,origin))
+            assertEquals(WorldHeading.entries[(index+8)%16],armyHeadingToward(target,origin))
         }
     }
     @Test fun jitterAndKingdomEdgesDoNotRequestAnotherSector() {
