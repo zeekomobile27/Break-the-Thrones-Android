@@ -61,14 +61,8 @@ jobs:
             echo "Production build blocked: upload the Firebase configuration for com.zeekoltd.breakthethrones to app/google-services.json." >&2
             exit 1
           fi
-          python3 - <<'PY'
-          import json
-          with open('app/google-services.json', encoding='utf-8') as f:
-              data = json.load(f)
-          clients = data.get('client', [])
-          if not any(c.get('client_info', {}).get('android_client_info', {}).get('package_name') == 'com.zeekoltd.breakthethrones' for c in clients):
-              raise SystemExit('Firebase file package mismatch: expected com.zeekoltd.breakthethrones')
-          PY
+          python3 backend/scripts/live-preflight114.py --project break-the-thrones
+          echo "BTT_EXPECTED_VERSION_CODE=$(python3 backend/scripts/read-preview-version.py)" >> "$GITHUB_ENV"
           echo "result=PASS" >> "$GITHUB_OUTPUT"
       - name: Prepare the owner's existing signing key
         env:
@@ -77,12 +71,18 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
             echo "Production build blocked: all four existing signing secrets are required. No unsigned artifact will be uploaded." >&2
             exit 1
           fi
           KEY_PATH="$RUNNER_TEMP/btt-production-signing.jks"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEY_PATH"
+          chmod 600 "$KEY_PATH"
+          OWNER_CERT=$(keytool -exportcert -keystore "$KEY_PATH" -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD | sha256sum | cut -d' ' -f1)
+          OWNER_SHA1=$(keytool -exportcert -keystore "$KEY_PATH" -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD | sha1sum | cut -d' ' -f1)
+          python3 backend/scripts/live-preflight114.py --project break-the-thrones --owner-sha1 "$OWNER_SHA1"
+          echo "BTT_EXPECTED_OWNER_CERT=$OWNER_CERT" >> "$GITHUB_ENV"
           echo "BTT_KEYSTORE_PATH=$KEY_PATH" >> "$GITHUB_ENV"
       - name: Build signed APK and AAB
         env:
@@ -102,8 +102,23 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
           BADGING=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")
           grep -q "^package: name='com.zeekoltd.breakthethrones'" <<< "$BADGING"
-          bash backend/scripts/verify-apk-update.sh "$APK" com.zeekoltd.breakthethrones 96 "${BTT_PRODUCTION_CERT_SHA256:-}" "$RUNNER_TEMP/btt-production-update-identity.txt"
-          echo "APK signature and package: PASS"
+          PIN=$(printf '%s' "${BTT_PRODUCTION_CERT_SHA256:-}" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+          test -z "$PIN" || test "$PIN" = "$BTT_EXPECTED_OWNER_CERT"
+          bash backend/scripts/verify-apk-update.sh "$APK" com.zeekoltd.breakthethrones "$BTT_EXPECTED_VERSION_CODE" "$BTT_EXPECTED_OWNER_CERT" "$RUNNER_TEMP/btt-production-update-identity.txt" sealed
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml > "$RUNNER_TEMP/btt-release-manifest.txt"
+          for activity in LiveEntryActivity LiveProfileActivity SharedAllianceActivity OfflineStrategyActivity; do
+            grep -q "\.$activity" "$RUNNER_TEMP/btt-release-manifest.txt"
+          done
+          if grep -Eq '\.(StageEntryActivity|MainActivity|ArenaActivity|BattlefieldActivity|PalaceActivity)"' "$RUNNER_TEMP/btt-release-manifest.txt"; then
+            echo "::error::Unexpected non-live activity in signed release manifest."
+            exit 1
+          fi
+          unzip -Z1 "$APK" > "$RUNNER_TEMP/btt-release-entries.txt"
+          if grep -Fxq 'assets/btt/council.js' "$RUNNER_TEMP/btt-release-entries.txt"; then
+            echo "::error::Local council runtime must not be packaged in production."
+            exit 1
+          fi
+          echo "APK signature, original package and live entry: PASS"
           echo "result=PASS" >> "$GITHUB_OUTPUT"
       - name: Verify APK zip alignment (16 KB)
         id: zipalign_16kb
@@ -132,6 +147,8 @@ jobs:
           # A self-signed upload certificate is expected. Do not require PKIX trust.
           LC_ALL=C jarsigner -verify "$AAB" | tee "$RUNNER_TEMP/btt-aab-signature.log"
           grep -Fxq 'jar verified.' "$RUNNER_TEMP/btt-aab-signature.log"
+          AAB_CERT=$(LC_ALL=C keytool -printcert -jarfile "$AAB" | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+          test "$AAB_CERT" = "$BTT_EXPECTED_OWNER_CERT"
           curl --retry 3 -fsSLo "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
           java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle="$AAB"
           java -jar "$RUNNER_TEMP/bundletool.jar" dump config --bundle="$AAB" | tee app/build/outputs/bundle/release/alignment-config.txt
