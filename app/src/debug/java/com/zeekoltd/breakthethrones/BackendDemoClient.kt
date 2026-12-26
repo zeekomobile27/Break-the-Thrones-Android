@@ -51,6 +51,8 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
         catch (e: Exception) { journal?.release(journalOwner); throw e }
     }
     private fun openOwned(): String {
+        if (BuildConfig.BTT_STAGE_PREVIEW && (stage == null || local != null))
+            throw IOException("STAGE_TRANSPORT_REQUIRED")
         stage?.let { transport ->
             transport.open()
             val saved = journal?.read()

@@ -44,7 +44,7 @@ class LocalCouncilTransport(context: Context, private val slot: String) {
     @Volatile private var closed = false
     @Volatile private var initError: String? = null
     init {
-        check(BuildConfig.BTT_OFFLINE_PREVIEW)
+        check(BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW)
         require(slot in slots)
         // Construct the WebView only on the UI thread; requests run on the chamber worker.
         // No addJavascriptInterface, no file access, and explicitly block all network loads.

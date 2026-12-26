@@ -14,7 +14,7 @@ import com.google.android.gms.tasks.Tasks
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Entry for existing approved staging accounts only. Never reachable from release. */
+/** Entry for existing approved staging accounts only. Only reachable from a dedicated Stage build. */
 class StageEntryActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private var busy = false

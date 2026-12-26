@@ -159,7 +159,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Release has neither this source nor its manifest entry. Normal debug builds also stop here.
-        if (!BuildConfig.BTT_OFFLINE_PREVIEW) { finish(); return }
+        if (!BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW) { finish(); return }
         LanguageManager.init(this)
         val route = try { PreviewCityRoute.read(intent) } catch (_: IllegalArgumentException) { finish(); return }
         externalEmulator = if (BuildConfig.BTT_STAGE_PREVIEW) false else savedInstanceState?.getBoolean("externalEmulator") ?: route?.external ?: intent.getBooleanExtra("externalEmulator", false)
@@ -1847,6 +1847,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(nav,t("القوات والعلاج","Forces & treatment")){armySection=0;render()}
         button(nav,t("الخريطة","World map")){tab=6;refresh()}
         button(nav,t("تحديث","Refresh")){refresh()}
+        defenseReadinessCard(snap,board,true)
         val templates=objects(board,"formations")
         for(s in command.slots){
             val f=templates.single{it.getInt("slot")==s.slot}
@@ -2356,7 +2357,8 @@ class SharedAllianceActivity : AppCompatActivity() {
             val c=card(body,t("تعزيز حليف","Allied reserve"),R.drawable.btt_art_legion,"",entry.getLong("arriveAtMs").takeIf{it>serverNow()})
             val from=entry.getJSONObject("from")
             line(c,coordinateText(from.getInt("x"),from.getInt("y"))+" • "+t("القوات","Troops")+" "+entry.getInt("count")+" • "+t("قوة الدعم","Support score")+" "+entry.getLong("score"))
-            line(c,if (entry.getLong("arriveAtMs")<=serverNow()) t("تمركز","Stationed") else t("قادم","Incoming"))
+            line(c,if(entry.optString("kind")=="STANDING"&&entry.optLong("stationUntilMs")<=serverNow())t("انتهى الموعد — حدّث للتحقق","Contract due — refresh to verify")
+            else if (entry.getLong("arriveAtMs")<=serverNow()) t("وصل وفق آخر موعد معتمد","Arrived at last verified deadline") else t("قادم","Incoming"))
             if(entry.optString("kind")=="STANDING") line(c,t("عقد تمركز حتى","Station contract until")+" • "+utc(entry.optLong("stationUntilMs")))
             button(c,t("إرجاع التعزيز","Dismiss reinforcement")){quote(forceAction("DISMISS_REINFORCEMENT","reinforcementId" to entry.getString("id")),t("إرجاع تعزيز الحليف","Dismiss allied reserve"))}
         }
@@ -2368,12 +2370,74 @@ class SharedAllianceActivity : AppCompatActivity() {
             line(c,t("الجنود","Troops")+" "+r.getInt("count")+" • "+t("للعلاج","For treatment")+" "+r.getInt("wounded"))
         }
     }
+    // The calculator is on the game server; this card only renders the latest verified snapshot.
+    private fun defenseReadinessCard(snap:StrategySnapshot,board:JSONObject,shortcut:Boolean) {
+        val d=board.optJSONObject("defense") ?: return
+        if(d.optInt("schema")!=1 || d.optLong("playerRevision",-1)!=snap.revision || d.optLong("observedAtMs",-1)!=snap.serverMs ||
+            d.optString("realm")!=snap.state.optJSONObject("home")?.optString("realm"))return
+        val threat=d.optJSONObject("threat")
+        val mode=when(d.optString("mode")){
+            "COMMITTED"->t("دفاع محجوز للمعركة","Committed defense")
+            "STANDING"->t("حامية متمركزة","Standing garrison")
+            "PRESET"->t("تشكيل دفاع جاهز للحجز","Ready defensive preset")
+            "WALLS"->t("الأسوار فقط","Walls only")
+            else->return
+        }
+        val c=card(body,t("جاهزية دفاع القلعة","Castle defense readiness"),R.drawable.btt_art_battle,mode,
+            threat?.optLong("cutoffMs")?.takeIf{it>0L})
+        line(c,t("آخر تحقق","Last verified")+" • "+utc(snap.serverMs))
+        line(c,t("قواتك للدفاع","Own defensive troops")+" • "+d.getLong("ownUnits")+
+            (if(d.getInt("slot")>0)" • "+t("الفيلق","Corps")+" "+d.getInt("slot") else ""),true)
+        if(d.getInt("hero")>0)line(c,heroTitle(d.getInt("hero")))
+        if(d.optString("mode")=="WALLS"&&d.optInt("configuredSlot")>0)
+            line(c,t("التشكيل المختار غير جاهز للحجز؛ لا يُحتسب في الدفاع.","Selected preset cannot be reserved; excluded from defense."))
+        if(threat!=null){
+            line(c,if(threat.optString("kind")=="RALLY")t("حشد وارد","Incoming rally") else t("مسير وارد","Incoming march"),true)
+            line(c,t("تقييم دفاع مثبت","Frozen defense score")+" • "+threat.getLong("frozenBaseScore"))
+            line(c,t("دعم الحلفاء المؤهل عند الموعد","Allied support eligible at cutoff")+" • "+threat.getLong("eligibleAlliedUnits")+
+                " • "+t("التقييم","Score")+" "+threat.getLong("eligibleAlliedScore"))
+            line(c,t("المجموع قبل تأثير المواجهة","Combined before matchup")+" • "+threat.getLong("combinedUnadjustedScore"),true)
+            line(c,t("النتيجة لا تُعرف قبل تسوية الخادم؛ قد تتغير مواعيد الدعم والمسير قبلها.","Outcome is unknown until server settlement; travel and support deadlines may change."))
+            if(threat.optBoolean("settlementDue"))line(c,t("انتهى الموعد؛ انتظر تأكيد الخادم.","Deadline reached; await server confirmation."),true)
+        }else{
+            line(c,t("تقييم دفاع المدينة","City defense score")+" • "+d.getLong("cityScore")+
+                " • "+t("ضد الحشد","Vs rally")+" "+d.getLong("rallyScore"))
+            line(c,t("لا يوجد تهديد مؤكد في آخر لقطة.","No verified threat in the last snapshot."))
+        }
+        if(!d.isNull("shieldUntilMs"))line(c,t("درع الحماية حتى","Shield until")+" • "+utc(d.getLong("shieldUntilMs")))
+        val reserves=objects(d,"reserves")
+        for(r in reserves){
+            val status=when(r.optString("status")){
+                "ARRIVED"->t("وصل","Arrived")
+                "TRAVELING"->t("في الطريق","Traveling")
+                "EXPIRY_DUE"->t("انتهى العقد — تحقق من التسوية","Contract due — verify settlement")
+                else->t("غير مؤكد","Unverified")
+            }
+            val cutoff=when(r.optString("cutoffStatus")){
+                "ELIGIBLE"->t("مؤهل للدفاع عند الموعد","Eligible at battle cutoff")
+                "LATE"->t("الوصول بعد المعركة","Arrival after battle")
+                "EXPIRES"->t("ينتهي العقد قبل المعركة أو عندها","Contract expires by battle cutoff")
+                "OTHER_BATTLE"->t("مرتبط بمعركة أخرى","Assigned to another battle")
+                else->""
+            }
+            line(c,t("تعزيز حليف","Allied reserve")+" • "+r.getLong("count")+" • "+status,true)
+            line(c,t("موعد الوصول","Arrival")+" • "+utc(r.getLong("arriveAtMs")))
+            if(!r.isNull("stationUntilMs"))line(c,t("انتهاء العقد","Contract expiry")+" • "+utc(r.getLong("stationUntilMs")))
+            if(cutoff.isNotEmpty())line(c,cutoff)
+        }
+        if(reserves.isNotEmpty())line(c,t("التعزيزات تظل ملك الحلفاء ولا تزيد معسكرك.","Allied reserves remain theirs and do not increase your camp."))
+        val nav=row(c)
+        if(shortcut)button(nav,t("إدارة الدفاع","Manage defense")){armySection=6;render()}
+        if(threat?.optString("kind")=="RALLY")button(nav,t("الحشود","Rallies")){armySection=7;refresh()}
+        button(nav,t("تحديث","Refresh")){refresh()}
+    }
     private fun cityWarBoard(snap:StrategySnapshot) {
         val board=snap.derived.optJSONObject("cityWar") ?: run{line(body,t("حدّث السيرفر إلى الإصدار المطابق","Update the server to the matching version"));return}
         val header=card(body,t("قيادة المسيرات","March command"),R.drawable.btt_art_battle)
         val cooldown=board.optLong("cooldownUntilMs")
         if (cooldown>serverNow()) line(header,t("الحماية حتى","Cooldown until")+" • "+utc(cooldown),true)
         button(header,t("خريطة المملكة","World map")){tab=6;refresh()}
+        snap.derived.optJSONObject("military")?.let{defenseReadinessCard(snap,it,false)}
         fortificationBoard(snap)
         val vault=snap.derived.optJSONObject("military")?.optJSONObject("treasuryProtection")
         if(vault!=null) {
