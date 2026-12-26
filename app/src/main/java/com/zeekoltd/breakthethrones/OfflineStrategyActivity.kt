@@ -316,7 +316,6 @@ class OfflineStrategyActivity : AppCompatActivity() {
                         profileDirty=true;profileScreenOpen=true
                         startActivity(android.content.Intent(this,LiveProfileActivity::class.java))
                     })
-                    items.add(tr("قياس الأداء","Performance measurements") to {showLivePerformance()})
                     items.add(tr("تسجيل الخروج","Sign out") to {LiveEntryActivity.signOutAndExit(this)})
                     items.add(tr("تحديث اتصال الخادم","Retry server connection") to {activeDialog?.dismiss();refresh()})
                     if(uiReady)items.add(tr("دليل أنظمة المملكة","Kingdom systems directory") to {showConnectedDirectory()})
@@ -2856,17 +2855,6 @@ class OfflineStrategyActivity : AppCompatActivity() {
             else -> tr("راجع الشروط والاتصال","Check requirements and connection")
         }
     }
-    private fun showLivePerformance() {
-        val report = LivePerformanceTrace.report().ifBlank { tr("لا توجد قياسات بعد", "No measurements yet") }
-        val scroll = ScrollView(this).apply { addView(storeLabel(report, 12f).apply { setTextIsSelectable(true); setPadding(dp(12), dp(12), dp(12), dp(12)) }) }
-        dialog(AlertDialog.Builder(this).setTitle(tr("قياس الأداء • هذه الجلسة", "Performance • this process"))
-            .setView(scroll).setNegativeButton(tr("إغلاق","Close"),null)
-            .setPositiveButton(tr("نسخ التقرير","Copy report")) { _,_ ->
-                (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
-                    .setPrimaryClip(android.content.ClipData.newPlainText("BTT timings", report))
-            })
-    }
-
     private fun showLiveBuilding(p: Plot) {
         val snap = snapshot ?: return
         val b = snap.derived.optJSONObject("administration")?.let { councilArray(it,"buildings") }?.firstOrNull { it.optString("building")==p.key }

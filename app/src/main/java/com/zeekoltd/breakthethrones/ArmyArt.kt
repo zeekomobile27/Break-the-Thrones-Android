@@ -4,7 +4,7 @@ import android.content.res.Resources
 import android.graphics.*
 import android.util.LruCache
 
-/** Only five azimuths are stored. Westward views mirror the whole formation, including hit tests. */
+/** Sixteen formation bearings; the existing five authored figure views are reused at intermediate bearings. Westward views mirror the whole formation. */
 internal object ArmyArt {
     private data class Key(val rows:List<Int>,val column:Int,val beat:Int)
     private val cache=LruCache<Key,Bitmap>(12)
@@ -20,7 +20,7 @@ internal object ArmyArt {
         intArrayOf(569,837,568,831,577,814,575,825,576,836),
         intArrayOf(850,1110,850,1110,850,1094,850,1110,850,1110))
     @Synchronized fun frame(resources:Resources,ranks:ArmyRanks,heading:WorldHeading,beat:Int):Bitmap {
-        val key=Key(ranks.ranks(),minOf(heading.ordinal,8-heading.ordinal),beat)
+        val key=Key(ranks.ranks(),heading.halfBearing,beat)
         cache.get(key)?.let{return it}
         val atlas=sheet?:BitmapFactory.decodeResource(resources,R.drawable.btt_army_atlas,
             BitmapFactory.Options().apply{inScaled=false}).also{sheet=it}

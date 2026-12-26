@@ -67,8 +67,8 @@ internal fun FormationPlanDraft.fillRanks(selected:Set<String>):Map<String,Int>{
 
 internal data class ArmyFigure(val role:Int,val column:Int,val x:Float,val foot:Float,val height:Float)
 internal fun armyLayout(rows:List<Int>,heading:WorldHeading,beat:Int):List<ArmyFigure>{
-    val column=min(heading.ordinal,8-heading.ordinal)
-    val a=column*PI/4
+    val column=heading.artColumn
+    val a=heading.halfBearing*PI/8
     val dx=sin(a).toFloat()
     val dy=-cos(a).toFloat()
     val width=ceil(sqrt(rows.size.toDouble())).toInt().coerceAtLeast(1)

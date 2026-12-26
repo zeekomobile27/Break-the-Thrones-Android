@@ -79,15 +79,17 @@ internal fun spritePixel(box:WorldSpriteRect,x:Float,y:Float,w:Int,h:Int):Pair<I
     return ((x-box.left)/box.width*w).toInt().coerceIn(0,w-1) to ((y-box.top)/box.height*h).toInt().coerceIn(0,h-1)
 }
 internal fun overlaps(a:WorldSpriteRect,b:WorldSpriteRect):Boolean=a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top
-internal enum class WorldHeading { N, NE, E, SE, S, SW, W, NW;
-    fun opposite()=entries[(ordinal+4)%8]
-    val mirrored:Boolean get()=ordinal>4
+internal enum class WorldHeading { N, NNE, NE, ENE, E, ESE, SE, SSE, S, SSW, SW, WSW, W, WNW, NW, NNW;
+    fun opposite()=entries[(ordinal+8)%16]
+    val mirrored:Boolean get()=ordinal>8
+    val halfBearing:Int get()=minOf(ordinal,16-ordinal)
+    val artColumn:Int get()=(halfBearing+1)/2
 }
 /** Direction from projected travel vector. North is screen up; never rotate the sprite. */
 internal fun worldHeading(dx:Float,dy:Float):WorldHeading {
     if(!dx.isFinite()||!dy.isFinite()||(dx==0f&&dy==0f))return WorldHeading.N
     val degrees=Math.toDegrees(atan2(dx.toDouble(),-dy.toDouble()))
-    return WorldHeading.entries[((degrees/45.0).roundToInt()+8)%8]
+    return WorldHeading.entries[((degrees/22.5).roundToInt()+16)%16]
 }
 /** Army ranks and their art share world axes. The camera projects those axes once,
  * so neither zoom nor perspective compression can alter a formation's heading.

@@ -82,7 +82,7 @@ internal open class WorldSceneView(
     context:Context, private val home:WorldPoint, sites:List<WorldMapSite>,
     private val journeys:List<WorldMapJourney>, private val clock:()->Long,
     private val resourceNames:Map<String,String>, private val onHome:()->Unit,
-    private val onSites:(List<String>)->Unit, private val fullRealm:Boolean=false, suppliedIndex:WorldSiteIndex?=null, private val sharedSector:WorldBounds?=null, private val homeAppearance:WorldCastleAppearance?=null
+    private val onSites:(List<String>)->Unit, private val fullRealm:Boolean=false, suppliedIndex:WorldSiteIndex?=null, private val sharedSector:WorldBounds?=null, private val homeAppearance:WorldCastleAppearance?=null, private val continuous:Boolean=false
 ):View(context) {
     private data class RenderCart(val journey:WorldMapJourney,val target:WorldPoint,val frame:CaravanFrame,val point:WorldPoint,val motion:MotionPose)
     private data class DrawSite(val site:WorldMapSite,val point:WorldPoint,val bitmap:Bitmap,val box:WorldSpriteRect,val contact:Path)
@@ -91,16 +91,16 @@ internal open class WorldSceneView(
     private data class MovingLayer(val key:String,val depth:Float,val draw:()->Unit)
     private data class DrawStructure(val structure:LandmarkStructure,val bitmap:Bitmap)
     private data class SceneLayer(val key:String,val depth:Float,val bitmap:Bitmap,val box:WorldSpriteRect,val site:WorldMapSite?=null,val landmark:WorldLandmark?=null,val isHome:Boolean=false)
-    private val index=suppliedIndex ?: WorldSiteIndex(sites.distinctBy{it.id})
-    private val nodes=index.sites
+    private var index=suppliedIndex ?: WorldSiteIndex(sites.distinctBy{it.id})
+    private val nodes get()=index.sites
     // Preview keeps the existing loaded sectors; never imply that unloaded places have real content.
-    private val bounds=sharedSector ?: if(fullRealm)WorldBounds(0f,999f,0f,999f) else WorldBounds(
+    private val bounds=if(continuous)WorldBounds(0f,999f,0f,999f) else sharedSector ?: if(fullRealm)WorldBounds(0f,999f,0f,999f) else WorldBounds(
         ((nodes.minOfOrNull{it.visualPoint.x.toInt()} ?: home.x.toInt())-12).toFloat().coerceIn(0f,home.x),
         ((nodes.maxOfOrNull{it.visualPoint.x.toInt()} ?: home.x.toInt())+12).toFloat().coerceIn(home.x,999f),
         ((nodes.minOfOrNull{it.visualPoint.y.toInt()} ?: home.y.toInt())-12).toFloat().coerceIn(0f,home.y),
         ((nodes.maxOfOrNull{it.visualPoint.y.toInt()} ?: home.y.toInt())+12).toFloat().coerceIn(home.y,999f))
     private var pose=sharedSector?.let{WorldCameraPose((it.minX+it.maxX)/2f,(it.minY+it.maxY)/2f,1.35f)} ?: WorldCameraPose(home.x,home.y,1f)
-    private fun inSharedSector(point:WorldPoint):Boolean = sharedSector?.let{point.x in (it.minX-.5f)..(it.maxX+.5f)&&point.y in (it.minY-.5f)..(it.maxY+.5f)} ?: true
+    private fun inSharedSector(point:WorldPoint):Boolean = continuous || (sharedSector?.let{point.x in (it.minX-.5f)..(it.maxX+.5f)&&point.y in (it.minY-.5f)..(it.maxY+.5f)} ?: true)
     private val renderHome=inSharedSector(home)
     private var ambientEnabled=true
     private var provinceBorders=false
@@ -122,6 +122,7 @@ internal open class WorldSceneView(
     private fun marchPosition(m:CityMarchMark,now:Long):WorldPoint=worldLerp(m.from,m.to,m.progress(now))
     private fun marchColor(m:CityMarchMark)=if (m.incoming) 0xDDB55534.toInt() else if (m.support) 0xDDB4BA76.toInt() else if (m.rally) 0xDD8BC9B8.toInt() else 0xDDE7B45E.toInt()
     private fun clipSector(canvas:Canvas) {
+        if(continuous)return
         sharedSector?.let { sector ->
             val t=projection()
             val low=t.screen(sector.minX-.5f,sector.minY-.5f);val high=t.screen(sector.maxX+.5f,sector.maxY+.5f)
@@ -187,7 +188,7 @@ internal open class WorldSceneView(
     private fun drawProvinceBorders(canvas:Canvas){
         if(!provinceBorders)return
         val projection=projection()
-        val area=sharedSector?:bounds
+        val area=if(continuous)bounds else sharedSector?:bounds
         val left=area.minX-.5f;val right=area.maxX+.5f;val top=area.minY-.5f;val bottom=area.maxY+.5f
         // Project boundaries through exactly the existing camera transform, never a second scale.
         for(i in 1..3){
@@ -399,6 +400,19 @@ internal open class WorldSceneView(
         filter=savedFilter?.takeIf{it in setOf("wheat","iron","gold","landmarks")};onCameraChanged=listener;invalidateGeometry()
     }
     internal fun selectedResource():String?=filter
+    internal fun cameraPose():WorldCameraPose=pose
+    internal fun centerOn(point:WorldPoint){stopFollow();glide=null;updatePose(bounds.clamp(pose.copy(x=point.x,y=point.y)))}
+    internal fun loadedSite(id:String):WorldMapSite?=index.byId(id)
+    internal fun visibleSectorKeys():List<WorldSectorKey> = if(width>0&&height>0)worldViewportSectors(width,height,pose) else emptyList()
+    internal fun viewportCoverageLimited()=width>0&&height>0&&worldViewportSectors(width,height,pose,13).size>12
+    /** Replace only display data; the camera, gestures and authoritative journeys survive. */
+    internal fun updateViewport(sites:List<WorldMapSite>,plots:List<TerritoryMark>,wild:List<WildlifeMark>){
+        if(!continuous)return
+        index=WorldSiteIndex(sites.distinctBy{it.id})
+        setTerritory(plots,wild)
+        sharedWidthsCache=null
+        invalidateGeometry()
+    }
     private fun projection()=WorldProjection(width,height,pose)
     private fun updatePose(next:WorldCameraPose){if(next==pose)return;pose=next;onCameraChanged?.invoke(pose,filter);invalidateGeometry()}
     fun filterResource(resource:String?){if(resource=="landmarks"){stopFollow();glide=null};filter=resource;onCameraChanged?.invoke(pose,filter);invalidateGeometry()}
@@ -413,12 +427,16 @@ internal open class WorldSceneView(
     private val castle=art(R.drawable.city_building_castle,2)
     private fun castleArt(appearance:WorldCastleAppearance?)=if(appearance==null)castle else art(CastleSkin.valueOf(appearance.skin).sprite,2)
     private val homeCastle=castleArt(homeAppearance)
-    private val sharedWidths by lazy {
-        if(sharedSector==null)emptyMap() else sharedSpriteWidths(
+    private var sharedWidthsCache:Map<String,Float>?=null
+    private val sharedWidths:Map<String,Float> get() {
+        sharedWidthsCache?.let{return it}
+        val result=if(sharedSector==null)emptyMap() else sharedSpriteWidths(
             (if(renderHome)listOf(WorldVisualAnchor("home",home,WorldSceneScale.CASTLE_WIDTH,aspect(homeCastle)))else emptyList())+
             nodes.filter{inSharedSector(it.visualPoint)}.map{n->
                 WorldVisualAnchor(n.id,n.visualPoint,if(n.resource=="castle")WorldSceneScale.CASTLE_WIDTH else WorldSceneScale.SITE_WIDTH,aspect(bitmapFor(n)))
             })
+        sharedWidthsCache=result
+        return result
     }
     private val wheat=art(R.drawable.city_building_wheat)
     private val iron=art(R.drawable.city_building_iron)
@@ -616,7 +634,7 @@ internal open class WorldSceneView(
         }
         prepareGeometry()
         canvas.drawColor(0xFFBFA271.toInt());canvas.drawRect(0f,0f,width.toFloat(),height.toFloat(),terrainPaint)
-        sharedSector?.let{sector->
+        if(!continuous)sharedSector?.let{sector->
             val projected=projection();val a=projected.screen(sector.minX-.5f,sector.minY-.5f);val b=projected.screen(sector.maxX+.5f,sector.maxY+.5f)
             val left=a.x.coerceIn(0f,width.toFloat());val right=b.x.coerceIn(0f,width.toFloat())
             val top=a.y.coerceIn(0f,height.toFloat());val bottom=b.y.coerceIn(0f,height.toFloat())
