@@ -5976,8 +5976,9 @@ function checkTreatmentJob(s, j) {
 "./index":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.internalRealmMaintenance = exports.internalRecovery = exports.recoverDeadlines = exports.getRecoveryStatus = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getAllianceTerritory = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalaceSiegeReport = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSectorTraffic = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.closePendingOperation = exports.getPendingOperation = exports.getCatalog = exports.getSessionContract = void 0;
-exports.internalContentAdmin = exports.stageMaintenance = exports.internalStageOperations = exports.getStageStatus = exports.internalScheduledMaintenance = exports.claimCompensation = exports.getCompensations = exports.internalCompensationMaintenance = exports.internalCompensationAdmin = exports.royalDispatchAction = exports.getRoyalDispatches = exports.internalGovernanceMaintenance = void 0;
+exports.getRecoveryStatus = exports.internalPersonalMaintenance = exports.internalWorldMaintenance = exports.internalWarMaintenance = exports.internalCityMaintenance = exports.getAllianceRally = exports.diplomacyAction = exports.getAllianceDiplomacy = exports.getRegionalSeat = exports.getAllianceTerritory = exports.getWorldTile = exports.royalCourtAction = exports.getRoyalCourt = exports.getKingdoms = exports.getAllianceExchange = exports.allianceCharterAction = exports.previewAllianceCharter = exports.getAllianceCharters = exports.getRoyalEvents = exports.provinceAction = exports.previewProvinceAction = exports.getProvince = exports.getAllianceDashboard = exports.giveAllianceHelp = exports.requestAllianceHelp = exports.getAllianceHelp = exports.donateAllianceProject = exports.getAllianceProjects = exports.allianceAction = exports.getAllianceDirectory = exports.getAlliance = exports.palaceAction = exports.getPalace = exports.getPalaceSiegeReport = exports.getPalacePrizes = exports.getFrontierRegion = exports.previewGameAction = exports.getSectorTraffic = exports.getSector = exports.joinWorld = exports.upgradeBuilding = exports.gameAction = exports.syncState = exports.closePendingOperation = exports.getPendingOperation = exports.getCatalog = exports.requestLiveDeletion = exports.updateLiveProfile = exports.getLiveProfile = exports.getSessionContract = void 0;
+exports.internalContentAdmin = exports.stageMaintenance = exports.internalStageOperations = exports.getStageStatus = exports.internalScheduledMaintenance = exports.claimCompensation = exports.getCompensations = exports.internalCompensationMaintenance = exports.internalCompensationAdmin = exports.royalDispatchAction = exports.getRoyalDispatches = exports.internalGovernanceMaintenance = exports.internalRealmMaintenance = exports.internalRecovery = exports.recoverDeadlines = void 0;
+const liveAccount_1 = require("./liveAccount");
 const operationJournal_1 = require("./operationJournal");
 const palaceSiege_1 = require("./palaceSiege");
 const worldFieldMissions_1 = require("./worldFieldMissions");
@@ -6033,7 +6034,7 @@ const military_1 = require("./military");
 const engine_1 = require("./engine");
 const catalog_1 = require("./catalog");
 const bootAccess = (0, stageAccess_1.access)(process.env);
-if (bootAccess.mode === 'STAGE')
+if (bootAccess.mode === 'STAGE' || bootAccess.mode === 'LIVE')
     (0, app_1.initializeApp)({ projectId: bootAccess.project });
 else
     (0, app_1.initializeApp)();
@@ -6047,6 +6048,8 @@ function guard(auth) {
         throw new https_1.HttpsError('unauthenticated', 'AUTH_REQUIRED');
     if (mode.mode === 'STAGE' && !(0, stageAccess_1.stageAllowed)(mode, auth))
         throw new https_1.HttpsError('permission-denied', 'STAGE_FORBIDDEN');
+    if (mode.mode === 'LIVE' && !(0, stageAccess_1.liveAllowed)(mode, auth))
+        throw new https_1.HttpsError('permission-denied', 'LIVE_FORBIDDEN');
     return auth.uid;
 }
 function demoGuard() { if ((0, stageAccess_1.access)(process.env).mode !== 'DEMO')
@@ -6056,9 +6059,23 @@ function workerGuard() { if ((0, stageAccess_1.access)(process.env).mode === 'CL
 async function stageBudget(uid, name, data) {
     if (Buffer.byteLength(JSON.stringify(data ?? null), 'utf8') > 32_768)
         throw new https_1.HttpsError('invalid-argument', 'STAGE_REQUEST_TOO_LARGE');
-    const ref = db.collection('demoRealms').doc('demo-operations').collection('stageRequestLimits').doc(uid);
+    const ref = db.collection(realmCollection()).doc('demo-operations').collection('stageRequestLimits').doc(uid);
     try {
-        await db.runTransaction(async (tx) => { const d = await tx.get(ref); const next = (0, stageAccess_1.takeBudget)(d.exists ? d.data() : undefined, Date.now(), /^(get|preview)/.test(name)); tx.set(ref, next); });
+        await db.runTransaction(async (tx) => {
+            const d = await tx.get(ref);
+            if (liveMode())
+                await liveAccountFence(tx, uid, name === 'getSessionContract' || name === 'getLiveProfile', name === 'requestLiveDeletion');
+            const read = /^(get|preview)/.test(name), now = Date.now();
+            if (liveMode()) {
+                const global = db.collection(realmCollection()).doc('demo-operations').collection('liveLimits').doc('aggregate');
+                const total = await tx.get(global), all = (0, stageAccess_1.takeBudget)(total.exists ? total.data() : undefined, now, read, 400, 120);
+                const next = (0, stageAccess_1.takeBudget)(d.exists ? d.data() : undefined, now, read, 90, 30);
+                tx.set(global, all);
+                tx.set(ref, next);
+            }
+            else
+                tx.set(ref, (0, stageAccess_1.takeBudget)(d.exists ? d.data() : undefined, now, read));
+        });
     }
     catch (e) {
         if (e instanceof Error && e.message === 'STAGE_RATE_LIMIT')
@@ -6085,13 +6102,43 @@ function playerCall(name, handler) {
             const uid = guard(request.auth), j = journalRequest(name, request.data);
             return journalScope.run({ ...j, uid }, () => handler({ ...request, data: j.payload }));
         };
-        if ((0, stageAccess_1.access)(process.env).mode !== 'STAGE')
+        const mode = (0, stageAccess_1.access)(process.env).mode;
+        if (mode !== 'STAGE' && mode !== 'LIVE')
             return invoke();
         const uid = guard(request.auth);
         return stageBudget(uid, name, request.data).then(invoke);
     });
 }
-function stateRef(uid) { return db.collection('demoPlayers').doc(uid); }
+function liveMode() { return (0, stageAccess_1.access)(process.env).mode === 'LIVE'; }
+function playerCollection() { return liveMode() ? 'livePlayers' : 'demoPlayers'; }
+function realmCollection() { return liveMode() ? 'liveRealms' : 'demoRealms'; }
+function liveAccountRef(uid) { return db.collection('liveAccounts').doc(uid); }
+function liveOnly() { if (!liveMode())
+    throw new https_1.HttpsError('failed-precondition', 'LIVE_ONLY'); }
+// Read both tombstones in the same transaction as mutations; never ingest old saves or balances.
+async function liveAccountFence(tx, uid, allowMissing = false, allowPending = false) {
+    if (!liveMode())
+        return null;
+    const [a, legacy] = await Promise.all([tx.get(liveAccountRef(uid)), tx.get(db.collection('users').doc(uid))]);
+    if (legacy.exists && (legacy.data()?.ownerUid !== uid || legacy.data()?.deletionPending !== false))
+        throw new https_1.HttpsError('permission-denied', 'LIVE_ACCOUNT_DISABLED');
+    if (!a.exists) {
+        if (allowMissing)
+            return null;
+        throw new https_1.HttpsError('failed-precondition', 'LIVE_PROFILE_REQUIRED');
+    }
+    let account;
+    try {
+        account = (0, liveAccount_1.checkLiveAccount)(a.data(), uid);
+    }
+    catch {
+        throw new https_1.HttpsError('failed-precondition', 'LIVE_ACCOUNT_INTEGRITY');
+    }
+    if (account.deletionPending && !allowPending)
+        throw new https_1.HttpsError('permission-denied', 'LIVE_ACCOUNT_DISABLED');
+    return account;
+}
+function stateRef(uid) { return db.collection(playerCollection()).doc(uid); }
 function object(raw, keys) { if (!(0, integrity_1.exactFields)(raw, keys))
     throw new https_1.HttpsError('invalid-argument', 'INVALID_FIELDS'); return raw; }
 function fingerprint(a) { return JSON.stringify(Object.fromEntries(Object.keys(a).sort().map(k => [k, a[k]]))); }
@@ -6105,7 +6152,70 @@ exports.getSessionContract = playerCall('getSessionContract', request => {
     const uid = guard(request.auth);
     object(request.data, []);
     const env = (0, stageAccess_1.access)(process.env);
-    return { environment: env.mode, project: env.mode === 'STAGE' ? env.project : 'demo-break-the-thrones', uid, protocolVersion: stageAccess_1.STAGE_PROTOCOL, operationJournalVersion: 1, ruleset: catalog_1.RULESET, serverTimeMs: Date.now() };
+    return { environment: env.mode, project: env.mode === 'STAGE' || env.mode === 'LIVE' ? env.project : 'demo-break-the-thrones', uid, protocolVersion: stageAccess_1.STAGE_PROTOCOL, operationJournalVersion: 1, ruleset: catalog_1.RULESET, serverTimeMs: Date.now() };
+});
+// Profile/account endpoints are deliberately LIVE-only, never callable in demo/stage.
+exports.getLiveProfile = playerCall('getLiveProfile', async (request) => {
+    liveOnly();
+    const uid = guard(request.auth);
+    object(request.data, []);
+    return db.runTransaction(async (tx) => {
+        const old = await liveAccountFence(tx, uid, true);
+        if (old)
+            return (0, liveAccount_1.profileView)(old);
+        const fresh = (0, liveAccount_1.initialLiveAccount)(uid, request.auth?.token, Date.now());
+        tx.create(liveAccountRef(uid), fresh);
+        return (0, liveAccount_1.profileView)(fresh);
+    });
+});
+exports.updateLiveProfile = playerCall('updateLiveProfile', async (request) => {
+    liveOnly();
+    const uid = guard(request.auth), data = object(request.data, ['operationId', 'expectedRevision', 'profile']);
+    const op = data.operationId, rev = data.expectedRevision;
+    if (typeof op !== 'string' || !/^[-a-zA-Z0-9_]{16,80}$/.test(op) || typeof rev !== 'number' || !Number.isSafeInteger(rev) || rev < 1)
+        throw new https_1.HttpsError('invalid-argument', 'LIVE_PROFILE_INPUT');
+    let profile;
+    try {
+        profile = (0, liveAccount_1.checkedProfile)(data.profile);
+    }
+    catch {
+        throw new https_1.HttpsError('invalid-argument', 'LIVE_PROFILE_INPUT');
+    }
+    const fingerprint = (0, node_crypto_1.createHash)('sha256').update(JSON.stringify({ rev, profile: { displayName: profile.displayName, avatarKind: profile.avatarKind, avatarResource: profile.avatarResource, avatarBase64: profile.avatarBase64 } })).digest('hex');
+    const receipt = liveAccountRef(uid).collection('profileReceipts').doc(op);
+    return db.runTransaction(async (tx) => {
+        const a = (await liveAccountFence(tx, uid)), prior = await tx.get(receipt);
+        if (prior.exists) {
+            const p = prior.data();
+            if (p?.fingerprint !== fingerprint)
+                throw new https_1.HttpsError('already-exists', 'LIVE_PROFILE_OPERATION_REUSED');
+            if (!Number.isSafeInteger(p.revision) || p.revision > a.revision)
+                throw new https_1.HttpsError('failed-precondition', 'LIVE_ACCOUNT_INTEGRITY');
+            return { ...(0, liveAccount_1.profileView)(a), acceptedRevision: p.revision, replayed: true };
+        }
+        if (a.revision !== rev)
+            throw new https_1.HttpsError('aborted', 'LIVE_PROFILE_CONFLICT');
+        const next = (0, liveAccount_1.checkLiveAccount)({ ...a, revision: a.revision + 1, updatedAtMs: Date.now(), profile }, uid);
+        tx.set(liveAccountRef(uid), next);
+        tx.create(receipt, { fingerprint, revision: next.revision, atMs: next.updatedAtMs });
+        return { ...(0, liveAccount_1.profileView)(next), acceptedRevision: next.revision, replayed: false };
+    });
+});
+exports.requestLiveDeletion = playerCall('requestLiveDeletion', async (request) => {
+    liveOnly();
+    const uid = guard(request.auth), data = object(request.data, ['confirm']);
+    if (data.confirm !== true || !(0, liveAccount_1.recentAuthentication)(request.auth?.token, Date.now()))
+        throw new https_1.HttpsError('failed-precondition', 'LIVE_RECENT_AUTH_REQUIRED');
+    return db.runTransaction(async (tx) => {
+        const a = (await liveAccountFence(tx, uid, false, true));
+        if (a.deletionPending)
+            return { deletionPending: true, requestedAtMs: a.updatedAtMs, replayed: true };
+        const now = Date.now(), next = (0, liveAccount_1.checkLiveAccount)({ ...a, deletionPending: true, revision: a.revision + 1, updatedAtMs: now }, uid);
+        tx.set(liveAccountRef(uid), next);
+        // Durable owner-review queue: no automatic erase, refund or release of shared assets.
+        tx.create(db.collection('liveDeletionRequests').doc(uid), { schemaVersion: 1, ownerUid: uid, requestedAtMs: now, status: 'PENDING_REVIEW' });
+        return { deletionPending: true, requestedAtMs: now, replayed: false };
+    });
 });
 exports.getCatalog = playerCall('getCatalog', request => {
     guard(request.auth);
@@ -6132,7 +6242,7 @@ exports.getCatalog = playerCall('getCatalog', request => {
 // Clients cannot provide any of these records or a kingdom score.
 const realmScope = new node_async_hooks_1.AsyncLocalStorage();
 const registryScope = new node_async_hooks_1.AsyncLocalStorage();
-function registryRef() { return db.collection('demoRealms').doc('demo-operations').collection('configuration').doc('kingdomRegistry'); }
+function registryRef() { return db.collection(realmCollection()).doc('demo-operations').collection('configuration').doc('kingdomRegistry'); }
 function fixedRealm(id) { return kingdoms_1.KINGDOMS.find(k => k.id === id); }
 function validRealmLedger(ledger) { if (![ledger.points, ledger.revision, ledger.contributors].every(n => Number.isSafeInteger(n) && n >= 0))
     throw Error('KINGDOM_POPULATION_INTEGRITY'); return ledger; }
@@ -6159,7 +6269,7 @@ async function assertWorkerRealm(realm) {
     if (!(await activeMaintenanceRealms()).includes(realm))
         throw Error('KINGDOM_REGISTRY_NOT_OPEN');
 }
-function realmDoc(id) { return db.collection('demoRealms').doc(id); }
+function realmDoc(id) { return db.collection(realmCollection()).doc(id); }
 function realmRef() { return realmDoc(currentRealm()); }
 function personalDeadlineRef(realm, id) { return realmDoc(realm).collection('personalDeadlines').doc(id); }
 function cityVisualRef(p, realm = currentRealm()) { return realmDoc(realm).collection('cityVisuals').doc((0, world_1.tileKey)(p.x, p.y)); }
@@ -6189,7 +6299,7 @@ function trafficReadMap(tx) { let map = trafficReads.get(tx); if (!map) {
 } return map; }
 async function readPlayerDoc(tx, ref) {
     const doc = await tx.get(ref);
-    if (/^demoPlayers\/[^/]+$/.test(ref.path)) {
+    if (ref.path.split('/').length === 2 && ref.path.split('/')[0] === playerCollection()) {
         let prior = [];
         if (doc.exists && !requiresSync(doc)) {
             try {
@@ -6221,7 +6331,7 @@ async function readTraffic(tx, player, cx, cy, now) {
 }
 function writePlayer(tx, ref, state, previous) {
     const uid = ref.path.split('/')[1];
-    if (ref.path !== 'demoPlayers/' + uid)
+    if (ref.path !== playerCollection() + '/' + uid)
         throw Error('PERSONAL_DEADLINE_INTEGRITY');
     const realm = (0, kingdoms_1.residenceId)(state), task = (0, personalDeadlines_1.personalDeadline)(uid, realm, state), work = personalDeadlineRef(realm, (0, personalDeadlines_1.personalDeadlineKey)(uid));
     tx.set(ref, state);
@@ -6240,6 +6350,7 @@ function scopedTransaction(uid, fn, allocate = false) {
     if (j && j.uid !== uid)
         throw new https_1.HttpsError('internal', 'JOURNAL_SCOPE_INVALID');
     return db.runTransaction(async (tx) => {
+        await liveAccountFence(tx, uid);
         const receipt = j ? stateRef(uid).collection('requestReceipts').doc(j.id) : null;
         if (j && receipt) {
             const existing = await tx.get(receipt), status = (0, operationJournal_1.journalStatus)(j, existing.data(), existing.exists).status;
@@ -6295,7 +6406,9 @@ function scopedTransaction(uid, fn, allocate = false) {
                     }
                 }
             }
-            if (allocate && !player.exists) {
+            if (allocate && !player.exists && liveMode())
+                id = kingdoms_1.FIRST_KINGDOM;
+            else if (allocate && !player.exists) {
                 const docs = await Promise.all(kingdoms_1.KINGDOMS.map(k => tx.get(realmDoc(k.id))));
                 id = (0, kingdoms_1.chooseKingdom)(Object.fromEntries(kingdoms_1.KINGDOMS.map((k, i) => [k.id, docs[i].exists ? docs[i].data().contributors : 0])));
             }
@@ -6318,6 +6431,7 @@ async function resolveJournal(request, close) {
     const uid = guard(request.auth), data = object(request.data, ['method', 'request']), j = journalRequest(data.method, data.request);
     const ref = stateRef(uid).collection('requestReceipts').doc(j.id);
     return db.runTransaction(async (tx) => {
+        await liveAccountFence(tx, uid);
         const existing = await tx.get(ref);
         let result = (0, operationJournal_1.journalStatus)(j, existing.data(), existing.exists);
         if (close && result.status === 'NOT_FOUND') {
@@ -8204,7 +8318,7 @@ async function planFieldAction(tx, uid, settled, a, id, now, rev) {
     if (a.type === 'APPLY_TERRITORY_PLAN')
         return planAllianceTerritory(tx, uid, settled, a, id, now, rev);
     // Legacy launches remain available only in isolated rehearsal. Existing trips may finish.
-    if ((0, stageAccess_1.access)(process.env).mode === 'STAGE' && ['START_WILD', 'START_WILD_AUTO'].includes(a.type))
+    if (((0, stageAccess_1.access)(process.env).mode === 'STAGE' || liveMode()) && ['START_WILD', 'START_WILD_AUTO'].includes(a.type))
         throw Error('WILD_ROUND_TRIP_REQUIRED');
     const p = { x: a.x, y: a.y }, state = structuredClone(settled), prior = { ...state.resources };
     const ctx = await fieldTile(tx, uid, state, p, now), writes = [];
@@ -8786,11 +8900,11 @@ async function cityTarget(tx, uid, source, p, now) {
 function marchRef(id) { return realmRef().collection('cityMarches').doc(id); }
 function commitMarchWrite(tx, w) {
     // Any definitive city march revision supersedes an older delayed work record.
-    if (/^demoRealms\/[^/]+\/cityMarchDeadlines\/[^/]+$/.test(w.ref.path))
+    if (w.ref.path.split('/').length === 4 && w.ref.path.split('/')[0] === realmCollection() && w.ref.path.split('/')[2] === 'cityMarchDeadlines')
         tx.delete(cityDeadlineRetryRef(w.ref.path.split('/').at(-1)));
     if (w.value === null)
         tx.delete(w.ref);
-    else if (/^demoPlayers\/[^/]+$/.test(w.ref.path))
+    else if (w.ref.path.split('/').length === 2 && w.ref.path.split('/')[0] === playerCollection())
         writePlayer(tx, w.ref, w.value);
     else
         tx.set(w.ref, w.value);
@@ -10023,7 +10137,7 @@ async function backfillPersonalDeadlines(after = null, limit = personalDeadlines
     workerGuard();
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > personalDeadlines_1.PERSONAL_DEADLINE_BATCH || (after !== null && (!after || after.length > 128 || after.includes('/') || /^__.*__$/.test(after))))
         throw Error('PERSONAL_DEADLINE_INVALID_BATCH');
-    let query = db.collection('demoPlayers').orderBy(firestore_1.FieldPath.documentId()).limit(limit);
+    let query = db.collection(playerCollection()).orderBy(firestore_1.FieldPath.documentId()).limit(limit);
     if (after !== null)
         query = query.startAfter(after);
     const page = await query.get(), now = Date.now(), result = { examined: 0, repaired: 0, unchanged: 0, unsupported: 0, failed: 0, nextAfter: null };
@@ -10318,7 +10432,7 @@ async function backfillRecovery(after = null, limit = 10) {
     workerGuard();
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10 || after !== null && (!after || after.length > 128 || after.includes('/') || /^__.*__$/.test(after)))
         throw Error('RECOVERY_INVALID_BATCH');
-    let query = db.collection('demoPlayers').orderBy(firestore_1.FieldPath.documentId()).limit(limit);
+    let query = db.collection(playerCollection()).orderBy(firestore_1.FieldPath.documentId()).limit(limit);
     if (after !== null)
         query = query.startAfter(after);
     const page = await query.get(), result = { examined: 0, repaired: 0, documentsChanged: 0, unverified: 0, failed: 0, nextAfter: null };
@@ -10537,7 +10651,7 @@ exports.royalDispatchAction = playerCall('royalDispatchAction', async (request) 
     }
 });
 // Administrative records are separate from all playable kingdoms, never exposed as direct Firestore access.
-function compensationRoot() { return db.collection('demoRealms').doc('demo-operations'); }
+function compensationRoot() { return db.collection(realmCollection()).doc('demo-operations'); }
 function compensationRef(id) { return compensationRoot().collection('compensationCampaigns').doc(id); }
 function compensationIndexRef() { return compensationRoot().collection('administration').doc('activeCompensations'); }
 function compensationReceiptRef(uid, id) { return stateRef(uid).collection('compensationReceipts').doc(id); }
@@ -10763,7 +10877,7 @@ function operationsLocalGuard() {
     if (!['127.0.0.1:8080', 'localhost:8080'].includes(process.env.FIRESTORE_EMULATOR_HOST ?? '') || !['127.0.0.1:9099', 'localhost:9099'].includes(process.env.FIREBASE_AUTH_EMULATOR_HOST ?? ''))
         throw Error('MAINTENANCE_LOCAL_ONLY');
 }
-function laneRef(lane) { return db.collection('demoRealms').doc('demo-operations').collection('maintenanceLanes').doc(lane.id); }
+function laneRef(lane) { return db.collection(realmCollection()).doc('demo-operations').collection('maintenanceLanes').doc(lane.id); }
 async function runLane(lane, batch) {
     switch (lane.worker) {
         case 'CITY': return runCityDeadlineBatch(lane.realm, batch);
@@ -10785,7 +10899,7 @@ async function runMaintenanceTick(maxLanes = maintenance_1.MAX_LANES_PER_TICK, b
     operationsLocalGuard();
     return maintenanceTick(maxLanes, batch);
 }
-function schedulerRef() { return db.collection('demoRealms').doc('demo-operations').collection('scheduler').doc('stageMaintenance'); }
+function schedulerRef() { return db.collection(realmCollection()).doc('demo-operations').collection('scheduler').doc('stageMaintenance'); }
 async function maintenanceTick(maxLanes, batch, exclude = new Set(), fence, lanes = maintenance_1.LANES) {
     if (!Number.isSafeInteger(maxLanes) || maxLanes < 1 || maxLanes > maintenance_1.MAX_LANES_PER_TICK || !Number.isSafeInteger(batch) || batch < 1 || batch > maintenance_1.MAX_MAINTENANCE_BATCH)
         throw Error('MAINTENANCE_INVALID_LIMIT');
@@ -11813,6 +11927,58 @@ function appendContestHistory(old, c) {
         return fail('HISTORY_INTEGRITY');
     const t = contestTotals(c);
     return checkContestHistory({ revision: old.revision + 1, results: [...old.results, { id: c.id, challenger: c.challenger, holder: c.holder, winner: c.winner, atMs: c.resolvedAtMs, challengerScore: t.challenger, holderScore: t.holder }].slice(-8) });
+}
+
+},
+"./liveAccount":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.checkedProfile = checkedProfile;
+exports.checkLiveAccount = checkLiveAccount;
+exports.initialLiveAccount = initialLiveAccount;
+exports.profileView = profileView;
+exports.recentAuthentication = recentAuthentication;
+// Private profile and explicit deletion request. Never a source of game balances.
+const integrity_1 = require("./integrity");
+const fail = () => { throw Error('LIVE_ACCOUNT_INTEGRITY'); };
+const int = (v) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const safeName = (v) => typeof v === 'string' && v === v.trim() && [...v].length >= 1 && [...v].length <= 32 && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(v);
+const keys = ['displayName', 'avatarKind', 'avatarResource', 'avatarBase64'];
+function checkedProfile(raw) {
+    if (!(0, integrity_1.exactFields)(raw, keys))
+        return fail();
+    const p = raw;
+    if (!safeName(p.displayName) || typeof p.avatarResource !== 'string' || typeof p.avatarBase64 !== 'string')
+        return fail();
+    if (p.avatarKind === 'default' && p.avatarResource === '' && p.avatarBase64 === '')
+        return p;
+    if (p.avatarKind === 'builtin' && ['king', 'knight', 'assassin', 'emperor'].includes(p.avatarResource) && p.avatarBase64 === '')
+        return p;
+    if (p.avatarKind === 'custom' && p.avatarResource === '' && p.avatarBase64.length <= 28000 && /^[A-Za-z0-9+/]+={0,2}$/.test(p.avatarBase64)) {
+        const bytes = Buffer.from(p.avatarBase64, 'base64');
+        if (bytes.length >= 20 && bytes.length <= 21000 && bytes.toString('base64') === p.avatarBase64 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP' && bytes.readUInt32LE(4) === bytes.length - 8)
+            return p;
+    }
+    return fail();
+}
+function checkLiveAccount(raw, uid) {
+    if (!(0, integrity_1.exactFields)(raw, ['schemaVersion', 'ownerUid', 'revision', 'createdAtMs', 'updatedAtMs', 'deletionPending', 'profile']))
+        return fail();
+    const a = raw;
+    if (a.schemaVersion !== 1 || a.ownerUid !== uid || !int(a.revision) || a.revision < 1 || a.revision > 1_000_000_000 || !int(a.createdAtMs) || !int(a.updatedAtMs) || a.updatedAtMs < a.createdAtMs || typeof a.deletionPending !== 'boolean')
+        return fail();
+    checkedProfile(a.profile);
+    return a;
+}
+function initialLiveAccount(uid, token, now) {
+    const t = token;
+    const name = typeof t?.name === 'string' ? [...t.name.trim()].slice(0, 32).join('') : '';
+    return checkLiveAccount({ schemaVersion: 1, ownerUid: uid, revision: 1, createdAtMs: now, updatedAtMs: now, deletionPending: false, profile: { displayName: safeName(name) ? name : 'Player', avatarKind: 'default', avatarResource: '', avatarBase64: '' } }, uid);
+}
+function profileView(a) { return { revision: a.revision, profile: a.profile, deletionPending: a.deletionPending, updatedAtMs: a.updatedAtMs }; }
+function recentAuthentication(token, now) {
+    const seconds = token?.auth_time;
+    return int(seconds) && seconds * 1000 <= now + 5000 && now - seconds * 1000 <= 300000;
 }
 
 },
@@ -15954,11 +16120,32 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.STAGE_WRITE_LIMIT = exports.STAGE_READ_LIMIT = exports.STAGE_WINDOW_MS = exports.STAGE_PROTOCOL = void 0;
 exports.access = access;
 exports.stageAllowed = stageAllowed;
+exports.liveAllowed = liveAllowed;
 exports.takeBudget = takeBudget;
 exports.STAGE_PROTOCOL = 1;
 const stageProject = /^btt-stage-[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?$/;
 const safeUid = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v) && !/^(internal-|practice-|demo-)/i.test(v);
 function access(env) {
+    // Original project has its own explicit gate, separate from Stage and DEMO.
+    if (env.BTT_LIVE_ENABLED === 'true') {
+        if (env.BTT_STAGE_ENABLED === 'true' || env.BTT_LIVE_PROJECT !== 'break-the-thrones' || env.GCLOUD_PROJECT !== 'break-the-thrones' ||
+            (env.GOOGLE_CLOUD_PROJECT !== undefined && env.GOOGLE_CLOUD_PROJECT !== 'break-the-thrones') || env.FUNCTIONS_EMULATOR === 'true' ||
+            Object.keys(env).some(k => k.endsWith('EMULATOR_HOST') && env[k] !== undefined))
+            return { mode: 'CLOSED' };
+        try {
+            if (env.FIREBASE_CONFIG !== undefined && JSON.parse(env.FIREBASE_CONFIG)?.projectId !== 'break-the-thrones')
+                return { mode: 'CLOSED' };
+            const ids = JSON.parse(env.BTT_LIVE_UIDS ?? '[]');
+            if (!Array.isArray(ids) || ids.length < 1 || ids.length > 20 || !ids.every(safeUid) || new Set(ids).size !== ids.length)
+                return { mode: 'CLOSED' };
+            return { mode: 'LIVE', project: 'break-the-thrones', uids: new Set(ids) };
+        }
+        catch {
+            return { mode: 'CLOSED' };
+        }
+    }
+    if (env.BTT_LIVE_ENABLED !== undefined && env.BTT_LIVE_ENABLED !== 'false')
+        return { mode: 'CLOSED' };
     if (env.BTT_STAGE_ENABLED !== 'true') {
         return env.FUNCTIONS_EMULATOR === 'true' && !!env.FIRESTORE_EMULATOR_HOST && !!env.FIREBASE_AUTH_EMULATOR_HOST && env.GCLOUD_PROJECT === 'demo-break-the-thrones' ? { mode: 'DEMO' } : { mode: 'CLOSED' };
     }
@@ -15983,9 +16170,15 @@ function stageAllowed(config, auth) {
     const t = auth.token, f = t.firebase;
     return t.aud === config.project && t.iss === 'https://securetoken.google.com/' + config.project && t.sub === auth.uid && t.email_verified === true && t.bttStage === true && (f?.sign_in_provider === 'password' || f?.sign_in_provider === 'google.com');
 }
+function liveAllowed(config, auth) {
+    if (!safeUid(auth.uid) || !config.uids.has(auth.uid) || !auth.token || typeof auth.token !== 'object')
+        return false;
+    const t = auth.token, f = t.firebase;
+    return t.aud === config.project && t.iss === 'https://securetoken.google.com/' + config.project && t.sub === auth.uid && t.email_verified === true && t.bttLive === true && f?.sign_in_provider === 'google.com';
+}
 exports.STAGE_WINDOW_MS = 60_000;
 exports.STAGE_READ_LIMIT = 150, exports.STAGE_WRITE_LIMIT = 45;
-function takeBudget(raw, now, read) {
+function takeBudget(raw, now, read, readLimit = exports.STAGE_READ_LIMIT, writeLimit = exports.STAGE_WRITE_LIMIT) {
     if (!Number.isSafeInteger(now) || now < 0)
         throw Error('STAGE_BUDGET_INTEGRITY');
     const window = Math.floor(now / exports.STAGE_WINDOW_MS);
@@ -15994,12 +16187,12 @@ function takeBudget(raw, now, read) {
         if (!raw || typeof raw !== 'object' || Array.isArray(raw))
             throw Error('STAGE_BUDGET_INTEGRITY');
         const r = raw;
-        if (Object.keys(r).sort().join(',') !== 'reads,version,window,writes' || r.version !== 1 || !Number.isSafeInteger(r.window) || r.window < 0 || r.window > window || !Number.isSafeInteger(r.reads) || r.reads < 0 || r.reads > exports.STAGE_READ_LIMIT || !Number.isSafeInteger(r.writes) || r.writes < 0 || r.writes > exports.STAGE_WRITE_LIMIT)
+        if (Object.keys(r).sort().join(',') !== 'reads,version,window,writes' || r.version !== 1 || !Number.isSafeInteger(r.window) || r.window < 0 || r.window > window || !Number.isSafeInteger(r.reads) || r.reads < 0 || r.reads > readLimit || !Number.isSafeInteger(r.writes) || r.writes < 0 || r.writes > writeLimit)
             throw Error('STAGE_BUDGET_INTEGRITY');
         if (r.window === window)
             b = { ...r };
     }
-    if (read ? b.reads >= exports.STAGE_READ_LIMIT : b.writes >= exports.STAGE_WRITE_LIMIT)
+    if (read ? b.reads >= readLimit : b.writes >= writeLimit)
         throw Error('STAGE_RATE_LIMIT');
     if (read)
         b.reads++;
@@ -16034,7 +16227,7 @@ const exact = (v, k) => !!v && typeof v === 'object' && !Array.isArray(v) && Obj
 const fail = () => { throw Error('STAGE_SCHEDULER_INTEGRITY'); };
 function schedulerProject(env) {
     const cfg = (0, stageAccess_1.access)(env);
-    return cfg.mode === 'STAGE' && env.BTT_STAGE_SCHEDULER_ENABLED === 'true' ? cfg.project : null;
+    return (cfg.mode === 'STAGE' && env.BTT_STAGE_SCHEDULER_ENABLED === 'true' || cfg.mode === 'LIVE' && env.BTT_LIVE_SCHEDULER_ENABLED === 'true') ? cfg.project : null;
 }
 function eventSlot(project, event, now) {
     const name = 'projects/' + project + '/locations/' + exports.SCHEDULER_REGION + '/jobs/firebase-schedule-' + exports.SCHEDULER_NAME + '-' + exports.SCHEDULER_REGION;
