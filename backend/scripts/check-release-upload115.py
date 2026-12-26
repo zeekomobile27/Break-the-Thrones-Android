@@ -51,26 +51,27 @@ def self_test(manifest):
         source = (ROOT / "app/build.gradle.kts").read_text(encoding="utf-8")
         original = "val bttMinimumVersionCode = " + str(inspect(ROOT, manifest)[0])
         assert original in source
-        for version in (115, 116, 114):
+        minimum = manifest["minimumVersionCode"]
+        for version in (minimum, minimum + 1, minimum - 1):
             gradle.write_text(source.replace(original, f"val bttMinimumVersionCode = {version}"), encoding="utf-8")
             actual, problems = inspect(root, manifest)
             assert actual == version
-            assert bool(problems) == (version < 115), problems
+            assert bool(problems) == (version < minimum), problems
         test = root / "app/src/test/java/com/zeekoltd/breakthethrones/OperationReminderPolicyTest.kt"
         test.unlink()
         _, problems = inspect(root, manifest)
         assert any(problem.startswith("Missing: ") and problem.endswith(test.name) for problem in problems)
-        assert any("Stale app/build.gradle.kts: 114" in problem for problem in problems)
-        gradle.write_text(source.replace(original, "val bttMinimumVersionCode = 115"), encoding="utf-8")
+        assert any(f"Stale app/build.gradle.kts: {minimum - 1}" in problem for problem in problems)
+        gradle.write_text(source.replace(original, f"val bttMinimumVersionCode = {minimum}"), encoding="utf-8")
         test.touch()
         _, problems = inspect(root, manifest)
         assert len(problems) == 1 and problems[0].startswith("Empty: "), problems
         test.write_text("fixture", encoding="utf-8")
-        assert inspect(root, manifest) == (115, [])
+        assert inspect(root, manifest) == (minimum, [])
         retired = root / ".github/workflows/android-offline-preview.yml"
         retired.write_text("fixture", encoding="utf-8")
         assert any("Retired workflow still active" in problem for problem in inspect(root, manifest)[1])
-    print("PASS 115 upload preflight fixtures: complete, future version, stale version, missing and empty test, mixed upload")
+    print("PASS release upload preflight fixtures: complete, future version, stale version, missing and empty test, mixed upload")
 
 
 def main():
@@ -82,7 +83,7 @@ def main():
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     paths = manifest["requiredFiles"]
     if (
-        manifest["schema"] != 1 or manifest["minimumVersionCode"] != 115
+        manifest["schema"] != 1 or type(manifest["minimumVersionCode"]) is not int or manifest["minimumVersionCode"] < 115
         or not paths or len(paths) != len(set(paths))
         or any(pathlib.PurePosixPath(p).is_absolute() or ".." in pathlib.PurePosixPath(p).parts for p in paths)
     ):
@@ -91,7 +92,7 @@ def main():
     if problems:
         sys.exit("Incomplete release upload:\n  " + "\n  ".join(problems) +
                  "\nUpload the entire cumulative patch into the repository root and start a new run from the new commit.")
-    print(f"PASS 115 cumulative upload preflight: version {version}, {len(paths)} required files")
+    print(f"PASS cumulative upload preflight: version {version}, {len(paths)} required files")
     if args.self_test:
         self_test(manifest)
 
