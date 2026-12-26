@@ -3135,6 +3135,51 @@ function skinValues(s, skin) { const [price, ...base] = catalog_1.SKINS[skin]; c
 function decorations(s) { return Object.keys(catalog_1.SKINS).map(skin => ({ id: skin, ...skinValues(s, skin), owned: s.skins.includes(skin), active: s.activeSkin === skin, gate: (0, characterProgress_1.skinGate)(s, skin), canBuy: !s.skins.includes(skin) && (0, characterProgress_1.skinBuyReady)(s, skin), next: skinUpgradeQuote(s, skin) })); }
 
 },
+"./defenseReadiness":function(module,exports,require,process){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.defenseReadiness = defenseReadiness;
+const cityMarch_1 = require("./cityMarch");
+const rallies_1 = require("./rallies");
+const garrison_1 = require("./garrison");
+const reinforcements_1 = require("./reinforcements");
+const warProperties_1 = require("./warProperties");
+const count = (units) => Object.values(units).reduce((n, v) => n + v, 0);
+function defenseReadiness(s, now) {
+    const city = (0, cityMarch_1.cityDuties)(s).find(t => t.role === 'DEFENDER' && t.returnAtMs === null);
+    const rally = s.rallyDuty?.role === 'DEFENDER' ? s.rallyDuty : undefined;
+    const duty = city ?? rally;
+    const cutoff = duty?.arriveAtMs ?? null;
+    const kind = city ? 'CITY' : rally ? 'RALLY' : null;
+    if ((city && rally) || (duty && cutoff === null))
+        throw Error('DEFENSE_VIEW_INTEGRITY');
+    const guard = duty ?? (0, garrison_1.defenseSelection)(s);
+    const terms = duty ? null : (0, warProperties_1.corpsTerms)(s, guard.slot, now, guard.units, guard.hero);
+    const mode = duty ? 'COMMITTED' : s.standingGarrison ? 'STANDING' : guard.slot > 0 ? 'PRESET' : 'WALLS';
+    const cityScore = terms?.defenseScore ?? (city?.score ?? null);
+    const rallyScore = terms ? Math.floor(terms.defenseScore * rallies_1.RALLY_RULES.defensePercent / 100) : (rally?.score ?? null);
+    const reserves = (0, reinforcements_1.supportLinks)(s).map(link => {
+        const at = cutoff ?? now;
+        const eligible = (0, reinforcements_1.supportEligibleAt)(link, at) && (link.kind === 'STANDING' || duty !== undefined && link.kind === kind && link.battleId === duty.id);
+        const status = link.kind === 'STANDING' && link.stationUntilMs <= now ? 'EXPIRY_DUE' : link.arriveAtMs > now ? 'TRAVELING' : 'ARRIVED';
+        const cutoffStatus = cutoff === null ? 'NO_BATTLE' : link.kind !== 'STANDING' && (link.kind !== kind || link.battleId !== duty.id) ? 'OTHER_BATTLE' : link.kind === 'STANDING' && link.stationUntilMs <= cutoff ? 'EXPIRES' : link.arriveAtMs > cutoff ? 'LATE' : 'ELIGIBLE';
+        // No identity, target token, enemy strength, route, or unsupported prediction.
+        return { id: link.id, kind: link.kind, count: link.count, score: link.score, arriveAtMs: link.arriveAtMs, stationUntilMs: link.stationUntilMs ?? null, status, cutoffStatus, eligible };
+    }).sort((a, b) => a.arriveAtMs - b.arriveAtMs || a.id.localeCompare(b.id));
+    const eligible = reserves.filter(r => r.eligible);
+    const supportScore = eligible.reduce((n, r) => n + r.score, 0);
+    const supportUnits = eligible.reduce((n, r) => n + r.count, 0);
+    const base = duty?.score ?? null;
+    const future = [cutoff, s.shieldUntilMs, ...reserves.flatMap(r => [r.arriveAtMs, r.stationUntilMs])].filter((v) => v !== null && v > now);
+    return { schema: 1, playerRevision: s.revision, observedAtMs: now, realm: s.home?.realm ?? null, mode, configuredSlot: s.cityGarrison ?? 1, slot: guard.slot, hero: guard.hero, ownUnits: count(guard.units),
+        cityScore, rallyScore, breakdown: duty?.breakdown ?? (terms ? (0, warProperties_1.scoreBreakdown)(terms, 'CITY_DEFENSE') : null),
+        shieldUntilMs: s.shieldUntilMs > now ? s.shieldUntilMs : null,
+        threat: duty ? { kind, cutoffMs: cutoff, settlementDue: now >= cutoff, frozenBaseScore: base, eligibleAlliedScore: supportScore, eligibleAlliedUnits: supportUnits, combinedUnadjustedScore: base + supportScore } : null,
+        reserves, stationedAlliedUnits: reserves.filter(r => r.status === 'ARRIVED' && (r.kind !== 'STANDING' || r.stationUntilMs > now)).reduce((n, r) => n + r.count, 0),
+        nextAtMs: future.length ? Math.min(...future) : null };
+}
+
+},
 "./diplomacy":function(module,exports,require,process){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -5556,6 +5601,7 @@ exports.stationGarrison = stationGarrison;
 exports.replenishQuote = replenishQuote;
 exports.replenishGarrison = replenishGarrison;
 exports.releaseGarrison = releaseGarrison;
+exports.defenseSelection = defenseSelection;
 exports.reserveDefense = reserveDefense;
 exports.restoreStanding = restoreStanding;
 exports.checkStandingDuty = checkStandingDuty;
@@ -5640,16 +5686,21 @@ function releaseGarrison(s) {
     delete s.standingGarrison;
     // Deliberately leave the chosen ordinary garrison slot unchanged.
 }
-function reserveDefense(s) {
+// A single canonical selection serves both an actual reservation and the read-only readiness view.
+function defenseSelection(s) {
     const standing = s.standingGarrison;
-    if (standing) {
-        delete s.standingGarrison;
+    if (standing)
         return { slot: standing.slot, hero: standing.hero, units: { ...standing.units }, standingSince: standing.assignedAtMs };
-    }
     const slot = s.cityGarrison ?? 1, f = (0, formations_1.getFormation)(s, slot), ready = slot > 0 && (0, formations_1.formationSummary)(s, slot).ready && !!f.hero && !(0, cityMarch_1.marchSlotBusy)(s, slot, f.hero);
-    const units = ready ? { ...f.units } : {}, hero = ready ? f.hero : 0;
-    reserve(s, units);
-    return { slot: ready ? slot : 0, hero, units };
+    return { slot: ready ? slot : 0, hero: ready ? f.hero : 0, units: ready ? { ...f.units } : {} };
+}
+function reserveDefense(s) {
+    const guard = defenseSelection(s);
+    if (s.standingGarrison)
+        delete s.standingGarrison;
+    else
+        reserve(s, guard.units);
+    return guard;
 }
 function restoreStanding(s, t) {
     if (t.standingSince === undefined)
@@ -5705,12 +5756,9 @@ function garrisonPlanning(s) {
     return { slots, heroes, supply, capacity: (0, formations_1.formationCapacity)(s), minUnits: cityMarch_1.MARCH_RULES.minUnits };
 }
 function garrisonStrength(s, now) {
-    // Same selection as reserveDefense, without mutating the authoritative ledger.
-    const g = s.standingGarrison, slot = g?.slot ?? s.cityGarrison ?? 1, f = (0, formations_1.getFormation)(s, slot);
-    const ready = !!g || slot > 0 && (0, formations_1.formationSummary)(s, slot).ready && !!f.hero && !(0, cityMarch_1.marchSlotBusy)(s, slot, f.hero);
-    const hero = g?.hero ?? (ready ? f.hero : 0), units = g?.units ?? (ready ? f.units : {});
-    const terms = (0, warProperties_1.corpsTerms)(s, ready ? slot : 0, now, units, hero);
-    return { slot: ready ? slot : 0, hero, count: count(units), units: { ...units }, stationed: !!g,
+    const g = s.standingGarrison, { slot, hero, units } = defenseSelection(s);
+    const terms = (0, warProperties_1.corpsTerms)(s, slot, now, units, hero);
+    return { slot, hero, count: count(units), units, stationed: !!g,
         defense: terms.defenseScore, field: terms.fieldDefenseScore, walls: terms.walls,
         fortBonus: terms.fortification.garrisonBonus, health: terms.health, doctrine: terms.doctrine.doctrine };
 }
@@ -8902,7 +8950,7 @@ async function closeDefensiveSupports(tx, hostUid, host, battleId, kind, at, now
     const tag = entries[0].r.duty.tag, idxRef = supportIndexRef(tag), idx = (0, reinforcements_1.checkSupportIndex)((await tx.get(idxRef)).data());
     if (entries.some(x => x.r.duty.tag !== tag))
         throw Error('SUPPORT_INDEX_INTEGRITY');
-    const arrived = entries.filter(({ r }) => r.duty.arriveAtMs <= at && (r.duty.kind !== 'STANDING' || r.duty.stationUntilMs > at));
+    const arrived = entries.filter(({ r }) => (0, reinforcements_1.supportEligibleAt)(r.duty, at));
     const score = recall ? 0 : arrived.reduce((n, { r }) => n + r.duty.score, 0), match = !recall && sides ? (0, matchup_1.resolveMatch)(sides.attackers, [sides.defender, ...arrived.map(({ r }) => ({ score: r.duty.score, profile: r.duty.profile }))]) : undefined;
     const win = match ? !match.attackerWon : attack <= baseDefense + score, writes = [];
     for (const { r, source } of entries) {
@@ -12138,6 +12186,7 @@ function matchingSides(a, b) { if (a.length !== b.length || a.some(x => !x.profi
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.militaryView = militaryView;
+const defenseReadiness_1 = require("./defenseReadiness");
 const modernization_1 = require("./modernization");
 const characterCommand_1 = require("./characterCommand");
 const corpsCommand_1 = require("./corpsCommand");
@@ -12239,7 +12288,7 @@ function militaryView(s, now) {
         }
     if ([...ledger.values()].some(t => t.away !== 0 || t.stationed !== 0))
         throw Error('MILITARY_LEDGER_INTEGRITY');
-    return { command, characters: (0, characterCommand_1.characterCommandView)(s, command), treasuryProtection: (0, warLoot_1.protectionView)(s), hospital: (0, hospital_1.hospitalView)(s, now), warCorps: (0, warProperties_1.warCorpsView)(s, now), milestones, totals, camp: capacity, overCapacity: Math.max(0, occupied + reserved - capacity.capacity),
+    return { command, defense: (0, defenseReadiness_1.defenseReadiness)(s, now), characters: (0, characterCommand_1.characterCommandView)(s, command), treasuryProtection: (0, warLoot_1.protectionView)(s), hospital: (0, hospital_1.hospitalView)(s, now), warCorps: (0, warProperties_1.warCorpsView)(s, now), milestones, totals, camp: capacity, overCapacity: Math.max(0, occupied + reserved - capacity.capacity),
         tiers, formations, jobs: s.jobs.filter(j => personnelJobs.has(j.kind) || j.kind === 'HERO' || j.kind === 'WEAPON'), away: journeys.length };
 }
 
@@ -14853,6 +14902,7 @@ function seatView(s, m, current, previous, awardRound, t, old, id, realm, now) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.supportLinks = exports.supportBusy = exports.supportAway = exports.supportCount = exports.supportAction = exports.SUPPORT_ACTIONS = exports.SUPPORT_RULES = void 0;
+exports.supportEligibleAt = supportEligibleAt;
 exports.threatened = threatened;
 exports.supportQuote = supportQuote;
 exports.supportLink = supportLink;
@@ -14898,6 +14948,10 @@ const supportBusy = (s, slot, hero) => !!s.supportDuty && (slot > 0 && s.support
 exports.supportBusy = supportBusy;
 const supportLinks = (s) => s.incomingSupports ?? [];
 exports.supportLinks = supportLinks;
+// Arrival is inclusive, station expiry is exclusive, in both projection and settlement.
+function supportEligibleAt(link, at) {
+    return link.arriveAtMs <= at && (link.kind !== 'STANDING' || link.stationUntilMs > at);
+}
 function threatened(s) {
     const c = (0, cityMarch_1.cityDuties)(s).find(t => t.role === 'DEFENDER' && t.returnAtMs === null);
     if (c)
