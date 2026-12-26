@@ -286,7 +286,7 @@ class BackendDemoClient(private val journal: DemoSessionJournal? = null, private
         if (name == "getLiveProfile") check(BuildConfig.BTT_LIVE_SERVER && stage?.environment == "LIVE")
         stage?.let { return it.call(name, data) }
         check(!BuildConfig.BTT_LIVE_SERVER && !BuildConfig.BTT_STAGE_PREVIEW)
-        val url = "http://127.0.0.1:5001/demo-break-the-thrones/us-central1/$name"
+        val url = "http://127.0.0.1:5001/demo-break-the-thrones/europe-west1/$name"
         val body = JSONObject().put("data", data)
         return try { post(url, body, requireNotNull(token)).getJSONObject("result") }
         catch (e: ApiError) {

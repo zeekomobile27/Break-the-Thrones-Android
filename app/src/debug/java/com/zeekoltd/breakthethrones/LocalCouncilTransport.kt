@@ -27,7 +27,7 @@ class LocalCouncilTransport(context: Context, private val slot: String) {
         private val storageLock = Any()
         private const val MAX_BYTES = 2_000_000
         private const val CHUNK = 32_000
-        private const val FUNCTIONS = "http://127.0.0.1:5001/demo-break-the-thrones/us-central1/"
+        private const val FUNCTIONS = "http://127.0.0.1:5001/demo-break-the-thrones/europe-west1/"
         private const val SIGNUP = "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-key"
         private const val REFRESH = "http://127.0.0.1:9099/securetoken.googleapis.com/v1/token?key=demo-key"
         val slots = listOf("A", "B", "C", "D", "E")

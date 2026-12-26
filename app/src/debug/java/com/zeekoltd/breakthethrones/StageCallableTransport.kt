@@ -73,7 +73,7 @@ class StageCallableTransport(private val auth: FirebaseAuth) : ConnectedCallable
         verifyIdentity()
         val body = JSONObject().put("data", data).toString().toByteArray(Charsets.UTF_8)
         if (body.size > 32_768) throw IOException("STAGE_REQUEST_TOO_LARGE")
-        val c = URL("https://us-central1-$project.cloudfunctions.net/$name").openConnection() as HttpsURLConnection
+        val c = URL("https://europe-west1-$project.cloudfunctions.net/$name").openConnection() as HttpsURLConnection
         try {
             c.instanceFollowRedirects = false
             c.connectTimeout = 10000
