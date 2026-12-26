@@ -1,0 +1,174 @@
+name: BTT Connected Stage Release APK / AAB
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_project:
+        description: 'Exact isolated btt-stage-* project ID (build only)'
+        required: true
+        type: string
+permissions:
+  contents: read
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+jobs:
+  connected-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Validate isolated Android registration
+        env:
+          BTT_STAGE_PROJECT: ${{ vars.BTT_STAGE_PROJECT }}
+          CONFIRM_PROJECT: ${{ inputs.confirm_project }}
+          STAGE_CONFIG: ${{ secrets.BTT_STAGE_GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+          test -n "$BTT_STAGE_PROJECT"
+          test "$BTT_STAGE_PROJECT" = "$CONFIRM_PROJECT"
+          test -n "$STAGE_CONFIG"
+          umask 077
+          printf '%s' "$STAGE_CONFIG" > app/btt-stage-google-services.json
+          python3 backend/scripts/stage-preflight.py --project "$BTT_STAGE_PROJECT"
+          echo "BTT_EXPECTED_VERSION_CODE=$(python3 backend/scripts/read-preview-version.py)" >> "$GITHUB_ENV"
+      - name: Prepare existing owner signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          BTT_PRODUCTION_CERT_SHA256: ${{ vars.BTT_PRODUCTION_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          for key in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            test -n "${!key:-}"
+          done
+          umask 077
+          KEY_PATH="$RUNNER_TEMP/btt-stage-owner.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEY_PATH"
+          test -s "$KEY_PATH"
+          digest=$(keytool -exportcert -keystore "$KEY_PATH" -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD | sha256sum | cut -d' ' -f1)
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          pin=$(printf '%s' "${BTT_PRODUCTION_CERT_SHA256:-}" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+          test -z "$pin" || test "$pin" = "$digest"
+          printf 'BTT_KEYSTORE_PATH=%s\nBTT_EXPECTED_STAGE_CERT=%s\n' "$KEY_PATH" "$digest" >> "$GITHUB_ENV"
+      - name: Prepare Android SDK
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$SDK_ROOT"
+          # API 37 uses the major.minor package path, not android-37.
+          # Reuse installed packages and install only missing components.
+          packages=()
+          [ -s "$SDK_ROOT/platforms/android-37.0/android.jar" ] || packages+=("platforms;android-37.0")
+          [ -x "$SDK_ROOT/platform-tools/adb" ] || packages+=("platform-tools")
+          if [ ! -x "$SDK_ROOT/build-tools/36.0.0/zipalign" ] || [ ! -x "$SDK_ROOT/build-tools/36.0.0/apksigner" ] || [ ! -x "$SDK_ROOT/build-tools/36.0.0/aapt" ]; then
+            packages+=("build-tools;36.0.0")
+          fi
+          [ -x "$SDK_ROOT/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" ] || packages+=("ndk;28.2.13676358")
+          if [ "${#packages[@]}" -gt 0 ]; then
+            printf 'Installing: %s\n' "${packages[@]}"
+            # Process substitution preserves sdkmanager's real exit status;
+            # suppress only the expected SIGPIPE diagnostic from yes.
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --install "${packages[@]}" < <(yes 2>/dev/null)
+          fi
+          test -s "$SDK_ROOT/platforms/android-37.0/android.jar"
+          test -x "$SDK_ROOT/build-tools/36.0.0/zipalign"
+          test -x "$SDK_ROOT/build-tools/36.0.0/apksigner"
+          test -x "$SDK_ROOT/build-tools/36.0.0/aapt"
+          test -x "$SDK_ROOT/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          chmod +x gradlew
+      - name: Build optimized connected release (no deployment)
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew --no-daemon -PbttStagePreview=true -PbttStageRelease=true :app:assembleRelease :app:bundleRelease
+      - name: Verify package, certificate, version and sealed network
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          AAB=app/build/outputs/bundle/release/app-release.aab
+          bash backend/scripts/verify-apk-update.sh "$APK" com.zeekoltd.breakthethrones.stagepreview "$BTT_EXPECTED_VERSION_CODE" "$BTT_EXPECTED_STAGE_CERT" app/build/outputs/apk/release/update-identity.txt sealed
+          "${ANDROID_HOME}/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml > "$RUNNER_TEMP/btt-stage-manifest.txt"
+          grep -q 'StageEntryActivity' "$RUNNER_TEMP/btt-stage-manifest.txt"
+          grep -q 'SharedAllianceActivity' "$RUNNER_TEMP/btt-stage-manifest.txt"
+          ! grep -q 'btt_emulator_network\|com.zeekoltd.breakthethrones.MainActivity\|com.zeekoltd.breakthethrones.BattlefieldActivity' "$RUNNER_TEMP/btt-stage-manifest.txt"
+          unzip -Z1 "$APK" > "$RUNNER_TEMP/btt-stage-apk-files.txt"
+          ! grep -q '^assets/btt/council.js$' "$RUNNER_TEMP/btt-stage-apk-files.txt"
+          "${ANDROID_HOME}/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$APK" > "$RUNNER_TEMP/btt-stage-zipalign.log"
+          LC_ALL=C jarsigner -verify "$AAB" | tee "$RUNNER_TEMP/btt-stage-aab-signature.log"
+          grep -Fxq 'jar verified.' "$RUNNER_TEMP/btt-stage-aab-signature.log"
+          cert=$(LC_ALL=C keytool -printcert -jarfile "$AAB" | awk '/SHA256:/ && !seen++ {print $2}' | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          test "$cert" = "$BTT_EXPECTED_STAGE_CERT"
+          curl --retry 3 -fsSLo "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          java -jar "$RUNNER_TEMP/bundletool.jar" validate --bundle="$AAB"
+          java -jar "$RUNNER_TEMP/bundletool.jar" dump config --bundle="$AAB" | tee app/build/outputs/bundle/release/alignment-config.txt
+          unzip -Z1 "$AAB" > "$RUNNER_TEMP/btt-aab-entries.txt"
+          if grep -E '(^|/)lib/[^/]+/[^/]+\.so$' "$RUNNER_TEMP/btt-aab-entries.txt" > "$RUNNER_TEMP/btt-aab-native-list.txt"; then
+            grep -q 'PAGE_ALIGNMENT_16K' app/build/outputs/bundle/release/alignment-config.txt || {
+              echo "::error::AAB with native libraries is not marked for 16 KB page alignment."; exit 1;
+            }
+          fi
+      - name: Verify 64-bit ELF LOAD alignment in APK and AAB
+        id: elf_16kb
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          AAB=$(find app/build/outputs/bundle/release -maxdepth 1 -name '*.aab' -print -quit)
+          READELF="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          test -x "$READELF"
+          REPORT="$RUNNER_TEMP/btt-elf-alignment.log"
+          export APK AAB READELF REPORT
+          python3 - <<'PYTHON'
+          import os, subprocess, tempfile, zipfile, re
+          from pathlib import Path
+          failures = []
+          lines = []
+          with tempfile.TemporaryDirectory() as tmp:
+              target = Path(tmp) / 'library.so'
+              for label in ('APK', 'AAB'):
+                  with zipfile.ZipFile(os.environ[label]) as z:
+                      libs = [n for n in z.namelist() if re.search(r'(?:^|/)lib/(?:arm64-v8a|x86_64)/[^/]+\.so$', n)]
+                      lines.append(f'{label}: {len(libs)} 64-bit native libraries')
+                      for name in libs:
+                          target.write_bytes(z.read(name))
+                          result = subprocess.run([os.environ['READELF'], '-lW', str(target)], capture_output=True, text=True)
+                          try:
+                              aligns = [int(row.split()[-1], 16) for row in result.stdout.splitlines() if row.split() and row.split()[0] == 'LOAD']
+                              ok = result.returncode == 0 and bool(aligns) and min(aligns) >= 16384
+                          except ValueError:
+                              aligns, ok = [], False
+                          msg = f'{label} {name}: {"PASS" if ok else "FAIL"} LOAD alignments={", ".join(hex(a) for a in aligns) or "unreadable"}'
+                          lines.append(msg)
+                          if not ok:
+                              failures.append(msg)
+          Path(os.environ['REPORT']).write_text('\n'.join(lines) + '\n', encoding='utf-8')
+          print('\n'.join(lines))
+          if failures:
+              for failure in failures:
+                  print(f'::error::{failure}')
+              raise SystemExit(1)
+          PYTHON
+          test -s app/build/outputs/mapping/release/mapping.txt
+          echo "result=PASS" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BTT-Connected-Stage-Release
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/release/update-identity.txt
+            app/build/outputs/bundle/release/app-release.aab
+            app/build/outputs/bundle/release/alignment-config.txt
+            app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+      - name: Cleanup private files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/btt-stage-owner.keystore" app/btt-stage-google-services.json
