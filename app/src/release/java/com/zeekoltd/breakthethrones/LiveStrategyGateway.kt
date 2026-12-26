@@ -15,6 +15,7 @@ class LiveStrategyGateway(private val transport: ConnectedCallableTransport, con
     private var opened = false
     private var closed = false
     private var current: StrategySnapshot? = null
+    private var acceptedSnapshotAvailable = false
     private data class Queued(val name: String, val data: String)
     private data class Pending(val operationId: String, val revision: Long, val actionJson: String) {
         fun request() = JSONObject().put("operationId", operationId).put("expectedRevision", revision).put("action", JSONObject(actionJson))
@@ -53,6 +54,7 @@ class LiveStrategyGateway(private val transport: ConnectedCallableTransport, con
     }
     private fun enqueue(name: String, request: JSONObject): JSONObject {
         check(!hasPending()) { "Resolve pending operation first" }
+        acceptedSnapshotAvailable = false
         require(name in queuedNames)
         val enveloped = JSONObject(request.toString()).put("requestId", UUID.randomUUID().toString())
         persist(Queued(name, enveloped.toString()))
@@ -65,7 +67,14 @@ class LiveStrategyGateway(private val transport: ConnectedCallableTransport, con
     }
     @Synchronized override fun sync(): StrategySnapshot {
         check(!hasPending()) { "Resolve pending operation first" }
+        acceptedSnapshotAvailable = false
         accept(call("syncState", JSONObject())); return snapshot()!!
+    }
+    @Synchronized override fun syncAfterAcceptedMutation(): StrategySnapshot {
+        check(!hasPending()) { "Resolve pending operation first" }
+        val confirmed = current?.takeIf { acceptedSnapshotAvailable && LiveReadPolicy.fresh(it.receivedElapsedMs,SystemClock.elapsedRealtime(),5_000L) }
+        acceptedSnapshotAvailable = false
+        return if(confirmed!=null) snapshot()!! else sync()
     }
     @Synchronized override fun catalog(): JSONObject = call("getCatalog", JSONObject())
     @Synchronized override fun recoveryStatus(): JSONObject = call("getRecoveryStatus", JSONObject())
@@ -172,6 +181,7 @@ class LiveStrategyGateway(private val transport: ConnectedCallableTransport, con
         val response = call("syncState", JSONObject())
         accept(response)
         persist(null)
+        acceptedSnapshotAvailable = true
         return response.put("replayed", true).put("acceptedReceipt", true)
     }
     private fun checkPendingReceipt(q: Queued): JSONObject? = when (journalStatus(q, close = false).getString("status")) {
@@ -183,6 +193,7 @@ class LiveStrategyGateway(private val transport: ConnectedCallableTransport, con
     }
     @Synchronized override fun retryPending(): JSONObject = submitPending(checkFirst = true)
     private fun submitPending(checkFirst: Boolean): JSONObject {
+        acceptedSnapshotAvailable = false
         val q = requireNotNull(queued)
         val payload = JSONObject(q.data)
         check(payload.has("requestId")) { "LIVE_JOURNAL_INVALID" }
@@ -190,8 +201,10 @@ class LiveStrategyGateway(private val transport: ConnectedCallableTransport, con
         try {
             val response = call(q.name, payload)
             check(validateReceipt(q, response.getJSONObject("journalReceipt")) == "ACCEPTED")
-            if (q.name in setOf("gameAction", "donateAllianceProject", "joinWorld", "palaceAction", "provinceAction", "allianceCharterAction")) accept(response)
+            val hasState=q.name in setOf("gameAction", "donateAllianceProject", "joinWorld", "palaceAction", "provinceAction", "allianceCharterAction")
+            if (hasState) accept(response)
             persist(null)
+            acceptedSnapshotAvailable=hasState && !checkFirst && !response.optBoolean("replayed")
             return response
         } catch (e: StrategyApiError) {
             val reason = e.message.orEmpty()
@@ -214,7 +227,7 @@ class LiveStrategyGateway(private val transport: ConnectedCallableTransport, con
     /** Shared UI exposes this only in practice. Never advances real server time. */
     fun advancePracticeHours(hours: Int): Unit = throw IOException("PRACTICE_UNAVAILABLE")
     @Synchronized override fun close() {
-        closed = true; opened = false; current = null; queued = null
+        closed = true; opened = false; current = null; queued = null; acceptedSnapshotAvailable = false
         journal.release(journalOwner)
     }
     private fun accept(result: JSONObject) {
