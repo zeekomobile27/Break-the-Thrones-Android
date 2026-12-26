@@ -173,7 +173,7 @@ const board=slot=>call(slot,'getAllianceRally');
  const kotlin=(source,name)=>fs.readFileSync(path.join(androidRoot,source,'java/com/zeekoltd/breakthethrones',name+'.kt'),'utf8');
  const route=kotlin('main','PreviewCityRoute'),cityUi=kotlin('main','OfflineStrategyActivity'),chamberUi=kotlin('debug','SharedAllianceActivity');
  const factory=kotlin('debug','PreviewCityGatewayFactory'),release=kotlin('release','PreviewCityGatewayFactory'),journal=kotlin('debug','DemoSessionJournal'),client=kotlin('debug','BackendDemoClient');
- assert(route.includes('if (!BuildConfig.BTT_OFFLINE_PREVIEW) return null'));
+ assert(route.includes('!BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW'));
  assert(cityUi.includes('PreviewCityGatewayFactory.create(this, cityRoute)')&&chamberUi.includes('PreviewCityGatewayFactory.shared(applicationContext, PreviewCityRoute(slot, externalEmulator))'));
  assert(cityUi.includes('client.close()')&&chamberUi.includes('startActivity(route.city(this))')&&factory.includes('"local_council_"'));
  assert(cityUi.includes('snapshot()?.revision != quotedRevision')&&chamberUi.includes('snapshot()?.revision != quotedRevision'));
