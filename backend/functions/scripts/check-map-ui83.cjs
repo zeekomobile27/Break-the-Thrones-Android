@@ -9,8 +9,15 @@ assert(ui.includes('if(tab==6 && worldExpanded){renderExpandedWorld();return}')&
 assert.equal((ui.match(/val map=makeWorldMap\(current\)/g)||[]).length,3);
 const liveWorld=ui.slice(ui.indexOf('private fun renderLiveWorld()'),ui.indexOf('private fun renderExpandedWorld()'));
 assert(liveWorld.includes('frame.addView(map,FrameLayout.LayoutParams(-1,-1))')&&liveWorld.includes('Gravity.BOTTOM')&&liveWorld.includes('openCityScene()'));
-assert(ui.includes('map.onSectorSwipe')&&ui.includes('next.revision==confirmed.revision')&&ui.includes('next.home.x==home.getInt("x").toFloat()')&&ui.includes('val full=capture(g,request)'));
+assert(ui.includes('bindViewport(map,current,caption)')&&ui.includes('next.revision==confirmed.revision')&&ui.includes('next.home.x==home.getInt("x").toFloat()')&&ui.includes('val full=capture(g,request)'));
 assert(view.includes('WorldSectorNavigation.next(bounds,pose,excessX,excessY')&&view.includes('!hadMultiple'));
+const viewport=read(main+'WorldViewportPolicy.kt');
+assert(view.includes('continuous:Boolean=false')&&view.includes('if(!continuous)sharedSector?.let')&&view.includes('if(continuous)return')&&view.includes('fun updateViewport('));
+assert(map.includes('continuous=BuildConfig.BTT_LIVE_SERVER')&&map.includes('fun visualSites()')&&map.includes('fun visualTerritory()'));
+assert(ui.includes('page.revision==anchor.revision')&&ui.includes('page.home==anchor.home')&&ui.includes('viewportMap!==map||world!==anchor')&&ui.includes('g.sector(key.cx,key.cy)'));
+assert(ui.includes('now-viewportReadAt<2000L')&&ui.includes('viewportAttempted.add(key)')&&ui.includes('map.loadedSite(id)'));
+assert(viewport.includes('.take(limit)')&&viewport.includes('while(entries.size>capacity)'));
+assert(math.includes('degrees/22.5')&&math.includes('entries[(ordinal+8)%16]'));
 const targets=ui.slice(ui.indexOf('private fun worldTargets'),ui.indexOf('private fun renderExpandedWorld'));
 assert(targets.includes('current.wildlifeDirectory')&&targets.includes('openWorldTile(x,y)')&&targets.includes('locate(WorldPoint'));
 assert(!targets.includes('mutation(')&&!targets.includes('quote(')&&!targets.includes('execute('));

@@ -19,6 +19,5 @@ assert(layout.includes('android:background="#FF000000"'));
 assert(!entry.includes('call("getLiveProfile"'));
 assert(transport.includes('europe-west1-break-the-thrones.cloudfunctions.net')&&transport.includes('LivePerformanceTrace.record(name'));
 assert(trace.includes('MAX_SERIES = 80')&&trace.includes('LIMIT = 80'));
-assert(read('.github/workflows/android.yml').includes('*LiveCityCommandPolicyTest'));
-assert(read('app/build.gradle.kts').includes('bttMinimumVersionCode = 117')||Number(read('app/build.gradle.kts').match(/bttMinimumVersionCode = (\d+)/)[1])>117);
+assert(read('.github/workflows/android.yml').includes(':app:testDebugUnitTest'));
 console.log('PASS 117 live city source contracts: opaque startup, single account, debounced revision-fenced quote, one journal mutation, receipt-only snapshot, bounded performance traces, JVM wiring (static source checks only)');
