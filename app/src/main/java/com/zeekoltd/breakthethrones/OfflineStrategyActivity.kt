@@ -68,7 +68,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private var cityAgenda:CityAgendaSnapshot?=null
     private var cityMailDigest: CityMailDigest? = null
     private var lastMailAttempt = -1L // Worker only; never driven by the countdown.
-    private data class CityRefresh(val snapshot: StrategySnapshot, val mailAttempted: Boolean, val mail: CityMailDigest?)
+    private data class CityRefresh(val snapshot: StrategySnapshot, val mailAttempted: Boolean, val mail: CityMailDigest?, val account: JSONObject? = null)
+    private var liveProfile: JSONObject? = null
+    private var profileDirty = true
     private fun mailRealm(s: StrategySnapshot): String? =
         s.state.optJSONObject("kingdom")?.optString("id")?.takeIf { it.isNotEmpty() }
             ?: s.state.optJSONObject("home")?.optString("realm")?.takeIf { it.isNotEmpty() }
@@ -143,7 +145,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     override fun attachBaseContext(newBase: Context) = super.attachBaseContext(LanguageManager.localizedContext(newBase))
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW) { finish(); return }
+        if (!BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW && !BuildConfig.BTT_LIVE_SERVER) { finish(); return }
         LanguageManager.init(this)
         worldAmbient=getSharedPreferences("btt_offline_world_ui",Context.MODE_PRIVATE).getBoolean("ambient",true)
         savedInstanceState?.let { saved ->
@@ -206,12 +208,21 @@ class OfflineStrategyActivity : AppCompatActivity() {
         findViewById<View>(R.id.btnSettings).setOnLongClickListener { refresh(); true }
         findViewById<View>(R.id.btnSettings).safeClick {
             if (cityRequestPending) { showCityPending(); return@safeClick }
-            if (uiReady) {
+            if (BuildConfig.BTT_LIVE_SERVER || uiReady) {
                 val items = mutableListOf<Pair<String, () -> Unit>>(
                     "العربية" to { LanguageManager.setLanguage(this, "ar"); recreate() },
                     "English" to { LanguageManager.setLanguage(this, "en"); recreate() },
                     tr("آخر خطأ في الواجهة", "Last UI error") to { showDiagnostic() }
                 )
+                if(BuildConfig.BTT_LIVE_SERVER){
+                    items.add(tr("الملف الشخصي","Player profile") to {
+                        profileDirty=true
+                        startActivity(android.content.Intent(this,LiveProfileActivity::class.java))
+                    })
+                    items.add(tr("تسجيل الخروج","Sign out") to {LiveEntryActivity.signOutAndExit(this)})
+                    items.add(tr("تحديث اتصال الخادم","Retry server connection") to {activeDialog?.dismiss();refresh()})
+                    if(uiReady)items.add(tr("دليل أنظمة المملكة","Kingdom systems directory") to {showConnectedDirectory()})
+                }
                 // Debug preview only: independent practice or external emulator accounts; no local save import.
                 val shared = android.content.Intent().setClassName(packageName, "com.zeekoltd.breakthethrones.SharedAllianceActivity")
                 if (BuildConfig.BTT_OFFLINE_PREVIEW && shared.resolveActivity(packageManager) != null) {
@@ -222,7 +233,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                         items.add(tr("مجلس التحالف — عالم التدريب", "Alliance chamber — practice world") to { startActivity(shared) })
                     } else items.add(tr("دليل أنظمة المملكة", "Kingdom systems directory") to { showConnectedDirectory() })
                 }
-                choices(tr("إعدادات المعاينة", "Preview settings"), items)
+                choices(if(BuildConfig.BTT_LIVE_SERVER)tr("الإعدادات","Settings")else tr("إعدادات المعاينة", "Preview settings"), items)
             }
         }
         sideIcon(R.id.btnRoyalCamp, R.drawable.btt_art_camp, tr("المعسكر", "Camp")) { showCamp() }
@@ -246,7 +257,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
         findViewById<View>(R.id.layoutTavernClick).safeClick { if (uiReady) showRoyalMail() }
         findViewById<View>(R.id.layoutWeeklyQuestsClick).safeClick { if (uiReady) showWeekly() }
         findViewById<TextView>(R.id.strategyBanner).text = cityRoute?.let {
-            if (BuildConfig.BTT_STAGE_PREVIEW) tr("مدينة اختبار الخادم", "Server staging city")
+            if (BuildConfig.BTT_LIVE_SERVER) tr("جارٍ الاتصال بالمملكة","Connecting to kingdom")
+            else if (BuildConfig.BTT_STAGE_PREVIEW) tr("مدينة اختبار الخادم", "Server staging city")
             else if (it.external) tr("مدينة مشتركة تجريبية • ${it.slot}", "Shared test city • ${it.slot}")
             else tr("مدينة المملكة • تدريب محلي ${it.slot}", "Kingdom city • local practice ${it.slot}")
         } ?: tr("مجلس المملكة • معاينة محلية", "Kingdom council • offline preview")
@@ -274,6 +286,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     override fun onResume() {
         super.onResume();foreground=true
+        if(BuildConfig.BTT_LIVE_SERVER&&profileDirty)resumeSync=true
         if (!OperationReminderManager.current(this, reminderSession)) {
             reminderSession = OperationReminderManager.activate(this)
             resumeSync = true
@@ -597,6 +610,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             }
             if (client.hasPending()) client.retryPending()
             val synced=client.sync()
+            val account = if(BuildConfig.BTT_LIVE_SERVER && profileDirty)client.accountProfile().getJSONObject("profile") else null
             if (cityRoute == null) prepareOfflineAtlas(synced)
             val elapsed = SystemClock.elapsedRealtime()
             val attempt = cityRoute != null && CityMailDigest.shouldRead(elapsed, lastMailAttempt)
@@ -608,9 +622,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
                         synced.revision, synced.serverMs, SystemClock.elapsedRealtime())
                 }.getOrNull()
             } else null
-            CityRefresh(synced, attempt, mail)
+            CityRefresh(synced, attempt, mail, account)
         }) {
             if (it.mailAttempted) cityMailDigest = it.mail
+            it.account?.let { p -> liveProfile=p; profileDirty=false; LiveProfileArt.bind(findViewById<ImageView>(R.id.imgMainPlayerAvatar),p) }
             accept(it.snapshot); after?.invoke()
         }
     }
@@ -637,9 +652,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val s = state.state
         cityRoute?.let { route ->
             val realm = s.optJSONObject("home")?.optString("realm").orEmpty().substringAfterLast('-')
-            val label = if (BuildConfig.BTT_STAGE_PREVIEW) tr("اختبار الخادم", "Server staging") else if (route.external) tr("اختبار مشترك", "Shared test") else tr("تدريب محلي", "Local practice")
+            val label = if (BuildConfig.BTT_LIVE_SERVER) tr("الخادم الحقيقي","Live server") else if (BuildConfig.BTT_STAGE_PREVIEW) tr("اختبار الخادم", "Server staging") else if (route.external) tr("اختبار مشترك", "Shared test") else tr("تدريب محلي", "Local practice")
             findViewById<TextView>(R.id.strategyBanner).apply {
-                text=tr("المملكة $realm","Kingdom $realm")+" • ${route.slot} • "+if(agenda!=null)tr("العمليات ${agenda.rows.size}","Operations ${agenda.rows.size}")else label
+                text=tr("المملكة $realm","Kingdom $realm")+" • "+(if(BuildConfig.BTT_LIVE_SERVER)liveProfile?.optString("displayName").orEmpty()else route.slot)+" • "+if(agenda!=null)tr("العمليات ${agenda.rows.size}","Operations ${agenda.rows.size}")else label
                 contentDescription=tr("ديوان عمليات المدينة • $label","City operation desk • $label")
                 SceneViewportController.fitText(this)
             }
@@ -2089,7 +2104,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         head.addView(storeLabel(tr("خارج المعسكر: ${counts.away} • الحامية: ${counts.stationed}","Away: ${counts.away} • Garrison: ${counts.stationed}"),13f))
         if(counts.incoming>0)head.addView(storeLabel(tr("دفاع نشط: ${counts.incoming}","Active defense: ${counts.incoming}"),15f,true))
         if(cityRoute!=null)councilButton(head,tr("جاهزية دفاع القلعة والتعزيزات","Castle defense readiness & reserves")){openShared(PreviewCityRoute.Section.CITY_MARCHES)}
-        head.addView(storeLabel(if(BuildConfig.BTT_STAGE_PREVIEW)tr("حالة الخادم المعتمدة","Server-confirmed snapshot")else if(cityRoute!=null)tr("حالة عالم التدريب المعزول","Isolated practice snapshot")else tr("حالة المدينة الفردية","Solo city snapshot"),12f))
+        head.addView(storeLabel(if(BuildConfig.BTT_STAGE_PREVIEW||BuildConfig.BTT_LIVE_SERVER)tr("حالة الخادم المعتمدة","Server-confirmed snapshot")else if(cityRoute!=null)tr("حالة عالم التدريب المعزول","Isolated practice snapshot")else tr("حالة المدينة الفردية","Solo city snapshot"),12f))
         councilButton(head,tr("تحديث العمليات","Refresh operations")){activeDialog?.dismiss();refresh{showCityAgenda(filter)}}
         if(cityRoute!=null)councilButton(head,tr("سلامة العمليات المحفوظة","Saved work integrity")){showCityRecovery()}
         councilButton(head,tr("إعدادات تذكيرات العمليات","Operation reminder settings")){reminderControls.show()}

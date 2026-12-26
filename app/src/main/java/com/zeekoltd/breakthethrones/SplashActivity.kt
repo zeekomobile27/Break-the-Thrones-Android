@@ -126,7 +126,7 @@ class SplashActivity : AppCompatActivity() {
 
     private fun goToMainActivity() {
         if (isFinishing || isDestroyed) return
-        val intent = Intent(this, MainActivity::class.java)
+        val intent = Intent(this, if (BuildConfig.BTT_LIVE_SERVER) LiveEntryActivity::class.java else MainActivity::class.java)
         // إضافة أوامر الإلغاء الشامل لكي يعمل زر الخروج في الرئيسية بشكل صحيح
         intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         startActivity(intent)

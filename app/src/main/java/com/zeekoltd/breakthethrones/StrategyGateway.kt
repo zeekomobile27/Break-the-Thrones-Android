@@ -18,6 +18,7 @@ interface StrategyGateway {
     fun preview(action: JSONObject): JSONObject
     fun execute(action: JSONObject): JSONObject
     fun hasPending(): Boolean
+    fun accountProfile(): JSONObject = throw IOException("PROFILE_UNAVAILABLE")
     fun royalMailSummary(): JSONObject = throw IOException("MAIL_SUMMARY_UNAVAILABLE")
     fun recoveryStatus(): JSONObject = throw IOException("RECOVERY_UNAVAILABLE")
     fun recoverDeadlines(): JSONObject = throw IOException("RECOVERY_UNAVAILABLE")
