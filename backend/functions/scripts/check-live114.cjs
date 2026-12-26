@@ -82,7 +82,7 @@ function env(values){for(const k of Object.keys(process.env))if(k.startsWith('BT
  console.log('PASS 114 private profile identity, exact revision/concurrent replay, forged profile denial, recent-auth deletion fence and durable owner review');
  const root=path.resolve(__dirname,'../../..'),readFile=f=>fs.readFileSync(path.join(root,f),'utf8');
  const gradle=readFile('app/build.gradle.kts'),manifest=readFile('app/src/live/AndroidManifest.xml'),transport=readFile('app/src/main/java/com/zeekoltd/breakthethrones/LiveCallableTransport.kt');
- assert(gradle.includes('bttMinimumVersionCode = 114'));assert(gradle.includes('BTT_LIVE_SERVER'));assert(manifest.includes('android:usesCleartextTraffic="false"'));assert(manifest.includes('.LiveEntryActivity'));
+ const version=Number(require('node:child_process').execFileSync('python3',[path.join(root,'backend/scripts/read-preview-version.py')],{encoding:'utf8'}).trim());assert(version>=114);assert(gradle.includes('BTT_LIVE_SERVER'));assert(manifest.includes('android:usesCleartextTraffic="false"'));assert(manifest.includes('.LiveEntryActivity'));
  assert(transport.includes('break-the-thrones')&&transport.includes('https://'));
  assert(readFile('backend/firestore.live.rules').includes('allow read, write: if false;'));
  console.log('PASS 114 original release routing, pinned HTTPS and final direct-Firestore denial (source contract)');
