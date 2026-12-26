@@ -35,3 +35,7 @@ ui-debug.log
 functions/lib/
 verification/
 .tmp/
+
+# Isolated Stage project runtime settings (approved account IDs are private).
+backend/functions/.env
+backend/functions/.env.*
