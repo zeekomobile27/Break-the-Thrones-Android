@@ -6,7 +6,11 @@ assert(view.includes('positioned=candidates')&&!view.includes('compactSites')&&!
 assert(view.includes('sharedWidths[n.id]')&&view.includes('sharedWidths["home"]')&&view.includes('t.screen(n.visualPoint.x,n.visualPoint.y)'));
 assert(math.includes('sharedSpriteWidths')&&math.includes('GROUND_Y')&&math.includes('width*scales[i]'));
 assert(ui.includes('if(tab==6 && worldExpanded){renderExpandedWorld();return}')&&ui.includes('screen.addView(map,LinearLayout.LayoutParams(-1,0,1f)'));
-assert.equal((ui.match(/val map=makeWorldMap\(current\)/g)||[]).length,2);
+assert.equal((ui.match(/val map=makeWorldMap\(current\)/g)||[]).length,3);
+const liveWorld=ui.slice(ui.indexOf('private fun renderLiveWorld()'),ui.indexOf('private fun renderExpandedWorld()'));
+assert(liveWorld.includes('frame.addView(map,FrameLayout.LayoutParams(-1,-1))')&&liveWorld.includes('Gravity.BOTTOM')&&liveWorld.includes('openCityScene()'));
+assert(ui.includes('map.onSectorSwipe')&&ui.includes('next.revision==confirmed.revision')&&ui.includes('next.home.x==home.getInt("x").toFloat()')&&ui.includes('val full=capture(g,request)'));
+assert(view.includes('WorldSectorNavigation.next(bounds,pose,excessX,excessY')&&view.includes('!hadMultiple'));
 const targets=ui.slice(ui.indexOf('private fun worldTargets'),ui.indexOf('private fun renderExpandedWorld'));
 assert(targets.includes('current.wildlifeDirectory')&&targets.includes('openWorldTile(x,y)')&&targets.includes('locate(WorldPoint'));
 assert(!targets.includes('mutation(')&&!targets.includes('quote(')&&!targets.includes('execute('));
