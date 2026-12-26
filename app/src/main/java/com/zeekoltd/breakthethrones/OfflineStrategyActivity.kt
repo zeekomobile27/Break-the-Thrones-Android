@@ -143,7 +143,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     override fun attachBaseContext(newBase: Context) = super.attachBaseContext(LanguageManager.localizedContext(newBase))
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!BuildConfig.BTT_OFFLINE_PREVIEW) { finish(); return }
+        if (!BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW) { finish(); return }
         LanguageManager.init(this)
         worldAmbient=getSharedPreferences("btt_offline_world_ui",Context.MODE_PRIVATE).getBoolean("ambient",true)
         savedInstanceState?.let { saved ->
@@ -2088,6 +2088,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             tr("أعمال ${counts.jobs} • فيالق ${counts.army} • قوافل ${counts.caravans}","Jobs ${counts.jobs} • Duties ${counts.army} • Caravans ${counts.caravans}"))
         head.addView(storeLabel(tr("خارج المعسكر: ${counts.away} • الحامية: ${counts.stationed}","Away: ${counts.away} • Garrison: ${counts.stationed}"),13f))
         if(counts.incoming>0)head.addView(storeLabel(tr("دفاع نشط: ${counts.incoming}","Active defense: ${counts.incoming}"),15f,true))
+        if(cityRoute!=null)councilButton(head,tr("جاهزية دفاع القلعة والتعزيزات","Castle defense readiness & reserves")){openShared(PreviewCityRoute.Section.CITY_MARCHES)}
         head.addView(storeLabel(if(BuildConfig.BTT_STAGE_PREVIEW)tr("حالة الخادم المعتمدة","Server-confirmed snapshot")else if(cityRoute!=null)tr("حالة عالم التدريب المعزول","Isolated practice snapshot")else tr("حالة المدينة الفردية","Solo city snapshot"),12f))
         councilButton(head,tr("تحديث العمليات","Refresh operations")){activeDialog?.dismiss();refresh{showCityAgenda(filter)}}
         if(cityRoute!=null)councilButton(head,tr("سلامة العمليات المحفوظة","Saved work integrity")){showCityRecovery()}
@@ -3227,6 +3228,17 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
         royalChoices(tr("تجهيز الجيش","Army readiness"),entries,R.drawable.btt_art_camp,tr("تعتمد جميع الأوامر معًا بعد معاينة التكلفة والموعد. لا ترقية للوحدات المحجوزة أو المصابة.","All orders commit together after cost and deadline preview. Reserved or wounded units cannot be promoted."),backTo={showCamp()})
     }
+    private fun showSoloDefense(){
+        val snap=snapshot ?: return
+        val d=snap.derived.optJSONObject("military")?.optJSONObject("defense") ?: return
+        if(d.optInt("schema")!=1||d.optLong("playerRevision")!=snap.revision||d.optLong("observedAtMs")!=snap.serverMs)return
+        val mode=if(d.optString("mode")=="PRESET")tr("تشكيل دفاع جاهز","Ready defensive preset") else tr("الأسوار فقط","Walls only")
+        val details=mode+"\n"+tr("قوات الدفاع","Defensive troops")+" • "+d.getLong("ownUnits")+
+            "\n"+tr("تقييم دفاع المدينة","City defense score")+" • "+d.getLong("cityScore")+
+            "\n"+tr("التقييم ضد الحشد","Rating vs rally")+" • "+d.getLong("rallyScore")+
+            "\n"+tr("تقييم من محرك التدريب فقط، لا توجد معارك مشتركة في هذا الوضع.","Practice engine rating only; no shared battles in this mode.")
+        royalChoices(tr("جاهزية الدفاع","Defense readiness"),listOf(tr("المعسكر","Camp") to {showCamp()}),R.drawable.btt_art_battle,details)
+    }
     private fun showCamp() {
         val snap = requireNotNull(snapshot); val s = snap.state; val camp = snap.derived.getJSONObject("camp")
         val level = s.getJSONObject("buildings").getInt("ROYAL_CAMP")
@@ -3239,6 +3251,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
             entries.add(tr("إدارة التجنيد والعلاج والترقية","Recruitment, healing & promotion") to {openShared(PreviewCityRoute.Section.PERSONNEL)})
             entries.add(tr("تقارير الجيش الميدانية", "Army field reports") to { openShared(PreviewCityRoute.Section.COMMAND_REPORTS) })
         }
+        if(cityRoute==null&&snap.derived.optJSONObject("military")?.optJSONObject("defense")!=null)
+            entries.add(tr("تقييم دفاع القلعة (تدريب فردي)","Castle defense rating (solo practice)") to {showSoloDefense()})
         entries.add(if (j == null) tr("ترقية المعسكر", "Upgrade camp") to { showCouncilBuilding("ROYAL_CAMP") } else tr("تسريع المعسكر", "Speed up camp") to { speedups(j) })
         val ts = s.getJSONObject("troops")
         for (k in ts.keys().asSequence().sorted()) {

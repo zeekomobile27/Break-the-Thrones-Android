@@ -90,7 +90,7 @@ internal object OperationReminderManager {
 
     @Synchronized fun reconcile(c: Context, session: String, route: PreviewCityRoute?, snapshot: StrategySnapshot) {
         if (!current(c, session)) return
-        if (!BuildConfig.BTT_OFFLINE_PREVIEW || !enabled(c) || !allowed(c)) { pauseSchedule(c, session); return }
+        if ((!BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW) || !enabled(c) || !allowed(c)) { pauseSchedule(c, session); return }
         val plan = runCatching {
             OperationReminderPolicy.plan(snapshot.serverMs, snapshot.receivedElapsedMs, SystemClock.elapsedRealtime(), candidates(snapshot))
         }.getOrNull()
@@ -114,7 +114,7 @@ internal object OperationReminderManager {
     private fun readAlarm(c: Context) = runCatching { JSONObject(prefs(c).getString("alarm", "") ?: "") }.getOrNull()
 
     @Synchronized fun receive(c: Context, intent: Intent) {
-        if (intent.action != ACTION || !BuildConfig.BTT_OFFLINE_PREVIEW) return
+        if (intent.action != ACTION || (!BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW)) return
         val data = readAlarm(c) ?: return
         if (!OperationReminderPolicy.matches(prefs(c).getString("session", null), data.optString("session"),
                 data.optString("token"), intent.getStringExtra("token"))) return

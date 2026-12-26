@@ -25,7 +25,7 @@ class OfflineStrategyClient(context: Context) : StrategyGateway {
     private var current: StrategySnapshot? = null
     private var pending: JSONObject? = synchronized(storageLock) { prefs.getString("pending", null)?.let { JSONObject(it) } }
     init {
-        check(BuildConfig.BTT_OFFLINE_PREVIEW)
+        check(BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW)
         val script = context.assets.open("btt/strategy.js").bufferedReader().use { it.readText() }
         web.settings.apply {
             javaScriptEnabled = true

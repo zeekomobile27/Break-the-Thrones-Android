@@ -37,7 +37,7 @@ data class PreviewCityRoute(val slot: String, val external: Boolean) {
         private const val EXTERNAL = "externalEmulator"
         private const val SECTION = "btt.preview.city.section"
         fun read(intent: Intent): PreviewCityRoute? {
-            if (!BuildConfig.BTT_OFFLINE_PREVIEW) return null
+            if (!BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW) return null
             val slot = intent.getStringExtra(SLOT) ?: run { require(!BuildConfig.BTT_STAGE_PREVIEW); return null }
             return PreviewCityRoute(slot, intent.getBooleanExtra(EXTERNAL, false))
         }

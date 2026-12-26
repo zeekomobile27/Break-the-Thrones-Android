@@ -91,7 +91,7 @@ class SplashActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         EdgeToEdgeImmersive.apply(this)
-        if (!BuildConfig.BTT_OFFLINE_PREVIEW && updateCheckCompleted && !updateFlowActive && !skipUpdateResumeAfterResult && !isFinishing && !isDestroyed) {
+        if (!BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW && updateCheckCompleted && !updateFlowActive && !skipUpdateResumeAfterResult && !isFinishing && !isDestroyed) {
             PlayUpdateFlow.resume(this, updateLauncher) { updateFlowActive = true }
         }
     }
