@@ -27,7 +27,7 @@ for(const [name,ids] of Object.entries(layouts)){
   assert(xml.includes('@drawable/hall_stage_background')&&xml.includes('android:layout_weight="1"'));
 }
 for(const token of ['showOriginalResearch(if(skills) 2 else 0)','showOriginalResearch(1)','showOriginalResearch(3)','"ROYAL_CAMP"->showOriginalCamp()','showOriginalDaily();return','showOriginalHeroEquipment(hero);return','showOriginalSpeedups(job.getString("id"))']) assert(city.includes(token),token);
-for(const token of ['"commanderProgress"','"modifiers"','"sources"','"academy"','"eligible"','"requiredHazm"','"military"','"totals"','"counts"','"promotions"','"max"','"workOrders"','"refundable"','"remainingMs"','"ASSIGN_WEAPON"','"CLAIM_DAILY"','"SPEEDUP"','"PROMOTE"','"STUDY_ACADEMY"','"COMMANDER_SKILL"','"XP_BOOK"','"RESEARCH"','originalQuote(d,confirm','showBalances=true']) {
+for(const token of ['"commanderProgress"','"modifiers"','"sources"','"academy"','"eligible"','"requiredHazm"','"military"','"totals"','"counts"','"promotions"','"max"','"workOrders"','"refundable"','snap.remainingMs(job.getLong("endsAtMs"))','"ASSIGN_WEAPON"','"CLAIM_DAILY"','"SPEEDUP"','"PROMOTE"','"STUDY_ACADEMY"','"COMMANDER_SKILL"','"XP_BOOK"','"RESEARCH"','originalQuote(d,confirm','showBalances=true']) {
   // Required Hazm gate is provided by the existing shared tierRequirement helper.
   assert((token==='"requiredHazm"'?city:added).includes(token),token);
 }
