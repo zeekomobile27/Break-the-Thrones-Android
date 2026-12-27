@@ -33,10 +33,39 @@ internal object RewardClaimPlanner {
     }
 }
 
+/** A transient selection only. Entitlements, debit and payout remain server-owned. */
+internal class RewardClaimDraft(available: List<Pair<String, Long>>) {
+    private val limits = available.toMap()
+    private val chosen = linkedMapOf<String, Int>()
+    init { RewardClaimPlanner.suggest(available) }
+    val total: Int get() = chosen.values.sum()
+    fun count(id: String): Int = chosen[id] ?: 0
+    fun maximum(id: String): Int = minOf(limits[id] ?: 0L,
+        (RewardClaimPlanner.LIMIT - total + count(id)).toLong()).toInt()
+    fun set(id: String, count: Int): Boolean {
+        if (!limits.containsKey(id) || count !in 0..maximum(id)) return false
+        if (count == 0) chosen.remove(id) else chosen[id] = count
+        return true
+    }
+    fun clear() = chosen.clear()
+    fun suggest() {
+        clear()
+        RewardClaimPlanner.suggest(limits.toList()).forEach { chosen[it.id] = it.count }
+    }
+    fun selections(): List<RewardClaimSelection> = limits.keys.mapNotNull { id ->
+        chosen[id]?.let { RewardClaimSelection(id, it) }
+    }
+}
+
 internal object RewardPlanPresentation {
     fun action(rows: List<JSONObject>): JSONObject? {
         val selected = RewardClaimPlanner.suggest(rows.map { it.getString("id") to it.getLong("available") })
+        return selectedAction(selected)
+    }
+
+    fun selectedAction(selected: List<RewardClaimSelection>): JSONObject? {
         if (selected.isEmpty()) return null
+        RewardClaimPlanner.verify(selected, selected, selected.sumOf { it.count })
         val claims = JSONArray()
         selected.forEach { claims.put(JSONObject().put("id", it.id).put("count", it.count)) }
         return JSONObject().put("type", "CLAIM_REWARD_PLAN").put("claims", claims)

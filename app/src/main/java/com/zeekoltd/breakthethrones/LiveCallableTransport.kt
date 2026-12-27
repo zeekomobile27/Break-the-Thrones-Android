@@ -113,6 +113,7 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
             c.setRequestProperty("Authorization", "Bearer $token")
             c.outputStream.use { it.write(body) }
             val code = c.responseCode
+            if(name=="gameAction")LivePerformanceTrace.record("gameAction_headers",SystemClock.elapsedRealtime()-started,ok=code in 200..299)
             val input = (if (code in 200..299) c.inputStream else c.errorStream)
                 ?: if (code == 401) throw StrategyApiError("UNAUTHENTICATED", "LIVE_HTTP_401") else throw IOException("LIVE_HTTP_$code")
             val bytes = input.use { stream ->
@@ -129,11 +130,14 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
             consumed = true
             responseBytes = bytes.size
             verifyIdentity()
+            val received=SystemClock.elapsedRealtime()
+            if(name=="gameAction")LivePerformanceTrace.record("gameAction_body",received-started,responseBytes,code in 200..299)
             val response = try { JSONObject(String(bytes, Charsets.UTF_8)) }
             catch (e: org.json.JSONException) {
                 if (code == 401) throw StrategyApiError("UNAUTHENTICATED", "LIVE_HTTP_401")
                 throw e
             }
+            if(name=="gameAction")LivePerformanceTrace.record("gameAction_decode",SystemClock.elapsedRealtime()-received)
             response.optJSONObject("error")?.let {
                 throw StrategyApiError(it.optString("status", if (code == 401) "UNAUTHENTICATED" else "UNKNOWN"), it.optString("message", "LIVE_REJECTED"))
             }

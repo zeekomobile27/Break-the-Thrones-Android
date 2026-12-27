@@ -222,6 +222,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW && !BuildConfig.BTT_LIVE_SERVER) { finish(); return }
+        if(BuildConfig.BTT_LIVE_SERVER)liveDetailsWorker.execute { rankSheet.prepareToDraw() }
         LanguageManager.init(this)
         worldAmbient=getSharedPreferences("btt_offline_world_ui",Context.MODE_PRIVATE).getBoolean("ambient",true)
         savedInstanceState?.let { saved ->
@@ -299,7 +300,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             v.findViewById<View>(R.id.layoutUpgradeProgress).safeClick { openPlot(p) }
             v.findViewById<ImageView>(R.id.imgCollect).apply {
                 visibility = View.GONE
-                if (p.resource != null) { setImageResource(p.icon); safeClick { if (uiReady) quote(action("COLLECT_RESOURCE","resource" to p.resource), tr("جمع المورد", "Collect resource")) } }
+                if (p.resource != null) { setImageResource(p.icon); safeClick { if(uiReady){if(BuildConfig.BTT_LIVE_SERVER)collectNow(p) else quote(action("COLLECT_RESOURCE","resource" to p.resource),tr("جمع المورد","Collect resource"))} } }
             }
         }
         if(!BuildConfig.BTT_LIVE_SERVER)findViewById<View>(R.id.btnSettings).setOnLongClickListener { refresh(); true }
@@ -333,7 +334,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 choices(if(BuildConfig.BTT_LIVE_SERVER)tr("الإعدادات","Settings")else tr("إعدادات المعاينة", "Preview settings"), items)
             }
         }
-        sideIcon(R.id.btnRoyalCamp, R.drawable.btt_art_camp, tr("المعسكر", "Camp")) { showCamp() }
+        sideIcon(R.id.btnRoyalCamp, R.drawable.btt_art_camp, tr("المعسكر", "Camp")) { if(BuildConfig.BTT_LIVE_SERVER)showCityBuildingActions("ROYAL_CAMP",R.id.btnRoyalCamp) else showCamp() }
         sideIcon(R.id.btnStrategyAlliance, R.drawable.btt_art_alliance, tr("التحالف", "Alliance")) { showAlliance() }
         sideIcon(R.id.btnStrategyEvents, R.drawable.btt_art_events, tr("الأحداث", "Events")) { showEvents() }
         replaceIcon(R.id.layoutVipClick, R.drawable.btt_art_vip)
@@ -397,7 +398,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         if(pausedAt>=0L && SystemClock.elapsedRealtime()-pausedAt>=CityAgendaPolicy.RETRY_GAP_MS)resumeSync=true
         handler.removeCallbacks(tick);handler.post(tick)
     }
-    override fun onPause() { foreground=false;pausedAt=SystemClock.elapsedRealtime();handler.removeCallbacks(tick);reconcileReminder();super.onPause() }
+    override fun onPause() { clearCityBuildingActions();foreground=false;pausedAt=SystemClock.elapsedRealtime();handler.removeCallbacks(tick);reconcileReminder();super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) EdgeToEdgeImmersive.apply(this) }
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
@@ -803,6 +804,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val renderStarted = SystemClock.elapsedRealtime()
         val agenda=try{CityAgendaSnapshot(state)}catch(e:Exception){stale=true;cityAgenda=null;throw e}
         cityAgenda=agenda;resumeSync=false
+        if(snapshot?.revision!=state.revision)clearCityBuildingActions()
         snapshot = state; stale = false
         val s = state.state
         cityRoute?.let { route ->
@@ -1561,12 +1563,14 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun heritageArt(id:String):Int=when(id){"QANAT"->R.drawable.btt_art_qanat;"GRANARY"->R.drawable.btt_art_granary;"FOUNDRY"->R.drawable.btt_art_forge;"CARAVANSERAI"->R.drawable.btt_art_caravan;"MINT"->R.drawable.btt_art_mint;"LIBRARY"->R.drawable.btt_art_wisdom;"BIMARISTAN"->R.drawable.btt_art_bimaristan;"ROYAL_RESERVOIR"->R.drawable.btt_art_qanat;"GRAND_BAZAAR"->R.drawable.btt_art_trade;"OBSERVATORY"->R.drawable.btt_art_wisdom;else->R.drawable.btt_art_project}
     private fun heritageProperty(k:String)=when(k){"STORAGE"->tr("سعة تخزين الإنتاج","Production storage");"TRADE"->tr("سرعة التسليم التجاري","Trade delivery speed");else->studyProperty(k)}
     private fun showHeritage() {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalHeritage();return}
         val snap=requireNotNull(snapshot);val arr=snap.derived.optJSONArray("heritage")?:org.json.JSONArray()
         val projects=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}
         val rows=projects.map{d->val id=d.optString("id"); val status=when{d.optBoolean("active")->timer(snap.remainingMs(d.optLong("endsAtMs")));d.optInt("level")>=4->tr("مكتملة","Complete");d.optBoolean("eligible")->tr("متاحة","Available");else->tr("متطلبات","Requirements")};"${heritageName(id)}\n${d.optInt("level")}/4 • $status\n${heritageProperty(d.optString("property"))} +${d.optInt("bonus")}%" to {showHeritageDetail(id)}}
         royalChoices(tr("ديوان العمران","Civic works"),rows+listOf(tr("تحديث الديوان","Refresh works") to {refresh{showHeritage()}},tr("العودة للأحداث","Back to events") to {showEvents()}),R.drawable.city_building_castle,tr("عشر منشآت حضارية، منها ثلاث متقدمة مرتبطة بمستوى المملكة. تُفعّل الخصائص بعد اكتمال المشروع.","Ten historically inspired civic works, including three advanced realm-gated projects. Bonuses activate upon completion."),rowIcons=projects.map{heritageArt(it.optString("id"))}+listOf(R.drawable.btt_art_academy,R.drawable.btt_art_events))
     }
     private fun showHeritageDetail(id:String) {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalHeritage(id);return}
         val snap=requireNotNull(snapshot);val arr=snap.derived.optJSONArray("heritage")?:org.json.JSONArray();val d=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}.firstOrNull{it.optString("id")==id}?:return showHeritage()
         val name=heritageName(id);val q=d.optJSONObject("next");val rows=mutableListOf<Pair<String,()->Unit>>();val art=mutableListOf<Int>();var detail="${d.optInt("level")}/4\n${heritageProperty(d.optString("property"))} +${d.optInt("bonus")}%"
         val job=jobs().firstOrNull{it.optString("kind")=="HERITAGE"&&it.optString("target")==id}
@@ -1700,6 +1704,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         c.optBoolean("claimed")->tr("مستلمة","Claimed");c.optBoolean("ready")->tr("جاهزة للاستلام","Ready to claim");!c.optBoolean("previous")->tr("الفصل السابق مطلوب","Previous chapter required");else->tr("قيد التقدم","In progress")
     }
     private fun showPalace() {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalChapters();return}
         val snap=requireNotNull(snapshot);val chapters=snap.derived.optJSONArray("royalChapters") ?: org.json.JSONArray()
         val list=(0 until chapters.length()).mapNotNull { chapters.optJSONObject(it) }
         val rows=list.mapIndexed { i,c ->
@@ -1748,6 +1753,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         return result
     }
     private fun showChapter(c:JSONObject) {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalChapters(c.optString("id"));return}
         val id=c.optString("id");val name=chapterName(id);val req=c.optJSONArray("requirements")?:org.json.JSONArray()
         val rows=mutableListOf<Pair<String,()->Unit>>()
         if(c.optBoolean("ready")) rows.add(tr("استلام المكافأة","Claim reward") to { quote(action("CLAIM_ROYAL_CHAPTER","chapter" to id),name) })
@@ -1878,9 +1884,16 @@ class OfflineStrategyActivity : AppCompatActivity() {
         hero.addView(ImageView(this).apply{setImageResource(if(selected==1)R.drawable.btt_art_world else R.drawable.img_grand_palace);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(-1,dp(116)))
         hero.addView(storeLabel(tabs[selected.coerceIn(0,2)],18f,true),LinearLayout.LayoutParams(-1,-2))
         hero.addView(storeLabel(if(selected==0)tr("مكافآت المهام: ${ready+weeklyReady+seasonalReady+dailyReady+occasionReady}","Mission rewards: ${ready+weeklyReady+seasonalReady+dailyReady+occasionReady}") else if(selected==1)tr("العمليات الجارية: ${jobs().size}","Active operations: ${jobs().size}") else tr("تقدم المملكة والتحالف","Kingdom and alliance progress"),12f),LinearLayout.LayoutParams(-1,-2))
+        if(BuildConfig.BTT_LIVE_SERVER){
+            val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+            royalLedgerTiles(panel,rows,art)
+            originalLedger(tr("مركز الأحداث","Event center"),if(selected==1)R.drawable.btt_art_world else R.drawable.img_grand_palace,panel,royalTabs(tabs,selected){showEventSection(it)})
+            return
+        }
         royalChoices(tr("مركز الأحداث","Event center"),rows,rowIcons=art,tileMenu=true,topContent=royalTabs(tabs,selected){showEventSection(it)},customContent=hero)
     }
     private fun showProgressHub() {
+        if(BuildConfig.BTT_LIVE_SERVER){showEventSection(0);return}
         royalChoices(tr("المهام والتقدم","Missions & progress"),listOf(
             tr("المهام اليومية","Daily missions") to {showDailyMissions()},
             tr("الأهداف الدائمة","Permanent goals") to { showGoals() },
@@ -1897,7 +1910,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun showCivilHub() {
         royalChoices(tr("التعاون والعمران","Cooperation & heritage"),listOf(
             tr("ديوان العمران","Civic works") to { showHeritage() },
-            tr("التحالف التدريبي","Practice alliance") to { showAlliance() },
+            (if(BuildConfig.BTT_LIVE_SERVER)tr("التحالف","Alliance") else tr("التحالف التدريبي","Practice alliance")) to { showAlliance() },
             tr("الأكاديمية الملكية","Royal academy") to { showAcademy() },
             tr("خصائص المملكة","Kingdom properties") to { showProperties() },
             tr("مركز الأحداث","Event center") to { showEvents() }
@@ -1931,6 +1944,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         return parts.joinToString(" • ")
     }
     private fun showTrade() {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalTrade();return}
         val civic=requireNotNull(snapshot).derived.optJSONObject("civic")?:JSONObject()
         royalChoices(tr("دار التجارة","Trade house"),listOf(
             tr("العقود التأسيسية","Founding contracts") to { showTradeList(0) },
@@ -1942,12 +1956,14 @@ class OfflineStrategyActivity : AppCompatActivity() {
         "ACTIVE"->tr("قيد التسليم","In delivery");"READY"->tr("جاهز للاستلام","Ready to claim");"CLAIMED"->tr("مكتمل","Complete");"COOLDOWN"->tr("بانتظار التجديد","Renews later");else->if(o.optBoolean("eligible")&&o.optBoolean("affordable",true))tr("متاح","Available") else tr("متطلبات ناقصة","Requirements missing")
     }
     private fun showTradeList(group:Int) {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalTrade(group);return}
         val snap=requireNotNull(snapshot);val a=snap.derived.optJSONObject("civic")?.optJSONArray("offers")?:org.json.JSONArray()
         val list=(0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { o-> when(group){0->o.optLong("repeatMs")==0L;1->o.optLong("repeatMs")>0L;else->o.optString("status") in setOf("ACTIVE","READY")} }
         val rows=list.map { o-> "${civicName(o.optString("id"))}\n${tradeStatus(o)} • ${tr("القلعة","Castle")} ${o.optInt("castle")}" to { showTradeOffer(o) } }+listOf(tr("عودة إلى دار التجارة","Back to trade house") to {showTrade()})
         royalChoices(when(group){0->tr("العقود التأسيسية","Founding contracts");1->tr("القوافل الدورية","Recurring caravans");else->tr("التسليمات والمكافآت","Deliveries & rewards")},rows,detail=if(list.isEmpty())tr("لا توجد تسليمات جارية أو جاهزة.","No active or ready deliveries.")else "",rowIcons=list.map { civicArt(it.optString("id")) }+R.drawable.btt_art_world)
     }
     private fun showTradeOffer(o:JSONObject) {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalTrade(if(o.optLong("repeatMs")>0)1 else 0,o.optString("id"));return}
         val id=o.optString("id");val name=civicName(id);val rows=mutableListOf<Pair<String,()->Unit>>()
         when(o.optString("status")) {
             "ACTIVE" -> rows.add(tr("إلغاء التسليم واستعادة كامل الموارد", "Cancel delivery and refund resources") to { quote(action("CANCEL_DELIVERY","offer" to id),name) })
@@ -1978,6 +1994,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(name,rows,customContent=panel,backTo={showTrade()})
     }
     private fun showCampaigns() {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalCampaign();return}
         val civic=requireNotNull(snapshot).derived.optJSONObject("civic") ?: JSONObject()
         val campaigns=civic.optJSONArray("campaigns") ?: org.json.JSONArray()
         val rows=mutableListOf<Pair<String,()->Unit>>()
@@ -2187,6 +2204,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         else -> key
     }
     private fun showCampaign(c:JSONObject) {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalCampaign(c.optString("id"));return}
         val id=c.optString("id");val name=civicName(id);val rows=mutableListOf<Pair<String,()->Unit>>()
         if(c.optBoolean("eligible")) rows.add(tr("بدء الحملة", "Start campaign") to { quote(action("START_CAMPAIGN","campaign" to id),name) })
         val milestones=c.optJSONArray("milestones") ?: org.json.JSONArray()
@@ -2318,7 +2336,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
             councilButton(links,tr("البريد والتقارير","Mail & reports")){showRoyalMail()}
         }
         councilButton(links,tr("إدارة المدينة","City administration")){showAdministration()}
-        royalChoices(tr("عمليات المملكة","Kingdom operations"),emptyList(),customContent=panel)
+        if(BuildConfig.BTT_LIVE_SERVER)originalLedger(tr("عمليات المملكة","Kingdom operations"),R.drawable.btt_art_operations,panel)
+        else royalChoices(tr("عمليات المملكة","Kingdom operations"),emptyList(),customContent=panel)
         agendaDialog=activeDialog;agendaTimers.clear();agendaTimers.addAll(clocks)
     }
     private fun operationName(kind:String):String = when(kind) {
@@ -2330,6 +2349,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun operationArt(kind:String,target:String):Int=when(kind){"FRONTIER"->R.drawable.btt_art_legion;"LOGISTICS"->R.drawable.btt_art_caravan;"BANNER_TRIAL"->R.drawable.btt_art_legion;"HERITAGE"->heritageArt(target);"ACADEMY"->R.drawable.btt_art_wisdom;"RESEARCH"->branchArt(target);"BUILD","HAZM"->R.drawable.btt_art_research_construction;"TRAIN"->R.drawable.btt_art_research_training;"PROMOTE"->R.drawable.btt_art_legion;"HEAL","HEAL_GROUP"->R.drawable.btt_art_hospital;"HERO"->heroPortraits.getOrNull((target.toIntOrNull()?:0)-1)?:R.drawable.btt_art_heroes;"WEAPON"->R.drawable.btt_art_equipment;"CIVIC_DELIVERY"->R.drawable.btt_art_caravan;"EXPLORE","ROYAL_JOURNEY"->R.drawable.btt_art_world;else->R.drawable.btt_art_operations}
     private fun availableSpeedups(j:JSONObject):List<JSONObject>{val a=snapshot?.derived?.optJSONObject("speedupOptions")?.optJSONArray(j.optString("id"))?:return emptyList();return (0 until a.length()).mapNotNull{a.optJSONObject(it)}}
     private fun showOperations(filter:Int=0) {
+        if(BuildConfig.BTT_LIVE_SERVER&&filter==0&&cityAgenda!=null){showCityAgenda();return}
         val snap=requireNotNull(snapshot);val all=jobs().sortedBy{it.optLong("endsAtMs")}
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val filters=listOf(tr("الكل","All"),tr("البناء","Construction"),tr("الرحلات","Journeys"),tr("الأبحاث","Research"),tr("أخرى","Other"))
@@ -2790,6 +2810,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val id=row.optString("subject");return when(row.optString("group")){"OCCASION"->OccasionPresentation.title(id)+" • "+row.optInt("tier");"DAILY","GOAL","WEEKLY"->missionTitle(id);"BANNER"->bannerName(id);"PROVINCE"->ProvincePresentation.work(id)+" • "+row.optInt("tier");"CASTLE"->tr("القلعة","Castle")+" ${id.substringAfter('_')}";"CHAPTER"->chapterName(id);"TRADE"->civicName(id);"CAMPAIGN"->civicName(id)+" • "+tr("المرحلة","Tier")+" ${row.optInt("tier")}";"SEASON"->seasonName(id)+" • "+tr("المرحلة","Tier")+" ${row.optInt("tier")}";"CHARTER"->charterName(id);else->adventureName(id)}
     }
     private fun showCourtRewards(selected:Int){
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalRewardTreasury(selected);return}
         val court=requireNotNull(snapshot).derived.optJSONObject("courtRewards")?:JSONObject();val arr=court.optJSONArray("entries")?:org.json.JSONArray()
         val all=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)};val groups=when(selected){1->setOf("DAILY","GOAL","WEEKLY","CAMPAIGN","CHARTER","SEASON","OCCASION");2->setOf("TRADE","LETTER","BANNER","PROVINCE");3->setOf("CASTLE","CHAPTER");else->emptySet<String>()}
         val visible=if(selected==0)all else all.filter{it.optString("group") in groups}
@@ -2865,8 +2886,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
     // Production only: original royal layouts, populated exclusively from the confirmed snapshot.
     private fun originalWindow(layout:Int, scroll:Boolean=false, bind:(GameDialog)->Unit) {
         if(!BuildConfig.BTT_LIVE_SERVER || !foreground || busy || stale || cityRequestPending || isFinishing || isDestroyed || snapshot==null)return
+        clearCityBuildingActions()
         activeDialog?.dismiss()
         val d=GameDialog(this,android.R.style.Theme_Translucent_NoTitleBar)
+        val openStart=SystemClock.elapsedRealtime()
         val root=layoutInflater.inflate(layout,null)
         root.isFocusableInTouchMode=true
         if(scroll){
@@ -2879,9 +2902,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
             livePreviewEpoch.incrementAndGet()
             if(activeDialog===d)activeDialog=null
             if(liveWindow?.dialog===d)liveWindow=null
+            if(agendaDialog===d){agendaDialog=null;agendaTimers.clear()}
         }
         d.findViewById<View>(R.id.btnClose)?.apply{contentDescription=tr("إغلاق","Close");setOnClickListener{if(!busy)d.dismiss()}}
-        try{bind(d);root.requestFocus();d.show()}catch(error:Exception){d.dismiss();if(activeDialog===d)activeDialog=null;throw error}
+        try{bind(d);root.requestFocus();d.show();root.postOnAnimation{LivePerformanceTrace.record("city_window_frame",SystemClock.elapsedRealtime()-openStart)}}catch(error:Exception){d.dismiss();if(activeDialog===d)activeDialog=null;throw error}
         d.window?.apply{setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));setLayout(-1,-1);setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)}
     }
     private fun originalText(d:GameDialog,id:Int,value:String):TextView =
@@ -3034,6 +3058,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
     }
     private fun showOriginalBuilding(key:String,back:(()->Unit)?=null) {
+        if(BuildConfig.BTT_LIVE_SERVER){showCityBuildingFocus(key,false,back);return}
         val s=snapshot?:return
         val b=s.derived.optJSONObject("administration")?.let{councilArray(it,"buildings")}?.firstOrNull{it.optString("building")==key}?:return
         val level=b.optInt("level")
@@ -3091,6 +3116,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
     }
     private fun showOriginalHazm(key:String,back:(()->Unit)?=null){
+        if(BuildConfig.BTT_LIVE_SERVER){showCityBuildingFocus(key,false,back);return}
         val s=snapshot?:return;val realm=s.derived.optJSONObject("realmProgress")?:return
         val row=councilArray(realm,"hazm").firstOrNull{it.optString("building")==key}?:return
         val current=row.optInt("current");val q=row.optJSONObject("next");val running=row.optJSONObject("job")
@@ -3136,6 +3162,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         return count
     }
     private fun showOriginalTraining(p:Plot) {
+        if(BuildConfig.BTT_LIVE_SERVER){showFocusedTraining(p);return}
         val s=snapshot?:return
         val t=when(p.key){"BARRACKS_1"->"INFANTRY";"ARCHERY_RANGE"->"ARCHER";else->"CAVALRY"}
         val row=s.derived.optJSONObject("modernization")?.let{councilArray(it,"rows")}?.firstOrNull{it.optString("troop")==t}?:return
@@ -3221,6 +3248,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
     }
     private fun showOriginalHospital() {
+        if(BuildConfig.BTT_LIVE_SERVER){showFocusedHospital();return}
         val s=snapshot?:return;val hospital=s.derived.optJSONObject("hospital")?:return
         val troops=s.state.getJSONObject("troops")
         val limit=minOf(hospital.optInt("limit").coerceIn(0,10000),hospital.optLong("capacity").coerceIn(0,10000).toInt())
@@ -3831,7 +3859,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
     }
 
-    private fun showOriginalSpeedups(jobId:String,selected:String="",back:(()->Unit)?=null) {
+    private fun showOriginalSpeedups(jobId:String,back:(()->Unit)?=null) {
         val snap=snapshot?:return
         val job=jobs().firstOrNull{it.optString("id")==jobId}
         val done=back?:{showOperations()}
@@ -3849,22 +3877,23 @@ class OfflineStrategyActivity : AppCompatActivity() {
             for(option in options) {
                 val item=option.getString("item")
                 val card=originalCard(body,itemIcon(item),itemName(item),"× "+councilNumber(option.getLong("count")))
-                card.addView(storeLabel(tr("الوقت المختصر حسب آخر حالة","Time saved at last sync")+" "+timer(option.getLong("effectiveMs"))))
-                if(selected==item) {
-                    originalReveal(card)
-                    val projected=storeLabel("",13f,true)
-                    card.addView(projected)
-                    val confirm=originalActionButton(card,tr("استخدام عنصر واحد","Use one item"))
-                    originalQuote(d,confirm,card,{action("SPEEDUP","jobId" to jobId,"item" to item)},{q->
-                        val work=q?.optJSONObject("projected")?.optJSONObject("workOrders")
-                        val after=work?.let{councilArray(it,"rows").firstOrNull{r->r.optString("id")==jobId}}
-                        projected.text=when {
-                            after!=null -> tr("الوقت بعد التسريع","Remaining after speedup")+" "+timer(after.getLong("remainingMs"))
-                            work!=null -> tr("تكتمل العملية بعد التأكيد","Order completes on confirmation")
-                            else -> ""
-                        }
-                    },reopen,showBalances=true)
-                } else originalButton(card,tr("معاينة الاستخدام","Preview use")){showOriginalSpeedups(jobId,item,done)}
+                val duration=option.optLong("durationMs",option.optLong("effectiveMs"))
+                val projected=storeLabel("",13f,true)
+                card.addView(projected)
+                val use=originalActionButton(card,tr("استخدام واحد","Use one"))
+                fun drawTime(){
+                    val left=snap.remainingMs(job.getLong("endsAtMs"))
+                    val waste=(duration-left).coerceAtLeast(0L)
+                    projected.text=timer(left)+" → "+timer((left-duration).coerceAtLeast(0L))+
+                        if(waste>0L)" • "+tr("فائض","Excess")+" "+timer(waste) else ""
+                    use.isEnabled=left>0 && duration>0L
+                    if(left>0L && activeDialog===d && foreground)projected.postDelayed({drawTime()},1000L)
+                }
+                drawTime()
+                use.safeClick{
+                    if(snap.remainingMs(job.getLong("endsAtMs"))>0)
+                        sendCity(action("SPEEDUP","jobId" to jobId,"item" to item),snap.revision,d,reopen)
+                }
             }
             row?.optJSONObject("refundable")?.let{refund->
                 val card=originalCard(body,R.drawable.btt_art_operations,tr("إلغاء العملية","Cancel order"),councilResources(refund))
@@ -3872,6 +3901,338 @@ class OfflineStrategyActivity : AppCompatActivity() {
             }
             originalButton(body,tr("إدارة التسريعات المتعددة","Multiple speedups")){showWorkDesk()}
             originalButton(body,tr("عودة","Back"),done)
+        }
+    }
+
+    // Native production ledgers reuse approved art, the royal visual language, the
+    // authenticated revision and the same quote/receipt gate as the city windows.
+    private fun originalLedgerWindow(title:String,art:Int,tabs:View?=null,back:(()->Unit)?=null,
+                                     bind:(GameDialog,LinearLayout,LinearLayout)->Unit) {
+        originalWindow(R.layout.dialog_royal_ledger){d->
+            originalText(d,R.id.tvDialogTitle,title)
+            requireNotNull(d.findViewById<ImageView>(R.id.royalLedgerArt)).setImageResource(art)
+            val previous=requireNotNull(d.findViewById<View>(R.id.royalLedgerBack))
+            previous.contentDescription=tr("رجوع","Back")
+            previous.visibility=if(back==null) View.GONE else View.VISIBLE
+            if(back!=null)previous.safeClick{if(!busy&&!stale&&!cityRequestPending){d.dismiss();back()}}
+            val tabRail=requireNotNull(d.findViewById<LinearLayout>(R.id.royalLedgerTabs))
+            if(tabs!=null){tabRail.visibility=View.VISIBLE;tabRail.addView(tabs)}
+            val status=requireNotNull(d.findViewById<LinearLayout>(R.id.royalLedgerStatus))
+            val body=requireNotNull(d.findViewById<LinearLayout>(R.id.royalLedgerBody))
+            bind(d,status,body)
+            status.visibility=if(status.childCount>0) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun originalLedger(title:String,art:Int,panel:View,tabs:View?=null,back:(()->Unit)?=null,
+                               summary:String="",deadline:Long=0L,reopen:(()->Unit)?=null,
+                               formatter:((Long)->String)?=null) {
+        originalLedgerWindow(title,art,tabs,back){d,status,body->
+            if(summary.isNotBlank())status.addView(storeLabel(summary,14f,true))
+            if(deadline>0L&&reopen!=null) {
+                val fmt=formatter?:{left:Long->tr("المتبقي","Remaining")+" "+timer(left)}
+                val clock=storeLabel(fmt(snapshot?.remainingMs(deadline)?:0L),15f,true)
+                status.addView(clock)
+                liveWindow=LiveWindow(d,clock,deadline,reopen,fmt)
+            }
+            body.addView(panel,LinearLayout.LayoutParams(-1,-2))
+        }
+    }
+
+    private fun royalLedgerTiles(parent:LinearLayout,entries:List<Pair<String,()->Unit>>,arts:List<Int>) {
+        for(start in entries.indices step 2) {
+            val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+            for(i in start until minOf(start+2,entries.size)) {
+                val (label,run)=entries[i]
+                val tile=LinearLayout(this).apply {
+                    orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
+                    background=royalTileBackground(true);setPadding(dp(5),dp(8),dp(5),dp(8))
+                    isFocusable=true;contentDescription=label
+                }
+                originalArt(tile,arts.getOrElse(i){R.drawable.btt_art_governance},78)
+                tile.addView(storeLabel(label,14f,true).apply{minHeight=dp(48)})
+                tile.safeClick{if(!busy&&!stale&&!cityRequestPending){activeDialog?.dismiss();run()}}
+                row.addView(tile,LinearLayout.LayoutParams(0,-1,1f).apply{setMargins(dp(3),dp(3),dp(3),dp(4))})
+            }
+            if(start+1==entries.size)row.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
+            parent.addView(row,LinearLayout.LayoutParams(-1,-2))
+        }
+    }
+
+    private fun showOriginalRewardTreasury(selected:Int) {
+        val court=snapshot?.derived?.optJSONObject("courtRewards")?:return
+        val all=councilArray(court,"entries")
+        val groups=when(selected){1->setOf("DAILY","GOAL","WEEKLY","CAMPAIGN","CHARTER","SEASON","OCCASION");2->setOf("TRADE","LETTER","BANNER","PROVINCE");3->setOf("CASTLE","CHAPTER");else->emptySet<String>()}
+        val visible=if(selected==0)all else all.filter{it.optString("group") in groups}
+        val draft=RewardClaimDraft(visible.map{it.getString("id") to it.getLong("available")})
+        val tabs=listOf(tr("الكل","All"),tr("المهام","Missions"),tr("العالم","World"),tr("القصر","Palace"))
+        val reopen={showOriginalRewardTreasury(selected)}
+        originalLedgerWindow(tr("خزانة الاستحقاقات","Reward treasury"),R.drawable.btt_art_treasury,royalTabs(tabs,selected){showOriginalRewardTreasury(it)},{showRoyalMail()}){d,status,body->
+            val label=storeLabel("",15f,true);status.addView(label)
+            val counts=mutableMapOf<String,TextView>()
+            fun update(){
+                label.text=tr("المتاح","Available")+" ${court.optInt("count")} • "+tr("المحدد","Selected")+" ${draft.total}/24"
+                for((id,v) in counts)v.text=draft.count(id).toString()
+            }
+            fun modified(){update()}
+            val commands=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER}
+            for((name,run) in listOf<Pair<String,()->Unit>>(tr("تحديد دفعة","Select batch") to {draft.suggest();modified()},tr("مسح التحديد","Clear") to {draft.clear();modified()})){
+                val button=storeLabel(name,12f,true).apply{minHeight=dp(44);background=royalTileBackground(true);safeClick{if(!busy&&!stale)run()}}
+                commands.addView(button,LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
+            }
+            status.addView(commands)
+            if(visible.isEmpty())body.addView(storeLabel(tr("لا توجد مكافآت جاهزة","No ready rewards")))
+            for(e in visible){
+                val id=e.getString("id");val group=e.optString("group")
+                val art=when(group){"DAILY","GOAL","WEEKLY"->missionIcon(e.optString("subject"));"BANNER"->R.drawable.btt_art_legion;"OCCASION"->OccasionPresentation.art(e.optString("subject"));"PROVINCE"->ProvincePresentation.art(e.optString("subject"));"CHAPTER"->chapterArt(e.optString("subject"));"CASTLE"->R.drawable.btt_art_castle;"TRADE","CAMPAIGN"->civicArt(e.optString("subject"));"SEASON"->seasonArt(e.optString("subject"));"CHARTER"->charterArt(e.optString("subject"));else->R.drawable.btt_art_mail}
+                val card=originalCard(body,art,courtSubject(e),courtGroup(group)+" • ×${e.optLong("available")}")
+                card.addView(rewardPanel(e.optJSONObject("reward")?:JSONObject()))
+                val controls=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER}
+                val count=storeLabel("0",15f,true);counts[id]=count
+                fun step(symbol:String,delta:Int)=storeLabel(symbol,18f,true).apply{
+                    minHeight=dp(46);minimumWidth=dp(60);background=royalTileBackground(true)
+                    contentDescription=if(delta>0)tr("زيادة","Increase") else tr("إنقاص","Decrease")
+                    safeClick{if(!busy&&!stale&&draft.set(id,draft.count(id)+delta))modified()}
+                }
+                controls.addView(step("−",-1));controls.addView(count,LinearLayout.LayoutParams(0,-2,1f));controls.addView(step("+",1));card.addView(controls)
+                e.optJSONObject("action")?.let{a->originalButton(card,tr("استلام واحدة","Claim one")){quote(a,courtSubject(e),reopen)}}
+            }
+            if(visible.isNotEmpty()){
+                val preview=storeLabel(tr("معاينة المحدد","Preview selection"),14f,true).apply{minHeight=dp(46);background=royalTileBackground(true)}
+                status.addView(preview)
+                preview.safeClick{
+                    if(!busy&&!stale&&!cityRequestPending&&draft.total>0){
+                        val plan=RewardPlanPresentation.selectedAction(draft.selections())
+                        if(plan!=null){d.dismiss();showOriginalRewardConfirmation(selected,plan)}
+                    }
+                }
+            }
+            update()
+        }
+    }
+    private fun showOriginalRewardConfirmation(selected:Int,plan:JSONObject) {
+        val reopen={showOriginalRewardTreasury(selected)}
+        originalLedgerWindow(tr("معاينة الاستلام","Reward confirmation"),R.drawable.btt_art_treasury,back=reopen){d,status,body->
+            status.addView(storeLabel(tr("عدد الاستحقاقات المحددة","Selected entitlements")+" "+RewardPlanPresentation.total(plan),16f,true))
+            val confirm=originalActionButton(body,tr("تأكيد الاستلام","Confirm claim"))
+            val quotePanel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+            body.addView(quotePanel,0)
+            originalQuote(d,confirm,quotePanel,{plan},{},reopen,showBalances=true)
+        }
+    }
+
+    private fun showOriginalHeritage(selected:String="") {
+        val snap=snapshot?:return
+        val projects=councilArray(snap.derived,"heritage")
+        val selectedProject=projects.firstOrNull{it.getString("id")==selected}
+        val title=if(selectedProject==null) tr("ديوان العمران","Civic works") else heritageName(selected)
+        val art=if(selectedProject==null) R.drawable.btt_art_project else heritageArt(selected)
+        val reopen={showOriginalHeritage(selected)}
+        originalLedgerWindow(title,art,back=if(selectedProject==null) ({showEventSection(2)}) else ({showOriginalHeritage()})){d,status,body->
+            if(selectedProject==null) {
+                status.addView(storeLabel(tr("المشاريع المكتملة","Completed projects")+" ${projects.count{it.optJSONObject("next")==null}} / ${projects.size}",15f,true))
+                for(p in projects) {
+                    val id=p.getString("id")
+                    val active=p.optBoolean("active")
+                    val state=when{active->tr("قيد البناء","Building");p.optJSONObject("next")==null->tr("مكتمل","Complete");p.optBoolean("eligible")->tr("متاح","Available");else->tr("متطلبات ناقصة","Requirements missing")}
+                    val c=originalCard(body,heritageArt(id),heritageName(id),state+" • ${p.getInt("level")} / 4")
+                    councilProgress(c,p.getLong("level"),4L)
+                    c.addView(storeLabel(heritageProperty(p.getString("property"))+" +${p.getInt("bonus")}%"))
+                    originalButton(c,tr("عرض المشروع","View project")){showOriginalHeritage(id)}
+                }
+            } else {
+                val p=selectedProject
+                val level=p.getInt("level")
+                val next=p.optJSONObject("next")
+                val job=jobs().firstOrNull{it.optString("kind")=="HERITAGE"&&it.optString("target")==selected}
+                status.addView(storeLabel(tr("المستوى","Level")+" $level / 4 • "+heritageProperty(p.getString("property"))+" +${p.getInt("bonus")}%",15f,true))
+                councilProgress(status,level.toLong(),4L)
+                originalArt(body,heritageArt(selected),148)
+                val card=originalCard(body,heritageArt(selected),title,tr("الخصائص بعد اكتمال المشروع","Bonuses activate on completion"))
+                originalLevels(card,level,4,false){}
+                if(job!=null) {
+                    val clock=storeLabel("",17f,true)
+                    status.addView(clock)
+                    originalDeadline(d,clock,job,reopen)
+                    originalButton(card,tr("إدارة المشروع الجاري","Manage active work")){showOriginalSpeedups(job.getString("id"),back=reopen)}
+                } else if(next!=null) {
+                    val castle=snap.state.getJSONObject("buildings").getLong("CASTLE")
+                    val branch=next.getString("branch")
+                    card.addView(requirementCard(R.drawable.btt_art_castle,tr("القلعة","Castle"),castle,next.getLong("castle")))
+                    card.addView(requirementCard(branchArt(branch),branchName(branch),snap.state.getJSONObject("research").optLong(branch),next.getLong("basicLevel")))
+                    if(next.optLong("requiredRealm")>0)card.addView(requirementCard(R.drawable.btt_art_governance,tr("مستوى المملكة","Realm level"),snap.derived.optJSONObject("realmProgress")?.optLong("level")?:0L,next.getLong("requiredRealm")))
+                    if(!next.isNull("requires")) {
+                        val dependency=next.getString("requires")
+                        val current=projects.firstOrNull{it.getString("id")==dependency}?.optLong("level")?:0L
+                        card.addView(requirementCard(heritageArt(dependency),heritageName(dependency),current,next.getLong("requiresLevel")))
+                        if(current<next.getLong("requiresLevel"))originalButton(card,tr("فتح المشروع المطلوب","Open required project")){showOriginalHeritage(dependency)}
+                    }
+                    card.addView(storeLabel(tr("تكلفة المستوى","Level cost"),15f,true))
+                    card.addView(rewardPanel(JSONObject().put("resources",next.getJSONObject("resources")),true))
+                    card.addView(storeLabel(tr("المدة الأساسية","Base duration")+" "+timer(next.getLong("durationMs"))))
+                    p.optJSONObject("deficit")?.takeIf{r->listOf("wheat","iron","gold").any{r.optLong(it)>0}}?.let{r->
+                        card.addView(storeLabel(tr("الموارد الناقصة","Missing resources")+" "+councilResources(r),13f,true))
+                    }
+                    if(p.optBoolean("eligible")) {
+                        val confirm=originalActionButton(card,tr("بدء المشروع","Start project"))
+                        originalQuote(d,confirm,card,{action("BUILD_HERITAGE","project" to selected)},{},reopen,showBalances=true)
+                    } else {
+                        val blockers=p.optJSONArray("blockers")
+                        if(blockers!=null)for(i in 0 until blockers.length())card.addView(storeLabel(councilBlocker(blockers.getString(i))))
+                        originalButton(card,tr("الأبحاث المطلوبة","Research requirements")){showOriginalResearch(0,branch)}
+                        originalButton(card,tr("التطوير والإنتاج","Development & production")){showAdministration(1)}
+                    }
+                } else card.addView(storeLabel(tr("اكتمل المشروع","Project completed"),16f,true))
+            }
+        }
+    }
+
+    private fun showOriginalTrade(group:Int=0,selected:String="") {
+        val snap=snapshot?:return
+        val civic=snap.derived.optJSONObject("civic")?:return
+        val offers=councilArray(civic,"offers")
+        val item=offers.firstOrNull{it.getString("id")==selected}
+        val tabs=listOf(tr("تأسيسية","Founding"),tr("دورية","Recurring"),tr("التسليمات","Deliveries"))
+        val reopen={showOriginalTrade(group,selected)}
+        originalLedgerWindow(item?.let{civicName(it.getString("id"))}?:tr("دار التجارة","Trade house"),R.drawable.btt_art_trade,
+            if(item==null) royalTabs(tabs,group){showOriginalTrade(it)} else null,
+            if(item==null) ({showEventSection(1)}) else ({showOriginalTrade(group)})){d,status,body->
+            status.addView(storeLabel(tr("التسليمات الجارية","Active deliveries")+" ${civic.optInt("activeDeliveries")} / ${civic.optInt("deliveryLimit")}",15f,true))
+            if(item==null) {
+                val rows=offers.filter{o->when(group){0->o.optLong("repeatMs")==0L;1->o.optLong("repeatMs")>0L;else->o.optString("status") in setOf("ACTIVE","READY")}}
+                if(rows.isEmpty())body.addView(storeLabel(tr("لا توجد عقود في هذا القسم","No contracts in this section")))
+                for(o in rows.sortedBy{if(it.optString("status")=="READY")0 else if(it.optString("status")=="ACTIVE")1 else 2}) {
+                    val id=o.getString("id")
+                    val c=originalCard(body,civicArt(id),civicName(id),tradeStatus(o))
+                    c.addView(rewardPanel(o.optJSONObject("reward")?:JSONObject()))
+                    originalButton(c,tr("عرض العقد","View contract")){showOriginalTrade(group,id)}
+                }
+            } else {
+                val o=item
+                val id=o.getString("id")
+                val phase=o.getString("status")
+                originalArt(body,civicArt(id),148)
+                status.addView(storeLabel(tradeStatus(o),14f,true))
+                val deadline=when(phase){"ACTIVE"->o.optLong("endsAtMs");"COOLDOWN"->o.optLong("nextAtMs");else->0L}
+                if(deadline>0L) {
+                    val format:(Long)->String={tr("المتبقي","Remaining")+" "+timer(it)}
+                    val clock=storeLabel(format(snap.remainingMs(deadline)),17f,true)
+                    status.addView(clock);liveWindow=LiveWindow(d,clock,deadline,reopen,format)
+                }
+                val card=originalCard(body,civicArt(id),civicName(id),tr("شروط العقد","Contract requirements"))
+                card.addView(requirementCard(R.drawable.btt_art_castle,tr("القلعة","Castle"),snap.state.getJSONObject("buildings").getLong("CASTLE"),o.getLong("castle")))
+                if(!o.isNull("previous")&&o.optString("previous").isNotEmpty()) {
+                    val prior=o.getString("previous")
+                    card.addView(storeLabel(tr("العقد السابق","Previous contract")+" • "+civicName(prior)))
+                    if(offers.any{it.getString("id")==prior})originalButton(card,tr("فتح العقد السابق","Open previous contract")){showOriginalTrade(group,prior)}
+                }
+                if(o.optLong("repeatMs")>0)card.addView(storeLabel(tr("التسليمات المكتملة","Completed deliveries")+" ${o.optInt("completed")}"))
+                card.addView(storeLabel(tr("مدة التسليم","Delivery duration")+" "+timer(o.optLong("effectiveDurationMs",o.optLong("durationMs")))))
+                card.addView(storeLabel(tr("التكلفة","Cost"),15f,true))
+                card.addView(rewardPanel(JSONObject().put("resources",o.optJSONObject("cost")?:JSONObject()),true))
+                card.addView(storeLabel(tr("المكافأة","Reward"),15f,true))
+                card.addView(rewardPanel(o.optJSONObject("reward")?:JSONObject()))
+                val type=when(phase){"ACTIVE"->"CANCEL_DELIVERY";"READY"->"CLAIM_DELIVERY";"OPEN"->if(o.optBoolean("eligible")&&o.optBoolean("affordable",true))"ACCEPT_DELIVERY" else "";else->""}
+                if(type.isNotEmpty()) {
+                    val label=when(type){"CANCEL_DELIVERY"->tr("إلغاء واسترداد","Cancel & refund");"CLAIM_DELIVERY"->tr("استلام المكافأة","Claim reward");else->tr("قبول العقد","Accept contract")}
+                    val confirm=originalActionButton(card,label)
+                    originalQuote(d,confirm,card,{action(type,"offer" to id)},{},reopen,showBalances=true)
+                } else if(phase=="OPEN") {
+                    val blockers=o.optJSONArray("blockers")
+                    if(blockers!=null)for(i in 0 until blockers.length()) {
+                        val k=blockers.getString(i)
+                        card.addView(storeLabel(when(k){"CASTLE"->tr("مستوى القلعة","Castle level");"PREVIOUS"->tr("العقد السابق","Previous contract");"QUEUE"->tr("طابور التسليم ممتلئ","Delivery queue full");"wheat","iron","gold"->resourceName(k);else->k}))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showOriginalCampaign(id:String="",selectedTier:Int=-1) {
+        val civic=snapshot?.derived?.optJSONObject("civic")?:return
+        val all=councilArray(civic,"campaigns")
+        val item=all.firstOrNull{it.getString("id")==id}
+        originalLedgerWindow(item?.let{civicName(id)}?:tr("الحملات الملكية","Royal campaigns"),if(item==null) R.drawable.btt_art_festival else civicArt(id),
+            back=if(item==null) ({showEventSection(0)}) else ({showOriginalCampaign()})){d,status,body->
+            if(item==null) {
+                status.addView(storeLabel(tr("حملات بدأت","Enrolled campaigns")+" ${all.count{it.optBoolean("started")}} / ${all.size}",15f,true))
+                for(c in all) {
+                    val key=c.getString("id")
+                    val card=originalCard(body,civicArt(key),civicName(key),if(c.optBoolean("started"))tr("قيد التقدم","In progress") else if(c.optBoolean("eligible"))tr("متاحة","Available") else tr("مغلقة","Locked"))
+                    val milestones=councilArray(c,"milestones")
+                    councilProgress(card,milestones.count{it.optBoolean("claimed")}.toLong(),milestones.size.toLong())
+                    originalButton(card,tr("عرض مراحل الحملة","View milestones")){showOriginalCampaign(key)}
+                }
+            } else {
+                val c=item
+                val reopen={showOriginalCampaign(id)}
+                status.addView(storeLabel(civicCounterName(c.getString("counter"))+" • "+councilNumber(c.optLong("progress")),15f,true))
+                originalArt(body,civicArt(id),148)
+                val castle=snapshot?.state?.getJSONObject("buildings")?.getLong("CASTLE")?:0L
+                body.addView(requirementCard(R.drawable.btt_art_castle,tr("القلعة","Castle"),castle,c.getLong("castle")))
+                if(c.optBoolean("eligible")&&!c.optBoolean("started")) {
+                    val card=originalCard(body,R.drawable.btt_art_festival,tr("بدء الحملة","Start campaign"),tr("يحتسب التقدم بعد البدء","Progress counts after enrollment"))
+                    if(selectedTier==0) {
+                        val confirm=originalActionButton(card,tr("تأكيد البدء","Confirm enrollment"))
+                        originalQuote(d,confirm,card,{action("START_CAMPAIGN","campaign" to id)},{},reopen,showBalances=true)
+                    } else originalButton(card,tr("معاينة الانضمام","Preview enrollment")){showOriginalCampaign(id,0)}
+                }
+                for(m in councilArray(c,"milestones")) {
+                    val tier=m.getInt("tier")
+                    val target=m.getLong("target")
+                    val ready=m.optBoolean("ready")
+                    val card=originalCard(body,R.drawable.btt_art_treasury,tr("المرحلة","Milestone")+" $tier",when{m.optBoolean("claimed")->tr("مستلمة","Claimed");ready->tr("جاهزة للاستلام","Ready");else->tr("غير مكتملة","Incomplete")})
+                    card.addView(requirementCard(R.drawable.btt_art_goals,civicCounterName(c.getString("counter")),c.optLong("progress"),target))
+                    card.addView(rewardPanel(m.getJSONObject("reward")))
+                    if(ready) {
+                        if(selectedTier==tier) {
+                            originalReveal(card)
+                            val confirm=originalActionButton(card,tr("استلام المكافأة","Claim reward"))
+                            originalQuote(d,confirm,card,{action("CLAIM_CAMPAIGN","campaign" to id,"tier" to tier)},{},reopen,showBalances=true)
+                        } else originalButton(card,tr("معاينة المكافأة","Preview reward")){showOriginalCampaign(id,tier)}
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showOriginalChapters(id:String="",confirmClaim:Boolean=false) {
+        val snap=snapshot?:return
+        val chapters=councilArray(snap.derived,"royalChapters")
+        val item=chapters.firstOrNull{it.getString("id")==id}
+        originalLedgerWindow(item?.let{chapterName(id)}?:tr("فصول القصر","Palace chapters"),if(item==null) R.drawable.img_grand_palace else chapterArt(id),
+            back=if(item==null) ({showEventSection(2)}) else ({showOriginalChapters()})){d,status,body->
+            status.addView(storeLabel(tr("الفصول المستلمة","Claimed chapters")+" ${chapters.count{it.optBoolean("claimed")}} / ${chapters.size}",15f,true))
+            if(item==null) {
+                originalArt(body,R.drawable.img_grand_palace,150)
+                val routes=listOf(tr("القصر والمنافسة","Palace competition") to {showPalaceCampaign()},tr("مستوى المملكة","Realm level") to {showRealmProgress()},tr("إدارة المملكة","Kingdom administration") to {showAdministration()})
+                royalLedgerTiles(body,routes,listOf(R.drawable.btt_art_palace,R.drawable.btt_art_governance,R.drawable.btt_art_project))
+                for(c in chapters) {
+                    val key=c.getString("id")
+                    val card=originalCard(body,chapterArt(key),chapterName(key),chapterStatus(c))
+                    val req=councilArray(c,"requirements")
+                    councilProgress(card,req.count{it.optLong("progress")>=it.optLong("target")}.toLong(),req.size.toLong())
+                    originalButton(card,tr("عرض الفصل","View chapter")){showOriginalChapters(key)}
+                }
+            } else {
+                val c=item
+                originalArt(body,chapterArt(id),145)
+                val card=originalCard(body,chapterArt(id),chapterName(id),chapterStatus(c))
+                card.addView(requirementCard(R.drawable.btt_art_castle,tr("مستوى القلعة","Castle level"),snap.state.getJSONObject("buildings").getLong("CASTLE"),c.getLong("castle")))
+                for(r in councilArray(c,"requirements")) {
+                    val k=r.getString("key")
+                    card.addView(requirementCard(metricArt(k),civicCounterName(k),r.getLong("progress"),r.getLong("target")))
+                }
+                val reward=JSONObject().put("resources",c.optJSONObject("resources")?:JSONObject()).put("items",c.optJSONObject("items")?:JSONObject()).put("hero",c.optInt("hero")).put("shards",c.optInt("shards"))
+                card.addView(storeLabel(tr("مكافآت الفصل","Chapter reward"),15f,true))
+                card.addView(rewardPanel(reward))
+                if(c.optBoolean("ready")) {
+                    if(confirmClaim) {
+                        val confirm=originalActionButton(card,tr("استلام المكافأة","Claim reward"))
+                        originalQuote(d,confirm,card,{action("CLAIM_ROYAL_CHAPTER","chapter" to id)},{},{showOriginalChapters(id)},showBalances=true)
+                    } else originalButton(card,tr("معاينة الاستلام","Preview claim")){showOriginalChapters(id,true)}
+                }
+            }
         }
     }
 
@@ -4227,16 +4588,632 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 })
         }
     }
-    private fun openPlot(p: Plot, legacyMenu: Boolean = false) {
-        if (!uiReady) return
-        if(BuildConfig.BTT_LIVE_SERVER){
-            when(p.key){
-                "CASTLE"->showOriginalCastle()
-                "BARRACKS_1","BARRACKS_2","ARCHERY_RANGE"->showOriginalTraining(p)
-                "HOSPITAL"->showOriginalHospital()
-                "ROYAL_CAMP"->showOriginalCamp()
-                else->showOriginalBuilding(p.key)
+    private var cityBuildingMenu: LinearLayout? = null
+    private var cityBuildingSelection: String? = null
+    private data class BuildingAction(val label:String,val art:Int,val run:()->Unit)
+    // Keep the journal single-writer. Only local selection is allowed while a write settles.
+    private var citySending=false
+    // Remember navigation only. Never replay a collect, payment or other write from a tap.
+    private var nextBuildingWindow:(()->Unit)?=null
+    private val canSelectBuilding get() = uiReady || (citySending && foreground && !stale &&
+        !cityRequestPending && activeDialog==null && !transitioning && !loadingVisible())
+    private fun sendCity(command:JSONObject,revision:Long,d:GameDialog?=null,recover:(()->Unit)?=null){
+        if(!BuildConfig.BTT_LIVE_SERVER || busy || citySending || !foreground || isFinishing || isDestroyed ||
+            cityRequestPending || (d!=null && activeDialog!==d))return
+        if(stale || resumeSync || snapshot?.revision!=revision){
+            d?.dismiss()
+            refresh { recover?.invoke() }
+            return
+        }
+        val type=command.getString("type")
+        check(type in setOf("TRAIN","COLLECT_RESOURCE","COLLECT","UPGRADE_BUILDING","SPEEDUP"))
+        val started=SystemClock.elapsedRealtime()
+        val payload=command.toString()
+        livePreviewEpoch.incrementAndGet()
+        citySending=true
+        clearCityBuildingActions()
+        d?.dismiss()
+        val hud=findViewById<ViewGroup>(R.id.sceneViewport)
+        val indicator=ProgressBar(this).apply{
+            visibility=View.INVISIBLE
+            contentDescription=tr("اتصال","Connecting")
+            elevation=dp(25).toFloat()
+        }
+        hud.addView(indicator,androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(dp(28),dp(28)).apply{
+            topToTop=0;endToEnd=0;topMargin=dp(76);marginEnd=dp(12)
+        })
+        handler.postDelayed({if(indicator.parent===hud)indicator.visibility=View.VISIBLE},800L)
+        fun finishSend(ok:Boolean){
+            citySending=false
+            hud.removeView(indicator)
+            LivePerformanceTrace.record("city_"+type,SystemClock.elapsedRealtime()-started,ok=ok)
+        }
+        work({
+            LivePerformanceTrace.record("queue_"+type,SystemClock.elapsedRealtime()-started)
+            if(client.hasPending() || client.snapshot()?.revision!=revision)
+                throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+            client.execute(JSONObject(payload))
+            requireNotNull(client.snapshot())
+        },failure={error->
+            finishSend(false)
+            val other=cityBuildingSelection!=null
+            nextBuildingWindow=null
+            if(cityRequestPending){clearCityBuildingActions();if(foreground)showCityPending()}
+            else if(foreground){
+                Toast.makeText(this,liveCommandError(error),Toast.LENGTH_SHORT).show()
+                if(stale){clearCityBuildingActions();refresh{if(!other)recover?.invoke()}}
+                else if(!other)recover?.invoke()
             }
+        }){updated->
+            finishSend(true)
+            val selected=cityBuildingSelection
+            val openWindow=nextBuildingWindow
+            nextBuildingWindow=null
+            accept(updated)
+            if(foreground && selected!=null && openWindow!=null && uiReady){
+                clearCityBuildingActions()
+                openWindow()
+                return@work
+            }
+            if(foreground && selected!=null)plots.firstOrNull{it.key==selected}?.let{showCityBuildingActions(it.key,it.slot)}
+        }
+    }
+    private fun collectNow(p:Plot){
+        val r=p.resource?:return
+        val snap=snapshot?:return
+        if(!uiReady)return
+        val hud=findViewById<ViewGroup>(R.id.sceneViewport)
+        val source=findViewById<View>(p.slot)
+        val dest=findViewById<View>(when(r){"wheat"->R.id.tvTotalWheat;"iron"->R.id.tvTotalIron;else->R.id.tvTotalGold})
+        fun pos(v:View)=IntArray(2).also{v.getLocationOnScreen(it)}
+        val origin=pos(hud);val start=pos(source);val end=pos(dest)
+        val icon=ImageView(this).apply{setImageResource(p.icon);elevation=dp(28).toFloat()}
+        hud.addView(icon,androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(dp(30),dp(30)).apply{leftToLeft=0;topToTop=0})
+        icon.translationX=(start[0]-origin[0]+source.width/2-dp(15)).toFloat()
+        icon.translationY=(start[1]-origin[1]+source.height/2-dp(15)).toFloat()
+        icon.animate().translationX((end[0]-origin[0]+dest.width/2-dp(15)).toFloat())
+            .translationY((end[1]-origin[1]-dp(6)).toFloat()).scaleX(.55f).scaleY(.55f)
+            .setDuration(360L).withEndAction{hud.removeView(icon)}.start()
+        sendCity(action("COLLECT_RESOURCE","resource" to r),snap.revision,recover={showFocusedCollection(p)})
+    }
+    private fun clearCityBuildingActions() {
+        cityBuildingMenu?.let{(it.parent as? ViewGroup)?.removeView(it)}
+        cityBuildingMenu=null;cityBuildingSelection=null;nextBuildingWindow=null
+    }
+    override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean {
+        if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN) {
+            cityBuildingMenu?.let{menu->
+                val rect=android.graphics.Rect()
+                if(!menu.getGlobalVisibleRect(rect)||!rect.contains(event.rawX.toInt(),event.rawY.toInt())) clearCityBuildingActions()
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if(cityBuildingMenu!=null){clearCityBuildingActions();return}
+        super.onBackPressed()
+    }
+    private fun openCityBuildingService(key:String) {
+        when(key) {
+            "ROYAL_CAMP"->showOriginalCamp()
+        }
+    }
+    private fun buildingConstruction(key:String)=jobs().firstOrNull{
+        it.optString("kind") in setOf("BUILD","HAZM")&&it.optString("target")==key
+    }
+    private fun showCityBuildingActions(key:String,slot:Int) {
+        if(!canSelectBuilding)return
+        val menuStart=SystemClock.elapsedRealtime()
+        clearCityBuildingActions()
+        val p=plots.firstOrNull{it.key==key}
+        val s=snapshot?:return
+        val level=s.state.getJSONObject("buildings").optInt(key)
+        if(level<=0)return
+        val revision=s.revision
+        val scene=findViewById<androidx.constraintlayout.widget.ConstraintLayout>(R.id.sceneViewport)
+        val map=findViewById<View>(R.id.mapContainer)
+        val anchor=findViewById<View>(slot)
+        if(scene.width<=0||map.height<=0||anchor.width<=0)return
+        val build=buildingConstruction(key)
+        val work=p?.let{jobFor(it,jobs().filterNot{job->job.optString("kind") in setOf("BUILD","HAZM")})}
+        val entries=mutableListOf<BuildingAction>()
+        if(p!=null&&p.resource!=null) {
+            entries+=BuildingAction(tr("جمع","Collect"),p.icon){
+                collectNow(p)
+            }
+        } else when(key) {
+            "CASTLE"->entries+=BuildingAction(tr("القلعة","Castle"),R.drawable.btt_art_castle){showOriginalCastle()}
+            "BARRACKS_1","BARRACKS_2","ARCHERY_RANGE"->if(p!=null)entries+=BuildingAction(tr("تدريب","Train"),when(key){"BARRACKS_1"->R.drawable.btt_art_infantry;"BARRACKS_2"->R.drawable.btt_art_cavalry;else->R.drawable.btt_art_archery}){showOriginalTraining(p)}
+            "HOSPITAL"->entries+=BuildingAction(tr("علاج","Heal"),R.drawable.btt_art_hospital){showOriginalHospital()}
+            "ROYAL_CAMP"->entries+=BuildingAction(tr("القوات","Troops"),R.drawable.btt_art_camp){openCityBuildingService(key)}
+        }
+        entries+=BuildingAction(if(build!=null)tr("تسريع","Speed up") else tr("ترقية","Upgrade"),if(build!=null)R.drawable.btt_art_speed else R.drawable.btt_art_project){
+            if(build!=null)showOriginalSpeedups(build.getString("id"),back={showCityBuildingFocus(key)})
+            else showCityBuildingFocus(key)
+        }
+        entries+=BuildingAction(tr("التفاصيل","Details"),R.drawable.btt_art_governance){showCityBuildingFocus(key,true)}
+        if(work!=null&&work!==build&&work.optString("kind") !in setOf("BUILD","HAZM")){
+            entries+=BuildingAction(when(work.optString("kind")){"HEAL","HEAL_GROUP"->tr("تسريع العلاج","Heal faster");"PROMOTE"->tr("تسريع القوات","Promotion");else->tr("تسريع التدريب","Train faster")},R.drawable.btt_art_speed){showOriginalSpeedups(work.getString("id"),back={showCityBuildingActions(key,slot)})}
+        }
+        val menu=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
+            setPadding(dp(3),0,dp(3),dp(2))
+            elevation=dp(24).toFloat();isClickable=true
+        }
+        val title=councilName(key)+" • "+tr("مستوى","Lv.")+" $level"
+        menu.addView(storeLabel(title,13f,true).apply{setTextColor(0xFFFFD98B.toInt());gravity=Gravity.CENTER;setBackgroundResource(R.drawable.hall_banner);setPadding(dp(16),dp(3),dp(16),dp(3))})
+        val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER;layoutDirection=View.LAYOUT_DIRECTION_LTR}
+        for((idx,entry) in entries.withIndex()) {
+            val tile=LinearLayout(this).apply{
+                orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL;isFocusable=true;contentDescription=entry.label
+                val bend=if(idx==0||idx==entries.lastIndex)0 else 18
+                setPadding(0,dp(bend),0,0)
+            }
+            tile.addView(ImageView(this).apply{
+                setImageResource(entry.art);scaleType=ImageView.ScaleType.FIT_CENTER
+                setBackgroundResource(R.drawable.city_action_medallion)
+                clipToOutline=true;setPadding(dp(7),dp(7),dp(7),dp(7))
+            },LinearLayout.LayoutParams(dp(52),dp(52)))
+            tile.addView(storeLabel(entry.label,12f,true).apply{
+                gravity=Gravity.CENTER;maxLines=2;minHeight=dp(23);setBackgroundColor(0xC31B1109.toInt())
+                setTextColor(0xFFFFE4AA.toInt());setPadding(dp(3),0,dp(3),0)
+            })
+            tile.safeClick{
+                if(uiReady&&snapshot?.revision==revision){clearCityBuildingActions();entry.run()}
+                else if(citySending){
+                    if(idx!=0 || p?.resource==null){
+                        nextBuildingWindow=entry.run
+                        for(i in 0 until row.childCount)row.getChildAt(i).alpha=if(row.getChildAt(i)===tile)1f else .5f
+                    }else Toast.makeText(this,tr("انتظر اكتمال الجمع السابق","Finish the previous order first"),Toast.LENGTH_SHORT).show()
+                }
+                else if(uiReady)showCityBuildingActions(key,slot)
+            }
+            row.addView(tile,LinearLayout.LayoutParams(0,-1,1f).apply{setMargins(dp(2),0,dp(2),0)})
+        }
+        menu.addView(row,LinearLayout.LayoutParams(-1,-2))
+        val scenePos=IntArray(2);scene.getLocationOnScreen(scenePos)
+        val mapPos=IntArray(2);map.getLocationOnScreen(mapPos)
+        val image=p?.let{anchor.findViewById<CityBuildingImageView>(R.id.imgBuilding)}
+        val actual=image?.artworkBounds()
+        val point=IntArray(2);(image?:anchor).getLocationOnScreen(point)
+        val left=point[0]-scenePos[0]+(actual?.left?:0f)
+        val right=point[0]-scenePos[0]+(actual?.right?:anchor.width.toFloat())
+        val top=point[1]-scenePos[1]+(actual?.top?:0f)
+        val bottom=point[1]-scenePos[1]+(actual?.bottom?:anchor.height.toFloat())
+        val width=minOf(scene.width-dp(12),entries.size*dp(83)).coerceAtLeast(1)
+        menu.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
+        val minY=(mapPos[1]-scenePos[1]).coerceAtLeast(0)
+        val maxY=(minY+map.height-menu.measuredHeight).coerceAtLeast(minY)
+        val x=((left+right-width)/2).toInt().coerceIn(dp(6),(scene.width-width-dp(6)).coerceAtLeast(dp(6)))
+        val y=(if(bottom+dp(4)<=maxY)bottom+dp(4) else if(top-menu.measuredHeight-dp(4)>=minY)top-menu.measuredHeight-dp(4) else bottom-menu.measuredHeight*.7f).toInt().coerceIn(minY,maxY)
+        scene.addView(menu,androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(width,-2).apply{
+            leftToLeft=0
+            topToTop=0
+            leftMargin=x;topMargin=y
+        })
+        cityBuildingMenu=menu;cityBuildingSelection=key
+        menu.postOnAnimation{LivePerformanceTrace.record("city_menu_frame",SystemClock.elapsedRealtime()-menuStart)}
+        menu.alpha=0.35f;menu.animate().alpha(1f).setDuration(110L).start()
+    }
+    private fun cityFocusArt(key:String):View {
+        val map=findViewById<View>(R.id.mapContainer)
+        val backdrop=findViewById<ImageView>(R.id.imgSceneBackdrop)
+        val p=plots.firstOrNull{it.key==key}
+        val image=p?.let{findViewById<View>(it.slot).findViewById<CityBuildingImageView>(R.id.imgBuilding)}
+        val art=image?.artworkBounds()
+        var scene:android.graphics.Bitmap?=null
+        var sprite:android.graphics.Bitmap?=null
+        var rect:android.graphics.RectF?=null
+        var focus:android.graphics.RectF?=null
+        if(map.width>0&&map.height>0)runCatching{
+            val scale=minOf(1f,720f/map.width,1280f/map.height)
+            val pos=IntArray(2);map.getLocationOnScreen(pos)
+            val ground=IntArray(2);backdrop.getLocationOnScreen(ground)
+            val bitmap=android.graphics.Bitmap.createBitmap((map.width*scale).toInt().coerceAtLeast(1),(map.height*scale).toInt().coerceAtLeast(1),android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas=android.graphics.Canvas(bitmap);canvas.scale(scale,scale)
+            canvas.save();canvas.translate((ground[0]-pos[0]).toFloat(),(ground[1]-pos[1]).toFloat());backdrop.draw(canvas);canvas.restore()
+            map.draw(canvas)
+            scene=bitmap
+            if(image!=null&&art!=null&&image.width>0&&image.height>0){
+                val selected=android.graphics.Bitmap.createBitmap((image.width*scale).toInt().coerceAtLeast(1),(image.height*scale).toInt().coerceAtLeast(1),android.graphics.Bitmap.Config.ARGB_8888)
+                val selectedCanvas=android.graphics.Canvas(selected);selectedCanvas.scale(scale,scale);image.draw(selectedCanvas)
+                val offset=IntArray(2);image.getLocationOnScreen(offset)
+                val x=(offset[0]-pos[0])*scale;val y=(offset[1]-pos[1])*scale
+                rect=android.graphics.RectF(x,y,x+image.width*scale,y+image.height*scale)
+                focus=android.graphics.RectF(x+art.left*scale,y+art.top*scale,x+art.right*scale,y+art.bottom*scale)
+                sprite=selected
+            }
+        }
+        return CityBuildingFocusArt(this,scene,sprite,rect,focus,requireNotNull(androidx.core.content.ContextCompat.getDrawable(this,councilArt(key)))).apply{
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+    }
+    private fun focusHeader(d:GameDialog,key:String,title:String,level:String,back:(()->Unit)?=null,showBuilding:Boolean=true) {
+        originalText(d,R.id.cityFocusHeading,title)
+        originalText(d,R.id.cityFocusLevel,councilName(key)+" • "+level)
+        val host=d.findViewById<FrameLayout>(R.id.cityFocusArt)!!
+        if(showBuilding)host.addView(cityFocusArt(key),0,FrameLayout.LayoutParams(-1,-1))
+        val rail=d.findViewById<LinearLayout>(R.id.cityFocusResources)!!
+        val balances=snapshot?.state?.optJSONObject("resources")
+        for((resource,art) in listOf("wheat" to R.drawable.ic_resource_wheat,"iron" to R.drawable.ic_resource_iron,"gold" to R.drawable.ic_resource_gold)){
+            val cell=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER}
+            cell.addView(ImageView(this).apply{setImageResource(art);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(dp(24),dp(26)))
+            cell.addView(storeLabel(balances?.let{councilNumber(it.optLong(resource))}?:"—",12f,true).apply{maxLines=1})
+            rail.addView(cell,LinearLayout.LayoutParams(0,-1,1f))
+        }
+        if(back!=null)d.findViewById<View>(R.id.btnClose)?.setOnClickListener{if(!busy){d.dismiss();back()}}
+    }
+    private fun focusLine(parent:LinearLayout,art:Int,label:String,value:String,met:Boolean?=null,run:(()->Unit)?=null):TextView {
+        val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setBackgroundResource(R.drawable.city_focus_panel);setPadding(dp(7),dp(5),dp(7),dp(5));minimumHeight=dp(43)}
+        row.addView(ImageView(this).apply{setImageResource(art);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(dp(34),dp(34)))
+        row.addView(storeLabel(label,13f,true).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(5),0,dp(5),0)},LinearLayout.LayoutParams(0,-2,1f))
+        val result=storeLabel(value,13f,true).apply{gravity=Gravity.CENTER;setTextColor(when(met){true->0xFF9BE0A7.toInt();false->0xFFFFA393.toInt();null->0xFFF5D99B.toInt()})}
+        row.addView(result,LinearLayout.LayoutParams(-2,-2))
+        if(run!=null)row.safeClick{if(!busy&&!stale){activeDialog?.dismiss();run()}}
+        parent.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(3)})
+        return result
+    }
+    private fun showCityBuildingFocus(key:String,details:Boolean=false,back:(()->Unit)?=null) {
+        val s=snapshot?:return
+        val b=s.derived.optJSONObject("administration")?.let{councilArray(it,"buildings")}?.firstOrNull{it.optString("building")==key}?:return
+        val level=b.optInt("level")
+        val realm=s.derived.optJSONObject("realmProgress")
+        val hazm=if(level>=30&&realm!=null)councilArray(realm,"hazm").firstOrNull{it.optString("building")==key} else null
+        val advanced=level>=30
+        val next=if(advanced)hazm?.optJSONObject("next") else b
+        val current=if(advanced)hazm?.optInt("current")?:0 else level
+        val target=if(advanced)next?.optInt("target")?:0 else b.optInt("nextLevel")
+        val running=buildingConstruction(key)
+        val reopen={showCityBuildingFocus(key,details,back)}
+        originalWindow(R.layout.dialog_city_building_focus){d->
+            focusHeader(d,key,if(details)tr("تفاصيل المبنى","Building details") else tr("ترقية المبنى","Building upgrade"),if(advanced)tr("حزم","Hazm")+" $current / 10" else tr("مستوى","Level")+" $level",back)
+            val body=d.findViewById<LinearLayout>(R.id.cityFocusBody)!!
+            val confirm=originalText(d,R.id.cityFocusConfirm,if(details)tr("عرض الترقية","View upgrade") else tr("ترقية","Upgrade"))
+            val clock=originalText(d,R.id.cityFocusTime,if(target>current)tr("المستوى التالي","Next level")+" $target" else tr("أقصى مستوى","Maximum level"))
+            if(!details&&running==null&&target>current)next?.optLong("durationMs")?.takeIf{it>0L}?.let{clock.text=tr("المستوى التالي","Next level")+" $target • "+timer(it)}
+            originalText(d,R.id.cityFocusSection,if(details)tr("خصائص المبنى","Building properties") else tr("المتطلبات والتكلفة","Requirements & cost"))
+            
+            if(!details&&next!=null&&target>current){
+                for(r in councilArray(next,if(advanced)"requirements" else "requirementsStatus")){
+                    val dep=r.optString("building");val met=r.optBoolean("met")
+                    val label=if(advanced)"${r.optInt("currentNormal")}/${r.optInt("normal")} • "+tr("حزم","H")+" ${r.optInt("currentHazm")}/${r.optInt("hazm")}" else "${r.optInt("current")}/${r.optInt("required")}"
+                    focusLine(body,councilArt(dep),councilName(dep),label+if(met)" ✓" else " ✗",met,if(!met&&dep!=key)({showCityBuildingFocus(dep,false,reopen)}) else null)
+                }
+                if(advanced){
+                    next.optJSONObject("research")?.let{r->
+                        val met=r.optInt("current")>=r.optInt("required")
+                        focusLine(body,R.drawable.btt_art_academy,branchName(r.optString("branch")),"${r.optInt("current")}/${r.optInt("required")} "+if(met)"✓" else "✗",met){showResearch()}
+                    }
+                    val now=realm?.optInt("level")?:0;val needed=next.optInt("requiredRealm");val met=now>=needed
+                    focusLine(body,R.drawable.btt_art_governance,tr("مستوى المملكة","Kingdom level"),"$now/$needed "+if(met)"✓" else "✗",met)
+                }else{
+                    val requirements=b.optJSONObject("requirements")
+                    val research=requirements?.optInt("research")?:0
+                    if(research>0){
+                        val now=s.state.optJSONObject("research")?.optInt("CONSTRUCTION")?:0
+                        focusLine(body,R.drawable.btt_art_academy,tr("بحث البناء","Construction research"),"$now/$research "+if(now>=research)"✓" else "✗",now>=research){showResearch()}
+                    }
+                    val medals=requirements?.optInt("medals")?:0
+                    if(medals>0){
+                        val now=s.state.optJSONObject("inventory")?.optInt("DEVELOPMENT_MEDAL")?:0
+                        focusLine(body,R.drawable.btt_art_medal,tr("أوسمة التطوير","Development medals"),"$now/$medals "+if(now>=medals)"✓" else "✗",now>=medals)
+                    }
+                }
+                val cost=next.optJSONObject("cost")
+                val balances=s.state.optJSONObject("resources")
+                for((r,art) in listOf("wheat" to R.drawable.ic_resource_wheat,"iron" to R.drawable.ic_resource_iron,"gold" to R.drawable.ic_resource_gold)){
+                    val needed=cost?.optLong(r)?:0L;val owned=balances?.optLong(r)?:0L
+                    if(needed>0L)focusLine(body,art,resourceName(r),councilNumber(needed)+if(owned>=needed)" ✓" else " ✗",owned>=needed)
+                }
+                next.optJSONArray("blockers")?.let{a->for(i in 0 until a.length())body.addView(storeLabel(councilBlocker(a.optString(i)),12f))}
+            }
+            if(details){
+                if(advanced){
+                    focusLine(body,R.drawable.btt_art_project,tr("الحزم المكتملة","Completed Hazm"),"$current / 10")
+                    if(next!=null){
+                        focusLine(body,R.drawable.btt_art_governance,tr("ميزة المستوى التالي","Next level bonus"),"+${next.optInt("bonusPercent")}%")
+                        if(next.optInt("storageBonusPercent")>0)focusLine(body,R.drawable.btt_art_granary,tr("ميزة التخزين التالية","Next storage bonus"),"+${next.optInt("storageBonusPercent")}%")
+                    }
+                }
+                for(e in councilArray(b,"effects")){
+                    val name=when(e.optString("key")){"POWER"->tr("القوة","Power");"PRODUCTION"->tr("الإنتاج في الساعة","Hourly production");"STORAGE"->tr("التخزين","Storage");"CAMP"->tr("سعة المعسكر","Camp capacity");"TROOP_TIER"->tr("درجة القوات","Troop tier");"HEAL_BATCH"->tr("سعة العلاج","Healing batch");"BUILDING_CAP"->tr("حد المباني","Building cap");else->continue}
+                    focusLine(body,councilArt(key),name,String.format(Locale.US,"%,.1f → %,.1f",e.optDouble("current"),e.optDouble("next")))
+                }
+                plots.firstOrNull{it.key==key}?.let{p->
+                    p.resource?.let{r->
+                        val pending=s.state.getJSONObject("production").getJSONObject("pending").optLong(r)
+                        val capacity=s.derived.optJSONObject("storage")?.optLong(r)?:0L
+                        focusLine(body,p.icon,tr("جاهز للجمع","Ready to collect"),councilNumber(pending)+" / "+councilNumber(capacity))
+                        if(capacity>0)councilProgress(body,pending,capacity)
+                        originalButton(body,tr("جمع المورد","Collect resource")){sendCity(action("COLLECT_RESOURCE","resource" to r),s.revision,d,reopen)}
+                        originalButton(body,tr("جمع كل الموارد","Collect all")){sendCity(action("COLLECT"),s.revision,d,reopen)}
+                    }
+                    if(key in setOf("BARRACKS_1","BARRACKS_2","ARCHERY_RANGE"))originalButton(body,tr("التدريب والترقية","Training & promotion")){showOriginalTraining(p)}
+                    if(key=="HOSPITAL")originalButton(body,tr("علاج الجرحى","Treat wounded")){showOriginalHospital()}
+                }
+                if(key=="CASTLE"){
+                    originalButton(body,tr("الزينات","Skins")){showSkins()}
+                    originalButton(body,tr("المكافآت","Rewards")){showOriginalCastleRewards()}
+                    originalButton(body,tr("الأبحاث","Research")){showResearch()}
+                }
+                if(key=="ROYAL_CAMP")originalButton(body,tr("المعسكر","Camp")){showOriginalCamp()}
+                originalButton(body,tr("خارطة البناء","Construction roadmap")){showAdministration(2)}
+                confirm.safeClick{if(!busy&&!stale){d.dismiss();showCityBuildingFocus(key,false,back)}}
+            }else if(running!=null){
+                originalQueue(d,body,confirm,clock,running,reopen)
+            }else if(next!=null&&target>current&&next.optBoolean("ready")){
+                if(advanced){
+                    originalQuote(d,confirm,body,{action("UPGRADE_HAZM","building" to key)},{q->
+                        q?.optJSONObject("job")?.let{clock.text=timer(it.getLong("endsAtMs")-it.getLong("startsAtMs"))}
+                    },reopen)
+                }else confirm.safeClick{
+                    sendCity(action("UPGRADE_BUILDING","building" to key),s.revision,d,reopen)
+                }
+            }else{
+                confirm.isEnabled=false
+                if(target>current){
+
+                    if(jobs().any{it.optString("kind") in setOf("BUILD","HAZM")})originalButton(body,tr("الأعمال الجارية","Active work")){showOperations()}
+                }else body.addView(storeLabel(tr("اكتمل تطوير المبنى","Building fully upgraded"),15f,true))
+            }
+        }
+    }
+    private fun showFocusedCollection(p:Plot,all:Boolean=false,back:(()->Unit)?=null){
+        val s=snapshot?:return;val resource=p.resource?:return
+        val pending=s.state.getJSONObject("production").getJSONObject("pending")
+        val storage=s.derived.optJSONObject("storage")
+        val reopen={showFocusedCollection(p,all,back)}
+        originalWindow(R.layout.dialog_city_building_focus){d->
+            focusHeader(d,p.key,if(all)tr("جمع الموارد","Collect resources") else tr("جمع المورد","Collect resource"),tr("مستوى","Level")+" "+s.state.getJSONObject("buildings").getInt(p.key),back)
+            originalText(d,R.id.cityFocusSection,tr("المخزون المنتج","Produced stock"))
+            val body=d.findViewById<LinearLayout>(R.id.cityFocusBody)!!
+            val confirm=originalText(d,R.id.cityFocusConfirm,tr("جمع","Collect"))
+            val label=originalText(d,R.id.cityFocusTime,tr("الكمية من الخادم","Server-confirmed amount"))
+            val resources=if(all)plots.filter{it.resource!=null} else listOf(p)
+            var positive=false
+            for(plot in resources){
+                val r=plot.resource?:continue
+                val n=pending.optLong(r);val cap=storage?.optLong(r)?:0L
+                if(n>0)positive=true
+                focusLine(body,plot.icon,resourceName(r),councilNumber(n)+" / "+councilNumber(cap))
+                if(cap>0)councilProgress(body,n,cap)
+            }
+            label.text=if(all)tr("جميع الموارد","All resources") else resourceName(resource)
+            if(positive)confirm.safeClick{
+                sendCity(if(all)action("COLLECT") else action("COLLECT_RESOURCE","resource" to resource),s.revision,d,reopen)
+            }
+            else{confirm.isEnabled=false;body.addView(storeLabel(tr("لا يوجد إنتاج جاهز للجمع","No production ready to collect")))}
+            originalButton(body,if(all)tr("جمع هذا المورد فقط","Collect this resource only") else tr("جمع كل الموارد","Collect all")){showFocusedCollection(p,!all,back)}
+            originalButton(body,tr("تطوير المبنى","Upgrade building")){showCityBuildingFocus(p.key,false,reopen)}
+        }
+    }
+    private fun showFocusedPromotion(p:Plot,sourceTier:Int){
+        val s=snapshot?:return
+        val t=when(p.key){"BARRACKS_1"->"INFANTRY";"ARCHERY_RANGE"->"ARCHER";else->"CAVALRY"}
+        val row=s.derived.optJSONObject("modernization")?.let{councilArray(it,"rows")}?.firstOrNull{it.optString("troop")==t}?:return
+        val target=row.optInt("targetTier")
+        val available=councilArray(row,"available").firstOrNull{it.optInt("tier")==sourceTier}?.optInt("count")?:0
+        val limit=minOf(available,row.optInt("limit"))
+        val running=jobs().firstOrNull{it.optString("kind") in setOf("TRAIN","PROMOTE")&&it.optString("target").substringBefore(':')==t}
+        if(running!=null||sourceTier !in 1 until target||limit<=0){showFocusedTraining(p);return}
+        val art=when(t){"INFANTRY"->R.drawable.btt_art_infantry;"CAVALRY"->R.drawable.btt_art_cavalry;else->R.drawable.btt_art_archery}
+        val reopen={showFocusedPromotion(p,sourceTier)}
+        originalWindow(R.layout.dialog_city_building_focus){d->
+            focusHeader(d,p.key,tr("ترقية القوات","Troop promotion"),tr("مستوى","Level")+" "+s.state.getJSONObject("buildings").getInt(p.key),{showFocusedTraining(p)})
+            originalText(d,R.id.cityFocusSection,tr("ترقية الجنود الموجودين","Promote existing troops"))
+            val body=d.findViewById<LinearLayout>(R.id.cityFocusBody)!!
+            focusLine(body,art,troopName(t),"T$sourceTier → T$target")
+            focusLine(body,art,tr("المتاح للترقية","Available for promotion"),councilNumber(limit.toLong()))
+            var change:()->Unit={}
+            val amount=originalQuantity(body,{limit}){change()}
+            val confirm=originalText(d,R.id.cityFocusConfirm,tr("ترقية القوات","Promote"))
+            val clock=originalText(d,R.id.cityFocusTime,"")
+            val cost=storeLabel("",13f,true);body.addView(cost)
+            change=originalQuote(d,confirm,body,{
+                val n=amount.text.toString().toIntOrNull()
+                if(n!=null&&n in 1..limit)action("PROMOTE","troop" to t,"tier" to sourceTier,"toTier" to target,"amount" to n) else null
+            },{q->
+                cost.text=q?.optJSONObject("balanceDelta")?.let{v->listOf("wheat","iron","gold").joinToString(" • "){r->resourceName(r)+" "+councilNumber(-v.optLong(r))}}?:tr("بانتظار التكلفة المعتمدة","Awaiting confirmed cost")
+                clock.text=q?.optJSONObject("job")?.let{timer(it.getLong("endsAtMs")-it.getLong("startsAtMs"))}?:""
+            },reopen,showBalances=true)
+        }
+    }
+    private val rankSheet by lazy {
+        requireNotNull(android.graphics.BitmapFactory.decodeResource(resources,R.drawable.city_troop_ranks))
+    }
+    private fun rankPortrait(type:String,index:Int):android.graphics.Bitmap{
+        val sheet=rankSheet
+        val row=when(type){"INFANTRY"->0;"CAVALRY"->2;else->4}+index/5
+        val cell=sheet.width/5
+        return android.graphics.Bitmap.createBitmap(sheet,index%5*cell+2,row*cell+2,cell-4,cell-4)
+    }
+    private fun showFocusedTraining(p:Plot,preferred:Int=-1,quantity:Int=1) {
+        val s=snapshot?:return
+        val t=when(p.key){"BARRACKS_1"->"INFANTRY";"ARCHERY_RANGE"->"ARCHER";else->"CAVALRY"}
+        val row=s.derived.optJSONObject("modernization")?.let{councilArray(it,"rows")}?.firstOrNull{it.optString("troop")==t}?:return
+        val limit=minOf(row.optJSONObject("training")?.optInt("limit")?:0,s.derived.getJSONObject("camp").optLong("free").coerceIn(0,10000).toInt())
+        val tiers=s.derived.getJSONObject("troopCatalog").getJSONArray(t)
+        val unlocked=(0 until tiers.length()).filter{tiers.getJSONObject(it).optBoolean("unlocked")}
+        val troops=s.state.getJSONObject("troops")
+        val ready=troops.keys().asSequence().filter{it.startsWith("$t:")}.sumOf{troops.getJSONObject(it).optLong("available")}
+        val running=jobs().firstOrNull{it.optString("kind") in setOf("TRAIN","PROMOTE")&&it.optString("target").substringBefore(':')==t}
+        val art=when(t){"INFANTRY"->R.drawable.btt_art_infantry;"CAVALRY"->R.drawable.btt_art_cavalry;else->R.drawable.btt_art_archery}
+        val reopen={showFocusedTraining(p)}
+        originalWindow(R.layout.dialog_city_building_focus){d->
+            focusHeader(d,p.key,tr("تدريب القوات","Troop training"),tr("مستوى","Level")+" "+s.state.getJSONObject("buildings").getInt(p.key),showBuilding=false)
+            originalText(d,R.id.cityFocusSection,tr("اختيار درجة القوات","Choose troop tier"))
+            val body=d.findViewById<LinearLayout>(R.id.cityFocusBody)!!
+            val confirm=originalText(d,R.id.cityFocusConfirm,tr("تدريب","Train"))
+            val clock=originalText(d,R.id.cityFocusTime,"")
+            focusLine(body,art,tr("القوات الجاهزة","Ready troops"),councilNumber(ready))
+            focusLine(body,R.drawable.btt_art_camp,tr("سعة التدريب المتاحة","Available batch capacity"),councilNumber(limit.toLong()))
+            var selected=preferred.takeIf{it in unlocked}?:unlocked.lastOrNull()?:-1
+            var change:()->Unit={}
+            val header=d.findViewById<FrameLayout>(R.id.cityFocusArt)!!
+            val portraits=List(minOf(10,tiers.length())){rankPortrait(t,it)}
+            val portrait=ImageView(this).apply{
+                scaleType=ImageView.ScaleType.FIT_CENTER
+                setBackgroundColor(0xB2110A06.toInt())
+            }
+            header.addView(portrait,0,FrameLayout.LayoutParams(-1,-1).apply{topMargin=dp(48)})
+            val rail=android.widget.HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false}
+            val cards=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+            rail.addView(cards)
+            body.addView(rail,0,LinearLayout.LayoutParams(-1,dp(84)))
+            val stats=storeLabel("",13f,true)
+            body.addView(stats,1)
+            fun update(){
+                for(i in portraits.indices)cards.getChildAt(i).background=royalTileBackground(i==selected)
+                if(selected in portraits.indices){
+                    portrait.setImageBitmap(portraits[selected])
+                    val unit=tiers.getJSONObject(selected)
+                    portrait.contentDescription=troopName(t)+" "+(selected+1)
+                    stats.text=listOf(tr("هجوم","ATK") to "attack",tr("دفاع","DEF") to "defense",
+                        tr("حياة","HP") to "health",tr("سرعة","Speed") to "speed").joinToString("  •  "){(name,k)->name+" "+unit.optInt(k)}
+                }else stats.text=tr("لا توجد درجة مفتوحة","No unlocked tier")
+            }
+            for(i in portraits.indices){
+                val tier=tiers.getJSONObject(i)
+                val tile=LinearLayout(this).apply{
+                    orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;isFocusable=true
+                    contentDescription=if(i in unlocked)tr("الدرجة","Tier")+" "+(i+1) else tierRequirement(tier)
+                }
+                val thumb=ImageView(this).apply{setImageBitmap(portraits[i]);alpha=if(i in unlocked)1f else .48f}
+                tile.addView(thumb,LinearLayout.LayoutParams(dp(52),dp(52)))
+                tile.addView(storeLabel(if(i in unlocked)(i+1).toString() else tr("مقفل","Locked"),11f,true))
+                tile.safeClick{
+                    if(i !in unlocked)stats.text=tierRequirement(tier)
+                    else if(running==null){selected=i;update();change()}
+                }
+                cards.addView(tile,LinearLayout.LayoutParams(dp(64),-1).apply{setMargins(dp(2),0,dp(2),0)})
+            }
+            update()
+            rail.post{if(selected in portraits.indices){
+                val chosen=cards.getChildAt(selected)
+                rail.scrollTo((chosen.left+chosen.right-rail.width)/2,0)
+            }}
+            val seek=android.widget.SeekBar(this).apply{max=(limit-1).coerceAtLeast(0);isEnabled=running==null&&limit>0;contentDescription=tr("عدد الجنود","Troop quantity")}
+            body.addView(seek,LinearLayout.LayoutParams(-1,dp(36)))
+            val terms=row.getJSONObject("training")
+            val wallet=s.state.getJSONObject("resources")
+            fun affordable():Int{
+                val price=TrainingEstimate.forDisplay(t,selected+1,1,row.optInt("targetTier"),terms)?:return 0
+                var cap=limit.toLong()
+                for((k,v) in price.cost)if(v>0L)cap=minOf(cap,wallet.optLong(k)/v)
+                return cap.toInt()
+            }
+            val amount=originalQuantity(body,{affordable().coerceAtLeast(1)}){change()}
+            seek.setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener{
+                override fun onStartTrackingTouch(s:android.widget.SeekBar){}
+                override fun onStopTrackingTouch(s:android.widget.SeekBar){}
+                override fun onProgressChanged(s:android.widget.SeekBar,progress:Int,fromUser:Boolean){if(fromUser&&!busy)amount.setText((progress+1).toString())}
+            })
+            amount.addTextChangedListener(object:TextWatcher{
+                override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){seek.progress=((s?.toString()?.toIntOrNull()?:1)-1).coerceIn(0,seek.max)}
+                override fun afterTextChanged(s:Editable?){}
+            })
+            val cost=storeLabel("",13f,true)
+            body.addView(cost,2)
+            if(running==null){
+                body.removeView(seek)
+                body.addView(seek,3,LinearLayout.LayoutParams(-1,dp(44)))
+                val quantityBar=amount.parent as View
+                body.removeView(quantityBar)
+                body.addView(quantityBar,4)
+            }
+            if(running!=null){amount.isEnabled=false;originalQueue(d,body,confirm,clock,running,reopen)}
+            else if(limit<=0||unlocked.isEmpty()){amount.isEnabled=false;confirm.isEnabled=false;cost.text=tr("لا توجد سعة تدريب متاحة","No training capacity available")}
+            else {
+                fun request():JSONObject?{
+                    val n=amount.text.toString().toIntOrNull()?:return null
+                    if(n !in 1..limit || selected !in unlocked)return null
+                    return action("TRAIN","troop" to t,"tier" to selected+1,"amount" to n)
+                }
+                change={
+                    val cmd=request()
+                    val price=cmd?.let{TrainingEstimate.forDisplay(t,selected+1,it.getInt("amount"),row.optInt("targetTier"),terms)}
+                    confirm.isEnabled=price!=null && price.cost.all{(k,v)->wallet.optLong(k)>=v}
+                    cost.text=price?.cost?.filterValues{it>0L}?.map{(k,v)->resourceName(k)+" "+councilNumber(v)+if(wallet.optLong(k)<v)" ✗" else ""}?.joinToString("  •  ")
+                        ?:tr("تحقق من العدد وبيانات التدريب","Check quantity and training data")
+                    clock.text=price?.let{timer(it.time)+"   •   "+tr("الحد المتاح","Available")+" "+affordable()}?:""
+                }
+                confirm.safeClick{
+                    request()?.let{cmd->sendCity(cmd,s.revision,d){showFocusedTraining(p,selected,cmd.getInt("amount"))}}
+                }
+                amount.setText(quantity.coerceIn(1,limit).toString())
+                change()
+            }
+            val highest=row.optInt("targetTier")
+            if(running==null)for(stack in councilArray(row,"available")){
+                val tier=stack.optInt("tier");val count=minOf(stack.optInt("count"),row.optInt("limit"))
+                if(count>0&&tier in 1 until highest)originalButton(body,tr("ترقية","Promote")+" T$tier → T$highest • "+councilNumber(count.toLong())){
+                    showFocusedPromotion(p,tier)
+                }
+            }
+            originalButton(body,tr("تطوير الثكنة","Upgrade barracks")){showCityBuildingFocus(p.key,false,reopen)}
+            originalButton(body,tr("المعسكر","Camp")){showOriginalCamp()}
+            if(cityRoute!=null)originalButton(body,tr("إدارة التدريب والترقية والعلاج","Personnel operations")){openShared(PreviewCityRoute.Section.PERSONNEL)}
+        }
+    }
+    private fun showFocusedHospital(){
+        val s=snapshot?:return
+        val hospital=s.derived.optJSONObject("hospital")?:return
+        val troops=s.state.getJSONObject("troops")
+        val limit=minOf(hospital.optInt("limit").coerceIn(0,10000),hospital.optLong("capacity").coerceIn(0,10000).toInt())
+        val options=troops.keys().asSequence().sorted().mapNotNull{k->
+            val n=troops.getJSONObject(k).optInt("wounded");val tier=k.substringAfter(':').toIntOrNull()?:return@mapNotNull null
+            if(n>0&&limit>0)LiveCommandChoice(troopName(k.substringBefore(':'))+" T$tier • $n",action("HEAL","troop" to k.substringBefore(':'),"tier" to tier),minOf(n,limit)) else null
+        }.toMutableList()
+        for(q in councilArray(hospital,"options"))if(q.optBoolean("eligible")&&q.optInt("max")>0){
+            val priority=q.optString("priority")
+            val name=when(priority){"FAST"->tr("الأسرع علاجاً","Fastest");"ELITE"->tr("الأعلى قوة","Elite");else->tr("علاج متوازن","Balanced")}
+            options.add(LiveCommandChoice(name,action("HEAL_GROUP","priority" to priority),q.optInt("max")))
+        }
+        val active=hospital.optJSONObject("active")
+        val reopen={showFocusedHospital()}
+        originalWindow(R.layout.dialog_city_building_focus){d->
+            focusHeader(d,"HOSPITAL",tr("علاج القوات","Troop treatment"),tr("مستوى","Level")+" "+s.state.getJSONObject("buildings").getInt("HOSPITAL"))
+            originalText(d,R.id.cityFocusSection,tr("الجرحى والعلاج","Wounds & treatment"))
+            val body=d.findViewById<LinearLayout>(R.id.cityFocusBody)!!
+            val confirm=originalText(d,R.id.cityFocusConfirm,tr("علاج","Heal"))
+            val clock=originalText(d,R.id.cityFocusTime,"")
+            focusLine(body,R.drawable.btt_art_hospital,tr("السعة","Capacity"),councilNumber(hospital.optLong("capacity")))
+            focusLine(body,R.drawable.btt_art_hospital,tr("قيد العلاج","Healing"),councilNumber(hospital.optLong("healing")))
+            focusLine(body,R.drawable.btt_art_hospital,tr("الانتظار","Overflow"),councilNumber(hospital.optLong("overflow")))
+            for((type,art) in listOf("INFANTRY" to R.drawable.btt_art_infantry,"CAVALRY" to R.drawable.btt_art_cavalry,"ARCHER" to R.drawable.btt_art_archery)){
+                val wounded=troops.keys().asSequence().filter{it.startsWith("$type:")}.sumOf{troops.getJSONObject(it).optLong("wounded")}
+                focusLine(body,art,troopName(type),councilNumber(wounded))
+            }
+            var selected=0;var change:()->Unit={}
+            if(active!=null)originalQueue(d,body,confirm,clock,active,reopen)
+            else if(options.isEmpty()){confirm.isEnabled=false;body.addView(storeLabel(tr("لا توجد وحدات مصابة مسجلة","No wounded units recorded")))}
+            else{
+                val selection=Spinner(this).apply{adapter=ArrayAdapter(this@OfflineStrategyActivity,android.R.layout.simple_spinner_dropdown_item,options.map{it.label});contentDescription=tr("نوع العلاج","Treatment type")}
+                body.addView(selection,LinearLayout.LayoutParams(-1,dp(50)))
+                val quantity=originalQuantity(body,{options.getOrNull(selected)?.max?:0}){change()}
+                selection.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+                    override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){selected=position;change()}
+                    override fun onNothingSelected(parent:AdapterView<*>?){}
+                }
+                val cost=storeLabel("",13f,true);body.addView(cost)
+                change=originalQuote(d,confirm,body,{
+                    val option=options.getOrNull(selected);val n=quantity.text.toString().toIntOrNull()
+                    if(option!=null&&n!=null&&n in 1..option.max)JSONObject(option.action.toString()).put("amount",n) else null
+                },{q->
+                    cost.text=q?.optJSONObject("balanceDelta")?.let{v->listOf("wheat","iron","gold").joinToString(" • "){r->resourceName(r)+" "+councilNumber(-v.optLong(r))}}?:tr("بانتظار التكلفة المعتمدة","Awaiting confirmed cost")
+                    clock.text=q?.optJSONObject("job")?.let{timer(it.getLong("endsAtMs")-it.getLong("startsAtMs"))}?:""
+                },reopen)
+            }
+            originalButton(body,tr("تطوير دار الشفاء","Upgrade hospital")){showCityBuildingFocus("HOSPITAL",false,reopen)}
+            if(cityRoute!=null)originalButton(body,tr("إدارة التدريب والعلاج","Personnel operations")){openShared(PreviewCityRoute.Section.PERSONNEL)}
+        }
+    }
+    private fun openPlot(p: Plot, legacyMenu: Boolean = false) {
+        if (!canSelectBuilding) return
+        if(BuildConfig.BTT_LIVE_SERVER){
+            if(legacyMenu)showCityBuildingFocus(p.key,true) else showCityBuildingActions(p.key,p.slot)
             return
         }
         val s = requireNotNull(snapshot).state

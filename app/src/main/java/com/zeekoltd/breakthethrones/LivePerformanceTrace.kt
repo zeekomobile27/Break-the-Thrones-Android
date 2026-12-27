@@ -10,7 +10,9 @@ internal object LivePerformanceTrace {
         if (!label.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,70}")) || ms < 0 || bytes < 0) return
         if (label !in samples && samples.size >= MAX_SERIES) samples.remove(samples.keys.first())
         val row = samples.getOrPut(label) { ArrayDeque() }
-        if (row.size >= LIMIT) row.removeFirst()
+        val capacity = if (label.startsWith("city_") || label.startsWith("queue_") ||
+            label.startsWith("gameAction") || label=="auth_token") 256 else LIMIT
+        if (row.size >= capacity) row.removeFirst()
         row.addLast(Sample(ms,bytes,ok))
     }
     internal fun percentile(values: List<Long>, percent: Int): Long {
