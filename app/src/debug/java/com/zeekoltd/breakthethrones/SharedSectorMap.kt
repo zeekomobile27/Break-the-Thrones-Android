@@ -3,6 +3,8 @@ package com.zeekoltd.breakthethrones
 import android.content.Context
 import android.os.SystemClock
 import org.json.JSONObject
+import org.json.JSONArray
+import java.io.IOException
 
 /** Exact, paged server coordinates. Never use preview atlas offsets or invent an unloaded castle. */
 internal data class SectorRequest(val cx: Int, val cy: Int, val after: String? = null)
@@ -237,5 +239,135 @@ internal class SharedSectorSnapshot(val json: JSONObject, private val receivedAt
                 onGroundClick(onGround)
                 setTerritory(visualTerritory(),visualWildlife())
             }
+    }
+}
+
+
+/** Render-only projection. No revision, quote, inventory or balance here can be used as an action. */
+internal data class WorldDisplayPage(
+    val key:WorldSectorKey,val bounds:WorldBounds,val sites:List<WorldMapSite>,
+    val territory:List<TerritoryMark>,val wildlife:List<WildlifeMark>,val more:Boolean
+) {
+    fun visualSites()=sites
+    fun visualTerritory()=territory
+    fun visualWildlife()=wildlife
+}
+internal fun SharedSectorSnapshot.displayPage()=WorldDisplayPage(
+    WorldSectorKey(request.cx,request.cy),bounds,visualSites(),visualTerritory(),visualWildlife(),!json.isNull("nextCursor")
+)
+internal fun SharedSectorSnapshot.displayScope()=WorldDisplayScope(json.getString("realm"),home,revision)
+
+internal sealed interface WorldDisplayResult {
+    data class Pages(val pages:List<WorldDisplayPage>,val balance:Map<String,Long>,
+                     val traffic:Map<WorldSectorKey,ObservedTrafficSnapshot> = emptyMap()):WorldDisplayResult
+    data class Traffic(val key:WorldSectorKey,val sightings:ObservedTrafficSnapshot):WorldDisplayResult
+    data object Reconcile:WorldDisplayResult
+}
+
+/** Dedicated single-thread read lane; only these two read-only methods and the legacy
+ * read fallback can be called. It never accesses the mutation gateway or its journal. */
+internal class WorldDisplayReader(private val context:Context) {
+    private var compactUnavailable=false // Only the private read executor accesses this.
+    private fun transport(uid:String):LiveCallableTransport =
+        LiveCallableTransport(context).also{require(it.uid==uid);it.open()}
+
+    fun pages(uid:String,scope:WorldDisplayScope,keys:List<WorldSectorKey>):WorldDisplayResult {
+        require(keys.size in 1..3 && keys.distinct()==keys)
+        val transport=transport(uid)
+        if(!compactUnavailable){
+            try{
+                val query=JSONArray()
+                keys.forEach{query.put(JSONObject().put("cx",it.cx).put("cy",it.cy))}
+                val raw=transport.call("getViewportSectors",JSONObject().put("sectors",query))
+                val actual=parseScope(raw)
+                if(actual!=scope)return WorldDisplayResult.Reconcile
+                require(raw.getLong("serverTimeMs")>0)
+                val rows=raw.getJSONArray("sectors");require(rows.length()==keys.size)
+                val pages=(0 until rows.length()).map{parsePage(rows.getJSONObject(it),actual.home)}
+                require(acceptWorldDisplay(scope,actual,keys,pages.map{it.key}))
+                return WorldDisplayResult.Pages(pages,parseBalance(raw.getJSONObject("balance")))
+            }catch(e:Exception){
+                if(e is StrategyApiError && e.message=="SYNC_REQUIRED")return WorldDisplayResult.Reconcile
+                // An older deployed server remains usable; never bypass denial or a malformed response.
+                if(e is StrategyApiError && e.status=="NOT_FOUND" || e is IOException && e.message=="LIVE_HTTP_404")
+                    compactUnavailable=true
+                else throw e
+            }
+        }
+        // At most one legacy sector per request; the remaining sectors are retried by the scheduler.
+        val key=keys.first()
+        val page=try{SharedSectorSnapshot(transport.call("getSector",JSONObject().put("cx",key.cx).put("cy",key.cy).put("after",JSONObject.NULL)))}
+        catch(e:StrategyApiError){if(e.message=="SYNC_REQUIRED")return WorldDisplayResult.Reconcile else throw e}
+        if(page.displayScope()!=scope)return WorldDisplayResult.Reconcile
+        require(page.request.cx==key.cx&&page.request.cy==key.cy)
+        return WorldDisplayResult.Pages(listOf(page.displayPage()),parseBalance(page.json.getJSONObject("balance")),
+            page.traffic?.let{mapOf(key to it)} ?: emptyMap())
+    }
+    fun traffic(uid:String,scope:WorldDisplayScope,page:WorldDisplayPage):WorldDisplayResult {
+        val key=page.key
+        val raw=try{transport(uid).call("getSectorTraffic",JSONObject().put("cx",key.cx).put("cy",key.cy))}
+        catch(e:StrategyApiError){if(e.message=="SYNC_REQUIRED")return WorldDisplayResult.Reconcile else throw e}
+        require(raw.getInt("cx")==key.cx&&raw.getInt("cy")==key.cy)
+        if(raw.getString("realm")!=scope.realm||raw.getLong("playerRevision")!=scope.revision)return WorldDisplayResult.Reconcile
+        return WorldDisplayResult.Traffic(key,ObservedTrafficSnapshot(raw,page.bounds))
+    }
+    private fun integer(o:JSONObject,key:String,min:Int,max:Int):Int{
+        val n=o.get(key);require(n is Number)
+        val v=n.toInt();require(v in min..max&&n.toDouble()==v.toDouble());return v
+    }
+    private fun parseScope(raw:JSONObject):WorldDisplayScope{
+        val home=raw.getJSONObject("home");require(home.length()==2)
+        return WorldDisplayScope(raw.getString("realm"),WorldPoint(integer(home,"x",0,999).toFloat(),
+            integer(home,"y",0,999).toFloat()),raw.getLong("playerRevision"))
+    }
+    private fun parseBalance(b:JSONObject):Map<String,Long> {
+        require(b.length()==3)
+        return listOf("wheat","iron","gold").associateWith{k->
+            val value=b.get(k);require(value is Number)
+            val v=value.toLong();require(v>=0L&&v.toDouble()==value.toDouble());v
+        }
+    }
+    private fun parsePage(raw:JSONObject,home:WorldPoint):WorldDisplayPage{
+        require(raw.length()==8)
+        val cx=integer(raw,"cx",0,31);val cy=integer(raw,"cy",0,31)
+        val minX=cx*32;val minY=cy*32;val maxX=minOf(999,minX+31);val maxY=minOf(999,minY+31)
+        val b=raw.getJSONObject("bounds");require(b.length()==4&&b.getInt("minX")==minX&&b.getInt("minY")==minY&&b.getInt("maxX")==maxX&&b.getInt("maxY")==maxY)
+        val bounds=WorldBounds(minX.toFloat(),maxX.toFloat(),minY.toFloat(),maxY.toFloat())
+        val occupied=mutableSetOf<Pair<Int,Int>>()
+        fun point(o:JSONObject):Pair<Int,Int>{
+            val p=integer(o,"x",minX,maxX) to integer(o,"y",minY,maxY)
+            require(occupied.add(p));return p
+        }
+        fun <T> rows(key:String,limit:Int,read:(JSONObject)->T):List<T>{
+            val a=raw.getJSONArray(key);require(a.length()<=limit)
+            return (0 until a.length()).map{read(a.getJSONObject(it))}
+        }
+        val castles=rows("castles",100){r->
+            require(r.length()==4&&r.getString("kind")=="CASTLE")
+            val (x,y)=point(r)
+            val a=if(r.isNull("appearance"))null else r.getJSONObject("appearance").let{
+                require(it.length()==3);WorldCastleAppearance(integer(it,"level",1,30),it.getString("skin"),integer(it,"hazm",0,10))
+            }
+            WorldMapSite("castle:${x}_${y}",x,y,"castle",appearance=a)
+        }.filter{it.x.toFloat()!=home.x||it.y.toFloat()!=home.y}
+        val sites=rows("nodes",3){r->
+            require(r.length()==4);val (x,y)=point(r);val id=r.getString("id");val resource=r.getString("resource")
+            require(id.matches(Regex("${cx}_${cy}_[0-2]"))&&resource in setOf("wheat","iron","gold"))
+            WorldMapSite(id,x,y,resource)
+        }
+        val plots=rows("territory",1024){r->
+            require(r.length()==6);val (x,y)=point(r);val tag=r.getString("tag")
+            require(tag.matches(Regex("[A-Z][A-Z0-9]{2,7}")))
+            TerritoryMark(x,y,tag,integer(r,"flagLevel",0,3),integer(r,"development",0,3),r.getBoolean("contested"))
+        }
+        val creatures=rows("creatures",1){r->
+            require(r.length()==7);val (x,y)=point(r);val level=integer(r,"level",1,3)
+            val type=r.getString("type");require(type==when(level){1->"WOLF";2->"BOAR";else->"BEAR"})
+            val phase=r.getString("phase");require(phase in setOf("AVAILABLE","ENGAGED","RESPAWNING"))
+            val next=if(r.isNull("nextAtMs"))null else r.getLong("nextAtMs").also{require(it>=0L)}
+            val rev=r.getLong("revision");require(rev>=0L)
+            WildlifeMark(x,y,type,level,phase,next,rev)
+        }
+        return WorldDisplayPage(WorldSectorKey(cx,cy),bounds,sites+castles,plots,creatures,raw.getBoolean("more"))
     }
 }

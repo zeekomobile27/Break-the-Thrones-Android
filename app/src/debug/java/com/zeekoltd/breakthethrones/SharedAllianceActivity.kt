@@ -77,15 +77,20 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var viewportMap:WorldSceneView?=null
     private var viewportCaption:TextView?=null
     private var viewportAnchor:SharedSectorSnapshot?=null
-    private val viewportCache=WorldViewportCache<SharedSectorSnapshot>()
+    private val viewportCache=WorldViewportCache<WorldDisplayPage>()
     private val viewportTraffic=WorldViewportCache<ObservedTrafficSnapshot>(16,15_000L)
     private var viewportKeys=emptyList<WorldSectorKey>()
-    private var viewportShown=emptyList<SharedSectorSnapshot>()
+    private var viewportShown=emptyList<WorldDisplayPage>()
     private val viewportReads=WorldViewportReads()
     private val viewportBalanceLabels=mutableMapOf<String,TextView>()
     private var viewportMovedAt=0L
+    private val viewportCameraUpdate=Runnable{updateViewport()}
     private var viewportReading=false
-    private var viewportRefreshKey:WorldSectorKey?=null
+    private val viewportReader=Executors.newSingleThreadExecutor()
+    private val displayReader by lazy { WorldDisplayReader(applicationContext) }
+    private var viewportResyncAt=0L
+    private var viewportGeneration=0L
+    private var viewportBalance=emptyMap<String,Long>()
     // Independent, display-only read lane. Never acquires the command journal.
     private val castleReader=Executors.newSingleThreadExecutor()
     private var castleRealm:String?=null
@@ -218,41 +223,40 @@ class SharedAllianceActivity : AppCompatActivity() {
         viewportAnchor=current
         prepareCastleDirectory(current)
         val key=WorldSectorKey(current.request.cx,current.request.cy);val received=android.os.SystemClock.elapsedRealtime()
-        viewportCache.put(key,current,received);current.traffic?.let{viewportTraffic.put(key,it,received)}
+        viewportCache.put(key,current.displayPage(),received);current.traffic?.let{viewportTraffic.put(key,it,received)}
         viewportMap=map;viewportCaption=caption;viewportKeys=emptyList();viewportShown=emptyList();castleShown=emptyList()
-        viewportReads.reset();viewportRefreshKey=null
+        viewportReads.reset();viewportGeneration++
+        viewportBalance=emptyMap();viewportResyncAt=0L
         viewportMovedAt=android.os.SystemClock.elapsedRealtime()
         map.post{if(viewportMap===map)updateViewport()}
+        main.removeCallbacks(viewportCameraUpdate);main.postDelayed(viewportCameraUpdate,450L)
     }
-    /** Background, display-only sector reads, serialized with all existing gateway operations.
-     * The current realm, home, revision and view identity fence every returned page. */
+    /** Display lane is independent of the command worker. Scope and view generation fence
+     * every reply, so a mutation or migration can never merge stale public data. */
     private fun updateViewport(){
         val map=viewportMap ?: return
         val anchor=viewportAnchor ?: return
-        if(!live||!chamberResumed||tab!=6||!worldExpanded||!map.isAttachedToWindow||world!==anchor||busy||pending)return
+        if(!live||!chamberResumed||tab!=6||!worldExpanded||!map.isAttachedToWindow||world!==anchor)return
         if(hasWindowFocus()||castleDialog?.isShowing==true)updateCastleDirectory(anchor)
         if(!hasWindowFocus())return
         val now=android.os.SystemClock.elapsedRealtime()
         val keys=map.visibleSectorKeys()
         if(keys.isEmpty())return
-        if(keys!=viewportKeys){
-            viewportKeys=keys;viewportMovedAt=now
-        }
+        if(keys!=viewportKeys)viewportKeys=keys
         val pages=viewportCache.lastConfirmed(keys)
         if(pages!=viewportShown||castleSites!=castleShown){
             viewportShown=pages;castleShown=castleSites
             map.updateViewport(mergeKingdomMapSites(pages.flatMap{it.visualSites()},castleSites,anchor.home),pages.flatMap{it.visualTerritory()},pages.flatMap{it.visualWildlife()})
             // Traffic is anonymous and has a server-issued short expiry. Never extend it.
             applyViewportTraffic(map,keys)
-            pages.maxByOrNull{it.json.getLong("serverTimeMs")}?.json?.getJSONObject("balance")?.let{balance->
-                viewportBalanceLabels.forEach{(key,label)->label.text=balance.getLong(key).toString()}
-            }
+            viewportBalanceLabels.forEach{(key,label)->viewportBalance[key]?.let{label.text=it.toString()}}
         }
         val pose=map.cameraPose()
         val coords=coordinateText(pose.x.toInt(),pose.y.toInt())
-        val incomplete=pages.size<keys.size || map.viewportCoverageLimited() || pages.any{!it.json.isNull("nextCursor")}
+        val incomplete=pages.size<keys.size || map.viewportCoverageLimited() || pages.any{it.more}
         val expired=keys.any{viewportCache.age(it,now)?.let{age->age>=90_000L}==true}
         val note=when {
+            now<viewportResyncAt->t(" • مزامنة المملكة…"," • Synchronizing kingdom…")
             viewportReads.degraded(keys)->t(" • استعادة الاتصال…"," • Reconnecting…")
             viewportReading->t(" • تحميل…"," • Loading…")
             map.viewportCoverageLimited()->t(" • قرّب لرؤية التفاصيل"," • Zoom in for details")
@@ -261,74 +265,110 @@ class SharedAllianceActivity : AppCompatActivity() {
             else->""
         }
         viewportCaption?.text=coords+note
-        if(viewportReading||(now-viewportMovedAt<450L&&map.trackingSlot()==null))return
-        // A manual refresh targets the actual camera sector, not the original home page.
-        val manualKey=viewportRefreshKey?.takeIf{it in keys && viewportReads.canStart(now) && viewportReads.allowed(it,now)}
-        if(viewportRefreshKey?.let{it !in keys}==true)viewportRefreshKey=null
-        val fullKey=viewportReads.next(keys,now){viewportCache.age(it,now)}
-        // A lightweight sighting read between full pages keeps the central activity moving,
-        // sharing the exact same network budget. Short-lived contacts never get extrapolated.
+        // Display cached sectors even while an operation is pending. Network reads start
+        // only while idle; a read already in flight cannot delay or overwrite a command.
+        if(busy||pending||viewportReading||now<viewportResyncAt||(now-viewportMovedAt<450L&&map.trackingSlot()==null))return
+        val fullKeys=viewportReads.batch(keys,now){viewportCache.age(it,now)}
+        val fullKey=fullKeys.firstOrNull()
         val lightKey=if(viewportReads.canStart(now))keys.firstOrNull()?.takeIf{
-            it!=fullKey &&
-            viewportCache.age(it,now)!=null && viewportReads.allowed(it,now) &&
+            it!=fullKey && viewportCache.get(it,now)!=null && viewportReads.allowed(it,now) &&
                 (viewportTraffic.age(it,now)?:Long.MAX_VALUE)>=12_000L
         } else null
-        // Newly visible castle pages must win over a recurring traffic poll.
-        val key=manualKey ?: prioritizeWorldRead(fullKey,lightKey){viewportCache.age(it,now)==null} ?: return
-        val trafficOnly=manualKey==null&&key==lightKey
-        if(key==manualKey)viewportRefreshKey=null
+        val key=prioritizeWorldRead(fullKey,lightKey){viewportCache.age(it,now)==null} ?: return
+        val trafficOnly=key==lightKey
+        val trafficPage=if(trafficOnly)viewportCache.get(key,now) ?: return else null
+        val requested=if(trafficOnly)listOf(key) else fullKeys
+        val expected=anchor.displayScope()
+        val uid=runCatching{LiveSession.auth(applicationContext).currentUser?.uid}.getOrNull() ?: return
+        val generation=viewportGeneration
+        val enqueued=android.os.SystemClock.elapsedRealtime()
         viewportReading=true;viewportReads.start(now)
-        val request=fetch().copy(sector=SectorRequest(key.cx,key.cy),sectorRealm=anchor.json.getString("realm"))
-        if(trafficOnly){
-            val page=viewportCache.get(key,now)
-            if(page==null){viewportReading=false;return}
-            worker.execute{
-                val traffic=runCatching{val g=connection();check(!g.hasPending());page.updatedTraffic(g.sectorTraffic(key.cx,key.cy))}
-                main.post{
-                    viewportReading=false
-                    if(!live||viewportMap!==map||world!==anchor||!chamberResumed||!map.isAttachedToWindow||busy||pending||!hasWindowFocus())return@post
-                    viewportReads.finish(key,android.os.SystemClock.elapsedRealtime(),traffic.isSuccess)
-                    traffic.onSuccess{v->viewportTraffic.put(key,v,android.os.SystemClock.elapsedRealtime());applyViewportTraffic(map,viewportKeys)}.onFailure{viewportCache.expire(key,android.os.SystemClock.elapsedRealtime());applyViewportTraffic(map,viewportKeys)}
-                }
+        viewportReader.execute{
+            val began=android.os.SystemClock.elapsedRealtime()
+            LivePerformanceTrace.record("world_display_queue",began-enqueued)
+            val result=runCatching{
+                if(trafficPage!=null)displayReader.traffic(uid,expected,trafficPage)
+                else displayReader.pages(uid,expected,requested)
             }
-            return
-        }
-        worker.execute {
-            val result=runCatching {
-                val g=connection()
-                check(!g.hasPending())
-                val page=try { SharedSectorSnapshot(g.sector(key.cx,key.cy)) }
-                    catch(e:StrategyApiError){if(e.message!="SYNC_REQUIRED")throw e else null}
-                if(page!=null && page.request.cx==key.cx&&page.request.cy==key.cy&&page.revision==anchor.revision&&
-                    page.home==anchor.home&&page.json.getString("realm")==anchor.json.getString("realm")){
-                    page to null
-                }else{
-                    // A private revision or home changed, or the server requires settlement.
-                    // Do not combine an old private snapshot with a new realm or revision.
-                    val full=capture(g,request)
-                    requireNotNull(full.sector) to full
-                }
-            }
-            main.post {
+            LivePerformanceTrace.record(if(trafficOnly)"world_display_traffic" else "world_display_batch",
+                android.os.SystemClock.elapsedRealtime()-began,ok=result.isSuccess)
+            main.post{
                 viewportReading=false
-                if(!live||viewportMap!==map||world!==anchor||!chamberResumed||!map.isAttachedToWindow||busy||pending||!hasWindowFocus())return@post
-                viewportReads.finish(key,android.os.SystemClock.elapsedRealtime(),result.isSuccess)
-                result.onSuccess{(page,full)->
-                    if(full==null){
-                        val received=android.os.SystemClock.elapsedRealtime()
-                        viewportCache.put(key,page,received);page.traffic?.let{viewportTraffic.put(key,it,received)}
-                        updateViewport()
-                    }else{
-                        // Preserve camera while accepting the new authoritative state. A migration
-                        // deliberately clears the old camera/sector and starts in the new kingdom.
-                        val camera=map.cameraPose();val tracked=map.trackingSlot()
-                        val sameHome=page.home==anchor.home&&page.json.getString("realm")==anchor.json.getString("realm")
-                        accept(full);sectorPages.clear();sectorChoice=page.request
-                        worldPose=if(sameHome)camera else WorldCameraPose(page.home.x,page.home.y,2.2f)
-                        render()
-                        if(sameHome&&tracked!=null)viewportMap?.trackMarch(tracked)
+                if(!live||viewportGeneration!=generation||viewportMap!==map||world!==anchor||!chamberResumed||
+                    !map.isAttachedToWindow||busy||pending||!hasWindowFocus()||
+                    runCatching{LiveSession.auth(applicationContext).currentUser?.uid}.getOrNull()!=uid)return@post
+                val received=android.os.SystemClock.elapsedRealtime()
+                result.onSuccess{value->
+                    when(value){
+                        is WorldDisplayResult.Pages -> {
+                            // The legacy server fallback can return one page from a three-page request.
+                            value.pages.forEach{page->
+                                viewportReads.finish(page.key,received,true)
+                                viewportCache.put(page.key,page,received)
+                            }
+                            value.traffic.forEach{(k,v)->viewportTraffic.put(k,v,received)}
+                            viewportBalance=value.balance
+                            viewportBalanceLabels.forEach{(k,label)->value.balance[k]?.let{label.text=it.toString()}}
+                            updateViewport()
+                        }
+                        is WorldDisplayResult.Traffic -> {
+                            viewportReads.finish(value.key,received,true)
+                            viewportTraffic.put(value.key,value.sightings,received)
+                            applyViewportTraffic(map,viewportKeys)
+                        }
+                        WorldDisplayResult.Reconcile -> reconcileWorldDisplay(map,anchor,received)
                     }
+                    LivePerformanceTrace.record("world_display_apply",android.os.SystemClock.elapsedRealtime()-received)
+                }.onFailure{
+                    requested.forEach{viewportReads.finish(it,received,false)}
+                    // A failed traffic request must not erase or refresh static castle/land pages.
+                    if(trafficOnly)applyViewportTraffic(map,viewportKeys)
                 }
+            }
+        }
+    }
+    /** Revision changes are handled on the existing authoritative command lane. They do not
+     * consume an operation receipt or trust private values from a public display response. */
+    private fun reconcileWorldDisplay(map:WorldSceneView,anchor:SharedSectorSnapshot,now:Long){
+        if(busy||pending||!live||world!==anchor||viewportMap!==map||now<viewportResyncAt)return
+        viewportResyncAt=now+15_000L
+        val pose=map.cameraPose()
+        val key=WorldSectorKey((pose.x+.5f).toInt().coerceIn(0,999)/32,(pose.y+.5f).toInt().coerceIn(0,999)/32)
+        val request=fetch().copy(sector=SectorRequest(key.cx,key.cy),sectorRealm=anchor.json.getString("realm"))
+        busy=true;status=t("مزامنة المملكة…","Synchronizing kingdom…")
+        OperationReminderManager.pauseSchedule(this,reminderSession)
+        showLiveMapLoading()
+        val enqueued=android.os.SystemClock.elapsedRealtime()
+        worker.execute{
+            LivePerformanceTrace.record("world_command_queue",android.os.SystemClock.elapsedRealtime()-enqueued)
+            val result=runCatching{
+                val g=connection();check(!g.hasPending())
+                capture(g,request).also{requireNotNull(it.sector)}
+            }
+            val unresolved=runCatching{gateway?.hasPending()==true}.getOrDefault(false)
+            main.post{
+                if(!live)return@post
+                busy=false;pending=unresolved;status="";hideLiveMapLoading()
+                if(unresolved){render();return@post}
+                if(world!==anchor||viewportMap!==map||!chamberResumed||tab!=6)return@post
+                result.onSuccess{full->
+                    val page=requireNotNull(full.sector)
+                    // Capture camera at completion, not before a slow response. Never carry it
+                    // into a different home/realm after a confirmed migration.
+                    val camera=map.cameraPose();val tracked=map.trackingSlot()
+                    val sameHome=page.home==anchor.home&&page.json.getString("realm")==anchor.json.getString("realm")
+                    accept(full);sectorPages.clear();sectorChoice=page.request
+                    worldPose=if(sameHome)camera else WorldCameraPose(page.home.x,page.home.y,2.2f)
+                    render()
+                    if(sameHome&&tracked!=null)viewportMap?.trackMarch(tracked)
+                }.onFailure{
+                    // Preserve last confirmed imagery. Subsequent targeting still obtains a
+                    // fresh revision-checked tile. Retry reconciliation, not a mutation.
+                    val at=android.os.SystemClock.elapsedRealtime()
+                    viewportResyncAt=at+15_000L
+                    viewportReads.finish(key,at,false)
+                }
+                reconcileReminder()
             }
         }
     }
@@ -621,13 +661,13 @@ class SharedAllianceActivity : AppCompatActivity() {
         OperationReminderManager.dismissNotice(this)
         main.removeCallbacks(tick); main.post(tick)
     }
-    override fun onPause() { chamberResumed=false; stopTrafficTracking?.invoke(); main.removeCallbacks(tick); reconcileReminder(); super.onPause() }
+    override fun onPause() { chamberResumed=false; stopTrafficTracking?.invoke(); main.removeCallbacks(tick);main.removeCallbacks(viewportCameraUpdate); reconcileReminder(); super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) EdgeToEdgeImmersive.apply(this) }
     override fun onDestroy() {
         stopTrafficTracking?.invoke();stopTrafficTracking=null
         main.removeCallbacksAndMessages(null)
         worker.execute { gateway?.close(); gateway = null }
-        worker.shutdown();castleReader.shutdownNow()
+        worker.shutdown();castleReader.shutdownNow();viewportReader.shutdownNow()
         super.onDestroy()
     }
     private fun connection(): ChamberStrategyGateway {
@@ -823,7 +863,10 @@ class SharedAllianceActivity : AppCompatActivity() {
         OperationReminderManager.pauseSchedule(this, reminderSession)
         busy = true; status = loading
         if(!showLiveMapLoading())render()
+        val enqueued=android.os.SystemClock.elapsedRealtime()
+        val worldCommand=BuildConfig.BTT_LIVE_SERVER&&tab==6
         worker.execute {
+            if(worldCommand)LivePerformanceTrace.record("world_command_queue",android.os.SystemClock.elapsedRealtime()-enqueued)
             try {
                 val g = connection()
                 val result = call(g)
@@ -4862,7 +4905,16 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         map.setLandSelection(worldLandSelection)
         val startPose=worldPose ?: if(BuildConfig.BTT_LIVE_SERVER && current.home.x in current.bounds.minX..current.bounds.maxX && current.home.y in current.bounds.minY..current.bounds.maxY)WorldCameraPose(current.home.x,current.home.y,2.2f) else null
-        map.restoreCamera(startPose,null){pose,_->worldPose=pose;viewportMovedAt=android.os.SystemClock.elapsedRealtime()}
+        map.restoreCamera(startPose,null){pose,_->
+            worldPose=pose
+            viewportMovedAt=android.os.SystemClock.elapsedRealtime()
+            if(BuildConfig.BTT_LIVE_SERVER){
+                // Re-evaluate once after the gesture settles rather than waiting for the
+                // next one-second timer; the global read budget still limits requests.
+                main.removeCallbacks(viewportCameraUpdate)
+                main.postDelayed(viewportCameraUpdate,450L)
+            }
+        }
         map.setProvinceBorders(!BuildConfig.BTT_LIVE_SERVER&&worldProvinceBorders)
         map.setTerritoryBorders(worldTerritoryBorders)
         map.contentDescription=t("خريطة عالم المملكة","Kingdom world map")
@@ -4888,7 +4940,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private fun worldTargets(current:SharedSectorSnapshot){
         val targets=mutableListOf<Triple<Int,Int,String>>()
         val pages=if(BuildConfig.BTT_LIVE_SERVER && viewportMap?.isAttachedToWindow==true)
-            viewportCache.lastConfirmed(viewportKeys) else listOf(current)
+            viewportCache.lastConfirmed(viewportKeys) else listOf(current.displayPage())
         val castles=visibleWorldCastles(mergeKingdomMapSites(pages.flatMap{it.visualSites()},if(BuildConfig.BTT_LIVE_SERVER)castleSites.filter{WorldSectorKey(it.x/32,it.y/32) in viewportKeys}else emptyList(),current.home),current.home)
         val homeX=current.home.x.toInt();val homeY=current.home.y.toInt()
         targets.add(Triple(homeX,homeY,t("قلعتي","My castle")+" • "+coordinateText(homeX,homeY)))
@@ -4983,13 +5035,6 @@ class SharedAllianceActivity : AppCompatActivity() {
             options.add(t("تحديد الأرض","Select tile") to {worldLandSelection=!worldLandSelection;map.setLandSelection(worldLandSelection)})
             options.add(t("تكبير","Zoom in") to {map.changeZoom(1.25f)})
             options.add(t("تصغير","Zoom out") to {map.changeZoom(.8f)})
-            // Dense sector pages remain navigable through the authoritative coordinate inspector.
-            options.add(t("تحديث القطاع الحالي","Refresh current sector") to {
-                val pose=map.cameraPose()
-                val key=WorldSectorKey((pose.x+.5f).toInt().coerceIn(0,999)/32,(pose.y+.5f).toInt().coerceIn(0,999)/32)
-                viewportRefreshKey=key
-                viewportCache.expire(key,android.os.SystemClock.elapsedRealtime())
-            })
             options.add(t("فحص إحداثيات","Inspect coordinates") to {coordinates(inspect=true)})
             options.add(t("القلاع المرئية","Visible castles") to {
                 val castles=kingdomCastles(current).filter{WorldSectorKey(it.x/32,it.y/32) in viewportKeys}
