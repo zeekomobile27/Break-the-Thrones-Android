@@ -43,7 +43,7 @@ import {NOTICE_MS,newCalendarDraft,readCalendarDraft,publishCalendar,readPublica
 import {CHUNK_SIZE,chunkKey,tileKey,candidate,reserved,visibleNodes,visibleResource,nodeById,playerResourceSite,validCoord,type Point} from './world';
 import {cityAppearance,appearanceRecord,readCityAppearance,equalCityAppearance,sameCityAppearance} from './cityAppearance';
 import {TRAFFIC_RULES,routeSnapshots,routeKey,cleanupKey,sameRoute,readRoute,trafficAfter,routeSectors,sighting,trafficView,longRoute,type RouteSnapshot} from './worldTraffic';
-import {checkHomeCell,sectorQuery,sectorView,SECTOR_PAGE_SIZE,CASTLE_DIRECTORY_PAGE_SIZE,castleDirectoryPoint,castleDirectoryPage} from './worldSector';
+import {checkHomeCell,sectorQuery,sectorView,sectorPage,sectorBounds,viewportBatch,SECTOR_PAGE_SIZE,CASTLE_DIRECTORY_PAGE_SIZE,castleDirectoryPoint,castleDirectoryPage} from './worldSector';
 import {initializeApp} from 'firebase-admin/app';
 import {getFirestore,FieldPath,type Transaction,type DocumentSnapshot,type DocumentReference,type DocumentData} from 'firebase-admin/firestore';
 import {emptyRealm,reconcileRealm,withRealm,cleanPlayer,sharedRealmView,type RealmLedger,type RealmMember} from './sharedRealm';
@@ -575,6 +575,47 @@ export const getSector=playerCall('getSector',async request=>{
    for(const mark of Object.values(contestIndex.board.items)){const plot=land.board.plots[tileKey(mark.x,mark.y)];if(!plot||plot.tag!==mark.holder||plot.flagLevel!==0)throw Error('CONTEST_INDEX_INTEGRITY');}
    const traffic=await readTraffic(tx,projected,search.cx,search.cy,now);
    return {...view,traffic,fieldMissions:fieldMissionView(projected),castleAppearances,homeAppearance:cityAppearance(old),cityWar:marchView(projected,now),rally:rallyPersonalView(projected,now),reinforcements:supportView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlifeDirectory:nearbyWildAnchors(h),wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
+  });
+ }catch(e){return worldFailure(e);}
+});
+
+// Display-only batch: same canonical cells, lands and appearance records as getSector,
+ // but no command quotes, private armies, inventory or repeated profile reads.
+export const getViewportSectors=playerCall('getViewportSectors',async request=>{
+ const uid=guard(request.auth),data=object(request.data,['sectors']);
+ try{
+  const queries=viewportBatch(data.sectors);
+  return await scopedTransaction(uid,async tx=>{
+   const doc=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+   const now=Date.now(),old=readPlayer(doc,now),h=old.home;
+   if(!h)throw new HttpsError('failed-precondition','JOIN_WORLD_REQUIRED');
+   const home=await tx.get(cityCell(h));checkHomeCell(h,home.data());
+   const projected=assertPlayerIntegrity(settle(old,now));
+   const sectors=await Promise.all(queries.map(async search=>{
+    const {cx,cy}=search;
+    const [page,land,contests]=await Promise.all([
+     tx.get(cells(cx,cy).orderBy(FieldPath.documentId()).limit(SECTOR_PAGE_SIZE+1)),
+     readLand(tx,cx,cy),readContestIndex(tx,cx,cy)]);
+    const rows=sectorPage(search,page.docs.map(d=>({id:d.id,data:d.data()})));
+    const visuals=await Promise.all(rows.castles.map(c=>tx.get(cityVisualRef(c))));
+    const castles=rows.castles.map((c,i)=>({...c,appearance:c.x===h.x&&c.y===h.y?cityAppearance(old):readCityAppearance(visuals[i].data(),currentRealm(),c)}));
+    for(const mark of Object.values(contests.board.items)){
+     const plot=land.board.plots[tileKey(mark.x,mark.y)];if(!plot||plot.tag!==mark.holder||plot.flagLevel!==0)throw Error('CONTEST_INDEX_INTEGRITY');
+    }
+    const territory=Object.values(land.board.plots).map(p=>({x:p.x,y:p.y,tag:p.tag,flagLevel:p.flagLevel,development:p.development??0,contested:!!contests.board.items[tileKey(p.x,p.y)]}));
+    const nodes=visibleNodes(cx,cy).map(n=>({id:n.id,x:n.x,y:n.y,resource:n.resource}));
+    const anchor=wildAnchor(cx,cy);
+    const creatures: {x:number;y:number;type:string;level:number;phase:string;nextAtMs:number|null;revision:number}[]=[];
+    if(anchor){
+     const [w,c]=await Promise.all([tx.get(wildRef(anchor)),tx.get(cityCell(anchor))]);
+     if(!c.exists){
+      const a=wildView(anchor,checkWildLease(w.data(),anchor),now,allianceIdentity(uid));
+      creatures.push({x:a.x,y:a.y,type:a.type,level:a.level,phase:a.phase,nextAtMs:a.nextAtMs,revision:a.revision});
+     }
+    }
+    return {cx,cy,bounds:sectorBounds(cx,cy),castles,nodes,territory,creatures,more:rows.nextCursor!==null};
+   }));
+   return {realm:currentRealm(),home:{x:h.x,y:h.y},playerRevision:old.revision,serverTimeMs:now,balance:{...projected.resources},sectors};
   });
  }catch(e){return worldFailure(e);}
 });

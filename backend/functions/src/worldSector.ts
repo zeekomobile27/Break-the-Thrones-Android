@@ -71,3 +71,16 @@ export function castleDirectoryPage(after:unknown,rows:{id:string;data:unknown}[
  return {castles:castles.slice(0,CASTLE_DIRECTORY_PAGE_SIZE),
   nextCursor:rows.length>CASTLE_DIRECTORY_PAGE_SIZE?rows[CASTLE_DIRECTORY_PAGE_SIZE-1].id:null};
 }
+
+// One bounded viewport read can cover neighbouring sectors without repeating the
+// authenticated player/profile transaction or constructing private action dossiers.
+export const VIEWPORT_BATCH_SIZE=3;
+export function viewportBatch(input:unknown):SectorQuery[]{
+ if(!Array.isArray(input)||input.length<1||input.length>VIEWPORT_BATCH_SIZE)return fail('INVALID_SECTOR');
+ const keys=input.map(v=>{
+  if(!map(v)||Object.keys(v).length!==2||!Object.hasOwn(v,'cx')||!Object.hasOwn(v,'cy'))return fail('INVALID_SECTOR');
+  return sectorQuery(v.cx,v.cy,null);
+ });
+ if(new Set(keys.map(k=>k.cx+'_'+k.cy)).size!==keys.length)return fail('INVALID_SECTOR');
+ return keys;
+}
