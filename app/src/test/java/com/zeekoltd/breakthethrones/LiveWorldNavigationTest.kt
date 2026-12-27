@@ -79,4 +79,33 @@ class LiveWorldNavigationTest {
         assertEquals(near,index.at(20,20))
         assertNull(index.at(10,10))
     }
+
+    @Test fun missingViewportSectorsAreBatchedWithoutIncreasingPollRate(){
+        val a=WorldSectorKey(1,1);val b=WorldSectorKey(2,1);val c=WorldSectorKey(2,2);val d=WorldSectorKey(1,2)
+        val keys=listOf(a,b,c,d)
+        val r=WorldViewportReads()
+        val ages=mutableMapOf<WorldSectorKey,Long?>()
+        assertEquals(listOf(a,b,c),r.batch(keys,1000){ages[it]})
+        r.start(1000)
+        assertTrue(r.batch(keys,4999){ages[it]}.isEmpty())
+        ages[a]=0;ages[b]=0;ages[c]=0
+        assertEquals(listOf(d),r.batch(keys,5000){ages[it]})
+        r.finish(d,5000,false)
+        assertTrue(r.batch(keys,5001){ages[it]}.isEmpty())
+        assertEquals(listOf(d),r.batch(keys,10000){ages[it]})
+        ages[d]=0;ages[a]=31000;ages[b]=80000
+        assertEquals(listOf(b),r.batch(keys,20000){ages[it]})
+    }
+    @Test fun viewportDisplayScopeRejectsOldRevisionMigrationAndUnexpectedPages(){
+        val expected=WorldDisplayScope("demo-realm-1",WorldPoint(10f,10f),12L)
+        val a=WorldSectorKey(0,0);val b=WorldSectorKey(1,0)
+        val requested=listOf(a,b)
+        assertTrue(acceptWorldDisplay(expected,expected,requested,requested))
+        assertFalse(acceptWorldDisplay(expected,expected.copy(revision=11L),requested,requested))
+        assertFalse(acceptWorldDisplay(expected,expected.copy(realm="demo-realm-2"),requested,requested))
+        assertFalse(acceptWorldDisplay(expected,expected.copy(home=WorldPoint(11f,10f)),requested,requested))
+        assertFalse(acceptWorldDisplay(expected,expected,requested,listOf(b,a)))
+        assertFalse(acceptWorldDisplay(expected,expected,requested,listOf(a)))
+        assertFalse(acceptWorldDisplay(expected,expected,listOf(a,a),listOf(a,a)))
+    }
 }
