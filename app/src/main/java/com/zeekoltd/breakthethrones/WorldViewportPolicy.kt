@@ -89,3 +89,12 @@ internal fun visibleWorldCastles(sites:List<WorldMapSite>,home:WorldPoint):List<
 // Prefer discovery of unseen tiles while sharing the existing foreground request budget.
 internal fun prioritizeWorldRead(full:WorldSectorKey?,traffic:WorldSectorKey?,missing:(WorldSectorKey)->Boolean):WorldSectorKey? =
     full?.takeIf(missing) ?: traffic ?: full
+
+/** A public same-kingdom directory supplements sector details without waiting for
+ * every sector. Sector data wins on appearance; no public coordinate authorizes a command. */
+internal fun mergeKingdomMapSites(detailed:List<WorldMapSite>,castles:List<WorldMapSite>,home:WorldPoint):List<WorldMapSite> {
+    val valid=visibleWorldCastles(castles,home)
+    return (detailed+valid).filter{it.x in 0..999&&it.y in 0..999&&
+        (it.resource!="castle"||it.x.toFloat()!=home.x||it.y.toFloat()!=home.y)}
+        .distinctBy{it.x to it.y}
+}
