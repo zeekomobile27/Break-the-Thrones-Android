@@ -82,6 +82,77 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var viewportKeys=emptyList<WorldSectorKey>()
     private var viewportShown=emptyList<WorldDisplayPage>()
     private val viewportReads=WorldViewportReads()
+    private val liveViews by lazy { LiveViewStream(this) }
+    private var streamRealm:String?=null
+    private var streamOwnerReady=false
+    private var streamRevision=-1L
+    private var streamBoardReady=false
+    private var streamBoardDirty=false
+    private var streamSectorReady=false
+    private var streamTrafficReady=false
+    private var streamTrafficDirty=false
+    private var streamTrafficUntil=0L
+    private var trafficScanAt=0L
+    private var streamCastlesReady=false
+    private var streamedCastles=emptyList<WorldMapSite>()
+    private val streamKnownCastles=mutableSetOf<String>()
+    private var streamLegacyCastles=emptyList<WorldMapSite>()
+    private var streamLegacyLoaded=false
+    private var streamLand=emptyMap<WorldSectorKey,List<TerritoryMark>>()
+    private var streamContest=emptyMap<WorldSectorKey,Set<Pair<Int,Int>>>()
+    private var streamVisualDirty=false
+    private val streamUrgent=mutableSetOf<WorldSectorKey>()
+    private fun resetLiveRealm(){
+        streamRealm=null;streamBoardReady=false;streamBoardDirty=true
+        streamSectorReady=false;streamTrafficReady=false;streamTrafficDirty=true;streamTrafficUntil=0L;trafficScanAt=0L
+        streamCastlesReady=false;streamedCastles=emptyList();streamKnownCastles.clear();streamLegacyCastles=emptyList();streamLegacyLoaded=false;streamLand=emptyMap();streamContest=emptyMap()
+        streamUrgent.clear();streamVisualDirty=true
+    }
+    private fun connectLiveViews(){
+        if(!BuildConfig.BTT_LIVE_SERVER)return
+        val uid=runCatching{LiveSession.auth(this).currentUser?.uid}.getOrNull()?:return
+        resetLiveRealm();streamOwnerReady=false;streamRevision=-1L
+        liveViews.start(uid,{pulse->
+            pulse.revision?.let{streamRevision=maxOf(streamRevision,it)}
+            streamBoardDirty=true;updateVisibleBoard();updateViewport()
+        },{ready->streamOwnerReady=ready})
+        bindLiveRealm()
+    }
+    private fun bindLiveRealm(){
+        if(!BuildConfig.BTT_LIVE_SERVER||!chamberResumed)return
+        val realm=profile?.state?.optJSONObject("home")?.optString("realm")?.takeIf{it.isNotEmpty()}?:return
+        if(streamRealm==realm)return
+        resetLiveRealm();streamRealm=realm
+        liveViews.realm(realm,{sites,ready->
+            streamCastlesReady=ready
+            if(ready){
+                streamKnownCastles.addAll(sites.map{it.id});streamedCastles=sites;castleComplete=true
+            }else{castleComplete=false;castleNextAt=0L}
+            streamVisualDirty=true;castleDialogRefresh?.invoke();updateViewport()
+        },{ready,change->
+            streamBoardReady=ready
+            if(change){streamBoardDirty=true;updateVisibleBoard()}
+        },{ready,until->
+            streamTrafficReady=ready
+            if(until!=null){streamTrafficDirty=true;streamTrafficUntil=maxOf(streamTrafficUntil,until);updateViewport()}
+        })
+    }
+    private fun viewportSites(pages:List<WorldDisplayPage>,home:WorldPoint):List<WorldMapSite>{
+        val detailed=pages.flatMap{it.visualSites()}
+        return if(streamCastlesReady)mergeKingdomMapSites(
+            detailed.filter{it.resource!="castle"||(it.appearance==null&&it.id !in streamKnownCastles)},
+            streamedCastles+streamLegacyCastles.filter{it.id !in streamKnownCastles},home)
+        else mergeKingdomMapSites(pages.flatMap{it.visualSites()},castleSites,home)
+    }
+    private fun viewportPlots(pages:List<WorldDisplayPage>,keys:List<WorldSectorKey>):List<TerritoryMark>{
+        return keys.flatMap{k->
+            val cached=pages.firstOrNull{it.key==k}?.visualTerritory().orEmpty()
+            val contests=streamContest[k]
+            (streamLand[k]?:cached).map{mark->
+                mark.copy(contested=contests?.contains(mark.x to mark.y)?:cached.any{it.x==mark.x&&it.y==mark.y&&it.contested})
+            }
+        }
+    }
     private val viewportBalanceLabels=mutableMapOf<String,TextView>()
     private var viewportMovedAt=0L
     private val viewportCameraUpdate=Runnable{updateViewport()}
@@ -139,6 +210,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun updateCastleDirectory(anchor:SharedSectorSnapshot) {
         if(!BuildConfig.BTT_LIVE_SERVER||castleReading||!chamberResumed||busy||pending)return
+        if(streamCastlesReady&&streamLegacyLoaded){castleComplete=true;return}
         prepareCastleDirectory(anchor)
         val now=android.os.SystemClock.elapsedRealtime()
         if(now<castleNextAt)return
@@ -165,6 +237,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                         if(page.after==null){
                             castleSites=visibleWorldCastles(castleDraft.values.toList(),home)
                             castleComplete=true;castleCycle=false;castleNextAt=at+90_000L
+                            streamLegacyCastles=castleSites;streamLegacyLoaded=true;streamVisualDirty=true
                         }else{
                             if(!castleComplete)castleSites=visibleWorldCastles(castleDraft.values.toList(),home)
                             castleNextAt=at+1_200L
@@ -177,7 +250,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
     }
     private fun kingdomCastles(current:SharedSectorSnapshot):List<WorldMapSite> =
-        visibleWorldCastles(mergeKingdomMapSites(viewportCache.lastConfirmed(viewportKeys).flatMap{it.visualSites()},castleSites,current.home),current.home)
+        visibleWorldCastles(viewportSites(viewportCache.lastConfirmed(viewportKeys),current.home),current.home)
     private fun showKingdomCastles(current:SharedSectorSnapshot){
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(4),dp(12),dp(6))}
         val note=label("",13f,true);panel.addView(note)
@@ -218,7 +291,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private fun bindViewport(map:WorldSceneView,current:SharedSectorSnapshot,caption:TextView){
         if(!BuildConfig.BTT_LIVE_SERVER)return
         val previous=viewportAnchor
-        if(previous==null || previous.revision!=current.revision || previous.home!=current.home ||
+        if(previous==null || previous.home!=current.home ||
             previous.json.getString("realm")!=current.json.getString("realm")){viewportCache.clear();viewportTraffic.clear()}
         viewportAnchor=current
         prepareCastleDirectory(current)
@@ -243,10 +316,23 @@ class SharedAllianceActivity : AppCompatActivity() {
         val keys=map.visibleSectorKeys()
         if(keys.isEmpty())return
         if(keys!=viewportKeys)viewportKeys=keys
+        val wanted=prefetchWorldSectors(keys,map.cameraPose())
+        if(streamRealm==anchor.json.getString("realm")){
+            liveViews.sectors(wanted.sortedWith(compareBy<WorldSectorKey>{it.cy}.thenBy{it.cx}),{changed,ready->
+                streamSectorReady=ready
+                streamUrgent.addAll(changed)
+                if(changed.isNotEmpty())updateViewport()
+            },{land,ready->
+                if(ready){streamLand=land;streamVisualDirty=true;updateViewport()}
+            },{contest,ready->
+                if(ready){streamContest=contest;streamVisualDirty=true;updateViewport()}
+            })
+        }
         val pages=viewportCache.lastConfirmed(keys)
-        if(pages!=viewportShown||castleSites!=castleShown){
+        if(pages!=viewportShown||castleSites!=castleShown||streamVisualDirty){
+            streamVisualDirty=false
             viewportShown=pages;castleShown=castleSites
-            map.updateViewport(mergeKingdomMapSites(pages.flatMap{it.visualSites()},castleSites,anchor.home),pages.flatMap{it.visualTerritory()},pages.flatMap{it.visualWildlife()})
+            map.updateViewport(viewportSites(pages,anchor.home),viewportPlots(pages,keys),pages.flatMap{it.visualWildlife()})
             // Traffic is anonymous and has a server-issued short expiry. Never extend it.
             applyViewportTraffic(map,keys)
             viewportBalanceLabels.forEach{(key,label)->viewportBalance[key]?.let{label.text=it.toString()}}
@@ -254,7 +340,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val pose=map.cameraPose()
         val coords=coordinateText(pose.x.toInt(),pose.y.toInt())
         val incomplete=pages.size<keys.size || map.viewportCoverageLimited() || pages.any{it.more}
-        val expired=keys.any{viewportCache.age(it,now)?.let{age->age>=90_000L}==true}
+        val expired=!streamSectorReady&&keys.any{viewportCache.age(it,now)?.let{age->age>=90_000L}==true}
         val note=when {
             now<viewportResyncAt->t(" • مزامنة المملكة…"," • Synchronizing kingdom…")
             viewportReads.degraded(keys)->t(" • استعادة الاتصال…"," • Reconnecting…")
@@ -268,26 +354,38 @@ class SharedAllianceActivity : AppCompatActivity() {
         // Display cached sectors even while an operation is pending. Network reads start
         // only while idle; a read already in flight cannot delay or overwrite a command.
         if(busy||pending||viewportReading||now<viewportResyncAt||(now-viewportMovedAt<450L&&map.trackingSlot()==null))return
-        val fullKeys=viewportReads.batch(keys,now){viewportCache.age(it,now)}
+        if(streamOwnerReady&&streamRevision>anchor.revision){reconcileWorldDisplay(map,anchor,now);return}
+        streamUrgent.retainAll(wanted.toSet())
+        val urgent=if(viewportReads.canStartEvent(now))wanted.filter{it in streamUrgent&&viewportReads.allowed(it,now)}.take(3) else emptyList()
+        val fullKeys=urgent.ifEmpty{viewportReads.batch(wanted,now){
+            viewportCache.age(it,now)?.let{age->if(streamSectorReady)0L else age}
+        }}
         val fullKey=fullKeys.firstOrNull()
-        val lightKey=if(viewportReads.canStart(now))keys.firstOrNull()?.takeIf{
-            it!=fullKey && viewportCache.get(it,now)!=null && viewportReads.allowed(it,now) &&
-                (viewportTraffic.age(it,now)?:Long.MAX_VALUE)>=12_000L
-        } else null
+        val activeTraffic=streamTrafficUntil>serverNow()||keys.any{(viewportTraffic.get(it,now)?.size?:0)>0}
+        // A bounded discovery scan is required to observe a long march entering a new
+        // sector without exposing its destination or exact route on a readable document.
+        val trafficDue=streamTrafficDirty||!streamTrafficReady||activeTraffic||now>=trafficScanAt
+        val trafficKeys=if(trafficDue && (if(streamTrafficDirty)viewportReads.canStartEvent(now) else viewportReads.canStart(now))){
+            keys.filter{it!=fullKey&&viewportCache.lastConfirmed(listOf(it)).isNotEmpty()&&viewportReads.allowed(it,now)&&
+                (streamTrafficDirty||(viewportTraffic.age(it,now)?:Long.MAX_VALUE)>=12_000L)}
+                .sortedByDescending{viewportTraffic.age(it,now)?:Long.MAX_VALUE}.take(3)
+        }else emptyList()
+        val lightKey=trafficKeys.firstOrNull()
         val key=prioritizeWorldRead(fullKey,lightKey){viewportCache.age(it,now)==null} ?: return
         val trafficOnly=key==lightKey
-        val trafficPage=if(trafficOnly)viewportCache.get(key,now) ?: return else null
-        val requested=if(trafficOnly)listOf(key) else fullKeys
+        val trafficPages=if(trafficOnly)viewportCache.lastConfirmed(trafficKeys) else emptyList()
+        val requested=if(trafficOnly)trafficKeys else fullKeys
         val expected=anchor.displayScope()
         val uid=runCatching{LiveSession.auth(applicationContext).currentUser?.uid}.getOrNull() ?: return
         val generation=viewportGeneration
         val enqueued=android.os.SystemClock.elapsedRealtime()
         viewportReading=true;viewportReads.start(now)
+        if(trafficOnly){streamTrafficDirty=false;trafficScanAt=now+45_000L}else streamUrgent.removeAll(requested.toSet())
         viewportReader.execute{
             val began=android.os.SystemClock.elapsedRealtime()
             LivePerformanceTrace.record("world_display_queue",began-enqueued)
             val result=runCatching{
-                if(trafficPage!=null)displayReader.traffic(uid,expected,trafficPage)
+                if(trafficPages.isNotEmpty())displayReader.trafficBatch(uid,expected,trafficPages)
                 else displayReader.pages(uid,expected,requested)
             }
             LivePerformanceTrace.record(if(trafficOnly)"world_display_traffic" else "world_display_batch",
@@ -296,7 +394,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 viewportReading=false
                 if(!live||viewportGeneration!=generation||viewportMap!==map||world!==anchor||!chamberResumed||
                     !map.isAttachedToWindow||busy||pending||!hasWindowFocus()||
-                    runCatching{LiveSession.auth(applicationContext).currentUser?.uid}.getOrNull()!=uid)return@post
+                    runCatching{LiveSession.auth(applicationContext).currentUser?.uid}.getOrNull()!=uid){if(trafficOnly)streamTrafficDirty=true else streamUrgent.addAll(requested);return@post}
                 val received=android.os.SystemClock.elapsedRealtime()
                 result.onSuccess{value->
                     when(value){
@@ -316,11 +414,16 @@ class SharedAllianceActivity : AppCompatActivity() {
                             viewportTraffic.put(value.key,value.sightings,received)
                             applyViewportTraffic(map,viewportKeys)
                         }
+                        is WorldDisplayResult.TrafficBatch -> {
+                            value.sightings.forEach{(k,v)->viewportReads.finish(k,received,true);viewportTraffic.put(k,v,received)}
+                            applyViewportTraffic(map,viewportKeys)
+                        }
                         WorldDisplayResult.Reconcile -> reconcileWorldDisplay(map,anchor,received)
                     }
                     LivePerformanceTrace.record("world_display_apply",android.os.SystemClock.elapsedRealtime()-received)
                 }.onFailure{
                     requested.forEach{viewportReads.finish(it,received,false)}
+                    if(trafficOnly)streamTrafficDirty=true else streamUrgent.addAll(requested)
                     // A failed traffic request must not erase or refresh static castle/land pages.
                     if(trafficOnly)applyViewportTraffic(map,viewportKeys)
                 }
@@ -376,20 +479,29 @@ class SharedAllianceActivity : AppCompatActivity() {
         val now=android.os.SystemClock.elapsedRealtime()
         map.setObservedMarches(keys.mapNotNull{viewportTraffic.get(it,now)}.flatMap{it.marks(it.observedAt)}.distinct())
     }
+    private var loadingEpoch129=0L
     private fun showLiveMapLoading():Boolean {
         val frame=liveMapFrame ?: return false
         if(!BuildConfig.BTT_LIVE_SERVER||tab!=6||!worldExpanded||world==null||!frame.isAttachedToWindow)return false
         liveMapShield?.let{frame.removeView(it)}
-        val shield=FrameLayout(this).apply{isClickable=false;isFocusable=false}
-        frame.addView(shield,FrameLayout.LayoutParams(-1,-1))
-        shield.addView(label(status,14f,true).apply{background=bg();setPadding(dp(16),dp(10),dp(16),dp(10))},FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply{topMargin=dp(98);marginEnd=dp(8)})
-        liveMapShield=shield
+        val token=++loadingEpoch129
+        main.postDelayed({
+            if(token==loadingEpoch129&&busy&&liveMapFrame===frame&&frame.isAttachedToWindow){
+                val shield=FrameLayout(this).apply{isClickable=false;isFocusable=false}
+                frame.addView(shield,FrameLayout.LayoutParams(-1,-1))
+                shield.addView(label(status,14f,true).apply{background=bg();setPadding(dp(16),dp(10),dp(16),dp(10))},FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply{topMargin=dp(98);marginEnd=dp(8)})
+                liveMapShield=shield
+            }
+        },800L)
         return true
     }
     private fun hideLiveMapLoading(){
+        loadingEpoch129++
         liveMapShield?.let{liveMapFrame?.removeView(it)}
         liveMapShield=null
     }
+    private var pendingStatus129:TextView?=null
+    private var boardCommandEpoch=0L
     private var boardReadAt=0L
     private var boardRetryAt=0L
     private var boardFailures=0
@@ -415,16 +527,18 @@ class SharedAllianceActivity : AppCompatActivity() {
             data==null||profile==null||caravanPlannerOpen||currentFocus is android.widget.EditText)return
         val elapsed=android.os.SystemClock.elapsedRealtime()
         val due=timerLabels.any{(_,deadline,_)->deadline<=serverNow()}
-        if(elapsed<boardRetryAt||elapsed-boardReadAt<(if(due)15_000L else 45_000L))return
+        val changed=streamBoardDirty || streamRevision>(profile?.revision?:-1L)
+        if(streamBoardReady&&streamOwnerReady&&!changed&&!due)return
+        if(elapsed<boardRetryAt||elapsed-boardReadAt<(if(changed)750L else if(due)15_000L else 45_000L))return
         val request=fetch(detail?.optJSONObject("alliance")?.optString("tag"))
         val epoch=renderEpoch
         val before=profile
-        boardReadAt=elapsed;boardReading=true
+        boardReadAt=elapsed;boardReading=true;streamBoardDirty=false
         worker.execute{
             val read=runCatching{val g=connection();check(!g.hasPending());val v=capture(g,request);v to fingerprint(v)}
             main.post{
                 boardReading=false
-                if(!live||!chamberResumed||busy||pending||renderEpoch!=epoch||profile!==before||!hasWindowFocus()||currentFocus is android.widget.EditText)return@post
+                if(!live||!chamberResumed||busy||pending||renderEpoch!=epoch||profile!==before||!hasWindowFocus()||currentFocus is android.widget.EditText){streamBoardDirty=true;return@post}
                 read.onSuccess{(v,signature)->
                     boardFailures=0;boardRetryAt=0L;boardConnectionLabel?.visibility=View.GONE
                     if(signature!=boardFingerprint){
@@ -435,7 +549,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                         reconcileReminder()
                     }
                 }.onFailure{
-                    boardFailures=(boardFailures+1).coerceAtMost(4)
+                    streamBoardDirty=true;boardFailures=(boardFailures+1).coerceAtMost(4)
                     boardRetryAt=android.os.SystemClock.elapsedRealtime()+(10_000L shl (boardFailures-1)).coerceAtMost(60_000L)
                     boardConnectionLabel?.visibility=View.VISIBLE
                 }
@@ -656,14 +770,16 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     override fun onResume() {
         super.onResume(); chamberResumed=true
+        connectLiveViews()
         if (!OperationReminderManager.current(this, reminderSession)) reminderSession = OperationReminderManager.activate(this)
         OperationReminderManager.pauseSchedule(this, reminderSession)
         OperationReminderManager.dismissNotice(this)
         main.removeCallbacks(tick); main.post(tick)
     }
-    override fun onPause() { chamberResumed=false; stopTrafficTracking?.invoke(); main.removeCallbacks(tick);main.removeCallbacks(viewportCameraUpdate); reconcileReminder(); super.onPause() }
+    override fun onPause() { chamberResumed=false; stopTrafficTracking?.invoke();if(BuildConfig.BTT_LIVE_SERVER){liveViews.stop();resetLiveRealm();streamOwnerReady=false}; main.removeCallbacks(tick);main.removeCallbacks(viewportCameraUpdate); reconcileReminder(); super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) EdgeToEdgeImmersive.apply(this) }
     override fun onDestroy() {
+        if(BuildConfig.BTT_LIVE_SERVER)liveViews.stop()
         stopTrafficTracking?.invoke();stopTrafficTracking=null
         main.removeCallbacksAndMessages(null)
         worker.execute { gateway?.close(); gateway = null }
@@ -766,6 +882,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(v.dashboard.isNull("membership")){territoryMode=false;coordinationMode=false;territoryPage=0}
         territoryData?.optJSONObject("territory")?.let{territoryPage=it.getInt("page")}
         data = v.dashboard; profile = v.snapshot
+        bindLiveRealm()
         directory = v.directory; detail = v.detail; world = v.sector; palace = v.palace; province=v.province; royalEvents=v.events; allianceCharters=v.charters; frontierPublic=v.frontier; allianceExchange=v.exchange; diplomatic=v.diplomatic; allianceRally=v.rally
         if(v.sector!=null)lastLiveSectorRead=android.os.SystemClock.elapsedRealtime()
         if(BuildConfig.BTT_LIVE_SERVER){boardReadAt=android.os.SystemClock.elapsedRealtime();boardFailures=0;boardRetryAt=0L;boardFingerprint=if(tab!=6)fingerprint(v) else null}
@@ -862,7 +979,14 @@ class SharedAllianceActivity : AppCompatActivity() {
         if (busy || !live) return
         OperationReminderManager.pauseSchedule(this, reminderSession)
         busy = true; status = loading
-        if(!showLiveMapLoading())render()
+        if(!showLiveMapLoading()){
+            if(BuildConfig.BTT_LIVE_SERVER&&data!=null&&profile!=null&&!pending){
+                val token=++boardCommandEpoch
+                main.postDelayed({
+                    if(busy&&token==boardCommandEpoch&&live){pendingStatus129?.apply{text=loading;visibility=View.VISIBLE}}
+                },800L)
+            }else render()
+        }
         val enqueued=android.os.SystemClock.elapsedRealtime()
         val worldCommand=BuildConfig.BTT_LIVE_SERVER&&tab==6
         worker.execute {
@@ -873,7 +997,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 val unresolved = g.hasPending()
                 main.post {
                     if (live) {
-                        busy = false; pending = unresolved; status = ""
+                        busy = false; pending = unresolved; status = "";boardCommandEpoch++;pendingStatus129?.visibility=View.GONE
                         hideLiveMapLoading()
                         try { done(result); reconcileReminder() } catch (e: Exception) { uiError(e) }
                     }
@@ -882,7 +1006,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 val unresolved = runCatching { gateway?.hasPending() == true }.getOrDefault(false)
                 main.post {
                     if (live) {
-                        busy = false; pending = unresolved; status = failure(e)
+                        busy = false; pending = unresolved; status = failure(e);boardCommandEpoch++;pendingStatus129?.visibility=View.GONE;hideLiveMapLoading()
                         // Never allow modifying from a potentially stale view after any failed request.
                         data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null;compensationData=null;territoryData=null; render()
                     }
@@ -1208,7 +1332,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
     }
     private fun renderContent() {
-        renderEpoch++;boardConnectionLabel=null
+        renderEpoch++;boardConnectionLabel=null;pendingStatus129=null
         stopTrafficTracking?.invoke();stopTrafficTracking=null
         timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear();commandPhaseLabels.clear();royalNoticeLabel=null; royalNoticeUntil=0L
         liveMapFrame=null;liveMapShield=null;viewportMap=null;viewportCaption=null;viewportBalanceLabels.clear()
@@ -1226,7 +1350,10 @@ class SharedAllianceActivity : AppCompatActivity() {
         controls.addView(label(if (BuildConfig.BTT_LIVE_SERVER) t("المملكة","Kingdom") else if (BuildConfig.BTT_STAGE_PREVIEW) t("اختبار الخادم • حساب معتمد", "Server staging • approved account") else if (externalEmulator) t("محاكي خارجي • الحساب $slot", "External emulator • Profile $slot") else t("عالم تدريب دون اتصال • $slot", "Offline practice world • $slot"), 12f).apply { id = R.id.btt_council_mode }, LinearLayout.LayoutParams(0, -2, 2f))
         if (!BuildConfig.BTT_STAGE_PREVIEW && !BuildConfig.BTT_LIVE_SERVER) button(controls, t("تبديل الحساب", "Switch profile"), !busy && !pending) { swap() }
         if (!BuildConfig.BTT_STAGE_PREVIEW && !BuildConfig.BTT_LIVE_SERVER && !busy && !pending && (!externalEmulator || data == null)) button(screen, if (externalEmulator) t("فتح عالم التدريب دون اتصال", "Open offline practice") else t("أدوات التدريب ووقت المحاكاة", "Practice tools & clock")) { practiceTools() }
-        if(BuildConfig.BTT_LIVE_SERVER){val reconnect=label(t("جارٍ استعادة الاتصال…","Reconnecting…"),11f,true).apply{visibility=if(boardFailures>0)View.VISIBLE else View.GONE};boardConnectionLabel=reconnect;screen.addView(reconnect)}
+        if(BuildConfig.BTT_LIVE_SERVER){val reconnect=label(t("جارٍ استعادة الاتصال…","Reconnecting…"),11f,true).apply{visibility=if(boardFailures>0)View.VISIBLE else View.GONE};boardConnectionLabel=reconnect;screen.addView(reconnect)
+            val pendingLabel=label("",11f,true).apply{visibility=View.GONE}
+            pendingStatus129=pendingLabel;screen.addView(pendingLabel)
+        }
         if (status.isNotEmpty()) line(screen, status, true)
         if (busy) { screen.addView(ProgressBar(this), LinearLayout.LayoutParams(dp(28), dp(28)).apply { gravity = Gravity.CENTER }); return }
         if (pending) { pendingControls(screen); return }
@@ -4941,7 +5068,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val targets=mutableListOf<Triple<Int,Int,String>>()
         val pages=if(BuildConfig.BTT_LIVE_SERVER && viewportMap?.isAttachedToWindow==true)
             viewportCache.lastConfirmed(viewportKeys) else listOf(current.displayPage())
-        val castles=visibleWorldCastles(mergeKingdomMapSites(pages.flatMap{it.visualSites()},if(BuildConfig.BTT_LIVE_SERVER)castleSites.filter{WorldSectorKey(it.x/32,it.y/32) in viewportKeys}else emptyList(),current.home),current.home)
+        val castles=visibleWorldCastles(viewportSites(pages,current.home),current.home).filter{!BuildConfig.BTT_LIVE_SERVER||WorldSectorKey(it.x/32,it.y/32) in viewportKeys}
         val homeX=current.home.x.toInt();val homeY=current.home.y.toInt()
         targets.add(Triple(homeX,homeY,t("قلعتي","My castle")+" • "+coordinateText(homeX,homeY)))
         val wild=current.wildlifeDirectory

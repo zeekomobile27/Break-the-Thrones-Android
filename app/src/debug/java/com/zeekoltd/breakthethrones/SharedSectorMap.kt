@@ -261,12 +261,14 @@ internal sealed interface WorldDisplayResult {
     data class Pages(val pages:List<WorldDisplayPage>,val balance:Map<String,Long>,
                      val traffic:Map<WorldSectorKey,ObservedTrafficSnapshot> = emptyMap()):WorldDisplayResult
     data class Traffic(val key:WorldSectorKey,val sightings:ObservedTrafficSnapshot):WorldDisplayResult
+    data class TrafficBatch(val sightings:Map<WorldSectorKey,ObservedTrafficSnapshot>):WorldDisplayResult
     data object Reconcile:WorldDisplayResult
 }
 
 /** Dedicated single-thread read lane; only these two read-only methods and the legacy
  * read fallback can be called. It never accesses the mutation gateway or its journal. */
 internal class WorldDisplayReader(private val context:Context) {
+    private var trafficBatchUnavailable=false
     private var compactUnavailable=false // Only the private read executor accesses this.
     private fun transport(uid:String):LiveCallableTransport =
         LiveCallableTransport(context).also{require(it.uid==uid);it.open()}
@@ -310,6 +312,28 @@ internal class WorldDisplayReader(private val context:Context) {
         require(raw.getInt("cx")==key.cx&&raw.getInt("cy")==key.cy)
         if(raw.getString("realm")!=scope.realm||raw.getLong("playerRevision")!=scope.revision)return WorldDisplayResult.Reconcile
         return WorldDisplayResult.Traffic(key,ObservedTrafficSnapshot(raw,page.bounds))
+    }
+    fun trafficBatch(uid:String,scope:WorldDisplayScope,pages:List<WorldDisplayPage>):WorldDisplayResult {
+        require(pages.size in 1..3&&pages.map{it.key}.distinct().size==pages.size)
+        if(pages.size==1||trafficBatchUnavailable)return traffic(uid,scope,pages.first())
+        val keys=JSONArray()
+        pages.forEach{keys.put(JSONObject().put("cx",it.key.cx).put("cy",it.key.cy))}
+        val raw=try{transport(uid).call("getViewportTraffic",JSONObject().put("sectors",keys))}
+        catch(e:Exception){
+            if(e is StrategyApiError&&e.message=="SYNC_REQUIRED")return WorldDisplayResult.Reconcile
+            if(e is StrategyApiError&&e.status=="NOT_FOUND"||e is IOException&&e.message=="LIVE_HTTP_404"){
+                trafficBatchUnavailable=true;return traffic(uid,scope,pages.first())
+            }
+            throw e
+        }
+        if(raw.getString("realm")!=scope.realm||raw.getLong("playerRevision")!=scope.revision)return WorldDisplayResult.Reconcile
+        val rows=raw.getJSONArray("sectors");require(rows.length()==pages.size)
+        val sightings=pages.mapIndexed{i,page->
+            val r=rows.getJSONObject(i)
+            require(r.getInt("cx")==page.key.cx&&r.getInt("cy")==page.key.cy)
+            page.key to ObservedTrafficSnapshot(r,page.bounds)
+        }.toMap()
+        return WorldDisplayResult.TrafficBatch(sightings)
     }
     private fun integer(o:JSONObject,key:String,min:Int,max:Int):Int{
         val n=o.get(key);require(n is Number)
