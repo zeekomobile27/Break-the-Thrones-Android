@@ -135,6 +135,7 @@ class LiveCallableTransport(context: Context) : ConnectedCallableTransport {
             val response = try { JSONObject(String(bytes, Charsets.UTF_8)) }
             catch (e: org.json.JSONException) {
                 if (code == 401) throw StrategyApiError("UNAUTHENTICATED", "LIVE_HTTP_401")
+                if (code == 404) throw IOException("LIVE_HTTP_404")
                 throw e
             }
             if(name=="gameAction")LivePerformanceTrace.record("gameAction_decode",SystemClock.elapsedRealtime()-received)

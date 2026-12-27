@@ -11,7 +11,7 @@ internal object LivePerformanceTrace {
         if (label !in samples && samples.size >= MAX_SERIES) samples.remove(samples.keys.first())
         val row = samples.getOrPut(label) { ArrayDeque() }
         val capacity = if (label.startsWith("city_") || label.startsWith("queue_") ||
-            label.startsWith("gameAction") || label=="auth_token") 256 else LIMIT
+            label.startsWith("gameAction") || label.startsWith("world_") || label=="getViewportSectors" || label=="getSectorTraffic" || label=="auth_token") 256 else LIMIT
         if (row.size >= capacity) row.removeFirst()
         row.addLast(Sample(ms,bytes,ok))
     }

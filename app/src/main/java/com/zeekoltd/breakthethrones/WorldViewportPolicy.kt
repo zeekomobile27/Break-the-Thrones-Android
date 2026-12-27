@@ -68,6 +68,13 @@ internal class WorldViewportReads {
             ?:eligible.filter{val limit=if(it==keys.firstOrNull())30_000L else 60_000L;(age(it)?:0L)>=limit}
                 .maxByOrNull{(age(it)?:0L)-(if(it==keys.firstOrNull())30_000L else 60_000L)}
     }
+    /** Missing sectors are coalesced into at most three per network request.
+     * Refresh only one already-known sector to avoid increasing steady-state reads. */
+    fun batch(keys:List<WorldSectorKey>,now:Long,age:(WorldSectorKey)->Long?):List<WorldSectorKey> {
+        val first=next(keys,now,age) ?: return emptyList()
+        if(age(first)!=null)return listOf(first)
+        return (listOf(first)+keys.filter{it!=first&&allowed(it,now)&&age(it)==null}).distinct().take(3)
+    }
     fun start(now:Long){lastRequest=now}
     fun finish(key:WorldSectorKey,now:Long,success:Boolean){
         if(success){retryAfter.remove(key);failures.remove(key);return}
@@ -98,3 +105,17 @@ internal fun mergeKingdomMapSites(detailed:List<WorldMapSite>,castles:List<World
         (it.resource!="castle"||it.x.toFloat()!=home.x||it.y.toFloat()!=home.y)}
         .distinctBy{it.x to it.y}
 }
+
+/** Public display data must belong to the exact authoritative session snapshot.
+ * Revision/home changes require a normal command-lane reconciliation, never a display merge. */
+internal data class WorldDisplayScope(val realm:String,val home:WorldPoint,val revision:Long) {
+    init {
+        require(Regex("demo-realm-[1-9][0-9]?").matches(realm) && realm.substringAfterLast('-').toInt() in 1..32)
+        require(revision>=0 && home.x in 0f..999f && home.y in 0f..999f &&
+            home.x==home.x.toInt().toFloat() && home.y==home.y.toInt().toFloat())
+    }
+}
+internal fun acceptWorldDisplay(expected:WorldDisplayScope,actual:WorldDisplayScope,requested:List<WorldSectorKey>,
+                                returned:List<WorldSectorKey>):Boolean =
+    expected==actual && requested.isNotEmpty() && requested.size<=3 && requested.distinct()==requested &&
+        returned==requested
