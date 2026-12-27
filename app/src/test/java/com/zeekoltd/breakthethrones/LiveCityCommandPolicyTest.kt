@@ -99,4 +99,11 @@ class LiveCityCommandPolicyTest {
         assertEquals(0,CityWorkPrice(0,0,0).affordable(CityWorkPrice(1,0,0),100))
         assertEquals(3,CityWorkPrice(9,100,0).affordable(CityWorkPrice(3,1,0),10))
     }
+
+    @Test fun directRewardClaimsAreExplicitlyAllowlisted() {
+        for (type in listOf("CLAIM_GOAL","CLAIM_WEEKLY","CLAIM_DAILY","CLAIM_SUPPLY","CLAIM_MILESTONE","CLAIM_ROYAL_CHAPTER"))
+            assertTrue(CityRewardCommandPolicy.supports(type))
+        for (type in listOf("CLAIM_REWARD_PLAN","CLAIM_PALACE_PRIZE","BUY_ITEM","VIP_ACTIVATE","ATTACK_CITY",""))
+            assertFalse(CityRewardCommandPolicy.supports(type))
+    }
 }

@@ -37,4 +37,31 @@ class LiveWorldNavigationTest {
         assertNull(WorldSectorNavigation.next(b,p,0f,-100f,48f))
         assertNull(WorldSectorNavigation.next(b,p,Float.NaN,0f,48f))
     }
+
+    @Test fun missingCastleSectorWinsOverTrafficWithoutIncreasingBudget() {
+        val a=WorldSectorKey(12,13);val b=WorldSectorKey(13,13)
+        assertEquals(b,prioritizeWorldRead(b,a){it==b})
+        assertEquals(a,prioritizeWorldRead(b,a){false})
+        assertEquals(b,prioritizeWorldRead(b,null){false})
+        assertNull(prioritizeWorldRead(null,null){true})
+        val reads=WorldViewportReads()
+        reads.start(1000)
+        assertFalse(reads.canStart(4999))
+        assertTrue(reads.canStart(5000))
+    }
+
+    @Test fun visibleCastleDirectoryUsesCanonicalCoordinatesAcrossPages() {
+        val home=WorldPoint(63f,80f)
+        val first=WorldMapSite("castle:63_80",63,80,"castle")
+        val other=WorldMapSite("castle:64_80",64,80,"castle",appearance=WorldCastleAppearance(3,"DEFAULT"))
+        val third=WorldMapSite("castle:62_79",62,79,"castle")
+        val resource=WorldMapSite("wheat",65,80,"wheat")
+        val invalid=WorldMapSite("outside",1000,80,"castle")
+        val visible=visibleWorldCastles(listOf(first,other,third,other,resource,invalid),home)
+        assertEquals(listOf(third,other),visible)
+        assertEquals(listOf(third,first),visibleWorldCastles(listOf(first,other,third),WorldPoint(64f,80f)))
+        assertTrue(visibleWorldCastles(listOf(first,resource),home).isEmpty())
+        assertEquals(64,parseWorldCoordinate("٦٤")?:-1)
+        assertNull(parseWorldCoordinate("1000"))
+    }
 }
