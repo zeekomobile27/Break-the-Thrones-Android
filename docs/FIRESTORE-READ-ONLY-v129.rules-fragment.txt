@@ -1,0 +1,72 @@
+
+    // 129: only authenticated, active Google accounts can read their own signal
+    // or the explicitly sanitized read models for their CURRENT kingdom.
+    function liveVerified129() {
+      return request.auth != null
+        && request.auth.token.aud == 'break-the-thrones'
+        && request.auth.token.iss == 'https://securetoken.google.com/break-the-thrones'
+        && request.auth.token.sub == request.auth.uid
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+    function liveActive129() {
+      let uid = request.auth.uid;
+      let account = /databases/$(database)/documents/liveAccounts/$(uid);
+      let legacy = /databases/$(database)/documents/users/$(uid);
+      return liveVerified129()
+        && exists(account)
+        && get(account).data.ownerUid == uid
+        && get(account).data.deletionPending == false
+        && (!exists(legacy) || (get(legacy).data.ownerUid == uid && get(legacy).data.deletionPending == false));
+    }
+    function liveRealm129(realm) {
+      let player = /databases/$(database)/documents/livePlayers/$(request.auth.uid);
+      return liveActive129() && realm.matches('^demo-realm-([1-9]|[1-2][0-9]|3[0-2])$')
+        && exists(player) && get(player).data.home.realm == realm;
+    }
+    match /liveViewGlobal/compensations {
+      allow get: if liveVerified129() && liveActive129();
+      allow list, write: if false;
+    }
+    match /liveViewPlayers/{uid} {
+      allow get: if liveVerified129() && request.auth.uid == uid && liveActive129();
+      allow list, write: if false;
+    }
+    // cityVisuals was already a server-written display-only collection (7 fields).
+    // Unlike cityOwners and cells, no private owner ID is present.
+    match /liveRealms/{realm}/cityVisuals/{tile} {
+      allow get: if liveVerified129() && liveRealm129(realm);
+      allow list: if liveVerified129() && liveRealm129(realm)
+        && request.query.limit != null && request.query.limit <= 501;
+      allow write: if false;
+    }
+    match /liveViewRealms/{realm}/boards/{shard} {
+      allow get: if liveVerified129() && liveRealm129(realm);
+      allow list: if liveVerified129() && liveRealm129(realm)
+        && request.query.limit != null && request.query.limit <= 8;
+      allow write: if false;
+    }
+    match /liveViewRealms/{realm}/traffic/{shard} {
+      allow get: if liveVerified129() && liveRealm129(realm);
+      allow list: if liveVerified129() && liveRealm129(realm)
+        && request.query.limit != null && request.query.limit <= 8;
+      allow write: if false;
+    }
+    match /liveViewRealms/{realm}/sectors/{sector} {
+      allow get: if liveVerified129() && liveRealm129(realm);
+      allow list: if liveVerified129() && liveRealm129(realm)
+        && request.query.limit != null && request.query.limit <= 16;
+      allow write: if false;
+    }
+    match /liveViewRealms/{realm}/lands/{sector} {
+      allow get: if liveVerified129() && liveRealm129(realm);
+      allow list: if liveVerified129() && liveRealm129(realm)
+        && request.query.limit != null && request.query.limit <= 16;
+      allow write: if false;
+    }
+    match /liveViewRealms/{realm}/contests/{sector} {
+      allow get: if liveVerified129() && liveRealm129(realm);
+      allow list: if liveVerified129() && liveRealm129(realm)
+        && request.query.limit != null && request.query.limit <= 16;
+      allow write: if false;
+    }
