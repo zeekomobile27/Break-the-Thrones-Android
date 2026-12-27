@@ -42,7 +42,7 @@ for(let mask=1;mask<8;mask++){
 }
 assert(renderer.includes('if(m.observed || m.incoming) ArmyRanks.unknown'));
 assert(renderer.includes('ArmyArt.frame(')&&bridge.includes('ranks=details'));
-assert(renderer.includes('drawnCorps=corps')&&renderer.includes('opaqueHit(mark.bitmap,mark.box,x,event.y)')&&renderer.includes('fieldMarchClick?.invoke(corpsHit.mark.fieldId)'));
+assert(renderer.includes('drawnCorps=corps')&&renderer.includes('opaqueHit(mark.bitmap,mark.box,event.x,event.y)')&&renderer.includes('fieldMarchClick?.invoke(corpsHit.mark.fieldId)'));
 assert(renderer.includes('fieldMissions.mapNotNull{it.mark(now)}')&&renderer.includes('if(m.moving(now))'));
 assert(model.includes('worldLerp(returnOrigin(),from')&&model.includes('FieldMissionPhase.EXPIRED)return null'));
 assert(bridge.includes('missions.map{it.slot}.distinct().size==missions.size')&&bridge.includes('setFieldMissions(fieldMissions)'));

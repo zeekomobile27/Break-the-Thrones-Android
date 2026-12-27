@@ -9,11 +9,15 @@ assert(!editor.includes('SET_FORMATION_UNIT')&&!editor.includes('SET_FORMATION_H
 assert(city.includes('formationUnits(target)!=expected')&&city.includes('target.optInt("hero",-1)!=a.getInt("hero")'));
 assert(shared.includes('draft.unitsForSave(hero(),texts())'));
 assert(shared.includes('ArmyPreviewPanel(this,::soldierName)')&&city.includes('ArmyPreviewPanel(this,::troopName)'));
-for(const key of ['ArmyArt.frame(resources, rank, direction, beat)','direction.mirrored','postDelayed(this, delay)','if (moving) 200L else 1000L','lastFrame==key','!isAttachedToWindow','windowVisibility != View.VISIBLE','onDetachedFromWindow()','removeCallbacks(tick)','rank?.takeIf { it.total > 0L }','armyHeadingToward(origin,target)','mark.heading(now)','mark.moving(now)'])assert(panel.includes(key),key);
+for(const key of ['ArmyArt.frame(resources, rank, cameraDirection, beat)','direction.ordinal','postDelayed(this, delay)','if (moving) 120L else 1000L','lastFrame==key','!isAttachedToWindow','windowVisibility != View.VISIBLE','onDetachedFromWindow()','removeCallbacks(tick)','rank?.takeIf { it.total > 0L }','armyHeadingToward(origin,target)','mark.heading(now)','mark.moving(now)'])assert(panel.includes(key),key);
 assert(!/Previous bearing|Next bearing|الاتجاه السابق|الاتجاه التالي|fun rotate\(|setOnClickListener|setPlaying/.test(panel));
 assert(world.includes('ArmyArt.frame(resources,ranks,heading,beat)'));
-assert(world.includes('val heading=m.heading(now)')&&world.includes('val goal=m.goal(now)')&&world.includes('val deadline=m.deadline(now)')&&world.includes('it.nextTransitionDelay(now)')&&world.includes('listOfNotNull(animationDelay,transitionDelay).minOrNull()'));
-assert(world.includes('if(corps.heading.mirrored)')&&world.includes('if(mark.heading.mirrored)'));
+assert(world.includes('val heading=t.cameraHeading(m.heading(now))')&&world.includes('val goal=m.goal(now)')&&world.includes('val deadline=m.deadline(now)')&&world.includes('it.nextTransitionDelay(now)')&&world.includes('listOfNotNull(animationDelay,transitionDelay).minOrNull()'));
+assert(!world.includes('heading.mirrored')&&!panel.includes('direction.mirrored'));
+const art=read(main+'ArmyArt.kt'),ranks=read(main+'ArmyRanks.kt');
+assert(art.includes('heading.ordinal')&&art.includes('f.frame*CELL')&&ranks.includes('val column=heading.ordinal')&&ranks.includes('(beat-1+i*3)%8'));
+let total=0;for(let i=0;i<4;i++){const b=fs.readFileSync(path.resolve(__dirname,'../../..','app/src/main/res/drawable-nodpi/btt_world_legion_'+i+'.webp'));
+assert.equal(b.toString('ascii',0,4),'RIFF');assert.equal(b.toString('ascii',8,12),'WEBP');assert.equal(b.toString('ascii',12,16),'VP8L');assert.equal(b[20],0x2f);const bits=b.readUInt32LE(21);assert.equal((bits&0x3fff)+1,1152);assert.equal(((bits>>>14)&0x3fff)+1,2048);assert.equal((bits>>>28)&1,1);total+=b.length;}assert(total<2_000_000);
 assert(shared.includes('preview.showPlan(ranks,origin,target)')&&shared.includes('preview.showMission(m,current::now)'));
 const presentation=read(main+'WorldPresentation.kt');
 assert(presentation.includes('worldHeading(goal.x-origin.x,goal.y-origin.y)')&&presentation.includes('if(origin==goal)WorldHeading.S'));
