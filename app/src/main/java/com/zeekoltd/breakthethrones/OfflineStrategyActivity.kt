@@ -1840,6 +1840,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(bannerName(id),emptyList(),customContent=panel,backTo={showBannerTrials()})
     }
     private fun showDailyMissions(){
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalDaily();return}
         val snap=requireNotNull(snapshot);val b=snap.derived.optJSONObject("daily")?:return
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         val summary=councilCard(panel,R.drawable.btt_art_weekly,tr("المهام اليومية","Daily missions"),tr("المكافآت المتاحة","Rewards available")+" "+b.optInt("available"),true)
@@ -2440,6 +2441,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(tr("ديوان الطوابير","Work desk"),emptyList(),customContent=panel,topContent=royalTabs(listOf(tr("الأعمال","Work"),tr("الإيصالات","Receipts")),if(history)1 else 0){showWorkDesk(it==1)},backTo={showOperations()})
     }
     private fun showOperationDetail(j:JSONObject,label:String){
+        if(BuildConfig.BTT_LIVE_SERVER && jobs().any{it.optString("id")==j.optString("id")}){showOriginalSpeedups(j.getString("id"));return}
         val kind=j.optString("kind");val id=j.optString("id");val options=availableSpeedups(j)
         val rows=options.map{o->val k=o.optString("item");"${itemName(k)} ×${o.optInt("count")}\n${tr("الوقت المختصر","Time saved")}: ${timer(o.optLong("effectiveMs"))}" to {quote(action("SPEEDUP","jobId" to id,"item" to k),label){showOperations()}}}.toMutableList()
         val arts=options.map{itemIcon(it.optString("item"))}.toMutableList()
@@ -2878,7 +2880,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             if(activeDialog===d)activeDialog=null
             if(liveWindow?.dialog===d)liveWindow=null
         }
-        d.findViewById<View>(R.id.btnClose)?.setOnClickListener{if(!busy)d.dismiss()}
+        d.findViewById<View>(R.id.btnClose)?.apply{contentDescription=tr("إغلاق","Close");setOnClickListener{if(!busy)d.dismiss()}}
         try{bind(d);root.requestFocus();d.show()}catch(error:Exception){d.dismiss();if(activeDialog===d)activeDialog=null;throw error}
         d.window?.apply{setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));setLayout(-1,-1);setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)}
     }
@@ -2907,14 +2909,14 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     private fun originalQueue(d:GameDialog,panel:LinearLayout,confirm:TextView,label:TextView,job:JSONObject,reopen:()->Unit){
         confirm.text=tr("تسريع","Speed up")
-        confirm.setOnClickListener{if(!busy&&!stale)speedups(job)}
+        confirm.setOnClickListener{if(!busy&&!stale)showOriginalSpeedups(job.getString("id"),back=reopen)}
         originalDeadline(d,label,job,reopen)
         originalButton(panel,tr("إلغاء العملية","Cancel job")){quote(action("CANCEL_JOB","jobId" to job.getString("id")),tr("إلغاء العملية","Cancel job"),reopen)}
     }
 
     /** Same-window confirmation. Only the latest verified server quote is executable. */
     private fun originalQuote(d:GameDialog,confirm:TextView,panel:LinearLayout,request:()->JSONObject?,
-                              render:(JSONObject?)->Unit,reopen:()->Unit):()->Unit {
+                              render:(JSONObject?)->Unit,reopen:()->Unit,showBalances:Boolean=false):()->Unit {
         val rev=requireNotNull(snapshot).revision
         val policy=LiveCityCommandPolicy(rev)
         val label=confirm.text.toString()
@@ -2953,7 +2955,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                         val q=response.getOrNull()
                         val detail=q?.let{runCatching{quoteLines(JSONObject(ticket.payload),it)}.getOrNull()}
                         if(valid()&&q!=null&&detail!=null&&policy.accepts(ticket,q.optLong("revision",-1),rev,SystemClock.elapsedRealtime())){
-                            render(q);result.text=(listOf(tr("معاينة معتمدة من الخادم","Server quote confirmed"))+detail.drop(3)).joinToString("\n");confirm.text=label;confirm.isEnabled=true
+                            render(q);result.text=(listOf(tr("معاينة معتمدة من الخادم","Server quote confirmed"))+(if (showBalances) detail else detail.drop(3))).joinToString("\n");confirm.text=label;confirm.isEnabled=true
                             val expires=Runnable {
                                 if(visible()&&!submitted&&policy.isCurrent(ticket)){
                                     policy.select(null);invalidate();result.text=tr("انتهت صلاحية المعاينة.","Quote expired.");retry.visibility=View.VISIBLE
@@ -3095,7 +3097,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val reopen={showOriginalHazm(key,back)}
         originalWindow(R.layout.dialog_upgrade_building,true){d->
             originalText(d,R.id.tvDialogTitle,councilName(key))
-            originalText(d,R.id.tvDialogInfo,tr("الحزم","Hazm")+" $current / 10"+if(q!=null)" → ${q.optInt("target")}"else "")
+            originalText(d,R.id.tvDialogInfo,tr("الحزم","Hazm")+" $current / 10" + (if (q != null) " → ${q.optInt("target")}" else ""))
             val panel=originalPanel(d,R.id.btnUpgrade);originalArt(panel,councilArt(key),105)
             val confirm=originalText(d,R.id.btnUpgrade,tr("تطوير الحزم","Upgrade Hazm"))
             val ids=listOf(R.id.tvCostWheat,R.id.tvCostIron,R.id.tvCostGold)
@@ -3396,7 +3398,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             key.startsWith("SPEED_")->{
                 val eligible=jobs().filter{j->availableSpeedups(j).any{it.optString("item")==key}}
                 if(eligible.isEmpty())Toast.makeText(this,tr("لا توجد عملية متوافقة","No compatible job"),Toast.LENGTH_SHORT).show()
-                else royalChoices(tr("اختر العملية","Choose job"),eligible.map{j->operationName(j.optString("kind"))+" • "+operationTarget(j.optString("kind"),j.optString("target")) to {quote(action("SPEEDUP","jobId" to j.getString("id"),"item" to key),itemName(key)){showInventory()}}},itemIcon(key),backTo={showInventory()})
+                else royalChoices(tr("اختر العملية","Choose job"),eligible.map{j->operationName(j.optString("kind"))+" • "+operationTarget(j.optString("kind"),j.optString("target")) to {showOriginalSpeedups(j.getString("id"),key,back={showInventory()})}},itemIcon(key),backTo={showInventory()})
             }
             key=="HERO_XP_BOOK"->showHeroes()
             key=="FORGE_MATERIAL"||key=="REFINE_MATERIAL"->showWeapons()
@@ -3504,7 +3506,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             originalText(d,R.id.tvProfileName,liveProfile?.optString("displayName")?.takeIf{it.isNotBlank()}?:tr("الملف الشخصي","Player profile"))
             liveProfile?.let{LiveProfileArt.bind(d.findViewById<ImageView>(R.id.imgProfileAvatar)!!,it)}
             originalText(d,R.id.tvProfileLevel,tr("المستوى","Level")+" ${p.getInt("level")}")
-            originalText(d,R.id.tvProfileEXP,councilNumber(p.getLong("xp"))+" / "+if(p.isNull("required"))"MAX"else councilNumber(p.getLong("required")))
+            originalText(d,R.id.tvProfileEXP,councilNumber(p.getLong("xp"))+" / " + (if (p.isNull("required")) "MAX" else councilNumber(p.getLong("required"))))
             d.findViewById<ProgressBar>(R.id.pbProfileEXP)?.apply{max=100;progress=p.getInt("percent").coerceIn(0,100)}
             originalText(d,R.id.tvProfilePower,councilNumber(s.derived.getLong("power")))
             listOf("buildings" to R.id.tvProfileBuildingPower,"troops" to R.id.tvProfileTroopsPower,"heroes" to R.id.tvProfileHeroesPower,"equipment" to R.id.tvProfileWeaponsPower).forEach{(key,res)->originalText(d,res,councilNumber(c.getLong(key)))}
@@ -3524,6 +3526,352 @@ class OfflineStrategyActivity : AppCompatActivity() {
             body.addView(missionBoard(weekly,category),LinearLayout.LayoutParams(-1,-2))
             originalButton(body,tr("المكافآت الملكية","Royal rewards")){showProgressHub()}
             if(!weekly)originalButton(body,tr("الإمدادات المجانية","Free supplies")){quote(action("CLAIM_SUPPLY"),tr("استلام","Claim")){showOriginalMissions(false,category)}}
+        }
+    }
+
+    // Production city: the research tree, commander, troop ledger and order controls
+    // all render the authenticated snapshot. Only a server quote can authorize an action.
+    private fun originalActionButton(parent:LinearLayout,label:String):TextView =
+        storeLabel(label,14f,true).apply {
+            minHeight=dp(48)
+            background=royalTileBackground(true)
+            parent.addView(this,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+        }
+
+    private fun originalLevels(parent:LinearLayout,level:Int,maximum:Int,enabled:Boolean,onNext:()->Unit) {
+        for(start in 1..maximum step 5) {
+            val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+            for(n in start..minOf(start+4,maximum)) {
+                val next=n==level+1
+                val cell=storeLabel(if(n<=level) "$n ✓" else if(next) "$n +" else n.toString(),13f,next||n<=level)
+                cell.background=royalTileBackground(next&&enabled)
+                cell.minHeight=dp(42)
+                cell.alpha=if(n<=level||next) 1f else 0.62f
+                cell.contentDescription=tr("المستوى","Level")+" $n • "+when {
+                    n<=level -> tr("مكتمل","Completed")
+                    next&&enabled -> tr("التالي","Next")
+                    else -> tr("مغلق","Locked")
+                }
+                if(next&&enabled) cell.safeClick { if(!busy&&!stale&&!cityRequestPending) onNext() }
+                row.addView(cell,LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
+            }
+            parent.addView(row)
+        }
+    }
+
+    private fun showOriginalResearch(tab:Int=0,branch:String="ECONOMY",selected:String="") {
+        val snap=snapshot?:return
+        val state=snap.state
+        val derived=snap.derived
+        val commander=state.getJSONObject("commander")
+        val research=state.getJSONObject("research")
+        val skills=commander.getJSONObject("skills")
+        val branches=listOf("ECONOMY","CONSTRUCTION","TRAINING")
+        val active=jobs().firstOrNull{it.optString("kind") in setOf("RESEARCH","ACADEMY")}
+        val reopen={showOriginalResearch(tab,branch,selected)}
+        originalWindow(R.layout.dialog_royal_research){d->
+            originalText(d,R.id.tvDialogTitle,tr("الأبحاث والقائد","Research & commander"))
+            val tabs=requireNotNull(d.findViewById<LinearLayout>(R.id.royalResearchTabs))
+            tabs.addView(royalTabs(listOf(tr("الأبحاث","Research"),tr("الأكاديمية","Academy"),tr("القائد","Commander"),tr("الخصائص","Properties")),tab){showOriginalResearch(it)})
+            val summary=requireNotNull(d.findViewById<LinearLayout>(R.id.royalResearchSummary))
+            val body=requireNotNull(d.findViewById<LinearLayout>(R.id.royalResearchBody))
+            if(tab==2) {
+                val progress=derived.getJSONObject("commanderProgress")
+                summary.addView(storeLabel(tr("مستوى القائد","Commander level")+" "+progress.getInt("level")+"   •   "+tr("النقاط المتاحة","Available points")+" "+commander.getInt("points"),15f,true))
+                councilProgress(summary,progress.getLong("percent"),100L)
+                summary.addView(storeLabel(tr("الخبرة","Experience")+" "+councilNumber(progress.getLong("xp"))+" / "+(if(progress.isNull("required")) "MAX" else councilNumber(progress.getLong("required")))))
+                val books=state.getJSONObject("inventory").optInt("XP_BOOK")
+                if(books>0&&progress.getInt("level")<100) originalButton(summary,itemName("XP_BOOK")+" × "+books){quote(action("XP_BOOK"),itemName("XP_BOOK"),reopen)}
+            } else if(tab!=3) {
+                if(active!=null) {
+                    summary.addView(storeLabel(operationTarget(active.getString("kind"),active.getString("target")),15f,true))
+                    val timerLabel=storeLabel("",16f,true)
+                    summary.addView(timerLabel)
+                    originalDeadline(d,timerLabel,active,reopen)
+                    originalButton(summary,tr("إدارة البحث الجاري","Manage active research")){showOriginalSpeedups(active.getString("id"),back=reopen)}
+                } else summary.addView(storeLabel(tr("طابور الأبحاث متاح","Research queue available"),14f,true))
+            } else {
+                summary.addView(storeLabel(tr("قوة المملكة","Kingdom power")+" "+councilNumber(derived.getLong("power")),16f,true))
+            }
+            when(tab) {
+                0,2 -> {
+                    val values=if(tab==2) skills else research
+                    val strip=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+                    for(b in branches) {
+                        val tile=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=royalTileBackground(b==branch);setPadding(dp(3),dp(4),dp(3),dp(4))}
+                        originalArt(tile,branchArt(b),58)
+                        tile.addView(storeLabel(branchName(b),13f,true))
+                        tile.addView(storeLabel("${values.getInt(b)} / 20",13f))
+                        strip.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(3)})
+                        tile.safeClick { if(!busy&&!stale&&!cityRequestPending) showOriginalResearch(tab,b) }
+                    }
+                    body.addView(strip)
+                    val level=values.getInt(branch)
+                    val castle=state.getJSONObject("buildings").getInt("CASTLE")
+                    val eligible=level<20 && (if(tab==2) commander.getInt("points")>0 else active==null && castle>=level+1)
+                    val card=originalCard(body,branchArt(branch),branchName(branch),tr("المستوى","Level")+" $level / 20")
+                    originalLevels(card,level,20,eligible){showOriginalResearch(tab,branch,branch)}
+                    if(level==20) card.addView(storeLabel(tr("اكتمل المسار","Path completed"),14f,true))
+                    else if(tab==2) card.addView(storeLabel(tr("النقطة المطلوبة: 1","Required point: 1")))
+                    else card.addView(storeLabel(tr("مستوى القلعة المطلوب","Required castle level")+" ${level+1} • "+tr("تُفعّل الخصائص عند اكتمال البحث","Bonuses activate after research completes")))
+                    if(eligible) {
+                        if(selected!=branch) originalButton(card,tr("عرض المستوى التالي","View next level")){showOriginalResearch(tab,branch,branch)}
+                        else {
+                            val projected=storeLabel("",13f)
+                            card.addView(projected)
+                            val confirm=originalActionButton(card,if(tab==2) tr("اعتماد المهارة","Learn skill") else tr("بدء البحث","Start research"))
+                            val type=if(tab==2) "COMMANDER_SKILL" else "RESEARCH"
+                            originalQuote(d,confirm,card,{action(type,"branch" to branch)},{q->
+                                val old=derived.optJSONObject("modifiers")?.optJSONObject("totals")
+                                val next=q?.optJSONObject("projected")?.optJSONObject("modifiers")?.optJSONObject("totals")
+                                projected.text=if(tab==2&&old!=null&&next!=null) {
+                                    old.keys().asSequence().filter{old.optInt(it)!=next.optInt(it)}.joinToString("\n"){propertyName(it)+" +${old.optInt(it)}% → +${next.optInt(it)}%"}
+                                } else ""
+                            },{showOriginalResearch(tab,branch)},showBalances=true)
+                        }
+                    } else if(level<20) card.addView(storeLabel(if(tab==2) tr("لا توجد نقاط متاحة","No available points") else if(active!=null) tr("أكمل البحث الجاري أولاً","Finish the active research first") else tr("طوّر القلعة أولاً","Upgrade the castle first")))
+                }
+                1 -> {
+                    for(study in councilArray(derived,"academy")) {
+                        val id=study.getString("id")
+                        val level=study.getInt("level")
+                        val next=study.optJSONObject("next")
+                        val card=originalCard(body,propertyArt(study.getString("property")),studyName(id),studyProperty(study.getString("property"))+" +${study.getInt("bonus")}%")
+                        val eligible=study.getBoolean("eligible")&&active==null&&next!=null
+                        originalLevels(card,level,5,eligible){showOriginalResearch(1,selected=id)}
+                        if(next!=null) {
+                            card.addView(storeLabel(tr("القلعة","Castle")+" ${next.getInt("castle")}   •   "+branchName(next.getString("branch"))+" ${next.getInt("basicLevel")}"))
+                            card.addView(storeLabel(councilResources(next.optJSONObject("resources"))))
+                            card.addView(storeLabel(tr("المدة الأساسية","Base duration")+" "+timer(next.getLong("durationMs"))))
+                            if(eligible) {
+                                if(selected==id) {
+                                    originalReveal(card)
+                                    val confirm=originalActionButton(card,tr("بدء البحث","Start research"))
+                                    originalQuote(d,confirm,card,{action("STUDY_ACADEMY","study" to id)},{},{showOriginalResearch(1)},showBalances=true)
+                                } else originalButton(card,tr("عرض المستوى التالي","View next level")){showOriginalResearch(1,selected=id)}
+                            } else card.addView(storeLabel(if(active!=null) tr("طابور الأبحاث مشغول","Research queue occupied") else tr("متطلبات غير مكتملة","Requirements not met")))
+                        }
+                    }
+                }
+                3 -> {
+                    val modifiers=derived.getJSONObject("modifiers")
+                    val totals=modifiers.getJSONObject("totals")
+                    val sources=councilArray(modifiers,"sources")
+                    for(k in listOf("WHEAT","IRON","GOLD","BUILD","TRAIN","HEAL","RESEARCH","CAMP","INFANTRY","CAVALRY","ARCHER")) {
+                        val parts=sources.filter{it.optString("property")==k}
+                        val card=originalCard(body,propertyArt(k),propertyName(k),"+${totals.optInt(k)}%")
+                        if(selected==k) {
+                            for(src in parts) card.addView(storeLabel(modifierSource(src.getString("source"))+" +${src.getInt("value")}%"))
+                            card.addView(storeLabel(tr("قبل الحد","Before cap")+" +${parts.sumOf{it.getInt("value")}}%"))
+                        } else originalButton(card,tr("المصادر","Sources")){showOriginalResearch(3,selected=k)}
+                    }
+                    originalButton(body,tr("مصادر القوة","Power breakdown")){showPowerBreakdown()}
+                    originalButton(body,tr("الألقاب الملكية","Royal titles")){showTitles()}
+                }
+            }
+            if(tab!=3) {
+                originalButton(body,tr("خطة تطوير المدينة","City development plan")){showDevelopmentPlan()}
+                originalButton(body,tr("ديوان العمران","Civic works")){showHeritage()}
+            }
+        }
+    }
+
+    private fun showOriginalCamp(tab:Int=0,selected:String="") {
+        val snap=snapshot?:return
+        val military=snap.derived.optJSONObject("military")?:return
+        val camp=military.getJSONObject("camp")
+        val totals=military.getJSONObject("totals")
+        val tiers=councilArray(military,"tiers")
+        val types=listOf("INFANTRY","CAVALRY","ARCHER")+(if(tiers.any{it.optString("troop")=="SIEGE"}) listOf("SIEGE") else emptyList())
+        val fields=listOf("available" to tr("جاهزون","Ready"),"wounded" to tr("جرحى","Wounded"),"away" to tr("خارج المدينة","Away"),"stationed" to tr("حامية","Garrison"),"training" to tr("تدريب","Training"),"healing" to tr("علاج","Healing"),"promoting" to tr("ترقية","Promoting"))
+        val reopen={showOriginalCamp(tab)}
+        originalWindow(R.layout.dialog_royal_camp){d->
+            originalText(d,R.id.tvDialogTitle,tr("المعسكر","Camp"))
+            val status=requireNotNull(d.findViewById<LinearLayout>(R.id.royalCampStatus))
+            val level=snap.state.getJSONObject("buildings").getInt("ROYAL_CAMP")
+            status.addView(storeLabel(tr("المستوى","Level")+" $level   •   "+tr("السعة","Capacity")+" "+councilNumber(camp.getLong("capacity")),15f,true))
+            councilProgress(status,camp.getLong("occupied")+camp.getLong("reserved"),camp.getLong("capacity"))
+            status.addView(storeLabel(tr("مشغول","Occupied")+" "+councilNumber(camp.getLong("occupied"))+" • "+tr("محجوز","Reserved")+" "+councilNumber(camp.getLong("reserved"))+" • "+tr("متاح","Free")+" "+councilNumber(camp.getLong("free")),12f))
+            if(military.optLong("overCapacity")>0) status.addView(storeLabel(tr("السعة متجاوزة","Over capacity")+" "+councilNumber(military.getLong("overCapacity"))))
+            val tabs=requireNotNull(d.findViewById<LinearLayout>(R.id.royalCampTabs))
+            tabs.addView(royalTabs(listOf(tr("الملخص","Overview"))+types.map{troopName(it)},tab){showOriginalCamp(it)})
+            val body=requireNotNull(d.findViewById<LinearLayout>(R.id.royalCampBody))
+            if(tab==0) {
+                val overview=originalCard(body,R.drawable.btt_art_camp,tr("سجل الجيش","Army ledger"),tr("القوات حسب حالتها الفعلية","Troops by current status"))
+                fields.forEach{(k,label)->overview.addView(storeLabel(label+"   "+councilNumber(totals.getLong(k)),15f,true))}
+                for((i,t) in types.withIndex()) {
+                    val rows=tiers.filter{it.getString("troop")==t}
+                    val ready=rows.sumOf{it.getJSONObject("counts").getLong("available")}
+                    val c=originalCard(body,propertyArt(t),troopName(t),tr("جاهزون","Ready")+" "+councilNumber(ready))
+                    originalButton(c,tr("عرض الدرجات","View tiers")){showOriginalCamp(i+1)}
+                }
+                originalButton(body,tr("تطوير المعسكر","Upgrade camp")){showOriginalBuilding("ROYAL_CAMP",reopen)}
+                originalButton(body,tr("خطة الجاهزية العسكرية","Army readiness plan")){showModernization()}
+                originalButton(body,tr("طوابير العمل والتسريعات","Work queues & speedups")){showWorkDesk()}
+                originalButton(body,tr("العمليات الجارية","Active operations")){showCityAgenda(2)}
+                if(cityRoute!=null) {
+                    originalButton(body,tr("قيادة الفيالق","Corps command")){openShared(PreviewCityRoute.Section.ARMY)}
+                    originalButton(body,tr("إدارة القوات","Personnel management")){openShared(PreviewCityRoute.Section.PERSONNEL)}
+                    originalButton(body,tr("التقارير الميدانية","Field reports")){openShared(PreviewCityRoute.Section.COMMAND_REPORTS)}
+                }
+            } else {
+                val type=types.getOrNull(tab-1)?:return@originalWindow
+                val rows=tiers.filter{it.getString("troop")==type}
+                val highest=rows.filter{it.getBoolean("unlocked")}.maxOfOrNull{it.getInt("tier")}?:0
+                val building=when(type){"INFANTRY"->"BARRACKS_1";"CAVALRY"->"BARRACKS_2";"ARCHER"->"ARCHERY_RANGE";else->""}
+                plots.firstOrNull{it.key==building}?.let{plot->originalButton(body,tr("التدريب في الثكنة","Train in barracks")){showOriginalTraining(plot)}}
+                originalButton(body,tr("المستشفى","Hospital")){showOriginalHospital()}
+                for(r in rows) {
+                    val tier=r.getInt("tier")
+                    val key=r.getString("key")
+                    val counts=r.getJSONObject("counts")
+                    val stats=r.getJSONObject("stats")
+                    val card=originalCard(body,propertyArt(type),troopName(type)+" T"+tier,if(r.getBoolean("unlocked")) tr("متاح","Unlocked") else tierRequirement(r))
+                    card.addView(storeLabel(tr("الهجوم","Attack")+" "+stats.optLong("attack")+" • "+tr("الدفاع","Defense")+" "+stats.optLong("defense")+" • "+tr("الحيوية","Health")+" "+stats.optLong("health")))
+                    card.addView(storeLabel(tr("القوة","Power")+" "+stats.optLong("power")+" • "+tr("السرعة","Speed")+" "+stats.optLong("speed")+" • "+tr("الحمولة","Load")+" "+stats.optLong("load")))
+                    for((k,label) in fields) if(counts.getLong(k)>0 || k=="available" || k=="wounded") card.addView(storeLabel(label+" "+councilNumber(counts.getLong(k))))
+                    val promotion=councilArray(r,"promotions").firstOrNull{it.getInt("toTier")==highest}
+                    val max=promotion?.optInt("max")?:0
+                    if(max>0) {
+                        if(selected!=key) originalButton(card,tr("ترقية إلى","Promote to")+" T"+highest){showOriginalCamp(tab,key)}
+                        else {
+                            originalReveal(card)
+                            var change:()->Unit={}
+                            val qty=originalQuantity(card,{max}){change()}
+                            card.addView(storeLabel(tr("الحد المتاح","Available maximum")+" "+max))
+                            val confirm=originalActionButton(card,tr("ترقية إلى","Promote to")+" T"+highest)
+                            change=originalQuote(d,confirm,card,{
+                                qty.text.toString().toIntOrNull()?.takeIf{it in 1..max}?.let{n->action("PROMOTE","troop" to type,"tier" to tier,"toTier" to highest,"amount" to n)}
+                            },{},reopen,showBalances=true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+
+    private fun originalReveal(card:View) {
+        card.post {
+            val rect=android.graphics.Rect(0,0,card.width,minOf(card.height,dp(320)))
+            card.requestRectangleOnScreen(rect,false)
+        }
+    }
+
+    private fun showOriginalDaily() {
+        val snap=snapshot?:return
+        val daily=snap.derived.optJSONObject("daily")?:return
+        originalWindow(R.layout.dialog_quests){d->
+            originalText(d,R.id.tvDialogTitle,tr("المهام الملكية","Royal missions"))
+            originalText(d,R.id.tvQuestsInfo,tr("المهام اليومية","Daily missions")+" • "+tr("المكافآت المتاحة","Rewards available")+" "+daily.optInt("available"))
+            val body=requireNotNull(d.findViewById<LinearLayout>(R.id.layoutQuestsContainer))
+            body.removeAllViews()
+            body.addView(royalTabs(listOf(tr("الدائمة","Permanent"),tr("الأسبوعية","Weekly"),tr("اليومية","Daily")),2){showOriginalMissions(it==1,0)})
+            val reset=storeLabel("",14f,true)
+            body.addView(reset)
+            val end=daily.optLong("endsAtMs")
+            if(end>0) {
+                val format:(Long)->String={tr("التجديد بعد","Resets in")+" "+timer(it)}
+                reset.text=format(snap.remainingMs(end))
+                liveWindow=LiveWindow(d,reset,end,{showOriginalDaily()},format)
+            }
+            for(task in councilArray(daily,"tasks")) {
+                val id=task.getString("id")
+                val available=task.optInt("available")
+                val card=originalCard(body,missionIcon(id),missionTitle(id),"${task.getLong("progress")} / ${task.getLong("target")}")
+                councilProgress(card,task.getLong("progress"),task.getLong("target"))
+                card.addView(rewardPanel(task.getJSONObject("reward")))
+                if(available>0) originalButton(card,tr("استلام المكافأة","Claim reward")+" • "+available){
+                    quote(action("CLAIM_DAILY","task" to id,"claimNumber" to task.getLong("claimNumber")),missionTitle(id)){showOriginalDaily()}
+                } else if(task.getLong("progress")<task.getLong("target")) originalButton(card,tr("الانتقال إلى المهمة","Go to task")){goToMission(id)}
+                else card.addView(storeLabel(tr("مستلمة","Claimed")))
+            }
+            originalButton(body,tr("المكافآت الملكية","Royal rewards")){showProgressHub()}
+            originalButton(body,tr("الأحداث","Events")){showEvents()}
+        }
+    }
+
+    private fun showOriginalHeroEquipment(hero:Int,selected:Int=-1) {
+        val snap=snapshot?:return
+        val weapons=snap.derived.getJSONObject("weaponDossiers")
+        val reopen={showOriginalHeroes(hero)}
+        originalWindow(R.layout.dialog_weapons){d->
+            originalText(d,R.id.tvDialogTitle,heroName(hero))
+            originalText(d,R.id.tvWeaponsInfo,tr("معدات البطل","Hero equipment"))
+            val body=requireNotNull(d.findViewById<LinearLayout>(R.id.layoutWeaponsContainer))
+            body.removeAllViews()
+            for(id in 0..4) {
+                val weapon=weapons.optJSONObject(id.toString())
+                if(id>0 && weapon?.optBoolean("owned")!=true)continue
+                val owner=weapon?.optInt("assignedHero")?:0
+                val name=if(id==0) tr("نزع التجهيز","Unequip") else weaponName(id)
+                val detail=when {
+                    id==0 -> tr("إعادة المعدة إلى المخزون","Return equipment to inventory")
+                    owner==hero -> tr("مجهز لهذا البطل","Equipped by this hero")
+                    owner>0 -> tr("مجهز لدى","Equipped by")+" "+heroName(owner)
+                    else -> tr("متاح","Available")
+                }
+                val card=originalCard(body,if(id==0) R.drawable.btt_art_equipment else weaponArts[id-1],name,detail)
+                if(id>0) card.addView(storeLabel("Lv "+weapon?.optInt("level")+" • "+tr("صقل","Refine")+" "+weapon?.optInt("refine")))
+                if(id>0&&owner==hero)continue
+                if(selected==id) {
+                    originalReveal(card)
+                    val stats=storeLabel("",14f)
+                    card.addView(stats)
+                    val confirm=originalActionButton(card,if(owner>0) tr("تأكيد النقل","Confirm transfer") else tr("تأكيد التجهيز","Confirm equipment"))
+                    originalQuote(d,confirm,card,{action("ASSIGN_WEAPON","hero" to hero,"weapon" to id)},{q->
+                        val before=snap.derived.optJSONObject("heroStats")?.optJSONObject(hero.toString())
+                        val after=q?.optJSONObject("projected")?.optJSONObject("heroStats")?.optJSONObject(hero.toString())
+                        stats.text=if(before!=null&&after!=null) listOf("attack" to tr("الهجوم","Attack"),"defense" to tr("الدفاع","Defense"),"health" to tr("الحيوية","Health")).joinToString("\n"){(key,label)->label+" "+before.optLong(key)+" → "+after.optLong(key)} else ""
+                    },reopen,showBalances=true)
+                } else originalButton(card,tr("معاينة التجهيز","Preview equipment")){showOriginalHeroEquipment(hero,id)}
+            }
+            if(cityRoute!=null) originalButton(body,tr("توزيع المعدات","Edit all assignments")){openShared(PreviewCityRoute.Section.EQUIPMENT)}
+            originalButton(body,tr("عودة للبطل","Back to hero"),reopen)
+        }
+    }
+
+    private fun showOriginalSpeedups(jobId:String,selected:String="",back:(()->Unit)?=null) {
+        val snap=snapshot?:return
+        val job=jobs().firstOrNull{it.optString("id")==jobId}
+        val done=back?:{showOperations()}
+        if(job==null || snap.remainingMs(job.optLong("endsAtMs"))<=0) { done();return }
+        val reopen={showOriginalSpeedups(jobId,back=done)}
+        val options=availableSpeedups(job)
+        val row=snap.derived.optJSONObject("workOrders")?.let{councilArray(it,"rows").firstOrNull{r->r.optString("id")==jobId}}
+        originalWindow(R.layout.dialog_speedup){d->
+            originalText(d,R.id.tvDialogTitle,tr("تسريع العملية","Speed up order"))
+            val label=originalText(d,R.id.tvRemainingTime,"")
+            originalDeadline(d,label,job,reopen)
+            val body=originalScrollBody(d)
+            body.addView(storeLabel(operationTarget(job.getString("kind"),job.getString("target")),16f,true))
+            if(options.isEmpty()) body.addView(storeLabel(tr("لا توجد تسريعات مملوكة متوافقة","No compatible owned speedups")))
+            for(option in options) {
+                val item=option.getString("item")
+                val card=originalCard(body,itemIcon(item),itemName(item),"× "+councilNumber(option.getLong("count")))
+                card.addView(storeLabel(tr("الوقت المختصر حسب آخر حالة","Time saved at last sync")+" "+timer(option.getLong("effectiveMs"))))
+                if(selected==item) {
+                    originalReveal(card)
+                    val projected=storeLabel("",13f,true)
+                    card.addView(projected)
+                    val confirm=originalActionButton(card,tr("استخدام عنصر واحد","Use one item"))
+                    originalQuote(d,confirm,card,{action("SPEEDUP","jobId" to jobId,"item" to item)},{q->
+                        val work=q?.optJSONObject("projected")?.optJSONObject("workOrders")
+                        val after=work?.let{councilArray(it,"rows").firstOrNull{r->r.optString("id")==jobId}}
+                        projected.text=when {
+                            after!=null -> tr("الوقت بعد التسريع","Remaining after speedup")+" "+timer(after.getLong("remainingMs"))
+                            work!=null -> tr("تكتمل العملية بعد التأكيد","Order completes on confirmation")
+                            else -> ""
+                        }
+                    },reopen,showBalances=true)
+                } else originalButton(card,tr("معاينة الاستخدام","Preview use")){showOriginalSpeedups(jobId,item,done)}
+            }
+            row?.optJSONObject("refundable")?.let{refund->
+                val card=originalCard(body,R.drawable.btt_art_operations,tr("إلغاء العملية","Cancel order"),councilResources(refund))
+                originalButton(card,tr("معاينة الإلغاء","Preview cancellation")){quote(action("CANCEL_JOB","jobId" to jobId),tr("إلغاء العملية","Cancel order"),done)}
+            }
+            originalButton(body,tr("إدارة التسريعات المتعددة","Multiple speedups")){showWorkDesk()}
+            originalButton(body,tr("عودة","Back"),done)
         }
     }
 
@@ -3886,6 +4234,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 "CASTLE"->showOriginalCastle()
                 "BARRACKS_1","BARRACKS_2","ARCHERY_RANGE"->showOriginalTraining(p)
                 "HOSPITAL"->showOriginalHospital()
+                "ROYAL_CAMP"->showOriginalCamp()
                 else->showOriginalBuilding(p.key)
             }
             return
@@ -4148,6 +4497,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(groupName(group),entries+listOf(tr("العودة للحقيبة","Back to inventory") to {showInventory()}),detail=if(entries.isEmpty()) tr("لا توجد أدوات مملوكة","No owned items") else tr("اختر أداة لاستخدامها","Select an owned item"),rowIcons=inv.keys().asSequence().filter { inv.getInt(it)>0 && itemGroup(it)==group }.sorted().map { itemIcon(it) }.toList()+R.drawable.btt_art_bag,tileMenu=true)
     }
     private fun speedups(job:JSONObject){
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalSpeedups(job.getString("id"));return}
         val options=availableSpeedups(job)
         if(options.isEmpty()){dialog(AlertDialog.Builder(this).setMessage(tr("لا توجد تسريعات مملوكة متوافقة مع هذه العملية","No owned speedups compatible with this job")).setPositiveButton(tr("إغلاق","Close"),null));return}
         val entries=options.map{o->val k=o.optString("item");"${itemName(k)} × ${o.optInt("count")}\n${tr("الوقت المختصر","Time saved")}: ${timer(o.optLong("effectiveMs"))}" to {quote(action("SPEEDUP","jobId" to job.optString("id"),"item" to k),itemName(k)){showOperations()}}}
@@ -4376,6 +4726,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(tr("جاهزية الدفاع","Defense readiness"),listOf(tr("المعسكر","Camp") to {showCamp()}),R.drawable.btt_art_battle,details)
     }
     private fun showCamp() {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalCamp();return}
         val snap = requireNotNull(snapshot); val s = snap.state; val camp = snap.derived.getJSONObject("camp")
         val level = s.getJSONObject("buildings").getInt("ROYAL_CAMP")
         val entries = mutableListOf<Pair<String, () -> Unit>>()
@@ -4445,6 +4796,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun propertyName(k:String):String=when(k){"WHEAT"->tr("إنتاج القمح","Wheat production");"IRON"->tr("إنتاج الحديد","Iron production");"GOLD"->tr("إنتاج الذهب","Gold production");"BUILD"->tr("سرعة البناء","Building speed");"TRAIN"->tr("سرعة التدريب","Training speed");"HEAL"->tr("سرعة العلاج","Healing speed");"RESEARCH"->tr("سرعة البحث","Research speed");"CAMP"->tr("سعة المعسكر","Camp capacity");"INFANTRY","CAVALRY","ARCHER"->troopName(k);else->k}
     private fun modifierSource(id:String):String=when{ id.startsWith("PROVINCE:")->ProvincePresentation.work(id.substringAfter(':'));id.startsWith("HERITAGE:")->heritageName(id.substringAfter(':'));id.startsWith("ACADEMY:")->studyName(id.substringAfter(':'));id=="HERO"->tr("البطل","Hero");id=="WEAPON"->tr("السلاح","Weapon");id=="SKIN"->tr("الزينة","Skin");id=="COMMANDER"->tr("القائد","Commander");id=="RESEARCH"->tr("البحث","Research");id=="VIP"->"VIP";else->id }
     private fun showProperties() {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalResearch(3);return}
         val snap=requireNotNull(snapshot);val m=snap.derived.getJSONObject("modifiers");val totals=m.getJSONObject("totals");val sources=m.getJSONArray("sources")
         val keys=listOf("WHEAT","IRON","GOLD","BUILD","TRAIN","HEAL","RESEARCH","CAMP","INFANTRY","CAVALRY","ARCHER")
         val rows=keys.map{k->"${propertyName(k)} +${totals.optInt(k)}%" to {
@@ -4532,6 +4884,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(heroName(id),rows,rowIcons=icons,customContent=panel,backTo={showHeroes()},liveDeadline=job?.optLong("endsAtMs")?:0L,onDeadline={showHeroDetail(id)})
     }
     private fun showHeroEquipment(hero:Int){
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalHeroEquipment(hero);return}
         val snap=requireNotNull(snapshot);val weapons=snap.derived.getJSONObject("weaponDossiers")
         val rows=mutableListOf<Pair<String,()->Unit>>();val icons=mutableListOf<Int>()
         for(id in 1..4){val w=weapons.getJSONObject(id.toString());if(!w.optBoolean("owned"))continue
@@ -4562,6 +4915,21 @@ class OfflineStrategyActivity : AppCompatActivity() {
         fun add(type:String,label:String,art:Int,allowed:Boolean,weapon:Int=id){if(allowed){rows.add(label to {quote(action(type,"weapon" to weapon),label){showWeaponDetail(id)}});icons.add(art)}}
         add("CRAFT_WEAPON",tr("تصنيع","Craft"),R.drawable.btt_art_forge,w.optBoolean("canCraft"));add("UPGRADE_WEAPON",tr("تطوير","Upgrade"),R.drawable.btt_art_project,w.optBoolean("canUpgrade"));add("REFINE_WEAPON",tr("صقل","Refine"),R.drawable.btt_art_refine,w.optBoolean("canRefine"));add("EQUIP_WEAPON",tr("تجهيز للبطل النشط","Equip to active hero"),R.drawable.btt_art_equipment,w.optBoolean("owned")&&!w.optBoolean("active"));add("EQUIP_WEAPON",tr("نزع التجهيز","Unequip"),R.drawable.btt_art_equipment,w.optBoolean("active"),0)
         val job=w.optJSONObject("job");if(job!=null){rows.add(tr("تفاصيل التطوير الجاري","Active upgrade details") to {showOperations()});icons.add(R.drawable.btt_art_operations)}
+        if(BuildConfig.BTT_LIVE_SERVER) {
+            originalWindow(R.layout.dialog_weapons){d->
+                originalText(d,R.id.tvDialogTitle,weaponName(id))
+                val info=originalText(d,R.id.tvWeaponsInfo,tr("خصائص المعدة","Equipment properties"))
+                val body=requireNotNull(d.findViewById<LinearLayout>(R.id.layoutWeaponsContainer))
+                body.removeAllViews();body.addView(panel)
+                for((label,run) in rows)originalButton(body,label,run)
+                if(job!=null) {
+                    originalDeadline(d,info,job){showWeaponDetail(id)}
+                    originalButton(body,tr("إدارة التطوير","Manage upgrade")){showOriginalSpeedups(job.getString("id"),back={showWeaponDetail(id)})}
+                }
+                originalButton(body,tr("عودة للمعدات","Back to equipment")){showOriginalWeapons()}
+            }
+            return
+        }
         royalChoices(weaponName(id),rows,rowIcons=icons,customContent=panel,backTo={showWeapons()},liveDeadline=job?.optLong("endsAtMs")?:0L,onDeadline={showWeaponDetail(id)})
     }
     // The council is a navigation and planning layer, not a second game engine.
@@ -4917,6 +5285,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
 
     private fun showResearch() {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalResearch();return}
         royalChoices(tr("الأبحاث والقائد","Research & commander"),listOf(
             tr("الأبحاث الأساسية","Basic research") to { showResearchBranch(false) },
             tr("مهارات القائد","Commander skills") to { showResearchBranch(true) },
@@ -4927,6 +5296,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         ),rowIcons=listOf(R.drawable.btt_art_academy,R.drawable.btt_art_commander,R.drawable.btt_art_wisdom,R.drawable.btt_art_project,R.drawable.btt_art_governance,R.drawable.btt_art_operations),tileMenu=true)
     }
     private fun showResearchBranch(skills:Boolean) {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalResearch(if(skills) 2 else 0);return}
         val s=requireNotNull(snapshot).state;val data=if(skills)s.getJSONObject("commander").getJSONObject("skills")else s.getJSONObject("research")
         val branches=listOf("ECONOMY","CONSTRUCTION","TRAINING")
         val rows=branches.map { b-> "${branchName(b)}\n${tr("المستوى","Level")}: ${data.optInt(b)}" to { quote(action(if(skills)"COMMANDER_SKILL" else "RESEARCH","branch" to b),branchName(b)) } }+listOf(tr("عودة للأبحاث والقائد","Back to research & commander") to { showResearch() })
@@ -4937,6 +5307,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun studyName(id:String):String=when(id){"AGRICULTURE"->tr("الزراعة المتقدمة","Advanced agriculture");"METALLURGY"->tr("صناعة المعادن","Metallurgy");"TREASURY"->tr("إدارة الخزانة","Treasury");"ENGINEERING"->tr("الهندسة الملكية","Royal engineering");"MEDICINE"->tr("الطب الملكي","Royal medicine");"LOGISTICS"->tr("إدارة المعسكر","Camp administration");"SCHOLARSHIP"->tr("علوم المملكة","Royal scholarship");else->id}
     private fun studyProperty(id:String):String=when(id){"WHEAT"->resourceName("wheat");"IRON"->resourceName("iron");"GOLD"->resourceName("gold");"BUILD"->tr("سرعة البناء","Building speed");"HEAL"->tr("سرعة العلاج","Healing speed");"CAMP"->tr("سعة المعسكر","Camp capacity");"RESEARCH"->tr("سرعة الأبحاث","Research speed");else->id}
     private fun showAcademy() {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalResearch(1);return}
         val snap=requireNotNull(snapshot);val arr=snap.derived.optJSONArray("academy") ?: org.json.JSONArray();val rows=mutableListOf<Pair<String,()->Unit>>()
         val j=jobs().firstOrNull { it.optString("kind") in setOf("RESEARCH","ACADEMY") }
         if(j!=null)rows.add("${tr("بحث جارٍ", "Active research")} • ${studyName(j.optString("target"))} • ${timer(snap.remainingMs(j.optLong("endsAtMs")))}" to { showStudyJob(j) })
@@ -4949,6 +5320,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(tr("الأكاديمية الملكية", "Royal academy"),rows,R.drawable.btt_art_academy,tr("سبعة مسارات مستقلة، خمسة مستويات لكل مسار. تشترك مع الأبحاث الأساسية في طابور واحد. الخصائص تتغير بعد اكتمال البحث.", "Seven paths, five levels each. Shares one queue with basic research. Bonuses activate on completion."),rowIcons=(if(j!=null)listOf(R.drawable.ic_speedup_15m) else emptyList())+listOf(R.drawable.btt_art_qanat,R.drawable.btt_art_forge,R.drawable.btt_art_mint,R.drawable.btt_art_project,R.drawable.btt_art_bimaristan,R.drawable.btt_art_camp,R.drawable.btt_art_wisdom,R.drawable.btt_art_academy))
     }
     private fun showStudy(d:JSONObject,next:JSONObject?) {
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalResearch(1,selected=d.getString("id"));return}
         val name=studyName(d.optString("id"));val rows=mutableListOf<Pair<String,()->Unit>>()
         var details="${studyProperty(d.optString("property"))} +${d.optInt("bonus")}%"
         if(next!=null){
