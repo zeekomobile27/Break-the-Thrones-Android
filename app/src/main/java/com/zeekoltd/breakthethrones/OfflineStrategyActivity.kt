@@ -3642,7 +3642,17 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     if(level==20) card.addView(storeLabel(tr("اكتمل المسار","Path completed"),14f,true))
                     else if(tab==2) card.addView(storeLabel(tr("النقطة المطلوبة: 1","Required point: 1")))
                     else card.addView(storeLabel(tr("مستوى القلعة المطلوب","Required castle level")+" ${level+1} • "+tr("تُفعّل الخصائص عند اكتمال البحث","Bonuses activate after research completes")))
-                    if(eligible) {
+                    if(eligible&&tab==0){
+                        val cost=storeLabel("",13f,true);card.addView(cost)
+                        val duration=storeLabel("",13f,true);card.addView(duration)
+                        val confirm=originalActionButton(card,tr("بدء البحث","Start research"))
+                        val bonus=cityBonus(snap,"RESEARCH")
+                        bindCityWork(d,snap,confirm,card,cost,duration,
+                            snap.state.optString("ruleset")==CityWorkMath.RULESET&&bonus in 0..100,
+                            {action("RESEARCH","branch" to branch)},
+                            {CityWorkMath.research(level,bonus)},
+                            {showOriginalResearch(tab,branch,selected)})
+                    } else if(eligible) {
                         if(selected!=branch) originalButton(card,tr("عرض المستوى التالي","View next level")){showOriginalResearch(tab,branch,branch)}
                         else {
                             val projected=storeLabel("",13f)
@@ -3669,14 +3679,17 @@ class OfflineStrategyActivity : AppCompatActivity() {
                         originalLevels(card,level,5,eligible){showOriginalResearch(1,selected=id)}
                         if(next!=null) {
                             card.addView(storeLabel(tr("القلعة","Castle")+" ${next.getInt("castle")}   •   "+branchName(next.getString("branch"))+" ${next.getInt("basicLevel")}"))
-                            card.addView(storeLabel(councilResources(next.optJSONObject("resources"))))
-                            card.addView(storeLabel(tr("المدة الأساسية","Base duration")+" "+timer(next.getLong("durationMs"))))
+                            val cost=storeLabel(councilResources(next.optJSONObject("resources")),13f,true);card.addView(cost)
+                            val duration=storeLabel(tr("المدة الأساسية","Base duration")+" "+timer(next.getLong("durationMs")),13f,true);card.addView(duration)
                             if(eligible) {
-                                if(selected==id) {
-                                    originalReveal(card)
-                                    val confirm=originalActionButton(card,tr("بدء البحث","Start research"))
-                                    originalQuote(d,confirm,card,{action("STUDY_ACADEMY","study" to id)},{},{showOriginalResearch(1)},showBalances=true)
-                                } else originalButton(card,tr("عرض المستوى التالي","View next level")){showOriginalResearch(1,selected=id)}
+                                val confirm=originalActionButton(card,tr("بدء البحث","Start research"))
+                                val bonus=cityBonus(snap,"RESEARCH")
+                                val price=cityWallet(next.optJSONObject("resources"))
+                                bindCityWork(d,snap,confirm,card,cost,duration,
+                                    snap.state.optString("ruleset")==CityWorkMath.RULESET&&bonus in 0..100&&price!=null,
+                                    {action("STUDY_ACADEMY","study" to id)},
+                                    {price?.let{CityWorkMath.timed(it,next.getLong("durationMs"),bonus)}},
+                                    {showOriginalResearch(1,selected=id)})
                             } else card.addView(storeLabel(if(active!=null) tr("طابور الأبحاث مشغول","Research queue occupied") else tr("متطلبات غير مكتملة","Requirements not met")))
                         }
                     }
@@ -4606,7 +4619,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             return
         }
         val type=command.getString("type")
-        check(type in setOf("TRAIN","COLLECT_RESOURCE","COLLECT","UPGRADE_BUILDING","SPEEDUP"))
+        check(type in setOf("TRAIN","COLLECT_RESOURCE","COLLECT","UPGRADE_BUILDING","SPEEDUP","PROMOTE","HEAL","HEAL_GROUP","RESEARCH","STUDY_ACADEMY","UPGRADE_HAZM"))
         val started=SystemClock.elapsedRealtime()
         val payload=command.toString()
         livePreviewEpoch.incrementAndGet()
@@ -4944,7 +4957,16 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 originalQueue(d,body,confirm,clock,running,reopen)
             }else if(next!=null&&target>current&&next.optBoolean("ready")){
                 if(advanced){
-                    originalQuote(d,confirm,body,{action("UPGRADE_HAZM","building" to key)},{q->
+                    val bonus=cityBonus(s,"BUILD")
+                    val price=cityWallet(next.optJSONObject("cost"))
+                    val expected=price?.let{CityWorkMath.timed(it,next.optLong("durationMs"),bonus)}
+                    if(s.state.optString("ruleset")==CityWorkMath.RULESET&&expected!=null){
+                        clock.text=tr("المستوى التالي","Next level")+" $target • "+timer(expected.durationMs)
+                        confirm.isEnabled=cityWallet(s.state.optJSONObject("resources"))?.canPay(expected.price)==true
+                        confirm.safeClick{
+                            sendCity(action("UPGRADE_HAZM","building" to key),s.revision,d,reopen)
+                        }
+                    }else originalQuote(d,confirm,body,{action("UPGRADE_HAZM","building" to key)},{q->
                         q?.optJSONObject("job")?.let{clock.text=timer(it.getLong("endsAtMs")-it.getLong("startsAtMs"))}
                     },reopen)
                 }else confirm.safeClick{
@@ -4988,7 +5010,50 @@ class OfflineStrategyActivity : AppCompatActivity() {
             originalButton(body,tr("تطوير المبنى","Upgrade building")){showCityBuildingFocus(p.key,false,reopen)}
         }
     }
-    private fun showFocusedPromotion(p:Plot,sourceTier:Int){
+    private fun cityWallet(obj:JSONObject?):CityWorkPrice? {
+        if(obj==null)return null
+        val wheat=obj.optLong("wheat",-1L);val iron=obj.optLong("iron",-1L);val gold=obj.optLong("gold",-1L)
+        if(minOf(wheat,iron,gold)<0L)return null
+        return CityWorkPrice(wheat,iron,gold)
+    }
+    private fun cityBonus(s:StrategySnapshot,kind:String):Int =
+        s.derived.optJSONObject("modifiers")?.optJSONObject("totals")?.optInt(kind,-1)?:-1
+
+    private fun cityPriceText(price:CityWorkPrice,wallet:CityWorkPrice?):String =
+        price.resources().filterValues{it>0L}.entries.joinToString("  •  "){(r,n)->
+            resourceName(r)+" "+councilNumber(n)+(if((wallet?.resources()?.get(r)?:-1L)<n)" ✗" else "")
+        }.ifEmpty{tr("مجاني","Free")}
+
+    private fun bindCityWork(d:GameDialog,s:StrategySnapshot,confirm:TextView,panel:LinearLayout,
+                             cost:TextView,clock:TextView,supported:Boolean,request:()->JSONObject?,
+                             estimate:(JSONObject)->CityWorkEstimate?,recover:()->Unit):()->Unit{
+        val wallet=cityWallet(s.state.optJSONObject("resources"))
+        if(!supported||wallet==null){
+            return originalQuote(d,confirm,panel,request,{q->
+                cost.text=q?.optJSONObject("balanceDelta")?.let{delta->
+                    listOf("wheat","iron","gold").joinToString(" • "){r->resourceName(r)+" "+councilNumber(-delta.optLong(r))}
+                }?:tr("بانتظار التكلفة المعتمدة","Awaiting confirmed cost")
+                clock.text=q?.optJSONObject("job")?.let{timer(it.getLong("endsAtMs")-it.getLong("startsAtMs"))}?:""
+            },recover)
+        }
+        val render:()->Unit={
+            val cmd=request()
+            val q=cmd?.let(estimate)
+            cost.text=q?.let{cityPriceText(it.price,wallet)}?:tr("اختر عدداً صالحاً","Select a valid amount")
+            clock.text=q?.let{timer(it.durationMs)}?:""
+            confirm.isEnabled=q!=null&&wallet.canPay(q.price)
+        }
+        confirm.safeClick{
+            val cmd=request()
+            val q=cmd?.let(estimate)
+            if(cmd!=null&&q!=null&&wallet.canPay(q.price))sendCity(cmd,s.revision,d,recover)
+            else render()
+        }
+        render()
+        return render
+    }
+
+    private fun showFocusedPromotion(p:Plot,sourceTier:Int,quantity:Int=1){
         val s=snapshot?:return
         val t=when(p.key){"BARRACKS_1"->"INFANTRY";"ARCHERY_RANGE"->"ARCHER";else->"CAVALRY"}
         val row=s.derived.optJSONObject("modernization")?.let{councilArray(it,"rows")}?.firstOrNull{it.optString("troop")==t}?:return
@@ -4998,35 +5063,69 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val running=jobs().firstOrNull{it.optString("kind") in setOf("TRAIN","PROMOTE")&&it.optString("target").substringBefore(':')==t}
         if(running!=null||sourceTier !in 1 until target||limit<=0){showFocusedTraining(p);return}
         val art=when(t){"INFANTRY"->R.drawable.btt_art_infantry;"CAVALRY"->R.drawable.btt_art_cavalry;else->R.drawable.btt_art_archery}
-        val reopen={showFocusedPromotion(p,sourceTier)}
+        val reopen={showFocusedPromotion(p,sourceTier,quantity)}
         originalWindow(R.layout.dialog_city_building_focus){d->
             focusHeader(d,p.key,tr("ترقية القوات","Troop promotion"),tr("مستوى","Level")+" "+s.state.getJSONObject("buildings").getInt(p.key),{showFocusedTraining(p)})
             originalText(d,R.id.cityFocusSection,tr("ترقية الجنود الموجودين","Promote existing troops"))
             val body=d.findViewById<LinearLayout>(R.id.cityFocusBody)!!
             focusLine(body,art,troopName(t),"T$sourceTier → T$target")
             focusLine(body,art,tr("المتاح للترقية","Available for promotion"),councilNumber(limit.toLong()))
+            val comparison=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER}
+            fun portrait(tier:Int):LinearLayout=LinearLayout(this).apply{
+                orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
+                addView(ImageView(this@OfflineStrategyActivity).apply{
+                    setImageBitmap(rankPortrait(t,tier-1));scaleType=ImageView.ScaleType.CENTER_INSIDE
+                },LinearLayout.LayoutParams(dp(82),dp(82)))
+                addView(storeLabel(tr("الدرجة","Tier")+" "+tier,13f,true))
+            }
+            comparison.addView(portrait(sourceTier),LinearLayout.LayoutParams(0,-2,1f))
+            comparison.addView(storeLabel("→",24f,true))
+            comparison.addView(portrait(target),LinearLayout.LayoutParams(0,-2,1f))
+            body.addView(comparison)
+            val bonus=cityBonus(s,"TRAIN")
+            val wallet=cityWallet(s.state.optJSONObject("resources"))
+            val supported=s.state.optString("ruleset")==CityWorkMath.RULESET&&bonus in 0..100
+            val unit=CityWorkMath.promote(t,sourceTier,target,1,bonus)
+            val affordable=if(supported&&unit!=null&&wallet!=null)wallet.affordable(unit.price,limit) else limit
             var change:()->Unit={}
-            val amount=originalQuantity(body,{limit}){change()}
+            val amount=originalQuantity(body,{affordable}){change()}
+            val seek=android.widget.SeekBar(this).apply{max=(affordable-1).coerceAtLeast(0);isEnabled=affordable>0}
+            body.addView(seek,LinearLayout.LayoutParams(-1,dp(40)))
+            seek.setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener{
+                override fun onStartTrackingTouch(s:android.widget.SeekBar){}
+                override fun onStopTrackingTouch(s:android.widget.SeekBar){}
+                override fun onProgressChanged(s:android.widget.SeekBar,progress:Int,fromUser:Boolean){if(fromUser&&!busy)amount.setText((progress+1).toString())}
+            })
+            amount.addTextChangedListener(object:TextWatcher{
+                override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){seek.progress=((s?.toString()?.toIntOrNull()?:1)-1).coerceIn(0,seek.max)}
+                override fun afterTextChanged(s:Editable?){}
+            })
             val confirm=originalText(d,R.id.cityFocusConfirm,tr("ترقية القوات","Promote"))
             val clock=originalText(d,R.id.cityFocusTime,"")
             val cost=storeLabel("",13f,true);body.addView(cost)
-            change=originalQuote(d,confirm,body,{
+            change=bindCityWork(d,s,confirm,body,cost,clock,supported,{
                 val n=amount.text.toString().toIntOrNull()
                 if(n!=null&&n in 1..limit)action("PROMOTE","troop" to t,"tier" to sourceTier,"toTier" to target,"amount" to n) else null
-            },{q->
-                cost.text=q?.optJSONObject("balanceDelta")?.let{v->listOf("wheat","iron","gold").joinToString(" • "){r->resourceName(r)+" "+councilNumber(-v.optLong(r))}}?:tr("بانتظار التكلفة المعتمدة","Awaiting confirmed cost")
-                clock.text=q?.optJSONObject("job")?.let{timer(it.getLong("endsAtMs")-it.getLong("startsAtMs"))}?:""
-            },reopen,showBalances=true)
+            },{cmd->CityWorkMath.promote(t,sourceTier,target,cmd.getInt("amount"),bonus)},
+                {showFocusedPromotion(p,sourceTier,amount.text.toString().toIntOrNull()?:1)})
+            amount.setText(quantity.coerceIn(1,affordable.coerceAtLeast(1)).toString())
+            change()
         }
     }
     private val rankSheet by lazy {
         requireNotNull(android.graphics.BitmapFactory.decodeResource(resources,R.drawable.city_troop_ranks))
     }
+    private val rankPortraitCache=android.util.LruCache<String,android.graphics.Bitmap>(30)
     private fun rankPortrait(type:String,index:Int):android.graphics.Bitmap{
+        val key="$type:$index"
+        rankPortraitCache.get(key)?.let{return it}
         val sheet=rankSheet
         val row=when(type){"INFANTRY"->0;"CAVALRY"->2;else->4}+index/5
         val cell=sheet.width/5
-        return android.graphics.Bitmap.createBitmap(sheet,index%5*cell+2,row*cell+2,cell-4,cell-4)
+        val bitmap=android.graphics.Bitmap.createBitmap(sheet,index%5*cell+2,row*cell+2,cell-4,cell-4)
+        rankPortraitCache.put(key,bitmap)
+        return bitmap
     }
     private fun showFocusedTraining(p:Plot,preferred:Int=-1,quantity:Int=1) {
         val s=snapshot?:return
@@ -5157,7 +5256,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             if(cityRoute!=null)originalButton(body,tr("إدارة التدريب والترقية والعلاج","Personnel operations")){openShared(PreviewCityRoute.Section.PERSONNEL)}
         }
     }
-    private fun showFocusedHospital(){
+    private fun showFocusedHospital(preferred:String="",quantity:Int=1){
         val s=snapshot?:return
         val hospital=s.derived.optJSONObject("hospital")?:return
         val troops=s.state.getJSONObject("troops")
@@ -5172,7 +5271,20 @@ class OfflineStrategyActivity : AppCompatActivity() {
             options.add(LiveCommandChoice(name,action("HEAL_GROUP","priority" to priority),q.optInt("max")))
         }
         val active=hospital.optJSONObject("active")
-        val reopen={showFocusedHospital()}
+        val bonus=cityBonus(s,"HEAL")
+        val wallet=cityWallet(s.state.optJSONObject("resources"))
+        val woundedStacks=troops.keys().asSequence().associateWith{k->troops.getJSONObject(k).optInt("wounded")}
+        fun treatmentKey(cmd:JSONObject)=if(cmd.optString("type")=="HEAL_GROUP")cmd.optString("priority")
+            else cmd.optString("troop")+":"+cmd.optInt("tier")
+        val groupMatches=wallet!=null&&councilArray(hospital,"options").filter{it.optBoolean("eligible")&&it.optInt("max")>0}.all{row->
+            val local=CityWorkMath.group(woundedStacks,wallet,row.optString("priority"),row.optInt("max"),limit,bonus)
+            val units=row.optJSONObject("units")
+            local!=null&&units!=null&&local.work.price==cityWallet(row.optJSONObject("cost"))&&
+                local.work.durationMs==row.optLong("effectiveMs")&&local.units.keys==units.keys().asSequence().toSet()&&
+                local.units.all{(k,n)->units.optInt(k)==n}
+        }
+        val supported=s.state.optString("ruleset")==CityWorkMath.RULESET&&bonus in 0..100&&groupMatches
+        val reopen={showFocusedHospital(preferred,quantity)}
         originalWindow(R.layout.dialog_city_building_focus){d->
             focusHeader(d,"HOSPITAL",tr("علاج القوات","Troop treatment"),tr("مستوى","Level")+" "+s.state.getJSONObject("buildings").getInt("HOSPITAL"))
             originalText(d,R.id.cityFocusSection,tr("الجرحى والعلاج","Wounds & treatment"))
@@ -5186,25 +5298,68 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 val wounded=troops.keys().asSequence().filter{it.startsWith("$type:")}.sumOf{troops.getJSONObject(it).optLong("wounded")}
                 focusLine(body,art,troopName(type),councilNumber(wounded))
             }
-            var selected=0;var change:()->Unit={}
+            var selected=options.indexOfFirst{treatmentKey(it.action)==preferred}.coerceAtLeast(0)
+            var change:()->Unit={}
             if(active!=null)originalQueue(d,body,confirm,clock,active,reopen)
             else if(options.isEmpty()){confirm.isEnabled=false;body.addView(storeLabel(tr("لا توجد وحدات مصابة مسجلة","No wounded units recorded")))}
             else{
-                val selection=Spinner(this).apply{adapter=ArrayAdapter(this@OfflineStrategyActivity,android.R.layout.simple_spinner_dropdown_item,options.map{it.label});contentDescription=tr("نوع العلاج","Treatment type")}
-                body.addView(selection,LinearLayout.LayoutParams(-1,dp(50)))
-                val quantity=originalQuantity(body,{options.getOrNull(selected)?.max?:0}){change()}
-                selection.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
-                    override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){selected=position;change()}
-                    override fun onNothingSelected(parent:AdapterView<*>?){}
+                val rail=android.widget.HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false}
+                val cards=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+                rail.addView(cards);body.addView(rail,LinearLayout.LayoutParams(-1,-2))
+                fun maximum():Int{
+                    val choice=options[selected]
+                    if(!supported||wallet==null||choice.action.optString("type")=="HEAL_GROUP")return choice.max
+                    val unit=CityWorkMath.heal(choice.action.optString("troop"),choice.action.optInt("tier"),1,bonus)
+                    return unit?.let{wallet.affordable(it.price,choice.max)}?:0
                 }
+                val countInput=originalQuantity(body,{maximum()}){change()}
+                val seek=android.widget.SeekBar(this)
+                body.addView(seek,LinearLayout.LayoutParams(-1,dp(40)))
+                val chosen=storeLabel("",13f,true);body.addView(chosen)
+                fun refreshChoice(){
+                    for(i in 0 until cards.childCount)cards.getChildAt(i).background=royalTileBackground(i==selected)
+                    chosen.text=options[selected].label+" • "+tr("الحد المتاح","Available")+" "+maximum()
+                    seek.max=(maximum()-1).coerceAtLeast(0);seek.isEnabled=maximum()>0
+                    val n=countInput.text.toString().toIntOrNull()?:1
+                    if(n>maximum().coerceAtLeast(1))countInput.setText(maximum().coerceAtLeast(1).toString())
+                    seek.progress=((countInput.text.toString().toIntOrNull()?:1)-1).coerceIn(0,seek.max)
+                    change()
+                }
+                for((index,choice) in options.withIndex()){
+                    val cmd=choice.action
+                    val tile=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(4),dp(4),dp(4),dp(4))}
+                    val img=ImageView(this).apply{
+                        if(cmd.optString("type")=="HEAL_GROUP"||cmd.optString("troop")=="SIEGE")setImageResource(R.drawable.btt_art_hospital)
+                        else setImageBitmap(rankPortrait(cmd.optString("troop"),cmd.optInt("tier").coerceIn(1,10)-1))
+                        scaleType=ImageView.ScaleType.CENTER_INSIDE
+                    }
+                    tile.addView(img,LinearLayout.LayoutParams(dp(52),dp(52)))
+                    tile.addView(storeLabel(choice.label,11f,true).apply{maxLines=2})
+                    cards.addView(tile,LinearLayout.LayoutParams(dp(105),-2).apply{marginEnd=dp(3)})
+                    tile.safeClick{if(!busy){selected=index;refreshChoice()}}
+                }
+                seek.setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener{
+                    override fun onStartTrackingTouch(s:android.widget.SeekBar){}
+                    override fun onStopTrackingTouch(s:android.widget.SeekBar){}
+                    override fun onProgressChanged(s:android.widget.SeekBar,progress:Int,fromUser:Boolean){if(fromUser&&!busy)countInput.setText((progress+1).toString())}
+                })
+                countInput.addTextChangedListener(object:TextWatcher{
+                    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+                    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){seek.progress=((s?.toString()?.toIntOrNull()?:1)-1).coerceIn(0,seek.max)}
+                    override fun afterTextChanged(s:Editable?){}
+                })
                 val cost=storeLabel("",13f,true);body.addView(cost)
-                change=originalQuote(d,confirm,body,{
-                    val option=options.getOrNull(selected);val n=quantity.text.toString().toIntOrNull()
+                change=bindCityWork(d,s,confirm,body,cost,clock,supported,{
+                    val option=options.getOrNull(selected);val n=countInput.text.toString().toIntOrNull()
                     if(option!=null&&n!=null&&n in 1..option.max)JSONObject(option.action.toString()).put("amount",n) else null
-                },{q->
-                    cost.text=q?.optJSONObject("balanceDelta")?.let{v->listOf("wheat","iron","gold").joinToString(" • "){r->resourceName(r)+" "+councilNumber(-v.optLong(r))}}?:tr("بانتظار التكلفة المعتمدة","Awaiting confirmed cost")
-                    clock.text=q?.optJSONObject("job")?.let{timer(it.getLong("endsAtMs")-it.getLong("startsAtMs"))}?:""
-                },reopen)
+                },{cmd->
+                    if(cmd.optString("type")=="HEAL_GROUP"&&wallet!=null)
+                        CityWorkMath.group(woundedStacks,wallet,cmd.getString("priority"),cmd.getInt("amount"),limit,bonus)?.work
+                    else CityWorkMath.heal(cmd.optString("troop"),cmd.optInt("tier"),cmd.getInt("amount"),bonus)
+                },{showFocusedHospital(treatmentKey(options[selected].action),countInput.text.toString().toIntOrNull()?:1)})
+                countInput.setText(quantity.coerceIn(1,maximum().coerceAtLeast(1)).toString())
+                refreshChoice()
+                rail.post{val c=cards.getChildAt(selected);rail.scrollTo((c.left+c.right-rail.width)/2,0)}
             }
             originalButton(body,tr("تطوير دار الشفاء","Upgrade hospital")){showCityBuildingFocus("HOSPITAL",false,reopen)}
             if(cityRoute!=null)originalButton(body,tr("إدارة التدريب والعلاج","Personnel operations")){openShared(PreviewCityRoute.Section.PERSONNEL)}
