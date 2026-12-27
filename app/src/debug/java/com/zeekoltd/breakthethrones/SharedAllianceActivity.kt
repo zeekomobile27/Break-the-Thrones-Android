@@ -86,6 +86,129 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var viewportMovedAt=0L
     private var viewportReading=false
     private var viewportRefreshKey:WorldSectorKey?=null
+    // Independent, display-only read lane. Never acquires the command journal.
+    private val castleReader=Executors.newSingleThreadExecutor()
+    private var castleRealm:String?=null
+    private var castleHome:WorldPoint?=null
+    private var castleEpoch=0L
+    private var castleReading=false
+    private var castleCycle=false
+    private var castleComplete=false
+    private var castleNextAt=0L
+    private var castleAfter:String?=null
+    private val castleDraft=linkedMapOf<String,WorldMapSite>()
+    private var castleSites=emptyList<WorldMapSite>()
+    private var castleShown=emptyList<WorldMapSite>()
+    private var castleDialog:AlertDialog?=null
+    private var castleDialogRefresh:(()->Unit)?=null
+
+    private fun prepareCastleDirectory(anchor:SharedSectorSnapshot){
+        val realm=anchor.json.getString("realm")
+        if(castleRealm==realm&&castleHome==anchor.home)return
+        castleRealm=realm;castleHome=anchor.home;castleEpoch++
+        castleReading=false;castleCycle=false;castleComplete=false;castleNextAt=0L;castleAfter=null
+        castleDraft.clear();castleSites=emptyList();castleShown=emptyList()
+        castleDialog?.dismiss()
+    }
+    private data class CastlePage(val sites:List<WorldMapSite>,val after:String?)
+    private fun readCastleDirectory(raw:JSONObject,realm:String,home:WorldPoint,after:String?):CastlePage {
+        require(raw.getString("realm")==realm&&raw.getLong("serverTimeMs")>0L)
+        val h=raw.getJSONObject("home")
+        require(h.length()==2&&h.getInt("x").toFloat()==home.x&&h.getInt("y").toFloat()==home.y)
+        val a=raw.getJSONArray("castles");require(a.length()<=100)
+        var previous=after.orEmpty()
+        val sites=(0 until a.length()).map{i->
+            val r=a.getJSONObject(i);require(r.length()==3&&r.getString("kind")=="CASTLE")
+            fun coord(key:String):Int{
+                val n=r.get(key);require(n is Number)
+                val v=n.toInt();require(v in 0..999&&n.toDouble()==v.toDouble())
+                return v
+            }
+            val x=coord("x");val y=coord("y");val key="${x}_${y}"
+            require(key>previous);previous=key
+            WorldMapSite("castle:$key",x,y,"castle")
+        }
+        val next=if(raw.isNull("nextCursor"))null else raw.getString("nextCursor")
+        require(next==null||(sites.size==100&&next==previous))
+        return CastlePage(sites,next)
+    }
+    private fun updateCastleDirectory(anchor:SharedSectorSnapshot) {
+        if(!BuildConfig.BTT_LIVE_SERVER||castleReading||!chamberResumed||busy||pending)return
+        prepareCastleDirectory(anchor)
+        val now=android.os.SystemClock.elapsedRealtime()
+        if(now<castleNextAt)return
+        if(!castleCycle){castleCycle=true;castleAfter=null;castleDraft.clear()}
+        val epoch=castleEpoch;val realm=anchor.json.getString("realm");val home=anchor.home;val after=castleAfter
+        castleReading=true
+        castleReader.execute{
+            val result=runCatching{
+                val transport=LiveCallableTransport(applicationContext)
+                transport.open()
+                readCastleDirectory(transport.call("getKingdomCastles",JSONObject().put("after",after?:JSONObject.NULL)),realm,home,after)
+            }
+            main.post{
+                if(!live||epoch!=castleEpoch)return@post
+                castleReading=false
+                val at=android.os.SystemClock.elapsedRealtime()
+                result.onSuccess{page->
+                    page.sites.forEach{castleDraft[it.id]=it}
+                    // Bound local memory and prevent an invalid/paginated response from looping forever.
+                    if(castleDraft.size>2000){
+                        castleCycle=false;castleAfter=null;castleDraft.clear();castleNextAt=at+30_000L
+                    }else{
+                        castleAfter=page.after
+                        if(page.after==null){
+                            castleSites=visibleWorldCastles(castleDraft.values.toList(),home)
+                            castleComplete=true;castleCycle=false;castleNextAt=at+90_000L
+                        }else{
+                            if(!castleComplete)castleSites=visibleWorldCastles(castleDraft.values.toList(),home)
+                            castleNextAt=at+1_200L
+                        }
+                    }
+                }.onFailure{castleNextAt=at+12_000L}
+                castleDialogRefresh?.invoke()
+                if(viewportMap?.isAttachedToWindow==true)updateViewport()
+            }
+        }
+    }
+    private fun kingdomCastles(current:SharedSectorSnapshot):List<WorldMapSite> =
+        visibleWorldCastles(mergeKingdomMapSites(viewportCache.lastConfirmed(viewportKeys).flatMap{it.visualSites()},castleSites,current.home),current.home)
+    private fun showKingdomCastles(current:SharedSectorSnapshot){
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(4),dp(12),dp(6))}
+        val note=label("",13f,true);panel.addView(note)
+        val list=android.widget.ListView(this)
+        val adapter=ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,mutableListOf())
+        list.adapter=adapter
+        panel.addView(list,LinearLayout.LayoutParams(-1,dp(330)))
+        var shown=emptyList<WorldMapSite>()
+        fun populate(){
+            val home=current.home
+            shown=kingdomCastles(current).sortedWith(compareBy<WorldMapSite>{
+                maxOf(kotlin.math.abs(it.x-home.x.toInt()),kotlin.math.abs(it.y-home.y.toInt()))
+            }.thenBy{it.y}.thenBy{it.x})
+            adapter.clear()
+            adapter.addAll(shown.map{site->
+                val distance=maxOf(kotlin.math.abs(site.x-home.x.toInt()),kotlin.math.abs(site.y-home.y.toInt()))
+                t("قلعة","Castle")+(site.appearance?.let{" • "+t("مستوى","Lv")+" "+it.level}?:"")+" • "+coordinateText(site.x,site.y)+" • "+t("مسافة","Distance")+" $distance"
+            })
+            note.text=when{
+                !castleComplete->t("جارٍ اكتشاف قلاع المملكة…","Discovering kingdom castles…")
+                shown.isEmpty()->t("لا توجد قلاع أخرى مؤكدة في هذه المملكة.","No other confirmed castles in this kingdom.")
+                else->t("قلاع المملكة","Kingdom castles")+" • "+shown.size
+            }
+        }
+        val dialog=AlertDialog.Builder(this).setTitle(t("قلاع المملكة","Kingdom castles")).setView(panel)
+            .setNegativeButton(t("إغلاق","Close"),null).create()
+        castleDialog=dialog;castleDialogRefresh={populate()}
+        dialog.setOnDismissListener{if(castleDialog===dialog){castleDialog=null;castleDialogRefresh=null}}
+        list.setOnItemClickListener{_,_,position,_->
+            val site=shown.getOrNull(position)?:return@setOnItemClickListener
+            dialog.dismiss()
+            locate(WorldPoint(site.x.toFloat(),site.y.toFloat()))
+            viewportMap?.let{map->val zoom=map.cameraPose().zoom;if(zoom<1.65f)map.changeZoom(1.65f/zoom)}
+        }
+        populate();dialog.show();updateCastleDirectory(current)
+    }
 
     private fun bindViewport(map:WorldSceneView,current:SharedSectorSnapshot,caption:TextView){
         if(!BuildConfig.BTT_LIVE_SERVER)return
@@ -93,9 +216,10 @@ class SharedAllianceActivity : AppCompatActivity() {
         if(previous==null || previous.revision!=current.revision || previous.home!=current.home ||
             previous.json.getString("realm")!=current.json.getString("realm")){viewportCache.clear();viewportTraffic.clear()}
         viewportAnchor=current
+        prepareCastleDirectory(current)
         val key=WorldSectorKey(current.request.cx,current.request.cy);val received=android.os.SystemClock.elapsedRealtime()
         viewportCache.put(key,current,received);current.traffic?.let{viewportTraffic.put(key,it,received)}
-        viewportMap=map;viewportCaption=caption;viewportKeys=emptyList();viewportShown=emptyList()
+        viewportMap=map;viewportCaption=caption;viewportKeys=emptyList();viewportShown=emptyList();castleShown=emptyList()
         viewportReads.reset();viewportRefreshKey=null
         viewportMovedAt=android.os.SystemClock.elapsedRealtime()
         map.post{if(viewportMap===map)updateViewport()}
@@ -105,7 +229,9 @@ class SharedAllianceActivity : AppCompatActivity() {
     private fun updateViewport(){
         val map=viewportMap ?: return
         val anchor=viewportAnchor ?: return
-        if(!live||!chamberResumed||tab!=6||!worldExpanded||!map.isAttachedToWindow||world!==anchor||busy||pending||!hasWindowFocus())return
+        if(!live||!chamberResumed||tab!=6||!worldExpanded||!map.isAttachedToWindow||world!==anchor||busy||pending)return
+        if(hasWindowFocus()||castleDialog?.isShowing==true)updateCastleDirectory(anchor)
+        if(!hasWindowFocus())return
         val now=android.os.SystemClock.elapsedRealtime()
         val keys=map.visibleSectorKeys()
         if(keys.isEmpty())return
@@ -113,9 +239,9 @@ class SharedAllianceActivity : AppCompatActivity() {
             viewportKeys=keys;viewportMovedAt=now
         }
         val pages=viewportCache.lastConfirmed(keys)
-        if(pages!=viewportShown){
-            viewportShown=pages
-            map.updateViewport(pages.flatMap{it.visualSites()},pages.flatMap{it.visualTerritory()},pages.flatMap{it.visualWildlife()})
+        if(pages!=viewportShown||castleSites!=castleShown){
+            viewportShown=pages;castleShown=castleSites
+            map.updateViewport(mergeKingdomMapSites(pages.flatMap{it.visualSites()},castleSites,anchor.home),pages.flatMap{it.visualTerritory()},pages.flatMap{it.visualWildlife()})
             // Traffic is anonymous and has a server-issued short expiry. Never extend it.
             applyViewportTraffic(map,keys)
             pages.maxByOrNull{it.json.getLong("serverTimeMs")}?.json?.getJSONObject("balance")?.let{balance->
@@ -214,9 +340,9 @@ class SharedAllianceActivity : AppCompatActivity() {
         val frame=liveMapFrame ?: return false
         if(!BuildConfig.BTT_LIVE_SERVER||tab!=6||!worldExpanded||world==null||!frame.isAttachedToWindow)return false
         liveMapShield?.let{frame.removeView(it)}
-        val shield=FrameLayout(this).apply{isClickable=true;isFocusable=true;setBackgroundColor(0x22332211)}
+        val shield=FrameLayout(this).apply{isClickable=false;isFocusable=false}
         frame.addView(shield,FrameLayout.LayoutParams(-1,-1))
-        shield.addView(label(status,14f,true).apply{background=bg();setPadding(dp(16),dp(10),dp(16),dp(10))},FrameLayout.LayoutParams(-2,-2,Gravity.CENTER))
+        shield.addView(label(status,14f,true).apply{background=bg();setPadding(dp(16),dp(10),dp(16),dp(10))},FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.END).apply{topMargin=dp(98);marginEnd=dp(8)})
         liveMapShield=shield
         return true
     }
@@ -501,7 +627,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         stopTrafficTracking?.invoke();stopTrafficTracking=null
         main.removeCallbacksAndMessages(null)
         worker.execute { gateway?.close(); gateway = null }
-        worker.shutdown()
+        worker.shutdown();castleReader.shutdownNow()
         super.onDestroy()
     }
     private fun connection(): ChamberStrategyGateway {
@@ -4737,7 +4863,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         map.setLandSelection(worldLandSelection)
         val startPose=worldPose ?: if(BuildConfig.BTT_LIVE_SERVER && current.home.x in current.bounds.minX..current.bounds.maxX && current.home.y in current.bounds.minY..current.bounds.maxY)WorldCameraPose(current.home.x,current.home.y,2.2f) else null
         map.restoreCamera(startPose,null){pose,_->worldPose=pose;viewportMovedAt=android.os.SystemClock.elapsedRealtime()}
-        map.setProvinceBorders(worldProvinceBorders)
+        map.setProvinceBorders(!BuildConfig.BTT_LIVE_SERVER&&worldProvinceBorders)
         map.setTerritoryBorders(worldTerritoryBorders)
         map.contentDescription=t("خريطة عالم المملكة","Kingdom world map")
         map.onMarchClick{if(!busy&&!pending){tab=4;workSection=3;armySection=8;render()}}
@@ -4763,7 +4889,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val targets=mutableListOf<Triple<Int,Int,String>>()
         val pages=if(BuildConfig.BTT_LIVE_SERVER && viewportMap?.isAttachedToWindow==true)
             viewportCache.lastConfirmed(viewportKeys) else listOf(current)
-        val castles=visibleWorldCastles(pages.flatMap{it.visualSites()},current.home)
+        val castles=visibleWorldCastles(mergeKingdomMapSites(pages.flatMap{it.visualSites()},if(BuildConfig.BTT_LIVE_SERVER)castleSites.filter{WorldSectorKey(it.x/32,it.y/32) in viewportKeys}else emptyList(),current.home),current.home)
         val homeX=current.home.x.toInt();val homeY=current.home.y.toInt()
         targets.add(Triple(homeX,homeY,t("قلعتي","My castle")+" • "+coordinateText(homeX,homeY)))
         val wild=current.wildlifeDirectory
@@ -4847,13 +4973,13 @@ class SharedAllianceActivity : AppCompatActivity() {
         val rail=row(tools)
         imageAction(rail,t("قلعتي","Home"),R.drawable.btt_art_castle){locate(current.home)}
         imageAction(rail,t("الأهداف","Targets"),R.drawable.btt_art_monster){worldTargets(current)}
-        imageAction(rail,t("إحداثيات","Locate"),R.drawable.btt_art_world){coordinates()}
+        imageAction(rail,t("القلاع","Castles"),R.drawable.btt_art_world){showKingdomCastles(current)}
         imageAction(rail,t("الفيالق","Corps"),R.drawable.btt_art_legion){tab=4;workSection=3;armySection=6;render()}
         trackingButton(rail,map,current,compact=true)
         imageAction(rail,t("أدوات","Tools"),R.drawable.btt_art_bag){
             val options=mutableListOf<Pair<String,()->Unit>>()
             options.add(t("حدود التحالفات","Alliance borders") to {worldTerritoryBorders=!worldTerritoryBorders;map.setTerritoryBorders(worldTerritoryBorders)})
-            options.add(t("حدود الأقاليم","Province borders") to {worldProvinceBorders=!worldProvinceBorders;map.setProvinceBorders(worldProvinceBorders)})
+            options.add(t("انتقال بالإحداثيات","Locate by coordinates") to {coordinates()})
             options.add(t("تحديد الأرض","Select tile") to {worldLandSelection=!worldLandSelection;map.setLandSelection(worldLandSelection)})
             options.add(t("تكبير","Zoom in") to {map.changeZoom(1.25f)})
             options.add(t("تصغير","Zoom out") to {map.changeZoom(.8f)})
@@ -4866,15 +4992,15 @@ class SharedAllianceActivity : AppCompatActivity() {
             })
             options.add(t("فحص إحداثيات","Inspect coordinates") to {coordinates(inspect=true)})
             options.add(t("القلاع المرئية","Visible castles") to {
-                val castles=visibleWorldCastles(viewportCache.lastConfirmed(viewportKeys).flatMap{it.visualSites()},current.home)
+                val castles=kingdomCastles(current).filter{WorldSectorKey(it.x/32,it.y/32) in viewportKeys}
                 val names=castles.map{site->t("قلعة","Castle")+(site.appearance?.let{" • "+t("مستوى","Lv")+" "+it.level}?:"")+" • "+coordinateText(site.x,site.y)}
                 val dialog=AlertDialog.Builder(this).setTitle(t("القلاع المرئية في نطاق الخريطة","Castles in the visible map"))
-                if(names.isEmpty())dialog.setMessage(t("لا تظهر قلاع أخرى في القطاعات المحملة. انتقل إلى إحداثيات لاعب في المملكة نفسها.","No other castles in the loaded sectors. Locate a player in the same kingdom."))
+                if(names.isEmpty())dialog.setMessage(t("لا تظهر قلاع أخرى في نطاق الكاميرا. افتح دليل قلاع المملكة.","No other castles in camera range. Open the kingdom castle directory."))
                 else dialog.setItems(names.toTypedArray()){_,i->val site=castles[i];locate(WorldPoint(site.x.toFloat(),site.y.toFloat()))}
                 dialog.setNegativeButton(t("إغلاق","Close"),null).show()
             })
             options.add(t("خريطة المملكة العامة","Realm overview") to {
-                val sites=viewportCache.lastConfirmed(viewportKeys).flatMap{it.visualSites()}.distinctBy{it.id}
+                val sites=mergeKingdomMapSites(viewportCache.lastConfirmed(viewportKeys).flatMap{it.visualSites()},castleSites,current.home)
                 lateinit var dialog:AlertDialog
                 val pose=map.cameraPose()
                 val preview=WorldAtlasOverviewView(this,WorldSiteIndex(sites),current.home,WorldPoint(pose.x,pose.y)){x,y->
@@ -5405,7 +5531,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val owner=tile.optJSONObject("territory");val own=tile.optJSONObject("allianceLand")
         val label=when(kind){"CASTLE"->if(tile.optBoolean("isHome"))t("قلعتك","Your castle")else t("قلعة","Castle");"TERRITORY"->t("أرض التحالف","Alliance land")+" "+owner?.optString("tag");"RESOURCE"->t("مورد","Resource");"WILDLIFE"->t("موقع البرية","Wilderness site");"PROTECTED"->t("موقع تاريخي محجوز","Reserved legacy site");else->t("أرض خالية","Open land")}
         rows.add(t("عرض الموقع على الخريطة","Locate on map") to {locate(WorldPoint(x.toFloat(),y.toFloat()))})
-        rows.add(t("مجلس الإقليم","Regional seat") to {provinceSeatMode=true;openProvince(y/250*4+x/250)})
+        if(!BuildConfig.BTT_LIVE_SERVER)rows.add(t("مجلس الإقليم","Regional seat") to {provinceSeatMode=true;openProvince(y/250*4+x/250)})
         if(kind=="CASTLE"){
             val appearance=tile.optJSONObject("castleAppearance")
             if(appearance!=null){
@@ -5651,7 +5777,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         button(options,t("المواسم","Seasons"),selected=kingdomSection==1){kingdomSection=1;render()}
         button(options,t("التقدم","Progress"),selected=kingdomSection==2){kingdomSection=2;render()}
         val civicOptions=row(body)
-        button(civicOptions,t("الأقاليم","Provinces"),selected=kingdomSection==3){kingdomSection=3;refresh()}
+        button(civicOptions,if(BuildConfig.BTT_LIVE_SERVER)t("سجل الأقاليم السابق","Legacy province records")else t("الأقاليم","Provinces"),selected=kingdomSection==3){kingdomSection=3;refresh()}
         button(civicOptions,t("المناسبات الملكية","Royal occasions"),selected=kingdomSection==4){kingdomSection=4;refresh()}
         val royalOptions=row(body)
         button(royalOptions,t("الممالك والنقل","Kingdoms & relocation"),selected=kingdomSection==5){kingdomSection=5;refresh()}
