@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveWorldNavigationTest {
+    @Test fun prefetchKeepsViewportFirstAndRespectsKingdomBounds(){
+        val keys=listOf(WorldSectorKey(0,0),WorldSectorKey(0,1))
+        val wanted=prefetchWorldSectors(keys,WorldCameraPose(1f,1f,2f))
+        assertEquals(keys,wanted.take(keys.size))
+        assertTrue(WorldSectorKey(1,1) in wanted)
+        assertTrue(wanted.all{it.cx in 0..31&&it.cy in 0..31})
+        assertTrue(wanted.size<=16)
+        assertEquals(wanted.distinct(),wanted)
+    }
+    @Test fun eventRefreshHasBoundedFastLane(){
+        val reads=WorldViewportReads();reads.start(1000L)
+        assertFalse(reads.canStartEvent(1749L));assertTrue(reads.canStartEvent(1750L))
+        assertFalse(reads.canStart(1750L))
+    }
     @Test fun monotonicSessionMetadataIsBounded() {
         assertFalse(LiveReadPolicy.fresh(-1, 0, 120000))
         assertFalse(LiveReadPolicy.fresh(100, 99, 120000))
