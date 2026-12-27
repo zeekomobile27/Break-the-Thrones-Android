@@ -1958,7 +1958,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val en=listOf("Desert Falcon","Night Lion","Mountain Wrath","Desert Thunder","Storm Sword","Wave Breaker","War Princess","Glory Witch","Royal champion","Royal commander")
         return if(id in 1..10) t(ar[id-1],en[id-1]) else t("بلا بطل","No hero")
     }
-    private fun heroArt(id:Int)=listOf(R.drawable.img_hero_1,R.drawable.img_hero_2,R.drawable.img_hero_3,R.drawable.img_hero_4,R.drawable.img_hero_5,R.drawable.img_hero_6,R.drawable.img_hero_7,R.drawable.img_hero_8).getOrNull(id-1) ?: R.drawable.btt_art_heroes
+    private fun heroArt(id:Int)=listOf(R.drawable.img_hero_1,R.drawable.img_hero_2,R.drawable.img_hero_3,R.drawable.img_hero_4,R.drawable.img_hero_5,R.drawable.img_hero_6,R.drawable.img_hero_7,R.drawable.img_hero_8,R.drawable.img_hero_9,R.drawable.img_hero_10).getOrNull(id-1) ?: R.drawable.btt_art_heroes
     private fun gearName(id:Int)=when(id) {
         1->t("السيف الملكي","Royal sword");2->t("الفأس الملكية","Royal axe");3->t("الدرع الملكي","Royal shield");4->t("الرمح الملكي","Royal spear");else->t("غير مجهز","None")
     }
