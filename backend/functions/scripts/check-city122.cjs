@@ -11,7 +11,7 @@ const direct=section('sendCity','collectNow')
 assert.equal((direct.match(/client\.execute\(/g)||[]).length,1)
 assert(!/client\.(preview|sync)\(/.test(direct))
 for(const token of ['client.hasPending()', 'client.snapshot()?.revision!=revision','cityRequestPending','accept(updated)','citySending=true','BuildConfig.BTT_LIVE_SERVER'])assert(direct.includes(token),token)
-for(const [a,b] of [['showFocusedTraining','showFocusedHospital'],['showOriginalSpeedups','originalLedgerWindow'],['showFocusedCollection','showFocusedPromotion']]){
+for(const [a,b] of [['showFocusedTraining','showFocusedHospital'],['showOriginalSpeedups','originalLedgerWindow'],['showFocusedCollection','cityWallet']]){
  const src=section(a,b)
  assert(src.includes('sendCity(')&&!src.includes('originalQuote('),a)
 }

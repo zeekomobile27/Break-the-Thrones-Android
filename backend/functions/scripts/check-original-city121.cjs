@@ -7,7 +7,7 @@ const city=read(pkg+'OfflineStrategyActivity.kt'),art=read(pkg+'CityBuildingFocu
 const slice=(a,b)=>city.slice(city.indexOf('private fun '+a),city.indexOf('private fun '+b));
 const menu=slice('showCityBuildingActions(','cityFocusArt(');
 const focus=slice('showCityBuildingFocus(','showFocusedCollection(');
-const collection=slice('showFocusedCollection(','showFocusedPromotion(');
+const collection=slice('showFocusedCollection(','cityWallet(');
 const promotion=slice('showFocusedPromotion(','showFocusedTraining(');
 const training=slice('showFocusedTraining(','showFocusedHospital(');
 const hospital=slice('showFocusedHospital(','openPlot(');
@@ -17,7 +17,7 @@ for(const token of ['collectNow(p)','showOriginalCastle()','showOriginalTraining
 assert(city.includes('showCityBuildingActions(p.key,p.slot)')&&city.includes('showCityBuildingActions("ROYAL_CAMP",R.id.btnRoyalCamp)'));
 assert(city.includes('override fun dispatchTouchEvent')&&city.includes('override fun onPause() { clearCityBuildingActions()'));
 for(const token of ['"requirementsStatus"','"requirements"','"currentNormal"','"currentHazm"','"requiredRealm"','"cost"','"resources"','sendCity(action("UPGRADE_BUILDING"','"ready"','"UPGRADE_HAZM"','"UPGRADE_BUILDING"','originalQuote(d,confirm','originalQueue(d,body'])assert(focus.includes(token),token);
-for(const [section,tokens] of [[collection,['"COLLECT"','"COLLECT_RESOURCE"','"pending"','sendCity(if(all)','s.revision']],[training,['"TRAIN"','"training"','"unlocked"','showFocusedPromotion','TrainingEstimate.forDisplay','sendCity(cmd,s.revision']],[promotion,['"PROMOTE"','"available"','"targetTier"','originalQuote']],[hospital,['"HEAL"','"HEAL_GROUP"','"wounded"','"active"','originalQuote']]])for(const token of tokens)assert(section.includes(token),token);
+for(const [section,tokens] of [[collection,['"COLLECT"','"COLLECT_RESOURCE"','"pending"','sendCity(if(all)','s.revision']],[training,['"TRAIN"','"training"','"unlocked"','showFocusedPromotion','TrainingEstimate.forDisplay','sendCity(cmd,s.revision']],[promotion,['"PROMOTE"','"available"','"targetTier"','bindCityWork','CityWorkMath.promote']],[hospital,['"HEAL"','"HEAL_GROUP"','"wounded"','"active"','bindCityWork','CityWorkMath.group']]])for(const token of tokens)assert(section.includes(token),token);
 for(const token of ['cityFocusArt','cityFocusHeading','cityFocusResources','cityFocusLevel','cityFocusBody','cityFocusTime','cityFocusConfirm','cityFocusSection'])assert(read('app/src/main/res/layout/dialog_city_building_focus.xml').includes('@+id/'+token)&&city.includes('R.id.'+token),token);
 assert(art.includes('focusRect.width()')&&art.includes('focusRect.height()')&&art.includes('canvas.scale(scale, scale)')&&art.includes('canvas.drawBitmap(sprite'));
 assert(!/client\.execute|OfflineGameEngine|SharedPreferences/.test(menu+focus+collection+promotion+training+hospital));
