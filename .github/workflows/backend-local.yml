@@ -34,7 +34,7 @@ jobs:
       - name: Verify live city integration
         run: node scripts/check-live-city117.cjs
       - name: Verify cross-kingdom isolation and unified world navigation
-        run: node scripts/check-kingdom-world127.cjs
+        run: node scripts/check-kingdom-world127.cjs && node scripts/check-viewport128.cjs
       - name: Simulate provisional economy
         run: npm run simulate
       - name: Install rules test dependencies
