@@ -78,23 +78,24 @@ class SharedAllianceActivity : AppCompatActivity() {
     private var viewportCaption:TextView?=null
     private var viewportAnchor:SharedSectorSnapshot?=null
     private val viewportCache=WorldViewportCache<SharedSectorSnapshot>()
+    private val viewportTraffic=WorldViewportCache<ObservedTrafficSnapshot>(16,15_000L)
     private var viewportKeys=emptyList<WorldSectorKey>()
     private var viewportShown=emptyList<SharedSectorSnapshot>()
-    private val viewportAttempted=mutableSetOf<WorldSectorKey>()
+    private val viewportReads=WorldViewportReads()
+    private val viewportBalanceLabels=mutableMapOf<String,TextView>()
     private var viewportMovedAt=0L
-    private var viewportReadAt=0L
     private var viewportReading=false
-    private var viewportStale=false
 
     private fun bindViewport(map:WorldSceneView,current:SharedSectorSnapshot,caption:TextView){
         if(!BuildConfig.BTT_LIVE_SERVER)return
         val previous=viewportAnchor
         if(previous==null || previous.revision!=current.revision || previous.home!=current.home ||
-            previous.json.getString("realm")!=current.json.getString("realm"))viewportCache.clear()
+            previous.json.getString("realm")!=current.json.getString("realm")){viewportCache.clear();viewportTraffic.clear()}
         viewportAnchor=current
-        viewportCache.put(WorldSectorKey(current.request.cx,current.request.cy),current,android.os.SystemClock.elapsedRealtime())
+        val key=WorldSectorKey(current.request.cx,current.request.cy);val received=android.os.SystemClock.elapsedRealtime()
+        viewportCache.put(key,current,received);current.traffic?.let{viewportTraffic.put(key,it,received)}
         viewportMap=map;viewportCaption=caption;viewportKeys=emptyList();viewportShown=emptyList()
-        viewportAttempted.clear();viewportStale=false
+        viewportReads.reset()
         viewportMovedAt=android.os.SystemClock.elapsedRealtime()
         map.post{if(viewportMap===map)updateViewport()}
     }
@@ -108,48 +109,99 @@ class SharedAllianceActivity : AppCompatActivity() {
         val keys=map.visibleSectorKeys()
         if(keys.isEmpty())return
         if(keys!=viewportKeys){
-            viewportKeys=keys;viewportAttempted.retainAll(keys.toSet());viewportMovedAt=now
+            viewportKeys=keys;viewportMovedAt=now
         }
         val pages=viewportCache.lastConfirmed(keys)
         if(pages!=viewportShown){
             viewportShown=pages
             map.updateViewport(pages.flatMap{it.visualSites()},pages.flatMap{it.visualTerritory()},pages.flatMap{it.visualWildlife()})
+            // Traffic is anonymous and has a server-issued short expiry. Never extend it.
+            applyViewportTraffic(map,keys)
+            pages.maxByOrNull{it.json.getLong("serverTimeMs")}?.json?.getJSONObject("balance")?.let{balance->
+                viewportBalanceLabels.forEach{(key,label)->label.text=balance.getLong(key).toString()}
+            }
         }
         val pose=map.cameraPose()
         val coords=coordinateText(pose.x.toInt(),pose.y.toInt())
         val incomplete=pages.size<keys.size || map.viewportCoverageLimited() || pages.any{!it.json.isNull("nextCursor")}
-        val expired=keys.any{viewportCache.get(it,now)==null&&it in viewportAttempted}
+        val expired=keys.any{viewportCache.age(it,now)?.let{age->age>=90_000L}==true}
         val note=when {
-            viewportStale->t(" • حدّث الخريطة"," • Refresh map")
+            viewportReads.degraded(keys)->t(" • استعادة الاتصال…"," • Reconnecting…")
             viewportReading->t(" • تحميل…"," • Loading…")
+            map.viewportCoverageLimited()->t(" • قرّب لرؤية التفاصيل"," • Zoom in for details")
             incomplete->t(" • عرض جزئي"," • Partial view")
             expired->t(" • آخر بيانات مؤكدة"," • Last confirmed view")
             else->""
         }
         viewportCaption?.text=coords+note
-        if(viewportStale||viewportReading||now-viewportMovedAt<450L||now-viewportReadAt<2000L)return
-        val key=keys.firstOrNull{viewportCache.get(it,now)==null&&it !in viewportAttempted}?:return
-        viewportAttempted.add(key);viewportReading=true;viewportReadAt=now
+        if(viewportReading||(now-viewportMovedAt<450L&&map.trackingSlot()==null))return
+        val fullKey=viewportReads.next(keys,now){viewportCache.age(it,now)}
+        // A lightweight sighting read between full pages keeps the central activity moving,
+        // sharing the exact same network budget. Short-lived contacts never get extrapolated.
+        val lightKey=if(viewportReads.canStart(now))keys.firstOrNull()?.takeIf{
+            it!=fullKey &&
+            viewportCache.age(it,now)!=null && viewportReads.allowed(it,now) &&
+                (viewportTraffic.age(it,now)?:Long.MAX_VALUE)>=12_000L
+        } else null
+        val key=lightKey ?: fullKey ?: return
+        viewportReading=true;viewportReads.start(now)
+        val request=fetch().copy(sector=SectorRequest(key.cx,key.cy),sectorRealm=anchor.json.getString("realm"))
+        if(lightKey!=null){
+            val page=viewportCache.get(key,now)
+            if(page==null){viewportReading=false;return}
+            worker.execute{
+                val traffic=runCatching{val g=connection();check(!g.hasPending());page.updatedTraffic(g.sectorTraffic(key.cx,key.cy))}
+                main.post{
+                    viewportReading=false
+                    if(!live||viewportMap!==map||world!==anchor||!chamberResumed||!map.isAttachedToWindow||busy||pending||!hasWindowFocus())return@post
+                    viewportReads.finish(key,android.os.SystemClock.elapsedRealtime(),traffic.isSuccess)
+                    traffic.onSuccess{v->viewportTraffic.put(key,v,android.os.SystemClock.elapsedRealtime());applyViewportTraffic(map,viewportKeys)}.onFailure{viewportCache.expire(key,android.os.SystemClock.elapsedRealtime());applyViewportTraffic(map,viewportKeys)}
+                }
+            }
+            return
+        }
         worker.execute {
             val result=runCatching {
                 val g=connection()
                 check(!g.hasPending())
-                SharedSectorSnapshot(g.sector(key.cx,key.cy))
+                val page=try { SharedSectorSnapshot(g.sector(key.cx,key.cy)) }
+                    catch(e:StrategyApiError){if(e.message!="SYNC_REQUIRED")throw e else null}
+                if(page!=null && page.request.cx==key.cx&&page.request.cy==key.cy&&page.revision==anchor.revision&&
+                    page.home==anchor.home&&page.json.getString("realm")==anchor.json.getString("realm")){
+                    page to null
+                }else{
+                    // A private revision or home changed, or the server requires settlement.
+                    // Do not combine an old private snapshot with a new realm or revision.
+                    val full=capture(g,request)
+                    requireNotNull(full.sector) to full
+                }
             }
             main.post {
                 viewportReading=false
-                if(!live||viewportMap!==map||world!==anchor||!chamberResumed||!map.isAttachedToWindow)return@post
-                val page=result.getOrNull()
-                if(page!=null){
-                    if(page.request.cx==key.cx&&page.request.cy==key.cy&&page.revision==anchor.revision&&
-                        page.home==anchor.home&&page.json.getString("realm")==anchor.json.getString("realm")){
-                        viewportCache.put(key,page,android.os.SystemClock.elapsedRealtime())
+                if(!live||viewportMap!==map||world!==anchor||!chamberResumed||!map.isAttachedToWindow||busy||pending||!hasWindowFocus())return@post
+                viewportReads.finish(key,android.os.SystemClock.elapsedRealtime(),result.isSuccess)
+                result.onSuccess{(page,full)->
+                    if(full==null){
+                        val received=android.os.SystemClock.elapsedRealtime()
+                        viewportCache.put(key,page,received);page.traffic?.let{viewportTraffic.put(key,it,received)}
                         updateViewport()
-                    }else viewportStale=true
+                    }else{
+                        // Preserve camera while accepting the new authoritative state. A migration
+                        // deliberately clears the old camera/sector and starts in the new kingdom.
+                        val camera=map.cameraPose();val tracked=map.trackingSlot()
+                        val sameHome=page.home==anchor.home&&page.json.getString("realm")==anchor.json.getString("realm")
+                        accept(full);sectorPages.clear();sectorChoice=page.request
+                        worldPose=if(sameHome)camera else WorldCameraPose(page.home.x,page.home.y,2.2f)
+                        render()
+                        if(sameHome&&tracked!=null)viewportMap?.trackMarch(tracked)
+                    }
                 }
-                // No retry loop: missing/failed pages remain explicitly partial until navigation or Refresh.
             }
         }
+    }
+    private fun applyViewportTraffic(map:WorldSceneView,keys:List<WorldSectorKey>){
+        val now=android.os.SystemClock.elapsedRealtime()
+        map.setObservedMarches(keys.mapNotNull{viewportTraffic.get(it,now)}.flatMap{it.marks(it.observedAt)}.distinct())
     }
     private fun showLiveMapLoading():Boolean {
         val frame=liveMapFrame ?: return false
@@ -165,7 +217,60 @@ class SharedAllianceActivity : AppCompatActivity() {
         liveMapShield?.let{liveMapFrame?.removeView(it)}
         liveMapShield=null
     }
+    private var boardReadAt=0L
+    private var boardRetryAt=0L
+    private var boardFailures=0
+    private var boardReading=false
+    private var boardConnectionLabel:TextView?=null
+    private var renderEpoch=0L
+    private var boardFingerprint:String?=null
+    // Server observation timestamps are not a change in game data. Keep all other content.
+    private fun boardContent(v:Any?):String=when(v){
+        null,JSONObject.NULL->"null"
+        is JSONObject->v.keys().asSequence().filter{it !in setOf("serverTimeMs","observedAtMs","nowMs","serverMs")}.sorted()
+            .joinToString(prefix="{",postfix="}"){JSONObject.quote(it)+":"+boardContent(v.opt(it))}
+        is org.json.JSONArray->(0 until v.length()).joinToString(prefix="[",postfix="]"){boardContent(v.opt(it))}
+        is String->JSONObject.quote(v)
+        else->v.toString()
+    }
+    private fun fingerprint(v:ViewData)=listOf(v.snapshot.revision.toString(),boardContent(v.snapshot.state),boardContent(v.snapshot.derived),
+        boardContent(v.dashboard),boardContent(v.directory),boardContent(v.detail),boardContent(v.palace),boardContent(v.province),
+        boardContent(v.events),boardContent(v.charters),boardContent(v.frontier),boardContent(v.exchange),boardContent(v.kingdoms),
+        boardContent(v.royalCourt),boardContent(v.diplomatic),boardContent(v.rally),boardContent(v.mail),boardContent(v.compensations),boardContent(v.territory)).joinToString("|")
+    private fun updateVisibleBoard(){
+        if(!BuildConfig.BTT_LIVE_SERVER||!live||!chamberResumed||tab==6||busy||pending||boardReading||!hasWindowFocus()||
+            data==null||profile==null||caravanPlannerOpen||currentFocus is android.widget.EditText)return
+        val elapsed=android.os.SystemClock.elapsedRealtime()
+        val due=timerLabels.any{(_,deadline,_)->deadline<=serverNow()}
+        if(elapsed<boardRetryAt||elapsed-boardReadAt<(if(due)15_000L else 45_000L))return
+        val request=fetch(detail?.optJSONObject("alliance")?.optString("tag"))
+        val epoch=renderEpoch
+        val before=profile
+        boardReadAt=elapsed;boardReading=true
+        worker.execute{
+            val read=runCatching{val g=connection();check(!g.hasPending());val v=capture(g,request);v to fingerprint(v)}
+            main.post{
+                boardReading=false
+                if(!live||!chamberResumed||busy||pending||renderEpoch!=epoch||profile!==before||!hasWindowFocus()||currentFocus is android.widget.EditText)return@post
+                read.onSuccess{(v,signature)->
+                    boardFailures=0;boardRetryAt=0L;boardConnectionLabel?.visibility=View.GONE
+                    if(signature!=boardFingerprint){
+                        val oldScroll=(body.parent as? ScrollView)?.scrollY ?: 0
+                        accept(v);boardFingerprint=signature;render()
+                        val scroller=body.parent as? ScrollView
+                        scroller?.let{sc->sc.post{sc.scrollTo(0,oldScroll)}}
+                        reconcileReminder()
+                    }
+                }.onFailure{
+                    boardFailures=(boardFailures+1).coerceAtMost(4)
+                    boardRetryAt=android.os.SystemClock.elapsedRealtime()+(10_000L shl (boardFailures-1)).coerceAtMost(60_000L)
+                    boardConnectionLabel?.visibility=View.VISIBLE
+                }
+            }
+        }
+    }
     private var worldProvinceBorders=false
+    private var worldTerritoryBorders=true
     private var worldLandSelection=false
     private val sectorPages = mutableListOf<String?>()
     private var showTripHistory = false
@@ -246,25 +351,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             for((label,d) in commandPhaseLabels)label.text=commandPhaseLine(d,serverNow())
             for((label,m) in frontierPhaseLabels)label.text=FrontierPresentation.phase(serverNow(),m.optLong("arrivesAtMs"),m.optLong("workEndsAtMs"),m.optLong("endsAtMs"))
             updateViewport()
-            // Poll only the visible active world and only when there is no open target dialog.
-            // The map's own animation uses its server-anchored monotonic clock between reads.
-            if(BuildConfig.BTT_LIVE_SERVER && chamberResumed && tab==6 && worldExpanded && !busy && !pending && !viewportReading && hasWindowFocus()){
-                val current=world
-                val elapsed=android.os.SystemClock.elapsedRealtime()
-                if(current!=null && current.json.isNull("nextCursor") && sectorPages.isEmpty() &&
-                    (current.fieldMissions.isNotEmpty() || current.objects("active").isNotEmpty() ||
-                        (current.json.optJSONObject("cityWar")?.optJSONArray("activeMarches")?.length() ?: 0)>0 ||
-                        current.json.optJSONObject("cityWar")?.optJSONObject("active")!=null ||
-                        current.json.optJSONObject("rally")?.optJSONObject("active")!=null ||
-                        current.json.optJSONObject("reinforcements")?.optJSONObject("active")!=null) &&
-                    elapsed-lastLiveSectorRead>=45_000L) {
-                    lastLiveSectorRead=elapsed
-                    val pose=viewportMap?.cameraPose() ?: worldPose
-                    val cx=pose?.x?.toInt()?.coerceIn(0,999)?.div(32) ?: current.request.cx
-                    val cy=pose?.y?.toInt()?.coerceIn(0,999)?.div(32) ?: current.request.cy
-                    goSector(cx,cy,pose)
-                }
-            }
+            updateVisibleBoard()
             main.postDelayed(this, 1000L)
         }
     }
@@ -313,6 +400,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                     worldPose=WorldCameraPose(x,y,zoom.coerceIn(WorldSceneScale.MIN_ZOOM,WorldSceneScale.MAX_ZOOM))
                     worldLandSelection=savedInstanceState?.getBoolean("sectorLand") ?: false
                     worldProvinceBorders=savedInstanceState?.getBoolean("sectorBorders") ?: false
+                    worldTerritoryBorders=savedInstanceState?.getBoolean("territoryBorders",true) ?: true
                     worldExpanded=savedInstanceState?.getBoolean("worldExpanded") ?: true
                 }
             }else if(route==null && !BuildConfig.BTT_STAGE_PREVIEW && !BuildConfig.BTT_LIVE_SERVER && intent.getBooleanExtra("openWorld",false)&&x in 0f..999f&&y in 0f..999f){
@@ -384,7 +472,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             val selected=sectorChoice ?: world?.request
             outState.putInt("sectorChunkX",selected?.cx ?: pose.x.toInt()/32)
             outState.putInt("sectorChunkY",selected?.cy ?: pose.y.toInt()/32)
-            outState.putBoolean("sectorLand",worldLandSelection);outState.putBoolean("sectorBorders",worldProvinceBorders)
+            outState.putBoolean("sectorLand",worldLandSelection);outState.putBoolean("sectorBorders",worldProvinceBorders);outState.putBoolean("territoryBorders",worldTerritoryBorders)
         }
         outState.putBoolean("caravanPlannerOpen",caravanPlannerOpen)
         outState.putInt("mailSection",mailSection);outState.putInt("workSection",workSection);outState.putInt("armySection",armySection);outState.putInt("operationSection",operationSection);outState.putInt("commandPlanChoice",commandPlanChoice)
@@ -507,6 +595,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         data = v.dashboard; profile = v.snapshot
         directory = v.directory; detail = v.detail; world = v.sector; palace = v.palace; province=v.province; royalEvents=v.events; allianceCharters=v.charters; frontierPublic=v.frontier; allianceExchange=v.exchange; diplomatic=v.diplomatic; allianceRally=v.rally
         if(v.sector!=null)lastLiveSectorRead=android.os.SystemClock.elapsedRealtime()
+        if(BuildConfig.BTT_LIVE_SERVER){boardReadAt=android.os.SystemClock.elapsedRealtime();boardFailures=0;boardRetryAt=0L;boardFingerprint=if(tab!=6)fingerprint(v) else null}
         pending = false
     }
     private fun failure(e: Throwable): String {
@@ -801,6 +890,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             }.setNegativeButton(t("إغلاق", "Close"), null).show()
     }
     private fun mutation(label: String, tag: String? = null, action: (ChamberStrategyGateway) -> Unit) {
+        if(BuildConfig.BTT_LIVE_SERVER && tab!=6 && boardFailures>0){android.widget.Toast.makeText(this,t("جارٍ استعادة الاتصال","Reconnecting"),android.widget.Toast.LENGTH_SHORT).show();return}
         val request = fetch(tag)
         run(t("جارٍ تنفيذ الطلب…", "Submitting request…"), { g ->
             if (g.hasPending()) throw java.io.IOException("EMULATOR_OPERATION_PENDING")
@@ -942,9 +1032,10 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
     }
     private fun renderContent() {
+        renderEpoch++;boardConnectionLabel=null
         stopTrafficTracking?.invoke();stopTrafficTracking=null
         timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear();commandPhaseLabels.clear();royalNoticeLabel=null; royalNoticeUntil=0L
-        liveMapFrame=null;liveMapShield=null;viewportMap=null;viewportCaption=null
+        liveMapFrame=null;liveMapShield=null;viewportMap=null;viewportCaption=null;viewportBalanceLabels.clear()
         screen.removeAllViews()
         val immersiveWorld = BuildConfig.BTT_LIVE_SERVER && tab==6 && worldExpanded
         screen.setPadding(if(immersiveWorld)0 else dp(10),if(immersiveWorld)0 else dp(8),if(immersiveWorld)0 else dp(10),if(immersiveWorld)0 else dp(6))
@@ -954,15 +1045,16 @@ class SharedAllianceActivity : AppCompatActivity() {
             if (PreviewCityRoute.read(intent) != null && !pending && profile != null) openCityScene() else finish()
         }
         head.addView(label(if(tab in 6..7)t("مجلس المملكة", "Kingdom chamber")else t("مجلس التحالف", "Alliance chamber"), 18f, true), LinearLayout.LayoutParams(0, -2, 2f))
-        button(head, t("تحديث", "Refresh"), !busy && !pending) { refresh(detail?.optJSONObject("alliance")?.optString("tag")) }
+        if(!BuildConfig.BTT_LIVE_SERVER || data==null)button(head, if(BuildConfig.BTT_LIVE_SERVER)t("إعادة الاتصال","Reconnect")else t("تحديث", "Refresh"), !busy && !pending) { refresh(detail?.optJSONObject("alliance")?.optString("tag")) }
         val controls = row(screen)
-        controls.addView(label(if (BuildConfig.BTT_LIVE_SERVER) t("المملكة • حساب موثّق","Kingdom • verified account") else if (BuildConfig.BTT_STAGE_PREVIEW) t("اختبار الخادم • حساب معتمد", "Server staging • approved account") else if (externalEmulator) t("محاكي خارجي • الحساب $slot", "External emulator • Profile $slot") else t("عالم تدريب دون اتصال • $slot", "Offline practice world • $slot"), 12f).apply { id = R.id.btt_council_mode }, LinearLayout.LayoutParams(0, -2, 2f))
+        controls.addView(label(if (BuildConfig.BTT_LIVE_SERVER) t("المملكة","Kingdom") else if (BuildConfig.BTT_STAGE_PREVIEW) t("اختبار الخادم • حساب معتمد", "Server staging • approved account") else if (externalEmulator) t("محاكي خارجي • الحساب $slot", "External emulator • Profile $slot") else t("عالم تدريب دون اتصال • $slot", "Offline practice world • $slot"), 12f).apply { id = R.id.btt_council_mode }, LinearLayout.LayoutParams(0, -2, 2f))
         if (!BuildConfig.BTT_STAGE_PREVIEW && !BuildConfig.BTT_LIVE_SERVER) button(controls, t("تبديل الحساب", "Switch profile"), !busy && !pending) { swap() }
         if (!BuildConfig.BTT_STAGE_PREVIEW && !BuildConfig.BTT_LIVE_SERVER && !busy && !pending && (!externalEmulator || data == null)) button(screen, if (externalEmulator) t("فتح عالم التدريب دون اتصال", "Open offline practice") else t("أدوات التدريب ووقت المحاكاة", "Practice tools & clock")) { practiceTools() }
+        if(BuildConfig.BTT_LIVE_SERVER){val reconnect=label(t("جارٍ استعادة الاتصال…","Reconnecting…"),11f,true).apply{visibility=if(boardFailures>0)View.VISIBLE else View.GONE};boardConnectionLabel=reconnect;screen.addView(reconnect)}
         if (status.isNotEmpty()) line(screen, status, true)
         if (busy) { screen.addView(ProgressBar(this), LinearLayout.LayoutParams(dp(28), dp(28)).apply { gravity = Gravity.CENTER }); return }
         if (pending) { pendingControls(screen); return }
-        button(screen,t("سلامة العمليات المحفوظة","Saved work integrity")){recoveryConsole()}
+        if(!BuildConfig.BTT_LIVE_SERVER||data==null)button(screen,t("سلامة العمليات المحفوظة","Saved work integrity")){recoveryConsole()}
         if (data == null) { line(screen, if (BuildConfig.BTT_LIVE_SERVER) t("الاتصال بالخادم مطلوب لدخول المملكة.","Server connection required to enter the kingdom.") else if (BuildConfig.BTT_STAGE_PREVIEW) t("الاختبار يعتمد على الخادم فقط؛ لا يوجد حفظ لعبة محلي.", "Server-only staging; no local game save.") else if (externalEmulator) t("اتصال محاكي Firebase فقط؛ لا تُرسل بيانات حساب اللعبة.", "Firebase emulator only; no actual game account data is sent.") else t("هذا العالم مستقل ومحلي؛ لا يحتاج إلى الإنترنت أو Firebase.", "This practice world is local and independent; no internet or Firebase required.")); return }
         royalCourt?.let { court ->
             court.optJSONObject("notice")?.let { notice ->
@@ -1101,7 +1193,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val head=card(body,t("تنسيق التحالف","Alliance coordination"),R.drawable.btt_art_alliance,guild.getString("tag"))
         val nav=row(head)
         button(nav,t("العضوية","Membership")){coordinationMode=false;render()}
-        button(nav,t("تحديث اللوحة","Refresh board")){refresh()}
+        if(!BuildConfig.BTT_LIVE_SERVER)button(nav,t("تحديث اللوحة","Refresh board")){refresh()}
         val board=guild.optJSONObject("coordination") ?: run{
             line(head,t("حدّث السيرفر إلى الإصدار المطابق.","Update the server to the matching version."));return
         }
@@ -1676,7 +1768,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }
             }
         }
-        button(body,t("تحديث المعاهدات","Refresh charters")){refresh()}
+        if(!BuildConfig.BTT_LIVE_SERVER)button(body,t("تحديث المعاهدات","Refresh charters")){refresh()}
     }
     private fun projects() {
         val dash = data ?: return
@@ -1750,12 +1842,12 @@ class SharedAllianceActivity : AppCompatActivity() {
     }
     private fun works() {
         val snap = profile ?: return
-        val c = card(body, t("أعمال المدينة التجريبية", "Demo city works"), R.drawable.btt_art_castle, t("رصيد السيرفر عند آخر تحديث", "Server balance at last refresh"))
+        val c = card(body, if(BuildConfig.BTT_LIVE_SERVER)t("شؤون المدينة","City affairs")else t("أعمال المدينة التجريبية", "Demo city works"), R.drawable.btt_art_castle)
         line(c, amounts(snap.state.optJSONObject("resources")))
         val collection = row(c)
         for (k in resourcesList) button(collection, t("جمع ", "Collect ") + resource(k)) { quote(JSONObject().put("type", "COLLECT_RESOURCE").put("resource", k), resource(k)) }
         val jobs = objects(snap.state, "jobs")
-        if (jobs.isNotEmpty()) line(c, t("أعد التحديث لتسوية المؤقتات لدى السيرفر.", "Refresh to settle timers on the server."))
+        if (jobs.isNotEmpty()&&!BuildConfig.BTT_LIVE_SERVER) line(c, t("أعد التحديث لتسوية المؤقتات لدى السيرفر.", "Refresh to settle timers on the server."))
         val sections = row(body)
         button(sections,t("العمران","Buildings"),selected=workSection==0){workSection=0;render()}
         button(sections,t("المعالم","Heritage"),selected=workSection==1){workSection=1;render()}
@@ -1990,7 +2082,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val nav=row(head)
         button(nav,t("القوات والعلاج","Forces & treatment")){armySection=0;render()}
         button(nav,t("الخريطة","World map")){tab=6;refresh()}
-        button(nav,t("تحديث","Refresh")){refresh()}
+        if(!BuildConfig.BTT_LIVE_SERVER)button(nav,t("تحديث","Refresh")){refresh()}
         defenseReadinessCard(snap,board,true)
         val templates=objects(board,"formations")
         for(s in command.slots){
@@ -2123,7 +2215,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val command=commandSnapshot(snap,board)
         if(command==null){line(body,t("يلزم تحديث الخادم.","Update the server."));return}
         val head=card(body,t("الأرشيف الميداني الخاص","Private field archive"),R.drawable.btt_art_mail,t("أحدث 24 تقريرًا من سجل السيرفر","Latest 24 server records"))
-        button(head,t("تحديث التقارير","Refresh reports")){refresh()}
+        if(!BuildConfig.BTT_LIVE_SERVER)button(head,t("تحديث التقارير","Refresh reports")){refresh()}
         val filters=row(head)
         listOf(t("الكل","All"),t("الحروب","Wars"),t("المهام","Missions")).forEachIndexed{i,title->
             button(filters,title,selected=commandReportFilter==i){commandReportFilter=i;commandReportPage=0;render()}
@@ -2406,7 +2498,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }
             }
         }
-        button(head,t("تحديث الحشود","Refresh rallies")){refresh()}
+        if(!BuildConfig.BTT_LIVE_SERVER)button(head,t("تحديث الحشود","Refresh rallies")){refresh()}
         for (e in objects(personal,"reports").asReversed()) {
             val c=card(body,rallyOutcome(e.getString("outcome")),R.drawable.btt_art_battle,utc(e.getLong("atMs")))
             battleBreakdown(c,e)
@@ -2485,7 +2577,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             line(c,coordinateText(target.getInt("x"),target.getInt("y"))+" • "+heroTitle(active.optInt("hero"))+" • "+t("الجنود","Troops")+" "+units.keys().asSequence().sumOf{units.getLong(it)})
             if(standing&&phase!="RETURNING") {
                 line(c,t("ينتهي عقد التمركز","Station expires")+" • "+utc(expiry),true)
-                if(expired) button(c,t("تحديث انتهاء التمركز","Refresh expired station")){refresh()}
+                if(expired) if(!BuildConfig.BTT_LIVE_SERVER)button(c,t("تحديث انتهاء التمركز","Refresh expired station")){refresh()}
                 val extend=active.optJSONObject("extension")
                 if(extend!=null && extend.optBoolean("eligible")&&!expired) {
                     line(c,t("مؤونة تمديد 24 ساعة","24h extension supplies")+" • "+amounts(extend.optJSONObject("cost")))
@@ -2573,7 +2665,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val nav=row(c)
         if(shortcut)button(nav,t("إدارة الدفاع","Manage defense")){armySection=6;render()}
         if(threat?.optString("kind")=="RALLY")button(nav,t("الحشود","Rallies")){armySection=7;refresh()}
-        button(nav,t("تحديث","Refresh")){refresh()}
+        if(!BuildConfig.BTT_LIVE_SERVER)button(nav,t("تحديث","Refresh")){refresh()}
     }
     private fun cityWarBoard(snap:StrategySnapshot) {
         val board=snap.derived.optJSONObject("cityWar") ?: run{line(body,t("حدّث السيرفر إلى الإصدار المطابق","Update the server to the matching version"));return}
@@ -2620,7 +2712,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             if (attacker&&!returning&&serverNow()<arriving) button(c,t("استدعاء الجيش","Recall army")){
                 quote(forceAction("RECALL_CITY_MARCH","marchId" to active.getString("id")),t("استدعاء الجيش قبل الوصول","Recall army before arrival"))
             }
-            button(c,t("تحديث حالة المسير","Refresh march status")){refresh()}
+            if(!BuildConfig.BTT_LIVE_SERVER)button(c,t("تحديث حالة المسير","Refresh march status")){refresh()}
         }
         val g=card(body,t("حامية القلعة","City garrison"),R.drawable.btt_art_camp)
         standingGarrisonBoard(g,board,snap)
@@ -4555,8 +4647,8 @@ class SharedAllianceActivity : AppCompatActivity() {
             frontierRegion=(m.target.y.toInt()/250)*4+m.target.x.toInt()/250;tab=4;workSection=7;refresh()
         }else openWorldTile(m.target.x.toInt(),m.target.y.toInt())
     }
-    private fun trackingButton(parent:LinearLayout,map:WorldSceneView,current:SharedSectorSnapshot){
-        button(parent,t("تتبّع فيلق","Track corps")){
+    private fun trackingButton(parent:LinearLayout,map:WorldSceneView,current:SharedSectorSnapshot,compact:Boolean=false){
+        val action:()->Unit={
             val marks=map.availableMarches()
             val options=marks.map{m->
                 val kind=when{
@@ -4580,7 +4672,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             if(marks.isEmpty()){
                 AlertDialog.Builder(this).setMessage(t("لا توجد مسيرة شخصية نشطة في آخر تحديث.","No active personal march in this snapshot."))
                     .setPositiveButton(t("حسنًا","OK"),null).show()
-            }else chooseArmy(t("تتبّع داخل القطاع","Track within sector"),options+t("إيقاف التتبّع","Stop tracking")){i->
+            }else chooseArmy(t("تتبّع فيلق","Track corps"),options+t("إيقاف التتبّع","Stop tracking")){i->
                 if(world===current && map.isAttachedToWindow){
                     val slot=marks.getOrNull(i)?.slot
                     if(!map.trackMarch(slot)){
@@ -4598,6 +4690,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }
             }
         }
+        if(compact)imageAction(parent,t("تتبّع","Track"),R.drawable.btt_art_legion,action=action)else button(parent,t("تتبّع فيلق","Track corps"),click=action)
     }
     private fun makeWorldMap(current:SharedSectorSnapshot):WorldSceneView {
         lateinit var map:WorldSceneView
@@ -4621,6 +4714,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val startPose=worldPose ?: if(BuildConfig.BTT_LIVE_SERVER && current.home.x in current.bounds.minX..current.bounds.maxX && current.home.y in current.bounds.minY..current.bounds.maxY)WorldCameraPose(current.home.x,current.home.y,2.2f) else null
         map.restoreCamera(startPose,null){pose,_->worldPose=pose;viewportMovedAt=android.os.SystemClock.elapsedRealtime()}
         map.setProvinceBorders(worldProvinceBorders)
+        map.setTerritoryBorders(worldTerritoryBorders)
         map.contentDescription=t("خريطة عالم المملكة","Kingdom world map")
         map.onMarchClick{if(!busy&&!pending){tab=4;workSection=3;armySection=8;render()}}
         map.onFieldMarchClick{id->if(!busy&&!pending)current.fieldMissions.firstOrNull{it.id==id}?.let(::openFieldMission)}
@@ -4699,7 +4793,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             if(status.isNotEmpty())line(screen,status,true)
             if(busy){screen.addView(ProgressBar(this),LinearLayout.LayoutParams(dp(28),dp(28)).apply{gravity=Gravity.CENTER});return}
             if(pending){pendingControls(screen);return}
-            button(screen,t("تحميل الخريطة","Load map")){refresh()}
+            button(screen,t("إعادة الاتصال","Reconnect")){refresh()}
             return
         }
         val frame=FrameLayout(this)
@@ -4710,17 +4804,15 @@ class SharedAllianceActivity : AppCompatActivity() {
         val hud=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=bg();setPadding(dp(5),dp(3),dp(5),dp(3))}
         frame.addView(hud,FrameLayout.LayoutParams(-1,-2,Gravity.TOP).apply{setMargins(dp(5),dp(5),dp(5),0)})
         val top=row(hud)
-        button(top,t("المدينة","City")){openCityScene()}
+        imageAction(top,t("المدينة","City"),R.drawable.btt_art_castle){openCityScene()}
         top.addView(label(t("المملكة","Kingdom")+" • "+current.json.getString("realm").substringAfterLast('-'),16f,true),LinearLayout.LayoutParams(0,-2,2f))
-        button(top,t("تحديث","Refresh")){
-            if(!busy&&!pending){viewportCache.clear();val pose=map.cameraPose();goSector(pose.x.toInt().coerceIn(0,999)/32,pose.y.toInt().coerceIn(0,999)/32,pose)}
-        }
         val resources=row(hud)
         val balance=current.json.getJSONObject("balance")
+        viewportBalanceLabels.clear()
         for((key,art) in listOf("wheat" to R.drawable.ic_resource_wheat,"iron" to R.drawable.ic_resource_iron,"gold" to R.drawable.ic_resource_gold)){
             val item=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER}
             item.addView(ImageView(this).apply{setImageResource(art);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(dp(19),dp(19)))
-            item.addView(label(balance.getLong(key).toString(),11f,true))
+            val amount=label(balance.getLong(key).toString(),11f,true).apply{maxLines=1};viewportBalanceLabels[key]=amount;item.addView(amount,LinearLayout.LayoutParams(0,-2,1f));SceneViewportController.fitText(amount)
             resources.addView(item,LinearLayout.LayoutParams(0,-2,1f))
         }
         val tools=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=bg();setPadding(dp(4),dp(3),dp(4),dp(3))}
@@ -4733,16 +4825,27 @@ class SharedAllianceActivity : AppCompatActivity() {
         imageAction(rail,t("الأهداف","Targets"),R.drawable.btt_art_monster){worldTargets(current)}
         imageAction(rail,t("إحداثيات","Locate"),R.drawable.btt_art_world){coordinates()}
         imageAction(rail,t("الفيالق","Corps"),R.drawable.btt_art_legion){tab=4;workSection=3;armySection=6;render()}
-        val extra=row(tools)
-        trackingButton(extra,map,current)
-        button(extra,t("خيارات الخريطة","Map tools")){
+        trackingButton(rail,map,current,compact=true)
+        imageAction(rail,t("أدوات","Tools"),R.drawable.btt_art_bag){
             val options=mutableListOf<Pair<String,()->Unit>>()
+            options.add(t("حدود التحالفات","Alliance borders") to {worldTerritoryBorders=!worldTerritoryBorders;map.setTerritoryBorders(worldTerritoryBorders)})
             options.add(t("حدود الأقاليم","Province borders") to {worldProvinceBorders=!worldProvinceBorders;map.setProvinceBorders(worldProvinceBorders)})
             options.add(t("تحديد الأرض","Select tile") to {worldLandSelection=!worldLandSelection;map.setLandSelection(worldLandSelection)})
             options.add(t("تكبير","Zoom in") to {map.changeZoom(1.25f)})
             options.add(t("تصغير","Zoom out") to {map.changeZoom(.8f)})
             // Dense sector pages remain navigable through the authoritative coordinate inspector.
             options.add(t("فحص إحداثيات","Inspect coordinates") to {coordinates()})
+            options.add(t("خريطة المملكة العامة","Realm overview") to {
+                val sites=viewportCache.lastConfirmed(viewportKeys).flatMap{it.visualSites()}.distinctBy{it.id}
+                lateinit var dialog:AlertDialog
+                val pose=map.cameraPose()
+                val preview=WorldAtlasOverviewView(this,WorldSiteIndex(sites),current.home,WorldPoint(pose.x,pose.y)){x,y->
+                    dialog.dismiss();locate(WorldPoint(x.toFloat(),y.toFloat()))
+                }.apply{contentDescription=t("خريطة المملكة؛ اختر موقعاً","Realm map; select a location")}
+                val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;addView(preview,LinearLayout.LayoutParams(-1,dp(310)))}
+                dialog=AlertDialog.Builder(this).setTitle(t("خريطة المملكة","Realm map")).setView(panel).setNegativeButton(t("إغلاق","Close"),null).create()
+                dialog.show()
+            })
             AlertDialog.Builder(this).setTitle(t("خيارات الخريطة","Map tools")).setItems(options.map{it.first}.toTypedArray()){_,i->if(!busy&&!pending)options[i].second()}.setNegativeButton(t("إغلاق","Close"),null).show()
         }
         if(busy)frame.post{if(busy&&liveMapFrame===frame)showLiveMapLoading()}
@@ -5057,7 +5160,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             val phaseLabel=label(phaseName(journey.timeline.at(current.now()).phase),14f,true);c.addView(phaseLabel);phaseLabels.add(phaseLabel to journey.timeline)
             line(c,t("حمولة العودة","Return cargo")+": "+resource(e.getString("resource"))+" "+e.getLong("amount"))
             val actions=row(c)
-            button(actions,t("تحديد المسار","Locate route")){locate(worldCaravanFocus(current.home,journey.target,journey.timeline,current.now()))}
+            button(actions,t("تحديد المسار","Locate route")){locate(worldCaravanFocus(current.home,journey.target,journey.timeline,current.now(),BuildConfig.BTT_LIVE_SERVER))}
             button(actions,t("إلغاء القافلة","Cancel caravan"),current.now()<journey.timeline.endsAt){tripOptions(current,e)}
         }
         button(body,if(showTripHistory)t("إخفاء سجل الرحلات","Hide journey log")else t("سجل الرحلات","Journey log")){showTripHistory=!showTripHistory;render()}
@@ -5871,7 +5974,7 @@ class SharedAllianceActivity : AppCompatActivity() {
             for(m in objects(a,"milestones")){line(c,t("المساهمة الجماعية • المرحلة","Community milestone • stage")+" "+m.optInt("tier")+"  "+m.optLong("count")+"/"+m.optLong("target"));meter(c,m.optLong("count"),m.optLong("target"))}
             line(c,t("سجل التقارير اليدوية؛ نتيجة المواعيد المعتمدة معروضة بشكل مستقل.","Manual reporting register; the automated cutoff result is shown separately."))
         }
-        button(body,t("تحديث الجدول والتقدم","Refresh calendar and progress")){refresh()}
+        if(!BuildConfig.BTT_LIVE_SERVER)button(body,t("تحديث الجدول والتقدم","Refresh calendar and progress")){refresh()}
     }
     private fun openProvince(id:Int){
         if(id !in 0..15)return
@@ -5994,7 +6097,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 if(n!=null && n in 1L until week){seatAwardWeek=n;refresh()} else {status=t("اختر أسبوعًا مغلقًا صالحًا.","Choose a valid closed week.");render()}
             }
         }
-        button(body,t("تحديث المجلس","Refresh regional seat")){refresh()}
+        if(!BuildConfig.BTT_LIVE_SERVER)button(body,t("تحديث المجلس","Refresh regional seat")){refresh()}
     }
     private fun provinceBoard(){
         val p=province ?: run{button(body,t("تحميل الأقاليم","Load provinces")){refresh()};return}
@@ -6060,7 +6163,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 for(i in 0 until b.length())line(c,ProvincePresentation.blocker(b.getString(i)))
                 button(c,t("معاينة المساهمة","Preview contribution"),st.getBoolean("canPledge")){quoteProvince(p,work,tier,"PLEDGE")}
             }
-            if(phase=="BUILDING")button(c,t("تحديث حالة الإنشاء","Refresh construction")){refresh()}
+            if(phase=="BUILDING")if(!BuildConfig.BTT_LIVE_SERVER)button(c,t("تحديث حالة الإنشاء","Refresh construction")){refresh()}
         }
     }
     private fun quoteProvince(p:JSONObject,work:String,tier:Int,type:String){
@@ -6253,7 +6356,7 @@ class SharedAllianceActivity : AppCompatActivity() {
                 }
             }
         }
-        button(c,t("تحديث المنافسة","Refresh occupation")){refresh()}
+        if(!BuildConfig.BTT_LIVE_SERVER)button(c,t("تحديث المنافسة","Refresh occupation")){refresh()}
     }
     private fun palaceBoard() {
         val p=palace ?: run{button(body,t("تحميل حالة القصر","Load palace")){refresh()};return}
