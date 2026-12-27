@@ -58,6 +58,7 @@ internal class WorldViewportReads {
     fun reset(){retryAfter.clear();failures.clear()}
     fun degraded(keys:List<WorldSectorKey>)=keys.any{it in failures}
     fun canStart(now:Long)=lastRequest?.let{now-it>=4000L} ?: true
+    fun canStartEvent(now:Long)=lastRequest?.let{now-it>=750L} ?: true
     fun allowed(key:WorldSectorKey,now:Long)=now>=(retryAfter[key]?:0L)
     fun next(keys:List<WorldSectorKey>,now:Long,age:(WorldSectorKey)->Long?):WorldSectorKey? {
         retryAfter.keys.retainAll(keys.toSet());failures.keys.retainAll(keys.toSet())
@@ -119,3 +120,14 @@ internal fun acceptWorldDisplay(expected:WorldDisplayScope,actual:WorldDisplaySc
                                 returned:List<WorldSectorKey>):Boolean =
     expected==actual && requested.isNotEmpty() && requested.size<=3 && requested.distinct()==requested &&
         returned==requested
+
+
+// Keep the visible sectors first; fill the existing bounded cache with nearby pages.
+internal fun prefetchWorldSectors(keys:List<WorldSectorKey>,pose:WorldCameraPose):List<WorldSectorKey>{
+    val cx=(pose.x+.5f).toInt().coerceIn(0,999)/32
+    val cy=(pose.y+.5f).toInt().coerceIn(0,999)/32
+    val adjacent=(-1..1).flatMap{dy->(-1..1).map{dx->WorldSectorKey(cx+dx,cy+dy)}}
+        .filter{it.cx in 0..31&&it.cy in 0..31}
+        .sortedWith(compareBy<WorldSectorKey>{kotlin.math.abs(it.cx-cx)+kotlin.math.abs(it.cy-cy)}.thenBy{it.cy}.thenBy{it.cx})
+    return (keys+adjacent).distinct().take(16)
+}

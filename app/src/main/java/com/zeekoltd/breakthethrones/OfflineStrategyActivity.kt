@@ -65,6 +65,32 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private var busy = false
     private var stale = true
     private var nextSync = 0L
+    private val cityViews by lazy { LiveViewStream(this) }
+    private var cityViewsReady=false
+    private var cityViewRevision=-1L
+    private var cityViewRetryAt=0L
+    private var cityDetailDirty=true
+    private fun connectCityViews(){
+        if(!BuildConfig.BTT_LIVE_SERVER)return
+        val uid=startupUid ?: return
+        cityViewsReady=false;cityViewRevision=-1L;cityDetailDirty=true;cityViewRetryAt=0L
+        cityViews.start(uid,{pulse->
+            if(pulse.revision!=null)cityViewRevision=maxOf(cityViewRevision,pulse.revision)
+            if(pulse.mailChanged)cityDetailDirty=true
+            if(pulse.profileChanged){profileDirty=true;lastProfileAttempt=-1L}
+            consumeCityViews()
+        },{ready->cityViewsReady=ready})
+    }
+    private fun consumeCityViews(){
+        if(!BuildConfig.BTT_LIVE_SERVER||!foreground||!cityViewsReady||busy||stale||cityRequestPending||isFinishing||isDestroyed)return
+        val current=snapshot?:return
+        val elapsed=SystemClock.elapsedRealtime()
+        if(cityViewRevision>current.revision&&elapsed>=cityViewRetryAt&&activeDialog==null){
+            cityViewRetryAt=elapsed+2_500L
+            // A confirmed revision is a notification, never an economic snapshot.
+            work({client.sync()},failure={}){accept(it)}
+        }
+    }
     private var cityAgenda:CityAgendaSnapshot?=null
     private var cityMailDigest: CityMailDigest? = null
     private var lastMailAttempt = -1L // Worker only; never driven by the countdown.
@@ -82,10 +108,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val confirmed = snapshot ?: return
         val elapsed = SystemClock.elapsedRealtime()
         val account = profileDirty && !LiveReadPolicy.fresh(lastProfileAttempt, elapsed, 30_000L)
-        val mail = !account && !LiveReadPolicy.fresh(lastMailAttempt,elapsed,60_000L)
+        val mail = !account && (!cityViewsReady || cityDetailDirty || cityMailDigest==null) && !LiveReadPolicy.fresh(lastMailAttempt,elapsed,if(cityViewsReady)3_000L else 60_000L)
         if (!account && !mail) return
         liveDetailsRunning = true
-        if (account) lastProfileAttempt = elapsed else lastMailAttempt = elapsed
+        if (account) lastProfileAttempt = elapsed else {lastMailAttempt = elapsed;cityDetailDirty=false}
         liveDetailsWorker.execute {
             val result = runCatching {
                 // These two independently authenticated, read-only views never take
@@ -271,6 +297,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
             (findViewById<View>(id).parent as? View)?.safeClick { if(uiReady)showAdministration(1) }
         }
         findViewById<View>(R.id.strategyBanner).safeClick { if(cityRequestPending)showCityPending() else if(uiReady){showCityAgenda()}else refresh() }
+        if(BuildConfig.BTT_LIVE_SERVER)findViewById<View>(R.id.strategyBanner).setOnLongClickListener{
+            AlertDialog.Builder(this).setTitle(tr("قياس الأداء","Performance measurements"))
+                .setMessage(LivePerformanceTrace.report().ifEmpty{tr("لا توجد قياسات بعد","No samples yet")})
+                .setPositiveButton(tr("إغلاق","Close"),null).show();true
+        }
         listOf(R.id.badgeBag, R.id.badgeCastleRewards, R.id.badgeQuests, R.id.badgeStore,
             R.id.badgeTavern, R.id.badgeWeeklyQuests, R.id.imgFloatingCastleEvent, R.id.pbPlayerHP).forEach { id ->
             findViewById<View>(id)?.visibility = View.INVISIBLE
@@ -385,6 +416,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     override fun onResume() {
         super.onResume();foreground=true
+        connectCityViews()
         if(BuildConfig.BTT_LIVE_SERVER){
             if(profileScreenOpen){profileScreenOpen=false;profileDirty=true}
             if(profileDirty)lastProfileAttempt=-1L
@@ -398,9 +430,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
         if(pausedAt>=0L && SystemClock.elapsedRealtime()-pausedAt>=CityAgendaPolicy.RETRY_GAP_MS)resumeSync=true
         handler.removeCallbacks(tick);handler.post(tick)
     }
-    override fun onPause() { clearCityBuildingActions();foreground=false;pausedAt=SystemClock.elapsedRealtime();handler.removeCallbacks(tick);reconcileReminder();super.onPause() }
+    override fun onPause() { clearCityBuildingActions();foreground=false;if(BuildConfig.BTT_LIVE_SERVER){cityViews.stop();cityViewsReady=false};pausedAt=SystemClock.elapsedRealtime();handler.removeCallbacks(tick);reconcileReminder();super.onPause() }
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) EdgeToEdgeImmersive.apply(this) }
     override fun onDestroy() {
+        if(BuildConfig.BTT_LIVE_SERVER)cityViews.stop()
         handler.removeCallbacksAndMessages(null)
         activeDialog?.dismiss()
         if (::client.isInitialized) {
@@ -503,6 +536,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
     private val tick = object : Runnable {
         override fun run() {
+            consumeCityViews()
             renderTimers()
             renderMailIndicator()
             val ops=operationsDialog
@@ -554,7 +588,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 val vipDue=snapshot?.derived?.optBoolean("vipActive") == true && snapshot?.remainingMs(snapshot?.state?.optJSONObject("vip")?.optLong("activeUntilMs") ?: 0L) == 0L
                 if(cityRoute!=null){
                     val operationDue=agenda?.nextAtMs?.let{snapshot?.remainingMs(it)==0L}==true
-                    val sync=CityAgendaPolicy.shouldSync(elapsed,nextSync,lastAgendaSync,operationDue||due||vipDue,resumeSync)
+                    val sync=(!cityViewsReady || operationDue||due||vipDue||resumeSync) && CityAgendaPolicy.shouldSync(elapsed,nextSync,lastAgendaSync,operationDue||due||vipDue,resumeSync)
                     if(sync && (activeDialog==null || agendaShown!=null)){
                         if(agendaShown==null)refresh()
                         else{
@@ -871,6 +905,25 @@ class OfflineStrategyActivity : AppCompatActivity() {
             (kind in setOf("TRAIN", "PROMOTE") && ((p.key == "BARRACKS_1" && target.startsWith("INFANTRY:")) || (p.key == "ARCHERY_RANGE" && target.startsWith("ARCHER:")) || (p.key == "BARRACKS_2" && target.startsWith("CAVALRY:"))))
     }
     private fun timer(ms: Long): String { val sec = (ms.coerceAtLeast(0L) + 999L) / 1000; return String.format(Locale.US, "%02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60) }
+    /** Local display forecast only. Never written back or used as an amount/receipt.
+     * Stop extrapolation at the first known modifier-changing deadline. */
+    private fun producedHint(s:StrategySnapshot,key:String):Long{
+        val confirmed=s.state.getJSONObject("production").getJSONObject("pending").optLong(key)
+        if(!BuildConfig.BTT_LIVE_SERVER)return confirmed
+        val admin=s.derived.optJSONObject("administration")?:return confirmed
+        val rows=admin.optJSONArray("production")?:return confirmed
+        val row=(0 until rows.length()).mapNotNull{rows.optJSONObject(it)}.firstOrNull{it.optString("resource")==key}?:return confirmed
+        val asOf=admin.optLong("asOfMs",s.serverMs)
+        val cap=row.optLong("capacity",0L);val base=row.optLong("pending",confirmed)
+        val perHour=row.optDouble("perHour",0.0)
+        if(cap<=0L||base !in 0L..cap||!perHour.isFinite()||perHour<0.0)return confirmed
+        var estimatedNow=s.serverMs+(SystemClock.elapsedRealtime()-s.receivedElapsedMs).coerceAtLeast(0L)
+        val vip=s.state.optJSONObject("vip")?.optLong("activeUntilMs")?:0L
+        if(vip>asOf)estimatedNow=minOf(estimatedNow,vip)
+        jobs().forEach{val end=it.optLong("endsAtMs");if(end>asOf)estimatedNow=minOf(estimatedNow,end)}
+        val extra=((estimatedNow-asOf).coerceAtLeast(0L).toDouble()*perHour/3_600_000.0).coerceIn(0.0,(cap-base).toDouble()).toLong()
+        return base+extra
+    }
     private fun renderTimers() {
         val s = snapshot ?: return
         val vip = s.state.getJSONObject("vip")
@@ -878,6 +931,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val currentJobs = jobs()
         for (p in plots) {
             val v = findViewById<View>(p.slot); val job = jobFor(p, currentJobs)
+            if(BuildConfig.BTT_LIVE_SERVER&&p.resource!=null){
+                v.findViewById<View>(R.id.imgCollect).visibility=if(producedHint(s,p.resource)>0L)View.VISIBLE else View.GONE
+            }
             val panel = v.findViewById<View>(R.id.layoutUpgradeProgress)
             panel.visibility = if (job == null) View.GONE else View.VISIBLE
             if (job != null) {
@@ -5190,12 +5246,12 @@ class OfflineStrategyActivity : AppCompatActivity() {
             var positive=false
             for(plot in resources){
                 val r=plot.resource?:continue
-                val n=pending.optLong(r);val cap=storage?.optLong(r)?:0L
+                val n=producedHint(s,r);val cap=storage?.optLong(r)?:0L
                 if(n>0)positive=true
                 focusLine(body,plot.icon,resourceName(r),councilNumber(n)+" / "+councilNumber(cap))
                 if(cap>0)councilProgress(body,n,cap)
             }
-            label.text=if(all)tr("جميع الموارد","All resources") else resourceName(resource)
+            label.text=tr("تقدير العرض • يعتمد الخادم الكمية النهائية","Display estimate • server confirms final amount")
             if(positive)confirm.safeClick{
                 sendCity(if(all)action("COLLECT") else action("COLLECT_RESOURCE","resource" to resource),s.revision,d,reopen)
             }
