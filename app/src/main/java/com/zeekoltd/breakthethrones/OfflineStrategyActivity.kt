@@ -302,7 +302,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 if (p.resource != null) { setImageResource(p.icon); safeClick { if (uiReady) quote(action("COLLECT_RESOURCE","resource" to p.resource), tr("جمع المورد", "Collect resource")) } }
             }
         }
-        findViewById<View>(R.id.btnSettings).setOnLongClickListener { refresh(); true }
+        if(!BuildConfig.BTT_LIVE_SERVER)findViewById<View>(R.id.btnSettings).setOnLongClickListener { refresh(); true }
         findViewById<View>(R.id.btnSettings).safeClick {
             if (cityRequestPending) { showCityPending(); return@safeClick }
             if (BuildConfig.BTT_LIVE_SERVER || uiReady) {
@@ -317,7 +317,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                         startActivity(android.content.Intent(this,LiveProfileActivity::class.java))
                     })
                     items.add(tr("تسجيل الخروج","Sign out") to {LiveEntryActivity.signOutAndExit(this)})
-                    items.add(tr("تحديث اتصال الخادم","Retry server connection") to {activeDialog?.dismiss();refresh()})
+                    if(stale)items.add(tr("إعادة الاتصال بالخادم","Retry server connection") to {activeDialog?.dismiss();refresh()})
                     if(uiReady)items.add(tr("دليل أنظمة المملكة","Kingdom systems directory") to {showConnectedDirectory()})
                 }
                 // Debug preview only: independent practice or external emulator accounts; no local save import.
@@ -545,6 +545,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     label.text=if(left==0L)agendaPhase(AgendaPhase.AWAITING)else tr("المرحلة التالية بعد: ","Next transition: ")+timer(left)
                 }
             }
+            if(BuildConfig.BTT_LIVE_SERVER && foreground && stale && !busy && !cityRequestPending && snapshot!=null && activeDialog==null && elapsed>=nextSync) {
+                nextSync=elapsed+15_000L;refresh()
+            }
             if (foreground && !busy && !stale) {
                 val due=jobs().any { snapshot?.remainingMs(it.optLong("endsAtMs")) == 0L }
                 val vipDue=snapshot?.derived?.optBoolean("vipActive") == true && snapshot?.remainingMs(snapshot?.state?.optJSONObject("vip")?.optLong("activeUntilMs") ?: 0L) == 0L
@@ -585,7 +588,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             // confirmed economic counters. Stale state remains non-actionable.
             findViewById<TextView>(R.id.tvMainTotalPower).text = snapshot?.derived?.optLong("power")?.toString() ?: "—"
             if(stale && !cityRequestPending)findViewById<TextView>(R.id.strategyBanner).apply {
-                text=tr("بيانات مؤكدة سابقة • اضغط للتحديث","Last confirmed data • tap to refresh")
+                text=tr("جارٍ استعادة الاتصال…","Reconnecting…")
                 contentDescription=text
                 SceneViewportController.fitText(this)
             }
@@ -613,10 +616,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     if (cityRequestPending) stale = true
                     result.fold(onSuccess = { nextSync = SystemClock.elapsedRealtime() + (if(cityRoute==null)15000L else CityAgendaPolicy.SHARED_IDLE_MS); safeUi("worker result") { done(it); reconcileReminder() } }, onFailure = {
                         stale = stale || cityRequestPending || snapshot == null || it !is StrategyApiError || it.status == "ABORTED"
+                        if(BuildConfig.BTT_LIVE_SERVER && stale)nextSync=SystemClock.elapsedRealtime()+15_000L
                         if (cityRequestPending) { activeDialog?.dismiss(); activeDialog = null }
                         if (loadingVisible()) startupFailure()
                         failure?.invoke(it)
-                        if (failure == null && !loadingVisible()) Toast.makeText(this, tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ") + (if(it.message=="LOGISTICS_REQUIREMENTS")tr("شروط محطة القوافل غير مكتملة","Station requirements are not met") else CityDevelopmentPresentation.error(it.message.orEmpty()) ?: CommandPlanPresentation.error(it.message.orEmpty()) ?: WorkOrderPresentation.error(it.message.orEmpty()) ?: OccasionPresentation.error(it.message.orEmpty()) ?: it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
+                        if (failure == null && !loadingVisible()) Toast.makeText(this, (if(BuildConfig.BTT_LIVE_SERVER)tr("تعذر تنفيذ العملية: ","Action not completed: ")else tr("تعذر تنفيذ العملية؛ اضغط تحديث للمحاولة: ", "Action failed; tap Refresh to retry: ")) + (if(it.message=="LOGISTICS_REQUIREMENTS")tr("شروط محطة القوافل غير مكتملة","Station requirements are not met") else CityDevelopmentPresentation.error(it.message.orEmpty()) ?: CommandPlanPresentation.error(it.message.orEmpty()) ?: WorkOrderPresentation.error(it.message.orEmpty()) ?: OccasionPresentation.error(it.message.orEmpty()) ?: it.message ?: "UNKNOWN"), Toast.LENGTH_LONG).show()
                     })
                     status()
                 }

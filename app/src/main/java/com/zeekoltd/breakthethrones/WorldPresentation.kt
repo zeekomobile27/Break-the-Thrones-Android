@@ -23,18 +23,34 @@ internal object WorldSceneScale {
 internal data class WorldBounds(val minX: Float, val maxX: Float, val minY: Float, val maxY: Float) {
     fun clamp(p: WorldCameraPose) = WorldCameraPose(p.x.coerceIn(minX, maxX), p.y.coerceIn(minY, maxY), p.zoom.coerceIn(WorldSceneScale.MIN_ZOOM, WorldSceneScale.MAX_ZOOM))
 }
-internal class WorldProjection(val width: Int, val height: Int, val pose: WorldCameraPose) {
+internal class WorldProjection(val width: Int, val height: Int, val pose: WorldCameraPose, val angled:Boolean=false) {
     val factor = min(width, height).coerceAtLeast(1) / WorldSceneScale.VIEW_UNITS * pose.zoom
     val verticalFactor = factor * WorldSceneScale.GROUND_Y
-    fun screen(x: Float, y: Float) = WorldPoint(width / 2f + (x - pose.x) * factor, height / 2f + (y - pose.y) * verticalFactor)
-    fun world(x: Float, y: Float) = WorldPoint(pose.x + (x - width / 2f) / factor, pose.y + (y - height / 2f) / verticalFactor)
-    fun pan(dx: Float, dy: Float, bounds: WorldBounds) = bounds.clamp(pose.copy(x = pose.x - dx / factor, y = pose.y - dy / verticalFactor))
+    val cosine = if(angled) .70710678f else 1f
+    val sine = if(angled) .70710678f else 0f
+    fun screen(x: Float, y: Float):WorldPoint {
+        val dx=x-pose.x;val dy=y-pose.y
+        return WorldPoint(width/2f+(cosine*dx-sine*dy)*factor,height/2f+(sine*dx+cosine*dy)*verticalFactor)
+    }
+    fun world(x: Float, y: Float):WorldPoint {
+        val dx=(x-width/2f)/factor;val dy=(y-height/2f)/verticalFactor
+        return WorldPoint(pose.x+cosine*dx+sine*dy,pose.y-sine*dx+cosine*dy)
+    }
+    fun worldBounds():WorldBounds {
+        val corners=listOf(world(0f,0f),world(width.toFloat(),0f),world(0f,height.toFloat()),world(width.toFloat(),height.toFloat()))
+        return WorldBounds(corners.minOf{it.x},corners.maxOf{it.x},corners.minOf{it.y},corners.maxOf{it.y})
+    }
+    fun cameraHeading(heading:WorldHeading)=WorldHeading.entries[(heading.ordinal+(if(angled)2 else 0))%16]
+    fun pan(dx: Float, dy: Float, bounds: WorldBounds):WorldCameraPose {
+        val center=world(width/2f-dx,height/2f-dy)
+        return bounds.clamp(pose.copy(x=center.x,y=center.y))
+    }
     fun zoomAt(multiplier: Float, focusX: Float, focusY: Float, bounds: WorldBounds, previousFocusX: Float = focusX, previousFocusY: Float = focusY): WorldCameraPose {
         if (!multiplier.isFinite() || multiplier <= 0f || !focusX.isFinite() || !focusY.isFinite() || !previousFocusX.isFinite() || !previousFocusY.isFinite()) return pose
         val anchor = world(previousFocusX, previousFocusY)
         val z = (pose.zoom * multiplier).coerceIn(WorldSceneScale.MIN_ZOOM, WorldSceneScale.MAX_ZOOM)
-        val nextFactor = min(width, height).coerceAtLeast(1) / WorldSceneScale.VIEW_UNITS * z
-        return bounds.clamp(WorldCameraPose(anchor.x - (focusX - width / 2f) / nextFactor, anchor.y - (focusY - height / 2f) / (nextFactor * WorldSceneScale.GROUND_Y), z))
+        val next = WorldProjection(width,height,pose.copy(zoom=z),angled).world(focusX,focusY)
+        return bounds.clamp(WorldCameraPose(pose.x+anchor.x-next.x,pose.y+anchor.y-next.y,z))
     }
     /** The texture origin is world (0,0), and both axes use the SAME ground projection as sites. */
     fun groundPixel(x:Float,y:Float,textureWidth:Int,textureHeight:Int):WorldPoint {

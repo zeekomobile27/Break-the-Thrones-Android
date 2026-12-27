@@ -42,8 +42,8 @@ internal class ArmyPreviewPanel(context: Context, private val troopTitle: (Strin
                 return
             }
             val moving=mark.moving(now)
-            drawPreview(mark.heading(now), if (moving) 1+((now/200L+mark.slot)%2).toInt() else 0)
-            val cadence=if (moving) 200L else 1000L
+            drawPreview(mark.heading(now), if (moving) 1+((now/120L+mark.slot)%8).toInt() else 0)
+            val cadence=if (moving) 120L else 1000L
             val delay=minOf(cadence,(active.deadline(now)-now).coerceAtLeast(1L))
             postDelayed(this, delay)
         }
@@ -59,13 +59,15 @@ internal class ArmyPreviewPanel(context: Context, private val troopTitle: (Strin
         val rank = current ?: return
         val key=direction to beat
         if (lastFrame==key) return
-        picture.scaleX = if (direction.mirrored) -1f else 1f
-        picture.setImageBitmap(ArmyArt.frame(resources, rank, direction, beat))
+        val cameraDirection=WorldHeading.entries[(direction.ordinal+(if(BuildConfig.BTT_LIVE_SERVER)2 else 0))%16]
+        val bitmap=ArmyArt.frame(resources, rank, cameraDirection, beat) ?: return
+        picture.setImageBitmap(bitmap)
         lastFrame=key
     }
     private fun setRanks(rank: ArmyRanks?) {
         current = rank?.takeIf { it.total > 0L }
         lastFrame = null
+        picture.setImageDrawable(null)
         if (current == null) {
             picture.setImageDrawable(null)
             legend.text = ""
@@ -86,6 +88,7 @@ internal class ArmyPreviewPanel(context: Context, private val troopTitle: (Strin
         clock = null
         val heading = if (origin != null && target != null) armyHeadingToward(origin,target) else WorldHeading.S
         setRanks(rank)
+        current?.let{selected->ArmyArt.prepare(resources,listOf(selected)){if(current===selected&&mission==null)drawPreview(heading,0)}}
         drawPreview(heading, 0)
     }
     /** Active field cards use the authoritative route clock and face its current leg. */
@@ -94,6 +97,7 @@ internal class ArmyPreviewPanel(context: Context, private val troopTitle: (Strin
         mission = active
         clock = now
         setRanks(active.ranks)
+        current?.let{selected->ArmyArt.prepare(resources,listOf(selected)){if(current===selected&&mission===active)restartMotion()}}
         if (current != null) restartMotion()
     }
     private fun restartMotion() {

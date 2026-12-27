@@ -65,7 +65,8 @@ internal fun cameraGlide(projection:WorldProjection,vx:Float,vy:Float,now:Long):
     if(!vx.isFinite()||!vy.isFinite()||hypot(vx,vy)<80f)return null
     val maxSpeed=projection.factor*80f
     val magnitude=hypot(vx,vy);val scale=min(1f,maxSpeed/magnitude)
-    return CameraGlide(projection.pose,-vx*scale/projection.factor,-vy*scale/projection.verticalFactor,now)
+    val velocity=projection.world(projection.width/2f-vx*scale,projection.height/2f-vy*scale)
+    return CameraGlide(projection.pose,velocity.x-projection.pose.x,velocity.y-projection.pose.y,now)
 }
 
 /** Keep the vehicle inside a central safe area without a camera snap. */

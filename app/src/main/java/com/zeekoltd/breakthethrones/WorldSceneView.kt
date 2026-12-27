@@ -104,6 +104,8 @@ internal open class WorldSceneView(
     private val renderHome=inSharedSector(home)
     private var ambientEnabled=true
     private var provinceBorders=false
+    private var territoryBorders=true
+    fun setTerritoryBorders(enabled:Boolean){territoryBorders=enabled;invalidate()}
     private val provincePaint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color=0xCC74512B.toInt();style=Paint.Style.STROKE
         strokeWidth=resources.displayMetrics.density*1.5f
@@ -114,11 +116,11 @@ internal open class WorldSceneView(
     private var observedMarches:List<CityMarchMark> = emptyList()
     private var fieldMissions:List<WorldFieldMission> = emptyList()
     private var drawnCorps:List<RenderCorps> = emptyList()
-    fun setFieldMissions(items:List<WorldFieldMission>){fieldMissions=items.take(3).toList();drawnCorps=emptyList();invalidate()}
+    fun setFieldMissions(items:List<WorldFieldMission>){fieldMissions=items.take(3).toList();ArmyArt.prepare(resources,fieldMissions.map{it.ranks ?: when(it.troopKind){"CAVALRY"->ArmyRanks(0,16,0);"ARCHER"->ArmyRanks(0,0,16);else->ArmyRanks.unknown}}){invalidate()};drawnCorps=emptyList();invalidate()}
     private val marchPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     fun setCityMarch(mark:CityMarchMark?){setCityMarches(listOfNotNull(mark))}
-    fun setCityMarches(marks:List<CityMarchMark>){cityMarches=marks.take(6).toList();drawnCorps=emptyList();invalidate()}
-    fun setObservedMarches(marks:List<CityMarchMark>){observedMarches=marks.filter{it.observed}.take(24).toList();drawnCorps=emptyList();invalidate()}
+    fun setCityMarches(marks:List<CityMarchMark>){cityMarches=marks.take(6).toList();ArmyArt.prepare(resources,cityMarches.map(::marchRanks)){invalidate()};drawnCorps=emptyList();invalidate()}
+    fun setObservedMarches(marks:List<CityMarchMark>){val visible=marks.filter{it.observed}.take(24).toList();if(observedMarches==visible)return;observedMarches=visible;if(observedMarches.isNotEmpty())ArmyArt.prepare(resources,listOf(ArmyRanks.unknown)){invalidate()};drawnCorps=emptyList();invalidate()}
     private fun marchPosition(m:CityMarchMark,now:Long):WorldPoint=worldLerp(m.from,m.to,m.progress(now))
     private fun marchColor(m:CityMarchMark)=if (m.incoming) 0xDDB55534.toInt() else if (m.support) 0xDDB4BA76.toInt() else if (m.rally) 0xDD8BC9B8.toInt() else 0xDDE7B45E.toInt()
     private fun clipSector(canvas:Canvas) {
@@ -141,6 +143,12 @@ internal open class WorldSceneView(
         }
         marchPaint.pathEffect=null;canvas.restore()
     }
+    private fun marchRanks(m:CityMarchMark):ArmyRanks = if(m.observed || m.incoming) ArmyRanks.unknown else m.ranks ?:
+        when(m.troopKind){
+            "CAVALRY"->ArmyRanks(0,16,0)
+            "ARCHER"->ArmyRanks(0,0,16)
+            else->ArmyRanks.unknown
+        }
     private fun renderCorps(now:Long):List<RenderCorps> {
         val t=projection()
         return (cityMarches+fieldMissions.mapNotNull{it.mark(now)}+observedMarches).mapNotNull { m ->
@@ -149,17 +157,12 @@ internal open class WorldSceneView(
             val world=marchPosition(m,now)
             if(!inSharedSector(world))return@mapNotNull null
             val at=t.screen(world.x,world.y)
-            val heading=m.heading(now)
+            val heading=t.cameraHeading(m.heading(now))
             val box=worldSpriteRect(at,factor,8.4f,1f,.575f)
             if(box.right<0f || box.left>width || box.bottom<0f || box.top>height)return@mapNotNull null
-            val ranks=if(m.observed || m.incoming) ArmyRanks.unknown else m.ranks ?:
-                when(m.troopKind){
-                    "CAVALRY"->ArmyRanks(0,16,0)
-                    "ARCHER"->ArmyRanks(0,0,16)
-                    else->ArmyRanks.unknown
-                }
-            val beat=if(m.moving(now)) 1+((now/200L+m.slot)%2).toInt() else 0
-            RenderCorps(m,at,box,heading,ArmyArt.frame(resources,ranks,heading,beat))
+            val ranks=marchRanks(m)
+            val beat=if(m.moving(now)) 1+((now/120L+m.slot)%8).toInt() else 0
+            RenderCorps(m,at,box,heading,ArmyArt.frame(resources,ranks,heading,beat) ?: return@mapNotNull null)
         }
     }
     private fun corpsLayerKey(index:Int,mark:RenderCorps)=(when{
@@ -168,10 +171,7 @@ internal open class WorldSceneView(
         else -> "corps:1:"
     })+index
     private fun drawCorps(canvas:Canvas,corps:RenderCorps){
-        canvas.save()
-        if(corps.heading.mirrored)canvas.scale(-1f,1f,corps.point.x,corps.point.y)
         drawSprite(canvas,corps.bitmap,corps.box)
-        canvas.restore()
     }
     private fun drawCorpsLabel(canvas:Canvas,corps:RenderCorps,now:Long){
         val m=corps.mark
@@ -199,6 +199,7 @@ internal open class WorldSceneView(
     }
     private var groundClick:((Int,Int)->Unit)?=null
     private var landSelection=false
+    private var selectedTile:WorldPoint?=null
     private var territories=emptyList<TerritoryMark>()
     private var creatures=emptyList<WildlifeMark>()
     private val territoryPaint=Paint(Paint.ANTI_ALIAS_FLAG)
@@ -212,7 +213,7 @@ internal open class WorldSceneView(
         val world=projection().world(sx,sy)
         val x=world.x.roundToInt();val y=world.y.roundToInt()
         if(x !in 0..999||y !in 0..999)return false
-        listener(x,y);return true
+        selectedTile=WorldPoint(x.toFloat(),y.toFloat());invalidate();listener(x,y);return true
     }
     private fun guildColor(tag:String):Int {
         val colors=intArrayOf(0xffa95b38.toInt(),0xff4c8264.toInt(),0xff576a9d.toInt(),0xffb1873f.toInt(),0xff835a97.toInt(),0xff608d8f.toInt())
@@ -220,12 +221,22 @@ internal open class WorldSceneView(
     }
     private fun drawTerritoryGround(c:Canvas){
         val p=territoryPaint;val view=projection()
+        val owners=territories.associateBy{it.x to it.y}
+        val edges=listOf(0 to -1,1 to 0,0 to 1,-1 to 0)
         for(plot in territories){
-            val a=view.screen(plot.x-.5f,plot.y-.5f);val b=view.screen(plot.x+.5f,plot.y+.5f)
-            if(b.x<0f||a.x>width||b.y<0f||a.y>height)continue
-            val color=guildColor(plot.tag);p.color=(color and 0x00ffffff) or 0x70000000
-            p.style=Paint.Style.FILL;c.drawRect(a.x,a.y,b.x,b.y,p)
-            p.color=color;p.style=Paint.Style.STROKE;p.strokeWidth=density*(.65f+plot.development*.25f);c.drawRect(a.x,a.y,b.x,b.y,p);p.style=Paint.Style.FILL
+            val corners=listOf(view.screen(plot.x-.5f,plot.y-.5f),view.screen(plot.x+.5f,plot.y-.5f),
+                view.screen(plot.x+.5f,plot.y+.5f),view.screen(plot.x-.5f,plot.y+.5f))
+            if(corners.maxOf{it.x}<0f||corners.minOf{it.x}>width||corners.maxOf{it.y}<0f||corners.minOf{it.y}>height)continue
+            val color=guildColor(plot.tag);p.color=(color and 0x00ffffff) or 0x50000000
+            val shape=Path().apply{moveTo(corners[0].x,corners[0].y);corners.drop(1).forEach{lineTo(it.x,it.y)};close()}
+            p.style=Paint.Style.FILL;c.drawPath(shape,p)
+            p.color=color;p.style=Paint.Style.STROKE;p.strokeWidth=density*(.85f+plot.development*.25f)
+            for(i in corners.indices){
+                val (dx,dy)=edges[i]
+                if(owners[plot.x+dx to plot.y+dy]?.tag==plot.tag)continue
+                val a=corners[i];val b=corners[(i+1)%4];c.drawLine(a.x,a.y,b.x,b.y,p)
+            }
+            p.style=Paint.Style.FILL
         }
     }
     private fun drawTerritoryMarkers(c:Canvas){
@@ -363,7 +374,7 @@ internal open class WorldSceneView(
         trackedSlot=null
         followListener=listener ?: followListener
         val journey=selectedJourney();glide=null;follow=enabled&&journey!=null&&journey.timeline.at(clock()).phase!=CaravanPhase.COMPLETE
-        if(follow){val j=journey ?: return;val point=index.at(j.target.x.toInt(),j.target.y.toInt())?.visualPoint ?: j.target;val at=worldCaravanFocus(home,point,j.timeline,clock());updatePose(bounds.clamp(pose.copy(x=at.x,y=at.y)))}
+        if(follow){val j=journey ?: return;val point=index.at(j.target.x.toInt(),j.target.y.toInt())?.visualPoint ?: j.target;val at=worldCaravanFocus(home,point,j.timeline,clock(),continuous);updatePose(bounds.clamp(pose.copy(x=at.x,y=at.y)))}
         followListener?.invoke(follow);invalidate()
     }
     private fun stopFollow(){trackedSlot=null;if(follow){follow=false;followListener?.invoke(false)}}
@@ -403,17 +414,19 @@ internal open class WorldSceneView(
     internal fun cameraPose():WorldCameraPose=pose
     internal fun centerOn(point:WorldPoint){stopFollow();glide=null;updatePose(bounds.clamp(pose.copy(x=point.x,y=point.y)))}
     internal fun loadedSite(id:String):WorldMapSite?=index.byId(id)
-    internal fun visibleSectorKeys():List<WorldSectorKey> = if(width>0&&height>0)worldViewportSectors(width,height,pose) else emptyList()
-    internal fun viewportCoverageLimited()=width>0&&height>0&&worldViewportSectors(width,height,pose,13).size>12
+    internal fun visibleSectorKeys():List<WorldSectorKey> = if(width>0&&height>0)worldViewportSectors(width,height,pose,angled=continuous) else emptyList()
+    internal fun viewportCoverageLimited()=width>0&&height>0&&worldViewportSectors(width,height,pose,13,continuous).size>12
     /** Replace only display data; the camera, gestures and authoritative journeys survive. */
     internal fun updateViewport(sites:List<WorldMapSite>,plots:List<TerritoryMark>,wild:List<WildlifeMark>){
         if(!continuous)return
-        index=WorldSiteIndex(sites.distinctBy{it.id})
+        val distinct=sites.distinctBy{it.id}
+        if(index.sites==distinct&&territories==plots&&creatures==wild)return
+        index=WorldSiteIndex(distinct)
         setTerritory(plots,wild)
         sharedWidthsCache=null
         invalidateGeometry()
     }
-    private fun projection()=WorldProjection(width,height,pose)
+    private fun projection()=WorldProjection(width,height,pose,continuous)
     private fun updatePose(next:WorldCameraPose){if(next==pose)return;pose=next;onCameraChanged?.invoke(pose,filter);invalidateGeometry()}
     fun filterResource(resource:String?){if(resource=="landmarks"){stopFollow();glide=null};filter=resource;onCameraChanged?.invoke(pose,filter);invalidateGeometry()}
     fun changeZoom(multiplier:Float){glide=null;updatePose(projection().zoomAt(multiplier,width/2f,height/2f,bounds))}
@@ -424,13 +437,13 @@ internal open class WorldSceneView(
     private fun art(id:Int,sample:Int=1):Bitmap=WorldSceneAssets.art(resources,id,sample)
     private val terrain=art(R.drawable.btt_world_flatland)
     private val scrub=listOf(R.drawable.btt_world_scrub_0,R.drawable.btt_world_scrub_1,R.drawable.btt_world_scrub_2,R.drawable.btt_world_scrub_3).map{art(it)}
-    private val castle=art(R.drawable.city_building_castle,2)
+    private val castle=art(if(continuous)R.drawable.btt_world_castle else R.drawable.city_building_castle,2)
     private fun castleArt(appearance:WorldCastleAppearance?)=if(appearance==null)castle else art(CastleSkin.valueOf(appearance.skin).sprite,2)
     private val homeCastle=castleArt(homeAppearance)
     private var sharedWidthsCache:Map<String,Float>?=null
     private val sharedWidths:Map<String,Float> get() {
         sharedWidthsCache?.let{return it}
-        val result=if(sharedSector==null)emptyMap() else sharedSpriteWidths(
+        val result=if(continuous||sharedSector==null)emptyMap() else sharedSpriteWidths(
             (if(renderHome)listOf(WorldVisualAnchor("home",home,WorldSceneScale.CASTLE_WIDTH,aspect(homeCastle)))else emptyList())+
             nodes.filter{inSharedSector(it.visualPoint)}.map{n->
                 WorldVisualAnchor(n.id,n.visualPoint,if(n.resource=="castle")WorldSceneScale.CASTLE_WIDTH else WorldSceneScale.SITE_WIDTH,aspect(bitmapFor(n)))
@@ -438,9 +451,9 @@ internal open class WorldSceneView(
         sharedWidthsCache=result
         return result
     }
-    private val wheat=art(R.drawable.city_building_wheat)
-    private val iron=art(R.drawable.city_building_iron)
-    private val gold=art(R.drawable.city_building_gold)
+    private val wheat=art(if(continuous)R.drawable.btt_world_wheat else R.drawable.city_building_wheat)
+    private val iron=art(if(continuous)R.drawable.btt_world_iron else R.drawable.city_building_iron)
+    private val gold=art(if(continuous)R.drawable.btt_world_gold else R.drawable.city_building_gold)
     private val cartAtlasIds=intArrayOf(R.drawable.btt_world_cart_walk_0,R.drawable.btt_world_cart_walk_1,R.drawable.btt_world_cart_walk_2)
     // Decode once on opening an active route, not while it is turning between atlases.
     private val cartAtlases=if(journeys.isNotEmpty())cartAtlasIds.map { art(it) } else emptyList()
@@ -470,7 +483,7 @@ internal open class WorldSceneView(
         homeBox=worldSpriteRect(homePoint,factor,sharedWidths["home"] ?: WorldSceneScale.CASTLE_WIDTH,aspect(homeCastle))
         homeContact=buildContactPath(homeBox,"castle")
         // Use immutable world-space anchors supplied by the source; never shift with zoom.
-        val near=t.world(0f,0f);val far=t.world(width.toFloat(),height.toFloat())
+        val extent=t.worldBounds();val near=WorldPoint(extent.minX,extent.minY);val far=WorldPoint(extent.maxX,extent.maxY)
         flocks=desertFlocks(near.x,near.y,far.x,far.y)
         structures=if(landmarksVisible())landmarkStructures(t,landmarks).mapNotNull{structure->worldLandmarkArt(structure.landmark.id)?.let{DrawStructure(structure,art(it))}} else emptyList()
         plates=landmarkPlates(t,structures.map{it.structure},density,focusedLandmarkId,filter=="landmarks"||(filter==null&&pose.zoom>=1.35f))
@@ -492,8 +505,9 @@ internal open class WorldSceneView(
             val point=t.screen(d.point.x,d.point.y);scrub[d.art] to worldSpriteRect(point,factor,d.size,1f,.55f)
         }
         val origin=t.screen(0f,0f)
-        matrix.setScale(t.factor*WorldSceneScale.TEXTURE_UNITS/terrain.width,t.verticalFactor*WorldSceneScale.TEXTURE_UNITS/terrain.height)
-        matrix.postTranslate(origin.x,origin.y);terrainShader.setLocalMatrix(matrix)
+        val tx=WorldSceneScale.TEXTURE_UNITS/terrain.width;val ty=WorldSceneScale.TEXTURE_UNITS/terrain.height
+        matrix.setValues(floatArrayOf(t.factor*t.cosine*tx,-t.factor*t.sine*ty,origin.x,t.verticalFactor*t.sine*tx,t.verticalFactor*t.cosine*ty,origin.y,0f,0f,1f))
+        terrainShader.setLocalMatrix(matrix)
     }
     private fun castleLabel(a:WorldCastleAppearance?):String {
         val title=resourceNames["castle"] ?: "Castle"
@@ -629,7 +643,7 @@ internal open class WorldSceneView(
             val j=selectedJourney()
             if(j==null||j.timeline.at(clock()).phase==CaravanPhase.COMPLETE)stopFollow()
             else {val target=index.at(j.target.x.toInt(),j.target.y.toInt())?.visualPoint ?: j.target
-                val at=worldCaravanFocus(home,target,j.timeline,clock());updatePose(followCamera(projection(),at,bounds))
+                val at=worldCaravanFocus(home,target,j.timeline,clock(),continuous);updatePose(followCamera(projection(),at,bounds))
             }
         }
         prepareGeometry()
@@ -644,8 +658,15 @@ internal open class WorldSceneView(
             p.color=0xFFDCB57C.toInt();p.style=Paint.Style.STROKE;p.strokeWidth=density
             canvas.drawRect(a.x,a.y,b.x,b.y,p);p.style=Paint.Style.FILL
         }
-        drawTerritoryGround(canvas)
+        if(territoryBorders)drawTerritoryGround(canvas)
         drawProvinceBorders(canvas)
+        selectedTile?.let{tile->
+            val t=projection()
+            val corners=listOf(t.screen(tile.x-.5f,tile.y-.5f),t.screen(tile.x+.5f,tile.y-.5f),t.screen(tile.x+.5f,tile.y+.5f),t.screen(tile.x-.5f,tile.y+.5f))
+            val shape=Path().apply{moveTo(corners[0].x,corners[0].y);corners.drop(1).forEach{lineTo(it.x,it.y)};close()}
+            territoryPaint.color=0x50ffd478;territoryPaint.style=Paint.Style.FILL;canvas.drawPath(shape,territoryPaint)
+            territoryPaint.color=0xffdbb569.toInt();territoryPaint.strokeWidth=density*1.5f;territoryPaint.style=Paint.Style.STROKE;canvas.drawPath(shape,territoryPaint);territoryPaint.style=Paint.Style.FILL
+        }
         for((bitmap,box) in groundDetails)drawSprite(canvas,bitmap,box)
         val carts=renderCarts(now)
         val t=projection()
@@ -756,7 +777,7 @@ internal open class WorldSceneView(
                     sectorSwipe?.invoke(destination)
                     return true
                 }
-                if(moved&&!hadMultiple&&ambientEnabled){tracker?.computeCurrentVelocity(1000);glide=tracker?.let{cameraGlide(projection(),it.xVelocity,it.yVelocity,SystemClock.elapsedRealtime())};if(glide!=null)invalidate()}
+                if(moved&&!hadMultiple&&(continuous||ambientEnabled)){tracker?.computeCurrentVelocity(1000);glide=tracker?.let{cameraGlide(projection(),it.xVelocity,it.yVelocity,SystemClock.elapsedRealtime())};if(glide!=null)invalidate()}
                 tracker?.recycle();tracker=null
                 if(!moved){
                     performClick();prepareGeometry()
@@ -773,8 +794,7 @@ internal open class WorldSceneView(
                     val hitNow=clock()
                     val corpsHit=drawnCorps.filter { mark ->
                         if(mark.mark.fieldExpires?.let{hitNow>=it}==true || mark.mark.observed && hitNow>=mark.mark.arrive || mark.mark.returnEnd?.let{hitNow>=it}==true)return@filter false
-                        val x=if(mark.heading.mirrored)2*mark.point.x-event.x else event.x
-                        opaqueHit(mark.bitmap,mark.box,x,event.y)
+                        opaqueHit(mark.bitmap,mark.box,event.x,event.y)
                     }.lastOrNull()
                     val cartHit=renderCarts(clock()).filter{opaqueCartHit(it,event.x,event.y)}.maxWithOrNull(compareBy<RenderCart>{it.point.y}.thenBy{it.journey.id})
                     val pickedLandmark=top?.landmark

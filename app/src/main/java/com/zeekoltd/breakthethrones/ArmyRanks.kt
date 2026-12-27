@@ -65,21 +65,20 @@ internal fun FormationPlanDraft.fillRanks(selected:Set<String>):Map<String,Int>{
     return plan
 }
 
-internal data class ArmyFigure(val role:Int,val column:Int,val x:Float,val foot:Float,val height:Float)
+internal data class ArmyFigure(val role:Int,val column:Int,val x:Float,val foot:Float,val height:Float,val frame:Int)
 internal fun armyLayout(rows:List<Int>,heading:WorldHeading,beat:Int):List<ArmyFigure>{
-    val column=heading.artColumn
-    val a=heading.halfBearing*PI/8
+    val column=heading.ordinal
+    val a=heading.ordinal*PI/8
     val dx=sin(a).toFloat()
     val dy=-cos(a).toFloat()
     val width=ceil(sqrt(rows.size.toDouble())).toInt().coerceAtLeast(1)
     val depth=(rows.size+width-1)/width
     return (listOf(0)+rows).mapIndexed { i,role->
         val rank=if(i==0)-1 else (i-1)/width
-        val stagger=if(width>1 && column%2==0 && column!=2) (if(rank%2==0) 7f else -7f) else 0f
+        val stagger=if(width>1) (if(rank%2==0) 7f else -7f) else 0f
         val across=if(i==0)0f else ((i-1)%width-(min(width,rows.size-rank*width)-1)*.5f)*54f+stagger
         val forward=(depth/2f-1-rank)*58f+if(i==0)25f else 0f
-        val lift=if(beat!=0 && (i+rank+beat)%2==0)3f else 0f
         val foot=221f+(dy*forward+dx*across)*WorldSceneScale.GROUND_Y
-        ArmyFigure(role,column,192f+dx*forward-dy*across,foot-lift,when(role){0->93f;1->74f;else->60f})
+        ArmyFigure(role,column,192f+dx*forward-dy*across,foot,when(role){0->93f;1->74f;else->60f},if(beat==0)8 else (beat-1+i*3)%8)
     }.sortedBy{it.foot}
 }

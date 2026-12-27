@@ -4,14 +4,22 @@ import kotlin.math.floor
 
 /** World coordinates are canonical 0..999, independently of the camera and server pages. */
 internal data class WorldSectorKey(val cx:Int,val cy:Int)
-internal fun worldViewportSectors(width:Int,height:Int,pose:WorldCameraPose,limit:Int=12):List<WorldSectorKey> {
+internal fun worldViewportSectors(width:Int,height:Int,pose:WorldCameraPose,limit:Int=12,angled:Boolean=false):List<WorldSectorKey> {
     require(limit in 1..13)
     if(width<=0||height<=0||!pose.x.isFinite()||!pose.y.isFinite()||!pose.zoom.isFinite()||pose.zoom<=0f)return emptyList()
-    val p=WorldProjection(width,height,pose)
-    val a=p.world(0f,0f);val b=p.world(width.toFloat(),height.toFloat())
+    val projection=WorldProjection(width,height,pose,angled)
+    val extent=projection.worldBounds()
     fun sector(v:Float)=floor((v.coerceIn(0f,999f)+.5f)/32f).toInt().coerceIn(0,31)
-    val keys=(sector(a.y-5f)..sector(b.y+5f)).flatMap{y->(sector(a.x-5f)..sector(b.x+5f)).map{x->WorldSectorKey(x,y)}}
-    return keys.sortedWith(compareBy<WorldSectorKey>{
+    val keys=(sector(extent.minY-5f)..sector(extent.maxY+5f)).flatMap{y->(sector(extent.minX-5f)..sector(extent.maxX+5f)).map{x->WorldSectorKey(x,y)}}
+    // Separating axes: the inverse world AABB above plus the two screen axes.
+    // An angled sector in a viewport corner is skipped if its diamond misses the screen.
+    val visible=keys.filter{key->
+        val l=key.cx*32f-5.5f;val r=minOf(999f,key.cx*32f+31f)+5.5f
+        val t=key.cy*32f-5.5f;val b=minOf(999f,key.cy*32f+31f)+5.5f
+        val corners=listOf(projection.screen(l,t),projection.screen(r,t),projection.screen(r,b),projection.screen(l,b))
+        corners.maxOf{it.x}>=0f&&corners.minOf{it.x}<=width&&corners.maxOf{it.y}>=0f&&corners.minOf{it.y}<=height
+    }
+    return visible.sortedWith(compareBy<WorldSectorKey>{
         val dx=it.cx*32+15.5f-pose.x;val dy=it.cy*32+15.5f-pose.y
         dx*dx+dy*dy
     }.thenBy{it.cy}.thenBy{it.cx}).take(limit)
@@ -23,10 +31,12 @@ internal class WorldViewportCache<T>(private val capacity:Int=16, private val tt
     private val entries=LinkedHashMap<WorldSectorKey,Entry<T>>(16,.75f,true)
     init { require(capacity in 1..32 && ttlMs>0) }
     fun clear()=entries.clear()
+    fun expire(key:WorldSectorKey,now:Long){entries[key]?.let{entries[key]=Entry(it.value,now-ttlMs)}}
     fun put(key:WorldSectorKey,value:T,now:Long){
         entries[key]=Entry(value,now)
         while(entries.size>capacity)entries.remove(entries.keys.first())
     }
+    fun age(key:WorldSectorKey,now:Long):Long? = entries[key]?.let{if(now>=it.at)now-it.at else null}
     fun get(key:WorldSectorKey,now:Long):T? {
         val e=entries[key]?:return null
         if(now<e.at||now-e.at>=ttlMs)return null
@@ -35,4 +45,33 @@ internal class WorldViewportCache<T>(private val capacity:Int=16, private val tt
     // A previously confirmed view may be displayed with a visible stale indicator. It is never
     // considered fresh by get() and cannot authorize a command.
     fun lastConfirmed(keys:List<WorldSectorKey>)=keys.mapNotNull{entries[it]?.value}
+}
+
+
+/** Foreground-only read budget: missing pages first, traffic near camera, fair refresh of others.
+ * A transient failure cannot block a sector permanently; all timing is monotonic.
+ */
+internal class WorldViewportReads {
+    private val retryAfter=mutableMapOf<WorldSectorKey,Long>()
+    private val failures=mutableMapOf<WorldSectorKey,Int>()
+    private var lastRequest:Long?=null
+    fun reset(){retryAfter.clear();failures.clear()}
+    fun degraded(keys:List<WorldSectorKey>)=keys.any{it in failures}
+    fun canStart(now:Long)=lastRequest?.let{now-it>=4000L} ?: true
+    fun allowed(key:WorldSectorKey,now:Long)=now>=(retryAfter[key]?:0L)
+    fun next(keys:List<WorldSectorKey>,now:Long,age:(WorldSectorKey)->Long?):WorldSectorKey? {
+        retryAfter.keys.retainAll(keys.toSet());failures.keys.retainAll(keys.toSet())
+        if(!canStart(now))return null
+        val eligible=keys.filter{now>=(retryAfter[it]?:0L)}
+        // A failed missing page backs off while other visible sectors are serviced.
+        return eligible.firstOrNull{age(it)==null}
+            ?:eligible.filter{val limit=if(it==keys.firstOrNull())30_000L else 60_000L;(age(it)?:0L)>=limit}
+                .maxByOrNull{(age(it)?:0L)-(if(it==keys.firstOrNull())30_000L else 60_000L)}
+    }
+    fun start(now:Long){lastRequest=now}
+    fun finish(key:WorldSectorKey,now:Long,success:Boolean){
+        if(success){retryAfter.remove(key);failures.remove(key);return}
+        val count=((failures[key]?:0)+1).coerceAtMost(4)
+        failures[key]=count;retryAfter[key]=now+(5_000L shl (count-1))
+    }
 }

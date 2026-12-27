@@ -55,8 +55,8 @@ internal fun parseWorldCoordinate(text:String):Int? = text.trim().map { ch ->
 }.joinToString("").takeIf{it.length in 1..3&&it.all{ch->ch in '0'..'9'}}?.toIntOrNull()?.takeIf{it in 0..999}
 
 /** Focus the camera on the same visual position used by the scene, not the target's center. */
-internal fun worldCaravanFocus(home:WorldPoint,target:WorldPoint,timeline:CaravanTimeline,now:Long):WorldPoint {
-    val projection=WorldProjection(480,800,WorldCameraPose(home.x,home.y,1f))
+internal fun worldCaravanFocus(home:WorldPoint,target:WorldPoint,timeline:CaravanTimeline,now:Long,angled:Boolean=false):WorldPoint {
+    val projection=WorldProjection(480,800,WorldCameraPose(home.x,home.y,1f),angled)
     val origin=projection.screen(home.x,home.y)
     val approach=resourceApproach(origin,projection.screen(target.x,target.y),projection.factor)
     val point=caravanScenePose(origin,approach,projection.factor,timeline,timeline.at(now),now).point

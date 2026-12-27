@@ -3,37 +3,57 @@ package com.zeekoltd.breakthethrones
 import android.content.res.Resources
 import android.graphics.*
 import android.util.LruCache
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executors
 
-/** Sixteen formation bearings; the existing five authored figure views are reused at intermediate bearings. Westward views mirror the whole formation. */
+/** Independently rendered sixteen-direction historical units. A fixed orthographic scale and
+ * planted ground pivot are shared by every role, heading and gait frame. No mirrored sprites. */
 internal object ArmyArt {
-    private data class Key(val rows:List<Int>,val column:Int,val beat:Int)
-    private val cache=LruCache<Key,Bitmap>(12)
-    private var sheet:Bitmap?=null
-    private val xs=arrayOf(
-        intArrayOf(90,213,330,522,577,818,882,1067,1180,1330),
-        intArrayOf(92,210,335,523,572,821,893,1065,1189,1316),
-        intArrayOf(78,214,348,506,615,787,909,1040,1186,1332),
-        intArrayOf(86,216,357,508,613,781,910,1052,1186,1328))
-    private val ys=arrayOf(
-        intArrayOf(0,294,0,294,0,282,0,296,0,297),
-        intArrayOf(298,566,298,566,298,547,298,566,299,568),
-        intArrayOf(569,837,568,831,577,814,575,825,576,836),
-        intArrayOf(850,1110,850,1110,850,1094,850,1110,850,1110))
-    @Synchronized fun frame(resources:Resources,ranks:ArmyRanks,heading:WorldHeading,beat:Int):Bitmap {
-        val key=Key(ranks.ranks(),heading.halfBearing,beat)
+    private const val CELL=128
+    private const val PIVOT=.84f
+    private const val FIGURE_WIDTH=118f
+    private data class Key(val rows:List<Int>,val heading:Int,val beat:Int)
+    private val cache=LruCache<Key,Bitmap>(28)
+    private val sheets=mutableMapOf<Int,Bitmap>()
+    private val atlasIds=intArrayOf(R.drawable.btt_world_legion_0,R.drawable.btt_world_legion_1,
+        R.drawable.btt_world_legion_2,R.drawable.btt_world_legion_3)
+    private val worker=Executors.newSingleThreadExecutor()
+    private val main=Handler(Looper.getMainLooper())
+    private val loading=mutableSetOf<Int>()
+    private val waiters=mutableListOf<Pair<Set<Int>,()->Unit>>()
+    private fun roles(rows:List<Int>)=(rows+0).toSet()
+    /** Decode required atlases once on an art worker, not during Canvas drawing. */
+    @Synchronized fun prepare(resources:Resources,ranks:List<ArmyRanks>,ready:()->Unit){
+        if(ranks.isEmpty())return
+        val needed=ranks.flatMap{roles(it.ranks())}.toSet()
+        if(needed.all{sheets.containsKey(it)})return
+        waiters.add(needed to ready)
+        for(role in needed.filter{!sheets.containsKey(it)&&loading.add(it)})worker.execute{
+            val bitmap=runCatching{BitmapFactory.decodeResource(resources,atlasIds[role],BitmapFactory.Options().apply{inScaled=false})}.getOrNull()
+            val callbacks=synchronized(this){
+                loading.remove(role)
+                if(bitmap!=null)sheets[role]=bitmap
+                val complete=waiters.filter{entry->entry.first.all{sheets.containsKey(it)||it !in loading}}
+                waiters.removeAll(complete.toSet());complete.map{it.second}
+            }
+            main.post{callbacks.forEach{it()}}
+        }
+    }
+    @Synchronized fun frame(resources:Resources,ranks:ArmyRanks,heading:WorldHeading,beat:Int):Bitmap? {
+        require(beat in 0..8)
+        val key=Key(ranks.ranks(),heading.ordinal,beat)
         cache.get(key)?.let{return it}
-        val atlas=sheet?:BitmapFactory.decodeResource(resources,R.drawable.btt_army_atlas,
-            BitmapFactory.Options().apply{inScaled=false}).also{sheet=it}
+        if(roles(key.rows).any{!sheets.containsKey(it)})return null
         val out=Bitmap.createBitmap(384,384,Bitmap.Config.ARGB_8888)
         val canvas=Canvas(out)
         val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val src=Rect();val dst=RectF()
         for(f in armyLayout(key.rows,heading,beat)){
-            val j=f.column*2
-            val x=xs[f.role];val y=ys[f.role]
-            val src=Rect(x[j],y[j],x[j+1],y[j+1])
-            val half=f.height*src.width()/src.height()/2
-            val dst=RectF(f.x-half,f.foot-f.height,f.x+half,f.foot)
-            canvas.drawBitmap(atlas,src,dst,paint)
+            src.set(f.frame*CELL,f.column*CELL,(f.frame+1)*CELL,(f.column+1)*CELL)
+            val top=f.foot-FIGURE_WIDTH*PIVOT
+            dst.set(f.x-FIGURE_WIDTH/2,top,f.x+FIGURE_WIDTH/2,top+FIGURE_WIDTH)
+            canvas.drawBitmap(sheets.getValue(f.role),src,dst,paint)
         }
         cache.put(key,out)
         return out
