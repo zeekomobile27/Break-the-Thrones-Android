@@ -75,3 +75,17 @@ internal class WorldViewportReads {
         failures[key]=count;retryAfter[key]=now+(5_000L shl (count-1))
     }
 }
+
+
+/** Display only: canonical castle coordinates from loaded sector pages, never a player identity
+ * or a claim that a cell is still occupied. Home is rendered separately by WorldSceneView. */
+internal fun visibleWorldCastles(sites:List<WorldMapSite>,home:WorldPoint):List<WorldMapSite> =
+    sites.asSequence().filter{it.resource=="castle" && it.x in 0..999 && it.y in 0..999 &&
+        (it.x.toFloat()!=home.x || it.y.toFloat()!=home.y)}
+        .distinctBy{it.x to it.y}
+        .sortedWith(compareBy<WorldMapSite>{it.y}.thenBy{it.x}).toList()
+
+
+// Prefer discovery of unseen tiles while sharing the existing foreground request budget.
+internal fun prioritizeWorldRead(full:WorldSectorKey?,traffic:WorldSectorKey?,missing:(WorldSectorKey)->Boolean):WorldSectorKey? =
+    full?.takeIf(missing) ?: traffic ?: full

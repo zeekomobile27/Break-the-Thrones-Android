@@ -36,3 +36,12 @@ internal class LiveCityCommandPolicy(private val revision: Long) {
         const val QUOTE_TTL_MS = 30_000L
     }
 }
+
+
+// Only fixed, already displayed non-purchase rewards use one-step claiming.
+// Multi-reward plans, purchases and actions that reserve or consume units still use their own paths.
+internal object CityRewardCommandPolicy {
+    fun supports(type:String):Boolean = type in setOf(
+        "CLAIM_GOAL","CLAIM_WEEKLY","CLAIM_DAILY","CLAIM_SUPPLY","CLAIM_MILESTONE","CLAIM_ROYAL_CHAPTER"
+    )
+}

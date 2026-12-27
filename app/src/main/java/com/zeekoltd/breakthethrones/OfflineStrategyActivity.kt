@@ -2529,13 +2529,19 @@ class OfflineStrategyActivity : AppCompatActivity() {
             card.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=100;this.progress=(achieved.toDouble()/target*100).toInt();progressDrawable=resources.getDrawable(R.drawable.gold_progress_bar,theme);contentDescription="$achieved / $target"},LinearLayout.LayoutParams(-1,dp(9)).apply{topMargin=dp(5);bottomMargin=dp(8)})
             val reward=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER}
             val res=g.optJSONObject("resources")?:JSONObject()
-            for(k in listOf("wheat","iron","gold")){val amount=res.optInt(k);if(amount>0)reward.addView(missionRewardChip(when(k){"wheat"->R.drawable.ic_resource_wheat;"iron"->R.drawable.ic_resource_iron;else->R.drawable.ic_resource_gold},"${resourceName(k)} +$amount"),LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(3)})}
+            for(k in listOf("wheat","iron","gold")){val amount=res.optLong(k);if(amount>0)reward.addView(missionRewardChip(when(k){"wheat"->R.drawable.ic_resource_wheat;"iron"->R.drawable.ic_resource_iron;else->R.drawable.ic_resource_gold},"${resourceName(k)} +$amount"),LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(3)})}
             val item=g.optString("item");if(item.isNotBlank())reward.addView(missionRewardChip(itemIcon(item),"×${g.optInt("count")}"),LinearLayout.LayoutParams(0,-2,1f))
             card.addView(reward,LinearLayout.LayoutParams(-1,-2))
             if(item.isNotBlank())card.addView(storeLabel(itemName(item),11f),LinearLayout.LayoutParams(-1,-2))
             val status=if(ready)tr("استلام المكافأة","Claim reward")+(if(weeklyMode)" ×${g.optInt("available")}" else "") else if(claimed)tr("تم الاستلام","Claimed") else tr("قيد التقدم","In progress")
             val button=storeLabel(status,14f,true).apply{minHeight=dp(44);background=royalTileBackground(ready);isEnabled=ready;alpha=if(ready)1f else .65f}
-            if(ready)button.safeClick {activeDialog?.dismiss();quote(action(if(weeklyMode)"CLAIM_WEEKLY" else "CLAIM_GOAL","goal" to id),missionTitle(id))}
+            if(ready)button.safeClick {
+                val command=action(if(weeklyMode)"CLAIM_WEEKLY" else "CLAIM_GOAL","goal" to id)
+                if(BuildConfig.BTT_LIVE_SERVER){
+                    val d=activeDialog as? GameDialog ?: return@safeClick
+                    claimCityReward(command,snap.revision,d){showOriginalMissions(weeklyMode,category)}
+                }else{activeDialog?.dismiss();quote(command,missionTitle(id))}
+            }
             card.addView(button,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})
             if(!ready&&!claimed&&achieved<target){
                 val go=storeLabel(tr("انتقال إلى المهمة","Go to objective"),13f,true).apply{minHeight=dp(44);background=royalTileBackground()}
@@ -2874,6 +2880,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val reason=error.message.orEmpty()
         return CityDevelopmentPresentation.error(reason) ?: WorkOrderPresentation.error(reason) ?: when(reason) {
             "INSUFFICIENT", "INSUFFICIENT_RESOURCES" -> tr("الموارد غير كافية","Insufficient resources")
+            "ALREADY_CLAIMED" -> tr("تم استلام هذه المكافأة سابقًا","This reward was already claimed")
+            "GOAL_LOCKED", "MILESTONE_LOCKED", "CHAPTER_LOCKED" -> tr("لم تكتمل شروط المكافأة","Reward requirements are not met")
             "QUEUE_BUSY" -> tr("يوجد عمل جارٍ في الطابور نفسه","This queue already has an active order")
             "CAPACITY", "CAMP_CAPACITY" -> tr("العدد يتجاوز السعة المتاحة","Available capacity exceeded")
             "TIER_LOCKED" -> tr("درجة الجنود غير مفتوحة","Troop tier is locked")
@@ -3051,7 +3059,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 val a=e.optJSONObject("action")?:continue
                 val card=originalCard(panel,R.drawable.btt_art_castle,courtSubject(e),tr("جاهزة للاستلام","Ready to claim"))
                 e.optJSONObject("reward")?.let{card.addView(rewardPanel(it))}
-                originalButton(card,tr("استلام","Claim")){quote(a,courtSubject(e)){showOriginalCastleRewards()}}
+                originalButton(card,tr("استلام","Claim")){
+                    if(CityRewardCommandPolicy.supports(a.optString("type")))claimCityReward(a,s.revision,d){showOriginalCastleRewards()}
+                    else quote(a,courtSubject(e)){showOriginalCastleRewards()}
+                }
             }
             RewardPlanPresentation.action(entries)?.let{plan->originalButton(panel,tr("معاينة استلام الدفعة","Preview batch claim")){quote(plan,tr("استلام المكافآت","Claim rewards")){showOriginalCastleRewards()}}}
             originalButton(panel,tr("كل المكافآت الملكية","All royal rewards")){showCourtRewards(0)}
@@ -3464,7 +3475,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             for(k in inv.keys().asSequence().filter{it.startsWith("VIP_")&&inv.optInt(it)>0}.sorted()){
                 val c=originalCard(body,itemIcon(k),itemName(k),"× ${inv.optInt(k)}");originalButton(c,tr("تفعيل","Activate")){quote(action("VIP_ACTIVATE","item" to k),itemName(k)){showOriginalVip()}}
             }
-            if(v.optBoolean("supplyAvailable"))originalButton(body,tr("الإمدادات المجانية","Free supplies")){quote(action("CLAIM_SUPPLY"),tr("استلام","Claim")){showOriginalVip()}}
+            if(v.optBoolean("supplyAvailable"))originalButton(body,tr("الإمدادات المجانية","Free supplies")){claimCityReward(action("CLAIM_SUPPLY"),s.revision,d){showOriginalVip()}}
             originalButton(body,tr("الحماية","Protection")){showProtection()}
             originalButton(body,tr("الخصائص","Properties")){showProperties()}
         }
@@ -3546,6 +3557,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
     }
     private fun showOriginalMissions(weekly:Boolean,category:Int){
+        val s=snapshot?:return
         originalWindow(R.layout.dialog_quests){d->
             originalText(d,R.id.tvDialogTitle,tr("المهام الملكية","Royal missions"))
             originalText(d,R.id.tvQuestsInfo,if(weekly)tr("المهام الأسبوعية","Weekly missions")else tr("الأهداف الدائمة","Permanent goals"))
@@ -3553,7 +3565,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
             body.addView(royalTabs(listOf(tr("الدائمة","Permanent"),tr("الأسبوعية","Weekly"),tr("اليومية","Daily")),if(weekly)1 else 0){if(it==2)showDailyMissions()else showOriginalMissions(it==1,0)})
             body.addView(missionBoard(weekly,category),LinearLayout.LayoutParams(-1,-2))
             originalButton(body,tr("المكافآت الملكية","Royal rewards")){showProgressHub()}
-            if(!weekly)originalButton(body,tr("الإمدادات المجانية","Free supplies")){quote(action("CLAIM_SUPPLY"),tr("استلام","Claim")){showOriginalMissions(false,category)}}
+            if(!weekly && s.derived.optJSONObject("vipStatus")?.optBoolean("supplyAvailable")==true)
+                originalButton(body,tr("الإمدادات المجانية","Free supplies")){claimCityReward(action("CLAIM_SUPPLY"),s.revision,d){showOriginalMissions(false,category)}}
         }
     }
 
@@ -3823,7 +3836,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 councilProgress(card,task.getLong("progress"),task.getLong("target"))
                 card.addView(rewardPanel(task.getJSONObject("reward")))
                 if(available>0) originalButton(card,tr("استلام المكافأة","Claim reward")+" • "+available){
-                    quote(action("CLAIM_DAILY","task" to id,"claimNumber" to task.getLong("claimNumber")),missionTitle(id)){showOriginalDaily()}
+                    claimCityReward(action("CLAIM_DAILY","task" to id,"claimNumber" to task.getLong("claimNumber")),snap.revision,d){showOriginalDaily()}
                 } else if(task.getLong("progress")<task.getLong("target")) originalButton(card,tr("الانتقال إلى المهمة","Go to task")){goToMission(id)}
                 else card.addView(storeLabel(tr("مستلمة","Claimed")))
             }
@@ -3973,7 +3986,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
     }
 
     private fun showOriginalRewardTreasury(selected:Int) {
-        val court=snapshot?.derived?.optJSONObject("courtRewards")?:return
+        val snap=snapshot?:return
+        val court=snap.derived.optJSONObject("courtRewards")?:return
         val all=councilArray(court,"entries")
         val groups=when(selected){1->setOf("DAILY","GOAL","WEEKLY","CAMPAIGN","CHARTER","SEASON","OCCASION");2->setOf("TRADE","LETTER","BANNER","PROVINCE");3->setOf("CASTLE","CHAPTER");else->emptySet<String>()}
         val visible=if(selected==0)all else all.filter{it.optString("group") in groups}
@@ -4008,7 +4022,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     safeClick{if(!busy&&!stale&&draft.set(id,draft.count(id)+delta))modified()}
                 }
                 controls.addView(step("−",-1));controls.addView(count,LinearLayout.LayoutParams(0,-2,1f));controls.addView(step("+",1));card.addView(controls)
-                e.optJSONObject("action")?.let{a->originalButton(card,tr("استلام واحدة","Claim one")){quote(a,courtSubject(e),reopen)}}
+                e.optJSONObject("action")?.let{a->originalButton(card,tr("استلام واحدة","Claim one")){
+                    if(CityRewardCommandPolicy.supports(a.optString("type")))claimCityReward(a,snap.revision,d,reopen)
+                    else quote(a,courtSubject(e),reopen)
+                }}
             }
             if(visible.isNotEmpty()){
                 val preview=storeLabel(tr("معاينة المحدد","Preview selection"),14f,true).apply{minHeight=dp(46);background=royalTileBackground(true)}
@@ -4209,7 +4226,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
     }
 
-    private fun showOriginalChapters(id:String="",confirmClaim:Boolean=false) {
+    private fun showOriginalChapters(id:String="") {
         val snap=snapshot?:return
         val chapters=councilArray(snap.derived,"royalChapters")
         val item=chapters.firstOrNull{it.getString("id")==id}
@@ -4240,10 +4257,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 card.addView(storeLabel(tr("مكافآت الفصل","Chapter reward"),15f,true))
                 card.addView(rewardPanel(reward))
                 if(c.optBoolean("ready")) {
-                    if(confirmClaim) {
-                        val confirm=originalActionButton(card,tr("استلام المكافأة","Claim reward"))
-                        originalQuote(d,confirm,card,{action("CLAIM_ROYAL_CHAPTER","chapter" to id)},{},{showOriginalChapters(id)},showBalances=true)
-                    } else originalButton(card,tr("معاينة الاستلام","Preview claim")){showOriginalChapters(id,true)}
+                    originalButton(card,tr("استلام المكافأة","Claim reward")){
+                        claimCityReward(action("CLAIM_ROYAL_CHAPTER","chapter" to id),snap.revision,d){showOriginalChapters(id)}
+                    }
                 }
             }
         }
@@ -4610,7 +4626,15 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private var nextBuildingWindow:(()->Unit)?=null
     private val canSelectBuilding get() = uiReady || (citySending && foreground && !stale &&
         !cityRequestPending && activeDialog==null && !transitioning && !loadingVisible())
-    private fun sendCity(command:JSONObject,revision:Long,d:GameDialog?=null,recover:(()->Unit)?=null){
+    // Claim buttons already identify the exact entitlement. Never credit a reward locally.
+    private fun claimCityReward(command:JSONObject,revision:Long,d:GameDialog,reopen:()->Unit){
+        check(CityRewardCommandPolicy.supports(command.optString("type")))
+        sendCity(command,revision,d,recover=reopen,afterReceipt={
+            Toast.makeText(this,tr("تم استلام المكافأة","Reward claimed"),Toast.LENGTH_SHORT).show()
+            reopen()
+        })
+    }
+    private fun sendCity(command:JSONObject,revision:Long,d:GameDialog?=null,recover:(()->Unit)?=null,afterReceipt:(()->Unit)?=null){
         if(!BuildConfig.BTT_LIVE_SERVER || busy || citySending || !foreground || isFinishing || isDestroyed ||
             cityRequestPending || (d!=null && activeDialog!==d))return
         if(stale || resumeSync || snapshot?.revision!=revision){
@@ -4619,7 +4643,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             return
         }
         val type=command.getString("type")
-        check(type in setOf("TRAIN","COLLECT_RESOURCE","COLLECT","UPGRADE_BUILDING","SPEEDUP","PROMOTE","HEAL","HEAL_GROUP","RESEARCH","STUDY_ACADEMY","UPGRADE_HAZM"))
+        check(type in setOf("TRAIN","COLLECT_RESOURCE","COLLECT","UPGRADE_BUILDING","SPEEDUP","PROMOTE","HEAL","HEAL_GROUP","RESEARCH","STUDY_ACADEMY","UPGRADE_HAZM") || CityRewardCommandPolicy.supports(type))
         val started=SystemClock.elapsedRealtime()
         val payload=command.toString()
         livePreviewEpoch.incrementAndGet()
@@ -4669,6 +4693,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 return@work
             }
             if(foreground && selected!=null)plots.firstOrNull{it.key==selected}?.let{showCityBuildingActions(it.key,it.slot)}
+            else if(foreground && uiReady)afterReceipt?.invoke()
         }
     }
     private fun collectNow(p:Plot){
@@ -5239,7 +5264,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     clock.text=price?.let{timer(it.time)+"   •   "+tr("الحد المتاح","Available")+" "+affordable()}?:""
                 }
                 confirm.safeClick{
-                    request()?.let{cmd->sendCity(cmd,s.revision,d){showFocusedTraining(p,selected,cmd.getInt("amount"))}}
+                    request()?.let{cmd->sendCity(cmd,s.revision,d,recover={showFocusedTraining(p,selected,cmd.getInt("amount"))})}
                 }
                 amount.setText(quantity.coerceIn(1,limit).toString())
                 change()
