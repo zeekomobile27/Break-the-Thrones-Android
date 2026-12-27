@@ -85,6 +85,7 @@ class SharedAllianceActivity : AppCompatActivity() {
     private val viewportBalanceLabels=mutableMapOf<String,TextView>()
     private var viewportMovedAt=0L
     private var viewportReading=false
+    private var viewportRefreshKey:WorldSectorKey?=null
 
     private fun bindViewport(map:WorldSceneView,current:SharedSectorSnapshot,caption:TextView){
         if(!BuildConfig.BTT_LIVE_SERVER)return
@@ -95,7 +96,7 @@ class SharedAllianceActivity : AppCompatActivity() {
         val key=WorldSectorKey(current.request.cx,current.request.cy);val received=android.os.SystemClock.elapsedRealtime()
         viewportCache.put(key,current,received);current.traffic?.let{viewportTraffic.put(key,it,received)}
         viewportMap=map;viewportCaption=caption;viewportKeys=emptyList();viewportShown=emptyList()
-        viewportReads.reset()
+        viewportReads.reset();viewportRefreshKey=null
         viewportMovedAt=android.os.SystemClock.elapsedRealtime()
         map.post{if(viewportMap===map)updateViewport()}
     }
@@ -135,6 +136,9 @@ class SharedAllianceActivity : AppCompatActivity() {
         }
         viewportCaption?.text=coords+note
         if(viewportReading||(now-viewportMovedAt<450L&&map.trackingSlot()==null))return
+        // A manual refresh targets the actual camera sector, not the original home page.
+        val manualKey=viewportRefreshKey?.takeIf{it in keys && viewportReads.canStart(now) && viewportReads.allowed(it,now)}
+        if(viewportRefreshKey?.let{it !in keys}==true)viewportRefreshKey=null
         val fullKey=viewportReads.next(keys,now){viewportCache.age(it,now)}
         // A lightweight sighting read between full pages keeps the central activity moving,
         // sharing the exact same network budget. Short-lived contacts never get extrapolated.
@@ -143,10 +147,13 @@ class SharedAllianceActivity : AppCompatActivity() {
             viewportCache.age(it,now)!=null && viewportReads.allowed(it,now) &&
                 (viewportTraffic.age(it,now)?:Long.MAX_VALUE)>=12_000L
         } else null
-        val key=lightKey ?: fullKey ?: return
+        // Newly visible castle pages must win over a recurring traffic poll.
+        val key=manualKey ?: prioritizeWorldRead(fullKey,lightKey){viewportCache.age(it,now)==null} ?: return
+        val trafficOnly=manualKey==null&&key==lightKey
+        if(key==manualKey)viewportRefreshKey=null
         viewportReading=true;viewportReads.start(now)
         val request=fetch().copy(sector=SectorRequest(key.cx,key.cy),sectorRealm=anchor.json.getString("realm"))
-        if(lightKey!=null){
+        if(trafficOnly){
             val page=viewportCache.get(key,now)
             if(page==null){viewportReading=false;return}
             worker.execute{
@@ -4480,17 +4487,34 @@ class SharedAllianceActivity : AppCompatActivity() {
             worldPose=focus;render()
         }else goSector(cx,cy,focus)
     }
-    private fun coordinates() {
+    private fun coordinates(inspect:Boolean=false) {
+        val current=world
+        val navigate=BuildConfig.BTT_LIVE_SERVER && viewportMap?.isAttachedToWindow==true && current!=null && !inspect
         val entries=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
+        if(navigate && current!=null){
+            val home=current.home
+            val realm=current.json.getString("realm")
+            entries.addView(label(t("المملكة","Kingdom")+" • "+realm,15f,true))
+            entries.addView(label(t("قلعتي","My castle")+" • "+coordinateText(home.x.toInt(),home.y.toInt()),14f,true))
+            button(entries,t("نسخ موقع قلعتي","Copy my castle location")){
+                val clipboard=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Kingdom location","$realm • "+coordinateText(home.x.toInt(),home.y.toInt())))
+                android.widget.Toast.makeText(this,t("تم نسخ الموقع","Location copied"),android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
         fun field(name:String)=EditText(this).apply{hint=name;inputType=InputType.TYPE_CLASS_NUMBER;filters=arrayOf<InputFilter>(InputFilter.LengthFilter(3));setSingleLine(true)}
         val x=field("X (0–999)");val y=field("Y (0–999)")
+        if(navigate)viewportMap?.cameraPose()?.let{pose->x.setText(pose.x.toInt().toString());y.setText(pose.y.toInt().toString())}
         entries.addView(x);entries.addView(y)
         val dialog=AlertDialog.Builder(this).setTitle(t("إحداثيات المملكة", "Kingdom coordinates")).setView(entries)
-            .setNegativeButton(t("إلغاء", "Cancel"),null).setPositiveButton(t("انتقال", "Go"),null).create()
+            .setNegativeButton(t("إلغاء", "Cancel"),null).setPositiveButton(if(navigate)t("انتقال", "Go")else t("فحص الموقع","Inspect tile"),null).create()
         dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val a=parseWorldCoordinate(x.text.toString());val b=parseWorldCoordinate(y.text.toString())
             if(a==null)x.error="0–999";if(b==null)y.error="0–999"
-            if(a!=null && b!=null){dialog.dismiss();openWorldTile(a,b)}
+            if(a!=null && b!=null){
+                dialog.dismiss()
+                if(navigate)locate(WorldPoint(a.toFloat(),b.toFloat())) else openWorldTile(a,b)
+            }
         }}
         dialog.show()
     }
@@ -4737,7 +4761,9 @@ class SharedAllianceActivity : AppCompatActivity() {
      * existing world tile API to obtain a fresh, revision-checked server response. */
     private fun worldTargets(current:SharedSectorSnapshot){
         val targets=mutableListOf<Triple<Int,Int,String>>()
-        val castles=current.objects("castles")
+        val pages=if(BuildConfig.BTT_LIVE_SERVER && viewportMap?.isAttachedToWindow==true)
+            viewportCache.lastConfirmed(viewportKeys) else listOf(current)
+        val castles=visibleWorldCastles(pages.flatMap{it.visualSites()},current.home)
         val homeX=current.home.x.toInt();val homeY=current.home.y.toInt()
         targets.add(Triple(homeX,homeY,t("قلعتي","My castle")+" • "+coordinateText(homeX,homeY)))
         val wild=current.wildlifeDirectory
@@ -4751,10 +4777,8 @@ class SharedAllianceActivity : AppCompatActivity() {
             targets.add(Triple(x,y,wildName(w.getString("type"))+" • "+coordinateText(x,y)))
         }
         for(c in castles){
-            val x=c.getInt("x");val y=c.getInt("y")
-            if(x==homeX&&y==homeY)continue
-            val a=current.castleAppearance(x,y)
-            targets.add(Triple(x,y,t("قلعة","Castle")+(a?.let{" • "+t("مستوى","Lv")+" "+it.level} ?: "")+" • "+coordinateText(x,y)))
+            val a=c.appearance
+            targets.add(Triple(c.x,c.y,t("قلعة","Castle")+(a?.let{" • "+t("مستوى","Lv")+" "+it.level} ?: "")+" • "+coordinateText(c.x,c.y)))
         }
         for(n in current.objects("nodes")){
             val x=n.getInt("x");val y=n.getInt("y")
@@ -4834,7 +4858,21 @@ class SharedAllianceActivity : AppCompatActivity() {
             options.add(t("تكبير","Zoom in") to {map.changeZoom(1.25f)})
             options.add(t("تصغير","Zoom out") to {map.changeZoom(.8f)})
             // Dense sector pages remain navigable through the authoritative coordinate inspector.
-            options.add(t("فحص إحداثيات","Inspect coordinates") to {coordinates()})
+            options.add(t("تحديث القطاع الحالي","Refresh current sector") to {
+                val pose=map.cameraPose()
+                val key=WorldSectorKey((pose.x+.5f).toInt().coerceIn(0,999)/32,(pose.y+.5f).toInt().coerceIn(0,999)/32)
+                viewportRefreshKey=key
+                viewportCache.expire(key,android.os.SystemClock.elapsedRealtime())
+            })
+            options.add(t("فحص إحداثيات","Inspect coordinates") to {coordinates(inspect=true)})
+            options.add(t("القلاع المرئية","Visible castles") to {
+                val castles=visibleWorldCastles(viewportCache.lastConfirmed(viewportKeys).flatMap{it.visualSites()},current.home)
+                val names=castles.map{site->t("قلعة","Castle")+(site.appearance?.let{" • "+t("مستوى","Lv")+" "+it.level}?:"")+" • "+coordinateText(site.x,site.y)}
+                val dialog=AlertDialog.Builder(this).setTitle(t("القلاع المرئية في نطاق الخريطة","Castles in the visible map"))
+                if(names.isEmpty())dialog.setMessage(t("لا تظهر قلاع أخرى في القطاعات المحملة. انتقل إلى إحداثيات لاعب في المملكة نفسها.","No other castles in the loaded sectors. Locate a player in the same kingdom."))
+                else dialog.setItems(names.toTypedArray()){_,i->val site=castles[i];locate(WorldPoint(site.x.toFloat(),site.y.toFloat()))}
+                dialog.setNegativeButton(t("إغلاق","Close"),null).show()
+            })
             options.add(t("خريطة المملكة العامة","Realm overview") to {
                 val sites=viewportCache.lastConfirmed(viewportKeys).flatMap{it.visualSites()}.distinctBy{it.id}
                 lateinit var dialog:AlertDialog
