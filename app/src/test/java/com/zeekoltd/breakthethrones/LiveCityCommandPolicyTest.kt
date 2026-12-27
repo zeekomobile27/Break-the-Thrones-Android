@@ -106,4 +106,33 @@ class LiveCityCommandPolicyTest {
         for (type in listOf("CLAIM_REWARD_PLAN","CLAIM_PALACE_PRIZE","BUY_ITEM","VIP_ACTIVATE","ATTACK_CITY",""))
             assertFalse(CityRewardCommandPolicy.supports(type))
     }
+
+    @Test fun directCharacterCommandsRequireKnownTermsAndMatchingRuleset() {
+        val types=listOf("HERO_XP","RECRUIT_HERO","UPGRADE_HERO","STAR_HERO","HERO_SKILL","EQUIP_HERO",
+            "CLAIM_HERO_HONOR","CRAFT_WEAPON","UPGRADE_WEAPON","REFINE_WEAPON","ASSIGN_WEAPON","XP_BOOK","COMMANDER_SKILL")
+        for(type in types) {
+            assertTrue(CharacterCommandPolicy.direct(CityWorkMath.RULESET,type,true))
+            assertFalse(CharacterCommandPolicy.direct(CityWorkMath.RULESET,type,false))
+            assertFalse(CharacterCommandPolicy.direct("unknown-rules",type,true))
+        }
+        for(type in listOf("BUY_ITEM","TRANSFER_RESOURCES","ATTACK_CITY","EQUIP_WEAPON","CLAIM_REWARD_PLAN",""))
+            assertFalse(CharacterCommandPolicy.direct(CityWorkMath.RULESET,type,true))
+    }
+
+    @Test fun gearProjectionAddsOnlyTheDifferenceAndRejectsUnknownTerms() {
+        assertEquals(1,EquipmentDisplayMath.rating(1,0))
+        assertEquals(150,EquipmentDisplayMath.rating(100,10))
+        assertNull(EquipmentDisplayMath.rating(101,0))
+        assertNull(EquipmentDisplayMath.rating(1,-1))
+        assertEquals(CharacterCombatStats(1300,175,130),
+            EquipmentDisplayMath.afterAssignment(CharacterCombatStats(1120,130,100),10,25))
+        assertEquals(CharacterCombatStats(1000,100,80),
+            EquipmentDisplayMath.afterAssignment(CharacterCombatStats(1120,130,100),10,0))
+        assertNull(EquipmentDisplayMath.afterAssignment(CharacterCombatStats(1,1,1),150,0))
+        assertNull(EquipmentDisplayMath.afterAssignment(CharacterCombatStats(1000,100,80),0,151))
+        assertEquals(1,EquipmentDisplayMath.skillIncrease(0))
+        assertEquals(100,EquipmentDisplayMath.skillIncrease(99))
+        assertEquals(100,EquipmentDisplayMath.skillIncrease(100))
+        assertNull(EquipmentDisplayMath.skillIncrease(-1))
+    }
 }
