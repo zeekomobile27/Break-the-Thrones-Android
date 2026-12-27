@@ -15,6 +15,18 @@ for(const [a,b] of [['showFocusedTraining','showFocusedHospital'],['showOriginal
  const src=section(a,b)
  assert(src.includes('sendCity(')&&!src.includes('originalQuote('),a)
 }
+// 123 regression: the inventory route supplies a named item and a named callback.
+const speedups=section('showOriginalSpeedups','originalLedgerWindow')
+assert(speedups.startsWith('private fun showOriginalSpeedups(jobId:String,selectedItem:String?=null,back:(()->Unit)?=null)'))
+assert(speedups.includes('showOriginalSpeedups(jobId,selectedItem=selectedItem,back=done)'))
+assert(speedups.includes('availableSpeedups(job).filter { selectedItem==null || it.optString("item")==selectedItem }'))
+assert(city.includes('showOriginalSpeedups(j.getString("id"),selectedItem=key,back={showInventory()})'))
+assert(!city.includes('showOriginalSpeedups(j.getString("id"),key,back='))
+for (const line of city.split('\n').filter(line=>line.includes('showOriginalSpeedups(') && !line.includes('private fun '))){
+ const call=line.slice(line.indexOf('showOriginalSpeedups('))
+ assert(/^showOriginalSpeedups\((?:jobId|(?:job|j|active|build|work)\.getString\("id"\))(?:,selectedItem=(?:key|selectedItem))?(?:,back=|\))/.test(call),line)
+}
+console.log('PASS 123 speedup call sites, selected inventory item and selected-item reopen contract.')
 const E=require('../lib/engine'), S=require('../lib/strategy')
 const now=Date.parse('2026-12-27T12:00:00Z')
 let seq=0
