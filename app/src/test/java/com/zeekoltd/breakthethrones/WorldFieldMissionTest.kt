@@ -391,4 +391,18 @@ class WorldFieldMissionTest {
         assertEquals(field.position(1999).x,field.position(2000).x,.01f)
     }
 
+
+    @Test fun independentSixteenViewRowsAndGroundedGait(){
+        val rows=ArmyRanks(40,30,20).ranks()
+        assertEquals((0..15).toSet(),WorldHeading.entries.map{h->armyLayout(rows,h,0).first().column}.toSet())
+        for(h in WorldHeading.entries){
+            val idle=armyLayout(rows,h,0)
+            assertTrue(idle.all{it.frame==8})
+            val walk=(1..8).map{armyLayout(rows,h,it)}
+            for((i,base) in idle.withIndex()){
+                assertEquals((0..7).toSet(),walk.map{it[i].frame}.toSet())
+                assertTrue(walk.all{it[i].foot==base.foot&&it[i].x==base.x&&it[i].column==h.ordinal})
+            }
+        }
+    }
 }
