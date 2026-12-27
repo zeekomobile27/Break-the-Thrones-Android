@@ -3426,7 +3426,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             key.startsWith("SPEED_")->{
                 val eligible=jobs().filter{j->availableSpeedups(j).any{it.optString("item")==key}}
                 if(eligible.isEmpty())Toast.makeText(this,tr("لا توجد عملية متوافقة","No compatible job"),Toast.LENGTH_SHORT).show()
-                else royalChoices(tr("اختر العملية","Choose job"),eligible.map{j->operationName(j.optString("kind"))+" • "+operationTarget(j.optString("kind"),j.optString("target")) to {showOriginalSpeedups(j.getString("id"),key,back={showInventory()})}},itemIcon(key),backTo={showInventory()})
+                else royalChoices(tr("اختر العملية","Choose job"),eligible.map{j->operationName(j.optString("kind"))+" • "+operationTarget(j.optString("kind"),j.optString("target")) to {showOriginalSpeedups(j.getString("id"),selectedItem=key,back={showInventory()})}},itemIcon(key),backTo={showInventory()})
             }
             key=="HERO_XP_BOOK"->showHeroes()
             key=="FORGE_MATERIAL"||key=="REFINE_MATERIAL"->showWeapons()
@@ -3859,13 +3859,13 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
     }
 
-    private fun showOriginalSpeedups(jobId:String,back:(()->Unit)?=null) {
+    private fun showOriginalSpeedups(jobId:String,selectedItem:String?=null,back:(()->Unit)?=null) {
         val snap=snapshot?:return
         val job=jobs().firstOrNull{it.optString("id")==jobId}
         val done=back?:{showOperations()}
         if(job==null || snap.remainingMs(job.optLong("endsAtMs"))<=0) { done();return }
-        val reopen={showOriginalSpeedups(jobId,back=done)}
-        val options=availableSpeedups(job)
+        val reopen={showOriginalSpeedups(jobId,selectedItem=selectedItem,back=done)}
+        val options=availableSpeedups(job).filter { selectedItem==null || it.optString("item")==selectedItem }
         val row=snap.derived.optJSONObject("workOrders")?.let{councilArray(it,"rows").firstOrNull{r->r.optString("id")==jobId}}
         originalWindow(R.layout.dialog_speedup){d->
             originalText(d,R.id.tvDialogTitle,tr("تسريع العملية","Speed up order"))
