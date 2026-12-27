@@ -64,4 +64,19 @@ class LiveWorldNavigationTest {
         assertEquals(64,parseWorldCoordinate("٦٤")?:-1)
         assertNull(parseWorldCoordinate("1000"))
     }
+
+    @Test fun kingdomDirectoryShowsRemoteCastleBeforeItsSectorLoads(){
+        val home=WorldPoint(10f,10f)
+        val near=WorldMapSite("castle:20_20",20,20,"castle",appearance=WorldCastleAppearance(4,"DEFAULT"))
+        val remote=WorldMapSite("castle:980_980",980,980,"castle")
+        val own=WorldMapSite("castle:10_10",10,10,"castle")
+        val staleNear=WorldMapSite("castle:20_20",20,20,"castle")
+        val resource=WorldMapSite("wheat",15,15,"wheat")
+        val sites=mergeKingdomMapSites(listOf(resource,near),listOf(remote,own,staleNear,remote),home)
+        assertEquals(listOf(resource,near,remote),sites)
+        val index=WorldSiteIndex(sites)
+        assertEquals(remote,index.visible(960f,960f,999f,999f).single())
+        assertEquals(near,index.at(20,20))
+        assertNull(index.at(10,10))
+    }
 }
