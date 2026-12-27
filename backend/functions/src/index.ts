@@ -42,8 +42,8 @@ import {LANES,lanesFor,MAX_LANES_PER_TICK,MAX_MAINTENANCE_BATCH,readLane,eligibl
 import {NOTICE_MS,newCalendarDraft,readCalendarDraft,publishCalendar,readPublication} from './contentCalendar';
 import {CHUNK_SIZE,chunkKey,tileKey,candidate,reserved,visibleNodes,visibleResource,nodeById,playerResourceSite,validCoord,type Point} from './world';
 import {cityAppearance,appearanceRecord,readCityAppearance,equalCityAppearance,sameCityAppearance} from './cityAppearance';
-import {TRAFFIC_RULES,routeSnapshots,routeKey,cleanupKey,sameRoute,readRoute,trafficAfter,routeSectors,sighting,trafficView,type RouteSnapshot} from './worldTraffic';
-import {checkHomeCell,sectorQuery,sectorView,SECTOR_PAGE_SIZE} from './worldSector';
+import {TRAFFIC_RULES,routeSnapshots,routeKey,cleanupKey,sameRoute,readRoute,trafficAfter,routeSectors,sighting,trafficView,longRoute,type RouteSnapshot} from './worldTraffic';
+import {checkHomeCell,sectorQuery,sectorView,SECTOR_PAGE_SIZE,CASTLE_DIRECTORY_PAGE_SIZE,castleDirectoryPoint,castleDirectoryPage} from './worldSector';
 import {initializeApp} from 'firebase-admin/app';
 import {getFirestore,FieldPath,type Transaction,type DocumentSnapshot,type DocumentReference,type DocumentData} from 'firebase-admin/firestore';
 import {emptyRealm,reconcileRealm,withRealm,cleanPlayer,sharedRealmView,type RealmLedger,type RealmMember} from './sharedRealm';
@@ -210,12 +210,16 @@ function writeCityVisual(tx:Transaction,state:State){
 }
 function trafficCells(realm:KingdomId,cx:number,cy:number){return realmDoc(realm).collection('chunks').doc(chunkKey(cx,cy)).collection('traffic');}
 function trafficQueue(realm:KingdomId){return realmDoc(realm).collection('trafficExpiry');}
+function longTraffic(realm:KingdomId){return realmDoc(realm).collection('longTraffic');}
+function trafficRefs(r:RouteSnapshot){
+ return longRoute(r)?[longTraffic(r.realm).doc(cleanupKey(r))]:routeSectors(r).map(p=>trafficCells(r.realm,p.x,p.y).doc(cleanupKey(r)));
+}
 function writeTraffic(tx:Transaction,r:RouteSnapshot){
- for(const p of routeSectors(r))tx.set(trafficCells(r.realm,p.x,p.y).doc(cleanupKey(r)),r);
+ for(const ref of trafficRefs(r))tx.set(ref,r);
  tx.set(trafficQueue(r.realm).doc(cleanupKey(r)),r);
 }
 function deleteTraffic(tx:Transaction,r:RouteSnapshot){
- for(const p of routeSectors(r))tx.delete(trafficCells(r.realm,p.x,p.y).doc(cleanupKey(r)));
+ for(const ref of trafficRefs(r))tx.delete(ref);
  tx.delete(trafficQueue(r.realm).doc(cleanupKey(r)));
 }
 // Track the already-read canonical player snapshot without any extra Firestore read.
@@ -243,8 +247,10 @@ function updateTraffic(tx:Transaction,ref:DocumentReference,state:State,previous
  cache.set(ref.path,next);
 }
 async function readTraffic(tx:Transaction,player:State,cx:number,cy:number,now:number){
- const realm=currentRealm(),page=await tx.get(trafficCells(realm,cx,cy).orderBy(FieldPath.documentId()).startAfter(trafficAfter(now)).limit(TRAFFIC_RULES.candidates+1));
- return trafficView(page.docs.map(d=>({id:d.id,data:d.data()})),player,cx,cy,now);
+ const realm=currentRealm(),[page,longPage]=await Promise.all([
+  tx.get(trafficCells(realm,cx,cy).orderBy(FieldPath.documentId()).startAfter(trafficAfter(now)).limit(TRAFFIC_RULES.candidates+1)),
+  tx.get(longTraffic(realm).orderBy(FieldPath.documentId()).startAfter(trafficAfter(now)).limit(TRAFFIC_RULES.candidates+1))]);
+ return trafficView(page.docs.map(d=>({id:d.id,data:d.data()})),player,cx,cy,now,longPage.docs.map(d=>({id:d.id,data:d.data()})));
 }
 function writePlayer(tx:Transaction,ref:DocumentReference,state:State,previous?:State){
  const uid=ref.path.split('/')[1];if(ref.path!==playerCollection()+'/'+uid)throw Error('PERSONAL_DEADLINE_INTEGRITY');
@@ -373,9 +379,9 @@ export const syncState=playerCall('syncState',async request=>{
    const saved=readRoute(q.data(),route.realm,cleanupKey(route),true);
    if(!saved||!sameRoute(saved,route)){trafficRepairs.push(route);continue;}
    // Repair the currently visible sector as well, even if its cleanup task survived.
-   const sector=routeSectors(route).find(p=>sighting(route,p.x,p.y,now)!==null);
-   if(sector){
-    const cell=await tx.get(trafficCells(route.realm,sector.x,sector.y).doc(cleanupKey(route)));
+   const sector=longRoute(route)?null:routeSectors(route).find(p=>sighting(route,p.x,p.y,now)!==null);
+   if(longRoute(route)||sector){
+    const cell=await tx.get(longRoute(route)?longTraffic(route.realm).doc(cleanupKey(route)):trafficCells(route.realm,sector!.x,sector!.y).doc(cleanupKey(route)));
     const current=readRoute(cell.data(),route.realm,cleanupKey(route),true);
     if(!current||!sameRoute(current,route))trafficRepairs.push(route);
    }
@@ -522,6 +528,27 @@ export const joinWorld=playerCall('joinWorld',async request=>{
   }throw new HttpsError('resource-exhausted','WORLD_ALLOCATION_BUSY');
  });}catch(e){return worldFailure(e);}
 });
+// Discover every occupied castle in the caller's own kingdom without scanning 1024 sectors.
+export const getKingdomCastles=playerCall('getKingdomCastles',async request=>{
+ const uid=guard(request.auth),data=object(request.data,['after']);
+ try{
+  if(data.after!==null)castleDirectoryPoint(data.after);
+  return await scopedTransaction(uid,async tx=>{
+   const player=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(player))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+   const now=Date.now(),old=readPlayer(player,now),h=old.home;
+   if(!h)throw new HttpsError('failed-precondition','JOIN_WORLD_REQUIRED');
+   let query=realmRef().collection('cityOwners').orderBy(FieldPath.documentId()).limit(CASTLE_DIRECTORY_PAGE_SIZE+1).select();
+   if(typeof data.after==='string')query=query.startAfter(data.after);
+   const page=await tx.get(query);
+   const points=page.docs.map(d=>castleDirectoryPoint(d.id));
+   const [location,...occupancy]=await Promise.all([tx.get(cityCell(h)),...points.map(p=>tx.get(cityCell(p)))]);
+   checkHomeCell(h,location.data());
+   const result=castleDirectoryPage(data.after,page.docs.map((d,i)=>({id:d.id,data:occupancy[i].data()})));
+   return {realm:currentRealm(),home:{x:h.x,y:h.y},serverTimeMs:now,...result};
+  });
+ }catch(e){return worldFailure(e);}
+});
+
 export const getSector=playerCall('getSector',async request=>{
  const uid=guard(request.auth),data=object(request.data,['cx','cy','after']);
  try{
@@ -2523,7 +2550,7 @@ async function runVisibleRouteCleanup(realm:KingdomId,limit:number=TRAFFIC_RULES
     const r=readRoute(doc.data(),realm,item.id,true);
     if(!r){tx.delete(ref);return true;} // disposable malformed queue, never player state
     if(r.endMs>now)return false;
-    const refs=routeSectors(r).map(p=>trafficCells(realm,p.x,p.y).doc(cleanupKey(r)));
+    const refs=trafficRefs(r);
     const rows=await Promise.all(refs.map(p=>tx.get(p)));
     for(let i=0;i<refs.length;i++){
      const current=readRoute(rows[i].data(),realm,cleanupKey(r),true);

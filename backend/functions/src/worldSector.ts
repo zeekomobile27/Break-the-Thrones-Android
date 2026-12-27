@@ -49,3 +49,25 @@ export function sectorView(query:SectorQuery,rows:{id:string;data:unknown}[],sta
   ...page,nodes:nodes(query.cx,query.cy).map(n=>playerResourceSite(state,n)),
   balance:{...state.resources},fleet:caravanFleetView(state),active:activeExpeditions(state),history:state.expeditionHistory??[]};
 }
+
+// Realm-wide read-only castle directory. Owner document IDs are indexed atomically with
+// canonical cells; account IDs and all private player data never enter the projection.
+export const CASTLE_DIRECTORY_PAGE_SIZE=100;
+export function castleDirectoryPoint(id:unknown):{x:number;y:number}{
+ if(typeof id!=='string'||!/^\d{1,3}_\d{1,3}$/.test(id))return fail('INVALID_SECTOR');
+ const [x,y]=id.split('_').map(Number);
+ if(!validCoord(x)||!validCoord(y)||tileKey(x,y)!==id||reserved(x,y))return fail('INVALID_SECTOR');
+ return {x,y};
+}
+export function castleDirectoryPage(after:unknown,rows:{id:string;data:unknown}[]){
+ if(after!==null)castleDirectoryPoint(after);
+ if(rows.length>CASTLE_DIRECTORY_PAGE_SIZE+1)return fail('WORLD_CELL_INTEGRITY');
+ let last=typeof after==='string'?after:'';
+ const castles=rows.map(({id,data})=>{
+  if(id<=last)return fail('WORLD_CELL_INTEGRITY');
+  const p=castleDirectoryPoint(id);last=id;
+  return checkCell(id,data,Math.floor(p.x/CHUNK_SIZE),Math.floor(p.y/CHUNK_SIZE));
+ });
+ return {castles:castles.slice(0,CASTLE_DIRECTORY_PAGE_SIZE),
+  nextCursor:rows.length>CASTLE_DIRECTORY_PAGE_SIZE?rows[CASTLE_DIRECTORY_PAGE_SIZE-1].id:null};
+}

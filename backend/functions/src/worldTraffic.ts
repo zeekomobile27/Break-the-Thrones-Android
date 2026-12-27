@@ -9,15 +9,20 @@ import {CHUNK_SIZE,WORLD_SIZE,validCoord,validChunk,distance,type Point} from '.
 import {validKingdom,type KingdomId} from './kingdoms';
 import {validId} from './alliance';
 export const TRAFFIC_RULES={candidates:48,visible:24,horizonMs:15000,cleanupBatch:8} as const;
-const SCALE=1000000,MAX_TRAVEL=marchDuration({x:0,y:0},{x:MARCH_RULES.range,y:0},8);
+const SCALE=1000000,LEGACY_RANGE=120;
+// Version 1 is the deployed short-route format. Version 2 also covers a short
+// rally member synchronized to a longer group deadline, without changing v1 keys.
+export const longRoute=(r:Pick<RouteSnapshot,'version'>)=>r.version===2;
+const maxTravel=(r:Pick<RouteSnapshot,'version'>)=>marchDuration({x:0,y:0},{x:longRoute(r)?MARCH_RULES.range:LEGACY_RANGE,y:0},8);
+const legacyTravel=()=>marchDuration({x:0,y:0},{x:LEGACY_RANGE,y:0},8);
 type Kind='CITY'|'RALLY'|'SUPPORT';
 type Leg='OUTBOUND'|'RETURN';
-export type RouteSnapshot={version:1;realm:KingdomId;kind:Kind;id:string;from:Point;to:Point;departMs:number;leg:Leg;anchorMs:number;progressPpm:number;endMs:number};
+export type RouteSnapshot={version:1|2;realm:KingdomId;kind:Kind;id:string;from:Point;to:Point;departMs:number;leg:Leg;anchorMs:number;progressPpm:number;endMs:number};
 const int=(x:unknown,min=0,max=Number.MAX_SAFE_INTEGER):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=min&&x<=max;
 const exact=(x:unknown,k:string[])=>!!x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(y=>Object.hasOwn(x,y));
 const point=(x:unknown):x is Point=>exact(x,['x','y'])&&validCoord((x as Point).x)&&validCoord((x as Point).y);
 const xy=(p:Point):Point=>({x:p.x,y:p.y});
-const fixedExpiry=(r:RouteSnapshot)=>r.departMs+2*MAX_TRAVEL+(r.kind==='SUPPORT'?SUPPORT_RULES.maxStationMs:0);
+const fixedExpiry=(r:RouteSnapshot)=>r.departMs+2*maxTravel(r)+(r.kind==='SUPPORT'?SUPPORT_RULES.maxStationMs:0);
 const pad=(n:number)=>String(n).padStart(16,'0');
 export const routeKey=(r:RouteSnapshot)=>pad(fixedExpiry(r))+'_'+r.kind+'_'+r.id+'_'+r.from.x+'_'+r.from.y;
 export const cleanupKey=(r:RouteSnapshot)=>pad(r.endMs)+'_'+routeKey(r);
@@ -25,7 +30,7 @@ export const trafficAfter=(now:number)=>pad(now)+'~';
 export const sameRoute=(a:RouteSnapshot,b:RouteSnapshot)=>routeKey(a)===routeKey(b)&&a.realm===b.realm&&a.to.x===b.to.x&&a.to.y===b.to.y&&a.leg===b.leg&&a.anchorMs===b.anchorMs&&a.progressPpm===b.progressPpm&&a.endMs===b.endMs;
 export function readRoute(raw:unknown,realm:KingdomId,key:string,cleanup=false):RouteSnapshot|null{
  const r=raw as RouteSnapshot;
- if(!exact(r,['version','realm','kind','id','from','to','departMs','leg','anchorMs','progressPpm','endMs'])||r.version!==1||r.realm!==realm||!validKingdom(r.realm)||!['CITY','RALLY','SUPPORT'].includes(r.kind)||!validId(r.id)||!point(r.from)||!point(r.to)||distance(r.from,r.to)<1||distance(r.from,r.to)>MARCH_RULES.range||!int(r.departMs)||!int(r.anchorMs,r.departMs)||!int(r.progressPpm,0,SCALE)||!int(r.endMs,r.anchorMs+1)||!int(fixedExpiry(r))||r.endMs>fixedExpiry(r)||!['OUTBOUND','RETURN'].includes(r.leg)||r.leg==='OUTBOUND'&&(r.progressPpm===SCALE||r.endMs>r.departMs+MAX_TRAVEL)||r.leg==='RETURN'&&r.progressPpm===0)return null;
+ if(!exact(r,['version','realm','kind','id','from','to','departMs','leg','anchorMs','progressPpm','endMs'])||![1,2].includes(r.version)||r.realm!==realm||!validKingdom(r.realm)||!['CITY','RALLY','SUPPORT'].includes(r.kind)||!validId(r.id)||!point(r.from)||!point(r.to)||distance(r.from,r.to)<1||distance(r.from,r.to)>MARCH_RULES.range||r.version===1&&distance(r.from,r.to)>LEGACY_RANGE||r.version===2&&r.kind!=='RALLY'&&distance(r.from,r.to)<=LEGACY_RANGE||!int(r.departMs)||!int(r.anchorMs,r.departMs)||!int(r.progressPpm,0,SCALE)||!int(r.endMs,r.anchorMs+1)||!int(fixedExpiry(r))||r.endMs>fixedExpiry(r)||!['OUTBOUND','RETURN'].includes(r.leg)||r.leg==='OUTBOUND'&&(r.progressPpm===SCALE||r.endMs>r.departMs+maxTravel(r))||r.leg==='RETURN'&&r.progressPpm===0)return null;
  return (cleanup?cleanupKey(r):routeKey(r))===key?r:null;
 }
 // Canonical path snapshots use the last authoritative acceleration anchor, not the
@@ -33,11 +38,11 @@ export function readRoute(raw:unknown,realm:KingdomId,key:string,cleanup=false):
 export function routeSnapshots(s:State,now:number):RouteSnapshot[]{
  if(!s.home||!validKingdom(s.home.realm))return [];
  const realm=s.home.realm,result:RouteSnapshot[]=[];
- function add(kind:Kind,id:string,from:Point,to:Point,departMs:number,leg:Leg,t:ReturnType<typeof travelTimeline>,reached=SCALE){
+ function add(kind:Kind,id:string,from:Point,to:Point,departMs:number,leg:Leg,t:ReturnType<typeof travelTimeline>,reached=SCALE,groupLong=false){
   if(t.end<=now)return;
   const progressPpm=leg==='OUTBOUND'?t.progress:Math.floor(reached*(SCALE-t.progress)/SCALE);
   if(leg==='RETURN'&&progressPpm===0||leg==='OUTBOUND'&&progressPpm===SCALE)return;
-  const r:RouteSnapshot={version:1,realm,kind,id,from:xy(from),to:xy(to),departMs,leg,anchorMs:t.anchor,progressPpm,endMs:t.end};
+  const r:RouteSnapshot={version:distance(from,to)>LEGACY_RANGE||groupLong?2:1,realm,kind,id,from:xy(from),to:xy(to),departMs,leg,anchorMs:t.anchor,progressPpm,endMs:t.end};
   // Motion is secondary to authoritative gameplay. Unexpected old records are
   // omitted rather than blocking an otherwise valid operation.
   if(readRoute(r,realm,routeKey(r)))result.push(r);
@@ -54,8 +59,9 @@ export function routeSnapshots(s:State,now:number):RouteSnapshot[]{
  }
  const r=s.rallyDuty;
  if(r?.role==='MEMBER'&&r.departAtMs!==null&&r.arriveAtMs!==null){
-  if(r.returnAtMs===null)add('RALLY',r.id,r.home,r.target,r.departAtMs,'OUTBOUND',travelTimeline(r.departAtMs,r.outboundBaseEndMs??r.arriveAtMs,r.outboundBoosts,'OUTBOUND'));
-  else{const t=rallyReturnTiming(r);add('RALLY',r.id,r.home,r.target,r.departAtMs,'RETURN',travelTimeline(t.start,t.baseEnd,r.returnBoosts,'RETURN'),t.fraction);}
+  const groupLong=(r.outboundBaseEndMs??r.arriveAtMs)-r.departAtMs>legacyTravel();
+  if(r.returnAtMs===null)add('RALLY',r.id,r.home,r.target,r.departAtMs,'OUTBOUND',travelTimeline(r.departAtMs,r.outboundBaseEndMs??r.arriveAtMs,r.outboundBoosts,'OUTBOUND'),SCALE,groupLong);
+  else{const t=rallyReturnTiming(r);add('RALLY',r.id,r.home,r.target,r.departAtMs,'RETURN',travelTimeline(t.start,t.baseEnd,r.returnBoosts,'RETURN'),t.fraction,groupLong);}
  }
  const d=s.supportDuty;
  if(d){
@@ -108,14 +114,18 @@ export function sighting(r:RouteSnapshot,cx:number,cy:number,now:number):Sightin
  // speedup inventory, score, hero, route deadline or private combat fields.
  return {kind:r.kind,leg:r.leg,point:p,next:q,atMs:now,untilMs};
 }
-export function trafficView(rows:{id:string;data:unknown}[],state:State,cx:number,cy:number,now:number){
+export function trafficView(rows:{id:string;data:unknown}[],state:State,cx:number,cy:number,now:number,longRows:{id:string;data:unknown}[]=[]){
  const realm=state.home?.realm;
  if(!validKingdom(realm))throw Error('JOIN_WORLD_REQUIRED');
  const visible:Sighting[]=[];let degraded=false;
  const unique=new Map<string,RouteSnapshot>(),conflicts=new Set<string>();
- for(const row of rows.slice(0,TRAFFIC_RULES.candidates)){
+ for(const [source,batch] of [['LOCAL',rows],['LONG',longRows]] as const)for(const row of batch.slice(0,TRAFFIC_RULES.candidates)){
   const r=readRoute(row.data,realm,row.id,true);
-  if(!r||!routeSectors(r).some(p=>p.x===cx&&p.y===cy)){degraded=true;continue;}
+  if(!r||longRoute(r)!==(source==='LONG')){degraded=true;continue;}
+  if(source==='LONG'){
+   // A kingdom-wide route can legitimately be in another sector; no private route fields leave the server.
+   if(!sighting(r,cx,cy,now))continue;
+  }else if(!routeSectors(r).some(p=>p.x===cx&&p.y===cy)){degraded=true;continue;}
   const key=routeKey(r),prior=unique.get(key);if(conflicts.has(key))continue;
   if(prior){degraded=true; // fail closed for unexpected conflicting copies; do not draw a duplicate
    unique.delete(key);conflicts.add(key);continue;
@@ -123,5 +133,5 @@ export function trafficView(rows:{id:string;data:unknown}[],state:State,cx:numbe
   unique.set(key,r);
  }
  for(const r of unique.values())if(!owned(state,r)){const v=sighting(r,cx,cy,now);if(v)visible.push(v);}
- return {observedAtMs:now,sightings:visible.slice(0,TRAFFIC_RULES.visible),limited:rows.length>TRAFFIC_RULES.candidates||visible.length>TRAFFIC_RULES.visible,degraded};
+ return {observedAtMs:now,sightings:visible.slice(0,TRAFFIC_RULES.visible),limited:rows.length>TRAFFIC_RULES.candidates||longRows.length>TRAFFIC_RULES.candidates||visible.length>TRAFFIC_RULES.visible,degraded};
 }

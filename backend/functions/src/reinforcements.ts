@@ -4,14 +4,14 @@ import {checkScoreBreakdown,sameScoreBreakdown,type ScoreBreakdown} from './comb
 // Troops remain owned by their sender. Only arrived reserves contribute at the battle deadline.
 import type {State,Resources} from './engine';
 import type {Point} from './world';
-import {distance,validCoord} from './world';
+import {distance,validCoord,WORLD_SIZE} from './world';
 import {validId,validTag} from './alliance';
 import {validKingdom} from './kingdoms';
 import {formationCapacity,formationSummary,getFormation} from './formations';
 import {troopReceipt,checkTroopReceipt,type TroopReceipt,scoreBreakdown,corpsTerms,type WarUnits} from './warProperties';
 import {cityDuties,marchSlotBusy,marchDuration,MARCH_RULES} from './cityMarch';
 import {travelTimeline,spendBoost,boostOptions,type TravelBoost} from './marchBoosts';
-export const SUPPORT_RULES={castle:8,maxCorps:2,scorePercent:80,historyLimit:24,range:120,stationMs:24*3600000,maxStationMs:7*24*3600000} as const;
+export const SUPPORT_RULES={castle:8,maxCorps:2,scorePercent:80,historyLimit:24,range:WORLD_SIZE-1,stationMs:24*3600000,maxStationMs:7*24*3600000} as const;
 export const SUPPORT_ACTIONS=['SEND_REINFORCEMENT','STATION_REINFORCEMENT','EXTEND_REINFORCEMENT','RECALL_REINFORCEMENT','DISMISS_REINFORCEMENT','BOOST_REINFORCEMENT'] as const;
 export const supportAction=(v:unknown)=>SUPPORT_ACTIONS.includes(v as typeof SUPPORT_ACTIONS[number]);
 export type BattleKind='CITY'|'RALLY';
