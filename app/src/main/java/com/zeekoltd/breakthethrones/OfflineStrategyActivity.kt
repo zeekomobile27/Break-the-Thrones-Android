@@ -1066,10 +1066,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
         }
         androidx.core.view.ViewCompat.requestApplyInsets(column)
     }
-    private val heroPortraits = listOf(R.drawable.img_hero_1,R.drawable.img_hero_2,R.drawable.img_hero_3,R.drawable.img_hero_4,R.drawable.img_hero_5,R.drawable.img_hero_6,R.drawable.img_hero_7,R.drawable.img_hero_8)
+    private val heroPortraits = listOf(R.drawable.img_hero_1,R.drawable.img_hero_2,R.drawable.img_hero_3,R.drawable.img_hero_4,R.drawable.img_hero_5,R.drawable.img_hero_6,R.drawable.img_hero_7,R.drawable.img_hero_8,R.drawable.img_hero_9,R.drawable.img_hero_10)
     private fun heroName(id:Int):String {
-        val ar=listOf("صقر البيداء","ضرغام الليل","غضب الجبال","رعد الصحراء","سيف العاصفة","كاسر الأمواج","أميرة الحرب","ساحرة المجد","البطل الملحمي","البطل الخرافي")
-        val en=listOf("Desert Falcon","Night Lion","Mountain Wrath","Desert Thunder","Storm Sword","Wave Breaker","War Princess","Glory Witch","Epic hero","Mythic hero")
+        val ar=listOf("صقر البيداء","ضرغام الليل","غضب الجبال","رعد الصحراء","سيف العاصفة","كاسر الأمواج","أميرة الحرب","ساحرة المجد","بطل المملكة","قائد المملكة")
+        val en=listOf("Desert Falcon","Night Lion","Mountain Wrath","Desert Thunder","Storm Sword","Wave Breaker","War Princess","Glory Witch","Royal champion","Royal commander")
         return if(id in 1..10) tr(ar[id-1],en[id-1]) else tr("بطل","Hero")
     }
     private fun itemName(k:String):String {
@@ -2882,6 +2882,12 @@ class OfflineStrategyActivity : AppCompatActivity() {
             "INSUFFICIENT", "INSUFFICIENT_RESOURCES" -> tr("الموارد غير كافية","Insufficient resources")
             "ALREADY_CLAIMED" -> tr("تم استلام هذه المكافأة سابقًا","This reward was already claimed")
             "GOAL_LOCKED", "MILESTONE_LOCKED", "CHAPTER_LOCKED" -> tr("لم تكتمل شروط المكافأة","Reward requirements are not met")
+            "HERO_REQUIREMENTS","HERO_GATE","HERO_STAR_REQUIREMENTS","HERO_SKILL_REQUIREMENTS","HERO_HONOR_LOCKED" -> tr("شروط تطوير البطل غير مكتملة","Hero requirements not met")
+            "HERO_LEVEL_CAP","GEAR_LEVEL_CAP" -> tr("بلغت الحد الحالي للمستوى","Current level cap reached")
+            "WEAPON_REQUIREMENTS","GEAR_GATE" -> tr("شروط تطوير المعدة غير مكتملة","Equipment requirements not met")
+            "ITEM_NOT_OWNED" -> tr("المواد أو الأدوات غير كافية","Insufficient items or materials")
+            "FORMATION_OR_HERO_AWAY" -> tr("البطل أو المعدة مرتبط بمهمة جارية","Hero or equipment committed to a mission")
+            "SKILL_REQUIREMENTS" -> tr("النقاط أو شروط المهارة غير متاحة","Skill points or requirements unavailable")
             "QUEUE_BUSY" -> tr("يوجد عمل جارٍ في الطابور نفسه","This queue already has an active order")
             "CAPACITY", "CAMP_CAPACITY" -> tr("العدد يتجاوز السعة المتاحة","Available capacity exceeded")
             "TIER_LOCKED" -> tr("درجة الجنود غير مفتوحة","Troop tier is locked")
@@ -2929,6 +2935,11 @@ class OfflineStrategyActivity : AppCompatActivity() {
         val button=storeLabel(label,14f,true).apply{minHeight=dp(46);background=royalTileBackground(true);isFocusable=true}
         parent.addView(button,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
         button.safeClick{if(!busy&&!stale&&!cityRequestPending){activeDialog?.dismiss();run()}}
+    }
+    private fun originalCommandButton(parent:LinearLayout,label:String,run:()->Unit) {
+        val button=originalActionButton(parent,label)
+        button.isFocusable=true
+        button.safeClick{if(!busy&&!stale&&!cityRequestPending)run()}
     }
     private fun originalArt(parent:LinearLayout,art:Int,height:Int=95) {
         parent.addView(ImageView(this).apply{setImageResource(art);scaleType=ImageView.ScaleType.FIT_CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(-1,dp(height)))
@@ -3059,7 +3070,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 val a=e.optJSONObject("action")?:continue
                 val card=originalCard(panel,R.drawable.btt_art_castle,courtSubject(e),tr("جاهزة للاستلام","Ready to claim"))
                 e.optJSONObject("reward")?.let{card.addView(rewardPanel(it))}
-                originalButton(card,tr("استلام","Claim")){
+                originalCommandButton(card,tr("استلام","Claim")){
                     if(CityRewardCommandPolicy.supports(a.optString("type")))claimCityReward(a,s.revision,d){showOriginalCastleRewards()}
                     else quote(a,courtSubject(e)){showOriginalCastleRewards()}
                 }
@@ -3304,19 +3315,21 @@ class OfflineStrategyActivity : AppCompatActivity() {
             },{q->originalCost(d,q,ids,R.id.tvHealTime)},reopen)
         }
     }
-    private fun showOriginalHeroes(id:Int=1){
-        val records=snapshot?.derived?.optJSONObject("heroDossiers")?:return
+    private fun showOriginalHeroes(id:Int=1,section:Int=-1){
+        val snap=snapshot?:return
+        val records=snap.derived.optJSONObject("heroDossiers")?:return
         val ids=records.keys().asSequence().mapNotNull{it.toIntOrNull()}.sorted().toList()
         val selected=id.takeIf{it in ids}?:ids.firstOrNull()?:return
         val h=records.getJSONObject(selected.toString());val owned=h.optBoolean("unlocked")
-        val reopen={showOriginalHeroes(selected)}
+        val reopen={showOriginalHeroes(selected,section)}
         originalWindow(R.layout.dialog_heroes){d->
+            originalText(d,R.id.tvDialogTitle,tr("الأبطال","Heroes"))
             val roster=d.findViewById<LinearLayout>(R.id.heroRoster)!!
             roster.removeAllViews()
             for(k in ids){
                 val data=records.getJSONObject(k.toString())
                 val tile=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;background=royalTileBackground(k==selected);setPadding(dp(3),dp(3),dp(3),dp(3))}
-                val faces=listOf(R.drawable.hall_face_1,R.drawable.hall_face_2,R.drawable.hall_face_3,R.drawable.hall_face_4,R.drawable.hall_face_5,R.drawable.hall_face_6,R.drawable.hall_face_7,R.drawable.hall_face_8)
+                val faces=listOf(R.drawable.hall_face_1,R.drawable.hall_face_2,R.drawable.hall_face_3,R.drawable.hall_face_4,R.drawable.hall_face_5,R.drawable.hall_face_6,R.drawable.hall_face_7,R.drawable.hall_face_8,R.drawable.hall_face_9,R.drawable.hall_face_10)
                 originalArt(tile,faces.getOrNull(k-1)?:R.drawable.btt_art_heroes,47)
                 tile.addView(storeLabel(heroName(k),10f,true))
                 tile.addView(storeLabel(if(data.optBoolean("unlocked"))"Lv ${data.optInt("level")}" else tr("مغلق","Locked"),10f))
@@ -3354,8 +3367,10 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 overlay.visibility=View.VISIBLE
                 panels.forEachIndexed{i,p->d.findViewById<View>(p)?.visibility=if(i==index)View.VISIBLE else View.GONE}
                 originalText(d,R.id.tvHeroOverlayTitle,heroName(selected))
+                d.findViewById<ScrollView>(R.id.heroDetailsScroll)?.scrollTo(0,0)
             }
             overlay.visibility=View.GONE
+            if(section in 0..3)open(section)
             listOf(R.id.btnHeroInfo,R.id.btnHeroStats,R.id.btnHeroSkills,R.id.btnHeroShardInfo).forEachIndexed{i,k->d.findViewById<View>(k)!!.setOnClickListener{open(i)}}
             d.findViewById<View>(R.id.btnHeroShards)!!.setOnClickListener{open(3)}
             d.findViewById<View>(R.id.btnHeroHelp)!!.setOnClickListener{open(0)}
@@ -3369,20 +3384,41 @@ class OfflineStrategyActivity : AppCompatActivity() {
             val skills=d.findViewById<LinearLayout>(R.id.heroSkillRows)!!;skills.removeAllViews()
             dossierLine(skills,R.drawable.btt_art_academy,tr("المهارة","Skill"),"${h.optInt("skill")} / 10")
             dossierProgress(skills,R.drawable.btt_art_xp,tr("الخبرة","XP"),h.optLong("xp"),h.optLong("xpRequired"))
-            fun command(parent:LinearLayout,type:String,label:String,can:Boolean){
-                if(can)originalButton(parent,label){quote(action(type,"hero" to selected),label,reopen)}
+            if(owned){
+                val books=h.optLong("books")
+                val xpCard=originalCard(skills,R.drawable.btt_art_xp,tr("خبرة البطل","Hero experience"),tr("الكتب المتاحة","Books owned")+" "+councilNumber(books))
+                if(h.optBoolean("canXp"))originalCommandButton(xpCard,tr("استخدام كتاب واحد • +250 خبرة","Use one book • +250 XP")){
+                    sendCharacter(action("HERO_XP","hero" to selected),snap,d,books>0){showOriginalHeroes(selected,2)}
+                }else xpCard.addView(storeLabel(if(h.optJSONObject("job")!=null)tr("تطوير جارٍ","Upgrade in progress")else if(h.optInt("level")>=h.optInt("levelCap"))tr("بلغ الحد الحالي للمستوى","Current level cap reached")else tr("لا تتوفر كتب خبرة","No XP books")))
+                h.optJSONObject("starRequirement")?.let{req->
+                    val card=originalCard(skills,R.drawable.btt_art_shards,tr("ترقية النجوم","Upgrade stars"),"★ ${h.optInt("stars")} → ${h.optInt("stars")+1}")
+                    dossierProgress(card,R.drawable.btt_art_shards,tr("الشظايا","Shards"),shards,req.optLong("shards"))
+                    card.addView(storeLabel(tr("مستوى البطل","Hero level")+" ${h.optInt("level")} / ${req.optInt("level")} • "+tr("القلعة","Castle")+" ${snap.state.getJSONObject("buildings").optInt("CASTLE")} / ${req.optInt("castle")}"))
+                    if(h.optBoolean("canStar"))originalCommandButton(card,tr("ترقية النجمة","Upgrade star")+" • "+councilNumber(req.optLong("shards"))){
+                        sendCharacter(action("STAR_HERO","hero" to selected),snap,d,req.optLong("shards")>0){showOriginalHeroes(selected,2)}
+                    }
+                }
+                h.optJSONObject("skillRequirement")?.let{req->
+                    val card=originalCard(skills,R.drawable.btt_art_academy,tr("تطوير المهارة","Upgrade skill"),"${h.optInt("skill")} → ${h.optInt("skill")+1}")
+                    dossierLine(card,R.drawable.ic_resource_gold,resourceName("gold"),councilNumber(req.optLong("gold")))
+                    card.addView(storeLabel(tr("مستوى البطل","Hero level")+" ${h.optInt("level")} / ${req.optInt("level")}   •   ★ ${h.optInt("stars")} / ${req.optInt("stars")}"))
+                    if(h.optBoolean("canSkill"))originalCommandButton(card,tr("تطوير المهارة","Upgrade skill")){
+                        sendCharacter(action("HERO_SKILL","hero" to selected),snap,d,req.optLong("gold")>0){showOriginalHeroes(selected,2)}
+                    }
+                }
+                if(!h.optBoolean("active")&&!h.optBoolean("away"))originalCommandButton(skills,tr("اختيار بطل نشط","Set active hero")){
+                    sendCharacter(action("EQUIP_HERO","hero" to selected),snap,d){showOriginalHeroes(selected,2)}
+                }
             }
-            command(skills,"HERO_XP",tr("استخدام كتاب الخبرة","Use XP book")+" × ${h.optInt("books")}",h.optBoolean("canXp"))
-            command(skills,"STAR_HERO",tr("ترقية النجوم","Upgrade stars"),h.optBoolean("canStar"))
-            command(skills,"HERO_SKILL",tr("ترقية المهارة","Upgrade skill"),h.optBoolean("canSkill"))
-            command(skills,"EQUIP_HERO",tr("اختيار بطل نشط","Set active hero"),owned&&!h.optBoolean("active"))
             if(owned)originalButton(skills,tr("تجهيز البطل","Equip hero")){showHeroEquipment(selected)}
             if(cityRoute!=null)originalButton(skills,tr("إدارة الأبطال والفيالق","Hero & corps management")){openShared(PreviewCityRoute.Section.HEROES)}
             val shardPanel=d.findViewById<LinearLayout>(R.id.heroShardsPanel)!!
             originalText(d,R.id.tvHeroShardHint,progressionGateText(h.optJSONObject("gate"))+"\n$shards / $required")
             for(q in councilArray(h,"honors")){
                 val card=originalCard(shardPanel,R.drawable.btt_art_shards,tr("وسام البطل","Hero honor")+" "+q.optString("id").substringAfter('_'),"+${q.optInt("shards")} • "+if(q.optBoolean("claimed"))tr("مستلم","Claimed")else progressionGateText(q.optJSONObject("gate")))
-                if(q.optBoolean("ready"))originalButton(card,tr("استلام","Claim")){quote(action("CLAIM_HERO_HONOR","honor" to q.getString("id")),tr("وسام البطل","Hero honor"),reopen)}
+                if(q.optBoolean("ready"))originalCommandButton(card,tr("استلام","Claim")){
+                    sendCharacter(action("CLAIM_HERO_HONOR","honor" to q.getString("id")),snap,d,q.optLong("shards")>0){showOriginalHeroes(selected,3)}
+                }
             }
             val main=originalText(d,R.id.btnHeroAction,if(owned)tr("تطوير المستوى","Upgrade level")else tr("تجنيد البطل","Recruit hero"))
             originalText(d,R.id.tvHeroUpgradeTitle,if(owned)tr("مستوى البطل","Hero level")else tr("التجنيد","Recruitment"))
@@ -3390,12 +3426,19 @@ class OfflineStrategyActivity : AppCompatActivity() {
             val upgrade=h.optJSONObject("upgrade")
             originalText(d,R.id.tvHeroCostGold,upgrade?.let{councilNumber(it.optLong("gold"))}?:"—")
             originalText(d,R.id.tvHeroCostTime,upgrade?.let{timer(it.optLong("durationMs"))}?:"—")
+            if(!owned)info.text=tr("الشظايا المطلوبة","Required shards")+" "+councilNumber(required)+" • "+status
+            else if(h.optInt("level")>=h.optInt("levelCap"))info.text=tr("بلغ الحد الحالي للمستوى","Current level cap reached")+" ${h.optInt("levelCap")}"
+            else if(upgrade!=null&&snap.state.getJSONObject("resources").optLong("gold")<upgrade.optLong("gold"))info.text=tr("الذهب غير كافٍ","Not enough gold")
             d.findViewById<ProgressBar>(R.id.heroUpgradeProgress)?.apply{max=100;progress=if(h.optLong("xpRequired")>0)(h.optLong("xp")*100/h.optLong("xpRequired")).toInt().coerceIn(0,100)else 0}
             val job=h.optJSONObject("job")
             if(job!=null){main.text=tr("إدارة التطوير","Manage upgrade");main.setOnClickListener{if(!busy)showOperationDetail(job,heroName(selected))};originalDeadline(d,info,job,reopen)}
             else{
                 main.isEnabled=if(owned)h.optBoolean("canUpgrade")else h.optBoolean("canRecruit")
-                main.setOnClickListener{if(!busy)quote(action(if(owned)"UPGRADE_HERO" else "RECRUIT_HERO","hero" to selected),heroName(selected),reopen)}
+                main.alpha=if(main.isEnabled)1f else .6f
+                main.setOnClickListener{if(main.isEnabled&&!busy){
+                    val known=if(owned)upgrade!=null&&upgrade.optLong("gold")>0&&upgrade.optLong("durationMs")>0 else required>0
+                    sendCharacter(action(if(owned)"UPGRADE_HERO" else "RECRUIT_HERO","hero" to selected),snap,d,known,reopen)
+                }}
             }
         }
     }
@@ -3410,28 +3453,107 @@ class OfflineStrategyActivity : AppCompatActivity() {
         return LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(6),dp(8),dp(6),dp(8));scroll.addView(this,FrameLayout.LayoutParams(-1,-2))}
     }
     private fun showOriginalWeapons(){
-        val records=snapshot?.derived?.optJSONObject("weaponDossiers")?:return
-        originalWindow(R.layout.dialog_weapons){d->
-            originalText(d,R.id.tvDialogTitle,tr("المعدات","Equipment"))
-            originalText(d,R.id.tvWeaponsInfo,tr("التصنيع والتطوير والصقل","Craft, upgrade & refine"))
-            val panel=d.findViewById<LinearLayout>(R.id.layoutWeaponsContainer)!!;panel.removeAllViews()
-            for(id in 1..4){
-                val w=records.optJSONObject(id.toString())?:continue
-                val card=originalCard(panel,weaponArts[id-1],weaponName(id),if(w.optBoolean("owned"))"Lv ${w.optInt("level")} • "+tr("صقل","Refine")+" ${w.optInt("refine")}" else progressionGateText(w.optJSONObject("gate")))
-                val owner=w.optInt("assignedHero")
-                if(owner>0)card.addView(storeLabel(heroName(owner)))
-                if(w.optBoolean("owned"))originalButton(card,tr("الخصائص والتجهيز","Properties & assignment")){showWeaponDetail(id)}
-                for((type,label,flag) in listOf(Triple("CRAFT_WEAPON",tr("تصنيع","Craft"),"canCraft"),Triple("UPGRADE_WEAPON",tr("تطوير","Upgrade"),"canUpgrade"),Triple("REFINE_WEAPON",tr("صقل","Refine"),"canRefine"))){
-                    if(w.optBoolean(flag))originalButton(card,label){quote(action(type,"weapon" to id),label){showOriginalWeapons()}}
+        val snap=snapshot?:return
+        val records=snap.derived.optJSONObject("weaponDossiers")?:return
+        originalLedgerWindow(tr("المعدات","Equipment"),R.drawable.btt_art_equipment,back={showOriginalHeroes()} ){_,status,body->
+            val owned=(1..4).count{records.optJSONObject(it.toString())?.optBoolean("owned")==true}
+            status.addView(storeLabel(tr("المعدات المملوكة","Owned equipment")+" $owned / 4",15f,true))
+            val wallet=snap.state.getJSONObject("resources")
+            status.addView(storeLabel(resourceName("iron")+" "+councilNumber(wallet.optLong("iron"))+"   •   "+resourceName("gold")+" "+councilNumber(wallet.optLong("gold")),13f))
+            for(start in listOf(1,3)){
+                val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+                for(id in start..start+1){
+                    val w=records.optJSONObject(id.toString())?:continue
+                    val tile=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;background=royalTileBackground(w.optBoolean("owned"));setPadding(dp(5),dp(7),dp(5),dp(7))}
+                    originalArt(tile,weaponArts[id-1],108)
+                    tile.addView(storeLabel(weaponName(id),14f,true).apply{minHeight=dp(38);maxLines=2})
+                    val caption=if(w.optBoolean("owned"))"Lv ${w.optInt("level")} • "+tr("صقل","Refine")+" ${w.optInt("refine")}" else tr("غير مملوكة","Not owned")
+                    tile.addView(storeLabel(caption,12f))
+                    val owner=w.optInt("assignedHero")
+                    when{
+                        w.optJSONObject("job")!=null->tile.addView(storeLabel(tr("تطوير جارٍ","Upgrading"),12f,true))
+                        owner>0->tile.addView(storeLabel(heroName(owner),12f))
+                        !w.optBoolean("owned")&&w.optBoolean("canCraft")->tile.addView(storeLabel(tr("متاحة للتصنيع","Ready to craft"),12f,true))
+                        else->tile.addView(storeLabel(if(w.optBoolean("owned"))tr("غير مجهزة","Unassigned")else tr("شروط التصنيع","Craft requirements"),12f))
+                    }
+                    tile.isFocusable=true
+                    tile.safeClick{if(!busy&&!stale&&!cityRequestPending)showOriginalWeaponDetail(id)}
+                    row.addView(tile,LinearLayout.LayoutParams(0,-1,1f).apply{setMargins(dp(3),dp(4),dp(3),dp(4))})
                 }
-                w.optJSONObject("job")?.let{j->originalButton(card,tr("إدارة التطوير","Manage upgrade")){showOperationDetail(j,weaponName(id))}}
-                if(!w.optBoolean("owned"))originalButton(card,tr("المواد المطلوبة","Required materials")){showWeaponDetail(id)}
+                body.addView(row,LinearLayout.LayoutParams(-1,-2))
             }
         }
     }
-    private fun useOriginalItem(key:String){
+
+    private fun gearRating(w:JSONObject?):Int? =
+        if(w?.optBoolean("owned")==true)EquipmentDisplayMath.rating(w.optInt("level",-1),w.optInt("refine",-1))else null
+
+    private fun showOriginalWeaponDetail(id:Int){
+        val snap=snapshot?:return
+        if(id !in 1..4)return
+        val w=snap.derived.optJSONObject("weaponDossiers")?.optJSONObject(id.toString())?:return
+        val owned=w.optBoolean("owned")
+        val reopen={showOriginalWeaponDetail(id)}
+        val wallet=snap.state.getJSONObject("resources")
+        originalLedgerWindow(weaponName(id),weaponArts[id-1],back={showOriginalWeapons()}){d,status,body->
+            val owner=w.optInt("assignedHero")
+            status.addView(storeLabel(if(owned)"Lv ${w.optInt("level")} / ${w.optInt("levelCap")}   •   "+tr("صقل","Refine")+" ${w.optInt("refine")} / 10" else tr("غير مصنّعة","Not crafted"),15f,true))
+            if(owned)status.addView(storeLabel(if(owner>0)tr("مجهزة لدى","Equipped by")+" "+heroName(owner)else tr("غير مجهزة","Unassigned"),13f))
+            originalArt(body,weaponArts[id-1],178)
+            val rating=gearRating(w)
+            if(rating!=null){
+                val stats=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;background=royalTileBackground();setPadding(dp(4),dp(4),dp(4),dp(4))}
+                for((art,label) in listOf(R.drawable.btt_art_weapons to tr("هجوم","Attack")+" +${rating*3}",R.drawable.btt_art_shield to tr("دفاع","Defense")+" +${rating*2}",R.drawable.btt_art_hospital to tr("حيوية","Health")+" +${rating*12}"))
+                    stats.addView(missionRewardChip(art,label),LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(3)})
+                body.addView(stats)
+            }
+            val job=w.optJSONObject("job")
+            if(!owned){
+                val card=originalCard(body,R.drawable.btt_art_forge,tr("تصنيع المعدة","Craft equipment"),progressionGateText(w.optJSONObject("gate")))
+                dossierProgress(card,R.drawable.btt_art_forge,tr("مواد التصنيع","Forge materials"),w.optLong("forgeMaterials"),w.optLong("forgeRequired"))
+                if(w.optBoolean("canCraft"))originalCommandButton(card,tr("تصنيع","Craft")){
+                    sendCharacter(action("CRAFT_WEAPON","weapon" to id),snap,d,w.optLong("forgeRequired")>0,reopen)
+                }
+            }else{
+                if(job!=null){
+                    val remaining=storeLabel("",15f,true);status.addView(remaining)
+                    originalDeadline(d,remaining,job,reopen)
+                    originalButton(status,tr("تسريع التطوير","Speed up upgrade")){showOriginalSpeedups(job.getString("id"),back=reopen)}
+                }else{
+                    w.optJSONObject("upgrade")?.let{q->
+                        val card=originalCard(body,R.drawable.btt_art_project,tr("تطوير المستوى","Upgrade level"),"${w.optInt("level")} → ${w.optInt("level")+1}")
+                        val price=CityWorkPrice(0,q.optLong("iron",-1),q.optLong("gold",-1))
+                        card.addView(storeLabel(cityPriceText(price,cityWallet(wallet)),13f,true))
+                        dossierLine(card,R.drawable.btt_art_operations,tr("المدة","Duration"),timer(q.optLong("durationMs")))
+                        if(w.optBoolean("canUpgrade"))originalCommandButton(card,tr("تطوير","Upgrade")){
+                            sendCharacter(action("UPGRADE_WEAPON","weapon" to id),snap,d,price.iron>0&&price.gold>0&&q.optLong("durationMs")>0,reopen)
+                        }else card.addView(storeLabel(if(w.optInt("level")>=w.optInt("levelCap"))tr("بلغ الحد الحالي للمستوى","Current level cap reached")else tr("الموارد غير كافية","Insufficient resources")))
+                    }
+                    if(w.optLong("refineMaterialRequired")>0){
+                        val card=originalCard(body,R.drawable.btt_art_refine,tr("صقل المعدة","Refine equipment"),"${w.optInt("refine")} → ${w.optInt("refine")+1}")
+                        dossierProgress(card,R.drawable.btt_art_refine,tr("مواد الصقل","Refine materials"),w.optLong("refineMaterials"),w.optLong("refineMaterialRequired"))
+                        card.addView(storeLabel(tr("مستوى المعدة المطلوب","Required equipment level")+" ${w.optInt("level")} / ${w.optInt("refineRequirement")}"))
+                        if(w.optBoolean("canRefine"))originalCommandButton(card,tr("صقل","Refine")){
+                            sendCharacter(action("REFINE_WEAPON","weapon" to id),snap,d,w.optLong("refineMaterialRequired")>0,reopen)
+                        }
+                    }else body.addView(storeLabel(tr("اكتملت درجات الصقل","Maximum refinement")))
+                }
+                val hero=snap.state.optInt("equippedHero")
+                originalButton(body,if(hero in 1..10)(if(owner==hero)tr("نزع التجهيز","Unequip")else tr("تجهيز للبطل","Equip hero"))+" • "+heroName(hero)else tr("اختيار البطل","Choose hero")){
+                    if(hero in 1..10)showOriginalHeroEquipment(hero,if(owner==hero)0 else id) else showOriginalHeroes()
+                }
+            }
+        }
+    }
+    private fun useOriginalItem(key:String,group:Int=-1){
         when{
-            key=="XP_BOOK"->quote(action("XP_BOOK"),itemName(key)){showInventory()}
+            key=="XP_BOOK"->{
+                val snap=snapshot?:return
+                val d=activeDialog as? GameDialog?:return
+                if(snap.state.getJSONObject("commander").optInt("level")>=100){
+                    Toast.makeText(this,tr("بلغ القائد المستوى الأقصى","Commander already at maximum level"),Toast.LENGTH_SHORT).show()
+                }else sendCharacter(action("XP_BOOK"),snap,d,snap.state.getJSONObject("inventory").optLong(key)>0){showOriginalInventory(group)}
+            }
             key.startsWith("VIP_")->quote(action("VIP_ACTIVATE","item" to key),itemName(key)){showInventory()}
             key.startsWith("SHIELD_")->quote(action("SHIELD","item" to key),itemName(key)){showInventory()}
             key.startsWith("SPEED_")->{
@@ -3454,7 +3576,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
             if(keys.isEmpty())body.addView(storeLabel(tr("لا توجد أدوات مملوكة","No owned items")))
             for(k in keys){
                 val card=originalCard(body,itemIcon(k),itemName(k),"× ${inv.optInt(k)}")
-                originalButton(card,tr("استخدام","Use")){useOriginalItem(k)}
+                if(k=="XP_BOOK")originalCommandButton(card,tr("استخدام كتاب واحد • +100 خبرة","Use one book • +100 XP")){useOriginalItem(k,group)}
+                else originalButton(card,tr("استخدام","Use")){useOriginalItem(k,group)}
             }
             originalButton(body,tr("فتح المتجر","Open shop")){showOriginalStore(0)}
         }
@@ -3475,7 +3598,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             for(k in inv.keys().asSequence().filter{it.startsWith("VIP_")&&inv.optInt(it)>0}.sorted()){
                 val c=originalCard(body,itemIcon(k),itemName(k),"× ${inv.optInt(k)}");originalButton(c,tr("تفعيل","Activate")){quote(action("VIP_ACTIVATE","item" to k),itemName(k)){showOriginalVip()}}
             }
-            if(v.optBoolean("supplyAvailable"))originalButton(body,tr("الإمدادات المجانية","Free supplies")){claimCityReward(action("CLAIM_SUPPLY"),s.revision,d){showOriginalVip()}}
+            if(v.optBoolean("supplyAvailable"))originalCommandButton(body,tr("الإمدادات المجانية","Free supplies")){claimCityReward(action("CLAIM_SUPPLY"),s.revision,d){showOriginalVip()}}
             originalButton(body,tr("الحماية","Protection")){showProtection()}
             originalButton(body,tr("الخصائص","Properties")){showProperties()}
         }
@@ -3566,7 +3689,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
             body.addView(missionBoard(weekly,category),LinearLayout.LayoutParams(-1,-2))
             originalButton(body,tr("المكافآت الملكية","Royal rewards")){showProgressHub()}
             if(!weekly && s.derived.optJSONObject("vipStatus")?.optBoolean("supplyAvailable")==true)
-                originalButton(body,tr("الإمدادات المجانية","Free supplies")){claimCityReward(action("CLAIM_SUPPLY"),s.revision,d){showOriginalMissions(false,category)}}
+                originalCommandButton(body,tr("الإمدادات المجانية","Free supplies")){claimCityReward(action("CLAIM_SUPPLY"),s.revision,d){showOriginalMissions(false,category)}}
         }
     }
 
@@ -3622,7 +3745,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 councilProgress(summary,progress.getLong("percent"),100L)
                 summary.addView(storeLabel(tr("الخبرة","Experience")+" "+councilNumber(progress.getLong("xp"))+" / "+(if(progress.isNull("required")) "MAX" else councilNumber(progress.getLong("required")))))
                 val books=state.getJSONObject("inventory").optInt("XP_BOOK")
-                if(books>0&&progress.getInt("level")<100) originalButton(summary,itemName("XP_BOOK")+" × "+books){quote(action("XP_BOOK"),itemName("XP_BOOK"),reopen)}
+                if(books>0&&progress.getInt("level")<100) originalCommandButton(summary,tr("استخدام كتاب واحد • +100 خبرة","Use one book • +100 XP")+"  (${books})"){
+                    sendCharacter(action("XP_BOOK"),snap,d){showOriginalResearch(tab,branch,selected)}
+                }
             } else if(tab!=3) {
                 if(active!=null) {
                     summary.addView(storeLabel(operationTarget(active.getString("kind"),active.getString("target")),15f,true))
@@ -3665,20 +3790,15 @@ class OfflineStrategyActivity : AppCompatActivity() {
                             {action("RESEARCH","branch" to branch)},
                             {CityWorkMath.research(level,bonus)},
                             {showOriginalResearch(tab,branch,selected)})
-                    } else if(eligible) {
-                        if(selected!=branch) originalButton(card,tr("عرض المستوى التالي","View next level")){showOriginalResearch(tab,branch,branch)}
-                        else {
-                            val projected=storeLabel("",13f)
-                            card.addView(projected)
-                            val confirm=originalActionButton(card,if(tab==2) tr("اعتماد المهارة","Learn skill") else tr("بدء البحث","Start research"))
-                            val type=if(tab==2) "COMMANDER_SKILL" else "RESEARCH"
-                            originalQuote(d,confirm,card,{action(type,"branch" to branch)},{q->
-                                val old=derived.optJSONObject("modifiers")?.optJSONObject("totals")
-                                val next=q?.optJSONObject("projected")?.optJSONObject("modifiers")?.optJSONObject("totals")
-                                projected.text=if(tab==2&&old!=null&&next!=null) {
-                                    old.keys().asSequence().filter{old.optInt(it)!=next.optInt(it)}.joinToString("\n"){propertyName(it)+" +${old.optInt(it)}% → +${next.optInt(it)}%"}
-                                } else ""
-                            },{showOriginalResearch(tab,branch)},showBalances=true)
+                    } else if(eligible&&tab==2) {
+                        val totals=derived.optJSONObject("modifiers")?.optJSONObject("totals")
+                        val affected=when(branch){"ECONOMY"->listOf("WHEAT","IRON","GOLD");"CONSTRUCTION"->listOf("BUILD");else->listOf("TRAIN")}
+                        val known=totals!=null&&affected.all{EquipmentDisplayMath.skillIncrease(totals.optInt(it,-1))!=null}
+                        if(known&&totals!=null)for(key in affected){
+                            dossierLine(card,propertyArt(key),propertyName(key),"+${totals.optInt(key)}% → +${EquipmentDisplayMath.skillIncrease(totals.optInt(key))}%")
+                        }
+                        originalCommandButton(card,tr("اعتماد المهارة • نقطة واحدة","Learn skill • 1 point")){
+                            sendCharacter(action("COMMANDER_SKILL","branch" to branch),snap,d,known){showOriginalResearch(2,branch)}
                         }
                     } else if(level<20) card.addView(storeLabel(if(tab==2) tr("لا توجد نقاط متاحة","No available points") else if(active!=null) tr("أكمل البحث الجاري أولاً","Finish the active research first") else tr("طوّر القلعة أولاً","Upgrade the castle first")))
                 }
@@ -3835,7 +3955,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 val card=originalCard(body,missionIcon(id),missionTitle(id),"${task.getLong("progress")} / ${task.getLong("target")}")
                 councilProgress(card,task.getLong("progress"),task.getLong("target"))
                 card.addView(rewardPanel(task.getJSONObject("reward")))
-                if(available>0) originalButton(card,tr("استلام المكافأة","Claim reward")+" • "+available){
+                if(available>0) originalCommandButton(card,tr("استلام المكافأة","Claim reward")+" • "+available){
                     claimCityReward(action("CLAIM_DAILY","task" to id,"claimNumber" to task.getLong("claimNumber")),snap.revision,d){showOriginalDaily()}
                 } else if(task.getLong("progress")<task.getLong("target")) originalButton(card,tr("الانتقال إلى المهمة","Go to task")){goToMission(id)}
                 else card.addView(storeLabel(tr("مستلمة","Claimed")))
@@ -3848,40 +3968,69 @@ class OfflineStrategyActivity : AppCompatActivity() {
     private fun showOriginalHeroEquipment(hero:Int,selected:Int=-1) {
         val snap=snapshot?:return
         val weapons=snap.derived.getJSONObject("weaponDossiers")
-        val reopen={showOriginalHeroes(hero)}
+        val heroes=snap.derived.getJSONObject("heroDossiers")
+        val target=heroes.optJSONObject(hero.toString())?:return
+        val actual=target.optJSONObject("stats")
+        val current=actual?.optInt("weaponId",-1)?:-1
+        val reopen={showOriginalHeroEquipment(hero,selected)}
+        fun rating(id:Int):Int?=if(id==0)0 else gearRating(weapons.optJSONObject(id.toString()))
+        fun stats(obj:JSONObject?):CharacterCombatStats?=obj?.let{CharacterCombatStats(it.optLong("health",-1),it.optLong("attack",-1),it.optLong("defense",-1))}
         originalWindow(R.layout.dialog_weapons){d->
             originalText(d,R.id.tvDialogTitle,heroName(hero))
             originalText(d,R.id.tvWeaponsInfo,tr("معدات البطل","Hero equipment"))
             val body=requireNotNull(d.findViewById<LinearLayout>(R.id.layoutWeaponsContainer))
             body.removeAllViews()
-            for(id in 0..4) {
+            body.addView(storeLabel(tr("التجهيز الحالي","Current gear")+" • "+weaponName(current),15f,true))
+            if(!target.optBoolean("unlocked")||target.optBoolean("away"))body.addView(storeLabel(tr("لا يمكن تعديل معدات البطل أثناء مهمة أو قبل تجنيده","Cannot change equipment while the hero is away or locked"),14f,true))
+            for(id in 0..4){
                 val weapon=weapons.optJSONObject(id.toString())
-                if(id>0 && weapon?.optBoolean("owned")!=true)continue
+                if(id==0&&current==0)continue
+                if(id>0&&weapon?.optBoolean("owned")!=true)continue
                 val owner=weapon?.optInt("assignedHero")?:0
-                val name=if(id==0) tr("نزع التجهيز","Unequip") else weaponName(id)
-                val detail=when {
-                    id==0 -> tr("إعادة المعدة إلى المخزون","Return equipment to inventory")
-                    owner==hero -> tr("مجهز لهذا البطل","Equipped by this hero")
-                    owner>0 -> tr("مجهز لدى","Equipped by")+" "+heroName(owner)
-                    else -> tr("متاح","Available")
+                val name=if(id==0)tr("نزع التجهيز","Unequip")else weaponName(id)
+                val detail=when{
+                    id==0->tr("إعادة المعدة إلى المخزون","Return equipment to inventory")
+                    owner==hero->tr("مجهزة لهذا البطل","Equipped by this hero")
+                    owner>0->tr("مجهزة لدى","Equipped by")+" "+heroName(owner)
+                    else->tr("متاحة","Available")
                 }
-                val card=originalCard(body,if(id==0) R.drawable.btt_art_equipment else weaponArts[id-1],name,detail)
-                if(id>0) card.addView(storeLabel("Lv "+weapon?.optInt("level")+" • "+tr("صقل","Refine")+" "+weapon?.optInt("refine")))
-                if(id>0&&owner==hero)continue
-                if(selected==id) {
+                val card=originalCard(body,if(id==0)R.drawable.btt_art_equipment else weaponArts[id-1],name,detail)
+                if(id>0)card.addView(storeLabel("Lv "+weapon?.optInt("level")+" • "+tr("صقل","Refine")+" "+weapon?.optInt("refine")))
+                if(id==current)continue
+                val source=if(owner>0)heroes.optJSONObject(owner.toString())else null
+                val eligible=target.optBoolean("unlocked")&&!target.optBoolean("away")&&(owner==0||source!=null&&!source.optBoolean("away"))
+                if(!eligible){
+                    card.addView(storeLabel(tr("المعدة أو البطل مرتبط بمهمة","Equipment or hero committed to a mission")))
+                    continue
+                }
+                if(selected==id){
                     originalReveal(card)
-                    val stats=storeLabel("",14f)
-                    card.addView(stats)
-                    val confirm=originalActionButton(card,if(owner>0) tr("تأكيد النقل","Confirm transfer") else tr("تأكيد التجهيز","Confirm equipment"))
-                    originalQuote(d,confirm,card,{action("ASSIGN_WEAPON","hero" to hero,"weapon" to id)},{q->
-                        val before=snap.derived.optJSONObject("heroStats")?.optJSONObject(hero.toString())
-                        val after=q?.optJSONObject("projected")?.optJSONObject("heroStats")?.optJSONObject(hero.toString())
-                        stats.text=if(before!=null&&after!=null) listOf("attack" to tr("الهجوم","Attack"),"defense" to tr("الدفاع","Defense"),"health" to tr("الحيوية","Health")).joinToString("\n"){(key,label)->label+" "+before.optLong(key)+" → "+after.optLong(key)} else ""
-                    },reopen,showBalances=true)
-                } else originalButton(card,tr("معاينة التجهيز","Preview equipment")){showOriginalHeroEquipment(hero,id)}
+                    val old=rating(current);val next=rating(id)
+                    val before=stats(actual)
+                    val after=if(before!=null&&old!=null&&next!=null)EquipmentDisplayMath.afterAssignment(before,old,next)else null
+                    val sourceBefore=stats(source?.optJSONObject("stats"))
+                    val sourceAfter=if(sourceBefore!=null&&next!=null&&source?.optJSONObject("stats")?.optInt("weaponId")==id)EquipmentDisplayMath.afterAssignment(sourceBefore,next,0)else null
+                    val known=CharacterCommandPolicy.direct(snap.state.optString("ruleset"),"ASSIGN_WEAPON",before!=null&&after!=null&&(owner==0||sourceAfter!=null))
+                    if(known&&before!=null&&after!=null){
+                        dossierLine(card,R.drawable.btt_art_weapons,tr("الهجوم","Attack"),"${before.attack} → ${after.attack}")
+                        dossierLine(card,R.drawable.btt_art_shield,tr("الدفاع","Defense"),"${before.defense} → ${after.defense}")
+                        dossierLine(card,R.drawable.btt_art_hospital,tr("الحيوية","Health"),"${before.health} → ${after.health}")
+                        if(source!=null&&sourceBefore!=null&&sourceAfter!=null){
+                            card.addView(storeLabel(tr("ستُنزع المعدة من","Equipment will be removed from")+" "+heroName(owner),14f,true))
+                            card.addView(storeLabel(tr("الهجوم","Attack")+" ${sourceBefore.attack} → ${sourceAfter.attack}   •   "+tr("الدفاع","Defense")+" ${sourceBefore.defense} → ${sourceAfter.defense}"))
+                            card.addView(storeLabel(tr("الحيوية","Health")+" ${sourceBefore.health} → ${sourceAfter.health}"))
+                        }
+                        originalCommandButton(card,if(owner>0)tr("تأكيد النقل","Confirm transfer")else if(id==0)tr("نزع التجهيز","Unequip")else tr("تجهيز","Equip")){
+                            sendCharacter(action("ASSIGN_WEAPON","hero" to hero,"weapon" to id),snap,d,true){showOriginalHeroEquipment(hero)}
+                        }
+                    }else{
+                        val confirm=originalActionButton(card,if(owner>0)tr("تأكيد النقل","Confirm transfer")else tr("تأكيد التجهيز","Confirm equipment"))
+                        originalQuote(d,confirm,card,{action("ASSIGN_WEAPON","hero" to hero,"weapon" to id)},{},reopen,showBalances=true)
+                    }
+                }else originalButton(card,if(owner>0)tr("عرض النقل","Review transfer")else tr("عرض التجهيز","Review equipment")){showOriginalHeroEquipment(hero,id)}
             }
-            if(cityRoute!=null) originalButton(body,tr("توزيع المعدات","Edit all assignments")){openShared(PreviewCityRoute.Section.EQUIPMENT)}
-            originalButton(body,tr("عودة للبطل","Back to hero"),reopen)
+            if(cityRoute!=null)originalButton(body,tr("توزيع المعدات","Edit all assignments")){openShared(PreviewCityRoute.Section.EQUIPMENT)}
+            originalButton(body,tr("عودة للبطل","Back to hero")){showOriginalHeroes(hero,2)}
         }
     }
 
@@ -4022,7 +4171,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                     safeClick{if(!busy&&!stale&&draft.set(id,draft.count(id)+delta))modified()}
                 }
                 controls.addView(step("−",-1));controls.addView(count,LinearLayout.LayoutParams(0,-2,1f));controls.addView(step("+",1));card.addView(controls)
-                e.optJSONObject("action")?.let{a->originalButton(card,tr("استلام واحدة","Claim one")){
+                e.optJSONObject("action")?.let{a->originalCommandButton(card,tr("استلام واحدة","Claim one")){
                     if(CityRewardCommandPolicy.supports(a.optString("type")))claimCityReward(a,snap.revision,d,reopen)
                     else quote(a,courtSubject(e),reopen)
                 }}
@@ -4257,7 +4406,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 card.addView(storeLabel(tr("مكافآت الفصل","Chapter reward"),15f,true))
                 card.addView(rewardPanel(reward))
                 if(c.optBoolean("ready")) {
-                    originalButton(card,tr("استلام المكافأة","Claim reward")){
+                    originalCommandButton(card,tr("استلام المكافأة","Claim reward")){
                         claimCityReward(action("CLAIM_ROYAL_CHAPTER","chapter" to id),snap.revision,d){showOriginalChapters(id)}
                     }
                 }
@@ -4632,9 +4781,16 @@ class OfflineStrategyActivity : AppCompatActivity() {
         sendCity(command,revision,d,recover=reopen,afterReceipt={
             Toast.makeText(this,tr("تم استلام المكافأة","Reward claimed"),Toast.LENGTH_SHORT).show()
             reopen()
-        })
+        },keepWindow=true)
     }
-    private fun sendCity(command:JSONObject,revision:Long,d:GameDialog?=null,recover:(()->Unit)?=null,afterReceipt:(()->Unit)?=null){
+    private fun sendCharacter(command:JSONObject,s:StrategySnapshot,d:GameDialog,termsKnown:Boolean=true,reopen:()->Unit){
+        if(!CharacterCommandPolicy.direct(s.state.optString("ruleset"),command.optString("type"),termsKnown)){
+            quote(command,tr("تأكيد العملية","Confirm action"),reopen)
+            return
+        }
+        sendCity(command,s.revision,d,recover=reopen,afterReceipt=reopen,keepWindow=true)
+    }
+    private fun sendCity(command:JSONObject,revision:Long,d:GameDialog?=null,recover:(()->Unit)?=null,afterReceipt:(()->Unit)?=null,keepWindow:Boolean=false){
         if(!BuildConfig.BTT_LIVE_SERVER || busy || citySending || !foreground || isFinishing || isDestroyed ||
             cityRequestPending || (d!=null && activeDialog!==d))return
         if(stale || resumeSync || snapshot?.revision!=revision){
@@ -4643,20 +4799,26 @@ class OfflineStrategyActivity : AppCompatActivity() {
             return
         }
         val type=command.getString("type")
-        check(type in setOf("TRAIN","COLLECT_RESOURCE","COLLECT","UPGRADE_BUILDING","SPEEDUP","PROMOTE","HEAL","HEAL_GROUP","RESEARCH","STUDY_ACADEMY","UPGRADE_HAZM") || CityRewardCommandPolicy.supports(type))
+        check(type in setOf("TRAIN","COLLECT_RESOURCE","COLLECT","UPGRADE_BUILDING","SPEEDUP","PROMOTE","HEAL","HEAL_GROUP","RESEARCH","STUDY_ACADEMY","UPGRADE_HAZM") || CityRewardCommandPolicy.supports(type) || CharacterCommandPolicy.supports(type))
         val started=SystemClock.elapsedRealtime()
         val payload=command.toString()
         livePreviewEpoch.incrementAndGet()
         citySending=true
         clearCityBuildingActions()
-        d?.dismiss()
-        val hud=findViewById<ViewGroup>(R.id.sceneViewport)
+        // Character actions keep the selected portrait/dossier visible while the receipt arrives.
+        // No economic or troop property is changed optimistically.
+        val retained=keepWindow&&d!=null
+        if(!retained)d?.dismiss()
+        val dialogHud=if(retained)d?.window?.decorView as? FrameLayout else null
+        val hud=dialogHud?:findViewById<ViewGroup>(R.id.sceneViewport)
         val indicator=ProgressBar(this).apply{
             visibility=View.INVISIBLE
             contentDescription=tr("اتصال","Connecting")
             elevation=dp(25).toFloat()
         }
-        hud.addView(indicator,androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(dp(28),dp(28)).apply{
+        if(dialogHud!=null)hud.addView(indicator,FrameLayout.LayoutParams(dp(28),dp(28),Gravity.TOP or Gravity.END).apply{
+            topMargin=dp(54);marginEnd=dp(12)
+        }) else hud.addView(indicator,androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(dp(28),dp(28)).apply{
             topToTop=0;endToEnd=0;topMargin=dp(76);marginEnd=dp(12)
         })
         handler.postDelayed({if(indicator.parent===hud)indicator.visibility=View.VISIBLE},800L)
@@ -4678,8 +4840,9 @@ class OfflineStrategyActivity : AppCompatActivity() {
             if(cityRequestPending){clearCityBuildingActions();if(foreground)showCityPending()}
             else if(foreground){
                 Toast.makeText(this,liveCommandError(error),Toast.LENGTH_SHORT).show()
-                if(stale){clearCityBuildingActions();refresh{if(!other)recover?.invoke()}}
-                else if(!other)recover?.invoke()
+                val returnToWindow=!other&&(!retained||activeDialog===d)
+                if(stale){if(retained&&activeDialog===d){d?.dismiss();if(activeDialog===d)activeDialog=null};clearCityBuildingActions();refresh{if(returnToWindow)recover?.invoke()}}
+                else if(returnToWindow&&!retained)recover?.invoke()
             }
         }){updated->
             finishSend(true)
@@ -4693,7 +4856,13 @@ class OfflineStrategyActivity : AppCompatActivity() {
                 return@work
             }
             if(foreground && selected!=null)plots.firstOrNull{it.key==selected}?.let{showCityBuildingActions(it.key,it.slot)}
-            else if(foreground && uiReady)afterReceipt?.invoke()
+            else if(retained){
+                if(activeDialog===d){
+                    d?.dismiss()
+                    if(activeDialog===d)activeDialog=null
+                    if(foreground && uiReady)afterReceipt?.invoke()
+                }
+            }else if(foreground && uiReady)afterReceipt?.invoke()
         }
     }
     private fun collectNow(p:Plot){
@@ -4964,8 +5133,8 @@ class OfflineStrategyActivity : AppCompatActivity() {
                         val capacity=s.derived.optJSONObject("storage")?.optLong(r)?:0L
                         focusLine(body,p.icon,tr("جاهز للجمع","Ready to collect"),councilNumber(pending)+" / "+councilNumber(capacity))
                         if(capacity>0)councilProgress(body,pending,capacity)
-                        originalButton(body,tr("جمع المورد","Collect resource")){sendCity(action("COLLECT_RESOURCE","resource" to r),s.revision,d,reopen)}
-                        originalButton(body,tr("جمع كل الموارد","Collect all")){sendCity(action("COLLECT"),s.revision,d,reopen)}
+                        originalCommandButton(body,tr("جمع المورد","Collect resource")){sendCity(action("COLLECT_RESOURCE","resource" to r),s.revision,d,reopen)}
+                        originalCommandButton(body,tr("جمع كل الموارد","Collect all")){sendCity(action("COLLECT"),s.revision,d,reopen)}
                     }
                     if(key in setOf("BARRACKS_1","BARRACKS_2","ARCHERY_RANGE"))originalButton(body,tr("التدريب والترقية","Training & promotion")){showOriginalTraining(p)}
                     if(key=="HOSPITAL")originalButton(body,tr("علاج الجرحى","Treat wounded")){showOriginalHospital()}
@@ -6058,6 +6227,7 @@ class OfflineStrategyActivity : AppCompatActivity() {
         royalChoices(tr("المعدات","Equipment"),(1..4).map { id->val w=records.getJSONObject(id.toString());"${weaponName(id)}\n"+ (if(w.optBoolean("owned"))"Lv ${w.optInt("level")} • ${tr("صقل","Refine")} ${w.optInt("refine")}" else tr("غير مملوك","Not owned")) to {showWeaponDetail(id)} },rowIcons=weaponArts,tileMenu=true)
     }
     private fun showWeaponDetail(id:Int){
+        if(BuildConfig.BTT_LIVE_SERVER){showOriginalWeaponDetail(id);return}
         val w=requireNotNull(snapshot).derived.getJSONObject("weaponDossiers").getJSONObject(id.toString());val panel=dossierPanel()
         panel.addView(ImageView(this).apply{setImageResource(weaponArts[id-1]);scaleType=ImageView.ScaleType.FIT_CENTER},LinearLayout.LayoutParams(-1,dp(175)))
         dossierLine(panel,R.drawable.btt_art_equipment,tr("المستوى والصقل","Level & refinement"),"Lv ${w.optInt("level")} • ${w.optInt("refine")}/10")

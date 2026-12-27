@@ -88,6 +88,8 @@ class HeroIdleView @JvmOverloads constructor(context: Context, attrs: AttributeS
             6 -> R.drawable.hall_portrait_6
             7 -> R.drawable.hall_portrait_7
             8 -> R.drawable.hall_portrait_8
+            9 -> R.drawable.hall_portrait_9
+            10 -> R.drawable.hall_portrait_10
             else -> originalResId
         } else originalResId
         if (detailId == loadedResId && bitmap != null) return

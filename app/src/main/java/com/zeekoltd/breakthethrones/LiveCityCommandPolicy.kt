@@ -45,3 +45,31 @@ internal object CityRewardCommandPolicy {
         "CLAIM_GOAL","CLAIM_WEEKLY","CLAIM_DAILY","CLAIM_SUPPLY","CLAIM_MILESTONE","CLAIM_ROYAL_CHAPTER"
     )
 }
+
+/** These character actions have fixed terms displayed in the confirmed hero/gear dossier.
+ * Never route purchases, transfers of city resources or a military plan through this path. */
+internal object CharacterCommandPolicy {
+    fun supports(type:String):Boolean = type in setOf(
+        "HERO_XP","RECRUIT_HERO","UPGRADE_HERO","STAR_HERO","HERO_SKILL","EQUIP_HERO",
+        "CLAIM_HERO_HONOR","CRAFT_WEAPON","UPGRADE_WEAPON","REFINE_WEAPON","ASSIGN_WEAPON",
+        "XP_BOOK","COMMANDER_SKILL"
+    )
+    fun direct(ruleset:String,type:String,termsKnown:Boolean):Boolean =
+        ruleset==CityWorkMath.RULESET && supports(type) && termsKnown
+}
+
+internal data class CharacterCombatStats(val health:Long,val attack:Long,val defense:Long)
+internal object EquipmentDisplayMath {
+    /** Display-only delta: the server owns character stats and the actual gear transfer. */
+    fun rating(level:Int,refine:Int):Int? =
+        if(level in 1..100 && refine in 0..10)level+refine*5 else null
+
+    fun afterAssignment(stats:CharacterCombatStats,oldRating:Int,newRating:Int):CharacterCombatStats? {
+        if(oldRating !in 0..150||newRating !in 0..150)return null
+        val base=CharacterCombatStats(stats.health-oldRating*12L,stats.attack-oldRating*3L,stats.defense-oldRating*2L)
+        if(base.health !in 1..1_000_000L||base.attack !in 1..1_000_000L||base.defense !in 1..1_000_000L)return null
+        return CharacterCombatStats(base.health+newRating*12L,base.attack+newRating*3L,base.defense+newRating*2L)
+    }
+
+    fun skillIncrease(total:Int):Int? = if(total in 0..100)minOf(100,total+1) else null
+}
