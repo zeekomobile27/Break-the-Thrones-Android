@@ -38,6 +38,7 @@ import {realmLevel,palaceWindow,contribution} from './realm';
 import {palaceEndOf,emptyPalace,advancePalace,updatePalace,palaceView,palaceTeamRace,palaceArchive,checkPalaceArchive,type PalaceLedger,type PalaceMember,type PalaceAction} from './palace';
 import {derived} from './strategy';
 import {createHash,randomUUID} from 'node:crypto';
+import {viewSignals,landViews,type ViewWrite} from './liveViewSignals';
 import {LANES,lanesFor,MAX_LANES_PER_TICK,MAX_MAINTENANCE_BATCH,readLane,eligibleAt,claimLane,finishLane,type Lane} from './maintenance';
 import {NOTICE_MS,newCalendarDraft,readCalendarDraft,publishCalendar,readPublication} from './contentCalendar';
 import {CHUNK_SIZE,chunkKey,tileKey,candidate,reserved,visibleNodes,visibleResource,nodeById,playerResourceSite,validCoord,type Point} from './world';
@@ -97,6 +98,36 @@ function playerCall<R>(name:string,handler:(request:CallableRequest<unknown>)=>R
  });
 }
 function liveMode(){return access(process.env).mode==='LIVE';}
+// Forward Firestore methods to the original transaction, preserving overloads and
+// return values. Publish only after the handler has completed all canonical reads and
+// writes. Firestore commits both or neither, including retries and remote settlements.
+function runViewTransaction<T>(fn:(tx:Transaction)=>Promise<T>):Promise<T>{
+ return db.runTransaction(async raw=>{
+  if(!liveMode())return fn(raw);
+  const changes:ViewWrite[]=[];
+  let proxy:Transaction;
+  proxy=new Proxy(raw,{get(target,key){
+   const method=Reflect.get(target,key,target);
+   if(typeof method!=='function')return method;
+   if(key==='set'||key==='create'||key==='update'||key==='delete')return (...args:unknown[])=>{
+    const result=Reflect.apply(method,target,args);
+    const ref=args[0] as DocumentReference;
+    if(typeof ref?.path==='string')changes.push({path:ref.path,value:key==='delete'?null:args[1]});
+    return result===target?proxy:result;
+   };
+   return method.bind(target);
+  }}) as Transaction;
+  const result=await fn(proxy);
+  for(const [path,signal] of [...viewSignals(changes,Date.now()),...landViews(changes)]){
+   const parts=path.split('/');
+   let ref=db.collection(parts[0]).doc(parts[1]);
+   for(let i=2;i<parts.length;i+=2)ref=ref.collection(parts[i]).doc(parts[i+1]);
+   raw.set(ref,signal);
+  }
+  return result;
+ });
+}
+
 function playerCollection(){return liveMode()?'livePlayers':'demoPlayers';}
 function realmCollection(){return liveMode()?'liveRealms':'demoRealms';}
 function liveAccountRef(uid:string){return db.collection('liveAccounts').doc(uid);}
@@ -123,7 +154,7 @@ export const getSessionContract=playerCall('getSessionContract',request=>{
 // Profile/account endpoints are deliberately LIVE-only, never callable in demo/stage.
 export const getLiveProfile=playerCall('getLiveProfile',async request=>{
  liveOnly();const uid=guard(request.auth);object(request.data,[]);
- return db.runTransaction(async tx=>{
+ return runViewTransaction(async tx=>{
   const old=await liveAccountFence(tx,uid,true);
   if(old)return profileView(old);
   const fresh=initialLiveAccount(uid,request.auth?.token,Date.now());
@@ -137,7 +168,7 @@ export const updateLiveProfile=playerCall('updateLiveProfile',async request=>{
  let profile;try{profile=checkedProfile(data.profile);}catch{throw new HttpsError('invalid-argument','LIVE_PROFILE_INPUT');}
  const fingerprint=createHash('sha256').update(JSON.stringify({rev,profile:{displayName:profile.displayName,avatarKind:profile.avatarKind,avatarResource:profile.avatarResource,avatarBase64:profile.avatarBase64}})).digest('hex');
  const receipt=liveAccountRef(uid).collection('profileReceipts').doc(op);
- return db.runTransaction(async tx=>{
+ return runViewTransaction(async tx=>{
   const a=(await liveAccountFence(tx,uid))!,prior=await tx.get(receipt);
   if(prior.exists){
    const p=prior.data();if(p?.fingerprint!==fingerprint)throw new HttpsError('already-exists','LIVE_PROFILE_OPERATION_REUSED');
@@ -153,7 +184,7 @@ export const updateLiveProfile=playerCall('updateLiveProfile',async request=>{
 export const requestLiveDeletion=playerCall('requestLiveDeletion',async request=>{
  liveOnly();const uid=guard(request.auth),data=object(request.data,['confirm']);
  if(data.confirm!==true||!recentAuthentication(request.auth?.token,Date.now()))throw new HttpsError('failed-precondition','LIVE_RECENT_AUTH_REQUIRED');
- return db.runTransaction(async tx=>{
+ return runViewTransaction(async tx=>{
   const a=(await liveAccountFence(tx,uid,false,true))!;
   if(a.deletionPending)return {deletionPending:true,requestedAtMs:a.updatedAtMs,replayed:true};
   const now=Date.now(),next=checkLiveAccount({...a,deletionPending:true,revision:a.revision+1,updatedAtMs:now},uid);
@@ -264,7 +295,7 @@ function memberRef(uid:string,realm=currentRealm()){return realmDoc(realm).colle
 function scopedTransaction<T>(uid:string,fn:(tx:Transaction)=>Promise<T>,allocate=false,registrationToken?:unknown){
  const j=journalScope.getStore();
  if(j&&j.uid!==uid)throw new HttpsError('internal','JOURNAL_SCOPE_INVALID');
- return db.runTransaction(async tx=>{
+ return runViewTransaction(async tx=>{
   const account=await liveAccountFence(tx,uid,allocate&&registrationToken!==undefined);
   const fresh=liveMode()&&allocate&&registrationToken!==undefined&&!account?initialLiveAccount(uid,registrationToken,Date.now()):null;
   const receipt=j?stateRef(uid).collection('requestReceipts').doc(j.id):null;
@@ -328,7 +359,7 @@ function scopedTransaction<T>(uid:string,fn:(tx:Transaction)=>Promise<T>,allocat
 async function resolveJournal(request:CallableRequest<unknown>,close:boolean){
  const uid=guard(request.auth),data=object(request.data,['method','request']),j=journalRequest(data.method,data.request);
  const ref=stateRef(uid).collection('requestReceipts').doc(j.id);
- return db.runTransaction(async tx=>{
+ return runViewTransaction(async tx=>{
   await liveAccountFence(tx,uid);
   const existing=await tx.get(ref);let result=journalStatus(j,existing.data(),existing.exists);
   if(close&&result.status==='NOT_FOUND'){
@@ -630,6 +661,26 @@ export const getSectorTraffic=playerCall('getSectorTraffic',async request=>{
    const now=Date.now(),player=readPlayer(doc,now);
    if(!player.home)throw new HttpsError('failed-precondition','JOIN_WORLD_REQUIRED');
    return {realm:currentRealm(),cx:search.cx,cy:search.cy,playerRevision:player.revision,...await readTraffic(tx,player,search.cx,search.cy,now)};
+  });
+ }catch(e){return worldFailure(e);}
+});
+// One authoritative anonymous sighting read for up to three visible sectors.
+export const getViewportTraffic=playerCall('getViewportTraffic',async request=>{
+ const uid=guard(request.auth),data=object(request.data,['sectors']);
+ try{
+  const queries=viewportBatch(data.sectors);
+  return await scopedTransaction(uid,async tx=>{
+   const doc=await readPlayerDoc(tx,stateRef(uid));if(requiresSync(doc))throw new HttpsError('failed-precondition','SYNC_REQUIRED');
+   const now=Date.now(),player=readPlayer(doc,now);
+   if(!player.home)throw new HttpsError('failed-precondition','JOIN_WORLD_REQUIRED');
+   const realm=currentRealm();
+   const longPage=await tx.get(longTraffic(realm).orderBy(FieldPath.documentId()).startAfter(trafficAfter(now)).limit(TRAFFIC_RULES.candidates+1));
+   const longRows=longPage.docs.map(d=>({id:d.id,data:d.data()}));
+   const sectors=await Promise.all(queries.map(async q=>{
+    const page=await tx.get(trafficCells(realm,q.cx,q.cy).orderBy(FieldPath.documentId()).startAfter(trafficAfter(now)).limit(TRAFFIC_RULES.candidates+1));
+    return {cx:q.cx,cy:q.cy,...trafficView(page.docs.map(d=>({id:d.id,data:d.data()})),player,q.cx,q.cy,now,longRows)};
+   }));
+   return {realm,playerRevision:player.revision,sectors};
   });
  }catch(e){return worldFailure(e);}
 });
@@ -2298,7 +2349,7 @@ async function runCityDeadlineBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
  for(const {item,retry} of page){
   const original=item.data();result.examined++;
   try{
-   const code=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+   const code=await runViewTransaction(tx=>realmScope.run(realm,async()=>{
     const activeRef=deadlineRef(item.id),retryRef=cityDeadlineRetryRef(item.id),ref=retry?retryRef:activeRef;
     const doc=await tx.get(ref);if(!doc.exists)return 'skipped' as const;
     if(retry&&(await tx.get(activeRef)).exists){tx.delete(retryRef);return 'skipped' as const;}
@@ -2333,7 +2384,7 @@ async function runCityDeadlineBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH){
    result.failed++;const reason=e instanceof Error?e.message.slice(0,160):'UNKNOWN_ERROR';
    console.error('MARCH_DEADLINE_RETRY',item.id,reason);
    try{
-    const kind=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+    const kind=await runViewTransaction(tx=>realmScope.run(realm,async()=>{
      const a=deadlineRef(item.id),r=cityDeadlineRetryRef(item.id),ref=retry?r:a,doc=await tx.get(ref);
      if(!doc.exists||JSON.stringify(doc.data())!==JSON.stringify(original))return null;
      if(retry&&(await tx.get(a)).exists){tx.delete(r);return null;}
@@ -2367,7 +2418,7 @@ async function runRallyDeadlineBatch(realm:KingdomId,limit=RALLY_DEADLINE_BATCH)
   if(typeof original?.runAtMs==='number'&&original.runAtMs>now)break;
   result.examined++;
   try{
-   const code=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+   const code=await runViewTransaction(tx=>realmScope.run(realm,async()=>{
     const ref=rallyDeadlineRef(item.id),doc=await tx.get(ref);if(!doc.exists)return 'skipped' as const;
     const t=checkRallyDeadline(doc.data(),item.id,realm);
     if(t.runAtMs>now||t.dueAtMs>now)return 'skipped' as const;
@@ -2403,7 +2454,7 @@ async function runRallyDeadlineBatch(realm:KingdomId,limit=RALLY_DEADLINE_BATCH)
    console.error('RALLY_DEADLINE_RETRY',item.id,reason);
    // Defer only the same failed job. A new acceleration or settlement wins the race.
    try{
-    const kind=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+    const kind=await runViewTransaction(tx=>realmScope.run(realm,async()=>{
      const ref=rallyDeadlineRef(item.id),doc=await tx.get(ref);
      if(!doc.exists||JSON.stringify(doc.data())!==JSON.stringify(original))return null;
      let t;try{t=checkRallyDeadline(doc.data(),item.id,realm);}catch{
@@ -2432,7 +2483,7 @@ async function runSupportReturnBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH)
  for(const item of page.docs){
   const original=item.data();if(typeof original?.runAtMs==='number'&&original.runAtMs>now)break;result.examined++;
   try{
-   const code=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+   const code=await runViewTransaction(tx=>realmScope.run(realm,async()=>{
     const ref=supportReturnRef(item.id),doc=await tx.get(ref);if(!doc.exists)return 'skipped' as const;
     const task=checkSupportReturnTask(doc.data(),item.id,realm);
     if(task.runAtMs>now||task.dueAtMs>now)return 'skipped' as const;
@@ -2458,7 +2509,7 @@ async function runSupportReturnBatch(realm:KingdomId,limit=MARCH_DEADLINE_BATCH)
    result.failed++;const reason=e instanceof Error?e.message.slice(0,160):'UNKNOWN';
    console.error('SUPPORT_DEADLINE_RETRY',item.id,reason);
    try{
-    const kind=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+    const kind=await runViewTransaction(tx=>realmScope.run(realm,async()=>{
      const ref=supportReturnRef(item.id),doc=await tx.get(ref);
      if(!doc.exists||JSON.stringify(doc.data())!==JSON.stringify(original))return null;
      let t;try{t=checkSupportReturnTask(doc.data(),item.id,realm);}catch{
@@ -2555,7 +2606,7 @@ async function runWorldDeadlineBatch(realm:KingdomId,limit=WORLD_DEADLINE_BATCH)
  for(const item of page.docs){
   const original=item.data();if(typeof original?.runAtMs==='number'&&original.runAtMs>now)break;result.examined++;
   try{
-   const outcome=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+   const outcome=await runViewTransaction(tx=>realmScope.run(realm,async()=>{
     const doc=await tx.get(worldDeadlineRef(item.id));if(!doc.exists)return 'skipped' as const;
     const task=checkWorldDeadline(doc.data(),item.id,realm);if(task.runAtMs>now||task.dueAtMs>now)return 'skipped' as const;
     return processWorldDeadline(tx,task,now);
@@ -2564,7 +2615,7 @@ async function runWorldDeadlineBatch(realm:KingdomId,limit=WORLD_DEADLINE_BATCH)
    result.failed++;const reason=e instanceof Error?e.message.slice(0,160):'UNKNOWN';
    console.error('WORLD_DEADLINE_RETRY',item.id,reason);
    try{
-    const kind=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+    const kind=await runViewTransaction(tx=>realmScope.run(realm,async()=>{
      const ref=worldDeadlineRef(item.id),doc=await tx.get(ref);
      if(!doc.exists||JSON.stringify(doc.data())!==JSON.stringify(original))return null;
      let task:WorldDeadline;try{task=checkWorldDeadline(doc.data(),item.id,realm);}catch{
@@ -2586,7 +2637,7 @@ async function runVisibleRouteCleanup(realm:KingdomId,limit:number=TRAFFIC_RULES
   if(item.id>trafficAfter(now))break;
   result.visualExamined++;
   try{
-   const done=await db.runTransaction(async tx=>{
+   const done=await runViewTransaction(async tx=>{
     const ref=queue.doc(item.id),doc=await tx.get(ref);if(!doc.exists)return false;
     const r=readRoute(doc.data(),realm,item.id,true);
     if(!r){tx.delete(ref);return true;} // disposable malformed queue, never player state
@@ -2617,7 +2668,7 @@ async function runPersonalDeadlineBatch(realm:KingdomId,limit=PERSONAL_DEADLINE_
  for(const row of page.docs){
   const original=row.data();if(typeof original?.runAtMs==='number'&&original.runAtMs>now)break;counts.examined++;
   try{
-   const outcome=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+   const outcome=await runViewTransaction(tx=>realmScope.run(realm,async()=>{
     const ref=personalDeadlineRef(realm,row.id),doc=await tx.get(ref);if(!doc.exists)return {kind:'skipped' as const,jobs:0};
     const t=checkPersonalDeadline(doc.data(),row.id,realm);if(t.runAtMs>now)return {kind:'skipped' as const,jobs:0};
     const p=stateRef(t.uid),[raw,r,m]=await Promise.all([readPlayerDoc(tx,p),tx.get(realmRef()),tx.get(memberRef(t.uid))]);
@@ -2638,7 +2689,7 @@ async function runPersonalDeadlineBatch(realm:KingdomId,limit=PERSONAL_DEADLINE_
    counts.failed++;const reason=e instanceof Error?e.message.slice(0,160):'UNKNOWN';
    console.error('PERSONAL_DEADLINE_RETRY',row.id,reason);
    try{
-    const kind=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+    const kind=await runViewTransaction(tx=>realmScope.run(realm,async()=>{
      const ref=personalDeadlineRef(realm,row.id),doc=await tx.get(ref);if(!doc.exists||JSON.stringify(doc.data())!==JSON.stringify(original))return null;
      let task:PersonalDeadline;try{task=checkPersonalDeadline(doc.data(),row.id,realm);}catch{
       tx.set(realmRef().collection('personalDeadlineFailures').doc(row.id),{task:doc.data(),failedAtMs:now,reason});tx.delete(ref);return 'quarantined' as const;
@@ -2661,7 +2712,7 @@ async function backfillPersonalDeadlines(after:string|null=null,limit=PERSONAL_D
  for(const entry of page.docs){
   result.examined++;
   try{
-   const outcome=await db.runTransaction(async tx=>{
+   const outcome=await runViewTransaction(async tx=>{
     const raw=await readPlayerDoc(tx,stateRef(entry.id));
     if(requiresSync(raw))return 'unsupported' as const;
     const realm=residenceId(raw.data() as State);
@@ -2875,7 +2926,7 @@ async function runGovernanceDeadlineBatch(realm:KingdomId,limit=OCCASION_DEADLIN
  await assertWorkerRealm(realm);
  const now=Date.now(),result={palaceClosed:0,reignsStarted:0,reignsExpired:0,palaceFailed:0,examined:0,occasionsClosed:0,skipped:0,failed:0,deferred:0,quarantined:0};
  try{
-  const state=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+  const state=await runViewTransaction(tx=>realmScope.run(realm,async()=>{
    const [p,c]=await Promise.all([tx.get(palaceRef()),tx.get(royalCourtRef())]),prior=p.exists?p.data() as PalaceLedger:emptyPalace(),ledger=advancePalace(prior,now);
    const lifecycle=await planRoyalLifecycle(tx,prior,ledger,c,now);
    await archiveClosedPalace(tx,prior,ledger);
@@ -2888,7 +2939,7 @@ async function runGovernanceDeadlineBatch(realm:KingdomId,limit=OCCASION_DEADLIN
  for(const item of page.docs){
   const original=item.data();if(typeof original?.runAtMs==='number'&&original.runAtMs>now)break;result.examined++;
   try{
-   const outcome=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+   const outcome=await runViewTransaction(tx=>realmScope.run(realm,async()=>{
     const ref=occasionForecastRef(item.id),doc=await tx.get(ref);if(!doc.exists)return 'skipped' as const;
     const f=checkOccasionForecast(doc.data(),item.id,realm);if(now<f.runAtMs||now<f.window.endAtMs)return 'skipped' as const;
     const archive=occasionFinalRef(item.id),historyRef=occasionHistoryRef(),[prior,h]=await Promise.all([tx.get(archive),tx.get(historyRef)]);if(prior.exists)throw Error('OCCASION_FORECAST_INTEGRITY');
@@ -2899,7 +2950,7 @@ async function runGovernanceDeadlineBatch(realm:KingdomId,limit=OCCASION_DEADLIN
    result.failed++;const reason=e instanceof Error?e.message.slice(0,160):'UNKNOWN';
    console.error('OCCASION_FORECAST_RETRY',item.id,reason);
    try{
-    const category=await db.runTransaction(tx=>realmScope.run(realm,async()=>{
+    const category=await runViewTransaction(tx=>realmScope.run(realm,async()=>{
      const ref=occasionForecastRef(item.id),doc=await tx.get(ref);if(!doc.exists||JSON.stringify(doc.data())!==JSON.stringify(original))return null;
      let f:OccasionForecast;try{f=checkOccasionForecast(doc.data(),item.id,realm);}catch{
       tx.set(realmRef().collection('occasionForecastFailures').doc(item.id),{task:doc.data(),failedAtMs:now,reason});tx.delete(ref);return 'quarantined' as const;
@@ -2978,7 +3029,7 @@ function adminCompensationGuard(actor:string,role:'ISSUER'|'REVIEWER'|'AUDITOR',
 async function createCompensationDraft(actor:string,id:string,spec:unknown){
  adminCompensationGuard(actor,'ISSUER');
  const draft=newDraft(id,spec,actor,Date.now()),ref=compensationRef(id);
- return db.runTransaction(async tx=>{
+ return runViewTransaction(async tx=>{
   const prior=await tx.get(ref);
   if(prior.exists){const c=checkCampaign(prior.data(),id);if(c.createdBy!==actor||JSON.stringify(c.spec)!==JSON.stringify(draft.spec))throw Error('COMPENSATION_ID_REUSED');return {campaign:c,replayed:true};}
   if(draft.spec.scope==='PLAYER'){
@@ -2991,7 +3042,7 @@ async function createCompensationDraft(actor:string,id:string,spec:unknown){
 async function reviewCompensation(actor:string,id:string,kind:'APPROVE'|'REVOKE',expectedRevision:number){
  adminCompensationGuard(actor,'REVIEWER');
  if(!campaignId(id)||!['APPROVE','REVOKE'].includes(kind)||!Number.isSafeInteger(expectedRevision)||expectedRevision<0||expectedRevision>2)throw Error('COMPENSATION_INVALID_COMMAND');
- return db.runTransaction(async tx=>{
+ return runViewTransaction(async tx=>{
   const ref=compensationRef(id),index=compensationIndexRef(),[raw,idx]=await Promise.all([tx.get(ref),tx.get(index)]),now=Date.now();
   if(!raw.exists)throw Error('COMPENSATION_NOT_AVAILABLE');
   const prior=checkCampaign(raw.data(),id),active=checkActiveCampaigns(idx.data());
@@ -3008,12 +3059,12 @@ async function reviewCompensation(actor:string,id:string,kind:'APPROVE'|'REVOKE'
 }
 async function inspectCompensation(actor:string,id:string){
  adminCompensationGuard(actor,'AUDITOR');if(!campaignId(id))throw Error('COMPENSATION_INVALID_COMMAND');
- return db.runTransaction(async tx=>{const p=await tx.get(compensationRef(id));if(!p.exists)throw Error('COMPENSATION_NOT_AVAILABLE');const c=checkCampaign(p.data(),id);return {campaign:c,phase:campaignPhase(c,Date.now())};});
+ return runViewTransaction(async tx=>{const p=await tx.get(compensationRef(id));if(!p.exists)throw Error('COMPENSATION_NOT_AVAILABLE');const c=checkCampaign(p.data(),id);return {campaign:c,phase:campaignPhase(c,Date.now())};});
 }
 async function compensationAuditPage(actor:string,id:string,after:string|null=null,limit=40){
  adminCompensationGuard(actor,'AUDITOR');
  if(!campaignId(id)||after!==null&&!/^[a-f0-9]{64}$/.test(after)||!Number.isSafeInteger(limit)||limit<1||limit>40)throw Error('COMPENSATION_INVALID_COMMAND');
- return db.runTransaction(async tx=>{
+ return runViewTransaction(async tx=>{
   const p=await tx.get(compensationRef(id));if(!p.exists)throw Error('COMPENSATION_NOT_AVAILABLE');
   const c=checkCampaign(p.data(),id);let q=compensationRef(id).collection('redemptions').orderBy(FieldPath.documentId()).limit(limit);
   if(after!==null)q=q.startAfter(after);
@@ -3028,7 +3079,7 @@ async function compensationAuditPage(actor:string,id:string,after:string|null=nu
 export const internalCompensationAdmin={createCompensationDraft,reviewCompensation,inspectCompensation,compensationAuditPage};
 async function pruneCompensations(){
  workerGuard();
- return db.runTransaction(async tx=>{
+ return runViewTransaction(async tx=>{
   const ref=compensationIndexRef(),doc=await tx.get(ref),now=Date.now(),index=checkActiveCampaigns(doc.data());
   const expired=index.ids.filter(x=>x.endsAtMs<=now);
   const records=await Promise.all(expired.map(x=>tx.get(compensationRef(x.id))));
@@ -3131,7 +3182,7 @@ function schedulerRef(){return db.collection(realmCollection()).doc('demo-operat
 async function maintenanceTick(maxLanes:number,batch:number,exclude:ReadonlySet<string>=new Set(),fence?:SchedulerFence,lanes:readonly Lane[]=LANES){
  if(!Number.isSafeInteger(maxLanes)||maxLanes<1||maxLanes>MAX_LANES_PER_TICK||!Number.isSafeInteger(batch)||batch<1||batch>MAX_MAINTENANCE_BATCH)throw Error('MAINTENANCE_INVALID_LIMIT');
  const token=randomUUID();
- const selected=await db.runTransaction(async tx=>{
+ const selected=await runViewTransaction(async tx=>{
   const state=fence?readScheduler((await tx.get(schedulerRef())).data()):null;
   const docs=await Promise.all(lanes.map(l=>tx.get(laneRef(l)))),now=Date.now();
   if(fence&&(!schedulerProject(process.env)||!ownsScheduler(state,fence.slot,fence.epoch,fence.token,now)))throw Error('STAGE_SCHEDULER_LEASE_LOST');
@@ -3147,7 +3198,7 @@ async function maintenanceTick(maxLanes:number,batch:number,exclude:ReadonlySet<
   let counts:Record<string,number>|null=null;
   try{counts=await runLane(lane,batch);}catch(e){console.error('MAINTENANCE_LANE_WORKER_FAILED',lane.id,e instanceof Error?e.message.slice(0,160):'UNKNOWN');}
   try{
-   const updated=await db.runTransaction(async tx=>{
+   const updated=await runViewTransaction(async tx=>{
     const ref=laneRef(lane),d=await tx.get(ref),prior=readLane(lane,d.data()),next=finishLane(lane,prior,state.epoch,token,Date.now(),counts,batch);
     if(next)tx.set(ref,next);return next;
    });
@@ -3177,7 +3228,7 @@ async function runStageScheduled(event:{jobName?:unknown;scheduleTime?:unknown})
  const project=schedulerProject(process.env);if(!project)throw Error('STAGE_SCHEDULER_DISABLED');
  const token=randomUUID(),slot=eventSlot(project,event,Date.now()),ref=schedulerRef();
  const lanes=lanesFor(await activeMaintenanceRealms());
- const claimed=await db.runTransaction(async tx=>{
+ const claimed=await runViewTransaction(async tx=>{
   const now=Date.now(),prior=readScheduler((await tx.get(ref)).data()),next=claimScheduler(prior,slot,token,now);
   if(next)tx.set(ref,next);return next;
  });
@@ -3212,7 +3263,7 @@ async function runStageScheduled(event:{jobName?:unknown;scheduleTime?:unknown})
   }
   summary.invalid=invalid.size;
   const safe=checkSummary(summary);
-  const committed=await db.runTransaction(async tx=>{
+  const committed=await runViewTransaction(async tx=>{
    const prior=readScheduler((await tx.get(ref)).data()),next=finishScheduler(prior,slot,claimed.epoch,token,Date.now(),safe);
    if(next)tx.set(ref,next);return !!next;
   });
@@ -3250,7 +3301,7 @@ function contentIdentity(realm:unknown,id:unknown):asserts realm is KingdomId{
 }
 async function draftCalendar(actor:string,realm:KingdomId,id:string,expected:number,requested:unknown){
  calendarAdminGuard(actor,'ISSUER');contentIdentity(realm,id);
- return db.runTransaction(tx=>realmScope.run(realm,async()=>{
+ return runViewTransaction(tx=>realmScope.run(realm,async()=>{
   const ref=calendarDraftRef(realm,id),[old,active,court]=await Promise.all([tx.get(ref),tx.get(calendarRefFor(realm)),tx.get(royalCourtRef())]);
   if(old.exists){
    const draft=readCalendarDraft(old.data(),id,realm);
@@ -3263,7 +3314,7 @@ async function draftCalendar(actor:string,realm:KingdomId,id:string,expected:num
 }
 async function approveCalendar(actor:string,realm:KingdomId,id:string){
  calendarAdminGuard(actor,'REVIEWER');contentIdentity(realm,id);
- return db.runTransaction(tx=>realmScope.run(realm,async()=>{
+ return runViewTransaction(tx=>realmScope.run(realm,async()=>{
   const target=calendarRefFor(realm),pub=calendarPublicationRef(realm,id),[raw,prior,old,court]=await Promise.all([tx.get(calendarDraftRef(realm,id)),tx.get(pub),tx.get(target),tx.get(royalCourtRef())]);
   if(!raw.exists)throw Error('CONTENT_DRAFT_NOT_FOUND');
   const draft=readCalendarDraft(raw.data(),id,realm);if(draft.issuer===actor)throw Error('CONTENT_SEPARATION_REQUIRED');
@@ -3274,7 +3325,7 @@ async function approveCalendar(actor:string,realm:KingdomId,id:string){
 }
 async function inspectCalendar(actor:string,realm:KingdomId,id:string){
  calendarAdminGuard(actor,'AUDITOR');contentIdentity(realm,id);
- return db.runTransaction(async tx=>{
+ return runViewTransaction(async tx=>{
   const [raw,prior,active]=await Promise.all([tx.get(calendarDraftRef(realm,id)),tx.get(calendarPublicationRef(realm,id)),tx.get(calendarRefFor(realm))]);
   if(!raw.exists)throw Error('CONTENT_DRAFT_NOT_FOUND');
   return {draft:readCalendarDraft(raw.data(),id,realm),publication:prior.exists?readPublication(prior.data(),id,realm):null,activeRevision:active.exists?checkCalendar(active.data()).revision:0};
