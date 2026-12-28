@@ -15,9 +15,9 @@ namespace LordsOfTheValley.Auth
             if(!asset)throw new InvalidOperationException("CONFIG_REQUIRED");
             var c=JsonUtility.FromJson<RuntimeConfig>(asset.text);
             if(c==null||c.projectId!="break-the-thrones"||c.applicationId!="com.zeekoltd.breakthethrones"
-                ||string.IsNullOrWhiteSpace(c.apiKey)||!Uri.TryCreate(c.callableUrl,UriKind.Absolute,out var a)
-                ||a.Scheme!="https"||!a.Host.EndsWith("-break-the-thrones.cloudfunctions.net",StringComparison.Ordinal)
-                ||!Uri.TryCreate(c.roomUrl,UriKind.Absolute,out var b)||b.Scheme!="wss"||!b.Host.EndsWith(".run.app",StringComparison.Ordinal))
+                ||string.IsNullOrWhiteSpace(c.apiKey)||c.androidCertSha1!="0F8FBCCA5EF37EAFA6729E2AFA9B88A6015CB364"
+                ||c.callableUrl!="https://europe-west1-break-the-thrones.cloudfunctions.net/lotvEnterVillage"
+                ||c.roomUrl!="wss://lotv-room-v1-695103021887.europe-west1.run.app/v1/room")
                 throw new InvalidOperationException("CONFIG_INVALID");
             return c;
         }
@@ -89,7 +89,17 @@ namespace LordsOfTheValley.Auth
             refreshToken=SecureSession.Load();
             if(string.IsNullOrEmpty(refreshToken))return false;
             try{await RefreshToken();await Lookup();return true;}
-            catch{SignOut();return false;}
+            catch(Exception e) when(SessionInvalid(e)){SignOut();return false;}
+        }
+        // A temporary transport/server failure must not erase the encrypted session.
+        public static bool SessionInvalid(Exception error)
+        {
+            switch(error?.Message){
+                case "USER_DISABLED":case "USER_NOT_FOUND":case "ACCOUNT_INVALID":
+                case "INVALID_REFRESH_TOKEN":case "TOKEN_EXPIRED":case "INVALID_GRANT":
+                case "INVALID_ID_TOKEN":case "LOGIN_REQUIRED":return true;
+                default:return false;
+            }
         }
         public async Task<string> GetIdToken(bool forceRefresh=false)
         {

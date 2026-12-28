@@ -12,16 +12,17 @@ namespace LordsOfTheValley.Input
         private int movementId = -1, orbitId = -1, zoomId = -1;
         private Vector2 stickOrigin;
         private float pinchDistance;
-        private bool sprint, blocked;
+        private bool sprint, blocked, movementBlocked;
 
         public Vector2 Move { get; private set; }
         public Vector2 StickOrigin=>stickOrigin;
         public bool HasMovementTouch=>movementId>=0;
         public Vector2 LookDelta { get; private set; }
         public float ZoomDelta { get; private set; }
-        public bool Sprint => sprint && !blocked;
+        public bool Sprint => sprint && !blocked && !movementBlocked;
 
-        public void SetSprint(bool active) => sprint = active;
+        public void SetSprint(bool active) => sprint = active && !movementBlocked;
+        public void SetMovementBlocked(bool value) { movementBlocked=value; if(value){movementId=-1;Move=Vector2.zero;sprint=false;} }
         public void SetBlocked(bool value) { blocked = value; if (value) ResetInput(); }
         public void ResetInput()
         {
@@ -47,7 +48,7 @@ namespace LordsOfTheValley.Input
                 int id = touch.fingerId;
                 if (touch.phase == TouchPhase.Began && area.Contains(touch.position) && !(EventSystem.current&&EventSystem.current.IsPointerOverGameObject(id)))
                 {
-                    if (touch.position.x < area.xMin + area.width*.43f && movementId<0)
+                    if (touch.position.x < area.xMin + area.width*.43f && movementId<0 && !movementBlocked)
                     {
                         movementId=id; stickOrigin=touch.position;
                     }

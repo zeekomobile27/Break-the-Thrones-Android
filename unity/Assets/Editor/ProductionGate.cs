@@ -17,7 +17,7 @@ namespace LordsOfTheValley.Editor
         {
             if(report.summary.platform!=BuildTarget.Android)return;
             if(!File.Exists(VillageSceneAuthoring.ScenePath)||!PlayerSettings.Android.useCustomKeystore
-              ||!File.Exists(PlayerSettings.Android.keystoreName)||PlayerSettings.applicationIdentifier!=ProjectIdentity.AndroidApplicationId
+              ||!File.Exists(PlayerSettings.Android.keystoreName)||PlayerSettings.GetApplicationIdentifier(NamedBuildTarget.Android)!=ProjectIdentity.AndroidApplicationId
               ||PlayerSettings.Android.bundleVersionCode<=117||EditorUserBuildSettings.development)
                 throw new BuildFailedException("001 requires generated actual village, production signing, unchanged ID and newer code.");
             try{RuntimeConfig.Load();}catch(Exception e){throw new BuildFailedException("Real Firebase/room client configuration required: "+e.Message);}

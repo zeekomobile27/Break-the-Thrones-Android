@@ -14,7 +14,7 @@ namespace LordsOfTheValley.Editor
         public const string VisibleVersion="1.1";
 
         [InitializeOnLoadMethod]
-        private static void EnforceNewIdentity()
+        internal static void EnforceNewIdentity()
         {
             PlayerSettings.companyName="ZEEKO ORG APPS LTD";
             PlayerSettings.productName=ProductName;

@@ -83,7 +83,7 @@ namespace LordsOfTheValley.UI
         {
             mode=next;lockUi=false;if(screen)Destroy(screen.gameObject);if(overlay)Destroy(overlay.gameObject);
             overlay=null;screen=Rect(safe,"View "+next,Vector2.zero,Vector2.one,Vector2.zero,Vector2.zero);
-            notice=status=online=interaction=null;interactButton=null;stick=knob=null;touch.SetBlocked(next!="world");
+            notice=status=online=interaction=null;interactButton=null;stick=knob=null;touch.SetBlocked(next!="world");touch.SetMovementBlocked(next!="world");
         }
         private void ToggleLanguage()
         {
@@ -94,6 +94,20 @@ namespace LordsOfTheValley.UI
         {
             Reset("loading");var p=CenterPanel("Connection",440,130);
             Label(p,"Title",L(ar,en),24,14,19,412,92,Ink);
+        }
+        // A real disconnect is visible; no fake player state is granted.
+        // Keep the 3D camera available after a prior successful admission.
+        public void Reconnecting(bool hasAvatar,bool restoringAccount,bool attempting)
+        {
+            Reset("reconnect");
+            var p=Rect(screen,"Reconnect panel",new Vector2(.5f,1),new Vector2(.5f,1),new Vector2(-230,-200),new Vector2(230,-16));
+            p.gameObject.AddComponent<Image>().color=Panel;
+            Label(p,"Status",attempting?L("جارٍ الاتصال بالوادي","Connecting to the valley"):L("الاتصال غير متاح","Connection unavailable"),24,16,12,428,40,Ink);
+            Label(p,"Authority",hasAvatar?L("الحركة محفوظة حتى يعود الاتصال","Movement paused until connection returns"):L("لم يتم فقدان حسابك بسبب الشبكة","Your account is not lost due to a network error"),17,16,58,428,44,Muted);
+            var retry=Button(p,"Retry",L("إعادة الاتصال","Retry connection"),20,116,204,48,restoringAccount?(Action)game.RetryAccount:game.RetryConnection,true);
+            retry.interactable=!attempting;
+            Button(p,"Sign out",L("تسجيل خروج","Sign out"),236,116,204,48,game.SignOut).interactable=!attempting;
+            touch.SetMovementBlocked(true);touch.SetBlocked(!hasAvatar);
         }
         public void Login(string reason=null)
         {

@@ -27,7 +27,8 @@ namespace LordsOfTheValley.Avatar
         public void Bind(IVillageMovementChannel authenticatedRoom)
         {
             channel=authenticatedRoom;sequence=lastAck=0;
-            horizontal=Vector3.zero;vertical=0;
+            horizontal=Vector3.zero;vertical=0;sendAt=0;
+            if(animator)animator.SetFloat(MovingSpeed,0);
         }
         private void Awake()=>controller=GetComponent<CharacterController>();
         private void OnDisable(){channel=null;horizontal=Vector3.zero;}

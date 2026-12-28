@@ -29,51 +29,58 @@ jobs:
         working-directory: backend
       - run: sha256sum --check audit/asset-sha256.txt
       - run: python3 tools/check-world-assets.py
-  preflight:
-    needs: validate
+  live-room:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
-    env:
-      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-      UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-      LOTV_RUNTIME_CONFIG_JSON: ${{ secrets.LOTV_RUNTIME_CONFIG_JSON }}
-      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      EXPECTED_CERT_SHA256: ${{ vars.BTT_PRODUCTION_CERT_SHA256 || '9cba40b9fa7ab64e8390bf911e778f21276b1a9f5e0d4ac00155d760fe190d89' }}
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
-      - name: Check license, protected config and unchanged signing certificate
-        run: python3 tools/check-build-readiness.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Verify actual room authentication over production WebSocket
         working-directory: backend
         run: npm ci --ignore-scripts && node live-route-check.mjs
+      - name: Diagnose HTTP health route separately (not an authentication bypass)
+        if: always()
+        run: |
+          code=$(curl -sS --connect-timeout 10 --max-time 20 -o /dev/null -w '%{http_code}' https://lotv-room-v1-695103021887.europe-west1.run.app/healthz) || true
+          echo "HTTP health diagnostic: ${code:-unreachable}"
+  preflight:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check license, protected config and unchanged signing certificate
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+          LOTV_RUNTIME_CONFIG_JSON: ${{ secrets.LOTV_RUNTIME_CONFIG_JSON }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          EXPECTED_CERT_SHA256: ${{ vars.BTT_PRODUCTION_CERT_SHA256 || '9cba40b9fa7ab64e8390bf911e778f21276b1a9f5e0d4ac00155d760fe190d89' }}
+        run: python3 tools/check-build-readiness.py
   signed:
-    needs: [validate, preflight]
+    needs: [validate, preflight, live-room]
     runs-on: ubuntu-latest
     timeout-minutes: 65
     env:
-      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-      UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-      LOTV_RUNTIME_CONFIG_JSON: ${{ secrets.LOTV_RUNTIME_CONFIG_JSON }}
-      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
       LOTV_VERSION_CODE: ${{ inputs.version_code || '133' }}
       LOTV_APK_PATH: Builds/Lords-of-the-Valley-001.apk
       EXPECTED_CERT_SHA256: ${{ vars.BTT_PRODUCTION_CERT_SHA256 || '9cba40b9fa7ab64e8390bf911e778f21276b1a9f5e0d4ac00155d760fe190d89' }}
     steps:
       - uses: actions/checkout@v4
       - name: Verify build identity and supplied configuration
+        env:
+          LOTV_RUNTIME_CONFIG_JSON: ${{ secrets.LOTV_RUNTIME_CONFIG_JSON }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
@@ -114,6 +121,11 @@ jobs:
         working-directory: backend
         run: npm ci --ignore-scripts && node live-route-check.mjs
       - name: Build true Unity Android scene, IL2CPP and company signature
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
         uses: game-ci/unity-builder@v4
         with:
           unityVersion: 6000.3.31f1

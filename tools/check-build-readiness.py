@@ -6,10 +6,10 @@ def report(name,ok):
     print(f"{name}: {'ready' if ok else 'MISSING / INVALID'}")
     if not ok:problems.append(name)
 # A license must actually exist and be validated by the real editor. No bypass.
-personal=bool(env.get("UNITY_LICENSE"))
+personal=all(env.get(k) for k in ("UNITY_LICENSE","UNITY_EMAIL","UNITY_PASSWORD"))
 professional=all(env.get(k) for k in ("UNITY_SERIAL","UNITY_EMAIL","UNITY_PASSWORD"))
-report("Unity license input (license file or professional serial+account)",personal or professional)
-report("Unity account reactivation inputs present",bool(env.get("UNITY_EMAIL") and env.get("UNITY_PASSWORD")) or personal)
+report("Unity license input (Personal license file+account or professional serial+account)",personal or professional)
+report("Unity account reactivation inputs present",bool(env.get("UNITY_EMAIL") and env.get("UNITY_PASSWORD")))
 config=env.get("LOTV_RUNTIME_CONFIG_JSON")
 try:
     c=json.loads(config or "{}")

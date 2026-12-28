@@ -58,7 +58,7 @@
     "oldRulesOrGameplayDataModified": false
   },
   "apk": "not_built",
-  "note": "Live production room gameplay transport and allocation passed. HTTP health 404 persists but official deterministic WSS route passes authenticated gameplay and unauthenticated rejection. Signing inputs match; APK blocked on Unity license and protected runtime config. No old game data touched.",
+  "note": "Live allocation, concurrent final seat, re-admission, movement, doors, village isolation and session replacement passed. HTTP health 404 persists; deterministic WSS authenticated route works. Existing signer matched and protected runtime config installed. Unity Editor installed; actual license activation and APK build pending.",
   "liveQA": {
     "authAccountsCreated": 5,
     "accountVerification": "administratively verified synthetic email/password accounts, not real email delivery",
@@ -68,15 +68,24 @@
     "simultaneousAuthenticatedMovement": "passed",
     "villageIsolation": "passed",
     "invalidTokenRejection": "passed",
-    "cleanup": "verified synthetic users and their new LOTV documents removed with updateTime preconditions; no old records altered"
+    "cleanup": "verified synthetic users and their new LOTV documents removed with updateTime preconditions; no old records altered",
+    "concurrentLastSeat": "passed_real_callable_two_simultaneous_accounts_competing_for_last_seat",
+    "concurrentIdempotentAdmission": "passed_same_seat_twice",
+    "ownerOnlyDoor": "passed_owner_accepted_other_account_denied",
+    "liveDoorStateAndPassage": "passed_second_authenticated_account_saw_door_open_and_player_cross",
+    "sessionReplacement": "passed_old_socket_closed_1008_new_socket_restored_seat",
+    "concurrencyRunCleanup": "passed_all_five_new_synthetic_auth_accounts_and_owned_lotv_documents_removed"
   },
   "androidBuild": {
-    "workflowRun": 52376999848,
+    "workflowRun": 52378211564,
     "validation": "passed",
     "existingCompanySigningSecrets": "present",
     "existingCompanyCertificate": "matched registered SHA256",
     "unityLicense": "missing",
-    "protectedRuntimeConfig": "missing",
-    "signedAPK": "not_built"
+    "protectedRuntimeConfig": "set_and_verified_present_in_GitHub_Actions_secrets",
+    "signedAPK": "not_built",
+    "unityEditor": "6000.3.31f1 installed locally via official Unity CLI; activation pending",
+    "minSdk": 25,
+    "targetSdk": 36
   }
 }

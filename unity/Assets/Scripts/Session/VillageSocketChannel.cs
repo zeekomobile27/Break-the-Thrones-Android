@@ -49,7 +49,7 @@ namespace LordsOfTheValley.Session
                 throw new InvalidOperationException("Secure authenticated village connection required.");
             var channel=new VillageSocketChannel(membership,sceneGroundY);
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(external,channel.cancel.Token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(12));
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
             try
             {
                 await channel.socket.ConnectAsync(endpoint,timeout.Token);

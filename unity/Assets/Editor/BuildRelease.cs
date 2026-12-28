@@ -23,11 +23,11 @@ namespace LordsOfTheValley.Editor
             string keystore=Path.GetFullPath(secrets.keystore);
             if(!File.Exists(keystore))throw new FileNotFoundException("Company keystore unavailable.");
             try{
-                AssetDatabase.Refresh();VillageSceneAuthoring.Assemble();
+                ProjectIdentity.EnforceNewIdentity();AssetDatabase.Refresh();VillageSceneAuthoring.Assemble();
                 PlayerSettings.Android.bundleVersionCode=secrets.versionCode;PlayerSettings.Android.useCustomKeystore=true;
                 PlayerSettings.Android.keystoreName=keystore;PlayerSettings.Android.keystorePass=secrets.password;
                 PlayerSettings.Android.keyaliasName=secrets.alias;PlayerSettings.Android.keyaliasPass=secrets.aliasPassword;
-                PlayerSettings.Android.minSdkVersion=AndroidSdkVersions.AndroidApiLevel24;PlayerSettings.Android.targetSdkVersion=AndroidSdkVersions.AndroidApiLevelAuto;
+                PlayerSettings.Android.minSdkVersion=AndroidSdkVersions.AndroidApiLevel25;PlayerSettings.Android.targetSdkVersion=AndroidSdkVersions.AndroidApiLevel36;
                 PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android,ProjectIdentity.AndroidApplicationId);
                 PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android,ScriptingImplementation.IL2CPP);
                 PlayerSettings.Android.targetArchitectures=AndroidArchitecture.ARM64;
