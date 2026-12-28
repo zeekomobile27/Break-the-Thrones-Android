@@ -8,7 +8,7 @@ import java.util.UUID
 
 /** Original Release only. Server snapshots are held in memory; only the exact pending
  * request (no game snapshot, token or credentials) is persisted per verified account. */
-class LiveStrategyGateway(private val transport: ConnectedCallableTransport, context: Context) : StrategyGateway {
+class LiveStrategyGateway internal constructor(private val transport: ConnectedCallableTransport, context: Context, private val displayScope: LiveGameMemory.Scope? = null) : StrategyGateway {
     init { check(BuildConfig.BTT_LIVE_SERVER && transport.environment == "LIVE" && transport.project == "break-the-thrones") }
     private val journal = LiveOperationJournal(context, transport.journalSlot())
     private val journalOwner = Any()
@@ -40,6 +40,7 @@ class LiveStrategyGateway(private val transport: ConnectedCallableTransport, con
                 }
             }
             opened = true
+            displayScope?.let { LiveGameMemory.pending(it, queued != null) }
             return transport.uid
         } catch (e: Exception) {
             journal.release(journalOwner)
@@ -51,6 +52,7 @@ class LiveStrategyGateway(private val transport: ConnectedCallableTransport, con
         val record = JSONObject().put("version", 2).put("uid", transport.uid).put("project", transport.project)
         journal.write(record.put("pending", next?.let { JSONObject().put("name", it.name).put("data", it.data) } ?: JSONObject.NULL))
         queued = next
+        displayScope?.let { LiveGameMemory.pending(it, next != null) }
     }
     private fun enqueue(name: String, request: JSONObject): JSONObject {
         check(!hasPending()) { "Resolve pending operation first" }
@@ -147,20 +149,24 @@ class LiveStrategyGateway(private val transport: ConnectedCallableTransport, con
         check(!hasPending())
         return call("previewGameAction", JSONObject().put("action", JSONObject(action.toString())).put("expectedRevision", requireNotNull(current).revision))
     }
+    @Synchronized override fun executeAtRevision(action:JSONObject,expectedRevision:Long):JSONObject {
+        if(current?.revision!=expectedRevision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+        return execute(action)
+    }
     @Synchronized override fun execute(action: JSONObject): JSONObject = enqueue("gameAction", Pending(UUID.randomUUID().toString(), requireNotNull(current).revision, action.toString()).request())
     @Synchronized override fun hasPending(): Boolean = queued != null
     @Synchronized override fun pendingStatus(): JSONObject {
         val q = requireNotNull(queued)
         check(JSONObject(q.data).has("requestId")) { "LIVE_JOURNAL_INVALID" }
         val receipt = journalStatus(q, close = false)
-        if (receipt.getString("status") == "CLOSED") { persist(null); current = null }
+        if (receipt.getString("status") == "CLOSED") { persist(null); current = null; displayScope?.let { LiveGameMemory.invalidateSnapshot(it) } }
         return receipt
     }
     @Synchronized override fun closePending(): JSONObject {
         val q = requireNotNull(queued)
         check(JSONObject(q.data).has("requestId")) { "LIVE_JOURNAL_INVALID" }
         val receipt = journalStatus(q, close = true)
-        if (receipt.getString("status") == "CLOSED") { persist(null); current = null }
+        if (receipt.getString("status") == "CLOSED") { persist(null); current = null; displayScope?.let { LiveGameMemory.invalidateSnapshot(it) } }
         return receipt
     }
     private fun validateReceipt(q: Queued, receipt: JSONObject): String {
@@ -187,7 +193,7 @@ class LiveStrategyGateway(private val transport: ConnectedCallableTransport, con
     private fun checkPendingReceipt(q: Queued): JSONObject? = when (journalStatus(q, close = false).getString("status")) {
         "ACCEPTED" -> recoverAccepted()
         "NOT_FOUND" -> null // an earlier attempt could still be in flight; retry exactly
-        "CLOSED" -> { persist(null); current = null; throw StrategyApiError("FAILED_PRECONDITION", "JOURNAL_CLOSED") }
+        "CLOSED" -> { persist(null); current = null; displayScope?.let { LiveGameMemory.invalidateSnapshot(it) }; throw StrategyApiError("FAILED_PRECONDITION", "JOURNAL_CLOSED") }
         "CONFLICT" -> throw StrategyApiError("FAILED_PRECONDITION", "JOURNAL_ID_REUSED")
         else -> throw StrategyApiError("UNAVAILABLE", "JOURNAL_RECEIPT_INCONSISTENT")
     }
@@ -216,7 +222,7 @@ class LiveStrategyGateway(private val transport: ConnectedCallableTransport, con
                 // Only an atomic fence proves the operation cannot still commit.
                 when (journalStatus(q, close = true).getString("status")) {
                     "ACCEPTED" -> return recoverAccepted()
-                    "CLOSED" -> { persist(null); current = null }
+                    "CLOSED" -> { persist(null); current = null; displayScope?.let { LiveGameMemory.invalidateSnapshot(it) } }
                     "CONFLICT" -> throw StrategyApiError("FAILED_PRECONDITION", "JOURNAL_ID_REUSED")
                     else -> throw StrategyApiError("UNAVAILABLE", "JOURNAL_RECEIPT_INCONSISTENT")
                 }
@@ -236,6 +242,7 @@ class LiveStrategyGateway(private val transport: ConnectedCallableTransport, con
         val rev = state.getLong("revision")
         check(rev >= (current?.revision ?: 0L)) { "Stale state" }
         current = StrategySnapshot(JSONObject(state.toString()), result.getLong("serverTimeMs"), SystemClock.elapsedRealtime(), JSONObject(result.getJSONObject("derived").toString()))
+        displayScope?.let { scope -> LiveGameMemory.publish(scope, requireNotNull(snapshot())) ; LiveGameMemory.pending(scope, queued != null) }
     }
     private fun call(name: String, data: JSONObject): JSONObject {
         check(opened && !closed) { "ENGINE_CLOSED" }
