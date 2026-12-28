@@ -10,6 +10,7 @@ import java.io.IOException
 typealias ChamberStrategyGateway = EmulatorStrategyGateway
 
 object PreviewCityGatewayFactory {
+    fun endLiveSession() = Unit
     val practiceSlots get() = LocalCouncilTransport.slots
     fun create(context: Context, route: PreviewCityRoute?): StrategyGateway =
         if (route == null) { check(BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW); OfflineStrategyClient(context) } else SharedCityGateway(context.applicationContext, route)
