@@ -62,6 +62,10 @@ def api(method, path, payload=None, expected=(200,)):
     except (OSError, urllib.error.URLError):
         raise Refuse("Unity API connection failed. If starting a build, inspect Unity Build history before retrying.")
 
+def exact_version(value):
+    # Unity REST v2 documents dot versions and underscore-separated version IDs.
+    return isinstance(value, str) and value.replace("_", ".") == VERSION
+
 def env(name, pattern):
     val = os.environ.get(name, "")
     need(re.fullmatch(pattern, val), "Missing or invalid repository variable " + name)
@@ -97,8 +101,14 @@ def verify_target():
     # Fallback is only evaluated for auto-detected Editor versions in Build Automation.
     # A manually pinned exact version is authoritative even if the disabled fallback
     # checkbox retains its previous default. Verify the resulting build version too.
-    need(s.get("unityVersion") == VERSION and s.get("autoDetectUnityVersion") is not True,
-         "Target must manually pin the exact project Editor version (no auto-detection).")
+    selected_version = s.get("unityVersion")
+    auto_detect = s.get("autoDetectUnityVersion")
+    fallback = s.get("fallbackPatchVersion")
+    # Diagnostics expose only version-shaped strings and boolean flags, never raw settings.
+    safe_version = selected_version if isinstance(selected_version, str) and re.fullmatch(r"[0-9a-zA-Z._-]{1,48}", selected_version) else "<not a version string>"
+    print(f"Unity target version ID: {safe_version}; auto-detect: {auto_detect is True}; fallback: {fallback is True}")
+    need(exact_version(selected_version) and auto_detect is not True and fallback is not True,
+         "Target must manually pin the exact project Editor version (no auto-detection or fallback).")
     need(pathlib.Path("unity/ProjectSettings/ProjectVersion.txt").read_text().splitlines()[0].strip() == "m_EditorVersion: " + VERSION,
          "Project Editor version mismatch.")
     need((s.get("platform") or {}).get("bundleId") == PACKAGE, "Android application ID mismatch.")
@@ -211,7 +221,7 @@ def main():
         need(b.get("buildtargetid") == TARGET and b.get("build") == number, "Unity build identity mismatch.")
         if status in ("success", "succeeded"):
             need(b.get("scmCommitId") == commit, "Unity built a different commit; refusing signature.")
-            need(b.get("unityVersion") == VERSION, "Unity built a different Editor version; refusing signature.")
+            need(exact_version(b.get("unityVersion")), "Unity built a different Editor version; refusing signature.")
             fetch_artifact(target, number, pathlib.Path(os.environ["RUNNER_TEMP"]) / "lotv-uba")
             return
         if status in ("failure", "failed", "canceled", "cancelled", "error", "aborted"):
