@@ -26,7 +26,7 @@ def sdk37(template_file):
         props = next(n for n in names if n == "gradle.properties")
         for item in archive.infolist():
             data = archive.read(item)
-            if item.filename in (config, wrapper, props, "build.gradle", "dataLib/build.gradle"):
+            if item.filename in (config, wrapper, props, "build.gradle", "dataLib/build.gradle", "fusedDepsLib/build.gradle"):
                 text = data.decode("utf-8")
                 if item.filename == config:
                     for pattern, replacement in (
@@ -43,6 +43,10 @@ def sdk37(template_file):
                     # The original SHA256 pin would apply to a different distribution.
                     text = re.sub(r"(?m)^distributionSha256Sum=.*\n?", "", text)
                     text += "\ndistributionSha256Sum=b266d5ff6b90eada6dc3b20cb090e3731302e553a27c5d3e4df1f0d76beaff06\n"
+                elif item.filename == "fusedDepsLib/build.gradle":
+                    # AGP 9.1 replaces the legacy integer property with MinSdkSpec.
+                    text, count = re.subn(r"(?m)^([ \t]*)minSdk\s*=\s*versions\.minSdk\s*$", r"\g<1>minSdk { version = release(versions.minSdk) }", text)
+                    if count != 1: raise SystemExit("Unexpected fused-library minimum SDK declaration")
                 elif item.filename in ("build.gradle", "dataLib/build.gradle"):
                     text = re.sub(r"(?m)^    kotlinOptions \{\n        jvmTarget = versions.javaVersion\n    \}\n", "", text)
                     text += "\n// Kotlin 2.4 compiler DSL (Java 17; same as original template)\nkotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }\n"
