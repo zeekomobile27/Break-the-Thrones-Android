@@ -87,3 +87,22 @@ test('cloud idle authority is reacquired on demand before a socket upgrade',asyn
  const res=await fetch('http://127.0.0.1:'+server.http.address().port+'/healthz');
  assert.equal(res.status,200);assert.equal(acquisitions,2);
 });
+
+test('public root liveness is minimal and cannot access room data or acquire authority',async t=>{
+ let acquisitions=0,authCalls=0;
+ const server=createSocketServer({layout:compileLayout(fixture),
+   authority:()=>false,ensureAuthority:async()=>{acquisitions++;return false;},
+   authenticate:async()=>{authCalls++;throw Error('denied');}});
+ server.http.listen(0,'127.0.0.1');await once(server.http,'listening');
+ t.after(()=>server.shutdown());
+ const base='http://127.0.0.1:'+server.http.address().port;
+ const root=await fetch(base+'/');
+ assert.equal(root.status,200);
+ assert.equal(await root.text(),'Lords of the Valley room service');
+ assert.equal(root.headers.get('cache-control'),'no-store');
+ const head=await fetch(base+'/',{method:'HEAD'});
+ assert.equal(head.status,200);assert.equal(await head.text(),'');
+ assert.equal((await fetch(base+'/v1/room')).status,404);
+ assert.equal((await fetch(base+'/',{method:'POST'})).status,404);
+ assert.equal(acquisitions,0);assert.equal(authCalls,0);
+});

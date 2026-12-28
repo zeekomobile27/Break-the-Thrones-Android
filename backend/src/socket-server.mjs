@@ -8,7 +8,13 @@ export function createSocketServer({authenticate,layout,authority=()=>true,ensur
   const rooms=new Map(),clients=new Map();
   const available=async()=>{try{return authority()||await ensureAuthority();}catch{return false;}};
   const http=createServer(async(req,res)=>{
-    if(req.url==='/healthz'&&req.method==='GET'){const ok=await available();res.writeHead(ok?200:503);res.end(ok?'ok':'authority unavailable');}
+    // Browser / load-balancer checks need a cheap process-liveness response.
+    // Do not acquire the Firestore authority lease or expose any room data here.
+    if(req.url==='/'&&(req.method==='GET'||req.method==='HEAD')){
+      res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+      res.end(req.method==='HEAD'?undefined:'Lords of the Valley room service');
+    }
+    else if(req.url==='/healthz'&&req.method==='GET'){const ok=await available();res.writeHead(ok?200:503);res.end(ok?'ok':'authority unavailable');}
     else {res.writeHead(404);res.end();}
   });
   const ws=new WebSocketServer({noServer:true,maxPayload:12288,perMessageDeflate:false});
