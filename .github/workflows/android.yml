@@ -115,16 +115,20 @@ jobs:
           test -z "$PIN" || test "$PIN" = "$BTT_EXPECTED_OWNER_CERT"
           bash backend/scripts/verify-apk-update.sh "$APK" com.zeekoltd.breakthethrones "$BTT_EXPECTED_VERSION_CODE" "$BTT_EXPECTED_OWNER_CERT" "$RUNNER_TEMP/btt-production-update-identity.txt" sealed
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml > "$RUNNER_TEMP/btt-release-manifest.txt"
-          for activity in LiveEntryActivity LiveProfileActivity SharedAllianceActivity OfflineStrategyActivity; do
+          for activity in LiveEntryActivity LiveProfileActivity MainActivity BattlefieldActivity PalaceActivity KingdomSceneActivity; do
             grep -q "\.$activity" "$RUNNER_TEMP/btt-release-manifest.txt"
           done
-          if grep -Eq '\.(StageEntryActivity|MainActivity|ArenaActivity|BattlefieldActivity|PalaceActivity)"' "$RUNNER_TEMP/btt-release-manifest.txt"; then
+          if grep -Eq '\.(StageEntryActivity|SharedAllianceActivity|OfflineStrategyActivity|ArenaActivity)"' "$RUNNER_TEMP/btt-release-manifest.txt"; then
             echo "::error::Unexpected non-live activity in signed release manifest."
             exit 1
           fi
           unzip -Z1 "$APK" > "$RUNNER_TEMP/btt-release-entries.txt"
           if grep -Fxq 'assets/btt/council.js' "$RUNNER_TEMP/btt-release-entries.txt"; then
             echo "::error::Local council runtime must not be packaged in production."
+            exit 1
+          fi
+          if unzip -p "$APK" assets/btt/strategy.js | grep -q 'function bttOffline'; then
+            echo "::error::Local strategy runtime must not be packaged in production."
             exit 1
           fi
           echo "APK signature, original package and live entry: PASS"
