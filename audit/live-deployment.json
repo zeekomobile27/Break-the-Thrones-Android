@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-28",
+  "project": "break-the-thrones",
+  "region": "europe-west1",
+  "billingEnabledVerified": true,
+  "ownerApprovedPaidDeployment": true,
+  "androidPackage": "com.zeekoltd.breakthethrones",
+  "firebaseAndroidAppId": "1:695103021887:android:b0395c33bde3d222f9e98a",
+  "firebaseRegistrationCertificateSha1": "0f8fbcca5ef37eafa6729e2afa9b88a6015cb364",
+  "firebaseRegistrationCertificateSha256": "9cba40b9fa7ab64e8390bf911e778f21276b1a9f5e0d4ac00155d760fe190d89",
+  "deploymentSourceCommit": "8087ac934f0a8c36b5f055abd5eb472944326577",
+  "functions": {
+    "name": "lotvEnterVillage",
+    "codebase": "lotv-v1",
+    "generation": 2,
+    "runtime": "nodejs22",
+    "endpoint": "https://europe-west1-break-the-thrones.cloudfunctions.net/lotvEnterVillage",
+    "deployment": "successful",
+    "unauthenticatedHttp": 401,
+    "verifiedSyntheticAccountAdmission": "passed_needsCreation_without_gameplay_document_creation",
+    "syntheticAuthAccountCleanup": "successful"
+  },
+  "room": {
+    "name": "lotv-room-v1",
+    "revision": "lotv-room-v1-00001-5gb",
+    "canonicalUrl": "https://lotv-room-v1-5yyamg7qwa-ew.a.run.app",
+    "deployment": "successful",
+    "controlPlaneReady": true,
+    "trafficPercent": 100,
+    "startupProbe": "passed",
+    "maxInstances": 1,
+    "minInstances": 0,
+    "publicHealthHttp": 404,
+    "cloudBuildHealthHttp": 404,
+    "liveSocketAcceptance": "blocked_public_routing",
+    "iamInvokerCheckDisabled": false
+  },
+  "clientAuthKey": {
+    "keyId": "lotv-android-auth-v1",
+    "restrictedToRegisteredPackageAndSha1": true,
+    "apiTargets": ["identitytoolkit.googleapis.com", "securetoken.googleapis.com"],
+    "actualEmailPasswordAuthentication": "passed"
+  },
+  "firestore": {
+    "region": "europe-west1",
+    "existingRulesDefaultDenyVerified": true,
+    "oldRulesOrGameplayDataModified": false
+  },
+  "apk": "not_built",
+  "note": "No real player accounts or old gameplay data changed; only a synthetic account created and removed. API key string and OAuth credentials are not included. The live Cloud Run endpoint did not pass health, so this is not completed batch acceptance."
+}

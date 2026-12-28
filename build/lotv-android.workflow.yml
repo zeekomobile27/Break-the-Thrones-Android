@@ -38,7 +38,7 @@ jobs:
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
       LOTV_VERSION_CODE: ${{ inputs.version_code }}
       LOTV_APK_PATH: Builds/Lords-of-the-Valley-001.apk
-      EXPECTED_CERT_SHA256: ${{ vars.BTT_PRODUCTION_CERT_SHA256 }}
+      EXPECTED_CERT_SHA256: ${{ vars.BTT_PRODUCTION_CERT_SHA256 || '9cba40b9fa7ab64e8390bf911e778f21276b1a9f5e0d4ac00155d760fe190d89' }}
     steps:
       - uses: actions/checkout@v4
       - name: Verify build identity and supplied configuration
@@ -54,7 +54,8 @@ jobs:
           c=json.loads(os.environ['LOTV_RUNTIME_CONFIG_JSON'])
           assert c['projectId']=='break-the-thrones'
           assert c['applicationId']=='com.zeekoltd.breakthethrones'
-          assert c['roomUrl'].startswith('wss://')
+          assert c['roomUrl']=='wss://lotv-room-v1-5yyamg7qwa-ew.a.run.app/v1/room'
+          assert c['callableUrl']=='https://europe-west1-break-the-thrones.cloudfunctions.net/lotvEnterVillage'
           import base64,pathlib,subprocess,hashlib
           p=pathlib.Path('unity')
           os.umask(0o077)
@@ -74,6 +75,8 @@ jobs:
             'aliasPassword':os.environ['KEY_PASSWORD']}))
           print('Client configuration matches existing Android registration')
           PY
+      - name: Confirm live room health before expensive Unity build
+        run: test "$(curl -fsS --retry 2 --connect-timeout 15 --max-time 40 https://lotv-room-v1-5yyamg7qwa-ew.a.run.app/healthz)" = ok
       - name: Build true Unity Android scene, IL2CPP and company signature
         uses: game-ci/unity-builder@v4
         with:

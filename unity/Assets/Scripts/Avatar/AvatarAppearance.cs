@@ -58,7 +58,7 @@ namespace LordsOfTheValley.Avatar
     // Residents are NPCs, visibly labelled by role and never counted as players.
     public sealed class VillageResident:MonoBehaviour
     {
-        public Vector3[] route;public Animator animator;public float speed=1.0f;
+        public Vector3[] route;public Animator animator;public float speed=1.0f;public bool merchant;
         private int index;private float stopUntil;
         private void Update()
         {

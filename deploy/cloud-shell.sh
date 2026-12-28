@@ -24,14 +24,18 @@ if [[ "$MODE" == --preflight ]]; then
   exit 0
 fi
 if [[ "$MODE" == --client-config ]]; then
-  : "${LOTV_ANDROID_APP_ID:?Set existing Firebase Android App ID from apps:list}"
-  : "${LOTV_ROOM_URL:?Set exact HTTPS Cloud Run URL from deployment receipt}"
-  # Signing fingerprint is derived from the existing company keystore in CI.
+  LOTV_ANDROID_APP_ID="${LOTV_ANDROID_APP_ID:-1:695103021887:android:b0395c33bde3d222f9e98a}"
+  LOTV_ROOM_URL="${LOTV_ROOM_URL:-$(gcloud run services describe lotv-room-v1 --project="$PROJECT" --region="$REGION" --format='value(status.url)')}"
+  LOTV_CERT_SHA1="${LOTV_CERT_SHA1:-0F8FBCCA5EF37EAFA6729E2AFA9B88A6015CB364}"
   [[ "$LOTV_ROOM_URL" =~ ^https://[a-z0-9.-]+\.run\.app/?$ ]] || { echo 'Expected exact secure Cloud Run URL'; exit 2; }
+  # Fail closed; never build a release pointing to an unreachable room.
+  [[ "$(curl -fsS --connect-timeout 15 --max-time 40 "${LOTV_ROOM_URL%/}/healthz")" == ok ]] || { echo 'Room public health not verified'; exit 6; }
   umask 077
-  tmp=$(mktemp);trap 'rm -f "$tmp"' EXIT
-  "${CLI[@]}" apps:sdkconfig ANDROID "$LOTV_ANDROID_APP_ID" --project="$PROJECT" --out="$tmp"
-  python3 deploy/make-client-config.py "$tmp" "$REGION" "$LOTV_ROOM_URL" "${LOTV_CERT_SHA1:-}"
+  tmp=$(mktemp -d);trap 'rm -rf "$tmp"' EXIT
+  "${CLI[@]}" apps:sdkconfig ANDROID "$LOTV_ANDROID_APP_ID" --project="$PROJECT" --out="$tmp/sdk.json"
+  gcloud services api-keys describe lotv-android-auth-v1 --project="$PROJECT" --format='json(restrictions)' >"$tmp/restrictions.json"
+  gcloud services api-keys get-key-string lotv-android-auth-v1 --project="$PROJECT" --format='value(keyString)' >"$tmp/api-key"
+  python3 deploy/make-client-config.py "$tmp/sdk.json" "$REGION" "$LOTV_ROOM_URL" "$LOTV_CERT_SHA1" "$tmp/api-key" "$tmp/restrictions.json"
   exit 0
 fi
 [[ "${LOTV_RULES_REVIEWED:-}" == yes ]] || { echo 'Review LIVE rules: no client read/write of lotv_v1_* including recursive wildcard; confirm with LOTV_RULES_REVIEWED=yes.' >&2; exit 4; }
@@ -62,8 +66,14 @@ if [[ "$MODE" == --deploy-functions ]]; then
 else
   # Private acceptance traffic only. TLS endpoint is public but each room request
   # is Firebase ID-token authenticated, membership checked and leader fenced.
+  BUILDER="lotv-build-v1@$PROJECT.iam.gserviceaccount.com"
+  if ! gcloud iam service-accounts describe "$BUILDER" --project="$PROJECT" >/dev/null 2>&1; then
+    gcloud iam service-accounts create lotv-build-v1 --project="$PROJECT" --display-name="LOTV isolated builder"
+  fi
+  gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$BUILDER" --role=roles/run.builder --condition=None --quiet >/dev/null
   gcloud run deploy lotv-room-v1 --project="$PROJECT" --region="$REGION" --source=backend \
-    --service-account="$SA" --allow-unauthenticated --min-instances=0 --max-instances=1 \
-    --concurrency=80 --cpu=1 --memory=512Mi --timeout=3600 --port=8080
+    --service-account="$SA" --build-service-account="projects/$PROJECT/serviceAccounts/$BUILDER" --allow-unauthenticated --min-instances=0 --max-instances=1 \
+    --concurrency=64 --cpu=1 --memory=512Mi --timeout=3600 --port=8080
+  gcloud run services update lotv-room-v1 --project="$PROJECT" --region="$REGION" --min=0 --max=1 --quiet
   gcloud run services describe lotv-room-v1 --project="$PROJECT" --region="$REGION" --format='value(status.url)'
 fi

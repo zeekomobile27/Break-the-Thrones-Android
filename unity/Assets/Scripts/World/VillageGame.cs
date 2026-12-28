@@ -20,6 +20,9 @@ namespace LordsOfTheValley.World
         private VillageUi ui;private RuntimeConfig config;private FirebaseAccount account;private WorldLayout layout;
         private VillageMembership membership;private VillageSocketChannel room;
         private GameObject player,preview;private LocalAvatarMotor motor;
+        private readonly List<(VillageResident resident,WorldNameplate label)> residents=new List<(VillageResident,WorldNameplate)>();
+        private readonly WorldNameplate[] homes=new WorldNameplate[4];
+        private readonly Dictionary<int,WorldNameplate> peerLabels=new Dictionary<int,WorldNameplate>();
         private readonly Dictionary<int,RemoteAvatar> peers=new Dictionary<int,RemoteAvatar>();
         private readonly CancellationTokenSource lifetime=new CancellationTokenSource();
         private bool busy,paused,closing,highQuality;private float reconnectAt;private int nearestDoor=-1;private bool nearMerchant;
@@ -29,6 +32,12 @@ namespace LordsOfTheValley.World
             Application.targetFrameRate=60;Screen.sleepTimeout=SleepTimeout.NeverSleep;
             layout=WorldLayout.Parse(layoutAsset);ui=gameObject.AddComponent<VillageUi>();ui.Initialize(this,controls,uiFont);
             orbit.Configure(controls,(1<<0)|(1<<9));controls.SetBlocked(true);
+            int npcIndex=0;
+            foreach(var resident in FindObjectsByType<VillageResident>(FindObjectsSortMode.None)){
+                resident.GetComponent<AvatarAppearance>()?.Apply(resident.merchant?"face02":npcIndex++%2==0?"face03":"face01",resident.merchant?"hair02":"hair03",resident.merchant?"robe02":"robe03");
+                residents.Add((resident,WorldNameplate.Create(resident.transform,new Vector3(0,2.06f,0),worldCamera,uiFont)));
+            }
+            foreach(var door in familyDoors)if(door)homes[door.seat]=WorldNameplate.Create(door.leaf,new Vector3(0,2.55f,0),worldCamera,uiFont,11);
             worldCamera.transform.SetPositionAndRotation(new Vector3(-7,-.0f+2.1f,-7),Quaternion.LookRotation(new Vector3(-3,.0f,14)));
             try{
                 config=RuntimeConfig.Load();account=new FirebaseAccount(config);ui.Loading("استعادة الحساب","Restoring account");
@@ -92,7 +101,7 @@ namespace LordsOfTheValley.World
                 visual.GetComponentInChildren<AvatarAppearance>()?.Apply(membership.face,membership.hair,membership.clothing);
                 motor=player.AddComponent<LocalAvatarMotor>();motor.Configure(controls,orbit,visual.GetComponentInChildren<Animator>());motor.Bind(room);
                 orbit.Bind(player.transform,0);
-                ui.World(membership);controls.SetBlocked(false);if(ambience&&!ambience.isPlaying)ambience.Play();
+                ui.World(membership);UpdateWorldLabels();controls.SetBlocked(false);if(ambience&&!ambience.isPlaying)ambience.Play();
             }catch{CloseRoom();reconnectAt=Time.unscaledTime+4;ui.Loading("تعذر الاتصال، تتم إعادة المحاولة","Connection unavailable, reconnecting");}
         }
         private static void SetLayer(GameObject go,int layer){foreach(var t in go.GetComponentsInChildren<Transform>(true))t.gameObject.layer=layer;}
@@ -111,11 +120,14 @@ namespace LordsOfTheValley.World
                     var go=Instantiate(avatarPrefab,new Vector3(p.x,0,p.z),Quaternion.Euler(0,p.yaw,0));SetLayer(go,8);
                     go.GetComponentInChildren<AvatarAppearance>()?.Apply(p.appearance?.face,p.appearance?.hair,p.appearance?.clothing);
                     remote=go.AddComponent<RemoteAvatar>();remote.animator=go.GetComponentInChildren<Animator>();peers[p.seat]=remote;
+                    peerLabels[p.seat]=WorldNameplate.Create(go.transform,new Vector3(0,2.05f,0),worldCamera,uiFont);
                 }
                 remote.Push(p);
+                var plate=peerLabels[p.seat];plate.SetText(ArabicText.Shape(p.playerName));plate.Show(true);
+                if(homes[p.seat]){homes[p.seat].SetText(ui.L("عائلة "+p.familyName,p.familyName+" family"));homes[p.seat].Show(true);}
             }
             var gone=new List<int>();foreach(var entry in peers)if(!active.Contains(entry.Key))gone.Add(entry.Key);
-            foreach(int seat in gone){Destroy(peers[seat].gameObject);peers.Remove(seat);}
+            foreach(int seat in gone){Destroy(peers[seat].gameObject);peers.Remove(seat);peerLabels.Remove(seat);}
             var doors=room.ReadDoors();foreach(var door in familyDoors)if(door)door.SetOpen(doors[door.seat]);
             var d=layout.doors[membership.ownSeat];nearestDoor=Vector2.Distance(new Vector2(player.transform.position.x,player.transform.position.z),new Vector2(d.point.x,d.point.z))<1.9f?d.seat:-1;
             nearMerchant=Vector2.Distance(new Vector2(player.transform.position.x,player.transform.position.z),new Vector2(layout.merchant.x,layout.merchant.z))<layout.merchant.radius;
@@ -128,9 +140,19 @@ namespace LordsOfTheValley.World
         }
         public void InteractNearest(){if(room==null)return;if(nearestDoor>=0)room.TryInteract("door",nearestDoor);else if(nearMerchant)room.TryInteract("merchant",-1);}
         public void CenterCamera()=>orbit.CenterBehindPlayer();
-        public void RefreshHud(){if(membership!=null)ui.World(membership);}
+        private void UpdateWorldLabels(){
+            foreach(var item in residents){
+                item.label.SetText(item.resident.merchant?ui.L("تاجر القرية","Village merchant"):ui.L("من أهل القرية","Village resident"));item.label.Show(true);
+            }
+            if(membership?.occupants!=null)for(int i=0;i<4;i++){
+                if(!homes[i])continue;var occupant=membership.occupants[i];
+                homes[i].SetText(occupant==null||string.IsNullOrWhiteSpace(occupant.familyName)?ui.L("منزل غير مأهول","Unoccupied home"):ui.L("عائلة "+occupant.familyName,occupant.familyName+" family"));
+                homes[i].Show(true);
+            }
+        }
+        public void RefreshHud(){if(membership!=null){ui.World(membership);UpdateWorldLabels();}}
         public void ToggleQuality(){highQuality=!highQuality;Application.targetFrameRate=highQuality?60:30;if(UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset urp){urp.renderScale=highQuality?1f:.85f;urp.shadowDistance=highQuality?40:24;}ui.Message(highQuality?"جودة عالية":"جودة متوازنة",highQuality?"High graphics":"Balanced graphics");}
-        private void CloseRoom(){controls?.SetBlocked(true);room?.Dispose();room=null;if(player)Destroy(player);player=null;motor=null;foreach(var p in peers.Values)if(p)Destroy(p.gameObject);peers.Clear();}
+        private void CloseRoom(){controls?.SetBlocked(true);room?.Dispose();room=null;if(player)Destroy(player);player=null;motor=null;foreach(var p in peers.Values)if(p)Destroy(p.gameObject);peers.Clear();peerLabels.Clear();foreach(var item in residents)if(item.label)item.label.Show(false);foreach(var plate in homes)if(plate)plate.Show(false);}
         public void SignOut(){membership=null;CloseRoom();if(preview)Destroy(preview);preview=null;account?.SignOut();ui.Login();}
         private void OnApplicationPause(bool pause){paused=pause;if(pause){CloseRoom();if(ambience)ambience.Pause();}else reconnectAt=Time.unscaledTime+1;}
         private void OnDestroy(){closing=true;lifetime.Cancel();CloseRoom();lifetime.Dispose();}

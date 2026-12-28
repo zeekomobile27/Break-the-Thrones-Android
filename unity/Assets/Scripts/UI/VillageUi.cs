@@ -106,7 +106,7 @@ namespace LordsOfTheValley.UI
             Button(p,"Sign in",L("تسجيل الدخول","Sign in"),36,263,420,54,()=>game.SignIn(email.text,password.text,false),true);
             Button(p,"Create",L("إنشاء حساب","Create account"),36,328,202,48,()=>game.SignIn(email.text,password.text,true));
             Button(p,"Reset",L("نسيت كلمة المرور","Reset password"),250,328,206,48,()=>game.ResetPassword(email.text));
-            Button(p,"Language",Arabic?"English":"العربية",155,429,182,40,ToggleLanguage);
+            Button(p,"Language",Arabic?"English":ArabicText.Shape("العربية"),155,429,182,40,ToggleLanguage);
             notice=Label(p,"Message",reason??"",17,32,380,428,44,Muted);
         }
         public void Verify()
@@ -138,7 +138,7 @@ namespace LordsOfTheValley.UI
                 game.CreateFamily(creation);
             },true);
             Button(p,"Exit",L("تسجيل خروج","Sign out"),25,518,202,42,game.SignOut);
-            Button(p,"Language",Arabic?"English":"العربية",243,518,202,42,ToggleLanguage);
+            Button(p,"Language",Arabic?"English":ArabicText.Shape("العربية"),243,518,202,42,ToggleLanguage);
             notice=Label(p,"Notice","",17,20,567,430,62,Muted);
             game.PreviewAppearance(faceIds[face],hairIds[hair],robeIds[robe]);
         }
@@ -202,7 +202,7 @@ namespace LordsOfTheValley.UI
             CloseOverlay();touch.SetBlocked(true);overlay=Rect(safe,"Settings",Vector2.zero,Vector2.one,Vector2.zero,Vector2.zero);
             var p=Rect(overlay,"Panel",new Vector2(.5f,.5f),new Vector2(.5f,.5f),new Vector2(-230,-195),new Vector2(230,195));p.gameObject.AddComponent<Image>().color=Panel;
             Label(p,"Title",L("الإعدادات","Settings"),28,15,16,430,44,Ink);
-            Button(p,"Language",Arabic?"English":"العربية",30,75,400,52,()=>{CloseOverlay();ToggleLanguage();});
+            Button(p,"Language",Arabic?"English":ArabicText.Shape("العربية"),30,75,400,52,()=>{CloseOverlay();ToggleLanguage();});
             Button(p,"Quality",L("جودة متوازنة / عالية","Balanced / High graphics"),30,139,400,52,game.ToggleQuality);
             Button(p,"Sign out",L("تسجيل خروج","Sign out"),30,205,400,52,game.SignOut);
             Button(p,"Resume",L("متابعة اللعب","Resume"),30,271,400,52,CloseOverlay,true);
