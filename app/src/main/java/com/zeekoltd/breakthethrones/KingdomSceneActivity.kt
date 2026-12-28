@@ -925,7 +925,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
             } else null, if(!BuildConfig.BTT_LIVE_SERVER || !request.world) g.royalCourt().also { c ->
                 val realm = snap.state.optJSONObject("kingdom")?.optString("id") ?: home?.optString("realm") ?: "demo-realm-1"
                 check(c.getString("realm")==realm)
-            } else null, if (request.diplomacy) g.diplomacy(request.partner?.takeUnless { it == dash.optString("membership") }).also {
+            } else null, if (request.diplomacy) g.diplomacy(request.partner?.takeUnless { it == dash?.optString("membership") }).also {
                 if (it.getLong("playerRevision") != snap.revision) throw StrategyApiError("ABORTED","REVISION_CONFLICT")
             } else null, if (request.rally) g.allianceRally().also {
                 if (it.getLong("playerRevision") != snap.revision) throw StrategyApiError("ABORTED","REVISION_CONFLICT")
@@ -940,7 +940,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
             } else null, if(request.territory)g.allianceTerritory(request.territoryPage).also{
                 if(it.getLong("playerRevision")!=snap.revision || it.getString("realm")!=home?.getString("realm"))throw StrategyApiError("ABORTED","REVISION_CONFLICT")
                 val territory=it.optJSONObject("territory")
-                require(territory==null || territory.getString("tag")==dash.optString("membership"))
+                require(territory==null || territory.getString("tag")==dash?.optString("membership"))
             } else null)
     }
     private fun accept(v: ViewData) {
