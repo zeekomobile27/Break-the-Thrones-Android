@@ -850,6 +850,19 @@
     "app/src/main/java/com/zeekoltd/breakthethrones/LiveCityCommandPolicy.kt",
     "app/src/main/java/com/zeekoltd/breakthethrones/LivePerformanceTrace.kt",
     "app/src/test/java/com/zeekoltd/breakthethrones/LiveCityCommandPolicyTest.kt",
-    "backend/functions/scripts/check-live-city117.cjs"
+    "backend/functions/scripts/check-live-city117.cjs",
+    "app/src/main/java/com/zeekoltd/breakthethrones/CitySceneActivity.kt",
+    "app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt",
+    "app/src/main/java/com/zeekoltd/breakthethrones/LiveGameMemory.kt",
+    "app/src/main/java/com/zeekoltd/breakthethrones/LiveOwnerView.kt",
+    "app/src/main/java/com/zeekoltd/breakthethrones/LiveFrameProbe.kt",
+    "app/src/main/java/com/zeekoltd/breakthethrones/SharedSectorMap.kt",
+    "app/src/main/java/com/zeekoltd/breakthethrones/CorpsCommandSnapshot.kt",
+    "app/src/main/java/com/zeekoltd/breakthethrones/MilitaryReportSnapshot.kt",
+    "app/src/main/java/com/zeekoltd/breakthethrones/RecoveryPresentation.kt",
+    "app/src/main/java/com/zeekoltd/breakthethrones/PendingOperationPolicy.kt",
+    "app/src/main/res/values/btt_council_ids.xml",
+    "app/src/release/assets/btt/strategy.js",
+    "backend/functions/scripts/check-production130.cjs"
   ]
 }
