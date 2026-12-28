@@ -17,7 +17,7 @@ namespace LordsOfTheValley.UI
             Dark=new Color32(44,37,30,255);
         private Font font;private Canvas canvas;private RectTransform safe,screen,overlay;
         private Text notice,status,interaction,online;private Image stick,knob;private Button interactButton;
-        private InputField email,password,name,family;
+        private InputField email,password,nameField,family;
         private string language;private int face,hair,robe,crest;
         private VillageGame game;private VillageTouchInput touch;
         private string mode="";private bool lockUi;
@@ -137,9 +137,9 @@ namespace LordsOfTheValley.UI
         {
             Reset("creation");var p=CenterPanel("Family creation",470,638,true);
             Label(p,"Title",L("أسّس عائلتك","Found your family"),29,18,17,434,46,Ink);
-            name=Field(p,"Player name",L("اسم الشخصية","Character name"),25,76,420);
+            nameField=Field(p,"Player name",L("اسم الشخصية","Character name"),25,76,420);
             family=Field(p,"Family name",L("اسم العائلة","Family name"),25,138,420);
-            name.characterLimit=28;family.characterLimit=28;
+            nameField.characterLimit=28;family.characterLimit=28;
             Cycle(p,"Face","الوجه","Face",204,()=>face=(face+1)%3,()=>face+1);
             Cycle(p,"Hair","غطاء الرأس","Headwear",261,()=>hair=(hair+1)%3,()=>hair+1);
             Cycle(p,"Robe","الثوب","Clothing",318,()=>robe=(robe+1)%3,()=>robe+1);
@@ -147,7 +147,7 @@ namespace LordsOfTheValley.UI
                 crest=(crest+1)%4;var labelsAr=new[]{"النخلة","الهلال","النبع","الجبل"};var labelsEn=new[]{"Palm","Crescent","Spring","Mountain"};
                 p.transform.Find("Crest").GetComponentInChildren<Text>().text=L("شعار العائلة: "+labelsAr[crest],"Family crest: "+labelsEn[crest]);});
             Button(p,"Confirm",L("الدخول إلى الوادي","Enter the valley"),25,446,420,55,()=>{
-                var creation=new VillageCreation{playerName=name.text,familyName=family.text,language=language,
+                var creation=new VillageCreation{playerName=nameField.text,familyName=family.text,language=language,
                     face=faceIds[face],hair=hairIds[hair],clothing=robeIds[robe],crest=crestIds[crest]};
                 game.CreateFamily(creation);
             },true);

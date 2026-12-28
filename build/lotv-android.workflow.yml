@@ -82,38 +82,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         shell: bash
-        run: |
-          set -euo pipefail
-          for k in LOTV_RUNTIME_CONFIG_JSON KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            if [ -z "${!k:-}" ]; then echo "Missing required configuration: $k"; exit 1; fi
-          done
-          [[ "$LOTV_VERSION_CODE" =~ ^[0-9]+$ ]] && (( LOTV_VERSION_CODE > 117 ))
-          python3 - <<'PY'
-          import json,os
-          c=json.loads(os.environ['LOTV_RUNTIME_CONFIG_JSON'])
-          assert c['projectId']=='break-the-thrones'
-          assert c['applicationId']=='com.zeekoltd.breakthethrones'
-          assert c['roomUrl']=='wss://lotv-room-v1-695103021887.europe-west1.run.app/v1/room'
-          assert c['callableUrl']=='https://europe-west1-break-the-thrones.cloudfunctions.net/lotvEnterVillage'
-          import base64,pathlib,subprocess,hashlib
-          p=pathlib.Path('unity')
-          os.umask(0o077)
-          (p/'Assets/Resources').mkdir(parents=True,exist_ok=True)
-          (p/'CompanySigning.local.keystore').write_bytes(base64.b64decode(os.environ['KEYSTORE_BASE64'],validate=True))
-          cert=subprocess.check_output(['keytool','-exportcert','-keystore',str(p/'CompanySigning.local.keystore'),'-storepass:env','KEYSTORE_PASSWORD','-alias',os.environ['KEY_ALIAS']],stderr=subprocess.DEVNULL)
-          sha1=hashlib.sha1(cert).hexdigest().upper()
-          assert not c.get('androidCertSha1') or c['androidCertSha1'].replace(':','').upper()==sha1
-          pin=os.environ.get('EXPECTED_CERT_SHA256','').replace(':','').lower()
-          assert not pin or pin==hashlib.sha256(cert).hexdigest()
-          c['androidCertSha1']=sha1
-          (p/'Assets/Resources/LOTVRuntimeConfig.json').write_text(json.dumps(c))
-          (p/'BuildCredentials.local.json').write_text(json.dumps({
-            'versionCode':int(os.environ['LOTV_VERSION_CODE']),
-            'keystore':'CompanySigning.local.keystore',
-            'password':os.environ['KEYSTORE_PASSWORD'],'alias':os.environ['KEY_ALIAS'],
-            'aliasPassword':os.environ['KEY_PASSWORD']}))
-          print('Client configuration matches existing Android registration')
-          PY
+        run: python3 tools/prepare-unity-release.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

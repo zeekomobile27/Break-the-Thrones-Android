@@ -77,8 +77,8 @@
     "concurrencyRunCleanup": "passed_all_five_new_synthetic_auth_accounts_and_owned_lotv_documents_removed"
   },
   "androidBuild": {
-    "workflowRun": 52378211564,
-    "validation": "passed",
+    "workflowRun": 52380114680,
+    "validation": "passed_23_backend_tests_and_binary_assets",
     "existingCompanySigningSecrets": "present",
     "existingCompanyCertificate": "matched registered SHA256",
     "unityLicense": "missing",
@@ -86,6 +86,11 @@
     "signedAPK": "not_built",
     "unityEditor": "6000.3.31f1 installed locally via official Unity CLI; activation pending",
     "minSdk": 25,
-    "targetSdk": 36
+    "targetSdk": 36,
+    "githubLiveWebSocket": "passed_application_invalid_token_rejection_1008",
+    "githubHttpHealth": 404,
+    "unityApiReferenceCompile": "passed_runtime_editor_and_android_conditionals_using_installed_Unity_6000_3_31f1_official_Roslyn_and_references",
+    "localUnityActivation": "blocked_by_execution_environment_unix_socket_permission; no license bypass",
+    "onlyCIGateRemaining": "Unity licensed inputs missing; protected Firebase config and original signing certificate pass"
   }
 }

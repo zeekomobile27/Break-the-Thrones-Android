@@ -1,0 +1,104 @@
+name: LOTV-001 owner-authorized Unity Personal signed Android
+on:
+  workflow_dispatch:
+    inputs:
+      personal_terms_confirmed:
+        description: "Owner confirmed company eligibility and accepted Unity Personal terms"
+        required: true
+        type: boolean
+        default: false
+      auth_public_key:
+        description: "Temporary RSA public key (base64 PEM); only encrypted OAuth URL is shared"
+        required: true
+        type: string
+      version_code:
+        description: "Approved acceptance build version code"
+        required: true
+        type: string
+        default: '133'
+permissions:
+  contents: read
+concurrency:
+  group: lotv-android-signed
+  cancel-in-progress: false
+jobs:
+  signed:
+    if: inputs.personal_terms_confirmed && github.actor == 'zeekomobile27' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      LOTV_VERSION_CODE: ${{ inputs.version_code }}
+      EXPECTED_CERT_SHA256: '9cba40b9fa7ab64e8390bf911e778f21276b1a9f5e0d4ac00155d760fe190d89'
+      LOTV_IMAGE: unityci/editor@sha256:7ae20d87dedbf5fe3524972c38574a9240bd7e64d36fc4d49ce15ce0a099ac9e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify backend, actual 3D source and production WSS
+        run: |
+          (cd backend && npm ci && npm test && node live-route-check.mjs)
+          sha256sum --check audit/asset-sha256.txt
+          python3 tools/check-world-assets.py
+      - name: Prepare existing company release identity
+        env:
+          LOTV_RUNTIME_CONFIG_JSON: ${{ secrets.LOTV_RUNTIME_CONFIG_JSON }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: python3 tools/prepare-unity-release.py
+      - name: Reserve disk for official Unity Android editor container
+        run: |
+          # These are unused preinstalled SDKs on the disposable GitHub runner,
+          # not repository files or owner storage. The container supplies Android SDK.
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          df -h /
+          docker pull "$LOTV_IMAGE"
+      - name: Start isolated Unity authorization and Android build
+        env:
+          AUTH_PUBLIC_KEY_B64: ${{ inputs.auth_public_key }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$RUNNER_TEMP/lotv-handoff"
+          printf '%s' "$AUTH_PUBLIC_KEY_B64" | base64 -d > "$RUNNER_TEMP/lotv-handoff/owner-public.pem"
+          openssl pkey -pubin -in "$RUNNER_TEMP/lotv-handoff/owner-public.pem" -noout
+          docker run -d --name lotv-001-unity -v "$GITHUB_WORKSPACE:/workspace" -v "$RUNNER_TEMP/lotv-handoff:/handoff" -w /workspace \
+            -e LOTV_PERSONAL_CONSENT=true -e LOTV_VERSION_CODE -e EXPECTED_CERT_SHA256 \
+            --entrypoint /bin/bash "$LOTV_IMAGE" /workspace/tools/ci-unity-personal-build.sh
+          for i in $(seq 1 180); do
+            [[ -s "$RUNNER_TEMP/lotv-handoff/offer.json" ]] && exit 0
+            [[ "$(docker inspect --format '{{.State.Running}}' lotv-001-unity)" == true ]] || { docker logs lotv-001-unity; exit 1; }
+            sleep 2
+          done
+          echo 'Official Unity auth offer unavailable'; exit 1
+      - name: Share encrypted one-time authorization offer immediately
+        uses: actions/upload-artifact@v4
+        with:
+          name: LOTV-Unity-Encrypted-Auth-Offer
+          path: ${{ runner.temp }}/lotv-handoff/offer.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for owner sign-in, actual activation and signed build
+        run: |
+          set -euo pipefail
+          status="$(docker wait lotv-001-unity)"
+          docker logs lotv-001-unity
+          test "$status" = 0
+      - name: Upload verified signed APK and public evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lords-of-the-Valley-001-SIGNED
+          path: delivery/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove only temporary protected inputs and handoff
+        if: always()
+        run: |
+          docker stop --time 30 lotv-001-unity 2>/dev/null || true
+          docker rm -f lotv-001-unity 2>/dev/null || true
+          sudo rm -f unity/BuildCredentials.local.json unity/CompanySigning.local.keystore unity/Assets/Resources/LOTVRuntimeConfig.json
+          sudo rm -rf "$RUNNER_TEMP/lotv-handoff"

@@ -153,7 +153,7 @@ namespace LordsOfTheValley.Editor
             if(clips.Length>0){imp.clipAnimations=clips;imp.SaveAndReimport();}
             imp=(ModelImporter)AssetImporter.GetAtPath(fbx);imp.ExtractTextures(Gen+"/Character/Textures");AssetDatabase.Refresh();
             var data=AssetDatabase.LoadAllAssetsAtPath(fbx);var animations=data.OfType<AnimationClip>().Where(c=>!c.name.StartsWith("__preview__")).ToArray();
-            AnimationClip Clip(string word)=>animations.FirstOrDefault(c=>!c.name.StartsWith("Key",StringComparison.OrdinalIgnoreCase)&&c.name.Contains(word,StringComparison.OrdinalIgnoreCase))??throw new InvalidDataException("Missing motion clip "+word);
+            AnimationClip Clip(string word)=>animations.FirstOrDefault(c=>!c.name.StartsWith("Key",StringComparison.OrdinalIgnoreCase)&&c.name.IndexOf(word,StringComparison.OrdinalIgnoreCase)>=0)??throw new InvalidDataException("Missing motion clip "+word);
             var animator=AnimatorController.CreateAnimatorControllerAtPath(Gen+"/Character/Locomotion.controller");
             animator.AddParameter("MovingSpeed",AnimatorControllerParameterType.Float);
             var sm=animator.layers[0].stateMachine;var state=sm.AddState("Locomotion");
