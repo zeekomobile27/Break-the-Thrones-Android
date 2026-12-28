@@ -218,6 +218,11 @@ func show_creation() -> void:
 	crest = _choices([t("النخلة","Palm"),t("الهلال","Crescent"),t("العين","Spring"),t("الجبل","Mountain")])
 	for opt in [face,hair,robe,crest]:
 		body.add_child(opt)
+		opt.item_selected.connect(func(_index): game.on_preview(face.selected,hair.selected,robe.selected))
+	# Leave world space visible beside the historic customization panel.
+	modal.offset_left = -600 if language == "en" else 20
+	modal.offset_right = -20 if language == "en" else 600
+	game.on_preview(0,0,0)
 	body.add_child(_button(t("تأسيس العائلة","Found family"),func():
 		game.on_create(player_field.text,family_field.text,face.selected,hair.selected,robe.selected,crest.selected,language),"door"))
 	body.add_child(_button(t("خروج","Sign out"),game.on_logout,"leave"))

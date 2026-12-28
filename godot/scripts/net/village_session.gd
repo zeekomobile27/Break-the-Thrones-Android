@@ -55,7 +55,7 @@ func _load_config() -> bool:
 	if not value is Dictionary:
 		return false
 	var data: Dictionary = value
-	if data.get("projectId") != "break-the-thrones" or data.get("applicationId") != PACKAGE or str(data.get("androidCertSha1","")).to_upper() != CERT_SHA1 or data.get("callableUrl") != ADMISSION or data.get("roomUrl") != ROOM:
+	if data.get("projectId") != "break-the-thrones" or data.get("applicationId") != PACKAGE or str(data.get("androidCertSha1","")).replace(":", "").to_upper() != CERT_SHA1 or data.get("callableUrl") != ADMISSION or data.get("roomUrl") != ROOM:
 		return false
 	var pattern := RegEx.new()
 	pattern.compile("^AIza[A-Za-z0-9_-]+$")
@@ -299,7 +299,7 @@ func send_input(direction: Vector2, sprint: bool) -> void:
 	_sprint = sprint
 
 func interact(action: String, seat: int) -> void:
-	if not is_joined or action not in ["door","merchant"] or seat not in range(4):
+	if not is_joined or action not in ["door","merchant"] or (action == "door" and seat not in range(4)) or (action == "merchant" and seat != -1):
 		return
 	var now: int = Time.get_ticks_msec()
 	if now - _last_interact_at < 350:

@@ -28,6 +28,10 @@ var joystick_origin := Vector2.ZERO
 var joystick_position := Vector2.ZERO
 var move_touch := -1
 var look_touch := -1
+var zoom_touch := -1
+var touch_positions: Dictionary = {}
+var previous_pinch := 0.0
+var preview: ValleyAvatarVisual
 var mouse_look := false
 var game_active := false
 var own_seat := -1
@@ -90,7 +94,9 @@ func _ready() -> void:
 	sound = AudioStreamPlayer.new()
 	sound.stream = load("res://assets/audio/ValleyAmbience.ogg")
 	sound.volume_db = -13
-	sound.finished.connect(func(): sound.play() if game_active else null)
+	sound.finished.connect(func():
+		if game_active:
+			sound.play())
 	add_child(sound)
 	_setup_residents()
 	_setup_house_labels()
@@ -186,6 +192,19 @@ func on_account(_email: String, verified: bool) -> void:
 	else:
 		ui.show_verification()
 
+func on_preview(face: int, hair: int, robe: int) -> void:
+	if is_instance_valid(preview):
+		preview.queue_free()
+	preview = _new_visual({"face":"face%02d" % (face+1),"hair":"hair%02d" % (hair+1),"clothing":"robe%02d" % (robe+1)})
+	if not preview:
+		return
+	add_child(preview)
+	preview.position = Vector3(-6,0,-5)
+	preview.rotation.y = PI
+	camera.position = Vector3(-6,1.42,-8.10)
+	# Look slightly beside the character, leaving room for the customization panel.
+	camera.look_at(Vector3(-5.1 if ui.language == "ar" else -6.9,1.15,-5))
+
 func on_create(player_name: String, family_name: String, face: int, hair: int, robe: int, crest: int, language: String) -> void:
 	if player_name.strip_edges().is_empty() or family_name.strip_edges().is_empty():
 		ui.set_status(ui.t("اكتب اسم الشخصية والعائلة","Enter character and family names"))
@@ -205,6 +224,9 @@ func on_membership(data: Dictionary) -> void:
 		ui.show_reconnect()
 
 func on_joined(data: Dictionary, position: Vector3) -> void:
+	if is_instance_valid(preview):
+		preview.queue_free()
+		preview = null
 	membership = data.duplicate(true)
 	own_seat = int(membership.get("ownSeat",-1))
 	if own_seat < 0 or own_seat > 3:
@@ -394,14 +416,24 @@ func _input(event: InputEvent) -> void:
 				move_touch = event.index
 				joystick_origin = event.position
 				joystick_position = event.position
-			elif event.position.x > screen.x*0.46 and look_touch == -1 and not (event.position.x > screen.x-260 and event.position.y > screen.y-220):
-				look_touch = event.index
+			elif event.position.x > screen.x*0.46 and not (event.position.x > screen.x-260 and event.position.y > screen.y-220):
+				touch_positions[event.index] = event.position
+				if look_touch == -1:
+					look_touch = event.index
+				elif zoom_touch == -1:
+					zoom_touch = event.index
+					previous_pinch = Vector2(touch_positions[look_touch]).distance_to(event.position)
 		elif not event.pressed:
 			if event.index == move_touch:
 				move_touch = -1
 				movement = Vector2.ZERO
 			if event.index == look_touch:
-				look_touch = -1
+				look_touch = zoom_touch
+				zoom_touch = -1
+			elif event.index == zoom_touch:
+				zoom_touch = -1
+			touch_positions.erase(event.index)
+			previous_pinch = 0.0
 	elif event is InputEventScreenDrag:
 		if event.index == move_touch:
 			var diff = (event.position-joystick_origin).limit_length(70)
@@ -409,9 +441,16 @@ func _input(event: InputEvent) -> void:
 			movement = Vector2(diff.x,-diff.y)/70.0
 			if movement.length() < 0.12:
 				movement = Vector2.ZERO
-		elif event.index == look_touch:
-			camera_yaw -= event.relative.x*0.0042
-			camera_pitch = clampf(camera_pitch + event.relative.y*0.0036,-0.22,0.62)
+		elif event.index == look_touch or event.index == zoom_touch:
+			touch_positions[event.index] = event.position
+			if look_touch >= 0 and zoom_touch >= 0:
+				var distance = Vector2(touch_positions[look_touch]).distance_to(Vector2(touch_positions[zoom_touch]))
+				if previous_pinch > 0.0:
+					camera_distance = clampf(camera_distance - (distance-previous_pinch)*0.012,1.6,4.5)
+				previous_pinch = distance
+			elif event.index == look_touch:
+				camera_yaw -= event.relative.x*0.0042
+				camera_pitch = clampf(camera_pitch + event.relative.y*0.0036,-0.22,0.62)
 	elif event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_RIGHT:
 			mouse_look = event.pressed
@@ -452,7 +491,12 @@ func on_signed_out() -> void:
 	movement = Vector2.ZERO
 	move_touch = -1
 	look_touch = -1
+	zoom_touch = -1
+	touch_positions.clear()
 	_joystick.hide()
+	if is_instance_valid(preview):
+		preview.queue_free()
+		preview = null
 	sound.stop()
 	if is_instance_valid(avatar):
 		avatar.queue_free()
@@ -477,6 +521,14 @@ func on_status(code: String) -> void:
 		"CONNECTING","RECONNECTING":
 			game_active = false
 			_joystick.hide()
+			movement = Vector2.ZERO
+			move_touch = -1
+			look_touch = -1
+			zoom_touch = -1
+			touch_positions.clear()
+			for peer in peers.values():
+				peer.visual.queue_free()
+			peers.clear()
 			ui.set_status(ui.t("جاري الاتصال بالسيرفر…","Connecting to the server…"))
 			ui.show_reconnect()
 		"VERIFICATION_SENT":

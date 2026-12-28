@@ -103,8 +103,8 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           sdkmanager --version
           # Runner SDK has already accepted standard Android SDK licenses.
-          sdkmanager "platforms;android-37" "platforms;android-36" "build-tools;36.1.0" "platform-tools" "ndk;29.0.14206865"
-          test -f "$ANDROID_HOME/platforms/android-37/android.jar"
+          sdkmanager "platforms;android-37.0" "platforms;android-36" "build-tools;36.1.0" "build-tools;37.0.0" "platform-tools" "ndk;29.0.14206865"
+          test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
           mkdir -p "$HOME/.config/godot"
           cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
@@ -127,7 +127,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p godot/addons "$RUNNER_TEMP/lotv-secure-classes"
-          javac -source 8 -target 8 -classpath "$ANDROID_HOME/platforms/android-37/android.jar" -d "$RUNNER_TEMP/lotv-secure-classes" godot/scripts/net/android/LotvSecureSession.java
+          javac -source 8 -target 8 -classpath "$ANDROID_HOME/platforms/android-37.0/android.jar" -d "$RUNNER_TEMP/lotv-secure-classes" godot/scripts/net/android/LotvSecureSession.java
           jar cf godot/addons/lotv-secure-session.jar -C "$RUNNER_TEMP/lotv-secure-classes" .
       - name: Prepare SDK 37 Gradle template and import project
         run: |
