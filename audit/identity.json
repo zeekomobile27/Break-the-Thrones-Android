@@ -1,0 +1,20 @@
+{
+  "product": "Lords of the Valley",
+  "productAr": "سادة الوادي",
+  "androidPackage": "com.zeekoltd.breakthethrones",
+  "visibleVersion": "1.1",
+  "previousVersionCodeLowerBound": 117,
+  "firebaseProject": "break-the-thrones",
+  "firebaseNamespaces": ["lotv_v1_players", "lotv_v1_families", "lotv_v1_regions"],
+  "repository": "zeekomobile27/Break-the-Thrones-Android",
+  "rollbackRef": "archive/btt-before-lotv-001",
+  "rollbackCommit": "20fcd0e8373dd60275662b90741d6c19d75d9f6b",
+  "rollbackTree": "a53f4d2ca2c1cfe8e8523492cc5466e62a3cf2eb",
+  "lastConfirmedSuccessfulAndroidRun": 52294702856,
+  "signingSecretNames": ["KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD"],
+  "optionalSigningCertificateVariable": "BTT_PRODUCTION_CERT_SHA256",
+  "orientation": "landscape",
+  "engineCandidate": "6000.3.31f1",
+  "urpCandidate": "17.3.0",
+  "releaseStatus": "blocked-pending-real-scene-sdk-signing-live-backend-device"
+}

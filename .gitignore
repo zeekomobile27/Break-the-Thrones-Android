@@ -1,41 +1,28 @@
-# Gradle / Android outputs
-.gradle/
-build/
-**/build/
-local.properties
-*.iml
-.idea/
-.DS_Store
-
-# Firebase config is downloaded from the actual Firebase project and must not be committed
-app/google-services.json
-app/btt-stage-google-services.json
-app/src/*/google-services.json
-
-# Signing material and local secrets
-*.jks
+# Unity generated data and artifacts
+unity/Library/
+unity/Temp/
+unity/Logs/
+unity/Obj/
+unity/UserSettings/
+unity/Build/
+unity/Builds/
+*.apk
+*.aab
+# Server dependencies and private credentials
+backend/node_modules/
+.env
+.env.*
+!.env.example
 *.keystore
-*.pem
-*.p12
-secrets.properties
-btt-preview.base64
-btt-preview-signing/
-
-# JavaScript dependencies and Firebase local-emulator logs
-node_modules/
-**/node_modules/
-**/.kotlin/
-*.log
-*.tmp
-*.temp
-*.hprof
-firebase-debug.log
-firestore-debug.log
-ui-debug.log
-functions/lib/
-verification/
-.tmp/
-
-# Isolated Stage project runtime settings (approved account IDs are private).
-backend/functions/.env
-backend/functions/.env.*
+*.jks
+*service-account*.json
+*serviceAccount*.json
+google-services.json
+GoogleService-Info.plist
+# Art workbench outputs are NOT production imports
+art/review/
+art/exports/
+third_party/makehuman/base.obj
+third_party/makehuman/default.mhskel
+third_party/makehuman/default_weights.mhw
+third_party/makehuman/adult-male.target

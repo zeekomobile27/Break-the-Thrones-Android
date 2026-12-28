@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <color name="black">#FF000000</color>
-    <color name="white">#FFFFFFFF</color>
-    <color name="royal_gold_light">#FFD700</color>
-    <color name="royal_gold_dark">#C5A059</color>
-    <color name="royal_progress_bg">#99333333</color>
-</resources>

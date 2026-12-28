@@ -1,0 +1,48 @@
+{
+  "repository": "makehumancommunity/makehuman",
+  "commit": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+  "files": [
+    {
+      "name": "base.obj",
+      "path": "makehuman/data/3dobjs/base.obj",
+      "sha": "d26635e9326e3cca30778fd7b9c00062b03cce09",
+      "ref": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+      "bytes": 1749303
+    },
+    {
+      "name": "default.mhskel",
+      "path": "makehuman/data/rigs/default.mhskel",
+      "sha": "b02cbecae00143856410d7561adf006d83bf9b3e",
+      "ref": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+      "bytes": 117790
+    },
+    {
+      "name": "default_weights.mhw",
+      "path": "makehuman/data/rigs/default_weights.mhw",
+      "sha": "66185806afacf87749be8e5cf6dbf66496b2a6b0",
+      "ref": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+      "bytes": 897521
+    },
+    {
+      "name": "adult-male.target",
+      "path": "makehuman/data/targets/macrodetails/caucasian-male-young.target",
+      "sha": "c3b82f92c5ced85599199cd184b0faf3b3fc6881",
+      "ref": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+      "bytes": 396479
+    },
+    {
+      "name": "LICENSE.ASSETS.md",
+      "path": "LICENSE.ASSETS.md",
+      "sha": "f3ede1fc3318f8d794e2cb51924186c62f02f71a",
+      "ref": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+      "bytes": 6962
+    },
+    {
+      "name": "LICENSE.md",
+      "path": "LICENSE.md",
+      "sha": "5d1a49d31ebdaa46b06c52eae2c005c678a63ffa",
+      "ref": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
+      "bytes": 3598
+    }
+  ]
+}

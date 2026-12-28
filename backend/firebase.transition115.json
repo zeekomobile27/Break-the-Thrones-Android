@@ -1,6 +1,0 @@
-{
-  "firestore": {
-    "rules": "firestore.transition115.rules",
-    "indexes": "firestore.indexes.json"
-  }
-}
