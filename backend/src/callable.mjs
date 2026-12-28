@@ -15,7 +15,7 @@ const known=new Set(['unauthenticated','permission-denied','invalid-argument','f
 // Source only. Must verify project, function region, existing providers and rules before deploying.
 const region=defineString('LOTV_REGION');
 const serviceAccount=defineString('LOTV_FUNCTION_SA');
-export const lotvEnterVillage=onCall({region,serviceAccount,maxInstances:3,timeoutSeconds:20},async request=>{
+export const lotvEnterVillage=onCall({region,serviceAccount,minInstances:0,maxInstances:1,concurrency:20,memory:"256MiB",timeoutSeconds:20},async request=>{
   try{
     const uid=await verifiedAccountUid(auth,request.auth);
     return await enterVillage(store,uid,request.data?.creation);

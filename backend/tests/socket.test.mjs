@@ -70,3 +70,20 @@ test('room auth rejects forged membership and reads only verified UID',async()=>
   const verified=await authenticateRoom(auth,db,'real-token-fixture-length-32-xxxx');
   assert.equal(verified.uid,'verified');assert.equal(verified.seat,1);
 });
+test('cloud idle authority is reacquired on demand before a socket upgrade',async t=>{
+ let active=false,acquisitions=0;
+ const server=createSocketServer({layout:compileLayout(fixture),
+   authority:()=>active,ensureAuthority:async()=>{acquisitions++;active=true;return true;},
+   authenticate:async()=>member('a',0)});
+ server.http.listen(0,'127.0.0.1');await once(server.http,'listening');
+ t.after(()=>server.shutdown());
+ const url='ws://127.0.0.1:'+server.http.address().port+'/v1/room';
+ const s=new WebSocket(url);
+ await once(s,'open'); assert.equal(acquisitions,1);
+ const next=once(s,'message');s.send(JSON.stringify({type:'auth',idToken:'fixture',sceneRevision:fixture.sceneRevision}));
+ const [payload]=await next;assert.equal(JSON.parse(payload).type,'joined');
+ s.close();await once(s,'close');
+ active=false;
+ const res=await fetch('http://127.0.0.1:'+server.http.address().port+'/healthz');
+ assert.equal(res.status,200);assert.equal(acquisitions,2);
+});

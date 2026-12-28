@@ -13,16 +13,15 @@ const layout=compileLayout(JSON.parse(await readFile(process.env.LOTV_LAYOUT_FIL
 const app=initializeApp({projectId:'break-the-thrones'});
 const auth=getAuth(app),db=getFirestore(app);
 const lease=new AuthorityLease(db);
-let leasePending=false;
-const renew=async()=>{
-  if(leasePending)return;
-  leasePending=true;
-  try{if(!await lease.acquire())console.warn('Room authority held by another instance');}
-  catch{console.warn('Room authority unavailable');}
-  finally{leasePending=false;}
+// Renew only while a client is connected; Cloud Run can suspend CPU on idle.
+let leasePending;
+const renew=()=>{
+  if(!leasePending)leasePending=lease.acquire().catch(()=>{
+    console.warn('Room authority unavailable');return false;
+  }).finally(()=>{leasePending=null;});
+  return leasePending;
 };
-await renew();
-const renewal=setInterval(renew,15000);
-const server=createSocketServer({layout,authority:()=>lease.active,authenticate:token=>authenticateRoom(auth,db,token)});
+const server=createSocketServer({layout,authority:()=>lease.active,ensureAuthority:renew,authenticate:token=>authenticateRoom(auth,db,token)});
+const renewal=setInterval(()=>{if(server.ws.clients.size>0)void renew();},15000);
 server.http.listen(Number(process.env.PORT||8080),'0.0.0.0');
 for(const signal of ['SIGTERM','SIGINT'])process.once(signal,async()=>{clearInterval(renewal);await server.shutdown();await lease.release().catch(()=>{});process.exit(0);});

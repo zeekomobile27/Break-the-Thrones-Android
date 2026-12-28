@@ -4,16 +4,22 @@ import {VillageRoom} from './room.mjs';
 
 // Authenticated real WebSocket transport. A single authority owns each room.
 // Do not horizontally scale this process until room routing/ownership is implemented.
-export function createSocketServer({authenticate,layout,authority=()=>true,maxConnections=128}){
+export function createSocketServer({authenticate,layout,authority=()=>true,ensureAuthority=async()=>authority(),maxConnections=64}){
   const rooms=new Map(),clients=new Map();
-  const http=createServer((req,res)=>{
-    if(req.url==='/healthz'&&req.method==='GET'){res.writeHead(authority()?200:503);res.end(authority()?'ok':'authority unavailable');}
+  const available=async()=>{try{return authority()||await ensureAuthority();}catch{return false;}};
+  const http=createServer(async(req,res)=>{
+    if(req.url==='/healthz'&&req.method==='GET'){const ok=await available();res.writeHead(ok?200:503);res.end(ok?'ok':'authority unavailable');}
     else {res.writeHead(404);res.end();}
   });
   const ws=new WebSocketServer({noServer:true,maxPayload:12288,perMessageDeflate:false});
-  http.on('upgrade',(req,socket,head)=>{
-    if(req.url!=='/v1/room'||ws.clients.size>=maxConnections||!authority()){socket.destroy();return;}
-    ws.handleUpgrade(req,socket,head,s=>ws.emit('connection',s,req));
+  let upgrades=0;
+  http.on('upgrade',async(req,socket,head)=>{
+    if(req.url!=='/v1/room'||ws.clients.size+upgrades>=maxConnections){socket.destroy();return;}
+    upgrades++;
+    try{
+      if(!await available()||socket.destroyed){socket.destroy();return;}
+      ws.handleUpgrade(req,socket,head,s=>ws.emit('connection',s,req));
+    }catch{socket.destroy();}finally{upgrades--;}
   });
   const send=(s,value)=>{
     if(s.readyState===WebSocket.OPEN){

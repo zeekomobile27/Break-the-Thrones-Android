@@ -6,6 +6,7 @@ PROJECT=break-the-thrones
 REGION="${LOTV_REGION:-}"
 MODE="${1:---preflight}"
 CLI=(npx --yes firebase-tools@16.0.1)
+if [[ -n "${LOTV_FIREBASE_CLI:-}" ]]; then CLI=("$LOTV_FIREBASE_CLI"); fi
 [[ "$MODE" == --preflight || "$REGION" =~ ^[a-z]+(-[a-z0-9]+)+[0-9]$ ]] || { echo 'Set LOTV_REGION to a verified supported region, e.g. europe-west1 only if appropriate.' >&2; exit 2; }
 case "$MODE" in --preflight|--deploy-functions|--deploy-room|--client-config) ;; *) echo 'Unknown mode' >&2; exit 2;; esac
 for cmd in gcloud node npm python3; do command -v "$cmd" >/dev/null || { echo "Missing $cmd"; exit 2; }; done

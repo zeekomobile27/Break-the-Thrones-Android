@@ -1,35 +1,35 @@
-npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
 
 > lotv-village-domain@0.0.1 test
 > node --test tests/*.test.mjs
 
-✔ one verified account enters alone and restores same seat on return (15.238243ms)
-✔ five concurrent accounts occupy 4+1 with no fifth seat (8.322419ms)
-✔ concurrent retries for one UID never reserve twice (8.582601ms)
-✔ 100 registrations keep all villages isolated and <= 4 (1862.579203ms)
-✔ account payload never reveals UIDs of other families (1.490892ms)
-✔ configured region capacity is never exceeded (1.97395ms)
-✔ same normalized family name conflicts in the assigned village (0.537338ms)
-✔ suspended account cannot restore; appearance values are allowlisted (1.119534ms)
-✔ forged or anonymous authentication is not accepted (0.543037ms)
-✔ Firestore adapter forwards operations atomically and forbids reads after writes (0.579812ms)
-✔ two processes cannot share the movement authority; expired lease fenced before takeover (1.535089ms)
-✔ room reflects genuine authenticated joins, not generated peers (2.768696ms)
-✔ foreign village, duplicate seat, and fifth member are refused (3.075567ms)
-✔ reconnection invalidates old session; stale packet is rejected (0.727885ms)
-✔ server speed limit and collision boundary; client claimed position ignored (1.474288ms)
-✔ stops stale movement when input ceases (0.342375ms)
-✔ limits flood and invalid values (0.306471ms)
-✔ socket transport: authenticated join, isolation, movement, session replacement, rejection (309.79911ms)
-✔ layout prevents collisions with wall radius; malformed scene rejected (1.520868ms)
-✔ room auth rejects forged membership and reads only verified UID (2.237446ms)
-✔ actual world collision map has 4 independent houses, safe walking paths, closed and open doors (1.777183ms)
-✔ server owns door access, distance, passage and snapshot; another seat cannot open (4.477085ms)
-ℹ tests 22
+✔ one verified account enters alone and restores same seat on return (20.440202ms)
+✔ five concurrent accounts occupy 4+1 with no fifth seat (9.38543ms)
+✔ concurrent retries for one UID never reserve twice (19.919318ms)
+✔ 100 registrations keep all villages isolated and <= 4 (2725.656048ms)
+✔ account payload never reveals UIDs of other families (0.957701ms)
+✔ configured region capacity is never exceeded (2.013739ms)
+✔ same normalized family name conflicts in the assigned village (0.772402ms)
+✔ suspended account cannot restore; appearance values are allowlisted (1.35605ms)
+✔ forged or anonymous authentication is not accepted (0.789127ms)
+✔ Firestore adapter forwards operations atomically and forbids reads after writes (1.385944ms)
+✔ two processes cannot share the movement authority; expired lease fenced before takeover (1.267457ms)
+✔ room reflects genuine authenticated joins, not generated peers (2.411348ms)
+✔ foreign village, duplicate seat, and fifth member are refused (1.217041ms)
+✔ reconnection invalidates old session; stale packet is rejected (0.768876ms)
+✔ server speed limit and collision boundary; client claimed position ignored (0.867986ms)
+✔ stops stale movement when input ceases (0.787144ms)
+✔ limits flood and invalid values (0.668295ms)
+✔ socket transport: authenticated join, isolation, movement, session replacement, rejection (325.710305ms)
+✔ layout prevents collisions with wall radius; malformed scene rejected (8.506583ms)
+✔ room auth rejects forged membership and reads only verified UID (3.224892ms)
+✔ cloud idle authority is reacquired on demand before a socket upgrade (104.288989ms)
+✔ actual world collision map has 4 independent houses, safe walking paths, closed and open doors (1.098542ms)
+✔ server owns door access, distance, passage and snapshot; another seat cannot open (2.084105ms)
+ℹ tests 23
 ℹ suites 0
-ℹ pass 22
+ℹ pass 23
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 2149.825696
+ℹ duration_ms 3164.66796
