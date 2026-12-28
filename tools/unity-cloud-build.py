@@ -53,7 +53,18 @@ def api(method, path, payload=None, expected=(200,)):
             response = err
         with response:
             code = response.code
-            need(code in expected, f"Unity API {method} returned HTTP {code}. Check target and scoped service-account access.")
+            if code not in expected:
+                # Report only fixed diagnostic categories; never print a raw API response.
+                if method == "POST" and path.endswith("/builds") and code == 422:
+                    detail = response.read(64 * 1024).decode("utf-8", errors="replace").lower()
+                    markers = (("editor version", ("unityversion", "unity version", "editor version")),
+                               ("source control", ("commit", "branch", "repository", "revision", "source control")),
+                               ("builder eligibility", ("machine type", "machinetypelabel", "operating system", "free tier", "quota", "billing", "allowance")),
+                               ("signing configuration", ("keystore", "credential", "signing")),
+                               ("target configuration", ("buildtarget", "build target", "disabled", "validation")))
+                    categories = [name for name, patterns in markers if any(p in detail for p in patterns)]
+                    print("Unity start rejection categories: " + (", ".join(categories) or "not classified"), file=sys.stderr)
+                raise Refuse(f"Unity API {method} returned HTTP {code}. Check target and scoped service-account access.")
             raw = response.read(12 * 1024 * 1024)
             try:
                 return json.loads(raw)
@@ -203,9 +214,11 @@ def main():
         # PUT replaces all environment variables, so verify_target rejects unrelated keys.
         api("PUT", target + "/envvars", {"LOTV_RUNTIME_CONFIG_JSON": runtime_config(),
               "LOTV_VERSION_CODE": version, "LOTV_UBA_INTERMEDIATE": "true"})
+        # The verified target pins the exact Editor. Avoid a redundant version override
+        # (the API target uses the underscore-form ID rather than the dotted display version).
         result = api("POST", target + "/builds",
                      {"commit": commit, "branch": "main", "clean": False,
-                      "label": f"LOTV-001 {commit[:12]} version {version}", "unityVersion": VERSION},
+                      "label": f"LOTV-001 {commit[:12]} version {version}"},
                      expected=(202,))
         number = number_from_start(result)
         print(f"Unity build #{number} queued. Do not start a duplicate build.")
