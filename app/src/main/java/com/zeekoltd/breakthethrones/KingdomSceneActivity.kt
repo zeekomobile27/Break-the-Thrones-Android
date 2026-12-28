@@ -46,6 +46,12 @@ open class KingdomSceneActivity : AppCompatActivity() {
     private var worldReadOnlySync=false
     private var worldNeedsReconnect = false
     private var worldReconnectAt = 0L
+    private var worldReconnectFailures=0
+    private fun scheduleWorldReconnect(){
+        worldNeedsReconnect=true
+        worldReconnectFailures=(worldReconnectFailures+1).coerceAtMost(5)
+        worldReconnectAt=android.os.SystemClock.elapsedRealtime()+worldReconnectDelay(worldReconnectFailures)
+    }
     private fun identityCurrent(): Boolean = !BuildConfig.BTT_LIVE_SERVER ||
         liveUid != null && LiveSession.auth(this).currentUser?.uid == liveUid
 
@@ -83,6 +89,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
     private var worldExpanded=false
     private var liveMapFrame:FrameLayout?=null
     private var liveMapShield:View?=null
+    private var liveMapNotice:LinearLayout?=null
     private var lastLiveSectorRead=0L
     private var viewportMap:WorldSceneView?=null
     private var viewportCaption:TextView?=null
@@ -104,6 +111,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
     private var streamTrafficUntil=0L
     private var trafficScanAt=0L
     private var streamCastlesReady=false
+    private var streamCastlesConfirmed=false
     private var streamedCastles=emptyList<WorldMapSite>()
     private val streamKnownCastles=mutableSetOf<String>()
     private var streamLegacyCastles=emptyList<WorldMapSite>()
@@ -115,7 +123,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
     private fun resetLiveRealm(){
         streamRealm=null;streamBoardReady=false;streamBoardDirty=true
         streamSectorReady=false;streamTrafficReady=false;streamTrafficDirty=true;streamTrafficUntil=0L;trafficScanAt=0L
-        streamCastlesReady=false;streamedCastles=emptyList();streamKnownCastles.clear();streamLegacyCastles=emptyList();streamLegacyLoaded=false;streamLand=emptyMap();streamContest=emptyMap()
+        streamCastlesReady=false;streamCastlesConfirmed=false;streamedCastles=emptyList();streamKnownCastles.clear();streamLegacyCastles=emptyList();streamLegacyLoaded=false;streamLand=emptyMap();streamContest=emptyMap()
         streamUrgent.clear();streamVisualDirty=true
     }
     private fun connectLiveViews(){
@@ -140,7 +148,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
         liveViews.realm(realm,{sites,ready->
             streamCastlesReady=ready
             if(ready){
-                streamKnownCastles.addAll(sites.map{it.id});streamedCastles=sites;castleComplete=true
+                streamCastlesConfirmed=true;streamKnownCastles.addAll(sites.map{it.id});streamedCastles=sites;castleComplete=true
             }else{castleComplete=false;castleNextAt=0L}
             streamVisualDirty=true;castleDialogRefresh?.invoke();updateViewport()
         },{ready,change->
@@ -153,7 +161,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
     }
     private fun viewportSites(pages:List<WorldDisplayPage>,home:WorldPoint):List<WorldMapSite>{
         val detailed=pages.flatMap{it.visualSites()}
-        return if(streamCastlesReady)mergeKingdomMapSites(
+        return if(streamCastlesConfirmed)mergeKingdomMapSites(
             detailed.filter{it.resource!="castle"||(it.appearance==null&&it.id !in streamKnownCastles)},
             streamedCastles+streamLegacyCastles.filter{it.id !in streamKnownCastles},home)
         else mergeKingdomMapSites(pages.flatMap{it.visualSites()},castleSites,home)
@@ -323,7 +331,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
     private fun updateViewport(){
         val map=viewportMap ?: return
         val anchor=viewportAnchor ?: return
-        if(!live||!chamberResumed||tab!=6||!worldExpanded||!map.isAttachedToWindow||world!==anchor)return
+        if(!live||!identityCurrent()||!chamberResumed||tab!=6||!worldExpanded||!map.isAttachedToWindow||world!==anchor)return
         if(hasWindowFocus()||castleDialog?.isShowing==true)updateCastleDirectory(anchor)
         if(!hasWindowFocus())return
         val now=android.os.SystemClock.elapsedRealtime()
@@ -367,7 +375,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
         viewportCaption?.text=coords+note
         // Display cached sectors even while an operation is pending. Network reads start
         // only while idle; a read already in flight cannot delay or overwrite a command.
-        if(busy||pending||viewportReading||now<viewportResyncAt||(now-viewportMovedAt<450L&&map.trackingSlot()==null))return
+        if(busy||pending||worldNeedsReconnect||viewportReading||now<viewportResyncAt||(now-viewportMovedAt<450L&&map.trackingSlot()==null))return
         if(streamOwnerReady&&streamRevision>anchor.revision){reconcileWorldDisplay(map,anchor,now);return}
         streamUrgent.retainAll(wanted.toSet())
         val urgent=if(viewportReads.canStartEvent(now))wanted.filter{it in streamUrgent&&viewportReads.allowed(it,now)}.take(3) else emptyList()
@@ -466,29 +474,19 @@ open class KingdomSceneActivity : AppCompatActivity() {
             main.post{
                 if(!live)return@post
                 busy=false;worldReadOnlySync=false;pending=unresolved;status="";hideLiveMapLoading()
-                if(unresolved){render();return@post}
+                if(unresolved){showMapNotice();return@post}
                 if(world!==anchor||viewportMap!==map||!chamberResumed||tab!=6)return@post
                 result.onSuccess{full->
-                    val page=requireNotNull(full.sector)
-                    // Capture camera at completion, not before a slow response. Never carry it
-                    // into a different home/realm after a confirmed migration.
-                    val camera=map.cameraPose();val tracked=map.trackingSlot()
-                    val sameHome=page.home==anchor.home&&page.json.getString("realm")==anchor.json.getString("realm")
-                    accept(full);sectorPages.clear();sectorChoice=page.request
-                    worldPose=if(sameHome)camera else WorldCameraPose(page.home.x,page.home.y,2.2f)
-                    if(sameHome && anchor.homeAppearance==page.homeAppearance && viewportCaption!=null){
-                        page.bindConfirmed(map)
-                        bindViewport(map,page,requireNotNull(viewportCaption))
-                        val balance=page.json.getJSONObject("balance")
-                        viewportBalanceLabels.forEach{(k,v)->v.text=balance.getLong(k).toString()}
-                        if(tracked!=null)map.trackMarch(tracked)
-                    }else render()
+                    acceptAndShow(full)
                 }.onFailure{
                     // Preserve last confirmed imagery. Subsequent targeting still obtains a
                     // fresh revision-checked tile. Retry reconciliation, not a mutation.
                     val at=android.os.SystemClock.elapsedRealtime()
                     viewportResyncAt=at+15_000L
                     viewportReads.finish(key,at,false)
+                    status=failure(it)
+                    scheduleWorldReconnect()
+                    showMapNotice()
                 }
                 reconcileReminder()
             }
@@ -542,7 +540,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
         boardContent(v.events),boardContent(v.charters),boardContent(v.frontier),boardContent(v.exchange),boardContent(v.kingdoms),
         boardContent(v.royalCourt),boardContent(v.diplomatic),boardContent(v.rally),boardContent(v.mail),boardContent(v.compensations),boardContent(v.territory)).joinToString("|")
     private fun updateVisibleBoard(){
-        if(!BuildConfig.BTT_LIVE_SERVER||!live||!chamberResumed||tab==6||busy||pending||boardReading||!hasWindowFocus()||
+        if(!BuildConfig.BTT_LIVE_SERVER||!live||!identityCurrent()||!chamberResumed||tab==6||busy||pending||boardReading||!hasWindowFocus()||
             data==null||profile==null||caravanPlannerOpen||currentFocus is android.widget.EditText)return
         val elapsed=android.os.SystemClock.elapsedRealtime()
         val due=timerLabels.any{(_,deadline,_)->deadline<=serverNow()}
@@ -554,15 +552,18 @@ open class KingdomSceneActivity : AppCompatActivity() {
         val before=profile
         boardReadAt=elapsed;boardReading=true;streamBoardDirty=false
         worker.execute{
-            val read=runCatching{val g=connection();check(!g.hasPending());val v=capture(g,request);v to fingerprint(v)}
+            val read=runCatching{val g=connection();check(!g.hasPending());val v=capture(g,request);v to requireNotNull(v.renderSignature)}
             main.post{
                 boardReading=false
-                if(!live||!chamberResumed||busy||pending||renderEpoch!=epoch||profile!==before||!hasWindowFocus()||currentFocus is android.widget.EditText){streamBoardDirty=true;return@post}
+                if(!live||!identityCurrent()||!chamberResumed||busy||pending||renderEpoch!=epoch||profile!==before||!hasWindowFocus()||currentFocus is android.widget.EditText){streamBoardDirty=true;return@post}
                 read.onSuccess{(v,signature)->
                     boardFailures=0;boardRetryAt=0L;boardConnectionLabel?.visibility=View.GONE
                     if(signature!=boardFingerprint){
                         val oldScroll=(body.parent as? ScrollView)?.scrollY ?: 0
-                        accept(v);boardFingerprint=signature;render()
+                        val sameHeader=royalCourt?.optJSONObject("notice")?.toString()==v.royalCourt?.optJSONObject("notice")?.toString() &&
+                            royalCourt?.optJSONObject("term")?.toString()==v.royalCourt?.optJSONObject("term")?.toString()
+                        accept(v);boardFingerprint=signature
+                        if(!sameHeader || !renderBoardBody())render()
                         val scroller=body.parent as? ScrollView
                         scroller?.let{sc->sc.post{sc.scrollTo(0,oldScroll)}}
                         reconcileReminder()
@@ -641,7 +642,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
     private var territoryData:JSONObject?=null
     private class AcceptedRefreshError(cause: Throwable) : java.io.IOException("ACCEPTED_REFRESH_FAILED", cause)
     private data class Fetch(val query: String, val after: String?, val tag: String?, val listing: Boolean, val world: Boolean, val sector: SectorRequest?, val palace: Boolean, val provinces:Boolean,val region:Int?,val events:Boolean,val charters:Boolean,val charterAfter:String?,val frontier:Boolean,val frontierRegion:Int?,val palaceArchiveWeek:Long?,val siegeArchiveWeek:Long?,val exchange:Boolean,val kingdoms:Boolean,val seat:Boolean,val seatAwardWeek:Long?,val diplomacy:Boolean,val partner:String?,val marketPartner:String?,val rally:Boolean,val mail:Boolean,val sectorRealm:String?,val territory:Boolean,val territoryPage:Int)
-    private data class ViewData(val dashboard: JSONObject?, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?,val frontier:JSONObject?,val exchange:JSONObject?,val kingdoms:JSONObject?,val royalCourt:JSONObject?,val diplomatic:JSONObject?,val rally:JSONObject?,val mail:JSONObject?,val compensations:JSONObject?,val territory:JSONObject?)
+    private data class ViewData(val dashboard: JSONObject?, val snapshot: StrategySnapshot, val directory: JSONObject?, val detail: JSONObject?, val sector: SharedSectorSnapshot?, val palace: JSONObject?,val province:JSONObject?,val events:JSONObject?,val charters:JSONObject?,val frontier:JSONObject?,val exchange:JSONObject?,val kingdoms:JSONObject?,val royalCourt:JSONObject?,val diplomatic:JSONObject?,val rally:JSONObject?,val mail:JSONObject?,val compensations:JSONObject?,val territory:JSONObject?,val renderSignature:String?=null)
     private val timerLabels = mutableListOf<Triple<TextView, Long, String>>()
     private val phaseLabels = mutableListOf<Pair<TextView, CaravanTimeline>>()
     private val frontierPhaseLabels = mutableListOf<Pair<TextView,JSONObject>>()
@@ -831,7 +832,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
         }
         if(BuildConfig.BTT_LIVE_SERVER && tab==6 && world!=null && !busy){
             val memory=LiveGameMemory.read(liveUid)
-            if(memory?.pending==true){if(!pending){pending=true;render()}}
+            if(memory?.pending==true){if(!pending){pending=true;if(viewportMap?.isAttachedToWindow==true)showMapNotice() else render()}}
             else if(memory?.snapshot?.revision?.let{it != profile?.revision}==true || (pending && memory?.pending==false)){
                 pending=false
                 val map=viewportMap
@@ -863,10 +864,10 @@ open class KingdomSceneActivity : AppCompatActivity() {
         return existing
     }
     private fun fetch(tag: String? = null) = Fetch(prefix, cursor, tag, tab == 1, tab == 6, sectorChoice, tab == 7 && kingdomSection == 0, tab==7&&kingdomSection==3,provinceRegion,tab==7&&kingdomSection==4,tab==8&&charterSection in 0..3,charterAfter,tab==4&&workSection==7,frontierRegion,palaceArchiveWeek,siegeArchiveWeek,tab==8&&charterSection==4,tab==7&&kingdomSection==5,provinceSeatMode,seatAwardWeek,tab==8&&charterSection==5,diplomacyPartner,exchangePartner,tab==4 && workSection==3 && armySection==7,tab==5,sectorIntentRealm ?: profile?.state?.optJSONObject("home")?.optString("realm"),tab==0&&territoryMode,territoryPage)
-    private fun capture(g: ChamberStrategyGateway, request: Fetch, afterMutation:Boolean=false): ViewData {
+    private fun capture(g: ChamberStrategyGateway, request: Fetch, afterMutation:Boolean=false, forceSync:Boolean=false): ViewData {
         // World entry and viewport refresh are not alliance operations. Read the
         // sector with the already confirmed state first; only reconcile on conflict.
-        val warm = if(BuildConfig.BTT_LIVE_SERVER && request.world && !afterMutation)
+        val warm = if(BuildConfig.BTT_LIVE_SERVER && request.world && !afterMutation && !forceSync)
             g.snapshot()?.takeIf { it.state.optJSONObject("home")!=null } else null
         val synced = warm ?: if(afterMutation)g.syncAfterAcceptedMutation() else g.sync()
         var snap = if(synced.state.optJSONObject("home")==null)g.joinWorld() else synced
@@ -890,7 +891,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
             if(it.getLong("playerRevision") != snap.revision || it.getString("realm") != home?.getString("realm"))
                 throw StrategyApiError("ABORTED","REVISION_CONFLICT")
         }
-        return ViewData(dash, snap, if(request.listing)g.allianceDirectory(request.query,request.after)else null, request.tag?.let{g.alliance(it)},
+        val result=ViewData(dash, snap, if(request.listing)g.allianceDirectory(request.query,request.after)else null, request.tag?.let{g.alliance(it)},
             sector, if (request.palace) g.palace().let { response -> response.getJSONObject("palace").also { p ->
                 response.optJSONObject("siege")?.let { siege ->
                     request.siegeArchiveWeek?.let { week ->
@@ -942,6 +943,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
                 val territory=it.optJSONObject("territory")
                 require(territory==null || territory.getString("tag")==dash?.optString("membership"))
             } else null)
+        return if(request.world || !BuildConfig.BTT_LIVE_SERVER)result else result.copy(renderSignature=fingerprint(result))
     }
     private fun accept(v: ViewData) {
         val previousHome=profile?.state?.optJSONObject("home")
@@ -964,12 +966,77 @@ open class KingdomSceneActivity : AppCompatActivity() {
         territoryData?.optJSONObject("territory")?.let{territoryPage=it.getInt("page")}
         data = v.dashboard ?: data?.takeIf { it.optLong("playerRevision",-1L)==v.snapshot.revision && it.optString("realm")==nextHome?.optString("realm") }
         profile = v.snapshot
-        worldNeedsReconnect=false
+        worldNeedsReconnect=false;worldReconnectFailures=0
         bindLiveRealm()
         directory = v.directory; detail = v.detail; world = v.sector; palace = v.palace; province=v.province; royalEvents=v.events; allianceCharters=v.charters; frontierPublic=v.frontier; allianceExchange=v.exchange; diplomatic=v.diplomatic; allianceRally=v.rally
         if(v.sector!=null)lastLiveSectorRead=android.os.SystemClock.elapsedRealtime()
-        if(BuildConfig.BTT_LIVE_SERVER){boardReadAt=android.os.SystemClock.elapsedRealtime();boardFailures=0;boardRetryAt=0L;boardFingerprint=if(tab!=6)fingerprint(v) else null}
+        if(BuildConfig.BTT_LIVE_SERVER){boardReadAt=android.os.SystemClock.elapsedRealtime();boardFailures=0;boardRetryAt=0L;boardFingerprint=v.renderSignature}
         pending = false
+    }
+    /** Apply only authenticated, revision-checked view data. Existing callbacks use
+     * the current world page; no mutation is authorized by display caches. */
+    private fun acceptWorldView(v:ViewData):Boolean {
+        val map=viewportMap
+        val old=world
+        val page=v.sector
+        val caption=viewportCaption
+        if(!BuildConfig.BTT_LIVE_SERVER || tab!=6 || !worldExpanded ||
+            map==null || old==null || page==null || caption==null ||
+            !map.isAttachedToWindow || !identityCurrent() ||
+            old.home!=page.home || old.homeAppearance!=page.homeAppearance ||
+            old.json.getString("realm")!=page.json.getString("realm")) {
+            // A home/realm/appearance change requires rebuilding the home sprite.
+            accept(v)
+            return false
+        }
+        val start=android.os.SystemClock.elapsedRealtime()
+        val camera=map.cameraPose()
+        val tracked=map.trackingSlot()
+        accept(v)
+        sectorChoice=page.request;sectorPages.clear();worldPose=camera
+        page.bindConfirmed(map)
+        bindViewport(map,page,caption)
+        val balance=page.json.getJSONObject("balance")
+        viewportBalanceLabels.forEach{(k,label)->
+            val next=balance.getLong(k).toString()
+            if(label.text.toString()!=next)label.text=next
+        }
+        if(tracked!=null && map.trackingSlot()!=tracked)map.trackMarch(tracked)
+        showMapNotice()
+        LivePerformanceTrace.record("world_retained_apply",android.os.SystemClock.elapsedRealtime()-start)
+        return true
+    }
+    private fun acceptAndShow(v:ViewData) {
+        if(!acceptWorldView(v))render()
+    }
+    /** A failed read does not delete the last confirmed world. Commands stay gated;
+     * a lost receipt must be resolved through its original journal. */
+    private fun showMapNotice() {
+        val frame=liveMapFrame ?: return
+        if(!BuildConfig.BTT_LIVE_SERVER || tab!=6 || !frame.isAttachedToWindow)return
+        liveMapNotice?.let{frame.removeView(it)}
+        liveMapNotice=null
+        if(status.isEmpty()&&!pending&&!worldNeedsReconnect)return
+        val panel=LinearLayout(this).apply{
+            orientation=LinearLayout.VERTICAL
+            background=bg()
+            setPadding(dp(7),dp(4),dp(7),dp(4))
+        }
+        val message=if(status.isNotEmpty())status else if(pending)
+            t("طلب محفوظ بانتظار الإيصال","Saved request awaiting receipt")
+        else t("آخر بيانات معتمدة • استعادة الاتصال","Last confirmed data • reconnecting")
+        line(panel,message,true)
+        if(pending)pendingControls(panel)
+        else if(worldNeedsReconnect)button(panel,t("إعادة الاتصال","Reconnect"),!busy){refresh()}
+        frame.addView(panel,FrameLayout.LayoutParams(-1,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{
+            topMargin=dp(104);marginStart=dp(18);marginEnd=dp(18)
+        })
+        liveMapNotice=panel
+        if(!pending&&!worldNeedsReconnect){
+            main.postDelayed({
+                if(liveMapNotice===panel){frame.removeView(panel);liveMapNotice=null}
+            },2200L)
+        }
     }
     private fun failure(e: Throwable): String {
         val reason = e.message.orEmpty()
@@ -1060,6 +1127,10 @@ open class KingdomSceneActivity : AppCompatActivity() {
     }
     private fun <T> run(loading: String, call: (ChamberStrategyGateway) -> T, done: (T) -> Unit) {
         if (busy || !live || !identityCurrent()) return
+        if(BuildConfig.BTT_LIVE_SERVER && worldNeedsReconnect && !worldReadOnlySync && !pending){
+            android.widget.Toast.makeText(this,t("آخر بيانات معتمدة؛ جارٍ استعادة الاتصال","Last confirmed data; reconnecting"),android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         OperationReminderManager.pauseSchedule(this, reminderSession)
         busy = true; status = loading
         if(!showLiveMapLoading()){
@@ -1091,10 +1162,17 @@ open class KingdomSceneActivity : AppCompatActivity() {
                     if (live && identityCurrent()) {
                         busy = false; worldReadOnlySync=false; pending = unresolved; status = failure(e);boardCommandEpoch++;pendingStatus129?.visibility=View.GONE;hideLiveMapLoading()
                         if(BuildConfig.BTT_LIVE_SERVER&&tab==6&&!pending&&identityCurrent()) {
-                            worldNeedsReconnect=true;worldReconnectAt=android.os.SystemClock.elapsedRealtime()+3_000L
+                            scheduleWorldReconnect()
                         }
-                        // Never allow modifying from a potentially stale view after any failed request.
-                        data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null;compensationData=null;territoryData=null; render()
+                        if(BuildConfig.BTT_LIVE_SERVER && tab==6 && worldExpanded &&
+                            world!=null && profile!=null && viewportMap?.isAttachedToWindow==true) {
+                            data=null
+                            if(!worldNeedsReconnect)scheduleWorldReconnect()
+                            showMapNotice()
+                        }else{
+                            // No verified scene to retain, or a different board: fail closed.
+                            data = null; profile = null; detail = null; directory = null; world = null; palace = null; province=null; royalEvents=null; allianceCharters=null;allianceExchange=null;diplomatic=null;frontierPublic=null;frontierRegion=null;kingdoms=null;royalCourt=null;royalDispatches=null;compensationData=null;territoryData=null; render()
+                        }
                     }
                 }
             }
@@ -1102,11 +1180,12 @@ open class KingdomSceneActivity : AppCompatActivity() {
     }
     private fun refresh(tag: String? = null, after: (() -> Unit)? = null) {
         val request = fetch(tag)
-        if(BuildConfig.BTT_LIVE_SERVER && request.world && !busy && !pending)worldReadOnlySync=true
+        val reconnect=worldNeedsReconnect
+        if(BuildConfig.BTT_LIVE_SERVER && (request.world||reconnect) && !busy && !pending)worldReadOnlySync=true
         run(t("جارٍ تحديث المجلس…", "Refreshing chamber…"), { g ->
             if (g.hasPending()) throw java.io.IOException("EMULATOR_OPERATION_PENDING")
-            capture(g, request)
-        }) { accept(it); render(); if(after==null)maybeRoyalGreeting() else if(live && profile!=null)after() }
+            capture(g, request, forceSync=reconnect)
+        }) { acceptAndShow(it); if(after==null)maybeRoyalGreeting() else if(live && profile!=null)after() }
     }
     private fun recoveryConsole(repair:Boolean=false) {
         if(busy || pending || !live)return
@@ -1176,7 +1255,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
             val hadPending = g.hasPending()
             if (hadPending) g.retryPending()
             try { capture(g, request, afterMutation=hadPending) } catch (e: Exception) { if (hadPending) throw AcceptedRefreshError(e) else throw e }
-        }) { accept(it); status = t("حُسم الطلب وتحدثت الحالة.", "Request resolved; state refreshed."); render() }
+        }) { status = t("حُسم الطلب وتحدثت الحالة.", "Request resolved; state refreshed."); acceptAndShow(it) }
     }
     private fun openCityScene() {
         if ((busy&&!worldReadOnlySync) || pending || profile == null || !live) return
@@ -1289,9 +1368,13 @@ open class KingdomSceneActivity : AppCompatActivity() {
             action(g)
             try { capture(g, request, afterMutation=true) } catch (e: Exception) { throw AcceptedRefreshError(e) }
         }) {
-            accept(it); status = label
-            if (data?.isNull("membership") == false && tab == 1) { tab = 0; detail = null }
-            render()
+            status = label
+            if(BuildConfig.BTT_LIVE_SERVER && tab==6){acceptAndShow(it)}
+            else {
+                accept(it)
+                if (data?.isNull("membership") == false && tab == 1) { tab = 0; detail = null }
+                render()
+            }
         }
     }
     private fun command(type: String, tag: String, revision: Long, target: String? = null, mode: String? = null) {
@@ -1427,7 +1510,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
         renderEpoch++;boardConnectionLabel=null;pendingStatus129=null
         stopTrafficTracking?.invoke();stopTrafficTracking=null
         timerLabels.clear(); phaseLabels.clear();frontierPhaseLabels.clear();commandPhaseLabels.clear();royalNoticeLabel=null; royalNoticeUntil=0L
-        liveMapFrame=null;liveMapShield=null;viewportMap=null;viewportCaption=null;viewportBalanceLabels.clear()
+        liveMapFrame=null;liveMapShield=null;liveMapNotice=null;viewportMap=null;viewportCaption=null;viewportBalanceLabels.clear()
         screen.removeAllViews()
         val immersiveWorld = BuildConfig.BTT_LIVE_SERVER && tab==6 && worldExpanded
         screen.setPadding(if(immersiveWorld)0 else dp(10),if(immersiveWorld)0 else dp(8),if(immersiveWorld)0 else dp(10),if(immersiveWorld)0 else dp(6))
@@ -1498,7 +1581,23 @@ open class KingdomSceneActivity : AppCompatActivity() {
         val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(16)) }
         screen.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f)); scroll.addView(body, ViewGroup.LayoutParams(-1, -2))
+        populateBoardBody()
+    }
+    private fun populateBoardBody() {
         when (tab) { 0 -> membership(); 1 -> directory(); 2 -> projects(); 3 -> help(); 4 -> works(); 5 -> history(); 6 -> worldBoard(); 7 -> kingdomBoard(); 8 -> allianceCharterBoard() }
+    }
+    private fun renderBoardBody():Boolean {
+        if(!BuildConfig.BTT_LIVE_SERVER || tab==6 || pending || busy || data==null ||
+            !::body.isInitialized || body.parent !is ScrollView || !body.isAttachedToWindow)return false
+        val start=android.os.SystemClock.elapsedRealtime()
+        return try{
+            renderEpoch++
+            timerLabels.clear();phaseLabels.clear();frontierPhaseLabels.clear();commandPhaseLabels.clear()
+            body.removeAllViews()
+            populateBoardBody()
+            LivePerformanceTrace.record("board_body_apply",android.os.SystemClock.elapsedRealtime()-start)
+            true
+        }catch(e:Exception){false}
     }
     private fun membership() {
         val guild = data?.optJSONObject("alliance")
@@ -1932,7 +2031,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
     private fun charterQuote(board:JSONObject,c:JSONObject,title:String){
         val revision=board.getLong("playerRevision")
         run(t("جارٍ حساب شروط المعاهدة…","Checking charter requirements…"),{it.previewAllianceCharter(c,revision)}){q->
-            render()
+            showAfterPreview()
             val changes=q.getJSONObject("itemDelta")
             val items=changes.keys().asSequence().joinToString("\n"){itemName(it)+" +"+changes.getLong(it)}
             val note=when(c.getString("type")){
@@ -2794,7 +2893,10 @@ open class KingdomSceneActivity : AppCompatActivity() {
                             dialog.dismiss();refresh()
                         }else if(!busy && !pending){
                             dialog.dismiss()
-                            quote(action(slot),title)
+                            val command=action(slot)
+                            if(BuildConfig.BTT_LIVE_SERVER&&source.optJSONObject("cityTarget")!=null&&key in setOf("attackOptions","reinforcementOptions","stationOptions","rallyOptions"))
+                                confirmTileDispatch(source,q,command,title)
+                            else quote(command,title)
                         }
                     }
                     val send=box.getChildAt(box.childCount-1)
@@ -4440,7 +4542,12 @@ open class KingdomSceneActivity : AppCompatActivity() {
         }
     }
 
+    private fun showAfterPreview() {
+        if(!BuildConfig.BTT_LIVE_SERVER || (tab==6 && viewportMap?.isAttachedToWindow!=true) ||
+            (tab!=6 && data==null))render()
+    }
     private fun quote(action: JSONObject, title: String) {
+        if(busy||pending)return
         val actionJson = action.toString()
         val visibleRevision = profile?.revision ?: return
         run(t("جارٍ حساب الشروط والتكلفة…", "Calculating requirements and cost…"), { g ->
@@ -4453,7 +4560,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
                 refresh()
                 return@run
             }
-            render()
+            showAfterPreview()
             val cost = q.getJSONObject("balanceDelta")
             val job = q.optJSONObject("job")
             val time = if (job != null) "\n" + t("المدة بالثواني", "Duration in seconds") + ": " + ((job.getLong("endsAtMs") - job.getLong("startsAtMs")) / 1000L) else ""
@@ -4869,7 +4976,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
         val x=point.x.coerceIn(0f,999f); val y=point.y.coerceIn(0f,999f)
         val cx=(x+.5f).toInt().coerceIn(0,999)/32;val cy=(y+.5f).toInt().coerceIn(0,999)/32
         val focus=WorldCameraPose(x,y,1.65f)
-        if(BuildConfig.BTT_LIVE_SERVER&&tab==6&&!busy&&!pending){viewportMap?.let{it.centerOn(WorldPoint(x,y));return}}
+        if(BuildConfig.BTT_LIVE_SERVER&&tab==6&&!pending){viewportMap?.let{it.centerOn(WorldPoint(x,y));return}}
         // Keep the currently loaded page when locating an object already shown on it.
         if(tab==6 && !busy && world?.request?.cx==cx && world?.request?.cy==cy){
             worldPose=focus;render()
@@ -5073,7 +5180,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
                     else->t("مسير","March")
                 }
                 val phase=when{
-                    m.isReturning(current.now()) || m.fieldPhase=="RETURNING"->t("عودة","Returning")
+                    m.isReturning((world?:current).now()) || m.fieldPhase=="RETURNING"->t("عودة","Returning")
                     m.stationed->t("في الموقع","On site")
                     else->t("ذهاب","Outbound")
                 }
@@ -5085,16 +5192,16 @@ open class KingdomSceneActivity : AppCompatActivity() {
                 AlertDialog.Builder(this).setMessage(t("لا توجد مسيرة شخصية نشطة في آخر تحديث.","No active personal march in this snapshot."))
                     .setPositiveButton(t("حسنًا","OK"),null).show()
             }else chooseArmy(t("تتبّع فيلق","Track corps"),options+t("إيقاف التتبّع","Stop tracking")){i->
-                if(world===current && map.isAttachedToWindow){
+                if(map.isAttachedToWindow && (world===current || (BuildConfig.BTT_LIVE_SERVER && viewportMap===map))){
                     val slot=marks.getOrNull(i)?.slot
                     if(!map.trackMarch(slot)){
                         val mark=map.availableMarches().firstOrNull{it.slot==slot}
                         if(mark!=null){
                             AlertDialog.Builder(this).setMessage(t("الفيلق خارج القطاع. هل تريد فتح قطاعه ثم اختيار التتبّع مجددًا؟","The corps is outside this sector. Open its sector and select tracking there?"))
                                 .setPositiveButton(t("فتح القطاع","Open sector")){_,_->
-                                    if(live && world===current && !busy){
+                                    if(live && !busy && (world===current || (BuildConfig.BTT_LIVE_SERVER && viewportMap===map))){
                                         val fresh=map.availableMarches().firstOrNull{it.slot==slot}
-                                        if(fresh!=null)locate(worldLerp(fresh.from,fresh.to,fresh.progress(current.now())))
+                                        if(fresh!=null)locate(worldLerp(fresh.from,fresh.to,fresh.progress((world?:current).now())))
                                     }
                                 }.setNegativeButton(t("إلغاء","Cancel"),null).show()
                         }else refresh()
@@ -5192,13 +5299,13 @@ open class KingdomSceneActivity : AppCompatActivity() {
             }.setNegativeButton(t("إغلاق","Close"),null).show()
     }
 
-    private fun imageAction(parent:LinearLayout, title:String, art:Int, enabled:Boolean=true, selected:Boolean=false, action:()->Unit) {
+    private fun imageAction(parent:LinearLayout, title:String, art:Int, enabled:Boolean=true, selected:Boolean=false, allowDuringRead:Boolean=false, action:()->Unit) {
         val tile=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER; background=bg(selected)
-            setPadding(dp(3),dp(4),dp(3),dp(3)); isEnabled=enabled&&!busy&&!pending
+            setPadding(dp(3),dp(4),dp(3),dp(3)); isEnabled=enabled&&(!busy||allowDuringRead&&worldReadOnlySync)&&!pending
             alpha=if(isEnabled)1f else .55f
             contentDescription=title; isFocusable=isEnabled;isClickable=isEnabled
-            setOnClickListener{if(isEnabled&&!busy&&!pending&&live)try{action()}catch(e:Exception){uiError(e)}}
+            setOnClickListener{if(isEnabled&&(!busy||allowDuringRead&&worldReadOnlySync)&&!pending&&live)try{action()}catch(e:Exception){uiError(e)}}
         }
         tile.addView(ImageView(this).apply{setImageResource(art);scaleType=ImageView.ScaleType.FIT_CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO},LinearLayout.LayoutParams(dp(32),dp(32)))
         tile.addView(label(title,11f,true).apply{maxLines=2},LinearLayout.LayoutParams(-1,-2))
@@ -5221,7 +5328,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
                 map.restoreCamera(worldPose?:WorldCameraPose(home.x,home.y,2.2f),null){pose,_->worldPose=pose}
                 val top=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL;background=bg();setPadding(dp(5),dp(3),dp(5),dp(3)) }
                 frame.addView(top,FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
-                imageAction(top,t("المدينة","City"),R.drawable.btt_art_castle){
+                imageAction(top,t("المدينة","City"),R.drawable.btt_art_castle,allowDuringRead=true){
                     if((!busy||worldReadOnlySync) && !pending){startActivity(PreviewCityRoute(slot,externalEmulator).city(this).putExtra("btt.nav.started",android.os.SystemClock.elapsedRealtime()).addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));if(this !is BattlefieldActivity)finish()}
                 }
                 top.addView(label(t("آخر بيانات معتمدة • تحميل المواقع","Last confirmed data • loading sites"),12f,true),LinearLayout.LayoutParams(0,-2,1f))
@@ -5247,7 +5354,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
         val hud=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=bg();setPadding(dp(5),dp(3),dp(5),dp(3))}
         frame.addView(hud,FrameLayout.LayoutParams(-1,-2,Gravity.TOP).apply{setMargins(dp(5),dp(5),dp(5),0)})
         val top=row(hud)
-        imageAction(top,t("المدينة","City"),R.drawable.btt_art_castle){openCityScene()}
+        imageAction(top,t("المدينة","City"),R.drawable.btt_art_castle,allowDuringRead=true){openCityScene()}
         top.addView(label(t("المملكة","Kingdom")+" • "+current.json.getString("realm").substringAfterLast('-'),16f,true),LinearLayout.LayoutParams(0,-2,2f))
         val resources=row(hud)
         val balance=current.json.getJSONObject("balance")
@@ -5278,7 +5385,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
             options.add(t("تصغير","Zoom out") to {map.changeZoom(.8f)})
             options.add(t("فحص إحداثيات","Inspect coordinates") to {coordinates(inspect=true)})
             options.add(t("القلاع المرئية","Visible castles") to {
-                val castles=kingdomCastles(current).filter{WorldSectorKey(it.x/32,it.y/32) in viewportKeys}
+                val castles=kingdomCastles(world?:current).filter{WorldSectorKey(it.x/32,it.y/32) in viewportKeys}
                 val names=castles.map{site->t("قلعة","Castle")+(site.appearance?.let{" • "+t("مستوى","Lv")+" "+it.level}?:"")+" • "+coordinateText(site.x,site.y)}
                 val dialog=AlertDialog.Builder(this).setTitle(t("القلاع المرئية في نطاق الخريطة","Castles in the visible map"))
                 if(names.isEmpty())dialog.setMessage(t("لا تظهر قلاع أخرى في نطاق الكاميرا. افتح دليل قلاع المملكة.","No other castles in camera range. Open the kingdom castle directory."))
@@ -5698,6 +5805,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
         else->moveLabel(code)
     }
     private fun openWorldTile(x:Int,y:Int){
+        if(busy||pending)return
         val rev=profile?.revision ?:return
         val realm=profile?.state?.optJSONObject("home")?.optString("realm") ?:return
         run(t("جارٍ فحص الأرض…","Inspecting world tile…"),{g->g.worldTile(x,y).also{
@@ -5799,6 +5907,55 @@ open class KingdomSceneActivity : AppCompatActivity() {
         dialog.setOnDismissListener{main.removeCallbacks(tick)}
         tick.run()
     }
+    /** getWorldTile already returns exact server-calculated dispatch options. For these
+     * four tile actions there is no need to call previewGameAction a second time.
+     * The action still checks its target token, revision, realm, cost and eligibility
+     * in the server transaction; the displayed quote is not authority to mutate. */
+    private fun confirmTileDispatch(tile:JSONObject,option:JSONObject,command:JSONObject,title:String){
+        val type=command.optString("type")
+        if(!BuildConfig.BTT_LIVE_SERVER || !WorldTileDispatchPolicy.supports(type)){
+            quote(command,title);return
+        }
+        if(busy||pending||!live||!identityCurrent())return
+        val revision=tile.optLong("playerRevision",-1L)
+        val realm=tile.optString("realm")
+        val x=tile.getInt("x");val y=tile.getInt("y")
+        val timestamp=tile.optLong("serverTimeMs",0L)
+        val target=tile.optJSONObject("cityTarget")
+        fun fresh():Boolean=WorldTileDispatchPolicy.fresh(revision,profile?.revision,realm,reportRealm(),
+            timestamp,serverNow(),worldNeedsReconnect||pending||!identityCurrent())
+        if(!fresh()){openWorldTile(x,y);return}
+        require(option.optBoolean("eligible")&&option.getInt("slot")==command.getInt("slot"))
+        require(target!=null&&target.getString("token")==command.getString("targetToken")&&
+            command.getInt("x")==x&&command.getInt("y")==y)
+        val cost=option.getJSONObject("cost")
+        val eta=option.getLong("durationMs")
+        require(eta>0L&&option.getLong("count")>0L)
+        val note=when(type){
+            "OPEN_RALLY"->t("يُحجز الفيلق للتجميع، وتُحدّد حركة الحشد عند الإطلاق وفق المشاركين.","Corps reserved for assembly; group movement depends on the participants at launch.")
+            "STATION_REINFORCEMENT"->t("تمركز الحليف لمدة 24 ساعة؛ يبقى الفيلق محجوزًا حتى رجوعه.","Allied station for 24 hours; corps remains reserved until return.")
+            "SEND_REINFORCEMENT"->t("تصل القوات قبل نهاية المواجهة فقط؛ يتحقق السيرفر من مهلة الدفاع.","Troops must arrive before the battle closes; the server checks the defensive deadline.")
+            else->t("تُحجز القوات حتى العودة، ولا تُسترد المؤونة عند الاستدعاء.","Troops remain reserved until return; supplies are not refunded on recall.")
+        }
+        val deadline=option.optJSONObject("battle")?.optLong("endsAtMs")?.takeIf{it>0L}
+        val details=coordinateText(x,y)+"\n"+t("الفيلق","Corps")+" "+option.getInt("slot")+" • "+
+            t("القوات","Troops")+" "+option.getLong("count")+" • "+heroTitle(option.getInt("hero"))+
+            "\n"+t("المؤونة","Supplies")+" • "+amounts(cost)+
+            "\n"+t("مدة المسير المقدّرة","Estimated travel time")+" • "+duration(eta)+
+            "\n"+t("التقييم","Score")+" • "+option.getLong("score")+
+            (deadline?.let{"\n"+t("نهاية المواجهة","Battle closes")+" • "+utc(it)}?:"")+
+            "\n"+note+"\n"+t("يُعاد التحقق من الشروط الفعلية عند التأكيد.","Actual conditions are rechecked at confirmation.")
+        val actionJson=command.toString()
+        confirm(title,details){
+            if(!fresh()){openWorldTile(x,y);return@confirm}
+            mutation(t("تم اعتماد العمل.","Work accepted.")){g->
+                val confirmed=g.snapshot()
+                if(confirmed?.revision!=revision || confirmed?.state?.optJSONObject("home")?.optString("realm")!=realm)
+                    throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+                g.executeAtRevision(JSONObject(actionJson),revision)
+            }
+        }
+    }
     private fun showWorldTile(tile:JSONObject){
         val x=tile.getInt("x");val y=tile.getInt("y");val kind=tile.getString("kind")
         if(kind=="WILDLIFE" && tile.optJSONObject("creature")!=null){showWildEncounter(tile);return}
@@ -5851,25 +6008,25 @@ open class KingdomSceneActivity : AppCompatActivity() {
             if (target!=null) for (q in objects(tile,"reinforcementOptions")) {
                 val slot=q.getInt("slot")
                 option(t("تعزيز الحليف بالفيلق","Reinforce ally with corps")+" "+slot+" • "+duration(q.getLong("durationMs"))+" • "+amounts(q.optJSONObject("cost")),q.optBoolean("eligible"),blockers(q,"blockers")){
-                    quote(forceAction("SEND_REINFORCEMENT","x" to x,"y" to y,"slot" to slot,"targetToken" to target.getString("token")),t("إرسال التعزيز","Send reinforcement"))
+                    confirmTileDispatch(tile,q,forceAction("SEND_REINFORCEMENT","x" to x,"y" to y,"slot" to slot,"targetToken" to target.getString("token")),t("إرسال التعزيز","Send reinforcement"))
                 }
             }
             if (target!=null) for (q in objects(tile,"stationOptions")) {
                 val slot=q.getInt("slot")
                 option(t("تمركز حليف 24 ساعة بالفيلق","Station allied corps for 24h")+" "+slot+" • "+duration(q.getLong("durationMs"))+" • "+amounts(q.optJSONObject("cost")),q.optBoolean("eligible"),blockers(q,"blockers")){
-                    quote(forceAction("STATION_REINFORCEMENT","x" to x,"y" to y,"slot" to slot,"targetToken" to target.getString("token")),t("تمركز حامية الحليف","Station allied reserve"))
+                    confirmTileDispatch(tile,q,forceAction("STATION_REINFORCEMENT","x" to x,"y" to y,"slot" to slot,"targetToken" to target.getString("token")),t("تمركز حامية الحليف","Station allied reserve"))
                 }
             }
             if (target!=null) for (q in objects(tile,"rallyOptions")) {
                 val slot=q.getInt("slot")
                 option(t("فتح حشد بالفيلق","Open rally with corps")+" "+slot+" • "+amounts(q.optJSONObject("cost")),q.optBoolean("eligible"),blockers(q,"blockers")){
-                    quote(forceAction("OPEN_RALLY","x" to x,"y" to y,"slot" to slot,"targetToken" to target.getString("token")),t("فتح الحشد","Open alliance rally"))
+                    confirmTileDispatch(tile,q,forceAction("OPEN_RALLY","x" to x,"y" to y,"slot" to slot,"targetToken" to target.getString("token")),t("فتح الحشد","Open alliance rally"))
                 }
             }
             for (q in objects(tile,"attackOptions")){
                 val slot=q.getInt("slot")
                 option(t("إرسال التشكيل","Send formation")+" "+slot+" • "+duration(q.getLong("durationMs"))+" • "+amounts(q.optJSONObject("cost")),target!=null&&q.optBoolean("eligible"),blockers(q,"blockers")){
-                    if (target!=null) quote(forceAction("START_CITY_MARCH","x" to x,"y" to y,"slot" to slot,"targetToken" to target.getString("token")),t("إرسال المسير إلى القلعة","Launch city march"))
+                    if (target!=null) confirmTileDispatch(tile,q,forceAction("START_CITY_MARCH","x" to x,"y" to y,"slot" to slot,"targetToken" to target.getString("token")),t("إرسال المسير إلى القلعة","Launch city march"))
                 }
             }
         }
@@ -6232,7 +6389,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
             g.preview(JSONObject(quotedAction))
         }){q->
             if(!KingdomMobilityPolicy.sameQuote(revision,quoteRealm,quoteSlot,q.getLong("revision"),reportRealm(),slot)){status=t("تغيرت الحالة. حدّث المجلس.","State changed. Refresh the chamber.");refresh();return@run}
-            render()
+            showAfterPreview()
             val move=q.getJSONObject("kingdomMove");val h=move.getJSONObject("home")
             var note=if(move.optBoolean("regionalArchive"))t("تنتقل المدينة وممتلكاتها؛ تحفظ أعمال المملكة السابقة في الأرشيف ولا تُنقل حقوقها إلى المملكة الجديدة. موضع القلعة تقديري حتى تأكيد السيرفر. هذا الحق يستخدم مرة واحدة.","City and possessions transfer; old regional records are archived, not carried into the new kingdom. Location is provisional until confirmed. This right can be used once.")else t("نقل مجاني داخل المملكة؛ المهلة التالية 24 ساعة.","Free relocation within this kingdom; next relocation after 24 hours.")
             move.optJSONObject("effects")?.let{e->
@@ -6621,7 +6778,7 @@ open class KingdomSceneActivity : AppCompatActivity() {
         val command=JSONObject().put("type",type).put("region",p.getInt("region")).put("work",work).put("tier",tier)
         val revision=p.getLong("playerRevision");val provinceRevision=p.getLong("revision")
         run(t("جارٍ حساب العملية…","Calculating work…"),{it.previewProvince(command,revision,provinceRevision)}){q->
-            render()
+            showAfterPreview()
             val body=amounts(q.getJSONObject("balanceDelta"))
             val items=q.optJSONObject("itemDelta")
             val details=if(items!=null)items.keys().asSequence().joinToString("\n"){itemName(it)+" "+items.getLong(it)} else ""

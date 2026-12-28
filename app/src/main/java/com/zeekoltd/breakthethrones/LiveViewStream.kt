@@ -6,6 +6,7 @@ import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.Query
 import android.os.Handler
 import android.os.Looper
@@ -73,25 +74,48 @@ internal class LiveViewStream(context:Context) {
         if(!BuildConfig.BTT_LIVE_SERVER||uid==null||!validRealm(realm))return
         this.realm=realm;val g=generation;val rg=realmGeneration
         fun live()=valid(g)&&this.realm==realm&&realmGeneration==rg
+        // Maintain a validated incremental index for the authoritative realm snapshot.
+        // Cache or pending-write metadata is never promoted to the confirmed index.
+        val castleIndex=linkedMapOf<String,WorldMapSite>()
+        var castleBaseline=false
+        fun parseCastle(d:DocumentSnapshot):WorldMapSite {
+            val data=checkNotNull(d.data)
+            require(data.keys==setOf("version","realm","x","y","level","skin","hazm"))
+            require(d.getLong("version")==1L&&d.getString("realm")==realm)
+            val x=d.getLong("x")?.toInt()?:error("x");val y=d.getLong("y")?.toInt()?:error("y")
+            require(x in 0..999&&y in 0..999&&d.id=="${x}_${y}")
+            val a=WorldCastleAppearance(d.getLong("level")?.toInt()?:error("level"),d.getString("skin")?:error("skin"),d.getLong("hazm")?.toInt()?:error("hazm"))
+            return WorldMapSite("castle:${x}_${y}",x,y,"castle",appearance=a)
+        }
         kingdom+=db.collection("liveRealms").document(realm).collection("cityVisuals").limit(501)
             .addSnapshotListener(MetadataChanges.INCLUDE){snap,error->
                 if(!live())return@addSnapshotListener
-                if(error!=null||snap==null||snap.metadata.isFromCache||snap.metadata.hasPendingWrites()){onCastles(emptyList(),false);return@addSnapshotListener}
+                if(error!=null||snap==null||snap.metadata.isFromCache||snap.metadata.hasPendingWrites()){
+                    castleBaseline=false
+                    onCastles(emptyList(),false);return@addSnapshotListener
+                }
                 try{
-                    require(snap.size()<=500)
-                    val sites=snap.documents.map{d->
-                        val data=checkNotNull(d.data)
-                        require(data.keys==setOf("version","realm","x","y","level","skin","hazm"))
-                        require(d.getLong("version")==1L&&d.getString("realm")==realm)
-                        val x=d.getLong("x")?.toInt()?:error("x");val y=d.getLong("y")?.toInt()?:error("y")
-                        require(x in 0..999&&y in 0..999&&d.id=="${x}_${y}")
-                        val a=WorldCastleAppearance(d.getLong("level")?.toInt()?:error("level"),d.getString("skin")?:error("skin"),d.getLong("hazm")?.toInt()?:error("hazm"))
-                        WorldMapSite("castle:${x}_${y}",x,y,"castle",appearance=a)
-                    }
                     val started=android.os.SystemClock.elapsedRealtime()
-                    onCastles(sites,true)
+                    require(snap.size()<=500)
+                    val changes=snap.documentChanges
+                    if(castleBaseline&&changes.isEmpty())return@addSnapshotListener
+                    val next=if(!castleBaseline)linkedMapOf<String,WorldMapSite>().apply{
+                        snap.documents.forEach{d->put(d.id,parseCastle(d))}
+                    } else LinkedHashMap(castleIndex).apply{
+                        for(change in changes){
+                            val d=change.document
+                            when(change.type){
+                                DocumentChange.Type.REMOVED->remove(d.id)
+                                DocumentChange.Type.ADDED,DocumentChange.Type.MODIFIED->put(d.id,parseCastle(d))
+                            }
+                        }
+                    }
+                    // Adopt atomically only after every changed document is valid.
+                    require(next.size==snap.size())
+                    castleIndex.clear();castleIndex.putAll(next);castleBaseline=true
+                    onCastles(castleIndex.toSortedMap().values.toList(),true)
                     LivePerformanceTrace.record("stream_castles_apply",android.os.SystemClock.elapsedRealtime()-started)
-                }catch(_:Exception){onCastles(emptyList(),false)}
+                }catch(_:Exception){castleBaseline=false;onCastles(emptyList(),false)}
             }
         fun topic(name:String,deliver:(Boolean,Boolean,Long?)->Unit){
             val prefix="$realm/$name/";var initial=true

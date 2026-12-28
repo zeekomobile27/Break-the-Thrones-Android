@@ -123,7 +123,10 @@ internal open class WorldSceneView(
     private var provinceBorders=false
     private var territoryBorders=true
     internal fun updateConfirmedJourneys(next:List<WorldMapJourney>,serverClock:()->Long) {
-        journeys=next;clock=serverClock;invalidate()
+        clock=serverClock
+        if(journeys!=next)journeys=next
+        // Reschedule time-based drawing even if only the server clock changed.
+        invalidate()
     }
     fun setTerritoryBorders(enabled:Boolean){territoryBorders=enabled;invalidate()}
     private val provincePaint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -136,10 +139,10 @@ internal open class WorldSceneView(
     private var observedMarches:List<CityMarchMark> = emptyList()
     private var fieldMissions:List<WorldFieldMission> = emptyList()
     private var drawnCorps:List<RenderCorps> = emptyList()
-    fun setFieldMissions(items:List<WorldFieldMission>){fieldMissions=items.take(3).toList();ArmyArt.prepare(resources,fieldMissions.map{it.ranks ?: when(it.troopKind){"CAVALRY"->ArmyRanks(0,16,0);"ARCHER"->ArmyRanks(0,0,16);else->ArmyRanks.unknown}}){invalidate()};drawnCorps=emptyList();invalidate()}
+    fun setFieldMissions(items:List<WorldFieldMission>){val next=items.take(3).toList();if(fieldMissions==next)return;fieldMissions=next;ArmyArt.prepare(resources,fieldMissions.map{it.ranks ?: when(it.troopKind){"CAVALRY"->ArmyRanks(0,16,0);"ARCHER"->ArmyRanks(0,0,16);else->ArmyRanks.unknown}}){invalidate()};drawnCorps=emptyList();invalidate()}
     private val marchPaint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     fun setCityMarch(mark:CityMarchMark?){setCityMarches(listOfNotNull(mark))}
-    fun setCityMarches(marks:List<CityMarchMark>){cityMarches=marks.take(6).toList();ArmyArt.prepare(resources,cityMarches.map(::marchRanks)){invalidate()};drawnCorps=emptyList();invalidate()}
+    fun setCityMarches(marks:List<CityMarchMark>){val next=marks.take(6).toList();if(cityMarches==next)return;cityMarches=next;ArmyArt.prepare(resources,cityMarches.map(::marchRanks)){invalidate()};drawnCorps=emptyList();invalidate()}
     fun setObservedMarches(marks:List<CityMarchMark>){val visible=marks.filter{it.observed}.take(24).toList();if(observedMarches==visible)return;observedMarches=visible;if(observedMarches.isNotEmpty())ArmyArt.prepare(resources,listOf(ArmyRanks.unknown)){invalidate()};drawnCorps=emptyList();invalidate()}
     private fun marchPosition(m:CityMarchMark,now:Long):WorldPoint=worldLerp(m.from,m.to,m.progress(now))
     private fun marchColor(m:CityMarchMark)=if (m.incoming) 0xDDB55534.toInt() else if (m.support) 0xDDB4BA76.toInt() else if (m.rally) 0xDD8BC9B8.toInt() else 0xDDE7B45E.toInt()
@@ -389,7 +392,7 @@ internal open class WorldSceneView(
     fun selectCaravan(id:String?){stopFollow();selectedJourneyId=id;invalidate()}
     private var followListener:((Boolean)->Unit)?=null
     private var lastFollowAt=0L
-    fun setAmbientEnabled(enabled:Boolean){ambientEnabled=enabled;if(!enabled)glide=null;invalidate()}
+    fun setAmbientEnabled(enabled:Boolean){if(ambientEnabled==enabled)return;ambientEnabled=enabled;if(!enabled)glide=null;invalidate()}
     fun setCaravanFollow(enabled:Boolean,listener:((Boolean)->Unit)?=null){
         trackedSlot=null
         followListener=listener ?: followListener

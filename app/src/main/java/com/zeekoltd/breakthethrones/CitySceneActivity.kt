@@ -63,6 +63,7 @@ open class CitySceneActivity : AppCompatActivity() {
     private var shopPrices: JSONObject? = null
     private var commerceCatalog: JSONObject? = null
     private var catalogLoading = false
+    private var catalogFailed = false
     private var opened = false // accessed only on worker
     private var sessionAttached=false
     private val frameProbe by lazy { LiveFrameProbe("city_frames") }
@@ -128,7 +129,9 @@ open class CitySceneActivity : AppCompatActivity() {
             }
             handler.post {
                 liveDetailsRunning = false
-                if (!isFinishing && !isDestroyed && foreground && !profileScreenOpen && !stale && !cityRequestPending && snapshot?.revision == confirmed.revision && mailRealm(snapshot ?: confirmed) == mailRealm(confirmed)) {
+                if (!isFinishing && !isDestroyed && foreground && !profileScreenOpen && !stale && !cityRequestPending &&
+                    LiveSession.auth(this).currentUser?.uid==startupUid &&
+                    snapshot?.revision == confirmed.revision && mailRealm(snapshot ?: confirmed) == mailRealm(confirmed)) {
                     result.getOrNull()?.let { raw ->
                         if (account) {
                             liveProfile = raw; profileDirty = false
@@ -3508,12 +3511,24 @@ open class CitySceneActivity : AppCompatActivity() {
             d.findViewById<View>(R.id.btnHeroShards)!!.setOnClickListener{open(3)}
             d.findViewById<View>(R.id.btnHeroHelp)!!.setOnClickListener{open(0)}
             d.findViewById<View>(R.id.btnHeroOverlayClose)!!.setOnClickListener{heroOpenSection=-1;overlay.visibility=View.GONE}
-            val stats=d.findViewById<LinearLayout>(R.id.heroStatsRows)!!;stats.removeAllViews()
+            val stats=d.findViewById<LinearLayout>(R.id.heroStatsRows)!!
             val actual=h.optJSONObject("stats");val next=h.optJSONObject("nextStats")
-            for((key,label,art) in listOf(Triple("health",tr("الحيوية","Health"),R.drawable.btt_art_hospital),Triple("attack",tr("الهجوم","Attack"),R.drawable.btt_art_weapons),Triple("defense",tr("الدفاع","Defense"),R.drawable.btt_art_shield))){
-                if(actual!=null){val n=actual.optInt(key);dossierLine(stats,art,label,"$n"+(next?.let{" → ${it.optInt(key)}"}?:""))}
+            val rows=listOf(Triple("health",tr("الحيوية","Health"),R.drawable.btt_art_hospital),
+                Triple("attack",tr("الهجوم","Attack"),R.drawable.btt_art_weapons),
+                Triple("defense",tr("الدفاع","Defense"),R.drawable.btt_art_shield),
+                Triple("weaponId",tr("السلاح المجهز","Equipment"),R.drawable.btt_art_equipment))
+            if(stats.childCount!=rows.size){
+                stats.removeAllViews()
+                rows.forEach{(_,title,art)->dossierLine(stats,art,title,"")}
             }
-            actual?.let{dossierLine(stats,R.drawable.btt_art_equipment,tr("السلاح المجهز","Equipment"),weaponName(it.optInt("weaponId")))}
+            rows.forEachIndexed{i,(key,_,_)->
+                val row=stats.getChildAt(i) as LinearLayout
+                val display=actual?.let{if(key=="weaponId")weaponName(it.optInt(key))
+                    else it.optInt(key).toString()+(next?.let{n->" → ${n.optInt(key)}"}?:"")}.orEmpty()
+                val value=row.getChildAt(2) as TextView
+                if(value.text.toString()!=display)value.text=display
+                row.visibility=if(actual==null)View.GONE else View.VISIBLE
+            }
             val skills=d.findViewById<LinearLayout>(R.id.heroSkillRows)!!;skills.removeAllViews()
             dossierLine(skills,R.drawable.btt_art_academy,tr("المهارة","Skill"),"${h.optInt("skill")} / 10")
             dossierProgress(skills,R.drawable.btt_art_xp,tr("الخبرة","XP"),h.optLong("xp"),h.optLong("xpRequired"))
@@ -3738,10 +3753,10 @@ open class CitySceneActivity : AppCompatActivity() {
         }
     }
     private fun showOriginalStore(tab:Int=0){
-        if(shopPrices==null||commerceCatalog==null){loadLiveCatalog{showOriginalStore(tab)};return}
-        val prices=shopPrices?:return
-        val data=commerceCatalog?:return
+        val prices=shopPrices
+        val data=commerceCatalog
         val s=snapshot?:return
+        if((prices==null||data==null)&&!catalogFailed)prefetchLiveCatalog()
         originalWindow(R.layout.dialog_store, retain=true){d->
             retainedRefresh={showOriginalStore(tab)}
             val scroller=d.findViewById<ScrollView>(R.id.storeScroll)!!
@@ -3755,10 +3770,28 @@ open class CitySceneActivity : AppCompatActivity() {
             buttons.forEachIndexed{i,k->d.findViewById<View>(k)!!.apply{isSelected=i==tab;alpha=if(i==tab)1f else .7f;setOnClickListener{if(!busy||cityBackgroundSync)showOriginalStore(i)}}}
             sections.forEachIndexed{i,k->d.findViewById<LinearLayout>(k)!!.visibility=if(i==tab)View.VISIBLE else View.GONE}
             val body=d.findViewById<LinearLayout>(sections[tab])!!
-            val signature=if(tab==2)originalSkins(s).joinToString("|"){it.toString()} else prices.toString()+"|"+(if(tab==3)data.toString() else "")
             val gold=resourceName("gold")+" "+councilNumber(s.state.getJSONObject("resources").getLong("gold"))
+            if((tab==0||tab==3)&&(prices==null||data==null)){
+                val signature=if(catalogFailed)"catalog_retry" else "catalog_loading"
+                if(body.tag!=signature){
+                    body.tag=signature;body.removeAllViews()
+                    body.addView(storeLabel(gold,15f,true))
+                    body.addView(storeLabel(if(catalogFailed)tr("تعذر تحميل الكتالوج","Catalog unavailable")else tr("جارٍ تحميل الأسعار المعتمدة…","Loading confirmed prices…"),13f))
+                    if(catalogFailed)originalCommandButton(body,tr("إعادة المحاولة","Retry")){
+                        catalogFailed=false;prefetchLiveCatalog();showOriginalStore(tab)
+                    }
+                }else (body.getChildAt(0) as? TextView)?.let{if(it.text.toString()!=gold)it.text=gold}
+                if(switching)scroller.post{scroller.scrollTo(0,savedScroll)}
+                return@originalWindow
+            }
+            val signature=when(tab){
+                2->originalSkins(s).joinToString("|"){it.toString()}
+                1->"production"
+                else->prices.toString()+"|"+(if(tab==3)data.toString() else "")
+            }
             if(body.tag==signature && body.getChildAt(0) is TextView) {
-                (body.getChildAt(0) as TextView).text=gold
+                val label=body.getChildAt(0) as TextView
+                if(label.text.toString()!=gold)label.text=gold
                 if(switching)scroller.post{scroller.scrollTo(0,savedScroll)}
                 return@originalWindow
             }
@@ -3774,15 +3807,16 @@ open class CitySceneActivity : AppCompatActivity() {
                 body.addView(storeLabel(tr("شراء الموارد والمكافآت الإعلانية غير متاح حالياً","Resource purchases and ad rewards currently unavailable")))
                 originalButton(body,tr("الإنتاج والقوافل","Production & caravans")){showTrade()}
             }else{
-                for(k in prices.keys().asSequence().sorted().filter{if(tab==0)itemGroup(it)==0||itemGroup(it)==3 else itemGroup(it)==1||itemGroup(it)==2}){
-                    val card=originalCard(body,itemIcon(k),itemName(k),councilNumber(prices.getLong(k))+" "+resourceName("gold"))
+                val confirmedPrices=requireNotNull(prices)
+                for(k in confirmedPrices.keys().asSequence().sorted().filter{if(tab==0)itemGroup(it)==0||itemGroup(it)==3 else itemGroup(it)==1||itemGroup(it)==2}){
+                    val card=originalCard(body,itemIcon(k),itemName(k),councilNumber(confirmedPrices.getLong(k))+" "+resourceName("gold"))
                     originalButton(card,tr("شراء","Buy")){quote(action("BUY_ITEM","item" to k,"amount" to 1),itemName(k)){showOriginalStore(tab)}}
                 }
             }
             body.addView(storeLabel(tr("الدفع النقدي غير متاح حالياً","Cash payment currently unavailable")))
             originalButton(body,tr("الحقيبة","Inventory")){showInventory()}
             // Pack contents remain browseable; no simulated purchase is offered.
-            if(tab==3)for(p in councilArray(data,"products").filter{it.optString("category")=="packs"}){
+            if(tab==3)for(p in councilArray(requireNotNull(data),"products").filter{it.optString("category")=="packs"}){
                 val card=originalCard(body,storeProductIcon(p),storeProductName(p),productContents(p));card.addView(storeLabel(tr("غير متاح للشراء النقدي","Cash purchase unavailable")))
             }
             scroller.post{scroller.scrollTo(0,savedScroll)}
@@ -5859,8 +5893,8 @@ open class CitySceneActivity : AppCompatActivity() {
     }
     private fun showShopHub() { if(BuildConfig.BTT_LIVE_SERVER)showOriginalStore(0)else showStoreCategory(0) }
     private fun prefetchLiveCatalog() {
-        if(!BuildConfig.BTT_LIVE_SERVER || catalogLoading || commerceCatalog!=null || startupUid==null)return
-        catalogLoading=true
+        if(!BuildConfig.BTT_LIVE_SERVER || catalogLoading || (shopPrices!=null&&commerceCatalog!=null) || startupUid==null)return
+        catalogLoading=true;catalogFailed=false
         val uid=startupUid
         liveDetailsWorker.execute {
             val result=runCatching {
@@ -5869,8 +5903,15 @@ open class CitySceneActivity : AppCompatActivity() {
             }
             handler.post {
                 catalogLoading=false
-                if(!isDestroyed && startupUid==uid && LiveSession.auth(this).currentUser?.uid==uid)result.getOrNull()?.let{
-                    shopPrices=it.getJSONObject("goldShop");commerceCatalog=it.getJSONObject("commerce")
+                if(!isDestroyed && startupUid==uid && LiveSession.auth(this).currentUser?.uid==uid){
+                    catalogFailed=runCatching{
+                        val response=result.getOrThrow()
+                        val prices=response.getJSONObject("goldShop")
+                        val catalog=response.getJSONObject("commerce")
+                        shopPrices=prices;commerceCatalog=catalog
+                    }.isFailure
+                    if(foreground && activeDialog?.isShowing==true && retainedOriginalLayout==R.layout.dialog_store)
+                        refreshRetainedWindow()
                 }
             }
         }
