@@ -30,7 +30,8 @@ import androidx.appcompat.app.AppCompatActivity
 import java.util.Locale
 import kotlin.random.Random
 
-class BattlefieldActivity : AppCompatActivity() {
+class BattlefieldActivity : KingdomSceneActivity() {
+    override val useConnectedKingdom: Boolean get() = BuildConfig.BTT_LIVE_SERVER
 
     private lateinit var tvTotalGold: TextView
     private lateinit var tvTotalIron: TextView
@@ -71,6 +72,7 @@ class BattlefieldActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if(BuildConfig.BTT_LIVE_SERVER)return
         setContentView(R.layout.activity_battlefield)
         SceneViewportController.bind(this)
         EdgeToEdgeImmersive.apply(this)
@@ -111,6 +113,7 @@ class BattlefieldActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if(BuildConfig.BTT_LIVE_SERVER)return
         TransitionHelper.onResume(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         EdgeToEdgeImmersive.apply(this)
         CloudSaveRepository.onForeground(this)
@@ -135,6 +138,7 @@ class BattlefieldActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        if(BuildConfig.BTT_LIVE_SERVER){super.onPause();return}
         TransitionHelper.onPause(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         RewardedAdsManager.onHostPaused(this)
         super.onPause()
@@ -146,16 +150,19 @@ class BattlefieldActivity : AppCompatActivity() {
     
     override fun onStop() {
         super.onStop()
+        if(BuildConfig.BTT_LIVE_SERVER)return
         TransitionHelper.onStop(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
     }
 
     override fun onDestroy() {
+        if(BuildConfig.BTT_LIVE_SERVER){super.onDestroy();return}
         TransitionHelper.cancel(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         super.onDestroy()
         isActivityResumed = false
     }
 
     override fun onBackPressed() {
+        if(BuildConfig.BTT_LIVE_SERVER){super.onBackPressed();return}
         SoundManager.playClick()
         TransitionHelper.closeGateAndNavigate(this, imgImperialGate, Intent(this, MainActivity::class.java))
     }

@@ -7,10 +7,10 @@ import android.content.Intent
 data class PreviewCityRoute(val slot: String, val external: Boolean) {
     init { require(if (BuildConfig.BTT_LIVE_SERVER) slot == "P" && !external else if (BuildConfig.BTT_STAGE_PREVIEW) slot == "S" && !external else slot in (if (external) listOf("A", "B") else listOf("A", "B", "C", "D", "E"))) }
 
-    fun city(context: Context): Intent = Intent(context, OfflineStrategyActivity::class.java)
+    fun city(context: Context): Intent = Intent(context, if (BuildConfig.BTT_LIVE_SERVER) MainActivity::class.java else OfflineStrategyActivity::class.java)
         .putExtra(SLOT, slot).putExtra(EXTERNAL, external)
     fun council(context: Context, section: Section): Intent =
-        Intent().setClassName(context.packageName, "com.zeekoltd.breakthethrones.SharedAllianceActivity")
+        Intent().setClassName(context.packageName, if (BuildConfig.BTT_LIVE_SERVER) when(section) { Section.WORLD -> "com.zeekoltd.breakthethrones.BattlefieldActivity"; Section.PALACE -> "com.zeekoltd.breakthethrones.PalaceActivity"; else -> "com.zeekoltd.breakthethrones.KingdomSceneActivity" } else "com.zeekoltd.breakthethrones.SharedAllianceActivity")
             .putExtra(SLOT, slot).putExtra(EXTERNAL, external).putExtra(SECTION, section.name)
 
     enum class Section(val destination: ConnectedCityDestination? = null) {

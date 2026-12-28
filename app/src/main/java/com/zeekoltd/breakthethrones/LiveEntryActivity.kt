@@ -69,6 +69,8 @@ class LiveEntryActivity : AppCompatActivity() {
         enter.setOnClickListener {
             if(busy)return@setOnClickListener
             enable(false)
+            LiveOwnerView.end()
+            PreviewCityGatewayFactory.endLiveSession()
             LiveSession.invalidate()
             GoogleSignInFlow.signIn(this){ error ->
                 runOnUiThread {
@@ -81,7 +83,9 @@ class LiveEntryActivity : AppCompatActivity() {
         resume.setOnClickListener { connect() }
         change.setOnClickListener {
             if(!busy){
-                LiveSession.invalidate()
+                LiveOwnerView.end()
+            PreviewCityGatewayFactory.endLiveSession()
+            LiveSession.invalidate()
                 runCatching { LiveSession.auth(this).signOut() }
                 status.text=tr("تم إنهاء الجلسة. اختر حسابًا آخر.","Session signed out. Choose another account.")
             }
@@ -92,6 +96,8 @@ class LiveEntryActivity : AppCompatActivity() {
     companion object {
         fun signOutAndExit(activity:AppCompatActivity){
             OperationReminderManager.invalidate(activity)
+            LiveOwnerView.end()
+            PreviewCityGatewayFactory.endLiveSession()
             LiveSession.invalidate()
             runCatching { LiveSession.auth(activity).signOut() }
             activity.startActivity(Intent(activity,LiveEntryActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))

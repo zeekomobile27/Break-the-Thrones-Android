@@ -18,6 +18,10 @@ interface StrategyGateway {
     fun catalog(): JSONObject
     fun preview(action: JSONObject): JSONObject
     fun execute(action: JSONObject): JSONObject
+    fun executeAtRevision(action: JSONObject, expectedRevision: Long): JSONObject {
+        if(snapshot()?.revision != expectedRevision)throw StrategyApiError("ABORTED","REVISION_CONFLICT")
+        return execute(action)
+    }
     fun hasPending(): Boolean
     fun accountProfile(): JSONObject = throw IOException("PROFILE_UNAVAILABLE")
     fun royalMailSummary(): JSONObject = throw IOException("MAIL_SUMMARY_UNAVAILABLE")

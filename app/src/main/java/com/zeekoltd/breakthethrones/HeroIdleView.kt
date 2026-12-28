@@ -27,7 +27,19 @@ class HeroIdleView @JvmOverloads constructor(context: Context, attrs: AttributeS
         private const val POINTS = (COLS + 1) * (ROWS + 1)
         private const val CLOSE_UP_FRACTION = 0.74f
         private const val PORTRAIT_ASPECT = 508f / 380f
-        private val cache = mutableMapOf<Int, WeakReference<Bitmap>>()
+        private val cache = object: android.util.LruCache<Int,Bitmap>(20*1024*1024) {
+            override fun sizeOf(key:Int,value:Bitmap)=value.allocationByteCount
+        }
+        private val decoder=java.util.concurrent.Executors.newSingleThreadExecutor()
+        private val detailIds=listOf(R.drawable.hall_portrait_1,R.drawable.hall_portrait_2,R.drawable.hall_portrait_3,R.drawable.hall_portrait_4,R.drawable.hall_portrait_5,R.drawable.hall_portrait_6,R.drawable.hall_portrait_7,R.drawable.hall_portrait_8,R.drawable.hall_portrait_9,R.drawable.hall_portrait_10)
+        private fun decoded(resources:android.content.res.Resources,id:Int):Bitmap? =
+            cache.get(id) ?: BitmapFactory.decodeResource(resources,id,BitmapFactory.Options().apply{inScaled=false})?.also{cache.put(id,it)}
+        private var warmed=false
+        @Synchronized fun prewarm(resources:android.content.res.Resources){
+            if(warmed)return
+            warmed=true
+            decoder.execute{detailIds.forEach{decoded(resources,it)}}
+        }
     }
 
     private val mesh = FloatArray(POINTS * 2)
@@ -93,9 +105,19 @@ class HeroIdleView @JvmOverloads constructor(context: Context, attrs: AttributeS
             else -> originalResId
         } else originalResId
         if (detailId == loadedResId && bitmap != null) return
-        bitmap = cache[detailId]?.get() ?: BitmapFactory.decodeResource(resources, detailId,
-            BitmapFactory.Options().apply { inScaled = false })?.also { cache[detailId] = WeakReference(it) }
         loadedResId = detailId
+        bitmap=cache.get(detailId)
+        if(bitmap==null){
+            val weak=WeakReference(this)
+            val res=resources
+            decoder.execute{
+                val image=decoded(res,detailId)
+                weak.get()?.post {
+                    val view=weak.get()
+                    if(view!=null && view.loadedResId==detailId){view.bitmap=image;view.invalidate()}
+                }
+            }
+        }
     }
 
     private fun bell(value: Double, center: Double, spread: Double): Double {

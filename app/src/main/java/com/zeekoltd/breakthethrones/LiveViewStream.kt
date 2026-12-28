@@ -43,9 +43,10 @@ internal class LiveViewStream(context:Context) {
         require((revision==null||revision>=0L)&&(until==null||until>=0L))
         return LiveViewPulse(event,revision,until,d.getBoolean("mailChanged")?:error("mailChanged"),d.getBoolean("profileChanged")?:error("profileChanged"))
     }
-    fun start(uid:String,onOwner:(LiveViewPulse)->Unit,onReady:(Boolean)->Unit){
+    fun start(uid:String,onOwner:(LiveViewPulse)->Unit,onReady:(Boolean)->Unit,listenOwner:Boolean=true){
         stop();if(!BuildConfig.BTT_LIVE_SERVER)return
         this.uid=uid;val g=generation
+        if(!listenOwner)return
         fun subscribe(){
         if(!valid(g))return
         owner=db.collection("liveViewPlayers").document(uid).addSnapshotListener(MetadataChanges.INCLUDE){d,e->

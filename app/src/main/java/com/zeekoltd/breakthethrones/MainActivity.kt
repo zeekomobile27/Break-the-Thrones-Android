@@ -49,9 +49,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : CitySceneActivity() {
+    override val useConnectedCity: Boolean get() = BuildConfig.BTT_LIVE_SERVER
     override fun attachBaseContext(newBase: android.content.Context) {
-        super.attachBaseContext(LanguageManager.localizedContext(newBase))
+        super.attachBaseContext(newBase)
     }
 
 
@@ -94,6 +95,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val pickImageLauncher = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+        if (BuildConfig.BTT_LIVE_SERVER) return@registerForActivityResult
         uri?.let {
             val internalPath = copyImageToInternalStorage(it)
             if (internalPath != null) {
@@ -113,7 +115,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (BuildConfig.BTT_LIVE_SERVER) return
         setContentView(R.layout.activity_main)
+        listOf(R.id.btnRoyalCamp,R.id.btnStrategyAlliance,R.id.btnStrategyEvents,R.id.strategyBanner).forEach { findViewById<View>(it)?.visibility = View.GONE }
         SceneViewportController.bind(this)
         EdgeToEdgeImmersive.apply(this)
         LanguageManager.init(this)
@@ -505,6 +509,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (BuildConfig.BTT_LIVE_SERVER) return
         if (::imgImperialGate.isInitialized) TransitionHelper.openGate(this, imgImperialGate)
     }
 
@@ -515,6 +520,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (BuildConfig.BTT_LIVE_SERVER) return
         TransitionHelper.onResume(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         EdgeToEdgeImmersive.apply(this)
         isActivityResumed = true
@@ -541,6 +547,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        if (BuildConfig.BTT_LIVE_SERVER) { super.onPause(); return }
         TransitionHelper.onPause(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         RewardedAdsManager.onHostPaused(this)
         super.onPause()
@@ -556,10 +563,12 @@ class MainActivity : AppCompatActivity() {
     
     override fun onStop() {
         super.onStop()
+        if (BuildConfig.BTT_LIVE_SERVER) return
         TransitionHelper.onStop(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
     }
 
     override fun onDestroy() {
+        if (BuildConfig.BTT_LIVE_SERVER) { super.onDestroy(); return }
         TransitionHelper.cancel(this, if (::imgImperialGate.isInitialized) imgImperialGate else null)
         super.onDestroy()
         isActivityResumed = false
@@ -569,6 +578,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
+        if (BuildConfig.BTT_LIVE_SERVER) { super.onBackPressed(); return }
         if (gameInitStarted && !gameInitialized) return
         if (doubleBackToExitPressedOnce) {
             finishAffinity() 

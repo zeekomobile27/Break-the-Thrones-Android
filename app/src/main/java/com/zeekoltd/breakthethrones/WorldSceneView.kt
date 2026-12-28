@@ -27,7 +27,23 @@ import kotlin.math.roundToInt
 /** Cache decoded immutable art, avoiding a large re-decode every time a site detail closes. */
 private object WorldSceneAssets {
     private val bitmaps=mutableMapOf<Pair<Int,Int>,Bitmap>()
-    @Synchronized fun art(resources:Resources,id:Int,sample:Int=1):Bitmap=bitmaps.getOrPut(id to sample){BitmapFactory.decodeResource(resources,id,BitmapFactory.Options().apply{inScaled=false;inSampleSize=sample;inPreferredConfig=Bitmap.Config.ARGB_8888})}
+    fun art(resources:Resources,id:Int,sample:Int=1):Bitmap {
+        val key=id to sample
+        synchronized(bitmaps){bitmaps[key]?.let{return it}}
+        val decoded=BitmapFactory.decodeResource(resources,id,BitmapFactory.Options().apply{inScaled=false;inSampleSize=sample;inPreferredConfig=Bitmap.Config.ARGB_8888})
+        return synchronized(bitmaps){bitmaps.getOrPut(key){decoded}}
+    }
+    private val loader=java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var started=false
+    @Synchronized fun prewarm(resources:Resources){
+        if(started)return
+        started=true
+        loader.execute{
+            art(resources,R.drawable.btt_world_flatland)
+            listOf(R.drawable.btt_world_scrub_0,R.drawable.btt_world_scrub_1,R.drawable.btt_world_scrub_2,R.drawable.btt_world_scrub_3).forEach{art(resources,it)}
+            art(resources,R.drawable.btt_world_castle,2)
+        }
+    }
 }
 /** World-space markers, never substitute their visual positions for authoritative tile coordinates. */
 internal data class TerritoryMark(val x:Int,val y:Int,val tag:String,val flagLevel:Int,val development:Int=0,val contested:Boolean=false)
@@ -80,10 +96,11 @@ internal data class WildlifeMark(val x:Int,val y:Int,val type:String,val level:I
 /** Shared renderer: no local storage, JSON, network, or changes to game rules. */
 internal open class WorldSceneView(
     context:Context, private val home:WorldPoint, sites:List<WorldMapSite>,
-    private val journeys:List<WorldMapJourney>, private val clock:()->Long,
+    private var journeys:List<WorldMapJourney>, private var clock:()->Long,
     private val resourceNames:Map<String,String>, private val onHome:()->Unit,
     private val onSites:(List<String>)->Unit, private val fullRealm:Boolean=false, suppliedIndex:WorldSiteIndex?=null, private val sharedSector:WorldBounds?=null, private val homeAppearance:WorldCastleAppearance?=null, private val continuous:Boolean=false
 ):View(context) {
+    companion object { fun prewarm(resources:Resources)=WorldSceneAssets.prewarm(resources) }
     private data class RenderCart(val journey:WorldMapJourney,val target:WorldPoint,val frame:CaravanFrame,val point:WorldPoint,val motion:MotionPose)
     private data class DrawSite(val site:WorldMapSite,val point:WorldPoint,val bitmap:Bitmap,val box:WorldSpriteRect,val contact:Path)
     private data class RenderCorps(val mark:CityMarchMark,val point:WorldPoint,val box:WorldSpriteRect,val heading:WorldHeading,val bitmap:Bitmap)
@@ -105,6 +122,9 @@ internal open class WorldSceneView(
     private var ambientEnabled=true
     private var provinceBorders=false
     private var territoryBorders=true
+    internal fun updateConfirmedJourneys(next:List<WorldMapJourney>,serverClock:()->Long) {
+        journeys=next;clock=serverClock;invalidate()
+    }
     fun setTerritoryBorders(enabled:Boolean){territoryBorders=enabled;invalidate()}
     private val provincePaint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color=0xCC74512B.toInt();style=Paint.Style.STROKE
