@@ -15,9 +15,33 @@ UNITY_CLI_VERSION=1.4.0 bash /tmp/lotv-unity-install.sh >/handoff/cli-install.lo
 unity="$UNITY_CLI_HOME/bin/unity"
 test -x "$unity"
 printf '%s  %s\n' '1999af4083c9b226e5d7d55e3c11e4532f4878271516ce033fdf876c04247d91' "$unity" | sha256sum -c -
-"$unity" editors add "$editor" >/handoff/editor-register.log 2>&1
-"$unity" editors default 6000.3.31f1 >/handoff/editor-default.log 2>&1
-"$unity" editors verify 6000.3.31f1 > /handoff/editor-verify.log 2>&1
+# GameCI may already register the editor. Registration exits nonzero if it
+# exists; accept that only if the CLI reports the exact pinned executable.
+registered() {
+  "$unity" editors --installed --json --no-color > /handoff/editor-registry.json &&
+  python3 - "$editor" <<'CHECK'
+import json, os, sys
+items=json.load(open('/handoff/editor-registry.json'))['data']['items']
+wanted=os.path.realpath(sys.argv[1])
+sys.exit(0 if any(x.get('version')=='6000.3.31f1' and
+    os.path.realpath(x.get('location',''))==wanted for x in items) else 1)
+CHECK
+}
+echo 'Checking pinned Unity editor registration.'
+if ! registered; then
+  "$unity" editors add "$editor" --non-interactive --no-color >/handoff/editor-register.log 2>&1 || {
+    cat /handoff/editor-register.log
+    registered || exit 1
+  }
+fi
+if ! registered; then
+  echo 'Unity CLI could not verify exact registered editor path.'
+  cat /handoff/editor-registry.json
+  exit 1
+fi
+"$unity" editors default 6000.3.31f1 --non-interactive --no-color >/handoff/editor-default.log 2>&1 || { cat /handoff/editor-default.log; exit 1; }
+"$unity" editors verify 6000.3.31f1 --no-color >/handoff/editor-verify.log 2>&1 || { cat /handoff/editor-verify.log; exit 1; }
+echo 'Pinned Unity editor registration and verification complete.' 
 return_seat=false
 cleanup(){
   result=$?
@@ -34,7 +58,8 @@ trap 'exit 143' TERM INT
 cat >/tmp/lotv-browser-capture <<'CAPTURE'
 #!/usr/bin/env bash
 umask 077
-printf '%s\n' "$1" >/handoff/unity-login-url
+printf '%s\n' "$1" >/handoff/unity-login-url.tmp
+mv -f /handoff/unity-login-url.tmp /handoff/unity-login-url
 CAPTURE
 chmod 700 /tmp/lotv-browser-capture
 # Official Unity CLI browser/remote app-link. An isolated ephemeral credential
@@ -44,7 +69,11 @@ login_pid=$!
 for i in $(seq 1 100); do
   if [[ -s /handoff/unity-login-url ]]; then break; fi
   # CLI also prints the link when browser opening is unavailable.
-  grep -Eo 'https://services\.api\.unity\.com/app-linking/v1/login/redirect/[^[:space:]]+' /handoff/unity-auth.log | head -n1 >/handoff/unity-login-url || true
+  found="$(grep -Eo 'https://services\.api\.unity\.com/app-linking/v1/login/redirect/[^[:space:]]+' /handoff/unity-auth.log | head -n1 || true)"
+  if [[ -n "$found" ]]; then
+    printf '%s\n' "$found" >/handoff/unity-login-url.scan
+    mv -f /handoff/unity-login-url.scan /handoff/unity-login-url
+  fi
   if [[ -s /handoff/unity-login-url ]]; then break; fi
   kill -0 "$login_pid" 2>/dev/null || { echo 'Unity sign-in could not start'; exit 1; }
   sleep 1
