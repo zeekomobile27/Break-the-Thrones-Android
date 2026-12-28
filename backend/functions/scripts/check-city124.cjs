@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../../..');
 const source=file=>fs.readFileSync(path.join(root,'app/src/main/java/com/zeekoltd/breakthethrones',file+'.kt'),'utf8');
-const k=source('CityWorkEstimate'),city=source('OfflineStrategyActivity');
+const k=source('CityWorkEstimate'),city=source('CitySceneActivity');
 const E=require('../lib/engine'),S=require('../lib/strategy'),R=require('../lib/realm'),H=require('../lib/hospital'),A=require('../lib/academy');
 const now=Date.parse('2026-12-27T12:00:00Z');
 const section=(from,to)=>city.slice(city.indexOf('private fun '+from+'('),city.indexOf('private fun '+to+'(',city.indexOf('private fun '+from+'(')));
@@ -27,7 +27,7 @@ for(const type of ['INFANTRY','CAVALRY','ARCHER']){
  }
 }
 const dispatch=section('sendCity','collectNow'),bind=section('bindCityWork','showFocusedPromotion');
-assert.equal((dispatch.match(/client\.execute\(/g)||[]).length,1);
+assert.equal((dispatch.match(/client\.executeAtRevision\(/g)||[]).length,1);
 assert(!/client\.(sync|preview)\(/.test(dispatch));
 for(const type of ['PROMOTE','HEAL','HEAL_GROUP','RESEARCH','STUDY_ACADEMY','UPGRADE_HAZM'])assert(dispatch.includes('"'+type+'"'));
 assert(bind.includes('wallet.canPay(q.price)')&&bind.includes('sendCity(cmd,s.revision,d,recover)')&&bind.includes('if(!supported||wallet==null)')&&bind.includes('return originalQuote('));

@@ -1,13 +1,13 @@
 // Static source contracts (not a Kotlin compiler); catches the exact v81 formation scope regression.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
-const ui=read('app/src/debug/java/com/zeekoltd/breakthethrones/SharedAllianceActivity.kt');
+const ui=read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt');
 const form=ui.slice(ui.indexOf('private fun editFormationPlan'),ui.indexOf('private fun formationBoard'));
 assert(!form.includes('owner')&&!form.includes('if(locked)line(c,')&&form.includes('.toSet()')&&form.includes('FormationPlanDraft(f.getInt("capacity"),supply,eligible)'));
 const editor=ui.slice(ui.indexOf('private fun editPersonnelPlan'),ui.indexOf('private fun personnelBoard'));
 assert(editor.includes('draft.check(it)')&&editor.includes('profile?.revision!=snap.revision')&&editor.includes('quote(forceAction("START_PERSONNEL_PLAN"')&&!editor.includes('execute('));
 assert(editor.includes('toTier")==highest')&&editor.includes('treatment.put(o.troop+":"+o.tier,n)'));
-const city=read('app/src/main/java/com/zeekoltd/breakthethrones/OfflineStrategyActivity.kt');
+const city=read('app/src/main/java/com/zeekoltd/breakthethrones/CitySceneActivity.kt');
 assert(city.includes('openShared(PreviewCityRoute.Section.PERSONNEL)')&&ui.includes('PreviewCityRoute.Section.PERSONNEL -> 0'));
 assert(ui.includes('q.optJSONObject("personnelPlan")')&&ui.includes('utc(j.getLong("endsAtMs"))'));
 const draft=read('app/src/main/java/com/zeekoltd/breakthethrones/PersonnelPlanDraft.kt');

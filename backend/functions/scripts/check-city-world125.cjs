@@ -3,11 +3,11 @@ const E=require('../lib/engine'),S=require('../lib/strategy'),W=require('../lib/
 const root=path.resolve(__dirname,'../../..');
 const file=p=>fs.readFileSync(path.join(root,p),'utf8');
 const main='app/src/main/java/com/zeekoltd/breakthethrones/';
-const city=file(main+'OfflineStrategyActivity.kt'),policy=file(main+'LiveCityCommandPolicy.kt');
-const world=file('app/src/debug/java/com/zeekoltd/breakthethrones/SharedAllianceActivity.kt');
+const city=file(main+'CitySceneActivity.kt'),policy=file(main+'LiveCityCommandPolicy.kt');
+const world=file('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt');
 const from=(src,a,b)=>src.slice(src.indexOf('private fun '+a+'('),src.indexOf('private fun '+b+'(',src.indexOf('private fun '+a+'(')+1));
 const send=from(city,'sendCity','collectNow');
-assert.equal((send.match(/client\.execute\(/g)||[]).length,1);
+assert.equal((send.match(/client\.executeAtRevision\(/g)||[]).length,1);
 assert(!/client\.(preview|sync)\(/.test(send));
 assert(send.includes('client.hasPending()')&&send.includes('client.snapshot()?.revision!=revision'));
 assert(send.indexOf('accept(updated)')<send.indexOf('afterReceipt?.invoke()'));

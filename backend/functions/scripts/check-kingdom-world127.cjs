@@ -104,12 +104,12 @@ const cellPath=(x,y)=>'demoRealms/demo-realm-1/chunks/'+w.chunkKey(Math.floor(x/
  const long={...short,version:2,to:{x:980,y:980},endMs:clock+C.marchDuration(short.from,{x:980,y:980})};
  assert(T.readRoute(long,realm,T.cleanupKey(long),true));assert(!T.readRoute({...long,version:1},realm,T.cleanupKey(long),true));
  console.log('PASS 127: world-edge military quotes; cross-kingdom, shield and pact still enforced; deployed short route keys remain compatible.');
- const main=path.resolve(__dirname,'../../../app/src/main/java/com/zeekoltd/breakthethrones'),shared=fs.readFileSync(path.resolve(__dirname,'../../../app/src/debug/java/com/zeekoltd/breakthethrones/SharedAllianceActivity.kt'),'utf8');
- const entry=fs.readFileSync(path.join(main,'LiveEntryActivity.kt'),'utf8'),city=fs.readFileSync(path.join(main,'OfflineStrategyActivity.kt'),'utf8');
+ const main=path.resolve(__dirname,'../../../app/src/main/java/com/zeekoltd/breakthethrones'),shared=fs.readFileSync(path.resolve(__dirname,'../../../app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt'),'utf8');
+ const entry=fs.readFileSync(path.join(main,'LiveEntryActivity.kt'),'utf8'),city=fs.readFileSync(path.join(main,'CitySceneActivity.kt'),'utf8');
  assert(!entry.includes('LiveCallableTransport(applicationContext).open()')&&!entry.includes('loadingCard'));
  assert(entry.includes('PreviewCityRoute("P",false).city(this)')&&city.includes('client.openProfile()')&&city.includes('client.sync()'));
  assert(shared.includes('castleReader.execute')&&shared.includes('transport.call("getKingdomCastles"')&&shared.includes('mergeKingdomMapSites(pages.flatMap'));
- assert(shared.includes('showKingdomCastles(current)')&&!shared.includes('options.add(t("حدود الأقاليم"'));
+ assert(shared.includes('showKingdomCastles(world?:current)')&&!shared.includes('options.add(t("حدود الأقاليم"'));
  assert(shared.includes('g.worldTile(x,y)')&&shared.includes('it.getLong("playerRevision")!=rev'));
  console.log('PASS 127: one city loading surface, separate display read lane, realm-wide castle discovery, fresh authoritative tile inspection (source checks).');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{Date.now=originalNow;});

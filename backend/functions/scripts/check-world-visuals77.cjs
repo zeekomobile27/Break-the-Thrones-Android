@@ -112,7 +112,7 @@ const gameSnapshot=()=>clone([...docs].filter(([p])=>!p.includes('/stageRequestL
  // Sprite/renderer source contracts. Android compilation is separate and not represented as executed.
  const root=path.resolve(__dirname,'../../..'),readFile=p=>fs.readFileSync(path.join(root,p),'utf8');
  const renderer=readFile('app/src/main/java/com/zeekoltd/breakthethrones/WorldSceneView.kt');
- const bridge=readFile('app/src/debug/java/com/zeekoltd/breakthethrones/SharedSectorMap.kt');
+ const bridge=readFile('app/src/main/java/com/zeekoltd/breakthethrones/SharedSectorMap.kt');
  assert(renderer.includes('marks.take(6)')&&renderer.includes('val heading=t.cameraHeading(m.heading(now))')&&renderer.includes('val goal=m.goal(now)'));
  assert(renderer.includes('drawMarchPaths(canvas,now)')&&renderer.includes('positioned=candidates')&&renderer.includes('sharedSpriteWidths(')&&renderer.includes('drawWildLabels'));
  assert(renderer.includes('worldSpriteRect(q,factor')&&renderer.includes('phase!="RESPAWNING"')&&renderer.includes('spriteBox'));

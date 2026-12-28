@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const read=n=>fs.readFileSync(path.resolve(__dirname,'../../..',n),'utf8');
 const main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debug/java/com/zeekoltd/breakthethrones/';
-const city=read(main+'OfflineStrategyActivity.kt'),shared=read(debug+'SharedAllianceActivity.kt'),panel=read(main+'ArmyPreviewPanel.kt'),world=read(main+'WorldSceneView.kt');
+const city=read(main+'CitySceneActivity.kt'),shared=read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt'),panel=read(main+'ArmyPreviewPanel.kt'),world=read(main+'WorldSceneView.kt');
 const editor=city.slice(city.indexOf('private fun editFormation(slot:Int)'),city.indexOf('private fun showModernization()'));
 for(const key of ['FormationPlanDraft(f.getInt("capacity"),supply,eligible)','draft.check(hero(),texts())','draft.unitsForSave(hero(),texts())','draft.fillRanks(group.toSet())','snapshot?.revision!=snap.revision','quote(action("SET_FORMATION_PLAN"','preview.showRanks','applyCounts(old)','inputs.values.forEach'])assert(editor.includes(key),key);
 assert(!editor.includes('SET_FORMATION_UNIT')&&!editor.includes('SET_FORMATION_HERO')&&!editor.includes('CLEAR_FORMATION'));

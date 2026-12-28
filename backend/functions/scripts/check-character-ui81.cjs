@@ -1,8 +1,8 @@
 // Android contract checks; not a replacement for APK or device tests.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
-const ui=read('app/src/debug/java/com/zeekoltd/breakthethrones/SharedAllianceActivity.kt');
-const city=read('app/src/main/java/com/zeekoltd/breakthethrones/OfflineStrategyActivity.kt');
+const ui=read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt');
+const city=read('app/src/main/java/com/zeekoltd/breakthethrones/CitySceneActivity.kt');
 const route=read('app/src/main/java/com/zeekoltd/breakthethrones/PreviewCityRoute.kt');
 const draft=read('app/src/main/java/com/zeekoltd/breakthethrones/EquipmentPlanDraft.kt');
 const editor=ui.slice(ui.indexOf('private fun editEquipmentPlan'),ui.indexOf('private fun equipmentBoard'));

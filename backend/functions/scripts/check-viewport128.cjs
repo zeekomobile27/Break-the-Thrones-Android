@@ -75,8 +75,8 @@ const cellPath=(x,y)=>'demoRealms/demo-realm-1/chunks/'+w.chunkKey(Math.floor(x/
  await assert.rejects(call(null,'getViewportSectors',{sectors:keys}),err('AUTH_REQUIRED','unauthenticated'));
  assert.throws(()=>V.viewportBatch(Array(4).fill(keys[0])),/INVALID_SECTOR/);
  console.log('PASS 128: malformed, repeated, oversized, foreign realm and anonymous queries rejected.');
- const app=path.resolve(__dirname,'../../../app/src/debug/java/com/zeekoltd/breakthethrones');
- const s=fs.readFileSync(path.join(app,'SharedAllianceActivity.kt'),'utf8');
+ const app=path.resolve(__dirname,'../../../app/src/main/java/com/zeekoltd/breakthethrones');
+ const s=fs.readFileSync(path.join(app,'KingdomSceneActivity.kt'),'utf8');
  const reader=fs.readFileSync(path.join(app,'SharedSectorMap.kt'),'utf8').split('internal class WorldDisplayReader')[1];
  const viewport=s.slice(s.indexOf('private fun updateViewport()'),s.indexOf('private fun reconcileWorldDisplay'));
  assert(viewport.includes('viewportReader.execute')&&!viewport.includes('worker.execute')&&!viewport.includes('connection()'));

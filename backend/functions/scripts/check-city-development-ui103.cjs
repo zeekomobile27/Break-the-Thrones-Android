@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8'),main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debug/java/com/zeekoltd/breakthethrones/';
-for(const ui of [read(main+'OfflineStrategyActivity.kt'),read(debug+'SharedAllianceActivity.kt')]){
+for(const ui of [read(main+'CitySceneActivity.kt'),read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt')]){
  for(const name of ['START_DEVELOPMENT_PLAN','developmentPlan','castleRoadmap','readyNow','developmentDraft.bind','developmentDraft.select','balanceAfter'])assert(ui.includes(name),name);
  assert(ui.includes('CityDevelopmentPresentation.group')&&ui.includes('preview')&&ui.includes('quotedRevision'));
 }

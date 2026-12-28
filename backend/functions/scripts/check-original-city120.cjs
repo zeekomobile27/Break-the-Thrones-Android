@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'../../..');
 const read=p=>fs.readFileSync(path.join(root,p),'utf8');
 const pkg='app/src/main/java/com/zeekoltd/breakthethrones';
-const city=read(pkg+'/OfflineStrategyActivity.kt');
+const city=read(pkg+'/CitySceneActivity.kt');
 assert(city.includes('" → ${q.optInt("target")}" else ""')) // release-119 compiler regression: a string literal must be separated from else
 assert(city.includes('"MAX" else councilNumber(p.getLong("required"))'));
 function scan(dir){

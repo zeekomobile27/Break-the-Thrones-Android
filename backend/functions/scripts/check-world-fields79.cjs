@@ -22,7 +22,7 @@ for(const units of [{},{'INFANTRY:1':-1},{'INFANTRY:1':1.5},{'UNKNOWN:1':2},{'IN
 }
 assert.deepEqual(Object.keys(frontier).sort(),['id','kind','from','target','slot','unitCount','troopKind','ranks','startsAtMs','arrivesAtMs','workEndsAtMs','returnAtMs','visibleUntilMs'].sort());
 console.log('PASS 79 field projection: all three slots, mixed/zero-count units, exact boundary phases, legacy manual grace, wrong kingdom suppression and corrupt composition rejection');
-const renderer=read('app/src/main/java/com/zeekoltd/breakthethrones/WorldSceneView.kt'),model=read('app/src/main/java/com/zeekoltd/breakthethrones/WorldFieldMission.kt'),bridge=read('app/src/debug/java/com/zeekoltd/breakthethrones/SharedSectorMap.kt'),ui=read('app/src/debug/java/com/zeekoltd/breakthethrones/SharedAllianceActivity.kt'),source=read('backend/functions/src/index.ts');
+const renderer=read('app/src/main/java/com/zeekoltd/breakthethrones/WorldSceneView.kt'),model=read('app/src/main/java/com/zeekoltd/breakthethrones/WorldFieldMission.kt'),bridge=read('app/src/main/java/com/zeekoltd/breakthethrones/SharedSectorMap.kt'),ui=read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt'),source=read('backend/functions/src/index.ts');
 assert(source.includes('fieldMissions:fieldMissionView(projected)'));
 assert(!source.slice(source.indexOf("export const getSectorTraffic"),source.indexOf("export const getWorldTile")).includes('fieldMissionView('));
 assert.deepEqual(frontier.ranks,{INFANTRY:10,CAVALRY:6,ARCHER:0,SIEGE:0});

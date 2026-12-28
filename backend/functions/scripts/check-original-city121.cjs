@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'../../..');
 const read=p=>fs.readFileSync(path.join(root,p),'utf8');
 const pkg='app/src/main/java/com/zeekoltd/breakthethrones/';
-const city=read(pkg+'OfflineStrategyActivity.kt'),art=read(pkg+'CityBuildingFocusArt.kt');
+const city=read(pkg+'CitySceneActivity.kt'),art=read(pkg+'CityBuildingFocusArt.kt');
 const slice=(a,b)=>city.slice(city.indexOf('private fun '+a),city.indexOf('private fun '+b));
 const menu=slice('showCityBuildingActions(','cityFocusArt(');
 const focus=slice('showCityBuildingFocus(','showFocusedCollection(');
@@ -15,7 +15,7 @@ const plots=['CASTLE','FARM_1','MINE_1','GOLD_1','BARRACKS_1','BARRACKS_2','ARCH
 for(const key of plots)assert(city.includes('"'+key+'"'),key);
 for(const token of ['collectNow(p)','showOriginalCastle()','showOriginalTraining(p)','showOriginalHospital()','openCityBuildingService(key)','showCityBuildingFocus(key,true)','showCityBuildingFocus(key)','buildingConstruction(key)','showOriginalSpeedups','snapshot?.revision==revision','artworkBounds()','coerceIn(minY,maxY)','clearCityBuildingActions()'])assert(menu.includes(token),token);
 assert(city.includes('showCityBuildingActions(p.key,p.slot)')&&city.includes('showCityBuildingActions("ROYAL_CAMP",R.id.btnRoyalCamp)'));
-assert(city.includes('override fun dispatchTouchEvent')&&city.includes('override fun onPause() { clearCityBuildingActions()'));
+assert(city.includes('override fun dispatchTouchEvent')&&city.includes('override fun onPause() { if (!useConnectedCity)')&&city.includes('clearCityBuildingActions();foreground=false'));
 for(const token of ['"requirementsStatus"','"requirements"','"currentNormal"','"currentHazm"','"requiredRealm"','"cost"','"resources"','sendCity(action("UPGRADE_BUILDING"','"ready"','"UPGRADE_HAZM"','"UPGRADE_BUILDING"','originalQuote(d,confirm','originalQueue(d,body'])assert(focus.includes(token),token);
 for(const [section,tokens] of [[collection,['"COLLECT"','"COLLECT_RESOURCE"','"pending"','sendCity(if(all)','s.revision']],[training,['"TRAIN"','"training"','"unlocked"','showFocusedPromotion','TrainingEstimate.forDisplay','sendCity(cmd,s.revision']],[promotion,['"PROMOTE"','"available"','"targetTier"','bindCityWork','CityWorkMath.promote']],[hospital,['"HEAL"','"HEAL_GROUP"','"wounded"','"active"','bindCityWork','CityWorkMath.group']]])for(const token of tokens)assert(section.includes(token),token);
 for(const token of ['cityFocusArt','cityFocusHeading','cityFocusResources','cityFocusLevel','cityFocusBody','cityFocusTime','cityFocusConfirm','cityFocusSection'])assert(read('app/src/main/res/layout/dialog_city_building_focus.xml').includes('@+id/'+token)&&city.includes('R.id.'+token),token);

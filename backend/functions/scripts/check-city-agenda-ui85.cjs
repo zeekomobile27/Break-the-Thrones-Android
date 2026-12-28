@@ -1,7 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
 const main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debug/java/com/zeekoltd/breakthethrones/';
-const city=read(main+'OfflineStrategyActivity.kt'),agenda=read(main+'CityAgendaSnapshot.kt'),map=read(debug+'SharedAllianceActivity.kt'),policy=read(main+'CityAgendaPolicy.kt');
+const city=read(main+'CitySceneActivity.kt'),agenda=read(main+'CityAgendaSnapshot.kt'),map=read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt'),policy=read(main+'CityAgendaPolicy.kt');
 assert(agenda.includes('observedAt==snap.serverMs')&&agenda.includes('number(raw,"playerRevision")==snap.revision')&&agenda.includes('linked.toSet()==jobs.keys'));
 assert(agenda.includes('row.phase.name==d.getString("phase")')&&agenda.includes('row.nextAtMs==optionalNumber(d,"deadlineMs")')&&agenda.includes('nextAtMs==rows.mapNotNull{it.nextAtMs}.minOrNull()'));
 assert(city.includes('try{CityAgendaSnapshot(state)}')&&city.includes('stale=true;cityAgenda=null;throw e'));

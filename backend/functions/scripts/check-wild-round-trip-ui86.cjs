@@ -1,7 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
 const main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debug/java/com/zeekoltd/breakthethrones/';
-const ui=read(debug+'SharedAllianceActivity.kt'),timeline=read(main+'WorldFieldMission.kt'),report=read(debug+'MilitaryReportSnapshot.kt'),command=read(debug+'CorpsCommandSnapshot.kt');
+const ui=read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt'),timeline=read(main+'WorldFieldMission.kt'),report=read('app/src/main/java/com/zeekoltd/breakthethrones/MilitaryReportSnapshot.kt'),command=read('app/src/main/java/com/zeekoltd/breakthethrones/CorpsCommandSnapshot.kt');
 assert(ui.includes('showWildEncounter(tile);return')&&ui.includes('R.drawable.btt_art_monster')&&ui.includes('forceAction("START_WILD_ROUND_TRIP"'));
 assert(ui.includes('q.getLong("roundTripMs")')&&ui.includes('q.getJSONObject("reward")')&&ui.includes('tile.optJSONObject("activeTimeline")'));
 assert(ui.includes('!recalled && time<timeline.getLong("naturalWorkEnd")')&&ui.includes('forceAction("CANCEL_WILD"')&&ui.includes('wildJourneyDetail'));

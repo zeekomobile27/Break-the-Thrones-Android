@@ -1,7 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
 const main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debug/java/com/zeekoltd/breakthethrones/';
-const ui=read(debug+'SharedAllianceActivity.kt'),motion=read(main+'WorldFieldMission.kt'),report=read(debug+'MilitaryReportSnapshot.kt'),sector=read(debug+'SharedSectorMap.kt');
+const ui=read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt'),motion=read(main+'WorldFieldMission.kt'),report=read('app/src/main/java/com/zeekoltd/breakthethrones/MilitaryReportSnapshot.kt'),sector=read('app/src/main/java/com/zeekoltd/breakthethrones/SharedSectorMap.kt');
 assert(ui.includes('forceAction("BOOST_WILD_MARCH"')&&ui.includes('tile.optJSONObject("activeSpeedups")')&&ui.includes('journey.outboundBoostCount'));
 assert(motion.includes('outboundProgressPpm')&&motion.includes('returnProgressPpm')&&motion.includes('it.turnPpm/1000000f')&&motion.includes('anchorMs=if(moving)'));
 assert(sector.includes('FieldMotion(integer("outboundAnchorMs",m)')&&report.includes('trail("outboundBoosts"')&&report.includes('trail("returnBoosts"'));

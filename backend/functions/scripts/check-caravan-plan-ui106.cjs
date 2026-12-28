@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const read=n=>fs.readFileSync(path.resolve(__dirname,'../../..',n),'utf8');
 const m='app/src/main/java/com/zeekoltd/breakthethrones/',d='app/src/debug/java/com/zeekoltd/breakthethrones/';
-const city=read(m+'OfflineStrategyActivity.kt'),chamber=read(d+'SharedAllianceActivity.kt'),draft=read(m+'CaravanPlanDraft.kt'),presentation=read(m+'CaravanPlanPresentation.kt');
+const city=read(m+'CitySceneActivity.kt'),chamber=read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt'),draft=read(m+'CaravanPlanDraft.kt'),presentation=read(m+'CaravanPlanPresentation.kt');
 assert(city.includes('CaravanPlanData(snap)')&&chamber.includes('CaravanPlanData(snap)'));
 assert(city.includes('caravanPlanDraft.bind((cityRoute?.slot ?: "solo")+":"+data.realm,snap.revision')&&chamber.includes('caravanPlanDraft.bind(slot+":"+data.realm,snap.revision'));
 assert(city.includes('quote(CaravanPlanPresentation.action(caravanPlanDraft)')&&chamber.includes('quote(CaravanPlanPresentation.action(caravanPlanDraft)'));

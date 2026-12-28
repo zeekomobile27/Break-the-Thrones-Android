@@ -215,7 +215,7 @@ const status=uid=>call(uid,'getKingdoms');
  }
  console.log('PASS 78 exact chunk clipping on diagonal/world edges, bounded route replication, no extrapolation beyond short sighting horizon');
  const repo=path.resolve(__dirname,'../../..'),source=p=>fs.readFileSync(path.join(repo,p),'utf8');
- const view=source('app/src/main/java/com/zeekoltd/breakthethrones/WorldSceneView.kt'),bridge=source('app/src/debug/java/com/zeekoltd/breakthethrones/SharedSectorMap.kt'),activity=source('app/src/debug/java/com/zeekoltd/breakthethrones/SharedAllianceActivity.kt');
+ const view=source('app/src/main/java/com/zeekoltd/breakthethrones/WorldSceneView.kt'),bridge=source('app/src/main/java/com/zeekoltd/breakthethrones/SharedSectorMap.kt'),activity=source('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt');
  assert(view.includes('marks.filter{it.observed}.take(24)')&&view.includes('now>=m.arrive')&&view.includes('if(corpsHit.mark.observed)observedMarchClick?.invoke() else marchClick?.invoke()'));
  assert(bridge.includes('value.getLong("playerRevision")==revision')&&bridge.includes('rows.length()<=24'));
  assert(activity.includes('world===current')&&activity.includes('current.now()-age')&&activity.includes('map.setObservedMarches(emptyList())'));

@@ -1,7 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
 const main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debug/java/com/zeekoltd/breakthethrones/';
-const view=read(main+'WorldSceneView.kt'),math=read(main+'WorldPresentation.kt'),ui=read(debug+'SharedAllianceActivity.kt'),map=read(debug+'SharedSectorMap.kt');
+const view=read(main+'WorldSceneView.kt'),math=read(main+'WorldPresentation.kt'),ui=read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt'),map=read('app/src/main/java/com/zeekoltd/breakthethrones/SharedSectorMap.kt');
 assert(view.includes('positioned=candidates')&&!view.includes('compactSites')&&!view.includes('drawCompactSites'));
 assert(view.includes('sharedWidths[n.id]')&&view.includes('sharedWidths["home"]')&&view.includes('t.screen(n.visualPoint.x,n.visualPoint.y)'));
 assert(math.includes('sharedSpriteWidths')&&math.includes('GROUND_Y')&&math.includes('width*scales[i]'));
@@ -14,11 +14,11 @@ assert(view.includes('WorldSectorNavigation.next(bounds,pose,excessX,excessY')&&
 const viewport=read(main+'WorldViewportPolicy.kt');
 assert(view.includes('continuous:Boolean=false')&&view.includes('if(!continuous)sharedSector?.let')&&view.includes('if(continuous)return')&&view.includes('fun updateViewport('));
 assert(map.includes('continuous=BuildConfig.BTT_LIVE_SERVER')&&map.includes('fun visualSites()')&&map.includes('fun visualTerritory()'));
-assert(ui.includes('page.revision==anchor.revision')&&ui.includes('page.home==anchor.home')&&ui.includes('viewportMap!==map||world!==anchor')&&ui.includes('g.sector(key.cx,key.cy)'));
-assert(ui.includes('viewportReads.next(keys,now)')&&ui.includes('viewportReads.finish(key,')&&ui.includes('map.loadedSite(id)'));
+assert(map.includes('raw.getLong("playerRevision")!=scope.revision')&&map.includes('scope.realm')&&ui.includes('viewportMap!==map||world!==anchor')&&ui.includes('viewportReader.execute'));
+assert(ui.includes('viewportReads.batch')&&ui.includes('viewportReads.finish(key,')&&ui.includes('map.loadedSite(id)'));
 assert(viewport.includes('now-it>=4000L')&&viewport.includes('retryAfter[key]=now+')&&viewport.includes('30_000L else 60_000L'));
-assert(ui.includes('applyViewportTraffic(map,viewportKeys)')&&ui.includes('page.updatedTraffic(g.sectorTraffic(key.cx,key.cy))'));
-assert(!liveWorld.includes('t("تحديث","Refresh")')&&math.includes('fun worldBounds()')&&view.includes('t.cameraHeading(m.heading(now))'));
+assert(ui.includes('applyViewportTraffic(map,')&&map.includes('getSectorTraffic'));
+assert(liveWorld.includes('آخر بيانات معتمدة • تحميل المواقع')&&math.includes('fun worldBounds()')&&view.includes('t.cameraHeading(m.heading(now))'));
 assert(viewport.includes('.take(limit)')&&viewport.includes('while(entries.size>capacity)'));
 assert(math.includes('degrees/22.5')&&math.includes('entries[(ordinal+8)%16]'));
 const targets=ui.slice(ui.indexOf('private fun worldTargets'),ui.indexOf('private fun renderExpandedWorld'));

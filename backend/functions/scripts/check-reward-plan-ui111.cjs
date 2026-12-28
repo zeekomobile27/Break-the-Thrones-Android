@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
 const main='app/src/main/java/com/zeekoltd/breakthethrones/',debug='app/src/debug/java/com/zeekoltd/breakthethrones/';
-const city=read(main+'OfflineStrategyActivity.kt'),council=read(debug+'SharedAllianceActivity.kt'),plan=read(main+'RewardClaimPlan.kt');
+const city=read(main+'CitySceneActivity.kt'),council=read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt'),plan=read(main+'RewardClaimPlan.kt');
 for(const ui of [city,council]){
  assert(ui.includes('RewardPlanPresentation.action(')&&ui.includes('RewardPlanPresentation.detail('));
  assert(ui.includes('CLAIM_REWARD_PLAN')&&ui.includes('Preview reward batch')&&ui.includes('Preview backlog claim'));

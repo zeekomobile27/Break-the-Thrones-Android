@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const E=require('../lib/engine'),S=require('../lib/strategy'),C=require('../lib/catalog');
 const root=path.resolve(__dirname,'../../..'),main='app/src/main/java/com/zeekoltd/breakthethrones/';
-const city=fs.readFileSync(path.join(root,main,'OfflineStrategyActivity.kt'),'utf8');
+const city=fs.readFileSync(path.join(root,main,'CitySceneActivity.kt'),'utf8');
 const policy=fs.readFileSync(path.join(root,main,'LiveCityCommandPolicy.kt'),'utf8');
 const from=(a,b)=>city.slice(city.indexOf('private fun '+a+'('),city.indexOf('private fun '+b+'(',city.indexOf('private fun '+a+'(')+1));
 const now=Date.parse('2026-12-27T12:00:00Z');let seq=0;
@@ -69,7 +69,7 @@ for(const branch of ['ECONOMY','CONSTRUCTION','TRAINING']){
 }
 console.log('PASS 126: gear transfer/unequip removes previous owner, matches health/attack/defense deltas; commander bonuses retain server cap.');
 const send=from('sendCity','collectNow'),character=from('sendCharacter','sendCity');
-assert.equal((send.match(/client\.execute\(/g)||[]).length,1);
+assert.equal((send.match(/client\.executeAtRevision\(/g)||[]).length,1);
 assert(!/client\.(preview|sync)\(/.test(send));
 assert(character.includes('CharacterCommandPolicy.direct')&&character.includes('keepWindow=true')&&character.includes('quote(command'));
 assert(send.includes('if(!retained)d?.dismiss()')&&send.includes('if(activeDialog===d)activeDialog=null'));

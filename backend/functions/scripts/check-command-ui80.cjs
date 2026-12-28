@@ -1,8 +1,8 @@
 // Static Android source checks, not a claim of compilation or device testing.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../../..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
-const ui=read('app/src/debug/java/com/zeekoltd/breakthethrones/SharedAllianceActivity.kt'),snapshot=read('app/src/debug/java/com/zeekoltd/breakthethrones/CorpsCommandSnapshot.kt');
-const draft=read('app/src/main/java/com/zeekoltd/breakthethrones/FormationPlanDraft.kt'),city=read('app/src/main/java/com/zeekoltd/breakthethrones/OfflineStrategyActivity.kt'),route=read('app/src/main/java/com/zeekoltd/breakthethrones/PreviewCityRoute.kt');
+const ui=read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt'),snapshot=read('app/src/main/java/com/zeekoltd/breakthethrones/CorpsCommandSnapshot.kt');
+const draft=read('app/src/main/java/com/zeekoltd/breakthethrones/FormationPlanDraft.kt'),city=read('app/src/main/java/com/zeekoltd/breakthethrones/CitySceneActivity.kt'),route=read('app/src/main/java/com/zeekoltd/breakthethrones/PreviewCityRoute.kt');
 assert(route.includes('ARMY, FORMATIONS, COMMAND_REPORTS'));
 assert(city.includes('if(cityRoute!=null){openShared(PreviewCityRoute.Section.FORMATIONS);return}'));
 assert(city.includes('openShared(PreviewCityRoute.Section.COMMAND_REPORTS)'));

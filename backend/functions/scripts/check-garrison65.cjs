@@ -254,7 +254,7 @@ const status=uid=>call(uid,'getKingdoms');
   assert.equal(raw('host').standingGarrison.units[key],n-w);
  }
  assertPlayerIntegrity(raw('host'));
- const ui=fs.readFileSync(path.resolve(__dirname,'../../../app/src/debug/java/com/zeekoltd/breakthethrones/SharedAllianceActivity.kt'),'utf8');
+ const ui=fs.readFileSync(path.resolve(__dirname,'../../../app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt'),'utf8');
  for(const expected of ['standingGarrisonBoard(g,board,snap)','editFormationPlan(snap,military,formations[i],planning)','result.canStation(hero(),minUnits)','quote(forceAction("SET_GARRISON_PLAN"','garrisonComparison','garrisonDetail','d.troopReceipt?.let'])assert(ui.includes(expected),expected);
  console.log('PASS mixed three-class defense settles each tier exactly to hospital and standing survivors; UI action and receipt contracts linked (static UI checks)');
 

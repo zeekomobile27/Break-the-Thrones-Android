@@ -1,14 +1,14 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
 const root=path.resolve(__dirname,'../../..')
 const read=file=>fs.readFileSync(path.join(root,'app/src/main/java/com/zeekoltd/breakthethrones',file+'.kt'),'utf8')
-const city=read('OfflineStrategyActivity'), table=read('TrainingEstimate')
+const city=read('CitySceneActivity'), table=read('TrainingEstimate')
 function section(from,to){
  const start=city.indexOf('private fun '+from+'('), end=city.indexOf('private fun '+to+'(',start)
  assert(start>=0 && end>start,from)
  return city.slice(start,end)
 }
 const direct=section('sendCity','collectNow')
-assert.equal((direct.match(/client\.execute\(/g)||[]).length,1)
+assert.equal((direct.match(/client\.executeAtRevision\(/g)||[]).length,1)
 assert(!/client\.(preview|sync)\(/.test(direct))
 for(const token of ['client.hasPending()', 'client.snapshot()?.revision!=revision','cityRequestPending','accept(updated)','citySending=true','BuildConfig.BTT_LIVE_SERVER'])assert(direct.includes(token),token)
 for(const [a,b] of [['showFocusedTraining','showFocusedHospital'],['showOriginalSpeedups','originalLedgerWindow'],['showFocusedCollection','cityWallet']]){

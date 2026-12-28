@@ -4,7 +4,7 @@ const read = name => fs.readFileSync(path.join(__dirname, '../../..', name), 'ut
 const main = 'app/src/main/java/com/zeekoltd/breakthethrones/';
 const debug = 'app/src/debug/java/com/zeekoltd/breakthethrones/';
 const routes = read(main+'PreviewCityRoute.kt'), destination = read(main+'ConnectedCityDestination.kt');
-const city = read(main+'OfflineStrategyActivity.kt'), chamber = read(debug+'SharedAllianceActivity.kt');
+const city = read(main+'CitySceneActivity.kt'), chamber = read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt');
 const gateway = read(debug+'PreviewCityGatewayFactory.kt');
 const expected = {
     KINGDOMS:'7, kingdom = 5', ROYAL_COURT:'7, kingdom = 6', SEASONS:'7, kingdom = 1',

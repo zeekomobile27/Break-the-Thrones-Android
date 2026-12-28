@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../../..'),read=n=>fs.readFileSync(path.join(root,n),'utf8'),base='app/src/debug/java/com/zeekoltd/breakthethrones/';
-const client=read(base+'BackendDemoClient.kt'),gateway=read(base+'EmulatorStrategyGateway.kt'),ui=read(base+'SharedAllianceActivity.kt'),stage=read(base+'StageCallableTransport.kt'),server=read('backend/functions/src/index.ts');
+const client=read(base+'BackendDemoClient.kt'),gateway=read(base+'EmulatorStrategyGateway.kt'),ui=read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt'),stage=read(base+'StageCallableTransport.kt'),server=read('backend/functions/src/index.ts');
 const queued=client.match(/private val queuedNames = setOf\(([^\n]+)\)/)[1].match(/"[^"]+"/g).map(s=>JSON.parse(s)).sort();
 assert.deepEqual(queued,[...require('../lib/operationJournal').JOURNALED_METHODS].sort());
 assert(client.indexOf('persist(Queued(name, enveloped.toString()))')<client.indexOf('return submitPending(checkFirst = false)'));

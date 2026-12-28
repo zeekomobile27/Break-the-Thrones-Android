@@ -171,7 +171,7 @@ const board=slot=>call(slot,'getAllianceRally');
  // Structural Android contract checks; these do not replace an Android compile or UI run.
  const androidRoot=path.join(__dirname,'../../../app/src');
  const kotlin=(source,name)=>fs.readFileSync(path.join(androidRoot,source,'java/com/zeekoltd/breakthethrones',name+'.kt'),'utf8');
- const route=kotlin('main','PreviewCityRoute'),cityUi=kotlin('main','OfflineStrategyActivity'),chamberUi=kotlin('debug','SharedAllianceActivity');
+ const route=kotlin('main','PreviewCityRoute'),cityUi=kotlin('main','CitySceneActivity'),chamberUi=kotlin('main','KingdomSceneActivity');
  const factory=kotlin('debug','PreviewCityGatewayFactory'),release=kotlin('release','PreviewCityGatewayFactory'),journal=kotlin('debug','DemoSessionJournal'),client=kotlin('debug','BackendDemoClient');
  assert(route.includes('!BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW'));
  assert(cityUi.includes('PreviewCityGatewayFactory.create(this, cityRoute)')&&chamberUi.includes('PreviewCityGatewayFactory.shared(applicationContext, PreviewCityRoute(slot, externalEmulator))'));

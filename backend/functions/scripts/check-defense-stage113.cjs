@@ -32,7 +32,7 @@ assert(!workflow.includes('firebase deploy')&&!workflow.includes('keytool -genke
 const debug='app/src/debug/java/com/zeekoltd/breakthethrones/',main='app/src/main/java/com/zeekoltd/breakthethrones/';
 assert(read(debug+'BackendDemoClient.kt').includes('STAGE_TRANSPORT_REQUIRED'));
 for(const p of [debug+'LocalCouncilTransport.kt',main+'OfflineStrategyClient.kt'])assert(read(p).includes('check(BuildConfig.BTT_OFFLINE_PREVIEW && !BuildConfig.BTT_STAGE_PREVIEW)'));
-const city=read(main+'OfflineStrategyActivity.kt'),chamber=read(debug+'SharedAllianceActivity.kt');
+const city=read(main+'CitySceneActivity.kt'),chamber=read('app/src/main/java/com/zeekoltd/breakthethrones/KingdomSceneActivity.kt');
 assert(city.includes('Castle defense readiness & reserves')&&city.includes('showSoloDefense()')&&chamber.includes('defenseReadinessCard(snap,board,true)')&&chamber.includes('Combined before matchup'));
 assert(read('backend/firestore.rules').includes('allow read, write: if false'));
 assert(JSON.parse(read('backend/firebase.json')).firestore.indexes==='firestore.indexes.json');
