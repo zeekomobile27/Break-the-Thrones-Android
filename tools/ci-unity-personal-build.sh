@@ -15,8 +15,14 @@ UNITY_CLI_VERSION=1.4.0 bash /tmp/lotv-unity-install.sh >/handoff/cli-install.lo
 unity="$UNITY_CLI_HOME/bin/unity"
 test -x "$unity"
 printf '%s  %s\n' '1999af4083c9b226e5d7d55e3c11e4532f4878271516ce033fdf876c04247d91' "$unity" | sha256sum -c -
-# GameCI may already register the editor. Registration exits nonzero if it
-# exists; accept that only if the CLI reports the exact pinned executable.
+# On Linux the official CLI derives the version from the installation's
+# directory name (<version>/Editor/Unity). GameCI mounts it at /opt/unity.
+# Present a version-named alias to the same pinned, unmodified editor binary.
+mkdir -p /tmp/lotv-editor-registry
+ln -s /opt/unity /tmp/lotv-editor-registry/6000.3.31f1
+registry_editor=/tmp/lotv-editor-registry/6000.3.31f1/Editor/Unity
+test "$(readlink -f "$registry_editor")" = "$(readlink -f "$editor")"
+# Accept an existing registration only if the CLI reports the exact binary.
 registered() {
   "$unity" editors --installed --json --no-color > /handoff/editor-registry.json &&
   python3 - "$editor" <<'CHECK'
@@ -29,7 +35,7 @@ CHECK
 }
 echo 'Checking pinned Unity editor registration.'
 if ! registered; then
-  "$unity" editors add "$editor" --non-interactive --no-color >/handoff/editor-register.log 2>&1 || {
+  "$unity" editors add "$registry_editor" --non-interactive --no-color >/handoff/editor-register.log 2>&1 || {
     cat /handoff/editor-register.log
     registered || exit 1
   }
