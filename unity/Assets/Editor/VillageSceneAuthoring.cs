@@ -35,7 +35,13 @@ namespace LordsOfTheValley.Editor
             var e=zip.GetEntry(name)??throw new InvalidDataException(name);
             using var source=e.Open();using var mem=new MemoryStream();source.CopyTo(mem);return mem.ToArray();
         }
-        private static void Folder(string path){Directory.CreateDirectory(path);}
+        private static void Folder(string path){
+            if(AssetDatabase.IsValidFolder(path))return;
+            if(!path.StartsWith("Assets/",StringComparison.Ordinal))throw new InvalidOperationException("Generated Art path must be inside Assets.");
+            var parent=path.Substring(0,path.LastIndexOf('/'));Folder(parent);
+            if(string.IsNullOrEmpty(AssetDatabase.CreateFolder(parent,path.Substring(path.LastIndexOf('/')+1))))
+                throw new InvalidOperationException("Cannot create Unity asset folder "+path);
+        }
         private static void AssembleAssets(WorldLayout layout)
         {
             Folder(Gen+"/Meshes");Folder(Gen+"/Textures");Folder(Gen+"/Materials");

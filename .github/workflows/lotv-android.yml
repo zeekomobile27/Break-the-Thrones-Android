@@ -1,10 +1,14 @@
 name: Lords of the Valley 001 signed Android
 on:
+  push:
+    branches: [main]
+    paths: ['build/request-001.json']
   workflow_dispatch:
     inputs:
       version_code:
         description: "Version code greater than the last APK actually installed; never reuse a code"
         required: true
+        default: "133"
         type: string
 permissions:
   contents: read
@@ -25,18 +29,42 @@ jobs:
         working-directory: backend
       - run: sha256sum --check audit/asset-sha256.txt
       - run: python3 tools/check-world-assets.py
-  signed:
+  preflight:
     needs: validate
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 8
     env:
       UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
       LOTV_RUNTIME_CONFIG_JSON: ${{ secrets.LOTV_RUNTIME_CONFIG_JSON }}
       KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
       KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      LOTV_VERSION_CODE: ${{ inputs.version_code }}
+      EXPECTED_CERT_SHA256: ${{ vars.BTT_PRODUCTION_CERT_SHA256 || '9cba40b9fa7ab64e8390bf911e778f21276b1a9f5e0d4ac00155d760fe190d89' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check license, protected config and unchanged signing certificate
+        run: python3 tools/check-build-readiness.py
+      - name: Verify actual live room health
+        run: test "$(curl -fsS --retry 2 --connect-timeout 15 --max-time 40 https://lotv-room-v1-5yyamg7qwa-ew.a.run.app/healthz)" = ok
+  signed:
+    needs: [validate, preflight]
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+      UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+      LOTV_RUNTIME_CONFIG_JSON: ${{ secrets.LOTV_RUNTIME_CONFIG_JSON }}
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      LOTV_VERSION_CODE: ${{ inputs.version_code || '133' }}
       LOTV_APK_PATH: Builds/Lords-of-the-Valley-001.apk
       EXPECTED_CERT_SHA256: ${{ vars.BTT_PRODUCTION_CERT_SHA256 || '9cba40b9fa7ab64e8390bf911e778f21276b1a9f5e0d4ac00155d760fe190d89' }}
     steps:
@@ -45,7 +73,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for k in UNITY_LICENSE LOTV_RUNTIME_CONFIG_JSON KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+          for k in LOTV_RUNTIME_CONFIG_JSON KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             if [ -z "${!k:-}" ]; then echo "Missing required configuration: $k"; exit 1; fi
           done
           [[ "$LOTV_VERSION_CODE" =~ ^[0-9]+$ ]] && (( LOTV_VERSION_CODE > 117 ))

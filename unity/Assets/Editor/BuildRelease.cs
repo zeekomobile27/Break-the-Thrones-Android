@@ -15,6 +15,7 @@ namespace LordsOfTheValley.Editor
         // Runs only on a licensed Unity Editor with Android Build Support.
         public static void Build()
         {
+            Directory.SetCurrentDirectory(Path.GetDirectoryName(Application.dataPath)??throw new InvalidOperationException("Unity project path unavailable."));
             if(!File.Exists(CredentialsPath)||!File.Exists(RuntimePath))throw new InvalidOperationException("Protected build configuration missing.");
             var secrets=JsonUtility.FromJson<Credentials>(File.ReadAllText(CredentialsPath));
             if(secrets==null||secrets.versionCode<=117||string.IsNullOrEmpty(secrets.keystore))throw new InvalidOperationException("Invalid protected build configuration.");

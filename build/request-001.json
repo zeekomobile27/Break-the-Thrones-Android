@@ -1,0 +1,8 @@
+{
+  "batch": "LOTV-001",
+  "versionCode": 133,
+  "versionName": "1.1",
+  "previousSuccessfulBuildVersionCode": 117,
+  "previousSuccessfulGitHubRun": 52294702856,
+  "purpose": "Production acceptance build requested by the owner; never publish automatically"
+}
