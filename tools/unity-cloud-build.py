@@ -94,9 +94,11 @@ def verify_target():
          "Target must build main from subdirectory unity.")
     need(s.get("autoBuild") is False and not (s.get("buildSchedule") or {}).get("isEnabled"),
          "Disable automatic and scheduled builds to limit usage.")
-    need(s.get("fallbackPatchVersion") is False, "Disable Unity version fallback.")
-    need(s.get("unityVersion") == VERSION or s.get("autoDetectUnityVersion") is True,
-         "Target must use exact project Editor version.")
+    # Fallback is only evaluated for auto-detected Editor versions in Build Automation.
+    # A manually pinned exact version is authoritative even if the disabled fallback
+    # checkbox retains its previous default. Verify the resulting build version too.
+    need(s.get("unityVersion") == VERSION and s.get("autoDetectUnityVersion") is not True,
+         "Target must manually pin the exact project Editor version (no auto-detection).")
     need(pathlib.Path("unity/ProjectSettings/ProjectVersion.txt").read_text().splitlines()[0].strip() == "m_EditorVersion: " + VERSION,
          "Project Editor version mismatch.")
     need((s.get("platform") or {}).get("bundleId") == PACKAGE, "Android application ID mismatch.")
