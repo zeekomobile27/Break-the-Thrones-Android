@@ -63,8 +63,13 @@
             app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
         <FrameLayout android:id="@+id/plotHospitalM2" android:layout_width="0dp" android:layout_height="0dp"
-            app:layout_constraintWidth_percent="0.598900" app:layout_constraintHeight_percent="0.262661"
-            app:layout_constraintHorizontal_bias="0.453752" app:layout_constraintVertical_bias="0.925248"
+            app:layout_constraintWidth_percent="0.47" app:layout_constraintHeight_percent="0.262661"
+            app:layout_constraintHorizontal_bias="0.94" app:layout_constraintVertical_bias="0.925248"
+            app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+        <FrameLayout android:id="@+id/plotArcheryRange" android:layout_width="0dp" android:layout_height="0dp"
+            app:layout_constraintWidth_percent="0.47" app:layout_constraintHeight_percent="0.262661"
+            app:layout_constraintHorizontal_bias="0.04" app:layout_constraintVertical_bias="0.925248"
             app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
         <ImageView android:id="@+id/imgFloatingCastleEvent" android:layout_width="0dp" android:layout_height="0dp"
@@ -355,18 +360,20 @@
         </androidx.constraintlayout.widget.ConstraintLayout>
 
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:gravity="center"
             android:layout_marginTop="3dp"
             android:background="@drawable/bg_level_tag"
-            android:paddingHorizontal="5dp"
+            android:paddingHorizontal="2dp"
             android:paddingVertical="2dp">
             
             <TextView
                 android:id="@+id/tvWeeklyQuestsText"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
+                android:gravity="center"
+                android:maxLines="2"
                 android:layout_height="wrap_content"
                 android:text="@string/ui_b2cad453c76b"
                 android:textColor="#FFFFFF"
@@ -575,6 +582,10 @@
             android:paddingVertical="2dp"/>
     </LinearLayout>
 
+    <TextView android:id="@+id/btnRoyalCamp" android:layout_width="0dp" android:layout_height="52dp" android:background="@drawable/bg_btn_gold_border" android:gravity="center" android:textColor="#FFFFFF" android:textSize="10sp" android:clickable="true" android:focusable="true" app:layout_constraintWidth_percent="0.16" app:layout_constraintEnd_toEndOf="@id/btnNavPalace" app:layout_constraintStart_toStartOf="@id/btnNavPalace" app:layout_constraintTop_toBottomOf="@id/btnNavPalace" android:layout_marginTop="4dp" />
+    <TextView android:id="@+id/btnStrategyAlliance" android:layout_width="0dp" android:layout_height="52dp" android:background="@drawable/bg_btn_gold_border" android:gravity="center" android:textColor="#FFFFFF" android:textSize="9sp" app:layout_constraintWidth_percent="0.16" app:layout_constraintStart_toStartOf="@id/btnRoyalCamp" app:layout_constraintEnd_toEndOf="@id/btnRoyalCamp" app:layout_constraintTop_toBottomOf="@id/btnRoyalCamp" />
+    <TextView android:id="@+id/btnStrategyEvents" android:layout_width="0dp" android:layout_height="52dp" android:background="@drawable/bg_btn_gold_border" android:gravity="center" android:textColor="#FFFFFF" android:textSize="9sp" android:clickable="true" app:layout_constraintWidth_percent="0.16" app:layout_constraintStart_toStartOf="@id/btnNavArena" app:layout_constraintEnd_toEndOf="@id/btnNavArena" app:layout_constraintTop_toBottomOf="@id/btnNavArena" android:layout_marginTop="4dp" />
+    <TextView android:id="@+id/strategyBanner" android:layout_width="0dp" android:layout_height="18dp" android:background="@drawable/bg_level_tag" android:gravity="center" android:textColor="#F4D03F" android:textSize="9sp" app:layout_constraintBottom_toTopOf="@id/bottomNavBar" app:layout_constraintStart_toStartOf="@id/bottomNavBar" app:layout_constraintEnd_toEndOf="@id/bottomNavBar" />
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/bottomNavBar"
         android:layout_width="match_parent"
@@ -664,7 +675,7 @@
         android:src="@drawable/img_imperial_gate"
         android:clickable="true"
         android:focusable="true"
-        android:scaleType="fitXY"
+        android:scaleType="fitCenter"
         android:background="#17100B"
         android:elevation="100dp"
         android:visibility="invisible"
@@ -693,6 +704,7 @@
             android:paddingVertical="24dp"
             android:background="@drawable/bg_store_card">
             <ProgressBar
+                android:id="@+id/startupLoadingProgress"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:indeterminate="true"
@@ -714,6 +726,22 @@
                 android:gravity="center"
                 android:textColor="#FFFFFF"
                 android:textSize="14sp" />
+            <Button
+                android:id="@+id/startupRetry"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:visibility="gone"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/hall_gold_button"
+                android:textColor="#25180B" />
+            <Button
+                android:id="@+id/startupChangeAccount"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:visibility="gone"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/hall_dark_button"
+                android:textColor="#FFD780" />
         </LinearLayout>
     </FrameLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>
