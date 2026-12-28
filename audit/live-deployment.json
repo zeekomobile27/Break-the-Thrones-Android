@@ -25,7 +25,7 @@
   },
   "room": {
     "name": "lotv-room-v1",
-    "revision": "lotv-room-v1-00001-5gb",
+    "revision": "lotv-room-v1-00002-9qb",
     "canonicalUrl": "https://lotv-room-v1-5yyamg7qwa-ew.a.run.app",
     "deployment": "successful",
     "controlPlaneReady": true,
@@ -41,7 +41,16 @@
     "invalidTokenCloseCode": 1008,
     "liveMovementObservedBySecondAccount": true,
     "differentVillageIsolation": true,
-    "httpHealthNote": "GET /healthz returned 404 on both DNS names; actual authenticated WSS on deterministic official URL works. No ingress or IAM change."
+    "httpHealthNote": "GET /healthz returned 404 on both DNS names; actual authenticated WSS on deterministic official URL works. No ingress or IAM change.",
+    "previousReadyRevision": "lotv-room-v1-00001-5gb",
+    "rootHttpBothUrls": 200,
+    "rootRepair": {
+      "sourceCommit": "22f50ed3c281d45d03a90586b9825a92f20666fc",
+      "cloudBuild": "54d74c9c-0e9b-4d03-9828-c24e44bc1516",
+      "originalRevisionPreserved": true,
+      "iamAndScalingUnchanged": true,
+      "websocketInvalidTokenRejected1008AfterDeployment": true
+    }
   },
   "clientAuthKey": {
     "keyId": "lotv-android-auth-v1",
@@ -58,7 +67,7 @@
     "oldRulesOrGameplayDataModified": false
   },
   "apk": "not_built",
-  "note": "Live allocation, concurrent final seat, re-admission, movement, doors, village isolation and session replacement passed. HTTP health 404 persists; deterministic WSS authenticated route works. Existing signer matched and protected runtime config installed. Unity Editor installed; actual license activation and APK build pending.",
+  "note": "Root HTTP route repaired on both live URLs, healthz HTTP diagnostic remains 404; WSS rejection verified on new revision. Previous two-account live movement verified on old revision (same socket behavior). Unity cloud workflow requires free-plan setup. APK not produced.",
   "liveQA": {
     "authAccountsCreated": 5,
     "accountVerification": "administratively verified synthetic email/password accounts, not real email delivery",
@@ -81,7 +90,7 @@
     "validation": "passed_23_backend_tests_and_binary_assets",
     "existingCompanySigningSecrets": "present",
     "existingCompanyCertificate": "matched registered SHA256",
-    "unityLicense": "missing",
+    "unityLicense": "No completed desktop/runner license session; temporary owner sign-in timed out and workflow retired",
     "protectedRuntimeConfig": "set_and_verified_present_in_GitHub_Actions_secrets",
     "signedAPK": "not_built",
     "unityEditor": "6000.3.31f1 installed locally via official Unity CLI; activation pending",
@@ -91,6 +100,7 @@
     "githubHttpHealth": 404,
     "unityApiReferenceCompile": "passed_runtime_editor_and_android_conditionals_using_installed_Unity_6000_3_31f1_official_Roslyn_and_references",
     "localUnityActivation": "blocked_by_execution_environment_unix_socket_permission; no license bypass",
-    "onlyCIGateRemaining": "Unity licensed inputs missing; protected Firebase config and original signing certificate pass"
+    "onlyCIGateRemaining": "Official Unity DevOps Free account, scoped service account, verified target and actual signed build.",
+    "officialUnityCloudAutomation": "Manual API path prepared, not live authenticated or built; DevOps Free and scoped service account require owner setup."
   }
 }

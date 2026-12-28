@@ -1,126 +1,109 @@
-name: Lords of the Valley 001 signed Android
+name: Lords of the Valley 001 - Unity Cloud - manual signed Android
 on:
-  push:
-    branches: [main]
-    paths: ['build/request-001.json']
   workflow_dispatch:
     inputs:
+      mode:
+        description: "Read-only preflight (free) or build the signed APK"
+        required: true
+        type: choice
+        options: [preflight, build]
+        default: preflight
+      free_plan_confirmed:
+        description: "Unity organization is still on DevOps Free (no paid upgrade)"
+        type: boolean
+        default: false
       version_code:
-        description: "Version code greater than the last APK actually installed; never reuse a code"
+        description: "Unique installed APK version code"
+        type: string
         required: true
         default: "133"
+      resume_build_number:
+        description: "Optional existing Unity build number; do not queue a duplicate"
         type: string
+        default: ""
 permissions:
   contents: read
 concurrency:
   group: lotv-android-signed
   cancel-in-progress: false
 jobs:
-  validate:
+  official-unity-cloud:
+    if: github.actor == 'zeekomobile27' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: backend/package-lock.json
-      - run: npm ci && npm test
-        working-directory: backend
-      - run: sha256sum --check audit/asset-sha256.txt
-      - run: python3 tools/check-world-assets.py
-  live-room:
-    runs-on: ubuntu-latest
-    timeout-minutes: 6
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Verify actual room authentication over production WebSocket
-        working-directory: backend
-        run: npm ci --ignore-scripts && node live-route-check.mjs
-      - name: Diagnose HTTP health route separately (not an authentication bypass)
-        if: always()
-        run: |
-          code=$(curl -sS --connect-timeout 10 --max-time 20 -o /dev/null -w '%{http_code}' https://lotv-room-v1-695103021887.europe-west1.run.app/healthz) || true
-          echo "HTTP health diagnostic: ${code:-unreachable}"
-  preflight:
-    needs: validate
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check license, protected config and unchanged signing certificate
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-          LOTV_RUNTIME_CONFIG_JSON: ${{ secrets.LOTV_RUNTIME_CONFIG_JSON }}
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          EXPECTED_CERT_SHA256: ${{ vars.BTT_PRODUCTION_CERT_SHA256 || '9cba40b9fa7ab64e8390bf911e778f21276b1a9f5e0d4ac00155d760fe190d89' }}
-        run: python3 tools/check-build-readiness.py
-  signed:
-    needs: [validate, preflight, live-room]
-    runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 100
     env:
-      LOTV_VERSION_CODE: ${{ inputs.version_code || '133' }}
-      LOTV_APK_PATH: Builds/Lords-of-the-Valley-001.apk
-      EXPECTED_CERT_SHA256: ${{ vars.BTT_PRODUCTION_CERT_SHA256 || '9cba40b9fa7ab64e8390bf911e778f21276b1a9f5e0d4ac00155d760fe190d89' }}
+      LOTV_VERSION_CODE: ${{ inputs.version_code }}
+      EXPECTED_CERT_SHA256: '9cba40b9fa7ab64e8390bf911e778f21276b1a9f5e0d4ac00155d760fe190d89'
+      UNITY_UBA_ORG_ID: ${{ vars.UNITY_UBA_ORG_ID }}
+      UNITY_UBA_PROJECT_ID: ${{ vars.UNITY_UBA_PROJECT_ID }}
+      UNITY_UBA_RESUME_BUILD: ${{ inputs.resume_build_number }}
+      UNITY_UBA_FREE_CONFIRMED: ${{ vars.UNITY_UBA_FREE_PLAN_CONFIRMED == 'true' && inputs.free_plan_confirmed }}
     steps:
       - uses: actions/checkout@v4
-      - name: Verify build identity and supplied configuration
+        with:
+          persist-credentials: false
+      - name: Read-only official Unity target and account verification
+        env:
+          UNITY_UBA_AUTH_HEADER: ${{ secrets.UNITY_UBA_AUTH_HEADER }}
+        run: python3 tools/unity-cloud-build.py preflight
+      - name: Verify free-plan confirmation before any build
+        if: inputs.mode == 'build'
+        run: |
+          test "$UNITY_UBA_FREE_CONFIRMED" = true || { echo 'No Unity build: DevOps Free confirmation missing.'; exit 1; }
+      - uses: actions/setup-node@v4
+        if: inputs.mode == 'build'
+        with:
+          node-version: '22'
+      - name: Test real backend, production WebSocket and 3D assets
+        if: inputs.mode == 'build'
+        run: |
+          (cd backend && npm ci --ignore-scripts && npm test && node live-route-check.mjs)
+          sha256sum --check audit/asset-sha256.txt
+          python3 tools/check-world-assets.py
+      - uses: actions/setup-java@v4
+        if: inputs.mode == 'build'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify protected existing company key before queueing
+        if: inputs.mode == 'build'
         env:
           LOTV_RUNTIME_CONFIG_JSON: ${{ secrets.LOTV_RUNTIME_CONFIG_JSON }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        shell: bash
-        run: python3 tools/prepare-unity-release.py
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Confirm live room authentication before expensive Unity build
-        working-directory: backend
-        run: npm ci --ignore-scripts && node live-route-check.mjs
-      - name: Build true Unity Android scene, IL2CPP and company signature
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-        uses: game-ci/unity-builder@v4
-        with:
-          unityVersion: 6000.3.31f1
-          targetPlatform: Android
-          projectPath: unity
-          buildMethod: LordsOfTheValley.Editor.BuildRelease.Build
-          allowDirtyBuild: true
-          versioning: None
-          buildName: Lords-of-the-Valley-001
-      - name: Verify output package, signer and 16 KB alignment
-        shell: bash
         run: |
-          set -euo pipefail
-          apk=unity/Builds/Lords-of-the-Valley-001.apk
-          if [ ! -f "$apk" ]; then apk=$(find unity build -type f -name 'Lords-of-the-Valley-001.apk' -print -quit 2>/dev/null || true); fi
-          test -n "$apk" && test -f "$apk"
-          mkdir -p delivery
-          cp "$apk" delivery/Lords-of-the-Valley-001.apk
-          bash tools/verify-android.sh delivery/Lords-of-the-Valley-001.apk
-      - name: Save signed acceptance APK
+          python3 tools/prepare-unity-release.py
+          rm -f unity/BuildCredentials.local.json unity/CompanySigning.local.keystore unity/Assets/Resources/LOTVRuntimeConfig.json
+      - name: Build through the official Unity service account and retrieve private APK
+        if: inputs.mode == 'build'
+        env:
+          UNITY_UBA_AUTH_HEADER: ${{ secrets.UNITY_UBA_AUTH_HEADER }}
+          LOTV_RUNTIME_CONFIG_JSON: ${{ secrets.LOTV_RUNTIME_CONFIG_JSON }}
+        run: python3 tools/unity-cloud-build.py build
+      - name: Install supported Android signing tools
+        if: inputs.mode == 'build'
+        run: sdkmanager 'build-tools;36.0.0'
+      - name: Sign only on GitHub with the existing company key and verify release
+        if: inputs.mode == 'build'
+        env:
+          LOTV_RUNTIME_CONFIG_JSON: ${{ secrets.LOTV_RUNTIME_CONFIG_JSON }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: bash tools/sign-uba-apk.sh "$RUNNER_TEMP/lotv-uba/cloud-intermediate.apk"
+      - name: Deliver only verified company-signed APK
+        if: inputs.mode == 'build'
         uses: actions/upload-artifact@v4
         with:
           name: Lords-of-the-Valley-001-SIGNED
           path: delivery/
           if-no-files-found: error
           retention-days: 14
-      - name: Remove private build inputs
+      - name: Remove ephemeral working inputs
         if: always()
-        run: rm -f unity/BuildCredentials.local.json unity/CompanySigning.local.keystore unity/Assets/Resources/LOTVRuntimeConfig.json
+        run: |
+          rm -f unity/BuildCredentials.local.json unity/CompanySigning.local.keystore unity/Assets/Resources/LOTVRuntimeConfig.json
+          rm -rf "$RUNNER_TEMP/lotv-uba"
