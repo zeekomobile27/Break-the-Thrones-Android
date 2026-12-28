@@ -591,20 +591,24 @@ export const getSector=playerCall('getSector',async request=>{
    const h=old.home;
    let q=cells(search.cx,search.cy).orderBy(FieldPath.documentId()).limit(SECTOR_PAGE_SIZE+1);
    if(search.after!==null)q=q.startAfter(search.after);
-   const [location,page]=await Promise.all([tx.get(cells(Math.floor(h.x/CHUNK_SIZE),Math.floor(h.y/CHUNK_SIZE)).doc(tileKey(h.x,h.y))),tx.get(q)]);
-   checkHomeCell(h,location.data());
-   // Read-only projection, no speculative writes or new realm contributions on map browsing.
+   // Same transaction and validation as before. Independent reads travel together,
+   // instead of making the world entry wait for each Firestore round trip in series.
    const projected=assertPlayerIntegrity(settle(old,now));
+   const anchor=wildAnchor(search.cx,search.cy);
+   const [location,page,land,wild,contestIndex,member,traffic]=await Promise.all([
+    tx.get(cells(Math.floor(h.x/CHUNK_SIZE),Math.floor(h.y/CHUNK_SIZE)).doc(tileKey(h.x,h.y))),tx.get(q),
+    readLand(tx,search.cx,search.cy),
+    anchor?Promise.all([tx.get(wildRef(anchor)),tx.get(cityCell(anchor))]):Promise.resolve(null),
+    readContestIndex(tx,search.cx,search.cy),charterMembership(tx,uid),
+    readTraffic(tx,projected,search.cx,search.cy,now)
+   ]);
+   checkHomeCell(h,location.data());
    const view=sectorView(search,page.docs.map(d=>({id:d.id,data:d.data()})),projected,old.revision,now);
-   const visuals=await Promise.all(view.castles.map(c=>tx.get(cityVisualRef(c))));
+   const [visuals,ownContest]=await Promise.all([Promise.all(view.castles.map(c=>tx.get(cityVisualRef(c)))),member?readContestLock(tx,member.tag):Promise.resolve(null)]);
    const castleAppearances=view.castles.flatMap((c,i)=>{const a=c.x===h.x&&c.y===h.y?cityAppearance(old):readCityAppearance(visuals[i].data(),currentRealm(),c);return a?[{x:c.x,y:c.y,appearance:a}]:[];});
-   const land=await readLand(tx,search.cx,search.cy),anchor=wildAnchor(search.cx,search.cy);
    let creatures:ReturnType<typeof wildView>[]=[];
-   if(anchor){const [w,c]=await Promise.all([tx.get(wildRef(anchor)),tx.get(cityCell(anchor))]);if(!c.exists)creatures=[wildView(anchor,checkWildLease(w.data(),anchor),now,allianceIdentity(uid))];}
-   const [contestIndex,member]=await Promise.all([readContestIndex(tx,search.cx,search.cy),charterMembership(tx,uid)]);
-   const ownContest=member?await readContestLock(tx,member.tag):null;
+   if(anchor&&wild&&!wild[1].exists)creatures=[wildView(anchor,checkWildLease(wild[0].data(),anchor),now,allianceIdentity(uid))];
    for(const mark of Object.values(contestIndex.board.items)){const plot=land.board.plots[tileKey(mark.x,mark.y)];if(!plot||plot.tag!==mark.holder||plot.flagLevel!==0)throw Error('CONTEST_INDEX_INTEGRITY');}
-   const traffic=await readTraffic(tx,projected,search.cx,search.cy,now);
    return {...view,traffic,fieldMissions:fieldMissionView(projected),castleAppearances,homeAppearance:cityAppearance(old),cityWar:marchView(projected,now),rally:rallyPersonalView(projected,now),reinforcements:supportView(projected,now),contests:Object.values(contestIndex.board.items),ownContest,landDuty:projected.landDuty??null,nodes:visibleNodes(search.cx,search.cy).map(n=>playerResourceSite(projected,n)),landRevision:land.board.revision,territory:Object.values(land.board.plots),creatures,wildlifeDirectory:nearbyWildAnchors(h),wildlife:{active:projected.wildlife?.active??null,history:projected.wildlife?.history??[],completed:projected.wildlife?.completed??0,dailyLimit:WILD_LIMIT}};
   });
  }catch(e){return worldFailure(e);}
@@ -624,9 +628,11 @@ export const getViewportSectors=playerCall('getViewportSectors',async request=>{
    const projected=assertPlayerIntegrity(settle(old,now));
    const sectors=await Promise.all(queries.map(async search=>{
     const {cx,cy}=search;
-    const [page,land,contests]=await Promise.all([
+    const anchor=wildAnchor(cx,cy);
+    const [page,land,contests,wild]=await Promise.all([
      tx.get(cells(cx,cy).orderBy(FieldPath.documentId()).limit(SECTOR_PAGE_SIZE+1)),
-     readLand(tx,cx,cy),readContestIndex(tx,cx,cy)]);
+     readLand(tx,cx,cy),readContestIndex(tx,cx,cy),
+     anchor?Promise.all([tx.get(wildRef(anchor)),tx.get(cityCell(anchor))]):Promise.resolve(null)]);
     const rows=sectorPage(search,page.docs.map(d=>({id:d.id,data:d.data()})));
     const visuals=await Promise.all(rows.castles.map(c=>tx.get(cityVisualRef(c))));
     const castles=rows.castles.map((c,i)=>({...c,appearance:c.x===h.x&&c.y===h.y?cityAppearance(old):readCityAppearance(visuals[i].data(),currentRealm(),c)}));
@@ -635,14 +641,10 @@ export const getViewportSectors=playerCall('getViewportSectors',async request=>{
     }
     const territory=Object.values(land.board.plots).map(p=>({x:p.x,y:p.y,tag:p.tag,flagLevel:p.flagLevel,development:p.development??0,contested:!!contests.board.items[tileKey(p.x,p.y)]}));
     const nodes=visibleNodes(cx,cy).map(n=>({id:n.id,x:n.x,y:n.y,resource:n.resource}));
-    const anchor=wildAnchor(cx,cy);
     const creatures: {x:number;y:number;type:string;level:number;phase:string;nextAtMs:number|null;revision:number}[]=[];
-    if(anchor){
-     const [w,c]=await Promise.all([tx.get(wildRef(anchor)),tx.get(cityCell(anchor))]);
-     if(!c.exists){
-      const a=wildView(anchor,checkWildLease(w.data(),anchor),now,allianceIdentity(uid));
-      creatures.push({x:a.x,y:a.y,type:a.type,level:a.level,phase:a.phase,nextAtMs:a.nextAtMs,revision:a.revision});
-     }
+    if(anchor&&wild&&!wild[1].exists){
+     const a=wildView(anchor,checkWildLease(wild[0].data(),anchor),now,allianceIdentity(uid));
+     creatures.push({x:a.x,y:a.y,type:a.type,level:a.level,phase:a.phase,nextAtMs:a.nextAtMs,revision:a.revision});
     }
     return {cx,cy,bounds:sectorBounds(cx,cy),castles,nodes,territory,creatures,more:rows.nextCursor!==null};
    }));
@@ -1672,19 +1674,24 @@ export const getWorldTile=playerCall('getWorldTile',async request=>{
   const now=Date.now(),old=readPlayer(doc,now),s=settle(old,now),ctx=await fieldTile(tx,uid,s,p,now);
   const blockers=moveBlockers(s,false,false,now,'RELOCATE');
   if(ctx.kind!=='EMPTY')blockers.push('KINGDOM_CELL_OCCUPIED');
-  const ownContest=ctx.member?await readContestLock(tx,ctx.member.tag):null;
+  const [ownContest,contestDoc,historyDoc,rival,diplomatic,target]=await Promise.all([
+   ctx.member?readContestLock(tx,ctx.member.tag):Promise.resolve(null),
+   tx.get(contestRef(p)),tx.get(contestHistoryRef(p)),
+   ctx.plot&&ctx.plot.tag!==ctx.member?.tag?tx.get(allianceLandRef(ctx.plot.tag)).then(d=>checkAllianceLand(d.data(),ctx.plot!.tag)):Promise.resolve(null),
+   ctx.plot&&ctx.member&&ctx.plot.tag!==ctx.member.tag?readPactPair(tx,ctx.member.tag,ctx.plot.tag,now):Promise.resolve(null),
+   ctx.cell.exists&&!(s.home?.x===p.x&&s.home?.y===p.y)?cityTarget(tx,uid,s,p,now):Promise.resolve(null)
+  ]);
   const landOptions=LAND_ACTIONS.map(type=>{const q=landQuote(s,ctx.member?.member.role??null,ctx.own,ctx.land.board,p,ctx.cell.exists,type);return ownContest?{...q,eligible:false,blockers:[...q.blockers,'LAND_CONTEST_LOCKED']}:q;});
-  const [contestDoc,historyDoc]=await Promise.all([tx.get(contestRef(p)),tx.get(contestHistoryRef(p))]);
   const contest=checkContest(contestDoc.data(),p),contestHistory=checkContestHistory(historyDoc.data()),viewer=allianceIdentity(uid);
-  const rival=ctx.plot&&ctx.plot.tag!==ctx.member?.tag?checkAllianceLand((await tx.get(allianceLandRef(ctx.plot.tag))).data(),ctx.plot.tag):null,
-    rivalLock=rival?await readContestLock(tx,rival.tag):null;
-  const diplomacy=ctx.plot&&ctx.member&&ctx.plot.tag!==ctx.member.tag?(await readPactPair(tx,ctx.member.tag,ctx.plot.tag,now)).pact:null;
+  const [rivalLock,board]=await Promise.all([
+   rival?readContestLock(tx,rival.tag):Promise.resolve(null),
+   target&&ctx.member?readRally(tx,ctx.member.tag).then(v=>v.r):Promise.resolve(null)
+  ]);
+  const diplomacy=diplomatic?.pact??null;
   const challengeOptions=ctx.plot?[1,2,3].map(slot=>{const q=openContestQuote(s,ctx.member?.member.role??null,ctx.own,rival,p,ctx.plot,contest,ownContest,rivalLock,now,slot);return pactLive(diplomacy,now)?{...q,eligible:false,blockers:[...q.blockers,'CONTEST_PACT_ACTIVE']}:q;}):[];
   const joinOptions=contest&&contest.resolvedAtMs===null?[1,2,3].map(slot=>joinContestQuote(s,contest,ctx.member?.tag??null,viewer,slot,now)):[];
 
-  const target=ctx.cell.exists&&!(s.home?.x===p.x&&s.home?.y===p.y)?await cityTarget(tx,uid,s,p,now):null;
   const attackOptions=ctx.cell.exists&&!(s.home?.x===p.x&&s.home?.y===p.y)?[1,2,3].map(slot=>marchQuote(s,target?.state??null,slot,now,target?.protected??false)):[];
-  const board=target&&ctx.member?(await readRally(tx,ctx.member.tag)).r:null;
   const rallyOptions=target&&ctx.member?[1,2,3].map(slot=>{const q=rallyQuote(s,p,slot,now,null),b=[...q.blockers,...targetBlockers(s,target.state,now,target.protected)];if(!['LEADER','OFFICER'].includes(ctx.member!.member.role))b.push('RALLY_STAFF_REQUIRED');if(board&&board.phase!=='CLOSED')b.push('RALLY_ACTIVE');return {...q,eligible:b.length===0,blockers:[...new Set(b)]};}):[];
   const reinforcementOptions=target&&ctx.member&&target.tag===ctx.member.tag?[1,2,3].map(slot=>supportQuote(s,target.state,slot,now,true)):[];
   const stationOptions=target&&ctx.member&&target.tag===ctx.member.tag?[1,2,3].map(slot=>supportQuote(s,target.state,slot,now,true,true)):[];
