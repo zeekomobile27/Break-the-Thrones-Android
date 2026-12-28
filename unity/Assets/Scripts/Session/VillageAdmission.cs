@@ -20,7 +20,7 @@ namespace LordsOfTheValley.Session
     [Serializable] public sealed class VillageMembership
     {
         public string regionId,villageId,ownFamilyId,playerName,familyName,face,hair,clothing,crest,language;
-        public int ownSeat; public VillageName villageName; public VillageOccupant[] occupants;
+        public bool needsCreation; public int ownSeat; public VillageName villageName; public VillageOccupant[] occupants;
     }
     public static class VillageAdmission
     {
@@ -32,7 +32,7 @@ namespace LordsOfTheValley.Session
         {
             if(endpoint==null||endpoint.Scheme!=Uri.UriSchemeHttps||string.IsNullOrEmpty(idToken))
                 throw new InvalidOperationException("Verified online account required.");
-            var body=JsonUtility.ToJson(new Envelope{data=new RequestData{creation=creation}});
+            var body=creation==null?"{\"data\":{}}":JsonUtility.ToJson(new Envelope{data=new RequestData{creation=creation}});
             using var req=new UnityWebRequest(endpoint.AbsoluteUri,"POST");
             req.uploadHandler=new UploadHandlerRaw(Encoding.UTF8.GetBytes(body));
             req.downloadHandler=new DownloadHandlerBuffer();
@@ -45,6 +45,7 @@ namespace LordsOfTheValley.Session
             if(req.result!=UnityWebRequest.Result.Success||response?.result==null)
                 throw new InvalidOperationException(response?.error?.status??"ADMISSION_UNAVAILABLE");
             var m=response.result;
+            if(m.needsCreation)return m;
             if(string.IsNullOrEmpty(m.villageId)||string.IsNullOrEmpty(m.regionId)||string.IsNullOrEmpty(m.ownFamilyId)
                 ||m.ownSeat<0||m.ownSeat>3||m.villageName==null||m.occupants==null||m.occupants.Length!=4)
                 throw new InvalidOperationException("INVALID_VILLAGE_MEMBERSHIP");

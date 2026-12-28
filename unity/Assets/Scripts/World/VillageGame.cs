@@ -1,0 +1,138 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEngine;
+using LordsOfTheValley.Auth;
+using LordsOfTheValley.Avatar;
+using LordsOfTheValley.CameraSystem;
+using LordsOfTheValley.Input;
+using LordsOfTheValley.Session;
+using LordsOfTheValley.UI;
+
+namespace LordsOfTheValley.World
+{
+    public sealed class VillageGame:MonoBehaviour
+    {
+        public TextAsset layoutAsset;public GameObject avatarPrefab;public Font uiFont;
+        public ThirdPersonOrbit orbit;public VillageTouchInput controls;public FamilyDoor[] familyDoors;
+        public UnityEngine.Camera worldCamera;public AudioSource ambience;
+        private VillageUi ui;private RuntimeConfig config;private FirebaseAccount account;private WorldLayout layout;
+        private VillageMembership membership;private VillageSocketChannel room;
+        private GameObject player,preview;private LocalAvatarMotor motor;
+        private readonly Dictionary<int,RemoteAvatar> peers=new Dictionary<int,RemoteAvatar>();
+        private readonly CancellationTokenSource lifetime=new CancellationTokenSource();
+        private bool busy,paused,closing,highQuality;private float reconnectAt;private int nearestDoor=-1;private bool nearMerchant;
+        private string previewFace="face01",previewHair="hair01",previewClothing="robe01";
+        private async void Start()
+        {
+            Application.targetFrameRate=60;Screen.sleepTimeout=SleepTimeout.NeverSleep;
+            layout=WorldLayout.Parse(layoutAsset);ui=gameObject.AddComponent<VillageUi>();ui.Initialize(this,controls,uiFont);
+            orbit.Configure(controls,(1<<0)|(1<<9));controls.SetBlocked(true);
+            worldCamera.transform.SetPositionAndRotation(new Vector3(-7,-.0f+2.1f,-7),Quaternion.LookRotation(new Vector3(-3,.0f,14)));
+            try{
+                config=RuntimeConfig.Load();account=new FirebaseAccount(config);ui.Loading("استعادة الحساب","Restoring account");
+                if(await account.Restore()){await AccountReady();}else ui.Login();
+            }catch{ui.Login(ui.L("تعذر الاتصال. تحقق من إعداد السيرفر.","Connection unavailable. Check server configuration."));}
+        }
+        private async Task AccountReady()
+        {
+            if(!account.Verified){ui.Verify();return;}
+            var m=await VillageAdmission.EnterAsync(new Uri(config.callableUrl),await account.GetIdToken(),null);
+            if(m.needsCreation){ui.Creation();return;}
+            membership=m;await Connect();
+        }
+        private async Task Run(Func<Task> action)
+        {
+            if(busy||closing)return;busy=true;ui.Busy(true);
+            try{await action();}
+            catch(Exception e){
+                var code=e.Message;
+                if(code=="EMAIL_EXISTS")ui.Message("البريد مسجل بالفعل","Email already registered");
+                else if(code.Contains("INVALID_LOGIN")||code.Contains("INVALID_CREDENTIAL")||code.Contains("INVALID_PASSWORD"))ui.Message("البريد أو كلمة المرور غير صحيحة","Email or password is invalid");
+                else if(code.Contains("WEAK_PASSWORD"))ui.Message("اختر كلمة مرور أقوى","Choose a stronger password");
+                else if(code.Contains("ALREADY_EXISTS"))ui.Message("اسم العائلة موجود داخل القرية","Family name already used in this village");
+                else if(code.Contains("INVALID_ARGUMENT"))ui.Message("تحقق من الاسم والاختيارات","Check your name and appearance");
+                else if(code.Contains("OPERATION_NOT_ALLOWED"))ui.Message("مزود تسجيل الدخول غير مفعل في Firebase","Sign-in provider is not enabled");
+                else ui.Message("تعذر إكمال الطلب، حاول مجددًا","Request unavailable. Try again.");
+            }finally{busy=false;ui.Busy(false);}
+        }
+        public async void SignIn(string email,string password,bool create)=>await Run(async()=>{
+            if(account==null){config=RuntimeConfig.Load();account=new FirebaseAccount(config);}
+            await account.SignIn(email,password,create);await AccountReady();
+        });
+        public async void ResetPassword(string email)=>await Run(async()=>{if(account==null){config=RuntimeConfig.Load();account=new FirebaseAccount(config);}await account.ResetPassword(email);ui.Message("إن وُجد الحساب ستصلك رسالة الاستعادة","If the account exists, a reset message will arrive.");});
+        public async void CheckVerification()=>await Run(async()=>{await account.Lookup(true);if(!account.Verified)ui.Message("لم يكتمل التحقق بعد","Email is not verified yet");else await AccountReady();});
+        public async void ResendVerification()=>await Run(async()=>{await account.SendVerification();ui.Message("تم إرسال طلب التحقق","Verification requested");});
+        public async void CreateFamily(VillageCreation creation)=>await Run(async()=>{
+            membership=await VillageAdmission.EnterAsync(new Uri(config.callableUrl),await account.GetIdToken(),creation);
+            if(membership.needsCreation)throw new InvalidOperationException("INVALID_ARGUMENT");
+            await Connect();
+        });
+        public void PreviewAppearance(string face,string hair,string clothing)
+        {
+            previewFace=face;previewHair=hair;previewClothing=clothing;
+            if(!preview){preview=Instantiate(avatarPrefab,new Vector3(-6,0,-5),Quaternion.Euler(0,180,0));worldCamera.transform.SetPositionAndRotation(new Vector3(-6,1.28f,-8.2f),Quaternion.LookRotation(new Vector3(0,-.12f,1)));}
+            preview.GetComponentInChildren<AvatarAppearance>()?.Apply(face,hair,clothing);
+        }
+        private async Task Connect()
+        {
+            CloseRoom();controls.SetBlocked(true);
+            ui.Loading("الدخول إلى القرية","Entering your village");
+            try{
+                room=await VillageSocketChannel.ConnectAsync(new Uri(config.roomUrl),await account.GetIdToken(true),layout.sceneRevision,membership,0,lifetime.Token);
+                if(closing||paused){CloseRoom();return;}
+                if(preview)Destroy(preview);preview=null;
+                if(!room.TryReadCorrection(out var initial))throw new InvalidOperationException("SPAWN_NOT_RECEIVED");
+                var p=initial.Position;
+                if(Physics.Raycast(p+Vector3.up*4,Vector3.down,out var hit,6,1<<0,QueryTriggerInteraction.Ignore))p.y=hit.point.y+.025f;
+                player=new GameObject("My family avatar");player.layer=8;player.transform.position=p;
+                var cc=player.AddComponent<CharacterController>();cc.height=1.78f;cc.radius=.32f;cc.center=new Vector3(0,.89f,0);cc.stepOffset=.29f;cc.slopeLimit=48;
+                var visual=Instantiate(avatarPrefab,player.transform);visual.transform.localPosition=Vector3.zero;SetLayer(visual,8);
+                visual.GetComponentInChildren<AvatarAppearance>()?.Apply(membership.face,membership.hair,membership.clothing);
+                motor=player.AddComponent<LocalAvatarMotor>();motor.Configure(controls,orbit,visual.GetComponentInChildren<Animator>());motor.Bind(room);
+                orbit.Bind(player.transform,0);
+                ui.World(membership);controls.SetBlocked(false);if(ambience&&!ambience.isPlaying)ambience.Play();
+            }catch{CloseRoom();reconnectAt=Time.unscaledTime+4;ui.Loading("تعذر الاتصال، تتم إعادة المحاولة","Connection unavailable, reconnecting");}
+        }
+        private static void SetLayer(GameObject go,int layer){foreach(var t in go.GetComponentsInChildren<Transform>(true))t.gameObject.layer=layer;}
+        private async void Update()
+        {
+            if(closing||paused||membership==null||busy)return;
+            if(room==null||!room.CanPredict){
+                if(Time.unscaledTime>=reconnectAt){busy=true;try{await Connect();}finally{busy=false;}}return;
+            }
+            if(!player)return;
+            var poses=room.ReadPlayers();ui.SetPresence(poses.Length==0?1:poses.Length);
+            var active=new HashSet<int>();
+            foreach(var p in poses){
+                if(p.seat==membership.ownSeat)continue; active.Add(p.seat);
+                if(!peers.TryGetValue(p.seat,out var remote)){
+                    var go=Instantiate(avatarPrefab,new Vector3(p.x,0,p.z),Quaternion.Euler(0,p.yaw,0));SetLayer(go,8);
+                    go.GetComponentInChildren<AvatarAppearance>()?.Apply(p.appearance?.face,p.appearance?.hair,p.appearance?.clothing);
+                    remote=go.AddComponent<RemoteAvatar>();remote.animator=go.GetComponentInChildren<Animator>();peers[p.seat]=remote;
+                }
+                remote.Push(p);
+            }
+            var gone=new List<int>();foreach(var entry in peers)if(!active.Contains(entry.Key))gone.Add(entry.Key);
+            foreach(int seat in gone){Destroy(peers[seat].gameObject);peers.Remove(seat);}
+            var doors=room.ReadDoors();foreach(var door in familyDoors)if(door)door.SetOpen(doors[door.seat]);
+            var d=layout.doors[membership.ownSeat];nearestDoor=Vector2.Distance(new Vector2(player.transform.position.x,player.transform.position.z),new Vector2(d.point.x,d.point.z))<1.9f?d.seat:-1;
+            nearMerchant=Vector2.Distance(new Vector2(player.transform.position.x,player.transform.position.z),new Vector2(layout.merchant.x,layout.merchant.z))<layout.merchant.radius;
+            if(nearestDoor>=0)ui.SetInteraction(doors[nearestDoor]?ui.L("إغلاق الباب","Close door"):ui.L("فتح الباب","Open door"),true);
+            else ui.SetInteraction(ui.L("تحدث إلى التاجر","Speak to merchant"),nearMerchant);
+            if(room.TryReadInteraction(out var code,out var ok)){
+                if(ok&&code=="merchant-greeting")ui.Merchant();
+                else if(!ok)ui.Message(code=="door-obstructed"?"الباب محجوب":"تعذر التفاعل",code=="door-obstructed"?"Door is obstructed":"Interaction unavailable");
+            }
+        }
+        public void InteractNearest(){if(room==null)return;if(nearestDoor>=0)room.TryInteract("door",nearestDoor);else if(nearMerchant)room.TryInteract("merchant",-1);}
+        public void CenterCamera()=>orbit.CenterBehindPlayer();
+        public void RefreshHud(){if(membership!=null)ui.World(membership);}
+        public void ToggleQuality(){highQuality=!highQuality;Application.targetFrameRate=highQuality?60:30;if(UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset urp){urp.renderScale=highQuality?1f:.85f;urp.shadowDistance=highQuality?40:24;}ui.Message(highQuality?"جودة عالية":"جودة متوازنة",highQuality?"High graphics":"Balanced graphics");}
+        private void CloseRoom(){controls?.SetBlocked(true);room?.Dispose();room=null;if(player)Destroy(player);player=null;motor=null;foreach(var p in peers.Values)if(p)Destroy(p.gameObject);peers.Clear();}
+        public void SignOut(){membership=null;CloseRoom();if(preview)Destroy(preview);preview=null;account?.SignOut();ui.Login();}
+        private void OnApplicationPause(bool pause){paused=pause;if(pause){CloseRoom();if(ambience)ambience.Pause();}else reconnectAt=Time.unscaledTime+1;}
+        private void OnDestroy(){closing=true;lifetime.Cancel();CloseRoom();lifetime.Dispose();}
+    }
+}

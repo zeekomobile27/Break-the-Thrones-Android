@@ -21,10 +21,11 @@ namespace LordsOfTheValley.Session
     {
         [Serializable] private sealed class AuthPacket {public string type="auth",idToken,sceneRevision;}
         [Serializable] private sealed class InputPacket {public string type="input";public uint sequence;public float x,z;public bool sprint;}
+        [Serializable] private sealed class InteractionPacket {public string type="interaction",action;public int requestId,seat;}
         [Serializable] private sealed class Position {public float x,z;}
         [Serializable] private sealed class Message
         {
-            public string type,villageId;public int seat;public uint ack;public Position position;public PlayerPose[] players;
+            public string type,villageId,code;public int seat,requestId;public bool ok;public bool[] doors;public uint ack;public Position position;public PlayerPose[] players;
         }
         private readonly ClientWebSocket socket=new ClientWebSocket();
         private readonly CancellationTokenSource cancel=new CancellationTokenSource();
@@ -36,6 +37,8 @@ namespace LordsOfTheValley.Session
         private PlayerPose[] latestPlayers=Array.Empty<PlayerPose>();
         private AuthoritativePose latest;
         private bool hasPose,sending,connected,disposed;
+        private bool[] doors=new bool[4];
+        private Message interaction;private int interactionId;
         public bool CanPredict {get{lock(gate)return connected&&!disposed;}}
         private VillageSocketChannel(VillageMembership m,float sceneGroundY)
         {seat=m.ownSeat;villageId=m.villageId;groundY=sceneGroundY;}
@@ -87,6 +90,7 @@ namespace LordsOfTheValley.Session
                 while(!cancel.IsCancellationRequested)
                 {
                     var packet=await ReceiveAsync(cancel.Token);
+                    if(packet?.type=="interaction-result"){lock(gate)interaction=packet;continue;}
                     if(packet?.type!="snapshot"||packet.villageId!=villageId||packet.players==null||packet.players.Length>4)
                         throw new InvalidOperationException("Invalid village snapshot");
                     PlayerPose own=null;var used=0;
@@ -102,7 +106,7 @@ namespace LordsOfTheValley.Session
                     lock(gate)
                     {
                         latest=new AuthoritativePose(packet.ack,new Vector3(own.x,groundY,own.z),own.yaw);
-                        hasPose=true;latestPlayers=packet.players;
+                        hasPose=true;latestPlayers=packet.players;if(packet.doors?.Length==4)doors=packet.doors;
                     }
                 }
             }
@@ -115,6 +119,23 @@ namespace LordsOfTheValley.Session
             direction=Vector2.ClampMagnitude(direction,1);
             _=SendInput(new InputPacket{sequence=sequence,x=direction.x,z=direction.y,sprint=sprint});
             return true;
+        }
+        public bool TryInteract(string action,int houseSeat)
+        {
+            lock(gate){if(!connected||disposed||sending)return false;sending=true;}
+            _=SendInteraction(new InteractionPacket{action=action,seat=houseSeat,requestId=++interactionId});
+            return true;
+        }
+        private async Task SendInteraction(InteractionPacket packet)
+        {
+            try{await SendAsync(JsonUtility.ToJson(packet),cancel.Token);}
+            catch{Disconnect();}
+            finally{lock(gate)sending=false;}
+        }
+        public bool[] ReadDoors(){lock(gate)return (bool[])doors.Clone();}
+        public bool TryReadInteraction(out string code,out bool ok)
+        {
+            lock(gate){if(interaction==null){code=null;ok=false;return false;}code=interaction.code;ok=interaction.ok;interaction=null;return true;}
         }
         private async Task SendInput(InputPacket packet)
         {

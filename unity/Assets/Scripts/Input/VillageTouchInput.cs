@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 namespace LordsOfTheValley.Input
 {
@@ -14,6 +15,8 @@ namespace LordsOfTheValley.Input
         private bool sprint, blocked;
 
         public Vector2 Move { get; private set; }
+        public Vector2 StickOrigin=>stickOrigin;
+        public bool HasMovementTouch=>movementId>=0;
         public Vector2 LookDelta { get; private set; }
         public float ZoomDelta { get; private set; }
         public bool Sprint => sprint && !blocked;
@@ -42,7 +45,7 @@ namespace LordsOfTheValley.Input
             {
                 var touch = UnityEngine.Input.GetTouch(i);
                 int id = touch.fingerId;
-                if (touch.phase == TouchPhase.Began && area.Contains(touch.position))
+                if (touch.phase == TouchPhase.Began && area.Contains(touch.position) && !(EventSystem.current&&EventSystem.current.IsPointerOverGameObject(id)))
                 {
                     if (touch.position.x < area.xMin + area.width*.43f && movementId<0)
                     {

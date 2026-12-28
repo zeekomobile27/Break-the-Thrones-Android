@@ -10,6 +10,7 @@ export class VillageRoom {
   #members=new Map();
   #clock;
   #layout;
+  #doors=[false,false,false,false];
   constructor(villageId,layout,clock=()=>performance.now()){
     if(!villageId||!layout||!Array.isArray(layout.spawns)||layout.spawns.length!==4
         || typeof layout.isWalkable!=='function')fail('invalid-argument','Authoritative scene layout required');
@@ -23,7 +24,7 @@ export class VillageRoom {
     if(!existing && this.#members.size>=CAPACITY)fail('resource-exhausted','Room is full');
     if([...this.#members.values()].some(m=>m.uid!==uid && m.seat===seat))fail('failed-precondition','Village seat conflict');
     const spawn=existing?.position??this.#layout.spawns[seat];
-    if(!this.#layout.isWalkable(spawn.x,spawn.z))fail('failed-precondition','Unsafe spawn');
+    if(!this.#layout.isWalkable(spawn.x,spawn.z,this.#doors))fail('failed-precondition','Unsafe spawn');
     const session=randomUUID();
     this.#members.set(uid,{uid,seat,session,playerName,familyName,appearance,
       position:{x:spawn.x,z:spawn.z},yaw:existing?.yaw??0,seq:0,
@@ -62,19 +63,44 @@ export class VillageRoom {
       const {x,z}=m.position;
       const dx=m.direction.x*m.speed*fixedStepSeconds,dz=m.direction.z*m.speed*fixedStepSeconds;
       const nx=x+dx,nz=z+dz;
-      if(this.#layout.isWalkable(nx,nz)){m.position={x:nx,z:nz};}
+      if(this.#layout.isWalkable(nx,nz,this.#doors)){m.position={x:nx,z:nz};}
       else {
         // Slide along walkable world boundaries, with collision logic defined by
         // server layout rather than a client collision report.
-        if(this.#layout.isWalkable(nx,z))m.position={x:nx,z};
-        if(this.#layout.isWalkable(m.position.x,nz))m.position.z=nz;
+        if(this.#layout.isWalkable(nx,z,this.#doors))m.position={x:nx,z};
+        if(this.#layout.isWalkable(m.position.x,nz,this.#doors))m.position.z=nz;
       }
       if(Math.hypot(dx,dz)>.0001)m.yaw=(Math.atan2(dx,dz)*180/Math.PI+360)%360;
     }
   }
+  interact(uid,session,packet){
+    const m=this.#member(uid,session),now=this.#clock();
+    if(!Number.isSafeInteger(packet?.requestId)||packet.requestId<1||packet.requestId<=(m.lastInteractionId??0))
+      fail('invalid-argument','Invalid interaction sequence');
+    if(now-(m.lastInteractionAt??-1000)<350)fail('resource-exhausted','Interaction cooldown');
+    m.lastInteractionId=packet.requestId;m.lastInteractionAt=now;
+    const reject=code=>({requestId:packet.requestId,ok:false,code});
+    if(packet.action==='door'){
+      if(packet.seat!==m.seat)return reject('not-owner');
+      const d=this.#layout.doors?.[m.seat];
+      if(!d||Math.hypot(m.position.x-d.point.x,m.position.z-d.point.z)>2.0)return reject('too-far');
+      const next=[...this.#doors];next[m.seat]=!next[m.seat];
+      if([...this.#members.values()].some(p=>!this.#layout.isWalkable(p.position.x,p.position.z,next)))
+        return reject('door-obstructed');
+      this.#doors=next;
+      return {requestId:packet.requestId,ok:true,code:next[m.seat]?'door-open':'door-closed'};
+    }
+    if(packet.action==='merchant'){
+      const vendor=this.#layout.merchant;
+      if(!vendor||Math.hypot(m.position.x-vendor.x,m.position.z-vendor.z)>vendor.radius)
+        return reject('too-far');
+      return {requestId:packet.requestId,ok:true,code:'merchant-greeting'};
+    }
+    return reject('unknown-action');
+  }
   snapshot(uid,session){
     const viewer=this.#member(uid,session);
-    return {villageId:this.villageId,ack:viewer.seq,players:[...this.#members.values()].map(m=>({
+    return {villageId:this.villageId,ack:viewer.seq,doors:[...this.#doors],players:[...this.#members.values()].map(m=>({
       seat:m.seat,playerName:m.playerName,familyName:m.familyName,appearance:m.appearance,
       x:m.position.x,z:m.position.z,yaw:m.yaw
     }))};

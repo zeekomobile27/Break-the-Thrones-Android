@@ -56,9 +56,9 @@ def material(name,base,kind='plain',rough=.8,metal=0):
         links.new(noise.outputs['Fac'],ramp.inputs[0]);links.new(ramp.outputs['Color'],bs.inputs['Base Color'])
     return m
 skin=material('Sun_warmed_skin',(.42,.218,.126),'skin',.69)
-linen=material('Natural_handwoven_linen',(.53,.43,.28),'cloth',.91)
+linen=material('Natural_handwoven_linen',(.39,.31,.21),'cloth',.91)
 linen_light=material('Ivory_woven_headcloth',(.68,.59,.43),'cloth',.91)
-ochre=material('Dyed_madder_wool',(.22,.046,.024),'cloth',.92)
+ochre=material('Dyed_madder_wool',(.12,.045,.020),'cloth',.92)
 dark=material('Dark_historic_leather',(.053,.025,.014),'leather',.83)
 thread=material('Gold_ochre_embroidery',(.46,.25,.069),'cloth',.9)
 black=material('Dark_beard_hair',(.015,.011,.007),'plain',.78)
@@ -98,7 +98,7 @@ def geometry(name,group,filter_function,ma,modify=lambda p:p,extra_material=None
     return ob,indices
 # Only exposed face, neck and hands. Concealed torso, abdomen and lower body faces
 # are intentionally omitted rather than attempting to hide them behind clothing.
-head_cut=1.485
+head_cut=1.464
 body,body_indices=geometry('Exposed_face_neck_hands','body',
     lambda p: np.all((p[:,2]>head_cut) | ((np.abs(p[:,0])>.455)&(p[:,2]>1.02))),skin)
 color=body.data.color_attributes.new(name='Complexion',type='FLOAT_COLOR',domain='POINT')
@@ -113,15 +113,34 @@ for i,j in enumerate(body_indices):
         c+=np.array([.046,-.017,-.018])*flush+np.array([-.032,-.064,-.035])*lips-np.array([.063,.039,.019])*beardzone
     c+=rng.uniform(-.009,.009)
     color.data[i].color=(*np.clip(c,.015,.8),1)
+# Three original adult facial variations. Keep eye/neck interfaces coherent.
+basis=body.shape_key_add(name='Basis')
+for label,wide,nose,jaw in [('Face02',1.055,.008,1.08),('Face03',.958,-.004,.93)]:
+    key=body.shape_key_add(name=label)
+    for i,j in enumerate(body_indices):
+        x,y,z=v[j]
+        if z<1.52:continue
+        fade=max(0,min(1,(z-1.52)/.06))*max(0,min(1,(1.735-z)/.06))
+        jfactor=1+(jaw-1)*math.exp(-((z-1.574)/.040)**2)*fade
+        key.data[i].co.x=x*(1+(wide-1)*fade)*jfactor
+        key.data[i].co.y=y-nose*math.exp(-(x/.033)**2-((z-1.646)/.034)**2)*fade
+# Subtle eyelid blink morph follows the eye socket contours; only upper/lower rim.
+blink=body.shape_key_add(name='Blink')
+for i,j in enumerate(body_indices):
+    x,y,z=v[j]
+    if .018<abs(x)<.068 and 1.655<z<1.692 and y<-.066:
+        weight=math.exp(-((abs(x)-.039)/.024)**2-((z-1.675)/.014)**2)
+        blink.data[i].co.z=z+(1.667-z)*weight*.85
+
 # Original garments shaped from the licensed continuous anatomical clothing helper(s).
 # Tights cover the body and arms; long broad dress is generated from tailored skirt helper.
 def robe_upper(p):
     x,y,z=p
     factor=1.045
     if abs(x)>.25:factor=1.018
-    return (x*factor,y*1.07,z)
+    return (x*factor,y*1.09,z+(.004*math.sin(z*47+math.atan2(y,x)*7) if abs(x)>.24 else 0))
 upper,_=geometry('Long_linen_tunic_and_sleeves','helper-tights',
-    lambda p: np.all(p[:,2]>.90) and np.max(np.abs(p[:,0]))<.465,linen,robe_upper)
+    lambda p: np.all(p[:,2]>1.025) and np.max(np.abs(p[:,0]))<.485,linen,robe_upper)
 def skirt_fit(p):
     x,y,z=p
     # Keep body-matched waist but lessen native skirt width, add vertical folds.
@@ -129,17 +148,15 @@ def skirt_fit(p):
     angle=math.atan2(y+.02,x)
     fold=1+(.035+.025*t)*math.sin(14*angle+.75*math.sin(z*9))
     return (x*(.80+.12*t)*fold,(y+.015)*(.88+.1*t)*fold-.015,.26+(z-.13)*.92)
-lower,_=geometry('Long_folded_robe_skirt','helper-skirt',
-    lambda p: True,linen,skirt_fit)
+# The robe skirt is authored as a continuous tailored cloth mesh below.
 # Undergarment/trousers and riding boots, no exposed lower skin.
 trousers,_=geometry('Woven_trousers','helper-tights',
-    lambda p: np.max(p[:,2])<1.01 and np.min(p[:,2])>.13,linen_light,
+    lambda p: np.max(p[:,2])<.42 and np.min(p[:,2])>.13,linen_light,
     lambda p:(p[0]*1.025,p[1]*1.035,p[2]))
 # Vest uses torso of tights, sleeveless, fitted over upper cloth.
 def vest_fit(p):
-    x,y,z=p;return (x*1.09,y*1.17,z+.004)
-vest,_=geometry('Sleeveless_madder_merchant_vest','helper-tights',
-    lambda p: np.min(p[:,2])>1.03 and np.max(p[:,2])<1.43 and np.max(np.abs(p[:,0]))<.22,ochre,vest_fit)
+    x,y,z=p;return (x*1.135,y*1.23,z+.006)
+# A continuous sleeveless overlay is authored below; no clipped helper edge.
 def custom(name,verts,polys,ma,bindings):
     m=bpy.data.meshes.new(name);m.from_pydata(verts,[],polys);m.update();ob=bpy.data.objects.new(name,m);bpy.context.collection.objects.link(ob);m.materials.append(ma)
     for f in m.polygons:f.use_smooth=True
@@ -155,6 +172,41 @@ def ring_mesh(name,profiles,ma,bone,segments=48,folds=0):
             a=j*segments+k;b=j*segments+(k+1)%segments;polys.append((a,b,b+segments,a+segments))
     return custom(name,points,polys,ma,[[(bone,1)]]*len(points))
 cos,sin=math.cos,math.sin
+# Continuous vertically folded outer robe. Avoid overlapping anatomical helpers
+# (which exposed light triangles in the earlier review). The skirt follows the
+# leg swing with weighted folds, while the waist remains anchored.
+def robe_surface():
+    vtx=[];faces=[];weights=[];N=80;R=25
+    for j in range(R):
+        t=j/(R-1);z=1.018-.755*t
+        rx=.177+.108*t;ry=.131+.065*t
+        for k in range(N):
+            a=math.tau*k/N;fold=1+(.018+.085*t)*sin(a*13+.45*sin(t*9))+.025*sin(a*5+t*4)
+            x=rx*cos(a)*fold;y=-.005+ry*sin(a)*fold
+            vtx.append((x,y,z+.012*t*sin(a*6+.4)))
+            leg=.62*t;right=(1+math.tanh(x*10))/2
+            weights.append([('spine04',1-leg),('upperleg01.L',leg*right),('upperleg01.R',leg*(1-right))])
+    for j in range(R-1):
+        for k in range(N):
+            a=j*N+k;b=j*N+(k+1)%N;faces.append((a,a+N,b+N,b))
+    return custom('Long_folded_robe',vtx,faces,linen,weights)
+lower=robe_surface()
+# Refined open-front sleeveless overgarment. Continuous rings stop at shoulder
+# line and form the V collar using a smoothly raised upper edge.
+vtx=[];polys=[];N=72;R=20
+for j in range(R):
+    t=j/(R-1)
+    for k in range(N+1):
+        a=-math.pi/2+.07+(math.tau-.14)*k/N
+        # True opening at the front, no jagged selecting of helper polygons.
+        rx=.183+.055*math.sin(t*math.pi/2);ry=.163+.018*math.sin(t*math.pi)
+        front=max(0,-math.sin(a));z=1.084+.330*t-.095*(front**5)*(t**4)
+        fold=1+.018*math.sin(a*9+t*5)
+        vtx.append((rx*math.copysign(abs(math.cos(a))**.72,math.cos(a))*fold,-.035+ry*math.copysign(abs(math.sin(a))**.72,math.sin(a))*fold,z))
+for j in range(R-1):
+    for k in range(N):
+        a=j*(N+1)+k;b=a+1;polys.append((a,b,b+N+1,a+N+1))
+vest=custom('Tailored_open_front_merchant_vest',vtx,polys,ochre,[[('spine02',1)]]*len(vtx))
 def tube_mesh(name,paths,rad,ma,bone,sides=8):
     vtx=[];polys=[]
     for i,p in enumerate(paths):
@@ -177,20 +229,20 @@ for side,tag in [(1,'L'),(-1,'R')]:
     ellipsoid('Iris_'+tag,(center[0],center[1]-.0124,center[2]),(.0067,.0041,.0067),iris,'eye.'+tag)
     ellipsoid('Pupil_'+tag,(center[0],center[1]-.0154,center[2]),(.0032,.0015,.0032),pupil,'eye.'+tag)
 # Waist cinch, brass clasp, shoulder bag, and garment edging.
-ring_mesh('Wide_leather_sash',[(0,-.009,1.00,.174,.126),(0,-.009,1.035,.18,.13),(0,-.009,1.078,.181,.13),(0,-.009,1.092,.175,.124)],dark,'spine04',48,7)
-ellipsoid('Forged_bronze_clasp',(0,-.143,1.046),(.042,.013,.029),bronze,'spine04')
+ring_mesh('Wide_leather_sash',[(0,-.036,1.00,.185,.168),(0,-.036,1.035,.189,.173),(0,-.036,1.078,.189,.173),(0,-.036,1.092,.185,.168)],dark,'spine04',48,7)
+ellipsoid('Forged_bronze_clasp',(0,-.213,1.046),(.042,.013,.029),bronze,'spine04')
 ellipsoid('Handmade_leather_pouch',(.179,-.035,.992),(.071,.045,.086),dark,'spine04')
 for s in (-1,1):
-    tube_mesh('Vest_front_cord',[(s*.028,-.138,1.09),(s*.035,-.156,1.19),(s*.059,-.177,1.29),(s*.078,-.165,1.39)],.005,thread,'spine02',10)
+    tube_mesh('Vest_front_cord',[(s*.028,-.208,1.09),(s*.035,-.216,1.19),(s*.059,-.210,1.29),(s*.078,-.196,1.365)],.005,thread,'spine02',10)
     for k in range(5):
-        z=1.125+k*.049;x=s*(.050+.008*k);y=-.144-.023*(k/4)
+        z=1.125+k*.049;x=s*(.050+.008*k);y=-.207-.008*(k/4)
         tube_mesh('Wool_embroidered_geometric_detail',[(x,y,z),(x+s*.024,y-.003,z+.019),(x+s*.049,y+.004,z)],.0028,thread,'spine02',6)
 # Fitted soft boots over the real ankle positions.
 for side,L in [(1,'L'),(-1,'R')]:
     x=side*.19
     ring_mesh('Stitched_leather_boot_'+L,[(x,-.008,.075,.058,.095),(x,-.017,.13,.065,.069),(x,-.015,.22,.065,.059),(x,-.012,.32,.072,.061)],dark,'lowerleg02.'+L,36,5)
-    ellipsoid('Leather_boot_toe_'+L,(x,-.092,.062),(.065,.13,.056),dark,'foot.'+L)
-    ellipsoid('Layered_sole_'+L,(x,-.090,.025),(.067,.132,.021),dark,'foot.'+L)
+    ellipsoid('Leather_boot_toe_'+L,(x,-.092,.062),(.057,.108,.043),dark,'foot.'+L)
+    ellipsoid('Layered_sole_'+L,(x,-.090,.025),(.059,.112,.016),dark,'foot.'+L)
 # Historical wrapped cloth. Continuous sculpted turns rather than a stack of spheres.
 centerx,centery=0,-.042
 ring_mesh('Folded_headwrap',[(0,-.035,1.705,.086,.10),(0,-.035,1.737,.094,.102),(0,-.035,1.770,.096,.101),(0,-.035,1.81,.073,.082),(0,-.035,1.825,.028,.038)],linen_light,'head',64,7)
@@ -209,11 +261,11 @@ for i in body_indices:
     x,y,z=v[i]
     if 1.535<z<1.625 and y<-.086 and abs(x)<.075 and not(abs(x)<.034 and 1.58<z<1.607):
         candidate.append(i)
-for _ in range(1650):
+for _ in range(3900):
     if not candidate:break
     i=rng.choice(candidate);x,y,z=v[i];x+=rng.uniform(-.004,.004);z+=rng.uniform(-.003,.003);y-=.001
-    length=rng.uniform(.008,.023)*(1.25 if z<1.573 else 1)
-    width=rng.uniform(.00035,.0007);k=len(vs);vs += [(x-width,y,z),(x+width,y,z),(x+width*.6,y-.003,z-length),(x-width*.6,y-.003,z-length)]
+    length=rng.uniform(.004,.014)*(1.25 if z<1.573 else 1)
+    width=rng.uniform(.00023,.00043);k=len(vs);vs += [(x-width,y,z),(x+width,y,z),(x+width*.6,y-.003,z-length),(x-width*.6,y-.003,z-length)]
     fs.append((k,k+1,k+2,k+3))
 if vs:custom('Short_natural_beard_infills',vs,fs,black,[[('head',1)]]*len(vs))
 # Brows as tapered geometry on orbital region.
@@ -222,6 +274,52 @@ for side in (-1,1):
     for j in range(12):
         t=j/11; x=side*(.016+.048*t);p.append((x,-.126+.018*t,1.680+.012*sin(t*math.pi)))
     tube_mesh('Eyebrow',p,.0024,black,'head',6)
+# Real tiled fabric materials, exported as textures for URP, not reliance on Blender-only noise.
+# Use source face UVs for the exposed skin: rasterize the actual vertex complexion
+# into a 1024 atlas, then fill uncovered texels with neutral skin.
+import numpy as np
+texdir=out/'textures';texdir.mkdir(exist_ok=True)
+def save_pixels(name,arr):
+    h,w=arr.shape[:2];im=bpy.data.images.new(name,w,h,alpha=True)
+    im.pixels.foreach_set(np.concatenate((np.clip(arr,0,1),np.ones((h,w,1))),axis=2).astype(np.float32).ravel())
+    im.filepath_raw=str((texdir/(name+'.png')).resolve());im.file_format='PNG';im.save();im.pack();return im
+skinarr=np.zeros((1024,1024,3),np.float32);skinarr[:]=(.42,.227,.134)
+for poly in body.data.polygons:
+    coords=np.array([body.data.uv_layers.active.data[li].uv[:] for li in poly.loop_indices])*1023
+    cols=np.array([color.data[body.data.loops[li].vertex_index].color[:3] for li in poly.loop_indices])
+    for j in range(1,len(coords)-1):
+        a,b,c=coords[[0,j,j+1]];ca,cb,cc=cols[[0,j,j+1]]
+        lo=np.maximum(0,np.floor(np.minimum(np.minimum(a,b),c)).astype(int)-1)
+        hi=np.minimum(1023,np.ceil(np.maximum(np.maximum(a,b),c)).astype(int)+1)
+        yy,xx=np.mgrid[lo[1]:hi[1]+1,lo[0]:hi[0]+1];den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1])
+        if abs(den)<1e-8:continue
+        wa=((b[1]-c[1])*(xx-c[0])+(c[0]-b[0])*(yy-c[1]))/den
+        wb=((c[1]-a[1])*(xx-c[0])+(a[0]-c[0])*(yy-c[1]))/den;wc=1-wa-wb
+        mask=(wa>=-.025)&(wb>=-.025)&(wc>=-.025)
+        skinarr[yy[mask],xx[mask]]=wa[mask,None]*ca+wb[mask,None]*cb+wc[mask,None]*cc
+randomtex=np.random.default_rng(450).normal(0,.008,(1024,1024,1))
+skintex=save_pixels('Sun_warmed_skin',skinarr+randomtex)
+def attach_tex(ma,img):
+    nodes=ma.node_tree.nodes;links=ma.node_tree.links;bs=nodes.get('Principled BSDF')
+    for link in list(bs.inputs['Base Color'].links):links.remove(link)
+    tex=nodes.new('ShaderNodeTexImage');tex.image=img;links.new(tex.outputs['Color'],bs.inputs['Base Color'])
+attach_tex(skin,skintex)
+for ma in [linen,linen_light,ochre,dark,thread]:
+    n=256; yy,xx=np.mgrid[:n,:n]
+    base=np.array(ma.diffuse_color[:3]);noise=np.random.default_rng(43+len(ma.name)).normal(0,.025,(n,n))
+    weave=.035*(np.sin(xx*math.pi*.51)+np.sin(yy*math.pi*.49))+.015*np.sin(xx*.17+yy*.05)
+    img=save_pixels(ma.name,base[None,None,:]*(1+noise[:,:,None]+weave[:,:,None]))
+    attach_tex(ma,img)
+# Supply true UVs for generated curved garments / equipment where primitive
+# geometry lacks them. Cylindrical coordinates use existing 3D shape.
+for obj in models:
+    if obj.data.uv_layers:continue
+    layer=obj.data.uv_layers.new(name='UVMap')
+    for p in obj.data.polygons:
+        for li in p.loop_indices:
+            co=obj.data.vertices[obj.data.loops[li].vertex_index].co
+            layer.data[li].uv=((math.atan2(co.y,co.x)/math.tau+.5)*2,co.z*5)
+
 # Real skeletal animation. Build deterministic cyclic in-place clips. Final
 # touch time, foot contact and facial blink still require Unity/device QA.
 rig.animation_data_create()
@@ -263,6 +361,6 @@ bpy.ops.object.select_all(action='DESELECT');rig.select_set(True)
 for o in models:o.select_set(True)
 bpy.context.view_layer.objects.active=rig
 # No anatomical base or helper meshes outside the fitted and clothed result exported.
-bpy.ops.export_scene.fbx(filepath=str(out/'HistoricalTraveler.fbx'),use_selection=True,axis_forward='-Z',axis_up='Y',apply_unit_scale=True,add_leaf_bones=False,bake_anim=True,bake_anim_use_nla_strips=False,bake_anim_use_all_actions=True)
+bpy.ops.export_scene.fbx(filepath=str(out/'HistoricalTraveler.fbx'),use_selection=True,axis_forward='-Z',axis_up='Y',apply_unit_scale=True,add_leaf_bones=False,bake_anim=True,bake_anim_use_nla_strips=False,bake_anim_use_all_actions=True,path_mode='COPY',embed_textures=True,bake_anim_simplify_factor=1.0)
 scene.render.filepath=str(out/'HistoricalTraveler-review.png');bpy.ops.render.render(write_still=True)
 print('Exported clothed character with',len(models),'mesh objects;',len(arm.bones),'bones; actions',list(bpy.data.actions.keys()))

@@ -29,5 +29,9 @@ export async function verifiedAccountUid(authService, requestAuth){
   });
   if(user.disabled || !user.emailVerified)
     throw Object.assign(new Error('Verified active account required'),{code:'permission-denied'});
+  const since=Date.parse(user.tokensValidAfterTime??'');
+  const issued=requestAuth.token?.auth_time;
+  if(Number.isFinite(since)&&(!Number.isFinite(issued)||issued*1000<since))
+    throw Object.assign(new Error('Account session revoked'),{code:'unauthenticated'});
   return uid;
 }

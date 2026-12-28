@@ -1,6 +1,6 @@
-# Lords of the Valley — Unity source under development
-Pinned candidate: Unity 6000.3.31f1 / URP 17.3. Production verification is pending
-the actual Unity Editor, Android module, imported Firebase SDK, final assets and live
-room hosting. No built or playable APK exists in this branch. The Android gate
-rejects builds until these requirements are met. No temporary UI or default login.
-All game modules are new; no legacy game code or assets are referenced.
+# Lords of the Valley — Unity 6.3 LTS / URP
+Actual source packs, scripts, mobile UI and deterministic editor scene authoring.
+Run the production build on Unity 6000.3.31f1 with Android Build Support.
+The editor generates the scene and imports the original meshes and animations.
+No legacy game files, mock login or primitive fallback. Signed APK and live
+connection acceptance remain pending; the Unity editor was unavailable locally.

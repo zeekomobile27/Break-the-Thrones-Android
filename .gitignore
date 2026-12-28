@@ -26,3 +26,15 @@ third_party/makehuman/base.obj
 third_party/makehuman/default.mhskel
 third_party/makehuman/default_weights.mhw
 third_party/makehuman/adult-male.target
+
+lotv-client-config.json
+unity/Assets/Resources/LOTVRuntimeConfig.json
+
+unity/Assets/Generated/
+unity/Assets/Generated.meta
+unity/Assets/Scenes/Village001.unity
+unity/Assets/Scenes/Village001.unity.meta
+
+unity/BuildCredentials.local.json
+unity/CompanySigning.local.keystore
+**/__pycache__/

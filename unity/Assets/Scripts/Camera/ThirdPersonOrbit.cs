@@ -20,6 +20,7 @@ namespace LordsOfTheValley.CameraSystem
         private bool initialized;
 
         public float Yaw => yaw;
+        public void Configure(VillageTouchInput controls,LayerMask mask){touch=controls;worldMask=mask;}
         public void Bind(Transform avatar, float initialYaw)
         {
             follow=avatar; yaw=initialYaw;initialized=false;

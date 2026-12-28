@@ -4,15 +4,15 @@ import {VillageRoom} from './room.mjs';
 
 // Authenticated real WebSocket transport. A single authority owns each room.
 // Do not horizontally scale this process until room routing/ownership is implemented.
-export function createSocketServer({authenticate,layout,maxConnections=128}){
+export function createSocketServer({authenticate,layout,authority=()=>true,maxConnections=128}){
   const rooms=new Map(),clients=new Map();
   const http=createServer((req,res)=>{
-    if(req.url==='/healthz'&&req.method==='GET'){res.writeHead(200);res.end('ok');}
+    if(req.url==='/healthz'&&req.method==='GET'){res.writeHead(authority()?200:503);res.end(authority()?'ok':'authority unavailable');}
     else {res.writeHead(404);res.end();}
   });
   const ws=new WebSocketServer({noServer:true,maxPayload:12288,perMessageDeflate:false});
   http.on('upgrade',(req,socket,head)=>{
-    if(req.url!=='/v1/room'||ws.clients.size>=maxConnections){socket.destroy();return;}
+    if(req.url!=='/v1/room'||ws.clients.size>=maxConnections||!authority()){socket.destroy();return;}
     ws.handleUpgrade(req,socket,head,s=>ws.emit('connection',s,req));
   });
   const send=(s,value)=>{
@@ -37,6 +37,7 @@ export function createSocketServer({authenticate,layout,maxConnections=128}){
     });
     s.on('message',async(raw,binary)=>{
       if(closed||s.readyState!==WebSocket.OPEN)return;
+      if(!authority())return close(s,1013,'Authority unavailable');
       if(binary)return close(s,1003,'JSON required');
       const now=Date.now();if(now-windowStart>=1000){windowStart=now;count=0;}
       if(++count>48)return close(s,1008,'Rate exceeded');
@@ -49,6 +50,7 @@ export function createSocketServer({authenticate,layout,maxConnections=128}){
         try{
           const member=await authenticate(msg.idToken);
           if(closed||s.readyState!==WebSocket.OPEN)return;
+          if(!authority())return close(s,1013,'Authority unavailable');
           if(!member||member.expiresAt<=Date.now())return close(s);
           const key=member.roomKey;
           let room=rooms.get(key);
@@ -64,6 +66,11 @@ export function createSocketServer({authenticate,layout,maxConnections=128}){
         return;
       }
       if(now>=state.expiresAt)return close(s,1008,'Token expired');
+      if(msg?.type==='interaction'){
+        try{send(s,{type:'interaction-result',...state.room.interact(state.uid,state.session,msg)});lastPacket=now;}
+        catch(e){send(s,{type:'interaction-result',requestId:msg.requestId,ok:false,code:e.code??'invalid-argument'});}
+        return;
+      }
       if(msg?.type!=='input')return close(s,1008,'Invalid command');
       try{state.room.input(state.uid,state.session,msg);lastPacket=now;}
       catch(e){if(e.code!=='resource-exhausted')close(s,1008,'Invalid movement');}
@@ -82,6 +89,7 @@ export function createSocketServer({authenticate,layout,maxConnections=128}){
   // 20Hz fixed authoritative simulation, 10Hz state publication.
   let ticks=0;
   const ticker=setInterval(()=>{
+    if(!authority()){for(const s of ws.clients)close(s,1013,'Authority unavailable');return;}
     for(const room of rooms.values())room.tick(.05);
     if(++ticks%2===0)for(const s of ws.clients)s.roomSnapshot?.();
     if(ticks%200===0)for(const s of ws.clients)s.roomPulse?.();

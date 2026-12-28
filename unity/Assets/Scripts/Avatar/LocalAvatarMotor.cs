@@ -22,6 +22,7 @@ namespace LordsOfTheValley.Avatar
         private float vertical;
         private float sendAt;
         private uint sequence,lastAck;
+        public void Configure(VillageTouchInput controls,ThirdPersonOrbit camera,Animator animation){touch=controls;orbit=camera;animator=animation;}
         private static readonly int MovingSpeed=Animator.StringToHash("MovingSpeed");
         public void Bind(IVillageMovementChannel authenticatedRoom)
         {
@@ -37,11 +38,11 @@ namespace LordsOfTheValley.Avatar
             if(channel.TryReadCorrection(out var pose) && pose.LastInputSequence>=lastAck)
             {
                 lastAck=pose.LastInputSequence;
-                Vector3 difference=pose.Position-transform.position;
+                Vector3 difference=pose.Position-transform.position;difference.y=0;
                 if(difference.sqrMagnitude>2.25f)
                 {
                     controller.enabled=false;
-                    transform.SetPositionAndRotation(pose.Position,Quaternion.Euler(0,pose.Yaw,0));
+                    transform.SetPositionAndRotation(new Vector3(pose.Position.x,transform.position.y,pose.Position.z),Quaternion.Euler(0,pose.Yaw,0));
                     controller.enabled=true;horizontal=Vector3.zero;
                 }
                 else if(difference.sqrMagnitude>.04f)

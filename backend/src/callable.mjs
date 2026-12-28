@@ -2,6 +2,7 @@ import {initializeApp,getApps} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
 import {getFirestore,FieldValue} from 'firebase-admin/firestore';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
+import {defineString} from 'firebase-functions/params';
 import {enterVillage,DomainError} from './allocation.mjs';
 import {firestoreStore,verifiedAccountUid} from './firestore-adapter.mjs';
 
@@ -12,7 +13,9 @@ const store=firestoreStore(db,()=>FieldValue.serverTimestamp());
 const known=new Set(['unauthenticated','permission-denied','invalid-argument','failed-precondition','resource-exhausted','already-exists','internal']);
 
 // Source only. Must verify project, function region, existing providers and rules before deploying.
-export const lotvEnterVillage=onCall({maxInstances:3,timeoutSeconds:20},async request=>{
+const region=defineString('LOTV_REGION');
+const serviceAccount=defineString('LOTV_FUNCTION_SA');
+export const lotvEnterVillage=onCall({region,serviceAccount,maxInstances:3,timeoutSeconds:20},async request=>{
   try{
     const uid=await verifiedAccountUid(auth,request.auth);
     return await enterVillage(store,uid,request.data?.creation);

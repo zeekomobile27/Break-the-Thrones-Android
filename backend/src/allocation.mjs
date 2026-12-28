@@ -87,6 +87,7 @@ export async function enterVillage(store, verifiedUid, rawCreation, config={}){
         error('failed-precondition','Membership integrity check failed');
       return response(player,village); // retry/relogin: same permanent seat
     }
+    if(rawCreation==null)return {needsCreation:true};
     const creation=validateCreation(rawCreation);
     const rpath=paths.region(regionId);
     const loadedRegion=await tx.read(rpath);

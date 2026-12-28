@@ -1,0 +1,13 @@
+unity/Assets/Art/SourcePacks/HistoricalTraveler.fbx.gz: OK
+unity/Assets/Art/SourcePacks/VillageGeometry.lotvpack: OK
+unity/Assets/Art/SourcePacks/VillageLayout.json: OK
+unity/Assets/Art/Fonts/LOTV-UI.ttf: OK
+unity/Assets/Audio/ValleyAmbience.ogg: OK
+Actual mesh pack: 39 batches, 110776 unique triangles, 19 materials, 38 textures; scene lotv-village-001-8ff575a7c86f
+Rigged avatar FBX binary bytes: 12669164
+Font and ambience container valid
+FBX version: 7400
+VALIDATION 1 42 ['Key|LOTV_human_rig|Idle_Breathing', 'Key|LOTV_human_rig|Run_InPlace', 'Key|LOTV_human_rig|Walk_InPlace', 'LOTV_human_rig|LOTV_human_rig|Idle_Breathing', 'LOTV_human_rig|LOTV_human_rig|Run_InPlace', 'LOTV_human_rig|LOTV_human_rig|Walk_InPlace'] [('Exposed_face_neck_hands', 4)]
+Blender 4.3.2
+
+Blender quit
