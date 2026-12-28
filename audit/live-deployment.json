@@ -18,7 +18,10 @@
     "deployment": "successful",
     "unauthenticatedHttp": 401,
     "verifiedSyntheticAccountAdmission": "passed_needsCreation_without_gameplay_document_creation",
-    "syntheticAuthAccountCleanup": "successful"
+    "syntheticAuthAccountCleanup": "successful",
+    "authenticatedLiveAllocation": "passed_5_dedicated_firebase_auth_accounts",
+    "fourDistinctSeatsAndOverflow": "passed_4_in_first_village_1_in_second",
+    "accountRestoration": "same_seat_and_village_passed"
   },
   "room": {
     "name": "lotv-room-v1",
@@ -32,13 +35,21 @@
     "minInstances": 0,
     "publicHealthHttp": 404,
     "cloudBuildHealthHttp": 404,
-    "liveSocketAcceptance": "blocked_public_routing",
-    "iamInvokerCheckDisabled": false
+    "liveSocketAcceptance": "passed_with_two_dedicated_firebase_accounts",
+    "iamInvokerCheckDisabled": false,
+    "verifiedWebSocketUrl": "wss://lotv-room-v1-695103021887.europe-west1.run.app/v1/room",
+    "invalidTokenCloseCode": 1008,
+    "liveMovementObservedBySecondAccount": true,
+    "differentVillageIsolation": true,
+    "httpHealthNote": "GET /healthz returned 404 on both DNS names; actual authenticated WSS on deterministic official URL works. No ingress or IAM change."
   },
   "clientAuthKey": {
     "keyId": "lotv-android-auth-v1",
     "restrictedToRegisteredPackageAndSha1": true,
-    "apiTargets": ["identitytoolkit.googleapis.com", "securetoken.googleapis.com"],
+    "apiTargets": [
+      "identitytoolkit.googleapis.com",
+      "securetoken.googleapis.com"
+    ],
     "actualEmailPasswordAuthentication": "passed"
   },
   "firestore": {
@@ -47,5 +58,25 @@
     "oldRulesOrGameplayDataModified": false
   },
   "apk": "not_built",
-  "note": "No real player accounts or old gameplay data changed; only a synthetic account created and removed. API key string and OAuth credentials are not included. The live Cloud Run endpoint did not pass health, so this is not completed batch acceptance."
+  "note": "Live production room gameplay transport and allocation passed. HTTP health 404 persists but official deterministic WSS route passes authenticated gameplay and unauthenticated rejection. Signing inputs match; APK blocked on Unity license and protected runtime config. No old game data touched.",
+  "liveQA": {
+    "authAccountsCreated": 5,
+    "accountVerification": "administratively verified synthetic email/password accounts, not real email delivery",
+    "firestoreInitialNewNamespaceEmpty": true,
+    "allocation": "passed",
+    "restoration": "passed",
+    "simultaneousAuthenticatedMovement": "passed",
+    "villageIsolation": "passed",
+    "invalidTokenRejection": "passed",
+    "cleanup": "verified synthetic users and their new LOTV documents removed with updateTime preconditions; no old records altered"
+  },
+  "androidBuild": {
+    "workflowRun": 52376999848,
+    "validation": "passed",
+    "existingCompanySigningSecrets": "present",
+    "existingCompanyCertificate": "matched registered SHA256",
+    "unityLicense": "missing",
+    "protectedRuntimeConfig": "missing",
+    "signedAPK": "not_built"
+  }
 }

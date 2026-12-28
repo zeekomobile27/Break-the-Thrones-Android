@@ -25,11 +25,11 @@ if [[ "$MODE" == --preflight ]]; then
 fi
 if [[ "$MODE" == --client-config ]]; then
   LOTV_ANDROID_APP_ID="${LOTV_ANDROID_APP_ID:-1:695103021887:android:b0395c33bde3d222f9e98a}"
-  LOTV_ROOM_URL="${LOTV_ROOM_URL:-$(gcloud run services describe lotv-room-v1 --project="$PROJECT" --region="$REGION" --format='value(status.url)')}"
+  LOTV_ROOM_URL="${LOTV_ROOM_URL:-https://lotv-room-v1-695103021887.europe-west1.run.app}"
   LOTV_CERT_SHA1="${LOTV_CERT_SHA1:-0F8FBCCA5EF37EAFA6729E2AFA9B88A6015CB364}"
   [[ "$LOTV_ROOM_URL" =~ ^https://[a-z0-9.-]+\.run\.app/?$ ]] || { echo 'Expected exact secure Cloud Run URL'; exit 2; }
   # Fail closed; never build a release pointing to an unreachable room.
-  [[ "$(curl -fsS --connect-timeout 15 --max-time 40 "${LOTV_ROOM_URL%/}/healthz")" == ok ]] || { echo 'Room public health not verified'; exit 6; }
+  (cd backend && npm ci --ignore-scripts && node live-route-check.mjs "${LOTV_ROOM_URL/https:/wss:}/v1/room") || { echo 'Room application authentication not verified'; exit 6; }
   umask 077
   tmp=$(mktemp -d);trap 'rm -rf "$tmp"' EXIT
   "${CLI[@]}" apps:sdkconfig ANDROID "$LOTV_ANDROID_APP_ID" --project="$PROJECT" --out="$tmp/sdk.json"

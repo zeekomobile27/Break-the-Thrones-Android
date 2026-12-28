@@ -20,6 +20,26 @@ with zipfile.ZipFile(assets/'VillageGeometry.lotvpack') as z:
   for k in ('albedo','normal'):
    if m.get(k):assert z.read(m[k])[:8]==b'\x89PNG\r\n\x1a\n';textures+=1
  print(f'Actual mesh pack: {len(p["chunks"])} batches, {tris} unique triangles, {len(p["materials"])} materials, {textures} textures; scene {layout["sceneRevision"]}')
+# LOD batches must be derived for the same authoritative source/materials.
+from collections import Counter
+base_counts=Counter()
+for c in p['chunks']:base_counts[c['module']]+=c['triangles']
+with zipfile.ZipFile(assets/'VillageLod.lotvpack') as z:
+ assert z.testzip() is None
+ lod=json.loads(z.read('manifest.json'));assert lod['sceneRevision']==layout['sceneRevision']
+ expected={(m+'_'+str(l),c['material']) for m in ('House','Stall','Well','PalmA','PalmB') for l in ('LOD1','LOD2') for c in p['chunks'] if c['module']==m}
+ assert {(c['module'],c['material']) for c in lod['chunks']}==expected
+ counts=Counter()
+ for c in lod['chunks']:
+  b=z.read(c['path']);v,n=struct.unpack_from('<II',b)
+  assert v==c['vertices'] and n==c['triangles']*3 and len(b)==8+32*v+4*n
+  assert all(all(math.isfinite(f) for f in row) for row in struct.iter_unpack('<8f',b[8:8+32*v]))
+  assert all(i[0]<v for i in struct.iter_unpack('<I',b[8+32*v:]))
+  counts[c['module']]+=n//3
+ for m in ('House','Stall','Well','PalmA','PalmB'):
+  assert 0<counts[m+'_LOD2']<counts[m+'_LOD1']<base_counts[m]
+  assert counts[m+'_LOD1']<base_counts[m]*.55 and counts[m+'_LOD2']<base_counts[m]*.26
+ print('Original geometry LOD verified:',dict(counts))
 with gzip.open(assets/'HistoricalTraveler.fbx.gz') as f:
  b=f.read()
  assert b.startswith(b'Kaydara FBX Binary') and len(b)>1000000

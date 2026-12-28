@@ -48,8 +48,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check license, protected config and unchanged signing certificate
         run: python3 tools/check-build-readiness.py
-      - name: Verify actual live room health
-        run: test "$(curl -fsS --retry 2 --connect-timeout 15 --max-time 40 https://lotv-room-v1-5yyamg7qwa-ew.a.run.app/healthz)" = ok
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify actual room authentication over production WebSocket
+        working-directory: backend
+        run: npm ci --ignore-scripts && node live-route-check.mjs
   signed:
     needs: [validate, preflight]
     runs-on: ubuntu-latest
@@ -82,7 +86,7 @@ jobs:
           c=json.loads(os.environ['LOTV_RUNTIME_CONFIG_JSON'])
           assert c['projectId']=='break-the-thrones'
           assert c['applicationId']=='com.zeekoltd.breakthethrones'
-          assert c['roomUrl']=='wss://lotv-room-v1-5yyamg7qwa-ew.a.run.app/v1/room'
+          assert c['roomUrl']=='wss://lotv-room-v1-695103021887.europe-west1.run.app/v1/room'
           assert c['callableUrl']=='https://europe-west1-break-the-thrones.cloudfunctions.net/lotvEnterVillage'
           import base64,pathlib,subprocess,hashlib
           p=pathlib.Path('unity')
@@ -103,8 +107,12 @@ jobs:
             'aliasPassword':os.environ['KEY_PASSWORD']}))
           print('Client configuration matches existing Android registration')
           PY
-      - name: Confirm live room health before expensive Unity build
-        run: test "$(curl -fsS --retry 2 --connect-timeout 15 --max-time 40 https://lotv-room-v1-5yyamg7qwa-ew.a.run.app/healthz)" = ok
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Confirm live room authentication before expensive Unity build
+        working-directory: backend
+        run: npm ci --ignore-scripts && node live-route-check.mjs
       - name: Build true Unity Android scene, IL2CPP and company signature
         uses: game-ci/unity-builder@v4
         with:

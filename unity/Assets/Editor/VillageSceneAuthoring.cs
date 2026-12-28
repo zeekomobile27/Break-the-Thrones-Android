@@ -62,6 +62,16 @@ namespace LordsOfTheValley.Editor
                 AssetDatabase.CreateAsset(ma,Gen+"/Materials/"+Safe(d.name)+".mat");mats[d.name]=ma;
             }
             int id=0;
+            ImportChunks(zip,pack,mats,ref id);
+            using var lodZip=ZipFile.OpenRead(Src+"/VillageLod.lotvpack");
+            var lodPack=JsonUtility.FromJson<Pack>(System.Text.Encoding.UTF8.GetString(Bytes(lodZip,"manifest.json")));
+            if(lodPack.schema!=1||lodPack.sceneRevision!=layout.sceneRevision||lodPack.chunks?.Length<40)throw new InvalidDataException("Missing matching reduced detail geometry");
+            ImportChunks(lodZip,lodPack,mats,ref id);
+            foreach(var required in new[]{"House","Door","Well","Stall","PalmA","PalmB","Landscape"})if(!modules.ContainsKey(required))throw new InvalidDataException("Missing actual module "+required);
+            foreach(var required in new[]{"House","Well","Stall","PalmA","PalmB"})for(int level=1;level<=2;level++)if(!modules.ContainsKey(required+"_LOD"+level))throw new InvalidDataException("Missing reduced mesh "+required);
+        }
+        private static void ImportChunks(ZipArchive zip,Pack pack,Dictionary<string,Material> mats,ref int id)
+        {
             foreach(var c in pack.chunks)
             {
                 using var br=new BinaryReader(new MemoryStream(Bytes(zip,c.path)));
@@ -78,7 +88,6 @@ namespace LordsOfTheValley.Editor
                 if(!modules.TryGetValue(c.module,out var list))modules[c.module]=list=new List<Part>();
                 list.Add(new Part{mesh=mesh,material=mats[c.material]});
             }
-            foreach(var required in new[]{"House","Door","Well","Stall","PalmA","PalmB","Landscape"})if(!modules.ContainsKey(required))throw new InvalidDataException("Missing actual module "+required);
         }
         private static Texture2D ImportTexture(ZipArchive zip,string entry,bool normal)
         {
@@ -92,11 +101,29 @@ namespace LordsOfTheValley.Editor
         private static GameObject Module(string name,string module,Transform parent,Vector3 position,Quaternion turn,bool isStatic=true)
         {
             var go=new GameObject(name);go.transform.SetParent(parent,false);go.transform.localPosition=position;go.transform.localRotation=turn;
-            foreach(var p in modules[module]){
-                var part=new GameObject(p.mesh.name);part.transform.SetParent(go.transform,false);
-                part.AddComponent<MeshFilter>().sharedMesh=p.mesh;var renderer=part.AddComponent<MeshRenderer>();renderer.sharedMaterial=p.material;
-                renderer.shadowCastingMode=ShadowCastingMode.On;renderer.receiveShadows=true;
-                if(isStatic)GameObjectUtility.SetStaticEditorFlags(part,StaticEditorFlags.BatchingStatic|StaticEditorFlags.OccludeeStatic);
+            Renderer[] RenderParts(string key,Transform target,bool occluder){
+                var list=new List<Renderer>();
+                foreach(var p in modules[key]){
+                    var part=new GameObject(p.mesh.name);part.transform.SetParent(target,false);
+                    part.AddComponent<MeshFilter>().sharedMesh=p.mesh;var renderer=part.AddComponent<MeshRenderer>();renderer.sharedMaterial=p.material;
+                    renderer.shadowCastingMode=ShadowCastingMode.On;renderer.receiveShadows=true;
+                    if(isStatic){
+                        var flags=StaticEditorFlags.BatchingStatic|StaticEditorFlags.OccludeeStatic;
+                        if(occluder)flags|=StaticEditorFlags.OccluderStatic;
+                        GameObjectUtility.SetStaticEditorFlags(part,flags);
+                    }
+                    list.Add(renderer);
+                }
+                return list.ToArray();
+            }
+            var near=RenderParts(module,go.transform,module=="House");
+            if(modules.ContainsKey(module+"_LOD1")){
+                var detail=new LOD[3];detail[0]=new LOD(.45f,near);
+                for(int level=1;level<=2;level++){
+                    var group=new GameObject("Original geometry LOD "+level);group.transform.SetParent(go.transform,false);
+                    detail[level]=new LOD(level==1?.16f:.008f,RenderParts(module+"_LOD"+level,group.transform,false));
+                }
+                var lod=go.AddComponent<LODGroup>();lod.fadeMode=LODFadeMode.None;lod.SetLODs(detail);lod.RecalculateBounds();
             }
             return go;
         }
@@ -212,7 +239,7 @@ namespace LordsOfTheValley.Editor
             var sunGo=new GameObject("Warm valley sunlight");var sun=sunGo.AddComponent<Light>();sun.type=LightType.Directional;sun.color=new Color(1,.87f,.70f);sun.intensity=1.5f;sun.shadows=LightShadows.Soft;sun.shadowStrength=.8f;sunGo.transform.rotation=Quaternion.Euler(47,-38,0);
             RenderSettings.ambientMode=AmbientMode.Trilight;RenderSettings.ambientSkyColor=new Color(.55f,.66f,.80f);RenderSettings.ambientEquatorColor=new Color(.52f,.42f,.32f);RenderSettings.ambientGroundColor=new Color(.25f,.21f,.16f);RenderSettings.fog=true;RenderSettings.fogColor=new Color(.73f,.65f,.54f);RenderSettings.fogMode=FogMode.ExponentialSquared;RenderSettings.fogDensity=.010f;
             var sky=new Material(Shader.Find("Skybox/Procedural"));sky.SetFloat("_AtmosphereThickness",.9f);sky.SetColor("_SkyTint",new Color(.69f,.76f,.83f));sky.SetColor("_GroundColor",new Color(.55f,.43f,.29f));AssetDatabase.CreateAsset(sky,Gen+"/ValleySky.mat");RenderSettings.skybox=sky;
-            var cameraGo=new GameObject("Third person camera");cameraGo.tag="MainCamera";var camera=cameraGo.AddComponent<UnityEngine.Camera>();camera.fieldOfView=57;camera.nearClipPlane=.06f;camera.farClipPlane=120;
+            var cameraGo=new GameObject("Third person camera");cameraGo.tag="MainCamera";var camera=cameraGo.AddComponent<UnityEngine.Camera>();camera.fieldOfView=57;camera.nearClipPlane=.06f;camera.farClipPlane=120;camera.useOcclusionCulling=true;
             cameraGo.AddComponent<AudioListener>();var orbit=cameraGo.AddComponent<ThirdPersonOrbit>();
             var controller=new GameObject("Village game");var controls=controller.AddComponent<VillageTouchInput>();
             var game=controller.AddComponent<VillageGame>();game.layoutAsset=layoutAsset;game.avatarPrefab=avatar;game.controls=controls;game.orbit=orbit;game.worldCamera=camera;game.familyDoors=doors;

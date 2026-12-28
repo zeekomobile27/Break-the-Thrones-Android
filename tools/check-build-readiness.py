@@ -13,7 +13,7 @@ report("Unity account reactivation inputs present",bool(env.get("UNITY_EMAIL") a
 config=env.get("LOTV_RUNTIME_CONFIG_JSON")
 try:
     c=json.loads(config or "{}")
-    good=c.get("projectId")=="break-the-thrones" and c.get("applicationId")=="com.zeekoltd.breakthethrones" and c.get("roomUrl")=="wss://lotv-room-v1-5yyamg7qwa-ew.a.run.app/v1/room" and c.get("callableUrl")=="https://europe-west1-break-the-thrones.cloudfunctions.net/lotvEnterVillage" and bool(c.get("apiKey"))
+    good=c.get("projectId")=="break-the-thrones" and c.get("applicationId")=="com.zeekoltd.breakthethrones" and c.get("roomUrl")=="wss://lotv-room-v1-695103021887.europe-west1.run.app/v1/room" and c.get("callableUrl")=="https://europe-west1-break-the-thrones.cloudfunctions.net/lotvEnterVillage" and bool(c.get("apiKey"))
 except Exception:
     good=False
 report("Protected Firebase/room client configuration",good)
