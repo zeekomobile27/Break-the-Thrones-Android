@@ -38,3 +38,10 @@ unity/Assets/Scenes/Village001.unity.meta
 unity/BuildCredentials.local.json
 unity/CompanySigning.local.keystore
 **/__pycache__/
+
+# Godot 4 generated imports and protected runtime build inputs
+godot/.godot/
+godot/config/runtime.json
+godot/android/
+godot/addons/lotv-secure-session.jar
+delivery/

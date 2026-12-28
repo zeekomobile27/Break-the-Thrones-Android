@@ -1,0 +1,40 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/world_builder.gd" id="1"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMat"]
+sky_top_color = Color(0.29, 0.48, 0.70, 1)
+sky_horizon_color = Color(0.77, 0.80, 0.82, 1)
+ground_bottom_color = Color(0.41, 0.30, 0.20, 1)
+ground_horizon_color = Color(0.79, 0.71, 0.60, 1)
+sun_angle_max = 20.0
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("SkyMat")
+
+[sub_resource type="Environment" id="ValleyEnv"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 2
+ambient_light_color = Color(0.76, 0.79, 0.86, 1)
+ambient_light_energy = 0.55
+reflected_light_source = 2
+tonemap_mode = 2
+fog_enabled = true
+fog_light_color = Color(0.75, 0.69, 0.60, 1)
+fog_density = 0.007
+fog_sky_affect = 0.0
+
+[node name="ValleyVillage" type="Node3D"]
+script = ExtResource("1")
+
+[node name="WarmSun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-47, -38, 0)
+light_color = Color(1, 0.88, 0.72, 1)
+light_energy = 1.45
+shadow_enabled = true
+directional_shadow_mode = 1
+directional_shadow_max_distance = 40.0
+
+[node name="ValleyAtmosphere" type="WorldEnvironment" parent="."]
+environment = SubResource("ValleyEnv")

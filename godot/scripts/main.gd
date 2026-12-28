@@ -1,0 +1,505 @@
+extends Node3D
+
+const AvatarVisual = preload("res://scripts/avatar_visual.gd")
+const Session = preload("res://scripts/net/village_session.gd")
+const UI = preload("res://scripts/village_ui.gd")
+const WORLD = preload("res://scenes/world.tscn")
+var world: Node3D
+var session: VillageSession
+var ui: ValleyUI
+var camera: Camera3D
+var avatar: CharacterBody3D
+var avatar_visual: ValleyAvatarVisual
+var membership: Dictionary = {}
+var peers: Dictionary = {}
+var npcs: Array[Dictionary] = []
+var doors: Array = [false,false,false,false]
+var correction := Vector3.ZERO
+var correction_pending := false
+var player_label: Label3D
+var home_labels: Array[Label3D] = []
+var camera_yaw := 0.0
+var camera_pitch := 0.10
+var camera_distance := 3.1
+var actual_camera_distance := 3.1
+var camera_pivot := Vector3.ZERO
+var movement := Vector2.ZERO
+var joystick_origin := Vector2.ZERO
+var joystick_position := Vector2.ZERO
+var move_touch := -1
+var look_touch := -1
+var mouse_look := false
+var game_active := false
+var own_seat := -1
+var nearest_door := -1
+var near_merchant := false
+var presence := 1
+var sound: AudioStreamPlayer
+var _last_yaw := 0.0
+var _last_status := ""
+var _high_quality := false
+var _server_correction_distance := 0.0
+var _ground_y := 0.0
+var _joystick: Control
+
+class JoystickView extends Control:
+	var active := false
+	var origin := Vector2.ZERO
+	var knob := Vector2.ZERO
+	func _draw() -> void:
+		var center = origin if active else Vector2(108, size.y - 110)
+		var handle = knob if active else center
+		draw_circle(center, 71.0, Color(0.18,0.11,0.06,0.48))
+		draw_arc(center, 69.0, 0, TAU, 64, Color(0.83,0.62,0.31,0.86), 3.0,true)
+		draw_circle(handle, 27.0, Color(0.56,0.38,0.16,0.72))
+		draw_arc(handle, 26.0, 0, TAU, 32, Color(0.95,0.77,0.49), 2.0,true)
+		for n in range(4):
+			var direction = Vector2.from_angle(n * PI/2.0)
+			draw_line(center + direction*57, center + direction*66, Color(0.9,0.72,0.45),2.0,true)
+
+func _ready() -> void:
+	Engine.max_fps = 30
+	world = WORLD.instantiate()
+	add_child(world)
+	camera = Camera3D.new()
+	camera.fov = 63.0
+	camera.near = 0.09
+	camera.far = 190.0
+	add_child(camera)
+	camera.position = Vector3(-7,2.2,-7)
+	camera.look_at(Vector3(-3,1.55,6))
+	camera.make_current()
+	session = Session.new()
+	session.status_changed.connect(on_status)
+	session.failure.connect(on_failure)
+	session.account_ready.connect(on_account)
+	session.membership_ready.connect(on_membership)
+	session.joined.connect(on_joined)
+	session.snapshot_received.connect(on_snapshot)
+	session.interaction_result.connect(on_interaction_result)
+	session.signed_out.connect(on_signed_out)
+	add_child(session)
+	ui = UI.new()
+	add_child(ui)
+	ui.setup(self)
+	_joystick = JoystickView.new()
+	ui.add_child(_joystick)
+	_joystick.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_joystick.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_joystick.hide()
+	sound = AudioStreamPlayer.new()
+	sound.stream = load("res://assets/audio/ValleyAmbience.ogg")
+	sound.volume_db = -13
+	sound.finished.connect(func(): sound.play() if game_active else null)
+	add_child(sound)
+	_setup_residents()
+	_setup_house_labels()
+	session.restore()
+
+func _new_visual(appearance: Dictionary = {}) -> ValleyAvatarVisual:
+	var visual := AvatarVisual.new()
+	if not visual.load_character(appearance):
+		visual.free()
+		push_error("Production character asset is missing.")
+		return null
+	return visual
+
+func _new_nameplate(parent: Node3D, text: String, height: float = 2.05) -> Label3D:
+	var plate := Label3D.new()
+	plate.text = text
+	plate.font = load("res://assets/ui/LOTV-UI.ttf")
+	plate.font_size = 38
+	plate.pixel_size = 0.006
+	plate.modulate = Color(1.0,0.89,0.68)
+	plate.outline_size = 7
+	plate.outline_modulate = Color(0.14,0.08,0.035)
+	plate.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	plate.no_depth_test = false
+	parent.add_child(plate)
+	plate.position.y = height
+	return plate
+
+func _setup_house_labels() -> void:
+	for i in range(4):
+		var origin := Node3D.new()
+		add_child(origin)
+		origin.position = world.doors[i].point
+		home_labels.append(_new_nameplate(origin, "", 2.7))
+		home_labels[i].hide()
+
+func _setup_residents() -> void:
+	var routes = [[Vector3(-5.5,0,1.43)],[Vector3(0,0,-4),Vector3(3,0,-4),Vector3(3,0,1)], [Vector3(-3,0,-1),Vector3(-3,0,5),Vector3(0,0,5)]]
+	for i in range(routes.size()):
+		var visual := _new_visual({"face":"face%02d" % (i+1),"hair":"hair%02d" % (i+1),"clothing":"robe%02d" % (i+1)})
+		if not visual:
+			return
+		add_child(visual)
+		visual.position = routes[i][0]
+		var label = _new_nameplate(visual, "")
+		npcs.append({"visual":visual,"route":routes[i],"index":0,"stop":2.0,"label":label,"merchant":i == 0})
+		label.hide()
+
+func _update_residents(delta: float) -> void:
+	for resident in npcs:
+		var v: ValleyAvatarVisual = resident.visual
+		if resident.route.size() < 2:
+			v.set_motion(0)
+			continue
+		if resident.stop > 0.0:
+			resident.stop -= delta
+			v.set_motion(0)
+			continue
+		var target: Vector3 = resident.route[resident.index]
+		var direction: Vector3 = target - v.position
+		direction.y = 0
+		if direction.length() < 0.10:
+			resident.index = (resident.index + 1) % resident.route.size()
+			resident.stop = 2.2
+			v.set_motion(0)
+		else:
+			v.position += direction.normalized()*minf(delta*0.9,direction.length())
+			v.rotation.y = lerp_angle(v.rotation.y,atan2(direction.x,direction.z),1.0-exp(-8.0*delta))
+			v.set_motion(0.9)
+
+func on_login(email: String, password: String, create: bool) -> void:
+	if email.strip_edges().is_empty() or password.is_empty():
+		ui.set_status(ui.t("أدخل البريد وكلمة المرور","Enter your email and password"))
+		return
+	session.sign_in(email,password,create)
+
+func on_reset(email: String) -> void:
+	if email.strip_edges().is_empty():
+		ui.set_status(ui.t("أدخل بريدك الإلكتروني أولًا","Enter your email first"))
+		return
+	session.reset_password(email)
+
+func on_verify() -> void:
+	session.verify_email()
+
+func on_resend() -> void:
+	session.resend_verification()
+
+func on_account(_email: String, verified: bool) -> void:
+	if verified:
+		ui.show_reconnect()
+		session.enter_village()
+	else:
+		ui.show_verification()
+
+func on_create(player_name: String, family_name: String, face: int, hair: int, robe: int, crest: int, language: String) -> void:
+	if player_name.strip_edges().is_empty() or family_name.strip_edges().is_empty():
+		ui.set_status(ui.t("اكتب اسم الشخصية والعائلة","Enter character and family names"))
+		return
+	var crests := ["palm","moon","spring","mountain"]
+	var choice := {"playerName": player_name.strip_edges(), "familyName":family_name.strip_edges(),
+		"face":"face%02d" % (face+1),"hair":"hair%02d" % (hair+1),"clothing":"robe%02d" % (robe+1),
+		"crest":crests[clampi(crest,0,3)],"language":language}
+	session.enter_village(choice)
+
+func on_membership(data: Dictionary) -> void:
+	if data.get("needsCreation",false):
+		ui.show_creation()
+	else:
+		membership = data.duplicate(true)
+		own_seat = int(membership.get("ownSeat",-1))
+		ui.show_reconnect()
+
+func on_joined(data: Dictionary, position: Vector3) -> void:
+	membership = data.duplicate(true)
+	own_seat = int(membership.get("ownSeat",-1))
+	if own_seat < 0 or own_seat > 3:
+		on_failure("INVALID_MEMBERSHIP")
+		return
+	if not is_instance_valid(avatar):
+		avatar = CharacterBody3D.new()
+		avatar.collision_layer = 2
+		avatar.collision_mask = 1
+		avatar.floor_snap_length = 0.32
+		add_child(avatar)
+		var collider := CollisionShape3D.new()
+		var capsule := CapsuleShape3D.new()
+		capsule.radius = 0.30
+		capsule.height = 1.78
+		collider.shape = capsule
+		collider.position.y = 0.89
+		avatar.add_child(collider)
+		avatar_visual = _new_visual(membership)
+		if not avatar_visual:
+			on_failure("CHARACTER_UNAVAILABLE")
+			return
+		avatar.add_child(avatar_visual)
+		player_label = _new_nameplate(avatar, str(membership.get("playerName","")))
+		player_label.hide()
+	avatar.position = position + Vector3(0,0.16,0)
+	avatar.velocity = Vector3.ZERO
+	correction_pending = false
+	camera_yaw = PI if own_seat < 2 else 0.0
+	avatar.rotation.y = camera_yaw
+	camera_pivot = avatar.position + Vector3(0,1.48,0)
+	game_active = true
+	ui.set_status("")
+	ui.show_world()
+	_joystick.show()
+	sound.play()
+	refresh_hud()
+	_update_camera(1.0)
+
+func on_snapshot(players: Array, next_doors: Array, _ack: int) -> void:
+	if not game_active or not is_instance_valid(avatar):
+		return
+	doors = next_doors
+	for i in range(mini(4,doors.size())):
+		world.set_door_open(i,bool(doors[i]))
+	presence = players.size()
+	var current_seats: Array[int] = []
+	for raw in players:
+		var p: Dictionary = raw
+		var seat = int(p.get("seat",-1))
+		var target = Vector3(float(p.get("x",0)),0,float(p.get("z",0)))
+		var yaw = deg_to_rad(float(p.get("yaw",0)))
+		if seat == own_seat:
+			correction = target
+			correction_pending = true
+			continue
+		current_seats.append(seat)
+		if not peers.has(seat):
+			var visual := _new_visual(p.get("appearance",{}))
+			if not visual:
+				continue
+			add_child(visual)
+			visual.position = target
+			visual.rotation.y = yaw
+			var label = _new_nameplate(visual,str(p.get("playerName","")))
+			peers[seat] = {"visual":visual,"target":target,"yaw":yaw,"label":label}
+		else:
+			peers[seat].target = target
+			peers[seat].yaw = yaw
+	for seat in peers.keys():
+		if seat not in current_seats:
+			peers[seat].visual.queue_free()
+			peers.erase(seat)
+	refresh_hud()
+
+func refresh_hud() -> void:
+	if not is_instance_valid(ui) or ui.state != "world":
+		return
+	var vn = membership.get("villageName",{})
+	var village_name = str(vn.get(ui.language,ui.t("وادي العائلات","Valley village")))
+	ui.update_hud(village_name,str(membership.get("familyName","")),presence)
+	for i in range(home_labels.size()):
+		var occupants = membership.get("occupants",[])
+		var occupant = occupants[i] if i < occupants.size() else null
+		var family = str(occupant.get("familyName","")) if occupant is Dictionary else ""
+		home_labels[i].text = ui.t("منزل غير مأهول","Unoccupied home") if family.is_empty() else ui.t("عائلة ","Family ")+family
+		home_labels[i].show()
+	for resident in npcs:
+		resident.label.text = ui.t("تاجر القرية","Village merchant") if resident.merchant else ui.t("من أهل القرية","Village resident")
+		resident.label.show()
+
+func _physics_process(delta: float) -> void:
+	_update_residents(delta)
+	_update_peers(delta)
+	if not game_active or not session.is_joined or not is_instance_valid(avatar):
+		return
+	var input_vector := movement
+	var keyboard := Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_W))-float(Input.is_physical_key_pressed(KEY_S)))
+	if keyboard.length_squared() > 0:
+		input_vector = keyboard.limit_length(1.0)
+	var sprint = ui.sprinting() or Input.is_physical_key_pressed(KEY_SHIFT)
+	var direction = Vector3(input_vector.x,0,input_vector.y).rotated(Vector3.UP,camera_yaw).limit_length(1.0)
+	var speed = 3.4 if sprint else 1.65
+	var desired = direction*speed
+	avatar.velocity.x = move_toward(avatar.velocity.x,desired.x,delta*11.0)
+	avatar.velocity.z = move_toward(avatar.velocity.z,desired.z,delta*11.0)
+	avatar.velocity.y = -0.8 if avatar.is_on_floor() else maxf(avatar.velocity.y - 19.6*delta,-12)
+	if correction_pending:
+		var diff = correction - avatar.position
+		diff.y = 0
+		if diff.length_squared() > 2.25:
+			avatar.position.x = correction.x
+			avatar.position.z = correction.z
+		elif diff.length_squared() > 0.04:
+			var adjust = diff.limit_length(2.4*delta)
+			avatar.velocity.x += adjust.x/maxf(delta,0.001)
+			avatar.velocity.z += adjust.z/maxf(delta,0.001)
+		correction_pending = false
+	if direction.length_squared() > 0.0001:
+		avatar.rotation.y = lerp_angle(avatar.rotation.y,atan2(direction.x,direction.z),1.0-exp(-12*delta))
+	avatar.move_and_slide()
+	avatar_visual.set_motion(Vector2(avatar.velocity.x,avatar.velocity.z).length())
+	session.send_input(Vector2(direction.x,direction.z),sprint)
+	_update_interactions()
+
+func _update_peers(delta: float) -> void:
+	for peer in peers.values():
+		var v: ValleyAvatarVisual = peer.visual
+		var previous = v.position
+		v.position = v.position.lerp(peer.target,1.0-exp(-12.0*delta))
+		v.rotation.y = lerp_angle(v.rotation.y,float(peer.yaw),1.0-exp(-13.0*delta))
+		v.set_motion(minf(3.4,(v.position-previous).length()/maxf(delta,0.001)))
+
+func _update_interactions() -> void:
+	var candidate = world.nearest_door(avatar.position,1.9)
+	nearest_door = candidate if candidate == own_seat else -1
+	var merchant_position: Vector3 = world.get_merchant_position()
+	near_merchant = Vector2(avatar.position.x,avatar.position.z).distance_to(Vector2(merchant_position.x,merchant_position.z)) < 2.0
+	if nearest_door >= 0:
+		ui.set_action(ui.t("إغلاق الباب","Close door") if doors[nearest_door] else ui.t("فتح الباب","Open door"),true)
+	else:
+		ui.set_action(ui.t("تحدث إلى التاجر","Speak to merchant"),near_merchant,true)
+
+func on_interact() -> void:
+	if not game_active or not session.is_joined:
+		return
+	if nearest_door >= 0:
+		session.interact("door",nearest_door)
+	elif near_merchant:
+		session.interact("merchant",-1)
+
+func on_interaction_result(code: String, ok: bool) -> void:
+	if ok and code == "merchant-greeting":
+		ui.notice(ui.t("أهلًا بك في سوق الوادي. تجارتنا تبدأ قريبًا.","Welcome to the valley market. Trade will open in a later stage."))
+	elif not ok:
+		ui.notice(ui.t("الباب محجوب","Door obstructed") if code == "door-obstructed" else ui.t("تعذر التفاعل","Interaction unavailable"))
+
+func _process(delta: float) -> void:
+	if game_active and is_instance_valid(avatar):
+		_update_camera(delta)
+	if is_instance_valid(_joystick):
+		_joystick.active = move_touch >= 0
+		_joystick.origin = joystick_origin
+		_joystick.knob = joystick_position
+		_joystick.queue_redraw()
+
+func _update_camera(delta: float) -> void:
+	var target_pivot = avatar.position + Vector3(0,1.48,0)
+	camera_pivot = camera_pivot.lerp(target_pivot,1.0-exp(-22.0*delta))
+	var back = Vector3(0,sin(camera_pitch),-cos(camera_pitch)).rotated(Vector3.UP,camera_yaw)
+	var safe = camera_distance
+	var query = PhysicsRayQueryParameters3D.create(camera_pivot,camera_pivot+back*camera_distance,1)
+	var hit = get_world_3d().direct_space_state.intersect_ray(query)
+	if not hit.is_empty():
+		safe = maxf(0.15,camera_pivot.distance_to(hit.position)-0.18)
+	actual_camera_distance = safe if actual_camera_distance > safe else lerpf(actual_camera_distance,safe,1.0-exp(-9.0*delta))
+	camera.position = camera_pivot + back*actual_camera_distance
+	camera.look_at(camera_pivot + Vector3(0.0,0.04,0))
+
+func _input(event: InputEvent) -> void:
+	if not game_active or ui.state != "world":
+		return
+	var screen = get_viewport().get_visible_rect().size
+	if event is InputEventScreenTouch:
+		if event.pressed and event.position.y > 108.0:
+			if event.position.x < screen.x*0.46 and move_touch == -1:
+				move_touch = event.index
+				joystick_origin = event.position
+				joystick_position = event.position
+			elif event.position.x > screen.x*0.46 and look_touch == -1 and not (event.position.x > screen.x-260 and event.position.y > screen.y-220):
+				look_touch = event.index
+		elif not event.pressed:
+			if event.index == move_touch:
+				move_touch = -1
+				movement = Vector2.ZERO
+			if event.index == look_touch:
+				look_touch = -1
+	elif event is InputEventScreenDrag:
+		if event.index == move_touch:
+			var diff = (event.position-joystick_origin).limit_length(70)
+			joystick_position = joystick_origin + diff
+			movement = Vector2(diff.x,-diff.y)/70.0
+			if movement.length() < 0.12:
+				movement = Vector2.ZERO
+		elif event.index == look_touch:
+			camera_yaw -= event.relative.x*0.0042
+			camera_pitch = clampf(camera_pitch + event.relative.y*0.0036,-0.22,0.62)
+	elif event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			mouse_look = event.pressed
+		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			camera_distance = maxf(1.6,camera_distance-0.25)
+		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			camera_distance = minf(4.5,camera_distance+0.25)
+	elif event is InputEventMouseMotion and mouse_look:
+		camera_yaw -= event.relative.x*0.0042
+		camera_pitch = clampf(camera_pitch+event.relative.y*0.0036,-0.22,0.62)
+	elif event is InputEventKey and event.pressed and event.physical_keycode == KEY_E:
+		on_interact()
+
+func on_center() -> void:
+	if is_instance_valid(avatar):
+		camera_yaw = avatar.rotation.y
+		camera_pitch = 0.10
+		camera_distance = 3.1
+
+func on_quality() -> void:
+	_high_quality = not _high_quality
+	Engine.max_fps = 60 if _high_quality else 30
+	get_viewport().scaling_3d_scale = 1.0 if _high_quality else 0.85
+	ui.notice(ui.t("جودة عالية","High quality") if _high_quality else ui.t("جودة متوازنة","Balanced quality"))
+
+func on_retry() -> void:
+	if membership.is_empty():
+		session.restore()
+	else:
+		session.enter_village()
+
+func on_logout() -> void:
+	session.sign_out()
+
+func on_signed_out() -> void:
+	game_active = false
+	membership.clear()
+	movement = Vector2.ZERO
+	move_touch = -1
+	look_touch = -1
+	_joystick.hide()
+	sound.stop()
+	if is_instance_valid(avatar):
+		avatar.queue_free()
+		avatar = null
+	for p in peers.values():
+		p.visual.queue_free()
+	peers.clear()
+	for label in home_labels:
+		label.hide()
+	for resident in npcs:
+		resident.label.hide()
+	ui.set_status("")
+	ui.show_login()
+
+func on_status(code: String) -> void:
+	_last_status = code
+	match code:
+		"LOGIN_REQUIRED":
+			ui.show_login()
+		"AUTHENTICATING":
+			ui.set_status(ui.t("جاري تسجيل الدخول…","Signing in…"))
+		"CONNECTING","RECONNECTING":
+			game_active = false
+			_joystick.hide()
+			ui.set_status(ui.t("جاري الاتصال بالسيرفر…","Connecting to the server…"))
+			ui.show_reconnect()
+		"VERIFICATION_SENT":
+			ui.set_status(ui.t("أُرسلت رسالة التأكيد","Verification sent"))
+		"PASSWORD_RESET_SENT":
+			ui.set_status(ui.t("أُرسل طلب استعادة الحساب","Password reset requested"))
+		"SESSION_NOT_PERSISTED":
+			ui.notice(ui.t("تعذر حفظ الجلسة الآمنة","Secure session could not be saved"))
+		_: pass
+
+func on_failure(code: String) -> void:
+	var message = ui.t("تعذر إكمال الطلب. حاول مجددًا.","Request unavailable. Try again.")
+	match code:
+		"CONFIG_REQUIRED": message = ui.t("إعداد الاتصال بالسيرفر غير موجود في هذه النسخة.","Server settings are missing from this build.")
+		"EMAIL_EXISTS": message = ui.t("هذا البريد مسجل بالفعل","Email is already registered")
+		"INVALID_LOGIN_CREDENTIALS","INVALID_PASSWORD","INVALID_EMAIL": message = ui.t("البريد أو كلمة المرور غير صحيحة","Invalid email or password")
+		"WEAK_PASSWORD": message = ui.t("اختر كلمة مرور أقوى","Choose a stronger password")
+		"OPERATION_NOT_ALLOWED": message = ui.t("تسجيل الدخول غير مفعل في Firebase","Sign-in provider is disabled")
+		"CHARACTER_UNAVAILABLE": message = ui.t("تعذر تحميل الشخصية","Character could not load")
+		"NETWORK_ERROR": message = ui.t("تحقق من اتصال الإنترنت","Check your Internet connection")
+	ui.notice(message)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED and is_instance_valid(session):
+		movement = Vector2.ZERO
+		session.send_input(Vector2.ZERO,false)

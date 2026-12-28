@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Check release identity, ARM64 and native 16 KiB boundaries in APK/AAB."""
+import os, pathlib, re, struct, subprocess, sys, zipfile
+PIN = "9cba40b9fa7ab64e8390bf911e778f21276b1a9f5e0d4ac00155d760fe190d89"
+PACKAGE = "com.zeekoltd.breakthethrones"
+PAGE = 16384
+
+def out(*cmd):
+    return subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT)
+
+def require(condition, description):
+    if not condition: raise SystemExit("Verification failed: " + description)
+
+def native(path, prefix):
+    count = 0
+    with zipfile.ZipFile(path) as archive:
+        for f in archive.infolist():
+            if not f.filename.endswith(".so"): continue
+            require(f.filename.startswith(prefix + "arm64-v8a/"), "unexpected native ABI: " + f.filename)
+            data = archive.read(f)
+            require(data[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<H", data, 18)[0] == 183, "ARM64 ELF")
+            phoff = struct.unpack_from("<Q", data, 32)[0]
+            phsize, phnum = struct.unpack_from("<HH", data, 54)
+            require(phsize >= 56 and phnum > 0, "invalid ELF headers")
+            loads = 0
+            for i in range(phnum):
+                pt, flags, offset, vaddr, paddr, filesz, memsz, align = struct.unpack_from("<IIQQQQQQ", data, phoff+i*phsize)
+                if pt == 1:
+                    loads += 1
+                    require(align >= PAGE and (vaddr-offset) % PAGE == 0, "ELF PT_LOAD 16 KiB: " + f.filename)
+            require(loads > 0, "ELF has no PT_LOAD")
+            count += 1
+        require(count > 0, "native library missing")
+        dex_prefix = "" if prefix == "lib/" else "base/dex/"
+        dex = [f for f in archive.namelist() if f.startswith(dex_prefix) and re.fullmatch(r"classes[0-9]*\.dex", f[len(dex_prefix):])]
+        require(any(b"Lcom/zeekoltd/lotv/LotvSecureSession;" in archive.read(f) for f in dex),
+                "secure Android keystore bridge missing in DEX")
+    return count
+
+def main():
+    apk,aab,bundletool = map(pathlib.Path,sys.argv[1:4])
+    sdk = pathlib.Path(os.environ["ANDROID_HOME"]) / "build-tools/36.1.0"
+    code = os.environ["LOTV_VERSION_CODE"]
+    badging = out(str(sdk/"aapt2"),"dump","badging",str(apk))
+    require(f"name='{PACKAGE}'" in badging and f"versionCode='{code}'" in badging and "versionName='1.1'" in badging, "APK package/version")
+    require("targetSdkVersion:'37'" in badging and "compileSdkVersion='37'" in badging, "APK compile and target SDK 37")
+    require("android.permission.INTERNET" in badging, "network permission")
+    require("android.permission.REQUEST_INSTALL_PACKAGES" not in badging, "external APK installation forbidden")
+    cert = out(str(sdk/"apksigner"),"verify","--print-certs",str(apk))
+    require(re.search(r"(?im)^Signer #1 certificate SHA-256 digest:\s*"+PIN+r"$",cert) is not None,"APK company signature")
+    subprocess.run([str(sdk/"zipalign"),"-c","-P","16","4",str(apk)],check=True)
+    manifest = out("java","-jar",str(bundletool),"dump","manifest","--bundle="+str(aab))
+    import xml.etree.ElementTree as ET
+    root=ET.fromstring(manifest)
+    an="{http://schemas.android.com/apk/res/android}"
+    uses=root.find("uses-sdk")
+    require(root.get("package")==PACKAGE and root.get(an+"versionCode")==code and root.get(an+"versionName")=="1.1","AAB package/version")
+    require(uses is not None and uses.get(an+"targetSdkVersion")=="37","AAB target SDK")
+    require(root.get(an+"compileSdkVersion")=="37" or root.get("platformBuildVersionCode")=="37","AAB compile SDK")
+    signed=out("jarsigner","-verify",str(aab))
+    require("jar verified." in signed.lower() and "unsigned entries" not in signed.lower(), "AAB complete JAR signature")
+    aab_cert=out("keytool","-printcert","-jarfile",str(aab))
+    require(PIN in aab_cert.replace(":","").replace(" ","").lower(),"AAB company signature")
+    config=out("java","-jar",str(bundletool),"dump","config","--bundle="+str(aab))
+    require("PAGE_ALIGNMENT_16K" in config,"AAB native page alignment metadata")
+    print(f"APK and AAB package, version 1.1/{code}, SDK 37, original signer and 16 KiB verified. ARM64 native libraries: APK {native(apk,'lib/')}; AAB {native(aab,'base/lib/')}.")
+
+if __name__=="__main__": main()

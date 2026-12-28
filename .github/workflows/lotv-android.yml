@@ -1,109 +1,166 @@
-name: Lords of the Valley 001 - Unity Cloud - manual signed Android
+name: Lords of the Valley 001 - Godot Android
 on:
+  push:
+    branches: [lotv-godot-001, main]
   workflow_dispatch:
     inputs:
-      mode:
-        description: "Read-only preflight (free) or build the signed APK"
-        required: true
-        type: choice
-        options: [preflight, build]
-        default: preflight
-      free_plan_confirmed:
-        description: "Unity organization is still on DevOps Free (no paid upgrade)"
-        type: boolean
-        default: false
       version_code:
-        description: "Unique installed APK version code"
-        type: string
-        required: true
-        default: "133"
-      resume_build_number:
-        description: "Optional existing Unity build number; do not queue a duplicate"
+        description: "Unique version code, at least 134; blank automatically increases with run number"
+        required: false
         type: string
         default: ""
 permissions:
   contents: read
 concurrency:
-  group: lotv-android-signed
-  cancel-in-progress: false
+  group: lotv-godot-android-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  official-unity-cloud:
-    if: github.actor == 'zeekomobile27' && github.ref == 'refs/heads/main'
+  build:
+    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && (github.ref == 'refs/heads/lotv-godot-001' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 60
     env:
-      LOTV_VERSION_CODE: ${{ inputs.version_code }}
-      EXPECTED_CERT_SHA256: '9cba40b9fa7ab64e8390bf911e778f21276b1a9f5e0d4ac00155d760fe190d89'
-      UNITY_UBA_ORG_ID: ${{ vars.UNITY_UBA_ORG_ID }}
-      UNITY_UBA_PROJECT_ID: ${{ vars.UNITY_UBA_PROJECT_ID }}
-      UNITY_UBA_RESUME_BUILD: ${{ inputs.resume_build_number }}
-      UNITY_UBA_FREE_CONFIRMED: ${{ vars.UNITY_UBA_FREE_PLAN_CONFIRMED == 'true' && inputs.free_plan_confirmed }}
+      GODOT_VERSION: 4.8-stable
+      GODOT_TEMPLATE_VERSION: 4.8.stable
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Read-only official Unity target and account verification
-        env:
-          UNITY_UBA_AUTH_HEADER: ${{ secrets.UNITY_UBA_AUTH_HEADER }}
-        run: python3 tools/unity-cloud-build.py preflight
-      - name: Verify free-plan confirmation before any build
-        if: inputs.mode == 'build'
-        run: |
-          test "$UNITY_UBA_FREE_CONFIRMED" = true || { echo 'No Unity build: DevOps Free confirmation missing.'; exit 1; }
-      - uses: actions/setup-node@v4
-        if: inputs.mode == 'build'
-        with:
-          node-version: '22'
-      - name: Test real backend, production WebSocket and 3D assets
-        if: inputs.mode == 'build'
-        run: |
-          (cd backend && npm ci --ignore-scripts && npm test && node live-route-check.mjs)
-          sha256sum --check audit/asset-sha256.txt
-          python3 tools/check-world-assets.py
       - uses: actions/setup-java@v4
-        if: inputs.mode == 'build'
         with:
           distribution: temurin
-          java-version: '21'
-      - name: Verify protected existing company key before queueing
-        if: inputs.mode == 'build'
+          java-version: "17"
+      - name: Resolve Android version code
+        env:
+          REQUESTED_VERSION: ${{ inputs.version_code }}
+        run: |
+          set -euo pipefail
+          version="${REQUESTED_VERSION:-$((134 + GITHUB_RUN_NUMBER))}"
+          [[ "$version" =~ ^[0-9]{3,10}$ ]] && ((10#$version >= 134 && 10#$version <= 2100000000))
+          echo "LOTV_VERSION_CODE=$((10#$version))" >> "$GITHUB_ENV"
+      - name: Install official Godot editor and Android templates (no login)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+          editor="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          templates="Godot_v${GODOT_VERSION}_export_templates.tpz"
+          curl -fL --retry 4 -o SHA512-SUMS.txt "$url/SHA512-SUMS.txt"
+          for asset in "$editor" "$templates"; do
+            curl -fL --retry 4 -o "$asset" "$url/$asset"
+            grep -F " $asset" SHA512-SUMS.txt > "$asset.sha512"
+            sha512sum -c "$asset.sha512"
+          done
+          unzip -q "$editor"
+          install -m 755 "Godot_v${GODOT_VERSION}_linux.x86_64" "$RUNNER_TEMP/godot-ci"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot-ci" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/godot-ci" --version
+          template_dir="$HOME/.local/share/godot/export_templates/$GODOT_TEMPLATE_VERSION"
+          mkdir -p "$template_dir"
+          unzip -q -j "$templates" templates/android_source.zip templates/android_release.apk templates/android_debug.apk templates/version.txt -d "$template_dir"
+          echo "GODOT_TEMPLATE_DIR=$template_dir" >> "$GITHUB_ENV"
+          rm -f "$editor" "$templates"
+      - name: Regenerate real historical models from the archived original geometry
+        run: |
+          set -euo pipefail
+          python3 tools/generate-godot-assets.py
+          cd "$RUNNER_TEMP"
+          blender_file="blender-4.3.2-linux-x64.tar.xz"
+          blender_url="https://download.blender.org/release/Blender4.3"
+          curl -fL --retry 4 -o "$blender_file" "$blender_url/$blender_file"
+          curl -fL --retry 4 -o blender.sha256 "$blender_url/blender-4.3.2.sha256"
+          printf "%s  %s\n" "4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6" "$blender_file" > blender-check.sha256
+          sha256sum -c blender-check.sha256
+          tar -xf "$blender_file"
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python tools/generate-godot-avatar.py
+          test -s godot/art/world/house.glb
+          test -s godot/art/character/historical_traveler.glb
+      - name: Verify real Godot production scene and bilingual UI
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path godot --editor --import
+          "$GODOT_BIN" --headless --path godot --script res://tests/production_smoke.gd
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify existing authoritative backend without production writes
+        run: |
+          set -euo pipefail
+          cd backend
+          npm ci --ignore-scripts
+          npm test
+      - name: Install Android SDK 37 and toolchain
+        run: |
+          set -euo pipefail
+          sdkmanager --version
+          # Runner SDK has already accepted standard Android SDK licenses.
+          sdkmanager "platforms;android-37" "platforms;android-36" "build-tools;36.1.0" "platform-tools" "ndk;29.0.14206865"
+          test -f "$ANDROID_HOME/platforms/android-37/android.jar"
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+          curl -fL --retry 4 -o "$RUNNER_TEMP/bundletool.jar" "https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar"
+          printf "%s  %s\n" "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29" "$RUNNER_TEMP/bundletool.jar" | sha256sum -c -
+          java -jar "$RUNNER_TEMP/bundletool.jar" version
+      - name: Prepare client configuration and check unchanged company signer
         env:
           LOTV_RUNTIME_CONFIG_JSON: ${{ secrets.LOTV_RUNTIME_CONFIG_JSON }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: python3 tools/prepare-godot-android.py credentials
+      - name: Compile Android Keystore session helper
+        run: |
+          set -euo pipefail
+          mkdir -p godot/addons "$RUNNER_TEMP/lotv-secure-classes"
+          javac -source 8 -target 8 -classpath "$ANDROID_HOME/platforms/android-37/android.jar" -d "$RUNNER_TEMP/lotv-secure-classes" godot/scripts/net/android/LotvSecureSession.java
+          jar cf godot/addons/lotv-secure-session.jar -C "$RUNNER_TEMP/lotv-secure-classes" .
+      - name: Prepare SDK 37 Gradle template and import project
+        run: |
+          set -euo pipefail
+          python3 tools/prepare-godot-android.py template "$GODOT_TEMPLATE_DIR/android_source.zip"
+          "$GODOT_BIN" --headless --path godot --editor --import
+      - name: Export Android APK and AAB
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/lotv-unsigned" delivery
+          "$GODOT_BIN" --headless --path godot --install-android-build-template --export-release "Android APK" "$RUNNER_TEMP/lotv-unsigned/lotv.apk"
+          test -s "$RUNNER_TEMP/lotv-unsigned/lotv.apk"
+          "$GODOT_BIN" --headless --path godot --export-release "Android AAB" "$RUNNER_TEMP/lotv-unsigned/lotv.aab"
+          test -s "$RUNNER_TEMP/lotv-unsigned/lotv.aab"
+      - name: Align and sign both artifacts with original company key
+        env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          python3 tools/prepare-unity-release.py
-          rm -f unity/BuildCredentials.local.json unity/CompanySigning.local.keystore unity/Assets/Resources/LOTVRuntimeConfig.json
-      - name: Build through the official Unity service account and retrieve private APK
-        if: inputs.mode == 'build'
-        env:
-          UNITY_UBA_AUTH_HEADER: ${{ secrets.UNITY_UBA_AUTH_HEADER }}
-          LOTV_RUNTIME_CONFIG_JSON: ${{ secrets.LOTV_RUNTIME_CONFIG_JSON }}
-        run: python3 tools/unity-cloud-build.py build
-      - name: Install supported Android signing tools
-        if: inputs.mode == 'build'
-        run: sdkmanager 'build-tools;36.0.0'
-      - name: Sign only on GitHub with the existing company key and verify release
-        if: inputs.mode == 'build'
-        env:
-          LOTV_RUNTIME_CONFIG_JSON: ${{ secrets.LOTV_RUNTIME_CONFIG_JSON }}
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: bash tools/sign-uba-apk.sh "$RUNNER_TEMP/lotv-uba/cloud-intermediate.apk"
-      - name: Deliver only verified company-signed APK
-        if: inputs.mode == 'build'
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.1.0"
+          "$tools/zipalign" -f -P 16 4 "$RUNNER_TEMP/lotv-unsigned/lotv.apk" "$RUNNER_TEMP/lotv-unsigned/lotv-aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/lotv-company.jks" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --ks-key-alias "$KEY_ALIAS" --out delivery/lords-of-the-valley.apk "$RUNNER_TEMP/lotv-unsigned/lotv-aligned.apk"
+          jarsigner -keystore "$RUNNER_TEMP/lotv-company.jks" -storepass:env KEYSTORE_PASSWORD -keypass:env KEY_PASSWORD -signedjar delivery/lords-of-the-valley.aab "$RUNNER_TEMP/lotv-unsigned/lotv.aab" "$KEY_ALIAS"
+      - name: Verify package, SDK 37, original signature, and ARM64 16 KiB
+        run: |
+          set -euo pipefail
+          python3 tools/verify-godot-android.py delivery/lords-of-the-valley.apk delivery/lords-of-the-valley.aab "$RUNNER_TEMP/bundletool.jar" | tee delivery/Verification.txt
+          sha256sum delivery/*.apk delivery/*.aab > delivery/SHA256SUMS.txt
+      - name: Upload verified installation and release delivery
         uses: actions/upload-artifact@v4
         with:
-          name: Lords-of-the-Valley-001-SIGNED
+          name: Lords-of-the-Valley-001-${{ github.run_number }}-verified
           path: delivery/
           if-no-files-found: error
-          retention-days: 14
-      - name: Remove ephemeral working inputs
+          retention-days: 3
+      - name: Remove protected configuration and key
         if: always()
         run: |
-          rm -f unity/BuildCredentials.local.json unity/CompanySigning.local.keystore unity/Assets/Resources/LOTVRuntimeConfig.json
-          rm -rf "$RUNNER_TEMP/lotv-uba"
+          rm -f "$RUNNER_TEMP/lotv-company.jks" godot/config/runtime.json
+          rm -rf "$RUNNER_TEMP/lotv-unsigned"

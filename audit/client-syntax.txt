@@ -1,2 +1,0 @@
-C# source parsed with tree-sitter C# grammar: 17 files, 0 syntax errors.
-This checks syntax only, not Unity assemblies, Android build or runtime.

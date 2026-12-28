@@ -1,9 +1,0 @@
-{
-  "batch": "LOTV-001",
-  "versionCode": 133,
-  "versionName": "1.1",
-  "previousSuccessfulBuildVersionCode": 117,
-  "previousSuccessfulGitHubRun": 52294702856,
-  "purpose": "Production acceptance: independent live room CI, protected Firebase config, exact signer, Unity 6.3 documented API minimum, reconnect lifecycle and concurrent live allocation. Never publish automatically.",
-  "attempt": 3
-}
