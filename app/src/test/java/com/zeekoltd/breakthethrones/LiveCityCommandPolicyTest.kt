@@ -4,6 +4,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveCityCommandPolicyTest {
+    @Test fun sharedMemoryRejectsOldAccountAndOldSessionCallbacks() {
+        LiveGameMemory.clear()
+        val first=LiveGameMemory.begin("test-a")
+        assertTrue(LiveGameMemory.read("test-a")!!.pending)
+        LiveGameMemory.pending(first,false)
+        assertFalse(LiveGameMemory.read("test-a")!!.pending)
+        assertNull(LiveGameMemory.read("test-b"))
+        val second=LiveGameMemory.begin("test-b")
+        LiveGameMemory.pending(first,false)
+        LiveGameMemory.invalidateSnapshot(first)
+        assertNull(LiveGameMemory.read("test-a"))
+        assertTrue(LiveGameMemory.read("test-b")!!.pending)
+        LiveGameMemory.pending(second,false)
+        assertFalse(LiveGameMemory.read("test-b")!!.pending)
+        val again=LiveGameMemory.begin("test-b")
+        LiveGameMemory.pending(second,false)
+        assertTrue(LiveGameMemory.read("test-b")!!.pending)
+        LiveGameMemory.pending(again,false)
+        assertFalse(LiveGameMemory.read("test-b")!!.pending)
+        LiveGameMemory.clear()
+        assertNull(LiveGameMemory.read("test-b"))
+    }
+
     @Test fun oldQuoteCannotAuthorizeChangedQuantityOrRevision() {
         val policy = LiveCityCommandPolicy(17)
         val old = policy.select("TRAIN:1")!!
