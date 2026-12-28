@@ -19,7 +19,7 @@ def read_version(path):
     if not HISTORICAL_FLOOR <= version <= LIMIT:
         raise ValueError(f"Stale/out-of-range Gradle version {version}; expected at least {HISTORICAL_FLOOR}")
     required = (
-        'versionName = if (bttOfflinePreview || bttStagePreview) "0.5.$bttMinimumVersionCode" else "1.0.0"',
+        'versionName = if (bttOfflinePreview || bttStagePreview) "0.5.$bttMinimumVersionCode" else "1.1"',
         'versionCode = bttVersionCode',
         'require(bttVersionCode in bttMinimumVersionCode..2100000000)',
     )
