@@ -122,4 +122,44 @@ class LiveWorldNavigationTest {
         assertFalse(acceptWorldDisplay(expected,expected,requested,listOf(a)))
         assertFalse(acceptWorldDisplay(expected,expected,listOf(a,a),listOf(a,a)))
     }
+    @Test fun directWorldTileQuoteRequiresFreshRevisionRealmAndNoPendingState(){
+        val realm="demo-realm-1"
+        for(type in listOf("START_CITY_MARCH","SEND_REINFORCEMENT","STATION_REINFORCEMENT","OPEN_RALLY"))
+            assertTrue(WorldTileDispatchPolicy.supports(type))
+        for(type in listOf("RELOCATE_CITY","CLAIM_LAND","BOOST_CITY_MARCH","BUY_ITEM",""))
+            assertFalse(WorldTileDispatchPolicy.supports(type))
+        assertTrue(WorldTileDispatchPolicy.fresh(18,18,realm,realm,100_000,130_000,false))
+        assertFalse(WorldTileDispatchPolicy.fresh(18,19,realm,realm,100_000,110_000,false))
+        assertFalse(WorldTileDispatchPolicy.fresh(18,18,realm,"demo-realm-2",100_000,110_000,false))
+        assertFalse(WorldTileDispatchPolicy.fresh(18,18,realm,realm,100_000,130_001,false))
+        assertFalse(WorldTileDispatchPolicy.fresh(18,18,realm,realm,100_000,96_999,false))
+        assertFalse(WorldTileDispatchPolicy.fresh(18,18,realm,realm,100_000,110_000,true))
+        assertFalse(WorldTileDispatchPolicy.fresh(18,null,realm,realm,100_000,110_000,false))
+    }
+    @Test fun detachedOwnerOnlyReceivesMissedNotifications(){
+        val session=LiveNoticeClock()
+        assertNull(session.after(0))
+        session.record(10,true,false)
+        val city=session.after(0)!!
+        assertTrue(city.mail);assertFalse(city.profile)
+        assertNull(session.after(city.sequence))
+        session.record(11,false,false)
+        session.record(null,false,true)
+        val update=session.after(city.sequence)!!
+        assertEquals(11L,update.revision)
+        assertFalse(update.mail);assertTrue(update.profile)
+        assertTrue(session.after(0)!!.mail)
+        session.record(9,false,false)
+        val later=session.after(update.sequence)!!
+        assertEquals(11L,later.revision)
+        assertFalse(later.profile);assertFalse(later.mail)
+        assertNull(LiveNoticeClock().after(0))
+    }
+    @Test fun disconnectedWorldRetriesAreBounded(){
+        assertEquals(3000L,worldReconnectDelay(1))
+        assertEquals(6000L,worldReconnectDelay(2))
+        assertEquals(12000L,worldReconnectDelay(3))
+        assertEquals(30000L,worldReconnectDelay(5))
+        assertEquals(30000L,worldReconnectDelay(Int.MAX_VALUE))
+    }
 }
