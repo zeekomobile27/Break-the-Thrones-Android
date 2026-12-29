@@ -43,6 +43,34 @@
       "sha": "5d1a49d31ebdaa46b06c52eae2c005c678a63ffa",
       "ref": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482",
       "bytes": 3598
+    },
+    {
+      "name": "adult-age.target",
+      "path": "makehuman/data/targets/macrodetails/caucasian-male-old.target",
+      "sha": "07b1f5526a3139dbd528efe07452d0a454106d0d",
+      "bytes": 400125,
+      "ref": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482"
+    },
+    {
+      "name": "head-square.target",
+      "path": "makehuman/data/targets/head/head-square.target",
+      "sha": "8d156ed42db13219844e01bf4ab3185d9205befa",
+      "bytes": 12618,
+      "ref": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482"
+    },
+    {
+      "name": "chin-shape.target",
+      "path": "makehuman/data/targets/chin/chin-prominent-incr.target",
+      "sha": "06038d8062647d7845c9b14599c969d180062211",
+      "bytes": 2338,
+      "ref": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482"
+    },
+    {
+      "name": "brow-lower.target",
+      "path": "makehuman/data/targets/eyebrows/eyebrows-trans-down.target",
+      "sha": "817a260d19e1b4a650e522f8d776d97973298ae6",
+      "bytes": 6641,
+      "ref": "a8bc2d54ff0ac92e78ff71431b1023eda42bf482"
     }
   ]
 }
