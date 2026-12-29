@@ -40,7 +40,7 @@ def preserve_leaf_islands(ob,target):
     for group in keep:
         if len(group)<150:
             center=sum((v.co for v in group),Vector())/len(group)
-            for v in group:v.co=center+(v.co-center)*2.15
+            for v in group:v.co=center+(v.co-center)*2.48
     bmesh.ops.delete(bm,geom=[v for group in remove for v in group],context='VERTS')
     bm.to_mesh(ob.data);bm.free();ob.data.update()
     print("Preserved complete leaf islands",len(keep),"of",len(groups),flush=True)

@@ -24,8 +24,11 @@ const CLOTH = preload("res://art/world/markettextiles.glb")
 const FONT = preload("res://assets/ui/LOTV-UI.ttf")
 const RESIDENT = preload("res://scripts/avatar_visual.gd")
 const LOT_COUNT := 100
-const PITCH_MIN := 0.08
-const PITCH_MAX := 1.565
+# Single approved portrait reference: show the front and left face of every
+# building from the same oblique angle. The geometry remains fully 3D.
+const VILLAGE_YAW := -0.64
+const VILLAGE_PITCH := 0.56
+const BUILDING_HEADING := 0.0
 const ZOOM_MIN := 3.0
 const ZOOM_MAX := 310.0
 const EYE_HEIGHT_MIN := 1.15
@@ -35,8 +38,8 @@ var upgrade_button: Button
 var camera: Camera3D
 var focus := Vector3(0, 0, 8)
 var desired_focus := focus
-var yaw := 0.37
-var pitch := 0.85
+var yaw := VILLAGE_YAW
+var pitch := VILLAGE_PITCH
 var camera_yaw := yaw
 var camera_pitch := pitch
 var distance := 43.0
@@ -61,7 +64,6 @@ var drag_start := Vector2.ZERO
 var drag_moved := false
 var fingers: Dictionary = {}
 var pinch := 0.0
-var gesture_angle := 0.0
 var gesture_center := Vector2.ZERO
 var gesture_active := false
 var mouse_orbit := false
@@ -95,7 +97,7 @@ func _ready() -> void:
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.fov = 53
 	camera.near = 0.10
-	camera.far = 670
+	camera.far = 850
 	add_child(camera)
 	camera.make_current()
 	_sync_camera(1.0)
@@ -104,8 +106,8 @@ func _ready() -> void:
 func _setup_environment() -> void:
 	var s := DirectionalLight3D.new()
 	s.rotation_degrees = Vector3(-45, -35, 0)
-	s.light_color = Color(1.0, 0.96, 0.90)
-	s.light_energy = 0.91
+	s.light_color = Color(1.0, 0.98, 0.95)
+	s.light_energy = 0.86
 	s.shadow_enabled = true
 	s.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	s.directional_shadow_max_distance = 180.0
@@ -123,7 +125,7 @@ func _setup_environment() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.83,0.85,0.91)
-	env.ambient_light_energy = 0.54
+	env.ambient_light_energy = 0.48
 	env.ambient_light_sky_contribution = 0.0
 	env.reflected_light_source = 1
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
@@ -217,10 +219,10 @@ func _disable_terrain_shadow_cast(n: Node) -> void:
 		_disable_terrain_shadow_cast(child)
 
 func _apply_landscape_material(terrain: Node3D) -> void:
-	# All terrain surfaces use one continuous world-space material so the
-	# authored earth/grass/rock mesh boundaries never show as square patches.
-	# Existing scanned textures are reused; nothing new in the APK.
-	var stone:=_find_material(terrain,"refmountain",Color(.55,.43,.32))
+	# All terrain uses one continuous world-space material. The actual scanned
+	# soil, leafy grass, and weathered limestone retain their photographic RGB.
+	# No synthetic painted greens, periodic geological stripes, or flat backdrop.
+	var stone:=_find_material(terrain,"refmountain",Color(.57,.53,.46))
 	if floor_material.albedo_texture==null or grass_material.albedo_texture==null or stone.albedo_texture==null:
 		return
 	var shader:=Shader.new()
@@ -229,6 +231,8 @@ render_mode cull_back, diffuse_burley;
 uniform sampler2D earth_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D grass_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D earth_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D grass_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 varying vec3 world_p;
 varying vec3 world_n;
@@ -238,42 +242,34 @@ float hash2(vec2 p) {
 	return fract((q.x+q.y)*q.z);
 }
 float noise2(vec2 p) {
-	vec2 i=floor(p); vec2 f=fract(p);
+	vec2 i=floor(p);vec2 f=fract(p);
 	f=f*f*(3.0-2.0*f);
 	return mix(mix(hash2(i),hash2(i+vec2(1.0,0.0)),f.x),
 		mix(hash2(i+vec2(0.0,1.0)),hash2(i+vec2(1.0,1.0)),f.x),f.y);
 }
-vec2 rotated(vec2 p) {
-	return vec2(0.866*p.x+0.5*p.y,-0.5*p.x+0.866*p.y);
-}
-// Triplanar scanned limestone; hue and bedded layers continue across
-// faces and ridges in world space. No camera-facing image or texture seams.
+vec2 rotated(vec2 p) { return vec2(0.866*p.x+0.5*p.y,-0.5*p.x+0.866*p.y); }
+// Seamless triplanar weathered-rock photography replaces the previous
+// orange horizontal cliff bands. Broad irregular colour changes are gentle;
+// genuine surface detail comes solely from the neutral photogrammetric scan.
 vec3 cliff_color(vec3 p,vec3 n) {
-	vec3 w=pow(abs(n),vec3(4.0));
+	vec3 w=pow(abs(n),vec3(3.0));
 	w/=max(w.x+w.y+w.z,0.0001);
-	vec3 rocky=texture(rock_tex,p.zy/5.6).rgb*w.x
-		+texture(rock_tex,p.xz/7.5).rgb*w.y
-		+texture(rock_tex,p.xy/5.6).rgb*w.z;
-	float beds=p.y*0.25+p.x*0.044+p.z*0.031+noise2(p.xz*0.032)*0.90;
-	float layer=smoothstep(-0.36,0.66,sin(beds*3.14159));
-	float seams=pow(1.0-abs(sin(beds*3.14159)),14.0);
-	float patch=noise2(p.xz*0.019+vec2(9.2));
-	float exposed=clamp(1.0-n.y,0.0,1.0);
-	vec3 mineral=mix(vec3(0.73,0.78,0.83),vec3(1.10,0.99,0.87),patch);
-	// Warm exposed strata below, subtly cooler distant higher ridges.
-	float cool=smoothstep(32.0,90.0,p.y);
-	mineral=mix(mineral,vec3(0.75,0.83,0.94),cool*0.53);
-	return rocky*mineral*(0.79+0.27*layer-0.13*seams*exposed);
+	vec3 rock=texture(rock_tex,p.zy/4.4).rgb*w.x
+		+texture(rock_tex,p.xz/5.1).rgb*w.y
+		+texture(rock_tex,p.xy/4.4).rgb*w.z;
+	float mineral=noise2(p.xz*0.027+vec2(2.1,8.2));
+	float cool=smoothstep(28.0,75.0,p.y);
+	// Slight colour temperature shift, not a painted contour or stripe.
+	return rock*(0.86+mineral*0.20)*mix(vec3(1.0),vec3(0.91,0.96,1.03),cool*0.40);
 }
 vec3 cliff_normal(vec3 p,vec3 n) {
-	vec3 w=pow(abs(n),vec3(4.0));
+	vec3 w=pow(abs(n),vec3(3.0));
 	w/=max(w.x+w.y+w.z,0.0001);
-	vec2 bx=texture(rock_normal_tex,p.zy/5.6).xy*2.0-1.0;
-	vec2 by=texture(rock_normal_tex,p.xz/7.5).xy*2.0-1.0;
-	vec2 bz=texture(rock_normal_tex,p.xy/5.6).xy*2.0-1.0;
-	vec3 bump=vec3(0.0,bx.y,bx.x)*w.x
-		+vec3(by.x,0.0,by.y)*w.y+vec3(bz.x,bz.y,0.0)*w.z;
-	return normalize(n+(bump-n*dot(bump,n))*0.28);
+	vec2 bx=texture(rock_normal_tex,p.zy/4.4).xy*2.0-1.0;
+	vec2 by=texture(rock_normal_tex,p.xz/5.1).xy*2.0-1.0;
+	vec2 bz=texture(rock_normal_tex,p.xy/4.4).xy*2.0-1.0;
+	vec3 bump=vec3(0.0,bx.y,bx.x)*w.x+vec3(by.x,0.0,by.y)*w.y+vec3(bz.x,bz.y,0.0)*w.z;
+	return normalize(n+(bump-n*dot(bump,n))*0.31);
 }
 void vertex() {
 	world_p=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
@@ -282,50 +278,49 @@ void vertex() {
 void fragment() {
 	vec2 p=world_p.xz;
 	vec3 n=normalize(world_n);
-	float field=noise2(p*0.023+vec2(4.1,9.3))*0.66+noise2(p*0.069-vec2(5.0,3.0))*0.34;
+	float field=noise2(p*0.036+vec2(4.1,9.3))*0.70+noise2(p*0.112-vec2(5.0,3.0))*0.30;
 	float edge=max(abs(p.x)/95.0,abs(p.y)/93.0);
-	float margin=smoothstep(0.75,1.05,edge+(field-0.5)*0.25);
-	float meadow=smoothstep(0.52,0.76,field)*0.87;
-	float mottling=noise2(p*0.21+vec2(8.0));
-	float greenery=max(margin,meadow)*(0.69+0.31*mottling);
-	// Worn central market lane, with a broad irregular transition.
-	greenery*=mix(0.24,1.0,smoothstep(4.0,11.0,abs(p.x)));
-	// Low valleys and sheltered approaches retain earth/olive meadow;
-	// fractured steep slopes and the higher ridges are exposed limestone.
+	float boundary=smoothstep(0.76,1.07,edge+(field-0.5)*0.21);
+	float meadow=smoothstep(0.53,0.73,field)*0.83;
+	float mottling=noise2(p*0.42+vec2(8.0));
+	float greenery=clamp(max(boundary,meadow)*(0.78+0.22*mottling),0.0,1.0);
+	// The natural dirt lane widens toward the market without square edges.
+	greenery*=mix(0.05,1.0,smoothstep(4.0,9.6,abs(p.x)+(field-.5)*2.0));
 	float steep=clamp(1.0-n.y,0.0,1.0);
-	float rock=max(smoothstep(8.0,27.0,world_p.y),
-		smoothstep(0.12,0.48,steep)*smoothstep(0.5,4.2,world_p.y));
-	rock=max(rock,smoothstep(3.8,11.5,world_p.y)*field*0.64);
-	greenery*=1.0-smoothstep(0.1,0.55,steep)*0.78;
+	float rock=max(smoothstep(8.5,25.0,world_p.y),
+		smoothstep(0.16,0.43,steep)*smoothstep(1.2,5.2,world_p.y));
+	greenery*=1.0-smoothstep(0.12,0.43,steep)*0.78;
+
 	vec3 result;
+	vec3 shade_normal=n;
 	if (rock>0.985) {
 		result=cliff_color(world_p,n);
+		shade_normal=cliff_normal(world_p,n);
 	} else {
-		// Cross-fade two rotated texture scales; no obvious repeated tile grid.
-		vec3 e1=texture(earth_tex,p/3.4).rgb;
-		vec3 e2=texture(earth_tex,rotated(p)/7.8+vec2(0.31,0.64)).rgb;
-		vec3 earth=mix(e1,e2,0.31+0.29*field)*(0.83+0.24*field);
-		vec3 g1=texture(grass_tex,p/3.7).rgb;
-		vec3 g2=texture(grass_tex,rotated(p)/7.1+vec2(0.61,0.22)).rgb;
-		float leaf=dot(mix(g1,g2,0.43),vec3(0.299,0.587,0.114));
-		// The original dry grass scan is yellow; remap its natural variation
-		// onto a restrained olive/green palette rather than neon or yellow.
-		vec3 grass=mix(vec3(0.027,0.083,0.012),vec3(0.14,0.29,0.055),clamp(leaf*1.85+field*0.18,0.0,1.0));
-		grass*=0.88+0.22*mottling;
-		result=mix(earth,grass,clamp(greenery,0.0,1.0));
+		// Two actual metre-scale photographs break the visible blurred
+		// macro texture. Near details: real dust, stones, leaf litter, grass.
+		vec3 e1=texture(earth_tex,p/1.65).rgb;
+		vec3 e2=texture(earth_tex,rotated(p)/4.7+vec2(0.31,0.64)).rgb;
+		vec3 earth=mix(e1,e2,0.25+0.20*field)*(0.93+0.13*field);
+		vec3 g1=texture(grass_tex,p/1.78).rgb;
+		vec3 g2=texture(grass_tex,rotated(p)/4.3+vec2(0.61,0.22)).rgb;
+		// Actual leaf/soil hues: no luminance-to-artificial-olive recolouring.
+		vec3 grass=mix(g1,g2,0.27+0.21*mottling);
+		result=mix(earth,grass,greenery);
+		vec2 soil=texture(earth_normal_tex,p/1.65).xy*2.0-1.0;
+		vec2 leaves=texture(grass_normal_tex,p/1.78).xy*2.0-1.0;
+		vec2 relief=mix(soil*0.26,leaves*0.43,greenery);
+		vec3 bump=vec3(relief.x,0.0,relief.y);
+		shade_normal=normalize(n+bump-n*dot(bump,n));
 		if (rock>0.015) {
 			result=mix(result,cliff_color(world_p,n),rock);
+			shade_normal=normalize(mix(shade_normal,cliff_normal(world_p,n),rock));
 		}
 	}
 	ALBEDO=result;
-	// Genuine scanned rock relief catches the same scene sunlight on all
-	// sides. Avoid spending extra normal samples for flat village paths.
-	if (rock>0.1) {
-		vec3 bumped=cliff_normal(world_p,n);
-		NORMAL=normalize(mat3(VIEW_MATRIX)*mix(n,bumped,rock));
-	}
-	ROUGHNESS=mix(0.96,0.86,rock);
-	SPECULAR=mix(0.15,0.23,rock);
+	NORMAL=normalize(mat3(VIEW_MATRIX)*shade_normal);
+	ROUGHNESS=mix(0.96,0.90,rock);
+	SPECULAR=0.15;
 }
 """
 	var mat:=ShaderMaterial.new()
@@ -334,6 +329,8 @@ void fragment() {
 	mat.set_shader_parameter("earth_tex",floor_material.albedo_texture)
 	mat.set_shader_parameter("grass_tex",grass_material.albedo_texture)
 	mat.set_shader_parameter("rock_tex",stone.albedo_texture)
+	mat.set_shader_parameter("earth_normal_tex",floor_material.normal_texture)
+	mat.set_shader_parameter("grass_normal_tex",grass_material.normal_texture)
 	mat.set_shader_parameter("rock_normal_tex",stone.normal_texture)
 	_override_terrain_material(terrain,mat)
 
@@ -379,9 +376,7 @@ func _build_village() -> void:
 	positions.append_array([Vector3(-5.1,0,-65),Vector3(5.1,0,-52),Vector3(-5.1,0,57),Vector3(5.1,0,70)])
 	for i in positions.size():
 		var at := positions[i]
-		var heading := -PI/2 if at.x<0 else PI/2
-		if absf(at.z)>76:
-			heading=PI if at.z<0 else 0.0
+		var heading := BUILDING_HEADING
 		var home := _module(NPC_HOME,root_geometry,at,Vector3.ONE*(0.87+float(i%3)*0.045),heading)
 		home.name="SystemResidentHome_%02d"%(i+1)
 		npc_homes.append(home)
@@ -406,7 +401,7 @@ func _build_village() -> void:
 	for i in 6:
 		var z := 23.0 + float(i/2)*9.0
 		var x := -5.1 if i%2==0 else 5.1
-		var stall := _module(REFERENCE_STALL,root_geometry,Vector3(x,0,z),Vector3.ONE*(0.94+0.035*(i%3)),PI*float(i%2)+0.07*sin(i))
+		var stall := _module(REFERENCE_STALL,root_geometry,Vector3(x,0,z),Vector3.ONE*(0.94+0.035*(i%3)),BUILDING_HEADING)
 		_register_landmark("market",i,stall,AABB(Vector3(-2.5,0,-2.0),Vector3(5.0,3.5,4.0)))
 		_module([DATES,GRAINS,POTTERY,CLOTH][i%4],stall,Vector3.ZERO)
 		_module(CLAY_POT,stall,Vector3(1.8,0,0.7),Vector3.ONE*(1.2+0.12*(i%2)))
@@ -526,7 +521,7 @@ func _build_plot(index: int) -> void:
 			for z in [-5.2,5.2]:
 				_box(parent,Vector3(x,0.06,z),Vector3(.24,.12,.24),wall_material)
 		return
-	var heading := -PI/2 if float(lot.position.x)<0 else PI/2
+	var heading := BUILDING_HEADING
 	var residence := Node3D.new()
 	parent.add_child(residence)
 	residence.rotation.y=heading
@@ -549,13 +544,16 @@ func _build_plot(index: int) -> void:
 	_module(PALM_LOD,residence,Vector3(2.7,0,1.85),Vector3.ONE*.58,float(index))
 	_garden_patch(residence,Vector3(2.5,0,1.6),Vector2(.75,1.05),index)
 	if bool(lot.get("expanded",false)):
-		_build_farm_strip(parent, int(lot.get("farmTier",0)), heading)
+		_build_farm_strip(parent, int(lot.get("farmTier",0)))
 
-func _build_farm_strip(parent: Node3D, farm_tier: int, heading: float) -> void:
-	# A reserved side strip INSIDE this player's parcel; never appropriates
-	# another player's plot or an NPC residence. A private farm takes real land.
-	var strip_side := 1.0 if heading>0 else -1.0
-	var x := strip_side*5.42
+func _build_farm_strip(parent: Node3D, farm_tier: int) -> void:
+	# Put the strip in front of every gate, inside the same owner's parcel.
+	# The holder transforms the existing long strip to +Z (front).
+	var holder:=Node3D.new()
+	parent.add_child(holder)
+	holder.rotation.y=PI/2
+	parent=holder
+	var x := -5.42
 	var soil_mesh := PlaneMesh.new()
 	soil_mesh.size=Vector2(1.38,6.3)
 	var soil_res := floor_material.duplicate() as StandardMaterial3D
@@ -636,85 +634,40 @@ func _setup_life() -> void:
 func _sync_camera(blend: float) -> void:
 	focus = focus.lerp(desired_focus, blend)
 	distance = exp(lerpf(log(maxf(distance,.01)),log(maxf(desired_distance,.01)),blend))
-	camera_yaw = lerp_angle(camera_yaw, yaw, blend)
-	camera_pitch = lerpf(camera_pitch,clampf(pitch,PITCH_MIN,PITCH_MAX),blend)
-	camera.transform=_camera_pose(focus,distance,camera_yaw,camera_pitch)
+	# State cannot be rotated by input, landmark shortcuts or old callers.
+	yaw=VILLAGE_YAW
+	pitch=VILLAGE_PITCH
+	camera_yaw=VILLAGE_YAW
+	camera_pitch=VILLAGE_PITCH
+	camera.transform=_camera_pose(focus,distance,VILLAGE_YAW,VILLAGE_PITCH)
 
-func _camera_pose(at: Vector3, zoom: float, heading: float, elevation: float) -> Transform3D:
-	var dir:=Vector3(sin(heading)*cos(elevation),sin(elevation),cos(heading)*cos(elevation))
+func _camera_pose(at: Vector3, zoom: float, _heading: float, _elevation: float) -> Transform3D:
+	var dir:=Vector3(sin(VILLAGE_YAW)*cos(VILLAGE_PITCH),sin(VILLAGE_PITCH),cos(VILLAGE_YAW)*cos(VILLAGE_PITCH))
 	var target:=at+Vector3(0,0.65,0)
-	var camera_position:=target+dir*zoom
-	camera_position.y=maxf(camera_position.y,EYE_HEIGHT_MIN)
+	var camera_position:=target+dir*maxf(zoom,ZOOM_MIN)
+	# Move strictly along this viewing ray when the camera would end inside
+	# a palace storey. Never change the basis even to avoid a solid volume.
 	for landmark in landmarks:
 		if landmark.kind!="palace":
 			continue
 		var palace:Node3D=landmark.node
 		if not is_instance_valid(palace) or not palace.is_visible_in_tree():
 			continue
-		var local_target:=palace.to_local(target)
-		var local:=palace.to_local(camera_position)
 		var boxes:Array=landmark.get("collision_bounds",[])
-		local=_resolve_palace_camera(local_target,local,boxes,palace.to_local(Vector3(0,EYE_HEIGHT_MIN,0)).y)
-		camera_position=palace.to_global(local)
-	camera_position.y=maxf(camera_position.y,EYE_HEIGHT_MIN)
-	if camera_position.distance_squared_to(target)<.04:
-		camera_position=target+Vector3(0,EYE_HEIGHT_MIN,.6)
-	var aim:=target-camera_position
-	var up:=Vector3.FORWARD if absf(aim.normalized().dot(Vector3.UP))>.9999 else Vector3.UP
-	return Transform3D(Basis.looking_at(aim,up),camera_position)
+		var safe_zoom:=maxf(zoom,ZOOM_MIN)
+		for attempt in 100:
+			if not _inside_palace_mass(palace.to_local(camera_position),boxes):break
+			safe_zoom+=.5
+			camera_position=target+dir*safe_zoom
+	return Transform3D(Basis.looking_at(-dir,Vector3.UP),camera_position)
 
 func _inside_palace_mass(point:Vector3,boxes:Array)->bool:
 	for box:AABB in boxes:
 		if box.grow(.22).has_point(point):return true
 	return false
 
-func _resolve_palace_camera(aim:Vector3,desired:Vector3,boxes:Array,eye_floor:float)->Vector3:
-	# Resolve against the UNION of the solid storeys, not by pushing
-	# sequentially through intersecting boxes. A floor-clamped ray hit
-	# otherwise moves straight back into the next solid storey.
-	desired.y=maxf(eye_floor,desired.y)
-	if not _inside_palace_mass(desired,boxes):return desired
-	var ray:=desired-aim
-	if ray.length_squared()>.001 and not _inside_palace_mass(aim,boxes):
-		var distance_to_hit:=INF
-		var before_hit:=desired
-		for box:AABB in boxes:
-			var hit:Variant=box.intersects_ray(aim,ray.normalized())
-			if hit is Vector3:
-				var d:float=aim.distance_squared_to(hit)
-				if d<distance_to_hit and d<ray.length_squared():
-					distance_to_hit=d
-					before_hit=hit-ray.normalized()*.45
-		before_hit.y=maxf(eye_floor,before_hit.y)
-		if distance_to_hit<INF and before_hit.distance_squared_to(aim)>.04 and not _inside_palace_mass(before_hit,boxes):
-			return before_hit
-	# The aim can be underneath/inside the keep. Pick the nearest exit
-	# face which is clear of ALL solid volumes after applying eye height.
-	var merged:AABB=boxes[0]
-	for box:AABB in boxes:merged=merged.merge(box)
-	var candidates:Array[Vector3]=[]
-	var bounds:Array=boxes.duplicate()
-	bounds.append(merged)
-	for box:AABB in bounds:
-		candidates.append_array([
-			Vector3(box.position.x-.45,desired.y,desired.z),
-			Vector3(box.end.x+.45,desired.y,desired.z),
-			Vector3(desired.x,desired.y,box.position.z-.45),
-			Vector3(desired.x,desired.y,box.end.z+.45),
-			Vector3(desired.x,box.end.y+.45,desired.z),
-			Vector3(desired.x,maxf(eye_floor,box.position.y-.45),desired.z)])
-	var best:=Vector3(desired.x,merged.end.y+.45,desired.z)
-	var best_distance:=INF
-	for c:Vector3 in candidates:
-		if c.distance_squared_to(aim)<=.04 or _inside_palace_mass(c,boxes):continue
-		var length:=desired.distance_squared_to(c)
-		if length<best_distance:
-			best_distance=length
-			best=c
-	return best
-
 func _desired_pose() -> Transform3D:
-	return _camera_pose(desired_focus,desired_distance,yaw,pitch)
+	return _camera_pose(desired_focus,desired_distance,VILLAGE_YAW,VILLAGE_PITCH)
 
 func _ground_at(screen: Vector2,pose: Transform3D) -> Vector3:
 	# The real camera uses KEEP_WIDTH. Match its perspective so the terrain
@@ -814,8 +767,8 @@ func _begin_pan()->void:
 	# residual interpolation cannot cause a tap or new swipe to drift.
 	desired_focus=focus
 	desired_distance=distance
-	yaw=camera_yaw
-	pitch=camera_pitch
+	yaw=VILLAGE_YAW
+	pitch=VILLAGE_PITCH
 	pan_sample_usec=Time.get_ticks_usec()
 
 func _drag_pan(relative:Vector2,screen:Vector2)->void:
@@ -857,11 +810,6 @@ func _update_pan_glide(delta:float)->void:
 	if pan_velocity.length_squared()<.025:
 		_stop_camera_motion()
 
-func _orbit(relative: Vector2) -> void:
-	var view:=get_viewport().get_visible_rect().size
-	yaw=wrapf(yaw-relative.x/maxf(1.0,view.x)*TAU,-PI,PI)
-	pitch=clampf(pitch-relative.y/maxf(1.0,view.y)*2.4,PITCH_MIN,PITCH_MAX)
-
 func _reset_gesture() -> void:
 	gesture_active=false
 	pinch=0
@@ -871,7 +819,6 @@ func _reset_gesture() -> void:
 		var b:Vector2=points[1]
 		var axis:=b-a
 		pinch=axis.length()
-		gesture_angle=axis.angle()
 		gesture_center=(a+b)*.5
 		gesture_active=pinch>12
 
@@ -893,24 +840,15 @@ func _update_gesture() -> void:
 	if span<12:
 		_reset_gesture()
 		return
-	var rotation:=angle_difference(gesture_angle,axis.angle())
 	var ratio:=pinch/span
 	var shift:=center-gesture_center
-	var parallel:=absf(log(ratio))<.055 and absf(rotation)<.10
-	var tilt:=parallel and absf(shift.y)>maxf(.10,absf(shift.x)*1.35)
+	# The two-finger midpoint translates the map; only separation controls
+	# scale. A twist alone never changes the camera or building orientation.
 	var anchor:=_ground_at(gesture_center,_desired_pose())
-	if tilt:
-		# Parallel vertical two-finger drag elevates/lowers the camera around
-		# the ground beneath the pinch, without an orbit/pan mode switch.
-		pitch=clampf(pitch-shift.y/maxf(get_viewport().get_visible_rect().size.y,1.0)*3.4,PITCH_MIN,PITCH_MAX)
-		_anchor_shift(anchor,gesture_center)
-	else:
-		_zoom(clampf(ratio,.48,2.10))
-		yaw=wrapf(yaw-rotation,-PI,PI)
-		if not _anchor_shift(anchor,center):
-			_pan(shift)
+	_zoom(clampf(ratio,.48,2.10))
+	if not _anchor_shift(anchor,center):
+		_pan(shift)
 	pinch=span
-	gesture_angle=axis.angle()
 	gesture_center=center
 
 func _model_local_bounds(model: Node3D) -> AABB:
@@ -1004,13 +942,10 @@ func _focus_landmark() -> void:
 	desired_focus.y=0
 	if selected_landmark.kind=="palace":
 		desired_distance=45.0
-		pitch=.72
 	elif selected_landmark.kind=="resident":
 		desired_distance=13.0
-		pitch=.60
 	else:
 		desired_distance=6.5
-		pitch=.33
 	_clamp_focus()
 	panel.hide()
 
@@ -1106,8 +1041,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_stop_camera_motion()
 			_zoom(1.18,event.position)
 		elif event.button_index==MOUSE_BUTTON_RIGHT:
+			# No rotation, including desktop testing.
 			_stop_camera_motion()
-			mouse_orbit=event.pressed
+			mouse_orbit=false
 		elif event.button_index==MOUSE_BUTTON_LEFT:
 			if event.pressed:
 				_begin_pan()
@@ -1122,9 +1058,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					_end_pan(drag_moved)
 				mouse_down=false
 	elif event is InputEventMouseMotion and event.device!=InputEvent.DEVICE_ID_EMULATION and fingers.is_empty():
-		if mouse_orbit:
-			_orbit(event.relative)
-		elif mouse_down:
+		if mouse_down:
 			if event.position.distance_to(drag_start)>10:
 				drag_moved=true
 			if drag_moved:
@@ -1148,19 +1082,16 @@ func _localized_button(ar: String,en: String,action: Callable) -> Button:
 
 func _focus_top() -> void:
 	_stop_camera_motion()
-	pitch=1.55
 	desired_distance=280.0
 	desired_focus=Vector3.ZERO
 
 func _focus_market() -> void:
 	_stop_camera_motion()
-	pitch=.36
 	desired_distance=12
 	desired_focus=Vector3(0,0,32)
 
 func _focus_palace() -> void:
 	_stop_camera_motion()
-	pitch=.72
 	desired_distance=45
 	desired_focus=Vector3.ZERO
 
@@ -1269,7 +1200,7 @@ func _request_upgrade() -> void:
 	_update_info()
 
 func _update_info() -> void:
-	gesture_hint.text=_t("اسحب • بإصبعين: تقريب، دوران، إمالة","Drag • Pinch, twist or tilt with two fingers")
+	gesture_hint.text=_t("اسحب للتحريك • قرّب وبعّد بإصبعين","Drag to pan • Pinch to zoom")
 	for entry in translated_buttons:
 		entry.button.text = _t(entry.ar,entry.en)
 	title_label.text=_t("سادة الوادي | 100 أرض • 20 منزلًا للسكان","Lords of the Valley | 100 plots • 20 system homes")

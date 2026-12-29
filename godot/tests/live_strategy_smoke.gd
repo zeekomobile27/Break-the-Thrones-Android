@@ -46,6 +46,7 @@ func _run() -> void:
 	assert(scene.camera.current and not scene.private_view)
 	assert(scene.focus.distance_to(scene.lots[44].position)<.01)
 	assert(scene.camera.position.distance_to(scene.focus)<25.0)
+	assert(scene.yaw==scene.VILLAGE_YAW and scene.pitch==scene.VILLAGE_PITCH)
 	var center:Vector2=root.get_visible_rect().get_center()
 	var before:Vector3=scene.desired_focus
 	var first:=InputEventScreenTouch.new()
@@ -64,8 +65,8 @@ func _run() -> void:
 	first.pressed=false
 	root.push_input(first,true)
 	assert(scene.fingers.is_empty())
-	# A new two-finger gesture must change the outdoor zoom, unlike the
-	# restricted private view. Use production input events, not direct calls.
+	# A new two-finger gesture must change the outdoor zoom while retaining the
+	# approved fixed angle. Use production input events, not direct calls.
 	scene._stop_camera_motion()
 	scene._sync_camera(1.0)
 	var zoom:float=scene.desired_distance

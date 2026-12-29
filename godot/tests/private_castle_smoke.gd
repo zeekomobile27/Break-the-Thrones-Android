@@ -31,6 +31,41 @@ func _tap_region(scene:Node3D,key:String)->void:
 	scene.private_court._tap(pt)
 	assert(scene.private_selection==key and scene.private_court.modal.visible)
 
+func _verify_life(estate:Node3D)->void:
+	var roles:Dictionary={}
+	for r in estate.court_residents:roles[r.role]=r
+	assert(roles.size()==4 and roles.has("walk") and roles.has("farm") and roles.has("orchard") and roles.has("sort"))
+	var farmer:Dictionary=roles.farm
+	assert(farmer.work_enabled)
+	var sk:Skeleton3D=farmer.skeleton
+	farmer.clock=.20
+	estate._work_pose(farmer)
+	var wrist:=sk.find_bone("wrist.R")
+	var high:=sk.get_bone_global_pose(wrist).origin
+	farmer.clock=2.3
+	estate._work_pose(farmer)
+	var low:=sk.get_bone_global_pose(wrist).origin
+	# Real articulated hands reach down into the adjacent crop row and
+	# the actual skeletal feet retain their idle ground anchor.
+	assert(high.y-low.y>.26 and low.y<.48)
+	for side in ["L","R"]:
+		assert(sk.get_bone_global_pose(sk.find_bone("foot."+side)).origin.distance_to(farmer.feet[side].origin)<.025)
+	var walker:Dictionary=roles.walk
+	var begin:Vector3=walker.node.position
+	var moved:=false
+	for i in 60:
+		estate._process(.25)
+		var p:Vector3=walker.node.position
+		if p.distance_to(begin)>.5:moved=true
+		var flat:=Vector2(p.x,p.z)
+		assert(flat.distance_to(Vector2(0,7.3))>2.25)
+		assert(flat.distance_to(Vector2(4.15,1.2))>1.2)
+		assert(absf(p.x-2.75)<.02 and p.z>=3.99 and p.z<=10.91)
+		for role in ["farm","orchard","sort"]:
+			assert(p.distance_to(roles[role].node.position)>1.0)
+	assert(moved)
+	print("PASS private estate worker planting with anchored skeletal feet, actual hand reach and collision-clear pedestrian route")
+
 func _run()->void:
 	var scene:Node3D=load("res://scenes/strategy/live_village.tscn").instantiate()
 	root.add_child(scene)
@@ -47,7 +82,9 @@ func _run()->void:
 	assert(scene.lots[44].residence.get_child_count()>0 and scene.home_bounds_by_tier.has(0))
 	assert(fixed.estate.visible and fixed.estate_camera.current and fixed.estate_camera.projection==Camera3D.PROJECTION_ORTHOGONAL)
 	assert(fixed.estate.find_children("*","MeshInstance3D",true,false).size()>50)
-	assert(fixed.estate.court_residents.size()>=3)
+	assert(fixed.estate.court_residents.size()==4)
+	for r in fixed.estate.court_residents:
+		if r.role=="farm":assert(not r.work_enabled)
 	var fixed_basis:Basis=fixed.estate_camera.global_basis
 	var start_position:Vector3=fixed.estate_camera.global_position
 	assert(fixed.buttons.size()==14 and fixed.atlas.size()>=18)
@@ -70,16 +107,24 @@ func _run()->void:
 	_drag(0,center+Vector2(30,35),Vector2(30,35))
 	_touch(0,center+Vector2(30,35),false)
 	assert(fixed.pan.x>after_pan.x and fixed.pan.y>after_pan.y)
-	# Multi-touch has no rotate, tilt or accidental action; scene panning only.
-	var prior:Vector2=fixed.pan
-	_touch(0,center,true)
-	_touch(1,center+Vector2(55,0),true)
-	_drag(0,center+Vector2(-20,40),Vector2(-20,40))
-	_drag(1,center+Vector2(90,-40),Vector2(35,-40))
-	_touch(1,center+Vector2(90,-40),false)
-	_touch(0,center+Vector2(-20,40),false)
-	assert(fixed.pan==prior and scene.yaw==before_heading and scene.pitch==before_pitch)
-	assert(scene.private_selection=="")
+	# Symmetric two-finger pinch changes zoom, never yaw/tilt or selection.
+	var zoom_before:float=fixed.estate_camera.size
+	var anchor_before:Vector3=fixed._ground_at(center)
+	_touch(0,center+Vector2(-50,0),true)
+	_touch(1,center+Vector2(50,0),true)
+	_drag(0,center+Vector2(-90,0),Vector2(-40,0))
+	_drag(1,center+Vector2(90,0),Vector2(40,0))
+	_touch(1,center+Vector2(90,0),false)
+	_touch(0,center+Vector2(-90,0),false)
+	assert(fixed.estate_camera.size<zoom_before and fixed_basis.is_equal_approx(fixed.estate_camera.global_basis))
+	assert(fixed._ground_at(center).distance_to(anchor_before)<.05)
+	assert(scene.yaw==before_heading and scene.pitch==before_pitch and scene.private_selection=="")
+	assert(fixed.buttons.village.position==button_pos)
+	fixed._zoom_at(.01,center)
+	assert(is_equal_approx(fixed.estate_camera.size,fixed.ZOOM_MIN))
+	fixed._zoom_at(100.0,center)
+	assert(is_equal_approx(fixed.estate_camera.size,fixed.ZOOM_MAX))
+	fixed.estate_camera.size=zoom_before
 	for button in scene.find_children("*","Button",true,false):
 		assert(button.text not in ["↶","↷","+","−","↑","↓","العليا","Top","تحريك ✓","Pan ✓","دوران ✓","Orbit ✓"])
 	_tap_region(scene,"keep")
@@ -114,6 +159,7 @@ func _run()->void:
 	assert(scene.home_bounds_by_tier[5].size.x>first_width)
 	assert(fixed.loaded_farm==3 and fixed.loaded_expanded)
 	assert(fixed.estate.loaded_tier==5 and fixed.estate.crop_root.get_child_count()>0)
+	_verify_life(fixed.estate)
 	assert(fixed.estate.keep_root.get_child(0).scene_file_path.ends_with("referenceprivatekeep5.glb"))
 	assert(fixed.estate.keep_root.get_child(0).scene_file_path==scene.lots[44].residence.get_child(1).scene_file_path)
 	var outer_bounds:AABB=scene.home_bounds_by_tier[5]
@@ -137,5 +183,5 @@ func _run()->void:
 	assert(not scene.private_view and scene.session==carried)
 	scene._signed_out()
 	assert(not scene.world_ready and not scene.private_view and not fixed.is_visible_in_tree())
-	print("PASS fixed-perspective authenticated 3D castle, drag on both axes, no rotate, fixed illustrated HUD, authoritative receipts and same-session return to 3D village")
+	print("PASS fixed-perspective authenticated 3D castle, drag on both axes, anchored pinch zoom, no rotate, fixed illustrated HUD, authoritative receipts and same-session return to 3D village")
 	quit()

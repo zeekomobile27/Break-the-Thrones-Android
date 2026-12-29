@@ -192,13 +192,10 @@ def court():
     paving(a,7.8,8.3,6.5,9.0)
     # Resource landmarks; no working mine or orchard economy in this visual batch.
     mine(a,8.15,-8.7)
-    a.shade(8.4,-3.9,3.65,2.8,canopy=True)
     for x in (-10.5,-5.3):
         for z in (-10.6,-5.9):
             a.box(GROUND,(x,.09,z),(3.65,.14,3.60),(.66,.55,.38,1))
     # Shaded storage for farm produce and irrigation tools only.
-    a.shade(-8.5,-2.4,4.75,2.4,canopy=True)
-    a.shade(8.4,8.45,4.5,2.8,canopy=True)
     # Farm earth beds bounded by low stone edges, no fake crops/resources.
     for z in (3.2,7.2,11.2):
         a.box(GROUND,(-8.05,.10,z),(6.0,.16,2.92),(.61,.52,.39,1))

@@ -257,8 +257,8 @@ def valley():
     """A continuous three-dimensional mountain basin with varied folded strata.
 
     The surveyed village rectangle remains exactly level. The foreground
-    alluvial apron transitions into irregular foothills, a serrated inner
-    range, and a taller broken range behind it. A non-uniform indexed grid
+    alluvial apron transitions into irregular rounded foothills, a connected
+    inner range, and a taller broad range behind it. A non-uniform indexed grid
     concentrates triangles on the relief rather than the flat town or horizon.
     """
     # Long, coarse cells on the entirely flat floor; relief sampled every
@@ -270,49 +270,70 @@ def valley():
     coord=[-v for v in pos[:0:-1]]+pos
     n=len(coord)
 
+    # Local mountain groups, not repeating radial sine ridges. Broad
+    # neighbouring massifs overlap to make elongated crests, lower saddles
+    # and open passages. Their orientations and proportions vary individually.
+    rng=random.Random(726914)
+    masses=[]
+    for count,radius,height_lo,height_hi,w_lo,w_hi in [
+        (11,163.,32.,55.,26.,45.),
+        (13,246.,46.,74.,33.,54.),
+        (8,306.,30.,53.,27.,45.),
+    ]:
+        phase=rng.uniform(0,math.tau)
+        for j in range(count):
+            a=phase+math.tau*j/count+rng.uniform(-.18,.18)
+            r=radius+rng.uniform(-19.,17.)
+            # A mass is stretched along its own folded geological direction.
+            heading=a+math.pi/2+rng.uniform(-.65,.65)
+            masses.append((r*math.cos(a),r*math.sin(a),math.cos(heading),math.sin(heading),
+                rng.uniform(w_lo,w_hi),rng.uniform(17.,31.),rng.uniform(height_lo,height_hi)))
+
     def height(x,z):
-        # Keep public roads, 100 player parcels and 20 NPC sites level.
+        # The surveyed town, plots, roads and fountains never change level.
         d=max(abs(x)-95.,abs(z)-93.,0.)
         if d<=0.:return -.035
-        # Stepped piedmont inclines gradually to the base of the first range.
-        r=math.hypot(x,z); a=math.atan2(z,x)
-        foot=fade(min(d/32.,1.))
-        # Broad ridge lines meander irregularly, with alternating open passes;
-        # the separate rear belt appears through those passes at lower angles.
-        wx=x+12*fbm(x*.024,z*.028,201,n=3)
-        wz=z+13*fbm(z*.026,x*.028,827,n=3)
-        q=math.hypot(wx,wz)
-        ridge1=157.+13*math.sin(a*3.0+.45)+9*math.sin(a*5.0-1.62)+5.0*math.sin(a*11.0+.63)
-        ridge2=224.+20*math.sin(a*4.0-1.08)+11*math.cos(a*7.0+.4)
-        ridge3=287.+15*math.cos(a*3.0+.52)+7*math.sin(a*13.0)
-        # Anisotropic erosion: slope gullies branch from the sharp ridges.
-        # Rotate sampling with the regional fold direction, NOT the camera.
-        along=(wx*.83+wz*.55); across=(-wx*.55+wz*.83)
-        f0=fbm(along*.028,across*.049,614,n=4)
-        f1=fbm(along*.104,across*.053,481,n=4)
-        folded=(1.-min(1.,abs(f1)*2.20))**1.9
-        incision=fbm(along*.182,across*.084,431,n=3)
-        drainage=(1.-min(1.,abs(incision)*2.8))**2
-        band1=math.exp(-((q-ridge1)/26.)**2)
-        band2=math.exp(-((q-ridge2)/37.)**2)
-        band3=math.exp(-((q-ridge3)/42.)**2)
-        # Sharp crests and fractured rock faces come from independent,
-        # warped ridge fields instead of repeated cones or spherical humps.
-        block1=.69+.21*math.sin(a*3.0-1.1)+.13*math.sin(a*8.0+2.2)
-        block2=.84+.18*math.cos(a*4.0+.3)+.14*math.sin(a*9.0)
-        inner=(38.+26.*f0+27.*folded)*max(.28,block1)*band1
-        outer=(48.+28.*f0+39.*folded)*max(.38,block2)*band2
-        remote=(32.+20.*f0+22.*folded)*band3
-        h=max(inner,outer,remote)+min(inner,outer)*.14+min(outer,remote)*.12
-        # Tributary ravines broaden on the lower slopes; fractured erosion
-        # is stronger on high ground and disappears at the valley floor.
-        active=max(band1,band2,band3)
-        gouge=(4.5+5.0*max(0.,f0))*drainage*active
-        detail=5.0*fbm(wx*.22,wz*.22,141,n=3)*active
-        slope=foot*(max(0.,h-gouge+detail))
-        return -.035+slope
+        # Eroded alluvial fans blend gradually into the outer hills.
+        foot=fade(min(d/34.,1.))
+        wx=x+9*fbm(x*.020,z*.021,331,n=3)
+        wz=z+9*fbm(z*.025,x*.020,827,n=3)
+        weights=[]
+        for cx,cz,dx,dz,major,minor,top in masses:
+            vx=wx-cx;vz=wz-cz
+            u=(vx*dx+vz*dz)/major
+            v=(-vx*dz+vz*dx)/minor
+            q=u*u+v*v
+            if q<8.5:
+                # Continuous raised landforms with gentler lower skirt.
+                weights.append(top*math.exp(-q*.72))
+        largest=max(weights,default=0.)
+        joined=largest+min(16.,max(0.,sum(weights)-largest)*.16)
+        # Broad asymmetrical shoulders and shallow natural drainage.
+        # Low-amplitude smooth noise, no sharp folded abs() creases or
+        # excessive micro-elevation on a mountain-scale surface.
+        shape=fbm(wx*.034,wz*.034,614,n=3)
+        detail=fbm(wx*.087,wz*.071,141,n=2)
+        wash=fbm(wx*.026+wz*.009,wz*.044,915,n=3)
+        relief=(8.5*shape+2.8*detail-3.5*max(0.,wash))*min(1.,joined/24.)
+        return -.035+foot*max(0.,joined+relief)
 
     heights=[height(x,z) for z in coord for x in coord]
+    # Weathering: four diffusion passes round sharp crests while preserving
+    # connected large-scale erosion valleys. Weighted slopes are continuous
+    # across the adaptive grid; the flat town is an immutable boundary.
+    for _ in range(4):
+        softened=heights[:]
+        for j in range(1,n-1):
+            z=coord[j]
+            for i in range(1,n-1):
+                x=coord[i]
+                if abs(x)<=95. and abs(z)<=93.:continue
+                k=j*n+i
+                h=heights[k]
+                mean=.25*(heights[k-1]+heights[k+1]+heights[k-n]+heights[k+n])
+                softness=.21*fade(min(max(abs(x)-95.,abs(z)-93.,0.)/12.,1.))
+                softened[k]=max(-.035,h+(mean-h)*softness)
+        heights=softened
     v=[];colors=[]
     for j,z in enumerate(coord):
         ja=max(0,j-1);jb=min(n-1,j+1)
@@ -334,7 +355,7 @@ def valley():
             elif (abs(x)>95 or abs(z)>93) and max(heights[t] for t in (a,b,c,d))<1.6:k=GRASS
             else:k=GROUND
             groups[k].extend((a,c,b,b,c,d))
-    assert max(heights)>60 and min(heights)>=-.035
+    assert 50.<max(heights)<95. and min(heights)>=-.035
     assert len(v)<48000, "Terrain vertex budget"
     out=[]
     for k,ind in groups.items():

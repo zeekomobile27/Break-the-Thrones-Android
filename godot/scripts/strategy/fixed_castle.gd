@@ -14,7 +14,12 @@ const PINS={"keep":Vector3(0,1,-7),"farm":Vector3(-8,0.5,7),"orchard":Vector3(-8
 var estate:Node3D
 var estate_camera:Camera3D
 var target:=Vector2.ZERO
-const PAN_LIMIT:=Vector2(8,10)
+const PAN_LIMIT:=Vector2(10,12)
+const ZOOM_MIN:=13.0
+const ZOOM_MAX:=38.0
+var touch_points:Dictionary={}
+var pinch_secondary:=-1
+var pins_rendered:Array[Rect2]=[]
 const ICON_KEYS=["gold","wood","stone","marble","settings","keep","farm","orchard","mine","gate","heroes","tasks","village","market","bag","refresh","palace","mail"]
 const ILLUSTRATED={
 	"gold":preload("res://assets/castle/icons/gold.png"),
@@ -85,7 +90,7 @@ func setup(host:Node3D)->void:
 	estate_camera=Camera3D.new()
 	estate_camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	estate_camera.keep_aspect=Camera3D.KEEP_WIDTH
-	estate_camera.size=23.5
+	estate_camera.size=27.5
 	estate_camera.near=.1
 	estate_camera.far=650
 	village.add_child(estate_camera)
@@ -251,6 +256,8 @@ func reset_input()->void:
 	mouse_grab=false
 	dragged=false
 	ignored_touches.clear()
+	touch_points.clear()
+	pinch_secondary=-1
 	multi_touch=false
 
 func enter_view()->void:
@@ -288,14 +295,50 @@ func _point(p:Vector3)->Vector2:
 
 func _panning(delta:Vector2)->void:
 	pan+=delta
-	var displacement:=delta*estate_camera.size/maxf(size.x,1)
-	var right:=estate_camera.global_basis.x
-	var forward:=estate_camera.global_basis.y
-	var shift:=right*displacement.x-forward*displacement.y
-	target-=Vector2(shift.x,shift.z)
+	var to:=play_rect.get_center()
+	var before:=_ground_at(to-delta)
+	var after:=_ground_at(to)
+	var shift:=before-after
+	target+=Vector2(shift.x,shift.z)
 	target=target.clamp(-PAN_LIMIT,PAN_LIMIT)
 	_sync_estate_camera()
 	queue_redraw()
+
+func _ground_at(screen:Vector2)->Vector3:
+	var origin:=estate_camera.project_ray_origin(screen)
+	var direction:=estate_camera.project_ray_normal(screen)
+	if absf(direction.y)<.001:return origin
+	return origin+direction*(-origin.y/direction.y)
+
+func _zoom_at(factor:float,anchor:Vector2)->void:
+	if not is_finite(factor) or factor<=0.0:return
+	var before:=_ground_at(anchor)
+	estate_camera.size=clampf(estate_camera.size*factor,ZOOM_MIN,ZOOM_MAX)
+	var after:=_ground_at(anchor)
+	var shift:=before-after
+	target=(target+Vector2(shift.x,shift.z)).clamp(-PAN_LIMIT,PAN_LIMIT)
+	_sync_estate_camera()
+	queue_redraw()
+
+func _pinch_drag(index:int,point:Vector2)->void:
+	if not touch_points.has(dragging_index) or not touch_points.has(pinch_secondary):return
+	var old_a:Vector2=touch_points[dragging_index]
+	var old_b:Vector2=touch_points[pinch_secondary]
+	var old_mid:Vector2=(old_a+old_b)*.5
+	var old_dist:=old_a.distance_to(old_b)
+	touch_points[index]=point
+	var a:Vector2=touch_points[dragging_index]
+	var b:Vector2=touch_points[pinch_secondary]
+	var mid:Vector2=(a+b)*.5
+	var dist:=a.distance_to(b)
+	if old_dist>12*unit and dist>12*unit:
+		var anchor:=_ground_at(old_mid)
+		estate_camera.size=clampf(estate_camera.size*old_dist/dist,ZOOM_MIN,ZOOM_MAX)
+		var after:=_ground_at(mid)
+		var shift:=anchor-after
+		target=(target+Vector2(shift.x,shift.z)).clamp(-PAN_LIMIT,PAN_LIMIT)
+		_sync_estate_camera()
+		queue_redraw()
 
 func _tap(screen:Vector2)->void:
 	if not play_rect.has_point(screen):return
@@ -320,6 +363,7 @@ func _gui_input(event:InputEvent)->void:
 			multi_touch=true
 		else:
 			dragging_index=event.index
+			touch_points[event.index]=event.position
 			press_origin=event.position
 			previous_point=event.position
 			dragged=false
@@ -338,30 +382,53 @@ func _input(event:InputEvent)->void:
 	# Once a drag starts on the view, crossing a HUD icon cannot trigger it.
 	if event is InputEventScreenTouch:
 		if event.pressed and dragging_index!=-1 and event.index!=dragging_index:
-			ignored_touches[event.index]=true
 			multi_touch=true
+			dragged=true
+			if pinch_secondary==-1 and play_rect.has_point(event.position):
+				pinch_secondary=event.index
+				touch_points[event.index]=event.position
+			else:ignored_touches[event.index]=true
 			handled=true
 		elif not event.pressed and ignored_touches.has(event.index):
 			ignored_touches.erase(event.index)
 			handled=true
+		elif not event.pressed and event.index==pinch_secondary:
+			touch_points.erase(event.index)
+			pinch_secondary=-1
+			previous_point=touch_points.get(dragging_index,event.position)
+			handled=true
 		elif not event.pressed and event.index==dragging_index:
 			if not dragged and not multi_touch and not event.is_canceled():_tap(event.position)
-			dragging_index=-1
-			multi_touch=false
+			touch_points.erase(event.index)
+			if pinch_secondary!=-1:
+				dragging_index=pinch_secondary
+				pinch_secondary=-1
+				previous_point=touch_points.get(dragging_index,event.position)
+				dragged=true
+			else:
+				dragging_index=-1
+				multi_touch=false
 			handled=true
 	elif event is InputEventScreenDrag:
 		if ignored_touches.has(event.index):
+			handled=true
+		elif pinch_secondary!=-1 and event.index in [dragging_index,pinch_secondary]:
+			_pinch_drag(event.index,event.position)
 			handled=true
 		elif event.index==dragging_index:
 			var d:Vector2=event.position-previous_point
 			if not dragged and event.position.distance_to(press_origin)>8*unit:
 				dragged=true
 				d=event.position-press_origin
-			if dragged and not multi_touch:_panning(d)
+			if dragged:_panning(d)
 			previous_point=event.position
+			touch_points[event.index]=event.position
 			handled=true
 	elif event.device!=InputEvent.DEVICE_ID_EMULATION:
-		if event is InputEventMouseMotion and mouse_grab:
+		if event is InputEventMouseButton and event.pressed and play_rect.has_point(event.position) and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+			_zoom_at(.86 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.16,event.position)
+			handled=true
+		elif event is InputEventMouseMotion and mouse_grab:
 			var d:Vector2=event.position-previous_point
 			if not dragged and event.position.distance_to(press_origin)>8*unit:
 				dragged=true
@@ -488,7 +555,9 @@ func _process(delta:float)->void:
 	queue_redraw()
 
 func _font_line(text:String,at:Vector2,w:float,fs:int,color:Color=LIGHT)->void:
-	draw_string(FONT,at,text,HORIZONTAL_ALIGNMENT_CENTER,w,fs,color)
+	var width:=FONT.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x
+	var adjusted:=maxi(9,int(floor(float(fs)*minf(1.0,(w-4*unit)/maxf(width,1.0)))))
+	draw_string(FONT,at,text,HORIZONTAL_ALIGNMENT_CENTER,w,adjusted,color)
 
 func _icon(key:String,rect:Rect2)->void:
 	if atlas.has(key):draw_texture_rect(atlas[key],rect,false)
@@ -499,19 +568,45 @@ func _wood(rect:Rect2)->void:
 func _pin(key:String,caption:String)->void:
 	var at:=_point(PINS[key])
 	if not play_rect.grow(-7*unit).has_point(at):return
-	for button in buttons.values():
-		if Rect2(button.position,button.size).grow(28*unit).has_point(at):return
-	var fs:=int(19*unit)
-	var width:=maxf(82*unit,FONT.get_string_size(caption,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x+24*unit)
-	var rect:=Rect2(at-Vector2(width/2,15*unit),Vector2(width,30*unit))
+	var fs:=int(17*unit)
+	var width:=maxf(82*unit,FONT.get_string_size(caption,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x+18*unit)
+	var safe:=play_rect.grow(-8*unit)
+	var initial:=at-Vector2(width/2,15*unit)
+	var rect:=Rect2()
+	var found:=false
+	for offset in [Vector2.ZERO,Vector2(0,-37),Vector2(0,37),Vector2(48,0),Vector2(-48,0),Vector2(0,-72),Vector2(0,72)]:
+		var candidate:=Rect2(initial+Vector2(offset)*unit,Vector2(width,30*unit))
+		candidate.position.x=clampf(candidate.position.x,safe.position.x+2*unit,safe.end.x-candidate.size.x-2*unit)
+		candidate.position.y=clampf(candidate.position.y,safe.position.y+2*unit,safe.end.y-candidate.size.y-2*unit)
+		if not safe.encloses(candidate.grow(2*unit)):continue
+		var blocked:=false
+		for button in buttons.values():
+			if Rect2(button.position,button.size).grow(3*unit).intersects(candidate.grow(3*unit)):
+				blocked=true
+				break
+		if blocked:continue
+		for placed in pins_rendered:
+			if placed.intersects(candidate.grow(6*unit)):
+				blocked=true
+				break
+		if not blocked:
+			rect=candidate
+			found=true
+			break
+	if not found:return
+	pins_rendered.append(rect)
 	draw_rect(rect.grow(2*unit),Color(.18,.10,.035,.9))
 	draw_rect(rect,Color(.27,.15,.065,.94))
 	draw_rect(rect,GOLD,false,1.5*unit)
-	draw_colored_polygon(PackedVector2Array([at+Vector2(-5,-15)*unit,at+Vector2(0,-21)*unit,at+Vector2(5,-15)*unit]),GOLD)
+	var anchor:=Vector2(rect.get_center().x,rect.end.y)
+	if rect.get_center().distance_to(at)>19*unit:
+		draw_line(anchor,at,Color(.92,.75,.42,.88),1.5*unit,true)
+		draw_circle(at,2.4*unit,GOLD)
 	_font_line(caption,rect.position+Vector2(0,21*unit),width,fs)
 
 func _draw()->void:
 	if not layout_ready:return
+	pins_rendered.clear()
 	_pin("keep",_t("القلعة • لم تُبنَ","Castle • Unbuilt") if loaded_tier==0 else _t("القلعة • %d","Castle • %d")%loaded_tier)
 	_pin("farm",_t("المزرعة • غير مطورة","Farm • Unbuilt") if loaded_farm==0 else _t("المزرعة • %d","Farm • %d")%loaded_farm)
 	_pin("orchard",_label_for("orchard"))

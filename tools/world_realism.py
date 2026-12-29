@@ -58,7 +58,7 @@ MATERIALS={
     'LOTV_RefRoof': ('sandstone_blocks_04', 2.7, (.90,.86,.78), 0.12),
     'LOTV_RefEarth': ('dirt_aerial_03', 3.7, (1.,.93,.82), 0.05),
     'LOTV_RefGrass': ('leafy_grass', 4., (.94,.99,.87), 0.18),
-    'LOTV_RefMountain': ('cliff_side', 9.5, (.83,.85,.85), 0.19),
+    'LOTV_RefMountain': ('worn_rock_natural_01', 4.8, (.96,.96,.96), 0.42),
     'LOTV_RefCanvas': ('hessian_230', 1.0, (.98,.84,.65), 0.11),
     'LOTV_StrategyMud': ('rough_plaster_03', 3.1, (0.83,0.72,0.58), 0.28),
     'LOTV_StrategyMudPale': ('rough_plaster_03', 2.6, (0.95,0.87,0.70), 0.24),
@@ -262,7 +262,7 @@ def palm_mesh(seed, distant=False):
         trunk.box(p,(.15,.13,.17),(.83,.70,.51,1),seed+j)
     # Date-palm fronds: curved stems, lanceolate independent pinnae in graduated rows.
     # Older lower fronds droop, green new fronds rise. Fine modeled leaves rather than flat silhouettes.
-    for j in range(17 if distant else 23):
+    for j in range(22 if distant else 27):
         a=j*2.39996+rng.uniform(-.14,.14)
         direction=(math.cos(a),0.,math.sin(a));side=(-math.sin(a),0.,math.cos(a))
         L=rng.uniform(2.1,3.1)*(1-.017*max(j-11,0))
@@ -279,12 +279,12 @@ def palm_mesh(seed, distant=False):
             a0=add(p,mul(side,rad));b0=add(p,mul(side,-rad))
             if last: leaves.quad(last[0],last[1],b0,a0,(.39,.48,.19,1))
             last=(a0,b0)
-        leaf_count=16 if distant else 31
+        leaf_count=22 if distant else 34
         for k in range(leaf_count):
             t=.07+.88*k/(leaf_count-1)
             p=spine(t);tang=unit(sub(spine(min(1,t+.02)),spine(max(0,t-.02))))
             leaf_len=(.60+.24*rng.random())*(math.sin(math.pi*t)**.62+.12)*(1-.36*t)
-            w=(.044 if distant else .028)*(.7+.3*math.sin(math.pi*t))
+            w=(.061 if distant else .036)*(.7+.3*math.sin(math.pi*t))
             for s in (-1,1):
                 q=add(p,add(mul(side,s*leaf_len*.56),mul(tang,leaf_len*.35)))
                 tip=add(p,add(mul(side,s*leaf_len*.92),add(mul(tang,leaf_len*.56),(0.,-leaf_len*.20,0.))))

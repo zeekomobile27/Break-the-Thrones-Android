@@ -38,7 +38,7 @@ func _run() -> void:
 	drag.position=touch.position+drag.relative
 	root.push_input(drag,true)
 	assert(scene.desired_focus.distance_to(previous)>4)
-	assert(is_equal_approx(scene.yaw,0))
+	assert(is_equal_approx(scene.yaw,scene.VILLAGE_YAW))
 	touch.position=drag.position
 	touch.pressed=false
 	root.push_input(touch,true)
@@ -126,8 +126,8 @@ func _run() -> void:
 	assert(anchor.distance_to(anchored)<.01)
 	scene._sync_camera(1)
 	assert(scene.camera.unproject_position(anchor).distance_to(center)<.1)
-	# Twist around the same center, then move two fingers vertically in
-	# parallel to tilt. Neither gesture can accidentally select a plot.
+	# Twist around the same center then move both fingers vertically.
+	# Neither action may rotate or tilt; vertical movement pans the map.
 	var yaw_before:float=scene.yaw
 	var previous_a:=da.position
 	var previous_b:=db.position
@@ -138,8 +138,9 @@ func _run() -> void:
 	root.push_input(da,true)
 	root.push_input(db,true)
 	scene._update_gesture()
-	assert(absf(angle_difference(yaw_before,scene.yaw))>.25)
+	assert(is_equal_approx(yaw_before,scene.yaw))
 	var pitch_before:float=scene.pitch
+	var before_two_finger_pan:Vector3=scene.desired_focus
 	da.relative=Vector2(0,100)
 	da.position+=da.relative
 	db.relative=Vector2(0,100)
@@ -147,7 +148,8 @@ func _run() -> void:
 	root.push_input(da,true)
 	root.push_input(db,true)
 	scene._update_gesture()
-	assert(scene.pitch<pitch_before-.1)
+	assert(is_equal_approx(scene.pitch,pitch_before))
+	assert(scene.desired_focus.distance_to(before_two_finger_pan)>.5)
 	a.pressed=false
 	b.pressed=false
 	a.position=da.position
@@ -169,21 +171,29 @@ func _run() -> void:
 		assert(root.get_visible_rect().has_point(projected))
 		scene._pick(projected)
 		assert(scene.selected==i)
-	# Rotate through four cardinal angles and actually tap the roof of an
-	# imported fortress on both sides of the avenue, not synthetic boxes.
+	# Old arbitrary angle calls cannot change the basis. Every imported
+	# fortress and system house shares its front heading, and remains pickable.
 	for i in [0,99]:
 		scene.lots[i].tier=5
 		scene._build_plot(i)
 		var residence:Node3D=scene.lots[i].residence
 		var bounds:AABB=scene.home_bounds_by_tier[5]
 		var world_center:Vector3=residence.to_global(bounds.get_center())
+		assert(is_equal_approx(residence.rotation.y,scene.BUILDING_HEADING))
+		var fixed_basis:Basis=scene.camera.global_basis
 		for heading in [0.,PI*.5,PI,PI*1.5]:
 			_at(scene,scene.lots[i].position,22,heading,.95)
+			assert(scene.camera.global_basis.is_equal_approx(fixed_basis))
 			scene._pick(scene.camera.unproject_position(world_center))
 			assert(scene.selected==i)
 			assert(scene.selected_landmark.is_empty())
 		scene.lots[i].tier=0
 		scene._build_plot(i)
+	for home:Node3D in scene.npc_homes:
+		assert(is_equal_approx(home.rotation.y,scene.BUILDING_HEADING))
+	for landmark in scene.landmarks:
+		if landmark.kind in ["market","palace"]:
+			assert(is_equal_approx(landmark.node.rotation.y,scene.BUILDING_HEADING))
 	# System residences, market stalls, and the palace have distinct read-only
 	# landmark selection and cannot reuse the player's upgrade action.
 	for kind in ["resident","market","palace"]:
@@ -212,7 +222,7 @@ func _run() -> void:
 			break
 	assert(not palace.is_empty() and not palace.collision_bounds.is_empty())
 	_at(scene,Vector3(0,0,8),3,0,.25)
-	assert(palace.bounds.has_point(palace.node.to_local(scene.camera.position)))
+	assert(scene.camera.global_basis.is_equal_approx(scene._desired_pose().basis))
 	for mass:AABB in palace.collision_bounds:
 		assert(not mass.has_point(palace.node.to_local(scene.camera.position)))
 	_at(scene,Vector3(0,0,-4),3,0,.25)
@@ -223,5 +233,5 @@ func _run() -> void:
 	scene._pick(scene.camera.unproject_position(scene.lots[0].position))
 	assert(scene.selected==0)
 	assert(scene.selected_landmark.is_empty() and scene.upgrade_button.visible)
-	print("PASS button-free touch camera, bounded inertial glide, real anchored pinch/twist/tilt, close eye height, all map corners, 360-degree building and independent landmark selection")
+	print("PASS fixed-heading portrait camera, pan and pinch anchoring, twist/tilt rejected, consistent building orientation, full village and landmark picking")
 	quit()

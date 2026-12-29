@@ -371,15 +371,10 @@ func _show_village() -> void:
 	# parcel and the entrance of their own castle, not the ruling palace.
 	if own_seat>=0 and own_seat<lots.size():
 		desired_focus=lots[own_seat].position
-		var residence:Node3D=lots[own_seat].get("residence")
-		var heading:float=residence.rotation.y if is_instance_valid(residence) else (-PI/2 if desired_focus.x<0 else PI/2)
-		yaw=heading+.20
 		desired_distance=24.0
-		pitch=.69
 	else:
 		desired_focus=Vector3.ZERO
 		desired_distance=150.0
-		pitch=1.27
 	_clamp_focus()
 	_sync_camera(1.0)
 	_update_info()

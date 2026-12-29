@@ -32,6 +32,23 @@ func _run()->void:
 	scene._strategy_ready(_receipt(3,2,true))
 	scene._focus_own()
 	await _snap("13-private-developed.png")
+	var fixed:Control=scene.private_court
+	var basis:Basis=fixed.estate_camera.global_basis
+	var center:Vector2=fixed.play_rect.get_center()
+	fixed._zoom_at(1.48,center)
+	assert(fixed.estate_camera.global_basis.is_equal_approx(basis))
+	await _snap("20-private-overview.png")
+	fixed._zoom_at(.46,center)
+	fixed.focus_region("farm")
+	# Sample the production work cycle at a reproducible instant for review.
+	for worker in fixed.estate.court_residents:
+		if worker.role=="farm" and worker.work_enabled:
+			worker.clock=2.45
+			fixed.estate._work_pose(worker)
+	assert(fixed.estate_camera.global_basis.is_equal_approx(basis))
+	await _snap("21-private-farm-work.png")
+	fixed.estate_camera.size=23.5
+	fixed.focus_region("keep")
 	# Pan lower/right across the fixed-view real geometry; never rotate.
 	scene.private_court.focus_region("mine")
 	await _snap("14-private-reverse.png")
@@ -44,5 +61,5 @@ func _run()->void:
 	scene.desired_distance=13.0
 	scene._sync_camera(1.0)
 	await _snap("19-exterior-same-keep.png")
-	print("PASS production fixed-perspective castle portrait views, tier HUD, panning and corresponding 3D map castle")
+	print("PASS production fixed-perspective castle portrait views, tier HUD, pan/zoom, farm workers and corresponding 3D map castle")
 	quit()

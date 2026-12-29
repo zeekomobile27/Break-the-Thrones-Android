@@ -1,12 +1,10 @@
 extends Node3D
 ## Low-cost animated water in the public palace gardens, not economy or
-## gameplay state. All coordinates are in the public central corridor.
-const RIVER_X := -14.03
-const RIVER_HALF_WIDTH := 0.87
+## gameplay state. All coordinates are inside the royal palace courtyard.
 var surface_material:ShaderMaterial
 var jet_material:ShaderMaterial
 
-func build(host:Node3D)->void:
+func build(_host:Node3D)->void:
 	name="RoyalWaterGardens"
 	surface_material=_water_material()
 	# Twin raised marble-lined rills inside the palace. Both have the
@@ -20,7 +18,6 @@ func build(host:Node3D)->void:
 		_strip("PalaceRillWest" if side<0 else "PalaceRillEast",points,widths,surface_material)
 	_make_basin()
 	_make_fountain()
-	_make_river(host)
 
 func _water_material()->ShaderMaterial:
 	var s:=Shader.new()
@@ -168,47 +165,3 @@ func _make_fountain()->void:
 	spray.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(spray)
 	spray.emitting=true
-
-func _river_center(z:float)->float:
-	# A narrow valley stream fits the public avenue; away from the palace
-	# walls the stream has a visible natural meander, not a straight canal.
-	var near_wall:=1.0-smoothstep(15.0,21.0,absf(z))
-	var bend:=sin(z*.19)*.80+sin(z*.39)*.34
-	return RIVER_X + (1.0-near_wall)*(.56+clampf(bend,-.22,.80))
-
-func _river_half(z:float)->float:
-	var near_wall:=1.0-smoothstep(15.0,21.0,absf(z))
-	return RIVER_HALF_WIDTH+(1.0-near_wall)*.10*sin(z*.27)
-
-func _make_river(host:Node3D)->void:
-	var points:Array[Vector3]=[]
-	var widths:Array[float]=[]
-	for i in 107:
-		var z:float=-52.0+float(i)*.99
-		var taper:=clampf((53.0-absf(z))*.45,.10,1.0)
-		points.append(Vector3(_river_center(z),.081,z))
-		widths.append(_river_half(z)*taper)
-	_strip("FlowingPalaceRiver",points,widths,surface_material)
-	# River banks are angled stone-lined strips with continuous geometry.
-	var bank:=SurfaceTool.new()
-	bank.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in range(points.size()-1):
-		var p:=points[i]
-		var q:=points[i+1]
-		for side in [-1,1]:
-			var a:=Vector3(p.x+side*widths[i],.072,p.z)
-			var b:=Vector3(p.x+side*(widths[i]+.16),.17,p.z)
-			var c:=Vector3(q.x+side*widths[i+1],.072,q.z)
-			var d:=Vector3(q.x+side*(widths[i+1]+.16),.17,q.z)
-			for pt in [a,c,b,b,c,d] if side>0 else [a,b,c,b,d,c]:
-				bank.set_normal(Vector3.UP)
-				bank.set_uv(Vector2(pt.x*.65,pt.z*.65))
-				bank.add_vertex(pt)
-	_emit_mesh("RoyalRiverStoneBanks",bank,host.wall_material)
-	# Two real stone causeways keep the front entry and rear avenue open.
-	for z in [-18.0,18.2]:
-		var x:=_river_center(z)
-		var width:float=_river_half(z)*2.0+.58
-		host._box(self,Vector3(x,.20,z),Vector3(width,.30,1.57),host.wall_material)
-		for dz in [-.69,.69]:
-			host._box(self,Vector3(x,.39,z+dz),Vector3(width,.24,.13),host.wall_material)

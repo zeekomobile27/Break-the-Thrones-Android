@@ -85,7 +85,7 @@ class Palace(Art):
     def perimeter_wall(self,x,z,length,axis=0):
         h=3.85; thickness=.52
         size=(length,h,thickness) if axis==0 else (thickness,h,length)
-        self.box(MARBLE,(x,h*.5,z),size,CREAM)
+        self.box(STONE,(x,h*.5,z),size,(.91,.86,.79,1))
         for yy,hh,mat,depth in ((.22,.36,STONE,.78),(.48,.09,GILT,.79),(3.48,.24,STONE,.69),(3.65,.07,GILT,.72),(3.85,.27,MARBLE,.83)):
             sz=(length,hh,depth) if axis==0 else (depth,hh,length)
             self.box(mat,(x,yy,z),sz,CREAM)
@@ -101,7 +101,7 @@ class Palace(Art):
             xx=x+u if axis==0 else x;zz=z+u if axis==1 else z
             for s in (-1,1):
                 p=(xx,2.00,zz+s*.285) if axis==0 else (xx+s*.285,2.0,zz)
-                self.box(LIME,p,(1.18,2.20,.08) if axis==0 else (.08,2.20,1.18),CREAM)
+                self.box(MARBLE,p,(1.18,2.20,.08) if axis==0 else (.08,2.20,1.18),(.92,.88,.81,1))
                 self.box(GILT,(p[0],3.11,p[2]),(1.25,.066,.12) if axis==0 else (.12,.066,1.25))
 
     def battlement(self,x,z,w,d,y,mat=MARBLE):
@@ -166,7 +166,7 @@ class Palace(Art):
         # Tall square gatehouse with a walkable roof and projecting balconies.
         for x in (-4.2,4.2):
             self.box(STONE,(x,.24,13.1),(2.58,.48,2.55),CREAM)
-            self.box(MARBLE,(x,3.10,13.1),(2.42,5.76,2.28),CREAM)
+            self.box(STONE,(x,3.10,13.1),(2.42,5.76,2.28),(.98,.91,.83,1))
             self.column(x-.99,14.14,.20,5.27,.18)
             self.column(x+.99,14.14,.20,5.27,.18)
             self.lattice_window(x,14.27,2.80,.80,1.43)
@@ -240,6 +240,8 @@ class Palace(Art):
             self.box(MARBLE,(x+side*w*.35,y-.27,z-.22),(.22,.45,.68),WHITE)
 
     def palace_body(self):
+        # Natural sandstone load-bearing walls alternate with carved ivory marble
+        # columns and cornices: the gilding reads against warmer masonry.
         # The solid stepped royal residence dominates the whole compound.
         # Three habitable stories, broad horizontal terraces, square corner
         # pavilions, absolutely no central onion dome or minaret silhouette.
@@ -248,10 +250,10 @@ class Palace(Art):
         for i in range(6):
             self.box(MARBLE,(0,.08+.065*i,2.24-i*.24),(12.50,.16+.13*i,.88),CREAM)
         # Audience floor with a grand carved central timber doorway.
-        self.box(MARBLE,(0,3.70,-7.83),(12.6,5.60,5.50),WHITE)
-        self.box(MARBLE,(-4.32,3.70,-2.50),(3.96,5.60,5.15),WHITE)
-        self.box(MARBLE,(4.32,3.70,-2.50),(3.96,5.60,5.15),WHITE)
-        self.box(MARBLE,(0,5.92,-2.50),(4.68,1.16,5.15),WHITE)
+        self.box(STONE,(0,3.70,-7.83),(12.6,5.60,5.50),(.96,.91,.84,1))
+        self.box(STONE,(-4.32,3.70,-2.50),(3.96,5.60,5.15),(.99,.95,.88,1))
+        self.box(STONE,(4.32,3.70,-2.50),(3.96,5.60,5.15),(.99,.95,.88,1))
+        self.box(STONE,(0,5.92,-2.50),(4.68,1.16,5.15),(.99,.95,.88,1))
         self.archway(0,.12,.90,4.60,2.72,1.28,.32,closed=True)
         for x in (-4.52,4.52):
             self.lattice_window(x,.18,2.25,1.48,2.22)
@@ -269,11 +271,11 @@ class Palace(Art):
         # Two substantial two-level residential wings, with distinct terraces.
         for side in (-1,1):
             x=side*8.06
-            self.box(MARBLE,(x,3.42,-5.46),(3.80,5.18,11.52),CREAM)
+            self.box(STONE,(x,3.42,-5.46),(3.80,5.18,11.52),(.91,.87,.80,1))
             self.cornice(x,-5.46,3.88,11.62,6.12)
             self.lattice_window(x,.37,2.18,1.51,2.18)
             self.banner(x,.58,.9,1.02,1.80)
-            self.box(MARBLE,(x,7.37,-7.20),(3.15,2.28,5.74),WHITE)
+            self.box(STONE,(x,7.37,-7.20),(3.15,2.28,5.74),(.98,.94,.87,1))
             self.battlement(x,-7.20,3.24,5.86,8.64)
             self.lattice_window(x,-4.32,6.60,1.31,1.22)
             for zz in (-9.6,-6.8,-3.6,-1.0):
@@ -282,7 +284,7 @@ class Palace(Art):
                 self.side_window(x+side*1.60,zz,6.55,1.03,1.25,side)
         # The second story is recessed, giving a true viewing terrace over
         # the audience floor rather than tall flat walls.
-        self.box(MARBLE,(0,8.53,-5.68),(10.55,3.80,8.35),CREAM)
+        self.box(STONE,(0,8.53,-5.68),(10.55,3.80,8.35),(.91,.88,.81,1))
         self.cornice(0,-5.68,10.68,8.48,10.46)
         self.balcony(0,-.98,7.65,6.85)
         for x in (-3.62,0,3.62):
@@ -296,7 +298,7 @@ class Palace(Art):
                 self.side_window(s*5.30,zz,7.35,1.18,2.10,s)
         # Third story royal rooms and roof walk, flanked by squat square
         # tower stairwells. Crown the secular citadel with crenellations.
-        self.box(MARBLE,(0,12.84,-5.96),(7.35,4.34,6.95),WHITE)
+        self.box(STONE,(0,12.84,-5.96),(7.35,4.34,6.95),(.98,.95,.88,1))
         self.battlement(0,-5.96,7.52,7.13,15.10)
         self.balcony(0,-2.08,5.63,10.88)
         for x in (-2.37,0,2.37):
@@ -304,7 +306,7 @@ class Palace(Art):
             self.lattice_window(x,-9.47,11.60,1.21,2.26,-1)
         for side in (-1,1):
             self.box(STONE,(side*4.50,10.96,-8.30),(2.18,.54,2.38),CREAM)
-            self.box(MARBLE,(side*4.50,13.35,-8.30),(2.02,4.25,2.17),WHITE)
+            self.box(STONE,(side*4.50,13.35,-8.30),(2.02,4.25,2.17),(.98,.94,.87,1))
             self.battlement(side*4.50,-8.30,2.16,2.33,15.65)
             self.lattice_window(side*4.50,-7.19,12.17,.74,1.54)
             self.side_window(side*5.53,-8.30,12.17,.74,1.54,side)
@@ -390,7 +392,7 @@ class Palace(Art):
         # Round fortified bastions with monumental stone buttresses,
         # open parapet and gilded succession of mouldings. No domes.
         self.lathe(STONE,x,z,.02,[(0,1.45),(.33,1.45),(.52,1.26),(5.5,1.22),(5.74,1.38),(6.0,1.40)],(.91,.80,.63,1),32)
-        self.lathe(MARBLE,x,z,.05,[(0,1.23),(.38,1.23),(.55,1.18),(5.4,1.14),(5.60,1.32),(5.77,1.37),(5.95,1.37),(6.25,1.35),(6.36,1.42)],CREAM,32)
+        self.lathe(STONE,x,z,.05,[(0,1.23),(.38,1.23),(.55,1.18),(5.4,1.14),(5.60,1.32),(5.77,1.37),(5.95,1.37),(6.25,1.35),(6.36,1.42)],(.98,.94,.86,1),32)
         for yy in (.42,2.45,4.78,5.73,6.28):
             r=1.26 if yy<5.5 else 1.43
             self.lathe(GILT,x,z,yy,[(0,r-.045),(0,r),(.075,r),(.075,r-.045)],WHITE,32)

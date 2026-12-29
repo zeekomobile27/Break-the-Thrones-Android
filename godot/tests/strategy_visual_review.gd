@@ -32,16 +32,12 @@ func _run() -> void:
 	village.desired_focus = village.focus
 	village.distance = 42
 	village.desired_distance = 42
-	village.pitch = 0.84
-	village.yaw = 0.38
 	village._sync_camera(1.0)
 	await _snap("01-district.png")
 	village.focus = Vector3(0,0,32)
 	village.desired_focus = village.focus
 	village.distance = 13
 	village.desired_distance = 13
-	village.pitch = 0.42
-	village.yaw = 0.12
 	village._sync_camera(1.0)
 	await _snap("02-market.png")
 	village.lots[44].tier=1
@@ -51,8 +47,6 @@ func _run() -> void:
 	village.desired_focus = village.focus
 	village.distance = 14.0
 	village.desired_distance = 14.0
-	village.pitch = 0.70
-	village.yaw = 1.22
 	village._sync_camera(1.0)
 	await _snap("03-house-before.png")
 	village.lots[44].tier = 3
@@ -73,14 +67,12 @@ func _run() -> void:
 	village.selection.hide()
 	village.focus = Vector3.ZERO
 	village.desired_focus = Vector3.ZERO
-	village.distance = 188
-	village.desired_distance = 188
-	village.pitch = 1.49
-	village.yaw = 0.0
+	village.distance = 310
+	village.desired_distance = 310
 	village._sync_camera(1.0)
 	await _snap("05-entire-village.png")
-	# The new centerpiece is rendered from opposite directions at the same
-	# actual scale and with the same renderer used by the strategy scene.
+	# The new centerpiece uses the same approved fixed angle at different
+	# distances and positions, just as on the production map.
 	var royal:Dictionary={}
 	for landmark in village.landmarks:
 		if landmark.kind=="palace":
@@ -92,24 +84,20 @@ func _run() -> void:
 	village.desired_focus=palace_center
 	village.distance=44.0
 	village.desired_distance=44.0
-	village.pitch=.61
-	village.yaw=.32
 	village._sync_camera(1.0)
 	await _snap("10-royal-palace.png")
-	village.yaw=PI+.3
-	village.pitch=.73
+	village.desired_focus=palace_center+Vector3(4,0,4)
+	village.desired_distance=33.0
 	village._sync_camera(1.0)
 	await _snap("11-royal-palace-reverse.png")
 	village.focus=Vector3(-4,0,4)
 	village.desired_focus=village.focus
 	village.distance=48
 	village.desired_distance=48
-	village.pitch=.68
-	village.yaw=-.72
 	village._sync_camera(1.0)
-	await _snap("17-royal-river.png")
+	await _snap("17-royal-west-avenue.png")
 	# A real imported/constructed bird close-up for mesh/wing inspection.
-	# This diagnostic only freezes an instant; the production camera remains free.
+	# This diagnostic only freezes an instant; the production camera remains fixed-angle.
 	village.set_process(false)
 	var dove:Node3D=village.birds[0]
 	dove.flight_at(1.2)
@@ -117,5 +105,5 @@ func _run() -> void:
 	village.camera.global_position=bird_pos+Vector3(.85,.37,1.15)
 	village.camera.look_at(bird_pos,Vector3.UP)
 	await _snap("18-bird-detail.png")
-	print("PASS real portrait frames: district, market, house upgrade, full village and royal palace from opposite directions, bird geometry")
+	print("PASS real portrait frames: district, market, house upgrade, full village and royal palace at fixed angle, bird geometry")
 	quit()
