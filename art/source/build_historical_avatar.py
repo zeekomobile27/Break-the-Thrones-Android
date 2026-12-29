@@ -7,6 +7,8 @@ import bpy, math, json, random, sys
 import numpy as np
 from mathutils import Vector,Quaternion,Matrix
 from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from retarget_cmu import extract as extract_cmu, sample as cmu_sample
 args=sys.argv[sys.argv.index('--')+1:];src=Path(args[0]);out=Path(args[1]);out.mkdir(exist_ok=True,parents=True)
 textures=Path(args[2]) if len(args)>2 else None
 glb=Path(args[3]) if len(args)>3 else None
@@ -23,9 +25,20 @@ for l in (src/'base.obj').open():
         f=[tuple(int(i)-1 for i in x.split('/')[:2]) for x in l.split()[1:]]
         faces.setdefault(group,[]).append(f)
 v=np.asarray(verts,dtype=float)
-for l in (src/'adult-male.target').open():
-    t=l.split()
-    if len(t)==4 and t[0].isdigit():v[int(t[0])]+=list(map(float,t[1:]))
+def target_delta(path):
+    d=np.zeros_like(v)
+    for l in (src/path).open():
+        t=l.split()
+        if len(t)==4 and t[0].isdigit():d[int(t[0])]=list(map(float,t[1:]))
+    return d
+adult=target_delta('adult-male.target')
+v+=adult
+# A mature adult facial build (same licensed anatomical topology); blend only the
+# facial region, leaving body/limb proportions and clothing-helper positions intact.
+face_y=v[:,1]
+head_blend=np.clip((face_y-14.9)/.65,0,1)*.29
+v+=(target_delta('adult-age.target')-adult)*head_blend[:,None]
+v+=.21*target_delta('head-square.target')+.24*target_delta('chin-shape.target')+.20*target_delta('brow-lower.target')
 ground_y=min(v[i][1] for f in faces['body'] for i,_ in f)
 v=np.column_stack((v[:,0]*.1,-v[:,2]*.1,(v[:,1]-ground_y)*.1))
 sk=json.loads((src/'default.mhskel').read_text());w=json.loads((src/'default_weights.mhw').read_text())['weights']
@@ -300,14 +313,14 @@ for side,L in [(1,'L'),(-1,'R')]:
 # Cloth cap fitted down onto the real forehead and cranium (actual skull max z=1.748).
 # Base is continuous, overlapping pleats are small folds on its surface, not floating tubes.
 centerx,centery=0,-.048
-cap=ring_mesh('Folded_headwrap',[(0,centery,1.679,.088,.112),(0,centery,1.693,.093,.113),(0,centery,1.719,.094,.109),(0,centery,1.747,.088,.100),(0,centery,1.771,.069,.078),(0,centery,1.783,.030,.037),(0,centery,1.787,.001,.001)],linen_light,'head',80,7)
-for layer in range(3):
+cap=ring_mesh('Folded_headwrap',[(0,centery,1.679,.092,.114),(0,centery,1.693,.103,.120),(.003,centery,1.719,.107,.119),(.007,centery,1.747,.101,.110),(.006,centery,1.776,.084,.089),(.005,centery,1.797,.045,.052),(.003,centery,1.803,.001,.001)],linen_light,'head',80,7)
+for layer in range(5):
     points=[]
     for i in range(129):
         a=math.tau*i/128
-        rad=.092-.001*layer+.002*sin(a*3+layer)
-        points.append((rad*cos(a),centery+rad*1.20*sin(a),1.693+layer*.016+.010*sin(a+layer*.7)))
-    tube_mesh('Wrapped_linen_pleat',points,.006,linen_light,'head',10)
+        rad=.104-.0017*max(0,layer-1)+.004*sin(a*3+layer)
+        points.append((rad*cos(a),centery+rad*1.13*sin(a),1.690+layer*.020+.014*sin(a+layer*.55)))
+    tube_mesh('Wrapped_linen_pleat',points,.0068,linen_light,'head',10)
 # Natural hanging tail behind the head, individual cloth folds across width and a mild twist toward shoulders.
 tailv=[];tailf=[];tw=[];N=27;R=34
 for j in range(R):
@@ -334,6 +347,53 @@ for poly in tail.data.polygons:
     for li,val in zip(poly.loop_indices,[(a,q),(b,q),(b,d),(a,d)]):uv.data[li].uv=val
 # Beard is a carefully rasterized UV stubble mask on the actual lower jaw below,
 # not hair polygons over the nose, eyes, or mouth. The real UV material supplies brows.
+# Actual dark beard strands anchored on the anatomical jaw; not a pasted-on mask.
+# Short irregular tapering clumps and longer lower-chin fibers are lit in 3D.
+hair_vertices=[];hair_faces=[];hair_weights=[];hair_deltas=[]
+hair_rng=random.Random(4117)
+for poly in body.data.polygons:
+    ids=list(poly.vertices)
+    for tri in [(ids[0],ids[k],ids[k+1]) for k in range(1,len(ids)-1)]:
+        p0,p1,p2=[body.data.vertices[i].co.copy() for i in tri]
+        normal=(p1-p0).cross(p2-p0)
+        area=normal.length*.5
+        if area<1e-9:continue
+        normal.normalize()
+        for sample_index in range(min(50,int(area*1250000+hair_rng.random()))):
+            a=hair_rng.random();b=hair_rng.random()
+            if a+b>1:a,b=1-a,1-b
+            wts=(1-a-b,a,b);rootp=p0*wts[0]+p1*wts[1]+p2*wts[2]
+            x,y,z=rootp;ax=abs(x)
+            if ax>.096 or y>-.075 or z<1.518 or z>1.675:continue
+            up=1.556+.057*max(0,min(1,(ax-.027)/.043))
+            jaw=z<up and not (ax<.033 and z>1.553)
+            sideburn=.058<ax<.091 and 1.598<z<1.675
+            moustache=ax<.034 and 1.577<z<1.595 and y<-.143
+            if not (jaw or sideburn or moustache):continue
+            if hair_rng.random() < .14:continue
+            length=hair_rng.uniform(.006,.018) * (1.38 if jaw and z<1.555 else .67 if moustache else 1.0)
+            tangent=Vector((hair_rng.uniform(-.1,.1),-.20 if y<-.10 else .06,-1))
+            tangent-=normal*tangent.dot(normal)
+            if tangent.length<1e-6:tangent=Vector((1,0,0))
+            tangent.normalize()
+            lateral=tangent.cross(normal).normalized()
+            start=rootp+normal*.0013
+            middle=rootp+normal*(length*.38)+tangent*(length*.43)
+            end=rootp+normal*(length*.43)+tangent*(length*.83)
+            width=hair_rng.uniform(.00045,.00115)
+            offset=len(hair_vertices)
+            hair_vertices.extend([start-lateral*width,start+lateral*width,middle-lateral*width*.65,middle+lateral*width*.65,end])
+            hair_faces.extend([(offset,offset+1,offset+3,offset+2),(offset+2,offset+3,offset+4)])
+            hair_weights.extend([[('head',1)]]*5)
+            delta=[sum(((body.data.shape_keys.key_blocks[key].data[i].co-body.data.shape_keys.key_blocks['Basis'].data[i].co)*wt for i,wt in zip(tri,wts)),Vector((0,0,0))) for key in ('Face02','Face03')]
+            hair_deltas.extend([delta]*5)
+if hair_vertices:
+    beard=custom('Anatomical_beard_hair_fibers',hair_vertices,hair_faces,black,hair_weights)
+    beard.shape_key_add(name='Basis')
+    for j,key in enumerate(('Face02','Face03')):
+        sh=beard.shape_key_add(name=key)
+        for i,val in enumerate(hair_deltas):sh.data[i].co+=val[j]
+
 # Real photo-like CC0 skin atlas, not a flat skin color. Add subtle close-cropped
 # facial stubble only over the true jaw UV region; source pixels and pores remain visible.
 texdir=out/'textures';texdir.mkdir(exist_ok=True)
@@ -396,7 +456,7 @@ rng_np=np.random.default_rng(884)
 # Closely cropped dark follicles with irregular density; no projecting hair cards.
 dots=np.clip(rng_np.normal(.79,.19,m.shape),.24,.99)
 strength=(m*dots*.91)[:,:,None]
-skinarr=skinarr*np.array([.88,.79,.71])[None,None,:]
+skinarr=skinarr*np.array([.75,.62,.51])[None,None,:]
 skinarr=skinarr*(1-strength)+np.array([.018,.011,.008])[None,None,:]*strength
 skintex=save_pixels('Real_sun_warmed_skin',skinarr)
 # Vertex-color multiplier was exported twice in the old FBX and turned the skin clay-dark.
@@ -513,11 +573,92 @@ for obj in models:
             co=obj.data.vertices[obj.data.loops[li].vertex_index].co
             layer.data[li].uv=((math.atan2(co.y,co.x)/math.tau+.5)*4,co.z*5)
 
-# True skeletal locomotion with analytic two-link IK for feet and wrists.
+
+# Complete, separately tailored outfit variants (merchant, caravan traveler, artisan).
+# Duplicate fabric surfaces with unique cuts, then add a genuine sculpted drape panel.
+# The face, hands and boots are common skinned anatomy, not separate characters.
+cloth_objects=[o for o in models if any(n in o.name for n in ('Long_linen_tunic','Long_folded_robe','Wide_fabric_sash','Folded_linen_cuff','Folded_headwrap','Wrapped_linen_pleat','Headwrap_tail','Forged_bronze_clasp','Handmade_leather_pouch'))]
+# Cloth panel around neck and shoulders, narrowing over upper chest with asymmetric folds.
+def drape_panel(setidx,ma):
+    vv=[];ff=[];ww=[];N=72;R=24
+    for j in range(R):
+        t=j/(R-1)
+        for k in range(N):
+            a=math.tau*k/N;front=max(0,-sin(a));back=max(0,sin(a));side=abs(cos(a))
+            # Neck ring widens continuously onto upper shoulders; no loose intersection with arms.
+            rx=.080+.159*t;ry=.09+.107*t
+            fold=1+.040*sin(a*9+2*t)+.023*sin(a*5-6*t)
+            x=rx*cos(a)*fold
+            y=-.024+ry*sin(a)*fold
+            # Merchant drape hangs left; traveler crosses high; artisan short shoulder shawl.
+            depths=[.18+.10*front,.14+.16*front,.095+.065*front]
+            z=1.522-t*(depths[setidx-1]+.037*side+.037*sin(a+setidx))
+            z+=.012*t*sin(a*8+4*t)
+            vv.append((x,y,z))
+            h=max(0,1-t*1.7)*.67
+            ww.append([('neck01',h),('spine01',1-h)])
+    for j in range(R-1):
+        for k in range(N):
+            a=j*N+k;b=j*N+(k+1)%N;ff.append((a,b,b+N,a+N))
+    ob=custom(f'Outfit{setidx:02d}_Layered_shoulder_drape',vv,ff,ma,ww)
+    uv=ob.data.uv_layers.new(name='UVMap')
+    for poly in ob.data.polygons:
+        j,k=divmod(poly.index,N)
+        for li,val in zip(poly.loop_indices,[(k/N*7,j/(R-1)*2),((k+1)/N*7,j/(R-1)*2),((k+1)/N*7,(j+1)/(R-1)*2),(k/N*7,(j+1)/(R-1)*2)]):uv.data[li].uv=val
+    return ob
+# Each cut also has its own material palette obtained from actual photograph-
+# textured linen and existing embroidery masks. Preserve gold stitched zones.
+palette_material={}
+for idx,cloth_tint,head_tint in [(2,(.39,.20,.105),(.58,.48,.34)),(3,(.39,.43,.27),(.22,.25,.24))]:
+    for ma in (linen,embroidered_tunic,woven_trim,linen_light,headcloth_border):
+        bs=ma.node_tree.nodes.get('Principled BSDF')
+        color_node=bs.inputs['Base Color'].links[0].from_node
+        im=color_node.image
+        arr=np.array(im.pixels[:],dtype=np.float32).reshape(im.size[1],im.size[0],4)[:,:,:3]
+        if ma in (linen_light,headcloth_border):
+            remap=arr*np.array(head_tint)[None,None,:]/np.array([.75,.68,.53])[None,None,:]
+        else:
+            # Gold fibers have warm channels already, leave them unchanged.
+            hue=np.clip((arr[:,:,1]-arr[:,:,0])/(np.maximum(arr[:,:,1],.001))*.9+.18,0,1)
+            ref=np.array([.13,.36,.34]) if ma!=woven_trim else np.array([.064,.18,.17])
+            target=np.array(cloth_tint)*(1 if ma!=woven_trim else .53)
+            remap=arr*(1-hue[:,:,None])+arr*(target/ref)[None,None,:]*hue[:,:,None]
+        variant=ma.copy();variant.name=f'{ma.name}_Outfit{idx:02d}'
+        color_link=variant.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].links[0].from_node
+        color_link.image=save_pixels(f'{ma.name}_Outfit{idx:02d}',remap)
+        palette_material[(idx,ma.name)]=variant
+for obj in cloth_objects:
+    old_name=obj.name
+    obj.name='Outfit01_'+old_name
+    for index in (2,3):
+        copy=obj.copy();copy.data=obj.data.copy();copy.name=f'Outfit{index:02d}_'+old_name
+        bpy.context.collection.objects.link(copy);models.append(copy)
+        for k,mat0 in enumerate(copy.data.materials):
+            copy.data.materials[k]=palette_material.get((index,mat0.name),mat0)
+        for vert in copy.data.vertices:
+            x,y,z=vert.co
+            if 'Long_folded_robe' in old_name:
+                # Caravan split-cut ankle clearance; artisanal shorter practical hem.
+                t=max(0,min(1,(1.06-z)/.74))
+                vert.co.x=x*(1-(.11 if index==2 else .23)*t)
+                vert.co.y=y*(1-(.04 if index==2 else .18)*t)
+                vert.co.z=z+(.065 if index==2 else .175)*t*t
+            elif 'Headwrap_tail' in old_name:
+                t=max(0,min(1,(1.712-z)/.405))
+                vert.co.x=x-(.13 if index==2 else .07)*t
+                vert.co.z=z+(.015 if index==2 else .115)*t
+            elif 'Wide_fabric_sash' in old_name:
+                vert.co.z=1.026+(z-1.026)*(.78 if index==2 else .56)
+# Layered cream/wool cloth at shoulders: multiple separately cut garments, not texture-only.
+for index in (1,2,3):drape_panel(index,palette_material.get((index,linen_light.name),linen_light))
+
+# CMU captured foot and hand trajectories are retargeted through analytic two-link IK.
 # The source rig has split humerus, forearm, thigh and shin bones. Pose them in
 # armature space with exact chain lengths (and planted feet in stance), avoiding
 # the earlier arbitrary Euler-like swings and stiff A-pose. Not mocap.
 rig.animation_data_create()
+cmu_walk,walk_period=extract_cmu(textures/'cmu_walk.bvh',False)
+cmu_run,run_period=extract_cmu(textures/'cmu_run.bvh',True)
 def update():bpy.context.view_layer.update()
 def point(n):return rig.pose.bones[n].head.copy()
 def aim(n,direction):
@@ -550,8 +691,10 @@ def pose(t,style):
         b.rotation_mode='QUATERNION';b.rotation_quaternion=Quaternion();b.location=(0,0,0)
     update()
     # Vertical pelvis adjustment is expressed in the root's local bone coordinates.
-    rootp=rig.pose.bones['root'];hipdrop=(-.092 if running else -.048) if moving else -.025
-    bob=(.017 if running else .011)*cos(phase*2) if moving else .006*sin(phase)
+    rootp=rig.pose.bones['root']
+    cycle=cmu_run if running else cmu_walk
+    hipdrop=(-.068 if running else -.036) if moving else -.025
+    bob=float(cmu_sample(cycle,'Hips',t)[2]-np.mean(cycle['Hips'][:,2])) if moving else .006*sin(phase)
     shift=(.009*sin(phase) if moving else .014,.008*sin(phase*2),hipdrop+bob)
     rootp.location=rootp.bone.matrix_local.to_3x3().inverted()@Vector(shift)
     set_rot('spine04',(1,0,0),-.085 if running else -.015)
@@ -562,18 +705,16 @@ def pose(t,style):
     for side,L in [(1,'L'),(-1,'R')]:
         q=(t+(0 if side==1 else .5))%1
         # Left and right feet alternate stationary contact and smooth heel lift.
+        side_name='Left' if side==1 else 'Right'
         if moving:
-            duty=.43 if running else .59;amp=.40 if running else .30
-            if q<duty:
-                f=q/duty;y=-amp+2*amp*f
-                z=.061+.016*sin(math.pi*f)**8
-                footpitch=.10*sin(math.pi*2*f)
-            else:
-                f=(q-duty)/(1-duty)
-                smoothstep=f*f*(3-2*f);y=amp-2*amp*smoothstep
-                z=.061+(.21 if running else .115)*sin(math.pi*f)**1.15
-                footpitch=-.23*sin(math.pi*f)
-            x=side*(.103+.009*sin(math.pi*q)**2)
+            ankle=cmu_sample(cycle,side_name+'Foot',t)
+            toe=cmu_sample(cycle,side_name+'ToeBase',t)
+            # Real foot trajectories captured at 120 Hz; root displacement removed.
+            # Match anatomical stance width to the MakeHuman rig, keeping measured lift.
+            x=side*max(.076,abs(float(ankle[0]))+.038)
+            y=float(ankle[1])
+            z=max(.061,float(ankle[2]))
+            footpitch=float(np.clip(math.atan2(toe[2]-ankle[2],max(.02,abs(toe[1]-ankle[1])))+0.27,-.45,.40))
         else:
             x=side*.122;y=-.024+side*.018;z=.061;footpitch=0
         chain(['upperleg01.'+L,'upperleg02.'+L,'lowerleg01.'+L,'lowerleg02.'+L],(x,y,z),(0,-1,.04))
@@ -585,21 +726,55 @@ def pose(t,style):
         wz=1.14 if running else .962
         if running:wz+=.05*cos(arm_phase)
         wx=side*(.226+(.013 if running else .018)*abs(sin(arm_phase)))
-        chain(['upperarm01.'+L,'upperarm02.'+L,'lowerarm01.'+L,'lowerarm02.'+L],(wx,wy,wz),(-side*.23,.85,-.38))
-        # Hanging relaxed palms; the forearm angle changes naturally with the arm swing.
-        aim('wrist.'+L,(side*.025,-.06,-1.0) if not running else (side*.06,-.80,-.5))
+        if moving:
+            source_shoulder=cmu_sample(cycle,side_name+'Arm',t)
+            source_elbow=cmu_sample(cycle,side_name+'ForeArm',t)
+            source_hand=cmu_sample(cycle,side_name+'Hand',t)
+            rel=source_hand-source_shoulder
+            upper=rig.pose.bones['upperarm01.'+L]
+            # Measured shoulder-to-wrist trajectory, normalized to target arm length.
+            hand=upper.head+Vector((side*max(.020,abs(float(rel[0]))),float(rel[1]),float(rel[2])))*1.15
+            hand.x=side*max(.20,abs(hand.x))
+            # Use actor's measured elbow bend plane rather than a constant pole.
+            pole=Vector(source_elbow-source_shoulder)
+        else:
+            hand=Vector((side*.231,-.066+side*.008,.935+.006*sin(phase+side)))
+            pole=Vector((side*.10,.80,-.38))
+        chain(['upperarm01.'+L,'upperarm02.'+L,'lowerarm01.'+L,'lowerarm02.'+L],hand,pole)
+        # The forearm and hand follow a naturally continuous axis; hanging hand is
+        # turned by actual thumb landmark, not an arbitrary euler rotation.
+        fore=rig.pose.bones['lowerarm02.'+L]
+        faxis=(fore.tail-fore.head).normalized()
+        desired=(faxis*.82+Vector((0,-.10,-.55))*.18).normalized()
+        aim('wrist.'+L,desired)
+        b=rig.pose.bones['wrist.'+L];d=(b.tail-b.head).normalized()
+        index=point('finger2-1.'+L);pinky=point('finger5-1.'+L)
+        thumb=point('finger1-2.'+L)
+        current=thumb-(index+pinky)*.5;current-=d*current.dot(d)
+        wanted=Vector((0,-1,0));wanted-=d*wanted.dot(d)
+        if current.length>1e-6 and wanted.length>1e-6:
+            current.normalize();wanted.normalize()
+            angle=math.atan2(d.dot(current.cross(wanted)),current.dot(wanted))
+            m=Quaternion(d,angle).to_matrix().to_4x4()@b.matrix;m.translation=b.head.copy();b.matrix=m;update()
         index=point('finger2-1.'+L);pinky=point('finger5-1.'+L)
         forward=((index+pinky)*.5-point('wrist.'+L)).normalized()
         palm=(index-pinky).cross(forward).normalized()
-        thumb=point('finger1-2.'+L)
-        if (thumb-(index+pinky)*.5).dot(palm)<0:palm=-palm
-        curl=(.55+.095*(.5+.5*cos(arm_phase))) if running else (.19+.055*sin(arm_phase) if moving else .16+.022*sin(phase+side))
+        # Palms face in toward the body at rest, relaxed fingers progressively curl.
+        if palm.x*side>0:palm=-palm
         for digit in range(2,6):
+            # Little and ring fingers curl more strongly than index; thumb remains opposed.
+            base=(.36+.11*(digit-2)) if running else (.21+.07*(digit-2))
             for seg in range(1,4):
                 n=f'finger{digit}-{seg}.{L}'
                 if n not in rig.pose.bones:continue
-                b=rig.pose.bones[n];axis=(b.tail-b.head).normalized();d=axis+palm*curl*(1+.15*seg)
-                aim(n,d)
+                b=rig.pose.bones[n];axis=(b.tail-b.head).normalized()
+                curl=base*(.72+.24*seg)+.04*sin(phase+digit)
+                aim(n,axis+palm*curl)
+        for seg in range(1,4):
+            n=f'finger1-{seg}.{L}'
+            if n not in rig.pose.bones:continue
+            b=rig.pose.bones[n];axis=(b.tail-b.head).normalized()
+            aim(n,axis+palm*(.14+.05*seg)+(index-b.head).normalized()*.13)
 
     update()
 def action(name,frames):
@@ -607,7 +782,7 @@ def action(name,frames):
     animated={'root','spine04','spine02','spine01','head'}
     for L in ['L','R']:
         animated.update(n+'.'+L for n in ['upperleg01','upperleg02','lowerleg01','lowerleg02','foot','upperarm01','upperarm02','lowerarm01','lowerarm02','wrist'])
-        animated.update(f'finger{d}-{s}.{L}' for d in range(2,6) for s in range(1,4) if f'finger{d}-{s}.{L}' in rig.pose.bones)
+        animated.update(f'finger{d}-{s}.{L}' for d in range(1,6) for s in range(1,4) if f'finger{d}-{s}.{L}' in rig.pose.bones)
     for i in range(frames+1):
         pose(i/frames,name)
         for n in animated:
@@ -622,7 +797,7 @@ def action(name,frames):
     rig.animation_data.action=None
     return a
 scene=bpy.context.scene;scene.render.fps=30;scene.unit_settings.system='METRIC'
-idle=action('Idle_Breathing',105);walk=action('Walk_InPlace',27);run=action('Run_InPlace',19)
+idle=action('Idle_Breathing',105);walk=action('Walk_InPlace',round(30*walk_period));run=action('Run_InPlace',round(30*run_period))
 for a in [idle,walk,run]:
     t=rig.animation_data.nla_tracks.new();t.name=a.name;strip=t.strips.new(a.name,0,a);strip.name=a.name
 scene.frame_set(0)

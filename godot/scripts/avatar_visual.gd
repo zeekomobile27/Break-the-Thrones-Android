@@ -55,8 +55,14 @@ func _find_nodes(node: Node) -> void:
 
 func apply_appearance(appearance: Dictionary) -> void:
 	var face = str(appearance.get("face", "face01"))
-	var hair = str(appearance.get("hair", "hair01"))
+	# The server maps full outfits onto the original validated robe/hair fields.
+	# Existing mismatched profiles migrate by the robe choice; no hidden headwrap.
 	var clothing = str(appearance.get("clothing", "robe01"))
+	var outfit := "outfit01_"
+	if clothing == "robe02":
+		outfit = "outfit02_"
+	elif clothing == "robe03":
+		outfit = "outfit03_"
 	for mesh_node in _meshes:
 		if mesh_node.mesh == null:
 			continue
@@ -66,28 +72,10 @@ func apply_appearance(appearance: Dictionary) -> void:
 				mesh_node.set_blend_shape_value(i, 1.0 if face == "face02" else 0.0)
 			elif shape.ends_with("face03"):
 				mesh_node.set_blend_shape_value(i, 1.0 if face == "face03" else 0.0)
-		var name_lower = String(mesh_node.name).to_lower()
-		if "headwrap_tail" in name_lower:
-			mesh_node.visible = hair == "hair01"
-		if "wrapped_linen_pleat" in name_lower:
-			mesh_node.visible = hair != "hair03"
-		var tint = Color.WHITE
-		if "robe" in name_lower or "linen_tunic" in name_lower or "linen_cuff" in name_lower:
-			tint = Color(1.34,0.69,0.49) if clothing == "robe02" else (Color(0.65,0.82,1.05) if clothing == "robe03" else Color.WHITE)
-		elif "headwrap" in name_lower or "wrapped_linen" in name_lower:
-			tint = Color(0.79,0.84,0.81) if hair == "hair02" else (Color(0.76,0.57,0.40) if hair == "hair03" else Color.WHITE)
-		# Always tint from the immutable imported material. Returning to the original
-		# option must not accumulate color multiplication or permanently darken a face.
-		var originals: Array = _base_materials.get(mesh_node, [])
-		for i in range(min(mesh_node.mesh.get_surface_count(), originals.size())):
-			var original = originals[i]
-			if original is StandardMaterial3D:
-				if tint == Color.WHITE or "woven_tunic_trim" in original.resource_name.to_lower():
-					mesh_node.set_surface_override_material(i, null)
-				else:
-					var material: StandardMaterial3D = original.duplicate()
-					material.albedo_color = original.albedo_color * tint
-					mesh_node.set_surface_override_material(i, material)
+		var name_lower := String(mesh_node.name).to_lower()
+		# Distinct geometry + materials, not tint-only variations.
+		if name_lower.begins_with("outfit0"):
+			mesh_node.visible = name_lower.begins_with(outfit)
 
 func set_motion(speed: float) -> void:
 	if not _animation:
@@ -106,7 +94,7 @@ func set_motion(speed: float) -> void:
 		_animation.play(clip, 0.20)
 	# Derived from each authored foot-contact phase, reducing sliding as the
 	# server changes actual velocity. Running cadence is distinct from walking.
-	var nominal := 2.94 if _motion_state == "run" else 1.13
+	var nominal := 2.67 if _motion_state == "run" else 1.15
 	_target_animation_speed = 1.0 if _motion_state == "idle" else clampf(speed / nominal, 0.55, 1.72)
 
 func _process(delta: float) -> void:

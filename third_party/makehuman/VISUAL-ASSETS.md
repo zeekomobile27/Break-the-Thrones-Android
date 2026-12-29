@@ -7,3 +7,17 @@
 - Original garment mesh, geometric woven ochre embroidery, cream draped headcloth, fittings and procedural skeletal gait produced for ZEEKO ORG APPS LTD, not copied from any game. Gait is authored via contact-oriented kinematic animation, not motion capture.
 
 All downloaded source maps use SHA-256 verification in the generator. No subscriptions, external runtime asset calls, third-party code or paid packages.
+
+## Captured gait and mature fitted anatomy
+
+The data used in this project was obtained from mocap.cs.cmu.edu.
+The database was created with funding from NSF EIA-0196217.
+CMU's original license permits including the motions in commercial products but
+not reselling the motion data directly (https://mocap.cs.cmu.edu/). The two BVH
+takes (35_02 walk and 35_17 run/jog) are fetched from the SHA-256-pinned
+una-dinosauria/cmu-mocap conversion commit 09a07f54f3bbb58797325f009282d0b2048a2871.
+Raw BVH files are not shipped or committed. Steady cycles are selected and
+retargeted to the game's own skinned model, retaining actual foot/wrist
+trajectories. Finger/thumb curls are independently authored because CMU states
+those small joints were not captured. Regional mature face morph components
+are from the same exact MakeHuman CC0 commit with checksums in SOURCE.json.
