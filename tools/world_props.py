@@ -164,9 +164,9 @@ def market_props(kind):
     # inside the original blocked furniture rectangle. All supplemental wares rest on it.
     clay=Mesh();pale=Mesh();green=Mesh();copper=Mesh();reed=Mesh();dates=Mesh();cloth=Mesh();red=Mesh();blue=Mesh();linen=Mesh();grain=Mesh()
     if kind=='Pottery':
-        vessel(clay,(-.82,1.00,-.22),.19,.48,(.95,.80,.66,1),3)
+        # Left ware now uses the CC0 weathered clay model in world_builder.
         vessel(pale,(-.36,1.00,-.26),.19,.36,(.98,.92,.83,1),4)
-        vessel(clay,(.16,1.00,-.25),.23,.53,(.92,.76,.62,1),5)
+        # Center ware replaced by scaled CC0 Ceramic Pot model.
         vessel(green,(.85,1.00,-.39),.15,.33,(.90,.93,.87,1),6)
         for j in range(3):vessel(pale,(.65,1.00+j*.067,.02),.14,.085,WHITE,10+j,False)
         ring(copper,(-.82,1.405,-.22),.09,.010,tint(.75))

@@ -5,6 +5,8 @@ const HOUSE = preload("res://art/world/house.glb")
 const DOOR = preload("res://art/world/door.glb")
 const STALL = preload("res://art/world/stall.glb")
 const MARKET_POTTERY = preload("res://art/world/marketpottery.glb")
+const WEATHERED_CLAY_POT = preload("res://art/world/planter_pot_clay.glb")
+const HISTORICAL_CERAMIC_POT = preload("res://art/world/ceramic_pot.glb")
 const MARKET_DATES = preload("res://art/world/marketdates.glb")
 const MARKET_TEXTILES = preload("res://art/world/markettextiles.glb")
 const MARKET_GRAINS = preload("res://art/world/marketgrains.glb")
@@ -78,6 +80,12 @@ func _ready() -> void:
 	for i: int in range(layout.market.size()):
 		var stall: Node3D = _module(STALL, geometry, "MarketStall_%d" % i, _position(layout.market[i]))
 		_module(market_wares[i % market_wares.size()], stall, "HistoricalWares", Vector3.ZERO)
+		if i % market_wares.size() == 1:
+			# Photo-textured sculpted wares remain entirely on the same blocked countertop.
+			var clay_pot := _module(WEATHERED_CLAY_POT, stall, "WeatheredClayPot", Vector3(-.82, 1.0, -.22), -21.0)
+			clay_pot.scale = Vector3.ONE * 1.45
+			var ceramic_pot := _module(HISTORICAL_CERAMIC_POT, stall, "HistoricalCeramicPot", Vector3(.16, 1.0, -.25), 32.0)
+			ceramic_pot.scale = Vector3.ONE * .63
 	_module(WELL, geometry, "StoneVillageWell", _position(layout.well))
 	for i: int in range(layout.palms.size()):
 		var palm: Node3D = _module(PALM_A if i % 2 == 0 else PALM_B, geometry, "DatePalm_%d" % i, _position(layout.palms[i]), float((i * 127) % 360))

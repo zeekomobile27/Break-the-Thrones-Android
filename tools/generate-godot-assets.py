@@ -6,6 +6,7 @@ See art/WORLD-REALISM-LICENSES.md. Requires Python standard library and curl.
 import argparse, json, math, struct, zipfile, os
 from pathlib import Path
 from world_realism import MATERIALS, fetch_maps, terrain_mesh, palm_mesh, masonry_details, photo_uv, weather_color
+from world_sources import fetch_world_sources
 from world_architecture import wood_uv, historical_ceiling, historical_wall_details
 from world_props import PROP_MATERIALS, stall_architecture, market_props, house_life, door_fittings, well_rope
 
@@ -127,6 +128,7 @@ def main():
     if not a.source.exists():a.source=ROOT/'unity/Assets/Art/SourcePacks'
     a.output.mkdir(parents=True,exist_ok=True)
     photos=fetch_maps(a.map_cache)
+    fetch_world_sources(a.map_cache,a.output)
     with zipfile.ZipFile(a.source/'VillageGeometry.lotvpack') as z:
         m=json.loads(z.read('manifest.json'))
         layout=json.loads((a.source/'VillageLayout.json').read_text());assert layout['sceneRevision']==m['sceneRevision']
