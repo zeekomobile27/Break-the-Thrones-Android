@@ -99,7 +99,8 @@ jobs:
           fi
           export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/visual-review"
           mkdir -p "$LOTV_VISUAL_REVIEW_DIR"
-          timeout 420s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/strategy_visual_review.gd
+          timeout 420s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/strategy_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-render.log"
+          if grep -Ei 'SHADER ERROR|shader.*(compilation failed|failed to compile)|Failed to compile shader' "$RUNNER_TEMP/lotv-render.log"; then exit 1; fi
           test -s "$LOTV_VISUAL_REVIEW_DIR/04-house-upgrade.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/07-villa-level5.png"
           printf '%s\n' 'Actual game engine preview geometry; no production account or phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"

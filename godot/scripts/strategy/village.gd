@@ -118,7 +118,8 @@ func _setup_materials() -> void:
 	probe.free()
 	var terrain := STRATEGY_TERRAIN.instantiate()
 	floor_material = _find_material(terrain, "refearth", Color(0.73,0.60,0.42))
-	grass_material = _find_material(terrain, "refgrass", Color(0.29,0.39,0.14))
+	grass_material = _find_material(terrain, "refgrass", Color(0.29,0.39,0.14)).duplicate() as StandardMaterial3D
+	grass_material.albedo_color=Color(.50,.75,.31)
 	terrain.free()
 
 func _find_material(n: Node, key: String, fallback: Color) -> StandardMaterial3D:
@@ -191,11 +192,107 @@ func _disable_terrain_shadow_cast(n: Node) -> void:
 	for child in n.get_children():
 		_disable_terrain_shadow_cast(child)
 
+func _apply_landscape_material(terrain: Node3D) -> void:
+	# All terrain surfaces use one continuous world-space material so the
+	# authored earth/grass/rock mesh boundaries never show as square patches.
+	# Existing scanned textures are reused; nothing new in the APK.
+	var stone:=_find_material(terrain,"refmountain",Color(.55,.43,.32))
+	if floor_material.albedo_texture==null or grass_material.albedo_texture==null or stone.albedo_texture==null:
+		return
+	var shader:=Shader.new()
+	shader.code="""shader_type spatial;
+render_mode cull_back, diffuse_burley;
+uniform sampler2D earth_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D grass_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D rock_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+varying vec3 world_p;
+varying vec3 world_n;
+float hash2(vec2 p) {
+	vec3 q=fract(vec3(p.x,p.y,p.x)*0.1031);
+	q+=dot(q,q.yzx+33.33);
+	return fract((q.x+q.y)*q.z);
+}
+float noise2(vec2 p) {
+	vec2 i=floor(p); vec2 f=fract(p);
+	f=f*f*(3.0-2.0*f);
+	return mix(mix(hash2(i),hash2(i+vec2(1.0,0.0)),f.x),
+		mix(hash2(i+vec2(0.0,1.0)),hash2(i+vec2(1.0,1.0)),f.x),f.y);
+}
+vec2 rotated(vec2 p) {
+	return vec2(0.866*p.x+0.5*p.y,-0.5*p.x+0.866*p.y);
+}
+vec3 cliff_color(vec3 p,vec3 n) {
+	vec3 w=pow(abs(n),vec3(4.0));
+	w/=max(w.x+w.y+w.z,0.0001);
+	vec3 rocky=texture(rock_tex,p.zy/7.9).rgb*w.x
+		+texture(rock_tex,p.xz/8.7).rgb*w.y
+		+texture(rock_tex,p.xy/7.9).rgb*w.z;
+	float strata=noise2(vec2(p.y*0.11,p.x*0.018+p.z*0.021));
+	float broad=noise2(p.xz*0.037+vec2(9.2));
+	return rocky*mix(vec3(0.74,0.83,0.92),vec3(1.04,0.95,0.81),broad)*(0.80+0.29*strata);
+}
+void vertex() {
+	world_p=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
+	world_n=normalize(MODEL_NORMAL_MATRIX*NORMAL);
+}
+void fragment() {
+	vec2 p=world_p.xz;
+	vec3 n=normalize(world_n);
+	float field=noise2(p*0.023+vec2(4.1,9.3))*0.66+noise2(p*0.069-vec2(5.0,3.0))*0.34;
+	float edge=max(abs(p.x)/95.0,abs(p.y)/93.0);
+	float margin=smoothstep(0.75,1.05,edge+(field-0.5)*0.25);
+	float meadow=smoothstep(0.52,0.76,field)*0.87;
+	float mottling=noise2(p*0.21+vec2(8.0));
+	float greenery=max(margin,meadow)*(0.69+0.31*mottling);
+	// Worn central market lane, with a broad irregular transition.
+	greenery*=mix(0.24,1.0,smoothstep(4.0,11.0,abs(p.x)));
+	float rock=smoothstep(1.7,8.8,world_p.y);
+	rock=max(rock,smoothstep(0.26,0.72,1.0-n.y)*smoothstep(0.4,3.5,world_p.y));
+	vec3 result;
+	if (rock>0.985) {
+		result=cliff_color(world_p,n);
+	} else {
+		// Cross-fade two rotated texture scales; no obvious repeated tile grid.
+		vec3 e1=texture(earth_tex,p/3.4).rgb;
+		vec3 e2=texture(earth_tex,rotated(p)/7.8+vec2(0.31,0.64)).rgb;
+		vec3 earth=mix(e1,e2,0.31+0.29*field)*(0.83+0.24*field);
+		vec3 g1=texture(grass_tex,p/3.7).rgb;
+		vec3 g2=texture(grass_tex,rotated(p)/7.1+vec2(0.61,0.22)).rgb;
+		float leaf=dot(mix(g1,g2,0.43),vec3(0.299,0.587,0.114));
+		// The original dry grass scan is yellow; remap its natural variation
+		// onto a restrained olive/green palette rather than neon or yellow.
+		vec3 grass=mix(vec3(0.027,0.083,0.012),vec3(0.14,0.29,0.055),clamp(leaf*1.85+field*0.18,0.0,1.0));
+		grass*=0.88+0.22*mottling;
+		result=mix(earth,grass,clamp(greenery,0.0,1.0));
+		if (rock>0.015) {
+			result=mix(result,cliff_color(world_p,n),rock);
+		}
+	}
+	ALBEDO=result;
+	ROUGHNESS=0.96;
+	SPECULAR=0.15;
+}
+"""
+	var mat:=ShaderMaterial.new()
+	mat.resource_name="ContinuousValleyTerrain"
+	mat.shader=shader
+	mat.set_shader_parameter("earth_tex",floor_material.albedo_texture)
+	mat.set_shader_parameter("grass_tex",grass_material.albedo_texture)
+	mat.set_shader_parameter("rock_tex",stone.albedo_texture)
+	_override_terrain_material(terrain,mat)
+
+func _override_terrain_material(node: Node,mat: ShaderMaterial) -> void:
+	if node is MeshInstance3D:
+		node.material_override=mat
+	for child in node.get_children():
+		_override_terrain_material(child,mat)
+
 func _build_village() -> void:
 	# Continuous metre-scale valley surface, with naturally blended worn-earth
 	# lanes and eroded mountains. No overlapping flat terrain tiles.
 	var terrain_instance := _module(STRATEGY_TERRAIN,root_geometry,Vector3.ZERO)
 	_disable_terrain_shadow_cast(terrain_instance)
+	_apply_landscape_material(terrain_instance)
 	# A market square splits four neighborhoods. Every reserved plot has a unique
 	# ID and non-overlapping footprint; none represents an authenticated account.
 	var plot_id := 0
@@ -391,7 +488,7 @@ func _build_farm_strip(parent: Node3D, farm_tier: int, heading: float) -> void:
 	if farm_tier>0:
 		# Reusable genuine leaf geometry grouped with MultiMesh, not sprites.
 		var crop_mat:=StandardMaterial3D.new()
-		crop_mat.albedo_color=Color(.34,.55,.17) if farm_tier==1 else Color(.44,.64,.23)
+		crop_mat.albedo_color=Color(.23,.39,.12) if farm_tier==1 else Color(.30,.46,.16)
 		crop_mat.cull_mode=BaseMaterial3D.CULL_DISABLED
 		var plant:=SurfaceTool.new()
 		plant.begin(Mesh.PRIMITIVE_TRIANGLES)

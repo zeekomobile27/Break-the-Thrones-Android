@@ -68,6 +68,18 @@ func _run() -> void:
 	assert(not scene.gesture_active)
 	scene._sync_camera(1.0)
 	assert(scene.camera.position.y>=2.35)
+	var terrain:Node=scene.root_geometry.get_child(0)
+	var found_material:ShaderMaterial=null
+	for node in terrain.find_children("*","MeshInstance3D",true,false):
+		assert(node.material_override is ShaderMaterial)
+		if found_material==null:
+			found_material=node.material_override
+		assert(node.material_override==found_material)
+	assert(found_material!=null and found_material.resource_name=="ContinuousValleyTerrain")
+	assert(found_material.get_shader_parameter("earth_tex")!=null)
+	assert(found_material.get_shader_parameter("grass_tex")!=null)
+	assert(found_material.get_shader_parameter("rock_tex")!=null)
+	print("PASS terrain shares continuous world-space blended earth, grass and cliff material")
 	assert(scene.root_geometry.has_node("SharedLowCostValleyGroundcover"))
 	var grass:MultiMeshInstance3D=scene.root_geometry.get_node("SharedLowCostValleyGroundcover")
 	assert(grass.multimesh.instance_count>100 and grass.multimesh.instance_count<=480)
