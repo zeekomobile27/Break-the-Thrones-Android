@@ -68,10 +68,25 @@ jobs:
           python3 tools/generate-godot-assets.py
           cd "$RUNNER_TEMP"
           blender_file="blender-4.3.2-linux-x64.tar.xz"
-          blender_url="https://download.blender.org/release/Blender4.3"
-          curl -fL --retry 4 -o "$blender_file" "$blender_url/$blender_file"
-          curl -fL --retry 4 -o blender.sha256 "$blender_url/blender-4.3.2.sha256"
+          # Fixed Blender release + pinned SHA256. Official primary/redirect
+          # and project-listed mirrors: https://projects.blender.org/infrastructure/mirror/wiki
+          # A 403 from one download host must not prevent the build.
           printf "%s  %s\n" "4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6" "$blender_file" > blender-check.sha256
+          blender_ok=0
+          for blender_url in \
+            "https://mirror.blender.org/release/Blender4.3" \
+            "https://ftp.halifax.rwth-aachen.de/blender/release/Blender4.3" \
+            "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.3" \
+            "https://mirror.clarkson.edu/blender/release/Blender4.3" \
+            "https://download.blender.org/release/Blender4.3"; do
+            rm -f "$blender_file"
+            echo "Trying official Blender mirror: $blender_url"
+            if curl --fail --location --retry 1 --retry-connrefused --connect-timeout 15 --max-time 240 -o "$blender_file" "$blender_url/$blender_file" && sha256sum -c blender-check.sha256; then
+              blender_ok=1
+              break
+            fi
+          done
+          test "$blender_ok" = 1
           sha256sum -c blender-check.sha256
           tar -xf "$blender_file"
           cd "$GITHUB_WORKSPACE"
