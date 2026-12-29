@@ -58,6 +58,8 @@ jobs:
         run: |
           set -euo pipefail
           "$GODOT_BIN" --headless --path godot --editor --import
+          python3 tools/prepare_strategy_texture_mips.py
+          "$GODOT_BIN" --headless --path godot --editor --import
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_preview.gd
           python3 tools/strategy_asset_audit.py > strategy-assets.txt
           cat strategy-assets.txt
@@ -70,7 +72,7 @@ jobs:
           fi
           export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/strategy-review"
           mkdir -p "$LOTV_VISUAL_REVIEW_DIR"
-          timeout 240s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/strategy_visual_review.gd
+          timeout 240s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 720x1280 --script res://tests/strategy_visual_review.gd
           for f in 01-district 02-market 03-house-before 04-house-upgrade 05-entire-village; do
             test -s "$LOTV_VISUAL_REVIEW_DIR/$f.png"
           done

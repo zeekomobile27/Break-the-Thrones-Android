@@ -27,6 +27,9 @@ func _run() -> void:
 	assert(scene.lots[99].position == Vector3(75.5,0,63))
 	assert(scene.wall_material.albedo_texture != null)
 	assert(scene.floor_material.albedo_texture != null)
+	assert(scene.floor_material.albedo_texture.get_image().has_mipmaps())
+	assert(scene.wall_material.albedo_texture.get_image().has_mipmaps())
+	print("PASS actual imported stone and ground images contain mip levels")
 	print("Shared wall texture: ", scene.wall_material.albedo_texture.resource_path)
 	print("Shared earth texture: ", scene.floor_material.albedo_texture.resource_path)
 	var names := {}

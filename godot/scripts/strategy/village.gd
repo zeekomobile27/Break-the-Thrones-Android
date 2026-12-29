@@ -45,6 +45,7 @@ var fingers: Dictionary = {}
 var pinch := 0.0
 var mouse_down := false
 var floor_material: StandardMaterial3D
+var grass_material: StandardMaterial3D
 var wall_material: StandardMaterial3D
 var selection: MeshInstance3D
 var root_geometry: Node3D
@@ -108,6 +109,7 @@ func _setup_materials() -> void:
 	probe.free()
 	var terrain := STRATEGY_TERRAIN.instantiate()
 	floor_material = _find_material(terrain, "refearth", Color(0.73,0.60,0.42))
+	grass_material = _find_material(terrain, "refgrass", Color(0.29,0.39,0.14))
 	terrain.free()
 
 func _find_material(n: Node, key: String, fallback: Color) -> StandardMaterial3D:
@@ -149,6 +151,29 @@ func _box(parent: Node3D, at: Vector3, size: Vector3, mat: Material) -> MeshInst
 	n.position = at
 	return n
 
+func _garden_patch(parent: Node3D, at: Vector3, radius: Vector2, seed: int) -> void:
+	# Irregular earthen garden margin, within the system home or player yard only.
+	# Real terrain surface with shared photographic greenery, not a flat tree image.
+	var surface:=SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_material(grass_material)
+	for i in range(16):
+		var a:=TAU*float(i)/16.0
+		var b:=TAU*float(i+1)/16.0
+		var ra:=0.92+0.075*sin(a*5.0+seed)
+		var rb:=0.92+0.075*sin(b*5.0+seed)
+		var v:=Vector3(cos(a)*radius.x*ra,0,sin(a)*radius.y*ra)
+		var w:=Vector3(cos(b)*radius.x*rb,0,sin(b)*radius.y*rb)
+		for pos in [Vector3.ZERO,w,v]:
+			surface.set_normal(Vector3.UP)
+			surface.set_uv(Vector2(pos.x,pos.z)*0.75)
+			surface.add_vertex(pos)
+	var patch:=MeshInstance3D.new()
+	patch.mesh=surface.commit()
+	parent.add_child(patch)
+	patch.position=at+Vector3(0,0.025,0)
+	patch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
 func _build_village() -> void:
 	# Continuous metre-scale valley surface, with naturally blended worn-earth
 	# lanes and eroded mountains. No overlapping flat terrain tiles.
@@ -189,6 +214,7 @@ func _build_village() -> void:
 		var home := _module(HOME_LEVELS[0],root_geometry,at,Vector3.ONE*(0.87+float(i%3)*0.045),heading)
 		home.name="SystemResidentHome_%02d"%(i+1)
 		npc_homes.append(home)
+		_garden_patch(home,Vector3(2.8,0,-2.5),Vector2(1.08,1.18),i)
 		_module(CLAY_POT,home,Vector3(-2.7,0,-1.7),Vector3.ONE*.9)
 		if i%2==0:
 			_module(REFERENCE_TREE,home,Vector3(3.15,0,-2.5),Vector3.ONE*.78,float(i)*1.13)
@@ -251,9 +277,11 @@ func _build_plot(index: int) -> void:
 	var heading := -PI/2 if float(lot.position.x)<0 else PI/2
 	var residence := _module(HOME_LEVELS[t-1],parent,Vector3.ZERO,Vector3.ONE,heading)
 	_module(CLAY_POT,residence,Vector3(-3.1,0,-1.0),Vector3.ONE*1.12)
+	_garden_patch(residence,Vector3(-3.35,0,-2.6),Vector2(1.05,1.22),index)
 	_module(REFERENCE_TREE,residence,Vector3(-3.4,0,-2.45),Vector3.ONE*.83,0.47)
 	_module(REFERENCE_SHRUB,residence,Vector3(1.2,0,-3.4),Vector3.ONE*.62,0.2)
 	if t>=2:
+		_garden_patch(residence,Vector3(4.0,0,-3.0),Vector2(.92,1.15),index+2)
 		_module(PALM,residence,Vector3(4.15,0,-3.0),Vector3.ONE*.83,float(index))
 		_module(REFERENCE_SHRUB,residence,Vector3(3.40,0,2.5),Vector3.ONE*.55,1.57)
 		_module(CERAMIC_POT,residence,Vector3(2.4,0,-2),Vector3.ONE*.75)

@@ -2,13 +2,50 @@
 Original source archives are never exported. Keep true trunk/branch/leaf
 geometry, separate surface materials, and compact 1K/512 textures.
 """
-import bpy, math, os, pathlib, sys
+import bpy, bmesh, math, os, pathlib, sys, random
 from mathutils import Vector
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 CACHE=pathlib.Path(os.environ.get('RUNNER_TEMP','/tmp'))/'lotv-vegetation-src'
 OUT=ROOT/'godot/art/world'
 def tris(ob):
     ob.data.calc_loop_triangles();return len(ob.data.loop_triangles)
+def preserve_leaf_islands(ob,target):
+    # Mesh-collapse decimation alone flattened/discarded distant leaf shapes.
+    # Instead preserve complete disconnected leaf islands distributed through
+    # the original scanned/artist canopy, modestly enlarging the retained ones.
+    bm=bmesh.new()
+    bm.from_mesh(ob.data)
+    for v in bm.verts:v.tag=False
+    groups=[]
+    for v in bm.verts:
+        if v.tag:continue
+        v.tag=True;queue=[v];group=[]
+        while queue:
+            current=queue.pop();group.append(current)
+            for e in current.link_edges:
+                other=e.other_vert(current)
+                if not other.tag:other.tag=True;queue.append(other)
+        groups.append(group)
+    rng=random.Random(91135)
+    if len(groups)<50:
+        bm.free()
+        print("Leaf geometry is connected; retain decimation fallback",flush=True)
+        return False
+    # Sampling entire leaves maintains their textured silhouette rather than
+    # retaining triangles without the surrounding leaf.
+    rng.shuffle(groups)
+    rate=min(1.0,target/max(1,len(bm.faces)))
+    take=max(1,int(len(groups)*rate))
+    keep=groups[:take];remove=groups[take:]
+    for group in keep:
+        if len(group)<150:
+            center=sum((v.co for v in group),Vector())/len(group)
+            for v in group:v.co=center+(v.co-center)*2.15
+    bmesh.ops.delete(bm,geom=[v for group in remove for v in group],context='VERTS')
+    bm.to_mesh(ob.data);bm.free();ob.data.update()
+    print("Preserved complete leaf islands",len(keep),"of",len(groups),flush=True)
+    return True
+
 def optimize_asset(name,out,target_h):
     bpy.ops.object.select_all(action='SELECT');bpy.ops.object.delete(use_global=False)
     bpy.ops.import_scene.gltf(filepath=str(CACHE/name/(name+'.gltf')))
@@ -25,7 +62,10 @@ def optimize_asset(name,out,target_h):
         mat_names=' '.join(m.name.lower() for m in ob.data.materials if m)
         leaf='leaf' in mat_names or 'leaves' in mat_names
         n=tris(ob)
-        budget=24000 if leaf else (8000 if name=='island_tree_02' else 9000)
+        budget=56000 if leaf else (8000 if name=='island_tree_02' else 9000)
+        if leaf and n>budget:
+            preserve_leaf_islands(ob,budget)
+            n=tris(ob)
         if n>budget:
             bpy.context.view_layer.objects.active=ob
             bpy.ops.object.select_all(action='DESELECT');ob.select_set(True)
@@ -34,6 +74,7 @@ def optimize_asset(name,out,target_h):
             bpy.ops.object.modifier_apply(modifier=mod.name)
         for mat in ob.data.materials:
             if not mat or not mat.use_nodes:continue
+            if leaf:mat.use_backface_culling=False
             for bs in mat.node_tree.nodes:
                 if bs.type!='BSDF_PRINCIPLED':continue
                 if leaf:
