@@ -533,7 +533,7 @@ func _sync_modal()->void:
 	elif modal_kind=="fountain":
 		detail=_t("نافورة القلعة • منظر حي","Castle fountain • Ambient life")
 	elif modal_kind=="settings":
-		detail=_t("اللغة وإدارة الاتصال بالحساب","Language and account connection")
+		detail=_t("اللغة وإدارة الاتصال بالحساب\nبيانات الجبال: SRTM / USGS، عبر Mapzen Terrain Tiles","Language and account connection\nMountain elevation: SRTM / USGS via Mapzen Terrain Tiles")
 		for key in ["lang","refresh","logout"]:
 			modal_buttons[key].show()
 		modal_buttons.lang.text="AR / EN"

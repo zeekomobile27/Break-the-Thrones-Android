@@ -4,7 +4,7 @@ not a scale/tint of the public royal palace. Rendered geometry is illustrative
 only; unlocks and resource balances stay in the authoritative client receipt.
 """
 from math import sin, cos, pi, tau
-from reference_village_art import Art, STONE, MORTAR, LIME, WOOD, ROOF, GROUND, CLOTH, MARBLE, GOLD, CANVAS
+from reference_village_art import Art, STONE, MORTAR, LIME, WOOD, ROOF, GROUND, CLOTH, MARBLE, GOLD, CANVAS, GRASS, MOUNTAIN
 from royal_palace_art import Palace
 from world_props import ellipsoid
 
@@ -152,6 +152,66 @@ def mine(a,x,z):
     for i in range(3):
         a.box(GOLD,(x+1.66+i*.45,.39,z+1.79+i*.28),(.09,.10,.10))
 
+def exterior_track(a,points,width,stone=False):
+    """Continuous winding ground ribbon with irregular stone shoulders.
+    Its actual geometry follows the local estate roads, no image backdrop."""
+    from math import hypot
+    for j in range(len(points)-1):
+        x,z=points[j];xx,zz=points[j+1]
+        dx,dz=xx-x,zz-z
+        length=max(.001,hypot(dx,dz))
+        side=(-dz/length,dx/length)
+        w=width*.5*(.94+.05*sin(j*1.6))
+        next_w=width*.5*(.94+.05*sin((j+1)*1.6))
+        l=(x+side[0]*w,.045,z+side[1]*w)
+        r=(x-side[0]*w,.045,z-side[1]*w)
+        nl=(xx+side[0]*next_w,.045,zz+side[1]*next_w)
+        nr=(xx-side[0]*next_w,.045,zz-side[1]*next_w)
+        material=ROOF if stone else GROUND
+        a.m(material).quad(l,nl,nr,r,(.92,.85,.72,1.0))
+        for s in (-1,1):
+            for f in (.2,.7):
+                if not stone and a.rng.random()<.68:continue
+                cx=x+dx*f+side[0]*w*s;cz=z+dz*f+side[1]*w*s
+                size=a.rng.uniform(.18,.36)
+                ellipsoid(a.m(STONE),(cx,.07,cz),size,.11,size*.68,(.85,.80,.72,1),a.rng.randrange(1<<30),a.rng.random()*pi)
+
+def orchard_terrace(a,x,z,w,d,height=.34):
+    """Raised agricultural terrace bounded by irregular historic dry stone."""
+    a.box(GROUND,(x,height*.48,z),(w,height*.96,d),(.71,.60,.38,1))
+    a.box(GRASS,(x,height+.02,z),(w-.28,.08,d-.28),(.77,.91,.67,1))
+    for side in (-1,1):
+        a.box(STONE,(x+side*w*.5,height*.45,z),(.27,height*.9,d+.26),(.89,.83,.74,1))
+        a.box(STONE,(x,height*.45,z+side*d*.5),(w,height*.9,.27),(.84,.78,.68,1))
+        for i in range(6):
+            zz=z-d*.5+(i+.5)*d/6
+            a.box(MORTAR,(x+side*w*.5,height+.025,zz),(.32,.13,d/6-.037),(.87,.80,.68,1))
+        for i in range(5):
+            xx=x-w*.5+(i+.5)*w/5
+            a.box(MORTAR,(xx,height+.025,z+side*d*.5),(w/5-.035,.13,.32),(.86,.79,.67,1))
+
+def exterior_estate(a):
+    # The gate approaches a proper public road, then branches into small
+    # stone neighborhoods. Blank river corridor is now a planted orchard.
+    paving(a,0,19.0,5.0,7.85)
+    exterior_track(a,[(0,22.7),(0.15,25.5),(.5,28.4),(.1,31.5),(-.5,34.8),(-.15,38.0),(1,41.5),(1.9,45),(3.0,49.0),(4.5,53.5)],4.1)
+    for sign in (-1,1):
+        exterior_track(a,[(0,21.7),(sign*4.0,21.7),(sign*10.0,20.4),(sign*15.5,18.3),(sign*17.8,15.4),(sign*17.8,10.5),(sign*17.2,4.5),(sign*16.9,-1.8),(sign*17.2,-8.5),(sign*17.6,-15.0),(sign*19.0,-22.0)],2.25,True)
+        exterior_track(a,[(0,32.0),(sign*4.8,31.6),(sign*11.8,30.7),(sign*18.0,31.2),(sign*24.5,33.5),(sign*30,34.4)],2.0)
+    # Western grove replaces the deleted river, and a smaller established
+    # garden lies beyond the east hamlet. No economy or fake ownership.
+    for x,z,w,d,h in [(-20.7,-10.5,6.0,7.0,.35),(-20.7,-1.6,6.0,7.0,.49),(-20.7,7.4,6.0,7.0,.37),(-20.7,16.0,6.0,6.3,.30),(20.9,-21.0,6.4,7.0,.43),(21.0,20.4,6.6,5.5,.27),(-11.2,38.6,7.0,6.2,.32),(12.2,38.0,7.3,6.7,.37)]:
+        orchard_terrace(a,x,z,w,d,h)
+    # Low weathered outcrops at the back edge deepen the horizon without
+    # spawning a second castle, soldiers, or artificial decorative rivers.
+    for x,z,s in [(-27,-24,1.0),(-24,-28,.7),(24,-29,.9),(28,-21,.72),(-30,18,.55),(29,24,.55)]:
+        for k in range(7):
+            angle=k*2.399
+            rr=.5+1.7*a.rng.random()
+            xx=x+rr*cos(angle)*s;zz=z+rr*sin(angle)*s
+            hh=(.65+1.8*a.rng.random())*s
+            ellipsoid(a.m(MOUNTAIN),(xx,hh*.38,zz),(.65+a.rng.random()*1.5)*s,hh,(.75+a.rng.random()*1.3)*s,(.84,.81,.76,1),a.rng.randrange(1<<30),angle)
+
 def court():
     a=Palace(921344)
     # 26 x 31 m interior representation. Front and rear gates, buttressed
@@ -209,6 +269,7 @@ def court():
     a.box(ROOF,(0,.065,.65),(5.6,.09,4.2),(.88,.82,.70,1))
     # Foundation of the keep exists from the first land grant.
     a.box(STONE,(0,.14,-9.7),(10.15,.28,9.0),(.86,.82,.76,1))
+    exterior_estate(a)
     return a.finish()
 
 def private_keep(level):

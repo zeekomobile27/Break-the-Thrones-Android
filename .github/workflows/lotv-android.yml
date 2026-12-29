@@ -114,12 +114,24 @@ jobs:
           test -s "$LOTV_VISUAL_REVIEW_DIR/10-royal-palace.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/11-royal-palace-reverse.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/17-royal-west-avenue.png"
+          test -s "$LOTV_VISUAL_REVIEW_DIR/22-system-house-front.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/18-bird-detail.png"
           timeout 420s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/private_castle_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-private-render.log"
           if grep -Ei 'SHADER ERROR|shader.*(compilation failed|failed to compile)|Failed to compile shader|SCRIPT ERROR' "$RUNNER_TEMP/lotv-private-render.log"; then exit 1; fi
           for preview in 12-private-starter.png 13-private-developed.png 14-private-reverse.png 15-castle-on-map.png 16-private-tier1.png 19-exterior-same-keep.png 20-private-overview.png 21-private-farm-work.png; do
             test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"
           done
+          # Where the runner already has Lavapipe, inspect the same mobile
+          # Vulkan renderer as Android without a phone, paid runner, or install.
+          if test -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json; then
+            if LOTV_MOBILE_FRAME_ONLY=1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json timeout 75s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method mobile --rendering-driver vulkan --resolution 540x960 --script res://tests/strategy_visual_review.gd > "$RUNNER_TEMP/lotv-mobile-render.log" 2>&1; then
+              cat "$RUNNER_TEMP/lotv-mobile-render.log"
+              test -s "$LOTV_VISUAL_REVIEW_DIR/23-mobile-renderer-overview.png"
+            else
+              echo "Optional mobile Vulkan software preview unavailable; primary renders still required."
+              rm -f "$LOTV_VISUAL_REVIEW_DIR/23-mobile-renderer-overview.png"
+            fi
+          fi
           printf '%s\n' 'Actual game engine preview geometry; no production account or phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
       - uses: actions/setup-node@v4
         with:

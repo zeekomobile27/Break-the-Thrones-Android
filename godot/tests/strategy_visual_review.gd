@@ -20,6 +20,24 @@ func _snap(file: String) -> void:
 				white_pixels+=1
 			samples+=1
 	print("Exposure review ",file,": ",float(white_pixels)/maxi(samples,1)," near-white pixel ratio")
+	if file=="05-entire-village.png":
+		# Actual rendered mountain basin: reject the washed-out yellow/white
+		# terrain seen in build 229, not just pixels with every channel white.
+		var pale:=0
+		var ground_count:=0
+		var total_luma:=0.0
+		for y in range(280,min(830,image.get_height()-80),4):
+			for x in range(10,image.get_width()-10,4):
+				var pixel:=image.get_pixel(x,y)
+				if pixel.r>.862 and pixel.g>.784 and pixel.b>.49:pale+=1
+				total_luma+=pixel.get_luminance()
+				ground_count+=1
+		var pale_ratio:=float(pale)/maxi(ground_count,1)
+		print("Mountain basin pale-pixel ratio: ",pale_ratio)
+		if pale_ratio>=.26 or total_luma/maxi(ground_count,1)<=.16:
+			push_error("Mountain terrain exposure outside accepted range")
+			quit(1)
+
 func _run() -> void:
 	folder = OS.get_environment("LOTV_VISUAL_REVIEW_DIR")
 	if folder.is_empty():
@@ -28,6 +46,16 @@ func _run() -> void:
 	village = load("res://scenes/strategy/village.tscn").instantiate()
 	root.add_child(village)
 	await process_frame
+	if OS.get_environment("LOTV_MOBILE_FRAME_ONLY")=="1":
+		village.focus=Vector3.ZERO
+		village.desired_focus=Vector3.ZERO
+		village.distance=310
+		village.desired_distance=310
+		village._sync_camera(1.0)
+		await _snap("23-mobile-renderer-overview.png")
+		print("PASS mobile Vulkan renderer overview (desktop software implementation; not phone performance)")
+		quit()
+		return
 	village.focus = Vector3(0,0,6)
 	village.desired_focus = village.focus
 	village.distance = 42
@@ -96,6 +124,14 @@ func _run() -> void:
 	village.desired_distance=48
 	village._sync_camera(1.0)
 	await _snap("17-royal-west-avenue.png")
+	# Actual system-house door is visible from this identical player-castle
+	# viewing direction (NPC's authored model front was originally -Z).
+	var npc:Node3D=village.npc_homes[0]
+	village.desired_focus=npc.position
+	village.desired_distance=13.5
+	village._sync_camera(1.0)
+	await _snap("22-system-house-front.png")
+
 	# A real imported/constructed bird close-up for mesh/wing inspection.
 	# This diagnostic only freezes an instant; the production camera remains fixed-angle.
 	village.set_process(false)

@@ -25,7 +25,21 @@ The asset pages provide complete creator credits. This package does not contain 
 - [Palm Tree Bark](https://polyhaven.com/a/palm_tree_bark) — see complete asset page creator credits.
 All are pinned CC0 photo maps. Original local architecture is preserved geometrically; deterministic new rafters, reeds, stone piers and window surrounds are designed within the same footprint. This is not a claim that the village is scanned photogrammetry.
 
-- [Kloppenheim 03 Pure Sky](https://polyhaven.com/a/kloppenheim_03_puresky) — Greg Zaal and Jarod Guest; 1K photographic sky only, no modern ground objects.
+- [Kloppenheim 05 Pure Sky](https://polyhaven.com/a/kloppenheim_05_puresky) — Greg Zaal and Jarod Guest; 1K photographic sky only, no modern ground objects.
 - [Planter Pot Clay](https://polyhaven.com/a/planter_pot_clay) — Amal Kumar; weathered earthenware modeled geometry.
 - [Ceramic Pot](https://polyhaven.com/a/ceramic_pot) — see full source creator credits; glazed ceramic vessel modeled geometry.
 The original public glTF binary and textures are individually pinned in `art/WORLD-SOURCE-PINS.json`; converted to self-contained GLBs without altering author materials. Pot dimensions are scaled to fit the original merchant table without collision changes.
+
+## Measured Al Hajar mountain relief — Oman, 230 terrain pass
+
+Terrain data courtesy of the U.S. Geological Survey (SRTM). Mapzen Terrain
+Tiles public dataset, accessed 2026-12-29 from
+[Registry of Open Data on AWS](https://registry.opendata.aws/terrain-tiles/).
+[Terrain tile attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)
+and [Terrarium elevation format](https://github.com/tilezen/joerd/blob/master/docs/formats.md).
+
+- Original tile: [Terrarium 12/2701/1776](https://elevation-tiles-prod.s3.amazonaws.com/terrarium/12/2701/1776.png).
+- HTTP source metadata: `srtm/N23E057.tif`; object last modified 2017-11-18 00:23:00 GMT.
+- Original PNG SHA-256: `f653a1e45ef5bc86ec9e8808a8d955b69b8667d19f06f631e5b5c22563c0778a`.
+- Original pixel window: x=94..237, y=14..157 inclusive, zero-based; all 20,736 samples have zero fractional blue channel. The actual 144×144 signed integer-metre elevations (630–1877m) are losslessly delta-coded, zlib-compressed and base85-encoded in `tools/hajar_dem.py`. Signed little-endian int16 decoded-crop SHA-256: `68774c5a660e6f1286ed3de7d6f096a54c6988d9db583af2b47f833372fe0cae`.
+- Crop midpoint approximately 23.2142° N, 57.4496° E (Al Hajar Mountains, near the Wadi Bani Awf area). The game terrain reproduces original DEM samples as mesh vertices after horizontal scaling to a 642m square and vertical scaling by 0.105; the fictional central town survey is flattened, with a smooth 32m apron. This is real measured elevation transformed for gameplay, not a 1:1 survey or a photographic background. No satellite photograph, additional texture, or proprietary elevation dataset is redistributed. No download/account is needed for production builds because the verified elevation samples are preserved locally in source.

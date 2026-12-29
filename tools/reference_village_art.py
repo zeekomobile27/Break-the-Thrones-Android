@@ -254,86 +254,57 @@ def stall():
     return a.finish()
 
 def valley():
-    """A continuous three-dimensional mountain basin with varied folded strata.
+    """Genuine three-dimensional Al Hajar mountain relief for the game valley.
 
-    The surveyed village rectangle remains exactly level. The foreground
-    alluvial apron transitions into irregular rounded foothills, a connected
-    inner range, and a taller broad range behind it. A non-uniform indexed grid
-    concentrates triangles on the relief rather than the flat town or horizon.
+    Real SRTM elevations (Mapzen Terrarium) are loaded and verified losslessly
+    from hajar_dem.py. Preserve every original DEM grid sample; interpolate
+    only the extra narrow grid next to the fictional surveyed village. No
+    Gaussian mounds, fractal peaks, synthetic contour bands or mesh smoothing.
+    Real topography is compressed into the game scale: it is inspired by the
+    Arabian Wadi Bani Awf area and is NOT a 1:1 geographical reconstruction.
     """
-    # Long, coarse cells on the entirely flat floor; relief sampled every
-    # ~2 m on the closest ranges, ~4 m at far distance. Shared boundaries
-    # and central-difference normals prevent seams between material groups.
-    pos=[float(i) for i in range(0,89,8)]+[93.,95.]
-    pos.extend(float(i) for i in range(97,240,2))
-    pos.extend(float(i) for i in range(241,322,4))
-    coord=[-v for v in pos[:0:-1]]+pos
+    from hajar_dem import load, SIZE
+
+    # Full original crop covers ~5 km; rescale horizontally to 642m. The
+    # approximately proportional vertical scale keeps real broad rock ledges,
+    # ridgelines, drainages, valleys and irregular cliffs. Flat village survey
+    # is unchanged, with a smooth local blending apron around its boundary.
+    dem=load()
+    ext=321.0
+    baseline=min(dem) # exactly 630m above sea level in the SRTM source
+    vertical_scale=.105
+    source_coords=[-ext+2*ext*i/(SIZE-1) for i in range(SIZE)]
+    transition_coords=[float(sign*v) for sign in (-1,1) for v in range(91,128,2)]
+    coord=sorted(set(source_coords+transition_coords+[-95.,-93.,93.,95.]))
     n=len(coord)
 
-    # Local mountain groups, not repeating radial sine ridges. Broad
-    # neighbouring massifs overlap to make elongated crests, lower saddles
-    # and open passages. Their orientations and proportions vary individually.
-    rng=random.Random(726914)
-    masses=[]
-    for count,radius,height_lo,height_hi,w_lo,w_hi in [
-        (11,163.,32.,55.,26.,45.),
-        (13,246.,46.,74.,33.,54.),
-        (8,306.,30.,53.,27.,45.),
-    ]:
-        phase=rng.uniform(0,math.tau)
-        for j in range(count):
-            a=phase+math.tau*j/count+rng.uniform(-.18,.18)
-            r=radius+rng.uniform(-19.,17.)
-            # A mass is stretched along its own folded geological direction.
-            heading=a+math.pi/2+rng.uniform(-.65,.65)
-            masses.append((r*math.cos(a),r*math.sin(a),math.cos(heading),math.sin(heading),
-                rng.uniform(w_lo,w_hi),rng.uniform(17.,31.),rng.uniform(height_lo,height_hi)))
+    def elevation(x,z):
+        # Mercator source rows increase toward the south, matching +Z.
+        u=max(0.,min(SIZE-1.,(x+ext)/(2*ext)*(SIZE-1)))
+        v=max(0.,min(SIZE-1.,(z+ext)/(2*ext)*(SIZE-1)))
+        i,j=int(u),int(v)
+        ii,jj=min(SIZE-1,i+1),min(SIZE-1,j+1)
+        fx,fz=u-i,v-j
+        a=dem[j*SIZE+i]*(1-fx)+dem[j*SIZE+ii]*fx
+        b=dem[jj*SIZE+i]*(1-fx)+dem[jj*SIZE+ii]*fx
+        return a*(1-fz)+b*fz
 
     def height(x,z):
-        # The surveyed town, plots, roads and fountains never change level.
-        d=max(abs(x)-95.,abs(z)-93.,0.)
+        dx=max(abs(x)-95.,0.);dz=max(abs(z)-93.,0.)
+        d=math.hypot(dx,dz)
         if d<=0.:return -.035
-        # Eroded alluvial fans blend gradually into the outer hills.
-        foot=fade(min(d/34.,1.))
-        wx=x+9*fbm(x*.020,z*.021,331,n=3)
-        wz=z+9*fbm(z*.025,x*.020,827,n=3)
-        weights=[]
-        for cx,cz,dx,dz,major,minor,top in masses:
-            vx=wx-cx;vz=wz-cz
-            u=(vx*dx+vz*dz)/major
-            v=(-vx*dz+vz*dx)/minor
-            q=u*u+v*v
-            if q<8.5:
-                # Continuous raised landforms with gentler lower skirt.
-                weights.append(top*math.exp(-q*.72))
-        largest=max(weights,default=0.)
-        joined=largest+min(16.,max(0.,sum(weights)-largest)*.16)
-        # Broad asymmetrical shoulders and shallow natural drainage.
-        # Low-amplitude smooth noise, no sharp folded abs() creases or
-        # excessive micro-elevation on a mountain-scale surface.
-        shape=fbm(wx*.034,wz*.034,614,n=3)
-        detail=fbm(wx*.087,wz*.071,141,n=2)
-        wash=fbm(wx*.026+wz*.009,wz*.044,915,n=3)
-        relief=(8.5*shape+2.8*detail-3.5*max(0.,wash))*min(1.,joined/24.)
-        return -.035+foot*max(0.,joined+relief)
+        # The only intentional landform alteration: flatten gameplay area
+        # and blend smoothly to measured elevation over a 32m local apron.
+        blend=fade(min(d/32.,1.))
+        return -.035+blend*(elevation(x,z)-baseline)*vertical_scale
 
     heights=[height(x,z) for z in coord for x in coord]
-    # Weathering: four diffusion passes round sharp crests while preserving
-    # connected large-scale erosion valleys. Weighted slopes are continuous
-    # across the adaptive grid; the flat town is an immutable boundary.
-    for _ in range(4):
-        softened=heights[:]
-        for j in range(1,n-1):
-            z=coord[j]
-            for i in range(1,n-1):
-                x=coord[i]
-                if abs(x)<=95. and abs(z)<=93.:continue
-                k=j*n+i
-                h=heights[k]
-                mean=.25*(heights[k-1]+heights[k+1]+heights[k-n]+heights[k+n])
-                softness=.21*fade(min(max(abs(x)-95.,abs(z)-93.,0.)/12.,1.))
-                softened[k]=max(-.035,h+(mean-h)*softness)
-        heights=softened
+    # Confirm representative outer DEM samples survive the game-scale
+    # transform without synthetic relief or smoothing adjustments.
+    for i,j in ((40,20),(100,20),(128,100),(16,90)):
+        x,z=source_coords[i],source_coords[j]
+        assert math.isclose(height(x,z),-.035+(dem[j*SIZE+i]-baseline)*vertical_scale,abs_tol=1e-8)
+
     v=[];colors=[]
     for j,z in enumerate(coord):
         ja=max(0,j-1);jb=min(n-1,j+1)
@@ -344,8 +315,7 @@ def valley():
             gz=(heights[jb*n+i]-heights[ja*n+i])/(coord[jb]-coord[ja])
             no=unit((-gx,1.,-gz))
             v.append((x,y,z,*no,x/3.7,z/3.7))
-            g=.91+.12*fbm(x*.09,z*.09,181,n=3)
-            colors.append((g,g*.99,g*.95,1))
+            colors.append((1.,1.,1.,1.)) # actual photographed material hues
     groups={GROUND:[],GRASS:[],MOUNTAIN:[]}
     for j in range(n-1):
         z=(coord[j]+coord[j+1])*.5
@@ -355,7 +325,7 @@ def valley():
             elif (abs(x)>95 or abs(z)>93) and max(heights[t] for t in (a,b,c,d))<1.6:k=GRASS
             else:k=GROUND
             groups[k].extend((a,c,b,b,c,d))
-    assert 50.<max(heights)<95. and min(heights)>=-.035
+    assert 110.<max(heights)<140. and min(heights)>=-.035
     assert len(v)<48000, "Terrain vertex budget"
     out=[]
     for k,ind in groups.items():

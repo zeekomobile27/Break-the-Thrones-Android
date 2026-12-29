@@ -13,7 +13,6 @@ var crop_root: Node3D
 var loaded_tier:=-1
 var loaded_farm:=-1
 var loaded_expanded:=false
-var water:MeshInstance3D
 var keep_box:=AABB(Vector3(-4,0,-14),Vector3(8,9,8))
 
 func setup(host:Node3D) -> void:
@@ -37,7 +36,6 @@ func setup(host:Node3D) -> void:
 	village._module(village.WELL,self,Vector3(4.15,0,1.2),Vector3.ONE*.8)
 	village._module(village.DATES,self,Vector3(-6.0,0,-.65),Vector3.ONE*.54)
 	village._module(village.GRAINS,self,Vector3(6.45,0,8.4),Vector3.ONE*.58)
-	_make_river()
 	_make_gardens()
 	_make_fountain()
 
@@ -275,26 +273,85 @@ func _make_gardens()->void:
 	village._module(village.CLOTH,self,Vector3(10.9,0,4.8),Vector3.ONE*.65)
 	# Distinct actual working buildings: farmhouse, mine workshop and
 	# storehouse. They are local architectural scenery, not new balances.
-	village._module(village.NPC_HOME,self,Vector3(-8.65,0,-1.8),Vector3.ONE*.46,0)
+	village._module(village.NPC_HOME,self,Vector3(-8.65,0,-1.8),Vector3.ONE*.46,PI)
 	village._module(village.NPC_HOME,self,Vector3(8.65,0,-3.5),Vector3.ONE*.43,PI*.50)
-	village._module(village.NPC_HOME,self,Vector3(9.15,0,8.6),Vector3.ONE*.46,-PI*.50)
+	village._module(village.NPC_HOME,self,Vector3(9.15,0,8.6),Vector3.ONE*.46,PI*.50)
 	# Living planted forecourt, keeping the pedestrian's isolated walking
 	# corridor clear, and lush outskirts rather than blank surrounding dirt.
 	for at in [Vector3(-3.95,0,1.65),Vector3(5.7,0,-.75),Vector3(5.45,0,12.9),Vector3(-4.2,0,14.0),Vector3(10.3,0,12.9)]:
 		village._garden_patch(self,at,Vector2(1.15,1.4),int(at.x*31))
 		village._module(village.REFERENCE_SHRUB,self,at,Vector3.ONE*.65,at.z)
 		village._module(village.CLAY_POT,self,at+Vector3(.6,0,.55),Vector3.ONE*.64)
-	for x in [-21.5,-14.8,14.8,21.5]:
-		for z in [-22,-17,14,20,25]:
-			var at:=Vector3(x,0,z)
-			village._garden_patch(self,at,Vector2(2.7,2.15),int(x*z))
-			_peripheral_tree(at,.55,z*.17,int(x+z))
-			village._module(village.REFERENCE_SHRUB,self,at+Vector3(1.4,0,1.1),Vector3.ONE*.51)
-	for x in [-10.2,-5.7,5.7,10.2]:
-		village._module(village.PALM_LOD,self,Vector3(x,0,18.6),Vector3.ONE*.8,x*.19)
+	_make_outer_countryside()
 	for x in [-10.0,-6.7,6.7,10.0]:
 		village._module(village.REFERENCE_SHRUB,self,Vector3(x,0,14.2),Vector3.ONE*.55)
 	# Marble fountain enclosure, columns and true water geometry.
+func _make_outer_countryside()->void:
+	# Established orchard terraces and a modest stone hamlet around the
+	# estate approach. Every home is scenery, not a selectable player parcel.
+	var roadside:=Node3D.new()
+	roadside.name="HistoricalEstateCountryside"
+	add_child(roadside)
+	var homes=[
+		[Vector3(22.0,0,-10.8),.67,-PI*.48],
+		[Vector3(23.0,0,.4),.76,-PI*.48],
+		[Vector3(22.1,0,11.2),.67,-PI*.52],
+		[Vector3(-7.5,0,26.1),.72,PI*.52],
+		[Vector3(8.3,0,25.2),.68,-PI*.48],
+		[Vector3(-18.0,0,26.7),.76,PI],
+		[Vector3(18.8,0,27.8),.62,PI],
+		[Vector3(-7.0,0,34.9),.56,PI*.5],
+		[Vector3(7.7,0,34.8),.72,-PI*.5],
+	]
+	for i in homes.size():
+		var at:Vector3=homes[i][0]
+		# Authored home fronts face local -Z; the layout headings above use +Z.
+		var home:Node3D=village._module(village.NPC_HOME,roadside,at,Vector3.ONE*float(homes[i][1]),float(homes[i][2])+PI)
+		home.name="RoadsideStoneHouse_%02d"%i
+		for mesh in home.find_children("*","MeshInstance3D",true,false):
+			mesh.lod_bias=.5
+		var entry:=Vector3(sin(float(homes[i][2])),0,cos(float(homes[i][2])))
+		village._module(village.CLAY_POT,roadside,at+entry*2.6+Vector3(.4,0,.4),Vector3.ONE*.72)
+	# Each terrace has aligned fruit/palm plantings and small shrubs. Mature
+	# outer crowns use the low-detail shared model, with the near focal
+	# orchard retaining detailed foliage.
+	var terraces=[
+		[Vector3(-20.7,.39,-10.5),6.0,7.0],
+		[Vector3(-20.7,.53,-1.6),6.0,7.0],
+		[Vector3(-20.7,.41,7.4),6.0,7.0],
+		[Vector3(-20.7,.34,16.0),6.0,6.3],
+		[Vector3(20.9,.47,-21.0),6.4,7.0],
+		[Vector3(21.0,.31,20.4),6.6,5.5],
+		[Vector3(-11.2,.36,38.6),7.0,6.2],
+		[Vector3(12.2,.41,38.0),7.3,6.7],
+	]
+	for i in terraces.size():
+		var c:Vector3=terraces[i][0]
+		var w:float=terraces[i][1]
+		var d:float=terraces[i][2]
+		for dx in [-.26,.26]:
+			for dz in [-.25,.25]:
+				var p:=c+Vector3(w*dx,0,d*dz)
+				_peripheral_tree(p,.60,float(i)*.74+dx,int(i*11+dx*13+dz*17))
+		for dz in [-.36,.36]:
+			village._module(village.REFERENCE_SHRUB,roadside,c+Vector3(0,0,d*dz),Vector3.ONE*.45,i*.41)
+	# Palm-shaded stopping court directly outside the main gate; open center
+	# retains a clear avenue and framing toward the castle.
+	for side in [-1,1]:
+		for z in [19.0,24.0,30.2,42.0]:
+			var p:=Vector3(side*(3.7 if z<35 else 4.4),0,z)
+			village._garden_patch(roadside,p,Vector2(1.65,1.55),int(z+side))
+			village._module(village.PALM_LOD,roadside,p,Vector3.ONE*.7,z*.14)
+		for p in [Vector3(side*13.7,0,22.9),Vector3(side*13.8,0,32.7),Vector3(side*17.2,0,-22.0)]:
+			village._garden_patch(roadside,p,Vector2(1.9,2.05),int(p.x*p.z))
+			_peripheral_tree(p,.65,p.z*.17,int(p.z))
+	# A roadside artisan shelter, out of the walking path and away from the
+	# resident/farm interactions inside the walls.
+	village._module(village.REFERENCE_STALL,roadside,Vector3(5.7,0,19.6),Vector3.ONE*.77,-PI*.5)
+	village._module(village.POTTERY,roadside,Vector3(5.32,0,19.6),Vector3.ONE*.75,-PI*.5)
+	village._module(village.REFERENCE_STALL,roadside,Vector3(-5.9,0,19.6),Vector3.ONE*.74,PI*.5)
+	village._module(village.DATES,roadside,Vector3(-5.60,0,19.6),Vector3.ONE*.72,PI*.5)
+
 func _make_fountain()->void:
 	var basin:=WATER.new()
 	add_child(basin)
@@ -415,56 +472,3 @@ func _plant(tier:int,expanded:bool) -> void:
 	mesh.multimesh=mm
 	crop_root.add_child(mesh)
 
-func _river_x(z:float)->float:
-	return -17.9+1.15*sin(z*.16)+.65*sin(z*.34)
-
-func _make_river()->void:
-	# Continuous meandering 3D surface with animated world-space flow.
-	var st:=SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var shader:=Shader.new()
-	shader.code="""
-shader_type spatial;
-render_mode cull_disabled;
-varying vec3 world_pos;
-void vertex() { world_pos=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz; }
-void fragment(){
-	vec2 p=world_pos.xz;
-	float wave=sin(p.y*5.2-TIME*4.1+sin(p.x*2.2+TIME*.4)*1.7);
-	float wave2=sin(p.y*10.0-TIME*5.8+p.x*4.0);
-	float ripple=pow(max(0.0,wave*.68+wave2*.32),6.0);
-	float flow=sin(p.y*.93-TIME*1.4+sin(p.x*1.6))*0.5+0.5;
-	ALBEDO=mix(vec3(.025,.22,.33),vec3(.045,.40,.54),flow)+ripple*vec3(.26,.29,.30);
-	ROUGHNESS=.26;
-	SPECULAR=.7;
-	METALLIC=.16;
-}
-"""
-	var material:=ShaderMaterial.new()
-	material.shader=shader
-	st.set_material(material)
-	for i in 72:
-		var z:float=-49.0+i*1.38
-		var nz:=z+1.38
-		var x:=_river_x(z)
-		var nx:=_river_x(nz)
-		var w:=2.0+.28*cos(z*.15)
-		var nw:=2.0+.28*cos(nz*.15)
-		for p in [Vector3(x-w,.105,z),Vector3(nx-nw,.105,nz),Vector3(x+w,.105,z),Vector3(x+w,.105,z),Vector3(nx-nw,.105,nz),Vector3(nx+nw,.105,nz)]:
-			st.set_normal(Vector3.UP)
-			st.add_vertex(p)
-		# Rustic irregular banks of stone, one simple mesh per visible segment.
-		if i%3==0:
-			for sign_v in [-1,1]:
-				village._garden_patch(self,Vector3(x+sign_v*(w+.65),0,z),Vector2(.95,2.3),i)
-	water=MeshInstance3D.new()
-	water.name="FlowingRiver"
-	water.mesh=st.commit()
-	add_child(water)
-	water.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var bridge_z:=10.4
-	var bx:=_river_x(bridge_z)
-	for i in 8:
-		village._box(self,Vector3(bx-2.8+i*.8,.30,bridge_z),Vector3(.83,.40,2.15),village.wall_material)
-	for s in [-1,1]:
-		village._box(self,Vector3(bx,.61,bridge_z+s*.98),Vector3(6.25,.27,.20),village.wall_material)

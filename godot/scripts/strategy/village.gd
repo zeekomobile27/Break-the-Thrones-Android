@@ -29,6 +29,11 @@ const LOT_COUNT := 100
 const VILLAGE_YAW := -0.64
 const VILLAGE_PITCH := 0.56
 const BUILDING_HEADING := 0.0
+# The authored system home and market open toward local -Z, unlike the
+# keeps and public palace (+Z). Align actual gateways, not numeric yaws.
+const NPC_AND_STALL_YAW := BUILDING_HEADING + PI
+const KEEP_FRONT_LOCAL := Vector3.BACK
+const NPC_FRONT_LOCAL := Vector3.FORWARD
 const ZOOM_MIN := 3.0
 const ZOOM_MAX := 310.0
 const EYE_HEIGHT_MIN := 1.15
@@ -105,9 +110,11 @@ func _ready() -> void:
 
 func _setup_environment() -> void:
 	var s := DirectionalLight3D.new()
-	s.rotation_degrees = Vector3(-45, -35, 0)
+	# The approved screenshot has sunlight from upper-right of the
+	# fixed camera, and cast shadows extending to the lower-left.
+	s.rotation_degrees = Vector3(-38, 82, 0)
 	s.light_color = Color(1.0, 0.98, 0.95)
-	s.light_energy = 0.86
+	s.light_energy = 0.79
 	s.shadow_enabled = true
 	s.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	s.directional_shadow_max_distance = 180.0
@@ -117,7 +124,7 @@ func _setup_environment() -> void:
 	add_child(s)
 	var sky_material := PanoramaSkyMaterial.new()
 	sky_material.panorama = load("res://art/world/daylight.hdr")
-	sky_material.energy_multiplier = 1.05
+	sky_material.energy_multiplier = 0.86
 	var sky := Sky.new()
 	sky.sky_material = sky_material
 	var env := Environment.new()
@@ -125,7 +132,7 @@ func _setup_environment() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.83,0.85,0.91)
-	env.ambient_light_energy = 0.48
+	env.ambient_light_energy = 0.43
 	env.ambient_light_sky_contribution = 0.0
 	env.reflected_light_source = 1
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
@@ -220,8 +227,9 @@ func _disable_terrain_shadow_cast(n: Node) -> void:
 
 func _apply_landscape_material(terrain: Node3D) -> void:
 	# All terrain uses one continuous world-space material. The actual scanned
-	# soil, leafy grass, and weathered limestone retain their photographic RGB.
-	# No synthetic painted greens, periodic geological stripes, or flat backdrop.
+	# soil, leafy grass, and natural limestone use real photographic detail.
+	# Calibrated exposure and neutral-toned macro fractures prevent a washed-
+	# out yellow mountain in the mobile-compatible renderer.
 	var stone:=_find_material(terrain,"refmountain",Color(.57,.53,.46))
 	if floor_material.albedo_texture==null or grass_material.albedo_texture==null or stone.albedo_texture==null:
 		return
@@ -231,6 +239,7 @@ render_mode cull_back, diffuse_burley;
 uniform sampler2D earth_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D grass_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D fractured_rock_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D earth_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D grass_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -248,19 +257,25 @@ float noise2(vec2 p) {
 		mix(hash2(i+vec2(0.0,1.0)),hash2(i+vec2(1.0,1.0)),f.x),f.y);
 }
 vec2 rotated(vec2 p) { return vec2(0.866*p.x+0.5*p.y,-0.5*p.x+0.866*p.y); }
-// Seamless triplanar weathered-rock photography replaces the previous
-// orange horizontal cliff bands. Broad irregular colour changes are gentle;
-// genuine surface detail comes solely from the neutral photogrammetric scan.
+// Two genuine rock scans across different scales. Interrupted, rotated
+// fractures expose the strata without creating regular orange bands.
 vec3 cliff_color(vec3 p,vec3 n) {
 	vec3 w=pow(abs(n),vec3(3.0));
 	w/=max(w.x+w.y+w.z,0.0001);
 	vec3 rock=texture(rock_tex,p.zy/4.4).rgb*w.x
 		+texture(rock_tex,p.xz/5.1).rgb*w.y
 		+texture(rock_tex,p.xy/4.4).rgb*w.z;
+	vec3 coarse=texture(fractured_rock_tex,rotated(p.zy)/21.0).rgb*w.x
+		+texture(fractured_rock_tex,rotated(p.xz)/26.0).rgb*w.y
+		+texture(fractured_rock_tex,rotated(p.xy)/19.0).rgb*w.z;
 	float mineral=noise2(p.xz*0.027+vec2(2.1,8.2));
-	float cool=smoothstep(28.0,75.0,p.y);
-	// Slight colour temperature shift, not a painted contour or stripe.
-	return rock*(0.86+mineral*0.20)*mix(vec3(1.0),vec3(0.91,0.96,1.03),cool*0.40);
+	float broken=noise2(p.xz*0.083+vec2(p.y*.022,7.1));
+	vec3 raw=mix(rock,coarse,0.32+broken*.28);
+	float lum=dot(raw,vec3(.2126,.7152,.0722));
+	vec3 graded=mix(raw,vec3(lum),.48);
+	// Compatibility lighting pushed the previous stone to near-white;
+	// this darkens the linear response while preserving scanned detail.
+	return graded*(0.46+mineral*0.14)*vec3(.92,.97,1.04);
 }
 vec3 cliff_normal(vec3 p,vec3 n) {
 	vec3 w=pow(abs(n),vec3(3.0));
@@ -281,7 +296,7 @@ void fragment() {
 	float field=noise2(p*0.036+vec2(4.1,9.3))*0.70+noise2(p*0.112-vec2(5.0,3.0))*0.30;
 	float edge=max(abs(p.x)/95.0,abs(p.y)/93.0);
 	float boundary=smoothstep(0.76,1.07,edge+(field-0.5)*0.21);
-	float meadow=smoothstep(0.53,0.73,field)*0.83;
+	float meadow=smoothstep(0.47,0.68,field)*0.88;
 	float mottling=noise2(p*0.42+vec2(8.0));
 	float greenery=clamp(max(boundary,meadow)*(0.78+0.22*mottling),0.0,1.0);
 	// The natural dirt lane widens toward the market without square edges.
@@ -301,11 +316,12 @@ void fragment() {
 		// macro texture. Near details: real dust, stones, leaf litter, grass.
 		vec3 e1=texture(earth_tex,p/1.65).rgb;
 		vec3 e2=texture(earth_tex,rotated(p)/4.7+vec2(0.31,0.64)).rgb;
-		vec3 earth=mix(e1,e2,0.25+0.20*field)*(0.93+0.13*field);
+		vec3 earth=mix(e1,e2,0.25+0.20*field)*(0.66+0.12*field);
 		vec3 g1=texture(grass_tex,p/1.78).rgb;
 		vec3 g2=texture(grass_tex,rotated(p)/4.3+vec2(0.61,0.22)).rgb;
-		// Actual leaf/soil hues: no luminance-to-artificial-olive recolouring.
-		vec3 grass=mix(g1,g2,0.27+0.21*mottling);
+		// Leaf scan naturally contains dry soil. A gentle green grade brings
+		// living vegetation back without painting a flat artificial color.
+		vec3 grass=mix(g1,g2,0.27+0.21*mottling)*vec3(.58,.80,.48);
 		result=mix(earth,grass,greenery);
 		vec2 soil=texture(earth_normal_tex,p/1.65).xy*2.0-1.0;
 		vec2 leaves=texture(grass_normal_tex,p/1.78).xy*2.0-1.0;
@@ -329,6 +345,7 @@ void fragment() {
 	mat.set_shader_parameter("earth_tex",floor_material.albedo_texture)
 	mat.set_shader_parameter("grass_tex",grass_material.albedo_texture)
 	mat.set_shader_parameter("rock_tex",stone.albedo_texture)
+	mat.set_shader_parameter("fractured_rock_tex",preload("res://art/world/shared_textures/5c6858541108fc34e5726ecf4d8d942d6301155c489e7341619260f2909570c5.jpg"))
 	mat.set_shader_parameter("earth_normal_tex",floor_material.normal_texture)
 	mat.set_shader_parameter("grass_normal_tex",grass_material.normal_texture)
 	mat.set_shader_parameter("rock_normal_tex",stone.normal_texture)
@@ -376,7 +393,7 @@ func _build_village() -> void:
 	positions.append_array([Vector3(-5.1,0,-65),Vector3(5.1,0,-52),Vector3(-5.1,0,57),Vector3(5.1,0,70)])
 	for i in positions.size():
 		var at := positions[i]
-		var heading := BUILDING_HEADING
+		var heading := NPC_AND_STALL_YAW
 		var home := _module(NPC_HOME,root_geometry,at,Vector3.ONE*(0.87+float(i%3)*0.045),heading)
 		home.name="SystemResidentHome_%02d"%(i+1)
 		npc_homes.append(home)
@@ -401,7 +418,7 @@ func _build_village() -> void:
 	for i in 6:
 		var z := 23.0 + float(i/2)*9.0
 		var x := -5.1 if i%2==0 else 5.1
-		var stall := _module(REFERENCE_STALL,root_geometry,Vector3(x,0,z),Vector3.ONE*(0.94+0.035*(i%3)),BUILDING_HEADING)
+		var stall := _module(REFERENCE_STALL,root_geometry,Vector3(x,0,z),Vector3.ONE*(0.94+0.035*(i%3)),NPC_AND_STALL_YAW)
 		_register_landmark("market",i,stall,AABB(Vector3(-2.5,0,-2.0),Vector3(5.0,3.5,4.0)))
 		_module([DATES,GRAINS,POTTERY,CLOTH][i%4],stall,Vector3.ZERO)
 		_module(CLAY_POT,stall,Vector3(1.8,0,0.7),Vector3.ONE*(1.2+0.12*(i%2)))

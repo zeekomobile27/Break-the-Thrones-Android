@@ -189,11 +189,23 @@ func _run() -> void:
 			assert(scene.selected_landmark.is_empty())
 		scene.lots[i].tier=0
 		scene._build_plot(i)
+	# Physical front vectors: the NPC mesh was authored facing -Z,
+	# while player keeps and the public palace face +Z. This catches
+	# the old false-positive "same rotation" check.
+	var front:Vector3=Vector3.BACK
 	for home:Node3D in scene.npc_homes:
-		assert(is_equal_approx(home.rotation.y,scene.BUILDING_HEADING))
+		assert((home.global_basis*scene.NPC_FRONT_LOCAL).normalized().dot(front)>.999)
 	for landmark in scene.landmarks:
 		if landmark.kind in ["market","palace"]:
-			assert(is_equal_approx(landmark.node.rotation.y,scene.BUILDING_HEADING))
+			var authored_front:Vector3=scene.NPC_FRONT_LOCAL if landmark.kind=="market" else scene.KEEP_FRONT_LOCAL
+			assert((landmark.node.global_basis*authored_front).normalized().dot(front)>.999)
+	# Check directional shadow projects toward left/lower screen, not
+	# a head-on overbright facade. All buildings share this same sun.
+	var sun:DirectionalLight3D=scene.find_children("*","DirectionalLight3D",true,false)[0]
+	var shadow_dir:Vector3=-sun.global_basis.z
+	var shadow_flat:=Vector3(shadow_dir.x,0,shadow_dir.z)
+	assert(shadow_flat.dot(scene.camera.global_basis.x)<-.25)
+	assert(shadow_flat.dot(Vector3(sin(scene.VILLAGE_YAW),0,cos(scene.VILLAGE_YAW)))>.20)
 	# System residences, market stalls, and the palace have distinct read-only
 	# landmark selection and cannot reuse the player's upgrade action.
 	for kind in ["resident","market","palace"]:
