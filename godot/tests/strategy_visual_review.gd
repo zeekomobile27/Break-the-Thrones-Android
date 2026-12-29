@@ -100,5 +100,13 @@ func _run() -> void:
 	village.pitch=.73
 	village._sync_camera(1.0)
 	await _snap("11-royal-palace-reverse.png")
+	village.focus=Vector3(-4,0,4)
+	village.desired_focus=village.focus
+	village.distance=48
+	village.desired_distance=48
+	village.pitch=.68
+	village.yaw=-.72
+	village._sync_camera(1.0)
+	await _snap("17-royal-river.png")
 	print("PASS real portrait frames: district, market, house upgrade, full village and royal palace from opposite directions")
 	quit()

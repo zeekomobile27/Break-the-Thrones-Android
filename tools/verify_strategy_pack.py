@@ -11,11 +11,11 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         candidates=[n for n in entries if n.startswith('assets/') and n.endswith('.pck')]
         if not candidates:raise RuntimeError('Strategic entry scene absent from Android package')
         pck=z.read(candidates[0])
-        assert all(key in pck for key in (b'boot.tscn',b'boot.gd',b'live_village.tscn',b'reference_resident.glb',b'referencehome1.glb',b'referencecastle5.glb',b'referencecastle1.glb',b'referencecastlewalls.glb',b'referenceprivatecourt.glb',b'private_court.gd',b'referencepalace.glb',b'referenceterrain.glb',b'live_entry.gd',b'village_session.gd'))
+        assert all(key in pck for key in (b'boot.tscn',b'boot.gd',b'live_village.tscn',b'reference_resident.glb',b'referencehome1.glb',b'referencecastle5.glb',b'referencecastle1.glb',b'referencecastlewalls.glb',b'referenceprivatecourt.glb',b'private_court.gd',b'referencepalace.glb',b'royal_water.gd',b'referenceterrain.glb',b'live_entry.gd',b'village_session.gd'))
         assert b'strategy_preview.gd' not in pck and b'art/character/historical_traveler.glb.import' not in pck
     else:
         for key in ('scenes/strategy/boot.tscn','scripts/strategy/boot.gd','lotv-auth-seal.png','reference_resident.glb','referencehome1.glb','referencecastle5.glb','referencecastle1.glb','referencecastlewalls.glb','referenceprivatecourt.glb','private_court.gd',
-                    'reference_tree.glb','referenceterrain.glb','referencepalace.glb',
+                    'reference_tree.glb','referenceterrain.glb','referencepalace.glb','royal_water.gd',
                     'scripts/strategy/live_entry.gd','scripts/strategy/village.gd','village_session.gd','secure_session.gd'):
             # Godot compiles GDScript to .gdc in some exports; match stems.
             assert present(key) or present(key.removesuffix('.gd')),key

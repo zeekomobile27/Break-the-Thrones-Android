@@ -62,8 +62,11 @@ var gesture_angle := 0.0
 var gesture_center := Vector2.ZERO
 var gesture_active := false
 var mouse_orbit := false
-var orbit_touch:=false
-var camera_mode_button:Button
+var gesture_hint:Label
+var pan_velocity:=Vector3.ZERO
+var pan_sample_usec:=0
+var last_pan_drag_usec:=0
+var pan_gliding:=false
 var mouse_down := false
 var floor_material: StandardMaterial3D
 var grass_material: StandardMaterial3D
@@ -382,13 +385,15 @@ func _build_village() -> void:
 	# ground only: all 100 reserved player parcel IDs and NPC homes survive.
 	royal_palace = _module(ROYAL_PALACE, root_geometry, Vector3.ZERO)
 	royal_palace.name = "RoyalVillagePalace"
-	_register_landmark("palace",0,royal_palace,AABB(Vector3(-13,-.06,-15),Vector3(26,18.12,30)),[
-		AABB(Vector3(-5.8,.55,-10.55),Vector3(11.6,8.1,10.0)),
-		AABB(Vector3(-4.4,8.55,-10.0),Vector3(8.8,9.43,8.8)),
-		AABB(Vector3(-8.95,.5,-11.18),Vector3(3.33,5.0,11.32)),
-		AABB(Vector3(5.62,.5,-11.18),Vector3(3.33,5.0,11.32)),
-		AABB(Vector3(-8.58,5.5,-7.75),Vector3(2.6,3.4,2.6)),
-		AABB(Vector3(5.98,5.5,-7.75),Vector3(2.6,3.4,2.6))])
+	_register_landmark("palace",0,royal_palace,AABB(Vector3(-13.05,-.06,-14.85),Vector3(26.1,17.80,29.7)),[
+		AABB(Vector3(-6.30,.90,-10.58),Vector3(12.60,5.60,10.65)),
+		AABB(Vector3(-5.30,6.60,-9.90),Vector3(10.60,3.90,8.48)),
+		AABB(Vector3(-5.65,10.48,-9.60),Vector3(11.3,7.22,7.30)),
+		AABB(Vector3(-9.98,.83,-11.23),Vector3(3.84,8.90,11.68)),
+		AABB(Vector3(6.14,.83,-11.23),Vector3(3.84,8.90,11.68))])
+	var royal_water:Node3D=preload("res://scripts/strategy/royal_water.gd").new()
+	root_geometry.add_child(royal_water)
+	royal_water.build(self)
 	for side in [-1,1]:
 		for z in [5.3,10.5]:
 			_module(REFERENCE_SHRUB,royal_palace,Vector3(side*8.7,.79,z),Vector3.ONE*.67,float(side)+z)
@@ -619,7 +624,7 @@ func _setup_life() -> void:
 
 func _sync_camera(blend: float) -> void:
 	focus = focus.lerp(desired_focus, blend)
-	distance = lerpf(distance, desired_distance, blend)
+	distance = exp(lerpf(log(maxf(distance,.01)),log(maxf(desired_distance,.01)),blend))
 	camera_yaw = lerp_angle(camera_yaw, yaw, blend)
 	camera_pitch = lerpf(camera_pitch,clampf(pitch,PITCH_MIN,PITCH_MAX),blend)
 	camera.transform=_camera_pose(focus,distance,camera_yaw,camera_pitch)
@@ -637,29 +642,65 @@ func _camera_pose(at: Vector3, zoom: float, heading: float, elevation: float) ->
 			continue
 		var local_target:=palace.to_local(target)
 		var local:=palace.to_local(camera_position)
-		for box:AABB in landmark.get("collision_bounds",[]):
-			if not box.has_point(local):
-				continue
-			# Only solid palace masses have exclusion volumes: the open
-			# courtyard, entry portico, and market stay freely traversable.
-			var ray:=local-local_target
-			var hit:Variant=box.intersects_ray(local_target,ray.normalized())
-			if not box.has_point(local_target) and hit is Vector3 and ray.length()>.01:
-				local=hit-ray.normalized()*.45
-			else:
-				var distances:=[local.x-box.position.x,box.end.x-local.x,local.z-box.position.z,box.end.z-local.z,box.end.y-local.y]
-				var side:=distances.find(distances.min())
-				match side:
-					0:local.x=box.position.x-.45
-					1:local.x=box.end.x+.45
-					2:local.z=box.position.z-.45
-					3:local.z=box.end.z+.45
-					4:local.y=box.end.y+.45
+		var boxes:Array=landmark.get("collision_bounds",[])
+		local=_resolve_palace_camera(local_target,local,boxes,palace.to_local(Vector3(0,EYE_HEIGHT_MIN,0)).y)
 		camera_position=palace.to_global(local)
 	camera_position.y=maxf(camera_position.y,EYE_HEIGHT_MIN)
 	if camera_position.distance_squared_to(target)<.04:
 		camera_position=target+Vector3(0,EYE_HEIGHT_MIN,.6)
-	return Transform3D(Basis.looking_at(target-camera_position,Vector3.UP),camera_position)
+	var aim:=target-camera_position
+	var up:=Vector3.FORWARD if absf(aim.normalized().dot(Vector3.UP))>.9999 else Vector3.UP
+	return Transform3D(Basis.looking_at(aim,up),camera_position)
+
+func _inside_palace_mass(point:Vector3,boxes:Array)->bool:
+	for box:AABB in boxes:
+		if box.grow(.22).has_point(point):return true
+	return false
+
+func _resolve_palace_camera(aim:Vector3,desired:Vector3,boxes:Array,eye_floor:float)->Vector3:
+	# Resolve against the UNION of the solid storeys, not by pushing
+	# sequentially through intersecting boxes. A floor-clamped ray hit
+	# otherwise moves straight back into the next solid storey.
+	desired.y=maxf(eye_floor,desired.y)
+	if not _inside_palace_mass(desired,boxes):return desired
+	var ray:=desired-aim
+	if ray.length_squared()>.001 and not _inside_palace_mass(aim,boxes):
+		var distance_to_hit:=INF
+		var before_hit:=desired
+		for box:AABB in boxes:
+			var hit:Variant=box.intersects_ray(aim,ray.normalized())
+			if hit is Vector3:
+				var d:float=aim.distance_squared_to(hit)
+				if d<distance_to_hit and d<ray.length_squared():
+					distance_to_hit=d
+					before_hit=hit-ray.normalized()*.45
+		before_hit.y=maxf(eye_floor,before_hit.y)
+		if distance_to_hit<INF and before_hit.distance_squared_to(aim)>.04 and not _inside_palace_mass(before_hit,boxes):
+			return before_hit
+	# The aim can be underneath/inside the keep. Pick the nearest exit
+	# face which is clear of ALL solid volumes after applying eye height.
+	var merged:AABB=boxes[0]
+	for box:AABB in boxes:merged=merged.merge(box)
+	var candidates:Array[Vector3]=[]
+	var bounds:Array=boxes.duplicate()
+	bounds.append(merged)
+	for box:AABB in bounds:
+		candidates.append_array([
+			Vector3(box.position.x-.45,desired.y,desired.z),
+			Vector3(box.end.x+.45,desired.y,desired.z),
+			Vector3(desired.x,desired.y,box.position.z-.45),
+			Vector3(desired.x,desired.y,box.end.z+.45),
+			Vector3(desired.x,box.end.y+.45,desired.z),
+			Vector3(desired.x,maxf(eye_floor,box.position.y-.45),desired.z)])
+	var best:=Vector3(desired.x,merged.end.y+.45,desired.z)
+	var best_distance:=INF
+	for c:Vector3 in candidates:
+		if c.distance_squared_to(aim)<=.04 or _inside_palace_mass(c,boxes):continue
+		var length:=desired.distance_squared_to(c)
+		if length<best_distance:
+			best_distance=length
+			best=c
+	return best
 
 func _desired_pose() -> Transform3D:
 	return _camera_pose(desired_focus,desired_distance,yaw,pitch)
@@ -699,7 +740,10 @@ func _process(delta: float) -> void:
 	clock += delta
 	if camera:
 		_update_gesture()
-		_sync_camera(1.0-exp(-10.5*delta))
+		_update_pan_glide(delta)
+		# Tighter tracking during contact, softer settle once released.
+		var responsiveness:=27.0 if not fingers.is_empty() or mouse_down or mouse_orbit else 14.0
+		_sync_camera(1.0-exp(-responsiveness*delta))
 	for r in residents:
 		var person: ValleyAvatarVisual = r.node
 		if not person.is_visible_in_tree():
@@ -725,13 +769,16 @@ func _process(delta: float) -> void:
 		b.get_node("WingLeft").rotation.z = sin(clock*7.4+i)*0.68
 		b.get_node("WingRight").rotation.z = -sin(clock*7.4+i)*0.68
 
+func _camera_zoom_max()->float:
+	return ZOOM_MAX
+
 func _zoom(factor: float, anchor_screen: Vector2=Vector2.INF) -> void:
 	if not is_finite(factor) or factor<=0:
 		return
 	var anchor:=Vector3.INF
 	if anchor_screen.is_finite():
 		anchor=_ground_at(anchor_screen,_desired_pose())
-	desired_distance=clampf(desired_distance*factor,ZOOM_MIN,ZOOM_MAX)
+	desired_distance=clampf(desired_distance*factor,ZOOM_MIN,_camera_zoom_max())
 	if anchor.is_finite():
 		_anchor_shift(anchor,anchor_screen)
 
@@ -749,6 +796,61 @@ func _pan(relative: Vector2, screen: Vector2=Vector2.INF) -> void:
 	var units:=2.0*tan(deg_to_rad(camera.fov)*.5)*desired_distance/width
 	desired_focus+=(-horizontal*relative.x+forward*relative.y/maxf(.48,sin(pitch)))*units
 	_clamp_focus()
+
+func _stop_camera_motion()->void:
+	pan_velocity=Vector3.ZERO
+	pan_sample_usec=0
+	last_pan_drag_usec=0
+	pan_gliding=false
+
+func _begin_pan()->void:
+	_stop_camera_motion()
+	# Catch the camera at the position actually visible on touch-down;
+	# residual interpolation cannot cause a tap or new swipe to drift.
+	desired_focus=focus
+	desired_distance=distance
+	yaw=camera_yaw
+	pitch=camera_pitch
+	pan_sample_usec=Time.get_ticks_usec()
+
+func _drag_pan(relative:Vector2,screen:Vector2)->void:
+	var before:=desired_focus
+	_pan(relative,screen)
+	var now:=Time.get_ticks_usec()
+	var dt:=clampf(float(now-pan_sample_usec)*.000001,.012,.085)
+	var velocity:Vector3=(desired_focus-before)/dt
+	# Bounded world-space momentum scales naturally with camera distance.
+	# A street-level swipe settles in metres, a distant swipe in map tiles.
+	velocity=velocity.limit_length(maxf(3.0,desired_distance*1.35))
+	if last_pan_drag_usec==0 or now-last_pan_drag_usec>120000:
+		pan_velocity=velocity
+	else:
+		pan_velocity=pan_velocity.lerp(velocity,.68)
+	pan_sample_usec=now
+	last_pan_drag_usec=now
+
+func _end_pan(allow_glide:bool)->void:
+	var recent:=last_pan_drag_usec!=0 and Time.get_ticks_usec()-last_pan_drag_usec<100000
+	pan_gliding=allow_glide and recent and pan_velocity.length_squared()>.12
+	if not pan_gliding:
+		_stop_camera_motion()
+
+func _update_pan_glide(delta:float)->void:
+	if not pan_gliding or not fingers.is_empty() or mouse_down or mouse_orbit:
+		return
+	# Analytic exponential decay makes the coast independent of frame rate.
+	var decay:=exp(-10.5*delta)
+	var wanted:=pan_velocity*((1.0-decay)/10.5)
+	var before:=desired_focus
+	desired_focus+=wanted
+	_clamp_focus()
+	var applied:=desired_focus-before
+	# At a map edge, remove only the blocked component (no springback).
+	if absf(applied.x-wanted.x)>.001:pan_velocity.x=0.0
+	if absf(applied.z-wanted.z)>.001:pan_velocity.z=0.0
+	pan_velocity*=decay
+	if pan_velocity.length_squared()<.025:
+		_stop_camera_motion()
 
 func _orbit(relative: Vector2) -> void:
 	var view:=get_viewport().get_visible_rect().size
@@ -790,14 +892,15 @@ func _update_gesture() -> void:
 	var ratio:=pinch/span
 	var shift:=center-gesture_center
 	var parallel:=absf(log(ratio))<.055 and absf(rotation)<.10
-	var tilt:=parallel and absf(shift.y)>absf(shift.x)*1.35
+	var tilt:=parallel and absf(shift.y)>maxf(.10,absf(shift.x)*1.35)
+	var anchor:=_ground_at(gesture_center,_desired_pose())
 	if tilt:
-		# Parallel vertical two-finger drag changes elevation; one-finger drag
-		# remains unrestricted map movement at every camera angle.
-		pitch=clampf(pitch-shift.y/maxf(get_viewport().get_visible_rect().size.y,1.0)*2.9,PITCH_MIN,PITCH_MAX)
+		# Parallel vertical two-finger drag elevates/lowers the camera around
+		# the ground beneath the pinch, without an orbit/pan mode switch.
+		pitch=clampf(pitch-shift.y/maxf(get_viewport().get_visible_rect().size.y,1.0)*3.4,PITCH_MIN,PITCH_MAX)
+		_anchor_shift(anchor,gesture_center)
 	else:
-		var anchor:=_ground_at(gesture_center,_desired_pose())
-		_zoom(clampf(ratio,.70,1.42))
+		_zoom(clampf(ratio,.48,2.10))
 		yaw=wrapf(yaw-rotation,-PI,PI)
 		if not _anchor_shift(anchor,center):
 			_pan(shift)
@@ -891,6 +994,7 @@ func _select_landmark(landmark: Dictionary) -> void:
 func _focus_landmark() -> void:
 	if selected_landmark.is_empty() or not is_instance_valid(selected_landmark.node):
 		return
+	_stop_camera_motion()
 	desired_focus=selected_landmark.node.global_position
 	desired_focus.y=0
 	if selected_landmark.kind=="palace":
@@ -919,6 +1023,11 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenDrag and fingers.has(event.index):
 		_unhandled_input(event)
 		get_viewport().set_input_as_handled()
+	elif event is InputEventScreenTouch and event.pressed and not fingers.is_empty():
+		# A second pointer joining a world gesture must not trigger an
+		# unrelated HUD action when it lands on an overlay.
+		_unhandled_input(event)
+		get_viewport().set_input_as_handled()
 	elif event is InputEventScreenTouch and not event.pressed and fingers.has(event.index):
 		_unhandled_input(event)
 		get_viewport().set_input_as_handled()
@@ -934,6 +1043,7 @@ func _release_world_touch(index:int) -> void:
 	if fingers.has(index):
 		fingers.erase(index)
 		drag_moved=true
+		_stop_camera_motion()
 		_reset_gesture()
 
 func _release_world_mouse() -> void:
@@ -943,6 +1053,7 @@ func _release_world_mouse() -> void:
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
 		fingers.clear()
+		_stop_camera_motion()
 		_reset_gesture()
 		_release_world_mouse()
 
@@ -951,15 +1062,28 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.pressed:
 			fingers[event.index]=event.position
 			if fingers.size()==1:
+				_begin_pan()
 				drag_start=event.position
 				drag_moved=false
 			else:
+				_stop_camera_motion()
 				drag_moved=true
 			_reset_gesture()
 		elif fingers.has(event.index):
-			if fingers.size()==1 and not drag_moved and not event.is_canceled():
-				_pick(event.position)
+			if fingers.size()==2:
+				# Process the final two-pointer positions even if release occurs
+				# between rendered frames; never turn a pinch into a click.
+				_update_gesture()
+			if fingers.size()==1:
+				if not drag_moved and not event.is_canceled():
+					_stop_camera_motion()
+					_pick(event.position)
+				else:
+					_end_pan(drag_moved and not event.is_canceled())
+			else:
+				_stop_camera_motion()
 			fingers.erase(event.index)
+			if fingers.size()==1:pan_sample_usec=Time.get_ticks_usec()
 			_reset_gesture()
 	elif event is InputEventScreenDrag:
 		if not fingers.has(event.index):
@@ -968,25 +1092,29 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.position.distance_to(drag_start)>10:
 			drag_moved=true
 		if fingers.size()==1 and drag_moved:
-			if orbit_touch:
-				_orbit(event.relative)
-			else:
-				_pan(event.relative,event.position)
+			_drag_pan(event.relative,event.position)
 	elif event is InputEventMouseButton and fingers.is_empty() and event.device!=InputEvent.DEVICE_ID_EMULATION:
 		if event.button_index==MOUSE_BUTTON_WHEEL_UP:
+			_stop_camera_motion()
 			_zoom(.85,event.position)
 		elif event.button_index==MOUSE_BUTTON_WHEEL_DOWN:
+			_stop_camera_motion()
 			_zoom(1.18,event.position)
 		elif event.button_index==MOUSE_BUTTON_RIGHT:
+			_stop_camera_motion()
 			mouse_orbit=event.pressed
 		elif event.button_index==MOUSE_BUTTON_LEFT:
 			if event.pressed:
+				_begin_pan()
 				mouse_down=true
 				drag_start=event.position
 				drag_moved=false
 			else:
 				if mouse_down and not drag_moved:
+					_stop_camera_motion()
 					_pick(event.position)
+				elif mouse_down:
+					_end_pan(drag_moved)
 				mouse_down=false
 	elif event is InputEventMouseMotion and event.device!=InputEvent.DEVICE_ID_EMULATION and fingers.is_empty():
 		if mouse_orbit:
@@ -995,7 +1123,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.position.distance_to(drag_start)>10:
 				drag_moved=true
 			if drag_moved:
-				_pan(event.relative,event.position)
+				_drag_pan(event.relative,event.position)
 
 func _t(ar: String,en: String) -> String:
 	return ar if language=="ar" else en
@@ -1014,16 +1142,19 @@ func _localized_button(ar: String,en: String,action: Callable) -> Button:
 	return b
 
 func _focus_top() -> void:
+	_stop_camera_motion()
 	pitch=1.55
 	desired_distance=280.0
 	desired_focus=Vector3.ZERO
 
 func _focus_market() -> void:
+	_stop_camera_motion()
 	pitch=.36
 	desired_distance=12
 	desired_focus=Vector3(0,0,32)
 
 func _focus_palace() -> void:
+	_stop_camera_motion()
 	pitch=.72
 	desired_distance=45
 	desired_focus=Vector3.ZERO
@@ -1068,14 +1199,22 @@ func _setup_ui() -> void:
 	v.add_child(title_label)
 	var row := HBoxContainer.new()
 	v.add_child(row)
-	row.add_child(_button("↶",func():yaw=wrapf(yaw-PI/6,-PI,PI)))
-	row.add_child(_button("↷",func():yaw=wrapf(yaw+PI/6,-PI,PI)))
-	row.add_child(_button("−",func():_zoom(1.24)))
-	row.add_child(_button("+",func():_zoom(0.80)))
-	row.add_child(_localized_button("العليا","Top",_focus_top))
-	row.add_child(_button("AR/EN",func():
+	# Continuous touch gestures replace every camera-control button.
+	gesture_hint=Label.new()
+	gesture_hint.name="TouchGestureHint"
+	gesture_hint.add_theme_font_size_override("font_size",18)
+	gesture_hint.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	gesture_hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	gesture_hint.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	gesture_hint.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	gesture_hint.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	row.add_child(gesture_hint)
+	var lang_switch:=_button("AR/EN",func():
 		language="en" if language=="ar" else "ar"
-		_update_info()))
+		_update_info())
+	lang_switch.custom_minimum_size.x=100
+	lang_switch.size_flags_horizontal=Control.SIZE_SHRINK_END
+	row.add_child(lang_switch)
 	var lower := PanelContainer.new()
 	holder.add_child(lower)
 	lower.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
@@ -1087,12 +1226,6 @@ func _setup_ui() -> void:
 	lower.add_child(l)
 	l.add_child(_localized_button("السوق","Market",_focus_market))
 	l.add_child(_localized_button("القصر","Palace",_focus_palace))
-	l.add_child(_button("↑",func():pitch=clampf(pitch+0.13,PITCH_MIN,PITCH_MAX)))
-	l.add_child(_button("↓",func():pitch=clampf(pitch-0.13,PITCH_MIN,PITCH_MAX)))
-	camera_mode_button=_button(_t("تحريك ✓","Pan ✓"),func():
-		orbit_touch=not orbit_touch
-		_update_camera_mode())
-	l.add_child(camera_mode_button)
 	panel=PanelContainer.new()
 	holder.add_child(panel)
 	panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
@@ -1110,7 +1243,7 @@ func _setup_ui() -> void:
 	actions.add_child(controls)
 	upgrade_button=_localized_button("ترقية","Upgrade",_request_upgrade)
 	controls.add_child(upgrade_button)
-	landmark_focus_button=_localized_button("اقتراب","Focus",_focus_landmark)
+	landmark_focus_button=_localized_button("زيارة الموقع","Visit site",_focus_landmark)
 	controls.add_child(landmark_focus_button)
 	controls.add_child(_localized_button("إغلاق","Close",func():
 		panel.hide()
@@ -1130,17 +1263,13 @@ func _request_upgrade() -> void:
 	_build_plot(selected)
 	_update_info()
 
-func _update_camera_mode()->void:
-	if is_instance_valid(camera_mode_button):
-		camera_mode_button.text=_t("دوران ✓","Orbit ✓") if orbit_touch else _t("تحريك ✓","Pan ✓")
-
 func _update_info() -> void:
-	_update_camera_mode()
+	gesture_hint.text=_t("اسحب • بإصبعين: تقريب، دوران، إمالة","Drag • Pinch, twist or tilt with two fingers")
 	for entry in translated_buttons:
 		entry.button.text = _t(entry.ar,entry.en)
 	title_label.text=_t("سادة الوادي | 100 أرض • 20 منزلًا للسكان","Lords of the Valley | 100 plots • 20 system homes")
 	upgrade_button.visible=selected>=0
-	landmark_focus_button.visible=not selected_landmark.is_empty()
+	landmark_focus_button.visible=not selected_landmark.is_empty() and str(selected_landmark.get("kind",""))!="person"
 	if not selected_landmark.is_empty():
 		match str(selected_landmark.kind):
 			"palace":info.text=_t("قصر القرية الملكي\nمقر الحكم والتنافس على سيادة الوادي مستقبلاً","Royal village palace\nFuture seat of government and competition")

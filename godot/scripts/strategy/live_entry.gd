@@ -344,6 +344,7 @@ func _refresh_private() -> void:
 func _focus_own() -> void:
 	if own_seat<0 or not world_ready:
 		return
+	_stop_camera_motion()
 	_prepare_private()
 	_refresh_private()
 	private_view=true
@@ -364,6 +365,7 @@ func _focus_own() -> void:
 
 func _show_village() -> void:
 	if not world_ready:return
+	_stop_camera_motion()
 	private_view=false
 	private_selection=""
 	if is_instance_valid(private_court):private_court.hide()
@@ -380,6 +382,7 @@ func _show_village() -> void:
 	_update_info()
 
 func _focus_top() -> void:
+	_stop_camera_motion()
 	if private_view:
 		pitch=1.45
 		desired_distance=54.0
@@ -414,6 +417,9 @@ func _clamp_focus() -> void:
 	else:
 		super._clamp_focus()
 
+func _camera_zoom_max()->float:
+	return 58.0 if private_view else super._camera_zoom_max()
+
 func _zoom(factor:float,anchor_screen:Vector2=Vector2.INF) -> void:
 	super._zoom(factor,anchor_screen)
 	if private_view:_clamp_focus()
@@ -441,6 +447,7 @@ func _pick(screen:Vector2) -> void:
 	_update_info()
 
 func _focus_landmark() -> void:
+	_stop_camera_motion()
 	if private_view:
 		if private_selection=="gate":
 			_show_village()
@@ -499,6 +506,7 @@ func _failure(code: String) -> void:
 		_account_status(message)
 
 func _signed_out() -> void:
+	_stop_camera_motion()
 	if from_boot:
 		get_tree().call_deferred("change_scene_to_file","res://scenes/strategy/boot.tscn")
 		return
@@ -543,7 +551,6 @@ func _price_text(price: Dictionary) -> String:
 	return " • ".join(pieces)
 
 func _update_info() -> void:
-	_update_camera_mode()
 	super._update_info()
 	if not is_instance_valid(resource_label):
 		return
@@ -591,7 +598,7 @@ func _update_info() -> void:
 		upgrade_button.visible=private_selection=="keep"
 		expand_button.visible=private_selection=="farm"
 		farm_button.visible=private_selection=="farm"
-		landmark_focus_button.visible=not private_selection.is_empty()
+		landmark_focus_button.visible=private_selection=="gate"
 		if private_selection=="keep":
 			info.text=_t("القلعة | المستوى %d","Castle | Level %d")%int(own.tier)+("\n"+_t("تكلفة البناء/الترقية: ","Build/upgrade cost: ")+_price_text(snapshot.catalog.home[int(own.tier)]) if int(own.tier)<5 else "")
 		elif private_selection=="farm":

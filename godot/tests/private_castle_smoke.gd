@@ -37,6 +37,34 @@ func _run()->void:
 	assert(scene.lots[44].residence.get_child_count()>0 and scene.home_bounds_by_tier.has(0))
 	assert(scene.private_court.water.mesh.get_surface_count()==1 and scene.private_court.regions.size()==5)
 	assert(scene.game_environment.sky==scene.castle_sky)
+	# The production private court accepts the same gestures, with a
+	# courtyard-specific zoom limit and no camera-control buttons.
+	var center:=root.get_visible_rect().get_center()
+	var touch:=InputEventScreenTouch.new()
+	touch.index=0
+	touch.pressed=true
+	touch.position=center
+	root.push_input(touch,true)
+	var drag:=InputEventScreenDrag.new()
+	drag.index=0
+	drag.relative=Vector2(120,25)
+	drag.position=center+drag.relative
+	var before:Vector3=scene.desired_focus
+	root.push_input(drag,true)
+	assert(scene.desired_focus.distance_to(before)>.3)
+	touch.pressed=false
+	touch.position=drag.position
+	root.push_input(touch,true)
+	assert(scene.fingers.is_empty() and scene.private_selection=="")
+	# One-finger movement coasts only within the court and is stopped by
+	# navigation. A zoom-out at any anchor is limited before projection.
+	scene._stop_camera_motion()
+	scene._zoom(200.0,center+Vector2(40,20))
+	assert(is_equal_approx(scene.desired_distance,58.0))
+	scene._focus_own()
+	assert(not scene.pan_gliding)
+	for button in scene.find_children("*","Button",true,false):
+		assert(button.text not in ["↶","↷","+","−","↑","↓","العليا","Top","تحريك ✓","Pan ✓","دوران ✓","Orbit ✓"])
 	_tap_region(scene,"keep")
 	assert(scene.upgrade_button.visible and not scene.upgrade_button.disabled)
 	_tap_region(scene,"farm")

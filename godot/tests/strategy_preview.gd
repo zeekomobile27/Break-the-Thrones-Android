@@ -36,6 +36,20 @@ func _run() -> void:
 	for landmark in scene.landmarks:
 		if landmark.kind=="market":markets+=1
 	assert(markets==6)
+	var waters:Node3D=scene.root_geometry.get_node("RoyalWaterGardens")
+	for label in ["PalaceRillWest","PalaceRillEast","RipplingFountainBasin","MovingRoyalFountainJets","FlowingPalaceRiver"]:
+		var surface:MeshInstance3D=waters.get_node(label)
+		assert(surface.mesh.get_surface_count()==1)
+		assert(surface.material_override is ShaderMaterial and "TIME" in surface.material_override.shader.code)
+	var spray:CPUParticles3D=waters.get_node("FountainSpray")
+	assert(spray.emitting and spray.amount<=72 and spray.initial_velocity_max>0 and spray.gravity.y<0)
+	var river_box:AABB=waters.get_node("FlowingPalaceRiver").get_aabb()
+	for plot in scene.lots:
+		var at:Vector3=plot.position
+		var plot_box:=AABB(at+Vector3(-6.2,-.1,-5.5),Vector3(12.4,7.5,11))
+		assert(not plot_box.intersects(river_box))
+	assert(river_box.position.x>-15.3 and river_box.end.x<-11.2 and river_box.size.z>100)
+	print("PASS animated royal water gardens: twin rills, fountain jets/spray and riverside corridor clear of all 100 parcels")
 	print("PASS central 3D royal compound and full market; all 100 plots and 20 NPC houses retain clearance")
 	assert(scene.HOME_LEVELS.size()==5)
 	assert(scene.HOME_LEVELS[0].resource_path != scene.HOME_LEVELS[1].resource_path)

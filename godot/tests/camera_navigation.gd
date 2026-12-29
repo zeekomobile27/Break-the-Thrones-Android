@@ -4,6 +4,7 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 func _at(scene: Node3D,point:Vector3,zoom:float,heading:float,elevation:float) -> void:
+	scene._stop_camera_motion()
 	scene.focus=point
 	scene.desired_focus=point
 	scene.distance=zoom
@@ -18,7 +19,10 @@ func _run() -> void:
 	var scene=load("res://scenes/strategy/village.tscn").instantiate()
 	root.add_child(scene)
 	await process_frame
-	assert(not scene.orbit_touch)
+	# No direction, zoom, elevation, or mode-switch buttons remain in the HUD.
+	for node in scene.find_children("*","Button",true,false):
+		assert(node.text not in ["↶","↷","+","−","↑","↓","العليا","Top","تحريك ✓","Pan ✓","دوران ✓","Orbit ✓"])
+	assert(scene.gesture_hint.text.contains("بإصبعين"))
 	var screen:Vector2=root.get_visible_rect().get_center()
 	# A touch drag pans freely without changing yaw or switching a mode.
 	_at(scene,Vector3(0,0,35),45,0,.85)
@@ -40,6 +44,19 @@ func _run() -> void:
 	root.push_input(touch,true)
 	assert(scene.fingers.is_empty())
 	assert(scene.selected==-1)
+	# A brief released swipe settles naturally; no animation overshoot or
+	# movement survives once the bounded momentum has decayed.
+	assert(scene.pan_gliding)
+	var stopped_at:Vector3=scene.desired_focus
+	var release_speed:float=scene.pan_velocity.length()
+	scene._update_pan_glide(.08)
+	assert(scene.desired_focus.distance_to(stopped_at)>.01)
+	assert(scene.pan_velocity.length()<release_speed)
+	for frame in 100:scene._update_pan_glide(.016)
+	assert(not scene.pan_gliding)
+	var settled:Vector3=scene.desired_focus
+	scene._update_pan_glide(1.0)
+	assert(scene.desired_focus.is_equal_approx(settled))
 	# Captured world drag crosses into a header overlay before release.
 	touch.pressed=true
 	touch.position=screen
@@ -51,6 +68,29 @@ func _run() -> void:
 	touch.position=drag.position
 	root.push_input(touch,true)
 	assert(scene.fingers.is_empty() and scene.selected==-1)
+	# A second pointer landing on the language-button overlay joins the
+	# current world gesture; it must not change language or activate the UI.
+	_at(scene,Vector3(0,0,32),35,.4,.78)
+	var old_language:String=scene.language
+	touch.index=0
+	touch.position=screen
+	touch.pressed=true
+	root.push_input(touch,true)
+	var overlay:Button=null
+	for node in scene.find_children("*","Button",true,false):
+		if node.text=="AR/EN":overlay=node
+	assert(overlay!=null)
+	var second:=InputEventScreenTouch.new()
+	second.index=1
+	second.pressed=true
+	second.position=overlay.get_global_rect().get_center()
+	root.push_input(second,true)
+	assert(scene.fingers.size()==2)
+	second.pressed=false
+	root.push_input(second,true)
+	touch.pressed=false
+	root.push_input(touch,true)
+	assert(scene.fingers.is_empty() and scene.language==old_language and scene.selected==-1)
 	# Zoom preserves a particular market ground point under an off-center
 	# pinch, not merely the original global camera focus.
 	_at(scene,Vector3(0,0,32),35,.4,.78)
@@ -58,17 +98,63 @@ func _run() -> void:
 	var anchor:Vector3=scene._ground_at(center,scene._desired_pose())
 	assert(anchor.is_finite())
 	assert(scene.camera.unproject_position(anchor).distance_to(center)<.1)
-	scene.fingers={0:center+Vector2(-80,0),1:center+Vector2(80,0)}
-	scene._reset_gesture()
-	scene.fingers={0:center+Vector2(-125,0),1:center+Vector2(125,0)}
+	# Real two-pointer events instead of assigning the finger map by hand.
+	var a:=InputEventScreenTouch.new()
+	a.index=0
+	a.pressed=true
+	a.position=center+Vector2(-80,0)
+	var b:=InputEventScreenTouch.new()
+	b.index=1
+	b.pressed=true
+	b.position=center+Vector2(80,0)
+	root.push_input(a,true)
+	root.push_input(b,true)
+	assert(scene.fingers.size()==2)
+	var da:=InputEventScreenDrag.new()
+	da.index=0
+	da.position=center+Vector2(-125,0)
+	da.relative=da.position-a.position
+	var db:=InputEventScreenDrag.new()
+	db.index=1
+	db.position=center+Vector2(125,0)
+	db.relative=db.position-b.position
+	root.push_input(da,true)
+	root.push_input(db,true)
 	scene._update_gesture()
 	assert(scene.desired_distance<35)
 	var anchored:Vector3=scene._ground_at(center,scene._desired_pose())
 	assert(anchor.distance_to(anchored)<.01)
 	scene._sync_camera(1)
 	assert(scene.camera.unproject_position(anchor).distance_to(center)<.1)
-	scene.fingers.clear()
-	scene._reset_gesture()
+	# Twist around the same center, then move two fingers vertically in
+	# parallel to tilt. Neither gesture can accidentally select a plot.
+	var yaw_before:float=scene.yaw
+	var previous_a:=da.position
+	var previous_b:=db.position
+	da.position=center+Vector2(-125,0).rotated(.35)
+	da.relative=da.position-previous_a
+	db.position=center+Vector2(125,0).rotated(.35)
+	db.relative=db.position-previous_b
+	root.push_input(da,true)
+	root.push_input(db,true)
+	scene._update_gesture()
+	assert(absf(angle_difference(yaw_before,scene.yaw))>.25)
+	var pitch_before:float=scene.pitch
+	da.relative=Vector2(0,100)
+	da.position+=da.relative
+	db.relative=Vector2(0,100)
+	db.position+=db.relative
+	root.push_input(da,true)
+	root.push_input(db,true)
+	scene._update_gesture()
+	assert(scene.pitch<pitch_before-.1)
+	a.pressed=false
+	b.pressed=false
+	a.position=da.position
+	b.position=db.position
+	root.push_input(a,true)
+	root.push_input(b,true)
+	assert(scene.fingers.is_empty() and not scene.pan_gliding and scene.selected==-1)
 	# A real close view at market street level and full-map overview.
 	_at(scene,Vector3(0,0,32),20,0,.36)
 	scene._zoom(.1)
@@ -137,5 +223,5 @@ func _run() -> void:
 	scene._pick(scene.camera.unproject_position(scene.lots[0].position))
 	assert(scene.selected==0)
 	assert(scene.selected_landmark.is_empty() and scene.upgrade_button.visible)
-	print("PASS one-finger free map travel, anchored off-centre market pinch, close market eye height, all four map corners, 360-degree fortress selection and independent palace/market/resident selection")
+	print("PASS button-free touch camera, bounded inertial glide, real anchored pinch/twist/tilt, close eye height, all map corners, 360-degree building and independent landmark selection")
 	quit()
