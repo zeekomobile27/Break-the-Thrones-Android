@@ -33,8 +33,10 @@ def native(path, prefix):
         require(count > 0, "native library missing")
         dex_prefix = "" if prefix == "lib/" else "base/dex/"
         dex = [f for f in archive.namelist() if f.startswith(dex_prefix) and re.fullmatch(r"classes[0-9]*\.dex", f[len(dex_prefix):])]
-        require(any(b"Lcom/zeekoltd/lotv/LotvSecureSession;" in archive.read(f) for f in dex),
-                "secure Android keystore bridge missing in DEX")
+        dex_bytes=[archive.read(f) for f in dex]
+        for descriptor in (b"Lcom/zeekoltd/lotv/LotvSecureSession;",b"Lcom/zeekoltd/lotv/LotvGoogleSignIn;",b"Landroidx/credentials/CredentialManager;",b"Lcom/google/android/libraries/identity/googleid/GoogleIdTokenCredential;"):
+            require(any(descriptor in d for d in dex_bytes),"native authentication component missing in DEX: "+descriptor.decode())
+        require(any(b"readSession" in d and b"storeToken" in d for d in dex_bytes),"encrypted restore bridge methods missing")
     return count
 
 def main():

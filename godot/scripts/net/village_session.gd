@@ -15,6 +15,8 @@ signal strategy_ready(snapshot: Dictionary)
 const SecureSession = preload("res://scripts/net/secure_session.gd")
 const SCENE_REVISION = "lotv-village-001-8ff575a7c86f"
 const PACKAGE = "com.zeekoltd.breakthethrones"
+# Public Web OAuth client from the existing Firebase registration; no client secret.
+const GOOGLE_WEB_CLIENT = "695103021887-jm9ktnul68kseko9lc6q3g4gtjucfp7g.apps.googleusercontent.com"
 const CERT_SHA1 = "0F8FBCCA5EF37EAFA6729E2AFA9B88A6015CB364"
 const ADMISSION = "https://europe-west1-break-the-thrones.cloudfunctions.net/lotvEnterVillage"
 const ROOM = "wss://lotv-room-v1-695103021887.europe-west1.run.app/v1/room"
@@ -29,6 +31,7 @@ var _id_token: String = ""
 var _refresh_token: String = ""
 var _expires_at: int = 0
 var _busy: bool = false
+var _persisted: bool = false
 var _connect_busy: bool = false
 var _epoch: int = 0
 var _socket: WebSocketPeer
@@ -129,8 +132,9 @@ func _tokens(data: Dictionary, refreshed: bool = false) -> bool:
 	_refresh_token = rt
 	_uid = uid
 	_expires_at = int(Time.get_unix_time_from_system()) + lifetime
-	if changed:
-		if not SecureSession.store_token(rt) and OS.get_name() == "Android":
+	if OS.get_name()=="Android" and (changed or not _persisted):
+		_persisted=SecureSession.store_token(rt)
+		if not _persisted:
 			status_changed.emit("SESSION_NOT_PERSISTED")
 	return true
 
@@ -198,10 +202,82 @@ func sign_in(account_email: String, password: String, create: bool = false) -> v
 	if looked_up:
 		account_ready.emit(email,verified)
 
+# Native Android Credential Manager obtains a Google ID token from an
+# explicit account picker, then only the existing Firebase project exchanges
+# and verifies it. No Browser scraping, local identity, or extra cloud service.
+func sign_in_google() -> void:
+	if _want_room or is_joined:
+		failure.emit("SIGN_OUT_REQUIRED")
+		return
+	if not _begin():
+		return
+	var original_epoch:=_epoch
+	if not SecureSession.begin_google(GOOGLE_WEB_CLIENT):
+		_busy=false
+		failure.emit("GOOGLE_UNAVAILABLE")
+		return
+	status_changed.emit("GOOGLE_SELECT_ACCOUNT")
+	var deadline:=Time.get_ticks_msec()+180000
+	var outcome:Dictionary={}
+	while original_epoch==_epoch and Time.get_ticks_msec()<deadline:
+		outcome=SecureSession.google_result()
+		if not outcome.is_empty():
+			break
+		await get_tree().create_timer(.18,true,false,true).timeout
+	if original_epoch!=_epoch:
+		return
+	if outcome.get("status")!="OK":
+		SecureSession.cancel_google()
+		_busy=false
+		failure.emit(str(outcome.get("status","GOOGLE_TIMEOUT")))
+		return
+	var google_token:=str(outcome.get("idToken",""))
+	outcome.clear()
+	if google_token.is_empty():
+		_busy=false
+		failure.emit("GOOGLE_BAD_CREDENTIAL")
+		return
+	status_changed.emit("AUTHENTICATING")
+	var request:Dictionary={"postBody":"id_token="+google_token.uri_encode()+"&providerId=google.com","requestUri":"http://localhost","returnSecureToken":true,"returnIdpCredential":false}
+	google_token=""
+	var response:Dictionary=await _firebase("signInWithIdp",request)
+	request.clear()
+	if original_epoch!=_epoch:
+		return
+	var payload:Dictionary=response.get("data",{})
+	if payload.get("needConfirmation",false)==true:
+		_busy=false
+		failure.emit("GOOGLE_ACCOUNT_CONFLICT")
+		return
+	if not response.get("ok",false) or not _tokens(payload):
+		_busy=false
+		failure.emit(str(response.get("error","GOOGLE_SIGN_IN_FAILED")))
+		return
+	var looked_up:bool=await _lookup()
+	if original_epoch!=_epoch:
+		return
+	_busy=false
+	if looked_up:
+		account_ready.emit(email,verified)
+
+func has_session() -> bool:
+	return not _refresh_token.is_empty()
+
+func is_busy() -> bool:
+	return _busy
+
 func restore() -> void:
 	if not _begin():
 		return
-	_refresh_token = SecureSession.load_token()
+	status_changed.emit("RESTORING_SESSION")
+	if _refresh_token.is_empty():
+		var stored:=SecureSession.read_session()
+		if stored.get("status")=="unavailable":
+			_busy=false
+			failure.emit("SESSION_STORAGE_UNAVAILABLE")
+			return
+		_refresh_token=str(stored.get("token","")) if stored.get("status")=="ok" else ""
+		_persisted=not _refresh_token.is_empty()
 	if _refresh_token.is_empty():
 		_busy = false
 		status_changed.emit("LOGIN_REQUIRED")
@@ -268,7 +344,8 @@ func strategy_request(action: Dictionary) -> void:
 	if not await _token():
 		if _epoch == original_epoch:
 			_busy=false
-			failure.emit("LOGIN_REQUIRED")
+			if _refresh_token.is_empty():
+				failure.emit("LOGIN_REQUIRED")
 		return
 	var response: Dictionary = await _post(ADMISSION,JSON.stringify({"data":{"strategy":action}}),_headers("application/json",true))
 	if original_epoch!=_epoch:
@@ -586,5 +663,7 @@ func sign_out() -> void:
 	email = ""
 	verified = false
 	membership = {}
+	_persisted=false
 	SecureSession.clear_token()
+	SecureSession.clear_google_state()
 	signed_out.emit()

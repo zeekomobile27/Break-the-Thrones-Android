@@ -6,6 +6,9 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import java.nio.charset.StandardCharsets;
+import org.json.JSONObject;
+import javax.crypto.AEADBadTagException;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
 import java.security.KeyStore;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -26,7 +29,7 @@ public final class LotvSecureSession {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
         if (!store.containsAlias(ALIAS)) {
-            if (!create) throw new IllegalStateException("Missing key");
+            if (!create) throw new java.security.UnrecoverableKeyException("Missing key");
             KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
             generator.init(new KeyGenParameterSpec.Builder(ALIAS,
                 KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
@@ -50,8 +53,28 @@ public final class LotvSecureSession {
                 .putString("data", Base64.encodeToString(encrypted, Base64.NO_WRAP))
                 .commit();
         } catch (Exception ignored) {
-            clearToken(context);
+            // Retain the previous encrypted session if a write temporarily fails.
             return false;
+        }
+    }
+
+    public static synchronized String readSession(Context context) {
+        if (context == null) return "{\"status\":\"unavailable\"}";
+        try {
+            SharedPreferences preferences = prefs(context);
+            String iv = preferences.getString("iv", null);
+            String data = preferences.getString("data", null);
+            if (iv == null || data == null) return "{\"status\":\"missing\"}";
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key(false),
+                new GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)));
+            String token = new String(cipher.doFinal(Base64.decode(data, Base64.NO_WRAP)), StandardCharsets.UTF_8);
+            return new JSONObject().put("status","ok").put("token",token).toString();
+        } catch (AEADBadTagException | KeyPermanentlyInvalidatedException | java.security.UnrecoverableKeyException invalid) {
+            clearToken(context);
+            return "{\"status\":\"missing\"}";
+        } catch (Exception ignored) {
+            return "{\"status\":\"unavailable\"}";
         }
     }
 
@@ -67,7 +90,6 @@ public final class LotvSecureSession {
                 new GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)));
             return new String(cipher.doFinal(Base64.decode(data, Base64.NO_WRAP)), StandardCharsets.UTF_8);
         } catch (Exception ignored) {
-            clearToken(context);
             return "";
         }
     }

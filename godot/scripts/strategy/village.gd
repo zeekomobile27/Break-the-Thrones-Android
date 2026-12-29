@@ -19,8 +19,8 @@ const CLOTH = preload("res://art/world/markettextiles.glb")
 const FONT = preload("res://assets/ui/LOTV-UI.ttf")
 const RESIDENT = preload("res://scripts/avatar_visual.gd")
 const LOT_COUNT := 100
-const PITCH_MIN := 0.22
-const PITCH_MAX := 1.50
+const PITCH_MIN := 0.08
+const PITCH_MAX := 1.565
 @export var visual_review_mode: bool = true
 var upgrade_button: Button
 var camera: Camera3D
@@ -51,6 +51,8 @@ var gesture_angle := 0.0
 var gesture_center := Vector2.ZERO
 var gesture_active := false
 var mouse_orbit := false
+var orbit_touch:=true
+var camera_mode_button:Button
 var mouse_down := false
 var floor_material: StandardMaterial3D
 var grass_material: StandardMaterial3D
@@ -71,7 +73,7 @@ func _ready() -> void:
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.fov = 53
 	camera.near = 0.25
-	camera.far = 520
+	camera.far = 670
 	add_child(camera)
 	camera.make_current()
 	_sync_camera(1.0)
@@ -589,7 +591,7 @@ func _sync_camera(blend: float) -> void:
 	# Avoid dipping below a comfortable street-height when very close. The
 	# camera maintains a stable target during a full 360-degree orbit.
 	var camera_position:=target+dir*distance
-	camera_position.y=maxf(camera_position.y,2.35)
+	camera_position.y=maxf(camera_position.y,1.9)
 	camera.position=camera_position
 	camera.look_at(target,Vector3.UP)
 
@@ -622,7 +624,7 @@ func _process(delta: float) -> void:
 func _zoom(factor: float) -> void:
 	if not is_finite(factor) or factor<=0:
 		return
-	desired_distance=clampf(desired_distance*factor,7.5,195.0)
+	desired_distance=clampf(desired_distance*factor,5.0,245.0)
 
 func _pan(relative: Vector2) -> void:
 	var horizontal:=Vector3(cos(camera_yaw),0,-sin(camera_yaw))
@@ -630,8 +632,8 @@ func _pan(relative: Vector2) -> void:
 	var width:=maxf(get_viewport().get_visible_rect().size.x,1.0)
 	var units:=2.0*tan(deg_to_rad(camera.fov)*.5)*distance/width
 	desired_focus+=(-horizontal*relative.x+forward*relative.y/maxf(.48,sin(camera_pitch)))*units
-	desired_focus.x=clampf(desired_focus.x,-92,92)
-	desired_focus.z=clampf(desired_focus.z,-89,89)
+	desired_focus.x=clampf(desired_focus.x,-130,130)
+	desired_focus.z=clampf(desired_focus.z,-128,128)
 
 func _orbit(relative: Vector2) -> void:
 	var view:=get_viewport().get_visible_rect().size
@@ -678,6 +680,8 @@ func _update_gesture() -> void:
 	# slope changes during an ordinary pinch/rotation.
 	if absf(log(ratio))<.055 and absf(rotation)<.10:
 		pitch=clampf(pitch-shift.y/maxf(get_viewport().get_visible_rect().size.y,1.0)*2.9,PITCH_MIN,PITCH_MAX)
+		if absf(shift.x)>absf(shift.y)*1.35:
+			_pan(Vector2(shift.x,0))
 	pinch=span
 	gesture_angle=axis.angle()
 	gesture_center=center
@@ -768,7 +772,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.position.distance_to(drag_start)>10:
 			drag_moved=true
 		if fingers.size()==1 and drag_moved:
-			_pan(event.relative)
+			if orbit_touch:
+				_orbit(event.relative)
+			else:
+				_pan(event.relative)
 	elif event is InputEventMouseButton and fingers.is_empty() and event.device!=InputEvent.DEVICE_ID_EMULATION:
 		if event.button_index==MOUSE_BUTTON_WHEEL_UP:
 			_zoom(.85)
@@ -855,8 +862,8 @@ func _setup_ui() -> void:
 	row.add_child(_button("−",func():_zoom(1.24)))
 	row.add_child(_button("+",func():_zoom(0.80)))
 	row.add_child(_localized_button("العليا","Top",func():
-		pitch=1.49
-		desired_distance=173.0
+		pitch=1.55
+		desired_distance=215.0
 		desired_focus=Vector3.ZERO))
 	row.add_child(_button("AR/EN",func():
 		language="en" if language=="ar" else "ar"
@@ -880,6 +887,10 @@ func _setup_ui() -> void:
 		desired_focus=Vector3.ZERO))
 	l.add_child(_button("↑",func():pitch=clampf(pitch+0.13,PITCH_MIN,PITCH_MAX)))
 	l.add_child(_button("↓",func():pitch=clampf(pitch-0.13,PITCH_MIN,PITCH_MAX)))
+	camera_mode_button=_button(_t("دوران","Orbit"),func():
+		orbit_touch=not orbit_touch
+		_update_camera_mode())
+	l.add_child(camera_mode_button)
 	panel=PanelContainer.new()
 	holder.add_child(panel)
 	panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
@@ -912,7 +923,12 @@ func _request_upgrade() -> void:
 	_build_plot(selected)
 	_update_info()
 
+func _update_camera_mode()->void:
+	if is_instance_valid(camera_mode_button):
+		camera_mode_button.text=_t("دوران","Orbit") if orbit_touch else _t("تحريك","Pan")
+
 func _update_info() -> void:
+	_update_camera_mode()
 	for entry in translated_buttons:
 		entry.button.text = _t(entry.ar,entry.en)
 	title_label.text=_t("سادة الوادي | 100 أرض • 20 منزلًا للسكان","Lords of the Valley | 100 plots • 20 system homes")

@@ -3,6 +3,8 @@ extends "res://scripts/strategy/village.gd"
 ## upgrades, side land and farm levels are applied from verified server receipts.
 const Session = preload("res://scripts/net/village_session.gd")
 var session: VillageSession
+var boot_snapshot:Dictionary={}
+var from_boot:=false
 var account_layer: CanvasLayer
 var account_box: PanelContainer
 var account_body: VBoxContainer
@@ -27,14 +29,20 @@ func _ready() -> void:
 	super._ready()
 	_setup_live_controls()
 	_setup_account()
-	session=Session.new()
+	from_boot=session!=null and not boot_snapshot.is_empty()
+	if session==null:
+		session=Session.new()
+		add_child(session)
 	session.account_ready.connect(_account_ready)
 	session.strategy_ready.connect(_strategy_ready)
 	session.failure.connect(_failure)
 	session.status_changed.connect(_status_changed)
 	session.signed_out.connect(_signed_out)
-	add_child(session)
-	session.restore()
+	if from_boot:
+		_strategy_ready(boot_snapshot)
+		boot_snapshot={}
+	else:
+		session.restore()
 
 func _setup_live_controls() -> void:
 	var actions: VBoxContainer = panel.get_child(0)
@@ -338,6 +346,9 @@ func _failure(code: String) -> void:
 		_account_status(message)
 
 func _signed_out() -> void:
+	if from_boot:
+		get_tree().call_deferred("change_scene_to_file","res://scenes/strategy/boot.tscn")
+		return
 	world_ready=false
 	own_seat=-1
 	request_busy=false
@@ -372,6 +383,7 @@ func _price_text(price: Dictionary) -> String:
 	return " • ".join(pieces)
 
 func _update_info() -> void:
+	_update_camera_mode()
 	super._update_info()
 	if not is_instance_valid(resource_label):
 		return

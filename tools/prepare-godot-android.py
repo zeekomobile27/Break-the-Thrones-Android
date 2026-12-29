@@ -48,12 +48,20 @@ def sdk37(template_file):
                     text, count = re.subn(r"(?m)^([ \t]*)minSdk\s*=\s*versions\.minSdk\s*$", r"\g<1>minSdk { version = release(versions.minSdk) }", text)
                     if count != 1: raise SystemExit("Unexpected fused-library minimum SDK declaration")
                 elif item.filename in ("build.gradle", "dataLib/build.gradle"):
+                    if item.filename == "build.gradle":
+                        # Official Android Credential Manager libraries; no Firebase client SDK
+                        # duplicated here because Firebase session exchange is the existing REST client.
+                        text, count = re.subn(r"(?m)^dependencies \{$", 'dependencies {\n    implementation "androidx.credentials:credentials:1.5.0"\n    implementation "androidx.credentials:credentials-play-services-auth:1.5.0"\n    implementation "com.google.android.libraries.identity.googleid:googleid:1.1.1"', text)
+                        if count != 1: raise SystemExit("Unexpected template dependencies block")
                     text = re.sub(r"(?m)^    kotlinOptions \{\n        jvmTarget = versions.javaVersion\n    \}\n", "", text)
                     text += "\n// Kotlin 2.4 compiler DSL (Java 17; same as original template)\nkotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }\n"
                 else:
                     text += "\n# Keep the upstream Godot Kotlin plugin and Groovy DSL during AGP 9 migration\nandroid.builtInKotlin=false\nandroid.newDsl=false\n"
                 data = text.encode("utf-8")
             out.writestr(item, data)
+        google_path = "src/main/java/com/zeekoltd/lotv/LotvGoogleSignIn.java"
+        if google_path in names: raise SystemExit("Unexpected native Google source collision")
+        out.writestr(google_path, (ROOT / "godot/scripts/net/android/LotvGoogleSignIn.java").read_bytes())
     preset = ROOT / "godot/export_presets.cfg"
     text = preset.read_text(encoding="utf-8").replace(
         "gradle_build/use_gradle_build=true",

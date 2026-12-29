@@ -42,9 +42,9 @@ func _run() -> void:
 	scene._build_plot(54)
 	assert(scene.lots[54].visual.get_child_count()>0)
 	scene._zoom(100.0)
-	assert(scene.desired_distance==195.0)
+	assert(scene.desired_distance==245.0)
 	scene._zoom(0.001)
-	assert(scene.desired_distance==7.5)
+	assert(scene.desired_distance==5.0)
 	# Simulate an entire mobile gesture, including twist, zoom and elevation.
 	scene.desired_distance=60.0
 	scene.fingers={0:Vector2(220,400),1:Vector2(420,400)}
@@ -67,7 +67,7 @@ func _run() -> void:
 	scene._reset_gesture()
 	assert(not scene.gesture_active)
 	scene._sync_camera(1.0)
-	assert(scene.camera.position.y>=2.35)
+	assert(scene.camera.position.y>=1.9)
 	var terrain:Node=scene.root_geometry.get_child(0)
 	var found_material:ShaderMaterial=null
 	for node in terrain.find_children("*","MeshInstance3D",true,false):
