@@ -69,27 +69,31 @@ func _setup_environment() -> void:
 	var s := DirectionalLight3D.new()
 	s.rotation_degrees = Vector3(-45, -35, 0)
 	s.light_color = Color(1.0, 0.91, 0.77)
-	s.light_energy = 1.13
+	s.light_energy = 0.88
 	s.shadow_enabled = true
 	s.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	s.directional_shadow_max_distance = 95.0
+	s.directional_shadow_max_distance = 180.0
 	s.shadow_normal_bias = 0.36
 	add_child(s)
 	var sky_material := PanoramaSkyMaterial.new()
 	sky_material.panorama = load("res://art/world/daylight.hdr")
-	sky_material.energy_multiplier = 0.72
+	sky_material.energy_multiplier = 0.65
 	var sky := Sky.new()
 	sky.sky_material = sky_material
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.83,0.85,0.91)
-	env.ambient_light_energy = 0.48
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.ambient_light_energy = 0.38
+	env.ambient_light_sky_contribution = 0.0
+	env.reflected_light_source = 2
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 0.77
 	env.fog_enabled = true
 	env.fog_density = 0.0029
-	env.fog_light_color = Color(0.80,0.77,0.69)
+	env.fog_light_color = Color(0.74,0.74,0.70)
+	env.fog_sky_affect = 0.0
 	var node := WorldEnvironment.new()
 	node.environment = env
 	add_child(node)
@@ -103,7 +107,7 @@ func _setup_materials() -> void:
 	floor_material = _find_material(terrain, "compacted", Color(0.73,0.60,0.42))
 	terrain.free()
 	path_material = floor_material.duplicate() as StandardMaterial3D
-	path_material.albedo_color = Color(0.79,0.74,0.61)
+	path_material.albedo_color = Color(0.51,0.43,0.33)
 	crop_material = StandardMaterial3D.new()
 	crop_material.albedo_color = Color(0.32,0.40,0.145)
 	crop_material.roughness = 1.0
@@ -155,10 +159,30 @@ func _build_village() -> void:
 	plane.size = Vector2(186,186)
 	plane.material = floor_material.duplicate() as StandardMaterial3D
 	plane.material.uv1_scale = Vector3(40,40,1)
+	plane.material.albedo_color = Color(0.69,0.61,0.49)
 	var ground := MeshInstance3D.new()
 	ground.mesh = plane
 	root_geometry.add_child(ground)
 	ground.position.y = -0.045
+	# Reused worn-earth material separates the trading lane and neighborhood
+	# alleys. These are actual 3D ground surfaces, not painted map lines.
+	var market_lane := PlaneMesh.new()
+	market_lane.size = Vector2(12.6, 128)
+	market_lane.material = path_material.duplicate() as StandardMaterial3D
+	market_lane.material.uv1_scale = Vector3(4, 35, 1)
+	var lane := MeshInstance3D.new()
+	lane.mesh = market_lane
+	root_geometry.add_child(lane)
+	lane.position.y = -0.025
+	for z in [-42.0,0.0,42.0]:
+		var alley_mesh := PlaneMesh.new()
+		alley_mesh.size = Vector2(175,2.0)
+		alley_mesh.material = path_material.duplicate() as StandardMaterial3D
+		alley_mesh.material.uv1_scale = Vector3(42,1,1)
+		var alley := MeshInstance3D.new()
+		alley.mesh = alley_mesh
+		root_geometry.add_child(alley)
+		alley.position = Vector3(0,-0.020,z)
 	# A market square splits four neighborhoods. Every reserved plot has a unique
 	# ID and non-overlapping footprint; none represents an authenticated account.
 	var plot_id := 0
@@ -226,6 +250,30 @@ func _build_plot(index: int) -> void:
 			_box(parent,Vector3(0,0.17,z),Vector3(11.8,0.34,0.28),wall_material)
 		if index%5==0:
 			_module(PALM_LOD,parent,Vector3(4,0,3),Vector3.ONE*0.79,float(index))
+		# Peripheral communal gardens; retain the reserved plot ID and footprint.
+		if index in [23,26,33,36,63,66,73,76]:
+			var soil := floor_material.duplicate() as StandardMaterial3D
+			soil.albedo_color = Color(0.31,0.25,0.15)
+			var field_mesh := PlaneMesh.new()
+			field_mesh.size = Vector2(8.8,8.2)
+			field_mesh.material = soil
+			var field := MeshInstance3D.new()
+			field.mesh = field_mesh
+			parent.add_child(field)
+			field.position.y = 0.005
+			var seedlings := MultiMeshInstance3D.new()
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			var foliage := PrismMesh.new()
+			foliage.size = Vector3(0.16,0.32,0.52)
+			foliage.material = crop_material
+			mm.mesh = foliage
+			mm.instance_count = 100
+			for i in 100:
+				var tr := Transform3D(Basis(Vector3.UP, float(i%3)*0.35),Vector3(-4.05+float(i%10)*0.9,0.16,-3.4+float(i/10)*0.75))
+				mm.set_instance_transform(i,tr)
+			seedlings.multimesh=mm
+			parent.add_child(seedlings)
 		return
 	var home := _module(HOUSE,parent,Vector3(-1.8,0,1.8))
 	_module(DOOR,home,Vector3(-0.56,0.19,-2.725))

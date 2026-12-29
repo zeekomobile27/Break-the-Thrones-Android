@@ -5,12 +5,21 @@ var folder: String
 func _initialize() -> void:
 	call_deferred("_run")
 func _snap(file: String) -> void:
-	for i in 12:
+	for i in 5:
 		await process_frame
 		await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
 	assert(not image.is_empty())
 	assert(image.save_png(folder.path_join(file)) == OK)
+	var white_pixels := 0
+	var samples := 0
+	for y in range(110, image.get_height()-120, 8):
+		for x in range(0,image.get_width(),8):
+			var pixel := image.get_pixel(x,y)
+			if minf(pixel.r,minf(pixel.g,pixel.b))>0.88:
+				white_pixels+=1
+			samples+=1
+	print("Exposure review ",file,": ",float(white_pixels)/maxi(samples,1)," near-white pixel ratio")
 func _run() -> void:
 	folder = OS.get_environment("LOTV_VISUAL_REVIEW_DIR")
 	if folder.is_empty():
