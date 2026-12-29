@@ -2,7 +2,9 @@ extends Node3D
 ## Real 3D proposal for the approved strategy direction. Deliberately independent
 ## of the existing 4-member Firebase room. No writes, purchases, or fake players.
 const STRATEGY_TERRAIN = preload("res://art/world/referenceterrain.glb")
-const HOME_LEVELS = [preload("res://art/world/referencehome1.glb"),preload("res://art/world/referencehome2.glb"),preload("res://art/world/referencehome3.glb"),preload("res://art/world/referencehome4.glb"),preload("res://art/world/referencehome5.glb")]
+const NPC_HOME = preload("res://art/world/referencehome1.glb")
+const HOME_LEVELS = [preload("res://art/world/referencecastle1.glb"),preload("res://art/world/referencecastle2.glb"),preload("res://art/world/referencecastle3.glb"),preload("res://art/world/referencecastle4.glb"),preload("res://art/world/referencecastle5.glb")]
+const CASTLE_WALLS = preload("res://art/world/referencecastlewalls.glb")
 const ROYAL_PALACE = preload("res://art/world/referencepalace.glb")
 const REFERENCE_TREE = preload("res://art/world/reference_tree.glb")
 const REFERENCE_SHRUB = preload("res://art/world/reference_shrub.glb")
@@ -41,6 +43,7 @@ var npc_homes: Array[Node3D] = []
 var landmarks: Array[Dictionary] = []
 var selected_landmark: Dictionary = {}
 var home_bounds_by_tier: Dictionary = {}
+var npc_home_bounds := AABB(Vector3(-4.2,0,-4.7),Vector3(8.4,4.4,9.4))
 var landmark_focus_button: Button
 var residents: Array[Dictionary] = []
 var birds: Array[Node3D] = []
@@ -77,7 +80,7 @@ func _ready() -> void:
 	_setup_materials()
 	_build_village()
 	for i in npc_homes.size():
-		_register_landmark("resident",i,npc_homes[i],home_bounds_by_tier.get(1,AABB(Vector3(-4.2,0,-4.7),Vector3(8.4,4.4,9.4))))
+		_register_landmark("resident",i,npc_homes[i],npc_home_bounds)
 	_setup_life()
 	for i in residents.size():
 		_register_landmark("person",i,residents[i].node,AABB(Vector3(-.42,0,-.42),Vector3(.84,1.90,.84)))
@@ -341,11 +344,11 @@ func _build_village() -> void:
 		var heading := -PI/2 if at.x<0 else PI/2
 		if absf(at.z)>76:
 			heading=PI if at.z<0 else 0.0
-		var home := _module(HOME_LEVELS[0],root_geometry,at,Vector3.ONE*(0.87+float(i%3)*0.045),heading)
+		var home := _module(NPC_HOME,root_geometry,at,Vector3.ONE*(0.87+float(i%3)*0.045),heading)
 		home.name="SystemResidentHome_%02d"%(i+1)
 		npc_homes.append(home)
-		if not home_bounds_by_tier.has(1):
-			home_bounds_by_tier[1]=_model_local_bounds(home)
+		if i==0:
+			npc_home_bounds=_model_local_bounds(home)
 		_garden_patch(home,Vector3(2.8,0,-2.5),Vector2(1.08,1.18),i)
 		_module(CLAY_POT,home,Vector3(-2.7,0,-1.7),Vector3.ONE*.9)
 		if i%2==0:
@@ -476,30 +479,30 @@ func _build_plot(index: int) -> void:
 	lot["residence"]=null
 	lots[index] = lot
 	var t := int(lot.tier)
-	if t == 0:
-		# Four modest stone survey markers, not a maze of artificial walls.
-		# The complete flat land remains usable when players arrive.
+	# Vacant land still has no castle. An assigned but undeveloped holding
+	# receives only a perimeter; the receipt's level must be >0 for the keep.
+	if t==0 and str(lot.get("name","")).is_empty():
 		for x in [-5.9,5.9]:
 			for z in [-5.2,5.2]:
 				_box(parent,Vector3(x,0.06,z),Vector3(.24,.12,.24),wall_material)
 		return
-	# All three levels are authored, separate architectural configurations,
-	# not stacked copies of old boxes. Front gates face the public street.
 	var heading := -PI/2 if float(lot.position.x)<0 else PI/2
-	var residence := _module(HOME_LEVELS[t-1],parent,Vector3.ZERO,Vector3.ONE,heading)
-	if not home_bounds_by_tier.has(t):
-		home_bounds_by_tier[t]=_model_local_bounds(residence)
+	var residence := Node3D.new()
+	parent.add_child(residence)
+	residence.rotation.y=heading
+	var spread:=.76+float(t)*.048
+	_module(CASTLE_WALLS,residence,Vector3.ZERO,Vector3(.90*spread,1.0,spread))
+	if t>0:
+		_module(HOME_LEVELS[t-1],residence,Vector3(0,0,-1.62),Vector3(.84,.92,.84))
 	lot["residence"]=residence
 	lots[index]=lot
-	_module(CLAY_POT,residence,Vector3(-3.1,0,-1.0),Vector3.ONE*1.12)
-	_garden_patch(residence,Vector3(-3.35,0,-2.6),Vector2(1.05,1.22),index)
-	_module(REFERENCE_TREE,residence,Vector3(-3.4,0,-2.45),Vector3.ONE*.83,0.47)
-	_module(REFERENCE_SHRUB,residence,Vector3(1.2,0,-3.4),Vector3.ONE*.62,0.2)
-	if t>=2:
-		_garden_patch(residence,Vector3(4.0,0,-3.0),Vector2(.92,1.15),index+2)
-		_module(PALM,residence,Vector3(4.15,0,-3.0),Vector3.ONE*.83,float(index))
-		_module(REFERENCE_SHRUB,residence,Vector3(3.40,0,2.5),Vector3.ONE*.55,1.57)
-		_module(CERAMIC_POT,residence,Vector3(2.4,0,-2),Vector3.ONE*.75)
+	if not home_bounds_by_tier.has(t):
+		home_bounds_by_tier[t]=_model_local_bounds(residence)
+	# Outside silhouette matches the inner courtyard keep and gate. Details
+	# are scaled to the map's compact footprint, leaving the side strip free.
+	_module(CLAY_POT,residence,Vector3(-2.55,0,.85),Vector3.ONE*.7)
+	_module(PALM_LOD,residence,Vector3(2.7,0,1.85),Vector3.ONE*.58,float(index))
+	_garden_patch(residence,Vector3(2.5,0,1.6),Vector2(.75,1.05),index)
 	if bool(lot.get("expanded",false)):
 		_build_farm_strip(parent, int(lot.get("farmTier",0)), heading)
 
@@ -630,7 +633,7 @@ func _camera_pose(at: Vector3, zoom: float, heading: float, elevation: float) ->
 		if landmark.kind!="palace":
 			continue
 		var palace:Node3D=landmark.node
-		if not is_instance_valid(palace):
+		if not is_instance_valid(palace) or not palace.is_visible_in_tree():
 			continue
 		var local_target:=palace.to_local(target)
 		var local:=palace.to_local(camera_position)
@@ -699,6 +702,8 @@ func _process(delta: float) -> void:
 		_sync_camera(1.0-exp(-10.5*delta))
 	for r in residents:
 		var person: ValleyAvatarVisual = r.node
+		if not person.is_visible_in_tree():
+			continue
 		var route: Array = r.route
 		if route.size() < 2:
 			person.set_motion(0)
@@ -712,6 +717,8 @@ func _process(delta: float) -> void:
 			person.set_motion(0.9)
 	for i in birds.size():
 		var b := birds[i]
+		if not b.is_visible_in_tree():
+			continue
 		var a := clock*0.16 + i*0.23
 		b.position = Vector3(sin(a)*27,11+sin(a*2+i)*2.4+i*0.21,cos(a)*19)
 		b.rotation.y = atan2(cos(a),-sin(a))
@@ -834,7 +841,7 @@ func _pick(screen: Vector2) -> void:
 		var lot:Dictionary=lots[i]
 		var tier:=int(lot.tier)
 		var residence:Node3D=lot.get("residence")
-		if tier<=0 or not is_instance_valid(residence) or not home_bounds_by_tier.has(tier):
+		if not is_instance_valid(residence) or not home_bounds_by_tier.has(tier):
 			continue
 		var box:AABB=home_bounds_by_tier[tier]
 		var d:=_ray_box_distance(origin,direction,residence,box)
@@ -1006,6 +1013,21 @@ func _localized_button(ar: String,en: String,action: Callable) -> Button:
 	translated_buttons.append({"button":b,"ar":ar,"en":en})
 	return b
 
+func _focus_top() -> void:
+	pitch=1.55
+	desired_distance=280.0
+	desired_focus=Vector3.ZERO
+
+func _focus_market() -> void:
+	pitch=.36
+	desired_distance=12
+	desired_focus=Vector3(0,0,32)
+
+func _focus_palace() -> void:
+	pitch=.72
+	desired_distance=45
+	desired_focus=Vector3.ZERO
+
 func _setup_ui() -> void:
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
@@ -1050,10 +1072,7 @@ func _setup_ui() -> void:
 	row.add_child(_button("↷",func():yaw=wrapf(yaw+PI/6,-PI,PI)))
 	row.add_child(_button("−",func():_zoom(1.24)))
 	row.add_child(_button("+",func():_zoom(0.80)))
-	row.add_child(_localized_button("العليا","Top",func():
-		pitch=1.55
-		desired_distance=280.0
-		desired_focus=Vector3.ZERO))
+	row.add_child(_localized_button("العليا","Top",_focus_top))
 	row.add_child(_button("AR/EN",func():
 		language="en" if language=="ar" else "ar"
 		_update_info()))
@@ -1066,14 +1085,8 @@ func _setup_ui() -> void:
 	lower.offset_bottom=-32
 	var l := HBoxContainer.new()
 	lower.add_child(l)
-	l.add_child(_localized_button("السوق","Market",func():
-		pitch=0.36
-		desired_distance=12
-		desired_focus=Vector3(0,0,32)))
-	l.add_child(_localized_button("القصر","Palace",func():
-		pitch=0.72
-		desired_distance=45
-		desired_focus=Vector3.ZERO))
+	l.add_child(_localized_button("السوق","Market",_focus_market))
+	l.add_child(_localized_button("القصر","Palace",_focus_palace))
 	l.add_child(_button("↑",func():pitch=clampf(pitch+0.13,PITCH_MIN,PITCH_MAX)))
 	l.add_child(_button("↓",func():pitch=clampf(pitch-0.13,PITCH_MIN,PITCH_MAX)))
 	camera_mode_button=_button(_t("تحريك ✓","Pan ✓"),func():

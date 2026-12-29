@@ -2,6 +2,13 @@ extends "res://scripts/strategy/village.gd"
 ## The production entry has no writable local gameplay state. All plots,
 ## upgrades, side land and farm levels are applied from verified server receipts.
 const Session = preload("res://scripts/net/village_session.gd")
+const PrivateCourt = preload("res://scripts/strategy/private_court.gd")
+var private_court: Node3D
+var private_view:=false
+var private_selection:=""
+var original_sky:Sky
+var castle_sky:Sky
+var game_environment:Environment
 var session: VillageSession
 var boot_snapshot:Dictionary={}
 var from_boot:=false
@@ -59,9 +66,10 @@ func _setup_live_controls() -> void:
 	header_controls.add_child(resource_label)
 	var utility:=HBoxContainer.new()
 	header_controls.add_child(utility)
-	refresh_button=_localized_button("تحديث القرية","Refresh",_refresh)
+	refresh_button=_localized_button("تحديث","Refresh",_refresh)
 	utility.add_child(refresh_button)
-	utility.add_child(_localized_button("ملكيتي","My land",_focus_own))
+	utility.add_child(_localized_button("قلعتي","My castle",_focus_own))
+	utility.add_child(_localized_button("القرية","Village",_show_village))
 	utility.add_child(_localized_button("خروج","Sign out",func():
 		if session:
 			session.sign_out()))
@@ -172,7 +180,7 @@ func _show_name() -> void:
 	account_layer.show()
 	_clear_account()
 	name_field=LineEdit.new()
-	name_field.placeholder_text=_t("اسم العائلة في القرية","Village household name")
+	name_field.placeholder_text=_t("اسم القلعة في القرية","Village castle name")
 	name_field.max_length=28
 	name_field.custom_minimum_size.y=50
 	account_body.add_child(name_field)
@@ -218,7 +226,7 @@ func _strategy_ready(data: Dictionary) -> void:
 			farm=int(item.farmTier)
 			expanded=bool(item.expanded)
 			owner_name=str(item.name)
-		var changed:=int(lots[i].tier)!=tier or int(lots[i].get("farmTier",0))!=farm or bool(lots[i].get("expanded",false))!=expanded
+		var changed:=int(lots[i].tier)!=tier or int(lots[i].get("farmTier",0))!=farm or bool(lots[i].get("expanded",false))!=expanded or str(lots[i].name)!=owner_name
 		lots[i].tier=tier
 		lots[i].farmTier=farm
 		lots[i].expanded=expanded
@@ -231,6 +239,7 @@ func _strategy_ready(data: Dictionary) -> void:
 	if not was_ready:
 		_focus_own()
 	else:
+		_refresh_private()
 		_update_info()
 
 func _valid_snapshot(data: Dictionary) -> bool:
@@ -303,13 +312,157 @@ func _refresh() -> void:
 	_update_info()
 	session.strategy_request({"action":"snapshot"})
 
+func _prepare_private() -> void:
+	if is_instance_valid(private_court):
+		return
+	private_court=PrivateCourt.new()
+	add_child(private_court)
+	private_court.setup(self)
+	private_court.hide()
+	for node in get_children():
+		if node is WorldEnvironment:
+			game_environment=node.environment
+			break
+	if game_environment:
+		original_sky=game_environment.sky
+		var mat:=ProceduralSkyMaterial.new()
+		mat.sky_top_color=Color(.10,.38,.77)
+		mat.sky_horizon_color=Color(.60,.79,.95)
+		mat.ground_horizon_color=Color(.66,.72,.67)
+		mat.ground_bottom_color=Color(.32,.30,.25)
+		mat.sun_angle_max=15
+		mat.sun_curve=.10
+		castle_sky=Sky.new()
+		castle_sky.sky_material=mat
+
+func _refresh_private() -> void:
+	if not is_instance_valid(private_court) or own_seat<0:
+		return
+	private_court.apply_receipt(int(lots[own_seat].tier),int(lots[own_seat].farmTier),bool(lots[own_seat].expanded))
+	private_court.language_changed(language)
+
 func _focus_own() -> void:
 	if own_seat<0 or not world_ready:
 		return
-	_select(own_seat)
-	desired_focus=lots[own_seat].position
-	desired_distance=16
-	pitch=.72
+	_prepare_private()
+	_refresh_private()
+	private_view=true
+	private_selection=""
+	root_geometry.hide()
+	private_court.show()
+	if game_environment and castle_sky:game_environment.sky=castle_sky
+	selected=own_seat
+	selected_landmark={}
+	selection.hide()
+	panel.hide()
+	yaw=.17
+	pitch=.51
+	desired_focus=Vector3(-1.8,0,-.7)
+	desired_distance=41.0
+	_sync_camera(1.0)
+	_update_info()
+
+func _show_village() -> void:
+	if not world_ready:return
+	private_view=false
+	private_selection=""
+	if is_instance_valid(private_court):private_court.hide()
+	root_geometry.show()
+	if game_environment and original_sky:game_environment.sky=original_sky
+	selected=-1
+	selected_landmark={}
+	selection.hide()
+	panel.hide()
+	desired_focus=Vector3.ZERO
+	desired_distance=150.0
+	pitch=1.27
+	_sync_camera(1.0)
+	_update_info()
+
+func _focus_top() -> void:
+	if private_view:
+		pitch=1.45
+		desired_distance=54.0
+		desired_focus=Vector3(-2,0,0)
+	else:
+		super._focus_top()
+
+func _focus_market() -> void:
+	if private_view:_show_village()
+	super._focus_market()
+
+func _focus_palace() -> void:
+	if private_view:_show_village()
+	super._focus_palace()
+
+func _camera_pose(at:Vector3,zoom:float,heading:float,elevation:float)->Transform3D:
+	var pose:=super._camera_pose(at,zoom,heading,elevation)
+	if private_view and is_instance_valid(private_court) and private_court.loaded_tier>0:
+		var box:AABB=private_court.keep_box
+		if box.has_point(pose.origin):
+			pose.origin.y=box.end.y+.45
+			var aim:=at+Vector3(0,.65,0)
+			pose.basis=Basis.looking_at(aim-pose.origin,Vector3.UP) if absf((aim-pose.origin).normalized().y)<.9999 else Basis.looking_at(aim-pose.origin,Vector3.FORWARD)
+	return pose
+
+func _clamp_focus() -> void:
+	if private_view:
+		desired_focus.x=clampf(desired_focus.x,-21,14)
+		desired_focus.y=0
+		desired_focus.z=clampf(desired_focus.z,-16,17)
+		desired_distance=clampf(desired_distance,3,58)
+	else:
+		super._clamp_focus()
+
+func _zoom(factor:float,anchor_screen:Vector2=Vector2.INF) -> void:
+	super._zoom(factor,anchor_screen)
+	if private_view:_clamp_focus()
+
+func _pick(screen:Vector2) -> void:
+	if not private_view:
+		super._pick(screen)
+		return
+	var origin:=camera.project_ray_origin(screen)
+	var direction:=camera.project_ray_normal(screen)
+	var nearest:=""
+	var best:=INF
+	for key in private_court.regions:
+		var box:AABB=private_court.regions[key]
+		var d:=_ray_box_distance(origin,direction,private_court,box)
+		if d<best:
+			best=d
+			nearest=key
+	if nearest.is_empty():return
+	private_selection=nearest
+	selected=own_seat if nearest=="keep" or nearest=="farm" else -1
+	selected_landmark={}
+	selection.hide()
+	panel.show()
+	_update_info()
+
+func _focus_landmark() -> void:
+	if private_view:
+		if private_selection=="gate":
+			_show_village()
+			return
+		if not private_selection.is_empty():
+			var box:AABB=private_court.regions[private_selection]
+			desired_focus=box.get_center()
+			desired_focus.y=0
+			desired_distance=10.5
+			pitch=.52
+			_clamp_focus()
+			panel.hide()
+		return
+	super._focus_landmark()
+
+func _select_landmark(landmark:Dictionary) -> void:
+	if private_view:_show_village()
+	super._select_landmark(landmark)
+
+func _select(index:int) -> void:
+	if private_view:_show_village()
+	super._select(index)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if world_ready:
@@ -332,7 +485,7 @@ func _failure(code: String) -> void:
 		"RESOURCES_INSUFFICIENT":message=_t("الموارد غير كافية.","Insufficient resources.")
 		"STRATEGY_STATE_CHANGED":message=_t("تغيرت البيانات، حدّث القرية.","State changed. Refresh the village.")
 		"STRATEGY_SERVER_UPDATE_REQUIRED":message=_t("يتطلب هذا الإصدار تحديث سيرفر القرية.","This release requires the village server update.")
-		"NAME_INVALID":message=_t("اختر اسم عائلة صالحًا من حرفين إلى 28 حرفًا.","Choose a valid household name (2–28 characters).")
+		"NAME_INVALID":message=_t("اختر اسمًا صالحًا للقلعة من حرفين إلى 28 حرفًا.","Choose a valid castle name (2–28 characters).")
 		"INVALID_LOGIN_CREDENTIALS","INVALID_PASSWORD","EMAIL_NOT_FOUND":message=_t("البريد أو كلمة المرور غير صحيحين.","Incorrect email or password.")
 		"EMAIL_EXISTS":message=_t("هذا البريد مسجل بالفعل. سجّل الدخول أو استعد كلمة المرور.","This account already exists. Sign in or reset the password.")
 		"NETWORK_ERROR":message=_t("تعذر الاتصال. أعد المحاولة للتحقق من العملية.","Network unavailable. Retry to confirm the action.")
@@ -349,13 +502,18 @@ func _signed_out() -> void:
 	if from_boot:
 		get_tree().call_deferred("change_scene_to_file","res://scenes/strategy/boot.tscn")
 		return
+	private_view=false
+	private_selection=""
+	if is_instance_valid(private_court):private_court.hide()
+	root_geometry.show()
+	if game_environment and original_sky:game_environment.sky=original_sky
 	world_ready=false
 	own_seat=-1
 	request_busy=false
 	pending_action={}
 	snapshot={}
 	for i in LOT_COUNT:
-		var changed:=int(lots[i].tier)!=0 or bool(lots[i].get("expanded",false))
+		var changed:=int(lots[i].tier)!=0 or bool(lots[i].get("expanded",false)) or not str(lots[i].name).is_empty()
 		lots[i].tier=0
 		lots[i].farmTier=0
 		lots[i].expanded=false
@@ -411,11 +569,11 @@ func _update_info() -> void:
 	upgrade_button.disabled=request_busy or not is_own or int(own.tier)>=5
 	expand_button.disabled=request_busy or not is_own or int(own.tier)<1 or bool(own.expanded)
 	farm_button.disabled=request_busy or not is_own or not bool(own.expanded) or int(own.farmTier)>=3
-	upgrade_button.text=_t("بناء البيت","Build home") if int(own.tier)==0 else _t("ترقية البيت","Upgrade home")
+	upgrade_button.text=_t("بناء القلعة","Build castle") if int(own.tier)==0 else _t("ترقية القلعة","Upgrade castle")
 	if selected>=0:
 		var lot: Dictionary=lots[selected]
 		var name:=str(lot.name) if not str(lot.name).is_empty() else _t("أرض متاحة","Available land")
-		info.text=_t("الأرض %d | %s | البيت %d | المزرعة %d","Plot %d | %s | Home %d | Farm %d")%[selected+1,name,int(lot.tier),int(lot.farmTier)]
+		info.text=_t("الأرض %d | %s | القلعة %d | المزرعة %d","Plot %d | %s | Castle %d | Farm %d")%[selected+1,name,int(lot.tier),int(lot.farmTier)]
 		if is_own and int(own.tier)<5:
 			var prices: Array=snapshot.catalog.home
 			info.text+="\n"+_t("تكلفة البناء/الترقية: ","Build/upgrade cost: ")+_price_text(prices[int(own.tier)])
@@ -426,3 +584,30 @@ func _update_info() -> void:
 		if request_busy:
 			info.text+="\n"+_t("جاري تأكيد السيرفر…","Waiting for server confirmation…")
 
+
+	if private_view:
+		title_label.text=_t("قلعتي | المستوى %d","My castle | Level %d")%int(own.tier)
+		if is_instance_valid(private_court):private_court.language_changed(language)
+		upgrade_button.visible=private_selection=="keep"
+		expand_button.visible=private_selection=="farm"
+		farm_button.visible=private_selection=="farm"
+		landmark_focus_button.visible=not private_selection.is_empty()
+		if private_selection=="keep":
+			info.text=_t("القلعة | المستوى %d","Castle | Level %d")%int(own.tier)+("\n"+_t("تكلفة البناء/الترقية: ","Build/upgrade cost: ")+_price_text(snapshot.catalog.home[int(own.tier)]) if int(own.tier)<5 else "")
+		elif private_selection=="farm":
+			info.text=_t("المزارع | المستوى %d","Farms | Level %d")%int(own.farmTier)
+			if not bool(own.expanded):
+				info.text+="\n"+_t("توسعة الأرض: ","Expand land: ")+_price_text(snapshot.catalog.expand)
+			elif int(own.farmTier)<3:
+				info.text+="\n"+_t("تطوير المزرعة: ","Farm upgrade: ")+_price_text(snapshot.catalog.farm[int(own.farmTier)])
+			if int(own.tier)==0:info.text+="\n"+_t("ابنِ القلعة أولاً","Build your castle first")
+		elif private_selection=="orchard":
+			info.text=_t("البستان | منظر طبيعي، لا ينتج موارد بعد","Orchard | Landscape only; no production yet")
+		elif private_selection=="mine":
+			info.text=_t("منجم الذهب | معلم مرئي، الإنتاج لاحقًا","Gold mine | Visual landmark; production later")
+		elif private_selection=="gate":
+			info.text=_t("بوابة القلعة | العودة إلى القرية","Castle gate | Return to the village")
+			landmark_focus_button.text=_t("القرية","Village")
+
+		if request_busy and selected==own_seat and not private_selection.is_empty():
+			info.text+="\n"+_t("جاري تأكيد السيرفر…","Waiting for server confirmation…")

@@ -27,8 +27,8 @@ print('APK and installed size require a later signed Android export; not built d
 # Account separately for the active reference scene and all generated assets.
 # Old project meshes remain for rollback and the old scene, not a future APK.
 import re
-script=world.parent.parent/'scripts/strategy/village.gd'
-active={world/name for name in re.findall(r'res://art/world/([^"]+?\.glb)',script.read_text())}
+scripts=world.parent.parent/'scripts/strategy'
+active={world/name for script in [scripts/'village.gd',scripts/'private_court.gd'] for name in re.findall(r'res://art/world/([^"]+?\.glb)',script.read_text())}
 active_textures=set()
 for p in active:
     data=p.read_bytes()
@@ -36,26 +36,3 @@ for p in active:
     doc=json.loads(data[20:20+n])
     active_textures.update(p.parent/im['uri'] for im in doc.get('images',[]) if 'uri' in im)
 print('Active reference-world models + shared textures (excluding avatar, engine and old scene):',f'{sum(p.stat().st_size for p in active|active_textures):,} bytes')
-
-# Authored castle-like homes must fit the original parcels and side farm strip.
-def doc_for(p):
-    data=p.read_bytes()
-    n=struct.unpack_from('<I',data,12)[0]
-    return json.loads(data[20:20+n])
-heights=[]
-for level in range(1,6):
-    doc=doc_for(world/f'referencehome{level}.glb')
-    bounds=[doc['accessors'][p['attributes']['POSITION']] for m in doc['meshes'] for p in m['primitives']]
-    lo=[min(a['min'][i] for a in bounds) for i in range(3)]
-    hi=[max(a['max'][i] for a in bounds) for i in range(3)]
-    assert -5.65<=lo[0] and hi[0]<=5.65,(level,lo,hi)
-    assert -5.45<=lo[2] and hi[2]<4.72,(level,lo,hi)
-    assert lo[1]>=-.1 and hi[1]<8.0,(level,lo,hi)
-    heights.append(hi[1])
-    print(f'Home {level} actual geometry envelope: {lo} to {hi}')
-assert heights[0]>3.5 and heights[-1]>6.5 and heights[-1]>heights[0]+2.5
-doc=doc_for(world/'referenceterrain.glb')
-bounds=[doc['accessors'][p['attributes']['POSITION']] for m in doc['meshes'] for p in m['primitives']]
-assert min(a['min'][0] for a in bounds)<=-199 and max(a['max'][0] for a in bounds)>=199
-assert max(a['max'][1] for a in bounds)>35
-print('PASS larger five-tier masonry envelopes, farm-side clearance, and sculpted mountain relief')

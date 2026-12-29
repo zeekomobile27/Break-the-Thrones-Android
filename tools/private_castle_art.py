@@ -1,0 +1,184 @@
+"""Original private estate construction kit. All surfaces reuse the valley's
+existing shared CC0 PBR textures. Keep tiers are genuine architectural stages,
+not a scale/tint of the public royal palace. Rendered geometry is illustrative
+only; unlocks and resource balances stay in the authoritative client receipt.
+"""
+from math import sin, cos, pi, tau
+from reference_village_art import Art, STONE, MORTAR, LIME, WOOD, ROOF, GROUND, CLOTH, MARBLE, GOLD, CANVAS
+from royal_palace_art import Palace
+
+def battlements(a,x,z,length,y,axis=0,size=.35):
+    n=max(2,int(length/(size*1.9)))
+    for i in range(n):
+        u=-length/2+(i+.5)*length/n
+        p=(x+u,y,z) if not axis else (x,y,z+u)
+        a.box(STONE,p,(size,.40,.42) if not axis else (.42,.40,size),(.91,.88,.81,1))
+
+def wall(a,x,z,length,height,axis=0,sign=1):
+    # Render individual stone courses on both sides of the court boundary.
+    # Scanned masonry is the structural wall; projecting courses at the
+    # base and cap keep silhouette depth without shipping thousands of boxes twice.
+    a.box(STONE,(x,height/2,z),(length,height,.46) if axis==0 else (.46,height,length))
+    for y in (.15,height-.21):
+        a.box(MORTAR,(x,y,z),(length,.25,.54) if axis==0 else (.54,.25,length))
+    p=(x,height+.08,z)
+    a.box(LIME,p,(length,.16,.57) if axis==0 else (.57,.16,length),(.92,.89,.82,1))
+    battlements(a,x,z,length,height+.33,axis)
+
+def tower(a,x,z,w,h):
+    a.box(MORTAR,(x,h/2,z),(w,h,w),(.74,.72,.66,1))
+    for s in (-1,1):
+        a.box(STONE,(x,h/2,z+s*w/2),(w,h,.24))
+        a.box(STONE,(x+s*w/2,h/2,z),(.24,h,w))
+        a.box(LIME,(x,h+.10,z+s*w/2),(w+.18,.20,.26))
+        a.box(LIME,(x+s*w/2,h+.10,z),(.26,.20,w+.18))
+        battlements(a,x,z+s*w/2,w,h+.39,size=.32)
+        battlements(a,x+s*w/2,z,w,h+.39,axis=1,size=.32)
+    for s in (-1,1):
+        a.box(WOOD,(x,h*.63,z+s*(w/2+.14)),(.13,.66,.04),(.43,.35,.24,1))
+        a.box(WOOD,(x+s*(w/2+.14),h*.63,z),(.04,.66,.13),(.43,.35,.24,1))
+    a.box(ROOF,(x,h+.04,z),(w+.18,.20,w+.18))
+
+def gate(a,z,span,height):
+    for x in (-span/2-.46,span/2+.46):
+        tower(a,x,z,.90,height+.72)
+    a.archway(0,z,.03,span,height*.55,height*.29,.54,closed=False)
+    a.box(STONE,(0,height+.13,z),(span+.36,.28,.69))
+    battlements(a,0,z,span+.28,height+.44)
+    # Gate's open leaves sit along the sides, not as a wall blocking the viewer.
+    for s in (-1,1):
+        a.box(WOOD,(s*(span*.5-.11),height*.35,z-.62),(.12,height*.70,1.27))
+        for y in (.28,height*.40,height*.63):
+            a.box(WOOD,(s*(span*.5-.19),y,z-.62),(.10,.10,1.29),(.49,.40,.29,1))
+
+def castle_walls():
+    a=Palace(118301)
+    hx,hz=4.75,4.10
+    for s in (-1,1):
+        wall(a,s*hx,0,hz*2,1.13,axis=1)
+        wall(a,s*3.0,hz,3.45,1.13)
+    wall(a,0,-hz,hx*2,1.13)
+    gate(a,hz,2.12,1.61)
+    for x in (-hx,hx):
+        for z in (-hz,hz):tower(a,x,z,.86,1.77)
+    a.box(GROUND,(0,.025,0),(9.2,.07,7.85),(.83,.79,.71,1))
+    return a.finish()
+
+def castle_keep(level):
+    a=Palace(630070+level)
+    # Tier 1 is a low square fortified hall; later tiers add wings, tower
+    # levels, parapets, arcades, and restrained metalwork independent of palace.
+    w=3.10+level*.42
+    d=2.80+level*.27
+    h=2.05+level*.53
+    a.box(ROOF,(0,.12,0),(w+.34,.24,d+.4))
+    a.wall(0,-d/2,w,h,.24,sign=-1,th=.34)
+    for s in (-1,1):
+        a.wall(s*w/2,0,d,h,.24,axis=1,sign=s,th=.32)
+        # Divided facade allows the main door to sit in an opening.
+        a.wall(s*(w+.98)/4,d/2,(w-.98)/2,h,.24,sign=1,th=.32)
+        a.archway(s*w*.31,d/2+.19,1.22,.48,.72,.30,.18,closed=True)
+    a.wall(0,d/2,1.02,max(.22,h-1.62),1.86,sign=1,th=.32)
+    a.archway(0,d/2+.21,.24,.94,1.15,.48,.23,closed=True)
+    a.box(ROOF,(0,h+.30,0),(w+.21,.26,d+.21))
+    for s in (-1,1):
+        battlements(a,0,s*d/2,w,h+.59)
+        battlements(a,s*w/2,0,d,h+.59,1)
+    for i in range(3):
+        a.box(ROOF,(0,.06+i*.06,d/2+.54-i*.15),(1.52,.12+i*.12,.36))
+    if level>=2:
+        for s in (-1,1):
+            tower(a,s*(w/2-.20),-d/2+.22,.92,h+.42+level*.12)
+    if level>=3:
+        # Recessed second storey on the roof terrace.
+        a.room(0,-.25,w*.66,d*.60,1.46,y=h+.45,door=False,fancy=True)
+        a.archway(0,d*.30+.03,h+.95,.72,.48,.31,.20,closed=True)
+    if level>=4:
+        for s in (-1,1):
+            a.column(s*1.05,d/2+.71,.22,2.21,.11)
+        a.box(MARBLE,(0,2.49,d/2+.42),(2.75,.19,.86))
+        a.box(GOLD,(0,2.61,d/2+.43),(2.82,.055,.89))
+    if level>=5:
+        for s in (-1,1):
+            a.archway(s*w*.31,d/2+.19,2.58,.58,.76,.32,.18,closed=True)
+            a.box(GOLD,(s*.93,.95,d/2+.40),(.17,.22,.06))
+        # A patterned stone parapet, not a second golden royal dome.
+        for x in (-1,0,1):
+            a.ornament(x,h+.29,d/2+.21,.11)
+    return a.finish()
+
+def paving(a,x,z,w,d):
+    # Large irregular fitted sandstone paving blocks are historic and efficient.
+    rows=max(1,round(d/.93)); cols=max(1,round(w/1.12))
+    for j in range(rows):
+        for i in range(cols):
+            sx,sz=w/cols,d/rows
+            shade=a.rng.uniform(.83,.97)
+            a.box(ROOF,(x-w/2+(i+.5)*sx,.055,z-d/2+(j+.5)*sz),(sx-.018,.095,sz-.018),(shade,shade*.98,shade*.92,1))
+
+def mine(a,x,z):
+    # Genuine rough rock portal with a recessed, dark entrance (informational).
+    for k in range(13):
+        angle=k*tau/13
+        r=2.35+.35*a.rng.random()
+        xx=x+r*cos(angle); zz=z+r*sin(angle)*.7
+        if zz>z+.65 and abs(xx-x)<1.45:continue
+        h=a.rng.uniform(1.15,2.13)
+        a.box(STONE,(xx,h*.44,zz),(1.35,h,1.25),(.70,.66,.57,1))
+    a.box(STONE,(x,1.87,z-.48),(3.0,1.2,2.70),(.70,.66,.58,1))
+    a.box(WOOD,(x,.93,z-.2),(1.68,1.86,.12),(.21,.19,.17,1))
+    for xx in (x-.98,x+.98):
+        a.beam((xx,0,z+.72),(xx,1.87,z+.72),.16)
+        a.beam((xx,1.87,z+.72),(xx,1.87,z-.38),.14)
+    a.beam((x-1.15,1.91,z+.72),(x+1.15,1.91,z+.72),.18)
+    for dx in (-.44,.44):
+        a.box(WOOD,(x+dx,.09,z+2),(.10,.13,2.9))
+    for i in range(6):
+        a.box(WOOD,(x,.055,z+.75+i*.48),(1.18,.10,.16),(.56,.46,.34,1))
+    for i in range(4):
+        a.box(STONE,(x+1.6+.33*i,.22,z+1.8+.23*i),(.49,.43,.64),(.78,.70,.55,1))
+    for i in range(3):
+        a.box(GOLD,(x+1.66+i*.45,.39,z+1.79+i*.28),(.09,.10,.10))
+
+def court():
+    a=Palace(921344)
+    # 26 x 31 m interior representation. Front and rear gates, buttressed
+    # towers, broad shaded work spaces, pavers and real planted beds.
+    hx,hz=12.6,15.0
+    a.box(GROUND,(0,.012,0),(25,.08,29.6),(.91,.86,.79,1))
+    for s in (-1,1):
+        wall(a,s*hx,0,2*hz,2.35,axis=1)
+        wall(a,s*8.1,hz,8.55,2.35)
+    wall(a,0,-hz,2*hx,2.35)
+    gate(a,hz,3.75,3.14)
+    for x in (-hx,hx):
+        for z in (-hz,hz):tower(a,x,z,2.05,3.85)
+    # Main stone walkway and generous open meeting yard.
+    paving(a,0,6.0,3.20,16.6)
+    paving(a,0,-2.70,12.5,3.0)
+    paving(a,0,-10.85,13.0,6.6)
+    paving(a,-7.75,8.3,6.5,9.0)
+    paving(a,7.8,8.3,6.5,9.0)
+    # Resource landmarks; no working mine or orchard economy in this visual batch.
+    mine(a,8.15,-8.7)
+    a.shade(8.4,-3.9,3.65,2.8,canopy=True)
+    for x in (-10.5,-5.3):
+        for z in (-10.6,-5.9):
+            a.box(GROUND,(x,.09,z),(3.65,.14,3.60),(.66,.55,.38,1))
+    # Shaded storage for farm produce and irrigation tools only.
+    a.shade(-8.5,-2.4,4.75,2.4,canopy=True)
+    a.shade(8.4,8.45,4.5,2.8,canopy=True)
+    # Farm earth beds bounded by low stone edges, no fake crops/resources.
+    for z in (3.2,7.2,11.2):
+        a.box(GROUND,(-8.05,.10,z),(6.0,.16,2.92),(.61,.52,.39,1))
+        for dx in (-2.95,2.95):
+            a.box(STONE,(-8.05+dx,.18,z),(.17,.25,2.94))
+        for dz in (-1.43,1.43):
+            a.box(STONE,(-8.05,.18,z+dz),(6.04,.25,.17))
+        for x in (-10.1,-8.05,-6.0):
+            a.box(GROUND,(x,.20,z),(.65,.17,2.63),(.57,.45,.3,1))
+    # Central meeting area, free of troops or fictional combat systems.
+    a.box(ROOF,(0,.065,.65),(5.6,.09,4.2),(.88,.82,.70,1))
+    # Foundation of the keep exists from the first land grant.
+    a.box(STONE,(0,.14,-9.7),(10.15,.28,9.0),(.86,.82,.76,1))
+    return a.finish()
