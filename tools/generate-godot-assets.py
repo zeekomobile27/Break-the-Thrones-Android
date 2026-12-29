@@ -3,7 +3,7 @@
 Preserves the original LOTV server coordinate layout and collider revision.
 See art/WORLD-REALISM-LICENSES.md. Requires Python standard library and curl.
 """
-import argparse, json, math, struct, zipfile, os
+import argparse, json, math, struct, zipfile, os, hashlib
 from pathlib import Path
 from world_realism import MATERIALS, fetch_maps, terrain_mesh, palm_mesh, masonry_details, photo_uv, weather_color
 from world_sources import fetch_world_sources
@@ -27,7 +27,16 @@ def convert(z, manifest, module, output, photos):
     texids={}
     def tex(key,data,mime):
         if key in texids:return {"index":texids[key]}
-        i=len(doc['images']);doc['images'].append({"name":str(key),"bufferView":view(data),"mimeType":mime});doc['textures'].append({"source":i,"sampler":0});texids[key]=i;return {"index":i}
+        # Content-addressed files are shared by ALL modules, not embedded anew
+        # in each house, stall, palm, door and terrain GLB. Godot imports the URI
+        # as an ordinary shared Texture2D resource.
+        digest=hashlib.sha256(data).hexdigest()
+        suffix='.png' if mime=='image/png' else '.jpg'
+        shared=output.parent/'shared_textures'/f'{digest}{suffix}'
+        shared.parent.mkdir(parents=True,exist_ok=True)
+        if not shared.exists(): shared.write_bytes(data)
+        i=len(doc['images']);doc['images'].append({"name":str(key),"uri":f'shared_textures/{shared.name}'})
+        doc['textures'].append({"source":i,"sampler":0});texids[key]=i;return {"index":i}
     def original(path):return tex(path,z.read(path),"image/png")
     def photographic(asset,kind):return tex(asset+"_"+kind,photos[asset,kind],"image/jpeg")
     mats={m["name"]:m for m in manifest['materials']};mats.update({n:{"albedo":None,"normal":None,**m} for n,m in PROP_MATERIALS.items()});matids={}

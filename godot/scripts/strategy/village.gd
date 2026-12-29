@@ -1,0 +1,514 @@
+extends Node3D
+## Real 3D proposal for the approved strategy direction. Deliberately independent
+## of the existing 4-member Firebase room. No writes, purchases, or fake players.
+const HOUSE = preload("res://art/world/house.glb")
+const DOOR = preload("res://art/world/door.glb")
+const STALL = preload("res://art/world/stall.glb")
+const WELL = preload("res://art/world/well.glb")
+const LAND = preload("res://art/world/landscape.glb")
+const PALM = preload("res://art/world/palma.glb")
+const PALM_LOD = preload("res://art/world/palmalod.glb")
+const DATES = preload("res://art/world/marketdates.glb")
+const GRAINS = preload("res://art/world/marketgrains.glb")
+const POTTERY = preload("res://art/world/marketpottery.glb")
+const CLOTH = preload("res://art/world/markettextiles.glb")
+const FONT = preload("res://assets/ui/LOTV-UI.ttf")
+const RESIDENT = preload("res://scripts/avatar_visual.gd")
+const LOT_COUNT := 100
+const PITCH_MIN := 0.22
+const PITCH_MAX := 1.50
+var camera: Camera3D
+var focus := Vector3(0, 0, 8)
+var desired_focus := focus
+var yaw := 0.37
+var pitch := 0.85
+var distance := 43.0
+var desired_distance := distance
+var lots: Array[Dictionary] = []
+var residents: Array[Dictionary] = []
+var birds: Array[Node3D] = []
+var clock := 0.0
+var selected := -1
+var panel: PanelContainer
+var info: Label
+var title_label: Label
+var language := "ar"
+var drag_start := Vector2.ZERO
+var drag_active := false
+var drag_moved := false
+var fingers: Dictionary = {}
+var pinch := 0.0
+var mouse_down := false
+var floor_material: StandardMaterial3D
+var wall_material: StandardMaterial3D
+var wood_material: StandardMaterial3D
+var crop_material: StandardMaterial3D
+var path_material: StandardMaterial3D
+var selection: MeshInstance3D
+var root_geometry: Node3D
+
+func _ready() -> void:
+	Engine.max_fps = 45
+	root_geometry = Node3D.new()
+	add_child(root_geometry)
+	_setup_environment()
+	_setup_materials()
+	_build_village()
+	_setup_life()
+	camera = Camera3D.new()
+	camera.keep_aspect = Camera3D.KEEP_WIDTH
+	camera.fov = 53
+	camera.near = 0.25
+	camera.far = 420
+	add_child(camera)
+	camera.make_current()
+	_sync_camera(1.0)
+	_setup_ui()
+
+func _setup_environment() -> void:
+	var s := DirectionalLight3D.new()
+	s.rotation_degrees = Vector3(-45, -35, 0)
+	s.light_color = Color(1.0, 0.91, 0.77)
+	s.light_energy = 1.13
+	s.shadow_enabled = true
+	s.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	s.directional_shadow_max_distance = 95.0
+	s.shadow_normal_bias = 0.36
+	add_child(s)
+	var sky_material := PanoramaSkyMaterial.new()
+	sky_material.panorama = load("res://art/world/daylight.hdr")
+	sky_material.energy_multiplier = 0.72
+	var sky := Sky.new()
+	sky.sky_material = sky_material
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_color = Color(0.83,0.85,0.91)
+	env.ambient_light_energy = 0.48
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.fog_enabled = true
+	env.fog_density = 0.0029
+	env.fog_light_color = Color(0.80,0.77,0.69)
+	var node := WorldEnvironment.new()
+	node.environment = env
+	add_child(node)
+
+func _setup_materials() -> void:
+	var probe := HOUSE.instantiate()
+	wall_material = _find_material(probe, "adobe", Color(0.67,0.49,0.32))
+	wood_material = _find_material(probe, "acacia", Color(0.27,0.16,0.09))
+	probe.free()
+	var terrain := LAND.instantiate()
+	floor_material = _find_material(terrain, "compacted", Color(0.73,0.60,0.42))
+	terrain.free()
+	path_material = floor_material.duplicate() as StandardMaterial3D
+	path_material.albedo_color = Color(0.79,0.74,0.61)
+	crop_material = StandardMaterial3D.new()
+	crop_material.albedo_color = Color(0.32,0.40,0.145)
+	crop_material.roughness = 1.0
+
+func _find_material(n: Node, key: String, fallback: Color) -> StandardMaterial3D:
+	var found := _lookup_material(n, key)
+	if found != null:
+		return found
+	var m := StandardMaterial3D.new()
+	m.albedo_color = fallback
+	m.roughness = 0.98
+	return m
+
+func _lookup_material(n: Node, key: String) -> StandardMaterial3D:
+	if n is MeshInstance3D and n.mesh:
+		for i in n.mesh.get_surface_count():
+			var mat: Material = n.get_active_material(i)
+			if mat is StandardMaterial3D and key in mat.resource_name.to_lower():
+				return mat
+	for c in n.get_children():
+		var mat := _lookup_material(c, key)
+		if mat != null:
+			return mat
+	return null
+
+func _module(scene: PackedScene, parent: Node3D, at: Vector3, scale_by: Vector3 = Vector3.ONE, angle: float = 0.0) -> Node3D:
+	var n := scene.instantiate() as Node3D
+	parent.add_child(n)
+	n.position = at
+	n.scale = scale_by
+	n.rotation.y = angle
+	return n
+
+func _box(parent: Node3D, at: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:
+	var n := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	mesh.material = mat
+	n.mesh = mesh
+	parent.add_child(n)
+	n.position = at
+	return n
+
+func _build_village() -> void:
+	# Preserve metre-scale meshes. Only the remote landscape is expanded; earth
+	# underneath the town is a separately patterned, shared-material surface.
+	_module(LAND, root_geometry, Vector3(0,-0.48,0), Vector3(3.9,1.65,3.9))
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(186,186)
+	plane.material = floor_material.duplicate() as StandardMaterial3D
+	plane.material.uv1_scale = Vector3(40,40,1)
+	var ground := MeshInstance3D.new()
+	ground.mesh = plane
+	root_geometry.add_child(ground)
+	ground.position.y = -0.045
+	# A market square splits four neighborhoods. Every reserved plot has a unique
+	# ID and non-overlapping footprint; none represents an authenticated account.
+	var plot_id := 0
+	for row in 10:
+		for col in 10:
+			var x := (float(col) - 4.5) * 15.0 + (-8.0 if col < 5 else 8.0)
+			var z := (float(row) - 4.5) * 14.0
+			var p := Vector3(x,0,z)
+			var holder := Node3D.new()
+			holder.name = "Plot_%03d" % (plot_id+1)
+			root_geometry.add_child(holder)
+			holder.position = p
+			var tier := 0
+			if row in [3,4,5,6] and col in [3,4,5,6]:
+				tier = 1 + ((row + col) % 2)
+			if row == 5 and col == 4:
+				tier = 3
+			lots.append({"id":plot_id+1,"holder":holder,"tier":tier,"position":p,"visual":null})
+			_build_plot(plot_id)
+			plot_id += 1
+	for edge in [-1,1]:
+		for i in 9:
+			_module(PALM_LOD,root_geometry,Vector3(edge*83.0,0,-67.0+i*16),Vector3.ONE*(0.95+0.08*(i%3)),float(i)*0.77)
+	for i in 6:
+		var z := -25.0 + float(i)*8.4
+		var x := -3.3 if i%2==0 else 3.3
+		var stall := _module(STALL,root_geometry,Vector3(x,0,z),Vector3.ONE,PI*float(i%2))
+		_module([DATES,GRAINS,POTTERY,CLOTH][i%4],stall,Vector3.ZERO)
+	_module(WELL,root_geometry,Vector3(0,0,2),Vector3.ONE*1.12)
+	for i in 6:
+		_module(PALM,root_geometry,Vector3(-5.1 if i%2==0 else 5.1,0,17+float(i/2)*6),Vector3.ONE*0.96,float(i)*1.13)
+	# Public council courtyard is a distinct group of inhabited rooms, not a
+	# single enlarged block. Use authentic modules and a shared timber door.
+	var council := _module(HOUSE,root_geometry,Vector3(0,0,-37),Vector3(1.22,1.06,1.18),PI)
+	_module(DOOR,council,Vector3(-0.56,0.19,-2.725))
+	_module(HOUSE,root_geometry,Vector3(4.3,0,-43),Vector3(0.82,1.0,0.86),PI/2)
+	_module(HOUSE,root_geometry,Vector3(-4.3,0,-43),Vector3(0.82,1.0,0.86),-PI/2)
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(12.4,0.035,11.0)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.81,0.59,0.25,0.26)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mesh.material = m
+	selection = MeshInstance3D.new()
+	selection.mesh = mesh
+	root_geometry.add_child(selection)
+	selection.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	selection.hide()
+
+func _build_plot(index: int) -> void:
+	var lot: Dictionary = lots[index]
+	if is_instance_valid(lot.visual):
+		lot.visual.free()
+	var parent := Node3D.new()
+	lot.holder.add_child(parent)
+	lot.visual = parent
+	lots[index] = lot
+	var t := int(lot.tier)
+	if t == 0:
+		# Low stone border leaves genuinely available land visually open.
+		for x in [-5.9,5.9]:
+			_box(parent,Vector3(x,0.17,0),Vector3(0.28,0.34,10.6),wall_material)
+		for z in [-5.2,5.2]:
+			_box(parent,Vector3(0,0.17,z),Vector3(11.8,0.34,0.28),wall_material)
+		if index%5==0:
+			_module(PALM_LOD,parent,Vector3(4,0,3),Vector3.ONE*0.79,float(index))
+		return
+	var home := _module(HOUSE,parent,Vector3(-1.8,0,1.8))
+	_module(DOOR,home,Vector3(-0.56,0.19,-2.725))
+	# Second and third levels physically gain extra rooms, yard and garden.
+	if t >= 2:
+		var annex := _module(HOUSE,parent,Vector3(3.6,0,2.3),Vector3(0.78,0.85,0.75),PI/2)
+		_module(DOOR,annex,Vector3(-0.56,0.19,-2.725))
+		_box(parent,Vector3(5.65,0.62,-1.3),Vector3(0.24,1.24,6.0),wall_material)
+		_module(PALM_LOD,parent,Vector3(3.8,0,-3.5),Vector3.ONE*0.73,0.9)
+	if t >= 3:
+		# A distinct upper reception chamber and terrace behind the two wings.
+		_module(HOUSE,parent,Vector3(-1.8,2.99,2.0),Vector3(0.72,0.82,0.68))
+		_module(WELL,parent,Vector3(2.6,0,-2.2),Vector3.ONE*0.70)
+		for r in 4:
+			_box(parent,Vector3(3.4,0.05,-4.0+float(r)*0.45),Vector3(2.6,0.10,0.22),crop_material)
+
+func _setup_life() -> void:
+	# Visible residents are local ambient inhabitants, not online player avatars.
+	var routes := [[Vector3(-1.3,0,11),Vector3(-1.3,0,-15)], [Vector3(1.2,0,-13),Vector3(1.2,0,16)], [Vector3(-5.8,0,4),Vector3(-5.8,0,11)], [Vector3(5.7,0,-7)], [Vector3(-5.7,0,-23)]]
+	for i in routes.size():
+		var person := RESIDENT.new()
+		if not person.load_character({"face":"face%02d"%(i%3+1),"clothing":"robe%02d"%(i%3+1)}):
+			person.free()
+			continue
+		root_geometry.add_child(person)
+		person.position = routes[i][0]
+		residents.append({"node":person,"route":routes[i],"target":1 if routes[i].size()>1 else 0})
+	# Articulated 3D bird silhouette: two conical feathered wings plus body and
+	# forked tail. Distant ambient flight uses shared geometry, not flat cards.
+	var feather := StandardMaterial3D.new()
+	feather.albedo_color = Color(0.19,0.17,0.13)
+	for i in 7:
+		var b := Node3D.new()
+		root_geometry.add_child(b)
+		var body := MeshInstance3D.new()
+		var body_mesh := SphereMesh.new()
+		body_mesh.radius = 0.13
+		body_mesh.height = 0.39
+		body_mesh.radial_segments = 10
+		body_mesh.rings = 5
+		body_mesh.material = feather
+		body.mesh = body_mesh
+		body.rotation.x = PI/2
+		b.add_child(body)
+		for sign in [-1,1]:
+			var wing := Node3D.new()
+			wing.name = "WingLeft" if sign < 0 else "WingRight"
+			b.add_child(wing)
+			var mesh := CylinderMesh.new()
+			mesh.top_radius = 0.035
+			mesh.bottom_radius = 0.17
+			mesh.height = 0.61
+			mesh.radial_segments = 8
+			mesh.rings = 1
+			mesh.material = feather
+			var model := MeshInstance3D.new()
+			model.mesh = mesh
+			wing.add_child(model)
+			model.position.x = 0.31*sign
+			model.rotation.z = -PI/2*sign
+			model.scale.z = 0.44
+		birds.append(b)
+
+func _sync_camera(blend: float) -> void:
+	focus = focus.lerp(desired_focus, blend)
+	distance = lerpf(distance, desired_distance, blend)
+	var dir := Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))
+	camera.position = focus + dir * distance
+	camera.look_at(focus + Vector3(0,0.55,0))
+
+func _process(delta: float) -> void:
+	clock += delta
+	if camera:
+		_sync_camera(1.0-exp(-9.0*delta))
+	for r in residents:
+		var person: ValleyAvatarVisual = r.node
+		var route: Array = r.route
+		if route.size() < 2:
+			person.set_motion(0)
+			continue
+		var v: Vector3 = route[r.target] - person.position
+		if v.length() < 0.1:
+			r.target = (int(r.target)+1)%route.size()
+		else:
+			person.position += v.normalized()*minf(delta*0.9,v.length())
+			person.rotation.y = atan2(v.x,v.z)
+			person.set_motion(0.9)
+	for i in birds.size():
+		var b := birds[i]
+		var a := clock*0.16 + i*0.23
+		b.position = Vector3(sin(a)*27,11+sin(a*2+i)*2.4+i*0.21,cos(a)*19)
+		b.rotation.y = atan2(cos(a),-sin(a))
+		b.get_node("WingLeft").rotation.z = sin(clock*7.4+i)*0.68
+		b.get_node("WingRight").rotation.z = -sin(clock*7.4+i)*0.68
+
+func _zoom(factor: float) -> void:
+	desired_distance = clampf(desired_distance*factor, 7.5, 195.0)
+
+func _pan(relative: Vector2) -> void:
+	var horizontal := Vector3(cos(yaw),0,-sin(yaw))
+	var forward := Vector3(sin(yaw),0,cos(yaw))
+	desired_focus += (-horizontal*relative.x+forward*relative.y)*desired_distance*0.00155
+	desired_focus.x = clampf(desired_focus.x,-79,79)
+	desired_focus.z = clampf(desired_focus.z,-74,74)
+
+func _pick(screen: Vector2) -> void:
+	var origin := camera.project_ray_origin(screen)
+	var direction := camera.project_ray_normal(screen)
+	if absf(direction.y) < 0.0001:
+		return
+	var p := origin + direction * ((0.25-origin.y)/direction.y)
+	var nearest := -1
+	var best := 7.5
+	for i in lots.size():
+		var center: Vector3 = lots[i].position
+		var d := Vector2(center.x-p.x,center.z-p.z).length()
+		if d<best:
+			best=d
+			nearest=i
+	if nearest >= 0:
+		_select(nearest)
+
+func _select(index: int) -> void:
+	selected=index
+	selection.position=lots[index].position+Vector3(0,0.02,0)
+	selection.show()
+	panel.show()
+	_update_info()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			fingers[event.index] = event.position
+			if fingers.size()==1:
+				drag_start=event.position
+				drag_moved=false
+			else:
+				drag_moved=true
+		else:
+			if fingers.size()==1 and not drag_moved:
+				_pick(event.position)
+			fingers.erase(event.index)
+			pinch=0
+	elif event is InputEventScreenDrag:
+		fingers[event.index]=event.position
+		if event.position.distance_to(drag_start)>13:
+			drag_moved=true
+		if fingers.size()==2:
+			var ps := fingers.values()
+			var span: float = ps[0].distance_to(ps[1])
+			if pinch>8:
+				_zoom(pinch/maxf(span,8))
+			pinch=span
+		else:
+			_pan(event.relative)
+	elif event is InputEventMouseButton and fingers.is_empty():
+		if event.button_index==MOUSE_BUTTON_WHEEL_UP:
+			_zoom(0.85)
+		elif event.button_index==MOUSE_BUTTON_WHEEL_DOWN:
+			_zoom(1.18)
+		elif event.button_index==MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				mouse_down=true
+				drag_start=event.position
+				drag_moved=false
+			else:
+				if mouse_down and not drag_moved:
+					_pick(event.position)
+				mouse_down=false
+	elif event is InputEventMouseMotion and mouse_down:
+		if event.position.distance_to(drag_start)>13:
+			drag_moved=true
+		if drag_moved:
+			_pan(event.relative)
+
+func _t(ar: String,en: String) -> String:
+	return ar if language=="ar" else en
+
+func _button(text: String, action: Callable) -> Button:
+	var b := Button.new()
+	b.text=text
+	b.custom_minimum_size=Vector2(0,48)
+	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	b.pressed.connect(action)
+	return b
+
+func _setup_ui() -> void:
+	var canvas := CanvasLayer.new()
+	add_child(canvas)
+	var holder := Control.new()
+	canvas.add_child(holder)
+	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	holder.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var theme := Theme.new()
+	theme.default_font=FONT
+	theme.default_font_size=23
+	var bg := StyleBoxFlat.new()
+	bg.bg_color=Color(0.14,0.085,0.046,0.93)
+	bg.border_color=Color(0.68,0.45,0.18)
+	bg.set_border_width_all(2)
+	bg.set_corner_radius_all(9)
+	bg.content_margin_left=12
+	bg.content_margin_right=12
+	bg.content_margin_top=10
+	bg.content_margin_bottom=10
+	theme.set_stylebox("panel","PanelContainer",bg)
+	var normal := bg.duplicate() as StyleBoxFlat
+	normal.bg_color=Color(0.29,0.17,0.085,0.93)
+	for state in ["normal","hover","pressed","focus"]:
+		theme.set_stylebox(state,"Button",normal)
+	theme.set_color("font_color","Label",Color(1.0,0.88,0.67))
+	theme.set_color("font_color","Button",Color(1.0,0.88,0.67))
+	holder.theme=theme
+	var header := PanelContainer.new()
+	holder.add_child(header)
+	header.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	header.offset_left=14
+	header.offset_right=-14
+	header.offset_top=32
+	var v := VBoxContainer.new()
+	header.add_child(v)
+	title_label=Label.new()
+	title_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(title_label)
+	var row := HBoxContainer.new()
+	v.add_child(row)
+	row.add_child(_button("↶",func():yaw-=PI/8))
+	row.add_child(_button("↷",func():yaw+=PI/8))
+	row.add_child(_button("−",func():_zoom(1.24)))
+	row.add_child(_button("+",func():_zoom(0.80)))
+	row.add_child(_button("العليا / Top",func():
+		pitch=1.49
+		desired_distance=173.0
+		desired_focus=Vector3.ZERO))
+	row.add_child(_button("AR/EN",func():
+		language="en" if language=="ar" else "ar"
+		_update_info()))
+	var lower := PanelContainer.new()
+	holder.add_child(lower)
+	lower.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	lower.offset_left=14
+	lower.offset_right=-14
+	lower.offset_top=-102
+	lower.offset_bottom=-32
+	var l := HBoxContainer.new()
+	lower.add_child(l)
+	l.add_child(_button("المشهد / Street",func():
+		pitch=0.42
+		desired_distance=19
+		desired_focus=Vector3(0,0,8)))
+	l.add_child(_button("الحي / District",func():
+		pitch=0.86
+		desired_distance=56
+		desired_focus=Vector3.ZERO))
+	l.add_child(_button("↑",func():pitch=clampf(pitch+0.13,PITCH_MIN,PITCH_MAX)))
+	l.add_child(_button("↓",func():pitch=clampf(pitch-0.13,PITCH_MIN,PITCH_MAX)))
+	panel=PanelContainer.new()
+	holder.add_child(panel)
+	panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	panel.offset_left=14
+	panel.offset_right=-14
+	panel.offset_top=-285
+	panel.offset_bottom=-115
+	var actions := VBoxContainer.new()
+	panel.add_child(actions)
+	info=Label.new()
+	info.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	info.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	actions.add_child(info)
+	var controls := HBoxContainer.new()
+	actions.add_child(controls)
+	controls.add_child(_button("ترقية / Upgrade",func():
+		if selected>=0:
+			lots[selected].tier=mini(int(lots[selected].tier)+1,3)
+			_build_plot(selected)
+			_update_info()))
+	controls.add_child(_button("إغلاق / Close",func():
+		panel.hide()
+		selection.hide()))
+	panel.hide()
+	_update_info()
+
+func _update_info() -> void:
+	title_label.text=_t("سادة الوادي | معاينة القرية • 100 قطعة أرض","Lords of the Valley | Village preview • 100 plots")
+	if selected>=0:
+		info.text=_t("الأرض %d | مستوى المبنى %d\nمعاينة شكلية، دون شراء أو حفظ"%[selected+1,lots[selected].tier],"Plot %d | Building level %d\nVisual review only; no purchase or save"%[selected+1,lots[selected].tier])

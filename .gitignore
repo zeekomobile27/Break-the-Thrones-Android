@@ -45,3 +45,6 @@ godot/config/runtime.json
 godot/android/
 godot/addons/lotv-secure-session.jar
 delivery/
+
+# Strategy preview generated shared textures (recreated from pinned sources)
+godot/art/world/shared_textures/

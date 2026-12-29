@@ -1,0 +1,62 @@
+extends SceneTree
+## Actual Godot portrait render; no generative mockups or live server activity.
+var village: Node3D
+var folder: String
+func _initialize() -> void:
+	call_deferred("_run")
+func _snap(file: String) -> void:
+	for i in 12:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	assert(not image.is_empty())
+	assert(image.save_png(folder.path_join(file)) == OK)
+func _run() -> void:
+	folder = OS.get_environment("LOTV_VISUAL_REVIEW_DIR")
+	if folder.is_empty():
+		folder = "/tmp/lotv-preview"
+	DirAccess.make_dir_recursive_absolute(folder)
+	village = load("res://scenes/strategy/village.tscn").instantiate()
+	root.add_child(village)
+	await process_frame
+	village.focus = Vector3(0,0,6)
+	village.desired_focus = village.focus
+	village.distance = 42
+	village.desired_distance = 42
+	village.pitch = 0.84
+	village.yaw = 0.38
+	village._sync_camera(1.0)
+	await _snap("01-district.png")
+	village.focus = Vector3(0,0,-5)
+	village.desired_focus = village.focus
+	village.distance = 20
+	village.desired_distance = 20
+	village.pitch = 0.42
+	village.yaw = 0.12
+	village._sync_camera(1.0)
+	await _snap("02-market.png")
+	village._select(44)
+	village.focus = village.lots[44].position
+	village.desired_focus = village.focus
+	village.distance = 15
+	village.desired_distance = 15
+	village.pitch = 0.70
+	village.yaw = 0.30
+	village._sync_camera(1.0)
+	await _snap("03-house-before.png")
+	village.lots[44].tier = 3
+	village._build_plot(44)
+	village._update_info()
+	await _snap("04-house-upgrade.png")
+	village.panel.hide()
+	village.selection.hide()
+	village.focus = Vector3.ZERO
+	village.desired_focus = Vector3.ZERO
+	village.distance = 188
+	village.desired_distance = 188
+	village.pitch = 1.49
+	village.yaw = 0.0
+	village._sync_camera(1.0)
+	await _snap("05-entire-village.png")
+	print("PASS real portrait frames: district, market, house upgrade, and full 100-plot layout")
+	quit()

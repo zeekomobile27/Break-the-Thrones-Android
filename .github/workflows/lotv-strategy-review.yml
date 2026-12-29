@@ -1,0 +1,79 @@
+name: Lords of the Valley - strategic village visual review
+on:
+  push:
+    branches: [lotv-strategy-visual]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lotv-strategy-review
+  cancel-in-progress: true
+jobs:
+  visual:
+    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && github.ref == 'refs/heads/lotv-strategy-visual'
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    env:
+      GODOT_VERSION: 4.8-stable
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned official Godot editor
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+          editor="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fL --retry 3 -o SHA512-SUMS.txt "$url/SHA512-SUMS.txt"
+          curl -fL --retry 3 -o "$editor" "$url/$editor"
+          grep -F " $editor" SHA512-SUMS.txt > editor.sha512
+          sha512sum -c editor.sha512
+          unzip -q "$editor"
+          install -m755 "Godot_v${GODOT_VERSION}_linux.x86_64" "$RUNNER_TEMP/godot-ci"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot-ci" >> "$GITHUB_ENV"
+      - name: Generate revised historical scene and rigged character
+        run: |
+          set -euo pipefail
+          python3 tools/generate-godot-assets.py
+          cd "$RUNNER_TEMP"
+          blender_file="blender-4.3.2-linux-x64.tar.xz"
+          blender_url="https://download.blender.org/release/Blender4.3"
+          curl -fL --retry 4 -o "$blender_file" "$blender_url/$blender_file"
+          curl -fL --retry 4 -o blender.sha256 "$blender_url/blender-4.3.2.sha256"
+          printf "%s  %s\n" "4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6" "$blender_file" > blender-check.sha256
+          sha256sum -c blender-check.sha256
+          tar -xf "$blender_file"
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/generate-godot-avatar.py
+          test -s godot/art/world/house.glb
+          test -s godot/art/character/historical_traveler.glb
+      - name: Import resources and verify strategic layout
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path godot --editor --import
+          timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_preview.gd
+          python3 tools/strategy_asset_audit.py > strategy-assets.txt
+          cat strategy-assets.txt
+      - name: Render actual scene without Android build
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends xvfb xauth
+          fi
+          export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/strategy-review"
+          mkdir -p "$LOTV_VISUAL_REVIEW_DIR"
+          timeout 240s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/strategy_visual_review.gd
+          for f in 01-district 02-market 03-house-before 04-house-upgrade 05-entire-village; do
+            test -s "$LOTV_VISUAL_REVIEW_DIR/$f.png"
+          done
+          cp strategy-assets.txt "$LOTV_VISUAL_REVIEW_DIR/"
+          printf '%s\n' 'Actual desktop rendered scene; visual review only, no purchases/accounts/production writes. Not an Android performance or package size test.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LOTV-strategic-village-real-preview
+          path: delivery/strategy-review/
+          retention-days: 7
+          if-no-files-found: error
