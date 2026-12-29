@@ -2,13 +2,12 @@ extends "res://scripts/strategy/village.gd"
 ## The production entry has no writable local gameplay state. All plots,
 ## upgrades, side land and farm levels are applied from verified server receipts.
 const Session = preload("res://scripts/net/village_session.gd")
-const PrivateCourt = preload("res://scripts/strategy/private_court.gd")
-var private_court: Node3D
+const PrivateCourt = preload("res://scripts/strategy/fixed_castle.gd")
+var private_court: Control
+var private_layer: CanvasLayer
+var village_hud: Control
 var private_view:=false
 var private_selection:=""
-var original_sky:Sky
-var castle_sky:Sky
-var game_environment:Environment
 var session: VillageSession
 var boot_snapshot:Dictionary={}
 var from_boot:=false
@@ -52,6 +51,7 @@ func _ready() -> void:
 		session.restore()
 
 func _setup_live_controls() -> void:
+	village_hud=title_label.get_parent().get_parent().get_parent()
 	var actions: VBoxContainer = panel.get_child(0)
 	var row:=HBoxContainer.new()
 	actions.add_child(row)
@@ -141,6 +141,7 @@ func _add_status() -> void:
 	account_body.add_child(status_label)
 
 func _show_login() -> void:
+	if is_instance_valid(private_court):private_court.leave_view()
 	account_state="login"
 	account_layer.show()
 	_clear_account()
@@ -315,25 +316,14 @@ func _refresh() -> void:
 func _prepare_private() -> void:
 	if is_instance_valid(private_court):
 		return
+	private_layer=CanvasLayer.new()
+	private_layer.name="PrivateFixedCastleCanvas"
+	private_layer.layer=10
+	add_child(private_layer)
 	private_court=PrivateCourt.new()
-	add_child(private_court)
+	private_layer.add_child(private_court)
 	private_court.setup(self)
 	private_court.hide()
-	for node in get_children():
-		if node is WorldEnvironment:
-			game_environment=node.environment
-			break
-	if game_environment:
-		original_sky=game_environment.sky
-		var mat:=ProceduralSkyMaterial.new()
-		mat.sky_top_color=Color(.10,.38,.77)
-		mat.sky_horizon_color=Color(.60,.79,.95)
-		mat.ground_horizon_color=Color(.66,.72,.67)
-		mat.ground_bottom_color=Color(.32,.30,.25)
-		mat.sun_angle_max=15
-		mat.sun_curve=.10
-		castle_sky=Sky.new()
-		castle_sky.sky_material=mat
 
 func _refresh_private() -> void:
 	if not is_instance_valid(private_court) or own_seat<0:
@@ -345,22 +335,19 @@ func _focus_own() -> void:
 	if own_seat<0 or not world_ready:
 		return
 	_stop_camera_motion()
+	fingers.clear()
+	_release_world_mouse()
 	_prepare_private()
-	_refresh_private()
 	private_view=true
 	private_selection=""
 	root_geometry.hide()
-	private_court.show()
-	if game_environment and castle_sky:game_environment.sky=castle_sky
+	village_hud.hide()
 	selected=own_seat
 	selected_landmark={}
 	selection.hide()
 	panel.hide()
-	yaw=.17
-	pitch=.51
-	desired_focus=Vector3(-1.8,0,-.7)
-	desired_distance=41.0
-	_sync_camera(1.0)
+	_refresh_private()
+	private_court.enter_view()
 	_update_info()
 
 func _show_village() -> void:
@@ -368,9 +355,9 @@ func _show_village() -> void:
 	_stop_camera_motion()
 	private_view=false
 	private_selection=""
-	if is_instance_valid(private_court):private_court.hide()
+	if is_instance_valid(private_court):private_court.leave_view()
 	root_geometry.show()
-	if game_environment and original_sky:game_environment.sky=original_sky
+	village_hud.show()
 	selected=-1
 	selected_landmark={}
 	selection.hide()
@@ -382,13 +369,7 @@ func _show_village() -> void:
 	_update_info()
 
 func _focus_top() -> void:
-	_stop_camera_motion()
-	if private_view:
-		pitch=1.45
-		desired_distance=54.0
-		desired_focus=Vector3(-2,0,0)
-	else:
-		super._focus_top()
+	if not private_view:super._focus_top()
 
 func _focus_market() -> void:
 	if private_view:_show_village()
@@ -398,68 +379,22 @@ func _focus_palace() -> void:
 	if private_view:_show_village()
 	super._focus_palace()
 
-func _camera_pose(at:Vector3,zoom:float,heading:float,elevation:float)->Transform3D:
-	var pose:=super._camera_pose(at,zoom,heading,elevation)
-	if private_view and is_instance_valid(private_court) and private_court.loaded_tier>0:
-		var box:AABB=private_court.keep_box
-		if box.has_point(pose.origin):
-			pose.origin.y=box.end.y+.45
-			var aim:=at+Vector3(0,.65,0)
-			pose.basis=Basis.looking_at(aim-pose.origin,Vector3.UP) if absf((aim-pose.origin).normalized().y)<.9999 else Basis.looking_at(aim-pose.origin,Vector3.FORWARD)
-	return pose
-
-func _clamp_focus() -> void:
-	if private_view:
-		desired_focus.x=clampf(desired_focus.x,-21,14)
-		desired_focus.y=0
-		desired_focus.z=clampf(desired_focus.z,-16,17)
-		desired_distance=clampf(desired_distance,3,58)
-	else:
-		super._clamp_focus()
-
-func _camera_zoom_max()->float:
-	return 58.0 if private_view else super._camera_zoom_max()
-
-func _zoom(factor:float,anchor_screen:Vector2=Vector2.INF) -> void:
-	super._zoom(factor,anchor_screen)
-	if private_view:_clamp_focus()
-
 func _pick(screen:Vector2) -> void:
-	if not private_view:
-		super._pick(screen)
-		return
-	var origin:=camera.project_ray_origin(screen)
-	var direction:=camera.project_ray_normal(screen)
-	var nearest:=""
-	var best:=INF
-	for key in private_court.regions:
-		var box:AABB=private_court.regions[key]
-		var d:=_ray_box_distance(origin,direction,private_court,box)
-		if d<best:
-			best=d
-			nearest=key
-	if nearest.is_empty():return
-	private_selection=nearest
-	selected=own_seat if nearest=="keep" or nearest=="farm" else -1
+	if private_view:
+		if is_instance_valid(private_court):private_court._tap(screen)
+	else:super._pick(screen)
+
+func _select_private_region(key:String)->void:
+	if not world_ready or not private_view:return
+	private_selection=key
+	selected=own_seat if key in ["keep","farm"] else -1
 	selected_landmark={}
 	selection.hide()
-	panel.show()
 	_update_info()
 
 func _focus_landmark() -> void:
-	_stop_camera_motion()
 	if private_view:
-		if private_selection=="gate":
-			_show_village()
-			return
-		if not private_selection.is_empty():
-			var box:AABB=private_court.regions[private_selection]
-			desired_focus=box.get_center()
-			desired_focus.y=0
-			desired_distance=10.5
-			pitch=.52
-			_clamp_focus()
-			panel.hide()
+		if private_selection=="gate":_show_village()
 		return
 	super._focus_landmark()
 
@@ -472,7 +407,7 @@ func _select(index:int) -> void:
 	super._select(index)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if world_ready:
+	if world_ready and not private_view:
 		super._unhandled_input(event)
 
 func _status_changed(code: String) -> void:
@@ -512,9 +447,9 @@ func _signed_out() -> void:
 		return
 	private_view=false
 	private_selection=""
-	if is_instance_valid(private_court):private_court.hide()
+	if is_instance_valid(private_court):private_court.leave_view()
 	root_geometry.show()
-	if game_environment and original_sky:game_environment.sky=original_sky
+	village_hud.show()
 	world_ready=false
 	own_seat=-1
 	request_busy=false
@@ -536,6 +471,9 @@ func _signed_out() -> void:
 	_show_login()
 
 func _status_message(message:String) -> void:
+	if private_view and is_instance_valid(private_court):
+		private_court.status_message(message)
+		return
 	if is_instance_valid(info) and selected>=0:
 		info.text+="\n"+message
 	elif is_instance_valid(resource_label):
@@ -594,7 +532,6 @@ func _update_info() -> void:
 
 	if private_view:
 		title_label.text=_t("قلعتي | المستوى %d","My castle | Level %d")%int(own.tier)
-		if is_instance_valid(private_court):private_court.language_changed(language)
 		upgrade_button.visible=private_selection=="keep"
 		expand_button.visible=private_selection=="farm"
 		farm_button.visible=private_selection=="farm"
@@ -618,3 +555,7 @@ func _update_info() -> void:
 
 		if request_busy and selected==own_seat and not private_selection.is_empty():
 			info.text+="\n"+_t("جاري تأكيد السيرفر…","Waiting for server confirmation…")
+
+		if is_instance_valid(private_court):
+			private_court.language_changed(language)
+			private_court._sync_modal()

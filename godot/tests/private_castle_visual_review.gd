@@ -32,12 +32,8 @@ func _run()->void:
 	scene._strategy_ready(_receipt(3,2,true))
 	scene._focus_own()
 	await _snap("13-private-developed.png")
-	# Opposite side, close enough to judge market stonework and actual fields.
-	scene.pitch=.63
-	scene.yaw=PI+.32
-	scene.desired_focus=Vector3(0,0,-1.5)
-	scene.desired_distance=37.0
-	scene._sync_camera(1)
+	# Pan lower/right across the fixed-view illustration; never rotate.
+	scene.private_court.focus_region("mine")
 	await _snap("14-private-reverse.png")
 	scene._show_village()
 	scene._select(44)
@@ -49,5 +45,5 @@ func _run()->void:
 	scene.desired_distance=17.0
 	scene._sync_camera(1)
 	await _snap("15-castle-on-map.png")
-	print("PASS real authenticated-scene portrait views of private courtyard, expanded farms, reverse and corresponding map castle")
+	print("PASS production fixed-perspective castle portrait views, tier HUD, panning and corresponding 3D map castle")
 	quit()
