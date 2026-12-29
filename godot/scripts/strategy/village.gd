@@ -3,7 +3,10 @@ extends Node3D
 ## of the existing 4-member Firebase room. No writes, purchases, or fake players.
 const STRATEGY_TERRAIN = preload("res://art/world/referenceterrain.glb")
 const NPC_HOME = preload("res://art/world/referencehome1.glb")
-const HOME_LEVELS = [preload("res://art/world/referencecastle1.glb"),preload("res://art/world/referencecastle2.glb"),preload("res://art/world/referencecastle3.glb"),preload("res://art/world/referencecastle4.glb"),preload("res://art/world/referencecastle5.glb")]
+# The same five detailed PackedScenes are instanced in both the private
+# estate and the shared village. Import-generated mesh LODs preserve the
+# identical architectural silhouette as the player zooms out.
+const HOME_LEVELS = [preload("res://art/world/referenceprivatekeep1.glb"),preload("res://art/world/referenceprivatekeep2.glb"),preload("res://art/world/referenceprivatekeep3.glb"),preload("res://art/world/referenceprivatekeep4.glb"),preload("res://art/world/referenceprivatekeep5.glb")]
 const CASTLE_WALLS = preload("res://art/world/referencecastlewalls.glb")
 const ROYAL_PALACE = preload("res://art/world/referencepalace.glb")
 const REFERENCE_TREE = preload("res://art/world/reference_tree.glb")
@@ -226,6 +229,7 @@ render_mode cull_back, diffuse_burley;
 uniform sampler2D earth_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D grass_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D rock_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 varying vec3 world_p;
 varying vec3 world_n;
 float hash2(vec2 p) {
@@ -242,15 +246,34 @@ float noise2(vec2 p) {
 vec2 rotated(vec2 p) {
 	return vec2(0.866*p.x+0.5*p.y,-0.5*p.x+0.866*p.y);
 }
+// Triplanar scanned limestone; hue and bedded layers continue across
+// faces and ridges in world space. No camera-facing image or texture seams.
 vec3 cliff_color(vec3 p,vec3 n) {
 	vec3 w=pow(abs(n),vec3(4.0));
 	w/=max(w.x+w.y+w.z,0.0001);
-	vec3 rocky=texture(rock_tex,p.zy/7.9).rgb*w.x
-		+texture(rock_tex,p.xz/8.7).rgb*w.y
-		+texture(rock_tex,p.xy/7.9).rgb*w.z;
-	float strata=noise2(vec2(p.y*0.11,p.x*0.018+p.z*0.021));
-	float broad=noise2(p.xz*0.037+vec2(9.2));
-	return rocky*mix(vec3(0.74,0.83,0.92),vec3(1.04,0.95,0.81),broad)*(0.80+0.29*strata);
+	vec3 rocky=texture(rock_tex,p.zy/5.6).rgb*w.x
+		+texture(rock_tex,p.xz/7.5).rgb*w.y
+		+texture(rock_tex,p.xy/5.6).rgb*w.z;
+	float beds=p.y*0.25+p.x*0.044+p.z*0.031+noise2(p.xz*0.032)*0.90;
+	float layer=smoothstep(-0.36,0.66,sin(beds*3.14159));
+	float seams=pow(1.0-abs(sin(beds*3.14159)),14.0);
+	float patch=noise2(p.xz*0.019+vec2(9.2));
+	float exposed=clamp(1.0-n.y,0.0,1.0);
+	vec3 mineral=mix(vec3(0.73,0.78,0.83),vec3(1.10,0.99,0.87),patch);
+	// Warm exposed strata below, subtly cooler distant higher ridges.
+	float cool=smoothstep(32.0,90.0,p.y);
+	mineral=mix(mineral,vec3(0.75,0.83,0.94),cool*0.53);
+	return rocky*mineral*(0.79+0.27*layer-0.13*seams*exposed);
+}
+vec3 cliff_normal(vec3 p,vec3 n) {
+	vec3 w=pow(abs(n),vec3(4.0));
+	w/=max(w.x+w.y+w.z,0.0001);
+	vec2 bx=texture(rock_normal_tex,p.zy/5.6).xy*2.0-1.0;
+	vec2 by=texture(rock_normal_tex,p.xz/7.5).xy*2.0-1.0;
+	vec2 bz=texture(rock_normal_tex,p.xy/5.6).xy*2.0-1.0;
+	vec3 bump=vec3(0.0,bx.y,bx.x)*w.x
+		+vec3(by.x,0.0,by.y)*w.y+vec3(bz.x,bz.y,0.0)*w.z;
+	return normalize(n+(bump-n*dot(bump,n))*0.28);
 }
 void vertex() {
 	world_p=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
@@ -267,8 +290,13 @@ void fragment() {
 	float greenery=max(margin,meadow)*(0.69+0.31*mottling);
 	// Worn central market lane, with a broad irregular transition.
 	greenery*=mix(0.24,1.0,smoothstep(4.0,11.0,abs(p.x)));
-	float rock=smoothstep(1.7,8.8,world_p.y);
-	rock=max(rock,smoothstep(0.26,0.72,1.0-n.y)*smoothstep(0.4,3.5,world_p.y));
+	// Low valleys and sheltered approaches retain earth/olive meadow;
+	// fractured steep slopes and the higher ridges are exposed limestone.
+	float steep=clamp(1.0-n.y,0.0,1.0);
+	float rock=max(smoothstep(8.0,27.0,world_p.y),
+		smoothstep(0.12,0.48,steep)*smoothstep(0.5,4.2,world_p.y));
+	rock=max(rock,smoothstep(3.8,11.5,world_p.y)*field*0.64);
+	greenery*=1.0-smoothstep(0.1,0.55,steep)*0.78;
 	vec3 result;
 	if (rock>0.985) {
 		result=cliff_color(world_p,n);
@@ -290,8 +318,14 @@ void fragment() {
 		}
 	}
 	ALBEDO=result;
-	ROUGHNESS=0.96;
-	SPECULAR=0.15;
+	// Genuine scanned rock relief catches the same scene sunlight on all
+	// sides. Avoid spending extra normal samples for flat village paths.
+	if (rock>0.1) {
+		vec3 bumped=cliff_normal(world_p,n);
+		NORMAL=normalize(mat3(VIEW_MATRIX)*mix(n,bumped,rock));
+	}
+	ROUGHNESS=mix(0.96,0.86,rock);
+	SPECULAR=mix(0.15,0.23,rock);
 }
 """
 	var mat:=ShaderMaterial.new()
@@ -300,6 +334,7 @@ void fragment() {
 	mat.set_shader_parameter("earth_tex",floor_material.albedo_texture)
 	mat.set_shader_parameter("grass_tex",grass_material.albedo_texture)
 	mat.set_shader_parameter("rock_tex",stone.albedo_texture)
+	mat.set_shader_parameter("rock_normal_tex",stone.normal_texture)
 	_override_terrain_material(terrain,mat)
 
 func _override_terrain_material(node: Node,mat: ShaderMaterial) -> void:
@@ -498,7 +533,12 @@ func _build_plot(index: int) -> void:
 	var spread:=.76+float(t)*.048
 	_module(CASTLE_WALLS,residence,Vector3.ZERO,Vector3(.90*spread,1.0,spread))
 	if t>0:
-		_module(HOME_LEVELS[t-1],residence,Vector3(0,0,-1.62),Vector3(.84,.92,.84))
+		# Uniform map representation keeps the real staircase, arch, towers
+		# and carved marble of the private keep. All copies share mesh/material
+		# resources and Godot's automatic mesh LOD, rather than simpler lookalikes.
+		var keep:=_module(HOME_LEVELS[t-1],residence,Vector3(0,.08,-.75),Vector3.ONE*.62)
+		for model:MeshInstance3D in keep.find_children("*","MeshInstance3D",true,false):
+			model.lod_bias=.85
 	lot["residence"]=residence
 	lots[index]=lot
 	if not home_bounds_by_tier.has(t):

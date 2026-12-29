@@ -96,6 +96,17 @@ func _run()->void:
 	assert(fixed.estate.keep_root.get_child(0).scene_file_path.ends_with("referenceprivatekeep1.glb"))
 	var outside:Node3D=scene.lots[44].residence
 	assert(outside.get_child(1).scene_file_path==scene.HOME_LEVELS[0].resource_path)
+	# Architectural identity, not a different low-detail building: both
+	# views instance exactly the same packed scene and mesh resources.
+	var close_keep:Node3D=fixed.estate.keep_root.get_child(0)
+	var distant_keep:Node3D=outside.get_child(1)
+	assert(close_keep.scene_file_path==distant_keep.scene_file_path)
+	var close_meshes:=close_keep.find_children("*","MeshInstance3D",true,false)
+	var map_meshes:=distant_keep.find_children("*","MeshInstance3D",true,false)
+	assert(close_meshes.size()==map_meshes.size() and not close_meshes.is_empty())
+	for i in close_meshes.size():
+		assert(close_meshes[i].mesh==map_meshes[i].mesh)
+	assert(distant_keep.scale.is_equal_approx(Vector3.ONE*.62))
 	var first_width:float=scene.home_bounds_by_tier[1].size.x
 	scene._strategy_ready(_receipt(5,3,true))
 	assert(scene.private_view and scene.session==carried and fixed.loaded_tier==5)
@@ -104,6 +115,10 @@ func _run()->void:
 	assert(fixed.loaded_farm==3 and fixed.loaded_expanded)
 	assert(fixed.estate.loaded_tier==5 and fixed.estate.crop_root.get_child_count()>0)
 	assert(fixed.estate.keep_root.get_child(0).scene_file_path.ends_with("referenceprivatekeep5.glb"))
+	assert(fixed.estate.keep_root.get_child(0).scene_file_path==scene.lots[44].residence.get_child(1).scene_file_path)
+	var outer_bounds:AABB=scene.home_bounds_by_tier[5]
+	assert(outer_bounds.size.x<12.4 and outer_bounds.size.z<11.0)
+	print("PASS private and outdoor castles share the same packed geometry and imported meshes, fitting parcel")
 	_tap_region(scene,"farm")
 	assert(fixed.modal_buttons.farm.visible and fixed.modal_buttons.farm.disabled)
 	scene.language="en"

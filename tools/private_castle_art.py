@@ -63,6 +63,17 @@ def castle_walls():
     for x in (-hx,hx):
         for z in (-hz,hz):tower(a,x,z,.86,1.77)
     a.box(GROUND,(0,.025,0),(9.2,.07,7.85),(.83,.79,.71,1))
+    # Same material language and gate paving as the full private courtyard;
+    # smaller map parcel representation retains visible arches, gilt and banners.
+    paving(a,0,2.1,2.9,3.55)
+    for sx in (-1,1):
+        a.box(MARBLE,(sx*1.43,.14,2.1),(.10,.09,3.55))
+        a.box(GOLD,(sx*1.43,.185,2.1),(.035,.023,3.50))
+        a.box(MARBLE,(sx*4.73,1.00,0),(.55,.10,8.1))
+        a.box(GOLD,(sx*4.73,1.10,0),(.57,.035,8.1))
+        a.box(MARBLE,(sx*3.0,1.00,hz),(3.45,.10,.53))
+        a.box(GOLD,(sx*3.0,1.10,hz),(3.45,.035,.55))
+        a.banner(sx*3.0,hz+.24,.18,.43,.73)
     return a.finish()
 
 def castle_keep(level):

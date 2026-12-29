@@ -36,14 +36,13 @@ func _run()->void:
 	scene.private_court.focus_region("mine")
 	await _snap("14-private-reverse.png")
 	scene._show_village()
-	scene._select(44)
-	scene.panel.hide()
-	scene.selection.hide()
-	scene.pitch=.72
-	scene.yaw=PI*.5
-	scene.desired_focus=scene.lots[44].position
-	scene.desired_distance=17.0
-	scene._sync_camera(1)
+	# Exact production return camera before any zoom adjustment.
+	assert(scene.focus.is_equal_approx(scene.lots[44].position))
 	await _snap("15-castle-on-map.png")
+	# Same gate-facing direction and real server tier, zoomed to inspect
+	# the identical staircase, walls and detailed keep model on the map.
+	scene.desired_distance=13.0
+	scene._sync_camera(1.0)
+	await _snap("19-exterior-same-keep.png")
 	print("PASS production fixed-perspective castle portrait views, tier HUD, panning and corresponding 3D map castle")
 	quit()

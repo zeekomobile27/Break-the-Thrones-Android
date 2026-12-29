@@ -4,7 +4,6 @@ extends Node3D
 ## override server ownership. The same five keep meshes also appear on the map.
 const WATER=preload("res://scripts/strategy/royal_water.gd")
 var court_residents:Array[Dictionary]=[]
-const PRIVATE_KEEP_LEVELS=[preload("res://art/world/referenceprivatekeep1.glb"),preload("res://art/world/referenceprivatekeep2.glb"),preload("res://art/world/referenceprivatekeep3.glb"),preload("res://art/world/referenceprivatekeep4.glb"),preload("res://art/world/referenceprivatekeep5.glb")]
 const COURT=preload("res://art/world/referenceprivatecourt.glb")
 var village: Node3D
 var regions: Dictionary={}
@@ -161,7 +160,7 @@ func apply_receipt(tier:int,farm:int,expanded:bool) -> void:
 	if tier!=loaded_tier:
 		for c in keep_root.get_children():c.free()
 		if tier>0:
-			var keep:Node3D=village._module(PRIVATE_KEEP_LEVELS[tier-1],keep_root,Vector3.ZERO,Vector3.ONE)
+			var keep:Node3D=village._module(village.HOME_LEVELS[tier-1],keep_root,Vector3.ZERO,Vector3.ONE)
 			keep_box=village._model_local_bounds(keep_root)
 			keep_box.position+=keep_root.position
 		else:
