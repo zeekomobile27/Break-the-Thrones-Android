@@ -32,7 +32,7 @@ func _run()->void:
 	scene._strategy_ready(_receipt(3,2,true))
 	scene._focus_own()
 	await _snap("13-private-developed.png")
-	# Pan lower/right across the fixed-view illustration; never rotate.
+	# Pan lower/right across the fixed-view real geometry; never rotate.
 	scene.private_court.focus_region("mine")
 	await _snap("14-private-reverse.png")
 	scene._show_village()

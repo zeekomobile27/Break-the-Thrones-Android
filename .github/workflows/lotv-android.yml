@@ -91,6 +91,7 @@ jobs:
           timeout 45s "$GODOT_BIN" --headless --path godot --script res://tests/boot_smoke.gd
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_preview.gd
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/camera_navigation.gd
+          timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/village_bird_smoke.gd
           timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/live_strategy_smoke.gd
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/private_castle_smoke.gd
           python3 tools/strategy_asset_audit.py
@@ -112,6 +113,7 @@ jobs:
           test -s "$LOTV_VISUAL_REVIEW_DIR/10-royal-palace.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/11-royal-palace-reverse.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/17-royal-river.png"
+          test -s "$LOTV_VISUAL_REVIEW_DIR/18-bird-detail.png"
           timeout 420s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/private_castle_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-private-render.log"
           if grep -Ei 'SHADER ERROR|shader.*(compilation failed|failed to compile)|Failed to compile shader|SCRIPT ERROR' "$RUNNER_TEMP/lotv-private-render.log"; then exit 1; fi
           for preview in 12-private-starter.png 13-private-developed.png 14-private-reverse.png 15-castle-on-map.png 16-private-tier1.png; do

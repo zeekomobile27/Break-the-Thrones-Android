@@ -6,6 +6,7 @@ only; unlocks and resource balances stay in the authoritative client receipt.
 from math import sin, cos, pi, tau
 from reference_village_art import Art, STONE, MORTAR, LIME, WOOD, ROOF, GROUND, CLOTH, MARBLE, GOLD, CANVAS
 from royal_palace_art import Palace
+from world_props import ellipsoid
 
 def battlements(a,x,z,length,y,axis=0,size=.35):
     n=max(2,int(length/(size*1.9)))
@@ -124,8 +125,8 @@ def mine(a,x,z):
         xx=x+r*cos(angle); zz=z+r*sin(angle)*.7
         if zz>z+.65 and abs(xx-x)<1.45:continue
         h=a.rng.uniform(1.15,2.13)
-        a.box(STONE,(xx,h*.44,zz),(1.35,h,1.25),(.70,.66,.57,1))
-    a.box(STONE,(x,1.87,z-.48),(3.0,1.2,2.70),(.70,.66,.58,1))
+        ellipsoid(a.m(STONE),(xx,h*.44,zz),.90,h*.60,.85,(.70,.66,.57,1),a.rng.randrange(1<<30),angle)
+    ellipsoid(a.m(STONE),(x,1.87,z-.48),1.68,.89,1.53,(.70,.66,.58,1),a.rng.randrange(1<<30))
     a.box(WOOD,(x,.93,z-.2),(1.68,1.86,.12),(.21,.19,.17,1))
     for xx in (x-.98,x+.98):
         a.beam((xx,0,z+.72),(xx,1.87,z+.72),.16)
@@ -153,8 +154,27 @@ def court():
     gate(a,hz,3.75,3.14)
     for x in (-hx,hx):
         for z in (-hz,hz):tower(a,x,z,2.05,3.85)
-    # Main stone walkway and generous open meeting yard.
-    paving(a,0,6.0,3.20,16.6)
+    # Wide fitted avenue and a refined marble-bordered main court.
+    paving(a,0,5.9,6.7,17.2)
+    for sx in (-1,1):
+        a.box(MARBLE,(sx*3.25,.14,5.9),(.15,.09,17.2),(.96,.92,.82,1))
+        a.box(GOLD,(sx*3.25,.19,5.9),(.052,.023,17.05))
+        # Stone-edged irrigated gardens and deep inset paving to workshops.
+        for z in [-.2,3.0,11.0]:
+            paving(a,sx*5.05,z,3.4,1.30)
+        for z in [-11.4,-5.8,4.9,10.7]:
+            a.box(STONE,(sx*11.45,.19,z),(1.38,.36,1.64),(.94,.89,.77,1))
+            a.box(MARBLE,(sx*11.45,.39,z),(1.50,.12,1.76))
+            a.box(GROUND,(sx*11.45,.48,z),(1.20,.06,1.40),(.59,.48,.37,1))
+        # Recessed lime and marble courses over defensive walls.
+        for z in [-10.6,-5.9,-1.2,3.5,8.2,12.9]:
+            a.box(MARBLE,(sx*12.30,1.16,z),(.13,1.70,.66),(.93,.88,.79,1))
+            a.box(GOLD,(sx*12.22,2.04,z),(.095,.06,.69))
+        a.box(MARBLE,(sx*12.32,2.15,0),(.15,.18,29.4),(.95,.90,.79,1))
+        a.box(GOLD,(sx*12.22,2.28,0),(.10,.045,29.35))
+        for x in (sx*3.65,sx*6.95,sx*10.25):
+            a.banner(x,14.68,.48,.74,1.52)
+    # Paving breaks into human-scale stone blocks with warm age variations.
     paving(a,0,-2.70,12.5,3.0)
     paving(a,0,-10.85,13.0,6.6)
     paving(a,-7.75,8.3,6.5,9.0)
@@ -181,4 +201,96 @@ def court():
     a.box(ROOF,(0,.065,.65),(5.6,.09,4.2),(.88,.82,.70,1))
     # Foundation of the keep exists from the first land grant.
     a.box(STONE,(0,.14,-9.7),(10.15,.28,9.0),(.86,.82,.76,1))
+    return a.finish()
+
+def private_keep(level):
+    """Interior estate keep at close-view scale: carved masonry and matched tier progression.
+    Original fort architecture with actual stairs, arches, lattice, relief, towers
+    and stepped terraces; no image planes or exterior courtyard simulation."""
+    a=Palace(97100+level)
+    white=(.96,.92,.83,1); warm=(.86,.79,.66,1)
+    w=6.65+level*.27
+    d=4.55+level*.17
+    y=.67+level*.10
+    h=3.75+level*.22
+    z=-.60
+    front=z+d/2
+    # Raised ashlar podium, clean marble cap, broad carpeted stone stair.
+    a.box(STONE,(0,y*.45,z),(w+1.32,y*.9,d+1.20),warm)
+    a.cornice(0,z,w+1.12,d+1.04,y-.12)
+    n=8+level
+    for step in range(n):
+        hh=y*(step+1)/n
+        zz=front+3.20-step*2.75/n
+        a.box(MARBLE,(0,hh*.5,zz),(3.64,hh,.40),white)
+        a.box(CLOTH,(0,hh+.022,zz),(1.80,.044,.39),(.79,.25,.18,1))
+        for sx in (-1,1):
+            a.box(GOLD,(sx*.88,hh+.035,zz),(.055,.028,.39))
+            a.box(STONE,(sx*1.95,hh*.63,zz),(.31,hh+.23,.41))
+            a.box(MARBLE,(sx*1.95,hh+.09,zz),(.42,.14,.43),white)
+    # Solid stone volume, visibly recessed timber opening and arched windows.
+    a.box(STONE,(0,y+h*.5,z-.12),(w,h,d-.24),warm)
+    a.box(LIME,(0,y+h*.5,front),(w,h,.13),(.87,.82,.71,1))
+    a.archway(0,front+.11,y,2.22,2.02,.84,.33,closed=True)
+    for sx in (-1,1):
+        a.archway(sx*2.36,front+.13,y+1.04,1.06,1.05,.51,.23,closed=True)
+        a.lattice_window(sx*2.32,front+.22,y+1.11,.74,.80)
+        a.column(sx*3.10,front+.41,y,3.20,.19)
+        a.column(sx*1.48,front+.41,y,3.20,.18)
+        a.banner(sx*(w*.45),front+.28,y+.38,.52,1.45)
+        for zz in [z-d*.29,z+d*.28]:
+            a.side_window(sx*(w*.5+.08),zz,y+1.02,.78,1.72,sx)
+        a.archway(sx*2.12,z-d*.5-.10,y+1.04,1.00,1.08,.43,.24,-1,True)
+    a.inlay_band(0,front+.24,y+3.43,w-.27,height=.30)
+    a.cornice(0,z,w+.15,d+.17,y+h)
+    a.battlement(0,z,w+.17,d+.20,y+h+.18,STONE)
+    # The stair tower silhouette remains broad and secular; no minarets.
+    for sx in (-1,1):
+        cx=sx*(w*.5-.22)
+        tz=z-d*.38
+        tw=1.34+level*.07
+        th=y+h+.28+level*.24
+        a.box(STONE,(cx,th*.5,tz),(tw,th,tw),warm)
+        a.cornice(cx,tz,tw,tw,th)
+        a.battlement(cx,tz,tw+.04,tw+.04,th+.20)
+        a.archway(cx,tz+tw*.5+.08,th-1.72,.36,.82,.31,.17,closed=True)
+        for yy in (.36,th-2.13):
+            a.box(MARBLE,(cx,yy,tz),(tw+.14,.13,tw+.14),white)
+    if level>=2:
+        # Portico spans the entry and rewards tier upgrades with usable depth.
+        for sx in (-1,1):
+            for x in (1.68,3.20):a.column(sx*x,front+1.12,y,3.55,.20)
+            a.archway(sx*2.44,front+1.12,y,1.20,2.23,.66,.32)
+        a.archway(0,front+1.12,y,2.52,2.36,.72,.32)
+        a.cornice(0,front+.68,w+.34,1.52,y+3.67)
+    if level>=3:
+        uw=w*.66; ud=d*.66
+        uy=y+h+.35; uh=2.32+level*.18
+        uz=z-.33
+        a.box(STONE,(0,uy+uh*.5,uz),(uw,uh,ud),warm)
+        a.battlement(0,uz,uw+.09,ud+.09,uy+uh)
+        for x in (-uw*.30,0,uw*.30):
+            a.archway(x,uz+ud*.5+.10,uy+.51,.83,1.12,.45,.20,closed=True)
+        a.balcony(0,uz+ud*.5+.60,uw*.80,uy+.30)
+        a.inlay_band(0,uz+ud*.5+.2,uy+uh-.44,uw-.23,height=.23)
+        for sx in (-1,1):
+            a.side_window(sx*(uw*.5+.08),uz,uy+.5,.90,1.42,sx)
+    if level>=4:
+        # Carved raised side terraces and richer broad crown towers.
+        for sx in (-1,1):
+            cx=sx*(w*.5+.49);tz=z+.65;tw=1.56
+            ht=y+h+.66
+            a.box(STONE,(cx,ht*.5,tz),(tw,ht,tw),warm)
+            a.cornice(cx,tz,tw,tw,ht)
+            a.battlement(cx,tz,tw,tw,ht+.18,MARBLE)
+            a.archway(cx,tz+tw*.5+.12,y+.74,.59,1.43,.43,.21,closed=True)
+            a.banner(cx,tz+tw*.5+.21,y+2.70,.65,1.20)
+    if level>=5:
+        # Gilded upper pavilion, windows and carved frieze, not a religious dome.
+        hh=y+h+.35+2.32+level*.18
+        a.box(MARBLE,(0,hh+.72,z-.50),(3.15,1.44,2.20),white)
+        for x in (-.98,0,.98):
+            a.archway(x,z+.68,hh+.25,.51,.60,.23,.17,closed=True)
+        a.battlement(0,z-.5,3.30,2.38,hh+1.48,MARBLE)
+        a.inlay_band(0,z+.77,hh+1.24,2.95,height=.20)
     return a.finish()

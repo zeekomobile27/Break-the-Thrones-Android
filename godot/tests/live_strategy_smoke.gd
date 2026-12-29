@@ -38,6 +38,64 @@ func _run() -> void:
 	scene._strategy_ready(data)
 	assert(scene.lots[44].tier==5 and scene.lots[44].expanded and scene.lots[44].farmTier==3)
 	assert(scene.lots[44].visual.get_child_count()>1)
+	# Production transition must restore the original outdoor input path and
+	# put the owner's real castle in front of the camera, not the public palace.
+	assert(scene.private_view)
+	scene._show_village()
+	await process_frame
+	assert(scene.camera.current and not scene.private_view)
+	assert(scene.focus.distance_to(scene.lots[44].position)<.01)
+	assert(scene.camera.position.distance_to(scene.focus)<25.0)
+	var center:Vector2=root.get_visible_rect().get_center()
+	var before:Vector3=scene.desired_focus
+	var first:=InputEventScreenTouch.new()
+	first.index=0
+	first.position=center
+	first.pressed=true
+	root.push_input(first,true)
+	assert(scene.fingers.size()==1)
+	var drag:=InputEventScreenDrag.new()
+	drag.index=0
+	drag.relative=Vector2(70,-35)
+	drag.position=center+drag.relative
+	root.push_input(drag,true)
+	assert(scene.desired_focus.distance_to(before)>.1)
+	first.position=drag.position
+	first.pressed=false
+	root.push_input(first,true)
+	assert(scene.fingers.is_empty())
+	# A new two-finger gesture must change the outdoor zoom, unlike the
+	# restricted private view. Use production input events, not direct calls.
+	scene._stop_camera_motion()
+	scene._sync_camera(1.0)
+	var zoom:float=scene.desired_distance
+	first.position=center+Vector2(-40,0)
+	first.pressed=true
+	root.push_input(first,true)
+	var second:=InputEventScreenTouch.new()
+	second.index=1
+	second.pressed=true
+	second.position=center+Vector2(40,0)
+	root.push_input(second,true)
+	assert(scene.fingers.size()==2)
+	drag.position=center+Vector2(-70,0)
+	drag.relative=Vector2(-30,0)
+	root.push_input(drag,true)
+	var spread:=InputEventScreenDrag.new()
+	spread.index=1
+	spread.position=center+Vector2(70,0)
+	spread.relative=Vector2(30,0)
+	root.push_input(spread,true)
+	scene._update_gesture()
+	assert(scene.desired_distance<zoom)
+	second.position=spread.position
+	second.pressed=false
+	root.push_input(second,true)
+	first.position=drag.position
+	first.pressed=false
+	root.push_input(first,true)
+	assert(scene.fingers.is_empty())
+	print("PASS real live-scene return focuses owner castle and restores outdoor pan/pinch gesture")
 	# Palace is a shared building, not an authenticated player's parcel.
 	var palace:Dictionary={}
 	for landmark in scene.landmarks:

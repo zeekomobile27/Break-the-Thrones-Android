@@ -9,7 +9,7 @@ from world_realism import MATERIALS, fetch_maps, terrain_mesh, palm_mesh, masonr
 from world_sources import fetch_world_sources
 from reference_village_art import residence as ref_home, valley as ref_terrain, council as ref_council, stall as ref_stall
 from royal_palace_art import palace as ref_palace
-from private_castle_art import castle_keep, castle_walls, court as private_court
+from private_castle_art import castle_keep, castle_walls, court as private_court, private_keep
 from strategy_architecture import home as strategy_home, terrain as strategy_terrain, council as strategy_council
 from world_architecture import wood_uv, historical_ceiling, historical_wall_details
 from world_props import PROP_MATERIALS, stall_architecture, market_props, house_life, door_fittings, well_rope
@@ -147,6 +147,7 @@ def convert(z, manifest, module, output, photos):
     elif module=="ReferencePalace":custom=ref_palace()
     elif module=="ReferenceCastleWalls":custom=castle_walls()
     elif module=="ReferencePrivateCourt":custom=private_court()
+    elif module.startswith("ReferencePrivateKeep"):custom=private_keep(int(module[-1]))
     elif module.startswith("ReferenceCastle"):custom=castle_keep(int(module[-1]))
     elif module=="ReferenceStall":custom=ref_stall()
     elif module.startswith("StrategyHome"):custom=strategy_home(int(module[-1]))
@@ -175,7 +176,7 @@ def main():
     with zipfile.ZipFile(a.source/'VillageGeometry.lotvpack') as z:
         m=json.loads(z.read('manifest.json'))
         layout=json.loads((a.source/'VillageLayout.json').read_text());assert layout['sceneRevision']==m['sceneRevision']
-        for module in sorted({c['module'] for c in m['chunks']} | {'PalmALod','PalmBLod','MarketPottery','MarketDates','MarketTextiles','MarketGrains','ReferenceHome1','ReferenceHome2','ReferenceHome3','ReferenceHome4','ReferenceHome5','ReferenceCouncil','ReferencePalace','ReferenceCastleWalls','ReferencePrivateCourt','ReferenceCastle1','ReferenceCastle2','ReferenceCastle3','ReferenceCastle4','ReferenceCastle5','ReferenceTerrain','ReferenceStall'}):convert(z,m,module,a.output/(module.lower()+'.glb'),photos)
+        for module in sorted({c['module'] for c in m['chunks']} | {'PalmALod','PalmBLod','MarketPottery','MarketDates','MarketTextiles','MarketGrains','ReferenceHome1','ReferenceHome2','ReferenceHome3','ReferenceHome4','ReferenceHome5','ReferenceCouncil','ReferencePalace','ReferenceCastleWalls','ReferencePrivateCourt','ReferencePrivateKeep1','ReferencePrivateKeep2','ReferencePrivateKeep3','ReferencePrivateKeep4','ReferencePrivateKeep5','ReferenceCastle1','ReferenceCastle2','ReferenceCastle3','ReferenceCastle4','ReferenceCastle5','ReferenceTerrain','ReferenceStall'}):convert(z,m,module,a.output/(module.lower()+'.glb'),photos)
         (a.output/'layout.json').write_text(json.dumps(layout,separators=(',',':'))+'\n')
     print("Generated genuine geometry and pinned CC0 PBR material assets; original village layout unchanged.")
 if __name__=='__main__':main()

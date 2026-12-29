@@ -2,6 +2,9 @@ extends Node3D
 ## The private courtyard is purely a detailed scene of the authoritative land
 ## receipt. Its geometry and ambient inhabitants never create resources or
 ## override server ownership. The same five keep meshes also appear on the map.
+const WATER=preload("res://scripts/strategy/royal_water.gd")
+var court_residents:Array[Dictionary]=[]
+const PRIVATE_KEEP_LEVELS=[preload("res://art/world/referenceprivatekeep1.glb"),preload("res://art/world/referenceprivatekeep2.glb"),preload("res://art/world/referenceprivatekeep3.glb"),preload("res://art/world/referenceprivatekeep4.glb"),preload("res://art/world/referenceprivatekeep5.glb")]
 const COURT=preload("res://art/world/referenceprivatecourt.glb")
 var village: Node3D
 var regions: Dictionary={}
@@ -36,6 +39,9 @@ func setup(host:Node3D) -> void:
 	village._module(village.DATES,self,Vector3(-8.2,0,-2.4),Vector3.ONE*.82)
 	village._module(village.GRAINS,self,Vector3(8.2,0,8.4),Vector3.ONE*.85)
 	_make_river()
+	_make_gardens()
+	_make_fountain()
+
 	keep_root=Node3D.new()
 	keep_root.name="ReceiptCastleKeep"
 	keep_root.position=Vector3(0,.26,-9.7)
@@ -48,6 +54,7 @@ func setup(host:Node3D) -> void:
 		"farm":AABB(Vector3(-11.2,0,1.4),Vector3(6.6,.9,11.7)),
 		"orchard":AABB(Vector3(-12.5,0,-12.8),Vector3(9.7,4.7,10.1)),
 		"mine":AABB(Vector3(5.15,0,-12.25),Vector3(6.5,3.3,7.5)),
+		"fountain":AABB(Vector3(-1.9,0,5.4),Vector3(3.8,2.2,3.8)),
 		"gate":AABB(Vector3(-3.4,0,14.4),Vector3(6.8,4.7,1.5)),
 	}
 	_add_label("farm","المزارع","Farms",Vector3(-8.1,1.35,9.5))
@@ -55,17 +62,80 @@ func setup(host:Node3D) -> void:
 	_add_label("mine","منجم الذهب","Gold mine",Vector3(8.15,3.0,-7.1))
 	_add_label("keep","القلعة","Castle",Vector3(0,3.35,-9.7))
 	# Ambient workers are not purchased heroes or real players.
-	var routes: Array=[[Vector3(-4.0,0,11.1),Vector3(-4.0,0,-1.6)], [Vector3(4.1,0,11.0),Vector3(4.1,0,-1.4)], [Vector3(2.0,0,11.8),Vector3(2.0,0,4.0)]]
+	var routes: Array=[[Vector3(-3.7,0,13),Vector3(-3.7,0,3),Vector3(-3.7,0,-2),Vector3(-6,0,-2)], [Vector3(4.1,0,11.0),Vector3(4.1,0,1.4),Vector3(8,0,1.4)], [Vector3(2.8,0,12.8),Vector3(2.8,0,4.0),Vector3(2.8,0,-1)], [Vector3(5,0,9),Vector3(5,0,3),Vector3(9.2,0,3)]]
 	for i in routes.size():
 		var person:Node3D=village.RESIDENT.new()
 		person.model_path="res://art/character/reference_resident.glb"
-		if person.load_character({"face":"face%02d"%(i+1),"clothing":"robe%02d"%(i+1)}):
+		if person.load_character({"face":"face%02d"%(i%3+1),"clothing":"robe%02d"%(i%3+1)}):
 			add_child(person)
 			person.position=routes[i][0]
-			village.residents.append({"node":person,"route":routes[i],"target":1})
+			court_residents.append({"node":person,"route":routes[i],"target":1,"speed":.66+float(i)*.08})
 		else:
 			person.free()
 	village._filter_materials(self)
+
+func _process(delta:float)->void:
+	if not is_visible_in_tree():return
+	for r in court_residents:
+		var person:Node3D=r.node
+		var destination:Vector3=r.route[r.target]
+		var d:=destination-person.position
+		var speed:float=r.speed
+		if d.length()<.08:
+			r.target=(int(r.target)+1)%r.route.size()
+		else:
+			person.rotation.y=lerp_angle(person.rotation.y,atan2(d.x,d.z),1.0-exp(-6.0*delta))
+			person.position+=d.normalized()*minf(speed*delta,d.length())
+			person.set_motion(speed)
+
+func _make_gardens()->void:
+	# Levelled terraces, richly planted edges, storage pavilion cargo and
+	# reused high-detail foliage models rather than camera-facing images.
+	for side in [-1,1]:
+		for z in [-18.0,-13.5,-9.0,-4.0,1.5,7.0,13.0,18.5]:
+			var x:=float(side)*14.3
+			village._garden_patch(self,Vector3(x,0,z),Vector2(2.0,2.1),int(z*7))
+			village._module(village.REFERENCE_TREE,self,Vector3(x,0,z),Vector3.ONE*.72,z*.33)
+			for n in 2:
+				village._module(village.REFERENCE_SHRUB,self,Vector3(x+side*.8*n,0,z+1.2),Vector3.ONE*.48,n*z)
+		for z in [-1.7,2.4,12.6]:
+			var p:=Vector3(side*2.1,0,z)
+			village._module(village.CLAY_POT,self,p,Vector3.ONE*.82,z)
+		for x in [7.1,9.3,10.7]:
+			village._module(village.PALM_LOD,self,Vector3(x*side,0,-16.3),Vector3.ONE*.9,x)
+	# A compact arbor and artisan stalls complete the east courtyard.
+	for at in [Vector3(8.9,0,3.2),Vector3(9.4,0,10.3)]:
+		village._module(village.REFERENCE_STALL,self,at,Vector3.ONE*.7,PI*.5)
+	village._module(village.POTTERY,self,Vector3(8.6,0,2.9),Vector3.ONE*.68)
+	village._module(village.CLOTH,self,Vector3(9.3,0,10.1),Vector3.ONE*.7)
+	for x in [-10.0,-6.7,6.7,10.0]:
+		village._module(village.REFERENCE_SHRUB,self,Vector3(x,0,14.2),Vector3.ONE*.55)
+	# Marble fountain enclosure, columns and true water geometry.
+func _make_fountain()->void:
+	var basin:=WATER.new()
+	add_child(basin)
+	basin.name="PrivateFountain"
+	basin.surface_material=basin._water_material()
+	basin._make_basin()
+	basin._make_fountain()
+	var mat:=StandardMaterial3D.new()
+	mat.albedo_color=Color(.76,.68,.53)
+	mat.roughness=.55
+	for j in 32:
+		var a:=TAU*j/32.0
+		var edge:MeshInstance3D=village._box(basin,Vector3(cos(a)*1.68,.30,7.30+sin(a)*1.68),Vector3(.38,.55,.36),village.wall_material)
+		edge.rotation.y=-a
+		var cap:MeshInstance3D=village._box(basin,Vector3(cos(a)*1.68,.62,7.30+sin(a)*1.68),Vector3(.46,.14,.40),mat)
+		cap.rotation.y=-a
+	var shaft:=MeshInstance3D.new()
+	var mesh:=CylinderMesh.new()
+	mesh.top_radius=.13
+	mesh.bottom_radius=.27
+	mesh.height=1.26
+	mesh.material=mat
+	shaft.mesh=mesh
+	basin.add_child(shaft)
+	shaft.position=Vector3(0,.93,7.30)
 
 func _add_label(key:String,ar:String,en:String,at:Vector3) -> void:
 	var l:=Label3D.new()
@@ -78,6 +148,7 @@ func _add_label(key:String,ar:String,en:String,at:Vector3) -> void:
 	l.outline_modulate=Color(.19,.10,.047)
 	l.billboard=BaseMaterial3D.BILLBOARD_ENABLED
 	l.no_depth_test=false
+	l.hide()
 	add_child(l)
 	l.position=at
 	labels.append({"key":key,"ar":ar,"en":en,"node":l})
@@ -90,7 +161,7 @@ func apply_receipt(tier:int,farm:int,expanded:bool) -> void:
 	if tier!=loaded_tier:
 		for c in keep_root.get_children():c.free()
 		if tier>0:
-			var keep:Node3D=village._module(village.HOME_LEVELS[tier-1],keep_root,Vector3.ZERO,Vector3.ONE*1.65)
+			var keep:Node3D=village._module(PRIVATE_KEEP_LEVELS[tier-1],keep_root,Vector3.ZERO,Vector3.ONE)
 			keep_box=village._model_local_bounds(keep_root)
 			keep_box.position+=keep_root.position
 		else:

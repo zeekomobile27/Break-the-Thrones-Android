@@ -108,5 +108,14 @@ func _run() -> void:
 	village.yaw=-.72
 	village._sync_camera(1.0)
 	await _snap("17-royal-river.png")
-	print("PASS real portrait frames: district, market, house upgrade, full village and royal palace from opposite directions")
+	# A real imported/constructed bird close-up for mesh/wing inspection.
+	# This diagnostic only freezes an instant; the production camera remains free.
+	village.set_process(false)
+	var dove:Node3D=village.birds[0]
+	dove.flight_at(1.2)
+	var bird_pos:Vector3=dove.global_position
+	village.camera.global_position=bird_pos+Vector3(.85,.37,1.15)
+	village.camera.look_at(bird_pos,Vector3.UP)
+	await _snap("18-bird-detail.png")
+	print("PASS real portrait frames: district, market, house upgrade, full village and royal palace from opposite directions, bird geometry")
 	quit()

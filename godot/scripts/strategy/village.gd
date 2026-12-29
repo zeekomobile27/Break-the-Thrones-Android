@@ -586,40 +586,11 @@ func _setup_life() -> void:
 		root_geometry.add_child(person)
 		person.position = routes[i][0]
 		residents.append({"node":person,"route":routes[i],"target":1 if routes[i].size()>1 else 0})
-	# Articulated 3D bird silhouette: two conical feathered wings plus body and
-	# forked tail. Distant ambient flight uses shared geometry, not flat cards.
-	var feather := StandardMaterial3D.new()
-	feather.albedo_color = Color(0.19,0.17,0.13)
+	# Shared detailed volumetric doves with articulated feathers and glide.
 	for i in 7:
-		var b := Node3D.new()
+		var b := preload("res://scripts/strategy/village_bird.gd").new()
 		root_geometry.add_child(b)
-		var body := MeshInstance3D.new()
-		var body_mesh := SphereMesh.new()
-		body_mesh.radius = 0.13
-		body_mesh.height = 0.39
-		body_mesh.radial_segments = 10
-		body_mesh.rings = 5
-		body_mesh.material = feather
-		body.mesh = body_mesh
-		body.rotation.x = PI/2
-		b.add_child(body)
-		for sign in [-1,1]:
-			var wing := Node3D.new()
-			wing.name = "WingLeft" if sign < 0 else "WingRight"
-			b.add_child(wing)
-			var mesh := CylinderMesh.new()
-			mesh.top_radius = 0.035
-			mesh.bottom_radius = 0.17
-			mesh.height = 0.61
-			mesh.radial_segments = 8
-			mesh.rings = 1
-			mesh.material = feather
-			var model := MeshInstance3D.new()
-			model.mesh = mesh
-			wing.add_child(model)
-			model.position.x = 0.31*sign
-			model.rotation.z = -PI/2*sign
-			model.scale.z = 0.44
+		b.configure(i)
 		birds.append(b)
 
 func _sync_camera(blend: float) -> void:
@@ -759,15 +730,9 @@ func _process(delta: float) -> void:
 			person.position += v.normalized()*minf(delta*0.9,v.length())
 			person.rotation.y = atan2(v.x,v.z)
 			person.set_motion(0.9)
-	for i in birds.size():
-		var b := birds[i]
-		if not b.is_visible_in_tree():
-			continue
-		var a := clock*0.16 + i*0.23
-		b.position = Vector3(sin(a)*27,11+sin(a*2+i)*2.4+i*0.21,cos(a)*19)
-		b.rotation.y = atan2(cos(a),-sin(a))
-		b.get_node("WingLeft").rotation.z = sin(clock*7.4+i)*0.68
-		b.get_node("WingRight").rotation.z = -sin(clock*7.4+i)*0.68
+	for b in birds:
+		if b.is_visible_in_tree():
+			b.flight_at(clock)
 
 func _camera_zoom_max()->float:
 	return ZOOM_MAX

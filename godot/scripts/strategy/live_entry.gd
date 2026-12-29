@@ -352,19 +352,35 @@ func _focus_own() -> void:
 
 func _show_village() -> void:
 	if not world_ready:return
+	# End all private gestures and restore the original outdoor camera.
 	_stop_camera_motion()
+	fingers.clear()
+	_reset_gesture()
+	_release_world_mouse()
 	private_view=false
 	private_selection=""
 	if is_instance_valid(private_court):private_court.leave_view()
 	root_geometry.show()
 	village_hud.show()
+	camera.make_current()
 	selected=-1
 	selected_landmark={}
 	selection.hide()
 	panel.hide()
-	desired_focus=Vector3.ZERO
-	desired_distance=150.0
-	pitch=1.27
+	# Enter the shared village looking at the authenticated owner's actual
+	# parcel and the entrance of their own castle, not the ruling palace.
+	if own_seat>=0 and own_seat<lots.size():
+		desired_focus=lots[own_seat].position
+		var residence:Node3D=lots[own_seat].get("residence")
+		var heading:float=residence.rotation.y if is_instance_valid(residence) else (-PI/2 if desired_focus.x<0 else PI/2)
+		yaw=heading+.20
+		desired_distance=24.0
+		pitch=.69
+	else:
+		desired_focus=Vector3.ZERO
+		desired_distance=150.0
+		pitch=1.27
+	_clamp_focus()
 	_sync_camera(1.0)
 	_update_info()
 

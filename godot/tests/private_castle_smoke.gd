@@ -45,7 +45,11 @@ func _run()->void:
 	assert(fixed.loaded_tier==0 and fixed.loaded_farm==0 and not fixed.loaded_expanded)
 	assert(fixed.resources=={"gold":500,"wood":400,"stone":400,"marble":80})
 	assert(scene.lots[44].residence.get_child_count()>0 and scene.home_bounds_by_tier.has(0))
-	assert(fixed.scene_size.x>fixed.play_rect.size.x and fixed.scene_size.y>fixed.play_rect.size.y)
+	assert(fixed.estate.visible and fixed.estate_camera.current and fixed.estate_camera.projection==Camera3D.PROJECTION_ORTHOGONAL)
+	assert(fixed.estate.find_children("*","MeshInstance3D",true,false).size()>50)
+	assert(fixed.estate.court_residents.size()>=3)
+	var fixed_basis:Basis=fixed.estate_camera.global_basis
+	var start_position:Vector3=fixed.estate_camera.global_position
 	assert(fixed.buttons.size()==14 and fixed.atlas.size()>=18)
 	var before_pan:Vector2=fixed.pan
 	var before_heading:float=scene.yaw
@@ -56,6 +60,8 @@ func _run()->void:
 	_drag(0,center+Vector2(-45,-70),Vector2(-45,-70))
 	_touch(0,center+Vector2(-45,-70),false)
 	assert(fixed.pan.x<before_pan.x and fixed.pan.y<before_pan.y)
+	assert(fixed.estate_camera.global_position.distance_to(start_position)>0.1)
+	assert(fixed_basis.is_equal_approx(fixed.estate_camera.global_basis))
 	assert(fixed.buttons.village.position==button_pos)
 	assert(scene.yaw==before_heading and scene.pitch==before_pitch and scene.fingers.is_empty())
 	assert(scene.private_selection=="")
@@ -86,7 +92,8 @@ func _run()->void:
 	assert(scene.pending_action.is_empty() and scene.lots[44].tier==0)
 	# Receipt changes only, 3D exterior building remains real tier geometry.
 	scene._strategy_ready(_receipt(1,0,false))
-	assert(fixed.loaded_tier==1)
+	assert(fixed.loaded_tier==1 and fixed.estate.keep_root.get_child_count()==1)
+	assert(fixed.estate.keep_root.get_child(0).scene_file_path.ends_with("referenceprivatekeep1.glb"))
 	var outside:Node3D=scene.lots[44].residence
 	assert(outside.get_child(1).scene_file_path==scene.HOME_LEVELS[0].resource_path)
 	var first_width:float=scene.home_bounds_by_tier[1].size.x
@@ -95,6 +102,8 @@ func _run()->void:
 	assert(scene.lots[44].residence.get_child(1).scene_file_path==scene.HOME_LEVELS[4].resource_path)
 	assert(scene.home_bounds_by_tier[5].size.x>first_width)
 	assert(fixed.loaded_farm==3 and fixed.loaded_expanded)
+	assert(fixed.estate.loaded_tier==5 and fixed.estate.crop_root.get_child_count()>0)
+	assert(fixed.estate.keep_root.get_child(0).scene_file_path.ends_with("referenceprivatekeep5.glb"))
 	_tap_region(scene,"farm")
 	assert(fixed.modal_buttons.farm.visible and fixed.modal_buttons.farm.disabled)
 	scene.language="en"
@@ -104,7 +113,7 @@ func _run()->void:
 	assert("Not available" in fixed.modal_detail.text and not fixed.modal_buttons.upgrade.visible)
 	scene._show_village()
 	assert(not scene.private_view and scene.root_geometry.is_visible_in_tree() and not fixed.is_visible_in_tree() and scene.village_hud.visible)
-	assert(scene.session==carried)
+	assert(scene.session==carried and scene.camera.current and not fixed.estate.visible)
 	assert(scene.lots.size()==100 and scene.npc_homes.size()==20 and is_instance_valid(scene.royal_palace))
 	scene._focus_own()
 	assert(scene.private_view and scene.session==carried and fixed.loaded_tier==5)
@@ -113,5 +122,5 @@ func _run()->void:
 	assert(not scene.private_view and scene.session==carried)
 	scene._signed_out()
 	assert(not scene.world_ready and not scene.private_view and not fixed.is_visible_in_tree())
-	print("PASS fixed-perspective authenticated 2D castle, drag on both axes, no rotate, fixed illustrated HUD, authoritative receipts and same-session return to 3D village")
+	print("PASS fixed-perspective authenticated 3D castle, drag on both axes, no rotate, fixed illustrated HUD, authoritative receipts and same-session return to 3D village")
 	quit()

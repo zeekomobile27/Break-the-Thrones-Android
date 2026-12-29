@@ -162,20 +162,6 @@ class Palace(Art):
         self.box(GILT,(x,y+.16,z+.07),(w*.86,.075,.035))
         self.ornament(x,y+h*.61,z+.10,w*.22)
 
-    def corner_tower(self,x,z):
-        # Square fortified pavilion, not a narrow column or minaret.
-        w=2.62;d=2.66
-        self.box(STONE,(x,.25,z),(w+.28,.5,d+.28),CREAM)
-        self.box(MARBLE,(x,3.45,z),(w,6.45,d),CREAM)
-        self.box(MARBLE,(x,6.72,z),(w+.18,.24,d+.18),WHITE)
-        self.battlement(x,z,w+.12,d+.12,6.90)
-        for side in (-1,1):
-            self.lattice_window(x,z+side*(d*.5+.01),3.00,.78,1.72,side)
-            self.lattice_window(x,z+side*(d*.5+.01),.86,.53,1.10,side)
-            self.side_window(x+side*(w*.5+.01),z,3.00,.78,1.72,side)
-        for off in (-1,1):
-            self.box(GILT,(x+off*(w*.5-.14),3.35,z+d*.5+.035),(.08,5.82,.06))
-
     def front_gate(self):
         # Tall square gatehouse with a walkable roof and projecting balconies.
         for x in (-4.2,4.2):
@@ -338,6 +324,189 @@ class Palace(Art):
             self.box(MARBLE,(s*6.26,6.85,-5.25),(.22,.38,10.56),CREAM)
             self.box(GILT,(s*6.26,7.08,-5.25),(.30,.065,10.62))
 
+    def rosette(self,x,y,z,r=.25,side=1,horizontal=False):
+        # Carved eight-sided rosette with a warm metal bead and pale petals.
+        # Each radial petal is a beveled solid quadrilateral.
+        def pt(a,d,off=0):
+            if horizontal: return(x+d*cos(a),y+off,z+d*sin(a))
+            return(x+d*cos(a),y+d*sin(a),z+side*off)
+        for i in range(8):
+            a=i*pi/4
+            A=pt(a,r,.016);B=pt(a+.19,r*.56,.045);C=pt(a,r*.25,.068);D=pt(a-.19,r*.56,.045)
+            # Both sides are extruded, not texture decals.
+            t1=(A,B,C);t2=(A,C,D)
+            if horizontal or side<0:t1=tuple(reversed(t1));t2=tuple(reversed(t2))
+            self.m(MARBLE).triangle(t1,((0,0),(1,0),(.5,1)),WHITE)
+            self.m(MARBLE).triangle(t2,((0,0),(1,0),(.5,1)),WHITE)
+            self.m(GILT).triangle((pt(a,r*.94,.02),pt(a+.16,r*.65,.046),pt(a,r*.52,.06)),((0,0),(1,0),(.5,1)),WHITE)
+        if r>=.17:
+            points=[pt(i*tau/8,r*1.05,.018) for i in range(9)]
+            pipe(self.m(GILT),points,r*.065,WHITE,3)
+        if horizontal:self.cylinder(GOLD,x,z,y,r*.13,.045,sides=8)
+        else:self.box(GOLD,(x,y,z+side*.04),(r*.25,r*.25,.065))
+
+    def inlay_band(self,x,z,y,length,side=1,height=.34):
+        # Irregular small panels of coloured marble and deeply engraved
+        # eight-point geometric work. Historical secular floral geometry.
+        n=max(1,round(length/.95));w=length/n
+        for i in range(n):
+            px=x-length*.5+(i+.5)*w
+            self.box(MARBLE,(px,y,z),(w-.014,height,.12),(.22,.48,.47,1))
+            self.rosette(px,y,z+side*.065,min(w,height)*.39,side)
+        for off in (-height*.55,height*.55):
+            self.box(GILT,(x,y+off,z+side*.008),(length+.05,.048,.16))
+        self.box(MARBLE,(x,y-height*.72,z),(length+.19,.07,.26),WHITE)
+
+    def carved_arch_panel(self,x,z,y,w,h,side=1):
+        # A recess-like silhouette with three ordered relief registers.
+        self.box(MARBLE,(x,y+h*.5,z),(w,h,.13),(.42,.62,.56,1))
+        for i in (-1,1):
+            self.box(MARBLE,(x+i*w*.48,y+h*.5,z+side*.085),(.09,h+.08,.15),WHITE)
+        for a in (.13,.5,.87):
+            self.rosette(x,y+h*a,z+side*.085,min(w*.32,h*.12),side)
+        self.box(GILT,(x,y+.06,z+side*.085),(w,.075,.12))
+        self.box(GILT,(x,y+h-.06,z+side*.085),(w,.075,.12))
+
+    def royal_gatework(self,x,z,y,w,jamb,rise,depth=.23,side=1):
+        # Distinct richly carved masonry framing the load-bearing arch.
+        half=w/2
+        for s in (-1,1):
+            xx=x+s*(half+.60)
+            self.column(xx,z,y,jamb+rise+.23,.14)
+            self.carved_arch_panel(x+s*(half+.31),z+side*.15,y+.27,.30,jamb-.32,side)
+        for rad in (.53,.68):
+            pts=[(x+(half+rad)*cos(i*pi/20),y+jamb+(rise+rad)*pow(sin(i*pi/20),.72),z+side*.15) for i in range(21)]
+            pipe(self.m(MARBLE),pts,.085,WHITE,4)
+            if rad==.53:pipe(self.m(GILT),[(a,b,c+side*.07) for a,b,c in pts],.036,WHITE,4)
+        for i in range(1,8):
+            a=i*pi/8
+            xx=x+(half+.46)*cos(a); yy=y+jamb+(rise+.44)*pow(sin(a),.72)
+            self.rosette(xx,yy,z+side*.172,.104,side)
+        # Crown cartouche on the central pier, no religious symbols.
+        self.box(MARBLE,(x,y+jamb+rise+.79,z+side*.04),(.95,.62,.22),CREAM)
+        self.rosette(x,y+jamb+rise+.79,z+side*.19,.24,side)
+
+    def corner_tower(self,x,z):
+        # Round fortified bastions with monumental stone buttresses,
+        # open parapet and gilded succession of mouldings. No domes.
+        self.lathe(STONE,x,z,.02,[(0,1.45),(.33,1.45),(.52,1.26),(5.5,1.22),(5.74,1.38),(6.0,1.40)],(.91,.80,.63,1),32)
+        self.lathe(MARBLE,x,z,.05,[(0,1.23),(.38,1.23),(.55,1.18),(5.4,1.14),(5.60,1.32),(5.77,1.37),(5.95,1.37),(6.25,1.35),(6.36,1.42)],CREAM,32)
+        for yy in (.42,2.45,4.78,5.73,6.28):
+            r=1.26 if yy<5.5 else 1.43
+            self.lathe(GILT,x,z,yy,[(0,r-.045),(0,r),(.075,r),(.075,r-.045)],WHITE,32)
+        # Projecting corbels and fretted panels along cylindrical wall.
+        for i in range(12):
+            a=i*tau/12;xx=x+1.22*cos(a);zz=z+1.22*sin(a)
+            self.box(MARBLE,(xx,5.42,zz),(.22,.56,.22),WHITE)
+            self.box(GILT,(xx,5.76,zz),(.27,.09,.27))
+        for i in range(10):
+            a=i*tau/10;xx=x+1.17*cos(a);zz=z+1.17*sin(a)
+            self.box(MARBLE,(xx,6.58,zz),(.43,.48,.43),CREAM)
+            self.box(GILT,(xx,6.84,zz),(.45,.085,.45))
+        # Low royal banner masts, restrained proportions rather than spires.
+        self.cylinder(WOOD,x,z,6.22,.042,.74,sides=12)
+        self.cylinder(GILT,x,z,6.96,.081,.095,sides=12)
+        s=1 if z>0 else -1
+        self.lattice_window(x,z+s*1.22,2.74,.60,1.44,s)
+        self.side_window(x+(1 if x>0 else -1)*1.22,z,2.74,.60,1.44,1 if x>0 else -1)
+        if z>0:self.banner(x,z+1.26,.75,.62,1.54)
+
+    def parapet_relief(self,x,z,level,length):
+        # Real marble openwork crenellation between bronze posts.
+        n=max(2,int(length/.65))
+        for i in range(n):
+            xx=x-length*.5+(i+.5)*length/n
+            self.box(MARBLE,(xx,level+.21,z),(.17,.42,.26),WHITE)
+            self.box(GILT,(xx,level+.43,z),(.23,.065,.29))
+        self.box(MARBLE,(x,level+.49,z),(length+.13,.135,.30),WHITE)
+        self.box(GILT,(x,level+.57,z),(length+.13,.048,.31))
+
+    def royal_court_detail(self):
+        # Coloured marble mosaic around the basin, not a decal. Its centre
+        # and drainage heights leave animated water and bridges untouched.
+        for ring in (2.28,2.48,2.72,3.02):
+            pts=[(ring*cos(i*tau/32),.201,7.3+ring*sin(i*tau/32)) for i in range(33)]
+            pipe(self.m(GILT),pts,.027,WHITE,3)
+        for i in range(32):
+            a=i*tau/32
+            def p(r,off):return(r*cos(a+off),.198,7.3+r*sin(a+off))
+            c=(.35,.50,.44,1) if i%2 else (.70,.39,.27,1)
+            m=self.m(MARBLE);P=p(2.78,0);Q=p(2.55,.061);R=p(2.42,0);S=p(2.55,-.061)
+            m.quad(P,S,R,Q,c)
+        for x in (-2.82,2.82):
+            for z in (4.1,10.55):
+                self.rosette(x,.203,z,.47,horizontal=True)
+        # Crowned stone lanterns and golden finials flank the approach.
+        for x,z in [(-3.45,3.70),(3.45,3.70),(-3.2,11.44),(3.2,11.44)]:
+            self.lathe(MARBLE,x,z,.18,[(0,.28),(.13,.28),(.22,.20),(.62,.15),(.76,.28),(.83,.28)],WHITE,12)
+            for dx in (-.16,.16):
+                for dz in (-.16,.16):
+                    self.box(GILT,(x+dx,1.16,z+dz),(.052,.34,.052))
+            self.box(MARBLE,(x,1.35,z),(.40,.08,.40),CREAM)
+            self.lathe(GILT,x,z,1.39,[(0,.27),(.11,.22),(.19,.13),(.24,.03)],WHITE,12)
+        # Extra slender scented garden colonnade and tiled shade benches:
+        # canopies are small and square; no obstruction over water.
+        for side in (-1,1):
+            x=side*8.7
+            for z in (3.48,12.18):
+                self.box(MARBLE,(x,.30,z),(2.26,.23,1.07),WHITE)
+                for xx in (-.89,.89):self.column(x+xx,z,.39,1.92,.107)
+                self.box(WOOD,(x,2.35,z),(2.34,.13,.94),DARKWOOD)
+                for n in range(8):self.box(WOOD,(x-1.08+n*.30,2.48,z),(.072,.10,1.14))
+                self.box(GILT,(x,2.39,z+.50),(2.39,.065,.08))
+
+    def royal_facade_detail(self):
+        # A deeper grand entrance stair with a richly coloured inlaid central
+        # runner. The lower steps stop before the actual fountain.
+        for i in range(10):
+            y=.18+(i+.5)*.073
+            z=4.00-i*.24
+            self.box(MARBLE,(0,y*.5+.09,z),(6.75,y-.18,.48),WHITE)
+            self.box(MARBLE,(0,y+.012,z),(1.88,.036,.48),(.50,.11,.075,1))
+            for s in (-1,1):
+                self.box(GILT,(s*.94,y+.024,z),(.045,.030,.46))
+                self.box(MARBLE,(s*3.44,y+.13,z),(.21,.28,.49),CREAM)
+        # Structural pilasters and richly decorated arch spanning the large
+        # foreground portal, with compound bands along every main storey.
+        self.royal_gatework(0,1.66,.90,5.35,3.05,1.12)
+        self.royal_gatework(0,13.78,0,6.40,3.35,2.13)
+        for x in (-4.58,4.58):
+            self.royal_gatework(x,1.60,.90,2.15,3.05,1.12)
+        for x in (-8.0,8.0):
+            self.carved_arch_panel(x-1.28,.59,2.08,.42,2.60)
+            self.carved_arch_panel(x+1.28,.59,2.08,.42,2.60)
+            self.inlay_band(x,.62,5.55,3.32,height=.48)
+            self.royal_gatework(x,.52,2.12,1.51,1.45,.65)
+        self.inlay_band(0,2.34,6.12,12.45,height=.41)
+        self.inlay_band(0,-1.20,10.12,10.26,height=.47)
+        self.inlay_band(0,-2.31,14.61,7.16,height=.39)
+        self.inlay_band(0,-9.63,14.60,7.16,-1,height=.36)
+        self.inlay_band(0,-10.01,10.12,10.25,-1,height=.39)
+        self.inlay_band(0,-10.73,6.03,12.38,-1,height=.37)
+        # Rich carved recessed window surround and narrow marble columns
+        # provide strong self-shadow on both royal facades.
+        for x in (-3.62,0,3.62):
+            self.royal_gatework(x,-1.30,7.30,1.48,1.53,.57)
+            self.royal_gatework(x,-10.05,7.30,1.48,1.53,.57,side=-1)
+        for x in (-2.37,0,2.37):
+            self.royal_gatework(x,-2.33,11.53,1.21,1.56,.67)
+            self.royal_gatework(x,-9.57,11.53,1.21,1.56,.67,side=-1)
+        # Open roof gallery along the second storey, stepped above the
+        # vestibule and framing the royal seat with an architectural crown.
+        self.parapet_relief(0,1.95,6.46,12.55)
+        for x in (-8.1,8.1):self.parapet_relief(x,-3.25,8.91,3.18)
+        for x in (-5.75,5.75):
+            self.banner(x,1.92,2.0,.68,2.15)
+        # Rectangular ornate crown pediment, not a dome or a spire.
+        self.inlay_band(0,-4.79,16.75,3.26,height=.52)
+        for x in (-1.43,1.43): self.column(x,-4.86,16.24,.98,.09)
+        self.box(GILT,(0,17.27,-4.70),(3.10,.095,.36))
+        # Rear corners are visible in free 360-degree village navigation.
+        for x in (-3.54,3.54):
+            self.carved_arch_panel(x,-9.59,11.18,.30,2.91,-1)
+        for x in (-5.82,5.82):
+            self.carved_arch_panel(x,-10.70,1.30,.45,3.98,-1)
+
 def palace():
     b=Palace(228197)
     b.courtyard()
@@ -351,4 +520,6 @@ def palace():
             b.corner_tower(x,z)
     b.front_gate()
     b.palace_body()
+    b.royal_court_detail()
+    b.royal_facade_detail()
     return b.finish()

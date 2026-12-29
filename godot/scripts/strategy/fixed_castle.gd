@@ -1,25 +1,20 @@
 extends Control
-## Presentation-only fixed-perspective private castle. All values and actions
+## Genuine 3D fixed-oblique private castle HUD. All values and actions
 ## originate in the authenticated live village receipt; decorative life has no
 ## simulated balances, production, characters, ownership, or combat state.
-const ART=preload("res://assets/castle/private-valley.jpg")
-const WORKERS=preload("res://assets/castle/workers.png")
+const COURT=preload("res://scripts/strategy/private_court.gd")
 const ICONS=preload("res://assets/castle/castle-icons.svg")
 const WOOD=preload("res://assets/castle/wood-gold.svg")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
 const DARK=Color("#241309")
-const HOTSPOTS={
-	"keep":Rect2(.25,.08,.48,.355),
-	"orchard":Rect2(.64,.34,.35,.15),
-	"farm":Rect2(.025,.49,.43,.225),
-	"mine":Rect2(.71,.52,.29,.21),
-	"fountain":Rect2(.36,.719,.23,.105),
-	"gate":Rect2(.26,.875,.23,.125),
-}
-const CENTERS={"keep":Vector2(.48,.27),"orchard":Vector2(.78,.407),"farm":Vector2(.18,.62),"mine":Vector2(.875,.64),"fountain":Vector2(.475,.765),"gate":Vector2(.42,.94)}
-const PINS={"keep":Vector2(.465,.40),"orchard":Vector2(.76,.46),"farm":Vector2(.20,.695),"mine":Vector2(.865,.715),"gate":Vector2(.43,.94)}
+const CENTERS={"keep":Vector3(0,1,-9.7),"orchard":Vector3(-8,0,-6),"farm":Vector3(-8,0,8),"mine":Vector3(8,0,-8),"fountain":Vector3(0,0.8,7.3),"gate":Vector3(0,0,15)}
+const PINS={"keep":Vector3(0,1,-7),"farm":Vector3(-8,0.5,7),"orchard":Vector3(-8,1,-6),"mine":Vector3(8,1,-7),"gate":Vector3(0,1,15)}
+var estate:Node3D
+var estate_camera:Camera3D
+var target:=Vector2.ZERO
+const PAN_LIMIT:=Vector2(8,10)
 const ICON_KEYS=["gold","wood","stone","marble","settings","keep","farm","orchard","mine","gate","heroes","tasks","village","market","bag","refresh","palace","mail"]
 const ILLUSTRATED={
 	"gold":preload("res://assets/castle/icons/gold.png"),
@@ -46,7 +41,6 @@ var loaded_expanded:=false
 var resources:Dictionary={}
 var castle_name:=""
 var pan:=Vector2.ZERO
-var scene_size:=Vector2.ZERO
 var play_rect:=Rect2()
 var dragging_index:=-1
 var mouse_grab:=false
@@ -83,6 +77,19 @@ func setup(host:Node3D)->void:
 		icon.region=Rect2((i%5)*96,(i/5)*96,96,96)
 		atlas[ICON_KEYS[i]]=icon
 	for key in ILLUSTRATED:atlas[key]=ILLUSTRATED[key]
+	estate=COURT.new()
+	village.add_child(estate)
+	estate.setup(village)
+	estate.hide()
+	estate.process_mode=Node.PROCESS_MODE_DISABLED
+	estate_camera=Camera3D.new()
+	estate_camera.projection=Camera3D.PROJECTION_ORTHOGONAL
+	estate_camera.keep_aspect=Camera3D.KEEP_WIDTH
+	estate_camera.size=23.5
+	estate_camera.near=.1
+	estate_camera.far=650
+	village.add_child(estate_camera)
+	_sync_estate_camera()
 	_create_buttons()
 	_create_modal()
 	resized.connect(_layout)
@@ -191,6 +198,7 @@ func _relabel()->void:
 
 func language_changed(lang:String)->void:
 	language=lang
+	if is_instance_valid(estate):estate.language_changed(lang)
 	_relabel()
 	_sync_modal()
 	queue_redraw()
@@ -199,6 +207,7 @@ func apply_receipt(tier:int,farm:int,expanded:bool)->void:
 	loaded_tier=tier
 	loaded_farm=farm
 	loaded_expanded=expanded
+	estate.apply_receipt(tier,farm,expanded)
 	resources=village.snapshot.get("resources",{}).duplicate()
 	castle_name=str(village.lots[village.own_seat].name)
 	_sync_modal()
@@ -206,22 +215,12 @@ func apply_receipt(tier:int,farm:int,expanded:bool)->void:
 
 func _layout()->void:
 	if size.x<1 or size.y<1:return
-	var old_size:=scene_size
-	var old_center:=Vector2(.5,.43)
-	if layout_ready and old_size.x>0:
-		old_center=(play_rect.get_center()-pan)/old_size
 	unit=clampf(size.x/720.0,.55,1.65)
 	var top_h:=minf(126*unit,size.y*.17)
 	var bottom_h:=minf(102*unit,size.y*.15)
 	hud_top=Rect2(0,0,size.x,top_h)
 	hud_bottom=Rect2(0,size.y-bottom_h,size.x,bottom_h)
 	play_rect=Rect2(0,top_h,size.x,size.y-top_h-bottom_h)
-	var art_ratio:=float(ART.get_width())/float(ART.get_height())
-	# Deliberately a larger canvas than the playable window on both axes.
-	var art_w:=maxf(size.x*1.22,play_rect.size.y*1.18*art_ratio)
-	scene_size=Vector2(art_w,art_w/art_ratio)
-	pan=play_rect.get_center()-old_center*scene_size
-	_clamp_pan()
 	layout_ready=true
 	buttons.settings.position=Vector2(size.x-78*unit,8*unit)
 	buttons.settings.size=Vector2(70*unit,top_h-16*unit)
@@ -247,10 +246,6 @@ func _layout()->void:
 	_sync_modal()
 	queue_redraw()
 
-func _clamp_pan()->void:
-	pan.x=clampf(pan.x,play_rect.end.x-scene_size.x,play_rect.position.x)
-	pan.y=clampf(pan.y,play_rect.end.y-scene_size.y,play_rect.position.y)
-
 func reset_input()->void:
 	dragging_index=-1
 	mouse_grab=false
@@ -264,32 +259,56 @@ func enter_view()->void:
 	error_message=""
 	modal.hide()
 	show()
+	mouse_filter=Control.MOUSE_FILTER_STOP
+	estate.process_mode=Node.PROCESS_MODE_INHERIT
+	estate.show()
+	estate_camera.make_current()
+	_sync_estate_camera()
 	_layout()
 	queue_redraw()
 
 func leave_view()->void:
 	reset_input()
+	if is_instance_valid(estate):
+		estate.hide()
+		estate.process_mode=Node.PROCESS_MODE_DISABLED
+	if is_instance_valid(village.camera):village.camera.make_current()
 	hide()
+	mouse_filter=Control.MOUSE_FILTER_IGNORE
 	if is_instance_valid(modal):modal.hide()
 
-func _point(p:Vector2)->Vector2:
-	return pan+p*scene_size
+func _sync_estate_camera()->void:
+	if not is_instance_valid(estate_camera):return
+	var at:=Vector3(target.x,0,target.y)
+	estate_camera.position=at+Vector3(8,26,39)
+	estate_camera.look_at(at+Vector3(0,2,0),Vector3.UP)
+
+func _point(p:Vector3)->Vector2:
+	return estate_camera.unproject_position(p)
 
 func _panning(delta:Vector2)->void:
 	pan+=delta
-	_clamp_pan()
+	var displacement:=delta*estate_camera.size/maxf(size.x,1)
+	var right:=estate_camera.global_basis.x
+	var forward:=estate_camera.global_basis.y
+	var shift:=right*displacement.x-forward*displacement.y
+	target-=Vector2(shift.x,shift.z)
+	target=target.clamp(-PAN_LIMIT,PAN_LIMIT)
+	_sync_estate_camera()
 	queue_redraw()
 
 func _tap(screen:Vector2)->void:
 	if not play_rect.has_point(screen):return
-	var uv:Vector2=(screen-pan)/scene_size
+	var origin:=estate_camera.project_ray_origin(screen)
+	var direction:=estate_camera.project_ray_normal(screen)
 	var nearest:=""
-	var area:=INF
-	for key in HOTSPOTS:
-		var region:Rect2=HOTSPOTS[key]
-		if region.has_point(uv) and region.get_area()<area:
+	var depth:=INF
+	for key in estate.regions:
+		var region:AABB=estate.regions[key]
+		var point:Variant=region.intersects_ray(origin,direction)
+		if point!=null and origin.distance_to(point)<depth:
+			depth=origin.distance_to(point)
 			nearest=key
-			area=region.get_area()
 	if not nearest.is_empty():select_region(nearest)
 	else:_close_modal()
 
@@ -361,8 +380,9 @@ func _notification(what:int)->void:
 
 func focus_region(key:String)->void:
 	if CENTERS.has(key):
-		pan=play_rect.get_center()-Vector2(CENTERS[key])*scene_size
-		_clamp_pan()
+		var center:Vector3=CENTERS[key]
+		target=Vector2(center.x,center.z).clamp(-PAN_LIMIT,PAN_LIMIT)
+		_sync_estate_camera()
 		queue_redraw()
 
 func select_region(key:String)->void:
@@ -479,6 +499,8 @@ func _wood(rect:Rect2)->void:
 func _pin(key:String,caption:String)->void:
 	var at:=_point(PINS[key])
 	if not play_rect.grow(-7*unit).has_point(at):return
+	for button in buttons.values():
+		if Rect2(button.position,button.size).grow(28*unit).has_point(at):return
 	var fs:=int(19*unit)
 	var width:=maxf(82*unit,FONT.get_string_size(caption,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x+24*unit)
 	var rect:=Rect2(at-Vector2(width/2,15*unit),Vector2(width,30*unit))
@@ -488,92 +510,12 @@ func _pin(key:String,caption:String)->void:
 	draw_colored_polygon(PackedVector2Array([at+Vector2(-5,-15)*unit,at+Vector2(0,-21)*unit,at+Vector2(5,-15)*unit]),GOLD)
 	_font_line(caption,rect.position+Vector2(0,21*unit),width,fs)
 
-func _life()->void:
-	# Flowing river, waterfall, irrigation spill and fountain shimmer. Positions
-	# are tied to the single fixed-perspective illustration, not screen HUD.
-	for i in 22:
-		var f:=fposmod(clock*.22+i*.083,1.0)
-		var p:=Vector2(.145-.11*f,.17+.22*f)
-		var a:=_point(p+Vector2(sin(i*5.2)*.009,0))
-		var b:=a+Vector2((4+float(i%4)*2)*unit,-1*unit)
-		draw_line(a,b,Color(.61,.89,.95,.10+.19*sin(PI*f)),1.4*unit,true)
-	for i in 10:
-		var f:=fposmod(clock*.65+i*.113,1.0)
-		var pos:=_point(Vector2(.143+float(i%5)*.006,.133+.028*f))
-		draw_line(pos,pos+Vector2(-.2,5)*unit,Color(.88,.97,1,.45*sin(PI*f)),1.6*unit,true)
-	for i in 12:
-		var f:=fposmod(clock*.9+i*.09,1.0)
-		var x:=.471+sin(i*2.2)*.007*f
-		var y:=.735-.024*sin(PI*f)+f*.005
-		draw_circle(_point(Vector2(x,y)),(1.0+f*.9)*unit,Color(.83,.97,1,.65*(1-f)),true)
-	for i in 3:
-		var r:=fposmod(clock*.7+i*.33,1.0)
-		var center:=_point(Vector2(.48,.771))
-		var pts:=PackedVector2Array()
-		for j in 24:
-			var a:=TAU*j/23.0
-			pts.append(center+Vector2(cos(a)*.05*scene_size.x*r,sin(a)*.012*scene_size.y*r))
-		draw_polyline(pts,Color(.72,.97,1,.28*(1-r)),1.2*unit,true)
-	# Animated silk banners follow the exact rooftop pennant attachment
-	# points of this original art; light folds move without moving scenery.
-	for f in [Vector2(.372,.087),Vector2(.619,.033),Vector2(.723,.059)]:
-		var points:=PackedVector2Array()
-		for j in range(10):
-			var u:=float(j)/9
-			points.append(_point(f+Vector2(.038*u,.005+u*.015+sin(clock*3.6+u*9+f.x)*.0025*u)))
-		draw_polyline(points,Color(.98,.62,.37,.48),1.4*unit,true)
-	# Birds fly across the blue sky; a handful of tiny workers walk the
-	# courtyard lanes. None are game entities or heroes.
-	for i in 5:
-		var u:=fposmod(clock*.018+i*.128,1.0)
-		var bird:=_point(Vector2(u,.035+.016*sin(u*7+i)))
-		var wing:=sin(clock*6+i*1.3)*3.0*unit
-		draw_polyline(PackedVector2Array([bird+Vector2(-6*unit,wing),bird+Vector2(-2*unit,-2*unit),bird,bird+Vector2(2*unit,-2*unit),bird+Vector2(6*unit,wing)]),Color(.12,.17,.17,.72),1.35*unit,true)
-	var routes:=[ [Vector2(.445,.465),Vector2(.54,.55),Vector2(.49,.67)], [Vector2(.44,.67),Vector2(.52,.61),Vector2(.58,.52)], [Vector2(.38,.835),Vector2(.51,.866),Vector2(.58,.832)], [Vector2(.67,.68),Vector2(.61,.728),Vector2(.60,.805)] ]
-	for i in routes.size():
-		var route:Array=routes[i]
-		var time:=fposmod(clock*.075+i*.61,2.0)
-		var reverse:=time>1
-		var t:=2-time if reverse else time
-		var p:Vector2=route[0].lerp(route[1],t*2) if t<.5 else route[1].lerp(route[2],(t-.5)*2)
-		var dx:float=route[1].x-route[0].x if t<.5 else route[2].x-route[1].x
-		_worker(_point(p),lerpf(.67,1.38,p.y),i,(dx<0)!=reverse)
-
-func _worker(p:Vector2,s:float,i:int,flip:bool)->void:
-	s*=unit
-	var frame:=int(clock*5.5+i*.87)%2
-	var col:=((i%2)*2)+frame
-	var row:=i/2
-	var source:=Rect2(col*96,row*160,96,160)
-	var height:=32.0*s
-	var width:=height*.6
-	draw_circle(p+Vector2(1,0)*s,3.2*s,Color(.07,.04,.025,.27),true)
-	draw_set_transform(p+Vector2(0,sin(clock*11+i)*.35*s),0,Vector2(-1,1) if flip else Vector2.ONE)
-	draw_texture_rect_region(WORKERS,Rect2(-width/2,-height,width,height),source)
-	draw_set_transform(Vector2.ZERO)
-
 func _draw()->void:
 	if not layout_ready:return
-	draw_texture_rect(ART,Rect2(pan,scene_size),false)
-	_life()
-	# Distinct stage labels are authoritative: the landscape illustration is
-	# the location backdrop, not a claim that a building is already unlocked.
 	_pin("keep",_t("القلعة • لم تُبنَ","Castle • Unbuilt") if loaded_tier==0 else _t("القلعة • %d","Castle • %d")%loaded_tier)
 	_pin("farm",_t("المزرعة • غير مطورة","Farm • Unbuilt") if loaded_farm==0 else _t("المزرعة • %d","Farm • %d")%loaded_farm)
-	# An original royal-level seal changes visibly only with a confirmed
-	# castle tier. It remains a small graphic badge, never fake geometry.
-	if loaded_tier>0:
-		var seal:=_point(Vector2(.477,.328))
-		if play_rect.has_point(seal):
-			var rr:=14.0*unit
-			draw_colored_polygon(PackedVector2Array([seal+Vector2(0,-rr),seal+Vector2(rr,0),seal+Vector2(0,rr),seal+Vector2(-rr,0)]),Color("#573019"))
-			draw_polyline(PackedVector2Array([seal+Vector2(0,-rr),seal+Vector2(rr,0),seal+Vector2(0,rr),seal+Vector2(-rr,0),seal+Vector2(0,-rr)]),GOLD,1.6*unit,true)
-			_font_line(str(loaded_tier),seal+Vector2(-rr,6*unit),2*rr,int(16*unit),GOLD)
 	_pin("orchard",_label_for("orchard"))
 	_pin("mine",_label_for("mine"))
-	if loaded_expanded:
-		var corner:=_point(Vector2(.04,.695))
-		if play_rect.has_point(corner):draw_circle(corner,4*unit,GOLD,true)
 	# Fixed top and bottom wood panels hide scenery behind them.
 	_wood(hud_top)
 	_wood(hud_bottom)
@@ -608,7 +550,7 @@ func _draw()->void:
 		var label_y:=rect.position.y+icon_h+18*unit
 		if not is_bottom and key!="settings":
 			draw_rect(Rect2(icon_center.x-label_w/2,label_y-18*unit,label_w,24*unit),Color(.13,.07,.025,.79))
-		_font_line(txt,Vector2(rect.position.x,label_y),label_w,int(16*unit),GOLD if is_bottom else LIGHT)
+		_font_line(txt,Vector2(rect.position.x,label_y),label_w,int(minf(16*unit, 16*unit*label_w/maxf(label_w,FONT.get_string_size(txt,HORIZONTAL_ALIGNMENT_LEFT,-1,int(16*unit)).x))),GOLD if is_bottom else LIGHT)
 		if key in ["heroes","tasks","bag","mail","events"]:
 			var lock_at:=rect.position+Vector2(rect.size.x-13*unit,8*unit)
 			draw_arc(lock_at,3.1*unit,PI,TAU,8,GOLD,1.4*unit,true)
