@@ -149,6 +149,13 @@ jobs:
             fi
           fi
           printf '%s\n' 'Actual game engine preview geometry; no production account or phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
+      - name: Upload genuine portrait review images separately
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lords-of-the-Valley-Strategy-${{ github.run_number }}-visual-review
+          path: delivery/visual-review/
+          if-no-files-found: error
+          retention-days: 3
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -245,13 +252,6 @@ jobs:
             delivery/lords-of-the-valley.aab
             delivery/Verification.txt
             delivery/SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 3
-      - name: Upload genuine portrait review images separately
-        uses: actions/upload-artifact@v4
-        with:
-          name: Lords-of-the-Valley-Strategy-${{ github.run_number }}-visual-review
-          path: delivery/visual-review/
           if-no-files-found: error
           retention-days: 3
       - name: Remove protected configuration and key

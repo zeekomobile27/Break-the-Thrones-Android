@@ -20,10 +20,6 @@ def audit(z,prefix):
         raise SystemExit("Missing exported assets: "+", ".join(missing))
     assert "config/runtime.json" in paths, "Production runtime config missing"
     assert "project.binary" in paths, "Expected actual exported Godot project"
-if len(sys.argv)>3:
-    with zipfile.ZipFile(sys.argv[3]) as aab:
-        audit(aab,"base/assets/")
-    print(f"PASS signed AAB contains all {len(expected)} production resource paths")
 with zipfile.ZipFile(apk) as z:
     audit(z,"assets/")
     with tempfile.TemporaryDirectory(prefix="lotv-pack-test-") as folder:
@@ -45,3 +41,13 @@ with zipfile.ZipFile(apk) as z:
         if result.returncode or "PASS threaded world loading" not in log or "SCRIPT ERROR" in log:
             raise SystemExit("Exported app runtime smoke failed")
 print(f"PASS actual signed APK exported runtime and {len(expected)} resource paths")
+if len(sys.argv)>3:
+    with zipfile.ZipFile(sys.argv[3]) as aab:
+        names=set(aab.namelist())
+        candidates=[prefix for prefix in ("assetPackInstallTime/assets/","base/assets/")
+                    if prefix+"project.binary" in names]
+        if len(candidates)!=1:
+            raise SystemExit("No unique Godot install-time asset root in AAB")
+        print("Godot AAB resource root:",candidates[0])
+        audit(aab,candidates[0])
+    print(f"PASS signed AAB contains all {len(expected)} production resource paths")
