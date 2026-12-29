@@ -38,6 +38,7 @@ func _run() -> void:
 	assert(scene.ui.root.layout_direction == Control.LAYOUT_DIRECTION_RTL)
 	scene.ui.show_creation()
 	assert(scene.ui.crest.item_count == 4)
+	assert(scene.ui.outfit_choice.item_count == 3)
 	await process_frame
 	_assert_modal_inside_screen(scene.ui)
 	# Exercise portrait HUD / camera / touch through the real scene's methods.
@@ -59,6 +60,8 @@ func _run() -> void:
 		var run: Rect2 = scene.ui.run_button.get_global_rect()
 		var top: Rect2 = scene.ui.top_panel.get_global_rect()
 		var joy: Vector2 = scene.ui.joystick_center()
+		assert(top.encloses(scene.ui.wardrobe_button.get_global_rect()), "Wardrobe fits near Quality")
+		assert(scene.ui.blocks_world_touch(scene.ui.wardrobe_button.get_global_rect().get_center()))
 		assert(run.get_center().x > safe.get_center().x, "Run must remain on physical right in both languages")
 		assert(joy.x < safe.get_center().x)
 		assert(not run.intersects(Rect2(joy-Vector2(90,90),Vector2(180,180))), "Run must not overlap the joystick")
@@ -134,6 +137,23 @@ func _run() -> void:
 		free_touch.pressed = false
 		scene._input(free_touch)
 		assert(scene.look_touch == -1 and scene.zoom_touch == -1)
+		var before: Dictionary = scene.membership.duplicate(true)
+		scene.ui.show_wardrobe(-1)
+		await process_frame
+		await process_frame
+		_assert_modal_inside_screen(scene.ui)
+		assert(scene.ui._wardrobe_choices.size() == 3)
+		assert(is_instance_valid(scene.ui.wardrobe_preview))
+		assert(scene.ui.wardrobe_preview.get_viewport() is SubViewport)
+		scene.ui._select_outfit(2)
+		assert(scene.ui._wardrobe_selected == 2 and not scene.ui._wardrobe_apply.disabled)
+		assert(scene.membership == before and not scene.session.is_joined)
+		scene.ui.wardrobe_saving(true)
+		assert(scene.ui._wardrobe_apply.disabled and scene.ui._wardrobe_cancel.disabled)
+		scene.ui.wardrobe_saving(false,"test")
+		assert(not scene.ui._wardrobe_apply.disabled)
+		scene.on_close_wardrobe()
+		assert(scene.ui.state == "world" and scene.membership == before)
 	# Validate unoccluded full-body portrait framing at the ordinary village center.
 	scene.avatar.position = Vector3(0,0,0)
 	scene.camera_yaw = 0.0
@@ -170,6 +190,20 @@ func _run() -> void:
 	await process_frame
 	_assert_modal_inside_screen(scene.ui)
 	print("PASS portrait orientation, safe-area HUD in Arabic/English, screen-relative joystick at all tested yaw angles, touch release, orbit/pinch, all four spawn framings, quality modes and GUI hit regions")
+	var prior := {"regionId":"region-0001","villageId":"village-00001","ownFamilyId":"family-test","ownSeat":0,"playerName":"test","familyName":"test","face":"face01","crest":"palm","language":"en","hair":"hair01","clothing":"robe01","occupants":[{"hair":"hair01","clothing":"robe01"},null,null,null]}
+	var confirmed := prior.duplicate(true)
+	confirmed["hair"] = "hair03"
+	confirmed["clothing"] = "robe03"
+	confirmed["outfit"] = "outfit03"
+	confirmed["occupants"][0] = {"hair":"hair03","clothing":"robe03"}
+	assert(scene.session._valid_outfit_membership(confirmed,prior,"outfit03"))
+	assert(not scene.session._valid_outfit_membership(prior,prior,"outfit03"))
+	confirmed["clothing"] = "robe02"
+	assert(not scene.session._valid_outfit_membership(confirmed,prior,"outfit03"))
+	assert(scene.outfit_index(prior) == 0)
+	prior["hair"] = "hair02"
+	assert(scene.outfit_index(prior) == -1)
+	print("PASS wardrobe preview, safe HUD, no writes on preview/cancel, server confirmation")
 	print("PASS production scene, 4 doors, genuine animated avatar, 3 residents, Arabic/English, no offline session")
 	quit()
 

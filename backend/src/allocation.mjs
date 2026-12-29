@@ -32,6 +32,12 @@ const allowedAppearance = Object.freeze({
   face:['face01','face02','face03'], hair:['hair01','hair02','hair03'],
   clothing:['robe01','robe02','robe03'], crest:['palm','moon','spring','mountain']
 });
+// Stable server-authoritative complete outfit IDs.
+export const OUTFITS=Object.freeze({
+  outfit01:Object.freeze({hair:'hair01',clothing:'robe01'}),
+  outfit02:Object.freeze({hair:'hair02',clothing:'robe02'}),
+  outfit03:Object.freeze({hair:'hair03',clothing:'robe03'})
+});
 export function validateCreation(raw) {
   if(!raw || typeof raw!=='object') error('invalid-argument','Creation data required');
   const appearance={};
@@ -119,5 +125,31 @@ export async function enterVillage(store, verifiedUid, rawCreation, config={}){
     tx.create(fpath,{id:familyId,ownerUid:verifiedUid,regionId,villageId,seat,
       name:p.familyName,crest:p.crest,schemaVersion:1,createdAt:tx.serverTime()});
     return response(p,village);
+  });
+}
+
+// Only an existing verified, active member can change their complete cosmetic
+// outfit. Both documents are written in one transaction; exact retries are free.
+export async function changeOutfit(store, verifiedUid, outfit){
+  validateVerifiedUid(verifiedUid);
+  if(typeof outfit!=='string'||!Object.hasOwn(OUTFITS,outfit)) error('invalid-argument','OUTFIT_INVALID');
+  const next=OUTFITS[outfit], ppath=paths.player(verifiedUid);
+  return store.run(async tx=>{
+    const p=await tx.read(ppath);
+    if(!p||p.status!=='active') error('permission-denied','MEMBERSHIP_REQUIRED');
+    if(!Number.isInteger(p.seat)||p.seat<0||p.seat>=CAPACITY||!/^region-[0-9]{4,8}$/.test(p.regionId)||!/^village-[0-9]{5,}$/.test(p.villageId))
+      error('failed-precondition','MEMBERSHIP_INVALID');
+    const vp=paths.village(p.regionId,p.villageId), v=await tx.read(vp);
+    if(!Array.isArray(v?.slots)||v.slots.length!==CAPACITY||v.slots[p.seat]?.uid!==verifiedUid)
+      error('failed-precondition','MEMBERSHIP_INVALID');
+    const slot=v.slots[p.seat];
+    if(p.hair===next.hair&&p.clothing===next.clothing&&slot.hair===next.hair&&slot.clothing===next.clothing)
+      return {...response(p,v),outfit};
+    const updated={...p,...next},slots=[...v.slots];
+    slots[p.seat]={...slot,...next};
+    const updatedVillage={...v,slots};
+    tx.write(ppath,updated);
+    tx.write(vp,updatedVillage);
+    return {...response(updated,updatedVillage),outfit};
   });
 }

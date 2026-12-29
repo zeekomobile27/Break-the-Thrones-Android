@@ -22,8 +22,16 @@ var password_field: LineEdit
 var player_field: LineEdit
 var family_field: LineEdit
 var face: OptionButton
-var hair: OptionButton
-var robe: OptionButton
+var outfit_choice: OptionButton
+var wardrobe_button: Button
+var wardrobe_preview: ValleyAvatarVisual
+var _wardrobe_current := -1
+var _wardrobe_selected := 0
+var _wardrobe_apply: Button
+var _wardrobe_cancel: Button
+var _modal_language: Button
+var _wardrobe_choices: Array[Button] = []
+var _wardrobe_busy := false
 var crest: OptionButton
 var status_text := ""
 var _toast_serial := 0
@@ -128,6 +136,9 @@ func _update_safe_layout() -> void:
 		var width := minf(620.0,maxf(240.0,_safe_rect.size.x-32.0))
 		var height := minf(680.0,maxf(240.0,_safe_rect.size.y-32.0))
 		var y := _safe_rect.position.y + (_safe_rect.size.y-height)*0.5
+		if state == "wardrobe":
+			height = minf(1050.0,maxf(240.0,_safe_rect.size.y-32.0))
+			y = _safe_rect.position.y + (_safe_rect.size.y-height)*0.5
 		if state == "create":
 			height = minf(700.0,_safe_rect.size.y*0.58)
 			y = _safe_rect.end.y-height-16.0
@@ -149,6 +160,8 @@ func blocks_world_touch(point: Vector2) -> bool:
 	return false
 
 func toggle_language() -> void:
+	if _wardrobe_busy:
+		return
 	language = "en" if language == "ar" else "ar"
 	var saved := ConfigFile.new()
 	saved.set_value("interface", "language", language)
@@ -159,6 +172,7 @@ func toggle_language() -> void:
 		"verify": show_verification()
 		"create": show_creation()
 		"world": show_world()
+		"wardrobe": show_wardrobe(_wardrobe_current,_wardrobe_selected)
 		"reconnect": show_reconnect()
 		_: show_login()
 
@@ -166,6 +180,13 @@ func _clear() -> void:
 	for child in root.get_children():
 		root.remove_child(child)
 		child.queue_free()
+	wardrobe_preview = null
+	wardrobe_button = null
+	_wardrobe_apply = null
+	_wardrobe_cancel = null
+	_modal_language = null
+	_wardrobe_choices.clear()
+	_wardrobe_busy = false
 	modal = null
 	hud = null
 	top_panel = null
@@ -226,9 +247,9 @@ func _make_modal(title: String, subtitle: String = "") -> void:
 	body.layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "ar" else Control.LAYOUT_DIRECTION_LTR
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	margin.add_child(body)
-	var language_button = _button(t("English","العربية"), toggle_language,"language")
-	language_button.custom_minimum_size.y = 38
-	body.add_child(language_button)
+	_modal_language = _button(t("English","العربية"), toggle_language,"language")
+	_modal_language.custom_minimum_size.y = 38
+	body.add_child(_modal_language)
 	var ornament := _label("◇ ━━━ ◆ ━━━ ◇",18)
 	ornament.modulate = Color(0.85,0.61,0.28)
 	body.add_child(ornament)
@@ -277,17 +298,16 @@ func show_creation() -> void:
 	body.add_child(player_field)
 	body.add_child(family_field)
 	face = _choices([t("وجه · الأول","Face I"),t("وجه · الثاني","Face II"),t("وجه · الثالث","Face III")])
-	hair = _choices([t("عمامة كتان","Linen headwrap"),t("عمامة خضراء","Green headwrap"),t("غطاء رملي","Sand headwrap")])
-	robe = _choices([t("ثوب كتان","Linen robe"),t("ثوب أخضر","Green robe"),t("ثوب رملي","Sand robe")])
+	outfit_choice = _choices(_outfit_names())
 	crest = _choices([t("النخلة","Palm"),t("الهلال","Crescent"),t("العين","Spring"),t("الجبل","Mountain")])
-	for opt in [face,hair,robe,crest]:
+	for opt in [face,outfit_choice,crest]:
 		body.add_child(opt)
-		opt.item_selected.connect(func(_index): game.on_preview(face.selected,hair.selected,robe.selected))
+		opt.item_selected.connect(func(_index): game.on_preview(face.selected,outfit_choice.selected,outfit_choice.selected))
 	# In portrait the preview occupies the upper half, above a scrollable sheet.
 	_update_safe_layout()
 	game.on_preview(0,0,0)
 	body.add_child(_button(t("تأسيس العائلة","Found family"),func():
-		game.on_create(player_field.text,family_field.text,face.selected,hair.selected,robe.selected,crest.selected,language),"door"))
+		game.on_create(player_field.text,family_field.text,face.selected,outfit_choice.selected,outfit_choice.selected,crest.selected,language),"door"))
 	body.add_child(_button(t("خروج","Sign out"),game.on_logout,"leave"))
 
 func show_reconnect() -> void:
@@ -334,10 +354,13 @@ func show_world() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",5)
 	column.add_child(row)
-	for button in [_button(t("اللغة","Language"),toggle_language,"language"),_button(t("الكاميرا","Camera"),game.on_center,"compass"),_button(t("الجودة","Quality"),game.on_quality,"sun"),_button(t("خروج","Exit"),game.on_logout,"leave")]:
+	wardrobe_button = _button(t("ملابس","Clothes"),game.on_open_wardrobe,"wardrobe")
+	for button in [_button(t("اللغة","Language"),toggle_language,"language"),_button(t("الكاميرا","Camera"),game.on_center,"compass"),_button(t("الجودة","Quality"),game.on_quality,"sun"),wardrobe_button,_button(t("خروج","Exit"),game.on_logout,"leave")]:
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		button.add_theme_font_size_override("font_size",17)
-		button.add_theme_constant_override("icon_max_width",23)
+		button.add_theme_font_size_override("font_size",16)
+		button.add_theme_constant_override("icon_max_width",18)
+		button.add_theme_constant_override("h_separation",3)
+		button.add_theme_stylebox_override("normal",_compact_button_style())
 		button.custom_minimum_size = Vector2(0,50)
 		row.add_child(button)
 
@@ -372,6 +395,124 @@ func show_world() -> void:
 	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(toast)
 	game.refresh_hud()
+
+func _compact_button_style() -> StyleBoxFlat:
+	var style := panel_style(Color(0.23,0.14,0.08,0.98),Color(0.65,0.45,0.20),6,1)
+	style.content_margin_left = 6
+	style.content_margin_right = 6
+	return style
+
+func _outfit_names() -> Array[String]:
+	return [t("تاجر الوادي","Valley merchant"),t("مسافر القافلة","Caravan traveler"),t("حرفي الوادي","Valley artisan")]
+
+func _outfit_detail(index: int) -> String:
+	match index:
+		0: return t("أزرق نيلي · عمامة عاجية متدلية","Indigo robe · draped ivory turban")
+		1: return t("رداء ترابي · وشاح رملي معقود","Earth-tone robe · sand wrap")
+		_: return t("كتان زيتوني · غطاء داكن منسدل","Natural olive linen · dark headwrap")
+
+func _outfit_swatch(index: int) -> Color:
+	return [Color(0.08,0.29,0.33),Color(0.51,0.25,0.15),Color(0.39,0.40,0.25)][index]
+
+func show_wardrobe(current: int, selected: int = -1) -> void:
+	state = "wardrobe"
+	_make_modal(t("خزانة الملابس","Wardrobe"),t("اختر طقماً تاريخياً كاملاً؛ يتم حفظه عند التأكيد","Choose a complete historical outfit and apply to save"))
+	_wardrobe_current = current
+	_wardrobe_selected = selected if selected in range(3) else (current if current in range(3) else 0)
+	# The same real production avatar in an isolated 3D viewport, not flat
+	# artwork and no changes to the connected character during preview.
+	var frame := SubViewportContainer.new()
+	frame.custom_minimum_size = Vector2(0,380)
+	frame.stretch = true
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.add_child(frame)
+	var viewport := SubViewport.new()
+	viewport.own_world_3d = true
+	viewport.transparent_bg = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	frame.add_child(viewport)
+	wardrobe_preview = game.make_outfit_preview(_wardrobe_selected)
+	if is_instance_valid(wardrobe_preview):
+		viewport.add_child(wardrobe_preview)
+		wardrobe_preview.rotation.y = PI
+		wardrobe_preview.set_motion(0.0)
+		var view_camera := Camera3D.new()
+		view_camera.fov = 38.0
+		viewport.add_child(view_camera)
+		view_camera.position = Vector3(0,1.2,-3.2)
+		view_camera.look_at(Vector3(0,0.9,0))
+		view_camera.make_current()
+		var key := DirectionalLight3D.new()
+		key.rotation_degrees = Vector3(-32.0,145.0,0.0)
+		key.light_energy = 1.25
+		viewport.add_child(key)
+		var ambience := WorldEnvironment.new()
+		var environment := Environment.new()
+		environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		environment.ambient_light_color = Color(1.0,0.91,0.77)
+		environment.ambient_light_energy = 0.68
+		ambience.environment = environment
+		viewport.add_child(ambience)
+	else:
+		body.add_child(_label(t("تعذر عرض الشخصية","Character preview unavailable"),19))
+	var names := _outfit_names()
+	for i in range(3):
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation",12)
+		body.add_child(row)
+		var swatch := ColorRect.new()
+		swatch.color = _outfit_swatch(i)
+		swatch.custom_minimum_size = Vector2(28,28)
+		swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(swatch)
+		var choice := _button(names[i],func(): _select_outfit(i))
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		choice.toggle_mode = true
+		choice.custom_minimum_size.y = 56
+		row.add_child(choice)
+		_wardrobe_choices.append(choice)
+		body.add_child(_label(_outfit_detail(i),17))
+	if current < 0:
+		body.add_child(_label(t("ملابسك الحالية من الاختيارات القديمة. يمكنك استبدالها بطقم واحد كامل.","Your current clothing uses older separate pieces. You can replace them with one complete outfit."),16))
+	var controls := HBoxContainer.new()
+	body.add_child(controls)
+	_wardrobe_apply = _button(t("اعتماد الطقم","Apply outfit"),func(): game.on_apply_outfit(_wardrobe_selected))
+	_wardrobe_cancel = _button(t("رجوع","Cancel"),game.on_close_wardrobe)
+	for button in [_wardrobe_apply,_wardrobe_cancel]:
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size.y = 55
+		controls.add_child(button)
+	_select_outfit(_wardrobe_selected)
+
+func _select_outfit(index: int) -> void:
+	if index not in range(3) or _wardrobe_busy:
+		return
+	_wardrobe_selected = index
+	for i in range(_wardrobe_choices.size()):
+		var name := _outfit_names()[i]
+		if i == _wardrobe_current:
+			name += t(" · الحالي"," · Current")
+		_wardrobe_choices[i].text = name
+		_wardrobe_choices[i].set_pressed_no_signal(index == i)
+	if is_instance_valid(wardrobe_preview):
+		game.update_outfit_preview(wardrobe_preview,index)
+	if is_instance_valid(_wardrobe_apply):
+		_wardrobe_apply.disabled = index == _wardrobe_current or not is_instance_valid(wardrobe_preview)
+
+func wardrobe_saving(saving: bool, error: String = "") -> void:
+	if state != "wardrobe":
+		return
+	_wardrobe_busy = saving
+	for button in _wardrobe_choices:
+		button.disabled = saving
+	if is_instance_valid(_wardrobe_cancel):
+		_wardrobe_cancel.disabled = saving
+	if is_instance_valid(_modal_language):
+		_modal_language.disabled = saving
+	if is_instance_valid(_wardrobe_apply):
+		_wardrobe_apply.disabled = saving or _wardrobe_selected == _wardrobe_current or not is_instance_valid(wardrobe_preview)
+	set_status(t("جاري حفظ الطقم لدى السيرفر…","Saving your outfit on the server…") if saving else error)
 
 func update_hud(village_name: String, family_name: String, count: int) -> void:
 	if state != "world":
