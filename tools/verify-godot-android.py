@@ -47,7 +47,15 @@ def main():
     require("android.permission.INTERNET" in badging, "network permission")
     require("android.permission.REQUEST_INSTALL_PACKAGES" not in badging, "external APK installation forbidden")
     apk_manifest = out(str(sdk/"aapt2"), "dump", "xmltree", "--file", "AndroidManifest.xml", str(apk))
-    require(any(re.search(r"(?:0x0*1|\bportrait\b)\s*$", line, re.I) for line in apk_manifest.splitlines() if "screenOrientation" in line), "APK requests portrait orientation")
+    orientations = [line.strip() for line in apk_manifest.splitlines() if "screenOrientation" in line]
+    print("APK declared screen orientation:", "; ".join(orientations) or "(missing)")
+    # aapt2 versions display enum values either as 1, 0x1, or portrait.
+    # Accept only the exact portrait enum; do not relax the orientation gate.
+    def is_portrait(line):
+        value = line.split("=", 1)[-1].strip()
+        value = re.sub(r"^\(type\s+0x[0-9a-f]+\)\s*", "", value, flags=re.I)
+        return value.strip('"').lower() in ("1", "0x1", "0x00000001", "portrait")
+    require(any(is_portrait(line) for line in orientations), "APK requests portrait orientation")
     cert = out(str(sdk/"apksigner"),"verify","--print-certs",str(apk))
     require(re.search(r"(?im)^Signer #1 certificate SHA-256 digest:\s*"+PIN+r"$",cert) is not None,"APK company signature")
     subprocess.run([str(sdk/"zipalign"),"-c","-P","16","4",str(apk)],check=True)
