@@ -195,7 +195,7 @@ for vert in upper.data.vertices:
 # The robe skirt is authored as a continuous tailored cloth mesh below.
 # Undergarment/trousers and riding boots, no exposed lower skin.
 trousers,_=geometry('Woven_trousers','helper-tights',
-    lambda p: np.max(p[:,2])<.42 and np.min(p[:,2])>.13,linen_light,
+    lambda p: np.max(p[:,2])<.45 and np.min(p[:,2])>.10,dark,
     lambda p:(p[0]*1.025,p[1]*1.035,p[2]))
 # Vest uses torso of tights, sleeveless, fitted over upper cloth.
 def vest_fit(p):
@@ -368,10 +368,13 @@ for poly in body.data.polygons:
             up=1.556+.057*max(0,min(1,(ax-.027)/.043))
             jaw=z<up and not (ax<.033 and z>1.553)
             sideburn=.058<ax<.091 and 1.598<z<1.675
-            moustache=ax<.034 and 1.577<z<1.595 and y<-.143
+            moust_t=min(1,ax/.034)
+            moust_z=1.5835+.003*(1-moust_t)-.007*moust_t**2
+            moust_width=(.0038+.0015*sin(moust_t*math.pi))*max(.15,sin(moust_t*math.pi)**.35)
+            moustache=.004<ax<.034 and abs(z-moust_z)<moust_width and y<-.143
             if not (jaw or sideburn or moustache):continue
             if hair_rng.random() < .14:continue
-            length=hair_rng.uniform(.006,.018) * (1.38 if jaw and z<1.555 else .67 if moustache else 1.0)
+            length=hair_rng.uniform(.004,.011) * (1.38 if jaw and z<1.555 else .46 if moustache else 1.0)
             tangent=Vector((hair_rng.uniform(-.1,.1),-.20 if y<-.10 else .06,-1))
             tangent-=normal*tangent.dot(normal)
             if tangent.length<1e-6:tangent=Vector((1,0,0))
@@ -380,7 +383,7 @@ for poly in body.data.polygons:
             start=rootp+normal*.0013
             middle=rootp+normal*(length*.38)+tangent*(length*.43)
             end=rootp+normal*(length*.43)+tangent*(length*.83)
-            width=hair_rng.uniform(.00045,.00115)
+            width=hair_rng.uniform(.00027,.00072)
             offset=len(hair_vertices)
             hair_vertices.extend([start-lateral*width,start+lateral*width,middle-lateral*width*.65,middle+lateral*width*.65,end])
             hair_faces.extend([(offset,offset+1,offset+3,offset+2),(offset+2,offset+3,offset+4)])
@@ -578,34 +581,6 @@ for obj in models:
 # Duplicate fabric surfaces with unique cuts, then add a genuine sculpted drape panel.
 # The face, hands and boots are common skinned anatomy, not separate characters.
 cloth_objects=[o for o in models if any(n in o.name for n in ('Long_linen_tunic','Long_folded_robe','Wide_fabric_sash','Folded_linen_cuff','Folded_headwrap','Wrapped_linen_pleat','Headwrap_tail','Forged_bronze_clasp','Handmade_leather_pouch'))]
-# Cloth panel around neck and shoulders, narrowing over upper chest with asymmetric folds.
-def drape_panel(setidx,ma):
-    vv=[];ff=[];ww=[];N=72;R=24
-    for j in range(R):
-        t=j/(R-1)
-        for k in range(N):
-            a=math.tau*k/N;front=max(0,-sin(a));back=max(0,sin(a));side=abs(cos(a))
-            # Neck ring widens continuously onto upper shoulders; no loose intersection with arms.
-            rx=.080+.159*t;ry=.09+.107*t
-            fold=1+.040*sin(a*9+2*t)+.023*sin(a*5-6*t)
-            x=rx*cos(a)*fold
-            y=-.024+ry*sin(a)*fold
-            # Merchant drape hangs left; traveler crosses high; artisan short shoulder shawl.
-            depths=[.18+.10*front,.14+.16*front,.095+.065*front]
-            z=1.522-t*(depths[setidx-1]+.037*side+.037*sin(a+setidx))
-            z+=.012*t*sin(a*8+4*t)
-            vv.append((x,y,z))
-            h=max(0,1-t*1.7)*.67
-            ww.append([('neck01',h),('spine01',1-h)])
-    for j in range(R-1):
-        for k in range(N):
-            a=j*N+k;b=j*N+(k+1)%N;ff.append((a,b,b+N,a+N))
-    ob=custom(f'Outfit{setidx:02d}_Layered_shoulder_drape',vv,ff,ma,ww)
-    uv=ob.data.uv_layers.new(name='UVMap')
-    for poly in ob.data.polygons:
-        j,k=divmod(poly.index,N)
-        for li,val in zip(poly.loop_indices,[(k/N*7,j/(R-1)*2),((k+1)/N*7,j/(R-1)*2),((k+1)/N*7,(j+1)/(R-1)*2),(k/N*7,(j+1)/(R-1)*2)]):uv.data[li].uv=val
-    return ob
 # Each cut also has its own material palette obtained from actual photograph-
 # textured linen and existing embroidery masks. Preserve gold stitched zones.
 palette_material={}
@@ -642,15 +617,14 @@ for obj in cloth_objects:
                 t=max(0,min(1,(1.06-z)/.74))
                 vert.co.x=x*(1-(.11 if index==2 else .23)*t)
                 vert.co.y=y*(1-(.04 if index==2 else .18)*t)
-                vert.co.z=z+(.065 if index==2 else .175)*t*t
+                vert.co.z=z+(.045 if index==2 else .09)*t*t
             elif 'Headwrap_tail' in old_name:
                 t=max(0,min(1,(1.712-z)/.405))
                 vert.co.x=x-(.13 if index==2 else .07)*t
                 vert.co.z=z+(.015 if index==2 else .115)*t
             elif 'Wide_fabric_sash' in old_name:
                 vert.co.z=1.026+(z-1.026)*(.78 if index==2 else .56)
-# Layered cream/wool cloth at shoulders: multiple separately cut garments, not texture-only.
-for index in (1,2,3):drape_panel(index,palette_material.get((index,linen_light.name),linen_light))
+# The fitted headwrap tail supplies the shoulder drape: avoid intersecting shawl meshes.
 
 # CMU captured foot and hand trajectories are retargeted through analytic two-link IK.
 # The source rig has split humerus, forearm, thigh and shin bones. Pose them in
