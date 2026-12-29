@@ -12,6 +12,8 @@ import subprocess
 # SHA-256 pins of the retrieved source images, independently compared with the official API MD5.
 # Fetch only these public textures; no account or dependency installation.
 TEXTURE_ASSETS = {
+    'white_plaster_02': ('a1ebbe091bd1ae93d2abd5de8d69f9003a8d0ee6532bcf9a87c2492c97051f23', 'eb572ca3630d5bfde72e2601b1f02412da23ca005cd19384dced8690be4cb783', '4ff1fe957cd161b07f721fe6c28a9459c8c2e8ec65627a26c16e483a07c80d85'),
+    'leafy_grass': ('cfa40bc9d9417d1852db8753a8d5917f110c40101179f63543c382e39bc05e4a', '832328216adc0a7e1f70a31d5ee48c9ab7f2152d83816122736cf42ac4b2ebd6', '0c2a1d91aacb8e54a496051b59854e51e456fe858abeade778e308359ef16463'),
     'plaster_stone_wall_01': ('53f220d923dca17a209b64695c1edbdb7e3fa945a4e1965263dabeef75fa36e1', '21a9eda84881c603773bc856d9ed709551a8e55c0527ce3c30b208e1d92a3a45', '4156e5d34e86b9cd0640ea5b4f4033da46a3016e5044f5f9267dca9b32c169bc'),
     'rustic_stone_wall': ('6e9ab9ab9a406f9d47efcf9224d09f06b3b22e88053d8eb6d0e8a78cf4ec66d9', 'c5af47086405e28c6979a88b23b46533d6eec33323560ed4dcabfe3bed50cf41', 'ccad2bc01491ef275fdfe2496f1a1da15612ce2746e42c12b92f298bad3bfc8d'),
     'palm_tree_bark': ('38da1d987ea88af120cedd66ad7d2f26ea3351d23c061e7d22bebc37ed22d9ef', '37fb300d7db0b3c6de701d533c6fdf0ec7a1028f244813eee63c9a63a867257d', '60e84bf7bdd366509d9176fdce72abfdf50da0975bf1d01b5469d20468e8232a'),
@@ -48,6 +50,14 @@ def fetch_maps(cache: Path):
 
 # map key, texture repeat in metres, linear albedo tint, normal strength
 MATERIALS={
+    'LOTV_RefStone': ('sandstone_blocks_04', 1.85, (.87,.82,.73), 0.12),
+    'LOTV_RefMortar': ('rustic_stone_wall', 1.48, (.78,.74,.65), 0.13),
+    'LOTV_RefLime': ('white_plaster_02', 1.6, (1.,.99,.95), 0.045),
+    'LOTV_RefRoof': ('sandstone_blocks_04', 2.7, (.90,.86,.78), 0.12),
+    'LOTV_RefEarth': ('dirt_aerial_03', 3.7, (1.,.93,.82), 0.05),
+    'LOTV_RefGrass': ('leafy_grass', 4., (.94,.99,.87), 0.18),
+    'LOTV_RefMountain': ('cliff_side', 9.5, (.83,.85,.85), 0.19),
+    'LOTV_RefCanvas': ('hessian_230', 1.0, (.98,.84,.65), 0.11),
     'LOTV_StrategyMud': ('rough_plaster_03', 3.1, (0.83,0.72,0.58), 0.28),
     'LOTV_StrategyMudPale': ('rough_plaster_03', 2.6, (0.95,0.87,0.70), 0.24),
     'LOTV_StrategyRoof': ('sand_01', 2.7, (0.83,0.77,0.64), 0.24),

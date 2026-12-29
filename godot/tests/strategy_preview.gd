@@ -9,6 +9,16 @@ func _run() -> void:
 	await process_frame
 	assert(scene != null and scene.get_script() != null)
 	assert(scene.lots.size()==100)
+	assert(scene.npc_homes.size()==20)
+	for lot in scene.lots:
+		assert(lot.tier==0)
+	for i in scene.npc_homes.size():
+		for j in range(i+1,scene.npc_homes.size()):
+			assert(scene.npc_homes[i].position.distance_to(scene.npc_homes[j].position)>11)
+		for lot in scene.lots:
+			var a: Vector3 = scene.npc_homes[i].position
+			var b: Vector3 = lot.position
+			assert(absf(a.x-b.x)>9.5 or absf(a.z-b.z)>9.0)
 	assert(scene.HOME_LEVELS.size()==3)
 	assert(scene.HOME_LEVELS[0].resource_path != scene.HOME_LEVELS[1].resource_path)
 	assert(scene.HOME_LEVELS[1].resource_path != scene.HOME_LEVELS[2].resource_path)
@@ -32,5 +42,5 @@ func _run() -> void:
 	assert(scene.desired_distance==195.0)
 	scene._zoom(0.001)
 	assert(scene.desired_distance==7.5)
-	print("PASS 100 unique plots, approved coordinates, three authored home models, visual upgrade and bounded camera")
+	print("PASS 100 empty player plots, 20 scattered separate system homes, three rebuilt levels, real vegetation, bounded camera")
 	quit()

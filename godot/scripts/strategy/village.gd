@@ -1,16 +1,15 @@
 extends Node3D
 ## Real 3D proposal for the approved strategy direction. Deliberately independent
 ## of the existing 4-member Firebase room. No writes, purchases, or fake players.
-const HOUSE = preload("res://art/world/house.glb")
-const STRATEGY_TERRAIN = preload("res://art/world/strategyterrain.glb")
-const HOME_LEVELS = [preload("res://art/world/strategyhome1.glb"),preload("res://art/world/strategyhome2.glb"),preload("res://art/world/strategyhome3.glb")]
-const COUNCIL = preload("res://art/world/strategycouncil.glb")
+const STRATEGY_TERRAIN = preload("res://art/world/referenceterrain.glb")
+const HOME_LEVELS = [preload("res://art/world/referencehome1.glb"),preload("res://art/world/referencehome2.glb"),preload("res://art/world/referencehome3.glb")]
+const COUNCIL = preload("res://art/world/referencecouncil.glb")
+const REFERENCE_TREE = preload("res://art/world/reference_tree.glb")
+const REFERENCE_SHRUB = preload("res://art/world/reference_shrub.glb")
+const REFERENCE_STALL = preload("res://art/world/referencestall.glb")
 const CLAY_POT = preload("res://art/world/planter_pot_clay.glb")
 const CERAMIC_POT = preload("res://art/world/ceramic_pot.glb")
-const DOOR = preload("res://art/world/door.glb")
-const STALL = preload("res://art/world/stall.glb")
 const WELL = preload("res://art/world/well.glb")
-const LAND = preload("res://art/world/landscape.glb")
 const PALM = preload("res://art/world/palma.glb")
 const PALM_LOD = preload("res://art/world/palmalod.glb")
 const DATES = preload("res://art/world/marketdates.glb")
@@ -30,6 +29,7 @@ var pitch := 0.85
 var distance := 43.0
 var desired_distance := distance
 var lots: Array[Dictionary] = []
+var npc_homes: Array[Node3D] = []
 var residents: Array[Dictionary] = []
 var birds: Array[Node3D] = []
 var clock := 0.0
@@ -40,16 +40,12 @@ var title_label: Label
 var translated_buttons: Array[Dictionary] = []
 var language := "ar"
 var drag_start := Vector2.ZERO
-var drag_active := false
 var drag_moved := false
 var fingers: Dictionary = {}
 var pinch := 0.0
 var mouse_down := false
 var floor_material: StandardMaterial3D
 var wall_material: StandardMaterial3D
-var wood_material: StandardMaterial3D
-var crop_material: StandardMaterial3D
-var path_material: StandardMaterial3D
 var selection: MeshInstance3D
 var root_geometry: Node3D
 
@@ -61,6 +57,7 @@ func _ready() -> void:
 	_setup_materials()
 	_build_village()
 	_setup_life()
+	_filter_materials(root_geometry)
 	camera = Camera3D.new()
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.fov = 53
@@ -74,16 +71,17 @@ func _ready() -> void:
 func _setup_environment() -> void:
 	var s := DirectionalLight3D.new()
 	s.rotation_degrees = Vector3(-45, -35, 0)
-	s.light_color = Color(1.0, 0.91, 0.77)
-	s.light_energy = 0.96
+	s.light_color = Color(1.0, 0.96, 0.90)
+	s.light_energy = 0.91
 	s.shadow_enabled = true
 	s.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	s.directional_shadow_max_distance = 180.0
-	s.shadow_normal_bias = 0.36
+	s.shadow_normal_bias = 0.24
+	s.shadow_blur = 0.42
 	add_child(s)
 	var sky_material := PanoramaSkyMaterial.new()
 	sky_material.panorama = load("res://art/world/daylight.hdr")
-	sky_material.energy_multiplier = 0.90
+	sky_material.energy_multiplier = 1.05
 	var sky := Sky.new()
 	sky.sky_material = sky_material
 	var env := Environment.new()
@@ -91,11 +89,11 @@ func _setup_environment() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.83,0.85,0.91)
-	env.ambient_light_energy = 0.46
+	env.ambient_light_energy = 0.54
 	env.ambient_light_sky_contribution = 0.0
 	env.reflected_light_source = 2
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.84
+	env.tonemap_exposure = 0.89
 	env.fog_enabled = true
 	env.fog_density = 0.00085
 	env.fog_light_color = Color(0.74,0.74,0.70)
@@ -106,17 +104,11 @@ func _setup_environment() -> void:
 
 func _setup_materials() -> void:
 	var probe := HOME_LEVELS[1].instantiate()
-	wall_material = _find_material(probe, "strategymud", Color(0.67,0.49,0.32))
-	wood_material = _find_material(probe, "acacia", Color(0.27,0.16,0.09))
+	wall_material = _find_material(probe, "refstone", Color(0.67,0.49,0.32))
 	probe.free()
 	var terrain := STRATEGY_TERRAIN.instantiate()
-	floor_material = _find_material(terrain, "strategyearth", Color(0.73,0.60,0.42))
+	floor_material = _find_material(terrain, "refearth", Color(0.73,0.60,0.42))
 	terrain.free()
-	path_material = floor_material.duplicate() as StandardMaterial3D
-	path_material.albedo_color = Color(0.51,0.43,0.33)
-	crop_material = StandardMaterial3D.new()
-	crop_material.albedo_color = Color(0.32,0.40,0.145)
-	crop_material.roughness = 1.0
 
 func _find_material(n: Node, key: String, fallback: Color) -> StandardMaterial3D:
 	var found := _lookup_material(n, key)
@@ -173,21 +165,49 @@ func _build_village() -> void:
 			holder.name = "Plot_%03d" % (plot_id+1)
 			root_geometry.add_child(holder)
 			holder.position = p
+			# Reserved player land starts empty. A real player construction will
+			# eventually be a server-authoritative state change; never fake occupied slots.
 			var tier := 0
-			if row in [3,4,5,6] and col in [3,4,5,6]:
-				tier = 1 + ((row + col) % 2)
-			if row == 5 and col == 4:
-				tier = 3
 			lots.append({"id":plot_id+1,"holder":holder,"tier":tier,"position":p,"visual":null})
 			_build_plot(plot_id)
 			plot_id += 1
+	# Twenty system households, deliberately far apart and outside player
+	# parcels: four on each side and four independent central avenue sites.
+	var positions: Array[Vector3] = []
 	for edge in [-1,1]:
-		for i in 9:
-			_module(PALM_LOD,root_geometry,Vector3(edge*83.0,0,-67.0+i*16),Vector3.ONE*(0.95+0.08*(i%3)),float(i)*0.77)
+		for z in [-52.0,-18.0,18.0,52.0]:
+			positions.append(Vector3(edge*87.0,0,z))
+	for edge in [-1,1]:
+		for x in [-57.0,-28.0,28.0,57.0]:
+			positions.append(Vector3(x,0,edge*79.0))
+	positions.append_array([Vector3(-5.1,0,-65),Vector3(5.1,0,-52),Vector3(-5.1,0,36),Vector3(5.1,0,57)])
+	for i in positions.size():
+		var at := positions[i]
+		var heading := -PI/2 if at.x<0 else PI/2
+		if absf(at.z)>76:
+			heading=PI if at.z<0 else 0.0
+		var home := _module(HOME_LEVELS[0],root_geometry,at,Vector3.ONE*(0.87+float(i%3)*0.045),heading)
+		home.name="SystemResidentHome_%02d"%(i+1)
+		npc_homes.append(home)
+		_module(CLAY_POT,home,Vector3(-2.7,0,-1.7),Vector3.ONE*.9)
+		if i%2==0:
+			_module(REFERENCE_TREE,home,Vector3(3.15,0,-2.5),Vector3.ONE*.78,float(i)*1.13)
+		else:
+			_module(PALM_LOD,home,Vector3(3.1,0,-2.4),Vector3.ONE*.76,float(i))
+		if i%3==0:
+			_module(REFERENCE_SHRUB,home,Vector3(0.4,0,-3.0),Vector3.ONE*.55,0.2)
+	# The shade trees are genuine branch/leaves geometry with one shared resource.
+	for i in 8:
+		var z := -29.0+float(i)*8.45
+		var x := -6.7 if i%2==0 else 6.7
+		_module(REFERENCE_TREE,root_geometry,Vector3(x,0,z),Vector3.ONE*(.88+float(i%3)*.10),float(i)*.62)
+	for i in 9:
+		var x := -86.0+i*21.5
+		_module(PALM_LOD,root_geometry,Vector3(x,0,91.2),Vector3.ONE*(.88+float(i%4)*.07),float(i))
 	for i in 6:
 		var z := -25.0 + float(i)*8.4
 		var x := -3.3 if i%2==0 else 3.3
-		var stall := _module(STALL,root_geometry,Vector3(x,0,z),Vector3.ONE*(0.94+0.035*(i%3)),PI*float(i%2)+0.07*sin(i))
+		var stall := _module(REFERENCE_STALL,root_geometry,Vector3(x,0,z),Vector3.ONE*(0.94+0.035*(i%3)),PI*float(i%2)+0.07*sin(i))
 		_module([DATES,GRAINS,POTTERY,CLOTH][i%4],stall,Vector3.ZERO)
 		_module(CLAY_POT,stall,Vector3(1.8,0,0.7),Vector3.ONE*(1.2+0.12*(i%2)))
 		if i%2==1:
@@ -220,47 +240,36 @@ func _build_plot(index: int) -> void:
 	lots[index] = lot
 	var t := int(lot.tier)
 	if t == 0:
-		# Low stone border leaves genuinely available land visually open.
+		# Four modest stone survey markers, not a maze of artificial walls.
+		# The complete flat land remains usable when players arrive.
 		for x in [-5.9,5.9]:
-			_box(parent,Vector3(x,0.17,0),Vector3(0.28,0.34,10.6),wall_material)
-		for z in [-5.2,5.2]:
-			_box(parent,Vector3(0,0.17,z),Vector3(11.8,0.34,0.28),wall_material)
-		if index%5==0:
-			_module(PALM_LOD,parent,Vector3(4,0,3),Vector3.ONE*0.79,float(index))
-		# Peripheral communal gardens; retain the reserved plot ID and footprint.
-		if index in [23,26,33,36,63,66,73,76]:
-			var soil := floor_material.duplicate() as StandardMaterial3D
-			soil.albedo_color = Color(0.31,0.25,0.15)
-			var field_mesh := PlaneMesh.new()
-			field_mesh.size = Vector2(8.8,8.2)
-			field_mesh.material = soil
-			var field := MeshInstance3D.new()
-			field.mesh = field_mesh
-			parent.add_child(field)
-			field.position.y = 0.005
-			var seedlings := MultiMeshInstance3D.new()
-			var mm := MultiMesh.new()
-			mm.transform_format = MultiMesh.TRANSFORM_3D
-			var foliage := PrismMesh.new()
-			foliage.size = Vector3(0.16,0.32,0.52)
-			foliage.material = crop_material
-			mm.mesh = foliage
-			mm.instance_count = 100
-			for i in 100:
-				var tr := Transform3D(Basis(Vector3.UP, float(i%3)*0.35),Vector3(-4.05+float(i%10)*0.9,0.16,-3.4+float(i/10)*0.75))
-				mm.set_instance_transform(i,tr)
-			seedlings.multimesh=mm
-			parent.add_child(seedlings)
+			for z in [-5.2,5.2]:
+				_box(parent,Vector3(x,0.06,z),Vector3(.24,.12,.24),wall_material)
 		return
 	# All three levels are authored, separate architectural configurations,
 	# not stacked copies of old boxes. Front gates face the public street.
 	var heading := -PI/2 if float(lot.position.x)<0 else PI/2
 	var residence := _module(HOME_LEVELS[t-1],parent,Vector3.ZERO,Vector3.ONE,heading)
-	if index%3==0:
-		_module(CLAY_POT,residence,Vector3(-2.8,0,-1),Vector3.ONE*1.12)
+	_module(CLAY_POT,residence,Vector3(-3.1,0,-1.0),Vector3.ONE*1.12)
+	_module(REFERENCE_TREE,residence,Vector3(-3.4,0,-2.45),Vector3.ONE*.83,0.47)
+	_module(REFERENCE_SHRUB,residence,Vector3(1.2,0,-3.4),Vector3.ONE*.62,0.2)
 	if t>=2:
-		_module(PALM_LOD,residence,Vector3(4.15,0,-3.0),Vector3.ONE*.82,float(index))
+		_module(PALM,residence,Vector3(4.15,0,-3.0),Vector3.ONE*.83,float(index))
+		_module(REFERENCE_SHRUB,residence,Vector3(3.40,0,2.5),Vector3.ONE*.55,1.57)
 		_module(CERAMIC_POT,residence,Vector3(2.4,0,-2),Vector3.ONE*.75)
+
+func _filter_materials(node: Node) -> void:
+	# Reuse imported material resources and mipmap-filtered scanned surfaces.
+	# This reduces far-view grain without duplicating geometry or textures.
+	if node is MeshInstance3D and node.mesh:
+		for i in node.mesh.get_surface_count():
+			var m: Material = node.get_active_material(i)
+			if m is StandardMaterial3D:
+				m.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+				if "lotv_ref" in m.resource_name.to_lower():
+					m.normal_scale=minf(m.normal_scale,.20)
+	for child in node.get_children():
+		_filter_materials(child)
 
 func _setup_life() -> void:
 	# Visible residents are local ambient inhabitants, not online player avatars.
@@ -536,6 +545,6 @@ func _setup_ui() -> void:
 func _update_info() -> void:
 	for entry in translated_buttons:
 		entry.button.text = _t(entry.ar,entry.en)
-	title_label.text=_t("سادة الوادي | معاينة القرية • 100 قطعة أرض","Lords of the Valley | Village preview • 100 plots")
+	title_label.text=_t("سادة الوادي | 100 أرض • 20 منزلًا للسكان","Lords of the Valley | 100 plots • 20 system homes")
 	if selected>=0:
 		info.text=_t("الأرض %d | مستوى المبنى %d\nمعاينة شكلية، دون شراء أو حفظ"%[selected+1,lots[selected].tier],"Plot %d | Building level %d\nVisual review only; no purchase or save"%[selected+1,lots[selected].tier])

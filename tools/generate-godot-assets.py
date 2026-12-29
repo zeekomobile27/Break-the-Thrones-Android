@@ -7,6 +7,7 @@ import argparse, json, math, struct, zipfile, os, hashlib
 from pathlib import Path
 from world_realism import MATERIALS, fetch_maps, terrain_mesh, palm_mesh, masonry_details, photo_uv, weather_color
 from world_sources import fetch_world_sources
+from reference_village_art import residence as ref_home, valley as ref_terrain, council as ref_council, stall as ref_stall
 from strategy_architecture import home as strategy_home, terrain as strategy_terrain, council as strategy_council
 from world_architecture import wood_uv, historical_ceiling, historical_wall_details
 from world_props import PROP_MATERIALS, stall_architecture, market_props, house_life, door_fittings, well_rope
@@ -83,6 +84,21 @@ def convert(z, manifest, module, output, photos):
             if name in MATERIALS and name != 'LOTV_Distant_sandstone':
                 if colors is None:colors=[weather_color(v,name) for v in rows]
                 rows=[photo_uv(v,name) for v in rows]
+        if module.startswith('Reference'):
+            # Weld exactly identical vertices only (including normals, UVs and
+            # colors). No detail is removed; indexed faces avoid copying
+            # adjacent triangle vertices throughout the stone masonry.
+            table={}; compact=[]; compact_colors=[]; remap=[]
+            for i,row in enumerate(rows):
+                color=colors[i] if colors else None
+                key=(tuple(round(x,7) for x in row),tuple(round(x,6) for x in color) if color else None)
+                if key not in table:
+                    table[key]=len(compact);compact.append(row)
+                    if colors:compact_colors.append(color)
+                remap.append(table[key])
+            rows=compact;indices=[remap[i] for i in indices]
+            if colors:colors=compact_colors
+            nv=len(rows);ni=len(indices)
         bounds=([min(v[j] for v in rows) for j in range(3)],[max(v[j] for v in rows) for j in range(3)])
         pos=accessor(b''.join(struct.pack('<3f',*v[:3]) for v in rows),nv,5126,"VEC3",34962,bounds)
         norm=accessor(b''.join(struct.pack('<3f',*v[3:6]) for v in rows),nv,5126,"VEC3",34962)
@@ -120,7 +136,11 @@ def convert(z, manifest, module, output, photos):
             rows=wood_uv(rows,indices)
         if indices:primitive(name,rows,indices,project=True)
     custom=[]
-    if module.startswith("StrategyHome"):custom=strategy_home(int(module[-1]))
+    if module.startswith("ReferenceHome"):custom=ref_home(int(module[-1]))
+    elif module=="ReferenceTerrain":custom=ref_terrain()
+    elif module=="ReferenceCouncil":custom=ref_council()
+    elif module=="ReferenceStall":custom=ref_stall()
+    elif module.startswith("StrategyHome"):custom=strategy_home(int(module[-1]))
     elif module=="StrategyTerrain":custom=strategy_terrain()
     elif module=="StrategyCouncil":custom=strategy_council()
     elif module=='Landscape':custom=terrain_mesh()
@@ -133,7 +153,7 @@ def convert(z, manifest, module, output, photos):
     elif module.startswith('Market'):custom=market_props(module.removeprefix('Market'))
     elif module=='Door':custom=door_fittings()
     elif module=='Well':custom=well_rope()
-    for name,rows,inds,colors in custom:primitive(name,rows,inds,colors,project=(module=='House' or (module.startswith('Strategy') and name!='LOTV_Distant_sandstone') or (module=='Landscape' and name=='LOTV_WeatheredLimestone')))
+    for name,rows,inds,colors in custom:primitive(name,rows,inds,colors,project=(module=='House' or (module.startswith(('Strategy','Reference')) and name!='LOTV_Distant_sandstone') or (module=='Landscape' and name=='LOTV_WeatheredLimestone')))
     align(buf);doc['buffers'][0]['byteLength']=len(buf)
     meta=json.dumps(doc,separators=(',',':')).encode();meta+=b' '*(-len(meta)%4)
     output.write_bytes(struct.pack('<4sII',b'glTF',2,12+8+len(meta)+8+len(buf))+struct.pack('<I4s',len(meta),b'JSON')+meta+struct.pack('<I4s',len(buf),b'BIN\x00')+buf)
@@ -146,7 +166,7 @@ def main():
     with zipfile.ZipFile(a.source/'VillageGeometry.lotvpack') as z:
         m=json.loads(z.read('manifest.json'))
         layout=json.loads((a.source/'VillageLayout.json').read_text());assert layout['sceneRevision']==m['sceneRevision']
-        for module in sorted({c['module'] for c in m['chunks']} | {'PalmALod','PalmBLod','MarketPottery','MarketDates','MarketTextiles','MarketGrains','StrategyHome1','StrategyHome2','StrategyHome3','StrategyCouncil','StrategyTerrain'}):convert(z,m,module,a.output/(module.lower()+'.glb'),photos)
+        for module in sorted({c['module'] for c in m['chunks']} | {'PalmALod','PalmBLod','MarketPottery','MarketDates','MarketTextiles','MarketGrains','ReferenceHome1','ReferenceHome2','ReferenceHome3','ReferenceCouncil','ReferenceTerrain','ReferenceStall'}):convert(z,m,module,a.output/(module.lower()+'.glb'),photos)
         (a.output/'layout.json').write_text(json.dumps(layout,separators=(',',':'))+'\n')
     print("Generated genuine geometry and pinned CC0 PBR material assets; original village layout unchanged.")
 if __name__=='__main__':main()
