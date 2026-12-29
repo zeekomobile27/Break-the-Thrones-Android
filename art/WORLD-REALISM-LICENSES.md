@@ -13,4 +13,8 @@ Photographic PBR maps (1K, diffuse, OpenGL normal, roughness) are redistributed 
 - [Wood Planks Dirt](https://polyhaven.com/a/wood_planks_dirt) — Rob Tuytel.
 - [Dirt Aerial 03](https://polyhaven.com/a/dirt_aerial_03) — Rob Tuytel.
 
+- [Hessian 230](https://polyhaven.com/a/hessian_230) — colormass (photography), Rico Cilliers (processing). Scanned woven fibers for all cloth normal/roughness maps and sackcloth diffuse; original dyed palette retained.
+
+Original village wares are reconstructed in `tools/world_props.py`, including hand-thrown pottery and actual modeled vessel rims and interior walls, clay/copper wares, date fruit, woven baskets, textiles and sacks, furniture cushions/wall hanging, timber/iron fittings and rope. No modern artifacts.
+
 The asset pages provide complete creator credits. This package does not contain a claim of photorealism or any proprietary engine assets.

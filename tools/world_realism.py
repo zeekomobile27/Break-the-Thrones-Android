@@ -19,6 +19,7 @@ TEXTURE_ASSETS = {
     'bark_brown_02': ('920fa0bed0c9d78c1d530e99795113afd532d7db746de440f4a85d7c83ed0f1a', '0d5e691e8ad8bcd093a3587887fda2a6b4a948b5708a4f256f7919584c6eb857', '68125592de36e15bae7aa6db85c4d135aeb7e5653199ba226483a70f6d69837d'),
     'worn_rock_natural_01': ('ef6c74732c61974c5df7f0f7185e7d6a97308198bf10aec7a0e95e953a617d9e', '77a5d3f833aa9613581a5c6ef11422923c04b529f893a16d25704529be7386dc', '6a96e1a9a86942d3a19fc332e1c0050390a34e7814ce20865a44c3916bd9b428'),
     'wood_planks_dirt': ('230bb4aabaebde24ead3ae593a48f8f45e93705aaf3cfdc438589bb49c2a7af3', '877bf561c0bc83a583238c5133c221026ff25052f8f567174c6b285af4b74f0e', 'f9b706729bb727d3eeab4794f18d3c4df43760d580342bf28fe8f3f09a68c5e9'),
+    'hessian_230': ('ef9ac1a0129b6d0f44b6d5beb68db7be7a0adf11e09fe52fd2cdc9370b27d4ba', '6d5a6d23c880dbaae98477ed33dbd5d7c0eeda910a39319aec2d0014892974aa', '469ea3c219147ba83d7a650d7769cc43f25b5e3d8ea8ae4e5e89e7226a32658a'),
     'dirt_aerial_03': ('963ae022dcc8af3e2c3c7ba0e055b761e3855ecd7a224e0bbd9434bc22532b58', 'eba2aec73ace64160fe51f23b299fed7d619e600d1c0241c42d464dffb010c86', '1399513b2983430914225ba3a63368952f7e1bdb8962f06c29a5817fd4ef808e'),
 }
 MAP_KINDS = ('diff','nor_gl','rough')
@@ -52,6 +53,7 @@ MATERIALS={
     'LOTV_Aged_Acacia': ('wood_planks_dirt', 0.9, (0.68,0.51,0.38), 0.75),
     'LOTV_Aged_Acacia_Light': ('wood_planks_dirt', 0.9, (0.93,0.80,0.61), 0.65),
     'LOTV_Date_Bark': ('bark_brown_02', 0.9, (0.86,0.71,0.51), 0.85),
+    'LOTV_Sackcloth': ('hessian_230',0.30,(0.95,0.88,0.76),0.6),
     'LOTV_Irrigated_soil': ('dirt_aerial_03',1.4, (0.7,0.55,0.35),0.7),
 }
 def add(a,b):return tuple(x+y for x,y in zip(a,b))
@@ -136,9 +138,55 @@ def terrain_mesh():
         for i in range(GX-1):
             a=j*GX+i;b=a+1;c=a+GX;d=c+1
             ground_index.extend((a,c,b,b,c,d))
+    # Eroded outcrops and rubble at the exterior only, outside the authoritative
+    # [-24,24] x [-23,22] control area. Sink feet into computed terrain (no floating props).
+    # These small true rocks have non-spherical silhouettes and scanned weathered rock PBR.
+    rock_mesh=Mesh(); rng=random.Random(301)
+    for i in range(34):
+        side=i%4;along=rng.uniform(-19.5,19.5)
+        x=(26.4+rng.uniform(0,2.7))*(1 if side==0 else -1) if side<2 else along
+        z=(25.0+rng.uniform(0,2.6))*(1 if side==2 else -1) if side>=2 else along
+        y=height(x,z)-.10; radius=rng.uniform(.17,.53);rh=radius*rng.uniform(.55,.95)
+        rings=[]
+        for k,(frac,rr) in enumerate([(0,.64),(.27,.98),(.61,.82),(1,.25)]):
+            pts=[]
+            for j in range(11):
+                a=math.tau*j/11
+                r=rr*radius*(.88+.28*rng.random())
+                pts.append((x+r*math.cos(a),y+rh*frac+rng.uniform(-.04,.04),z+r*.75*math.sin(a)))
+            rings.append(pts)
+        shade=rng.uniform(.70,.98)
+        for k in range(3):
+            for j in range(11):
+                j2=(j+1)%11
+                rock_mesh.quad(rings[k][j],rings[k+1][j],rings[k+1][j2],rings[k][j2],
+                               (shade,shade*.97,shade*.88,1))
+        for j in range(1,10):
+            rock_mesh.triangle((rings[3][0],rings[3][j+1],rings[3][j]),((0,0),(1,1),(1,0)),
+                               (shade,shade*.97,shade*.88,1))
+    # Sparse arid bunchgrass between rocks, only beyond the village bounds.
+    # Individual bent leaves rather than billboards; lightweight and weathered seasonal palette.
+    scrub=Mesh()
+    for i in range(30):
+        x=(-26.1 if i%2==0 else 26.1)+rng.uniform(-.32,.32)
+        z=-20.5+41*(i//2)/14+rng.uniform(-.35,.35)
+        y=height(x,z)
+        for j in range(13):
+            a=j*2.39996+rng.uniform(-.2,.2)
+            h=rng.uniform(.12,.34);w=rng.uniform(.008,.016)
+            vx,vz=math.cos(a),math.sin(a)
+            root=(x+vx*.025,y-.015,z+vz*.025)
+            m=(x+vx*h*.22,y+h*.66,z+vz*h*.22)
+            tip=(x+vx*h*.75,y+h*.86,z+vz*h*.75)
+            col=(rng.uniform(.70,.95),rng.uniform(.64,.85),rng.uniform(.46,.70),1)
+            ml=add(m,(-vz*w,0,vx*w));mr=add(m,(vz*w,0,-vx*w))
+            scrub.triangle((root,ml,mr),((.5,0),(0,.65),(1,.65)),col)
+            scrub.triangle((ml,tip,mr),((0,.65),(.5,1),(1,.65)),col)
     return [("LOTV_Distant_sandstone",verts,indices,colors),
             ("LOTV_Compacted_Earth",apron,[0,1,2,2,1,3],None),
-            ("LOTV_Compacted_Earth",ground,ground_index,ground_color)]
+            ("LOTV_Compacted_Earth",ground,ground_index,ground_color),
+            ("LOTV_WeatheredLimestone",rock_mesh.v,rock_mesh.i,rock_mesh.c),
+            ("LOTV_Dry_Grass",scrub.v,scrub.i,scrub.c)]
 
 class Mesh:
     def __init__(self): self.v=[];self.i=[];self.c=[]

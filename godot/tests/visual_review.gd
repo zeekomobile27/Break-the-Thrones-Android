@@ -30,20 +30,26 @@ func _run() -> void:
 	var visual = scene._new_visual({"face":"face01","hair":"hair01","clothing":"robe01"})
 	assert(visual != null)
 	scene.add_child(visual)
-	visual.position = Vector3(0,0,0)
+	visual.position = Vector3(0,0,-6)
 	visual.rotation.y = 0
 	scene.ui.root.hide()
-	scene.camera.position = Vector3(0,1.38,2.8)
-	scene.camera.look_at(Vector3(0,0.96,0))
+	scene.camera.position = visual.position + Vector3(0,1.38,2.8)
+	scene.camera.look_at(visual.position + Vector3(0,0.96,0))
 	await _capture(output.path_join("02-character-front.png"))
-	scene.camera.position = Vector3(0,1.8,-3.1)
-	scene.camera.look_at(Vector3(0,1.1,0))
+	scene.camera.position = visual.position + Vector3(0,1.8,-3.1)
+	scene.camera.look_at(visual.position + Vector3(0,1.1,0))
 	await _capture(output.path_join("03-character-behind.png"))
 	visual.set_motion(1.65)
 	await create_timer(0.32).timeout
 	await _capture(output.path_join("04-character-walk.png"))
 	visual.queue_free()
 	await process_frame
+	scene.camera.position = Vector3(0,1.65,4.5)
+	scene.camera.look_at(Vector3(-5.5,1.18,2.5))
+	await _capture(output.path_join("06-market.png"))
+	scene.camera.position = Vector3(-13,1.65,5.85)
+	scene.camera.look_at(Vector3(-13,1.55,10))
+	await _capture(output.path_join("07-house-courtyard.png"))
 	# Exercise the actual HUD/third-person layout using an explicitly local fixture.
 	# is_joined remains false, so game physics cannot send room input.
 	scene.ui.root.show()

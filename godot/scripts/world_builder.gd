@@ -4,6 +4,10 @@ const LANDSCAPE = preload("res://art/world/landscape.glb")
 const HOUSE = preload("res://art/world/house.glb")
 const DOOR = preload("res://art/world/door.glb")
 const STALL = preload("res://art/world/stall.glb")
+const MARKET_POTTERY = preload("res://art/world/marketpottery.glb")
+const MARKET_DATES = preload("res://art/world/marketdates.glb")
+const MARKET_TEXTILES = preload("res://art/world/markettextiles.glb")
+const MARKET_GRAINS = preload("res://art/world/marketgrains.glb")
 const WELL = preload("res://art/world/well.glb")
 const PALM_A = preload("res://art/world/palma.glb")
 const PALM_B = preload("res://art/world/palmb.glb")
@@ -35,6 +39,19 @@ func _ready() -> void:
 		var seat: int = int(h.seat)
 		# Source geometry uses the server's numerical X/Z frame.
 		var home: Node3D = _module(HOUSE, geometry, "Family_%d" % seat, _position(h), float(h.yaw))
+		# Warm local oil-lamp bounce for enclosed room; no shadows or collision/network state.
+		var lamp_light := OmniLight3D.new()
+		lamp_light.name = "OilLampGlow"
+		lamp_light.position = Vector3(.83, 2.24, 2.23)
+		lamp_light.light_color = Color(1.0, .70, .40)
+		lamp_light.light_energy = 1.25
+		lamp_light.omni_range = 4.2
+		lamp_light.omni_attenuation = 1.2
+		lamp_light.shadow_enabled = false
+		lamp_light.distance_fade_enabled = true
+		lamp_light.distance_fade_begin = 12.0
+		lamp_light.distance_fade_length = 5.0
+		home.add_child(lamp_light)
 		var leaf: Node3D = _module(DOOR, home, "InteractiveTimberDoor", Vector3(-0.56, 0.19, -2.725))
 		var door: Dictionary = layout.doors[seat]
 		var closed_shape: CollisionShape3D = _collider("ClosedDoor_%d" % seat, door.rect, 2.30, 0.10)
@@ -55,8 +72,12 @@ func _ready() -> void:
 	_collider("EastBoundary", _rect(float(bounds.xMax) + 0.3, 0, 0.6, 50), 5)
 	_collider("SouthBoundary", _rect(0, float(bounds.zMin) - 0.3, 50, 0.6), 5)
 	_collider("NorthBoundary", _rect(0, float(bounds.zMax) + 0.3, 50, 0.6), 5)
+	# Four distinct period-appropriate market inventories. All new wares sit above
+	# the existing blocked table rectangles; authoritative market coordinates remain unchanged.
+	var market_wares: Array[PackedScene] = [MARKET_DATES, MARKET_POTTERY, MARKET_TEXTILES, MARKET_GRAINS]
 	for i: int in range(layout.market.size()):
-		_module(STALL, geometry, "MarketStall_%d" % i, _position(layout.market[i]))
+		var stall: Node3D = _module(STALL, geometry, "MarketStall_%d" % i, _position(layout.market[i]))
+		_module(market_wares[i % market_wares.size()], stall, "HistoricalWares", Vector3.ZERO)
 	_module(WELL, geometry, "StoneVillageWell", _position(layout.well))
 	for i: int in range(layout.palms.size()):
 		var palm: Node3D = _module(PALM_A if i % 2 == 0 else PALM_B, geometry, "DatePalm_%d" % i, _position(layout.palms[i]), float((i * 127) % 360))

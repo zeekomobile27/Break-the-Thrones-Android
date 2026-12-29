@@ -72,8 +72,8 @@ func apply_appearance(appearance: Dictionary) -> void:
 		if "wrapped_linen_pleat" in name_lower:
 			mesh_node.visible = hair != "hair03"
 		var tint = Color.WHITE
-		if "robe" in name_lower or "linen_tunic" in name_lower:
-			tint = Color(0.69,0.85,0.82) if clothing == "robe02" else (Color(0.85,0.75,0.55) if clothing == "robe03" else Color.WHITE)
+		if "robe" in name_lower or "linen_tunic" in name_lower or "linen_cuff" in name_lower:
+			tint = Color(1.34,0.69,0.49) if clothing == "robe02" else (Color(0.65,0.82,1.05) if clothing == "robe03" else Color.WHITE)
 		elif "headwrap" in name_lower or "wrapped_linen" in name_lower:
 			tint = Color(0.79,0.84,0.81) if hair == "hair02" else (Color(0.76,0.57,0.40) if hair == "hair03" else Color.WHITE)
 		# Always tint from the immutable imported material. Returning to the original
@@ -82,7 +82,7 @@ func apply_appearance(appearance: Dictionary) -> void:
 		for i in range(min(mesh_node.mesh.get_surface_count(), originals.size())):
 			var original = originals[i]
 			if original is StandardMaterial3D:
-				if tint == Color.WHITE:
+				if tint == Color.WHITE or "woven_tunic_trim" in original.resource_name.to_lower():
 					mesh_node.set_surface_override_material(i, null)
 				else:
 					var material: StandardMaterial3D = original.duplicate()

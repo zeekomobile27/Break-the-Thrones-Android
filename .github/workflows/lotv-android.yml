@@ -173,11 +173,31 @@ jobs:
           set -euo pipefail
           python3 tools/verify-godot-android.py delivery/lords-of-the-valley.apk delivery/lords-of-the-valley.aab "$RUNNER_TEMP/bundletool.jar" | tee delivery/Verification.txt
           sha256sum delivery/*.apk delivery/*.aab > delivery/SHA256SUMS.txt
-      - name: Upload verified installation and release delivery
+      - name: Upload verified APK for phone testing
         uses: actions/upload-artifact@v4
         with:
-          name: Lords-of-the-Valley-001-${{ github.run_number }}-verified
-          path: delivery/
+          name: Lords-of-the-Valley-001-${{ github.run_number }}-APK-verified
+          path: |
+            delivery/lords-of-the-valley.apk
+            delivery/Verification.txt
+            delivery/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 3
+      - name: Upload verified AAB for later release
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lords-of-the-Valley-001-${{ github.run_number }}-AAB-verified
+          path: |
+            delivery/lords-of-the-valley.aab
+            delivery/Verification.txt
+            delivery/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 3
+      - name: Upload genuine portrait review images separately
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lords-of-the-Valley-001-${{ github.run_number }}-visual-review
+          path: delivery/visual-review/
           if-no-files-found: error
           retention-days: 3
       - name: Remove protected configuration and key

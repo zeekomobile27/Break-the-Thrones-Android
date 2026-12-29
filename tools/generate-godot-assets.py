@@ -6,6 +6,7 @@ See art/WORLD-REALISM-LICENSES.md. Requires Python standard library and curl.
 import argparse, json, math, struct, zipfile, os
 from pathlib import Path
 from world_realism import MATERIALS, fetch_maps, terrain_mesh, palm_mesh, masonry_details, photo_uv, weather_color
+from world_props import PROP_MATERIALS, stall_architecture, market_props, house_life, door_fittings, well_rope
 
 ROOT=Path(__file__).resolve().parent.parent
 def align(buf):
@@ -27,7 +28,7 @@ def convert(z, manifest, module, output, photos):
         i=len(doc['images']);doc['images'].append({"name":str(key),"bufferView":view(data),"mimeType":mime});doc['textures'].append({"source":i,"sampler":0});texids[key]=i;return {"index":i}
     def original(path):return tex(path,z.read(path),"image/png")
     def photographic(asset,kind):return tex(asset+"_"+kind,photos[asset,kind],"image/jpeg")
-    mats={m["name"]:m for m in manifest['materials']};matids={}
+    mats={m["name"]:m for m in manifest['materials']};mats.update({n:{"albedo":None,"normal":None,**m} for n,m in PROP_MATERIALS.items()});matids={}
     def material(name):
         if name in matids:return matids[name]
         m=mats[name]; p={"metallicFactor":m["metallic"],"roughnessFactor":m["roughness"]}
@@ -41,6 +42,14 @@ def convert(z, manifest, module, output, photos):
             # Gray roughness maps use green channel as required by glTF, metal factor zero.
             p['metallicRoughnessTexture']=photographic(asset,'rough')
             mat['normalTexture']={**photographic(asset,'nor_gl'),"scale":strength}
+        elif name in ('LOTV_Woven_Madder','LOTV_Woven_Indigo','LOTV_Unbleached_Linen'):
+            # Preserve historically dyed stripe palettes, replace synthetic cloth bump with real scanned fibers.
+            p['baseColorTexture']=original(m['albedo'])
+            p['metallicFactor']=0.0
+            p['roughnessFactor']=1.0
+            p['metallicRoughnessTexture']=photographic('hessian_230','rough')
+            mat['normalTexture']={**photographic('hessian_230','nor_gl'),"scale":.7}
+            mat['doubleSided']=True
         elif name=='LOTV_Date_Palm':
             # Modeled pinnae carry subtle per-vertex variations; no opaque broad leaf textures.
             p['baseColorFactor']=[0.48,0.58,0.38,1]
@@ -50,7 +59,8 @@ def convert(z, manifest, module, output, photos):
             if m['albedo']:p['baseColorTexture']=original(m['albedo'])
             else:p['baseColorFactor']=m['color']
             if m['normal']:mat['normalTexture']={**original(m['normal']),"scale":.65}
-        if 'Palm' in name or 'Barley' in name:mat['doubleSided']=True
+        if name=='LOTV_Lamp_Ember':mat['emissiveFactor']=[1.0,.45,.10]
+        if 'Palm' in name or 'Barley' in name or name=='LOTV_Dry_Grass':mat['doubleSided']=True
         matids[name]=len(doc['materials']);doc['materials'].append(mat);return matids[name]
     def primitive(name,rows,indices,colors=None,project=False):
         nv=len(rows);ni=len(indices)
@@ -73,11 +83,18 @@ def convert(z, manifest, module, output, photos):
     for c in manifest['chunks']:
         if c['module']!=module:continue
         name=c['material']
+        if (module=='Stall' and name in ('LOTV_Terracotta','LOTV_Unglazed_Pottery')):continue
         if module in ('PalmA','PalmB') or (module=='Landscape' and name in ('LOTV_Distant_sandstone','LOTV_Compacted_Earth')):continue
         raw=z.read(c['path']);nv,ni=struct.unpack_from('<II',raw)
         assert nv==c['vertices'] and ni==c['triangles']*3 and len(raw)==8+nv*32+ni*4
         rows=list(struct.iter_unpack('<8f',raw[8:8+nv*32]))
         indices=struct.unpack_from('<%dI'%ni,raw,8+nv*32)
+        # Remove legacy floor sacks (outside blocked table footprint) while retaining the awning.
+        if module=='Stall' and name=='LOTV_Aged_Acacia_Light':
+            # Old round platter props intersected the new ware; retain table, frame and shelf only.
+            indices=tuple(i for j in range(0,len(indices),3) if min(rows[k][1] for k in indices[j:j+3])<1.0 or max(rows[k][1] for k in indices[j:j+3])>1.09 for i in indices[j:j+3])
+        if module=='Stall' and name=='LOTV_Unbleached_Linen':
+            indices=tuple(i for j in range(0,len(indices),3) if min(rows[k][1] for k in indices[j:j+3])>1.7 for i in indices[j:j+3])
         primitive(name,rows,indices,project=True)
     custom=[]
     if module=='Landscape':custom=terrain_mesh()
@@ -85,8 +102,12 @@ def convert(z, manifest, module, output, photos):
     elif module=='PalmB':custom=palm_mesh(401)
     elif module=='PalmALod':custom=palm_mesh(189,distant=True)
     elif module=='PalmBLod':custom=palm_mesh(401,distant=True)
-    elif module=='House':custom=masonry_details()
-    for name,rows,inds,colors in custom:primitive(name,rows,inds,colors,project=module=='House')
+    elif module=='House':custom=masonry_details()+house_life()
+    elif module=='Stall':custom=stall_architecture()
+    elif module.startswith('Market'):custom=market_props(module.removeprefix('Market'))
+    elif module=='Door':custom=door_fittings()
+    elif module=='Well':custom=well_rope()
+    for name,rows,inds,colors in custom:primitive(name,rows,inds,colors,project=(module=='House' or (module=='Landscape' and name=='LOTV_WeatheredLimestone')))
     align(buf);doc['buffers'][0]['byteLength']=len(buf)
     meta=json.dumps(doc,separators=(',',':')).encode();meta+=b' '*(-len(meta)%4)
     output.write_bytes(struct.pack('<4sII',b'glTF',2,12+8+len(meta)+8+len(buf))+struct.pack('<I4s',len(meta),b'JSON')+meta+struct.pack('<I4s',len(buf),b'BIN\x00')+buf)
@@ -98,7 +119,7 @@ def main():
     with zipfile.ZipFile(a.source/'VillageGeometry.lotvpack') as z:
         m=json.loads(z.read('manifest.json'))
         layout=json.loads((a.source/'VillageLayout.json').read_text());assert layout['sceneRevision']==m['sceneRevision']
-        for module in sorted({c['module'] for c in m['chunks']} | {'PalmALod','PalmBLod'}):convert(z,m,module,a.output/(module.lower()+'.glb'),photos)
+        for module in sorted({c['module'] for c in m['chunks']} | {'PalmALod','PalmBLod','MarketPottery','MarketDates','MarketTextiles','MarketGrains'}):convert(z,m,module,a.output/(module.lower()+'.glb'),photos)
         (a.output/'layout.json').write_text(json.dumps(layout,separators=(',',':'))+'\n')
     print("Generated genuine geometry and pinned CC0 PBR material assets; original village layout unchanged.")
 if __name__=='__main__':main()

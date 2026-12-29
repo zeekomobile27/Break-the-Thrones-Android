@@ -59,7 +59,11 @@ def material(name,base,kind='plain',rough=.8,metal=0):
         links.new(noise.outputs['Fac'],ramp.inputs[0]);links.new(ramp.outputs['Color'],bs.inputs['Base Color'])
     return m
 skin=material('Sun_warmed_skin',(.42,.218,.126),'skin',.69)
-linen=material('Natural_handwoven_linen',(.39,.31,.21),'cloth',.91)
+linen=material('Natural_handwoven_linen',(.15,.40,.38),'cloth',.91)
+embroidered_tunic=material('Natural_linen_embroidered_tunic',(.15,.40,.38),'cloth',.91)
+woven_trim=material('Gold_woven_tunic_trim',(.50,.32,.12),'cloth',.90)
+woven_belt=material('Dyed_madder_woven_sash',(.22,.095,.047),'cloth',.92)
+headcloth_border=material('Ivory_headcloth_woven_border',(.75,.68,.53),'cloth',.91)
 linen_light=material('Ivory_woven_headcloth',(.68,.59,.43),'cloth',.91)
 ochre=material('Dyed_madder_wool',(.12,.045,.020),'cloth',.92)
 dark=material('Dark_historic_leather',(.053,.025,.014),'leather',.83)
@@ -203,12 +207,12 @@ cos,sin=math.cos,math.sin
 # (which exposed light triangles in the earlier review). The skirt follows the
 # leg swing with weighted folds, while the waist remains anchored.
 def robe_surface():
-    vtx=[];faces=[];weights=[];N=80;R=25
+    vtx=[];faces=[];weights=[];N=96;R=36
     for j in range(R):
         t=j/(R-1);z=1.06-.74*t
         rx=.18+.15*t;ry=.155+.13*t
         for k in range(N):
-            a=math.tau*k/N;fold=1+(.018+.085*t)*sin(a*13+.45*sin(t*9))+.025*sin(a*5+t*4)
+            a=math.tau*k/N;fold=1+(.018+.105*t)*sin(a*13+.55*sin(t*9))+.035*sin(a*5+t*4)+.014*sin(a*7-t*16)
             x=rx*cos(a)*fold;y=-.005+ry*sin(a)*fold
             vtx.append((x,y,z+.012*t*sin(a*6+.4)))
             leg=.68*t**1.25;right=(1+math.tanh(x*8))/2
@@ -219,7 +223,19 @@ def robe_surface():
     for j in range(R-1):
         for k in range(N):
             a=j*N+k;b=j*N+(k+1)%N;faces.append((a,a+N,b+N,b))
-    return custom('Long_folded_robe',vtx,faces,linen,weights)
+    obj=custom('Long_folded_robe',vtx,faces,linen,weights)
+    obj.data.materials.append(woven_trim)
+    uv=obj.data.uv_layers.new(name='UVMap')
+    for poly in obj.data.polygons:
+        j,k=divmod(poly.index,N)
+        # 3.5-6 cm continuous woven/embroidered hem band with golden border lines.
+        edge=j>=R-4
+        poly.material_index=1 if edge else 0
+        a,b=(k/N*((16 if edge else 6))),(k+1)/N*((16 if edge else 6))
+        q=(j-(R-4))/3 if edge else j/(R-1)*4
+        d=(j+1-(R-4))/3 if edge else (j+1)/(R-1)*4
+        for li,val in zip(poly.loop_indices,[(a,q),(a,d),(b,d),(b,q)]):uv.data[li].uv=val
+    return obj
 lower=robe_surface()
 def tube_mesh(name,paths,rad,ma,bone,sides=8):
     vtx=[];polys=[]
@@ -243,7 +259,13 @@ for side,tag in [(1,'L'),(-1,'R')]:
     ellipsoid('Iris_'+tag,(center[0],center[1]-.0124,center[2]),(.0067,.0041,.0067),iris,'eye.'+tag)
     ellipsoid('Pupil_'+tag,(center[0],center[1]-.0154,center[2]),(.0032,.0015,.0032),pupil,'eye.'+tag)
 # A woven waist wrap over one robe, no overlapping torso panels.
-ring_mesh('Wide_fabric_sash',[(0,-.021,.989,.221,.199),(0,-.021,1.012,.222,.201),(0,-.021,1.052,.222,.201),(0,-.021,1.065,.220,.198)],ochre,'spine05',64,9)
+sash=ring_mesh('Wide_fabric_sash',[(0,-.021,.989,.221,.199),(0,-.021,1.012,.222,.201),(0,-.021,1.052,.222,.201),(0,-.021,1.065,.220,.198)],woven_belt,'spine05',64,9)
+uv=sash.data.uv_layers.new(name='UVMap')
+for poly in sash.data.polygons:
+    j,k=divmod(poly.index,64)
+    a,b=k/64*11,(k+1)/64*11
+    q,d=j/3,(j+1)/3
+    for li,val in zip(poly.loop_indices,[(a,q),(b,q),(b,d),(a,d)]):uv.data[li].uv=val
 ellipsoid('Forged_bronze_clasp',(0,-.223,1.026),(.027,.009,.016),bronze,'spine05')
 ellipsoid('Handmade_leather_pouch',(.193,-.045,.951),(.045,.036,.065),dark,'spine05')
 # Soft folded cuffs along the real forearm centerline. Sleeve ends are not a
@@ -259,7 +281,15 @@ for L in ['L','R']:
     for j in range(8):
         for k in range(N):
             a=j*N+k;b=j*N+(k+1)%N;cf.append((a,b,((j+1)%8)*N+(k+1)%N,((j+1)%8)*N+k))
-    custom('Folded_linen_cuff_'+L,cv,cf,linen,[[('lowerarm02.'+L,1)]]*len(cv))
+    cuff=custom('Folded_linen_cuff_'+L,cv,cf,linen,[[('lowerarm02.'+L,1)]]*len(cv))
+    cuff.data.materials.append(woven_trim)
+    uv=cuff.data.uv_layers.new(name='UVMap')
+    for poly in cuff.data.polygons:
+        j,k=divmod(poly.index,N)
+        poly.material_index=1 if j<3 else 0
+        a,b=k/N*3,(k+1)/N*3
+        q,d=(j/3,(j+1)/3) if j<3 else (j/8,(j+1)/8)
+        for li,val in zip(poly.loop_indices,[(a,q),(b,q),(b,d),(a,d)]):uv.data[li].uv=val
 
 # Fitted soft boots over the real ankle positions.
 for side,L in [(1,'L'),(-1,'R')]:
@@ -279,17 +309,29 @@ for layer in range(3):
         points.append((rad*cos(a),centery+rad*1.20*sin(a),1.693+layer*.016+.010*sin(a+layer*.7)))
     tube_mesh('Wrapped_linen_pleat',points,.006,linen_light,'head',10)
 # Natural hanging tail behind the head, individual cloth folds across width and a mild twist toward shoulders.
-tailv=[];tailf=[];tw=[];N=15;R=18
+tailv=[];tailf=[];tw=[];N=27;R=34
 for j in range(R):
-    t=j/(R-1);z=1.712-.215*t
+    t=j/(R-1);z=1.712-.405*t
     for k in range(N):
         u=k/(N-1)*2-1
-        tailv.append((.048+.018*t+u*(.036-.005*t),.046+.043*t+.005*cos(u*math.pi*3)+.01*t*sin(u*3),z+.011*t*u))
-        tw.append([('head',1-.75*t),('neck01',.35*t),('spine01',.4*t)])
+        width=.038+.048*sin(t*math.pi/2)
+        x=.035+.085*t+u*width
+        y=.050+.138*(t**.92)+.009*cos(u*math.pi*3.5+t*2)+.014*t*sin(u*4+t*3)
+        tailv.append((x,y,z+.037*t*u+.010*t*cos(u*math.pi*2)))
+        # Stable drape: attached at the wrap, resting along upper back below neck.
+        head_w=max(0,1-1.65*t)
+        neck_w=(1-head_w)*max(0,.75-1.05*t)
+        tw.append([('head',head_w),('neck01',neck_w),('spine01',1-head_w-neck_w)])
 for j in range(R-1):
     for k in range(N-1):
         a=j*N+k;tailf.append((a,a+1,a+N+1,a+N))
-tail=custom('Headwrap_tail',tailv,tailf,linen_light,tw)
+tail=custom('Headwrap_tail',tailv,tailf,headcloth_border,tw)
+uv=tail.data.uv_layers.new(name='UVMap')
+for poly in tail.data.polygons:
+    j,k=divmod(poly.index,N-1)
+    a,b=k/(N-1),(k+1)/(N-1)
+    q,d=j/(R-1),(j+1)/(R-1)
+    for li,val in zip(poly.loop_indices,[(a,q),(b,q),(b,d),(a,d)]):uv.data[li].uv=val
 # Beard is a carefully rasterized UV stubble mask on the actual lower jaw below,
 # not hair polygons over the nose, eyes, or mouth. The real UV material supplies brows.
 # Real photo-like CC0 skin atlas, not a flat skin color. Add subtle close-cropped
@@ -332,35 +374,110 @@ for poly in body.data.polygons:
         # The lower face only. Cheek line rises to sideburns near ear. Leave nose,
         # lips, eyes and upper cheeks clear. Texture resembles trimmed stubble.
         side=smooth(.027,.064,ax)
-        upper_bound=1.548+.063*side
-        jaw=smooth(1.515,1.535,z)*(1-smooth(upper_bound-.014,upper_bound+.010,z))*smooth(-.07,-.12,y)
+        upper_bound=1.557+.055*side
+        jaw=smooth(1.512,1.529,z)*(1-smooth(upper_bound-.011,upper_bound+.008,z))*smooth(-.066,-.112,y)
+        # Fine connected sideburn close to ear/temple, clear of cheeks and eyes.
+        sideburn=smooth(.057,.075,ax)*(1-smooth(.090,.102,ax))*smooth(1.596,1.612,z)*(1-smooth(1.683,1.696,z))*smooth(-.052,-.091,y)*.84
+        mouth_guard=(1-smooth(.025,.036,ax))*smooth(1.556,1.561,z)*(1-smooth(1.576,1.580,z))
+        jaw*=1-mouth_guard
         # Deliberately small moustache, above lip and below nose (actual anatomical positions).
-        moust=smooth(.010,.017,ax)*(1-smooth(.033,.046,ax))*smooth(1.566,1.572,z)*(1-smooth(1.58,1.591,z))*smooth(-.145,-.17,y)*.7
+        # Upper lip ends around z=1.575; a short moustache above it (not across the lips).
+        moust_t=np.clip(ax/.034,0,1)
+        moust_center=1.5835+.003*(1-moust_t)-.007*moust_t**2
+        moust_width=.0038+.0015*np.sin(moust_t*math.pi)
+        moust=(1-smooth(moust_width*.72,moust_width+.004,np.abs(z-moust_center)))*(1-smooth(.025,.038,ax))*smooth(-.135,-.158,y)*(.62+.34*smooth(0,.009,ax))
+        # Moustache transitions smoothly into beard near mouth corners while lips stay clear.
+        moust*=1-mouth_guard
         brow_z=1.662+.005*np.sin(np.clip((ax-.015)/.046,0,1)*math.pi)
         brow=(1-smooth(.001,.0035,abs(z-brow_z)))*smooth(.011,.018,ax)*(1-smooth(.055,.063,ax))*smooth(-.105,-.126,y)*.68
-        value=np.maximum(np.maximum(jaw,moust),brow)*inside
+        value=np.maximum(np.maximum(np.maximum(jaw,moust),brow),sideburn)*inside
         region=m[lo[1]:hi[1]+1,lo[0]:hi[0]+1];np.maximum(region,value,out=region)
 rng_np=np.random.default_rng(884)
-dots=np.clip(rng_np.normal(.62,.22,m.shape),.14,.93)
-strength=(m*dots*.75)[:,:,None]
+# Closely cropped dark follicles with irregular density; no projecting hair cards.
+dots=np.clip(rng_np.normal(.79,.19,m.shape),.24,.99)
+strength=(m*dots*.91)[:,:,None]
 skinarr=skinarr*np.array([.88,.79,.71])[None,None,:]
-skinarr=skinarr*(1-strength)+np.array([.035,.024,.019])[None,None,:]*strength
+skinarr=skinarr*(1-strength)+np.array([.018,.011,.008])[None,None,:]*strength
 skintex=save_pixels('Real_sun_warmed_skin',skinarr)
 # Vertex-color multiplier was exported twice in the old FBX and turned the skin clay-dark.
 for attr in list(body.data.color_attributes):body.data.color_attributes.remove(attr)
-attach_tex(skin,skintex);skin.node_tree.nodes.get('Principled BSDF').inputs['Roughness'].default_value=.62
+# Micro-surface shading from high-frequency atlas/stubble detail (not a painted
+# shadow layer); gentle amplitude preserves facial likeness on mobile.
+lum=skinarr.mean(axis=2)
+h=(lum-(np.roll(lum,1,axis=0)+np.roll(lum,-1,axis=0)+np.roll(lum,1,axis=1)+np.roll(lum,-1,axis=1))/4)*.32 + m*dots*.065
+gx=(np.roll(h,-1,axis=1)-np.roll(h,1,axis=1))*.5
+gy=(np.roll(h,-1,axis=0)-np.roll(h,1,axis=0))*.5
+nm=np.stack((-gx,-gy,np.ones_like(gx)),axis=2);nm/=np.linalg.norm(nm,axis=2,keepdims=True)
+skin_normal=save_pixels('Real_skin_micro_normal',nm*.5+.5);skin_normal.colorspace_settings.name='Non-Color'
+attach_tex(skin,skintex,skin_normal,.24);skin.node_tree.nodes.get('Principled BSDF').inputs['Roughness'].default_value=.62
 skin.node_tree.nodes.get('Principled BSDF').inputs['Specular IOR Level'].default_value=.28
 skin.node_tree.nodes.get('Principled BSDF').inputs['Subsurface Weight'].default_value=.06
 cloth_orig,cl=source_pixels(textures/'rough_linen_diff.jpg')
 linen_n=bpy.data.images.load(str(textures/'rough_linen_nor_gl.jpg'));linen_n.colorspace_settings.name='Non-Color';linen_n.pack()
 leather_n=bpy.data.images.load(str(textures/'brown_leather_nor_gl.jpg'));leather_n.colorspace_settings.name='Non-Color';leather_n.pack()
 gray=cl.mean(axis=2);grain=np.clip(gray/max(.001,float(np.median(gray))),.48,1.6)
-for ma,tint in [(linen,(.53,.43,.29)),(linen_light,(.75,.68,.53)),(ochre,(.22,.095,.047)),(thread,(.56,.36,.14))]:
-    im=save_pixels(ma.name,grain[:,:,None]*np.array(tint)[None,None,:]);attach_tex(ma,im,linen_n,.16)
+base_dyed=np.array([.13,.36,.34],dtype=np.float32)
+for ma,tint in [(linen,base_dyed),(linen_light,(.75,.68,.53)),(ochre,(.22,.095,.047)),(thread,(.56,.36,.14))]:
+    im=save_pixels(ma.name,grain[:,:,None]*np.array(tint)[None,None,:]);attach_tex(ma,im,linen_n,.19)
+# Geometric hand-embroidered repeating motif: actual linen grain with ochre
+# wool thread and small decorative chevrons/diamonds, no glowing gold metal.
+# Subtle micro relief is baked from the embroidering stitches' heights.
+def cloth_motif(x,y):
+    # normalized tile x,y, outer rows run neatly round cuff/hem.
+    xf=(x%1)*2-1;yf=y*2-1
+    d=np.abs(xf)+np.abs(yf)*1.1
+    outer=1-smooth(.025,.055,np.abs(d-.82))
+    inner=1-smooth(.018,.038,np.abs(d-.45))
+    border=(1-smooth(.014,.038,np.abs(y-.09)))+(1-smooth(.014,.038,np.abs(y-.91)))
+    cross=(1-smooth(.025,.050,np.abs(xf)))*(1-smooth(.13,.20,np.abs(yf)))
+    return np.clip(np.maximum.reduce([outer,inner*.78,border*.94,cross*.8]),0,1)
+def embroidered_normal(name,stitch):
+    dy=(np.roll(stitch,-1,axis=0)-np.roll(stitch,1,axis=0))*1.65
+    dx=(np.roll(stitch,-1,axis=1)-np.roll(stitch,1,axis=1))*1.65
+    nm=np.stack((-dx,-dy,np.ones_like(dx)),axis=2);nm/=np.linalg.norm(nm,axis=2,keepdims=True)
+    im=save_pixels(name,nm*.5+.5);im.colorspace_settings.name='Non-Color';return im
+N=512; yy,xx=np.mgrid[:N,:N];u=xx/(N-1);vv=yy/(N-1)
+fabricgrain=grain[(yy*2)%grain.shape[0],(xx*2)%grain.shape[1]]
+thread_grain=np.clip(.90+.10*np.sin(xx*math.pi*.85)+.10*np.cos(yy*math.pi*.72),.68,1.12)
+stitch=cloth_motif(u,vv)*thread_grain
+trim_bg=np.array([.064,.18,.17])[None,None,:]*fabricgrain[:,:,None]
+gold=np.array([.72,.48,.15])[None,None,:]*fabricgrain[:,:,None]
+trim_img=save_pixels('Geometric_woven_gold_border',trim_bg*(1-stitch[:,:,None])+gold*stitch[:,:,None])
+attach_tex(woven_trim,trim_img,embroidered_normal('Geometric_trim_thread_relief',stitch),.25)
+# The wider waist sash has a subdued ochre textile edge instead of a blank plastic belt.
+sash_st=cloth_motif(u,vv)*.83*thread_grain
+sash_bg=np.array([.25,.085,.040])[None,None,:]*fabricgrain[:,:,None]
+sash_gold=np.array([.64,.40,.14])[None,None,:]*fabricgrain[:,:,None]
+attach_tex(woven_belt,save_pixels('Embroidered_madder_waist_wrap',sash_bg*(1-sash_st[:,:,None])+sash_gold*sash_st[:,:,None]),embroidered_normal('Woven_sash_thread_relief',sash_st),.20)
+# Original pattern atlas for the front center placket and high neckline. The torso
+# UV uses normalized angular coordinates, front seam at u=.25; the real texture
+# is tiled across the atlas so base fabric remains continuous with sleeves.
+N=1024;yy,xx=np.mgrid[:N,:N];u=xx/(N-1);vv=yy/(N-1)
+g=grain[(yy*3)%grain.shape[0],(xx*4)%grain.shape[1]]
+shirt=g[:,:,None]*base_dyed[None,None,:]
+dx=(u-.25)/.026
+placket=(1-smooth(.86,1.0,abs(dx)))*smooth(.16,.20,vv)*(1-smooth(.88,.91,vv))
+shirt=shirt*(1-placket[:,:,None])+np.array([.056,.20,.18])[None,None,:]*g[:,:,None]*placket[:,:,None]
+# Vertical chain of interlocking lozenges and edge couch-stitches.
+mot=cloth_motif((vv-.16)*11.8, np.clip((dx+1)*.5,0,1))
+placket_st=np.clip(placket*mot,0,1)
+collar_mask=smooth(.85,.87,vv)*(1-smooth(.93,.945,vv))
+collar_st=collar_mask*cloth_motif(u*18,np.clip((vv-.85)/.095,0,1))*.72
+st=np.maximum(placket_st,collar_st)*np.clip(.86+.13*np.cos(xx*math.pi*.48)+.10*np.sin(yy*math.pi*.59),.62,1)
+shirt=shirt*(1-st[:,:,None])+np.array([.73,.49,.17])[None,None,:]*g[:,:,None]*st[:,:,None]
+attach_tex(embroidered_tunic,save_pixels('Embroidered_teal_tunic_atlas',shirt),embroidered_normal('Tunic_couched_thread_relief',st),.20)
+# Headcloth tail: undyed woven flax with narrow subtle edge threads and fold grain.
+yd,xd=np.mgrid[:1024,:512];tu=xd/511;tv=yd/1023
+tg=grain[(yd*2)%grain.shape[0],(xd*2)%grain.shape[1]]
+edge=np.minimum(tu,1-tu)
+head_st=np.clip((1-smooth(.002,.006,abs(edge-.035)))+(1-smooth(.002,.006,abs(edge-.07)))+(1-smooth(.003,.009,abs(tv-.94))),0,1)*.5
+hbase=tg[:,:,None]*np.array([.78,.71,.57])[None,None,:]
+hc=hbase*(1-head_st[:,:,None])+tg[:,:,None]*np.array([.53,.39,.19])[None,None,:]*head_st[:,:,None]
+attach_tex(headcloth_border,save_pixels('Ivory_woven_drape_edges',hc),linen_n,.17)
 # Leather colored warm brown, with real grain normal map rather than flat black plastic.
 attach_tex(dark,save_pixels('Warm_leather',np.array([.14,.073,.035])[None,None,:]*grain[:,:,None]),leather_n,.25)
 # True PBR opaque surfaces throughout: no alpha blend sorting across limbs/clothing.
-for ma in [skin,linen,linen_light,ochre,dark,thread,black,sclera,iris,pupil,bronze]:
+for ma in [skin,linen,embroidered_tunic,woven_trim,woven_belt,headcloth_border,linen_light,ochre,dark,thread,black,sclera,iris,pupil,bronze]:
     bs=ma.node_tree.nodes.get('Principled BSDF')
     for link in list(bs.inputs['Alpha'].links):ma.node_tree.links.remove(link)
     bs.inputs['Alpha'].default_value=1.0
@@ -374,10 +491,18 @@ for ma in [skin,linen,linen_light,ochre,dark,thread,black,sclera,iris,pupil,bron
         for link in list(bs.inputs['Normal'].links):ma.node_tree.links.remove(link)
 # Continuous woven texture scale on the tunic, not the old body-helper UV mapping
 # that stretched linen into broad muscle-like stripes.
+upper.data.materials.append(embroidered_tunic)
 for poly in upper.data.polygons:
-    for li in poly.loop_indices:
-        x,y,z=upper.data.vertices[upper.data.loops[li].vertex_index].co
-        upper.data.uv_layers.active.data[li].uv=((math.atan2(y+.025,x)/math.tau+.5)*4,z*5)
+    points=[upper.data.vertices[upper.data.loops[li].vertex_index].co for li in poly.loop_indices]
+    torso=max(abs(co.x) for co in points)<.238
+    poly.material_index=1 if torso else 0
+    us=[math.atan2(co.y+.025,co.x)/math.tau+.5 for co in points]
+    if max(us)-min(us)>.5:us=[x+1 if x<.5 else x for x in us]
+    for li,co,u0 in zip(poly.loop_indices,points,us):
+        if torso:
+            upper.data.uv_layers.active.data[li].uv=(u0,np.clip((co.z-.96)/.62,0,1))
+        else:
+            upper.data.uv_layers.active.data[li].uv=(u0*4,co.z*5)
 # Supply true UVs for generated curved garments / equipment where primitive
 # geometry lacks them. Cylindrical coordinates use existing 3D shape.
 for obj in models:
@@ -468,7 +593,7 @@ def pose(t,style):
         palm=(index-pinky).cross(forward).normalized()
         thumb=point('finger1-2.'+L)
         if (thumb-(index+pinky)*.5).dot(palm)<0:palm=-palm
-        curl=.64 if running else .22
+        curl=(.55+.095*(.5+.5*cos(arm_phase))) if running else (.19+.055*sin(arm_phase) if moving else .16+.022*sin(phase+side))
         for digit in range(2,6):
             for seg in range(1,4):
                 n=f'finger{digit}-{seg}.{L}'
