@@ -1,13 +1,12 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://scripts/world_builder.gd" id="1"]
 
-[sub_resource type="ProceduralSkyMaterial" id="SkyMat"]
-sky_top_color = Color(0.22, 0.45, 0.76, 1)
-sky_horizon_color = Color(0.73, 0.82, 0.90, 1)
-ground_bottom_color = Color(0.43, 0.37, 0.30, 1)
-ground_horizon_color = Color(0.81, 0.78, 0.71, 1)
-sun_angle_max = 7.0
+[ext_resource type="Texture2D" path="res://art/world/daylight.hdr" id="2"]
+
+[sub_resource type="PanoramaSkyMaterial" id="SkyMat"]
+panorama = ExtResource("2")
+energy_multiplier = 0.65
 
 [sub_resource type="Sky" id="Sky"]
 sky_material = SubResource("SkyMat")
@@ -17,12 +16,12 @@ background_mode = 2
 sky = SubResource("Sky")
 ambient_light_source = 2
 ambient_light_color = Color(0.83, 0.88, 0.94, 1)
-ambient_light_energy = 0.72
+ambient_light_energy = 0.43
 reflected_light_source = 2
 tonemap_mode = 3
 fog_enabled = true
-fog_light_color = Color(0.73, 0.78, 0.82, 1)
-fog_density = 0.0035
+fog_light_color = Color(0.73, 0.74, 0.73, 1)
+fog_density = 0.005
 fog_sky_affect = 0.0
 
 [node name="ValleyVillage" type="Node3D"]
@@ -31,13 +30,13 @@ script = ExtResource("1")
 [node name="WarmSun" type="DirectionalLight3D" parent="."]
 rotation_degrees = Vector3(-47, -38, 0)
 light_color = Color(1, 0.94, 0.84, 1)
-light_energy = 1.18
+light_energy = 0.97
 shadow_enabled = true
 directional_shadow_mode = 1
 directional_shadow_max_distance = 48.0
 directional_shadow_blend_splits = true
-shadow_normal_bias = 0.65
-shadow_blur = 1.15
+shadow_normal_bias = 0.40
+shadow_blur = 1.5
 
 [node name="ValleyAtmosphere" type="WorldEnvironment" parent="."]
 environment = SubResource("ValleyEnv")

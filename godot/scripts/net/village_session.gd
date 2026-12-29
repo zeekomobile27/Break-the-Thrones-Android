@@ -9,6 +9,7 @@ signal snapshot_received(players: Array, doors: Array, ack: int)
 signal interaction_result(code: String, ok: bool)
 signal failure(code: String)
 signal signed_out
+signal outfit_result(ok: bool, code: String)
 
 const SecureSession = preload("res://scripts/net/secure_session.gd")
 const SCENE_REVISION = "lotv-village-001-8ff575a7c86f"
@@ -30,6 +31,7 @@ var _busy: bool = false
 var _connect_busy: bool = false
 var _epoch: int = 0
 var _socket: WebSocketPeer
+var _retiring_socket: WebSocketPeer
 var _want_room: bool = false
 var _auth_sent: bool = false
 var _connection_deadline: int = 0
@@ -284,6 +286,61 @@ func enter_village(creation: Dictionary = {}) -> void:
 	_retry_at = 0
 	_retry_delay = 1000
 
+# Only Apply contacts the server. Require explicit complete-outfit receipt.
+func change_outfit(outfit: String) -> void:
+	if outfit not in ["outfit01","outfit02","outfit03"] or not verified or not is_joined or not _begin():
+		outfit_result.emit(false,"OUTFIT_UNAVAILABLE")
+		return
+	var original_epoch: int = _epoch
+	var prior := membership.duplicate(true)
+	if not await _token():
+		if original_epoch == _epoch:
+			_busy = false
+			outfit_result.emit(false,"OUTFIT_UNAVAILABLE")
+		return
+	var response: Dictionary = await _post(ADMISSION,JSON.stringify({"data":{"outfit":outfit}}),_headers("application/json",true))
+	if original_epoch != _epoch:
+		return
+	_busy = false
+	var result: Variant = response.get("data",{}).get("result",{})
+	if not response.get("ok",false):
+		outfit_result.emit(false,str(response.get("error","OUTFIT_UNAVAILABLE")))
+		return
+	if not result is Dictionary or not _valid_outfit_membership(result,prior,outfit):
+		# The old callable ignores the request. Never report a successful
+		# change without the new explicit confirmation.
+		outfit_result.emit(false,"OUTFIT_NOT_CONFIRMED")
+		return
+	membership = result
+	outfit_result.emit(true,"OUTFIT_SAVED")
+	# Reauthenticate replacement socket, letting existing Cloud Run read the
+	# newly saved membership. Keep the old socket alive until replaced; the
+	# room can preserve the authoritative position and open doors.
+	if _retiring_socket != null:
+		_retiring_socket.close()
+	_retiring_socket = _socket
+	_socket = null
+	is_joined = false
+	_auth_sent = false
+	_direction = Vector2.ZERO
+	_sprint = false
+	_retry_at = 0
+	_retry_delay = 1000
+	_want_room = true
+	status_changed.emit("CONNECTING")
+
+func _valid_outfit_membership(data: Dictionary, prior: Dictionary, outfit: String) -> bool:
+	if outfit not in ["outfit01","outfit02","outfit03"] or data.get("outfit") != outfit or not _valid_membership(data):
+		return false
+	for field in ["regionId","villageId","ownFamilyId","ownSeat","playerName","familyName","face","crest","language"]:
+		if data.get(field) != prior.get(field):
+			return false
+	var suffix := outfit.right(2)
+	if data.get("hair") != "hair"+suffix or data.get("clothing") != "robe"+suffix:
+		return false
+	var slot: Variant = data["occupants"][int(data["ownSeat"])]
+	return slot is Dictionary and slot.get("hair") == data["hair"] and slot.get("clothing") == data["clothing"]
+
 func _valid_membership(data: Dictionary) -> bool:
 	for name: String in ["regionId","villageId","ownFamilyId","playerName","familyName","face","hair","clothing","crest","language"]:
 		if not data.get(name) is String or str(data[name]).is_empty():
@@ -335,6 +392,11 @@ func _start_room() -> void:
 		status_changed.emit("CONNECTING")
 
 func _process(_delta: float) -> void:
+	# Drain only to finish closure of the transport being replaced.
+	if _retiring_socket != null:
+		_retiring_socket.poll()
+		if _retiring_socket.get_ready_state() == WebSocketPeer.STATE_CLOSED:
+			_retiring_socket = null
 	if not _want_room:
 		return
 	var now: int = Time.get_ticks_msec()
@@ -406,6 +468,9 @@ func _receive(packet: Dictionary) -> void:
 			if is_joined or packet.get("villageId") != membership.get("villageId") or int(packet.get("seat",-1)) != int(membership.get("ownSeat",-2)) or not position is Dictionary or not _valid_coordinates(position):
 				_room_lost("BAD_ROOM_PACKET")
 				return
+			if _retiring_socket != null:
+				_retiring_socket.close()
+				_retiring_socket = null
 			is_joined = true
 			_auth_retry = false
 			_retry_delay = 1000
@@ -473,6 +538,9 @@ func _room_lost(code: String) -> void:
 	status_changed.emit(code)
 
 func disconnect_room() -> void:
+	if _retiring_socket != null:
+		_retiring_socket.close()
+		_retiring_socket = null
 	_want_room = false
 	_force_refresh = false
 	_auth_retry = false

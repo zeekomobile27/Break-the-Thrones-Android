@@ -50,6 +50,7 @@ var _quality_mode := 1 # 0 = battery, 1 = balanced, 2 = high
 var _server_correction_distance := 0.0
 var _ground_y := 0.0
 var _joystick: Control
+var _outfit_reconnecting := false
 
 class JoystickView extends Control:
 	var active := false
@@ -90,6 +91,7 @@ func _ready() -> void:
 	session.snapshot_received.connect(on_snapshot)
 	session.interaction_result.connect(on_interaction_result)
 	session.signed_out.connect(on_signed_out)
+	session.outfit_result.connect(on_outfit_result)
 	add_child(session)
 	ui = UI.new()
 	add_child(ui)
@@ -261,6 +263,8 @@ func on_joined(data: Dictionary, position: Vector3) -> void:
 		avatar.add_child(avatar_visual)
 		player_label = _new_nameplate(avatar, str(membership.get("playerName","")))
 		player_label.hide()
+	else:
+		avatar_visual.apply_appearance(membership)
 	avatar.position = position + Vector3(0,0.16,0)
 	avatar.velocity = Vector3.ZERO
 	correction_pending = false
@@ -274,6 +278,9 @@ func on_joined(data: Dictionary, position: Vector3) -> void:
 	game_active = true
 	ui.set_status("")
 	ui.show_world()
+	if _outfit_reconnecting:
+		ui.notice(ui.t("تم حفظ الطقم","Outfit saved"))
+		_outfit_reconnecting = false
 	_joystick.show()
 	sound.play()
 	refresh_hud()
@@ -305,8 +312,12 @@ func on_snapshot(players: Array, next_doors: Array, _ack: int) -> void:
 			visual.position = target
 			visual.rotation.y = yaw
 			var label = _new_nameplate(visual,str(p.get("playerName","")))
-			peers[seat] = {"visual":visual,"target":target,"yaw":yaw,"label":label}
+			peers[seat] = {"visual":visual,"target":target,"yaw":yaw,"label":label,"appearance":p.get("appearance",{}).duplicate(true)}
 		else:
+			var next_appearance: Dictionary = p.get("appearance",{})
+			if peers[seat].get("appearance",{}) != next_appearance:
+				peers[seat].visual.apply_appearance(next_appearance)
+				peers[seat].appearance = next_appearance.duplicate(true)
 			peers[seat].target = target
 			peers[seat].yaw = yaw
 	for seat in peers.keys():
@@ -348,11 +359,11 @@ func _physics_process(delta: float) -> void:
 	_update_peers(delta)
 	if not game_active or not session.is_joined or not is_instance_valid(avatar):
 		return
-	var input_vector := movement
+	var input_vector := movement if ui.state == "world" else Vector2.ZERO
 	var keyboard := Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_W))-float(Input.is_physical_key_pressed(KEY_S)))
-	if keyboard.length_squared() > 0:
+	if ui.state == "world" and keyboard.length_squared() > 0:
 		input_vector = keyboard.limit_length(1.0)
-	var sprint = ui.sprinting() or Input.is_physical_key_pressed(KEY_SHIFT)
+	var sprint = ui.state == "world" and (ui.sprinting() or Input.is_physical_key_pressed(KEY_SHIFT))
 	var direction = camera_relative_direction(input_vector,camera.global_transform.basis)
 	var speed = 3.4 if sprint else 1.65
 	var desired = direction*speed
@@ -435,7 +446,7 @@ func _update_camera(delta: float) -> void:
 	# In very tight corners only, avoid rendering the inside of the player's head.
 	if is_instance_valid(avatar_visual):
 		avatar_visual.visible = actual_camera_distance > 0.62
-	camera.look_at(camera_pivot + Vector3(0.0,0.26,0))
+	camera.look_at(camera_pivot + Vector3(0.0,-0.12,0))
 
 func _input(event: InputEvent) -> void:
 	if not game_active or ui.state != "world":
@@ -504,6 +515,68 @@ func on_center() -> void:
 		camera_pitch = CAMERA_DEFAULT_PITCH
 		camera_distance = CAMERA_DEFAULT_DISTANCE
 
+static func outfit_index(data: Dictionary) -> int:
+	for index in range(3):
+		var suffix := "%02d" % (index+1)
+		if data.get("hair") == "hair"+suffix and data.get("clothing") == "robe"+suffix:
+			return index
+	return -1
+
+func _outfit_appearance(index: int) -> Dictionary:
+	var suffix := "%02d" % (clampi(index,0,2)+1)
+	return {"face":str(membership.get("face","face01")), "hair":"hair"+suffix,"clothing":"robe"+suffix}
+
+func make_outfit_preview(index: int) -> ValleyAvatarVisual:
+	return _new_visual(_outfit_appearance(index))
+
+func update_outfit_preview(visual: ValleyAvatarVisual, index: int) -> void:
+	if is_instance_valid(visual):
+		visual.apply_appearance(_outfit_appearance(index))
+
+func on_open_wardrobe() -> void:
+	if not game_active or not session.is_joined or ui.state != "world":
+		ui.notice(ui.t("اتصل بالقرية أولاً","Join the valley first"))
+		return
+	movement = Vector2.ZERO
+	move_touch = -1
+	look_touch = -1
+	zoom_touch = -1
+	touch_positions.clear()
+	previous_pinch = 0.0
+	mouse_look = false
+	session.send_input(Vector2.ZERO,false)
+	_joystick.hide()
+	ui.set_status("")
+	ui.show_wardrobe(outfit_index(membership))
+
+func on_close_wardrobe() -> void:
+	if ui.state != "wardrobe" or ui._wardrobe_busy:
+		return
+	ui.set_status("")
+	ui.show_world()
+	if game_active and session.is_joined:
+		_joystick.show()
+
+func on_apply_outfit(index: int) -> void:
+	if ui.state != "wardrobe" or ui._wardrobe_busy or not game_active or not session.is_joined or index not in range(3):
+		return
+	if index == outfit_index(membership):
+		on_close_wardrobe()
+		return
+	ui.wardrobe_saving(true)
+	session.change_outfit("outfit%02d" % (index+1))
+
+func on_outfit_result(ok: bool, code: String) -> void:
+	if ok:
+		_outfit_reconnecting = true
+		membership = session.membership.duplicate(true)
+		return
+	if ui.state == "wardrobe":
+		var message = ui.t("تعذر تأكيد حفظ الطقم. حاول مجدداً.","Could not confirm outfit saving. Try again.")
+		if code == "OUTFIT_NOT_CONFIRMED":
+			message = ui.t("السيرفر لا يدعم حفظ الأطقم بعد. لم يُؤكد التغيير.","The server did not confirm wardrobe support.")
+		ui.wardrobe_saving(false,message)
+
 func on_quality() -> void:
 	_quality_mode = (_quality_mode + 1) % 3
 	match _quality_mode:
@@ -530,6 +603,7 @@ func on_logout() -> void:
 	session.sign_out()
 
 func on_signed_out() -> void:
+	_outfit_reconnecting = false
 	game_active = false
 	membership.clear()
 	movement = Vector2.ZERO

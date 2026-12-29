@@ -3,7 +3,7 @@ import {getAuth} from 'firebase-admin/auth';
 import {getFirestore,FieldValue} from 'firebase-admin/firestore';
 import {onCall,HttpsError} from 'firebase-functions/v2/https';
 import {defineString} from 'firebase-functions/params';
-import {enterVillage,DomainError} from './allocation.mjs';
+import {enterVillage,changeOutfit,DomainError} from './allocation.mjs';
 import {firestoreStore,verifiedAccountUid} from './firestore-adapter.mjs';
 
 const projectId='break-the-thrones';
@@ -18,7 +18,12 @@ const serviceAccount=defineString('LOTV_FUNCTION_SA');
 export const lotvEnterVillage=onCall({region,serviceAccount,minInstances:0,maxInstances:1,concurrency:20,memory:"256MiB",timeoutSeconds:20},async request=>{
   try{
     const uid=await verifiedAccountUid(auth,request.auth);
-    return await enterVillage(store,uid,request.data?.creation);
+    const data=request.data;
+    if(data&&typeof data==='object'&&Object.hasOwn(data,'outfit')){
+      if(Object.keys(data).some(k=>k!=='outfit')) throw new DomainError('invalid-argument','OUTFIT_INVALID');
+      return await changeOutfit(store,uid,data.outfit);
+    }
+    return await enterVillage(store,uid,data?.creation);
   }catch(e){
     if((e instanceof DomainError||known.has(e?.code))&&known.has(e.code))
       throw new HttpsError(e.code,e.message);

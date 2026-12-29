@@ -6,6 +6,8 @@ See art/WORLD-REALISM-LICENSES.md. Requires Python standard library and curl.
 import argparse, json, math, struct, zipfile, os
 from pathlib import Path
 from world_realism import MATERIALS, fetch_maps, terrain_mesh, palm_mesh, masonry_details, photo_uv, weather_color
+from world_sources import fetch_world_sources
+from world_architecture import wood_uv, historical_ceiling, historical_wall_details
 from world_props import PROP_MATERIALS, stall_architecture, market_props, house_life, door_fittings, well_rope
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -29,6 +31,7 @@ def convert(z, manifest, module, output, photos):
     def original(path):return tex(path,z.read(path),"image/png")
     def photographic(asset,kind):return tex(asset+"_"+kind,photos[asset,kind],"image/jpeg")
     mats={m["name"]:m for m in manifest['materials']};mats.update({n:{"albedo":None,"normal":None,**m} for n,m in PROP_MATERIALS.items()});matids={}
+    mats.update({n:{"albedo":None,"normal":None,"metallic":0.0,"roughness":1.0,"color":[1,1,1,1]} for n in ("LOTV_Ceiling_Reed","LOTV_Foundation_Stone")})
     def material(name):
         if name in matids:return matids[name]
         m=mats[name]; p={"metallicFactor":m["metallic"],"roughnessFactor":m["roughness"]}
@@ -52,7 +55,7 @@ def convert(z, manifest, module, output, photos):
             mat['doubleSided']=True
         elif name=='LOTV_Date_Palm':
             # Modeled pinnae carry subtle per-vertex variations; no opaque broad leaf textures.
-            p['baseColorFactor']=[0.48,0.58,0.38,1]
+            p['baseColorFactor']=[0.40,0.50,0.27,1]
             p['roughnessFactor']=0.86
             mat['doubleSided']=True
         else:
@@ -95,14 +98,23 @@ def convert(z, manifest, module, output, photos):
             indices=tuple(i for j in range(0,len(indices),3) if min(rows[k][1] for k in indices[j:j+3])<1.0 or max(rows[k][1] for k in indices[j:j+3])>1.09 for i in indices[j:j+3])
         if module=='Stall' and name=='LOTV_Unbleached_Linen':
             indices=tuple(i for j in range(0,len(indices),3) if min(rows[k][1] for k in indices[j:j+3])>1.7 for i in indices[j:j+3])
-        primitive(name,rows,indices,project=True)
+        if module=='House' and name=='LOTV_Aged_Acacia':
+            indices=tuple(i for j in range(0,len(indices),3) if not all(2.78<=rows[k][1]<=2.97 for k in indices[j:j+3]) for i in indices[j:j+3])
+        if module=='House' and name.startswith('LOTv_Adobe'):
+            ceilings=tuple(i for j in range(0,len(indices),3) if all(abs(rows[k][1]-2.93)<.012 and rows[k][4]<-.95 for k in indices[j:j+3]) for i in indices[j:j+3])
+            if ceilings:
+                primitive('LOTV_Ceiling_Reed',rows,ceilings,project=True)
+                indices=tuple(i for j in range(0,len(indices),3) if not all(abs(rows[k][1]-2.93)<.012 and rows[k][4]<-.95 for k in indices[j:j+3]) for i in indices[j:j+3])
+        if name in ('LOTV_Aged_Acacia','LOTV_Aged_Acacia_Light'):
+            rows=wood_uv(rows,indices)
+        if indices:primitive(name,rows,indices,project=True)
     custom=[]
     if module=='Landscape':custom=terrain_mesh()
     elif module=='PalmA':custom=palm_mesh(189)
     elif module=='PalmB':custom=palm_mesh(401)
     elif module=='PalmALod':custom=palm_mesh(189,distant=True)
     elif module=='PalmBLod':custom=palm_mesh(401,distant=True)
-    elif module=='House':custom=masonry_details()+house_life()
+    elif module=='House':custom=masonry_details()+house_life()+historical_ceiling()+historical_wall_details()
     elif module=='Stall':custom=stall_architecture()
     elif module.startswith('Market'):custom=market_props(module.removeprefix('Market'))
     elif module=='Door':custom=door_fittings()
@@ -116,6 +128,7 @@ def main():
     if not a.source.exists():a.source=ROOT/'unity/Assets/Art/SourcePacks'
     a.output.mkdir(parents=True,exist_ok=True)
     photos=fetch_maps(a.map_cache)
+    fetch_world_sources(a.map_cache,a.output)
     with zipfile.ZipFile(a.source/'VillageGeometry.lotvpack') as z:
         m=json.loads(z.read('manifest.json'))
         layout=json.loads((a.source/'VillageLayout.json').read_text());assert layout['sceneRevision']==m['sceneRevision']

@@ -57,5 +57,14 @@ func _run() -> void:
 	assert(not scene.session.is_joined)
 	await create_timer(0.4).timeout
 	await _capture(output.path_join("05-portrait-hud.png"))
+	# Render the production wardrobe without submitting any authenticated change.
+	scene.ui.show_wardrobe(0,0)
+	assert(not scene.session.is_joined)
+	await _capture(output.path_join("08-wardrobe.png"))
+	scene.ui._select_outfit(1)
+	await _capture(output.path_join("09-wardrobe-caravan.png"))
+	scene.ui._select_outfit(2)
+	await _capture(output.path_join("10-wardrobe-artisan.png"))
+	assert(not scene.session.is_joined)
 	print("PASS rendered portrait visual-review images; no live account or phone performance claim.")
 	quit()

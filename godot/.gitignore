@@ -20,3 +20,6 @@ art/character/*.import
 art/world/*.jpg
 art/character/*.jpg
 *.import
+
+# Generated pinned photographic atmosphere; no raw assets in Git.
+art/world/*.hdr

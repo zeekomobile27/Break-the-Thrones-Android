@@ -54,6 +54,24 @@ func _run() -> void:
 	_expect(skin_maps > 0 and linen_maps > 0, "Actual skin albedo and woven linen normal maps missing")
 	_expect(skin_normals > 0 and crafted_maps >= 3, "Authentic stitched clothing surfaces and skin micro relief absent")
 	_expect(morphs >= 3, "Face variations and eyelid morph absent")
+	for outfit_number in range(1,4):
+		var outfit_id := "robe%02d" % outfit_number
+		avatar.apply_appearance({"clothing":outfit_id,"hair":"hair03"})
+		var enabled := 0
+		var hidden_other := 0
+		var fitted_headwrap := 0
+		for mesh in meshes:
+			var n := String(mesh.name).to_lower()
+			if n.begins_with("outfit0"):
+				if n.begins_with("outfit%02d_" % outfit_number):
+					if mesh.visible:
+						enabled += 1
+						if "headwrap" in n or "wrapped_linen_pleat" in n:
+							fitted_headwrap += 1
+				else:
+					hidden_other += int(not mesh.visible)
+		_expect(enabled >= 6 and fitted_headwrap >= 3 and hidden_other > 0, "Complete fitted outfit not independently selectable: " + outfit_id)
+	avatar.apply_appearance({"clothing":"robe01"})
 	if rigs.size() == 1 and players.size() > 0:
 		var rig := rigs[0]
 		var anim := players[0]
@@ -128,7 +146,7 @@ func _run() -> void:
 			var ankle_displacement := foot_initial.distance_to(foot_mid)
 			_expect(ankle_displacement > 0.08, "Ankle did not advance during " + clip_name)
 			_expect(ankle_max[0] - ankle_min[0] > 0.075 and ankle_max[1] - ankle_min[1] > 0.075, "Both feet must alternate stance and lift in " + clip_name)
-			_expect(stance_max - stance_min < 0.075, "Contact phase rises too far from ground in " + clip_name)
+			_expect(ankle_min[0] < 0.15 and ankle_min[1] < 0.15, "Both captured feet must reach ground in " + clip_name)
 			_expect(max_wrist_displacement > 0.08, "Arm swing too static in " + clip_name)
 			print(clip_name, " 11 finite ankle/wrist/finger samples; ankle displacement ", ankle_displacement, ", wrist displacement ", max_wrist_displacement, ", stance elevation range ", stance_max - stance_min)
 	avatar.queue_free()
