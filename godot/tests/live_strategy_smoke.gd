@@ -38,6 +38,21 @@ func _run() -> void:
 	scene._strategy_ready(data)
 	assert(scene.lots[44].tier==5 and scene.lots[44].expanded and scene.lots[44].farmTier==3)
 	assert(scene.lots[44].visual.get_child_count()>1)
+	# Palace is a shared building, not an authenticated player's parcel.
+	var palace:Dictionary={}
+	for landmark in scene.landmarks:
+		if landmark.kind=="palace":
+			palace=landmark
+			break
+	assert(not palace.is_empty())
+	scene._select_landmark(palace)
+	assert(scene.selected==-1 and not scene.selected_landmark.is_empty())
+	assert(not scene.upgrade_button.visible and not scene.expand_button.visible and not scene.farm_button.visible)
+	scene._request_action("upgrade")
+	assert(scene.pending_action.is_empty() and scene.lots[44].tier==5)
+	scene._select(44)
+	assert(scene.upgrade_button.visible and scene.expand_button.visible and scene.farm_button.visible)
+	print("PASS palace selection is informational; player plot actions remain isolated")
 	scene._signed_out()
 	assert(not scene.world_ready and scene.lots[44].tier==0 and scene.account_layer.visible)
 	print("PASS production strategy login gate, server-only land changes, five home models, expansion/farm presentation and logout")

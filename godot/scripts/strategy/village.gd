@@ -3,7 +3,7 @@ extends Node3D
 ## of the existing 4-member Firebase room. No writes, purchases, or fake players.
 const STRATEGY_TERRAIN = preload("res://art/world/referenceterrain.glb")
 const HOME_LEVELS = [preload("res://art/world/referencehome1.glb"),preload("res://art/world/referencehome2.glb"),preload("res://art/world/referencehome3.glb"),preload("res://art/world/referencehome4.glb"),preload("res://art/world/referencehome5.glb")]
-const COUNCIL = preload("res://art/world/referencecouncil.glb")
+const ROYAL_PALACE = preload("res://art/world/referencepalace.glb")
 const REFERENCE_TREE = preload("res://art/world/reference_tree.glb")
 const REFERENCE_SHRUB = preload("res://art/world/reference_shrub.glb")
 const REFERENCE_STALL = preload("res://art/world/referencestall.glb")
@@ -21,6 +21,10 @@ const RESIDENT = preload("res://scripts/avatar_visual.gd")
 const LOT_COUNT := 100
 const PITCH_MIN := 0.08
 const PITCH_MAX := 1.565
+const ZOOM_MIN := 3.0
+const ZOOM_MAX := 310.0
+const EYE_HEIGHT_MIN := 1.15
+signal landmark_selected(kind: String, index: int, center: Vector3)
 @export var visual_review_mode: bool = true
 var upgrade_button: Button
 var camera: Camera3D
@@ -34,6 +38,10 @@ var distance := 43.0
 var desired_distance := distance
 var lots: Array[Dictionary] = []
 var npc_homes: Array[Node3D] = []
+var landmarks: Array[Dictionary] = []
+var selected_landmark: Dictionary = {}
+var home_bounds_by_tier: Dictionary = {}
+var landmark_focus_button: Button
 var residents: Array[Dictionary] = []
 var birds: Array[Node3D] = []
 var clock := 0.0
@@ -51,13 +59,14 @@ var gesture_angle := 0.0
 var gesture_center := Vector2.ZERO
 var gesture_active := false
 var mouse_orbit := false
-var orbit_touch:=true
+var orbit_touch:=false
 var camera_mode_button:Button
 var mouse_down := false
 var floor_material: StandardMaterial3D
 var grass_material: StandardMaterial3D
 var wall_material: StandardMaterial3D
 var selection: MeshInstance3D
+var royal_palace: Node3D
 var root_geometry: Node3D
 
 func _ready() -> void:
@@ -67,12 +76,16 @@ func _ready() -> void:
 	_setup_environment()
 	_setup_materials()
 	_build_village()
+	for i in npc_homes.size():
+		_register_landmark("resident",i,npc_homes[i],home_bounds_by_tier.get(1,AABB(Vector3(-4.2,0,-4.7),Vector3(8.4,4.4,9.4))))
 	_setup_life()
+	for i in residents.size():
+		_register_landmark("person",i,residents[i].node,AABB(Vector3(-.42,0,-.42),Vector3(.84,1.90,.84)))
 	_filter_materials(root_geometry)
 	camera = Camera3D.new()
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.fov = 53
-	camera.near = 0.25
+	camera.near = 0.10
 	camera.far = 670
 	add_child(camera)
 	camera.make_current()
@@ -300,7 +313,7 @@ func _build_village() -> void:
 	var plot_id := 0
 	for row in 10:
 		for col in 10:
-			var x := (float(col) - 4.5) * 15.0 + (-8.0 if col < 5 else 8.0)
+			var x := (float(col) - 4.5) * 13.5 + (-14.75 if col < 5 else 14.75)
 			var z := (float(row) - 4.5) * 14.0
 			var p := Vector3(x,0,z)
 			var holder := Node3D.new()
@@ -322,7 +335,7 @@ func _build_village() -> void:
 	for edge in [-1,1]:
 		for x in [-57.0,-28.0,28.0,57.0]:
 			positions.append(Vector3(x,0,edge*79.0))
-	positions.append_array([Vector3(-5.1,0,-65),Vector3(5.1,0,-52),Vector3(-5.1,0,36),Vector3(5.1,0,57)])
+	positions.append_array([Vector3(-5.1,0,-65),Vector3(5.1,0,-52),Vector3(-5.1,0,57),Vector3(5.1,0,70)])
 	for i in positions.size():
 		var at := positions[i]
 		var heading := -PI/2 if at.x<0 else PI/2
@@ -331,6 +344,8 @@ func _build_village() -> void:
 		var home := _module(HOME_LEVELS[0],root_geometry,at,Vector3.ONE*(0.87+float(i%3)*0.045),heading)
 		home.name="SystemResidentHome_%02d"%(i+1)
 		npc_homes.append(home)
+		if not home_bounds_by_tier.has(1):
+			home_bounds_by_tier[1]=_model_local_bounds(home)
 		_garden_patch(home,Vector3(2.8,0,-2.5),Vector2(1.08,1.18),i)
 		_module(CLAY_POT,home,Vector3(-2.7,0,-1.7),Vector3.ONE*.9)
 		if i%2==0:
@@ -341,26 +356,39 @@ func _build_village() -> void:
 			_module(REFERENCE_SHRUB,home,Vector3(0.4,0,-3.0),Vector3.ONE*.55,0.2)
 	# The shade trees are genuine branch/leaves geometry with one shared resource.
 	for i in 8:
-		var z := -29.0+float(i)*8.45
-		var x := -6.7 if i%2==0 else 6.7
+		var z := 22.0+float(i/2)*7.6
+		var x := -11.2 if i%2==0 else 11.2
 		_module(REFERENCE_TREE,root_geometry,Vector3(x,0,z),Vector3.ONE*(.88+float(i%3)*.10),float(i)*.62)
 	for i in 9:
 		var x := -86.0+i*21.5
 		_module(PALM_LOD,root_geometry,Vector3(x,0,91.2),Vector3.ONE*(.88+float(i%4)*.07),float(i))
 	for i in 6:
-		var z := -25.0 + float(i)*8.4
-		var x := -3.3 if i%2==0 else 3.3
+		var z := 23.0 + float(i/2)*9.0
+		var x := -5.1 if i%2==0 else 5.1
 		var stall := _module(REFERENCE_STALL,root_geometry,Vector3(x,0,z),Vector3.ONE*(0.94+0.035*(i%3)),PI*float(i%2)+0.07*sin(i))
+		_register_landmark("market",i,stall,AABB(Vector3(-2.5,0,-2.0),Vector3(5.0,3.5,4.0)))
 		_module([DATES,GRAINS,POTTERY,CLOTH][i%4],stall,Vector3.ZERO)
 		_module(CLAY_POT,stall,Vector3(1.8,0,0.7),Vector3.ONE*(1.2+0.12*(i%2)))
 		if i%2==1:
 			_module(CERAMIC_POT,stall,Vector3(1.42,0,0.15),Vector3.ONE*.92)
-	_module(WELL,root_geometry,Vector3(0,0,2),Vector3.ONE*1.12)
+	_module(WELL,root_geometry,Vector3(0,0,31),Vector3.ONE*1.12)
 	for i in 6:
-		_module(PALM,root_geometry,Vector3(-5.1 if i%2==0 else 5.1,0,17+float(i/2)*6),Vector3.ONE*0.96,float(i)*1.13)
+		_module(PALM,root_geometry,Vector3(-11.3 if i%2==0 else 11.3,0,-53+float(i/2)*12),Vector3.ONE*0.96,float(i)*1.13)
 	_build_green_margins()
-	# Distinct multi-storey council residence with shaded open court and joined rooms.
-	_module(COUNCIL, root_geometry, Vector3(0,0,-37), Vector3.ONE, PI)
+	# Royal seat at the exact centre of the village. It occupies public
+	# ground only: all 100 reserved player parcel IDs and NPC homes survive.
+	royal_palace = _module(ROYAL_PALACE, root_geometry, Vector3.ZERO)
+	royal_palace.name = "RoyalVillagePalace"
+	_register_landmark("palace",0,royal_palace,AABB(Vector3(-13,-.06,-15),Vector3(26,18.12,30)),[
+		AABB(Vector3(-5.8,.55,-10.55),Vector3(11.6,8.1,10.0)),
+		AABB(Vector3(-4.4,8.55,-10.0),Vector3(8.8,9.43,8.8)),
+		AABB(Vector3(-8.95,.5,-11.18),Vector3(3.33,5.0,11.32)),
+		AABB(Vector3(5.62,.5,-11.18),Vector3(3.33,5.0,11.32)),
+		AABB(Vector3(-8.58,5.5,-7.75),Vector3(2.6,3.4,2.6)),
+		AABB(Vector3(5.98,5.5,-7.75),Vector3(2.6,3.4,2.6))])
+	for side in [-1,1]:
+		for z in [5.3,10.5]:
+			_module(REFERENCE_SHRUB,royal_palace,Vector3(side*8.7,.79,z),Vector3.ONE*.67,float(side)+z)
 	var mesh := BoxMesh.new()
 	mesh.size = Vector3(12.4,0.035,11.0)
 	var m := StandardMaterial3D.new()
@@ -445,6 +473,7 @@ func _build_plot(index: int) -> void:
 	var parent := Node3D.new()
 	lot.holder.add_child(parent)
 	lot.visual = parent
+	lot["residence"]=null
 	lots[index] = lot
 	var t := int(lot.tier)
 	if t == 0:
@@ -458,6 +487,10 @@ func _build_plot(index: int) -> void:
 	# not stacked copies of old boxes. Front gates face the public street.
 	var heading := -PI/2 if float(lot.position.x)<0 else PI/2
 	var residence := _module(HOME_LEVELS[t-1],parent,Vector3.ZERO,Vector3.ONE,heading)
+	if not home_bounds_by_tier.has(t):
+		home_bounds_by_tier[t]=_model_local_bounds(residence)
+	lot["residence"]=residence
+	lots[index]=lot
 	_module(CLAY_POT,residence,Vector3(-3.1,0,-1.0),Vector3.ONE*1.12)
 	_garden_patch(residence,Vector3(-3.35,0,-2.6),Vector2(1.05,1.22),index)
 	_module(REFERENCE_TREE,residence,Vector3(-3.4,0,-2.45),Vector3.ONE*.83,0.47)
@@ -535,7 +568,7 @@ func _filter_materials(node: Node) -> void:
 
 func _setup_life() -> void:
 	# Visible residents are local ambient inhabitants, not online player avatars.
-	var routes := [[Vector3(-1.3,0,11),Vector3(-1.3,0,-15)], [Vector3(1.2,0,-13),Vector3(1.2,0,16)], [Vector3(-5.8,0,4),Vector3(-5.8,0,11)], [Vector3(5.7,0,-7)], [Vector3(-5.7,0,-23)], [Vector3(-2.5,0,-17)], [Vector3(2.6,0,0)]]
+	var routes := [[Vector3(-1.8,0,21),Vector3(-1.8,0,43)], [Vector3(2.05,0,41),Vector3(2.05,0,20)], [Vector3(-8.0,0,24),Vector3(-8.0,0,39)], [Vector3(7.8,0,26)], [Vector3(-7.5,0,29)], [Vector3(-2.6,0,37)], [Vector3(2.9,0,34)]]
 	for i in routes.size():
 		var person := RESIDENT.new()
 		person.model_path="res://art/character/reference_resident.glb"
@@ -586,14 +619,78 @@ func _sync_camera(blend: float) -> void:
 	distance = lerpf(distance, desired_distance, blend)
 	camera_yaw = lerp_angle(camera_yaw, yaw, blend)
 	camera_pitch = lerpf(camera_pitch,clampf(pitch,PITCH_MIN,PITCH_MAX),blend)
-	var dir := Vector3(sin(camera_yaw)*cos(camera_pitch),sin(camera_pitch),cos(camera_yaw)*cos(camera_pitch))
-	var target:=focus+Vector3(0,0.65,0)
-	# Avoid dipping below a comfortable street-height when very close. The
-	# camera maintains a stable target during a full 360-degree orbit.
-	var camera_position:=target+dir*distance
-	camera_position.y=maxf(camera_position.y,1.9)
-	camera.position=camera_position
-	camera.look_at(target,Vector3.UP)
+	camera.transform=_camera_pose(focus,distance,camera_yaw,camera_pitch)
+
+func _camera_pose(at: Vector3, zoom: float, heading: float, elevation: float) -> Transform3D:
+	var dir:=Vector3(sin(heading)*cos(elevation),sin(elevation),cos(heading)*cos(elevation))
+	var target:=at+Vector3(0,0.65,0)
+	var camera_position:=target+dir*zoom
+	camera_position.y=maxf(camera_position.y,EYE_HEIGHT_MIN)
+	for landmark in landmarks:
+		if landmark.kind!="palace":
+			continue
+		var palace:Node3D=landmark.node
+		if not is_instance_valid(palace):
+			continue
+		var local_target:=palace.to_local(target)
+		var local:=palace.to_local(camera_position)
+		for box:AABB in landmark.get("collision_bounds",[]):
+			if not box.has_point(local):
+				continue
+			# Only solid palace masses have exclusion volumes: the open
+			# courtyard, entry portico, and market stay freely traversable.
+			var ray:=local-local_target
+			var hit:Variant=box.intersects_ray(local_target,ray.normalized())
+			if not box.has_point(local_target) and hit is Vector3 and ray.length()>.01:
+				local=hit-ray.normalized()*.45
+			else:
+				var distances:=[local.x-box.position.x,box.end.x-local.x,local.z-box.position.z,box.end.z-local.z,box.end.y-local.y]
+				var side:=distances.find(distances.min())
+				match side:
+					0:local.x=box.position.x-.45
+					1:local.x=box.end.x+.45
+					2:local.z=box.position.z-.45
+					3:local.z=box.end.z+.45
+					4:local.y=box.end.y+.45
+		camera_position=palace.to_global(local)
+	camera_position.y=maxf(camera_position.y,EYE_HEIGHT_MIN)
+	if camera_position.distance_squared_to(target)<.04:
+		camera_position=target+Vector3(0,EYE_HEIGHT_MIN,.6)
+	return Transform3D(Basis.looking_at(target-camera_position,Vector3.UP),camera_position)
+
+func _desired_pose() -> Transform3D:
+	return _camera_pose(desired_focus,desired_distance,yaw,pitch)
+
+func _ground_at(screen: Vector2,pose: Transform3D) -> Vector3:
+	# The real camera uses KEEP_WIDTH. Match its perspective so the terrain
+	# point underneath the fingers stays there during a pinch or map drag.
+	var rect:=get_viewport().get_visible_rect()
+	var width:=maxf(rect.size.x,1.0)
+	var xy:=(screen-rect.get_center())*(2.0*tan(deg_to_rad(camera.fov)*0.5)/width)
+	var direction:Vector3=(pose.basis*Vector3(xy.x,-xy.y,-1)).normalized()
+	if direction.y>-.06:
+		return Vector3.INF
+	var t:=(.65-pose.origin.y)/direction.y
+	if t<=0 or t>desired_distance*6.0+30.0:
+		return Vector3.INF
+	return pose.origin+direction*t
+
+func _clamp_focus() -> void:
+	desired_focus.x=clampf(desired_focus.x,-130,130)
+	desired_focus.y=0.0
+	desired_focus.z=clampf(desired_focus.z,-128,128)
+
+func _anchor_shift(anchor: Vector3,screen: Vector2) -> bool:
+	var after:=_ground_at(screen,_desired_pose())
+	if not anchor.is_finite() or not after.is_finite():
+		return false
+	var shift:=anchor-after
+	shift.y=0.0
+	if shift.length()>desired_distance*2.5+10.0:
+		return false
+	desired_focus+=shift
+	_clamp_focus()
+	return true
 
 func _process(delta: float) -> void:
 	clock += delta
@@ -621,19 +718,30 @@ func _process(delta: float) -> void:
 		b.get_node("WingLeft").rotation.z = sin(clock*7.4+i)*0.68
 		b.get_node("WingRight").rotation.z = -sin(clock*7.4+i)*0.68
 
-func _zoom(factor: float) -> void:
+func _zoom(factor: float, anchor_screen: Vector2=Vector2.INF) -> void:
 	if not is_finite(factor) or factor<=0:
 		return
-	desired_distance=clampf(desired_distance*factor,5.0,245.0)
+	var anchor:=Vector3.INF
+	if anchor_screen.is_finite():
+		anchor=_ground_at(anchor_screen,_desired_pose())
+	desired_distance=clampf(desired_distance*factor,ZOOM_MIN,ZOOM_MAX)
+	if anchor.is_finite():
+		_anchor_shift(anchor,anchor_screen)
 
-func _pan(relative: Vector2) -> void:
-	var horizontal:=Vector3(cos(camera_yaw),0,-sin(camera_yaw))
-	var forward:=Vector3(sin(camera_yaw),0,cos(camera_yaw))
+func _pan(relative: Vector2, screen: Vector2=Vector2.INF) -> void:
+	# Translate the focus, not just orbit around the original location.
+	# Ground projection is exact for normal views; near the horizon use a
+	# bounded camera-relative drag to avoid large jumps or lost controls.
+	if screen.is_finite():
+		var anchor:=_ground_at(screen-relative,_desired_pose())
+		if _anchor_shift(anchor,screen):
+			return
+	var horizontal:=Vector3(cos(yaw),0,-sin(yaw))
+	var forward:=Vector3(sin(yaw),0,cos(yaw))
 	var width:=maxf(get_viewport().get_visible_rect().size.x,1.0)
-	var units:=2.0*tan(deg_to_rad(camera.fov)*.5)*distance/width
-	desired_focus+=(-horizontal*relative.x+forward*relative.y/maxf(.48,sin(camera_pitch)))*units
-	desired_focus.x=clampf(desired_focus.x,-130,130)
-	desired_focus.z=clampf(desired_focus.z,-128,128)
+	var units:=2.0*tan(deg_to_rad(camera.fov)*.5)*desired_distance/width
+	desired_focus+=(-horizontal*relative.x+forward*relative.y/maxf(.48,sin(pitch)))*units
+	_clamp_focus()
 
 func _orbit(relative: Vector2) -> void:
 	var view:=get_viewport().get_visible_rect().size
@@ -674,39 +782,82 @@ func _update_gesture() -> void:
 	var rotation:=angle_difference(gesture_angle,axis.angle())
 	var ratio:=pinch/span
 	var shift:=center-gesture_center
-	_zoom(clampf(ratio,.76,1.32))
-	yaw=wrapf(yaw-rotation,-PI,PI)
-	# Parallel vertical two-finger drag changes elevation. Suppress unintended
-	# slope changes during an ordinary pinch/rotation.
-	if absf(log(ratio))<.055 and absf(rotation)<.10:
+	var parallel:=absf(log(ratio))<.055 and absf(rotation)<.10
+	var tilt:=parallel and absf(shift.y)>absf(shift.x)*1.35
+	if tilt:
+		# Parallel vertical two-finger drag changes elevation; one-finger drag
+		# remains unrestricted map movement at every camera angle.
 		pitch=clampf(pitch-shift.y/maxf(get_viewport().get_visible_rect().size.y,1.0)*2.9,PITCH_MIN,PITCH_MAX)
-		if absf(shift.x)>absf(shift.y)*1.35:
-			_pan(Vector2(shift.x,0))
+	else:
+		var anchor:=_ground_at(gesture_center,_desired_pose())
+		_zoom(clampf(ratio,.70,1.42))
+		yaw=wrapf(yaw-rotation,-PI,PI)
+		if not _anchor_shift(anchor,center):
+			_pan(shift)
 	pinch=span
 	gesture_angle=axis.angle()
 	gesture_center=center
+
+func _model_local_bounds(model: Node3D) -> AABB:
+	var bounds:=AABB()
+	var found:=false
+	var local_transform:=model.global_transform.affine_inverse()
+	for child in model.find_children("*","MeshInstance3D",true,false):
+		var mesh := child as MeshInstance3D
+		if mesh.mesh==null:
+			continue
+		var box:AABB=(local_transform*mesh.global_transform)*mesh.get_aabb()
+		bounds=bounds.merge(box) if found else box
+		found=true
+	return bounds if found else AABB(Vector3(-4,0,-4),Vector3(8,4,8))
+
+func _ray_box_distance(origin: Vector3,direction: Vector3,node: Node3D,box: AABB) -> float:
+	var local_transform:=node.global_transform.affine_inverse()
+	var local_origin:Vector3=local_transform*origin
+	if box.has_point(local_origin):
+		return INF
+	var hit:Variant=box.intersects_ray(local_origin,local_transform.basis*direction)
+	return origin.distance_to(node.global_transform*hit) if hit is Vector3 else INF
+
+func _register_landmark(kind: String,index: int,node: Node3D,local_bounds: AABB,collision_bounds:Array[AABB]=[]) -> void:
+	landmarks.append({"kind":kind,"index":index,"node":node,"bounds":local_bounds,"collision_bounds":collision_bounds})
 
 func _pick(screen: Vector2) -> void:
 	var origin:=camera.project_ray_origin(screen)
 	var direction:=camera.project_ray_normal(screen)
 	var nearest:=-1
+	var nearest_landmark:Dictionary={}
 	var best:=INF
 	# Cast against the occupied volume first; tapping a tall stone tower should
 	# select its own parcel instead of the ground projected behind the house.
 	for i in lots.size():
 		var lot:Dictionary=lots[i]
-		var center:Vector3=lot.position
 		var tier:=int(lot.tier)
-		if tier<=0:
+		var residence:Node3D=lot.get("residence")
+		if tier<=0 or not is_instance_valid(residence) or not home_bounds_by_tier.has(tier):
 			continue
-		var height:float=[4.0,4.5,6.9,7.4,7.7][tier-1]
-		var box:=AABB(center+Vector3(-4.45,0,-5.15),Vector3(8.9,height,10.3))
-		var hit:Variant=box.intersects_ray(origin,direction)
-		if hit is Vector3:
-			var d:float=origin.distance_to(hit)
-			if d<best:
-				best=d
-				nearest=i
+		var box:AABB=home_bounds_by_tier[tier]
+		var d:=_ray_box_distance(origin,direction,residence,box)
+		if d<best:
+			best=d
+			nearest=i
+	for landmark in landmarks:
+		var node:Node3D=landmark.node
+		if not is_instance_valid(node) or not node.is_visible_in_tree():
+			continue
+		# Transform the ray into landmark-local space rather than inflating
+		# rotated narrow buildings into a misleading world bounding box.
+		var box:AABB=landmark.bounds
+		var d:=_ray_box_distance(origin,direction,node,box)
+		if landmark.kind=="palace" and box.has_point(node.to_local(origin)):
+			# An observer in the open courtyard must not select the entire
+			# palace on every tap. Pick its visible core/wing volumes instead.
+			for mass:AABB in landmark.get("collision_bounds",[]):
+				d=minf(d,_ray_box_distance(origin,direction,node,mass))
+		if d<best:
+			best=d
+			nearest=-1
+			nearest_landmark=landmark
 	if absf(direction.y)>.0001:
 		var t:=(.05-origin.y)/direction.y
 		if t>=0 and t<best:
@@ -715,11 +866,40 @@ func _pick(screen: Vector2) -> void:
 				var center:Vector3=lots[i].position
 				if absf(center.x-p.x)<=6.20 and absf(center.z-p.z)<=5.5:
 					nearest=i
+					nearest_landmark={}
 					break
 	if nearest>=0:
 		_select(nearest)
+	elif not nearest_landmark.is_empty():
+		_select_landmark(nearest_landmark)
+
+func _select_landmark(landmark: Dictionary) -> void:
+	selected=-1
+	selected_landmark=landmark
+	selection.hide()
+	panel.show()
+	_update_info()
+	landmark_selected.emit(landmark.kind,landmark.index,landmark.node.global_position)
+
+func _focus_landmark() -> void:
+	if selected_landmark.is_empty() or not is_instance_valid(selected_landmark.node):
+		return
+	desired_focus=selected_landmark.node.global_position
+	desired_focus.y=0
+	if selected_landmark.kind=="palace":
+		desired_distance=45.0
+		pitch=.72
+	elif selected_landmark.kind=="resident":
+		desired_distance=13.0
+		pitch=.60
+	else:
+		desired_distance=6.5
+		pitch=.33
+	_clamp_focus()
+	panel.hide()
 
 func _select(index: int) -> void:
+	selected_landmark={}
 	selected=index
 	selection.position=lots[index].position+Vector3(0,0.02,0)
 	selection.show()
@@ -727,12 +907,21 @@ func _select(index: int) -> void:
 	_update_info()
 
 func _input(event: InputEvent) -> void:
-	# Release over a UI button must not leave a captured world touch stuck.
-	if event is InputEventScreenTouch and not event.pressed and fingers.has(event.index):
-		call_deferred("_release_world_touch",event.index)
-	elif event is InputEventMouseButton and not event.pressed and event.device!=InputEvent.DEVICE_ID_EMULATION:
-		if event.button_index==MOUSE_BUTTON_LEFT or event.button_index==MOUSE_BUTTON_RIGHT:
-			call_deferred("_release_world_mouse")
+	# A world gesture that began outside the UI owns that pointer all the way
+	# through release, even if a finger crosses an overlay temporarily.
+	if event is InputEventScreenDrag and fingers.has(event.index):
+		_unhandled_input(event)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventScreenTouch and not event.pressed and fingers.has(event.index):
+		_unhandled_input(event)
+		get_viewport().set_input_as_handled()
+	elif event.device!=InputEvent.DEVICE_ID_EMULATION and fingers.is_empty():
+		if event is InputEventMouseMotion and (mouse_down or mouse_orbit):
+			_unhandled_input(event)
+			get_viewport().set_input_as_handled()
+		elif event is InputEventMouseButton and not event.pressed and ((event.button_index==MOUSE_BUTTON_LEFT and mouse_down) or (event.button_index==MOUSE_BUTTON_RIGHT and mouse_orbit)):
+			_unhandled_input(event)
+			get_viewport().set_input_as_handled()
 
 func _release_world_touch(index:int) -> void:
 	if fingers.has(index):
@@ -775,12 +964,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			if orbit_touch:
 				_orbit(event.relative)
 			else:
-				_pan(event.relative)
+				_pan(event.relative,event.position)
 	elif event is InputEventMouseButton and fingers.is_empty() and event.device!=InputEvent.DEVICE_ID_EMULATION:
 		if event.button_index==MOUSE_BUTTON_WHEEL_UP:
-			_zoom(.85)
+			_zoom(.85,event.position)
 		elif event.button_index==MOUSE_BUTTON_WHEEL_DOWN:
-			_zoom(1.18)
+			_zoom(1.18,event.position)
 		elif event.button_index==MOUSE_BUTTON_RIGHT:
 			mouse_orbit=event.pressed
 		elif event.button_index==MOUSE_BUTTON_LEFT:
@@ -799,7 +988,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.position.distance_to(drag_start)>10:
 				drag_moved=true
 			if drag_moved:
-				_pan(event.relative)
+				_pan(event.relative,event.position)
 
 func _t(ar: String,en: String) -> String:
 	return ar if language=="ar" else en
@@ -863,7 +1052,7 @@ func _setup_ui() -> void:
 	row.add_child(_button("+",func():_zoom(0.80)))
 	row.add_child(_localized_button("العليا","Top",func():
 		pitch=1.55
-		desired_distance=215.0
+		desired_distance=280.0
 		desired_focus=Vector3.ZERO))
 	row.add_child(_button("AR/EN",func():
 		language="en" if language=="ar" else "ar"
@@ -877,17 +1066,17 @@ func _setup_ui() -> void:
 	lower.offset_bottom=-32
 	var l := HBoxContainer.new()
 	lower.add_child(l)
-	l.add_child(_localized_button("الشارع","Street",func():
-		pitch=0.42
-		desired_distance=19
-		desired_focus=Vector3(0,0,8)))
-	l.add_child(_localized_button("الحي","District",func():
-		pitch=0.86
-		desired_distance=56
+	l.add_child(_localized_button("السوق","Market",func():
+		pitch=0.36
+		desired_distance=12
+		desired_focus=Vector3(0,0,32)))
+	l.add_child(_localized_button("القصر","Palace",func():
+		pitch=0.72
+		desired_distance=45
 		desired_focus=Vector3.ZERO))
 	l.add_child(_button("↑",func():pitch=clampf(pitch+0.13,PITCH_MIN,PITCH_MAX)))
 	l.add_child(_button("↓",func():pitch=clampf(pitch-0.13,PITCH_MIN,PITCH_MAX)))
-	camera_mode_button=_button(_t("دوران","Orbit"),func():
+	camera_mode_button=_button(_t("تحريك ✓","Pan ✓"),func():
 		orbit_touch=not orbit_touch
 		_update_camera_mode())
 	l.add_child(camera_mode_button)
@@ -908,9 +1097,14 @@ func _setup_ui() -> void:
 	actions.add_child(controls)
 	upgrade_button=_localized_button("ترقية","Upgrade",_request_upgrade)
 	controls.add_child(upgrade_button)
+	landmark_focus_button=_localized_button("اقتراب","Focus",_focus_landmark)
+	controls.add_child(landmark_focus_button)
 	controls.add_child(_localized_button("إغلاق","Close",func():
 		panel.hide()
-		selection.hide()))
+		selection.hide()
+		selected=-1
+		selected_landmark={}
+		_update_info()))
 	panel.hide()
 	_update_info()
 
@@ -925,12 +1119,22 @@ func _request_upgrade() -> void:
 
 func _update_camera_mode()->void:
 	if is_instance_valid(camera_mode_button):
-		camera_mode_button.text=_t("دوران","Orbit") if orbit_touch else _t("تحريك","Pan")
+		camera_mode_button.text=_t("دوران ✓","Orbit ✓") if orbit_touch else _t("تحريك ✓","Pan ✓")
 
 func _update_info() -> void:
 	_update_camera_mode()
 	for entry in translated_buttons:
 		entry.button.text = _t(entry.ar,entry.en)
 	title_label.text=_t("سادة الوادي | 100 أرض • 20 منزلًا للسكان","Lords of the Valley | 100 plots • 20 system homes")
-	if selected>=0:
+	upgrade_button.visible=selected>=0
+	landmark_focus_button.visible=not selected_landmark.is_empty()
+	if not selected_landmark.is_empty():
+		match str(selected_landmark.kind):
+			"palace":info.text=_t("قصر القرية الملكي\nمقر الحكم والتنافس على سيادة الوادي مستقبلاً","Royal village palace\nFuture seat of government and competition")
+			"market":info.text=_t("سوق القرية | المتجر %d" % (selected_landmark.index+1),"Village market | Stall %d" % (selected_landmark.index+1))
+			"resident":info.text=_t("منزل أحد سكان القرية | %d" % (selected_landmark.index+1),"Village resident's home | %d" % (selected_landmark.index+1))
+			"person":info.text=_t("أحد سكان القرية","Village resident")
+			_:info.text=_t("معلم القرية","Village landmark")
+	elif selected>=0:
 		info.text=_t("الأرض %d | مستوى المبنى %d\nمعاينة شكلية، دون شراء أو حفظ"%[selected+1,lots[selected].tier],"Plot %d | Building level %d\nVisual review only; no purchase or save"%[selected+1,lots[selected].tier])
+

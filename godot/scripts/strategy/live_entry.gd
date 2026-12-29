@@ -365,6 +365,8 @@ func _signed_out() -> void:
 			_build_plot(i)
 	panel.hide()
 	selection.hide()
+	selected=-1
+	selected_landmark={}
 	_show_login()
 
 func _status_message(message:String) -> void:
@@ -400,6 +402,11 @@ func _update_info() -> void:
 	resource_label.text=_price_text(r)
 	refresh_button.disabled=request_busy
 	var is_own:=selected==own_seat
+	# Landmarks are shared village landmarks, not player property. Their panel
+	# is informational only; never offer private construction or farm actions.
+	var plot_selected:=selected>=0
+	expand_button.visible=plot_selected
+	farm_button.visible=plot_selected
 	var own: Dictionary=lots[own_seat]
 	upgrade_button.disabled=request_busy or not is_own or int(own.tier)>=5
 	expand_button.disabled=request_busy or not is_own or int(own.tier)<1 or bool(own.expanded)
@@ -418,3 +425,4 @@ func _update_info() -> void:
 			info.text+="\n"+_t("المزرعة: ","Farm: ")+_price_text(snapshot.catalog.farm[int(own.farmTier)])
 		if request_busy:
 			info.text+="\n"+_t("جاري تأكيد السيرفر…","Waiting for server confirmation…")
+

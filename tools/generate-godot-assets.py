@@ -8,6 +8,7 @@ from pathlib import Path
 from world_realism import MATERIALS, fetch_maps, terrain_mesh, palm_mesh, masonry_details, photo_uv, weather_color
 from world_sources import fetch_world_sources
 from reference_village_art import residence as ref_home, valley as ref_terrain, council as ref_council, stall as ref_stall
+from royal_palace_art import palace as ref_palace
 from strategy_architecture import home as strategy_home, terrain as strategy_terrain, council as strategy_council
 from world_architecture import wood_uv, historical_ceiling, historical_wall_details
 from world_props import PROP_MATERIALS, stall_architecture, market_props, house_life, door_fittings, well_rope
@@ -45,6 +46,8 @@ def convert(z, manifest, module, output, photos):
     mats.update({n:{"albedo":None,"normal":None,"metallic":0.0,"roughness":1.0,"color":[1,1,1,1]} for n in ("LOTV_Ceiling_Reed","LOTV_Foundation_Stone")})
     for n in MATERIALS: mats.setdefault(n,{"albedo":None,"normal":None,"metallic":0.0,"roughness":1.0,"color":[1,1,1,1]})
     mats["LOTV_RefGold"]={"albedo":None,"normal":None,"metallic":0.88,"roughness":0.29,"color":[0.79,0.52,0.13,1.0]}
+    mats["LOTV_RoyalGilt"]={"albedo":None,"normal":None,"metallic":0.65,"roughness":0.32,"color":[0.94,0.55,0.14,1.0]}
+    mats["LOTV_RoyalWater"]={"albedo":None,"normal":None,"metallic":0.10,"roughness":0.21,"color":[0.09,0.39,0.43,1.0]}
     def material(name):
         if name in matids:return matids[name]
         m=mats[name]; p={"metallicFactor":m["metallic"],"roughnessFactor":m["roughness"]}
@@ -140,6 +143,7 @@ def convert(z, manifest, module, output, photos):
     if module.startswith("ReferenceHome"):custom=ref_home(int(module[-1]))
     elif module=="ReferenceTerrain":custom=ref_terrain()
     elif module=="ReferenceCouncil":custom=ref_council()
+    elif module=="ReferencePalace":custom=ref_palace()
     elif module=="ReferenceStall":custom=ref_stall()
     elif module.startswith("StrategyHome"):custom=strategy_home(int(module[-1]))
     elif module=="StrategyTerrain":custom=strategy_terrain()
@@ -167,7 +171,7 @@ def main():
     with zipfile.ZipFile(a.source/'VillageGeometry.lotvpack') as z:
         m=json.loads(z.read('manifest.json'))
         layout=json.loads((a.source/'VillageLayout.json').read_text());assert layout['sceneRevision']==m['sceneRevision']
-        for module in sorted({c['module'] for c in m['chunks']} | {'PalmALod','PalmBLod','MarketPottery','MarketDates','MarketTextiles','MarketGrains','ReferenceHome1','ReferenceHome2','ReferenceHome3','ReferenceHome4','ReferenceHome5','ReferenceCouncil','ReferenceTerrain','ReferenceStall'}):convert(z,m,module,a.output/(module.lower()+'.glb'),photos)
+        for module in sorted({c['module'] for c in m['chunks']} | {'PalmALod','PalmBLod','MarketPottery','MarketDates','MarketTextiles','MarketGrains','ReferenceHome1','ReferenceHome2','ReferenceHome3','ReferenceHome4','ReferenceHome5','ReferenceCouncil','ReferencePalace','ReferenceTerrain','ReferenceStall'}):convert(z,m,module,a.output/(module.lower()+'.glb'),photos)
         (a.output/'layout.json').write_text(json.dumps(layout,separators=(',',':'))+'\n')
     print("Generated genuine geometry and pinned CC0 PBR material assets; original village layout unchanged.")
 if __name__=='__main__':main()

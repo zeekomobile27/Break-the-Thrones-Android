@@ -19,6 +19,24 @@ func _run() -> void:
 			var a: Vector3 = scene.npc_homes[i].position
 			var b: Vector3 = lot.position
 			assert(absf(a.x-b.x)>9.5 or absf(a.z-b.z)>9.0)
+	# The royal compound is genuinely imported 3D and occupies public space;
+	# every parcel remains at least one full plot half-width outside its walls.
+	assert(scene.royal_palace != null and scene.royal_palace.position.is_equal_approx(Vector3.ZERO))
+	var palace_box:AABB=scene._model_local_bounds(scene.royal_palace)
+	assert(palace_box.size.x>=25 and palace_box.size.y>=17 and palace_box.size.z>=29)
+	for plot in scene.lots:
+		var plot_pos:Vector3=plot.position
+		assert(absf(plot_pos.x)>=palace_box.size.x*.5+6.2 or absf(plot_pos.z)>=palace_box.size.z*.5+5.5)
+	for i in scene.lots.size():
+		for j in range(i+1,scene.lots.size()):
+			var a:Vector3=scene.lots[i].position
+			var b:Vector3=scene.lots[j].position
+			assert(absf(a.x-b.x)>=12.4 or absf(a.z-b.z)>=11)
+	var markets:=0
+	for landmark in scene.landmarks:
+		if landmark.kind=="market":markets+=1
+	assert(markets==6)
+	print("PASS central 3D royal compound and full market; all 100 plots and 20 NPC houses retain clearance")
 	assert(scene.HOME_LEVELS.size()==5)
 	assert(scene.HOME_LEVELS[0].resource_path != scene.HOME_LEVELS[1].resource_path)
 	assert(scene.HOME_LEVELS[1].resource_path != scene.HOME_LEVELS[2].resource_path)
@@ -42,9 +60,9 @@ func _run() -> void:
 	scene._build_plot(54)
 	assert(scene.lots[54].visual.get_child_count()>0)
 	scene._zoom(100.0)
-	assert(scene.desired_distance==245.0)
+	assert(scene.desired_distance==310.0)
 	scene._zoom(0.001)
-	assert(scene.desired_distance==5.0)
+	assert(scene.desired_distance==3.0)
 	# Simulate an entire mobile gesture, including twist, zoom and elevation.
 	scene.desired_distance=60.0
 	scene.fingers={0:Vector2(220,400),1:Vector2(420,400)}
@@ -67,7 +85,7 @@ func _run() -> void:
 	scene._reset_gesture()
 	assert(not scene.gesture_active)
 	scene._sync_camera(1.0)
-	assert(scene.camera.position.y>=1.9)
+	assert(scene.camera.position.y>=1.15)
 	var terrain:Node=scene.root_geometry.get_child(0)
 	var found_material:ShaderMaterial=null
 	for node in terrain.find_children("*","MeshInstance3D",true,false):
@@ -86,3 +104,4 @@ func _run() -> void:
 	print("PASS camera twist, pinch, tilt, bounds and shared 3D groundcover")
 	print("PASS 100 empty player plots, 20 scattered separate system homes, five independent home levels, real vegetation, bounded camera")
 	quit()
+

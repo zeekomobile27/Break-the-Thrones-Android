@@ -87,8 +87,9 @@ jobs:
           "$GODOT_BIN" --headless --path godot --editor --import
           python3 tools/prepare_strategy_texture_mips.py
           "$GODOT_BIN" --headless --path godot --editor --import
-          timeout 70s "$GODOT_BIN" --headless --path godot --script res://tests/boot_smoke.gd
+          timeout 45s "$GODOT_BIN" --headless --path godot --script res://tests/boot_smoke.gd
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_preview.gd
+          timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/camera_navigation.gd
           timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/live_strategy_smoke.gd
           python3 tools/strategy_asset_audit.py
       - name: Render actual luxury-home preview and land distribution
@@ -106,6 +107,8 @@ jobs:
           if grep -Ei 'SHADER ERROR|shader.*(compilation failed|failed to compile)|Failed to compile shader' "$RUNNER_TEMP/lotv-render.log"; then exit 1; fi
           test -s "$LOTV_VISUAL_REVIEW_DIR/04-house-upgrade.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/07-villa-level5.png"
+          test -s "$LOTV_VISUAL_REVIEW_DIR/10-royal-palace.png"
+          test -s "$LOTV_VISUAL_REVIEW_DIR/11-royal-palace-reverse.png"
           printf '%s\n' 'Actual game engine preview geometry; no production account or phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
       - uses: actions/setup-node@v4
         with:
@@ -215,3 +218,4 @@ jobs:
         run: |
           rm -f "$RUNNER_TEMP/lotv-company.jks" godot/config/runtime.json
           rm -rf "$RUNNER_TEMP/lotv-unsigned"
+

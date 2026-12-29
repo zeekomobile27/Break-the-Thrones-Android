@@ -5,7 +5,7 @@ var folder: String
 func _initialize() -> void:
 	call_deferred("_run")
 func _snap(file: String) -> void:
-	for i in 3:
+	for i in 5:
 		await process_frame
 		await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
@@ -36,10 +36,10 @@ func _run() -> void:
 	village.yaw = 0.38
 	village._sync_camera(1.0)
 	await _snap("01-district.png")
-	village.focus = Vector3(0,0,-5)
+	village.focus = Vector3(0,0,32)
 	village.desired_focus = village.focus
-	village.distance = 20
-	village.desired_distance = 20
+	village.distance = 13
+	village.desired_distance = 13
 	village.pitch = 0.42
 	village.yaw = 0.12
 	village._sync_camera(1.0)
@@ -65,9 +65,6 @@ func _run() -> void:
 	village._build_plot(44)
 	village._update_info()
 	await _snap("07-villa-level5.png")
-	village.yaw=-1.83
-	village._sync_camera(1.0)
-	await _snap("08-villa-reverse.png")
 	village.lots[44].expanded=false
 	village.lots[44].farmTier=0
 	village.lots[44].tier=0
@@ -82,13 +79,26 @@ func _run() -> void:
 	village.yaw = 0.0
 	village._sync_camera(1.0)
 	await _snap("05-entire-village.png")
-	village.focus=Vector3(0,0,2)
-	village.desired_focus=village.focus
-	village.distance=75
-	village.desired_distance=75
-	village.pitch=.49
-	village.yaw=-2.22
+	# The new centerpiece is rendered from opposite directions at the same
+	# actual scale and with the same renderer used by the strategy scene.
+	var royal:Dictionary={}
+	for landmark in village.landmarks:
+		if landmark.kind=="palace":
+			royal=landmark
+			break
+	assert(not royal.is_empty())
+	var palace_center:Vector3=royal.node.global_position
+	village.focus=palace_center
+	village.desired_focus=palace_center
+	village.distance=44.0
+	village.desired_distance=44.0
+	village.pitch=.61
+	village.yaw=.32
 	village._sync_camera(1.0)
-	await _snap("09-valley-opposite-direction.png")
-	print("PASS real portrait frames: district, market, house upgrade, and full 100-plot layout")
+	await _snap("10-royal-palace.png")
+	village.yaw=PI+.3
+	village.pitch=.73
+	village._sync_camera(1.0)
+	await _snap("11-royal-palace-reverse.png")
+	print("PASS real portrait frames: district, market, house upgrade, full village and royal palace from opposite directions")
 	quit()
