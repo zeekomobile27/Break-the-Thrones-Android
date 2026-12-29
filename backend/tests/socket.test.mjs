@@ -41,8 +41,16 @@ test('socket transport: authenticated join, isolation, movement, session replace
   assert.equal((await waitFor(c,m=>m.type==='snapshot')).players.length,1);
   a.s.send(JSON.stringify({type:'input',sequence:1,x:1,z:0,sprint:false}));
   await waitFor(a,m=>m.type==='snapshot'&&m.ack===1&&m.players.some(p=>p.seat===0&&p.x>0));
+  // Simulate verified membership after the callable commits an outfit. The
+  // unchanged Cloud Run protocol replaces the connection without a new seat,
+  // preserves the current position, and exposes new appearance to other peers.
+  members.get('a').appearance={face:'face01',hair:'hair02',clothing:'robe02'};
   const replaced=once(a.s,'close');const again=await connect('a');
-  await waitFor(again,m=>m.type==='joined');assert.equal((await replaced)[0],1008);
+  const rejoined=await waitFor(again,m=>m.type==='joined');
+  assert.equal(rejoined.seat,0); assert(rejoined.position.x>0);
+  assert.equal((await replaced)[0],1008);
+  const outfitSnap=await waitFor(b,m=>m.type==='snapshot'&&m.players.some(p=>p.seat===0&&p.appearance?.clothing==='robe02'));
+  assert.equal(outfitSnap.players.find(p=>p.seat===0).appearance.hair,'hair02');
   const bad=await connect('unknown');assert.equal((await once(bad.s,'close'))[0],1008);
   const wrong=await connect('a','wrong-revision');assert.equal((await once(wrong.s,'close'))[0],1008);
   // Client B sees A leave, while the different region remains isolated.
