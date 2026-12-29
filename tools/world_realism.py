@@ -48,6 +48,10 @@ def fetch_maps(cache: Path):
 
 # map key, texture repeat in metres, linear albedo tint, normal strength
 MATERIALS={
+    'LOTV_StrategyMud': ('rough_plaster_03', 3.1, (0.83,0.72,0.58), 0.28),
+    'LOTV_StrategyMudPale': ('rough_plaster_03', 2.6, (0.95,0.87,0.70), 0.24),
+    'LOTV_StrategyRoof': ('sand_01', 2.7, (0.83,0.77,0.64), 0.24),
+    'LOTV_StrategyEarth': ('sand_01', 3.2, (0.88,0.80,0.67), 0.27),
     'LOTV_Compacted_Earth': ('sand_01', 1.5, (0.92,0.88,0.78), 0.85),
     'LOTv_Adobe_Sand': ('plaster_stone_wall_01', 2.1, (0.78,0.72,0.61), 0.46),
     'LOTv_Adobe_Sunlit': ('plaster_stone_wall_01', 2.1, (0.86,0.79,0.68), 0.43),

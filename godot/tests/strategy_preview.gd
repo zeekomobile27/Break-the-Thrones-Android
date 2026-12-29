@@ -9,6 +9,12 @@ func _run() -> void:
 	await process_frame
 	assert(scene != null and scene.get_script() != null)
 	assert(scene.lots.size()==100)
+	assert(scene.HOME_LEVELS.size()==3)
+	assert(scene.HOME_LEVELS[0].resource_path != scene.HOME_LEVELS[1].resource_path)
+	assert(scene.HOME_LEVELS[1].resource_path != scene.HOME_LEVELS[2].resource_path)
+	# Shared plot coordinate plan remains exactly the one approved by the owner.
+	assert(scene.lots[0].position == Vector3(-75.5,0,-63))
+	assert(scene.lots[99].position == Vector3(75.5,0,63))
 	assert(scene.wall_material.albedo_texture != null)
 	assert(scene.floor_material.albedo_texture != null)
 	print("Shared wall texture: ", scene.wall_material.albedo_texture.resource_path)
@@ -26,5 +32,5 @@ func _run() -> void:
 	assert(scene.desired_distance==195.0)
 	scene._zoom(0.001)
 	assert(scene.desired_distance==7.5)
-	print("PASS 100 unique plots, reusable modules, visual upgrade and bounded camera")
+	print("PASS 100 unique plots, approved coordinates, three authored home models, visual upgrade and bounded camera")
 	quit()

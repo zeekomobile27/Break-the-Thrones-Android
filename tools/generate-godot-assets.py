@@ -7,6 +7,7 @@ import argparse, json, math, struct, zipfile, os, hashlib
 from pathlib import Path
 from world_realism import MATERIALS, fetch_maps, terrain_mesh, palm_mesh, masonry_details, photo_uv, weather_color
 from world_sources import fetch_world_sources
+from strategy_architecture import home as strategy_home, terrain as strategy_terrain, council as strategy_council
 from world_architecture import wood_uv, historical_ceiling, historical_wall_details
 from world_props import PROP_MATERIALS, stall_architecture, market_props, house_life, door_fittings, well_rope
 
@@ -41,6 +42,7 @@ def convert(z, manifest, module, output, photos):
     def photographic(asset,kind):return tex(asset+"_"+kind,photos[asset,kind],"image/jpeg")
     mats={m["name"]:m for m in manifest['materials']};mats.update({n:{"albedo":None,"normal":None,**m} for n,m in PROP_MATERIALS.items()});matids={}
     mats.update({n:{"albedo":None,"normal":None,"metallic":0.0,"roughness":1.0,"color":[1,1,1,1]} for n in ("LOTV_Ceiling_Reed","LOTV_Foundation_Stone")})
+    for n in MATERIALS: mats.setdefault(n,{"albedo":None,"normal":None,"metallic":0.0,"roughness":1.0,"color":[1,1,1,1]})
     def material(name):
         if name in matids:return matids[name]
         m=mats[name]; p={"metallicFactor":m["metallic"],"roughnessFactor":m["roughness"]}
@@ -118,7 +120,10 @@ def convert(z, manifest, module, output, photos):
             rows=wood_uv(rows,indices)
         if indices:primitive(name,rows,indices,project=True)
     custom=[]
-    if module=='Landscape':custom=terrain_mesh()
+    if module.startswith("StrategyHome"):custom=strategy_home(int(module[-1]))
+    elif module=="StrategyTerrain":custom=strategy_terrain()
+    elif module=="StrategyCouncil":custom=strategy_council()
+    elif module=='Landscape':custom=terrain_mesh()
     elif module=='PalmA':custom=palm_mesh(189)
     elif module=='PalmB':custom=palm_mesh(401)
     elif module=='PalmALod':custom=palm_mesh(189,distant=True)
@@ -128,7 +133,7 @@ def convert(z, manifest, module, output, photos):
     elif module.startswith('Market'):custom=market_props(module.removeprefix('Market'))
     elif module=='Door':custom=door_fittings()
     elif module=='Well':custom=well_rope()
-    for name,rows,inds,colors in custom:primitive(name,rows,inds,colors,project=(module=='House' or (module=='Landscape' and name=='LOTV_WeatheredLimestone')))
+    for name,rows,inds,colors in custom:primitive(name,rows,inds,colors,project=(module=='House' or (module.startswith('Strategy') and name!='LOTV_Distant_sandstone') or (module=='Landscape' and name=='LOTV_WeatheredLimestone')))
     align(buf);doc['buffers'][0]['byteLength']=len(buf)
     meta=json.dumps(doc,separators=(',',':')).encode();meta+=b' '*(-len(meta)%4)
     output.write_bytes(struct.pack('<4sII',b'glTF',2,12+8+len(meta)+8+len(buf))+struct.pack('<I4s',len(meta),b'JSON')+meta+struct.pack('<I4s',len(buf),b'BIN\x00')+buf)
@@ -141,7 +146,7 @@ def main():
     with zipfile.ZipFile(a.source/'VillageGeometry.lotvpack') as z:
         m=json.loads(z.read('manifest.json'))
         layout=json.loads((a.source/'VillageLayout.json').read_text());assert layout['sceneRevision']==m['sceneRevision']
-        for module in sorted({c['module'] for c in m['chunks']} | {'PalmALod','PalmBLod','MarketPottery','MarketDates','MarketTextiles','MarketGrains'}):convert(z,m,module,a.output/(module.lower()+'.glb'),photos)
+        for module in sorted({c['module'] for c in m['chunks']} | {'PalmALod','PalmBLod','MarketPottery','MarketDates','MarketTextiles','MarketGrains','StrategyHome1','StrategyHome2','StrategyHome3','StrategyCouncil','StrategyTerrain'}):convert(z,m,module,a.output/(module.lower()+'.glb'),photos)
         (a.output/'layout.json').write_text(json.dumps(layout,separators=(',',':'))+'\n')
     print("Generated genuine geometry and pinned CC0 PBR material assets; original village layout unchanged.")
 if __name__=='__main__':main()

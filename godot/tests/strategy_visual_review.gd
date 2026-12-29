@@ -47,10 +47,10 @@ func _run() -> void:
 	village._select(44)
 	village.focus = village.lots[44].position
 	village.desired_focus = village.focus
-	village.distance = 15
-	village.desired_distance = 15
+	village.distance = 17
+	village.desired_distance = 17
 	village.pitch = 0.70
-	village.yaw = 0.30
+	village.yaw = 1.22
 	village._sync_camera(1.0)
 	await _snap("03-house-before.png")
 	village.lots[44].tier = 3

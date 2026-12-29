@@ -17,3 +17,6 @@ Approved 29 Dec 2026. Preserve original repository, Firebase project, package, s
 
 ## Review build
 Free GitHub hosted runner on the public repository; workflow renders desktop scene only, no APK, production credentials, server changes or paid runners. Output is actual Godot screenshots, not a generated concept illustration. Phone visual and performance testing remains mandatory after the visual direction is accepted.
+
+## 29 Dec 15:33 — approved layout, realism pass
+The owner approved the 100-lot plan and free camera, requesting better realism. This iteration retains every plot coordinate and market position, adds three separately authored house meshes with actual wall openings, arched timber portals, terraces, masonry, exterior stairs, shaded courtyard canopies and a distinct council compound. The continuous regional terrain replaces the stretched old terrain and sharp layered road planes. Market props are shared and resident instances reuse the same character resources. Geometry and textures remain content-addressed; the raw generated world set is not APK size. Arabic and English button labels now switch individually with the selected language. Real-engine PNG captures and a silent orbit clip are review evidence, not a phone-performance certification. High-quality animal and resident appearance assets still require visual approval.

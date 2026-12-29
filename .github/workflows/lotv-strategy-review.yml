@@ -71,6 +71,18 @@ jobs:
           done
           cp strategy-assets.txt "$LOTV_VISUAL_REVIEW_DIR/"
           printf '%s\n' 'Actual desktop rendered scene; visual review only, no purchases/accounts/production writes. Not an Android performance or package size test.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
+      - name: Render real 360-degree orbit and zoom
+        run: |
+          set -euo pipefail
+          export LOTV_ORBIT_FRAMES="$RUNNER_TEMP/strategy-orbit"
+          mkdir -p "$LOTV_ORBIT_FRAMES"
+          timeout 240s xvfb-run -a -s '-screen 0 720x1280x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 360x640 --script res://tests/strategy_orbit_review.gd
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -hide_banner -loglevel error -y -framerate 6 -i "$LOTV_ORBIT_FRAMES/orbit-%03d.png" -c:v libx264 -pix_fmt yuv420p -crf 21 delivery/strategy-review/06-real-orbit.mp4
+          test -s delivery/strategy-review/06-real-orbit.mp4
       - uses: actions/upload-artifact@v4
         with:
           name: LOTV-strategic-village-real-preview

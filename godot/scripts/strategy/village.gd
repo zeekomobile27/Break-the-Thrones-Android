@@ -2,6 +2,11 @@ extends Node3D
 ## Real 3D proposal for the approved strategy direction. Deliberately independent
 ## of the existing 4-member Firebase room. No writes, purchases, or fake players.
 const HOUSE = preload("res://art/world/house.glb")
+const STRATEGY_TERRAIN = preload("res://art/world/strategyterrain.glb")
+const HOME_LEVELS = [preload("res://art/world/strategyhome1.glb"),preload("res://art/world/strategyhome2.glb"),preload("res://art/world/strategyhome3.glb")]
+const COUNCIL = preload("res://art/world/strategycouncil.glb")
+const CLAY_POT = preload("res://art/world/planter_pot_clay.glb")
+const CERAMIC_POT = preload("res://art/world/ceramic_pot.glb")
 const DOOR = preload("res://art/world/door.glb")
 const STALL = preload("res://art/world/stall.glb")
 const WELL = preload("res://art/world/well.glb")
@@ -32,6 +37,7 @@ var selected := -1
 var panel: PanelContainer
 var info: Label
 var title_label: Label
+var translated_buttons: Array[Dictionary] = []
 var language := "ar"
 var drag_start := Vector2.ZERO
 var drag_active := false
@@ -69,7 +75,7 @@ func _setup_environment() -> void:
 	var s := DirectionalLight3D.new()
 	s.rotation_degrees = Vector3(-45, -35, 0)
 	s.light_color = Color(1.0, 0.91, 0.77)
-	s.light_energy = 0.88
+	s.light_energy = 0.96
 	s.shadow_enabled = true
 	s.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	s.directional_shadow_max_distance = 180.0
@@ -77,7 +83,7 @@ func _setup_environment() -> void:
 	add_child(s)
 	var sky_material := PanoramaSkyMaterial.new()
 	sky_material.panorama = load("res://art/world/daylight.hdr")
-	sky_material.energy_multiplier = 0.65
+	sky_material.energy_multiplier = 0.90
 	var sky := Sky.new()
 	sky.sky_material = sky_material
 	var env := Environment.new()
@@ -85,13 +91,13 @@ func _setup_environment() -> void:
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.83,0.85,0.91)
-	env.ambient_light_energy = 0.38
+	env.ambient_light_energy = 0.46
 	env.ambient_light_sky_contribution = 0.0
 	env.reflected_light_source = 2
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.77
+	env.tonemap_exposure = 0.84
 	env.fog_enabled = true
-	env.fog_density = 0.0029
+	env.fog_density = 0.00085
 	env.fog_light_color = Color(0.74,0.74,0.70)
 	env.fog_sky_affect = 0.0
 	var node := WorldEnvironment.new()
@@ -99,12 +105,12 @@ func _setup_environment() -> void:
 	add_child(node)
 
 func _setup_materials() -> void:
-	var probe := HOUSE.instantiate()
-	wall_material = _find_material(probe, "adobe", Color(0.67,0.49,0.32))
+	var probe := HOME_LEVELS[1].instantiate()
+	wall_material = _find_material(probe, "strategymud", Color(0.67,0.49,0.32))
 	wood_material = _find_material(probe, "acacia", Color(0.27,0.16,0.09))
 	probe.free()
-	var terrain := LAND.instantiate()
-	floor_material = _find_material(terrain, "compacted", Color(0.73,0.60,0.42))
+	var terrain := STRATEGY_TERRAIN.instantiate()
+	floor_material = _find_material(terrain, "strategyearth", Color(0.73,0.60,0.42))
 	terrain.free()
 	path_material = floor_material.duplicate() as StandardMaterial3D
 	path_material.albedo_color = Color(0.51,0.43,0.33)
@@ -152,37 +158,9 @@ func _box(parent: Node3D, at: Vector3, size: Vector3, mat: Material) -> MeshInst
 	return n
 
 func _build_village() -> void:
-	# Preserve metre-scale meshes. Only the remote landscape is expanded; earth
-	# underneath the town is a separately patterned, shared-material surface.
-	_module(LAND, root_geometry, Vector3(0,-0.48,0), Vector3(3.9,1.65,3.9))
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(186,186)
-	plane.material = floor_material.duplicate() as StandardMaterial3D
-	plane.material.uv1_scale = Vector3(40,40,1)
-	plane.material.albedo_color = Color(0.69,0.61,0.49)
-	var ground := MeshInstance3D.new()
-	ground.mesh = plane
-	root_geometry.add_child(ground)
-	ground.position.y = -0.045
-	# Reused worn-earth material separates the trading lane and neighborhood
-	# alleys. These are actual 3D ground surfaces, not painted map lines.
-	var market_lane := PlaneMesh.new()
-	market_lane.size = Vector2(12.6, 128)
-	market_lane.material = path_material.duplicate() as StandardMaterial3D
-	market_lane.material.uv1_scale = Vector3(4, 35, 1)
-	var lane := MeshInstance3D.new()
-	lane.mesh = market_lane
-	root_geometry.add_child(lane)
-	lane.position.y = -0.025
-	for z in [-42.0,0.0,42.0]:
-		var alley_mesh := PlaneMesh.new()
-		alley_mesh.size = Vector2(175,2.0)
-		alley_mesh.material = path_material.duplicate() as StandardMaterial3D
-		alley_mesh.material.uv1_scale = Vector3(42,1,1)
-		var alley := MeshInstance3D.new()
-		alley.mesh = alley_mesh
-		root_geometry.add_child(alley)
-		alley.position = Vector3(0,-0.020,z)
+	# Continuous metre-scale valley surface, with naturally blended worn-earth
+	# lanes and eroded mountains. No overlapping flat terrain tiles.
+	_module(STRATEGY_TERRAIN,root_geometry,Vector3.ZERO)
 	# A market square splits four neighborhoods. Every reserved plot has a unique
 	# ID and non-overlapping footprint; none represents an authenticated account.
 	var plot_id := 0
@@ -209,17 +187,16 @@ func _build_village() -> void:
 	for i in 6:
 		var z := -25.0 + float(i)*8.4
 		var x := -3.3 if i%2==0 else 3.3
-		var stall := _module(STALL,root_geometry,Vector3(x,0,z),Vector3.ONE,PI*float(i%2))
+		var stall := _module(STALL,root_geometry,Vector3(x,0,z),Vector3.ONE*(0.94+0.035*(i%3)),PI*float(i%2)+0.07*sin(i))
 		_module([DATES,GRAINS,POTTERY,CLOTH][i%4],stall,Vector3.ZERO)
+		_module(CLAY_POT,stall,Vector3(1.8,0,0.7),Vector3.ONE*(1.2+0.12*(i%2)))
+		if i%2==1:
+			_module(CERAMIC_POT,stall,Vector3(1.42,0,0.15),Vector3.ONE*.92)
 	_module(WELL,root_geometry,Vector3(0,0,2),Vector3.ONE*1.12)
 	for i in 6:
 		_module(PALM,root_geometry,Vector3(-5.1 if i%2==0 else 5.1,0,17+float(i/2)*6),Vector3.ONE*0.96,float(i)*1.13)
-	# Public council courtyard is a distinct group of inhabited rooms, not a
-	# single enlarged block. Use authentic modules and a shared timber door.
-	var council := _module(HOUSE,root_geometry,Vector3(0,0,-37),Vector3(1.22,1.06,1.18),PI)
-	_module(DOOR,council,Vector3(-0.56,0.19,-2.725))
-	_module(HOUSE,root_geometry,Vector3(4.3,0,-43),Vector3(0.82,1.0,0.86),PI/2)
-	_module(HOUSE,root_geometry,Vector3(-4.3,0,-43),Vector3(0.82,1.0,0.86),-PI/2)
+	# Distinct multi-storey council residence with shaded open court and joined rooms.
+	_module(COUNCIL, root_geometry, Vector3(0,0,-37), Vector3.ONE, PI)
 	var mesh := BoxMesh.new()
 	mesh.size = Vector3(12.4,0.035,11.0)
 	var m := StandardMaterial3D.new()
@@ -275,24 +252,19 @@ func _build_plot(index: int) -> void:
 			seedlings.multimesh=mm
 			parent.add_child(seedlings)
 		return
-	var home := _module(HOUSE,parent,Vector3(-1.8,0,1.8))
-	_module(DOOR,home,Vector3(-0.56,0.19,-2.725))
-	# Second and third levels physically gain extra rooms, yard and garden.
-	if t >= 2:
-		var annex := _module(HOUSE,parent,Vector3(3.6,0,2.3),Vector3(0.78,0.85,0.75),PI/2)
-		_module(DOOR,annex,Vector3(-0.56,0.19,-2.725))
-		_box(parent,Vector3(5.65,0.62,-1.3),Vector3(0.24,1.24,6.0),wall_material)
-		_module(PALM_LOD,parent,Vector3(3.8,0,-3.5),Vector3.ONE*0.73,0.9)
-	if t >= 3:
-		# A distinct upper reception chamber and terrace behind the two wings.
-		_module(HOUSE,parent,Vector3(-1.8,2.99,2.0),Vector3(0.72,0.82,0.68))
-		_module(WELL,parent,Vector3(2.6,0,-2.2),Vector3.ONE*0.70)
-		for r in 4:
-			_box(parent,Vector3(3.4,0.05,-4.0+float(r)*0.45),Vector3(2.6,0.10,0.22),crop_material)
+	# All three levels are authored, separate architectural configurations,
+	# not stacked copies of old boxes. Front gates face the public street.
+	var heading := -PI/2 if float(lot.position.x)<0 else PI/2
+	var residence := _module(HOME_LEVELS[t-1],parent,Vector3.ZERO,Vector3.ONE,heading)
+	if index%3==0:
+		_module(CLAY_POT,residence,Vector3(-2.8,0,-1),Vector3.ONE*1.12)
+	if t>=2:
+		_module(PALM_LOD,residence,Vector3(4.15,0,-3.0),Vector3.ONE*.82,float(index))
+		_module(CERAMIC_POT,residence,Vector3(2.4,0,-2),Vector3.ONE*.75)
 
 func _setup_life() -> void:
 	# Visible residents are local ambient inhabitants, not online player avatars.
-	var routes := [[Vector3(-1.3,0,11),Vector3(-1.3,0,-15)], [Vector3(1.2,0,-13),Vector3(1.2,0,16)], [Vector3(-5.8,0,4),Vector3(-5.8,0,11)], [Vector3(5.7,0,-7)], [Vector3(-5.7,0,-23)]]
+	var routes := [[Vector3(-1.3,0,11),Vector3(-1.3,0,-15)], [Vector3(1.2,0,-13),Vector3(1.2,0,16)], [Vector3(-5.8,0,4),Vector3(-5.8,0,11)], [Vector3(5.7,0,-7)], [Vector3(-5.7,0,-23)], [Vector3(-2.5,0,-17)], [Vector3(2.6,0,0)]]
 	for i in routes.size():
 		var person := RESIDENT.new()
 		if not person.load_character({"face":"face%02d"%(i%3+1),"clothing":"robe%02d"%(i%3+1)}):
@@ -460,6 +432,11 @@ func _button(text: String, action: Callable) -> Button:
 	b.pressed.connect(action)
 	return b
 
+func _localized_button(ar: String,en: String,action: Callable) -> Button:
+	var b := _button(_t(ar,en),action)
+	translated_buttons.append({"button":b,"ar":ar,"en":en})
+	return b
+
 func _setup_ui() -> void:
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
@@ -504,7 +481,7 @@ func _setup_ui() -> void:
 	row.add_child(_button("↷",func():yaw+=PI/8))
 	row.add_child(_button("−",func():_zoom(1.24)))
 	row.add_child(_button("+",func():_zoom(0.80)))
-	row.add_child(_button("العليا / Top",func():
+	row.add_child(_localized_button("العليا","Top",func():
 		pitch=1.49
 		desired_distance=173.0
 		desired_focus=Vector3.ZERO))
@@ -520,11 +497,11 @@ func _setup_ui() -> void:
 	lower.offset_bottom=-32
 	var l := HBoxContainer.new()
 	lower.add_child(l)
-	l.add_child(_button("المشهد / Street",func():
+	l.add_child(_localized_button("الشارع","Street",func():
 		pitch=0.42
 		desired_distance=19
 		desired_focus=Vector3(0,0,8)))
-	l.add_child(_button("الحي / District",func():
+	l.add_child(_localized_button("الحي","District",func():
 		pitch=0.86
 		desired_distance=56
 		desired_focus=Vector3.ZERO))
@@ -545,18 +522,20 @@ func _setup_ui() -> void:
 	actions.add_child(info)
 	var controls := HBoxContainer.new()
 	actions.add_child(controls)
-	controls.add_child(_button("ترقية / Upgrade",func():
+	controls.add_child(_localized_button("ترقية","Upgrade",func():
 		if selected>=0:
 			lots[selected].tier=mini(int(lots[selected].tier)+1,3)
 			_build_plot(selected)
 			_update_info()))
-	controls.add_child(_button("إغلاق / Close",func():
+	controls.add_child(_localized_button("إغلاق","Close",func():
 		panel.hide()
 		selection.hide()))
 	panel.hide()
 	_update_info()
 
 func _update_info() -> void:
+	for entry in translated_buttons:
+		entry.button.text = _t(entry.ar,entry.en)
 	title_label.text=_t("سادة الوادي | معاينة القرية • 100 قطعة أرض","Lords of the Valley | Village preview • 100 plots")
 	if selected>=0:
 		info.text=_t("الأرض %d | مستوى المبنى %d\nمعاينة شكلية، دون شراء أو حفظ"%[selected+1,lots[selected].tier],"Plot %d | Building level %d\nVisual review only; no purchase or save"%[selected+1,lots[selected].tier])
