@@ -10,6 +10,7 @@ signal interaction_result(code: String, ok: bool)
 signal failure(code: String)
 signal signed_out
 signal outfit_result(ok: bool, code: String)
+signal strategy_ready(snapshot: Dictionary)
 
 const SecureSession = preload("res://scripts/net/secure_session.gd")
 const SCENE_REVISION = "lotv-village-001-8ff575a7c86f"
@@ -253,6 +254,34 @@ func reset_password(account_email: String) -> void:
 		status_changed.emit("PASSWORD_RESET_SENT")
 	else:
 		failure.emit(str(result.get("error","PASSWORD_RESET_ERROR")))
+
+# Strategy uses the same verified Firebase login and existing callable, without
+# opening the old four-person movement socket or a new cloud service.
+func strategy_request(action: Dictionary) -> void:
+	if not verified:
+		failure.emit("VERIFIED_EMAIL_REQUIRED")
+		return
+	if not _begin():
+		failure.emit("ACTION_BUSY")
+		return
+	var original_epoch := _epoch
+	if not await _token():
+		if _epoch == original_epoch:
+			_busy=false
+			failure.emit("LOGIN_REQUIRED")
+		return
+	var response: Dictionary = await _post(ADMISSION,JSON.stringify({"data":{"strategy":action}}),_headers("application/json",true))
+	if original_epoch!=_epoch:
+		return
+	_busy=false
+	var result: Variant = response.get("data",{}).get("result",{})
+	if not response.get("ok",false) or not result is Dictionary:
+		failure.emit(str(response.get("error","BAD_ADMISSION_RESPONSE")))
+		return
+	if int(result.get("schemaVersion",0))!=2:
+		failure.emit("STRATEGY_SERVER_UPDATE_REQUIRED")
+		return
+	strategy_ready.emit(result)
 
 func enter_village(creation: Dictionary = {}) -> void:
 	if not verified:

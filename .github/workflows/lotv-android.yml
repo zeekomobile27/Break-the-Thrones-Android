@@ -1,11 +1,11 @@
-name: Lords of the Valley 001 - Godot Android
+name: Lords of the Valley - Strategic Android
 on:
   push:
-    branches: [lotv-godot-001, main]
+    branches: [lotv-strategy-live]
   workflow_dispatch:
     inputs:
       version_code:
-        description: "Unique version code, at least 134; blank automatically increases with run number"
+        description: "Unique version code, at least 153; blank automatically increases with run number"
         required: false
         type: string
         default: ""
@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && (github.ref == 'refs/heads/lotv-godot-001' || github.ref == 'refs/heads/main')
+    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && github.ref == 'refs/heads/lotv-strategy-live'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -36,8 +36,8 @@ jobs:
           REQUESTED_VERSION: ${{ inputs.version_code }}
         run: |
           set -euo pipefail
-          version="${REQUESTED_VERSION:-$((134 + GITHUB_RUN_NUMBER))}"
-          [[ "$version" =~ ^[0-9]{3,10}$ ]] && ((10#$version >= 134 && 10#$version <= 2100000000))
+          version="${REQUESTED_VERSION:-$((200 + GITHUB_RUN_NUMBER))}"
+          [[ "$version" =~ ^[0-9]{3,10}$ ]] && ((10#$version >= 153 && 10#$version <= 2100000000))
           echo "LOTV_VERSION_CODE=$((10#$version))" >> "$GITHUB_ENV"
       - name: Install official Godot editor and Android templates (no login)
         shell: bash
@@ -76,15 +76,21 @@ jobs:
           tar -xf "$blender_file"
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/generate-godot-avatar.py
-          test -s godot/art/world/house.glb
-          test -s godot/art/character/historical_traveler.glb
+          python3 tools/prepare_strategy_resident.py
+          python3 tools/fetch_strategy_vegetation.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/build_strategy_vegetation.py
+          test -s godot/art/world/referencehome5.glb
+          test -s godot/art/character/reference_resident.glb
       - name: Verify real Godot production scene and bilingual UI
         run: |
           set -euo pipefail
           "$GODOT_BIN" --headless --path godot --editor --import
-          "$GODOT_BIN" --headless --path godot --script res://tests/production_smoke.gd
-          "$GODOT_BIN" --headless --path godot --script res://tests/avatar_quality.gd
-      - name: Render actual portrait review from the production 3D scene
+          python3 tools/prepare_strategy_texture_mips.py
+          "$GODOT_BIN" --headless --path godot --editor --import
+          timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_preview.gd
+          timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/live_strategy_smoke.gd
+          python3 tools/strategy_asset_audit.py
+      - name: Render actual luxury-home preview and land distribution
         run: |
           set -euo pipefail
           if ! command -v xvfb-run >/dev/null; then
@@ -93,11 +99,10 @@ jobs:
           fi
           export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/visual-review"
           mkdir -p "$LOTV_VISUAL_REVIEW_DIR"
-          # Desktop software OpenGL review is not proof of mobile GPU performance.
-          timeout 150s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/visual_review.gd
-          test -s "$LOTV_VISUAL_REVIEW_DIR/02-character-front.png"
-          test -s "$LOTV_VISUAL_REVIEW_DIR/04-character-walk.png"
-          printf '%s\n' 'Desktop rendering of actual production assets and UI, no live account and no phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
+          timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/strategy_visual_review.gd
+          test -s "$LOTV_VISUAL_REVIEW_DIR/04-house-upgrade.png"
+          test -s "$LOTV_VISUAL_REVIEW_DIR/07-villa-level5.png"
+          printf '%s\n' 'Actual game engine preview geometry; no production account or phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -173,10 +178,11 @@ jobs:
           set -euo pipefail
           python3 tools/verify-godot-android.py delivery/lords-of-the-valley.apk delivery/lords-of-the-valley.aab "$RUNNER_TEMP/bundletool.jar" | tee delivery/Verification.txt
           sha256sum delivery/*.apk delivery/*.aab > delivery/SHA256SUMS.txt
+          python3 tools/verify_strategy_pack.py delivery/lords-of-the-valley.apk | tee -a delivery/Verification.txt
       - name: Upload verified APK for phone testing
         uses: actions/upload-artifact@v4
         with:
-          name: Lords-of-the-Valley-001-${{ github.run_number }}-APK-verified
+          name: Lords-of-the-Valley-Strategy-${{ github.run_number }}-APK-verified
           path: |
             delivery/lords-of-the-valley.apk
             delivery/Verification.txt
@@ -186,7 +192,7 @@ jobs:
       - name: Upload verified AAB for later release
         uses: actions/upload-artifact@v4
         with:
-          name: Lords-of-the-Valley-001-${{ github.run_number }}-AAB-verified
+          name: Lords-of-the-Valley-Strategy-${{ github.run_number }}-AAB-verified
           path: |
             delivery/lords-of-the-valley.aab
             delivery/Verification.txt
@@ -196,7 +202,7 @@ jobs:
       - name: Upload genuine portrait review images separately
         uses: actions/upload-artifact@v4
         with:
-          name: Lords-of-the-Valley-001-${{ github.run_number }}-visual-review
+          name: Lords-of-the-Valley-Strategy-${{ github.run_number }}-visual-review
           path: delivery/visual-review/
           if-no-files-found: error
           retention-days: 3

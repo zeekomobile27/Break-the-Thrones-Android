@@ -12,6 +12,7 @@ import subprocess
 # SHA-256 pins of the retrieved source images, independently compared with the official API MD5.
 # Fetch only these public textures; no account or dependency installation.
 TEXTURE_ASSETS = {
+    'marble_01': ('b10dabea976d68baa976a0d4e8dac58789df8d26a1b50697f320106f1b00a229','77c2a9b549a6a408659f8197be91945aeb0abc33e697f1dd2ce24ee8dc7c2bc0','a3e9f373d22aebc449af73f6a18c9817e2146f17e567a083609ba8fbb62a72f5'),
     'white_plaster_02': ('a1ebbe091bd1ae93d2abd5de8d69f9003a8d0ee6532bcf9a87c2492c97051f23', 'eb572ca3630d5bfde72e2601b1f02412da23ca005cd19384dced8690be4cb783', '4ff1fe957cd161b07f721fe6c28a9459c8c2e8ec65627a26c16e483a07c80d85'),
     'leafy_grass': ('cfa40bc9d9417d1852db8753a8d5917f110c40101179f63543c382e39bc05e4a', '832328216adc0a7e1f70a31d5ee48c9ab7f2152d83816122736cf42ac4b2ebd6', '0c2a1d91aacb8e54a496051b59854e51e456fe858abeade778e308359ef16463'),
     'plaster_stone_wall_01': ('53f220d923dca17a209b64695c1edbdb7e3fa945a4e1965263dabeef75fa36e1', '21a9eda84881c603773bc856d9ed709551a8e55c0527ce3c30b208e1d92a3a45', '4156e5d34e86b9cd0640ea5b4f4033da46a3016e5044f5f9267dca9b32c169bc'),
@@ -50,6 +51,7 @@ def fetch_maps(cache: Path):
 
 # map key, texture repeat in metres, linear albedo tint, normal strength
 MATERIALS={
+    'LOTV_RefMarble': ('marble_01', 1.5, (.98,.97,.94), 0.12),
     'LOTV_RefStone': ('sandstone_blocks_04', 1.85, (.87,.82,.73), 0.12),
     'LOTV_RefMortar': ('rustic_stone_wall', 1.48, (.78,.74,.65), 0.13),
     'LOTV_RefLime': ('white_plaster_02', 1.6, (1.,.99,.95), 0.045),

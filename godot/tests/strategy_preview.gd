@@ -19,7 +19,7 @@ func _run() -> void:
 			var a: Vector3 = scene.npc_homes[i].position
 			var b: Vector3 = lot.position
 			assert(absf(a.x-b.x)>9.5 or absf(a.z-b.z)>9.0)
-	assert(scene.HOME_LEVELS.size()==3)
+	assert(scene.HOME_LEVELS.size()==5)
 	assert(scene.HOME_LEVELS[0].resource_path != scene.HOME_LEVELS[1].resource_path)
 	assert(scene.HOME_LEVELS[1].resource_path != scene.HOME_LEVELS[2].resource_path)
 	# Shared plot coordinate plan remains exactly the one approved by the owner.
@@ -45,5 +45,5 @@ func _run() -> void:
 	assert(scene.desired_distance==195.0)
 	scene._zoom(0.001)
 	assert(scene.desired_distance==7.5)
-	print("PASS 100 empty player plots, 20 scattered separate system homes, three rebuilt levels, real vegetation, bounded camera")
+	print("PASS 100 empty player plots, 20 scattered separate system homes, five independent home levels, real vegetation, bounded camera")
 	quit()

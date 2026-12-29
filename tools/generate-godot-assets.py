@@ -44,6 +44,7 @@ def convert(z, manifest, module, output, photos):
     mats={m["name"]:m for m in manifest['materials']};mats.update({n:{"albedo":None,"normal":None,**m} for n,m in PROP_MATERIALS.items()});matids={}
     mats.update({n:{"albedo":None,"normal":None,"metallic":0.0,"roughness":1.0,"color":[1,1,1,1]} for n in ("LOTV_Ceiling_Reed","LOTV_Foundation_Stone")})
     for n in MATERIALS: mats.setdefault(n,{"albedo":None,"normal":None,"metallic":0.0,"roughness":1.0,"color":[1,1,1,1]})
+    mats["LOTV_RefGold"]={"albedo":None,"normal":None,"metallic":0.88,"roughness":0.29,"color":[0.79,0.52,0.13,1.0]}
     def material(name):
         if name in matids:return matids[name]
         m=mats[name]; p={"metallicFactor":m["metallic"],"roughnessFactor":m["roughness"]}
@@ -166,7 +167,7 @@ def main():
     with zipfile.ZipFile(a.source/'VillageGeometry.lotvpack') as z:
         m=json.loads(z.read('manifest.json'))
         layout=json.loads((a.source/'VillageLayout.json').read_text());assert layout['sceneRevision']==m['sceneRevision']
-        for module in sorted({c['module'] for c in m['chunks']} | {'PalmALod','PalmBLod','MarketPottery','MarketDates','MarketTextiles','MarketGrains','ReferenceHome1','ReferenceHome2','ReferenceHome3','ReferenceCouncil','ReferenceTerrain','ReferenceStall'}):convert(z,m,module,a.output/(module.lower()+'.glb'),photos)
+        for module in sorted({c['module'] for c in m['chunks']} | {'PalmALod','PalmBLod','MarketPottery','MarketDates','MarketTextiles','MarketGrains','ReferenceHome1','ReferenceHome2','ReferenceHome3','ReferenceHome4','ReferenceHome5','ReferenceCouncil','ReferenceTerrain','ReferenceStall'}):convert(z,m,module,a.output/(module.lower()+'.glb'),photos)
         (a.output/'layout.json').write_text(json.dumps(layout,separators=(',',':'))+'\n')
     print("Generated genuine geometry and pinned CC0 PBR material assets; original village layout unchanged.")
 if __name__=='__main__':main()

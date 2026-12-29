@@ -2,7 +2,7 @@ extends Node3D
 ## Real 3D proposal for the approved strategy direction. Deliberately independent
 ## of the existing 4-member Firebase room. No writes, purchases, or fake players.
 const STRATEGY_TERRAIN = preload("res://art/world/referenceterrain.glb")
-const HOME_LEVELS = [preload("res://art/world/referencehome1.glb"),preload("res://art/world/referencehome2.glb"),preload("res://art/world/referencehome3.glb")]
+const HOME_LEVELS = [preload("res://art/world/referencehome1.glb"),preload("res://art/world/referencehome2.glb"),preload("res://art/world/referencehome3.glb"),preload("res://art/world/referencehome4.glb"),preload("res://art/world/referencehome5.glb")]
 const COUNCIL = preload("res://art/world/referencecouncil.glb")
 const REFERENCE_TREE = preload("res://art/world/reference_tree.glb")
 const REFERENCE_SHRUB = preload("res://art/world/reference_shrub.glb")
@@ -21,6 +21,8 @@ const RESIDENT = preload("res://scripts/avatar_visual.gd")
 const LOT_COUNT := 100
 const PITCH_MIN := 0.22
 const PITCH_MAX := 1.50
+@export var visual_review_mode: bool = true
+var upgrade_button: Button
 var camera: Camera3D
 var focus := Vector3(0, 0, 8)
 var desired_focus := focus
@@ -77,7 +79,8 @@ func _setup_environment() -> void:
 	s.shadow_enabled = true
 	s.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	s.directional_shadow_max_distance = 180.0
-	s.shadow_normal_bias = 0.24
+	s.shadow_normal_bias = 0.55
+	s.shadow_bias = 0.35
 	s.shadow_blur = 0.42
 	add_child(s)
 	var sky_material := PanoramaSkyMaterial.new()
@@ -92,7 +95,7 @@ func _setup_environment() -> void:
 	env.ambient_light_color = Color(0.83,0.85,0.91)
 	env.ambient_light_energy = 0.54
 	env.ambient_light_sky_contribution = 0.0
-	env.reflected_light_source = 2
+	env.reflected_light_source = 1
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 0.89
 	env.fog_enabled = true
@@ -174,10 +177,19 @@ func _garden_patch(parent: Node3D, at: Vector3, radius: Vector2, seed: int) -> v
 	patch.position=at+Vector3(0,0.025,0)
 	patch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
+func _disable_terrain_shadow_cast(n: Node) -> void:
+	# Flat land must receive house shadows, not cast a shadow onto itself.
+	# This prevents the distance-dependent staircase/dotted shadow-map pattern.
+	if n is GeometryInstance3D:
+		n.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for child in n.get_children():
+		_disable_terrain_shadow_cast(child)
+
 func _build_village() -> void:
 	# Continuous metre-scale valley surface, with naturally blended worn-earth
 	# lanes and eroded mountains. No overlapping flat terrain tiles.
-	_module(STRATEGY_TERRAIN,root_geometry,Vector3.ZERO)
+	var terrain_instance := _module(STRATEGY_TERRAIN,root_geometry,Vector3.ZERO)
+	_disable_terrain_shadow_cast(terrain_instance)
 	# A market square splits four neighborhoods. Every reserved plot has a unique
 	# ID and non-overlapping footprint; none represents an authenticated account.
 	var plot_id := 0
@@ -193,7 +205,7 @@ func _build_village() -> void:
 			# Reserved player land starts empty. A real player construction will
 			# eventually be a server-authoritative state change; never fake occupied slots.
 			var tier := 0
-			lots.append({"id":plot_id+1,"holder":holder,"tier":tier,"position":p,"visual":null})
+			lots.append({"id":plot_id+1,"holder":holder,"tier":tier,"farmTier":0,"expanded":false,"name":"","owned":false,"position":p,"visual":null})
 			_build_plot(plot_id)
 			plot_id += 1
 	# Twenty system households, deliberately far apart and outside player
@@ -285,6 +297,58 @@ func _build_plot(index: int) -> void:
 		_module(PALM,residence,Vector3(4.15,0,-3.0),Vector3.ONE*.83,float(index))
 		_module(REFERENCE_SHRUB,residence,Vector3(3.40,0,2.5),Vector3.ONE*.55,1.57)
 		_module(CERAMIC_POT,residence,Vector3(2.4,0,-2),Vector3.ONE*.75)
+	if bool(lot.get("expanded",false)):
+		_build_farm_strip(parent, int(lot.get("farmTier",0)), heading)
+
+func _build_farm_strip(parent: Node3D, farm_tier: int, heading: float) -> void:
+	# A reserved side strip INSIDE this player's parcel; never appropriates
+	# another player's plot or an NPC residence. A private farm takes real land.
+	var strip_side := 1.0 if heading>0 else -1.0
+	var x := strip_side*5.42
+	var soil_mesh := PlaneMesh.new()
+	soil_mesh.size=Vector2(1.38,6.3)
+	var soil_res := floor_material.duplicate() as StandardMaterial3D
+	soil_res.albedo_color = Color(.49,.38,.23)
+	soil_res.uv1_scale=Vector3(1.0,3.2,1)
+	soil_mesh.material=soil_res
+	var soil := MeshInstance3D.new()
+	soil.mesh=soil_mesh
+	parent.add_child(soil)
+	soil.position=Vector3(x,0.03,0)
+	for z in [-3.16,3.16]:
+		_box(parent,Vector3(x,.16,z),Vector3(1.38,.30,.20),wall_material)
+	if farm_tier>0:
+		# Reusable genuine leaf geometry grouped with MultiMesh, not sprites.
+		var crop_mat:=StandardMaterial3D.new()
+		crop_mat.albedo_color=Color(.34,.55,.17) if farm_tier==1 else Color(.44,.64,.23)
+		crop_mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+		var plant:=SurfaceTool.new()
+		plant.begin(Mesh.PRIMITIVE_TRIANGLES)
+		plant.set_material(crop_mat)
+		for branch in range(7):
+			var a:=TAU*float(branch)/7.0
+			var direction:=Vector3(cos(a),0,sin(a))
+			var across:=Vector3(-sin(a),0,cos(a))*.025
+			var height:=.24+farm_tier*.10+float(branch%3)*.025
+			var tip:=direction*.16+Vector3(0,height,0)
+			var middle:=direction*.06+Vector3(0,height*.62,0)
+			var vein:=Vector3(0,.025,0)
+			for pos in [vein,middle-across,middle+across,middle-across,tip,middle+across]:
+				plant.set_uv(Vector2(pos.x*2.0,pos.y*2.0))
+				plant.add_vertex(pos)
+		plant.generate_normals()
+		var leaf:=plant.commit()
+		var mm:=MultiMesh.new()
+		mm.transform_format=MultiMesh.TRANSFORM_3D
+		mm.mesh=leaf
+		mm.instance_count=22+farm_tier*10
+		for i in mm.instance_count:
+			var row:=i/3
+			var p:=Vector3(x-.45+float(i%3)*.45,.20+farm_tier*.05,-2.9+float(row)*5.8/float((mm.instance_count+2)/3))
+			mm.set_instance_transform(i,Transform3D(Basis(Vector3.UP,float(i)*.77),p))
+		var veg:=MultiMeshInstance3D.new()
+		veg.multimesh=mm
+		parent.add_child(veg)
 
 func _filter_materials(node: Node) -> void:
 	# Reuse imported material resources and mipmap-filtered scanned surfaces.
@@ -304,6 +368,7 @@ func _setup_life() -> void:
 	var routes := [[Vector3(-1.3,0,11),Vector3(-1.3,0,-15)], [Vector3(1.2,0,-13),Vector3(1.2,0,16)], [Vector3(-5.8,0,4),Vector3(-5.8,0,11)], [Vector3(5.7,0,-7)], [Vector3(-5.7,0,-23)], [Vector3(-2.5,0,-17)], [Vector3(2.6,0,0)]]
 	for i in routes.size():
 		var person := RESIDENT.new()
+		person.model_path="res://art/character/reference_resident.glb"
 		if not person.load_character({"face":"face%02d"%(i%3+1),"clothing":"robe%02d"%(i%3+1)}):
 			person.free()
 			continue
@@ -559,15 +624,21 @@ func _setup_ui() -> void:
 	actions.add_child(info)
 	var controls := HBoxContainer.new()
 	actions.add_child(controls)
-	controls.add_child(_localized_button("ترقية","Upgrade",func():
-		if selected>=0:
-			lots[selected].tier=mini(int(lots[selected].tier)+1,3)
-			_build_plot(selected)
-			_update_info()))
+	upgrade_button=_localized_button("ترقية","Upgrade",_request_upgrade)
+	controls.add_child(upgrade_button)
 	controls.add_child(_localized_button("إغلاق","Close",func():
 		panel.hide()
 		selection.hide()))
 	panel.hide()
+	_update_info()
+
+func _request_upgrade() -> void:
+	# Only the dedicated visual-review scene may exercise a local model level.
+	# The production subclass overrides this with the authoritative request.
+	if not visual_review_mode or selected<0:
+		return
+	lots[selected].tier=mini(int(lots[selected].tier)+1,5)
+	_build_plot(selected)
 	_update_info()
 
 func _update_info() -> void:

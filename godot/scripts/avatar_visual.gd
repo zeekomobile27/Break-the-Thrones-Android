@@ -2,6 +2,7 @@ extends Node3D
 class_name ValleyAvatarVisual
 
 const MODEL := "res://art/character/historical_traveler.glb"
+@export var model_path: String = MODEL
 var _model: Node3D
 var _animation: AnimationPlayer
 var _idle := ""
@@ -16,7 +17,7 @@ var _blink_remaining := 0.0
 var _clock := 0.0
 
 func load_character(appearance: Dictionary = {}) -> bool:
-	var scene = load(MODEL)
+	var scene = load(model_path)
 	if not scene is PackedScene:
 		return false
 	_model = scene.instantiate()

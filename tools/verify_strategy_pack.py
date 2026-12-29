@@ -1,0 +1,25 @@
+"""Verify signed Android assets actually contain the online strategic app,
+not the offline preview or obsolete walking scene. Do not extract config."""
+import sys,zipfile,pathlib
+with zipfile.ZipFile(sys.argv[1]) as z:
+    entries=set(z.namelist())
+    # Godot Android Gradle exports resources directly under assets/ on Android.
+    def present(needle):return any(needle in n for n in entries)
+    if not (present('strategy/live_village.tscn') or present('live_village.tscn-')):
+        # Some templates use the single project data pack, check only its
+        # directory-table strings, never print or inspect runtime credentials.
+        candidates=[n for n in entries if n.startswith('assets/') and n.endswith('.pck')]
+        if not candidates:raise RuntimeError('Strategic entry scene absent from Android package')
+        pck=z.read(candidates[0])
+        assert all(key in pck for key in (b'live_village.tscn',b'reference_resident.glb',b'referencehome1.glb',b'referencehome5.glb',b'referenceterrain.glb',b'live_entry.gd',b'village_session.gd'))
+        assert b'strategy_preview.gd' not in pck and b'art/character/historical_traveler.glb.import' not in pck
+    else:
+        for key in ('reference_resident.glb','referencehome1.glb','referencehome5.glb',
+                    'reference_tree.glb','referenceterrain.glb','referencecouncil.glb',
+                    'scripts/strategy/live_entry.gd','scripts/strategy/village.gd','village_session.gd','secure_session.gd'):
+            # Godot compiles GDScript to .gdc in some exports; match stems.
+            assert present(key) or present(key.removesuffix('.gd')),key
+        assert not present('strategy_preview.gd')
+        assert not present('historical_traveler.glb')
+    print('PASS signed package contains live strategy entry and resident assets; no visual-review harness or old avatar asset.')
+print(f'Package file bytes: {pathlib.Path(sys.argv[1]).stat().st_size:,}')

@@ -18,6 +18,8 @@ GRASS='LOTV_RefGrass'
 MOUNTAIN='LOTV_RefMountain'
 CANVAS='LOTV_RefCanvas'
 CLOTH='LOTV_Woven_Madder'
+MARBLE='LOTV_RefMarble'
+GOLD='LOTV_RefGold'
 
 class Art:
     def __init__(self,seed): self.s={};self.rng=random.Random(seed)
@@ -161,6 +163,25 @@ class Art:
         self.box(WOOD,(x,.32,z+.26),(w*.79,.16,.65))
         for a in (-.30,.30):self.box(WOOD,(x+a*w,.14,z+.26),(.11,.28,.53))
         self.box(CLOTH,(x,.425,z+.26),(w*.75,.085,.59),(.81,.75,.69,1))
+    def luxury_court(self,w,d,columns):
+        # A raised marble courtyard, with individual slabs and polished metal
+        # inlays. Ornament stays small and consistent with historical stonework.
+        for iz in range(5):
+            for ix in range(8):
+                dx=w/8;dz=d/5
+                self.box(MARBLE,(-w/2+(ix+.5)*dx,.080,-2.0-d/2+(iz+.5)*dz),(dx-.015,.065,dz-.015),(.98,.97,.91,1))
+        self.box(GOLD,(0,.124,-2.0-d/2+.08),(w,.016,.038),(.98,.94,.82,1))
+        for x in columns:
+            for z in [-1.1]:
+                self.box(MARBLE,(x,.19,z),(.61,.28,.61))
+                self.box(MARBLE,(x,1.25,z),(.34,1.86,.34))
+                self.box(GOLD,(x,.39,z),(.40,.052,.40))
+                self.box(GOLD,(x,2.13,z),(.40,.052,.40))
+                self.box(MARBLE,(x,2.23,z),(.56,.16,.56))
+        # Real decorative panels rather than painted text. Gilded metal bosses.
+        for x in (-3.5,3.5):
+            self.box(GOLD,(x,.99,-4.3),(.19,.19,.065),(.94,.92,.78,1))
+            self.box(MARBLE,(x,1.13,-4.3),(.34,.09,.35))
     def finish(self):return [(k,m.v,m.i,m.c) for k,m in self.s.items() if m.i]
 
 def residence(level):
@@ -175,7 +196,7 @@ def residence(level):
         a.room(2.46,2.18,3.01,3.20,2.47,door=False)
         a.yard(9.3,8.10,.94)
         a.shade(2.25,-1.66,2.58,2.25)
-    else:
+    elif level==3:
         a.room(-1.37,1.35,5.62,4.96,3.10,fancy=True)
         a.room(2.66,1.95,2.60,3.78,2.55,door=False)
         a.room(-1.65,2.0,3.43,2.90,2.46,y=3.22,door=False,fancy=True)
@@ -184,6 +205,35 @@ def residence(level):
         for i in range(12):
             h=.252*(i+1);a.box(ROOF,(1.76,h/2,2.50-i*.27),(.82,h,.265),(.92,.89,.84,1))
         a.box(LIME,(1.30,3.05,-.50),(1.10,.19,.83))
+    elif level==4:
+        # A larger manor, two linked reception wings and a decorated porch.
+        a.room(-1.65,1.30,5.72,4.96,3.36,fancy=True)
+        a.room(2.40,1.48,3.09,4.22,2.83,door=False,fancy=True)
+        a.room(-1.50,1.92,3.50,3.15,2.62,y=3.48,door=False,fancy=True)
+        a.yard(10.35,8.80,1.16)
+        a.luxury_court(5.9,2.4,[-2.3,0.0,2.3])
+        a.shade(2.6,-2.15,2.78,2.28)
+        for i in range(13):
+            h=.263*(i+1);a.box(MARBLE,(1.51,h/2,2.81-i*.28),(.84,h,.27))
+        a.box(GOLD,(-1.55,3.51,-1.22),(5.53,.06,.09))
+    else:
+        # Distinguished historical villa: taller central reception, symmetric
+        # side wings, furnished shaded terrace, marble paving and restrained
+        # gilded trim. Fits within the approved parcel; no neighboring land.
+        a.room(0,1.30,6.30,4.89,3.48,fancy=True)
+        a.room(-3.78,2.0,1.78,3.62,2.73,door=False,fancy=True)
+        a.room(3.78,2.0,1.78,3.62,2.73,door=False,fancy=True)
+        a.room(0,1.68,4.12,3.74,2.78,y=3.60,door=False,fancy=True)
+        a.yard(10.65,9.25,1.25)
+        a.luxury_court(6.45,2.60,[-2.55,-.85,.85,2.55])
+        for x in [-3.8,3.8]:
+            a.shade(x,-2.14,1.7,1.96)
+        for i in range(14):
+            h=.255*(i+1);a.box(MARBLE,(3.55,h/2,2.66-i*.26),(.77,h,.25))
+        for y in [3.50,6.36]:
+            a.box(GOLD,(0,y,-1.10),(6.1 if y<5 else 4.02,.07,.095))
+        for x in (-2.67,2.67):
+            a.box(GOLD,(x,2.45,-1.17),(.23,.23,.08))
     return a.finish()
 
 def council():
