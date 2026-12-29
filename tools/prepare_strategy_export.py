@@ -1,0 +1,50 @@
+"""Add all statically named production resource dependencies to both selective exports.
+
+Godot 4.8's selected-resource export did not follow a texture preload in
+village.gd. The editor project passed, but the shipped script could not parse.
+Use the exact selected production scene/script closure (not a blanket export).
+"""
+import json, pathlib, re
+ROOT=pathlib.Path(__file__).resolve().parents[1]/"godot"
+PAT=re.compile(r'"(res://[^"\n]+)"')
+
+def references(selected):
+    pending=list(selected)
+    seen=set()
+    while pending:
+        name=pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        source=ROOT/name.removeprefix("res://")
+        if not source.is_file():
+            if name=="res://config/runtime.json": # created only in protected CI step
+                continue
+            raise RuntimeError("Missing source asset: "+name)
+        if source.suffix in (".gd",".tscn",".tres"):
+            for resource in PAT.findall(source.read_text(encoding="utf-8")):
+                if resource not in seen:
+                    pending.append(resource)
+    return seen
+
+def selected_resources():
+    presets=(ROOT/"export_presets.cfg").read_text()
+    rows=re.findall(r'(?m)^export_files=PackedStringArray\((.*)\)$',presets)
+    if len(rows)!=2:
+        raise RuntimeError("Expected two selective Android exports")
+    selections=[set(PAT.findall(row)) for row in rows]
+    if selections[0]!=selections[1]:
+        raise RuntimeError("APK/AAB export lists differ")
+    return selections[0]
+
+def main():
+    p=ROOT/"export_presets.cfg"
+    selected=selected_resources()
+    assets=references(selected)
+    # Runtime JSON is included by the original include_filter, not editor import.
+    assets.discard("res://config/runtime.json")
+    row="export_files=PackedStringArray("+",".join(json.dumps(x) for x in sorted(assets))+")"
+    p.write_text(re.sub(r'(?m)^export_files=PackedStringArray\(.*\)$',lambda _:row,p.read_text()))
+    print(f"PASS explicit production resource closure: {len(assets)} selected, {len(assets-selected)} added")
+if __name__=="__main__":
+    main()

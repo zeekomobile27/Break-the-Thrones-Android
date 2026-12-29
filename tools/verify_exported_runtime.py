@@ -1,0 +1,47 @@
+"""Run the actual exported Android resource tree with Godot headless.
+No production Firebase config, account, or native Android API is used.
+The exact compiled scripts, imported scenes and textures are checked, rather
+than just checking names or re-testing the unexported editor checkout.
+"""
+import pathlib, subprocess, sys, tempfile, zipfile
+from prepare_strategy_export import selected_resources, references
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+apk=pathlib.Path(sys.argv[1])
+godot=sys.argv[2]
+expected=references(selected_resources())-{"res://config/runtime.json"}
+def audit(z,prefix):
+    paths={n.removeprefix(prefix) for n in z.namelist() if n.startswith(prefix)}
+    missing=[]
+    for res in sorted(expected):
+        p=res.removeprefix("res://")
+        if not any(p+suffix in paths for suffix in ("",".remap",".import")):
+            missing.append(res)
+    if missing:
+        raise SystemExit("Missing exported assets: "+", ".join(missing))
+    assert "config/runtime.json" in paths, "Production runtime config missing"
+    assert "project.binary" in paths, "Expected actual exported Godot project"
+if len(sys.argv)>3:
+    with zipfile.ZipFile(sys.argv[3]) as aab:
+        audit(aab,"base/assets/")
+    print(f"PASS signed AAB contains all {len(expected)} production resource paths")
+with zipfile.ZipFile(apk) as z:
+    audit(z,"assets/")
+    with tempfile.TemporaryDirectory(prefix="lotv-pack-test-") as folder:
+        dest=pathlib.Path(folder)
+        for n in z.namelist():
+            if not n.startswith("assets/") or n.endswith("/") or n=="assets/config/runtime.json":
+                continue
+            out=dest/n.removeprefix("assets/")
+            assert out.resolve().is_relative_to(dest.resolve())
+            out.parent.mkdir(parents=True,exist_ok=True)
+            out.write_bytes(z.read(n))
+        # Source test harness is external, not shipped. It opens the production
+        # boot scene and performs a test-only session handoff into the EXPORTED
+        # live world, with no real network or security credentials.
+        result=subprocess.run([godot,"--headless","--path",str(dest),"--script",
+            str(ROOT/"godot/tests/boot_smoke.gd")],capture_output=True,text=True,timeout=90)
+        log=result.stdout+result.stderr
+        print(log)
+        if result.returncode or "PASS threaded world loading" not in log or "SCRIPT ERROR" in log:
+            raise SystemExit("Exported app runtime smoke failed")
+print(f"PASS actual signed APK exported runtime and {len(expected)} resource paths")

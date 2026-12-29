@@ -9,11 +9,13 @@ const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
 const DARK=Color("#241309")
-const CENTERS={"keep":Vector3(0,1,-9.7),"orchard":Vector3(-8,0,-6),"farm":Vector3(-8,0,8),"mine":Vector3(8,0,-8),"fountain":Vector3(0,0.8,7.3),"gate":Vector3(0,0,15)}
-const PINS={"keep":Vector3(0,1,-7),"farm":Vector3(-8,0.5,7),"orchard":Vector3(-8,1,-6),"mine":Vector3(8,1,-7),"gate":Vector3(0,1,15)}
+const CENTERS={"keep":Vector3(0,1,-9.7),"orchard":Vector3(-8,0,-6),"farm":Vector3(-8,0,8),"mine":Vector3(9.15,0,-9.75),"fountain":Vector3(0,0.8,7.3),"gate":Vector3(0,0,15)}
+const PINS={"keep":Vector3(0,1,-7),"farm":Vector3(-8,0.5,7),"orchard":Vector3(-8,1,-6),"mine":Vector3(9.15,1,-8.15),"gate":Vector3(0,1,15)}
 var estate:Node3D
 var estate_camera:Camera3D
-var target:=Vector2.ZERO
+const DEFAULT_TARGET:=Vector2(0,-2.0)
+const DEFAULT_ZOOM:=27.0
+var target:=DEFAULT_TARGET
 const PAN_LIMIT:=Vector2(10,12)
 const ZOOM_MIN:=13.0
 const ZOOM_MAX:=38.0
@@ -90,7 +92,7 @@ func setup(host:Node3D)->void:
 	estate_camera=Camera3D.new()
 	estate_camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	estate_camera.keep_aspect=Camera3D.KEEP_WIDTH
-	estate_camera.size=27.5
+	estate_camera.size=DEFAULT_ZOOM
 	estate_camera.near=.1
 	estate_camera.far=650
 	village.add_child(estate_camera)
@@ -287,7 +289,7 @@ func leave_view()->void:
 func _sync_estate_camera()->void:
 	if not is_instance_valid(estate_camera):return
 	var at:=Vector3(target.x,0,target.y)
-	estate_camera.position=at+Vector3(8,26,39)
+	estate_camera.position=at+Vector3(10.5,25.0,39.0)
 	estate_camera.look_at(at+Vector3(0,2,0),Vector3.UP)
 
 func _point(p:Vector3)->Vector2:

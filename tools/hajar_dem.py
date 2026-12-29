@@ -311,3 +311,72 @@ def load():
     assert hashlib.sha256(raw).hexdigest()==ELEVATION_SHA256
     assert min(heights)==630 and max(heights)==1877
     return heights
+
+
+# Geological microrelief from the actual CC0 Poly Haven Cliff Side displacement
+# map. Official 1K JPEG MD5 matches API: c80689a88e38487c36cc92f21b2e1604.
+# Original source SHA256: ea5b276f7ecc84e0f8052229499d0db2af56907e26a66768509047fdff3507bd
+# 64x64 Lanczos-resampled grayscale displacements, encoded for offline builds.
+ROCK_SIZE=64
+ROCK_SHA256="36a77ff7e905e28917e48e7aa78ad2053a65d4a8c932ee03102cc23298b429e1"
+_ROCK_B85=(
+    'c-kdbXLB1_cKwUC$D`3IQ4%u(0T4N-'
+    '4nU(5y3rXq5IF}T5ClmvN|Z!NyEEFI_1IqT+BIdn%2od24_jql$PJQU6>#sn@4R!*J#R2MIlsI-'
+    'o76M;VliK+)oaa0dpJG2yuN;S|L$hiX%2eT`egO#Pk;LLKmPUSA8+SXa`V9K^t$~qUMn>#jsEe;>SS0^%C&l@Kj`&Gqrq@In=j9='
+    'uFjVyqi(O)8J_<1>#zUz*Z=wN|N8fT{_VB!V$19bcs)2HWJ^4suJ=d1dQsJi)n>cZhVR4E?Ttpqrx$N7&(BVm%lY)|=Kb{_{_;;>'
+    'fBflT9@Ck9o`65ZBpE@VkT5OD93{x<e7RCNs?{5fW~13|x4Yxx*=#<apDdQEv*q-'
+    '7JQxldwR%AoBuV9IN|f1@#AgV*6D4DDk{7jXHdiQ?E7eA=R;$(;%~q$=?F~kg>3lXjo=oPavsMY7VzF2#rj>j)nJ*WLT*&42g%ON'
+    'kQj(%+>1;L+U&-f-rOHti%4q^9!{Gp)@w~0bvZ6?$q-'
+    'L|(Vw#onm6FCHUbin8LP#dbr&6LMYw5JAsObz8Qz#UV)`hfMZGfg<WLTPJSeBDuokE7@vZZ`F#h?M7&lf-'
+    '`E|p3Nk_@3~RZVAeaH6I18j)5THqz^Mnt7Rr=#(HTkU%4)Og1H?7y=Ci0zsS=Bo!8h_;gx>0<<h_0m9eutxm69uU4D2v;^e~DL%#'
+    'XVl+;1T#92zl4hWI2rO2sc_kK!Mk3)*&?l5CrF{A5s0wFNtL8OL>0hr@O;uzG5+uk(f=U)Lnj}{Gu(?hX{wx;5p8vpNHXR%snBoA'
+    'Ys%0~oLb(i>=W}ZP_PTUbDwmJo1VlcaDHePE$*|oSP6plKc)ECVGJA7k+t=%L2EE=w@O&!CB{_~)(&<blt)++Or_<$Zww#aqO_k0'
+    '9VH%y$Y(DBu=Vv#!H*YVxy<x-r;`Qd%zTRk$#NtFO7EdGyiiQ2bj@xf8|M>IofBbwis^mn1%atm%&UilTciN+~%Zuft-'
+    '>Mh0=0{JSK6|-qa5~*SzZa18`AIR8$&_lNliBL)*FXOJWs=c&US?ukw$K<)yX|hHJs1rK?Ru%8Nv7}q{<|M`j0Z-'
+    '5z<gjnJhUTPZ!%vj&(7~|PA}g+e7bFkESnOO6eEb4=BPWI)|>5Sy;jbu5=WaK|IOb%-P+#S-rd>V-'
+    'QCme`jm2~KLq|y<|p0x>gN7#Qcwk+<AoH<YsKz#wX9cb<w8yqIU0|6UO(G>{p{t&#>;QNuQt8eYPnKtHer$eQFk~$dov&P>&0BIS'
+    'WU62RyjVM0S{GCNRk8^aC=PqueP2(e*E}1PoF<|wYzB!%Fq|Ne5sHv9_35*?r^p|n+;mkqe@4LQhd7A@1~U`Ma0l>(C<97J6(=L<'
+    'KFA-?UyeO0*+vek!XfXiORZrWHn!^cE|JO$?<SBy_Q@E#T7~=NyZ}~uiI%g>-'
+    'UUiPZYyLHoM2?iIZd;#RwdYCnzS#@o9$QQ|U@;e*5wM!>2F5<K5_*xoJu8IjlfCy?)<dvU-'
+    'Ct3dM;8uksk3WGOs`VJJp&V!AFQc%Cf`=eO@aJUo2-AX)tpG)~h(DiRI^BavVz7>Y*2(KwEA3P_rmKyXSF87dLy3)OPD-YDnuO0h'
+    'A$xxBi*zPiiD5<zDujL;MWBX|sfcqC3IX_`&494D}x*N3yYTD?-'
+    'PkB7a%@uHK_luSC?n#~r=<yk&m%vlX42ZedP{$My9juH%?<OEToV|a`}V@aPa$mBYsL4Q0RPbZUMMdp*qBtvDYwPt(NNY{>xPdB!'
+    '#ZW0y*Z4jlbwib{qO(Yc=BiLv#jPv<=d%PU?I<0zLCF0N%1Wu&nbg@?DQ^>*o?w-LOiZLmE-6b3+r8APuifKhm@jxg7qm^8-+-'
+    'OvaCEzy|LlM9yAt<UO%aY{Ub-COwr`r=maGd6NQOOtcswjyp8H?d)G#tT5hL=);qRFBt3MramNq_)i`IIck*q-'
+    'jdaOiM(+%9*NVpv{~RaMK#NnVmgP(+qtlSx4oWKES}K{>@qnH<P!7K%&q2`Z-'
+    'F(0yw&o73Sz5DdrTB*0IicsxN;^jdJWd^QL2p~@ienj)k!`FyS*B?y2RwC-'
+    '@nVAbmlM&se3!{_w{!jUL~V$onI97S;q!{WqRnb+bBT1k-'
+    '<m6CxPnIsww1cLx&)a&)SEJmHtVzt|C4!6ha^8p}$h|eE_T#x_+76_3{vJ4SJe1QZ&z|wIHMKM_vXd)H|_8a!}h66L?a6qWj=5#t'
+    '7ki!413=D^LNQxxl@dWDiCK#GzfFz2lh&&f3;ow<9_hNHvYfq;)noJh!;ei?64y`t)3(5&V4j?s#Mo<iix;-'
+    'e6ECa(SFC<emjZ>1qOPuxD<Ht`nUTtpgZEtRGy?njBv-d66p$#f>x!wPt2r>oi-XKDx6jh`UoQ_3lQ4o?m?b(0){K@x!_nYU>p8o'
+    'LY(esUMi*euVFzG-'
+    'B;c%c7o89h!AGgnR;Pi$QbTSci`O%P@f*J@k>M|P+O*>m#uO5B(Xk%;JXpKgK;ecu5#jBltgJE9}Vrnu#GNWaG(`a#r5j5a9wEEn'
+    'K5h6|`;z-CF4*G&Y^Zxesp2g|(hG0NZQJry5=d!$hwQV$lq`rLpdTVoM<MHO6+2(eytFqX24wOicEGGzJ5_-'
+    'dLbNEA8EQ*my7>ZFRlkkVbKD&pBzI^)ZhsV!1o;`W~Y#Ukz>e$v94}DG;-eCX&Cb1~4DGTl(r-'
+    'HVx4+V=ss|vh8kW#{Bx0<bP!^VqEqs`^AnJgCl_AVu85)KU%Kobd)WMG7AS~i!>rWH_gC0nkopZZbdNX24^-'
+    ')6HJ^@r|I2t}j8AVwm=Xgrw$`(w9wBWv0MNoWS-0VG6~7!?dzvs$T?YV&3xEyny*#Nv!6V6=PO4!aXvOTZXF5d=qVro%O3-'
+    'NA4KxQ|96SS&%2Nnx$ovRVL#*QjPWp^%eOMb2rnSS)7qA)Lytk02lc5<=}}tJUs=CbroePCvqN@wLzptN>OdS8I1VotmN)k2<px!'
+    'KgPF3_6|h$%f99<dX!Bh5Vrqw2aFOr9sn#F^1=9(BN=1A%k&9mulsDtCB6Y$LDufl4-'
+    '|a(e3DsFD(egCP_RBv<~A09!C+JpuondYn`ED2#UlRMfv8Xa+PMSQtM66mIY53b_i`va*~u{SUebvU|1B5(JV*}$AR2%V2fxh62e'
+    ')UNH9{l+8PeK)k>|}8g#OV4I|gWLV>RU=CKS4RD}7o7Ue`7kK@p-'
+    '1PN{FhbcrQOWn!o>FR7X%z%f<l}jpW3J1eTIEqBz#Gnuy!^s5AP$0b|25K1r{lP%PC>(Nkrfc`PcH})3#86Nq-'
+    'm~Kam4X*&LnP`8`FshEq(FCh8Vd*3pZNjJDB_QZs?r&P<TqPjs5=r(ujMed^Zi;|>{hG81uboJxO_0Sl7JW+iv-'
+    '*@tIZBXaJjsPeuf~*6&TLdD%k3(90R?IBCcoOzuG<6(;1Bi7ElJ=o{7lhRSi5P8THvsdN@~;*<wD>dpU&{%LUNgOhyJ;XQ?Reb=e'
+    'R0_VoLEI>X-'
+    'X_U^txzo|3enQ}3!$tfb_FgYwnaDICI=Jrc#uGMVRj;e*y<XDAXQj}~atFdG_>fF{jJvO_=XgS#NM?e@wQOl=g7Wdd;-'
+    '@x9e+hFoWDKVoRwOife4_~`EE!O~>HJctcvTAT=AKHy#DK;MA`6NX#9GEF7#YMt=N(8zTc@CP0q(p6ad3yc3FQ1mjv-xB===X+;#'
+    'p;-HI-'
+    'I@;SZI!62+(BEU&z6*OdKvz?cU^aC4e)d$OKkfo!@`?^8VBPyZ85Zw^wg2&dydBt*FQA@&s9)r7(<5fVZK5>d?8=(e=A`?>>C~{j'
+    'J0^aSTBty+8l*55N3$^Y-@U`s(WH^5X1dF<+EJ=0l4cVS(cuU&#Z$8V?=M#Kp_c@H~9{a#Jj6sT8kh_y7Bs-#*;GIX_#So-'
+    '7vg=>$ybsNmb#-M1piOu1Gp^(Mnoxmhb@Gm6@Ldk^csy?cLA>GTGza-'
+    ';U?uYdk{cfFhgZj&*@f>CZZvyT1UjRRD!^rqeV<n(6I9UTvPaPh3boo%{Woh?S4#nsJ4vsS<P&wu%Fz8DO8-'
+    'EODdXw<7m<x)YV2*l^`F@^T{cr-bAb91>`E{32~N99(3GFzU`CzIv%+jrOJ7w3T2$#^t59>D$SD5s^1FnMKx!6Po4pUXG8gXwa0b'
+    '^q@A&B=7wsaG3oXSrO=W~-~4+Yb-#Zm-VIPUh3aYB?E>y65vsMgdaeC=&8G{e)a<^ygP^-`>Cf0DC;{*Q$-'
+    'qaC!>=&d={YzJK`g`7>Y#8D`6q2~_aQKfWJ>F8E;#Mtlwr%B8FQ<@N2|yZhVI$#m4N*Px)`Y&squFYms5`t<qB!`;=z>2xsz@cM('
+    '3U%oy(bVC7uz~c^h>~1uftq<oXtINB)s|DQB*VocI06!WIr{^~}cOO4LyajAV{b9G(TTCw=?vI=8xfBe9{7#R@>Bae6t^a>_tWWC'
+)
+def load_rock_displacement():
+    raw=zlib.decompress(base64.b85decode(_ROCK_B85))
+    assert len(raw)==ROCK_SIZE*ROCK_SIZE
+    assert hashlib.sha256(raw).hexdigest()==ROCK_SHA256
+    return raw

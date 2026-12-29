@@ -131,6 +131,12 @@ func _run() -> void:
 	village.desired_distance=13.5
 	village._sync_camera(1.0)
 	await _snap("22-system-house-front.png")
+	# Inspect actual rocky relief at a smaller view distance, not only the
+	# overview in which all stone features are distant. Maintain fixed yaw.
+	village.desired_focus=Vector3(-65,0,-75)
+	village.desired_distance=150.0
+	village._sync_camera(1.0)
+	await _snap("24-rocky-valley-approach.png")
 
 	# A real imported/constructed bird close-up for mesh/wing inspection.
 	# This diagnostic only freezes an instant; the production camera remains fixed-angle.

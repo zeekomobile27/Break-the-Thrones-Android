@@ -24,10 +24,11 @@ func setup(host:Node3D) -> void:
 	village._module(COURT,self,Vector3.ZERO)
 	# Garden/orchard is landscape decoration only. Low crop models are built
 	# separately and exclusively follow the farm tier acknowledged by server.
-	for x in [-10.5,-5.3]:
-		for z in [-10.6,-5.9]:
-			village._module(village.REFERENCE_TREE,self,Vector3(x,0,z),Vector3.ONE*.65,(x+z)*.18)
-			village._module(village.REFERENCE_SHRUB,self,Vector3(x+1.0,0,z+1),Vector3.ONE*.43,z*.2)
+	for x in [-10.6,-7.55]:
+		for z in [-10.2,-5.9]:
+			var base:=.34 if x>-9.0 and z>-7.0 else .29
+			village._module(village.REFERENCE_TREE,self,Vector3(x,base,z),Vector3.ONE*.68,(x+z)*.18)
+			village._module(village.REFERENCE_SHRUB,self,Vector3(x+.65,base,z+.70),Vector3.ONE*.46,z*.2)
 	for x in [-11.2,11.1]:
 		for z in [-12.5,12.6]:
 			village._module(village.PALM_LOD,self,Vector3(x,0,z),Vector3.ONE*.8,z*.24)
@@ -50,20 +51,20 @@ func setup(host:Node3D) -> void:
 		"keep":keep_box,
 		"farm":AABB(Vector3(-11.2,0,1.4),Vector3(6.6,.9,11.7)),
 		"orchard":AABB(Vector3(-12.5,0,-12.8),Vector3(9.7,4.7,10.1)),
-		"mine":AABB(Vector3(5.15,0,-12.25),Vector3(6.5,3.3,7.5)),
+		"mine":AABB(Vector3(7.0,0,-12.6),Vector3(5.25,3.4,6.65)),
 		"fountain":AABB(Vector3(-1.9,0,5.4),Vector3(3.8,2.2,3.8)),
 		"gate":AABB(Vector3(-3.4,0,14.4),Vector3(6.8,4.7,1.5)),
 	}
 	_add_label("farm","المزارع","Farms",Vector3(-8.1,1.35,9.5))
 	_add_label("orchard","البستان","Orchard",Vector3(-8.0,3.8,-6.0))
-	_add_label("mine","منجم الذهب","Gold mine",Vector3(8.15,3.0,-7.1))
+	_add_label("mine","منجم الذهب","Gold mine",Vector3(9.15,3.0,-8.2))
 	_add_label("keep","القلعة","Castle",Vector3(0,3.35,-9.7))
 	# Dedicated roles, never shared paths through props. The west farm
 	# worker occupies a bare aisle between crop rows; the east pedestrian
 	# has an isolated strip entirely clear of fountain, pots and stalls.
 	_add_resident("walk",Vector3(2.75,.12,4.0),PI,0)
 	_add_resident("farm",Vector3(-8.70,.20,7.2),PI*.5,1)
-	_add_resident("orchard",Vector3(-9.45,.12,-6.25),-PI*.5,2)
+	_add_resident("orchard",Vector3(-9.45,.32,-6.25),-PI*.5,2)
 	_add_resident("sort",Vector3(6.48,.12,5.80),PI*.5,0)
 	_make_sorting_station()
 	village._filter_materials(self)
@@ -274,17 +275,17 @@ func _make_gardens()->void:
 	# Distinct actual working buildings: farmhouse, mine workshop and
 	# storehouse. They are local architectural scenery, not new balances.
 	village._module(village.NPC_HOME,self,Vector3(-8.65,0,-1.8),Vector3.ONE*.46,PI)
-	village._module(village.NPC_HOME,self,Vector3(8.65,0,-3.5),Vector3.ONE*.43,PI*.50)
+	village._module(village.NPC_HOME,self,Vector3(10.2,0,-2.4),Vector3.ONE*.40,PI*.50)
 	village._module(village.NPC_HOME,self,Vector3(9.15,0,8.6),Vector3.ONE*.46,PI*.50)
 	# Living planted forecourt, keeping the pedestrian's isolated walking
 	# corridor clear, and lush outskirts rather than blank surrounding dirt.
-	for at in [Vector3(-3.95,0,1.65),Vector3(5.7,0,-.75),Vector3(5.45,0,12.9),Vector3(-4.2,0,14.0),Vector3(10.3,0,12.9)]:
-		village._garden_patch(self,at,Vector2(1.15,1.4),int(at.x*31))
+	for at in [Vector3(-3.95,0,1.65),Vector3(5.7,0,-.75),Vector3(5.65,.35,12.9),Vector3(-4.2,0,14.0),Vector3(10.45,.41,12.95),Vector3(10.4,.34,5.55)]:
+		if at.y<.1:village._garden_patch(self,at,Vector2(1.15,1.4),int(at.x*31))
 		village._module(village.REFERENCE_SHRUB,self,at,Vector3.ONE*.65,at.z)
 		village._module(village.CLAY_POT,self,at+Vector3(.6,0,.55),Vector3.ONE*.64)
 	_make_outer_countryside()
 	for x in [-10.0,-6.7,6.7,10.0]:
-		village._module(village.REFERENCE_SHRUB,self,Vector3(x,0,14.2),Vector3.ONE*.55)
+		village._module(village.REFERENCE_SHRUB,self,Vector3(x,.25 if x< -9.0 else 0,14.2),Vector3.ONE*.55)
 	# Marble fountain enclosure, columns and true water geometry.
 func _make_outer_countryside()->void:
 	# Established orchard terraces and a modest stone hamlet around the
@@ -360,8 +361,8 @@ func _make_fountain()->void:
 	basin._make_basin()
 	basin._make_fountain()
 	var mat:=StandardMaterial3D.new()
-	mat.albedo_color=Color(.76,.68,.53)
-	mat.roughness=.55
+	mat.albedo_color=Color(.57,.54,.46)
+	mat.roughness=.86
 	for j in 32:
 		var a:=TAU*j/32.0
 		var edge:MeshInstance3D=village._box(basin,Vector3(cos(a)*1.68,.30,7.30+sin(a)*1.68),Vector3(.38,.55,.36),village.wall_material)

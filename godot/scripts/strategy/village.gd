@@ -218,10 +218,11 @@ func _garden_patch(parent: Node3D, at: Vector3, radius: Vector2, seed: int) -> v
 	patch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _disable_terrain_shadow_cast(n: Node) -> void:
-	# Flat land must receive house shadows, not cast a shadow onto itself.
-	# This prevents the distance-dependent staircase/dotted shadow-map pattern.
-	if n is GeometryInstance3D:
-		n.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# The terrain generator exports measured mountain relief as a separate
+	# mesh node. Hills need true self-shadowing; the level village floor
+	# receives building shadows but never casts onto itself.
+	if n is MeshInstance3D:
+		n.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if String(n.name).contains("TerrainMountainRelief") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for child in n.get_children():
 		_disable_terrain_shadow_cast(child)
 
@@ -243,8 +244,10 @@ uniform sampler2D fractured_rock_tex : source_color, filter_linear_mipmap_anisot
 uniform sampler2D earth_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D grass_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D fractured_rock_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 varying vec3 world_p;
 varying vec3 world_n;
+varying vec2 terrain_visibility;
 float hash2(vec2 p) {
 	vec3 q=fract(vec3(p.x,p.y,p.x)*0.1031);
 	q+=dot(q,q.yzx+33.33);
@@ -257,6 +260,7 @@ float noise2(vec2 p) {
 		mix(hash2(i+vec2(0.0,1.0)),hash2(i+vec2(1.0,1.0)),f.x),f.y);
 }
 vec2 rotated(vec2 p) { return vec2(0.866*p.x+0.5*p.y,-0.5*p.x+0.866*p.y); }
+vec2 unrotated(vec2 p) { return vec2(0.866*p.x-0.5*p.y,0.5*p.x+0.866*p.y); }
 // Two genuine rock scans across different scales. Interrupted, rotated
 // fractures expose the strata without creating regular orange bands.
 vec3 cliff_color(vec3 p,vec3 n) {
@@ -265,17 +269,17 @@ vec3 cliff_color(vec3 p,vec3 n) {
 	vec3 rock=texture(rock_tex,p.zy/4.4).rgb*w.x
 		+texture(rock_tex,p.xz/5.1).rgb*w.y
 		+texture(rock_tex,p.xy/4.4).rgb*w.z;
-	vec3 coarse=texture(fractured_rock_tex,rotated(p.zy)/21.0).rgb*w.x
-		+texture(fractured_rock_tex,rotated(p.xz)/26.0).rgb*w.y
-		+texture(fractured_rock_tex,rotated(p.xy)/19.0).rgb*w.z;
+	vec3 coarse=texture(fractured_rock_tex,rotated(p.zy)/16.0).rgb*w.x
+		+texture(fractured_rock_tex,rotated(p.xz)/19.0).rgb*w.y
+		+texture(fractured_rock_tex,rotated(p.xy)/15.5).rgb*w.z;
 	float mineral=noise2(p.xz*0.027+vec2(2.1,8.2));
 	float broken=noise2(p.xz*0.083+vec2(p.y*.022,7.1));
 	vec3 raw=mix(rock,coarse,0.32+broken*.28);
 	float lum=dot(raw,vec3(.2126,.7152,.0722));
-	vec3 graded=mix(raw,vec3(lum),.48);
+	vec3 graded=mix(raw,vec3(lum),.27);
 	// Compatibility lighting pushed the previous stone to near-white;
 	// this darkens the linear response while preserving scanned detail.
-	return graded*(0.46+mineral*0.14)*vec3(.92,.97,1.04);
+	return graded*(0.53+mineral*0.15)*vec3(.96,1.0,1.03);
 }
 vec3 cliff_normal(vec3 p,vec3 n) {
 	vec3 w=pow(abs(n),vec3(3.0));
@@ -283,12 +287,21 @@ vec3 cliff_normal(vec3 p,vec3 n) {
 	vec2 bx=texture(rock_normal_tex,p.zy/4.4).xy*2.0-1.0;
 	vec2 by=texture(rock_normal_tex,p.xz/5.1).xy*2.0-1.0;
 	vec2 bz=texture(rock_normal_tex,p.xy/4.4).xy*2.0-1.0;
+	// Actual coarse cleavage and fractured strata normal map, sampled
+	// with the same rotated planes as the photographed macro colour.
+	vec2 cx=unrotated(texture(fractured_rock_normal_tex,rotated(p.zy)/16.0).xy*2.0-1.0);
+	vec2 cy=unrotated(texture(fractured_rock_normal_tex,rotated(p.xz)/19.0).xy*2.0-1.0);
+	vec2 cz=unrotated(texture(fractured_rock_normal_tex,rotated(p.xy)/15.5).xy*2.0-1.0);
+	bx=mix(bx,cx,.56);
+	by=mix(by,cy,.56);
+	bz=mix(bz,cz,.56);
 	vec3 bump=vec3(0.0,bx.y,bx.x)*w.x+vec3(by.x,0.0,by.y)*w.y+vec3(bz.x,bz.y,0.0)*w.z;
-	return normalize(n+(bump-n*dot(bump,n))*0.31);
+	return normalize(n+(bump-n*dot(bump,n))*0.54);
 }
 void vertex() {
 	world_p=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
 	world_n=normalize(MODEL_NORMAL_MATRIX*NORMAL);
+	terrain_visibility=COLOR.rg;
 }
 void fragment() {
 	vec2 p=world_p.xz;
@@ -333,7 +346,11 @@ void fragment() {
 			shade_normal=normalize(mix(shade_normal,cliff_normal(world_p,n),rock));
 		}
 	}
-	ALBEDO=result;
+	// Baked measured horizon visibility reveals real ravines at
+	// distances beyond the mobile directional shadow range. Flat land
+	// and grass are unchanged (rock weight zero on the survey).
+	float visibility=clamp(terrain_visibility.x*terrain_visibility.y,.33,1.0);
+	ALBEDO=result*mix(1.0,visibility,rock*.82);
 	NORMAL=normalize(mat3(VIEW_MATRIX)*shade_normal);
 	ROUGHNESS=mix(0.96,0.90,rock);
 	SPECULAR=0.15;
@@ -349,6 +366,7 @@ void fragment() {
 	mat.set_shader_parameter("earth_normal_tex",floor_material.normal_texture)
 	mat.set_shader_parameter("grass_normal_tex",grass_material.normal_texture)
 	mat.set_shader_parameter("rock_normal_tex",stone.normal_texture)
+	mat.set_shader_parameter("fractured_rock_normal_tex",preload("res://art/world/shared_textures/28583860810a7d6d8ffddeaaff463408fc580338fd5a92c67b058207e75375a3.jpg"))
 	_override_terrain_material(terrain,mat)
 
 func _override_terrain_material(node: Node,mat: ShaderMaterial) -> void:
@@ -542,13 +560,15 @@ func _build_plot(index: int) -> void:
 	var residence := Node3D.new()
 	parent.add_child(residence)
 	residence.rotation.y=heading
-	var spread:=.76+float(t)*.048
-	_module(CASTLE_WALLS,residence,Vector3.ZERO,Vector3(.90*spread,1.0,spread))
+	# New terraced keep has an asymmetric right pavilion. Give it an exact
+	# parcel-safe enclosure, instead of intersecting the bridge with an old
+	# narrow side wall. Max width < 12.4m, plot spacing remains 13.5m.
+	_module(CASTLE_WALLS,residence,Vector3.ZERO,Vector3(1.02+.018*float(t),1.0,1.0))
 	if t>0:
 		# Uniform map representation keeps the real staircase, arch, towers
 		# and carved marble of the private keep. All copies share mesh/material
 		# resources and Godot's automatic mesh LOD, rather than simpler lookalikes.
-		var keep:=_module(HOME_LEVELS[t-1],residence,Vector3(0,.08,-.75),Vector3.ONE*.62)
+		var keep:=_module(HOME_LEVELS[t-1],residence,Vector3(-.50,.08,-.35),Vector3.ONE*.62)
 		for model:MeshInstance3D in keep.find_children("*","MeshInstance3D",true,false):
 			model.lod_bias=.85
 	lot["residence"]=residence
@@ -557,9 +577,9 @@ func _build_plot(index: int) -> void:
 		home_bounds_by_tier[t]=_model_local_bounds(residence)
 	# Outside silhouette matches the inner courtyard keep and gate. Details
 	# are scaled to the map's compact footprint, leaving the side strip free.
-	_module(CLAY_POT,residence,Vector3(-2.55,0,.85),Vector3.ONE*.7)
-	_module(PALM_LOD,residence,Vector3(2.7,0,1.85),Vector3.ONE*.58,float(index))
-	_garden_patch(residence,Vector3(2.5,0,1.6),Vector2(.75,1.05),index)
+	_module(CLAY_POT,residence,Vector3(-3.8,0,3.05),Vector3.ONE*.7)
+	_module(PALM_LOD,residence,Vector3(-3.9,0,2.8),Vector3.ONE*.58,float(index))
+	_garden_patch(residence,Vector3(-3.75,0,3.2),Vector2(.62,.65),index)
 	if bool(lot.get("expanded",false)):
 		_build_farm_strip(parent, int(lot.get("farmTier",0)))
 

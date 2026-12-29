@@ -164,6 +164,21 @@ def convert(z, manifest, module, output, photos):
     elif module=='Door':custom=door_fittings()
     elif module=='Well':custom=well_rope()
     for name,rows,inds,colors in custom:primitive(name,rows,inds,colors,project=(module=='House' or (module.startswith(('Strategy','Reference')) and name!='LOTV_Distant_sandstone') or (module=='Landscape' and name=='LOTV_WeatheredLimestone')))
+    if module=="ReferenceTerrain":
+        # Separate true rocky relief from the flat floors in the asset.
+        # Godot can retain mountain cast shadows without shadow-map acne on
+        # level grass and earth; no runtime mesh copies or extra geometry.
+        primitives=doc["meshes"][0]["primitives"]
+        meshes=[]; nodes=[{"name":"ReferenceTerrain","children":[]}]
+        for prim in primitives:
+            material=doc["materials"][prim["material"]]["name"]
+            name={"LOTV_RefMountain":"TerrainMountainRelief","LOTV_RefEarth":"TerrainEarthFloor","LOTV_RefGrass":"TerrainGrassFloor"}.get(material,"TerrainFloor")
+            nodes[0]["children"].append(len(nodes))
+            nodes.append({"name":name,"mesh":len(meshes)})
+            meshes.append({"name":name,"primitives":[prim]})
+        assert len(meshes)==3 and any(n["name"]=="TerrainMountainRelief" for n in nodes)
+        doc["nodes"]=nodes
+        doc["meshes"]=meshes
     align(buf);doc['buffers'][0]['byteLength']=len(buf)
     meta=json.dumps(doc,separators=(',',':')).encode();meta+=b' '*(-len(meta)%4)
     output.write_bytes(struct.pack('<4sII',b'glTF',2,12+8+len(meta)+8+len(buf))+struct.pack('<I4s',len(meta),b'JSON')+meta+struct.pack('<I4s',len(buf),b'BIN\x00')+buf)

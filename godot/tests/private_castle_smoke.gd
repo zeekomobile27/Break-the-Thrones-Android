@@ -67,6 +67,8 @@ func _verify_life(estate:Node3D)->void:
 	print("PASS private estate worker planting with anchored skeletal feet, actual hand reach and collision-clear pedestrian route")
 
 func _run()->void:
+	root.size=Vector2i(720,1280)
+	await process_frame
 	var scene:Node3D=load("res://scenes/strategy/live_village.tscn").instantiate()
 	root.add_child(scene)
 	await process_frame
@@ -170,6 +172,23 @@ func _run()->void:
 	assert(fixed.estate.keep_root.get_child(0).scene_file_path==scene.lots[44].residence.get_child(1).scene_file_path)
 	var outer_bounds:AABB=scene.home_bounds_by_tier[5]
 	assert(outer_bounds.size.x<12.4 and outer_bounds.size.z<11.0)
+	# Default composition must fit even the full-height tier-five façade
+	# (including crown, bridge and stair) inside the actual portrait view.
+	var saved_target:Vector2=fixed.target
+	var saved_zoom:float=fixed.estate_camera.size
+	fixed.target=fixed.DEFAULT_TARGET
+	fixed.estate_camera.size=fixed.DEFAULT_ZOOM
+	fixed._sync_estate_camera()
+	var keep_bounds:AABB=fixed.estate.keep_box
+	for x in [keep_bounds.position.x,keep_bounds.end.x]:
+		for y in [keep_bounds.position.y,keep_bounds.end.y]:
+			for z in [keep_bounds.position.z,keep_bounds.end.z]:
+				var pt:Vector2=fixed._point(Vector3(x,y,z))
+				assert(fixed.play_rect.grow(-2).has_point(pt),"Fortress default framing clips upper facade: "+str(pt))
+	fixed.target=saved_target
+	fixed.estate_camera.size=saved_zoom
+	fixed._sync_estate_camera()
+	print("PASS full-height fortress frame inside portrait HUD and actual 3D camera")
 	print("PASS private and outdoor castles share the same packed geometry and imported meshes, fitting parcel")
 	_tap_region(scene,"farm")
 	assert(fixed.modal_buttons.farm.visible and fixed.modal_buttons.farm.disabled)

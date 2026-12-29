@@ -21,6 +21,7 @@ var initial_snapshot:Dictionary={}
 var busy:=false
 var pending_email:=""
 var first_frame_ready:=false
+var load_deadline_msec:=0
 
 func _ready() -> void:
 	_build()
@@ -326,14 +327,20 @@ func _load_world(data:Dictionary)->void:
 	progress.show_percentage=false
 	body.add_child(progress)
 	_button(_t("خروج","Sign out"),func():session.sign_out(),false)
+	load_deadline_msec=Time.get_ticks_msec()+60000
 	var err:=ResourceLoader.load_threaded_request(WORLD,"PackedScene",true)
-	if err==OK or ResourceLoader.load_threaded_get_status(WORLD)==ResourceLoader.THREAD_LOAD_LOADED:
+	var load_status:=ResourceLoader.load_threaded_get_status(WORLD)
+	if err==OK or load_status==ResourceLoader.THREAD_LOAD_LOADED or load_status==ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		awaiting_world=true
 	else:
 		_failure("WORLD_LOAD_FAILED")
 
 func _process(_delta:float)->void:
 	if not awaiting_world or handoff:
+		return
+	if Time.get_ticks_msec()>load_deadline_msec:
+		awaiting_world=false
+		_failure("WORLD_LOAD_FAILED")
 		return
 	var amount:Array=[]
 	var result:=ResourceLoader.load_threaded_get_status(WORLD,amount)
@@ -360,6 +367,14 @@ func _enter_world()->void:
 		_failure("WORLD_LOAD_FAILED")
 		return
 	var world:=packed.instantiate()
+	# PackedScene can instantiate a node even when an exported GDScript failed
+	# to parse. Never remove the visible boot UI or session in that case.
+	if world==null or world.get_script()==null or not world.has_method("_strategy_ready") or not world.has_method("_setup_live_controls"):
+		if world!=null:
+			world.free()
+		handoff=false
+		_failure("WORLD_LOAD_FAILED")
+		return
 	session.status_changed.disconnect(_status_changed)
 	session.failure.disconnect(_failure)
 	session.account_ready.disconnect(_account_ready)
@@ -400,3 +415,4 @@ func _failure(code:String)->void:
 		handoff=false
 		_show_retry()
 	_message(message)
+

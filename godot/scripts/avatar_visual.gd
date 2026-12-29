@@ -1,7 +1,7 @@
 extends Node3D
 class_name ValleyAvatarVisual
 
-const MODEL := "res://art/character/historical_traveler.glb"
+const MODEL := "res://art/character/reference_resident.glb"
 @export var model_path: String = MODEL
 var _model: Node3D
 var _animation: AnimationPlayer

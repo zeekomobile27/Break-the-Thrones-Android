@@ -115,10 +115,11 @@ jobs:
           test -s "$LOTV_VISUAL_REVIEW_DIR/11-royal-palace-reverse.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/17-royal-west-avenue.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/22-system-house-front.png"
+          test -s "$LOTV_VISUAL_REVIEW_DIR/24-rocky-valley-approach.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/18-bird-detail.png"
           timeout 420s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/private_castle_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-private-render.log"
           if grep -Ei 'SHADER ERROR|shader.*(compilation failed|failed to compile)|Failed to compile shader|SCRIPT ERROR' "$RUNNER_TEMP/lotv-private-render.log"; then exit 1; fi
-          for preview in 12-private-starter.png 13-private-developed.png 14-private-reverse.png 15-castle-on-map.png 16-private-tier1.png 19-exterior-same-keep.png 20-private-overview.png 21-private-farm-work.png; do
+          for preview in 12-private-starter.png 13-private-developed.png 14-private-reverse.png 15-castle-on-map.png 16-private-tier1.png 19-exterior-same-keep.png 20-private-overview.png 21-private-farm-work.png 22-private-tier5-full-facade.png; do
             test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"
           done
           # Where the runner already has Lavapipe, inspect the same mobile
@@ -187,6 +188,7 @@ jobs:
       - name: Export Android APK and AAB
         run: |
           set -euo pipefail
+          python3 tools/prepare_strategy_export.py
           mkdir -p "$RUNNER_TEMP/lotv-unsigned" delivery
           "$GODOT_BIN" --headless --path godot --install-android-build-template --export-release "Android APK" "$RUNNER_TEMP/lotv-unsigned/lotv.apk"
           test -s "$RUNNER_TEMP/lotv-unsigned/lotv.apk"
@@ -209,6 +211,7 @@ jobs:
           python3 tools/verify-godot-android.py delivery/lords-of-the-valley.apk delivery/lords-of-the-valley.aab "$RUNNER_TEMP/bundletool.jar" | tee delivery/Verification.txt
           sha256sum delivery/*.apk delivery/*.aab > delivery/SHA256SUMS.txt
           python3 tools/verify_strategy_pack.py delivery/lords-of-the-valley.apk | tee -a delivery/Verification.txt
+          python3 tools/verify_exported_runtime.py delivery/lords-of-the-valley.apk "$GODOT_BIN" delivery/lords-of-the-valley.aab | tee -a delivery/Verification.txt
       - name: Upload verified APK for phone testing
         uses: actions/upload-artifact@v4
         with:

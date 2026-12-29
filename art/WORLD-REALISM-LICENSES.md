@@ -43,3 +43,25 @@ and [Terrarium elevation format](https://github.com/tilezen/joerd/blob/master/do
 - Original PNG SHA-256: `f653a1e45ef5bc86ec9e8808a8d955b69b8667d19f06f631e5b5c22563c0778a`.
 - Original pixel window: x=94..237, y=14..157 inclusive, zero-based; all 20,736 samples have zero fractional blue channel. The actual 144×144 signed integer-metre elevations (630–1877m) are losslessly delta-coded, zlib-compressed and base85-encoded in `tools/hajar_dem.py`. Signed little-endian int16 decoded-crop SHA-256: `68774c5a660e6f1286ed3de7d6f096a54c6988d9db583af2b47f833372fe0cae`.
 - Crop midpoint approximately 23.2142° N, 57.4496° E (Al Hajar Mountains, near the Wadi Bani Awf area). The game terrain reproduces original DEM samples as mesh vertices after horizontal scaling to a 642m square and vertical scaling by 0.105; the fictional central town survey is flattened, with a smooth 32m apron. This is real measured elevation transformed for gameplay, not a 1:1 survey or a photographic background. No satellite photograph, additional texture, or proprietary elevation dataset is redistributed. No download/account is needed for production builds because the verified elevation samples are preserved locally in source.
+
+### 231 measured relief shading and geological microgeometry
+
+The pinned SRTM crop above remains the macro heightfield. The landscape now spans
+890m horizontally (rather than 642m), vertical elevation scale is 0.132, and the
+flat central town is buffered by a 24m alluvial strip and a 56m blending apron.
+Every original DEM sample outside that apron remains unchanged after this
+game-scale transform. Selected higher-gradient DEM intervals are subdivided.
+Only those interstitial vertices receive subtle additional scanned rock relief.
+
+Geological microdisplacement source: [Poly Haven Cliff Side](https://polyhaven.com/a/cliff_side),
+Dario Barresi and James Ray Cock (photography), Jenelle van Heerden (processing), CC0.
+Original [1K displacement map](https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/cliff_side/cliff_side_disp_1k.jpg)
+SHA-256 `ea5b276f7ecc84e0f8052229499d0db2af56907e26a66768509047fdff3507bd`,
+MD5 `c80689a88e38487c36cc92f21b2e1604` matches [official asset metadata](https://api.polyhaven.com/files/cliff_side).
+The source contains a compact 64×64 grayscale Lanczos resample, losslessly coded
+and hash-pinned in `tools/hajar_dem.py`. It is interpreted as artistically scaled
+surface displacement only, not additional satellite-measured local elevation.
+No runtime bitmap or background image is added. A static ambient and directional
+horizon visibility field is calculated from the actual SRTM relief for mesh
+vertex shading. Flat grass and earth remain unoccluded; actual mountain mesh
+casts shadows. Fine and macro photographic normal maps expose real rock detail.

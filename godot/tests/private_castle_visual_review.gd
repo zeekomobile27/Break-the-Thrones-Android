@@ -33,6 +33,12 @@ func _run()->void:
 	scene._focus_own()
 	await _snap("13-private-developed.png")
 	var fixed:Control=scene.private_court
+	scene._strategy_ready(_receipt(5,3,true))
+	scene._focus_own()
+	fixed.target=fixed.DEFAULT_TARGET
+	fixed.estate_camera.size=fixed.DEFAULT_ZOOM
+	fixed._sync_estate_camera()
+	await _snap("22-private-tier5-full-facade.png")
 	var basis:Basis=fixed.estate_camera.global_basis
 	var center:Vector2=fixed.play_rect.get_center()
 	fixed._zoom_at(1.48,center)

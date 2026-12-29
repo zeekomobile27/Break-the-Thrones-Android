@@ -254,79 +254,138 @@ def stall():
     return a.finish()
 
 def valley():
-    """Genuine three-dimensional Al Hajar mountain relief for the game valley.
+    """Measured Al Hajar relief plus CC0 scanned geological microdisplacement.
 
-    Real SRTM elevations (Mapzen Terrarium) are loaded and verified losslessly
-    from hajar_dem.py. Preserve every original DEM grid sample; interpolate
-    only the extra narrow grid next to the fictional surveyed village. No
-    Gaussian mounds, fractal peaks, synthetic contour bands or mesh smoothing.
-    Real topography is compressed into the game scale: it is inspired by the
-    Arabian Wadi Bani Awf area and is NOT a 1:1 geographical reconstruction.
+    All original 144x144 SRTM grid samples survive at their rescaled
+    coordinates outside the gameplay apron. Only extra interstitial vertices
+    receive subtle displacement from a real scanned cliff height-map. A
+    measured horizon visibility calculation darkens actual ravines without
+    painting artificial horizontal bands. The village survey stays level.
     """
-    from hajar_dem import load, SIZE
+    from hajar_dem import load, SIZE, load_rock_displacement, ROCK_SIZE
 
-    # Full original crop covers ~5 km; rescale horizontally to 642m. The
-    # approximately proportional vertical scale keeps real broad rock ledges,
-    # ridgelines, drainages, valleys and irregular cliffs. Flat village survey
-    # is unchanged, with a smooth local blending apron around its boundary.
     dem=load()
-    ext=321.0
-    baseline=min(dem) # exactly 630m above sea level in the SRTM source
-    vertical_scale=.105
+    scan=load_rock_displacement()
+    scan_mean=sum(scan)/len(scan)/255.
+    ext=445.0 # more open valley, mountains farther from the player
+    baseline=min(dem)
+    vertical_scale=.132
     source_coords=[-ext+2*ext*i/(SIZE-1) for i in range(SIZE)]
-    transition_coords=[float(sign*v) for sign in (-1,1) for v in range(91,128,2)]
-    coord=sorted(set(source_coords+transition_coords+[-95.,-93.,93.,95.]))
-    n=len(coord)
+    # Extra mesh samples only in source intervals with the strongest measured
+    # gradients. Original data is retained; mobile vertex budget stays bounded.
+    x_edges=sorted(range(SIZE-1),key=lambda i:sum(abs(dem[j*SIZE+i+1]-dem[j*SIZE+i]) for j in range(SIZE)),reverse=True)[:38]
+    z_edges=sorted(range(SIZE-1),key=lambda j:sum(abs(dem[(j+1)*SIZE+i]-dem[j*SIZE+i]) for i in range(SIZE)),reverse=True)[:38]
+    transition_coords=[float(sign*v) for sign in (-1,1) for v in range(119,182,8)]
+    def grid(edges):
+        return sorted(set(source_coords+[(source_coords[i]+source_coords[i+1])*.5 for i in edges]+transition_coords+[-95.,-93.,93.,95.]))
+    xs=grid(x_edges);zs=grid(z_edges);nx=len(xs);nz=len(zs)
+
+    def uv(x,z):
+        return (max(0.,min(SIZE-1.,(x+ext)/(2*ext)*(SIZE-1))),
+                max(0.,min(SIZE-1.,(z+ext)/(2*ext)*(SIZE-1))))
 
     def elevation(x,z):
-        # Mercator source rows increase toward the south, matching +Z.
-        u=max(0.,min(SIZE-1.,(x+ext)/(2*ext)*(SIZE-1)))
-        v=max(0.,min(SIZE-1.,(z+ext)/(2*ext)*(SIZE-1)))
-        i,j=int(u),int(v)
+        u,v=uv(x,z);i,j=int(u),int(v)
         ii,jj=min(SIZE-1,i+1),min(SIZE-1,j+1)
         fx,fz=u-i,v-j
         a=dem[j*SIZE+i]*(1-fx)+dem[j*SIZE+ii]*fx
         b=dem[jj*SIZE+i]*(1-fx)+dem[jj*SIZE+ii]*fx
         return a*(1-fz)+b*fz
 
-    def height(x,z):
-        dx=max(abs(x)-95.,0.);dz=max(abs(z)-93.,0.)
-        d=math.hypot(dx,dz)
-        if d<=0.:return -.035
-        # The only intentional landform alteration: flatten gameplay area
-        # and blend smoothly to measured elevation over a 32m local apron.
-        blend=fade(min(d/32.,1.))
-        return -.035+blend*(elevation(x,z)-baseline)*vertical_scale
+    def apron(x,z):
+        d=math.hypot(max(abs(x)-95.,0.),max(abs(z)-93.,0.))
+        # A level, open alluvial strip beyond the existing plot envelope;
+        # transition to measured topography rather than placing sheer cliffs
+        # beside the buildings. Flat core and all public coordinates unchanged.
+        return fade(max(0.,min(1.,(d-24.)/56.)))
 
-    heights=[height(x,z) for z in coord for x in coord]
-    # Confirm representative outer DEM samples survive the game-scale
-    # transform without synthetic relief or smoothing adjustments.
+    def base_height(x,z):
+        return -.035+apron(x,z)*(elevation(x,z)-baseline)*vertical_scale
+
+    def scan_height(u,v):
+        # Repeat true photographed relief at angles in a world-space frame.
+        u=(u%1.)*ROCK_SIZE;v=(v%1.)*ROCK_SIZE
+        i,j=int(u),int(v)
+        ii,jj=(i+1)%ROCK_SIZE,(j+1)%ROCK_SIZE
+        fx,fz=u-i,v-j
+        a=scan[j*ROCK_SIZE+i]*(1-fx)+scan[j*ROCK_SIZE+ii]*fx
+        b=scan[jj*ROCK_SIZE+i]*(1-fx)+scan[jj*ROCK_SIZE+ii]*fx
+        return (a*(1-fz)+b*fz)/255.
+
+    def height(x,z):
+        y=base_height(x,z)
+        if y<5.:return y
+        u,v=uv(x,z)
+        # Measured samples remain exact. Only sub-grid geometry is dressed
+        # with scaled real rock roughness between those known elevations.
+        weight=.5*(math.sin(math.pi*u)**2+math.sin(math.pi*v)**2)
+        if weight<1e-8:return y
+        dx=(elevation(x+4.,z)-elevation(x-4.,z))*vertical_scale/8.
+        dz=(elevation(x,z+4.)-elevation(x,z-4.))*vertical_scale/8.
+        steep=min(1.,math.hypot(dx,dz)*1.6)
+        detail=(.65*scan_height((x*.86+z*.51)/24.,(-x*.51+z*.86+y*.28)/19.)
+                +.35*scan_height((x*.28-z*.96)/11.,(x*.96+z*.28+y*.41)/12.)-scan_mean)
+        strength=3.9*(.28+.72*steep)*fade(min(1.,(y-5.)/15.))
+        return max(-.035,y+detail*strength*weight)
+
+    heights=[height(x,z) for z in zs for x in xs]
+    # Independent source checks: real elevations survive unaltered at original
+    # grid positions beyond the intentionally flat/transitioned area.
     for i,j in ((40,20),(100,20),(128,100),(16,90)):
         x,z=source_coords[i],source_coords[j]
-        assert math.isclose(height(x,z),-.035+(dem[j*SIZE+i]-baseline)*vertical_scale,abs_tol=1e-8)
+        assert math.isclose(height(x,z),-.035+(dem[j*SIZE+i]-baseline)*vertical_scale,abs_tol=1e-7)
+
+    # Genuine heightfield-derived horizon visibility. Deep measured gullies
+    # are darker while the broad village floor remains bright. The ambient
+    # and directional visibility fields are independent of the camera.
+    dirs=[(math.cos(math.tau*k/8.),math.sin(math.tau*k/8.)) for k in range(8)]
+    sun=(math.sin(math.radians(82.)),math.cos(math.radians(82.)))
+    sun_slope=math.tan(math.radians(38.))
+    def light_visibility(x,z,y):
+        if y<2.0:return 1.,1.
+        # Smooth normals alone flatten distant terrain; use actual terrain
+        # horizon rise to let shaded ledges and deep dry channels read.
+        occlusion=0.
+        for dx,dz in dirs:
+            horizon=0.
+            for d in (8.,18.,40.,76.):
+                qx,qz=x+dx*d,z+dz*d
+                if abs(qx)>ext or abs(qz)>ext:continue
+                horizon=max(horizon,(base_height(qx,qz)-y)/d)
+            occlusion+=math.atan(horizon)/(math.pi*.5)
+        ao=max(.48,1.-1.65*occlusion/len(dirs))
+        horizon=0.
+        for d in (8.,18.,40.,76.,136.):
+            qx,qz=x+sun[0]*d,z+sun[1]*d
+            if abs(qx)>ext or abs(qz)>ext:continue
+            horizon=max(horizon,(base_height(qx,qz)-y)/d)
+        direct=1.-.42*fade(max(0.,min(1.,(horizon-sun_slope+.08)/.22)))
+        return ao,direct
 
     v=[];colors=[]
-    for j,z in enumerate(coord):
-        ja=max(0,j-1);jb=min(n-1,j+1)
-        for i,x in enumerate(coord):
-            ia=max(0,i-1);ib=min(n-1,i+1)
-            y=heights[j*n+i]
-            gx=(heights[j*n+ib]-heights[j*n+ia])/(coord[ib]-coord[ia])
-            gz=(heights[jb*n+i]-heights[ja*n+i])/(coord[jb]-coord[ja])
+    for j,z in enumerate(zs):
+        ja=max(0,j-1);jb=min(nz-1,j+1)
+        for i,x in enumerate(xs):
+            ia=max(0,i-1);ib=min(nx-1,i+1)
+            y=heights[j*nx+i]
+            gx=(heights[j*nx+ib]-heights[j*nx+ia])/(xs[ib]-xs[ia])
+            gz=(heights[jb*nx+i]-heights[ja*nx+i])/(zs[jb]-zs[ja])
             no=unit((-gx,1.,-gz))
             v.append((x,y,z,*no,x/3.7,z/3.7))
-            colors.append((1.,1.,1.,1.)) # actual photographed material hues
+            ao,direct=light_visibility(x,z,y)
+            colors.append((ao,direct,1.,1.))
     groups={GROUND:[],GRASS:[],MOUNTAIN:[]}
-    for j in range(n-1):
-        z=(coord[j]+coord[j+1])*.5
-        for i in range(n-1):
-            x=(coord[i]+coord[i+1])*.5;a=j*n+i;b=a+1;c=a+n;d=c+1
+    for j in range(nz-1):
+        z=(zs[j]+zs[j+1])*.5
+        for i in range(nx-1):
+            x=(xs[i]+xs[i+1])*.5;a=j*nx+i;b=a+1;c=a+nx;d=c+1
             if min(heights[k] for k in (a,b,c,d))>1.25:k=MOUNTAIN
             elif (abs(x)>95 or abs(z)>93) and max(heights[t] for t in (a,b,c,d))<1.6:k=GRASS
             else:k=GROUND
             groups[k].extend((a,c,b,b,c,d))
-    assert 110.<max(heights)<140. and min(heights)>=-.035
+    assert 145.<max(heights)<180. and min(heights)>=-.035
     assert len(v)<48000, "Terrain vertex budget"
+    assert min(c[0] for c in colors)<.85 and min(c[1] for c in colors)<.8
     out=[]
     for k,ind in groups.items():
         if not ind:continue
