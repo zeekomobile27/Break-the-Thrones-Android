@@ -7,6 +7,8 @@ const STALL = preload("res://art/world/stall.glb")
 const WELL = preload("res://art/world/well.glb")
 const PALM_A = preload("res://art/world/palma.glb")
 const PALM_B = preload("res://art/world/palmb.glb")
+const PALM_A_LOD = preload("res://art/world/palmalod.glb")
+const PALM_B_LOD = preload("res://art/world/palmblod.glb")
 const LAYOUT = "res://art/world/layout.json"
 
 var layout: Dictionary = {}
@@ -57,7 +59,28 @@ func _ready() -> void:
 		_module(STALL, geometry, "MarketStall_%d" % i, _position(layout.market[i]))
 	_module(WELL, geometry, "StoneVillageWell", _position(layout.well))
 	for i: int in range(layout.palms.size()):
-		_module(PALM_A if i % 2 == 0 else PALM_B, geometry, "DatePalm_%d" % i, _position(layout.palms[i]))
+		var palm: Node3D = _module(PALM_A if i % 2 == 0 else PALM_B, geometry, "DatePalm_%d" % i, _position(layout.palms[i]), float((i * 127) % 360))
+		# Local variation in canopy only; exact authoritative trunk footprint is preserved.
+		palm.scale.y = 0.94 + float(i % 4) * 0.045
+	# Background oasis only outside the playable rectangle. No new walkable obstructions or colliders.
+	# Static low-detail grove models: no visible gameplay LOD transitions, no runtime shadows.
+	var distant_grove: Array[Vector3] = [
+		Vector3(-27.8, 0, -12.6), Vector3(-28.4, 0, -6.4), Vector3(-30.0, 0.2, 1.2),
+		Vector3(-28.7, 0, 9.5), Vector3(-26.7, 0, 15.2), Vector3(-12.1, 0, 25.4),
+		Vector3(-5.8, 0, 27.5), Vector3(2.9, 0, 28.2), Vector3(12.7, 0, 26.3),
+		Vector3(26.6, 0, -13.2), Vector3(28.2, 0, 7.5)]
+	for i: int in range(distant_grove.size()):
+		var palm: Node3D = _module(PALM_B_LOD if i % 2 == 0 else PALM_A_LOD, geometry, "DistantDateGrove_%d" % i, distant_grove[i], float((i * 93 + 41) % 360))
+		palm.scale = Vector3.ONE * (0.83 + float(i % 4) * 0.09)
+		_set_distant_render_budget(palm)
+
+func _set_distant_render_budget(node: Node) -> void:
+	if node is GeometryInstance3D:
+		var visual: GeometryInstance3D = node
+		visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		visual.visibility_range_end = 68.0
+	for child: Node in node.get_children():
+		_set_distant_render_budget(child)
 
 func _module(packed: PackedScene, parent: Node3D, label: String, p: Vector3, yaw: float = 0.0) -> Node3D:
 	var instance: Node3D = packed.instantiate() as Node3D

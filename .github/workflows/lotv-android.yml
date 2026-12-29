@@ -62,7 +62,7 @@ jobs:
           unzip -q -j "$templates" templates/android_source.zip templates/android_release.apk templates/android_debug.apk templates/version.txt -d "$template_dir"
           echo "GODOT_TEMPLATE_DIR=$template_dir" >> "$GITHUB_ENV"
           rm -f "$editor" "$templates"
-      - name: Regenerate real historical models from the archived original geometry
+      - name: Generate revised historical scene and rigged character
         run: |
           set -euo pipefail
           python3 tools/generate-godot-assets.py
@@ -75,7 +75,7 @@ jobs:
           sha256sum -c blender-check.sha256
           tar -xf "$blender_file"
           cd "$GITHUB_WORKSPACE"
-          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python tools/generate-godot-avatar.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/generate-godot-avatar.py
           test -s godot/art/world/house.glb
           test -s godot/art/character/historical_traveler.glb
       - name: Verify real Godot production scene and bilingual UI
@@ -83,6 +83,21 @@ jobs:
           set -euo pipefail
           "$GODOT_BIN" --headless --path godot --editor --import
           "$GODOT_BIN" --headless --path godot --script res://tests/production_smoke.gd
+          "$GODOT_BIN" --headless --path godot --script res://tests/avatar_quality.gd
+      - name: Render actual portrait review from the production 3D scene
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends xvfb xauth
+          fi
+          export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/visual-review"
+          mkdir -p "$LOTV_VISUAL_REVIEW_DIR"
+          # Desktop software OpenGL review is not proof of mobile GPU performance.
+          timeout 150s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/visual_review.gd
+          test -s "$LOTV_VISUAL_REVIEW_DIR/02-character-front.png"
+          test -s "$LOTV_VISUAL_REVIEW_DIR/04-character-walk.png"
+          printf '%s\n' 'Desktop rendering of actual production assets and UI, no live account and no phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -153,7 +168,7 @@ jobs:
           "$tools/zipalign" -f -P 16 4 "$RUNNER_TEMP/lotv-unsigned/lotv.apk" "$RUNNER_TEMP/lotv-unsigned/lotv-aligned.apk"
           "$tools/apksigner" sign --ks "$RUNNER_TEMP/lotv-company.jks" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --ks-key-alias "$KEY_ALIAS" --out delivery/lords-of-the-valley.apk "$RUNNER_TEMP/lotv-unsigned/lotv-aligned.apk"
           jarsigner -keystore "$RUNNER_TEMP/lotv-company.jks" -storepass:env KEYSTORE_PASSWORD -keypass:env KEY_PASSWORD -signedjar delivery/lords-of-the-valley.aab "$RUNNER_TEMP/lotv-unsigned/lotv.aab" "$KEY_ALIAS"
-      - name: Verify package, SDK 37, original signature, and ARM64 16 KiB
+      - name: Verify package, portrait, SDK 37, original signature, and ARM64 16 KiB
         run: |
           set -euo pipefail
           python3 tools/verify-godot-android.py delivery/lords-of-the-valley.apk delivery/lords-of-the-valley.aab "$RUNNER_TEMP/bundletool.jar" | tee delivery/Verification.txt

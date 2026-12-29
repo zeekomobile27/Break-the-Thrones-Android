@@ -12,6 +12,9 @@ var world_subtitle: Label
 var action: Button
 var run_button: Button
 var toast: Label
+var top_panel: PanelContainer
+var _safe_rect := Rect2()
+var _layout_timer := 0.0
 var language := "ar"
 var state := "login"
 var email_field: LineEdit
@@ -31,6 +34,7 @@ func setup(owner_game: Node) -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+	root.resized.connect(_update_safe_layout)
 	root.theme = make_theme()
 	var saved = ConfigFile.new()
 	if saved.load("user://valley_preferences.cfg") == OK:
@@ -38,6 +42,7 @@ func setup(owner_game: Node) -> void:
 	if language not in ["ar", "en"]:
 		language = "ar"
 	_apply_direction()
+	_update_safe_layout()
 	show_login()
 
 func t(ar: String, en: String) -> String:
@@ -86,6 +91,63 @@ func panel_style(bg: Color, edge: Color, radius: int = 8, width: int = 2) -> Sty
 func _apply_direction() -> void:
 	root.layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "ar" else Control.LAYOUT_DIRECTION_LTR
 
+# Android may reserve a display cutout or inset despite immersive mode. Convert
+# physical display coordinates to the logical, expanded portrait viewport.
+func _display_safe_rect() -> Rect2:
+	var viewport_size := get_viewport().get_visible_rect().size
+	var bounds := Rect2(Vector2.ZERO,viewport_size)
+	if OS.get_name() != "Android":
+		return bounds
+	var physical_size := Vector2(DisplayServer.window_get_size())
+	if physical_size.x <= 0.0 or physical_size.y <= 0.0:
+		return bounds
+	var window_origin := Vector2(DisplayServer.window_get_position())
+	var safe := Rect2(DisplayServer.get_display_safe_area()).intersection(Rect2(window_origin,physical_size))
+	if not safe.has_area():
+		return bounds
+	var scale := viewport_size / physical_size
+	return Rect2((safe.position-window_origin)*scale,safe.size*scale).intersection(bounds)
+
+func _process(delta: float) -> void:
+	# Android system/keyboard and gesture insets can change without a viewport resize.
+	_layout_timer += delta
+	if _layout_timer >= 0.25:
+		_layout_timer = 0.0
+		var safe := _display_safe_rect()
+		if safe != _safe_rect:
+			_update_safe_layout()
+
+func _update_safe_layout() -> void:
+	if not is_instance_valid(root):
+		return
+	_safe_rect = _display_safe_rect()
+	if is_instance_valid(hud):
+		hud.position = _safe_rect.position
+		hud.size = _safe_rect.size
+	if is_instance_valid(modal):
+		var width := minf(620.0,maxf(240.0,_safe_rect.size.x-32.0))
+		var height := minf(680.0,maxf(240.0,_safe_rect.size.y-32.0))
+		var y := _safe_rect.position.y + (_safe_rect.size.y-height)*0.5
+		if state == "create":
+			height = minf(700.0,_safe_rect.size.y*0.58)
+			y = _safe_rect.end.y-height-16.0
+		modal.position = Vector2(_safe_rect.position.x+(_safe_rect.size.x-width)*0.5,y)
+		modal.size = Vector2(width,height)
+
+func joystick_center() -> Vector2:
+	return _safe_rect.position + Vector2(122.0,_safe_rect.size.y-144.0)
+
+func is_joystick_touch(point: Vector2) -> bool:
+	return point.distance_to(joystick_center()) <= 108.0
+
+func blocks_world_touch(point: Vector2) -> bool:
+	if not _safe_rect.has_point(point):
+		return true
+	for node in [top_panel,action,run_button]:
+		if is_instance_valid(node) and node.is_visible_in_tree() and node.get_global_rect().has_point(point):
+			return true
+	return false
+
 func toggle_language() -> void:
 	language = "en" if language == "ar" else "ar"
 	var saved := ConfigFile.new()
@@ -106,8 +168,10 @@ func _clear() -> void:
 		child.queue_free()
 	modal = null
 	hud = null
+	top_panel = null
 	status = null
 	action = null
+	run_button = null
 	toast = null
 
 func _label(text: String, size: int = 22, align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_CENTER) -> Label:
@@ -144,13 +208,12 @@ func _make_modal(title: String, subtitle: String = "") -> void:
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(dim)
 	modal = PanelContainer.new()
-	modal.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	modal.offset_left = -290
-	modal.offset_right = 290
-	modal.offset_top = -320
-	modal.offset_bottom = 320
+	# Keep positioning in physical screen space rather than mirroring it for Arabic.
+	modal.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	modal.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 	modal.add_theme_stylebox_override("panel", panel_style(Color(0.12,0.075,0.043,0.97),Color(0.66,0.46,0.20),12,3))
 	root.add_child(modal)
+	_update_safe_layout()
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	modal.add_child(scroll)
@@ -160,6 +223,7 @@ func _make_modal(title: String, subtitle: String = "") -> void:
 		margin.add_theme_constant_override("margin_"+side, 14)
 	scroll.add_child(margin)
 	body = VBoxContainer.new()
+	body.layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "ar" else Control.LAYOUT_DIRECTION_LTR
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	margin.add_child(body)
 	var language_button = _button(t("English","العربية"), toggle_language,"language")
@@ -219,9 +283,8 @@ func show_creation() -> void:
 	for opt in [face,hair,robe,crest]:
 		body.add_child(opt)
 		opt.item_selected.connect(func(_index): game.on_preview(face.selected,hair.selected,robe.selected))
-	# Leave world space visible beside the historic customization panel.
-	modal.offset_left = -600 if language == "en" else 20
-	modal.offset_right = -20 if language == "en" else 600
+	# In portrait the preview occupies the upper half, above a scrollable sheet.
+	_update_safe_layout()
 	game.on_preview(0,0,0)
 	body.add_child(_button(t("تأسيس العائلة","Found family"),func():
 		game.on_create(player_field.text,family_field.text,face.selected,hair.selected,robe.selected,crest.selected,language),"door"))
@@ -237,52 +300,75 @@ func show_world() -> void:
 	state = "world"
 	_clear()
 	hud = Control.new()
-	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# UI text is localized but HUD geometry follows the same physical positions.
+	# Inheriting RTL here would place the bottom-right run button under the joystick.
+	hud.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hud)
-	var top := PanelContainer.new()
-	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top.offset_left = 16
-	top.offset_right = -16
-	top.offset_top = 12
-	top.offset_bottom = 92
-	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top.add_theme_stylebox_override("panel",panel_style(Color(0.11,0.075,0.04,0.9),Color(0.68,0.48,0.22),10,2))
-	hud.add_child(top)
-	var row := HBoxContainer.new()
-	top.add_child(row)
+	_update_safe_layout()
+	top_panel = PanelContainer.new()
+	top_panel.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	top_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	top_panel.offset_left = 14
+	top_panel.offset_right = -14
+	top_panel.offset_top = 10
+	top_panel.offset_bottom = 150
+	top_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_panel.add_theme_stylebox_override("panel",panel_style(Color(0.11,0.075,0.04,0.89),Color(0.68,0.48,0.22),10,2))
+	hud.add_child(top_panel)
+
+	# Two rows leave the scene itself clear, even on narrow portrait screens.
+	var column := VBoxContainer.new()
+	column.layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "ar" else Control.LAYOUT_DIRECTION_LTR
+	column.add_theme_constant_override("separation",5)
+	top_panel.add_child(column)
 	var labels := VBoxContainer.new()
-	labels.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(labels)
-	world_title = _label("",24,HORIZONTAL_ALIGNMENT_LEFT)
-	world_subtitle = _label("",17,HORIZONTAL_ALIGNMENT_LEFT)
-	labels.add_child(world_title)
-	labels.add_child(world_subtitle)
+	labels.add_theme_constant_override("separation",2)
+	column.add_child(labels)
+	world_title = _label("",24,HORIZONTAL_ALIGNMENT_RIGHT if language == "ar" else HORIZONTAL_ALIGNMENT_LEFT)
+	world_subtitle = _label("",17,HORIZONTAL_ALIGNMENT_RIGHT if language == "ar" else HORIZONTAL_ALIGNMENT_LEFT)
+	for label in [world_title,world_subtitle]:
+		label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		labels.add_child(label)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",5)
+	column.add_child(row)
 	for button in [_button(t("اللغة","Language"),toggle_language,"language"),_button(t("الكاميرا","Camera"),game.on_center,"compass"),_button(t("الجودة","Quality"),game.on_quality,"sun"),_button(t("خروج","Exit"),game.on_logout,"leave")]:
-		button.custom_minimum_size.x = 110
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.add_theme_font_size_override("font_size",17)
+		button.add_theme_constant_override("icon_max_width",23)
+		button.custom_minimum_size = Vector2(0,50)
 		row.add_child(button)
+
 	action = _button(t("تفاعل","Interact"),game.on_interact,"door")
-	action.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	action.offset_left = -250
-	action.offset_right = -24
-	action.offset_top = -200
-	action.offset_bottom = -137
+	action.layout_direction = Control.LAYOUT_DIRECTION_LTR
+	action.add_theme_font_size_override("font_size",20)
 	hud.add_child(action)
+	action.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	action.offset_left = -270
+	action.offset_right = -24
+	action.offset_top = -250
+	action.offset_bottom = -183
 	action.hide()
+
 	run_button = _button(t("ركض","Run"),func(): pass,"run")
+	run_button.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	run_button.toggle_mode = true
-	run_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	run_button.offset_left = -140
-	run_button.offset_right = -24
-	run_button.offset_top = -116
-	run_button.offset_bottom = -50
 	hud.add_child(run_button)
+	run_button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	run_button.offset_left = -146
+	run_button.offset_right = -24
+	run_button.offset_top = -148
+	run_button.offset_bottom = -72
+
 	toast = _label("",20)
-	toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
-	toast.offset_left = -320
-	toast.offset_right = 320
-	toast.offset_top = 108
-	toast.offset_bottom = 155
+	toast.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	toast.offset_left = 26
+	toast.offset_right = -26
+	toast.offset_top = 166
+	toast.offset_bottom = 232
+	toast.layout_direction = Control.LAYOUT_DIRECTION_RTL if language == "ar" else Control.LAYOUT_DIRECTION_LTR
 	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(toast)
 	game.refresh_hud()

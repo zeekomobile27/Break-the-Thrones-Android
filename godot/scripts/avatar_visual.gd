@@ -8,6 +8,9 @@ var _idle := ""
 var _walk := ""
 var _run := ""
 var _meshes: Array[MeshInstance3D] = []
+var _base_materials: Dictionary = {}
+var _motion_state := "idle"
+var _target_animation_speed := 1.0
 var _blink_at := 3.0
 var _blink_remaining := 0.0
 var _clock := 0.0
@@ -42,6 +45,11 @@ func _find_nodes(node: Node) -> void:
 		_animation = node
 	if node is MeshInstance3D:
 		_meshes.append(node)
+		var materials: Array[Material] = []
+		if node.mesh:
+			for i in range(node.mesh.get_surface_count()):
+				materials.append(node.get_active_material(i))
+		_base_materials[node] = materials
 	for child in node.get_children():
 		_find_nodes(child)
 
@@ -64,29 +72,46 @@ func apply_appearance(appearance: Dictionary) -> void:
 		if "wrapped_linen_pleat" in name_lower:
 			mesh_node.visible = hair != "hair03"
 		var tint = Color.WHITE
-		if "robe" in name_lower or "linen_tunic" in name_lower or "merchant_vest" in name_lower:
+		if "robe" in name_lower or "linen_tunic" in name_lower:
 			tint = Color(0.69,0.85,0.82) if clothing == "robe02" else (Color(0.85,0.75,0.55) if clothing == "robe03" else Color.WHITE)
 		elif "headwrap" in name_lower or "wrapped_linen" in name_lower:
 			tint = Color(0.79,0.84,0.81) if hair == "hair02" else (Color(0.76,0.57,0.40) if hair == "hair03" else Color.WHITE)
-		if tint != Color.WHITE:
-			for i in range(mesh_node.mesh.get_surface_count()):
-				var original = mesh_node.get_active_material(i)
-				if original is StandardMaterial3D:
+		# Always tint from the immutable imported material. Returning to the original
+		# option must not accumulate color multiplication or permanently darken a face.
+		var originals: Array = _base_materials.get(mesh_node, [])
+		for i in range(min(mesh_node.mesh.get_surface_count(), originals.size())):
+			var original = originals[i]
+			if original is StandardMaterial3D:
+				if tint == Color.WHITE:
+					mesh_node.set_surface_override_material(i, null)
+				else:
 					var material: StandardMaterial3D = original.duplicate()
-					material.albedo_color *= tint
+					material.albedo_color = original.albedo_color * tint
 					mesh_node.set_surface_override_material(i, material)
 
 func set_motion(speed: float) -> void:
 	if not _animation:
 		return
-	var clip = _run if speed > 2.5 else (_walk if speed > 0.12 else _idle)
+	# Hysteresis prevents rapid idle/walk/run switching during network interpolation.
+	if speed < (0.07 if _motion_state != "idle" else 0.13):
+		_motion_state = "idle"
+	elif speed > (2.23 if _motion_state == "run" else 2.57):
+		_motion_state = "run"
+	else:
+		_motion_state = "walk"
+	var clip: String = _idle if _motion_state == "idle" else (_run if _motion_state == "run" else _walk)
 	if clip.is_empty():
 		return
 	if String(_animation.current_animation) != clip or not _animation.is_playing():
-		_animation.play(clip, 0.16)
-	_animation.speed_scale = clampf(speed / (3.4 if speed > 2.5 else 1.65), 0.65, 1.25) if speed > 0.12 else 1.0
+		_animation.play(clip, 0.20)
+	# Derived from each authored foot-contact phase, reducing sliding as the
+	# server changes actual velocity. Running cadence is distinct from walking.
+	var nominal := 2.94 if _motion_state == "run" else 1.13
+	_target_animation_speed = 1.0 if _motion_state == "idle" else clampf(speed / nominal, 0.55, 1.72)
 
 func _process(delta: float) -> void:
+	if _animation:
+		_animation.speed_scale = lerpf(_animation.speed_scale, _target_animation_speed, 1.0 - exp(-12.0 * delta))
 	_clock += delta
 	if _clock >= _blink_at:
 		_blink_remaining = 0.18

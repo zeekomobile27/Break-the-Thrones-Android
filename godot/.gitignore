@@ -15,3 +15,8 @@ art/world/*.import
 art/character/*.glb
 art/character/*.png
 art/character/*.import
+
+# Reproducible GLB texture extraction and editor import metadata
+art/world/*.jpg
+art/character/*.jpg
+*.import

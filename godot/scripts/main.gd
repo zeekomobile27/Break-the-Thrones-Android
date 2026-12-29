@@ -4,6 +4,11 @@ const AvatarVisual = preload("res://scripts/avatar_visual.gd")
 const Session = preload("res://scripts/net/village_session.gd")
 const UI = preload("res://scripts/village_ui.gd")
 const WORLD = preload("res://scenes/world.tscn")
+# Stable portrait framing: horizontal FOV, whole body comfortably below center.
+const CAMERA_DEFAULT_DISTANCE := 3.65
+const CAMERA_DEFAULT_PITCH := 0.17
+const CAMERA_PIVOT_HEIGHT := 1.45
+const JOYSTICK_RADIUS := 76.0
 var world: Node3D
 var session: VillageSession
 var ui: ValleyUI
@@ -19,9 +24,9 @@ var correction_pending := false
 var player_label: Label3D
 var home_labels: Array[Label3D] = []
 var camera_yaw := 0.0
-var camera_pitch := 0.10
-var camera_distance := 3.1
-var actual_camera_distance := 3.1
+var camera_pitch := CAMERA_DEFAULT_PITCH
+var camera_distance := CAMERA_DEFAULT_DISTANCE
+var actual_camera_distance := CAMERA_DEFAULT_DISTANCE
 var camera_pivot := Vector3.ZERO
 var movement := Vector2.ZERO
 var joystick_origin := Vector2.ZERO
@@ -41,7 +46,7 @@ var presence := 1
 var sound: AudioStreamPlayer
 var _last_yaw := 0.0
 var _last_status := ""
-var _high_quality := false
+var _quality_mode := 1 # 0 = battery, 1 = balanced, 2 = high
 var _server_correction_distance := 0.0
 var _ground_y := 0.0
 var _joystick: Control
@@ -50,8 +55,9 @@ class JoystickView extends Control:
 	var active := false
 	var origin := Vector2.ZERO
 	var knob := Vector2.ZERO
+	var rest_center := Vector2.ZERO
 	func _draw() -> void:
-		var center = origin if active else Vector2(108, size.y - 110)
+		var center = origin if active else rest_center
 		var handle = knob if active else center
 		draw_circle(center, 71.0, Color(0.18,0.11,0.06,0.48))
 		draw_arc(center, 69.0, 0, TAU, 64, Color(0.83,0.62,0.31,0.86), 3.0,true)
@@ -62,11 +68,13 @@ class JoystickView extends Control:
 			draw_line(center + direction*57, center + direction*66, Color(0.9,0.72,0.45),2.0,true)
 
 func _ready() -> void:
-	Engine.max_fps = 30
+	Engine.max_fps = 60
+	get_viewport().scaling_3d_scale = 0.85
 	world = WORLD.instantiate()
 	add_child(world)
 	camera = Camera3D.new()
-	camera.fov = 63.0
+	camera.keep_aspect = Camera3D.KEEP_WIDTH
+	camera.fov = 47.0
 	camera.near = 0.09
 	camera.far = 190.0
 	add_child(camera)
@@ -88,6 +96,7 @@ func _ready() -> void:
 	ui.setup(self)
 	_joystick = JoystickView.new()
 	ui.add_child(_joystick)
+	_joystick.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	_joystick.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_joystick.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_joystick.hide()
@@ -201,9 +210,9 @@ func on_preview(face: int, hair: int, robe: int) -> void:
 	add_child(preview)
 	preview.position = Vector3(-6,0,-5)
 	preview.rotation.y = PI
-	camera.position = Vector3(-6,1.42,-8.10)
-	# Look slightly beside the character, leaving room for the customization panel.
-	camera.look_at(Vector3(-5.1 if ui.language == "ar" else -6.9,1.15,-5))
+	camera.position = Vector3(-6,1.35,-8.25)
+	# Portrait composition places the complete character above the customization sheet.
+	camera.look_at(Vector3(-6,0.08,-5))
 
 func on_create(player_name: String, family_name: String, face: int, hair: int, robe: int, crest: int, language: String) -> void:
 	if player_name.strip_edges().is_empty() or family_name.strip_edges().is_empty():
@@ -255,9 +264,13 @@ func on_joined(data: Dictionary, position: Vector3) -> void:
 	avatar.position = position + Vector3(0,0.16,0)
 	avatar.velocity = Vector3.ZERO
 	correction_pending = false
-	camera_yaw = PI if own_seat < 2 else 0.0
+	# Face into the village from the house spawn; aiming diagonally toward its
+	# center avoids placing the camera directly inside the home's front wall.
+	var towards_center := Vector2(-avatar.position.x,-avatar.position.z)
+	camera_yaw = atan2(towards_center.x,towards_center.y) if towards_center.length_squared() > 0.01 else (PI if own_seat < 2 else 0.0)
 	avatar.rotation.y = camera_yaw
-	camera_pivot = avatar.position + Vector3(0,1.48,0)
+	actual_camera_distance = camera_distance
+	camera_pivot = avatar.position + Vector3(0,CAMERA_PIVOT_HEIGHT,0)
 	game_active = true
 	ui.set_status("")
 	ui.show_world()
@@ -318,6 +331,18 @@ func refresh_hud() -> void:
 		resident.label.text = ui.t("تاجر القرية","Village merchant") if resident.merchant else ui.t("من أهل القرية","Village resident")
 		resident.label.show()
 
+# Input is in screen coordinates (+x right, +y forward/up). The camera's actual
+# view basis is the only reliable source for right/forward at every orbit angle.
+# This same direction is used by the local character AND authoritative room input.
+static func camera_relative_direction(input_vector: Vector2, view_basis: Basis) -> Vector3:
+	var right := view_basis.x
+	var forward := -view_basis.z
+	right.y = 0.0
+	forward.y = 0.0
+	right = right.normalized()
+	forward = forward.normalized()
+	return (right*input_vector.x + forward*input_vector.y).limit_length(1.0)
+
 func _physics_process(delta: float) -> void:
 	_update_residents(delta)
 	_update_peers(delta)
@@ -328,7 +353,7 @@ func _physics_process(delta: float) -> void:
 	if keyboard.length_squared() > 0:
 		input_vector = keyboard.limit_length(1.0)
 	var sprint = ui.sprinting() or Input.is_physical_key_pressed(KEY_SHIFT)
-	var direction = Vector3(input_vector.x,0,input_vector.y).rotated(Vector3.UP,camera_yaw).limit_length(1.0)
+	var direction = camera_relative_direction(input_vector,camera.global_transform.basis)
 	var speed = 3.4 if sprint else 1.65
 	var desired = direction*speed
 	avatar.velocity.x = move_toward(avatar.velocity.x,desired.x,delta*11.0)
@@ -347,8 +372,10 @@ func _physics_process(delta: float) -> void:
 		correction_pending = false
 	if direction.length_squared() > 0.0001:
 		avatar.rotation.y = lerp_angle(avatar.rotation.y,atan2(direction.x,direction.z),1.0-exp(-12*delta))
+	var previous_position := avatar.position
 	avatar.move_and_slide()
-	avatar_visual.set_motion(Vector2(avatar.velocity.x,avatar.velocity.z).length())
+	var displacement := avatar.position - previous_position
+	avatar_visual.set_motion(clampf(Vector2(displacement.x,displacement.z).length()/maxf(delta,0.001),0.0,3.4))
 	session.send_input(Vector2(direction.x,direction.z),sprint)
 	_update_interactions()
 
@@ -389,34 +416,41 @@ func _process(delta: float) -> void:
 		_update_camera(delta)
 	if is_instance_valid(_joystick):
 		_joystick.active = move_touch >= 0
+		_joystick.rest_center = ui.joystick_center()
 		_joystick.origin = joystick_origin
 		_joystick.knob = joystick_position
 		_joystick.queue_redraw()
 
 func _update_camera(delta: float) -> void:
-	var target_pivot = avatar.position + Vector3(0,1.48,0)
+	var target_pivot = avatar.position + Vector3(0,CAMERA_PIVOT_HEIGHT,0)
 	camera_pivot = camera_pivot.lerp(target_pivot,1.0-exp(-22.0*delta))
 	var back = Vector3(0,sin(camera_pitch),-cos(camera_pitch)).rotated(Vector3.UP,camera_yaw)
 	var safe = camera_distance
 	var query = PhysicsRayQueryParameters3D.create(camera_pivot,camera_pivot+back*camera_distance,1)
 	var hit = get_world_3d().direct_space_state.intersect_ray(query)
 	if not hit.is_empty():
-		safe = maxf(0.15,camera_pivot.distance_to(hit.position)-0.18)
+		safe = maxf(0.20,camera_pivot.distance_to(hit.position)-0.20)
 	actual_camera_distance = safe if actual_camera_distance > safe else lerpf(actual_camera_distance,safe,1.0-exp(-9.0*delta))
 	camera.position = camera_pivot + back*actual_camera_distance
-	camera.look_at(camera_pivot + Vector3(0.0,0.04,0))
+	# In very tight corners only, avoid rendering the inside of the player's head.
+	if is_instance_valid(avatar_visual):
+		avatar_visual.visible = actual_camera_distance > 0.62
+	camera.look_at(camera_pivot + Vector3(0.0,0.26,0))
 
 func _input(event: InputEvent) -> void:
 	if not game_active or ui.state != "world":
 		return
-	var screen = get_viewport().get_visible_rect().size
 	if event is InputEventScreenTouch:
-		if event.pressed and event.position.y > 108.0:
-			if event.position.x < screen.x*0.46 and move_touch == -1:
+		if event.pressed:
+			# Physical lower-left movement never mirrors with Arabic text. All
+			# other free world space can orbit the camera; GUI owns its own touches.
+			if ui.blocks_world_touch(event.position):
+				return
+			if ui.is_joystick_touch(event.position) and move_touch == -1:
 				move_touch = event.index
-				joystick_origin = event.position
-				joystick_position = event.position
-			elif event.position.x > screen.x*0.46 and not (event.position.x > screen.x-260 and event.position.y > screen.y-220):
+				joystick_origin = ui.joystick_center()
+				joystick_position = joystick_origin
+			elif not ui.is_joystick_touch(event.position):
 				touch_positions[event.index] = event.position
 				if look_touch == -1:
 					look_touch = event.index
@@ -436,9 +470,9 @@ func _input(event: InputEvent) -> void:
 			previous_pinch = 0.0
 	elif event is InputEventScreenDrag:
 		if event.index == move_touch:
-			var diff = (event.position-joystick_origin).limit_length(70)
+			var diff = (event.position-joystick_origin).limit_length(JOYSTICK_RADIUS)
 			joystick_position = joystick_origin + diff
-			movement = Vector2(diff.x,-diff.y)/70.0
+			movement = Vector2(diff.x,-diff.y)/JOYSTICK_RADIUS
 			if movement.length() < 0.12:
 				movement = Vector2.ZERO
 		elif event.index == look_touch or event.index == zoom_touch:
@@ -446,7 +480,7 @@ func _input(event: InputEvent) -> void:
 			if look_touch >= 0 and zoom_touch >= 0:
 				var distance = Vector2(touch_positions[look_touch]).distance_to(Vector2(touch_positions[zoom_touch]))
 				if previous_pinch > 0.0:
-					camera_distance = clampf(camera_distance - (distance-previous_pinch)*0.012,1.6,4.5)
+					camera_distance = clampf(camera_distance - (distance-previous_pinch)*0.012,1.8,5.3)
 				previous_pinch = distance
 			elif event.index == look_touch:
 				camera_yaw -= event.relative.x*0.0042
@@ -455,9 +489,9 @@ func _input(event: InputEvent) -> void:
 		if event.button_index == MOUSE_BUTTON_RIGHT:
 			mouse_look = event.pressed
 		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			camera_distance = maxf(1.6,camera_distance-0.25)
+			camera_distance = maxf(1.8,camera_distance-0.25)
 		elif event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			camera_distance = minf(4.5,camera_distance+0.25)
+			camera_distance = minf(5.3,camera_distance+0.25)
 	elif event is InputEventMouseMotion and mouse_look:
 		camera_yaw -= event.relative.x*0.0042
 		camera_pitch = clampf(camera_pitch+event.relative.y*0.0036,-0.22,0.62)
@@ -467,14 +501,24 @@ func _input(event: InputEvent) -> void:
 func on_center() -> void:
 	if is_instance_valid(avatar):
 		camera_yaw = avatar.rotation.y
-		camera_pitch = 0.10
-		camera_distance = 3.1
+		camera_pitch = CAMERA_DEFAULT_PITCH
+		camera_distance = CAMERA_DEFAULT_DISTANCE
 
 func on_quality() -> void:
-	_high_quality = not _high_quality
-	Engine.max_fps = 60 if _high_quality else 30
-	get_viewport().scaling_3d_scale = 1.0 if _high_quality else 0.85
-	ui.notice(ui.t("جودة عالية","High quality") if _high_quality else ui.t("جودة متوازنة","Balanced quality"))
+	_quality_mode = (_quality_mode + 1) % 3
+	match _quality_mode:
+		0:
+			Engine.max_fps = 30
+			get_viewport().scaling_3d_scale = 0.70
+			ui.notice(ui.t("توفير البطارية · 30 إطارًا مستهدفًا","Battery saver · 30 fps target"))
+		1:
+			Engine.max_fps = 60
+			get_viewport().scaling_3d_scale = 0.85
+			ui.notice(ui.t("جودة متوازنة · 60 إطارًا مستهدفًا","Balanced quality · 60 fps target"))
+		2:
+			Engine.max_fps = 60
+			get_viewport().scaling_3d_scale = 1.0
+			ui.notice(ui.t("جودة عالية · 60 إطارًا مستهدفًا","High quality · 60 fps target"))
 
 func on_retry() -> void:
 	if membership.is_empty():
@@ -554,4 +598,9 @@ func on_failure(code: String) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED and is_instance_valid(session):
 		movement = Vector2.ZERO
+		move_touch = -1
+		look_touch = -1
+		zoom_touch = -1
+		touch_positions.clear()
+		previous_pinch = 0.0
 		session.send_input(Vector2.ZERO,false)
