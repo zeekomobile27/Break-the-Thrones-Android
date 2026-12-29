@@ -18,3 +18,9 @@ Photographic PBR maps (1K, diffuse, OpenGL normal, roughness) are redistributed 
 Original village wares are reconstructed in `tools/world_props.py`, including hand-thrown pottery and actual modeled vessel rims and interior walls, clay/copper wares, date fruit, woven baskets, textiles and sacks, furniture cushions/wall hanging, timber/iron fittings and rope. No modern artifacts.
 
 The asset pages provide complete creator credits. This package does not contain a claim of photorealism or any proprietary engine assets.
+
+## Architectural refinement pass
+- [Plaster Stone Wall 01](https://polyhaven.com/a/plaster_stone_wall_01) — Charlotte Baglioni.
+- [Rustic Stone Wall](https://polyhaven.com/a/rustic_stone_wall) — Dimitrios Savva.
+- [Palm Tree Bark](https://polyhaven.com/a/palm_tree_bark) — see complete asset page creator credits.
+All are pinned CC0 photo maps. Original local architecture is preserved geometrically; deterministic new rafters, reeds, stone piers and window surrounds are designed within the same footprint. This is not a claim that the village is scanned photogrammetry.

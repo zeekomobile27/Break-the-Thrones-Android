@@ -12,6 +12,10 @@ import subprocess
 # SHA-256 pins of the retrieved source images, independently compared with the official API MD5.
 # Fetch only these public textures; no account or dependency installation.
 TEXTURE_ASSETS = {
+    'plaster_stone_wall_01': ('53f220d923dca17a209b64695c1edbdb7e3fa945a4e1965263dabeef75fa36e1', '21a9eda84881c603773bc856d9ed709551a8e55c0527ce3c30b208e1d92a3a45', '4156e5d34e86b9cd0640ea5b4f4033da46a3016e5044f5f9267dca9b32c169bc'),
+    'rustic_stone_wall': ('6e9ab9ab9a406f9d47efcf9224d09f06b3b22e88053d8eb6d0e8a78cf4ec66d9', 'c5af47086405e28c6979a88b23b46533d6eec33323560ed4dcabfe3bed50cf41', 'ccad2bc01491ef275fdfe2496f1a1da15612ce2746e42c12b92f298bad3bfc8d'),
+    'palm_tree_bark': ('38da1d987ea88af120cedd66ad7d2f26ea3351d23c061e7d22bebc37ed22d9ef', '37fb300d7db0b3c6de701d533c6fdf0ec7a1028f244813eee63c9a63a867257d', '60e84bf7bdd366509d9176fdce72abfdf50da0975bf1d01b5469d20468e8232a'),
+
     'sand_01': ('a73b90eaa6d675ef57e7d48a8cf23e1f412e353ab2e29cf73930b8ecd4e76875', '73984aecdc35b1ffbc322d64b7f8d8165b06970d11f37dd47010609fcb532704', 'ccb179b12c56a9032d60e4f4e2da690b3612a58e1784eb14576372690cdcd1cb'),
     'rough_plaster_03': ('0d4eb2248bbef9637e6a9e6a636e93e3d533f5c434103eaa35f023f51444b81f', 'cac1933d0f981325eb8035c9d0df6a056de6fd4e60cc1a52eff42c47fedd6463', '91eab98aa1dd5efd311dd21f633a0bdf1f115ba5e631a7b1c209b5ba6dd34754'),
     'sandstone_blocks_04': ('a1399a26a60b5024a832c8dd0f1a27bc7ad6c4d06fd60143d803ff6d93b778ed', '4acdd23064d6fc7e31a5512d96adb21880f58899d100a01fd9fd62af61efe6d0', 'cc6f9dcf548074bb96680188f2714f66f43b94963c1d16292b2d477a92427eb2'),
@@ -45,14 +49,16 @@ def fetch_maps(cache: Path):
 # map key, texture repeat in metres, linear albedo tint, normal strength
 MATERIALS={
     'LOTV_Compacted_Earth': ('sand_01', 1.5, (0.92,0.88,0.78), 0.85),
-    'LOTv_Adobe_Sand': ('rough_plaster_03', 1.65, (0.90,0.79,0.64), 0.71),
-    'LOTv_Adobe_Sunlit': ('rough_plaster_03', 1.65, (0.98,0.89,0.75), 0.71),
+    'LOTv_Adobe_Sand': ('plaster_stone_wall_01', 2.1, (0.78,0.72,0.61), 0.46),
+    'LOTv_Adobe_Sunlit': ('plaster_stone_wall_01', 2.1, (0.86,0.79,0.68), 0.43),
+    'LOTV_Ceiling_Reed': ('hessian_230', 0.7, (0.48,0.37,0.22), 0.42),
+    'LOTV_Foundation_Stone': ('rustic_stone_wall', 1.0, (0.76,0.70,0.60), 0.6),
     'LOTV_Limestone': ('sandstone_blocks_04', 1.6, (0.91,0.87,0.80), 0.7),
     'LOTV_WeatheredLimestone': ('worn_rock_natural_01', 0.75, (0.88,0.83,0.76), 0.9),
     'LOTV_Distant_sandstone': ('cliff_side', 6.0, (0.85,0.81,0.74), 1.0),
     'LOTV_Aged_Acacia': ('wood_planks_dirt', 0.9, (0.68,0.51,0.38), 0.75),
     'LOTV_Aged_Acacia_Light': ('wood_planks_dirt', 0.9, (0.93,0.80,0.61), 0.65),
-    'LOTV_Date_Bark': ('bark_brown_02', 0.9, (0.86,0.71,0.51), 0.85),
+    'LOTV_Date_Bark': ('palm_tree_bark', 0.9, (0.72,0.65,0.50), 0.8),
     'LOTV_Sackcloth': ('hessian_230',0.30,(0.95,0.88,0.76),0.6),
     'LOTV_Irrigated_soil': ('dirt_aerial_03',1.4, (0.7,0.55,0.35),0.7),
 }
@@ -105,7 +111,7 @@ def terrain_mesh():
             x=-extent+i*step;y=height(x,z)
             n=unit((height(x-.28,z)-height(x+.28,z),.56,height(x,z-.28)-height(x,z+.28)))
             # UV follows real ground metres; cliff sides receive naturally stretched strata
-            verts.append((x,y,z,*n,x/6,(z*.65+y*.8)/6))
+            verts.append((x,y,z,*n,x/8,z/8))
             g=fbm(x*.19,z*.19,3)
             shade=max(.48,min(1.05,.83+g*.29))
             colors.append((shade*1.02,shade,shade*.90,1.))
@@ -249,20 +255,20 @@ def palm_mesh(seed, distant=False):
         drop=rng.uniform(.7,1.35) if j<13 else rng.uniform(.05,.6)
         def spine(t):
             return add(crown,(direction[0]*L*t, rising*t+arch*math.sin(math.pi*t)-drop*t*t,direction[2]*L*t))
-        col=(.49,.54,.34,1.) if j<7 else (.47,.62,.37,1.)
+        col=(.28,.34,.14,1.) if j<7 else (.22,.38,.14,1.)
         last=None
         spine_count=10 if distant else 18
         for k in range(spine_count):
             t=k/(spine_count-1);p=spine(t);rad=.027*(1-t)+.004
             a0=add(p,mul(side,rad));b0=add(p,mul(side,-rad))
-            if last: leaves.quad(last[0],last[1],b0,a0,(.65,.68,.38,1))
+            if last: leaves.quad(last[0],last[1],b0,a0,(.39,.48,.19,1))
             last=(a0,b0)
-        leaf_count=12 if distant else 22
+        leaf_count=16 if distant else 31
         for k in range(leaf_count):
             t=.07+.88*k/(leaf_count-1)
             p=spine(t);tang=unit(sub(spine(min(1,t+.02)),spine(max(0,t-.02))))
             leaf_len=(.60+.24*rng.random())*(math.sin(math.pi*t)**.62+.12)*(1-.36*t)
-            w=(.058 if distant else .046)*(.7+.3*math.sin(math.pi*t))
+            w=(.044 if distant else .028)*(.7+.3*math.sin(math.pi*t))
             for s in (-1,1):
                 q=add(p,add(mul(side,s*leaf_len*.56),mul(tang,leaf_len*.35)))
                 tip=add(p,add(mul(side,s*leaf_len*.92),add(mul(tang,leaf_len*.56),(0.,-leaf_len*.20,0.))))
