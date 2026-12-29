@@ -102,13 +102,54 @@ class Art:
             self.arch(x,z-.20,y+oy,ow,oh,dr)
             left=hi
         if left<cx+w*.5:self.wall((left+cx+w*.5)/2,z,cx+w*.5-left,h,y)
+    def rotated_window_wall(self,x,z,w,h,y,angle):
+        # A real recessed opening on every side; transform the authored masonry
+        # and its normal/UV data rather than sticking a flat picture to a wall.
+        other=Art(self.rng.randrange(1<<30))
+        other.front(0,0,w,h,y,door=False)
+        ca,sa=math.cos(angle),math.sin(angle)
+        for key,mesh in other.s.items():
+            dst=self.m(key);base=len(dst.v)
+            dst.v.extend((x+px*ca+pz*sa,py,z-px*sa+pz*ca,nx*ca+nz*sa,ny,-nx*sa+nz*ca,u,v)
+                         for px,py,pz,nx,ny,nz,u,v in mesh.v)
+            dst.i.extend(base+i for i in mesh.i);dst.c.extend(mesh.c)
+    def tower(self,x,z,r,h,ornate=False):
+        # Polygonal historical bastion. Separate masonry faces, slightly
+        # projecting limestone courses, rooftop terrace and raised merlons.
+        sides=8
+        def ring(a,rad,y):return(x+rad*math.cos(a),y,z+rad*math.sin(a))
+        mortar=self.m(MORTAR);stones=self.m(STONE);lime=self.m(LIME)
+        for j in range(sides):
+            a=math.tau*j/sides+math.pi/8;b=a+math.tau/sides
+            mortar.quad(ring(a,r,0),ring(a,r,h),ring(b,r,h),ring(b,r,0),(.88,.84,.77,1))
+            rows=max(5,int(h/.27));pieces=max(2,int(2*r*math.sin(math.pi/8)/.29))
+            def face(t,y,offset=.018):
+                aa=ring(a,r+offset,y);bb=ring(b,r+offset,y)
+                return tuple(aa[i]*(1-t)+bb[i]*t for i in range(3))
+            for row in range(rows):
+                bottom=row*h/rows+.009;top=(row+1)*h/rows-.009
+                # stagger joints, keeping every stone within its individual face.
+                cuts=[0.0]+[(k+.5*(row%2))/pieces for k in range(1,pieces)]+[1.0]
+                for lo,hi in zip(cuts,cuts[1:]):
+                    lo+=.012;hi-=.012;shade=self.rng.uniform(.82,1.0)
+                    stones.quad(face(lo,bottom),face(lo,top),face(hi,top),face(hi,bottom),(shade,shade*.98,shade*.93,1))
+            for height,rad in [(0.18,r+.065),(h-.20,r+.075)]:
+                lime.quad(ring(a,rad,height-.06),ring(a,rad,height+.06),ring(b,rad,height+.06),ring(b,rad,height-.06),(.98,.95,.87,1))
+            # A genuinely modeled parapet wall with eight solid raised merlons.
+            lime.quad(ring(a,r+.035,h),ring(a,r+.035,h+.22),ring(b,r+.035,h+.22),ring(b,r+.035,h),(.94,.92,.84,1))
+            roof=self.m(ROOF)
+            roof.triangle(((x,h+.02,z),ring(b,r,h+.02),ring(a,r,h+.02)),((.5,.5),(1,0),(0,0)),(.94,.91,.85,1))
+            pa=ring(a,r-.025,h+.33); self.box(STONE,pa,(.27,.25,.27),(.96,.92,.83,1))
+            if ornate:
+                metal=self.m(GOLD);rad=r+.082
+                metal.quad(ring(a,rad,h-.37),ring(a,rad,h-.32),ring(b,rad,h-.32),ring(b,rad,h-.37),(.95,.9,.71,1))
     def room(self,x,z,w,d,h,y=0,door=True,fancy=False):
         front=z-d*.5;back=z+d*.5;left=x-w*.5;right=x+w*.5
         self.box(MORTAR,(x,y+.10,z),(w+.18,.20,d+.18))
         self.front(x,front,w,h,y,door,-w*.20 if door else 0)
-        self.wall(x,back,w,h,y,sign=1)
-        self.wall(left,z,d,h,y,axis=1,sign=-1)
-        self.wall(right,z,d,h,y,axis=1,sign=1)
+        self.rotated_window_wall(x,back,w,h,y,math.pi)
+        self.rotated_window_wall(left,z,d,h,y,math.pi/2)
+        self.rotated_window_wall(right,z,d,h,y,-math.pi/2)
         # Roof terrace slab + a crenellated stone/parapet course (no stack copy).
         self.box(ROOF,(x,y+h+.06,z),(w+.17,.18,d+.17))
         for sign in (-1,1):
@@ -185,55 +226,57 @@ class Art:
     def finish(self):return [(k,m.v,m.i,m.c) for k,m in self.s.items() if m.i]
 
 def residence(level):
-    # Independent new architectural plans rather than old-house tint/scale.
+    # All five homes are different fortified historical courtyard plans. Their
+    # outer envelope remains within 10.7 x 9.6 m; local +Z is the private farm side.
     a=Art(870+level)
     if level==1:
-        a.room(0,1.70,4.92,4.32,2.68)
-        a.yard(7.5,7.5,.77)
-        a.shade(-2.45,-1.55,1.85,1.85)
+        a.room(0,1.43,6.25,4.55,3.05)
+        a.yard(9.30,8.30,1.00)
+        for x in (-3.53,3.53):a.tower(x,2.64,.83,3.55)
+        a.shade(-2.64,-2.35,2.15,1.78)
     elif level==2:
-        a.room(-1.58,1.50,4.75,4.78,2.90,fancy=True)
-        a.room(2.46,2.18,3.01,3.20,2.47,door=False)
-        a.yard(9.3,8.10,.94)
-        a.shade(2.25,-1.66,2.58,2.25)
+        a.room(-1.24,1.34,5.88,4.68,3.35,fancy=True)
+        a.room(3.08,1.73,2.42,3.48,2.88,door=False)
+        a.yard(9.80,8.55,1.08)
+        a.tower(-4.05,2.65,.93,4.06)
+        a.tower(4.02,2.64,.78,3.26)
+        a.shade(2.71,-2.28,2.58,1.91)
     elif level==3:
-        a.room(-1.37,1.35,5.62,4.96,3.10,fancy=True)
-        a.room(2.66,1.95,2.60,3.78,2.55,door=False)
-        a.room(-1.65,2.0,3.43,2.90,2.46,y=3.22,door=False,fancy=True)
-        a.yard(10.25,8.8,1.07)
-        a.shade(2.10,-2.15,2.82,2.5)
-        for i in range(12):
-            h=.252*(i+1);a.box(ROOF,(1.76,h/2,2.50-i*.27),(.82,h,.265),(.92,.89,.84,1))
-        a.box(LIME,(1.30,3.05,-.50),(1.10,.19,.83))
-    elif level==4:
-        # A larger manor, two linked reception wings and a decorated porch.
-        a.room(-1.65,1.30,5.72,4.96,3.36,fancy=True)
-        a.room(2.40,1.48,3.09,4.22,2.83,door=False,fancy=True)
-        a.room(-1.50,1.92,3.50,3.15,2.62,y=3.48,door=False,fancy=True)
-        a.yard(10.35,8.80,1.16)
-        a.luxury_court(5.9,2.4,[-2.3,0.0,2.3])
-        a.shade(2.6,-2.15,2.78,2.28)
+        a.room(-1.13,1.33,6.41,4.90,3.45,fancy=True)
+        a.room(3.18,1.88,2.32,3.62,2.94,door=False)
+        a.room(-1.38,1.82,4.35,3.25,2.67,y=3.57,door=False,fancy=True)
+        a.yard(10.25,8.85,1.18)
+        for x in (-4.08,4.01):a.tower(x,2.67,.95,4.42)
+        a.shade(2.71,-2.30,2.58,2.16)
         for i in range(13):
-            h=.263*(i+1);a.box(MARBLE,(1.51,h/2,2.81-i*.28),(.84,h,.27))
-        a.box(GOLD,(-1.55,3.51,-1.22),(5.53,.06,.09))
-    else:
-        # Distinguished historical villa: taller central reception, symmetric
-        # side wings, furnished shaded terrace, marble paving and restrained
-        # gilded trim. Fits within the approved parcel; no neighboring land.
-        a.room(0,1.30,6.30,4.89,3.48,fancy=True)
-        a.room(-3.78,2.0,1.78,3.62,2.73,door=False,fancy=True)
-        a.room(3.78,2.0,1.78,3.62,2.73,door=False,fancy=True)
-        a.room(0,1.68,4.12,3.74,2.78,y=3.60,door=False,fancy=True)
-        a.yard(10.65,9.25,1.25)
-        a.luxury_court(6.45,2.60,[-2.55,-.85,.85,2.55])
-        for x in [-3.8,3.8]:
-            a.shade(x,-2.14,1.7,1.96)
+            h=.263*(i+1);a.box(ROOF,(2.04,h/2,2.74-i*.27),(.82,h,.265),(.92,.89,.84,1))
+    elif level==4:
+        a.room(-1.48,1.36,6.15,5.04,3.62,fancy=True)
+        a.room(3.02,1.45,2.66,4.30,3.13,door=False,fancy=True)
+        a.room(-1.40,1.85,4.24,3.46,2.87,y=3.74,door=False,fancy=True)
+        a.yard(10.42,9.05,1.32)
+        for x in (-4.04,4.04):a.tower(x,2.76,1.00,4.91,True)
+        a.luxury_court(5.95,2.4,[-2.3,0.0,2.3])
+        a.shade(3.12,-2.43,2.25,2.04)
         for i in range(14):
-            h=.255*(i+1);a.box(MARBLE,(3.55,h/2,2.66-i*.26),(.77,h,.25))
-        for y in [3.50,6.36]:
-            a.box(GOLD,(0,y,-1.10),(6.1 if y<5 else 4.02,.07,.095))
-        for x in (-2.67,2.67):
-            a.box(GOLD,(x,2.45,-1.17),(.23,.23,.08))
+            h=.255*(i+1);a.box(MARBLE,(2.05,h/2,2.81-i*.27),(.82,h,.26))
+        a.box(GOLD,(-1.45,3.71,-1.28),(5.96,.06,.09))
+    else:
+        # Palace-like residence: high keep, broad side wings, octagonal towers,
+        # carved stone symmetry and marble courtyard, gold only on ornate trims.
+        a.room(0,1.30,6.42,5.05,3.80,fancy=True)
+        a.room(-3.77,1.84,2.35,3.92,3.20,door=False,fancy=True)
+        a.room(3.77,1.84,2.35,3.92,3.20,door=False,fancy=True)
+        a.room(0,1.65,4.77,3.74,3.05,y=3.92,door=False,fancy=True)
+        a.yard(10.60,9.25,1.42)
+        for x in (-4.07,4.07):a.tower(x,2.76,1.03,5.57,True)
+        a.luxury_court(6.50,2.65,[-2.55,-.85,.85,2.55])
+        for x in (-3.82,3.82):a.shade(x,-2.49,1.75,1.95)
+        for i in range(15):
+            h=.25*(i+1);a.box(MARBLE,(3.35,h/2,2.82-i*.25),(.76,h,.245))
+        for y in (3.82,6.95):
+            a.box(GOLD,(0,y,-1.25),(6.28 if y<5 else 4.56,.07,.095))
+        for x in (-2.67,2.67):a.box(GOLD,(x,2.65,-1.25),(.23,.23,.08))
     return a.finish()
 
 def council():
@@ -254,31 +297,61 @@ def stall():
     return a.finish()
 
 def valley():
-    """Level village core; soft green periphery and continuous sculpted mountains."""
-    n=171;ext=200;step=2*ext/(n-1)
+    """A continuous valley with a level settled floor and layered, asymmetric
+    mountain chains. Natural gullies and alternating weathered rock strata
+    replace the old smooth circular hill profile; the approved map is unchanged."""
+    n=221;ext=200;step=2*ext/(n-1)
     def height(x,z):
         d=max(abs(x)-95,abs(z)-93,0)
         if d<=0:return -.035
-        a=math.atan2(z,x);r=math.hypot(x,z);ramp=fade(min(d/30,1.))
-        crest=math.exp(-((r-156-12*math.sin(a*5))/24)**2)
-        back=math.exp(-((r-188-11*math.cos(a*4))/32)**2)
-        ridges=(22+17*fbm(x*.045,z*.05,614))*crest*(.58+.28*math.sin(4*a)+.14*math.sin(12*a))+(28+10*fbm(x*.05,z*.04,32))*back
-        return -.035+ramp*(ridges+2.5*fbm(x*.15,z*.15,141))
-    v=[];colors=[];heights=[]
+        a=math.atan2(z,x);r=math.hypot(x,z)
+        ramp=fade(min(max((d-5)/27,0),1.))
+        wx=x+8.0*fbm(x*.035,z*.035,251,n=3)
+        wz=z+8.0*fbm(x*.035,z*.035,387,n=3)
+        peak=156+12*math.sin(a*3+.7)+8*math.sin(a*7-1.8)+4*math.cos(a*13)
+        back=186+9*math.cos(a*5-.8)
+        crest=math.exp(-((r-peak)/19)**2)
+        rear=math.exp(-((r-back)/25)**2)
+        # Warped ridges make individually sculpted ribs and eroded gullies.
+        rib=(1-abs(fbm(wx*.074,wz*.074,614,n=4)))**2
+        fine=(1-abs(fbm(wx*.21,wz*.20,32,n=3)))**2
+        asym=.66+.21*math.sin(a*5+1.1)+.12*math.cos(a*9-.6)
+        h=(37+22*rib+7*fine)*crest*asym+(26+19*rib)*rear
+        h+=3.3*fbm(wx*.18,wz*.18,141,n=3)+2*math.sin((wx*.17+wz*.08)+rib*2)*crest
+        return -.035+ramp*max(0,h)
+    heights=[]
     for j in range(n):
         z=-ext+j*step
         for i in range(n):
-            x=-ext+i*step;y=height(x,z);no=unit((height(x-.35,z)-height(x+.35,z),.70,height(x,z-.35)-height(x,z+.35)))
-            v.append((x,y,z,*no,x/3.7,z/3.7));heights.append(y)
-            g=.91+.12*fbm(x*.09,z*.09,181)
-            colors.append((g,g*.99,g*.95,1))
+            x=-ext+i*step
+            heights.append(height(x,z))
+    def sample(i,j):return heights[max(0,min(n-1,j))*n+max(0,min(n-1,i))]
+    v=[];colors=[]
+    for j in range(n):
+        z=-ext+j*step
+        for i in range(n):
+            x=-ext+i*step;y=sample(i,j)
+            no=unit((sample(i-1,j)-sample(i+1,j),2*step,sample(i,j-1)-sample(i,j+1)))
+            v.append((x,y,z,*no,x/3.7,z/3.7))
+            fine=fbm(x*.115,z*.115,181,n=3)
+            broad=fbm(x*.025,z*.025,791,n=3)
+            g=.92+.10*fine+.09*broad
+            if y>2.0:
+                bands=.025*math.sin(y*.68+x*.018+z*.012)
+                g*=.9+.11*no[1]+bands
+            colors.append((max(.62,g),max(.62,g*.99),max(.58,g*.95),1))
     groups={GROUND:[],GRASS:[],MOUNTAIN:[]}
     for j in range(n-1):
         z=-ext+(j+.5)*step
         for i in range(n-1):
             x=-ext+(i+.5)*step;a=j*n+i;b=a+1;c=a+n;d=c+1
-            if min(heights[k] for k in (a,b,c,d))>1.25:k=MOUNTAIN
-            elif (abs(x)>95 or abs(z)>93) and max(heights[t] for t in (a,b,c,d))<1.6:k=GRASS
+            hs=[heights[k] for k in (a,b,c,d)];edge=max(abs(x)/95,abs(z)/93)
+            field=fbm(x*.031,z*.035,1927,n=3)
+            # Irregular lush margins with winding clear earth paths, not a
+            # perfect rectangular texture boundary. Keep house plots flat.
+            grassy=edge>.90+.10*field or (edge>.71 and field>.19)
+            if min(hs)>3.1 or (max(hs)>2.2 and max(hs)-min(hs)>1.25):k=MOUNTAIN
+            elif grassy and max(hs)<3.3:k=GRASS
             else:k=GROUND
             groups[k].extend((a,c,b,b,c,d))
     out=[]

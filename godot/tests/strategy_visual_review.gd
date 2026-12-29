@@ -5,7 +5,7 @@ var folder: String
 func _initialize() -> void:
 	call_deferred("_run")
 func _snap(file: String) -> void:
-	for i in 5:
+	for i in 3:
 		await process_frame
 		await RenderingServer.frame_post_draw
 	var image := root.get_texture().get_image()
@@ -65,6 +65,9 @@ func _run() -> void:
 	village._build_plot(44)
 	village._update_info()
 	await _snap("07-villa-level5.png")
+	village.yaw=-1.83
+	village._sync_camera(1.0)
+	await _snap("08-villa-reverse.png")
 	village.lots[44].expanded=false
 	village.lots[44].farmTier=0
 	village.lots[44].tier=0
@@ -79,5 +82,13 @@ func _run() -> void:
 	village.yaw = 0.0
 	village._sync_camera(1.0)
 	await _snap("05-entire-village.png")
+	village.focus=Vector3(0,0,2)
+	village.desired_focus=village.focus
+	village.distance=75
+	village.desired_distance=75
+	village.pitch=.49
+	village.yaw=-2.22
+	village._sync_camera(1.0)
+	await _snap("09-valley-opposite-direction.png")
 	print("PASS real portrait frames: district, market, house upgrade, and full 100-plot layout")
 	quit()

@@ -28,6 +28,8 @@ var focus := Vector3(0, 0, 8)
 var desired_focus := focus
 var yaw := 0.37
 var pitch := 0.85
+var camera_yaw := yaw
+var camera_pitch := pitch
 var distance := 43.0
 var desired_distance := distance
 var lots: Array[Dictionary] = []
@@ -45,6 +47,10 @@ var drag_start := Vector2.ZERO
 var drag_moved := false
 var fingers: Dictionary = {}
 var pinch := 0.0
+var gesture_angle := 0.0
+var gesture_center := Vector2.ZERO
+var gesture_active := false
+var mouse_orbit := false
 var mouse_down := false
 var floor_material: StandardMaterial3D
 var grass_material: StandardMaterial3D
@@ -65,7 +71,7 @@ func _ready() -> void:
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.fov = 53
 	camera.near = 0.25
-	camera.far = 420
+	camera.far = 520
 	add_child(camera)
 	camera.make_current()
 	_sync_camera(1.0)
@@ -253,6 +259,7 @@ func _build_village() -> void:
 	_module(WELL,root_geometry,Vector3(0,0,2),Vector3.ONE*1.12)
 	for i in 6:
 		_module(PALM,root_geometry,Vector3(-5.1 if i%2==0 else 5.1,0,17+float(i/2)*6),Vector3.ONE*0.96,float(i)*1.13)
+	_build_green_margins()
 	# Distinct multi-storey council residence with shaded open court and joined rooms.
 	_module(COUNCIL, root_geometry, Vector3(0,0,-37), Vector3.ONE, PI)
 	var mesh := BoxMesh.new()
@@ -267,6 +274,70 @@ func _build_village() -> void:
 	root_geometry.add_child(selection)
 	selection.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	selection.hide()
+
+func _build_green_margins() -> void:
+	# Small shared real 3D leaves, clustered along the open perimeter. No per-
+	# plant assets, no obstruction of parcels, roads, farm strips or NPC houses.
+	var rng := RandomNumberGenerator.new()
+	rng.seed=4701
+	var groundcover := SurfaceTool.new()
+	groundcover.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var foliage := StandardMaterial3D.new()
+	foliage.vertex_color_use_as_albedo=true
+	foliage.cull_mode=BaseMaterial3D.CULL_DISABLED
+	foliage.roughness=.96
+	groundcover.set_material(foliage)
+	for i in range(7):
+		var angle:=TAU*float(i)/7.0+.2
+		var side:=Vector3(cos(angle),0,sin(angle))
+		var across:=Vector3(-side.z,0,side.x)
+		var point:=Vector3.ZERO
+		var mid:=side*.12+Vector3(0,.14+float(i%3)*.03,0)
+		var tip:=side*.25+Vector3(0,.23+float(i%2)*.08,0)
+		var w:=across*.021
+		for v in [point,mid-w,mid+w,mid-w,tip,mid+w]:
+			groundcover.set_color(Color(.34,.47,.15).lerp(Color(.51,.64,.24),clampf(v.y/.32,0.0,1.0)))
+			groundcover.add_vertex(v)
+	groundcover.generate_normals()
+	var mesh:=groundcover.commit()
+	var placements:Array[Transform3D]=[]
+	for i in range(960):
+		var side:=i%4
+		var x:=rng.randf_range(-92.5,92.5)
+		var z:=rng.randf_range(-90.5,90.5)
+		if side<2:
+			x=rng.randf_range(85.5,94.2)*(1.0 if side==0 else -1.0)
+		else:
+			z=rng.randf_range(83.5,92.2)*(1.0 if side==2 else -1.0)
+		var p:=Vector3(x,0,z)
+		var clear:=true
+		for home in npc_homes:
+			if absf(home.position.x-p.x)<6.4 and absf(home.position.z-p.z)<6.4:
+				clear=false
+				break
+		if not clear:
+			continue
+		for lot in lots:
+			if absf(lot.position.x-p.x)<6.5 and absf(lot.position.z-p.z)<5.9:
+				clear=false
+				break
+		if not clear or sin(x*.18+z*.13)+cos(z*.23-x*.07)<-.31:
+			continue
+		var scale_by:=rng.randf_range(.69,1.28)
+		placements.append(Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3.ONE*scale_by),p))
+		if placements.size()>=480:
+			break
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.mesh=mesh
+	mm.instance_count=placements.size()
+	for i in placements.size():
+		mm.set_instance_transform(i,placements[i])
+	var instance:=MultiMeshInstance3D.new()
+	instance.name="SharedLowCostValleyGroundcover"
+	instance.multimesh=mm
+	instance.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root_geometry.add_child(instance)
 
 func _build_plot(index: int) -> void:
 	var lot: Dictionary = lots[index]
@@ -414,14 +485,22 @@ func _setup_life() -> void:
 func _sync_camera(blend: float) -> void:
 	focus = focus.lerp(desired_focus, blend)
 	distance = lerpf(distance, desired_distance, blend)
-	var dir := Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))
-	camera.position = focus + dir * distance
-	camera.look_at(focus + Vector3(0,0.55,0))
+	camera_yaw = lerp_angle(camera_yaw, yaw, blend)
+	camera_pitch = lerpf(camera_pitch,clampf(pitch,PITCH_MIN,PITCH_MAX),blend)
+	var dir := Vector3(sin(camera_yaw)*cos(camera_pitch),sin(camera_pitch),cos(camera_yaw)*cos(camera_pitch))
+	var target:=focus+Vector3(0,0.65,0)
+	# Avoid dipping below a comfortable street-height when very close. The
+	# camera maintains a stable target during a full 360-degree orbit.
+	var camera_position:=target+dir*distance
+	camera_position.y=maxf(camera_position.y,2.35)
+	camera.position=camera_position
+	camera.look_at(target,Vector3.UP)
 
 func _process(delta: float) -> void:
 	clock += delta
 	if camera:
-		_sync_camera(1.0-exp(-9.0*delta))
+		_update_gesture()
+		_sync_camera(1.0-exp(-10.5*delta))
 	for r in residents:
 		var person: ValleyAvatarVisual = r.node
 		var route: Array = r.route
@@ -444,30 +523,99 @@ func _process(delta: float) -> void:
 		b.get_node("WingRight").rotation.z = -sin(clock*7.4+i)*0.68
 
 func _zoom(factor: float) -> void:
-	desired_distance = clampf(desired_distance*factor, 7.5, 195.0)
+	if not is_finite(factor) or factor<=0:
+		return
+	desired_distance=clampf(desired_distance*factor,7.5,195.0)
 
 func _pan(relative: Vector2) -> void:
-	var horizontal := Vector3(cos(yaw),0,-sin(yaw))
-	var forward := Vector3(sin(yaw),0,cos(yaw))
-	desired_focus += (-horizontal*relative.x+forward*relative.y)*desired_distance*0.00155
-	desired_focus.x = clampf(desired_focus.x,-79,79)
-	desired_focus.z = clampf(desired_focus.z,-74,74)
+	var horizontal:=Vector3(cos(camera_yaw),0,-sin(camera_yaw))
+	var forward:=Vector3(sin(camera_yaw),0,cos(camera_yaw))
+	var width:=maxf(get_viewport().get_visible_rect().size.x,1.0)
+	var units:=2.0*tan(deg_to_rad(camera.fov)*.5)*distance/width
+	desired_focus+=(-horizontal*relative.x+forward*relative.y/maxf(.48,sin(camera_pitch)))*units
+	desired_focus.x=clampf(desired_focus.x,-92,92)
+	desired_focus.z=clampf(desired_focus.z,-89,89)
+
+func _orbit(relative: Vector2) -> void:
+	var view:=get_viewport().get_visible_rect().size
+	yaw=wrapf(yaw-relative.x/maxf(1.0,view.x)*TAU,-PI,PI)
+	pitch=clampf(pitch-relative.y/maxf(1.0,view.y)*2.4,PITCH_MIN,PITCH_MAX)
+
+func _reset_gesture() -> void:
+	gesture_active=false
+	pinch=0
+	if fingers.size()==2:
+		var points:=fingers.values()
+		var a:Vector2=points[0]
+		var b:Vector2=points[1]
+		var axis:=b-a
+		pinch=axis.length()
+		gesture_angle=axis.angle()
+		gesture_center=(a+b)*.5
+		gesture_active=pinch>12
+
+func _update_gesture() -> void:
+	# Aggregate both fingers once per rendered frame. Updates no longer depend
+	# on which Android pointer event happened to arrive first.
+	if fingers.size()!=2:
+		gesture_active=false
+		return
+	if not gesture_active:
+		_reset_gesture()
+		return
+	var points:=fingers.values()
+	var a:Vector2=points[0]
+	var b:Vector2=points[1]
+	var axis:=b-a
+	var span:=axis.length()
+	var center:=(a+b)*.5
+	if span<12:
+		_reset_gesture()
+		return
+	var rotation:=angle_difference(gesture_angle,axis.angle())
+	var ratio:=pinch/span
+	var shift:=center-gesture_center
+	_zoom(clampf(ratio,.76,1.32))
+	yaw=wrapf(yaw-rotation,-PI,PI)
+	# Parallel vertical two-finger drag changes elevation. Suppress unintended
+	# slope changes during an ordinary pinch/rotation.
+	if absf(log(ratio))<.055 and absf(rotation)<.10:
+		pitch=clampf(pitch-shift.y/maxf(get_viewport().get_visible_rect().size.y,1.0)*2.9,PITCH_MIN,PITCH_MAX)
+	pinch=span
+	gesture_angle=axis.angle()
+	gesture_center=center
 
 func _pick(screen: Vector2) -> void:
-	var origin := camera.project_ray_origin(screen)
-	var direction := camera.project_ray_normal(screen)
-	if absf(direction.y) < 0.0001:
-		return
-	var p := origin + direction * ((0.25-origin.y)/direction.y)
-	var nearest := -1
-	var best := 7.5
+	var origin:=camera.project_ray_origin(screen)
+	var direction:=camera.project_ray_normal(screen)
+	var nearest:=-1
+	var best:=INF
+	# Cast against the occupied volume first; tapping a tall stone tower should
+	# select its own parcel instead of the ground projected behind the house.
 	for i in lots.size():
-		var center: Vector3 = lots[i].position
-		var d := Vector2(center.x-p.x,center.z-p.z).length()
-		if d<best:
-			best=d
-			nearest=i
-	if nearest >= 0:
+		var lot:Dictionary=lots[i]
+		var center:Vector3=lot.position
+		var tier:=int(lot.tier)
+		if tier<=0:
+			continue
+		var height:float=[4.0,4.5,6.9,7.4,7.7][tier-1]
+		var box:=AABB(center+Vector3(-4.45,0,-5.15),Vector3(8.9,height,10.3))
+		var hit:Variant=box.intersects_ray(origin,direction)
+		if hit is Vector3:
+			var d:float=origin.distance_to(hit)
+			if d<best:
+				best=d
+				nearest=i
+	if absf(direction.y)>.0001:
+		var t:=(.05-origin.y)/direction.y
+		if t>=0 and t<best:
+			var p:=origin+direction*t
+			for i in lots.size():
+				var center:Vector3=lots[i].position
+				if absf(center.x-p.x)<=6.20 and absf(center.z-p.z)<=5.5:
+					nearest=i
+					break
+	if nearest>=0:
 		_select(nearest)
 
 func _select(index: int) -> void:
@@ -477,37 +625,60 @@ func _select(index: int) -> void:
 	panel.show()
 	_update_info()
 
+func _input(event: InputEvent) -> void:
+	# Release over a UI button must not leave a captured world touch stuck.
+	if event is InputEventScreenTouch and not event.pressed and fingers.has(event.index):
+		call_deferred("_release_world_touch",event.index)
+	elif event is InputEventMouseButton and not event.pressed and event.device!=InputEvent.DEVICE_ID_EMULATION:
+		if event.button_index==MOUSE_BUTTON_LEFT or event.button_index==MOUSE_BUTTON_RIGHT:
+			call_deferred("_release_world_mouse")
+
+func _release_world_touch(index:int) -> void:
+	if fingers.has(index):
+		fingers.erase(index)
+		drag_moved=true
+		_reset_gesture()
+
+func _release_world_mouse() -> void:
+	mouse_down=false
+	mouse_orbit=false
+
+func _notification(what: int) -> void:
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+		fingers.clear()
+		_reset_gesture()
+		_release_world_mouse()
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		if event.pressed:
-			fingers[event.index] = event.position
+			fingers[event.index]=event.position
 			if fingers.size()==1:
 				drag_start=event.position
 				drag_moved=false
 			else:
 				drag_moved=true
-		else:
-			if fingers.size()==1 and not drag_moved:
+			_reset_gesture()
+		elif fingers.has(event.index):
+			if fingers.size()==1 and not drag_moved and not event.is_canceled():
 				_pick(event.position)
 			fingers.erase(event.index)
-			pinch=0
+			_reset_gesture()
 	elif event is InputEventScreenDrag:
+		if not fingers.has(event.index):
+			return
 		fingers[event.index]=event.position
-		if event.position.distance_to(drag_start)>13:
+		if event.position.distance_to(drag_start)>10:
 			drag_moved=true
-		if fingers.size()==2:
-			var ps := fingers.values()
-			var span: float = ps[0].distance_to(ps[1])
-			if pinch>8:
-				_zoom(pinch/maxf(span,8))
-			pinch=span
-		else:
+		if fingers.size()==1 and drag_moved:
 			_pan(event.relative)
-	elif event is InputEventMouseButton and fingers.is_empty():
+	elif event is InputEventMouseButton and fingers.is_empty() and event.device!=InputEvent.DEVICE_ID_EMULATION:
 		if event.button_index==MOUSE_BUTTON_WHEEL_UP:
-			_zoom(0.85)
+			_zoom(.85)
 		elif event.button_index==MOUSE_BUTTON_WHEEL_DOWN:
 			_zoom(1.18)
+		elif event.button_index==MOUSE_BUTTON_RIGHT:
+			mouse_orbit=event.pressed
 		elif event.button_index==MOUSE_BUTTON_LEFT:
 			if event.pressed:
 				mouse_down=true
@@ -517,11 +688,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				if mouse_down and not drag_moved:
 					_pick(event.position)
 				mouse_down=false
-	elif event is InputEventMouseMotion and mouse_down:
-		if event.position.distance_to(drag_start)>13:
-			drag_moved=true
-		if drag_moved:
-			_pan(event.relative)
+	elif event is InputEventMouseMotion and event.device!=InputEvent.DEVICE_ID_EMULATION and fingers.is_empty():
+		if mouse_orbit:
+			_orbit(event.relative)
+		elif mouse_down:
+			if event.position.distance_to(drag_start)>10:
+				drag_moved=true
+			if drag_moved:
+				_pan(event.relative)
 
 func _t(ar: String,en: String) -> String:
 	return ar if language=="ar" else en
@@ -579,8 +753,8 @@ func _setup_ui() -> void:
 	v.add_child(title_label)
 	var row := HBoxContainer.new()
 	v.add_child(row)
-	row.add_child(_button("↶",func():yaw-=PI/8))
-	row.add_child(_button("↷",func():yaw+=PI/8))
+	row.add_child(_button("↶",func():yaw=wrapf(yaw-PI/6,-PI,PI)))
+	row.add_child(_button("↷",func():yaw=wrapf(yaw+PI/6,-PI,PI)))
 	row.add_child(_button("−",func():_zoom(1.24)))
 	row.add_child(_button("+",func():_zoom(0.80)))
 	row.add_child(_localized_button("العليا","Top",func():

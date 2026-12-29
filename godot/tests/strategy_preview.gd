@@ -45,5 +45,32 @@ func _run() -> void:
 	assert(scene.desired_distance==195.0)
 	scene._zoom(0.001)
 	assert(scene.desired_distance==7.5)
+	# Simulate an entire mobile gesture, including twist, zoom and elevation.
+	scene.desired_distance=60.0
+	scene.fingers={0:Vector2(220,400),1:Vector2(420,400)}
+	scene._reset_gesture()
+	scene.fingers[0]=Vector2(170,400)
+	scene.fingers[1]=Vector2(470,400)
+	scene._update_gesture()
+	assert(scene.desired_distance<60.0)
+	var old_yaw:float=scene.yaw
+	scene.fingers[0]=Vector2(195,325)
+	scene.fingers[1]=Vector2(445,475)
+	scene._update_gesture()
+	assert(absf(angle_difference(old_yaw,scene.yaw))>.1)
+	var old_pitch:float=scene.pitch
+	scene.fingers[0]+=Vector2(0,75)
+	scene.fingers[1]+=Vector2(0,75)
+	scene._update_gesture()
+	assert(scene.pitch<old_pitch)
+	scene.fingers.clear()
+	scene._reset_gesture()
+	assert(not scene.gesture_active)
+	scene._sync_camera(1.0)
+	assert(scene.camera.position.y>=2.35)
+	assert(scene.root_geometry.has_node("SharedLowCostValleyGroundcover"))
+	var grass:MultiMeshInstance3D=scene.root_geometry.get_node("SharedLowCostValleyGroundcover")
+	assert(grass.multimesh.instance_count>100 and grass.multimesh.instance_count<=480)
+	print("PASS camera twist, pinch, tilt, bounds and shared 3D groundcover")
 	print("PASS 100 empty player plots, 20 scattered separate system homes, five independent home levels, real vegetation, bounded camera")
 	quit()
