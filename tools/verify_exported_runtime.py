@@ -38,7 +38,7 @@ with zipfile.ZipFile(apk) as z:
             str(ROOT/"godot/tests/boot_smoke.gd")],capture_output=True,text=True,timeout=90)
         log=result.stdout+result.stderr
         print(log)
-        if result.returncode or "PASS threaded world loading" not in log or "SCRIPT ERROR" in log:
+        if result.returncode or "PASS threaded world loading" not in log or "PASS private estate and approved external castle switch" not in log or "SCRIPT ERROR" in log:
             raise SystemExit("Exported app runtime smoke failed")
 print(f"PASS actual signed APK exported runtime and {len(expected)} resource paths")
 if len(sys.argv)>3:

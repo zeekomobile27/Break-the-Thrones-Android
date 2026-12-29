@@ -39,6 +39,13 @@ func _run()->void:
 	fixed.estate_camera.size=fixed.DEFAULT_ZOOM
 	fixed._sync_estate_camera()
 	await _snap("22-private-tier5-full-facade.png")
+	fixed.target=Vector2(.4,11.3)
+	fixed.estate_camera.size=24.0
+	fixed._sync_estate_camera()
+	await _snap("23-private-olive-courtyard-horse.png")
+	fixed.target=fixed.DEFAULT_TARGET
+	fixed.estate_camera.size=fixed.DEFAULT_ZOOM
+	fixed._sync_estate_camera()
 	var basis:Basis=fixed.estate_camera.global_basis
 	var center:Vector2=fixed.play_rect.get_center()
 	fixed._zoom_at(1.48,center)
@@ -62,8 +69,8 @@ func _run()->void:
 	# Exact production return camera before any zoom adjustment.
 	assert(scene.focus.is_equal_approx(scene.lots[44].position))
 	await _snap("15-castle-on-map.png")
-	# Same gate-facing direction and real server tier, zoomed to inspect
-	# the identical staircase, walls and detailed keep model on the map.
+	# Same gate-facing direction and server tier, zoomed to inspect
+	# the unchanged approved exterior architecture on the map.
 	scene.desired_distance=13.0
 	scene._sync_camera(1.0)
 	await _snap("19-exterior-same-keep.png")

@@ -24,21 +24,39 @@ func _water_material()->ShaderMaterial:
 	s.code="""
 shader_type spatial;
 render_mode cull_disabled;
+uniform bool circular_basin = false;
 varying vec3 wp;
 void vertex(){ wp=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz; }
 void fragment(){
+	// Analytical travelling waves perturb the real lighting normal, not
+	// painted bright stripes. No screen copy, reflection pass or new textures.
 	vec2 p=wp.xz;
-	float slow=sin(p.y*2.6-TIME*1.9+sin(p.x*2.3)*1.1);
-	float fine=sin(p.y*12.0-TIME*5.1+p.x*6.2);
-	float crest=pow(max(0.0,slow*.6+fine*.4),9.0);
-	float glint=pow(max(0.0,sin(p.y*7.5-TIME*3.1+sin(p.x*10.0)*1.3)),14.0);
-	float rim=smoothstep(.40,.49,abs(UV.x-.5));
-	vec3 deep=vec3(.024,.24,.31);
-	vec3 shallow=vec3(.08,.40,.44);
-	ALBEDO=mix(deep,shallow,.48+slow*.15+rim*.15)+crest*vec3(.11,.15,.16)+glint*vec3(.065,.10,.10);
-	ROUGHNESS=.28;
-	SPECULAR=.65;
-	METALLIC=.05;
+	float t=TIME;
+	float a=dot(p,vec2(3.1,6.3))-t*2.1;
+	float b=dot(p,vec2(-7.2,3.7))-t*3.8;
+	float c=dot(p,vec2(13.5,8.4))-t*6.2;
+	vec2 slope=cos(a)*vec2(3.1,6.3)*.009+cos(b)*vec2(-7.2,3.7)*.005+cos(c)*vec2(13.5,8.4)*.0018;
+	float ripple=(sin(a)+sin(b)*.55+sin(c)*.25)*.5;
+	float rim=smoothstep(.37,.49,abs(UV.x-.5));
+	float spray=0.0;
+	if (circular_basin) {
+		vec2 d=UV-vec2(.5);
+		float radial=length(d);
+		rim=smoothstep(.37,.49,radial);
+		float wave=radial*74.0-t*6.0;
+		slope+=normalize(d+vec2(.0001))*cos(wave)*.085;
+		spray=pow(max(0.0,sin(wave)),9.0)*smoothstep(.25,.31,radial)*(1.0-smoothstep(.43,.49,radial));
+	}
+	vec3 water_normal=normalize(mat3(VIEW_MATRIX)*vec3(-slope.x,1.0,-slope.y));
+	NORMAL=water_normal;
+	float fresnel=pow(1.0-clamp(dot(normalize(VIEW),water_normal),0.0,1.0),4.0);
+	vec3 deep=vec3(.040,.155,.168);
+	vec3 shallows=vec3(.13,.29,.25);
+	vec3 base=mix(deep,shallows,clamp(.28+rim*.62+ripple*.09,0.0,1.0));
+	ALBEDO=mix(base,vec3(.25,.35,.37),fresnel*.32)+spray*vec3(.072,.085,.084);
+	ROUGHNESS=.18+rim*.10+spray*.21;
+	SPECULAR=.72;
+	METALLIC=0.0;
 }
 """
 	var m:=ShaderMaterial.new()
@@ -55,7 +73,7 @@ void vertex(){
 }
 void fragment(){
 	float ripple=.5+.5*sin(UV.y*35.0-TIME*17.0);
-	ALBEDO=mix(vec3(.20,.54,.65),vec3(.78,.96,1.),pow(ripple,4.0));
+	ALBEDO=mix(vec3(.43,.55,.56),vec3(.88,.95,.94),pow(ripple,4.0));
 	ROUGHNESS=.21;
 	SPECULAR=.75;
 }
@@ -102,7 +120,9 @@ func _make_basin()->void:
 			st.set_normal(Vector3.UP)
 			st.set_uv(Vector2((p.x+1.56)/3.12,(p.z-7.3+1.56)/3.12))
 			st.add_vertex(p)
-	_emit_mesh("RipplingFountainBasin",st,surface_material)
+	var basin_material:ShaderMaterial=surface_material.duplicate()
+	basin_material.set_shader_parameter("circular_basin",true)
+	_emit_mesh("RipplingFountainBasin",st,basin_material)
 
 func _jet_at(angle:float,t:float)->Vector3:
 	var r:=.10+1.18*t
@@ -157,7 +177,7 @@ func _make_fountain()->void:
 	drop.radial_segments=6
 	drop.rings=3
 	var m:=StandardMaterial3D.new()
-	m.albedo_color=Color(.51,.86,.95)
+	m.albedo_color=Color(.71,.81,.82)
 	m.roughness=.23
 	m.metallic=.07
 	drop.material=m

@@ -65,3 +65,26 @@ No runtime bitmap or background image is added. A static ambient and directional
 horizon visibility field is calculated from the actual SRTM relief for mesh
 vertex shading. Flat grass and earth remain unoccluded; actual mountain mesh
 casts shadows. Fine and macro photographic normal maps expose real rock detail.
+
+### 234 extended measured far horizon
+
+At the same fixed original world sample spacing, the landscape now covers
+a 1686.64m square (±843.32m from center) and vertical scale 0.155. The inner
+144×144 SRTM samples from above remain exact; the surrounding measured
+terrain uses a 4× coarser outer LOD grid to minimize mobile geometry. 10,240
+new actual samples are taken from four verified public Terrarium tiles;
+the additional values are losslessly encoded in the same offline source.
+Their source metadata all reports `srtm/N23E057.tif`.
+
+- [12/2701/1775](https://elevation-tiles-prod.s3.amazonaws.com/terrarium/12/2701/1775.png) SHA-256 `3825add2ef305a76d6247484bb54fda1dca9495b5c7cf25bc75a038ffc681460`.
+- 12/2701/1776 remains the original verified tile.
+- [12/2702/1775](https://elevation-tiles-prod.s3.amazonaws.com/terrarium/12/2702/1775.png) SHA-256 `9105c2669f28e3cd33bbd94e8df3e4c7f266c54e1fe38b3c572b3c56187fdd78`.
+- [12/2702/1776](https://elevation-tiles-prod.s3.amazonaws.com/terrarium/12/2702/1776.png) SHA-256 `72e33817256c8613b6eae4ec3c06be09c946839ca8df06f97b71ac1a6af86c60`.
+
+The 176×176 nonuniform source grid contains the existing 144×144 crop plus
+coarse exterior samples in crop-relative positions -64..-4 and 147..207
+(step 4), in both axes. The decoded little-endian signed-int16 exterior-only
+row-major sample SHA-256 is
+`6420df2305ad506645d3534d4791781f3d68ef5a1636fbae11f68792ed31faf5`.
+No runtime texture or exterior image added. Genuine larger distant landform,
+same scanned PBR material and terrain shadows, no changes to village parcels.

@@ -1,10 +1,11 @@
 extends Node3D
 ## The private courtyard is purely a detailed scene of the authoritative land
 ## receipt. Its geometry and ambient inhabitants never create resources or
-## override server ownership. The same five keep meshes also appear on the map.
+## override server ownership. Private detailed keeps are distinct from approved map models.
 const WATER=preload("res://scripts/strategy/royal_water.gd")
 var court_residents:Array[Dictionary]=[]
-const COURT=preload("res://art/world/referenceprivatecourt.glb")
+const COURT=preload("res://art/world/referenceestatecourt.glb")
+const ESTATE_LEVELS=["res://art/world/referenceestatekeep1.glb","res://art/world/referenceestatekeep2.glb","res://art/world/referenceestatekeep3.glb","res://art/world/referenceestatekeep4.glb","res://art/world/referenceestatekeep5.glb"]
 var village: Node3D
 var regions: Dictionary={}
 var labels:Array[Dictionary]=[]
@@ -13,7 +14,16 @@ var crop_root: Node3D
 var loaded_tier:=-1
 var loaded_farm:=-1
 var loaded_expanded:=false
-var keep_box:=AABB(Vector3(-4,0,-14),Vector3(8,9,8))
+var keep_box:=AABB(Vector3(-8.0,0,-15),Vector3(12,9,10))
+var horse_root:Node3D
+var horse_handler:Node3D
+var horse_legs:Array[Dictionary]=[]
+var horse_tail:Node3D
+var lead_rope:MeshInstance3D
+var horse_path:PackedVector3Array=[]
+var horse_distances:PackedFloat32Array=[]
+var horse_progress:=7.0
+var horse_clock:=0.0
 
 func setup(host:Node3D) -> void:
 	village=host
@@ -21,14 +31,15 @@ func setup(host:Node3D) -> void:
 	var terrain:Node3D=village._module(village.STRATEGY_TERRAIN,self,Vector3.ZERO)
 	village._disable_terrain_shadow_cast(terrain)
 	village._apply_landscape_material(terrain)
+	_make_ground_apron()
 	village._module(COURT,self,Vector3.ZERO)
+	var olive:Node3D=village._module(village.REFERENCE_TREE,self,Vector3(0,.34,1.05),Vector3(1.20,1.32,1.20),-.52)
+	olive.name="CentralOliveTree"
 	# Garden/orchard is landscape decoration only. Low crop models are built
 	# separately and exclusively follow the farm tier acknowledged by server.
-	for x in [-10.6,-7.55]:
-		for z in [-10.2,-5.9]:
-			var base:=.34 if x>-9.0 and z>-7.0 else .29
-			village._module(village.REFERENCE_TREE,self,Vector3(x,base,z),Vector3.ONE*.68,(x+z)*.18)
-			village._module(village.REFERENCE_SHRUB,self,Vector3(x+.65,base,z+.70),Vector3.ONE*.46,z*.2)
+	for at in [Vector3(-10.6,.31,-10.2),Vector3(-10.6,.29,-5.9),Vector3(-8.4,.34,-11.6),Vector3(-7.6,.37,-4.7)]:
+		village._module(village.REFERENCE_TREE,self,at,Vector3.ONE*.60,(at.x+at.z)*.18)
+		village._module(village.REFERENCE_SHRUB,self,at+Vector3(.50,0,.58),Vector3.ONE*.44,at.z*.2)
 	for x in [-11.2,11.1]:
 		for z in [-12.5,12.6]:
 			village._module(village.PALM_LOD,self,Vector3(x,0,z),Vector3.ONE*.8,z*.24)
@@ -42,7 +53,7 @@ func setup(host:Node3D) -> void:
 
 	keep_root=Node3D.new()
 	keep_root.name="ReceiptCastleKeep"
-	keep_root.position=Vector3(0,.26,-9.7)
+	keep_root.position=Vector3(-2.1,.26,-10.5)
 	add_child(keep_root)
 	crop_root=Node3D.new()
 	crop_root.name="ReceiptFarmCrops"
@@ -58,7 +69,7 @@ func setup(host:Node3D) -> void:
 	_add_label("farm","المزارع","Farms",Vector3(-8.1,1.35,9.5))
 	_add_label("orchard","البستان","Orchard",Vector3(-8.0,3.8,-6.0))
 	_add_label("mine","منجم الذهب","Gold mine",Vector3(9.15,3.0,-8.2))
-	_add_label("keep","القلعة","Castle",Vector3(0,3.35,-9.7))
+	_add_label("keep","القلعة","Castle",Vector3(-2.1,3.35,-10.5))
 	# Dedicated roles, never shared paths through props. The west farm
 	# worker occupies a bare aisle between crop rows; the east pedestrian
 	# has an isolated strip entirely clear of fountain, pots and stalls.
@@ -67,7 +78,22 @@ func setup(host:Node3D) -> void:
 	_add_resident("orchard",Vector3(-9.45,.32,-6.25),-PI*.5,2)
 	_add_resident("sort",Vector3(6.48,.12,5.80),PI*.5,0)
 	_make_sorting_station()
+	_make_horse_life()
 	village._filter_materials(self)
+
+func _make_ground_apron()->void:
+	var ground:=MeshInstance3D.new()
+	ground.name="PrivateTerrainEdgeApron"
+	var plane:=PlaneMesh.new()
+	plane.size=Vector2(420,420)
+	var mat:StandardMaterial3D=village.floor_material.duplicate()
+	mat.uv1_scale=Vector3(82,82,82)
+	mat.roughness=.98
+	plane.material=mat
+	ground.mesh=plane
+	ground.position.y=-.48
+	ground.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ground)
 
 func _add_resident(role:String,at:Vector3,heading:float,appearance:int)->void:
 	var person:Node3D=village.RESIDENT.new()
@@ -109,6 +135,7 @@ func _add_resident(role:String,at:Vector3,heading:float,appearance:int)->void:
 
 func _process(delta:float)->void:
 	if not is_visible_in_tree():return
+	_update_horse_life(delta)
 	for r in court_residents:
 		r.clock+=delta
 		var person:Node3D=r.node
@@ -275,7 +302,7 @@ func _make_gardens()->void:
 	# Distinct actual working buildings: farmhouse, mine workshop and
 	# storehouse. They are local architectural scenery, not new balances.
 	village._module(village.NPC_HOME,self,Vector3(-8.65,0,-1.8),Vector3.ONE*.46,PI)
-	village._module(village.NPC_HOME,self,Vector3(10.2,0,-2.4),Vector3.ONE*.40,PI*.50)
+	village._module(village.NPC_HOME,self,Vector3(9.55,0,-2.25),Vector3.ONE*.36,PI*.50)
 	village._module(village.NPC_HOME,self,Vector3(9.15,0,8.6),Vector3.ONE*.46,PI*.50)
 	# Living planted forecourt, keeping the pedestrian's isolated walking
 	# corridor clear, and lush outskirts rather than blank surrounding dirt.
@@ -403,13 +430,15 @@ func apply_receipt(tier:int,farm:int,expanded:bool) -> void:
 	if tier!=loaded_tier:
 		for c in keep_root.get_children():c.free()
 		if tier>0:
-			var keep:Node3D=village._module(village.HOME_LEVELS[tier-1],keep_root,Vector3.ZERO,Vector3.ONE)
+			var keep_scene:=load(ESTATE_LEVELS[tier-1]) as PackedScene
+			assert(keep_scene!=null)
+			var keep:Node3D=village._module(keep_scene,keep_root,Vector3.ZERO,Vector3.ONE)
 			keep_box=village._model_local_bounds(keep_root)
 			keep_box.position+=keep_root.position
 		else:
 			# Level zero is a visible bare stone foundation, not a completed
 			# castle claiming an upgrade that the server has not granted.
-			keep_box=AABB(Vector3(-5.0,0,-14.2),Vector3(10,1,9.0))
+			keep_box=AABB(Vector3(-8.0,0,-15.1),Vector3(12,1,9.2))
 		regions["keep"]=keep_box
 		for l in labels:
 			if l.key=="keep":
@@ -473,3 +502,187 @@ func _plant(tier:int,expanded:bool) -> void:
 	mesh.multimesh=mm
 	crop_root.add_child(mesh)
 
+
+func _horse_material(color:Color,roughness:float=.85)->StandardMaterial3D:
+	var m:=StandardMaterial3D.new()
+	m.albedo_color=color
+	m.roughness=roughness
+	return m
+
+func _horse_loft(parent:Node3D,label:String,points:Array,radii:Array,mat:Material,sides:int=18)->MeshInstance3D:
+	# Organic lofts follow actual anatomical centers and varying cross
+	# sections; a horse is never represented as a billboard or a box.
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(mat)
+	var rings:Array[PackedVector3Array]=[]
+	for i in points.size():
+		var p:Vector3=points[i]
+		var tangent:Vector3=(Vector3(points[mini(i+1,points.size()-1)])-Vector3(points[maxi(i-1,0)])).normalized()
+		var r:=tangent.cross(Vector3.UP).normalized()
+		if r.length_squared()<.01:r=Vector3.RIGHT
+		var up:=r.cross(tangent).normalized()
+		var cross_section:Vector2=radii[i]
+		var ring:=PackedVector3Array()
+		for k in sides:
+			var a:=TAU*float(k)/sides
+			ring.append(p+r*cos(a)*cross_section.x+up*sin(a)*cross_section.y)
+		rings.append(ring)
+	for i in rings.size()-1:
+		for k in sides:
+			var j:=(k+1)%sides
+			for p in [rings[i][k],rings[i+1][k],rings[i][j],rings[i][j],rings[i+1][k],rings[i+1][j]]:
+				st.add_vertex(p)
+	for k in sides:
+		var j:=(k+1)%sides
+		for p in [points[0],rings[0][j],rings[0][k],points[-1],rings[-1][k],rings[-1][j]]:
+			st.add_vertex(p)
+	st.generate_normals()
+	var mesh:=MeshInstance3D.new()
+	mesh.name=label
+	mesh.mesh=st.commit()
+	parent.add_child(mesh)
+	return mesh
+
+func _horse_eye(parent:Node3D,at:Vector3,scale_value:Vector3,mat:Material)->void:
+	var sphere:=SphereMesh.new()
+	sphere.radius=1.0
+	sphere.height=2.0
+	sphere.radial_segments=10
+	sphere.rings=6
+	sphere.material=mat
+	var m:=MeshInstance3D.new()
+	m.mesh=sphere
+	parent.add_child(m)
+	m.position=at
+	m.scale=scale_value
+
+func _make_horse_life()->void:
+	horse_root=Node3D.new()
+	horse_root.name="EstateLeadHorse"
+	add_child(horse_root)
+	var coat:=_horse_material(Color(.37,.195,.085))
+	var dark:=_horse_material(Color(.14,.070,.036))
+	var hair:=_horse_material(Color(.070,.034,.023))
+	var muzzle:=_horse_material(Color(.22,.125,.090))
+	var eye:=_horse_material(Color(.042,.033,.025),.23)
+	var hoof:=_horse_material(Color(.13,.12,.10),.78)
+	var leather:=_horse_material(Color(.19,.087,.040))
+	# The barrel, muscular withers, chest, tapering hindquarters, neck and
+	# muzzle are continuous curved lofts in real metric proportions.
+	_horse_loft(horse_root,"BarrelAndHaunch",[
+		Vector3(0,1.31,-1.01),Vector3(0,1.34,-.76),Vector3(0,1.34,-.40),Vector3(0,1.34,.04),Vector3(0,1.37,.40),Vector3(0,1.41,.65),Vector3(0,1.42,.77)
+	],[Vector2(.09,.12),Vector2(.34,.37),Vector2(.43,.44),Vector2(.40,.42),Vector2(.35,.40),Vector2(.26,.35),Vector2(.10,.17)],coat,24)
+	_horse_loft(horse_root,"ArchedNeck",[Vector3(0,1.35,.54),Vector3(0,1.54,.68),Vector3(0,1.77,.86),Vector3(0,1.98,1.05),Vector3(0,2.04,1.17)],[Vector2(.26,.31),Vector2(.23,.30),Vector2(.18,.25),Vector2(.14,.18),Vector2(.12,.13)],coat,20)
+	_horse_loft(horse_root,"TaperedHead",[Vector3(0,2.06,1.04),Vector3(0,2.04,1.20),Vector3(0,1.94,1.39),Vector3(0,1.84,1.54),Vector3(0,1.80,1.63)],[Vector2(.14,.18),Vector2(.18,.20),Vector2(.16,.16),Vector2(.14,.13),Vector2(.11,.09)],coat,20)
+	_horse_loft(horse_root,"SoftMuzzle",[Vector3(0,1.86,1.49),Vector3(0,1.81,1.60),Vector3(0,1.80,1.65)],[Vector2(.14,.13),Vector2(.15,.115),Vector2(.10,.08)],muzzle,18)
+	_horse_loft(horse_root,"Mane",[Vector3(0,1.74,.36),Vector3(0,1.90,.57),Vector3(0,2.05,.79),Vector3(0,2.18,1.04),Vector3(0,2.16,1.18)],[Vector2(.075,.10),Vector2(.085,.12),Vector2(.08,.12),Vector2(.067,.095),Vector2(.035,.04)],hair,12)
+	for sx in [-1.0,1.0]:
+		_horse_loft(horse_root,"Ear",[Vector3(sx*.11,2.15,1.08),Vector3(sx*.15,2.27,1.06),Vector3(sx*.17,2.36,1.08)],[Vector2(.061,.075),Vector2(.044,.055),Vector2(.009,.013)],coat,12)
+		_horse_eye(horse_root,Vector3(sx*.164,2.025,1.25),Vector3(.025,.028,.034),eye)
+		_horse_eye(horse_root,Vector3(sx*.133,1.824,1.58),Vector3(.018,.026,.034),eye)
+		# Simple leather halter follows the muzzle and cheek, not a rider.
+		_horse_loft(horse_root,"CheekStrap",[Vector3(sx*.15,1.85,1.53),Vector3(sx*.165,1.98,1.35),Vector3(sx*.137,2.12,1.10)],[Vector2(.026,.024),Vector2(.025,.022),Vector2(.026,.025)],leather,8)
+	_horse_loft(horse_root,"NoseBand",[Vector3(-.15,1.85,1.54),Vector3(-.10,1.95,1.55),Vector3(0,1.975,1.55),Vector3(.10,1.95,1.55),Vector3(.15,1.85,1.54)],[Vector2(.023,.023),Vector2(.023,.023),Vector2(.023,.023),Vector2(.023,.023),Vector2(.023,.023)],leather,8)
+	horse_tail=Node3D.new()
+	horse_root.add_child(horse_tail)
+	horse_tail.position=Vector3(0,1.49,-.96)
+	_horse_loft(horse_tail,"Tail",[Vector3.ZERO,Vector3(.01,-.25,-.13),Vector3(.04,-.52,-.18),Vector3(.03,-.81,-.25),Vector3(0,-.94,-.26)],[Vector2(.085,.075),Vector2(.105,.08),Vector2(.083,.068),Vector2(.046,.041),Vector2(.012,.012)],hair,14)
+	for sx in [-1.0,1.0]:
+		for front in [false,true]:
+			var hip:=Vector3(sx*.245,1.23,.49 if front else -.64)
+			var upper:=_horse_loft(horse_root,"MuscularUpperLeg",[Vector3.ZERO,Vector3(0,-.14,0),Vector3(0,-.37,0),Vector3(0,-.58,0)],[Vector2(.15,.18),Vector2(.135,.14),Vector2(.092,.10),Vector2(.065,.067)],coat,15)
+			var lower:=_horse_loft(horse_root,"TendonLowerLeg",[Vector3.ZERO,Vector3(0,-.12,0),Vector3(0,-.37,0),Vector3(0,-.57,0)],[Vector2(.068,.071),Vector2(.054,.057),Vector2(.045,.048),Vector2(.060,.064)],dark,13)
+			var foot:=_horse_loft(horse_root,"Hoof",[Vector3(0,-.01,0),Vector3(0,.05,0),Vector3(0,.14,-.015)],[Vector2(.089,.102),Vector2(.090,.098),Vector2(.073,.080)],hoof,14)
+			horse_legs.append({"hip":hip,"upper":upper,"lower":lower,"foot":foot,"offset":(.0 if front else .48)+(.50 if sx>0 else .0),"front":front})
+	horse_handler=village.RESIDENT.new()
+	horse_handler.model_path="res://art/character/reference_resident.glb"
+	if horse_handler.load_character({"face":"face02","clothing":"robe03"}):
+		horse_handler.name="EstateHorseHandler"
+		add_child(horse_handler)
+	else:
+		horse_handler.free()
+		horse_handler=null
+	lead_rope=MeshInstance3D.new()
+	lead_rope.name="HorseLeatherLead"
+	var rope:=CylinderMesh.new()
+	rope.top_radius=.015
+	rope.bottom_radius=.015
+	rope.height=1.0
+	rope.radial_segments=7
+	rope.rings=1
+	rope.material=leather
+	lead_rope.mesh=rope
+	add_child(lead_rope)
+	# Broad safe forecourt approach: both walk along a continuous loop,
+	# sharing a path separated by an actual 2.3m lead distance.
+	for i in 65:
+		var angle:=TAU*float(i)/64.0
+		horse_path.append(Vector3(1.36*sin(angle),.12,24.0+4.80*cos(angle)))
+		horse_distances.append(0.0 if i==0 else horse_distances[i-1]+horse_path[i].distance_to(horse_path[i-1]))
+	_update_horse_life(0.0)
+
+func _horse_path_at(distance:float)->Vector3:
+	var total:=horse_distances[-1]
+	var d:=fposmod(distance,total)
+	for i in range(1,horse_distances.size()):
+		if horse_distances[i]>=d:
+			return horse_path[i-1].lerp(horse_path[i],(d-horse_distances[i-1])/maxf(.001,horse_distances[i]-horse_distances[i-1]))
+	return horse_path[0]
+
+func _horse_segment(node:MeshInstance3D,a:Vector3,b:Vector3,nominal:float)->void:
+	var d:=b-a
+	node.position=a
+	node.quaternion=Quaternion(Vector3.DOWN,d.normalized())
+	node.scale=Vector3(1,d.length()/nominal,1)
+
+func _update_horse_life(delta:float)->void:
+	if not is_instance_valid(horse_root) or horse_path.size()<2:return
+	horse_clock+=delta
+	horse_progress+=.81*delta
+	var h:=_horse_path_at(horse_progress-2.32)
+	var hd:=(_horse_path_at(horse_progress-2.18)-h).normalized()
+	horse_root.position=h
+	horse_root.rotation.y=atan2(hd.x,hd.z)
+	if is_instance_valid(horse_handler):
+		var p:=_horse_path_at(horse_progress)
+		var pd:=(_horse_path_at(horse_progress+.15)-p).normalized()
+		horse_handler.position=p+Vector3(-pd.z,0,pd.x)*.30
+		horse_handler.rotation.y=atan2(pd.x,pd.z)
+		horse_handler.set_motion(.81)
+	var cycle:=horse_clock*.97
+	for leg in horse_legs:
+		var phase:=fposmod(cycle+float(leg.offset),1.0)
+		var stride:=.77
+		var foot_z:float
+		var lift:=0.0
+		if phase<.60:foot_z=lerpf(stride*.5,-stride*.5,phase/.60)
+		else:
+			var u:float=(phase-.60)/.40
+			foot_z=lerpf(-stride*.5,stride*.5,u)
+			lift=.18*sin(PI*u)
+		var hip:Vector3=leg.hip
+		var foot:=Vector3(hip.x,.075+lift,hip.z+foot_z)
+		var axis:Vector3=(foot-hip).normalized()
+		var length:=minf((foot-hip).length(),1.145)
+		var bend:Vector3=Vector3(0,0,-1.0 if leg.front else 1.0)
+		bend=(bend-axis*bend.dot(axis)).normalized()
+		var side:=sqrt(maxf(.0001,.58*.58-pow(length*.5,2)))
+		var knee:=hip+axis*length*.5+bend*side
+		_horse_segment(leg.upper,hip,knee,.58)
+		_horse_segment(leg.lower,knee,foot,.57)
+		leg.foot.position=foot
+	horse_tail.rotation.z=sin(horse_clock*2.4)*.14
+	if is_instance_valid(horse_handler):
+		var a:=horse_root.to_global(Vector3(.08,1.83,1.58))
+		var b:=horse_handler.position+Vector3(0,1.0,0)
+		var skeletons:=horse_handler.find_children("*","Skeleton3D",true,false)
+		if not skeletons.is_empty():
+			var sk:Skeleton3D=skeletons[0]
+			var wrist:=sk.find_bone("wrist.R")
+			if wrist>=0:b=sk.to_global(sk.get_bone_global_pose(wrist).origin)
+		var d:=b-a
+		lead_rope.position=(a+b)*.5
+		lead_rope.quaternion=Quaternion(Vector3.UP,d.normalized())
+		lead_rope.scale=Vector3(1,d.length(),1)
+	else:lead_rope.hide()

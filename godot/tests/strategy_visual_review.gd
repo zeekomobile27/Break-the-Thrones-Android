@@ -49,8 +49,8 @@ func _run() -> void:
 	if OS.get_environment("LOTV_MOBILE_FRAME_ONLY")=="1":
 		village.focus=Vector3.ZERO
 		village.desired_focus=Vector3.ZERO
-		village.distance=310
-		village.desired_distance=310
+		village.distance=village.ZOOM_MAX
+		village.desired_distance=village.ZOOM_MAX
 		village._sync_camera(1.0)
 		await _snap("23-mobile-renderer-overview.png")
 		print("PASS mobile Vulkan renderer overview (desktop software implementation; not phone performance)")
@@ -95,8 +95,8 @@ func _run() -> void:
 	village.selection.hide()
 	village.focus = Vector3.ZERO
 	village.desired_focus = Vector3.ZERO
-	village.distance = 310
-	village.desired_distance = 310
+	village.distance = village.ZOOM_MAX
+	village.desired_distance = village.ZOOM_MAX
 	village._sync_camera(1.0)
 	await _snap("05-entire-village.png")
 	# The new centerpiece uses the same approved fixed angle at different

@@ -262,34 +262,43 @@ def valley():
     measured horizon visibility calculation darkens actual ravines without
     painting artificial horizontal bands. The village survey stays level.
     """
-    from hajar_dem import load, SIZE, load_rock_displacement, ROCK_SIZE
+    from bisect import bisect_right
+    from hajar_dem import load, load_extended, SIZE, load_rock_displacement, ROCK_SIZE
 
     dem=load()
+    axes,extended=load_extended()
+    outer_size=len(axes)
     scan=load_rock_displacement()
     scan_mean=sum(scan)/len(scan)/255.
-    ext=445.0 # more open valley, mountains farther from the player
-    baseline=min(dem)
-    vertical_scale=.132
-    source_coords=[-ext+2*ext*i/(SIZE-1) for i in range(SIZE)]
-    # Extra mesh samples only in source intervals with the strongest measured
-    # gradients. Original data is retained; mobile vertex budget stays bounded.
-    x_edges=sorted(range(SIZE-1),key=lambda i:sum(abs(dem[j*SIZE+i+1]-dem[j*SIZE+i]) for j in range(SIZE)),reverse=True)[:38]
-    z_edges=sorted(range(SIZE-1),key=lambda j:sum(abs(dem[(j+1)*SIZE+i]-dem[j*SIZE+i]) for i in range(SIZE)),reverse=True)[:38]
+    inner_ext=445.0 # exact retained world coordinates of original DEM crop
+    step=2*inner_ext/(SIZE-1)
+    ext=inner_ext+64.*step # ±843m with real neighbouring horizon relief
+    baseline=min(dem) # retain the same physical valley datum as 231
+    vertical_scale=.155 # raise genuine mountain heights, especially horizon
+    source_coords=[-inner_ext+step*i for i in range(SIZE)]
+    outer_coords=[-inner_ext+step*i for i in axes if not 0<=i<SIZE]
+    # The distant mountain belt uses real 4x coarser DEM samples. Subdivide
+    # just the strongest inner gradients to keep the mesh mobile-friendly.
+    x_edges=sorted(range(SIZE-1),key=lambda i:sum(abs(dem[j*SIZE+i+1]-dem[j*SIZE+i]) for j in range(SIZE)),reverse=True)[:24]
+    z_edges=sorted(range(SIZE-1),key=lambda j:sum(abs(dem[(j+1)*SIZE+i]-dem[j*SIZE+i]) for i in range(SIZE)),reverse=True)[:24]
     transition_coords=[float(sign*v) for sign in (-1,1) for v in range(119,182,8)]
     def grid(edges):
-        return sorted(set(source_coords+[(source_coords[i]+source_coords[i+1])*.5 for i in edges]+transition_coords+[-95.,-93.,93.,95.]))
+        return sorted(set(source_coords+outer_coords+[(source_coords[i]+source_coords[i+1])*.5 for i in edges]+transition_coords+[-95.,-93.,93.,95.]))
     xs=grid(x_edges);zs=grid(z_edges);nx=len(xs);nz=len(zs)
 
     def uv(x,z):
-        return (max(0.,min(SIZE-1.,(x+ext)/(2*ext)*(SIZE-1))),
-                max(0.,min(SIZE-1.,(z+ext)/(2*ext)*(SIZE-1))))
+        return (max(axes[0],min(axes[-1],(x+inner_ext)/step)),
+                max(axes[0],min(axes[-1],(z+inner_ext)/step)))
 
     def elevation(x,z):
-        u,v=uv(x,z);i,j=int(u),int(v)
-        ii,jj=min(SIZE-1,i+1),min(SIZE-1,j+1)
-        fx,fz=u-i,v-j
-        a=dem[j*SIZE+i]*(1-fx)+dem[j*SIZE+ii]*fx
-        b=dem[jj*SIZE+i]*(1-fx)+dem[jj*SIZE+ii]*fx
+        u,v=uv(x,z)
+        # Exact original metre samples inside the detailed source crop;
+        # independent real neighbouring SRTM samples in the far horizon.
+        i=min(outer_size-2,max(0,bisect_right(axes,u)-1))
+        j=min(outer_size-2,max(0,bisect_right(axes,v)-1))
+        fx=(u-axes[i])/(axes[i+1]-axes[i]);fz=(v-axes[j])/(axes[j+1]-axes[j])
+        a=extended[j*outer_size+i]*(1-fx)+extended[j*outer_size+i+1]*fx
+        b=extended[(j+1)*outer_size+i]*(1-fx)+extended[(j+1)*outer_size+i+1]*fx
         return a*(1-fz)+b*fz
 
     def apron(x,z):
@@ -300,7 +309,7 @@ def valley():
         return fade(max(0.,min(1.,(d-24.)/56.)))
 
     def base_height(x,z):
-        return -.035+apron(x,z)*(elevation(x,z)-baseline)*vertical_scale
+        return -.035+apron(x,z)*max(0.,elevation(x,z)-baseline)*vertical_scale
 
     def scan_height(u,v):
         # Repeat true photographed relief at angles in a world-space frame.
@@ -334,12 +343,16 @@ def valley():
     for i,j in ((40,20),(100,20),(128,100),(16,90)):
         x,z=source_coords[i],source_coords[j]
         assert math.isclose(height(x,z),-.035+(dem[j*SIZE+i]-baseline)*vertical_scale,abs_tol=1e-7)
+    for i,j in ((-64,-40),(171,191),(203,207)):
+        x,z=-inner_ext+step*i,-inner_ext+step*j
+        expected=extended[axes.index(j)*outer_size+axes.index(i)]
+        assert math.isclose(height(x,z),-.035+max(0.,expected-baseline)*vertical_scale,abs_tol=1e-7)
 
     # Genuine heightfield-derived horizon visibility. Deep measured gullies
     # are darker while the broad village floor remains bright. The ambient
     # and directional visibility fields are independent of the camera.
     dirs=[(math.cos(math.tau*k/8.),math.sin(math.tau*k/8.)) for k in range(8)]
-    sun=(math.sin(math.radians(82.)),math.cos(math.radians(82.)))
+    sun=(math.sin(math.radians(98.)),math.cos(math.radians(98.)))
     sun_slope=math.tan(math.radians(38.))
     def light_visibility(x,z,y):
         if y<2.0:return 1.,1.
@@ -383,8 +396,8 @@ def valley():
             elif (abs(x)>95 or abs(z)>93) and max(heights[t] for t in (a,b,c,d))<1.6:k=GRASS
             else:k=GROUND
             groups[k].extend((a,c,b,b,c,d))
-    assert 145.<max(heights)<180. and min(heights)>=-.035
-    assert len(v)<48000, "Terrain vertex budget"
+    assert 205.<max(heights)<240. and min(heights)>=-.035
+    assert len(v)<50000, "Terrain vertex budget"
     assert min(c[0] for c in colors)<.85 and min(c[1] for c in colors)<.8
     out=[]
     for k,ind in groups.items():

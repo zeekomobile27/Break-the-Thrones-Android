@@ -34,8 +34,11 @@ const BUILDING_HEADING := 0.0
 const NPC_AND_STALL_YAW := BUILDING_HEADING + PI
 const KEEP_FRONT_LOCAL := Vector3.BACK
 const NPC_FRONT_LOCAL := Vector3.FORWARD
-const ZOOM_MIN := 3.0
-const ZOOM_MAX := 310.0
+# Match the private estate's 13m close-view frame: front gates and people
+# fill the screen, without camera clipping into stone. At maximum overview,
+# the central palace spans ~15% of the width and the full village fits.
+const ZOOM_MIN := 13.0
+const ZOOM_MAX := 260.0
 const EYE_HEIGHT_MIN := 1.15
 signal landmark_selected(kind: String, index: int, center: Vector3)
 @export var visual_review_mode: bool = true
@@ -84,6 +87,10 @@ var wall_material: StandardMaterial3D
 var selection: MeshInstance3D
 var royal_palace: Node3D
 var root_geometry: Node3D
+# Sparse one-time height envelope from the actual imported DEM mesh; it
+# prevents an oblique camera at close/intermediate zoom entering a hillside.
+const CAMERA_TERRAIN_CELL:=8.0
+var camera_terrain_heights:Dictionary={}
 
 func _ready() -> void:
 	Engine.max_fps = 45
@@ -102,7 +109,7 @@ func _ready() -> void:
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.fov = 53
 	camera.near = 0.10
-	camera.far = 850
+	camera.far = 1650
 	add_child(camera)
 	camera.make_current()
 	_sync_camera(1.0)
@@ -110,9 +117,10 @@ func _ready() -> void:
 
 func _setup_environment() -> void:
 	var s := DirectionalLight3D.new()
-	# The approved screenshot has sunlight from upper-right of the
-	# fixed camera, and cast shadows extending to the lower-left.
-	s.rotation_degrees = Vector3(-38, 82, 0)
+	# The approved oblique portrait reference shows the shadow diagonally
+	# beside and in depth from every building. Balance the projected
+	# leftward and downward components, instead of a straight side shadow.
+	s.rotation_degrees = Vector3(-38, 98, 0)
 	s.light_color = Color(1.0, 0.98, 0.95)
 	s.light_energy = 0.79
 	s.shadow_enabled = true
@@ -381,6 +389,7 @@ func _build_village() -> void:
 	var terrain_instance := _module(STRATEGY_TERRAIN,root_geometry,Vector3.ZERO)
 	_disable_terrain_shadow_cast(terrain_instance)
 	_apply_landscape_material(terrain_instance)
+	_cache_camera_terrain(terrain_instance)
 	# A market square splits four neighborhoods. Every reserved plot has a unique
 	# ID and non-overlapping footprint; none represents an authenticated account.
 	var plot_id := 0
@@ -668,9 +677,60 @@ func _setup_life() -> void:
 		b.configure(i)
 		birds.append(b)
 
+func _cache_camera_terrain(terrain:Node3D)->void:
+	# Build just a small conservative 8m-cell envelope around the camera's
+	# possible positions, not a second terrain mesh or physics object.
+	camera_terrain_heights.clear()
+	for item in terrain.find_children("*","MeshInstance3D",true,false):
+		var mesh_node:MeshInstance3D=item
+		var transform:=mesh_node.global_transform
+		for i in mesh_node.mesh.get_surface_count():
+			var arrays:Array=mesh_node.mesh.surface_get_arrays(i)
+			var vertices:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+			for local in vertices:
+				var p:Vector3=transform*local
+				if absf(p.x)>345.0 or absf(p.z)>345.0:continue
+				var cell:=Vector2i(floori(p.x/CAMERA_TERRAIN_CELL),floori(p.z/CAMERA_TERRAIN_CELL))
+				camera_terrain_heights[cell]=maxf(float(camera_terrain_heights.get(cell,-.035)),p.y)
+
+func _camera_ground_envelope(at:Vector3)->float:
+	var cell:=Vector2i(floori(at.x/CAMERA_TERRAIN_CELL),floori(at.z/CAMERA_TERRAIN_CELL))
+	var highest:float=-.035
+	# Original DEM grid is ~6.2m apart here, so the 3x3 cell neighborhood
+	# contains the triangle vertices around each candidate camera position.
+	for dy in [-1,0,1]:
+		for dx in [-1,0,1]:
+			highest=maxf(highest,float(camera_terrain_heights.get(cell+Vector2i(dx,dy),-.035)))
+	return highest
+
+func _camera_above_terrain(at:Vector3,zoom:float)->bool:
+	var dir:=Vector3(sin(VILLAGE_YAW)*cos(VILLAGE_PITCH),sin(VILLAGE_PITCH),cos(VILLAGE_YAW)*cos(VILLAGE_PITCH))
+	var p:=at+Vector3(0,.65,0)+dir*clampf(zoom,ZOOM_MIN,ZOOM_MAX)
+	return p.y>=_camera_ground_envelope(p)+1.5
+
+func _terrain_safe_focus(at:Vector3,zoom:float)->Vector3:
+	if _camera_above_terrain(at,zoom):return at
+	# If a drag points the fixed-angle camera into a steep measured hillside,
+	# stop at the nearest safe place on that drag toward the open village.
+	# Zoom and viewing angle are unchanged; usual flat-space panning is free.
+	var low:float=0.0
+	for i in range(1,17):
+		var high:=float(i)/16.0
+		if _camera_above_terrain(at.lerp(Vector3.ZERO,high),zoom):
+			for _j in 9:
+				var mid:float=(low+high)*.5
+				if _camera_above_terrain(at.lerp(Vector3.ZERO,mid),zoom):high=mid
+				else:low=mid
+			return at.lerp(Vector3.ZERO,high)
+		low=high
+	return Vector3.ZERO
+
 func _sync_camera(blend: float) -> void:
-	focus = focus.lerp(desired_focus, blend)
-	distance = exp(lerpf(log(maxf(distance,.01)),log(maxf(desired_distance,.01)),blend))
+	# Also clamp old callers, landmarks and direct restoration of camera state.
+	desired_distance=clampf(desired_distance,ZOOM_MIN,ZOOM_MAX)
+	desired_focus=_terrain_safe_focus(desired_focus,desired_distance)
+	distance = exp(lerpf(log(clampf(distance,ZOOM_MIN,ZOOM_MAX)),log(desired_distance),blend))
+	focus = _terrain_safe_focus(focus.lerp(desired_focus,blend),distance)
 	# State cannot be rotated by input, landmark shortcuts or old callers.
 	yaw=VILLAGE_YAW
 	pitch=VILLAGE_PITCH
@@ -680,8 +740,8 @@ func _sync_camera(blend: float) -> void:
 
 func _camera_pose(at: Vector3, zoom: float, _heading: float, _elevation: float) -> Transform3D:
 	var dir:=Vector3(sin(VILLAGE_YAW)*cos(VILLAGE_PITCH),sin(VILLAGE_PITCH),cos(VILLAGE_YAW)*cos(VILLAGE_PITCH))
-	var target:=at+Vector3(0,0.65,0)
-	var camera_position:=target+dir*maxf(zoom,ZOOM_MIN)
+	var target:=_terrain_safe_focus(at,zoom)+Vector3(0,0.65,0)
+	var camera_position:=target+dir*clampf(zoom,ZOOM_MIN,ZOOM_MAX)
 	# Move strictly along this viewing ray when the camera would end inside
 	# a palace storey. Never change the basis even to avoid a solid volume.
 	for landmark in landmarks:
@@ -691,7 +751,7 @@ func _camera_pose(at: Vector3, zoom: float, _heading: float, _elevation: float) 
 		if not is_instance_valid(palace) or not palace.is_visible_in_tree():
 			continue
 		var boxes:Array=landmark.get("collision_bounds",[])
-		var safe_zoom:=maxf(zoom,ZOOM_MIN)
+		var safe_zoom:=clampf(zoom,ZOOM_MIN,ZOOM_MAX)
 		for attempt in 100:
 			if not _inside_palace_mass(palace.to_local(camera_position),boxes):break
 			safe_zoom+=.5
@@ -724,6 +784,7 @@ func _clamp_focus() -> void:
 	desired_focus.x=clampf(desired_focus.x,-130,130)
 	desired_focus.y=0.0
 	desired_focus.z=clampf(desired_focus.z,-128,128)
+	desired_focus=_terrain_safe_focus(desired_focus,desired_distance)
 
 func _anchor_shift(anchor: Vector3,screen: Vector2) -> bool:
 	var after:=_ground_at(screen,_desired_pose())
@@ -982,7 +1043,7 @@ func _focus_landmark() -> void:
 	elif selected_landmark.kind=="resident":
 		desired_distance=13.0
 	else:
-		desired_distance=6.5
+		desired_distance=ZOOM_MIN
 	_clamp_focus()
 	panel.hide()
 
@@ -1119,12 +1180,12 @@ func _localized_button(ar: String,en: String,action: Callable) -> Button:
 
 func _focus_top() -> void:
 	_stop_camera_motion()
-	desired_distance=280.0
+	desired_distance=ZOOM_MAX
 	desired_focus=Vector3.ZERO
 
 func _focus_market() -> void:
 	_stop_camera_motion()
-	desired_distance=12
+	desired_distance=ZOOM_MIN
 	desired_focus=Vector3(0,0,32)
 
 func _focus_palace() -> void:

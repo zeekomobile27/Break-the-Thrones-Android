@@ -46,5 +46,21 @@ func _run()->void:
 	assert(current_scene!=boot and current_scene!=null)
 	assert(current_scene.session==carried and current_scene.world_ready)
 	assert(current_scene.own_seat==44 and current_scene.lots[44].tier==1)
+	# The user's actual startup opens the private castle. Exercise both
+	# scenes from the same exported resources, with a single carried session.
+	assert(current_scene.private_view and is_instance_valid(current_scene.private_court))
+	assert(current_scene.private_court.estate.visible)
+	var court:Node3D=current_scene.private_court.estate
+	assert(court.find_children("*","MeshInstance3D",true,false).size()>50)
+	assert(court.keep_root.get_child(0).scene_file_path.ends_with("referenceestatekeep1.glb"))
+	current_scene._show_village()
+	await process_frame
+	assert(not current_scene.private_view and current_scene.camera.current)
+	assert(current_scene.lots[44].residence.get_child(1).scene_file_path.ends_with("referenceprivatekeep1.glb"))
+	current_scene._focus_own()
+	await process_frame
+	assert(current_scene.private_view and current_scene.session==carried)
+	print("PASS private estate and approved external castle switch in same session")
 	print("PASS threaded world loading and authenticated session handoff without a second login")
 	quit()
+

@@ -74,6 +74,7 @@ func _run()->void:
 	await process_frame
 	assert(not scene.world_ready and not scene.private_view and not is_instance_valid(scene.private_court))
 	var carried:VillageSession=scene.session
+	assert(not ResourceLoader.has_cached("res://art/world/referenceestatekeep5.glb"),"Unowned interior tier must not be preloaded")
 	scene._strategy_ready(_receipt(0,0,false))
 	await process_frame
 	var fixed:Control=scene.private_court
@@ -85,6 +86,9 @@ func _run()->void:
 	assert(not fixed.estate.has_node("FlowingRiver") and not fixed.estate.has_node("NaturalPrivateRiverBanks"))
 	assert(fixed.estate.has_node("PrivateFountain") and fixed.estate.get_node("PrivateFountain").has_node("RipplingFountainBasin"))
 	assert(fixed.estate.has_node("HistoricalEstateCountryside"))
+	assert(fixed.estate.has_node("CentralOliveTree") and fixed.estate.has_node("PrivateTerrainEdgeApron"))
+	assert(fixed.estate.has_node("EstateLeadHorse") and fixed.estate.has_node("EstateHorseHandler"))
+	assert(fixed.estate.horse_legs.size()==4 and fixed.estate.lead_rope.visible)
 	var countryside:Node3D=fixed.estate.get_node("HistoricalEstateCountryside")
 	assert(countryside.find_children("RoadsideStoneHouse_*","Node3D",true,false).size()>=8)
 	print("PASS private river/bank/bridge removed; fountain and actual stone roadside settlement preserved")
@@ -93,6 +97,31 @@ func _run()->void:
 	assert(fixed.estate.court_residents.size()==4)
 	for r in fixed.estate.court_residents:
 		if r.role=="farm":assert(not r.work_enabled)
+	# True animated four-legged horse and its leader remain safely on the
+	# approach outside the castle gate; no fake flat image or teleport.
+	var horse_start:Vector3=fixed.estate.horse_root.position
+	for i in range(40):
+		fixed.estate._update_horse_life(.20)
+		var h:Vector3=fixed.estate.horse_root.position
+		var handler:Vector3=fixed.estate.horse_handler.position
+		assert(absf(h.x)<1.6 and h.z>19.1 and h.z<28.9)
+		assert(h.distance_to(handler)>1.30 and h.distance_to(handler)<3.1)
+	assert(horse_start.distance_to(fixed.estate.horse_root.position)>.35)
+	# Even the furthest visible ground rays land on the 420m private apron.
+	var old_target:Vector2=fixed.target
+	var old_zoom:float=fixed.estate_camera.size
+	fixed.estate_camera.size=fixed.ZOOM_MAX
+	for x in [-fixed.PAN_LIMIT.x,fixed.PAN_LIMIT.x]:
+		for z in [-fixed.PAN_LIMIT.y,fixed.PAN_LIMIT.y]:
+			fixed.target=Vector2(x,z)
+			fixed._sync_estate_camera()
+			for p in [fixed.play_rect.position,Vector2(fixed.play_rect.end.x,fixed.play_rect.position.y),fixed.play_rect.end,Vector2(fixed.play_rect.position.x,fixed.play_rect.end.y)]:
+				var ground:Vector3=fixed._ground_at(p)
+				assert(absf(ground.x)<205 and absf(ground.z)<205)
+	fixed.target=old_target
+	fixed.estate_camera.size=old_zoom
+	fixed._sync_estate_camera()
+	print("PASS real horse/handler life and private terrain apron covers all bounded camera views")
 	var fixed_basis:Basis=fixed.estate_camera.global_basis
 	var start_position:Vector3=fixed.estate_camera.global_position
 	assert(fixed.buttons.size()==14 and fixed.atlas.size()>=18)
@@ -146,19 +175,16 @@ func _run()->void:
 	# Receipt changes only, 3D exterior building remains real tier geometry.
 	scene._strategy_ready(_receipt(1,0,false))
 	assert(fixed.loaded_tier==1 and fixed.estate.keep_root.get_child_count()==1)
-	assert(fixed.estate.keep_root.get_child(0).scene_file_path.ends_with("referenceprivatekeep1.glb"))
+	assert(fixed.estate.keep_root.get_child(0).scene_file_path.ends_with("referenceestatekeep1.glb"))
 	var outside:Node3D=scene.lots[44].residence
 	assert(outside.get_child(1).scene_file_path==scene.HOME_LEVELS[0].resource_path)
-	# Architectural identity, not a different low-detail building: both
-	# views instance exactly the same packed scene and mesh resources.
+	# The owner's approved exterior model is unchanged. Interior has its
+	# own separately exported close-view mesh, never replacing the map art.
 	var close_keep:Node3D=fixed.estate.keep_root.get_child(0)
 	var distant_keep:Node3D=outside.get_child(1)
-	assert(close_keep.scene_file_path==distant_keep.scene_file_path)
-	var close_meshes:=close_keep.find_children("*","MeshInstance3D",true,false)
-	var map_meshes:=distant_keep.find_children("*","MeshInstance3D",true,false)
-	assert(close_meshes.size()==map_meshes.size() and not close_meshes.is_empty())
-	for i in close_meshes.size():
-		assert(close_meshes[i].mesh==map_meshes[i].mesh)
+	assert(close_keep.scene_file_path.ends_with("referenceestatekeep1.glb"))
+	assert(distant_keep.scene_file_path.ends_with("referenceprivatekeep1.glb"))
+	assert(close_keep.scene_file_path!=distant_keep.scene_file_path)
 	assert(distant_keep.scale.is_equal_approx(Vector3.ONE*.62))
 	var first_width:float=scene.home_bounds_by_tier[1].size.x
 	scene._strategy_ready(_receipt(5,3,true))
@@ -168,8 +194,9 @@ func _run()->void:
 	assert(fixed.loaded_farm==3 and fixed.loaded_expanded)
 	assert(fixed.estate.loaded_tier==5 and fixed.estate.crop_root.get_child_count()>0)
 	_verify_life(fixed.estate)
-	assert(fixed.estate.keep_root.get_child(0).scene_file_path.ends_with("referenceprivatekeep5.glb"))
-	assert(fixed.estate.keep_root.get_child(0).scene_file_path==scene.lots[44].residence.get_child(1).scene_file_path)
+	assert(fixed.estate.keep_root.get_child(0).scene_file_path.ends_with("referenceestatekeep5.glb"))
+	assert(scene.lots[44].residence.get_child(1).scene_file_path.ends_with("referenceprivatekeep5.glb"))
+	assert(fixed.estate.keep_root.get_child(0).scene_file_path!=scene.lots[44].residence.get_child(1).scene_file_path)
 	var outer_bounds:AABB=scene.home_bounds_by_tier[5]
 	assert(outer_bounds.size.x<12.4 and outer_bounds.size.z<11.0)
 	# Default composition must fit even the full-height tier-five façade
@@ -189,7 +216,7 @@ func _run()->void:
 	fixed.estate_camera.size=saved_zoom
 	fixed._sync_estate_camera()
 	print("PASS full-height fortress frame inside portrait HUD and actual 3D camera")
-	print("PASS private and outdoor castles share the same packed geometry and imported meshes, fitting parcel")
+	print("PASS private residence uses distinct close-view mesh, approved exterior models untouched and fitting parcel")
 	_tap_region(scene,"farm")
 	assert(fixed.modal_buttons.farm.visible and fixed.modal_buttons.farm.disabled)
 	scene.language="en"

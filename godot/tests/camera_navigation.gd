@@ -162,9 +162,36 @@ func _run() -> void:
 	scene._zoom(.1)
 	scene._sync_camera(1)
 	assert(scene.desired_distance==scene.ZOOM_MIN)
-	assert(scene.camera.position.distance_to(scene.focus)<4.0)
+	assert(scene.camera.position.distance_to(scene.focus)<14.0)
+	# With KEEP_WIDTH and a 53deg aperture, the close perspective matches
+	# the private-estate 13m horizontal frame around the focused gate.
+	var close_width:float=2.0*tan(deg_to_rad(scene.camera.fov)*.5)*scene.desired_distance
+	assert(close_width>12.5 and close_width<13.5)
 	assert(scene.camera.position.y>=scene.EYE_HEIGHT_MIN)
 	_at(scene,Vector3.ZERO,scene.ZOOM_MAX,PI*.25,1.55)
+	# Maximum zoom-out reproduces the requested reference framing using the
+	# physically projected palace outline and actual player parcel positions.
+	var palace_box:Dictionary={}
+	for landmark in scene.landmarks:
+		if landmark.kind=="palace":palace_box=landmark;break
+	assert(not palace_box.is_empty())
+	var world_bounds:AABB=palace_box.bounds
+	var min_x:float=INF
+	var max_x:float=-INF
+	for i in 8:
+		var projected:Vector2=scene.camera.unproject_position(palace_box.node.to_global(world_bounds.get_endpoint(i)))
+		min_x=minf(min_x,projected.x)
+		max_x=maxf(max_x,projected.x)
+	var portrait_width:float=root.get_visible_rect().size.x
+	var palace_width:float=(max_x-min_x)/portrait_width
+	assert(palace_width>.14 and palace_width<.165)
+	var player_min:float=INF
+	var player_max:float=-INF
+	for lot in scene.lots:
+		var projected:Vector2=scene.camera.unproject_position(lot.position)
+		player_min=minf(player_min,projected.x)
+		player_max=maxf(player_max,projected.x)
+	assert((player_max-player_min)/portrait_width>.70 and (player_max-player_min)/portrait_width<.82)
 	for i in [0,9,90,99]:
 		var at:Vector3=scene.lots[i].position
 		var projected:Vector2=scene.camera.unproject_position(at)
@@ -204,8 +231,10 @@ func _run() -> void:
 	var sun:DirectionalLight3D=scene.find_children("*","DirectionalLight3D",true,false)[0]
 	var shadow_dir:Vector3=-sun.global_basis.z
 	var shadow_flat:=Vector3(shadow_dir.x,0,shadow_dir.z)
-	assert(shadow_flat.dot(scene.camera.global_basis.x)<-.25)
-	assert(shadow_flat.dot(Vector3(sin(scene.VILLAGE_YAW),0,cos(scene.VILLAGE_YAW)))>.20)
+	var side:float=shadow_flat.normalized().dot(scene.camera.global_basis.x)
+	var depth:float=shadow_flat.normalized().dot(Vector3(sin(scene.VILLAGE_YAW),0,cos(scene.VILLAGE_YAW)))
+	assert(side<-.60 and side>-.80 and depth>.60 and depth<.80)
+	assert(absf(absf(side)-depth)<.12)
 	# System residences, market stalls, and the palace have distinct read-only
 	# landmark selection and cannot reuse the player's upgrade action.
 	for kind in ["resident","market","palace"]:
@@ -245,5 +274,5 @@ func _run() -> void:
 	scene._pick(scene.camera.unproject_position(scene.lots[0].position))
 	assert(scene.selected==0)
 	assert(scene.selected_landmark.is_empty() and scene.upgrade_button.visible)
-	print("PASS fixed-heading portrait camera, pan and pinch anchoring, twist/tilt rejected, consistent building orientation, full village and landmark picking")
+	print("PASS fixed-heading portrait camera, 13m close frame and 15% palace overview, balanced diagonal shadows, pan/pinch anchoring, consistent building orientation and landmark picking")
 	quit()

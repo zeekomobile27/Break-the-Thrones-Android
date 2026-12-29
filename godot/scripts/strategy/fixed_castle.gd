@@ -9,12 +9,12 @@ const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
 const DARK=Color("#241309")
-const CENTERS={"keep":Vector3(0,1,-9.7),"orchard":Vector3(-8,0,-6),"farm":Vector3(-8,0,8),"mine":Vector3(9.15,0,-9.75),"fountain":Vector3(0,0.8,7.3),"gate":Vector3(0,0,15)}
-const PINS={"keep":Vector3(0,1,-7),"farm":Vector3(-8,0.5,7),"orchard":Vector3(-8,1,-6),"mine":Vector3(9.15,1,-8.15),"gate":Vector3(0,1,15)}
+const CENTERS={"keep":Vector3(-2.1,1,-10.5),"orchard":Vector3(-8,0,-6),"farm":Vector3(-8,0,8),"mine":Vector3(9.15,0,-9.75),"fountain":Vector3(0,0.8,7.3),"gate":Vector3(0,0,15)}
+const PINS={"keep":Vector3(-2.1,1,-6.8),"farm":Vector3(-8,0.5,7),"orchard":Vector3(-8,1,-6),"mine":Vector3(9.15,1,-8.15),"gate":Vector3(0,1,15)}
 var estate:Node3D
 var estate_camera:Camera3D
-const DEFAULT_TARGET:=Vector2(0,-2.0)
-const DEFAULT_ZOOM:=27.0
+const DEFAULT_TARGET:=Vector2(.9,-1.75)
+const DEFAULT_ZOOM:=27.8
 var target:=DEFAULT_TARGET
 const PAN_LIMIT:=Vector2(10,12)
 const ZOOM_MIN:=13.0
