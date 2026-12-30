@@ -1,0 +1,39 @@
+name: LOTV 242 select existing visual review frames
+on:
+  push:
+    branches: [lotv-242-review-frames]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  select:
+    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && github.ref == 'refs/heads/lotv-242-review-frames'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Retrieve only existing 242 engine review
+        uses: actions/download-artifact@v4
+        with:
+          name: Lords-of-the-Valley-Strategy-42-visual-review
+          run-id: 52789270261
+          repository: zeekomobile27/Break-the-Thrones-Android
+          github-token: ${{ github.token }}
+          path: visual
+      - name: Select actual six portrait frames, no rebuild or signing
+        run: |
+          set -euo pipefail
+          mkdir -p selected
+          for file in 45-reference-exterior-full.png 46-reference-interior-full.png 22-private-tier5-full-facade.png 19-exterior-same-keep.png 40-phone-ar-private-terrace-overview.png 41-phone-ar-private-keep-close.png; do
+            src=$(find visual -type f -name "$file" -print -quit)
+            test -n "$src" && test -s "$src"
+            cp "$src" "selected/$file"
+          done
+          du -h selected
+          test "$(du -sb selected | cut -f1)" -lt 30000000
+      - name: Upload small unchanged selection
+        uses: actions/upload-artifact@v4
+        with:
+          name: LOTV-242-selected-real-frames
+          path: selected/
+          retention-days: 3
+          compression-level: 0
