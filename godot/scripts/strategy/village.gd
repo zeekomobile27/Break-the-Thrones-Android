@@ -3,9 +3,9 @@ extends Node3D
 ## of the existing 4-member Firebase room. No writes, purchases, or fake players.
 const STRATEGY_TERRAIN = preload("res://art/world/referenceterrain.glb")
 const NPC_HOME = preload("res://art/world/referencehome1.glb")
-# The same five detailed PackedScenes are instanced in both the private
-# estate and the shared village. Import-generated mesh LODs preserve the
-# identical architectural silhouette as the player zooms out.
+# Five shared exterior tier meshes are used for all player lots. Interior
+# and map keeps share the new architectural language and textures, with
+# independent detail budgets. Imported mesh LODs retain the silhouette.
 const HOME_LEVELS = [preload("res://art/world/referenceprivatekeep1.glb"),preload("res://art/world/referenceprivatekeep2.glb"),preload("res://art/world/referenceprivatekeep3.glb"),preload("res://art/world/referenceprivatekeep4.glb"),preload("res://art/world/referenceprivatekeep5.glb")]
 const CASTLE_WALLS = preload("res://art/world/referencecastlewalls.glb")
 const ROYAL_PALACE = preload("res://art/world/referencepalace.glb")
@@ -91,6 +91,7 @@ var mouse_down := false
 var floor_material: StandardMaterial3D
 var grass_material: StandardMaterial3D
 var wall_material: StandardMaterial3D
+var frontage_plants_mesh: ArrayMesh
 var selection: MeshInstance3D
 var royal_palace: Node3D
 var root_geometry: Node3D
@@ -330,16 +331,33 @@ void fragment() {
 	// repeated photo tiles and soften the transition to the dry footslopes.
 	float broad=noise2(p*.015+vec2(9.2,2.7));
 	float boundary=smoothstep(0.64,1.20,edge+(broad-.5)*.44);
-	float meadow=smoothstep(.31,.76,field)*.78;
+	// The approved rocky terrain geometry and camera never change. A
+	// greener valley like the new photographic references is achieved by
+	// weathered meadow, dry hollows and rock masks on those same triangles.
+	float meadow=mix(.71,.99,smoothstep(.19,.80,field));
 	float mottling=noise2(p*.42+vec2(8.0));
 	float dry=noise2(p*.087+vec2(6.8,-1.2));
-	float greenery=clamp((meadow+.27*boundary)*(0.60+.23*mottling+.17*dry),0.0,.84);
-	// The natural dirt lane widens toward the market without square edges.
-	greenery*=mix(0.05,1.0,smoothstep(4.0,9.6,abs(p.x)+(field-.5)*2.0));
+	float greenery=clamp(meadow*(.79+.14*mottling+.07*dry)+.06*boundary,0.0,.98);
+	// A main winding dirt avenue and narrow worn connector trails follow
+	// the gaps between the real parcels, rather than running under houses.
+	// Off the village survey, a softly meandering track leads uphill.
+	float avenue=abs(p.x-1.7*sin(p.y*.045)-.55*sin(p.y*.16));
+	float avenue_mask=1.0-smoothstep(2.0,3.7,avenue);
+	float lane_z=abs(mod(p.y+77.0+.38*sin(p.x*.30),14.0)-7.0);
+	float lane_x=abs(mod(abs(p.x)-14.75+6.75+.17*sin(p.y*.34),13.5)-6.75);
+	float parcel_extent=(1.0-smoothstep(76.0,84.0,abs(p.x)))*(1.0-smoothstep(65.0,73.0,abs(p.y)));
+	float connectors=max((1.0-smoothstep(.52,1.40,lane_z)),(1.0-smoothstep(.24,.70,lane_x)))*parcel_extent*smoothstep(13.8,15.4,abs(p.x));
+	float uphill=abs(p.x-23.0-22.0*sin((p.y-100.0)*.014)-.008*pow(max(0.0,p.y-96.0),1.6));
+	float distant_track=(1.0-smoothstep(.95,2.5,uphill))*smoothstep(89.0,112.0,p.y)*(1.0-smoothstep(240.0,275.0,p.y));
+	float worn=max(max(avenue_mask*(1.0-smoothstep(120.0,162.0,abs(p.y))),connectors),distant_track);
+	greenery*=1.0-worn*(.94+.05*mottling);
 	float steep=clamp(1.0-n.y,0.0,1.0);
-	float rock=max(smoothstep(8.5,25.0,world_p.y),
-		smoothstep(0.16,0.43,steep)*smoothstep(1.2,5.2,world_p.y));
-	greenery*=1.0-smoothstep(0.12,0.43,steep)*0.78;
+	// Exposed rugged crests remain stone, with realistic grass-covered
+	// lower foothills instead of an abrupt soil/rock boundary at 25 m.
+	float cliff=smoothstep(.145,.40,steep)*smoothstep(1.2,5.2,world_p.y);
+	float altitude=smoothstep(19.0,112.0,world_p.y+(field-.50)*23.0);
+	float rock=max(altitude,cliff);
+	greenery*=1.0-smoothstep(.12,.43,steep)*.74;
 
 	vec3 result;
 	vec3 shade_normal=n;
@@ -356,9 +374,13 @@ void fragment() {
 		vec3 g2=texture(grass_tex,rotated(p)/4.3+vec2(0.61,0.22)).rgb;
 		// Leaf scan naturally contains dry soil. A gentle green grade brings
 		// living vegetation back without painting a flat artificial color.
-		vec3 grass=mix(g1,g2,0.20+0.35*mottling)*vec3(.65,.72,.52);
-		// Dry, mature foliage in an arid valley rather than a neon lawn.
-		grass=mix(grass,earth,.14+.20*dry);
+		// Existing CC0 leafy-grass scan already has real leaves, soil and
+		// litter; retain every fine photographic variation while correcting
+		// its dry red cast. Variable green/brown ratio avoids neon uniformity.
+		vec3 raw_grass=mix(g1,g2,.20+.35*mottling);
+		float leafness=smoothstep(-.12,.07,raw_grass.g-raw_grass.r);
+		vec3 vegetation=raw_grass*mix(vec3(.59,.75,.46),vec3(.42,.78,.32),leafness);
+		vec3 grass=mix(vegetation,earth,.04+.08*dry);
 		result=mix(earth,grass,greenery);
 		vec2 soil=texture(earth_normal_tex,p/1.65).xy*2.0-1.0;
 		vec2 leaves=texture(grass_normal_tex,p/1.78).xy*2.0-1.0;
@@ -786,6 +808,76 @@ func _build_green_margins() -> void:
 	instance.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root_geometry.add_child(instance)
 
+func _frontage_plant_mesh() -> ArrayMesh:
+	# Procedural foliage is a tiny shared real mesh, not a photo or sprite.
+	# Blades form curved silhouettes; five small petals are separate surfaces
+	# on each bloom. One batched material and no additional texture memory.
+	if frontage_plants_mesh!=null:
+		return frontage_plants_mesh
+	var tool:=SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var material:=StandardMaterial3D.new()
+	material.resource_name="LOTV_WildMeadowLeavesAndBlossoms"
+	material.vertex_color_use_as_albedo=true
+	material.cull_mode=BaseMaterial3D.CULL_DISABLED
+	material.roughness=.94
+	tool.set_material(material)
+	for k in 8:
+		var a:=float(k)*2.39996
+		var direction:=Vector3(cos(a),0,sin(a))
+		var side:=Vector3(-direction.z,0,direction.x)
+		var h:=.13+.026*float(k%4)
+		var middle:=direction*.046+Vector3.UP*h*.58
+		var tip:=direction*(.08+.015*float(k%3))+Vector3.UP*h
+		for v in [Vector3.ZERO,middle-side*.013,middle+side*.013,middle-side*.013,tip,middle+side*.013]:
+			tool.set_color(Color(.21,.32,.075).lerp(Color(.43,.56,.16),clampf(v.y/.25,0.0,1.0)))
+			tool.add_vertex(v)
+	for k in 2:
+		var pivot:=Vector3(-.025+.05*k,.17+.045*k,.023-.04*k)
+		var center:=Vector3(pivot.x,pivot.y+.006,pivot.z)
+		for petal in 5:
+			var a:=TAU*float(petal)/5.0
+			var d:=Vector3(cos(a),0,sin(a))
+			var side:=Vector3(-d.z,0,d.x)
+			var outer:=pivot+d*.028+Vector3.UP*.005
+			for v in [center,outer-side*.012,outer+d*.009,center,outer+d*.009,outer+side*.012]:
+				tool.set_color(Color(.91,.74,.22) if k==0 else Color(.92,.90,.75))
+				tool.add_vertex(v)
+		for v in [Vector3(pivot.x-.004,0,pivot.z),Vector3(pivot.x+.004,0,pivot.z),center]:
+			tool.set_color(Color(.25,.38,.10))
+			tool.add_vertex(v)
+	tool.generate_normals()
+	frontage_plants_mesh=tool.commit()
+	return frontage_plants_mesh
+
+func _decorate_castle_frontage(parent:Node3D,index:int,tier:int)->void:
+	# Thin strips at both sides of the actual +Z gate. No foliage in its
+	# entrance, no changes to plot envelopes/authority and no growth outside
+	# occupied plots. Distance culling keeps these details off the overview.
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=78651+index*1129
+	var placements:Array[Transform3D]=[]
+	for side in [-1.0,1.0]:
+		for row in 2:
+			for k in 13:
+				var x:float=side*(1.82+float(k)*.197+rng.randf_range(-.035,.035))*(1.02+.018*float(tier))
+				var z:float=4.92+float(row)*.16+rng.randf_range(-.025,.025)
+				var scale_value:=rng.randf_range(.72,1.24)
+				placements.append(Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3.ONE*scale_value),Vector3(x,.085,z)))
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.mesh=_frontage_plant_mesh()
+	mm.instance_count=placements.size()
+	for i in placements.size():
+		mm.set_instance_transform(i,placements[i])
+	var flowers:=MultiMeshInstance3D.new()
+	flowers.name="SharedCastleFrontageMeadow"
+	flowers.multimesh=mm
+	flowers.set_meta("authored_placements",placements)
+	flowers.visibility_range_end=43.0
+	flowers.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(flowers)
+
 func _build_plot(index: int) -> void:
 	var lot: Dictionary = lots[index]
 	if is_instance_valid(lot.visual):
@@ -807,9 +899,9 @@ func _build_plot(index: int) -> void:
 	var residence := Node3D.new()
 	parent.add_child(residence)
 	residence.rotation.y=heading
-	# New terraced keep has an asymmetric right pavilion. Give it an exact
-	# parcel-safe enclosure, instead of intersecting the bridge with an old
-	# narrow side wall. Max width < 12.4m, plot spacing remains 13.5m.
+	# Compact symmetric stepped keep and square outer enclosure, including
+	# the flanking garden beds, fit the original parcel exactly. The plot
+	# width remains under 12.4m and spacing stays 13.5m.
 	_module(CASTLE_WALLS,residence,Vector3.ZERO,Vector3(1.02+.018*float(t),1.0,1.0))
 	if t>0:
 		# Uniform map representation keeps the real staircase, arch, towers
@@ -818,6 +910,7 @@ func _build_plot(index: int) -> void:
 		var keep:=_module(HOME_LEVELS[t-1],residence,Vector3(-.50,.08,-.35),Vector3.ONE*.62)
 		for model:MeshInstance3D in keep.find_children("*","MeshInstance3D",true,false):
 			model.lod_bias=.85
+		_decorate_castle_frontage(residence,index,t)
 	lot["residence"]=residence
 	lots[index]=lot
 	if not home_bounds_by_tier.has(t):

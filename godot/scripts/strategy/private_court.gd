@@ -10,6 +10,8 @@ const COURT_LEVEL:=2.0
 const KEEP_LEVEL:=5.45
 const MINE_LEVEL:=2.85
 const WORK_LEVEL:=.85
+const OLIVE_X:=-10.65
+const OLIVE_Z:=7.40
 var court_residents:Array[Dictionary]=[]
 var seated_residents:Array[Dictionary]=[]
 ## Only authenticated production assignments create these residents.
@@ -58,13 +60,14 @@ func setup(host:Node3D) -> void:
 		village._module(village.REFERENCE_SHRUB,self,at+Vector3(.50,0,.58),Vector3.ONE*.44,at.z*.2)
 	for x in [-13.3,13.25]:
 		for z in [2.0,15.6]:
+			# Tall palms frame the sandstone terrace rather than the central inlay.
 			village._module(village.PALM,self,Vector3(x,COURT_LEVEL,z),Vector3.ONE*.8,z*.24)
-	for at in [Vector3(-6.5,COURT_LEVEL,-.75),Vector3(5.9,COURT_LEVEL,-2.9),Vector3(7.0,COURT_LEVEL,10)]:
+	for at in [Vector3(-6.5,COURT_LEVEL,-.75),Vector3(5.9,COURT_LEVEL,-2.9),Vector3(13.05,COURT_LEVEL,10)]:
 		village._module(village.CLAY_POT,self,at,Vector3.ONE*1.15)
-	var forewell:Node3D=village._module(village.WELL,self,Vector3(-4.15,COURT_LEVEL,9.25),Vector3.ONE*.86,PI*.23)
+	var forewell:Node3D=village._module(village.WELL,self,Vector3(-13.55,COURT_LEVEL,13.3),Vector3.ONE*.86,PI*.23)
 	forewell.name="ForecourtStoneWell"
 	village._module(village.DATES,self,Vector3(-6.0,COURT_LEVEL,-.65),Vector3.ONE*.54)
-	village._module(village.GRAINS,self,Vector3(6.45,COURT_LEVEL,8.4),Vector3.ONE*.58)
+	village._module(village.GRAINS,self,Vector3(6.45,COURT_LEVEL,-4.65),Vector3.ONE*.58)
 	_make_gardens()
 	_make_fountain()
 
@@ -80,9 +83,9 @@ func setup(host:Node3D) -> void:
 		"keep":keep_box,
 		"farm":AABB(Vector3(-27.0,WORK_LEVEL,1.4),Vector3(10.9,.9,11.7)),
 		"orchard":AABB(Vector3(-12.5,COURT_LEVEL,-6.50),Vector3(5.6,4.7,6.2)),
-		"mine":AABB(Vector3(7.3,MINE_LEVEL,-13.2),Vector3(6.9,3.5,6.5)),
+		"mine":AABB(Vector3(7.3,MINE_LEVEL,-13.2),Vector3(6.9,5.5,6.5)),
 		"fountain":AABB(Vector3(6.3,COURT_LEVEL,2.7),Vector3(3.8,2.2,3.8)),
-		"gate":AABB(Vector3(-3.4,COURT_LEVEL,19.45),Vector3(6.8,4.7,1.5)),
+		"gate":AABB(Vector3(-3.4,COURT_LEVEL,19.45),Vector3(6.8,1.9,1.5)),
 		"marble":AABB(Vector3(18.95,WORK_LEVEL,-12.2),Vector3(6.15,3.50,6.6)),
 		"stone":AABB(Vector3(20.2,WORK_LEVEL,-.9),Vector3(6.4,2.35,5.6)),
 		"wood":AABB(Vector3(18.45,WORK_LEVEL,10.9),Vector3(6.9,3.6,6.3)),
@@ -448,12 +451,12 @@ func _make_gnarled_olive()->void:
 	var olive:=Node3D.new()
 	olive.name="CentralOliveTree"
 	add_child(olive)
-	olive.position=Vector3(0,COURT_LEVEL+.34,3.25)
+	olive.position=Vector3(OLIVE_X,COURT_LEVEL+.34,OLIVE_Z)
 	_olive_canopy(olive)
 	var trunk:=Node3D.new()
 	trunk.name="GnarledOliveTrunk"
 	add_child(trunk)
-	trunk.position=Vector3(0,COURT_LEVEL+.32,3.25)
+	trunk.position=Vector3(OLIVE_X,COURT_LEVEL+.32,OLIVE_Z)
 	var bark_probe:Node3D=village.REFERENCE_TREE.instantiate()
 	var bark:Material=village._lookup_material(bark_probe,"island_tree_02")
 	bark_probe.free()
@@ -473,7 +476,7 @@ func _make_gnarled_olive()->void:
 
 func _add_seated_chatters()->void:
 	for side in [-1,1]:
-		_add_resident("chat",Vector3(side*.90,COURT_LEVEL+.04,4.74),side*-.28,1 if side<0 else 2)
+		_add_resident("chat",Vector3(OLIVE_X+side*.90,COURT_LEVEL+.04,OLIVE_Z+1.49),side*-.28,1 if side<0 else 2)
 		if not court_residents.is_empty() and court_residents[-1].role=="chat":
 			var r:Dictionary=court_residents.pop_back()
 			r.node.name="OliveConversationLeft" if side<0 else "OliveConversationRight"
@@ -516,15 +519,65 @@ func _peripheral_tree(at:Vector3,scale_value:float,angle:float,seed:int)->void:
 	for mesh in tree.find_children("*","MeshInstance3D",true,false):
 		mesh.lod_bias=.35
 
+func _flower_beds()->void:
+	# Individually angled leaves and small real flower bracts over sandstone.
+	# All the court's blooms are batched into one static mesh/material, with
+	# no sprite billboards or per-flower scene nodes. Placement avoids steps,
+	# horse route, crops and production worker approach.
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var material:=StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo=true
+	material.cull_mode=BaseMaterial3D.CULL_DISABLED
+	material.roughness=.78
+	st.set_material(material)
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=2428191
+	var pinks:Array[Color]=[Color(.64,.025,.17),Color(.85,.065,.24),Color(.72,.13,.28),Color(.94,.19,.38)]
+	var greens:Array[Color]=[Color(.145,.26,.065),Color(.21,.34,.09),Color(.32,.43,.14)]
+	var patches:Array[Vector3]=[
+			Vector3(-8.45,KEEP_LEVEL+.44,-6.42),Vector3(1.35,KEEP_LEVEL+.44,-6.42),
+			Vector3(-8.45,KEEP_LEVEL+.10,-6.08),Vector3(1.35,KEEP_LEVEL+.10,-6.08),
+			Vector3(-13.25,COURT_LEVEL+.38,16.9),Vector3(11.86,COURT_LEVEL+.38,16.9),
+			Vector3(-7.75,COURT_LEVEL-.20,20.35),Vector3(7.6,COURT_LEVEL-.20,20.35),
+			Vector3(-15.46,COURT_LEVEL+.15,19.98),Vector3(15.46,COURT_LEVEL+.15,19.98),
+			Vector3(-11.6,COURT_LEVEL+.32,11.2),Vector3(10.8,COURT_LEVEL+.32,11.8),
+			Vector3(-5.35,.34,38.9),Vector3(10.75,.34,37.0),Vector3(14.1,.34,27.4)]
+	for i in patches.size():
+		var at:=patches[i]
+		for b in 66:
+			var t:=rng.randf_range(0,TAU)
+			var radius:=sqrt(rng.randf())
+			var p:=at+Vector3(cos(t)*radius*1.0,rng.randf_range(.03,.49)-(.23*radius if i in [2,3,6,7,8,9] else 0),sin(t)*radius*.48)
+			var axis:=Vector3(cos(t),rng.randf_range(.20,.63),sin(t)).normalized()
+			var width:=Vector3(-axis.z,0,axis.x)*rng.randf_range(.056,.094)
+			var tip:=p+axis*rng.randf_range(.12,.23)
+			var mid:=p+axis*.095+Vector3.UP*.025
+			for v in [p,mid+width,mid-width,tip,mid-width,mid+width]:
+				st.set_color(greens[rng.randi_range(0,2)])
+				st.add_vertex(v)
+			if b%3!=0:
+				var bloom:=p+axis*.075+Vector3.UP*.065
+				var tone:=pinks[rng.randi_range(0,3)]
+				# Three gently veined overlapping bracts on an angled twig.
+				for k in 3:
+					var ang:=t+float(k)*TAU/3.0
+					var d:=Vector3(cos(ang),rng.randf_range(-.2,.7),sin(ang)).normalized()
+					var side:=Vector3(-d.z,0,d.x)*.038
+					for v in [bloom,bloom+d*.076+side,bloom+d*.113+Vector3.UP*.024,bloom,bloom+d*.113+Vector3.UP*.024,bloom+d*.076-side]:
+						st.set_color(tone)
+						st.add_vertex(v)
+	st.generate_normals()
+	var flower:=MeshInstance3D.new()
+	flower.name="CascadingBougainvilleaGarden"
+	flower.mesh=st.commit()
+	add_child(flower)
+
 func _make_gardens()->void:
-	# Side buildings fill the close foreground on both sides of the olive
-	# courtyard; beyond the crop the farm/workshops remain reachable by pan.
-	var left:Node3D=village._module(village.NPC_HOME,self,Vector3(-12.0,COURT_LEVEL,11.9),Vector3.ONE*.84,-PI*.5)
-	left.name="ForegroundWestStoneHouse"
-	var right:Node3D=village._module(village.NPC_HOME,self,Vector3(13.0,COURT_LEVEL,13.65),Vector3.ONE*.78,PI*.5)
-	right.name="ForegroundEastStoneHouse"
+	# The central raised plaza stays open: moved houses to custom stone
+	# geometry in the lower street, with repeating palms/orchards visually
+	# matching the planted reference. No local worker or resources.
 	village._module(village.NPC_HOME,self,Vector3(-21.5,0,-4.6),Vector3.ONE*.48,PI)
-	village._module(village.NPC_HOME,self,Vector3(13.8,COURT_LEVEL,-3.0),Vector3.ONE*.34,PI*.5)
 	for side in [-1,1]:
 		for z in [-16.2,-12.65,19.0]:
 			var x:=float(side)*16.2
@@ -533,19 +586,25 @@ func _make_gardens()->void:
 			village._garden_patch(self,Vector3(x,y,z),Vector2(.92,1.12),int(z*7))
 			_peripheral_tree(Vector3(x,y,z),.64,z*.33,int(z*2+float(side)*5))
 		for z in [.85,13.2]:
-			village._module(village.CLAY_POT,self,Vector3(side*2.7,COURT_LEVEL,z),Vector3.ONE*.82,z)
-	# Tall narrow foliage frames the raised bridge and gate behind the olive.
-	for at in [Vector3(-12.4,KEEP_LEVEL,-15.2),Vector3(8.1,MINE_LEVEL,-13.65),Vector3(14.35,MINE_LEVEL,-8.2)]:
+			village._module(village.CLAY_POT,self,Vector3(side*12.9,COURT_LEVEL,z),Vector3.ONE*.82,z)
+	for at in [Vector3(-12.4,KEEP_LEVEL,-15.2),Vector3(8.0,MINE_LEVEL,-14.8),Vector3(14.35,MINE_LEVEL,-8.2)]:
 		village._module(village.REFERENCE_TREE,self,at,Vector3(.52,1.07,.58),at.z*.17)
-	for at in [Vector3(5.4,COURT_LEVEL,-.6),Vector3(11.9,COURT_LEVEL+.34,5.6),Vector3(10.8,COURT_LEVEL+.32,11.8),Vector3(-11.8,COURT_LEVEL+.30,11.2),Vector3(-10.1,COURT_LEVEL+.34,-5.1),Vector3(-10.6,COURT_LEVEL+.25,14.0),Vector3(9.4,COURT_LEVEL+.25,14.0)]:
-		if at.y<COURT_LEVEL+.1:village._garden_patch(self,at,Vector2(1.05,1.3),int(at.x*31))
+	for at in [Vector3(11.9,COURT_LEVEL+.34,5.6),Vector3(10.8,COURT_LEVEL+.32,11.8),Vector3(-11.8,COURT_LEVEL+.30,11.2),Vector3(-10.1,COURT_LEVEL+.34,-5.1),Vector3(-10.6,COURT_LEVEL+.25,14.0),Vector3(9.4,COURT_LEVEL+.25,14.0),Vector3(-13.0,COURT_LEVEL+.31,17.0),Vector3(12.0,COURT_LEVEL+.31,17.0)]:
 		village._module(village.REFERENCE_SHRUB,self,at,Vector3.ONE*.68,at.z)
 		village._module(village.CLAY_POT,self,at+Vector3(.55,0,.41),Vector3.ONE*.65)
-	village._module(village.REFERENCE_STALL,self,Vector3(13.8,COURT_LEVEL,1.2),Vector3.ONE*.67,PI*.5)
-	village._module(village.POTTERY,self,Vector3(13.5,COURT_LEVEL,1.1),Vector3.ONE*.64)
+	# Olive/citrus-type mature trees line the lower houses, while the
+	# prominent palm grove in front-left repeats shared low-LOD vegetation.
+	for at in [Vector3(-14.3,.31,23.7),Vector3(-9.7,.31,23.8),Vector3(-12.2,.31,27.4),Vector3(-14.0,.31,29.0)]:
+		village._module(village.PALM,self,at,Vector3.ONE*.86,at.z*.36)
+	for at in [Vector3(13.4,.31,28.4),Vector3(-4.3,.29,35.0),Vector3(-11.2,.33,36.2),Vector3(10.7,.33,37.1),Vector3(-13.1,COURT_LEVEL+.31,16.9),Vector3(12.1,COURT_LEVEL+.31,17.1)]:
+		village._module(village.REFERENCE_TREE,self,at,Vector3.ONE*.62,at.x*.21)
+		village._module(village.REFERENCE_SHRUB,self,at+Vector3(.5,0,.36),Vector3.ONE*.47)
+	for at in [Vector3(-8.7,.04,39.2),Vector3(-5.3,.04,39.2),Vector3(10.0,.04,37.2),Vector3(12.1,.04,27.65)]:
+		village._module(village.CLAY_POT,self,at,Vector3.ONE*.84,at.x*.21)
 	for at in [Vector3(26.8,WORK_LEVEL+.35,-4.2),Vector3(26.7,WORK_LEVEL+.35,8.0),Vector3(25.6,WORK_LEVEL+.35,19.2)]:
 		village._module(village.REFERENCE_TREE,self,at,Vector3.ONE*.57,at.z*.24)
 		village._module(village.REFERENCE_SHRUB,self,at+Vector3(.53,0,.30),Vector3.ONE*.39,at.z*.2)
+	_flower_beds()
 	_make_outer_countryside()
 
 func _make_outer_countryside()->void:
@@ -558,12 +617,12 @@ func _make_outer_countryside()->void:
 		[Vector3(32.5,0,-13.6),.67,-PI*.48],
 		[Vector3(33.6,0,.4),.76,-PI*.48],
 		[Vector3(33.4,0,11.2),.67,-PI*.52],
-		[Vector3(-7.5,0,30.5),.72,PI*.52],
-		[Vector3(8.3,0,29.6),.68,-PI*.48],
+		[Vector3(-28.3,0,34.5),.72,PI*.52],
+		[Vector3(28.9,0,34.0),.68,-PI*.48],
 		[Vector3(-18.0,0,30.9),.76,PI],
 		[Vector3(18.8,0,32.2),.62,PI],
-		[Vector3(-7.0,0,36.9),.56,PI*.5],
-		[Vector3(7.7,0,36.8),.72,-PI*.5],
+		[Vector3(-20.3,0,43.2),.56,PI*.5],
+		[Vector3(19.7,0,45.5),.72,-PI*.5],
 	]
 	for i in homes.size():
 		var at:Vector3=homes[i][0]
@@ -607,10 +666,10 @@ func _make_outer_countryside()->void:
 			_peripheral_tree(p,.65,p.z*.17,int(p.z))
 	# A roadside artisan shelter, out of the walking path and away from the
 	# resident/farm interactions inside the walls.
-	village._module(village.REFERENCE_STALL,roadside,Vector3(5.7,0,26.2),Vector3.ONE*.77,-PI*.5)
-	village._module(village.POTTERY,roadside,Vector3(5.32,0,26.2),Vector3.ONE*.75,-PI*.5)
-	village._module(village.REFERENCE_STALL,roadside,Vector3(-5.9,0,26.2),Vector3.ONE*.74,PI*.5)
-	village._module(village.DATES,roadside,Vector3(-5.60,0,26.2),Vector3.ONE*.72,PI*.5)
+	village._module(village.REFERENCE_STALL,roadside,Vector3(18.8,0,27.5),Vector3.ONE*.77,-PI*.5)
+	village._module(village.POTTERY,roadside,Vector3(18.42,0,27.5),Vector3.ONE*.75,-PI*.5)
+	village._module(village.REFERENCE_STALL,roadside,Vector3(-19.2,0,27.6),Vector3.ONE*.74,PI*.5)
+	village._module(village.DATES,roadside,Vector3(-18.9,0,27.6),Vector3.ONE*.72,PI*.5)
 
 	_make_distant_orchards(roadside)
 
@@ -661,26 +720,33 @@ func _make_fountain()->void:
 	basin.name="PrivateFountain"
 	basin.position=Vector3(8.2,COURT_LEVEL,-2.70)
 	basin.surface_material=basin._water_material()
-	basin._make_basin()
+	# The physical 8-sided fountain rim and pedestal are already in the
+	# immutable court geometry. Its exact still-water footprint is supplied
+	# here by the same approved animated shader, with the same moving jets.
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var center:=Vector3(0,.575,7.30)
+	for i in 8:
+		var a:=TAU*float(i)/8.0
+		var b:=TAU*float(i+1)/8.0
+		var v:=center+1.565*Vector3(cos(a),0,sin(a))
+		var w:=center+1.565*Vector3(cos(b),0,sin(b))
+		for p in [center,w,v]:
+			st.set_normal(Vector3.UP)
+			st.set_uv(Vector2((p.x+1.565)/3.13,(p.z-7.3+1.565)/3.13))
+			st.add_vertex(p)
+	var water_mat:ShaderMaterial=basin.surface_material.duplicate()
+	water_mat.set_shader_parameter("circular_basin",true)
+	basin._emit_mesh("RipplingFountainBasin",st,water_mat)
 	basin._make_fountain()
-	var mat:=StandardMaterial3D.new()
-	mat.albedo_color=Color(.57,.54,.46)
-	mat.roughness=.86
-	for j in 32:
-		var a:=TAU*j/32.0
-		var edge:MeshInstance3D=village._box(basin,Vector3(cos(a)*1.68,.30,7.30+sin(a)*1.68),Vector3(.38,.55,.36),village.wall_material)
-		edge.rotation.y=-a
-		var cap:MeshInstance3D=village._box(basin,Vector3(cos(a)*1.68,.62,7.30+sin(a)*1.68),Vector3(.46,.14,.40),mat)
-		cap.rotation.y=-a
-	var shaft:=MeshInstance3D.new()
-	var mesh:=CylinderMesh.new()
-	mesh.top_radius=.13
-	mesh.bottom_radius=.27
-	mesh.height=1.26
-	mesh.material=mat
-	shaft.mesh=mesh
-	basin.add_child(shaft)
-	shaft.position=Vector3(0,.93,7.30)
+	# A narrow enclosed irrigation rill inside the farm's stone edges: no
+	# river added to the landscape, no gameplay or production change.
+	var irrigation:=WATER.new()
+	add_child(irrigation)
+	irrigation.name="FarmIrrigationWater"
+	var points:Array[Vector3]=[Vector3(-23.94,WORK_LEVEL+.255,.10),Vector3(-23.94,WORK_LEVEL+.255,15.9)]
+	var widths:Array[float]=[.16,.16]
+	irrigation._strip("FarmStoneRill",points,widths,basin.surface_material)
 
 func _add_label(key:String,ar:String,en:String,at:Vector3) -> void:
 	var l:=Label3D.new()

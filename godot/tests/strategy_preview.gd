@@ -155,6 +155,26 @@ func _run() -> void:
 	scene.lots[54].tier=mini(before+1,3)
 	scene._build_plot(54)
 	assert(scene.lots[54].visual.get_child_count()>0)
+	var castle:Node3D=scene.lots[54].residence.get_child(1)
+	var relief:StandardMaterial3D=scene._lookup_material(castle,"carvedstone")
+	var embroidery:StandardMaterial3D=scene._lookup_material(castle,"embroideredgold")
+	assert(relief!=null and relief.normal_texture!=null and relief.roughness_texture!=null)
+	assert(embroidery!=null and embroidery.normal_texture!=null and embroidery.roughness_texture!=null)
+	assert(relief.albedo_color.r>relief.albedo_color.b and embroidery.albedo_color.r>embroidery.albedo_color.b)
+	print("PASS actual imported pale carved stone and gold embroidery share scanned relief/roughness materials")
+	# The reference flowerbeds are genuinely batched foliage and do not
+	# create ownership or decoration in any of the vacant reserve plots.
+	var frontage:MultiMeshInstance3D=scene.lots[54].residence.get_node("SharedCastleFrontageMeadow")
+	assert(frontage.multimesh.instance_count==52 and frontage.multimesh.mesh==scene.frontage_plants_mesh)
+	assert(frontage.visibility_range_end<=45.0 and frontage.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	for i in frontage.multimesh.instance_count:
+		var authored:Transform3D=frontage.get_meta("authored_placements")[i]
+		if DisplayServer.get_name()!="headless":
+			assert(frontage.multimesh.get_instance_transform(i).is_equal_approx(authored))
+		var plant:Vector3=authored.origin
+		assert(absf(plant.x)>1.80 and absf(plant.x)<4.80 and plant.z>4.87 and plant.z<5.14)
+	assert(scene.lots[53].visual.find_child("SharedCastleFrontageMeadow",true,false)==null)
+	print("PASS real shared frontage flowers & grass only on occupied castle, entry and parcel boundary clear")
 	scene._zoom(100.0)
 	assert(scene.desired_distance==scene.ZOOM_MAX)
 	scene._zoom(0.001)

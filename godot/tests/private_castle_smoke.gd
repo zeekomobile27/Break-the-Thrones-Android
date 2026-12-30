@@ -360,13 +360,21 @@ func _run()->void:
 	assert(fixed.estate.keep_root.get_child(0).scene_file_path.ends_with("referenceestatekeep1.glb"))
 	var outside:Node3D=scene.lots[44].residence
 	assert(outside.get_child(1).scene_file_path==scene.HOME_LEVELS[0].resource_path)
-	# The owner's approved exterior model is unchanged. Interior has its
-	# own separately exported close-view mesh, never replacing the map art.
+	# Both redesigned reference keeps use coordinated architecture but separate
+	# detail budgets for close and map views; the account tier stays the same.
 	var close_keep:Node3D=fixed.estate.keep_root.get_child(0)
 	var distant_keep:Node3D=outside.get_child(1)
 	assert(close_keep.scene_file_path.ends_with("referenceestatekeep1.glb"))
 	assert(distant_keep.scene_file_path.ends_with("referenceprivatekeep1.glb"))
 	assert(close_keep.scene_file_path!=distant_keep.scene_file_path)
+	var near_relief:StandardMaterial3D=scene._lookup_material(close_keep,"carvedstone")
+	var map_relief:StandardMaterial3D=scene._lookup_material(distant_keep,"carvedstone")
+	var near_gold:StandardMaterial3D=scene._lookup_material(close_keep,"embroideredgold")
+	var map_gold:StandardMaterial3D=scene._lookup_material(distant_keep,"embroideredgold")
+	assert(near_relief!=null and map_relief!=null and near_gold!=null and map_gold!=null)
+	assert(near_relief.normal_texture==map_relief.normal_texture and near_relief.roughness_texture==map_relief.roughness_texture)
+	assert(near_gold.normal_texture==map_gold.normal_texture and near_gold.roughness_texture==map_gold.roughness_texture)
+	print("PASS coordinated inner and exterior stone-carving and embroidered standards share PBR maps")
 	assert(distant_keep.scale.is_equal_approx(Vector3.ONE*.62))	
 	assert(fixed.estate.production_workers.is_empty())
 	# A supported server receipt enables the production window before any
@@ -462,7 +470,7 @@ func _run()->void:
 	fixed.estate_camera.size=saved_zoom
 	fixed._sync_estate_camera()
 	print("PASS upper keep and lower occupied plaza projection through the unified camera")
-	print("PASS private residence uses distinct close-view mesh, approved exterior models untouched and fitting parcel")
+	print("PASS private residence uses distinct close-view mesh, matching exterior model tiers fit the unchanged parcel")
 	_tap_region(scene,"farm")
 	assert(fixed.modal_buttons.farm.visible and fixed.modal_buttons.farm.disabled)
 	_tap_region(scene,"marble")

@@ -49,6 +49,17 @@ func _run()->void:
 	fixed.estate_camera.size=fixed.DEFAULT_ZOOM
 	fixed._sync_estate_camera()
 	await _snap("22-private-tier5-full-facade.png")
+	# Additional reference-composition shot using the very same production
+	# camera; pull back only to view the complete stepped court and work sites.
+	var reference_basis:Basis=fixed.estate_camera.global_basis
+	fixed.estate_camera.size=clampf(37.0,fixed.ZOOM_MIN,fixed.ZOOM_MAX)
+	fixed.target=fixed.DEFAULT_TARGET
+	fixed._sync_estate_camera()
+	assert(fixed.estate_camera.global_basis.is_equal_approx(reference_basis))
+	await _snap("46-reference-interior-full.png")
+	fixed.target=fixed.DEFAULT_TARGET
+	fixed.estate_camera.size=fixed.DEFAULT_ZOOM
+	fixed._sync_estate_camera()
 	fixed.select_region("keep")
 	assert(fixed.arc.is_open() and not fixed.modal.visible)
 	await _snap("25-private-context-arc.png")
@@ -108,5 +119,11 @@ func _run()->void:
 	scene.desired_distance=13.0
 	scene._sync_camera(1.0)
 	await _snap("19-exterior-same-keep.png")
+	# Broader frame of the same castle, front approach with planters, road,
+	# green valley and nearby settlement. No diagnostic camera rotation.
+	scene.desired_distance=20.0
+	scene._sync_camera(1.0)
+	assert(scene.camera.global_basis.is_equal_approx(basis))
+	await _snap("45-reference-exterior-full.png")
 	print("PASS production fixed-perspective castle portrait views, tier HUD, pan/zoom, farm workers and corresponding 3D map castle")
 	quit()

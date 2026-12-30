@@ -49,6 +49,10 @@ def convert(z, manifest, module, output, photos):
     mats["LOTV_RefGold"]={"albedo":None,"normal":None,"metallic":0.88,"roughness":0.29,"color":[0.79,0.52,0.13,1.0]}
     mats["LOTV_RoyalGilt"]={"albedo":None,"normal":None,"metallic":0.65,"roughness":0.32,"color":[0.94,0.55,0.14,1.0]}
     mats["LOTV_RoyalWater"]={"albedo":None,"normal":None,"metallic":0.10,"roughness":0.21,"color":[0.09,0.39,0.43,1.0]}
+    # Light carved limestone and sewn gold thread. Both reuse the pinned
+    # plaster/linen normal and rough maps; no new image downloads or atlas.
+    mats["LOTV_CarvedStone"]={"albedo":None,"normal":None,"metallic":0.0,"roughness":0.92,"color":[0.86,0.75,0.56,1.0]}
+    mats["LOTV_EmbroideredGold"]={"albedo":None,"normal":None,"metallic":0.0,"roughness":0.83,"color":[0.95,0.56,0.06,1.0]}
     def material(name):
         if name in matids:return matids[name]
         m=mats[name]; p={"metallicFactor":m["metallic"],"roughnessFactor":m["roughness"]}
@@ -62,6 +66,11 @@ def convert(z, manifest, module, output, photos):
             # Gray roughness maps use green channel as required by glTF, metal factor zero.
             p['metallicRoughnessTexture']=photographic(asset,'rough')
             mat['normalTexture']={**photographic(asset,'nor_gl'),"scale":strength}
+        elif name in ('LOTV_CarvedStone','LOTV_EmbroideredGold'):
+            asset='white_plaster_02' if name=='LOTV_CarvedStone' else 'hessian_230'
+            p['baseColorFactor']=m['color']
+            p['metallicRoughnessTexture']=photographic(asset,'rough')
+            mat['normalTexture']={**photographic(asset,'nor_gl'),"scale":0.08 if name=='LOTV_CarvedStone' else 0.45}
         elif name in ('LOTV_Woven_Madder','LOTV_Woven_Indigo','LOTV_Unbleached_Linen'):
             # Preserve historically dyed stripe palettes, replace synthetic cloth bump with real scanned fibers.
             p['baseColorTexture']=original(m['albedo'])
