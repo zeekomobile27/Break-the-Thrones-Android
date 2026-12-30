@@ -332,7 +332,8 @@ func _strategy_ready(data: Dictionary) -> void:
 			farm=int(item.farmTier)
 			expanded=bool(item.expanded)
 			owner_name=str(item.name)
-		var changed:=int(lots[i].tier)!=tier or int(lots[i].get("farmTier",0))!=farm or bool(lots[i].get("expanded",false))!=expanded or str(lots[i].name)!=owner_name
+		var previous_tier:=int(lots[i].tier)
+		var changed:=CASTLE_APPEARANCE.stage_for(previous_tier)!=CASTLE_APPEARANCE.stage_for(tier) or int(lots[i].get("farmTier",0))!=farm or bool(lots[i].get("expanded",false))!=expanded or str(lots[i].name)!=owner_name
 		lots[i].tier=tier
 		lots[i].farmTier=farm
 		lots[i].expanded=expanded
@@ -341,6 +342,10 @@ func _strategy_ready(data: Dictionary) -> void:
 		if changed:
 			_build_plot(i)
 			_filter_materials(lots[i].visual)
+		elif previous_tier!=tier and home_bounds_by_tier.has(previous_tier):
+			# Same architectural stage: retain the existing structure, trees
+			# and decor. The real level still advances in HUD/price receipts.
+			home_bounds_by_tier[tier]=home_bounds_by_tier[previous_tier]
 	account_layer.hide()
 	if not was_ready:
 		_focus_own()
@@ -360,18 +365,23 @@ func _valid_snapshot(data: Dictionary) -> bool:
 		return false
 	if int(data.get("ownRevision",-1))<0 or int(data.get("revision",-1))<0:
 		return false
+	var catalog: Variant=data.get("catalog")
+	if not catalog is Dictionary:return false
+	var home_prices: Variant=catalog.get("home")
+	# Existing server supplies five row prices. Accept a future longer server
+	# catalog, with a bounded number of rows, not invented in this client.
+	if not home_prices is Array or home_prices.size()<5 or home_prices.size()>1000:return false
 	var count:=0
 	for i in incoming.size():
 		var item: Variant=incoming[i]
 		if item==null:
 			continue
-		if not item is Dictionary or int(item.get("seat",-1))!=i or int(item.get("homeTier",-1)) not in range(6) or int(item.get("farmTier",-1)) not in range(4) or not item.get("expanded") is bool or not item.get("name") is String:
+		if not item is Dictionary or int(item.get("seat",-1))!=i or int(item.get("homeTier",-1))<0 or int(item.get("homeTier",-1))>home_prices.size() or int(item.get("farmTier",-1)) not in range(4) or not item.get("expanded") is bool or not item.get("name") is String:
 			return false
 		count+=1
 	if count!=int(data.get("memberCount",-1)):
 		return false
 	var resources: Variant=data.get("resources")
-	var catalog: Variant=data.get("catalog")
 	if not resources is Dictionary or not catalog is Dictionary or not data.get("villageName") is Dictionary:
 		return false
 	for k in ["gold","wood","stone","marble"]:
@@ -379,7 +389,7 @@ func _valid_snapshot(data: Dictionary) -> bool:
 			return false
 	for key in ["home","farm"]:
 		var prices: Variant = catalog.get(key)
-		if not prices is Array or prices.size()!=(5 if key=="home" else 3):
+		if not prices is Array or (key=="farm" and prices.size()!=3):
 			return false
 		for price: Variant in prices:
 			if not _valid_price(price):
@@ -542,7 +552,7 @@ func _select(index:int) -> void:
 	var tier:=int(lot.tier)
 	if index==own_seat:
 		actions.append(_outdoor_arc_action("castle","دخول قلعتي","Enter castle"))
-		if tier<5:
+		if tier<snapshot.catalog.home.size():
 			actions.append(_outdoor_arc_action("build" if tier==0 else "upgrade","بناء" if tier==0 else "ترقية","Build" if tier==0 else "Upgrade","castle",request_busy))
 		if tier>0 and not bool(lot.expanded):
 			actions.append(_outdoor_arc_action("expand","توسعة","Expand","expand",request_busy))
@@ -695,7 +705,7 @@ func _update_info() -> void:
 	if is_instance_valid(outdoor_royal_hud):
 		outdoor_royal_hud.language_changed(language)
 		outdoor_royal_hud.apply_receipt(r,str(own.name),int(own.tier),str(title.get(language,"")),int(snapshot.memberCount),true,request_busy)
-	upgrade_button.disabled=request_busy or not is_own or int(own.tier)>=5
+	upgrade_button.disabled=request_busy or not is_own or int(own.tier)>=snapshot.catalog.home.size()
 	expand_button.disabled=request_busy or not is_own or int(own.tier)<1 or bool(own.expanded)
 	farm_button.disabled=request_busy or not is_own or not bool(own.expanded) or int(own.farmTier)>=3
 	upgrade_button.text=_t("بناء القلعة","Build castle") if int(own.tier)==0 else _t("ترقية القلعة","Upgrade castle")
@@ -703,7 +713,7 @@ func _update_info() -> void:
 		var lot: Dictionary=lots[selected]
 		var name:=str(lot.name) if not str(lot.name).is_empty() else _t("أرض متاحة","Available land")
 		info.text=_t("الأرض %d | %s | القلعة %d | المزرعة %d","Plot %d | %s | Castle %d | Farm %d")%[selected+1,name,int(lot.tier),int(lot.farmTier)]
-		if is_own and int(own.tier)<5:
+		if is_own and int(own.tier)<snapshot.catalog.home.size():
 			var prices: Array=snapshot.catalog.home
 			info.text+="\n"+_t("تكلفة البناء/الترقية: ","Build/upgrade cost: ")+_price_text(prices[int(own.tier)])
 		if is_own and int(own.tier)>0 and not bool(own.expanded):
@@ -721,7 +731,7 @@ func _update_info() -> void:
 		farm_button.visible=private_selection=="farm"
 		landmark_focus_button.visible=private_selection=="gate"
 		if private_selection=="keep":
-			info.text=_t("القلعة | المستوى %d","Castle | Level %d")%int(own.tier)+("\n"+_t("تكلفة البناء/الترقية: ","Build/upgrade cost: ")+_price_text(snapshot.catalog.home[int(own.tier)]) if int(own.tier)<5 else "")
+			info.text=_t("القلعة | المستوى %d","Castle | Level %d")%int(own.tier)+("\n"+_t("تكلفة البناء/الترقية: ","Build/upgrade cost: ")+_price_text(snapshot.catalog.home[int(own.tier)]) if int(own.tier)<snapshot.catalog.home.size() else "")
 		elif private_selection=="farm":
 			info.text=_t("المزارع | المستوى %d","Farms | Level %d")%int(own.farmTier)
 			if not bool(own.expanded):

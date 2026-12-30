@@ -1,7 +1,8 @@
 extends Node3D
 ## The private courtyard is purely a detailed scene of the authoritative land
 ## receipt. Its geometry and ambient inhabitants never create resources or
-## override server ownership. Private detailed keeps are distinct from approved map models.
+## override server ownership. Both views share the same receipt-driven stage
+## and skin, preserving their approved near/far mesh detail budgets.
 const WATER=preload("res://scripts/strategy/royal_water.gd")
 # Match immutable structural elevations in tools/private_castle_art.py.
 # Only ReceiptCastleKeep and ReceiptFarmCrops receive tier updates; the
@@ -25,7 +26,7 @@ const PRODUCTION_WORKPLACES={
 	"stone":{"at":Vector3(28.5,WORK_LEVEL+.20,8.5),"heading":PI,"appearance":2},
 }
 const COURT=preload("res://art/world/referenceestatecourt.glb")
-const ESTATE_LEVELS=["res://art/world/referenceestatekeep1.glb","res://art/world/referenceestatekeep2.glb","res://art/world/referenceestatekeep3.glb","res://art/world/referenceestatekeep4.glb","res://art/world/referenceestatekeep5.glb"]
+const CASTLE_APPEARANCE=preload("res://scripts/strategy/castle_appearance.gd")
 var village: Node3D
 var regions: Dictionary={}
 var labels:Array[Dictionary]=[]
@@ -780,14 +781,19 @@ func language_changed(lang:String) -> void:
 
 func apply_receipt(tier:int,farm:int,expanded:bool) -> void:
 	if tier!=loaded_tier:
-		for c in keep_root.get_children():c.free()
-		if tier>0:
-			var keep_scene:=load(ESTATE_LEVELS[tier-1]) as PackedScene
+		var stage_changed:=CASTLE_APPEARANCE.stage_for(tier)!=CASTLE_APPEARANCE.stage_for(loaded_tier) or loaded_tier<0
+		if stage_changed:
+			for c in keep_root.get_children():c.free()
+		if tier>0 and stage_changed:
+			var keep_scene:=CASTLE_APPEARANCE.scene_for(tier,true)
 			assert(keep_scene!=null)
-			var keep:Node3D=village._module(keep_scene,keep_root,Vector3.ZERO,Vector3.ONE)
+			var keep:Node3D=village._module(keep_scene,keep_root,Vector3.ZERO,CASTLE_APPEARANCE.local_scale(tier,true),CASTLE_APPEARANCE.local_yaw(tier))
+			keep.name="ReceiptCastleAppearance"
+			keep.set_meta("appearance_stage",CASTLE_APPEARANCE.stage_for(tier))
+			keep.set_meta("appearance_skin",CASTLE_APPEARANCE.FREE_SKIN)
 			keep_box=village._model_local_bounds(keep_root)
 			keep_box.position+=keep_root.position
-		else:
+		elif tier<=0:
 			# Level zero is a visible bare stone foundation, not a completed
 			# castle claiming an upgrade that the server has not granted.
 			keep_box=AABB(Vector3(-9.6,KEEP_LEVEL-.12,-16.4),Vector3(12,.65,9.2))

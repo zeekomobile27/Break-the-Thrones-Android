@@ -133,9 +133,9 @@ func _run() -> void:
 	assert(waters.get_child_count()==5) # no outside banks or bridge geometry
 	print("PASS animated royal courtyard: twin rills and fountain retained; exterior canal, banks and bridges absent")
 	print("PASS central 3D royal compound and full market; all 100 plots and 20 NPC houses retain clearance, 80 non-overlapping future sites")
-	assert(scene.HOME_LEVELS.size()==5)
-	assert(scene.HOME_LEVELS[0].resource_path != scene.HOME_LEVELS[1].resource_path)
-	assert(scene.HOME_LEVELS[1].resource_path != scene.HOME_LEVELS[2].resource_path)
+	assert(scene.CASTLE_APPEARANCE.stage_for(1)==1)
+	assert(scene.CASTLE_APPEARANCE.scene_path(2,false)!=scene.CASTLE_APPEARANCE.scene_path(5,false))
+	assert(scene.CASTLE_APPEARANCE.scene_path(5,false)!=scene.CASTLE_APPEARANCE.scene_path(10,false))
 	# Shared plot coordinate plan remains exactly the one approved by the owner.
 	assert(scene.lots[0].position == Vector3(-75.5,0,-63))
 	assert(scene.lots[99].position == Vector3(75.5,0,63))
@@ -151,8 +151,7 @@ func _run() -> void:
 		assert(not names.has(plot.id))
 		names[plot.id]=true
 	scene._select(54)
-	var before: int = scene.lots[54].tier
-	scene.lots[54].tier=mini(before+1,3)
+	scene.lots[54].tier=2
 	scene._build_plot(54)
 	assert(scene.lots[54].visual.get_child_count()>0)
 	var castle:Node3D=scene.lots[54].residence.get_child(1)

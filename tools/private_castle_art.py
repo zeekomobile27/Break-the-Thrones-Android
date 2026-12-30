@@ -1010,10 +1010,11 @@ def outer_upper(a,w,d,z,y,h,level,top=False):
 
 
 def private_keep(level):
-    """Map fortress matching the approved green-valley reference. Each level
-    retains the canonical three-step, twin-round-tower outline; progression
-    changes the actual stone storey dimensions and tier-specific details, not
-    just scale or tint. Compact symmetric footprint fits the 100 plot grid."""
+    """Exterior appearance assets: ground (1), two-storey (2), full (5).
+    Use the approved complete fortress dimensions and identical random seed
+    at each stage so lower masonry never changes when a storey is added."""
+    stage=level
+    level=5
     a=Palace(242187+level)
     w=6.85+.23*level;d=5.15+.13*level
     y=.19;h=3.60+.27*level
@@ -1051,13 +1052,19 @@ def private_keep(level):
     for j in range(3):
         hh=(j+1)*y/3
         a.box(ROOF,(0,hh*.5,front+.94-j*.28),(2.72,hh,.36),_OUTER_PALE)
-    # Tier 1–5 all show the same recognisable shape. Invested levels retreat
-    # to broader and taller living storeys with longer worked timber galleries.
+    # Exact approved base floor is retained. Build only the earned storeys;
+    # move the flag to the highest existing roof, never to a phantom floor.
+    if stage==1:
+        outer_roof_flag(a,-.19,z,y+h+.21)
+        return a.finish()
     uw=w*.77;ud=d*.74;uy=y+h+.26;uh=2.11+.13*level;uz=z-.41
     outer_upper(a,uw,ud,uz,uy,uh,level)
+    if stage==2:
+        outer_roof_flag(a,-.19,uz,uy+uh+.21)
+        return a.finish()
     rw=uw*.83;rd=ud*.79;ry=uy+uh+.25;rh=1.78+.12*level;rz=uz-.31
     outer_upper(a,rw,rd,rz,ry,rh,level,top=True)
-    # Small free-standing roof flag, not extra spires / tiers in the reference.
+    # Approved full silhouette stays bit-for-bit identical to build 245.
     outer_roof_flag(a,-.19,rz,ry+rh+.21)
     return a.finish()
 
@@ -1199,6 +1206,8 @@ def estate_keep(level):
     gate, ivory interlace and projecting dark timber balconies. The top
     foundation belongs to the immutable court, so account receipts keep
     changing ONLY the keep's model and not the hillside or economy."""
+    stage=level
+    level=5
     a=Palace(235209+level)
     w=8.30+.20*level;d=5.75+.17*level
     podium=.26;h=4.75+.21*level
@@ -1253,6 +1262,14 @@ def estate_keep(level):
             pipe(a.m(ESTATE_CARVED),[pos(t,0),pos(m,.13),pos(u,0),pos(m,-.13),pos(t,0)],.017,(1,.97,.89,1),4)
         estate_heraldry(a,tx,tz+r+.14,podium+1.01,.95,2.82)
         for zz in [z-d*.26,z+d*.24]:a.side_window(sx*(w*.5+.08),zz,podium+1.40,.68,1.43,sx)
+    if stage==1:
+        # The same lower facade openings, but no unreal upper rooms.
+        for sx in (-1,1):
+            for k in range(2):
+                xx=sx*(1.25+k*.83)
+                a.archway(xx,front+.13,podium+h-1.59,.48,.77,.30,.17,closed=True)
+        estate_flag(a,0,z-.35,podium+h+.16)
+        return a.finish()
     uw=w*.75;ud=d*.72;uy=podium+h+.28;uh=2.62+.16*level;uz=z-.75
     a.box(MORTAR,(0,uy+uh*.5,uz),(uw,uh,ud),AGED)
     for sx in (-1,1):
@@ -1278,7 +1295,7 @@ def estate_keep(level):
     # no extra alien roof domes, pinnacles or disconnected towers.
     top_y=uy+uh+.16
     flag_z=uz-.25
-    if level>=2:
+    if stage>=3:
         rw=uw*(.68+level*.016);rd=ud*.72;ry=uy+uh+.23;rh=1.72+.14*level;rz=uz-.34
         a.box(MORTAR,(0,ry+rh*.5,rz),(rw,rh,rd),AGED)
         for sx in (-1,1):

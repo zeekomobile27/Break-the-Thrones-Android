@@ -12,7 +12,7 @@ func _run() -> void:
 	assert(scene.world_ready==false)
 	assert(scene.npc_homes.size()==20)
 	assert(scene.lots.size()==100 and scene.relocation_plots.size()==80)
-	assert(scene.HOME_LEVELS.size()==5)
+	assert(scene.CASTLE_APPEARANCE.stage_for(10)==scene.CASTLE_APPEARANCE.STAGE_FULL)
 	for lot in scene.lots:
 		assert(lot.tier==0)
 	var plots:Array=[]

@@ -3,10 +3,9 @@ extends Node3D
 ## of the existing 4-member Firebase room. No writes, purchases, or fake players.
 const STRATEGY_TERRAIN = preload("res://art/world/referenceterrain.glb")
 const NPC_HOME = preload("res://art/world/referencehome1.glb")
-# Five shared exterior tier meshes are used for all player lots. Interior
-# and map keeps share the new architectural language and textures, with
-# independent detail budgets. Imported mesh LODs retain the silhouette.
-const HOME_LEVELS = [preload("res://art/world/referenceprivatekeep1.glb"),preload("res://art/world/referenceprivatekeep2.glb"),preload("res://art/world/referenceprivatekeep3.glb"),preload("res://art/world/referenceprivatekeep4.glb"),preload("res://art/world/referenceprivatekeep5.glb")]
+# One skin/stage catalog shared with the private courtyard. Model resources
+# load on demand and are reused; approval-level exterior silhouette is retained.
+const CASTLE_APPEARANCE=preload("res://scripts/strategy/castle_appearance.gd")
 const CASTLE_WALLS = preload("res://art/world/referencecastlewalls.glb")
 const ROYAL_PALACE = preload("res://art/world/referencepalace.glb")
 const REFERENCE_TREE = preload("res://art/world/reference_tree.glb")
@@ -164,7 +163,7 @@ func _setup_environment() -> void:
 	add_child(node)
 
 func _setup_materials() -> void:
-	var probe := HOME_LEVELS[1].instantiate()
+	var probe := CASTLE_APPEARANCE.scene_for(2,false).instantiate()
 	wall_material = _find_material(probe, "refstone", Color(0.67,0.49,0.32))
 	probe.free()
 	var terrain := STRATEGY_TERRAIN.instantiate()
@@ -1236,15 +1235,20 @@ func _build_plot(index: int) -> void:
 	# Compact symmetric stepped keep and square outer enclosure, including
 	# the flanking garden beds, fit the original parcel exactly. The plot
 	# width remains under 12.4m and spacing stays 13.5m.
-	_module(CASTLE_WALLS,residence,Vector3.ZERO,Vector3(1.02+.018*float(t),1.0,1.0))
+	_module(CASTLE_WALLS,residence,Vector3.ZERO,Vector3(1.11,1.0,1.0))
 	if t>0:
 		# Uniform map representation keeps the real staircase, arch, towers
 		# and carved marble of the private keep. All copies share mesh/material
 		# resources and Godot's automatic mesh LOD, rather than simpler lookalikes.
-		var keep:=_module(HOME_LEVELS[t-1],residence,Vector3(-.50,.08,-.35),Vector3.ONE*.62)
+		var keep_scene:=CASTLE_APPEARANCE.scene_for(t,false)
+		assert(keep_scene!=null)
+		var keep:=_module(keep_scene,residence,Vector3(-.50,.08,-.35),CASTLE_APPEARANCE.local_scale(t,false),CASTLE_APPEARANCE.local_yaw(t))
+		keep.name="ReceiptCastleAppearance"
+		keep.set_meta("appearance_stage",CASTLE_APPEARANCE.stage_for(t))
+		keep.set_meta("appearance_skin",CASTLE_APPEARANCE.FREE_SKIN)
 		for model:MeshInstance3D in keep.find_children("*","MeshInstance3D",true,false):
 			model.lod_bias=.85
-		_decorate_castle_frontage(residence,index,t)
+		_decorate_castle_frontage(residence,index,5)
 	lot["residence"]=residence
 	lots[index]=lot
 	if not home_bounds_by_tier.has(t):
@@ -1975,7 +1979,7 @@ func _request_upgrade() -> void:
 	# The production subclass overrides this with the authoritative request.
 	if not visual_review_mode or selected<0:
 		return
-	lots[selected].tier=mini(int(lots[selected].tier)+1,5)
+	lots[selected].tier=mini(int(lots[selected].tier)+1,10)
 	_build_plot(selected)
 	_update_info()
 

@@ -10,7 +10,9 @@ func _receipt(tier:int,farm:int,expanded:bool)->Dictionary:
 	plots[44]={"seat":44,"name":"حصن الوادي","homeTier":tier,"farmTier":farm,"expanded":expanded}
 	var price:={"gold":80,"wood":60,"stone":50,"marble":5}
 	var r:Dictionary={"schemaVersion":2,"capacity":100,"npcHomes":20,"villageId":"village-000001","villageName":{"ar":"عين الوادي","en":"Ayn Al-Wadi"},"revision":tier,"memberCount":1,"ownSeat":44,"ownRevision":tier,"resources":{"gold":500,"wood":400,"stone":400,"marble":80},"plots":plots,"catalog":{"home":[price,price,price,price,price],"farm":[price,price,price],"expand":price}}
-	if tier==5:
+	# Extended catalog is strictly test-only. Live backend remains max five.
+	if tier>=10:
+		for n in 5:r.catalog.home.append(price.duplicate())
 		var defs={"farm":{"resource":"wheat","capacity":100,"unitsPerMinute":5},"marble":{"resource":"marble","capacity":30,"unitsPerMinute":1},"mine":{"resource":"gold","capacity":60,"unitsPerMinute":2},"wood":{"resource":"wood","capacity":120,"unitsPerMinute":4},"stone":{"resource":"stone","capacity":90,"unitsPerMinute":3}}
 		r.catalog.production={"hireGold":30,"maxWorkers":5,"sites":defs}
 		r.production={"hiredWorkers":5,"availableWorkers":0,"sites":{}}
@@ -39,11 +41,26 @@ func _run()->void:
 	scene._strategy_ready(_receipt(1,0,false))
 	scene._focus_own()
 	await _snap("16-private-tier1.png")
-	scene._strategy_ready(_receipt(3,2,true))
+	scene._show_village()
+	scene.desired_distance=13.0
+	scene._sync_camera(1.0)
+	await _snap("47-map-tier1-resident-house.png")
+	scene._strategy_ready(_receipt(2,2,true))
 	scene._focus_own()
 	await _snap("13-private-developed.png")
-	var fixed:Control=scene.private_court
+	scene._show_village()
+	scene.desired_distance=13.0
+	scene._sync_camera(1.0)
+	await _snap("48-map-tier2-ground-storey.png")
 	scene._strategy_ready(_receipt(5,3,true))
+	scene._focus_own()
+	await _snap("49-private-tier5-second-storey.png")
+	scene._show_village()
+	scene.desired_distance=13.0
+	scene._sync_camera(1.0)
+	await _snap("50-map-tier5-second-storey.png")
+	var fixed:Control=scene.private_court
+	scene._strategy_ready(_receipt(10,3,true))
 	scene._focus_own()
 	fixed.target=fixed.DEFAULT_TARGET
 	fixed.estate_camera.size=fixed.DEFAULT_ZOOM

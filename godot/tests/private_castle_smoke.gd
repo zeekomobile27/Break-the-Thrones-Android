@@ -389,16 +389,28 @@ func _run()->void:
 	# Receipt changes only, 3D exterior building remains real tier geometry.
 	scene._strategy_ready(_receipt(1,0,false))
 	assert(fixed.loaded_tier==1 and fixed.estate.keep_root.get_child_count()==1)
-	assert(fixed.estate.keep_root.get_child(0).scene_file_path.ends_with("referenceestatekeep1.glb"))
 	var outside:Node3D=scene.lots[44].residence
-	assert(outside.get_child(1).scene_file_path==scene.HOME_LEVELS[0].resource_path)
-	# Both redesigned reference keeps use coordinated architecture but separate
-	# detail budgets for close and map views; the account tier stays the same.
 	var close_keep:Node3D=fixed.estate.keep_root.get_child(0)
-	var distant_keep:Node3D=outside.get_child(1)
+	var distant_keep:Node3D=outside.get_node("ReceiptCastleAppearance")
+	assert(close_keep.scene_file_path.ends_with("referencehome1.glb"))
+	assert(distant_keep.scene_file_path==close_keep.scene_file_path)
+	assert(distant_keep.rotation.y==close_keep.rotation.y)
+	assert(is_equal_approx(absf(distant_keep.rotation.y),PI))
+	assert(distant_keep.scale.is_equal_approx(Vector3.ONE*.90))
+	var starter_height:float=fixed.estate.keep_box.size.y
+	var starter_map_height:float=scene.home_bounds_by_tier[1].size.y
+	print("PASS level 1 uses the actual system resident house asset in both scenes")
+	# The next receipt adds the approved ground storey, both views retaining
+	# actual aligned reference stone carving and heraldic embroidery.
+	scene._strategy_ready(_receipt(2,0,false))
+	close_keep=fixed.estate.keep_root.get_child(0)
+	distant_keep=scene.lots[44].residence.get_node("ReceiptCastleAppearance")
 	assert(close_keep.scene_file_path.ends_with("referenceestatekeep1.glb"))
 	assert(distant_keep.scene_file_path.ends_with("referenceprivatekeep1.glb"))
-	assert(close_keep.scene_file_path!=distant_keep.scene_file_path)
+	assert(fixed.estate.keep_box.size.y>starter_height+.1)
+	assert(scene.home_bounds_by_tier[2].size.y>starter_map_height+.1)
+	var ground_height:float=fixed.estate.keep_box.size.y
+	var ground_map_height:float=scene.home_bounds_by_tier[2].size.y
 	var near_relief:StandardMaterial3D=scene._lookup_material(close_keep,"carvedstone")
 	var map_relief:StandardMaterial3D=scene._lookup_material(distant_keep,"carvedstone")
 	var near_gold:StandardMaterial3D=scene._lookup_material(close_keep,"embroideredgold")
@@ -407,11 +419,20 @@ func _run()->void:
 	assert(near_relief.normal_texture==map_relief.normal_texture and near_relief.roughness_texture==map_relief.roughness_texture)
 	assert(near_gold.normal_texture==map_gold.normal_texture and near_gold.roughness_texture==map_gold.roughness_texture)
 	print("PASS coordinated inner and exterior stone-carving and embroidered standards share PBR maps")
-	assert(distant_keep.scale.is_equal_approx(Vector3.ONE*.62))	
+	assert(distant_keep.scale.is_equal_approx(Vector3.ONE*.62))
+	# Monotonic synthetic receipt sequence. Actual server remains capped at 5.
+	var ground_id:int=close_keep.get_instance_id()
+	var map_ground_id:int=distant_keep.get_instance_id()
+	scene._strategy_ready(_receipt(4,0,false))
+	assert(fixed.estate.keep_root.get_child(0).get_instance_id()==ground_id)
+	assert(scene.lots[44].residence.get_node("ReceiptCastleAppearance").scene_file_path.ends_with("referenceprivatekeep1.glb"))
+	assert(scene.lots[44].residence.get_node("ReceiptCastleAppearance").get_instance_id()==map_ground_id)
+	assert(is_equal_approx(fixed.estate.keep_box.size.y,ground_height))
+	assert(is_equal_approx(scene.home_bounds_by_tier[4].size.y,ground_map_height))
 	assert(fixed.estate.production_workers.is_empty())
 	# A supported server receipt enables the production window before any
 	# assignments. No worker is created merely from the castle/farm tier.
-	scene._strategy_ready(_receipt(1,0,false,_production([],[])))
+	scene._strategy_ready(_receipt(4,0,false,_production([],[])))
 	assert(fixed.production_enabled and fixed.estate.production_workers.is_empty())
 	_open_region(scene,"mine")
 	_choose_arc(fixed,"produce")
@@ -426,11 +447,13 @@ func _run()->void:
 		scene.production_coordinator.close()
 	fixed._close_modal()
 
-	var first_width:float=scene.home_bounds_by_tier[1].size.x
+	var first_width:float=scene.home_bounds_by_tier[4].size.x
 	scene._strategy_ready(_receipt(5,3,true,_production(["farm","marble","mine","wood","stone"],["farm","marble","mine","wood","stone"])))
 	assert(scene.private_view and scene.session==carried and fixed.loaded_tier==5)
-	assert(scene.lots[44].residence.get_child(1).scene_file_path==scene.HOME_LEVELS[4].resource_path)
-	assert(scene.home_bounds_by_tier[5].size.x>first_width)
+	assert(scene.lots[44].residence.get_node("ReceiptCastleAppearance").scene_file_path.ends_with("referenceprivatekeep2.glb"))
+	assert(is_equal_approx(scene.home_bounds_by_tier[5].size.x,first_width))
+	assert(fixed.estate.keep_box.size.y>ground_height+.1)
+	assert(scene.home_bounds_by_tier[5].size.y>ground_map_height+.1)
 	assert(fixed.loaded_farm==3 and fixed.loaded_expanded)
 	assert(fixed.estate.loaded_tier==5 and fixed.estate.crop_root.get_child_count()>0)
 	assert(is_instance_valid(permanent_architecture) and permanent_architecture.get_instance_id()==permanent_id)
@@ -481,8 +504,8 @@ func _run()->void:
 		assert(sk.get_bone_global_pose(sk.find_bone("root")).origin.y<.65)
 	print("PASS two genuinely articulated seated residents under olive tree")
 
-	assert(fixed.estate.keep_root.get_child(0).scene_file_path.ends_with("referenceestatekeep5.glb"))
-	assert(scene.lots[44].residence.get_child(1).scene_file_path.ends_with("referenceprivatekeep5.glb"))
+	assert(fixed.estate.keep_root.get_child(0).scene_file_path.ends_with("referenceestatekeep2.glb"))
+	assert(scene.lots[44].residence.get_child(1).scene_file_path.ends_with("referenceprivatekeep2.glb"))
 	assert(fixed.estate.keep_root.get_child(0).scene_file_path!=scene.lots[44].residence.get_child(1).scene_file_path)
 	var outer_bounds:AABB=scene.home_bounds_by_tier[5]
 	assert(outer_bounds.size.x<12.4 and outer_bounds.size.z<11.0)
@@ -525,6 +548,30 @@ func _run()->void:
 	_open_region(scene,"gate")
 	_choose_arc(fixed,"village")
 	assert(not scene.private_view and scene.session==carried)
+	# Future economy fixture only: a legitimate catalog contains the matching
+	# price rows. A level outside the current 5-row catalog must be rejected.
+	var invalid_future:=_receipt(9,3,true)
+	assert(not scene._valid_snapshot(invalid_future))
+	var previous_height:=fixed.estate.keep_box.size.y
+	for tier in [9,10,12]:
+		var future:=_receipt(tier,3,true)
+		for n in range(12-5):future.catalog.home.append(future.catalog.home[0].duplicate())
+		assert(scene._valid_snapshot(future))
+		scene._strategy_ready(future)
+		assert(scene.lots[44].tier==tier and fixed.loaded_tier==tier)
+		var expected:="2.glb" if tier==9 else "5.glb"
+		var near_node:Node3D=fixed.estate.keep_root.get_child(0)
+		var map_node:Node3D=scene.lots[44].residence.get_node("ReceiptCastleAppearance")
+		assert(near_node.scene_file_path.ends_with("referenceestatekeep"+expected))
+		assert(map_node.scene_file_path.ends_with("referenceprivatekeep"+expected))
+		assert(near_node.get_meta("appearance_stage")==map_node.get_meta("appearance_stage"))
+		assert(near_node.get_meta("appearance_skin")==scene.CASTLE_APPEARANCE.FREE_SKIN)
+		assert(permanent_architecture.get_instance_id()==permanent_id)
+		assert(permanent_architecture.global_transform.is_equal_approx(permanent_transform))
+		if tier==9:assert(is_equal_approx(fixed.estate.keep_box.size.y,previous_height))
+		elif tier==10:assert(fixed.estate.keep_box.size.y>previous_height)
+	assert(scene.CASTLE_APPEARANCE.scene_path(1,false,"unknown")=="res://art/world/referencehome1.glb")
+	print("PASS actual receipt-driven stages 1,2,4,5,9,10,12, immutable courtyard and default skin fallback")
 	scene._signed_out()
 	assert(not scene.world_ready and not scene.private_view and not fixed.is_visible_in_tree())
 	print("PASS fixed-perspective authenticated 3D castle, drag on both axes, anchored pinch zoom, no rotate, fixed illustrated HUD, authoritative receipts and same-session return to 3D village")

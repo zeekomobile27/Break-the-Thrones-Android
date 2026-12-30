@@ -208,11 +208,11 @@ func _run()->void:
 	assert(current_scene.private_court.estate.visible)
 	var court:Node3D=current_scene.private_court.estate
 	assert(court.find_children("*","MeshInstance3D",true,false).size()>50)
-	assert(court.keep_root.get_child(0).scene_file_path.ends_with("referenceestatekeep1.glb"))
+	assert(court.keep_root.get_child(0).scene_file_path.ends_with("referencehome1.glb"))
 	current_scene._show_village()
 	await process_frame
 	assert(not current_scene.private_view and current_scene.camera.current)
-	assert(current_scene.lots[44].residence.get_child(1).scene_file_path.ends_with("referenceprivatekeep1.glb"))
+	assert(current_scene.lots[44].residence.get_child(1).scene_file_path.ends_with("referencehome1.glb"))
 	current_scene._focus_own()
 	await process_frame
 	assert(current_scene.private_view and current_scene.session==carried)

@@ -81,7 +81,7 @@ func _run() -> void:
 	village._build_plot(44)
 	village._update_info()
 	await _snap("04-house-upgrade.png")
-	village.lots[44].tier=5
+	village.lots[44].tier=10
 	village.lots[44].expanded=true
 	village.lots[44].farmTier=3
 	village._build_plot(44)
