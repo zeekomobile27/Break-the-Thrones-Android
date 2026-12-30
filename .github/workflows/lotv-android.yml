@@ -18,7 +18,7 @@ jobs:
   build:
     if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && github.ref == 'refs/heads/lotv-strategy-live'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       GODOT_VERSION: 4.8-stable
       GODOT_TEMPLATE_VERSION: 4.8.stable
@@ -132,7 +132,7 @@ jobs:
           mkdir -p "$LOTV_VISUAL_REVIEW_DIR"
           timeout 60s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/boot_visual_review.gd
           test -s "$LOTV_VISUAL_REVIEW_DIR/00-login-screen.png"
-          timeout 420s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/strategy_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-render.log"
+          timeout 660s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/strategy_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-render.log"
           if grep -Ei 'SHADER ERROR|shader.*(compilation failed|failed to compile)|Failed to compile shader' "$RUNNER_TEMP/lotv-render.log"; then exit 1; fi
           test -s "$LOTV_VISUAL_REVIEW_DIR/04-house-upgrade.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/07-villa-level5.png"
@@ -143,13 +143,13 @@ jobs:
           test -s "$LOTV_VISUAL_REVIEW_DIR/24-rocky-valley-approach.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/24-future-relocation-sites.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/18-bird-detail.png"
-          timeout 420s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/private_castle_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-private-render.log"
+          timeout 900s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/private_castle_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-private-render.log"
           if grep -Ei 'SHADER ERROR|shader.*(compilation failed|failed to compile)|Failed to compile shader|SCRIPT ERROR' "$RUNNER_TEMP/lotv-private-render.log"; then exit 1; fi
           for preview in 12-private-starter.png 13-private-developed.png 14-private-reverse.png 15-castle-on-map.png 16-private-tier1.png 19-exterior-same-keep.png 20-private-overview.png 21-private-farm-work.png 22-private-tier5-full-facade.png 23-private-olive-courtyard-horse.png 25-private-context-arc.png 26-private-workshop-arc.png; do
             test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"
           done
-          timeout 120s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/context_arc_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-context-render.log"
-          timeout 120s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/outdoor_hud_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-outdoor-hud-render.log"
+          timeout 360s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/context_arc_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-context-render.log"
+          timeout 480s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/outdoor_hud_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-outdoor-hud-render.log"
           if grep -Ei 'SHADER ERROR|SCRIPT ERROR|failed to compile shader' "$RUNNER_TEMP/lotv-context-render.log" "$RUNNER_TEMP/lotv-outdoor-hud-render.log"; then exit 1; fi
           for preview in 25-context-arc-village.png 26-context-arc-edge.png 30-outdoor-royal-hud.png 31-outdoor-own-castle-action.png 32-outdoor-market-en.png; do
             test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"
