@@ -1,4 +1,4 @@
-name: LOTV 245 select existing visual review frames
+name: LOTV 247 select existing visual review frames
 on:
   push:
     branches: [lotv-242-review-frames]
@@ -11,11 +11,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Retrieve only existing 245 engine review
+      - name: Retrieve only existing 247 engine review
         uses: actions/download-artifact@v4
         with:
-          name: Lords-of-the-Valley-Strategy-45-visual-review
-          run-id: 52836046715
+          name: Lords-of-the-Valley-Strategy-47-visual-review
+          run-id: 52855549473
           repository: zeekomobile27/Break-the-Thrones-Android
           github-token: ${{ github.token }}
           path: visual
@@ -23,7 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p selected
-          for file in 45-reference-exterior-full.png 46-reference-interior-full.png 22-private-tier5-full-facade.png 19-exterior-same-keep.png 40-phone-ar-private-terrace-overview.png 41-phone-ar-private-keep-close.png; do
+          for file in 45-reference-exterior-full.png 46-reference-interior-full.png 22-private-tier5-full-facade.png 19-exterior-same-keep.png 40-phone-ar-private-terrace-overview.png 41-phone-ar-private-keep-close.png 16-private-tier1.png 47-map-tier1-resident-house.png 48-map-tier2-ground-storey.png 49-private-tier5-second-storey.png 50-map-tier5-second-storey.png; do
             src=$(find visual -type f -name "$file" -print -quit)
             test -n "$src" && test -s "$src"
             cp "$src" "selected/$file"
@@ -35,7 +35,7 @@ jobs:
       - name: Upload small unchanged selection
         uses: actions/upload-artifact@v4
         with:
-          name: LOTV-245-selected-real-frames
+          name: LOTV-247-selected-real-frames
           path: selected/
           retention-days: 3
           compression-level: 0
