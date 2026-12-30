@@ -1,4 +1,4 @@
-name: LOTV 242 select existing visual review frames
+name: LOTV 243 select existing visual review frames
 on:
   push:
     branches: [lotv-242-review-frames]
@@ -11,11 +11,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Retrieve only existing 242 engine review
+      - name: Retrieve only existing 243 engine review
         uses: actions/download-artifact@v4
         with:
-          name: Lords-of-the-Valley-Strategy-42-visual-review
-          run-id: 52789270261
+          name: Lords-of-the-Valley-Strategy-43-visual-review
+          run-id: 52794854062
           repository: zeekomobile27/Break-the-Thrones-Android
           github-token: ${{ github.token }}
           path: visual
@@ -33,7 +33,7 @@ jobs:
       - name: Upload small unchanged selection
         uses: actions/upload-artifact@v4
         with:
-          name: LOTV-242-selected-real-frames
+          name: LOTV-243-selected-real-frames
           path: selected/
           retention-days: 3
           compression-level: 0
