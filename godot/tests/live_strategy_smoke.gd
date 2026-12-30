@@ -51,6 +51,9 @@ func _run() -> void:
 	scene._show_village()
 	await process_frame
 	assert(scene.camera.current and not scene.private_view)
+	assert(scene.outdoor_royal_hud.is_visible_in_tree())
+	assert(scene.outdoor_royal_hud.resources.gold==500 and scene.outdoor_royal_hud.member_count==1)
+	assert(not scene.title_label.is_visible_in_tree() and not scene.resource_label.is_visible_in_tree())
 	assert(scene.focus.distance_to(scene.lots[44].position)<.01)
 	assert(scene.camera.position.distance_to(scene.focus)<25.0)
 	assert(scene.yaw==scene.VILLAGE_YAW and scene.pitch==scene.VILLAGE_PITCH)
@@ -114,11 +117,23 @@ func _run() -> void:
 	scene._sync_camera(1.0)
 	scene._pick(scene.camera.unproject_position(reserve+Vector3(0,.08,0)))
 	assert(scene.selected==-1 and scene.selected_landmark.kind=="relocation" and scene.selected_landmark.index==79)
+	assert(scene.outdoor_arc.is_open() and not scene.panel.visible)
+	assert(scene.outdoor_arc._actions.map(func(a):return a.id)==["details","move"])
+	var details_rect:Rect2=scene.outdoor_arc.layout_boxes[0]
+	first.position=details_rect.get_center()
+	first.pressed=true
+	root.push_input(first,true)
+	first.pressed=false
+	root.push_input(first,true)
+	assert(not scene.outdoor_arc.is_open() and scene.panel.visible)
+	assert(scene.info.text.contains("80") or scene.info.text.contains("احتياط"))
 	assert(not scene.upgrade_button.visible and not scene.expand_button.visible and not scene.farm_button.visible)
 	for action in ["build","upgrade","expand","farm","relocate"]:
 		scene._request_action(action)
 		assert(scene.pending_action.is_empty() and not scene.request_busy)
 	assert(scene.lots[44].tier==5 and scene.snapshot.capacity==100)
+	scene._clear_outdoor_selection()
+	assert(not scene.panel.visible and scene.selected_landmark.is_empty())
 	print("PASS live 100-player schema unchanged, 80 reserve sites visual-only; actual tap cannot send any build/upgrade/relocation request")
 	# Palace is a shared building, not an authenticated player's parcel.
 	var palace:Dictionary={}
@@ -127,13 +142,34 @@ func _run() -> void:
 			palace=landmark
 			break
 	assert(not palace.is_empty())
+	scene.desired_focus=palace.node.position
+	scene.desired_distance=45.0
+	scene._sync_camera(1.0)
 	scene._select_landmark(palace)
 	assert(scene.selected==-1 and not scene.selected_landmark.is_empty())
 	assert(not scene.upgrade_button.visible and not scene.expand_button.visible and not scene.farm_button.visible)
 	scene._request_action("upgrade")
 	assert(scene.pending_action.is_empty() and scene.lots[44].tier==5)
+	assert(scene.outdoor_arc.is_open() and not scene.panel.visible)
+	scene.outdoor_arc._dismiss()
+	assert(scene.selected==-1 and scene.selected_landmark.is_empty() and not scene.panel.visible)
+	scene.desired_focus=scene.lots[44].position
+	scene.desired_distance=24.0
+	scene._sync_camera(1.0)
 	scene._select(44)
-	assert(scene.upgrade_button.visible and scene.expand_button.visible and scene.farm_button.visible)
+	assert(scene.outdoor_arc.is_open() and not scene.panel.visible)
+	assert(scene.outdoor_arc._actions.map(func(a):return a.id)==["details","castle"])
+	scene.outdoor_arc._dismiss()
+	scene.outdoor_royal_hud._pressed("settings")
+	assert(scene.outdoor_royal_hud.modal.visible)
+	var old_lang:String=scene.language
+	scene.outdoor_royal_hud._modal_pressed("lang")
+	assert(scene.language!=old_lang)
+	scene.outdoor_royal_hud.hide_modal()
+	scene.outdoor_royal_hud._pressed("castle")
+	assert(scene.private_view and not scene.outdoor_royal_hud.is_visible_in_tree())
+	scene._show_village()
+	assert(not scene.outdoor_arc.is_open() and scene.outdoor_royal_hud.is_visible_in_tree())
 	print("PASS palace selection is informational; player plot actions remain isolated")
 	scene._signed_out()
 	assert(not scene.world_ready and scene.lots[44].tier==0 and scene.account_layer.visible)

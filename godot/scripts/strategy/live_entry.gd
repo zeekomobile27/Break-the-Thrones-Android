@@ -3,6 +3,15 @@ extends "res://scripts/strategy/village.gd"
 ## upgrades, side land and farm levels are applied from verified server receipts.
 const Session = preload("res://scripts/net/village_session.gd")
 const PrivateCourt = preload("res://scripts/strategy/fixed_castle.gd")
+const OutdoorHUD=preload("res://scripts/strategy/outdoor_royal_hud.gd")
+const ARC=preload("res://scripts/strategy/context_arc.gd")
+signal outdoor_context_requested(action:String,landmark:Dictionary)
+var outdoor_royal_hud:Control
+var outdoor_arc:Control
+var outdoor_arc_layer:CanvasLayer
+var outdoor_panel_mode:=""
+# Stage 3 enables a real hire route only after its server contract is available.
+var outdoor_hire_enabled:=false
 var private_court: Control
 var private_layer: CanvasLayer
 var village_hud: Control
@@ -74,7 +83,94 @@ func _setup_live_controls() -> void:
 		if session:
 			session.sign_out()))
 	panel.offset_top=-355
+	for child in village_hud.get_children():
+		if child is PanelContainer and child!=panel:child.hide()
+	outdoor_royal_hud=OutdoorHUD.new()
+	village_hud.add_child(outdoor_royal_hud)
+	outdoor_royal_hud.setup()
+	outdoor_royal_hud.action_requested.connect(_outdoor_hud_action)
+	outdoor_royal_hud.resized.connect(_position_outdoor_panel)
+	outdoor_arc_layer=CanvasLayer.new()
+	outdoor_arc_layer.name="OutdoorContextCanvas"
+	outdoor_arc_layer.layer=20
+	add_child(outdoor_arc_layer)
+	outdoor_arc=ARC.new()
+	outdoor_arc_layer.add_child(outdoor_arc)
+	outdoor_arc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	outdoor_arc.chosen.connect(_outdoor_arc_chosen)
+	outdoor_arc.dismissed.connect(_clear_outdoor_selection)
+	_position_outdoor_panel()
 	_update_info()
+
+func _position_outdoor_panel()->void:
+	if not is_instance_valid(outdoor_royal_hud):return
+	var u:float=outdoor_royal_hud.unit
+	var bottom:float=outdoor_royal_hud.hud_bottom.size.y+12*u
+	panel.offset_top=-bottom-245*u
+	panel.offset_bottom=-bottom
+
+func _outdoor_hud_action(key:String)->void:
+	_clear_outdoor_selection()
+	match key:
+		"castle":_focus_own()
+		"market":_focus_market()
+		"refresh":_refresh()
+		"logout":
+			if session:session.sign_out()
+		"lang":
+			language="en" if language=="ar" else "ar"
+			_update_info()
+
+func _clear_outdoor_selection()->void:
+	if is_instance_valid(outdoor_arc):outdoor_arc.close()
+	outdoor_panel_mode=""
+	if is_instance_valid(panel):panel.hide()
+	if is_instance_valid(selection):selection.hide()
+	selected=-1
+	selected_landmark={}
+	_update_info()
+
+func _close_outdoor_overlays()->void:
+	if is_instance_valid(outdoor_arc):outdoor_arc.close()
+	if is_instance_valid(outdoor_royal_hud):outdoor_royal_hud.hide_modal()
+	outdoor_panel_mode=""
+
+func _outdoor_arc_action(id:String,ar:String,en:String,icon:String="",disabled:bool=false)->Dictionary:
+	return {"id":id,"ar":ar,"en":en,"icon":id if icon.is_empty() else icon,"disabled":disabled}
+
+func _open_outdoor_arc(bounds:AABB,actions:Array)->void:
+	if not world_ready or private_view or not is_instance_valid(outdoor_arc):return
+	_stop_camera_motion()
+	fingers.clear()
+	_reset_gesture()
+	_release_world_mouse()
+	# Stop interpolating a previous navigation target while its spotlight is open.
+	desired_focus=focus
+	desired_distance=distance
+	panel.hide()
+	outdoor_panel_mode=""
+	var h:Rect2=outdoor_royal_hud.status_rect
+	var b:Rect2=outdoor_royal_hud.hud_bottom
+	var safe:=Rect2(0,h.end.y,get_viewport().get_visible_rect().size.x,b.position.y-h.end.y)
+	outdoor_arc.open(ARC.project_aabb(camera,bounds),safe,actions,language)
+
+func _outdoor_arc_chosen(key:String)->void:
+	if not world_ready or private_view:return
+	match key:
+		"castle":
+			if selected==own_seat:_focus_own()
+		"move":
+			_focus_landmark()
+			_clear_outdoor_selection()
+		"hire":
+			if outdoor_hire_enabled and selected_landmark.get("kind","")=="market":
+				outdoor_context_requested.emit(key,selected_landmark.duplicate())
+		"details","build","upgrade","expand","farm":
+			if key!="details" and selected!=own_seat:return
+			outdoor_panel_mode=key
+			_update_info()
+			panel.show()
+
 
 func _setup_account() -> void:
 	account_layer=CanvasLayer.new()
@@ -334,6 +430,7 @@ func _refresh_private() -> void:
 func _focus_own() -> void:
 	if own_seat<0 or not world_ready:
 		return
+	_close_outdoor_overlays()
 	_stop_camera_motion()
 	fingers.clear()
 	_release_world_mouse()
@@ -352,6 +449,7 @@ func _focus_own() -> void:
 
 func _show_village() -> void:
 	if not world_ready:return
+	_close_outdoor_overlays()
 	# End all private gestures and restore the original outdoor camera.
 	_stop_camera_motion()
 	fingers.clear()
@@ -410,15 +508,43 @@ func _focus_landmark() -> void:
 	super._focus_landmark()
 
 func _select_landmark(landmark:Dictionary) -> void:
+	outdoor_panel_mode=""
 	if private_view:_show_village()
 	super._select_landmark(landmark)
+	var actions:Array=[_outdoor_arc_action("details","التفاصيل","Details")]
+	if landmark.kind!="person":actions.append(_outdoor_arc_action("move","زيارة الموقع","Visit site"))
+	if landmark.kind=="market" and outdoor_hire_enabled:
+		actions.append(_outdoor_arc_action("hire","توظيف العمال","Hire workers"))
+	var node:Node3D=landmark.node
+	var box:AABB=landmark.bounds
+	_open_outdoor_arc(node.global_transform*box,actions)
 
 func _select(index:int) -> void:
+	outdoor_panel_mode=""
 	if private_view:_show_village()
 	super._select(index)
+	var actions:Array=[_outdoor_arc_action("details","التفاصيل","Details")]
+	var lot:Dictionary=lots[index]
+	var tier:=int(lot.tier)
+	if index==own_seat:
+		actions.append(_outdoor_arc_action("castle","دخول قلعتي","Enter castle"))
+		if tier<5:
+			actions.append(_outdoor_arc_action("build" if tier==0 else "upgrade","بناء" if tier==0 else "ترقية","Build" if tier==0 else "Upgrade","castle",request_busy))
+		if tier>0 and not bool(lot.expanded):
+			actions.append(_outdoor_arc_action("expand","توسعة","Expand","expand",request_busy))
+		if bool(lot.expanded) and int(lot.farmTier)<3:
+			actions.append(_outdoor_arc_action("farm","المزرعة","Farm","farm",request_busy))
+	var box:=AABB(Vector3(lot.position)-Vector3(6.2,0,5.5),Vector3(12.4,.2,11.0))
+	var residence:Node3D=lot.get("residence")
+	if is_instance_valid(residence) and home_bounds_by_tier.has(tier):
+		box=residence.global_transform*home_bounds_by_tier[tier]
+	_open_outdoor_arc(box,actions)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if world_ready and not private_view:
+		if (is_instance_valid(outdoor_arc) and outdoor_arc.is_open()) or (is_instance_valid(outdoor_royal_hud) and outdoor_royal_hud.modal.visible):
+			get_viewport().set_input_as_handled()
+			return
 		super._unhandled_input(event)
 
 func _status_changed(code: String) -> void:
@@ -452,6 +578,7 @@ func _failure(code: String) -> void:
 		_account_status(message)
 
 func _signed_out() -> void:
+	_close_outdoor_overlays()
 	_stop_camera_motion()
 	if from_boot:
 		get_tree().call_deferred("change_scene_to_file","res://scenes/strategy/boot.tscn")
@@ -480,6 +607,7 @@ func _signed_out() -> void:
 	selected=-1
 	selected_landmark={}
 	_show_login()
+	_update_info()
 
 func _status_message(message:String) -> void:
 	if private_view and is_instance_valid(private_court):
@@ -489,6 +617,16 @@ func _status_message(message:String) -> void:
 		info.text+="\n"+message
 	elif is_instance_valid(resource_label):
 		resource_label.text=message
+	# The legacy resource label is hidden; expose errors in a real dialog.
+	if not private_view and is_instance_valid(panel):
+		if selected<0:
+			info.text=message
+			upgrade_button.hide()
+			expand_button.hide()
+			farm_button.hide()
+			landmark_focus_button.hide()
+		outdoor_panel_mode="status" if selected<0 else outdoor_panel_mode
+		panel.show()
 
 func _price_text(price: Dictionary) -> String:
 	var pieces: Array[String]=[]
@@ -509,6 +647,9 @@ func _update_info() -> void:
 		farm_button.disabled=true
 		expand_button.disabled=true
 		refresh_button.disabled=true
+		if is_instance_valid(outdoor_royal_hud):
+			outdoor_royal_hud.language_changed(language)
+			outdoor_royal_hud.apply_receipt({},"",-1,"",0,false,false)
 		return
 	var r: Dictionary=snapshot.resources
 	var title: Dictionary=snapshot.villageName
@@ -522,6 +663,9 @@ func _update_info() -> void:
 	expand_button.visible=plot_selected
 	farm_button.visible=plot_selected
 	var own: Dictionary=lots[own_seat]
+	if is_instance_valid(outdoor_royal_hud):
+		outdoor_royal_hud.language_changed(language)
+		outdoor_royal_hud.apply_receipt(r,str(own.name),int(own.tier),str(title.get(language,"")),int(snapshot.memberCount),true,request_busy)
 	upgrade_button.disabled=request_busy or not is_own or int(own.tier)>=5
 	expand_button.disabled=request_busy or not is_own or int(own.tier)<1 or bool(own.expanded)
 	farm_button.disabled=request_busy or not is_own or not bool(own.expanded) or int(own.farmTier)>=3
@@ -570,3 +714,9 @@ func _update_info() -> void:
 		if is_instance_valid(private_court):
 			private_court.language_changed(language)
 			private_court._sync_modal()
+
+	if not private_view and not outdoor_panel_mode.is_empty():
+		upgrade_button.visible=outdoor_panel_mode in ["build","upgrade"] and selected==own_seat and not upgrade_button.disabled
+		expand_button.visible=outdoor_panel_mode=="expand" and selected==own_seat and not expand_button.disabled
+		farm_button.visible=outdoor_panel_mode=="farm" and selected==own_seat and not farm_button.disabled
+		landmark_focus_button.hide()

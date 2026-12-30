@@ -3,6 +3,9 @@ extends Control
 ## originate in the authenticated live village receipt; decorative life has no
 ## simulated balances, production, characters, ownership, or combat state.
 const COURT=preload("res://scripts/strategy/private_court.gd")
+const ARC=preload("res://scripts/strategy/context_arc.gd")
+signal production_requested(site:String)
+signal market_requested
 const ICONS=preload("res://assets/castle/castle-icons.svg")
 const WOOD=preload("res://assets/castle/wood-gold.svg")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
@@ -62,6 +65,9 @@ var hud_top:=Rect2()
 var hud_bottom:=Rect2()
 var buttons:Dictionary={}
 var button_icons:Dictionary={}
+var arc:Control
+var arc_site:=""
+var modal_action:=""
 var modal:PanelContainer
 var modal_heading:Label
 var modal_detail:Label
@@ -100,6 +106,11 @@ func setup(host:Node3D)->void:
 	_sync_estate_camera()
 	_create_buttons()
 	_create_modal()
+	arc=ARC.new()
+	add_child(arc)
+	arc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	arc.chosen.connect(_arc_chosen)
+	arc.dismissed.connect(_arc_dismissed)
 	resized.connect(_layout)
 	_layout()
 	set_process(true)
@@ -212,6 +223,7 @@ func language_changed(lang:String)->void:
 	if is_instance_valid(estate):estate.language_changed(lang)
 	_relabel()
 	_sync_modal()
+	if is_instance_valid(arc) and arc.is_open():_refresh_arc()
 	queue_redraw()
 
 func apply_receipt(tier:int,farm:int,expanded:bool)->void:
@@ -222,6 +234,7 @@ func apply_receipt(tier:int,farm:int,expanded:bool)->void:
 	resources=village.snapshot.get("resources",{}).duplicate()
 	castle_name=str(village.lots[village.own_seat].name)
 	_sync_modal()
+	if is_instance_valid(arc) and arc.is_open():_refresh_arc()
 	queue_redraw()
 
 func _layout()->void:
@@ -255,6 +268,7 @@ func _layout()->void:
 		modal.position=Vector2(size.x*.07,hud_bottom.position.y-220*unit)
 		modal.size=Vector2(size.x*.86,0)
 	_sync_modal()
+	if is_instance_valid(arc) and arc.is_open():_refresh_arc()
 	queue_redraw()
 
 func reset_input()->void:
@@ -268,6 +282,9 @@ func reset_input()->void:
 
 func enter_view()->void:
 	reset_input()
+	if is_instance_valid(arc):arc.close()
+	arc_site=""
+	modal_action=""
 	modal_kind=""
 	error_message=""
 	modal.hide()
@@ -282,6 +299,9 @@ func enter_view()->void:
 
 func leave_view()->void:
 	reset_input()
+	if is_instance_valid(arc):arc.close()
+	arc_site=""
+	modal_action=""
 	if is_instance_valid(estate):
 		estate.hide()
 		estate.process_mode=Node.PROCESS_MODE_DISABLED
@@ -376,7 +396,7 @@ func _tap(screen:Vector2)->void:
 	else:_close_modal()
 
 func _gui_input(event:InputEvent)->void:
-	if not is_visible_in_tree():return
+	if not is_visible_in_tree() or (is_instance_valid(arc) and arc.is_open()):return
 	if event is InputEventScreenTouch and event.pressed:
 		if dragging_index!=-1:
 			ignored_touches[event.index]=true
@@ -397,7 +417,9 @@ func _gui_input(event:InputEvent)->void:
 		accept_event()
 
 func _input(event:InputEvent)->void:
-	if not is_visible_in_tree():return
+	# The full-screen contextual overlay owns the gesture until dismissed.
+	# Do not mark this event handled: the arc must receive it instead.
+	if not is_visible_in_tree() or (is_instance_valid(arc) and arc.is_open()):return
 	var handled:=false
 	# Once a drag starts on the view, crossing a HUD icon cannot trigger it.
 	if event is InputEventScreenTouch:
@@ -472,14 +494,83 @@ func focus_region(key:String)->void:
 		_sync_estate_camera()
 		queue_redraw()
 
+func _arc_actions(site:String)->Array:
+	var actions:Array=[{"id":"details","ar":"التفاصيل","en":"Details","icon":"details"}]
+	match site:
+		"keep":
+			actions.push_front({"id":"upgrade","ar":"بناء" if loaded_tier==0 else "ترقية","en":"Build" if loaded_tier==0 else "Upgrade","icon":"build" if loaded_tier==0 else "upgrade","disabled":village.upgrade_button.disabled})
+		"farm":
+			actions.push_front({"id":"farm","ar":"ترقية","en":"Upgrade","icon":"farm","disabled":village.farm_button.disabled})
+			actions.append({"id":"expand","ar":"توسعة","en":"Expand","icon":"expand","disabled":village.expand_button.disabled})
+			actions.append({"id":"produce","ar":"الإنتاج","en":"Production","icon":"collect"})
+		"mine","marble","stone","wood":
+			actions.append({"id":"produce","ar":"الإنتاج","en":"Production","icon":site})
+		"gate":
+			actions.push_front({"id":"village","ar":"القرية","en":"Village","icon":"village"})
+	return actions
+
+func _arc_obstacles()->Array[Rect2]:
+	var exclusions:Array[Rect2]=[hud_top,hud_bottom]
+	for key in buttons:
+		var button:Button=buttons[key]
+		if button.visible:exclusions.append(Rect2(button.position,button.size))
+	return exclusions
+
+func _refresh_arc()->void:
+	if not is_instance_valid(arc) or not estate.regions.has(arc_site):return
+	var projected:Rect2=ARC.project_aabb(estate_camera,estate.regions[arc_site])
+	# Site shortcut may focus an enormous structure or a narrow extreme
+	# crop. Use actual projected bounds; no synthetic screen coordinate.
+	if projected.size.x<=0.0 or projected.size.y<=0.0:
+		focus_region(arc_site)
+		projected=ARC.project_aabb(estate_camera,estate.regions[arc_site])
+	arc.open(projected,play_rect,_arc_actions(arc_site),language,_arc_obstacles())
+
 func select_region(key:String)->void:
-	modal_kind=key
+	if not estate.regions.has(key):return
+	reset_input()
+	modal_kind=""
+	modal_action=""
 	error_message=""
+	modal.hide()
+	arc_site=key
 	village._select_private_region(key)
-	_sync_modal()
+	_refresh_arc()
+
+func _arc_chosen(action:String)->void:
+	var site:=arc_site
+	arc_site=""
+	reset_input()
+	if site.is_empty():return
+	match action:
+		"village":
+			village._show_village()
+		"produce":
+			# Phase 3 attaches the server-authoritative production window.
+			# Merely opening this contextual selector never changes economy.
+			production_requested.emit(site)
+		"details","upgrade","farm","expand":
+			modal_kind=site
+			modal_action=action
+			error_message=""
+			_sync_modal()
+
+func _arc_dismissed()->void:
+	arc_site=""
+	reset_input()
+	modal_kind=""
+	modal_action=""
+	modal.hide()
+	village.private_selection=""
+	village.selected=-1
+	village._update_info()
+	queue_redraw()
 
 func _close_modal()->void:
+	if is_instance_valid(arc):arc.close()
+	arc_site=""
 	modal_kind=""
+	modal_action=""
 	error_message=""
 	modal.hide()
 	village.private_selection=""
@@ -488,9 +579,10 @@ func _close_modal()->void:
 	queue_redraw()
 
 func _hud_pressed(key:String)->void:
+	if is_instance_valid(arc) and arc.is_open():return
 	match key:
 		"village":village._show_village()
-		"market":village._focus_market()
+		"market":market_requested.emit()
 		"palace":village._focus_palace()
 		"refresh":village._refresh()
 		"keep","farm","mine","orchard":
@@ -498,6 +590,7 @@ func _hud_pressed(key:String)->void:
 			select_region(key)
 		_:
 			modal_kind=key
+			modal_action=""
 			error_message=""
 			village.private_selection=""
 			village.selected=-1
@@ -517,6 +610,9 @@ func _modal_pressed(key:String)->void:
 		"close":_close_modal()
 
 func status_message(message:String)->void:
+	if is_instance_valid(arc) and arc.is_open():
+		arc.close()
+		arc_site=""
 	error_message=message
 	if modal_kind.is_empty():modal_kind="status"
 	_sync_modal()
@@ -545,8 +641,8 @@ func _sync_modal()->void:
 			fb.text=_t("ترقية","Upgrade")
 			eb.disabled=village.expand_button.disabled
 			fb.disabled=village.farm_button.disabled
-			eb.show()
-			fb.show()
+			if modal_action!="farm":eb.show()
+			if modal_action!="expand":fb.show()
 		elif modal_kind=="gate":
 			modal_buttons.village.text=_t("القرية","Village")
 			modal_buttons.village.show()

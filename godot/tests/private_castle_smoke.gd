@@ -24,12 +24,41 @@ func _drag(index:int,pos:Vector2,relative:Vector2)->void:
 	d.relative=relative
 	root.push_input(d,true)
 
+func _verify_arc_layout(fixed:Control)->void:
+	var arc:Control=fixed.arc
+	assert(arc.is_open() and arc.layout_boxes.size()==arc._actions.size())
+	var expected:Rect2=fixed.ARC.project_aabb(fixed.estate_camera,fixed.estate.regions[fixed.arc_site])
+	assert(arc.target_rect.is_equal_approx(expected))
+	for i in arc.layout_boxes.size():
+		var box:Rect2=arc.layout_boxes[i]
+		assert(fixed.play_rect.encloses(box),"Arc action clipped outside playable region")
+		for exclusion in arc.exclusions:assert(not exclusion.intersects(box))
+		for j in i:assert(not box.intersects(arc.layout_boxes[j]))
+
+func _open_region(scene:Node3D,key:String)->void:
+	var fixed:Control=scene.private_court
+	fixed._close_modal()
+	fixed.focus_region(key)
+	var pt:Vector2=fixed._point(fixed.CENTERS[key])
+	assert(fixed.play_rect.has_point(pt))
+	_touch(0,pt,true)
+	_touch(0,pt,false)
+	assert(scene.private_selection==key and fixed.arc.is_open() and not fixed.modal.visible)
+	_verify_arc_layout(fixed)
+
+func _choose_arc(fixed:Control,action:String)->void:
+	for i in fixed.arc._actions.size():
+		if fixed.arc._actions[i].id==action:
+			var center:Vector2=fixed.arc.layout_boxes[i].get_center()
+			_touch(0,center,true)
+			_touch(0,center,false)
+			return
+	assert(false,"Context action missing: "+action)
+
 func _tap_region(scene:Node3D,key:String)->void:
-	scene.private_court.focus_region(key)
-	var pt:Vector2=scene.private_court._point(scene.private_court.CENTERS[key])
-	assert(scene.private_court.play_rect.has_point(pt))
-	scene.private_court._tap(pt)
-	assert(scene.private_selection==key and scene.private_court.modal.visible)
+	_open_region(scene,key)
+	_choose_arc(scene.private_court,"details")
+	assert(scene.private_selection==key and scene.private_court.modal.visible and not scene.private_court.arc.is_open())
 
 func _verify_life(estate:Node3D)->void:
 	var roles:Dictionary={}
@@ -170,12 +199,44 @@ func _run()->void:
 	fixed._sync_estate_camera()
 	for button in scene.find_children("*","Button",true,false):
 		assert(button.text not in ["↶","↷","+","−","↑","↓","العليا","Top","تحريك ✓","Pan ✓","دوران ✓","Orbit ✓"])
-	_tap_region(scene,"keep")
-	assert(fixed.modal_buttons.upgrade.visible and not fixed.modal_buttons.upgrade.disabled)
-	_tap_region(scene,"farm")
+	_open_region(scene,"keep")
+	_choose_arc(fixed,"upgrade")
+	assert(fixed.modal.visible and fixed.modal_buttons.upgrade.visible and not fixed.modal_buttons.upgrade.disabled)
+	assert(scene.pending_action.is_empty() and scene.lots[44].tier==0)
+	# A press outside the arc closes it and clears the selection, leaving
+	# camera and account unchanged.
+	_open_region(scene,"keep")
+	var old_view:Vector3=fixed.estate_camera.position
+	_touch(0,Vector2(5,5),true)
+	_touch(0,Vector2(5,5),false)
+	assert(not fixed.arc.is_open() and not fixed.modal.visible and scene.private_selection=="")
+	assert(fixed.estate_camera.position.is_equal_approx(old_view))
+	_open_region(scene,"farm")
+	_choose_arc(fixed,"farm")
+	assert(fixed.arc.is_open() and not fixed.modal.visible) # disabled until server prerequisites
+	_choose_arc(fixed,"details")
 	assert(fixed.modal_buttons.farm.visible and fixed.modal_buttons.farm.disabled)
 	_tap_region(scene,"mine")
 	assert(not fixed.modal_buttons.upgrade.visible and not fixed.modal_buttons.expand.visible and not fixed.modal_buttons.farm.visible)
+	var emitted:= {"site":"","market":false}
+	fixed.production_requested.connect(func(site:String)->void:emitted.site=site)
+	fixed.market_requested.connect(func()->void:emitted.market=true)
+	_open_region(scene,"mine")
+	_choose_arc(fixed,"produce")
+	assert(emitted.site=="mine" and not fixed.arc.is_open() and scene.pending_action.is_empty())
+	fixed._hud_pressed("market")
+	assert(emitted.market)
+	fixed._close_modal()
+	# Side shortcut launches the same real projected contextual overlay.
+	fixed.target=Vector2(-fixed.PAN_LIMIT.x,fixed.PAN_LIMIT.y)
+	fixed._sync_estate_camera()
+	fixed._hud_pressed("keep")
+	assert(fixed.arc.is_open() and fixed.arc_site=="keep")
+	_verify_arc_layout(fixed)
+	_touch(0,Vector2(5,5),true)
+	_touch(0,Vector2(5,5),false)
+	assert(not fixed.arc.is_open())
+	print("PASS private contextual arc, real AABB spotlight, safe labels, disabled actions, dismissal and signals")
 	scene._request_action("upgrade")
 	assert(scene.pending_action.is_empty() and scene.lots[44].tier==0)
 	# Receipt changes only, 3D exterior building remains real tier geometry.
@@ -252,8 +313,8 @@ func _run()->void:
 	assert(scene.lots.size()==100 and scene.npc_homes.size()==20 and is_instance_valid(scene.royal_palace))
 	scene._focus_own()
 	assert(scene.private_view and scene.session==carried and fixed.loaded_tier==5)
-	_tap_region(scene,"gate")
-	fixed._modal_pressed("village")
+	_open_region(scene,"gate")
+	_choose_arc(fixed,"village")
 	assert(not scene.private_view and scene.session==carried)
 	scene._signed_out()
 	assert(not scene.world_ready and not scene.private_view and not fixed.is_visible_in_tree())
