@@ -196,6 +196,13 @@ func _run()->void:
 	assert(fixed.estate.has_node("PrivateFountain") and fixed.estate.get_node("PrivateFountain").has_node("RipplingFountainBasin"))
 	assert(fixed.estate.has_node("HistoricalEstateCountryside"))
 	assert(fixed.estate.has_node("CentralOliveTree") and fixed.estate.has_node("PrivateTerrainEdgeApron"))
+	var estate_terrain_verified:=false
+	for node in fixed.estate.find_children("*","MeshInstance3D",true,false):
+		if node.material_override is ShaderMaterial and node.material_override.resource_name=="ContinuousValleyTerrain":
+			assert(node.material_override.get_shader_parameter("private_estate")==true)
+			estate_terrain_verified=true
+	assert(estate_terrain_verified)
+	print("PASS private landscape material excludes village parcel connector grid")
 	var permanent_architecture:=_verify_terraces(fixed.estate)
 	var permanent_id:=permanent_architecture.get_instance_id()
 	var permanent_transform:Transform3D=permanent_architecture.global_transform

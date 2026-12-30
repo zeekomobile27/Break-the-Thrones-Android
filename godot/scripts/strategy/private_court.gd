@@ -48,7 +48,7 @@ func setup(host:Node3D) -> void:
 	name="PrivateCastleCourtyard"
 	var terrain:Node3D=village._module(village.STRATEGY_TERRAIN,self,Vector3.ZERO)
 	village._disable_terrain_shadow_cast(terrain)
-	village._apply_landscape_material(terrain)
+	village._apply_landscape_material(terrain,true)
 	_make_ground_apron()
 	var architecture:Node3D=village._module(COURT,self,Vector3.ZERO)
 	architecture.name="ImmutableTerracedEstateArchitecture"

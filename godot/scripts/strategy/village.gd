@@ -244,7 +244,7 @@ func _disable_terrain_shadow_cast(n: Node) -> void:
 	for child in n.get_children():
 		_disable_terrain_shadow_cast(child)
 
-func _apply_landscape_material(terrain: Node3D) -> void:
+func _apply_landscape_material(terrain: Node3D, private_estate:bool=false) -> void:
 	# All terrain uses one continuous world-space material. The actual scanned
 	# soil, leafy grass, and natural limestone use real photographic detail.
 	# Calibrated exposure and neutral-toned macro fractures prevent a washed-
@@ -255,6 +255,7 @@ func _apply_landscape_material(terrain: Node3D) -> void:
 	var shader:=Shader.new()
 	shader.code="""shader_type spatial;
 render_mode cull_back, diffuse_burley;
+uniform bool private_estate = false;
 uniform sampler2D earth_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D grass_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -292,12 +293,17 @@ vec3 cliff_color(vec3 p,vec3 n) {
 		+texture(fractured_rock_tex,rotated(p.xy)/15.5).rgb*w.z;
 	float mineral=noise2(p.xz*0.027+vec2(2.1,8.2));
 	float broken=noise2(p.xz*0.083+vec2(p.y*.022,7.1));
-	vec3 raw=mix(rock,coarse,0.32+broken*.28);
+	// Natural, locally discontinuous bands emphasize exposed mineral
+	// faces at distance without introducing parallel synthetic stripes.
+	float strata=noise2(vec2(p.x*.105+p.z*.071,p.y*.51+p.z*.033));
+	float weathering=noise2(p.xz*.24+vec2(p.y*.15,-p.y*.11));
+	float fractured=smoothstep(.26,.76,strata*.70+weathering*.30);
+	vec3 raw=mix(rock,coarse,0.19+broken*.28+fractured*.23);
 	float lum=dot(raw,vec3(.2126,.7152,.0722));
 	vec3 graded=mix(raw,vec3(lum),.27);
 	// Compatibility lighting pushed the previous stone to near-white;
 	// this darkens the linear response while preserving scanned detail.
-	return graded*(0.48+mineral*.20)*vec3(.90,.96,1.04);
+	return graded*(0.49+mineral*.17)*mix(vec3(.75,.81,.88),vec3(1.17,1.12,1.06),fractured)*vec3(.94,.97,1.01);
 }
 vec3 cliff_normal(vec3 p,vec3 n) {
 	vec3 w=pow(abs(n),vec3(3.0));
@@ -346,17 +352,31 @@ void fragment() {
 	float lane_z=abs(mod(p.y+77.0+.38*sin(p.x*.30),14.0)-7.0);
 	float lane_x=abs(mod(abs(p.x)-14.75+6.75+.17*sin(p.y*.34),13.5)-6.75);
 	float parcel_extent=(1.0-smoothstep(76.0,84.0,abs(p.x)))*(1.0-smoothstep(65.0,73.0,abs(p.y)));
-	float connectors=max((1.0-smoothstep(.52,1.40,lane_z)),(1.0-smoothstep(.24,.70,lane_x)))*parcel_extent*smoothstep(13.8,15.4,abs(p.x));
+	// Only the village actually contains a measured 200-site grid.
+	// County trails in the private courtyard landscape are not parcel
+	// markers; omit connectors there and use the authored stone/dirt paths.
+	float path_wear=smoothstep(.18,.65,noise2(p*.058+vec2(7.1,4.4)));
+	float connectors=max((1.0-smoothstep(.36,1.22,lane_z)),(1.0-smoothstep(.20,.58,lane_x)))*parcel_extent*smoothstep(13.8,15.4,abs(p.x))*(.40+.60*path_wear);
+	if (private_estate) { connectors=0.0; }
 	float uphill=abs(p.x-23.0-22.0*sin((p.y-100.0)*.014)-.008*pow(max(0.0,p.y-96.0),1.6));
 	float distant_track=(1.0-smoothstep(.95,2.5,uphill))*smoothstep(89.0,112.0,p.y)*(1.0-smoothstep(240.0,275.0,p.y));
 	float worn=max(max(avenue_mask*(1.0-smoothstep(120.0,162.0,abs(p.y))),connectors),distant_track);
+	if (private_estate) {
+		// The authored 3D courtyard tracks handle the near approach.
+		// Behind the keep, a gently curved valley trail lies solely on
+		// the existing terrain and fades naturally into the foothills.
+		float hinterland=abs(p.x-(17.0+10.0*sin(p.y*.026)+.0021*p.y*p.y));
+		float back_trail=(1.0-smoothstep(.65,1.8,hinterland))*smoothstep(31.0,53.0,-p.y)*(1.0-smoothstep(111.0,155.0,-p.y));
+		worn=max(back_trail,distant_track);
+	}
 	greenery*=1.0-worn*(.94+.05*mottling);
 	float steep=clamp(1.0-n.y,0.0,1.0);
 	// Exposed rugged crests remain stone, with realistic grass-covered
 	// lower foothills instead of an abrupt soil/rock boundary at 25 m.
-	float cliff=smoothstep(.145,.40,steep)*smoothstep(1.2,5.2,world_p.y);
-	float altitude=smoothstep(19.0,112.0,world_p.y+(field-.50)*23.0);
-	float rock=max(altitude,cliff);
+	float outcrop=noise2(p*.071+vec2(world_p.y*.041,7.7));
+	float cliff=smoothstep(.095,.34,steep)*smoothstep(1.2,5.2,world_p.y);
+	float altitude=smoothstep(17.0,103.0,world_p.y+(field-.50)*24.0);
+	float rock=max(altitude,cliff)*(0.76+0.24*smoothstep(.22,.65,outcrop));
 	greenery*=1.0-smoothstep(.12,.43,steep)*.74;
 
 	vec3 result;
@@ -405,6 +425,7 @@ void fragment() {
 	var mat:=ShaderMaterial.new()
 	mat.resource_name="ContinuousValleyTerrain"
 	mat.shader=shader
+	mat.set_shader_parameter("private_estate",private_estate)
 	mat.set_shader_parameter("earth_tex",floor_material.albedo_texture)
 	mat.set_shader_parameter("grass_tex",grass_material.albedo_texture)
 	mat.set_shader_parameter("rock_tex",stone.albedo_texture)

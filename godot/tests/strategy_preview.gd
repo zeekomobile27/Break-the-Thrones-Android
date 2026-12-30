@@ -210,6 +210,7 @@ func _run() -> void:
 			found_material=node.material_override
 		assert(node.material_override==found_material)
 	assert(found_material!=null and found_material.resource_name=="ContinuousValleyTerrain")
+	assert(found_material.get_shader_parameter("private_estate")==false)
 	assert(found_material.get_shader_parameter("earth_tex")!=null)
 	assert(found_material.get_shader_parameter("grass_tex")!=null)
 	assert(found_material.get_shader_parameter("rock_tex")!=null)
