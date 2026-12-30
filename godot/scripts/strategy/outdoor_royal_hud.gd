@@ -45,6 +45,10 @@ var layout_ready:=false
 
 func setup()->void:
 	name="OutdoorRoyalHUD"
+	# Drawn resource cells and hitboxes use fixed physical left/right columns.
+	# Inherit neither device locale RTL mirroring nor a parent's RTL layout:
+	# an Arabic phone previously displaced Settings into Marble and hid Heroes.
+	layout_direction=Control.LAYOUT_DIRECTION_LTR
 	mouse_filter=Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	atlas=ILLUSTRATED.duplicate()

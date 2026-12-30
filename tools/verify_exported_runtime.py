@@ -3,7 +3,7 @@ No production Firebase config, account, or native Android API is used.
 The exact compiled scripts, imported scenes and textures are checked, rather
 than just checking names or re-testing the unexported editor checkout.
 """
-import pathlib, subprocess, sys, tempfile, zipfile
+import os, pathlib, subprocess, sys, tempfile, zipfile
 from prepare_strategy_export import selected_resources, references
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 apk=pathlib.Path(sys.argv[1])
@@ -48,6 +48,16 @@ with zipfile.ZipFile(apk) as z:
         print(plog)
         if production.returncode or "PASS actual live scene: market arc-hire" not in plog or "SCRIPT ERROR" in plog:
             raise SystemExit("Exported production UI runtime smoke failed")
+        # Reproduce the owner's tall Arabic Android locale regression on the
+        # compiled APK itself. Click the real button controls, not simulated
+        # calculated rectangles; the screenshot bug happened after RTL layout.
+        env={**os.environ,"LOTV_TEST_TALL_ROUNDTRIP":"1"}
+        tall=subprocess.run([godot,"--headless","--language","ar","--path",str(dest),"--script",
+            str(ROOT/"godot/tests/live_production_smoke.gd")],capture_output=True,text=True,timeout=120,env=env)
+        tlog=tall.stdout+tall.stderr
+        print(tlog)
+        if tall.returncode or "PASS 720x1600 Arabic-device actual visual control bounds" not in tlog or "PASS actual live scene: market arc-hire" not in tlog or "SCRIPT ERROR" in tlog:
+            raise SystemExit("Exported tall Arabic-device actual controls failed")
         print("PASS actual signed APK production UI with test-only authoritative receipts")
 print(f"PASS actual signed APK exported runtime and {len(expected)} resource paths")
 if len(sys.argv)>3:

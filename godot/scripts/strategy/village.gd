@@ -75,6 +75,7 @@ var title_label: Label
 var translated_buttons: Array[Dictionary] = []
 var language := "ar"
 var drag_start := Vector2.ZERO
+var previous_drag_point := Vector2.ZERO
 var drag_moved := false
 var fingers: Dictionary = {}
 var pinch := 0.0
@@ -99,7 +100,7 @@ const CAMERA_TERRAIN_CELL:=8.0
 var camera_terrain_heights:Dictionary={}
 
 func _ready() -> void:
-	Engine.max_fps = 45
+	Engine.max_fps = 60
 	root_geometry = Node3D.new()
 	add_child(root_geometry)
 	_setup_environment()
@@ -126,7 +127,7 @@ func _setup_environment() -> void:
 	# Front-right illumination: the sun faces the +Z facade as well as
 	# the +X corner. Shadow goes backwards/alongside, away from the
 	# fixed camera rather than diagonally toward the front.
-	s.rotation_degrees = Vector3(-38, 20, 0)
+	s.rotation_degrees = Vector3(-38, 30, 0)
 	s.light_color = Color(1.0, 0.98, 0.95)
 	s.light_energy = 0.79
 	s.shadow_enabled = true
@@ -835,7 +836,7 @@ func _ground_at(screen: Vector2,pose: Transform3D) -> Vector3:
 	var width:=maxf(rect.size.x,1.0)
 	var xy:=(screen-rect.get_center())*(2.0*tan(deg_to_rad(camera.fov)*0.5)/width)
 	var direction:Vector3=(pose.basis*Vector3(xy.x,-xy.y,-1)).normalized()
-	if direction.y>-.06:
+	if direction.y>-.26:
 		return Vector3.INF
 	var t:=(.65-pose.origin.y)/direction.y
 	if t<=0 or t>desired_distance*6.0+30.0:
@@ -862,12 +863,18 @@ func _anchor_shift(anchor: Vector3,screen: Vector2) -> bool:
 
 func _process(delta: float) -> void:
 	clock += delta
-	if camera:
+	if camera and camera.current:
 		_update_gesture()
 		_update_pan_glide(delta)
 		# Tighter tracking during contact, softer settle once released.
-		var responsiveness:=27.0 if not fingers.is_empty() or mouse_down or mouse_orbit else 14.0
-		_sync_camera(1.0-exp(-responsiveness*delta))
+		# Don't repeatedly solve terrain clearance and palace collision
+		# with an unchanged camera, particularly behind the estate.
+		var remaining:=focus.distance_to(desired_focus)+absf(distance-desired_distance)
+		if remaining>.001:
+			var responsiveness:=27.0 if not fingers.is_empty() or mouse_down or mouse_orbit else 14.0
+			_sync_camera(1.0-exp(-responsiveness*delta))
+		elif remaining>0.0:
+			_sync_camera(1.0)
 	for r in residents:
 		var person: ValleyAvatarVisual = r.node
 		if not person.is_visible_in_tree():
@@ -900,19 +907,19 @@ func _zoom(factor: float, anchor_screen: Vector2=Vector2.INF) -> void:
 	if anchor.is_finite():
 		_anchor_shift(anchor,anchor_screen)
 
-func _pan(relative: Vector2, screen: Vector2=Vector2.INF) -> void:
-	# Translate the focus, not just orbit around the original location.
-	# Ground projection is exact for normal views; near the horizon use a
-	# bounded camera-relative drag to avoid large jumps or lost controls.
-	if screen.is_finite():
-		var anchor:=_ground_at(screen-relative,_desired_pose())
-		if _anchor_shift(anchor,screen):
-			return
-	var horizontal:=Vector3(cos(yaw),0,-sin(yaw))
-	var forward:=Vector3(sin(yaw),0,cos(yaw))
-	var width:=maxf(get_viewport().get_visible_rect().size.x,1.0)
-	var units:=2.0*tan(deg_to_rad(camera.fov)*.5)*desired_distance/width
-	desired_focus+=(-horizontal*relative.x+forward*relative.y/maxf(.48,sin(pitch)))*units
+func _camera_pan_delta(relative:Vector2,zoom:float,view_width:float=0.0)->Vector3:
+	# Stable focal-plane Jacobian. The former fallback reversed vertical
+	# direction as a finger crossed the horizon, and exact horizon rays
+	# could send the camera hundreds of metres in a single drag. Use the
+	# same continuous camera-relative mapping indoors and outdoors.
+	var horizontal:=Vector3(cos(VILLAGE_YAW),0,-sin(VILLAGE_YAW))
+	var toward_camera:=Vector3(sin(VILLAGE_YAW),0,cos(VILLAGE_YAW))
+	var width:=view_width if view_width>0.0 else maxf(get_viewport().get_visible_rect().size.x,1.0)
+	var units:=2.0*tan(deg_to_rad(camera.fov)*.5)*zoom/width
+	return (-horizontal*relative.x-toward_camera*relative.y/sin(VILLAGE_PITCH))*units
+
+func _pan(relative: Vector2, _screen: Vector2=Vector2.INF) -> void:
+	desired_focus+=_camera_pan_delta(relative,desired_distance)
 	_clamp_focus()
 
 func _stop_camera_motion()->void:
@@ -1164,6 +1171,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if fingers.size()==1:
 				_begin_pan()
 				drag_start=event.position
+				previous_drag_point=event.position
 				drag_moved=false
 			else:
 				_stop_camera_motion()
@@ -1183,16 +1191,21 @@ func _unhandled_input(event: InputEvent) -> void:
 			else:
 				_stop_camera_motion()
 			fingers.erase(event.index)
-			if fingers.size()==1:pan_sample_usec=Time.get_ticks_usec()
+			if fingers.size()==1:
+				pan_sample_usec=Time.get_ticks_usec()
+				previous_drag_point=fingers.values()[0]
 			_reset_gesture()
 	elif event is InputEventScreenDrag:
 		if not fingers.has(event.index):
 			return
 		fingers[event.index]=event.position
-		if event.position.distance_to(drag_start)>10:
+		var movement:Vector2=event.position-previous_drag_point
+		if not drag_moved and event.position.distance_to(drag_start)>10:
 			drag_moved=true
+			movement=event.position-drag_start
 		if fingers.size()==1 and drag_moved:
-			_drag_pan(event.relative,event.position)
+			_drag_pan(movement,event.position)
+		previous_drag_point=event.position
 	elif event is InputEventMouseButton and fingers.is_empty() and event.device!=InputEvent.DEVICE_ID_EMULATION:
 		if event.button_index==MOUSE_BUTTON_WHEEL_UP:
 			_stop_camera_motion()
@@ -1209,6 +1222,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_begin_pan()
 				mouse_down=true
 				drag_start=event.position
+				previous_drag_point=event.position
 				drag_moved=false
 			else:
 				if mouse_down and not drag_moved:
@@ -1219,10 +1233,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				mouse_down=false
 	elif event is InputEventMouseMotion and event.device!=InputEvent.DEVICE_ID_EMULATION and fingers.is_empty():
 		if mouse_down:
-			if event.position.distance_to(drag_start)>10:
+			var movement:Vector2=event.position-previous_drag_point
+			if not drag_moved and event.position.distance_to(drag_start)>10:
 				drag_moved=true
+				movement=event.position-drag_start
 			if drag_moved:
-				_drag_pan(event.relative,event.position)
+				_drag_pan(movement,event.position)
+			previous_drag_point=event.position
 
 func _t(ar: String,en: String) -> String:
 	return ar if language=="ar" else en

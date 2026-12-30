@@ -706,33 +706,16 @@ def estate_keep(level):
     stair give the lower perspective true height and depth."""
     a=Palace(235209+level)
     w=8.30+.20*level;d=5.75+.17*level
-    podium=2.43+.125*level
+    # Every tier has the same local datum. The stepped hillside, grand
+    # staircase, pavilion and plazas belong to the independent estate court
+    # kit. A future castle skin replaces this building only.
+    podium=.26
     h=4.75+.21*level
     z=-.88;front=z+d*.5
-    # Three broad rough masonry retaining terraces raise the actual fortress
-    # above its court. Visible stepped ledges and battered structural sides.
-    for idx,(fraction,over) in enumerate([(.33,1.5),(.65,1.02),(1.0,.55)]):
-        hh=podium*fraction
-        a.box(MORTAR,(0,hh*.5,z),(w+over,hh,d+over),AGED)
-        a.box(STONE,(0,hh-.08,z),(w+over+.14,.16,d+over+.14),ASHLAR)
-        frontage_z=front+over*.5
-        for sx in (-1,1):
-            # Retaining buttresses each run into real terrain.
-            a.box(STONE,(sx*(w*.50+.26),hh*.48,frontage_z-.15),(.60,hh*.96,.85),AGED)
-    # A long high sandstone staircase physically reaches the elevated
-    # gateway, with broad worn treads and continuous stepped balustrades.
-    n=22+level
-    run=6.10
-    for j in range(n):
-        hh=podium*(j+1)/n
-        zz=front+run-.24-j*(run-.48)/n
-        a.box(ROOF,(0,hh*.5,zz),(3.70,hh,.32),(.86,.80,.70,1))
-        for side in (-1,1):
-            a.box(MORTAR,(side*2.02,hh*.55,zz),(.39,hh+.24,.37),AGED)
-            a.box(STONE,(side*2.02,hh+.13,zz),(.50,.17,.40),ASHLAR)
-        # Separate irregular step nosings break the uniform grid at close range.
-        for k in range(4):
-            a.box(STONE,(-1.37+k*.91,hh+.025,zz+.13),(.89,.05,.105),(.89,.83,.74,1))
+    a.box(STONE,(0,.13,z),(w+.38,.26,d+.38),ASHLAR)
+    for j in range(2):
+        step=.13*(j+1)
+        a.box(ROOF,(0,step*.5,front+.62-j*.28),(3.60,step,.31),AGED)
     # Deep pointed gate and two heavy recessed structural towers.
     fortress_wall(a,0,z-d*.5,w,h,podium,sign=-1,th=.53)
     for side in (-1,1):fortress_wall(a,side*w*.5,z,d,h,podium,axis=1,sign=side,th=.53)
@@ -771,21 +754,18 @@ def estate_keep(level):
         xx=-uw*.34+j*uw*.68/6
         a.box(STONE,(xx,uy+.17,uz+ud*.5+.22),(.27,.31,.53),ASHLAR)
     stone_parapet(a,0,uz,uw,ud,uy+uh)
-    # Adjacent pavilion deck visibly above the lower courtyard, reached by
-    # a real thick arched bridge supported from the terrain below.
-    bx=w*.5+.45;ex=bx+3.07;bz=front+1.08
-    deck=podium+2.08
-    arched_bridge(a,bx,ex,bz,deck)
-    bridge_pavilion(a,ex+.77,bz,deck,1.90,2.13)
-    # Side stair descending from the pavilion's own raised terrace.
-    side_x=ex+.77
-    stair_n=22
-    for i in range(stair_n):
-        hh=deck*(i+1)/stair_n
-        zz=bz+5.28-i*.19
-        a.box(ROOF,(side_x,hh*.5,zz),(1.50,hh,.23),AGED)
-        for side in (-1,1):
-            a.box(STONE,(side_x+side*.79,hh*.58,zz),(.19,hh+.13,.24),AGED)
+    # Stone carved upper window frames over the entrance, genuine deep
+    # jambs and timber lattice. These details belong to the replaceable keep
+    # while the hillside and ancillary buildings do not.
+    for sx in (-1,1):
+        for k in range(2):
+            xx=sx*(1.25+k*.83)
+            a.archway(xx,front+.13,podium+h-1.59,.48,.77,.30,.17,closed=True)
+        # Tall, narrow gilt-free decorative recessed panels by gallery.
+        for xx in (sx*uw*.44,):
+            a.archway(xx,uz+ud*.5+.17,uy+.51,.37,1.15,.30,.15,closed=True)
+    for xx in [-w*.32,0,w*.32]:
+        a.ornament(xx,podium+h+.38,front+.20,.16)
     if level>=2:
         rw=uw*.61;rd=ud*.67;ry=uy+uh+.19;rh=1.42+.13*level;rz=uz-.42
         a.box(MORTAR,(0,ry+rh*.5,rz),(rw,rh,rd),AGED)
@@ -815,7 +795,18 @@ def estate_workshop(a,x,z,kind):
         colx=x+side*(w*.50-.17)
         a.box(STONE,(colx,1.34,z+d*.5),(.38,2.26,.43),ASHLAR)
     pointed_portal(a,x,z+d*.5+.08,.20,w-.95,1.48,.59,.37,False)
+    # Deep projecting lintel, carved frieze and small roof shade over the
+    # open artisan shop, all visible true stone and timber relief.
     a.box(STONE,(x,2.62,z),(w+.28,.24,d+.26),ASHLAR)
+    a.box(MORTAR,(x,2.47,z+d*.5+.12),(w+.22,.15,.26),AGED)
+    for j in range(9):
+        xx=x-w*.42+j*w*.84/8
+        a.box(STONE,(xx,2.55,z+d*.5+.24),(.21,.18,.12),ASHLAR)
+    for side in (-1,1):
+        a.beam((x+side*(w*.5-.09),2.19,z+d*.5),(x+side*(w*.5-.09),2.67,z+d*.5+.52),.07)
+    for j in range(8):
+        xx=x-w*.46+j*w*.92/7
+        a.beam((xx,2.68,z+d*.5-.10),(xx,2.68,z+d*.5+.64),.055)
     for side in (-1,1):a.box(MORTAR,(x+side*w*.5,2.83,z),(.20,.26,d+.15),AGED)
     a.box(WOOD,(x,1.01,z+.58),(2.3,.15,.75),DARK_CEDAR)
     for side in (-1,1):
@@ -834,69 +825,222 @@ def estate_workshop(a,x,z,kind):
         for i in range(3):
             a.box(material,(x-.73+i*.73,1.17,z+.54),(.48,.17,.53),ASHLAR)
 
+# Heights used by the runtime interactive court and camera targets. Keep
+# this geometry/rule map synchronized with private_court.gd's constants.
+COURT_LEVEL=2.0
+KEEP_LEVEL=5.45
+MINE_LEVEL=2.85
+WORK_LEVEL=.85
+
+def elevate(a,y,fn,*args,**kwargs):
+    """Transform only newly generated triangles, retaining correct normals,
+    local UVs and actual geometry. The existing materials remain shared."""
+    starts={k:len(m.v) for k,m in a.s.items()}
+    fn(a,*args,**kwargs)
+    for k,m in a.s.items():
+        start=starts.get(k,0)
+        for i in range(start,len(m.v)):
+            v=m.v[i];m.v[i]=(v[0],v[1]+y,*v[2:])
+
+def terrace_deck(a,cx,cz,w,d,top,base=0.0,parapet=False):
+    """Actual inhabited hillside masonry retaining terrace. The riser is a
+    dressed structural wall with projecting quoins, corbel ledges and worn
+    coping. A continuous deck supplies the exact walking-height datum."""
+    h=top-base
+    a.box(MORTAR,(cx,base+h*.5-.045,cz),(w-.34,h+.09,d-.34),(.75,.72,.66,1))
+    for side in (-1,1):
+        z=cz+side*d*.50
+        x=cx+side*w*.50
+        fortress_wall(a,cx,z-.13*side,w,h,base,axis=0,sign=side,th=.24)
+        fortress_wall(a,x-.13*side,cz,d,h,base,axis=1,sign=side,th=.24)
+        # Slight projecting toe at foot of rough ashlar, a dressed cap
+        # supported by shallow stone corbels at regular masonry bays.
+        a.box(STONE,(cx,base+.13,z),(w+.09,.24,.36),AGED)
+        a.box(STONE,(x,base+.13,cz),(.36,.24,d+.09),AGED)
+        a.box(STONE,(cx,top-.035,z),(w+.16,.16,.46),ASHLAR)
+        a.box(STONE,(x,top-.035,cz),(.46,.16,d+.16),ASHLAR)
+        for i in range(1,max(2,round(w/2.25))):
+            xx=cx-w/2+i*w/max(2,round(w/2.25))
+            a.box(STONE,(xx,top-.29,z),(.31,.34,.32),AGED)
+        for i in range(1,max(2,round(d/2.25))):
+            zz=cz-d/2+i*d/max(2,round(d/2.25))
+            a.box(STONE,(x,top-.29,zz),(.32,.34,.31),AGED)
+        for xx in (cx-w*.5,cx+w*.5):
+            for j in range(max(2,round(h/.42))):
+                rh=h/max(2,round(h/.42))
+                a.box(STONE,(xx,base+(j+.5)*rh,z),(.38,rh-.02,.38),ASHLAR)
+    a.box(ROOF,(cx,top-.065,cz),(w-.32,.13,d-.32),(.87,.82,.74,1))
+
+def estate_stair(a,cx,cz,axis,sign,width,run,low,high,rails=True):
+    """Broad communicating staircase with one continuous datum per step.
+    cx,cz is the first/low edge; direction sign points up the hill."""
+    count=max(4,round((high-low)/.19))
+    depth=run/count
+    for j in range(count):
+        h=(high-low)*(j+1)/count
+        advance=(j+.5)*depth
+        x,z=(cx+sign*advance,cz) if axis else (cx,cz+sign*advance)
+        # Structural rammed/masonry stair core; each exposed stone nosing
+        # set independently, instead of an empty floating ramp.
+        size=(depth+.025,h,width) if axis else (width,h,depth+.025)
+        a.box(MORTAR,(x,low+h*.50,z),size,AGED)
+        nosing=(depth+.037,.095,width+.02) if axis else (width+.02,.095,depth+.037)
+        a.box(ROOF,(x,low+h-.025,z),nosing,(.89,.84,.76,1))
+        for i in range(1,5):
+            offset=-width*.5+i*width/5
+            xx,zz=(x,z+offset) if axis else (x+offset,z)
+            p=(.072,.015,.021) if axis else (.021,.015,.072)
+            a.box(MORTAR,(xx,low+h+.023,zz),p,(.62,.59,.54,1))
+        if rails:
+            for side in (-1,1):
+                offset=side*(width*.5+.15)
+                xx,zz=(x,z+offset) if axis else (x+offset,z)
+                rail_size=(depth+.04,h+.22,.40) if axis else (.40,h+.22,depth+.04)
+                a.box(STONE,(xx,low+(h+.22)*.50,zz),rail_size,AGED)
+                a.box(MORTAR,(xx,low+h+.28,zz),(depth+.065,.13,.49) if axis else (.49,.13,depth+.065),ASHLAR)
+    if rails:
+        for side in (-1,1):
+            offset=side*(width*.5+.15)
+            xx,zz=(cx,cz+offset) if axis else (cx+offset,cz)
+            a.box(STONE,(xx,low+.52,zz),(.60,1.04,.60),ASHLAR)
+            a.box(MORTAR,(xx,low+1.06,zz),(.69,.16,.69),AGED)
+
+def balustrade(a,x,z,length,y,axis=0):
+    # A low sculptured stone railing connects terrace garden and views; unlike
+    # an opaque outer wall it allows the upper court to read from the camera.
+    a.box(STONE,(x,y+.12,z),(length,.24,.38) if not axis else (.38,.24,length),AGED)
+    a.box(STONE,(x,y+.71,z),(length,.17,.40) if not axis else (.40,.17,length),ASHLAR)
+    n=max(2,round(length/.78))
+    for i in range(n+1):
+        u=-length/2+i*length/n
+        xx,zz=(x,z+u) if axis else (x+u,z)
+        a.box(MORTAR,(xx,y+.44,zz),(.23,.54,.23),AGED)
+        a.box(STONE,(xx,y+.26,zz),(.31,.14,.31),ASHLAR)
+        a.box(STONE,(xx,y+.63,zz),(.28,.11,.28),ASHLAR)
+    for i in (-1,1):
+        u=i*length*.50
+        xx,zz=(x,z+u) if axis else (x+u,z)
+        a.box(STONE,(xx,y+.49,zz),(.44,.98,.44),ASHLAR)
+        a.box(MORTAR,(xx,y+1.0,zz),(.54,.12,.54),AGED)
+
+def estate_loggia(a,cx,cz,y,w=5.5,d=2.3):
+    """Open fixed cedar-shaded pavilion, free-standing mural gallery where
+    the two upper terraces meet. Masonry arches have real open voids."""
+    a.box(ROOF,(cx,y+.11,cz),(w+.30,.22,d+.28),ASHLAR)
+    n=3
+    bay=w/n
+    for j in range(n+1):
+        x=cx-w/2+j*bay
+        for side in (-1,1):
+            z=cz+side*d/2
+            a.column(x,z,y+.22,2.12,.20)
+            a.box(STONE,(x,y+2.40,z),(.52,.24,.54),ASHLAR)
+    for j in range(n):
+        x=cx-w/2+(j+.5)*bay
+        for side in (-1,1):
+            z=cz+side*d/2
+            pointed_portal(a,x,z,y+.22,bay-.43,1.44,.51,.31,False)
+    fortress_wall(a,cx,cz-d*.5,w,1.5,y+.23,sign=-1,th=.36)
+    a.box(WOOD,(cx,y+2.60,cz),(w+.50,.22,d+.52),DARK_CEDAR)
+    for j in range(9):
+        a.beam((cx-w*.53+j*w*1.06/8,y+2.71,cz-d*.68),(cx-w*.53+j*w*1.06/8,y+2.71,cz+d*.68),.075)
+    a.box(ROOF,(cx,y+2.83,cz),(w+.76,.18,d+.68),AGED)
+    balustrade(a,cx,cz+d*.46,w,y+2.92,0)
+    for sx in (-1,1):blue_banner(a,cx+sx*w*.45,cz+d*.50+.12,y+.55,.49,1.22)
+
 def estate_court():
-    a=Palace(235615)
-    # Open broad courtyard framed by raised left fortress and lower side
-    # parapets. This geometry is designed for the lower perspective view.
-    hx,hz=13.8,15.8
-    a.box(GROUND,(0,.012,0),(27.1,.08,31.1),(.76,.70,.60,1))
-    for side in (-1,1):
-        wall(a,side*hx,0,2*hz,2.25,axis=1)
-        wall(a,side*8.3,hz,9.7,.95)
-        cylindrical_bastion(a,side*hx,hz,.68,2.03)
-        cylindrical_bastion(a,side*hx,-hz,.94,3.52)
-    wall(a,0,-hz,2*hx,2.70)
-    estate_gateway(a,hz)
-    # A large varied hand-set cobbled courtyard. Lower camera reads raised
-    # irregular stone edges and the diagonal rows under the olive tree.
-    rough_paving(a,0,4.40,12.6,22.1)
-    rough_paving(a,-8.3,5.2,5.8,17.7)
-    rough_paving(a,8.3,5.2,5.5,17.3)
-    rough_paving(a,0,-5.1,21.8,5.2)
-    rough_paving(a,0,19.4,5.5,6.8)
-    # Prominent mature olive and round stone seating center.
-    olive_planter(a,0.0,3.25,1.75)
-    round_plaza(a,0.0,3.25,2.40)
-    # Fountain remains in a smaller adjacent side court, not the central
-    # visual composition. Its true animated surface is built at runtime.
-    round_plaza(a,8.2,4.6,2.45)
-    # Terrace underpinning only; actual keep and bridge are conditional on
-    # authoritative home tier. No fake construction at tier zero.
-    a.box(STONE,(-3.6,.15,-11.8),(11.9,.30,9.20),AGED)
-    a.box(STONE,(4.80,.15,-7.5),(4.50,.30,4.0),AGED)
-    # Foreground walls buttress a stone parapet overlooking the plaza.
-    for side in (-1,1):
-        a.box(STONE,(side*8.0,.36,13.75),(6.4,.72,.42),AGED)
-        a.box(MORTAR,(side*8.0,.77,13.75),(6.52,.15,.54),ASHLAR)
-        for x in [side*5.2,side*8.0,side*10.9]:
-            a.box(STONE,(x,.53,13.75),(.48,1.06,.58),ASHLAR)
-    # Well-side and tree-side planters, reserved clear of pathing.
-    for x,z,w,d,hh in [(-10.6,-10.4,2.8,2.8,.31),(-10.6,-5.9,2.8,2.9,.30),(-8.2,-5.9,1.6,2.1,.28),(11.9,5.6,1.8,3.0,.34),(10.8,11.8,2.3,1.5,.32),(-11.8,11.2,1.80,2.7,.30)]:
-        raised_planter(a,x,z,w,d,hh)
-    mine(a,9.5,-10.2)
-    # Expanded farm/working village districts beyond the central crop.
+    a=Palace(239615)
+    # The landscape is a set of genuinely connected, ascending, independently
+    # dressed historical terraces rather than a flat enclosure. The highest
+    # stone base and stair remain unchanged at every castle receipt.
+    terrace_deck(a,0,-.45,27.6,32.6,COURT_LEVEL)
+    terrace_deck(a,-3.7,-11.95,19.4,10.9,KEEP_LEVEL,COURT_LEVEL)
+    terrace_deck(a,9.75,-11.4,7.55,9.8,MINE_LEVEL,COURT_LEVEL)
+    terrace_deck(a,-19.35,7.55,10.6,16.25,WORK_LEVEL)
+    terrace_deck(a,18.8,4.45,9.35,25.8,WORK_LEVEL)
+    # Grand entry and the long axial stair to the upper keep. Both are
+    # structural geometry attached to the court, not any tier-specific keep.
+    estate_stair(a,0,20.7,0,-1,4.65,4.85,0,COURT_LEVEL)
+    estate_stair(a,-3.6,-1.0,0,-1,4.6,5.50,COURT_LEVEL,KEEP_LEVEL)
+    estate_stair(a,-16.7,14.0,1,1,2.6,2.90,WORK_LEVEL,COURT_LEVEL)
+    estate_stair(a,16.7,7.35,1,-1,2.6,2.90,WORK_LEVEL,COURT_LEVEL)
+    estate_stair(a,-18.4,18.1,0,-1,3.4,2.45,0,WORK_LEVEL)
+    estate_stair(a,18.75,20.1,0,-1,3.3,2.75,0,WORK_LEVEL)
+    estate_stair(a,9.65,-4.05,0,-1,2.0,2.4,COURT_LEVEL,MINE_LEVEL)
+    # Gate/corner bastions and retaining balustrades: divide the upper and
+    # working levels without screening the whole estate behind tall walls.
+    elevate(a,COURT_LEVEL,estate_gateway,15.8)
+    for sx in (-1,1):
+        elevate(a,COURT_LEVEL,cylindrical_bastion,sx*13.65,15.55,.82,2.18)
+        balustrade(a,sx*8.45,15.73,9.25,COURT_LEVEL)
+        for z,length in ([(-1.6,14.7),(10.0,4.0)] if sx<0 else [(-1.6,14.7),(12.0,6.2)]):
+            balustrade(a,sx*13.68,z,length,COURT_LEVEL,1)
+        for z in (-5.8,5.7):
+            a.box(STONE,(sx*13.62,COURT_LEVEL+.27,z),(.60,.54,.60),AGED)
+    for xx,length in [(-9.75,6.30),(2.2,6.5)]:
+        balustrade(a,xx,-6.55,length,KEEP_LEVEL)
+    balustrade(a,-13.34,-11.9,10.45,KEEP_LEVEL,1)
+    balustrade(a,5.93,-12.15,10.4,KEEP_LEVEL,1)
+    elevate(a,KEEP_LEVEL,cylindrical_bastion,-12.75,-16.6,.68,2.2)
+    elevate(a,KEEP_LEVEL,cylindrical_bastion,5.35,-16.65,.66,2.0)
+    # Castle approach floor, stone plaza and varied organic cobble, true
+    # olive tree seat centered in the lower court. Paths are elevated with
+    # their architecture rather than floating through a retaining wall.
+    # Only visible approaches get individual chipped paving; under the
+    # replaceable keep we reuse the PBR terrace deck instead of drawing
+    # thousands of permanently hidden stones.
+    elevate(a,KEEP_LEVEL,rough_paving,-3.7,-7.8,18.6,2.10)
+    elevate(a,KEEP_LEVEL,rough_paving,-11.65,-12.8,2.6,7.95)
+    elevate(a,KEEP_LEVEL,rough_paving,4.50,-12.15,2.30,7.95)
+    elevate(a,COURT_LEVEL,rough_paving,0,7.18,12.7,16.3)
+    elevate(a,COURT_LEVEL,rough_paving,-8.7,6.3,5.9,17.2)
+    elevate(a,COURT_LEVEL,rough_paving,8.65,6.05,5.7,17.2)
+    elevate(a,COURT_LEVEL,rough_paving,0,-4.75,24.7,2.95)
+    rough_paving(a,0,23.65,5.5,5.7)
+    elevate(a,COURT_LEVEL,olive_planter,0,3.25,1.75)
+    elevate(a,COURT_LEVEL,round_plaza,0,3.25,2.4)
+    elevate(a,COURT_LEVEL,round_plaza,8.2,4.6,2.45)
+    # Independent carved gallery at the rear-right of the upper keep.
+    # It sits across a retaining-wall lookout, not within an upgrade mesh.
+    estate_loggia(a,9.75,-15.0,MINE_LEVEL,w=4.6,d=2.0)
+    # Resting bays and historic shady loggia along the western orchard.
+    for x,z,w,d,hh in [(-10.8,-1.7,3.3,3.4,.38),(-10.8,-5.3,3.3,2.2,.34),(-7.8,-4.5,1.9,2.7,.32),(11.9,5.6,1.8,3,.34),(10.8,11.8,2.3,1.5,.32),(-11.8,11.2,1.8,2.7,.30),(-10.4,14,3.4,1.1,.25),(9.6,14,3.1,1.1,.25)]:
+        elevate(a,COURT_LEVEL,raised_planter,x,z,w,d,hh)
+    # Different levels support distinct economic work; the farm uses fixed
+    # three soil basins/stone irrigation, production remains on its receipt.
+    elevate(a,MINE_LEVEL,mine,9.5,-10.2)
     for z in (3.2,7.2,11.2):
         x0=-18.05
-        a.box(GROUND,(x0,.10,z),(6.0,.16,2.92),(.59,.47,.31,1))
+        a.box(GROUND,(x0,WORK_LEVEL+.10,z),(6.0,.16,2.92),(.59,.47,.31,1))
         for side in (-1,1):
             for j in range(5):
                 zz=z-1.46+(j+.5)*2.92/5
-                a.box(STONE,(x0+side*2.95,.18,zz),(.19,.31,2.92/5-.025),AGED)
+                a.box(STONE,(x0+side*2.95,WORK_LEVEL+.18,zz),(.19,.31,2.92/5-.025),AGED)
             for j in range(10):
                 xx=x0-3.02+(j+.5)*6.04/10
-                a.box(STONE,(xx,.18,z+side*1.43),(6.04/10-.024,.31,.18),ASHLAR)
-        for x in (-20.10,-18.05,-16.0):a.box(GROUND,(x,.20,z),(.65,.17,2.63),(.57,.45,.3,1))
-    rough_paving(a,-18.1,7.2,8.5,14.4)
-    # Ground-level paths are outside the wall. Workshop models are honest
-    # architecture only, with resources awaiting server-authoritative logic.
-    estate_workshop(a,18.75,-6.2,"marble")
-    estate_workshop(a,18.75,3.1,"stone")
-    estate_workshop(a,18.75,12.85,"wood")
-    for z in [-6.2,3.1,12.85]:rough_paving(a,16.0,z,2.0,4.0)
-    exterior_track(a,[(0,21.9),(5,21.8),(12.0,20.9),(15.7,17.9),(16.2,13.0),(16.6,4.0),(16.6,-6.8),(17.7,-15)],2.3,True)
-    exterior_track(a,[(0,21.9),(-6,21.1),(-12.5,19.3),(-15.2,14.6),(-15.1,7.2),(-15.2,-3.0),(-16,-12.0)],2.3,True)
-    exterior_track(a,[(0,22.2),(.5,28),(.2,34),(-.7,40),(1.4,47),(3.1,54)],3.9)
-    for x,z,w,d,h in [(-20.7,-11.0,5.9,7.0,.35),(-20.7,20.2,6.3,5.9,.34),(21.2,-21.0,6.6,6.6,.37),(21.4,22.5,6.3,5.8,.30),(-11.3,38.6,7.0,6.2,.32),(12.2,38.0,7.3,6.7,.37)]:
+                a.box(STONE,(xx,WORK_LEVEL+.18,z+side*1.43),(6.04/10-.024,.31,.18),ASHLAR)
+        for x in (-20.10,-18.05,-16.0):a.box(GROUND,(x,WORK_LEVEL+.20,z),(.65,.17,2.63),(.57,.45,.3,1))
+    elevate(a,WORK_LEVEL,rough_paving,-23.90,7.3,1.15,15.1)
+    elevate(a,WORK_LEVEL,rough_paving,-14.95,7.3,1.50,15.1)
+    # Real artisan buildings at successive terraces; roof pergolas, stock
+    # bays, short paths and shade trees prevent the old empty yard.
+    for z,kind in [(-6.2,"marble"),(3.1,"stone"),(12.85,"wood")]:
+        elevate(a,WORK_LEVEL,estate_workshop,18.75,z,kind)
+        elevate(a,WORK_LEVEL,rough_paving,16.05,z,1.85,4.0)
+        # Sunshade posts and rafters on the work-yard side (clear of door).
+        for xx in (20.95,22.0):
+            for zz in (z-.95,z+.91):
+                a.beam((xx,WORK_LEVEL+.06,zz),(xx,WORK_LEVEL+2.20,zz),.082)
+        for j in range(7):
+            xx=20.84+j*.21
+            a.beam((xx,WORK_LEVEL+2.23,z-1.04),(xx,WORK_LEVEL+2.23,z+1.05),.056)
+        a.box(WOOD,(21.45,WORK_LEVEL+.48,z),(1.10,.10,1.55),DARK_CEDAR)
+        for zz in (z-.61,z+.61):a.box(WOOD,(21.45,WORK_LEVEL+.23,zz),(1.05,.46,.13),DARK_CEDAR)
+    elevate(a,WORK_LEVEL,rough_paving,16.0,4.7,1.7,24.2)
+    for points in [[(0,21.9),(5,21.8),(12.0,20.9),(15.7,20.2),(18.8,20.2)],[(0,21.9),(-6,21.1),(-12.5,19.3),(-15.2,18.1),(-18.4,18.1)],[(0,22.2),(.5,28),(.2,34),(-.7,40),(1.4,47),(3.1,54)]]:
+        exterior_track(a,points,2.6 if len(points)<6 else 3.9)
+    # Rich modest lower countryside remains fixed at the valley ground.
+    for x,z,w,d,h in [(-20.7,-11.0,5.9,7.0,.35),(-20.7,20.7,6.3,5.0,.34),(21.2,-21.0,6.6,6.6,.37),(23.0,22.5,5.8,5.8,.30),(-11.3,38.6,7.0,6.2,.32),(12.2,38.0,7.3,6.7,.37)]:
         orchard_terrace(a,x,z,w,d,h)
     for x,z in [(-27,-24),(24,-29),(-29,24),(30,24)]:
         for k in range(8):

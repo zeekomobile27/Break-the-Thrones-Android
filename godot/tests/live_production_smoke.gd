@@ -23,7 +23,17 @@ func _click_arc(arc:Control,id:String)->void:
 	assert(i>=0,"Missing action "+id)
 	var tap:=InputEventScreenTouch.new()
 	tap.index=0
-	tap.position=arc.layout_boxes[i].get_center()
+	# Use the actual Control coordinates, not the predicted layout.
+	# Locale-dependent RTL mirroring previously moved these nodes offscreen.
+	var card:Control=arc._cards[i]
+	var actual:=card.get_global_rect()
+	var viewport_rect:=root.get_visible_rect()
+	assert(card.is_visible_in_tree() and viewport_rect.encloses(actual), "Actual context action card clipped")
+	assert(actual.position.distance_to(arc.layout_boxes[i].position)<2.0, "Predicted layout and actual action rect disagree")
+	for visual in card.get_children():
+		if visual is Control:
+			assert(viewport_rect.grow(1.0).encloses(visual.get_global_rect()),"Action icon or label clipped")
+	tap.position=actual.get_center()
 	tap.pressed=true
 	root.push_input(tap,true)
 	tap.pressed=false
@@ -39,7 +49,12 @@ func _accept(scene:Node,server:TestSession,data:Dictionary)->void:
 	scene._strategy_ready(data.duplicate(true))
 	assert(scene.pending_action.is_empty() and not scene.request_busy)
 func _run()->void:
-	root.size=Vector2i(720,1280)
+	var tall:=OS.get_environment("LOTV_TEST_TALL_ROUNDTRIP")=="1"
+	root.size=Vector2i(720,1600) if tall else Vector2i(720,1280)
+	await process_frame
+	if tall:
+		assert(TranslationServer.get_locale().begins_with("ar"),"Expected Arabic device locale")
+		assert(root.get_visible_rect().size.y/root.get_visible_rect().size.x>2.0,"Expected actual tall phone viewport")
 	var scene=load("res://scenes/strategy/live_village.tscn").instantiate()
 	var server:=TestSession.new()
 	scene.add_child(server)
@@ -110,5 +125,6 @@ func _run()->void:
 	_accept(scene,server,data)
 	assert(scene.snapshot.resources.wheat==6)
 	co.close()
+	if tall:print("PASS 720x1600 Arabic-device actual visual control bounds")
 	print("PASS actual live scene: market arc-hire, private site arc, assign/start/collect, verified receipts and no local or network fixture writes")
 	quit(0)

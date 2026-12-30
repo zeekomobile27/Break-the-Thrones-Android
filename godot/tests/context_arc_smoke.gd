@@ -36,6 +36,14 @@ func _assert_layout(available:Rect2,obstacles:Array,count:int)->void:
 		assert(closest.distance_to(arc.spotlight_center)>arc.spotlight_radius*.35)
 		var control:Control=arc._cards[i]
 		var label:Label=control.get_child(1)
+		var expected:Rect2=Rect2(arc.get_global_transform()*b.position,b.size)
+		var actual:Rect2=control.get_global_rect()
+		assert(actual.position.distance_to(expected.position)<.1,"actual action rect shifted from layout: "+str(actual)+" vs "+str(expected))
+		assert(actual.size.distance_to(expected.size)<.1,"actual action min-size differs from layout")
+		assert(actual.grow(.1).encloses(control.get_child(0).get_global_rect()),"action icon exceeds its click area")
+		assert(actual.grow(.1).encloses(label.get_global_rect()),"action label exceeds its click area")
+		assert(label.get_minimum_size().y<=label.size.y+.1,"label text height exceeds actual bounds")
+		assert(label.get_minimum_size().x<=label.size.x+.1,"label text width exceeds actual bounds")
 		assert(label.size.x<=b.size.x+.1)
 		assert(label.get_visible_line_count()>=1)
 		assert(label.get_line_count()<=2,"translation wraps into more than 2 lines: "+label.text)
@@ -57,6 +65,9 @@ func _mouse(p:Vector2,down:bool)->void:
 	root.push_input(e)
 
 func _run()->void:
+	# Simulate the Android device locale reported by the user's screenshots.
+	# Previous tests merely passed Arabic strings on an English/LTR device.
+	TranslationServer.set_locale("ar_SA")
 	var layer:=CanvasLayer.new()
 	root.add_child(layer)
 	arc=ARC.new()
@@ -80,6 +91,7 @@ func _run()->void:
 				var focal:=Rect2(pos-Vector2(44,50)*u,Vector2(88,100)*u)
 				for lang in ["en","ar"]:
 					arc.open(focal,room,_actions(count),lang,obs)
+					await process_frame
 					_assert_layout(room,obs,count)
 					if pos==c and count==3:
 						assert(absf(wrapf(arc.arc_direction+PI*.5,-PI,PI))<.1,"default arc must be upward")
@@ -92,6 +104,7 @@ func _run()->void:
 	arc.size=Vector2(720,1280)
 	var available:=Rect2(0,126,720,1052)
 	arc.open(Rect2(90,250,510,730),available,_actions(5),"ar",[])
+	await process_frame
 	_assert_layout(available,[],5)
 	arc.close()
 	# Real GUI input path: selected sequence is triggered only by release
@@ -129,5 +142,33 @@ func _run()->void:
 	_mouse(tap,false)
 	assert(arc.is_open() and selected=="","disabled contextual action must not trigger")
 	arc.close()
+	# Test the actual tall Android viewport, with canvas_items+expand scaling.
+	# Push raw embedder-space events (not synthetic calls to _act or guessed
+	# boxes), after idle layout and using each visible card's real position.
+	root.content_scale_mode=Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	root.content_scale_aspect=Window.CONTENT_SCALE_ASPECT_EXPAND
+	root.content_scale_size=Vector2i(720,1280)
+	for physical in [Vector2i(720,1600),Vector2i(540,1200),Vector2i(1080,2400)]:
+		root.size=physical
+		await process_frame
+		await process_frame
+		var rect:Rect2=root.get_visible_rect()
+		assert(rect.size.y>1280 and arc.size.distance_to(rect.size)<.1,"phone canvas did not expand")
+		var play:=Rect2(0,153,rect.size.x,rect.size.y-255)
+		for system_locale in ["ar_SA","en_US"]:
+			TranslationServer.set_locale(system_locale)
+			await process_frame
+			for lang in ["ar","en"]:
+				for point in [Vector2(180,640),Vector2(rect.end.x-16,play.end.y-25),Vector2(8,play.position.y+20)]:
+					selected=""
+					arc.open(Rect2(point-Vector2(40,40),Vector2(80,80)),play,_actions(1 if point.x<10 else 3),lang,[])
+					await process_frame
+					_assert_layout(play,[],1 if point.x<10 else 3)
+					var card:Control=arc._cards[0]
+					var physical_tap:Vector2=root.get_final_transform()*card.get_global_rect().get_center()
+					_touch(0,physical_tap,true)
+					_touch(0,physical_tap,false)
+					assert(selected=="details" and not arc.is_open(),"scaled actual Android touch missed card: "+str(physical_tap))
+					n+=1
 	print("PASS ",n+1," portrait/context layouts including extreme corner, bilingual labels, actual touch/click/dismiss/disabled, default upward arc; elapsed ", (Time.get_ticks_msec()-start), "ms")
 	quit()

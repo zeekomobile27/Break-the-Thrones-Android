@@ -3,17 +3,24 @@ extends Node3D
 ## receipt. Its geometry and ambient inhabitants never create resources or
 ## override server ownership. Private detailed keeps are distinct from approved map models.
 const WATER=preload("res://scripts/strategy/royal_water.gd")
+# Match immutable structural elevations in tools/private_castle_art.py.
+# Only ReceiptCastleKeep and ReceiptFarmCrops receive tier updates; the
+# courtyard GLB, upper foundation and all workplaces stay fixed.
+const COURT_LEVEL:=2.0
+const KEEP_LEVEL:=5.45
+const MINE_LEVEL:=2.85
+const WORK_LEVEL:=.85
 var court_residents:Array[Dictionary]=[]
 var seated_residents:Array[Dictionary]=[]
 ## Only authenticated production assignments create these residents.
 ## No local worker, inventory or production economy is simulated.
 var production_workers:Dictionary={}
 const PRODUCTION_WORKPLACES={
-	"farm":{"at":Vector3(-18.70,.20,7.2),"heading":PI*.5,"appearance":1},
-	"marble":{"at":Vector3(18.75,.20,-5.00),"heading":PI,"appearance":0},
-	"mine":{"at":Vector3(11.10,.12,-7.65),"heading":PI,"appearance":2},
-	"wood":{"at":Vector3(18.75,.20,14.05),"heading":PI,"appearance":1},
-	"stone":{"at":Vector3(18.75,.20,4.30),"heading":PI,"appearance":2},
+	"farm":{"at":Vector3(-18.70,WORK_LEVEL+.20,7.2),"heading":PI*.5,"appearance":1},
+	"marble":{"at":Vector3(18.75,WORK_LEVEL+.20,-5.00),"heading":PI,"appearance":0},
+	"mine":{"at":Vector3(11.10,MINE_LEVEL+.12,-7.65),"heading":PI,"appearance":2},
+	"wood":{"at":Vector3(18.75,WORK_LEVEL+.20,14.05),"heading":PI,"appearance":1},
+	"stone":{"at":Vector3(18.75,WORK_LEVEL+.20,4.30),"heading":PI,"appearance":2},
 }
 const COURT=preload("res://art/world/referenceestatecourt.glb")
 const ESTATE_LEVELS=["res://art/world/referenceestatekeep1.glb","res://art/world/referenceestatekeep2.glb","res://art/world/referenceestatekeep3.glb","res://art/world/referenceestatekeep4.glb","res://art/world/referenceestatekeep5.glb"]
@@ -41,52 +48,53 @@ func setup(host:Node3D) -> void:
 	village._disable_terrain_shadow_cast(terrain)
 	village._apply_landscape_material(terrain)
 	_make_ground_apron()
-	village._module(COURT,self,Vector3.ZERO)
+	var architecture:Node3D=village._module(COURT,self,Vector3.ZERO)
+	architecture.name="ImmutableTerracedEstateArchitecture"
 	_make_gnarled_olive()
 	# Garden/orchard is landscape decoration only. Low crop models are built
 	# separately and exclusively follow the farm tier acknowledged by server.
-	for at in [Vector3(-10.6,.31,-10.2),Vector3(-10.6,.29,-5.9),Vector3(-8.4,.34,-11.6),Vector3(-7.6,.37,-4.7)]:
+	for at in [Vector3(-10.8,COURT_LEVEL+.38,-1.7),Vector3(-10.8,COURT_LEVEL+.34,-5.3),Vector3(-7.8,COURT_LEVEL+.32,-4.5)]:
 		village._module(village.REFERENCE_TREE,self,at,Vector3.ONE*.60,(at.x+at.z)*.18)
 		village._module(village.REFERENCE_SHRUB,self,at+Vector3(.50,0,.58),Vector3.ONE*.44,at.z*.2)
 	for x in [-11.2,11.1]:
-		for z in [-12.5,12.6]:
-			village._module(village.PALM_LOD,self,Vector3(x,0,z),Vector3.ONE*.8,z*.24)
-	for at in [Vector3(-5.8,0,-2.5),Vector3(5.9,0,-2.9),Vector3(7.0,0,10)]:
+		for z in [2.0,12.6]:
+			village._module(village.PALM,self,Vector3(x,COURT_LEVEL,z),Vector3.ONE*.8,z*.24)
+	for at in [Vector3(-6.5,COURT_LEVEL,-.75),Vector3(5.9,COURT_LEVEL,-2.9),Vector3(7.0,COURT_LEVEL,10)]:
 		village._module(village.CLAY_POT,self,at,Vector3.ONE*1.15)
-	var forewell:Node3D=village._module(village.WELL,self,Vector3(-4.15,0,9.25),Vector3.ONE*.86,PI*.23)
+	var forewell:Node3D=village._module(village.WELL,self,Vector3(-4.15,COURT_LEVEL,9.25),Vector3.ONE*.86,PI*.23)
 	forewell.name="ForecourtStoneWell"
-	village._module(village.DATES,self,Vector3(-6.0,0,-.65),Vector3.ONE*.54)
-	village._module(village.GRAINS,self,Vector3(6.45,0,8.4),Vector3.ONE*.58)
+	village._module(village.DATES,self,Vector3(-6.0,COURT_LEVEL,-.65),Vector3.ONE*.54)
+	village._module(village.GRAINS,self,Vector3(6.45,COURT_LEVEL,8.4),Vector3.ONE*.58)
 	_make_gardens()
 	_make_fountain()
 
 	keep_root=Node3D.new()
 	keep_root.name="ReceiptCastleKeep"
-	keep_root.position=Vector3(-3.6,.30,-11.8)
+	keep_root.position=Vector3(-3.6,KEEP_LEVEL,-11.8)
 	add_child(keep_root)
 	crop_root=Node3D.new()
 	crop_root.name="ReceiptFarmCrops"
-	crop_root.position=Vector3(-10.0,0,0)
+	crop_root.position=Vector3(-10.0,WORK_LEVEL,0)
 	add_child(crop_root)
 	regions={
 		"keep":keep_box,
-		"farm":AABB(Vector3(-21.2,0,1.4),Vector3(7.9,.9,11.7)),
-		"orchard":AABB(Vector3(-12.5,0,-12.8),Vector3(3.25,4.7,9.0)),
-		"mine":AABB(Vector3(7.0,0,-13.2),Vector3(5.7,3.4,6.5)),
-		"fountain":AABB(Vector3(6.3,0,2.7),Vector3(3.8,2.2,3.8)),
-		"gate":AABB(Vector3(-3.4,0,15.0),Vector3(6.8,4.7,1.5)),
-		"marble":AABB(Vector3(16.55,0,-7.9),Vector3(4.4,3.2,3.5)),
-		"stone":AABB(Vector3(16.55,0,1.35),Vector3(4.4,3.2,3.5)),
-		"wood":AABB(Vector3(16.55,0,11.15),Vector3(4.4,3.2,3.5)),
+		"farm":AABB(Vector3(-23.3,WORK_LEVEL,1.4),Vector3(10.0,.9,11.7)),
+		"orchard":AABB(Vector3(-12.5,COURT_LEVEL,-6.50),Vector3(5.6,4.7,6.2)),
+		"mine":AABB(Vector3(7.0,MINE_LEVEL,-13.2),Vector3(5.7,3.4,6.5)),
+		"fountain":AABB(Vector3(6.3,COURT_LEVEL,2.7),Vector3(3.8,2.2,3.8)),
+		"gate":AABB(Vector3(-3.4,COURT_LEVEL,15.0),Vector3(6.8,4.7,1.5)),
+		"marble":AABB(Vector3(16.55,WORK_LEVEL,-7.9),Vector3(4.4,3.2,3.5)),
+		"stone":AABB(Vector3(16.55,WORK_LEVEL,1.35),Vector3(4.4,3.2,3.5)),
+		"wood":AABB(Vector3(16.55,WORK_LEVEL,11.15),Vector3(4.4,3.2,3.5)),
 	}
-	_add_label("farm","المزارع","Farms",Vector3(-18.05,1.35,9.5))
-	_add_label("orchard","البستان","Orchard",Vector3(-8.0,3.8,-6.0))
-	_add_label("mine","منجم الذهب","Gold mine",Vector3(9.15,3.0,-8.2))
-	_add_label("keep","القلعة","Castle",Vector3(-3.6,3.35,-11.8))
+	_add_label("farm","المزارع","Farms",Vector3(-18.05,WORK_LEVEL+1.35,9.5))
+	_add_label("orchard","البستان","Orchard",Vector3(-10.6,COURT_LEVEL+3.5,-3.7))
+	_add_label("mine","منجم الذهب","Gold mine",Vector3(9.15,MINE_LEVEL+3.0,-8.2))
+	_add_label("keep","القلعة","Castle",Vector3(-3.6,KEEP_LEVEL+3.35,-11.8))
 	# Ambient village life is separate from hired production workers.
 	# No farm, mine or workshop worker appears before a server assignment.
-	_add_resident("walk",Vector3(-3.55,.12,-1.05),0,0)
-	_add_resident("orchard",Vector3(-9.45,.32,-6.25),-PI*.5,2)
+	_add_resident("walk",Vector3(-3.55,COURT_LEVEL+.12,-.45),0,0)
+	_add_resident("orchard",Vector3(-9.45,COURT_LEVEL+.32,-2.6),-PI*.5,2)
 	_add_seated_chatters()
 	_make_sorting_station()
 	_make_horse_life()
@@ -122,7 +130,7 @@ func _resident_record(role:String,at:Vector3,heading:float,appearance:int)->Dict
 	person.rotation.y=heading
 	var record:Dictionary={"node":person,"role":role,"clock":float(appearance)*.62,"speed":0.0}
 	if role=="walk":
-		record.route=[at,Vector3(-3.55,.12,5.6)]
+		record.route=[at,Vector3(-3.55,COURT_LEVEL+.12,5.6)]
 		record.target=1
 		record.speed=1.03
 		record.pause=0.0
@@ -389,14 +397,67 @@ func _olive_branch(parent:Node3D,points:Array,radii:Array,material:Material)->vo
 	mesh.mesh=st.commit()
 	parent.add_child(mesh)
 
+func _olive_canopy(parent:Node3D)->void:
+	# A compact shared twig/leaf mesh, instanced across natural crown clusters.
+	# Each olive leaf has its own narrow curved actual geometry, varied silver-
+	# green color and angle. No painted crown image or solid low-poly blob.
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var m:=StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo=true
+	m.cull_mode=BaseMaterial3D.CULL_DISABLED
+	m.roughness=.84
+	m.subsurf_scatter_enabled=false
+	st.set_material(m)
+	for leaf in 6:
+		var side:float=-1 if leaf%2==0 else 1
+		var p:=Vector3(.005,float(leaf/2)*.047,.015*sin(float(leaf)))
+		var axis:=Vector3(side*.86,.49,.20*cos(float(leaf))).normalized()
+		var width:=Vector3(-axis.y,axis.x,0).normalized()*.016
+		var tip:=p+axis*.135+Vector3(0,.015,0)
+		var mid:=p+axis*.065+Vector3(0,.014,0)
+		var color:=Color(.36,.43,.24).lerp(Color(.57,.62,.42),float(leaf%3)*.30)
+		for v in [p,mid+width,mid-width,mid-width,mid+width,tip]:
+			st.set_color(color)
+			st.add_vertex(v)
+	st.generate_normals()
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.mesh=st.commit()
+	# Overlapping asymmetric branch-tip clouds form a natural broad umbrella,
+	# deliberately leaving openings where sunlight shows the gnarled branches.
+	var clusters:Array[Vector3]=[Vector3(-1.35,2.65,.26),Vector3(-.77,2.92,-.64),Vector3(.10,3.18,-.12),Vector3(1.18,2.81,-.19),Vector3(1.62,2.69,-.12),Vector3(-.65,2.86,1.20),Vector3(.50,2.95,1.03),Vector3(-1.60,2.60,.79)]
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=239235
+	const TWIGS_PER_CLUSTER:=160
+	mm.instance_count=clusters.size()*TWIGS_PER_CLUSTER
+	for c in clusters.size():
+		for j in TWIGS_PER_CLUSTER:
+			var v:=Vector3(rng.randf_range(-1,1),rng.randf_range(-1,1),rng.randf_range(-1,1))
+			while v.length_squared()>1.0:
+				v=Vector3(rng.randf_range(-1,1),rng.randf_range(-1,1),rng.randf_range(-1,1))
+			var center:=clusters[c]+v*Vector3(.97,.64,.88)
+			var rotation:=Basis.from_euler(Vector3(rng.randf_range(-.65,.65),rng.randf_range(0,TAU),rng.randf_range(-1.2,1.2)))
+			var scale_value:=rng.randf_range(.78,1.35)
+			mm.set_instance_transform(c*TWIGS_PER_CLUSTER+j,Transform3D(rotation.scaled(Vector3.ONE*scale_value),center))
+	var canopy:=MultiMeshInstance3D.new()
+	canopy.name="GenuineOliveLeafCrown"
+	canopy.multimesh=mm
+	parent.add_child(canopy)
+
 func _make_gnarled_olive()->void:
-	var olive:Node3D=village._module(village.REFERENCE_TREE,self,Vector3(0,.34,3.25),Vector3(1.55,1.38,1.42),-.64)
+	var olive:=Node3D.new()
 	olive.name="CentralOliveTree"
+	add_child(olive)
+	olive.position=Vector3(0,COURT_LEVEL+.34,3.25)
+	_olive_canopy(olive)
 	var trunk:=Node3D.new()
 	trunk.name="GnarledOliveTrunk"
 	add_child(trunk)
-	trunk.position=Vector3(0,.32,3.25)
-	var bark:Material=village._lookup_material(olive,"island_tree_02")
+	trunk.position=Vector3(0,COURT_LEVEL+.32,3.25)
+	var bark_probe:Node3D=village.REFERENCE_TREE.instantiate()
+	var bark:Material=village._lookup_material(bark_probe,"island_tree_02")
+	bark_probe.free()
 	if bark==null:
 		var fallback:=StandardMaterial3D.new()
 		fallback.albedo_color=Color(.28,.20,.12)
@@ -413,7 +474,7 @@ func _make_gnarled_olive()->void:
 
 func _add_seated_chatters()->void:
 	for side in [-1,1]:
-		_add_resident("chat",Vector3(side*.90,.04,4.74),side*-.28,1 if side<0 else 2)
+		_add_resident("chat",Vector3(side*.90,COURT_LEVEL+.04,4.74),side*-.28,1 if side<0 else 2)
 		if not court_residents.is_empty() and court_residents[-1].role=="chat":
 			var r:Dictionary=court_residents.pop_back()
 			r.node.name="OliveConversationLeft" if side<0 else "OliveConversationRight"
@@ -461,12 +522,12 @@ func _make_sorting_station()->void:
 				wood=material
 				break
 	probe.free()
-	var center:=Vector3(16.70,.81,4.46)
+	var center:=Vector3(16.70,WORK_LEVEL+.81,4.46)
 	village._box(self,center,Vector3(.79,.12,1.13),wood)
 	for x in [-.30,.30]:
 		for z in [-.45,.45]:
-			village._box(self,Vector3(center.x+x,.45,center.z+z),Vector3(.12,.65,.12),wood)
-	village._module(village.GRAINS,self,Vector3(16.77,.24,4.46),Vector3.ONE*.64,PI*.5)
+			village._box(self,Vector3(center.x+x,WORK_LEVEL+.45,center.z+z),Vector3(.12,.65,.12),wood)
+	village._module(village.GRAINS,self,Vector3(16.77,WORK_LEVEL+.24,4.46),Vector3.ONE*.64,PI*.5)
 
 func _peripheral_tree(at:Vector3,scale_value:float,angle:float,seed:int)->void:
 	var tree:Node3D
@@ -480,28 +541,28 @@ func _peripheral_tree(at:Vector3,scale_value:float,angle:float,seed:int)->void:
 func _make_gardens()->void:
 	# Side buildings fill the close foreground on both sides of the olive
 	# courtyard; beyond the crop the farm/workshops remain reachable by pan.
-	var left:Node3D=village._module(village.NPC_HOME,self,Vector3(-8.50,0,8.85),Vector3.ONE*.84,-PI*.5)
+	var left:Node3D=village._module(village.NPC_HOME,self,Vector3(-8.50,COURT_LEVEL,8.85),Vector3.ONE*.84,-PI*.5)
 	left.name="ForegroundWestStoneHouse"
-	var right:Node3D=village._module(village.NPC_HOME,self,Vector3(10.5,0,10.0),Vector3.ONE*.78,PI*.5)
+	var right:Node3D=village._module(village.NPC_HOME,self,Vector3(10.5,COURT_LEVEL,10.0),Vector3.ONE*.78,PI*.5)
 	right.name="ForegroundEastStoneHouse"
 	village._module(village.NPC_HOME,self,Vector3(-18.5,0,-1.6),Vector3.ONE*.48,PI)
-	village._module(village.NPC_HOME,self,Vector3(10.7,0,-3.0),Vector3.ONE*.34,PI*.5)
+	village._module(village.NPC_HOME,self,Vector3(10.7,COURT_LEVEL,-3.0),Vector3.ONE*.34,PI*.5)
 	for side in [-1,1]:
-		for z in [-17.0,-13.5,18.5]:
+		for z in [-17.0,-13.5,20.5]:
 			var x:=float(side)*14.9
 			village._garden_patch(self,Vector3(x,0,z),Vector2(1.8,2.0),int(z*7))
 			_peripheral_tree(Vector3(x,0,z),.70,z*.33,int(z*2+float(side)*5))
-		for z in [-1.7,13.2]:
-			village._module(village.CLAY_POT,self,Vector3(side*2.7,0,z),Vector3.ONE*.82,z)
+		for z in [.85,13.2]:
+			village._module(village.CLAY_POT,self,Vector3(side*2.7,COURT_LEVEL,z),Vector3.ONE*.82,z)
 	# Tall narrow foliage frames the raised bridge and gate behind the olive.
-	for at in [Vector3(-10.8,0,-12.4),Vector3(9.3,0,-15.2),Vector3(11.7,0,-8.2)]:
+	for at in [Vector3(-12.4,KEEP_LEVEL,-15.2),Vector3(9.3,MINE_LEVEL,-13.65),Vector3(12.0,MINE_LEVEL,-8.2)]:
 		village._module(village.REFERENCE_TREE,self,at,Vector3(.52,1.07,.58),at.z*.17)
-	for at in [Vector3(5.4,0,-.6),Vector3(11.9,.34,5.6),Vector3(10.8,.32,11.8),Vector3(-11.8,.30,11.2),Vector3(-10.1,.30,-6.0)]:
-		if at.y<.1:village._garden_patch(self,at,Vector2(1.05,1.3),int(at.x*31))
+	for at in [Vector3(5.4,COURT_LEVEL,-.6),Vector3(11.9,COURT_LEVEL+.34,5.6),Vector3(10.8,COURT_LEVEL+.32,11.8),Vector3(-11.8,COURT_LEVEL+.30,11.2),Vector3(-10.1,COURT_LEVEL+.34,-5.1),Vector3(-10.6,COURT_LEVEL+.25,14.0),Vector3(9.4,COURT_LEVEL+.25,14.0)]:
+		if at.y<COURT_LEVEL+.1:village._garden_patch(self,at,Vector2(1.05,1.3),int(at.x*31))
 		village._module(village.REFERENCE_SHRUB,self,at,Vector3.ONE*.68,at.z)
 		village._module(village.CLAY_POT,self,at+Vector3(.55,0,.41),Vector3.ONE*.65)
-	village._module(village.REFERENCE_STALL,self,Vector3(11.4,0,1.2),Vector3.ONE*.67,PI*.5)
-	village._module(village.POTTERY,self,Vector3(11.1,0,1.1),Vector3.ONE*.64)
+	village._module(village.REFERENCE_STALL,self,Vector3(11.4,COURT_LEVEL,1.2),Vector3.ONE*.67,PI*.5)
+	village._module(village.POTTERY,self,Vector3(11.1,COURT_LEVEL,1.1),Vector3.ONE*.64)
 	_make_outer_countryside()
 
 func _make_outer_countryside()->void:
@@ -535,9 +596,9 @@ func _make_outer_countryside()->void:
 	# orchard retaining detailed foliage.
 	var terraces=[
 		[Vector3(-20.7,.39,-11.0),5.9,7.0],
-		[Vector3(-20.7,.38,20.2),6.3,5.9],
+		[Vector3(-20.7,.38,20.7),6.3,5.9],
 		[Vector3(21.2,.41,-21.0),6.6,6.6],
-		[Vector3(21.4,.34,22.5),6.3,5.8],
+		[Vector3(23.0,.34,22.5),5.8,5.8],
 		[Vector3(-11.3,.36,38.6),7.0,6.2],
 		[Vector3(12.2,.41,38.0),7.3,6.7],
 	]
@@ -572,7 +633,7 @@ func _make_fountain()->void:
 	var basin:=WATER.new()
 	add_child(basin)
 	basin.name="PrivateFountain"
-	basin.position=Vector3(8.2,0,-2.70)
+	basin.position=Vector3(8.2,COURT_LEVEL,-2.70)
 	basin.surface_material=basin._water_material()
 	basin._make_basin()
 	basin._make_fountain()
@@ -627,7 +688,7 @@ func apply_receipt(tier:int,farm:int,expanded:bool) -> void:
 		else:
 			# Level zero is a visible bare stone foundation, not a completed
 			# castle claiming an upgrade that the server has not granted.
-			keep_box=AABB(Vector3(-9.6,0,-16.4),Vector3(12,1,9.2))
+			keep_box=AABB(Vector3(-9.6,KEEP_LEVEL-.12,-16.4),Vector3(12,.65,9.2))
 		regions["keep"]=keep_box
 		for l in labels:
 			if l.key=="keep":
@@ -639,9 +700,9 @@ func apply_receipt(tier:int,farm:int,expanded:bool) -> void:
 		if expanded:
 			# A confirmed extension lays out the second cultivated strip.
 			for z in [5.8,9.8]:
-				village._box(crop_root,Vector3(-4.02,.095,z),Vector3(1.65,.12,3.7),village.floor_material)
+				village._box(crop_root,Vector3(-12.30,.095,z),Vector3(1.65,.12,3.7),village.floor_material)
 				for dz in [-1.8,1.8]:
-					village._box(crop_root,Vector3(-4.02,.19,z+dz),Vector3(1.65,.23,.17),village.wall_material)
+					village._box(crop_root,Vector3(-12.30,.19,z+dz),Vector3(1.65,.23,.17),village.wall_material)
 		if farm>0:_plant(farm,expanded)
 		loaded_farm=farm
 		loaded_expanded=expanded
@@ -680,7 +741,7 @@ func _plant(tier:int,expanded:bool) -> void:
 			mm.set_instance_transform(bed*count+i,Transform3D(basis,Vector3(x,.24,z)))
 	if expanded:
 		for j in 18:
-			var x:float=-4.38+float(j%2)*.63
+			var x:float=-12.65+float(j%2)*.63
 			var z:float=4.28+float(j/2)*.76
 			mm.set_instance_transform(count*3+j,Transform3D(Basis(Vector3.UP,j*.71),Vector3(x,.23,z)))
 	var mesh:=MultiMeshInstance3D.new()
@@ -722,7 +783,7 @@ func _make_horse_life()->void:
 	# west pedestrian, side fountain and foreground parapet.
 	for i in 65:
 		var angle:=TAU*float(i)/64.0
-		horse_path.append(Vector3(4.0+1.10*sin(angle),.12,8.2+2.65*cos(angle)))
+		horse_path.append(Vector3(4.0+1.10*sin(angle),COURT_LEVEL+.12,8.2+2.65*cos(angle)))
 		horse_distances.append(0.0 if i==0 else horse_distances[i-1]+horse_path[i].distance_to(horse_path[i-1]))
 	_update_horse_life(0.0)
 

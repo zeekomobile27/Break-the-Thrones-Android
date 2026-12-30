@@ -16,6 +16,8 @@ func _at(scene: Node3D,point:Vector3,zoom:float,heading:float,elevation:float) -
 	scene._sync_camera(1)
 
 func _run() -> void:
+	root.size=Vector2i(720,1600)
+	await process_frame
 	var scene=load("res://scenes/strategy/village.tscn").instantiate()
 	root.add_child(scene)
 	await process_frame
@@ -39,6 +41,14 @@ func _run() -> void:
 	root.push_input(drag,true)
 	assert(scene.desired_focus.distance_to(previous)>4)
 	assert(is_equal_approx(scene.yaw,scene.VILLAGE_YAW))
+	# Stable vertical sign, including above the horizon where the old
+	# ground-ray fallback reversed the drag direction. Ignore inconsistent
+	# relative/event screen scales; use absolute logical pointer positions.
+	var vertical:Vector3=scene._camera_pan_delta(Vector2(0,25),45.0)
+	var away:Vector3=-Vector3(sin(scene.VILLAGE_YAW),0,cos(scene.VILLAGE_YAW))
+	assert(vertical.dot(away)>0)
+	var near_horizon:Vector3=scene._camera_pan_delta(Vector2(0,26),45.0)
+	assert(near_horizon.dot(vertical)>0 and near_horizon.distance_to(vertical)<.2)
 	touch.position=drag.position
 	touch.pressed=false
 	root.push_input(touch,true)
@@ -235,8 +245,8 @@ func _run() -> void:
 	var depth:float=shadow_flat.normalized().dot(Vector3(sin(scene.VILLAGE_YAW),0,cos(scene.VILLAGE_YAW)))
 	# +Z is every building's actual front, +X its right corner.
 	assert(sun.global_basis.z.x>0 and sun.global_basis.z.z>0)
-	assert(side<-.73 and depth<-.42)
-	assert(depth>-.75) # beside and backwards, never towards the camera
+	assert(side<-.90 and depth<-.32)
+	assert(depth>-.50) # slightly more beside than previous (-.55 depth), still behind
 	# System residences, market stalls, and the palace have distinct read-only
 	# landmark selection and cannot reuse the player's upgrade action.
 	for kind in ["resident","market","palace"]:

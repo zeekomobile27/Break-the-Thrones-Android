@@ -12,18 +12,27 @@ const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
 const DARK=Color("#241309")
-const CENTERS={"keep":Vector3(-3.6,.45,-11.8),"orchard":Vector3(-10.6,0,-6),"farm":Vector3(-18.05,.20,8),"mine":Vector3(9.5,.30,-10.2),"fountain":Vector3(8.2,.8,4.6),"gate":Vector3(0,0,15.8),"marble":Vector3(18.75,.7,-6.2),"stone":Vector3(18.75,.7,3.1),"wood":Vector3(18.75,.7,12.85)}
-const PINS={"keep":Vector3(-3.6,1.3,-4.9),"farm":Vector3(-18.05,.5,7),"orchard":Vector3(-10.6,1,-6),"mine":Vector3(9.5,1,-8.7),"gate":Vector3(0,1,15.8),"marble":Vector3(18.75,.4,-4.65),"stone":Vector3(18.75,.4,4.65),"wood":Vector3(18.75,.4,14.40)}
+const CENTERS={"keep":Vector3(-3.6,6.2,-11.8),"orchard":Vector3(-10.6,2.4,-3.7),"farm":Vector3(-18.05,1.05,8),"mine":Vector3(9.5,3.15,-10.2),"fountain":Vector3(8.2,2.8,4.6),"gate":Vector3(0,2,15.8),"marble":Vector3(18.75,1.55,-6.2),"stone":Vector3(18.75,1.55,3.1),"wood":Vector3(18.75,1.55,12.85)}
+const PINS={"keep":Vector3(-3.6,6.45,-6.8),"farm":Vector3(-18.05,1.35,7),"orchard":Vector3(-10.6,3,-3.7),"mine":Vector3(9.5,3.85,-8.7),"gate":Vector3(0,3,15.8),"marble":Vector3(18.75,1.25,-4.65),"stone":Vector3(18.75,1.25,4.65),"wood":Vector3(18.75,1.25,14.40)}
 var estate:Node3D
 var estate_camera:Camera3D
-const DEFAULT_TARGET:=Vector2(2.15,-4.0)
-const DEFAULT_ZOOM:=22.0
+const DEFAULT_TARGET:=Vector2(0.0,-3.5)
+const DEFAULT_ZOOM:=34.0
+const FOCUS_HEIGHT:=3.3
 var target:=DEFAULT_TARGET
-const PAN_LIMIT:=Vector2(24,22)
+const PAN_LIMIT:=Vector2(28,24)
 const ZOOM_MIN:=13.0
-const ZOOM_MAX:=38.0
+const ZOOM_MAX:=58.0
 var touch_points:Dictionary={}
 var pinch_secondary:=-1
+var view_target:=DEFAULT_TARGET
+var view_zoom:=DEFAULT_ZOOM
+var gesture_span:=0.0
+var gesture_mid:=Vector2.ZERO
+var pan_velocity:=Vector2.ZERO
+var pan_sample_usec:=0
+var pan_drag_usec:=0
+var pan_gliding:=false
 var pins_rendered:Array[Rect2]=[]
 const ICON_KEYS=["gold","wood","stone","marble","settings","keep","farm","orchard","mine","gate","heroes","tasks","village","market","bag","refresh","palace","mail"]
 const ILLUSTRATED={
@@ -83,6 +92,8 @@ var atlas:Dictionary={}
 func setup(host:Node3D)->void:
 	village=host
 	name="PrivateCastleFixedPerspective"
+	# Geometry and HUD hit boxes use physical screen coordinates in both languages.
+	layout_direction=Control.LAYOUT_DIRECTION_LTR
 	mouse_filter=Control.MOUSE_FILTER_STOP
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	for i in ICON_KEYS.size():
@@ -98,11 +109,11 @@ func setup(host:Node3D)->void:
 	estate.process_mode=Node.PROCESS_MODE_DISABLED
 	estate_camera=Camera3D.new()
 	estate_camera.projection=Camera3D.PROJECTION_PERSPECTIVE
-	estate_camera.fov=42.0
+	estate_camera.fov=village.camera.fov
 	estate_camera.keep_aspect=Camera3D.KEEP_WIDTH
 	estate_camera.size=DEFAULT_ZOOM
 	estate_camera.near=.1
-	estate_camera.far=650
+	estate_camera.far=village.camera.far
 	village.add_child(estate_camera)
 	_sync_estate_camera()
 	_create_buttons()
@@ -285,7 +296,14 @@ func reset_input()->void:
 	ignored_touches.clear()
 	touch_points.clear()
 	pinch_secondary=-1
+	gesture_span=0
 	multi_touch=false
+	_stop_motion()
+	# Selection/overlays freeze the actually displayed frame, not a pending
+	# target that would continue drifting underneath the spotlight.
+	if is_instance_valid(estate_camera):
+		target=view_target
+		estate_camera.size=view_zoom
 
 func enter_view()->void:
 	reset_input()
@@ -317,75 +335,147 @@ func leave_view()->void:
 	mouse_filter=Control.MOUSE_FILTER_IGNORE
 	if is_instance_valid(modal):modal.hide()
 
-func _sync_estate_camera()->void:
-	if not is_instance_valid(estate_camera):return
-	# Fixed low oblique perspective. Size is the equivalent horizontal
-	# framing width; zoom translates along this same invariant view ray.
-	var at:=Vector3(target.x,3.4,target.y)
-	var pitch:=deg_to_rad(15.5)
-	var yaw:=deg_to_rad(15.0)
+func _estate_distance(width:float)->float:
+	return width/(2.0*tan(deg_to_rad(estate_camera.fov*.5)))
+
+func _estate_pose(at_xz:Vector2,width:float)->Transform3D:
+	var at:=Vector3(at_xz.x,FOCUS_HEIGHT,at_xz.y)
+	# Use the actual exterior camera constants, not an approximate second
+	# set of perspective parameters. No independent tilt, yaw or aperture.
+	var yaw:float=village.VILLAGE_YAW
+	var pitch:float=village.VILLAGE_PITCH
 	var direction:=Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))
-	var dist:=estate_camera.size/(2.0*tan(deg_to_rad(estate_camera.fov*.5)))
-	estate_camera.position=at+direction*dist
-	estate_camera.look_at(at,Vector3.UP)
+	var dist:=_estate_distance(width)
+	var eye:=at+direction*dist
+	# A close camera behind the elevated keep must not enter a solid
+	# wall. This is an additional clearance along the same fixed ray.
+	if estate.regions.has("keep"):
+		var solid:AABB=estate.regions.keep.grow(.18)
+		if solid.has_point(eye):
+			var extra:=0.0
+			for step in 100:
+				if not solid.has_point(eye):break
+				extra+=.25
+				eye=at+direction*(dist+extra)
+	return Transform3D(Basis.looking_at(-direction,Vector3.UP),eye)
+
+func _sync_estate_camera(blend:float=1.0)->void:
+	if not is_instance_valid(estate_camera):return
+	target=target.clamp(-PAN_LIMIT,PAN_LIMIT)
+	estate_camera.size=clampf(estate_camera.size,ZOOM_MIN,ZOOM_MAX)
+	view_target=view_target.lerp(target,blend)
+	view_zoom=exp(lerpf(log(clampf(view_zoom,ZOOM_MIN,ZOOM_MAX)),log(estate_camera.size),blend))
+	estate_camera.transform=_estate_pose(view_target,view_zoom)
+	queue_redraw()
 
 func _point(p:Vector3)->Vector2:
 	return estate_camera.unproject_position(p)
 
-func _panning(delta:Vector2)->void:
-	pan+=delta
-	var to:=play_rect.get_center()
-	var before:=_ground_at(to-delta)
-	var after:=_ground_at(to)
-	var shift:=before-after
-	target+=Vector2(shift.x,shift.z)
-	target=target.clamp(-PAN_LIMIT,PAN_LIMIT)
-	_sync_estate_camera()
-	queue_redraw()
+func _desired_pose()->Transform3D:
+	return _estate_pose(target,estate_camera.size)
+
+func _anchor_at(screen:Vector2,pose:Transform3D,strict:bool=true)->Vector3:
+	var rect:=get_viewport().get_visible_rect()
+	var width:=maxf(rect.size.x,1.0)
+	var xy:=(screen-rect.get_center())*(2.0*tan(deg_to_rad(estate_camera.fov*.5))/width)
+	var ray:Vector3=(pose.basis*Vector3(xy.x,-xy.y,-1)).normalized()
+	# Horizon/sky rays should not create a hundred-metre jump that
+	# reverses direction, then snaps to the estate boundary.
+	if ray.y>-.26:
+		if strict:return Vector3.INF
+		xy.y=maxf(xy.y,0.0)
+		ray=(pose.basis*Vector3(xy.x,-xy.y,-1)).normalized()
+	var t:float=(FOCUS_HEIGHT-pose.origin.y)/ray.y
+	if not is_finite(t) or t<=0 or t>200.0:
+		return Vector3.INF if strict else Vector3(target.x,FOCUS_HEIGHT,target.y)
+	return pose.origin+ray*t
 
 func _ground_at(screen:Vector2)->Vector3:
-	var origin:=estate_camera.project_ray_origin(screen)
-	var direction:=estate_camera.project_ray_normal(screen)
-	# Sky pixels intentionally exist in this reference perspective. Anchor
-	# sky gestures to lower usable ground, not a ray behind camera.
-	if direction.y>=-.04:
-		var safe:=Vector2(screen.x,play_rect.position.y+play_rect.size.y*.78)
-		origin=estate_camera.project_ray_origin(safe)
-		direction=estate_camera.project_ray_normal(safe)
-	if direction.y>=-.02:return Vector3(target.x,0,target.y)
-	return origin+direction*minf(180.0,-origin.y/direction.y)
+	# Public geometric probe for CI/review, with bounded sky projection.
+	return _anchor_at(screen,_desired_pose(),false)
 
-func _zoom_at(factor:float,anchor:Vector2)->void:
-	if not is_finite(factor) or factor<=0.0:return
-	var before:=_ground_at(anchor)
-	estate_camera.size=clampf(estate_camera.size*factor,ZOOM_MIN,ZOOM_MAX)
-	_sync_estate_camera()
-	var after:=_ground_at(anchor)
-	var shift:=before-after
+func _shift_anchor(anchor:Vector3,screen:Vector2)->bool:
+	var after:=_anchor_at(screen,_desired_pose())
+	if not anchor.is_finite() or not after.is_finite():return false
+	var shift:=anchor-after
+	if shift.length()>_estate_distance(estate_camera.size)*1.8:return false
 	target=(target+Vector2(shift.x,shift.z)).clamp(-PAN_LIMIT,PAN_LIMIT)
-	_sync_estate_camera()
-	queue_redraw()
+	return true
 
-func _pinch_drag(index:int,point:Vector2)->void:
-	if not touch_points.has(dragging_index) or not touch_points.has(pinch_secondary):return
-	var old_a:Vector2=touch_points[dragging_index]
-	var old_b:Vector2=touch_points[pinch_secondary]
-	var old_mid:Vector2=(old_a+old_b)*.5
-	var old_dist:=old_a.distance_to(old_b)
-	touch_points[index]=point
+func _panning(delta:Vector2)->void:
+	pan+=delta
+	var shift:Vector3=village._camera_pan_delta(delta,_estate_distance(estate_camera.size))
+	target=(target+Vector2(shift.x,shift.z)).clamp(-PAN_LIMIT,PAN_LIMIT)
+
+func _zoom_at(factor:float,anchor:Vector2,immediate:bool=true)->void:
+	if not is_finite(factor) or factor<=0.0:return
+	var before:=_anchor_at(anchor,_desired_pose())
+	estate_camera.size=clampf(estate_camera.size*factor,ZOOM_MIN,ZOOM_MAX)
+	_shift_anchor(before,anchor)
+	if immediate:_sync_estate_camera()
+
+func _reset_pinch()->void:
+	gesture_span=0
+	if pinch_secondary==-1 or not touch_points.has(dragging_index) or not touch_points.has(pinch_secondary):return
+	var a:Vector2=touch_points[dragging_index]
+	var b:Vector2=touch_points[pinch_secondary]
+	gesture_mid=(a+b)*.5
+	gesture_span=a.distance_to(b)
+
+func _update_pinch()->void:
+	if pinch_secondary==-1 or not touch_points.has(dragging_index) or not touch_points.has(pinch_secondary):return
 	var a:Vector2=touch_points[dragging_index]
 	var b:Vector2=touch_points[pinch_secondary]
 	var mid:Vector2=(a+b)*.5
-	var dist:=a.distance_to(b)
-	if old_dist>12*unit and dist>12*unit:
-		var anchor:=_ground_at(old_mid)
-		estate_camera.size=clampf(estate_camera.size*old_dist/dist,ZOOM_MIN,ZOOM_MAX)
-		_sync_estate_camera()
-		var after:=_ground_at(mid)
-		var shift:=anchor-after
-		target=(target+Vector2(shift.x,shift.z)).clamp(-PAN_LIMIT,PAN_LIMIT)
-		_sync_estate_camera()
-		queue_redraw()
+	var span:=a.distance_to(b)
+	if gesture_span<12*unit or span<12*unit:
+		_reset_pinch()
+		return
+	if is_equal_approx(span,gesture_span) and mid.is_equal_approx(gesture_mid):return
+	var anchor:=_anchor_at(gesture_mid,_desired_pose())
+	estate_camera.size=clampf(estate_camera.size*clampf(gesture_span/span,.48,2.10),ZOOM_MIN,ZOOM_MAX)
+	if not _shift_anchor(anchor,mid):_panning(mid-gesture_mid)
+	gesture_span=span
+	gesture_mid=mid
+
+func _stop_motion()->void:
+	pan_velocity=Vector2.ZERO
+	pan_sample_usec=0
+	pan_drag_usec=0
+	pan_gliding=false
+
+func _begin_motion()->void:
+	_stop_motion()
+	target=view_target
+	estate_camera.size=view_zoom
+	pan_sample_usec=Time.get_ticks_usec()
+
+func _drag_pan(delta:Vector2)->void:
+	var before:=target
+	_panning(delta)
+	var now:=Time.get_ticks_usec()
+	var dt:=clampf(float(now-pan_sample_usec)*.000001,.012,.085)
+	var v:Vector2=((target-before)/dt).limit_length(maxf(3.0,_estate_distance(estate_camera.size)*1.35))
+	pan_velocity=v if pan_drag_usec==0 or now-pan_drag_usec>120000 else pan_velocity.lerp(v,.68)
+	pan_drag_usec=now
+	pan_sample_usec=now
+
+func _end_motion(allow_glide:bool)->void:
+	var recent:=pan_drag_usec!=0 and Time.get_ticks_usec()-pan_drag_usec<100000
+	pan_gliding=allow_glide and recent and pan_velocity.length_squared()>.12
+	if not pan_gliding:_stop_motion()
+
+func _update_glide(delta:float)->void:
+	if not pan_gliding or dragging_index!=-1 or mouse_grab:return
+	var decay:=exp(-10.5*delta)
+	var wanted:=pan_velocity*((1.0-decay)/10.5)
+	var before:=target
+	target=(target+wanted).clamp(-PAN_LIMIT,PAN_LIMIT)
+	var applied:=target-before
+	if absf(applied.x-wanted.x)>.001:pan_velocity.x=0
+	if absf(applied.y-wanted.y)>.001:pan_velocity.y=0
+	pan_velocity*=decay
+	if pan_velocity.length_squared()<.025:_stop_motion()
 
 func _tap(screen:Vector2)->void:
 	if not play_rect.has_point(screen):return
@@ -410,6 +500,7 @@ func _gui_input(event:InputEvent)->void:
 			ignored_touches[event.index]=true
 			multi_touch=true
 		else:
+			_begin_motion()
 			dragging_index=event.index
 			touch_points[event.index]=event.position
 			press_origin=event.position
@@ -418,6 +509,7 @@ func _gui_input(event:InputEvent)->void:
 			multi_touch=false
 		accept_event()
 	elif event is InputEventMouseButton and event.device!=InputEvent.DEVICE_ID_EMULATION and event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
+		_begin_motion()
 		mouse_grab=true
 		press_origin=event.position
 		previous_point=event.position
@@ -435,60 +527,77 @@ func _input(event:InputEvent)->void:
 		if event.pressed and dragging_index!=-1 and event.index!=dragging_index:
 			multi_touch=true
 			dragged=true
-			if pinch_secondary==-1 and play_rect.has_point(event.position):
+			_stop_motion()
+			if pinch_secondary==-1:
 				pinch_secondary=event.index
 				touch_points[event.index]=event.position
+				_reset_pinch()
 			else:ignored_touches[event.index]=true
 			handled=true
 		elif not event.pressed and ignored_touches.has(event.index):
 			ignored_touches.erase(event.index)
 			handled=true
 		elif not event.pressed and event.index==pinch_secondary:
+			_update_pinch()
 			touch_points.erase(event.index)
 			pinch_secondary=-1
+			gesture_span=0
+			pan_sample_usec=Time.get_ticks_usec()
 			previous_point=touch_points.get(dragging_index,event.position)
 			handled=true
 		elif not event.pressed and event.index==dragging_index:
-			if not dragged and not multi_touch and not event.is_canceled():_tap(event.position)
+			if pinch_secondary!=-1:_update_pinch()
+			if not dragged and not multi_touch and not event.is_canceled():
+				_stop_motion()
+				_tap(event.position)
+			elif not multi_touch:
+				_end_motion(dragged and not event.is_canceled())
+			else:_stop_motion()
 			touch_points.erase(event.index)
 			if pinch_secondary!=-1:
 				dragging_index=pinch_secondary
 				pinch_secondary=-1
 				previous_point=touch_points.get(dragging_index,event.position)
+				pan_sample_usec=Time.get_ticks_usec()
 				dragged=true
 			else:
 				dragging_index=-1
 				multi_touch=false
+			gesture_span=0
 			handled=true
 	elif event is InputEventScreenDrag:
 		if ignored_touches.has(event.index):
 			handled=true
 		elif pinch_secondary!=-1 and event.index in [dragging_index,pinch_secondary]:
-			_pinch_drag(event.index,event.position)
+			touch_points[event.index]=event.position
 			handled=true
 		elif event.index==dragging_index:
 			var d:Vector2=event.position-previous_point
 			if not dragged and event.position.distance_to(press_origin)>8*unit:
 				dragged=true
 				d=event.position-press_origin
-			if dragged:_panning(d)
+			if dragged:_drag_pan(d)
 			previous_point=event.position
 			touch_points[event.index]=event.position
 			handled=true
 	elif event.device!=InputEvent.DEVICE_ID_EMULATION:
 		if event is InputEventMouseButton and event.pressed and play_rect.has_point(event.position) and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
-			_zoom_at(.86 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.16,event.position)
+			_stop_motion()
+			_zoom_at(.86 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.16,event.position,false)
 			handled=true
 		elif event is InputEventMouseMotion and mouse_grab:
 			var d:Vector2=event.position-previous_point
 			if not dragged and event.position.distance_to(press_origin)>8*unit:
 				dragged=true
 				d=event.position-press_origin
-			if dragged:_panning(d)
+			if dragged:_drag_pan(d)
 			previous_point=event.position
 			handled=true
 		elif event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and not event.pressed and mouse_grab:
-			if not dragged:_tap(event.position)
+			if not dragged:
+				_stop_motion()
+				_tap(event.position)
+			else:_end_motion(true)
 			mouse_grab=false
 			handled=true
 	if handled:get_viewport().set_input_as_handled()
@@ -498,6 +607,7 @@ func _notification(what:int)->void:
 
 func focus_region(key:String)->void:
 	if CENTERS.has(key):
+		_stop_motion()
 		var center:Vector3=CENTERS[key]
 		target=Vector2(center.x,center.z).clamp(-PAN_LIMIT,PAN_LIMIT)
 		_sync_estate_camera()
@@ -679,7 +789,17 @@ func _sync_modal()->void:
 func _process(delta:float)->void:
 	if not is_visible_in_tree():return
 	clock+=delta
-	queue_redraw()
+	if not (is_instance_valid(arc) and arc.is_open()) and not (village.has_method("_production_overlay_open") and village._production_overlay_open()):
+		_update_pinch()
+		_update_glide(delta)
+		var remaining:=view_target.distance_to(target)+absf(view_zoom-estate_camera.size)
+		if remaining>.001:
+			var responsiveness:=27.0 if dragging_index!=-1 or mouse_grab else 14.0
+			_sync_estate_camera(1.0-exp(-responsiveness*delta))
+		elif remaining>0.0:
+			_sync_estate_camera(1.0)
+	# Static HUD pins and text do not need re-shaping each frame when
+	# the camera is idle; receipt/layout/action changes already redraw.
 
 func _font_line(text:String,at:Vector2,w:float,fs:int,color:Color=LIGHT)->void:
 	var width:=FONT.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x

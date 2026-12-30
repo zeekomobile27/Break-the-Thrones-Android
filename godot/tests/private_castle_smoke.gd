@@ -115,8 +115,54 @@ func _verify_life(estate:Node3D)->void:
 	assert(moved)
 	print("PASS private estate worker planting with anchored skeletal feet, actual hand reach and collision-clear pedestrian route")
 
+func _floor_elevations(architecture:Node3D,points:Array[Vector2])->Array[float]:
+	# Read the imported court's actual triangle surfaces, not metadata,
+	# procedural heights alone or a misleading flat proxy collider.
+	var levels:Array[float]=[]
+	for point in points: levels.append(-100.0)
+	for node in architecture.find_children("*","MeshInstance3D",true,false):
+		var mesh_node:MeshInstance3D=node
+		var faces:=mesh_node.mesh.get_faces()
+		for i in range(0,faces.size(),3):
+			var a:=mesh_node.to_global(faces[i])
+			var b:=mesh_node.to_global(faces[i+1])
+			var c:=mesh_node.to_global(faces[i+2])
+			if absf((b-a).cross(c-a).y)<.00001:continue
+			# Cheap XZ screen rejects most of the detailed masonry before
+			# calculating exact intersection with each surveyed point.
+			var lo_x:=minf(a.x,minf(b.x,c.x))
+			var hi_x:=maxf(a.x,maxf(b.x,c.x))
+			var lo_z:=minf(a.z,minf(b.z,c.z))
+			var hi_z:=maxf(a.z,maxf(b.z,c.z))
+			for n in points.size():
+				var q:=points[n]
+				if q.x<lo_x or q.x>hi_x or q.y<lo_z or q.y>hi_z:continue
+				var h:Variant=Geometry3D.ray_intersects_triangle(Vector3(q.x,30,q.y),Vector3.DOWN,a,b,c)
+				if h!=null:levels[n]=maxf(levels[n],h.y)
+	return levels
+
+func _verify_terraces(estate:Node3D)->Node3D:
+	var court:Node3D=estate.get_node("ImmutableTerracedEstateArchitecture")
+	var points:Array[Vector2]=[Vector2(-3.6,-11.8),Vector2(.1,10.6),Vector2(-21.7,7.2),Vector2(16.0,-6.2),Vector2(12.85,-6.92),Vector2(-3.6,-1.26),Vector2(-3.6,-3.82),Vector2(-3.6,-6.25)]
+	var levels:=_floor_elevations(court,points)
+	assert(absf(levels[0]-estate.KEEP_LEVEL)<.20,"Actual top castle base is missing")
+	assert(absf(levels[1]-estate.COURT_LEVEL)<.22,"Actual central terrace is missing")
+	assert(absf(levels[2]-estate.WORK_LEVEL)<.22 and absf(levels[3]-estate.WORK_LEVEL)<.22,"Actual work terraces are missing")
+	assert(absf(levels[4]-estate.MINE_LEVEL)<.22,"Actual mine terrace is missing")
+	assert(levels[5]<levels[6] and levels[6]<levels[7] and levels[7]>estate.KEEP_LEVEL-.45,"Central staircase must ascend over actual distinct stone treads")
+	assert(is_equal_approx(estate.keep_root.position.y,estate.KEEP_LEVEL) and is_equal_approx(estate.crop_root.position.y,estate.WORK_LEVEL))
+	assert(is_equal_approx(estate.regions.mine.position.y,estate.MINE_LEVEL) and is_equal_approx(estate.regions.fountain.position.y,estate.COURT_LEVEL))
+	for site in ["farm","marble","wood","stone"]:
+		assert(is_equal_approx(estate.regions[site].position.y,estate.WORK_LEVEL))
+		assert(estate.PRODUCTION_WORKPLACES[site].at.y>=estate.WORK_LEVEL and estate.PRODUCTION_WORKPLACES[site].at.y<estate.WORK_LEVEL+.25)
+	assert(is_equal_approx(estate.get_node("PrivateFountain").position.y,estate.COURT_LEVEL))
+	assert(estate.get_node("CentralOliveTree").position.y>estate.COURT_LEVEL)
+	assert(estate.horse_root.position.y>=estate.COURT_LEVEL)
+	print("PASS imported geometric terrace elevations ",levels,", ascending grand stair, correct workers/farm/fountain/horse datum")
+	return court
+
 func _run()->void:
-	root.size=Vector2i(720,1280)
+	root.size=Vector2i(720,1600)
 	await process_frame
 	var scene:Node3D=load("res://scenes/strategy/live_village.tscn").instantiate()
 	root.add_child(scene)
@@ -136,6 +182,9 @@ func _run()->void:
 	assert(fixed.estate.has_node("PrivateFountain") and fixed.estate.get_node("PrivateFountain").has_node("RipplingFountainBasin"))
 	assert(fixed.estate.has_node("HistoricalEstateCountryside"))
 	assert(fixed.estate.has_node("CentralOliveTree") and fixed.estate.has_node("PrivateTerrainEdgeApron"))
+	var permanent_architecture:=_verify_terraces(fixed.estate)
+	var permanent_id:=permanent_architecture.get_instance_id()
+	var permanent_transform:Transform3D=permanent_architecture.global_transform
 	assert(fixed.estate.has_node("EstateLeadHorse") and fixed.estate.has_node("EstateHorseHandler"))
 	assert(fixed.estate.lead_rope.visible and fixed.estate.horse_root.find_children("*","MeshInstance3D",true,false).size()>0)
 	var countryside:Node3D=fixed.estate.get_node("HistoricalEstateCountryside")
@@ -172,9 +221,13 @@ func _run()->void:
 	fixed.estate_camera.size=old_zoom
 	fixed._sync_estate_camera()
 	print("PASS real horse/handler life and private terrain apron covers all bounded camera views")
-	var top_ray:Vector3=fixed.estate_camera.project_ray_normal(Vector2(fixed.play_rect.get_center().x,fixed.play_rect.position.y))
-	assert(top_ray.y>.02,"Reference camera must expose actual horizon and sky")
+	# Identical exterior basis/FOV/width projection and the same shared
+	# world environment (including front-right sunlight and shadows).
 	var fixed_basis:Basis=fixed.estate_camera.global_basis
+	assert(fixed_basis.is_equal_approx(scene.camera.global_basis))
+	assert(is_equal_approx(fixed.estate_camera.fov,scene.camera.fov))
+	assert(fixed.estate_camera.keep_aspect==scene.camera.keep_aspect)
+	assert(fixed.estate_camera.get_world_3d()==scene.camera.get_world_3d())
 	var start_position:Vector3=fixed.estate_camera.global_position
 	assert(fixed.buttons.size()==14 and fixed.atlas.size()>=18)
 	var before_pan:Vector2=fixed.pan
@@ -186,7 +239,14 @@ func _run()->void:
 	_drag(0,center+Vector2(-45,-70),Vector2(-45,-70))
 	_touch(0,center+Vector2(-45,-70),false)
 	assert(fixed.pan.x<before_pan.x and fixed.pan.y<before_pan.y)
+	# The displayed transform interpolates toward the gesture target once
+	# per render frame, rather than following each raw finger immediately.
+	var desired_position:Vector3=fixed._desired_pose().origin
+	fixed._sync_estate_camera(.35)
 	assert(fixed.estate_camera.global_position.distance_to(start_position)>0.1)
+	assert(not fixed.estate_camera.global_position.is_equal_approx(desired_position))
+	fixed._stop_motion()
+	fixed._sync_estate_camera(1.0)
 	assert(fixed_basis.is_equal_approx(fixed.estate_camera.global_basis))
 	assert(fixed.buttons.village.position==button_pos)
 	assert(scene.yaw==before_heading and scene.pitch==before_pitch and scene.fingers.is_empty())
@@ -196,6 +256,8 @@ func _run()->void:
 	_drag(0,center+Vector2(30,35),Vector2(30,35))
 	_touch(0,center+Vector2(30,35),false)
 	assert(fixed.pan.x>after_pan.x and fixed.pan.y>after_pan.y)
+	fixed._stop_motion()
+	fixed._sync_estate_camera(1.0)
 	# Symmetric two-finger pinch changes zoom, never yaw/tilt or selection.
 	var zoom_before:float=fixed.estate_camera.size
 	var anchor_before:Vector3=fixed._ground_at(center)
@@ -207,6 +269,9 @@ func _run()->void:
 	_touch(0,center+Vector2(-90,0),false)
 	assert(fixed.estate_camera.size<zoom_before and fixed_basis.is_equal_approx(fixed.estate_camera.global_basis))
 	assert(fixed._ground_at(center).distance_to(anchor_before)<.05)
+	assert(not fixed.pan_gliding)
+	fixed._sync_estate_camera(1.0)
+	assert(fixed.estate_camera.unproject_position(anchor_before).distance_to(center)<.15)
 	assert(scene.yaw==before_heading and scene.pitch==before_pitch and scene.private_selection=="")
 	assert(fixed.buttons.village.position==button_pos)
 	fixed._zoom_at(.01,center)
@@ -303,6 +368,10 @@ func _run()->void:
 	assert(scene.home_bounds_by_tier[5].size.x>first_width)
 	assert(fixed.loaded_farm==3 and fixed.loaded_expanded)
 	assert(fixed.estate.loaded_tier==5 and fixed.estate.crop_root.get_child_count()>0)
+	assert(is_instance_valid(permanent_architecture) and permanent_architecture.get_instance_id()==permanent_id)
+	assert(permanent_architecture.global_transform.is_equal_approx(permanent_transform))
+	assert(fixed.estate.get_node("ImmutableTerracedEstateArchitecture")==permanent_architecture)
+	print("PASS fixed surrounding buildings/terraced castle base preserved across tier 0 to tier 5")
 	assert(fixed.estate.production_workers.size()==5)
 	var shared_meshes:Array[Mesh]=[]
 	for site in fixed.estate.production_workers:
@@ -352,9 +421,8 @@ func _run()->void:
 	assert(fixed.estate.keep_root.get_child(0).scene_file_path!=scene.lots[44].residence.get_child(1).scene_file_path)
 	var outer_bounds:AABB=scene.home_bounds_by_tier[5]
 	assert(outer_bounds.size.x<12.4 and outer_bounds.size.z<11.0)
-	# New low perspective is composed intentionally around the high left
-	# façade, central olive and foreground architecture. Test the actual
-	# upper central roof, portal and tree rather than an inflated AABB corner.
+	# Project the high independent platform and lower plaza through the same
+	# external camera basis; all remain on the correct physical datum.
 	var saved_target:Vector2=fixed.target
 	var saved_zoom:float=fixed.estate_camera.size
 	fixed.target=fixed.DEFAULT_TARGET
@@ -362,14 +430,13 @@ func _run()->void:
 	fixed._sync_estate_camera()
 	var keep_bounds:AABB=fixed.estate.keep_box
 	var top:Vector2=fixed._point(Vector3(-3.6,keep_bounds.end.y,-12.9))
-	var portal:Vector2=fixed._point(Vector3(-3.6,4.4,-9.3))
-	var olive:Vector2=fixed._point(Vector3(0,2.4,3.25))
-	assert(top.y>=fixed.play_rect.position.y-20 and portal.y<fixed.play_rect.get_center().y+100)
-	assert(portal.x<fixed.play_rect.get_center().x and olive.y>portal.y)
+	var portal:Vector2=fixed._point(Vector3(-3.6,fixed.estate.KEEP_LEVEL+1.6,-9.3))
+	var olive:Vector2=fixed._point(Vector3(0,fixed.estate.COURT_LEVEL+2.4,3.25))
+	assert(top.y<portal.y and olive.y>portal.y)
 	fixed.target=saved_target
 	fixed.estate_camera.size=saved_zoom
 	fixed._sync_estate_camera()
-	print("PASS actual low perspective, framed high left fortress and central tree")
+	print("PASS upper keep and lower occupied plaza projection through the unified camera")
 	print("PASS private residence uses distinct close-view mesh, approved exterior models untouched and fitting parcel")
 	_tap_region(scene,"farm")
 	assert(fixed.modal_buttons.farm.visible and fixed.modal_buttons.farm.disabled)

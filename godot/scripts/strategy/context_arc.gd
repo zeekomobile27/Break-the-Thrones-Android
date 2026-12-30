@@ -59,6 +59,11 @@ var _unit:=1.0
 
 func _ready()->void:
 	name="ContextActionArc"
+	# Camera projection and spotlight shader use physical left-to-right viewport
+	# coordinates, irrespective of the phone's locale. Godot's inherited RTL
+	# Control mirroring otherwise moves children outside the screen while the
+	# hitboxes remain in the intended positions. Text still follows Unicode bidi.
+	layout_direction=Control.LAYOUT_DIRECTION_LTR
 	mouse_filter=Control.MOUSE_FILTER_STOP
 	focus_mode=Control.FOCUS_NONE
 	z_index=200
@@ -185,7 +190,7 @@ func _icon(info:Dictionary)->Texture2D:
 	return ICONS.get(str(supplied),ICONS.details)
 
 func _card_size(m:float)->Vector2:
-	return Vector2(122.0,107.0)*m
+	return Vector2(122.0,120.0)*m
 
 func _layout_candidate(center:Vector2,base:float,radius:float,spread:float,dim:Vector2,count:int)->Array[Rect2]:
 	var result:Array[Rect2]=[]
@@ -330,43 +335,75 @@ func _create_card(index:int,m:float)->void:
 	b.disabled=bool(info.get("disabled",false))
 	b.accessibility_name=_label(info)
 	b.tooltip_text=b.accessibility_name
-	b.position=box.position
-	b.size=box.size
+	b.layout_direction=Control.LAYOUT_DIRECTION_LTR
 	b.add_theme_stylebox_override("normal",StyleBoxEmpty.new())
+	# Establish the final parent coordinate system before applying geometry.
+	add_child(b)
+	b.size=box.size
+	b.position=box.position
 	b.pressed.connect(_act.bind(index))
 	var plate:=TextureRect.new()
 	plate.texture=_icon(info)
 	plate.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 	plate.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	plate.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	var diameter:=72.0*m
-	plate.position=Vector2((box.size.x-diameter)*.5,0)
-	plate.size=Vector2.ONE*diameter
+	var diameter:=68.0*m
 	b.add_child(plate)
+	plate.size=Vector2.ONE*diameter
+	plate.position=Vector2((box.size.x-diameter)*.5,0)
 	var l:=Label.new()
-	l.text=_label(info)
+	l.text_direction=Control.TEXT_DIRECTION_AUTO
+	l.layout_direction=Control.LAYOUT_DIRECTION_LTR
+	l.language=language
 	l.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	l.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
-	l.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	# Explicitly measure at final card width. An autowrapping Label added at
+	# zero width can retain an enormous minimum height for a frame; its text
+	# then renders far below the icon, outside the tested hit rectangle.
+	l.autowrap_mode=TextServer.AUTOWRAP_OFF
 	l.add_theme_font_override("font",FONT)
-	var fs:=maxi(10,roundi(20*m))
-	# Ensure longer bilingual labels fit their allotted two lines.
-	var words:=l.text.split(" ",false)
-	while fs>9 and FONT.get_string_size(l.text,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x>box.size.x*1.75:
-		fs-=1
-	for word in words:
-		while fs>9 and FONT.get_string_size(word,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x>box.size.x-8*m:fs-=1
-	l.add_theme_font_size_override("font_size",fs)
+	l.add_theme_constant_override("line_spacing",0)
+	var label_size:=Vector2(box.size.x,box.size.y-diameter)
+	var fitted:=_fit_label(_label(info),label_size,m)
+	l.text=str(fitted.text)
+	l.add_theme_font_size_override("font_size",int(fitted.font_size))
 	l.add_theme_color_override("font_color",PALE)
 	l.add_theme_color_override("font_outline_color",Color("#21130b"))
-	l.add_theme_constant_override("outline_size",maxi(2,roundi(5*m)))
+	l.add_theme_constant_override("outline_size",maxi(1,roundi(4*m)))
+	# Give the label valid dimensions before attaching it to avoid deferred
+	# minimum-size/reflow from its initial 0×0 rectangle.
+	l.size=label_size
 	l.position=Vector2(0,diameter)
-	l.size=Vector2(box.size.x,box.size.y-diameter)
 	b.add_child(l)
+	l.size=label_size
+	l.position=Vector2(0,diameter)
 	if b.disabled:b.modulate=Color(.68,.68,.68,.73)
-	add_child(b)
 	_cards.append(b)
+
+func _fit_label(txt:String,dim:Vector2,m:float)->Dictionary:
+	var words:=txt.split(" ",false)
+	var w:=dim.x-8*m
+	var h:=dim.y-3*m
+	for fs in range(maxi(5,roundi(20*m)),4,-1):
+		var line_height:=FONT.get_height(fs)
+		if line_height>h:continue
+		if FONT.get_string_size(txt,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x<=w:
+			return {"text":txt,"font_size":fs}
+		if words.size()<2 or line_height*2>h:continue
+		var best_width:=INF
+		var best_text:=""
+		for cut in range(1,words.size()):
+			var first:=" ".join(words.slice(0,cut))
+			var second:=" ".join(words.slice(cut))
+			var widest:=maxf(FONT.get_string_size(first,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x,FONT.get_string_size(second,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x)
+			if widest<=w and widest<best_width:
+				best_width=widest
+				best_text=first+"\n"+second
+		if not best_text.is_empty():return {"text":best_text,"font_size":fs}
+	# All production actions use short labels; a tiny extreme fallback still
+	# retains the full label rather than changing the selected action.
+	return {"text":txt,"font_size":5}
 
 func _index_at(point:Vector2)->int:
 	for i in layout_boxes.size():

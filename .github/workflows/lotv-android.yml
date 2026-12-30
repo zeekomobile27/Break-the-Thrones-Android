@@ -112,17 +112,19 @@ jobs:
           "$GODOT_BIN" --headless --path godot --editor --import
           timeout 45s "$GODOT_BIN" --headless --path godot --script res://tests/boot_smoke.gd
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_preview.gd
-          timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/camera_navigation.gd
+          timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/camera_navigation.gd
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/village_bird_smoke.gd
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/terrain_realism_smoke.gd
           timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/live_strategy_smoke.gd
-          timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/private_castle_smoke.gd
+          timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_castle_smoke.gd
           timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/estate_horse_smoke.gd
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/context_arc_smoke.gd
           timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/outdoor_hud_smoke.gd
           timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_panel_smoke.gd
           timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_integration_smoke.gd
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/live_production_smoke.gd
+          LOTV_TEST_TALL_ROUNDTRIP=1 timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/live_production_smoke.gd
+          LOTV_PHONE_UI_GEOMETRY_ONLY=1 timeout 150s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/phone_ui_visual_review.gd
           python3 tools/strategy_asset_audit.py
       - name: Render actual luxury-home preview and land distribution
         run: |
@@ -160,6 +162,12 @@ jobs:
           timeout 540s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/production_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-production-render.log"
           if grep -Ei 'SHADER ERROR|SCRIPT ERROR|failed to compile shader' "$RUNNER_TEMP/lotv-production-render.log"; then exit 1; fi
           for preview in 33-private-production-panel-ar.png 34-market-hire-panel-ar.png 35-market-hire-panel-en.png; do
+            test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"
+          done
+          # Match the real user's long portrait screen and OS locale, not only Arabic strings.
+          timeout 900s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --language ar --resolution 720x1600 --script res://tests/phone_ui_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-phone-ui-render.log"
+          if grep -Ei 'SHADER ERROR|SCRIPT ERROR|failed to compile shader' "$RUNNER_TEMP/lotv-phone-ui-render.log"; then exit 1; fi
+          for preview in 36-phone-ar-private-workshop-arc.png 37-phone-ar-outdoor-hud.png 38-phone-ar-resident-arc.png 39-phone-ar-empty-site-arc.png 40-phone-ar-private-terrace-overview.png 41-phone-ar-private-keep-close.png; do
             test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"
           done
           # Where the runner already has Lavapipe, inspect the same mobile
