@@ -50,6 +50,7 @@ jobs:
           python3 tools/fetch_strategy_vegetation.py
           "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/build_strategy_vegetation.py
           test -s godot/art/world/reference_tree.glb
+          test -s godot/art/world/reference_tree_far.glb
           test -s godot/art/world/reference_shrub.glb
           test -s godot/art/world/referencehome3.glb
           test -s godot/art/world/house.glb

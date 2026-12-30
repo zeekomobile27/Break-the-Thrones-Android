@@ -102,9 +102,12 @@ jobs:
           test -s godot/art/world/referenceestatecourt.glb
           test -s godot/art/world/referenceestatekeep1.glb
           test -s godot/art/world/referenceestatekeep2.glb
-          test -s godot/art/world/referenceestatekeep3.glb
-          test -s godot/art/world/referenceestatekeep4.glb
           test -s godot/art/world/referenceestatekeep5.glb
+          test -s godot/art/world/referenceprivatekeep1.glb
+          test -s godot/art/world/referenceprivatekeep2.glb
+          test -s godot/art/world/referenceprivatekeep5.glb
+          test -s godot/art/world/reference_tree.glb
+          test -s godot/art/world/reference_tree_far.glb
           test -s godot/art/character/reference_resident.glb
       - name: Verify real Godot production scene and bilingual UI
         run: |
