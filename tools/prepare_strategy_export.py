@@ -4,7 +4,7 @@ Godot 4.8's selected-resource export did not follow a texture preload in
 village.gd. The editor project passed, but the shipped script could not parse.
 Use the exact selected production scene/script closure (not a blanket export).
 """
-import json, pathlib, re
+import json, pathlib, re, struct
 ROOT=pathlib.Path(__file__).resolve().parents[1]/"godot"
 PAT=re.compile(r'"(res://[^"\n]+)"')
 
@@ -25,6 +25,17 @@ def references(selected):
             for resource in PAT.findall(source.read_text(encoding="utf-8")):
                 if resource not in seen:
                     pending.append(resource)
+        elif source.name in ('reference_tree.glb','reference_tree_far.glb'):
+            # The two real olive detail levels reference the same external
+            # texture files. Explicitly include them in both signed packs.
+            data=source.read_bytes()
+            size=struct.unpack_from('<I',data,12)[0]
+            document=json.loads(data[20:20+size])
+            for image in document.get('images',[]):
+                uri=image.get('uri')
+                if uri is not None:
+                    p=(source.parent/uri).resolve()
+                    pending.append('res://'+p.relative_to(ROOT.resolve()).as_posix())
     return seen
 
 def selected_resources():

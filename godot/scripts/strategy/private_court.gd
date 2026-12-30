@@ -38,6 +38,8 @@ var loaded_expanded:=false
 var keep_box:=AABB(Vector3(-8.0,0,-15),Vector3(12,9,10))
 var horse_root:Node3D
 var horse_handler:Node3D
+var horse_handler_skeleton:Skeleton3D
+var horse_handler_wrist:=-1
 var lead_rope:MeshInstance3D
 var horse_path:PackedVector3Array=[]
 var horse_distances:PackedFloat32Array=[]
@@ -131,6 +133,7 @@ func _resident_record(role:String,at:Vector3,heading:float,appearance:int)->Dict
 	add_child(person)
 	person.position=at
 	person.rotation.y=heading
+	person.enable_ambient_culling()
 	var record:Dictionary={"node":person,"role":role,"clock":float(appearance)*.62,"speed":0.0}
 	if role=="walk":
 		record.route=[at,Vector3(-3.55,COURT_LEVEL+.12,5.6)]
@@ -224,13 +227,13 @@ func _process(delta:float)->void:
 		if worker.work_enabled:
 			worker.clock+=delta
 			worker.pose_tick+=delta
-			if worker.pose_tick>=1.0/30.0:
+			if worker.pose_tick>=1.0/30.0 and worker.node.animation_relevant():
 				worker.pose_tick=0.0
 				_work_pose(worker)
 	for seat in seated_residents:
 		seat.clock+=delta
 		seat.pose_tick+=delta
-		if seat.pose_tick>=1.0/24.0:
+		if seat.pose_tick>=1.0/24.0 and seat.node.animation_relevant():
 			seat.pose_tick=0.0
 			_seated_pose(seat)
 	for r in court_residents:
@@ -239,7 +242,7 @@ func _process(delta:float)->void:
 		if r.role!="walk":
 			if r.work_enabled:
 				r.pose_tick+=delta
-				if r.pose_tick>=1.0/30.0:
+				if r.pose_tick>=1.0/30.0 and r.node.animation_relevant():
 					r.pose_tick=0.0
 					_work_pose(r)
 			continue
@@ -870,6 +873,13 @@ func _make_horse_life()->void:
 	if horse_handler.load_character({"face":"face02","clothing":"robe03"}):
 		horse_handler.name="EstateHorseHandler"
 		add_child(horse_handler)
+		horse_handler.enable_ambient_culling()
+		# Cache the actual wrist once; no recursive skeleton/node/name search
+		# on every frame of the lead-rope update.
+		var skeletons:=horse_handler.find_children("*","Skeleton3D",true,false)
+		if not skeletons.is_empty():
+			horse_handler_skeleton=skeletons[0] as Skeleton3D
+			horse_handler_wrist=horse_handler_skeleton.find_bone("wrist.R")
 	else:
 		horse_handler.free()
 		horse_handler=null
@@ -898,10 +908,15 @@ func _make_horse_life()->void:
 func _horse_path_at(distance:float)->Vector3:
 	var total:=horse_distances[-1]
 	var d:=fposmod(distance,total)
-	for i in range(1,horse_distances.size()):
-		if horse_distances[i]>=d:
-			return horse_path[i-1].lerp(horse_path[i],(d-horse_distances[i-1])/maxf(.001,horse_distances[i]-horse_distances[i-1]))
-	return horse_path[0]
+	# Search the same authored monotonic path table in O(log n) rather than
+	# repeatedly scanning every waypoint. Interpolation and speed unchanged.
+	var lo:=1
+	var hi:=horse_distances.size()-1
+	while lo<hi:
+		var mid: int=(lo+hi)>>1
+		if horse_distances[mid]<d:lo=mid+1
+		else:hi=mid
+	return horse_path[lo-1].lerp(horse_path[lo],(d-horse_distances[lo-1])/maxf(.001,horse_distances[lo]-horse_distances[lo-1]))
 
 func _update_horse_life(delta:float)->void:
 	if not is_instance_valid(horse_root) or horse_path.size()<2:return
@@ -920,11 +935,8 @@ func _update_horse_life(delta:float)->void:
 		horse_handler.set_motion(.76)
 		var a:=horse_root.to_global(horse_root.lead_point())
 		var b:=horse_handler.position+Vector3(0,1.0,0)
-		var skeletons:=horse_handler.find_children("*","Skeleton3D",true,false)
-		if not skeletons.is_empty():
-			var sk:Skeleton3D=skeletons[0]
-			var wrist:=sk.find_bone("wrist.R")
-			if wrist>=0:b=sk.to_global(sk.get_bone_global_pose(wrist).origin)
+		if is_instance_valid(horse_handler_skeleton) and horse_handler_wrist>=0:
+			b=horse_handler_skeleton.to_global(horse_handler_skeleton.get_bone_global_pose(horse_handler_wrist).origin)
 		var d:=b-a
 		lead_rope.position=(a+b)*.5
 		lead_rope.quaternion=Quaternion(Vector3.UP,d.normalized())

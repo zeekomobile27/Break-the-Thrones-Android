@@ -28,7 +28,7 @@ print('APK and installed size require a later signed Android export; not built d
 # Old project meshes remain for rollback and the old scene, not a future APK.
 import re
 scripts=world.parent.parent/'scripts/strategy'
-active={world/name for script in [scripts/'village.gd',scripts/'private_court.gd'] for name in re.findall(r'res://art/world/([^"]+?\.glb)',script.read_text())}
+active={world/name for script in [scripts/'village.gd',scripts/'private_court.gd',scripts/'castle_appearance.gd'] for name in re.findall(r'res://art/world/([^"]+?\.glb)',script.read_text())}
 active_textures=set()
 for p in active:
     data=p.read_bytes()

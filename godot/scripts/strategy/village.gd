@@ -9,6 +9,9 @@ const CASTLE_APPEARANCE=preload("res://scripts/strategy/castle_appearance.gd")
 const CASTLE_WALLS = preload("res://art/world/referencecastlewalls.glb")
 const ROYAL_PALACE = preload("res://art/world/referencepalace.glb")
 const REFERENCE_TREE = preload("res://art/world/reference_tree.glb")
+const REFERENCE_TREE_FAR = preload("res://art/world/reference_tree_far.glb")
+const OLIVE_LOD_DISTANCE := 48.0
+const ORCHARD_CELL_SIZE := 16.0
 const REFERENCE_SHRUB = preload("res://art/world/reference_shrub.glb")
 const REFERENCE_STALL = preload("res://art/world/referencestall.glb")
 const CLAY_POT = preload("res://art/world/planter_pot_clay.glb")
@@ -359,8 +362,15 @@ func _lush_tree(parent:Node3D,at:Vector3,scale_value:float,angle:float,kind:int)
 		return tree
 	if kind==0:
 		var olive:=_module(REFERENCE_TREE,tree,Vector3.ZERO)
+		var far_olive:=_module(REFERENCE_TREE_FAR,tree,Vector3.ZERO)
 		for m in olive.find_children("*","MeshInstance3D",true,false):
 			m.lod_bias=.55
+			m.visibility_range_end=OLIVE_LOD_DISTANCE
+			m.visibility_range_end_margin=2.0
+		for m in far_olive.find_children("*","MeshInstance3D",true,false):
+			m.lod_bias=.65
+			m.visibility_range_begin=OLIVE_LOD_DISTANCE
+			m.visibility_range_begin_margin=2.0
 		return tree
 	# Fruit/cypress keep genuine shared folded-leaf geometry, including
 	# larger overlapping leaves in the distant mesh to retain a full crown.
@@ -385,25 +395,51 @@ func _orchard_batch(parent:Node3D,kind:int,placements:Array[Transform3D],shadows
 	group.set_meta("authored_tree_placements",placements)
 	group.set_meta("species_kind",kind)
 	parent.add_child(group)
-	# Imported palm and olive are already real wood/leaf geometry. Batch
-	# each component of these shared assets exactly once across the grove.
-	if kind in [0,3]:
-		var packed:PackedScene=REFERENCE_TREE if kind==0 else PALM_LOD
-		var probe:Node3D=packed.instantiate()
-		group.add_child(probe)
-		for source in probe.find_children("*","MeshInstance3D",true,false):
-			if source.mesh==null:continue
-			var relative:Transform3D=group.global_transform.affine_inverse()*source.global_transform
-			var transforms:Array[Transform3D]=[]
-			for placement in placements:
-				var normalization:=Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*(.84 if kind==3 else 1.0)),Vector3.ZERO)
-				transforms.append(placement*normalization*relative)
-			_orchard_mesh_batch(group,source.mesh,transforms,shadows,.30 if kind==0 else .55)
-		probe.free()
-		return
-	_orchard_mesh_batch(group,_orchard_tree_mesh(kind+4),placements,shadows,.55)
+	# A MultiMesh uses one AABB for culling and LOD. The 245 batch covered
+	# the whole valley, forcing all instances into view if one was visible.
+	# Partition by local 16m cells; placement and material remain identical.
+	var cells:Dictionary={}
+	for placement in placements:
+		var key:=Vector2i(floori(placement.origin.x/ORCHARD_CELL_SIZE),floori(placement.origin.z/ORCHARD_CELL_SIZE))
+		if not cells.has(key):cells[key]=[]
+		cells[key].append(placement)
+	for key:Vector2i in cells:
+		var cell:=Node3D.new()
+		cell.name="OrchardCell_%d_%d"%[key.x,key.y]
+		# GeometryInstance visibility ranges use the instance origin on some
+		# backends; centre the cell node as well as its actual local AABB.
+		var cell_origin:=Vector3((key.x+.5)*ORCHARD_CELL_SIZE,0,(key.y+.5)*ORCHARD_CELL_SIZE)
+		cell.position=cell_origin
+		var points:Array[Transform3D]=[]
+		for authored:Transform3D in cells[key]:
+			points.append(Transform3D(authored.basis,authored.origin-cell_origin))
+		cell.set_meta("authored_tree_placements",cells[key])
+		cell.set_meta("local_tree_placements",points)
+		group.add_child(cell)
+		if kind==0:
+			# Exact 245 scanning/texture near camera; true reduced geometry
+			# beyond 48m, preserving the shared full tree silhouette and shade.
+			_orchard_import_batch(cell,REFERENCE_TREE,points,1.0,shadows,.30,0.0,OLIVE_LOD_DISTANCE)
+			_orchard_import_batch(cell,REFERENCE_TREE_FAR,points,1.0,shadows,.65,OLIVE_LOD_DISTANCE,0.0)
+		elif kind==3:
+			_orchard_import_batch(cell,PALM_LOD,points,.84,shadows,.55,0.0,0.0)
+		else:
+			_orchard_mesh_batch(cell,_orchard_tree_mesh(kind+4),points,shadows,.55)
 
-func _orchard_mesh_batch(parent:Node3D,mesh:Mesh,placements:Array[Transform3D],shadows:bool,lod_bias_value:float)->void:
+func _orchard_import_batch(parent:Node3D,packed:PackedScene,points:Array[Transform3D],size_value:float,shadows:bool,lod_bias_value:float,range_begin:float,range_end:float)->void:
+	var probe:Node3D=packed.instantiate()
+	parent.add_child(probe)
+	for source in probe.find_children("*","MeshInstance3D",true,false):
+		if source.mesh==null:continue
+		var relative:Transform3D=parent.global_transform.affine_inverse()*source.global_transform
+		var normalization:=Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size_value),Vector3.ZERO)
+		var transforms:Array[Transform3D]=[]
+		for placement in points:
+			transforms.append(placement*normalization*relative)
+		_orchard_mesh_batch(parent,source.mesh,transforms,shadows,lod_bias_value,range_begin,range_end)
+	probe.free()
+
+func _orchard_mesh_batch(parent:Node3D,mesh:Mesh,placements:Array[Transform3D],shadows:bool,lod_bias_value:float,range_begin:float=0.0,range_end:float=0.0)->void:
 	var mm:=MultiMesh.new()
 	mm.transform_format=MultiMesh.TRANSFORM_3D
 	mm.mesh=mesh
@@ -414,6 +450,10 @@ func _orchard_mesh_batch(parent:Node3D,mesh:Mesh,placements:Array[Transform3D],s
 	batch.name="SharedOrchardCanopy_%d"%parent.get_child_count()
 	batch.multimesh=mm
 	batch.lod_bias=lod_bias_value
+	batch.visibility_range_begin=range_begin
+	batch.visibility_range_end=range_end
+	if range_begin>0.0:batch.visibility_range_begin_margin=2.0
+	if range_end>0.0:batch.visibility_range_end_margin=2.0
 	batch.set_meta("authored_placements",placements)
 	if not shadows:batch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(batch)
@@ -1339,6 +1379,7 @@ func _setup_life() -> void:
 			continue
 		root_geometry.add_child(person)
 		person.position = routes[i][0]
+		person.enable_ambient_culling()
 		residents.append({"node":person,"route":routes[i],"target":1 if routes[i].size()>1 else 0})
 	# Shared detailed volumetric doves with articulated feathers and glide.
 	for i in 7:

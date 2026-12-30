@@ -2,11 +2,64 @@
 Original source archives are never exported. Keep true trunk/branch/leaf
 geometry, separate surface materials, and compact 1K/512 textures.
 """
-import bpy, bmesh, math, os, pathlib, sys, random
+import bpy, bmesh, math, os, pathlib, sys, random, hashlib, json, struct
 from mathutils import Vector
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 CACHE=pathlib.Path(os.environ.get('RUNNER_TEMP','/tmp'))/'lotv-vegetation-src'
 OUT=ROOT/'godot/art/world'
+def share_embedded_images(path):
+    # The original and lower-detail tree share exact texture bytes, not
+    # duplicate images hidden inside separate GLBs. Keep buffer-view indices
+    # stable; compact BIN payload around the externalized, unused image views.
+    data=path.read_bytes()
+    size,tag=struct.unpack_from('<II',data,12)
+    assert tag==0x4E4F534A
+    doc=json.loads(data[20:20+size])
+    cursor=20+size
+    bin_size,bin_tag=struct.unpack_from('<II',data,cursor)
+    assert bin_tag==0x004E4942
+    src=data[cursor+8:cursor+8+bin_size]
+    views=doc['bufferViews']
+    excluded=set()
+    shared=path.parent/'shared_textures'
+    shared.mkdir(exist_ok=True)
+    for im in doc.get('images',[]):
+        if 'bufferView' not in im:continue
+        index=im.pop('bufferView')
+        view=views[index]
+        offset=view.get('byteOffset',0)
+        payload=src[offset:offset+view['byteLength']]
+        mime=im.get('mimeType','')
+        suffix='.png' if mime=='image/png' else '.jpg' if mime=='image/jpeg' else None
+        if suffix is None:raise RuntimeError('Unexpected embedded texture '+mime)
+        target=shared/(hashlib.sha256(payload).hexdigest()+suffix)
+        if not target.exists():target.write_bytes(payload)
+        assert target.read_bytes()==payload
+        im['uri']='shared_textures/'+target.name
+        excluded.add(index)
+    if not excluded:return
+    rebuilt=bytearray()
+    for i,v in enumerate(views):
+        assert v.get('buffer',0)==0
+        if i in excluded:
+            # Original texture-only view is now unused. Leave a valid four
+            # byte buffer span so all actual geometry accessor indices stay.
+            v['byteOffset']=0;v['byteLength']=4
+            continue
+        old=v.get('byteOffset',0)
+        raw=src[old:old+v['byteLength']]
+        rebuilt.extend(b'\x00'*(-len(rebuilt)%4))
+        v['byteOffset']=len(rebuilt)
+        rebuilt.extend(raw)
+    rebuilt.extend(b'\x00'*(-len(rebuilt)%4))
+    assert len(rebuilt)>=4
+    doc['buffers'][0]['byteLength']=len(rebuilt)
+    j=json.dumps(doc,separators=(',',':')).encode()
+    j+=b' '*(-len(j)%4)
+    result=struct.pack('<III',0x46546C67,2,12+8+len(j)+8+len(rebuilt))+struct.pack('<II',len(j),0x4E4F534A)+j+struct.pack('<II',len(rebuilt),0x004E4942)+rebuilt
+    path.write_bytes(result)
+    print('Shared original texture bytes:',path.name,len(excluded),'images; GLB',len(result),'bytes',flush=True)
+
 def tris(ob):
     ob.data.calc_loop_triangles();return len(ob.data.loop_triangles)
 def preserve_leaf_islands(ob,target,leaf_scale=2.48):
@@ -46,7 +99,7 @@ def preserve_leaf_islands(ob,target,leaf_scale=2.48):
     print("Preserved complete leaf islands",len(keep),"of",len(groups),flush=True)
     return True
 
-def optimize_asset(name,out,target_h):
+def optimize_asset(name,out,target_h,distant=False,normalization=None):
     bpy.ops.object.select_all(action='SELECT');bpy.ops.object.delete(use_global=False)
     bpy.ops.import_scene.gltf(filepath=str(CACHE/name/(name+'.gltf')))
     objects=[o for o in bpy.context.scene.objects if o.type=='MESH']
@@ -62,9 +115,9 @@ def optimize_asset(name,out,target_h):
         mat_names=' '.join(m.name.lower() for m in ob.data.materials if m)
         leaf='leaf' in mat_names or 'leaves' in mat_names
         n=tris(ob)
-        budget=56000 if leaf else (8000 if name=='island_tree_02' else 9000)
+        budget=(16000 if leaf else 2100) if distant else (56000 if leaf else (8000 if name=='island_tree_02' else 9000))
         if leaf and n>budget:
-            preserve_leaf_islands(ob,budget,3.0 if name=='island_tree_02' else 2.48)
+            preserve_leaf_islands(ob,budget,5.6 if distant else (3.0 if name=='island_tree_02' else 2.48))
             n=tris(ob)
         if n>budget:
             bpy.context.view_layer.objects.active=ob
@@ -91,7 +144,10 @@ def optimize_asset(name,out,target_h):
     # Normalize only world size, not geometry, to believable garden flora.
     world=[o.matrix_world@Vector(c) for o in objects for c in o.bound_box]
     low=Vector(tuple(min(v[i] for v in world) for i in range(3)));high=Vector(tuple(max(v[i] for v in world) for i in range(3)))
-    k=target_h/max(.05,high.z-low.z);center=Vector(((high.x+low.x)/2,(high.y+low.y)/2,low.z))
+    if normalization is None:
+        k=target_h/max(.05,high.z-low.z);center=Vector(((high.x+low.x)/2,(high.y+low.y)/2,low.z))
+    else:
+        k,center=normalization
     for ob in objects:
         ob.location=(ob.location-center)*k;ob.scale*=k
     for img in bpy.data.images:
@@ -102,8 +158,14 @@ def optimize_asset(name,out,target_h):
     for ob in objects:ob.select_set(True)
     bpy.context.view_layer.objects.active=objects[0]
     count=sum(tris(o) for o in objects)
-    if count>85000:raise RuntimeError(f'{name} exceeds visual foliage budget: {count}')
+    if count>(22000 if distant else 85000):raise RuntimeError(f'{name} exceeds visual foliage budget: {count}')
     bpy.ops.export_scene.gltf(filepath=str(OUT/out),export_format='GLB',use_selection=True,export_apply=True,export_animations=False)
+    if name=='island_tree_02':share_embedded_images(OUT/out)
     print('PASS',out,count,'triangles',flush=True)
-optimize_asset('island_tree_02','reference_tree.glb',3.4)
+    return k,center
+# Near mesh/export stays byte-for-byte geometry equivalent to 245. The far
+# mesh is the SAME scanned tree, same world normalization and textures,
+# with sampled real leaf islands and lower wood topology.
+olive_normalization=optimize_asset('island_tree_02','reference_tree.glb',3.4)
+optimize_asset('island_tree_02','reference_tree_far.glb',3.4,True,olive_normalization)
 optimize_asset('shrub_03','reference_shrub.glb',.82)

@@ -461,6 +461,7 @@ func _focus_own() -> void:
 	private_view=true
 	private_selection=""
 	root_geometry.hide()
+	root_geometry.process_mode=Node.PROCESS_MODE_DISABLED
 	village_hud.hide()
 	selected=own_seat
 	selected_landmark={}
@@ -482,6 +483,7 @@ func _show_village() -> void:
 	private_view=false
 	private_selection=""
 	if is_instance_valid(private_court):private_court.leave_view()
+	root_geometry.process_mode=Node.PROCESS_MODE_INHERIT
 	root_geometry.show()
 	village_hud.show()
 	camera.make_current()
@@ -623,6 +625,7 @@ func _signed_out() -> void:
 	private_view=false
 	private_selection=""
 	if is_instance_valid(private_court):private_court.leave_view()
+	root_geometry.process_mode=Node.PROCESS_MODE_INHERIT
 	root_geometry.show()
 	village_hud.show()
 	world_ready=false

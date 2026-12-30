@@ -115,6 +115,40 @@ func _verify_life(estate:Node3D)->void:
 	assert(moved)
 	print("PASS private estate worker planting with anchored skeletal feet, actual hand reach and collision-clear pedestrian route")
 
+func _path_baseline(estate:Node3D,distance:float)->Vector3:
+	# Unmodified 245 O(n) path table lookup for functional equivalence and a
+	# local CPU microbenchmark (not a handset frame time).
+	var total:float=estate.horse_distances[-1]
+	var d:=fposmod(distance,total)
+	for i in range(1,estate.horse_distances.size()):
+		if estate.horse_distances[i]>=d:
+			return estate.horse_path[i-1].lerp(estate.horse_path[i],(d-estate.horse_distances[i-1])/maxf(.001,estate.horse_distances[i]-estate.horse_distances[i-1]))
+	return estate.horse_path[0]
+
+func _verify_perf_life(estate:Node3D)->void:
+	var total:float=estate.horse_distances[-1]
+	for i in 1025:
+		var d:float=(float(i)-512.0)*total/257.0
+		assert(estate._horse_path_at(d).distance_to(_path_baseline(estate,d))<.00001)
+	var checksum:=0.0
+	var start:=Time.get_ticks_usec()
+	for i in 6000:checksum+=_path_baseline(estate,float(i)*.17).x
+	var legacy_usec:=Time.get_ticks_usec()-start
+	start=Time.get_ticks_usec()
+	var opt_checksum:=0.0
+	for i in 6000:opt_checksum+=estate._horse_path_at(float(i)*.17).x
+	var optimized_usec:=Time.get_ticks_usec()-start
+	assert(absf(checksum-opt_checksum)<.001)
+	var handler:Node3D=estate.horse_handler
+	assert(estate.horse_handler_wrist>=0 and is_instance_valid(estate.horse_handler_skeleton))
+	handler._animation_process_mode=handler._animation.callback_mode_process
+	var previous:int=handler._animation.callback_mode_process
+	handler._set_ambient_relevance(false)
+	assert(handler._animation.callback_mode_process==AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL)
+	handler._set_ambient_relevance(true)
+	assert(handler._animation.callback_mode_process==previous)
+	print("CPU_MICROBENCH horse path 6000 identical interpolations: legacy_us=",legacy_usec," optimized_us=",optimized_usec)
+
 func _floor_elevations(architecture:Node3D,points:Array[Vector2])->Array[float]:
 	# Read the imported court's actual triangle surfaces, not metadata,
 	# procedural heights alone or a misleading flat proxy collider.
@@ -197,6 +231,7 @@ func _run()->void:
 	await process_frame
 	var fixed:Control=scene.private_court
 	assert(scene.private_view and fixed.is_visible_in_tree() and not scene.root_geometry.is_visible_in_tree() and not scene.village_hud.visible)
+	assert(scene.root_geometry.process_mode==Node.PROCESS_MODE_DISABLED,"hidden village animations must be suspended")
 	assert(scene.own_seat==44 and scene.lots[44].tier==0)
 	assert(fixed.loaded_tier==0 and fixed.loaded_farm==0 and not fixed.loaded_expanded)
 	assert(fixed.resources=={"gold":500,"wood":400,"stone":400,"marble":80})
@@ -230,17 +265,44 @@ func _run()->void:
 		grove_total+=tree_placements.size()
 		for t:Transform3D in tree_placements:
 			assert(Vector2(t.origin.x,t.origin.z).length()>27.0)
-		var batches:=group.find_children("*","MultiMeshInstance3D",true,false)
-		assert(not batches.is_empty())
-		for b in batches:
-			assert(b.multimesh.instance_count==tree_placements.size() and b.multimesh.mesh!=null)
-			if species in [1,2]:
-				assert(b.multimesh.mesh.surface_get_array_len(0)<15000)
-			assert(b.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
-			for i in b.multimesh.instance_count:
-				var t:Transform3D=b.get_meta("authored_placements")[i]
-				if DisplayServer.get_name()!="headless":
-					assert(b.multimesh.get_instance_transform(i).is_equal_approx(t))
+		var cells:=group.get_children()
+		assert(cells.size()>1,"whole-valley MultiMesh must be spatially split")
+		var counted:=0
+		for cell in cells:
+			var points:Array=cell.get_meta("authored_tree_placements")
+			var local_points:Array=cell.get_meta("local_tree_placements")
+			assert(points.size()==local_points.size())
+			for n in points.size():
+				assert((cell.transform*local_points[n]).is_equal_approx(points[n]))
+				assert(absf(local_points[n].origin.x)<=scene.ORCHARD_CELL_SIZE*.5 and absf(local_points[n].origin.z)<=scene.ORCHARD_CELL_SIZE*.5)
+			counted+=points.size()
+			var batches:=cell.find_children("*","MultiMeshInstance3D",true,false)
+			assert(not batches.is_empty())
+			var near_triangles:=0
+			var far_triangles:=0
+			for batch in batches:
+				assert(batch.multimesh.instance_count==points.size() and batch.multimesh.mesh!=null)
+				if species in [1,2]:
+					assert(batch.multimesh.mesh.surface_get_array_len(0)<15000)
+				assert(batch.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+				if species==0:
+					var mesh:Mesh=batch.multimesh.mesh
+					var triangles:=0
+					for surf in mesh.get_surface_count():
+						var arrays:=mesh.surface_get_arrays(surf)
+						var indices:Variant=arrays[Mesh.ARRAY_INDEX]
+						triangles+=int((indices.size() if indices!=null and indices.size()>0 else arrays[Mesh.ARRAY_VERTEX].size())/3)
+					if batch.visibility_range_end>0.0:near_triangles+=triangles
+					if batch.visibility_range_begin>0.0:far_triangles+=triangles
+				for i in batch.multimesh.instance_count:
+					var t:Transform3D=batch.get_meta("authored_placements")[i]
+					if DisplayServer.get_name()!="headless":
+						assert(batch.multimesh.get_instance_transform(i).is_equal_approx(t))
+			if species==0:
+				assert(near_triangles>50000 and far_triangles>0 and far_triangles<=22000)
+				print("Actual olive triangle budget, near/far: ",near_triangles,"/",far_triangles)
+		assert(counted==tree_placements.size(),"cell culling lost an authored tree")
+
 	assert(grove_total==84)
 	var meadows:=countryside.find_children("NaturalEstateMeadow_*","MultiMeshInstance3D",true,false)
 	assert(meadows.size()==12)
@@ -255,6 +317,7 @@ func _run()->void:
 	for key in ["marble","stone","wood"]:assert(fixed.estate.regions.has(key))
 	# True animated four-legged horse and its leader remain safely on the
 	# east courtyard lane; no fake flat image or teleport.
+	_verify_perf_life(fixed.estate)
 	var horse_start:Vector3=fixed.estate.horse_root.position
 	for i in range(40):
 		fixed.estate._update_horse_life(.20)
@@ -541,6 +604,7 @@ func _run()->void:
 	assert("Not available" in fixed.modal_detail.text and not fixed.modal_buttons.upgrade.visible)
 	scene._show_village()
 	assert(not scene.private_view and scene.root_geometry.is_visible_in_tree() and not fixed.is_visible_in_tree() and scene.village_hud.visible)
+	assert(scene.root_geometry.process_mode==Node.PROCESS_MODE_INHERIT and fixed.estate.process_mode==Node.PROCESS_MODE_DISABLED)
 	assert(scene.session==carried and scene.camera.current and not fixed.estate.visible)
 	assert(scene.lots.size()==100 and scene.npc_homes.size()==20 and is_instance_valid(scene.royal_palace))
 	scene._focus_own()
@@ -552,7 +616,7 @@ func _run()->void:
 	# price rows. A level outside the current 5-row catalog must be rejected.
 	var invalid_future:=_receipt(9,3,true)
 	assert(not scene._valid_snapshot(invalid_future))
-	var previous_height:=fixed.estate.keep_box.size.y
+	var previous_height:float=fixed.estate.keep_box.size.y
 	for tier in [9,10,12]:
 		var future:=_receipt(tier,3,true)
 		for n in range(12-5):future.catalog.home.append(future.catalog.home[0].duplicate())

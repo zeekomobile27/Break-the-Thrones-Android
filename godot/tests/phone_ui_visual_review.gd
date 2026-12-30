@@ -20,6 +20,52 @@ func _snap(file:String)->void:
 	assert(frame.save_png(folder.path_join(file))==OK)
 	print("Actual Arabic-system phone portrait: ",file)
 
+func _render_sample(label:String)->void:
+	# Same camera, same actual Godot production scene; collect rendering
+	# counters at a completed draw, not from the headless dummy renderer.
+	for i in 2:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	var rid:=root.get_viewport_rid()
+	var vp:=RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE
+	var shadow:=RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW
+	var primitives:=RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME
+	var calls:=RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME
+	var started:=Time.get_ticks_usec()
+	await process_frame
+	await RenderingServer.frame_post_draw
+	print("RENDER_PROFILE ",label,
+		" visible_primitives=",RenderingServer.viewport_get_render_info(rid,vp,primitives),
+		" visible_draw_calls=",RenderingServer.viewport_get_render_info(rid,vp,calls),
+		" shadow_primitives=",RenderingServer.viewport_get_render_info(rid,shadow,primitives),
+		" shadow_draw_calls=",RenderingServer.viewport_get_render_info(rid,shadow,calls),
+		" software_render_frame_wall_ms=",float(Time.get_ticks_usec()-started)/1000.0)
+
+func _profile_orchards(groves:Node3D)->void:
+	if geometry_only:return
+	# Control sample is the exact 245 grove policy: same 84 transforms,
+	# same material and casts, one whole-valley batch per component,
+	# original scanned olives at all distances. No changes to camera,
+	# HUD, palace, terrain, workers or other scene geometry.
+	var baseline:=Node3D.new()
+	baseline.name="TestOnly245WholeValleyBatch"
+	groves.get_parent().add_child(baseline)
+	for group in groves.get_children():
+		var kind:int=group.get_meta("species_kind")
+		var points:Array[Transform3D]=[]
+		points.assign(group.get_meta("authored_tree_placements"))
+		if kind==0:
+			scene._orchard_import_batch(baseline,scene.REFERENCE_TREE,points,1.0,true,.30,0.0,0.0)
+		elif kind==3:
+			scene._orchard_import_batch(baseline,scene.PALM_LOD,points,.84,true,.55,0.0,0.0)
+		else:
+			scene._orchard_mesh_batch(baseline,scene._orchard_tree_mesh(kind+4),points,true,.55)
+	groves.hide()
+	await _render_sample("245_control_whole_valley_batches")
+	baseline.free()
+	groves.show()
+	await _render_sample("optimized_spatial_batches_and_olive_lod")
+
 func _check_arc(arc:Control)->void:
 	assert(arc.is_open(),"real scene contextual arc unexpectedly closed")
 	assert(arc.get_global_rect().size.distance_to(root.get_visible_rect().size)<.1)
@@ -80,10 +126,11 @@ func _run()->void:
 	var orchard_batches:=groves.find_children("*","MultiMeshInstance3D",true,false)
 	assert(groves.get_child_count()==4 and orchard_batches.size()>=4)
 	for batch in orchard_batches:
-		assert(batch.multimesh.instance_count in [12,24])
+		assert(batch.multimesh.instance_count>0 and batch.multimesh.instance_count<=batch.get_parent().get_meta("authored_tree_placements").size())
 		if not geometry_only:
 			for i in batch.multimesh.instance_count:
 				assert(batch.multimesh.get_instance_transform(i).is_equal_approx(batch.get_meta("authored_placements")[i]),"GPU orchard transform mismatch")
+	await _profile_orchards(groves)
 	await _snap("40-phone-ar-private-terrace-overview.png")
 	fixed.focus_region("keep")
 	await _snap("41-phone-ar-private-keep-close.png")
