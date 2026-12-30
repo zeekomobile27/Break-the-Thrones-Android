@@ -5,6 +5,16 @@ extends Node3D
 const WATER=preload("res://scripts/strategy/royal_water.gd")
 var court_residents:Array[Dictionary]=[]
 var seated_residents:Array[Dictionary]=[]
+## Only authenticated production assignments create these residents.
+## No local worker, inventory or production economy is simulated.
+var production_workers:Dictionary={}
+const PRODUCTION_WORKPLACES={
+	"farm":{"at":Vector3(-18.70,.20,7.2),"heading":PI*.5,"appearance":1},
+	"marble":{"at":Vector3(18.75,.20,-5.00),"heading":PI,"appearance":0},
+	"mine":{"at":Vector3(11.10,.12,-7.65),"heading":PI,"appearance":2},
+	"wood":{"at":Vector3(18.75,.20,14.05),"heading":PI,"appearance":1},
+	"stone":{"at":Vector3(18.75,.20,4.30),"heading":PI,"appearance":2},
+}
 const COURT=preload("res://art/world/referenceestatecourt.glb")
 const ESTATE_LEVELS=["res://art/world/referenceestatekeep1.glb","res://art/world/referenceestatekeep2.glb","res://art/world/referenceestatekeep3.glb","res://art/world/referenceestatekeep4.glb","res://art/world/referenceestatekeep5.glb"]
 var village: Node3D
@@ -73,13 +83,10 @@ func setup(host:Node3D) -> void:
 	_add_label("orchard","البستان","Orchard",Vector3(-8.0,3.8,-6.0))
 	_add_label("mine","منجم الذهب","Gold mine",Vector3(9.15,3.0,-8.2))
 	_add_label("keep","القلعة","Castle",Vector3(-3.6,3.35,-11.8))
-	# Dedicated roles, never shared paths through props. The west farm
-	# worker occupies a bare aisle between crop rows; the east pedestrian
-	# has an isolated strip entirely clear of fountain, pots and stalls.
+	# Ambient village life is separate from hired production workers.
+	# No farm, mine or workshop worker appears before a server assignment.
 	_add_resident("walk",Vector3(-3.55,.12,-1.05),0,0)
-	_add_resident("farm",Vector3(-18.70,.20,7.2),PI*.5,1)
 	_add_resident("orchard",Vector3(-9.45,.32,-6.25),-PI*.5,2)
-	_add_resident("sort",Vector3(15.95,.12,4.46),PI*.5,0)
 	_add_seated_chatters()
 	_make_sorting_station()
 	_make_horse_life()
@@ -100,11 +107,15 @@ func _make_ground_apron()->void:
 	add_child(ground)
 
 func _add_resident(role:String,at:Vector3,heading:float,appearance:int)->void:
+	var record:=_resident_record(role,at,heading,appearance)
+	if not record.is_empty():court_residents.append(record)
+
+func _resident_record(role:String,at:Vector3,heading:float,appearance:int)->Dictionary:
 	var person:Node3D=village.RESIDENT.new()
 	person.model_path="res://art/character/reference_resident.glb"
 	if not person.load_character({"face":"face%02d"%(appearance+1),"clothing":"robe%02d"%(appearance+1)}):
 		person.free()
-		return
+		return {}
 	person.name="EstateResident_"+role
 	add_child(person)
 	person.position=at
@@ -134,12 +145,77 @@ func _add_resident(role:String,at:Vector3,heading:float,appearance:int)->void:
 		for side in ["L","R"]:
 			var foot:=sk.find_bone("foot."+side)
 			record.feet[side]=sk.get_bone_global_pose(foot)
-		record.work_enabled=role!="farm"
-	court_residents.append(record)
+		record.work_enabled=role not in PRODUCTION_WORKPLACES
+	return record
+
+static func is_production_receipt(production:Dictionary)->bool:
+	var sites:Variant=production.get("sites",{})
+	var hired:Variant=production.get("hiredWorkers",-1)
+	if not sites is Dictionary or typeof(hired) not in [TYPE_INT,TYPE_FLOAT] or float(hired)<0 or float(hired)>5 or not is_equal_approx(float(hired),floorf(float(hired))):return false
+	var assigned:=0
+	for site in PRODUCTION_WORKPLACES:
+		if not sites.has(site) or not sites[site] is Dictionary:return false
+		var row:Dictionary=sites[site]
+		var count:Variant=row.get("workers",-1)
+		if typeof(count) not in [TYPE_INT,TYPE_FLOAT] or count not in [0,0.0,1,1.0]:return false
+		if not row.get("active",null) is bool or not row.get("unlocked",null) is bool:return false
+		if row.active and (count!=1 or not row.unlocked):return false
+		if typeof(row.get("stock",null)) not in [TYPE_INT,TYPE_FLOAT] or typeof(row.get("capacity",null)) not in [TYPE_INT,TYPE_FLOAT]:return false
+		if float(row.stock)<0 or float(row.capacity)<1 or float(row.stock)>float(row.capacity):return false
+		assigned+=int(count)
+	return assigned<=int(hired)
+
+func apply_production(production:Dictionary)->void:
+	var sites:Variant=production.get("sites",{})
+	var valid:=is_production_receipt(production)
+	for site in PRODUCTION_WORKPLACES:
+		var row:Dictionary=sites[site] if valid else {}
+		var assigned:bool=loaded_tier>0 and row.get("workers",0) in [1,1.0] and row.get("unlocked",false)==true
+		if not assigned:
+			if production_workers.has(site):
+				var old:Dictionary=production_workers[site]
+				if is_instance_valid(old.node):old.node.free()
+				production_workers.erase(site)
+			continue
+		var active:bool=row.get("active",false)==true
+		# A full store is server-active but cannot produce another unit.
+		# Animate the resident resting at the bench rather than pretending
+		# to make resources. The server's next receipt resumes motion.
+		if row.has("capacity") and row.has("stock"):
+			active=active and float(row.stock)<float(row.capacity)
+		if not production_workers.has(site):
+			var work:Dictionary=PRODUCTION_WORKPLACES[site]
+			var created:=_resident_record(site,work.at,work.heading,work.appearance)
+			if created.is_empty():continue
+			created.node.name="ProductionWorker_"+site
+			created.work_enabled=false
+			created.node.set_motion(0)
+			production_workers[site]=created
+			village._filter_materials(created.node)
+		var r:Dictionary=production_workers[site]
+		if r.work_enabled!=active:
+			if active:
+				r.node._animation.stop(true)
+				_reset_work_pose(r)
+				r.clock=0.0
+				r.pose_tick=0.0
+				r.work_enabled=true
+			else:
+				r.work_enabled=false
+				_reset_work_pose(r)
+				r.node.set_motion(0)
 
 func _process(delta:float)->void:
 	if not is_visible_in_tree():return
 	_update_horse_life(delta)
+	for site in production_workers:
+		var worker:Dictionary=production_workers[site]
+		if worker.work_enabled:
+			worker.clock+=delta
+			worker.pose_tick+=delta
+			if worker.pose_tick>=1.0/30.0:
+				worker.pose_tick=0.0
+				_work_pose(worker)
 	for seat in seated_residents:
 		seat.clock+=delta
 		seat.pose_tick+=delta
@@ -226,8 +302,16 @@ func _work_pose(r:Dictionary)->void:
 		var phase:=fposmod(t,5.5)/5.5
 		crouch=.23+.77*sin(PI*clampf(phase*1.13,0.0,1.0))
 		bend=.40+.48*crouch
-	elif r.role=="sort":
-		bend=.14+.13*reach
+	elif r.role=="mine":
+		var gather:=.5+.5*sin(t*1.45)
+		crouch=.15+.50*gather
+		bend=.22+.44*gather
+	elif r.role=="stone":
+		bend=.13+.22*reach
+	elif r.role=="marble":
+		bend=.14+.09*reach
+	elif r.role=="wood":
+		bend=.07+.14*reach
 	else:
 		bend=.035+.045*reach
 	var root_id:=sk.find_bone("root")
@@ -252,8 +336,22 @@ func _work_pose(r:Dictionary)->void:
 			# Alternating hands reach toward the real adjacent cultivated row.
 			var local_reach:=.5+.5*sin(t*2.4+sgn*.9)
 			hand_target=Vector3(sgn*.12,.88-.68*crouch+.045*local_reach,.36+.15*crouch+.08*local_reach)
-		elif r.role=="sort":
-			hand_target=Vector3(sgn*.18,.92+.10*sin(t*1.9+sgn),.43+.09*reach)
+		elif r.role=="mine":
+			var gather:=.5+.5*sin(t*1.45+sgn*.55)
+			hand_target=Vector3(sgn*.19,.74-.40*crouch+.10*gather,.43+.15*gather)
+		elif r.role=="marble":
+			# Steady left hand; right hand sweeps laterally across the slab.
+			var sweep:=sin(t*2.1)
+			hand_target=Vector3(.17,.91,.44) if side=="L" else Vector3(-.17+.21*sweep,.88+.035*reach,.50)
+		elif r.role=="stone":
+			# Inspect and sort stone on the bench; alternate reaching and
+			# lifting a hand instead of a synchronized rigid pose.
+			var lift:=.5+.5*sin(t*2.5)
+			hand_target=Vector3(.20,.88,.43) if side=="L" else Vector3(-.22,.88+.28*lift,.42+.08*(1.0-lift))
+		elif r.role=="wood":
+			# Hands travel fore/aft together as if positioning a timber piece.
+			var travel:=sin(t*2.0)
+			hand_target=Vector3(sgn*.20+.065*travel,.91+.12*cos(t*2.0+sgn*.70),.36+.17*travel)
 		else:
 			hand_target=Vector3(sgn*.21,1.02+.28*reach,.37+.09*sin(t*1.3+sgn))
 		_limb_ik(sk,sk.find_bone("upperarm01."+side),sk.find_bone("lowerarm01."+side),sk.find_bone("wrist."+side),hand_target,Vector3(sgn*.65,-.7,-.2))
@@ -535,6 +633,7 @@ func apply_receipt(tier:int,farm:int,expanded:bool) -> void:
 			if l.key=="keep":
 				l.node.position.y=maxf(1.5,keep_box.end.y+.5)
 		loaded_tier=tier
+		if tier==0:apply_production({})
 	if farm!=loaded_farm or expanded!=loaded_expanded:
 		for c in crop_root.get_children():c.free()
 		if expanded:
@@ -546,10 +645,6 @@ func apply_receipt(tier:int,farm:int,expanded:bool) -> void:
 		if farm>0:_plant(farm,expanded)
 		loaded_farm=farm
 		loaded_expanded=expanded
-		for r in court_residents:
-			if r.role=="farm":
-				r.work_enabled=farm>0
-				if not r.work_enabled:_reset_work_pose(r)
 	village._filter_materials(self)
 
 func _plant(tier:int,expanded:bool) -> void:

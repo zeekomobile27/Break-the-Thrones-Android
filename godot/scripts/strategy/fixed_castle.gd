@@ -49,6 +49,7 @@ var loaded_tier:=-1
 var loaded_farm:=-1
 var loaded_expanded:=false
 var resources:Dictionary={}
+var production_enabled:=false
 var castle_name:=""
 var pan:=Vector2.ZERO
 var play_rect:=Rect2()
@@ -233,9 +234,15 @@ func apply_receipt(tier:int,farm:int,expanded:bool)->void:
 	estate.apply_receipt(tier,farm,expanded)
 	resources=village.snapshot.get("resources",{}).duplicate()
 	castle_name=str(village.lots[village.own_seat].name)
+	set_production_state(village.snapshot.get("production",{}))
 	_sync_modal()
 	if is_instance_valid(arc) and arc.is_open():_refresh_arc()
 	queue_redraw()
+
+func set_production_state(production:Dictionary)->void:
+	production_enabled=COURT.is_production_receipt(production)
+	if is_instance_valid(estate):estate.apply_production(production if production_enabled else {})
+	if is_instance_valid(arc) and arc.is_open():_refresh_arc()
 
 func _layout()->void:
 	if size.x<1 or size.y<1:return
@@ -397,6 +404,7 @@ func _tap(screen:Vector2)->void:
 
 func _gui_input(event:InputEvent)->void:
 	if not is_visible_in_tree() or (is_instance_valid(arc) and arc.is_open()):return
+	if is_instance_valid(village) and village.has_method("_production_overlay_open") and village._production_overlay_open():return
 	if event is InputEventScreenTouch and event.pressed:
 		if dragging_index!=-1:
 			ignored_touches[event.index]=true
@@ -420,6 +428,7 @@ func _input(event:InputEvent)->void:
 	# The full-screen contextual overlay owns the gesture until dismissed.
 	# Do not mark this event handled: the arc must receive it instead.
 	if not is_visible_in_tree() or (is_instance_valid(arc) and arc.is_open()):return
+	if is_instance_valid(village) and village.has_method("_production_overlay_open") and village._production_overlay_open():return
 	var handled:=false
 	# Once a drag starts on the view, crossing a HUD icon cannot trigger it.
 	if event is InputEventScreenTouch:
@@ -502,9 +511,9 @@ func _arc_actions(site:String)->Array:
 		"farm":
 			actions.push_front({"id":"farm","ar":"ترقية","en":"Upgrade","icon":"farm","disabled":village.farm_button.disabled})
 			actions.append({"id":"expand","ar":"توسعة","en":"Expand","icon":"expand","disabled":village.expand_button.disabled})
-			actions.append({"id":"produce","ar":"الإنتاج","en":"Production","icon":"collect"})
+			actions.append({"id":"produce","ar":"الإنتاج","en":"Production","icon":"collect","disabled":not production_enabled})
 		"mine","marble","stone","wood":
-			actions.append({"id":"produce","ar":"الإنتاج","en":"Production","icon":site})
+			actions.append({"id":"produce","ar":"الإنتاج","en":"Production","icon":site,"disabled":not production_enabled})
 		"gate":
 			actions.push_front({"id":"village","ar":"القرية","en":"Village","icon":"village"})
 	return actions
@@ -548,7 +557,7 @@ func _arc_chosen(action:String)->void:
 		"produce":
 			# Phase 3 attaches the server-authoritative production window.
 			# Merely opening this contextual selector never changes economy.
-			production_requested.emit(site)
+			if production_enabled:production_requested.emit(site)
 		"details","upgrade","farm","expand":
 			modal_kind=site
 			modal_action=action

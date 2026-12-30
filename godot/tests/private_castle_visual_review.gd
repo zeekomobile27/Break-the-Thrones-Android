@@ -9,7 +9,17 @@ func _receipt(tier:int,farm:int,expanded:bool)->Dictionary:
 	plots.resize(100)
 	plots[44]={"seat":44,"name":"حصن الوادي","homeTier":tier,"farmTier":farm,"expanded":expanded}
 	var price:={"gold":80,"wood":60,"stone":50,"marble":5}
-	return {"schemaVersion":2,"capacity":100,"npcHomes":20,"villageId":"village-000001","villageName":{"ar":"عين الوادي","en":"Ayn Al-Wadi"},"revision":tier,"memberCount":1,"ownSeat":44,"ownRevision":tier,"resources":{"gold":500,"wood":400,"stone":400,"marble":80},"plots":plots,"catalog":{"home":[price,price,price,price,price],"farm":[price,price,price],"expand":price}}
+	var r:Dictionary={"schemaVersion":2,"capacity":100,"npcHomes":20,"villageId":"village-000001","villageName":{"ar":"عين الوادي","en":"Ayn Al-Wadi"},"revision":tier,"memberCount":1,"ownSeat":44,"ownRevision":tier,"resources":{"gold":500,"wood":400,"stone":400,"marble":80},"plots":plots,"catalog":{"home":[price,price,price,price,price],"farm":[price,price,price],"expand":price}}
+	if tier==5:
+		var defs={"farm":{"resource":"wheat","capacity":100,"unitsPerMinute":5},"marble":{"resource":"marble","capacity":30,"unitsPerMinute":1},"mine":{"resource":"gold","capacity":60,"unitsPerMinute":2},"wood":{"resource":"wood","capacity":120,"unitsPerMinute":4},"stone":{"resource":"stone","capacity":90,"unitsPerMinute":3}}
+		r.catalog.production={"hireGold":30,"maxWorkers":5,"sites":defs}
+		r.production={"hiredWorkers":5,"availableWorkers":0,"sites":{}}
+		r.serverTimeMs=1700000000000
+		r.resources.wheat=0
+		for site in defs:
+			r.production.sites[site]={"resource":defs[site].resource,"workers":1,"active":true,"stock":0,"capacity":defs[site].capacity,"unitsPerMinute":defs[site].unitsPerMinute+(farm if site=="farm" else 0),"unlocked":true,"nextTickAtMs":1700000060000}
+	return r
+
 func _snap(file:String)->void:
 	for i in 4:
 		await process_frame
@@ -49,6 +59,10 @@ func _run()->void:
 	await _snap("23-private-olive-courtyard-horse.png")
 	fixed.focus_region("marble")
 	await _snap("24-private-workshop-yard.png")
+	if fixed.estate.production_workers.has("marble"):
+		fixed.estate.production_workers.marble.clock=1.4
+		fixed.estate._work_pose(fixed.estate.production_workers.marble)
+	await _snap("27-private-production-marble.png")
 	fixed.select_region("marble")
 	assert(fixed.arc.is_open() and not fixed.modal.visible)
 	await _snap("26-private-workshop-arc.png")
@@ -64,10 +78,10 @@ func _run()->void:
 	fixed._zoom_at(.46,center)
 	fixed.focus_region("farm")
 	# Sample the production work cycle at a reproducible instant for review.
-	for worker in fixed.estate.court_residents:
-		if worker.role=="farm" and worker.work_enabled:
-			worker.clock=2.45
-			fixed.estate._work_pose(worker)
+	if fixed.estate.production_workers.has("farm"):
+		var worker:Dictionary=fixed.estate.production_workers.farm
+		worker.clock=2.45
+		fixed.estate._work_pose(worker)
 	assert(fixed.estate_camera.global_basis.is_equal_approx(basis))
 	await _snap("21-private-farm-work.png")
 	fixed.estate_camera.size=23.5

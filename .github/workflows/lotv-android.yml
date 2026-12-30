@@ -120,6 +120,9 @@ jobs:
           timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/estate_horse_smoke.gd
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/context_arc_smoke.gd
           timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/outdoor_hud_smoke.gd
+          timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_panel_smoke.gd
+          timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_integration_smoke.gd
+          timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/live_production_smoke.gd
           python3 tools/strategy_asset_audit.py
       - name: Render actual luxury-home preview and land distribution
         run: |
@@ -145,13 +148,18 @@ jobs:
           test -s "$LOTV_VISUAL_REVIEW_DIR/18-bird-detail.png"
           timeout 900s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/private_castle_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-private-render.log"
           if grep -Ei 'SHADER ERROR|shader.*(compilation failed|failed to compile)|Failed to compile shader|SCRIPT ERROR' "$RUNNER_TEMP/lotv-private-render.log"; then exit 1; fi
-          for preview in 12-private-starter.png 13-private-developed.png 14-private-reverse.png 15-castle-on-map.png 16-private-tier1.png 19-exterior-same-keep.png 20-private-overview.png 21-private-farm-work.png 22-private-tier5-full-facade.png 23-private-olive-courtyard-horse.png 25-private-context-arc.png 26-private-workshop-arc.png; do
+          for preview in 12-private-starter.png 13-private-developed.png 14-private-reverse.png 15-castle-on-map.png 16-private-tier1.png 19-exterior-same-keep.png 20-private-overview.png 21-private-farm-work.png 22-private-tier5-full-facade.png 23-private-olive-courtyard-horse.png 25-private-context-arc.png 26-private-workshop-arc.png 27-private-production-marble.png; do
             test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"
           done
           timeout 360s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/context_arc_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-context-render.log"
           timeout 480s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/outdoor_hud_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-outdoor-hud-render.log"
           if grep -Ei 'SHADER ERROR|SCRIPT ERROR|failed to compile shader' "$RUNNER_TEMP/lotv-context-render.log" "$RUNNER_TEMP/lotv-outdoor-hud-render.log"; then exit 1; fi
           for preview in 25-context-arc-village.png 26-context-arc-edge.png 30-outdoor-royal-hud.png 31-outdoor-own-castle-action.png 32-outdoor-market-en.png; do
+            test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"
+          done
+          timeout 540s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/production_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-production-render.log"
+          if grep -Ei 'SHADER ERROR|SCRIPT ERROR|failed to compile shader' "$RUNNER_TEMP/lotv-production-render.log"; then exit 1; fi
+          for preview in 33-private-production-panel-ar.png 34-market-hire-panel-ar.png 35-market-hire-panel-en.png; do
             test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"
           done
           # Where the runner already has Lavapipe, inspect the same mobile

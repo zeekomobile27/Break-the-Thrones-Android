@@ -5,6 +5,8 @@ const Session = preload("res://scripts/net/village_session.gd")
 const PrivateCourt = preload("res://scripts/strategy/fixed_castle.gd")
 const OutdoorHUD=preload("res://scripts/strategy/outdoor_royal_hud.gd")
 const ARC=preload("res://scripts/strategy/context_arc.gd")
+const PRODUCTION=preload("res://scripts/strategy/production_coordinator.gd")
+var production_coordinator:Node
 signal outdoor_context_requested(action:String,landmark:Dictionary)
 var outdoor_royal_hud:Control
 var outdoor_arc:Control
@@ -44,6 +46,9 @@ func _ready() -> void:
 	super._ready()
 	_setup_live_controls()
 	_setup_account()
+	production_coordinator=PRODUCTION.new()
+	add_child(production_coordinator)
+	production_coordinator.setup(self)
 	from_boot=session!=null and not boot_snapshot.is_empty()
 	if session==null:
 		session=Session.new()
@@ -307,11 +312,15 @@ func _strategy_ready(data: Dictionary) -> void:
 	if not _valid_snapshot(data):
 		_failure("BAD_STRATEGY_RESPONSE")
 		return
+	if not production_coordinator.accept_receipt(data):
+		_failure("BAD_PRODUCTION_RECEIPT")
+		return
 	var was_ready:=world_ready
 	snapshot=data
+	outdoor_hire_enabled=PRODUCTION.valid_production(snapshot)
 	own_seat=int(data.ownSeat)
 	world_ready=true
-	pending_action={}
+	if production_coordinator.should_clear_pending(data):pending_action={}
 	for i in LOT_COUNT:
 		var item: Variant=data.plots[i]
 		var tier:=0
@@ -338,6 +347,7 @@ func _strategy_ready(data: Dictionary) -> void:
 	else:
 		_refresh_private()
 		_update_info()
+	production_coordinator.update_receipt(snapshot)
 
 func _valid_snapshot(data: Dictionary) -> bool:
 	if int(data.get("schemaVersion",0))!=2 or int(data.get("capacity",0))!=LOT_COUNT or int(data.get("npcHomes",0))!=20:
@@ -419,6 +429,8 @@ func _prepare_private() -> void:
 	private_court=PrivateCourt.new()
 	private_layer.add_child(private_court)
 	private_court.setup(self)
+	private_court.production_requested.connect(production_coordinator.open_site)
+	private_court.market_requested.connect(_focus_market)
 	private_court.hide()
 
 func _refresh_private() -> void:
@@ -430,6 +442,7 @@ func _refresh_private() -> void:
 func _focus_own() -> void:
 	if own_seat<0 or not world_ready:
 		return
+	if is_instance_valid(production_coordinator):production_coordinator.close()
 	_close_outdoor_overlays()
 	_stop_camera_motion()
 	fingers.clear()
@@ -449,6 +462,7 @@ func _focus_own() -> void:
 
 func _show_village() -> void:
 	if not world_ready:return
+	if is_instance_valid(production_coordinator):production_coordinator.close()
 	_close_outdoor_overlays()
 	# End all private gestures and restore the original outdoor camera.
 	_stop_camera_motion()
@@ -540,7 +554,15 @@ func _select(index:int) -> void:
 		box=residence.global_transform*home_bounds_by_tier[tier]
 	_open_outdoor_arc(box,actions)
 
+func _production_overlay_open()->bool:
+	return is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch()
+
+func _input(event:InputEvent)->void:
+	if _production_overlay_open():return
+	super._input(event)
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _production_overlay_open():return
 	if world_ready and not private_view:
 		if (is_instance_valid(outdoor_arc) and outdoor_arc.is_open()) or (is_instance_valid(outdoor_royal_hud) and outdoor_royal_hud.modal.visible):
 			get_viewport().set_input_as_handled()
@@ -559,6 +581,9 @@ func _status_changed(code: String) -> void:
 
 func _failure(code: String) -> void:
 	request_busy=false
+	if is_instance_valid(production_coordinator) and production_coordinator.on_failure(code):
+		_update_info()
+		return
 	var message: String
 	match code:
 		"RESOURCES_INSUFFICIENT":message=_t("الموارد غير كافية.","Insufficient resources.")
@@ -578,6 +603,8 @@ func _failure(code: String) -> void:
 		_account_status(message)
 
 func _signed_out() -> void:
+	if is_instance_valid(production_coordinator):production_coordinator.clear()
+	outdoor_hire_enabled=false
 	_close_outdoor_overlays()
 	_stop_camera_motion()
 	if from_boot:
@@ -639,6 +666,8 @@ func _price_text(price: Dictionary) -> String:
 
 func _update_info() -> void:
 	super._update_info()
+	if is_instance_valid(production_coordinator) and production_coordinator.panel.language!=language:
+		production_coordinator.sync_language()
 	if not is_instance_valid(resource_label):
 		return
 	if not world_ready:

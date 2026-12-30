@@ -40,6 +40,15 @@ with zipfile.ZipFile(apk) as z:
         print(log)
         if result.returncode or "PASS threaded world loading" not in log or "PASS private estate and approved external castle switch" not in log or "SCRIPT ERROR" in log:
             raise SystemExit("Exported app runtime smoke failed")
+        # Exercise the actual exported UI action flow using a test-only session
+        # double, with no credentials or live Firebase production writes.
+        production=subprocess.run([godot,"--headless","--path",str(dest),"--script",
+            str(ROOT/"godot/tests/live_production_smoke.gd")],capture_output=True,text=True,timeout=90)
+        plog=production.stdout+production.stderr
+        print(plog)
+        if production.returncode or "PASS actual live scene: market arc-hire" not in plog or "SCRIPT ERROR" in plog:
+            raise SystemExit("Exported production UI runtime smoke failed")
+        print("PASS actual signed APK production UI with test-only authoritative receipts")
 print(f"PASS actual signed APK exported runtime and {len(expected)} resource paths")
 if len(sys.argv)>3:
     with zipfile.ZipFile(sys.argv[3]) as aab:

@@ -3,12 +3,31 @@ extends SceneTree
 func _initialize()->void:
 	call_deferred("_run")
 
-func _receipt(tier:int,farm:int,expanded:bool)->Dictionary:
+func _receipt(tier:int,farm:int,expanded:bool,production:Dictionary={})->Dictionary:
 	var plots:Array=[]
 	plots.resize(100)
 	plots[44]={"seat":44,"name":"Test Castle","homeTier":tier,"farmTier":farm,"expanded":expanded}
 	var price:={"gold":10,"wood":10,"stone":10,"marble":0}
-	return {"schemaVersion":2,"capacity":100,"npcHomes":20,"villageId":"village-000001","villageName":{"ar":"عين الوادي","en":"Ayn Al-Wadi"},"revision":tier,"memberCount":1,"ownSeat":44,"ownRevision":tier,"resources":{"gold":500,"wood":400,"stone":400,"marble":80},"plots":plots,"catalog":{"home":[price,price,price,price,price],"farm":[price,price,price],"expand":price}}
+	var r:Dictionary={"schemaVersion":2,"capacity":100,"npcHomes":20,"villageId":"village-000001","villageName":{"ar":"عين الوادي","en":"Ayn Al-Wadi"},"revision":tier,"memberCount":1,"ownSeat":44,"ownRevision":tier,"resources":{"gold":500,"wood":400,"stone":400,"marble":80},"plots":plots,"catalog":{"home":[price,price,price,price,price],"farm":[price,price,price],"expand":price}}
+	if not production.is_empty():
+		r.production=production.duplicate(true)
+		r.production.sites.farm.unitsPerMinute=5+farm
+		r.serverTimeMs=1700000000000
+		r.resources.wheat=0
+		r.catalog.production=_production_catalog()
+	return r
+
+func _production_catalog()->Dictionary:
+	return {"hireGold":30,"maxWorkers":5,"sites":{"farm":{"resource":"wheat","capacity":100,"unitsPerMinute":5},"marble":{"resource":"marble","capacity":30,"unitsPerMinute":1},"mine":{"resource":"gold","capacity":60,"unitsPerMinute":2},"wood":{"resource":"wood","capacity":120,"unitsPerMinute":4},"stone":{"resource":"stone","capacity":90,"unitsPerMinute":3}}}
+
+func _production(assigned:Array,active:Array,full:String="")->Dictionary:
+	var catalog:Dictionary=_production_catalog()
+	var sites:Dictionary={}
+	for site in catalog.sites:
+		var def:Dictionary=catalog.sites[site]
+		var running:bool=site in active and site in assigned
+		sites[site]={"resource":def.resource,"workers":1 if site in assigned else 0,"active":running,"stock":def.capacity if site==full else 0,"capacity":def.capacity,"unitsPerMinute":def.unitsPerMinute,"unlocked":true,"nextTickAtMs":1700000060000 if running and site!=full else null}
+	return {"hiredWorkers":5,"availableWorkers":5-assigned.size(),"sites":sites}
 
 func _touch(index:int,pos:Vector2,pressed:bool)->void:
 	var t:=InputEventScreenTouch.new()
@@ -63,8 +82,8 @@ func _tap_region(scene:Node3D,key:String)->void:
 func _verify_life(estate:Node3D)->void:
 	var roles:Dictionary={}
 	for r in estate.court_residents:roles[r.role]=r
-	assert(roles.size()==4 and roles.has("walk") and roles.has("farm") and roles.has("orchard") and roles.has("sort"))
-	var farmer:Dictionary=roles.farm
+	assert(roles.size()==2 and roles.has("walk") and roles.has("orchard"))
+	var farmer:Dictionary=estate.production_workers.farm
 	assert(farmer.work_enabled)
 	var sk:Skeleton3D=farmer.skeleton
 	farmer.clock=.20
@@ -91,8 +110,8 @@ func _verify_life(estate:Node3D)->void:
 		assert(flat.distance_to(Vector2(-4.15,9.25))>1.2)
 		assert(flat.distance_to(Vector2(0,3.25))>2.20)
 		assert(absf(p.x+3.55)<.02 and p.z>=-1.06 and p.z<=5.61)
-		for role in ["farm","orchard","sort"]:
-			assert(p.distance_to(roles[role].node.position)>1.0)
+		assert(p.distance_to(roles.orchard.node.position)>1.0)
+		for site in estate.production_workers:assert(p.distance_to(estate.production_workers[site].node.position)>1.0)
 	assert(moved)
 	print("PASS private estate worker planting with anchored skeletal feet, actual hand reach and collision-clear pedestrian route")
 
@@ -124,11 +143,10 @@ func _run()->void:
 	print("PASS private river/bank/bridge removed; fountain and actual stone roadside settlement preserved")
 	assert(fixed.estate.visible and fixed.estate_camera.current and fixed.estate_camera.projection==Camera3D.PROJECTION_PERSPECTIVE)
 	assert(fixed.estate.find_children("*","MeshInstance3D",true,false).size()>50)
-	assert(fixed.estate.court_residents.size()==4 and fixed.estate.seated_residents.size()==2)
+	assert(fixed.estate.court_residents.size()==2 and fixed.estate.seated_residents.size()==2)
+	assert(not fixed.production_enabled and fixed.estate.production_workers.is_empty())
 	assert(fixed.estate.has_node("GnarledOliveTrunk") and fixed.estate.has_node("ForecourtStoneWell"))
 	for key in ["marble","stone","wood"]:assert(fixed.estate.regions.has(key))
-	for r in fixed.estate.court_residents:
-		if r.role=="farm":assert(not r.work_enabled)
 	# True animated four-legged horse and its leader remain safely on the
 	# east courtyard lane; no fake flat image or teleport.
 	var horse_start:Vector3=fixed.estate.horse_root.position
@@ -223,9 +241,16 @@ func _run()->void:
 	fixed.market_requested.connect(func()->void:emitted.market=true)
 	_open_region(scene,"mine")
 	_choose_arc(fixed,"produce")
-	assert(emitted.site=="mine" and not fixed.arc.is_open() and scene.pending_action.is_empty())
+	assert(emitted.site=="" and fixed.arc.is_open() and scene.pending_action.is_empty())
+	_touch(0,Vector2(5,5),true)
+	_touch(0,Vector2(5,5),false)
+	assert(not fixed.arc.is_open())
 	fixed._hud_pressed("market")
 	assert(emitted.market)
+	# The production-integrated market shortcut returns to the outdoor
+	# market location; re-enter private before the next context test.
+	if not scene.private_view:scene._focus_own()
+	if scene.has_method("_production_overlay_open") and scene._production_overlay_open():scene.production_coordinator.close()
 	fixed._close_modal()
 	# Side shortcut launches the same real projected contextual overlay.
 	fixed.target=Vector2(-fixed.PAN_LIMIT.x,fixed.PAN_LIMIT.y)
@@ -252,15 +277,64 @@ func _run()->void:
 	assert(close_keep.scene_file_path.ends_with("referenceestatekeep1.glb"))
 	assert(distant_keep.scene_file_path.ends_with("referenceprivatekeep1.glb"))
 	assert(close_keep.scene_file_path!=distant_keep.scene_file_path)
-	assert(distant_keep.scale.is_equal_approx(Vector3.ONE*.62))
+	assert(distant_keep.scale.is_equal_approx(Vector3.ONE*.62))	
+	assert(fixed.estate.production_workers.is_empty())
+	# A supported server receipt enables the production window before any
+	# assignments. No worker is created merely from the castle/farm tier.
+	scene._strategy_ready(_receipt(1,0,false,_production([],[])))
+	assert(fixed.production_enabled and fixed.estate.production_workers.is_empty())
+	_open_region(scene,"mine")
+	_choose_arc(fixed,"produce")
+	assert(emitted.site=="mine" and not fixed.arc.is_open())
+	if scene.has_method("_production_overlay_open") and scene._production_overlay_open():
+		var before_overlay:Vector3=fixed.estate_camera.position
+		var center_overlay:Vector2=fixed.play_rect.get_center()
+		_touch(0,center_overlay,true)
+		_drag(0,center_overlay+Vector2(65,90),Vector2(65,90))
+		_touch(0,center_overlay+Vector2(65,90),false)
+		assert(fixed.estate_camera.position.is_equal_approx(before_overlay))
+		scene.production_coordinator.close()
+	fixed._close_modal()
+
 	var first_width:float=scene.home_bounds_by_tier[1].size.x
-	scene._strategy_ready(_receipt(5,3,true))
+	scene._strategy_ready(_receipt(5,3,true,_production(["farm","marble","mine","wood","stone"],["farm","marble","mine","wood","stone"])))
 	assert(scene.private_view and scene.session==carried and fixed.loaded_tier==5)
 	assert(scene.lots[44].residence.get_child(1).scene_file_path==scene.HOME_LEVELS[4].resource_path)
 	assert(scene.home_bounds_by_tier[5].size.x>first_width)
 	assert(fixed.loaded_farm==3 and fixed.loaded_expanded)
 	assert(fixed.estate.loaded_tier==5 and fixed.estate.crop_root.get_child_count()>0)
+	assert(fixed.estate.production_workers.size()==5)
+	var shared_meshes:Array[Mesh]=[]
+	for site in fixed.estate.production_workers:
+		var worker:Dictionary=fixed.estate.production_workers[site]
+		assert(worker.work_enabled and worker.node.position.is_equal_approx(fixed.estate.PRODUCTION_WORKPLACES[site].at))
+		assert(worker.node.name=="ProductionWorker_"+site)
+		# Distinct Skeleton3D instances, shared imported immutable mesh asset.
+		var instances:Array=worker.node.find_children("*","MeshInstance3D",true,false)
+		assert(not instances.is_empty())
+		shared_meshes.append(instances[0].mesh)
+		var skeleton:Skeleton3D=worker.skeleton
+		worker.clock=.15
+		fixed.estate._work_pose(worker)
+		var first_hand:Vector3=skeleton.get_bone_global_pose(skeleton.find_bone("wrist.R")).origin
+		worker.clock=1.8
+		fixed.estate._work_pose(worker)
+		var other_hand:Vector3=skeleton.get_bone_global_pose(skeleton.find_bone("wrist.R")).origin
+		assert(first_hand.distance_to(other_hand)>.018,"No genuine work motion on "+site)
+	for mesh in shared_meshes:assert(mesh==shared_meshes[0])
 	_verify_life(fixed.estate)
+	var old_stone:Node3D=fixed.estate.production_workers.stone.node
+	var old_marble:Node3D=fixed.estate.production_workers.marble.node
+	scene._strategy_ready(_receipt(5,3,true,_production(["farm","marble","mine","wood"],["farm","mine","wood"],"wood")))
+	assert(not fixed.estate.production_workers.has("stone") and not is_instance_valid(old_stone))
+	assert(fixed.estate.production_workers.marble.node==old_marble and not fixed.estate.production_workers.marble.work_enabled)
+	assert(not fixed.estate.production_workers.wood.work_enabled) # active but full
+	assert(fixed.estate.production_workers.farm.work_enabled and fixed.estate.production_workers.mine.work_enabled)
+	scene._strategy_ready(_receipt(5,3,true,_production(["farm","marble","mine","wood"],["farm","marble","mine","wood"])))
+	assert(fixed.estate.production_workers.marble.node==old_marble and fixed.estate.production_workers.marble.work_enabled)
+	assert(fixed.estate.production_workers.wood.work_enabled)
+	print("PASS authenticated assigned workers only, actual five site work motions, shared meshes, stopped/full idle, unassignment frees worker")
+
 	for seat in fixed.estate.seated_residents:
 		var sk:Skeleton3D=seat.skeleton
 		seat.clock=.5
@@ -301,6 +375,9 @@ func _run()->void:
 	assert(fixed.modal_buttons.farm.visible and fixed.modal_buttons.farm.disabled)
 	_tap_region(scene,"marble")
 	assert(not fixed.modal_buttons.upgrade.visible and not fixed.modal_buttons.farm.visible)
+	_tap_region(scene,"farm")
+	scene._strategy_ready(_receipt(5,3,true))
+	assert(not fixed.production_enabled and fixed.estate.production_workers.is_empty())
 	_tap_region(scene,"farm")
 	scene.language="en"
 	scene._update_info()

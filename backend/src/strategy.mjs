@@ -2,6 +2,7 @@
 // intact; all new strategy state lives in a separate namespace. One existing
 // callable handles the requests. There is no client-side authoritative economy.
 import {DomainError} from './allocation.mjs';
+import {PRODUCTION_ACTIONS,PRODUCTION_CATALOG,productionHasSite,validProductionSite,productionClock,settleProduction,projectProduction,mutateProduction} from './production.mjs';
 export const STRATEGY_CAPACITY=100;
 export const NPC_HOME_COUNT=20;
 export const MAX_HOME_LEVEL=5;
@@ -20,9 +21,17 @@ const cost=(gold,wood,stone,marble=0)=>Object.freeze({gold,wood,stone,marble});
 export const STRATEGY_PRICES=Object.freeze({
   home:Object.freeze([cost(10,20,20),cost(30,45,50),cost(75,90,100),cost(150,150,160,20),cost(300,250,270,60)]),
   farm:Object.freeze([cost(15,20,8),cost(35,45,18),cost(75,75,40)]),
-  expand:cost(35,35,45)
+  expand:cost(35,35,45),
+  production:PRODUCTION_CATALOG
 });
 const ownKeys=Object.keys(START);
+const readActions=['enter','snapshot'];
+const constructionActions=['build','upgrade','farm','expand'];
+const requestIdValid=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{12,80}$/.test(id);
+// Revision remains the primary permanent stale-replay guard. Keep a compact
+// recent ID ring on the same document as an additional misuse guard; no new
+// request documents or Firestore operations are needed.
+const REQUEST_HISTORY_LIMIT=64;
 function validUid(uid){if(typeof uid!=='string'||!uid||uid.length>128||/[\/\p{C}]/u.test(uid))err('unauthenticated','AUTH_REQUIRED');}
 function validName(name){
  if(typeof name!=='string'||name.length>100)err('invalid-argument','NAME_INVALID');
@@ -33,11 +42,12 @@ function validName(name){
 function validateRequest(raw){
  if(!raw||typeof raw!=='object'||Array.isArray(raw)||typeof raw.action!=='string')err('invalid-argument','ACTION_INVALID');
  const action=raw.action;
- if(!['enter','snapshot','build','upgrade','farm','expand'].includes(action))err('invalid-argument','ACTION_INVALID');
- const keys=action==='enter'?['action','name']:action==='snapshot'?['action']:['action','requestId','expectedRevision'];
+ if(![...readActions,...constructionActions,...PRODUCTION_ACTIONS].includes(action))err('invalid-argument','ACTION_INVALID');
+ const keys=action==='enter'?['action','name']:action==='snapshot'?['action']:['action','requestId','expectedRevision',...(productionHasSite(action)?['site']:[])];
  if(Object.keys(raw).some(k=>!keys.includes(k)))err('invalid-argument','ACTION_FIELDS_INVALID');
- if(!['enter','snapshot'].includes(action)){
-  if(typeof raw.requestId!=='string'||!/^[A-Za-z0-9_-]{12,80}$/.test(raw.requestId)||!Number.isSafeInteger(raw.expectedRevision)||raw.expectedRevision<0)err('invalid-argument','ACTION_INVALID');
+ if(!readActions.includes(action)){
+  if(!requestIdValid(raw.requestId)||!Number.isSafeInteger(raw.expectedRevision)||raw.expectedRevision<0)err('invalid-argument','ACTION_INVALID');
+  if(productionHasSite(action)&&!validProductionSite(raw.site))err('invalid-argument','PRODUCTION_SITE_INVALID');
  }
  return raw;
 }
@@ -54,52 +64,96 @@ function assertMember(p,v,uid){
  const slot=v.slots[p.seat];
  if(slot.homeTier!==p.homeTier||slot.farmTier!==p.farmTier||slot.expanded!==p.expanded||slot.name!==p.name)err('failed-precondition','MEMBERSHIP_OUT_OF_SYNC');
 }
-function response(p,v,receipt=null){
- return {schemaVersion:STRATEGY_SCHEMA,villageId:v.id,villageName:{ar:v.nameAr,en:v.nameEn},capacity:STRATEGY_CAPACITY,npcHomes:NPC_HOME_COUNT,revision:v.revision,memberCount:v.memberCount,ownSeat:p.seat,ownRevision:p.revision,resources:{...p.resources},catalog:STRATEGY_PRICES,
+function response(p,v,nowMs,receipt=null){
+ return {schemaVersion:STRATEGY_SCHEMA,villageId:v.id,villageName:{ar:v.nameAr,en:v.nameEn},capacity:STRATEGY_CAPACITY,npcHomes:NPC_HOME_COUNT,revision:v.revision,memberCount:v.memberCount,ownSeat:p.seat,ownRevision:p.revision,resources:{...p.resources,wheat:p.resources.wheat??0},catalog:STRATEGY_PRICES,
+  serverTimeMs:nowMs,production:projectProduction(p,nowMs),
   plots:v.slots.map((s,i)=>s?{seat:i,name:s.name,homeTier:s.homeTier,farmTier:s.farmTier,expanded:s.expanded}:null),receipt};
 }
-function mutate(p,raw){
- let price,next={...p,resources:{...p.resources},revision:p.revision+1,lastRequestId:raw.requestId,lastAction:raw.action};
- switch(raw.action){
-  case 'build':
-   if(p.homeTier!==0)err('failed-precondition','HOME_ALREADY_BUILT');
-   price=STRATEGY_PRICES.home[0];next.homeTier=1;break;
-  case 'upgrade':
-   if(p.homeTier<1||p.homeTier>=MAX_HOME_LEVEL)err('failed-precondition','HOME_LEVEL_INVALID');
-   price=STRATEGY_PRICES.home[p.homeTier];next.homeTier=p.homeTier+1;break;
-  case 'expand':
-   if(p.homeTier<1||p.expanded)err('failed-precondition','EXPANSION_INVALID');
-   price=STRATEGY_PRICES.expand;next.expanded=true;break;
-  case 'farm':
-   if(p.homeTier<1||!p.expanded||p.farmTier>=MAX_FARM_LEVEL)err('failed-precondition','FARM_EXPANSION_REQUIRED');
-   price=STRATEGY_PRICES.farm[p.farmTier];next.farmTier=p.farmTier+1;break;
-  default:err('invalid-argument','ACTION_INVALID');
- }
- if(ownKeys.some(k=>p.resources[k]<price[k]))err('resource-exhausted','RESOURCES_INSUFFICIENT');
- for(const k of ownKeys)next.resources[k]-=price[k];
- return next;
+function requestHistory(p){
+ const ids=p.recentRequestIds??[];
+ if(!Array.isArray(ids)||ids.length>REQUEST_HISTORY_LIMIT||ids.some(id=>!requestIdValid(id))||(p.lastRequestId!==undefined&&!requestIdValid(p.lastRequestId)))err('failed-precondition','REQUEST_HISTORY_INVALID');
+ return [...new Set([...ids,...(p.lastRequestId?[p.lastRequestId]:[])])];
 }
-export async function strategyAction(store,uid,request){
- validUid(uid);const raw=validateRequest(request);
+function exactReplay(p,raw){
+ // Old strategy-v2 writes have no lastExpectedRevision/lastSite fields.
+ return p.lastAction===raw.action&&(p.lastSite??null)===(raw.site??null)&&
+  (p.lastExpectedRevision??p.revision-1)===raw.expectedRevision;
+}
+function mutationReceipt(raw,replayed,details=null){
+ const receipt={requestId:raw.requestId,action:raw.action,replayed,...(raw.site?{site:raw.site}:{})};
+ if(raw.action==='collect_production'){
+  const def=PRODUCTION_CATALOG.sites[raw.site];
+  if(!details||details.resource!==def.resource||!Number.isSafeInteger(details.amount)||details.amount<=0||details.amount>def.capacity)err('failed-precondition','PRODUCTION_RECEIPT_INVALID');
+  return {...receipt,resource:details.resource,amount:details.amount};
+ }
+ return receipt;
+}
+function mutate(p,raw,nowMs){
+ let next,details=null;
+ if(PRODUCTION_ACTIONS.includes(raw.action)){
+  const result=mutateProduction(p,raw,nowMs);next=result.next;details=result.details??null;
+ }else{
+  let price;
+  next={...p,resources:{...p.resources},production:settleProduction(p,nowMs)};
+  switch(raw.action){
+   case 'build':
+    if(p.homeTier!==0)err('failed-precondition','HOME_ALREADY_BUILT');
+    price=STRATEGY_PRICES.home[0];next.homeTier=1;break;
+   case 'upgrade':
+    if(p.homeTier<1||p.homeTier>=MAX_HOME_LEVEL)err('failed-precondition','HOME_LEVEL_INVALID');
+    price=STRATEGY_PRICES.home[p.homeTier];next.homeTier=p.homeTier+1;break;
+   case 'expand':
+    if(p.homeTier<1||p.expanded)err('failed-precondition','EXPANSION_INVALID');
+    price=STRATEGY_PRICES.expand;next.expanded=true;break;
+   case 'farm':
+    if(p.homeTier<1||!p.expanded||p.farmTier>=MAX_FARM_LEVEL)err('failed-precondition','FARM_EXPANSION_REQUIRED');
+    price=STRATEGY_PRICES.farm[p.farmTier];next.farmTier=p.farmTier+1;
+    // Whole minutes were settled at the old rate. Start a fresh partial
+    // minute so a historic interval cannot be revalued at the upgraded rate.
+    next.production.sites.farm.lastAtMs=Math.max(nowMs,next.production.sites.farm.lastAtMs);
+    break;
+   default:err('invalid-argument','ACTION_INVALID');
+  }
+  if(ownKeys.some(k=>p.resources[k]<price[k]))err('resource-exhausted','RESOURCES_INSUFFICIENT');
+  for(const k of ownKeys)next.resources[k]-=price[k];
+ }
+ if(p.revision===Number.MAX_SAFE_INTEGER)err('failed-precondition','REVISION_LIMIT');
+ return {next:{...next,revision:p.revision+1,lastRequestId:raw.requestId,lastAction:raw.action,lastSite:raw.site??null,lastExpectedRevision:raw.expectedRevision,lastReceiptDetails:details,
+  recentRequestIds:[...requestHistory(p),raw.requestId].slice(-REQUEST_HISTORY_LIMIT)},details};
+}
+// Config is a non-request server-only argument to permit deterministic domain
+// tests. The callable supplies only store, authenticated UID and raw request.
+// Capture the clock once, not once per Firestore transaction retry.
+export async function strategyAction(store,uid,request,{now=Date.now}={}){
+ validUid(uid);const raw=validateRequest(request),nowMs=productionClock(now());
  return store.run(async tx=>{
   const pp=PLAYER(uid),p=await tx.read(pp);
   if(p){
    if(p.status!=='active')err('permission-denied','ACCOUNT_UNAVAILABLE');
    if(!Number.isSafeInteger(p.ordinal)||p.ordinal<1)err('failed-precondition','MEMBERSHIP_INVALID');
    const vp=VILLAGE(p.ordinal),v=await tx.read(vp);assertVillage(v);assertMember(p,v,uid);
-   if(raw.action==='enter'||raw.action==='snapshot')return response(p,v);
-   // Exact repeat after a lost response is idempotent; older requests with
-   // stale expected revision are refused, even if their ID is replayed.
+   if(readActions.includes(raw.action))return response(p,v,nowMs);
+   // Exact repeat of the most recent mutation after a lost response is
+   // idempotent. A different site/expected revision is not the same request.
    if(p.lastRequestId===raw.requestId){
-    if(p.lastAction!==raw.action)err('invalid-argument','REQUEST_ID_REUSED');
-    return response(p,v,{requestId:raw.requestId,action:raw.action,replayed:true});
+    if(!exactReplay(p,raw))err('invalid-argument','REQUEST_ID_REUSED');
+    return response(p,v,nowMs,mutationReceipt(raw,true,p.lastReceiptDetails));
    }
    if(p.revision!==raw.expectedRevision)err('failed-precondition','STRATEGY_STATE_CHANGED');
-   const next=mutate(p,raw),slots=v.slots.slice();
+   if(requestHistory(p).includes(raw.requestId))err('invalid-argument','REQUEST_ID_REUSED');
+   const {next,details}=mutate(p,raw,nowMs);
+   const receipt=mutationReceipt(raw,false,details);
+   // Hiring, assignments and resource claims are private. The shared
+   // village document (and its public revision) need not be written.
+   if(PRODUCTION_ACTIONS.includes(raw.action)){
+    tx.write(pp,{...next,updatedAt:tx.serverTime()});
+    return response(next,v,nowMs,receipt);
+   }
+   const slots=v.slots.slice();
    slots[p.seat]={...slots[p.seat],homeTier:next.homeTier,farmTier:next.farmTier,expanded:next.expanded};
    const updated={...v,slots,revision:v.revision+1};
    tx.write(pp,{...next,updatedAt:tx.serverTime()});tx.write(vp,updated);
-   return response(next,updated,{requestId:raw.requestId,action:raw.action,replayed:false});
+   return response(next,updated,nowMs,receipt);
   }
   if(raw.action!=='enter')err('failed-precondition','STRATEGY_ENTER_REQUIRED');
   if(raw.name==null)return {schemaVersion:STRATEGY_SCHEMA,needsName:true};
@@ -118,6 +172,6 @@ export async function strategyAction(store,uid,request){
   tx.create(pp,{...player,createdAt:tx.serverTime()});
   if(existing)tx.write(vp,updated);else tx.create(vp,updated);
   if(alloc)tx.write(REG,na);else tx.create(REG,na);
-  return response(player,updated);
+  return response(player,updated,nowMs);
  });
 }
