@@ -32,6 +32,30 @@ const requestIdValid=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{12,80}$/.test(id)
 // recent ID ring on the same document as an additional misuse guard; no new
 // request documents or Firestore operations are needed.
 const REQUEST_HISTORY_LIMIT=64;
+// Instance-local routing hints only. Never store user/auth records, balances,
+// receipts, ownership, or village document data. Every request still reads
+// and validates the live player and village in a single transaction.
+const ROUTE_HINT_LIMIT=512;
+const ROUTE_HINT_TTL_MS=60_000;
+const storeRouteHints=new WeakMap();
+function routeHints(store){
+ let hints=storeRouteHints.get(store);
+ if(!hints){hints=new Map();storeRouteHints.set(store,hints);}
+ return hints;
+}
+function hintedOrdinal(hints,uid,nowMs){
+ const entry=hints.get(uid);
+ if(!entry)return null;
+ if(nowMs<entry.at||nowMs-entry.at>=ROUTE_HINT_TTL_MS){hints.delete(uid);return null;}
+ return entry.ordinal;
+}
+function rememberOrdinal(hints,uid,ordinal,nowMs){
+ if((hints.get(uid)?.at??-1)>nowMs)return;
+ hints.delete(uid);
+ if(!Number.isSafeInteger(ordinal)||ordinal<1)return;
+ hints.set(uid,{ordinal,at:nowMs});
+ if(hints.size>ROUTE_HINT_LIMIT) hints.delete(hints.keys().next().value);
+}
 function validUid(uid){if(typeof uid!=='string'||!uid||uid.length>128||/[\/\p{C}]/u.test(uid))err('unauthenticated','AUTH_REQUIRED');}
 function validName(name){
  if(typeof name!=='string'||name.length>100)err('invalid-argument','NAME_INVALID');
@@ -126,12 +150,21 @@ function mutate(p,raw,nowMs){
 // Capture the clock once, not once per Firestore transaction retry.
 export async function strategyAction(store,uid,request,{now=Date.now}={}){
  validUid(uid);const raw=validateRequest(request),nowMs=productionClock(now());
- return store.run(async tx=>{
-  const pp=PLAYER(uid),p=await tx.read(pp);
+ const hints=routeHints(store),hint=hintedOrdinal(hints,uid,nowMs);
+ let confirmedOrdinal=null;
+ const responseData=await store.run(async tx=>{
+  confirmedOrdinal=null; // reset per transaction attempt; only remember after commit
+  const pp=PLAYER(uid);
+  const batch=hint!==null&&typeof tx.readMany==='function'
+   ?await tx.readMany([pp,VILLAGE(hint)]):null;
+  const p=batch?batch[0]:await tx.read(pp);
   if(p){
    if(p.status!=='active')err('permission-denied','ACCOUNT_UNAVAILABLE');
    if(!Number.isSafeInteger(p.ordinal)||p.ordinal<1)err('failed-precondition','MEMBERSHIP_INVALID');
-   const vp=VILLAGE(p.ordinal),v=await tx.read(vp);assertVillage(v);assertMember(p,v,uid);
+   // A stale hint can never select a village or authorize membership.
+   // If the current player's ordinal differs, fetch its authoritative village.
+   const vp=VILLAGE(p.ordinal),v=batch&&p.ordinal===hint?batch[1]:await tx.read(vp);
+   assertVillage(v);assertMember(p,v,uid);confirmedOrdinal=p.ordinal;
    if(readActions.includes(raw.action))return response(p,v,nowMs);
    // Exact repeat of the most recent mutation after a lost response is
    // idempotent. A different site/expected revision is not the same request.
@@ -172,6 +205,9 @@ export async function strategyAction(store,uid,request,{now=Date.now}={}){
   tx.create(pp,{...player,createdAt:tx.serverTime()});
   if(existing)tx.write(vp,updated);else tx.create(vp,updated);
   if(alloc)tx.write(REG,na);else tx.create(REG,na);
+  confirmedOrdinal=ordinal;
   return response(player,updated,nowMs);
  });
+ rememberOrdinal(hints,uid,confirmedOrdinal,nowMs);
+ return responseData;
 }
