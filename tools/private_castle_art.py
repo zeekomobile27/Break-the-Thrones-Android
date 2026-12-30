@@ -1332,36 +1332,117 @@ def estate_marble_hall(a,x,z):
     for i in range(3):a.box(MARBLE,(x+1.95+i*.31,.14,z+2.90),(.27,.25,.66),ASHLAR)
 
 
+def _estate_rock_wedge(a,x,z,w,d,h,y=0,tint=(.85,.82,.77,1),top_scale=.72):
+    """Angular bedrock with sloping strata and fractured facets, UVs in
+    world metres. The irregular profile is real mesh, not a rock billboard."""
+    from math import sqrt
+    rng=a.rng
+    sides=9
+    phase=rng.uniform(0,tau)
+    # Offset every layer rather than just shrinking a round boulder.
+    outline=[(cos(tau*k/sides)*rng.uniform(.86,1.09),
+              sin(tau*k/sides)*rng.uniform(.86,1.09)) for k in range(sides)]
+    rings=[]
+    for j,(yy,s) in enumerate([(0,.95),(.28,1.),(.43,.90),(.70,.85),(1.,top_scale)]):
+        ring=[]
+        for k,(u,v) in enumerate(outline):
+            shift=.09*sin(k*2.6+j*.8+phase)
+            ring.append((x+(u*s+shift+j*.014)*w*.5,
+                         y+yy*h+(h*.054*sin(k*2.1+phase+j*.72) if j else 0),
+                         z+(v*s+shift-j*.022)*d*.5))
+        rings.append(ring)
+    m=a.m(MOUNTAIN)
+    # Each layer has coherent tint; alternating narrow faces read as bedding.
+    for row in range(len(rings)-1):
+        for k in range(sides):
+            q=(k+1)%sides
+            p= rings[row][k],rings[row+1][k],rings[row+1][q],rings[row][q]
+            factor=(.94, .83, 1., .91)[row]*rng.uniform(.91,1.08)
+            c=tuple(min(1,v*factor) for v in tint[:3])+(1,)
+            # Stable UV based on dominant horizontal direction; no texture
+            # stretched across individual faces or uniformly painted seams.
+            ux=abs(p[3][0]-p[0][0])>=abs(p[3][2]-p[0][2])
+            uv=[((v[0] if ux else v[2])*.67,v[1]*.67) for v in p]
+            m.quad(*p,c,uv)
+    summit=(x+.065*w,y+h*.97,z-.035*d)
+    for k in range(sides):
+        p=summit,rings[-1][(k+1)%sides],rings[-1][k]
+        m.triangle(p,[(v[0]*.67,v[2]*.67) for v in p],tint)
+
+
+def _estate_hoist(a,x,z,base,top,span=1.8,depth=1.55):
+    """Four square timber legs with genuine lattice bracing and rope
+    winding pulley, using aged acacia shared across the village."""
+    half=span*.5; hd=depth*.5
+    for s in (-1,1):
+        for t in (-1,1):
+            # Hewn tapering uprights and their footings.
+            foot=(x+s*half,base,z+t*hd)
+            crown=(x+s*half*.56,top,z+t*hd*.56)
+            a.box(STONE,(foot[0],base+.075,foot[2]),(.40,.15,.42),AGED)
+            a.beam((foot[0],base+.12,foot[2]),crown,.13)
+        # Long diagonals brace the shaft frame without blocking the front.
+        a.beam((x+s*half,base+.25,z-hd),(x+s*half*.63,top-.25,z+hd*.62),.085)
+        a.beam((x+s*half,base+.25,z+hd),(x+s*half*.63,top-.25,z-hd*.62),.085)
+        a.beam((x+s*half,base+.27,z-hd),(x+s*half,base+.27,z+hd),.087)
+    for t in (-1,1):
+        a.beam((x-half*.66,top-.12,z+t*hd*.60),(x+half*.66,top-.12,z+t*hd*.60),.139)
+    a.beam((x-half*.90,top+.015,z),(x+half*.90,top+.015,z),.13)
+    # Pulley wheel lies in the vertical plane; central spindle, spokes, cable.
+    cy=top-.42
+    for k in range(16):
+        t=tau*k/16;q=tau*(k+1)/16
+        u=(x,cy+.35*cos(t),z+.35*sin(t))
+        v=(x,cy+.35*cos(q),z+.35*sin(q))
+        a.beam(u,v,.044)
+        if k%2==0:a.beam((x,cy,z),u,.027)
+    a.beam((x-half*.63,cy,z),(x+half*.63,cy,z),.083)
+    pipe(a.m(WOOD),[(x,cy+.26,z+.23),(x,cy,z+.35),(x,base+.36,z+.35)],.026,(.73,.58,.36,1),7)
+
+
 def estate_stone_yard(a,x,z):
-    """Open stone-dressing quarry yard with stepped cut face, dry-laid
-    blocks, chipping debris and a low rear shade instead of a hall."""
-    a.box(GROUND,(x,.06,z),(6.2,.12,4.9),(.70,.61,.48,1))
-    for sx in (-1,1):
-        fortress_wall(a,x+sx*3.0,z-1.28,2.45,1.0,.07,1,sx,.39)
-    # Staggered quarry face and irregular boulders against the rear cut.
-    for row,(yy,span) in enumerate([(.48,5.9),(1.14,5.05),(1.72,3.9)]):
-        n=max(3,round(span/.77))
-        for j in range(n):
-            xx=x-span/2+(j+.5)*span/n
-            a.box(STONE,(xx,yy,z-1.97-row*.18),(span/n-.036,.59+row*.025,.68),(.73+.03*row,.70+.03*row,.63+.02*row,1))
-    for j in range(9):
-        angle=j*2.399
-        ellipsoid(a.m(MOUNTAIN),(x+1.93+(j%3)*.29,.29+(j%2)*.23,z-.94+(j//3)*.54),.31+a.rng.random()*.28,.34+a.rng.random()*.23,.36+a.rng.random()*.20,(.87,.83,.75,1),a.rng.randrange(1<<30),angle)
-    for j in range(7):
-        a.box(STONE,(x-2.05+(j%2)*.78,.31+(j//4)*.46,z-.88+(j//2%2)*.72),(.70,.44,.65),(.85,.80,.71,1))
-    # An open-air cutter's bench on the sunlit front; a rear cedar shade
-    # covers stored tools only. The silhouette reads as a quarry, not a shop.
-    workbench(a,x,z+1.25,WOOD,2.0)
-    for j in range(3):a.box(STONE,(x-.55+j*.52,1.12,z+1.25),(.38,.16,.36),AGED)
-    for xx in (x-2.68,x-.95):
-        for zz in (z-1.8,z-.30):a.beam((xx,.08,zz),(xx,2.07,zz),.081)
-    for j in range(7):
-        xx=x-2.76+j*.31
-        a.beam((xx,2.12,z-2.03),(xx,2.12,z-.12),.058)
-    a.box(CANVAS,(x-1.83,2.17,z-1.04),(2.10,.045,2.13),(.68,.64,.51,1))
+    """Open-air quarry: a limestone extraction face, separated battered stone
+    terraces, working derrick and real inventory rather than a repeated shed."""
+    a.box(GROUND,(x,.06,z),(6.2,.12,4.9),(.78,.70,.57,1))
+    # Behind the worker: an exposed cut face with asymmetric bench courses;
+    # rough angular blasted edges break the horizontal hand-hewn ledges.
+    for j in range(5):
+        xx=x-2.37+j*1.12
+        _estate_rock_wedge(a,xx,z-1.78,1.38,1.35,1.0+a.rng.random()*.4,0,
+                           (.98,.96,.86,1),.87)
+    for j in range(4):
+        xx=x-2.08+j*1.20
+        _estate_rock_wedge(a,xx,z-2.02,1.44,1.02,.82+a.rng.random()*.25,1.0,
+                           (.96,.92,.83,1),.71)
+    # Layered ledges and cut scars are uneven relief on the quarry's exposed
+    # face. Narrow cuts imply extracted blocks, with no perfectly tiled cliff.
     for j in range(8):
-        angle=j*2.399
-        ellipsoid(a.m(MOUNTAIN),(x+2.3+.55*cos(angle),.12,z+1.55+.56*sin(angle)),.12,.14,.17,(.88,.82,.70,1),a.rng.randrange(1<<30),angle)
+        xx=x-2.6+j*.66
+        hh=.45+a.rng.random()*.35
+        a.box(STONE,(xx,hh*.5,z-1.05+a.rng.uniform(-.10,.12)),
+              (.58,hh,.54),(.93,.88,.79,1))
+    # A traditional timber lifting frame loaded onto stone footings: upright,
+    # rope wheel, angled boom and counter-braces. Keep worker's central apron free.
+    _estate_hoist(a,x+1.98,z-.63,.14,3.32,1.42,1.12)
+    a.beam((x+1.98,3.28,z-.63),(x+.95,2.88,z+.33),.112)
+    pipe(a.m(WOOD),[(x+.95,2.86,z+.33),(x+.95,1.20,z+.33)],.021,(.71,.55,.32,1),6)
+    # Squared stone and slab stock; each individual block has beveled faces.
+    for j in range(6):
+        xx=x-2.47+(j%2)*.84; zz=z-.62+(j//2%2)*.86
+        a.box(STONE,(xx,.33+(j//4)*.57,zz),(.76,.53,.73),
+              (.98-a.rng.random()*.09,.92,.82,1))
+    for i in range(4):
+        a.box(STONE,(x+2.02,.20+i*.16,z+.55),(1.04,.15,.74),(.92,.86,.76,1))
+    workbench(a,x,z+1.25,WOOD,2.0)
+    for j in range(3):
+        a.box(STONE,(x-.55+j*.52,1.12,z+1.25),(.38,.16,.36),AGED)
+    # Stone chisel, wooden mallet, and rough chips around the slab yard.
+    a.beam((x+.50,1.225,z+1.04),(x+.82,1.225,z+1.14),.032)
+    a.box(WOOD,(x+.82,1.26,z+1.14),(.13,.11,.18),DARK_CEDAR)
+    for j in range(15):
+        ang=j*2.399;r=.31+(j%5)*.085
+        _estate_rock_wedge(a,x+2.13+r*cos(ang),z+1.56+r*sin(ang),
+                           .16+(j%3)*.055,.16,.13+(j%2)*.06,0,(.93,.85,.70,1),.66)
 
 
 def estate_timber_shed(a,x,z):
@@ -1430,65 +1511,91 @@ def estate_fractured_outcrop(a,x,z,width,height,depth,seed_scale=1):
 
 
 def estate_gold_mine(a,x,z):
-    """Timber-supported real recessed mine portal, fractured rocky hillside,
-    tapering headframe atop the rock and shallow ore railway. The accessible
-    worker/ore loading point remains at the same authoritative location."""
-    # Massive cliff on either side of a real central opening: no fake
-    # transparent arrow or solid circular rock where the doorway should be.
-    estate_fractured_outcrop(a,x-2.35,z-.55,2.65,3.16,4.75)
-    estate_fractured_outcrop(a,x+2.35,z-.87,2.75,3.64,4.60)
-    estate_fractured_outcrop(a,x,z-2.0,4.85,3.92,3.35)
-    elevate(a,2.15,estate_fractured_outcrop,x-.12,z-.64,3.15,1.16,2.80)
-    # Gabled timber mouth with open space to a deeply recessed dark cave.
-    # Keep adjacent rocks from intruding into the entrance center.
-    a.box(WOOD,(x,.94,z-.18),(1.85,1.88,.12),(.15,.13,.10,1))
-    a.box(MORTAR,(x,.07,z+.03),(1.9,.13,2.05),(.45,.40,.37,1))
-    for sx in (-1,1):
-        a.box(WOOD,(x+sx*1.02,.99,z+.80),(.23,1.98,.30),DARK_CEDAR)
-        a.beam((x+sx*1.03,1.92,z+.80),(x+sx*.93,1.92,z-.67),.15)
-        a.box(WOOD,(x+sx*.91,.96,z-.58),(.16,1.88,.24),DARK_CEDAR)
-    a.beam((x-1.18,2.05,z+.80),(x+1.18,2.05,z+.80),.19)
-    for sx in [-1,1]:
-        a.beam((x+sx*1.0,1.37,z+.80),(x+sx*.53,1.96,z+.80),.10)
-    # Timber headframe stands on the back rock's broad shoulders.
-    base=2.76;top=5.12;cz=z-1.63
+    """Rock-cut tunnel with true opening and a large fractured crag rising
+    over it. Timber posts, side walls, roof and floor extend well inside
+    the mountain; mining railway runs beneath an authentic winding frame."""
+    # Rock wedges create a connected layered mass. Their dimensions leave
+    # the central corridor (+Z entrance to deep interior at z-2.65) clear.
+    for xx,zz,w,d,h,c in [
+       (-2.71,-.50,2.95,4.47,3.25,(.87,.84,.78,1)),
+       (2.62,-.68,2.95,4.40,3.60,(.83,.80,.76,1)),
+       (-2.29,-1.82,2.78,2.42,3.86,(.82,.79,.75,1)),
+       (2.11,-1.77,2.62,2.57,3.90,(.88,.84,.78,1)),
+       (.00,-2.97,4.46,.84,3.29,(.81,.77,.72,1))]:
+        _estate_rock_wedge(a,x+xx,z+zz,w,d,h,0,c,.68)
+    # Bridging strata are lifted above the tunnel, not intersected with its
+    # open mouth. Central cap reaches the head-frame foundation.
+    _estate_rock_wedge(a,x-.29,z-.77,4.38,3.56,1.67,2.14,(.91,.87,.81,1),.76)
+    _estate_rock_wedge(a,x+.62,z-1.61,3.14,2.65,.72,3.16,(.88,.83,.76,1),.82)
+    for xx,zz,w,d,h in [(-3.02,.82,1.04,1.38,.76),(2.97,.97,1.29,1.22,.99),
+                         (-2.15,.77,.91,1.34,1.79),(2.07,.57,1.04,1.44,1.91)]:
+        _estate_rock_wedge(a,x+xx,z+zz,w,d,h,0,(.90,.85,.78,1),.71)
+    # Tunnel passage extends 3.52 m into the mountain; the only back wall is
+    # at z-2.72. There is no black board directly behind the doorway.
+    a.box(GROUND,(x,.035,z-.58),(2.10,.075,4.33),(.40,.36,.30,1))
     for side in (-1,1):
-        xx=x+side*1.02
-        for sz in (-1,1):
-            zz=cz+sz*.96
-            a.beam((xx,base,zz),(x+side*.58,top,cz+sz*.37),.12)
-        a.beam((xx,base+.23,cz-.89),(xx,base+.23,cz+.89),.085)
-        a.beam((xx,base+.24,cz+.86),(x+side*.61,top-.19,cz-.39),.072)
-        a.beam((xx,base+.24,cz-.86),(x+side*.61,top-.19,cz+.39),.072)
-    a.box(WOOD,(x,top,cz),(1.58,.19,1.06),DARK_CEDAR)
-    a.beam((x-.80,top+.04,cz),(x+.80,top+.04,cz),.12)
-    # Rope winding drum with wheel and cable dropping into mine.
-    for j in range(14):
-        t=j*tau/14.;q=(j+1)*tau/14.
-        u=(x+.09,top-.48+.42*cos(t),cz+.42*sin(t))
-        v=(x+.09,top-.48+.42*cos(q),cz+.42*sin(q))
-        a.beam(u,v,.043)
-        if j%2==0:a.beam((x+.09,top-.48,cz),u,.026)
-    a.beam((x-.65,top-.48,cz),(x+.65,top-.48,cz),.071)
-    pipe(a.m(WOOD),[(x+.09,top-.16,cz+.25),(x+.09,3.72,cz+.39),(x+.09,3.07,cz+.40)],.020,(.77,.62,.42,1),5)
-    for dx in (-.44,.44):
-        a.box(WOOD,(x+dx,.09,z+1.80),(.075,.12,2.75),(.46,.39,.32,1))
-    for i in range(7):
-        a.box(WOOD,(x,.052,z+.48+i*.43),(1.18,.10,.15),(.60,.48,.36,1))
-    # A compact ore cart outside the portal; preserve side worker area.
-    a.box(WOOD,(x,.40,z+2.15),(1.11,.45,.93),DARK_CEDAR)
+        a.box(MOUNTAIN,(x+side*1.17,1.01,z-.87),(.26,2.04,3.57),(.46,.42,.37,1))
+    a.box(MOUNTAIN,(x,2.15,z-.87),(2.45,.27,3.53),(.46,.43,.40,1))
+    a.box(MOUNTAIN,(x,1.01,z-2.72),(2.08,2.04,.17),(.18,.17,.15,1))
+    # Three visibly receding portals with cross braces and long galleries.
+    for i,zz in enumerate((.88,-.27,-1.53)):
+        shade=(.75-.12*i,.60-.09*i,.43-.06*i,1)
+        for s in (-1,1):
+            a.box(WOOD,(x+s*1.07,1.02,z+zz),(.24,2.04,.31),shade)
+            a.beam((x+s*1.10,1.43,z+zz),(x+s*.65,1.98,z+zz),.105)
+        a.box(WOOD,(x,2.065,z+zz),(2.48,.25,.34),shade)
+    for s in (-1,1):
+        a.beam((x+s*1.06,1.94,z+1.0),(x+s*1.06,1.94,z-2.45),.105)
+        a.beam((x+s*1.09,.23,z+.93),(x+s*1.09,.23,z-2.31),.060)
+    # Small caged oil lamp hangs on the outer jamb, with a warm wick instead
+    # of a huge artificial emissive surface or new realtime lights.
+    lx=x-.81;lz=z+.99
+    a.beam((lx-.21,1.67,lz),(lx,1.67,lz+.12),.026)
+    a.box(WOOD,(lx,1.48,lz+.1),(.20,.05,.20),(.41,.35,.26,1))
+    a.box(GOLD,(lx,1.58,lz+.1),(.075,.13,.074),(.98,.72,.29,1))
+    for xx in (-.08,.08):
+        for zz in (-.07,.07):a.beam((lx+xx,1.48,lz+.1+zz),(lx+xx,1.67,lz+.1+zz),.016)
+    a.box(WOOD,(lx,1.69,lz+.1),(.19,.065,.19),(.40,.32,.22,1))
+    # Headframe on a level timber sill keyed into the rock. Broad legs and
+    # angled cross bracing clearly read against the sky.
+    a.box(WOOD,(x,3.84,z-1.50),(2.60,.20,2.25),DARK_CEDAR)
+    _estate_hoist(a,x,z-1.50,3.95,6.30,2.14,1.76)
+    # Parallel rail bars stretch out of the mouth into clear ore-loading
+    # apron. Weathered dark bars atop regularly spaced wooden sleepers.
+    for dx in (-.47,.47):
+        a.box(WOOD,(x+dx,.109,z+.12),(.065,.075,6.30),(.31,.29,.26,1))
+    for i in range(15):
+        a.box(WOOD,(x,.049,z-2.90+i*.43),(1.27,.10,.14),(.61,.50,.37,1))
+    # Cart: visible separate tapered planked bin, axle and wheel hubs,
+    # openings inside the rim, ore load and weathered iron/wood colors.
+    cz=z+2.23
     for side in (-1,1):
-        a.box(WOOD,(x+side*.58,.67,z+2.15),(.12,.35,1.03),(.61,.48,.35,1))
-        a.box(WOOD,(x,.66,z+2.15+side*.49),(1.11,.33,.12),(.65,.50,.37,1))
-        for j in (-.31,.31):
-            for k in range(10):
-                t=k*tau/10.;q=(k+1)*tau/10.
-                a.beam((x+side*.58,.18+.16*cos(t),z+2.15+j+.16*sin(t)),(x+side*.58,.18+.16*cos(q),z+2.15+j+.16*sin(q)),.035)
-    for j in range(5):
-        ellipsoid(a.m(MOUNTAIN),(x-.43+j*.20,.78,z+2.16+(.12 if j%2 else -.1)),.22,.16,.22,(.97,.85,.57,1),a.rng.randrange(1<<30))
-    # Side ore stock is short and behind the walking reach.
-    for i in range(11):
-        ellipsoid(a.m(MOUNTAIN),(x+1.66+(i%3)*.30,.17+(i//6)*.18,z+1.30+(i//3)*.21),.22,.19,.19,(.92,.86,.72,1),a.rng.randrange(1<<30))
+        for j in range(3):
+            yy=.40+j*.12
+            a.box(WOOD,(x+side*(.40+j*.058),yy,cz),(.095,.115,.89+j*.09),
+                  (.65,.52,.38,1))
+            a.box(WOOD,(x,yy,cz+side*(.39+j*.045)),(.86+j*.11,.115,.09),
+                  (.66,.54,.39,1))
+        for j in (-.29,.29):
+            for k in range(12):
+                t=k*tau/12.;q=(k+1)*tau/12.
+                p=(x+side*.56,.20+.17*cos(t),cz+j+.17*sin(t))
+                qpt=(x+side*.56,.20+.17*cos(q),cz+j+.17*sin(q))
+                a.beam(p,qpt,.039)
+                if k%3==0:a.beam((x+side*.56,.20,cz+j),p,.025)
+            a.box(WOOD,(x+side*.59,.20,cz+j),(.15,.13,.13),DARK_CEDAR)
+    for zz in (-.29,.29):
+        a.beam((x-.62,.20,cz+zz),(x+.62,.20,cz+zz),.057)
+    a.box(WOOD,(x,.33,cz),(.91,.10,.90),DARK_CEDAR)
+    for j in range(8):
+        _estate_rock_wedge(a,x-.30+(j%4)*.20,cz-.22+(j//4)*.32,
+                           .27,.28,.22,.51,(.94,.83,.59,1),.70)
+    # Rubble low and outside the central walking/worker patch.
+    for i in range(13):
+        xx=x+1.53+(i%4)*.29;zz=z+1.13+(i//4)*.31
+        _estate_rock_wedge(a,xx,zz,.28+(i%3)*.09,.30,.23+(i%2)*.14,0,
+                           (.86,.81,.71,1),.72)
+
 
 # Heights used by the runtime interactive court and camera targets. Keep
 # this geometry/rule map synchronized with private_court.gd's constants.
@@ -1777,17 +1884,27 @@ def estate_court():
     # rock mine and distinct material work yards on the right.
     terrace_deck(a,0,1.1,31.4,38.4,COURT_LEVEL)
     terrace_deck(a,-3.7,-11.95,19.4,10.9,KEEP_LEVEL,COURT_LEVEL)
-    terrace_deck(a,10.55,-11.4,9.2,9.8,MINE_LEVEL,COURT_LEVEL)
-    terrace_deck(a,-21.7,8.15,12.0,19.1,WORK_LEVEL)
-    terrace_deck(a,22.6,3.85,13.8,35.5,WORK_LEVEL)
+    # The enlarged estate occupies natural land beyond the unchanged central
+    # terrace: a separate grassy farming holding and four distinct work yards.
+    # The narrow raised east walkway connects sites without a giant shared slab.
+    terrace_deck(a,22.0,-23.8,13.2,12.8,MINE_LEVEL)
+    terrace_deck(a,-26.7,8.15,12.0,19.1,WORK_LEVEL)
+    terrace_deck(a,-18.5,8.15,4.4,14.8,WORK_LEVEL)
+    terrace_deck(a,19.85,5.1,3.7,42.5,WORK_LEVEL)
+    terrace_deck(a,27.5,-12.4,11.7,11.0,WORK_LEVEL)
+    terrace_deck(a,28.5,4.7,13.6,11.4,WORK_LEVEL)
+    terrace_deck(a,27.5,21.0,12.0,12.0,WORK_LEVEL)
     # Broad grand stairs; the exact court/keep approach datum is preserved.
     estate_stair(a,0,25.15,0,-1,4.65,4.85,.06,COURT_LEVEL)
     estate_stair(a,-3.6,-1.0,0,-1,5.70,5.50,COURT_LEVEL,KEEP_LEVEL)
     estate_stair(a,-18.8,15.2,1,1,2.6,3.14,WORK_LEVEL,COURT_LEVEL)
     estate_stair(a,18.8,7.35,1,-1,2.6,3.14,WORK_LEVEL,COURT_LEVEL)
-    estate_stair(a,-20.9,20.15,0,-1,3.4,2.45,0,WORK_LEVEL)
-    estate_stair(a,22.0,24.35,0,-1,3.3,2.75,0,WORK_LEVEL)
-    estate_stair(a,10.55,-4.05,0,-1,2.2,2.4,COURT_LEVEL,MINE_LEVEL)
+    estate_stair(a,-25.9,20.15,0,-1,3.4,2.45,0,WORK_LEVEL)
+    estate_stair(a,27.2,29.75,0,-1,3.3,2.75,0,WORK_LEVEL)
+    estate_stair(a,20.2,-13.7,0,-1,2.7,3.70,WORK_LEVEL,MINE_LEVEL)
+    # Ground-to-yard steps behind the marble store and across green gaps.
+    estate_stair(a,26.5,-4.6,0,-1,2.6,2.3,0,WORK_LEVEL)
+    estate_stair(a,27.6,13.0,0,-1,2.5,2.6,0,WORK_LEVEL)
     # Lower unobstructed gateway and matching crenellated retaining edges.
     # The clickable entrance remains here; a tall separate arch no longer
     # stands in front of the main keep and mosaic.
@@ -1831,20 +1948,24 @@ def estate_court():
         elevate(a,KEEP_LEVEL,raised_planter,x,z,w,d,.36)
     # The reference mine is a connected rocky slope and real timber lift
     # instead of an interchangeable hut.
-    elevate(a,MINE_LEVEL,estate_gold_mine,10.6,-10.2)
+    elevate(a,MINE_LEVEL,estate_gold_mine,22.0,-23.8)
     # Working yards keep their independent factory/worker coordinates.
     # Their distinct silhouettes and inventory remain visually unique.
-    elevate(a,WORK_LEVEL,estate_marble_hall,22.0,-9.6)
-    elevate(a,WORK_LEVEL,estate_stone_yard,23.4,1.9)
-    elevate(a,WORK_LEVEL,estate_timber_shed,21.9,13.7)
-    estate_marble_flagstones(a,17.55,3.85,2.6,34.1,WORK_LEVEL)
-    for x,z,w,d in [(20.4,-6.0,4.6,2.8),(21.2,5.2,6.8,3.0),(20.0,17.9,5.5,2.2)]:
+    elevate(a,WORK_LEVEL,estate_marble_hall,27.5,-12.4)
+    elevate(a,WORK_LEVEL,estate_stone_yard,28.5,4.7)
+    elevate(a,WORK_LEVEL,estate_timber_shed,27.5,21.0)
+    # Narrow stone walk in the green estate rather than one wide tiled yard.
+    estate_marble_flagstones(a,19.85,5.1,3.0,41.9,WORK_LEVEL)
+    for x,z,w,d in [(24.8,-8.80,5.0,2.3),(25.8,8.0,6.1,2.4),(25.0,25.2,5.2,2.1),(-18.5,8.15,3.30,14.2)]:
         estate_marble_flagstones(a,x,z,w,d,WORK_LEVEL)
-    for x,z in [(26.8,-4.2),(26.7,8.0),(25.6,19.2)]:
-        elevate(a,WORK_LEVEL,raised_planter,x,z,2.5,1.7,.35)
+    for x,z in [(31.8,-8.5),(33.0,8.3),(32.1,25.2)]:
+        elevate(a,WORK_LEVEL,raised_planter,x,z,2.1,1.7,.32)
+    # The earth gaps between workshop platforms are planted, not paved.
+    for x,z,w,d,h in [(28.3,-4.0,8.0,4.2,.27),(29.6,12.5,8.2,4.2,.26),(-22.0,-2.6,5.2,5.5,.29),(14.0,-21.8,4.6,4.0,.30)]:
+        orchard_terrace(a,x,z,w,d,h)
     # Noticeably lush walled farm basins with stone irrigation.
     for z in (3.2,7.2,11.2):
-        x0=-20.9
+        x0=-25.9
         a.box(GROUND,(x0,WORK_LEVEL+.10,z),(6.0,.16,2.92),(.59,.47,.31,1))
         for side in (-1,1):
             for j in range(5):
@@ -1853,15 +1974,15 @@ def estate_court():
             for j in range(10):
                 xx=x0-3.02+(j+.5)*6.04/10
                 a.box(STONE,(xx,WORK_LEVEL+.18,z+side*1.43),(6.04/10-.024,.31,.18),ASHLAR)
-        for x in (-22.95,-20.9,-18.85):
+        for x in (-27.95,-25.9,-23.85):
             a.box(GROUND,(x,WORK_LEVEL+.20,z),(.65,.17,2.63),(.57,.45,.3,1))
-    estate_marble_flagstones(a,-26.5,8.0,1.6,17.0,WORK_LEVEL)
-    estate_marble_flagstones(a,-17.0,8.0,1.70,17.0,WORK_LEVEL)
-    a.box(MORTAR,(-23.94,WORK_LEVEL+.12,8.0),(.49,.24,15.8),AGED)
+    estate_marble_flagstones(a,-31.5,8.0,1.6,17.0,WORK_LEVEL)
+    estate_marble_flagstones(a,-22.0,8.0,1.70,17.0,WORK_LEVEL)
+    a.box(MORTAR,(-28.94,WORK_LEVEL+.12,8.0),(.49,.24,15.8),AGED)
     for sx in (-1,1):
-        a.box(STONE,(-23.94+sx*.22,WORK_LEVEL+.25,8.0),(.10,.19,15.8),ASHLAR)
+        a.box(STONE,(-28.94+sx*.22,WORK_LEVEL+.25,8.0),(.10,.19,15.8),ASHLAR)
     for z in (3.2,7.2,11.2):
-        a.box(MORTAR,(-22.54,WORK_LEVEL+.13,z+1.57),(2.8,.26,.32),AGED)
+        a.box(MORTAR,(-27.54,WORK_LEVEL+.13,z+1.57),(2.8,.26,.32),AGED)
     # Lower palm grove and sightline through three sandstone houses. These
     # fixed houses belong to landscape, not a new player/production site.
     for x,z,w,d,hh in [(-11.9,25.9,8.0,8.0,.27),(14.2,29.2,5.8,4.9,.26),(-4.3,35.0,3.2,2.0,.25),(-11,36.4,5.0,2.5,.29),(10.7,37.1,4.8,2.7,.29)]:
@@ -1872,11 +1993,11 @@ def estate_court():
     for x,z,w,d,h in [(-7.1,36.6,5.8,4.2,3.12),(8.2,34.6,5.4,4.1,2.78),(10.8,24.9,5.4,4.2,2.88)]:
         estate_courtyard_house(a,x,z,w,d,h)
     # Countryside trails away from the inhabited lower estate.
-    for points in [[(0,25.9),(7,25.8),(15.0,24.85),(18.5,24.35),(22.0,24.35)],[(0,25.9),(-7,24.7),(-14.7,22.1),(-18.8,20.15),(-20.9,20.15)],[(0,31.5),(.2,37),(-.7,43),(1.4,49),(3.1,57)]]:
+    for points in [[(0,25.9),(7,25.8),(15.0,25.85),(21.6,28.7),(27.2,29.75)],[(0,25.9),(-7,24.7),(-14.7,22.1),(-20.8,21.4),(-25.9,20.15)],[(0,31.5),(.2,37),(-.7,43),(1.4,49),(3.1,57)],[(27.2,30.0),(35.2,33.3),(40.4,25.4),(40.0,10),(38.7,-6.5),(34.8,-19.8)], [(-25.9,20.6),(-35.6,23.8),(-38.7,12.5),(-38.0,-7.0),(-31.5,-16.9)]]:
         exterior_track(a,points,2.6 if len(points)<6 else 3.9)
-    for x,z,w,d,h in [(-22.0,-11.0,5.9,7.0,.35),(-24.6,24.8,6.3,5.0,.34),(24.4,-21.0,6.6,6.6,.37),(29.5,28.3,5.8,5.8,.30),(-11.3,41.6,7.0,6.2,.32),(12.2,41.0,7.3,6.7,.37)]:
+    for x,z,w,d,h in [(-25.2,-13.5,7.5,7.5,.35),(-30.8,26.5,7.0,6.2,.34),(34.8,-25.4,7.0,7.3,.37),(35.0,32.8,6.8,6.5,.30),(-11.3,41.6,7.0,6.2,.32),(12.2,41.0,7.3,6.7,.37),(-42.0,-4.0,7.0,7.0,.34),(42.0,2.0,7.7,7.4,.32)]:
         orchard_terrace(a,x,z,w,d,h)
-    for x,z in [(-30,-24),(33,-29),(-32,27),(35,25)]:
+    for x,z in [(-32,-27),(40,-32),(-40,33),(42,27)]:
         for k in range(8):
             angle=k*2.399;rr=.65+1.7*a.rng.random()
             hh=.75+1.65*a.rng.random()

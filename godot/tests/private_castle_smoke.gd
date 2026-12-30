@@ -143,7 +143,7 @@ func _floor_elevations(architecture:Node3D,points:Array[Vector2])->Array[float]:
 
 func _verify_terraces(estate:Node3D)->Node3D:
 	var court:Node3D=estate.get_node("ImmutableTerracedEstateArchitecture")
-	var points:Array[Vector2]=[Vector2(-3.6,-11.8),Vector2(.1,10.6),Vector2(-24.6,7.2),Vector2(17.55,-6.2),Vector2(12.85,-6.92),Vector2(-3.6,-1.26),Vector2(-3.6,-3.82),Vector2(-3.6,-6.25)]
+	var points:Array[Vector2]=[Vector2(-3.6,-11.8),Vector2(.1,10.6),Vector2(-31.5,7.2),Vector2(19.85,-6.2),Vector2(16.1,-19.0),Vector2(-3.6,-1.26),Vector2(-3.6,-3.82),Vector2(-3.6,-6.25)]
 	var levels:=_floor_elevations(court,points)
 	assert(absf(levels[0]-estate.KEEP_LEVEL)<.20,"Actual top castle base is missing")
 	assert(absf(levels[1]-estate.COURT_LEVEL)<.22,"Actual central terrace is missing")
@@ -153,17 +153,26 @@ func _verify_terraces(estate:Node3D)->Node3D:
 	# The widened continuous court must have accessible pavement at the
 	# newly exposed edges, not just larger bounding boxes. Roof profiles
 	# distinguish the marble hall, open quarry and gabled timber barn.
-	var expansion_points:Array[Vector2]=[Vector2(0,18.85),Vector2(-14.4,18.6),Vector2(14.4,18.6),Vector2(22,-9.6),Vector2(23.4,1.9),Vector2(21.9,13.7),Vector2(24.5,13.7),Vector2(22.0,-6.0),Vector2(23.4,3.82),Vector2(21.9,16.80)]
+	var expansion_points:Array[Vector2]=[Vector2(0,18.85),Vector2(-14.4,18.6),Vector2(14.4,18.6),Vector2(27.5,-12.4),Vector2(28.5,6.7),Vector2(27.5,21.0),Vector2(30.1,21.0),Vector2(27.5,-8.8),Vector2(28.5,8.5),Vector2(27.5,24.1)]
 	var expansion:=_floor_elevations(court,expansion_points)
 	for i in 3:assert(absf(expansion[i]-estate.COURT_LEVEL)<.22,"Widened open terrace must be physical stone floor")
 	assert(expansion[3]>estate.WORK_LEVEL+2.95,"Marble finishing hall has a real raised roof")
 	assert(expansion[4]<estate.WORK_LEVEL+.25,"Quarry center must be open-air")
 	assert(expansion[5]>estate.WORK_LEVEL+3.05 and expansion[5]-expansion[6]>.55,"Timber barn must have an actual sloping gable")
 	for i in range(7,10):assert(absf(expansion[i]-estate.WORK_LEVEL)<.25,"Production worker's new standing area must remain unobstructed")
-	for first in ["marble","stone","wood"]:
-		for last in ["marble","stone","wood"]:
+	for first in ["farm","mine","marble","stone","wood"]:
+		for last in ["farm","mine","marble","stone","wood"]:
 			if first!=last:assert(not estate.regions[first].intersects(estate.regions[last]))
-	print("PASS widened 31.4m x 38.4m actual central terrace; distinct raised marble roof, open quarry, gabled timber roof and clear working lanes ",expansion)
+	var workfeet:Array[Vector2]=[]
+	for site in ["farm","mine","marble","stone","wood"]:
+		var at:Vector3=estate.PRODUCTION_WORKPLACES[site].at
+		workfeet.append(Vector2(at.x,at.z))
+	var workground:=_floor_elevations(court,workfeet)
+	for i in workground.size():
+		var at:Vector3=estate.PRODUCTION_WORKPLACES[["farm","mine","marble","stone","wood"][i]].at
+		assert(absf(workground[i]-at.y)<.25,"Worker must be grounded at relocated site")
+	print("PASS distinct new separate farmland and quarry terraces and synchronized working locations ",workground)
+	print("PASS unchanged 31.4m x 38.4m actual central terrace; distinct raised marble roof, open quarry, gabled timber roof and clear working lanes ",expansion)
 	assert(is_equal_approx(estate.keep_root.position.y,estate.KEEP_LEVEL) and is_equal_approx(estate.crop_root.position.y,estate.WORK_LEVEL))
 	assert(is_equal_approx(estate.regions.mine.position.y,estate.MINE_LEVEL) and is_equal_approx(estate.regions.fountain.position.y,estate.COURT_LEVEL))
 	for site in ["farm","marble","wood","stone"]:
@@ -212,15 +221,23 @@ func _run()->void:
 	assert(countryside.find_children("RoadsideStoneHouse_*","Node3D",true,false).size()>=8)
 	var groves:=countryside.get_node("DistantCultivatedGroves")
 	var batches:=groves.find_children("*","MultiMeshInstance3D",true,false)
-	assert(not batches.is_empty())
+	assert(batches.size()==4)
+	var grove_total:=0
 	for b in batches:
-		assert(b.multimesh.instance_count==30 and b.multimesh.mesh!=null)
+		assert(b.multimesh.instance_count in [12,24] and b.multimesh.mesh!=null)
+		assert(b.multimesh.mesh.surface_get_array_len(0)<7000)
+		grove_total+=b.multimesh.instance_count
 		for i in b.multimesh.instance_count:
 			var t:Transform3D=b.get_meta("authored_placements")[i]
 			assert(Vector2(t.origin.x,t.origin.z).length()>27.0)
 			if DisplayServer.get_name()!="headless":
 				assert(b.multimesh.get_instance_transform(i).is_equal_approx(t))
 
+	assert(grove_total==84)
+	var meadows:=countryside.find_children("NaturalEstateMeadow_*","MultiMeshInstance3D",true,false)
+	assert(meadows.size()==12)
+	for meadow in meadows:assert(meadow.multimesh.instance_count==96)
+	print("PASS four separate orchard species and 84 shared distant real trees")
 	print("PASS private river/bank/bridge removed; fountain and actual stone roadside settlement preserved")
 	assert(fixed.estate.visible and fixed.estate_camera.current and fixed.estate_camera.projection==Camera3D.PROJECTION_PERSPECTIVE)
 	assert(fixed.estate.find_children("*","MeshInstance3D",true,false).size()>50)

@@ -62,7 +62,7 @@ func _run() -> void:
 	village.desired_distance = 42
 	village._sync_camera(1.0)
 	await _snap("01-district.png")
-	village.focus = Vector3(0,0,32)
+	village.focus = Vector3(0,0,38)
 	village.desired_focus = village.focus
 	village.distance = 13
 	village.desired_distance = 13

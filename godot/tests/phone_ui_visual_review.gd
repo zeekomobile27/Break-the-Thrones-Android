@@ -77,8 +77,10 @@ func _run()->void:
 	var fixed:Control=scene.private_court
 	_check_hud(fixed,["heroes","tasks","village","market","bag"])
 	var groves:Node3D=fixed.estate.get_node("HistoricalEstateCountryside/DistantCultivatedGroves")
-	for batch in groves.find_children("*","MultiMeshInstance3D",true,false):
-		assert(batch.multimesh.instance_count==30)
+	var orchard_batches:=groves.find_children("*","MultiMeshInstance3D",true,false)
+	assert(orchard_batches.size()==4)
+	for batch in orchard_batches:
+		assert(batch.multimesh.instance_count in [12,24])
 		if not geometry_only:
 			for i in batch.multimesh.instance_count:
 				assert(batch.multimesh.get_instance_transform(i).is_equal_approx(batch.get_meta("authored_placements")[i]),"GPU orchard transform mismatch")

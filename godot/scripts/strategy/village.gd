@@ -92,6 +92,8 @@ var floor_material: StandardMaterial3D
 var grass_material: StandardMaterial3D
 var wall_material: StandardMaterial3D
 var frontage_plants_mesh: ArrayMesh
+var orchard_tree_meshes: Dictionary = {}
+var climbing_blossom_mesh: ArrayMesh
 var selection: MeshInstance3D
 var royal_palace: Node3D
 var root_geometry: Node3D
@@ -210,6 +212,163 @@ func _box(parent: Node3D, at: Vector3, size: Vector3, mat: Material) -> MeshInst
 	n.position = at
 	return n
 
+# Shared true 3D orchard species with individual folded leaves, woody branch
+# structure, full pinnate date fronds and small fruit. One material/mesh per
+# species; no additional textures, cards, billboards or high-cost tree scene.
+func _orchard_tree_mesh(kind:int) -> ArrayMesh:
+	if orchard_tree_meshes.has(kind):
+		return orchard_tree_meshes[kind]
+	var cache_key:=kind
+	var distant:=kind>=4
+	kind=posmod(kind,4)
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var mat:=StandardMaterial3D.new()
+	mat.resource_name="ValleyOrchardGeometry_%d"%kind
+	mat.vertex_color_use_as_albedo=true
+	mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+	mat.roughness=.91
+	st.set_material(mat)
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=244812+kind*791
+	var bark:=Color(.34,.25,.15)
+	var green:=Color(.25,.39,.12) if kind==0 else Color(.19,.32,.075)
+	if kind==2:
+		# Tall Mediterranean cypress: layered tapering sprays around trunk.
+		_orchard_stem(st,Vector3.ZERO,Vector3(0,3.95,0),.12,.025,bark)
+		for i in (130 if distant else 520):
+			var t:=rng.randf_range(.02,.98)
+			var a:=rng.randf_range(0,TAU)
+			var r:=.55*pow(sin(PI*t),.65)*(1.15-.6*t)
+			var d:=Vector3(cos(a),0,sin(a))
+			var p:=Vector3.UP*(.38+3.6*t)+d*r*rng.randf_range(.32,1.0)
+			_orchard_leaf(st,p,p+d*rng.randf_range(.12,.23)+Vector3.UP*.24,rng.randf_range(.035,.07),Color(.12,.25,.08).lerp(Color(.28,.39,.12),rng.randf()))
+	elif kind==3:
+		# Full date palm: radiating curved pinnate fronds, not needle outlines.
+		_orchard_stem(st,Vector3.ZERO,Vector3(.10,3.34,.06),.20,.13,bark)
+		for ring in 16:
+			var y:=.18+ring*.19
+			_orchard_stem(st,Vector3(.10*y/3.34,y,.06*y/3.34),Vector3(.10*y/3.34,y+.05,.06*y/3.34),.202-y*.019,.198-y*.019,bark.lightened(.10))
+		for k in (12 if distant else 24):
+			var a:=float(k)*2.39996
+			var d:=Vector3(cos(a),0,sin(a))
+			var side:=Vector3(-d.z,0,d.x)
+			var reach:=1.14+.63*float(k%4)/3.0
+			var origin:=Vector3(.10,3.34,.06)
+			var previous:=origin
+			var steps:=8 if distant else 14
+			for seg in range(1,steps+1):
+				var t:=float(seg)/steps
+				var p:=origin+d*reach*t+Vector3.UP*(sin(PI*t)*(.57+.15*(k%3))-.45*t*t)
+				_orchard_stem(st,previous,p,.018*(1.0-t)+.004,.009,Color(.46,.43,.17),4)
+				for s:float in [-1.0,1.0]:
+					var len_leaf:=sin(PI*t)*.39+.045
+					var tip:=p+d*.20+side*s*len_leaf-Vector3.UP*.10
+					_orchard_leaf(st,p,tip,.042*(1.0-t)+.012,Color(.18,.31,.09).lerp(Color(.48,.57,.19),rng.randf()))
+				previous=p
+	else:
+		# Broad olive/citrus crown: many asymmetric branch sprays. Each leaf
+		# has a raised central vein, organic orientation and light variation.
+		_orchard_stem(st,Vector3.ZERO,Vector3(.10,1.75,0),.20,.085,bark)
+		for b in (8 if distant else 12):
+			var a:=b*2.39996
+			var d:=Vector3(cos(a),0,sin(a))
+			var root:=Vector3(.07,1.1+float(b%4)*.16,0)
+			var end:=Vector3.UP*(2.13+rng.randf_range(-.13,.65))+d*rng.randf_range(.65,1.06)
+			_orchard_stem(st,root,end,.065,.013,bark)
+			for branch in (3 if distant else 5):
+				var c:=end+Vector3(rng.randf_range(-.40,.40),rng.randf_range(-.11,.40),rng.randf_range(-.40,.40))
+				_orchard_stem(st,end,c,.018,.004,bark,4)
+				for leaf in (12 if distant else 28):
+					var yaw_l:=rng.randf_range(0,TAU)
+					var direction:=Vector3(cos(yaw_l),rng.randf_range(-.55,.60),sin(yaw_l)).normalized()
+					var p:=c+Vector3(rng.randf_range(-.30,.30),rng.randf_range(-.27,.27),rng.randf_range(-.30,.30))
+					var len_l:=rng.randf_range(.19,.34) if distant else rng.randf_range(.12,.25)
+					var color:=green.lerp(Color(.49,.51,.23) if kind==0 else Color(.39,.52,.12),rng.randf())
+					_orchard_leaf(st,p,p+direction*len_l,(.070 if distant else .040) if kind==0 else (.090 if distant else .065),color)
+					if kind==1 and leaf%10==0:
+						_orchard_fruit(st,p,Color(.94,.50,.045),.064)
+	st.generate_normals()
+	var mesh:=st.commit()
+	orchard_tree_meshes[cache_key]=mesh
+	return mesh
+
+func _orchard_stem(st:SurfaceTool,a:Vector3,b:Vector3,r0:float,r1:float,color:Color,sides:int=7)->void:
+	var u:Vector3=(b-a).normalized()
+	if u.length_squared()<.01:return
+	var x:=u.cross(Vector3.RIGHT).normalized()
+	if x.length_squared()<.01:x=u.cross(Vector3.FORWARD).normalized()
+	var z:=u.cross(x)
+	for i in sides:
+		var t:=TAU*i/sides
+		var s:=TAU*(i+1)/sides
+		var d:=x*cos(t)+z*sin(t)
+		var e:=x*cos(s)+z*sin(s)
+		for p in [a+d*r0,a+e*r0,b+e*r1,a+d*r0,b+e*r1,b+d*r1]:
+			st.set_color(color.darkened(.09*float(i%3)))
+			st.add_vertex(p)
+
+func _orchard_leaf(st:SurfaceTool,a:Vector3,b:Vector3,width:float,color:Color)->void:
+	var d:=(b-a).normalized()
+	var side:=d.cross(Vector3.UP).normalized()*width
+	if side.length_squared()<.00001:side=Vector3.RIGHT*width
+	var mid:=a.lerp(b,.53)+Vector3.UP*width*.24
+	var left:=a.lerp(b,.46)+side
+	var right:=a.lerp(b,.46)-side
+	for v in [a,left,mid,mid,left,b,a,mid,right,mid,b,right]:
+		st.set_color(color.lightened(.045) if v==mid else color)
+		st.add_vertex(v)
+
+func _orchard_fruit(st:SurfaceTool,p:Vector3,color:Color,r:float)->void:
+	# Compact actual octahedral fruit, shaded rather than a screen-space dot.
+	for k in 6:
+		var a:=TAU*k/6.0
+		var b:=TAU*(k+1)/6.0
+		var v:=p+Vector3(cos(a),0,sin(a))*r
+		var w:=p+Vector3(cos(b),0,sin(b))*r
+		for q in [p+Vector3.UP*r,v,w,p-Vector3.UP*r,w,v]:
+			st.set_color(color)
+			st.add_vertex(q)
+
+func _lush_tree(parent:Node3D,at:Vector3,scale_value:float,angle:float,kind:int)->Node3D:
+	var tree:=Node3D.new()
+	tree.name=["SilveryOlive","FruitBearingCitrus","MediterraneanCypress","FullDatePalm"][kind]
+	tree.position=at
+	tree.rotation.y=angle
+	tree.scale=Vector3.ONE*scale_value
+	parent.add_child(tree)
+	# Two actual mesh detail levels. Distant plants retain the species
+	# silhouette at a fraction of the triangle count; avoid distant shadows.
+	var close:=MeshInstance3D.new()
+	close.name="DetailedLeaves"
+	close.mesh=_orchard_tree_mesh(kind)
+	close.visibility_range_end=41.0
+	close.visibility_range_end_margin=2.0
+	tree.add_child(close)
+	var distant:=MeshInstance3D.new()
+	distant.name="DistantLeaves"
+	distant.mesh=_orchard_tree_mesh(kind+4)
+	distant.visibility_range_begin=41.0
+	distant.visibility_range_begin_margin=2.0
+	distant.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tree.add_child(distant)
+	return tree
+
+func _orchard_batch(parent:Node3D,kind:int,placements:Array[Transform3D],shadows:bool=true)->void:
+	if placements.is_empty():return
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.mesh=_orchard_tree_mesh(kind+4)
+	mm.instance_count=placements.size()
+	for i in placements.size():
+		mm.set_instance_transform(i,placements[i])
+	var batch:=MultiMeshInstance3D.new()
+	batch.name="SharedOrchardSpecies_%d"%kind
+	batch.multimesh=mm
+	batch.set_meta("authored_placements",placements)
+	if not shadows:batch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(batch)
+
 func _garden_patch(parent: Node3D, at: Vector3, radius: Vector2, seed: int) -> void:
 	# Irregular earthen garden margin, within the system home or player yard only.
 	# Real terrain surface with shared photographic greenery, not a flat tree image.
@@ -232,6 +391,25 @@ func _garden_patch(parent: Node3D, at: Vector3, radius: Vector2, seed: int) -> v
 	parent.add_child(patch)
 	patch.position=at+Vector3(0,0.025,0)
 	patch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=abs(seed)+13241
+	var count:=clampi(int(radius.x*radius.y*12.0),10,54)
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.mesh=_frontage_plant_mesh()
+	mm.instance_count=count
+	for i in count:
+		var a:=rng.randf_range(0,TAU)
+		var r:=sqrt(rng.randf())*.91
+		var size:=rng.randf_range(.82,1.55)
+		var pos:=at+Vector3(cos(a)*radius.x*r,.028,sin(a)*radius.y*r)
+		mm.set_instance_transform(i,Transform3D(Basis(Vector3.UP,a).scaled(Vector3.ONE*size),pos))
+	var planting:=MultiMeshInstance3D.new()
+	planting.name="GardenMeadowFlowers"
+	planting.multimesh=mm
+	planting.visibility_range_end=42.0
+	planting.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(planting)
 
 func _disable_terrain_shadow_cast(n: Node) -> void:
 	# Measured mountain horizon shadows are baked into per-vertex visibility.
@@ -488,24 +666,24 @@ func _build_village() -> void:
 		_garden_patch(home,Vector3(2.8,0,-2.5),Vector2(1.08,1.18),i)
 		_module(CLAY_POT,home,Vector3(-2.7,0,-1.7),Vector3.ONE*.9)
 		if i%2==0:
-			_module(REFERENCE_TREE,home,Vector3(3.15,0,-2.5),Vector3.ONE*.78,float(i)*1.13)
+			_lush_tree(home,Vector3(3.15,0,-2.5),.94,float(i)*1.13,0 if i%4==0 else 1)
 		else:
-			_module(PALM_LOD,home,Vector3(3.1,0,-2.4),Vector3.ONE*.76,float(i))
+			_lush_tree(home,Vector3(3.1,0,-2.4),.85,float(i),2 if i%5==1 else 3)
 		if i%3==0:
 			_module(REFERENCE_SHRUB,home,Vector3(0.4,0,-3.0),Vector3.ONE*.55,0.2)
 	_build_relocation_plots()
 	# The shade trees are genuine branch/leaves geometry with one shared resource.
 	for i in 8:
-		var z := 22.0+float(i/2)*7.6
+		var z := 27.5+float(i/2)*7.6
 		var x := -11.2 if i%2==0 else 11.2
-		_module(REFERENCE_TREE,root_geometry,Vector3(x,0,z),Vector3.ONE*(.88+float(i%3)*.10),float(i)*.62)
+		_lush_tree(root_geometry,Vector3(x,0,z),1.12+float(i%3)*.12,float(i)*.62,i%3)
 	for i in 9:
 		var x := -86.0+i*21.5
-		_module(PALM_LOD,root_geometry,Vector3(x,0,91.2),Vector3.ONE*(.88+float(i%4)*.07),float(i))
+		_lush_tree(root_geometry,Vector3(x,0,91.2),1.0+float(i%4)*.12,float(i),i%4)
 	_build_public_market()
-	_module(WELL,root_geometry,Vector3(0,0,31),Vector3.ONE*1.12)
+	_module(WELL,root_geometry,Vector3(0,0,37),Vector3.ONE*1.12)
 	for i in 6:
-		_module(PALM,root_geometry,Vector3(-11.3 if i%2==0 else 11.3,0,-53+float(i/2)*12),Vector3.ONE*0.96,float(i)*1.13)
+		_lush_tree(root_geometry,Vector3(-11.3 if i%2==0 else 11.3,0,-53+float(i/2)*8.5),1.03,float(i)*1.13,3 if i%2==0 else 2)
 	_build_green_margins()
 	# Royal seat at the exact centre of the village. It occupies public
 	# ground only: all 100 reserved player parcel IDs and NPC homes survive.
@@ -592,17 +770,17 @@ func _public_paving(parent:Node3D,name_text:String,area:Rect2,columns:int,rows:i
 func _build_royal_marble_plaza() -> void:
 	# Keep the exact existing palace asset, bounds, water, and transform.
 	# The separate wider marble apron fits in the public corridor only:
-	# nearest parcel begins at |x|=15.3m; market pavement starts at z=20m.
+	# nearest parcel begins at |x|=15.3m; market pavement starts at z=26m.
 	var marble:=_lookup_material(royal_palace,"refmarble")
 	assert(marble!=null and marble.albedo_texture!=null)
 	var plaza:=Node3D.new()
 	plaza.name="RoyalMarblePublicPlaza"
 	root_geometry.add_child(plaza)
-	var area:=Rect2(-14.4,-16.8,28.8,36.0)
+	var area:=Rect2(-14.85,-35.0,29.7,60.0)
 	var grout:=_box(plaza,Vector3(area.get_center().x,-.020,area.get_center().y),Vector3(area.size.x,.040,area.size.y),wall_material)
 	grout.name="RoyalMarbleGroutBed"
 	grout.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_public_paving(plaza,"RoyalMarbleInlaidSlabs",area,24,30,marble,true)
+	_public_paving(plaza,"RoyalMarbleInlaidSlabs",area,25,50,marble,true)
 
 func _market_fabric(roof:StandardMaterial3D,tint:Color) -> StandardMaterial3D:
 	var cloth:=roof.duplicate() as StandardMaterial3D
@@ -671,7 +849,7 @@ func _build_public_market() -> void:
 	var market:=Node3D.new()
 	market.name="VillageHistoricalSouq"
 	root_geometry.add_child(market)
-	var area:=Rect2(-9.7,20.0,19.4,27.0)
+	var area:=Rect2(-9.7,26.0,19.4,25.5)
 	var bed:=_box(market,Vector3(0,-.025,area.get_center().y),Vector3(area.size.x,.035,area.size.y),floor_material)
 	bed.name="StoneMarketJointBed"
 	bed.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -680,7 +858,7 @@ func _build_public_market() -> void:
 	var names:=["DatesAndFruit","GrainAndSpice","PotteryAndCopper","DyedTextile","GrainSacks","WovenFabrics"]
 	var shades:=[Color(.77,.40,.24),Color(.47,.57,.67),Color(.41,.58,.48),Color(.64,.28,.31),Color(.89,.74,.49),Color(.36,.48,.64)]
 	for i in 6:
-		var z:=23.0+float(i/2)*9.0
+		var z:=28.8+float(i/2)*8.7
 		var x:=-5.1 if i%2==0 else 5.1
 		# Width/depth/height vary mildly by merchant function. Leave at
 		# least a 1m clear walking lane beside the two rows at |x|=8.
@@ -828,6 +1006,42 @@ func _build_green_margins() -> void:
 	instance.multimesh=mm
 	instance.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root_geometry.add_child(instance)
+	# Small irregular windbreak groves on clear perimeter land only. Reuse
+	# the already validated points; widen clearance to avoid reserving plots.
+	var grove:=Node3D.new()
+	grove.name="ValleyGreenWindbreaks"
+	root_geometry.add_child(grove)
+	var chosen:Array[Vector3]=[]
+	for kind in 4:
+		var tree_placements:Array[Transform3D]=[]
+		for n in placements.size():
+			var p:Vector3=placements[(n*37+kind*61)%placements.size()].origin
+			var clear:=true
+			for at in chosen:
+				if p.distance_to(at)<6.6:
+					clear=false
+					break
+			if not clear:continue
+			for home in npc_homes:
+				if absf(home.position.x-p.x)<8.4 and absf(home.position.z-p.z)<8.4:
+					clear=false
+					break
+			if not clear:continue
+			for lot in lots:
+				if absf(lot.position.x-p.x)<8.2 and absf(lot.position.z-p.z)<7.8:
+					clear=false
+					break
+			if not clear:continue
+			for reserve in relocation_plots:
+				if absf(reserve.x-p.x)<8.2 and absf(reserve.z-p.z)<7.8:
+					clear=false
+					break
+			if not clear:continue
+			chosen.append(p)
+			var scale_value:=rng.randf_range(.86,1.26)
+			tree_placements.append(Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3.ONE*scale_value),p))
+			if tree_placements.size()>=7:break
+		_orchard_batch(grove,kind,tree_placements,false)
 
 func _frontage_plant_mesh() -> ArrayMesh:
 	# Procedural foliage is a tiny shared real mesh, not a photo or sprite.
@@ -843,18 +1057,18 @@ func _frontage_plant_mesh() -> ArrayMesh:
 	material.cull_mode=BaseMaterial3D.CULL_DISABLED
 	material.roughness=.94
 	tool.set_material(material)
-	for k in 8:
+	for k in 12:
 		var a:=float(k)*2.39996
 		var direction:=Vector3(cos(a),0,sin(a))
 		var side:=Vector3(-direction.z,0,direction.x)
-		var h:=.13+.026*float(k%4)
+		var h:=.16+.032*float(k%4)
 		var middle:=direction*.046+Vector3.UP*h*.58
 		var tip:=direction*(.08+.015*float(k%3))+Vector3.UP*h
-		for v in [Vector3.ZERO,middle-side*.013,middle+side*.013,middle-side*.013,tip,middle+side*.013]:
+		for v in [Vector3.ZERO,middle-side*.020,middle+side*.020,middle-side*.020,tip,middle+side*.020]:
 			tool.set_color(Color(.21,.32,.075).lerp(Color(.43,.56,.16),clampf(v.y/.25,0.0,1.0)))
 			tool.add_vertex(v)
-	for k in 2:
-		var pivot:=Vector3(-.025+.05*k,.17+.045*k,.023-.04*k)
+	for k in 3:
+		var pivot:=Vector3(-.055+.055*k,.17+.045*k,.04-.04*k)
 		var center:=Vector3(pivot.x,pivot.y+.006,pivot.z)
 		for petal in 5:
 			var a:=TAU*float(petal)/5.0
@@ -862,7 +1076,7 @@ func _frontage_plant_mesh() -> ArrayMesh:
 			var side:=Vector3(-d.z,0,d.x)
 			var outer:=pivot+d*.028+Vector3.UP*.005
 			for v in [center,outer-side*.012,outer+d*.009,center,outer+d*.009,outer+side*.012]:
-				tool.set_color(Color(.91,.74,.22) if k==0 else Color(.92,.90,.75))
+				tool.set_color([Color(.96,.76,.21),Color(.94,.89,.77),Color(.86,.14,.31)][k])
 				tool.add_vertex(v)
 		for v in [Vector3(pivot.x-.004,0,pivot.z),Vector3(pivot.x+.004,0,pivot.z),center]:
 			tool.set_color(Color(.25,.38,.10))
@@ -870,6 +1084,41 @@ func _frontage_plant_mesh() -> ArrayMesh:
 	tool.generate_normals()
 	frontage_plants_mesh=tool.commit()
 	return frontage_plants_mesh
+
+func _wall_climber_mesh()->ArrayMesh:
+	# Bougainvillea growing from a visible stem at the base of the walls.
+	# Leaves and magenta bracts have distinct geometry and subtle shading.
+	if climbing_blossom_mesh!=null:return climbing_blossom_mesh
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var mat:=StandardMaterial3D.new()
+	mat.resource_name="ValleyBougainvillea"
+	mat.vertex_color_use_as_albedo=true
+	mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+	mat.roughness=.88
+	st.set_material(mat)
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=244913
+	for i in 9:
+		var a:=Vector3.ZERO
+		for j in 6:
+			var t:=float(j+1)/6.0
+			var b:=Vector3(sin(t*2.3+i)*t*.55,t*(1.06+.32*sin(i*1.3)),.045+.07*sin(t*2.8+i))
+			_orchard_stem(st,a,b,.015,.006,Color(.31,.22,.12),4)
+			for k in 6:
+				var p:=a.lerp(b,rng.randf())+Vector3(rng.randf_range(-.065,.065),0,.04)
+				var dx:=rng.randf_range(-.13,.13)
+				var tip:=p+Vector3(dx,rng.randf_range(.035,.14),rng.randf_range(.03,.12))
+				_orchard_leaf(st,p,tip,.042,Color(.21,.37,.09).lerp(Color(.37,.47,.14),rng.randf()))
+				if (i+j+k)%3==0:
+					for bloom in 3:
+						var ang:=TAU*bloom/3.0
+						var end:=tip+Vector3(cos(ang)*.075,sin(ang)*.075,.026)
+						_orchard_leaf(st,tip,end,.031,Color(.71,.035,.18).lerp(Color(.96,.23,.40),rng.randf()))
+			a=b
+	st.generate_normals()
+	climbing_blossom_mesh=st.commit()
+	return climbing_blossom_mesh
 
 func _decorate_castle_frontage(parent:Node3D,index:int,tier:int)->void:
 	# Thin strips at both sides of the actual +Z gate. No foliage in its
@@ -898,6 +1147,20 @@ func _decorate_castle_frontage(parent:Node3D,index:int,tier:int)->void:
 	flowers.visibility_range_end=43.0
 	flowers.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(flowers)
+	# The facade vines stay on the two wall panels, away from the gate.
+	var vines:=MultiMesh.new()
+	vines.transform_format=MultiMesh.TRANSFORM_3D
+	vines.mesh=_wall_climber_mesh()
+	vines.instance_count=2
+	for i in 2:
+		var x:float=(-2.65 if i==0 else 2.65)*(1.02+.018*tier)
+		vines.set_instance_transform(i,Transform3D(Basis.IDENTITY,Vector3(x,.04,4.34)))
+	var creepers:=MultiMeshInstance3D.new()
+	creepers.name="FloweringFacadeVines"
+	creepers.multimesh=vines
+	creepers.visibility_range_end=38.0
+	creepers.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(creepers)
 
 func _build_plot(index: int) -> void:
 	var lot: Dictionary = lots[index]
@@ -939,7 +1202,8 @@ func _build_plot(index: int) -> void:
 	# Outside silhouette matches the inner courtyard keep and gate. Details
 	# are scaled to the map's compact footprint, leaving the side strip free.
 	_module(CLAY_POT,residence,Vector3(-3.8,0,3.05),Vector3.ONE*.7)
-	_module(PALM_LOD,residence,Vector3(-3.9,0,2.8),Vector3.ONE*.58,float(index))
+	_lush_tree(residence,Vector3(-3.9,0,2.8),.78,float(index),3)
+	_lush_tree(residence,Vector3(3.9,0,2.2),.70,float(index)*.53,1)
 	_garden_patch(residence,Vector3(-3.75,0,3.2),Vector2(.62,.65),index)
 	if bool(lot.get("expanded",false)):
 		_build_farm_strip(parent, int(lot.get("farmTier",0)))
@@ -1554,7 +1818,7 @@ func _focus_top() -> void:
 func _focus_market() -> void:
 	_stop_camera_motion()
 	desired_distance=ZOOM_MIN
-	desired_focus=Vector3(0,0,32)
+	desired_focus=Vector3(0,0,38)
 
 func _focus_palace() -> void:
 	_stop_camera_motion()
