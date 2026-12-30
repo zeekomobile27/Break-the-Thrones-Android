@@ -143,13 +143,27 @@ func _floor_elevations(architecture:Node3D,points:Array[Vector2])->Array[float]:
 
 func _verify_terraces(estate:Node3D)->Node3D:
 	var court:Node3D=estate.get_node("ImmutableTerracedEstateArchitecture")
-	var points:Array[Vector2]=[Vector2(-3.6,-11.8),Vector2(.1,10.6),Vector2(-21.7,7.2),Vector2(16.0,-6.2),Vector2(12.85,-6.92),Vector2(-3.6,-1.26),Vector2(-3.6,-3.82),Vector2(-3.6,-6.25)]
+	var points:Array[Vector2]=[Vector2(-3.6,-11.8),Vector2(.1,10.6),Vector2(-24.6,7.2),Vector2(17.55,-6.2),Vector2(12.85,-6.92),Vector2(-3.6,-1.26),Vector2(-3.6,-3.82),Vector2(-3.6,-6.25)]
 	var levels:=_floor_elevations(court,points)
 	assert(absf(levels[0]-estate.KEEP_LEVEL)<.20,"Actual top castle base is missing")
 	assert(absf(levels[1]-estate.COURT_LEVEL)<.22,"Actual central terrace is missing")
 	assert(absf(levels[2]-estate.WORK_LEVEL)<.22 and absf(levels[3]-estate.WORK_LEVEL)<.22,"Actual work terraces are missing")
 	assert(absf(levels[4]-estate.MINE_LEVEL)<.22,"Actual mine terrace is missing")
 	assert(levels[5]<levels[6] and levels[6]<levels[7] and levels[7]>estate.KEEP_LEVEL-.45,"Central staircase must ascend over actual distinct stone treads")
+	# The widened continuous court must have accessible pavement at the
+	# newly exposed edges, not just larger bounding boxes. Roof profiles
+	# distinguish the marble hall, open quarry and gabled timber barn.
+	var expansion_points:Array[Vector2]=[Vector2(0,18.85),Vector2(-14.4,18.6),Vector2(14.4,18.6),Vector2(22,-9.6),Vector2(23.4,1.9),Vector2(21.9,13.7),Vector2(24.5,13.7),Vector2(22.0,-6.0),Vector2(23.4,3.82),Vector2(21.9,16.80)]
+	var expansion:=_floor_elevations(court,expansion_points)
+	for i in 3:assert(absf(expansion[i]-estate.COURT_LEVEL)<.22,"Widened open terrace must be physical stone floor")
+	assert(expansion[3]>estate.WORK_LEVEL+2.95,"Marble finishing hall has a real raised roof")
+	assert(expansion[4]<estate.WORK_LEVEL+.25,"Quarry center must be open-air")
+	assert(expansion[5]>estate.WORK_LEVEL+3.05 and expansion[5]-expansion[6]>.55,"Timber barn must have an actual sloping gable")
+	for i in range(7,10):assert(absf(expansion[i]-estate.WORK_LEVEL)<.25,"Production worker's new standing area must remain unobstructed")
+	for first in ["marble","stone","wood"]:
+		for last in ["marble","stone","wood"]:
+			if first!=last:assert(not estate.regions[first].intersects(estate.regions[last]))
+	print("PASS widened 31.4m x 38.4m actual central terrace; distinct raised marble roof, open quarry, gabled timber roof and clear working lanes ",expansion)
 	assert(is_equal_approx(estate.keep_root.position.y,estate.KEEP_LEVEL) and is_equal_approx(estate.crop_root.position.y,estate.WORK_LEVEL))
 	assert(is_equal_approx(estate.regions.mine.position.y,estate.MINE_LEVEL) and is_equal_approx(estate.regions.fountain.position.y,estate.COURT_LEVEL))
 	for site in ["farm","marble","wood","stone"]:

@@ -67,6 +67,56 @@ func _run() -> void:
 	for landmark in scene.landmarks:
 		if landmark.kind=="market":markets+=1
 	assert(markets==6)
+	# Verify actual geometry/materials, not just the named groups. Palace
+	# remains the original asset at its exact bounds and transform; marble
+	# plaza is a separately rendered sibling with scanned shared maps.
+	var plaza:Node3D=scene.root_geometry.get_node("RoyalMarblePublicPlaza")
+	assert(plaza.get_parent()==scene.royal_palace.get_parent())
+	assert(plaza!=scene.royal_palace and scene.royal_palace.scene_file_path==scene.ROYAL_PALACE.resource_path)
+	assert(scene.royal_palace.scale==Vector3.ONE and scene.royal_palace.rotation==Vector3.ZERO)
+	assert(absf(palace_box.size.x-25.76)<.10 and absf(palace_box.size.z-29.27)<.10 and absf(palace_box.size.y-17.65)<.10)
+	var slabs:MeshInstance3D=plaza.get_node("RoyalMarbleInlaidSlabs")
+	var slab_box:=slabs.get_aabb()
+	assert(slab_box.size.x>28.5 and slab_box.size.z>35.7 and slab_box.position.y>.0)
+	assert(slabs.mesh.get_surface_count()==1)
+	assert(slabs.mesh.surface_get_array_len(0)==24*30*6)
+	var marble:StandardMaterial3D=slabs.get_active_material(0)
+	var original_marble:StandardMaterial3D=scene._lookup_material(scene.royal_palace,"refmarble")
+	assert(marble.albedo_texture==original_marble.albedo_texture and marble.normal_texture==original_marble.normal_texture and marble.roughness_texture==original_marble.roughness_texture)
+	assert(marble.normal_enabled and marble.vertex_color_use_as_albedo and marble.roughness<.6)
+	assert(marble.albedo_texture.get_image().has_mipmaps())
+	# Nearest legitimate parcel remains outside public plaza on both axes.
+	for lot in scene.lots:
+		var p:Vector3=lot.position
+		assert(p.x+6.2<slab_box.position.x or p.x-6.2>slab_box.end.x or p.z+5.5<slab_box.position.z or p.z-5.5>slab_box.end.z)
+	for p in scene.relocation_plots:
+		assert(p.x+6.2<slab_box.position.x or p.x-6.2>slab_box.end.x or p.z+5.5<slab_box.position.z or p.z-5.5>slab_box.end.z)
+	var market:Node3D=scene.root_geometry.get_node("VillageHistoricalSouq")
+	var avenue:MeshInstance3D=market.get_node("SharedWeatheredMarketStone")
+	assert(avenue.mesh.surface_get_array_len(0)==22*29*6)
+	var avenue_box:=avenue.get_aabb()
+	assert(avenue_box.position.z>slab_box.end.z and avenue_box.position.x>-10.0 and avenue_box.end.x<10.0)
+	var seen_colors:Dictionary={}
+	for landmark in scene.landmarks:
+		if landmark.kind!="market":continue
+		var stall:Node3D=landmark.node
+		assert(stall.get_parent()==market)
+		var b:AABB=stall.global_transform*scene._model_local_bounds(stall)
+		# Real merchandise remains within booth envelope, leaving the
+		# +/-1.8m walking corridor and the outside x=8m routes open.
+		if b.position.x>0:
+			assert(b.position.x>2.4 and b.end.x<7.8)
+		else:
+			assert(b.end.x<-2.4 and b.position.x>-7.8)
+		assert(b.end.z<47.0 and b.position.z>20.0)
+		var valance:MeshInstance3D=stall.get_node("FoldedWovenValance")
+		assert(valance.mesh.get_surface_count()==1 and valance.get_aabb().size.y>.2 and valance.get_aabb().size.x>3.0)
+		var textile:StandardMaterial3D=valance.get_active_material(0)
+		assert(textile.albedo_texture!=null and textile.normal_texture!=null)
+		seen_colors[textile.albedo_color]=true
+		assert(stall.find_children("*","MeshInstance3D",true,false).size()>=4)
+	assert(seen_colors.size()==6)
+	print("PASS actual broad separately batched shared PBR royal marble plaza; untouched palace mesh/transform; six real distinct woven market roofs, folded fabric and stone pavement; all public and parcel lanes clear")
 	var waters:Node3D=scene.root_geometry.get_node("RoyalWaterGardens")
 	for label in ["PalaceRillWest","PalaceRillEast","RipplingFountainBasin","MovingRoyalFountainJets"]:
 		var surface:MeshInstance3D=waters.get_node(label)

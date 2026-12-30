@@ -89,6 +89,16 @@ func _run()->void:
 	# Pan lower/right across the fixed-view real geometry; never rotate.
 	scene.private_court.focus_region("mine")
 	await _snap("14-private-reverse.png")
+	# Focus the separately distributed, function-specific architecture with
+	# the unchanged production angle and a normal allowed zoom distance.
+	fixed.estate_camera.size=19.0
+	for site_file in [["mine","42-private-gold-mine.png"],["stone","43-private-stone-quarry.png"],["wood","44-private-timber-barn.png"]]:
+		fixed.focus_region(site_file[0])
+		assert(fixed.estate_camera.global_basis.is_equal_approx(basis))
+		var worker:Dictionary=fixed.estate.production_workers[site_file[0]]
+		worker.clock=1.75
+		fixed.estate._work_pose(worker)
+		await _snap(site_file[1])
 	scene._show_village()
 	# Exact production return camera before any zoom adjustment.
 	assert(scene.focus.is_equal_approx(scene.lots[44].position))

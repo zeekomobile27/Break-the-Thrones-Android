@@ -459,15 +459,7 @@ func _build_village() -> void:
 	for i in 9:
 		var x := -86.0+i*21.5
 		_module(PALM_LOD,root_geometry,Vector3(x,0,91.2),Vector3.ONE*(.88+float(i%4)*.07),float(i))
-	for i in 6:
-		var z := 23.0 + float(i/2)*9.0
-		var x := -5.1 if i%2==0 else 5.1
-		var stall := _module(REFERENCE_STALL,root_geometry,Vector3(x,0,z),Vector3.ONE*(0.94+0.035*(i%3)),NPC_AND_STALL_YAW)
-		_register_landmark("market",i,stall,AABB(Vector3(-2.5,0,-2.0),Vector3(5.0,3.5,4.0)))
-		_module([DATES,GRAINS,POTTERY,CLOTH][i%4],stall,Vector3.ZERO)
-		_module(CLAY_POT,stall,Vector3(1.8,0,0.7),Vector3.ONE*(1.2+0.12*(i%2)))
-		if i%2==1:
-			_module(CERAMIC_POT,stall,Vector3(1.42,0,0.15),Vector3.ONE*.92)
+	_build_public_market()
 	_module(WELL,root_geometry,Vector3(0,0,31),Vector3.ONE*1.12)
 	for i in 6:
 		_module(PALM,root_geometry,Vector3(-11.3 if i%2==0 else 11.3,0,-53+float(i/2)*12),Vector3.ONE*0.96,float(i)*1.13)
@@ -476,6 +468,7 @@ func _build_village() -> void:
 	# ground only: all 100 reserved player parcel IDs and NPC homes survive.
 	royal_palace = _module(ROYAL_PALACE, root_geometry, Vector3.ZERO)
 	royal_palace.name = "RoyalVillagePalace"
+	_build_royal_marble_plaza()
 	_register_landmark("palace",0,royal_palace,AABB(Vector3(-13.05,-.06,-14.85),Vector3(26.1,17.80,29.7)),[
 		AABB(Vector3(-6.30,.90,-10.58),Vector3(12.60,5.60,10.65)),
 		AABB(Vector3(-5.30,6.60,-9.90),Vector3(10.60,3.90,8.48)),
@@ -500,6 +493,179 @@ func _build_village() -> void:
 	root_geometry.add_child(selection)
 	selection.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	selection.hide()
+
+func _public_tile(tool:SurfaceTool,a:Vector3,b:Vector3,c:Vector3,d:Vector3,tint:Color,offset:Vector2,uv_scale:float) -> void:
+	# One real upward-facing stone slab (clockwise faces in Godot).
+	# Independent UV offsets keep the scanned veins from repeating identically.
+	for pos in [a,b,c,a,c,d]:
+		tool.set_normal(Vector3.UP)
+		tool.set_color(tint)
+		tool.set_uv(Vector2(pos.x,pos.z)*uv_scale+offset)
+		tool.add_vertex(pos)
+
+func _public_paving(parent:Node3D,name_text:String,area:Rect2,columns:int,rows:int,source_material:StandardMaterial3D,royal:bool) -> MeshInstance3D:
+	# Paving is one batched mesh with shared CC0 photo albedo, normal and
+	# roughness maps. No mesh per tile, imported texture copies or new assets.
+	var material:=source_material.duplicate() as StandardMaterial3D
+	material.resource_name="LOTV_PublicPolishedMarble" if royal else "LOTV_PublicMarketStone"
+	material.vertex_color_use_as_albedo=true
+	material.albedo_color=Color(0.98,0.97,0.94) if royal else Color(0.83,0.79,0.70)
+	material.roughness=.48 if royal else .96
+	material.normal_scale=.15 if royal else .20
+	var tool:=SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	tool.set_material(material)
+	var w:=area.size.x/float(columns)
+	var d:=area.size.y/float(rows)
+	var top:=.032 if royal else .019
+	var gap:=.012 if royal else .025
+	for j in rows:
+		for i in columns:
+			var x:=area.position.x+float(i)*w
+			var z:=area.position.y+float(j)*d
+			var edge:=mini(mini(i,columns-1-i),mini(j,rows-1-j))
+			var variance:=.93+float(posmod(i*13+j*29,11))*.006
+			var tint:=Color(variance,variance,variance*.99)
+			if royal:
+				# Broad creamy marble infill and a dark, double-lined
+				# inlaid frame. The main entrance is an axial promenade.
+				if edge==0:tint=Color(.49,.43,.35)
+				elif edge==1:tint=Color(.84,.76,.64)
+				elif j>=rows-5 and absf(x+w*.5)<3.2:
+					tint=Color(.98,.95,.87) if (i+j)%2==0 else Color(.88,.82,.69)
+			elif edge==0:
+				tint=Color(.70,.65,.57)
+			_public_tile(tool,Vector3(x+gap,top,z+gap),Vector3(x+w-gap,top,z+gap),Vector3(x+w-gap,top,z+d-gap),Vector3(x+gap,top,z+d-gap),tint,Vector2(float(i%5)*.27,float(j%7)*.19),.70 if royal else 1.14)
+	tool.generate_tangents()
+	var paving:=MeshInstance3D.new()
+	paving.name=name_text
+	paving.mesh=tool.commit()
+	# The level ground receives dynamic shadows; it does not introduce a
+	# second large shadow caster or a change to the approved sun.
+	paving.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(paving)
+	return paving
+
+func _build_royal_marble_plaza() -> void:
+	# Keep the exact existing palace asset, bounds, water, and transform.
+	# The separate wider marble apron fits in the public corridor only:
+	# nearest parcel begins at |x|=15.3m; market pavement starts at z=20m.
+	var marble:=_lookup_material(royal_palace,"refmarble")
+	assert(marble!=null and marble.albedo_texture!=null)
+	var plaza:=Node3D.new()
+	plaza.name="RoyalMarblePublicPlaza"
+	root_geometry.add_child(plaza)
+	var area:=Rect2(-14.4,-16.8,28.8,36.0)
+	var grout:=_box(plaza,Vector3(area.get_center().x,-.020,area.get_center().y),Vector3(area.size.x,.040,area.size.y),wall_material)
+	grout.name="RoyalMarbleGroutBed"
+	grout.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_public_paving(plaza,"RoyalMarbleInlaidSlabs",area,24,30,marble,true)
+
+func _market_fabric(roof:StandardMaterial3D,tint:Color) -> StandardMaterial3D:
+	var cloth:=roof.duplicate() as StandardMaterial3D
+	cloth.resource_name="LOTV_MarketWovenFabric"
+	cloth.albedo_color=tint
+	cloth.vertex_color_use_as_albedo=true
+	cloth.cull_mode=BaseMaterial3D.CULL_DISABLED
+	cloth.roughness=.98
+	return cloth
+
+func _market_cloth(tool:SurfaceTool,a:Vector3,b:Vector3,c:Vector3,d:Vector3,tint:Color) -> void:
+	var uv:=[Vector2(0,0),Vector2(1,0),Vector2(1,1),Vector2(0,1)]
+	var points:=[a,b,c,d]
+	for i in [0,1,2,0,2,3]:
+		tool.set_color(tint)
+		tool.set_uv(uv[i])
+		tool.add_vertex(points[i])
+
+func _market_valance(stall:Node3D,roof:StandardMaterial3D,color:Color,kind:int) -> void:
+	# Actual softly folded textile surfaces with visible hem panels;
+	# varied stall frontages rather than six identical flat awnings.
+	var material:=_market_fabric(roof,color)
+	var trimmed:=Color(.95,.87,.72)
+	var dark:=Color(.79,.72,.61)
+	var tool:=SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	tool.set_material(material)
+	for side in [-1,1]:
+		# Valance height stays above merchant and walking routes.
+		for j in 24:
+			var x0:=-1.57+3.14*float(j)/24.0
+			var x1:=-1.57+3.14*float(j+1)/24.0
+			var y0:=2.10-.17*sin(PI*float(j)/24.0)
+			var y1:=2.10-.17*sin(PI*float(j+1)/24.0)
+			var z0:=float(side)*(1.235+.022*sin(j*PI*.5))
+			var z1:=float(side)*(1.235+.022*sin((j+1)*PI*.5))
+			var drop:=.17+float(kind%3)*.035
+			var q0:=y0-drop
+			var q1:=y1-drop
+			var tint:=trimmed if j%6<2 else Color.WHITE
+			_market_cloth(tool,Vector3(x0,y0,z0),Vector3(x1,y1,z1),Vector3(x1,q1,z1),Vector3(x0,q0,z0),tint)
+			_market_cloth(tool,Vector3(x0,q0,z0),Vector3(x1,q1,z1),Vector3(x1,q1-.035,z1),Vector3(x0,q0-.035,z0),dark)
+	# Textile merchants show long folded drapes at the protected rear
+	# of the booth, while grain and pottery merchants stay open.
+	if kind==3 or kind==5:
+		for panel in 2:
+			for j in 10:
+				var lo:=-1.34+float(panel)*1.63
+				var x0:=lo+.10*float(j)
+				var x1:=x0+.10
+				var z0:=1.095+.047*sin(j*1.8)
+				var z1:=1.095+.047*sin((j+1)*1.8)
+				var tint:=Color.WHITE if (j/2)%2==0 else trimmed
+				_market_cloth(tool,Vector3(x0,1.97,z0),Vector3(x1,1.97,z1),Vector3(x1,.66+.035*cos(j),z1),Vector3(x0,.66+.035*cos(j-1),z0),tint)
+	tool.generate_normals()
+	tool.generate_tangents()
+	var decorated:=MeshInstance3D.new()
+	decorated.name="FoldedWovenValance"
+	decorated.mesh=tool.commit()
+	stall.add_child(decorated)
+
+func _build_public_market() -> void:
+	# A historically grounded, walkable six-booth souq arranged on a
+	# consistent stone market avenue. All original landmark IDs retained;
+	# the tree-lined outside lanes and well remain clear of market furniture.
+	var market:=Node3D.new()
+	market.name="VillageHistoricalSouq"
+	root_geometry.add_child(market)
+	var area:=Rect2(-9.7,20.0,19.4,27.0)
+	var bed:=_box(market,Vector3(0,-.025,area.get_center().y),Vector3(area.size.x,.035,area.size.y),floor_material)
+	bed.name="StoneMarketJointBed"
+	bed.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_public_paving(market,"SharedWeatheredMarketStone",area,22,29,wall_material,false)
+	var kinds:=[DATES,GRAINS,POTTERY,CLOTH,GRAINS,CLOTH]
+	var names:=["DatesAndFruit","GrainAndSpice","PotteryAndCopper","DyedTextile","GrainSacks","WovenFabrics"]
+	var shades:=[Color(.77,.40,.24),Color(.47,.57,.67),Color(.41,.58,.48),Color(.64,.28,.31),Color(.89,.74,.49),Color(.36,.48,.64)]
+	for i in 6:
+		var z:=23.0+float(i/2)*9.0
+		var x:=-5.1 if i%2==0 else 5.1
+		# Width/depth/height vary mildly by merchant function. Leave at
+		# least a 1m clear walking lane beside the two rows at |x|=8.
+		var scale_by:=Vector3(1.16,1.12+float(i%3)*.035,1.14)
+		var stall:=_module(REFERENCE_STALL,market,Vector3(x,.02,z),scale_by,NPC_AND_STALL_YAW)
+		stall.name="Souq_%d_%s"%[i,names[i]]
+		_register_landmark("market",i,stall,AABB(Vector3(-2.35,-.02,-1.75),Vector3(4.7,3.0,3.5)))
+		var roof:=_lookup_material(stall,"refcanvas")
+		assert(roof!=null and roof.albedo_texture!=null)
+		for child in stall.find_children("*","MeshInstance3D",true,false):
+			for surface in child.mesh.get_surface_count():
+				if child.get_active_material(surface)==roof:
+					child.set_surface_override_material(surface,_market_fabric(roof,shades[i]))
+		_market_valance(stall,roof,shades[i],i)
+		# The imported goods' bottom is y=1m, the timber tabletop
+		# is exactly .945m high. Set them on it, not hovering above.
+		_module(kinds[i],stall,Vector3(0,-.055,0))
+		_module(CLAY_POT,stall,Vector3(1.66,0,.73),Vector3.ONE*(1.7+.15*(i%2)))
+		if i in [0,2,4]:
+			_module(CERAMIC_POT,stall,Vector3(-1.48,0,.67),Vector3.ONE*.95)
+		if i in [2,3,5]:
+			var acacia:=_lookup_material(stall,"aged_acacia")
+			var side_table:=_box(stall,Vector3(-1.47,.39,.50),Vector3(.65,.12,.65),acacia)
+			side_table.name="WoodenSideDisplay"
+			for leg_x in [-1.7,-1.24]:
+				for leg_z in [.28,.72]:
+					_box(stall,Vector3(leg_x,.17,leg_z),Vector3(.08,.34,.08),acacia)
+			_module(CLAY_POT,stall,Vector3(-1.47,.45,.48),Vector3.ONE*1.53)
 
 func _build_relocation_plots() -> void:
 	# 40 eastern/western + 40 northern/southern future land sites. They

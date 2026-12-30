@@ -190,7 +190,10 @@ func _icon(info:Dictionary)->Texture2D:
 	return ICONS.get(str(supplied),ICONS.details)
 
 func _card_size(m:float)->Vector2:
-	return Vector2(122.0,120.0)*m
+	# Preserve the 68px artwork and the full two-line label height, but
+	# remove unnecessary horizontal hitbox padding. This lets visually
+	# adjacent icons sit nearer while their finger-sized targets stay apart.
+	return Vector2(108.0,120.0)*m
 
 func _layout_candidate(center:Vector2,base:float,radius:float,spread:float,dim:Vector2,count:int)->Array[Rect2]:
 	var result:Array[Rect2]=[]
@@ -214,6 +217,20 @@ func _candidate_score(boxes:Array[Rect2],usable:Rect2,dir:float,shift:Vector2,ra
 			if r.grow(1.5*m).intersects(obstacle):return INF
 	var score:=absf(wrapf(dir+PI*.5,-PI,PI))*70.0*expect
 	score+=shift.length()*.38+radius*.10+(_unit-m)*250.0
+	# Keep adjacent cards visually grouped, independently of the selected
+	# building's zoom/spotlight radius. Penalize the empty space beyond the
+	# actual non-overlap clearance, not the useful rectangular tap targets.
+	# With an up-facing pair this gives ~112px centres at normal scale, not
+	# hundreds of pixels merely because a large building was tapped.
+	if boxes.size()>1:
+		var spacing_cost:=0.0
+		for i in range(1,boxes.size()):
+			var delta:=boxes[i].get_center()-boxes[i-1].get_center()
+			var length:=delta.length()
+			var axis:=delta.normalized().abs()
+			var min_sep:=minf((boxes[i].size.x+2.5*m)/maxf(axis.x,.001),(boxes[i].size.y+2.5*m)/maxf(axis.y,.001))
+			spacing_cost+=maxf(0.0,length-min_sep)*1.10+length*.20
+		score+=spacing_cost/float(boxes.size()-1)
 	for r in boxes:
 		var closest:=spotlight_center.clamp(r.position,r.end)
 		var dist:=spotlight_center.distance_to(closest)
@@ -255,8 +272,18 @@ func _find_layout(usable:Rect2)->Dictionary:
 				shifts.append(to_center.normalized()*minf(spotlight_radius*.85,105*m))
 				shifts.append(to_center.normalized()*minf(spotlight_radius*1.35,160*m))
 			for d in directions:
-				for spread in spreads:
-					for rad in radii:
+				for rad in radii:
+					# Derive a tight spread from the desired centre chord at
+					# this radius. The old fixed minimum 54/90 degrees made
+					# icons drift apart as the focal building grew on screen.
+					# Search small extras for diagonals/edges and keep the old
+					# wide candidates as emergency layouts for tight HUD areas.
+					var packed_spreads:=spreads.duplicate()
+					if count>1:
+						for chord in [112.0,122.0,135.0,150.0,166.0]:
+							var compact_angle:=2.0*asin(minf(float(chord)*m/(2.0*rad),1.0))*float(count-1)
+							if compact_angle<=deg_to_rad(185.0):packed_spreads.append(compact_angle)
+					for spread in packed_spreads:
 						for sh in shifts:
 							var boxes:=_layout_candidate(inset_center+sh,d,rad,spread,dim,count)
 							var score:=_candidate_score(boxes,usable,d,sh,rad,m,relax)

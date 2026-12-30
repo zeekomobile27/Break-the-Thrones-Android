@@ -1,6 +1,7 @@
 extends Control
-## Fast, lightweight production entry. It does NOT preload the 3D village or
-## any mesh. Firebase is verified first; the world loads on a worker afterward.
+## Fast, lightweight production entry. The idle sign-in form never loads meshes.
+## After a real sign-in/restore starts, read-only local art loads concurrently
+## with authentication. No world is instantiated before an authoritative receipt.
 const Session=preload("res://scripts/net/village_session.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const WORLD="res://scenes/strategy/live_village.tscn"
@@ -22,10 +23,18 @@ var busy:=false
 var pending_email:=""
 var first_frame_ready:=false
 var load_deadline_msec:=0
+var warm_in_flight:=false
+var keep_warm:=false
+var loaded_world:PackedScene
+# Local-only diagnostic timestamps; not user/server data.
+var warm_started_msec:=0
+var warm_ready_msec:=0
+var receipt_msec:=0
 
 func _ready() -> void:
 	_build()
-	session=Session.new()
+	if session==null:
+		session=Session.new()
 	session.status_changed.connect(_status_changed)
 	session.failure.connect(_failure)
 	session.account_ready.connect(_account_ready)
@@ -36,7 +45,7 @@ func _ready() -> void:
 	# Let the branded screen paint before accessing Android Keystore or network.
 	await get_tree().process_frame
 	first_frame_ready=true
-	session.restore()
+	session.restore(true)
 
 func _t(ar:String,en:String)->String:
 	return ar if language=="ar" else en
@@ -186,6 +195,7 @@ func _show_restore()->void:
 	_button(_t("استخدام حساب آخر","Use another account"),func():session.sign_out(),false)
 
 func _show_login()->void:
+	_release_warm_world()
 	state="login"
 	_clear()
 	email_field=LineEdit.new()
@@ -204,7 +214,7 @@ func _show_login()->void:
 	var google:=_button(_t("المتابعة باستخدام Google","Continue with Google"),func():
 		_set_busy(true)
 		_message(_t("اختر حسابك في Google…","Choose your Google account…"))
-		session.sign_in_google())
+		session.sign_in_google(true))
 	google.add_theme_color_override("font_color",Color(.27,.22,.15))
 	var white:=StyleBoxFlat.new()
 	white.bg_color=Color(.96,.94,.88)
@@ -231,15 +241,17 @@ func _password_action(create:bool)->void:
 	password_field.text=""
 	_set_busy(true)
 	_message(_t("جاري تسجيل الدخول…","Signing in…"))
-	session.sign_in(pending_email,password,create)
+	session.sign_in(pending_email,password,create,true)
 
 func _show_verify()->void:
+	_release_warm_world()
 	state="verify"
 	_clear()
 	_status_label()
 	_message(_t("تحقق من بريدك ثم تابع.","Verify your email, then continue."))
 	_button(_t("تحققت من بريدي","I verified my email"),func():
 		_set_busy(true)
+		_warm_world()
 		session.verify_email())
 	_button(_t("إعادة إرسال التحقق","Resend verification"),func():
 		_set_busy(true)
@@ -248,6 +260,7 @@ func _show_verify()->void:
 	_set_busy(false)
 
 func _show_name()->void:
+	_release_warm_world()
 	state="name"
 	_clear()
 	name_field=LineEdit.new()
@@ -257,6 +270,7 @@ func _show_name()->void:
 	body.add_child(name_field)
 	_button(_t("استلام الأرض","Claim my land"),func():
 		_set_busy(true)
+		_warm_world()
 		session.strategy_request({"action":"enter","name":name_field.text.strip_edges()}))
 	_button(_t("خروج","Sign out"),func():session.sign_out(),false)
 	_status_label()
@@ -271,10 +285,11 @@ func _show_retry()->void:
 			_load_world(initial_snapshot)
 		elif session.verified:
 			_set_busy(true)
+			_warm_world()
 			session.strategy_request({"action":"enter"})
 		else:
 			_show_restore()
-			session.restore())
+			session.restore(true))
 	_button(_t("استخدام حساب آخر","Use another account"),func():session.sign_out(),false)
 	_set_busy(false)
 
@@ -282,7 +297,13 @@ func _status_changed(code:String)->void:
 	match code:
 		"LOGIN_REQUIRED":_show_login()
 		"RESTORING_SESSION":_message(_t("جاري استعادة الجلسة…","Restoring your session…"))
-		"AUTHENTICATING":_message(_t("جاري التحقق…","Authenticating…"))
+		"PREPARING_LOCAL_WORLD":_warm_world()
+		"AUTHENTICATING":
+			_message(_t("جاري التحقق…","Authenticating…"))
+			_warm_world()
+		"ALLOCATING_STRATEGY":
+			_message(_t("جاري استعادة أرضك…","Restoring your village…"))
+			_warm_world()
 		"GOOGLE_SELECT_ACCOUNT":_message(_t("اختر حساب Google.","Choose your Google account."))
 		"VERIFICATION_SENT":
 			_set_busy(false)
@@ -303,6 +324,7 @@ func _account_ready(_email:String,verified:bool)->void:
 	_status_label()
 	_message(_t("جاري استعادة أرضك…","Restoring your village…"))
 	_button(_t("خروج","Sign out"),func():session.sign_out(),false)
+	_warm_world()
 	session.strategy_request({"action":"enter"})
 
 func _strategy_ready(data:Dictionary)->void:
@@ -317,6 +339,7 @@ func _strategy_ready(data:Dictionary)->void:
 
 func _load_world(data:Dictionary)->void:
 	initial_snapshot=data.duplicate(true)
+	receipt_msec=Time.get_ticks_msec()
 	state="loading"
 	_clear()
 	_status_label()
@@ -328,40 +351,63 @@ func _load_world(data:Dictionary)->void:
 	body.add_child(progress)
 	_button(_t("خروج","Sign out"),func():session.sign_out(),false)
 	load_deadline_msec=Time.get_ticks_msec()+60000
-	var err:=ResourceLoader.load_threaded_request(WORLD,"PackedScene",true)
-	var load_status:=ResourceLoader.load_threaded_get_status(WORLD)
-	if err==OK or load_status==ResourceLoader.THREAD_LOAD_LOADED or load_status==ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+	if _warm_world():
 		awaiting_world=true
 	else:
 		_failure("WORLD_LOAD_FAILED")
 
+func _warm_world()->bool:
+	# ResourceLoader may not cancel an in-flight load. Drain it once, but
+	# only keep its reference while an account action really needs it.
+	keep_warm=true
+	if loaded_world!=null or warm_in_flight:
+		return true
+	var err:=ResourceLoader.load_threaded_request(WORLD,"PackedScene",true)
+	var load_status:=ResourceLoader.load_threaded_get_status(WORLD)
+	warm_in_flight=err==OK or load_status==ResourceLoader.THREAD_LOAD_LOADED or load_status==ResourceLoader.THREAD_LOAD_IN_PROGRESS
+	if warm_in_flight:
+		warm_started_msec=Time.get_ticks_msec()
+		warm_ready_msec=0
+	return warm_in_flight
+
+func _release_warm_world()->void:
+	keep_warm=false
+	loaded_world=null
+	# Do not cancel a Godot threaded load by destroying its scene. Let the
+	# orphaned read finish and drop its returned resource, if it was started.
+
 func _process(_delta:float)->void:
+	if warm_in_flight:
+		var amount:Array=[]
+		var result:=ResourceLoader.load_threaded_get_status(WORLD,amount)
+		if awaiting_world and is_instance_valid(progress) and not amount.is_empty():
+			progress.value=float(amount[0])*100.0
+		if result==ResourceLoader.THREAD_LOAD_LOADED:
+			var packed:=ResourceLoader.load_threaded_get(WORLD) as PackedScene
+			warm_in_flight=false
+			if keep_warm:
+				loaded_world=packed
+				warm_ready_msec=Time.get_ticks_msec()
+		elif result==ResourceLoader.THREAD_LOAD_FAILED or result==ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			warm_in_flight=false
 	if not awaiting_world or handoff:
 		return
-	if Time.get_ticks_msec()>load_deadline_msec:
-		awaiting_world=false
-		_failure("WORLD_LOAD_FAILED")
-		return
-	var amount:Array=[]
-	var result:=ResourceLoader.load_threaded_get_status(WORLD,amount)
-	if is_instance_valid(progress) and not amount.is_empty():
-		progress.value=float(amount[0])*100.0
-	if result==ResourceLoader.THREAD_LOAD_LOADED:
+	if loaded_world!=null:
 		awaiting_world=false
 		handoff=true
 		if is_instance_valid(progress):
 			progress.value=100
 		_message(_t("القرية جاهزة…","Entering the valley…"))
 		call_deferred("_enter_world")
-	elif result==ResourceLoader.THREAD_LOAD_FAILED or result==ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+	elif not warm_in_flight or Time.get_ticks_msec()>load_deadline_msec:
 		awaiting_world=false
 		_failure("WORLD_LOAD_FAILED")
 
 func _enter_world()->void:
 	await get_tree().process_frame
-	if not handoff or session==null or not session.verified:
+	if not handoff or session==null or not session.verified or initial_snapshot.is_empty():
 		return
-	var packed:=ResourceLoader.load_threaded_get(WORLD) as PackedScene
+	var packed:=loaded_world
 	if packed==null:
 		handoff=false
 		_failure("WORLD_LOAD_FAILED")
@@ -407,9 +453,12 @@ func _failure(code:String)->void:
 		"GOOGLE_UNAVAILABLE","GOOGLE_SIGN_IN_FAILED","GOOGLE_BAD_CREDENTIAL","GOOGLE_TIMEOUT","INVALID_IDP_RESPONSE","OPERATION_NOT_ALLOWED":message=_t("تعذر تسجيل Google. يمكنك المحاولة مجددًا أو استخدام البريد.","Google sign-in unavailable. Retry or use email.")
 		"SESSION_STORAGE_UNAVAILABLE":message=_t("تعذر فتح الجلسة المحفوظة مؤقتًا. أعد المحاولة دون حذف الحساب.","Saved session temporarily unavailable. Retry without clearing it.")
 		"NETWORK_ERROR":message=_t("الاتصال غير متاح. أعد المحاولة؛ لن نحذف جلستك.","Network unavailable. Retry; your session is retained.")
+		"BAD_REFRESH_RESPONSE","BAD_ACCOUNT_RESPONSE","BAD_SERVER_RESPONSE":message=_t("تعذر التحقق من الجلسة مؤقتًا. أعد المحاولة دون حذفها.","Could not verify the session temporarily. Retry without clearing it.")
+		"STRATEGY_AUTH_DENIED":message=_t("تعذّر اعتماد جلسة الدخول. أعد المحاولة أو استخدم حسابًا آخر.","The server could not authorize this session. Retry or use another account.")
 		"WORLD_LOAD_FAILED":message=_t("تعذر تحميل القرية. أعد المحاولة.","Could not load the village. Retry.")
 		"NAME_INVALID":message=_t("اختر اسم عائلة من حرفين إلى 28 حرفًا.","Choose a household name of 2–28 characters.")
 		_:message=_t("تعذر إكمال العملية: ","Action failed: ")+code
+	_release_warm_world()
 	if state=="restore" or state=="loading" or code=="SESSION_STORAGE_UNAVAILABLE" or (state=="login" and session.has_session()):
 		awaiting_world=false
 		handoff=false

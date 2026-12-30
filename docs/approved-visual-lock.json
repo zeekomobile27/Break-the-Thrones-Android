@@ -1,0 +1,154 @@
+{
+  "owner_approved": "2026-12-30 12:27 Asia/Riyadh",
+  "baseline": "c4daecb499440d2bcb104f0c55761e6b1341c9d9",
+  "files": {
+    "godot/scripts/strategy/village.gd": {
+      "constants": [
+        "VILLAGE_YAW",
+        "VILLAGE_PITCH",
+        "BUILDING_HEADING",
+        "ZOOM_MIN",
+        "ZOOM_MAX",
+        "EYE_HEIGHT_MIN",
+        "CAMERA_TERRAIN_CELL"
+      ],
+      "functions": [
+        "_setup_environment",
+        "_disable_terrain_shadow_cast",
+        "_cache_camera_terrain",
+        "_camera_ground_envelope",
+        "_camera_above_terrain",
+        "_terrain_safe_focus",
+        "_sync_camera",
+        "_camera_pose",
+        "_inside_palace_mass",
+        "_desired_pose",
+        "_ground_at",
+        "_clamp_focus",
+        "_anchor_shift",
+        "_camera_zoom_max",
+        "_zoom",
+        "_camera_pan_delta",
+        "_pan",
+        "_stop_camera_motion",
+        "_begin_pan",
+        "_drag_pan",
+        "_end_pan",
+        "_update_pan_glide",
+        "_reset_gesture",
+        "_update_gesture"
+      ],
+      "segments": [
+        [
+          "camera = Camera3D.new()",
+          "_sync_camera(1.0)"
+        ]
+      ],
+      "sha256": {
+        "constant VILLAGE_YAW": "c8d181487d79e196f8909fb1ac25c95cb59d3be7033e39f7ca9ba14f31617b0f",
+        "constant VILLAGE_PITCH": "641677ae6ad10920bb6f5c6e9e009a64d0ccfed6736eb05dee872a8fd98ad143",
+        "constant BUILDING_HEADING": "2e3190103e6d27a160c0308bdab7aad52ef0c7c7e60e7f01b9934ed26287b0d0",
+        "constant ZOOM_MIN": "841f9b00ae191cb0d76e42640d2bb3ef655b35916d7a5e776e616a575f4d9e56",
+        "constant ZOOM_MAX": "574d31ca5add70dd5548c7cfde1c0a81e2720a495b78a47552f70a5abcd0f8fe",
+        "constant EYE_HEIGHT_MIN": "d4ab9d8d5866528836e53c7371e001c6718e44c53a891276e093552e7582f8c9",
+        "constant CAMERA_TERRAIN_CELL": "a0dd371e8885e38d494a6a38ac145818e04ac02dd1be331b6589390131f79e65",
+        "function _setup_environment": "04f563309b5f5067c732995b62c3e8d70530dd29403808aec19440a7c80dd706",
+        "function _disable_terrain_shadow_cast": "deb44351e5022f91b6369f6e8685c07e2cc51e6fa2a96758377cec26a7f1c784",
+        "function _cache_camera_terrain": "94b0e1f245f83eccc98aa7d7f5df5f7dffa4892fc45e604cc53925547e5be1e7",
+        "function _camera_ground_envelope": "f5098a1ddcfc536b1a72104e2c3dac7b58a7dc5422ca5a6e5d54feb65ae2965a",
+        "function _camera_above_terrain": "43cfc90cca44bdd76670032162496481ab033f414d578e8d35511e3706f920d1",
+        "function _terrain_safe_focus": "88b8d51331c787db4e84ac6bbe1145105bf34bd59a54cb9db113945c0c927575",
+        "function _sync_camera": "b08e797cf9b56345a81477e5eeb86a5388f0df04e4f60af74f54b04e86dbe7f5",
+        "function _camera_pose": "acf091a7e93022b78e2e69b9fa75c6de87e206a936f08233153dae624dd9b12a",
+        "function _inside_palace_mass": "fafe790c1e8dbf67a7321df9112b4992e74c4cd868f4e5c06dd1537aa2ff98bc",
+        "function _desired_pose": "728b72bcdfece6068234f9b26c66e189b26aac2827f89e0c157c0cdbc35876ce",
+        "function _ground_at": "556187a14c0ad844c3fc37dd7aa385b4ef714e5c37bb7f5beec0e7bd9141b441",
+        "function _clamp_focus": "e1c8ed6612888d96871530e8619e352b5311ce2271e3a2873272d4d33a46bd5f",
+        "function _anchor_shift": "de89be13f346d44c006a6bdbc6ef234a18e7fd895f3fe4b04223a820a0e03079",
+        "function _camera_zoom_max": "a4c1130cca2c265c9ee0d38dc0626fb60b9e47772825afff45bf70520faa605b",
+        "function _zoom": "e83a35334600122701e34a475c1c33f399532fee8f039e5c6d3165bbb3ccdb17",
+        "function _camera_pan_delta": "d210090fa88ffb2844631fa13e5db5419b8ba9a7d6488070651132490f309432",
+        "function _pan": "edbf0585a9a6fea1f6a239bea203117286d3e9c77434b6731c56f304cd51bb5e",
+        "function _stop_camera_motion": "3df8d08a0e6fb182425e84660251e2f3f3ffdd8859b623f743f7cbfe09dce1fc",
+        "function _begin_pan": "9dd39c1e7180946f2956bebb2e05353fe229aff121a20543c9c704785617e200",
+        "function _drag_pan": "4f7de833e0833e2c9cd308043874fd9efc96c685628ee0af93f94ddecaab4303",
+        "function _end_pan": "0d81db6d3c12fc28eb672a3dd5386fb0e075f00a260a58f34f8f9e4e8fe463a6",
+        "function _update_pan_glide": "5cc811730df26058c43cdd7f24486c3a2a5e1a90790798422e723929d61cbced",
+        "function _reset_gesture": "14f7ce47a4590673f7765116f7e2f26a0e233ac58b3dc5dc39436f98c08a4148",
+        "function _update_gesture": "988bed9e6ea0c6584a99fca67cb6a20c9538bda5da6aedca3d991d0ae8596e3c",
+        "setup camera = Camera3D.new()": "c03e255aafbce2e580a13d2d3bad47b16603132281e57d731704a0100eadaf9c"
+      }
+    },
+    "godot/scripts/strategy/fixed_castle.gd": {
+      "constants": [
+        "DEFAULT_TARGET",
+        "DEFAULT_ZOOM",
+        "FOCUS_HEIGHT",
+        "PAN_LIMIT",
+        "ZOOM_MIN",
+        "ZOOM_MAX"
+      ],
+      "functions": [
+        "reset_input",
+        "enter_view",
+        "leave_view",
+        "_estate_distance",
+        "_estate_pose",
+        "_sync_estate_camera",
+        "_desired_pose",
+        "_anchor_at",
+        "_ground_at",
+        "_shift_anchor",
+        "_panning",
+        "_zoom_at",
+        "_reset_pinch",
+        "_update_pinch",
+        "_stop_motion",
+        "_begin_motion",
+        "_drag_pan",
+        "_end_motion",
+        "_update_glide"
+      ],
+      "segments": [
+        [
+          "estate_camera=Camera3D.new()",
+          "_sync_estate_camera()"
+        ]
+      ],
+      "sha256": {
+        "constant DEFAULT_TARGET": "a933ff4de8cccbb43dcc25f9efb791e5744c1753f146d9f3daa2e95d50aa51a8",
+        "constant DEFAULT_ZOOM": "1b7a9178c4feaf8cd866855726986520faa4d2da38d144153fd3420144324718",
+        "constant FOCUS_HEIGHT": "8813dbbf71c2812731d4bf57f3d02ffc819588ebc53da867e8746056a820467a",
+        "constant PAN_LIMIT": "b99d0ebed7325ed455083ae1b295a874b35f5f883308b432119a2710da8ba8ca",
+        "constant ZOOM_MIN": "48c9c342bb99f77a165c4e019ac4677ea5bb8ab5c9db692d7b5787f171bf81cf",
+        "constant ZOOM_MAX": "710659971e00d283a89b94cd4c6657bda2cf1a0bfa288a6fceaa373cf08bd8ab",
+        "function reset_input": "7ba8c29ffa079cf8a7891b58b2e4230f79bf5658b0d7480dd1e1c466a0040ab1",
+        "function enter_view": "140e45fcd98ddbbb2bf14b73dd6e0c921099b6fa3e9c393b4fbcf7be83f3e824",
+        "function leave_view": "7e73334f7675ec1114c00b4e59dcfc1337bc46c1c4a6a6f9419ac1c2f6a4dbf3",
+        "function _estate_distance": "0620f8e419be6d9c6ed3732d5c26da50573b893fb7d5602958f86063a1ab8070",
+        "function _estate_pose": "fdd642fcfc8857fb96d556687d8a8aba42d816331252adcfb9d17e56ea822581",
+        "function _sync_estate_camera": "fdcb8ba2f2733c26a913ae44ceae282106a735e359d874d0e90720dafd55348e",
+        "function _desired_pose": "14a0f3b43d3913a78284db90b8cb5ef07231f8df57d564fec8da448d3d7a7662",
+        "function _anchor_at": "1858fa9f1d083741fc31dacd982cd6ee7eec0149e28263550b7bf327282b231f",
+        "function _ground_at": "74a396ce4e3a1e851614e4345a530eda83f97dcde403b0cf0926f063ca79f7b7",
+        "function _shift_anchor": "802cc0187fbaa3b81f2c9a2db7fde3c47ff5a111351b04df85aee05ea37a2551",
+        "function _panning": "5eb51ee09f50828a57c2bb78540d23107b6775d939870e124a707ee04f00e2ff",
+        "function _zoom_at": "6b6dd62d5b37aee48bd60b1e8e3e79b2adbea5d11ce8d79ddcb8cc71ef605e37",
+        "function _reset_pinch": "8ef4938114c6f1ae2bace59a917e08cf552aa13a2fc902f57a40534bbc0f1f25",
+        "function _update_pinch": "73426e272c34ea0413fbf69781576ee005cf7050519a1765494f9954c4e4004c",
+        "function _stop_motion": "8893ed924d13add4b8c298e321530cd6f6b4f5c30402d086351031b9e6b32df8",
+        "function _begin_motion": "1aed2d5ed08175d07a87c08b0a6b254c53baff42d6f8ef69d80f843b020b2845",
+        "function _drag_pan": "3ca094ca3b7437aa8611085cee74c943a83d3b20c4ffc636ab24bf8d50181385",
+        "function _end_motion": "44736ed1ee5cc380412e4b456638d96b50f7eb90c6f49110314da3d81853c9d6",
+        "function _update_glide": "9927afa0c078132211638cfd0fd5bdfdad6811437ec0fe44bce119461ec5602e",
+        "setup estate_camera=Camera3D.new()": "f096751d0621fcf8886464a242bae732efd104e7b4b3b144ca24af2bdb284044"
+      }
+    },
+    "tools/royal_palace_art.py": {
+      "whole": true,
+      "sha256": {
+        "entire original palace generator": "9462b3529b01058037415b8604892213588d001bf10aa0ae93e296c84f1dc359"
+      }
+    }
+  }
+}

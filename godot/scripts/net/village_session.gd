@@ -108,24 +108,48 @@ func _post(url: String, body: String, headers: PackedStringArray) -> Dictionary:
 	if int(result[1]) < 200 or int(result[1]) >= 300 or data.has("error"):
 		var raw: Variant = data.get("error", {})
 		var error: String = "SERVER_ERROR"
+		var auth_denial: String = ""
 		if raw is Dictionary:
+			var reason:=str(raw.get("message",""))
+			# These are the existing callable's exact getUser/revocation
+			# failures, not arbitrary upstream 401/403 errors. Retain only
+			# a fixed category so no server text or credentials are exposed.
+			if url==ADMISSION and int(result[1]) in [401,403]:
+				if reason in ["Account session revoked","Account removed","Verified account required"]:
+					auth_denial="invalid_account"
+				elif reason=="Verified active account required":
+					auth_denial="active_required"
 			error = str(raw.get("message",raw.get("status","SERVER_ERROR"))).split(" : ")[0].strip_edges()
 		var valid := RegEx.new()
 		valid.compile("^[A-Z][A-Z0-9_]{1,80}$")
 		if valid.search(error) == null:
 			error = "SERVER_ERROR"
-		return {"ok":false,"error":error}
+		return {"ok":false,"error":error,"http_status":int(result[1]),"auth_denial":auth_denial}
 	return {"ok":true,"data":data}
 
 func _firebase(method: String, data: Dictionary) -> Dictionary:
 	return await _post("https://identitytoolkit.googleapis.com/v1/accounts:" + method + "?key=" + str(_config["apiKey"]).uri_encode(), JSON.stringify(data), _headers("application/json"))
 
 func _tokens(data: Dictionary, refreshed: bool = false) -> bool:
-	var id: String = str(data.get("id_token" if refreshed else "idToken",""))
-	var rt: String = str(data.get("refresh_token" if refreshed else "refreshToken",""))
-	var uid: String = str(data.get("user_id" if refreshed else "localId",""))
-	var lifetime: int = int(data.get("expires_in" if refreshed else "expiresIn",0))
-	if id.is_empty() or rt.is_empty() or uid.is_empty() or lifetime <= 0 or (refreshed and not _uid.is_empty() and uid != _uid):
+	# Reject malformed Firebase envelopes before touching either token or
+	# the encrypted session. Do not silently coerce objects to credentials.
+	var id_value:Variant=data.get("id_token" if refreshed else "idToken")
+	var rt_value:Variant=data.get("refresh_token" if refreshed else "refreshToken")
+	var uid_value:Variant=data.get("user_id" if refreshed else "localId")
+	var lifetime_value:Variant=data.get("expires_in" if refreshed else "expiresIn")
+	if not id_value is String or not rt_value is String or not uid_value is String:
+		return false
+	if lifetime_value is String:
+		if not lifetime_value.is_valid_int():return false
+	elif not lifetime_value is int and not lifetime_value is float:
+		return false
+	elif lifetime_value is float and (not is_finite(lifetime_value) or floorf(lifetime_value)!=lifetime_value):
+		return false
+	var id:String=id_value
+	var rt:String=rt_value
+	var uid:String=uid_value
+	var lifetime:=int(lifetime_value)
+	if id.is_empty() or rt.is_empty() or uid.is_empty() or lifetime<=0 or lifetime>86400 or (refreshed and not _uid.is_empty() and uid!=_uid):
 		return false
 	var changed: bool = rt != _refresh_token
 	_id_token = id
@@ -152,7 +176,13 @@ func _token(force: bool = false) -> bool:
 			sign_out()
 		failure.emit(str(response.get("error","SESSION_EXPIRED")))
 		return false
-	return _tokens(response["data"],true)
+	var payload:Variant=response.get("data")
+	if not payload is Dictionary or not _tokens(payload,true):
+		# A successful HTTP code is not enough. Keep the prior refresh token
+		# but leave the world gated and report retry instead of hanging.
+		failure.emit("BAD_REFRESH_RESPONSE")
+		return false
+	return true
 
 func _lookup() -> bool:
 	var original_epoch: int = _epoch
@@ -164,15 +194,20 @@ func _lookup() -> bool:
 			sign_out()
 		failure.emit(str(response.get("error","SERVER_ERROR")))
 		return false
-	var users: Variant = response["data"].get("users",[])
+	var payload:Variant=response.get("data")
+	var users:Variant=payload.get("users",[]) if payload is Dictionary else []
 	if not users is Array or users.size() != 1 or not users[0] is Dictionary or str(users[0].get("localId","")) != _uid:
 		failure.emit("BAD_ACCOUNT_RESPONSE")
+		return false
+	if users[0].get("disabled",false)==true:
+		sign_out()
+		failure.emit("USER_DISABLED")
 		return false
 	email = str(users[0].get("email",""))
 	verified = users[0].get("emailVerified",false) == true
 	return true
 
-func sign_in(account_email: String, password: String, create: bool = false) -> void:
+func sign_in(account_email: String, password: String, create: bool = false, strategy_first: bool = false) -> void:
 	if _want_room or is_joined:
 		failure.emit("SIGN_OUT_REQUIRED")
 		return
@@ -186,6 +221,11 @@ func sign_in(account_email: String, password: String, create: bool = false) -> v
 	if not response.get("ok",false) or not _tokens(response.get("data",{})):
 		_busy = false
 		failure.emit(str(response.get("error","BAD_ACCOUNT_RESPONSE")))
+		return
+	# Existing accounts in the production strategy boot need only the
+	# authoritative callable; new registrations retain email verification.
+	if strategy_first and not create:
+		await _admit_strategy_after_auth(original_epoch)
 		return
 	var looked_up: bool = await _lookup()
 	if _epoch != original_epoch:
@@ -205,7 +245,7 @@ func sign_in(account_email: String, password: String, create: bool = false) -> v
 # Native Android Credential Manager obtains a Google ID token from an
 # explicit account picker, then only the existing Firebase project exchanges
 # and verifies it. No Browser scraping, local identity, or extra cloud service.
-func sign_in_google() -> void:
+func sign_in_google(strategy_first: bool = false) -> void:
 	if _want_room or is_joined:
 		failure.emit("SIGN_OUT_REQUIRED")
 		return
@@ -253,6 +293,9 @@ func sign_in_google() -> void:
 		_busy=false
 		failure.emit(str(response.get("error","GOOGLE_SIGN_IN_FAILED")))
 		return
+	if strategy_first:
+		await _admit_strategy_after_auth(original_epoch)
+		return
 	var looked_up:bool=await _lookup()
 	if original_epoch!=_epoch:
 		return
@@ -266,9 +309,12 @@ func has_session() -> bool:
 func is_busy() -> bool:
 	return _busy
 
-func restore() -> void:
+func restore(strategy_first: bool = false) -> void:
 	if not _begin():
 		return
+	# This is a new authorization attempt, so never retain an earlier
+	# in-memory verified flag after failing to refresh the saved session.
+	verified=false
 	status_changed.emit("RESTORING_SESSION")
 	if _refresh_token.is_empty():
 		var stored:=SecureSession.read_session()
@@ -282,14 +328,85 @@ func restore() -> void:
 		_busy = false
 		status_changed.emit("LOGIN_REQUIRED")
 		return
+	# A stored token means the user is actually restoring, rather than
+	# sitting at the sign-in form. Only then may boot warm local game art.
+	if strategy_first:
+		status_changed.emit("PREPARING_LOCAL_WORLD")
 	var original_epoch: int = _epoch
 	var ok: bool = false
 	if await _token(true):
+		if strategy_first:
+			await _admit_strategy_after_auth(original_epoch)
+			return
 		ok = await _lookup()
 	if original_epoch == _epoch:
 		_busy = false
 		if ok:
 			account_ready.emit(email,verified)
+
+# Existing Firebase callable independently checks the authenticated token,
+# current account existence, disabled/emailVerified flags and revocation
+# (verifiedAccountUid). A fresh receipt therefore replaces the redundant
+# accounts:lookup on successful strategy sign-in, NOT server verification.
+# No local claim, cached email, or receipt is used to grant access. A denied
+# call falls back to the normal account lookup only to route verification UI.
+func _admit_strategy_after_auth(original_epoch: int) -> void:
+	verified=false
+	status_changed.emit("ALLOCATING_STRATEGY")
+	var response: Dictionary = await _post_strategy({"action":"enter"})
+	if original_epoch!=_epoch:
+		return
+	var receipt: Variant=response.get("data",{}).get("result",{})
+	if response.get("ok",false) and receipt is Dictionary and int(receipt.get("schemaVersion",0))==2 and (receipt.get("needsName",false)==true or (receipt.get("plots") is Array and receipt.plots.size()==100)):
+		# The authenticated server has now approved the current account.
+		# Email is a presentation hint only; it never authorizes anything.
+		email=_id_token_email_hint()
+		verified=true
+		_busy=false
+		strategy_ready.emit(receipt)
+		return
+	if not response.get("ok",false) and response.get("auth_denial")=="invalid_account":
+		# The existing backend positively identified revocation/removal or
+		# invalid identity. Clear the encrypted token just as refresh does.
+		sign_out()
+		failure.emit("STRATEGY_AUTH_DENIED")
+		return
+	if not response.get("ok",false) and (int(response.get("http_status",0)) in [401,403] or response.get("error") in ["PERMISSION_DENIED","UNAUTHENTICATED","VERIFIED_EMAIL_REQUIRED"]):
+		var looked_up:bool=await _lookup()
+		if original_epoch!=_epoch:
+			return
+		_busy=false
+		if not looked_up:
+			return
+		if not verified:
+			account_ready.emit(email,false)
+			return
+		# Lookup alone must not overrule a callable denial. An explicit
+		# inactive-account response with verified email means the current
+		# account is disabled/inactive; clear its saved session as well.
+		# For an ambiguous upstream denial retain the stored credential.
+		if response.get("auth_denial")=="active_required":
+			sign_out()
+		else:
+			verified=false
+		failure.emit("STRATEGY_AUTH_DENIED")
+		return
+	_busy=false
+	failure.emit(str(response.get("error","STRATEGY_SERVER_UPDATE_REQUIRED" if receipt is Dictionary and int(receipt.get("schemaVersion",0))!=2 else "BAD_ADMISSION_RESPONSE")))
+
+func _id_token_email_hint() -> String:
+	# Fresh Firebase JWT may include the email. This is not a signature
+	# verifier and is never consulted for login, ownership, or permission.
+	var parts:=_id_token.split(".")
+	if parts.size()!=3:
+		return ""
+	var payload:=parts[1].replace("-","+").replace("_","/")
+	while payload.length()%4!=0:
+		payload+="="
+	var value:Variant=JSON.parse_string(Marshalls.base64_to_utf8(payload))
+	if value is Dictionary and str(value.get("sub",""))==_uid:
+		return str(value.get("email",""))
+	return ""
 
 func verify_email() -> void:
 	if not _begin():
@@ -333,6 +450,9 @@ func reset_password(account_email: String) -> void:
 
 # Strategy uses the same verified Firebase login and existing callable, without
 # opening the old four-person movement socket or a new cloud service.
+func _post_strategy(action: Dictionary) -> Dictionary:
+	return await _post(ADMISSION,JSON.stringify({"data":{"strategy":action}}),_headers("application/json",true))
+
 func strategy_request(action: Dictionary) -> void:
 	if not verified:
 		failure.emit("VERIFIED_EMAIL_REQUIRED")
@@ -347,7 +467,7 @@ func strategy_request(action: Dictionary) -> void:
 			if _refresh_token.is_empty():
 				failure.emit("LOGIN_REQUIRED")
 		return
-	var response: Dictionary = await _post(ADMISSION,JSON.stringify({"data":{"strategy":action}}),_headers("application/json",true))
+	var response: Dictionary = await _post_strategy(action)
 	if original_epoch!=_epoch:
 		return
 	_busy=false
@@ -667,3 +787,4 @@ func sign_out() -> void:
 	SecureSession.clear_token()
 	SecureSession.clear_google_state()
 	signed_out.emit()
+

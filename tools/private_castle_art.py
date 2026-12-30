@@ -783,47 +783,146 @@ def estate_keep(level):
         stone_parapet(a,0,uz-.44,2.62,2.03,top+1.14,.34)
     return a.finish()
 
-def estate_workshop(a,x,z,kind):
-    """Stone-built artisan yard with actual roof, posts and material props.
-    These are decorative structures until server resource systems exist."""
-    w,d=4.10,3.15
-    a.box(ROOF,(x,.10,z),(w+.22,.20,d+.22),AGED)
+def workbench(a,x,z,material=WOOD,w=2.3):
+    # Front working face aligns with the live worker's +Z starting side.
+    a.box(material,(x,.99,z),(w,.14,.75),DARK_CEDAR if material==WOOD else ASHLAR)
+    for dx in (-w*.38,w*.38):
+        a.box(WOOD,(x+dx,.52,z),(.19,.85,.61),DARK_CEDAR)
+
+
+def estate_marble_hall(a,x,z):
+    """Pale, open two-bay finishing hall with polished marble inventory.
+    An artisan cuts and burnishes slabs on the unobstructed apron, not
+    inside a dark, indistinguishable shed. No local resource generation."""
+    w,d=5.7,4.6
+    a.box(MARBLE,(x,.08,z),(w+.34,.16,d+.36),(.91,.92,.91,1))
+    a.box(MORTAR,(x,1.45,z-d*.5),(w,2.68,.32),AGED)
     for side in (-1,1):
-        fortress_wall(a,x+side*w*.50,z,d,2.33,.2,axis=1,sign=side,th=.34)
-    fortress_wall(a,x,z-d*.5,w,2.33,.20,sign=-1,th=.33)
-    for side in (-1,1):
-        colx=x+side*(w*.50-.17)
-        a.box(STONE,(colx,1.34,z+d*.5),(.38,2.26,.43),ASHLAR)
-    pointed_portal(a,x,z+d*.5+.08,.20,w-.95,1.48,.59,.37,False)
-    # Deep projecting lintel, carved frieze and small roof shade over the
-    # open artisan shop, all visible true stone and timber relief.
-    a.box(STONE,(x,2.62,z),(w+.28,.24,d+.26),ASHLAR)
-    a.box(MORTAR,(x,2.47,z+d*.5+.12),(w+.22,.15,.26),AGED)
+        fortress_wall(a,x+side*w*.5,z,d,2.66,.1,1,side,.28)
+    for xx in (x-w*.5+.23,x,x+w*.5-.23):
+        a.column(xx,z+d*.5,.12,2.69,.20)
+        a.box(MARBLE,(xx,.23,z+d*.5),(.61,.27,.61),(.89,.94,.94,1))
+        a.box(MARBLE,(xx,2.87,z+d*.5),(.62,.19,.60),ASHLAR)
+    for xx in (x-w*.25,x+w*.25):
+        pointed_portal(a,xx,z+d*.5+.08,.18,1.85,1.65,.65,.25,False,2.88)
+    a.box(MARBLE,(x,2.99,z),(w+.42,.19,d+.44),(.98,.99,.96,1))
+    a.box(ROOF,(x,3.15,z),(w+.27,.15,d+.24),ASHLAR)
+    a.box(MARBLE,(x,3.26,z+d*.5+.15),(w+.36,.16,.30),(.92,.95,.94,1))
+    # Distinct material stock: tall thin sawed pieces against the far wall,
+    # stacked white marble plates and tiles at separate ends of the hall.
+    for j in range(5):
+        a.box(MARBLE,(x-2.05+j*.25,.94,z-1.63),(.17,1.66,1.04),(.94,.94,.91,1))
+    for j in range(5):
+        a.box(MARBLE,(x+1.87,.23+j*.15,z-1.37),(1.15,.13,1.24),(.94,.96,.96,1))
+    for j in range(3):
+        a.box(MARBLE,(x-1.95,.33+j*.42,z+.40),(.99,.39,.97),(.90,.92,.91,1))
+    # Worker stands on clear stone apron and actually reaches the slab.
+    workbench(a,x,z+2.93,MARBLE,2.18)
+    a.box(MARBLE,(x+.27,1.10,z+2.93),(1.16,.10,.51),(.94,.96,.94,1))
+    for i in range(3):a.box(MARBLE,(x+1.95+i*.31,.14,z+2.90),(.27,.25,.66),ASHLAR)
+
+
+def estate_stone_yard(a,x,z):
+    """Open stone-dressing quarry yard with stepped cut face, dry-laid
+    blocks, chipping debris and a low rear shade instead of a hall."""
+    a.box(GROUND,(x,.06,z),(6.2,.12,4.9),(.70,.61,.48,1))
+    for sx in (-1,1):
+        fortress_wall(a,x+sx*3.0,z-1.28,2.45,1.0,.07,1,sx,.39)
+    # Staggered quarry face and irregular boulders against the rear cut.
+    for row,(yy,span) in enumerate([(.48,5.9),(1.14,5.05),(1.72,3.9)]):
+        n=max(3,round(span/.77))
+        for j in range(n):
+            xx=x-span/2+(j+.5)*span/n
+            a.box(STONE,(xx,yy,z-1.97-row*.18),(span/n-.036,.59+row*.025,.68),(.73+.03*row,.70+.03*row,.63+.02*row,1))
     for j in range(9):
-        xx=x-w*.42+j*w*.84/8
-        a.box(STONE,(xx,2.55,z+d*.5+.24),(.21,.18,.12),ASHLAR)
-    for side in (-1,1):
-        a.beam((x+side*(w*.5-.09),2.19,z+d*.5),(x+side*(w*.5-.09),2.67,z+d*.5+.52),.07)
+        angle=j*2.399
+        ellipsoid(a.m(MOUNTAIN),(x+1.93+(j%3)*.29,.29+(j%2)*.23,z-.94+(j//3)*.54),.31+a.rng.random()*.28,.34+a.rng.random()*.23,.36+a.rng.random()*.20,(.87,.83,.75,1),a.rng.randrange(1<<30),angle)
+    for j in range(7):
+        a.box(STONE,(x-2.05+(j%2)*.78,.31+(j//4)*.46,z-.88+(j//2%2)*.72),(.70,.44,.65),(.85,.80,.71,1))
+    # An open-air cutter's bench on the sunlit front; a rear cedar shade
+    # covers stored tools only. The silhouette reads as a quarry, not a shop.
+    workbench(a,x,z+1.25,WOOD,2.0)
+    for j in range(3):a.box(STONE,(x-.55+j*.52,1.12,z+1.25),(.38,.16,.36),AGED)
+    for xx in (x-2.68,x-.95):
+        for zz in (z-1.8,z-.30):a.beam((xx,.08,zz),(xx,2.07,zz),.081)
+    for j in range(7):
+        xx=x-2.76+j*.31
+        a.beam((xx,2.12,z-2.03),(xx,2.12,z-.12),.058)
+    a.box(CANVAS,(x-1.83,2.17,z-1.04),(2.10,.045,2.13),(.68,.64,.51,1))
     for j in range(8):
-        xx=x-w*.46+j*w*.92/7
-        a.beam((xx,2.68,z+d*.5-.10),(xx,2.68,z+d*.5+.64),.055)
-    for side in (-1,1):a.box(MORTAR,(x+side*w*.5,2.83,z),(.20,.26,d+.15),AGED)
-    a.box(WOOD,(x,1.01,z+.58),(2.3,.15,.75),DARK_CEDAR)
+        angle=j*2.399
+        ellipsoid(a.m(MOUNTAIN),(x+2.3+.55*cos(angle),.12,z+1.55+.56*sin(angle)),.12,.14,.17,(.88,.82,.70,1),a.rng.randrange(1<<30),angle)
+
+
+def estate_timber_shed(a,x,z):
+    """Wide airy carpentry barn, visible gabled reed/wood roof, open
+    timber-framed sides, stacked logs and sawbucks. No masonry arch hall."""
+    w,d=6.1,4.7
+    a.box(ROOF,(x,.075,z),(w+.16,.15,d+.16),AGED)
+    for xx in (x-w*.5+.15,x,x+w*.5-.15):
+        for zz in (z-d*.5+.14,z+d*.5-.14):
+            a.box(STONE,(xx,.20,zz),(.48,.39,.48),AGED)
+            a.beam((xx,.36,zz),(xx,2.30,zz),.12)
     for side in (-1,1):
-        a.box(WOOD,(x+side*.95,.59,z+.58),(.18,.72,.57),DARK_CEDAR)
-    if kind=="wood":
-        for i in range(8):
-            xx=x-1.20+i*.31
-            a.beam((xx,.28,z-.54),(xx,.28,z+1.07),.116)
-        for i in range(4):
-            a.box(WOOD,(x-.62+i*.42,1.13,z+.56),(.30,.12,.70),DARK_CEDAR)
-    else:
-        material=MARBLE if kind=="marble" else STONE
-        for i in range(8):
-            xx=x-1.44+(i%4)*.91;zz=z-.61+i//4*.66
-            a.box(material,(xx,.42,zz),(.69,.43,.57),ASHLAR if kind=="marble" else AGED)
-        for i in range(3):
-            a.box(material,(x-.73+i*.73,1.17,z+.54),(.48,.17,.53),ASHLAR)
+        xx=x+side*(w*.5-.11)
+        for zz in (z-d*.5+.14,z+d*.5-.14):
+            a.beam((xx,1.56,zz),(x+side*(w*.5-.78),2.29,zz),.064)
+        a.beam((xx,2.28,z-d*.54),(xx,2.28,z+d*.54),.13)
+    # Long ridge front-to-back; individually laid angled roof planks with
+    # true gable depth and visible rafter ends.
+    for k in range(12):
+        zz=z-d*.58+k*d*1.16/11
+        for side in (-1,1):a.beam((x,3.35,zz),(x+side*w*.56,2.24,zz),.091)
+    for side in (-1,1):
+        for j in range(10):
+            zz=z-d*.57+j*d*1.14/10
+            z2=zz+d*1.14/10-.019
+            pts=[(x,3.39,zz),(x+side*w*.56,2.28,zz),(x+side*w*.56,2.28,z2),(x,3.39,z2)]
+            if side>0:pts.reverse()
+            a.m(WOOD).quad(*pts,(.71,.59,.43,1))
+            a.m(WOOD).quad(*reversed([(xx,y-.075,zz) for xx,y,zz in pts]),(.56,.45,.33,1))
+    a.beam((x,3.43,z-d*.59),(x,3.43,z+d*.59),.091)
+    for i in range(12):
+        xx=x-2.25+(i%4)*.37;yy=.25+(i//4)*.31
+        a.beam((xx,yy,z-1.85),(xx+.10,yy,z+.28),.15)
+    for i in range(5):
+        a.box(WOOD,(x+1.75,.20+i*.13,z-.80),(1.25,.12,2.30),(.79,.65,.48,1))
+    workbench(a,x,z+2.43,WOOD,2.4)
+    a.box(WOOD,(x,1.12,z+2.43),(1.60,.11,.43),(.72,.56,.36,1))
+    # Low trestle outside the working reach, indicating actual timber work.
+    for xx in (x-2.08,x-1.31):
+        a.beam((xx-.24,.15,z+1.57),(xx+.24,.88,z+1.57),.065)
+        a.beam((xx+.24,.15,z+1.57),(xx-.24,.88,z+1.57),.065)
+    a.beam((x-2.20,.92,z+1.57),(x-1.10,.92,z+1.57),.105)
+
+
+def estate_gold_mine(a,x,z):
+    """Existing rock portal with timber headframe, ore lift wheel, rail
+    and small ore cart, unlike any masonry workshop."""
+    mine(a,x,z)
+    for side in (-1,1):
+        xx=x+side*1.45
+        a.beam((xx,0,z+.85),(x+side*.71,3.10,z-.13),.12)
+        a.beam((xx,0,z-1.48),(x+side*.71,3.10,z-.13),.12)
+    a.beam((x-.90,3.14,z-.13),(x+.90,3.14,z-.13),.15)
+    # Rope winding drum with real circular wooden rim and radial spokes.
+    for j in range(12):
+        t=j*tau/12.;q=(j+1)*tau/12.
+        u=(x-.12,2.69+.38*cos(t),z-.13+.38*sin(t))
+        v=(x-.12,2.69+.38*cos(q),z-.13+.38*sin(q))
+        a.beam(u,v,.044)
+        if j%2==0:a.beam((x-.12,2.69,z-.13),u,.028)
+    a.beam((x-.84,2.69,z-.13),(x+.84,2.69,z-.13),.065)
+    # A low wooden ore cart on the existing track; worker still at side pile.
+    a.box(WOOD,(x,.40,z+2.15),(1.11,.45,.93),DARK_CEDAR)
+    for side in (-1,1):
+        a.box(WOOD,(x+side*.58,.67,z+2.15),(.12,.35,1.03),(.61,.48,.35,1))
+        a.box(WOOD,(x,.66,z+2.15+side*.49),(1.11,.33,.12),(.65,.50,.37,1))
+        for j in (-.31,.31):
+            for k in range(10):
+                t=k*tau/10.;q=(k+1)*tau/10.
+                a.beam((x+side*.58,.18+.16*cos(t),z+2.15+j+.16*sin(t)),(x+side*.58,.18+.16*cos(q),z+2.15+j+.16*sin(q)),.035)
+    for j in range(5):a.box(GOLD,(x-.39+j*.18,.79,z+2.16+(.12 if j%2 else -.1)),(.13,.14,.15))
 
 # Heights used by the runtime interactive court and camera targets. Keep
 # this geometry/rule map synchronized with private_court.gd's constants.
@@ -953,30 +1052,30 @@ def estate_court():
     # The landscape is a set of genuinely connected, ascending, independently
     # dressed historical terraces rather than a flat enclosure. The highest
     # stone base and stair remain unchanged at every castle receipt.
-    terrace_deck(a,0,-.45,27.6,32.6,COURT_LEVEL)
+    terrace_deck(a,0,1.1,31.4,38.4,COURT_LEVEL)
     terrace_deck(a,-3.7,-11.95,19.4,10.9,KEEP_LEVEL,COURT_LEVEL)
-    terrace_deck(a,9.75,-11.4,7.55,9.8,MINE_LEVEL,COURT_LEVEL)
-    terrace_deck(a,-19.35,7.55,10.6,16.25,WORK_LEVEL)
-    terrace_deck(a,18.8,4.45,9.35,25.8,WORK_LEVEL)
+    terrace_deck(a,10.55,-11.4,9.2,9.8,MINE_LEVEL,COURT_LEVEL)
+    terrace_deck(a,-21.7,8.15,12.0,19.1,WORK_LEVEL)
+    terrace_deck(a,22.6,3.85,13.8,35.5,WORK_LEVEL)
     # Grand entry and the long axial stair to the upper keep. Both are
     # structural geometry attached to the court, not any tier-specific keep.
-    estate_stair(a,0,20.7,0,-1,4.65,4.85,0,COURT_LEVEL)
+    estate_stair(a,0,25.15,0,-1,4.65,4.85,0,COURT_LEVEL)
     estate_stair(a,-3.6,-1.0,0,-1,4.6,5.50,COURT_LEVEL,KEEP_LEVEL)
-    estate_stair(a,-16.7,14.0,1,1,2.6,2.90,WORK_LEVEL,COURT_LEVEL)
-    estate_stair(a,16.7,7.35,1,-1,2.6,2.90,WORK_LEVEL,COURT_LEVEL)
-    estate_stair(a,-18.4,18.1,0,-1,3.4,2.45,0,WORK_LEVEL)
-    estate_stair(a,18.75,20.1,0,-1,3.3,2.75,0,WORK_LEVEL)
-    estate_stair(a,9.65,-4.05,0,-1,2.0,2.4,COURT_LEVEL,MINE_LEVEL)
+    estate_stair(a,-18.8,15.2,1,1,2.6,3.14,WORK_LEVEL,COURT_LEVEL)
+    estate_stair(a,18.8,7.35,1,-1,2.6,3.14,WORK_LEVEL,COURT_LEVEL)
+    estate_stair(a,-20.9,20.15,0,-1,3.4,2.45,0,WORK_LEVEL)
+    estate_stair(a,22.0,24.35,0,-1,3.3,2.75,0,WORK_LEVEL)
+    estate_stair(a,10.55,-4.05,0,-1,2.2,2.4,COURT_LEVEL,MINE_LEVEL)
     # Gate/corner bastions and retaining balustrades: divide the upper and
     # working levels without screening the whole estate behind tall walls.
-    elevate(a,COURT_LEVEL,estate_gateway,15.8)
+    elevate(a,COURT_LEVEL,estate_gateway,20.2)
     for sx in (-1,1):
-        elevate(a,COURT_LEVEL,cylindrical_bastion,sx*13.65,15.55,.82,2.18)
-        balustrade(a,sx*8.45,15.73,9.25,COURT_LEVEL)
-        for z,length in ([(-1.6,14.7),(10.0,4.0)] if sx<0 else [(-1.6,14.7),(12.0,6.2)]):
-            balustrade(a,sx*13.68,z,length,COURT_LEVEL,1)
+        elevate(a,COURT_LEVEL,cylindrical_bastion,sx*15.55,20.05,.82,2.18)
+        balustrade(a,sx*9.35,20.13,12.30,COURT_LEVEL)
+        for z,length in ([(-.1,24.7),(18.2,2.6)] if sx<0 else [(-2.1,16.2),(14.7,9.6)]):
+            balustrade(a,sx*15.58,z,length,COURT_LEVEL,1)
         for z in (-5.8,5.7):
-            a.box(STONE,(sx*13.62,COURT_LEVEL+.27,z),(.60,.54,.60),AGED)
+            a.box(STONE,(sx*15.52,COURT_LEVEL+.27,z),(.60,.54,.60),AGED)
     for xx,length in [(-9.75,6.30),(2.2,6.5)]:
         balustrade(a,xx,-6.55,length,KEEP_LEVEL)
     balustrade(a,-13.34,-11.9,10.45,KEEP_LEVEL,1)
@@ -992,25 +1091,25 @@ def estate_court():
     elevate(a,KEEP_LEVEL,rough_paving,-3.7,-7.8,18.6,2.10)
     elevate(a,KEEP_LEVEL,rough_paving,-11.65,-12.8,2.6,7.95)
     elevate(a,KEEP_LEVEL,rough_paving,4.50,-12.15,2.30,7.95)
-    elevate(a,COURT_LEVEL,rough_paving,0,7.18,12.7,16.3)
-    elevate(a,COURT_LEVEL,rough_paving,-8.7,6.3,5.9,17.2)
-    elevate(a,COURT_LEVEL,rough_paving,8.65,6.05,5.7,17.2)
-    elevate(a,COURT_LEVEL,rough_paving,0,-4.75,24.7,2.95)
-    rough_paving(a,0,23.65,5.5,5.7)
+    elevate(a,COURT_LEVEL,rough_paving,0,9.45,14.3,20.3)
+    elevate(a,COURT_LEVEL,rough_paving,-10.15,8.8,7.5,21.3)
+    elevate(a,COURT_LEVEL,rough_paving,10.15,8.8,7.5,21.3)
+    elevate(a,COURT_LEVEL,rough_paving,0,-4.75,29.3,2.95)
+    rough_paving(a,0,27.10,5.5,4.8)
     elevate(a,COURT_LEVEL,olive_planter,0,3.25,1.75)
     elevate(a,COURT_LEVEL,round_plaza,0,3.25,2.4)
     elevate(a,COURT_LEVEL,round_plaza,8.2,4.6,2.45)
     # Independent carved gallery at the rear-right of the upper keep.
     # It sits across a retaining-wall lookout, not within an upgrade mesh.
-    estate_loggia(a,9.75,-15.0,MINE_LEVEL,w=4.6,d=2.0)
+    estate_loggia(a,10.55,-15.0,MINE_LEVEL,w=4.6,d=2.0)
     # Resting bays and historic shady loggia along the western orchard.
     for x,z,w,d,hh in [(-10.8,-1.7,3.3,3.4,.38),(-10.8,-5.3,3.3,2.2,.34),(-7.8,-4.5,1.9,2.7,.32),(11.9,5.6,1.8,3,.34),(10.8,11.8,2.3,1.5,.32),(-11.8,11.2,1.8,2.7,.30),(-10.4,14,3.4,1.1,.25),(9.6,14,3.1,1.1,.25)]:
         elevate(a,COURT_LEVEL,raised_planter,x,z,w,d,hh)
     # Different levels support distinct economic work; the farm uses fixed
     # three soil basins/stone irrigation, production remains on its receipt.
-    elevate(a,MINE_LEVEL,mine,9.5,-10.2)
+    elevate(a,MINE_LEVEL,estate_gold_mine,10.6,-10.2)
     for z in (3.2,7.2,11.2):
-        x0=-18.05
+        x0=-20.9
         a.box(GROUND,(x0,WORK_LEVEL+.10,z),(6.0,.16,2.92),(.59,.47,.31,1))
         for side in (-1,1):
             for j in range(5):
@@ -1019,30 +1118,32 @@ def estate_court():
             for j in range(10):
                 xx=x0-3.02+(j+.5)*6.04/10
                 a.box(STONE,(xx,WORK_LEVEL+.18,z+side*1.43),(6.04/10-.024,.31,.18),ASHLAR)
-        for x in (-20.10,-18.05,-16.0):a.box(GROUND,(x,WORK_LEVEL+.20,z),(.65,.17,2.63),(.57,.45,.3,1))
-    elevate(a,WORK_LEVEL,rough_paving,-23.90,7.3,1.15,15.1)
-    elevate(a,WORK_LEVEL,rough_paving,-14.95,7.3,1.50,15.1)
-    # Real artisan buildings at successive terraces; roof pergolas, stock
-    # bays, short paths and shade trees prevent the old empty yard.
-    for z,kind in [(-6.2,"marble"),(3.1,"stone"),(12.85,"wood")]:
-        elevate(a,WORK_LEVEL,estate_workshop,18.75,z,kind)
-        elevate(a,WORK_LEVEL,rough_paving,16.05,z,1.85,4.0)
-        # Sunshade posts and rafters on the work-yard side (clear of door).
-        for xx in (20.95,22.0):
-            for zz in (z-.95,z+.91):
-                a.beam((xx,WORK_LEVEL+.06,zz),(xx,WORK_LEVEL+2.20,zz),.082)
-        for j in range(7):
-            xx=20.84+j*.21
-            a.beam((xx,WORK_LEVEL+2.23,z-1.04),(xx,WORK_LEVEL+2.23,z+1.05),.056)
-        a.box(WOOD,(21.45,WORK_LEVEL+.48,z),(1.10,.10,1.55),DARK_CEDAR)
-        for zz in (z-.61,z+.61):a.box(WOOD,(21.45,WORK_LEVEL+.23,zz),(1.05,.46,.13),DARK_CEDAR)
-    elevate(a,WORK_LEVEL,rough_paving,16.0,4.7,1.7,24.2)
-    for points in [[(0,21.9),(5,21.8),(12.0,20.9),(15.7,20.2),(18.8,20.2)],[(0,21.9),(-6,21.1),(-12.5,19.3),(-15.2,18.1),(-18.4,18.1)],[(0,22.2),(.5,28),(.2,34),(-.7,40),(1.4,47),(3.1,54)]]:
+        for x in (-22.95,-20.9,-18.85):a.box(GROUND,(x,WORK_LEVEL+.20,z),(.65,.17,2.63),(.57,.45,.3,1))
+    elevate(a,WORK_LEVEL,rough_paving,-26.5,8.0,1.6,17.0)
+    elevate(a,WORK_LEVEL,rough_paving,-17.0,8.0,1.70,17.0)
+    # Deliberately separate the three workplaces by wide walkable lanes
+    # and stagger the building frontage. Each model has its own purpose,
+    # roofline, structural material and viewable inventory.
+    elevate(a,WORK_LEVEL,estate_marble_hall,22.0,-9.6)
+    elevate(a,WORK_LEVEL,estate_stone_yard,23.4,1.9)
+    elevate(a,WORK_LEVEL,estate_timber_shed,21.9,13.7)
+    elevate(a,WORK_LEVEL,rough_paving,17.55,3.85,2.6,34.1)
+    for x,z,w,d in [(20.4,-6.0,4.6,2.8),(21.2,5.2,6.8,3.0),(20.0,17.9,5.5,2.2)]:
+        elevate(a,WORK_LEVEL,rough_paving,x,z,w,d)
+    # Low planters visibly separate workshops without blocking the lanes.
+    for x,z in [(26.8,-4.2),(26.7,8.0),(25.6,19.2)]:
+        elevate(a,WORK_LEVEL,raised_planter,x,z,2.5,1.7,.35)
+    # Farm's fixed irrigation apron includes dry cistern and water-channel
+    # masonry; the actual crops still follow server receipts exactly.
+    a.box(MORTAR,(-23.94,WORK_LEVEL+.12,8.0),(.44,.24,15.8),AGED)
+    for z in (3.2,7.2,11.2):
+        a.box(MORTAR,(-22.54,WORK_LEVEL+.13,z+1.57),(2.8,.26,.32),AGED)
+    for points in [[(0,25.9),(7,25.8),(15.0,24.85),(18.5,24.35),(22.0,24.35)],[(0,25.9),(-7,24.7),(-14.7,22.1),(-18.8,20.15),(-20.9,20.15)],[(0,26.2),(.5,31),(.2,37),(-.7,43),(1.4,49),(3.1,57)]]:
         exterior_track(a,points,2.6 if len(points)<6 else 3.9)
     # Rich modest lower countryside remains fixed at the valley ground.
-    for x,z,w,d,h in [(-20.7,-11.0,5.9,7.0,.35),(-20.7,20.7,6.3,5.0,.34),(21.2,-21.0,6.6,6.6,.37),(23.0,22.5,5.8,5.8,.30),(-11.3,38.6,7.0,6.2,.32),(12.2,38.0,7.3,6.7,.37)]:
+    for x,z,w,d,h in [(-22.0,-11.0,5.9,7.0,.35),(-24.6,24.8,6.3,5.0,.34),(24.4,-21.0,6.6,6.6,.37),(29.5,28.3,5.8,5.8,.30),(-11.3,41.6,7.0,6.2,.32),(12.2,41.0,7.3,6.7,.37)]:
         orchard_terrace(a,x,z,w,d,h)
-    for x,z in [(-27,-24),(24,-29),(-29,24),(30,24)]:
+    for x,z in [(-30,-24),(33,-29),(-32,27),(35,25)]:
         for k in range(8):
             angle=k*2.399;rr=.65+1.7*a.rng.random()
             hh=.75+1.65*a.rng.random()

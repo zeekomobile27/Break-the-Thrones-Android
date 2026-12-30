@@ -87,7 +87,7 @@ func _run()->void:
 		]
 		var c:=room.get_center()
 		for pos in [c,room.position+Vector2(8,8),Vector2(room.end.x-8,room.position.y+8),Vector2(8,room.end.y-8),room.end-Vector2(8,8),Vector2(room.get_center().x,room.position.y+8),Vector2(room.get_center().x,room.end.y-8),Vector2(8,room.get_center().y),Vector2(room.end.x-8,room.get_center().y)]:
-			for count in [1,3,5]:
+			for count in [1,2,3,5]:
 				var focal:=Rect2(pos-Vector2(44,50)*u,Vector2(88,100)*u)
 				for lang in ["en","ar"]:
 					arc.open(focal,room,_actions(count),lang,obs)
@@ -95,6 +95,8 @@ func _run()->void:
 					_assert_layout(room,obs,count)
 					if pos==c and count==3:
 						assert(absf(wrapf(arc.arc_direction+PI*.5,-PI,PI))<.1,"default arc must be upward")
+					if pos==c and count==2:
+						assert(arc.layout_boxes[0].get_center().distance_to(arc.layout_boxes[1].get_center())<=125*u+.1,"neutral pair must remain compact")
 					arc.close()
 					n+=1
 					# Free nodes queued for deletion and update font label layout.
@@ -107,6 +109,26 @@ func _run()->void:
 	await process_frame
 	_assert_layout(available,[],5)
 	arc.close()
+	# User's 720x1600 portrait report: a large object must not space the
+	# same two icons farther apart solely because it has a larger spotlight.
+	# Preserve the 68px art and a 108x120 touch target for the default arc.
+	arc.size=Vector2(720,1600)
+	var tall:=Rect2(0,153,720,1345)
+	var hud:Array[Rect2]=[Rect2(9,177,70,324),Rect2(641,177,70,324)]
+	for focal in [Rect2(300,700,120,120),Rect2(255,710,220,230),Rect2(100,620,150,200),Rect2(245,650,300,320),Rect2(90,250,510,730)]:
+		for lang in ["ar","en"]:
+			for count in [2,3]:
+				arc.open(focal,tall,_actions(count),lang,hud)
+				await process_frame
+				_assert_layout(tall,hud,count)
+				for i in range(1,count):
+					var gap:float=arc.layout_boxes[i].get_center().distance_to(arc.layout_boxes[i-1].get_center())
+					assert(gap<=125.0,"overspaced pair or trio: "+str(gap))
+				for button in arc._cards:
+					assert(button.size.distance_to(Vector2(108,120))<.1,"compact layout reduced tap target unnecessarily")
+					assert(button.get_child(0).size.distance_to(Vector2(68,68))<.1,"artwork was shrunk to hide spacing problem")
+				arc.close()
+				n+=1
 	# Real GUI input path: selected sequence is triggered only by release
 	# inside a button; outside press/release clears without an action.
 	root.size=Vector2i(720,1280)

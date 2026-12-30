@@ -16,11 +16,11 @@ var seated_residents:Array[Dictionary]=[]
 ## No local worker, inventory or production economy is simulated.
 var production_workers:Dictionary={}
 const PRODUCTION_WORKPLACES={
-	"farm":{"at":Vector3(-18.70,WORK_LEVEL+.20,7.2),"heading":PI*.5,"appearance":1},
-	"marble":{"at":Vector3(18.75,WORK_LEVEL+.20,-5.00),"heading":PI,"appearance":0},
-	"mine":{"at":Vector3(11.10,MINE_LEVEL+.12,-7.65),"heading":PI,"appearance":2},
-	"wood":{"at":Vector3(18.75,WORK_LEVEL+.20,14.05),"heading":PI,"appearance":1},
-	"stone":{"at":Vector3(18.75,WORK_LEVEL+.20,4.30),"heading":PI,"appearance":2},
+	"farm":{"at":Vector3(-21.55,WORK_LEVEL+.20,7.2),"heading":PI*.5,"appearance":1},
+	"marble":{"at":Vector3(22.0,WORK_LEVEL+.20,-6.00),"heading":PI,"appearance":0},
+	"mine":{"at":Vector3(12.20,MINE_LEVEL+.12,-7.65),"heading":PI,"appearance":2},
+	"wood":{"at":Vector3(21.9,WORK_LEVEL+.20,16.80),"heading":PI,"appearance":1},
+	"stone":{"at":Vector3(23.4,WORK_LEVEL+.20,3.82),"heading":PI,"appearance":2},
 }
 const COURT=preload("res://art/world/referenceestatecourt.glb")
 const ESTATE_LEVELS=["res://art/world/referenceestatekeep1.glb","res://art/world/referenceestatekeep2.glb","res://art/world/referenceestatekeep3.glb","res://art/world/referenceestatekeep4.glb","res://art/world/referenceestatekeep5.glb"]
@@ -56,8 +56,8 @@ func setup(host:Node3D) -> void:
 	for at in [Vector3(-10.8,COURT_LEVEL+.38,-1.7),Vector3(-10.8,COURT_LEVEL+.34,-5.3),Vector3(-7.8,COURT_LEVEL+.32,-4.5)]:
 		village._module(village.REFERENCE_TREE,self,at,Vector3.ONE*.60,(at.x+at.z)*.18)
 		village._module(village.REFERENCE_SHRUB,self,at+Vector3(.50,0,.58),Vector3.ONE*.44,at.z*.2)
-	for x in [-11.2,11.1]:
-		for z in [2.0,12.6]:
+	for x in [-13.3,13.25]:
+		for z in [2.0,15.6]:
 			village._module(village.PALM,self,Vector3(x,COURT_LEVEL,z),Vector3.ONE*.8,z*.24)
 	for at in [Vector3(-6.5,COURT_LEVEL,-.75),Vector3(5.9,COURT_LEVEL,-2.9),Vector3(7.0,COURT_LEVEL,10)]:
 		village._module(village.CLAY_POT,self,at,Vector3.ONE*1.15)
@@ -74,29 +74,28 @@ func setup(host:Node3D) -> void:
 	add_child(keep_root)
 	crop_root=Node3D.new()
 	crop_root.name="ReceiptFarmCrops"
-	crop_root.position=Vector3(-10.0,WORK_LEVEL,0)
+	crop_root.position=Vector3(-12.85,WORK_LEVEL,0)
 	add_child(crop_root)
 	regions={
 		"keep":keep_box,
-		"farm":AABB(Vector3(-23.3,WORK_LEVEL,1.4),Vector3(10.0,.9,11.7)),
+		"farm":AABB(Vector3(-27.0,WORK_LEVEL,1.4),Vector3(10.9,.9,11.7)),
 		"orchard":AABB(Vector3(-12.5,COURT_LEVEL,-6.50),Vector3(5.6,4.7,6.2)),
-		"mine":AABB(Vector3(7.0,MINE_LEVEL,-13.2),Vector3(5.7,3.4,6.5)),
+		"mine":AABB(Vector3(7.3,MINE_LEVEL,-13.2),Vector3(6.9,3.5,6.5)),
 		"fountain":AABB(Vector3(6.3,COURT_LEVEL,2.7),Vector3(3.8,2.2,3.8)),
-		"gate":AABB(Vector3(-3.4,COURT_LEVEL,15.0),Vector3(6.8,4.7,1.5)),
-		"marble":AABB(Vector3(16.55,WORK_LEVEL,-7.9),Vector3(4.4,3.2,3.5)),
-		"stone":AABB(Vector3(16.55,WORK_LEVEL,1.35),Vector3(4.4,3.2,3.5)),
-		"wood":AABB(Vector3(16.55,WORK_LEVEL,11.15),Vector3(4.4,3.2,3.5)),
+		"gate":AABB(Vector3(-3.4,COURT_LEVEL,19.45),Vector3(6.8,4.7,1.5)),
+		"marble":AABB(Vector3(18.95,WORK_LEVEL,-12.2),Vector3(6.15,3.50,6.6)),
+		"stone":AABB(Vector3(20.2,WORK_LEVEL,-.9),Vector3(6.4,2.35,5.6)),
+		"wood":AABB(Vector3(18.45,WORK_LEVEL,10.9),Vector3(6.9,3.6,6.3)),
 	}
-	_add_label("farm","المزارع","Farms",Vector3(-18.05,WORK_LEVEL+1.35,9.5))
+	_add_label("farm","المزارع","Farms",Vector3(-20.9,WORK_LEVEL+1.35,9.5))
 	_add_label("orchard","البستان","Orchard",Vector3(-10.6,COURT_LEVEL+3.5,-3.7))
-	_add_label("mine","منجم الذهب","Gold mine",Vector3(9.15,MINE_LEVEL+3.0,-8.2))
+	_add_label("mine","منجم الذهب","Gold mine",Vector3(10.6,MINE_LEVEL+3.0,-8.2))
 	_add_label("keep","القلعة","Castle",Vector3(-3.6,KEEP_LEVEL+3.35,-11.8))
 	# Ambient village life is separate from hired production workers.
 	# No farm, mine or workshop worker appears before a server assignment.
 	_add_resident("walk",Vector3(-3.55,COURT_LEVEL+.12,-.45),0,0)
 	_add_resident("orchard",Vector3(-9.45,COURT_LEVEL+.32,-2.6),-PI*.5,2)
 	_add_seated_chatters()
-	_make_sorting_station()
 	_make_horse_life()
 	village._filter_materials(self)
 
@@ -508,27 +507,6 @@ func _seated_pose(r:Dictionary)->void:
 		if side=="R":hand+=Vector3(-.13*speaking,.31*speaking+.07*wave,.13*speaking)
 		_limb_ik(sk,sk.find_bone("upperarm01."+side),sk.find_bone("lowerarm01."+side),sk.find_bone("wrist."+side),hand,Vector3(sx*.55,-.45,-.2))
 
-func _make_sorting_station()->void:
-	# Actual low timber table under the reused baskets. The merchant's
-	# hands reach the tabletop rather than waving in empty air.
-	var wood:StandardMaterial3D=StandardMaterial3D.new()
-	wood.albedo_color=Color(.34,.20,.10)
-	wood.roughness=.91
-	var probe:Node3D=village.REFERENCE_STALL.instantiate()
-	for mesh in probe.find_children("*","MeshInstance3D",true,false):
-		for i in mesh.mesh.get_surface_count():
-			var material:Material=mesh.get_active_material(i)
-			if material is StandardMaterial3D and "acacia" in material.resource_name.to_lower():
-				wood=material
-				break
-	probe.free()
-	var center:=Vector3(16.70,WORK_LEVEL+.81,4.46)
-	village._box(self,center,Vector3(.79,.12,1.13),wood)
-	for x in [-.30,.30]:
-		for z in [-.45,.45]:
-			village._box(self,Vector3(center.x+x,WORK_LEVEL+.45,center.z+z),Vector3(.12,.65,.12),wood)
-	village._module(village.GRAINS,self,Vector3(16.77,WORK_LEVEL+.24,4.46),Vector3.ONE*.64,PI*.5)
-
 func _peripheral_tree(at:Vector3,scale_value:float,angle:float,seed:int)->void:
 	var tree:Node3D
 	if posmod(seed,3)!=0:
@@ -541,28 +519,33 @@ func _peripheral_tree(at:Vector3,scale_value:float,angle:float,seed:int)->void:
 func _make_gardens()->void:
 	# Side buildings fill the close foreground on both sides of the olive
 	# courtyard; beyond the crop the farm/workshops remain reachable by pan.
-	var left:Node3D=village._module(village.NPC_HOME,self,Vector3(-8.50,COURT_LEVEL,8.85),Vector3.ONE*.84,-PI*.5)
+	var left:Node3D=village._module(village.NPC_HOME,self,Vector3(-12.0,COURT_LEVEL,11.9),Vector3.ONE*.84,-PI*.5)
 	left.name="ForegroundWestStoneHouse"
-	var right:Node3D=village._module(village.NPC_HOME,self,Vector3(10.5,COURT_LEVEL,10.0),Vector3.ONE*.78,PI*.5)
+	var right:Node3D=village._module(village.NPC_HOME,self,Vector3(13.0,COURT_LEVEL,13.65),Vector3.ONE*.78,PI*.5)
 	right.name="ForegroundEastStoneHouse"
-	village._module(village.NPC_HOME,self,Vector3(-18.5,0,-1.6),Vector3.ONE*.48,PI)
-	village._module(village.NPC_HOME,self,Vector3(10.7,COURT_LEVEL,-3.0),Vector3.ONE*.34,PI*.5)
+	village._module(village.NPC_HOME,self,Vector3(-21.5,0,-4.6),Vector3.ONE*.48,PI)
+	village._module(village.NPC_HOME,self,Vector3(13.8,COURT_LEVEL,-3.0),Vector3.ONE*.34,PI*.5)
 	for side in [-1,1]:
-		for z in [-17.0,-13.5,20.5]:
-			var x:=float(side)*14.9
-			village._garden_patch(self,Vector3(x,0,z),Vector2(1.8,2.0),int(z*7))
-			_peripheral_tree(Vector3(x,0,z),.70,z*.33,int(z*2+float(side)*5))
+		for z in [-16.2,-12.65,19.0]:
+			var x:=float(side)*16.2
+			var y:=WORK_LEVEL if side>0 and z>-13.9 else 0.0
+			if z>18.5 and side<0:y=0.0
+			village._garden_patch(self,Vector3(x,y,z),Vector2(.92,1.12),int(z*7))
+			_peripheral_tree(Vector3(x,y,z),.64,z*.33,int(z*2+float(side)*5))
 		for z in [.85,13.2]:
 			village._module(village.CLAY_POT,self,Vector3(side*2.7,COURT_LEVEL,z),Vector3.ONE*.82,z)
 	# Tall narrow foliage frames the raised bridge and gate behind the olive.
-	for at in [Vector3(-12.4,KEEP_LEVEL,-15.2),Vector3(9.3,MINE_LEVEL,-13.65),Vector3(12.0,MINE_LEVEL,-8.2)]:
+	for at in [Vector3(-12.4,KEEP_LEVEL,-15.2),Vector3(8.1,MINE_LEVEL,-13.65),Vector3(14.35,MINE_LEVEL,-8.2)]:
 		village._module(village.REFERENCE_TREE,self,at,Vector3(.52,1.07,.58),at.z*.17)
 	for at in [Vector3(5.4,COURT_LEVEL,-.6),Vector3(11.9,COURT_LEVEL+.34,5.6),Vector3(10.8,COURT_LEVEL+.32,11.8),Vector3(-11.8,COURT_LEVEL+.30,11.2),Vector3(-10.1,COURT_LEVEL+.34,-5.1),Vector3(-10.6,COURT_LEVEL+.25,14.0),Vector3(9.4,COURT_LEVEL+.25,14.0)]:
 		if at.y<COURT_LEVEL+.1:village._garden_patch(self,at,Vector2(1.05,1.3),int(at.x*31))
 		village._module(village.REFERENCE_SHRUB,self,at,Vector3.ONE*.68,at.z)
 		village._module(village.CLAY_POT,self,at+Vector3(.55,0,.41),Vector3.ONE*.65)
-	village._module(village.REFERENCE_STALL,self,Vector3(11.4,COURT_LEVEL,1.2),Vector3.ONE*.67,PI*.5)
-	village._module(village.POTTERY,self,Vector3(11.1,COURT_LEVEL,1.1),Vector3.ONE*.64)
+	village._module(village.REFERENCE_STALL,self,Vector3(13.8,COURT_LEVEL,1.2),Vector3.ONE*.67,PI*.5)
+	village._module(village.POTTERY,self,Vector3(13.5,COURT_LEVEL,1.1),Vector3.ONE*.64)
+	for at in [Vector3(26.8,WORK_LEVEL+.35,-4.2),Vector3(26.7,WORK_LEVEL+.35,8.0),Vector3(25.6,WORK_LEVEL+.35,19.2)]:
+		village._module(village.REFERENCE_TREE,self,at,Vector3.ONE*.57,at.z*.24)
+		village._module(village.REFERENCE_SHRUB,self,at+Vector3(.53,0,.30),Vector3.ONE*.39,at.z*.2)
 	_make_outer_countryside()
 
 func _make_outer_countryside()->void:
@@ -572,15 +555,15 @@ func _make_outer_countryside()->void:
 	roadside.name="HistoricalEstateCountryside"
 	add_child(roadside)
 	var homes=[
-		[Vector3(24.9,0,-13.6),.67,-PI*.48],
-		[Vector3(25.9,0,.4),.76,-PI*.48],
-		[Vector3(25.6,0,11.2),.67,-PI*.52],
-		[Vector3(-7.5,0,26.1),.72,PI*.52],
-		[Vector3(8.3,0,25.2),.68,-PI*.48],
-		[Vector3(-18.0,0,26.7),.76,PI],
-		[Vector3(18.8,0,27.8),.62,PI],
-		[Vector3(-7.0,0,34.9),.56,PI*.5],
-		[Vector3(7.7,0,34.8),.72,-PI*.5],
+		[Vector3(32.5,0,-13.6),.67,-PI*.48],
+		[Vector3(33.6,0,.4),.76,-PI*.48],
+		[Vector3(33.4,0,11.2),.67,-PI*.52],
+		[Vector3(-7.5,0,30.5),.72,PI*.52],
+		[Vector3(8.3,0,29.6),.68,-PI*.48],
+		[Vector3(-18.0,0,30.9),.76,PI],
+		[Vector3(18.8,0,32.2),.62,PI],
+		[Vector3(-7.0,0,36.9),.56,PI*.5],
+		[Vector3(7.7,0,36.8),.72,-PI*.5],
 	]
 	for i in homes.size():
 		var at:Vector3=homes[i][0]
@@ -595,12 +578,12 @@ func _make_outer_countryside()->void:
 	# outer crowns use the low-detail shared model, with the near focal
 	# orchard retaining detailed foliage.
 	var terraces=[
-		[Vector3(-20.7,.39,-11.0),5.9,7.0],
-		[Vector3(-20.7,.38,20.7),6.3,5.9],
-		[Vector3(21.2,.41,-21.0),6.6,6.6],
-		[Vector3(23.0,.34,22.5),5.8,5.8],
-		[Vector3(-11.3,.36,38.6),7.0,6.2],
-		[Vector3(12.2,.41,38.0),7.3,6.7],
+		[Vector3(-22.0,.39,-11.0),5.9,7.0],
+		[Vector3(-24.6,.38,24.8),6.3,5.9],
+		[Vector3(24.4,.41,-21.0),6.6,6.6],
+		[Vector3(29.5,.34,28.3),5.8,5.8],
+		[Vector3(-11.3,.36,41.6),7.0,6.2],
+		[Vector3(12.2,.41,41.0),7.3,6.7],
 	]
 	for i in terraces.size():
 		var c:Vector3=terraces[i][0]
@@ -615,19 +598,19 @@ func _make_outer_countryside()->void:
 	# Palm-shaded stopping court directly outside the main gate; open center
 	# retains a clear avenue and framing toward the castle.
 	for side in [-1,1]:
-		for z in [19.0,24.0,30.2,42.0]:
+		for z in [25.4,30.0,36.2,45.0]:
 			var p:=Vector3(side*(3.7 if z<35 else 4.4),0,z)
 			village._garden_patch(roadside,p,Vector2(1.65,1.55),int(z+side))
 			village._module(village.PALM_LOD,roadside,p,Vector3.ONE*.7,z*.14)
-		for p in [Vector3(side*13.7,0,22.9),Vector3(side*13.8,0,32.7),Vector3(side*17.2,0,-22.0)]:
+		for p in [Vector3(side*13.7,0,27.5),Vector3(side*13.8,0,36.9),Vector3(side*17.2,0,-22.0)]:
 			village._garden_patch(roadside,p,Vector2(1.9,2.05),int(p.x*p.z))
 			_peripheral_tree(p,.65,p.z*.17,int(p.z))
 	# A roadside artisan shelter, out of the walking path and away from the
 	# resident/farm interactions inside the walls.
-	village._module(village.REFERENCE_STALL,roadside,Vector3(5.7,0,19.6),Vector3.ONE*.77,-PI*.5)
-	village._module(village.POTTERY,roadside,Vector3(5.32,0,19.6),Vector3.ONE*.75,-PI*.5)
-	village._module(village.REFERENCE_STALL,roadside,Vector3(-5.9,0,19.6),Vector3.ONE*.74,PI*.5)
-	village._module(village.DATES,roadside,Vector3(-5.60,0,19.6),Vector3.ONE*.72,PI*.5)
+	village._module(village.REFERENCE_STALL,roadside,Vector3(5.7,0,26.2),Vector3.ONE*.77,-PI*.5)
+	village._module(village.POTTERY,roadside,Vector3(5.32,0,26.2),Vector3.ONE*.75,-PI*.5)
+	village._module(village.REFERENCE_STALL,roadside,Vector3(-5.9,0,26.2),Vector3.ONE*.74,PI*.5)
+	village._module(village.DATES,roadside,Vector3(-5.60,0,26.2),Vector3.ONE*.72,PI*.5)
 
 	_make_distant_orchards(roadside)
 

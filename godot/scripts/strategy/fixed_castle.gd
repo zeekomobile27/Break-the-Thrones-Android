@@ -12,8 +12,8 @@ const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
 const DARK=Color("#241309")
-const CENTERS={"keep":Vector3(-3.6,6.2,-11.8),"orchard":Vector3(-10.6,2.4,-3.7),"farm":Vector3(-18.05,1.05,8),"mine":Vector3(9.5,3.15,-10.2),"fountain":Vector3(8.2,2.8,4.6),"gate":Vector3(0,2,15.8),"marble":Vector3(18.75,1.55,-6.2),"stone":Vector3(18.75,1.55,3.1),"wood":Vector3(18.75,1.55,12.85)}
-const PINS={"keep":Vector3(-3.6,6.45,-6.8),"farm":Vector3(-18.05,1.35,7),"orchard":Vector3(-10.6,3,-3.7),"mine":Vector3(9.5,3.85,-8.7),"gate":Vector3(0,3,15.8),"marble":Vector3(18.75,1.25,-4.65),"stone":Vector3(18.75,1.25,4.65),"wood":Vector3(18.75,1.25,14.40)}
+const CENTERS={"keep":Vector3(-3.6,6.2,-11.8),"orchard":Vector3(-10.6,2.4,-3.7),"farm":Vector3(-20.9,1.05,8),"mine":Vector3(10.6,3.15,-10.2),"fountain":Vector3(8.2,2.8,4.6),"gate":Vector3(0,2,20.2),"marble":Vector3(22.0,1.55,-9.6),"stone":Vector3(23.4,1.55,1.9),"wood":Vector3(21.9,1.55,13.7)}
+const PINS={"keep":Vector3(-3.6,6.45,-6.8),"farm":Vector3(-20.9,1.35,7),"orchard":Vector3(-10.6,3,-3.7),"mine":Vector3(10.6,3.85,-8.7),"gate":Vector3(0,3,20.2),"marble":Vector3(22.0,1.25,-6.1),"stone":Vector3(23.4,1.25,4.15),"wood":Vector3(21.9,1.25,16.65)}
 var estate:Node3D
 var estate_camera:Camera3D
 const DEFAULT_TARGET:=Vector2(0.0,-3.5)
