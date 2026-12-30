@@ -9,7 +9,7 @@ CACHE=pathlib.Path(os.environ.get('RUNNER_TEMP','/tmp'))/'lotv-vegetation-src'
 OUT=ROOT/'godot/art/world'
 def tris(ob):
     ob.data.calc_loop_triangles();return len(ob.data.loop_triangles)
-def preserve_leaf_islands(ob,target):
+def preserve_leaf_islands(ob,target,leaf_scale=2.48):
     # Mesh-collapse decimation alone flattened/discarded distant leaf shapes.
     # Instead preserve complete disconnected leaf islands distributed through
     # the original scanned/artist canopy, modestly enlarging the retained ones.
@@ -40,7 +40,7 @@ def preserve_leaf_islands(ob,target):
     for group in keep:
         if len(group)<150:
             center=sum((v.co for v in group),Vector())/len(group)
-            for v in group:v.co=center+(v.co-center)*2.48
+            for v in group:v.co=center+(v.co-center)*leaf_scale
     bmesh.ops.delete(bm,geom=[v for group in remove for v in group],context='VERTS')
     bm.to_mesh(ob.data);bm.free();ob.data.update()
     print("Preserved complete leaf islands",len(keep),"of",len(groups),flush=True)
@@ -64,7 +64,7 @@ def optimize_asset(name,out,target_h):
         n=tris(ob)
         budget=56000 if leaf else (8000 if name=='island_tree_02' else 9000)
         if leaf and n>budget:
-            preserve_leaf_islands(ob,budget)
+            preserve_leaf_islands(ob,budget,3.0 if name=='island_tree_02' else 2.48)
             n=tris(ob)
         if n>budget:
             bpy.context.view_layer.objects.active=ob

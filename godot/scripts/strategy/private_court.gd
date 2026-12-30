@@ -708,7 +708,7 @@ func _make_estate_meadows(parent:Node3D)->void:
 
 func _make_distant_orchards(parent:Node3D)->void:
 	# Orchard rows with olives, citrus, date palms and slender cypress accents.
-	# Share four cached meshes in four batches; beyond the playable terraces.
+	# Four shared species groups, each collecting batched mesh components.
 	var grove:=Node3D.new()
 	grove.name="DistantCultivatedGroves"
 	parent.add_child(grove)
@@ -722,7 +722,7 @@ func _make_distant_orchards(parent:Node3D)->void:
 				var z:float=center.y+float(i/2)*4.7+kind*.85+rng.randf_range(-.65,.65)
 				var scale_value:=rng.randf_range(.8,1.12)
 				placements.append(Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3.ONE*scale_value),Vector3(x,-.035,z)))
-		village._orchard_batch(grove,kind,placements,false)
+		village._orchard_batch(grove,kind,placements,true)
 
 func _make_fountain()->void:
 	var basin:=WATER.new()

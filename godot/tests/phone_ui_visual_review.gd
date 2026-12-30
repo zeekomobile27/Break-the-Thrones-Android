@@ -78,7 +78,7 @@ func _run()->void:
 	_check_hud(fixed,["heroes","tasks","village","market","bag"])
 	var groves:Node3D=fixed.estate.get_node("HistoricalEstateCountryside/DistantCultivatedGroves")
 	var orchard_batches:=groves.find_children("*","MultiMeshInstance3D",true,false)
-	assert(orchard_batches.size()==4)
+	assert(groves.get_child_count()==4 and orchard_batches.size()>=4)
 	for batch in orchard_batches:
 		assert(batch.multimesh.instance_count in [12,24])
 		if not geometry_only:

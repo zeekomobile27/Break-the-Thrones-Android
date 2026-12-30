@@ -232,17 +232,24 @@ func _orchard_tree_mesh(kind:int) -> ArrayMesh:
 	var rng:=RandomNumberGenerator.new()
 	rng.seed=244812+kind*791
 	var bark:=Color(.34,.25,.15)
-	var green:=Color(.25,.39,.12) if kind==0 else Color(.19,.32,.075)
+	var green:=Color(.25,.39,.12) if kind==0 else Color(.12,.26,.055)
 	if kind==2:
-		# Tall Mediterranean cypress: layered tapering sprays around trunk.
-		_orchard_stem(st,Vector3.ZERO,Vector3(0,3.95,0),.12,.025,bark)
-		for i in (130 if distant else 520):
-			var t:=rng.randf_range(.02,.98)
-			var a:=rng.randf_range(0,TAU)
-			var r:=.55*pow(sin(PI*t),.65)*(1.15-.6*t)
-			var d:=Vector3(cos(a),0,sin(a))
-			var p:=Vector3.UP*(.38+3.6*t)+d*r*rng.randf_range(.32,1.0)
-			_orchard_leaf(st,p,p+d*rng.randf_range(.12,.23)+Vector3.UP*.24,rng.randf_range(.035,.07),Color(.12,.25,.08).lerp(Color(.28,.39,.12),rng.randf()))
+		# Dense tapering spray layers: far canopy must not disappear into a
+		# stick. Short overlapping leaf geometry fills the entire column.
+		_orchard_stem(st,Vector3.ZERO,Vector3(0,4.0,0),.12,.025,bark)
+		var rings:=16 if distant else 23
+		var sprays:=16 if distant else 31
+		for ring in rings:
+			var t:=float(ring+.5)/rings
+			var r:=.70*pow(sin(PI*t),.64)*(1.16-.52*t)
+			for i in sprays:
+				var a:=i*TAU/sprays+ring*2.39996+rng.randf_range(-.17,.17)
+				var d:=Vector3(cos(a),0,sin(a))
+				var p:=Vector3.UP*(.32+3.65*t)+d*r*rng.randf_range(.30,.94)
+				var len_l:=rng.randf_range(.22,.39)
+				var tip:=p+d*len_l+Vector3.UP*rng.randf_range(.09,.33)
+				var color:=Color(.082,.18,.043).lerp(Color(.20,.32,.085),rng.randf())
+				_orchard_leaf(st,p,tip,rng.randf_range(.10,.17) if distant else rng.randf_range(.075,.13),color)
 	elif kind==3:
 		# Full date palm: radiating curved pinnate fronds, not needle outlines.
 		_orchard_stem(st,Vector3.ZERO,Vector3(.10,3.34,.06),.20,.13,bark)
@@ -279,15 +286,15 @@ func _orchard_tree_mesh(kind:int) -> ArrayMesh:
 			for branch in (3 if distant else 5):
 				var c:=end+Vector3(rng.randf_range(-.40,.40),rng.randf_range(-.11,.40),rng.randf_range(-.40,.40))
 				_orchard_stem(st,end,c,.018,.004,bark,4)
-				for leaf in (12 if distant else 28):
+				for leaf in (24 if distant else 35):
 					var yaw_l:=rng.randf_range(0,TAU)
 					var direction:=Vector3(cos(yaw_l),rng.randf_range(-.55,.60),sin(yaw_l)).normalized()
 					var p:=c+Vector3(rng.randf_range(-.30,.30),rng.randf_range(-.27,.27),rng.randf_range(-.30,.30))
-					var len_l:=rng.randf_range(.19,.34) if distant else rng.randf_range(.12,.25)
-					var color:=green.lerp(Color(.49,.51,.23) if kind==0 else Color(.39,.52,.12),rng.randf())
-					_orchard_leaf(st,p,p+direction*len_l,(.070 if distant else .040) if kind==0 else (.090 if distant else .065),color)
+					var len_l:=rng.randf_range(.23,.38) if distant else rng.randf_range(.15,.29)
+					var color:=green.lerp(Color(.49,.51,.23) if kind==0 else Color(.30,.43,.12),rng.randf())
+					_orchard_leaf(st,p,p+direction*len_l,(.070 if distant else .040) if kind==0 else (.112 if distant else .076),color)
 					if kind==1 and leaf%10==0:
-						_orchard_fruit(st,p,Color(.94,.50,.045),.064)
+						_orchard_fruit(st,p,Color(.88,.42,.035),.057)
 	st.generate_normals()
 	var mesh:=st.commit()
 	orchard_tree_meshes[cache_key]=mesh
@@ -337,8 +344,27 @@ func _lush_tree(parent:Node3D,at:Vector3,scale_value:float,angle:float,kind:int)
 	tree.rotation.y=angle
 	tree.scale=Vector3.ONE*scale_value
 	parent.add_child(tree)
-	# Two actual mesh detail levels. Distant plants retain the species
-	# silhouette at a fraction of the triangle count; avoid distant shadows.
+	# Date and olive use the proven textured volumetric foliage that was
+	# visibly denser in 243, not the sparse experimental leaf substitute.
+	# Godot's imported mesh LODs and low-poly palm preserve the silhouette.
+	if kind==3:
+		var near_palm:=_module(PALM,tree,Vector3.ZERO,Vector3.ONE*.76)
+		var far_palm:=_module(PALM_LOD,tree,Vector3.ZERO,Vector3.ONE*.76)
+		for m in near_palm.find_children("*","MeshInstance3D",true,false):
+			m.visibility_range_end=41.0
+			m.visibility_range_end_margin=2.0
+		for m in far_palm.find_children("*","MeshInstance3D",true,false):
+			m.visibility_range_begin=41.0
+			m.visibility_range_begin_margin=2.0
+			m.lod_bias=.55
+		return tree
+	if kind==0:
+		var olive:=_module(REFERENCE_TREE,tree,Vector3.ZERO)
+		for m in olive.find_children("*","MeshInstance3D",true,false):
+			m.lod_bias=.55
+		return tree
+	# Fruit/cypress keep genuine shared folded-leaf geometry, including
+	# larger overlapping leaves in the distant mesh to retain a full crown.
 	var close:=MeshInstance3D.new()
 	close.name="DetailedLeaves"
 	close.mesh=_orchard_tree_mesh(kind)
@@ -350,21 +376,45 @@ func _lush_tree(parent:Node3D,at:Vector3,scale_value:float,angle:float,kind:int)
 	distant.mesh=_orchard_tree_mesh(kind+4)
 	distant.visibility_range_begin=41.0
 	distant.visibility_range_begin_margin=2.0
-	distant.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	tree.add_child(distant)
 	return tree
 
 func _orchard_batch(parent:Node3D,kind:int,placements:Array[Transform3D],shadows:bool=true)->void:
 	if placements.is_empty():return
+	var group:=Node3D.new()
+	group.name="SharedOrchardSpecies_%d"%kind
+	group.set_meta("authored_tree_placements",placements)
+	group.set_meta("species_kind",kind)
+	parent.add_child(group)
+	# Imported palm and olive are already real wood/leaf geometry. Batch
+	# each component of these shared assets exactly once across the grove.
+	if kind in [0,3]:
+		var packed:PackedScene=REFERENCE_TREE if kind==0 else PALM_LOD
+		var probe:Node3D=packed.instantiate()
+		group.add_child(probe)
+		for source in probe.find_children("*","MeshInstance3D",true,false):
+			if source.mesh==null:continue
+			var relative:Transform3D=group.global_transform.affine_inverse()*source.global_transform
+			var transforms:Array[Transform3D]=[]
+			for placement in placements:
+				var normalization:=Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*(.84 if kind==3 else 1.0)),Vector3.ZERO)
+				transforms.append(placement*normalization*relative)
+			_orchard_mesh_batch(group,source.mesh,transforms,shadows,.30 if kind==0 else .55)
+		probe.free()
+		return
+	_orchard_mesh_batch(group,_orchard_tree_mesh(kind+4),placements,shadows,.55)
+
+func _orchard_mesh_batch(parent:Node3D,mesh:Mesh,placements:Array[Transform3D],shadows:bool,lod_bias_value:float)->void:
 	var mm:=MultiMesh.new()
 	mm.transform_format=MultiMesh.TRANSFORM_3D
-	mm.mesh=_orchard_tree_mesh(kind+4)
+	mm.mesh=mesh
 	mm.instance_count=placements.size()
 	for i in placements.size():
 		mm.set_instance_transform(i,placements[i])
 	var batch:=MultiMeshInstance3D.new()
-	batch.name="SharedOrchardSpecies_%d"%kind
+	batch.name="SharedOrchardCanopy_%d"%parent.get_child_count()
 	batch.multimesh=mm
+	batch.lod_bias=lod_bias_value
 	batch.set_meta("authored_placements",placements)
 	if not shadows:batch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(batch)

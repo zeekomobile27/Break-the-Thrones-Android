@@ -220,19 +220,27 @@ func _run()->void:
 	var countryside:Node3D=fixed.estate.get_node("HistoricalEstateCountryside")
 	assert(countryside.find_children("RoadsideStoneHouse_*","Node3D",true,false).size()>=8)
 	var groves:=countryside.get_node("DistantCultivatedGroves")
-	var batches:=groves.find_children("*","MultiMeshInstance3D",true,false)
-	assert(batches.size()==4)
+	var groups:=groves.get_children()
+	assert(groups.size()==4)
 	var grove_total:=0
-	for b in batches:
-		assert(b.multimesh.instance_count in [12,24] and b.multimesh.mesh!=null)
-		assert(b.multimesh.mesh.surface_get_array_len(0)<7000)
-		grove_total+=b.multimesh.instance_count
-		for i in b.multimesh.instance_count:
-			var t:Transform3D=b.get_meta("authored_placements")[i]
+	for group in groups:
+		var tree_placements:Array=group.get_meta("authored_tree_placements")
+		var species:int=group.get_meta("species_kind")
+		assert(tree_placements.size()==(12 if species==2 else 24))
+		grove_total+=tree_placements.size()
+		for t:Transform3D in tree_placements:
 			assert(Vector2(t.origin.x,t.origin.z).length()>27.0)
-			if DisplayServer.get_name()!="headless":
-				assert(b.multimesh.get_instance_transform(i).is_equal_approx(t))
-
+		var batches:=group.find_children("*","MultiMeshInstance3D",true,false)
+		assert(not batches.is_empty())
+		for b in batches:
+			assert(b.multimesh.instance_count==tree_placements.size() and b.multimesh.mesh!=null)
+			if species in [1,2]:
+				assert(b.multimesh.mesh.surface_get_array_len(0)<15000)
+			assert(b.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+			for i in b.multimesh.instance_count:
+				var t:Transform3D=b.get_meta("authored_placements")[i]
+				if DisplayServer.get_name()!="headless":
+					assert(b.multimesh.get_instance_transform(i).is_equal_approx(t))
 	assert(grove_total==84)
 	var meadows:=countryside.find_children("NaturalEstateMeadow_*","MultiMeshInstance3D",true,false)
 	assert(meadows.size()==12)
