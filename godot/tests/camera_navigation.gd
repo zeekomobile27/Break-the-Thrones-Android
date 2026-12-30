@@ -233,8 +233,10 @@ func _run() -> void:
 	var shadow_flat:=Vector3(shadow_dir.x,0,shadow_dir.z)
 	var side:float=shadow_flat.normalized().dot(scene.camera.global_basis.x)
 	var depth:float=shadow_flat.normalized().dot(Vector3(sin(scene.VILLAGE_YAW),0,cos(scene.VILLAGE_YAW)))
-	assert(side<-.60 and side>-.80 and depth>.60 and depth<.80)
-	assert(absf(absf(side)-depth)<.12)
+	# +Z is every building's actual front, +X its right corner.
+	assert(sun.global_basis.z.x>0 and sun.global_basis.z.z>0)
+	assert(side<-.73 and depth<-.42)
+	assert(depth>-.75) # beside and backwards, never towards the camera
 	# System residences, market stalls, and the palace have distinct read-only
 	# landmark selection and cannot reuse the player's upgrade action.
 	for kind in ["resident","market","palace"]:
@@ -269,10 +271,23 @@ func _run() -> void:
 	_at(scene,Vector3(0,0,-4),3,0,.25)
 	for mass:AABB in palace.collision_bounds:
 		assert(not mass.has_point(palace.node.to_local(scene.camera.position)))
+	# The approved 13m near frame and 260m overview stay fixed. Panning
+	# allows each of the 80 separate new sites to be centered and inspected
+	# without an owned-lot action or a camera penetrating the mountains.
+	assert(scene.relocation_plots.size()==80)
+	for i in scene.relocation_plots.size():
+		var p:Vector3=scene.relocation_plots[i]
+		_at(scene,p,scene.ZOOM_MIN,0,.56)
+		assert(scene.focus.distance_to(p)<.1)
+		var projected:Vector2=scene.camera.unproject_position(p+Vector3(0,.08,0))
+		assert(root.get_visible_rect().has_point(projected))
+		scene._pick(projected)
+		assert(scene.selected==-1 and scene.selected_landmark.kind=="relocation" and scene.selected_landmark.index==i)
+		assert(not scene.upgrade_button.visible)
 	# Selection of a real plot afterwards restores the normal build control.
 	_at(scene,scene.lots[0].position,30,0,1.48)
 	scene._pick(scene.camera.unproject_position(scene.lots[0].position))
 	assert(scene.selected==0)
 	assert(scene.selected_landmark.is_empty() and scene.upgrade_button.visible)
-	print("PASS fixed-heading portrait camera, 13m close frame and 15% palace overview, balanced diagonal shadows, pan/pinch anchoring, consistent building orientation and landmark picking")
+	print("PASS fixed-heading portrait camera, 13m close frame and 15% palace overview, front-right light and backward diagonal shadows, all 80 reserve sites reachable, pan/pinch anchoring, consistent building orientation and landmark picking")
 	quit()

@@ -99,6 +99,11 @@ func _run() -> void:
 	village.desired_distance = village.ZOOM_MAX
 	village._sync_camera(1.0)
 	await _snap("05-entire-village.png")
+	# Genuine currently-empty relocation reserve area; not fake occupants.
+	village.desired_focus=Vector3(112,0,0)
+	village.desired_distance=55.0
+	village._sync_camera(1.0)
+	await _snap("24-future-relocation-sites.png")
 	# The new centerpiece uses the same approved fixed angle at different
 	# distances and positions, just as on the production map.
 	var royal:Dictionary={}

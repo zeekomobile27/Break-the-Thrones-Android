@@ -39,10 +39,12 @@ func _run()->void:
 	fixed.estate_camera.size=fixed.DEFAULT_ZOOM
 	fixed._sync_estate_camera()
 	await _snap("22-private-tier5-full-facade.png")
-	fixed.target=Vector2(.4,11.3)
-	fixed.estate_camera.size=24.0
+	fixed.target=Vector2(1.2,2.0)
+	fixed.estate_camera.size=17.0
 	fixed._sync_estate_camera()
 	await _snap("23-private-olive-courtyard-horse.png")
+	fixed.focus_region("marble")
+	await _snap("24-private-workshop-yard.png")
 	fixed.target=fixed.DEFAULT_TARGET
 	fixed.estate_camera.size=fixed.DEFAULT_ZOOM
 	fixed._sync_estate_camera()

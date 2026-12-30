@@ -512,7 +512,7 @@ func _update_info() -> void:
 		return
 	var r: Dictionary=snapshot.resources
 	var title: Dictionary=snapshot.villageName
-	title_label.text="%s | %d/100"%[str(title.get(language,"")),int(snapshot.memberCount)]
+	title_label.text="%s | %d/100\n%s"%[str(title.get(language,"")),int(snapshot.memberCount),_t("200 موقع: 20 ساكنًا • 80 احتياط","200 sites: 20 residents • 80 reserve")]
 	resource_label.text=_price_text(r)
 	refresh_button.disabled=request_busy
 	var is_own:=selected==own_seat

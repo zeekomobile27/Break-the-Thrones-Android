@@ -9,14 +9,14 @@ const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
 const DARK=Color("#241309")
-const CENTERS={"keep":Vector3(-2.1,1,-10.5),"orchard":Vector3(-8,0,-6),"farm":Vector3(-8,0,8),"mine":Vector3(9.15,0,-9.75),"fountain":Vector3(0,0.8,7.3),"gate":Vector3(0,0,15)}
-const PINS={"keep":Vector3(-2.1,1,-6.8),"farm":Vector3(-8,0.5,7),"orchard":Vector3(-8,1,-6),"mine":Vector3(9.15,1,-8.15),"gate":Vector3(0,1,15)}
+const CENTERS={"keep":Vector3(-3.6,.45,-11.8),"orchard":Vector3(-10.6,0,-6),"farm":Vector3(-18.05,.20,8),"mine":Vector3(9.5,.30,-10.2),"fountain":Vector3(8.2,.8,4.6),"gate":Vector3(0,0,15.8),"marble":Vector3(18.75,.7,-6.2),"stone":Vector3(18.75,.7,3.1),"wood":Vector3(18.75,.7,12.85)}
+const PINS={"keep":Vector3(-3.6,1.3,-4.9),"farm":Vector3(-18.05,.5,7),"orchard":Vector3(-10.6,1,-6),"mine":Vector3(9.5,1,-8.7),"gate":Vector3(0,1,15.8),"marble":Vector3(18.75,.4,-4.65),"stone":Vector3(18.75,.4,4.65),"wood":Vector3(18.75,.4,14.40)}
 var estate:Node3D
 var estate_camera:Camera3D
-const DEFAULT_TARGET:=Vector2(.9,-1.75)
-const DEFAULT_ZOOM:=27.8
+const DEFAULT_TARGET:=Vector2(2.15,-4.0)
+const DEFAULT_ZOOM:=22.0
 var target:=DEFAULT_TARGET
-const PAN_LIMIT:=Vector2(10,12)
+const PAN_LIMIT:=Vector2(24,22)
 const ZOOM_MIN:=13.0
 const ZOOM_MAX:=38.0
 var touch_points:Dictionary={}
@@ -90,7 +90,8 @@ func setup(host:Node3D)->void:
 	estate.hide()
 	estate.process_mode=Node.PROCESS_MODE_DISABLED
 	estate_camera=Camera3D.new()
-	estate_camera.projection=Camera3D.PROJECTION_ORTHOGONAL
+	estate_camera.projection=Camera3D.PROJECTION_PERSPECTIVE
+	estate_camera.fov=42.0
 	estate_camera.keep_aspect=Camera3D.KEEP_WIDTH
 	estate_camera.size=DEFAULT_ZOOM
 	estate_camera.near=.1
@@ -195,6 +196,9 @@ func _label_for(key:String)->String:
 		"events":_t("الأحداث","Events"),
 		"gate":_t("البوابة","Gate"),
 		"fountain":_t("النافورة","Fountain"),
+		"marble":_t("ورشة الرخام","Marble workshop"),
+		"stone":_t("ورشة الحجر","Stone workshop"),
+		"wood":_t("ورشة الخشب","Wood workshop"),
 	}
 	return str(names.get(key,key))
 
@@ -288,9 +292,15 @@ func leave_view()->void:
 
 func _sync_estate_camera()->void:
 	if not is_instance_valid(estate_camera):return
-	var at:=Vector3(target.x,0,target.y)
-	estate_camera.position=at+Vector3(10.5,25.0,39.0)
-	estate_camera.look_at(at+Vector3(0,2,0),Vector3.UP)
+	# Fixed low oblique perspective. Size is the equivalent horizontal
+	# framing width; zoom translates along this same invariant view ray.
+	var at:=Vector3(target.x,3.4,target.y)
+	var pitch:=deg_to_rad(15.5)
+	var yaw:=deg_to_rad(15.0)
+	var direction:=Vector3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))
+	var dist:=estate_camera.size/(2.0*tan(deg_to_rad(estate_camera.fov*.5)))
+	estate_camera.position=at+direction*dist
+	estate_camera.look_at(at,Vector3.UP)
 
 func _point(p:Vector3)->Vector2:
 	return estate_camera.unproject_position(p)
@@ -309,13 +319,20 @@ func _panning(delta:Vector2)->void:
 func _ground_at(screen:Vector2)->Vector3:
 	var origin:=estate_camera.project_ray_origin(screen)
 	var direction:=estate_camera.project_ray_normal(screen)
-	if absf(direction.y)<.001:return origin
-	return origin+direction*(-origin.y/direction.y)
+	# Sky pixels intentionally exist in this reference perspective. Anchor
+	# sky gestures to lower usable ground, not a ray behind camera.
+	if direction.y>=-.04:
+		var safe:=Vector2(screen.x,play_rect.position.y+play_rect.size.y*.78)
+		origin=estate_camera.project_ray_origin(safe)
+		direction=estate_camera.project_ray_normal(safe)
+	if direction.y>=-.02:return Vector3(target.x,0,target.y)
+	return origin+direction*minf(180.0,-origin.y/direction.y)
 
 func _zoom_at(factor:float,anchor:Vector2)->void:
 	if not is_finite(factor) or factor<=0.0:return
 	var before:=_ground_at(anchor)
 	estate_camera.size=clampf(estate_camera.size*factor,ZOOM_MIN,ZOOM_MAX)
+	_sync_estate_camera()
 	var after:=_ground_at(anchor)
 	var shift:=before-after
 	target=(target+Vector2(shift.x,shift.z)).clamp(-PAN_LIMIT,PAN_LIMIT)
@@ -336,6 +353,7 @@ func _pinch_drag(index:int,point:Vector2)->void:
 	if old_dist>12*unit and dist>12*unit:
 		var anchor:=_ground_at(old_mid)
 		estate_camera.size=clampf(estate_camera.size*old_dist/dist,ZOOM_MIN,ZOOM_MAX)
+		_sync_estate_camera()
 		var after:=_ground_at(mid)
 		var shift:=anchor-after
 		target=(target+Vector2(shift.x,shift.z)).clamp(-PAN_LIMIT,PAN_LIMIT)
@@ -532,10 +550,12 @@ func _sync_modal()->void:
 		elif modal_kind=="gate":
 			modal_buttons.village.text=_t("القرية","Village")
 			modal_buttons.village.show()
+	elif modal_kind in ["marble","stone","wood"]:
+		detail=_t("ورشة تاريخية • الإنتاج لم يُفعّل بعد","Historical workshop • Production not enabled yet")
 	elif modal_kind=="fountain":
 		detail=_t("نافورة القلعة • منظر حي","Castle fountain • Ambient life")
 	elif modal_kind=="settings":
-		detail=_t("اللغة وإدارة الاتصال بالحساب\nبيانات الجبال: SRTM / USGS، عبر Mapzen Terrain Tiles","Language and account connection\nMountain elevation: SRTM / USGS via Mapzen Terrain Tiles")
+		detail=_t("اللغة وإدارة الاتصال بالحساب\nبيانات الجبال: SRTM / USGS، عبر Mapzen Terrain Tiles\nنموذج الحصان Bay Horse: vinish.dev • CC BY 4.0 • عُدّل للتصغير واللون\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/","Language and account connection\nMountain elevation: SRTM / USGS via Mapzen Terrain Tiles\nBay Horse model: vinish.dev • CC BY 4.0 • optimized and recolored\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/")
 		for key in ["lang","refresh","logout"]:
 			modal_buttons[key].show()
 		modal_buttons.lang.text="AR / EN"
@@ -568,6 +588,7 @@ func _wood(rect:Rect2)->void:
 	draw_texture_rect(WOOD,rect,false)
 
 func _pin(key:String,caption:String)->void:
+	if estate_camera.is_position_behind(PINS[key]):return
 	var at:=_point(PINS[key])
 	if not play_rect.grow(-7*unit).has_point(at):return
 	var fs:=int(17*unit)
@@ -613,6 +634,7 @@ func _draw()->void:
 	_pin("farm",_t("المزرعة • غير مطورة","Farm • Unbuilt") if loaded_farm==0 else _t("المزرعة • %d","Farm • %d")%loaded_farm)
 	_pin("orchard",_label_for("orchard"))
 	_pin("mine",_label_for("mine"))
+	for workshop in ["marble","stone","wood"]:_pin(workshop,_label_for(workshop))
 	# Fixed top and bottom wood panels hide scenery behind them.
 	_wood(hud_top)
 	_wood(hud_bottom)

@@ -701,144 +701,206 @@ def carved_arch_surround(a,x,z,floor,width,jamb,rise):
         a.m(LIME).triangle(((xx-.095,apex,z+.22),(xx,apex+.14,z+.27),(xx+.095,apex,z+.22)),((0,0),(.5,1),(1,0)),(.85,.81,.72,1))
 
 def estate_keep(level):
-    """Close-view private residence only. Approved village-map keeps are
-    untouched. A broad raised Levantine fortress with layered stone gate,
-    cylindrical bastions, cedar mashrabiya, and an arched side pavilion."""
-    a=Palace(234200+level)
-    w=7.75+.23*level;d=5.40+.17*level
-    podium=1.18+.12*level
-    h=4.10+.21*level
-    z=-.80;front=z+d*.5
-    # Weathered stepped plinth, monumental approach and deep raised court.
-    for n,over in enumerate([1.30,.94,.55]):
-        a.box(MORTAR,(0,.17+n*.27,z),(w+over,.34,d+over),AGED)
-        a.box(STONE,(0,.35+n*.27,z),(w+over+.05,.09,d+over+.05),ASHLAR)
-    a.box(STONE,(0,podium*.5,z),(w+.30,podium,d+.30),AGED)
-    n=12+level
+    """Private close-view cliff fortress. The public keep assets are not
+    touched. Tall staggered sandstone masses, elevated terraces and a long
+    stair give the lower perspective true height and depth."""
+    a=Palace(235209+level)
+    w=8.30+.20*level;d=5.75+.17*level
+    podium=2.43+.125*level
+    h=4.75+.21*level
+    z=-.88;front=z+d*.5
+    # Three broad rough masonry retaining terraces raise the actual fortress
+    # above its court. Visible stepped ledges and battered structural sides.
+    for idx,(fraction,over) in enumerate([(.33,1.5),(.65,1.02),(1.0,.55)]):
+        hh=podium*fraction
+        a.box(MORTAR,(0,hh*.5,z),(w+over,hh,d+over),AGED)
+        a.box(STONE,(0,hh-.08,z),(w+over+.14,.16,d+over+.14),ASHLAR)
+        frontage_z=front+over*.5
+        for sx in (-1,1):
+            # Retaining buttresses each run into real terrain.
+            a.box(STONE,(sx*(w*.50+.26),hh*.48,frontage_z-.15),(.60,hh*.96,.85),AGED)
+    # A long high sandstone staircase physically reaches the elevated
+    # gateway, with broad worn treads and continuous stepped balustrades.
+    n=22+level
+    run=6.10
     for j in range(n):
         hh=podium*(j+1)/n
-        zz=front+3.60-j*3.23/n
-        a.box(ROOF,(0,hh*.5,zz),(3.54,hh,.35),(.87,.81,.72,1))
-        for sx in (-1,1):
-            a.box(MORTAR,(sx*1.95,hh*.60,zz),(.39,hh+.20,.40),AGED)
-            a.box(STONE,(sx*1.95,hh+.12,zz),(.47,.15,.44),ASHLAR)
-    # Thick load-bearing walls, with a visibly recessed open portal shell.
-    fortress_wall(a,0,z-d*.5,w,h,podium,sign=-1,th=.48)
-    for sx in (-1,1):
-        fortress_wall(a,sx*w*.5,z,d,h,podium,axis=1,sign=sx,th=.46)
-    doorway=2.46+.07*level
-    recessed_wall(a,0,front,w,h,podium,doorway,1.93+.07*level,1.05+.04*level)
-    carved_arch_surround(a,0,front+.115,podium,doorway,1.93+.07*level,1.05+.04*level)
-    a.box(MORTAR,(0,podium+h*.5,z-.71),(w-.81,h-.15,d-1.52),AGED)
-    a.box(ROOF,(0,podium+h+.08,z),(w+.13,.16,d+.13),ASHLAR)
+        zz=front+run-.24-j*(run-.48)/n
+        a.box(ROOF,(0,hh*.5,zz),(3.70,hh,.32),(.86,.80,.70,1))
+        for side in (-1,1):
+            a.box(MORTAR,(side*2.02,hh*.55,zz),(.39,hh+.24,.37),AGED)
+            a.box(STONE,(side*2.02,hh+.13,zz),(.50,.17,.40),ASHLAR)
+        # Separate irregular step nosings break the uniform grid at close range.
+        for k in range(4):
+            a.box(STONE,(-1.37+k*.91,hh+.025,zz+.13),(.89,.05,.105),(.89,.83,.74,1))
+    # Deep pointed gate and two heavy recessed structural towers.
+    fortress_wall(a,0,z-d*.5,w,h,podium,sign=-1,th=.53)
+    for side in (-1,1):fortress_wall(a,side*w*.5,z,d,h,podium,axis=1,sign=side,th=.53)
+    doorway=2.58+.065*level
+    recessed_wall(a,0,front,w,h,podium,doorway,2.12+.065*level,1.15+.05*level)
+    carved_arch_surround(a,0,front+.115,podium,doorway,2.12+.065*level,1.15+.05*level)
+    # Additional shadowed inner archivolt recessed 0.42m; actual stone
+    # surfaces spaced apart instead of a printed or flush ornament.
+    pointed_portal(a,0,front-.39,podium+.08,doorway-.21,2.09+.065*level,1.10+.05*level,.54,True)
+    a.box(MORTAR,(0,podium+h*.5,z-.83),(w-.92,h-.18,d-1.76),AGED)
+    a.box(ROOF,(0,podium+h+.08,z),(w+.12,.16,d+.12),ASHLAR)
     stone_parapet(a,0,z,w,d,podium+h)
-    # The two monumental round bastions are larger than the map keep's
-    # tower silhouette. Cylindrical ashlar, crenellated roof walks and deep
-    # arrow slits use actual stone geometry, not architectural images.
-    tower_h=podium+h+.85+level*.11
-    r=1.36+.047*level
-    for sx in (-1,1):
-        tx=sx*(w*.5-.10);tz=front-.38
+    # Heavily battered circular towers project well in front of the gate;
+    # they rise from ground level (not perched on the upper deck).
+    tower_h=podium+h+1.00+level*.10
+    r=1.55+.052*level
+    for side in (-1,1):
+        tx=side*(w*.50-.05);tz=front-.12
         cylindrical_bastion(a,tx,tz,r,tower_h)
-        blue_banner(a,tx,tz+r+.14,podium+1.12,.78,2.40)
-        for zz in [z-d*.23,z+d*.18]:
-            a.side_window(sx*(w*.5+.08),zz,podium+.98,.78,1.48,sx)
-    # Recessed upper residence and actual cedar mashrabiya gallery.
-    uw=w*.71;ud=d*.69;uy=podium+h+.28;uh=2.28+.15*level;uz=z-.71
+        blue_banner(a,tx,tz+r+.13,podium+.95,.86,2.75)
+        # Lower tower heel courses and visible weathered stone fillets.
+        a.lathe(STONE,tx,tz,.08,[(0,r*1.18),(.29,r*1.15),(.49,r*1.10)],AGED,36)
+        for zz in [z-d*.26,z+d*.24]:
+            a.side_window(side*(w*.5+.08),zz,podium+1.40,.76,1.63,side)
+    # Upper fortress rises in successive retreating tiers, richly textured
+    # cedar mashrabiya balcony over actual projected beams.
+    uw=w*.73;ud=d*.70;uy=podium+h+.25;uh=2.48+.15*level;uz=z-.87
     a.box(MORTAR,(0,uy+uh*.5,uz),(uw,uh,ud),AGED)
     for sx in (-1,1):
-        fortress_wall(a,sx*uw*.5,uz,ud,uh,uy,axis=1,sign=sx,th=.29)
-        fortress_wall(a,0,uz+sx*ud*.5,uw,uh,uy,sign=sx,th=.29)
-        blue_banner(a,sx*uw*.38,uz+ud*.5+.16,uy+.15,.54,1.42)
-    timber_gallery(a,0,uz+ud*.5+.20,uy+.43,uw*.75,1.52)
-    a.box(STONE,(0,uy+uh+.08,uz),(uw+.23,.16,ud+.20),ASHLAR)
+        fortress_wall(a,sx*uw*.5,uz,ud,uh,uy,axis=1,sign=sx,th=.30)
+        fortress_wall(a,0,uz+sx*ud*.5,uw,uh,uy,sign=sx,th=.30)
+        blue_banner(a,sx*uw*.39,uz+ud*.5+.16,uy+.18,.64,1.57)
+    timber_gallery(a,0,uz+ud*.5+.19,uy+.43,uw*.76,1.72)
+    # Stone corbels support upper projecting balcony level.
+    for j in range(7):
+        xx=-uw*.34+j*uw*.68/6
+        a.box(STONE,(xx,uy+.17,uz+ud*.5+.22),(.27,.31,.53),ASHLAR)
     stone_parapet(a,0,uz,uw,ud,uy+uh)
-    # Raised stone bridge is wide enough to be read as a passage with
-    # a visibly open rounded underside spanning a lower courtyard level.
-    bx=w*.5+.25;ex=bx+2.68;bz=front+.92
-    deck=podium+1.52
+    # Adjacent pavilion deck visibly above the lower courtyard, reached by
+    # a real thick arched bridge supported from the terrain below.
+    bx=w*.5+.45;ex=bx+3.07;bz=front+1.08
+    deck=podium+2.08
     arched_bridge(a,bx,ex,bz,deck)
-    bridge_pavilion(a,ex+.74,bz,deck,1.78,1.91)
-    # More developed keeps gain further retreating stone rooms, not a
-    # second identical facade or a huge golden crown.
+    bridge_pavilion(a,ex+.77,bz,deck,1.90,2.13)
+    # Side stair descending from the pavilion's own raised terrace.
+    side_x=ex+.77
+    stair_n=22
+    for i in range(stair_n):
+        hh=deck*(i+1)/stair_n
+        zz=bz+5.28-i*.19
+        a.box(ROOF,(side_x,hh*.5,zz),(1.50,hh,.23),AGED)
+        for side in (-1,1):
+            a.box(STONE,(side_x+side*.79,hh*.58,zz),(.19,hh+.13,.24),AGED)
     if level>=2:
-        rw=uw*.62;rd=ud*.68;ry=uy+uh+.20;rh=1.58+.13*level;rz=uz-.42
+        rw=uw*.61;rd=ud*.67;ry=uy+uh+.19;rh=1.42+.13*level;rz=uz-.42
         a.box(MORTAR,(0,ry+rh*.5,rz),(rw,rh,rd),AGED)
-        fortress_wall(a,0,rz+rd*.5,rw,rh,ry,sign=1,th=.25)
-        for sx in (-1,1):fortress_wall(a,sx*rw*.5,rz,rd,rh,ry,axis=1,sign=sx,th=.25)
-        timber_gallery(a,0,rz+rd*.5+.16,ry+.20,rw*.67,1.03)
+        fortress_wall(a,0,rz+rd*.5,rw,rh,ry,sign=1,th=.26)
+        for sx in (-1,1):fortress_wall(a,sx*rw*.5,rz,rd,rh,ry,axis=1,sign=sx,th=.26)
+        timber_gallery(a,0,rz+rd*.5+.16,ry+.18,rw*.67,1.08)
         stone_parapet(a,0,rz,rw,rd,ry+rh)
     if level>=4:
-        for sx in (-1,1):cylindrical_bastion(a,sx*(uw*.5-.13),uz-ud*.39,.72,tower_h+1.16)
+        for sx in (-1,1):cylindrical_bastion(a,sx*(uw*.5-.12),uz-ud*.38,.80,tower_h+1.30)
     if level>=5:
-        top=uy+uh+.20+1.58+.13*level
-        a.box(MORTAR,(0,top+.59,uz-.44),(2.48,1.18,1.85),AGED)
-        fortress_wall(a,0,uz+.485,2.48,1.18,top,sign=1,th=.25)
-        timber_gallery(a,0,uz+.62,top+.13,1.87,.86)
-        stone_parapet(a,0,uz-.44,2.60,1.95,top+1.18,.32)
+        top=uy+uh+.19+1.42+.13*level
+        a.box(MORTAR,(0,top+.57,uz-.44),(2.54,1.14,1.95),AGED)
+        fortress_wall(a,0,uz+.535,2.54,1.14,top,sign=1,th=.25)
+        timber_gallery(a,0,uz+.66,top+.13,1.90,.83)
+        stone_parapet(a,0,uz-.44,2.62,2.03,top+1.14,.34)
     return a.finish()
 
-def estate_court():
-    a=Palace(234109)
-    # One real terraced historical fortress courtyard. The front retaining
-    # parapet is lower than the rear fortification so the fixed camera looks
-    # across the actual architecture instead of into a wall.
-    hx,hz=12.6,15.0
-    a.box(GROUND,(0,.012,0),(25,.08,29.6),(.76,.70,.60,1))
+def estate_workshop(a,x,z,kind):
+    """Stone-built artisan yard with actual roof, posts and material props.
+    These are decorative structures until server resource systems exist."""
+    w,d=4.10,3.15
+    a.box(ROOF,(x,.10,z),(w+.22,.20,d+.22),AGED)
     for side in (-1,1):
-        wall(a,side*hx,0,2*hz,2.48,axis=1)
-        wall(a,side*8.1,hz,8.55,1.20)
-        cylindrical_bastion(a,side*hx,hz,.72,2.22)
-        cylindrical_bastion(a,side*hx,-hz,1.04,3.68)
-        for zz in [-11.3,-6.3,-1.3,3.7,8.7]:
-            # Buttress courses weathered in exposed stone, no golden strips.
-            a.box(STONE,(side*(hx-.31),1.05,zz),(.38,2.10,.74),AGED)
-            a.box(MORTAR,(side*(hx-.34),2.15,zz),(.46,.16,.84),ASHLAR)
-    wall(a,0,-hz,2*hx,2.73)
+        fortress_wall(a,x+side*w*.50,z,d,2.33,.2,axis=1,sign=side,th=.34)
+    fortress_wall(a,x,z-d*.5,w,2.33,.20,sign=-1,th=.33)
+    for side in (-1,1):
+        colx=x+side*(w*.50-.17)
+        a.box(STONE,(colx,1.34,z+d*.5),(.38,2.26,.43),ASHLAR)
+    pointed_portal(a,x,z+d*.5+.08,.20,w-.95,1.48,.59,.37,False)
+    a.box(STONE,(x,2.62,z),(w+.28,.24,d+.26),ASHLAR)
+    for side in (-1,1):a.box(MORTAR,(x+side*w*.5,2.83,z),(.20,.26,d+.15),AGED)
+    a.box(WOOD,(x,1.01,z+.58),(2.3,.15,.75),DARK_CEDAR)
+    for side in (-1,1):
+        a.box(WOOD,(x+side*.95,.59,z+.58),(.18,.72,.57),DARK_CEDAR)
+    if kind=="wood":
+        for i in range(8):
+            xx=x-1.20+i*.31
+            a.beam((xx,.28,z-.54),(xx,.28,z+1.07),.116)
+        for i in range(4):
+            a.box(WOOD,(x-.62+i*.42,1.13,z+.56),(.30,.12,.70),DARK_CEDAR)
+    else:
+        material=MARBLE if kind=="marble" else STONE
+        for i in range(8):
+            xx=x-1.44+(i%4)*.91;zz=z-.61+i//4*.66
+            a.box(material,(xx,.42,zz),(.69,.43,.57),ASHLAR if kind=="marble" else AGED)
+        for i in range(3):
+            a.box(material,(x-.73+i*.73,1.17,z+.54),(.48,.17,.53),ASHLAR)
+
+def estate_court():
+    a=Palace(235615)
+    # Open broad courtyard framed by raised left fortress and lower side
+    # parapets. This geometry is designed for the lower perspective view.
+    hx,hz=13.8,15.8
+    a.box(GROUND,(0,.012,0),(27.1,.08,31.1),(.76,.70,.60,1))
+    for side in (-1,1):
+        wall(a,side*hx,0,2*hz,2.25,axis=1)
+        wall(a,side*8.3,hz,9.7,.95)
+        cylindrical_bastion(a,side*hx,hz,.68,2.03)
+        cylindrical_bastion(a,side*hx,-hz,.94,3.52)
+    wall(a,0,-hz,2*hx,2.70)
     estate_gateway(a,hz)
-    # Connected hand-set plaza stones instead of the old glossy yellow grid.
-    rough_paving(a,0,3.0,8.65,23.1)
-    rough_paving(a,0,-3.75,20.4,5.25)
-    rough_paving(a,-7.8,7.9,8.9,13.1)
-    rough_paving(a,7.85,7.4,8.8,13.5)
-    rough_paving(a,0,18.45,5.5,6.8)
-    round_plaza(a,0,7.30,2.59)
-    # A centuries-old olive tree seats the courtyard; the tree geometry is
-    # instanced separately and its stone seat is a continuous curved solid.
-    olive_planter(a,0.0,1.05,1.62)
-    # Coarse low stone beds, deliberately clear of the walking route x=2.75
-    # and the farm's optional extension x=-4.02.
-    for x,z,w,d,hh in [(-10.6,-10.2,2.85,3.25,.29),(-8.4,-11.6,1.70,2.20,.31),(-10.6,-5.9,2.85,3.10,.27),(-7.6,-4.7,1.8,2.15,.34),(5.65,12.9,2.28,1.36,.32),(10.45,12.95,2.50,1.30,.38),(-10.25,14.0,2.35,.80,.25),(10.4,5.55,1.48,2.28,.31)]:
+    # A large varied hand-set cobbled courtyard. Lower camera reads raised
+    # irregular stone edges and the diagonal rows under the olive tree.
+    rough_paving(a,0,4.40,12.6,22.1)
+    rough_paving(a,-8.3,5.2,5.8,17.7)
+    rough_paving(a,8.3,5.2,5.5,17.3)
+    rough_paving(a,0,-5.1,21.8,5.2)
+    rough_paving(a,0,19.4,5.5,6.8)
+    # Prominent mature olive and round stone seating center.
+    olive_planter(a,0.0,3.25,1.75)
+    round_plaza(a,0.0,3.25,2.40)
+    # Fountain remains in a smaller adjacent side court, not the central
+    # visual composition. Its true animated surface is built at runtime.
+    round_plaza(a,8.2,4.6,2.45)
+    # Terrace underpinning only; actual keep and bridge are conditional on
+    # authoritative home tier. No fake construction at tier zero.
+    a.box(STONE,(-3.6,.15,-11.8),(11.9,.30,9.20),AGED)
+    a.box(STONE,(4.80,.15,-7.5),(4.50,.30,4.0),AGED)
+    # Foreground walls buttress a stone parapet overlooking the plaza.
+    for side in (-1,1):
+        a.box(STONE,(side*8.0,.36,13.75),(6.4,.72,.42),AGED)
+        a.box(MORTAR,(side*8.0,.77,13.75),(6.52,.15,.54),ASHLAR)
+        for x in [side*5.2,side*8.0,side*10.9]:
+            a.box(STONE,(x,.53,13.75),(.48,1.06,.58),ASHLAR)
+    # Well-side and tree-side planters, reserved clear of pathing.
+    for x,z,w,d,hh in [(-10.6,-10.4,2.8,2.8,.31),(-10.6,-5.9,2.8,2.9,.30),(-8.2,-5.9,1.6,2.1,.28),(11.9,5.6,1.8,3.0,.34),(10.8,11.8,2.3,1.5,.32),(-11.8,11.2,1.80,2.7,.30)]:
         raised_planter(a,x,z,w,d,hh)
-    # Keep foundation and the side-bridge pavilion terrace belong to
-    # the estate, not a fictitious upgrade; the building model itself
-    # remains conditional on the authoritative receipt.
-    a.box(STONE,(-2.1,.14,-10.5),(11.9,.28,9.2),AGED)
-    a.box(STONE,(4.3,.14,-6.65),(4.6,.28,3.35),AGED)
-    # A rocky mine behind the east workshop, moved slightly away from
-    # the arched raised bridge. Its portal stays in the mine hit region.
-    mine(a,9.15,-9.75)
-    # Farm stays genuinely gated by receipts. The exact previous soil/crop
-    # grid and worker aisle are preserved under the weathered stone edges.
+    mine(a,9.5,-10.2)
+    # Expanded farm/working village districts beyond the central crop.
     for z in (3.2,7.2,11.2):
-        a.box(GROUND,(-8.05,.10,z),(6.0,.16,2.92),(.59,.47,.31,1))
+        x0=-18.05
+        a.box(GROUND,(x0,.10,z),(6.0,.16,2.92),(.59,.47,.31,1))
         for side in (-1,1):
             for j in range(5):
                 zz=z-1.46+(j+.5)*2.92/5
-                a.box(STONE,(-8.05+side*2.95,.18,zz),(.19,.31,2.92/5-.025),AGED)
+                a.box(STONE,(x0+side*2.95,.18,zz),(.19,.31,2.92/5-.025),AGED)
             for j in range(10):
-                xx=-11.07+(j+.5)*6.04/10
+                xx=x0-3.02+(j+.5)*6.04/10
                 a.box(STONE,(xx,.18,z+side*1.43),(6.04/10-.024,.31,.18),ASHLAR)
-        for x in (-10.1,-8.05,-6.0):
-            a.box(GROUND,(x,.20,z),(.65,.17,2.63),(.57,.45,.3,1))
-    # Stone benches under the far planted beds, actual volumes.
-    for x,z in [(-11.0,13.20),(10.9,12.0),(5.58,12.1)]:
-        a.box(STONE,(x,.40,z),(1.28,.20,.46),AGED)
-        for side in (-1,1):
-            a.box(MORTAR,(x+side*.43,.20,z),(.22,.40,.45),AGED)
-    # Ancient dry-stone walls and planted edges beside the east approach.
-    for zz in (-4.2,-1.4):
-        raised_planter(a,10.9,zz,1.35,1.58,.40)
-    exterior_estate(a)
+        for x in (-20.10,-18.05,-16.0):a.box(GROUND,(x,.20,z),(.65,.17,2.63),(.57,.45,.3,1))
+    rough_paving(a,-18.1,7.2,8.5,14.4)
+    # Ground-level paths are outside the wall. Workshop models are honest
+    # architecture only, with resources awaiting server-authoritative logic.
+    estate_workshop(a,18.75,-6.2,"marble")
+    estate_workshop(a,18.75,3.1,"stone")
+    estate_workshop(a,18.75,12.85,"wood")
+    for z in [-6.2,3.1,12.85]:rough_paving(a,16.0,z,2.0,4.0)
+    exterior_track(a,[(0,21.9),(5,21.8),(12.0,20.9),(15.7,17.9),(16.2,13.0),(16.6,4.0),(16.6,-6.8),(17.7,-15)],2.3,True)
+    exterior_track(a,[(0,21.9),(-6,21.1),(-12.5,19.3),(-15.2,14.6),(-15.1,7.2),(-15.2,-3.0),(-16,-12.0)],2.3,True)
+    exterior_track(a,[(0,22.2),(.5,28),(.2,34),(-.7,40),(1.4,47),(3.1,54)],3.9)
+    for x,z,w,d,h in [(-20.7,-11.0,5.9,7.0,.35),(-20.7,20.2,6.3,5.9,.34),(21.2,-21.0,6.6,6.6,.37),(21.4,22.5,6.3,5.8,.30),(-11.3,38.6,7.0,6.2,.32),(12.2,38.0,7.3,6.7,.37)]:
+        orchard_terrace(a,x,z,w,d,h)
+    for x,z in [(-27,-24),(24,-29),(-29,24),(30,24)]:
+        for k in range(8):
+            angle=k*2.399;rr=.65+1.7*a.rng.random()
+            hh=.75+1.65*a.rng.random()
+            ellipsoid(a.m(MOUNTAIN),(x+rr*cos(angle),hh*.38,z+rr*sin(angle)),.70+a.rng.random()*1.45,hh,.80+a.rng.random()*1.18,(.83,.79,.72,1),a.rng.randrange(1<<30),angle)
     return a.finish()
-

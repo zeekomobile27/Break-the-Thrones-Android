@@ -11,6 +11,7 @@ func _run() -> void:
 	assert(scene.visual_review_mode==false)
 	assert(scene.world_ready==false)
 	assert(scene.npc_homes.size()==20)
+	assert(scene.lots.size()==100 and scene.relocation_plots.size()==80)
 	assert(scene.HOME_LEVELS.size()==5)
 	for lot in scene.lots:
 		assert(lot.tier==0)
@@ -20,6 +21,12 @@ func _run() -> void:
 	var price:={"gold":10,"wood":10,"stone":10,"marble":0}
 	var data:={"schemaVersion":2,"capacity":100,"npcHomes":20,"villageId":"village-000001","villageName":{"ar":"عين الوادي","en":"Ayn Al-Wadi"},"revision":1,"memberCount":1,"ownSeat":44,"ownRevision":1,"resources":{"gold":500,"wood":400,"stone":400,"marble":80},"plots":plots,"catalog":{"home":[price,price,price,price,price],"farm":[price,price,price],"expand":price}}
 	assert(scene._valid_snapshot(data))
+	var wrong_capacity:Dictionary=data.duplicate(true)
+	wrong_capacity.capacity=200
+	assert(not scene._valid_snapshot(wrong_capacity))
+	var wrong_plots:Dictionary=data.duplicate(true)
+	wrong_plots.plots.resize(180)
+	assert(not scene._valid_snapshot(wrong_plots))
 	scene._strategy_ready(data)
 	assert(scene.world_ready and scene.own_seat==44)
 	assert(scene.lots[44].tier==1)
@@ -97,6 +104,22 @@ func _run() -> void:
 	root.push_input(first,true)
 	assert(scene.fingers.is_empty())
 	print("PASS real live-scene return focuses owner castle and restores outdoor pan/pinch gesture")
+	# Future relocation sites are an independent visual reserve, not new
+	# seats. Real tap opens information only, never construction or moves.
+	assert(scene.snapshot.capacity==100 and scene.snapshot.plots.size()==100)
+	assert(scene.title_label.text.contains("200") and scene.title_label.text.contains("80"))
+	var reserve:Vector3=scene.relocation_plots[79]
+	scene.desired_focus=reserve
+	scene.desired_distance=scene.ZOOM_MIN
+	scene._sync_camera(1.0)
+	scene._pick(scene.camera.unproject_position(reserve+Vector3(0,.08,0)))
+	assert(scene.selected==-1 and scene.selected_landmark.kind=="relocation" and scene.selected_landmark.index==79)
+	assert(not scene.upgrade_button.visible and not scene.expand_button.visible and not scene.farm_button.visible)
+	for action in ["build","upgrade","expand","farm","relocate"]:
+		scene._request_action(action)
+		assert(scene.pending_action.is_empty() and not scene.request_busy)
+	assert(scene.lots[44].tier==5 and scene.snapshot.capacity==100)
+	print("PASS live 100-player schema unchanged, 80 reserve sites visual-only; actual tap cannot send any build/upgrade/relocation request")
 	# Palace is a shared building, not an authenticated player's parcel.
 	var palace:Dictionary={}
 	for landmark in scene.landmarks:

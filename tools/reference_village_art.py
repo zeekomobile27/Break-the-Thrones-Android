@@ -281,9 +281,9 @@ def valley():
     # just the strongest inner gradients to keep the mesh mobile-friendly.
     x_edges=sorted(range(SIZE-1),key=lambda i:sum(abs(dem[j*SIZE+i+1]-dem[j*SIZE+i]) for j in range(SIZE)),reverse=True)[:24]
     z_edges=sorted(range(SIZE-1),key=lambda j:sum(abs(dem[(j+1)*SIZE+i]-dem[j*SIZE+i]) for i in range(SIZE)),reverse=True)[:24]
-    transition_coords=[float(sign*v) for sign in (-1,1) for v in range(119,182,8)]
+    transition_coords=[float(sign*v) for sign in (-1,1) for v in range(127,190,8)]
     def grid(edges):
-        return sorted(set(source_coords+outer_coords+[(source_coords[i]+source_coords[i+1])*.5 for i in edges]+transition_coords+[-95.,-93.,93.,95.]))
+        return sorted(set(source_coords+outer_coords+[(source_coords[i]+source_coords[i+1])*.5 for i in edges]+transition_coords+[-128.,-121.,121.,128.,140.]))
     xs=grid(x_edges);zs=grid(z_edges);nx=len(xs);nz=len(zs)
 
     def uv(x,z):
@@ -302,11 +302,11 @@ def valley():
         return a*(1-fz)+b*fz
 
     def apron(x,z):
-        d=math.hypot(max(abs(x)-95.,0.),max(abs(z)-93.,0.))
+        d=math.hypot(max(abs(x)-128.,0.),max(z-140.,-z-121.,0.))
         # A level, open alluvial strip beyond the existing plot envelope;
         # transition to measured topography rather than placing sheer cliffs
         # beside the buildings. Flat core and all public coordinates unchanged.
-        return fade(max(0.,min(1.,(d-24.)/56.)))
+        return fade(max(0.,min(1.,d/57.)))
 
     def base_height(x,z):
         return -.035+apron(x,z)*max(0.,elevation(x,z)-baseline)*vertical_scale
@@ -352,7 +352,7 @@ def valley():
     # are darker while the broad village floor remains bright. The ambient
     # and directional visibility fields are independent of the camera.
     dirs=[(math.cos(math.tau*k/8.),math.sin(math.tau*k/8.)) for k in range(8)]
-    sun=(math.sin(math.radians(98.)),math.cos(math.radians(98.)))
+    sun=(math.sin(math.radians(20.)),math.cos(math.radians(20.)))
     sun_slope=math.tan(math.radians(38.))
     def light_visibility(x,z,y):
         if y<2.0:return 1.,1.
@@ -393,7 +393,7 @@ def valley():
         for i in range(nx-1):
             x=(xs[i]+xs[i+1])*.5;a=j*nx+i;b=a+1;c=a+nx;d=c+1
             if min(heights[k] for k in (a,b,c,d))>1.25:k=MOUNTAIN
-            elif (abs(x)>95 or abs(z)>93) and max(heights[t] for t in (a,b,c,d))<1.6:k=GRASS
+            elif (abs(x)>128 or z>140 or z<-121) and max(heights[t] for t in (a,b,c,d))<1.6:k=GRASS
             else:k=GROUND
             groups[k].extend((a,c,b,b,c,d))
     assert 205.<max(heights)<240. and min(heights)>=-.035

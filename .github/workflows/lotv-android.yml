@@ -92,6 +92,8 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/generate-godot-avatar.py
           python3 tools/prepare_strategy_resident.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/prepare_estate_horse.py
+          test -s godot/art/character/estate_horse.glb
           python3 tools/fetch_strategy_vegetation.py
           "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/build_strategy_vegetation.py
           test -s godot/art/world/referencecastle5.glb
@@ -115,6 +117,7 @@ jobs:
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/terrain_realism_smoke.gd
           timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/live_strategy_smoke.gd
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/private_castle_smoke.gd
+          timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/estate_horse_smoke.gd
           python3 tools/strategy_asset_audit.py
       - name: Render actual luxury-home preview and land distribution
         run: |
@@ -136,6 +139,7 @@ jobs:
           test -s "$LOTV_VISUAL_REVIEW_DIR/17-royal-west-avenue.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/22-system-house-front.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/24-rocky-valley-approach.png"
+          test -s "$LOTV_VISUAL_REVIEW_DIR/24-future-relocation-sites.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/18-bird-detail.png"
           timeout 420s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/private_castle_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-private-render.log"
           if grep -Ei 'SHADER ERROR|shader.*(compilation failed|failed to compile)|Failed to compile shader|SCRIPT ERROR' "$RUNNER_TEMP/lotv-private-render.log"; then exit 1; fi

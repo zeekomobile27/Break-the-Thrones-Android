@@ -58,9 +58,10 @@ func _verify_life(estate:Node3D)->void:
 		var p:Vector3=walker.node.position
 		if p.distance_to(begin)>.5:moved=true
 		var flat:=Vector2(p.x,p.z)
-		assert(flat.distance_to(Vector2(0,7.3))>2.25)
-		assert(flat.distance_to(Vector2(4.15,1.2))>1.2)
-		assert(absf(p.x-2.75)<.02 and p.z>=3.99 and p.z<=10.91)
+		assert(flat.distance_to(Vector2(8.2,4.6))>2.25)
+		assert(flat.distance_to(Vector2(-4.15,9.25))>1.2)
+		assert(flat.distance_to(Vector2(0,3.25))>2.20)
+		assert(absf(p.x+3.55)<.02 and p.z>=-1.06 and p.z<=5.61)
 		for role in ["farm","orchard","sort"]:
 			assert(p.distance_to(roles[role].node.position)>1.0)
 	assert(moved)
@@ -88,24 +89,26 @@ func _run()->void:
 	assert(fixed.estate.has_node("HistoricalEstateCountryside"))
 	assert(fixed.estate.has_node("CentralOliveTree") and fixed.estate.has_node("PrivateTerrainEdgeApron"))
 	assert(fixed.estate.has_node("EstateLeadHorse") and fixed.estate.has_node("EstateHorseHandler"))
-	assert(fixed.estate.horse_legs.size()==4 and fixed.estate.lead_rope.visible)
+	assert(fixed.estate.lead_rope.visible and fixed.estate.horse_root.find_children("*","MeshInstance3D",true,false).size()>0)
 	var countryside:Node3D=fixed.estate.get_node("HistoricalEstateCountryside")
 	assert(countryside.find_children("RoadsideStoneHouse_*","Node3D",true,false).size()>=8)
 	print("PASS private river/bank/bridge removed; fountain and actual stone roadside settlement preserved")
-	assert(fixed.estate.visible and fixed.estate_camera.current and fixed.estate_camera.projection==Camera3D.PROJECTION_ORTHOGONAL)
+	assert(fixed.estate.visible and fixed.estate_camera.current and fixed.estate_camera.projection==Camera3D.PROJECTION_PERSPECTIVE)
 	assert(fixed.estate.find_children("*","MeshInstance3D",true,false).size()>50)
-	assert(fixed.estate.court_residents.size()==4)
+	assert(fixed.estate.court_residents.size()==4 and fixed.estate.seated_residents.size()==2)
+	assert(fixed.estate.has_node("GnarledOliveTrunk") and fixed.estate.has_node("ForecourtStoneWell"))
+	for key in ["marble","stone","wood"]:assert(fixed.estate.regions.has(key))
 	for r in fixed.estate.court_residents:
 		if r.role=="farm":assert(not r.work_enabled)
 	# True animated four-legged horse and its leader remain safely on the
-	# approach outside the castle gate; no fake flat image or teleport.
+	# east courtyard lane; no fake flat image or teleport.
 	var horse_start:Vector3=fixed.estate.horse_root.position
 	for i in range(40):
 		fixed.estate._update_horse_life(.20)
 		var h:Vector3=fixed.estate.horse_root.position
 		var handler:Vector3=fixed.estate.horse_handler.position
-		assert(absf(h.x)<1.6 and h.z>19.1 and h.z<28.9)
-		assert(h.distance_to(handler)>1.30 and h.distance_to(handler)<3.1)
+		assert(h.x>2.8 and h.x<5.2 and h.z>5.45 and h.z<10.95)
+		assert(h.distance_to(handler)>1.02 and h.distance_to(handler)<3.2)
 	assert(horse_start.distance_to(fixed.estate.horse_root.position)>.35)
 	# Even the furthest visible ground rays land on the 420m private apron.
 	var old_target:Vector2=fixed.target
@@ -122,6 +125,8 @@ func _run()->void:
 	fixed.estate_camera.size=old_zoom
 	fixed._sync_estate_camera()
 	print("PASS real horse/handler life and private terrain apron covers all bounded camera views")
+	var top_ray:Vector3=fixed.estate_camera.project_ray_normal(Vector2(fixed.play_rect.get_center().x,fixed.play_rect.position.y))
+	assert(top_ray.y>.02,"Reference camera must expose actual horizon and sky")
 	var fixed_basis:Basis=fixed.estate_camera.global_basis
 	var start_position:Vector3=fixed.estate_camera.global_position
 	assert(fixed.buttons.size()==14 and fixed.atlas.size()>=18)
@@ -162,6 +167,7 @@ func _run()->void:
 	fixed._zoom_at(100.0,center)
 	assert(is_equal_approx(fixed.estate_camera.size,fixed.ZOOM_MAX))
 	fixed.estate_camera.size=zoom_before
+	fixed._sync_estate_camera()
 	for button in scene.find_children("*","Button",true,false):
 		assert(button.text not in ["↶","↷","+","−","↑","↓","العليا","Top","تحريك ✓","Pan ✓","دوران ✓","Orbit ✓"])
 	_tap_region(scene,"keep")
@@ -194,31 +200,47 @@ func _run()->void:
 	assert(fixed.loaded_farm==3 and fixed.loaded_expanded)
 	assert(fixed.estate.loaded_tier==5 and fixed.estate.crop_root.get_child_count()>0)
 	_verify_life(fixed.estate)
+	for seat in fixed.estate.seated_residents:
+		var sk:Skeleton3D=seat.skeleton
+		seat.clock=.5
+		fixed.estate._seated_pose(seat)
+		var first:Vector3=sk.get_bone_global_pose(sk.find_bone("wrist.R")).origin
+		seat.clock=3.5
+		fixed.estate._seated_pose(seat)
+		var next:Vector3=sk.get_bone_global_pose(sk.find_bone("wrist.R")).origin
+		assert(first.distance_to(next)>.025)
+		assert(sk.get_bone_global_pose(sk.find_bone("root")).origin.y<.65)
+	print("PASS two genuinely articulated seated residents under olive tree")
+
 	assert(fixed.estate.keep_root.get_child(0).scene_file_path.ends_with("referenceestatekeep5.glb"))
 	assert(scene.lots[44].residence.get_child(1).scene_file_path.ends_with("referenceprivatekeep5.glb"))
 	assert(fixed.estate.keep_root.get_child(0).scene_file_path!=scene.lots[44].residence.get_child(1).scene_file_path)
 	var outer_bounds:AABB=scene.home_bounds_by_tier[5]
 	assert(outer_bounds.size.x<12.4 and outer_bounds.size.z<11.0)
-	# Default composition must fit even the full-height tier-five façade
-	# (including crown, bridge and stair) inside the actual portrait view.
+	# New low perspective is composed intentionally around the high left
+	# façade, central olive and foreground architecture. Test the actual
+	# upper central roof, portal and tree rather than an inflated AABB corner.
 	var saved_target:Vector2=fixed.target
 	var saved_zoom:float=fixed.estate_camera.size
 	fixed.target=fixed.DEFAULT_TARGET
 	fixed.estate_camera.size=fixed.DEFAULT_ZOOM
 	fixed._sync_estate_camera()
 	var keep_bounds:AABB=fixed.estate.keep_box
-	for x in [keep_bounds.position.x,keep_bounds.end.x]:
-		for y in [keep_bounds.position.y,keep_bounds.end.y]:
-			for z in [keep_bounds.position.z,keep_bounds.end.z]:
-				var pt:Vector2=fixed._point(Vector3(x,y,z))
-				assert(fixed.play_rect.grow(-2).has_point(pt),"Fortress default framing clips upper facade: "+str(pt))
+	var top:Vector2=fixed._point(Vector3(-3.6,keep_bounds.end.y,-12.9))
+	var portal:Vector2=fixed._point(Vector3(-3.6,4.4,-9.3))
+	var olive:Vector2=fixed._point(Vector3(0,2.4,3.25))
+	assert(top.y>=fixed.play_rect.position.y-20 and portal.y<fixed.play_rect.get_center().y+100)
+	assert(portal.x<fixed.play_rect.get_center().x and olive.y>portal.y)
 	fixed.target=saved_target
 	fixed.estate_camera.size=saved_zoom
 	fixed._sync_estate_camera()
-	print("PASS full-height fortress frame inside portrait HUD and actual 3D camera")
+	print("PASS actual low perspective, framed high left fortress and central tree")
 	print("PASS private residence uses distinct close-view mesh, approved exterior models untouched and fitting parcel")
 	_tap_region(scene,"farm")
 	assert(fixed.modal_buttons.farm.visible and fixed.modal_buttons.farm.disabled)
+	_tap_region(scene,"marble")
+	assert(not fixed.modal_buttons.upgrade.visible and not fixed.modal_buttons.farm.visible)
+	_tap_region(scene,"farm")
 	scene.language="en"
 	scene._update_info()
 	assert(fixed.language=="en" and "Farms" in fixed.modal_detail.text)

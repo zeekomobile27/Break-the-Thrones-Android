@@ -80,11 +80,15 @@ func _run() -> void:
 					# Godot quantizes imported mesh positions over its 1686m
 					# extent; allowance is 5 cm (<0.003% world scale).
 					if v.distance_to(measured[i])<.05:control_hits[i]=true
-				if absf(v.x)<=95.0 and absf(v.z)<=93.0:
+				if absf(v.x)<=128.0 and absf(v.z)<=121.0:
 					assert(absf(v.y+.035)<0.0001)
 					assert(visibility[vi].r>.999 and visibility[vi].g>.999)
 					flat+=1
 	assert(flat>500)
+	# Boundary corners of the outermost newly expanded reserve footprint
+	# actually meet the flat imported terrain, not hovering above a slope.
+	for p in [Vector2(-125.2,-68.5),Vector2(125.2,68.5),Vector2(-81.7,-120.5),Vector2(81.7,120.5)]:
+		assert(absf(_height_at(t,p.x,p.y)+.035)<.002)
 	assert(is_equal_approx(heights.y,222.7))
 	assert(extent_x>840.0 and extent_z>840.0 and scene.camera.far>=1550.)
 	assert(mountain_shadow and valley_shadow)

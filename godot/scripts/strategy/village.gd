@@ -23,7 +23,10 @@ const POTTERY = preload("res://art/world/marketpottery.glb")
 const CLOTH = preload("res://art/world/markettextiles.glb")
 const FONT = preload("res://assets/ui/LOTV-UI.ttf")
 const RESIDENT = preload("res://scripts/avatar_visual.gd")
+# Authoritative seat count and coordinate order are permanently unchanged.
 const LOT_COUNT := 100
+const RELOCATION_COUNT := 80
+const VILLAGE_SITE_COUNT := 200
 # Single approved portrait reference: show the front and left face of every
 # building from the same oblique angle. The geometry remains fully 3D.
 const VILLAGE_YAW := -0.64
@@ -53,6 +56,9 @@ var camera_pitch := pitch
 var distance := 43.0
 var desired_distance := distance
 var lots: Array[Dictionary] = []
+# Separate neutral, future relocation sites. Never indexed as real player
+# lots, never part of receipts, ownership, construction or teleport requests.
+var relocation_plots:Array[Vector3]=[]
 var npc_homes: Array[Node3D] = []
 var landmarks: Array[Dictionary] = []
 var selected_landmark: Dictionary = {}
@@ -117,10 +123,10 @@ func _ready() -> void:
 
 func _setup_environment() -> void:
 	var s := DirectionalLight3D.new()
-	# The approved oblique portrait reference shows the shadow diagonally
-	# beside and in depth from every building. Balance the projected
-	# leftward and downward components, instead of a straight side shadow.
-	s.rotation_degrees = Vector3(-38, 98, 0)
+	# Front-right illumination: the sun faces the +Z facade as well as
+	# the +X corner. Shadow goes backwards/alongside, away from the
+	# fixed camera rather than diagonally toward the front.
+	s.rotation_degrees = Vector3(-38, 20, 0)
 	s.light_color = Color(1.0, 0.98, 0.95)
 	s.light_energy = 0.79
 	s.shadow_enabled = true
@@ -434,6 +440,7 @@ func _build_village() -> void:
 			_module(PALM_LOD,home,Vector3(3.1,0,-2.4),Vector3.ONE*.76,float(i))
 		if i%3==0:
 			_module(REFERENCE_SHRUB,home,Vector3(0.4,0,-3.0),Vector3.ONE*.55,0.2)
+	_build_relocation_plots()
 	# The shade trees are genuine branch/leaves geometry with one shared resource.
 	for i in 8:
 		var z := 22.0+float(i/2)*7.6
@@ -484,6 +491,57 @@ func _build_village() -> void:
 	selection.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	selection.hide()
 
+func _build_relocation_plots() -> void:
+	# 40 eastern/western + 40 northern/southern future land sites. They
+	# surround the existing exactly preserved 100 seat plots and 20 NPC homes.
+	# Each has the same 12.4 x 11m envelope and generous vacant access gaps.
+	relocation_plots.clear()
+	for side in [-1,1]:
+		for x in [105.,119.]:
+			for row in 10:
+				relocation_plots.append(Vector3(float(side)*x,0,(float(row)-4.5)*14.0))
+	for side in [-1,1]:
+		for z in [101.,115.]:
+			for col in 10:
+				var x:float=(float(col)-4.5)*13.5+(-14.75 if col<5 else 14.75)
+				relocation_plots.append(Vector3(x,0,float(side)*z))
+	assert(relocation_plots.size()==RELOCATION_COUNT)
+	var parent:=Node3D.new()
+	parent.name="FutureRelocationVacantSites"
+	root_geometry.add_child(parent)
+	# Low paired stone boundary markers identify genuinely empty land;
+	# one shared instanced mesh, no houses, resources or fake ownership.
+	var marker_mesh:=BoxMesh.new()
+	marker_mesh.size=Vector3.ONE
+	marker_mesh.material=wall_material
+	var markers:=MultiMesh.new()
+	markers.transform_format=MultiMesh.TRANSFORM_3D
+	markers.mesh=marker_mesh
+	markers.instance_count=RELOCATION_COUNT*8
+	var written:int=0
+	for i in relocation_plots.size():
+		var at:Vector3=relocation_plots[i]
+		var anchor:=Node3D.new()
+		anchor.name="Reserve_%03d"%(i+1)
+		parent.add_child(anchor)
+		anchor.position=at
+		# Picking is explicitly informational. It cannot select a player
+		# seat and only opens a native read-only landmark description.
+		_register_landmark("relocation",i,anchor,AABB(Vector3(-6.2,0,-5.5),Vector3(12.4,.20,11.0)))
+		for sx in [-1,1]:
+			for sz in [-1,1]:
+				var x:=float(sx)*5.9
+				var z:=float(sz)*5.2
+				markers.set_instance_transform(written,Transform3D(Basis.IDENTITY.scaled(Vector3(1.1,.18,.24)),at+Vector3(x-float(sx)*.43,.09,z)))
+				written+=1
+				markers.set_instance_transform(written,Transform3D(Basis.IDENTITY.scaled(Vector3(.24,.18,1.1)),at+Vector3(x,.09,z-float(sz)*.43)))
+				written+=1
+	var instance:=MultiMeshInstance3D.new()
+	instance.name="SharedVacantRelocationBoundaryStones"
+	instance.multimesh=markers
+	instance.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(instance)
+
 func _build_green_margins() -> void:
 	# Small shared real 3D leaves, clustered along the open perimeter. No per-
 	# plant assets, no obstruction of parcels, roads, farm strips or NPC houses.
@@ -528,6 +586,10 @@ func _build_green_margins() -> void:
 			continue
 		for lot in lots:
 			if absf(lot.position.x-p.x)<6.5 and absf(lot.position.z-p.z)<5.9:
+				clear=false
+				break
+		for reserve in relocation_plots:
+			if absf(reserve.x-p.x)<6.5 and absf(reserve.z-p.z)<5.9:
 				clear=false
 				break
 		if not clear or sin(x*.18+z*.13)+cos(z*.23-x*.07)<-.31:
@@ -1301,7 +1363,7 @@ func _update_info() -> void:
 	gesture_hint.text=_t("اسحب للتحريك • قرّب وبعّد بإصبعين","Drag to pan • Pinch to zoom")
 	for entry in translated_buttons:
 		entry.button.text = _t(entry.ar,entry.en)
-	title_label.text=_t("سادة الوادي | 100 أرض • 20 منزلًا للسكان","Lords of the Valley | 100 plots • 20 system homes")
+	title_label.text=_t("سادة الوادي | 200 موقع\n100 لاعب • 20 ساكنًا • 80 احتياط","Lords of the Valley | 200 sites\n100 player plots • 20 residents • 80 reserve")
 	upgrade_button.visible=selected>=0
 	landmark_focus_button.visible=not selected_landmark.is_empty() and str(selected_landmark.get("kind",""))!="person"
 	if not selected_landmark.is_empty():
@@ -1309,6 +1371,7 @@ func _update_info() -> void:
 			"palace":info.text=_t("قصر القرية الملكي\nمقر الحكم والتنافس على سيادة الوادي مستقبلاً","Royal village palace\nFuture seat of government and competition")
 			"market":info.text=_t("سوق القرية | المتجر %d" % (selected_landmark.index+1),"Village market | Stall %d" % (selected_landmark.index+1))
 			"resident":info.text=_t("منزل أحد سكان القرية | %d" % (selected_landmark.index+1),"Village resident's home | %d" % (selected_landmark.index+1))
+			"relocation":info.text=_t("أرض احتياطية %d | فارغة للمستقبل\nالنقل غير متاح حاليًا؛ لا بناء أو حجز","Reserve site %d | Vacant for the future\nRelocation not available yet; no building or allocation")%(selected_landmark.index+1)
 			"person":info.text=_t("أحد سكان القرية","Village resident")
 			_:info.text=_t("معلم القرية","Village landmark")
 	elif selected>=0:

@@ -10,6 +10,37 @@ func _run() -> void:
 	assert(scene != null and scene.get_script() != null)
 	assert(scene.lots.size()==100)
 	assert(scene.npc_homes.size()==20)
+	assert(scene.relocation_plots.size()==80)
+	assert(scene.lots.size()+scene.npc_homes.size()+scene.relocation_plots.size()==200)
+	var reserve_landmarks:=0
+	for landmark in scene.landmarks:
+		if landmark.kind=="relocation":reserve_landmarks+=1
+	assert(reserve_landmarks==80)
+	var markers:MultiMeshInstance3D=scene.root_geometry.get_node("FutureRelocationVacantSites/SharedVacantRelocationBoundaryStones")
+	assert(markers.multimesh.instance_count==640)
+	# Every previous authoritative seat and both axes of its footprint
+	# are unchanged. New neutral reserves cannot overlap any player/NPC.
+	for i in scene.lots.size():
+		var row:int=i/10
+		var col:int=i%10
+		var expected:=Vector3((float(col)-4.5)*13.5+(-14.75 if col<5 else 14.75),0,(float(row)-4.5)*14.0)
+		assert(scene.lots[i].id==i+1 and scene.lots[i].position==expected)
+	for i in scene.relocation_plots.size():
+		var p:Vector3=scene.relocation_plots[i]
+		assert(p.y==0 and absf(p.x)+6.2<=128.0 and absf(p.z)+5.5<=121.0)
+		for lot in scene.lots:
+			var at:Vector3=lot.position
+			assert(absf(at.x-p.x)>=12.4 or absf(at.z-p.z)>=11.0)
+		for home in scene.npc_homes:
+			var at:Vector3=home.position
+			assert(absf(at.x-p.x)>10.5 or absf(at.z-p.z)>10.0)
+		for j in range(i+1,scene.relocation_plots.size()):
+			var at:Vector3=scene.relocation_plots[j]
+			assert(absf(at.x-p.x)>=12.4 or absf(at.z-p.z)>=11.0)
+	# Reserve homes never exist in the authoritative lots array.
+	assert(scene.lots.size()==scene.LOT_COUNT and scene.RELOCATION_COUNT==80)
+	print("PASS 200 sites: 100 unchanged authoritative plots, 20 NPC homes, 80 separate empty read-only reserves, no parcel overlaps, 640 shared stone markers")
+
 	for lot in scene.lots:
 		assert(lot.tier==0)
 	for i in scene.npc_homes.size():
@@ -51,7 +82,7 @@ func _run() -> void:
 	assert(not waters.has_node("RoyalRiverStoneBanks"))
 	assert(waters.get_child_count()==5) # no outside banks or bridge geometry
 	print("PASS animated royal courtyard: twin rills and fountain retained; exterior canal, banks and bridges absent")
-	print("PASS central 3D royal compound and full market; all 100 plots and 20 NPC houses retain clearance")
+	print("PASS central 3D royal compound and full market; all 100 plots and 20 NPC houses retain clearance, 80 non-overlapping future sites")
 	assert(scene.HOME_LEVELS.size()==5)
 	assert(scene.HOME_LEVELS[0].resource_path != scene.HOME_LEVELS[1].resource_path)
 	assert(scene.HOME_LEVELS[1].resource_path != scene.HOME_LEVELS[2].resource_path)
@@ -117,6 +148,6 @@ func _run() -> void:
 	var grass:MultiMeshInstance3D=scene.root_geometry.get_node("SharedLowCostValleyGroundcover")
 	assert(grass.multimesh.instance_count>100 and grass.multimesh.instance_count<=480)
 	print("PASS fixed camera angle, pinch and pan, bounded zoom and shared 3D groundcover")
-	print("PASS 100 empty player plots, 20 scattered separate system homes, five independent home levels, real vegetation, bounded camera")
+	print("PASS 100 empty player plots, 20 scattered separate system homes, 80 reserve plots, five independent home levels, real vegetation, bounded camera")
 	quit()
 
