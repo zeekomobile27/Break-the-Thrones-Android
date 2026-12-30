@@ -352,7 +352,7 @@ def valley():
     # are darker while the broad village floor remains bright. The ambient
     # and directional visibility fields are independent of the camera.
     dirs=[(math.cos(math.tau*k/8.),math.sin(math.tau*k/8.)) for k in range(8)]
-    sun=(math.sin(math.radians(20.)),math.cos(math.radians(20.)))
+    sun=(math.sin(math.radians(30.)),math.cos(math.radians(30.)))
     sun_slope=math.tan(math.radians(38.))
     def light_visibility(x,z,y):
         if y<2.0:return 1.,1.

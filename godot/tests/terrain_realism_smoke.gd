@@ -49,7 +49,9 @@ func _run() -> void:
 		assert(node.material_override.get_shader_parameter("fractured_rock_normal_tex")!=null)
 		if String(node.name).contains("TerrainMountainRelief"):
 			mountain_shadow=true
-			assert(node.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+			# Stable measured visibility replaces the near-cascade mountain
+			# casting that darkened whole village parcels as the camera moved.
+			assert(node.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 		else:
 			valley_shadow=true
 			assert(node.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
@@ -92,6 +94,9 @@ func _run() -> void:
 	assert(is_equal_approx(heights.y,222.7))
 	assert(extent_x>840.0 and extent_z>840.0 and scene.camera.far>=1550.)
 	assert(mountain_shadow and valley_shadow)
+	# Building shadows must still be real, and must use the shared sun.
+	assert(scene.find_children("*","DirectionalLight3D",true,false)[0].shadow_enabled)
+	assert(scene.royal_palace.find_children("*","MeshInstance3D",true,false).any(func(n:Node)->bool:return n.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON))
 	assert(minimum_ao<.65 and minimum_direct<.76)
 	assert(control_hits.all(func(hit:bool)->bool:return hit))
 	assert(steepest>.10 and steepest<.60)

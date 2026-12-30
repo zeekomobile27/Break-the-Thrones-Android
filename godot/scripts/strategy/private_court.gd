@@ -629,6 +629,49 @@ func _make_outer_countryside()->void:
 	village._module(village.REFERENCE_STALL,roadside,Vector3(-5.9,0,19.6),Vector3.ONE*.74,PI*.5)
 	village._module(village.DATES,roadside,Vector3(-5.60,0,19.6),Vector3.ONE*.72,PI*.5)
 
+	_make_distant_orchards(roadside)
+
+func _make_distant_orchards(parent:Node3D)->void:
+	# The fixed view previously looked onto a broad, barren apron behind
+	# the raised castle. Real low-detail palms form irregular cultivated
+	# groves on the level valley floor, well outside the playable courtyards.
+	# Each imported mesh/material is shared and instanced; no new images,
+	# no simulated workers/economy, no new parcels and no asset duplication.
+	var grove:=Node3D.new()
+	grove.name="DistantCultivatedGroves"
+	parent.add_child(grove)
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=32970
+	var placements:Array[Transform3D]=[]
+	for center in [Vector2(-40,-40),Vector2(-12,-56),Vector2(25,-42),Vector2(52,-28),Vector2(57,9)]:
+		for i in 6:
+			var x:float=center.x+float(i%3-1)*5.2+rng.randf_range(-.80,.80)
+			var z:float=center.y+float(i/3)*5.8+rng.randf_range(-.75,.75)
+			var scale_value:=rng.randf_range(.70,1.05)
+			placements.append(Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3.ONE*scale_value),Vector3(x,-.035,z)))
+	var probe:Node3D=village.PALM_LOD.instantiate()
+	grove.add_child(probe)
+	for source in probe.find_children("*","MeshInstance3D",true,false):
+		if source.mesh==null:continue
+		var relative:Transform3D=grove.global_transform.affine_inverse()*source.global_transform
+		var mm:=MultiMesh.new()
+		mm.transform_format=MultiMesh.TRANSFORM_3D
+		mm.mesh=source.mesh
+		mm.instance_count=placements.size()
+		var authored:Array[Transform3D]=[]
+		for i in placements.size():
+			var placement:Transform3D=placements[i]*relative
+			authored.append(placement)
+			mm.set_instance_transform(i,placement)
+		var batch:=MultiMeshInstance3D.new()
+		batch.name="SharedOrchardCanopy_%d"%grove.get_child_count()
+		batch.multimesh=mm
+		batch.set_meta("authored_placements",authored)
+		batch.lod_bias=.5
+		batch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		grove.add_child(batch)
+	probe.free()
+
 func _make_fountain()->void:
 	var basin:=WATER.new()
 	add_child(basin)

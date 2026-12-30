@@ -154,7 +154,7 @@ func _setup_environment() -> void:
 	env.tonemap_exposure = 0.89
 	env.fog_enabled = true
 	env.fog_density = 0.00085
-	env.fog_light_color = Color(0.74,0.74,0.70)
+	env.fog_light_color = Color(0.70,0.75,0.80)
 	env.fog_sky_affect = 0.0
 	var node := WorldEnvironment.new()
 	node.environment = env
@@ -233,11 +233,13 @@ func _garden_patch(parent: Node3D, at: Vector3, radius: Vector2, seed: int) -> v
 	patch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _disable_terrain_shadow_cast(n: Node) -> void:
-	# The terrain generator exports measured mountain relief as a separate
-	# mesh node. Hills need true self-shadowing; the level village floor
-	# receives building shadows but never casts onto itself.
+	# Measured mountain horizon shadows are baked into per-vertex visibility.
+	# A mountain hundreds of metres away entering/leaving a 180m cascaded
+	# shadow map produced a huge moving straight black edge across plots.
+	# Keep real dynamic building/plant/character shadows, and the stable
+	# terrain-derived ravine shading; never put the DEM in the near cascade.
 	if n is MeshInstance3D:
-		n.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if String(n.name).contains("TerrainMountainRelief") else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		n.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for child in n.get_children():
 		_disable_terrain_shadow_cast(child)
 
@@ -294,7 +296,7 @@ vec3 cliff_color(vec3 p,vec3 n) {
 	vec3 graded=mix(raw,vec3(lum),.27);
 	// Compatibility lighting pushed the previous stone to near-white;
 	// this darkens the linear response while preserving scanned detail.
-	return graded*(0.53+mineral*0.15)*vec3(.96,1.0,1.03);
+	return graded*(0.48+mineral*.20)*vec3(.90,.96,1.04);
 }
 vec3 cliff_normal(vec3 p,vec3 n) {
 	vec3 w=pow(abs(n),vec3(3.0));
@@ -323,10 +325,15 @@ void fragment() {
 	vec3 n=normalize(world_n);
 	float field=noise2(p*0.036+vec2(4.1,9.3))*0.70+noise2(p*0.112-vec2(5.0,3.0))*0.30;
 	float edge=max(abs(p.x)/95.0,abs(p.y)/93.0);
-	float boundary=smoothstep(0.76,1.07,edge+(field-0.5)*0.21);
-	float meadow=smoothstep(0.47,0.68,field)*0.88;
-	float mottling=noise2(p*0.42+vec2(8.0));
-	float greenery=clamp(max(boundary,meadow)*(0.78+0.22*mottling),0.0,1.0);
+	// The survey stays level, but no artificial rectangular green belt.
+	// Several scales of irregular drainage and dry patches break up the
+	// repeated photo tiles and soften the transition to the dry footslopes.
+	float broad=noise2(p*.015+vec2(9.2,2.7));
+	float boundary=smoothstep(0.64,1.20,edge+(broad-.5)*.44);
+	float meadow=smoothstep(.31,.76,field)*.78;
+	float mottling=noise2(p*.42+vec2(8.0));
+	float dry=noise2(p*.087+vec2(6.8,-1.2));
+	float greenery=clamp((meadow+.27*boundary)*(0.60+.23*mottling+.17*dry),0.0,.84);
 	// The natural dirt lane widens toward the market without square edges.
 	greenery*=mix(0.05,1.0,smoothstep(4.0,9.6,abs(p.x)+(field-.5)*2.0));
 	float steep=clamp(1.0-n.y,0.0,1.0);
@@ -344,12 +351,14 @@ void fragment() {
 		// macro texture. Near details: real dust, stones, leaf litter, grass.
 		vec3 e1=texture(earth_tex,p/1.65).rgb;
 		vec3 e2=texture(earth_tex,rotated(p)/4.7+vec2(0.31,0.64)).rgb;
-		vec3 earth=mix(e1,e2,0.25+0.20*field)*(0.66+0.12*field);
+		vec3 earth=mix(e1,e2,0.21+0.32*field)*(0.76+0.15*field)*vec3(1.0,.96,.89);
 		vec3 g1=texture(grass_tex,p/1.78).rgb;
 		vec3 g2=texture(grass_tex,rotated(p)/4.3+vec2(0.61,0.22)).rgb;
 		// Leaf scan naturally contains dry soil. A gentle green grade brings
 		// living vegetation back without painting a flat artificial color.
-		vec3 grass=mix(g1,g2,0.27+0.21*mottling)*vec3(.58,.80,.48);
+		vec3 grass=mix(g1,g2,0.20+0.35*mottling)*vec3(.65,.72,.52);
+		// Dry, mature foliage in an arid valley rather than a neon lawn.
+		grass=mix(grass,earth,.14+.20*dry);
 		result=mix(earth,grass,greenery);
 		vec2 soil=texture(earth_normal_tex,p/1.65).xy*2.0-1.0;
 		vec2 leaves=texture(grass_normal_tex,p/1.78).xy*2.0-1.0;
@@ -365,7 +374,7 @@ void fragment() {
 	// distances beyond the mobile directional shadow range. Flat land
 	// and grass are unchanged (rock weight zero on the survey).
 	float visibility=clamp(terrain_visibility.x*terrain_visibility.y,.33,1.0);
-	ALBEDO=result*mix(1.0,visibility,rock*.82);
+	ALBEDO=result*mix(1.0,visibility,rock*.92);
 	NORMAL=normalize(mat3(VIEW_MATRIX)*shade_normal);
 	ROUGHNESS=mix(0.96,0.90,rock);
 	SPECULAR=0.15;

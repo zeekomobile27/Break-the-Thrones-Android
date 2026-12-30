@@ -189,6 +189,17 @@ func _run()->void:
 	assert(fixed.estate.lead_rope.visible and fixed.estate.horse_root.find_children("*","MeshInstance3D",true,false).size()>0)
 	var countryside:Node3D=fixed.estate.get_node("HistoricalEstateCountryside")
 	assert(countryside.find_children("RoadsideStoneHouse_*","Node3D",true,false).size()>=8)
+	var groves:=countryside.get_node("DistantCultivatedGroves")
+	var batches:=groves.find_children("*","MultiMeshInstance3D",true,false)
+	assert(not batches.is_empty())
+	for b in batches:
+		assert(b.multimesh.instance_count==30 and b.multimesh.mesh!=null)
+		for i in b.multimesh.instance_count:
+			var t:Transform3D=b.get_meta("authored_placements")[i]
+			assert(Vector2(t.origin.x,t.origin.z).length()>27.0)
+			if DisplayServer.get_name()!="headless":
+				assert(b.multimesh.get_instance_transform(i).is_equal_approx(t))
+
 	print("PASS private river/bank/bridge removed; fountain and actual stone roadside settlement preserved")
 	assert(fixed.estate.visible and fixed.estate_camera.current and fixed.estate_camera.projection==Camera3D.PROJECTION_PERSPECTIVE)
 	assert(fixed.estate.find_children("*","MeshInstance3D",true,false).size()>50)
