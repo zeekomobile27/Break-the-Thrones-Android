@@ -104,7 +104,7 @@ jobs:
           done
           python3 tools/verify_mounted_companion_review.py "$C/companion/mounted_companion_idle_review.glb" "$C/companion/mounted-idle-review.json"
           python3 tools/verify_mounted_walk_review.py "$C/walk/mounted_companion_walk_review.glb" "$C/walk/mounted-walk-review.json"
-          python3 art/motion_study/merge_idle_walk.py "$C/companion/mounted_companion_idle_review.glb" "$C/walk/mounted_companion_walk_review.glb" "$C/merged/idle_walk.glb" | tee "$report/merge.log"
+          "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/merge_idle_walk.py -- "$C/companion/mounted_companion_idle_review.glb" "$C/walk/mounted_companion_walk_review.glb" "$C/merged/idle_walk.glb" | tee "$report/merge.log"
           for side in left right; do
             direction=1; title=MountedPivotLeft_Review
             if test "$side" = right; then direction=-1; title=MountedPivotRight_Review; fi
@@ -121,7 +121,7 @@ jobs:
             "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/build_transition.py -- "$C/merged/idle_walk.glb" "$C/stop-$code" stop "$phase" > "$report/stop-$code.log"
             "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/reverse_stop_export.py -- "$C/stop-$code/transition-review.blend" "$C/stop-$code/transition-export.glb" "MountedStopReverse_Review_P$code" > "$report/stop-$code-export.log"
           done
-          python3 art/motion_study/append_clips.py "$C/merged/idle_walk.glb" "$C/pivot-left/pivot-export.glb" "$C/pivot-right/pivot-export.glb" "$C/transition-start/transition-export.glb" "$C/transition-stop/transition-export.glb" "$C/stop-2137/transition-export.glb" "$C/stop-4024/transition-export.glb" "$C/stop-6000/transition-export.glb" "$C/merged/nine_clips_review.glb" | tee "$report/append.log"
+          "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/append_clips.py -- "$C/merged/idle_walk.glb" "$C/pivot-left/pivot-export.glb" "$C/pivot-right/pivot-export.glb" "$C/transition-start/transition-export.glb" "$C/transition-stop/transition-export.glb" "$C/stop-2137/transition-export.glb" "$C/stop-4024/transition-export.glb" "$C/stop-6000/transition-export.glb" "$C/merged/nine_clips_review.glb" | tee "$report/append.log"
           "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/verify_transition_import.py -- "$C/merged/nine_clips_review.glb" "$C/transition-start/transition-report.json" "$C/transition-stop/transition-report.json" "$C/stop-2137/transition-report.json" "$C/stop-4024/transition-report.json" "$C/stop-6000/transition-report.json" "$report/transition-import.json" > "$report/transition-import.log"
           "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/sample_clip_soles.py -- "$C/merged/nine_clips_review.glb" "$report/clip-soles.json" > "$report/clip-soles.log"
           cp "$C/merged/nine_clips_review.glb" "$report/actual-review-model.glb"

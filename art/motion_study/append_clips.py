@@ -3,7 +3,8 @@ Geometry/texture resources remain single and unchanged; all channels checked."""
 import struct,json,copy,sys
 from pathlib import Path
 import numpy as np
-base=Path(sys.argv[1]);sources=list(map(Path,sys.argv[2:-1]));out=Path(sys.argv[-1]);assert sources
+args=sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else sys.argv[1:]
+base=Path(args[0]);sources=list(map(Path,args[1:-1]));out=Path(args[-1]);assert sources
 def read(p):
  buf=p.read_bytes();n,t=struct.unpack_from('<I4s',buf,12);assert t==b'JSON'
  j=json.loads(buf[20:20+n]);m,t=struct.unpack_from('<I4s',buf,20+n);assert t==b'BIN\0'

@@ -3,7 +3,8 @@ Do not replace the production asset. Algebraic check before copying tracks."""
 import json,struct,copy,sys
 from pathlib import Path
 import numpy as np
-idle,walk,out=map(Path,sys.argv[1:])
+args=sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else sys.argv[1:]
+idle,walk,out=map(Path,args)
 def read(p):
  b=p.read_bytes();magic,version,length=struct.unpack_from('<4sII',b)
  assert magic==b'glTF' and version==2 and length==len(b)
