@@ -14,6 +14,9 @@ const WORK_LEVEL:=.85
 const OLIVE_X:=-10.65
 const OLIVE_Z:=7.40
 var court_residents:Array[Dictionary]=[]
+# Optional weekly intro borrows exactly one ambient actor; its ordinary route
+# record stays untouched until the stage restores the original pose.
+var story_staged_resident:Node3D
 var seated_residents:Array[Dictionary]=[]
 ## Only authenticated production assignments create these residents.
 ## No local worker, inventory or production economy is simulated.
@@ -240,6 +243,7 @@ func _process(delta:float)->void:
 			seat.pose_tick=0.0
 			_seated_pose(seat)
 	for r in court_residents:
+		if is_instance_valid(story_staged_resident) and r.node==story_staged_resident:continue
 		r.clock+=delta
 		var person:Node3D=r.node
 		if r.role!="walk":
