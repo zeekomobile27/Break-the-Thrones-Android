@@ -1,0 +1,153 @@
+name: LOTV occupied architecture graphical review (unsigned)
+on:
+  push:
+    branches: [lotv-distant-architecture-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lotv-distant-architecture-graphical-review
+  cancel-in-progress: true
+jobs:
+  occupied-review:
+    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && github.ref == 'refs/heads/lotv-distant-architecture-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GODOT_VERSION: 4.8-stable
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify approved visual lock
+        run: python3 tools/verify_visual_approval.py
+      - name: Install only the pinned official Godot Linux editor
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+          editor="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fL --retry 4 -o SHA512-SUMS.txt "$url/SHA512-SUMS.txt"
+          curl -fL --retry 4 -o "$editor" "$url/$editor"
+          grep -F " $editor" SHA512-SUMS.txt > "$editor.sha512"
+          sha512sum -c "$editor.sha512"
+          unzip -q "$editor"
+          install -m755 "Godot_v${GODOT_VERSION}_linux.x86_64" "$RUNNER_TEMP/godot-ci"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot-ci" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/godot-ci" --version
+          rm -f "$editor"
+      - name: Generate revised historical scene and rigged character
+        run: |
+          set -euo pipefail
+          python3 tools/generate-godot-assets.py
+          cd "$RUNNER_TEMP"
+          blender_file="blender-4.3.2-linux-x64.tar.xz"
+          # Fixed Blender release + pinned SHA256. Official primary/redirect
+          # and project-listed mirrors: https://projects.blender.org/infrastructure/mirror/wiki
+          # A 403 from one download host must not prevent the build.
+          printf "%s  %s\n" "4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6" "$blender_file" > blender-check.sha256
+          blender_ok=0
+          for blender_url in \
+            "https://mirror.blender.org/release/Blender4.3" \
+            "https://ftp.halifax.rwth-aachen.de/blender/release/Blender4.3" \
+            "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.3" \
+            "https://mirror.clarkson.edu/blender/release/Blender4.3" \
+            "https://download.blender.org/release/Blender4.3"; do
+            rm -f "$blender_file"
+            echo "Trying official Blender mirror: $blender_url"
+            if curl --fail --location --retry 1 --retry-connrefused --connect-timeout 15 --max-time 240 -o "$blender_file" "$blender_url/$blender_file" && sha256sum -c blender-check.sha256; then
+              blender_ok=1
+              break
+            fi
+          done
+          test "$blender_ok" = 1
+          sha256sum -c blender-check.sha256
+          tar -xf "$blender_file"
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/generate-godot-avatar.py
+          python3 tools/prepare_strategy_resident.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/prepare_estate_horse.py
+          test -s godot/art/character/estate_horse.glb
+          python3 tools/fetch_strategy_vegetation.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/build_strategy_vegetation.py
+          test -s godot/art/world/referencecastle5.glb
+          test -s godot/art/world/referenceestatecourt.glb
+          test -s godot/art/world/referenceestatekeep1.glb
+          test -s godot/art/world/referenceestatekeep2.glb
+          test -s godot/art/world/referenceestatekeep5.glb
+          test -s godot/art/world/referenceprivatekeep1.glb
+          test -s godot/art/world/referenceprivatekeep2.glb
+          test -s godot/art/world/referenceprivatekeep5.glb
+          test -s godot/art/world/reference_tree.glb
+          test -s godot/art/world/reference_tree_far.glb
+          test -s godot/art/world/reference_tree_overview.glb
+          test -s godot/art/character/reference_resident.glb
+      - name: Import real production resources (no Android, secrets or backend)
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path godot --editor --import
+          python3 tools/prepare_strategy_texture_mips.py
+          "$GODOT_BIN" --headless --path godot --editor --import
+          python3 tools/strategy_asset_audit.py
+          # Runtime config is not generated or read by the offline fixture.
+          test ! -e godot/config/runtime.json
+      - name: Render exact 100-occupied synthetic fixture at 540x960
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends xvfb xauth
+          fi
+          export LOTV_STRESS_OUTPUT_DIR="$GITHUB_WORKSPACE/delivery/occupied-stress-review"
+          mkdir -p "$LOTV_STRESS_OUTPUT_DIR"
+          timeout 1650s xvfb-run -a -s '-screen 0 720x1280x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/occupied_village_stress.gd 2>&1 | tee "$LOTV_STRESS_OUTPUT_DIR/render.log"
+          if grep -Ei 'SHADER ERROR|SCRIPT ERROR|failed to compile shader|Parse Error|STRESS FIXTURE: blocked' "$LOTV_STRESS_OUTPUT_DIR/render.log"; then exit 1; fi
+          grep -F 'PASS LOCAL SYNTHETIC ONLY: 100 occupied plots' "$LOTV_STRESS_OUTPUT_DIR/render.log"
+          for name in full-entire-village full-entire-village-instanced full-owner-close full-owner-close-native-fallback; do
+            test -s "$LOTV_STRESS_OUTPUT_DIR/$name.png"
+          done
+      - name: Publish exact paired viewport counters and verify image dimensions
+        run: |
+          set -euo pipefail
+          export LOTV_STRESS_OUTPUT_DIR="$GITHUB_WORKSPACE/delivery/occupied-stress-review"
+          python3 - <<'PY'
+          import json, os, re, struct
+          from pathlib import Path
+          out=Path(os.environ["LOTV_STRESS_OUTPUT_DIR"])
+          log=(out/"render.log").read_text()
+          metrics=["visible_primitives","visible_draw_calls","shadow_primitives","shadow_draw_calls","median_wall_ms","max_wall_ms"]
+          labels=["full-entire-village","full-entire-village-instanced"]
+          rows={}
+          for label in labels:
+              line=next(x for x in log.splitlines() if x.startswith("STRESS_RENDER "+label+" "))
+              pairs=dict(re.findall(r"(\w+)=([-+0-9.eE]+)",line))
+              rows[label]={k:float(pairs[k]) if k.endswith("_ms") else int(pairs[k]) for k in metrics}
+              p=out/(label+".png")
+              with p.open("rb") as f: header=f.read(24)
+              assert header[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",header[16:24])==(540,960),label
+          control,instanced=map(rows.get,labels)
+          delta={k:instanced[k]-control[k] for k in metrics}
+          delta_pct={k:round(100*delta[k]/control[k],2) if control[k] else None for k in metrics}
+          result={"scope":"Local synthetic 100-occupied fixture, same actual fixed camera/scene, desktop GL compatibility software renderer; NOT handset FPS or live server.","resolution":[540,960],"control":control,"instanced":instanced,"delta":delta,"delta_percent":delta_pct,
+              "batch_diagnostics":[x for x in log.splitlines() if x.startswith("STRESS_DISTANT_BATCHES")]}
+          (out/"comparison.json").write_text(json.dumps(result,indent=2)+"\n")
+          lines=["## Exact 100-occupied graphical A/B",result["scope"],"","| Metric | Original | Instanced | Delta % |","|---|---:|---:|---:|"]
+          lines.extend(f"| {k} | {control[k]} | {instanced[k]} | {delta_pct[k]} |" for k in metrics)
+          lines.extend(["","Same-camera screenshots, full log, near fallback and stale-receipt checks are included in the artifact. No APK, no signing, no Firebase calls."])
+          text="\n".join(lines)+"\n"
+          (out/"comparison.md").write_text(text)
+          print(text)
+          print(json.dumps(result,indent=2))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:f.write(text)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: LOTV-100-occupied-graphical-review-${{ github.run_number }}
+          path: delivery/occupied-stress-review/
+          retention-days: 7
+          if-no-files-found: warn
