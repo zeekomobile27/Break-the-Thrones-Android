@@ -1,0 +1,182 @@
+name: LOTV indexed geometry graphical review (unsigned, no storage)
+on:
+  push:
+    branches: [lotv-index-render-ci-review]
+permissions:
+  contents: read
+concurrency:
+  group: lotv-index-geometry-graphical-review
+  cancel-in-progress: true
+jobs:
+  index-render-review:
+    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && github.ref == 'refs/heads/lotv-index-render-ci-review' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GODOT_VERSION: 4.8-stable
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify approved visual lock
+        run: python3 tools/verify_visual_approval.py
+      - name: Install only the pinned official Godot Linux editor
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+          editor="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fL --retry 4 -o SHA512-SUMS.txt "$url/SHA512-SUMS.txt"
+          curl -fL --retry 4 -o "$editor" "$url/$editor"
+          grep -F " $editor" SHA512-SUMS.txt > "$editor.sha512"
+          sha512sum -c "$editor.sha512"
+          unzip -q "$editor"
+          install -m755 "Godot_v${GODOT_VERSION}_linux.x86_64" "$RUNNER_TEMP/godot-ci"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot-ci" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/godot-ci" --version
+          rm -f "$editor"
+      - name: Generate revised historical scene and rigged character
+        run: |
+          set -euo pipefail
+          python3 tools/generate-godot-assets.py
+          cd "$RUNNER_TEMP"
+          blender_file="blender-4.3.2-linux-x64.tar.xz"
+          # Fixed Blender release + pinned SHA256. Official primary/redirect
+          # and project-listed mirrors: https://projects.blender.org/infrastructure/mirror/wiki
+          # A 403 from one download host must not prevent the build.
+          printf "%s  %s\n" "4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6" "$blender_file" > blender-check.sha256
+          blender_ok=0
+          for blender_url in \
+            "https://mirror.blender.org/release/Blender4.3" \
+            "https://ftp.halifax.rwth-aachen.de/blender/release/Blender4.3" \
+            "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.3" \
+            "https://mirror.clarkson.edu/blender/release/Blender4.3" \
+            "https://download.blender.org/release/Blender4.3"; do
+            rm -f "$blender_file"
+            echo "Trying official Blender mirror: $blender_url"
+            if curl --fail --location --retry 1 --retry-connrefused --connect-timeout 15 --max-time 240 -o "$blender_file" "$blender_url/$blender_file" && sha256sum -c blender-check.sha256; then
+              blender_ok=1
+              break
+            fi
+          done
+          test "$blender_ok" = 1
+          sha256sum -c blender-check.sha256
+          tar -xf "$blender_file"
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/generate-godot-avatar.py
+          python3 tools/prepare_strategy_resident.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/prepare_estate_horse.py
+          test -s godot/art/character/estate_horse.glb
+          python3 tools/fetch_strategy_vegetation.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/build_strategy_vegetation.py
+          test -s godot/art/world/referencecastle5.glb
+          test -s godot/art/world/referenceestatecourt.glb
+          test -s godot/art/world/referenceestatekeep1.glb
+          test -s godot/art/world/referenceestatekeep2.glb
+          test -s godot/art/world/referenceestatekeep5.glb
+          test -s godot/art/world/referenceprivatekeep1.glb
+          test -s godot/art/world/referenceprivatekeep2.glb
+          test -s godot/art/world/referenceprivatekeep5.glb
+          test -s godot/art/world/reference_tree.glb
+          test -s godot/art/world/reference_tree_far.glb
+          test -s godot/art/world/reference_tree_overview.glb
+          test -s godot/art/character/reference_resident.glb
+      - name: Import real production resources (no Android, secrets or backend)
+        run: |
+          set -euo pipefail
+          "$GODOT_BIN" --headless --path godot --editor --import
+          python3 tools/prepare_strategy_texture_mips.py
+          "$GODOT_BIN" --headless --path godot --editor --import
+          python3 tools/strategy_asset_audit.py
+          # Runtime config is not generated or read by the offline fixture.
+          test ! -e godot/config/runtime.json
+      - name: Render same scene original and indexed mesh buffers
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends xvfb xauth
+          fi
+          export LOTV_INDEX_RENDER_OUTPUT_DIR="$RUNNER_TEMP/index-render-review"
+          mkdir -p "$LOTV_INDEX_RENDER_OUTPUT_DIR"
+          # Syntax check before running the real scene; no app export.
+          "$GODOT_BIN" --headless --path godot --check-only --script res://tests/index_geometry_render_review.gd 2>&1 | tee "$RUNNER_TEMP/index-render-check.log"
+          if grep -Ei 'SCRIPT ERROR|Parse Error|SHADER ERROR|Assertion failed' "$RUNNER_TEMP/index-render-check.log"; then exit 1; fi
+          timeout 1650s xvfb-run -a -s '-screen 0 720x1280x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/index_geometry_render_review.gd 2>&1 | tee "$LOTV_INDEX_RENDER_OUTPUT_DIR/render.log"
+          if grep -Ei 'SCRIPT ERROR|Parse Error|SHADER ERROR|failed to compile shader|Assertion failed|STRESS FIXTURE: (attempted|blocked)' "$LOTV_INDEX_RENDER_OUTPUT_DIR/render.log"; then exit 1; fi
+          grep -F 'PASS INDEX_RENDER same genuine geometry/camera/material/transforms' "$LOTV_INDEX_RENDER_OUTPUT_DIR/render.log"
+          for name in private-default full-village-owner-close; do
+            test -s "$LOTV_INDEX_RENDER_OUTPUT_DIR/$name-original.png"
+            test -s "$LOTV_INDEX_RENDER_OUTPUT_DIR/$name-indexed.png"
+          done
+      - name: Full-resolution pixel A/B and counter report (no artifact storage)
+        run: |
+          set -euo pipefail
+          if ! python3 -c 'from PIL import Image' >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends python3-pil
+            PYTHON=/usr/bin/python3
+          else
+            PYTHON=python3
+          fi
+          export LOTV_INDEX_RENDER_OUTPUT_DIR="$RUNNER_TEMP/index-render-review"
+          "$PYTHON" - <<'PY'
+          import base64, hashlib, io, json, math, os, re, statistics
+          from pathlib import Path
+          from PIL import Image
+          out=Path(os.environ["LOTV_INDEX_RENDER_OUTPUT_DIR"])
+          log=(out/"render.log").read_text()
+          report={}
+          summary=["## Real indexed geometry render A/B", "Desktop GL software renderer, 540x960, frozen simulation, synthetic offline 100 plots. Not handset FPS. No builds, no artifact/cache storage."]
+          for label in ["private-default","full-village-owner-close"]:
+              pairs={"original":[], "indexed":[]}
+              for line in log.splitlines():
+                  m=re.match(r"INDEX_RENDER "+re.escape(label)+r" pair=(\d+) indexed=(true|false) (\{.*\})$",line)
+                  if m:
+                      key="indexed" if m[2]=="true" else "original"
+                      pairs[key].append({"pair":int(m[1]),**json.loads(m[3])})
+              assert all(sorted(x["pair"] for x in rows)==[0,1,2] for rows in pairs.values()),(label,pairs)
+              medians={key:statistics.median(x["mean_ms"] for x in rows) for key,rows in pairs.items()}
+              for rows in pairs.values():
+                  assert all(x["counters"]["visible_primitives"]>0 and x["counters"]["visible_draws"]>0 for x in rows)
+              originals=[out/(label+"-"+mode+".png") for mode in ["original","indexed"]]
+              images=[Image.open(p).convert("RGB") for p in originals]
+              assert all(im.size==(540,960) for im in images)
+              pixels=540*960
+              a,b=(im.tobytes() for im in images)
+              exact=within4=above16=0
+              abs_sum=sq_sum=0
+              for i in range(0,len(a),3):
+                  d=[abs(a[i+j]-b[i+j]) for j in range(3)]
+                  exact+=max(d)==0
+                  within4+=max(d)<=4
+                  above16+=max(d)>16
+                  abs_sum+=sum(d)
+                  sq_sum+=sum(x*x for x in d)
+              pixel={"exact_rgb_pct":100*exact/pixels,"within4_rgb_pct":100*within4/pixels,"above16_rgb_pct":100*above16/pixels,
+                  "mean_abs_channel_delta":abs_sum/(pixels*3),"rmse_channel_delta":math.sqrt(sq_sum/(pixels*3))}
+              hashes={mode:hashlib.sha256(p.read_bytes()).hexdigest() for mode,p in zip(["original","indexed"],originals)}
+              report[label]={"paired_samples":pairs,"median_wall_ms":medians,"delta_pct":100*(medians["indexed"]-medians["original"])/medians["original"],
+                  "pixel_comparison":pixel,"full_png_sha256":hashes}
+              summary.extend(["",f"### {label}", f"Desktop frame wall median: {medians['original']:.3f} → {medians['indexed']:.3f} ms; delta {report[label]['delta_pct']:.2f}%.",
+                  f"Original/indexed RGB exact {pixel['exact_rgb_pct']:.4f}%, within 4 {pixel['within4_rgb_pct']:.4f}%, mean delta {pixel['mean_abs_channel_delta']:.6f}/255."])
+              summary.append("The job log contains the full counter samples, PNG hashes and small actual frame previews.")
+              # Runner-local genuine PNGs are deleted after this step.
+              # Only compact two-up JPEG thumbnail bytes appear in job logs.
+              thumb=Image.new("RGB",(360,320))
+              for i,im in enumerate(images):
+                  thumb.paste(im.resize((180,320),Image.Resampling.LANCZOS),(180*i,0))
+              buf=io.BytesIO()
+              thumb.save(buf,format="JPEG",quality=75,optimize=True)
+              encoded=base64.b64encode(buf.getvalue()).decode("ascii")
+              chunks=[encoded[i:i+2048] for i in range(0,len(encoded),2048)]
+              for i,chunk in enumerate(chunks):
+                  print(f"INDEX_RENDER_PREVIEW {label} {i+1}/{len(chunks)} {chunk}")
+          print("INDEX_RENDER_COMPARISON "+json.dumps(report,separators=(",",":")))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:f.write("\n".join(summary)+"\n")
+          PY
+          rm -rf "$LOTV_INDEX_RENDER_OUTPUT_DIR"
