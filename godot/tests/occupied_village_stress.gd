@@ -1,0 +1,325 @@
+extends SceneTree
+## LOCAL SYNTHETIC STRESS FIXTURE ONLY. Actual production scene, 100 receipt-
+## shaped plots, no Firebase/Auth/Cloud calls and no real accounts. This file
+## is a test-only entry point; it is never referenced by the shipped app.
+class OfflineStressSession extends VillageSession:
+	var requests:Array[Dictionary]=[]
+	var attempted_network:=0
+	func _ready()->void:pass
+	func _process(_delta:float)->void:pass
+	func restore(_strategy_first:bool=false)->void:
+		attempted_network+=1
+		push_error("STRESS FIXTURE: attempted real session restoration")
+	func strategy_request(action:Dictionary)->void:
+		requests.append(action.duplicate(true))
+	func _post(_url:String,_body:String,_headers_value:PackedStringArray)->Dictionary:
+		attempted_network+=1
+		push_error("STRESS FIXTURE: blocked outbound HTTP")
+		return {"ok":false,"error":"STRESS_FIXTURE_NETWORK_BLOCKED"}
+
+const MIXED_TIERS:Array[int]=[1,2,5,10]
+var scene:Node3D
+var session:OfflineStressSession
+var graphical:=false
+var output:=""
+var triangle_cache:Dictionary={}
+
+func _initialize()->void:call_deferred("_run")
+
+func _receipt(full:bool)->Dictionary:
+	var plots:Array=[]
+	plots.resize(100)
+	for i in 100:
+		if not full and i!=44:continue
+		var tier:int=MIXED_TIERS[i%MIXED_TIERS.size()]
+		var developed:=i%3==0 and i!=44
+		plots[i]={"seat":i,"name":"SYNTHETIC_STRESS_%03d"%i,"homeTier":tier,"farmTier":1+i%3 if developed else 0,"expanded":developed}
+	var price={"gold":10,"wood":20,"stone":30,"marble":0}
+	var prices:Array=[]
+	for i in 10:prices.append(price.duplicate())
+	return {"schemaVersion":2,"capacity":100,"npcHomes":20,"villageId":"village-000001",
+		"villageName":{"ar":"LOCAL SYNTHETIC STRESS ONLY","en":"LOCAL SYNTHETIC STRESS ONLY"},
+		"revision":2 if full else 1,"memberCount":100 if full else 1,"ownSeat":44,"ownRevision":1,
+		"resources":{"gold":500,"wood":400,"stone":400,"marble":80,"wheat":0},
+		"catalog":{"home":prices,"farm":[price,price,price],"expand":price},
+		"plots":plots,"receipt":null}
+
+func _mesh_triangles(mesh:Mesh)->int:
+	# Authored indexed triangles, NOT actual visible/frustum or shadow work.
+	# Cache by shared mesh instance so we don't read 100 identical buffers.
+	var id:=mesh.get_instance_id()
+	if triangle_cache.has(id):return triangle_cache[id]
+	var count:=0
+	for surface in mesh.get_surface_count():
+		var arrays:Array=mesh.surface_get_arrays(surface)
+		if arrays.is_empty() or arrays[Mesh.ARRAY_VERTEX]==null:continue
+		var index:Variant=arrays[Mesh.ARRAY_INDEX]
+		count+=int((index.size() if index!=null and index.size()>0 else arrays[Mesh.ARRAY_VERTEX].size())/3.0)
+	triangle_cache[id]=count
+	return count
+
+func _audit_plot_geometry(label:String)->void:
+	var stats:Dictionary={"mesh_nodes":0,"multimesh_nodes":0,"instanced_copies":0,"authored_base_triangles":0,"surface_submissions_before_culling":0}
+	var meshes:Dictionary={}
+	var distinct_keep_resources:Dictionary={}
+	var stage_counts:Dictionary={}
+	for lot in scene.lots:
+		for node in lot.visual.find_children("*","GeometryInstance3D",true,false):
+			if not node.visible:continue
+			var mesh:Mesh=null
+			var copies:=1
+			if node is MeshInstance3D:
+				mesh=node.mesh
+				stats.mesh_nodes+=1
+			elif node is MultiMeshInstance3D and node.multimesh!=null:
+				mesh=node.multimesh.mesh
+				copies=node.multimesh.instance_count
+				stats.multimesh_nodes+=1
+				stats.instanced_copies+=copies
+			if mesh==null:continue
+			meshes[mesh.get_instance_id()]=true
+			stats.authored_base_triangles+=_mesh_triangles(mesh)*copies
+			stats.surface_submissions_before_culling+=mesh.get_surface_count()
+		var tier:int=int(lot.tier)
+		if tier<=0:continue
+		var appearance:Node3D=lot.residence.get_node("ReceiptCastleAppearance")
+		var stage:int=scene.CASTLE_APPEARANCE.stage_for(tier)
+		assert(appearance.get_meta("appearance_stage")==stage)
+		assert(appearance.get_meta("appearance_skin")==scene.CASTLE_APPEARANCE.FREE_SKIN)
+		stage_counts[stage]=int(stage_counts.get(stage,0))+1
+		var ids:Array[int]=[]
+		var components:=appearance.find_children("*","MeshInstance3D",true,false)
+		if appearance is MeshInstance3D:components.push_front(appearance)
+		for part in components:
+			assert(part.mesh!=null)
+			ids.append(part.mesh.get_instance_id())
+		assert(not ids.is_empty())
+		ids.sort()
+		# All 25 copies of each stage share the same real imported mesh
+		# resources rather than duplicating one model's vertex buffers.
+		if distinct_keep_resources.has(stage):assert(ids==distinct_keep_resources[stage])
+		else:distinct_keep_resources[stage]=ids
+	stats["unique_mesh_resources"]=meshes.size()
+	stats["geometry_tree_nodes"]=scene.root_geometry.find_children("*","Node",true,false).size()
+	# Engine-wide memory/resources (not scoped plot memory or APK size).
+	stats["engine_static_memory_bytes"]=int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	stats["engine_resource_count"]=int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT))
+	print("STRESS_AUTHORED ",label," ",JSON.stringify(stats)," stage_counts=",stage_counts)
+
+# Compare exactly the same fixture/counters as the prior baseline. Additional
+# assertions prove resource sharing is exact and each farm has its own buffer.
+func _verify_farm_cache(label:String)->void:
+	var seen_buffers:Dictionary={}
+	var tier_counts:Dictionary={}
+	var expanded:=0
+	for lot in scene.lots:
+		if not lot.expanded:continue
+		expanded+=1
+		var holder:Node3D=lot.visual.get_node("ReceiptFarmStrip")
+		assert(is_equal_approx(holder.rotation.y,PI/2))
+		var soil:MeshInstance3D=holder.get_node("FarmStripSoil")
+		var soil_mesh:=soil.mesh as PlaneMesh
+		assert(soil_mesh!=null and soil_mesh==scene.farm_soil_mesh and soil.position.is_equal_approx(Vector3(-5.42,.03,0)))
+		assert(soil_mesh.size.is_equal_approx(Vector2(1.38,6.3)))
+		var soil_material:=soil_mesh.material as StandardMaterial3D
+		assert(soil_material!=null and soil_material.albedo_color==Color(.49,.38,.23))
+		assert(soil_material.uv1_scale==Vector3(1,3.2,1))
+		for key in ["FarmStripBorderSouth","FarmStripBorderNorth"]:
+			var border:MeshInstance3D=holder.get_node(key)
+			var border_mesh:=border.mesh as BoxMesh
+			assert(border_mesh!=null and border_mesh==scene.farm_border_mesh and border_mesh.size.is_equal_approx(Vector3(1.38,.30,.20)))
+			assert(border.position.is_equal_approx(Vector3(-5.42,.16,-3.16 if key.ends_with("South") else 3.16)))
+			assert(border_mesh.material==scene.wall_material)
+		var tier:int=lot.farmTier
+		if tier==0:
+			assert(not holder.has_node("FarmStripCrops"))
+			continue
+		tier_counts[tier]=int(tier_counts.get(tier,0))+1
+		var crops:MultiMeshInstance3D=holder.get_node("FarmStripCrops")
+		var mm:MultiMesh=crops.multimesh
+		assert(mm.mesh==scene.farm_leaf_meshes[tier] and mm.instance_count==22+tier*10)
+		assert(not seen_buffers.has(mm.get_instance_id()))
+		seen_buffers[mm.get_instance_id()]=true
+		var mat:StandardMaterial3D=mm.mesh.surface_get_material(0)
+		assert(mat==scene.farm_crop_materials[1 if tier==1 else 2])
+		assert(mat.albedo_color==(Color(.23,.39,.12) if tier==1 else Color(.30,.46,.16)))
+		assert(mat.cull_mode==BaseMaterial3D.CULL_DISABLED)
+		var arrays:Array=mm.mesh.surface_get_arrays(0)
+		var vertices:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
+		var uvs:PackedVector2Array=arrays[Mesh.ARRAY_TEX_UV]
+		assert(vertices.size()==42 and uvs.size()==42)
+		var cursor:=0
+		for branch in range(7):
+			var a:=TAU*float(branch)/7.0
+			var direction:=Vector3(cos(a),0,sin(a))
+			var across:=Vector3(-sin(a),0,cos(a))*.025
+			var height:=.24+tier*.10+float(branch%3)*.025
+			var tip:=direction*.16+Vector3(0,height,0)
+			var middle:=direction*.06+Vector3(0,height*.62,0)
+			var vein:=Vector3(0,.025,0)
+			for pos in [vein,middle-across,middle+across,middle-across,tip,middle+across]:
+				assert(vertices[cursor].is_equal_approx(pos))
+				assert(uvs[cursor].is_equal_approx(Vector2(pos.x*2.0,pos.y*2.0)))
+				cursor+=1
+		if graphical:
+			for i in mm.instance_count:
+				var row:=i/3
+				var p:=Vector3(-5.42-.45+float(i%3)*.45,.20+tier*.05,-2.9+float(row)*5.8/float((mm.instance_count+2)/3))
+				assert(mm.get_instance_transform(i).is_equal_approx(Transform3D(Basis(Vector3.UP,float(i)*.77),p)))
+	assert(expanded>0 and seen_buffers.size()>0)
+	print("STRESS_FARM_CACHE ",label," expanded=",expanded," tiers=",tier_counts," independent_buffers=",seen_buffers.size(),
+		" shared_leaf_meshes=",scene.farm_leaf_meshes.size()," shared_crop_materials=",scene.farm_crop_materials.size(),
+		" exact soil/borders/leaf vertices/UV/material verified")
+
+func _pose(label:String,focus:Vector3,zoom:float)->void:
+	scene._stop_camera_motion()
+	scene.desired_focus=focus
+	scene.desired_distance=zoom
+	scene._sync_camera(1.0)
+	assert(scene.camera.current and not scene.private_view)
+	assert(is_equal_approx(scene.camera_yaw,scene.VILLAGE_YAW))
+	assert(is_equal_approx(scene.camera_pitch,scene.VILLAGE_PITCH))
+	await process_frame
+	if not graphical:return
+	# Real completed-frame viewport counters (desktop renderer, NOT phone).
+	for i in 2:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	var vp:=RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE
+	var shadow:=RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW
+	var primitives:=RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME
+	var calls:=RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME
+	var rid:=root.get_viewport_rid()
+	var elapsed:Array[float]=[]
+	for i in 5:
+		var start:=Time.get_ticks_usec()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		elapsed.append(float(Time.get_ticks_usec()-start)/1000.0)
+	elapsed.sort()
+	print("STRESS_RENDER ",label," visible_primitives=",RenderingServer.viewport_get_render_info(rid,vp,primitives),
+		" visible_draw_calls=",RenderingServer.viewport_get_render_info(rid,vp,calls),
+		" shadow_primitives=",RenderingServer.viewport_get_render_info(rid,shadow,primitives),
+		" shadow_draw_calls=",RenderingServer.viewport_get_render_info(rid,shadow,calls),
+		" median_wall_ms=",elapsed[2]," max_wall_ms=",elapsed[-1],
+		" resolution=",root.size," renderer=",RenderingServer.call("get_current_rendering_method") if RenderingServer.has_method("get_current_rendering_method") else "unknown")
+	if not output.is_empty():
+		var frame:=root.get_texture().get_image()
+		assert(not frame.is_empty() and frame.save_png(output.path_join(label+".png"))==OK)
+
+func _pan_fixture()->void:
+	scene._stop_camera_motion()
+	var before:Vector3=scene.desired_focus
+	var center:=root.get_visible_rect().get_center()
+	var finger:=InputEventScreenTouch.new()
+	finger.index=0
+	finger.position=center
+	finger.pressed=true
+	root.push_input(finger,true)
+	assert(scene.fingers.size()==1)
+	var elapsed:Array[float]=[]
+	var point:=center
+	for relative in [Vector2(35,-12),Vector2(30,-10),Vector2(23,-9),Vector2(19,-8),Vector2(18,-7),Vector2(18,-7)]:
+		var drag:=InputEventScreenDrag.new()
+		drag.index=0
+		drag.position=point+relative
+		drag.relative=relative
+		point=drag.position
+		var start:=Time.get_ticks_usec()
+		root.push_input(drag,true)
+		await process_frame
+		if graphical:
+			await RenderingServer.frame_post_draw
+			elapsed.append(float(Time.get_ticks_usec()-start)/1000.0)
+	finger.position=point
+	finger.pressed=false
+	root.push_input(finger,true)
+	assert(scene.fingers.is_empty() and scene.desired_focus.distance_to(before)>.1)
+	assert(is_equal_approx(scene.camera_yaw,scene.VILLAGE_YAW) and is_equal_approx(scene.camera_pitch,scene.VILLAGE_PITCH))
+	if graphical:
+		elapsed.sort()
+		print("STRESS_PAN six real input drag steps, desktop median_wall_ms=",elapsed[3]," max_wall_ms=",elapsed[-1])
+
+func _run()->void:
+	graphical=DisplayServer.get_name()!="headless"
+	output=OS.get_environment("LOTV_STRESS_OUTPUT_DIR")
+	if graphical and not output.is_empty():DirAccess.make_dir_recursive_absolute(output)
+	root.size=Vector2i(540,960) if graphical else Vector2i(720,1600)
+	await process_frame
+	# Baseline and full receipts go through actual production entry and the
+	# same shared camera, not a simplified synthetic scene or fake visuals.
+	scene=load("res://scenes/strategy/live_village.tscn").instantiate()
+	session=OfflineStressSession.new()
+	scene.add_child(session)
+	session.verified=true
+	scene.session=session
+	scene.boot_snapshot=_receipt(false)
+	var boot_us:=Time.get_ticks_usec()
+	root.add_child(scene)
+	print("STRESS_CPU single_member_boot_scene_wall_ms=",float(Time.get_ticks_usec()-boot_us)/1000.0)
+	await process_frame
+	assert(scene.world_ready and scene.private_view and scene.own_seat==44)
+	assert(session.attempted_network==0 and session.requests.is_empty())
+	scene._show_village()
+	_audit_plot_geometry("single_member")
+	var owner_at:Vector3=scene.lots[44].position
+	await _pose("single-owner-close",owner_at,24.0)
+	await _pose("single-entire-village",Vector3.ZERO,scene.ZOOM_MAX)
+
+	var full:=_receipt(true)
+	assert(scene._valid_snapshot(full))
+	var receipt_us:=Time.get_ticks_usec()
+	scene._strategy_ready(full)
+	print("STRESS_CPU set_100_occupied_receipt_wall_ms=",float(Time.get_ticks_usec()-receipt_us)/1000.0)
+	assert(scene.world_ready and scene.snapshot.memberCount==100 and not scene.private_view)
+	assert(scene.lots.size()==100 and scene.npc_homes.size()==20 and scene.relocation_plots.size()==80)
+	assert(scene.outdoor_royal_hud.member_count==100)
+	var counts:Dictionary={}
+	var original_ids:Array[int]=[]
+	for i in scene.lots.size():
+		var lot:Dictionary=scene.lots[i]
+		assert(lot.tier==MIXED_TIERS[i%4] and lot.owned==(i==44))
+		assert(lot.name=="SYNTHETIC_STRESS_%03d"%i)
+		assert(is_instance_valid(lot.residence) and not lot.visual.has_node("VacantPlotMarkers"))
+		assert(lot.residence.has_node("ReceiptCastleAppearance"))
+		counts[lot.tier]=int(counts.get(lot.tier,0))+1
+		original_ids.append(lot.visual.get_instance_id())
+	for tier in MIXED_TIERS:assert(counts[tier]==25)
+	_audit_plot_geometry("hundred_occupied")
+	_verify_farm_cache("original_fixture")
+	await _pose("full-owner-close",owner_at,24.0)
+	await _pose("full-entire-village",Vector3.ZERO,scene.ZOOM_MAX)
+	await _pose("full-southwest-street",scene.lots[0].position,42.0)
+	await _pan_fixture()
+	await _pose("full-northeast-street",scene.lots[99].position,42.0)
+	await _pan_fixture()
+
+	# Exact receipt changes only: same-stage level stays same visual,
+	# changed-stage level rebuilds only that plot, other 98 unaffected.
+	full.plots[1].homeTier=3
+	full.plots[5].homeTier=5
+	full.revision+=1
+	var update_us:=Time.get_ticks_usec()
+	scene._strategy_ready(full.duplicate(true))
+	print("STRESS_CPU two_level_updates_wall_ms=",float(Time.get_ticks_usec()-update_us)/1000.0)
+	for i in scene.lots.size():
+		var id:int=scene.lots[i].visual.get_instance_id()
+		assert(id!=original_ids[i] if i==5 else id==original_ids[i])
+	assert(scene.lots[1].tier==3 and scene.lots[5].tier==5)
+	# Separate fixture update exercises the other two exact farm tiers
+	# AFTER the unchanged original A/B counters. Only four plots rebuild.
+	var farm_visual_ids:Array[int]=[]
+	for lot in scene.lots:farm_visual_ids.append(lot.visual.get_instance_id())
+	for i in [0,3]:full.plots[i].farmTier=2
+	for i in [6,9]:full.plots[i].farmTier=3
+	full.revision+=1
+	scene._strategy_ready(full.duplicate(true))
+	for i in scene.lots.size():
+		var id:int=scene.lots[i].visual.get_instance_id()
+		assert(id!=farm_visual_ids[i] if i in [0,3,6,9] else id==farm_visual_ids[i])
+	_verify_farm_cache("all_three_tiers")
+	assert(scene.farm_leaf_meshes.size()==3 and scene.farm_crop_materials.size()==2)
+	assert(scene.farm_leaf_meshes[2].surface_get_material(0)==scene.farm_leaf_meshes[3].surface_get_material(0))
+	assert(session.requests.is_empty() and session.attempted_network==0)
+	print("PASS LOCAL SYNTHETIC ONLY: 100 occupied plots (25× four approved stages), 20 NPC houses, 80 separate reserves, real production receipts/pan, shared model resources, exact receipt updates, zero outbound requests")
+	quit(0)

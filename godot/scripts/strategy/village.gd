@@ -100,6 +100,12 @@ var floor_material: StandardMaterial3D
 var grass_material: StandardMaterial3D
 var wall_material: StandardMaterial3D
 var vacant_plot_marker_mesh:BoxMesh
+# Exact generated farm surfaces are immutable and shared per village scene.
+# Per-lot MultiMesh buffers/positions and receipt ownership remain separate.
+var farm_soil_mesh:PlaneMesh
+var farm_border_mesh:BoxMesh
+var farm_leaf_meshes:Dictionary={}
+var farm_crop_materials:Dictionary={}
 var frontage_plants_mesh: ArrayMesh
 var orchard_tree_meshes: Dictionary = {}
 var climbing_blossom_mesh: ArrayMesh
@@ -1426,56 +1432,79 @@ func _build_plot(index: int) -> void:
 	if bool(lot.get("expanded",false)):
 		_build_farm_strip(parent, int(lot.get("farmTier",0)))
 
+# Reuse the exact authored farm geometry, independent of the plot owner.
+# All seven branch positions, UVs and material properties are unchanged.
+func _farm_leaf_mesh(farm_tier:int)->ArrayMesh:
+	if farm_leaf_meshes.has(farm_tier):return farm_leaf_meshes[farm_tier] as ArrayMesh
+	var material_tier:=1 if farm_tier==1 else 2
+	if not farm_crop_materials.has(material_tier):
+		var crop_mat:=StandardMaterial3D.new()
+		crop_mat.albedo_color=Color(.23,.39,.12) if farm_tier==1 else Color(.30,.46,.16)
+		crop_mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+		farm_crop_materials[material_tier]=crop_mat
+	var plant:=SurfaceTool.new()
+	plant.begin(Mesh.PRIMITIVE_TRIANGLES)
+	plant.set_material(farm_crop_materials[material_tier])
+	for branch in range(7):
+		var a:=TAU*float(branch)/7.0
+		var direction:=Vector3(cos(a),0,sin(a))
+		var across:=Vector3(-sin(a),0,cos(a))*.025
+		var height:=.24+farm_tier*.10+float(branch%3)*.025
+		var tip:=direction*.16+Vector3(0,height,0)
+		var middle:=direction*.06+Vector3(0,height*.62,0)
+		var vein:=Vector3(0,.025,0)
+		for pos in [vein,middle-across,middle+across,middle-across,tip,middle+across]:
+			plant.set_uv(Vector2(pos.x*2.0,pos.y*2.0))
+			plant.add_vertex(pos)
+	plant.generate_normals()
+	var leaf:=plant.commit()
+	farm_leaf_meshes[farm_tier]=leaf
+	return leaf
+
 func _build_farm_strip(parent: Node3D, farm_tier: int) -> void:
 	# Put the strip in front of every gate, inside the same owner's parcel.
 	# The holder transforms the existing long strip to +Z (front).
 	var holder:=Node3D.new()
+	holder.name="ReceiptFarmStrip"
 	parent.add_child(holder)
 	holder.rotation.y=PI/2
 	parent=holder
 	var x := -5.42
-	var soil_mesh := PlaneMesh.new()
-	soil_mesh.size=Vector2(1.38,6.3)
-	var soil_res := floor_material.duplicate() as StandardMaterial3D
-	soil_res.albedo_color = Color(.49,.38,.23)
-	soil_res.uv1_scale=Vector3(1.0,3.2,1)
-	soil_mesh.material=soil_res
-	var soil := MeshInstance3D.new()
-	soil.mesh=soil_mesh
+	if farm_soil_mesh==null:
+		farm_soil_mesh=PlaneMesh.new()
+		farm_soil_mesh.size=Vector2(1.38,6.3)
+		var soil_res:=floor_material.duplicate() as StandardMaterial3D
+		soil_res.albedo_color=Color(.49,.38,.23)
+		soil_res.uv1_scale=Vector3(1.0,3.2,1)
+		farm_soil_mesh.material=soil_res
+	var soil:=MeshInstance3D.new()
+	soil.name="FarmStripSoil"
+	soil.mesh=farm_soil_mesh
 	parent.add_child(soil)
 	soil.position=Vector3(x,0.03,0)
+	if farm_border_mesh==null:
+		farm_border_mesh=BoxMesh.new()
+		farm_border_mesh.size=Vector3(1.38,.30,.20)
+		farm_border_mesh.material=wall_material
 	for z in [-3.16,3.16]:
-		_box(parent,Vector3(x,.16,z),Vector3(1.38,.30,.20),wall_material)
+		var border:=MeshInstance3D.new()
+		border.name="FarmStripBorderSouth" if z<0.0 else "FarmStripBorderNorth"
+		border.mesh=farm_border_mesh
+		parent.add_child(border)
+		border.position=Vector3(x,.16,z)
 	if farm_tier>0:
-		# Reusable genuine leaf geometry grouped with MultiMesh, not sprites.
-		var crop_mat:=StandardMaterial3D.new()
-		crop_mat.albedo_color=Color(.23,.39,.12) if farm_tier==1 else Color(.30,.46,.16)
-		crop_mat.cull_mode=BaseMaterial3D.CULL_DISABLED
-		var plant:=SurfaceTool.new()
-		plant.begin(Mesh.PRIMITIVE_TRIANGLES)
-		plant.set_material(crop_mat)
-		for branch in range(7):
-			var a:=TAU*float(branch)/7.0
-			var direction:=Vector3(cos(a),0,sin(a))
-			var across:=Vector3(-sin(a),0,cos(a))*.025
-			var height:=.24+farm_tier*.10+float(branch%3)*.025
-			var tip:=direction*.16+Vector3(0,height,0)
-			var middle:=direction*.06+Vector3(0,height*.62,0)
-			var vein:=Vector3(0,.025,0)
-			for pos in [vein,middle-across,middle+across,middle-across,tip,middle+across]:
-				plant.set_uv(Vector2(pos.x*2.0,pos.y*2.0))
-				plant.add_vertex(pos)
-		plant.generate_normals()
-		var leaf:=plant.commit()
+		# Same leaf geometry and exact instance transforms as before;
+		# independent buffers ensure a receipt only replaces its own plot.
 		var mm:=MultiMesh.new()
 		mm.transform_format=MultiMesh.TRANSFORM_3D
-		mm.mesh=leaf
+		mm.mesh=_farm_leaf_mesh(farm_tier)
 		mm.instance_count=22+farm_tier*10
 		for i in mm.instance_count:
 			var row:=i/3
 			var p:=Vector3(x-.45+float(i%3)*.45,.20+farm_tier*.05,-2.9+float(row)*5.8/float((mm.instance_count+2)/3))
 			mm.set_instance_transform(i,Transform3D(Basis(Vector3.UP,float(i)*.77),p))
 		var veg:=MultiMeshInstance3D.new()
+		veg.name="FarmStripCrops"
 		veg.multimesh=mm
 		parent.add_child(veg)
 
@@ -1486,9 +1515,10 @@ func _filter_materials(node: Node) -> void:
 		for i in node.mesh.get_surface_count():
 			var m: Material = node.get_active_material(i)
 			if m is StandardMaterial3D:
-				m.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-				if "lotv_ref" in m.resource_name.to_lower():
-					m.normal_scale=minf(m.normal_scale,.20)
+				if m.texture_filter!=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC:
+					m.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+				if "lotv_ref" in m.resource_name.to_lower() and m.normal_scale>.20:
+					m.normal_scale=.20
 	for child in node.get_children():
 		_filter_materials(child)
 
