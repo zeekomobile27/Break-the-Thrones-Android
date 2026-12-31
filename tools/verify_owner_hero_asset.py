@@ -40,9 +40,9 @@ def verify(path,expected_sha=None):
     skins=doc["skins"];assert skins
     for skin in skins:
         names={nodes[j].get("name","") for j in skin["joints"]}
-        assert len(skin["joints"])==163 and {"root","head","wrist.L","foot.L"}<=names
+        assert len(skin["joints"])==67 and {"root","head","wrist.L","foot.L","cape_upper","cape_mid","cape_lower","cape_side_lower.L","cape_side_lower.R","finger2-2.L","finger2-2.R"}<=names
     skinned_meshes={node["mesh"] for node in nodes if "mesh" in node and "skin" in node}
-    assert len(skinned_meshes)>=2,"Expected skinned body and independent cloak geometry"
+    assert len(skinned_meshes)==5,"Expected actual skinned body, two hands and two connected cuff meshes"
     tris=0;verts=0;textured=set()
     for mi in skinned_meshes:
         for p in doc["meshes"][mi]["primitives"]:
@@ -54,7 +54,7 @@ def verify(path,expected_sha=None):
             if "baseColorTexture" in mat.get("pbrMetallicRoughness",{}) or "emissiveTexture" in mat:
                 assert "TEXCOORD_0" in p["attributes"]
                 textured.add(mi)
-    assert 25000<tris<160000 and 10000<verts<250000 and len(textured)>=2
+    assert 25000<tris<160000 and 10000<verts<250000 and len(textured)==5
     assert sorted(x["name"] for x in doc["animations"])==["HeroIdle","HeroWalk"]
     motion={}
     for animation in doc["animations"]:
@@ -63,9 +63,9 @@ def verify(path,expected_sha=None):
             samp=animation["samplers"][ch["sampler"]];v=values(doc,blob,samp["output"])
             duration=max(duration,max(t[0] for t in values(doc,blob,samp["input"])))
             if max(max(c)-min(c) for c in zip(*v))>1e-5:moved.add(nodes[ch["target"]["node"]].get("name",""))
-        assert len(moved)>=25 and "head" in moved and duration>=.65
+        assert len(moved)>=25 and {"head","wrist.L","cape_upper","cape_mid","cape_lower","cape_side_lower.L","cape_side_lower.R","finger2-2.L"}<=moved and duration>=.65
         motion[animation["name"]]={"varying_joints":len(moved),"seconds":round(duration,4)}
-    print(json.dumps({"sha256":digest,"bytes":len(raw),"triangles":tris,"render_vertices":verts,"skinned_meshes":len(skinned_meshes),"textured_meshes":len(textured),"joints":163,"motion":motion},sort_keys=True))
+    print(json.dumps({"sha256":digest,"bytes":len(raw),"triangles":tris,"render_vertices":verts,"skinned_meshes":len(skinned_meshes),"textured_meshes":len(textured),"joints":67,"motion":motion},sort_keys=True))
     return digest
 if __name__=="__main__":
     verify(sys.argv[1],sys.argv[2] if len(sys.argv)>2 else None)

@@ -69,7 +69,7 @@ func _receive_loaded_model(res:PackedScene)->void:
 		# horse bone. It retains all 195 original bones plus one mount node.
 		var sk:=skeletons[0] as Skeleton3D
 		mounted_bones=sk.get_bone_count()==196 and sk.find_bone("Head")>=0 and sk.find_bone("head")>=0 and sk.find_bone("wrist.L")>=0
-		on_foot=sk.get_bone_count()==163 and sk.find_bone("head")>=0 and sk.find_bone("wrist.L")>=0 and sk.find_bone("foot.L")>=0
+		on_foot=sk.get_bone_count()==67 and sk.find_bone("head")>=0 and sk.find_bone("wrist.L")>=0 and sk.find_bone("foot.L")>=0 and sk.find_bone("cape_lower")>=0 and sk.find_bone("finger2-2.L")>=0
 	elif skeletons.size()==2:
 		var counts:Array[int]=[]
 		for node in skeletons:counts.append((node as Skeleton3D).get_bone_count())
@@ -112,6 +112,9 @@ func _build_preview_world()->void:
 	var stage:=Node3D.new()
 	viewport.add_child(stage)
 	stage.add_child(preview_instance)
+	if on_foot:
+		var fit:=lerpf(.92,1.0,clampf((float(size.x)/maxf(size.y,1.0)-.50)/.15,0.0,1.0))
+		preview_instance.scale=Vector3.ONE*fit
 	if not on_foot:_tint_display_horse()
 	var env:=WorldEnvironment.new()
 	env.environment=Environment.new()
