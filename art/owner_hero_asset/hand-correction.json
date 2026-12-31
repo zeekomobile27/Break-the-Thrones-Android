@@ -1,10 +1,10 @@
 {
   "format": "lotv-hero-hand-correction-v1",
   "original_sha256": "c686ff71e8b2082a8623421cb878e57d738a3df691f0eb4228636beb3fb33c31",
-  "delta_sha256": "366ededc1fdfa21308456eb3cee18f18cbcedc1991347f0d76570e975c9a7e39",
-  "delta_bytes": 333218,
-  "corrected_sha256": "4767ff5f2f282e48b33caa8bbea2ac95209512502bcbddece8db0755deadc5bc",
-  "corrected_bytes": 9590044,
-  "header_bytes": 277732,
+  "delta_sha256": "834a95706545fe87f4905ecdbc85c9028e58e201d2ca83eb98f466ebd06dea58",
+  "delta_bytes": 333101,
+  "corrected_sha256": "08f37d99bb93418d6bcdb85036e17b7cd06a9d1e07e5216b8149b145591c5cd8",
+  "corrected_bytes": 9590008,
+  "header_bytes": 277716,
   "original_binary_bytes": 8579700
 }
