@@ -151,8 +151,9 @@ func _build_preview_world()->void:
 	# Keep the approved hall, framing, and controls fixed. Only the wider new
 	# hero receives a responsive fit so both hands clear the side buttons.
 	if on_foot and aspect<.65:
-		var model_fit:=lerpf(.86,1.0,clampf((aspect-.56)/.09,0.0,1.0))
-		preview_instance.scale*=model_fit
+		var narrow_weight:=1.0-clampf((aspect-.56)/.09,0.0,1.0)
+		preview_instance.scale*=lerpf(1.0,.92,narrow_weight)
+		preview_instance.position.x-=.038*narrow_weight
 	# Use the exact reference framing on 9:16; preserve cape/feet on taller phones.
 	display_camera.size=maxf(2.13,1.30/maxf(aspect,.45)) if on_foot else 3.95
 	display_camera.h_offset=-.032 if on_foot else 0.0
