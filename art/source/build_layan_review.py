@@ -333,20 +333,70 @@ for _ in range(3):
             for k in (1,2):prof[j,k]=max(orig_profiles[j,k],.25*prev[j-1,k]+.5*prev[j,k]+.25*prev[j+1,k])
 profiles=[tuple(row) for row in prof]
 P=[];F=[];W=[];U=[];S=72
+# The R7 neck/head profile is numerically clear, but its lower horizontal
+# ring looked like armor. Preserve the rounded head and safe rear neck.
+# Below the neck, author an asymmetrically descending shawl: short over the
+# shoulder tops, soft long folds down the upper chest and back. Fit each
+# angular ray to the local ACTUAL gown, not one broad circular shoulder
+# envelope, so cloth lies close and falls vertically without lateral wings.
+drape_start=1.372
+drape_radii=[];hem_heights=[]
 for j,(z,rx,ry,cy,opening) in enumerate(profiles):
+    ring=[]
     for k in range(S+1):
         a=opening+(math.tau-2*opening)*k/S
         fold=1+.017*math.sin(a*9+(z-1.265)*12)+.006*math.sin(a*17-(z-1.265)*8)
-        # Actual R6 BVH on imported posed mesh located the only outside-seam
-        # contacts at posterior neck (x~.06,y~+.03,z~1.35; rest z~1.37).
-        # Give the back neckline a tapered 18mm maximum radial cloth air gap,
-        # symmetrical rear only, fading toward both face edges and shoulders.
-        # No change to the actual exposed face opening or allowed collar seam.
         rear=max(0.,-math.cos(a))
         pad=.018*math.exp(-((z-1.375)/.032)**4)*rear
-        P.append(((rx*fold+pad)*math.sin(a),cy-(ry*fold+pad)*math.cos(a),z+.0012*math.sin(a*5)))
+        bx=(rx*fold+pad)*math.sin(a);by=-(ry*fold+pad)*math.cos(a)
+        radius=math.hypot(bx,by);ux=bx/max(radius,1e-8);uy=by/max(radius,1e-8)
+        height=z+.0012*math.sin(a*5)
+        s=0.
+        if z<drape_start:
+            s=float(np.clip((drape_start-z)/(drape_start-1.265),0,1))
+            theta=math.atan2(ux,-uy);side=abs(ux);front=max(0.,-uy)
+            # Back and frontal tails descend to chest height; side hem is
+            # naturally higher over each shoulder. A slight asymmetric
+            # cloth fall is reflected in geometry, not a painted shadow.
+            edge_z=1.158+.167*side**3-.032*front**2+.010*math.sin(theta+.8)
+            height=drape_start-s*(drape_start-edge_z)+.002*s*math.sin(theta*7+1.5*s)
+            # Measured gown support along the exact angular ray at this
+            # actual height. Neighbors in angle/z give a conservative
+            # fabric clearance margin while preserving a compact drape.
+            near=gown_points[np.abs(gown_points[:,2]-height)<.028]
+            if len(near)>0:
+                ang=np.arctan2(near[:,0],-(near[:,1]-cy))
+                delta=np.abs((ang-theta+math.pi)%math.tau-math.pi)
+                section=near[delta<.30]
+            else:section=np.empty((0,3))
+            if len(section)>2:
+                r=np.sqrt(section[:,0]**2+(section[:,1]-cy)**2)
+                # Support over actual shoulder/chest folds. Positive
+                # small diagonal cloth folds never subtract clearance.
+                required=float(r.max())+.025+.003*side
+            else:
+                required=.012+math.hypot(float(np.interp(height,control[:,0],control[:,1]))*ux,
+                                          float(np.interp(height,control[:,0],control[:,2]))*uy)
+            blend=smoothstep(s/.27)
+            radius=max(required,radius*(1-blend)+required*blend)
+            radius+=.0045*s*(.5+.5*math.sin(theta*9+2.4*s+.4*math.sin(theta*3)))
+            if j==0:hem_heights.append(height);drape_radii.append(radius)
+        ring.append((radius,ux,uy,height,s))
+    # Smooth local angular radius variation without ever removing measured
+    # support. This rounds the cloth folds instead of sharp triangle facets.
+    rs=np.array([q[0] for q in ring]);lower=rs.copy()
+    if z<drape_start:
+        for _ in range(2):
+            prev=rs.copy()
+            for k in range(1,S):rs[k]=max(lower[k],.22*prev[k-1]+.56*prev[k]+.22*prev[k+1])
+    for k,(_,ux,uy,height,s) in enumerate(ring):
+        P.append((rs[k]*ux,cy+rs[k]*uy,height))
         blend=smoothstep((z-1.30)/.11)
-        W.append([('head',blend),('neck01',(1-blend)*.66),('spine02',(1-blend)*.34)])
+        # Long hanging ends primarily follow upper torso rather than
+        # swinging rigidly with the head; upper scarf remains identical.
+        neck=(1-blend)*.66*(1-.63*s)
+        W.append([('head',blend),('neck01',neck),('spine02',1-blend-neck)])
+drape_hem_audit={'min_height_m':min(hem_heights),'max_height_m':max(hem_heights),'max_radius_m':max(drape_radii),'height_spread_m':max(hem_heights)-min(hem_heights)}
 for j in range(len(profiles)-1):
     for k in range(S):
         a=j*(S+1)+k;b=a+1
@@ -359,7 +409,7 @@ hood=obj_mesh('Layan_Draped_indigo_headscarf',P,F,shawl,W,U)
 hood.data.materials.append(scarf_trim)
 for poly in hood.data.polygons:
     j,k=divmod(poly.index,S)
-    if j<len(profiles)-1 and k in (0,S-1) and 1.327<profiles[j][0]<1.585 and profiles[j][4]>.06:poly.material_index=1
+    if j<len(profiles)-1 and k in (0,S-1) and 1.385<profiles[j][0]<1.585 and profiles[j][4]>.06:poly.material_index=1
 for m in [robe,shawl,trim,belt,scarf_trim]:m.use_backface_culling=False
 
 # Modest fabric waist sash, closed soft leather shoes and actual eye sockets.
@@ -595,7 +645,7 @@ if tris>45000:failures.append('triangle_budget')
 if len(raw)>20000000:failures.append('file_budget')
 if len(g.get('skins',[]))!=1:failures.append('skin_count')
 report={'review_only':True,'visual_approved':False,'source_identity':'adult female morph and original historical garment; no male model','adult_height_m':height,'female_source_git_blob':'9d1f0cbeedc9a6a51abe33f1ebb5fa7c5a7edbf1',
-    'masked_skin_uv_fraction':coverage,'skin_tone_linear_audit':skin_tone_audit,'shoulder_smooth_max_m':shoulder_smooth_max,'rounded_scarf_profile_count':len(profiles),'posterior_neck_air_gap_max_m':.018,'skin_meshes':['Layan_Exposed_face','Layan_Exposed_hand_L','Layan_Exposed_hand_R'],'cloth_meshes':[upper.name,lower.name,hood.name,sash.name],
+    'masked_skin_uv_fraction':coverage,'skin_tone_linear_audit':skin_tone_audit,'shoulder_smooth_max_m':shoulder_smooth_max,'rounded_scarf_profile_count':len(profiles),'posterior_neck_air_gap_max_m':.018,'descending_drape_hem':drape_hem_audit,'skin_meshes':['Layan_Exposed_face','Layan_Exposed_hand_L','Layan_Exposed_hand_R'],'cloth_meshes':[upper.name,lower.name,hood.name,sash.name],
     'triangle_count':tris,'bytes':len(raw),'bone_count':len(arm.bones),'normalized_weights':not weight_errors,'clearance':clearance,'numeric_failures':failures,'numeric_pass':not failures,
     'idle_zero_bone_matrix_delta':baseline_audit,'channel_compaction':compaction,'output_sha256':hashlib.sha256(raw).hexdigest(),'animations':[a['name'] for a in g.get('animations',[])]}
 out.with_suffix('.json').write_text(json.dumps(report,indent=2))

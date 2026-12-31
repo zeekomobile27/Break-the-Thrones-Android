@@ -118,3 +118,29 @@ cache, then a real neutral Blender imported-GLB close/full diagnostic. Only
 if these pass and actual appearance improves, review locally in real Godot
 market with the new lane-clearance gate. No signed build, deployment,
 production integration or CI trigger is included on the R6 source-only branch.
+
+
+## R7 verified source, R8 descending drape review only
+R7 posterior neckline clearance patch passed all 27 strict deformed-pose
+numeric checks, 34,724 triangles, 163 bones, 45 tracks per clip, compact
+GLB 4,592,236 bytes (root local SHA
+`daaa06f6a6d1b7223ec7dfe58c992ba26e7a9f7eb14661e7703bf633ea46a356`).
+Actual Godot headless market lane checked six real stalls, new actor point
+(0,.02,42.2) had 4.09m well and 3.84m closest stall surface clearance.
+Actual neutral Blender GLB front/back/gesture revealed improved complexion,
+rounded forehead opening and no prominent chest flecks, but the broad
+horizontal scarf below the neck still looked stiff and flared like armor.
+R7 remains an art-only reviewed candidate, not final visual approval.
+
+R8 preserves the verified head/neck geometry, authentic adult female face,
+gown, rig, actual animation clips and strict collision budget, while the
+lower scarf shape is independently draped down the upper chest/back and
+kept shorter over shoulders. Each descending angular ray uses actual
+fitted gown support at its real local height with a positive cloth clearance
+and subtle asymmetric folds. Lower hanging fabric follows torso rather
+than the head. The narrow forehead binding does not extend into the lower
+tails. The verifier requires genuine hem height variation and no rigid
+wide lateral flare, all prior strict triangle/skin/pose checks and compact
+45-or-bounded tracks. Only local Blender numeric and actual neutral render
+review; if unsatisfactory, hold R7/R8 as art-only, no additional CI or
+production integration.

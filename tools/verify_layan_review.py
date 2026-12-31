@@ -16,6 +16,7 @@ def verify(path):
     tone=audit['skin_tone_linear_audit'];assert 0<tone['review_linear_luma_mean']<tone['source_linear_luma_mean']<1
     assert .65<tone['review_linear_luma_mean']/tone['source_linear_luma_mean']<.98
     assert 0<=audit['shoulder_smooth_max_m']<.04 and audit['rounded_scarf_profile_count']>=35
+    hem=audit['descending_drape_hem'];assert .10<hem['height_spread_m']<.23 and 1.10<hem['min_height_m']<1.22 and 1.28<hem['max_height_m']<1.37 and hem['max_radius_m']<.31
     assert len(g.get('skins',[]))==1 and 100<=len(g['skins'][0]['joints'])==audit['bone_count']<=190
     names=[x['name'] for x in g['nodes'] if 'mesh' in x]
     for name in audit['skin_meshes']+audit['cloth_meshes']:
