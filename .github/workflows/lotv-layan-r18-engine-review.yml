@@ -1,0 +1,136 @@
+name: Lords of the Valley - Layan R18 market art review
+on:
+  push:
+    branches: [lotv-layan-r18-engine-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lotv-layan-r18-engine-review
+  cancel-in-progress: true
+jobs:
+  visual:
+    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && github.ref == 'refs/heads/lotv-layan-r18-engine-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GODOT_VERSION: 4.8-stable
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned official Godot editor
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+          editor="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fL --retry 3 -o SHA512-SUMS.txt "$url/SHA512-SUMS.txt"
+          curl -fL --retry 3 -o "$editor" "$url/$editor"
+          grep -F " $editor" SHA512-SUMS.txt > editor.sha512
+          sha512sum -c editor.sha512
+          unzip -q "$editor"
+          install -m755 "Godot_v${GODOT_VERSION}_linux.x86_64" "$RUNNER_TEMP/godot-ci"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot-ci" >> "$GITHUB_ENV"
+      - name: Generate revised historical scene and rigged character
+        run: |
+          set -euo pipefail
+          python3 tools/generate-godot-assets.py
+          cd "$RUNNER_TEMP"
+          blender_file="blender-4.3.2-linux-x64.tar.xz"
+          # Fixed Blender release + pinned SHA256. Official primary/redirect
+          # and project-listed mirrors: https://projects.blender.org/infrastructure/mirror/wiki
+          # A 403 from one download host must not prevent the build.
+          printf "%s  %s\n" "4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6" "$blender_file" > blender-check.sha256
+          blender_ok=0
+          for blender_url in \
+            "https://mirror.blender.org/release/Blender4.3" \
+            "https://ftp.halifax.rwth-aachen.de/blender/release/Blender4.3" \
+            "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.3" \
+            "https://mirror.clarkson.edu/blender/release/Blender4.3" \
+            "https://download.blender.org/release/Blender4.3"; do
+            rm -f "$blender_file"
+            echo "Trying official Blender mirror: $blender_url"
+            if curl --fail --location --retry 1 --retry-connrefused --connect-timeout 15 --max-time 240 -o "$blender_file" "$blender_url/$blender_file" && sha256sum -c blender-check.sha256; then
+              blender_ok=1
+              break
+            fi
+          done
+          test "$blender_ok" = 1
+          sha256sum -c blender-check.sha256
+          tar -xf "$blender_file"
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/generate-godot-avatar.py
+          python3 tools/prepare_strategy_resident.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/prepare_estate_horse.py
+          test -s godot/art/character/estate_horse.glb
+          python3 tools/fetch_strategy_vegetation.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/build_strategy_vegetation.py
+          test -s godot/art/world/referencecastle5.glb
+          test -s godot/art/world/referenceestatecourt.glb
+          test -s godot/art/world/referenceestatekeep1.glb
+          test -s godot/art/world/referenceestatekeep2.glb
+          test -s godot/art/world/referenceestatekeep5.glb
+          test -s godot/art/world/referenceprivatekeep1.glb
+          test -s godot/art/world/referenceprivatekeep2.glb
+          test -s godot/art/world/referenceprivatekeep5.glb
+          test -s godot/art/world/reference_tree.glb
+          test -s godot/art/world/reference_tree_far.glb
+          test -s godot/art/world/reference_tree_overview.glb
+          test -s godot/art/character/reference_resident.glb
+      - name: Generate independent review-only Layan art and verify deformed poses
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/generate_layan_review.py -- --output "$GITHUB_WORKSPACE/godot/art/character/layan_review.glb" --cache-dir "$RUNNER_TEMP/layan-source"
+          python3 tools/verify_layan_review.py godot/art/character/layan_review.glb
+      - name: Import actual Godot assets and lock approved scene
+        run: |
+          set -euo pipefail
+          mkdir -p delivery/layan-r18
+          python3 tools/verify_visual_approval.py
+          bash tools/run-validated-godot.sh delivery/layan-r18/import-1.log "$GODOT_BIN" --headless --path godot --editor --import
+          python3 tools/prepare_strategy_texture_mips.py
+          bash tools/run-validated-godot.sh delivery/layan-r18/import-2.log "$GODOT_BIN" --headless --path godot --editor --import
+          cp godot/art/character/layan_review.json delivery/layan-r18/asset-audit.json
+      - name: Capture actual market and gesture diagnostics
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null; then sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends xvfb xauth; fi
+          set +e
+          bash tools/run-validated-godot.sh delivery/layan-r18/market-render.log timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --rendering-method gl_compatibility --resolution 720x1600 --script res://tests/layan_art_review.gd -- --output-dir="$GITHUB_WORKSPACE/delivery/layan-r18"
+          rc=$?
+          set -e
+          if [[ "$rc" != 0 && "$rc" != 124 ]]; then exit "$rc"; fi
+          grep -Fx 'PASS actual on-demand female Layan asset and real market screenshots; VISUAL APPROVAL STILL REQUIRED' delivery/layan-r18/market-render.log
+          if grep -Ei 'SCRIPT[[:space:]]+ERROR|PARSER?[[:space:]]+ERROR|ASSERTION[[:space:]]+FAILED|SHADER[[:space:]]+ERROR|LAYAN REVIEW FAILED' delivery/layan-r18/market-render.log; then exit 1; fi
+          python3 - <<'PY'
+          import hashlib,json,pathlib,struct,zlib
+          root=pathlib.Path('delivery/layan-r18')
+          r=json.loads((root/'layan_engine_review.json').read_text())
+          assert r['actual_market'] and r['actual_actor'] and r['numeric_pass'] and r['review_only'] and r['visual_approved'] is False
+          assert r['market_lane']['clearance_verified'] and r['market_lane']['actual_stall_count']==6
+          assert len(r['actual_rendered_screenshots'])==5
+          files=sorted(root.glob('*.png')); assert len(files)==5
+          digests=set()
+          for p in files:
+              raw=p.read_bytes();assert raw.startswith(b"\x89PNG\r\n\x1a\n") and len(raw)>10000
+              pos=8; tags=[]
+              while pos<len(raw):
+                  n=struct.unpack_from('>I',raw,pos)[0];tag=raw[pos+4:pos+8];end=pos+8+n
+                  assert end+4<=len(raw) and zlib.crc32(raw[pos+4:end])==struct.unpack_from('>I',raw,end)[0]
+                  if tag==b'IHDR': assert struct.unpack_from('>II',raw,pos+8)==(720,1600)
+                  tags.append(tag);pos=end+4
+                  if tag==b'IEND':break
+              assert pos==len(raw) and tags[0]==b'IHDR' and b'IDAT' in tags and tags[-1]==b'IEND'
+              digests.add(hashlib.sha256(raw).hexdigest())
+          assert len(digests)==5
+          print('PASS five real distinct complete market review PNG files; not production approval')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: LOTV-Layan-R18-actual-market-review
+          path: delivery/layan-r18/
+          retention-days: 7
+          if-no-files-found: error
