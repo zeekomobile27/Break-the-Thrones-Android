@@ -384,11 +384,11 @@ for j,(z,rx,ry,cy,opening) in enumerate(profiles):
         ring.append((radius,ux,uy,height,s))
     # Smooth local angular radius variation without ever removing measured
     # support. This rounds the cloth folds instead of sharp triangle facets.
-    rs=np.array([q[0] for q in ring]);lower=rs.copy()
+    rs=np.array([q[0] for q in ring]);radius_floor=rs.copy()
     if z<drape_start:
         for _ in range(2):
             prev=rs.copy()
-            for k in range(1,S):rs[k]=max(lower[k],.22*prev[k-1]+.56*prev[k]+.22*prev[k+1])
+            for k in range(1,S):rs[k]=max(radius_floor[k],.22*prev[k-1]+.56*prev[k]+.22*prev[k+1])
     for k,(_,ux,uy,height,s) in enumerate(ring):
         P.append((rs[k]*ux,cy+rs[k]*uy,height))
         blend=smoothstep((z-1.30)/.11)
