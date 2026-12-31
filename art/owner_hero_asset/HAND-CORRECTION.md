@@ -1,0 +1,7 @@
+# Owner feedback: anatomically reconstructed hands
+The original owner-designed hero, costume, rig, cape, animations and stage are unchanged outside the local hand repair. The new palms and individual fingers use only the CC0 MakeHuman base mesh body geometry extracted from the official MakeHuman repository at immutable ref a8bc2d54ff0ac92e78ff71431b1023eda42bf482. The base mesh and associated default joint/weight data are CC0 1.0 Universal (see official license and source below); no MakeHuman program code, third-party asset pack or original reference photo is distributed.
+- https://github.com/makehumancommunity/makehuman/blob/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md
+- makehuman/data/3dobjs/base.obj (SHA-256 8e761e6624b8f54536409135d1636da63b32486a90d4897f84e121d144f6fb4c)
+- makehuman/data/rigs/default.mhskel (SHA-256 99f179bce0aa850b45d4191a1d0d234c5851f881c057439470ded3bddf729a24)
+- makehuman/data/rigs/default_weights.mhw (SHA-256 0f3641d651ae3d00ad6b4ccee43142edb109d3bd909d27d9e4139ef1beed8625)
+Both hands are geometrically separate fingers, posed using the donor anatomical joints to match relaxed idle, with actual original arm/wrist skinning for idle/walk. Standalone finger animation is not implemented in this pass. The repaired hand cut and cuff preserve the original 163-joint rig and all original animation buffer bytes. No new gameplay, account data or server changes.
