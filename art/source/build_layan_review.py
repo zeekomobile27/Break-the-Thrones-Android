@@ -498,6 +498,11 @@ bpy.ops.object.select_all(action='DESELECT');rig.select_set(True)
 for ob in models:ob.select_set(True)
 bpy.context.view_layer.objects.active=rig
 bpy.ops.export_scene.gltf(filepath=str(out),export_format='GLB',use_selection=True,export_animations=True,export_animation_mode='NLA_TRACKS',export_skins=True,export_yup=True,export_vertex_color='NONE')
+compaction=None
+if not failures:
+    sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'tools'))
+    from compact_layan_review import compact_glb
+    compaction=compact_glb(out)
 raw=out.read_bytes();n=int.from_bytes(raw[12:16],'little');g=json.loads(raw[20:20+n]);tris=sum(g['accessors'][p['indices']]['count']//3 for m in g['meshes'] for p in m['primitives'])
 if tris>45000:failures.append('triangle_budget')
 if len(raw)>20000000:failures.append('file_budget')
@@ -505,7 +510,7 @@ if len(g.get('skins',[]))!=1:failures.append('skin_count')
 report={'review_only':True,'visual_approved':False,'source_identity':'adult female morph and original historical garment; no male model','adult_height_m':height,'female_source_git_blob':'9d1f0cbeedc9a6a51abe33f1ebb5fa7c5a7edbf1',
     'masked_skin_uv_fraction':coverage,'skin_meshes':['Layan_Exposed_face','Layan_Exposed_hand_L','Layan_Exposed_hand_R'],'cloth_meshes':[upper.name,lower.name,hood.name,sash.name],
     'triangle_count':tris,'bytes':len(raw),'bone_count':len(arm.bones),'normalized_weights':not weight_errors,'clearance':clearance,'numeric_failures':failures,'numeric_pass':not failures,
-    'idle_zero_bone_matrix_delta':baseline_audit,'output_sha256':hashlib.sha256(raw).hexdigest(),'animations':[a['name'] for a in g.get('animations',[])]}
+    'idle_zero_bone_matrix_delta':baseline_audit,'channel_compaction':compaction,'output_sha256':hashlib.sha256(raw).hexdigest(),'animations':[a['name'] for a in g.get('animations',[])]}
 out.with_suffix('.json').write_text(json.dumps(report,indent=2))
 print(json.dumps(report,indent=2))
 if failures:raise RuntimeError('REVIEW CANDIDATE ONLY: geometry gates failed, no approval: '+str(failures))

@@ -68,3 +68,24 @@ or purchase, no invented progression state, no future-story details. The
 artifact is a review-only candidate; only after actual numeric and rendered
 quality approval may the game load it on demand in an authenticated story
 scene. Do not preload it, and do not include any UV source archive in an APK.
+
+
+## Lossless animation-channel compacting
+The Blender bake initially retained redundant translation/rotation/scale
+channels for every bone. The compactor drops a channel only when every
+sample equals that node's exact original static TRS within 1e-6 (quaternion
+sign equivalence allowed; CUBICSPLINE is never pruned). Constant non-rest
+pose channels and all actually moving channels are retained. Every retained
+animation input/output sample byte, mesh attribute/index, skin inverse
+bind and image payload is fingerprinted before/after repacking; original
+node TRS is unchanged. The numeric report is re-bound to the compacted GLB
+hash and records before/after counts and measured maximum rest error.
+Existing valid R4 review-only output may be copied to a separate path
+(with its matching JSON) and compacted without rerunning Blender:
+```
+python tools/compact_layan_review.py /absolute/layan_review_compacted.glb
+python tools/verify_layan_review.py /absolute/layan_review_compacted.glb
+```
+If still over the 70-channel-per-clip budget, the verifier fails; do not
+loosen the budget or discard meaningful constant poses. Numeric clearance
+and actual rendered review remain required.

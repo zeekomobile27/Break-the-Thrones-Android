@@ -33,12 +33,20 @@ def verify(path):
             at=p['attributes'];assert 'JOINTS_0' in at and 'WEIGHTS_0' in at
             for row in weights(at['WEIGHTS_0']):assert abs(sum(row)-1)<.012 and all(0<=x<=1 for x in row)
     assert len(g.get('animations',[]))==3
+    compact=audit['channel_compaction']
+    assert compact['compacted_sha256']==audit['output_sha256'] and compact['compacted_bytes']==len(raw)
+    assert compact['dropped_rest_channels']>0 and compact['max_rest_error']<=1e-6
+    assert compact['retained_animation_payload_equal'] is True and compact['geometry_skin_image_payload_equal'] is True and compact['static_node_trs_unchanged'] is True
+    assert max(audit['idle_zero_bone_matrix_delta'].values())<=1e-5
     for name in ('Layan_Idle','Layan_Listen','Layan_Speak'):
         a=next(x for x in g['animations'] if name in x['name'])
-        assert len(a['channels'])>=25 and len(a['channels'])<=70
+        assert 25<=len(a['channels'])<=70
+        count=compact['channel_counts'][a['name']]
+        assert count['after']==len(a['channels']) and count['before']>count['after']
+        assert count['before']-count['after']==sum(count['dropped_static_rest_by_path'].values())
         case=audit['clearance'][name];assert case['samples']==9
         assert all(case[k]==0 for k in ['face_scarf_surface_intersections','hand_sleeve_outside_cuff','hand_gown_or_scarf','gown_outside_waist_seam','scarf_above_collar_intersections','shoe_above_hem_intersections'])
-        assert case['below_floor_m']<=.018
+        assert case['below_floor_m']<=.018 and case['max_local_scale_error']<=1e-5
     return {'triangles':tri,'bytes':len(raw),'bones':audit['bone_count'],'verified_poses':27,'numeric_pass':True,'visual_approved':False}
 if __name__=='__main__':
     ap=argparse.ArgumentParser();ap.add_argument('asset');args=ap.parse_args()
