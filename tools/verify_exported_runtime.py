@@ -3,7 +3,7 @@ No production Firebase config, account, or native Android API is used.
 The exact compiled scripts, imported scenes and textures are checked, rather
 than just checking names or re-testing the unexported editor checkout.
 """
-import os, pathlib, subprocess, sys, tempfile, zipfile
+import os, pathlib, struct, subprocess, sys, tempfile, zipfile
 from prepare_strategy_export import selected_resources, references
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 apk=pathlib.Path(sys.argv[1])
@@ -20,6 +20,27 @@ def audit(z,prefix):
         raise SystemExit("Missing exported assets: "+", ".join(missing))
     assert "config/runtime.json" in paths, "Production runtime config missing"
     assert "project.binary" in paths, "Expected actual exported Godot project"
+    # Godot flattens feature-specific overrides when exporting project.binary.
+    # Check the actual APK/AAB configuration instead of trusting source defaults.
+    data=z.read(prefix+"project.binary")
+    assert data[:4]==b"ECFG", "Invalid Godot project config header"
+    count=struct.unpack_from("<I",data,4)[0]
+    offset=8
+    settings={}
+    for _ in range(count):
+        key_len=struct.unpack_from("<I",data,offset)[0];offset+=4
+        key=data[offset:offset+key_len].decode("utf-8");offset+=key_len
+        value_len=struct.unpack_from("<I",data,offset)[0];offset+=4
+        settings[key]=data[offset:offset+value_len];offset+=value_len
+    assert offset==len(data), "Invalid project config length"
+    for key in ("rendering/renderer/rendering_method","rendering/renderer/rendering_method.mobile"):
+        value=settings.get(key)
+        if key.endswith(".mobile") and value is None:
+            continue
+        assert value and len(value)>=8 and struct.unpack_from("<I",value,0)[0]==4, "Missing renderer setting"
+        string_len=struct.unpack_from("<I",value,4)[0]
+        assert value[8:8+string_len]==b"gl_compatibility", "Android requires GL Compatibility, not mandatory Vulkan"
+    print("PASS exported Android renderer is GL Compatibility (OpenGL ES; no mandatory Vulkan)")
 with zipfile.ZipFile(apk) as z:
     audit(z,"assets/")
     with tempfile.TemporaryDirectory(prefix="lotv-pack-test-") as folder:

@@ -28,7 +28,6 @@ var close_button:Button
 var daily_button:Button
 var daily_available:=false
 var panel:PanelContainer
-var _voice_id:=""
 var backdrop:ColorRect
 var intro_stage:Node
 var market_marker:PanelContainer
@@ -167,7 +166,6 @@ func open_for(auth_session:Node,language:String)->void:
 
 func close()->void:
 	_stop_intro(false)
-	if not _voice_id.is_empty():DisplayServer.tts_stop()
 	hide()
 
 # Only the real private-courtyard panel receives this optional host.
@@ -292,11 +290,6 @@ func _read_full()->void:
 	read_all=true
 	_render()
 
-func _speak_current(value:String)->void:
-	if _voice_id.is_empty():return
-	DisplayServer.tts_stop()
-	DisplayServer.tts_speak(value,_voice_id,65,1.0,.95,0,true)
-
 func _render()->void:
 	if not is_instance_valid(body):return
 	var staged:=_intro_active()
@@ -309,9 +302,6 @@ func _render()->void:
 	panel.anchor_top=.53 if staged else .30
 	backdrop.color=Color(.045,.025,.012,.12 if staged else .46)
 	daily_button.visible=daily_available and not staged
-	if not _voice_id.is_empty():
-		DisplayServer.tts_stop()
-		_voice_id=""
 	for c in body.get_children():
 		body.remove_child(c)
 		c.queue_free()
@@ -372,14 +362,6 @@ func _render()->void:
 		_put(str(row[0] if lang=="ar" else row[1])+" • "+str(safe_index+1)+"/"+str(lines.size()),20,GOLD)
 		var text_value:=str(row[2] if lang=="ar" else row[3])
 		_put(text_value,23)
-		# Optional system narration only if a suitable on-device engine
-		# actually advertises a voice. Text is always available.
-		_voice_id=""
-		if DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
-			var voices:=DisplayServer.tts_get_voices_for_language(lang)
-			if not voices.is_empty():
-				_voice_id=voices[0]
-				_add_btn(_t("استمع للحوار","Listen to dialogue"),_speak_current.bind(text_value))
 	if not read_all and safe_index<lines.size()-1:
 		_add_btn(_t("متابعة الحوار","Continue dialogue"),_next_line)
 		_add_btn(_t("قراءة الحوار كاملًا","Read full dialogue"),_read_full)

@@ -227,14 +227,12 @@ jobs:
               rm -f "$LOTV_VISUAL_REVIEW_DIR/23-mobile-renderer-overview.png"
             fi
           fi
-          if ! compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
-          fi
-          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
-          test -s "$VK_ICD_FILENAMES"
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-masked-hero-mobile.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --language ar --resolution 720x1600 --script res://tests/hero_model_preview_smoke.gd
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-royal-r4-mobile.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --language ar --resolution 720x1600 --script res://tests/royal_window_visual_review.gd
+          # Verify the shipped default renderer without forcing a command-line fallback.
+          # The owner's Android handset cannot initialize Vulkan; genuine GL previews are required.
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-masked-hero-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_model_preview_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-royal-r4-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/royal_window_visual_review.gd
+          grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-masked-hero-gl.log"
+          grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-royal-r4-gl.log"
           for preview in hero-mounted-ar.png hero-mounted-en.png hero-mounted-locked-ar.png store-0-ar.png store-1-ar.png store-0-en.png store-1-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"; done
           printf '%s\n' 'Actual game engine preview geometry; no production account or phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
       - name: Upload genuine portrait review images separately
