@@ -1,0 +1,136 @@
+name: Lords of the Valley - exported companion lifetime review
+on:
+  push:
+    branches: [lotv-hero-lifetime-packed-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lotv-hero-lifetime-packed-review
+  cancel-in-progress: true
+jobs:
+  visual:
+    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && github.ref == 'refs/heads/lotv-hero-lifetime-packed-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GODOT_VERSION: 4.8-stable
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned official Godot editor
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+          editor="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fL --retry 3 -o SHA512-SUMS.txt "$url/SHA512-SUMS.txt"
+          curl -fL --retry 3 -o "$editor" "$url/$editor"
+          grep -F " $editor" SHA512-SUMS.txt > editor.sha512
+          sha512sum -c editor.sha512
+          unzip -q "$editor"
+          install -m755 "Godot_v${GODOT_VERSION}_linux.x86_64" "$RUNNER_TEMP/godot-ci"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot-ci" >> "$GITHUB_ENV"
+      - name: Generate revised historical scene and rigged character
+        run: |
+          set -euo pipefail
+          python3 tools/generate-godot-assets.py
+          cd "$RUNNER_TEMP"
+          blender_file="blender-4.3.2-linux-x64.tar.xz"
+          # Fixed Blender release + pinned SHA256. Official primary/redirect
+          # and project-listed mirrors: https://projects.blender.org/infrastructure/mirror/wiki
+          # A 403 from one download host must not prevent the build.
+          printf "%s  %s\n" "4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6" "$blender_file" > blender-check.sha256
+          blender_ok=0
+          for blender_url in \
+            "https://mirror.blender.org/release/Blender4.3" \
+            "https://ftp.halifax.rwth-aachen.de/blender/release/Blender4.3" \
+            "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.3" \
+            "https://mirror.clarkson.edu/blender/release/Blender4.3" \
+            "https://download.blender.org/release/Blender4.3"; do
+            rm -f "$blender_file"
+            echo "Trying official Blender mirror: $blender_url"
+            if curl --fail --location --retry 1 --retry-connrefused --connect-timeout 15 --max-time 240 -o "$blender_file" "$blender_url/$blender_file" && sha256sum -c blender-check.sha256; then
+              blender_ok=1
+              break
+            fi
+          done
+          test "$blender_ok" = 1
+          sha256sum -c blender-check.sha256
+          tar -xf "$blender_file"
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/generate-godot-avatar.py
+          python3 tools/prepare_strategy_resident.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/prepare_estate_horse.py
+          test -s godot/art/character/estate_horse.glb
+          python3 tools/fetch_strategy_vegetation.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/build_strategy_vegetation.py
+          test -s godot/art/world/referencecastle5.glb
+          test -s godot/art/world/referenceestatecourt.glb
+          test -s godot/art/world/referenceestatekeep1.glb
+          test -s godot/art/world/referenceestatekeep2.glb
+          test -s godot/art/world/referenceestatekeep5.glb
+          test -s godot/art/world/referenceprivatekeep1.glb
+          test -s godot/art/world/referenceprivatekeep2.glb
+          test -s godot/art/world/referenceprivatekeep5.glb
+          test -s godot/art/world/reference_tree.glb
+          test -s godot/art/world/reference_tree_far.glb
+          test -s godot/art/world/reference_tree_overview.glb
+          test -s godot/art/character/reference_resident.glb
+          # Only the two verified final runtime model paths enter the package.
+          # Intermediate review assets remain in RUNNER_TEMP, never in Godot's export tree.
+          BLENDER="$RUNNER_TEMP/blender-4.3.2-linux-x64/blender"
+          cache="$RUNNER_TEMP/lotv-human"
+          mkdir -p "$RUNNER_TEMP/lotv-story-art" "$RUNNER_TEMP/lotv-companion-art"
+          "$BLENDER" --background --factory-startup --python-exit-code 1 --python tools/generate_layan_review.py -- --output "$RUNNER_TEMP/lotv-story-art/layan_review.glb" --cache-dir "$RUNNER_TEMP/layan-source"
+          python3 tools/verify_layan_review.py "$RUNNER_TEMP/lotv-story-art/layan_review.glb"
+          cp "$RUNNER_TEMP/lotv-story-art/layan_review.glb" godot/art/character/layan_story.glb
+          "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_companion_avatar_review.py -- "$GITHUB_WORKSPACE/third_party/makehuman" "$RUNNER_TEMP/lotv-companion-art/character" "$cache" "$RUNNER_TEMP/lotv-companion-art/road_companion_review.glb"
+          LOTV_ART_NO_BLENDER_RENDER=1 "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_companion_saddle_review.py -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$RUNNER_TEMP/lotv-companion-art/saddle" "$cache"
+          LOTV_ART_NO_BLENDER_RENDER=1 "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_mounted_companion_review.py -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$RUNNER_TEMP/lotv-companion-art/saddle/saddle_review.glb" "$RUNNER_TEMP/lotv-companion-art/road_companion_review.glb" "$RUNNER_TEMP/lotv-companion-art/mounted" "$GITHUB_WORKSPACE/third_party/makehuman"
+          python3 tools/verify_mounted_companion_review.py "$RUNNER_TEMP/lotv-companion-art/mounted/mounted_companion_idle_review.glb" "$RUNNER_TEMP/lotv-companion-art/mounted/mounted-idle-review.json"
+          cp "$RUNNER_TEMP/lotv-companion-art/mounted/mounted_companion_idle_review.glb" godot/art/character/road_companion_idle.glb
+          test -s godot/art/character/layan_story.glb
+          test -s godot/art/character/road_companion_idle.glb
+
+      - name: Test actual source and exported resource lifetime repeatedly
+        run: |
+          set -euo pipefail
+          mkdir -p delivery/hero-lifetime
+          python3 tools/verify_visual_approval.py
+          bash tools/run-validated-godot.sh delivery/hero-lifetime/import-1.log "$GODOT_BIN" --headless --path godot --editor --import
+          python3 tools/prepare_strategy_texture_mips.py
+          bash tools/run-validated-godot.sh delivery/hero-lifetime/import-2.log "$GODOT_BIN" --headless --path godot --editor --import
+          bash tools/run-validated-godot.sh delivery/hero-lifetime/source.log timeout 120s "$GODOT_BIN" --headless --verbose --language ar --path godot --script res://tests/hero_model_preview_smoke.gd
+          ! grep -E 'ObjectDB.*leaked|Orphan StringName' delivery/hero-lifetime/source.log
+          python3 tools/prepare_strategy_export.py
+          "$GODOT_BIN" --headless --path godot --export-pack "Android APK" "$RUNNER_TEMP/lotv-hero-lifetime.zip" > delivery/hero-lifetime/export-pack.log 2>&1
+          mkdir -p "$RUNNER_TEMP/exported-hero"
+          unzip -q "$RUNNER_TEMP/lotv-hero-lifetime.zip" -d "$RUNNER_TEMP/exported-hero"
+          for n in 1 2 3 4 5; do
+            log="delivery/hero-lifetime/packed-hero-$n.log"
+            timeout 120s "$GODOT_BIN" --headless --verbose --language ar --path "$RUNNER_TEMP/exported-hero" --script "$GITHUB_WORKSPACE/godot/tests/hero_model_preview_smoke.gd" > "$log" 2>&1 || { tail -80 "$log"; exit 1; }
+            if grep -Eq 'SCRIPT ERROR|Parse Error|ObjectDB.*leaked|Orphan StringName|Leak detected' "$log"; then tail -80 "$log"; exit 1; fi
+            grep -F 'PASS on-demand actual mounted 3D hero' "$log"
+          done
+      - name: Render actual mobile companion after teardown fix
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null || ! compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends xvfb xauth mesa-vulkan-drivers
+          fi
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
+          export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/hero-lifetime"
+          bash tools/run-validated-godot.sh delivery/hero-lifetime/render.log timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --resolution 720x1600 --script res://tests/hero_model_preview_smoke.gd
+          for n in hero-mounted-ar.png hero-mounted-en.png hero-mounted-locked-ar.png; do test -s "delivery/hero-lifetime/$n"; done
+          ! grep -E 'ObjectDB.*leaked|Orphan StringName' delivery/hero-lifetime/render.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hero-lifetime-packed-review
+          path: delivery/hero-lifetime/
+          if-no-files-found: error
+          retention-days: 7
