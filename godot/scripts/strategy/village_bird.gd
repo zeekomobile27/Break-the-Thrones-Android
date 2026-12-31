@@ -5,6 +5,7 @@ static var _body_mesh: ArrayMesh
 static var _inner_meshes: Array[ArrayMesh] = []
 static var _outer_meshes: Array[ArrayMesh] = []
 static var _plumage: StandardMaterial3D
+static var legacy_unindexed_mesh_review:=false
 
 var _shoulders: Array[Node3D] = []
 var _wrists: Array[Node3D] = []
@@ -155,6 +156,7 @@ static func _build_body() -> ArrayMesh:
 	for i in 7:
 		var fan := float(i-3)/3.0
 		_loft(st,Vector3(fan*.019,.001,.09),Vector3(fan*.060,-.016,.235-absf(fan)*.031),.018,.005,ash,dark,5,8,true)
+	if not legacy_unindexed_mesh_review:st.index()
 	return st.commit()
 
 static func _build_inner(side: float) -> ArrayMesh:
@@ -176,6 +178,7 @@ static func _build_inner(side: float) -> ArrayMesh:
 		var f:=float(i)/6.0
 		var x:=.013+f*.171
 		_loft(st,Vector3(side*x,.014,-.023),Vector3(side*(x+.019),.010,.035+.009*f),.017,.006,pale,band,4,6,true)
+	if not legacy_unindexed_mesh_review:st.index()
 	return st.commit()
 
 static func _build_outer(side: float) -> ArrayMesh:
@@ -194,6 +197,7 @@ static func _build_outer(side: float) -> ArrayMesh:
 	for i in 8:
 		var f:=float(i)/7.0
 		_loft(st,Vector3(side*f*.119,.009,-.024),Vector3(side*(.024+f*.145),.007,.038-f*.008),.014,.004,pale,ash,4,6,true)
+	if not legacy_unindexed_mesh_review:st.index()
 	return st.commit()
 
 static func _create_models() -> void:

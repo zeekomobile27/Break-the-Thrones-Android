@@ -105,6 +105,8 @@ var vacant_plot_marker_mesh:BoxMesh
 var farm_soil_mesh:PlaneMesh
 var farm_border_mesh:BoxMesh
 var farm_leaf_meshes:Dictionary={}
+# Test-only original triangle-stream path; gameplay never changes it.
+var legacy_unindexed_repeated_mesh_review:=false
 var farm_crop_materials:Dictionary={}
 var frontage_plants_mesh: ArrayMesh
 var orchard_tree_meshes: Dictionary = {}
@@ -399,6 +401,9 @@ func _orchard_tree_mesh(kind:int) -> ArrayMesh:
 					if kind==1 and leaf%10==0:
 						_orchard_fruit(st,p,Color(.88,.42,.035),.057)
 	st.generate_normals()
+	# Index only after all original corner attributes are finalized.
+	# No decimation, welding across seams or normal regeneration.
+	if not legacy_unindexed_repeated_mesh_review:st.index()
 	var mesh:=st.commit()
 	orchard_tree_meshes[cache_key]=mesh
 	return mesh
@@ -1288,6 +1293,7 @@ func _frontage_plant_mesh() -> ArrayMesh:
 			tool.set_color(Color(.25,.38,.10))
 			tool.add_vertex(v)
 	tool.generate_normals()
+	if not legacy_unindexed_repeated_mesh_review:tool.index()
 	frontage_plants_mesh=tool.commit()
 	return frontage_plants_mesh
 
@@ -1323,6 +1329,7 @@ func _wall_climber_mesh()->ArrayMesh:
 						_orchard_leaf(st,tip,end,.031,Color(.71,.035,.18).lerp(Color(.96,.23,.40),rng.randf()))
 			a=b
 	st.generate_normals()
+	if not legacy_unindexed_repeated_mesh_review:st.index()
 	climbing_blossom_mesh=st.commit()
 	return climbing_blossom_mesh
 
@@ -1488,6 +1495,7 @@ func _farm_leaf_mesh(farm_tier:int)->ArrayMesh:
 			plant.set_uv(Vector2(pos.x*2.0,pos.y*2.0))
 			plant.add_vertex(pos)
 	plant.generate_normals()
+	if not legacy_unindexed_repeated_mesh_review:plant.index()
 	var leaf:=plant.commit()
 	farm_leaf_meshes[farm_tier]=leaf
 	return leaf
