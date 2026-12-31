@@ -147,7 +147,10 @@ func _verify_farm_cache(label:String)->void:
 		var arrays:Array=mm.mesh.surface_get_arrays(0)
 		var vertices:PackedVector3Array=arrays[Mesh.ARRAY_VERTEX]
 		var uvs:PackedVector2Array=arrays[Mesh.ARRAY_TEX_UV]
-		assert(vertices.size()==42 and uvs.size()==42)
+		assert(uvs.size()==vertices.size())
+		var raw_indices:Variant=arrays[Mesh.ARRAY_INDEX]
+		var indexed:bool=raw_indices!=null and raw_indices.size()>0
+		assert((raw_indices.size()==42 and vertices.size()<=42) if indexed else vertices.size()==42)
 		var cursor:=0
 		for branch in range(7):
 			var a:=TAU*float(branch)/7.0
@@ -158,8 +161,10 @@ func _verify_farm_cache(label:String)->void:
 			var middle:=direction*.06+Vector3(0,height*.62,0)
 			var vein:=Vector3(0,.025,0)
 			for pos in [vein,middle-across,middle+across,middle-across,tip,middle+across]:
-				assert(vertices[cursor].is_equal_approx(pos))
-				assert(uvs[cursor].is_equal_approx(Vector2(pos.x*2.0,pos.y*2.0)))
+				var vertex:int=int(raw_indices[cursor]) if indexed else cursor
+				assert(vertex>=0 and vertex<vertices.size())
+				assert(vertices[vertex].is_equal_approx(pos))
+				assert(uvs[vertex].is_equal_approx(Vector2(pos.x*2.0,pos.y*2.0)))
 				cursor+=1
 		if graphical:
 			for i in mm.instance_count:
