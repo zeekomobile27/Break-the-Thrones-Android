@@ -34,6 +34,7 @@ var busy:=false
 var starter_pack_available:=false
 var starter_pack_unclaimed:=false
 var language:="ar"
+var quality_caption:="الجودة: عالية (100%)"
 var unit:=1.0
 var hud_top:=Rect2()
 var hud_bottom:=Rect2()
@@ -112,6 +113,8 @@ func _relabel()->void:
 		modal_heading.text=_label("settings")
 		modal_detail.text=_t("اللغة وإدارة الحساب\nبيانات الجبال: SRTM / USGS عبر Mapzen Terrain Tiles\nنموذج Bay Horse: vinish.dev • CC BY 4.0 • عُدّل للتصغير واللون\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/","Language and account\nMountain elevation: SRTM / USGS via Mapzen Terrain Tiles\nBay Horse: vinish.dev • CC BY 4.0 • optimized and recolored\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/")
 		for key in modal_buttons:modal_buttons[key].text=_label(key)
+		modal_buttons.quality.text=quality_caption
+		modal_buttons.quality.tooltip_text=_t("اضغط للتبديل بين مستويات الجودة","Tap to cycle graphics quality")
 		modal_buttons.refresh.disabled=not receipt_ready or busy
 		modal_buttons.logout.disabled=not receipt_ready
 
@@ -137,7 +140,7 @@ func _create_modal()->void:
 	var grid:=GridContainer.new()
 	grid.columns=2
 	v.add_child(grid)
-	for key in ["lang","refresh","logout","close"]:
+	for key in ["quality","lang","refresh","logout","close"]:
 		var b:=Button.new()
 		b.name="Action_"+key
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -148,7 +151,10 @@ func _create_modal()->void:
 		b.add_theme_stylebox_override("pressed",_skin(Color("#2d1b10")))
 		b.add_theme_stylebox_override("disabled",_skin(Color("#332d27")))
 		b.pressed.connect(_modal_pressed.bind(key))
-		grid.add_child(b)
+		if key=="quality":
+			v.add_child(b)
+			v.move_child(b,grid.get_index())
+		else:grid.add_child(b)
 		modal_buttons[key]=b
 	add_child(modal)
 	modal.hide()
@@ -166,9 +172,13 @@ func _modal_pressed(key:String)->void:
 	if key=="close":hide_modal();return
 	if key=="refresh" and (not receipt_ready or busy):return
 	if key=="logout" and not receipt_ready:return
-	if key in ["lang","refresh","logout"]:
+	if key in ["quality","lang","refresh","logout"]:
 		if key=="logout":hide_modal()
 		action_requested.emit(key)
+
+func set_quality_caption(caption:String)->void:
+	quality_caption=caption
+	if is_instance_valid(modal):modal_buttons.quality.text=caption
 
 func hide_modal()->void:
 	if is_instance_valid(modal):modal.hide()

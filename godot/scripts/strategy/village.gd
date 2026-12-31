@@ -125,14 +125,42 @@ const DISTANT_ARCHITECTURE_ACTIVATE_DISTANCE:=160.0
 const CAMERA_TERRAIN_CELL:=8.0
 var camera_terrain_heights:Dictionary={}
 
-# CanvasItem text and hit-testing retain full screen resolution; apply only
-# to native Android and the explicit test probe.
+# Device-only quality preference. Restore native 3D pixels by default;
+# balanced and smooth are deliberate user choices, never silent degradation.
+# Both scenes share the root viewport. Camera, assets, lighting and UI stay fixed.
+const QUALITY_MODES=["high","balanced","smooth"]
+const QUALITY_SCALES={"high":1.0,"balanced":.92,"smooth":.78}
+const QUALITY_FILE="user://lotv_graphics.cfg"
+var render_quality_mode:="high"
+var _render_quality_preference_path:=QUALITY_FILE
+
+func _load_render_quality()->void:
+	render_quality_mode="high"
+	var config:=ConfigFile.new()
+	if config.load(_render_quality_preference_path)==OK:
+		var saved:Variant=config.get_value("graphics","quality","high")
+		if saved is String and saved in QUALITY_MODES:render_quality_mode=saved
+
 func _apply_mobile_render_budget(force_mobile:bool=false)->void:
 	if OS.has_feature("android") or force_mobile:
-		get_viewport().scaling_3d_scale=.78
+		get_viewport().scaling_3d_scale=float(QUALITY_SCALES[render_quality_mode])
+
+func _cycle_render_quality(persist:bool=true)->void:
+	var index:int=QUALITY_MODES.find(render_quality_mode)
+	render_quality_mode=QUALITY_MODES[(index+1)%QUALITY_MODES.size()]
+	_apply_mobile_render_budget(true)
+	if persist:
+		var config:=ConfigFile.new()
+		config.set_value("graphics","quality",render_quality_mode)
+		config.save(_render_quality_preference_path)
+
+func _render_quality_caption(lang:String)->String:
+	if lang=="ar":return str({"high":"الجودة: عالية (100%)","balanced":"الجودة: متوازنة (92%)","smooth":"الجودة: سلسة (78%)"}[render_quality_mode])
+	return str({"high":"Graphics: High (100%)","balanced":"Graphics: Balanced (92%)","smooth":"Graphics: Smooth (78%)"}[render_quality_mode])
 
 func _ready() -> void:
 	Engine.max_fps = 60
+	_load_render_quality()
 	_apply_mobile_render_budget()
 	root_geometry = Node3D.new()
 	add_child(root_geometry)

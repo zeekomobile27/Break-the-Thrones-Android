@@ -191,7 +191,7 @@ func _create_modal()->void:
 	modal_row=HBoxContainer.new()
 	modal_row.add_theme_constant_override("separation",5)
 	v.add_child(modal_row)
-	for key in ["upgrade","expand","farm","village","lang","refresh","logout","close"]:
+	for key in ["upgrade","expand","farm","village","lang","refresh","logout","close","quality"]:
 		var b:=Button.new()
 		b.name="Action_"+key
 		b.custom_minimum_size=Vector2(0,48)
@@ -204,7 +204,10 @@ func _create_modal()->void:
 		b.add_theme_stylebox_override("pressed",_skin(Color("#2d1b10")))
 		b.add_theme_stylebox_override("disabled",_skin(Color("#332d27"),Color("#6d6048")))
 		b.pressed.connect(_modal_pressed.bind(key))
-		modal_row.add_child(b)
+		if key=="quality":
+			v.add_child(b)
+			v.move_child(b,modal_row.get_index())
+		else:modal_row.add_child(b)
 		modal_buttons[key]=b
 	add_child(modal)
 	modal.hide()
@@ -763,6 +766,10 @@ func _modal_pressed(key:String)->void:
 		"lang":
 			village.language="en" if village.language=="ar" else "ar"
 			village._update_info()
+		"quality":
+			if village.has_method("_cycle_render_quality"):
+				village._cycle_render_quality()
+				_sync_modal()
 		"refresh":village._refresh()
 		"logout":
 			if village.session:village.session.sign_out()
@@ -813,6 +820,10 @@ func _sync_modal()->void:
 		detail=_t("اللغة وإدارة الاتصال بالحساب\nبيانات الجبال: SRTM / USGS، عبر Mapzen Terrain Tiles\nنموذج الحصان Bay Horse: vinish.dev • CC BY 4.0 • عُدّل للتصغير واللون\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/","Language and account connection\nMountain elevation: SRTM / USGS via Mapzen Terrain Tiles\nBay Horse model: vinish.dev • CC BY 4.0 • optimized and recolored\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/")
 		for key in ["lang","refresh","logout"]:
 			modal_buttons[key].show()
+		if village.has_method("_render_quality_caption"):
+			modal_buttons.quality.text=village._render_quality_caption(language)
+			modal_buttons.quality.tooltip_text=_t("اضغط للتبديل بين مستويات الجودة","Tap to cycle graphics quality")
+			modal_buttons.quality.show()
 		modal_buttons.lang.text="AR / EN"
 		modal_buttons.refresh.text=_t("تحديث","Refresh")
 		modal_buttons.refresh.disabled=village.request_busy

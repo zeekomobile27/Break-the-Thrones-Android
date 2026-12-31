@@ -103,6 +103,12 @@ func _run()->void:
 				var s:Vector2=root.get_final_transform()*hud.buttons.settings.get_global_rect().get_center()
 				_tap(s)
 				assert(hud.modal.visible,"actual settings tap missed on RTL/scaled phone")
+				await process_frame
+				hud.set_quality_caption("الجودة: متوازنة" if game_language=="ar" else "Graphics: Balanced")
+				var quality:Button=hud.modal_buttons.quality
+				assert(hud.modal.get_global_rect().encloses(quality.get_global_rect()))
+				_tap(root.get_final_transform()*quality.get_global_rect().get_center())
+				assert(actions.back()=="quality" and hud.modal.visible)
 				hud.hide_modal()
 				for key in ["castle","market","heroes","tasks"]:
 					var a:Vector2=root.get_final_transform()*hud.buttons[key].get_global_rect().get_center()

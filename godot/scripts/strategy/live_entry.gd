@@ -102,6 +102,7 @@ func _setup_live_controls() -> void:
 	outdoor_royal_hud=OutdoorHUD.new()
 	village_hud.add_child(outdoor_royal_hud)
 	outdoor_royal_hud.setup()
+	outdoor_royal_hud.set_quality_caption(_render_quality_caption(language))
 	outdoor_royal_hud.action_requested.connect(_outdoor_hud_action)
 	outdoor_royal_hud.resized.connect(_position_outdoor_panel)
 	outdoor_arc_layer=CanvasLayer.new()
@@ -124,6 +125,10 @@ func _position_outdoor_panel()->void:
 	panel.offset_bottom=-bottom
 
 func _outdoor_hud_action(key:String)->void:
+	if key=="quality":
+		_cycle_render_quality()
+		outdoor_royal_hud.set_quality_caption(_render_quality_caption(language))
+		return
 	_clear_outdoor_selection()
 	match key:
 		"castle":_focus_own()
@@ -928,6 +933,7 @@ func _update_info() -> void:
 			outdoor_royal_hud.starter_pack_available=false
 			outdoor_royal_hud.starter_pack_unclaimed=false
 			outdoor_royal_hud.language_changed(language)
+			outdoor_royal_hud.set_quality_caption(_render_quality_caption(language))
 			outdoor_royal_hud.apply_receipt({},"",-1,"",0,false,false)
 		return
 	var r: Dictionary=snapshot.resources
@@ -946,6 +952,7 @@ func _update_info() -> void:
 		outdoor_royal_hud.starter_pack_available=_starter_pack_available()
 		outdoor_royal_hud.starter_pack_unclaimed=_starter_pack_unclaimed()
 		outdoor_royal_hud.language_changed(language)
+		outdoor_royal_hud.set_quality_caption(_render_quality_caption(language))
 		outdoor_royal_hud.apply_receipt(r,str(own.name),int(own.tier),str(title.get(language,"")),int(snapshot.memberCount),true,request_busy)
 	upgrade_button.disabled=request_busy or not is_own or int(own.tier)>=snapshot.catalog.home.size()
 	expand_button.disabled=request_busy or not is_own or int(own.tier)<1 or bool(own.expanded)

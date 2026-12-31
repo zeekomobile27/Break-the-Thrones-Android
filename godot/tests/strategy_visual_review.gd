@@ -46,10 +46,32 @@ func _run() -> void:
 	village = load("res://scenes/strategy/village.tscn").instantiate()
 	root.add_child(village)
 	await process_frame
+	if OS.get_environment("LOTV_QUALITY_REVIEW_ONLY")=="1":
+		# Identical locked camera and 3D scene; compare former .78 mobile
+		# pixels against the new balanced and native options at actual 720x1600.
+		village.focus=Vector3(0,0,38)
+		village.desired_focus=village.focus
+		village.distance=13
+		village.desired_distance=13
+		village._sync_camera(1.0)
+		village.process_mode=Node.PROCESS_MODE_DISABLED
+		var locked_camera:Transform3D=village.camera.global_transform
+		var locked_ui:=root.get_visible_rect()
+		for mode:String in ["smooth","balanced","high"]:
+			village.render_quality_mode=mode
+			village._apply_mobile_render_budget(true)
+			assert(village.camera.global_transform==locked_camera and root.get_visible_rect()==locked_ui)
+			await _snap("quality-%s.png"%mode)
+		print("PASS actual identical-camera native/balanced/smooth mobile renderer captures; not phone FPS")
+		quit(0)
+		return
 	if OS.get_environment("LOTV_MOBILE_FRAME_ONLY")=="1":
 		var ui_viewport:=root.get_visible_rect()
 		village._apply_mobile_render_budget(true)
-		assert(is_equal_approx(root.scaling_3d_scale,.78))
+		assert(is_equal_approx(root.scaling_3d_scale,1.0))
+		for expected:float in [.92,.78,1.0]:
+			village._cycle_render_quality(false)
+			assert(is_equal_approx(root.scaling_3d_scale,expected))
 		assert(root.get_visible_rect().is_equal_approx(ui_viewport))
 		village.focus=Vector3.ZERO
 		village.desired_focus=Vector3.ZERO
