@@ -41,6 +41,7 @@ def verify_asset(directory,require_clearance=False,engine_dir=None):
         assert tack['max_endpoint_error_m']<=.002 and tack['min_guide_side_m']>.145
         assert .50<tack['min_length_m']<=tack['max_length_m']<1.45
         assert tack['coat_overrides']>=1 and tack['stirrup_overrides']==2
+        assert tack['coat_sample_count']>=100 and tack['coat_review_luma']>tack['coat_source_luma']+.025
         shots=r['actual_rendered_screenshots'];assert len(shots)==8
         for file in shots:
             p=Path(file).resolve()

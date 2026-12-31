@@ -225,10 +225,10 @@ func _run()->void:
 	var diag:=Camera3D.new()
 	root.add_child(diag)
 	diag.projection=Camera3D.PROJECTION_ORTHOGONAL
-	diag.size=4.5
+	diag.size=5.7
 	diag.far=100.0
 	var basis:Basis=court.estate_camera.global_basis
-	diag.global_transform=Transform3D(basis,horse.to_global(Vector3(0,1.45,.12))+basis.z*20)
+	diag.global_transform=Transform3D(basis,horse.to_global(Vector3(0,1.42,.20))+basis.z*20)
 	diag.current=true
 	await _frame(horse.idle_clip,idle,0.0)
 	if not await _save("04-mounted-tack-diagnostic-only"):
@@ -239,7 +239,7 @@ func _run()->void:
 	_audit_tack(horse.idle_clip,idle)
 	_audit_tack(horse.walk_clip,walk)
 	var tack_ok:bool=tack_valid and numeric_tack_samples==82 and tack.max_endpoint_error<.002 and tack.min_path_width>.145 and tack.min_rein_length>.5 and tack.max_rein_length<1.45
-	var report={"reins":{"pass":tack_ok,"samples":numeric_tack_samples,"max_endpoint_error_m":tack.max_endpoint_error,"min_guide_side_m":tack.min_path_width,"min_length_m":tack.min_rein_length,"max_length_m":tack.max_rein_length,"coat_overrides":tack.coat_overrides,"stirrup_overrides":tack.stirrup_overrides},"review_only":true,"visual_approved":false,"actual_rendered_screenshots":saved,"numeric_clearance_pass":meta.numeric_clearance_pass,"max_attachment_error_m":max_anchor_error,"sha256":meta.output_sha256,"rider_animation_tracks":[ri.get_track_count(),rw.get_track_count()],"actual_scene":true}
+	var report={"reins":{"pass":tack_ok,"samples":numeric_tack_samples,"max_endpoint_error_m":tack.max_endpoint_error,"min_guide_side_m":tack.min_path_width,"min_length_m":tack.min_rein_length,"max_length_m":tack.max_rein_length,"coat_overrides":tack.coat_overrides,"stirrup_overrides":tack.stirrup_overrides,"coat_source_luma":tack.coat_source_luma,"coat_review_luma":tack.coat_review_luma,"coat_sample_count":tack.coat_sample_count},"review_only":true,"visual_approved":false,"actual_rendered_screenshots":saved,"numeric_clearance_pass":meta.numeric_clearance_pass,"max_attachment_error_m":max_anchor_error,"sha256":meta.output_sha256,"rider_animation_tracks":[ri.get_track_count(),rw.get_track_count()],"actual_scene":true}
 	var file:=FileAccess.open(output_dir.path_join("mounted_engine_review.json"),FileAccess.WRITE)
 	if file==null:
 		_fail("could not save rendered review report")

@@ -69,3 +69,14 @@ captures remain; an eighth diagnostic uses a separate temporary close camera
 only in the test scene. No gameplay camera, pan/zoom bounds or palace change,
 no production integration. Inspect the screenshot for believable hand grip,
 head tack, neck clearance and seated feet before approval.
+
+
+### Revision 3 coat refinement
+Actual revision 2 diagnostic confirms reins, realistic seated posture and
+bronze stirrups, but the horse still appears almost black. The review now
+creates an instance-only monotonic tonal derivative of its original imported
+coat texture (preserving texture detail, patterned socks and alpha) rather than
+changing lighting or copying a new horse. Both source and derived sampled
+luminance are reported and tested. The separate diagnostic camera is widened
+to include the entire muzzle; approved gameplay camera remains unchanged.
+The derived texture is review-only and not a new production asset.

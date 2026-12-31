@@ -23,6 +23,9 @@ var samples:=0
 var valid:=false
 var coat_overrides:=0
 var stirrup_overrides:=0
+var coat_source_luma:=0.0
+var coat_review_luma:=0.0
+var coat_sample_count:=0
 
 func setup(horse_node:Node3D, rider_skeleton:Skeleton3D, rider_root:Node3D)->bool:
 	horse=horse_node
@@ -56,7 +59,11 @@ func setup(horse_node:Node3D, rider_skeleton:Skeleton3D, rider_root:Node3D)->boo
 			var src:=mi.mesh.surface_get_material(i) as StandardMaterial3D
 			if src!=null and src.resource_name.to_lower()=="coat":
 				var coat:=src.duplicate() as StandardMaterial3D
-				coat.albedo_color=Color(.84,.60,.43,1)
+				if src.albedo_texture==null:return false
+				var texture:=_lift_bay_coat(src.albedo_texture)
+				if texture==null:return false
+				coat.albedo_texture=texture
+				coat.albedo_color=Color(1,.92,.82,1)
 				mi.set_surface_override_material(i,coat)
 				coat_overrides+=1
 	for node in rider_root.find_children("Mounted_stirrup_?","MeshInstance3D",true,false):
@@ -66,6 +73,35 @@ func setup(horse_node:Node3D, rider_skeleton:Skeleton3D, rider_root:Node3D)->boo
 	if coat_overrides<1 or stirrup_overrides!=2:return false
 	valid=true
 	return true
+
+# The previously reviewed bay coat was still a black silhouette. A simple
+# multiplier cannot lift near-zero source texels. Build an instance-only
+# monotone tonal derivative with preserved texture variation and light socks;
+# the original imported texture/material remain shared and unchanged.
+func _lift_bay_coat(source:Texture2D)->ImageTexture:
+	var img:=source.get_image()
+	if img==null or img.is_empty():return null
+	if img.is_compressed() and img.decompress()!=OK:return null
+	img.convert(Image.FORMAT_RGBA8)
+	img.clear_mipmaps()
+	var step:=maxi(1,int(img.get_width()/64.0))
+	var old_sum:=0.0
+	var new_sum:=0.0
+	for y in img.get_height():
+		for x in img.get_width():
+			var c:=img.get_pixel(x,y)
+			var adjusted:=Color(.04+.95*pow(c.r,.62),.04+.95*pow(c.g,.62),.04+.95*pow(c.b,.62),c.a)
+			img.set_pixel(x,y,adjusted)
+			if x%step==0 and y%step==0 and c.a>.95:
+				old_sum+=.2126*c.r+.7152*c.g+.0722*c.b
+				new_sum+=.2126*adjusted.r+.7152*adjusted.g+.0722*adjusted.b
+				coat_sample_count+=1
+	if coat_sample_count<100:return null
+	coat_source_luma=old_sum/coat_sample_count
+	coat_review_luma=new_sum/coat_sample_count
+	if coat_review_luma<=coat_source_luma+.025:return null
+	if img.generate_mipmaps()!=OK:return null
+	return ImageTexture.create_from_image(img)
 
 func _head_point(p:Vector3)->Vector3:
 	var rest_local:=head.to_local(horse.to_global(p*float(horse.HORSE_SCALE)))
