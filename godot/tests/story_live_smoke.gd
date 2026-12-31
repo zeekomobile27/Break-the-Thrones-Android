@@ -30,7 +30,29 @@ class FakeSession extends VillageSession:
 		return {"ok":true,"story":{"schemaVersion":1,"chapter":"heirs-oath","week":1,"revision":progress,"startedAtMs":START,"serverTimeMs":START,"nextChapterEarliestMs":START+PANEL.WEEK_MS,"complete":progress==PANEL.IDS.size(),"nextChapterPublished":false,"homeTier":actual_home,"beat":beat,"choices":chosen.duplicate(true),"receipt":receipt}}
 
 func _initialize()->void:
+	_check_story_continuity()
 	call_deferred("_run")
+
+func _check_story_continuity()->void:
+	assert(CONT.dialogue_for("return",[])==CONT.BEATS["return"].dialogue)
+	for beat in CONT.FOLLOWUPS:
+		var follow:Dictionary=CONT.FOLLOWUPS[beat]
+		var choices:Array=follow.lines.keys()
+		assert(choices.size()==2)
+		var a:Array=CONT.dialogue_for(beat,[{"beat":follow.previous,"choice":choices[0]}])
+		var b:Array=CONT.dialogue_for(beat,[{"beat":follow.previous,"choice":choices[1]}])
+		assert(a.size()==CONT.BEATS[beat].dialogue.size()+1 and b.size()==a.size())
+		assert(a[1][2]!=b[1][2] and a[1][3]!=b[1][3])
+		assert(a[1][2].length()>30 and a[1][3].length()>30 and a[1].size()==4)
+		assert(CONT.dialogue_for(beat,[{"beat":"forged","choice":choices[0]}])==CONT.BEATS[beat].dialogue)
+		assert(CONT.dialogue_for(beat,[{"beat":follow.previous,"choice":"forged"}])==CONT.BEATS[beat].dialogue)
+		a[1][2]="not persistent"
+		assert(CONT.dialogue_for(beat,[{"beat":follow.previous,"choice":choices[0]}])[1][2]!="not persistent")
+	for beat in CONT.BEATS:
+		for choice in CONT.BEATS[beat].choices:
+			assert(not CONT.choice_caption(beat,choice,"ar").is_empty() and not CONT.choice_caption(beat,choice,"en").is_empty())
+	print("PASS six bilingual follow-up variants, authoritative choice linkage, immutable text and choice recap")
+
 
 func _receipt(tier:int)->Dictionary:
 	var plots:Array=[]
@@ -48,6 +70,12 @@ func _find_button(node:Node,caption:String)->Button:
 		var child:=_find_button(c,caption)
 		if child!=null:return child
 	return null
+
+func _has_label(node:Node,caption:String)->bool:
+	if node is Label and node.text.contains(caption):return true
+	for c in node.get_children():
+		if _has_label(c,caption):return true
+	return false
 
 func _run()->void:
 	if "--panel-only" in OS.get_cmdline_user_args():
@@ -174,6 +202,8 @@ func _standalone()->void:
 	assert(panel.story.beat.available and panel.heading.text.contains("Heir"))
 	_find_button(panel,"Read full dialogue").pressed.emit()
 	await _settle()
+	assert(_has_label(panel,CONT.FOLLOWUPS["first-home"].lines.listen[3]))
+	assert(not _has_label(panel,CONT.FOLLOWUPS["first-home"].lines.ask[3]))
 	_find_button(panel,"Put the dwelling first").pressed.emit()
 	await _settle()
 	assert(panel.story.revision==2)
@@ -190,6 +220,9 @@ func _standalone()->void:
 	_find_button(panel,"Prepare a joint petition to the council").pressed.emit()
 	await _settle()
 	assert(panel.story.complete and not panel.story.nextChapterPublished)
+	assert(_has_label(panel,"Your saved chapter decisions"))
+	for row in panel.story.choices:
+		assert(_has_label(panel,CONT.local(CONT.BEATS[row.beat].title,"en")+" • "+CONT.choice_caption(row.beat,row.choice,"en")))
 	panel.clear_session()
 	assert(not panel.visible and panel.story.is_empty())
 	print("PASS actual StoryPanel control: bilingual, gating, retry ID, server-only receipts, completion")
