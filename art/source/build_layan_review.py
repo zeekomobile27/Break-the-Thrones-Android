@@ -337,7 +337,14 @@ for j,(z,rx,ry,cy,opening) in enumerate(profiles):
     for k in range(S+1):
         a=opening+(math.tau-2*opening)*k/S
         fold=1+.017*math.sin(a*9+(z-1.265)*12)+.006*math.sin(a*17-(z-1.265)*8)
-        P.append((rx*math.sin(a)*fold,cy-ry*math.cos(a)*fold,z+.0012*math.sin(a*5)))
+        # Actual R6 BVH on imported posed mesh located the only outside-seam
+        # contacts at posterior neck (x~.06,y~+.03,z~1.35; rest z~1.37).
+        # Give the back neckline a tapered 18mm maximum radial cloth air gap,
+        # symmetrical rear only, fading toward both face edges and shoulders.
+        # No change to the actual exposed face opening or allowed collar seam.
+        rear=max(0.,-math.cos(a))
+        pad=.018*math.exp(-((z-1.375)/.032)**4)*rear
+        P.append(((rx*fold+pad)*math.sin(a),cy-(ry*fold+pad)*math.cos(a),z+.0012*math.sin(a*5)))
         blend=smoothstep((z-1.30)/.11)
         W.append([('head',blend),('neck01',(1-blend)*.66),('spine02',(1-blend)*.34)])
 for j in range(len(profiles)-1):
@@ -588,7 +595,7 @@ if tris>45000:failures.append('triangle_budget')
 if len(raw)>20000000:failures.append('file_budget')
 if len(g.get('skins',[]))!=1:failures.append('skin_count')
 report={'review_only':True,'visual_approved':False,'source_identity':'adult female morph and original historical garment; no male model','adult_height_m':height,'female_source_git_blob':'9d1f0cbeedc9a6a51abe33f1ebb5fa7c5a7edbf1',
-    'masked_skin_uv_fraction':coverage,'skin_tone_linear_audit':skin_tone_audit,'shoulder_smooth_max_m':shoulder_smooth_max,'rounded_scarf_profile_count':len(profiles),'skin_meshes':['Layan_Exposed_face','Layan_Exposed_hand_L','Layan_Exposed_hand_R'],'cloth_meshes':[upper.name,lower.name,hood.name,sash.name],
+    'masked_skin_uv_fraction':coverage,'skin_tone_linear_audit':skin_tone_audit,'shoulder_smooth_max_m':shoulder_smooth_max,'rounded_scarf_profile_count':len(profiles),'posterior_neck_air_gap_max_m':.018,'skin_meshes':['Layan_Exposed_face','Layan_Exposed_hand_L','Layan_Exposed_hand_R'],'cloth_meshes':[upper.name,lower.name,hood.name,sash.name],
     'triangle_count':tris,'bytes':len(raw),'bone_count':len(arm.bones),'normalized_weights':not weight_errors,'clearance':clearance,'numeric_failures':failures,'numeric_pass':not failures,
     'idle_zero_bone_matrix_delta':baseline_audit,'channel_compaction':compaction,'output_sha256':hashlib.sha256(raw).hexdigest(),'animations':[a['name'] for a in g.get('animations',[])]}
 out.with_suffix('.json').write_text(json.dumps(report,indent=2))
