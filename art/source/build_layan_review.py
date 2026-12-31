@@ -6,7 +6,7 @@ Run via tools/generate_layan_review.py. Visual approval is always separate.
 """
 import bpy, math, json, hashlib, sys
 import numpy as np
-from mathutils import Vector, Quaternion
+from mathutils import Vector, Quaternion, Matrix
 from mathutils.bvhtree import BVHTree
 from pathlib import Path
 
@@ -315,7 +315,10 @@ def aim(n,direction):
     b=rig.pose.bones[n];direction=Vector(direction)
     if direction.length<1e-8:return
     current=(b.tail-b.head).normalized();delta=current.rotation_difference(direction.normalized())
-    m=delta.to_matrix().to_4x4()@b.matrix;m.translation=b.head.copy();b.matrix=m;update()
+    m=delta.to_matrix().to_4x4()@b.matrix;m.translation=b.head.copy();b.matrix=m
+    # Preserve fixed anatomical bone translations and unit scale after
+    # world-space aim decomposition. Never accumulate pose scale/shear.
+    b.location=(0,0,0);b.scale=(1,1,1);update()
 def rotate(n,axis,angle):
     b=rig.pose.bones[n];local=b.bone.matrix_local.to_quaternion().inverted()@Vector(axis);b.rotation_quaternion=Quaternion(local,angle)
 def chain(names,target,pole):
@@ -329,10 +332,42 @@ def chain(names,target,pole):
     mid=start+axis*along+bend*math.sqrt(max(0,l1*l1-along*along))
     for n in names[:2]:aim(n,mid-point(n))
     for n in names[2:]:aim(n,Vector(target)-point(n))
+def pose_arm(sg,L,lifting,phase):
+    hand=Vector((sg*(.285+.015*lifting),-.080-.245*lifting,.925+.185*lifting+.004*math.sin(phase+sg)))
+    chain([n+'.'+L for n in ['upperarm01','upperarm02','lowerarm01','lowerarm02']],hand,(sg*.18,.83,-.46))
+    fore=rig.pose.bones['lowerarm02.'+L];d=(fore.tail-fore.head).normalized()
+    aim('wrist.'+L,(d*.96+Vector((0,-.08,-.25))*.04).normalized())
+    idx=point('finger2-1.'+L);pinky=point('finger5-1.'+L)
+    forward=((idx+pinky)*.5-point('wrist.'+L)).normalized()
+    palm=(idx-pinky).cross(forward).normalized()
+    if palm.x*sg>0:palm=-palm
+    # Gentle forearm-aligned wrist twist: palm inward at rest, slightly
+    # outward/up during speech. It avoids folding the hand into its cuff.
+    wrist_b=rig.pose.bones['wrist.'+L];axis=(wrist_b.tail-wrist_b.head).normalized()
+    current=palm-axis*palm.dot(axis)
+    wanted=Vector((-sg*(1-.48*lifting),-.40*lifting,.70*lifting));wanted-=axis*wanted.dot(axis)
+    if current.length>1e-6 and wanted.length>1e-6:
+        current.normalize();wanted.normalize()
+        angle=math.atan2(axis.dot(current.cross(wanted)),current.dot(wanted))
+        angle=max(-.85,min(.85,angle))
+        m=Quaternion(axis,angle).to_matrix().to_4x4()@wrist_b.matrix;m.translation=wrist_b.head.copy();wrist_b.matrix=m
+        wrist_b.location=(0,0,0);wrist_b.scale=(1,1,1);update()
+    idx=point('finger2-1.'+L);pinky=point('finger5-1.'+L)
+    forward=((idx+pinky)*.5-point('wrist.'+L)).normalized()
+    palm=(idx-pinky).cross(forward).normalized()
+    if palm.x*sg>0:palm=-palm
+    for digit in range(2,6):
+        for seg in range(1,4):
+            n=f'finger{digit}-{seg}.{L}'
+            if n not in rig.pose.bones:continue
+            b=rig.pose.bones[n];axis=(b.tail-b.head).normalized()
+            aim(n,axis+palm*(.18+.04*(digit-2)+.03*seg)*(1-.68*lifting))
+
+    update()
 def gesture(t,style):
     phase=math.tau*t
     for b in rig.pose.bones:
-        b.rotation_mode='QUATERNION';b.rotation_quaternion=Quaternion();b.location=(0,0,0)
+        b.rotation_mode='QUATERNION';b.matrix_basis=Matrix.Identity(4)
     # Quiet breath, attentive gaze and restrained adult hand movement.
     rotate('spine02',(1,0,0),.012*math.sin(phase))
     rotate('spine01',(0,0,1),.009*math.sin(phase))
@@ -343,40 +378,10 @@ def gesture(t,style):
     for sg,L in [(1,'L'),(-1,'R')]:
         chain([n+'.'+L for n in ['upperleg01','upperleg02','lowerleg01','lowerleg02']],(sg*.111,-.033,.070),(0,-1,.04))
         aim('foot.'+L,(sg*.075,-1,-.43))
-    pulse=math.sin(math.pi*t)**2 if style=='Speak' else 0
     for sg,L in [(1,'L'),(-1,'R')]:
-        # One hand gently opens toward the listener while the other remains
-        # naturally beside the body; no angry flailing or invented lip sync.
-        lifting=pulse if L=='R' else 0
-        hand=Vector((sg*(.285+.015*lifting),-.080-.245*lifting,.925+.185*lifting+.004*math.sin(phase+sg)))
-        chain([n+'.'+L for n in ['upperarm01','upperarm02','lowerarm01','lowerarm02']],hand,(sg*.18,.83,-.46))
-        fore=rig.pose.bones['lowerarm02.'+L];d=(fore.tail-fore.head).normalized()
-        aim('wrist.'+L,(d*.96+Vector((0,-.08,-.25))*.04).normalized())
-        idx=point('finger2-1.'+L);pinky=point('finger5-1.'+L)
-        forward=((idx+pinky)*.5-point('wrist.'+L)).normalized()
-        palm=(idx-pinky).cross(forward).normalized()
-        if palm.x*sg>0:palm=-palm
-        # Gentle forearm-aligned wrist twist: palm inward at rest, slightly
-        # outward/up during speech. It avoids folding the hand into its cuff.
-        wrist_b=rig.pose.bones['wrist.'+L];axis=(wrist_b.tail-wrist_b.head).normalized()
-        current=palm-axis*palm.dot(axis)
-        wanted=Vector((-sg*(1-.48*lifting),-.40*lifting,.70*lifting));wanted-=axis*wanted.dot(axis)
-        if current.length>1e-6 and wanted.length>1e-6:
-            current.normalize();wanted.normalize()
-            angle=math.atan2(axis.dot(current.cross(wanted)),current.dot(wanted))
-            angle=max(-.85,min(.85,angle))
-            m=Quaternion(axis,angle).to_matrix().to_4x4()@wrist_b.matrix;m.translation=wrist_b.head.copy();wrist_b.matrix=m;update()
-        idx=point('finger2-1.'+L);pinky=point('finger5-1.'+L)
-        forward=((idx+pinky)*.5-point('wrist.'+L)).normalized()
-        palm=(idx-pinky).cross(forward).normalized()
-        if palm.x*sg>0:palm=-palm
-        for digit in range(2,6):
-            for seg in range(1,4):
-                n=f'finger{digit}-{seg}.{L}'
-                if n not in rig.pose.bones:continue
-                b=rig.pose.bones[n];axis=(b.tail-b.head).normalized()
-                aim(n,axis+palm*(.18+.04*(digit-2)+.03*seg)*(1-.68*lifting))
+        pose_arm(sg,L,0.,phase)
     update()
+
 def bvh(obj):
     dep=bpy.context.evaluated_depsgraph_get();ev=obj.evaluated_get(dep);mesh=ev.to_mesh()
     try:
@@ -424,9 +429,11 @@ for L in ['L','R']:
 # keyframes must not be evaluated while the IK modifies actual pose matrices.
 # Speak's return retraces the proven outward gesture instead of a different
 # arm/wrist rotation on descent. Preserve a deterministic exact loop endpoint.
+idle_zero=None;idle_eval_zero=None;baseline_audit={}
 for name,style,frames in [('Layan_Idle','Idle',90),('Layan_Listen','Listen',90),('Layan_Speak','Speak',105)]:
     rig.animation_data.action=None
     for track in rig.animation_data.nla_tracks:track.mute=True
+    scene.frame_set(0);update()
     solved=[]
     for i in range(frames+1):
         t=i/frames
@@ -434,20 +441,33 @@ for name,style,frames in [('Layan_Idle','Idle',90),('Layan_Listen','Listen',90),
         # return. Halfway hand height has zero velocity; tiny breathing
         # remains restrained and the hand does not traverse a new path.
         safe_t=min(t,1.-t) if style=='Speak' else t
-        gesture(safe_t,style)
+        # Speak starts from precisely the neutral Idle body, not a new
+        # full-body solve. Only the right arm is independently articulated.
+        gesture(safe_t,'Idle' if style=='Speak' else style)
+        if style=='Speak':
+            pulse=math.sin(math.pi*safe_t)**2
+            if pulse>.005:
+                a=rig.pose.bones['upperarm01.R']
+                for b in [a,*a.children_recursive]:
+                    b.rotation_mode='QUATERNION';b.matrix_basis=Matrix.Identity(4)
+                update()
+                pose_arm(-1,'R',pulse,math.tau*safe_t)
         state={}
         for n in animated:
             b=rig.pose.bones[n]
             q=b.rotation_quaternion.copy();q.normalize()
             if solved and q.dot(solved[-1][n][0])<0:q.negate()
             state[n]=(q,b.location.copy())
+        if style=='Speak' and (i==0 or i==frames):
+            state={n:(q.copy(),loc.copy()) for n,(q,loc) in idle_zero.items()}
         solved.append(state)
+    if style=='Idle':idle_zero={n:(q.copy(),loc.copy()) for n,(q,loc) in solved[0].items()}
     solved[-1]={n:(q.copy(),loc.copy()) for n,(q,loc) in solved[0].items()}
     act=bpy.data.actions.new(name);act.use_fake_user=True;rig.animation_data.action=act
     for i,state in enumerate(solved):
         scene.frame_set(i)
         for n,(rotation,location) in state.items():
-            b=rig.pose.bones[n];b.rotation_quaternion=rotation;b.location=location
+            b=rig.pose.bones[n];b.rotation_quaternion=rotation;b.location=location;b.scale=(1,1,1)
             b.keyframe_insert(data_path='rotation_quaternion',frame=i,group=n)
             if n=='root':b.keyframe_insert(data_path='location',frame=i,group=n)
     for fc in act.fcurves:
@@ -457,7 +477,13 @@ for name,style,frames in [('Layan_Idle','Idle',90),('Layan_Listen','Listen',90),
     samples=[]
     for i in sorted(set(round(k*frames/8) for k in range(9))):
         scene.frame_set(i);update()
-        samples.append(inspect_pose(style,i/frames))
+        row=inspect_pose(style,i/frames)
+        row['max_local_scale_error']=max(abs(float(x)-1.) for b in rig.pose.bones for x in b.scale)
+        if i==0:
+            eval_pose={b.name:np.asarray(b.matrix_basis,dtype=float).copy() for b in rig.pose.bones}
+            if style=='Idle':idle_eval_zero=eval_pose
+            baseline_audit[name]=max(float(np.max(np.abs(eval_pose[n]-idle_eval_zero[n]))) for n in eval_pose)
+        samples.append(row)
     clearance[name]={key:max(sample[key] for sample in samples) for key in samples[0]}
     clearance[name]['samples']=len(samples)
     clearance[name]['sample_detail']=samples
@@ -465,7 +491,8 @@ for name,style,frames in [('Layan_Idle','Idle',90),('Layan_Listen','Listen',90),
     track=rig.animation_data.nla_tracks.new();track.name=name;strip=track.strips.new(name,0,act);strip.name=name
     track.mute=True
 for track in rig.animation_data.nla_tracks:track.mute=False
-failures=[name for name,row in clearance.items() if any(row[k] for k in ['face_scarf_surface_intersections','hand_sleeve_outside_cuff','hand_gown_or_scarf','gown_outside_waist_seam','scarf_above_collar_intersections','shoe_above_hem_intersections']) or row['below_floor_m']>.018]
+failures=[name for name,row in clearance.items() if any(row[k] for k in ['face_scarf_surface_intersections','hand_sleeve_outside_cuff','hand_gown_or_scarf','gown_outside_waist_seam','scarf_above_collar_intersections','shoe_above_hem_intersections']) or row['below_floor_m']>.018 or row['max_local_scale_error']>1e-5]
+if baseline_audit.get('Layan_Speak',1.)>1e-5:failures.append('speak_idle_baseline_mismatch')
 scene.frame_set(0)
 bpy.ops.object.select_all(action='DESELECT');rig.select_set(True)
 for ob in models:ob.select_set(True)
@@ -478,7 +505,7 @@ if len(g.get('skins',[]))!=1:failures.append('skin_count')
 report={'review_only':True,'visual_approved':False,'source_identity':'adult female morph and original historical garment; no male model','adult_height_m':height,'female_source_git_blob':'9d1f0cbeedc9a6a51abe33f1ebb5fa7c5a7edbf1',
     'masked_skin_uv_fraction':coverage,'skin_meshes':['Layan_Exposed_face','Layan_Exposed_hand_L','Layan_Exposed_hand_R'],'cloth_meshes':[upper.name,lower.name,hood.name,sash.name],
     'triangle_count':tris,'bytes':len(raw),'bone_count':len(arm.bones),'normalized_weights':not weight_errors,'clearance':clearance,'numeric_failures':failures,'numeric_pass':not failures,
-    'output_sha256':hashlib.sha256(raw).hexdigest(),'animations':[a['name'] for a in g.get('animations',[])]}
+    'idle_zero_bone_matrix_delta':baseline_audit,'output_sha256':hashlib.sha256(raw).hexdigest(),'animations':[a['name'] for a in g.get('animations',[])]}
 out.with_suffix('.json').write_text(json.dumps(report,indent=2))
 print(json.dumps(report,indent=2))
 if failures:raise RuntimeError('REVIEW CANDIDATE ONLY: geometry gates failed, no approval: '+str(failures))
