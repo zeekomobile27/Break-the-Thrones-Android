@@ -68,6 +68,11 @@ func _capture(name:String)->void:
 	f.close()
 	shots.append(path)
 
+func _walking_actor(estate:Node3D)->Node3D:
+	for r:Dictionary in estate.court_residents:
+		if r.role=="walk":return r.node
+	return null
+
 func _snapshot_camera(court:Control)->Dictionary:
 	var visible:Dictionary={}
 	for key in court.buttons:visible[key]=court.buttons[key].visible
@@ -82,7 +87,7 @@ func _check_restore(court:Control,pre:Dictionary)->void:
 	for key in pre.hud_visibility:assert(court.buttons[key].visible==pre.hud_visibility[key])
 
 func _report_visual()->void:
-	assert(shots.size()==3)
+	assert(shots.size()==4)
 	var f:=FileAccess.open(output_dir.path_join("weekly_intro_review.json"),FileAccess.WRITE)
 	assert(f!=null)
 	f.store_string(JSON.stringify({"actual_scene":true,"actual_screenshots":shots,"actual_actor":true,"renderer":DisplayServer.get_name(),"camera_restored":true,"hud_restored":true,"rtl_ltr_verified":true,"no_progress_mutation":true,"full_retry_navigation_proof":"separate headless smoke","review_only":true,"visual_approved":false},"\t"))
@@ -174,7 +179,7 @@ func _run()->void:
 	await create_timer(.5).timeout
 	await _capture("03-real-en-opening")
 	# The actual desktop software renderer is much slower than headless.
-	# The graphical branch proves the three visual shots and restoration;
+	# The graphical branch proves four visual shots and restoration;
 	# full retry/navigation assertions run separately in the headless test.
 	if not output_dir.is_empty():
 		_find_button(panel,"Return to reading").pressed.emit()
@@ -182,8 +187,36 @@ func _run()->void:
 		_check_restore(court,pre)
 		assert(actor.transform.is_equal_approx(actor_before))
 		assert(fake.requests==requests and fake.progress==0 and scene.snapshot.resources.gold==500)
+		# Isolated fixture advances to the verified inherited-home scene.
+		# This is an actual scene render after the newly built dwelling.
+		panel.close()
+		fake.progress=1
+		fake.chosen=[{"beat":"return","choice":"listen"}]
+		fake.actual_home=1
+		scene._strategy_ready(_receipt(1))
+		scene.language="ar"
+		scene._update_info()
+		await _settle()
+		missions.pressed.emit()
+		await _settle()
+		assert(panel.story.beat.id=="first-home" and panel.story.beat.available)
+		estate=court.estate
+		actor=_walking_actor(estate)
+		assert(is_instance_valid(actor))
+		pre=_snapshot_camera(court)
+		actor_before=actor.transform
+		requests=fake.requests
+		_find_button(panel,"شاهد مشهد الدار ثلاثي الأبعاد").pressed.emit()
+		assert(panel.intro_stage.active and estate.story_staged_resident==actor and actor._motion_state=="idle")
+		var home_projected:Vector2=court.estate_camera.unproject_position(actor.global_position+Vector3(0,.75,0))
+		assert(home_projected.x>0 and home_projected.x<root.get_visible_rect().size.x and home_projected.y>0 and home_projected.y<root.get_visible_rect().size.y*.53)
+		await _capture("04-real-ar-dwelling")
+		_find_button(panel,"العودة للقراءة العادية").pressed.emit()
+		assert(not panel.intro_stage.active and estate.story_staged_resident==null)
+		_check_restore(court,pre)
+		assert(actor.transform.is_equal_approx(actor_before) and fake.requests==requests and panel.story.revision==1)
 		_report_visual()
-		print("PASS three actual graphical weekly scene captures and exact restoration; visual inspection required")
+		print("PASS four actual graphical weekly scene captures and exact restoration; visual inspection required")
 		scene.queue_free()
 		quit(0)
 		return
@@ -202,6 +235,36 @@ func _run()->void:
 	assert(fake.attempted.requestId==request_id and fake.progress==1 and panel.story.revision==1)
 	assert(_find_button(panel,"Watch the 3D opening scene")==null)
 	assert(scene.snapshot.resources.gold==500 and scene.snapshot.ownRevision==1)
+	# With the real inherited home ready, the next scene uses Salem waiting
+	# at the proven courtyard path. No repeated approach animation or write.
+	panel.close()
+	fake.actual_home=1
+	scene._strategy_ready(_receipt(1))
+	await _settle()
+	missions.pressed.emit()
+	await _settle()
+	assert(panel.story.beat.id=="first-home" and panel.story.beat.available)
+	estate=court.estate
+	actor=_walking_actor(estate)
+	assert(is_instance_valid(actor))
+	pre=_snapshot_camera(court)
+	actor_before=actor.transform
+	requests=fake.requests
+	var dwelling:=_find_button(panel,"Watch the 3D dwelling scene")
+	assert(dwelling!=null)
+	dwelling.pressed.emit()
+	assert(panel.intro_stage.active and estate.story_staged_resident==actor and actor._motion_state=="idle")
+	assert(court.estate_camera.transform.basis.is_equal_approx(pre.transform.basis))
+	var waiting_position:=actor.position
+	await create_timer(.25).timeout
+	assert(actor.position.is_equal_approx(waiting_position))
+	_find_button(panel,"Continue dialogue").pressed.emit()
+	assert(panel.line_index==1 and panel.intro_stage.active)
+	_find_button(panel,"Return to reading").pressed.emit()
+	assert(not panel.intro_stage.active and estate.story_staged_resident==null)
+	_check_restore(court,pre)
+	assert(actor.transform.is_equal_approx(actor_before) and fake.requests==requests and panel.story.revision==1)
+	print("PASS actual inherited-home 3D scene, stationary Salem, previous confirmed choice and exact restoration")
 	# Force the test fixture into a new verified chapter state solely to
 	# exercise scene-leave cleanup, never retained in real game state.
 	panel.clear_session()
