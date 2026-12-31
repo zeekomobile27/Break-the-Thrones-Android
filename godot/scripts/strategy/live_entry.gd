@@ -122,10 +122,10 @@ func _outdoor_hud_action(key:String)->void:
 		"castle":_focus_own()
 		"market":_focus_market()
 		"bag":_open_starter_pack()
-		"tasks":
+		"tasks","heroes":
 			if world_ready and not request_busy and is_instance_valid(session):
 				_focus_own()
-				if private_view and is_instance_valid(private_court):private_court._hud_pressed("tasks")
+				if private_view and is_instance_valid(private_court):private_court._hud_pressed(key)
 		"refresh":_refresh()
 		"logout":
 			if session:session.sign_out()
@@ -620,7 +620,7 @@ func _claim_starter_pack()->void:
 	session.strategy_request(pending_action.duplicate(true))
 
 func _production_overlay_open()->bool:
-	return (is_instance_valid(starter_pack_panel) and starter_pack_panel.is_visible_in_tree()) or (is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch()) or (is_instance_valid(private_court) and is_instance_valid(private_court.story_panel) and private_court.story_panel.is_visible_in_tree())
+	return (is_instance_valid(starter_pack_panel) and starter_pack_panel.is_visible_in_tree()) or (is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch()) or (is_instance_valid(private_court) and ((is_instance_valid(private_court.story_panel) and private_court.story_panel.is_visible_in_tree()) or (is_instance_valid(private_court.hero_panel) and private_court.hero_panel.is_visible_in_tree())))
 
 func _input(event:InputEvent)->void:
 	if _production_overlay_open():return

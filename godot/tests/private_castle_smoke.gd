@@ -340,6 +340,17 @@ func _run()->void:
 	# True animated four-legged horse and its leader remain safely on the
 	# east courtyard lane; no fake flat image or teleport.
 	_verify_perf_life(fixed.estate)
+	# Off-camera animation suspension must not pause the continuous path
+	# or leave stale lead geometry when these real actors re-enter view.
+	var progress_before:float=fixed.estate.horse_progress
+	fixed.estate.horse_root._set_ambient_relevance(false)
+	fixed.estate.horse_handler._set_ambient_relevance(false)
+	fixed.estate._update_horse_life(.20)
+	assert(fixed.estate.horse_progress>progress_before and not fixed.estate.lead_rope.visible)
+	fixed.estate.horse_root._set_ambient_relevance(true)
+	fixed.estate.horse_handler._set_ambient_relevance(true)
+	fixed.estate._update_horse_life(.20)
+	assert(fixed.estate.lead_rope.visible and fixed.estate.lead_rope.position.is_finite())
 	var horse_start:Vector3=fixed.estate.horse_root.position
 	for i in range(40):
 		fixed.estate._update_horse_life(.20)
@@ -623,9 +634,16 @@ func _run()->void:
 	scene.language="en"
 	scene._update_info()
 	assert(fixed.language=="en" and "Farms" in fixed.modal_detail.text)
+	# The first Hero readiness panel supersedes the old locked placeholder.
+	# This visual-only fixture deliberately has no authenticated token; it
+	# must not advance a hero or call production. Full authenticated fixture
+	# routing and server receipts are exercised in hero_live_smoke.
+	assert(not carried.verified)
 	fixed._hud_pressed("heroes")
-	assert("Not available" in fixed.modal_detail.text and not fixed.modal_buttons.upgrade.visible)
+	assert(is_instance_valid(fixed.hero_panel) and fixed.hero_panel.visible and not fixed.modal.visible)
+	assert(fixed.hero_panel.snapshot.is_empty())
 	scene._show_village()
+	assert(not fixed.hero_panel.visible and fixed.hero_panel.session==null)
 	assert(not scene.private_view and scene.root_geometry.is_visible_in_tree() and not fixed.is_visible_in_tree() and scene.village_hud.visible)
 	assert(scene.root_geometry.process_mode==Node.PROCESS_MODE_INHERIT and fixed.estate.process_mode==Node.PROCESS_MODE_DISABLED)
 	assert(scene.session==carried and scene.camera.current and not fixed.estate.visible)

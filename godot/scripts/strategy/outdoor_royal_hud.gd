@@ -7,7 +7,7 @@ const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
 const BOTTOM_KEYS=["heroes","tasks","castle","market","bag"]
-const LOCKED=["heroes"]
+const LOCKED:Array[String]=[]
 const RES_KEYS=["gold","wood","stone","marble"]
 const ILLUSTRATED={
 	"gold":preload("res://assets/castle/icons/gold.png"),
@@ -107,7 +107,7 @@ func _relabel()->void:
 		if _locked(key):label+=" • "+_t("لاحقًا","Coming later")
 		buttons[key].tooltip_text=label
 		buttons[key].accessibility_name=label
-		buttons[key].disabled=_locked(key) or (key in ["castle","market","bag","tasks"] and not receipt_ready)
+		buttons[key].disabled=_locked(key) or (key in ["castle","market","bag","tasks","heroes"] and not receipt_ready)
 	if is_instance_valid(modal):
 		modal_heading.text=_label("settings")
 		modal_detail.text=_t("اللغة وإدارة الحساب\nبيانات الجبال: SRTM / USGS عبر Mapzen Terrain Tiles\nنموذج Bay Horse: vinish.dev • CC BY 4.0 • عُدّل للتصغير واللون\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/","Language and account\nMountain elevation: SRTM / USGS via Mapzen Terrain Tiles\nBay Horse: vinish.dev • CC BY 4.0 • optimized and recolored\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/")
@@ -158,7 +158,7 @@ func _pressed(key:String)->void:
 	if key=="settings":
 		modal.visible=not modal.visible
 		if modal.visible:_layout_modal()
-	elif key in ["castle","market","bag","tasks"] and receipt_ready:
+	elif key in ["castle","market","bag","tasks","heroes"] and receipt_ready:
 		hide_modal()
 		action_requested.emit(key)
 

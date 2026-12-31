@@ -2,6 +2,12 @@ extends Node3D
 class_name ValleyAvatarVisual
 
 const MODEL := "res://art/character/reference_resident.glb"
+# Individual authentic beard strands are subpixel at this distance. The
+# photographed/anatomical skin atlas already includes the trimmed lower-jaw
+# stubble and sideburns. Keep the exact strand mesh, material and weights
+# on close ambient residents; distant views retain the real textured face.
+const AMBIENT_FIBER_END:=12.0
+const AMBIENT_FIBER_MARGIN:=1.5
 @export var model_path: String = MODEL
 var _model: Node3D
 var _animation: AnimationPlayer
@@ -109,6 +115,14 @@ func set_motion(speed: float) -> void:
 	_target_animation_speed = 1.0 if _motion_state == "idle" else clampf(speed / nominal, 0.55, 1.72)
 
 func enable_ambient_culling()->void:
+	# This budget is strictly for the shipped ambient resident, never a
+	# selectable/player close-up or a future avatar model.
+	if model_path==MODEL:
+		for mesh_node in _meshes:
+			if String(mesh_node.name).begins_with("Anatomical_beard_hair_fibers"):
+				mesh_node.visibility_range_end=AMBIENT_FIBER_END
+				mesh_node.visibility_range_end_margin=AMBIENT_FIBER_MARGIN
+				mesh_node.set_meta("strategy_beard_fibers",true)
 	# Only ambient world characters opt in; no effect on previews or
 	# network-driven player motion. Headless contract tests stay deterministic.
 	if DisplayServer.get_name()=="headless" or is_instance_valid(_ambient_notifier):return

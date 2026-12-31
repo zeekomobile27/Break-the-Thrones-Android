@@ -869,6 +869,7 @@ func _make_horse_life()->void:
 	horse_root.name="EstateLeadHorse"
 	add_child(horse_root)
 	horse_root.setup()
+	horse_root.enable_ambient_culling()
 	horse_handler=village.RESIDENT.new()
 	horse_handler.model_path="res://art/character/reference_resident.glb"
 	if horse_handler.load_character({"face":"face02","clothing":"robe03"}):
@@ -934,6 +935,13 @@ func _update_horse_life(delta:float)->void:
 		horse_handler.position=p+Vector3(-pd.z,0,pd.x)*.25
 		horse_handler.rotation.y=atan2(pd.x,pd.z)
 		horse_handler.set_motion(.76)
+		# Both actors continue along the exact route. Skip evaluating the
+		# deforming muzzle/wrist and updating the lead only when both
+		# conservative ambient envelopes are outside the camera.
+		if not horse_root.animation_relevant() and not horse_handler.animation_relevant():
+			lead_rope.hide()
+			return
+		lead_rope.show()
 		var a:=horse_root.to_global(horse_root.lead_point())
 		var b:=horse_handler.position+Vector3(0,1.0,0)
 		if is_instance_valid(horse_handler_skeleton) and horse_handler_wrist>=0:
