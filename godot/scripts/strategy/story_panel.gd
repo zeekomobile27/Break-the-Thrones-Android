@@ -175,11 +175,11 @@ func _intro_active()->bool:
 	return is_instance_valid(intro_stage) and intro_stage.active
 
 func _intro_available()->bool:
-	return is_instance_valid(intro_stage) and intro_stage.available() and not requesting and status.is_empty() and not story.is_empty() and not story.complete and story.beat.id=="return" and story.beat.available
+	return is_instance_valid(intro_stage) and not requesting and status.is_empty() and not story.is_empty() and not story.complete and story.beat.available and intro_stage.available(story.beat.id)
 
 func _start_intro()->void:
 	if not _intro_available():return
-	if intro_stage.start():
+	if intro_stage.start(story.beat.id):
 		line_index=0
 		read_all=false
 		intro_stage.present(line_index)
@@ -323,6 +323,9 @@ func _render()->void:
 		_put(SCRIPT.reaction(last.beat,last.choice,lang),20)
 	if story.complete:
 		_put(_t("انتهى الفصل الأول","Chapter One complete"),28,GOLD)
+		_put(_t("اختياراتك المحفوظة في هذا الفصل","Your saved chapter decisions"),21,GOLD)
+		for row in story.choices:
+			_put(SCRIPT.local(SCRIPT.BEATS[row.beat].title,lang)+" • "+SCRIPT.choice_caption(row.beat,row.choice,lang),20)
 		_put(_t("حُفظت جميع اختياراتك في حسابك. القضية لم تُحسم بعد، ويمكنك العودة إلى تطوير الدار دون فقدان تقدمك.","Your choices have been saved to your account. The case remains unresolved. You can return to developing your dwelling without losing your progress."))
 		if int(story.serverTimeMs)<int(story.nextChapterEarliestMs):
 			var days:=ceili(float(int(story.nextChapterEarliestMs)-int(story.serverTimeMs))/86400000.0)
@@ -338,13 +341,14 @@ func _render()->void:
 		_add_btn(_t("العودة للتطوير","Return to the dwelling"),close)
 		_add_btn(_t("تحديث التقدم","Refresh progress"),_refresh)
 		return
-	var lines:Array=data.dialogue
+	var lines:Array=SCRIPT.dialogue_for(beat.id,story.choices)
 	var safe_index:=clampi(line_index,0,lines.size()-1)
 	if staged:
 		intro_stage.present(safe_index)
 		_add_btn(_t("العودة للقراءة العادية","Return to reading"),_stop_intro)
 	elif _intro_available():
-		_add_btn(_t("شاهد المشهد الافتتاحي ثلاثي الأبعاد","Watch the 3D opening scene"),_start_intro)
+		var title:=_t("شاهد المشهد الافتتاحي ثلاثي الأبعاد","Watch the 3D opening scene") if beat.id=="return" else _t("شاهد مشهد الدار ثلاثي الأبعاد","Watch the 3D dwelling scene")
+		_add_btn(title,_start_intro)
 	if read_all:
 		for row in lines:
 			_put(str(row[0] if lang=="ar" else row[1]),19,GOLD)
