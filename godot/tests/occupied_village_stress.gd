@@ -116,20 +116,12 @@ func _verify_farm_cache(label:String)->void:
 		if not lot.expanded:continue
 		expanded+=1
 		var holder:Node3D=lot.visual.get_node("ReceiptFarmStrip")
-		assert(is_equal_approx(holder.rotation.y,PI/2))
-		var soil:MeshInstance3D=holder.get_node("FarmStripSoil")
-		var soil_mesh:=soil.mesh as PlaneMesh
-		assert(soil_mesh!=null and soil_mesh==scene.farm_soil_mesh and soil.position.is_equal_approx(Vector3(-5.42,.03,0)))
-		assert(soil_mesh.size.is_equal_approx(Vector2(1.38,6.3)))
-		var soil_material:=soil_mesh.material as StandardMaterial3D
-		assert(soil_material!=null and soil_material.albedo_color==Color(.49,.38,.23))
-		assert(soil_material.uv1_scale==Vector3(1,3.2,1))
-		for key in ["FarmStripBorderSouth","FarmStripBorderNorth"]:
-			var border:MeshInstance3D=holder.get_node(key)
-			var border_mesh:=border.mesh as BoxMesh
-			assert(border_mesh!=null and border_mesh==scene.farm_border_mesh and border_mesh.size.is_equal_approx(Vector3(1.38,.30,.20)))
-			assert(border.position.is_equal_approx(Vector3(-5.42,.16,-3.16 if key.ends_with("South") else 3.16)))
-			assert(border_mesh.material==scene.wall_material)
+		assert(holder.transform==Transform3D.IDENTITY)
+		# Existing authored stone planters are reused, not duplicated or
+		# placed across the gate. Expanded crop rows replace the meadow.
+		assert(not holder.has_node("FarmStripSoil") and not holder.has_node("FarmStripBorderSouth") and not holder.has_node("FarmStripBorderNorth"))
+		var meadow:GeometryInstance3D=lot.residence.get_node("SharedCastleFrontageMeadow")
+		assert(not meadow.visible)
 		var tier:int=lot.farmTier
 		if tier==0:
 			assert(not holder.has_node("FarmStripCrops"))
@@ -168,13 +160,18 @@ func _verify_farm_cache(label:String)->void:
 				cursor+=1
 		if graphical:
 			for i in mm.instance_count:
-				var row:=i/3
-				var p:=Vector3(-5.42-.45+float(i%3)*.45,.20+tier*.05,-2.9+float(row)*5.8/float((mm.instance_count+2)/3))
+				var side:float=-1.0 if i%2==0 else 1.0
+				var index:int=i/2
+				var col:int=index/2
+				var row:int=index%2
+				var columns:=ceili(mm.instance_count/4.0)
+				var p:=Vector3(side*lerpf(2.05,4.64,float(col)/maxi(1,columns-1)),.14,4.90+float(row)*.26)
+				assert(absf(p.x)>=2.05 and absf(p.x)<=4.64 and p.z<=5.161)
 				assert(mm.get_instance_transform(i).is_equal_approx(Transform3D(Basis(Vector3.UP,float(i)*.77),p)))
 	assert(expanded>0 and seen_buffers.size()>0)
 	print("STRESS_FARM_CACHE ",label," expanded=",expanded," tiers=",tier_counts," independent_buffers=",seen_buffers.size(),
 		" shared_leaf_meshes=",scene.farm_leaf_meshes.size()," shared_crop_materials=",scene.farm_crop_materials.size(),
-		" exact soil/borders/leaf vertices/UV/material verified")
+		" exact paired frontage crop transforms, leaf vertices/UV/material verified")
 
 func _pose(label:String,focus:Vector3,zoom:float)->void:
 	scene._stop_camera_motion()
@@ -446,6 +443,7 @@ func _run()->void:
 	full.revision+=1
 	scene._strategy_ready(full.duplicate(true))
 	assert(scene.lots[0].residence==old_residence and not scene.lots[0].visual.has_node("ReceiptFarmStrip"))
+	assert(scene.lots[0].residence.get_node("SharedCastleFrontageMeadow").visible)
 	_verify_overview_batches(review,true)
 	full.plots[0].expanded=true
 	full.plots[0].farmTier=2

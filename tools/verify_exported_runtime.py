@@ -63,6 +63,7 @@ with zipfile.ZipFile(apk) as z:
         for test, marker in (
             ("market_story_stage_smoke.gd", "PASS optional actual market scene"),
             ("hero_model_preview_smoke.gd", "PASS on-demand actual mounted 3D hero"),
+            ("route_frontage_smoke.gd", "PASS route-ready visual frontage"),
         ):
             result=subprocess.run([godot,"--headless","--language","ar","--path",str(dest),"--script",
                 str(ROOT/"godot/tests"/test)],capture_output=True,text=True,timeout=180)

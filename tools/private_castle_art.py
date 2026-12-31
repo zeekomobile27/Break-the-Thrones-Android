@@ -52,7 +52,7 @@ def gate(a,z,span,height):
         for y in (.28,height*.40,height*.63):
             a.box(WOOD,(s*(span*.5-.19),y,z-.62),(.10,.10,1.29),(.49,.40,.29,1))
 
-def castle_walls():
+def castle_walls(mounted_gate=False):
     """Fixed rectangular map enclosure, reworked ornate ashlar gatehouse,
     four square corner towers and compact front path. Same plot coordinate
     and authoritative wall footprint; gate faces +Z, open through to court."""
@@ -65,18 +65,29 @@ def castle_walls():
     for side in (-1,1):
         span=hx-gate_w*.5
         outer_wall_section(a,side*(gate_w*.5+span*.5),hz,span,wall_h)
-    # Central square gatehouse, flanking jamb/columns and projecting parapet.
-    gate_open=1.45;half=gate_open*.5+.24
-    for side in (-1,1):
-        x=side*(half+(gate_w*.5-half)*.50)
-        ww=gate_w*.5-half+.11
-        outer_masonry(a,x,gate_z,ww,gate_h,0,0,1,.61,.48)
-        outer_masonry(a,x,gate_z,ww,gate_h,0,0,-1,.61,.48)
-    outer_arch_frame(a,0,gate_z+gate_depth*.50,0,gate_open,1.12,.52,gate_h,ring=.24,open_gate=True)
-    # Rear arch ring and roof cover enclose the visible open tunnel.
-    pointed_portal(a,0,gate_z-.37,0,gate_open,1.12,.52,.26,False,spandrel_top=gate_h)
-    a.box(ROOF,(0,gate_h+.055,gate_z),(gate_w+.31,.15,gate_depth+.66),_OUTER_PALE)
-    outer_parapet(a,0,gate_z,gate_w+.20,gate_depth+.54,gate_h+.09,height=.30,merlon=.36)
+    def gatehouse(builder,height,jamb,rise):
+        # Central square gatehouse, flanking jamb/columns and projecting parapet.
+        gate_open=1.45;half=gate_open*.5+.24
+        for side in (-1,1):
+            x=side*(half+(gate_w*.5-half)*.50)
+            ww=gate_w*.5-half+.11
+            outer_masonry(builder,x,gate_z,ww,height,0,0,1,.61,.48)
+            outer_masonry(builder,x,gate_z,ww,height,0,0,-1,.61,.48)
+        outer_arch_frame(builder,0,gate_z+gate_depth*.50,0,gate_open,jamb,rise,height,ring=.24,open_gate=True)
+        # Rear arch ring and roof cover enclose the visible open tunnel.
+        pointed_portal(builder,0,gate_z-.37,0,gate_open,jamb,rise,.26,False,spandrel_top=height)
+        builder.box(ROOF,(0,height+.055,gate_z),(gate_w+.31,.15,gate_depth+.66),_OUTER_PALE)
+        outer_parapet(builder,0,gate_z,gate_w+.20,gate_depth+.54,height+.09,height=.30,merlon=.36)
+    if mounted_gate:
+        # Keep non-gate geometry/colours exactly identical. Replay the old
+        # gate RNG draws on a scratch builder, then restore its post-gate state.
+        original_gate=Palace(1)
+        original_gate.rng.setstate(a.rng.getstate())
+        gatehouse(original_gate,2.22,1.12,.52)
+        gatehouse(a,3.57,2.55,.50)
+        a.rng.setstate(original_gate.rng.getstate())
+    else:
+        gatehouse(a,2.22,1.12,.52)
     # Sandstone square corner towers rise above continuous crenels. Each has
     # lighter scroll course, small inset arched slit and dark basal stones.
     for x in (-hx,hx):

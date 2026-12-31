@@ -7,6 +7,8 @@ const NPC_HOME = preload("res://art/world/referencehome1.glb")
 # load on demand and are reused; approval-level exterior silhouette is retained.
 const CASTLE_APPEARANCE=preload("res://scripts/strategy/castle_appearance.gd")
 const CASTLE_WALLS = preload("res://art/world/referencecastlewalls.glb")
+const MOUNTED_CASTLE_WALLS = preload("res://art/world/referencemountedcastlewalls.glb")
+const PUBLIC_VALLEY_ROADS = preload("res://art/world/public_valley_road_mask.png")
 const ROYAL_PALACE = preload("res://art/world/referencepalace.glb")
 const REFERENCE_TREE = preload("res://art/world/reference_tree.glb")
 const REFERENCE_TREE_FAR = preload("res://art/world/reference_tree_far.glb")
@@ -102,8 +104,6 @@ var wall_material: StandardMaterial3D
 var vacant_plot_marker_mesh:BoxMesh
 # Exact generated farm surfaces are immutable and shared per village scene.
 # Per-lot MultiMesh buffers/positions and receipt ownership remain separate.
-var farm_soil_mesh:PlaneMesh
-var farm_border_mesh:BoxMesh
 var farm_leaf_meshes:Dictionary={}
 # Test-only original triangle-stream path; gameplay never changes it.
 var legacy_unindexed_repeated_mesh_review:=false
@@ -673,6 +673,7 @@ func _apply_landscape_material(terrain: Node3D, private_estate:bool=false) -> vo
 	shader.code="""shader_type spatial;
 render_mode cull_back, diffuse_burley;
 uniform bool private_estate = false;
+uniform sampler2D exact_public_road : filter_linear_mipmap, repeat_disable;
 uniform sampler2D earth_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D grass_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D rock_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -786,6 +787,7 @@ void fragment() {
 		float back_trail=(1.0-smoothstep(.65,1.8,hinterland))*smoothstep(31.0,53.0,-p.y)*(1.0-smoothstep(111.0,155.0,-p.y));
 		worn=max(back_trail,distant_track);
 	}
+	if (!private_estate && abs(p.x)<100.0 && abs(p.y)<100.0) { worn=max(worn, texture(exact_public_road,(p+vec2(100.0))/200.0).r); }
 	greenery*=1.0-worn*(.94+.05*mottling);
 	float steep=clamp(1.0-n.y,0.0,1.0);
 	// Exposed rugged crests remain stone, with realistic grass-covered
@@ -843,6 +845,7 @@ void fragment() {
 	mat.resource_name="ContinuousValleyTerrain"
 	mat.shader=shader
 	mat.set_shader_parameter("private_estate",private_estate)
+	mat.set_shader_parameter("exact_public_road",PUBLIC_VALLEY_ROADS)
 	mat.set_shader_parameter("earth_tex",floor_material.albedo_texture)
 	mat.set_shader_parameter("grass_tex",grass_material.albedo_texture)
 	mat.set_shader_parameter("rock_tex",stone.albedo_texture)
@@ -888,12 +891,12 @@ func _build_village() -> void:
 	# parcels: four on each side and four independent central avenue sites.
 	var positions: Array[Vector3] = []
 	for edge in [-1,1]:
-		for z in [-52.0,-18.0,18.0,52.0]:
+		for z in [-49.0,-21.0,21.0,49.0]:
 			positions.append(Vector3(edge*87.0,0,z))
 	for edge in [-1,1]:
 		for x in [-57.0,-28.0,28.0,57.0]:
 			positions.append(Vector3(x,0,edge*79.0))
-	positions.append_array([Vector3(-5.1,0,-65),Vector3(5.1,0,-52),Vector3(-5.1,0,57),Vector3(5.1,0,70)])
+	positions.append_array([Vector3(-5.1,0,-65),Vector3(5.1,0,-49),Vector3(-5.1,0,57),Vector3(5.1,0,70)])
 	for i in positions.size():
 		var at := positions[i]
 		var heading := NPC_AND_STALL_YAW
@@ -1469,7 +1472,7 @@ func _build_plot(index: int) -> void:
 	# Compact symmetric stepped keep and square outer enclosure, including
 	# the flanking garden beds, fit the original parcel exactly. The plot
 	# width remains under 12.4m and spacing stays 13.5m.
-	var walls:=_module(CASTLE_WALLS,residence,Vector3.ZERO,Vector3(1.11,1.0,1.0))
+	var walls:=_module(MOUNTED_CASTLE_WALLS if t>=2 else CASTLE_WALLS,residence,Vector3.ZERO,Vector3(1.11,1.0,1.0))
 	walls.set_meta("distant_architecture_kind","walls")
 	if t>0:
 		# Uniform map representation keeps the real staircase, arch, towers
@@ -1496,6 +1499,7 @@ func _build_plot(index: int) -> void:
 	_lush_tree(residence,Vector3(3.9,0,2.2),.70,float(index)*.53,1)
 	_garden_patch(residence,Vector3(-3.75,0,3.2),Vector2(.62,.65),index)
 	if bool(lot.get("expanded",false)):
+		_set_frontage_meadow(residence,false)
 		_build_farm_strip(parent, int(lot.get("farmTier",0)))
 
 # Reuse the exact authored farm geometry, independent of the plot owner.
@@ -1536,56 +1540,40 @@ func _refresh_plot_farm(index:int)->void:
 	if not is_instance_valid(lot.visual) or not is_instance_valid(lot.residence):return
 	var old:=lot.visual.get_node_or_null("ReceiptFarmStrip") as Node3D
 	if is_instance_valid(old):old.free()
-	if bool(lot.get("expanded",false)):
+	var expanded:=bool(lot.get("expanded",false))
+	_set_frontage_meadow(lot.residence,not expanded)
+	if expanded:
 		_build_farm_strip(lot.visual,int(lot.get("farmTier",0)))
 		_filter_materials(lot.visual.get_node("ReceiptFarmStrip"))
 
+func _set_frontage_meadow(residence:Node3D,visible_now:bool)->void:
+	var meadow:=residence.get_node_or_null("SharedCastleFrontageMeadow") as GeometryInstance3D
+	if is_instance_valid(meadow):meadow.visible=visible_now
+
 func _build_farm_strip(parent: Node3D, farm_tier: int) -> void:
-	# Put the strip in front of every gate, inside the same owner's parcel.
-	# The holder transforms the existing long strip to +Z (front).
+	# Fill the existing paired stone planters with the exact same crop mesh
+	# and instance count. No soil or border protrudes through the central
+	# gate or into the shared road, and production stays server-authoritative.
 	var holder:=Node3D.new()
 	holder.name="ReceiptFarmStrip"
 	parent.add_child(holder)
-	holder.rotation.y=PI/2
-	parent=holder
-	var x := -5.42
-	if farm_soil_mesh==null:
-		farm_soil_mesh=PlaneMesh.new()
-		farm_soil_mesh.size=Vector2(1.38,6.3)
-		var soil_res:=floor_material.duplicate() as StandardMaterial3D
-		soil_res.albedo_color=Color(.49,.38,.23)
-		soil_res.uv1_scale=Vector3(1.0,3.2,1)
-		farm_soil_mesh.material=soil_res
-	var soil:=MeshInstance3D.new()
-	soil.name="FarmStripSoil"
-	soil.mesh=farm_soil_mesh
-	parent.add_child(soil)
-	soil.position=Vector3(x,0.03,0)
-	if farm_border_mesh==null:
-		farm_border_mesh=BoxMesh.new()
-		farm_border_mesh.size=Vector3(1.38,.30,.20)
-		farm_border_mesh.material=wall_material
-	for z in [-3.16,3.16]:
-		var border:=MeshInstance3D.new()
-		border.name="FarmStripBorderSouth" if z<0.0 else "FarmStripBorderNorth"
-		border.mesh=farm_border_mesh
-		parent.add_child(border)
-		border.position=Vector3(x,.16,z)
-	if farm_tier>0:
-		# Same leaf geometry and exact instance transforms as before;
-		# independent buffers ensure a receipt only replaces its own plot.
-		var mm:=MultiMesh.new()
-		mm.transform_format=MultiMesh.TRANSFORM_3D
-		mm.mesh=_farm_leaf_mesh(farm_tier)
-		mm.instance_count=22+farm_tier*10
-		for i in mm.instance_count:
-			var row:=i/3
-			var p:=Vector3(x-.45+float(i%3)*.45,.20+farm_tier*.05,-2.9+float(row)*5.8/float((mm.instance_count+2)/3))
-			mm.set_instance_transform(i,Transform3D(Basis(Vector3.UP,float(i)*.77),p))
-		var veg:=MultiMeshInstance3D.new()
-		veg.name="FarmStripCrops"
-		veg.multimesh=mm
-		parent.add_child(veg)
+	if farm_tier<=0:return
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.mesh=_farm_leaf_mesh(farm_tier)
+	mm.instance_count=22+farm_tier*10
+	var columns:=ceili(mm.instance_count/4.0)
+	for i in mm.instance_count:
+		var side:float=-1.0 if i%2==0 else 1.0
+		var index:int=i/2
+		var col:int=index/2
+		var row:int=index%2
+		var p:=Vector3(side*lerpf(2.05,4.64,float(col)/maxi(1,columns-1)),.14,4.90+float(row)*.26)
+		mm.set_instance_transform(i,Transform3D(Basis(Vector3.UP,float(i)*.77),p))
+	var veg:=MultiMeshInstance3D.new()
+	veg.name="FarmStripCrops"
+	veg.multimesh=mm
+	holder.add_child(veg)
 
 func _filter_materials(node: Node) -> void:
 	# Reuse imported material resources and mipmap-filtered scanned surfaces.

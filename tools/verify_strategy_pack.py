@@ -40,6 +40,8 @@ COMMON_REQUIRED = (
     "reference_tree_far.glb",
     "reference_tree_overview.glb",
     "referencecastlewalls.glb",
+    "referencemountedcastlewalls.glb",
+    "public_valley_road_mask.png",
     "referenceestatecourt.glb",
     "referenceestatekeep1.glb",
     "referenceestatekeep2.glb",
