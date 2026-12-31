@@ -420,20 +420,47 @@ animated=['root','spine02','spine01','head','neck01']
 for L in ['L','R']:
     animated.extend(n+'.'+L for n in ['upperarm01','upperarm02','lowerarm01','lowerarm02','wrist','upperleg01','upperleg02','lowerleg01','lowerleg02','foot'])
     animated.extend(f'finger{d}-{s}.{L}' for d in range(2,6) for s in range(1,4))
+# Solve all poses with no active Action and muted NLA tracks first. Previous
+# keyframes must not be evaluated while the IK modifies actual pose matrices.
+# Speak's return retraces the proven outward gesture instead of a different
+# arm/wrist rotation on descent. Preserve a deterministic exact loop endpoint.
 for name,style,frames in [('Layan_Idle','Idle',90),('Layan_Listen','Listen',90),('Layan_Speak','Speak',105)]:
-    act=bpy.data.actions.new(name);act.use_fake_user=True;rig.animation_data.action=act
-    samples=[]
+    rig.animation_data.action=None
+    for track in rig.animation_data.nla_tracks:track.mute=True
+    solved=[]
     for i in range(frames+1):
-        gesture(i/frames,style)
-        if i in set(round(k*frames/8) for k in range(9)):samples.append(inspect_pose(style,i/frames))
+        t=i/frames
+        # Mirrored conversation gesture: same real arm/wrist poses on the
+        # return. Halfway hand height has zero velocity; tiny breathing
+        # remains restrained and the hand does not traverse a new path.
+        safe_t=min(t,1.-t) if style=='Speak' else t
+        gesture(safe_t,style)
+        state={}
         for n in animated:
-            rig.pose.bones[n].keyframe_insert(data_path='rotation_quaternion',frame=i,group=n)
-            if n=='root':rig.pose.bones[n].keyframe_insert(data_path='location',frame=i,group=n)
-    clearance[name]={key:max(s[key] for s in samples) for key in samples[0]}
-    clearance[name]['samples']=len(samples)
-    clearance[name]['sample_detail']=samples
+            b=rig.pose.bones[n]
+            q=b.rotation_quaternion.copy();q.normalize()
+            if solved and q.dot(solved[-1][n][0])<0:q.negate()
+            state[n]=(q,b.location.copy())
+        solved.append(state)
+    solved[-1]={n:(q.copy(),loc.copy()) for n,(q,loc) in solved[0].items()}
+    act=bpy.data.actions.new(name);act.use_fake_user=True;rig.animation_data.action=act
+    for i,state in enumerate(solved):
+        scene.frame_set(i)
+        for n,(rotation,location) in state.items():
+            b=rig.pose.bones[n];b.rotation_quaternion=rotation;b.location=location
+            b.keyframe_insert(data_path='rotation_quaternion',frame=i,group=n)
+            if n=='root':b.keyframe_insert(data_path='location',frame=i,group=n)
     for fc in act.fcurves:
         for k in fc.keyframe_points:k.interpolation='LINEAR'
+    # Inspect the actual baked animation playback on the real deformed
+    # meshes, not only the temporary IK pose. All strict gates unchanged.
+    samples=[]
+    for i in sorted(set(round(k*frames/8) for k in range(9))):
+        scene.frame_set(i);update()
+        samples.append(inspect_pose(style,i/frames))
+    clearance[name]={key:max(sample[key] for sample in samples) for key in samples[0]}
+    clearance[name]['samples']=len(samples)
+    clearance[name]['sample_detail']=samples
     rig.animation_data.action=None
     track=rig.animation_data.nla_tracks.new();track.name=name;strip=track.strips.new(name,0,act);strip.name=name
     track.mute=True
