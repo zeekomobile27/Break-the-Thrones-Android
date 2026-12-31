@@ -1,5 +1,5 @@
 extends Node
-## Optional weekly first-beat staging. Reuses the actual ambient resident and
+## Optional weekly Salem scenes. Reuses the actual ambient resident and
 ## estate geometry; no second renderer, new avatar, world route or game state.
 ## Only the approved private camera's ordinary target and zoom are changed,
 ## temporarily, and restored exactly. Never stages Layan (no authored model).
@@ -17,17 +17,20 @@ func setup(host:Control)->void:
 	court=host
 	set_process(false)
 
-func available()->bool:
+func available(beat:String="return")->bool:
+	if beat not in ["return","first-home"]:return false
 	if not is_instance_valid(court) or not court.is_visible_in_tree() or not is_instance_valid(court.estate) or not is_instance_valid(court.estate_camera):return false
 	if not court.estate_camera.current:return false
+	# Do not stage the inherited-home scene while the actual court is unbuilt.
+	if beat=="first-home" and court.estate.loaded_tier<1:return false
 	for r:Dictionary in court.estate.court_residents:
 		if r.get("role")=="walk" and is_instance_valid(r.get("node")) and is_instance_valid(r.node._animation) and not r.node._idle.is_empty() and not r.node._walk.is_empty() and r.node._animation.has_animation(r.node._idle) and r.node._animation.has_animation(r.node._walk):
 			return true
 	return false
 
-func start()->bool:
-	if active:return true
-	if not available():return false
+func start(beat:String="return")->bool:
+	if active:return false
+	if not available(beat):return false
 	estate=court.estate
 	for r:Dictionary in estate.court_residents:
 		if r.get("role")=="walk" and is_instance_valid(r.get("node")) and is_instance_valid(r.node._animation):
@@ -59,12 +62,15 @@ func start()->bool:
 	var ground:float=estate.COURT_LEVEL+.12
 	# Staging on the same open inner path by the village gate, on authored
 	# courtyard floor. No collision with wells, horse route or seated actors.
-	actor.position=Vector3(-2.5,ground,15.5)
 	walk_end=Vector3(-1.25,ground,14.15)
+	# First scene welcomes the owner through the gate. In the following
+	# inherited-home conversation Salem is already waiting at the same
+	# proven-safe spot, rather than repeating the arrival walk.
+	actor.position=Vector3(-2.5,ground,15.5) if beat=="return" else walk_end
 	var direction:=walk_end-actor.position
-	actor.rotation.y=atan2(direction.x,direction.z)
+	if direction.length()>.025:actor.rotation.y=atan2(direction.x,direction.z)
 	actor._set_ambient_relevance(true)
-	actor.set_motion(.65)
+	actor.set_motion(.65 if beat=="return" else 0.0)
 	# Position the gate and returning resident above the bottom subtitles,
 	# using ordinary approved pan/zoom only. No altered lens/heading.
 	court.target=Vector2(-4.8,19.8).clamp(-court.PAN_LIMIT,court.PAN_LIMIT)
