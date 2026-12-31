@@ -49,13 +49,24 @@ func _compare(key:String,original:ArrayMesh,optimized:ArrayMesh)->void:
 		if old==null:
 			assert(fresh==null)
 			continue
-		assert(slot in [Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL,Mesh.ARRAY_COLOR,Mesh.ARRAY_TEX_UV,Mesh.ARRAY_TEX_UV2])
+		if old.size()==0:
+			assert(fresh.size()==0)
+			continue
+		if slot==Mesh.ARRAY_TANGENT:
+			assert(old.size()==count*4 and fresh.size()==reduced*4)
+			for corner in count:
+				for component in 4:
+					assert(old[corner*4+component]==fresh[indices[corner]*4+component],"%s changed tangent corner %d component %d"%[key,corner,component])
+			continue
+		assert(slot in [Mesh.ARRAY_VERTEX,Mesh.ARRAY_NORMAL,Mesh.ARRAY_COLOR,Mesh.ARRAY_TEX_UV,Mesh.ARRAY_TEX_UV2],"%s unknown slot=%d old_len=%d new_len=%d old_type=%s new_type=%s"%[key,slot,old.size(),fresh.size(),type_string(typeof(old)),type_string(typeof(fresh))])
 		assert(old.size()==count and fresh.size()==reduced)
 		for corner in count:
 			assert(old[corner]==fresh[indices[corner]],"%s changed triangle corner %d attribute %d"%[key,corner,slot])
 	var old_mat:StandardMaterial3D=original.surface_get_material(0)
 	var new_mat:StandardMaterial3D=optimized.surface_get_material(0)
-	assert(old_mat.albedo_color==new_mat.albedo_color and old_mat.roughness==new_mat.roughness and old_mat.cull_mode==new_mat.cull_mode and old_mat.vertex_color_use_as_albedo==new_mat.vertex_color_use_as_albedo)
+	assert((old_mat==null)==(new_mat==null))
+	if old_mat!=null:
+		assert(old_mat.albedo_color==new_mat.albedo_color and old_mat.roughness==new_mat.roughness and old_mat.cull_mode==new_mat.cull_mode and old_mat.vertex_color_use_as_albedo==new_mat.vertex_color_use_as_albedo)
 	source_vertices+=count
 	indexed_vertices+=reduced
 	corners_total+=indices.size()
