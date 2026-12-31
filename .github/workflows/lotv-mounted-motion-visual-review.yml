@@ -1,4 +1,4 @@
-name: Lords of the Valley - actual mounted motion and forest review
+name: Lords of the Valley - actual denser forest review
 on:
   push:
     branches: [lotv-mounted-motion-visual-review]
@@ -79,35 +79,17 @@ jobs:
           test -s godot/art/world/reference_tree_far.glb
           test -s godot/art/world/reference_tree_overview.glb
           test -s godot/art/character/reference_resident.glb
-      - name: Build isolated route gate and true mounted walking review assets
-        run: |
-          set -euo pipefail
-          export LOTV_ART_NO_BLENDER_RENDER=1
-          BLENDER="$RUNNER_TEMP/blender-4.3.2-linux-x64/blender"
-          cache="$RUNNER_TEMP/lotv-human"
-          mkdir -p "$RUNNER_TEMP/route-review" delivery/motion-review
-          "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_companion_avatar_review.py -- "$GITHUB_WORKSPACE/third_party/makehuman" "$RUNNER_TEMP/route-review/character" "$cache" "$RUNNER_TEMP/route-review/road_companion_review.glb" > delivery/motion-review/avatar.log
-          "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_companion_saddle_review.py -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$RUNNER_TEMP/route-review/saddle" "$cache" > delivery/motion-review/saddle.log
-          "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_mounted_walk_review.py -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$RUNNER_TEMP/route-review/saddle/saddle_review.glb" "$RUNNER_TEMP/route-review/road_companion_review.glb" "$RUNNER_TEMP/route-review/walk" "$GITHUB_WORKSPACE/third_party/makehuman" > delivery/motion-review/mounted-walk.log
-          cp "$RUNNER_TEMP/route-review/walk/mounted_companion_walk_review.glb" godot/art/character/mounted_companion_walk_review.glb
-          cp "$RUNNER_TEMP/route-review/walk/mounted-walk-review.json" delivery/motion-review/mounted-walk-review.json
-          python3 tools/verify_mounted_walk_review.py godot/art/character/mounted_companion_walk_review.glb delivery/motion-review/mounted-walk-review.json | tee delivery/motion-review/walk-verification.json
-          "$BLENDER" --background --factory-startup -t 2 --python-exit-code 1 --python art/source/measure_hoof_contact.py -- godot/art/character/mounted_companion_walk_review.glb delivery/motion-review/hoof-contact.json > delivery/motion-review/hoof-contact.log
-          test -s delivery/motion-review/hoof-contact.json
       - name: Verify actual scene and unchanged approved visual source
         run: |
           set -euo pipefail
+          mkdir -p delivery/motion-review
           python3 tools/verify_visual_approval.py
           bash tools/run-validated-godot.sh delivery/motion-review/import-1.log "$GODOT_BIN" --headless --path godot --editor --import
           python3 tools/prepare_strategy_texture_mips.py
           bash tools/run-validated-godot.sh delivery/motion-review/import-2.log "$GODOT_BIN" --headless --path godot --editor --import
-          export LOTV_ROUTE_NETWORK_REPORT="$GITHUB_WORKSPACE/godot/tests/fixtures/mounted-seat85-review.json"
-          export LOTV_HOOF_CONTACT_REPORT="$GITHUB_WORKSPACE/delivery/motion-review/hoof-contact.json"
-          export LOTV_WORLD_MOTION_REPORT="$GITHUB_WORKSPACE/delivery/motion-review/motion-headless.json"
-          bash tools/run-validated-godot.sh delivery/motion-review/headless.log timeout 180s "$GODOT_BIN" --headless --path godot --script res://tests/mounted_walk_world_review.gd
-          export LOTV_FOREST_LAYOUT="$GITHUB_WORKSPACE/godot/tests/fixtures/forest-layout-review.json"
+          export LOTV_FOREST_LAYOUT="$GITHUB_WORKSPACE/godot/tests/fixtures/forest-layout-r2.json"
           export LOTV_FOREST_REPORT="$GITHUB_WORKSPACE/delivery/motion-review/forest-headless.json"
-          bash tools/run-validated-godot.sh delivery/motion-review/forest-headless.log timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/forest_habitat_review.gd
+          bash tools/run-validated-godot.sh delivery/motion-review/forest-headless.log timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/forest_habitat_r2_review.gd
       - name: Render actual fixed-camera candidate with Android mobile Vulkan
         run: |
           set -euo pipefail
@@ -118,21 +100,15 @@ jobs:
           export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
           test -s "$VK_ICD_FILENAMES"
           export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/motion-review"
-          export LOTV_ROUTE_NETWORK_REPORT="$GITHUB_WORKSPACE/godot/tests/fixtures/mounted-seat85-review.json"
-          export LOTV_HOOF_CONTACT_REPORT="$GITHUB_WORKSPACE/delivery/motion-review/hoof-contact.json"
-          export LOTV_WORLD_MOTION_REPORT="$GITHUB_WORKSPACE/delivery/motion-review/motion-render.json"
-          bash tools/run-validated-godot.sh delivery/motion-review/render.log timeout 1200s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --resolution 720x1600 --script res://tests/mounted_walk_world_review.gd
-          for i in $(seq -w 0 11); do test -s "delivery/motion-review/motion_$i.png"; done
-          grep -Fx 'PASS actual world mounted timeline and floor support, no live movement' delivery/motion-review/render.log
-          export LOTV_FOREST_LAYOUT="$GITHUB_WORKSPACE/godot/tests/fixtures/forest-layout-review.json"
+          export LOTV_FOREST_LAYOUT="$GITHUB_WORKSPACE/godot/tests/fixtures/forest-layout-r2.json"
           export LOTV_FOREST_REPORT="$GITHUB_WORKSPACE/delivery/motion-review/forest-render.json"
-          bash tools/run-validated-godot.sh delivery/motion-review/forest-render.log timeout 360s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --resolution 720x1600 --script res://tests/forest_habitat_review.gd
+          bash tools/run-validated-godot.sh delivery/motion-review/forest-render.log timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --resolution 720x1600 --script res://tests/forest_habitat_r2_review.gd
           for img in forest-01-original.png forest-02-groves.png forest-03-west-detail.png forest-04-east-detail.png; do test -s "delivery/motion-review/$img"; done
           grep -Fx 'PASS actual terrain grounded forest habitat geometry, shared LOD, all sites preserved' delivery/motion-review/forest-render.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mounted-motion-visual-review
+          name: forest-habitat-r2-visual-review
           path: delivery/motion-review/
           if-no-files-found: error
           retention-days: 7
