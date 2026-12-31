@@ -66,6 +66,82 @@ func _profile_orchards(groves:Node3D)->void:
 	groves.show()
 	await _render_sample("optimized_spatial_batches_and_olive_lod")
 
+# A/B comparison on the actual same production scene and frozen same-camera
+# geometry. The control restores all v247 olive ranges (full to 48m, its
+# original medium scan beyond, no overview scan). The new tier can be looked
+# at separately without comparing a different camera, crop or receipt.
+func _profile_olive_policy(geometry:Node3D,label:String)->void:
+	if geometry_only:return
+	var old:Array[Dictionary]=[]
+	var process_policy:=geometry.process_mode
+	geometry.process_mode=Node.PROCESS_MODE_DISABLED
+	var baseline_markers:Array[MeshInstance3D]=[]
+	var batched_markers:Array[MultiMeshInstance3D]=[]
+	for element in geometry.find_children("*","GeometryInstance3D",true,false):
+		if element.has_meta("vacant_marker_transforms"):
+			var marker_batch:MultiMeshInstance3D=element
+			for matrix in marker_batch.get_meta("vacant_marker_transforms"):
+				var marker:=MeshInstance3D.new()
+				marker.mesh=marker_batch.multimesh.mesh
+				marker.cast_shadow=marker_batch.cast_shadow
+				marker.transform=matrix
+				marker_batch.get_parent().add_child(marker)
+				baseline_markers.append(marker)
+			marker_batch.hide()
+			batched_markers.append(marker_batch)
+			continue
+		if element.has_meta("static_decor_source") or element.has_meta("static_decor_batch"):
+			old.append({"node":element,"begin":element.visibility_range_begin,"end":element.visibility_range_end,"visible":element.visible})
+			element.visible=element.has_meta("static_decor_source")
+			continue
+		if not element.has_meta("olive_detail"):continue
+		old.append({"node":element,"begin":element.visibility_range_begin,"end":element.visibility_range_end,"visible":element.visible})
+		var tier:int=element.get_meta("olive_detail")
+		if tier==0:
+			element.visibility_range_begin=0
+			element.visibility_range_end=48.0
+		elif tier==1:
+			element.visibility_range_begin=48.0
+			element.visibility_range_end=0
+		else:
+			element.hide()
+	assert(not old.is_empty())
+	await _render_samples("247_"+label+"_control")
+	await _snap("51-v247-"+label+"-control.png")
+	for marker in baseline_markers:marker.free()
+	for batch in batched_markers:batch.show()
+	for item in old:
+		item.node.visibility_range_begin=item.begin
+		item.node.visibility_range_end=item.end
+		item.node.visible=item.visible
+	await _render_samples("248_"+label+"_three_tiers_batched_decor")
+	await _snap("52-v248-"+label+"-three-tiers.png")
+	geometry.process_mode=process_policy
+
+func _render_samples(label:String)->void:
+	for i in 3:
+		await process_frame
+		await RenderingServer.frame_post_draw
+	var rid:=root.get_viewport_rid()
+	var vp:=RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE
+	var shadow:=RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW
+	var primitives:=RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME
+	var calls:=RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME
+	var elapsed:Array[float]=[]
+	for i in 7:
+		var started:=Time.get_ticks_usec()
+		await process_frame
+		await RenderingServer.frame_post_draw
+		elapsed.append(float(Time.get_ticks_usec()-started)/1000.0)
+	elapsed.sort()
+	print("RENDER_A_B ",label,
+		" visible_primitives=",RenderingServer.viewport_get_render_info(rid,vp,primitives),
+		" visible_draw_calls=",RenderingServer.viewport_get_render_info(rid,vp,calls),
+		" shadow_primitives=",RenderingServer.viewport_get_render_info(rid,shadow,primitives),
+		" shadow_draw_calls=",RenderingServer.viewport_get_render_info(rid,shadow,calls),
+		" software_render_median_wall_ms=",elapsed[3],
+		" software_render_max_wall_ms=",elapsed[-1])
+
 func _check_arc(arc:Control)->void:
 	assert(arc.is_open(),"real scene contextual arc unexpectedly closed")
 	assert(arc.get_global_rect().size.distance_to(root.get_visible_rect().size)<.1)
@@ -131,6 +207,7 @@ func _run()->void:
 			for i in batch.multimesh.instance_count:
 				assert(batch.multimesh.get_instance_transform(i).is_equal_approx(batch.get_meta("authored_placements")[i]),"GPU orchard transform mismatch")
 	await _profile_orchards(groves)
+	await _profile_olive_policy(fixed.estate,"private-overview")
 	await _snap("40-phone-ar-private-terrace-overview.png")
 	fixed.focus_region("keep")
 	await _snap("41-phone-ar-private-keep-close.png")
@@ -145,6 +222,7 @@ func _run()->void:
 	scene._show_village()
 	await process_frame
 	_check_hud(scene.outdoor_royal_hud,["heroes","tasks","castle","market","bag"])
+	await _profile_olive_policy(scene.root_geometry,"village-own-parcel")
 	await _snap("37-phone-ar-outdoor-hud.png")
 	var npc:Dictionary={}
 	for landmark in scene.landmarks:

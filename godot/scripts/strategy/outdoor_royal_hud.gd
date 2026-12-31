@@ -7,7 +7,7 @@ const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
 const BOTTOM_KEYS=["heroes","tasks","castle","market","bag"]
-const LOCKED=["heroes","tasks","bag"]
+const LOCKED=["heroes"]
 const RES_KEYS=["gold","wood","stone","marble"]
 const ILLUSTRATED={
 	"gold":preload("res://assets/castle/icons/gold.png"),
@@ -31,6 +31,8 @@ var village_name:=""
 var member_count:=0
 var receipt_ready:=false
 var busy:=false
+var starter_pack_available:=false
+var starter_pack_unclaimed:=false
 var language:="ar"
 var unit:=1.0
 var hud_top:=Rect2()
@@ -96,13 +98,16 @@ func _skin(fill:Color)->StyleBoxFlat:
 func _label(key:String)->String:
 	return str({"settings":_t("الإعدادات","Settings"),"heroes":_t("الأبطال","Heroes"),"tasks":_t("المهام","Tasks"),"castle":_t("قلعتي","My castle"),"market":_t("السوق","Market"),"bag":_t("الحقيبة","Bag"),"lang":"AR / EN","refresh":_t("تحديث","Refresh"),"logout":_t("خروج","Sign out"),"close":_t("إغلاق","Close")}.get(key,key))
 
+func _locked(key:String)->bool:
+	return key in LOCKED or (key=="bag" and not starter_pack_available)
+
 func _relabel()->void:
 	for key in buttons:
 		var label:=_label(key)
-		if key in LOCKED:label+=" • "+_t("لاحقًا","Coming later")
+		if _locked(key):label+=" • "+_t("لاحقًا","Coming later")
 		buttons[key].tooltip_text=label
 		buttons[key].accessibility_name=label
-		buttons[key].disabled=key in LOCKED or (key in ["castle","market"] and not receipt_ready)
+		buttons[key].disabled=_locked(key) or (key in ["castle","market","bag","tasks"] and not receipt_ready)
 	if is_instance_valid(modal):
 		modal_heading.text=_label("settings")
 		modal_detail.text=_t("اللغة وإدارة الحساب\nبيانات الجبال: SRTM / USGS عبر Mapzen Terrain Tiles\nنموذج Bay Horse: vinish.dev • CC BY 4.0 • عُدّل للتصغير واللون\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/","Language and account\nMountain elevation: SRTM / USGS via Mapzen Terrain Tiles\nBay Horse: vinish.dev • CC BY 4.0 • optimized and recolored\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/")
@@ -149,11 +154,11 @@ func _create_modal()->void:
 	modal.hide()
 
 func _pressed(key:String)->void:
-	if key in LOCKED:return
+	if _locked(key):return
 	if key=="settings":
 		modal.visible=not modal.visible
 		if modal.visible:_layout_modal()
-	elif key in ["castle","market"] and receipt_ready:
+	elif key in ["castle","market","bag","tasks"] and receipt_ready:
 		hide_modal()
 		action_requested.emit(key)
 
@@ -259,9 +264,11 @@ func _draw()->void:
 		var icon_center:=rect.position+Vector2(rect.size.x/2,icon_h/2+3*unit)
 		_icon(key,Rect2(icon_center-Vector2.ONE*icon_h/2,Vector2.ONE*icon_h))
 		_font_line(_label(key),Vector2(rect.position.x,rect.position.y+icon_h+18*unit),rect.size.x,int(16*unit),GOLD if bottom else LIGHT)
-		if key in LOCKED:
+		if _locked(key):
 			var lock_at:=rect.position+Vector2(rect.size.x-13*unit,8*unit)
 			draw_arc(lock_at,3.1*unit,PI,TAU,8,GOLD,1.4*unit,true)
 			draw_rect(Rect2(lock_at-Vector2(4,0)*unit,Vector2(8,6)*unit),GOLD)
+		if key=="bag" and starter_pack_unclaimed and not _locked(key):
+			draw_circle(rect.position+Vector2(rect.size.x-13*unit,8*unit),5*unit,GOLD)
 		if bottom and key!="heroes":
 			draw_line(rect.position+Vector2(0,8*unit),Vector2(rect.position.x,hud_bottom.end.y-9*unit),Color(.81,.59,.29,.8),1.5*unit,true)

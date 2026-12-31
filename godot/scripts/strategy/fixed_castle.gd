@@ -4,6 +4,7 @@ extends Control
 ## simulated balances, production, characters, ownership, or combat state.
 const COURT=preload("res://scripts/strategy/private_court.gd")
 const ARC=preload("res://scripts/strategy/context_arc.gd")
+const STORY_PANEL=preload("res://scripts/strategy/story_panel.gd")
 signal production_requested(site:String)
 signal market_requested
 const ICONS=preload("res://assets/castle/castle-icons.svg")
@@ -78,6 +79,7 @@ var button_icons:Dictionary={}
 var arc:Control
 var arc_site:=""
 var modal_action:=""
+var story_panel:Control
 var modal:PanelContainer
 var modal_heading:Label
 var modal_detail:Label
@@ -493,6 +495,7 @@ func _tap(screen:Vector2)->void:
 	else:_close_modal()
 
 func _gui_input(event:InputEvent)->void:
+	if is_instance_valid(story_panel) and story_panel.visible:return
 	if not is_visible_in_tree() or (is_instance_valid(arc) and arc.is_open()):return
 	if is_instance_valid(village) and village.has_method("_production_overlay_open") and village._production_overlay_open():return
 	if event is InputEventScreenTouch and event.pressed:
@@ -517,6 +520,7 @@ func _gui_input(event:InputEvent)->void:
 		accept_event()
 
 func _input(event:InputEvent)->void:
+	if is_instance_valid(story_panel) and story_panel.visible:return
 	# The full-screen contextual overlay owns the gesture until dismissed.
 	# Do not mark this event handled: the arc must receive it instead.
 	if not is_visible_in_tree() or (is_instance_valid(arc) and arc.is_open()):return
@@ -697,11 +701,27 @@ func _close_modal()->void:
 	village._update_info()
 	queue_redraw()
 
+func _clear_story_when_hidden()->void:
+	if not is_visible_in_tree() and is_instance_valid(story_panel):story_panel.clear_session()
+
 func _hud_pressed(key:String)->void:
 	if is_instance_valid(arc) and arc.is_open():return
 	match key:
+		"tasks":
+			if village.world_ready and not village.request_busy and is_instance_valid(village.session):
+				reset_input()
+				_close_modal()
+				if not is_instance_valid(story_panel):
+					story_panel=STORY_PANEL.new()
+					add_child(story_panel)
+					visibility_changed.connect(_clear_story_when_hidden)
+				story_panel.open_for(village.session,language)
 		"village":village._show_village()
 		"market":market_requested.emit()
+		"bag":
+			if village.has_method("_starter_pack_available") and village._starter_pack_available():
+				_close_modal()
+				village._open_starter_pack()
 		"palace":village._focus_palace()
 		"refresh":village._refresh()
 		"keep","farm","mine","orchard":
@@ -895,9 +915,11 @@ func _draw()->void:
 		if not is_bottom and key!="settings":
 			draw_rect(Rect2(icon_center.x-label_w/2,label_y-18*unit,label_w,24*unit),Color(.13,.07,.025,.79))
 		_font_line(txt,Vector2(rect.position.x,label_y),label_w,int(minf(16*unit, 16*unit*label_w/maxf(label_w,FONT.get_string_size(txt,HORIZONTAL_ALIGNMENT_LEFT,-1,int(16*unit)).x))),GOLD if is_bottom else LIGHT)
-		if key in ["heroes","tasks","bag","mail","events"]:
+		if key in ["heroes","mail","events"] or (key=="bag" and (not village.has_method("_starter_pack_available") or not village._starter_pack_available())):
 			var lock_at:=rect.position+Vector2(rect.size.x-13*unit,8*unit)
 			draw_arc(lock_at,3.1*unit,PI,TAU,8,GOLD,1.4*unit,true)
 			draw_rect(Rect2(lock_at-Vector2(4,0)*unit,Vector2(8,6)*unit),GOLD)
+		if key=="bag" and village.has_method("_starter_pack_unclaimed") and village._starter_pack_unclaimed():
+			draw_circle(rect.position+Vector2(rect.size.x-13*unit,8*unit),5*unit,GOLD)
 		if is_bottom and key!="heroes":
 			draw_line(rect.position+Vector2(0,8*unit),Vector2(rect.position.x,hud_bottom.end.y-9*unit),Color(.81,.59,.29,.8),1.5*unit,true)

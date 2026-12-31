@@ -10,7 +10,13 @@ const CASTLE_WALLS = preload("res://art/world/referencecastlewalls.glb")
 const ROYAL_PALACE = preload("res://art/world/referencepalace.glb")
 const REFERENCE_TREE = preload("res://art/world/reference_tree.glb")
 const REFERENCE_TREE_FAR = preload("res://art/world/reference_tree_far.glb")
-const OLIVE_LOD_DISTANCE := 48.0
+const REFERENCE_TREE_OVERVIEW = preload("res://art/world/reference_tree_overview.glb")
+# A tree is only ~100 image pixels wide at 20 metres (720px viewport).
+# Retain the exact approved full scan for close viewing, the previous far
+# scan for medium distance, and a third full 3D scan-derived silhouette
+# behind it. All three retain their real volumetric geometry and shadows.
+const OLIVE_LOD_DISTANCE := 20.0
+const OLIVE_OVERVIEW_DISTANCE := 40.0
 const ORCHARD_CELL_SIZE := 16.0
 const REFERENCE_SHRUB = preload("res://art/world/reference_shrub.glb")
 const REFERENCE_STALL = preload("res://art/world/referencestall.glb")
@@ -93,6 +99,7 @@ var mouse_down := false
 var floor_material: StandardMaterial3D
 var grass_material: StandardMaterial3D
 var wall_material: StandardMaterial3D
+var vacant_plot_marker_mesh:BoxMesh
 var frontage_plants_mesh: ArrayMesh
 var orchard_tree_meshes: Dictionary = {}
 var climbing_blossom_mesh: ArrayMesh
@@ -104,13 +111,21 @@ var root_geometry: Node3D
 const CAMERA_TERRAIN_CELL:=8.0
 var camera_terrain_heights:Dictionary={}
 
+# CanvasItem text and hit-testing retain full screen resolution; apply only
+# to native Android and the explicit test probe.
+func _apply_mobile_render_budget(force_mobile:bool=false)->void:
+	if OS.has_feature("android") or force_mobile:
+		get_viewport().scaling_3d_scale=.78
+
 func _ready() -> void:
 	Engine.max_fps = 60
+	_apply_mobile_render_budget()
 	root_geometry = Node3D.new()
 	add_child(root_geometry)
 	_setup_environment()
 	_setup_materials()
 	_build_village()
+	_batch_static_decor(root_geometry)
 	for i in npc_homes.size():
 		_register_landmark("resident",i,npc_homes[i],npc_home_bounds)
 	_setup_life()
@@ -202,7 +217,81 @@ func _module(scene: PackedScene, parent: Node3D, at: Vector3, scale_by: Vector3 
 	n.position = at
 	n.scale = scale_by
 	n.rotation.y = angle
+	# Only these immutable, repeated decorative assets qualify. Never
+	# batch residents, actors, tier-changing buildings, or selectable roots.
+	if scene==REFERENCE_SHRUB or scene==CLAY_POT or scene==CERAMIC_POT:
+		n.set_meta("static_decor",true)
 	return n
+
+# Coalesce identical fixed shrubs/pots within small world cells. Their
+# imported mesh, per-surface PBR materials, local scale/rotation and real
+# directional shadow casting are unchanged. Props remain at their existing
+# logical node paths; only redundant draw instances are replaced.
+func _batch_static_decor(scope:Node3D)->void:
+	var buckets:Dictionary={}
+	const CELL:=16.0
+	var inverse:=scope.global_transform.affine_inverse()
+	for decor in scope.find_children("*","Node3D",true,false):
+		if not decor.has_meta("static_decor"):continue
+		var source_meshes:=decor.find_children("*","MeshInstance3D",true,false)
+		if decor is MeshInstance3D:source_meshes.push_front(decor)
+		for item in source_meshes:
+			var source:MeshInstance3D=item
+			if source.mesh==null or not source.visible or source.skin!=null or source.material_override!=null or source.material_overlay!=null:continue
+			# The import's original materials must be used verbatim. Skip any
+			# future decorated/color-overridden variants rather than lose detail.
+			var override_found:=false
+			for surf in source.mesh.get_surface_count():
+				if source.get_surface_override_material(surf)!=null:
+					override_found=true
+					break
+			if override_found or source.visibility_range_begin!=0.0 or source.visibility_range_end!=0.0:continue
+			var local:Transform3D=inverse*source.global_transform
+			var x:=floori(local.origin.x/CELL)
+			var z:=floori(local.origin.z/CELL)
+			var id:="%s:%d:%d:%d:%d:%d:%.4f"%[source.mesh.get_instance_id(),x,z,source.cast_shadow,source.layers,source.gi_mode,source.lod_bias]
+			if not buckets.has(id):
+				buckets[id]={"center":Vector3((x+.5)*CELL,0,(z+.5)*CELL),"nodes":[],"transforms":[]}
+			buckets[id].nodes.append(source)
+			buckets[id].transforms.append(local)
+	var count:=0
+	var combined_surfaces:=0
+	var group:=Node3D.new()
+	group.name="SharedStaticDecorBatches"
+	scope.add_child(group)
+	for key_id in buckets:
+		var bucket:Dictionary=buckets[key_id]
+		if bucket.nodes.size()<2:continue
+		var source:MeshInstance3D=bucket.nodes[0]
+		var mm:=MultiMesh.new()
+		mm.transform_format=MultiMesh.TRANSFORM_3D
+		mm.mesh=source.mesh
+		mm.instance_count=bucket.nodes.size()
+		var center:Vector3=bucket.center
+		var batch:=MultiMeshInstance3D.new()
+		batch.name="Decor_%03d"%group.get_child_count()
+		batch.multimesh=mm
+		batch.cast_shadow=source.cast_shadow
+		batch.layers=source.layers
+		batch.gi_mode=source.gi_mode
+		batch.lod_bias=source.lod_bias
+		batch.position=center
+		batch.set_meta("static_decor_batch",true)
+		var transforms:Array[Transform3D]=[]
+		for i in mm.instance_count:
+			var local:Transform3D=bucket.transforms[i]
+			local.origin-=center
+			transforms.append(local)
+			mm.set_instance_transform(i,local)
+			bucket.nodes[i].set_meta("static_decor_source",true)
+			bucket.nodes[i].hide()
+		batch.set_meta("identical_source_nodes",bucket.nodes)
+		batch.set_meta("identical_transforms",transforms)
+		group.add_child(batch)
+		count+=mm.instance_count-1
+		combined_surfaces+=(mm.instance_count-1)*source.mesh.get_surface_count()
+	group.set_meta("draw_instances_saved",count)
+	group.set_meta("surface_submissions_saved",combined_surfaces)
 
 func _box(parent: Node3D, at: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:
 	var n := MeshInstance3D.new()
@@ -363,13 +452,23 @@ func _lush_tree(parent:Node3D,at:Vector3,scale_value:float,angle:float,kind:int)
 	if kind==0:
 		var olive:=_module(REFERENCE_TREE,tree,Vector3.ZERO)
 		var far_olive:=_module(REFERENCE_TREE_FAR,tree,Vector3.ZERO)
+		var overview_olive:=_module(REFERENCE_TREE_OVERVIEW,tree,Vector3.ZERO)
 		for m in olive.find_children("*","MeshInstance3D",true,false):
 			m.lod_bias=.55
+			m.set_meta("olive_detail",0)
 			m.visibility_range_end=OLIVE_LOD_DISTANCE
 			m.visibility_range_end_margin=2.0
 		for m in far_olive.find_children("*","MeshInstance3D",true,false):
 			m.lod_bias=.65
+			m.set_meta("olive_detail",1)
 			m.visibility_range_begin=OLIVE_LOD_DISTANCE
+			m.visibility_range_begin_margin=2.0
+			m.visibility_range_end=OLIVE_OVERVIEW_DISTANCE
+			m.visibility_range_end_margin=2.0
+		for m in overview_olive.find_children("*","MeshInstance3D",true,false):
+			m.lod_bias=.65
+			m.set_meta("olive_detail",2)
+			m.visibility_range_begin=OLIVE_OVERVIEW_DISTANCE
 			m.visibility_range_begin_margin=2.0
 		return tree
 	# Fruit/cypress keep genuine shared folded-leaf geometry, including
@@ -417,10 +516,11 @@ func _orchard_batch(parent:Node3D,kind:int,placements:Array[Transform3D],shadows
 		cell.set_meta("local_tree_placements",points)
 		group.add_child(cell)
 		if kind==0:
-			# Exact 245 scanning/texture near camera; true reduced geometry
-			# beyond 48m, preserving the shared full tree silhouette and shade.
+			# Three scan-derived levels, matching the individual trees above.
+			# Only the selected distance band casts the real geometry shadow.
 			_orchard_import_batch(cell,REFERENCE_TREE,points,1.0,shadows,.30,0.0,OLIVE_LOD_DISTANCE)
-			_orchard_import_batch(cell,REFERENCE_TREE_FAR,points,1.0,shadows,.65,OLIVE_LOD_DISTANCE,0.0)
+			_orchard_import_batch(cell,REFERENCE_TREE_FAR,points,1.0,shadows,.65,OLIVE_LOD_DISTANCE,OLIVE_OVERVIEW_DISTANCE)
+			_orchard_import_batch(cell,REFERENCE_TREE_OVERVIEW,points,1.0,shadows,.65,OLIVE_OVERVIEW_DISTANCE,0.0)
 		elif kind==3:
 			_orchard_import_batch(cell,PALM_LOD,points,.84,shadows,.55,0.0,0.0)
 		else:
@@ -428,6 +528,10 @@ func _orchard_batch(parent:Node3D,kind:int,placements:Array[Transform3D],shadows
 
 func _orchard_import_batch(parent:Node3D,packed:PackedScene,points:Array[Transform3D],size_value:float,shadows:bool,lod_bias_value:float,range_begin:float,range_end:float)->void:
 	var probe:Node3D=packed.instantiate()
+	var olive_detail:=-1
+	if packed==REFERENCE_TREE:olive_detail=0
+	elif packed==REFERENCE_TREE_FAR:olive_detail=1
+	elif packed==REFERENCE_TREE_OVERVIEW:olive_detail=2
 	parent.add_child(probe)
 	for source in probe.find_children("*","MeshInstance3D",true,false):
 		if source.mesh==null:continue
@@ -436,10 +540,10 @@ func _orchard_import_batch(parent:Node3D,packed:PackedScene,points:Array[Transfo
 		var transforms:Array[Transform3D]=[]
 		for placement in points:
 			transforms.append(placement*normalization*relative)
-		_orchard_mesh_batch(parent,source.mesh,transforms,shadows,lod_bias_value,range_begin,range_end)
+		_orchard_mesh_batch(parent,source.mesh,transforms,shadows,lod_bias_value,range_begin,range_end,olive_detail)
 	probe.free()
 
-func _orchard_mesh_batch(parent:Node3D,mesh:Mesh,placements:Array[Transform3D],shadows:bool,lod_bias_value:float,range_begin:float=0.0,range_end:float=0.0)->void:
+func _orchard_mesh_batch(parent:Node3D,mesh:Mesh,placements:Array[Transform3D],shadows:bool,lod_bias_value:float,range_begin:float=0.0,range_end:float=0.0,olive_detail:int=-1)->void:
 	var mm:=MultiMesh.new()
 	mm.transform_format=MultiMesh.TRANSFORM_3D
 	mm.mesh=mesh
@@ -455,6 +559,7 @@ func _orchard_mesh_batch(parent:Node3D,mesh:Mesh,placements:Array[Transform3D],s
 	if range_begin>0.0:batch.visibility_range_begin_margin=2.0
 	if range_end>0.0:batch.visibility_range_end_margin=2.0
 	batch.set_meta("authored_placements",placements)
+	if olive_detail>=0:batch.set_meta("olive_detail",olive_detail)
 	if not shadows:batch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(batch)
 
@@ -1264,9 +1369,28 @@ func _build_plot(index: int) -> void:
 	# Vacant land still has no castle. An assigned but undeveloped holding
 	# receives only a perimeter; the receipt's level must be >0 for the keep.
 	if t==0 and str(lot.get("name","")).is_empty():
+		# Four unchanged stone markers, one submission per vacant plot.
+		# Keeping each batch local maintains precise frustum culling and
+		# occupancy transitions still free the entire visual as before.
+		if vacant_plot_marker_mesh==null:
+			vacant_plot_marker_mesh=BoxMesh.new()
+			vacant_plot_marker_mesh.size=Vector3(.24,.12,.24)
+			vacant_plot_marker_mesh.material=wall_material
+		var mm:=MultiMesh.new()
+		mm.transform_format=MultiMesh.TRANSFORM_3D
+		mm.mesh=vacant_plot_marker_mesh
+		mm.instance_count=4
+		var transforms:Array[Transform3D]=[]
 		for x in [-5.9,5.9]:
 			for z in [-5.2,5.2]:
-				_box(parent,Vector3(x,0.06,z),Vector3(.24,.12,.24),wall_material)
+				var marker:=Transform3D(Basis.IDENTITY,Vector3(x,.06,z))
+				mm.set_instance_transform(transforms.size(),marker)
+				transforms.append(marker)
+		var batch:=MultiMeshInstance3D.new()
+		batch.name="VacantPlotMarkers"
+		batch.multimesh=mm
+		batch.set_meta("vacant_marker_transforms",transforms)
+		parent.add_child(batch)
 		return
 	var heading := BUILDING_HEADING
 	var residence := Node3D.new()

@@ -25,8 +25,8 @@ def references(selected):
             for resource in PAT.findall(source.read_text(encoding="utf-8")):
                 if resource not in seen:
                     pending.append(resource)
-        elif source.name in ('reference_tree.glb','reference_tree_far.glb'):
-            # The two real olive detail levels reference the same external
+        elif source.name in ('reference_tree.glb','reference_tree_far.glb','reference_tree_overview.glb'):
+            # The real olive detail levels reference the same external
             # texture files. Explicitly include them in both signed packs.
             data=source.read_bytes()
             size=struct.unpack_from('<I',data,12)[0]

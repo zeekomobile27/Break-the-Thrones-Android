@@ -79,6 +79,26 @@ func _tap_region(scene:Node3D,key:String)->void:
 	_choose_arc(scene.private_court,"details")
 	assert(scene.private_selection==key and scene.private_court.modal.visible and not scene.private_court.arc.is_open())
 
+func _verify_static_decor(scope:Node3D)->void:
+	var verified:=0
+	for node in scope.find_children("*","MultiMeshInstance3D",true,false):
+		if not node.has_meta("static_decor_batch"):continue
+		var batch:MultiMeshInstance3D=node
+		var sources:Array=batch.get_meta("identical_source_nodes")
+		var transforms:Array=batch.get_meta("identical_transforms")
+		assert(sources.size()==batch.multimesh.instance_count and transforms.size()==sources.size())
+		assert(batch.is_visible_in_tree())
+		for i in sources.size():
+			var source:MeshInstance3D=sources[i]
+			assert(not source.visible and source.has_meta("static_decor_source"))
+			assert(source.mesh==batch.multimesh.mesh and source.cast_shadow==batch.cast_shadow)
+			assert((batch.global_transform*transforms[i]).is_equal_approx(source.global_transform))
+			assert(source.layers==batch.layers and source.gi_mode==batch.gi_mode)
+			if DisplayServer.get_name()!="headless":assert(batch.multimesh.get_instance_transform(i).is_equal_approx(transforms[i]))
+		verified+=sources.size()
+	assert(verified>0,"Expected genuinely shared decorative instances")
+	print("PASS exact static decor transforms: ",verified)
+
 func _verify_life(estate:Node3D)->void:
 	var roles:Dictionary={}
 	for r in estate.court_residents:roles[r.role]=r
@@ -280,6 +300,7 @@ func _run()->void:
 			assert(not batches.is_empty())
 			var near_triangles:=0
 			var far_triangles:=0
+			var medium_triangles:=0
 			for batch in batches:
 				assert(batch.multimesh.instance_count==points.size() and batch.multimesh.mesh!=null)
 				if species in [1,2]:
@@ -292,15 +313,16 @@ func _run()->void:
 						var arrays:=mesh.surface_get_arrays(surf)
 						var indices:Variant=arrays[Mesh.ARRAY_INDEX]
 						triangles+=int((indices.size() if indices!=null and indices.size()>0 else arrays[Mesh.ARRAY_VERTEX].size())/3)
-					if batch.visibility_range_end>0.0:near_triangles+=triangles
-					if batch.visibility_range_begin>0.0:far_triangles+=triangles
+					if batch.visibility_range_begin==0.0:near_triangles+=triangles
+					elif batch.visibility_range_end>0.0:medium_triangles+=triangles
+					else:far_triangles+=triangles
 				for i in batch.multimesh.instance_count:
 					var t:Transform3D=batch.get_meta("authored_placements")[i]
 					if DisplayServer.get_name()!="headless":
 						assert(batch.multimesh.get_instance_transform(i).is_equal_approx(t))
 			if species==0:
-				assert(near_triangles>50000 and far_triangles>0 and far_triangles<=22000)
-				print("Actual olive triangle budget, near/far: ",near_triangles,"/",far_triangles)
+				assert(near_triangles>50000 and medium_triangles>0 and medium_triangles<=22000 and far_triangles>0 and far_triangles<=10200)
+				print("Actual olive triangle budget, near/medium/far: ",near_triangles,"/",medium_triangles,"/",far_triangles)
 		assert(counted==tree_placements.size(),"cell culling lost an authored tree")
 
 	assert(grove_total==84)
@@ -542,6 +564,7 @@ func _run()->void:
 		var other_hand:Vector3=skeleton.get_bone_global_pose(skeleton.find_bone("wrist.R")).origin
 		assert(first_hand.distance_to(other_hand)>.018,"No genuine work motion on "+site)
 	for mesh in shared_meshes:assert(mesh==shared_meshes[0])
+	_verify_static_decor(fixed.estate)
 	_verify_life(fixed.estate)
 	var old_stone:Node3D=fixed.estate.production_workers.stone.node
 	var old_marble:Node3D=fixed.estate.production_workers.marble.node

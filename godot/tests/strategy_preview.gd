@@ -43,6 +43,15 @@ func _run() -> void:
 
 	for lot in scene.lots:
 		assert(lot.tier==0)
+		var batch:MultiMeshInstance3D=lot.visual.get_node("VacantPlotMarkers")
+		assert(batch.multimesh.instance_count==4 and batch.multimesh.mesh==scene.vacant_plot_marker_mesh)
+		var placements:Array=batch.get_meta("vacant_marker_transforms")
+		assert(placements.size()==4)
+		var expected_markers:Array[Vector3]=[Vector3(-5.9,.06,-5.2),Vector3(-5.9,.06,5.2),Vector3(5.9,.06,-5.2),Vector3(5.9,.06,5.2)]
+		for i in 4:
+			assert(placements[i].origin.is_equal_approx(expected_markers[i]))
+			if DisplayServer.get_name()!="headless":assert(batch.multimesh.get_instance_transform(i).is_equal_approx(placements[i]))
+	print("PASS 100 vacant plot batches preserving 400 exact marker placements")
 	for i in scene.npc_homes.size():
 		for j in range(i+1,scene.npc_homes.size()):
 			assert(scene.npc_homes[i].position.distance_to(scene.npc_homes[j].position)>11)

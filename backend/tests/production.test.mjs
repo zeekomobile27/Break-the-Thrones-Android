@@ -42,8 +42,16 @@ const row=(p,id)=>p.production.sites[id];
 const error=(code,message)=>({code,message});
 const playerPath=uid=>'lotv_strategy_v2_players/'+uid;
 const villagePath='lotv_strategy_v2_villages/village-000001';
+// Fixture-only legacy account conversion keeps the previous build tests
+// meaningful even though new registrations inherit a finished level-one home.
+async function legacyEnter(s,uid){
+ const r=await s.enter(uid);
+ s.docs.get(playerPath(uid)).homeTier=0;
+ s.docs.get('lotv_strategy_v2_villages/'+r.villageId).slots[r.ownSeat].homeTier=0;
+ return s.snapshot(uid);
+}
 async function building(s,uid='owner'){
- return s.mutate(uid,await s.enter(uid),'build');
+ return s.mutate(uid,await legacyEnter(s,uid),'build');
 }
 async function runSite(s,p,id,uid='owner'){
  p=await s.mutate(uid,p,'hire_worker');
@@ -53,7 +61,7 @@ async function runSite(s,p,id,uid='owner'){
 
 test('old records and old build/expand/farm requests remain schema2, no snapshot writes or other-player disclosure',async()=>{
  const s=store();
- let p=await s.enter('owner'),q=await s.enter('neighbor');
+ let p=await legacyEnter(s,'owner'),q=await s.enter('neighbor');
  // Exact representation of a legacy schema-2 account, including recent
  // pre-production build receipt fields rather than production metadata.
  const legacy=s.docs.get(playerPath('owner'));
@@ -129,7 +137,7 @@ test('worker market and all five site workflows are server-priced, private and c
 });
 
 test('a site requires its own assigned worker, inactive stock remains collectable, reallocation never double counts',async()=>{
- const s=store();let p=await s.enter('owner');
+ const s=store();let p=await legacyEnter(s,'owner');
  p=await s.mutate('owner',p,'hire_worker');
  assert.equal(p.production.availableWorkers,1);
  await assert.rejects(s.mutate('owner',p,'assign_worker','mine'),error('failed-precondition','PRODUCTION_SITE_LOCKED'));
@@ -181,7 +189,7 @@ test('farm upgrades settle old-rate whole minutes before new rate and cannot bac
 });
 
 test('exact claim/hire replays, forged fields, old IDs and races cannot duplicate or cross accounts',async()=>{
- const s=store();let p=await building(s);await s.enter('neighbor');
+ const s=store();let p=await building(s);await legacyEnter(s,'neighbor');
  const raw={action:'hire_worker',requestId:'valid_hire_worker_00001',expectedRevision:p.ownRevision};
  p=await s.request('owner',raw);const writes=s.writes,gold=p.resources.gold;
  const again=await s.request('owner',raw);

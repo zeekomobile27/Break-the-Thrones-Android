@@ -103,6 +103,7 @@ func setup(host:Node3D) -> void:
 	_add_resident("orchard",Vector3(-9.45,COURT_LEVEL+.32,-2.6),-PI*.5,2)
 	_add_seated_chatters()
 	_make_horse_life()
+	village._batch_static_decor(self)
 	village._filter_materials(self)
 
 func _make_ground_apron()->void:

@@ -99,8 +99,10 @@ def preserve_leaf_islands(ob,target,leaf_scale=2.48):
     print("Preserved complete leaf islands",len(keep),"of",len(groups),flush=True)
     return True
 
-def optimize_asset(name,out,target_h,distant=False,normalization=None):
+def optimize_asset(name,out,target_h,distant=False,normalization=None,overview=False):
     bpy.ops.object.select_all(action='SELECT');bpy.ops.object.delete(use_global=False)
+    # Release unused high-poly meshes between scan LOD imports.
+    bpy.data.orphans_purge(do_local_ids=True,do_linked_ids=True,do_recursive=True)
     bpy.ops.import_scene.gltf(filepath=str(CACHE/name/(name+'.gltf')))
     objects=[o for o in bpy.context.scene.objects if o.type=='MESH']
     if not objects:raise RuntimeError('No actual mesh in '+name)
@@ -115,9 +117,9 @@ def optimize_asset(name,out,target_h,distant=False,normalization=None):
         mat_names=' '.join(m.name.lower() for m in ob.data.materials if m)
         leaf='leaf' in mat_names or 'leaves' in mat_names
         n=tris(ob)
-        budget=(16000 if leaf else 2100) if distant else (56000 if leaf else (8000 if name=='island_tree_02' else 9000))
+        budget=(5700 if leaf else 850) if overview else ((16000 if leaf else 2100) if distant else (56000 if leaf else (8000 if name=='island_tree_02' else 9000)))
         if leaf and n>budget:
-            preserve_leaf_islands(ob,budget,5.6 if distant else (3.0 if name=='island_tree_02' else 2.48))
+            preserve_leaf_islands(ob,budget,8.4 if overview else (5.6 if distant else (3.0 if name=='island_tree_02' else 2.48)))
             n=tris(ob)
         if n>budget:
             bpy.context.view_layer.objects.active=ob
@@ -158,7 +160,7 @@ def optimize_asset(name,out,target_h,distant=False,normalization=None):
     for ob in objects:ob.select_set(True)
     bpy.context.view_layer.objects.active=objects[0]
     count=sum(tris(o) for o in objects)
-    if count>(22000 if distant else 85000):raise RuntimeError(f'{name} exceeds visual foliage budget: {count}')
+    if count>(10200 if overview else (22000 if distant else 85000)):raise RuntimeError(f'{name} exceeds visual foliage budget: {count}')
     bpy.ops.export_scene.gltf(filepath=str(OUT/out),export_format='GLB',use_selection=True,export_apply=True,export_animations=False)
     if name=='island_tree_02':share_embedded_images(OUT/out)
     print('PASS',out,count,'triangles',flush=True)
@@ -168,4 +170,5 @@ def optimize_asset(name,out,target_h,distant=False,normalization=None):
 # with sampled real leaf islands and lower wood topology.
 olive_normalization=optimize_asset('island_tree_02','reference_tree.glb',3.4)
 optimize_asset('island_tree_02','reference_tree_far.glb',3.4,True,olive_normalization)
+optimize_asset('island_tree_02','reference_tree_overview.glb',3.4,True,olive_normalization,overview=True)
 optimize_asset('shrub_03','reference_shrub.glb',.82)

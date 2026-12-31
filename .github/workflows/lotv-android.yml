@@ -108,6 +108,7 @@ jobs:
           test -s godot/art/world/referenceprivatekeep5.glb
           test -s godot/art/world/reference_tree.glb
           test -s godot/art/world/reference_tree_far.glb
+          test -s godot/art/world/reference_tree_overview.glb
           test -s godot/art/character/reference_resident.glb
       - name: Verify real Godot production scene and bilingual UI
         run: |
@@ -128,6 +129,8 @@ jobs:
           timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_panel_smoke.gd
           timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_integration_smoke.gd
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/live_production_smoke.gd
+          timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/starter_pack_smoke.gd
+          timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/story_live_smoke.gd
           LOTV_TEST_TALL_ROUNDTRIP=1 timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/live_production_smoke.gd
           LOTV_PHONE_UI_GEOMETRY_ONLY=1 timeout 150s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/phone_ui_visual_review.gd
           python3 tools/strategy_asset_audit.py

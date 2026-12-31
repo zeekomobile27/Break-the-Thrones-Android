@@ -453,6 +453,25 @@ func reset_password(account_email: String) -> void:
 func _post_strategy(action: Dictionary) -> Dictionary:
 	return await _post(ADMISSION,JSON.stringify({"data":{"strategy":action}}),_headers("application/json",true))
 
+# Story is a distinct authenticated route. It does not emit strategy_ready
+# or replace the authoritative economy snapshot, so no resource/UI mutation
+# can be inferred from a story receipt. Same session busy/epoch guards apply.
+func story_request(action: Dictionary) -> Dictionary:
+	if not verified:return {"ok":false,"error":"LOGIN_REQUIRED"}
+	if not _begin():return {"ok":false,"error":"ACTION_BUSY"}
+	var epoch:=_epoch
+	if not await _token():
+		if epoch==_epoch:_busy=false
+		return {"ok":false,"error":"LOGIN_REQUIRED"}
+	var response:Dictionary=await _post(ADMISSION,JSON.stringify({"data":{"story":action}}),_headers("application/json",true))
+	if epoch!=_epoch:return {"ok":false,"error":"SESSION_CHANGED"}
+	_busy=false
+	var payload:Variant=response.get("data",{})
+	var result:Variant=payload.get("result") if payload is Dictionary else null
+	if not response.get("ok",false) or not result is Dictionary:
+		return {"ok":false,"error":str(response.get("error","STORY_UNAVAILABLE"))}
+	return {"ok":true,"story":result}
+
 func strategy_request(action: Dictionary) -> void:
 	if not verified:
 		failure.emit("VERIFIED_EMAIL_REQUIRED")

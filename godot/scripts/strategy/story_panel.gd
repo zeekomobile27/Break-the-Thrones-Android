@@ -1,0 +1,301 @@
+extends Control
+## On-demand, authenticated weekly chapter overlay around the existing 3D scene.
+## Nothing is stored locally or advanced until the server confirms the choice.
+const SCRIPT=preload("res://scripts/strategy/story_text.gd")
+const FONT=preload("res://assets/ui/LOTV-UI.ttf")
+const GOLD=Color("#efcc82")
+const LIGHT=Color("#fff0d2")
+const IDS=["return","first-home","market-request","council-petition"]
+const LEVELS=[0,1,1,2]
+const CHOICES=[["listen","ask"],["repair","welcome"],["hear-witnesses","inspect-ledger"],["joint-petition","peaceful-mediation"]]
+const WEEK_MS=604800000
+var session:Node
+var lang:="ar"
+var story:Dictionary={}
+var pending:Dictionary={}
+var requesting:=false
+var generation:=0
+var line_index:=0
+var read_all:=false
+var status:=""
+var heading:Label
+var body:VBoxContainer
+var scroll:ScrollContainer
+var close_button:Button
+var panel:PanelContainer
+var _voice_id:=""
+
+func _ready()->void:
+	name="WeeklyStoryPanel"
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter=Control.MOUSE_FILTER_STOP
+	var dim:=ColorRect.new()
+	dim.color=Color(.045,.025,.012,.46)
+	dim.mouse_filter=Control.MOUSE_FILTER_STOP
+	add_child(dim)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	panel=PanelContainer.new()
+	panel.add_theme_stylebox_override("panel",_style(Color(.12,.064,.03,.97),14,18))
+	add_child(panel)
+	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	panel.anchor_top=.30
+	panel.anchor_bottom=.98
+	panel.offset_left=18
+	panel.offset_right=-18
+	panel.offset_bottom=-12
+	var column:=VBoxContainer.new()
+	column.add_theme_constant_override("separation",9)
+	panel.add_child(column)
+	var top:=HBoxContainer.new()
+	top.add_theme_constant_override("separation",10)
+	column.add_child(top)
+	heading=_label("",24,GOLD)
+	heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	top.add_child(heading)
+	close_button=_button("",close)
+	close_button.custom_minimum_size.x=100
+	close_button.size_flags_horizontal=Control.SIZE_SHRINK_END
+	top.add_child(close_button)
+	scroll=ScrollContainer.new()
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	column.add_child(scroll)
+	body=VBoxContainer.new()
+	body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation",12)
+	scroll.add_child(body)
+	hide()
+
+func _style(fill:Color,radius:int,padding:int=7)->StyleBoxFlat:
+	var style:=StyleBoxFlat.new()
+	style.bg_color=fill
+	style.border_color=GOLD
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(radius)
+	style.content_margin_left=padding
+	style.content_margin_right=padding
+	style.content_margin_top=padding
+	style.content_margin_bottom=padding
+	return style
+
+func _t(ar:String,en:String)->String:
+	return ar if lang=="ar" else en
+
+func _label(value:String,font_size:int,color:Color=LIGHT)->Label:
+	var node:=Label.new()
+	node.text=value
+	node.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	node.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT if lang=="ar" else HORIZONTAL_ALIGNMENT_LEFT
+	node.add_theme_font_override("font",FONT)
+	node.add_theme_font_size_override("font_size",font_size)
+	node.add_theme_color_override("font_color",color)
+	return node
+
+func _button(value:String,cb:Callable)->Button:
+	var b:=Button.new()
+	b.text=value
+	b.custom_minimum_size=Vector2(0,52)
+	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	b.add_theme_font_override("font",FONT)
+	b.add_theme_font_size_override("font_size",20)
+	b.add_theme_color_override("font_color",LIGHT)
+	b.add_theme_stylebox_override("normal",_style(Color("#59351a"),8))
+	b.add_theme_stylebox_override("hover",_style(Color("#805025"),8))
+	b.add_theme_stylebox_override("pressed",_style(Color("#2d1b10"),8))
+	b.add_theme_stylebox_override("disabled",_style(Color("#332d27"),8))
+	b.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	b.pressed.connect(cb)
+	return b
+
+func _put(value:String,fs:int=21,color:Color=LIGHT)->void:
+	body.add_child(_label(value,fs,color))
+
+func _add_btn(value:String,cb:Callable,disabled:=false)->Button:
+	var b:=_button(value,cb)
+	b.disabled=disabled
+	body.add_child(b)
+	return b
+
+func open_for(auth_session:Node,language:String)->void:
+	if session!=auth_session:
+		clear_session()
+	session=auth_session
+	lang="ar" if language=="ar" else "en"
+	layout_direction=Control.LAYOUT_DIRECTION_RTL if lang=="ar" else Control.LAYOUT_DIRECTION_LTR
+	heading.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT if lang=="ar" else HORIZONTAL_ALIGNMENT_LEFT
+	heading.text=SCRIPT.local(SCRIPT.CHAPTER,lang)
+	close_button.text=_t("إغلاق","Close")
+	show()
+	if requesting:
+		_render()
+		return
+	# Reopen refreshes authoritative progress, including another phone's choice.
+	_request({"action":"open"})
+
+func close()->void:
+	if not _voice_id.is_empty():DisplayServer.tts_stop()
+	hide()
+
+func clear_session()->void:
+	close()
+	generation+=1
+	requesting=false
+	session=null
+	story={}
+	pending={}
+	status=""
+	line_index=0
+	read_all=false
+
+static func _integer(value:Variant,minimum:int,maximum:int)->bool:
+	return (value is int or value is float) and is_finite(float(value)) and floorf(float(value))==float(value) and float(value)>=minimum and float(value)<=maximum
+
+static func valid_snapshot(s:Variant)->bool:
+	if not s is Dictionary or not _integer(s.get("schemaVersion"),1,1) or s.get("chapter")!="heirs-oath" or not _integer(s.get("week"),1,1):return false
+	if not _integer(s.get("revision"),0,IDS.size()) or not _integer(s.get("homeTier"),0,1000):return false
+	if not _integer(s.get("startedAtMs"),1,9007199254136191) or not _integer(s.get("serverTimeMs"),int(s.startedAtMs),9007199254740991) or not _integer(s.get("nextChapterEarliestMs"),int(s.startedAtMs)+WEEK_MS,int(s.startedAtMs)+WEEK_MS):return false
+	var rev:=int(s.revision)
+	if not s.get("complete") is bool or s.complete!=(rev==IDS.size()) or s.get("nextChapterPublished")!=false:return false
+	if not s.get("choices") is Array or s.choices.size()!=rev:return false
+	for i in rev:
+		var row:Variant=s.choices[i]
+		if not row is Dictionary or row.get("beat")!=IDS[i] or row.get("choice") not in CHOICES[i]:return false
+	if rev==IDS.size():return s.has("beat") and s.beat==null
+	var beat:Variant=s.get("beat")
+	return beat is Dictionary and beat.get("id")==IDS[rev] and _integer(beat.get("minimumHome"),LEVELS[rev],LEVELS[rev]) and beat.get("available") is bool and beat.available==(int(s.homeTier)>=LEVELS[rev]) and beat.get("choices")==CHOICES[rev]
+
+static func matches_choice(s:Dictionary,req:Dictionary)->bool:
+	var r:Variant=s.get("receipt")
+	if not r is Dictionary or not r.get("replayed") is bool or r.get("requestId")!=req.get("requestId") or r.get("beat")!=req.get("beat") or r.get("choice")!=req.get("choice"):return false
+	var rev:=int(req.get("expectedRevision",-1))
+	return rev>=0 and int(s.revision)>rev and (r.replayed or int(s.revision)==rev+1) and s.choices[rev].choice==req.choice
+
+func _request(body_data:Dictionary)->void:
+	if requesting or not is_instance_valid(session):return
+	requesting=true
+	status=""
+	if body_data.action=="choose":pending=body_data.duplicate()
+	var request_generation:=generation
+	_render()
+	var response:Variant=await session.story_request(body_data)
+	if request_generation!=generation:return
+	requesting=false
+	if not response is Dictionary or not response.get("ok",false):
+		var reason:=str(response.get("error","STORY_UNAVAILABLE")) if response is Dictionary else "STORY_UNAVAILABLE"
+		if reason in ["STORY_STATE_CHANGED","STORY_GOAL_REQUIRED","STORY_CHOICE_INVALID","STORY_REQUEST_REUSED","SESSION_CHANGED"]:
+			pending={}
+			status=_t("تغيّرت حالة الفصل. حدّثه لتظهر حالتك الحالية.","Chapter state changed. Refresh to see your current progress.")
+		else:
+			status=_t("تعذّر تحميل الفصل الآن. أعد المحاولة لاحقًا؛ لم يتغير اختيارك محليًا.","The chapter could not be loaded. Try again later; your choice has not been changed locally.")
+		_render()
+		return
+	var incoming:Variant=response.get("story")
+	if not valid_snapshot(incoming) or (body_data.action=="choose" and not matches_choice(incoming,body_data)):
+		status=_t("لم يُؤكِّد السيرفر حالة الفصل. حدّثه قبل المتابعة.","The server did not confirm the chapter state. Refresh before continuing.")
+		_render()
+		return
+	# The authoritative snapshot can reconcile a lost response without
+	# claiming that a concurrent device made the same choice.
+	var old_rev:=int(story.get("revision",-1))
+	story=incoming.duplicate(true)
+	if body_data.action=="choose" or int(story.revision)!=old_rev:
+		line_index=0
+		read_all=false
+	pending={}
+	_render()
+
+func _retry()->void:
+	_request(pending.duplicate() if not pending.is_empty() else {"action":"open"})
+
+func _refresh()->void:
+	_request({"action":"open"})
+
+func _choose(choice:String)->void:
+	if requesting or not pending.is_empty() or story.is_empty() or story.complete or not story.beat.available:return
+	if not choice in story.beat.choices:return
+	var req={"action":"choose","requestId":Crypto.new().generate_random_bytes(16).hex_encode(),"expectedRevision":int(story.revision),"beat":story.beat.id,"choice":choice}
+	_request(req)
+
+func _next_line()->void:
+	line_index+=1
+	_render()
+
+func _read_full()->void:
+	read_all=true
+	_render()
+
+func _speak_current(value:String)->void:
+	if _voice_id.is_empty():return
+	DisplayServer.tts_stop()
+	DisplayServer.tts_speak(value,_voice_id,65,1.0,.95,0,true)
+
+func _render()->void:
+	if not is_instance_valid(body):return
+	if not _voice_id.is_empty():
+		DisplayServer.tts_stop()
+		_voice_id=""
+	for c in body.get_children():
+		body.remove_child(c)
+		c.queue_free()
+	close_button.disabled=requesting
+	scroll.set_deferred("scroll_vertical",0)
+	# Keep the top story title and close button accessible even while loading.
+	if requesting:
+		_put(_t("جاري استرجاع الفصل من السيرفر…","Retrieving chapter from the server…"),22,GOLD)
+		return
+	if not status.is_empty():
+		_put(status,21)
+		_add_btn(_t("إعادة المحاولة","Retry"),_retry)
+		_add_btn(_t("تحديث حالة الفصل","Refresh chapter"),_refresh)
+		return
+	if story.is_empty():
+		_put(_t("الفصل غير متاح حاليًا.","The chapter is currently unavailable."))
+		_add_btn(_t("محاولة أخرى","Try again"),_refresh)
+		return
+	_put(SCRIPT.local(SCRIPT.WEEK,lang),19,GOLD)
+	if not story.choices.is_empty():
+		var last:Dictionary=story.choices.back()
+		_put(SCRIPT.reaction(last.beat,last.choice,lang),20)
+	if story.complete:
+		_put(_t("انتهى الفصل الأول","Chapter One complete"),28,GOLD)
+		_put(_t("حُفظت جميع اختياراتك في حسابك. القضية لم تُحسم بعد، ويمكنك العودة إلى تطوير الدار دون فقدان تقدمك.","Your choices have been saved to your account. The case remains unresolved. You can return to developing your dwelling without losing your progress."))
+		if int(story.serverTimeMs)<int(story.nextChapterEarliestMs):
+			var days:=ceili(float(int(story.nextChapterEarliestMs)-int(story.serverTimeMs))/86400000.0)
+			_put(_t("أقرب موعد للفصل التالي بعد %d يومًا، عند توفره.","The earliest next chapter is in %d day(s), once released.")%days,20,GOLD)
+		else:
+			_put(_t("لم يصدر الفصل التالي بعد.","The next chapter has not been released yet."),20,GOLD)
+		return
+	var beat:Dictionary=story.beat
+	var data:Dictionary=SCRIPT.BEATS[beat.id]
+	_put(SCRIPT.local(data.title,lang),27,GOLD)
+	if not beat.available:
+		_put(_t("قبل إكمال هذا المشهد، طوّر الدار إلى المستوى %d. مستواك الحالي %d؛ سيأتي تقدمك من أعمالك الحقيقية داخل اللعبة.","Before continuing this scene, develop your dwelling to level %d. Your current level is %d; progress comes from your real actions in the game.")%[int(beat.minimumHome),int(story.homeTier)])
+		_add_btn(_t("العودة للتطوير","Return to the dwelling"),close)
+		_add_btn(_t("تحديث التقدم","Refresh progress"),_refresh)
+		return
+	var lines:Array=data.dialogue
+	var safe_index:=clampi(line_index,0,lines.size()-1)
+	if read_all:
+		for row in lines:
+			_put(str(row[0] if lang=="ar" else row[1]),19,GOLD)
+			_put(str(row[2] if lang=="ar" else row[3]),22)
+	else:
+		var row:Array=lines[safe_index]
+		_put(str(row[0] if lang=="ar" else row[1])+" • "+str(safe_index+1)+"/"+str(lines.size()),20,GOLD)
+		var text_value:=str(row[2] if lang=="ar" else row[3])
+		_put(text_value,23)
+		# Optional system narration only if a suitable on-device engine
+		# actually advertises a voice. Text is always available.
+		_voice_id=""
+		if DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
+			var voices:=DisplayServer.tts_get_voices_for_language(lang)
+			if not voices.is_empty():
+				_voice_id=voices[0]
+				_add_btn(_t("استمع للحوار","Listen to dialogue"),_speak_current.bind(text_value))
+	if not read_all and safe_index<lines.size()-1:
+		_add_btn(_t("متابعة الحوار","Continue dialogue"),_next_line)
+		_add_btn(_t("قراءة الحوار كاملًا","Read full dialogue"),_read_full)
+	else:
+		_put(_t("كيف تتصرف؟","What will you do?"),24,GOLD)
+		for choice in beat.choices:
+			_add_btn(SCRIPT.local(data.choices[choice],lang),_choose.bind(choice))

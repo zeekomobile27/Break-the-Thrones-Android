@@ -47,6 +47,10 @@ func _run() -> void:
 	root.add_child(village)
 	await process_frame
 	if OS.get_environment("LOTV_MOBILE_FRAME_ONLY")=="1":
+		var ui_viewport:=root.get_visible_rect()
+		village._apply_mobile_render_budget(true)
+		assert(is_equal_approx(root.scaling_3d_scale,.78))
+		assert(root.get_visible_rect().is_equal_approx(ui_viewport))
 		village.focus=Vector3.ZERO
 		village.desired_focus=Vector3.ZERO
 		village.distance=village.ZOOM_MAX

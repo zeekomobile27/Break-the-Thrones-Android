@@ -36,3 +36,19 @@ for p in active:
     doc=json.loads(data[20:20+n])
     active_textures.update(p.parent/im['uri'] for im in doc.get('images',[]) if 'uri' in im)
 print('Active reference-world models + shared textures (excluding avatar, engine and old scene):',f'{sum(p.stat().st_size for p in active|active_textures):,} bytes')
+
+# All three real olive detail levels preserve the identical pinned textures.
+# Count triangles from the actual index accessors, not file-size guesses.
+def olive_detail(name):
+    raw=(world/name).read_bytes()
+    n=struct.unpack_from('<I',raw,12)[0]
+    d=json.loads(raw[20:20+n])
+    triangles=sum(d['accessors'][q['indices']]['count']//3 for mesh in d['meshes'] for q in mesh['primitives'])
+    tex={q['uri'] for q in d['images'] if 'uri' in q}
+    assert tex
+    return triangles,tex
+near,near_tex=olive_detail('reference_tree.glb')
+medium,medium_tex=olive_detail('reference_tree_far.glb')
+far,far_tex=olive_detail('reference_tree_overview.glb')
+assert near>50000 and medium<=22000 and 0<far<=10200 and near_tex==medium_tex==far_tex
+print(f'PASS original scan-derived olive geometry near/medium/overview {near:,}/{medium:,}/{far:,}; same {len(near_tex)} content-addressed textures')
