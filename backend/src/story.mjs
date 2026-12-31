@@ -28,7 +28,7 @@ function request(raw){
  if(raw.action==='choose'&&(!validId(raw.requestId)||!Number.isSafeInteger(raw.expectedRevision)||raw.expectedRevision<0||typeof raw.beat!=='string'||typeof raw.choice!=='string'))fail('invalid-argument','STORY_REQUEST_INVALID');
  return raw;
 }
-function verifyMember(p,v,uid){
+export function verifyMember(p,v,uid){
  if(!p||p.status!=='active'||p.schemaVersion!==2||!Number.isInteger(p.ordinal)||p.ordinal<1||p.ordinal>999999||!Number.isInteger(p.seat)||p.seat<0||p.seat>=100||!Number.isInteger(p.homeTier)||p.homeTier<0||p.homeTier>1000)fail('permission-denied','STORY_MEMBERSHIP_REQUIRED');
  const slot=v?.slots?.[p.seat];
  if(v?.schemaVersion!==2||v.id!==VILLAGE(p.ordinal).split('/').pop()||v.ordinal!==p.ordinal||!Array.isArray(v.slots)||v.slots.length!==100||slot?.uid!==uid||slot.homeTier!==p.homeTier||slot.farmTier!==p.farmTier||slot.expanded!==p.expanded||slot.name!==p.name)fail('permission-denied','STORY_MEMBERSHIP_REQUIRED');
