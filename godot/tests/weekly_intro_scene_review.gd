@@ -69,13 +69,24 @@ func _capture(name:String)->void:
 	shots.append(path)
 
 func _snapshot_camera(court:Control)->Dictionary:
-	return {"transform":court.estate_camera.transform,"target":court.target,"view_target":court.view_target,"size":court.estate_camera.size,"view_zoom":court.view_zoom,"fov":court.estate_camera.fov,"projection":court.estate_camera.projection}
+	var visible:Dictionary={}
+	for key in court.buttons:visible[key]=court.buttons[key].visible
+	return {"hud_mode":court.story_presentation_mode,"hud_visibility":visible,"transform":court.estate_camera.transform,"target":court.target,"view_target":court.view_target,"size":court.estate_camera.size,"view_zoom":court.view_zoom,"fov":court.estate_camera.fov,"projection":court.estate_camera.projection}
 
 func _check_restore(court:Control,pre:Dictionary)->void:
 	assert(court.estate_camera.transform.is_equal_approx(pre.transform))
 	assert(court.target.is_equal_approx(pre.target) and court.view_target.is_equal_approx(pre.view_target))
 	assert(is_equal_approx(court.estate_camera.size,pre.size) and is_equal_approx(court.view_zoom,pre.view_zoom))
 	assert(court.estate_camera.fov==pre.fov and court.estate_camera.projection==pre.projection)
+	assert(court.story_presentation_mode==pre.hud_mode)
+	for key in pre.hud_visibility:assert(court.buttons[key].visible==pre.hud_visibility[key])
+
+func _report_visual()->void:
+	assert(shots.size()==3)
+	var f:=FileAccess.open(output_dir.path_join("weekly_intro_review.json"),FileAccess.WRITE)
+	assert(f!=null)
+	f.store_string(JSON.stringify({"actual_scene":true,"actual_screenshots":shots,"actual_actor":true,"renderer":DisplayServer.get_name(),"camera_restored":true,"hud_restored":true,"rtl_ltr_verified":true,"no_progress_mutation":true,"full_retry_navigation_proof":"separate headless smoke","review_only":true,"visual_approved":false},"\t"))
+	f.close()
 
 func _run()->void:
 	for arg in OS.get_cmdline_user_args():
@@ -122,6 +133,8 @@ func _run()->void:
 	assert(court.estate_camera.size>=court.ZOOM_MIN and court.estate_camera.size<=court.ZOOM_MAX)
 	assert(court.target.x>=-court.PAN_LIMIT.x and court.target.x<=court.PAN_LIMIT.x and court.target.y>=-court.PAN_LIMIT.y and court.target.y<=court.PAN_LIMIT.y)
 	assert(panel.panel.anchor_top>.5 and panel.lang=="ar")
+	assert(court.story_presentation_mode and not court.buttons.tasks.visible)
+	assert(panel.heading.layout_direction==Control.LAYOUT_DIRECTION_LTR and panel.heading.text_direction==Control.TEXT_DIRECTION_RTL and panel.heading.horizontal_alignment==HORIZONTAL_ALIGNMENT_RIGHT)
 	var start:=actor.position
 	await create_timer(.65).timeout
 	assert(actor.position.distance_to(start)>.05)
@@ -156,8 +169,24 @@ func _run()->void:
 	requests=fake.requests
 	_find_button(panel,"Watch the 3D opening scene").pressed.emit()
 	assert(panel.line_index==0 and panel.intro_stage.active)
+	assert(court.story_presentation_mode and not court.buttons.tasks.visible)
+	assert(panel.heading.layout_direction==Control.LAYOUT_DIRECTION_LTR and panel.heading.text_direction==Control.TEXT_DIRECTION_LTR and panel.heading.horizontal_alignment==HORIZONTAL_ALIGNMENT_LEFT)
 	await create_timer(.5).timeout
 	await _capture("03-real-en-opening")
+	# The actual desktop software renderer is much slower than headless.
+	# The graphical branch proves the three visual shots and restoration;
+	# full retry/navigation assertions run separately in the headless test.
+	if not output_dir.is_empty():
+		_find_button(panel,"Return to reading").pressed.emit()
+		assert(not panel.intro_stage.active and estate.story_staged_resident==null)
+		_check_restore(court,pre)
+		assert(actor.transform.is_equal_approx(actor_before))
+		assert(fake.requests==requests and fake.progress==0 and scene.snapshot.resources.gold==500)
+		_report_visual()
+		print("PASS three actual graphical weekly scene captures and exact restoration; visual inspection required")
+		scene.queue_free()
+		quit(0)
+		return
 	_find_button(panel,"Continue dialogue").pressed.emit()
 	_find_button(panel,"Continue dialogue").pressed.emit()
 	fake.reject_once=true
@@ -190,12 +219,7 @@ func _run()->void:
 	assert(estate.story_staged_resident==null)
 	_check_restore(court,pre)
 	assert(actor.transform.is_equal_approx(actor_before))
-	if not output_dir.is_empty():
-		assert(shots.size()==3)
-		var f:=FileAccess.open(output_dir.path_join("weekly_intro_review.json"),FileAccess.WRITE)
-		assert(f!=null)
-		f.store_string(JSON.stringify({"actual_scene":true,"actual_screenshots":shots,"actual_actor":true,"renderer":DisplayServer.get_name(),"camera_restored":true,"no_progress_mutation":true,"review_only":true,"visual_approved":false},"\t"))
-		f.close()
+
 	print("PASS optional actual 3D first weekly scene, AR/EN, real rig walk and idle, no extra request, exact camera/actor/route restoration, retry and navigation cleanup; visual review required")
 	scene.queue_free()
 	await _settle()

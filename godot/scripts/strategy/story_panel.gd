@@ -96,6 +96,10 @@ func _label(value:String,font_size:int,color:Color=LIGHT)->Label:
 	var node:=Label.new()
 	node.text=value
 	node.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	# Containers keep normal locale mirroring, but text alignment is explicit
+	# rather than being mirrored a second time by Label geometry.
+	node.layout_direction=Control.LAYOUT_DIRECTION_LTR
+	node.text_direction=Control.TEXT_DIRECTION_RTL if lang=="ar" else Control.TEXT_DIRECTION_LTR
 	node.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT if lang=="ar" else HORIZONTAL_ALIGNMENT_LEFT
 	node.add_theme_font_override("font",FONT)
 	node.add_theme_font_size_override("font_size",font_size)
@@ -140,6 +144,8 @@ func open_for(auth_session:Node,language:String)->void:
 	session=auth_session
 	lang="ar" if language=="ar" else "en"
 	layout_direction=Control.LAYOUT_DIRECTION_RTL if lang=="ar" else Control.LAYOUT_DIRECTION_LTR
+	heading.layout_direction=Control.LAYOUT_DIRECTION_LTR
+	heading.text_direction=Control.TEXT_DIRECTION_RTL if lang=="ar" else Control.TEXT_DIRECTION_LTR
 	heading.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT if lang=="ar" else HORIZONTAL_ALIGNMENT_LEFT
 	heading.text=SCRIPT.local(SCRIPT.CHAPTER,lang)
 	close_button.text=_t("إغلاق","Close")

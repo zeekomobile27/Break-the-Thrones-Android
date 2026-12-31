@@ -42,7 +42,15 @@ func start()->bool:
 		"transform":court.estate_camera.transform,"actor_transform":actor.transform,"motion":actor._motion_state,
 		"target_speed":actor._target_animation_speed,"animation":player.current_animation,
 		"animation_position":player.current_animation_position,"speed_scale":player.speed_scale,
-		"playing":player.is_playing(),"relevance":actor._ambient_relevant}
+		"playing":player.is_playing(),"relevance":actor._ambient_relevant,
+		"hud_visibility":{},"hud_mode":court.story_presentation_mode}
+	for key in court.buttons:
+		var button:Button=court.buttons[key]
+		if is_instance_valid(button):
+			saved.hud_visibility[key]=button.visible
+			button.hide()
+	court.story_presentation_mode=true
+	court.queue_redraw()
 	court.reset_input()
 	estate.story_staged_resident=actor
 	active=true
@@ -113,6 +121,9 @@ func stop()->void:
 		court.estate_camera.size=float(saved.zoom)
 		court.view_zoom=float(saved.view_zoom)
 		court.estate_camera.transform=saved.transform
+		court.story_presentation_mode=bool(saved.hud_mode)
+		for key in saved.hud_visibility:
+			if court.buttons.has(key) and is_instance_valid(court.buttons[key]):court.buttons[key].visible=bool(saved.hud_visibility[key])
 		if court.has_method("queue_redraw"):court.queue_redraw()
 	actor=null
 	player=null

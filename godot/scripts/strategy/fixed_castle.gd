@@ -76,6 +76,8 @@ var unit:=1.0
 var hud_top:=Rect2()
 var hud_bottom:=Rect2()
 var buttons:Dictionary={}
+# Only suppress normal HUD paint during the optional first-scene stage.
+var story_presentation_mode:=false
 var button_icons:Dictionary={}
 var arc:Control
 var arc_site:=""
@@ -889,7 +891,7 @@ func _pin(key:String,caption:String)->void:
 	_font_line(caption,rect.position+Vector2(0,21*unit),width,fs)
 
 func _draw()->void:
-	if not layout_ready:return
+	if not layout_ready or story_presentation_mode:return
 	pins_rendered.clear()
 	_pin("keep",_t("القلعة • لم تُبنَ","Castle • Unbuilt") if loaded_tier==0 else _t("القلعة • %d","Castle • %d")%loaded_tier)
 	_pin("farm",_t("المزرعة • غير مطورة","Farm • Unbuilt") if loaded_farm==0 else _t("المزرعة • %d","Farm • %d")%loaded_farm)
