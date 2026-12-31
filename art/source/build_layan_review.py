@@ -113,7 +113,7 @@ def attach_texture(mat,img,normal=None):
     t=nt.nodes.new('ShaderNodeTexImage');t.image=img;nt.links.new(t.outputs['Color'],bs.inputs['Base Color'])
     if normal is not None:
         n=nt.nodes.new('ShaderNodeTexImage');n.image=normal
-        nm=nt.nodes.new('ShaderNodeNormalMap');nm.inputs['Strength'].default_value=.55
+        nm=nt.nodes.new('ShaderNodeNormalMap');nm.inputs['Strength'].default_value=.40
         nt.links.new(n.outputs['Color'],nm.inputs['Color']);nt.links.new(nm.outputs['Normal'],bs.inputs['Normal'])
     return mat
 # Original historical palette, tinted from pinned CC0 woven rough linen. The
@@ -124,12 +124,13 @@ norm=bpy.data.images.load(str(tex/'rough_linen_nor_gl.jpg'),check_existing=True)
 def cloth(name,color):
     arr=np.ones((512,512,4),dtype=np.float32);arr[:,:,:3]=np.clip(grain[:,:,None]*np.array(color),0,1)
     return attach_texture(material(name,color,.91),generated_img(name+'_woven_albedo',arr),norm)
-robe=cloth('Layan_Dusty_madder_robe',(.40,.19,.15))
-shawl=cloth('Layan_Deep_indigo_headscarf',(.13,.24,.30))
+robe=cloth('Layan_Dusty_madder_robe',(.40,.24,.20))
+shawl=cloth('Layan_Deep_indigo_headscarf',(.15,.23,.27))
 trim=cloth('Layan_Unbleached_flax_trim',(.58,.47,.30))
 scarf_trim=cloth('Layan_Subtle_scarf_binding',(.35,.30,.24))
 belt=cloth('Layan_Woven_waist_sash',(.24,.12,.09))
-skin=material('Layan_Adult_female_bronze_skin',(.68,.53,.42),.70)
+skin=material('Layan_Adult_female_bronze_skin',(.68,.53,.42),.84)
+skin.node_tree.nodes['Principled BSDF'].inputs['Specular IOR Level'].default_value=.25
 leather=material('Layan_Dark_tanned_leather',(.12,.071,.035),.88)
 sclera=material('Layan_Natural_sclera',(.78,.73,.64),.39)
 iris=material('Layan_Deep_brown_iris',(.095,.051,.028),.35)
@@ -177,8 +178,8 @@ def to_srgb(x):return np.where(x<=.0031308,x*12.92,1.055*np.maximum(x,0)**(1/2.4
 rgb=np.clip(original[mask,:3],0,1);linear=to_linear(rgb)
 luma=linear@np.array([.2126,.7152,.0722])
 highlight=np.clip((luma-.42)/.36,0,1);highlight=highlight*highlight*(3-2*highlight)
-strength=.84-.44*highlight
-factor=1-strength[:,None]*(1-np.array([.78,.88,.88]))
+strength=.90-.20*highlight
+factor=1-strength[:,None]*(1-np.array([.70,.77,.78]))
 toned=to_srgb(linear*factor)
 masked=np.empty_like(original);masked[:]=[.62,.47,.38,1];masked[mask]=original[mask];masked[mask,:3]=toned
 skin_tone_audit={'source_srgb_mean':rgb.mean(axis=0).tolist(),'review_srgb_mean':toned.mean(axis=0).tolist(),
