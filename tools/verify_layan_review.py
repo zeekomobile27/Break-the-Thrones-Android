@@ -13,6 +13,9 @@ def verify(path):
     assert audit['numeric_pass'] is True and not audit['numeric_failures']
     assert 1.50<audit['adult_height_m']<1.75 and .005<audit['masked_skin_uv_fraction']<.45
     assert audit['normalized_weights'] is True
+    tone=audit['skin_tone_linear_audit'];assert 0<tone['review_linear_luma_mean']<tone['source_linear_luma_mean']<1
+    assert .65<tone['review_linear_luma_mean']/tone['source_linear_luma_mean']<.98
+    assert 0<=audit['shoulder_smooth_max_m']<.04 and audit['rounded_scarf_profile_count']>=35
     assert len(g.get('skins',[]))==1 and 100<=len(g['skins'][0]['joints'])==audit['bone_count']<=190
     names=[x['name'] for x in g['nodes'] if 'mesh' in x]
     for name in audit['skin_meshes']+audit['cloth_meshes']:
@@ -45,7 +48,7 @@ def verify(path):
         assert count['after']==len(a['channels']) and count['before']>count['after']
         assert count['before']-count['after']==sum(count['dropped_static_rest_by_path'].values())
         case=audit['clearance'][name];assert case['samples']==9
-        assert all(case[k]==0 for k in ['face_scarf_surface_intersections','hand_sleeve_outside_cuff','hand_gown_or_scarf','gown_outside_waist_seam','scarf_above_collar_intersections','shoe_above_hem_intersections'])
+        assert all(case[k]==0 for k in ['face_scarf_surface_intersections','hand_sleeve_outside_cuff','hand_gown_or_scarf','gown_outside_waist_seam','scarf_above_collar_intersections','scarf_gown_outside_collar_seam','shoe_above_hem_intersections'])
         assert case['below_floor_m']<=.018 and case['max_local_scale_error']<=1e-5
     return {'triangles':tri,'bytes':len(raw),'bones':audit['bone_count'],'verified_poses':27,'numeric_pass':True,'visual_approved':False}
 if __name__=='__main__':

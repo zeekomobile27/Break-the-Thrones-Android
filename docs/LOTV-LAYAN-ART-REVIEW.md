@@ -89,3 +89,32 @@ python tools/verify_layan_review.py /absolute/layan_review_compacted.glb
 If still over the 70-channel-per-clip budget, the verifier fails; do not
 loosen the budget or discard meaningful constant poses. Numeric clearance
 and actual rendered review remain required.
+
+
+## R6 focused local-only refinement
+R5 actual Godot market review run 52888019667 / artifact 18298476437 passed
+all 27 deformed-pose gates and imported 45 tracks per clip, but visual
+review was withheld: actor staged against stone well at (0,37), angular
+pointed scarf binding, visible shoulder/gown seam flecks, broad upper
+garment silhouette and pale complexion under actual world light. Neutral
+Blender diagnostic shows the original adult complexion was already tan;
+do not alter global light, exaggerate skin tone or copy another actor.
+
+This source-only revision places the actual review actor at (0,42.2), then
+verifies actual imported well/stall world AABBs and a conservative actor
+envelope, rather than assuming the lane is empty. The torso-to-sleeve rest
+space fit is smoothly blended with restrained shoulder-only smoothing; the
+lower scarf is fitted outside sampled actual gown surface cross sections and
+strict BVH rejects any scarf/gown contact outside the narrow intended high
+collar seam. The opening is a rounded forehead arch with one narrower,
+muted woven binding; no pointed top binding. Source image/UV readback
+confirmed the original skin was encoded sRGB, so the licensed exposed
+photo texels undergo a modest explicit linear-light attenuation and return
+to sRGB, retaining fine variation/barred hidden skin. Same actual rig and
+all three clips, exact compaction and existing numeric constraints remain.
+
+Run the existing Blender generation and verifier locally using the pinned
+cache, then a real neutral Blender imported-GLB close/full diagnostic. Only
+if these pass and actual appearance improves, review locally in real Godot
+market with the new lane-clearance gate. No signed build, deployment,
+production integration or CI trigger is included on the R6 source-only branch.

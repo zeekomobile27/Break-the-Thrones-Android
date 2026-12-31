@@ -40,6 +40,52 @@ func _clip(player:AnimationPlayer,needle:String)->StringName:
 		if str(key).to_lower().contains(needle.to_lower()):return key
 	return &""
 
+# Compute the actual imported geometry bounds, not a hard-coded radius
+# or merely the player parcel label. The authored stone well stood at z37
+# and the former z38 staging was inside the mesh.
+func _mesh_bounds(node:Node3D)->AABB:
+	var bounds:=AABB()
+	var found:=false
+	var meshes:Array[Node]=node.find_children("*","MeshInstance3D",true,false)
+	if node is MeshInstance3D:meshes.push_front(node)
+	for child in meshes:
+		var mi:=child as MeshInstance3D
+		if mi.mesh==null:continue
+		var box:=mi.global_transform*mi.get_aabb()
+		bounds=bounds.merge(box) if found else box
+		found=true
+	return bounds if found else AABB()
+
+func _distance_xz(box:AABB,point:Vector3)->float:
+	var nearest:=Vector2(clampf(point.x,box.position.x,box.end.x),clampf(point.z,box.position.z,box.end.z))
+	return Vector2(point.x,point.z).distance_to(nearest)
+
+func _market_lane(scene:Node,point:Vector3)->Dictionary:
+	var world:Node3D=scene.root_geometry
+	var p:=world.to_global(point)
+	var well:Node3D
+	for child in world.get_children():
+		if child is Node3D and child.position.distance_to(Vector3(0,0,37))<.025:
+			var candidate_bounds:=_mesh_bounds(child)
+			if candidate_bounds.size.y>2.0 and candidate_bounds.size.x>1.5:
+				well=child
+				break
+	var market:=world.get_node_or_null("VillageHistoricalSouq") as Node3D
+	if well==null or market==null:return {}
+	var well_box:=_mesh_bounds(well)
+	var stall_nodes:=market.find_children("Souq_*","Node3D",true,false)
+	if well_box.size.x<1.5 or stall_nodes.size()!=6:return {}
+	var min_stall:=INF
+	var envelope:=AABB(p-Vector3(.65,0,.65),Vector3(1.30,1.90,1.30))
+	if envelope.grow(.20).intersects(well_box):return {}
+	for stall in stall_nodes:
+		var box:=_mesh_bounds(stall as Node3D)
+		if box.size.x<1.0 or envelope.grow(.20).intersects(box):return {}
+		min_stall=minf(min_stall,_distance_xz(box,p))
+	var well_clear:=_distance_xz(well_box,p)
+	if min_stall<1.0 or well_clear<1.0:return {}
+	return {"point":[point.x,point.y,point.z],"actual_well_bounds":[well_box.position.x,well_box.position.y,well_box.position.z,well_box.size.x,well_box.size.y,well_box.size.z],"well_surface_clearance_m":well_clear,"min_stall_surface_clearance_m":min_stall,"actual_stall_count":stall_nodes.size(),"conservative_actor_envelope_m":[1.3,1.9,1.3],"clearance_verified":true}
+
 func _pose(player:AnimationPlayer,name:StringName,phase:float)->void:
 	player.play(name)
 	player.seek(phase*player.get_animation(name).length,true)
@@ -82,7 +128,12 @@ func _run()->void:
 	var packed:=load(MODEL) as PackedScene
 	var actor:=packed.instantiate() as Node3D
 	scene.root_geometry.add_child(actor)
-	actor.position=Vector3(0,.02,38)
+	var stage_point:=Vector3(0,.02,42.2)
+	var lane:=_market_lane(scene,stage_point)
+	if lane.is_empty():
+		_fail("actual market lane intersects well or stall geometry")
+		return
+	actor.position=stage_point
 	var facing:Vector3=scene.root_geometry.to_local(scene.camera.global_position)-actor.position
 	actor.rotation.y=atan2(facing.x,facing.z)
 	var players:=actor.find_children("*","AnimationPlayer",true,false)
@@ -135,7 +186,7 @@ func _run()->void:
 	if not await _save("05-layan-face-and-headscarf-diagnostic"):
 		_fail("face detail missing")
 		return
-	var report:={"actual_scene":true,"actual_market":true,"actual_actor":true,"bone_count":skeleton.get_bone_count(),"actual_rendered_screenshots":shots,"actual_animation_tracks":[player.get_animation(idle).get_track_count(),player.get_animation(listen).get_track_count(),player.get_animation(speak).get_track_count()],"sha256":meta.output_sha256,"numeric_pass":true,"review_only":true,"visual_approved":false}
+	var report:={"actual_scene":true,"actual_market":true,"actual_actor":true,"market_lane":lane,"bone_count":skeleton.get_bone_count(),"actual_rendered_screenshots":shots,"actual_animation_tracks":[player.get_animation(idle).get_track_count(),player.get_animation(listen).get_track_count(),player.get_animation(speak).get_track_count()],"sha256":meta.output_sha256,"numeric_pass":true,"review_only":true,"visual_approved":false}
 	var f:=FileAccess.open(output_dir.path_join("layan_engine_review.json"),FileAccess.WRITE)
 	if f==null:
 		_fail("cannot store engine review report")

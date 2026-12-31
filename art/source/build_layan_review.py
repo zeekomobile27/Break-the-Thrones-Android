@@ -127,6 +127,7 @@ def cloth(name,color):
 robe=cloth('Layan_Dusty_madder_robe',(.40,.19,.15))
 shawl=cloth('Layan_Deep_indigo_headscarf',(.13,.24,.30))
 trim=cloth('Layan_Unbleached_flax_trim',(.58,.47,.30))
+scarf_trim=cloth('Layan_Subtle_scarf_binding',(.35,.30,.24))
 belt=cloth('Layan_Woven_waist_sash',(.24,.12,.09))
 skin=material('Layan_Adult_female_bronze_skin',(.68,.53,.42),.70)
 leather=material('Layan_Dark_tanned_leather',(.12,.071,.035),.88)
@@ -166,7 +167,23 @@ for ob in [head,*hands.values()]:
             mask[lo[1]:hi[1]+1,lo[0]:hi[0]+1]|=(u>=-.03)&(w>=-.03)&(u+w<=1.03)
 for _ in range(4):
     mask=np.logical_or.reduce([mask,np.roll(mask,1,axis=0),np.roll(mask,-1,axis=0),np.roll(mask,1,axis=1),np.roll(mask,-1,axis=1)])
-masked=np.empty_like(original);masked[:]=[.62,.47,.38,1];masked[mask]=original[mask]
+# Blender byte-image pixels and the emitted PNG retain source sRGB encoding.
+# Convert explicitly to linear light, attenuate only the original exposed
+# complexion a little (red slightly more than green/blue), and preserve
+# highlights and all fine photo detail; then encode back to sRGB. Neutral
+# lighting already shows natural bronze, so no dramatic recolor.
+def to_linear(x):return np.where(x<=.04045,x/12.92,((x+.055)/1.055)**2.4)
+def to_srgb(x):return np.where(x<=.0031308,x*12.92,1.055*np.maximum(x,0)**(1/2.4)-.055)
+rgb=np.clip(original[mask,:3],0,1);linear=to_linear(rgb)
+luma=linear@np.array([.2126,.7152,.0722])
+highlight=np.clip((luma-.42)/.36,0,1);highlight=highlight*highlight*(3-2*highlight)
+strength=.84-.44*highlight
+factor=1-strength[:,None]*(1-np.array([.78,.88,.88]))
+toned=to_srgb(linear*factor)
+masked=np.empty_like(original);masked[:]=[.62,.47,.38,1];masked[mask]=original[mask];masked[mask,:3]=toned
+skin_tone_audit={'source_srgb_mean':rgb.mean(axis=0).tolist(),'review_srgb_mean':toned.mean(axis=0).tolist(),
+    'source_linear_luma_mean':float(luma.mean()),'review_linear_luma_mean':float((to_linear(toned)@np.array([.2126,.7152,.0722])).mean()),
+    'highlight_strength_min':float(strength.min()),'highlight_strength_max':float(strength.max())}
 coverage=float(mask.mean());assert .005<coverage<.45,('unexpected skin UV coverage',coverage)
 attach_texture(skin,generated_img('Layan_face_and_hands_only',masked))
 
@@ -178,14 +195,24 @@ def upper_test(p):
     for sg,L in [(1,'L'),(-1,'R')]:
         if np.all(p[:,0]*sg>.27) and np.any(hand_progress(p,L)>-.010):return False
     return True
+def smoothstep(x):
+    t=float(np.clip(x,0,1));return t*t*(3-2*t)
 def upper_fit(p):
     x,y,z=p
-    if abs(x)>.225:
-        # Amplify actual cloth clearance around the arm centerline.
+    base=np.array((x*1.075,-.03+(y+.03)*1.085,z))
+    if .94<z<1.38:
+        cy=-.045
+        # Rounded, loose shoulder/chest profile rather than broad square
+        # shoulder line; keep full modest clearance and the waist seam.
+        rx=np.interp(z,[.94,1.08,1.18,1.25,1.31,1.36],[.181,.195,.202,.202,.194,.174])
+        ry=np.interp(z,[.94,1.08,1.18,1.25,1.31,1.36],[.153,.157,.170,.174,.155,.116])
+        ang=math.atan2((y-cy)/ry,x/rx)
+        fold=1+.016*math.sin(12*ang+z*15)
+        fit=np.array([rx*math.cos(ang)*fold,cy+ry*math.sin(ang)*fold,z])
+        fade=smoothstep((z-.94)/.035)*smoothstep((1.38-z)/.055)
+        base=base*(1-fade)+fit*fade
+    if abs(x)>.175:
         L='L' if x>0 else 'R'
-        # Expand around the actual piecewise shoulder/elbow/wrist centerline,
-        # not one straight line through an already flexed forearm. A tapered
-        # wrist leaves the sewn cuff seated on the distal forearm.
         joint_names=['upperarm01','upperarm02','lowerarm01','lowerarm02','wrist']
         joints=[np.asarray(arm.bones[n+'.'+L].head_local) for n in joint_names]
         candidates=[]
@@ -195,16 +222,30 @@ def upper_fit(p):
         _,q=min(candidates,key=lambda row:row[0])
         progress=float(hand_progress(p[None,:],L)[0])
         scale=1.08+.08*np.clip((-progress-.018)/.06,0,1)
-        return tuple(q+(p-q)*scale)
-    if .94<z<1.36:
-        cy=-.045;rx=np.interp(z,[.94,1.08,1.22,1.34],[.181,.205,.216,.210])
-        ry=np.interp(z,[.94,1.08,1.22,1.34],[.153,.157,.177,.152])
-        ang=math.atan2((y-cy)/ry,x/rx);fold=1+.028*math.sin(12*ang+z*15)
-        fit=np.array([rx*math.cos(ang)*fold,cy+ry*math.sin(ang)*fold,z])
-        t=max(0,min(1,(z-.94)/.035,(1.36-z)/.04,(.225-abs(x))/.045))
-        return tuple(p*(1-t)+fit*t)
-    return (x*1.09,-.03+(y+.03)*1.10,z)
+        sleeve=q+(p-q)*scale
+        # Blend the actual sleeve centerline continuously into the torso
+        # across the shoulder; distal forearm/cuff remains bit-for-bit fit.
+        blend=smoothstep((abs(x)-.175)/.085)
+        base=base*(1-blend)+sleeve*blend
+    return tuple(base)
 upper=original_geometry('Layan_Loose_long_sleeved_gown','helper-tights',upper_test,robe,upper_fit)
+# Restrained rest-space smoothing only at shoulder seam/upper chest.
+# No vertex deletion, no reweighting, no changes at wrist or lower skirt.
+adj=[[] for _ in upper.data.vertices]
+for e in upper.data.edges:
+    a,b=e.vertices;adj[a].append(b);adj[b].append(a)
+coords=np.asarray([tuple(x.co) for x in upper.data.vertices],float)
+orig_coords=coords.copy()
+weights_smooth=np.array([smoothstep((p[2]-1.16)/.075)*smoothstep((1.39-p[2])/.055)*smoothstep((.268-abs(p[0]))/.052) for p in coords])
+for _ in range(4):
+    prev=coords.copy()
+    for i,neigh in enumerate(adj):
+        if neigh and weights_smooth[i]>0:
+            coords[i]=prev[i]+.32*weights_smooth[i]*(prev[neigh].mean(axis=0)-prev[i])
+for i,p in enumerate(coords):upper.data.vertices[i].co=tuple(p)
+upper.data.update()
+shoulder_smooth_max=float(np.max(np.linalg.norm(coords-orig_coords,axis=1)))
+assert shoulder_smooth_max<.04,('excessive shoulder smoothing',shoulder_smooth_max)
 # Distal woven cuff follows the forearm, not the fingers/wrist flex.
 # Preserve all original skin bindings further up the sleeve.
 for vert in upper.data.vertices:
@@ -248,23 +289,56 @@ for poly in lower.data.polygons:
 # The independently authored head covering follows the measured adult head
 # envelope, with a shaped face opening and cloth drape into both shoulders.
 # Full scalp and neck remain modestly covered; actual face stays exposed.
-profiles=[
- (1.265,.202,.174,-.044,.72),(1.295,.186,.156,-.045,.57),
- (1.335,.121,.115,-.052,.46),(1.365,.100,.113,-.057,.52),
+# Lower scarf drape envelops the ACTUAL fitted upper-gown cross sections,
+# not a guessed radius through the chest. The opening follows a smooth oval
+# arch above the forehead. Delicate binding stops where the opening closes.
+control=np.array([
+ (1.265,.202,.174,-.044,.83),(1.295,.186,.156,-.045,.68),
+ (1.335,.121,.115,-.052,.54),(1.365,.100,.113,-.057,.52),
  (1.392,.086,.109,-.060,.90),(1.420,.090,.116,-.063,1.19),
  (1.450,.100,.122,-.056,1.27),(1.480,.107,.129,-.057,1.32),
  (1.510,.107,.124,-.049,1.31),(1.535,.096,.115,-.048,1.23),
  (1.555,.089,.112,-.047,1.00),(1.574,.078,.106,-.045,.57),
- (1.595,.067,.088,-.047,.20),(1.612,.043,.062,-.048,.045),
- (1.627,.010,.016,-.048,.001)]
-P=[];F=[];W=[];U=[];S=64
+ (1.585,.072,.099,-.046,0.001),(1.595,.067,.088,-.047,.001),
+ (1.612,.043,.062,-.048,.001),(1.627,.010,.016,-.048,.001)])
+gown_points=np.asarray([tuple(q.co) for q in upper.data.vertices],float)
+zs=sorted(set(np.r_[np.linspace(1.265,1.627,33),control[:,0]]))
+profiles=[]
+for z in zs:
+    rx,ry,cy,opening=[float(np.interp(z,control[:,0],control[:,k])) for k in range(1,5)]
+    if z<=1.365:
+        # Actual nearby garment vertices, including shoulder seam but not
+        # distal sleeves. The lower drape has positive cloth clearance.
+        near=gown_points[(np.abs(gown_points[:,2]-z)<.020)&(np.abs(gown_points[:,0])<.257)]
+        if len(near)>5:
+            rx=max(rx,float(np.max(np.abs(near[:,0])))+.014)
+            ry=max(ry,float(np.max(np.abs(near[:,1]-cy)))+.014)
+            radial=np.sqrt((near[:,0]/rx)**2+((near[:,1]-cy)/ry)**2)
+            extra=max(1.,float(radial.max())*1.065);rx*=extra;ry*=extra
+    if z>1.535:
+        # Top of the window is a rounded ellipse: half width follows sqrt
+        # of distance to its crown, eliminating the two sharp peak edges.
+        q=float(np.clip((z-1.535)/.050,0,1))
+        half_width=.090*math.sqrt(max(0,1-q*q))
+        opening=math.asin(min(.985,half_width/max(.01,rx))) if z<1.585 else .001
+    profiles.append((z,rx,ry,cy,opening))
+# Smooth only the lower profile lateral curve, but never shrink any radius
+# below its already verified rest-space garment envelope.
+orig_profiles=np.array(profiles,float)
+prof=orig_profiles.copy()
+for _ in range(3):
+    prev=prof.copy()
+    for j in range(1,len(prof)-1):
+        if prof[j,0]<1.377:
+            for k in (1,2):prof[j,k]=max(orig_profiles[j,k],.25*prev[j-1,k]+.5*prev[j,k]+.25*prev[j+1,k])
+profiles=[tuple(row) for row in prof]
+P=[];F=[];W=[];U=[];S=72
 for j,(z,rx,ry,cy,opening) in enumerate(profiles):
     for k in range(S+1):
         a=opening+(math.tau-2*opening)*k/S
-        # A restrained vertical drape. No floating headdress strips.
-        fold=1+.025*math.sin(a*9+.12*j)+.009*math.sin(a*17-j*.3)
-        P.append((rx*math.sin(a)*fold,cy-ry*math.cos(a)*fold,z+.002*math.sin(a*5)))
-        blend=max(0,min(1,(z-1.30)/.11))
+        fold=1+.017*math.sin(a*9+(z-1.265)*12)+.006*math.sin(a*17-(z-1.265)*8)
+        P.append((rx*math.sin(a)*fold,cy-ry*math.cos(a)*fold,z+.0012*math.sin(a*5)))
+        blend=smoothstep((z-1.30)/.11)
         W.append([('head',blend),('neck01',(1-blend)*.66),('spine02',(1-blend)*.34)])
 for j in range(len(profiles)-1):
     for k in range(S):
@@ -275,12 +349,11 @@ top=len(P);P.append((0,-.048,1.630));W.append([('head',1)])
 for k in range(S):
     a=(len(profiles)-1)*(S+1)+k;F.append((a,a+1,top));U.append([(k/S*3,2),((k+1)/S*3,2),(.5,2.02)])
 hood=obj_mesh('Layan_Draped_indigo_headscarf',P,F,shawl,W,U)
-hood.data.materials.append(trim)
+hood.data.materials.append(scarf_trim)
 for poly in hood.data.polygons:
-    if poly.index%S in (0,1,S-2,S-1):poly.material_index=1
-# Fabric surfaces have a physical double-sided woven thickness without
-# opening visible seams on the reverse; glTF's double-sided material is used.
-for m in [robe,shawl,trim,belt]:m.use_backface_culling=False
+    j,k=divmod(poly.index,S)
+    if j<len(profiles)-1 and k in (0,S-1) and 1.327<profiles[j][0]<1.585 and profiles[j][4]>.06:poly.material_index=1
+for m in [robe,shawl,trim,belt,scarf_trim]:m.use_backface_culling=False
 
 # Modest fabric waist sash, closed soft leather shoes and actual eye sockets.
 P=[];F=[];W=[];U=[]
@@ -411,14 +484,21 @@ def inspect_pose(style,t):
     # Only intentional garment construction seams may touch. Any hand through
     # the gown or head through the scarf is a hard failure, not obscured.
     waist=len([i for i,_ in sleeve.overlap(skirt) if not .78<centers(sp,st[i]).z<1.025])
-    collar=len([i for i,_ in b.overlap(sleeve) if centers(bp,bt[i]).z>1.422])
+    scarf_contacts=b.overlap(sleeve)
+    collar=len([i for i,_ in scarf_contacts if centers(bp,bt[i]).z>1.422])
+    # Natural seam only: two cloth surfaces can touch around the actual
+    # narrow high collar; shoulder/front/bust penetration is never allowed.
+    def collar_seam(i):
+        c=centers(bp,bt[i])
+        return 1.355<c.z<1.422 and abs(c.x)<.085 and abs(c.y+.052)<.102
+    scarf_outside_collar=len([i for i,_ in scarf_contacts if not collar_seam(i)])
     hem=0;floor=0.0
     for obj in shoes.values():
         sh,shp,sht=bvh(obj)
         hem+=len([i for i,_ in sh.overlap(skirt) if centers(shp,sht[i]).z>.19])
         floor=max(floor,max(0.,-min(p.z for p in shp)))
     return {'face_scarf_surface_intersections':face_overlap,'hand_sleeve_outside_cuff':bad_cuff,'cuff_seam_contacts':cuff_seam,
-        'hand_gown_or_scarf':hand_other,'hand_skirt':hand_skirt,'hand_scarf':hand_scarf,'cuff_outside_L':cuff_L,'cuff_outside_R':cuff_R,'gown_outside_waist_seam':waist,'scarf_above_collar_intersections':collar,'shoe_above_hem_intersections':hem,'below_floor_m':floor}
+        'hand_gown_or_scarf':hand_other,'hand_skirt':hand_skirt,'hand_scarf':hand_scarf,'cuff_outside_L':cuff_L,'cuff_outside_R':cuff_R,'gown_outside_waist_seam':waist,'scarf_above_collar_intersections':collar,'scarf_gown_outside_collar_seam':scarf_outside_collar,'scarf_gown_total_contacts':len(scarf_contacts),'shoe_above_hem_intersections':hem,'below_floor_m':floor}
 scene=bpy.context.scene;scene.render.fps=30;scene.unit_settings.system='METRIC'
 rig.animation_data_create()
 animated=['root','spine02','spine01','head','neck01']
@@ -491,7 +571,7 @@ for name,style,frames in [('Layan_Idle','Idle',90),('Layan_Listen','Listen',90),
     track=rig.animation_data.nla_tracks.new();track.name=name;strip=track.strips.new(name,0,act);strip.name=name
     track.mute=True
 for track in rig.animation_data.nla_tracks:track.mute=False
-failures=[name for name,row in clearance.items() if any(row[k] for k in ['face_scarf_surface_intersections','hand_sleeve_outside_cuff','hand_gown_or_scarf','gown_outside_waist_seam','scarf_above_collar_intersections','shoe_above_hem_intersections']) or row['below_floor_m']>.018 or row['max_local_scale_error']>1e-5]
+failures=[name for name,row in clearance.items() if any(row[k] for k in ['face_scarf_surface_intersections','hand_sleeve_outside_cuff','hand_gown_or_scarf','gown_outside_waist_seam','scarf_above_collar_intersections','scarf_gown_outside_collar_seam','shoe_above_hem_intersections']) or row['below_floor_m']>.018 or row['max_local_scale_error']>1e-5]
 if baseline_audit.get('Layan_Speak',1.)>1e-5:failures.append('speak_idle_baseline_mismatch')
 scene.frame_set(0)
 bpy.ops.object.select_all(action='DESELECT');rig.select_set(True)
@@ -508,7 +588,7 @@ if tris>45000:failures.append('triangle_budget')
 if len(raw)>20000000:failures.append('file_budget')
 if len(g.get('skins',[]))!=1:failures.append('skin_count')
 report={'review_only':True,'visual_approved':False,'source_identity':'adult female morph and original historical garment; no male model','adult_height_m':height,'female_source_git_blob':'9d1f0cbeedc9a6a51abe33f1ebb5fa7c5a7edbf1',
-    'masked_skin_uv_fraction':coverage,'skin_meshes':['Layan_Exposed_face','Layan_Exposed_hand_L','Layan_Exposed_hand_R'],'cloth_meshes':[upper.name,lower.name,hood.name,sash.name],
+    'masked_skin_uv_fraction':coverage,'skin_tone_linear_audit':skin_tone_audit,'shoulder_smooth_max_m':shoulder_smooth_max,'rounded_scarf_profile_count':len(profiles),'skin_meshes':['Layan_Exposed_face','Layan_Exposed_hand_L','Layan_Exposed_hand_R'],'cloth_meshes':[upper.name,lower.name,hood.name,sash.name],
     'triangle_count':tris,'bytes':len(raw),'bone_count':len(arm.bones),'normalized_weights':not weight_errors,'clearance':clearance,'numeric_failures':failures,'numeric_pass':not failures,
     'idle_zero_bone_matrix_delta':baseline_audit,'channel_compaction':compaction,'output_sha256':hashlib.sha256(raw).hexdigest(),'animations':[a['name'] for a in g.get('animations',[])]}
 out.with_suffix('.json').write_text(json.dumps(report,indent=2))
