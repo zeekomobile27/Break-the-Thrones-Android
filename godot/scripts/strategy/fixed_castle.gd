@@ -840,7 +840,13 @@ func _sync_modal()->void:
 	modal.show()
 	modal.size.y=0
 	modal.position.y=maxf(hud_top.end.y+10*unit,hud_bottom.position.y-modal.size.y-10*unit)
+	call_deferred("_settle_modal_height")
 	queue_redraw()
+
+func _settle_modal_height()->void:
+	if not is_instance_valid(modal) or not modal.visible:return
+	modal.size.y=modal.get_combined_minimum_size().y
+	modal.position.y=maxf(hud_top.end.y+10*unit,hud_bottom.position.y-modal.size.y-10*unit)
 
 # A terminal sync can be a floating-point fixed point rather than an
 # exact equality of view_zoom/size. Remember only a sync observed to

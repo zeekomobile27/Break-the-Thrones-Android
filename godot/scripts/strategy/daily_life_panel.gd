@@ -163,7 +163,7 @@ func present(data:Dictionary,language:String,busy:bool,pending:Dictionary)->void
 		var row:Dictionary=data.dailyLife.tasks[key] if valid else {}
 		bars[key].max_value=int(row.get("goal",1))
 		bars[key].set_value_no_signal(int(row.get("progress",0)))
-		lines[key].progress.text=_t("التقدم %d / %d","Progress %d / %d")%[int(row.get("progress",0)),int(row.get("goal",0))]
+		lines[key].progress.text=_t("التقدم %d من %d","Progress %d / %d")%[int(row.get("progress",0)),int(row.get("goal",0))]
 		var reward:=int(row.get("rewardReputation",0))
 		var claimed:=bool(row.get("claimed",false))
 		var exact_retry:bool=pending_daily and pending.get("task")==key

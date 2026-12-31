@@ -235,6 +235,14 @@ func _layout_modal()->void:
 		b.add_theme_font_size_override("font_size",maxi(10,int(20*unit)))
 	modal.size=Vector2(size.x*.86,0)
 	modal.position=Vector2(size.x*.07,status_rect.end.y+10*unit)
+	if modal.visible:call_deferred("_settle_modal_height")
+
+func _settle_modal_height()->void:
+	if not is_instance_valid(modal) or not modal.visible or not layout_ready:return
+	# Wrapped Arabic labels initially report a tall minimum when opened from
+	# hidden state; measure again after the actual width has propagated.
+	modal.size=Vector2(size.x*.86,modal.get_combined_minimum_size().y)
+	modal.position=Vector2(size.x*.07,status_rect.end.y+10*unit)
 
 func _font_line(txt:String,at:Vector2,w:float,fs:int,color:Color=LIGHT)->void:
 	var width:=FONT.get_string_size(txt,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x

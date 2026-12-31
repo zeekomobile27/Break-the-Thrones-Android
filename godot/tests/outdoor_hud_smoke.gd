@@ -104,6 +104,8 @@ func _run()->void:
 				_tap(s)
 				assert(hud.modal.visible,"actual settings tap missed on RTL/scaled phone")
 				await process_frame
+				await process_frame
+				assert(hud.modal.get_global_rect().size.y<hud.size.y*.65,"First open settings wraps beyond safe height")
 				hud.set_quality_caption("الجودة: متوازنة" if game_language=="ar" else "Graphics: Balanced")
 				var quality:Button=hud.modal_buttons.quality
 				assert(hud.modal.get_global_rect().encloses(quality.get_global_rect()))

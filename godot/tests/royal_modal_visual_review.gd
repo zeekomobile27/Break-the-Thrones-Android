@@ -27,7 +27,7 @@ func _run()->void:
 	sites.farm.workers=1
 	sites.farm.active=true
 	sites.farm.stock=9
-	var data={"resources":{"gold":45,"wood":50,"stone":50,"marble":10,"wheat":25},"serverTimeMs":1700000000000,"production":{"hiredWorkers":3,"availableWorkers":1,"sites":sites},"catalog":{"production":{"hireGold":30,"maxWorkers":5,"sites":{}}},"starterPack":{"version":1,"claimed":false,"resources":{"gold":300,"wood":250,"stone":300,"marble":40,"wheat":100}},"dailyLife":{"version":1,"day":20000,"available":true,"reputation":4,"tasks":{"grain":{"goal":25,"rewardReputation":1,"progress":25,"claimed":false},"materials":{"goal":30,"rewardReputation":2,"progress":10,"claimed":false},"surplus":{"goal":1,"rewardReputation":1,"progress":0,"claimed":false}}},"residentRequest":{"version":1,"contractId":"resident-v1-1-20000-0","ordinal":1,"day":20000,"residentIndex":0,"resource":"wheat","quantity":10,"reputation":2,"expiresAtMs":20001*86400000,"available":true,"completed":false}}
+	var data={"villageId":"village-000001","resources":{"gold":45,"wood":50,"stone":50,"marble":10,"wheat":25},"serverTimeMs":1700000000000,"production":{"hiredWorkers":3,"availableWorkers":1,"sites":sites},"catalog":{"production":{"hireGold":30,"maxWorkers":5,"sites":{}}},"starterPack":{"version":1,"claimed":false,"resources":{"gold":300,"wood":250,"stone":300,"marble":40,"wheat":100}},"dailyLife":{"version":1,"day":20000,"available":true,"reputation":4,"tasks":{"grain":{"goal":25,"rewardReputation":1,"progress":25,"claimed":false},"materials":{"goal":30,"rewardReputation":2,"progress":10,"claimed":false},"surplus":{"goal":1,"rewardReputation":1,"progress":0,"claimed":false}}},"residentRequest":{"version":1,"contractId":"resident-v1-1-20000-0","ordinal":1,"day":20000,"residentIndex":0,"resource":"wheat","quantity":10,"reputation":2,"expiresAtMs":20001*86400000,"available":true,"completed":false}}
 	var bag:=BAG.new()
 	var prod:=PROD.new()
 	var daily:=DAILY.new()
@@ -51,6 +51,7 @@ func _run()->void:
 		daily.show()
 		await _capture("daily-"+lang+".png")
 		daily.hide()
+		assert(RESIDENT.CONTRACT.valid(data))
 		resident.present(data,lang,false,{},0)
 		resident.show()
 		await _capture("resident-"+lang+".png")
@@ -73,6 +74,7 @@ func _run()->void:
 		hud._pressed("settings")
 		assert(hud.modal.visible)
 		await _capture("settings-"+lang+".png")
+		assert(hud.modal.get_global_rect().size.y<root.get_visible_rect().size.y*.65,"Settings first-open height is clipped")
 		hud.hide_modal()
 		hud.hide()
 	print("PASS actual seven royal modal types in AR/EN, 14 rendered portrait frames")

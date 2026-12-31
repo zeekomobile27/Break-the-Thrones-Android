@@ -358,7 +358,7 @@ func _render_market()->void:
 	var max_workers:=maxi(0,int(c.maxWorkers))
 	var card:=_card()
 	card.add_child(_label(_t("الذهب المؤكد: %d","Confirmed gold: %d")%_balance_gold(),27,GOLD))
-	card.add_child(_label(_t("العمال: %d / %d  •  المتاحون للتعيين: %d","Workers: %d / %d  •  Available: %d")%[int(p.hiredWorkers),max_workers,int(p.availableWorkers)],24))
+	card.add_child(_label(_t("العمال: %d من %d  •  المتاحون للتعيين: %d","Workers: %d / %d  •  Available: %d")%[int(p.hiredWorkers),max_workers,int(p.availableWorkers)],24))
 	card.add_child(_label(_t("تكلفة العامل الواحد: %d ذهب","Cost per worker: %d gold")%hire_gold,25,GOLD))
 	card.add_child(_label(_t("الشراء من رصيد الذهب داخل اللعبة فقط. العامل يبقى في خدمتك ويُعيَّن في موقع إنتاج واحد في كل مرة.","Uses in-game gold only. Each worker stays with you and can be assigned to one production site at a time."),23,MUTED))
 	_add_action("hire_worker",_t("توظيف عامل (%d ذهب)","Hire worker (%d gold)")%hire_gold,card)
@@ -387,7 +387,7 @@ func _render_market()->void:
 func _render_exchange()->void:
 	var card:=_card()
 	card.add_child(_label(_t("تجار القرية • تبادل الموارد","Village merchants • Resource exchange"),26,GOLD))
-	card.add_child(_label(_t("المعاملات المتبقية اليوم: %d / %d","Trades left today: %d / %d")%[int(snapshot.market.remaining),int(snapshot.market.maxTradesPerDay)],24))
+	card.add_child(_label(_t("المعاملات المتبقية اليوم: %d من %d","Trades left today: %d / %d")%[int(snapshot.market.remaining),int(snapshot.market.maxTradesPerDay)],24))
 	card.add_child(_label(_t("الأسعار لكل حزمة معلنة. تتجدد الحصة يوميًا بتوقيت الخادم، ولا تُخصم أي أموال حقيقية.","Each bundle has a quoted price. The allowance renews daily on server time; no real money is charged."),20,MUTED))
 	if not bool(snapshot.market.unlocked):
 		card.add_child(_label(_t("يُفتح السوق بعد بناء المنزل الأول.","Exchange unlocks after building your first home."),22,MUTED))
@@ -427,7 +427,7 @@ func _render_site()->void:
 	var card:=_card()
 	card.add_child(_label(status,28,GREEN if unlocked and active else GOLD))
 	card.add_child(_label(_t("المورد: %s","Resource: %s")%resource,24))
-	card.add_child(_label(_t("العمال في الموقع: %d / 1","Site workers: %d / 1")%int(v.workers),25))
+	card.add_child(_label(_t("العمال في الموقع: %d من 1","Site workers: %d / 1")%int(v.workers),25))
 	card.add_child(_label(_t("عمال متاحون للتعيين: %d","Unassigned workers: %d")%int(p.availableWorkers),23,MUTED))
 	var stock_card:=_card()
 	_stock_label=_label("",27,GOLD)
@@ -495,7 +495,7 @@ func _update_estimate()->void:
 	var v:=_site_data(current_site)
 	var amount:=_estimated_stock(current_site)
 	var capacity:=maxi(0,int(v.get("capacity",0)))
-	_stock_label.text=(_t("المخزون التقديري: %d / %d","Estimated stock: %d / %d") if bool(v.get("active",false)) else _t("المخزون: %d / %d","Stock: %d / %d"))%[amount,capacity]
+	_stock_label.text=(_t("المخزون التقديري: %d من %d","Estimated stock: %d / %d") if bool(v.get("active",false)) else _t("المخزون: %d من %d","Stock: %d / %d"))%[amount,capacity]
 	_progress.set_value_no_signal(amount)
 	_update_buttons()
 
