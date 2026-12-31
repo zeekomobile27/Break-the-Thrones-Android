@@ -144,7 +144,7 @@ def hand_progress(points,L):
 head=original_geometry('Layan_Exposed_face','body',lambda p:np.all(p[:,2]>1.378),skin)
 hands={}
 for sg,L in [(1,'L'),(-1,'R')]:
-    hands[L]=original_geometry('Layan_Exposed_hand_'+L,'body',lambda p,sg=sg,L=L:np.all(p[:,0]*sg>.32) and np.all(hand_progress(p,L)>-.012),skin)
+    hands[L]=original_geometry('Layan_Exposed_hand_'+L,'body',lambda p,sg=sg,L=L:np.all(p[:,0]*sg>.32) and np.all(hand_progress(p,L)>-.027),skin)
 
 # Strip all unused UV skin texels. The production-quality female photo atlas
 # is licensed, but no hidden torso/anatomy texture is needed by this model.
@@ -176,16 +176,26 @@ def upper_test(p):
     if not np.all(p[:,2]>.86):return False
     if np.max(p[:,2])>1.432:return False
     for sg,L in [(1,'L'),(-1,'R')]:
-        if np.all(p[:,0]*sg>.27) and np.any(hand_progress(p,L)>.013):return False
+        if np.all(p[:,0]*sg>.27) and np.any(hand_progress(p,L)>-.010):return False
     return True
 def upper_fit(p):
     x,y,z=p
     if abs(x)>.225:
         # Amplify actual cloth clearance around the arm centerline.
-        L='L' if x>0 else 'R';b1=arm.bones['upperarm01.'+L];b2=arm.bones['wrist.'+L]
-        a=np.asarray(b1.head_local);b=np.asarray(b2.head_local);d=b-a
-        q=a+np.clip((p-a)@d/(d@d),0,1)*d
-        return tuple(q+(p-q)*1.15)
+        L='L' if x>0 else 'R'
+        # Expand around the actual piecewise shoulder/elbow/wrist centerline,
+        # not one straight line through an already flexed forearm. A tapered
+        # wrist leaves the sewn cuff seated on the distal forearm.
+        joint_names=['upperarm01','upperarm02','lowerarm01','lowerarm02','wrist']
+        joints=[np.asarray(arm.bones[n+'.'+L].head_local) for n in joint_names]
+        candidates=[]
+        for a,b in zip(joints,joints[1:]):
+            d=b-a;q=a+np.clip((p-a)@d/(d@d),0,1)*d
+            candidates.append((float(np.linalg.norm(p-q)),q))
+        _,q=min(candidates,key=lambda row:row[0])
+        progress=float(hand_progress(p[None,:],L)[0])
+        scale=1.08+.08*np.clip((-progress-.018)/.06,0,1)
+        return tuple(q+(p-q)*scale)
     if .94<z<1.36:
         cy=-.045;rx=np.interp(z,[.94,1.08,1.22,1.34],[.181,.205,.216,.210])
         ry=np.interp(z,[.94,1.08,1.22,1.34],[.153,.157,.177,.152])
@@ -195,6 +205,25 @@ def upper_fit(p):
         return tuple(p*(1-t)+fit*t)
     return (x*1.09,-.03+(y+.03)*1.10,z)
 upper=original_geometry('Layan_Loose_long_sleeved_gown','helper-tights',upper_test,robe,upper_fit)
+# Distal woven cuff follows the forearm, not the fingers/wrist flex.
+# Preserve all original skin bindings further up the sleeve.
+for vert in upper.data.vertices:
+    p=np.asarray(vert.co)
+    if abs(p[0])<.30:continue
+    L='L' if p[0]>0 else 'R'
+    progress=float(hand_progress(p[None,:],L)[0])
+    blend=float(np.clip((progress+.055)/.035,0,1))
+    if blend<=0:continue
+    target='lowerarm02.'+L
+    vg=upper.vertex_groups.get(target) or upper.vertex_groups.new(name=target)
+    old={q.group:q.weight for q in vert.groups}
+    combined={idx:w*(1-blend) for idx,w in old.items()}
+    combined[vg.index]=combined.get(vg.index,0)+blend
+    keep=sorted([(idx,w) for idx,w in combined.items() if w>1e-8],key=lambda row:-row[1])[:4]
+    normalizer=sum(w for _,w in keep)
+    for idx in old:upper.vertex_groups[idx].remove([vert.index])
+    for idx,w in keep:upper.vertex_groups[idx].add([vert.index],w/normalizer,'REPLACE')
+    if abs(sum(q.weight for q in vert.groups)-1.)>1e-5:weight_errors.append((upper.name,vert.index,'cuff taper'))
 
 # Continuous loose folded full-length gown; no legs or body visible below it.
 P=[];F=[];W=[];U=[];rings=36;segments=72
@@ -319,10 +348,24 @@ def gesture(t,style):
         # One hand gently opens toward the listener while the other remains
         # naturally beside the body; no angry flailing or invented lip sync.
         lifting=pulse if L=='R' else 0
-        hand=Vector((sg*(.235+.012*lifting),-.055-.195*lifting,.91+.187*lifting+.004*math.sin(phase+sg)))
+        hand=Vector((sg*(.285+.015*lifting),-.080-.245*lifting,.925+.185*lifting+.004*math.sin(phase+sg)))
         chain([n+'.'+L for n in ['upperarm01','upperarm02','lowerarm01','lowerarm02']],hand,(sg*.18,.83,-.46))
         fore=rig.pose.bones['lowerarm02.'+L];d=(fore.tail-fore.head).normalized()
-        aim('wrist.'+L,(d*.81+Vector((0,-.10,-.55))*.19).normalized())
+        aim('wrist.'+L,(d*.96+Vector((0,-.08,-.25))*.04).normalized())
+        idx=point('finger2-1.'+L);pinky=point('finger5-1.'+L)
+        forward=((idx+pinky)*.5-point('wrist.'+L)).normalized()
+        palm=(idx-pinky).cross(forward).normalized()
+        if palm.x*sg>0:palm=-palm
+        # Gentle forearm-aligned wrist twist: palm inward at rest, slightly
+        # outward/up during speech. It avoids folding the hand into its cuff.
+        wrist_b=rig.pose.bones['wrist.'+L];axis=(wrist_b.tail-wrist_b.head).normalized()
+        current=palm-axis*palm.dot(axis)
+        wanted=Vector((-sg*(1-.48*lifting),-.40*lifting,.70*lifting));wanted-=axis*wanted.dot(axis)
+        if current.length>1e-6 and wanted.length>1e-6:
+            current.normalize();wanted.normalize()
+            angle=math.atan2(axis.dot(current.cross(wanted)),current.dot(wanted))
+            angle=max(-.85,min(.85,angle))
+            m=Quaternion(axis,angle).to_matrix().to_4x4()@wrist_b.matrix;m.translation=wrist_b.head.copy();wrist_b.matrix=m;update()
         idx=point('finger2-1.'+L);pinky=point('finger5-1.'+L)
         forward=((idx+pinky)*.5-point('wrist.'+L)).normalized()
         palm=(idx-pinky).cross(forward).normalized()
@@ -349,13 +392,17 @@ def inspect_pose(style,t):
     # Conservative actual triangle surface intersections from deformed
     # mesh triangles, not image or proxy geometry.
     a,ap,at=bvh(head);b,bp,bt=bvh(hood);face_overlap=len(a.overlap(b))
-    sleeve,sp,st=bvh(upper);skirt,kp,kt=bvh(lower);bad_cuff=0;cuff_seam=0;hand_other=0
+    sleeve,sp,st=bvh(upper);skirt,kp,kt=bvh(lower);bad_cuff=0;cuff_seam=0;hand_other=0;hand_skirt=0;hand_scarf=0;cuff_L=0;cuff_R=0
     for L,obj in hands.items():
         h,hp,ht=bvh(obj);joint=rig.matrix_world@rig.pose.bones['wrist.'+L].head
         for tri,_ in h.overlap(sleeve):
-            if (centers(hp,ht[tri])-joint).length>.046:bad_cuff+=1
+            if (centers(hp,ht[tri])-joint).length>.046:
+                bad_cuff+=1
+                if L=='L':cuff_L+=1
+                else:cuff_R+=1
             else:cuff_seam+=1
-        hand_other+=len(h.overlap(skirt))+len(h.overlap(b))
+        hand_skirt+=len(h.overlap(skirt));hand_scarf+=len(h.overlap(b))
+    hand_other=hand_skirt+hand_scarf
     # Only intentional garment construction seams may touch. Any hand through
     # the gown or head through the scarf is a hard failure, not obscured.
     waist=len([i for i,_ in sleeve.overlap(skirt) if not .78<centers(sp,st[i]).z<1.025])
@@ -366,7 +413,7 @@ def inspect_pose(style,t):
         hem+=len([i for i,_ in sh.overlap(skirt) if centers(shp,sht[i]).z>.19])
         floor=max(floor,max(0.,-min(p.z for p in shp)))
     return {'face_scarf_surface_intersections':face_overlap,'hand_sleeve_outside_cuff':bad_cuff,'cuff_seam_contacts':cuff_seam,
-        'hand_gown_or_scarf':hand_other,'gown_outside_waist_seam':waist,'scarf_above_collar_intersections':collar,'shoe_above_hem_intersections':hem,'below_floor_m':floor}
+        'hand_gown_or_scarf':hand_other,'hand_skirt':hand_skirt,'hand_scarf':hand_scarf,'cuff_outside_L':cuff_L,'cuff_outside_R':cuff_R,'gown_outside_waist_seam':waist,'scarf_above_collar_intersections':collar,'shoe_above_hem_intersections':hem,'below_floor_m':floor}
 scene=bpy.context.scene;scene.render.fps=30;scene.unit_settings.system='METRIC'
 rig.animation_data_create()
 animated=['root','spine02','spine01','head','neck01']
@@ -384,6 +431,7 @@ for name,style,frames in [('Layan_Idle','Idle',90),('Layan_Listen','Listen',90),
             if n=='root':rig.pose.bones[n].keyframe_insert(data_path='location',frame=i,group=n)
     clearance[name]={key:max(s[key] for s in samples) for key in samples[0]}
     clearance[name]['samples']=len(samples)
+    clearance[name]['sample_detail']=samples
     for fc in act.fcurves:
         for k in fc.keyframe_points:k.interpolation='LINEAR'
     rig.animation_data.action=None
