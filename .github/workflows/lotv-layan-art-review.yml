@@ -1,0 +1,112 @@
+name: Lords of the Valley - Layan original female art review
+on:
+  push:
+    branches: [lotv-layan-art-review]
+permissions:
+  contents: read
+concurrency:
+  group: lotv-layan-art-review
+  cancel-in-progress: true
+jobs:
+  review:
+    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && github.ref == 'refs/heads/lotv-layan-art-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GODOT_VERSION: 4.8-stable
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      OPENBLAS_NUM_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned official Godot editor
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+          editor="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fL --retry 3 -o SHA512-SUMS.txt "$url/SHA512-SUMS.txt"
+          curl -fL --retry 3 -o "$editor" "$url/$editor"
+          grep -F " $editor" SHA512-SUMS.txt > editor.sha512
+          sha512sum -c editor.sha512
+          unzip -q "$editor"
+          install -m755 "Godot_v${GODOT_VERSION}_linux.x86_64" "$RUNNER_TEMP/godot-ci"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot-ci" >> "$GITHUB_ENV"
+      - name: Generate revised historical scene and rigged character
+        run: |
+          set -euo pipefail
+          python3 tools/generate-godot-assets.py
+          cd "$RUNNER_TEMP"
+          blender_file="blender-4.3.2-linux-x64.tar.xz"
+          # Fixed Blender release + pinned SHA256. Official primary/redirect
+          # and project-listed mirrors: https://projects.blender.org/infrastructure/mirror/wiki
+          # A 403 from one download host must not prevent the build.
+          printf "%s  %s\n" "4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6" "$blender_file" > blender-check.sha256
+          blender_ok=0
+          for blender_url in \
+            "https://mirror.blender.org/release/Blender4.3" \
+            "https://ftp.halifax.rwth-aachen.de/blender/release/Blender4.3" \
+            "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.3" \
+            "https://mirror.clarkson.edu/blender/release/Blender4.3" \
+            "https://download.blender.org/release/Blender4.3"; do
+            rm -f "$blender_file"
+            echo "Trying official Blender mirror: $blender_url"
+            if curl --fail --location --retry 1 --retry-connrefused --connect-timeout 15 --max-time 240 -o "$blender_file" "$blender_url/$blender_file" && sha256sum -c blender-check.sha256; then
+              blender_ok=1
+              break
+            fi
+          done
+          test "$blender_ok" = 1
+          sha256sum -c blender-check.sha256
+          tar -xf "$blender_file"
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/generate-godot-avatar.py
+          python3 tools/prepare_strategy_resident.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/prepare_estate_horse.py
+          test -s godot/art/character/estate_horse.glb
+          python3 tools/fetch_strategy_vegetation.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/build_strategy_vegetation.py
+          test -s godot/art/world/referencecastle5.glb
+          test -s godot/art/world/referenceestatecourt.glb
+          test -s godot/art/world/referenceestatekeep1.glb
+          test -s godot/art/world/referenceestatekeep2.glb
+          test -s godot/art/world/referenceestatekeep5.glb
+          test -s godot/art/world/referenceprivatekeep1.glb
+          test -s godot/art/world/referenceprivatekeep2.glb
+          test -s godot/art/world/referenceprivatekeep5.glb
+          test -s godot/art/world/reference_tree.glb
+          test -s godot/art/world/reference_tree_far.glb
+          test -s godot/art/world/reference_tree_overview.glb
+          test -s godot/art/character/reference_resident.glb
+      - name: Generate licensed female character and verify actual compacted poses
+        run: |
+          set -euo pipefail
+          mkdir -p delivery/layan-art
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/generate_layan_review.py -- --output godot/art/character/layan_review.glb --cache-dir "$RUNNER_TEMP/lotv-layan-reviewed" 2>&1 | tee delivery/layan-art/generation.log
+          cp godot/art/character/layan_review.json delivery/layan-art/
+          python3 tools/verify_layan_review.py godot/art/character/layan_review.glb | tee delivery/layan-art/verification.log
+      - name: Import original world and unchanged approved visual lock
+        run: |
+          set -euo pipefail
+          python3 tools/verify_visual_approval.py
+          "$GODOT_BIN" --headless --path godot --editor --import
+          python3 tools/prepare_strategy_texture_mips.py
+          "$GODOT_BIN" --headless --path godot --editor --import
+      - name: Render real market actor and separate diagnostic angles
+        run: |
+          set -euo pipefail
+          timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/layan_art_review.gd -- --output-dir="$GITHUB_WORKSPACE/delivery/layan-art" 2>&1 | tee delivery/layan-art/render.log
+          if grep -Ei 'SHADER ERROR|SCRIPT ERROR|Assertion failed|failed to compile shader' delivery/layan-art/render.log; then exit 1; fi
+          for f in 01-layan-actual-market-approved-camera 02-layan-idle-diagnostic 03-layan-listen-diagnostic 04-layan-speak-diagnostic 05-layan-face-and-headscarf-diagnostic; do
+            test -s "delivery/layan-art/$f.png"
+          done
+          test -s delivery/layan-art/layan_engine_review.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: LOTV-layan-real-female-art-review
+          path: delivery/layan-art/
+          if-no-files-found: warn
+          retention-days: 7
