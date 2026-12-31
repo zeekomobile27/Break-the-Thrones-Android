@@ -1,0 +1,134 @@
+extends Node
+## Optional weekly first-beat staging. Reuses the actual ambient resident and
+## estate geometry; no second renderer, new avatar, world route or game state.
+## Only the approved private camera's ordinary target and zoom are changed,
+## temporarily, and restored exactly. Never stages Layan (no authored model).
+var court:Control
+var estate:Node3D
+var actor:Node3D
+var player:AnimationPlayer
+var active:=false
+var line:=-1
+var saved:Dictionary={}
+var walk_end:=Vector3.ZERO
+var stage_seconds:=0.0
+
+func setup(host:Control)->void:
+	court=host
+	set_process(false)
+
+func available()->bool:
+	if not is_instance_valid(court) or not court.is_visible_in_tree() or not is_instance_valid(court.estate) or not is_instance_valid(court.estate_camera):return false
+	if not court.estate_camera.current:return false
+	for r:Dictionary in court.estate.court_residents:
+		if r.get("role")=="walk" and is_instance_valid(r.get("node")) and is_instance_valid(r.node._animation) and not r.node._idle.is_empty() and not r.node._walk.is_empty() and r.node._animation.has_animation(r.node._idle) and r.node._animation.has_animation(r.node._walk):
+			return true
+	return false
+
+func start()->bool:
+	if active:return true
+	if not available():return false
+	estate=court.estate
+	for r:Dictionary in estate.court_residents:
+		if r.get("role")=="walk" and is_instance_valid(r.get("node")) and is_instance_valid(r.node._animation):
+			actor=r.node
+			break
+	if not is_instance_valid(actor):return false
+	player=actor._animation
+	if not is_instance_valid(player) or not estate.is_visible_in_tree() or is_instance_valid(estate.story_staged_resident):return false
+	# Save both displayed and requested camera values, original actor pose,
+	# ambient relevance and genuine animation position/speed.
+	saved={"target":court.target,"view_target":court.view_target,"zoom":court.estate_camera.size,"view_zoom":court.view_zoom,
+		"transform":court.estate_camera.transform,"actor_transform":actor.transform,"motion":actor._motion_state,
+		"target_speed":actor._target_animation_speed,"animation":player.current_animation,
+		"animation_position":player.current_animation_position,"speed_scale":player.speed_scale,
+		"playing":player.is_playing(),"relevance":actor._ambient_relevant,
+		"hud_visibility":{},"hud_mode":court.story_presentation_mode}
+	for key in court.buttons:
+		var button:Button=court.buttons[key]
+		if is_instance_valid(button):
+			saved.hud_visibility[key]=button.visible
+			button.hide()
+	court.story_presentation_mode=true
+	court.queue_redraw()
+	court.reset_input()
+	estate.story_staged_resident=actor
+	active=true
+	line=-1
+	stage_seconds=0.0
+	var ground:float=estate.COURT_LEVEL+.12
+	# Staging on the same open inner path by the village gate, on authored
+	# courtyard floor. No collision with wells, horse route or seated actors.
+	actor.position=Vector3(-2.5,ground,15.5)
+	walk_end=Vector3(-1.25,ground,14.15)
+	var direction:=walk_end-actor.position
+	actor.rotation.y=atan2(direction.x,direction.z)
+	actor._set_ambient_relevance(true)
+	actor.set_motion(.65)
+	# Position the gate and returning resident above the bottom subtitles,
+	# using ordinary approved pan/zoom only. No altered lens/heading.
+	court.target=Vector2(-4.8,19.8).clamp(-court.PAN_LIMIT,court.PAN_LIMIT)
+	court.estate_camera.size=clampf(13.0,court.ZOOM_MIN,court.ZOOM_MAX)
+	court._sync_estate_camera(1.0)
+	set_process(true)
+	return true
+
+func present(index:int)->void:
+	if not active or not is_instance_valid(actor):return
+	if index==line:return
+	line=index
+	if index>0:
+		# Dialogue beats hold on the actual actor; natural body rotation
+		# is eased by _process and existing authentic idle clip continues.
+		actor.set_motion(0.0)
+
+func _process(delta:float)->void:
+	if not active:return
+	if not is_instance_valid(court) or not court.is_visible_in_tree() or not is_instance_valid(actor) or not is_instance_valid(estate) or not estate.is_visible_in_tree():
+		stop()
+		return
+	stage_seconds+=delta
+	var d:=walk_end-actor.position
+	if line<=0 and d.length()>.025:
+		var dir:=d.normalized()
+		actor.rotation.y=lerp_angle(actor.rotation.y,atan2(dir.x,dir.z),1.0-exp(-7.0*delta))
+		actor.position+=dir*minf(.65*delta,d.length())
+		actor.set_motion(.65)
+	else:
+		var facing:=estate.to_local(court.estate_camera.global_position)-actor.position
+		actor.rotation.y=lerp_angle(actor.rotation.y,atan2(facing.x,facing.z),1.0-exp(-5.0*delta))
+		actor.set_motion(0.0)
+
+func stop()->void:
+	if not active:return
+	active=false
+	set_process(false)
+	if is_instance_valid(estate) and estate.story_staged_resident==actor:estate.story_staged_resident=null
+	if is_instance_valid(actor) and not saved.is_empty():
+		actor.transform=saved.actor_transform
+		actor._motion_state=saved.motion
+		actor._target_animation_speed=saved.target_speed
+		if is_instance_valid(player) and not str(saved.animation).is_empty() and player.has_animation(saved.animation):
+			player.play(saved.animation)
+			player.seek(float(saved.animation_position),true)
+			player.speed_scale=float(saved.speed_scale)
+			if not saved.playing:player.pause()
+		actor._set_ambient_relevance(bool(saved.relevance))
+	if is_instance_valid(court) and is_instance_valid(court.estate_camera) and not saved.is_empty():
+		court.reset_input()
+		court.target=saved.target
+		court.view_target=saved.view_target
+		court.estate_camera.size=float(saved.zoom)
+		court.view_zoom=float(saved.view_zoom)
+		court.estate_camera.transform=saved.transform
+		court.story_presentation_mode=bool(saved.hud_mode)
+		for key in saved.hud_visibility:
+			if court.buttons.has(key) and is_instance_valid(court.buttons[key]):court.buttons[key].visible=bool(saved.hud_visibility[key])
+		if court.has_method("queue_redraw"):court.queue_redraw()
+	actor=null
+	player=null
+	estate=null
+	saved={}
+	line=-1
+
+func _exit_tree()->void:stop()

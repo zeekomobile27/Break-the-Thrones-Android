@@ -3,6 +3,7 @@ extends Control
 ## Nothing is stored locally or advanced until the server confirms the choice.
 signal daily_requested
 const SCRIPT=preload("res://scripts/strategy/story_text.gd")
+const INTRO_STAGE=preload("res://scripts/strategy/weekly_intro_stage.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
@@ -27,12 +28,15 @@ var daily_button:Button
 var daily_available:=false
 var panel:PanelContainer
 var _voice_id:=""
+var backdrop:ColorRect
+var intro_stage:Node
 
 func _ready()->void:
 	name="WeeklyStoryPanel"
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter=Control.MOUSE_FILTER_STOP
 	var dim:=ColorRect.new()
+	backdrop=dim
 	dim.color=Color(.045,.025,.012,.46)
 	dim.mouse_filter=Control.MOUSE_FILTER_STOP
 	add_child(dim)
@@ -70,6 +74,7 @@ func _ready()->void:
 	body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation",12)
 	scroll.add_child(body)
+	visibility_changed.connect(_on_panel_visibility)
 	hide()
 
 func _style(fill:Color,radius:int,padding:int=7)->StyleBoxFlat:
@@ -91,6 +96,10 @@ func _label(value:String,font_size:int,color:Color=LIGHT)->Label:
 	var node:=Label.new()
 	node.text=value
 	node.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	# Containers keep normal locale mirroring, but text alignment is explicit
+	# rather than being mirrored a second time by Label geometry.
+	node.layout_direction=Control.LAYOUT_DIRECTION_LTR
+	node.text_direction=Control.TEXT_DIRECTION_RTL if lang=="ar" else Control.TEXT_DIRECTION_LTR
 	node.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT if lang=="ar" else HORIZONTAL_ALIGNMENT_LEFT
 	node.add_theme_font_override("font",FONT)
 	node.add_theme_font_size_override("font_size",font_size)
@@ -135,6 +144,8 @@ func open_for(auth_session:Node,language:String)->void:
 	session=auth_session
 	lang="ar" if language=="ar" else "en"
 	layout_direction=Control.LAYOUT_DIRECTION_RTL if lang=="ar" else Control.LAYOUT_DIRECTION_LTR
+	heading.layout_direction=Control.LAYOUT_DIRECTION_LTR
+	heading.text_direction=Control.TEXT_DIRECTION_RTL if lang=="ar" else Control.TEXT_DIRECTION_LTR
 	heading.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT if lang=="ar" else HORIZONTAL_ALIGNMENT_LEFT
 	heading.text=SCRIPT.local(SCRIPT.CHAPTER,lang)
 	close_button.text=_t("إغلاق","Close")
@@ -148,8 +159,40 @@ func open_for(auth_session:Node,language:String)->void:
 	_request({"action":"open"})
 
 func close()->void:
+	_stop_intro(false)
 	if not _voice_id.is_empty():DisplayServer.tts_stop()
 	hide()
+
+# Only the real private-courtyard panel receives this optional host.
+# Outdoor/standalone story panels remain the normal bilingual reader.
+func set_stage_host(host:Control)->void:
+	if is_instance_valid(intro_stage):return
+	intro_stage=INTRO_STAGE.new()
+	add_child(intro_stage)
+	intro_stage.setup(host)
+
+func _intro_active()->bool:
+	return is_instance_valid(intro_stage) and intro_stage.active
+
+func _intro_available()->bool:
+	return is_instance_valid(intro_stage) and intro_stage.available() and not requesting and status.is_empty() and not story.is_empty() and not story.complete and story.beat.id=="return" and story.beat.available
+
+func _start_intro()->void:
+	if not _intro_available():return
+	if intro_stage.start():
+		line_index=0
+		read_all=false
+		intro_stage.present(line_index)
+		_render()
+
+func _stop_intro(refresh:bool=true)->void:
+	if is_instance_valid(intro_stage):intro_stage.stop()
+	if is_instance_valid(panel):panel.anchor_top=.30
+	if is_instance_valid(backdrop):backdrop.color=Color(.045,.025,.012,.46)
+	if refresh and is_visible_in_tree():_render()
+
+func _on_panel_visibility()->void:
+	if not is_visible_in_tree():_stop_intro(false)
 
 func clear_session()->void:
 	close()
@@ -187,6 +230,7 @@ static func matches_choice(s:Dictionary,req:Dictionary)->bool:
 
 func _request(body_data:Dictionary)->void:
 	if requesting or not is_instance_valid(session):return
+	_stop_intro(false)
 	requesting=true
 	status=""
 	if body_data.action=="choose":pending=body_data.duplicate()
@@ -236,6 +280,7 @@ func _next_line()->void:
 	_render()
 
 func _read_full()->void:
+	_stop_intro(false)
 	read_all=true
 	_render()
 
@@ -246,6 +291,10 @@ func _speak_current(value:String)->void:
 
 func _render()->void:
 	if not is_instance_valid(body):return
+	var staged:=_intro_active()
+	panel.anchor_top=.53 if staged else .30
+	backdrop.color=Color(.045,.025,.012,.12 if staged else .46)
+	daily_button.visible=daily_available and not staged
 	if not _voice_id.is_empty():
 		DisplayServer.tts_stop()
 		_voice_id=""
@@ -291,6 +340,11 @@ func _render()->void:
 		return
 	var lines:Array=data.dialogue
 	var safe_index:=clampi(line_index,0,lines.size()-1)
+	if staged:
+		intro_stage.present(safe_index)
+		_add_btn(_t("العودة للقراءة العادية","Return to reading"),_stop_intro)
+	elif _intro_available():
+		_add_btn(_t("شاهد المشهد الافتتاحي ثلاثي الأبعاد","Watch the 3D opening scene"),_start_intro)
 	if read_all:
 		for row in lines:
 			_put(str(row[0] if lang=="ar" else row[1]),19,GOLD)

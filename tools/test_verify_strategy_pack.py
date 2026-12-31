@@ -43,10 +43,17 @@ class StrategyPackMarkers(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "Missing strategic resource: " + name):
                         verify_package(fixture(packed=packed, missing=(name,)))
 
+    def test_weekly_intro_stage_required_in_both_exports(self):
+        for packed in (False, True):
+            with self.subTest(packed=packed):
+                with self.assertRaisesRegex(RuntimeError, "Missing strategic resource: weekly_intro_stage.gd"):
+                    verify_package(fixture(packed=packed, missing=("weekly_intro_stage.gd",)))
+
     def test_source_and_compiled_review_harnesses_are_forbidden(self):
         for packed in (False, True):
             for name in ("resident_request_smoke.gd", "resident_request_smoke.gdc",
                          "daily_life_smoke.gd", "repeated_mesh_index_review.gdc",
+                         "weekly_intro_scene_review.gd", "weekly_intro_scene_review.gdc",
                          "tests/new_review.gd", "tests/new_review.gdc"):
                 with self.subTest(packed=packed, review=name):
                     with self.assertRaisesRegex(RuntimeError, "Forbidden review test directory|Forbidden preview resource"):
