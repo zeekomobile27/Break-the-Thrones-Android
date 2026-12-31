@@ -37,7 +37,11 @@ def verify_asset(directory,require_clearance=False,engine_dir=None):
         assert r['review_only'] is True and r['visual_approved'] is False and r['actual_scene'] is True
         assert r['sha256']==info['output_sha256'] and r['numeric_clearance_pass'] is info['numeric_clearance_pass']
         assert float(r['max_attachment_error_m'])<=.002
-        shots=r['actual_rendered_screenshots'];assert len(shots)==7
+        tack=r['reins'];assert tack['pass'] is True and tack['samples']==82
+        assert tack['max_endpoint_error_m']<=.002 and tack['min_guide_side_m']>.145
+        assert .50<tack['min_length_m']<=tack['max_length_m']<1.45
+        assert tack['coat_overrides']>=1 and tack['stirrup_overrides']==2
+        shots=r['actual_rendered_screenshots'];assert len(shots)==8
         for file in shots:
             p=Path(file).resolve()
             assert p.parent==engine and p.stat().st_size>10000

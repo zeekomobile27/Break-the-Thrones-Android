@@ -163,7 +163,18 @@ def pose_rider(human,feet,hands,torso_roll=0.):
         foot=point('foot.'+L);aim('foot.'+L,'toe2-1.'+L,foot+[sign*.04,-.07,.18])
         error,elbow=chain(*[n+'.'+L for n in ['upperarm01','upperarm02','lowerarm01','lowerarm02','wrist']],hands[L],[sign*.40,-.75,-.08])
         wrist=point('wrist.'+L)
-        aim('wrist.'+L,'metacarpal1.'+L,wrist+[sign*.035,-.035,.15])
+        # A loose riding grip: knuckles forward and down, with fingers
+        # curling back toward the palm rather than an open reaching hand.
+        aim('wrist.'+L,'metacarpal1.'+L,wrist+[sign*.015,-.065,.12])
+        for finger in range(2,6):
+            for joint,angle in ((1,.23),(2,.30)):
+                a=f'finger{finger}-{joint}.{L}'
+                b=f'finger{finger}-{joint+1}.{L}'
+                direction=unit(point(b)-point(a))
+                inward=unit(wrist-point(a))
+                axis=np.cross(direction,inward)
+                if np.linalg.norm(axis)>1e-5:
+                    apply_world_rotation(a,rotation(axis,angle))
         metrics['wrist_'+L]=error;metrics['elbow_'+L]=elbow
     for a,b in zip(local,human.local):
         if np.max(np.abs(a[:3,3]-b[:3,3]))>1e-6:raise ValueError('bone positions changed')

@@ -317,7 +317,7 @@ def main():
     for width in [.365,.390,.415,.425,.435]:
         for height in [.73,.76,.79]:
             feet_world={L:np.array([sign*width,height,.10]) for sign,L in [(1,'L'),(-1,'R')]}
-            feet={L:x-offset for L,x in feet_world.items()};hands={L:np.array([sign*.19,1.80,.37])-offset for sign,L in [(1,'L'),(-1,'R')]}
+            feet={L:x-offset for L,x in feet_world.items()};hands={L:np.array([sign*.15,1.72,.32])-offset for sign,L in [(1,'L'),(-1,'R')]}
             try:pose,glob,metrics=pose_rider(human,feet,hands)
             except ValueError:continue
             mat=human.skin_matrices('Woven_trousers',glob)

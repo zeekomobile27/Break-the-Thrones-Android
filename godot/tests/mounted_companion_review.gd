@@ -5,6 +5,7 @@ extends SceneTree
 const MODEL_PATH="res://art/character/mounted_companion_review.glb"
 const META_PATH="res://art/character/mounted_companion_review.json"
 const HORSE=preload("res://scripts/strategy/estate_horse.gd")
+const TACK=preload("res://tests/mounted_tack_review.gd")
 class FixtureSession extends VillageSession:
 	func restore(_strategy_first:bool=false)->void:pass
 
@@ -23,6 +24,9 @@ var scene:Node3D
 var court:Control
 var saved:Array[String]=[]
 var max_anchor_error:=0.0
+var tack:Node3D
+var tack_valid:=true
+var numeric_tack_samples:=0
 
 func _initialize()->void:call_deferred("_run")
 
@@ -69,6 +73,31 @@ func _frame(a:StringName,b:StringName,phase:float)->void:
 	var pelvis_world:Vector3=rider_skeleton.to_global(rider_skeleton.get_bone_global_pose(rider_pelvis).origin)
 	var actual:Vector3=horse.to_local(pelvis_world)
 	max_anchor_error=maxf(max_anchor_error,actual.distance_to(seat))
+	if not tack.update_pose():tack_valid=false
+
+# All 41 original timestamps per gait, actual imported Godot skeletons.
+# Synchronous seek uses forced skeleton evaluation so no 82 expensive renders.
+func _audit_tack(a:StringName,b:StringName)->void:
+	for i in 41:
+		var phase:=float(i)/40.0
+		horse.player.play(a)
+		horse.player.seek(phase*horse.player.get_animation(a).length,true)
+		horse.player.pause()
+		horse.skeleton.force_update_all_bone_transforms()
+		rider_player.play(b)
+		rider_player.seek(phase*rider_player.get_animation(b).length,true)
+		rider_player.pause()
+		rider_skeleton.force_update_all_bone_transforms()
+		var current:=_wrapper_skin_transform(false)
+		var seat:Vector3=current*anchor_in_bone
+		var orient:Basis=current.basis.orthonormalized()*rest_basis.inverse()
+		candidate.transform=Transform3D(orient,seat-orient*root_rest)
+		candidate.force_update_transform()
+		rider_skeleton.force_update_transform()
+		var pelvis_world:Vector3=rider_skeleton.to_global(rider_skeleton.get_bone_global_pose(rider_pelvis).origin)
+		max_anchor_error=maxf(max_anchor_error,horse.to_local(pelvis_world).distance_to(seat))
+		if not tack.update_pose(false):tack_valid=false
+		numeric_tack_samples+=1
 
 func _save(name:String)->bool:
 	await RenderingServer.frame_post_draw
@@ -164,6 +193,11 @@ func _run()->void:
 	anchor_in_bone=rest.affine_inverse()*(_vec(meta.seat_reference_horse_unscaled)*float(meta.horse_scale))
 	root_rest=_vec(meta.rider_root_rest)
 	rest_basis=rest.basis.orthonormalized()
+	tack=TACK.new()
+	horse.add_child(tack)
+	if not tack.setup(horse,rider_skeleton,candidate):
+		_fail("tack bones or actual coat/stirrup surfaces missing")
+		return
 	# Same approved camera pose and existing zoom bounds; only pan target is
 	# selected for this review screenshot much like normal play.
 	court.target=Vector2(4,8.2)
@@ -186,14 +220,33 @@ func _run()->void:
 	if not await _save("03-mounted-distance-approved-camera"):
 		_fail("far screenshot missing")
 		return
-	var report={"review_only":true,"visual_approved":false,"actual_rendered_screenshots":saved,"numeric_clearance_pass":meta.numeric_clearance_pass,"max_attachment_error_m":max_anchor_error,"sha256":meta.output_sha256,"rider_animation_tracks":[ri.get_track_count(),rw.get_track_count()],"actual_scene":true}
+	# A single additional diagnostic close-up, on a separate test-only camera.
+	# Approved gameplay camera object, pose, zoom bounds and shadows unchanged.
+	var diag:=Camera3D.new()
+	root.add_child(diag)
+	diag.projection=Camera3D.PROJECTION_ORTHOGONAL
+	diag.size=4.5
+	diag.far=100.0
+	var basis:Basis=court.estate_camera.global_basis
+	diag.global_transform=Transform3D(basis,horse.to_global(Vector3(0,1.45,.12))+basis.z*20)
+	diag.current=true
+	await _frame(horse.idle_clip,idle,0.0)
+	if not await _save("04-mounted-tack-diagnostic-only"):
+		_fail("diagnostic tack screenshot missing")
+		return
+	court.estate_camera.current=true
+	diag.queue_free()
+	_audit_tack(horse.idle_clip,idle)
+	_audit_tack(horse.walk_clip,walk)
+	var tack_ok:bool=tack_valid and numeric_tack_samples==82 and tack.max_endpoint_error<.002 and tack.min_path_width>.145 and tack.min_rein_length>.5 and tack.max_rein_length<1.45
+	var report={"reins":{"pass":tack_ok,"samples":numeric_tack_samples,"max_endpoint_error_m":tack.max_endpoint_error,"min_guide_side_m":tack.min_path_width,"min_length_m":tack.min_rein_length,"max_length_m":tack.max_rein_length,"coat_overrides":tack.coat_overrides,"stirrup_overrides":tack.stirrup_overrides},"review_only":true,"visual_approved":false,"actual_rendered_screenshots":saved,"numeric_clearance_pass":meta.numeric_clearance_pass,"max_attachment_error_m":max_anchor_error,"sha256":meta.output_sha256,"rider_animation_tracks":[ri.get_track_count(),rw.get_track_count()],"actual_scene":true}
 	var file:=FileAccess.open(output_dir.path_join("mounted_engine_review.json"),FileAccess.WRITE)
 	if file==null:
 		_fail("could not save rendered review report")
 		return
 	file.store_string(JSON.stringify(report,"\t"))
 	file.close()
-	if not meta.numeric_clearance_pass or max_anchor_error>.002:
+	if not meta.numeric_clearance_pass or max_anchor_error>.002 or not tack_ok:
 		_fail("numeric clearance/attachment gate failed; inspect screenshots, do not integrate")
 		return
 	print("PASS mounted candidate generated real scene frames and attachment; VISUAL APPROVAL STILL REQUIRED")

@@ -46,3 +46,26 @@ The second command must be run with a real graphical renderer (for example the e
 - Compare actual renderer draw calls, triangles, shadow work, memory and size versus approved baseline. Do not report cloud rendering as handset FPS.
 - Integrate only one first companion in the approved scene and reuse the common assets. No movement or travel entitlement from visual preview, and no attacks or paid features.
 - Do not put unreleased script or future story details in GitHub. This branch contains technical art pipeline and tests only.
+
+
+## Revision 2: reins and legibility
+Review feedback from run 52876131604: seated anatomy and attached pelvis passed;
+the warm horse coat looked almost black at the approved camera and the rider's
+hands were visibly open. This isolated review revision lowers both wrists,
+curls the existing anatomical finger joints into a loose grip, and derives two
+small leather reins from the actual moving thumb/middle-finger grip and the
+horse head bone's authored mouth-side anchors. Both cheek straps, brow strap
+and two metal bit rings have real 3D geometry. The original horse mesh/textures
+are retained; only the candidate's coat material instance is tinted to a bay
+brown and its stirrup surfaces receive a brighter bronze material. No global
+scene material or lighting change.
+
+All 41 sampled Idle and 41 sampled Walk poses are checked again using the
+imported Godot skeletons. Endpoint error <2 mm, guide-side width >145 mm and
+rein-path length 0.50–1.45 m are required, in addition to the original garment
+envelope/attachment gates. Those guide checks are neither exact collision
+proof nor a replacement for visual inspection. Seven original gameplay-view
+captures remain; an eighth diagnostic uses a separate temporary close camera
+only in the test scene. No gameplay camera, pan/zoom bounds or palace change,
+no production integration. Inspect the screenshot for believable hand grip,
+head tack, neck clearance and seated feet before approval.
