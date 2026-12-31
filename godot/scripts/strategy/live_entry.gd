@@ -9,8 +9,12 @@ const PRODUCTION=preload("res://scripts/strategy/production_coordinator.gd")
 const STARTER_PACK=preload("res://scripts/strategy/starter_pack_panel.gd")
 const DAILY=preload("res://scripts/strategy/daily_life_contract.gd")
 const DAILY_PANEL=preload("res://scripts/strategy/daily_life_panel.gd")
+const RESIDENT_REQUEST=preload("res://scripts/strategy/resident_request_contract.gd")
+const RESIDENT_PANEL=preload("res://scripts/strategy/resident_request_panel.gd")
 var starter_pack_panel:Control
 var daily_panel:Control
+var resident_request_panel:Control
+var resident_panel_index:=-1
 var production_coordinator:Node
 signal outdoor_context_requested(action:String,landmark:Dictionary)
 var outdoor_royal_hud:Control
@@ -180,6 +184,7 @@ func _outdoor_arc_chosen(key:String)->void:
 		"hire":
 			if outdoor_hire_enabled and selected_landmark.get("kind","")=="market":
 				outdoor_context_requested.emit(key,selected_landmark.duplicate())
+		"resident_request":_open_resident_request()
 		"details","build","upgrade","expand","farm":
 			if key!="details" and selected!=own_seat:return
 			outdoor_panel_mode=key
@@ -328,13 +333,20 @@ func _strategy_ready(data: Dictionary) -> void:
 	if _daily_pending() and (not DAILY.valid(data) or (data.get("receipt")!=null and not DAILY.matches(data,pending_action,snapshot))):
 		_failure("BAD_DAILY_RECEIPT")
 		return
+	if _resident_pending() and (not RESIDENT_REQUEST.valid(data) or (data.get("receipt")!=null and not RESIDENT_REQUEST.matches(data,pending_action,snapshot))):
+		_failure("BAD_RESIDENT_RECEIPT")
+		return
 	var was_ready:=world_ready
 	snapshot=data
 	outdoor_hire_enabled=PRODUCTION.valid_production(snapshot)
 	own_seat=int(data.ownSeat)
 	world_ready=true
 	configure_distant_architecture(int(data.memberCount))
-	if _daily_pending():
+	if _resident_pending():
+		if data.get("receipt")!=null or RESIDENT_REQUEST.resolves_snapshot(data,pending_action):
+			pending_action={}
+			if is_instance_valid(resident_request_panel):resident_request_panel.set_error("")
+	elif _daily_pending():
 		if data.get("receipt")!=null or DAILY.resolves_snapshot(data,pending_action):
 			pending_action={}
 			if is_instance_valid(daily_panel):daily_panel.set_error("")
@@ -419,6 +431,7 @@ func _valid_snapshot(data: Dictionary) -> bool:
 				return false
 	if data.has("starterPack") and not STARTER_PACK.valid_pack(data):return false
 	if data.has("dailyLife") and not DAILY.valid(data):return false
+	if data.has("residentRequest") and not RESIDENT_REQUEST.valid(data):return false
 	return _valid_price(catalog.get("expand"))
 
 func _valid_price(price: Variant) -> bool:
@@ -568,6 +581,8 @@ func _select_landmark(landmark:Dictionary) -> void:
 	if landmark.kind!="person":actions.append(_outdoor_arc_action("move","زيارة الموقع","Visit site"))
 	if landmark.kind=="market" and outdoor_hire_enabled:
 		actions.append(_outdoor_arc_action("hire","سوق القرية" if PRODUCTION.MARKET.valid(snapshot) else "توظيف العمال","Village market" if PRODUCTION.MARKET.valid(snapshot) else "Hire workers"))
+	if landmark.kind=="resident" and RESIDENT_REQUEST.valid(snapshot) and int(landmark.index)==int(snapshot.residentRequest.residentIndex):
+		actions.append(_outdoor_arc_action("resident_request","طلب الساكن","Resident request","tasks",request_busy))
 	var node:Node3D=landmark.node
 	var box:AABB=landmark.bounds
 	_open_outdoor_arc(node.global_transform*box,actions)
@@ -659,6 +674,7 @@ func _open_daily_panel()->void:
 		daily_panel.claim_requested.connect(_claim_daily_task)
 		daily_panel.refresh_requested.connect(_refresh)
 		daily_panel.weekly_requested.connect(_open_weekly_from_daily)
+		daily_panel.resident_requested.connect(_visit_resident_offer)
 	daily_panel.present(snapshot,language,request_busy,pending_action)
 	daily_panel.show()
 
@@ -679,8 +695,60 @@ func _claim_daily_task(key:String)->void:
 	_update_info()
 	session.strategy_request(pending_action.duplicate(true))
 
+func _resident_pending()->bool:
+	return pending_action.get("action","")==RESIDENT_REQUEST.ACTION
+
+func _visit_resident_offer()->void:
+	if request_busy or not world_ready or not RESIDENT_REQUEST.valid(snapshot) or not bool(snapshot.residentRequest.available):return
+	if is_instance_valid(daily_panel):daily_panel.hide()
+	_show_village()
+	var index:=int(snapshot.residentRequest.residentIndex)
+	for landmark in landmarks:
+		if str(landmark.kind)=="resident" and int(landmark.index)==index:
+			# Reuse the established real resident-home focus. This visit does
+			# not open a purchase, execute a trade or mutate account state.
+			super._select_landmark(landmark)
+			_focus_landmark()
+			_clear_outdoor_selection()
+			return
+
+func _open_resident_request()->void:
+	if not world_ready or private_view or request_busy or not RESIDENT_REQUEST.valid(snapshot) or str(selected_landmark.get("kind",""))!="resident":return
+	var index:=int(selected_landmark.get("index",-1))
+	if index!=int(snapshot.residentRequest.residentIndex):return
+	resident_panel_index=index
+	production_coordinator.close()
+	_clear_outdoor_selection()
+	_stop_camera_motion()
+	fingers.clear()
+	_reset_gesture()
+	_release_world_mouse()
+	if not is_instance_valid(resident_request_panel):
+		var layer:=CanvasLayer.new()
+		layer.name="ResidentRequestCanvas"
+		layer.layer=45
+		add_child(layer)
+		resident_request_panel=RESIDENT_PANEL.new()
+		layer.add_child(resident_request_panel)
+		resident_request_panel.deliver_requested.connect(_deliver_resident_request)
+		resident_request_panel.refresh_requested.connect(_refresh)
+	resident_request_panel.present(snapshot,language,request_busy,pending_action,resident_panel_index)
+	resident_request_panel.show()
+
+func _deliver_resident_request()->void:
+	if not world_ready or private_view or request_busy or not is_instance_valid(resident_request_panel) or not resident_request_panel.visible:return
+	if not is_instance_valid(session) or not session.verified or not RESIDENT_REQUEST.allowed(snapshot,resident_panel_index):return
+	var q:Dictionary=snapshot.residentRequest
+	if not pending_action.is_empty() and (not _resident_pending() or pending_action.get("contractId")!=q.contractId):return
+	if pending_action.is_empty():
+		pending_action={"action":RESIDENT_REQUEST.ACTION,"contractId":q.contractId,"residentIndex":int(q.residentIndex),"contractVersion":int(q.version),"contractDay":int(q.day),"requestId":Crypto.new().generate_random_bytes(16).hex_encode(),"expectedRevision":int(snapshot.ownRevision)}
+	resident_request_panel.set_error("")
+	request_busy=true
+	_update_info()
+	session.strategy_request(pending_action.duplicate(true))
+
 func _production_overlay_open()->bool:
-	return (is_instance_valid(daily_panel) and daily_panel.is_visible_in_tree()) or (is_instance_valid(starter_pack_panel) and starter_pack_panel.is_visible_in_tree()) or (is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch()) or (is_instance_valid(private_court) and ((is_instance_valid(private_court.story_panel) and private_court.story_panel.is_visible_in_tree()) or (is_instance_valid(private_court.hero_panel) and private_court.hero_panel.is_visible_in_tree())))
+	return (is_instance_valid(resident_request_panel) and resident_request_panel.is_visible_in_tree()) or (is_instance_valid(daily_panel) and daily_panel.is_visible_in_tree()) or (is_instance_valid(starter_pack_panel) and starter_pack_panel.is_visible_in_tree()) or (is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch()) or (is_instance_valid(private_court) and ((is_instance_valid(private_court.story_panel) and private_court.story_panel.is_visible_in_tree()) or (is_instance_valid(private_court.hero_panel) and private_court.hero_panel.is_visible_in_tree())))
 
 func _input(event:InputEvent)->void:
 	if _production_overlay_open():return
@@ -706,6 +774,16 @@ func _status_changed(code: String) -> void:
 
 func _failure(code: String) -> void:
 	request_busy=false
+	if _resident_pending():
+		var uncertain:bool=code in ["NETWORK_ERROR","BAD_STRATEGY_RESPONSE","BAD_ADMISSION_RESPONSE","SERVER_ERROR","ACTION_BUSY","BAD_PRODUCTION_RECEIPT","BAD_RESIDENT_RECEIPT"]
+		if not uncertain:pending_action={}
+		if is_instance_valid(resident_request_panel):
+			var msg:=_t("تعذر تأكيد التسليم. أعد المحاولة أو حدّث الطلب.","Delivery not confirmed. Retry or refresh the request.")
+			if code=="RESOURCES_INSUFFICIENT":msg=_t("رصيد المورد غير كافٍ.","Insufficient material.")
+			elif code in ["RESIDENT_ALREADY_DELIVERED","RESIDENT_EXPIRED","RESIDENT_QUOTE_CHANGED","RESIDENT_WRONG_HOME","STRATEGY_STATE_CHANGED"]:msg=_t("تغير الطلب، حدّث البيانات ثم زُر المنزل المحدد.","The request changed. Refresh and visit the indicated home.")
+			resident_request_panel.set_error(msg)
+		_update_info()
+		return
 	if _daily_pending():
 		var uncertain:bool=code in ["NETWORK_ERROR","BAD_STRATEGY_RESPONSE","BAD_ADMISSION_RESPONSE","SERVER_ERROR","ACTION_BUSY","BAD_PRODUCTION_RECEIPT","BAD_DAILY_RECEIPT"]
 		if not uncertain:pending_action={}
@@ -751,6 +829,8 @@ func _failure(code: String) -> void:
 
 func _signed_out() -> void:
 	configure_distant_architecture(0)
+	if is_instance_valid(resident_request_panel):resident_request_panel.clear()
+	resident_panel_index=-1
 	if is_instance_valid(daily_panel):daily_panel.clear()
 	if is_instance_valid(starter_pack_panel):starter_pack_panel.clear()
 	if is_instance_valid(production_coordinator):production_coordinator.clear()
@@ -817,6 +897,7 @@ func _price_text(price: Dictionary) -> String:
 
 func _update_info() -> void:
 	super._update_info()
+	if is_instance_valid(resident_request_panel):resident_request_panel.present(snapshot,language,request_busy,pending_action,resident_panel_index)
 	if is_instance_valid(daily_panel):daily_panel.present(snapshot,language,request_busy,pending_action)
 	if is_instance_valid(starter_pack_panel):starter_pack_panel.present(snapshot,language,request_busy,pending_action)
 	if is_instance_valid(production_coordinator) and production_coordinator.panel.language!=language:
