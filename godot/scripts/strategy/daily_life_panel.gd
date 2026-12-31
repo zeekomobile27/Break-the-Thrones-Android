@@ -3,7 +3,9 @@ extends Control
 signal claim_requested(key:String)
 signal refresh_requested
 signal weekly_requested
+signal resident_requested
 const DAILY=preload("res://scripts/strategy/daily_life_contract.gd")
+const RESIDENT=preload("res://scripts/strategy/resident_request_contract.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
@@ -21,6 +23,9 @@ var body:VBoxContainer
 var close_button:Button
 var weekly_button:Button
 var refresh_button:Button
+var resident_frame:PanelContainer
+var resident_label:Label
+var resident_button:Button
 var claim_buttons:Dictionary={}
 var lines:Dictionary={}
 var bars:Dictionary={}
@@ -77,6 +82,16 @@ func _ready()->void:
 		b.pressed.connect(_claim.bind(key))
 		claim_buttons[key]=b
 		lines[key]={"name":name_label,"detail":detail_label,"progress":progress_label}
+	resident_frame=PanelContainer.new()
+	resident_frame.add_theme_stylebox_override("panel",_skin(Color("#382417"),10))
+	body.add_child(resident_frame)
+	var request_body:=VBoxContainer.new()
+	request_body.add_theme_constant_override("separation",8)
+	resident_frame.add_child(request_body)
+	resident_label=_label(request_body,22,GOLD)
+	resident_button=_button(request_body)
+	resident_button.pressed.connect(func():resident_requested.emit())
+	resident_frame.hide()
 	status=_label(column,20,MUTED)
 	refresh_button=_button(column)
 	refresh_button.pressed.connect(func():refresh_requested.emit())
@@ -154,6 +169,18 @@ func present(data:Dictionary,language:String,busy:bool,pending:Dictionary)->void
 		var exact_retry:bool=pending_daily and pending.get("task")==key
 		claim_buttons[key].text=_t("تم الاستلام","Claimed") if claimed else (_t("إعادة تأكيد الاستلام","Retry claim") if exact_retry else _t("استلام +%d سمعة","Claim +%d reputation")%reward)
 		claim_buttons[key].disabled=busy or not DAILY.allowed(data,key) or (not pending.is_empty() and not exact_retry)
+	resident_frame.visible=RESIDENT.valid(data)
+	if resident_frame.visible:
+		var q:Dictionary=data.residentRequest
+		var names:Dictionary={"wheat":["قمح","wheat"],"wood":["خشب","wood"],"stone":["حجر","stone"],"marble":["رخام","marble"]}
+		var label:String=names[q.resource][0 if lang=="ar" else 1]
+		resident_label.text=_t("طلب اختياري من منزل ساكن رقم %d\n%d %s مقابل +%d سمعة","Optional resident home %d request\n%d %s for +%d reputation")%[int(q.residentIndex)+1,int(q.quantity),label,int(q.reputation)]
+		var daily_max:=0
+		for task in DAILY.TASKS:daily_max+=int(data.dailyLife.tasks[task].rewardReputation)
+		resident_label.text+="\n"+_t("سمعة الأعمال حتى %d يوميًا، والطلب الاختياري +%d (إجمالي %d).","Daily activities up to %d, optional request +%d (%d total).")%[daily_max,int(q.reputation),daily_max+int(q.reputation)]
+		resident_button.text=_t("تم تسليم الطلب","Request delivered") if q.completed else _t("زيارة منزل الساكن","Visit resident home")
+		var exact_retry:bool=pending.get("action","")==RESIDENT.ACTION and pending.get("contractId")==q.contractId
+		resident_button.disabled=busy or bool(q.completed) or not bool(q.available) or (not pending.is_empty() and not exact_retry)
 	status.text=_error
 	if busy:status.text=_t("جاري تأكيد الخادم…","Waiting for server confirmation…")
 	elif not valid or not bool(data.dailyLife.available):status.text=_t("تتاح الأعمال بعد بناء المنزل الأول أو تحديث السيرفر.","Tasks are available after the first home is built or the server is updated.")

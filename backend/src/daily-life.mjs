@@ -4,6 +4,7 @@
 import {DomainError} from './allocation.mjs';
 export const DAILY_ACTION='claim_daily_task';
 export const DAILY_VERSION=1;
+export const RESIDENT_DELIVERY_REPUTATION=2;
 const DAY=86400000;
 const task=(goal,reputation)=>Object.freeze({goal,reputation});
 export const DAILY_TASKS=Object.freeze({
@@ -79,4 +80,15 @@ export function dailyReceipt(raw,details){
  if(!details||details.task!==raw.task||details.day!==raw.dailyDay||details.version!==raw.dailyVersion||!int(details.reputation,1,100))
   fail('failed-precondition','DAILY_RECEIPT_INVALID');
  return {task:details.task,day:details.day,version:details.version,reputation:details.reputation};
+}
+
+// Internal-only trusted resident delivery credit. The resident contract module
+// invokes this after validating and debiting the exact server quote; this is
+// never a callable action or client-controlled reward.
+export function creditResidentDeliveryReputation(p,nowMs){
+ const {state,backward}=readState(p,nowMs);
+ if(p.homeTier<1||backward)fail('failed-precondition','DAILY_UNAVAILABLE');
+ if(!int(state.reputation+RESIDENT_DELIVERY_REPUTATION))fail('resource-exhausted','RESOURCE_LIMIT');
+ state.reputation+=RESIDENT_DELIVERY_REPUTATION;
+ return {...p,dailyLifeV1:state};
 }
