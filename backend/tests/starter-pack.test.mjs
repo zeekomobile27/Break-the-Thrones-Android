@@ -121,3 +121,70 @@ test('new players inherit the level-one resident house without cost; existing le
  const built=await strategyAction(s,'legacy',{action:'build',expectedRevision:1,requestId:'starter_legacy_build_01'});
  assert.equal(built.plots[legacy.ownSeat].homeTier,1);assert.equal(built.resources.gold,72+STARTER_PACK_RESOURCES.gold-10);
 });
+
+test('free onramp earns all five resources and supports sustainable progression without market arbitrage',async()=>{
+ const minute=60_000,day=86_400_000,start=Date.UTC(2027,0,1,6);
+ const sites=['farm','mine','marble','wood','stone'];
+ // Exact catalog review, not a requirement to collect at any particular hour.
+ // Reset the entire fixture for each voluntary playing cadence.
+ async function simulate(cadence){
+  const s=store();let now=start,n=0,visits=0,sales=0;
+  let r=await strategyAction(s,'onramp',{action:'enter',name:'Test House'},{now:()=>now});
+  const balances=(gold,wood,stone,marble,wheat)=>assert.deepEqual(r.resources,{gold,wood,stone,marble,wheat});
+  const act=async(action,fields={})=>{
+   r=await strategyAction(s,'onramp',{action,expectedRevision:r.ownRevision,requestId:'onramp_regression_'+String(++n).padStart(7,'0'),...fields},{now:()=>now});return r;
+  };
+  balances(500,400,400,80,0);assert.equal(r.plots[r.ownSeat].homeTier,1);
+  await act('claim_starter_pack');balances(800,650,700,120,100);
+  await act('upgrade');balances(770,605,650,120,100);assert.equal(r.plots[r.ownSeat].homeTier,2);
+  for(const site of sites){await act('hire_worker');await act('assign_worker',{site});await act('start_production',{site});}
+  balances(620,605,650,120,100);assert.equal(r.production.hiredWorkers,5);
+  for(const site of sites){assert.equal(r.production.sites[site].workers,1);assert.equal(r.production.sites[site].active,true);}
+  now+=5*minute;
+  const expectedReceipts={farm:['wheat',25],mine:['gold',10],marble:['marble',5],wood:['wood',20],stone:['stone',15]};
+  for(const site of sites){
+   await act('collect_production',{site});
+   assert.deepEqual([r.receipt.resource,r.receipt.amount],expectedReceipts[site]);
+  }
+  balances(630,625,665,125,125);
+  for(let level=3;level<=5;level++){await act('upgrade');assert.equal(r.plots[r.ownSeat].homeTier,level);}
+  balances(105,135,135,45,125);
+  await act('expand');await act('farm');balances(55,80,82,45,125);
+  assert.equal(r.plots[r.ownSeat].farmTier,1);
+  await assert.rejects(act('upgrade'),/RESOURCES_INSUFFICIENT/);
+  const milestones={5:5};
+  while(r.plots[r.ownSeat].homeTier<MAX_HOME_LEVEL){
+   assert(++visits<=48);
+   // First regular visit 30 minutes after start, then 4-hour daytime gaps.
+   // The longer overnight break really saturates capped production.
+   if(cadence==='half-hour')now+=30*minute;
+   else now=start+Math.floor((visits-1)/4)*day+[30,270,510,750][(visits-1)%4]*minute;
+   for(const site of sites)await act('collect_production',{site});
+   if(cadence==='surplus'){
+    while(r.resources.wheat>=125&&r.market.remaining>0){
+     await act('market_sell',{good:'wheat',marketVersion:r.market.version});sales++;
+     assert.equal(r.receipt.marketTrade.quantity,25);assert.equal(r.receipt.marketTrade.gold,6);
+     assert(r.resources.wheat>=100);
+    }
+   }
+   while(r.plots[r.ownSeat].homeTier<MAX_HOME_LEVEL&&Object.entries(STRATEGY_PRICES.home[r.plots[r.ownSeat].homeTier]).every(([key,amount])=>r.resources[key]>=amount)){
+    await act('upgrade');milestones[r.plots[r.ownSeat].homeTier]=(now-start)/minute;
+   }
+  }
+  assert(Object.values(r.resources).every(n=>Number.isSafeInteger(n)&&n>=0));
+  assert.equal(s.data.get(player('onramp')).homeTier,10);
+  return {visits,sales,milestones,resources:r.resources};
+ }
+ assert.deepEqual(await simulate('half-hour'),{
+  visits:43,sales:0,milestones:{5:5,6:185,7:395,8:635,9:935,10:1295},
+  resources:{gold:5,wood:3030,stone:1482,marble:770,wheat:4425}
+ });
+ assert.deepEqual(await simulate('four-daily-visits'),{
+  visits:44,sales:0,milestones:{5:5,6:1710,7:4350,8:7230,9:10830,10:15150},
+  resources:{gold:55,wood:3130,stone:1557,marble:795,wheat:4525}
+ });
+ assert.deepEqual(await simulate('surplus'),{
+  visits:31,sales:125,milestones:{5:5,6:750,7:2910,8:4830,9:7710,10:10590},
+  resources:{gold:25,wood:1570,stone:387,marble:405,wheat:100}
+ });
+});
