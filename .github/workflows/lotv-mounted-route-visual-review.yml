@@ -1,0 +1,124 @@
+name: Lords of the Valley - route geometry and road visual review
+on:
+  push:
+    branches: [lotv-mounted-route-visual-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lotv-mounted-route-visual-review
+  cancel-in-progress: true
+jobs:
+  visual:
+    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && github.ref == 'refs/heads/lotv-mounted-route-visual-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GODOT_VERSION: 4.8-stable
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned official Godot editor
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+          editor="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fL --retry 3 -o SHA512-SUMS.txt "$url/SHA512-SUMS.txt"
+          curl -fL --retry 3 -o "$editor" "$url/$editor"
+          grep -F " $editor" SHA512-SUMS.txt > editor.sha512
+          sha512sum -c editor.sha512
+          unzip -q "$editor"
+          install -m755 "Godot_v${GODOT_VERSION}_linux.x86_64" "$RUNNER_TEMP/godot-ci"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot-ci" >> "$GITHUB_ENV"
+      - name: Generate revised historical scene and rigged character
+        run: |
+          set -euo pipefail
+          python3 tools/generate-godot-assets.py
+          cd "$RUNNER_TEMP"
+          blender_file="blender-4.3.2-linux-x64.tar.xz"
+          # Fixed Blender release + pinned SHA256. Official primary/redirect
+          # and project-listed mirrors: https://projects.blender.org/infrastructure/mirror/wiki
+          # A 403 from one download host must not prevent the build.
+          printf "%s  %s\n" "4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6" "$blender_file" > blender-check.sha256
+          blender_ok=0
+          for blender_url in \
+            "https://mirror.blender.org/release/Blender4.3" \
+            "https://ftp.halifax.rwth-aachen.de/blender/release/Blender4.3" \
+            "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.3" \
+            "https://mirror.clarkson.edu/blender/release/Blender4.3" \
+            "https://download.blender.org/release/Blender4.3"; do
+            rm -f "$blender_file"
+            echo "Trying official Blender mirror: $blender_url"
+            if curl --fail --location --retry 1 --retry-connrefused --connect-timeout 15 --max-time 240 -o "$blender_file" "$blender_url/$blender_file" && sha256sum -c blender-check.sha256; then
+              blender_ok=1
+              break
+            fi
+          done
+          test "$blender_ok" = 1
+          sha256sum -c blender-check.sha256
+          tar -xf "$blender_file"
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/generate-godot-avatar.py
+          python3 tools/prepare_strategy_resident.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/prepare_estate_horse.py
+          test -s godot/art/character/estate_horse.glb
+          python3 tools/fetch_strategy_vegetation.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/build_strategy_vegetation.py
+          test -s godot/art/world/referencecastle5.glb
+          test -s godot/art/world/referenceestatecourt.glb
+          test -s godot/art/world/referenceestatekeep1.glb
+          test -s godot/art/world/referenceestatekeep2.glb
+          test -s godot/art/world/referenceestatekeep5.glb
+          test -s godot/art/world/referenceprivatekeep1.glb
+          test -s godot/art/world/referenceprivatekeep2.glb
+          test -s godot/art/world/referenceprivatekeep5.glb
+          test -s godot/art/world/reference_tree.glb
+          test -s godot/art/world/reference_tree_far.glb
+          test -s godot/art/world/reference_tree_overview.glb
+          test -s godot/art/character/reference_resident.glb
+      - name: Build isolated route gate and true mounted walking review assets
+        run: |
+          set -euo pipefail
+          export LOTV_ART_NO_BLENDER_RENDER=1
+          BLENDER="$RUNNER_TEMP/blender-4.3.2-linux-x64/blender"
+          cache="$RUNNER_TEMP/lotv-human"
+          mkdir -p "$RUNNER_TEMP/route-review" delivery/route-review
+          python3 tools/generate_mounted_gate_review.py "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/godot/art/world" "$RUNNER_TEMP/lotv-world-cc0-textures"
+          "$BLENDER" --background --factory-startup --python-exit-code 1 --python tools/verify_gate_perimeter_review.py -- godot/art/world/referencecastlewalls.glb godot/art/world/referencecastlewalls_portal_review.glb | tee delivery/route-review/gate-perimeter.log
+          "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_companion_avatar_review.py -- "$GITHUB_WORKSPACE/third_party/makehuman" "$RUNNER_TEMP/route-review/character" "$cache" "$RUNNER_TEMP/route-review/road_companion_review.glb" > delivery/route-review/avatar.log
+          "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_companion_saddle_review.py -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$RUNNER_TEMP/route-review/saddle" "$cache" > delivery/route-review/saddle.log
+          "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_mounted_walk_review.py -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$RUNNER_TEMP/route-review/saddle/saddle_review.glb" "$RUNNER_TEMP/route-review/road_companion_review.glb" "$RUNNER_TEMP/route-review/walk" "$GITHUB_WORKSPACE/third_party/makehuman" > delivery/route-review/mounted-walk.log
+          cp "$RUNNER_TEMP/route-review/walk/mounted_companion_walk_review.glb" godot/art/character/mounted_companion_walk_review.glb
+          cp "$RUNNER_TEMP/route-review/walk/mounted-walk-review.json" delivery/route-review/mounted-walk-review.json
+          python3 tools/verify_mounted_walk_review.py godot/art/character/mounted_companion_walk_review.glb delivery/route-review/mounted-walk-review.json | tee delivery/route-review/walk-verification.json
+      - name: Verify actual scene and unchanged approved visual source
+        run: |
+          set -euo pipefail
+          python3 tools/verify_visual_approval.py
+          bash tools/run-validated-godot.sh delivery/route-review/import-1.log "$GODOT_BIN" --headless --path godot --editor --import
+          python3 tools/prepare_strategy_texture_mips.py
+          bash tools/run-validated-godot.sh delivery/route-review/import-2.log "$GODOT_BIN" --headless --path godot --editor --import
+          bash tools/run-validated-godot.sh delivery/route-review/headless.log timeout 180s "$GODOT_BIN" --headless --path godot --script res://tests/mounted_route_visual_review.gd
+      - name: Render actual fixed-camera candidate with Android mobile Vulkan
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null || ! compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends xvfb xauth mesa-vulkan-drivers
+          fi
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
+          test -s "$VK_ICD_FILENAMES"
+          export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/route-review"
+          bash tools/run-validated-godot.sh delivery/route-review/render.log timeout 480s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --resolution 720x1600 --script res://tests/mounted_route_visual_review.gd
+          for img in 01-frontage-original.png 02-frontage-candidate.png 03-frontage-mounted-candidate.png 04-roads-overview-candidate.png; do test -s "delivery/route-review/$img"; done
+          grep -Fx 'PASS actual review gates, crop geometry, NPC placement and road material, original camera preserved; no live movement' delivery/route-review/render.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mounted-route-visual-review
+          path: delivery/route-review/
+          if-no-files-found: error
+          retention-days: 7
