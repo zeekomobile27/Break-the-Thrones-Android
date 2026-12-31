@@ -35,6 +35,7 @@ def normal_texture(m,path,strength):
  n=nt.nodes.new('ShaderNodeTexImage');n.image=im;nm=nt.nodes.new('ShaderNodeNormalMap');nm.inputs['Strength'].default_value=strength;nt.links.new(n.outputs['Color'],nm.inputs['Color']);nt.links.new(nm.outputs['Normal'],b.inputs['Normal'])
 raw=bpy.data.images.load(str(cache/'rough_linen_diff.jpg'),check_existing=False);raw.scale(512,512);pixels=np.empty(512*512*4,dtype=np.float32);raw.pixels.foreach_get(pixels);pixels=pixels.reshape(512,512,4);grain=np.clip(pixels[:,:,:3].mean(axis=2)/max(.01,float(pixels[:,:,:3].mean())),.65,1.40)
 for m,tint in [(cloth,(.36,.24,.15)),(trim,(.14,.24,.27))]:
+ if os.environ.get('LOTV_REVIEW_MASKED_KNIGHT')=='1':tint=(.22,.15,.105) if m==cloth else (.20,.057,.045)
  im=bpy.data.images.new(m.name+'_woven_diffuse',width=512,height=512,alpha=True);arr=np.ones((512,512,4),np.float32);arr[:,:,:3]=np.clip(grain[:,:,None]*np.array(tint),0,1);im.pixels.foreach_set(arr.ravel());im.filepath_raw=str(outdir/(im.name+'.png'));im.file_format='PNG';im.save();im.pack()
  nt=m.node_tree;b=nt.nodes['Principled BSDF'];image_node=nt.nodes.new('ShaderNodeTexImage');image_node.image=im;nt.links.new(image_node.outputs['Color'],b.inputs['Base Color']);normal_texture(m,cache/'rough_linen_nor_gl.jpg',.38)
 for m in [leather,edge]:normal_texture(m,cache/'brown_leather_nor_gl.jpg',.33)

@@ -1,36 +1,46 @@
 extends RefCounted
 ## Shared window styling, independent of the village renderer and account state.
+## Original nine-slice materials. Text and geometry remain native Controls.
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
-const GOLD=Color("#efcc82")
-const LIGHT=Color("#fff0d2")
-const MUTED=Color("#cdb997")
+const GOLD=Color("#e4c390")
+const LIGHT=Color("#f5ecd9")
+const MUTED=Color("#c6baa7")
+const BRONZE=Color("#967a59")
+const BACKDROP=preload("res://assets/ui/royal/window-backdrop.svg")
 const CARD_FRAME=preload("res://assets/ui/royal/card-frame.svg")
-const FRAME=preload("res://assets/castle/wood-gold.svg")
+const FRAME=preload("res://assets/ui/royal/window-heading.svg")
+const NORMAL=preload("res://assets/ui/royal/control-normal.svg")
+const HOVER=preload("res://assets/ui/royal/control-hover.svg")
+const PRESSED=preload("res://assets/ui/royal/control-pressed.svg")
+const DISABLED=preload("res://assets/ui/royal/control-disabled.svg")
+const SELECTED=preload("res://assets/ui/royal/control-selected.svg")
+# Reuse immutable resources so repeated receipt redraws do not churn style objects.
+static var _skins:Dictionary={}
 
-static func frame(fill:Color,margin:=12,edge:=Color("#a88043"))->StyleBoxFlat:
+static func frame(fill:Color,margin:=12,edge:=BRONZE)->StyleBoxFlat:
 	var s:=StyleBoxFlat.new()
 	s.bg_color=fill
 	s.border_color=edge
-	s.set_border_width_all(2)
-	s.set_corner_radius_all(9)
-	s.content_margin_left=margin
-	s.content_margin_right=margin
-	s.content_margin_top=margin
-	s.content_margin_bottom=margin
+	s.set_border_width_all(1)
+	s.set_corner_radius_all(5)
+	for side in [SIDE_LEFT,SIDE_RIGHT,SIDE_TOP,SIDE_BOTTOM]:
+		s.set_content_margin(side,margin)
 	return s
 
+static func _texture_style(texture:Texture2D,inset:int,horizontal:int,vertical:int)->StyleBoxTexture:
+	var key:=str(texture.get_instance_id())+":"+str(inset)+":"+str(horizontal)+":"+str(vertical)
+	if _skins.has(key):return _skins[key]
+	var skin:=StyleBoxTexture.new()
+	skin.texture=texture
+	for side in [SIDE_LEFT,SIDE_RIGHT,SIDE_TOP,SIDE_BOTTOM]:
+		skin.set_texture_margin(side,inset)
+		skin.set_content_margin(side,horizontal if side in [SIDE_LEFT,SIDE_RIGHT] else vertical)
+	_skins[key]=skin
+	return skin
+
 static func background(host:Control)->void:
-	var gradient:=Gradient.new()
-	gradient.offsets=PackedFloat32Array([0.0,.43,1.0])
-	gradient.colors=PackedColorArray([Color("#302017"),Color("#121014"),Color("#111c33")])
-	var texture:=GradientTexture2D.new()
-	texture.gradient=gradient
-	texture.width=8
-	texture.height=512
-	texture.fill_from=Vector2(.5,0)
-	texture.fill_to=Vector2(.5,1)
 	var image:=TextureRect.new()
-	image.texture=texture
+	image.texture=BACKDROP
 	image.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 	image.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	host.add_child(image)
@@ -44,23 +54,18 @@ static func label(value:String,fs:int,color:=LIGHT)->Label:
 	l.add_theme_font_override("font",FONT)
 	l.add_theme_font_size_override("font_size",fs)
 	l.add_theme_color_override("font_color",color)
+	l.add_theme_constant_override("line_spacing",3)
 	return l
 
 static func button(value:String,cb:Callable,fs:=21)->Button:
 	var b:=Button.new()
 	b.text=value
-	b.custom_minimum_size=Vector2(0,54)
+	b.custom_minimum_size=Vector2(0,58)
 	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	b.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	b.add_theme_font_override("font",FONT)
 	b.add_theme_font_size_override("font_size",fs)
-	b.add_theme_color_override("font_color",LIGHT)
-	b.add_theme_color_override("font_disabled_color",MUTED)
-	b.add_theme_stylebox_override("normal",frame(Color("#50301a"),8))
-	b.add_theme_stylebox_override("hover",frame(Color("#76502a"),8,GOLD))
-	b.add_theme_stylebox_override("pressed",frame(Color("#281a12"),8,GOLD))
-	b.add_theme_stylebox_override("disabled",frame(Color("#29262a"),8,Color("#6b5b46")))
-	b.add_theme_stylebox_override("focus",frame(Color.TRANSPARENT,0,GOLD))
+	apply_button_skin(b,8)
 	b.pressed.connect(cb)
 	return b
 
@@ -74,22 +79,39 @@ static func icon(texture:Texture2D,height:float)->TextureRect:
 	return picture
 
 static func panel_style(margin:=16)->StyleBoxTexture:
-	var skin:=StyleBoxTexture.new()
-	skin.texture=CARD_FRAME
-	for side in [SIDE_LEFT,SIDE_RIGHT,SIDE_TOP,SIDE_BOTTOM]:
-		skin.set_texture_margin(side,25)
-		skin.set_content_margin(side,margin)
-	return skin
+	return _texture_style(CARD_FRAME,22,margin,margin)
+
+static func heading_style(margin:=12)->StyleBoxTexture:
+	return _texture_style(FRAME,20,margin,margin)
+
+static func button_style(texture:Texture2D,margin:=8)->StyleBoxTexture:
+	return _texture_style(texture,14,margin+2,margin)
 
 static func apply_button_skin(b:Button,margin:=7)->void:
 	b.add_theme_color_override("font_color",LIGHT)
-	b.add_theme_color_override("font_hover_color",Color.WHITE)
-	b.add_theme_color_override("font_disabled_color",MUTED)
-	b.add_theme_stylebox_override("normal",frame(Color("#50301a"),margin))
-	b.add_theme_stylebox_override("hover",frame(Color("#76502a"),margin,GOLD))
-	b.add_theme_stylebox_override("pressed",frame(Color("#281a12"),margin,GOLD))
-	b.add_theme_stylebox_override("disabled",frame(Color("#29262a"),margin,Color("#6b5b46")))
+	b.add_theme_color_override("font_hover_color",Color("#fff4e0"))
+	b.add_theme_color_override("font_pressed_color",Color("#fff4e0"))
+	b.add_theme_color_override("font_focus_color",Color("#fff4e0"))
+	b.add_theme_color_override("font_disabled_color",Color("#b3aea3"))
+	b.add_theme_stylebox_override("normal",button_style(NORMAL,margin))
+	b.add_theme_stylebox_override("hover",button_style(HOVER,margin))
+	b.add_theme_stylebox_override("pressed",button_style(PRESSED,margin))
+	b.add_theme_stylebox_override("disabled",button_style(DISABLED,margin))
+	# Transparent outline is state-only; does not replace the active skin.
 	b.add_theme_stylebox_override("focus",frame(Color.TRANSPARENT,0,GOLD))
+
+static func select_button(b:Button,selected:bool,margin:=8)->void:
+	if not selected:return
+	b.add_theme_stylebox_override("normal",button_style(SELECTED,margin))
+	b.add_theme_stylebox_override("hover",button_style(SELECTED,margin))
+	b.add_theme_color_override("font_color",Color("#fff0cc"))
+
+static func apply_scroll_skin(scroll:ScrollContainer)->void:
+	var bar:=scroll.get_v_scroll_bar()
+	bar.add_theme_stylebox_override("scroll",frame(Color("#151714"),0,Color("#45382b")))
+	bar.add_theme_stylebox_override("grabber",frame(Color("#7b6347"),0,Color("#a98d68")))
+	bar.add_theme_stylebox_override("grabber_highlight",frame(Color("#907653"),0,Color("#c7ae86")))
+	bar.add_theme_stylebox_override("grabber_pressed",frame(Color("#675640"),0,Color("#b99e79")))
 
 static func card(parent:Node)->VBoxContainer:
 	var p:=PanelContainer.new()
@@ -98,21 +120,23 @@ static func card(parent:Node)->VBoxContainer:
 	parent.add_child(p)
 	var v:=VBoxContainer.new()
 	v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	v.add_theme_constant_override("separation",8)
+	v.add_theme_constant_override("separation",10)
 	p.add_child(v)
 	return v
 
+static func caption_plate(parent:Node,value:String,fs:=19)->Label:
+	var panel:=PanelContainer.new()
+	panel.add_theme_stylebox_override("panel",frame(Color("#161713"),8,Color("#62513e")))
+	parent.add_child(panel)
+	var text:=label(value,fs,MUTED)
+	panel.add_child(text)
+	return text
+
 static func title_bar(parent:Node)->HBoxContainer:
 	var p:=PanelContainer.new()
-	var skin:=StyleBoxTexture.new()
-	skin.texture=FRAME
-	skin.content_margin_left=18
-	skin.content_margin_right=18
-	skin.content_margin_top=10
-	skin.content_margin_bottom=10
-	p.add_theme_stylebox_override("panel",skin)
+	p.add_theme_stylebox_override("panel",heading_style(14))
 	parent.add_child(p)
 	var h:=HBoxContainer.new()
-	h.add_theme_constant_override("separation",8)
+	h.add_theme_constant_override("separation",10)
 	p.add_child(h)
 	return h

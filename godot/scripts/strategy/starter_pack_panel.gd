@@ -6,8 +6,8 @@ signal refresh_requested
 signal store_requested
 const ROYAL_WINDOW=preload("res://scripts/strategy/royal_window.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
-const GOLD=Color("#efcc82")
-const LIGHT=Color("#fff0d2")
+const GOLD=ROYAL_WINDOW.GOLD
+const LIGHT=ROYAL_WINDOW.LIGHT
 const RESOURCES={
 	"gold":["ذهب","Gold"],"wood":["خشب","Wood"],"stone":["حجر","Stone"],
 	"marble":["رخام","Marble"],"wheat":["قمح","Wheat"]
@@ -63,9 +63,12 @@ func _ready()->void:
 	icon.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.custom_minimum_size=Vector2(0,70)
 	column.add_child(icon)
-	title=_label(column,GOLD)
+	var title_frame:=PanelContainer.new()
+	title_frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.heading_style(10))
+	column.add_child(title_frame)
+	title=_label(title_frame,GOLD)
 	body=_label(column,LIGHT)
-	status=_label(column,Color("#c7b58d"))
+	status=_label(column,ROYAL_WINDOW.MUTED)
 	claim=_button(column)
 	claim.pressed.connect(func():claim_requested.emit())
 	refresh=_button(column)
@@ -90,7 +93,7 @@ func _skin(fill:Color,margin:int)->StyleBoxFlat:
 	s.content_margin_right=margin
 	return s
 
-func _label(parent:VBoxContainer,color:Color)->Label:
+func _label(parent:Control,color:Color)->Label:
 	var l:=Label.new()
 	l.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	l.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART

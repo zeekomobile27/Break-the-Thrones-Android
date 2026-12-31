@@ -30,9 +30,9 @@ const RESOURCE_NAMES={
 	"gold":["ذهب","Gold"], "wheat":["قمح","Wheat"], "marble":["رخام","Marble"],
 	"wood":["خشب","Wood"], "stone":["حجر","Stone"]
 }
-const GOLD=Color("#efcc82")
-const LIGHT=Color("#fff0d2")
-const MUTED=Color("#c7b58d")
+const GOLD=ROYAL_WINDOW.GOLD
+const LIGHT=ROYAL_WINDOW.LIGHT
+const MUTED=ROYAL_WINDOW.MUTED
 const GREY=Color("#73695e")
 const RED=Color("#ffae97")
 const GREEN=Color("#b9d99a")
@@ -90,7 +90,7 @@ func layer_setup()->void:
 	_panel.add_child(main)
 	# Title bar with actual illustrated medallion, subtitle and reachable exit.
 	var frame:=PanelContainer.new()
-	frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(10))
+	frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.heading_style(10))
 	main.add_child(frame)
 	var head:=HBoxContainer.new()
 	head.add_theme_constant_override("separation",10)
@@ -119,6 +119,7 @@ func layer_setup()->void:
 	# wrapping; the close button is kept outside scrolling content.
 	var scroll:=ScrollContainer.new()
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	ROYAL_WINDOW.apply_scroll_skin(scroll)
 	scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO
 	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	main.add_child(scroll)

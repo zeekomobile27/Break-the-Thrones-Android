@@ -8,9 +8,9 @@ const DAILY=preload("res://scripts/strategy/daily_life_contract.gd")
 const RESIDENT=preload("res://scripts/strategy/resident_request_contract.gd")
 const ROYAL_WINDOW=preload("res://scripts/strategy/royal_window.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
-const GOLD=Color("#efcc82")
-const LIGHT=Color("#fff0d2")
-const MUTED=Color("#c7b58d")
+const GOLD=ROYAL_WINDOW.GOLD
+const LIGHT=ROYAL_WINDOW.LIGHT
+const MUTED=ROYAL_WINDOW.MUTED
 const TEXT={
  "grain":["مؤونة الدار","Household provisions","اجمع القمح من مزرعتك","Collect wheat from your own farm"],
  "materials":["عمارة الوادي","Build the valley","اجمع الخشب أو الحجر أو الرخام من مواقعك","Collect wood, stone or marble from your worksites"],
@@ -53,11 +53,15 @@ func _ready()->void:
 	var column:=VBoxContainer.new()
 	column.add_theme_constant_override("separation",10)
 	card.add_child(column)
-	title=_label(column,28,GOLD)
+	var title_frame:=PanelContainer.new()
+	title_frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.heading_style(10))
+	column.add_child(title_frame)
+	title=_label(title_frame,28,GOLD)
 	rep=_label(column,25,GOLD)
 	intro=_label(column,20,MUTED)
 	var scroll:=ScrollContainer.new()
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	ROYAL_WINDOW.apply_scroll_skin(scroll)
 	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	column.add_child(scroll)
 	body=VBoxContainer.new()

@@ -6,8 +6,8 @@ const SCRIPT=preload("res://scripts/strategy/story_text.gd")
 const INTRO_STAGE=preload("res://scripts/strategy/weekly_intro_stage.gd")
 const ROYAL_WINDOW=preload("res://scripts/strategy/royal_window.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
-const GOLD=Color("#efcc82")
-const LIGHT=Color("#fff0d2")
+const GOLD=ROYAL_WINDOW.GOLD
+const LIGHT=ROYAL_WINDOW.LIGHT
 const IDS=["return","first-home","market-request","council-petition"]
 const LEVELS=[0,1,1,2]
 const CHOICES=[["listen","ask"],["repair","welcome"],["hear-witnesses","inspect-ledger"],["joint-petition","peaceful-mediation"]]
@@ -64,9 +64,7 @@ func _ready()->void:
 	var column:=VBoxContainer.new()
 	column.add_theme_constant_override("separation",9)
 	panel.add_child(column)
-	var top:=HBoxContainer.new()
-	top.add_theme_constant_override("separation",10)
-	column.add_child(top)
+	var top:=ROYAL_WINDOW.title_bar(column)
 	heading=_label("",24,GOLD)
 	heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
@@ -80,6 +78,7 @@ func _ready()->void:
 	scroll=ScrollContainer.new()
 	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	ROYAL_WINDOW.apply_scroll_skin(scroll)
 	column.add_child(scroll)
 	body=VBoxContainer.new()
 	body.size_flags_horizontal=Control.SIZE_EXPAND_FILL

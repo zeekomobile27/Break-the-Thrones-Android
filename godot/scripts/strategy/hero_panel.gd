@@ -7,8 +7,8 @@ const PREVIEW=preload("res://scripts/strategy/hero_model_preview.gd")
 const STAGE_ART=preload("res://assets/ui/royal/hero-stage.svg")
 const EMBLEM=preload("res://assets/castle/icons/heroes.png")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
-const GOLD=Color("#efcc82")
-const LIGHT=Color("#fff0d2")
+const GOLD=ROYAL.GOLD
+const LIGHT=ROYAL.LIGHT
 const DURATIONS={1:1200000,2:5400000}
 const ACTIONS=["recruit","start_training","finish_training"]
 var session:Node
@@ -68,6 +68,7 @@ func _ready()->void:
 	var scroll:=ScrollContainer.new()
 	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	ROYAL.apply_scroll_skin(scroll)
 	column.add_child(scroll)
 	var content:=VBoxContainer.new()
 	content.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -256,7 +257,7 @@ func _render_roster()->void:
 		b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
 		b.custom_minimum_size=Vector2(0,108)
-		if i==slot:b.add_theme_stylebox_override("normal",ROYAL.frame(Color("#76502a"),7,GOLD))
+		ROYAL.select_button(b,i==slot)
 		roster.add_child(b)
 
 func _release_preview()->void:

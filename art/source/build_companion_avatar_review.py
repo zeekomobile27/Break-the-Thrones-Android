@@ -3,7 +3,7 @@ Base, adult morph, skeleton and skin weights from pinned MakeHuman assets.
 The exported meshes omit all concealed body geometry and do not contain nudity.
 Blender 4.3.2: blender -b -t 6 --python build_historical_avatar.py -- <assets-dir> <output-dir>
 """
-import bpy, math, json, random, sys
+import bpy, math, json, random, sys, os
 import numpy as np
 from mathutils import Vector,Quaternion,Matrix
 from pathlib import Path
@@ -588,6 +588,8 @@ cloth_objects=[o for o in models if any(n in o.name for n in ('Long_linen_tunic'
 # textured linen and existing embroidery masks. Preserve gold stitched zones.
 palette_material={}
 for idx,cloth_tint,head_tint in [(2,(.16,.23,.35),(.36,.30,.19)),(3,(.39,.43,.27),(.22,.25,.24))]:
+    if idx==2 and os.environ.get('LOTV_REVIEW_MASKED_KNIGHT')=='1':
+        cloth_tint=(.22,.052,.044);head_tint=(.069,.076,.086)
     for ma in (linen,embroidered_tunic,woven_trim,linen_light,headcloth_border):
         bs=ma.node_tree.nodes.get('Principled BSDF')
         color_node=bs.inputs['Base Color'].links[0].from_node
@@ -601,6 +603,8 @@ for idx,cloth_tint,head_tint in [(2,(.16,.23,.35),(.36,.30,.19)),(3,(.39,.43,.27
             ref=np.array([.13,.36,.34]) if ma!=woven_trim else np.array([.064,.18,.17])
             target=np.array(cloth_tint)*(1 if ma!=woven_trim else .53)
             remap=arr*(1-hue[:,:,None])+arr*(target/ref)[None,None,:]*hue[:,:,None]
+        if idx==2 and os.environ.get('LOTV_REVIEW_MASKED_KNIGHT')=='1' and ma==woven_trim:
+            remap*=np.array([.80,.74,.65])[None,None,:]
         variant=ma.copy();variant.name=f'{ma.name}_Outfit{idx:02d}'
         color_link=variant.node_tree.nodes.get('Principled BSDF').inputs['Base Color'].links[0].from_node
         color_link.image=save_pixels(f'{ma.name}_Outfit{idx:02d}',remap)
@@ -628,6 +632,9 @@ for obj in cloth_objects:
             elif 'Wide_fabric_sash' in old_name:
                 vert.co.z=1.026+(z-1.026)*(.78 if index==2 else .56)
 # The fitted headwrap tail supplies the shoulder drape: avoid intersecting shawl meshes.
+if os.environ.get('LOTV_REVIEW_MASKED_KNIGHT')=='1':
+    from masked_knight_outfit import apply as apply_masked_knight
+    apply_masked_knight(globals())
 
 # CMU captured foot and hand trajectories are retargeted through analytic two-link IK.
 # The source rig has split humerus, forearm, thigh and shin bones. Pose them in

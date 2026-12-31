@@ -92,6 +92,7 @@ FORBIDDEN = (
     "road_companion_review.glb",
     "market_story_stage_smoke.gd",
     "hero_model_preview_smoke.gd",
+    "royal_window_skin_smoke.gd",
     "private-valley.jpg",
     "workers.png",
 ) + tuple(

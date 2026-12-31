@@ -6,9 +6,9 @@ signal refresh_requested
 const CONTRACT=preload("res://scripts/strategy/resident_request_contract.gd")
 const ROYAL_WINDOW=preload("res://scripts/strategy/royal_window.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
-const GOLD=Color("#efcc82")
-const LIGHT=Color("#fff0d2")
-const MUTED=Color("#c7b58d")
+const GOLD=ROYAL_WINDOW.GOLD
+const LIGHT=ROYAL_WINDOW.LIGHT
+const MUTED=ROYAL_WINDOW.MUTED
 const GOODS={
  "wheat":["قمح","Wheat","يحتاج أحد سكان القرية إلى القمح لمؤونة أسرته.","A household in the village needs wheat for its provisions."],
  "wood":["خشب","Wood","يحتاج أحد السكان إلى الخشب لإصلاح داره.","A resident needs wood to repair the dwelling."],
@@ -45,7 +45,10 @@ func _ready()->void:
 	var body:=VBoxContainer.new()
 	body.add_theme_constant_override("separation",12)
 	card.add_child(body)
-	title=_label(body,30,GOLD)
+	var title_frame:=PanelContainer.new()
+	title_frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.heading_style(10))
+	body.add_child(title_frame)
+	title=_label(title_frame,30,GOLD)
 	detail=_label(body,23,LIGHT)
 	quote_line=_label(body,23,GOLD)
 	status=_label(body,20,MUTED)

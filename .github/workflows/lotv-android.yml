@@ -121,10 +121,11 @@ jobs:
           "$BLENDER" --background --factory-startup --python-exit-code 1 --python tools/generate_layan_review.py -- --output "$RUNNER_TEMP/lotv-story-art/layan_review.glb" --cache-dir "$RUNNER_TEMP/layan-source"
           python3 tools/verify_layan_review.py "$RUNNER_TEMP/lotv-story-art/layan_review.glb"
           cp "$RUNNER_TEMP/lotv-story-art/layan_review.glb" godot/art/character/layan_story.glb
-          "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_companion_avatar_review.py -- "$GITHUB_WORKSPACE/third_party/makehuman" "$RUNNER_TEMP/lotv-companion-art/character" "$cache" "$RUNNER_TEMP/lotv-companion-art/road_companion_review.glb"
-          LOTV_ART_NO_BLENDER_RENDER=1 "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_companion_saddle_review.py -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$RUNNER_TEMP/lotv-companion-art/saddle" "$cache"
+          LOTV_REVIEW_MASKED_KNIGHT=1 "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_companion_avatar_review.py -- "$GITHUB_WORKSPACE/third_party/makehuman" "$RUNNER_TEMP/lotv-companion-art/character" "$cache" "$RUNNER_TEMP/lotv-companion-art/road_companion_review.glb"
+          LOTV_REVIEW_MASKED_KNIGHT=1 LOTV_ART_NO_BLENDER_RENDER=1 "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_companion_saddle_review.py -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$RUNNER_TEMP/lotv-companion-art/saddle" "$cache"
           LOTV_ART_NO_BLENDER_RENDER=1 "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_mounted_companion_review.py -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$RUNNER_TEMP/lotv-companion-art/saddle/saddle_review.glb" "$RUNNER_TEMP/lotv-companion-art/road_companion_review.glb" "$RUNNER_TEMP/lotv-companion-art/mounted" "$GITHUB_WORKSPACE/third_party/makehuman"
           python3 tools/verify_mounted_companion_review.py "$RUNNER_TEMP/lotv-companion-art/mounted/mounted_companion_idle_review.glb" "$RUNNER_TEMP/lotv-companion-art/mounted/mounted-idle-review.json"
+          python3 tools/verify_masked_knight_review.py "$RUNNER_TEMP/lotv-companion-art/mounted/mounted_companion_idle_review.glb"
           cp "$RUNNER_TEMP/lotv-companion-art/mounted/mounted_companion_idle_review.glb" godot/art/character/road_companion_idle.glb
           test -s godot/art/character/layan_story.glb
           test -s godot/art/character/road_companion_idle.glb
@@ -163,6 +164,7 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/route_frontage_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/route_frontage_smoke.gd
 
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/royal_store_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/royal_store_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/royal_window_skin_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/royal_window_skin_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_live_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_live_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/occupied_village_stress.log" timeout 240s "$GODOT_BIN" --headless --path godot --script res://tests/occupied_village_stress.gd
           LOTV_TEST_TALL_ROUNDTRIP=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_production_smoke-test_tall_roundtrip.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/live_production_smoke.gd
@@ -225,6 +227,15 @@ jobs:
               rm -f "$LOTV_VISUAL_REVIEW_DIR/23-mobile-renderer-overview.png"
             fi
           fi
+          if ! compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+          fi
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
+          test -s "$VK_ICD_FILENAMES"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-masked-hero-mobile.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --language ar --resolution 720x1600 --script res://tests/hero_model_preview_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-royal-r4-mobile.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --language ar --resolution 720x1600 --script res://tests/royal_window_visual_review.gd
+          for preview in hero-mounted-ar.png hero-mounted-en.png hero-mounted-locked-ar.png store-0-ar.png store-1-ar.png store-0-en.png store-1-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"; done
           printf '%s\n' 'Actual game engine preview geometry; no production account or phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
       - name: Upload genuine portrait review images separately
         uses: actions/upload-artifact@v4

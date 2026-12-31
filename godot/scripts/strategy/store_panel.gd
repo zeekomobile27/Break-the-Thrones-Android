@@ -49,6 +49,7 @@ func _ready()->void:
 	column.add_child(note)
 	scroll=ScrollContainer.new()
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	R.apply_scroll_skin(scroll)
 	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	column.add_child(scroll)
 	cards=GridContainer.new()
@@ -97,13 +98,13 @@ func _price(values:Dictionary)->String:
 
 func _card(icon:String,title:String,desc:String,price:String,action:String,route:String,enabled:bool)->void:
 	var v:=R.card(cards)
-	v.add_child(R.icon(ICONS[icon],126))
+	v.add_child(R.icon(ICONS[icon],156))
 	v.add_child(R.label(title,24,R.GOLD))
 	v.add_child(R.label(desc,20))
 	var space:=Control.new()
 	space.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	v.add_child(space)
-	v.add_child(R.label(price,20,R.MUTED))
+	R.caption_plate(v,price,19)
 	var b:=R.button(action,_route.bind(route),19)
 	b.disabled=not enabled or busy
 	v.add_child(b)
@@ -123,7 +124,7 @@ func _render()->void:
 	var labels:=[_t("البناء","Build"),_t("الموارد","Resources"),_t("الزينات","Skins"),_t("الفرسان","Riders")]
 	for i in labels.size():
 		var b:=R.button(labels[i],_choose.bind(i),20)
-		if category==i:b.add_theme_stylebox_override("normal",R.frame(Color("#76502a"),8,R.GOLD))
+		R.select_button(b,category==i)
 		tabs.add_child(b)
 	var own:Variant=null
 	var plots:Variant=receipt.get("plots",[])
