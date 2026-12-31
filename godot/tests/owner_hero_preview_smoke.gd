@@ -69,8 +69,9 @@ func _run()->void:
 	assert(view.on_foot and view.preview_player.is_playing() and view.supports_walk())
 	assert(str(view.loop_clip).contains("HeroIdle"))
 	var bones:Array[Node]=view.preview_instance.find_children("*","Skeleton3D",true,false)
-	assert(bones.size()==1 and bones[0].get_bone_count()==163)
+	assert(bones.size()==1 and bones[0].get_bone_count()==53)
 	var sk:Skeleton3D=bones[0]
+	assert(sk.find_bone("cape.C.1")>=0 and sk.find_bone("finger4.R.tip")>=0)
 	var head:=sk.find_bone("head")
 	var q:=sk.get_bone_pose_rotation(head)
 	await create_timer(.4).timeout
@@ -117,5 +118,5 @@ func _run()->void:
 	loader.queue_free()
 	await _settle()
 	await create_timer(.25).timeout
-	print("PASS single owner 3D hero; true 163-joint idle and walk, isolated orbit, locked slots and no receipt changes")
+	print("PASS single owner 3D hero; true 53-joint idle and walk, isolated orbit, locked slots and no receipt changes")
 	quit()

@@ -69,7 +69,7 @@ func _receive_loaded_model(res:PackedScene)->void:
 		# horse bone. It retains all 195 original bones plus one mount node.
 		var sk:=skeletons[0] as Skeleton3D
 		mounted_bones=sk.get_bone_count()==196 and sk.find_bone("Head")>=0 and sk.find_bone("head")>=0 and sk.find_bone("wrist.L")>=0
-		on_foot=sk.get_bone_count()==163 and sk.find_bone("head")>=0 and sk.find_bone("wrist.L")>=0 and sk.find_bone("foot.L")>=0
+		on_foot=sk.get_bone_count()==53 and sk.find_bone("head")>=0 and sk.find_bone("wrist.L")>=0 and sk.find_bone("foot.L")>=0 and sk.find_bone("cape.C.1")>=0 and sk.find_bone("finger4.R.tip")>=0
 	elif skeletons.size()==2:
 		var counts:Array[int]=[]
 		for node in skeletons:counts.append((node as Skeleton3D).get_bone_count())
