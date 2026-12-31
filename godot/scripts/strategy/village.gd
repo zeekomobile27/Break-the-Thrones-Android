@@ -112,6 +112,9 @@ var climbing_blossom_mesh: ArrayMesh
 var selection: MeshInstance3D
 var royal_palace: Node3D
 var root_geometry: Node3D
+# Opt-in test/review only. No production caller enables this until an
+# actual 100-occupied render A/B proves the distant submission is beneficial.
+var distant_architecture_review:Node3D
 # Sparse one-time height envelope from the actual imported DEM mesh; it
 # prevents an oblique camera at close/intermediate zoom entering a hillside.
 const CAMERA_TERRAIN_CELL:=8.0
@@ -1362,7 +1365,20 @@ func _decorate_castle_frontage(parent:Node3D,index:int,tier:int)->void:
 	creepers.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(creepers)
 
+# Review-only entry point, never automatically invoked by production.
+func enable_distant_architecture_review()->Node3D:
+	if is_instance_valid(distant_architecture_review):return distant_architecture_review
+	var review_script:=load("res://scripts/strategy/distant_plot_batches.gd") as Script
+	assert(review_script!=null and is_instance_valid(root_geometry))
+	distant_architecture_review=review_script.new()
+	root_geometry.add_child(distant_architecture_review)
+	distant_architecture_review.configure(self)
+	return distant_architecture_review
+
 func _build_plot(index: int) -> void:
+	# A changed authoritative receipt must never leave an old batched castle
+	# visible while the original source is freed/replaced.
+	if is_instance_valid(distant_architecture_review):distant_architecture_review.invalidate()
 	var lot: Dictionary = lots[index]
 	if is_instance_valid(lot.visual):
 		lot.visual.free()
@@ -1405,7 +1421,8 @@ func _build_plot(index: int) -> void:
 	# Compact symmetric stepped keep and square outer enclosure, including
 	# the flanking garden beds, fit the original parcel exactly. The plot
 	# width remains under 12.4m and spacing stays 13.5m.
-	_module(CASTLE_WALLS,residence,Vector3.ZERO,Vector3(1.11,1.0,1.0))
+	var walls:=_module(CASTLE_WALLS,residence,Vector3.ZERO,Vector3(1.11,1.0,1.0))
+	walls.set_meta("distant_architecture_kind","walls")
 	if t>0:
 		# Uniform map representation keeps the real staircase, arch, towers
 		# and carved marble of the private keep. All copies share mesh/material
@@ -1414,6 +1431,7 @@ func _build_plot(index: int) -> void:
 		assert(keep_scene!=null)
 		var keep:=_module(keep_scene,residence,Vector3(-.50,.08,-.35),CASTLE_APPEARANCE.local_scale(t,false),CASTLE_APPEARANCE.local_yaw(t))
 		keep.name="ReceiptCastleAppearance"
+		keep.set_meta("distant_architecture_kind","keep")
 		keep.set_meta("appearance_stage",CASTLE_APPEARANCE.stage_for(t))
 		keep.set_meta("appearance_skin",CASTLE_APPEARANCE.FREE_SKIN)
 		for model:MeshInstance3D in keep.find_children("*","MeshInstance3D",true,false):

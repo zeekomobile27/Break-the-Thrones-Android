@@ -473,6 +473,7 @@ func _focus_own() -> void:
 	_prepare_private()
 	private_view=true
 	private_selection=""
+	if is_instance_valid(distant_architecture_review):distant_architecture_review.deactivate()
 	root_geometry.hide()
 	root_geometry.process_mode=Node.PROCESS_MODE_DISABLED
 	village_hud.hide()
@@ -496,6 +497,7 @@ func _show_village() -> void:
 	private_view=false
 	private_selection=""
 	if is_instance_valid(private_court):private_court.leave_view()
+	if is_instance_valid(distant_architecture_review):distant_architecture_review.deactivate()
 	root_geometry.process_mode=Node.PROCESS_MODE_INHERIT
 	root_geometry.show()
 	village_hud.show()

@@ -176,6 +176,9 @@ func _pose(label:String,focus:Vector3,zoom:float)->void:
 	scene.desired_focus=focus
 	scene.desired_distance=zoom
 	scene._sync_camera(1.0)
+	# The graphical test can opt into the alternate distant submission;
+	# apply its policy after this direct test pose, as the real frame does.
+	if is_instance_valid(scene.distant_architecture_review):scene.distant_architecture_review.update_mode()
 	assert(scene.camera.current and not scene.private_view)
 	assert(is_equal_approx(scene.camera_yaw,scene.VILLAGE_YAW))
 	assert(is_equal_approx(scene.camera_pitch,scene.VILLAGE_PITCH))
@@ -206,6 +209,28 @@ func _pose(label:String,focus:Vector3,zoom:float)->void:
 	if not output.is_empty():
 		var frame:=root.get_texture().get_image()
 		assert(not frame.is_empty() and frame.save_png(output.path_join(label+".png"))==OK)
+
+func _verify_overview_batches(review:Node3D,expected_active:bool)->void:
+	assert(review.active==expected_active and not review.dirty)
+	assert(not review.batches.is_empty() and review.raw_surface_submissions_saved>0 and review.sources_batched>0)
+	var seen:Dictionary={}
+	for item in review.batches:
+		var batch:MultiMeshInstance3D=item.node
+		assert(batch.visible==expected_active)
+		assert(item.sources.size()==batch.multimesh.instance_count and item.transforms.size()==item.sources.size())
+		for j in item.sources.size():
+			var source:MeshInstance3D=item.sources[j]
+			assert(is_instance_valid(source) and source.visible!=expected_active)
+			assert(not seen.has(source.get_instance_id()))
+			seen[source.get_instance_id()]=true
+			assert(source.mesh==batch.multimesh.mesh and source.cast_shadow==batch.cast_shadow and source.layers==batch.layers)
+			assert(source.gi_mode==batch.gi_mode and is_equal_approx(source.lod_bias,batch.lod_bias))
+			assert((batch.global_transform*item.transforms[j]).is_equal_approx(source.global_transform))
+			if graphical:assert(batch.multimesh.get_instance_transform(j).is_equal_approx(item.transforms[j]))
+	assert(seen.size()==review.sources_batched)
+	print("STRESS_DISTANT_BATCHES active=",expected_active," groups=",review.batches.size(),
+		" original_instances_grouped=",seen.size()," raw_surface_submissions_saved=",review.raw_surface_submissions_saved,
+		" last_rebuild_wall_ms=",float(review.last_rebuild_usec)/1000.0," exact transforms/material mesh/shadow verified")
 
 func _pan_fixture()->void:
 	scene._stop_camera_motion()
@@ -288,7 +313,24 @@ func _run()->void:
 	_audit_plot_geometry("hundred_occupied")
 	_verify_farm_cache("original_fixture")
 	await _pose("full-owner-close",owner_at,24.0)
+	# Freeze scene-level resident/horse transforms and animation for the
+	# direct same-camera overview A/B; the shader clock can still advance.
+	var original_process_mode:=scene.process_mode
+	scene.process_mode=Node.PROCESS_MODE_DISABLED
 	await _pose("full-entire-village",Vector3.ZERO,scene.ZOOM_MAX)
+	# A/B using the actual same full village at the identical fixed camera.
+	# Only the explicit test enables the alternative distant submission.
+	assert(not is_instance_valid(scene.distant_architecture_review))
+	var review:Node3D=scene.enable_distant_architecture_review()
+	assert(scene.distance>=review.ACTIVATE_DISTANCE)
+	review.update_mode()
+	_verify_overview_batches(review,true)
+	await _pose("full-entire-village-instanced",Vector3.ZERO,scene.ZOOM_MAX)
+	scene.process_mode=original_process_mode
+	await _pose("full-owner-close-native-fallback",owner_at,24.0)
+	assert(scene.distance<review.DEACTIVATE_DISTANCE)
+	_verify_overview_batches(review,false)
+	for i in scene.lots.size():assert(scene.lots[i].visual.get_instance_id()==original_ids[i])
 	await _pose("full-southwest-street",scene.lots[0].position,42.0)
 	await _pan_fixture()
 	await _pose("full-northeast-street",scene.lots[99].position,42.0)
@@ -296,16 +338,32 @@ func _run()->void:
 
 	# Exact receipt changes only: same-stage level stays same visual,
 	# changed-stage level rebuilds only that plot, other 98 unaffected.
+	# Active overview must discard the old batches before an authoritative
+	# changed-stage source is freed. Verify the synchronous original fallback.
+	await _pose("full-overview-before-receipt",Vector3.ZERO,scene.ZOOM_MAX)
+	_verify_overview_batches(review,true)
+	var previous_batches:Array[Node3D]=[]
+	for item in review.batches:previous_batches.append(item.node)
 	full.plots[1].homeTier=3
 	full.plots[5].homeTier=5
 	full.revision+=1
 	var update_us:=Time.get_ticks_usec()
 	scene._strategy_ready(full.duplicate(true))
 	print("STRESS_CPU two_level_updates_wall_ms=",float(Time.get_ticks_usec()-update_us)/1000.0)
+	assert(not review.active and review.dirty and review.batches.is_empty())
+	for old in previous_batches:assert(not is_instance_valid(old))
 	for i in scene.lots.size():
 		var id:int=scene.lots[i].visual.get_instance_id()
 		assert(id!=original_ids[i] if i==5 else id==original_ids[i])
 	assert(scene.lots[1].tier==3 and scene.lots[5].tier==5)
+	review.update_mode()
+	_verify_overview_batches(review,true)
+	scene._focus_own()
+	assert(scene.private_view and not review.active)
+	_verify_overview_batches(review,false)
+	scene._show_village()
+	assert(not scene.private_view and not review.active)
+	_verify_overview_batches(review,false)
 	# Separate fixture update exercises the other two exact farm tiers
 	# AFTER the unchanged original A/B counters. Only four plots rebuild.
 	var farm_visual_ids:Array[int]=[]
