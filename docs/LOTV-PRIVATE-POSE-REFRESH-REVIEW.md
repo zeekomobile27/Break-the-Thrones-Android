@@ -1,0 +1,9 @@
+# Private courtyard pose CPU review
+
+Isolated source-only review. No live release, server, visuals, lighting, camera, animation cadence, resources or ownership change. Near/exterior GPU draw and shadow costs remain distinct. Imported building assets already generate engine shadow meshes and LOD; avoid unverified shadow simplification.
+
+The prior procedural worker and seated resident rig paths explicitly forced full skeleton bone updates after each individual joint rotation. The normal path instead uses Godot's current global-pose getter to update dirty ancestors when IK needs the next joint, and explicitly commits the entire rig once at the end. Calls outside the procedural solve, e.g. stopping a worker, retain their immediate full reset. All original math and bone updates are preserved, no animation decimation. A test-only legacy toggle reproduces the previous full refresh path.
+
+Validation: run existing private_castle_smoke.gd in the actual imported Godot project. Its new A/B checks all global bone origins and basis directions for eight real actors (five assigned workers, two seated persons, orchard resident), each at eight identical clock values, then alternates three microbench pairs of 192 poses using the same real actor rigs. Both paths warm first. Require unchanged skeletal joint/foot/life checks, pose epsilon < 0.0001, visual guard; report sorted timings and medians, not inferred device FPS. Run production_integration_smoke and ambient_detail_smoke as regressions. No timing gate in test because shared-runner latency is noisy. Review-only until actual measured equivalence.
+
+Reference: Godot Skeleton3D global pose getter updates the requested dirty ancestry, upstream implementation https://github.com/godotengine/godot/blob/master/scene/3d/skeleton_3d.cpp ; actual test on pinned 4.8.stable required. 

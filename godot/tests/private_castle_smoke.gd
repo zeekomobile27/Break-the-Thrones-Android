@@ -135,6 +135,67 @@ func _verify_life(estate:Node3D)->void:
 	assert(moved)
 	print("PASS private estate worker planting with anchored skeletal feet, actual hand reach and collision-clear pedestrian route")
 
+# Identical clock, actor, imported rig and IK algorithm. Read all global
+# transforms only after each final flush; compare both full-pose paths.
+func _review_pose_at(estate:Node3D,row:Dictionary,at:float,legacy:bool)->void:
+	estate.legacy_full_pose_refresh_review=legacy
+	row.record.clock=at
+	if row.seated:estate._seated_pose(row.record)
+	else:estate._work_pose(row.record)
+
+func _pose_benchmark(estate:Node3D,rows:Array[Dictionary],legacy:bool)->int:
+	var start:=Time.get_ticks_usec()
+	for sample in 24:
+		for row in rows:
+			_review_pose_at(estate,row,float(sample)*.17,legacy)
+	return Time.get_ticks_usec()-start
+
+func _verify_pose_refresh_review(estate:Node3D)->void:
+	var rows:Array[Dictionary]=[]
+	for worker in estate.production_workers.values():rows.append({"record":worker,"seated":false})
+	for worker in estate.court_residents:
+		if worker.role!="walk":rows.append({"record":worker,"seated":false})
+	for seat in estate.seated_residents:rows.append({"record":seat,"seated":true})
+	assert(rows.size()==8)
+	var compared:=0
+	var max_position_delta:=0.0
+	var max_basis_delta:=0.0
+	for row in rows:
+		var sk:Skeleton3D=row.record.skeleton
+		assert(sk.get_bone_count()>100)
+		for sample in [0.0,.15,.5,1.8,2.3,3.5,4.9,5.49]:
+			_review_pose_at(estate,row,sample,true)
+			var expected:Array[Transform3D]=[]
+			for bone in sk.get_bone_count():expected.append(sk.get_bone_global_pose(bone))
+			_review_pose_at(estate,row,sample,false)
+			for bone in sk.get_bone_count():
+				var actual:=sk.get_bone_global_pose(bone)
+				max_position_delta=maxf(max_position_delta,actual.origin.distance_to(expected[bone].origin))
+				for axis in 3:
+					max_basis_delta=maxf(max_basis_delta,actual.basis[axis].distance_to(expected[bone].basis[axis]))
+				assert(actual.origin.distance_to(expected[bone].origin)<.0001,"Pose position changed")
+				for axis in 3:
+					assert(actual.basis[axis].distance_to(expected[bone].basis[axis])<.0001,"Pose basis changed")
+				compared+=1
+	# Warm both paths, then alternate ordering so the test never treats
+	# a single cold sample as evidence or requires an arbitrary speedup.
+	_pose_benchmark(estate,rows,true)
+	_pose_benchmark(estate,rows,false)
+	var legacy_times:Array[int]=[]
+	var lazy_times:Array[int]=[]
+	for pair in 3:
+		if pair%2==0:
+			legacy_times.append(_pose_benchmark(estate,rows,true))
+			lazy_times.append(_pose_benchmark(estate,rows,false))
+		else:
+			lazy_times.append(_pose_benchmark(estate,rows,false))
+			legacy_times.append(_pose_benchmark(estate,rows,true))
+	estate.legacy_full_pose_refresh_review=false
+	legacy_times.sort()
+	lazy_times.sort()
+	print("PASS same all-bone global pose A/B: compared=",compared," max_position_delta=",max_position_delta," max_basis_delta=",max_basis_delta)
+	print("CPU_MICROBENCH 192 same poses per sample: legacy_us=",legacy_times," lazy_us=",lazy_times," medians=",legacy_times[1],"/",lazy_times[1])
+
 func _path_baseline(estate:Node3D,distance:float)->Vector3:
 	# Unmodified 245 O(n) path table lookup for functional equivalence and a
 	# local CPU microbenchmark (not a handset frame time).
@@ -557,6 +618,7 @@ func _run()->void:
 	assert(fixed.estate.get_node("ImmutableTerracedEstateArchitecture")==permanent_architecture)
 	print("PASS fixed surrounding buildings/terraced castle base preserved across tier 0 to tier 5")
 	assert(fixed.estate.production_workers.size()==5)
+	_verify_pose_refresh_review(fixed.estate)
 	var shared_meshes:Array[Mesh]=[]
 	for site in fixed.estate.production_workers:
 		var worker:Dictionary=fixed.estate.production_workers[site]

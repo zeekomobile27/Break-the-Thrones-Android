@@ -45,6 +45,8 @@ var horse_path:PackedVector3Array=[]
 var horse_distances:PackedFloat32Array=[]
 var horse_progress:=7.0
 var horse_clock:=0.0
+# Test-only A/B escape hatch. Native dirty-ancestry reads are the normal path.
+var legacy_full_pose_refresh_review:=false
 
 func setup(host:Node3D) -> void:
 	village=host
@@ -264,20 +266,23 @@ func _process(delta:float)->void:
 		person.position+=d.normalized()*minf(speed*delta,d.length())
 		person.set_motion(speed)
 
-func _reset_work_pose(r:Dictionary)->void:
+func _reset_work_pose(r:Dictionary,inside_pose:bool=false)->void:
 	var sk:Skeleton3D=r.skeleton
 	for i in r.affected:
 		var t:Transform3D=r.base[i]
 		sk.set_bone_pose_position(i,t.origin)
 		sk.set_bone_pose_rotation(i,t.basis.get_rotation_quaternion())
 		sk.set_bone_pose_scale(i,t.basis.get_scale())
-	sk.force_update_all_bone_transforms()
+	if not inside_pose or legacy_full_pose_refresh_review:sk.force_update_all_bone_transforms()
 
 func _rotate_global(sk:Skeleton3D,bone:int,rotation:Quaternion)->void:
 	var parent:=sk.get_bone_parent(bone)
 	var parent_q:=Quaternion.IDENTITY if parent<0 else sk.get_bone_global_pose(parent).basis.orthonormalized().get_rotation_quaternion()
 	sk.set_bone_pose_rotation(bone,(parent_q.inverse()*rotation*parent_q*sk.get_bone_pose_rotation(bone)).normalized())
-	sk.force_update_all_bone_transforms()
+	# Godot 4.8 global pose getters refresh the requested dirty ancestry.
+	# IK uses those current joints; defer the complete rig flush until the
+	# final pose, when skin and attachments need every transformed bone.
+	if legacy_full_pose_refresh_review:sk.force_update_all_bone_transforms()
 
 func _aim_joint(sk:Skeleton3D,bone:int,next:int,want:Vector3)->void:
 	var from:=sk.get_bone_global_pose(bone).origin
@@ -304,11 +309,12 @@ func _limb_ik(sk:Skeleton3D,upper:int,lower:int,end:int,target:Vector3,pole:Vect
 
 func _work_pose(r:Dictionary)->void:
 	var sk:Skeleton3D=r.skeleton
-	_reset_work_pose(r)
+	_reset_work_pose(r,true)
 	var t:float=r.clock
 	if not r.work_enabled:
 		# Untilled farms visibly remain empty; the caretaker waits beside
 		# the bare land instead of repeating a pretend planting operation.
+		if not legacy_full_pose_refresh_review:sk.force_update_all_bone_transforms()
 		return
 	var crouch:=0.0
 	var bend:=0.0
@@ -332,7 +338,7 @@ func _work_pose(r:Dictionary)->void:
 	var root_id:=sk.find_bone("root")
 	var root_pose:Transform3D=r.base[root_id]
 	sk.set_bone_pose_position(root_id,root_pose.origin+Vector3(0,-.49*crouch,-.075*crouch))
-	sk.force_update_all_bone_transforms()
+	if legacy_full_pose_refresh_review:sk.force_update_all_bone_transforms()
 	for name in ["spine05","spine04","spine03","spine02"]:
 		_rotate_global(sk,sk.find_bone(name),Quaternion(Vector3.RIGHT,bend*.25))
 	# Feet stay anchored against the ground through the squat instead of
@@ -371,6 +377,7 @@ func _work_pose(r:Dictionary)->void:
 			hand_target=Vector3(sgn*.21,1.02+.28*reach,.37+.09*sin(t*1.3+sgn))
 		_limb_ik(sk,sk.find_bone("upperarm01."+side),sk.find_bone("lowerarm01."+side),sk.find_bone("wrist."+side),hand_target,Vector3(sgn*.65,-.7,-.2))
 	_rotate_global(sk,sk.find_bone("neck01"),Quaternion(Vector3.RIGHT,.10+.20*crouch))
+	if not legacy_full_pose_refresh_review:sk.force_update_all_bone_transforms()
 
 func _olive_branch(parent:Node3D,points:Array,radii:Array,material:Material)->void:
 	var st:=SurfaceTool.new()
@@ -491,12 +498,12 @@ func _add_seated_chatters()->void:
 
 func _seated_pose(r:Dictionary)->void:
 	var sk:Skeleton3D=r.skeleton
-	_reset_work_pose(r)
+	_reset_work_pose(r,true)
 	var root_id:=sk.find_bone("root")
 	var base:Transform3D=r.base[root_id]
 	# Hip is physically on the .58m stone bench, with feet on the court.
 	sk.set_bone_pose_position(root_id,base.origin+Vector3(0,-.40,.02))
-	sk.force_update_all_bone_transforms()
+	if legacy_full_pose_refresh_review:sk.force_update_all_bone_transforms()
 	for side in ["L","R"]:
 		var sx:=1.0 if side=="L" else -1.0
 		var foot:=sk.find_bone("foot."+side)
@@ -514,6 +521,7 @@ func _seated_pose(r:Dictionary)->void:
 		var hand:=Vector3(sx*.20,.68,.36)
 		if side=="R":hand+=Vector3(-.13*speaking,.31*speaking+.07*wave,.13*speaking)
 		_limb_ik(sk,sk.find_bone("upperarm01."+side),sk.find_bone("lowerarm01."+side),sk.find_bone("wrist."+side),hand,Vector3(sx*.55,-.45,-.2))
+	if not legacy_full_pose_refresh_review:sk.force_update_all_bone_transforms()
 
 func _peripheral_tree(at:Vector3,scale_value:float,angle:float,seed:int)->void:
 	village._lush_tree(self,at,scale_value*1.16,angle,posmod(seed,4))
