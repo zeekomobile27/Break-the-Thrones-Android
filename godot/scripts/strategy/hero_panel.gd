@@ -51,7 +51,7 @@ func _ready()->void:
 	top.layout_direction=Control.LAYOUT_DIRECTION_LTR
 	close_button=ROYAL.button("",close,20)
 	close_button.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN
-	close_button.custom_minimum_size.x=92
+	close_button.custom_minimum_size.x=108
 	top.add_child(close_button)
 	heading=ROYAL.label("",30,GOLD)
 	heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -151,7 +151,7 @@ func open_for(auth_session:Node,lang:String)->void:
 	session=auth_session
 	language="ar" if lang=="ar" else "en"
 	layout_direction=Control.LAYOUT_DIRECTION_RTL if language=="ar" else Control.LAYOUT_DIRECTION_LTR
-	heading.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT if language=="ar" else HORIZONTAL_ALIGNMENT_LEFT
+	heading.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	heading.text=_t("الأبطال","Heroes")
 	help_button.text=_t("مساعدة","Help")
 	slot=0

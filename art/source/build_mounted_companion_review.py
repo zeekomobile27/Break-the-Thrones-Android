@@ -323,9 +323,17 @@ report={'review_only':True,'visual_approved':False,'rider_test_asset_is_not_fina
 # Export the genuine combined rig and geometry only after actual motion checks.
 # No debug spheres, hidden old outfit, test ground, camera or lights enter the GLB.
 if numeric:
+ # Bone display helper meshes are not game geometry. Both imported rigs
+ # carry an Icosphere custom shape; glTF may otherwise include that mesh
+ # even though it is unselected and hidden in Blender's render.
+ for armature in (horse_rig,rig):
+  for bone in armature.pose.bones:bone.custom_shape=None
+ export_riders=[o for o in riders if o.type=='MESH' and not o.hide_render and not o.name.lower().startswith('icosphere')]
+ for obj in list(bpy.data.objects):
+  if obj.name.lower().startswith('icosphere'):bpy.data.objects.remove(obj,do_unlink=True)
  bpy.context.scene.frame_set(1);update()
  bpy.ops.object.select_all(action='DESELECT')
- for obj in [horse_rig,horse_body,rig,*[o for o in riders if o.type=="MESH" and not o.hide_render],*gear_nodes]:
+ for obj in [horse_rig,horse_body,rig,*export_riders,*gear_nodes]:
   if obj.hide_render:continue
   obj.select_set(True)
  bpy.context.view_layer.objects.active=horse_rig

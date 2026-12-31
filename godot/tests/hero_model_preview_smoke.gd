@@ -48,6 +48,17 @@ func _run()->void:
 	await create_timer(.55).timeout
 	assert(not q.is_equal_approx(horse.get_bone_pose_rotation(head)),"genuine horse idle not animated")
 	assert(instance.preview_player.is_playing())
+	var tinted:=0
+	for node in instance.preview_instance.find_children("*","MeshInstance3D",true,false):
+		var mesh:=node as MeshInstance3D
+		if not str(mesh.name).contains("Bay_Horse"):continue
+		for i in mesh.mesh.get_surface_count():
+			var original:=mesh.mesh.surface_get_material(i) as StandardMaterial3D
+			if original==null or original.resource_name not in ["Coat","Hair"]:continue
+			var local:=mesh.get_surface_override_material(i) as StandardMaterial3D
+			assert(local!=null and local!=original and local.albedo_texture==original.albedo_texture and local.albedo_color!=original.albedo_color)
+			tinted+=1
+	assert(tinted==2)
 	await _snap("hero-mounted-ar.png")
 	panel._render()
 	await _settle()

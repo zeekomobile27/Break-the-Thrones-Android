@@ -9,6 +9,7 @@ r=json.loads(report.read_text());assert r['review_only'] and not r['visual_appro
 samples=r['mounted_idle_animation_samples'];assert len(samples)==9 and r['head_motion_matrix_delta']>1e-4
 assert all(not s['rider_horse_contacts'] and max(s['foot_rest_gaps_m'])<.045 and len(s['endpoints'])==2 and all(x['hand_visual_link_gap_m']<.025 and x['head_visual_link_gap_m']<.025 for x in s['endpoints']) for s in samples)
 assert sorted(len(s['joints']) for s in doc['skins'])==[32,163]
+assert not any('icosphere' in x.get('name','').lower() for x in doc['nodes']+doc['meshes']), 'Bone display helper geometry leaked into review GLB'
 tris=sum(doc['accessors'][m['indices']]['count']//3 for mesh in doc['meshes'] for m in mesh['primitives'])
 assert 50000<tris<102000 and len(raw)<16000000
 assert len(doc['animations'])==1 and doc['animations'][0]['name']=='MountedIdle'

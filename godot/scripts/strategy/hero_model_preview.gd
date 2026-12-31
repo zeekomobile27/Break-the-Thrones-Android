@@ -102,37 +102,52 @@ func _build_preview_world()->void:
 	var stage:=Node3D.new()
 	viewport.add_child(stage)
 	stage.add_child(preview_instance)
+	_tint_display_horse()
 	var env:=WorldEnvironment.new()
 	env.environment=Environment.new()
 	env.environment.background_mode=Environment.BG_COLOR
 	env.environment.background_color=Color.TRANSPARENT
 	env.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
 	env.environment.ambient_light_color=Color("#d7c8b0")
-	env.environment.ambient_light_energy=.75
+	env.environment.ambient_light_energy=.54
 	stage.add_child(env)
 	# Actual display dais, not a pasted picture of the rider. The original
 	# world remains in its own Viewport and does not share these display lights.
 	var plinth:=MeshInstance3D.new()
 	var stone:=CylinderMesh.new()
-	stone.top_radius=1.55
-	stone.bottom_radius=1.65
-	stone.height=.14
+	stone.top_radius=1.0
+	stone.bottom_radius=1.05
+	stone.height=.066
 	stone.radial_segments=64
 	plinth.mesh=stone
-	plinth.position=Vector3(0,-.075,0)
+	plinth.position=Vector3(0,-.036,0)
+	plinth.scale=Vector3(.80,1,1.45)
 	var mat:=StandardMaterial3D.new()
-	mat.albedo_color=Color("#58452f")
-	mat.roughness=.92
+	mat.albedo_color=Color("#62544a")
+	mat.roughness=.68
+	var grain:=FastNoiseLite.new()
+	grain.frequency=.075
+	grain.seed=37
+	var surface:=NoiseTexture2D.new()
+	surface.width=256
+	surface.height=256
+	surface.noise=grain
+	surface.seamless=true
+	var stone_colors:=Gradient.new()
+	stone_colors.colors=PackedColorArray([Color("#322a25"),Color("#a69784")])
+	surface.color_ramp=stone_colors
+	mat.albedo_texture=surface
 	plinth.material_override=mat
 	stage.add_child(plinth)
 	var rim:=MeshInstance3D.new()
 	var ring:=CylinderMesh.new()
-	ring.top_radius=1.58
-	ring.bottom_radius=1.58
-	ring.height=.025
+	ring.top_radius=1.055
+	ring.bottom_radius=1.055
+	ring.height=.018
 	ring.radial_segments=64
 	rim.mesh=ring
-	rim.position=Vector3(0,-.15,0)
+	rim.position=Vector3(0,-.075,0)
+	rim.scale=Vector3(.80,1,1.45)
 	var gold:=StandardMaterial3D.new()
 	gold.albedo_color=Color("#b38a49")
 	gold.metallic=.45
@@ -141,19 +156,19 @@ func _build_preview_world()->void:
 	stage.add_child(rim)
 	var key:=DirectionalLight3D.new()
 	key.light_color=Color("#ffdfb8")
-	key.light_energy=1.15
+	key.light_energy=.92
 	key.shadow_enabled=true
 	key.rotation_degrees=Vector3(-42,-32,0)
 	stage.add_child(key)
 	var fill:=DirectionalLight3D.new()
 	fill.light_color=Color("#a7bddc")
-	fill.light_energy=.72
+	fill.light_energy=.46
 	fill.rotation_degrees=Vector3(-27,147,0)
 	stage.add_child(fill)
 	var camera:=Camera3D.new()
 	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	camera.keep_aspect=Camera3D.KEEP_HEIGHT
-	camera.size=3.7
+	camera.size=3.95
 	stage.add_child(camera)
 	camera.position=Vector3(4.4,2.8,5.1)
 	camera.look_at(Vector3(0,1.35,0),Vector3.UP)
@@ -166,6 +181,19 @@ func _build_preview_world()->void:
 	preview_player.animation_finished.connect(func(finished:StringName):
 		if ready_for_display and is_instance_valid(preview_player) and finished==animation_name:preview_player.play(animation_name))
 
+func _tint_display_horse()->void:
+	# Original licensed horse textures are near-white and use a multiplier.
+	# Preserve the real texture/normal maps; only this isolated display's
+	# duplicated materials receive the bay coat and dark mane multiplier.
+	for node in preview_instance.find_children("*","MeshInstance3D",true,false):
+		var mesh:=node as MeshInstance3D
+		if not str(mesh.name).contains("Bay_Horse") or mesh.mesh==null:continue
+		for i in mesh.mesh.get_surface_count():
+			var original:=mesh.mesh.surface_get_material(i) as StandardMaterial3D
+			if original==null or original.resource_name not in ["Coat","Hair"]:continue
+			var local:=original.duplicate() as StandardMaterial3D
+			local.albedo_color=Color("#79472f") if original.resource_name=="Coat" else Color("#292524")
+			mesh.set_surface_override_material(i,local)
 func release()->void:
 	requested=false
 	if is_instance_valid(loader):loader.unwatch(self)
