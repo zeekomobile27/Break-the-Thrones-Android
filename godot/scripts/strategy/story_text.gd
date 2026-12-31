@@ -16,7 +16,7 @@ const BEATS={
 	"first-home":{
 		"title":["الأرض التي تستحق العناء","Land Worth the Toil"],
 		"dialogue":[
-			["الراوي","Narrator","عندما تُقام أول لبنة، تتبدّل الأرض التي ورثتها. تستقر فيها الأسرة، ويصبح لك موضع تحمي فيه المؤونة وتدير أعمالك.","When the first stones are laid, the land you inherited changes. Your household can settle here, and you have somewhere to store provisions and oversee your work."],
+			["الراوي","Narrator","بين جدران الدار الموروثة تتأمل ما تركه أبوك: سقفًا يحتاج إلى عناية، وجرارًا للماء، ومفتاح المخزن. هنا تستقر الأسرة، ومن هنا تبدأ أعمالك.","Inside the inherited dwelling you take stock of what your father left: a roof in need of care, water jars, and the storehouse key. Here your household can settle, and here your work begins."],
 			["عمّ سالم","Salem","لا نحتاج قصرًا اليوم. يكفينا سقفٌ ثابت وماءٌ عذب. إن خرجت إلى السوق، فاحرص على أن يعرفك أهل الوادي بما تفي به من وعد.","We need no palace today. A roof that holds and fresh water are enough. When you go to market, let the people know you by the promises you keep."],
 			["أنت","You","سأبني الدار خطوةً خطوة، ولن أبيع ما ورثت لمجرد أن أبدو غنيًا أمام الناس.","I will build this house step by step. I will not sell my inheritance simply to look wealthy before others."]
 		],
@@ -46,6 +46,37 @@ const BEATS={
 		"reactions":{"joint-petition":["اتفقت ليان معك على إعداد طلبٍ بأسماء أصحابه. بقي سماع القضية؛ لم تُردّ المؤونة بعد.","Layan agrees to prepare a petition in the claimants' names. The case remains to be heard; the grain has not yet been returned."],"peaceful-mediation":["وافقت ليان على البحث عن وسيطٍ يلتزم بأدلة القضية. بقي قبول الطرف الآخر؛ لم تُحسم الخصومة بعد.","Layan agrees to seek a mediator bound by evidence. The other party must still agree; the dispute is not yet resolved."]}
 	}
 }
+## Confirmed earlier choices shape the next scene's dialogue, never its
+## eligibility, receipts or rewards. Keep the first staged scene unchanged.
+const FOLLOWUPS={
+	"first-home":{"previous":"return","lines":{
+		"listen":["عمّ سالم","Salem","بما أنك اخترت سماع وصية أبيك، فتذكّر أولها: لا يُغلق مخزن الدار في وجه جارٍ جاء يطلب الماء. وكان يقول إن العهد يبدأ بما نفعله في هذا الفناء.","Since you chose to hear your father's counsel, remember its first lesson: never close the storehouse to a neighbor who asks for water. He said a covenant begins with what we do in this courtyard."],
+		"ask":["عمّ سالم","Salem","سألتني عند الباب عن أهل الوادي. في السوق أسرٌ تعتمد على موسم الحبوب، وفي أطراف القرية من لا يملك أجرة عامل. حين تستوي دارك، استمع إليهم قبل أن تعرض عليهم ما عندك.","At the gate you asked about the valley's people. Some families live by the grain harvest; at the village edges, others cannot afford a worker. Once your dwelling is in order, hear them before you offer what you have."]
+	}},
+	"market-request":{"previous":"first-home","lines":{
+		"repair":["عمّ سالم","Salem","كنت قد اخترت إصلاح الدار أولًا. ولم يكن ذلك هربًا من الناس؛ فالبيت الذي يأمن أهله يستطيع استقبال صاحب الحاجة دون أن يعد بما لا يقدر عليه.","You chose to put the dwelling first. That need not mean turning away from others: a household with a firm footing can receive a neighbor without promising more than it can give."],
+		"welcome":["عمّ سالم","Salem","تذكّر عهد حسن الجوار الذي أخذته على نفسك. ليان جاءت تحمل كلام أهلها، لا تنتظر مِنّةً من صاحب القلعة. دعها تروي الأمر كما عاشته.","Remember the promise of good neighborliness you made. Layan brings her family's account, not a request for favors from the castle's owner. Let her tell it as she lived it."]
+	}},
+	"council-petition":{"previous":"market-request","lines":{
+		"hear-witnesses":["ليان","Layan","اخترت أن نبدأ بالشهود. وافق صاحب الميزان على أن يروي ما رآه، وطلب ألا يُذكر اسمه في السوق قبل أن يسمعه المجلس. سأحترم طلبه؛ لا أريد أن يدفع أحد ثمن مساعدتنا.","You chose to begin with witnesses. The keeper of the scales agreed to describe what he saw, and asked that his name stay out of the market until the council hears him. I will respect his request; no one should pay a price for helping us."],
+		"inspect-ledger":["ليان","Layan","اخترت أن نبدأ بالصك والسجل. وجدت الأسرة الصك المختوم؛ بقي أن نطلب سجل المخزن ونقارن التاريخ والكمية أمام طرفٍ محايد. لا يكفيني ختمٌ وحده كي أتهم رجلًا.","You chose to begin with the receipt and ledger. My family found the sealed receipt; we still need the store ledger and a neutral person to compare dates and quantities. A seal alone is not enough for me to accuse someone."]
+	}}
+}
+
+static func dialogue_for(beat:String,confirmed_choices:Array)->Array:
+	if not BEATS.has(beat):return []
+	var lines:Array=BEATS[beat].dialogue.duplicate(true)
+	if not FOLLOWUPS.has(beat) or confirmed_choices.is_empty():return lines
+	var last:Variant=confirmed_choices.back()
+	var follow:Dictionary=FOLLOWUPS[beat]
+	if last is Dictionary and last.get("beat")==follow.previous and follow.lines.has(last.get("choice")):
+		lines.insert(1,follow.lines[last.choice].duplicate(true))
+	return lines
+
+static func choice_caption(beat:String,choice:String,lang:String)->String:
+	if not BEATS.has(beat) or not BEATS[beat].choices.has(choice):return ""
+	return local(BEATS[beat].choices[choice],lang)
+
 static func local(pair:Array,lang:String)->String:
 	return str(pair[0] if lang=="ar" else pair[1])
 static func reaction(beat:String,choice:String,lang:String)->String:
