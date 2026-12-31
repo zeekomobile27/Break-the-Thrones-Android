@@ -1,62 +1,102 @@
 {
   "format": "lotv-owner-hero-glb-v1",
-  "sha256": "4462ead2cf21cd279faef610b78e3c745e8a51ebab65194582ed123cf496f1f5",
-  "bytes": 5542492,
+  "sha256": "0edf5b51bc2a953c8819e13e5e8570fe9cdc6ffc1f87364842278aed8b928a9f",
+  "bytes": 9637228,
   "parts": [
     {
       "name": "part-000.bin",
       "size": 524288,
-      "sha256": "d2bd5506ff705e3e9288edd1e8bf58bb3a7cc9dae2423145226fb2efe96a7b76"
+      "sha256": "60b62b9a7f6db43afcb7ce26a0019cc5e9c3c1b5914e0fbc36e97a68472db675"
     },
     {
       "name": "part-001.bin",
       "size": 524288,
-      "sha256": "b4a5818d62fdfeb48f290d833bae4deb8721a2de14e938a356204a9185d9705c"
+      "sha256": "588033525630747bedad648dd4758c6281ec2f232b2528bb1f5ebf6d1f713484"
     },
     {
       "name": "part-002.bin",
       "size": 524288,
-      "sha256": "288626c8df1057ebd51835aaf28c0b21dc24d7dc4cff7ad6bdbd5da39830c7fb"
+      "sha256": "6e46fdb0578f2b83a7caded563f2d0e16ce4b38de91398fac9ae817870f0e728"
     },
     {
       "name": "part-003.bin",
       "size": 524288,
-      "sha256": "f0656dbab010045fd687bdba59e2e7292e9319f3867bdaf02ed864ad6215d594"
+      "sha256": "fd7c988fb79e83c90b68da811996cf2762e5a1c09f7037c4342b1e91a1d1cb04"
     },
     {
       "name": "part-004.bin",
       "size": 524288,
-      "sha256": "2c407fa243e55924e59e2f70d19c5d4fc02f5f11e8fc34ca74aba844e8393180"
+      "sha256": "94de050fc256dad247d5e928c19967f9baa657676b8c00afc2aebddc0ccdc4cc"
     },
     {
       "name": "part-005.bin",
       "size": 524288,
-      "sha256": "171d6e1bd494e6439c7bbe42f9acd01d26be71c2dfae08c8848b245125c5118b"
+      "sha256": "7cf2568da68b024c13c171239928c62a0d391f5176e7bca9df67cbb8a7d8d91e"
     },
     {
       "name": "part-006.bin",
       "size": 524288,
-      "sha256": "de74bcea10b2e1afbaa18cbd1e9f267a24b3b9fcc57ff8218f49453ad52efd5b"
+      "sha256": "b2da0558b9eb51c3ae8794b2deef7503bab30250548414ec81f188a4a82ec8cd"
     },
     {
       "name": "part-007.bin",
       "size": 524288,
-      "sha256": "a2de44467bd13391d7af1964183e2ec5403d5eef28e490fe96676a2500caee2d"
+      "sha256": "c4f806375e6ca69377f3b6278e4c9a3384003eab2c7733e659117bce112b9a42"
     },
     {
       "name": "part-008.bin",
       "size": 524288,
-      "sha256": "c4a60c5f378b1df02b4273e28e5ed2963ab97ae293702d114cd4b9d4aad53f85"
+      "sha256": "0f423af9fbf758ef17ea400d9c55ce57df34a9b0818b204786394714d41c9b17"
     },
     {
       "name": "part-009.bin",
       "size": 524288,
-      "sha256": "4e54a01ca946b7f7edaf9e84ff937b0c8ded0df344e6dc4d93db699ad7c04728"
+      "sha256": "de2e9b7c696c5b727cbc5fd207e3f653d2baefd55ee90bb0e13ce15e86e101ce"
     },
     {
       "name": "part-010.bin",
-      "size": 299612,
-      "sha256": "8d2dd2ca6b8119dfff638ef97b5d413a52fb95aeab71720cced43ccb2640c21b"
+      "size": 524288,
+      "sha256": "b6ded9708ea15068d31483c78e83390ba3b00856b14cd4cf4b9ea02449969ae7"
+    },
+    {
+      "name": "part-011.bin",
+      "size": 524288,
+      "sha256": "01ebe49ed7b531816d15cad4530d2c6c18694eafee9e386c7c96c140b32d4121"
+    },
+    {
+      "name": "part-012.bin",
+      "size": 524288,
+      "sha256": "6505c5bb530191f895938941c9bdfca485b8dd0d47fdc555ec2c1b12f7949de8"
+    },
+    {
+      "name": "part-013.bin",
+      "size": 524288,
+      "sha256": "fd8d0dcb6328420df1f3d3aa1086c4152e7d67710d21d21f9fc9058d95c60132"
+    },
+    {
+      "name": "part-014.bin",
+      "size": 524288,
+      "sha256": "2063ffaa9969ff00613ac0515cf1f2ff71e957072de6305c6b3426b82881eea7"
+    },
+    {
+      "name": "part-015.bin",
+      "size": 524288,
+      "sha256": "066b1ec0ddd7594dde191296bf49289c7ee346596e102f65466d2c58a00c4b5b"
+    },
+    {
+      "name": "part-016.bin",
+      "size": 524288,
+      "sha256": "69c66ecf8f03c9bc00162945717326afd666c64717d0c9c9154c2a90a31e8beb"
+    },
+    {
+      "name": "part-017.bin",
+      "size": 524288,
+      "sha256": "6d9b7cf881b9e0d6a9b60eb9e7cc9cbc37e88a603a66bc86ac0b430699fdfee5"
+    },
+    {
+      "name": "part-018.bin",
+      "size": 200044,
+      "sha256": "5d70fb467838ed60ac27dfc4fb60ca50f6cb8d841852f690ec567eae94a89c2b"
     }
   ]
 }

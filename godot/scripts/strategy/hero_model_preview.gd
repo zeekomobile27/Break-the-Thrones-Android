@@ -69,7 +69,7 @@ func _receive_loaded_model(res:PackedScene)->void:
 		# horse bone. It retains all 195 original bones plus one mount node.
 		var sk:=skeletons[0] as Skeleton3D
 		mounted_bones=sk.get_bone_count()==196 and sk.find_bone("Head")>=0 and sk.find_bone("head")>=0 and sk.find_bone("wrist.L")>=0
-		on_foot=sk.get_bone_count()==53 and sk.find_bone("head")>=0 and sk.find_bone("wrist.L")>=0 and sk.find_bone("foot.L")>=0 and sk.find_bone("cape.C.1")>=0 and sk.find_bone("finger4.R.tip")>=0
+		on_foot=sk.get_bone_count()==163 and sk.find_bone("head")>=0 and sk.find_bone("wrist.L")>=0 and sk.find_bone("foot.L")>=0
 	elif skeletons.size()==2:
 		var counts:Array[int]=[]
 		for node in skeletons:counts.append((node as Skeleton3D).get_bone_count())
@@ -148,12 +148,6 @@ func _build_preview_world()->void:
 	display_camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	display_camera.keep_aspect=Camera3D.KEEP_HEIGHT
 	var aspect:=float(size.x)/maxf(size.y,1.0)
-	# Keep the approved hall, framing, and controls fixed. Only the wider new
-	# hero receives a responsive fit so both hands clear the side buttons.
-	if on_foot and aspect<.65:
-		var narrow_weight:=1.0-clampf((aspect-.56)/.09,0.0,1.0)
-		preview_instance.scale*=lerpf(1.0,.92,narrow_weight)
-		preview_instance.position.x-=.038*narrow_weight
 	# Use the exact reference framing on 9:16; preserve cape/feet on taller phones.
 	display_camera.size=maxf(2.13,1.30/maxf(aspect,.45)) if on_foot else 3.95
 	display_camera.h_offset=-.032 if on_foot else 0.0
