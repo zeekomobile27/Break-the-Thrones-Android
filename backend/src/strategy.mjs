@@ -5,6 +5,7 @@ import {DomainError} from './allocation.mjs';
 import {PRODUCTION_ACTIONS,PRODUCTION_CATALOG,productionHasSite,validProductionSite,productionClock,settleProduction,projectProduction,mutateProduction} from './production.mjs';
 import {STARTER_PACK_ACTION,projectStarterPack,claimStarterPack} from './starter-pack.mjs';
 import {MARKET_ACTIONS,isMarketAction,validateMarketRequest,projectMarket,mutateMarket,marketReceipt} from './market.mjs';
+import {DAILY_ACTION,validateDailyRequest,projectDaily,recordDaily,mutateDaily,dailyReceipt} from './daily-life.mjs';
 export const STRATEGY_CAPACITY=100;
 export const NPC_HOME_COUNT=20;
 export const MAX_HOME_LEVEL=10;
@@ -28,7 +29,7 @@ export const STRATEGY_PRICES=Object.freeze({
 });
 const ownKeys=Object.keys(START);
 const readActions=['enter','snapshot'];
-const privateActions=[...PRODUCTION_ACTIONS,STARTER_PACK_ACTION,...MARKET_ACTIONS];
+const privateActions=[...PRODUCTION_ACTIONS,STARTER_PACK_ACTION,...MARKET_ACTIONS,DAILY_ACTION];
 const constructionActions=['build','upgrade','farm','expand'];
 const requestIdValid=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{12,80}$/.test(id);
 // Revision remains the primary permanent stale-replay guard. Keep a compact
@@ -70,12 +71,13 @@ function validateRequest(raw){
  if(!raw||typeof raw!=='object'||Array.isArray(raw)||typeof raw.action!=='string')err('invalid-argument','ACTION_INVALID');
  const action=raw.action;
  if(![...readActions,...constructionActions,...privateActions].includes(action))err('invalid-argument','ACTION_INVALID');
- const keys=action==='enter'?['action','name']:action==='snapshot'?['action']:['action','requestId','expectedRevision',...(productionHasSite(action)?['site']:[]),...(isMarketAction(action)?['good','marketVersion']:[])];
+ const keys=action==='enter'?['action','name']:action==='snapshot'?['action']:['action','requestId','expectedRevision',...(productionHasSite(action)?['site']:[]),...(isMarketAction(action)?['good','marketVersion']:[]),...(action===DAILY_ACTION?['task','dailyVersion','dailyDay']:[])];
  if(Object.keys(raw).some(k=>!keys.includes(k)))err('invalid-argument','ACTION_FIELDS_INVALID');
  if(!readActions.includes(action)){
   if(!requestIdValid(raw.requestId)||!Number.isSafeInteger(raw.expectedRevision)||raw.expectedRevision<0)err('invalid-argument','ACTION_INVALID');
   if(productionHasSite(action)&&!validProductionSite(raw.site))err('invalid-argument','PRODUCTION_SITE_INVALID');
   if(isMarketAction(action))validateMarketRequest(raw);
+  if(action===DAILY_ACTION)validateDailyRequest(raw);
  }
  return raw;
 }
@@ -94,7 +96,7 @@ function assertMember(p,v,uid){
 }
 function response(p,v,nowMs,receipt=null){
  return {schemaVersion:STRATEGY_SCHEMA,villageId:v.id,villageName:{ar:v.nameAr,en:v.nameEn},capacity:STRATEGY_CAPACITY,npcHomes:NPC_HOME_COUNT,revision:v.revision,memberCount:v.memberCount,ownSeat:p.seat,ownRevision:p.revision,resources:{...p.resources,wheat:p.resources.wheat??0},catalog:STRATEGY_PRICES,
-  serverTimeMs:nowMs,production:projectProduction(p,nowMs),starterPack:projectStarterPack(p),market:projectMarket(p,nowMs),
+  serverTimeMs:nowMs,production:projectProduction(p,nowMs),starterPack:projectStarterPack(p),market:projectMarket(p,nowMs),dailyLife:projectDaily(p,nowMs),
   plots:v.slots.map((s,i)=>s?{seat:i,name:s.name,homeTier:s.homeTier,farmTier:s.farmTier,expanded:s.expanded}:null),receipt};
 }
 function requestHistory(p){
@@ -106,11 +108,13 @@ function exactReplay(p,raw){
  // Old strategy-v2 writes have no lastExpectedRevision/lastSite fields.
  return p.lastAction===raw.action&&(p.lastSite??null)===(raw.site??null)&&
   (p.lastGood??null)===(raw.good??null)&&(p.lastMarketVersion??null)===(raw.marketVersion??null)&&
+  (p.lastDailyTask??null)===(raw.task??null)&&(p.lastDailyVersion??null)===(raw.dailyVersion??null)&&(p.lastDailyDay??null)===(raw.dailyDay??null)&&
   (p.lastExpectedRevision??p.revision-1)===raw.expectedRevision;
 }
 function mutationReceipt(raw,replayed,details=null){
  const receipt={requestId:raw.requestId,action:raw.action,replayed,...(raw.site?{site:raw.site}:{})};
  if(isMarketAction(raw.action))return {...receipt,marketTrade:marketReceipt(raw,details)};
+ if(raw.action===DAILY_ACTION)return {...receipt,dailyClaim:dailyReceipt(raw,details)};
  if(raw.action==='collect_production'){
   const def=PRODUCTION_CATALOG.sites[raw.site];
   if(!details||details.resource!==def.resource||!Number.isSafeInteger(details.amount)||details.amount<=0||details.amount>def.capacity)err('failed-precondition','PRODUCTION_RECEIPT_INVALID');
@@ -120,7 +124,9 @@ function mutationReceipt(raw,replayed,details=null){
 }
 function mutate(p,raw,nowMs){
  let next,details=null;
- if(raw.action===STARTER_PACK_ACTION){
+ if(raw.action===DAILY_ACTION){
+  const result=mutateDaily(p,raw,nowMs);next=result.next;details=result.details;
+ }else if(raw.action===STARTER_PACK_ACTION){
   next=claimStarterPack({...p,production:settleProduction(p,nowMs)},nowMs);
  }else if(isMarketAction(raw.action)){
   const result=mutateMarket({...p,production:settleProduction(p,nowMs)},raw,nowMs);next=result.next;details=result.details;
@@ -151,8 +157,9 @@ function mutate(p,raw,nowMs){
   if(ownKeys.some(k=>p.resources[k]<price[k]))err('resource-exhausted','RESOURCES_INSUFFICIENT');
   for(const k of ownKeys)next.resources[k]-=price[k];
  }
+ next=recordDaily(next,raw.action,details,nowMs);
  if(p.revision===Number.MAX_SAFE_INTEGER)err('failed-precondition','REVISION_LIMIT');
- return {next:{...next,revision:p.revision+1,lastRequestId:raw.requestId,lastAction:raw.action,lastSite:raw.site??null,lastGood:raw.good??null,lastMarketVersion:raw.marketVersion??null,lastExpectedRevision:raw.expectedRevision,lastReceiptDetails:details,
+ return {next:{...next,revision:p.revision+1,lastRequestId:raw.requestId,lastAction:raw.action,lastSite:raw.site??null,lastGood:raw.good??null,lastMarketVersion:raw.marketVersion??null,lastDailyTask:raw.task??null,lastDailyVersion:raw.dailyVersion??null,lastDailyDay:raw.dailyDay??null,lastExpectedRevision:raw.expectedRevision,lastReceiptDetails:details,
   recentRequestIds:[...requestHistory(p),raw.requestId].slice(-REQUEST_HISTORY_LIMIT)},details};
 }
 // Config is a non-request server-only argument to permit deterministic domain

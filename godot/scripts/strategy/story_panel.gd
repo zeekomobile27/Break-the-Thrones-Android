@@ -1,6 +1,7 @@
 extends Control
 ## On-demand, authenticated weekly chapter overlay around the existing 3D scene.
 ## Nothing is stored locally or advanced until the server confirms the choice.
+signal daily_requested
 const SCRIPT=preload("res://scripts/strategy/story_text.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
@@ -22,6 +23,8 @@ var heading:Label
 var body:VBoxContainer
 var scroll:ScrollContainer
 var close_button:Button
+var daily_button:Button
+var daily_available:=false
 var panel:PanelContainer
 var _voice_id:=""
 
@@ -56,6 +59,9 @@ func _ready()->void:
 	close_button.custom_minimum_size.x=100
 	close_button.size_flags_horizontal=Control.SIZE_SHRINK_END
 	top.add_child(close_button)
+	daily_button=_button("",_open_daily)
+	column.add_child(daily_button)
+	daily_button.hide()
 	scroll=ScrollContainer.new()
 	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
@@ -116,6 +122,13 @@ func _add_btn(value:String,cb:Callable,disabled:=false)->Button:
 	body.add_child(b)
 	return b
 
+func set_daily_available(available:bool)->void:
+	daily_available=available
+	if is_instance_valid(daily_button):daily_button.visible=available
+
+func _open_daily()->void:
+	if daily_available and not requesting:daily_requested.emit()
+
 func open_for(auth_session:Node,language:String)->void:
 	if session!=auth_session:
 		clear_session()
@@ -125,6 +138,8 @@ func open_for(auth_session:Node,language:String)->void:
 	heading.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT if lang=="ar" else HORIZONTAL_ALIGNMENT_LEFT
 	heading.text=SCRIPT.local(SCRIPT.CHAPTER,lang)
 	close_button.text=_t("إغلاق","Close")
+	daily_button.text=_t("أعمال اليوم • الحياة في الوادي","Today’s work • Valley life")
+	daily_button.visible=daily_available
 	show()
 	if requesting:
 		_render()
@@ -238,6 +253,7 @@ func _render()->void:
 		body.remove_child(c)
 		c.queue_free()
 	close_button.disabled=requesting
+	daily_button.disabled=requesting
 	scroll.set_deferred("scroll_vertical",0)
 	# Keep the top story title and close button accessible even while loading.
 	if requesting:

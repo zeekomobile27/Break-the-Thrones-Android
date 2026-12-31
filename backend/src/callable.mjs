@@ -18,7 +18,7 @@ const store=firestoreStore(db,()=>FieldValue.serverTimestamp());
 const rawRate=Number(process.env.LOTV_PERF_SAMPLE_RATE??0);
 const sampleRate=Number.isFinite(rawRate)?Math.max(0,Math.min(.05,rawRate)):0;
 const perfActions=new Set(['enter','snapshot','build','upgrade','farm','expand',
- 'claim_starter_pack','market_buy','market_sell','hire_worker','assign_worker','unassign_worker','start_production','stop_production','collect_production']);
+ 'claim_starter_pack','claim_daily_task','market_buy','market_sell','hire_worker','assign_worker','unassign_worker','start_production','stop_production','collect_production']);
 let firstRequestInInstance=true;
 const known=new Set(['unauthenticated','permission-denied','invalid-argument','failed-precondition','resource-exhausted','already-exists','internal']);
 

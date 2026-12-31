@@ -727,7 +727,9 @@ func _hud_pressed(key:String)->void:
 				if not is_instance_valid(story_panel):
 					story_panel=STORY_PANEL.new()
 					add_child(story_panel)
+					if village.has_method("_open_daily_panel"):story_panel.daily_requested.connect(village._open_daily_panel)
 					if not visibility_changed.is_connected(_clear_story_when_hidden):visibility_changed.connect(_clear_story_when_hidden)
+				story_panel.set_daily_available(village.has_method("_daily_available") and village._daily_available())
 				story_panel.open_for(village.session,language)
 		"village":village._show_village()
 		"market":market_requested.emit()
