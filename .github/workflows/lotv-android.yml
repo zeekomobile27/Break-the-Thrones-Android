@@ -115,34 +115,38 @@ jobs:
       - name: Verify real Godot production scene and bilingual UI
         run: |
           set -euo pipefail
-          "$GODOT_BIN" --headless --path godot --editor --import
+          bash tools/test-run-validated-godot.sh
+          mkdir -p "$RUNNER_TEMP/lotv-headless-tests"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/asset-import-1.log" "$GODOT_BIN" --headless --path godot --editor --import
           python3 tools/prepare_strategy_texture_mips.py
-          "$GODOT_BIN" --headless --path godot --editor --import
-          timeout 45s "$GODOT_BIN" --headless --path godot --script res://tests/boot_smoke.gd
-          timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_preview.gd
-          timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/camera_navigation.gd
-          timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/village_bird_smoke.gd
-          timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/terrain_realism_smoke.gd
-          timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/live_strategy_smoke.gd
-          timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_castle_smoke.gd
-          timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/estate_horse_smoke.gd
-          timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/ambient_detail_smoke.gd
-          timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/context_arc_smoke.gd
-          timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/outdoor_hud_smoke.gd
-          timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_panel_smoke.gd
-          timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_integration_smoke.gd
-          timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/live_production_smoke.gd
-          timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/market_live_smoke.gd
-          timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/daily_life_smoke.gd
-          timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/resident_request_smoke.gd
-          timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/starter_pack_smoke.gd
-          timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/story_live_smoke.gd
-          timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/weekly_intro_scene_review.gd
-          timeout 60s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_panel_smoke.gd
-          timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_live_smoke.gd
-          timeout 240s "$GODOT_BIN" --headless --path godot --script res://tests/occupied_village_stress.gd
-          LOTV_TEST_TALL_ROUNDTRIP=1 timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/live_production_smoke.gd
-          LOTV_PHONE_UI_GEOMETRY_ONLY=1 timeout 150s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/phone_ui_visual_review.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/asset-import-2.log" "$GODOT_BIN" --headless --path godot --editor --import
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/boot_smoke.log" timeout 45s "$GODOT_BIN" --headless --path godot --script res://tests/boot_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/strategy_preview.log" timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_preview.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/camera_navigation.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/camera_navigation.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/village_bird_smoke.log" timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/village_bird_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/terrain_realism_smoke.log" timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/terrain_realism_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_strategy_smoke.log" timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/live_strategy_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_castle_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_castle_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/estate_horse_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/estate_horse_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/ambient_detail_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/ambient_detail_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/context_arc_smoke.log" timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/context_arc_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/outdoor_hud_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/outdoor_hud_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/production_panel_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_panel_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/production_integration_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_integration_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_production_smoke.log" timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/live_production_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/market_live_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/market_live_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/daily_life_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/daily_life_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/resident_request_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/resident_request_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/starter_pack_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/starter_pack_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/story_live_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/story_live_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/weekly_intro_scene_review.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/weekly_intro_scene_review.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_panel_smoke.log" timeout 60s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_panel_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_live_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_live_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/occupied_village_stress.log" timeout 240s "$GODOT_BIN" --headless --path godot --script res://tests/occupied_village_stress.gd
+          LOTV_TEST_TALL_ROUNDTRIP=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_production_smoke-test_tall_roundtrip.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/live_production_smoke.gd
+          LOTV_PHONE_UI_GEOMETRY_ONLY=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/phone_ui_visual_review-phone_ui_geometry_only.log" timeout 150s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/phone_ui_visual_review.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/repeated_mesh_index_review.log" timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/repeated_mesh_index_review.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_hud_idle_review.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_hud_idle_review.gd
           python3 tools/strategy_asset_audit.py
       - name: Render actual luxury-home preview and land distribution
         run: |
