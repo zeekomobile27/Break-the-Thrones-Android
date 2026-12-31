@@ -322,7 +322,7 @@ func _render_roster()->void:
 	var owned:=not snapshot.is_empty() and int(snapshot.level)>0
 	collection.text=_t("الرفاق المنضمون: %d من 3","Companions recruited: %d / 3")%int(owned)
 	for i in 3:
-		var b:=SH.button(names[i]+("\n"+_t("مقفل","Locked") if i>0 else ("\n"+_t("درجة %d","Lv %d")%int(snapshot.get("level",0)) if owned else "\n"+_t("غير منضم","Not recruited"))),_choose_slot.bind(i),18)
+		var b:=SH.button(names[i]+("\n"+_t("مقفل","Locked") if i>0 else ("\n"+_t("درجة %d","Lv %d")%int(snapshot.get("level",0)) if owned else "\n"+_t("غير منضم","Not recruited"))),_choose_slot.bind(i),18 if language=="ar" else 15)
 		b.icon=EMBLEM
 		b.expand_icon=true
 		b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -450,7 +450,7 @@ func _render_stage()->void:
 	left.offset_top=-116
 	left.offset_right=101
 	left.offset_bottom=116
-	left.add_child(_side_button(_t("التأهيل","Readiness"),"readiness",preload("res://assets/castle/icons/missions.png")))
+	left.add_child(_side_button(_t("التأهيل","Train"),"readiness",preload("res://assets/castle/icons/missions.png")))
 	left.add_child(_side_button(_t("المهارات","Skills"),"skills",preload("res://assets/castle/icons/profile.png")))
 	var right:=VBoxContainer.new()
 	right.name="HeroRightActions"

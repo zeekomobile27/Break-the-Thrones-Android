@@ -356,8 +356,8 @@ func _lantern(c:Vector3)->void:
 	var light:=OmniLight3D.new()
 	light.name="LanternAmber"
 	light.light_color=Color("#ffb45f")
-	light.light_energy=.83
-	light.omni_range=1.18
+	light.light_energy=.34
+	light.omni_range=.85
 	light.shadow_enabled=false
 	light.position=c+Vector3.UP*.235
 	root.add_child(light)
