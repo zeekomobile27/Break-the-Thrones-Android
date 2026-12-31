@@ -367,17 +367,87 @@ func _run()->void:
 	scene._show_village()
 	assert(not scene.private_view and not review.active)
 	_verify_overview_batches(review,false)
-	# Separate fixture update exercises the other two exact farm tiers
-	# AFTER the unchanged original A/B counters. Only four plots rebuild.
-	var farm_visual_ids:Array[int]=[]
-	for lot in scene.lots:farm_visual_ids.append(lot.visual.get_instance_id())
-	for i in [0,3]:full.plots[i].farmTier=2
-	for i in [6,9]:full.plots[i].farmTier=3
+	# Same receipt delta A/B, after all original benchmark screenshots.
+	# Toggle four real existing farms between tiers while retaining the
+	# rest of the authoritative village. Warm each path, alternate samples.
+	await _pose("full-overview-farm-update",Vector3.ZERO,scene.ZOOM_MAX)
+	_verify_overview_batches(review,true)
+	var baseline:Dictionary=full.duplicate(true)
+	var changed_farm:Dictionary=full.duplicate(true)
+	for i in [0,3]:changed_farm.plots[i].farmTier=2
+	for i in [6,9]:changed_farm.plots[i].farmTier=3
+	changed_farm.plots[8].name="SYNTHETIC_STRESS_RENAMED_008"
+	var farms:=[0,3,6,9]
+	var clock_revision:int=full.revision
+	var legacy_times:Array[int]=[]
+	var partial_times:Array[int]=[]
+	for pair in 4:
+		for legacy in ([true,false] if pair%2==0 else [false,true]):
+			# Restore exactly the same pre-change receipt, then warm/rebuild
+			# overview if required before timing the next forward update.
+			scene.legacy_full_plot_receipt_review=false
+			clock_revision+=1
+			baseline.revision=clock_revision
+			scene._strategy_ready(baseline.duplicate(true))
+			review.update_mode()
+			_verify_overview_batches(review,true)
+			var visual_ids:Array[int]=[]
+			var residences:Array[int]=[]
+			var old_farms:Dictionary={}
+			for i in scene.lots.size():
+				visual_ids.append(scene.lots[i].visual.get_instance_id())
+				residences.append(scene.lots[i].residence.get_instance_id())
+				if i in farms:old_farms[i]=scene.lots[i].visual.get_node("ReceiptFarmStrip")
+			var old_batches:Array[Node3D]=[]
+			for item in review.batches:old_batches.append(item.node)
+			scene.legacy_full_plot_receipt_review=legacy
+			clock_revision+=1
+			changed_farm.revision=clock_revision
+			var start:=Time.get_ticks_usec()
+			scene._strategy_ready(changed_farm.duplicate(true))
+			var elapsed:=Time.get_ticks_usec()-start
+			if legacy:
+				assert(not review.active and review.dirty and review.batches.is_empty())
+				for node in old_batches:assert(not is_instance_valid(node))
+				if pair>0:legacy_times.append(elapsed)
+			else:
+				_verify_overview_batches(review,true)
+				for node in old_batches:assert(is_instance_valid(node))
+				for i in scene.lots.size():
+					assert(scene.lots[i].visual.get_instance_id()==visual_ids[i])
+					assert(scene.lots[i].residence.get_instance_id()==residences[i])
+				if pair>0:partial_times.append(elapsed)
+			for i in farms:
+				assert(not is_instance_valid(old_farms[i]))
+				assert(scene.lots[i].visual.has_node("ReceiptFarmStrip/FarmStripCrops"))
+			assert(scene.lots[8].name=="SYNTHETIC_STRESS_RENAMED_008")
+			_verify_farm_cache("partial_farm_update")
+			# Also account for the real required batch rebuild before the
+			# next rendered frame, reported separately from receipt timings.
+			if legacy:
+				review.update_mode()
+				_verify_overview_batches(review,true)
+				print("STRESS_CPU legacy_farm_overview_rebuild_us=",review.last_rebuild_usec)
+	scene.legacy_full_plot_receipt_review=false
+	legacy_times.sort()
+	partial_times.sort()
+	print("STRESS_CPU four_farm_and_rename_receipt_us legacy=",legacy_times," partial=",partial_times," medians=",legacy_times[1],"/",partial_times[1])
+	full=changed_farm.duplicate(true)
+	# Expansion removal/re-add uses the same authoritative farm strip,
+	# leaving the residence and all overview sources untouched.
+	var old_residence:Node3D=scene.lots[0].residence
+	full.plots[0].expanded=false
+	full.plots[0].farmTier=0
 	full.revision+=1
 	scene._strategy_ready(full.duplicate(true))
-	for i in scene.lots.size():
-		var id:int=scene.lots[i].visual.get_instance_id()
-		assert(id!=farm_visual_ids[i] if i in [0,3,6,9] else id==farm_visual_ids[i])
+	assert(scene.lots[0].residence==old_residence and not scene.lots[0].visual.has_node("ReceiptFarmStrip"))
+	_verify_overview_batches(review,true)
+	full.plots[0].expanded=true
+	full.plots[0].farmTier=2
+	full.revision+=1
+	scene._strategy_ready(full.duplicate(true))
+	assert(scene.lots[0].residence==old_residence and scene.lots[0].visual.has_node("ReceiptFarmStrip/FarmStripCrops"))
+	_verify_overview_batches(review,true)
 	_verify_farm_cache("all_three_tiers")
 	assert(scene.farm_leaf_meshes.size()==3 and scene.farm_crop_materials.size()==2)
 	assert(scene.farm_leaf_meshes[2].surface_get_material(0)==scene.farm_leaf_meshes[3].surface_get_material(0))

@@ -1492,6 +1492,18 @@ func _farm_leaf_mesh(farm_tier:int)->ArrayMesh:
 	farm_leaf_meshes[farm_tier]=leaf
 	return leaf
 
+# Farm-only receipts have no effect on the architecture source meshes.
+# Retain the original keep/walls, foliage, picking roots and any active
+# overview batches. The exact original farm generator still owns visuals.
+func _refresh_plot_farm(index:int)->void:
+	var lot:Dictionary=lots[index]
+	if not is_instance_valid(lot.visual) or not is_instance_valid(lot.residence):return
+	var old:=lot.visual.get_node_or_null("ReceiptFarmStrip") as Node3D
+	if is_instance_valid(old):old.free()
+	if bool(lot.get("expanded",false)):
+		_build_farm_strip(lot.visual,int(lot.get("farmTier",0)))
+		_filter_materials(lot.visual.get_node("ReceiptFarmStrip"))
+
 func _build_farm_strip(parent: Node3D, farm_tier: int) -> void:
 	# Put the strip in front of every gate, inside the same owner's parcel.
 	# The holder transforms the existing long strip to +Z (front).

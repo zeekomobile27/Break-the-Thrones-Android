@@ -314,6 +314,8 @@ func _account_ready(_email: String,verified: bool) -> void:
 		request_busy=true
 		session.strategy_request({"action":"enter"})
 
+var legacy_full_plot_receipt_review:=false
+
 func _strategy_ready(data: Dictionary) -> void:
 	request_busy=false
 	if data.get("needsName",false)==true:
@@ -356,7 +358,17 @@ func _strategy_ready(data: Dictionary) -> void:
 			expanded=bool(item.expanded)
 			owner_name=str(item.name)
 		var previous_tier:=int(lots[i].tier)
-		var changed:=CASTLE_APPEARANCE.stage_for(previous_tier)!=CASTLE_APPEARANCE.stage_for(tier) or int(lots[i].get("farmTier",0))!=farm or bool(lots[i].get("expanded",false))!=expanded or str(lots[i].name)!=owner_name
+		var previous_farm:=int(lots[i].get("farmTier",0))
+		var previous_expanded:=bool(lots[i].get("expanded",false))
+		var previous_name:=str(lots[i].name)
+		var stage_changed:=CASTLE_APPEARANCE.stage_for(previous_tier)!=CASTLE_APPEARANCE.stage_for(tier)
+		var had_residence:=previous_tier>0 or not previous_name.is_empty()
+		var has_residence:=tier>0 or not owner_name.is_empty()
+		var changed:=stage_changed or had_residence!=has_residence
+		var farm_changed:=previous_expanded!=expanded or (expanded and previous_farm!=farm)
+		# Old path retained only for offline same-receipt A/B timing.
+		if legacy_full_plot_receipt_review:
+			changed=stage_changed or previous_farm!=farm or previous_expanded!=expanded or previous_name!=owner_name
 		lots[i].tier=tier
 		lots[i].farmTier=farm
 		lots[i].expanded=expanded
@@ -365,10 +377,12 @@ func _strategy_ready(data: Dictionary) -> void:
 		if changed:
 			_build_plot(i)
 			_filter_materials(lots[i].visual)
-		elif previous_tier!=tier and home_bounds_by_tier.has(previous_tier):
-			# Same architectural stage: retain the existing structure, trees
-			# and decor. The real level still advances in HUD/price receipts.
-			home_bounds_by_tier[tier]=home_bounds_by_tier[previous_tier]
+		else:
+			if farm_changed and has_residence:_refresh_plot_farm(i)
+			if previous_tier!=tier and home_bounds_by_tier.has(previous_tier):
+				# Same architectural stage: retain the existing structure, trees
+				# and decor. The real level still advances in HUD/price receipts.
+				home_bounds_by_tier[tier]=home_bounds_by_tier[previous_tier]
 	account_layer.hide()
 	if not was_ready:
 		_focus_own()
