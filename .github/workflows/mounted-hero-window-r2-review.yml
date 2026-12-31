@@ -1,0 +1,146 @@
+name: Lords of the Valley - mounted companion 3D window
+on:
+  push:
+    branches: [lotv-mounted-hero-window-r2-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lotv-mounted-hero-window-r2-review
+  cancel-in-progress: true
+jobs:
+  visual:
+    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && github.ref == 'refs/heads/lotv-mounted-hero-window-r2-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GODOT_VERSION: 4.8-stable
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned official Godot editor
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+          editor="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fL --retry 3 -o SHA512-SUMS.txt "$url/SHA512-SUMS.txt"
+          curl -fL --retry 3 -o "$editor" "$url/$editor"
+          grep -F " $editor" SHA512-SUMS.txt > editor.sha512
+          sha512sum -c editor.sha512
+          unzip -q "$editor"
+          install -m755 "Godot_v${GODOT_VERSION}_linux.x86_64" "$RUNNER_TEMP/godot-ci"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot-ci" >> "$GITHUB_ENV"
+      - name: Generate revised historical scene and rigged character
+        run: |
+          set -euo pipefail
+          python3 tools/generate-godot-assets.py
+          cd "$RUNNER_TEMP"
+          blender_file="blender-4.3.2-linux-x64.tar.xz"
+          # Fixed Blender release + pinned SHA256. Official primary/redirect
+          # and project-listed mirrors: https://projects.blender.org/infrastructure/mirror/wiki
+          # A 403 from one download host must not prevent the build.
+          printf "%s  %s\n" "4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6" "$blender_file" > blender-check.sha256
+          blender_ok=0
+          for blender_url in \
+            "https://mirror.blender.org/release/Blender4.3" \
+            "https://ftp.halifax.rwth-aachen.de/blender/release/Blender4.3" \
+            "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.3" \
+            "https://mirror.clarkson.edu/blender/release/Blender4.3" \
+            "https://download.blender.org/release/Blender4.3"; do
+            rm -f "$blender_file"
+            echo "Trying official Blender mirror: $blender_url"
+            if curl --fail --location --retry 1 --retry-connrefused --connect-timeout 15 --max-time 240 -o "$blender_file" "$blender_url/$blender_file" && sha256sum -c blender-check.sha256; then
+              blender_ok=1
+              break
+            fi
+          done
+          test "$blender_ok" = 1
+          sha256sum -c blender-check.sha256
+          tar -xf "$blender_file"
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/generate-godot-avatar.py
+          python3 tools/prepare_strategy_resident.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/prepare_estate_horse.py
+          test -s godot/art/character/estate_horse.glb
+          python3 tools/fetch_strategy_vegetation.py
+          "$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" --background --factory-startup --python-exit-code 1 --python tools/build_strategy_vegetation.py
+          test -s godot/art/world/referencecastle5.glb
+          test -s godot/art/world/referenceestatecourt.glb
+          test -s godot/art/world/referenceestatekeep1.glb
+          test -s godot/art/world/referenceestatekeep2.glb
+          test -s godot/art/world/referenceestatekeep5.glb
+          test -s godot/art/world/referenceprivatekeep1.glb
+          test -s godot/art/world/referenceprivatekeep2.glb
+          test -s godot/art/world/referenceprivatekeep5.glb
+          test -s godot/art/world/reference_tree.glb
+          test -s godot/art/world/reference_tree_far.glb
+          test -s godot/art/world/reference_tree_overview.glb
+          test -s godot/art/character/reference_resident.glb
+      - name: Generate distinct pinned companion and actual mounted idle geometry
+        run: |
+          set -euo pipefail
+          export LOTV_ART_NO_BLENDER_RENDER=1
+          BLENDER="$RUNNER_TEMP/blender-4.3.2-linux-x64/blender"
+          cache="$RUNNER_TEMP/lotv-human"
+          mkdir -p "$RUNNER_TEMP/hero-review" delivery/hero-review
+          "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_companion_avatar_review.py -- "$GITHUB_WORKSPACE/third_party/makehuman" "$RUNNER_TEMP/hero-review/character" "$cache" "$RUNNER_TEMP/hero-review/road_companion_review.glb" > delivery/hero-review/avatar-generation.log
+          "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_companion_saddle_review.py -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$RUNNER_TEMP/hero-review/saddle" "$cache" > delivery/hero-review/saddle-generation.log
+          "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_mounted_companion_review.py -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$RUNNER_TEMP/hero-review/saddle/saddle_review.glb" "$RUNNER_TEMP/hero-review/road_companion_review.glb" "$RUNNER_TEMP/hero-review/mounted" "$GITHUB_WORKSPACE/third_party/makehuman" > delivery/hero-review/mounted-generation.log
+          cp "$RUNNER_TEMP/hero-review/mounted/mounted_companion_idle_review.glb" godot/art/character/mounted_companion_idle_review.glb
+          cp "$RUNNER_TEMP/hero-review/mounted/mounted-idle-review.json" delivery/hero-review/mounted-idle-review.json
+          python3 tools/verify_mounted_companion_review.py godot/art/character/mounted_companion_idle_review.glb delivery/hero-review/mounted-idle-review.json | tee delivery/hero-review/geometry-verification.json
+      - name: Import actual mounted model and test preview lifetime and existing receipts
+        run: |
+          set -euo pipefail
+          python3 tools/verify_visual_approval.py
+          bash tools/run-validated-godot.sh delivery/hero-review/import-1.log "$GODOT_BIN" --headless --path godot --editor --import
+          python3 tools/prepare_strategy_texture_mips.py
+          bash tools/run-validated-godot.sh delivery/hero-review/import-2.log "$GODOT_BIN" --headless --path godot --editor --import
+          for test in hero_model_preview_smoke hero_panel_smoke hero_live_smoke royal_store_smoke; do
+            bash tools/run-validated-godot.sh "delivery/hero-review/$test.log" timeout 120s "$GODOT_BIN" --headless --path godot --script "res://tests/$test.gd"
+          done
+      - name: Render actual mounted 3D window with Android mobile renderer
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null || ! compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends xvfb xauth mesa-vulkan-drivers
+          fi
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
+          test -s "$VK_ICD_FILENAMES"
+          export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/hero-review"
+          set +e
+          bash tools/run-validated-godot.sh delivery/hero-review/hero-render.log timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --resolution 720x1600 --script res://tests/hero_model_preview_smoke.gd
+          rc=$?
+          set -e
+          if [[ "$rc" != 0 && "$rc" != 124 ]]; then exit "$rc"; fi
+          grep -Fx 'PASS on-demand actual mounted 3D hero; two articulated skeletons and idle motion, no viewport on locked slot/close; no server mutation' delivery/hero-review/hero-render.log
+          if grep -Ei 'SCRIPT[[:space:]]+ERROR|PARSER?[[:space:]]+ERROR|ASSERTION[[:space:]]+FAILED|SHADER[[:space:]]+ERROR|Lambda capture|ObjectDB instance was leaked' delivery/hero-review/hero-render.log; then exit 1; fi
+          python3 - <<'PYTHON'
+          import hashlib,pathlib,struct,zlib
+          files=sorted(pathlib.Path('delivery/hero-review').glob('hero-mounted-*.png'));assert len(files)==3
+          digests=set()
+          for p in files:
+              raw=p.read_bytes();assert raw.startswith(b"\x89PNG\r\n\x1a\n") and len(raw)>10000
+              pos=8;tags=[]
+              while pos<len(raw):
+                  n=struct.unpack_from('>I',raw,pos)[0];tag=raw[pos+4:pos+8];end=pos+8+n
+                  assert end+4<=len(raw) and zlib.crc32(raw[pos+4:end])==struct.unpack_from('>I',raw,end)[0]
+                  if tag==b'IHDR':assert struct.unpack_from('>II',raw,pos+8)==(720,1600)
+                  tags.append(tag);pos=end+4
+                  if tag==b'IEND':break
+              assert pos==len(raw) and b'IDAT' in tags and tags[-1]==b'IEND'
+              digests.add(hashlib.sha256(raw).hexdigest())
+          assert len(digests)==3
+          print('PASS three actual unique mounted UI portrait PNGs; review-only')
+          PYTHON
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: LOTV-mounted-hero-mobile-window-review
+          path: delivery/hero-review/
+          retention-days: 7
+          if-no-files-found: error
