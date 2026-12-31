@@ -11,6 +11,7 @@ var holder:SubViewportContainer
 var viewport:SubViewport
 var preview_instance:Node3D
 var preview_player:AnimationPlayer
+var loop_clip:StringName=&""
 var fallback:TextureRect
 var loader:Node
 var ready_for_display:=false
@@ -179,9 +180,12 @@ func _build_preview_world()->void:
 	if not preview_player.has_animation(animation_name):
 		for clip in preview_player.get_animation_list():
 			if str(clip).contains("MountedIdle"):animation_name=clip;break
-	preview_player.play(animation_name)
-	preview_player.animation_finished.connect(func(finished:StringName):
-		if ready_for_display and is_instance_valid(preview_player) and finished==animation_name:preview_player.play(animation_name))
+	loop_clip=animation_name
+	preview_player.play(loop_clip)
+	preview_player.animation_finished.connect(_on_animation_finished)
+
+func _on_animation_finished(finished:StringName)->void:
+	if ready_for_display and is_instance_valid(preview_player) and finished==loop_clip:preview_player.play(loop_clip)
 
 func _tint_display_horse()->void:
 	# Original licensed horse textures are near-white and use a multiplier.
@@ -200,10 +204,30 @@ func release()->void:
 	requested=false
 	if is_instance_valid(loader):loader.unwatch(self)
 	loader=null
-	if is_instance_valid(preview_player):preview_player.stop()
 	if is_instance_valid(viewport):viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
+	# Stop and disconnect playback before unbinding skinned mesh instances.
+	# Clearing only instance-specific animation libraries and bone caches
+	# leaves all imported shared resources immutable for the next preview.
+	if is_instance_valid(preview_player):
+		if preview_player.animation_finished.is_connected(_on_animation_finished):
+			preview_player.animation_finished.disconnect(_on_animation_finished)
+		preview_player.stop()
+		preview_player.clear_caches()
+		for lib in preview_player.get_animation_library_list():preview_player.remove_animation_library(lib)
+	loop_clip=&""
+	if is_instance_valid(preview_instance):
+		for child in preview_instance.find_children("*","MeshInstance3D",true,false):
+			var mesh:=child as MeshInstance3D
+			mesh.skeleton=NodePath("")
+			mesh.skin=null
+			mesh.material_override=null
+			if mesh.mesh!=null:
+				for surface in mesh.mesh.get_surface_count():mesh.set_surface_override_material(surface,null)
+			mesh.mesh=null
+		for child in preview_instance.find_children("*","Skeleton3D",true,false):
+			(child as Skeleton3D).clear_bones()
 	if is_instance_valid(holder):
-		remove_child(holder)
+		if holder.get_parent()==self:remove_child(holder)
 		holder.queue_free()
 	holder=null
 	viewport=null

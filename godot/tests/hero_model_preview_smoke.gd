@@ -114,12 +114,17 @@ func _run()->void:
 	panel.close()
 	await _settle()
 	var deadline:=Time.get_ticks_msec()+15000
-	while is_instance_valid(root.get_node_or_null("CompanionPreviewLoader")) and Time.get_ticks_msec()<deadline:
+	var loader:Node=root.get_node_or_null("CompanionPreviewLoader")
+	assert(is_instance_valid(loader))
+	while loader.loading and Time.get_ticks_msec()<deadline:
 		await create_timer(.05).timeout
-	assert(root.get_node_or_null("CompanionPreviewLoader")==null)
+	assert(not loader.loading and loader.waiting.is_empty() and not loader.is_processing())
 	assert(not is_instance_valid(panel.preview))
 	panel.queue_free()
 	fake.queue_free()
+	loader.queue_free()
 	await _settle()
+	# Allow deferred RenderingServer cleanup before SceneTree teardown.
+	await create_timer(.25).timeout
 	print("PASS on-demand actual mounted 3D hero; two articulated skeletons and idle motion, no viewport on locked slot/close; no server mutation")
 	quit()

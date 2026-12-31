@@ -1,7 +1,7 @@
 extends Node
-## One short-lived asynchronous loader for the mounted preview. It drains
-## the engine's resource token even when the player closes the window
-## before loading completes, without retaining any model or renderer.
+## One persistent, idle lightweight loader for on-demand mounted previews.
+## It owns at most one resource token; completion drains it even when
+## the viewer has closed. The idle loader stores no model, mesh or renderer.
 const MODEL="res://art/character/road_companion_idle.glb"
 const NAME="CompanionPreviewLoader"
 var waiting:Array[WeakRef]=[]
@@ -17,11 +17,10 @@ func watch(view:Control)->void:
 		if ref.get_ref()==view:return
 	waiting.append(weakref(view))
 	if loading:return
-	var code:=ResourceLoader.load_threaded_request(MODEL,"PackedScene",true)
+	var code:=ResourceLoader.load_threaded_request(MODEL,"PackedScene",false)
 	if code!=OK:
 		waiting.clear()
 		view._receive_loaded_model(null)
-		queue_free()
 		return
 	loading=true
 	set_process(true)
@@ -43,7 +42,6 @@ func _process(_delta:float)->void:
 	for ref in views:
 		var view:Variant=ref.get_ref()
 		if is_instance_valid(view) and view.is_inside_tree():view._receive_loaded_model(packed)
-	queue_free()
 
 func _exit_tree()->void:
 	# During actual tree shutdown only, consume an outstanding token. Normal
