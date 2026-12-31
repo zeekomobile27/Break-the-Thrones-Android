@@ -7,6 +7,7 @@ import {enterVillage,changeOutfit,DomainError} from './allocation.mjs';
 import {firestoreStore,verifiedAccountUid} from './firestore-adapter.mjs';
 import {strategyAction} from './strategy.mjs';
 import {storyAction} from './story.mjs';
+import {heroAction} from './heroes.mjs';
 
 const projectId='break-the-thrones';
 const app=getApps()[0]??initializeApp({projectId});
@@ -33,6 +34,11 @@ export const lotvEnterVillage=onCall({region,serviceAccount,minInstances:0,maxIn
     const uid=await verifiedAccountUid(auth,request.auth);
     authMs=performance.now()-start;
     const data=request.data;
+    if(data&&typeof data==='object'&&Object.hasOwn(data,'heroes')){
+      if(Object.keys(data).length!==1)throw new DomainError('invalid-argument','HERO_REQUEST_INVALID');
+      action=['open','recruit','start_training','finish_training'].includes(data.heroes?.action)?'hero_'+data.heroes.action:'hero_other';
+      const result=await heroAction(store,uid,data.heroes);outcome='ok';return result;
+    }
     if(data&&typeof data==='object'&&Object.hasOwn(data,'story')){
       if(Object.keys(data).length!==1)throw new DomainError('invalid-argument','STORY_REQUEST_INVALID');
       action=data.story?.action==='open'?'story_open':data.story?.action==='choose'?'story_choose':'story_other';

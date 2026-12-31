@@ -42,6 +42,11 @@ function validateState(s){
   used.add(row.requestId);
  }
 }
+// Server-only prerequisite for later phases; reject any malformed story ledger.
+export function completedFirstChapter(s){
+ if(s===undefined)return false;
+ validateState(s);return s.revision===STORY_BEATS.length;
+}
 function project(s,p,now,receipt=null){
  const complete=s.revision===STORY_BEATS.length;
  const beat=STORY_BEATS[s.revision];

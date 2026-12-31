@@ -15,7 +15,8 @@ test('callable latency diagnostics default off, safely sampled, and cannot chang
   './allocation.mjs':"export class DomainError extends Error{constructor(code,msg){super(msg);this.code=code}};export const enterVillage=async()=>({kind:'legacy'});export const changeOutfit=async()=>({kind:'outfit'});",
   './firestore-adapter.mjs':"export const firestoreStore=()=>({});export const verifiedAccountUid=async(a,b)=>{globalThis.lotvPerfTestState.auth++;if(!b?.uid)throw Object.assign(new Error('bad auth'),{code:'unauthenticated'});return b.uid};",
   './strategy.mjs':"export const strategyAction=async()=>{globalThis.lotvPerfTestState.domain++;return{kind:'strategy'}};",
-  './story.mjs':"export const storyAction=async()=>{globalThis.lotvPerfTestState.domain++;return{kind:'story'}};"
+  './story.mjs':"export const storyAction=async()=>{globalThis.lotvPerfTestState.domain++;return{kind:'story'}};",
+  './heroes.mjs':"export const heroAction=async()=>{globalThis.lotvPerfTestState.domain++;return{kind:'hero'}};"
  };
  let source=src;
  for(const [name,stub] of Object.entries(stubs))source=source.replace("'"+name+"'","'"+url(stub)+"'");
@@ -43,6 +44,9 @@ test('callable latency diagnostics default off, safely sampled, and cannot chang
   assert.equal(state.logs[2].action,'story_choose');assert.equal(state.logs[2].outcome,'ok');
   assert(!JSON.stringify(state.logs).includes('secret'));
   await assert.rejects(diagnostic.lotvEnterVillage({auth:{uid:'secret-uid'},data:{story:{action:'open'},strategy:{action:'enter'}}}),{code:'invalid-argument'});
+  assert.deepEqual(await diagnostic.lotvEnterVillage({auth:{uid:'secret-uid'},data:{heroes:{action:'recruit',hero:'secret-hero'}}}),{kind:'hero'});
+  assert.equal(state.logs.at(-1).action,'hero_recruit');assert.equal(state.logs.at(-1).outcome,'ok');
+  assert(!JSON.stringify(state.logs).includes('secret'));
   console.info=()=>{throw Error('test logging error')};
   assert.deepEqual(await diagnostic.lotvEnterVillage(request),{kind:'strategy'});
  }finally{
