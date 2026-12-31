@@ -6,6 +6,7 @@ signal action_requested(action: String, site: String)
 signal closed
 signal retry_requested
 
+const ROYAL_WINDOW=preload("res://scripts/strategy/royal_window.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const MARKET=preload("res://scripts/strategy/market_contract.gd")
 const WOOD=preload("res://assets/castle/wood-gold.svg")
@@ -82,14 +83,14 @@ func layer_setup()->void:
 	centering.mouse_filter=Control.MOUSE_FILTER_STOP
 	_outer.add_child(centering)
 	_panel=PanelContainer.new()
-	_panel.add_theme_stylebox_override("panel",_skin(Color("#25150b"),GOLD,12,14))
+	_panel.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(14))
 	centering.add_child(_panel)
 	var main:=VBoxContainer.new()
 	main.add_theme_constant_override("separation",14)
 	_panel.add_child(main)
 	# Title bar with actual illustrated medallion, subtitle and reachable exit.
 	var frame:=PanelContainer.new()
-	frame.add_theme_stylebox_override("panel",_skin(Color("#4f2d17"),GOLD,8,10))
+	frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(10))
 	main.add_child(frame)
 	var head:=HBoxContainer.new()
 	head.add_theme_constant_override("separation",10)
@@ -262,15 +263,12 @@ func _button(value:String)->Button:
 	node.add_theme_color_override("font_color",LIGHT)
 	node.add_theme_color_override("font_hover_color",Color.WHITE)
 	node.add_theme_color_override("font_disabled_color",MUTED)
-	node.add_theme_stylebox_override("normal",_skin(Color("#67401f")))
-	node.add_theme_stylebox_override("hover",_skin(Color("#8b582a")))
-	node.add_theme_stylebox_override("pressed",_skin(Color("#3c2415")))
-	node.add_theme_stylebox_override("disabled",_skin(Color("#352d26"),GREY))
+	ROYAL_WINDOW.apply_button_skin(node,7)
 	return node
 
 func _card()->VBoxContainer:
 	var frame:=PanelContainer.new()
-	frame.add_theme_stylebox_override("panel",_skin(Color("#382417"),Color("#ad854e"),8,12))
+	frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(12))
 	_content.add_child(frame)
 	var content:=VBoxContainer.new()
 	content.add_theme_constant_override("separation",7)

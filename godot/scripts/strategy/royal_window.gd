@@ -73,15 +73,28 @@ static func icon(texture:Texture2D,height:float)->TextureRect:
 	picture.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	return picture
 
-static func card(parent:Node)->VBoxContainer:
-	var p:=PanelContainer.new()
-	p.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+static func panel_style(margin:=16)->StyleBoxTexture:
 	var skin:=StyleBoxTexture.new()
 	skin.texture=CARD_FRAME
 	for side in [SIDE_LEFT,SIDE_RIGHT,SIDE_TOP,SIDE_BOTTOM]:
 		skin.set_texture_margin(side,25)
-		skin.set_content_margin(side,16)
-	p.add_theme_stylebox_override("panel",skin)
+		skin.set_content_margin(side,margin)
+	return skin
+
+static func apply_button_skin(b:Button,margin:=7)->void:
+	b.add_theme_color_override("font_color",LIGHT)
+	b.add_theme_color_override("font_hover_color",Color.WHITE)
+	b.add_theme_color_override("font_disabled_color",MUTED)
+	b.add_theme_stylebox_override("normal",frame(Color("#50301a"),margin))
+	b.add_theme_stylebox_override("hover",frame(Color("#76502a"),margin,GOLD))
+	b.add_theme_stylebox_override("pressed",frame(Color("#281a12"),margin,GOLD))
+	b.add_theme_stylebox_override("disabled",frame(Color("#29262a"),margin,Color("#6b5b46")))
+	b.add_theme_stylebox_override("focus",frame(Color.TRANSPARENT,0,GOLD))
+
+static func card(parent:Node)->VBoxContainer:
+	var p:=PanelContainer.new()
+	p.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	p.add_theme_stylebox_override("panel",panel_style())
 	parent.add_child(p)
 	var v:=VBoxContainer.new()
 	v.size_flags_horizontal=Control.SIZE_EXPAND_FILL

@@ -6,6 +6,7 @@ signal weekly_requested
 signal resident_requested
 const DAILY=preload("res://scripts/strategy/daily_life_contract.gd")
 const RESIDENT=preload("res://scripts/strategy/resident_request_contract.gd")
+const ROYAL_WINDOW=preload("res://scripts/strategy/royal_window.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
@@ -47,7 +48,7 @@ func _ready()->void:
 	add_child(outer)
 	outer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	card=PanelContainer.new()
-	card.add_theme_stylebox_override("panel",_skin(Color("#25150b"),12))
+	card.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(12))
 	outer.add_child(card)
 	var column:=VBoxContainer.new()
 	column.add_theme_constant_override("separation",10)
@@ -65,7 +66,7 @@ func _ready()->void:
 	scroll.add_child(body)
 	for key in DAILY.TASKS:
 		var frame:=PanelContainer.new()
-		frame.add_theme_stylebox_override("panel",_skin(Color("#382417"),8))
+		frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(8))
 		body.add_child(frame)
 		var row:=VBoxContainer.new()
 		row.add_theme_constant_override("separation",6)
@@ -75,6 +76,8 @@ func _ready()->void:
 		var bar:=ProgressBar.new()
 		bar.show_percentage=false
 		bar.custom_minimum_size=Vector2(0,16)
+		bar.add_theme_stylebox_override("background",ROYAL_WINDOW.frame(Color("#141018"),0))
+		bar.add_theme_stylebox_override("fill",ROYAL_WINDOW.frame(Color("#ae8037"),0,GOLD))
 		row.add_child(bar)
 		var progress_label:=_label(row,20,LIGHT)
 		bars[key]=bar
@@ -83,7 +86,7 @@ func _ready()->void:
 		claim_buttons[key]=b
 		lines[key]={"name":name_label,"detail":detail_label,"progress":progress_label}
 	resident_frame=PanelContainer.new()
-	resident_frame.add_theme_stylebox_override("panel",_skin(Color("#382417"),10))
+	resident_frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(10))
 	body.add_child(resident_frame)
 	var request_body:=VBoxContainer.new()
 	request_body.add_theme_constant_override("separation",8)
@@ -133,10 +136,7 @@ func _button(parent:Control)->Button:
 	b.add_theme_font_override("font",FONT)
 	b.add_theme_font_size_override("font_size",22)
 	b.add_theme_color_override("font_color",LIGHT)
-	b.add_theme_stylebox_override("normal",_skin(Color("#59351a"),6))
-	b.add_theme_stylebox_override("hover",_skin(Color("#805025"),6))
-	b.add_theme_stylebox_override("pressed",_skin(Color("#2d1b10"),6))
-	b.add_theme_stylebox_override("disabled",_skin(Color("#332d27"),6))
+	ROYAL_WINDOW.apply_button_skin(b,7)
 	parent.add_child(b)
 	return b
 

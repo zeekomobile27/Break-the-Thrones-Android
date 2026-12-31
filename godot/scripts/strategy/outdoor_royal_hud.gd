@@ -3,6 +3,7 @@ extends Control
 signal action_requested(key:String)
 const ICONS=preload("res://assets/castle/castle-icons.svg")
 const WOOD=preload("res://assets/castle/wood-gold.svg")
+const ROYAL_WINDOW=preload("res://scripts/strategy/royal_window.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
@@ -123,7 +124,7 @@ func _create_modal()->void:
 	modal=PanelContainer.new()
 	modal.name="OutdoorSettings"
 	modal.mouse_filter=Control.MOUSE_FILTER_STOP
-	modal.add_theme_stylebox_override("panel",_skin(Color(.12,.064,.025,.97)))
+	modal.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(12))
 	var v:=VBoxContainer.new()
 	v.add_theme_constant_override("separation",8)
 	modal.add_child(v)
@@ -147,10 +148,7 @@ func _create_modal()->void:
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		b.add_theme_font_override("font",FONT)
 		b.add_theme_color_override("font_color",LIGHT)
-		b.add_theme_stylebox_override("normal",_skin(Color("#59351a")))
-		b.add_theme_stylebox_override("hover",_skin(Color("#805025")))
-		b.add_theme_stylebox_override("pressed",_skin(Color("#2d1b10")))
-		b.add_theme_stylebox_override("disabled",_skin(Color("#332d27")))
+		ROYAL_WINDOW.apply_button_skin(b,7)
 		b.pressed.connect(_modal_pressed.bind(key))
 		if key in ["quality","store"]:
 			v.add_child(b)

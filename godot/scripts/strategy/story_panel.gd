@@ -4,6 +4,7 @@ extends Control
 signal daily_requested
 const SCRIPT=preload("res://scripts/strategy/story_text.gd")
 const INTRO_STAGE=preload("res://scripts/strategy/weekly_intro_stage.gd")
+const ROYAL_WINDOW=preload("res://scripts/strategy/royal_window.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
@@ -42,7 +43,7 @@ func _ready()->void:
 	add_child(dim)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	panel=PanelContainer.new()
-	panel.add_theme_stylebox_override("panel",_style(Color(.12,.064,.03,.97),14,18))
+	panel.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(18))
 	add_child(panel)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	panel.anchor_top=.30
@@ -114,10 +115,7 @@ func _button(value:String,cb:Callable)->Button:
 	b.add_theme_font_override("font",FONT)
 	b.add_theme_font_size_override("font_size",20)
 	b.add_theme_color_override("font_color",LIGHT)
-	b.add_theme_stylebox_override("normal",_style(Color("#59351a"),8))
-	b.add_theme_stylebox_override("hover",_style(Color("#805025"),8))
-	b.add_theme_stylebox_override("pressed",_style(Color("#2d1b10"),8))
-	b.add_theme_stylebox_override("disabled",_style(Color("#332d27"),8))
+	ROYAL_WINDOW.apply_button_skin(b,7)
 	b.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	b.pressed.connect(cb)
 	return b

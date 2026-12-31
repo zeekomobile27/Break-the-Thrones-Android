@@ -141,6 +141,7 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/story_live_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/story_live_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/weekly_intro_scene_review.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/weekly_intro_scene_review.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_panel_smoke.log" timeout 60s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_panel_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/royal_store_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/royal_store_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_live_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_live_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/occupied_village_stress.log" timeout 240s "$GODOT_BIN" --headless --path godot --script res://tests/occupied_village_stress.gd
           LOTV_TEST_TALL_ROUNDTRIP=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_production_smoke-test_tall_roundtrip.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/live_production_smoke.gd

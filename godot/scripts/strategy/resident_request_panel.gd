@@ -4,6 +4,7 @@ extends Control
 signal deliver_requested
 signal refresh_requested
 const CONTRACT=preload("res://scripts/strategy/resident_request_contract.gd")
+const ROYAL_WINDOW=preload("res://scripts/strategy/royal_window.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
@@ -39,7 +40,7 @@ func _ready()->void:
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter=Control.MOUSE_FILTER_STOP
 	card=PanelContainer.new()
-	card.add_theme_stylebox_override("panel",_skin(Color("#25150b"),18))
+	card.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(18))
 	center.add_child(card)
 	var body:=VBoxContainer.new()
 	body.add_theme_constant_override("separation",12)
@@ -90,10 +91,7 @@ func _button(parent:Control)->Button:
 	b.add_theme_font_override("font",FONT)
 	b.add_theme_font_size_override("font_size",22)
 	b.add_theme_color_override("font_color",LIGHT)
-	b.add_theme_stylebox_override("normal",_skin(Color("#59351a"),7))
-	b.add_theme_stylebox_override("hover",_skin(Color("#805025"),7))
-	b.add_theme_stylebox_override("pressed",_skin(Color("#2d1b10"),7))
-	b.add_theme_stylebox_override("disabled",_skin(Color("#332d27"),7))
+	ROYAL_WINDOW.apply_button_skin(b,7)
 	parent.add_child(b)
 	return b
 
