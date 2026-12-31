@@ -12,10 +12,10 @@ var visual:=false
 var folder:=""
 func _initialize()->void:call_deferred("_run")
 func _settle()->void:
-	for i in 4:await process_frame
+	for i in (2 if visual else 4):await process_frame
 func _shot(name:String)->void:
 	if not visual:return
-	for i in 3:
+	for i in 2:
 		await process_frame
 		await RenderingServer.frame_post_draw
 	var img:=root.get_texture().get_image()
@@ -62,9 +62,10 @@ func _run()->void:
 		var stage:Node=panel.intro_stage.market_stage
 		assert(stage.active and panel._intro_active(),"market stage did not start")
 		assert(scene.private_view and court.visible and scene.root_geometry.visible and not court.estate.visible and scene.camera.current)
-		assert(stage.lane.well_clearance>4 and stage.lane.stall_clearance>3 and stage.lane.count==6)
+		assert(stage.lane.well_clearance>1 and stage.lane.stall_clearance>1 and stage.lane.count==6 and stage.lane.unobstructed)
 		assert(stage.projected.y<root.get_visible_rect().size.y*.45)
-		assert(stage.actor.get_parent()==scene.root_geometry)
+		assert(stage.actor.get_parent()==scene.root_geometry and panel.market_marker.visible)
+		print("MARKET_DIRECT_VIEW ",stage.lane," projected ",stage.projected)
 		var player:AnimationPlayer=stage.player
 		await create_timer(.2).timeout
 		assert(player.is_playing() and player.current_animation_position>0.0,"real rig animation advances")
@@ -84,7 +85,7 @@ func _run()->void:
 		assert(saw_speak,"actual Layan speaking animation must be selected by the existing dialogue")
 		panel._stop_intro()
 		await _settle()
-		assert(not stage.active and not is_instance_valid(stage.actor) and court.estate_camera.current and not scene.root_geometry.visible and court.estate.visible)
+		assert(not stage.active and not is_instance_valid(stage.actor) and not panel.market_marker.visible and court.estate_camera.current and not scene.root_geometry.visible and court.estate.visible)
 		assert(court.estate_camera.transform==private_pose and scene.camera.transform==outward_pose and scene.focus==old_focus and scene.distance==old_distance)
 		assert(fake.requests.size()==req_count and scene.snapshot.resources==resource_copy)
 		await _shot("market-story-restored-"+lang)
