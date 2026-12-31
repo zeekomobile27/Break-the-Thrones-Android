@@ -7,6 +7,7 @@ signal closed
 signal retry_requested
 
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
+const MARKET=preload("res://scripts/strategy/market_contract.gd")
 const WOOD=preload("res://assets/castle/wood-gold.svg")
 const ICONS={
 	"farm":preload("res://assets/castle/icons/wheat.png"),
@@ -337,8 +338,8 @@ func _render()->void:
 	_progress=null
 	_close_button.text=_t("إغلاق","Close")
 	_header_icon.texture=ICONS["market" if mode=="market" else current_site]
-	_heading.text=_t("سوق توظيف العمال","Worker hiring market") if mode=="market" else _pair(SITES[current_site])
-	_subheading.text=_t("توظيف دائم بالذهب داخل اللعبة","Permanent hire with in-game gold") if mode=="market" else _t("إدارة العمال والإنتاج","Manage worker and production")
+	_heading.text=(_t("سوق القرية","Village market") if MARKET.valid(snapshot) else _t("سوق توظيف العمال","Worker hiring market")) if mode=="market" else _pair(SITES[current_site])
+	_subheading.text=(_t("توظيف وبيع وشراء موارد بالذهب داخل اللعبة","Hire and exchange resources using in-game gold") if MARKET.valid(snapshot) else _t("توظيف دائم بالذهب داخل اللعبة","Permanent hire with in-game gold")) if mode=="market" else _t("إدارة العمال والإنتاج","Manage worker and production")
 	if not _has_production():
 		var unavailable:=_card()
 		unavailable.add_child(_label(_t("الإنتاج غير متاح الآن","Production is currently unavailable"),27,GOLD))
@@ -363,6 +364,7 @@ func _render_market()->void:
 	card.add_child(_label(_t("تكلفة العامل الواحد: %d ذهب","Cost per worker: %d gold")%hire_gold,25,GOLD))
 	card.add_child(_label(_t("الشراء من رصيد الذهب داخل اللعبة فقط. العامل يبقى في خدمتك ويُعيَّن في موقع إنتاج واحد في كل مرة.","Uses in-game gold only. Each worker stays with you and can be assigned to one production site at a time."),23,MUTED))
 	_add_action("hire_worker",_t("توظيف عامل (%d ذهب)","Hire worker (%d gold)")%hire_gold,card)
+	if MARKET.valid(snapshot):_render_exchange()
 	var roster:=_card()
 	roster.add_child(_label(_t("مواقع العمل","Workplaces"),26,GOLD))
 	for key in SITES:
@@ -383,6 +385,38 @@ func _render_market()->void:
 		var note:=_label(state,21,GREEN if bool(v.unlocked) and int(v.workers)>0 else MUTED)
 		note.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		row.add_child(note)
+
+func _render_exchange()->void:
+	var card:=_card()
+	card.add_child(_label(_t("تجار القرية • تبادل الموارد","Village merchants • Resource exchange"),26,GOLD))
+	card.add_child(_label(_t("المعاملات المتبقية اليوم: %d / %d","Trades left today: %d / %d")%[int(snapshot.market.remaining),int(snapshot.market.maxTradesPerDay)],24))
+	card.add_child(_label(_t("الأسعار لكل حزمة معلنة. تتجدد الحصة يوميًا بتوقيت الخادم، ولا تُخصم أي أموال حقيقية.","Each bundle has a quoted price. The allowance renews daily on server time; no real money is charged."),20,MUTED))
+	if not bool(snapshot.market.unlocked):
+		card.add_child(_label(_t("يُفتح السوق بعد بناء المنزل الأول.","Exchange unlocks after building your first home."),22,MUTED))
+	for good in MARKET.GOODS:
+		var quote:Dictionary=snapshot.market.goods[good]
+		var row:=_card()
+		row.add_child(_label(_t("%s • رصيدك %d","%s • Your stock %d")%[_resource_name(good),int(snapshot.resources[good])],24,GOLD))
+		row.add_child(_label(_t("كمية الحزمة: %d","Bundle quantity: %d")%int(quote.quantity),21))
+		var actions:=HBoxContainer.new()
+		actions.add_theme_constant_override("separation",7)
+		row.add_child(actions)
+		_add_market_action("market_buy",good,_t("شراء • %d ذهب","Buy • %d gold")%int(quote.buyGold),actions)
+		_add_market_action("market_sell",good,_t("بيع • %d ذهب","Sell • %d gold")%int(quote.sellGold),actions)
+
+func _add_market_action(action:String,good:String,caption:String,parent:Control)->void:
+	var key:=action+"_"+good
+	var button:=_button(caption)
+	button.name="Production_"+key
+	parent.add_child(button)
+	button.pressed.connect(_request_trade.bind(action,good,key))
+	action_buttons[key]=button
+
+func _request_trade(action:String,good:String,key:String)->void:
+	if pending or not _retry_action.is_empty() or mode!="market" or not action_buttons.has(key) or action_buttons[key].disabled or not MARKET.allowed(snapshot,action,good):return
+	error_message=""
+	set_pending(true)
+	action_requested.emit(action,good)
 
 func _render_site()->void:
 	var v:=_site_data(current_site)
@@ -442,6 +476,10 @@ func _update_buttons()->void:
 	var blocked:=pending or not _retry_action.is_empty()
 	if mode=="market" and action_buttons.has("hire_worker"):
 		action_buttons.hire_worker.disabled=blocked or int(p.hiredWorkers)>=int(c.maxWorkers) or _balance_gold()<int(c.hireGold)
+		for action in MARKET.ACTIONS:
+			for good in MARKET.GOODS:
+				var key:String=action+"_"+good
+				if action_buttons.has(key):action_buttons[key].disabled=blocked or not MARKET.allowed(snapshot,action,good)
 		return
 	if mode!="site" or action_buttons.is_empty():return
 	var v:=_site_data(current_site)

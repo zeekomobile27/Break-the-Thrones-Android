@@ -3,14 +3,16 @@ extends Node
 ## selected production site or market. Shares the live host transaction slot
 ## with construction so two mutations can never race from this client.
 const PANEL=preload("res://scripts/strategy/production_panel.gd")
-const ACTIONS=["hire_worker","assign_worker","unassign_worker","start_production","stop_production","collect_production"]
+const MARKET=preload("res://scripts/strategy/market_contract.gd")
+const ACTIONS=["hire_worker","assign_worker","unassign_worker","start_production","stop_production","collect_production","market_buy","market_sell"]
 const RESOURCES={"farm":"wheat","marble":"marble","mine":"gold","wood":"wood","stone":"stone"}
 const DEFINITIVE_ERRORS=[
 	"RESOURCES_INSUFFICIENT","WORKER_LIMIT","WORKER_ALREADY_ASSIGNED","NO_AVAILABLE_WORKERS",
 	"WORKER_REQUIRED","PRODUCTION_ALREADY_ACTIVE","PRODUCTION_NOT_ACTIVE","PRODUCTION_EMPTY",
 	"PRODUCTION_SITE_LOCKED","PRODUCTION_SITE_INVALID","PRODUCTION_STATE_INVALID","RESOURCE_LIMIT",
 	"STRATEGY_STATE_CHANGED","ACTION_INVALID","ACTION_FIELDS_INVALID","REQUEST_ID_REUSED",
-	"STRATEGY_SERVER_UPDATE_REQUIRED","REVISION_LIMIT","MEMBERSHIP_INVALID","ACCOUNT_UNAVAILABLE"
+	"STRATEGY_SERVER_UPDATE_REQUIRED","REVISION_LIMIT","MEMBERSHIP_INVALID","ACCOUNT_UNAVAILABLE",
+	"MARKET_REQUEST_INVALID","MARKET_QUOTE_CHANGED","MARKET_LOCKED","MARKET_DAILY_LIMIT","MARKET_STATE_INVALID"
 ]
 signal receipt_updated(data:Dictionary)
 var host:Node
@@ -117,6 +119,8 @@ func _matches_receipt(data:Dictionary)->bool:
 		return false
 	# The backend returns exactly expected+1 on first success or exact replay.
 	if not _integer(data.get("ownRevision"),int(body.expectedRevision)+1,int(body.expectedRevision)+1):return false
+	if str(body.action) in MARKET.ACTIONS:
+		return MARKET.matches(body,receipt,host.snapshot)
 	if str(body.action)=="collect_production":
 		var site:=str(body.site)
 		if not RESOURCES.has(site) or receipt.get("resource")!=RESOURCES[site]:return false
@@ -130,6 +134,8 @@ func _matches_receipt(data:Dictionary)->bool:
 func accept_receipt(data:Dictionary)->bool:
 	var has_any:bool=data.has("production") or (data.get("catalog",{}) is Dictionary and data.get("catalog",{}).has("production"))
 	if has_any and not valid_production(data):return false
+	if data.has("market") and not MARKET.valid(data):return false
+	if is_production_pending() and str(host.pending_action.action) in MARKET.ACTIONS and not MARKET.valid(data):return false
 	if not is_production_pending():return true
 	if not valid_production(data):return false
 	if data.get("receipt")==null:
@@ -182,6 +188,10 @@ func _request(action:String,site:String)->void:
 		if _selected_mode!="market" or bool(host.private_view) or not site.is_empty():
 			_apply_pending_ui()
 			return
+	elif action in MARKET.ACTIONS:
+		if _selected_mode!="market" or bool(host.private_view) or not MARKET.allowed(host.snapshot,action,site):
+			_apply_pending_ui()
+			return
 	elif _selected_mode!="site" or not bool(host.private_view) or site!=_selected_site or not RESOURCES.has(site):
 		_apply_pending_ui()
 		return
@@ -196,14 +206,18 @@ func _request(action:String,site:String)->void:
 		"requestId":Crypto.new().generate_random_bytes(16).hex_encode(),
 		"expectedRevision":int(host.snapshot.ownRevision)
 	}
-	# The callable strictly rejects extraneous site on hire.
-	if action!="hire_worker":body.site=site
+	# Route the NPC good and quoted market version, never a client price.
+	if action in MARKET.ACTIONS:
+		body.good=site
+		body.marketVersion=int(host.snapshot.market.version)
+	elif action!="hire_worker":body.site=site
 	host.pending_action=body
 	_dispatch(body)
 
 func _action_allowed(data:Dictionary,action:String,site:String)->bool:
 	var p:Dictionary=data.production
 	var c:Dictionary=data.catalog.production
+	if action in MARKET.ACTIONS:return MARKET.allowed(data,action,site)
 	if action=="hire_worker":return int(p.hiredWorkers)<int(c.maxWorkers) and int(data.resources.gold)>=int(c.hireGold)
 	if not RESOURCES.has(site):return false
 	var row:Dictionary=p.sites[site]
@@ -254,7 +268,10 @@ func _t(ar:String,en:String)->String:
 func _error_text(code:String)->String:
 	match code:
 		"WORKER_LIMIT":return _t("بلغت الحد الأقصى للعمال.","Worker limit reached.")
-		"RESOURCES_INSUFFICIENT":return _t("رصيد الذهب غير كافٍ.","Insufficient gold.")
+		"RESOURCES_INSUFFICIENT":return _t("رصيد الموارد أو الذهب غير كافٍ.","Insufficient resources or gold.")
+		"MARKET_DAILY_LIMIT":return _t("بلغت حصة المعاملات اليومية.","Daily trade allowance reached.")
+		"MARKET_QUOTE_CHANGED":return _t("تغيرت الأسعار؛ حدّث القرية.","Prices changed; refresh the village.")
+		"MARKET_LOCKED":return _t("ابنِ المنزل الأول لفتح التبادل.","Build your first home to unlock exchange.")
 		"NO_AVAILABLE_WORKERS":return _t("لا يوجد عامل متاح للتعيين.","No worker available to assign.")
 		"WORKER_ALREADY_ASSIGNED":return _t("يوجد عامل معيّن في هذا الموقع.","A worker is already assigned here.")
 		"WORKER_REQUIRED":return _t("عيّن عاملًا في هذا الموقع أولًا.","Assign a worker here first.")

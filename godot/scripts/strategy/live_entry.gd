@@ -553,7 +553,7 @@ func _select_landmark(landmark:Dictionary) -> void:
 	var actions:Array=[_outdoor_arc_action("details","التفاصيل","Details")]
 	if landmark.kind!="person":actions.append(_outdoor_arc_action("move","زيارة الموقع","Visit site"))
 	if landmark.kind=="market" and outdoor_hire_enabled:
-		actions.append(_outdoor_arc_action("hire","توظيف العمال","Hire workers"))
+		actions.append(_outdoor_arc_action("hire","سوق القرية" if PRODUCTION.MARKET.valid(snapshot) else "توظيف العمال","Village market" if PRODUCTION.MARKET.valid(snapshot) else "Hire workers"))
 	var node:Node3D=landmark.node
 	var box:AABB=landmark.bounds
 	_open_outdoor_arc(node.global_transform*box,actions)
