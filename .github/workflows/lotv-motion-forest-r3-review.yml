@@ -1,0 +1,203 @@
+name: Lords of the Valley - phase-matched mounted route and forest R3
+on:
+  push:
+    branches: [lotv-motion-forest-r3-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: lotv-motion-forest-r3-review
+  cancel-in-progress: true
+jobs:
+  review:
+    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && github.ref == 'refs/heads/lotv-motion-forest-r3-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GODOT_VERSION: 4.8-stable
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      LOTV_ART_NO_BLENDER_RENDER: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned official Godot editor
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}"
+          editor="Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fL --retry 3 -o SHA512-SUMS.txt "$url/SHA512-SUMS.txt"
+          curl -fL --retry 3 -o "$editor" "$url/$editor"
+          grep -F " $editor" SHA512-SUMS.txt > editor.sha512
+          sha512sum -c editor.sha512
+          unzip -q "$editor"
+          install -m755 "Godot_v${GODOT_VERSION}_linux.x86_64" "$RUNNER_TEMP/godot-ci"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot-ci" >> "$GITHUB_ENV"
+      - name: Install pinned Blender for isolated geometry generation
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          blender_file="blender-4.3.2-linux-x64.tar.xz"
+          # Fixed Blender release + pinned SHA256. Official primary/redirect
+          # and project-listed mirrors: https://projects.blender.org/infrastructure/mirror/wiki
+          # A 403 from one download host must not prevent the build.
+          printf "%s  %s\n" "4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6" "$blender_file" > blender-check.sha256
+          blender_ok=0
+          for blender_url in \
+            "https://mirror.blender.org/release/Blender4.3" \
+            "https://ftp.halifax.rwth-aachen.de/blender/release/Blender4.3" \
+            "https://mirrors.ocf.berkeley.edu/blender/release/Blender4.3" \
+            "https://mirror.clarkson.edu/blender/release/Blender4.3" \
+            "https://download.blender.org/release/Blender4.3"; do
+            rm -f "$blender_file"
+            echo "Trying official Blender mirror: $blender_url"
+            if curl --fail --location --retry 1 --retry-connrefused --connect-timeout 15 --max-time 240 -o "$blender_file" "$blender_url/$blender_file" && sha256sum -c blender-check.sha256; then
+              blender_ok=1
+              break
+            fi
+          done
+          test "$blender_ok" = 1
+          sha256sum -c blender-check.sha256
+          tar -xf "$blender_file"
+          cd "$GITHUB_WORKSPACE"
+          echo "BLENDER_BIN=$RUNNER_TEMP/blender-4.3.2-linux-x64/blender" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Lords-of-the-Valley-Strategy-55-APK-verified
+          repository: zeekomobile27/Break-the-Thrones-Android
+          run-id: 52989794145
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/official-255
+      - name: Extract exact signed 255 resource tree without runtime configuration
+        run: |
+          set -euo pipefail
+          python3 tools/verify_visual_approval.py
+          mkdir -p delivery/review-r3 "$RUNNER_TEMP/exported-255"
+          python3 - <<'PY2'
+          import os,pathlib,zipfile,hashlib
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          apk=root/'official-255/lords-of-the-valley.apk'
+          assert hashlib.sha256(apk.read_bytes()).hexdigest()=='96aada1c9885942f006de4bca9dea1e3d39a5de05865106f587ec9ae70c80542'
+          dest=(root/'exported-255').resolve()
+          with zipfile.ZipFile(apk) as z:
+            for n in z.namelist():
+              if not n.startswith('assets/') or n.endswith('/') or n=='assets/config/runtime.json':continue
+              p=dest/n.removeprefix('assets/')
+              assert p.resolve().is_relative_to(dest)
+              p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(z.read(n))
+          assert not (dest/'config/runtime.json').exists() and (dest/'project.binary').exists()
+          PY2
+      - name: Generate actual merged rig, pivot and phase-specific start-stop animations
+        run: |
+          set -euo pipefail
+          export C="$RUNNER_TEMP/motion-r3"
+          mkdir -p "$C" "$C/merged"
+          report="$GITHUB_WORKSPACE/delivery/review-r3"
+          "$BLENDER_BIN" -b -t 4 --factory-startup --python-exit-code 1 --python tools/generate-godot-avatar.py > "$report/avatar.log"
+          "$BLENDER_BIN" -b -t 4 --factory-startup --python-exit-code 1 --python tools/prepare_estate_horse.py > "$report/horse.log"
+          "$BLENDER_BIN" -b -t 4 --factory-startup --python-exit-code 1 --python art/source/build_companion_avatar_review.py -- "$GITHUB_WORKSPACE/third_party/makehuman" "$C/character" "$RUNNER_TEMP/lotv-human" "$C/road_companion_review.glb" > "$report/companion.log"
+          "$BLENDER_BIN" -b -t 4 --factory-startup --python-exit-code 1 --python art/source/build_companion_saddle_review.py -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$C/saddle" "$RUNNER_TEMP/lotv-human" > "$report/saddle.log"
+          for kind in companion walk; do
+            "$BLENDER_BIN" -b -t 4 --factory-startup --python-exit-code 1 --python "art/source/build_mounted_${kind}_review.py" -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$C/saddle/saddle_review.glb" "$C/road_companion_review.glb" "$C/$kind" "$GITHUB_WORKSPACE/third_party/makehuman" > "$report/$kind.log"
+          done
+          python3 tools/verify_mounted_companion_review.py "$C/companion/mounted_companion_idle_review.glb" "$C/companion/mounted-idle-review.json"
+          python3 tools/verify_mounted_walk_review.py "$C/walk/mounted_companion_walk_review.glb" "$C/walk/mounted-walk-review.json"
+          python3 art/motion_study/merge_idle_walk.py "$C/companion/mounted_companion_idle_review.glb" "$C/walk/mounted_companion_walk_review.glb" "$C/merged/idle_walk.glb" | tee "$report/merge.log"
+          for side in left right; do
+            direction=1; title=MountedPivotLeft_Review
+            if test "$side" = right; then direction=-1; title=MountedPivotRight_Review; fi
+            "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/build_pivot.py -- "$C/companion/mounted_companion_idle_review.glb" "$C/pivot-$side" "$direction" > "$report/pivot-$side.log"
+            "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/export_full_clip.py -- "$C/pivot-$side/pivot-review.blend" "$C/pivot-$side/pivot-export.glb" "$title" > "$report/pivot-$side-export.log"
+          done
+          for kind in start stop; do
+            "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/build_transition.py -- "$C/merged/idle_walk.glb" "$C/transition-$kind" "$kind" > "$report/transition-$kind.log"
+          done
+          "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/export_full_clip.py -- "$C/transition-start/transition-review.blend" "$C/transition-start/transition-export.glb" MountedStart_Review > "$report/start-export.log"
+          "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/reverse_stop_export.py -- "$C/transition-stop/transition-review.blend" "$C/transition-stop/transition-export.glb" > "$report/stop-export.log"
+          for pair in "2137 0.2136865767378766" "4024 0.40240808555820884" "6000 0.6"; do
+            read -r code phase <<< "$pair"
+            "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/build_transition.py -- "$C/merged/idle_walk.glb" "$C/stop-$code" stop "$phase" > "$report/stop-$code.log"
+            "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/reverse_stop_export.py -- "$C/stop-$code/transition-review.blend" "$C/stop-$code/transition-export.glb" "MountedStopReverse_Review_P$code" > "$report/stop-$code-export.log"
+          done
+          python3 art/motion_study/append_clips.py "$C/merged/idle_walk.glb" "$C/pivot-left/pivot-export.glb" "$C/pivot-right/pivot-export.glb" "$C/transition-start/transition-export.glb" "$C/transition-stop/transition-export.glb" "$C/stop-2137/transition-export.glb" "$C/stop-4024/transition-export.glb" "$C/stop-6000/transition-export.glb" "$C/merged/nine_clips_review.glb" | tee "$report/append.log"
+          "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/verify_transition_import.py -- "$C/merged/nine_clips_review.glb" "$C/transition-start/transition-report.json" "$C/transition-stop/transition-report.json" "$C/stop-2137/transition-report.json" "$C/stop-4024/transition-report.json" "$C/stop-6000/transition-report.json" "$report/transition-import.json" > "$report/transition-import.log"
+          "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/motion_study/sample_clip_soles.py -- "$C/merged/nine_clips_review.glb" "$report/clip-soles.json" > "$report/clip-soles.log"
+          cp "$C/merged/nine_clips_review.glb" "$report/actual-review-model.glb"
+          cp "$C/merged/nine_clips_review.json" "$report/nine-clips.json"
+          for dir in pivot-left pivot-right transition-start transition-stop stop-2137 stop-4024 stop-6000; do
+            mkdir -p "$report/$dir"
+            cp "$C/$dir/"*-report.json "$report/$dir/"
+          done
+      - name: Generate four LOD actual compact forest cypresses
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/forest-r3" delivery/review-r3/cypress
+          python3 - <<'PY2'
+          import os,pathlib,json,subprocess,hashlib
+          info=json.load(open('art/forest_study/PINE-BARK-PINS.json'))
+          base=pathlib.Path(os.environ['RUNNER_TEMP'])/'forest-r3'
+          for n,p in info['files'].items():
+            f=base/n;subprocess.run(['curl','-fsSL','--retry','3','--max-time','60',p['url'],'-o',str(f)],check=True)
+            data=f.read_bytes()
+            assert len(data)==p['size'] and hashlib.md5(data).hexdigest()==p['md5'] and hashlib.sha256(data).hexdigest()==p['sha256']
+          PY2
+          "$BLENDER_BIN" -b -t 4 --python-exit-code 1 --python art/forest_study/build_compact_cypress_r3.py -- "$RUNNER_TEMP/forest-r3" "$GITHUB_WORKSPACE/delivery/review-r3/cypress" > delivery/review-r3/cypress-generate.log
+      - name: Import isolated review assets and test exact signed resource tree
+        run: |
+          set -euo pipefail
+          I="$RUNNER_TEMP/review-import"
+          D="$RUNNER_TEMP/exported-255"
+          mkdir -p "$I/art/character" "$I/art/world/forest_cypress_review"
+          cp delivery/review-r3/actual-review-model.glb "$I/art/character/mounted_six_plus_review.glb"
+          cp -r delivery/review-r3/cypress/*.glb delivery/review-r3/cypress/shared_textures "$I/art/world/forest_cypress_review/"
+          cat > "$I/project.godot" <<'GD'
+          config_version=5
+          [application]
+          config/name="Isolated review model"
+          config/features=PackedStringArray("4.8","Mobile")
+          [rendering]
+          renderer/rendering_method="mobile"
+          textures/vram_compression/import_etc2_astc=true
+          GD
+          bash tools/run-validated-godot.sh delivery/review-r3/import.log "$GODOT_BIN" --headless --path "$I" --editor --import
+          cp -a "$I/art/character/mounted_six_plus_review"* "$D/art/character/"
+          cp -a "$I/art/world/forest_cypress_review" "$D/art/world/"
+          cp -a "$I/.godot/imported/." "$D/.godot/imported/"
+          export LOTV_ROUTE_NETWORK_REPORT="$GITHUB_WORKSPACE/godot/tests/fixtures/mounted-seat85-review.json"
+          export LOTV_HOOF_CONTACT_REPORT="$GITHUB_WORKSPACE/delivery/review-r3/clip-soles.json"
+          export LOTV_WORLD_MOTION_REPORT="$GITHUB_WORKSPACE/delivery/review-r3/actual-pack-motion-headless.json"
+          bash tools/run-validated-godot.sh delivery/review-r3/motion-headless.log timeout 180s "$GODOT_BIN" --headless --path "$D" --script "$GITHUB_WORKSPACE/godot/tests/mounted_transition_route_review.gd"
+          grep -Fx 'PASS actual phase-matched mounted route fixture, no live movement' delivery/review-r3/motion-headless.log
+          export LOTV_FOREST_LAYOUT="$GITHUB_WORKSPACE/godot/tests/fixtures/forest-layout-r2.json"
+          export LOTV_FOREST_REPORT="$GITHUB_WORKSPACE/delivery/review-r3/actual-pack-forest-headless.json"
+          bash tools/run-validated-godot.sh delivery/review-r3/forest-headless.log timeout 180s "$GODOT_BIN" --headless --path "$D" --script "$GITHUB_WORKSPACE/godot/tests/forest_habitat_r3_review.gd"
+          grep -Fx 'PASS actual terrain grounded forest habitat geometry, shared LOD, all sites preserved' delivery/review-r3/forest-headless.log
+      - name: Render Mobile Vulkan at the original approved camera
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null || ! compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends xvfb xauth mesa-vulkan-drivers
+          fi
+          export VK_ICD_FILENAMES="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
+          test -s "$VK_ICD_FILENAMES"
+          D="$RUNNER_TEMP/exported-255"
+          export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/review-r3"
+          export LOTV_ROUTE_NETWORK_REPORT="$GITHUB_WORKSPACE/godot/tests/fixtures/mounted-seat85-review.json"
+          export LOTV_HOOF_CONTACT_REPORT="$GITHUB_WORKSPACE/delivery/review-r3/clip-soles.json"
+          export LOTV_WORLD_MOTION_REPORT="$GITHUB_WORKSPACE/delivery/review-r3/actual-pack-motion-render.json"
+          bash tools/run-validated-godot.sh delivery/review-r3/motion-render.log timeout 1200s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path "$D" --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --resolution 720x1600 --script "$GITHUB_WORKSPACE/godot/tests/mounted_transition_route_review.gd"
+          for i in $(seq -w 0 11); do test -s "delivery/review-r3/motion_$i.png"; done
+          export LOTV_FOREST_LAYOUT="$GITHUB_WORKSPACE/godot/tests/fixtures/forest-layout-r2.json"
+          export LOTV_FOREST_REPORT="$GITHUB_WORKSPACE/delivery/review-r3/actual-pack-forest-render.json"
+          bash tools/run-validated-godot.sh delivery/review-r3/forest-render.log timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path "$D" --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --resolution 720x1600 --script "$GITHUB_WORKSPACE/godot/tests/forest_habitat_r3_review.gd"
+          for i in forest-01-original forest-02-groves forest-03-west-detail forest-04-east-detail; do test -s "delivery/review-r3/$i.png"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: actual-255-phase-matched-motion-forest-r3-review
+          path: delivery/review-r3/
+          if-no-files-found: error
+          retention-days: 7
