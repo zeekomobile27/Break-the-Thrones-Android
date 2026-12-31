@@ -102,10 +102,41 @@ jobs:
           export VK_ICD_FILENAMES="$icd"
           export LOTV_QUALITY_REVIEW_ONLY=1
           export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/quality-review"
-          bash tools/run-validated-godot.sh delivery/quality-review/mobile-render.log timeout 480s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --resolution 720x1600 --script res://tests/strategy_visual_review.gd
-          for quality in smooth balanced high; do test -s "delivery/quality-review/quality-$quality.png"; done
+          # Mesa llvmpipe may not tear down after the script's explicit PASS.
+          # Only tolerate the bounded exit timeout when all evidence is complete.
+          set +e
+          bash tools/run-validated-godot.sh delivery/quality-review/mobile-render.log timeout 240s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --resolution 720x1600 --script res://tests/strategy_visual_review.gd
+          rc=$?
+          set -e
+          if [[ "$rc" != 0 && "$rc" != 124 ]]; then exit "$rc"; fi
+          grep -Fx 'PASS actual identical-camera native/balanced/smooth mobile renderer captures; not phone FPS' delivery/quality-review/mobile-render.log
+          if grep -Ei 'SCRIPT[[:space:]]+ERROR|PARSER?[[:space:]]+ERROR|ASSERTION[[:space:]]+FAILED|SHADER[[:space:]]+ERROR|FAILED[[:space:]]+TO[[:space:]]+COMPILE[[:space:]]+SHADER|SHADER[[:space:]]+COMPILATION[[:space:]]+FAILED' delivery/quality-review/mobile-render.log; then exit 1; fi
+          python3 - <<'PY'
+          import hashlib, pathlib, struct, zlib
+          digests=set()
+          for quality in ("smooth","balanced","high"):
+              p=pathlib.Path("delivery/quality-review") / f"quality-{quality}.png"
+              raw=p.read_bytes()
+              assert raw.startswith(b"\x89PNG\r\n\x1a\n"), p
+              pos=8; tags=[]
+              while pos<len(raw):
+                  length=struct.unpack_from(">I",raw,pos)[0]
+                  tag=raw[pos+4:pos+8]; end=pos+8+length
+                  assert end+4<=len(raw),p
+                  assert zlib.crc32(raw[pos+4:end]) == struct.unpack_from(">I",raw,end)[0],p
+                  if tag==b"IHDR":
+                      assert struct.unpack_from(">II",raw,pos+8)==(720,1600),p
+                  tags.append(tag); pos=end+4
+                  if tag==b"IEND":break
+              assert pos==len(raw) and tags[0]==b"IHDR" and b"IDAT" in tags and tags[-1]==b"IEND",p
+              digests.add(hashlib.sha256(raw).hexdigest())
+          assert len(digests)==3, "the three visual captures must differ"
+          print("PASS three complete distinct 720x1600 PNG files with verified CRC")
+          PY
+          if [[ "$rc" == 124 ]]; then echo 'All render assertions and PNG checks passed before the known llvmpipe exit teardown timeout.'; fi
           printf '%s\n' 'Three actual Godot mobile renderer captures with the same approved camera and scene; desktop software Vulkan, not phone FPS. No keys, accounts or production writes.' > delivery/quality-review/README.txt
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: LOTV-native-graphics-quality-review
           path: delivery/quality-review/
