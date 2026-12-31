@@ -6,12 +6,14 @@ const PrivateCourt = preload("res://scripts/strategy/fixed_castle.gd")
 const OutdoorHUD=preload("res://scripts/strategy/outdoor_royal_hud.gd")
 const ARC=preload("res://scripts/strategy/context_arc.gd")
 const PRODUCTION=preload("res://scripts/strategy/production_coordinator.gd")
+const STORE=preload("res://scripts/strategy/store_panel.gd")
 const STARTER_PACK=preload("res://scripts/strategy/starter_pack_panel.gd")
 const DAILY=preload("res://scripts/strategy/daily_life_contract.gd")
 const DAILY_PANEL=preload("res://scripts/strategy/daily_life_panel.gd")
 const RESIDENT_REQUEST=preload("res://scripts/strategy/resident_request_contract.gd")
 const RESIDENT_PANEL=preload("res://scripts/strategy/resident_request_panel.gd")
 var starter_pack_panel:Control
+var store_panel:Control
 var daily_panel:Control
 var resident_request_panel:Control
 var resident_panel_index:=-1
@@ -134,6 +136,7 @@ func _outdoor_hud_action(key:String)->void:
 		"castle":_focus_own()
 		"market":_focus_market()
 		"bag":_open_starter_pack()
+		"store":_open_store()
 		"tasks","heroes":
 			if world_ready and not request_busy and is_instance_valid(session):
 				_focus_own()
@@ -155,6 +158,7 @@ func _clear_outdoor_selection()->void:
 	_update_info()
 
 func _close_outdoor_overlays()->void:
+	if is_instance_valid(store_panel):store_panel.hide()
 	if is_instance_valid(outdoor_arc):outdoor_arc.close()
 	if is_instance_valid(outdoor_royal_hud):outdoor_royal_hud.hide_modal()
 	outdoor_panel_mode=""
@@ -627,6 +631,49 @@ func _select(index:int) -> void:
 		box=residence.global_transform*home_bounds_by_tier[tier]
 	_open_outdoor_arc(box,actions)
 
+func _open_store()->void:
+	if not world_ready or request_busy:return
+	production_coordinator.close()
+	_close_outdoor_overlays()
+	_stop_camera_motion()
+	fingers.clear()
+	_reset_gesture()
+	_release_world_mouse()
+	if is_instance_valid(private_court):
+		private_court.reset_input()
+		private_court._close_modal()
+	if is_instance_valid(starter_pack_panel):starter_pack_panel.hide()
+	if not is_instance_valid(store_panel):
+		var layer:=CanvasLayer.new()
+		layer.name="RoyalStoreCanvas"
+		layer.layer=46
+		add_child(layer)
+		store_panel=STORE.new()
+		layer.add_child(store_panel)
+		store_panel.route_requested.connect(_store_route)
+	store_panel.present(snapshot,language,request_busy)
+	store_panel.show()
+
+func _store_route(key:String)->void:
+	if not world_ready or request_busy:return
+	match key:
+		"castle","farm":
+			_focus_own()
+			if private_view and is_instance_valid(private_court):
+				private_court.select_region("keep" if key=="castle" else "farm")
+		"market":
+			_focus_market()
+			if PRODUCTION.MARKET.valid(snapshot):
+				for landmark:Dictionary in landmarks:
+					if landmark.kind=="market":
+						_select_landmark(landmark)
+						production_coordinator.open_market()
+						break
+		"bag":_open_starter_pack()
+		"heroes":
+			_focus_own()
+			if private_view and is_instance_valid(private_court):private_court._hud_pressed("heroes")
+
 func _starter_pack_available()->bool:
 	return world_ready and STARTER_PACK.valid_pack(snapshot)
 
@@ -653,6 +700,7 @@ func _open_starter_pack()->void:
 		layer.add_child(starter_pack_panel)
 		starter_pack_panel.claim_requested.connect(_claim_starter_pack)
 		starter_pack_panel.refresh_requested.connect(_refresh)
+		starter_pack_panel.store_requested.connect(_open_store)
 	starter_pack_panel.present(snapshot,language,request_busy,pending_action)
 	starter_pack_panel.show()
 
@@ -767,7 +815,7 @@ func _deliver_resident_request()->void:
 	session.strategy_request(pending_action.duplicate(true))
 
 func _production_overlay_open()->bool:
-	return (is_instance_valid(resident_request_panel) and resident_request_panel.is_visible_in_tree()) or (is_instance_valid(daily_panel) and daily_panel.is_visible_in_tree()) or (is_instance_valid(starter_pack_panel) and starter_pack_panel.is_visible_in_tree()) or (is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch()) or (is_instance_valid(private_court) and ((is_instance_valid(private_court.story_panel) and private_court.story_panel.is_visible_in_tree()) or (is_instance_valid(private_court.hero_panel) and private_court.hero_panel.is_visible_in_tree())))
+	return (is_instance_valid(store_panel) and store_panel.is_visible_in_tree()) or (is_instance_valid(resident_request_panel) and resident_request_panel.is_visible_in_tree()) or (is_instance_valid(daily_panel) and daily_panel.is_visible_in_tree()) or (is_instance_valid(starter_pack_panel) and starter_pack_panel.is_visible_in_tree()) or (is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch()) or (is_instance_valid(private_court) and ((is_instance_valid(private_court.story_panel) and private_court.story_panel.is_visible_in_tree()) or (is_instance_valid(private_court.hero_panel) and private_court.hero_panel.is_visible_in_tree())))
 
 func _input(event:InputEvent)->void:
 	if _production_overlay_open():return
@@ -852,6 +900,7 @@ func _signed_out() -> void:
 	resident_panel_index=-1
 	if is_instance_valid(daily_panel):daily_panel.clear()
 	if is_instance_valid(starter_pack_panel):starter_pack_panel.clear()
+	if is_instance_valid(store_panel):store_panel.clear()
 	if is_instance_valid(production_coordinator):production_coordinator.clear()
 	outdoor_hire_enabled=false
 	_close_outdoor_overlays()
@@ -919,6 +968,7 @@ func _update_info() -> void:
 	if is_instance_valid(resident_request_panel):resident_request_panel.present(snapshot,language,request_busy,pending_action,resident_panel_index)
 	if is_instance_valid(daily_panel):daily_panel.present(snapshot,language,request_busy,pending_action)
 	if is_instance_valid(starter_pack_panel):starter_pack_panel.present(snapshot,language,request_busy,pending_action)
+	if is_instance_valid(store_panel) and store_panel.visible:store_panel.present(snapshot,language,request_busy)
 	if is_instance_valid(production_coordinator) and production_coordinator.panel.language!=language:
 		production_coordinator.sync_language()
 	if not is_instance_valid(resource_label):

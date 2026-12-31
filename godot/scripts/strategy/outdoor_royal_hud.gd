@@ -97,7 +97,7 @@ func _skin(fill:Color)->StyleBoxFlat:
 	return s
 
 func _label(key:String)->String:
-	return str({"settings":_t("الإعدادات","Settings"),"heroes":_t("الأبطال","Heroes"),"tasks":_t("المهام","Tasks"),"castle":_t("قلعتي","My castle"),"market":_t("السوق","Market"),"bag":_t("الحقيبة","Bag"),"lang":"AR / EN","refresh":_t("تحديث","Refresh"),"logout":_t("خروج","Sign out"),"close":_t("إغلاق","Close")}.get(key,key))
+	return str({"settings":_t("الإعدادات","Settings"),"store":_t("متجر الوادي","Valley store"),"heroes":_t("الأبطال","Heroes"),"tasks":_t("المهام","Tasks"),"castle":_t("قلعتي","My castle"),"market":_t("السوق","Market"),"bag":_t("الحقيبة","Bag"),"lang":"AR / EN","refresh":_t("تحديث","Refresh"),"logout":_t("خروج","Sign out"),"close":_t("إغلاق","Close")}.get(key,key))
 
 func _locked(key:String)->bool:
 	return key in LOCKED or (key=="bag" and not starter_pack_available)
@@ -117,6 +117,7 @@ func _relabel()->void:
 		modal_buttons.quality.tooltip_text=_t("اضغط للتبديل بين مستويات الجودة","Tap to cycle graphics quality")
 		modal_buttons.refresh.disabled=not receipt_ready or busy
 		modal_buttons.logout.disabled=not receipt_ready
+		modal_buttons.store.disabled=not receipt_ready or busy
 
 func _create_modal()->void:
 	modal=PanelContainer.new()
@@ -140,7 +141,7 @@ func _create_modal()->void:
 	var grid:=GridContainer.new()
 	grid.columns=2
 	v.add_child(grid)
-	for key in ["quality","lang","refresh","logout","close"]:
+	for key in ["quality","store","lang","refresh","logout","close"]:
 		var b:=Button.new()
 		b.name="Action_"+key
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -151,7 +152,7 @@ func _create_modal()->void:
 		b.add_theme_stylebox_override("pressed",_skin(Color("#2d1b10")))
 		b.add_theme_stylebox_override("disabled",_skin(Color("#332d27")))
 		b.pressed.connect(_modal_pressed.bind(key))
-		if key=="quality":
+		if key in ["quality","store"]:
 			v.add_child(b)
 			v.move_child(b,grid.get_index())
 		else:grid.add_child(b)
@@ -172,6 +173,11 @@ func _modal_pressed(key:String)->void:
 	if key=="close":hide_modal();return
 	if key=="refresh" and (not receipt_ready or busy):return
 	if key=="logout" and not receipt_ready:return
+	if key=="store":
+		if receipt_ready and not busy:
+			hide_modal()
+			action_requested.emit(key)
+		return
 	if key in ["quality","lang","refresh","logout"]:
 		if key=="logout":hide_modal()
 		action_requested.emit(key)

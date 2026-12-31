@@ -2,6 +2,8 @@ extends Control
 ## Authenticated free readiness progression. This roster does not manufacture
 ## a combat unit, weapon, resource reward, equipped skin or traveling character.
 ## The on-screen timer is illustrative; only a verified server receipt advances.
+const ROYAL=preload("res://scripts/strategy/royal_window.gd")
+const EMBLEM=preload("res://assets/castle/icons/heroes.png")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
@@ -21,44 +23,56 @@ var time_label:Label
 var finish_button:Button
 var timer:Timer
 var receipt_tick:=0
+var roster:HBoxContainer
+var collection:Label
+var stage:VBoxContainer
+var help_button:Button
+var slot:=0
+var detail:=""
+
 
 func _ready()->void:
 	name="HeroReadinessPanel"
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter=Control.MOUSE_FILTER_STOP
-	var dim:=ColorRect.new()
-	dim.color=Color(.045,.025,.012,.58)
-	dim.mouse_filter=Control.MOUSE_FILTER_STOP
-	add_child(dim)
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var panel:=PanelContainer.new()
-	panel.add_theme_stylebox_override("panel",_skin(Color(.12,.064,.03,.98),14,18))
+	ROYAL.background(self)
+	var panel:=MarginContainer.new()
+	for margin in ["left","right","top","bottom"]:panel.add_theme_constant_override("margin_"+margin,16)
 	add_child(panel)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	panel.anchor_top=.19
-	panel.anchor_bottom=.92
-	panel.offset_left=18
-	panel.offset_right=-18
 	var column:=VBoxContainer.new()
-	column.add_theme_constant_override("separation",10)
+	column.add_theme_constant_override("separation",14)
 	panel.add_child(column)
-	var top:=HBoxContainer.new()
-	column.add_child(top)
-	heading=_label("",28,GOLD)
+	var top:=ROYAL.title_bar(column)
+	top.layout_direction=Control.LAYOUT_DIRECTION_LTR
+	close_button=ROYAL.button("",close,20)
+	close_button.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN
+	close_button.custom_minimum_size.x=92
+	top.add_child(close_button)
+	heading=ROYAL.label("",30,GOLD)
 	heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
-	close_button=_button("",close)
-	close_button.size_flags_horizontal=Control.SIZE_SHRINK_END
-	close_button.custom_minimum_size.x=100
-	top.add_child(close_button)
+	help_button=ROYAL.button("",_show_detail.bind("help"),20)
+	help_button.size_flags_horizontal=Control.SIZE_SHRINK_END
+	help_button.custom_minimum_size.x=74
+	top.add_child(help_button)
+	collection=ROYAL.label("",21,ROYAL.MUTED)
+	column.add_child(collection)
+	roster=HBoxContainer.new()
+	roster.add_theme_constant_override("separation",8)
+	column.add_child(roster)
 	var scroll:=ScrollContainer.new()
 	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	column.add_child(scroll)
-	body=VBoxContainer.new()
-	body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation",11)
-	scroll.add_child(body)
+	var content:=VBoxContainer.new()
+	content.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	content.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	content.add_theme_constant_override("separation",14)
+	scroll.add_child(content)
+	stage=ROYAL.card(content)
+	stage.get_parent().size_flags_vertical=Control.SIZE_EXPAND_FILL
+	body=ROYAL.card(content)
 	timer=Timer.new()
 	timer.wait_time=1.0
 	add_child(timer)
@@ -90,20 +104,7 @@ func _label(value:String,fs:int,color:Color=LIGHT)->Label:
 	return l
 
 func _button(value:String,cb:Callable)->Button:
-	var b:=Button.new()
-	b.text=value
-	b.custom_minimum_size=Vector2(0,52)
-	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	b.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	b.add_theme_font_override("font",FONT)
-	b.add_theme_font_size_override("font_size",20)
-	b.add_theme_color_override("font_color",LIGHT)
-	b.add_theme_stylebox_override("normal",_skin(Color("#59351a"),8,7))
-	b.add_theme_stylebox_override("hover",_skin(Color("#805025"),8,7))
-	b.add_theme_stylebox_override("pressed",_skin(Color("#2d1b10"),8,7))
-	b.add_theme_stylebox_override("disabled",_skin(Color("#332d27"),8,7))
-	b.pressed.connect(cb)
-	return b
+	return ROYAL.button(value,cb)
 
 func _put(value:String,fs:=21,color:=LIGHT)->Label:
 	var l:=_label(value,fs,color)
@@ -146,7 +147,10 @@ func open_for(auth_session:Node,lang:String)->void:
 	language="ar" if lang=="ar" else "en"
 	layout_direction=Control.LAYOUT_DIRECTION_RTL if language=="ar" else Control.LAYOUT_DIRECTION_LTR
 	heading.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT if language=="ar" else HORIZONTAL_ALIGNMENT_LEFT
-	heading.text=_t("الأبطال • تأهيل الرفيق","Heroes • Companion readiness")
+	heading.text=_t("الأبطال","Heroes")
+	help_button.text=_t("مساعدة","Help")
+	slot=0
+	detail=""
 	close_button.text=_t("إغلاق","Close")
 	show()
 	if requesting:_render()
@@ -165,6 +169,8 @@ func clear_session()->void:
 	snapshot={}
 	pending={}
 	receipt_tick=0
+	slot=0
+	detail=""
 
 func _request(req:Dictionary)->void:
 	if requesting or not is_instance_valid(session):return
@@ -218,14 +224,92 @@ func _update_countdown()->void:
 	finish_button.disabled=secs>0 or requesting
 	if secs==0:timer.stop()
 
+func _empty_node(host:Node)->void:
+	for c in host.get_children():
+		host.remove_child(c)
+		c.queue_free()
+
+func _choose_slot(i:int)->void:
+	slot=clampi(i,0,2)
+	detail=""
+	_render()
+
+func _show_detail(key:String)->void:
+	detail="" if detail==key else key
+	_render()
+
+func _render_roster()->void:
+	_empty_node(roster)
+	var names:=[_t("رفيق الدرب","Road companion"),_t("الرفيق الثاني","Second companion"),_t("الرفيق الثالث","Third companion")]
+	var owned:=not snapshot.is_empty() and int(snapshot.level)>0
+	collection.text=_t("الرفاق المتاحون: %d / 3","Companions recruited: %d / 3")%int(owned)
+	for i in 3:
+		var b:=ROYAL.button(names[i]+("\n"+_t("مقفل","Locked") if i>0 else ""),_choose_slot.bind(i),18)
+		b.icon=EMBLEM
+		b.expand_icon=true
+		b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
+		b.custom_minimum_size=Vector2(0,108)
+		if i==slot:b.add_theme_stylebox_override("normal",ROYAL.frame(Color("#76502a"),7,GOLD))
+		roster.add_child(b)
+
+func _render_stage()->void:
+	_empty_node(stage)
+	var title:=_t("رفيق الدرب","Road companion") if slot==0 else (_t("الرفيق الثاني","Second companion") if slot==1 else _t("الرفيق الثالث","Third companion"))
+	stage.add_child(ROYAL.label(title,28,GOLD))
+	var row:=HBoxContainer.new()
+	row.add_theme_constant_override("separation",8)
+	row.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	stage.add_child(row)
+	var left:=VBoxContainer.new()
+	left.custom_minimum_size.x=103
+	left.alignment=BoxContainer.ALIGNMENT_CENTER
+	row.add_child(left)
+	left.add_child(ROYAL.button(_t("التأهيل","Readiness"),_show_detail.bind("readiness"),17))
+	left.add_child(ROYAL.button(_t("المهارات","Skills"),_show_detail.bind("skills"),17))
+	var center:=VBoxContainer.new()
+	center.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	center.alignment=BoxContainer.ALIGNMENT_CENTER
+	row.add_child(center)
+	var emblem:=ROYAL.icon(EMBLEM,320)
+	if slot>0:emblem.modulate=Color(.55,.55,.55,1)
+	center.add_child(emblem)
+	center.add_child(ROYAL.label(_t("شارة الرفيق","Companion emblem") if slot==0 else _t("مقفل","Locked"),19,ROYAL.MUTED))
+	var right:=VBoxContainer.new()
+	right.custom_minimum_size.x=103
+	right.alignment=BoxContainer.ALIGNMENT_CENTER
+	row.add_child(right)
+	right.add_child(ROYAL.button(_t("القصة","Story"),_show_detail.bind("story"),17))
+	right.add_child(ROYAL.button(_t("التجهيز","Gear"),_show_detail.bind("gear"),17))
+	var nav:=HBoxContainer.new()
+	stage.add_child(nav)
+	var prev:=ROYAL.button(_t("السابق","Previous"),_choose_slot.bind(slot-1),18)
+	prev.disabled=slot==0
+	nav.add_child(prev)
+	var indicator:=ROYAL.label("%d / 3"%(slot+1),23,GOLD)
+	indicator.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	nav.add_child(indicator)
+	var next:=ROYAL.button(_t("التالي","Next"),_choose_slot.bind(slot+1),18)
+	next.disabled=slot==2
+	nav.add_child(next)
+	if detail!="":
+		var msg:=""
+		match detail:
+			"help":msg=_t("تتقدم عبر المهام والتأهيل المجاني. يؤكد السيرفر كل خطوة.","Progress through missions and free readiness. Every step is confirmed by the server.")
+			"readiness":msg=_t("الدرجة المؤكدة: %d / 3","Confirmed readiness: %d / 3")%int(snapshot.get("level",0)) if slot==0 and not snapshot.is_empty() else _t("التأهيل غير متاح لهذا الرفيق.","Readiness is unavailable for this companion.")
+			"story":msg=_t("تفتح الشخصية من القصة والمهام الخاصة بها.","This companion unlocks through their own story and missions.")
+			"skills","gear":msg=_t("ستتاح بعد اكتمال النظام الخاص بالرفاق.","Available when the companion system is complete.")
+		stage.add_child(ROYAL.label(msg,20))
+		stage.add_child(ROYAL.button(_t("إغلاق التفاصيل","Close details"),_show_detail.bind(detail),18))
+
 func _render()->void:
 	if not is_instance_valid(body):return
 	timer.stop()
 	time_label=null
 	finish_button=null
-	for c in body.get_children():
-		body.remove_child(c)
-		c.queue_free()
+	_empty_node(body)
+	_render_roster()
+	_render_stage()
 	close_button.disabled=requesting
 	if requesting:
 		_put(_t("جاري استرجاع حالة الرفيق…","Retrieving companion state…"),21,GOLD)
@@ -239,7 +323,10 @@ func _render()->void:
 		_put(_t("حالة الرفيق غير متاحة حاليًا.","The companion is currently unavailable."))
 		_btn(_t("تحديث","Refresh"),_refresh)
 		return
-	_put(_t("رفيق الدرب","Road companion"),29,GOLD)
+	if slot!=0:
+		_put(_t("مقفل حتى مهمته الخاصة","Locked until their own mission"),25,GOLD)
+		_put(_t("لا يمكن شراؤه أو فتحه الآن.","Cannot be purchased or unlocked yet."))
+		return
 	_put(_t("أول رفيق أساسي • تأهيل خيّال بلا قتال أو شراء","First basic companion • Rider readiness, no combat or purchase"),20)
 	var level:=int(snapshot.level)
 	if level==0:
@@ -250,6 +337,14 @@ func _render()->void:
 		b.disabled=not snapshot.recruitAvailable
 	else:
 		_put(_t("درجة التأهيل %d من %d","Readiness %d of %d")%[level,int(snapshot.maxLevel)],24,GOLD)
+		var progress:=ProgressBar.new()
+		progress.max_value=3
+		progress.value=level
+		progress.show_percentage=false
+		progress.custom_minimum_size.y=18
+		progress.add_theme_stylebox_override("background",ROYAL.frame(Color("#141018"),0))
+		progress.add_theme_stylebox_override("fill",ROYAL.frame(Color("#ae8037"),0,GOLD))
+		body.add_child(progress)
 		_put(_t("التأهيل يجهّز الرفيق لمهام القوافل المستقبلية. لا يفتح قتالًا أو مسيرًا قبل اكتمال تلك الأنظمة.","Readiness prepares the companion for future caravan missions. It does not unlock combat or travel before those systems are implemented."))
 		if snapshot.training!=null:
 			time_label=_put("",22,GOLD)
@@ -263,5 +358,3 @@ func _render()->void:
 		else:
 			_put(_t("اكتمل التأهيل الأساسي. ستتاح مهام الرفيق عند صدورها.","Basic readiness is complete. Companion missions will become available when released."),23,GOLD)
 	_btn(_t("تحديث الحالة","Refresh"),_refresh)
-	_put(_t("الرفيق الثاني • مقفل حتى مهمته","Second companion • Locked until their mission"),21,GOLD)
-	_put(_t("الرفيق الثالث • مقفل حتى مهمته","Third companion • Locked until their mission"),21,GOLD)

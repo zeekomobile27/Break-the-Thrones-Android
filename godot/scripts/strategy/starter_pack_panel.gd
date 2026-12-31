@@ -3,6 +3,7 @@ extends Control
 ## number, availability flag and claim acknowledgement comes from the callable.
 signal claim_requested
 signal refresh_requested
+signal store_requested
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
@@ -19,6 +20,7 @@ var status:Label
 var claim:Button
 var refresh:Button
 var close_button:Button
+var store_button:Button
 var pack_available:=false
 var claimed:=false
 var _error:=""
@@ -67,6 +69,8 @@ func _ready()->void:
 	claim.pressed.connect(func():claim_requested.emit())
 	refresh=_button(column)
 	refresh.pressed.connect(func():refresh_requested.emit())
+	store_button=_button(column)
+	store_button.pressed.connect(func():store_requested.emit())
 	close_button=_button(column)
 	close_button.pressed.connect(hide)
 	resized.connect(_layout)
@@ -111,7 +115,7 @@ func _layout()->void:
 	card.custom_minimum_size=Vector2(size.x*.84,0)
 	title.add_theme_font_size_override("font_size",maxi(12,int(30*unit)))
 	for l in [body,status]:l.add_theme_font_size_override("font_size",maxi(12,int(23*unit)))
-	for b in [claim,refresh,close_button]:
+	for b in [claim,refresh,store_button,close_button]:
 		b.custom_minimum_size=Vector2(0,48*unit)
 		b.add_theme_font_size_override("font_size",maxi(12,int(22*unit)))
 
@@ -124,6 +128,7 @@ func present(data:Dictionary,lang:String,busy:bool,pending:Dictionary)->void:
 	claimed=pack_available and bool(data.starterPack.claimed)
 	title.text=_t("زاد الوريث • حزمة البداية","Heir's provisions • Starter pack")
 	close_button.text=_t("إغلاق","Close")
+	store_button.text=_t("متجر الوادي","Valley store")
 	refresh.text=_t("تحديث الحقيبة","Refresh bag")
 	var lines:Array[String]=[]
 	if pack_available:
