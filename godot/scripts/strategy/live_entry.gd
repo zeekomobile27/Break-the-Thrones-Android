@@ -7,7 +7,10 @@ const OutdoorHUD=preload("res://scripts/strategy/outdoor_royal_hud.gd")
 const ARC=preload("res://scripts/strategy/context_arc.gd")
 const PRODUCTION=preload("res://scripts/strategy/production_coordinator.gd")
 const STARTER_PACK=preload("res://scripts/strategy/starter_pack_panel.gd")
+const DAILY=preload("res://scripts/strategy/daily_life_contract.gd")
+const DAILY_PANEL=preload("res://scripts/strategy/daily_life_panel.gd")
 var starter_pack_panel:Control
+var daily_panel:Control
 var production_coordinator:Node
 signal outdoor_context_requested(action:String,landmark:Dictionary)
 var outdoor_royal_hud:Control
@@ -322,13 +325,20 @@ func _strategy_ready(data: Dictionary) -> void:
 	if not production_coordinator.accept_receipt(data):
 		_failure("BAD_PRODUCTION_RECEIPT")
 		return
+	if _daily_pending() and (not DAILY.valid(data) or (data.get("receipt")!=null and not DAILY.matches(data,pending_action,snapshot))):
+		_failure("BAD_DAILY_RECEIPT")
+		return
 	var was_ready:=world_ready
 	snapshot=data
 	outdoor_hire_enabled=PRODUCTION.valid_production(snapshot)
 	own_seat=int(data.ownSeat)
 	world_ready=true
 	configure_distant_architecture(int(data.memberCount))
-	if _starter_pending():
+	if _daily_pending():
+		if data.get("receipt")!=null or DAILY.resolves_snapshot(data,pending_action):
+			pending_action={}
+			if is_instance_valid(daily_panel):daily_panel.set_error("")
+	elif _starter_pending():
 		# Permanent claim marker resolves even a lost response. An unclaimed
 		# current snapshot retains the same request unless revision changed.
 		if STARTER_PACK.valid_pack(data) and (bool(data.starterPack.claimed) or int(data.ownRevision)!=int(pending_action.expectedRevision)):
@@ -408,6 +418,7 @@ func _valid_snapshot(data: Dictionary) -> bool:
 			if not _valid_price(price):
 				return false
 	if data.has("starterPack") and not STARTER_PACK.valid_pack(data):return false
+	if data.has("dailyLife") and not DAILY.valid(data):return false
 	return _valid_price(catalog.get("expand"))
 
 func _valid_price(price: Variant) -> bool:
@@ -622,8 +633,54 @@ func _claim_starter_pack()->void:
 	_update_info()
 	session.strategy_request(pending_action.duplicate(true))
 
+func _daily_available()->bool:
+	return world_ready and DAILY.valid(snapshot)
+
+func _daily_pending()->bool:
+	return pending_action.get("action","")==DAILY.ACTION
+
+func _open_daily_panel()->void:
+	if not _daily_available() or request_busy:return
+	production_coordinator.close()
+	_stop_camera_motion()
+	fingers.clear()
+	_reset_gesture()
+	_release_world_mouse()
+	if is_instance_valid(private_court):
+		private_court.reset_input()
+		if is_instance_valid(private_court.story_panel):private_court.story_panel.close()
+	if not is_instance_valid(daily_panel):
+		var layer:=CanvasLayer.new()
+		layer.name="DailyLifeCanvas"
+		layer.layer=45
+		add_child(layer)
+		daily_panel=DAILY_PANEL.new()
+		layer.add_child(daily_panel)
+		daily_panel.claim_requested.connect(_claim_daily_task)
+		daily_panel.refresh_requested.connect(_refresh)
+		daily_panel.weekly_requested.connect(_open_weekly_from_daily)
+	daily_panel.present(snapshot,language,request_busy,pending_action)
+	daily_panel.show()
+
+func _open_weekly_from_daily()->void:
+	if request_busy or not is_instance_valid(daily_panel):return
+	daily_panel.hide()
+	if not private_view:_focus_own()
+	if is_instance_valid(private_court):private_court._hud_pressed("tasks")
+
+func _claim_daily_task(key:String)->void:
+	if not _daily_available() or request_busy or not is_instance_valid(daily_panel) or not daily_panel.visible:return
+	if not is_instance_valid(session) or not session.verified or not DAILY.allowed(snapshot,key):return
+	if not pending_action.is_empty() and (not _daily_pending() or pending_action.get("task")!=key):return
+	if pending_action.is_empty():
+		pending_action={"action":DAILY.ACTION,"task":key,"dailyVersion":int(snapshot.dailyLife.version),"dailyDay":int(snapshot.dailyLife.day),"requestId":Crypto.new().generate_random_bytes(16).hex_encode(),"expectedRevision":int(snapshot.ownRevision)}
+	daily_panel.set_error("")
+	request_busy=true
+	_update_info()
+	session.strategy_request(pending_action.duplicate(true))
+
 func _production_overlay_open()->bool:
-	return (is_instance_valid(starter_pack_panel) and starter_pack_panel.is_visible_in_tree()) or (is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch()) or (is_instance_valid(private_court) and ((is_instance_valid(private_court.story_panel) and private_court.story_panel.is_visible_in_tree()) or (is_instance_valid(private_court.hero_panel) and private_court.hero_panel.is_visible_in_tree())))
+	return (is_instance_valid(daily_panel) and daily_panel.is_visible_in_tree()) or (is_instance_valid(starter_pack_panel) and starter_pack_panel.is_visible_in_tree()) or (is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch()) or (is_instance_valid(private_court) and ((is_instance_valid(private_court.story_panel) and private_court.story_panel.is_visible_in_tree()) or (is_instance_valid(private_court.hero_panel) and private_court.hero_panel.is_visible_in_tree())))
 
 func _input(event:InputEvent)->void:
 	if _production_overlay_open():return
@@ -649,6 +706,16 @@ func _status_changed(code: String) -> void:
 
 func _failure(code: String) -> void:
 	request_busy=false
+	if _daily_pending():
+		var uncertain:bool=code in ["NETWORK_ERROR","BAD_STRATEGY_RESPONSE","BAD_ADMISSION_RESPONSE","SERVER_ERROR","ACTION_BUSY","BAD_PRODUCTION_RECEIPT","BAD_DAILY_RECEIPT"]
+		if not uncertain:pending_action={}
+		if is_instance_valid(daily_panel):
+			var msg:=_t("تعذر تأكيد استلام السمعة. أعد المحاولة أو حدّث أعمال اليوم.","Reputation receipt not confirmed. Retry or refresh today's work.")
+			if code in ["DAILY_ALREADY_CLAIMED","DAILY_DAY_CHANGED","DAILY_CATALOG_CHANGED","STRATEGY_STATE_CHANGED"]:msg=_t("تغيّرت أعمال اليوم؛ حدّث البيانات.","Today's work changed; refresh.")
+			elif code=="DAILY_GOAL_REQUIRED":msg=_t("لم يكتمل العمل بعد وفق السيرفر.","The server has not confirmed the goal yet.")
+			daily_panel.set_error(msg)
+		_update_info()
+		return
 	if _starter_pending():
 		# Unknown network outcome: preserve the original transaction ID.
 		# A current receipt or a changed revision resolves the pending slot.
@@ -684,6 +751,7 @@ func _failure(code: String) -> void:
 
 func _signed_out() -> void:
 	configure_distant_architecture(0)
+	if is_instance_valid(daily_panel):daily_panel.clear()
 	if is_instance_valid(starter_pack_panel):starter_pack_panel.clear()
 	if is_instance_valid(production_coordinator):production_coordinator.clear()
 	outdoor_hire_enabled=false
@@ -749,6 +817,7 @@ func _price_text(price: Dictionary) -> String:
 
 func _update_info() -> void:
 	super._update_info()
+	if is_instance_valid(daily_panel):daily_panel.present(snapshot,language,request_busy,pending_action)
 	if is_instance_valid(starter_pack_panel):starter_pack_panel.present(snapshot,language,request_busy,pending_action)
 	if is_instance_valid(production_coordinator) and production_coordinator.panel.language!=language:
 		production_coordinator.sync_language()
