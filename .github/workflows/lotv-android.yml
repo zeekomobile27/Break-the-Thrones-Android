@@ -41,6 +41,8 @@ jobs:
           echo "LOTV_VERSION_CODE=$((10#$version))" >> "$GITHUB_ENV"
       - name: Verify owner's approved camera lighting and palace source
         run: python3 tools/verify_visual_approval.py
+      - name: Verify direct and packed strategic resource guard fixtures
+        run: python3 tools/test_verify_strategy_pack.py
       - name: Install official Godot editor and Android templates (no login)
         shell: bash
         run: |
