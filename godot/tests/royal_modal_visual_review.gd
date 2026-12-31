@@ -35,6 +35,7 @@ func _run()->void:
 	var story:=STORY.new()
 	var hud:=HUD.new()
 	for p in [bag,prod,daily,resident,story,hud]:root.add_child(p);p.hide()
+	hud.setup()
 	for lang in ["ar","en"]:
 		bag.present(data,lang,false,{})
 		bag.show()
@@ -59,6 +60,7 @@ func _run()->void:
 		story.heading.text=STORY.SCRIPT.local(STORY.SCRIPT.CHAPTER,lang)
 		story.close_button.text="إغلاق" if lang=="ar" else "Close"
 		story.story={"schemaVersion":1,"chapter":"heirs-oath","week":1,"revision":0,"startedAtMs":1800000000000,"serverTimeMs":1800000000000,"nextChapterEarliestMs":1800000000000+STORY.WEEK_MS,"complete":false,"nextChapterPublished":false,"homeTier":2,"beat":{"id":"return","minimumHome":0,"available":true,"choices":["listen","ask"]},"choices":[],"receipt":null}
+		story.read_all=true # review actual text and choices without optional Linux TTS
 		story.show()
 		story._render()
 		await _capture("story-"+lang+".png")
@@ -69,6 +71,7 @@ func _run()->void:
 		hud.language_changed(lang)
 		hud.set_quality_caption("جودة الرسومات: عالية" if lang=="ar" else "Graphics: High")
 		hud._pressed("settings")
+		assert(hud.modal.visible)
 		await _capture("settings-"+lang+".png")
 		hud.hide_modal()
 		hud.hide()
