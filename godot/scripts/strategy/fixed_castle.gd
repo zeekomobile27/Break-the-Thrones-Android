@@ -819,7 +819,7 @@ func _sync_modal()->void:
 	elif modal_kind=="fountain":
 		detail=_t("نافورة القلعة • منظر حي","Castle fountain • Ambient life")
 	elif modal_kind=="settings":
-		detail=_t("اللغة وإدارة الاتصال بالحساب\nبيانات الجبال: SRTM / USGS، عبر Mapzen Terrain Tiles\nنموذج الحصان Bay Horse: vinish.dev • CC BY 4.0 • عُدّل للتصغير واللون\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/","Language and account connection\nMountain elevation: SRTM / USGS via Mapzen Terrain Tiles\nBay Horse model: vinish.dev • CC BY 4.0 • optimized and recolored\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/")
+		detail=_t("اللغة وإدارة الاتصال بالحساب\nبيانات الجبال: SRTM / USGS\nMapzen Terrain Tiles\nنموذج الحصان Bay Horse: vinish.dev\nCC BY 4.0 • عُدّل للتصغير واللون\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/","Language and account connection\nMountain elevation: SRTM / USGS\nMapzen Terrain Tiles\nBay Horse model: vinish.dev • CC BY 4.0\nOptimized and recolored\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/")
 		for key in ["lang","refresh","logout"]:
 			modal_buttons[key].show()
 		if village.has_method("_render_quality_caption"):
@@ -836,6 +836,7 @@ func _sync_modal()->void:
 	elif modal_kind in ["heroes","tasks","bag","mail","events"]:
 		detail=_t("هذه الميزة قيد التطوير • ستتاح في مرحلة لاحقة","Coming later • Not available in this release")
 	if not error_message.is_empty():detail+=("\n" if not detail.is_empty() else "")+error_message
+	modal_detail.autowrap_mode=TextServer.AUTOWRAP_OFF if modal_kind=="settings" and error_message.is_empty() else TextServer.AUTOWRAP_WORD_SMART
 	modal_detail.text=detail
 	modal.show()
 	modal.size.y=0

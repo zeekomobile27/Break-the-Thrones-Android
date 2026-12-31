@@ -112,7 +112,7 @@ func _relabel()->void:
 		buttons[key].disabled=_locked(key) or (key in ["castle","market","bag","tasks","heroes"] and not receipt_ready)
 	if is_instance_valid(modal):
 		modal_heading.text=_label("settings")
-		modal_detail.text=_t("اللغة وإدارة الحساب\nبيانات الجبال: SRTM / USGS عبر Mapzen Terrain Tiles\nنموذج Bay Horse: vinish.dev • CC BY 4.0 • عُدّل للتصغير واللون\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/","Language and account\nMountain elevation: SRTM / USGS via Mapzen Terrain Tiles\nBay Horse: vinish.dev • CC BY 4.0 • optimized and recolored\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/")
+		modal_detail.text=_t("اللغة وإدارة الحساب\nبيانات الجبال: SRTM / USGS\nMapzen Terrain Tiles\nنموذج Bay Horse: vinish.dev • CC BY 4.0\nعُدّل للتصغير واللون\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/","Language and account\nMountain elevation: SRTM / USGS\nMapzen Terrain Tiles\nBay Horse: vinish.dev • CC BY 4.0\nOptimized and recolored\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/")
 		for key in modal_buttons:modal_buttons[key].text=_label(key)
 		modal_buttons.quality.text=quality_caption
 		modal_buttons.quality.tooltip_text=_t("اضغط للتبديل بين مستويات الجودة","Tap to cycle graphics quality")
@@ -135,7 +135,7 @@ func _create_modal()->void:
 	v.add_child(modal_heading)
 	modal_detail=Label.new()
 	modal_detail.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	modal_detail.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	modal_detail.autowrap_mode=TextServer.AUTOWRAP_OFF
 	modal_detail.add_theme_font_override("font",FONT)
 	modal_detail.add_theme_color_override("font_color",LIGHT)
 	v.add_child(modal_detail)
