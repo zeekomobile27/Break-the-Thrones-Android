@@ -94,6 +94,8 @@ var error_message:=""
 var language:="ar"
 var layout_ready:=false
 var atlas:Dictionary={}
+var legacy_terminal_redraw_review:=false
+var _terminal_idle_stamp:Array=[]
 
 func setup(host:Node3D)->void:
 	village=host
@@ -824,6 +826,38 @@ func _sync_modal()->void:
 	modal.position.y=maxf(hud_top.end.y+10*unit,hud_bottom.position.y-modal.size.y-10*unit)
 	queue_redraw()
 
+# A terminal sync can be a floating-point fixed point rather than an
+# exact equality of view_zoom/size. Remember only a sync observed to
+# leave ALL camera inputs and projected HUD dependencies unchanged.
+# No approximate tolerance, no change to the approved camera solver.
+func _terminal_camera_hud_stamp()->Array:
+	var available:bool=village.has_method("_starter_pack_available") and village._starter_pack_available()
+	var unclaimed:bool=village.has_method("_starter_pack_unclaimed") and village._starter_pack_unclaimed()
+	var stamp:Array=[target,view_target,view_zoom,estate_camera.size,estate_camera.fov,
+		estate_camera.transform,estate_camera.global_transform,estate_camera.get_camera_transform(),estate_camera.get_camera_projection(),
+		estate.regions.get("keep",AABB()),get_viewport().get_visible_rect(),
+		size,unit,layout_ready,story_presentation_mode,play_rect,hud_top,hud_bottom,
+		language,castle_name,loaded_tier,loaded_farm,loaded_expanded,production_enabled,
+		arc_site,modal_kind,modal_action,village.selected,available,unclaimed]
+	for key in ["gold","wood","stone","marble"]:stamp.append(int(resources.get(key,0)))
+	for key in buttons:
+		var button:Button=buttons[key]
+		stamp.append(key)
+		stamp.append(Rect2(button.position,button.size))
+	return stamp
+
+func _terminal_camera_sync()->void:
+	# The legacy path exists solely for offline same-frame A/B tests.
+	if legacy_terminal_redraw_review:
+		_terminal_idle_stamp.clear()
+		_sync_estate_camera(1.0)
+		return
+	var before:=_terminal_camera_hud_stamp()
+	if not _terminal_idle_stamp.is_empty() and before==_terminal_idle_stamp:return
+	_sync_estate_camera(1.0)
+	var after:=_terminal_camera_hud_stamp()
+	_terminal_idle_stamp=after if before==after else []
+
 func _process(delta:float)->void:
 	if not is_visible_in_tree():return
 	clock+=delta
@@ -832,10 +866,12 @@ func _process(delta:float)->void:
 		_update_glide(delta)
 		var remaining:=view_target.distance_to(target)+absf(view_zoom-estate_camera.size)
 		if remaining>.001:
+			_terminal_idle_stamp.clear()
 			var responsiveness:=27.0 if dragging_index!=-1 or mouse_grab else 14.0
 			_sync_estate_camera(1.0-exp(-responsiveness*delta))
 		elif remaining>0.0:
-			_sync_estate_camera(1.0)
+			_terminal_camera_sync()
+		else:_terminal_idle_stamp.clear()
 	# Static HUD pins and text do not need re-shaping each frame when
 	# the camera is idle; receipt/layout/action changes already redraw.
 
