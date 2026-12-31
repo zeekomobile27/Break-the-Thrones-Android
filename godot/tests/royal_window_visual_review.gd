@@ -39,6 +39,7 @@ func _run()->void:
 	root.add_child(store)
 	var price={"gold":10,"wood":20,"stone":30,"marble":0}
 	var snapshot={"ownSeat":0,"plots":[{"homeTier":1,"farmTier":0}],"resources":{"gold":100,"wood":400,"stone":400,"marble":80,"wheat":0},"catalog":{"home":[price,price],"farm":[price],"expand":price},"starterPack":{"version":1,"claimed":false,"resources":{"gold":300,"wood":250,"stone":300,"marble":40,"wheat":100}}}
+	snapshot.market={"version":1,"unlocked":true,"maxTradesPerDay":20,"remaining":20,"goods":{"wheat":{"quantity":25,"buyGold":14,"sellGold":6},"wood":{"quantity":20,"buyGold":16,"sellGold":8},"stone":{"quantity":20,"buyGold":20,"sellGold":10},"marble":{"quantity":10,"buyGold":24,"sellGold":12}}}
 	store.show()
 	for lang in ["ar","en"]:
 		store.present(snapshot,lang,false)

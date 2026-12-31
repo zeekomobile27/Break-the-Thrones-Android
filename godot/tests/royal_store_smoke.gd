@@ -69,7 +69,7 @@ func _run()->void:
 		for tab in ["Build","Resources","Skins","Riders"]:
 			_touch(_button(store,tab))
 			await _settle()
-			assert(store.cards.get_child_count()==2 and store.category==["Build","Resources","Skins","Riders"].find(tab))
+			assert(store.cards.get_child_count()==(6 if tab=="Resources" else 2) and store.category==["Build","Resources","Skins","Riders"].find(tab))
 			assert(root.get_visible_rect().encloses(store.close_button.get_global_rect()))
 	_touch(_button(store,"Close"))
 	await _settle()

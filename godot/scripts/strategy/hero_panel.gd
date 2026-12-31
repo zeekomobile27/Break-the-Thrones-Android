@@ -3,6 +3,7 @@ extends Control
 ## a combat unit, weapon, resource reward, equipped skin or traveling character.
 ## The on-screen timer is illustrative; only a verified server receipt advances.
 const ROYAL=preload("res://scripts/strategy/royal_window.gd")
+const STAGE_ART=preload("res://assets/ui/royal/hero-stage.svg")
 const EMBLEM=preload("res://assets/castle/icons/heroes.png")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
@@ -54,7 +55,7 @@ func _ready()->void:
 	top.add_child(heading)
 	help_button=ROYAL.button("",_show_detail.bind("help"),20)
 	help_button.size_flags_horizontal=Control.SIZE_SHRINK_END
-	help_button.custom_minimum_size.x=74
+	help_button.custom_minimum_size.x=108
 	top.add_child(help_button)
 	collection=ROYAL.label("",21,ROYAL.MUTED)
 	column.add_child(collection)
@@ -97,6 +98,7 @@ func _label(value:String,fs:int,color:Color=LIGHT)->Label:
 	var l:=Label.new()
 	l.text=value
 	l.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	l.layout_direction=Control.LAYOUT_DIRECTION_LTR
 	l.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT if language=="ar" else HORIZONTAL_ALIGNMENT_LEFT
 	l.add_theme_font_override("font",FONT)
 	l.add_theme_font_size_override("font_size",fs)
@@ -242,7 +244,7 @@ func _render_roster()->void:
 	_empty_node(roster)
 	var names:=[_t("رفيق الدرب","Road companion"),_t("الرفيق الثاني","Second companion"),_t("الرفيق الثالث","Third companion")]
 	var owned:=not snapshot.is_empty() and int(snapshot.level)>0
-	collection.text=_t("الرفاق المتاحون: %d / 3","Companions recruited: %d / 3")%int(owned)
+	collection.text=_t("الرفاق المنضمون: %d من 3","Companions recruited: %d / 3")%int(owned)
 	for i in 3:
 		var b:=ROYAL.button(names[i]+("\n"+_t("مقفل","Locked") if i>0 else ""),_choose_slot.bind(i),18)
 		b.icon=EMBLEM
@@ -257,10 +259,20 @@ func _render_stage()->void:
 	_empty_node(stage)
 	var title:=_t("رفيق الدرب","Road companion") if slot==0 else (_t("الرفيق الثاني","Second companion") if slot==1 else _t("الرفيق الثالث","Third companion"))
 	stage.add_child(ROYAL.label(title,28,GOLD))
+	var stage_holder:=Control.new()
+	stage_holder.custom_minimum_size.y=398
+	stage_holder.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	stage.add_child(stage_holder)
+	var scenery:=TextureRect.new()
+	scenery.texture=STAGE_ART
+	scenery.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	scenery.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	stage_holder.add_child(scenery)
+	scenery.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var row:=HBoxContainer.new()
 	row.add_theme_constant_override("separation",8)
-	row.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	stage.add_child(row)
+	stage_holder.add_child(row)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var left:=VBoxContainer.new()
 	left.custom_minimum_size.x=103
 	left.alignment=BoxContainer.ALIGNMENT_CENTER
@@ -271,8 +283,8 @@ func _render_stage()->void:
 	center.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	center.alignment=BoxContainer.ALIGNMENT_CENTER
 	row.add_child(center)
-	var emblem:=ROYAL.icon(EMBLEM,320)
-	if slot>0:emblem.modulate=Color(.55,.55,.55,1)
+	var emblem:=ROYAL.icon(EMBLEM,264)
+	if slot>0:emblem.modulate=Color(.36,.36,.36,1)
 	center.add_child(emblem)
 	center.add_child(ROYAL.label(_t("شارة الرفيق","Companion emblem") if slot==0 else _t("مقفل","Locked"),19,ROYAL.MUTED))
 	var right:=VBoxContainer.new()

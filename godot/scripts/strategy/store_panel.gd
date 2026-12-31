@@ -12,7 +12,9 @@ const ICONS={
 	"bag":preload("res://assets/castle/icons/bag.png"),
 	"crown":preload("res://assets/castle/icons/crown.png"),
 	"heroes":preload("res://assets/castle/icons/heroes.png"),
-	"gold":preload("res://assets/castle/icons/gold.png")}
+	"gold":preload("res://assets/castle/icons/gold.png"),
+	"wheat":preload("res://assets/castle/icons/wheat.png"),
+	"stone":preload("res://assets/castle/icons/stone.png")}
 var language:="ar"
 var receipt:Dictionary={}
 var busy:=false
@@ -138,10 +140,18 @@ func _render()->void:
 			_card("castle",_t("تطوير المسكن","Home upgrade"),_t("يتغير شكل المسكن حسب مرحلته.","The home's appearance changes as it develops."),_price(levels[tier]) if upgrade else _t("راجع مستوى المسكن","Review home tier"),view,"castle",ready)
 			_card("wood",_t("التوسعة والمزرعة","Expansion and farm"),_t("إدارة الأرض والترقية من القلعة.","Manage land and upgrades at your castle."),_t("التكلفة من السيرفر","Server-confirmed costs"),view,"farm",ready)
 		1:
-			_card("market",_t("تبادل الموارد","Resource exchange"),_t("تبادل بالذهب في سوق القرية، حسب العروض الحالية.","Trade with village gold using the current market offers."),_t("أسعار السوق الحالية","Current market prices"),_t("فتح السوق","Open market"),"market",MARKET.valid(receipt))
+			var valid_market:=MARKET.valid(receipt)
+			_card("market",_t("تبادل الموارد","Resource exchange"),_t("تبادل بالذهب في سوق القرية، حسب العروض الحالية.","Trade with village gold using the current market offers."),_t("أسعار السوق الحالية","Current market prices"),_t("فتح السوق","Open market"),"market",valid_market)
 			var pack:=PACK.valid_pack(receipt)
 			var state:=_t("تم الاستلام","Claimed") if pack and receipt.starterPack.claimed else _t("مجانًا مرة واحدة","Free once") if pack else later
 			_card("bag",_t("زاد الوريث","Heir's provisions"),_t("موارد البداية المخصصة لحسابك.","Starter provisions assigned to your account."),state,_t("فتح الحقيبة","Open bag"),"bag",pack)
+			if valid_market:
+				var names={"wheat":_t("قمح","Wheat"),"wood":_t("خشب","Timber"),"stone":_t("حجر","Stone"),"marble":_t("رخام","Marble")}
+				for good in ["wheat","wood","stone","marble"]:
+					var quote:Dictionary=receipt.market.goods[good]
+					var amount:=_t("كمية الصفقة: %d","Lot quantity: %d")%int(quote.quantity)
+					var prices:=_t("شراء %d • بيع %d ذهب","Buy %d • Sell %d gold")%[int(quote.buyGold),int(quote.sellGold)]
+					_card("stone" if good=="marble" else good,names[good],amount,prices,_t("عرض في السوق","View in market"),"market",bool(receipt.market.unlocked))
 		2:
 			_card("castle",_t("المسكن التاريخي","Historical home"),_t("المظهر الأساسي يتطور تلقائيًا مع مستوى المسكن.","The original appearance develops with your home level."),_t("المظهر الأساسي","Default appearance"),view,"castle",ready)
 			_card("crown",_t("زينات إضافية","Additional skins"),_t("لا توجد زينات مدفوعة منشورة في هذه النسخة.","No paid skins have been released in this version."),later,later,"",false)

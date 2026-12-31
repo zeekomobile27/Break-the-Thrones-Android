@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160">
+<defs><linearGradient id="face" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#473024"/><stop offset=".47" stop-color="#2b2325"/><stop offset="1" stop-color="#171e30"/></linearGradient><linearGradient id="brass" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f0ce88"/><stop offset=".2" stop-color="#8e6032"/><stop offset=".53" stop-color="#bc965b"/><stop offset=".83" stop-color="#6e482b"/><stop offset="1" stop-color="#ecc782"/></linearGradient><pattern id="grain" width="18" height="18" patternUnits="userSpaceOnUse"><path d="M0 9L9 0 18 9 9 18Z" fill="none" stroke="#cfb481" stroke-opacity=".045"/></pattern></defs>
+<rect x="1.5" y="1.5" width="157" height="157" rx="11" fill="url(#face)" stroke="url(#brass)" stroke-width="2"/>
+<rect x="5" y="5" width="150" height="150" rx="8" fill="url(#grain)" stroke="#8b673c" stroke-opacity=".48"/>
+<g fill="none" stroke="url(#brass)" stroke-width="1.3"><path d="M5 22V9L9 5H22L14 14Z M138 5H151L155 9V22L146 14Z M5 138V151L9 155H22L14 146Z M138 155H151L155 151V138L146 146Z"/></g>
+<g fill="#edca85"><circle cx="9" cy="9" r="1.6"/><circle cx="151" cy="9" r="1.6"/><circle cx="9" cy="151" r="1.6"/><circle cx="151" cy="151" r="1.6"/></g>
+</svg>

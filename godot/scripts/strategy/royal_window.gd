@@ -4,6 +4,7 @@ const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
 const MUTED=Color("#cdb997")
+const CARD_FRAME=preload("res://assets/ui/royal/card-frame.svg")
 const FRAME=preload("res://assets/castle/wood-gold.svg")
 
 static func frame(fill:Color,margin:=12,edge:=Color("#a88043"))->StyleBoxFlat:
@@ -75,7 +76,12 @@ static func icon(texture:Texture2D,height:float)->TextureRect:
 static func card(parent:Node)->VBoxContainer:
 	var p:=PanelContainer.new()
 	p.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	p.add_theme_stylebox_override("panel",frame(Color("#25212a"),12))
+	var skin:=StyleBoxTexture.new()
+	skin.texture=CARD_FRAME
+	for side in [SIDE_LEFT,SIDE_RIGHT,SIDE_TOP,SIDE_BOTTOM]:
+		skin.set_texture_margin(side,25)
+		skin.set_content_margin(side,16)
+	p.add_theme_stylebox_override("panel",skin)
 	parent.add_child(p)
 	var v:=VBoxContainer.new()
 	v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
