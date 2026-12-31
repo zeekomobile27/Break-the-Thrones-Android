@@ -59,9 +59,13 @@ func setup(horse_node:Node3D, rider_skeleton:Skeleton3D, rider_root:Node3D)->boo
 			var src:=mi.mesh.surface_get_material(i) as StandardMaterial3D
 			if src!=null and src.resource_name.to_lower()=="coat":
 				var coat:=src.duplicate() as StandardMaterial3D
-				if src.albedo_texture==null:return false
+				if src.albedo_texture==null:
+					push_error("REVIEW COAT: actual coat albedo missing")
+					return false
 				var texture:=_lift_bay_coat(src.albedo_texture)
-				if texture==null:return false
+				if texture==null:
+					push_error("REVIEW COAT: tonal derivative generation failed")
+					return false
 				coat.albedo_texture=texture
 				coat.albedo_color=Color(1,.92,.82,1)
 				mi.set_surface_override_material(i,coat)
@@ -79,9 +83,22 @@ func setup(horse_node:Node3D, rider_skeleton:Skeleton3D, rider_root:Node3D)->boo
 # monotone tonal derivative with preserved texture variation and light socks;
 # the original imported texture/material remain shared and unchanged.
 func _lift_bay_coat(source:Texture2D)->ImageTexture:
-	var img:=source.get_image()
-	if img==null or img.is_empty():return null
-	if img.is_compressed() and img.decompress()!=OK:return null
+	# Godot's imported GPU-compressed copy is not a reliable CPU source.
+	# The GLTF importer extracted this exact pinned horse's fur JPG; load
+	# its raw original bytes only for this review and retain the imported
+	# PBR normal texture untouched.
+	var raw_path:="res://art/character/estate_horse_fur.jpg"
+	if not FileAccess.file_exists(raw_path):
+		push_error("REVIEW COAT: original extracted fur JPG missing")
+		return null
+	var img:=Image.load_from_file(raw_path)
+	if img==null or img.is_empty():
+		push_error("REVIEW COAT: original extracted fur JPG invalid")
+		return null
+	print("REVIEW COAT: actual material albedo=",source.resource_path," source=",raw_path," size=",img.get_size()," format=",img.get_format())
+	if img.is_compressed() and img.decompress()!=OK:
+		push_error("REVIEW COAT: source decompression failed")
+		return null
 	img.convert(Image.FORMAT_RGBA8)
 	img.clear_mipmaps()
 	var step:=maxi(1,int(img.get_width()/64.0))
@@ -96,11 +113,18 @@ func _lift_bay_coat(source:Texture2D)->ImageTexture:
 				old_sum+=.2126*c.r+.7152*c.g+.0722*c.b
 				new_sum+=.2126*adjusted.r+.7152*adjusted.g+.0722*adjusted.b
 				coat_sample_count+=1
-	if coat_sample_count<100:return null
+	if coat_sample_count<100:
+		push_error("REVIEW COAT: insufficient opaque samples "+str(coat_sample_count))
+		return null
 	coat_source_luma=old_sum/coat_sample_count
 	coat_review_luma=new_sum/coat_sample_count
-	if coat_review_luma<=coat_source_luma+.025:return null
-	if img.generate_mipmaps()!=OK:return null
+	print("REVIEW COAT: source luma=",coat_source_luma," derived luma=",coat_review_luma," samples=",coat_sample_count)
+	if coat_review_luma<=coat_source_luma+.025:
+		push_error("REVIEW COAT: insufficient monotonic tone lift")
+		return null
+	if img.generate_mipmaps()!=OK:
+		push_error("REVIEW COAT: mipmap generation failed")
+		return null
 	return ImageTexture.create_from_image(img)
 
 func _head_point(p:Vector3)->Vector3:
