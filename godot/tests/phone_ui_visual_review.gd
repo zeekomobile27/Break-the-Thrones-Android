@@ -142,6 +142,38 @@ func _render_samples(label:String)->void:
 		" software_render_median_wall_ms=",elapsed[3],
 		" software_render_max_wall_ms=",elapsed[-1])
 
+# Same-camera rendering comparison without modifying the real mesh asset.
+# Freeze the ambient poses so an individual facial fiber is the only changed
+# item between each pair; real GPU counters measure what the renderer culled.
+func _profile_fiber_policy(geometry:Node3D,label:String,close_view:bool)->void:
+	if geometry_only:return
+	var process_policy:=geometry.process_mode
+	geometry.process_mode=Node.PROCESS_MODE_DISABLED
+	var old:Array[Dictionary]=[]
+	var near_count:=0
+	var far_count:=0
+	var camera:=root.get_camera_3d()
+	assert(camera!=null)
+	for item in geometry.find_children("*","MeshInstance3D",true,false):
+		if not item.has_meta("strategy_beard_fibers"):continue
+		var distance_m:float=camera.global_position.distance_to(item.global_transform*item.get_aabb().get_center())
+		if distance_m<10.5:near_count+=1
+		if distance_m>13.5:far_count+=1
+		old.append({"node":item,"end":item.visibility_range_end,"margin":item.visibility_range_end_margin})
+		item.visibility_range_end=0.0
+		item.visibility_range_end_margin=0.0
+	assert(not old.is_empty())
+	assert(near_count>0 if close_view else far_count>0,"Expected actual close/far resident distance")
+	print("FIBER_PROFILE ",label," near=",near_count," far=",far_count)
+	await _render_samples("fiber_"+label+"_full_control")
+	await _snap("53-fibers-"+label+"-control.png")
+	for saved in old:
+		saved.node.visibility_range_end=saved.end
+		saved.node.visibility_range_end_margin=saved.margin
+	await _render_samples("fiber_"+label+"_distance_budget")
+	await _snap("54-fibers-"+label+"-budget.png")
+	geometry.process_mode=process_policy
+
 func _check_arc(arc:Control)->void:
 	assert(arc.is_open(),"real scene contextual arc unexpectedly closed")
 	assert(arc.get_global_rect().size.distance_to(root.get_visible_rect().size)<.1)
@@ -209,6 +241,21 @@ func _run()->void:
 	await _profile_orchards(groves)
 	await _profile_olive_policy(fixed.estate,"private-overview")
 	await _snap("40-phone-ar-private-terrace-overview.png")
+	if not geometry_only:
+		await _profile_fiber_policy(fixed.estate,"private-overview",false)
+		var saved_target:Vector2=fixed.target
+		var saved_width:float=fixed.estate_camera.size
+		var walker:Node3D=fixed.estate.court_residents[0].node
+		# Use the exact approved camera gesture bounds and fixed perspective,
+		# with a foreground resident <10.5m from the camera.
+		var toward:=Vector2(sin(scene.VILLAGE_YAW),cos(scene.VILLAGE_YAW))
+		fixed.target=Vector2(walker.global_position.x,walker.global_position.z)-toward*4.2
+		fixed.estate_camera.size=fixed.ZOOM_MIN
+		fixed._sync_estate_camera(1.0)
+		await _profile_fiber_policy(fixed.estate,"private-near",true)
+		fixed.target=saved_target
+		fixed.estate_camera.size=saved_width
+		fixed._sync_estate_camera(1.0)
 	fixed.focus_region("keep")
 	await _snap("41-phone-ar-private-keep-close.png")
 	fixed.focus_region("marble")

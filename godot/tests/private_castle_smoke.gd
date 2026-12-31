@@ -340,6 +340,17 @@ func _run()->void:
 	# True animated four-legged horse and its leader remain safely on the
 	# east courtyard lane; no fake flat image or teleport.
 	_verify_perf_life(fixed.estate)
+	# Off-camera animation suspension must not pause the continuous path
+	# or leave stale lead geometry when these real actors re-enter view.
+	var progress_before:float=fixed.estate.horse_progress
+	fixed.estate.horse_root._set_ambient_relevance(false)
+	fixed.estate.horse_handler._set_ambient_relevance(false)
+	fixed.estate._update_horse_life(.20)
+	assert(fixed.estate.horse_progress>progress_before and not fixed.estate.lead_rope.visible)
+	fixed.estate.horse_root._set_ambient_relevance(true)
+	fixed.estate.horse_handler._set_ambient_relevance(true)
+	fixed.estate._update_horse_life(.20)
+	assert(fixed.estate.lead_rope.visible and fixed.estate.lead_rope.position.is_finite())
 	var horse_start:Vector3=fixed.estate.horse_root.position
 	for i in range(40):
 		fixed.estate._update_horse_life(.20)

@@ -124,6 +124,7 @@ jobs:
           timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/live_strategy_smoke.gd
           timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_castle_smoke.gd
           timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/estate_horse_smoke.gd
+          timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/ambient_detail_smoke.gd
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/context_arc_smoke.gd
           timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/outdoor_hud_smoke.gd
           timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_panel_smoke.gd

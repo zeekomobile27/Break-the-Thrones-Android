@@ -29,6 +29,15 @@ func _run()->void:
 	var lead_b:Vector3=adapter.lead_point()
 	assert(not pose_a.is_equal_approx(pose_b),"Walk must animate actual skin bones")
 	assert(lead_a.is_finite() and lead_b.is_finite() and lead_a.z>.9 and lead_b.z>.9 and lead_a.y>1.0 and lead_b.y>1.0)
+	var original_mode:int=adapter.player.callback_mode_process
+	adapter._set_ambient_relevance(false)
+	assert(not adapter.animation_relevant() and adapter.player.callback_mode_process==AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL)
+	var paused_position:float=adapter.player.current_animation_position
+	for i in 3:await process_frame
+	assert(is_equal_approx(adapter.player.current_animation_position,paused_position))
+	adapter._set_ambient_relevance(true)
+	assert(adapter.animation_relevant() and adapter.player.callback_mode_process==original_mode)
+	assert(adapter.player.current_animation==adapter.walk_clip)
 	adapter.set_motion(false)
 	adapter.player.advance(.3)
 	assert(adapter.player.current_animation==adapter.idle_clip)
