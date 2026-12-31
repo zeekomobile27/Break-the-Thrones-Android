@@ -31,6 +31,8 @@ var panel:PanelContainer
 var _voice_id:=""
 var backdrop:ColorRect
 var intro_stage:Node
+var market_marker:PanelContainer
+var market_marker_label:Label
 
 func _ready()->void:
 	name="WeeklyStoryPanel"
@@ -42,6 +44,14 @@ func _ready()->void:
 	dim.mouse_filter=Control.MOUSE_FILTER_STOP
 	add_child(dim)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	market_marker=PanelContainer.new()
+	market_marker.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	market_marker.add_theme_stylebox_override("panel",ROYAL_WINDOW.frame(Color("#34241a"),6))
+	market_marker_label=ROYAL_WINDOW.label("",19,GOLD)
+	market_marker_label.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	market_marker.add_child(market_marker_label)
+	add_child(market_marker)
+	market_marker.hide()
 	panel=PanelContainer.new()
 	panel.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(18))
 	add_child(panel)
@@ -187,6 +197,7 @@ func _stop_intro(refresh:bool=true)->void:
 	if is_instance_valid(intro_stage):intro_stage.stop()
 	if is_instance_valid(panel):panel.anchor_top=.30
 	if is_instance_valid(backdrop):backdrop.color=Color(.045,.025,.012,.46)
+	if is_instance_valid(market_marker):market_marker.hide()
 	if refresh and is_visible_in_tree():_render()
 
 func _on_panel_visibility()->void:
@@ -290,6 +301,12 @@ func _speak_current(value:String)->void:
 func _render()->void:
 	if not is_instance_valid(body):return
 	var staged:=_intro_active()
+	var market_visible:bool=staged and is_instance_valid(intro_stage.market_stage) and intro_stage.market_stage.active
+	market_marker.visible=market_visible
+	if market_visible:
+		market_marker_label.text=_t("ليان","Layan")
+		market_marker.size=Vector2(116,38)
+		market_marker.position=intro_stage.market_stage.projected-Vector2(58,72)
 	panel.anchor_top=.53 if staged else .30
 	backdrop.color=Color(.045,.025,.012,.12 if staged else .46)
 	daily_button.visible=daily_available and not staged
@@ -342,10 +359,10 @@ func _render()->void:
 	var lines:Array=SCRIPT.dialogue_for(beat.id,story.choices)
 	var safe_index:=clampi(line_index,0,lines.size()-1)
 	if staged:
-		intro_stage.present(safe_index)
+		intro_stage.present(safe_index,str(lines[safe_index][1]))
 		_add_btn(_t("العودة للقراءة العادية","Return to reading"),_stop_intro)
 	elif _intro_available():
-		var title:=_t("شاهد المشهد الافتتاحي ثلاثي الأبعاد","Watch the 3D opening scene") if beat.id=="return" else _t("شاهد مشهد الدار ثلاثي الأبعاد","Watch the 3D dwelling scene")
+		var title:=_t("شاهد المشهد الافتتاحي ثلاثي الأبعاد","Watch the 3D opening scene") if beat.id=="return" else (_t("شاهد مشهد السوق ثلاثي الأبعاد","Watch the 3D market scene") if beat.id=="market-request" else _t("شاهد مشهد الدار ثلاثي الأبعاد","Watch the 3D dwelling scene"))
 		_add_btn(title,_start_intro)
 	if read_all:
 		for row in lines:

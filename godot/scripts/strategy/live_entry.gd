@@ -895,6 +895,11 @@ func _failure(code: String) -> void:
 		_account_status(message)
 
 func _signed_out() -> void:
+	# Stop any optional story presentation synchronously, even when the
+	# boot flow uses a deferred scene change. Never retain a staged actor.
+	if is_instance_valid(private_court):
+		if is_instance_valid(private_court.story_panel):private_court.story_panel.clear_session()
+		if is_instance_valid(private_court.hero_panel):private_court.hero_panel.clear_session()
 	configure_distant_architecture(0)
 	if is_instance_valid(resident_request_panel):resident_request_panel.clear()
 	resident_panel_index=-1

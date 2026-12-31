@@ -58,6 +58,18 @@ with zipfile.ZipFile(apk) as z:
         print(tlog)
         if tall.returncode or "PASS 720x1600 Arabic-device actual visual control bounds" not in tlog or "PASS actual live scene: market arc-hire" not in tlog or "SCRIPT ERROR" in tlog:
             raise SystemExit("Exported tall Arabic-device actual controls failed")
+        # These external source harnesses exercise the exact signed assets,
+        # both actual story/restoration and the on-demand articulated preview.
+        for test, marker in (
+            ("market_story_stage_smoke.gd", "PASS optional actual market scene"),
+            ("hero_model_preview_smoke.gd", "PASS on-demand actual mounted 3D hero"),
+        ):
+            result=subprocess.run([godot,"--headless","--language","ar","--path",str(dest),"--script",
+                str(ROOT/"godot/tests"/test)],capture_output=True,text=True,timeout=180)
+            log=result.stdout+result.stderr
+            print(log)
+            if result.returncode or marker not in log or any(word in log for word in ("SCRIPT ERROR","Parse Error","Lambda capture","ObjectDB instance was leaked","ObjectDB instances were leaked")):
+                raise SystemExit("Exported story/companion runtime smoke failed: "+test)
         print("PASS actual signed APK production UI with test-only authoritative receipts")
 print(f"PASS actual signed APK exported runtime and {len(expected)} resource paths")
 if len(sys.argv)>3:
