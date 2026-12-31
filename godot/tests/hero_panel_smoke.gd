@@ -10,9 +10,11 @@ class FakeSession extends Node:
 	var now:=START
 	var last_req:Dictionary={}
 	var fail_once:=false
+	var open_calls:=0
 	func hero_request(req:Dictionary)->Dictionary:
 		await get_tree().process_frame
 		var receipt:Variant=null
+		if req.action=="open":open_calls+=1
 		if req.action!="open":
 			last_req=req.duplicate()
 			if fail_once:
@@ -63,7 +65,21 @@ func _run()->void:
 	_button(panel,"إعادة المحاولة").pressed.emit()
 	await _settle()
 	assert(fake.last_req.requestId==id and panel.snapshot.level==1)
-	_button(panel,"بدء التأهيل المجاني").pressed.emit()
+	# The approved ready footer exposes refresh through Help and shows the
+	# real free duration on the primary button. Exercise the actual controls.
+	_button(panel,"مساعدة").pressed.emit()
+	await _settle()
+	var refresh_help:=_button(panel,"تحديث الحالة")
+	assert(refresh_help!=null and not refresh_help.disabled)
+	var previous_opens:=fake.open_calls
+	refresh_help.pressed.emit()
+	await _settle()
+	assert(fake.open_calls==previous_opens+1 and panel.snapshot.level==1)
+	_button(panel,"إغلاق التفاصيل").pressed.emit()
+	await _settle()
+	var train_ar:=_button(panel,"التأهيل\n%d دقيقة • مجانًا"%int(PANEL.DURATIONS[1]/60000))
+	assert(train_ar!=null and not train_ar.disabled and train_ar.tooltip_text=="بدء التأهيل المجاني")
+	train_ar.pressed.emit()
 	await _settle()
 	assert(panel.snapshot.level==1 and panel.snapshot.training!=null)
 	assert(_button(panel,"تأكيد اكتمال التأهيل").disabled)
@@ -79,8 +95,9 @@ func _run()->void:
 	panel.open_for(fake,"en")
 	await _settle()
 	assert(panel.heading.text.contains("Heroes"))
-	assert(_button(panel,"Start free readiness")!=null)
-	_button(panel,"Start free readiness").pressed.emit()
+	var train_en:=_button(panel,"Train\n%d min • Free"%int(PANEL.DURATIONS[2]/60000))
+	assert(train_en!=null and not train_en.disabled and train_en.tooltip_text=="Start free readiness")
+	train_en.pressed.emit()
 	await _settle()
 	fake.now+=PANEL.DURATIONS[2]
 	_button(panel,"Refresh").pressed.emit()
