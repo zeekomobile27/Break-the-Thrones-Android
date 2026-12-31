@@ -25,9 +25,43 @@ func _sample_idle(legacy:bool)->Dictionary:
 		samples.append(Time.get_ticks_usec()-start)
 		await process_frame
 	samples.sort()
+	var total_step:=0
+	var total_draw:=0
+	for value in samples:total_step+=value
+	for value in fixed.observed_draw_us:total_draw+=value
 	return {"draws":fixed.observed_draws,"syncs":fixed.observed_syncs,"step_p50_us":samples[14],
 		"step_p95_us":samples[28],"draw_us":fixed.observed_draw_us.duplicate(),
+		"step_total_us":total_step,"draw_total_us":total_draw,"inclusive_total_us":total_step+total_draw,
 		"trace":fixed.draw_trace.duplicate(true),"pins":fixed.last_pins.duplicate(), "stamp":fixed._terminal_camera_hud_stamp()}
+
+# Timing phase only: do not collect draw trace arrays or copy hit rects
+# inside the timer. The earlier and later equality checks use full tracing.
+# Include the actual production _draw CPU work, not the queued redraw
+# call alone, and do not count await/process-frame or native engine time.
+func _measure_paired_idle()->void:
+	fixed.capture_trace=false
+	var old_totals:Array[int]=[]
+	var new_totals:Array[int]=[]
+	for pair in 3:
+		for legacy in ([true,false] if pair%2==0 else [false,true]):
+			var sample:Dictionary=await _sample_idle(legacy)
+			assert(sample.draws==(30 if legacy else 0) and sample.syncs==(30 if legacy else 0))
+			if legacy:old_totals.append(sample.inclusive_total_us)
+			else:new_totals.append(sample.inclusive_total_us)
+			print("HUD_IDLE_CPU_PAIR ",pair," legacy=",legacy," draws=",sample.draws," syncs=",sample.syncs,
+				" step_total_us=",sample.step_total_us," actual_draw_total_us=",sample.draw_total_us,
+				" step_plus_draw_total_us=",sample.inclusive_total_us," logical_frame_avg_us=",float(sample.inclusive_total_us)/30.0)
+	old_totals.sort()
+	new_totals.sort()
+	print("HUD_IDLE_CPU_MEDIAN total30_us legacy=",old_totals," optimized=",new_totals," median=",old_totals[1],"/",new_totals[1],
+		" delta_pct=",100.0*float(new_totals[1]-old_totals[1])/float(old_totals[1]))
+	# Restore normal optimized path and tracing; force a fresh real paint
+	# so later equivalence assertions observe the actual current HUD.
+	fixed.legacy_terminal_redraw_review=false
+	fixed.capture_trace=true
+	fixed.queue_redraw()
+	await process_frame
+	await process_frame
 
 # At every state transition compare the actually cached/queued HUD against
 # a forced fresh production _draw on precisely the same state. Text, icon,
@@ -87,6 +121,7 @@ func _run()->void:
 	assert(not optimized.trace.is_empty())
 	print("HUD_IDLE_AB legacy_draws=",legacy.draws," optimized_draws=",optimized.draws," syncs=",legacy.syncs,"/",optimized.syncs,
 		" steps_p50_us=",legacy.step_p50_us,"/",optimized.step_p50_us," p95=",legacy.step_p95_us,"/",optimized.step_p95_us)
+	await _measure_paired_idle()
 	await _compare_fresh("idle_with_live_ambient_animation")
 
 	# Actual language and a fresh authoritative-shaped level/resource/bag receipt.
