@@ -178,8 +178,8 @@ def to_srgb(x):return np.where(x<=.0031308,x*12.92,1.055*np.maximum(x,0)**(1/2.4
 rgb=np.clip(original[mask,:3],0,1);linear=to_linear(rgb)
 luma=linear@np.array([.2126,.7152,.0722])
 highlight=np.clip((luma-.42)/.36,0,1);highlight=highlight*highlight*(3-2*highlight)
-strength=.90-.20*highlight
-factor=1-strength[:,None]*(1-np.array([.70,.77,.78]))
+strength=.76+.22*highlight
+factor=1-strength[:,None]*(1-np.array([.65,.72,.74]))
 toned=to_srgb(linear*factor)
 masked=np.empty_like(original);masked[:]=[.62,.47,.38,1];masked[mask]=original[mask];masked[mask,:3]=toned
 skin_tone_audit={'source_srgb_mean':rgb.mean(axis=0).tolist(),'review_srgb_mean':toned.mean(axis=0).tolist(),
@@ -400,7 +400,7 @@ for j,(z,rx,ry,cy,opening) in enumerate(profiles):
                 r=np.sqrt(section[:,0]**2+(section[:,1]-cy)**2)
                 # Support over actual shoulder/chest folds. Positive
                 # small diagonal cloth folds never subtract clearance.
-                required=float(r.max())+.025+.003*side
+                required=float(r.max())+.023+.002*side
             else:
                 required=.012+math.hypot(float(np.interp(height,control[:,0],control[:,1]))*ux,
                                           float(np.interp(height,control[:,0],control[:,2]))*uy)
@@ -413,13 +413,13 @@ for j,(z,rx,ry,cy,opening) in enumerate(profiles):
             if surface is not None:
                 exact=(surface-ray_center).dot(ray_dir)
                 if .035<exact<.275:
-                    required=exact+.026+.004*side
+                    required=exact+.022+.002*side
                     measured_ray=True
             blend=smoothstep(s/.27)
             # Once the robe is measured at the true drape height, the
             # old wider unwarped horizontal envelope is unnecessary.
             radius=required if measured_ray else max(required,radius*(1-blend)+required*blend)
-            radius+=.006*s*(.5+.5*math.sin(theta*7+1.2*s+.65*math.sin(theta*3)))
+            radius+=.0045*s*(.5+.5*math.sin(theta*7+1.2*s+.65*math.sin(theta*3)))
             if j==0:hem_heights.append(height);drape_radii.append(radius)
         ring.append((radius,ux,uy,height,s))
     # Smooth local angular radius variation without ever removing measured
