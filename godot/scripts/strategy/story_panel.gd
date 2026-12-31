@@ -342,10 +342,10 @@ func _render()->void:
 	var lines:Array=SCRIPT.dialogue_for(beat.id,story.choices)
 	var safe_index:=clampi(line_index,0,lines.size()-1)
 	if staged:
-		intro_stage.present(safe_index)
+		intro_stage.present(safe_index,str(lines[safe_index][1]))
 		_add_btn(_t("العودة للقراءة العادية","Return to reading"),_stop_intro)
 	elif _intro_available():
-		var title:=_t("شاهد المشهد الافتتاحي ثلاثي الأبعاد","Watch the 3D opening scene") if beat.id=="return" else _t("شاهد مشهد الدار ثلاثي الأبعاد","Watch the 3D dwelling scene")
+		var title:=_t("شاهد المشهد الافتتاحي ثلاثي الأبعاد","Watch the 3D opening scene") if beat.id=="return" else (_t("شاهد مشهد السوق ثلاثي الأبعاد","Watch the 3D market scene") if beat.id=="market-request" else _t("شاهد مشهد الدار ثلاثي الأبعاد","Watch the 3D dwelling scene"))
 		_add_btn(title,_start_intro)
 	if read_all:
 		for row in lines:

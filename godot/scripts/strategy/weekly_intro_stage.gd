@@ -2,7 +2,9 @@ extends Node
 ## Optional weekly Salem scenes. Reuses the actual ambient resident and
 ## estate geometry; no second renderer, new avatar, world route or game state.
 ## Only the approved private camera's ordinary target and zoom are changed,
-## temporarily, and restored exactly. Never stages Layan (no authored model).
+## temporarily, and restored exactly. Delegates the separate optional market scene.
+const MARKET_STAGE=preload("res://scripts/strategy/market_story_stage.gd")
+var market_stage:Node
 var court:Control
 var estate:Node3D
 var actor:Node3D
@@ -15,9 +17,13 @@ var stage_seconds:=0.0
 
 func setup(host:Control)->void:
 	court=host
+	market_stage=MARKET_STAGE.new()
+	add_child(market_stage)
+	market_stage.setup(host)
 	set_process(false)
 
 func available(beat:String="return")->bool:
+	if beat=="market-request":return is_instance_valid(market_stage) and market_stage.available(beat)
 	if beat not in ["return","first-home"]:return false
 	if not is_instance_valid(court) or not court.is_visible_in_tree() or not is_instance_valid(court.estate) or not is_instance_valid(court.estate_camera):return false
 	if not court.estate_camera.current:return false
@@ -31,6 +37,10 @@ func available(beat:String="return")->bool:
 func start(beat:String="return")->bool:
 	if active:return false
 	if not available(beat):return false
+	if beat=="market-request":
+		active=market_stage.start(beat)
+		set_process(active)
+		return active
 	estate=court.estate
 	for r:Dictionary in estate.court_residents:
 		if r.get("role")=="walk" and is_instance_valid(r.get("node")) and is_instance_valid(r.node._animation):
@@ -79,7 +89,10 @@ func start(beat:String="return")->bool:
 	set_process(true)
 	return true
 
-func present(index:int)->void:
+func present(index:int,speaker:String="")->void:
+	if is_instance_valid(market_stage) and market_stage.active:
+		market_stage.present(index,speaker)
+		return
 	if not active or not is_instance_valid(actor):return
 	if index==line:return
 	line=index
@@ -90,6 +103,11 @@ func present(index:int)->void:
 
 func _process(delta:float)->void:
 	if not active:return
+	if is_instance_valid(market_stage) and market_stage.active:return
+	if not is_instance_valid(actor):
+		active=false
+		set_process(false)
+		return
 	if not is_instance_valid(court) or not court.is_visible_in_tree() or not is_instance_valid(actor) or not is_instance_valid(estate) or not estate.is_visible_in_tree():
 		stop()
 		return
@@ -106,6 +124,11 @@ func _process(delta:float)->void:
 		actor.set_motion(0.0)
 
 func stop()->void:
+	if is_instance_valid(market_stage) and market_stage.active:
+		market_stage.stop()
+		active=false
+		set_process(false)
+		return
 	if not active:return
 	active=false
 	set_process(false)
