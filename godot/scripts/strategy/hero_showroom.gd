@@ -180,10 +180,15 @@ func _lathe(key:String,c:Vector3,profile:Array,segments:=40,uv_repeat:=1.0)->voi
 			var dx:=b.x-a.x
 			var dy:=b.y-a.y
 			var normal:=Vector3(cos(mid)*dy,-dx,sin(mid)*dy).normalized()
-			var u0:=Vector2(f*uv_repeat,1.0-float(j)/(profile.size()-1))
-			var u1:=Vector2(g*uv_repeat,1.0-float(j)/(profile.size()-1))
-			var u2:=Vector2(g*uv_repeat,1.0-float(j+1)/(profile.size()-1))
-			var u3:=Vector2(f*uv_repeat,1.0-float(j+1)/(profile.size()-1))
+			var u_start:=f*uv_repeat
+			var u_end:=g*uv_repeat
+			if key=="dais_band":
+				u_start=fmod(f*4.0,1.0)
+				u_end=u_start+4.0/segments
+			var u0:=Vector2(u_start,1.0-float(j)/(profile.size()-1))
+			var u1:=Vector2(u_end,1.0-float(j)/(profile.size()-1))
+			var u2:=Vector2(u_end,1.0-float(j+1)/(profile.size()-1))
+			var u3:=Vector2(u_start,1.0-float(j+1)/(profile.size()-1))
 			var n0:=Vector3(cos(theta)*dy,-dx,sin(theta)*dy).normalized()
 			var n1:=Vector3(cos(next)*dy,-dx,sin(next)*dy).normalized()
 			_tri(key,p0,p1,p2,u0,u1,u2,normal,[n0,n1,n1])

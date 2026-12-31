@@ -147,10 +147,13 @@ func _build_preview_world()->void:
 	display_camera=Camera3D.new()
 	display_camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	display_camera.keep_aspect=Camera3D.KEEP_HEIGHT
-	display_camera.size=2.13 if on_foot else 3.95
+	var aspect:=float(size.x)/maxf(size.y,1.0)
+	# Use the exact reference framing on 9:16; preserve cape/feet on taller phones.
+	display_camera.size=maxf(2.13,1.30/maxf(aspect,.45)) if on_foot else 3.95
+	display_camera.h_offset=-.032 if on_foot else 0.0
 	display_radius=4.3 if on_foot else 6.735725641436
-	display_height=1.34 if on_foot else 2.8
-	target_height=.83 if on_foot else 1.35
+	display_height=1.38 if on_foot else 2.8
+	target_height=.87 if on_foot else 1.35
 	stage.add_child(display_camera)
 	display_yaw=deg_to_rad(-18.0) if on_foot else atan2(4.4,5.1)
 	_rotate_display(0.)

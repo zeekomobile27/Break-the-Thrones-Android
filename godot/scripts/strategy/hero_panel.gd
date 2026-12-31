@@ -72,7 +72,7 @@ func _ready()->void:
 	# count beneath the rail, flexible stage, pinned readiness footer.
 	roster_scroll=ScrollContainer.new()
 	roster_scroll.name="HeroRosterRail"
-	roster_scroll.custom_minimum_size.y=124
+	roster_scroll.custom_minimum_size.y=117
 	roster_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO
 	roster_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	roster_scroll.layout_direction=Control.LAYOUT_DIRECTION_LTR
@@ -183,7 +183,7 @@ func _primary(value:String,cb:Callable,level:int)->Button:
 	level_text.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
 	level_text.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	level_text.tooltip_text=_t("درجة التأهيل المؤكدة","Confirmed readiness level")
-	var level_caption:=ROYAL.label(_t("التأهيل","Readiness"),16,GOLD)
+	var level_caption:=ROYAL.label(_t("المستوى","Level"),16,GOLD)
 	level_caption.custom_minimum_size.x=72
 	level_caption.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
 	row.add_child(level_caption)
@@ -540,6 +540,8 @@ func _render_detail_overlay(holder:Control)->void:
 	var label:=ROYAL.label(msg,21,LIGHT)
 	label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	scroll.add_child(label)
+	if detail=="help" and slot==0:
+		column.add_child(SH.button(_t("تحديث الحالة","Refresh state"),_refresh,18))
 	if detail=="help" and is_instance_valid(preview):
 		column.add_child(ROYAL.label(_t("اسحب البطل لتدوير المعاينة","Drag the companion to rotate the preview"),17,ROYAL.MUTED))
 		preview_motion_button=SH.button(_t("عرض الوقوف","Idle motion") if str(preview.loop_clip).contains("Walk") else _t("عرض المشي","Walk motion"),_toggle_preview_motion,18)
@@ -577,6 +579,17 @@ func _render()->void:
 	# and one level / primary readiness / gear action row. Help retains the
 	# complete explanation; the actual receipt and deadlines never change.
 	var level:=int(snapshot.level)
+	# Ordinary ready state mirrors the approved single footer row; retain
+	# the full status/countdown when redemption is pending or blocked.
+	if level>0 and snapshot.training==null:
+		if level<int(snapshot.maxLevel):
+			var minutes:=int(snapshot.trainingDurationMs)/60000
+			var action:=_primary(_t("التأهيل\n%d دقيقة • مجانًا","Train\n%d min • Free")%minutes,_action.bind("start_training"),level)
+			action.tooltip_text=_t("بدء التأهيل المجاني","Start free readiness")
+		else:
+			var action:=_primary(_t("اكتمل التأهيل","Readiness complete"),func():pass,level)
+			action.disabled=true
+		return
 	var rail:=HBoxContainer.new()
 	rail.name="HeroCompactReadinessStatus"
 	rail.add_theme_constant_override("separation",6)
