@@ -1,0 +1,68 @@
+name: Lords of the Valley - royal windows visual review
+on:
+  push:
+    branches: [lotv-royal-modal-r5-review]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ui:
+    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && github.ref == 'refs/heads/lotv-royal-modal-r5-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install official pinned Godot
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          url=https://github.com/godotengine/godot-builds/releases/download/4.8-stable
+          editor=Godot_v4.8-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o SHA512-SUMS.txt "$url/SHA512-SUMS.txt"
+          curl -fL --retry 3 -o "$editor" "$url/$editor"
+          grep -F " $editor" SHA512-SUMS.txt > editor.sha512
+          sha512sum -c editor.sha512
+          unzip -q "$editor"
+          install -m755 Godot_v4.8-stable_linux.x86_64 "$RUNNER_TEMP/godot-ci"
+          echo "GODOT_BIN=$RUNNER_TEMP/godot-ci" >> "$GITHUB_ENV"
+      - name: Import exact production panels and source UI assets into isolated scene
+        run: |
+          set -euo pipefail
+          python3 tools/verify_visual_approval.py
+          mkdir -p "$RUNNER_TEMP/royal-ui/scripts/strategy" "$RUNNER_TEMP/royal-ui/tests" delivery/royal-ui
+          cp -a godot/assets "$RUNNER_TEMP/royal-ui/"
+          cp godot/scripts/strategy/{royal_window,hero_panel,store_panel,starter_pack_panel,market_contract,production_panel,daily_life_panel,daily_life_contract,resident_request_panel,resident_request_contract,story_panel,story_text,weekly_intro_stage,outdoor_royal_hud}.gd "$RUNNER_TEMP/royal-ui/scripts/strategy/"
+          cp godot/tests/{royal_window_visual_review,royal_modal_visual_review,hero_panel_smoke}.gd "$RUNNER_TEMP/royal-ui/tests/"
+          cat > "$RUNNER_TEMP/royal-ui/project.godot" <<'PROJECT'
+          config_version=5
+          [application]
+          config/name="Exact Royal UI isolated visual test"
+          [display]
+          window/size/viewport_width=720
+          window/size/viewport_height=1280
+          window/stretch/mode="canvas_items"
+          window/stretch/aspect="expand"
+          [rendering]
+          renderer/rendering_method="gl_compatibility"
+          [input_devices]
+          pointing/emulate_mouse_from_touch=true
+          PROJECT
+          bash tools/run-validated-godot.sh delivery/royal-ui/import.log "$GODOT_BIN" --headless --path "$RUNNER_TEMP/royal-ui" --editor --import
+          bash tools/run-validated-godot.sh delivery/royal-ui/hero-smoke.log timeout 60s "$GODOT_BIN" --headless --path "$RUNNER_TEMP/royal-ui" --script res://tests/hero_panel_smoke.gd
+      - name: Render real Godot royal windows at 720 by 1600
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null; then sudo apt-get update -qq; sudo apt-get install -y --no-install-recommends xvfb xauth; fi
+          export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/royal-ui"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          bash tools/run-validated-godot.sh delivery/royal-ui/render.log timeout 120s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path "$RUNNER_TEMP/royal-ui" --audio-driver Dummy --rendering-method gl_compatibility --resolution 720x1600 --script res://tests/royal_window_visual_review.gd
+          bash tools/run-validated-godot.sh delivery/royal-ui/modal-render.log timeout 120s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path "$RUNNER_TEMP/royal-ui" --audio-driver Dummy --rendering-method gl_compatibility --resolution 720x1600 --script res://tests/royal_modal_visual_review.gd
+          test "$(find delivery/royal-ui -name '*.png' | wc -l)" -eq 26
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LOTV-royal-all-modal-review-AR-EN
+          path: delivery/royal-ui/
+          retention-days: 7
+          if-no-files-found: error
