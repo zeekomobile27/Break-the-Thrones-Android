@@ -3,6 +3,7 @@ extends Control
 ## a combat unit, weapon, resource reward, equipped skin or traveling character.
 ## The on-screen timer is illustrative; only a verified server receipt advances.
 const ROYAL=preload("res://scripts/strategy/royal_window.gd")
+const PREVIEW=preload("res://scripts/strategy/hero_model_preview.gd")
 const STAGE_ART=preload("res://assets/ui/royal/hero-stage.svg")
 const EMBLEM=preload("res://assets/castle/icons/heroes.png")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
@@ -29,6 +30,8 @@ var collection:Label
 var stage:VBoxContainer
 var help_button:Button
 var slot:=0
+var preview:Control
+var preview_label:Label
 var detail:=""
 
 
@@ -159,6 +162,7 @@ func open_for(auth_session:Node,lang:String)->void:
 	else:_request({"action":"open"})
 
 func close()->void:
+	_release_preview()
 	if is_instance_valid(timer):timer.stop()
 	hide()
 
@@ -255,7 +259,22 @@ func _render_roster()->void:
 		if i==slot:b.add_theme_stylebox_override("normal",ROYAL.frame(Color("#76502a"),7,GOLD))
 		roster.add_child(b)
 
+func _release_preview()->void:
+	if is_instance_valid(preview):
+		preview.release()
+		if is_instance_valid(preview.get_parent()):preview.get_parent().remove_child(preview)
+		preview.queue_free()
+	preview=null
+	preview_label=null
+
+func _on_preview_ready()->void:
+	if is_instance_valid(preview_label):preview_label.text=_t("عرض الرفيق ثلاثي الأبعاد","3D companion preview")
+
 func _render_stage()->void:
+	# Receipt changes can redraw text without allocating another renderer.
+	# Detach/reparent the same preview; release it when a different slot is selected.
+	if is_instance_valid(preview) and is_instance_valid(preview.get_parent()):preview.get_parent().remove_child(preview)
+	if slot!=0 or not visible:_release_preview()
 	_empty_node(stage)
 	var title:=_t("رفيق الدرب","Road companion") if slot==0 else (_t("الرفيق الثاني","Second companion") if slot==1 else _t("الرفيق الثالث","Third companion"))
 	stage.add_child(ROYAL.label(title,28,GOLD))
@@ -283,10 +302,19 @@ func _render_stage()->void:
 	center.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	center.alignment=BoxContainer.ALIGNMENT_CENTER
 	row.add_child(center)
-	var emblem:=ROYAL.icon(EMBLEM,264)
-	if slot>0:emblem.modulate=Color(.36,.36,.36,1)
-	center.add_child(emblem)
-	center.add_child(ROYAL.label(_t("شارة الرفيق","Companion emblem") if slot==0 else _t("مقفل","Locked"),19,ROYAL.MUTED))
+	if slot==0 and visible and ResourceLoader.exists(PREVIEW.MODEL):
+		if not is_instance_valid(preview):
+			preview=PREVIEW.new()
+			preview.ready_model.connect(_on_preview_ready)
+		center.add_child(preview)
+		preview_label=ROYAL.label(_t("عرض الرفيق ثلاثي الأبعاد","3D companion preview") if preview.ready_for_display else _t("شارة الرفيق","Companion emblem"),19,ROYAL.MUTED)
+		center.add_child(preview_label)
+		preview.open_model(language)
+	else:
+		var emblem:=ROYAL.icon(EMBLEM,264)
+		if slot>0:emblem.modulate=Color(.36,.36,.36,1)
+		center.add_child(emblem)
+		center.add_child(ROYAL.label(_t("شارة الرفيق","Companion emblem") if slot==0 else _t("مقفل","Locked"),19,ROYAL.MUTED))
 	var right:=VBoxContainer.new()
 	right.custom_minimum_size.x=103
 	right.alignment=BoxContainer.ALIGNMENT_CENTER
