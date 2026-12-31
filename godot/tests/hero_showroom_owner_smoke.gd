@@ -34,6 +34,7 @@ func _settle()->void:
 	for i in 4:await process_frame
 const MODEL=preload("res://scripts/strategy/hero_model_preview.gd")
 var folder:=""
+var review_height:=1600
 func _wait_model(panel:Control)->void:
 	var end:=Time.get_ticks_msec()+20000
 	while Time.get_ticks_msec()<end:
@@ -46,13 +47,15 @@ func _snap(file:String)->void:
 		await process_frame
 		await RenderingServer.frame_post_draw
 	var pic:=root.get_texture().get_image()
-	assert(pic.get_size()==Vector2i(720,1600))
+	assert(pic.get_size()==Vector2i(720,review_height))
 	assert(pic.save_png(folder.path_join(file))==OK)
 func _run()->void:
 	assert(ResourceLoader.exists(MODEL.MODEL))
 	folder=OS.get_environment("LOTV_VISUAL_REVIEW_DIR")
 	if not folder.is_empty():DirAccess.make_dir_recursive_absolute(folder)
-	root.size=Vector2i(720,1600)
+	var requested_height:=OS.get_environment("LOTV_VISUAL_VIEWPORT_HEIGHT")
+	if requested_height=="1280":review_height=1280
+	root.size=Vector2i(720,review_height)
 	var fake:=FakeSession.new()
 	fake.home=2
 	fake.chapter=true

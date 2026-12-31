@@ -44,6 +44,16 @@ jobs:
           export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/hero-review"
           mkdir -p "$LOTV_VISUAL_REVIEW_DIR"
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/hero-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path "$RUNNER_TEMP/hero-review" --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_showroom_owner_smoke.gd
+          # Also capture the approved reference's exact portrait aspect (9:16).
+          # This is a real renderer screenshot, not a mock-up or image layer.
+          export LOTV_VISUAL_VIEWPORT_HEIGHT=1280
+          export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/hero-review/reference-aspect"
+          mkdir -p "$LOTV_VISUAL_REVIEW_DIR"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/hero-gl-reference-aspect.log" timeout 300s xvfb-run -a -s '-screen 0 900x1440x24' "$GODOT_BIN" --path "$RUNNER_TEMP/hero-review" --audio-driver Dummy --language ar --resolution 720x1280 --script res://tests/hero_showroom_owner_smoke.gd
+          for f in owner-hero-idle-ar.png owner-hero-walk-ar.png owner-hero-idle-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$f"; done
+          grep -q 'OpenGL API' "$RUNNER_TEMP/hero-gl-reference-aspect.log"
+          export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/hero-review"
+          unset LOTV_VISUAL_VIEWPORT_HEIGHT
           grep -q 'OpenGL API' "$RUNNER_TEMP/hero-gl.log"
           for f in owner-hero-idle-ar.png owner-hero-walk-ar.png owner-hero-idle-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$f"; done
           cp "$RUNNER_TEMP"/hero*.log "$LOTV_VISUAL_REVIEW_DIR/" 
