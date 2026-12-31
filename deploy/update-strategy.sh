@@ -60,7 +60,7 @@ for bad in ("allow read: if true;", "match /{collection}/{id} { allow write: if 
 base='https://firebaserules.googleapis.com/v1/'
 token=subprocess.check_output(['gcloud','auth','print-access-token'],text=True).strip()
 def get(path):
-    request=urllib.request.Request(base+path,headers={'Authorization':'Bearer '+token})
+    request=urllib.request.Request(base+path,headers={'Authorization':'Bearer '+token,'x-goog-user-project':'break-the-thrones'})
     with urllib.request.urlopen(request,timeout=25) as r:return json.load(r)
 try:
     release=get('projects/break-the-thrones/releases/cloud.firestore')
