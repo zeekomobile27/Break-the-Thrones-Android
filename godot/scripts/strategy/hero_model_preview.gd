@@ -119,7 +119,7 @@ func _build_preview_world()->void:
 	env.environment.background_color=Color.TRANSPARENT
 	env.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
 	env.environment.ambient_light_color=Color("#c6b6a5")
-	env.environment.ambient_light_energy=.43
+	env.environment.ambient_light_energy=.29
 	# Isolated preview atmospheric depth only; no fog or lighting is shared
 	# with the actual village/estate viewport.
 	env.environment.fog_enabled=true
@@ -132,27 +132,27 @@ func _build_preview_world()->void:
 	stage.add_child(env)
 	# The owner-approved historical hall is an actual batched 3D scene
 	# inside this viewport alone, never a pasted background or village edit.
-	showroom=SHOWROOM.build(stage,on_foot,display_yaw)
+	showroom=SHOWROOM.build(stage,on_foot,display_yaw,float(size.x)/maxf(size.y,1.0))
 	var key:=DirectionalLight3D.new()
 	key.light_color=Color("#ffe2bc")
-	key.light_energy=1.10
+	key.light_energy=.91
 	key.shadow_enabled=true
 	key.rotation_degrees=Vector3(-42,-32,0)
 	stage.add_child(key)
 	var fill:=DirectionalLight3D.new()
 	fill.light_color=Color("#a7b8d2")
-	fill.light_energy=.32
+	fill.light_energy=.24
 	fill.rotation_degrees=Vector3(-27,147,0)
 	stage.add_child(fill)
 	display_camera=Camera3D.new()
 	display_camera.projection=Camera3D.PROJECTION_ORTHOGONAL
 	display_camera.keep_aspect=Camera3D.KEEP_HEIGHT
-	display_camera.size=2.32 if on_foot else 3.95
+	display_camera.size=2.13 if on_foot else 3.95
 	display_radius=4.3 if on_foot else 6.735725641436
-	display_height=1.58 if on_foot else 2.8
-	target_height=.91 if on_foot else 1.35
+	display_height=1.41 if on_foot else 2.8
+	target_height=.90 if on_foot else 1.35
 	stage.add_child(display_camera)
-	display_yaw=0.0 if on_foot else atan2(4.4,5.1)
+	display_yaw=deg_to_rad(20.0) if on_foot else atan2(4.4,5.1)
 	_rotate_display(0.)
 	display_camera.make_current()
 	var animation_name:=StringName("HeroIdle" if on_foot else "MountedIdle")

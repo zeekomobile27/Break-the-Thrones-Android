@@ -1,13 +1,13 @@
 extends RefCounted
 ## Hero-only current approved art. Other game windows keep their own skin.
 const R=preload("res://scripts/strategy/royal_window.gd")
-const FRAME=preload("res://assets/ui/showroom/hero-window.svg")
-const STAGE=preload("res://assets/ui/showroom/hero-stage-frame.svg")
-const NORMAL=preload("res://assets/ui/showroom/hero-control.svg")
-const HOVER=preload("res://assets/ui/showroom/hero-control-hover.svg")
-const PRESSED=preload("res://assets/ui/showroom/hero-control-pressed.svg")
-const DISABLED=preload("res://assets/ui/showroom/hero-control-disabled.svg")
-const SELECTED=preload("res://assets/ui/showroom/hero-control-selected.svg")
+const FRAME=preload("res://assets/ui/showroom/hero-window-reference.png")
+const STAGE=preload("res://assets/ui/showroom/hero-stage-frame-reference.png")
+const NORMAL=preload("res://assets/ui/showroom/hero-control-reference.png")
+const HOVER=preload("res://assets/ui/showroom/hero-control-hover-reference.png")
+const PRESSED=preload("res://assets/ui/showroom/hero-control-pressed-reference.png")
+const DISABLED=preload("res://assets/ui/showroom/hero-control-disabled-reference.png")
+const SELECTED=preload("res://assets/ui/showroom/hero-control-selected-reference.png")
 const LEVEL=preload("res://assets/ui/showroom/hero-level-badge.svg")
 const LEFT=preload("res://assets/ui/showroom/hero-arrow-left.svg")
 const RIGHT=preload("res://assets/ui/showroom/hero-arrow-right.svg")
@@ -24,13 +24,13 @@ static func _style(tex:Texture2D,margin:int,inset:int)->StyleBoxTexture:
 	_cache[key]=style
 	return style
 
-static func panel(margin:=8)->StyleBoxTexture:return _style(FRAME,margin,24)
-static func stage_border()->StyleBoxTexture:return _style(STAGE,0,28)
+static func panel(margin:=8)->StyleBoxTexture:return _style(FRAME,margin,14)
+static func stage_border()->StyleBoxTexture:return _style(STAGE,0,72)
 static func apply(b:Button,selected:=false)->void:
-	b.add_theme_stylebox_override("normal",_style(SELECTED if selected else NORMAL,7,17))
-	b.add_theme_stylebox_override("hover",_style(SELECTED if selected else HOVER,7,17))
-	b.add_theme_stylebox_override("pressed",_style(PRESSED,7,17))
-	b.add_theme_stylebox_override("disabled",_style(DISABLED,7,17))
+	b.add_theme_stylebox_override("normal",_style(SELECTED if selected else NORMAL,7,13))
+	b.add_theme_stylebox_override("hover",_style(SELECTED if selected else HOVER,7,13))
+	b.add_theme_stylebox_override("pressed",_style(PRESSED,7,13))
+	b.add_theme_stylebox_override("disabled",_style(DISABLED,7,13))
 	b.add_theme_stylebox_override("focus",R.frame(Color.TRANSPARENT,0,Color("#f3d6a0")))
 	b.add_theme_color_override("font_color",Color("#f5dfb4"))
 	b.add_theme_color_override("font_hover_color",Color("#fff2ce"))

@@ -121,7 +121,9 @@ func _run()->void:
 				_inside(hero.heading,root.get_visible_rect())
 				_inside(hero.close_button,root.get_visible_rect())
 				_inside(hero.help_button,root.get_visible_rect())
-				assert(hero.roster.get_child_count()==3)
+				assert(hero.roster.get_child_count()==4 and hero.roster.get_child(3)==hero.collection and hero.collection is Label)
+				assert(hero.collection.text.contains("1") and hero.collection.text.contains("3"))
+				assert(hero.roster.get_global_rect().encloses(hero.collection.get_global_rect()))
 				for i in 3:
 					var b:Button=hero.roster.get_child(i)
 					_inside(b,root.get_visible_rect())

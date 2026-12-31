@@ -29,11 +29,11 @@ const UV_ALIASES={
 # The camera's approved standing view: vertical orthographic 2.32, aspect
 # measured 692/1183. These define local projection UV on curved depth mesh
 # and actual distant palace/palm faces, never on the foreground hero.
-const VIEW_TARGET=Vector3(0,.91,0)
-const VIEW_UP=Vector3(0,.988,-.154)
-const VIEW_FORWARD=Vector3(0,-.154,-.988)
-const VIEW_H=2.32
-const VIEW_W=1.357
+const VIEW_TARGET=Vector3(0,.90,0)
+const VIEW_UP=Vector3(0,.993,-.118)
+const VIEW_FORWARD=Vector3(0,-.118,-.993)
+const VIEW_H=2.13
+const VIEW_W=1.25
 const OPEN_LEFT=.055
 const OPEN_TOP=.015
 const OPEN_WIDTH=.89
@@ -42,12 +42,14 @@ var batches:Dictionary={}
 var materials:Dictionary={}
 var root:Node3D
 var ring_scale:=1.0
+var composition_width:=VIEW_W
+var spacing:=1.0
 var reference_atlas:Texture2D
 var distant_opening:Texture2D
 
-static func build(parent:Node3D,on_foot:bool,yaw:float)->Node3D:
+static func build(parent:Node3D,on_foot:bool,yaw:float,aspect:=.73)->Node3D:
 	var hall=load("res://scripts/strategy/hero_showroom.gd").new()
-	hall._build(parent,on_foot,yaw)
+	hall._build(parent,on_foot,yaw,aspect)
 	return hall.root
 
 func _material(key:String,color:Color,texture:Texture2D=null,metal:=0.0,rough:=.7)->void:
@@ -60,7 +62,9 @@ func _material(key:String,color:Color,texture:Texture2D=null,metal:=0.0,rough:=.
 	m.texture_filter=BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	materials[key]=m
 
-func _build(parent:Node3D,on_foot:bool,yaw:float)->void:
+func _build(parent:Node3D,on_foot:bool,yaw:float,aspect:float)->void:
+	composition_width=VIEW_H*clampf(aspect,.52,.80)
+	spacing=composition_width/1.56
 	# Keep both source-derived textures out of startup/world preloading.
 	reference_atlas=ResourceLoader.load(REFERENCE_ATLAS_PATH) as Texture2D
 	distant_opening=ResourceLoader.load(DISTANT_OPENING_PATH) as Texture2D
@@ -69,13 +73,13 @@ func _build(parent:Node3D,on_foot:bool,yaw:float)->void:
 	parent.add_child(root)
 	root.rotation.y=yaw
 	root.scale=Vector3.ONE if on_foot else Vector3(1.40,1.45,1.65)
-	_material("stone",Color("#f2e3ce"),reference_atlas,.04,.67)
-	_material("dark",Color("#e9ceb2"),reference_atlas,.02,.72)
-	_material("floor",Color("#e1d1bd"),reference_atlas,.10,.39)
-	_material("bronze",Color("#946039"),null,.64,.40)
-	_material("gold",Color("#dbb579"),null,.60,.38)
-	_material("inlay",Color.WHITE,reference_atlas,.20,.54)
-	_material("silk",Color.WHITE,reference_atlas,.02,.81)
+	_material("stone",Color("#a7a3a1"),reference_atlas,.0,.83)
+	_material("dark",Color("#b5a9a2"),reference_atlas,.0,.82)
+	_material("floor",Color("#c3bbbd"),reference_atlas,.02,.61)
+	_material("bronze",Color("#604531"),null,.25,.62)
+	_material("gold",Color("#a98b5e"),null,.28,.53)
+	_material("inlay",Color("#c3b5a1"),reference_atlas,.08,.72)
+	_material("silk",Color("#b4a8a2"),reference_atlas,.02,.81)
 	_material("distance",Color("#f1e9e3"),distant_opening,0.0,.95)
 	_material("distant_gold",Color("#fff8ef"),distant_opening,0.0,.95)
 	_material("light",Color.WHITE,reference_atlas,0.0,.72)
@@ -87,14 +91,14 @@ func _build(parent:Node3D,on_foot:bool,yaw:float)->void:
 	glow.emission_enabled=true
 	glow.emission=Color("#ffb45a")
 	glow.emission_texture=reference_atlas
-	glow.emission_energy_multiplier=.52
+	glow.emission_energy_multiplier=.20
 	_platform_material()
 	_build_dais()
 	_build_floor()
 	_build_architecture()
 	_city_and_palms()
 	for side in [-1.0,1.0]:
-		_lantern(Vector3(side*.52,-.135,-.29))
+		_lantern(Vector3(side*.61*spacing,-.14,-.62))
 	_build_sky()
 	_build_distant_projection()
 	for key in batches:
@@ -109,7 +113,7 @@ func _build(parent:Node3D,on_foot:bool,yaw:float)->void:
 	batches.clear()
 
 func _platform_material()->void:
-	_material("platform",Color("#cfbba4"),reference_atlas,.13,.56)
+	_material("platform",Color("#a8a3a4"),reference_atlas,.04,.66)
 
 func _batch(key:String)->SurfaceTool:
 	if not batches.has(key):
@@ -118,7 +122,7 @@ func _batch(key:String)->SurfaceTool:
 		batches[key]=st
 	return batches[key]
 
-func _tri(key:String,a:Vector3,b:Vector3,c:Vector3,ua:=Vector2.ZERO,ub:=Vector2.RIGHT,uc:=Vector2.ONE,normal:=Vector3.ZERO)->void:
+func _tri(key:String,a:Vector3,b:Vector3,c:Vector3,ua:=Vector2.ZERO,ub:=Vector2.RIGHT,uc:=Vector2.ONE,normal:=Vector3.ZERO,smooth_normals:Array=[])->void:
 	var n:=normal if normal.length_squared()>.00001 else (c-a).cross(b-a).normalized()
 	if n.length_squared()<.00001:return
 	# Godot uses clockwise front faces. Explicit normals must agree with
@@ -127,15 +131,22 @@ func _tri(key:String,a:Vector3,b:Vector3,c:Vector3,ua:=Vector2.ZERO,ub:=Vector2.
 	var cc:=c
 	var uvb:=ub
 	var uvc:=uc
+	var ns:=smooth_normals.duplicate()
 	if (c-a).cross(b-a).dot(n)<0.0:
 		bb=c
 		cc=b
 		uvb=uc
 		uvc=ub
+		if ns.size()==3:
+			var temp:Vector3=ns[1]
+			ns[1]=ns[2]
+			ns[2]=temp
 	var canonical:=str(UV_ALIASES[key][0]) if UV_ALIASES.has(key) else key
 	var st:=_batch(canonical)
+	var ni:=0
 	for pair in [[a,ua],[bb,uvb],[cc,uvc]]:
-		st.set_normal(n)
+		st.set_normal(ns[ni] if ns.size()==3 else n)
+		ni+=1
 		var tex_uv:Vector2=pair[1]
 		if key in ["distance","distant_gold"]:
 			tex_uv=_project_opening_uv(pair[0])
@@ -169,7 +180,14 @@ func _lathe(key:String,c:Vector3,profile:Array,segments:=40,uv_repeat:=1.0)->voi
 			var dx:=b.x-a.x
 			var dy:=b.y-a.y
 			var normal:=Vector3(cos(mid)*dy,-dx,sin(mid)*dy).normalized()
-			_quad(key,p0,p1,p2,p3,Vector2(f*uv_repeat,1.0-float(j)/(profile.size()-1)),Vector2(g*uv_repeat,1.0-float(j)/(profile.size()-1)),Vector2(g*uv_repeat,1.0-float(j+1)/(profile.size()-1)),Vector2(f*uv_repeat,1.0-float(j+1)/(profile.size()-1)),normal)
+			var u0:=Vector2(f*uv_repeat,1.0-float(j)/(profile.size()-1))
+			var u1:=Vector2(g*uv_repeat,1.0-float(j)/(profile.size()-1))
+			var u2:=Vector2(g*uv_repeat,1.0-float(j+1)/(profile.size()-1))
+			var u3:=Vector2(f*uv_repeat,1.0-float(j+1)/(profile.size()-1))
+			var n0:=Vector3(cos(theta)*dy,-dx,sin(theta)*dy).normalized()
+			var n1:=Vector3(cos(next)*dy,-dx,sin(next)*dy).normalized()
+			_tri(key,p0,p1,p2,u0,u1,u2,normal,[n0,n1,n1])
+			_tri(key,p0,p2,p3,u0,u2,u3,normal,[n0,n1,n0])
 
 func _annulus(key:String,c:Vector3,inner:float,outer:float,y:float,segments:=64)->void:
 	for i in segments:
@@ -179,7 +197,7 @@ func _annulus(key:String,c:Vector3,inner:float,outer:float,y:float,segments:=64)
 		var b:=_ring_pt(c,outer,y,t)
 		var cc:=_ring_pt(c,outer,y,u)
 		var d:=_ring_pt(c,inner,y,u)
-		_quad(key,a,b,cc,d,Vector2((a.x-c.x)/(2*outer)+.5,(a.z-c.z)/(2*outer)+.5),Vector2((b.x-c.x)/(2*outer)+.5,(b.z-c.z)/(2*outer)+.5),Vector2((cc.x-c.x)/(2*outer)+.5,(cc.z-c.z)/(2*outer)+.5),Vector2((d.x-c.x)/(2*outer)+.5,(d.z-c.z)/(2*outer)+.5),Vector3.UP)
+		_quad(key,a,b,cc,d,Vector2((a.x-c.x)/(2*outer*ring_scale)+.5,(a.z-c.z)/(2*outer*ring_scale)+.5),Vector2((b.x-c.x)/(2*outer*ring_scale)+.5,(b.z-c.z)/(2*outer*ring_scale)+.5),Vector2((cc.x-c.x)/(2*outer*ring_scale)+.5,(cc.z-c.z)/(2*outer*ring_scale)+.5),Vector2((d.x-c.x)/(2*outer*ring_scale)+.5,(d.z-c.z)/(2*outer*ring_scale)+.5),Vector3.UP)
 
 func _line_top(key:String,a:Vector3,b:Vector3,width:float)->void:
 	var side:=(b-a).cross(Vector3.UP).normalized()*width*.5
@@ -189,16 +207,16 @@ func _build_dais()->void:
 	# True bevelled cylindrical stone base, engraved band, brass trims, and
 	# raised circular filigree. Hero's feet at y=0 stay above the top surface.
 	var c:=Vector3.ZERO
-	ring_scale=.72
+	ring_scale=clampf(composition_width*.46/.89,.60,.86)
 	_lathe("platform",c,[Vector2(.0,-.175),Vector2(.79,-.175),Vector2(.86,-.145),Vector2(.88,-.115),Vector2(.88,-.036),Vector2(.85,-.008),Vector2(.82,-.004),Vector2(0,-.004)],64)
-	_lathe("dais_band",c,[Vector2(.883,-.123),Vector2(.883,-.049)],64,1.0)
+	_lathe("dais_band",c,[Vector2(.883,-.116),Vector2(.883,-.048)],64,1.0)
 	_lathe("bronze",c,[Vector2(.887,-.138),Vector2(.89,-.133),Vector2(.89,-.124),Vector2(.887,-.12)],64)
 	_lathe("gold",c,[Vector2(.87,-.050),Vector2(.884,-.046),Vector2(.885,-.038),Vector2(.863,-.035)],64)
 	_annulus("platform_top",c,.0,.82,-.003)
-	_annulus("gold",c,.795,.803,.001)
-	_annulus("bronze",c,.752,.758,.001)
-	_annulus("gold",c,.71,.716,.001)
-	_annulus("gold",c,.57,.575,.001)
+	_annulus("gold",c,.795,.799,.001)
+	_annulus("bronze",c,.752,.755,.001)
+	_annulus("gold",c,.71,.713,.001)
+	
 	# Original rectified rosette is mapped to the real disc. Engraved
 	# raised physical rings remain, without overlaying a conflicting pattern.
 	ring_scale=1.0
@@ -222,51 +240,47 @@ func _build_floor()->void:
 	# Shallow rear stone steps really recede in depth.
 	_box("dark",Vector3(0,-.165,-1.36),Vector3(3.2,.11,.32))
 	_box("stone",Vector3(0,-.105,-1.60),Vector3(3.2,.12,.24))
-	_box("bronze",Vector3(0,-.04,-1.49),Vector3(3.2,.012,.035))
+	_box("dark",Vector3(0,-.04,-1.49),Vector3(3.2,.008,.035))
 
 func _column(x:float,z:float,scale:float=1.0,rear:=false)->void:
-	var segments:=16 if rear else 32
+	# Classical slender stone shafts, small molded bases and curved carved
+	# capitals rather than prominent stacked blocks. Model each recess in depth.
+	var segments:=16 if rear else 24
 	var center:=Vector3(x,-.18,z)
-	var p:Array=[Vector2(.115,0),Vector2(.125,.025),Vector2(.125,.07),Vector2(.11,.09),Vector2(.095,.12),Vector2(.092,.17),Vector2(.078,.20),Vector2(.071,.28),Vector2(.066,1.42),Vector2(.079,1.53),Vector2(.089,1.58),Vector2(.12,1.63),Vector2(.14,1.70),Vector2(.14,1.74)]
+	var p:Array=[Vector2(.087,0),Vector2(.098,.014),Vector2(.096,.047),Vector2(.085,.07),Vector2(.077,.10),Vector2(.068,.125),Vector2(.065,.20),Vector2(.062,.30),Vector2(.054,1.44),Vector2(.059,1.49),Vector2(.063,1.53),Vector2(.078,1.58),Vector2(.081,1.605),Vector2(.088,1.63),Vector2(.09,1.645),Vector2(.083,1.67),Vector2(.087,1.70),Vector2(.089,1.74)]
 	for i in p.size():p[i]=p[i]*scale
 	_lathe("stone",center,p,segments)
 	for profile in [
-		[Vector2(.125,.043),Vector2(.129,.055),Vector2(.126,.072)],
-		[Vector2(.099,.137),Vector2(.10,.154),Vector2(.092,.17)],
-		[Vector2(.076,1.48),Vector2(.081,1.49),Vector2(.084,1.515)],
-		[Vector2(.115,1.62),Vector2(.125,1.633),Vector2(.129,1.65)],
-		[Vector2(.143,1.70),Vector2(.144,1.719),Vector2(.14,1.74)]
+		[Vector2(.083,.067),Vector2(.086,.075),Vector2(.083,.085)],
+		[Vector2(.065,.15),Vector2(.069,.16),Vector2(.066,.172)],
+		[Vector2(.059,1.48),Vector2(.063,1.49),Vector2(.064,1.505)],
+		[Vector2(.079,1.575),Vector2(.083,1.589),Vector2(.081,1.602)],
+		[Vector2(.086,1.69),Vector2(.091,1.70),Vector2(.09,1.713)]
 	]:
 		var q:Array=[]
 		for v in profile:q.append(v*scale)
-		_lathe("gold",center,q,segments)
-	_lathe("capital_ref",center,[Vector2(.119,1.65)*scale,Vector2(.145,1.70)*scale],segments)
-	# Cut fluting relief and capitals, actual raised geometry instead of painted grid.
-	var divisions:=6 if rear else 12
+		_lathe("bronze",center,q,segments)
+	_lathe("capital_ref",center,[Vector2(.066,1.53)*scale,Vector2(.082,1.59)*scale,Vector2(.085,1.62)*scale,Vector2(.087,1.67)*scale,Vector2(.086,1.69)*scale],segments)
+	# Discrete gilded carved leaf relief on capital only.
+	var divisions:=6 if rear else 10
 	for i in divisions:
 		var theta:=TAU*i/float(divisions)
 		var tangent:=Vector3(-sin(theta),0,cos(theta))
 		var radial:=Vector3(cos(theta),0,sin(theta))
-		var low:=center+radial*.072*scale+Vector3.UP*.32*scale
-		var high:=center+radial*.068*scale+Vector3.UP*1.41*scale
-		var ridge:=low+radial*.004
-		var crest:=high+radial*.004
-		_quad("dark",low-tangent*.006,ridge,crest,high-tangent*.006)
-		_quad("stone",ridge,low+tangent*.006,high+tangent*.006,crest)
-		var leaf_base:=center+radial*.101*scale+Vector3.UP*1.56*scale
-		var leaf_tip:=center+radial*.145*scale+Vector3.UP*1.704*scale
-		var mid:=center+radial*.13*scale+Vector3.UP*1.64*scale
-		_quad("bronze",leaf_base-tangent*.011*scale,mid-tangent*.018*scale,leaf_tip,mid+tangent*.018*scale)
-		_tri("gold",leaf_base,mid+tangent*.004*scale,leaf_tip)
-		_tri("gold",leaf_base,leaf_tip,mid-tangent*.004*scale)
+		var leaf_base:=center+radial*.07*scale+Vector3.UP*1.54*scale
+		var leaf_tip:=center+radial*.089*scale+Vector3.UP*1.693*scale
+		var mid:=center+radial*.084*scale+Vector3.UP*1.63*scale
+		_quad("bronze",leaf_base-tangent*.006*scale,mid-tangent*.009*scale,leaf_tip,mid+tangent*.009*scale)
+		_tri("gold",leaf_base,mid+tangent*.002*scale,leaf_tip)
+		_tri("gold",leaf_base,leaf_tip,mid-tangent*.002*scale)
 
 func _arch_point(t:float,rx:float,ry:float,base:float,w:float,z:float)->Vector3:
-	var lobed:=.028*cos(6.0*t)*sin(t)
-	var curve:=pow(maxf(0.0,sin(t)),.88)*.62+(1.0-pow(absf(cos(t)),.64))*.38
-	return Vector3((rx+w+lobed)*cos(t),base+(ry+w+lobed)*curve,z)
+	var lobed:=.038*cos(6.0*t)*sin(t)
+	var curve:=pow(maxf(0.0,sin(t)),.68)*.82+(1.0-pow(absf(cos(t)),.72))*.18
+	return Vector3((rx*spacing+w+lobed)*cos(t),base+(ry+w+lobed)*curve,z)
 
 func _arch_ribbon(key:String,rx:float,ry:float,base:float,z:float,inner:float,outer:float,depth:float)->void:
-	var steps:=64
+	var steps:=48
 	for i in steps:
 		var t:=PI*i/steps
 		var t2:=PI*(i+1)/steps
@@ -283,39 +297,40 @@ func _arch_ribbon(key:String,rx:float,ry:float,base:float,z:float,inner:float,ou
 
 func _build_architecture()->void:
 	for side in [-1.0,1.0]:
-		_column(side*.52,-.94,.84)
-		_column(side*.80,-1.15,1.06)
-		_column(side*.61,-1.61,.96,true)
-		_column(side*.46,-2.02,.72,true)
-		_box("dark",Vector3(side*1.12,1.08,-1.12),Vector3(.44,2.55,.22))
-		_box("dark",Vector3(side*.87,1.95,-1.14),Vector3(.42,.98,.18))
-		_box("stone",Vector3(side*1.02,.40,-.81),Vector3(.28,1.08,.19))
-		_box("bronze",Vector3(side*.76,1.33,-.88),Vector3(.29,.038,.11))
-		_banner(side*.59,-.79)
+		_column(side*.47*spacing,-1.20,.87)
+		_column(side*.66*spacing,-.91,1.02)
+		_column(side*.57*spacing,-1.78,.94,true)
+		_column(side*.45*spacing,-2.08,.73,true)
+		_box("dark",Vector3(side*1.12*spacing,1.08,-1.12),Vector3(.44,2.55,.22))
+		_box("dark",Vector3(side*.87*spacing,1.95,-1.14),Vector3(.42,.98,.18))
+		_box("stone",Vector3(side*1.02*spacing,.40,-.81),Vector3(.28,1.08,.19))
+		_box("bronze",Vector3(side*.76*spacing,1.33,-.88),Vector3(.29,.038,.11))
+		_banner(side*.545*spacing,-.77)
 	# Main genuinely curved, lobed and extruded horseshoe arch.
-	_arch_ribbon("dark",.495,.60,1.28,-.99,0.0,.26,.19)
-	_arch_ribbon("stone",.495,.60,1.28,-.965,.045,.21,.13)
-	_arch_ribbon("bronze",.495,.60,1.28,-.943,.012,.04,.025)
-	_arch_ribbon("gold",.495,.60,1.28,-.94,.017,.027,.01)
-	_arch_ribbon("inlay",.495,.60,1.28,-.938,.055,.175,.02)
-	_arch_ribbon("bronze",.495,.60,1.28,-.937,.151,.162,.014)
-	_arch_ribbon("gold",.495,.60,1.28,-.936,.207,.216,.01)
-	_arch_ribbon("dark",.495,.60,1.28,-.924,.232,.254,.018)
-	_arch_ribbon("bronze",.495,.60,1.28,-.920,.224,.232,.012)
-	_arch_ribbon("gold",.495,.60,1.28,-.918,.226,.229,.008)
+	_arch_ribbon("dark",.438,.545,1.32,-1.23,0.0,.27,.25)
+	_arch_ribbon("stone",.438,.545,1.32,-1.195,.046,.22,.17)
+	_arch_ribbon("bronze",.438,.545,1.32,-1.178,.010,.033,.05)
+	_arch_ribbon("gold",.438,.545,1.32,-1.174,.016,.022,.009)
+	_arch_ribbon("inlay",.438,.545,1.32,-1.172,.055,.183,.025)
+	_arch_ribbon("arch_lower_ref",.438,.545,1.32,-1.168,.032,.056,.013)
+	_arch_ribbon("bronze",.438,.545,1.32,-1.166,.176,.183,.014)
+	_arch_ribbon("gold",.438,.545,1.32,-1.164,.212,.218,.008)
+	_arch_ribbon("dark",.438,.545,1.32,-1.144,.233,.270,.018)
+	_arch_ribbon("bronze",.438,.545,1.32,-1.140,.232,.237,.012)
+	_arch_ribbon("gold",.438,.545,1.32,-1.138,.235,.237,.008)
 	# A second receding opening provides genuine perspective and parallax.
 	_arch_ribbon("dark",.76,.84,1.39,-1.91,.0,.10,.16)
 	_arch_ribbon("arch_lower_ref",.76,.84,1.39,-1.88,.025,.075,.012)
 	_arch_ribbon("bronze",.76,.84,1.39,-1.875,.015,.029,.01)
 	# Side-wall panels and jambs outside the real arch opening.
 	for side in [-1.,1.]:
-		_box("dark",Vector3(side*1.39,1.06,-1.94),Vector3(.45,2.6,.16))
-		_box("stone",Vector3(side*.95,1.04,-1.92),Vector3(.09,1.64,.20))
+		_box("dark",Vector3(side*1.39*spacing,1.06,-1.94),Vector3(.45,2.6,.16))
+		_box("stone",Vector3(side*.95*spacing,1.04,-1.92),Vector3(.09,1.64,.20))
 
 func _banner(x:float,z:float)->void:
-	var w:=.14
-	var h:=.67
-	var top:=1.93
+	var w:=.125
+	var h:=.54
+	var top:=1.96
 	var cols:=8
 	var rows:=14
 	for j in rows:
@@ -336,30 +351,34 @@ func _banner(x:float,z:float)->void:
 	_lathe("gold",Vector3(x,top-h-.05,z),[Vector2(.012,0),Vector2(.014,.018),Vector2(.008,.04),Vector2(.006,.066)],12)
 
 func _lantern(c:Vector3)->void:
-	_lathe("bronze",c,[Vector2(.0,0),Vector2(.085,0),Vector2(.098,.018),Vector2(.08,.038),Vector2(.052,.07),Vector2(.049,.125),Vector2(.071,.14),Vector2(.077,.154)],28)
-	_lathe("gold",c,[Vector2(.07,.14),Vector2(.08,.15),Vector2(.08,.165)],28)
-	_lathe("light",c,[Vector2(.052,.163),Vector2(.06,.235),Vector2(.055,.315)],24)
-	_lathe("bronze",c,[Vector2(.08,.32),Vector2(.082,.335),Vector2(.072,.35),Vector2(.051,.38),Vector2(.025,.40),Vector2(.027,.417),Vector2(.013,.438),Vector2(0,.455)],28)
-	_lathe("gold",c,[Vector2(.082,.329),Vector2(.084,.337),Vector2(.079,.345)],28)
-	for i in 8:
-		var t:=TAU*i/8.0
-		var p:=c+Vector3(cos(t)*.071,.242,sin(t)*.071)
-		_box("bronze",p,Vector3(.011,.176,.011))
-		var a:=c+Vector3(cos(t)*.072,.185,sin(t)*.072)
-		var b:=c+Vector3(cos(t+.39)*.072,.239,sin(t+.39)*.072)
-		var cc:=c+Vector3(cos(t+.785)*.072,.185,sin(t+.785)*.072)
-		var d:=c+Vector3(cos(t+.39)*.072,.291,sin(t+.39)*.072)
-		for pair in [[a,b],[b,cc],[cc,d],[d,a]]:
-			var first:Vector3=pair[0]
-			var last:Vector3=pair[1]
-			_quad("gold",first-Vector3.UP*.003,first+Vector3.UP*.003,last+Vector3.UP*.003,last-Vector3.UP*.003)
+	_lathe("bronze",c,[Vector2(.0,0),Vector2(.077,0),Vector2(.084,.01),Vector2(.079,.025),Vector2(.064,.038),Vector2(.044,.05),Vector2(.033,.075),Vector2(.04,.093),Vector2(.057,.105),Vector2(.06,.12)],20)
+	_lathe("gold",c,[Vector2(.059,.112),Vector2(.064,.119),Vector2(.063,.126)],20)
+	_lathe("light",c,[Vector2(.043,.128),Vector2(.048,.21),Vector2(.046,.278)],20)
+	_lathe("bronze",c,[Vector2(.058,.28),Vector2(.063,.287),Vector2(.064,.299),Vector2(.056,.307),Vector2(.052,.33),Vector2(.043,.344),Vector2(.028,.357),Vector2(.02,.366),Vector2(.014,.378),Vector2(.016,.386),Vector2(.009,.395),Vector2(.015,.404),Vector2(.012,.415),Vector2(.006,.426),Vector2(.009,.439),Vector2(.005,.454),Vector2(0,.463)],20)
+	for y in [.128,.154,.255,.278,.298]:
+		_lathe("gold",c,[Vector2(.061,y),Vector2(.064,y+.004),Vector2(.061,y+.008)],20)
+	for i in 10:
+		var t:=TAU*i/10.0
+		var p:=c+Vector3(cos(t)*.052,.205,sin(t)*.052)
+		_box("bronze",p,Vector3(.005,.148,.005))
+		# Fine real narrow diagonal cage relief, behind the reference lattice.
+		for k in 2:
+			var y:=.166+float(k)*.051
+			var a:=c+Vector3(cos(t)*.052,y,sin(t)*.052)
+			var b:=c+Vector3(cos(t+.31)*.052,y+.025,sin(t+.31)*.052)
+			var cc:=c+Vector3(cos(t+.628)*.052,y,sin(t+.628)*.052)
+			var d:=c+Vector3(cos(t+.31)*.052,y-.025,sin(t+.31)*.052)
+			for pair in [[a,b],[b,cc],[cc,d],[d,a]]:
+				var first:Vector3=pair[0]
+				var last:Vector3=pair[1]
+				_quad("bronze",first-Vector3.UP*.002,first+Vector3.UP*.002,last+Vector3.UP*.002,last-Vector3.UP*.002)
 	var light:=OmniLight3D.new()
 	light.name="LanternAmber"
-	light.light_color=Color("#ffb45f")
-	light.light_energy=.34
-	light.omni_range=.85
+	light.light_color=Color("#ffc17e")
+	light.light_energy=.17
+	light.omni_range=.55
 	light.shadow_enabled=false
-	light.position=c+Vector3.UP*.235
+	light.position=c+Vector3.UP*.212
 	root.add_child(light)
 
 func _city_and_palms()->void:
@@ -406,7 +425,7 @@ func _disable_local_fog(m:Material)->void:
 			return
 
 func _project_opening_uv(p:Vector3)->Vector2:
-	var sx:=.5+p.x/VIEW_W
+	var sx:=.5+p.x/composition_width
 	var sy:=.5-(p-VIEW_TARGET).dot(VIEW_UP)/VIEW_H
 	return Vector2((sx-OPEN_LEFT)/OPEN_WIDTH,(sy-OPEN_TOP)/OPEN_HEIGHT).clamp(Vector2.ZERO,Vector2.ONE)
 
@@ -416,7 +435,7 @@ func _opening_point(uv:Vector2)->Vector3:
 	var depth:=4.35+.75*pow(absf(uv.x-.5)*2.0,2.0)
 	# Camera-facing curved distant depth surface, sampled at multiple x
 	# and y positions; actual palace / palm meshes sit in front of it.
-	return VIEW_TARGET+Vector3.RIGHT*((sx-.5)*VIEW_W)+VIEW_UP*((.5-sy)*VIEW_H)+VIEW_FORWARD*depth
+	return VIEW_TARGET+Vector3.RIGHT*((sx-.5)*composition_width)+VIEW_UP*((.5-sy)*VIEW_H)+VIEW_FORWARD*depth
 
 func _build_distant_projection()->void:
 	var st:=SurfaceTool.new()

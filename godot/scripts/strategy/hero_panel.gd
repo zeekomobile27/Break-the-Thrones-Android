@@ -85,8 +85,7 @@ func _ready()->void:
 	roster.layout_direction=Control.LAYOUT_DIRECTION_LTR
 	roster.add_theme_constant_override("separation",7)
 	roster_scroll.add_child(roster)
-	collection=ROYAL.label("",19,ROYAL.MUTED)
-	column.add_child(collection)
+	
 	stage=ROYAL.card(column)
 	stage.name="HeroStage"
 	stage.get_parent().size_flags_vertical=Control.SIZE_EXPAND_FILL
@@ -169,7 +168,7 @@ func _primary(value:String,cb:Callable,level:int)->Button:
 	row.add_theme_constant_override("separation",7)
 	body.add_child(row)
 	var badge:=Control.new()
-	badge.custom_minimum_size=Vector2(74,66)
+	badge.custom_minimum_size=Vector2(70,62)
 	row.add_child(badge)
 	var outline:=TextureRect.new()
 	outline.texture=SH.LEVEL
@@ -184,12 +183,17 @@ func _primary(value:String,cb:Callable,level:int)->Button:
 	level_text.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
 	level_text.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	level_text.tooltip_text=_t("درجة التأهيل المؤكدة","Confirmed readiness level")
-	var primary:=SH.button(value,cb,20,true)
-	primary.custom_minimum_size.y=66
+	var level_caption:=ROYAL.label(_t("التأهيل","Readiness"),16,GOLD)
+	level_caption.custom_minimum_size.x=72
+	level_caption.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	row.add_child(level_caption)
+	var primary:=SH.button(value,cb,17)
+	primary.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	primary.custom_minimum_size.y=62
 	row.add_child(primary)
 	var gear:=SH.button(_t("التجهيز","Gear"),_show_detail.bind("gear"),20)
-	gear.custom_minimum_size=Vector2(126,66)
-	gear.size_flags_horizontal=Control.SIZE_SHRINK_END
+	gear.custom_minimum_size=Vector2(112,62)
+	gear.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	row.add_child(gear)
 	return primary
 
@@ -320,7 +324,7 @@ func _render_roster()->void:
 	_empty_node(roster)
 	var names:=[_t("رفيق الدرب","Road companion"),_t("الرفيق الثاني","Second companion"),_t("الرفيق الثالث","Third companion")]
 	var owned:=not snapshot.is_empty() and int(snapshot.level)>0
-	collection.text=_t("الرفاق المنضمون: %d من 3","Companions recruited: %d / 3")%int(owned)
+	
 	for i in 3:
 		var b:=SH.button(names[i]+("\n"+_t("مقفل","Locked") if i>0 else ("\n"+_t("درجة %d","Lv %d")%int(snapshot.get("level",0)) if owned else "\n"+_t("غير منضم","Not recruited"))),_choose_slot.bind(i),18 if language=="ar" else 15)
 		b.icon=EMBLEM
@@ -332,6 +336,11 @@ func _render_roster()->void:
 		b.size_flags_vertical=Control.SIZE_SHRINK_BEGIN
 		SH.apply(b,i==slot)
 		roster.add_child(b)
+	collection=ROYAL.label(_t("الرفاق\n%d من 3","Companions\n%d / 3")%int(owned),17,ROYAL.MUTED)
+	collection.custom_minimum_size.x=112
+	collection.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	collection.tooltip_text=_t("عدد الرفاق المنضمين المؤكد","Confirmed recruited companion count")
+	roster.add_child(collection)
 
 func _release_preview()->void:
 	if is_instance_valid(preview):
@@ -343,13 +352,14 @@ func _release_preview()->void:
 	preview_motion_button=null
 
 func _on_preview_ready()->void:
-	if is_instance_valid(preview_label):preview_label.text=_t("اسحب لتدوير المعاينة","Drag to rotate preview")
+	if is_instance_valid(preview_label):preview_label.hide()
 	if is_instance_valid(preview_motion_button):preview_motion_button.visible=preview.supports_walk()
 
 func _toggle_preview_motion()->void:
 	if is_instance_valid(preview) and is_instance_valid(preview_motion_button):
 		var walking:bool=preview.toggle_walk()
 		preview_motion_button.text=_t("عرض الوقوف","Idle motion") if walking else _t("عرض المشي","Walk motion")
+		if detail=="help":_show_detail("help")
 
 func _side_button(text:String,key:String,texture:Texture2D)->Button:
 	var b:=SH.button(text,_show_detail.bind(key),18)
@@ -357,11 +367,12 @@ func _side_button(text:String,key:String,texture:Texture2D)->Button:
 	b.expand_icon=true
 	b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
-	b.custom_minimum_size=Vector2(94,108)
+	b.custom_minimum_size=Vector2(90,104)
 	b.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
 	return b
 
 func _render_stage()->void:
+	preview_motion_button=null
 	if is_instance_valid(preview) and is_instance_valid(preview.get_parent()):preview.get_parent().remove_child(preview)
 	if slot!=0 or not visible:_release_preview()
 	_empty_node(stage)
@@ -400,21 +411,12 @@ func _render_stage()->void:
 		preview.custom_minimum_size.y=230
 		preview_label=ROYAL.label(_t("عرض الرفيق ثلاثي الأبعاد","3D companion preview") if preview.ready_for_display else _t("شارة الرفيق","Companion emblem"),18,ROYAL.MUTED)
 		stage_holder.add_child(preview_label)
+		preview_label.visible=not preview.ready_for_display
 		preview_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
 		preview_label.offset_left=-150
 		preview_label.offset_right=150
 		preview_label.offset_top=-100
 		preview_label.offset_bottom=-70
-		preview_motion_button=SH.button(_t("عرض الوقوف","Idle motion") if str(preview.loop_clip).contains("Walk") else _t("عرض المشي","Walk motion"),_toggle_preview_motion,18)
-		preview_motion_button.name="HeroMotion"
-		preview_motion_button.custom_minimum_size.y=58
-		preview_motion_button.visible=preview.ready_for_display and preview.supports_walk()
-		stage_holder.add_child(preview_motion_button)
-		preview_motion_button.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-		preview_motion_button.offset_left=-112
-		preview_motion_button.offset_right=112
-		preview_motion_button.offset_top=-62
-		preview_motion_button.offset_bottom=-4
 		preview.open_model(language)
 	else:
 		var emblem:=ROYAL.icon(EMBLEM,220)
@@ -428,13 +430,13 @@ func _render_stage()->void:
 	stage_holder.add_child(banner)
 	banner.anchor_left=.21
 	banner.anchor_right=.79
-	banner.offset_top=0
+	banner.offset_top=-2
 	var words:=VBoxContainer.new()
 	words.add_theme_constant_override("separation",1)
 	banner.add_child(words)
 	words.add_child(ROYAL.label(name_text,25,GOLD))
 	var state:=_t("مقفل","Locked") if slot>0 else _t("درجة التأهيل %d / 3","Readiness %d / 3")%int(snapshot.get("level",0))
-	words.add_child(ROYAL.label(state,19,ROYAL.MUTED))
+	banner.tooltip_text=state
 	var surround:=Panel.new()
 	surround.name="HeroOrnateStageBorder"
 	surround.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -443,24 +445,28 @@ func _render_stage()->void:
 	surround.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var left:=VBoxContainer.new()
 	left.name="HeroLeftActions"
-	left.add_theme_constant_override("separation",8)
+	left.add_theme_constant_override("separation",13)
 	stage_holder.add_child(left)
 	left.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
+	left.anchor_top=.33
+	left.anchor_bottom=.33
 	left.offset_left=7
-	left.offset_top=-116
-	left.offset_right=101
-	left.offset_bottom=116
+	left.offset_top=0
+	left.offset_right=97
+	left.offset_bottom=225
 	left.add_child(_side_button(_t("التأهيل","Train"),"readiness",preload("res://assets/castle/icons/missions.png")))
 	left.add_child(_side_button(_t("المهارات","Skills"),"skills",preload("res://assets/castle/icons/profile.png")))
 	var right:=VBoxContainer.new()
 	right.name="HeroRightActions"
-	right.add_theme_constant_override("separation",8)
+	right.add_theme_constant_override("separation",13)
 	stage_holder.add_child(right)
 	right.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
-	right.offset_left=-101
-	right.offset_top=-116
+	right.anchor_top=.33
+	right.anchor_bottom=.33
+	right.offset_left=-97
+	right.offset_top=0
 	right.offset_right=-7
-	right.offset_bottom=116
+	right.offset_bottom=225
 	right.add_child(_side_button(_t("القصة","Story"),"story",preload("res://assets/castle/icons/events.png")))
 	right.add_child(_side_button(_t("التجهيز","Gear"),"gear",preload("res://assets/castle/icons/bag.png")))
 	var prev:=SH.button("",_choose_slot.bind(slot-1),32)
@@ -472,10 +478,10 @@ func _render_stage()->void:
 	prev.disabled=slot==0
 	stage_holder.add_child(prev)
 	prev.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	prev.offset_left=6
-	prev.offset_top=-59
-	prev.offset_right=70
-	prev.offset_bottom=-1
+	prev.offset_left=13
+	prev.offset_top=-70
+	prev.offset_right=77
+	prev.offset_bottom=-12
 	var next:=SH.button("",_choose_slot.bind(slot+1),32)
 	next.icon=SH.RIGHT
 	next.expand_icon=true
@@ -485,10 +491,10 @@ func _render_stage()->void:
 	next.disabled=slot==2
 	stage_holder.add_child(next)
 	next.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	next.offset_left=-70
-	next.offset_top=-59
-	next.offset_right=-6
-	next.offset_bottom=-1
+	next.offset_left=-77
+	next.offset_top=-70
+	next.offset_right=-13
+	next.offset_bottom=-12
 	if detail!="":_render_detail_overlay(stage_holder)
 
 func _render_detail_overlay(holder:Control)->void:
@@ -534,6 +540,12 @@ func _render_detail_overlay(holder:Control)->void:
 	var label:=ROYAL.label(msg,21,LIGHT)
 	label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	scroll.add_child(label)
+	if detail=="help" and is_instance_valid(preview):
+		column.add_child(ROYAL.label(_t("اسحب البطل لتدوير المعاينة","Drag the companion to rotate the preview"),17,ROYAL.MUTED))
+		preview_motion_button=SH.button(_t("عرض الوقوف","Idle motion") if str(preview.loop_clip).contains("Walk") else _t("عرض المشي","Walk motion"),_toggle_preview_motion,18)
+		preview_motion_button.name="HeroMotion"
+		preview_motion_button.visible=preview.ready_for_display and preview.supports_walk()
+		column.add_child(preview_motion_button)
 	column.add_child(SH.button(_t("إغلاق التفاصيل","Close details"),_show_detail.bind(detail),18))
 
 func _render()->void:
@@ -573,10 +585,10 @@ func _render()->void:
 	info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	info.add_theme_constant_override("separation",2)
 	rail.add_child(info)
-	var info_label:=ROYAL.label("",18,ROYAL.MUTED)
+	var info_label:=ROYAL.label("",16,ROYAL.MUTED)
 	info.add_child(info_label)
 	var refresh:=SH.button(_t("تحديث الحالة","Refresh"),_refresh,17)
-	refresh.custom_minimum_size=Vector2(128,52)
+	refresh.custom_minimum_size=Vector2(112,52)
 	refresh.size_flags_horizontal=Control.SIZE_SHRINK_END
 	rail.add_child(refresh)
 	if level==0:
@@ -589,7 +601,7 @@ func _render()->void:
 		progress.max_value=3
 		progress.value=level
 		progress.show_percentage=false
-		progress.custom_minimum_size.y=12
+		progress.custom_minimum_size.y=7
 		progress.add_theme_stylebox_override("background",ROYAL.frame(Color("#141018"),0))
 		progress.add_theme_stylebox_override("fill",ROYAL.frame(Color("#ae8037"),0,GOLD))
 		info.add_child(progress)
