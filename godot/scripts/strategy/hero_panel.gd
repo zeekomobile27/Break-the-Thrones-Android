@@ -3,6 +3,7 @@ extends Control
 ## a combat unit, weapon, resource reward, equipped skin or traveling character.
 ## The on-screen timer is illustrative; only a verified server receipt advances.
 const ROYAL=preload("res://scripts/strategy/royal_window.gd")
+const SH=preload("res://scripts/strategy/hero_showroom_skin.gd")
 const PREVIEW=preload("res://scripts/strategy/hero_model_preview.gd")
 const STAGE_ART=preload("res://assets/ui/royal/hero-stage.svg")
 const EMBLEM=preload("res://assets/castle/icons/heroes.png")
@@ -26,12 +27,18 @@ var finish_button:Button
 var timer:Timer
 var receipt_tick:=0
 var roster:HBoxContainer
+var roster_scroll:ScrollContainer
+var hero_stage_holder:Control
+var hero_footer:Control
 var collection:Label
 var stage:VBoxContainer
 var help_button:Button
 var slot:=0
 var preview:Control
 var preview_label:Label
+var preview_motion_button:Button
+var covered_world_view:Viewport
+var covered_world_was_disabled:=false
 var detail:=""
 
 
@@ -41,48 +48,81 @@ func _ready()->void:
 	mouse_filter=Control.MOUSE_FILTER_STOP
 	ROYAL.background(self)
 	var panel:=MarginContainer.new()
-	for margin in ["left","right","top","bottom"]:panel.add_theme_constant_override("margin_"+margin,16)
+	for margin in ["left","right","top","bottom"]:panel.add_theme_constant_override("margin_"+margin,10)
 	add_child(panel)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var column:=VBoxContainer.new()
-	column.add_theme_constant_override("separation",14)
+	column.add_theme_constant_override("separation",6)
 	panel.add_child(column)
 	var top:=ROYAL.title_bar(column)
+	top.get_parent().add_theme_stylebox_override("panel",SH.panel(8))
 	top.layout_direction=Control.LAYOUT_DIRECTION_LTR
-	close_button=ROYAL.button("",close,20)
+	close_button=SH.button("",close,23)
 	close_button.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN
 	close_button.custom_minimum_size.x=108
 	top.add_child(close_button)
-	heading=ROYAL.label("",30,GOLD)
+	heading=ROYAL.label("",34,Color("#f5d7a3"))
 	heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
-	help_button=ROYAL.button("",_show_detail.bind("help"),20)
+	help_button=SH.button("",_show_detail.bind("help"),23)
 	help_button.size_flags_horizontal=Control.SIZE_SHRINK_END
 	help_button.custom_minimum_size.x=108
 	top.add_child(help_button)
-	collection=ROYAL.label("",21,ROYAL.MUTED)
-	column.add_child(collection)
+	# Archived BTT production reference: fixed LTR compact portrait rail,
+	# count beneath the rail, flexible stage, pinned readiness footer.
+	roster_scroll=ScrollContainer.new()
+	roster_scroll.name="HeroRosterRail"
+	roster_scroll.custom_minimum_size.y=124
+	roster_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO
+	roster_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	roster_scroll.layout_direction=Control.LAYOUT_DIRECTION_LTR
+	var roster_frame:=PanelContainer.new()
+	roster_frame.name="HeroRosterFrame"
+	roster_frame.add_theme_stylebox_override("panel",SH.panel(5))
+	column.add_child(roster_frame)
+	roster_frame.add_child(roster_scroll)
 	roster=HBoxContainer.new()
-	roster.add_theme_constant_override("separation",8)
-	column.add_child(roster)
-	var scroll:=ScrollContainer.new()
-	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
-	ROYAL.apply_scroll_skin(scroll)
-	column.add_child(scroll)
-	var content:=VBoxContainer.new()
-	content.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	content.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	content.add_theme_constant_override("separation",14)
-	scroll.add_child(content)
-	stage=ROYAL.card(content)
+	roster.layout_direction=Control.LAYOUT_DIRECTION_LTR
+	roster.add_theme_constant_override("separation",7)
+	roster_scroll.add_child(roster)
+	collection=ROYAL.label("",19,ROYAL.MUTED)
+	column.add_child(collection)
+	stage=ROYAL.card(column)
+	stage.name="HeroStage"
 	stage.get_parent().size_flags_vertical=Control.SIZE_EXPAND_FILL
-	body=ROYAL.card(content)
+	stage.get_parent().add_theme_stylebox_override("panel",SH.panel(4))
+	stage.add_theme_constant_override("separation",2)
+	body=ROYAL.card(column)
+	body.name="HeroReadinessFooter"
+	hero_footer=body.get_parent() as Control
+	hero_footer.add_theme_stylebox_override("panel",SH.panel(6))
+	body.add_theme_constant_override("separation",4)
 	timer=Timer.new()
 	timer.wait_time=1.0
 	add_child(timer)
 	timer.timeout.connect(_update_countdown)
 	hide()
+	visibility_changed.connect(_sync_covered_world_render)
+
+func _sync_covered_world_render()->void:
+	# This full-screen opaque window covers the entire world. Suspend the
+	# parent viewport's 3D draw, not its gameplay, camera or network processing.
+	# The hero has its own isolated SubViewport and remains fully rendered.
+	if is_visible_in_tree():
+		if is_instance_valid(covered_world_view):return
+		covered_world_view=get_viewport()
+		if is_instance_valid(covered_world_view):
+			covered_world_was_disabled=covered_world_view.disable_3d
+			covered_world_view.disable_3d=true
+	else:
+		_restore_covered_world_render()
+
+func _restore_covered_world_render()->void:
+	if is_instance_valid(covered_world_view):covered_world_view.disable_3d=covered_world_was_disabled
+	covered_world_view=null
+
+func _exit_tree()->void:
+	_restore_covered_world_render()
 
 func _t(ar:String,en:String)->String:return ar if language=="ar" else en
 
@@ -110,7 +150,7 @@ func _label(value:String,fs:int,color:Color=LIGHT)->Label:
 	return l
 
 func _button(value:String,cb:Callable)->Button:
-	return ROYAL.button(value,cb)
+	return SH.button(value,cb)
 
 func _put(value:String,fs:=21,color:=LIGHT)->Label:
 	var l:=_label(value,fs,color)
@@ -121,6 +161,37 @@ func _btn(value:String,cb:Callable)->Button:
 	var b:=_button(value,cb)
 	body.add_child(b)
 	return b
+
+func _primary(value:String,cb:Callable,level:int)->Button:
+	var row:=HBoxContainer.new()
+	row.name="HeroReadinessAndGearFooter"
+	row.layout_direction=Control.LAYOUT_DIRECTION_LTR
+	row.add_theme_constant_override("separation",7)
+	body.add_child(row)
+	var badge:=Control.new()
+	badge.custom_minimum_size=Vector2(74,66)
+	row.add_child(badge)
+	var outline:=TextureRect.new()
+	outline.texture=SH.LEVEL
+	outline.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	outline.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	outline.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	badge.add_child(outline)
+	outline.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var level_text:=ROYAL.label(str(level),26,GOLD)
+	badge.add_child(level_text)
+	level_text.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	level_text.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	level_text.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	level_text.tooltip_text=_t("درجة التأهيل المؤكدة","Confirmed readiness level")
+	var primary:=SH.button(value,cb,20,true)
+	primary.custom_minimum_size.y=66
+	row.add_child(primary)
+	var gear:=SH.button(_t("التجهيز","Gear"),_show_detail.bind("gear"),20)
+	gear.custom_minimum_size=Vector2(126,66)
+	gear.size_flags_horizontal=Control.SIZE_SHRINK_END
+	row.add_child(gear)
+	return primary
 
 static func _integer(value:Variant,lo:int,hi:int)->bool:
 	return (value is int or value is float) and is_finite(float(value)) and floorf(float(value))==float(value) and float(value)>=lo and float(value)<=hi
@@ -251,13 +322,15 @@ func _render_roster()->void:
 	var owned:=not snapshot.is_empty() and int(snapshot.level)>0
 	collection.text=_t("الرفاق المنضمون: %d من 3","Companions recruited: %d / 3")%int(owned)
 	for i in 3:
-		var b:=ROYAL.button(names[i]+("\n"+_t("مقفل","Locked") if i>0 else ""),_choose_slot.bind(i),18)
+		var b:=SH.button(names[i]+("\n"+_t("مقفل","Locked") if i>0 else ("\n"+_t("درجة %d","Lv %d")%int(snapshot.get("level",0)) if owned else "\n"+_t("غير منضم","Not recruited"))),_choose_slot.bind(i),18)
 		b.icon=EMBLEM
 		b.expand_icon=true
 		b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
-		b.custom_minimum_size=Vector2(0,108)
-		ROYAL.select_button(b,i==slot)
+		b.custom_minimum_size=Vector2(152,116)
+		b.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN
+		b.size_flags_vertical=Control.SIZE_SHRINK_BEGIN
+		SH.apply(b,i==slot)
 		roster.add_child(b)
 
 func _release_preview()->void:
@@ -267,81 +340,201 @@ func _release_preview()->void:
 		preview.queue_free()
 	preview=null
 	preview_label=null
+	preview_motion_button=null
 
 func _on_preview_ready()->void:
-	if is_instance_valid(preview_label):preview_label.text=_t("عرض الرفيق ثلاثي الأبعاد","3D companion preview")
+	if is_instance_valid(preview_label):preview_label.text=_t("اسحب لتدوير المعاينة","Drag to rotate preview")
+	if is_instance_valid(preview_motion_button):preview_motion_button.visible=preview.supports_walk()
+
+func _toggle_preview_motion()->void:
+	if is_instance_valid(preview) and is_instance_valid(preview_motion_button):
+		var walking:bool=preview.toggle_walk()
+		preview_motion_button.text=_t("عرض الوقوف","Idle motion") if walking else _t("عرض المشي","Walk motion")
+
+func _side_button(text:String,key:String,texture:Texture2D)->Button:
+	var b:=SH.button(text,_show_detail.bind(key),18)
+	b.icon=texture
+	b.expand_icon=true
+	b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
+	b.custom_minimum_size=Vector2(94,108)
+	b.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
+	return b
 
 func _render_stage()->void:
-	# Receipt changes can redraw text without allocating another renderer.
-	# Detach/reparent the same preview; release it when a different slot is selected.
 	if is_instance_valid(preview) and is_instance_valid(preview.get_parent()):preview.get_parent().remove_child(preview)
 	if slot!=0 or not visible:_release_preview()
 	_empty_node(stage)
-	var title:=_t("رفيق الدرب","Road companion") if slot==0 else (_t("الرفيق الثاني","Second companion") if slot==1 else _t("الرفيق الثالث","Third companion"))
-	stage.add_child(ROYAL.label(title,28,GOLD))
+	var name_text:=_t("رفيق الدرب","Road companion") if slot==0 else (_t("الرفيق الثاني","Second companion") if slot==1 else _t("الرفيق الثالث","Third companion"))
 	var stage_holder:=Control.new()
-	stage_holder.custom_minimum_size.y=398
+	hero_stage_holder=stage_holder
+	stage_holder.name="HeroStageCanvas"
+	stage_holder.custom_minimum_size.y=440
 	stage_holder.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	stage_holder.clip_contents=true
+	stage_holder.layout_direction=Control.LAYOUT_DIRECTION_LTR
 	stage.add_child(stage_holder)
 	var scenery:=TextureRect.new()
 	scenery.texture=STAGE_ART
 	scenery.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	scenery.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	scenery.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	stage_holder.add_child(scenery)
 	scenery.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var row:=HBoxContainer.new()
-	row.add_theme_constant_override("separation",8)
-	stage_holder.add_child(row)
-	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var left:=VBoxContainer.new()
-	left.custom_minimum_size.x=103
-	left.alignment=BoxContainer.ALIGNMENT_CENTER
-	row.add_child(left)
-	left.add_child(ROYAL.button(_t("التأهيل","Readiness"),_show_detail.bind("readiness"),17))
-	left.add_child(ROYAL.button(_t("المهارات","Skills"),_show_detail.bind("skills"),17))
+	# Large portrait/3D viewport behind the side action stacks as in archived hall.
 	var center:=VBoxContainer.new()
-	center.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	center.name="HeroCentralPreview"
 	center.alignment=BoxContainer.ALIGNMENT_CENTER
-	row.add_child(center)
+	center.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	stage_holder.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.offset_left=0
+	center.offset_right=0
+	center.offset_top=0
+	center.offset_bottom=0
 	if slot==0 and visible and ResourceLoader.exists(PREVIEW.MODEL):
 		if not is_instance_valid(preview):
 			preview=PREVIEW.new()
 			preview.ready_model.connect(_on_preview_ready)
 		center.add_child(preview)
-		preview_label=ROYAL.label(_t("عرض الرفيق ثلاثي الأبعاد","3D companion preview") if preview.ready_for_display else _t("شارة الرفيق","Companion emblem"),19,ROYAL.MUTED)
-		center.add_child(preview_label)
+		preview.custom_minimum_size.y=230
+		preview_label=ROYAL.label(_t("عرض الرفيق ثلاثي الأبعاد","3D companion preview") if preview.ready_for_display else _t("شارة الرفيق","Companion emblem"),18,ROYAL.MUTED)
+		stage_holder.add_child(preview_label)
+		preview_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+		preview_label.offset_left=-150
+		preview_label.offset_right=150
+		preview_label.offset_top=-100
+		preview_label.offset_bottom=-70
+		preview_motion_button=SH.button(_t("عرض الوقوف","Idle motion") if str(preview.loop_clip).contains("Walk") else _t("عرض المشي","Walk motion"),_toggle_preview_motion,18)
+		preview_motion_button.name="HeroMotion"
+		preview_motion_button.custom_minimum_size.y=58
+		preview_motion_button.visible=preview.ready_for_display and preview.supports_walk()
+		stage_holder.add_child(preview_motion_button)
+		preview_motion_button.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+		preview_motion_button.offset_left=-112
+		preview_motion_button.offset_right=112
+		preview_motion_button.offset_top=-62
+		preview_motion_button.offset_bottom=-4
 		preview.open_model(language)
 	else:
-		var emblem:=ROYAL.icon(EMBLEM,264)
+		var emblem:=ROYAL.icon(EMBLEM,220)
 		if slot>0:emblem.modulate=Color(.36,.36,.36,1)
 		center.add_child(emblem)
 		center.add_child(ROYAL.label(_t("شارة الرفيق","Companion emblem") if slot==0 else _t("مقفل","Locked"),19,ROYAL.MUTED))
+	var banner:=PanelContainer.new()
+	banner.name="HeroNameBanner"
+	banner.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	banner.add_theme_stylebox_override("panel",SH.panel(6))
+	stage_holder.add_child(banner)
+	banner.anchor_left=.21
+	banner.anchor_right=.79
+	banner.offset_top=0
+	var words:=VBoxContainer.new()
+	words.add_theme_constant_override("separation",1)
+	banner.add_child(words)
+	words.add_child(ROYAL.label(name_text,25,GOLD))
+	var state:=_t("مقفل","Locked") if slot>0 else _t("درجة التأهيل %d / 3","Readiness %d / 3")%int(snapshot.get("level",0))
+	words.add_child(ROYAL.label(state,19,ROYAL.MUTED))
+	var surround:=Panel.new()
+	surround.name="HeroOrnateStageBorder"
+	surround.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	surround.add_theme_stylebox_override("panel",SH.stage_border())
+	stage_holder.add_child(surround)
+	surround.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var left:=VBoxContainer.new()
+	left.name="HeroLeftActions"
+	left.add_theme_constant_override("separation",8)
+	stage_holder.add_child(left)
+	left.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
+	left.offset_left=7
+	left.offset_top=-116
+	left.offset_right=101
+	left.offset_bottom=116
+	left.add_child(_side_button(_t("التأهيل","Readiness"),"readiness",preload("res://assets/castle/icons/missions.png")))
+	left.add_child(_side_button(_t("المهارات","Skills"),"skills",preload("res://assets/castle/icons/profile.png")))
 	var right:=VBoxContainer.new()
-	right.custom_minimum_size.x=103
-	right.alignment=BoxContainer.ALIGNMENT_CENTER
-	row.add_child(right)
-	right.add_child(ROYAL.button(_t("القصة","Story"),_show_detail.bind("story"),17))
-	right.add_child(ROYAL.button(_t("التجهيز","Gear"),_show_detail.bind("gear"),17))
-	var nav:=HBoxContainer.new()
-	stage.add_child(nav)
-	var prev:=ROYAL.button(_t("السابق","Previous"),_choose_slot.bind(slot-1),18)
+	right.name="HeroRightActions"
+	right.add_theme_constant_override("separation",8)
+	stage_holder.add_child(right)
+	right.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	right.offset_left=-101
+	right.offset_top=-116
+	right.offset_right=-7
+	right.offset_bottom=116
+	right.add_child(_side_button(_t("القصة","Story"),"story",preload("res://assets/castle/icons/events.png")))
+	right.add_child(_side_button(_t("التجهيز","Gear"),"gear",preload("res://assets/castle/icons/bag.png")))
+	var prev:=SH.button("",_choose_slot.bind(slot-1),32)
+	prev.icon=SH.LEFT
+	prev.expand_icon=true
+	prev.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	prev.name="HeroPrevious"
+	prev.tooltip_text=_t("الرفيق السابق","Previous companion")
 	prev.disabled=slot==0
-	nav.add_child(prev)
-	var indicator:=ROYAL.label("%d / 3"%(slot+1),23,GOLD)
-	indicator.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	nav.add_child(indicator)
-	var next:=ROYAL.button(_t("التالي","Next"),_choose_slot.bind(slot+1),18)
+	stage_holder.add_child(prev)
+	prev.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	prev.offset_left=6
+	prev.offset_top=-59
+	prev.offset_right=70
+	prev.offset_bottom=-1
+	var next:=SH.button("",_choose_slot.bind(slot+1),32)
+	next.icon=SH.RIGHT
+	next.expand_icon=true
+	next.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	next.name="HeroNext"
+	next.tooltip_text=_t("الرفيق التالي","Next companion")
 	next.disabled=slot==2
-	nav.add_child(next)
-	if detail!="":
-		var msg:=""
-		match detail:
-			"help":msg=_t("تتقدم عبر المهام والتأهيل المجاني. يؤكد السيرفر كل خطوة.","Progress through missions and free readiness. Every step is confirmed by the server.")
-			"readiness":msg=_t("الدرجة المؤكدة: %d / 3","Confirmed readiness: %d / 3")%int(snapshot.get("level",0)) if slot==0 and not snapshot.is_empty() else _t("التأهيل غير متاح لهذا الرفيق.","Readiness is unavailable for this companion.")
-			"story":msg=_t("تفتح الشخصية من القصة والمهام الخاصة بها.","This companion unlocks through their own story and missions.")
-			"skills","gear":msg=_t("ستتاح بعد اكتمال النظام الخاص بالرفاق.","Available when the companion system is complete.")
-		stage.add_child(ROYAL.label(msg,20))
-		stage.add_child(ROYAL.button(_t("إغلاق التفاصيل","Close details"),_show_detail.bind(detail),18))
+	stage_holder.add_child(next)
+	next.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	next.offset_left=-70
+	next.offset_top=-59
+	next.offset_right=-6
+	next.offset_bottom=-1
+	if detail!="":_render_detail_overlay(stage_holder)
+
+func _render_detail_overlay(holder:Control)->void:
+	var shade:=ColorRect.new()
+	shade.color=Color(.02,.015,.012,.79)
+	shade.mouse_filter=Control.MOUSE_FILTER_STOP
+	holder.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var dialog:=PanelContainer.new()
+	dialog.name="HeroDetailsOverlay"
+	dialog.add_theme_stylebox_override("panel",SH.panel(15))
+	holder.add_child(dialog)
+	dialog.anchor_left=.08
+	dialog.anchor_right=.92
+	dialog.anchor_top=.14
+	dialog.anchor_bottom=.86
+	var column:=VBoxContainer.new()
+	column.add_theme_constant_override("separation",7)
+	dialog.add_child(column)
+	var title_text:=""
+	var msg:=""
+	match detail:
+		"help":
+			title_text=_t("دليل الرفاق","Companion guide")
+			msg=_t("تتقدم عبر المهام والتأهيل المجاني. يؤكد السيرفر كل خطوة. لا يوجد شراء أو قتال أو مسير قبل اكتمال تلك الأنظمة.","Progress through missions and free readiness. Every step is server-confirmed. No purchases, combat or travel before those systems are implemented.")
+		"readiness":
+			title_text=_t("التأهيل","Readiness")
+			msg=_t("الدرجة المؤكدة: %d / 3","Confirmed readiness: %d / 3")%int(snapshot.get("level",0)) if slot==0 and not snapshot.is_empty() else _t("التأهيل غير متاح لهذا الرفيق.","Readiness is unavailable for this companion.")
+			if slot==0 and not snapshot.is_empty():
+				msg+="\n"+_t("الانضمام: إنهاء الفصل الأول، وبلوغ القلعة المستوى %d.","Recruitment: complete Chapter One and reach castle level %d.")%int(snapshot.minimumHome)
+				msg+="\n"+_t("تأهيل لمهام القوافل المستقبلية؛ بلا قتال أو مسير. التأهيل مجاني، ويؤكد السيرفر كل درجة.","Future caravan readiness; no combat or travel. Readiness is free and every level is server-confirmed.")
+		"story":
+			title_text=_t("القصة","Story")
+			msg=_t("تفتح الشخصية من القصة والمهام الخاصة بها.","This companion unlocks through their own story and missions.")
+		"skills","gear":
+			title_text=_t("المهارات","Skills") if detail=="skills" else _t("التجهيز","Gear")
+			msg=_t("ستتاح بعد اكتمال النظام الخاص بالرفاق.","Available when the companion system is complete.")
+	column.add_child(ROYAL.label(title_text,25,GOLD))
+	var scroll:=ScrollContainer.new()
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	column.add_child(scroll)
+	var label:=ROYAL.label(msg,21,LIGHT)
+	label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	scroll.add_child(label)
+	column.add_child(SH.button(_t("إغلاق التفاصيل","Close details"),_show_detail.bind(detail),18))
 
 func _render()->void:
 	if not is_instance_valid(body):return
@@ -368,34 +561,48 @@ func _render()->void:
 		_put(_t("مقفل حتى مهمته الخاصة","Locked until their own mission"),25,GOLD)
 		_put(_t("لا يمكن شراؤه أو فتحه الآن.","Cannot be purchased or unlocked yet."))
 		return
-	_put(_t("أول رفيق أساسي • تأهيل خيّال بلا قتال أو شراء","First basic companion • Rider readiness, no combat or purchase"),20)
+	# Approved compact footer: one confirmed status rail (progress / refresh)
+	# and one level / primary readiness / gear action row. Help retains the
+	# complete explanation; the actual receipt and deadlines never change.
 	var level:=int(snapshot.level)
+	var rail:=HBoxContainer.new()
+	rail.name="HeroCompactReadinessStatus"
+	rail.add_theme_constant_override("separation",6)
+	body.add_child(rail)
+	var info:=VBoxContainer.new()
+	info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	info.add_theme_constant_override("separation",2)
+	rail.add_child(info)
+	var info_label:=ROYAL.label("",18,ROYAL.MUTED)
+	info.add_child(info_label)
+	var refresh:=SH.button(_t("تحديث الحالة","Refresh"),_refresh,17)
+	refresh.custom_minimum_size=Vector2(128,52)
+	refresh.size_flags_horizontal=Control.SIZE_SHRINK_END
+	rail.add_child(refresh)
 	if level==0:
-		_put(_t("شروط الانضمام: إنهاء الفصل الأول، وبلوغ القلعة المستوى %d.","Recruitment requires completing Chapter One and reaching castle level %d.")%int(snapshot.minimumHome))
-		_put(_t("الفصل الأول: %s","Chapter One: %s")%(_t("مكتمل","Complete") if snapshot.chapterComplete else _t("غير مكتمل","Incomplete")))
-		_put(_t("مستوى القلعة: %d","Castle level: %d")%int(snapshot.homeTier))
-		var b:=_btn(_t("استقبال الرفيق مجانًا","Welcome companion for free"),_action.bind("recruit"))
+		info_label.text=_t("الانضمام: الفصل الأول • القلعة مستوى %d","Recruit: Chapter One • Castle level %d")%int(snapshot.minimumHome)
+		info.add_child(ROYAL.label(_t("الفصل: %s • القلعة: %d","Chapter: %s • Castle: %d")%[(_t("مكتمل","Complete") if snapshot.chapterComplete else _t("غير مكتمل","Incomplete")),int(snapshot.homeTier)],17))
+		var b:=_primary(_t("استقبال الرفيق مجانًا","Welcome companion for free"),_action.bind("recruit"),level)
 		b.disabled=not snapshot.recruitAvailable
 	else:
-		_put(_t("درجة التأهيل %d من %d","Readiness %d of %d")%[level,int(snapshot.maxLevel)],24,GOLD)
 		var progress:=ProgressBar.new()
 		progress.max_value=3
 		progress.value=level
 		progress.show_percentage=false
-		progress.custom_minimum_size.y=18
+		progress.custom_minimum_size.y=12
 		progress.add_theme_stylebox_override("background",ROYAL.frame(Color("#141018"),0))
 		progress.add_theme_stylebox_override("fill",ROYAL.frame(Color("#ae8037"),0,GOLD))
-		body.add_child(progress)
-		_put(_t("التأهيل يجهّز الرفيق لمهام القوافل المستقبلية. لا يفتح قتالًا أو مسيرًا قبل اكتمال تلك الأنظمة.","Readiness prepares the companion for future caravan missions. It does not unlock combat or travel before those systems are implemented."))
+		info.add_child(progress)
 		if snapshot.training!=null:
-			time_label=_put("",22,GOLD)
-			finish_button=_btn(_t("تأكيد اكتمال التأهيل","Confirm readiness"),_action.bind("finish_training"))
+			time_label=info_label
+			finish_button=_primary(_t("تأكيد اكتمال التأهيل","Confirm readiness"),_action.bind("finish_training"),level)
 			_update_countdown()
 			if _estimate_remaining()>0:timer.start()
 		elif level<int(snapshot.maxLevel):
 			var minutes:=int(snapshot.trainingDurationMs)/60000
-			_put(_t("التأهيل التالي يستغرق %d دقيقة دون إنفاق موارد أو أموال.","Next readiness step takes %d minutes and costs no resources or money.")%minutes)
-			_btn(_t("بدء التأهيل المجاني","Start free readiness"),_action.bind("start_training"))
+			info_label.text=_t("التأهيل التالي: %d دقيقة • مجانًا","Next readiness: %d min • Free")%minutes
+			_primary(_t("بدء التأهيل المجاني","Start free readiness"),_action.bind("start_training"),level)
 		else:
-			_put(_t("اكتمل التأهيل الأساسي. ستتاح مهام الرفيق عند صدورها.","Basic readiness is complete. Companion missions will become available when released."),23,GOLD)
-	_btn(_t("تحديث الحالة","Refresh"),_refresh)
+			info_label.text=_t("اكتمل التأهيل الأساسي","Basic readiness complete")
+			var completed:=_primary(_t("اكتمل التأهيل","Readiness complete"),func():pass,level)
+			completed.disabled=true

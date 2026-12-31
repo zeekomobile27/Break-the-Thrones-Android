@@ -88,7 +88,9 @@ var hero_panel:Control
 var modal:PanelContainer
 var modal_heading:Label
 var modal_detail:Label
-var modal_row:HBoxContainer
+var modal_row:VBoxContainer
+var settings_grid:GridContainer
+var modal_column:VBoxContainer
 var modal_buttons:Dictionary={}
 var modal_kind:=""
 var error_message:=""
@@ -174,7 +176,8 @@ func _create_modal()->void:
 	modal.mouse_filter=Control.MOUSE_FILTER_STOP
 	modal.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(12))
 	var v:=VBoxContainer.new()
-	v.add_theme_constant_override("separation",10)
+	modal_column=v
+	v.add_theme_constant_override("separation",8)
 	modal.add_child(v)
 	modal_heading=Label.new()
 	modal_heading.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -189,9 +192,16 @@ func _create_modal()->void:
 	modal_detail.add_theme_font_size_override("font_size",20)
 	modal_detail.add_theme_color_override("font_color",LIGHT)
 	v.add_child(modal_detail)
-	modal_row=HBoxContainer.new()
+	modal_row=VBoxContainer.new()
+	modal_row.name="PrivateBuildingVerticalActions"
 	modal_row.add_theme_constant_override("separation",5)
 	v.add_child(modal_row)
+	settings_grid=GridContainer.new()
+	settings_grid.name="PrivateSettingsTwoColumnGrid"
+	settings_grid.columns=2
+	settings_grid.add_theme_constant_override("h_separation",7)
+	settings_grid.add_theme_constant_override("v_separation",7)
+	v.add_child(settings_grid)
 	for key in ["upgrade","expand","farm","village","lang","refresh","logout","close","quality","store"]:
 		var b:=Button.new()
 		b.name="Action_"+key
@@ -202,11 +212,15 @@ func _create_modal()->void:
 		b.add_theme_color_override("font_color",LIGHT)
 		ROYAL_WINDOW.apply_button_skin(b,7)
 		b.pressed.connect(_modal_pressed.bind(key))
-		if key in ["quality","store"]:
+		if key=="close":
+			b.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
+			b.custom_minimum_size.x=240
 			v.add_child(b)
-			v.move_child(b,modal_row.get_index())
+		elif key in ["quality","store","lang","refresh","logout"]:settings_grid.add_child(b)
 		else:modal_row.add_child(b)
 		modal_buttons[key]=b
+	for i in ["quality","lang","refresh","store","logout"].size():
+		settings_grid.move_child(modal_buttons[["quality","lang","refresh","store","logout"][i]],i)
 	add_child(modal)
 	modal.hide()
 
@@ -790,6 +804,11 @@ func _sync_modal()->void:
 	if modal_kind.is_empty():modal.hide();return
 	modal_heading.text=_label_for(modal_kind)
 	if modal_kind=="status":modal_heading.text=_t("حالة الاتصال","Connection")
+	modal.layout_direction=Control.LAYOUT_DIRECTION_RTL if language=="ar" else Control.LAYOUT_DIRECTION_LTR
+	settings_grid.visible=modal_kind=="settings"
+	modal_row.visible=modal_kind!="settings"
+	var detail_index:=modal_column.get_child_count()-1 if modal_kind=="settings" else 1
+	if modal_detail.get_index()!=detail_index:modal_column.move_child(modal_detail,detail_index)
 	for key in modal_buttons:modal_buttons[key].hide()
 	var close:Button=modal_buttons.close
 	close.text=_t("إغلاق","Close")
@@ -839,15 +858,17 @@ func _sync_modal()->void:
 	modal_detail.autowrap_mode=TextServer.AUTOWRAP_OFF if modal_kind=="settings" and error_message.is_empty() else TextServer.AUTOWRAP_WORD_SMART
 	modal_detail.text=detail
 	modal.show()
-	modal.size.y=0
-	modal.position.y=maxf(hud_top.end.y+10*unit,hud_bottom.position.y-modal.size.y-10*unit)
+	var fraction:=.90 if modal_kind=="settings" else .85
+	modal.size=Vector2(size.x*fraction,0)
+	modal.position.x=size.x*(1.0-fraction)*.5
+	modal.position.y=maxf(hud_top.end.y+10*unit,(size.y-modal.size.y)*.5)
 	call_deferred("_settle_modal_height")
 	queue_redraw()
 
 func _settle_modal_height()->void:
 	if not is_instance_valid(modal) or not modal.visible:return
 	modal.size.y=modal.get_combined_minimum_size().y
-	modal.position.y=maxf(hud_top.end.y+10*unit,hud_bottom.position.y-modal.size.y-10*unit)
+	modal.position.y=maxf(hud_top.end.y+10*unit,(size.y-modal.size.y)*.5)
 
 # A terminal sync can be a floating-point fixed point rather than an
 # exact equality of view_zoom/size. Remember only a sync observed to

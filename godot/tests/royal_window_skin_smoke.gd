@@ -1,6 +1,7 @@
 extends SceneTree
 ## Real Control layout and style checks, without live services or transactions.
 const R=preload("res://scripts/strategy/royal_window.gd")
+const HS=preload("res://scripts/strategy/hero_showroom_skin.gd")
 const H=preload("res://scripts/strategy/hero_panel.gd")
 const S=preload("res://scripts/strategy/store_panel.gd")
 
@@ -124,7 +125,7 @@ func _run()->void:
 				for i in 3:
 					var b:Button=hero.roster.get_child(i)
 					_inside(b,root.get_visible_rect())
-					assert(b.get_theme_stylebox("normal").texture==(R.SELECTED if i==slot else R.NORMAL))
+					assert(b.get_theme_stylebox("normal").texture==(HS.SELECTED if i==slot else HS.NORMAL))
 				for b in _buttons(hero):_coherent(b)
 				assert(hero.snapshot==fake)
 				if size==Vector2i(720,1600):_save_layout(hero,"hero-%d-%s"%[slot,lang])

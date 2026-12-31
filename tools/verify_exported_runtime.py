@@ -83,8 +83,12 @@ with zipfile.ZipFile(apk) as z:
         # both actual story/restoration and the on-demand articulated preview.
         for test, marker in (
             ("market_story_stage_smoke.gd", "PASS optional actual market scene"),
-            ("hero_model_preview_smoke.gd", "PASS on-demand actual mounted 3D hero"),
+            ("owner_hero_preview_smoke.gd", "PASS single owner 3D hero"),
+            ("hero_showroom_owner_smoke.gd", "PASS approved showroom + single owner 3D hero"),
+            ("hero_showroom_smoke.gd", "PASS build/release standing and mounted showroom"),
             ("royal_window_skin_smoke.gd", "PASS Royal window R4: 56 real bilingual Control layouts"),
+            ("royal_archive_layout_smoke.gd", "PASS Archive layout R5: 24 bilingual native layouts"),
+            ("royal_remaining_layout_smoke.gd", "PASS remaining windows R6: 40 bilingual actual Control layouts"),
             ("route_frontage_smoke.gd", "PASS route-ready visual frontage"),
         ):
             result=subprocess.run([godot,"--headless","--language","ar","--path",str(dest),"--script",

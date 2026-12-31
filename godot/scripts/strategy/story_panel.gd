@@ -23,6 +23,9 @@ var read_all:=false
 var status:=""
 var heading:Label
 var body:VBoxContainer
+var reader_actions:VBoxContainer
+var reader_close_row:HBoxContainer
+var story_header:HBoxContainer
 var scroll:ScrollContainer
 var close_button:Button
 var daily_button:Button
@@ -64,6 +67,7 @@ func _ready()->void:
 	column.add_theme_constant_override("separation",9)
 	panel.add_child(column)
 	var top:=ROYAL_WINDOW.title_bar(column)
+	story_header=top
 	heading=_label("",24,GOLD)
 	heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	top.add_child(heading)
@@ -83,6 +87,14 @@ func _ready()->void:
 	body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation",12)
 	scroll.add_child(body)
+	reader_actions=VBoxContainer.new()
+	reader_actions.name="StoryReaderPinnedActions"
+	reader_actions.add_theme_constant_override("separation",4)
+	column.add_child(reader_actions)
+	reader_close_row=HBoxContainer.new()
+	reader_close_row.name="StoryReaderFixedClose"
+	reader_close_row.alignment=BoxContainer.ALIGNMENT_CENTER
+	column.add_child(reader_close_row)
 	visibility_changed.connect(_on_panel_visibility)
 	hide()
 
@@ -131,10 +143,11 @@ func _button(value:String,cb:Callable)->Button:
 func _put(value:String,fs:int=21,color:Color=LIGHT)->void:
 	body.add_child(_label(value,fs,color))
 
-func _add_btn(value:String,cb:Callable,disabled:=false)->Button:
+func _add_btn(value:String,cb:Callable,disabled:=false,parent:Control=null)->Button:
 	var b:=_button(value,cb)
 	b.disabled=disabled
-	body.add_child(b)
+	var target:Control=parent if parent!=null else (body if _intro_active() else reader_actions)
+	target.add_child(b)
 	return b
 
 func set_daily_available(available:bool)->void:
@@ -299,12 +312,28 @@ func _render()->void:
 		market_marker_label.text=_t("ليان","Layan")
 		market_marker.size=Vector2(116,38)
 		market_marker.position=intro_stage.market_stage.projected-Vector2(58,72)
-	panel.anchor_top=.53 if staged else .30
+	# Archived information dialog: centered 90% x 80%, scrollable text and
+	# fixed close. Cinematic presentation retains its original screen region.
+	panel.anchor_left=0.0 if staged else .05
+	panel.anchor_right=1.0 if staged else .95
+	panel.anchor_top=.53 if staged else .10
+	panel.anchor_bottom=.98 if staged else .90
+	panel.offset_left=18 if staged else 0
+	panel.offset_right=-18 if staged else 0
+	panel.offset_bottom=-12 if staged else 0
 	backdrop.color=Color(.045,.025,.012,.12 if staged else .46)
+	reader_actions.visible=not staged
+	reader_close_row.visible=not staged
+	var closing_parent:=story_header if staged else reader_close_row
+	if close_button.get_parent()!=closing_parent:
+		close_button.reparent(closing_parent,false)
+	close_button.custom_minimum_size.x=100 if staged else 280
+	close_button.size_flags_horizontal=Control.SIZE_SHRINK_END if staged else Control.SIZE_SHRINK_CENTER
 	daily_button.visible=daily_available and not staged
-	for c in body.get_children():
-		body.remove_child(c)
-		c.queue_free()
+	for host in [body,reader_actions]:
+		for c in host.get_children():
+			host.remove_child(c)
+			c.queue_free()
 	close_button.disabled=requesting
 	daily_button.disabled=requesting
 	scroll.set_deferred("scroll_vertical",0)
@@ -363,9 +392,25 @@ func _render()->void:
 		var text_value:=str(row[2] if lang=="ar" else row[3])
 		_put(text_value,23)
 	if not read_all and safe_index<lines.size()-1:
-		_add_btn(_t("متابعة الحوار","Continue dialogue"),_next_line)
-		_add_btn(_t("قراءة الحوار كاملًا","Read full dialogue"),_read_full)
+		if staged:
+			_add_btn(_t("متابعة الحوار","Continue dialogue"),_next_line)
+			_add_btn(_t("قراءة الحوار كاملًا","Read full dialogue"),_read_full)
+		else:
+			var nav:=HBoxContainer.new()
+			nav.name="StoryReaderNavigation"
+			nav.add_theme_constant_override("separation",6)
+			reader_actions.add_child(nav)
+			_add_btn(_t("متابعة الحوار","Continue dialogue"),_next_line,false,nav)
+			_add_btn(_t("قراءة الحوار كاملًا","Read full dialogue"),_read_full,false,nav)
 	else:
 		_put(_t("كيف تتصرف؟","What will you do?"),24,GOLD)
-		for choice in beat.choices:
-			_add_btn(SCRIPT.local(data.choices[choice],lang),_choose.bind(choice))
+		if staged:
+			for choice in beat.choices:_add_btn(SCRIPT.local(data.choices[choice],lang),_choose.bind(choice))
+		else:
+			# Archived choice dialog's paired fixed buttons; genuine chapter
+			# decisions remain bound to the existing server-only handler.
+			var choices:=HBoxContainer.new()
+			choices.name="StoryReaderChoicePair"
+			choices.add_theme_constant_override("separation",6)
+			reader_actions.add_child(choices)
+			for choice in beat.choices:_add_btn(SCRIPT.local(data.choices[choice],lang),_choose.bind(choice),false,choices)

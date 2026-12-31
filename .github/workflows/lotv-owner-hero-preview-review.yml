@@ -1,0 +1,57 @@
+name: Lords of the Valley - owner-approved hero native GL review
+on:
+  push:
+    branches: [lotv-owner-anime-hero-review]
+permissions:
+  contents: read
+jobs:
+  hero-review:
+    if: github.repository == 'zeekomobile27/Break-the-Thrones-Android' && github.ref == 'refs/heads/lotv-owner-anime-hero-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install verified Godot 4.8
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          base=https://github.com/godotengine/godot-builds/releases/download/4.8-stable
+          editor=Godot_v4.8-stable_linux.x86_64.zip
+          curl -fL --retry 3 -o SHA512-SUMS.txt "$base/SHA512-SUMS.txt"
+          curl -fL --retry 3 -o "$editor" "$base/$editor"
+          grep -F " $editor" SHA512-SUMS.txt > "$editor.sha512"
+          sha512sum -c "$editor.sha512"
+          unzip -q "$editor"
+          install -m 755 Godot_v4.8-stable_linux.x86_64 lotv-godot
+          echo "GODOT_BIN=$RUNNER_TEMP/lotv-godot" >> "$GITHUB_ENV"
+      - name: Verify exact owner-derived GLB and build actual isolated game project
+        run: |
+          set -euo pipefail
+          python3 tools/assemble_owner_hero_asset.py
+          python3 tools/create_owner_hero_review_project.py "$RUNNER_TEMP/hero-review"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/hero-import.log" timeout 180s "$GODOT_BIN" --headless --editor --path "$RUNNER_TEMP/hero-review" --import
+      - name: Verify actual stage, rig, controls and resource release headlessly
+        run: |
+          set -euo pipefail
+          for test in hero_showroom_smoke owner_hero_preview_smoke hero_showroom_owner_smoke; do
+            bash tools/run-validated-godot.sh "$RUNNER_TEMP/$test.log" timeout 90s "$GODOT_BIN" --headless --language ar --path "$RUNNER_TEMP/hero-review" --script "res://tests/$test.gd"
+          done
+      - name: Capture genuine game engine hero window in shipped GL renderer
+        run: |
+          set -euo pipefail
+          export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/hero-review"
+          mkdir -p "$LOTV_VISUAL_REVIEW_DIR"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/hero-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path "$RUNNER_TEMP/hero-review" --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_showroom_owner_smoke.gd
+          grep -q 'OpenGL API' "$RUNNER_TEMP/hero-gl.log"
+          for f in owner-hero-idle-ar.png owner-hero-walk-ar.png owner-hero-idle-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$f"; done
+          cp "$RUNNER_TEMP"/hero*.log "$LOTV_VISUAL_REVIEW_DIR/" 
+          printf '%s\n' 'Actual Godot engine frames. Review fixtures only; no real account, no phone FPS claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
+      - name: Upload actual hero preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: LOTV-native-owner-anime-hero-review
+          path: delivery/hero-review/
+          retention-days: 2
+          if-no-files-found: error

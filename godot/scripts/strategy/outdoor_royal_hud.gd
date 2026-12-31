@@ -45,6 +45,7 @@ var bottom_block:Control
 var modal:PanelContainer
 var modal_heading:Label
 var modal_detail:Label
+var settings_grid:GridContainer
 var layout_ready:=false
 
 func setup()->void:
@@ -111,6 +112,7 @@ func _relabel()->void:
 		buttons[key].accessibility_name=label
 		buttons[key].disabled=_locked(key) or (key in ["castle","market","bag","tasks","heroes"] and not receipt_ready)
 	if is_instance_valid(modal):
+		modal.layout_direction=Control.LAYOUT_DIRECTION_RTL if language=="ar" else Control.LAYOUT_DIRECTION_LTR
 		modal_heading.text=_label("settings")
 		modal_detail.text=_t("اللغة وإدارة الحساب\nبيانات الجبال: SRTM / USGS\nMapzen Terrain Tiles\nنموذج Bay Horse: vinish.dev • CC BY 4.0\nعُدّل للتصغير واللون\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/","Language and account\nMountain elevation: SRTM / USGS\nMapzen Terrain Tiles\nBay Horse: vinish.dev • CC BY 4.0\nOptimized and recolored\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/")
 		for key in modal_buttons:modal_buttons[key].text=_label(key)
@@ -138,11 +140,14 @@ func _create_modal()->void:
 	modal_detail.autowrap_mode=TextServer.AUTOWRAP_OFF
 	modal_detail.add_theme_font_override("font",FONT)
 	modal_detail.add_theme_color_override("font_color",LIGHT)
-	v.add_child(modal_detail)
 	var grid:=GridContainer.new()
+	settings_grid=grid
+	grid.name="OutdoorSettingsTwoColumnGrid"
 	grid.columns=2
+	grid.add_theme_constant_override("h_separation",7)
+	grid.add_theme_constant_override("v_separation",7)
 	v.add_child(grid)
-	for key in ["quality","store","lang","refresh","logout","close"]:
+	for key in ["quality","lang","refresh","store","logout","close"]:
 		var b:=Button.new()
 		b.name="Action_"+key
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -150,11 +155,12 @@ func _create_modal()->void:
 		b.add_theme_color_override("font_color",LIGHT)
 		ROYAL_WINDOW.apply_button_skin(b,7)
 		b.pressed.connect(_modal_pressed.bind(key))
-		if key in ["quality","store"]:
+		if key=="close":
+			b.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
 			v.add_child(b)
-			v.move_child(b,grid.get_index())
 		else:grid.add_child(b)
 		modal_buttons[key]=b
+	v.add_child(modal_detail)
 	add_child(modal)
 	modal.hide()
 
@@ -233,16 +239,17 @@ func _layout_modal()->void:
 	for b in modal_buttons.values():
 		b.custom_minimum_size=Vector2(0,48*unit)
 		b.add_theme_font_size_override("font_size",maxi(10,int(20*unit)))
-	modal.size=Vector2(size.x*.86,0)
-	modal.position=Vector2(size.x*.07,status_rect.end.y+10*unit)
+	modal_buttons.close.custom_minimum_size.x=220*unit
+	modal.size=Vector2(size.x*.90,0)
+	modal.position=Vector2(size.x*.05,status_rect.end.y+10*unit)
 	if modal.visible:call_deferred("_settle_modal_height")
 
 func _settle_modal_height()->void:
 	if not is_instance_valid(modal) or not modal.visible or not layout_ready:return
 	# Wrapped Arabic labels initially report a tall minimum when opened from
 	# hidden state; measure again after the actual width has propagated.
-	modal.size=Vector2(size.x*.86,modal.get_combined_minimum_size().y)
-	modal.position=Vector2(size.x*.07,status_rect.end.y+10*unit)
+	modal.size=Vector2(size.x*.90,modal.get_combined_minimum_size().y)
+	modal.position=Vector2(size.x*.05,maxf(status_rect.end.y+10*unit,(size.y-modal.size.y)*.5))
 
 func _font_line(txt:String,at:Vector2,w:float,fs:int,color:Color=LIGHT)->void:
 	var width:=FONT.get_string_size(txt,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x

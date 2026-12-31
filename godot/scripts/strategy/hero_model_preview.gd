@@ -6,6 +6,7 @@ signal ready_model
 const LOADER=preload("res://scripts/strategy/hero_preview_loader.gd")
 const MODEL=LOADER.MODEL
 const R=preload("res://scripts/strategy/royal_window.gd")
+const SHOWROOM=preload("res://scripts/strategy/hero_showroom.gd")
 const EMBLEM=preload("res://assets/castle/icons/heroes.png")
 var holder:SubViewportContainer
 var viewport:SubViewport
@@ -18,11 +19,18 @@ var ready_for_display:=false
 var requested:=false
 var language:="ar"
 var caption:Label
+var display_camera:Camera3D
+var showroom:Node3D
+var display_yaw:=atan2(4.4,5.1)
+var display_radius:=6.735725641436
+var display_height:=2.8
+var target_height:=1.35
+var on_foot:=false
 
 func _ready()->void:
 	name="HeroModelPreview"
 	custom_minimum_size=Vector2(0,360)
-	mouse_filter=Control.MOUSE_FILTER_IGNORE
+	mouse_filter=Control.MOUSE_FILTER_STOP
 	size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	size_flags_vertical=Control.SIZE_EXPAND_FILL
 	fallback=R.icon(EMBLEM,220)
@@ -61,20 +69,21 @@ func _receive_loaded_model(res:PackedScene)->void:
 		# horse bone. It retains all 195 original bones plus one mount node.
 		var sk:=skeletons[0] as Skeleton3D
 		mounted_bones=sk.get_bone_count()==196 and sk.find_bone("Head")>=0 and sk.find_bone("head")>=0 and sk.find_bone("wrist.L")>=0
+		on_foot=sk.get_bone_count()==163 and sk.find_bone("head")>=0 and sk.find_bone("wrist.L")>=0 and sk.find_bone("foot.L")>=0
 	elif skeletons.size()==2:
 		var counts:Array[int]=[]
 		for node in skeletons:counts.append((node as Skeleton3D).get_bone_count())
 		counts.sort()
 		mounted_bones=counts==[32,163]
-	if players.size()<1 or not mounted_bones:
+	if players.size()<1 or not (mounted_bones or on_foot):
 		preview_instance.free()
 		preview_instance=null
 		return
 	for p in players:
 		var a:=p as AnimationPlayer
-		if a.has_animation("MountedIdle"):preview_player=a;break
+		if a.has_animation("HeroIdle" if on_foot else "MountedIdle"):preview_player=a;break
 		for clip in a.get_animation_list():
-			if str(clip).contains("MountedIdle"):
+			if str(clip).contains("HeroIdle" if on_foot else "MountedIdle"):
 				preview_player=a
 				break
 		if is_instance_valid(preview_player):break
@@ -96,93 +105,99 @@ func _build_preview_world()->void:
 	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	viewport=SubViewport.new()
 	viewport.own_world_3d=true
-	viewport.transparent_bg=true
+	viewport.transparent_bg=false
 	viewport.render_target_update_mode=SubViewport.UPDATE_WHEN_VISIBLE
 	viewport.msaa_3d=Viewport.MSAA_2X
 	holder.add_child(viewport)
 	var stage:=Node3D.new()
 	viewport.add_child(stage)
 	stage.add_child(preview_instance)
-	_tint_display_horse()
+	if not on_foot:_tint_display_horse()
 	var env:=WorldEnvironment.new()
 	env.environment=Environment.new()
 	env.environment.background_mode=Environment.BG_COLOR
 	env.environment.background_color=Color.TRANSPARENT
 	env.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color=Color("#d7c8b0")
-	env.environment.ambient_light_energy=.54
+	env.environment.ambient_light_color=Color("#c6b6a5")
+	env.environment.ambient_light_energy=.43
+	# Isolated preview atmospheric depth only; no fog or lighting is shared
+	# with the actual village/estate viewport.
+	env.environment.fog_enabled=true
+	env.environment.fog_mode=Environment.FOG_MODE_DEPTH
+	env.environment.fog_light_color=Color("#786871")
+	env.environment.fog_density=.12
+	env.environment.fog_depth_begin=5.60
+	env.environment.fog_depth_end=9.50
+	env.environment.fog_depth_curve=1.30
 	stage.add_child(env)
-	# Actual display dais, not a pasted picture of the rider. The original
-	# world remains in its own Viewport and does not share these display lights.
-	var plinth:=MeshInstance3D.new()
-	var stone:=CylinderMesh.new()
-	stone.top_radius=1.0
-	stone.bottom_radius=1.05
-	stone.height=.066
-	stone.radial_segments=64
-	plinth.mesh=stone
-	plinth.position=Vector3(0,-.036,0)
-	plinth.scale=Vector3(.80,1,1.45)
-	var mat:=StandardMaterial3D.new()
-	mat.albedo_color=Color("#62544a")
-	mat.roughness=.68
-	var grain:=FastNoiseLite.new()
-	grain.frequency=.075
-	grain.seed=37
-	# Generate the same grain synchronously at modest resolution. A
-	# NoiseTexture2D worker can outlive a rapidly closed preview or headless
-	# test; a completed image has no outstanding background work.
-	var surface:=grain.get_seamless_image(128,128)
-	surface.convert(Image.FORMAT_RGBA8)
-	var dark:=Color("#322a25")
-	var pale:=Color("#a69784")
-	for y in surface.get_height():
-		for x in surface.get_width():
-			surface.set_pixel(x,y,dark.lerp(pale,surface.get_pixel(x,y).r))
-	mat.albedo_texture=ImageTexture.create_from_image(surface)
-	plinth.material_override=mat
-	stage.add_child(plinth)
-	var rim:=MeshInstance3D.new()
-	var ring:=CylinderMesh.new()
-	ring.top_radius=1.055
-	ring.bottom_radius=1.055
-	ring.height=.018
-	ring.radial_segments=64
-	rim.mesh=ring
-	rim.position=Vector3(0,-.075,0)
-	rim.scale=Vector3(.80,1,1.45)
-	var gold:=StandardMaterial3D.new()
-	gold.albedo_color=Color("#b38a49")
-	gold.metallic=.45
-	gold.roughness=.5
-	rim.material_override=gold
-	stage.add_child(rim)
+	# The owner-approved historical hall is an actual batched 3D scene
+	# inside this viewport alone, never a pasted background or village edit.
+	showroom=SHOWROOM.build(stage,on_foot,display_yaw)
 	var key:=DirectionalLight3D.new()
-	key.light_color=Color("#ffdfb8")
-	key.light_energy=.92
+	key.light_color=Color("#ffe2bc")
+	key.light_energy=1.10
 	key.shadow_enabled=true
 	key.rotation_degrees=Vector3(-42,-32,0)
 	stage.add_child(key)
 	var fill:=DirectionalLight3D.new()
-	fill.light_color=Color("#a7bddc")
-	fill.light_energy=.46
+	fill.light_color=Color("#a7b8d2")
+	fill.light_energy=.32
 	fill.rotation_degrees=Vector3(-27,147,0)
 	stage.add_child(fill)
-	var camera:=Camera3D.new()
-	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
-	camera.keep_aspect=Camera3D.KEEP_HEIGHT
-	camera.size=3.95
-	stage.add_child(camera)
-	camera.position=Vector3(4.4,2.8,5.1)
-	camera.look_at(Vector3(0,1.35,0),Vector3.UP)
-	camera.make_current()
-	var animation_name:=StringName("MountedIdle")
+	display_camera=Camera3D.new()
+	display_camera.projection=Camera3D.PROJECTION_ORTHOGONAL
+	display_camera.keep_aspect=Camera3D.KEEP_HEIGHT
+	display_camera.size=2.32 if on_foot else 3.95
+	display_radius=4.3 if on_foot else 6.735725641436
+	display_height=1.58 if on_foot else 2.8
+	target_height=.91 if on_foot else 1.35
+	stage.add_child(display_camera)
+	display_yaw=0.0 if on_foot else atan2(4.4,5.1)
+	_rotate_display(0.)
+	display_camera.make_current()
+	var animation_name:=StringName("HeroIdle" if on_foot else "MountedIdle")
 	if not preview_player.has_animation(animation_name):
 		for clip in preview_player.get_animation_list():
-			if str(clip).contains("MountedIdle"):animation_name=clip;break
+			if str(clip).contains("HeroIdle" if on_foot else "MountedIdle"):animation_name=clip;break
 	loop_clip=animation_name
 	preview_player.play(loop_clip)
 	preview_player.animation_finished.connect(_on_animation_finished)
+
+func _rotate_display(delta:float)->void:
+	if not is_instance_valid(display_camera):return
+	display_yaw=wrapf(display_yaw+delta,-PI,PI)
+	display_camera.position=Vector3(sin(display_yaw)*display_radius,display_height,cos(display_yaw)*display_radius)
+	display_camera.look_at(Vector3(0,target_height,0),Vector3.UP)
+	if is_instance_valid(showroom):showroom.rotation.y=display_yaw
+
+func _gui_input(event:InputEvent)->void:
+	# Rotate only the studio camera watching this imported 3D model.
+	# Never change camera angle, shadow or input of the real village.
+	if not ready_for_display:return
+	if event is InputEventScreenDrag:
+		_rotate_display(-event.relative.x*.006)
+		accept_event()
+	elif event is InputEventMouseMotion and (event.button_mask&MOUSE_BUTTON_MASK_LEFT)!=0:
+		_rotate_display(-event.relative.x*.006)
+		accept_event()
+
+func supports_walk()->bool:
+	if not is_instance_valid(preview_player):return false
+	for clip in preview_player.get_animation_list():
+		if str(clip).contains("HeroWalk" if on_foot else "MountedWalk"):return true
+	return false
+
+func toggle_walk()->bool:
+	# The animation runs in the isolated studio, not in the actual village.
+	if not ready_for_display or not supports_walk():return false
+	var want_walk:=not str(loop_clip).contains("Walk")
+	var target:=("HeroWalk" if want_walk else "HeroIdle") if on_foot else ("MountedWalk" if want_walk else "MountedIdle")
+	for clip in preview_player.get_animation_list():
+		if str(clip).contains(target):
+			loop_clip=clip
+			preview_player.play(clip,.14)
+			return want_walk
+	return false
 
 func _on_animation_finished(finished:StringName)->void:
 	if ready_for_display and is_instance_valid(preview_player) and finished==loop_clip:preview_player.play(loop_clip)
@@ -231,8 +246,11 @@ func release()->void:
 		holder.queue_free()
 	holder=null
 	viewport=null
+	display_camera=null
+	showroom=null
 	preview_instance=null
 	preview_player=null
 	ready_for_display=false
+	on_foot=false
 	if is_instance_valid(fallback):fallback.show()
 

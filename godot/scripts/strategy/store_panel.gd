@@ -32,18 +32,19 @@ func _ready()->void:
 	mouse_filter=Control.MOUSE_FILTER_STOP
 	R.background(self)
 	var outer:=MarginContainer.new()
-	for m in ["left","right","top","bottom"]:outer.add_theme_constant_override("margin_"+m,16)
+	for m in ["left","right","top","bottom"]:outer.add_theme_constant_override("margin_"+m,26 if m in ["left","right"] else 14)
 	add_child(outer)
 	outer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var column:=VBoxContainer.new()
-	column.add_theme_constant_override("separation",16)
+	column.add_theme_constant_override("separation",8)
 	outer.add_child(column)
 	var title:=R.title_bar(column)
 	heading=R.label("",33,R.GOLD)
 	heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	title.add_child(heading)
 	tabs=HBoxContainer.new()
-	tabs.add_theme_constant_override("separation",7)
+	tabs.name="StoreCategoryRail"
+	tabs.add_theme_constant_override("separation",5)
 	column.add_child(tabs)
 	note=R.label("",21,R.MUTED)
 	column.add_child(note)
@@ -55,8 +56,8 @@ func _ready()->void:
 	cards=GridContainer.new()
 	cards.columns=2
 	cards.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	cards.add_theme_constant_override("h_separation",13)
-	cards.add_theme_constant_override("v_separation",13)
+	cards.add_theme_constant_override("h_separation",8)
+	cards.add_theme_constant_override("v_separation",8)
 	scroll.add_child(cards)
 	close_button=R.button("",hide)
 	column.add_child(close_button)
@@ -97,15 +98,24 @@ func _price(values:Dictionary)->String:
 	return " • ".join(parts) if not parts.is_empty() else _t("راجع التفاصيل","See details")
 
 func _card(icon:String,title:String,desc:String,price:String,action:String,route:String,enabled:bool)->void:
+	# Archived BTT catalogue was compact: illustration, title, small value
+	# line, then one full-width action. Long copy is retained in tooltip.
 	var v:=R.card(cards)
-	v.add_child(R.icon(ICONS[icon],156))
-	v.add_child(R.label(title,24,R.GOLD))
-	v.add_child(R.label(desc,20))
+	v.get_parent().add_theme_stylebox_override("panel",R.panel_style(10))
+	v.add_theme_constant_override("separation",5)
+	v.add_child(R.icon(ICONS[icon],92))
+	var name_label:=R.label(title,23,R.GOLD)
+	name_label.custom_minimum_size.y=28
+	name_label.tooltip_text=desc
+	v.add_child(name_label)
+	var quote:=R.label(price,19,R.LIGHT)
+	quote.tooltip_text=desc
+	v.add_child(quote)
 	var space:=Control.new()
 	space.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	v.add_child(space)
-	R.caption_plate(v,price,19)
-	var b:=R.button(action,_route.bind(route),19)
+	var b:=R.button(action,_route.bind(route),20)
+	b.tooltip_text=desc
 	b.disabled=not enabled or busy
 	v.add_child(b)
 
@@ -118,7 +128,7 @@ func _render()->void:
 	if not is_instance_valid(cards):return
 	heading.text=_t("متجر الوادي","Valley store")
 	close_button.text=_t("إغلاق","Close")
-	note.text=_t("متجر مستقل • المعاملات المتاحة بموارد القرية فقط","Separate store • Available transactions use village resources only")
+	note.text=_t("المعاملات بموارد القرية فقط","Village resources only")
 	_clear_node(tabs)
 	_clear_node(cards)
 	var labels:=[_t("البناء","Build"),_t("الموارد","Resources"),_t("الزينات","Skins"),_t("الفرسان","Riders")]

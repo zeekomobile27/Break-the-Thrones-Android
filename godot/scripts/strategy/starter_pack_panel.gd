@@ -25,6 +25,8 @@ var store_button:Button
 var pack_available:=false
 var claimed:=false
 var _error:=""
+var bag_grid:GridContainer
+var bag_items:Dictionary={}
 
 static func valid_pack(data:Dictionary)->bool:
 	var p:Variant=data.get("starterPack")
@@ -47,27 +49,47 @@ func _ready()->void:
 	shade.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var center:=CenterContainer.new()
-	add_child(center)
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter=Control.MOUSE_FILTER_STOP
+	# The archived bag was a centered 90% x 85% modal with two illustrated
+	# cells per row, a scrollable catalog, and fixed close footer.
 	card=PanelContainer.new()
-	card.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(18))
-	center.add_child(card)
+	card.name="HeirBagWindow"
+	card.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(15))
+	add_child(card)
+	card.anchor_left=.05
+	card.anchor_right=.95
+	card.anchor_top=.075
+	card.anchor_bottom=.925
 	var column:=VBoxContainer.new()
-	column.add_theme_constant_override("separation",12)
+	column.add_theme_constant_override("separation",8)
 	card.add_child(column)
-	var icon:=TextureRect.new()
-	icon.texture=preload("res://assets/castle/icons/bag.png")
-	icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon.custom_minimum_size=Vector2(0,70)
-	column.add_child(icon)
 	var title_frame:=PanelContainer.new()
 	title_frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.heading_style(10))
 	column.add_child(title_frame)
 	title=_label(title_frame,GOLD)
 	body=_label(column,LIGHT)
+	var scroll:=ScrollContainer.new()
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	ROYAL_WINDOW.apply_scroll_skin(scroll)
+	column.add_child(scroll)
+	bag_grid=GridContainer.new()
+	bag_grid.name="HeirBagTwoColumnGrid"
+	bag_grid.columns=2
+	bag_grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	bag_grid.add_theme_constant_override("h_separation",7)
+	bag_grid.add_theme_constant_override("v_separation",7)
+	scroll.add_child(bag_grid)
+	var icons={"gold":preload("res://assets/castle/icons/gold.png"),"wood":preload("res://assets/castle/icons/wood.png"),"stone":preload("res://assets/castle/icons/stone.png"),"marble":preload("res://assets/castle/icons/stone.png"),"wheat":preload("res://assets/castle/icons/wheat.png")}
+	for key in RESOURCES:
+		var tile:=ROYAL_WINDOW.card(bag_grid)
+		tile.get_parent().add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(8))
+		tile.add_theme_constant_override("separation",4)
+		tile.add_child(ROYAL_WINDOW.icon(icons[key],72))
+		var label:=ROYAL_WINDOW.label("",21,GOLD)
+		tile.add_child(label)
+		var balance:=ROYAL_WINDOW.label("",18,ROYAL_WINDOW.MUTED)
+		tile.add_child(balance)
+		bag_items[key]={"amount":label,"balance":balance}
 	status=_label(column,ROYAL_WINDOW.MUTED)
 	claim=_button(column)
 	claim.pressed.connect(func():claim_requested.emit())
@@ -113,36 +135,35 @@ func _button(parent:VBoxContainer)->Button:
 func _layout()->void:
 	if not is_instance_valid(card) or size.x<=0:return
 	var unit:=clampf(size.x/720.0,.4,1.55)
-	card.custom_minimum_size=Vector2(size.x*.84,0)
+
 	title.add_theme_font_size_override("font_size",maxi(12,int(30*unit)))
 	for l in [body,status]:l.add_theme_font_size_override("font_size",maxi(12,int(23*unit)))
 	for b in [claim,refresh,store_button,close_button]:
-		b.custom_minimum_size=Vector2(0,48*unit)
+		b.custom_minimum_size=Vector2(0,maxf(52,48*unit))
 		b.add_theme_font_size_override("font_size",maxi(12,int(22*unit)))
+	close_button.custom_minimum_size.x=180*unit
+	close_button.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
 
 func _t(ar:String,en:String)->String:
 	return ar if language=="ar" else en
 
 func present(data:Dictionary,lang:String,busy:bool,pending:Dictionary)->void:
 	language=lang
+	layout_direction=Control.LAYOUT_DIRECTION_RTL if lang=="ar" else Control.LAYOUT_DIRECTION_LTR
 	pack_available=valid_pack(data)
 	claimed=pack_available and bool(data.starterPack.claimed)
 	title.text=_t("زاد الوريث • حزمة البداية","Heir's provisions • Starter pack")
 	close_button.text=_t("إغلاق","Close")
 	store_button.text=_t("متجر الوادي","Valley store")
 	refresh.text=_t("تحديث الحقيبة","Refresh bag")
-	var lines:Array[String]=[]
+	bag_grid.visible=pack_available
+	body.text=_t("مؤونة مجانية لمرة واحدة، لبناء بيتك وتوظيف العمال.","A free, one-time grant to build your home and hire workers.") if pack_available else _t("ستتاح حزمة البداية عند تحديث سيرفر القرية.","The starter pack becomes available after the village server update.")
 	if pack_available:
-		lines.append(_t("مؤونة مجانية لمرة واحدة، لبناء بيتك وتوظيف العمال.","A free, one-time grant to build your home and hire workers."))
 		for key in RESOURCES:
-			lines.append("%s: %d"%[RESOURCES[key][0 if language=="ar" else 1],int(data.starterPack.resources[key])])
-		if claimed and data.get("resources") is Dictionary:
-			var stock:Array[String]=[]
-			for key in RESOURCES:
-				if data.resources.has(key):
-					stock.append("%s %d"%[RESOURCES[key][0 if language=="ar" else 1],int(data.resources[key])])
-			lines.append(_t("رصيدك الحالي:","Current balance:")+" "+ " • ".join(stock))
-	body.text="\n".join(lines) if pack_available else _t("ستتاح حزمة البداية عند تحديث سيرفر القرية.","The starter pack becomes available after the village server update.")
+			bag_items[key].amount.text="%s: %d"%[RESOURCES[key][0 if language=="ar" else 1],int(data.starterPack.resources[key])]
+			var has_stock:bool=claimed and data.get("resources") is Dictionary and data.resources.has(key)
+			bag_items[key].balance.visible=has_stock
+			bag_items[key].balance.text=_t("رصيدك: %d","Your balance: %d")%int(data.resources[key]) if has_stock else ""
 	var pending_claim:bool=pending.get("action","")=="claim_starter_pack"
 	claim.text=_t("استلمت مؤونتك","Provisions claimed") if claimed else (_t("إعادة تأكيد الاستلام","Retry claim") if pending_claim else _t("استلام حزمة البداية مجانًا","Claim free starter pack"))
 	claim.disabled=not pack_available or claimed or busy or (not pending.is_empty() and not pending_claim)

@@ -33,6 +33,10 @@ var bars:Dictionary={}
 var rep:Label
 var intro:Label
 var _error:=""
+var permanent_button:Button
+var active_daily_button:Button
+var mission_tabs:HBoxContainer
+var mission_scroll:ScrollContainer
 
 func _ready()->void:
 	name="DailyLifePanel"
@@ -43,13 +47,16 @@ func _ready()->void:
 	shade.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var outer:=MarginContainer.new()
-	for side in ["left","right","top","bottom"]:outer.add_theme_constant_override("margin_"+side,24)
-	add_child(outer)
-	outer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Recovered BTT quest screen: centered 90% x 85%, title/subtitle,
+	# category rail, horizontal icon/progress/claim rows, centered footer.
 	card=PanelContainer.new()
-	card.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(12))
-	outer.add_child(card)
+	card.name="RoyalMissionsWindow"
+	card.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(15))
+	add_child(card)
+	card.anchor_left=.05
+	card.anchor_right=.95
+	card.anchor_top=.075
+	card.anchor_bottom=.925
 	var column:=VBoxContainer.new()
 	column.add_theme_constant_override("separation",10)
 	card.add_child(column)
@@ -57,54 +64,91 @@ func _ready()->void:
 	title_frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.heading_style(10))
 	column.add_child(title_frame)
 	title=_label(title_frame,28,GOLD)
-	rep=_label(column,25,GOLD)
-	intro=_label(column,20,MUTED)
+	rep=_label(column,23,GOLD)
+	intro=_label(column,19,MUTED)
+	mission_tabs=HBoxContainer.new()
+	mission_tabs.name="MissionCategoryRail"
+	mission_tabs.add_theme_constant_override("separation",5)
+	column.add_child(mission_tabs)
+	permanent_button=_button(mission_tabs)
+	permanent_button.disabled=true
+	permanent_button.tooltip_text="Permanent goals are not released in Lords of the Valley"
+	weekly_button=_button(mission_tabs)
+	weekly_button.pressed.connect(func():weekly_requested.emit())
+	active_daily_button=_button(mission_tabs)
+	ROYAL_WINDOW.select_button(active_daily_button,true)
+	active_daily_button.disabled=false
 	var scroll:=ScrollContainer.new()
+	mission_scroll=scroll
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	ROYAL_WINDOW.apply_scroll_skin(scroll)
 	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	column.add_child(scroll)
 	body=VBoxContainer.new()
 	body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation",12)
+	body.add_theme_constant_override("separation",10)
 	scroll.add_child(body)
+	var icons:Dictionary={"grain":preload("res://assets/castle/icons/wheat.png"),"materials":preload("res://assets/castle/icons/stone.png"),"surplus":preload("res://assets/castle/icons/market.png")}
 	for key in DAILY.TASKS:
 		var frame:=PanelContainer.new()
-		frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(8))
+		frame.name="Mission_"+key
+		frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(9))
 		body.add_child(frame)
-		var row:=VBoxContainer.new()
-		row.add_theme_constant_override("separation",6)
+		var row:=HBoxContainer.new()
+		row.add_theme_constant_override("separation",8)
 		frame.add_child(row)
-		var name_label:=_label(row,24,GOLD)
-		var detail_label:=_label(row,21,LIGHT)
+		var picture:=ROYAL_WINDOW.icon(icons[key],78)
+		picture.custom_minimum_size.x=78
+		picture.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		row.add_child(picture)
+		var text_col:=VBoxContainer.new()
+		text_col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		text_col.add_theme_constant_override("separation",4)
+		row.add_child(text_col)
+		var name_label:=_label(text_col,21,GOLD)
+		var detail_label:=_label(text_col,17,LIGHT)
 		var bar:=ProgressBar.new()
 		bar.show_percentage=false
-		bar.custom_minimum_size=Vector2(0,16)
+		bar.custom_minimum_size=Vector2(0,12)
 		bar.add_theme_stylebox_override("background",ROYAL_WINDOW.frame(Color("#141018"),0))
 		bar.add_theme_stylebox_override("fill",ROYAL_WINDOW.frame(Color("#ae8037"),0,GOLD))
-		row.add_child(bar)
-		var progress_label:=_label(row,20,LIGHT)
+		text_col.add_child(bar)
+		var progress_label:=_label(text_col,17,LIGHT)
+		var reward_label:=_label(text_col,17,GOLD)
 		bars[key]=bar
 		var b:=_button(row)
+		b.custom_minimum_size=Vector2(134,74)
+		b.size_flags_horizontal=Control.SIZE_SHRINK_END
+		b.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		b.add_theme_font_size_override("font_size",18)
 		b.pressed.connect(_claim.bind(key))
 		claim_buttons[key]=b
-		lines[key]={"name":name_label,"detail":detail_label,"progress":progress_label}
+		lines[key]={"name":name_label,"detail":detail_label,"progress":progress_label,"reward":reward_label}
 	resident_frame=PanelContainer.new()
 	resident_frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(10))
 	body.add_child(resident_frame)
-	var request_body:=VBoxContainer.new()
+	var request_body:=HBoxContainer.new()
 	request_body.add_theme_constant_override("separation",8)
 	resident_frame.add_child(request_body)
-	resident_label=_label(request_body,22,GOLD)
+	var resident_icon:=ROYAL_WINDOW.icon(preload("res://assets/castle/icons/village.png"),78)
+	resident_icon.custom_minimum_size.x=78
+	resident_icon.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	request_body.add_child(resident_icon)
+	resident_label=_label(request_body,18,LIGHT)
+	resident_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	resident_button=_button(request_body)
+	resident_button.custom_minimum_size=Vector2(134,74)
+	resident_button.add_theme_font_size_override("font_size",18)
+	resident_button.size_flags_horizontal=Control.SIZE_SHRINK_END
+	resident_button.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	resident_button.pressed.connect(func():resident_requested.emit())
 	resident_frame.hide()
 	status=_label(column,20,MUTED)
 	refresh_button=_button(column)
 	refresh_button.pressed.connect(func():refresh_requested.emit())
-	weekly_button=_button(column)
-	weekly_button.pressed.connect(func():weekly_requested.emit())
 	close_button=_button(column)
+	close_button.custom_minimum_size.x=276
+	close_button.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
 	close_button.pressed.connect(hide)
 	hide()
 
@@ -136,6 +180,7 @@ func _label(parent:Control,fs:int,color:Color)->Label:
 func _button(parent:Control)->Button:
 	var b:=Button.new()
 	b.custom_minimum_size=Vector2(0,52)
+	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	b.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	b.add_theme_font_override("font",FONT)
 	b.add_theme_font_size_override("font_size",22)
@@ -150,10 +195,13 @@ func _t(ar:String,en:String)->String:
 func present(data:Dictionary,language:String,busy:bool,pending:Dictionary)->void:
 	lang=language
 	layout_direction=Control.LAYOUT_DIRECTION_RTL if lang=="ar" else Control.LAYOUT_DIRECTION_LTR
-	title.text=_t("أعمال اليوم • حياة الوادي","Today's work • Valley life")
+	title.text=_t("مهام الوادي • أعمال اليوم","Valley missions • Today's work")
 	intro.text=_t("أنشطة اختيارية من أعمالك العادية. تتجدد يوميًا بتوقيت الخادم (UTC)، وتبقى سمعتك دون عقوبة عند الغياب.","Optional activities from your regular play. They refresh daily at server UTC; your reputation remains, with no absence penalty.")
 	refresh_button.text=_t("تحديث أعمال اليوم","Refresh today's work")
-	weekly_button.text=_t("الفصل الأسبوعي","Weekly chapter")
+	permanent_button.text=_t("الدائمة • لاحقًا","Permanent • Later")
+	permanent_button.tooltip_text=_t("الأهداف الدائمة ليست متاحة في هذه النسخة.","Permanent goals are not released in this version.")
+	weekly_button.text=_t("الأسبوعية","Weekly")
+	active_daily_button.text=_t("اليومية","Daily")
 	close_button.text=_t("إغلاق","Close")
 	weekly_button.disabled=busy
 	refresh_button.disabled=busy
@@ -169,6 +217,7 @@ func present(data:Dictionary,language:String,busy:bool,pending:Dictionary)->void
 		bars[key].set_value_no_signal(int(row.get("progress",0)))
 		lines[key].progress.text=_t("التقدم %d من %d","Progress %d / %d")%[int(row.get("progress",0)),int(row.get("goal",0))]
 		var reward:=int(row.get("rewardReputation",0))
+		lines[key].reward.text=_t("المكافأة: +%d سمعة","Reward: +%d reputation")%reward
 		var claimed:=bool(row.get("claimed",false))
 		var exact_retry:bool=pending_daily and pending.get("task")==key
 		claim_buttons[key].text=_t("تم الاستلام","Claimed") if claimed else (_t("إعادة تأكيد الاستلام","Retry claim") if exact_retry else _t("استلام +%d سمعة","Claim +%d reputation")%reward)

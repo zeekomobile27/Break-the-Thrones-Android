@@ -121,14 +121,11 @@ jobs:
           "$BLENDER" --background --factory-startup --python-exit-code 1 --python tools/generate_layan_review.py -- --output "$RUNNER_TEMP/lotv-story-art/layan_review.glb" --cache-dir "$RUNNER_TEMP/layan-source"
           python3 tools/verify_layan_review.py "$RUNNER_TEMP/lotv-story-art/layan_review.glb"
           cp "$RUNNER_TEMP/lotv-story-art/layan_review.glb" godot/art/character/layan_story.glb
-          LOTV_REVIEW_MASKED_KNIGHT=1 "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_companion_avatar_review.py -- "$GITHUB_WORKSPACE/third_party/makehuman" "$RUNNER_TEMP/lotv-companion-art/character" "$cache" "$RUNNER_TEMP/lotv-companion-art/road_companion_review.glb"
-          LOTV_REVIEW_MASKED_KNIGHT=1 LOTV_ART_NO_BLENDER_RENDER=1 "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_companion_saddle_review.py -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$RUNNER_TEMP/lotv-companion-art/saddle" "$cache"
-          LOTV_ART_NO_BLENDER_RENDER=1 "$BLENDER" --background --factory-startup --python-exit-code 1 --python art/source/build_mounted_companion_review.py -- "$GITHUB_WORKSPACE/godot/art/character/estate_horse.glb" "$RUNNER_TEMP/lotv-companion-art/saddle/saddle_review.glb" "$RUNNER_TEMP/lotv-companion-art/road_companion_review.glb" "$RUNNER_TEMP/lotv-companion-art/mounted" "$GITHUB_WORKSPACE/third_party/makehuman"
-          python3 tools/verify_mounted_companion_review.py "$RUNNER_TEMP/lotv-companion-art/mounted/mounted_companion_idle_review.glb" "$RUNNER_TEMP/lotv-companion-art/mounted/mounted-idle-review.json"
-          python3 tools/verify_masked_knight_review.py "$RUNNER_TEMP/lotv-companion-art/mounted/mounted_companion_idle_review.glb"
-          cp "$RUNNER_TEMP/lotv-companion-art/mounted/mounted_companion_idle_review.glb" godot/art/character/road_companion_idle.glb
-          test -s godot/art/character/layan_story.glb
+          # Bundle the exact artistically reviewed owner-derived skinned GLB.
+          # This is a local build input, never a runtime download or external URL.
+          python3 tools/assemble_owner_hero_asset.py
           test -s godot/art/character/road_companion_idle.glb
+          test -s godot/art/character/layan_story.glb
 
       - name: Verify real Godot production scene and bilingual UI
         run: |
@@ -160,11 +157,15 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/weekly_intro_scene_review.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/weekly_intro_scene_review.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_panel_smoke.log" timeout 60s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_panel_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/market_story_stage_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/market_story_stage_smoke.gd
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_model_preview_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_model_preview_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/owner_hero_preview_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/owner_hero_preview_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_showroom_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_showroom_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_showroom_owner_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_showroom_owner_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/route_frontage_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/route_frontage_smoke.gd
 
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/royal_store_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/royal_store_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/royal_window_skin_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/royal_window_skin_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/royal_archive_layout_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/royal_archive_layout_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/royal_remaining_layout_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/royal_remaining_layout_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_live_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_live_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/occupied_village_stress.log" timeout 240s "$GODOT_BIN" --headless --path godot --script res://tests/occupied_village_stress.gd
           LOTV_TEST_TALL_ROUNDTRIP=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_production_smoke-test_tall_roundtrip.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/live_production_smoke.gd
@@ -229,11 +230,11 @@ jobs:
           fi
           # Verify the shipped default renderer without forcing a command-line fallback.
           # The owner's Android handset cannot initialize Vulkan; genuine GL previews are required.
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-masked-hero-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_model_preview_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-owner-hero-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_showroom_owner_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-royal-r4-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/royal_window_visual_review.gd
-          grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-masked-hero-gl.log"
+          grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-owner-hero-gl.log"
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-royal-r4-gl.log"
-          for preview in hero-mounted-ar.png hero-mounted-en.png hero-mounted-locked-ar.png store-0-ar.png store-1-ar.png store-0-en.png store-1-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"; done
+          for preview in owner-hero-idle-ar.png owner-hero-walk-ar.png owner-hero-idle-en.png store-0-ar.png store-1-ar.png store-0-en.png store-1-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"; done
           printf '%s\n' 'Actual game engine preview geometry; no production account or phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
       - name: Upload genuine portrait review images separately
         uses: actions/upload-artifact@v4

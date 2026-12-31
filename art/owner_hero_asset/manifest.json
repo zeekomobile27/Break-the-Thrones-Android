@@ -1,0 +1,67 @@
+{
+  "format": "lotv-owner-hero-glb-v1",
+  "sha256": "c686ff71e8b2082a8623421cb878e57d738a3df691f0eb4228636beb3fb33c31",
+  "bytes": 8852004,
+  "parts": [
+    {
+      "name": "part-000.bin",
+      "size": 786432,
+      "sha256": "405af9e2be33c0578eac39df81e518aeec0f01b99206d61bcb5f941426e661c7"
+    },
+    {
+      "name": "part-001.bin",
+      "size": 786432,
+      "sha256": "c91495d5df33fa33bb107f0436d51a89c49d559003a2767d351f8bf6f6b604ca"
+    },
+    {
+      "name": "part-002.bin",
+      "size": 786432,
+      "sha256": "b3f852e4580ed84006a6fb2801c20ba065a1421cc7bab2b281cbdd974ed20321"
+    },
+    {
+      "name": "part-003.bin",
+      "size": 786432,
+      "sha256": "0990eab82028d31f270385ba5cf3c4139016a3351315c71cff179ff6f20d7988"
+    },
+    {
+      "name": "part-004.bin",
+      "size": 786432,
+      "sha256": "83cae2a214dea802e1bf5f5468c8a64c8675b17aabd1a89b1e9527926137a95c"
+    },
+    {
+      "name": "part-005.bin",
+      "size": 786432,
+      "sha256": "5370b4e362f41669674037f7c7a18d8d4e0379488c81693cc555cb372dd5b840"
+    },
+    {
+      "name": "part-006.bin",
+      "size": 786432,
+      "sha256": "049f164745207719b193c3502f354a1fe932e3c31d4388f7b7f5d72b760cd24d"
+    },
+    {
+      "name": "part-007.bin",
+      "size": 786432,
+      "sha256": "7bab768c3e8c46ca1e80f042d7a6ac7f6eb626a0ebcb6b07d9feb5ecfa3c2e21"
+    },
+    {
+      "name": "part-008.bin",
+      "size": 786432,
+      "sha256": "f724ba72d7571458a7be980d54a0b7b47fec1f7073c3e1b73c97e002b637bb8b"
+    },
+    {
+      "name": "part-009.bin",
+      "size": 786432,
+      "sha256": "050b01b80010af8c76a1727e78fd0b2c716fd4fe6de937384e56b1d02914d2f1"
+    },
+    {
+      "name": "part-010.bin",
+      "size": 786432,
+      "sha256": "9d5c186e8bfcb48e5937c140c294b126401c20fb381b83442802d14b351ed7db"
+    },
+    {
+      "name": "part-011.bin",
+      "size": 201252,
+      "sha256": "602af4b2b9bd7667c35b684f7bb12179614d7b5018b3c249c79052d6030b7e47"
+    }
+  ]
+}
