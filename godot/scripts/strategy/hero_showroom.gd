@@ -29,7 +29,7 @@ const UV_ALIASES={
 # The camera's approved standing view: vertical orthographic 2.32, aspect
 # measured 692/1183. These define local projection UV on curved depth mesh
 # and actual distant palace/palm faces, never on the foreground hero.
-const VIEW_TARGET=Vector3(0,.90,0)
+const VIEW_TARGET=Vector3(0,.83,0)
 const VIEW_UP=Vector3(0,.993,-.118)
 const VIEW_FORWARD=Vector3(0,-.118,-.993)
 const VIEW_H=2.13
@@ -307,17 +307,17 @@ func _build_architecture()->void:
 		_box("bronze",Vector3(side*.76*spacing,1.33,-.88),Vector3(.29,.038,.11))
 		_banner(side*.545*spacing,-.77)
 	# Main genuinely curved, lobed and extruded horseshoe arch.
-	_arch_ribbon("dark",.438,.545,1.32,-1.23,0.0,.27,.25)
-	_arch_ribbon("stone",.438,.545,1.32,-1.195,.046,.22,.17)
-	_arch_ribbon("bronze",.438,.545,1.32,-1.178,.010,.033,.05)
-	_arch_ribbon("gold",.438,.545,1.32,-1.174,.016,.022,.009)
-	_arch_ribbon("inlay",.438,.545,1.32,-1.172,.055,.183,.025)
-	_arch_ribbon("arch_lower_ref",.438,.545,1.32,-1.168,.032,.056,.013)
-	_arch_ribbon("bronze",.438,.545,1.32,-1.166,.176,.183,.014)
-	_arch_ribbon("gold",.438,.545,1.32,-1.164,.212,.218,.008)
-	_arch_ribbon("dark",.438,.545,1.32,-1.144,.233,.270,.018)
-	_arch_ribbon("bronze",.438,.545,1.32,-1.140,.232,.237,.012)
-	_arch_ribbon("gold",.438,.545,1.32,-1.138,.235,.237,.008)
+	_arch_ribbon("dark",.438,.40,1.32,-1.23,0.0,.27,.25)
+	_arch_ribbon("stone",.438,.40,1.32,-1.195,.046,.22,.17)
+	_arch_ribbon("bronze",.438,.40,1.32,-1.178,.010,.033,.05)
+	_arch_ribbon("gold",.438,.40,1.32,-1.174,.016,.022,.009)
+	_arch_ribbon("inlay",.438,.40,1.32,-1.172,.055,.183,.025)
+	_arch_ribbon("arch_lower_ref",.438,.40,1.32,-1.168,.032,.056,.013)
+	_arch_ribbon("bronze",.438,.40,1.32,-1.166,.176,.183,.014)
+	_arch_ribbon("gold",.438,.40,1.32,-1.164,.212,.218,.008)
+	_arch_ribbon("dark",.438,.40,1.32,-1.144,.233,.270,.018)
+	_arch_ribbon("bronze",.438,.40,1.32,-1.140,.232,.237,.012)
+	_arch_ribbon("gold",.438,.40,1.32,-1.138,.235,.237,.008)
 	# A second receding opening provides genuine perspective and parallax.
 	_arch_ribbon("dark",.76,.84,1.39,-1.91,.0,.10,.16)
 	_arch_ribbon("arch_lower_ref",.76,.84,1.39,-1.88,.025,.075,.012)
@@ -427,7 +427,11 @@ func _disable_local_fog(m:Material)->void:
 func _project_opening_uv(p:Vector3)->Vector2:
 	var sx:=.5+p.x/composition_width
 	var sy:=.5-(p-VIEW_TARGET).dot(VIEW_UP)/VIEW_H
-	return Vector2((sx-OPEN_LEFT)/OPEN_WIDTH,(sy-OPEN_TOP)/OPEN_HEIGHT).clamp(Vector2.ZERO,Vector2.ONE)
+	return _opening_texture_uv(Vector2((sx-OPEN_LEFT)/OPEN_WIDTH,(sy-OPEN_TOP)/OPEN_HEIGHT))
+
+func _opening_texture_uv(uv:Vector2)->Vector2:
+	# Align the actual distant palace and rays with the reference, without moving world camera.
+	return (uv+Vector2(.12,.10)).clamp(Vector2.ZERO,Vector2.ONE)
 
 func _opening_point(uv:Vector2)->Vector3:
 	var sx:=OPEN_LEFT+uv.x*OPEN_WIDTH
@@ -449,7 +453,7 @@ func _build_distant_projection()->void:
 			var uc:=Vector2(float(i+1)/cols,float(j+1)/rows)
 			var ud:=Vector2(float(i)/cols,float(j+1)/rows)
 			for uv in [ua,uc,ub,ua,ud,uc]:
-				st.set_uv(uv)
+				st.set_uv(_opening_texture_uv(uv))
 				st.set_normal(-VIEW_FORWARD)
 				st.add_vertex(_opening_point(uv))
 	st.index()

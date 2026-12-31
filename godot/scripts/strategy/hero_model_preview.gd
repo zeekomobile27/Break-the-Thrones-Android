@@ -149,10 +149,10 @@ func _build_preview_world()->void:
 	display_camera.keep_aspect=Camera3D.KEEP_HEIGHT
 	display_camera.size=2.13 if on_foot else 3.95
 	display_radius=4.3 if on_foot else 6.735725641436
-	display_height=1.41 if on_foot else 2.8
-	target_height=.90 if on_foot else 1.35
+	display_height=1.34 if on_foot else 2.8
+	target_height=.83 if on_foot else 1.35
 	stage.add_child(display_camera)
-	display_yaw=deg_to_rad(20.0) if on_foot else atan2(4.4,5.1)
+	display_yaw=deg_to_rad(-18.0) if on_foot else atan2(4.4,5.1)
 	_rotate_display(0.)
 	display_camera.make_current()
 	var animation_name:=StringName("HeroIdle" if on_foot else "MountedIdle")
