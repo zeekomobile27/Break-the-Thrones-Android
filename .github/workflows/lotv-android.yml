@@ -128,6 +128,7 @@ jobs:
           timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_panel_smoke.gd
           timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_integration_smoke.gd
           timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/live_production_smoke.gd
+          timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/starter_pack_smoke.gd
           LOTV_TEST_TALL_ROUNDTRIP=1 timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/live_production_smoke.gd
           LOTV_PHONE_UI_GEOMETRY_ONLY=1 timeout 150s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/phone_ui_visual_review.gd
           python3 tools/strategy_asset_audit.py

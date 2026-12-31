@@ -3,9 +3,10 @@
 // callable handles the requests. There is no client-side authoritative economy.
 import {DomainError} from './allocation.mjs';
 import {PRODUCTION_ACTIONS,PRODUCTION_CATALOG,productionHasSite,validProductionSite,productionClock,settleProduction,projectProduction,mutateProduction} from './production.mjs';
+import {STARTER_PACK_ACTION,projectStarterPack,claimStarterPack} from './starter-pack.mjs';
 export const STRATEGY_CAPACITY=100;
 export const NPC_HOME_COUNT=20;
-export const MAX_HOME_LEVEL=5;
+export const MAX_HOME_LEVEL=10;
 export const MAX_FARM_LEVEL=3;
 const STRATEGY_SCHEMA=2;
 const REG='lotv_strategy_v2_allocator/current';
@@ -19,19 +20,44 @@ const cost=(gold,wood,stone,marble=0)=>Object.freeze({gold,wood,stone,marble});
 // Starter economy only; adjustable server-side after the owner reviews the
 // progression. No actual money, ads, external payment or client-supplied price.
 export const STRATEGY_PRICES=Object.freeze({
-  home:Object.freeze([cost(10,20,20),cost(30,45,50),cost(75,90,100),cost(150,150,160,20),cost(300,250,270,60)]),
+  home:Object.freeze([cost(10,20,20),cost(30,45,50),cost(75,90,100),cost(150,150,160,20),cost(300,250,270,60),cost(360,300,330,75),cost(430,360,400,90),cost(510,430,480,110),cost(610,510,570,130),cost(720,610,690,160)]),
   farm:Object.freeze([cost(15,20,8),cost(35,45,18),cost(75,75,40)]),
   expand:cost(35,35,45),
   production:PRODUCTION_CATALOG
 });
 const ownKeys=Object.keys(START);
 const readActions=['enter','snapshot'];
+const privateActions=[...PRODUCTION_ACTIONS,STARTER_PACK_ACTION];
 const constructionActions=['build','upgrade','farm','expand'];
 const requestIdValid=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{12,80}$/.test(id);
 // Revision remains the primary permanent stale-replay guard. Keep a compact
 // recent ID ring on the same document as an additional misuse guard; no new
 // request documents or Firestore operations are needed.
 const REQUEST_HISTORY_LIMIT=64;
+// Instance-local routing hints only. Never store user/auth records, balances,
+// receipts, ownership, or village document data. Every request still reads
+// and validates the live player and village in a single transaction.
+const ROUTE_HINT_LIMIT=512;
+const ROUTE_HINT_TTL_MS=60_000;
+const storeRouteHints=new WeakMap();
+function routeHints(store){
+ let hints=storeRouteHints.get(store);
+ if(!hints){hints=new Map();storeRouteHints.set(store,hints);}
+ return hints;
+}
+function hintedOrdinal(hints,uid,nowMs){
+ const entry=hints.get(uid);
+ if(!entry)return null;
+ if(nowMs<entry.at||nowMs-entry.at>=ROUTE_HINT_TTL_MS){hints.delete(uid);return null;}
+ return entry.ordinal;
+}
+function rememberOrdinal(hints,uid,ordinal,nowMs){
+ if((hints.get(uid)?.at??-1)>nowMs)return;
+ hints.delete(uid);
+ if(!Number.isSafeInteger(ordinal)||ordinal<1)return;
+ hints.set(uid,{ordinal,at:nowMs});
+ if(hints.size>ROUTE_HINT_LIMIT) hints.delete(hints.keys().next().value);
+}
 function validUid(uid){if(typeof uid!=='string'||!uid||uid.length>128||/[\/\p{C}]/u.test(uid))err('unauthenticated','AUTH_REQUIRED');}
 function validName(name){
  if(typeof name!=='string'||name.length>100)err('invalid-argument','NAME_INVALID');
@@ -42,7 +68,7 @@ function validName(name){
 function validateRequest(raw){
  if(!raw||typeof raw!=='object'||Array.isArray(raw)||typeof raw.action!=='string')err('invalid-argument','ACTION_INVALID');
  const action=raw.action;
- if(![...readActions,...constructionActions,...PRODUCTION_ACTIONS].includes(action))err('invalid-argument','ACTION_INVALID');
+ if(![...readActions,...constructionActions,...privateActions].includes(action))err('invalid-argument','ACTION_INVALID');
  const keys=action==='enter'?['action','name']:action==='snapshot'?['action']:['action','requestId','expectedRevision',...(productionHasSite(action)?['site']:[])];
  if(Object.keys(raw).some(k=>!keys.includes(k)))err('invalid-argument','ACTION_FIELDS_INVALID');
  if(!readActions.includes(action)){
@@ -66,7 +92,7 @@ function assertMember(p,v,uid){
 }
 function response(p,v,nowMs,receipt=null){
  return {schemaVersion:STRATEGY_SCHEMA,villageId:v.id,villageName:{ar:v.nameAr,en:v.nameEn},capacity:STRATEGY_CAPACITY,npcHomes:NPC_HOME_COUNT,revision:v.revision,memberCount:v.memberCount,ownSeat:p.seat,ownRevision:p.revision,resources:{...p.resources,wheat:p.resources.wheat??0},catalog:STRATEGY_PRICES,
-  serverTimeMs:nowMs,production:projectProduction(p,nowMs),
+  serverTimeMs:nowMs,production:projectProduction(p,nowMs),starterPack:projectStarterPack(p),
   plots:v.slots.map((s,i)=>s?{seat:i,name:s.name,homeTier:s.homeTier,farmTier:s.farmTier,expanded:s.expanded}:null),receipt};
 }
 function requestHistory(p){
@@ -90,7 +116,9 @@ function mutationReceipt(raw,replayed,details=null){
 }
 function mutate(p,raw,nowMs){
  let next,details=null;
- if(PRODUCTION_ACTIONS.includes(raw.action)){
+ if(raw.action===STARTER_PACK_ACTION){
+  next=claimStarterPack({...p,production:settleProduction(p,nowMs)},nowMs);
+ }else if(PRODUCTION_ACTIONS.includes(raw.action)){
   const result=mutateProduction(p,raw,nowMs);next=result.next;details=result.details??null;
  }else{
   let price;
@@ -126,12 +154,21 @@ function mutate(p,raw,nowMs){
 // Capture the clock once, not once per Firestore transaction retry.
 export async function strategyAction(store,uid,request,{now=Date.now}={}){
  validUid(uid);const raw=validateRequest(request),nowMs=productionClock(now());
- return store.run(async tx=>{
-  const pp=PLAYER(uid),p=await tx.read(pp);
+ const hints=routeHints(store),hint=hintedOrdinal(hints,uid,nowMs);
+ let confirmedOrdinal=null;
+ const responseData=await store.run(async tx=>{
+  confirmedOrdinal=null; // reset per transaction attempt; only remember after commit
+  const pp=PLAYER(uid);
+  const batch=hint!==null&&typeof tx.readMany==='function'
+   ?await tx.readMany([pp,VILLAGE(hint)]):null;
+  const p=batch?batch[0]:await tx.read(pp);
   if(p){
    if(p.status!=='active')err('permission-denied','ACCOUNT_UNAVAILABLE');
    if(!Number.isSafeInteger(p.ordinal)||p.ordinal<1)err('failed-precondition','MEMBERSHIP_INVALID');
-   const vp=VILLAGE(p.ordinal),v=await tx.read(vp);assertVillage(v);assertMember(p,v,uid);
+   // A stale hint can never select a village or authorize membership.
+   // If the current player's ordinal differs, fetch its authoritative village.
+   const vp=VILLAGE(p.ordinal),v=batch&&p.ordinal===hint?batch[1]:await tx.read(vp);
+   assertVillage(v);assertMember(p,v,uid);confirmedOrdinal=p.ordinal;
    if(readActions.includes(raw.action))return response(p,v,nowMs);
    // Exact repeat of the most recent mutation after a lost response is
    // idempotent. A different site/expected revision is not the same request.
@@ -145,7 +182,7 @@ export async function strategyAction(store,uid,request,{now=Date.now}={}){
    const receipt=mutationReceipt(raw,false,details);
    // Hiring, assignments and resource claims are private. The shared
    // village document (and its public revision) need not be written.
-   if(PRODUCTION_ACTIONS.includes(raw.action)){
+   if(privateActions.includes(raw.action)){
     tx.write(pp,{...next,updatedAt:tx.serverTime()});
     return response(next,v,nowMs,receipt);
    }
@@ -165,13 +202,18 @@ export async function strategyAction(store,uid,request,{now=Date.now}={}){
   if(v.memberCount>=STRATEGY_CAPACITY)err('failed-precondition','ALLOCATOR_FULL');
   const seat=v.slots.findIndex(s=>s===null);
   if(seat<0)err('failed-precondition','ALLOCATOR_FULL');
-  const player={schemaVersion:STRATEGY_SCHEMA,status:'active',ordinal,seat,name,homeTier:0,farmTier:0,expanded:false,resources:{...START},revision:0};
-  const slots=v.slots.slice();slots[seat]={uid,name,homeTier:0,farmTier:0,expanded:false};
+  // The inherited village home is level one for genuinely new players.
+  // Existing level-zero records remain untouched and can build normally.
+  const player={schemaVersion:STRATEGY_SCHEMA,status:'active',ordinal,seat,name,homeTier:1,farmTier:0,expanded:false,resources:{...START},revision:0};
+  const slots=v.slots.slice();slots[seat]={uid,name,homeTier:1,farmTier:0,expanded:false};
   const updated={...v,slots,revision:v.revision+1,memberCount:v.memberCount+1};
   const na={schemaVersion:STRATEGY_SCHEMA,openVillage:updated.memberCount===STRATEGY_CAPACITY?ordinal+1:ordinal};
   tx.create(pp,{...player,createdAt:tx.serverTime()});
   if(existing)tx.write(vp,updated);else tx.create(vp,updated);
   if(alloc)tx.write(REG,na);else tx.create(REG,na);
+  confirmedOrdinal=ordinal;
   return response(player,updated,nowMs);
  });
+ rememberOrdinal(hints,uid,confirmedOrdinal,nowMs);
+ return responseData;
 }

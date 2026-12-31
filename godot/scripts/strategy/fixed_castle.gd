@@ -702,6 +702,10 @@ func _hud_pressed(key:String)->void:
 	match key:
 		"village":village._show_village()
 		"market":market_requested.emit()
+		"bag":
+			if village.has_method("_starter_pack_available") and village._starter_pack_available():
+				_close_modal()
+				village._open_starter_pack()
 		"palace":village._focus_palace()
 		"refresh":village._refresh()
 		"keep","farm","mine","orchard":
@@ -895,9 +899,11 @@ func _draw()->void:
 		if not is_bottom and key!="settings":
 			draw_rect(Rect2(icon_center.x-label_w/2,label_y-18*unit,label_w,24*unit),Color(.13,.07,.025,.79))
 		_font_line(txt,Vector2(rect.position.x,label_y),label_w,int(minf(16*unit, 16*unit*label_w/maxf(label_w,FONT.get_string_size(txt,HORIZONTAL_ALIGNMENT_LEFT,-1,int(16*unit)).x))),GOLD if is_bottom else LIGHT)
-		if key in ["heroes","tasks","bag","mail","events"]:
+		if key in ["heroes","tasks","mail","events"] or (key=="bag" and (not village.has_method("_starter_pack_available") or not village._starter_pack_available())):
 			var lock_at:=rect.position+Vector2(rect.size.x-13*unit,8*unit)
 			draw_arc(lock_at,3.1*unit,PI,TAU,8,GOLD,1.4*unit,true)
 			draw_rect(Rect2(lock_at-Vector2(4,0)*unit,Vector2(8,6)*unit),GOLD)
+		if key=="bag" and village.has_method("_starter_pack_unclaimed") and village._starter_pack_unclaimed():
+			draw_circle(rect.position+Vector2(rect.size.x-13*unit,8*unit),5*unit,GOLD)
 		if is_bottom and key!="heroes":
 			draw_line(rect.position+Vector2(0,8*unit),Vector2(rect.position.x,hud_bottom.end.y-9*unit),Color(.81,.59,.29,.8),1.5*unit,true)

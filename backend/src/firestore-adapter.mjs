@@ -10,6 +10,21 @@ export function firestoreStore(db, serverTimestamp){
           const s=await transaction.get(db.doc(path));
           return s.exists?s.data():null;
         },
+        // Batch current document reads in the same durable transaction.
+        // Never serve cached documents; map snapshots by path even if reordered.
+        readMany: async paths => {
+          if(writing) throw new Error('Firestore requires all reads before writes');
+          if(!Array.isArray(paths)||paths.length===0||new Set(paths).size!==paths.length)
+            throw new Error('Invalid batch document reads');
+          const refs=paths.map(path=>db.doc(path));
+          const snapshots=await transaction.getAll(...refs);
+          const byPath=new Map(snapshots.map(snapshot=>[snapshot.ref.path,snapshot]));
+          return paths.map(path=>{
+            const snapshot=byPath.get(path);
+            if(!snapshot)throw new Error('Incomplete Firestore batch response');
+            return snapshot.exists?snapshot.data():null;
+          });
+        },
         create: (path,data)=>{writing=true; transaction.create(db.doc(path),data);},
         write: (path,data)=>{writing=true; transaction.set(db.doc(path),data);},
         serverTime: serverTimestamp

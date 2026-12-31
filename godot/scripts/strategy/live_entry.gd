@@ -6,6 +6,8 @@ const PrivateCourt = preload("res://scripts/strategy/fixed_castle.gd")
 const OutdoorHUD=preload("res://scripts/strategy/outdoor_royal_hud.gd")
 const ARC=preload("res://scripts/strategy/context_arc.gd")
 const PRODUCTION=preload("res://scripts/strategy/production_coordinator.gd")
+const STARTER_PACK=preload("res://scripts/strategy/starter_pack_panel.gd")
+var starter_pack_panel:Control
 var production_coordinator:Node
 signal outdoor_context_requested(action:String,landmark:Dictionary)
 var outdoor_royal_hud:Control
@@ -119,6 +121,7 @@ func _outdoor_hud_action(key:String)->void:
 	match key:
 		"castle":_focus_own()
 		"market":_focus_market()
+		"bag":_open_starter_pack()
 		"refresh":_refresh()
 		"logout":
 			if session:session.sign_out()
@@ -320,7 +323,12 @@ func _strategy_ready(data: Dictionary) -> void:
 	outdoor_hire_enabled=PRODUCTION.valid_production(snapshot)
 	own_seat=int(data.ownSeat)
 	world_ready=true
-	if production_coordinator.should_clear_pending(data):pending_action={}
+	if _starter_pending():
+		# Permanent claim marker resolves even a lost response. An unclaimed
+		# current snapshot retains the same request unless revision changed.
+		if STARTER_PACK.valid_pack(data) and (bool(data.starterPack.claimed) or int(data.ownRevision)!=int(pending_action.expectedRevision)):
+			pending_action={}
+	elif production_coordinator.should_clear_pending(data):pending_action={}
 	for i in LOT_COUNT:
 		var item: Variant=data.plots[i]
 		var tier:=0
@@ -394,6 +402,7 @@ func _valid_snapshot(data: Dictionary) -> bool:
 		for price: Variant in prices:
 			if not _valid_price(price):
 				return false
+	if data.has("starterPack") and not STARTER_PACK.valid_pack(data):return false
 	return _valid_price(catalog.get("expand"))
 
 func _valid_price(price: Variant) -> bool:
@@ -566,8 +575,48 @@ func _select(index:int) -> void:
 		box=residence.global_transform*home_bounds_by_tier[tier]
 	_open_outdoor_arc(box,actions)
 
+func _starter_pack_available()->bool:
+	return world_ready and STARTER_PACK.valid_pack(snapshot)
+
+func _starter_pack_unclaimed()->bool:
+	return _starter_pack_available() and not bool(snapshot.starterPack.claimed)
+
+func _starter_pending()->bool:
+	return pending_action.get("action","")=="claim_starter_pack"
+
+func _open_starter_pack()->void:
+	if not _starter_pack_available():return
+	production_coordinator.close()
+	_stop_camera_motion()
+	fingers.clear()
+	_reset_gesture()
+	_release_world_mouse()
+	if is_instance_valid(private_court):private_court.reset_input()
+	if not is_instance_valid(starter_pack_panel):
+		var layer:=CanvasLayer.new()
+		layer.name="StarterPackCanvas"
+		layer.layer=45
+		add_child(layer)
+		starter_pack_panel=STARTER_PACK.new()
+		layer.add_child(starter_pack_panel)
+		starter_pack_panel.claim_requested.connect(_claim_starter_pack)
+		starter_pack_panel.refresh_requested.connect(_refresh)
+	starter_pack_panel.present(snapshot,language,request_busy,pending_action)
+	starter_pack_panel.show()
+
+func _claim_starter_pack()->void:
+	if not world_ready or request_busy or not is_instance_valid(starter_pack_panel) or not starter_pack_panel.visible:return
+	if not is_instance_valid(session) or not session.verified or not STARTER_PACK.valid_pack(snapshot) or bool(snapshot.starterPack.claimed):return
+	if not pending_action.is_empty() and not _starter_pending():return
+	if pending_action.is_empty():
+		pending_action={"action":"claim_starter_pack","requestId":Crypto.new().generate_random_bytes(16).hex_encode(),"expectedRevision":int(snapshot.ownRevision)}
+	starter_pack_panel.set_error("")
+	request_busy=true
+	_update_info()
+	session.strategy_request(pending_action.duplicate(true))
+
 func _production_overlay_open()->bool:
-	return is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch()
+	return (is_instance_valid(starter_pack_panel) and starter_pack_panel.is_visible_in_tree()) or (is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch())
 
 func _input(event:InputEvent)->void:
 	if _production_overlay_open():return
@@ -593,6 +642,18 @@ func _status_changed(code: String) -> void:
 
 func _failure(code: String) -> void:
 	request_busy=false
+	if _starter_pending():
+		# Unknown network outcome: preserve the original transaction ID.
+		# A current receipt or a changed revision resolves the pending slot.
+		var uncertain:bool=code in ["NETWORK_ERROR","BAD_STRATEGY_RESPONSE","BAD_ADMISSION_RESPONSE","SERVER_ERROR","ACTION_BUSY","BAD_PRODUCTION_RECEIPT"]
+		if not uncertain:pending_action={}
+		if is_instance_valid(starter_pack_panel):
+			var msg:=_t("تعذر تأكيد الاستلام. أعد المحاولة أو حدّث الحقيبة.","Claim not confirmed. Retry or refresh the bag.")
+			if code=="STARTER_PACK_ALREADY_CLAIMED":msg=_t("سبق استلام المؤونة. حدّث الحقيبة.","Provisions were already claimed. Refresh the bag.")
+			elif code=="STRATEGY_STATE_CHANGED":msg=_t("تغيرت بيانات القرية. حدّث الحقيبة.","Village state changed. Refresh the bag.")
+			starter_pack_panel.set_error(msg)
+		_update_info()
+		return
 	if is_instance_valid(production_coordinator) and production_coordinator.on_failure(code):
 		_update_info()
 		return
@@ -615,6 +676,7 @@ func _failure(code: String) -> void:
 		_account_status(message)
 
 func _signed_out() -> void:
+	if is_instance_valid(starter_pack_panel):starter_pack_panel.clear()
 	if is_instance_valid(production_coordinator):production_coordinator.clear()
 	outdoor_hire_enabled=false
 	_close_outdoor_overlays()
@@ -679,6 +741,7 @@ func _price_text(price: Dictionary) -> String:
 
 func _update_info() -> void:
 	super._update_info()
+	if is_instance_valid(starter_pack_panel):starter_pack_panel.present(snapshot,language,request_busy,pending_action)
 	if is_instance_valid(production_coordinator) and production_coordinator.panel.language!=language:
 		production_coordinator.sync_language()
 	if not is_instance_valid(resource_label):
@@ -690,6 +753,8 @@ func _update_info() -> void:
 		expand_button.disabled=true
 		refresh_button.disabled=true
 		if is_instance_valid(outdoor_royal_hud):
+			outdoor_royal_hud.starter_pack_available=false
+			outdoor_royal_hud.starter_pack_unclaimed=false
 			outdoor_royal_hud.language_changed(language)
 			outdoor_royal_hud.apply_receipt({},"",-1,"",0,false,false)
 		return
@@ -706,6 +771,8 @@ func _update_info() -> void:
 	farm_button.visible=plot_selected
 	var own: Dictionary=lots[own_seat]
 	if is_instance_valid(outdoor_royal_hud):
+		outdoor_royal_hud.starter_pack_available=_starter_pack_available()
+		outdoor_royal_hud.starter_pack_unclaimed=_starter_pack_unclaimed()
 		outdoor_royal_hud.language_changed(language)
 		outdoor_royal_hud.apply_receipt(r,str(own.name),int(own.tier),str(title.get(language,"")),int(snapshot.memberCount),true,request_busy)
 	upgrade_button.disabled=request_busy or not is_own or int(own.tier)>=snapshot.catalog.home.size()
