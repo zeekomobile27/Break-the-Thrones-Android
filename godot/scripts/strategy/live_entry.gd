@@ -327,6 +327,7 @@ func _strategy_ready(data: Dictionary) -> void:
 	outdoor_hire_enabled=PRODUCTION.valid_production(snapshot)
 	own_seat=int(data.ownSeat)
 	world_ready=true
+	configure_distant_architecture(int(data.memberCount))
 	if _starter_pending():
 		# Permanent claim marker resolves even a lost response. An unclaimed
 		# current snapshot retains the same request unless revision changed.
@@ -473,6 +474,7 @@ func _focus_own() -> void:
 	_prepare_private()
 	private_view=true
 	private_selection=""
+	if is_instance_valid(distant_architecture_review):distant_architecture_review.deactivate()
 	root_geometry.hide()
 	root_geometry.process_mode=Node.PROCESS_MODE_DISABLED
 	village_hud.hide()
@@ -496,6 +498,7 @@ func _show_village() -> void:
 	private_view=false
 	private_selection=""
 	if is_instance_valid(private_court):private_court.leave_view()
+	if is_instance_valid(distant_architecture_review):distant_architecture_review.deactivate()
 	root_geometry.process_mode=Node.PROCESS_MODE_INHERIT
 	root_geometry.show()
 	village_hud.show()
@@ -680,6 +683,7 @@ func _failure(code: String) -> void:
 		_account_status(message)
 
 func _signed_out() -> void:
+	configure_distant_architecture(0)
 	if is_instance_valid(starter_pack_panel):starter_pack_panel.clear()
 	if is_instance_valid(production_coordinator):production_coordinator.clear()
 	outdoor_hire_enabled=false

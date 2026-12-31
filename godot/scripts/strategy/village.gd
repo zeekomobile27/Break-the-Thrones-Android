@@ -112,6 +112,12 @@ var climbing_blossom_mesh: ArrayMesh
 var selection: MeshInstance3D
 var royal_palace: Node3D
 var root_geometry: Node3D
+# Starts false, and becomes eligible only after an accepted authoritative
+# occupied-village receipt. The alternate geometry is created lazily only
+# in an actual exterior far overview, never when entering the game.
+var distant_architecture_allowed:=false
+var distant_architecture_review:Node3D
+const DISTANT_ARCHITECTURE_ACTIVATE_DISTANCE:=160.0
 # Sparse one-time height envelope from the actual imported DEM mesh; it
 # prevents an oblique camera at close/intermediate zoom entering a hillside.
 const CAMERA_TERRAIN_CELL:=8.0
@@ -1362,7 +1368,30 @@ func _decorate_castle_frontage(parent:Node3D,index:int,tier:int)->void:
 	creepers.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(creepers)
 
+# Accepted membership only. No alternate draw path for an empty village,
+# after sign-out, or in non-live previews. A single keep cannot be grouped.
+func configure_distant_architecture(member_count:int)->void:
+	distant_architecture_allowed=member_count>=2
+	if not distant_architecture_allowed and is_instance_valid(distant_architecture_review):
+		distant_architecture_review.invalidate()
+		distant_architecture_review.free()
+		distant_architecture_review=null
+
+# Lazily created by an eligible exterior far camera, or explicitly by
+# the offline same-camera rendering A/B fixture.
+func enable_distant_architecture_review()->Node3D:
+	if is_instance_valid(distant_architecture_review):return distant_architecture_review
+	var review_script:=load("res://scripts/strategy/distant_plot_batches.gd") as Script
+	assert(review_script!=null and is_instance_valid(root_geometry))
+	distant_architecture_review=review_script.new()
+	root_geometry.add_child(distant_architecture_review)
+	distant_architecture_review.configure(self)
+	return distant_architecture_review
+
 func _build_plot(index: int) -> void:
+	# A changed authoritative receipt must never leave an old batched castle
+	# visible while the original source is freed/replaced.
+	if is_instance_valid(distant_architecture_review):distant_architecture_review.invalidate()
 	var lot: Dictionary = lots[index]
 	if is_instance_valid(lot.visual):
 		lot.visual.free()
@@ -1405,7 +1434,8 @@ func _build_plot(index: int) -> void:
 	# Compact symmetric stepped keep and square outer enclosure, including
 	# the flanking garden beds, fit the original parcel exactly. The plot
 	# width remains under 12.4m and spacing stays 13.5m.
-	_module(CASTLE_WALLS,residence,Vector3.ZERO,Vector3(1.11,1.0,1.0))
+	var walls:=_module(CASTLE_WALLS,residence,Vector3.ZERO,Vector3(1.11,1.0,1.0))
+	walls.set_meta("distant_architecture_kind","walls")
 	if t>0:
 		# Uniform map representation keeps the real staircase, arch, towers
 		# and carved marble of the private keep. All copies share mesh/material
@@ -1414,6 +1444,7 @@ func _build_plot(index: int) -> void:
 		assert(keep_scene!=null)
 		var keep:=_module(keep_scene,residence,Vector3(-.50,.08,-.35),CASTLE_APPEARANCE.local_scale(t,false),CASTLE_APPEARANCE.local_yaw(t))
 		keep.name="ReceiptCastleAppearance"
+		keep.set_meta("distant_architecture_kind","keep")
 		keep.set_meta("appearance_stage",CASTLE_APPEARANCE.stage_for(t))
 		keep.set_meta("appearance_skin",CASTLE_APPEARANCE.FREE_SKIN)
 		for model:MeshInstance3D in keep.find_children("*","MeshInstance3D",true,false):
@@ -1677,6 +1708,10 @@ func _process(delta: float) -> void:
 			_sync_camera(1.0-exp(-responsiveness*delta))
 		elif remaining>0.0:
 			_sync_camera(1.0)
+		# Rendering-only policy based on actual settled/transitioning zoom.
+		# Original perspective, input, shadow/light and camera math untouched.
+		if distant_architecture_allowed and not is_instance_valid(distant_architecture_review) and distance>=DISTANT_ARCHITECTURE_ACTIVATE_DISTANCE:
+			enable_distant_architecture_review()
 	for r in residents:
 		var person: ValleyAvatarVisual = r.node
 		if not person.is_visible_in_tree():
