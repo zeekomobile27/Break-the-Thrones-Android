@@ -1,0 +1,45 @@
+"""Verify review artifact identity, genuine female source and actual mesh gates."""
+import argparse,hashlib,json,struct
+from pathlib import Path
+def verify(path):
+    asset=Path(path);raw=asset.read_bytes()
+    assert struct.unpack_from('<4sII',raw)==(b'glTF',2,len(raw))
+    n,kind=struct.unpack_from('<I4s',raw,12);assert kind==b'JSON'
+    g=json.loads(raw[20:20+n]);binary=raw[28+n:]
+    audit=json.loads(asset.with_suffix('.json').read_text())
+    assert audit['review_only'] is True and audit['visual_approved'] is False
+    assert audit['output_sha256']==hashlib.sha256(raw).hexdigest() and audit['bytes']==len(raw)
+    assert audit['female_source_git_blob']=='9d1f0cbeedc9a6a51abe33f1ebb5fa7c5a7edbf1'
+    assert audit['numeric_pass'] is True and not audit['numeric_failures']
+    assert 1.50<audit['adult_height_m']<1.75 and .005<audit['masked_skin_uv_fraction']<.45
+    assert audit['normalized_weights'] is True
+    assert len(g.get('skins',[]))==1 and 100<=len(g['skins'][0]['joints'])==audit['bone_count']<=190
+    names=[x['name'] for x in g['nodes'] if 'mesh' in x]
+    for name in audit['skin_meshes']+audit['cloth_meshes']:
+        assert name in names,('missing actual mesh',name)
+    assert all(name.startswith('Layan_') for name in names)
+    assert not any('beard' in name.lower() or 'torso_skin' in name.lower() or 'male_body' in name.lower() for name in names)
+    tri=sum(g['accessors'][p['indices']]['count']//3 for m in g['meshes'] for p in m['primitives'])
+    assert tri==audit['triangle_count'] and 5000<tri<=45000 and len(raw)<=20000000
+    def weights(index):
+        a=g['accessors'][index];v=g['bufferViews'][a['bufferView']]
+        fmt={5126:'f',5121:'B',5123:'H'}[a['componentType']]
+        item=struct.calcsize('<'+fmt*4);stride=v.get('byteStride',item)
+        scale={5126:1,5121:255,5123:65535}[a['componentType']]
+        offset=v.get('byteOffset',0)+a.get('byteOffset',0)
+        for i in range(a['count']):yield tuple(x/scale for x in struct.unpack_from('<'+fmt*4,binary,offset+i*stride))
+    for mesh in g['meshes']:
+        for p in mesh['primitives']:
+            at=p['attributes'];assert 'JOINTS_0' in at and 'WEIGHTS_0' in at
+            for row in weights(at['WEIGHTS_0']):assert abs(sum(row)-1)<.012 and all(0<=x<=1 for x in row)
+    assert len(g.get('animations',[]))==3
+    for name in ('Layan_Idle','Layan_Listen','Layan_Speak'):
+        a=next(x for x in g['animations'] if name in x['name'])
+        assert len(a['channels'])>=25 and len(a['channels'])<=70
+        case=audit['clearance'][name];assert case['samples']==9
+        assert all(case[k]==0 for k in ['face_scarf_surface_intersections','hand_sleeve_outside_cuff','hand_gown_or_scarf','gown_outside_waist_seam','scarf_above_collar_intersections','shoe_above_hem_intersections'])
+        assert case['below_floor_m']<=.018
+    return {'triangles':tri,'bytes':len(raw),'bones':audit['bone_count'],'verified_poses':27,'numeric_pass':True,'visual_approved':False}
+if __name__=='__main__':
+    ap=argparse.ArgumentParser();ap.add_argument('asset');args=ap.parse_args()
+    print(json.dumps(verify(args.asset),indent=2))

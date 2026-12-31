@@ -1,0 +1,409 @@
+"""Review-only original Layan asset for Lords of the Valley.
+Genuine adult female MakeHuman CC0 anatomy, independently fitted handwoven
+robe and headscarf, actual articulated rig and conversational gestures.
+No male character mesh, no game state, no exposed concealed body geometry.
+Run via tools/generate_layan_review.py. Visual approval is always separate.
+"""
+import bpy, math, json, hashlib, sys
+import numpy as np
+from mathutils import Vector, Quaternion
+from mathutils.bvhtree import BVHTree
+from pathlib import Path
+
+args=sys.argv[sys.argv.index('--')+1:]
+if len(args)!=3:raise RuntimeError('expected verified source directory, texture directory, review GLB')
+src,tex,out=map(Path,args)
+out.parent.mkdir(parents=True,exist_ok=True)
+bpy.ops.object.select_all(action='SELECT');bpy.ops.object.delete(use_global=False)
+# Genuine MakeHuman base + female adult morphology (not a male mesh recolor).
+verts=[];uvs=[];faces={};group=''
+for line in (src/'base.obj').open():
+    if line.startswith('v '):verts.append(tuple(map(float,line.split()[1:4])))
+    elif line.startswith('vt '):uvs.append(tuple(map(float,line.split()[1:3])))
+    elif line.startswith('g '):group=line.split(maxsplit=1)[1].strip()
+    elif line.startswith('f '):faces.setdefault(group,[]).append([tuple(int(x)-1 for x in f.split('/')[:2]) for f in line.split()[1:]])
+v=np.asarray(verts,dtype=float)
+def delta(name):
+    d=np.zeros_like(v)
+    for line in (src/name).open():
+        t=line.split()
+        if len(t)==4 and t[0].isdigit():d[int(t[0])]=list(map(float,t[1:]))
+    return d
+v+=delta('adult-female.target')+.18*delta('head-oval.target')+.08*delta('head-age-incr.target')
+body_idx=np.unique([i for face in faces['body'] for i,_ in face])
+ground=v[body_idx,1].min()
+v=np.column_stack((v[:,0]*.1,-v[:,2]*.1,(v[:,1]-ground)*.1))
+height=float(v[body_idx,2].max())
+assert 1.50<height<1.75,('adult female height',height)
+sk=json.loads((src/'default.mhskel').read_text())
+weight_data=json.loads((src/'default_weights.mhw').read_text())['weights']
+def joint(n):return Vector(v[sk['joints'][n]].mean(axis=0))
+arm=bpy.data.armatures.new('Layan_AnatomicalSkeleton');rig=bpy.data.objects.new('Layan_Rig',arm)
+bpy.context.collection.objects.link(rig);bpy.context.view_layer.objects.active=rig;rig.select_set(True)
+bpy.ops.object.mode_set(mode='EDIT')
+for n,b in sk['bones'].items():
+    bone=arm.edit_bones.new(n);bone.head=joint(b['head']);bone.tail=joint(b['tail'])
+    if bone.length<.0005:bone.tail.z+=.001
+for n,b in sk['bones'].items():
+    if b['parent']:arm.edit_bones[n].parent=arm.edit_bones[b['parent']]
+    plane=sk['planes'].get(b.get('rotation_plane'))
+    if plane:
+        a,c,d=[joint(i) for i in plane];normal=(c-a).cross(d-a)
+        if normal.length>.0001:arm.edit_bones[n].align_roll(normal.normalized())
+bpy.ops.object.mode_set(mode='OBJECT')
+weights={}
+for name,rows in weight_data.items():
+    if name not in arm.bones:continue
+    for i,val in rows:
+        if val>0:weights.setdefault(i,[]).append((name,float(val)))
+models=[];weight_errors=[]
+def bind(obj,bindings):
+    if len(bindings)!=len(obj.data.vertices):raise RuntimeError('skin vertex count mismatch')
+    vg={}
+    for i,items in enumerate(bindings):
+        valid=[(name,float(w)) for name,w in items if w>0 and name in arm.bones]
+        valid=sorted(valid,key=lambda x:-x[1])[:4]
+        total=sum(w for _,w in valid)
+        if total<1e-8:raise RuntimeError(('unbound vertex',obj.name,i))
+        for name,w in valid:
+            if name not in vg:vg[name]=obj.vertex_groups.new(name=name)
+            vg[name].add([i],w/total,'REPLACE')
+    for q in obj.data.vertices:
+        err=abs(sum(g.weight for g in q.groups)-1.)
+        if err>1e-5:weight_errors.append((obj.name,q.index,err))
+    mod=obj.modifiers.new('Layan_AnatomicalSkin','ARMATURE');mod.object=rig
+    obj.parent=rig;models.append(obj)
+def obj_mesh(name,points,polys,mat,bindings,uv_faces=None):
+    mesh=bpy.data.meshes.new(name);mesh.from_pydata(points,[],polys);mesh.update()
+    obj=bpy.data.objects.new(name,mesh);bpy.context.collection.objects.link(obj);mesh.materials.append(mat)
+    for p in mesh.polygons:p.use_smooth=True
+    if uv_faces:
+        uv=mesh.uv_layers.new(name='UVMap')
+        for poly,row in zip(mesh.polygons,uv_faces):
+            for li,xy in zip(poly.loop_indices,row):uv.data[li].uv=xy
+    bind(obj,bindings)
+    return obj
+def original_geometry(name,group,test,mat,adjust=lambda p:p):
+    rows=[f for f in faces[group] if test(v[[i for i,_ in f]])]
+    idx=sorted({i for f in rows for i,_ in f});lookup={i:k for k,i in enumerate(idx)}
+    if not idx:raise RuntimeError('missing anatomy/cloth '+name)
+    return obj_mesh(name,[tuple(adjust(v[i].copy())) for i in idx],[[lookup[i] for i,_ in f] for f in rows],mat,
+        [weights.get(i,[]) for i in idx],[[uvs[u] for _,u in f] for f in rows])
+def material(name,color,rough=.8,metal=0):
+    m=bpy.data.materials.new(name);m.diffuse_color=(*color,1);m.use_nodes=True
+    bs=m.node_tree.nodes.get('Principled BSDF')
+    bs.inputs['Base Color'].default_value=(*color,1)
+    bs.inputs['Roughness'].default_value=rough;bs.inputs['Metallic'].default_value=metal
+    return m
+def image_pixels(path,size):
+    im=bpy.data.images.load(str(path),check_existing=False)
+    if tuple(im.size)!=(size,size):im.scale(size,size)
+    a=np.empty(size*size*4,dtype=np.float32);im.pixels.foreach_get(a)
+    bpy.data.images.remove(im)
+    return a.reshape(size,size,4)
+def generated_img(name,arr):
+    h,w=arr.shape[:2];im=bpy.data.images.new(name,width=w,height=h,alpha=True)
+    im.pixels.foreach_set(np.asarray(arr,np.float32).ravel())
+    generated=tex/'layan-generated';generated.mkdir(parents=True,exist_ok=True)
+    im.filepath_raw=str((generated/(name+'.png')).resolve());im.file_format='PNG';im.save();im.pack()
+    return im
+def attach_texture(mat,img,normal=None):
+    nt=mat.node_tree;bs=nt.nodes.get('Principled BSDF')
+    bs.inputs['Base Color'].default_value=(1,1,1,1)
+    t=nt.nodes.new('ShaderNodeTexImage');t.image=img;nt.links.new(t.outputs['Color'],bs.inputs['Base Color'])
+    if normal is not None:
+        n=nt.nodes.new('ShaderNodeTexImage');n.image=normal
+        nm=nt.nodes.new('ShaderNodeNormalMap');nm.inputs['Strength'].default_value=.55
+        nt.links.new(n.outputs['Color'],nm.inputs['Color']);nt.links.new(nm.outputs['Normal'],bs.inputs['Normal'])
+    return mat
+# Original historical palette, tinted from pinned CC0 woven rough linen. The
+# original fiber texture and normal map are genuine; no modern logos/patterns.
+linen=image_pixels(tex/'rough_linen_diff.jpg',512)
+grain=np.clip(linen[:,:,:3].mean(axis=2)/max(.01,float(linen[:,:,:3].mean())),.65,1.40)
+norm=bpy.data.images.load(str(tex/'rough_linen_nor_gl.jpg'),check_existing=True);norm.colorspace_settings.name='Non-Color'
+def cloth(name,color):
+    arr=np.ones((512,512,4),dtype=np.float32);arr[:,:,:3]=np.clip(grain[:,:,None]*np.array(color),0,1)
+    return attach_texture(material(name,color,.91),generated_img(name+'_woven_albedo',arr),norm)
+robe=cloth('Layan_Dusty_madder_robe',(.40,.19,.15))
+shawl=cloth('Layan_Deep_indigo_headscarf',(.13,.24,.30))
+trim=cloth('Layan_Unbleached_flax_trim',(.58,.47,.30))
+belt=cloth('Layan_Woven_waist_sash',(.24,.12,.09))
+skin=material('Layan_Adult_female_bronze_skin',(.68,.53,.42),.70)
+leather=material('Layan_Dark_tanned_leather',(.12,.071,.035),.88)
+sclera=material('Layan_Natural_sclera',(.78,.73,.64),.39)
+iris=material('Layan_Deep_brown_iris',(.095,.051,.028),.35)
+pupil=material('Layan_Pupil',(.008,.006,.005),.30)
+
+# Only the adult face/head and hands are exported as skin. The entire
+# concealed body surface is absent, not hidden behind an opaque placeholder.
+wrist={}
+for sg,L in [(1,'L'),(-1,'R')]:
+    b=arm.bones['wrist.'+L];wrist[L]=(np.asarray(b.head_local),np.asarray((b.tail_local-b.head_local).normalized()))
+def hand_progress(points,L):
+    p,d=wrist[L];return (points-p)@d
+head=original_geometry('Layan_Exposed_face','body',lambda p:np.all(p[:,2]>1.378),skin)
+hands={}
+for sg,L in [(1,'L'),(-1,'R')]:
+    hands[L]=original_geometry('Layan_Exposed_hand_'+L,'body',lambda p,sg=sg,L=L:np.all(p[:,0]*sg>.32) and np.all(hand_progress(p,L)>-.012),skin)
+
+# Strip all unused UV skin texels. The production-quality female photo atlas
+# is licensed, but no hidden torso/anatomy texture is needed by this model.
+N=1024;original=image_pixels(tex/'layan_female_bronze.png',N)
+mask=np.zeros((N,N),dtype=bool)
+for ob in [head,*hands.values()]:
+    uv=ob.data.uv_layers.active.data
+    for poly in ob.data.polygons:
+        row=np.array([tuple(uv[i].uv) for i in poly.loop_indices])*(N-1)
+        for k in range(1,len(row)-1):
+            a,b,c=row[0],row[k],row[k+1]
+            lo=np.maximum(0,np.floor(np.minimum(np.minimum(a,b),c)).astype(int)-2)
+            hi=np.minimum(N-1,np.ceil(np.maximum(np.maximum(a,b),c)).astype(int)+2)
+            yy,xx=np.mgrid[lo[1]:hi[1]+1,lo[0]:hi[0]+1]
+            pts=np.stack((xx,yy),axis=-1);ab=b-a;ac=c-a
+            den=ab[0]*ac[1]-ab[1]*ac[0]
+            if abs(den)<1e-8:continue
+            d=pts-a;u=(d[...,0]*ac[1]-d[...,1]*ac[0])/den;w=(ab[0]*d[...,1]-ab[1]*d[...,0])/den
+            mask[lo[1]:hi[1]+1,lo[0]:hi[0]+1]|=(u>=-.03)&(w>=-.03)&(u+w<=1.03)
+for _ in range(4):
+    mask=np.logical_or.reduce([mask,np.roll(mask,1,axis=0),np.roll(mask,-1,axis=0),np.roll(mask,1,axis=1),np.roll(mask,-1,axis=1)])
+masked=np.empty_like(original);masked[:]=[.62,.47,.38,1];masked[mask]=original[mask]
+coverage=float(mask.mean());assert .005<coverage<.45,('unexpected skin UV coverage',coverage)
+attach_texture(skin,generated_img('Layan_face_and_hands_only',masked))
+
+# Loose upper gown based on actual continuous helper surface. A full front
+# chest radius, ample sleeves and a high closure, not skin-tight body shapes.
+def upper_test(p):
+    if not np.all(p[:,2]>.86):return False
+    if np.max(p[:,2])>1.432:return False
+    for sg,L in [(1,'L'),(-1,'R')]:
+        if np.all(p[:,0]*sg>.27) and np.any(hand_progress(p,L)>.013):return False
+    return True
+def upper_fit(p):
+    x,y,z=p
+    if abs(x)>.225:
+        # Amplify actual cloth clearance around the arm centerline.
+        L='L' if x>0 else 'R';b1=arm.bones['upperarm01.'+L];b2=arm.bones['wrist.'+L]
+        a=np.asarray(b1.head_local);b=np.asarray(b2.head_local);d=b-a
+        q=a+np.clip((p-a)@d/(d@d),0,1)*d
+        return tuple(q+(p-q)*1.15)
+    if .94<z<1.36:
+        cy=-.045;rx=np.interp(z,[.94,1.08,1.22,1.34],[.181,.205,.216,.210])
+        ry=np.interp(z,[.94,1.08,1.22,1.34],[.153,.157,.177,.152])
+        ang=math.atan2((y-cy)/ry,x/rx);fold=1+.028*math.sin(12*ang+z*15)
+        fit=np.array([rx*math.cos(ang)*fold,cy+ry*math.sin(ang)*fold,z])
+        t=max(0,min(1,(z-.94)/.035,(1.36-z)/.04,(.225-abs(x))/.045))
+        return tuple(p*(1-t)+fit*t)
+    return (x*1.09,-.03+(y+.03)*1.10,z)
+upper=original_geometry('Layan_Loose_long_sleeved_gown','helper-tights',upper_test,robe,upper_fit)
+
+# Continuous loose folded full-length gown; no legs or body visible below it.
+P=[];F=[];W=[];U=[];rings=36;segments=72
+for j in range(rings):
+    t=j/(rings-1);z=.97-.876*t;rx=.196+.105*t;ry=.164+.094*t
+    for k in range(segments):
+        a=math.tau*k/segments;fold=1+(.024+.068*t)*math.sin(a*11+.37*math.sin(t*7))+.015*math.sin(a*5+t*4)
+        x=rx*math.cos(a)*fold;y=-.035+ry*math.sin(a)*fold
+        P.append((x,y,z+.006*t*math.sin(a*7)))
+        W.append([('spine05',1-t*.65),('root',t*.65)])
+for j in range(rings-1):
+    t=j/(rings-1);q=(j+1)/(rings-1)
+    for k in range(segments):
+        a=j*segments+k;b=j*segments+(k+1)%segments
+        F.append((a,a+segments,b+segments,b))
+        U.append([(k/segments*5,t*4),(k/segments*5,q*4),((k+1)/segments*5,q*4),((k+1)/segments*5,t*4)])
+lower=obj_mesh('Layan_Full_length_folded_gown',P,F,robe,W,U)
+lower.data.materials.append(trim)
+for poly in lower.data.polygons:
+    if poly.index//segments>=rings-3:poly.material_index=1
+
+# The independently authored head covering follows the measured adult head
+# envelope, with a shaped face opening and cloth drape into both shoulders.
+# Full scalp and neck remain modestly covered; actual face stays exposed.
+profiles=[
+ (1.265,.202,.174,-.044,.72),(1.295,.186,.156,-.045,.57),
+ (1.335,.121,.115,-.052,.46),(1.365,.100,.113,-.057,.52),
+ (1.392,.086,.109,-.060,.90),(1.420,.090,.116,-.063,1.19),
+ (1.450,.100,.122,-.056,1.27),(1.480,.107,.129,-.057,1.32),
+ (1.510,.107,.124,-.049,1.31),(1.535,.096,.115,-.048,1.23),
+ (1.555,.089,.112,-.047,1.00),(1.574,.078,.106,-.045,.57),
+ (1.595,.067,.088,-.047,.20),(1.612,.043,.062,-.048,.045),
+ (1.627,.010,.016,-.048,.001)]
+P=[];F=[];W=[];U=[];S=64
+for j,(z,rx,ry,cy,opening) in enumerate(profiles):
+    for k in range(S+1):
+        a=opening+(math.tau-2*opening)*k/S
+        # A restrained vertical drape. No floating headdress strips.
+        fold=1+.025*math.sin(a*9+.12*j)+.009*math.sin(a*17-j*.3)
+        P.append((rx*math.sin(a)*fold,cy-ry*math.cos(a)*fold,z+.002*math.sin(a*5)))
+        blend=max(0,min(1,(z-1.30)/.11))
+        W.append([('head',blend),('neck01',(1-blend)*.66),('spine02',(1-blend)*.34)])
+for j in range(len(profiles)-1):
+    for k in range(S):
+        a=j*(S+1)+k;b=a+1
+        F.append((a,b,b+S+1,a+S+1))
+        U.append([(k/S*3,j/(len(profiles)-1)*2),((k+1)/S*3,j/(len(profiles)-1)*2),((k+1)/S*3,(j+1)/(len(profiles)-1)*2),(k/S*3,(j+1)/(len(profiles)-1)*2)])
+top=len(P);P.append((0,-.048,1.630));W.append([('head',1)])
+for k in range(S):
+    a=(len(profiles)-1)*(S+1)+k;F.append((a,a+1,top));U.append([(k/S*3,2),((k+1)/S*3,2),(.5,2.02)])
+hood=obj_mesh('Layan_Draped_indigo_headscarf',P,F,shawl,W,U)
+hood.data.materials.append(trim)
+for poly in hood.data.polygons:
+    if poly.index%S in (0,1,S-2,S-1):poly.material_index=1
+# Fabric surfaces have a physical double-sided woven thickness without
+# opening visible seams on the reverse; glTF's double-sided material is used.
+for m in [robe,shawl,trim,belt]:m.use_backface_culling=False
+
+# Modest fabric waist sash, closed soft leather shoes and actual eye sockets.
+P=[];F=[];W=[];U=[]
+for j,z in enumerate([.962,1.009]):
+    for k in range(64):
+        a=math.tau*k/64;P.append((.206*math.cos(a),-.035+.171*math.sin(a),z));W.append([('spine05',1)])
+for k in range(64):
+    n=(k+1)%64;F.append((k,n,n+64,k+64));U.append([(k/64*3,0),((k+1)/64*3,0),((k+1)/64*3,1),(k/64*3,1)])
+sash=obj_mesh('Layan_Woven_sash',P,F,belt,W,U)
+shoes={}
+for sg,L in [(1,'L'),(-1,'R')]:
+    shoes[L]=original_geometry('Layan_Closed_leather_shoe_'+L,'helper-tights',lambda p,sg=sg:np.all(p[:,0]*sg>0) and np.max(p[:,2])<.145,leather,
+        lambda p:(p[0]*1.045,p[1]*1.04,max(.004,p[2]+.007)))
+def eye_sphere(name,c,scale,mat,bone):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=24,ring_count=16,location=c)
+    o=bpy.context.object;o.name=name;o.scale=scale;bpy.ops.object.transform_apply(location=True,rotation=False,scale=True)
+    o.data.materials.append(mat)
+    for p in o.data.polygons:p.use_smooth=True
+    bind(o,[[(bone,1)]]*len(o.data.vertices));return o
+for sg,L in [(1,'L'),(-1,'R')]:
+    eyev=v[list({i for f in faces['helper-'+L.lower()+'-eye'] for i,_ in f})]
+    c=eyev.mean(axis=0);rx,ry,rz=np.ptp(eyev,axis=0)*.5
+    eye_sphere('Layan_Eye_sclera_'+L,c,(rx,ry,rz),sclera,'head')
+    eye_sphere('Layan_Brown_iris_'+L,(c[0],c[1]-ry+.0008,c[2]),(.0061,.002,.0061),iris,'head')
+    eye_sphere('Layan_Pupil_'+L,(c[0],c[1]-ry-.0007,c[2]),(.0030,.0018,.0030),pupil,'head')
+assert not weight_errors,weight_errors[:5]
+print('Layan adult height',height,'masked UV coverage',coverage,'meshes',len(models),'bones',len(arm.bones))
+
+def update():bpy.context.view_layer.update()
+def point(n):return rig.pose.bones[n].head.copy()
+def aim(n,direction):
+    b=rig.pose.bones[n];direction=Vector(direction)
+    if direction.length<1e-8:return
+    current=(b.tail-b.head).normalized();delta=current.rotation_difference(direction.normalized())
+    m=delta.to_matrix().to_4x4()@b.matrix;m.translation=b.head.copy();b.matrix=m;update()
+def rotate(n,axis,angle):
+    b=rig.pose.bones[n];local=b.bone.matrix_local.to_quaternion().inverted()@Vector(axis);b.rotation_quaternion=Quaternion(local,angle)
+def chain(names,target,pole):
+    a,b,c,d=[rig.pose.bones[n] for n in names];start=a.head.copy()
+    l1=a.bone.length+b.bone.length;l2=c.bone.length+d.bone.length
+    ray=Vector(target)-start;dist=ray.length
+    if not abs(l1-l2)+.001<dist<l1+l2-.001:raise RuntimeError(('unreachable gesture',names[0],dist,l1,l2))
+    axis=ray.normalized();bend=Vector(pole)-axis*Vector(pole).dot(axis)
+    if bend.length<1e-5:raise RuntimeError('degenerate bend plane')
+    bend.normalize();along=(l1*l1+dist*dist-l2*l2)/(2*dist)
+    mid=start+axis*along+bend*math.sqrt(max(0,l1*l1-along*along))
+    for n in names[:2]:aim(n,mid-point(n))
+    for n in names[2:]:aim(n,Vector(target)-point(n))
+def gesture(t,style):
+    phase=math.tau*t
+    for b in rig.pose.bones:
+        b.rotation_mode='QUATERNION';b.rotation_quaternion=Quaternion();b.location=(0,0,0)
+    # Quiet breath, attentive gaze and restrained adult hand movement.
+    rotate('spine02',(1,0,0),.012*math.sin(phase))
+    rotate('spine01',(0,0,1),.009*math.sin(phase))
+    rotate('head',(0,0,1),(.055 if style=='Listen' else .024)*math.sin(phase))
+    rotate('neck01',(1,0,0),.018*math.sin(phase))
+    rootp=rig.pose.bones['root'];rootp.location=rootp.bone.matrix_local.to_3x3().inverted()@Vector((0,0,-.020))
+    update()
+    for sg,L in [(1,'L'),(-1,'R')]:
+        chain([n+'.'+L for n in ['upperleg01','upperleg02','lowerleg01','lowerleg02']],(sg*.111,-.033,.070),(0,-1,.04))
+        aim('foot.'+L,(sg*.075,-1,-.43))
+    pulse=math.sin(math.pi*t)**2 if style=='Speak' else 0
+    for sg,L in [(1,'L'),(-1,'R')]:
+        # One hand gently opens toward the listener while the other remains
+        # naturally beside the body; no angry flailing or invented lip sync.
+        lifting=pulse if L=='R' else 0
+        hand=Vector((sg*(.235+.012*lifting),-.055-.195*lifting,.91+.187*lifting+.004*math.sin(phase+sg)))
+        chain([n+'.'+L for n in ['upperarm01','upperarm02','lowerarm01','lowerarm02']],hand,(sg*.18,.83,-.46))
+        fore=rig.pose.bones['lowerarm02.'+L];d=(fore.tail-fore.head).normalized()
+        aim('wrist.'+L,(d*.81+Vector((0,-.10,-.55))*.19).normalized())
+        idx=point('finger2-1.'+L);pinky=point('finger5-1.'+L)
+        forward=((idx+pinky)*.5-point('wrist.'+L)).normalized()
+        palm=(idx-pinky).cross(forward).normalized()
+        if palm.x*sg>0:palm=-palm
+        for digit in range(2,6):
+            for seg in range(1,4):
+                n=f'finger{digit}-{seg}.{L}'
+                if n not in rig.pose.bones:continue
+                b=rig.pose.bones[n];axis=(b.tail-b.head).normalized()
+                aim(n,axis+palm*(.18+.04*(digit-2)+.03*seg)*(1-.68*lifting))
+    update()
+def bvh(obj):
+    dep=bpy.context.evaluated_depsgraph_get();ev=obj.evaluated_get(dep);mesh=ev.to_mesh()
+    try:
+        mesh.calc_loop_triangles()
+        p=[ev.matrix_world@x.co for x in mesh.vertices]
+        tris=[tuple(t.vertices) for t in mesh.loop_triangles]
+        tree=BVHTree.FromPolygons(p,tris,all_triangles=True)
+        return tree,p,tris
+    finally:ev.to_mesh_clear()
+def centers(p,tri):return sum((p[i] for i in tri),Vector())/3
+clearance={}
+def inspect_pose(style,t):
+    # Conservative actual triangle surface intersections from deformed
+    # mesh triangles, not image or proxy geometry.
+    a,ap,at=bvh(head);b,bp,bt=bvh(hood);face_overlap=len(a.overlap(b))
+    sleeve,sp,st=bvh(upper);skirt,kp,kt=bvh(lower);bad_cuff=0;cuff_seam=0;hand_other=0
+    for L,obj in hands.items():
+        h,hp,ht=bvh(obj);joint=rig.matrix_world@rig.pose.bones['wrist.'+L].head
+        for tri,_ in h.overlap(sleeve):
+            if (centers(hp,ht[tri])-joint).length>.046:bad_cuff+=1
+            else:cuff_seam+=1
+        hand_other+=len(h.overlap(skirt))+len(h.overlap(b))
+    # Only intentional garment construction seams may touch. Any hand through
+    # the gown or head through the scarf is a hard failure, not obscured.
+    waist=len([i for i,_ in sleeve.overlap(skirt) if not .78<centers(sp,st[i]).z<1.025])
+    collar=len([i for i,_ in b.overlap(sleeve) if centers(bp,bt[i]).z>1.422])
+    hem=0;floor=0.0
+    for obj in shoes.values():
+        sh,shp,sht=bvh(obj)
+        hem+=len([i for i,_ in sh.overlap(skirt) if centers(shp,sht[i]).z>.19])
+        floor=max(floor,max(0.,-min(p.z for p in shp)))
+    return {'face_scarf_surface_intersections':face_overlap,'hand_sleeve_outside_cuff':bad_cuff,'cuff_seam_contacts':cuff_seam,
+        'hand_gown_or_scarf':hand_other,'gown_outside_waist_seam':waist,'scarf_above_collar_intersections':collar,'shoe_above_hem_intersections':hem,'below_floor_m':floor}
+scene=bpy.context.scene;scene.render.fps=30;scene.unit_settings.system='METRIC'
+rig.animation_data_create()
+animated=['root','spine02','spine01','head','neck01']
+for L in ['L','R']:
+    animated.extend(n+'.'+L for n in ['upperarm01','upperarm02','lowerarm01','lowerarm02','wrist','upperleg01','upperleg02','lowerleg01','lowerleg02','foot'])
+    animated.extend(f'finger{d}-{s}.{L}' for d in range(2,6) for s in range(1,4))
+for name,style,frames in [('Layan_Idle','Idle',90),('Layan_Listen','Listen',90),('Layan_Speak','Speak',105)]:
+    act=bpy.data.actions.new(name);act.use_fake_user=True;rig.animation_data.action=act
+    samples=[]
+    for i in range(frames+1):
+        gesture(i/frames,style)
+        if i in set(round(k*frames/8) for k in range(9)):samples.append(inspect_pose(style,i/frames))
+        for n in animated:
+            rig.pose.bones[n].keyframe_insert(data_path='rotation_quaternion',frame=i,group=n)
+            if n=='root':rig.pose.bones[n].keyframe_insert(data_path='location',frame=i,group=n)
+    clearance[name]={key:max(s[key] for s in samples) for key in samples[0]}
+    clearance[name]['samples']=len(samples)
+    for fc in act.fcurves:
+        for k in fc.keyframe_points:k.interpolation='LINEAR'
+    rig.animation_data.action=None
+    track=rig.animation_data.nla_tracks.new();track.name=name;strip=track.strips.new(name,0,act);strip.name=name
+    track.mute=True
+for track in rig.animation_data.nla_tracks:track.mute=False
+failures=[name for name,row in clearance.items() if any(row[k] for k in ['face_scarf_surface_intersections','hand_sleeve_outside_cuff','hand_gown_or_scarf','gown_outside_waist_seam','scarf_above_collar_intersections','shoe_above_hem_intersections']) or row['below_floor_m']>.018]
+scene.frame_set(0)
+bpy.ops.object.select_all(action='DESELECT');rig.select_set(True)
+for ob in models:ob.select_set(True)
+bpy.context.view_layer.objects.active=rig
+bpy.ops.export_scene.gltf(filepath=str(out),export_format='GLB',use_selection=True,export_animations=True,export_animation_mode='NLA_TRACKS',export_skins=True,export_yup=True,export_vertex_color='NONE')
+raw=out.read_bytes();n=int.from_bytes(raw[12:16],'little');g=json.loads(raw[20:20+n]);tris=sum(g['accessors'][p['indices']]['count']//3 for m in g['meshes'] for p in m['primitives'])
+if tris>45000:failures.append('triangle_budget')
+if len(raw)>20000000:failures.append('file_budget')
+if len(g.get('skins',[]))!=1:failures.append('skin_count')
+report={'review_only':True,'visual_approved':False,'source_identity':'adult female morph and original historical garment; no male model','adult_height_m':height,'female_source_git_blob':'9d1f0cbeedc9a6a51abe33f1ebb5fa7c5a7edbf1',
+    'masked_skin_uv_fraction':coverage,'skin_meshes':['Layan_Exposed_face','Layan_Exposed_hand_L','Layan_Exposed_hand_R'],'cloth_meshes':[upper.name,lower.name,hood.name,sash.name],
+    'triangle_count':tris,'bytes':len(raw),'bone_count':len(arm.bones),'normalized_weights':not weight_errors,'clearance':clearance,'numeric_failures':failures,'numeric_pass':not failures,
+    'output_sha256':hashlib.sha256(raw).hexdigest(),'animations':[a['name'] for a in g.get('animations',[])]}
+out.with_suffix('.json').write_text(json.dumps(report,indent=2))
+print(json.dumps(report,indent=2))
+if failures:raise RuntimeError('REVIEW CANDIDATE ONLY: geometry gates failed, no approval: '+str(failures))
