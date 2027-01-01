@@ -68,13 +68,13 @@ func _actual_house_box(home:Node3D)->AABB:
 		found=true
 	return box
 
-func setup(host:Node3D)->void:
+func setup(host:Node3D,generate_palace:bool=false)->void:
 	world=host
 	var n:=roundi(LIMIT/STEP)
 	grid.region=Rect2i(-n,-n,n*2+1,n*2+1)
-	grid.diagonal_mode=AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
-	grid.default_compute_heuristic=AStarGrid2D.HEURISTIC_OCTILE
-	grid.default_estimate_heuristic=AStarGrid2D.HEURISTIC_OCTILE
+	grid.diagonal_mode=AStarGrid2D.DIAGONAL_MODE_NEVER
+	grid.default_compute_heuristic=AStarGrid2D.HEURISTIC_MANHATTAN
+	grid.default_estimate_heuristic=AStarGrid2D.HEURISTIC_MANHATTAN
 	grid.cell_size=Vector2(STEP,STEP)
 	grid.update()
 	obstacles.clear()
@@ -99,11 +99,14 @@ func setup(host:Node3D)->void:
 		if str(node.name) in ["SilveryOlive","FruitBearingCitrus","MediterraneanCypress","FullDatePalm"] or node.get_meta("fixed_tree_candidate",false):
 			_add_tree(node.global_position,TREE_CLEAR)
 		elif node.has_meta("species_kind") and node.has_meta("authored_tree_placements"):
+			# During generation these decorative windbreaks are placed from
+			# the final route network, never the stale path they used to block.
+			if generate_palace and node.get_parent().name=="ValleyGreenWindbreaks":continue
 			for t:Transform3D in node.get_meta("authored_tree_placements"):
 				_add_tree(node.global_transform*t.origin,TREE_CLEAR)
 	# Shared authored road texture gives low-cost travel along visible dirt
 	# without forcing a route through a tree or through private property.
-	var tex:=load("res://art/world/palace_practice_road_mask.png") as Texture2D
+	var tex:=load("res://art/world/public_valley_road_mask.png") as Texture2D
 	if tex!=null:
 		road_image=tex.get_image()
 		if road_image!=null and road_image.is_compressed():road_image.decompress()
@@ -117,7 +120,15 @@ func setup(host:Node3D)->void:
 				var uv:Vector2=(p+Vector2(100,100))/200.0
 				var px:=Vector2i(clampi(int(uv.x*size.x),0,size.x-1),clampi(int(uv.y*size.y),0,size.y-1))
 				var dirt:=road_image.get_pixelv(px).r
-				grid.set_point_weight_scale(id,1.0+2.3*(1.0-dirt))
+				# Prefer the mathematical centre of the surveyed straight
+				# roads rather than the edge of a painted/blurred dirt mask.
+				# A former obstruction cannot permanently bias a route.
+				var row_z:=clampf(roundf((p.y+56.0)/14.0)*14.0-56.0,-56.0,70.0)
+				var centre:=absf(p.y-row_z)
+				if absf(p.x)<14.0:centre=4.0
+				centre=minf(centre,absf(absf(p.x)-93.0))
+				if p.y<-56.5 or p.y>70.5:centre=4.0
+				grid.set_point_weight_scale(id,1.0+2.8*clampf(centre/1.5,0.0,1.0)+.25*(1.0-dirt))
 
 func point_clear(p:Vector2)->bool:
 	if absf(p.x)>LIMIT or absf(p.y)>LIMIT:return false
@@ -162,17 +173,42 @@ func _search(start:Vector2,goal:Vector2)->PackedVector2Array:
 		var p:=_position(id)
 		if raw[-1].distance_to(p)>.02:raw.append(p)
 	if raw[-1].distance_to(goal)>.02:raw.append(goal)
-	# Keep road turns; remove short grid zigzags only after checking every
-	# sample against the exact obstacle set.
+	# Collapse entire straight road runs. The old 8m shortcuts (and
+	# diagonal A* edges) followed individual edge pixels, causing needless
+	# little bends. Keep only actual junctions, and round real corners.
 	var path:=PackedVector2Array([raw[0]])
-	var i:=0
-	while i<raw.size()-1:
-		var j:=mini(i+16,raw.size()-1)
-		while j>i+1 and not segment_clear(raw[i],raw[j]):j-=1
-		if not segment_clear(raw[i],raw[j]):return PackedVector2Array()
-		path.append(raw[j])
-		i=j
-	return _round_turns(path)
+	for i in range(1,raw.size()-1):
+		var before:Vector2=raw[i]-raw[i-1]
+		var after:Vector2=raw[i+1]-raw[i]
+		if absf(before.normalized().cross(after.normalized()))>.0001 or before.dot(after)<0:
+			path.append(raw[i])
+	path.append(raw[-1])
+	for i in range(1,path.size()):
+		if not segment_clear(path[i-1],path[i]):return PackedVector2Array()
+	# A cardinal grid still produces tiny stair steps when a genuine
+	# diagonal approach is needed in unpaved junction space. Retain long
+	# authored centreline runs, then replace all intermediate short steps
+	# by the farthest clear sight line before the next actual road.
+	var clean:=PackedVector2Array([path[0]])
+	var k:=0
+	while k<path.size()-1:
+		if _centerline_run(path[k],path[k+1]):
+			clean.append(path[k+1])
+			k+=1
+			continue
+		var stop:=k+1
+		while stop<path.size()-1 and not _centerline_run(path[stop],path[stop+1]):stop+=1
+		var j:=stop
+		while j>k+1 and not segment_clear(path[k],path[j]):j-=1
+		clean.append(path[j])
+		k=j
+	return _round_turns(clean)
+
+func _centerline_run(a:Vector2,b:Vector2)->bool:
+	if a.distance_to(b)<4.0:return false
+	if absf(a.y-b.y)<.01 and absf(a.y-(roundf((a.y+56.0)/14.0)*14.0-56.0))<.01 and absf(a.x)>13.9 and absf(b.x)>13.9 and a.x*b.x>0.0:return true
+	if absf(a.x-b.x)<.01 and absf(absf(a.x)-93.0)<.01:return true
+	return false
 
 func _round_turns(path:PackedVector2Array)->PackedVector2Array:
 	if path.size()<3:return path
@@ -199,49 +235,92 @@ func _round_turns(path:PackedVector2Array)->PackedVector2Array:
 	smooth.append(path[-1])
 	return smooth
 
+# Authored ReferenceHome1 has an actual open front yard (local -Z):
+# yard gate at z=-4.2, facade wall z=-.46, door center x=-.984,
+# recessed timber leaf behind its arch. The live home transform is the
+# sole source of orientation and scale. No alternate wall is a target.
 func targets(index:int)->Array[Dictionary]:
 	var results:Array[Dictionary]=[]
 	if index<0 or index>=world.npc_homes.size():return results
-	var box:=_actual_house_box(world.npc_homes[index])
-	var center:=Vector2(box.get_center().x,box.get_center().z)
-	# Four abreast, all facing a measured side of the actual dwelling.
-	# Prefer front, but choose the easiest safe wall if its garden blocks it.
-	for direction:Vector2 in [Vector2(0,1),Vector2(1,0),Vector2(-1,0),Vector2(0,-1)]:
-		var tangent:=Vector2(-direction.y,direction.x)
-		var face:=center+direction*(box.size.x*.5 if absf(direction.x)>.5 else box.size.z*.5)
-		for setback:float in [1.18,1.45,1.70]:
-			var line:=face+direction*setback
-			var staging:=line+direction*3.9
-			if not point_clear(staging):continue
-			var ends:=PackedVector2Array()
-			var good:=true
-			for offset:float in [-2.025,2.025,-.675,.675]:
-				var p:=line+tangent*offset
-				if not point_clear(p) or not segment_clear(staging,p):
-					good=false
-					break
-				ends.append(p)
-			if good:
-				results.append({"stage":staging,"ends":ends,"heading":atan2(-direction.x,-direction.y),"face":face,"bounds":box})
+	var home:Node3D=world.npc_homes[index]
+	var box:=_actual_house_box(home)
+	var xf:=home.global_transform
+	var direction3:=(-xf.basis.z).normalized()
+	var direction:=Vector2(direction3.x,direction3.z)
+	var tangent3:=xf.basis.x.normalized()
+	var tangent:=Vector2(tangent3.x,tangent3.z)
+	var gate3:Vector3=xf*Vector3(0,0,-4.2)
+	var gate:=Vector2(gate3.x,gate3.z)
+	var scale_by:=xf.basis.z.length()
+	var face3:Vector3=xf*Vector3(0,0,-.66)
+	var face:=Vector2(face3.x,face3.z)
+	var door3:Vector3=xf*Vector3(-.984,0,-.66)
+	var door:=Vector2(door3.x,door3.z)
+	var staging:=gate+direction*1.55
+	if not point_clear(staging):return results
+	var line:=face+direction*1.36-tangent*.09
+	# Formation is centered on the actual front facade. First the two
+	# outer companions, then the inner slots; this avoids crossing a
+	# stopped hero and keeps the measured 1.35m strike separation.
+	var ends:=PackedVector2Array()
+	var gate_passes:=PackedVector2Array()
+	var internal:Array[PackedVector2Array]=[]
+	var offsets:Array[float]=[-2.025,2.025,-.675,.675]
+	# Measured actual run bounds are asymmetric around a rig origin.
+	# Center their bodies in the narrowest .70035m half-aperture,
+	# offsetting only 0–.115m; no hero scale or geometry is changed.
+	var gate_shifts:Array[float]=[.02,-.115,.012,-.06]
+	for slot in 4:
+		var offset:=offsets[slot]
+		var shift:=tangent*gate_shifts[slot]
+		var actual_gate:=gate+shift
+		gate_passes.append(actual_gate)
+		var endpoint:=line+tangent*offset
+		# The broader sword/carried cape of slot 1 must be well clear
+		# of the low pillars before turning into the open right side.
+		var slot_entrance:=gate-direction*((1.35 if slot==1 else (.80 if slot==2 else .91))*scale_by)
+		var wing:=slot_entrance+tangent*(offset-.09)
+		# Enter single-file through the real gate, then fan out once inside.
+		# The two short rounded bends are within the authored open yard.
+		var turn:=slot_entrance+shift
+		var entry:=turn.move_toward(actual_gate,.15)
+		var exit:=turn.move_toward(wing,.24)
+		var lane:=PackedVector2Array([staging,actual_gate+direction*.95,actual_gate,entry])
+		for i in range(1,6):
+			var u:=float(i)/5.0
+			lane.append(entry.lerp(turn,u).lerp(turn.lerp(exit,u),u))
+		var near:=wing.move_toward(exit,.23)
+		var forward:=wing.move_toward(endpoint,.23)
+		lane.append(near)
+		for i in range(1,6):
+			var u:=float(i)/5.0
+			lane.append(near.lerp(wing,u).lerp(wing.lerp(forward,u),u))
+		lane.append(endpoint)
+		ends.append(endpoint)
+		internal.append(lane)
+	results.append({"stage":staging,"ends":ends,"internal":internal,"heading":atan2(-direction.x,-direction.y),"face":face,"door":door,"front":direction,"gate_entry":gate,"gate_passes":gate_passes,"bounds":box,"home_transform":xf})
 	return results
 
 func plan(seat:int,index:int)->Dictionary:
 	if seat<0 or seat>=world.lots.size():return {}
 	var p:Vector3=world.lots[seat].position
-	# Start just outside the actual arch (rear of longest measured hero
-	# envelope clear by +5.4); +7.0 is the verified road departure strip.
+	# Start just outside the actual arch, never inside a castle.
 	var gate:=Vector2(p.x,p.z+5.4)
 	var start:=Vector2(p.x,p.z+7.0)
 	var candidates:=targets(index)
-	candidates.sort_custom(func(a,b):return start.distance_squared_to(a.stage)<start.distance_squared_to(b.stage))
 	for target in candidates:
 		var route:=_search(start,target.stage)
 		if route.is_empty():continue
 		route.insert(0,gate)
 		var paths:Array[PackedVector2Array]=[]
-		for end in target.ends:
+		for lane:PackedVector2Array in target.internal:
 			var t:=route.duplicate()
-			t.append(end)
+			for j in range(1,lane.size()):t.append(lane[j])
 			paths.append(t)
-		return {"tracks":paths,"heading":target.heading,"bounds":target.bounds,"face":target.face,"gate":gate}
+		return {"tracks":paths,"approach":route,"heading":target.heading,"bounds":target.bounds,"face":target.face,"door":target.door,"front":target.front,"gate_entry":target.gate_entry,"gate_passes":target.gate_passes,"home_transform":target.home_transform,"gate":gate}
 	return {}
+
+func palace_route(seat:int)->PackedVector2Array:
+	if seat<0 or seat>=world.lots.size():return PackedVector2Array()
+	var p:Vector3=world.lots[seat].position
+	return _search(Vector2(p.x,p.z+7.0),Vector2(0,16.8))

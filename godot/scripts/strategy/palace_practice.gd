@@ -2,6 +2,7 @@ extends Node
 ## Explicit LOCAL theatrical rehearsal. No server ownership, damage, resource,
 ## reward, battle, or receipt mutation. All paths measured against imported art.
 const ACTOR_PATH="res://scripts/strategy/hero_trial_actor.gd"
+const DAMAGE_FACTORY=preload("res://scripts/strategy/practice_building_damage.gd")
 const ROUTES_PATH="res://art/world/palace_practice_routes.json"
 const STAGE_PATH="res://art/world/palace_practice_staging.json"
 const ROAD_PATH="res://art/world/palace_practice_road_mask.png"
@@ -32,6 +33,8 @@ var total_distance:=0.0
 var last_ui:=0.0
 var current_speed:=CONTROLLED_RUN_SPEED
 var blocked_seconds:=0.0
+var strike_seconds:=0.0
+var damage_fx:Node3D
 var generation:=0
 var reentering:=false
 var ui_layer:CanvasLayer
@@ -101,6 +104,11 @@ func begin()->void:
 	host._show_village()
 	if host.private_view or not is_instance_valid(host.root_geometry):
 		_abort(_t("تعذر فتح القرية.","The village could not open."))
+		return
+	damage_fx=DAMAGE_FACTORY.new()
+	host.root_geometry.add_child(damage_fx)
+	if not damage_fx.prepare(host.royal_palace,true):
+		_abort(_t("تعذر تجهيز مؤثرات القصر التجريبية.","The local palace effect could not be prepared."))
 		return
 	for slot in 4:
 		await get_tree().process_frame
@@ -226,13 +234,14 @@ func _update_ui(force:=false)->void:
 			var remain:=maxf(0.0,total_distance-progress)
 			detail.text=_t("الطريق إلى بوابة القصر","Road to the palace gate")+"   %.0fm"%remain
 		"formation":detail.text=_t("دخول الساحة • الاصطفاف أمام القصر","Entering the courtyard • Forming the line")
-		"strike":detail.text=_t("تدريب السيوف أمام باب القصر • لا أضرار","Sword rehearsal at the palace door • No damage")
+		"strike":detail.text=_t("تدريب السيوف أمام باب القصر • تصدّع تجريبي","Sword rehearsal at the palace door • Demo fractures")
+		"burning":detail.text=_t("تدمير تجريبي • أنقاض ولهب ودخان • لا أضرار فعلية","Demo destruction • Rubble, fire and smoke • No actual damage")
 		_:detail.text=""
 	follow_button.text=_t("متابعة ✓","Follow ✓") if follow else _t("متابعة ✗","Follow ✗")
 	retry_button.disabled=phase=="loading"
 	bar.value=0 if phase=="loading" else clampf(progress/maxf(total_distance,.01)*100,0,100)
-	return_button.visible=phase=="strike"
-	cancel_button.visible=phase!="strike"
+	return_button.visible=phase in ["strike","burning"]
+	cancel_button.visible=phase not in ["strike","burning"]
 
 func _build_track(raw:Array,modes:Array,densify:bool)->Dictionary:
 	if raw.size()<2:return {}
@@ -490,6 +499,19 @@ func _process(delta:float)->void:
 		return
 	if phase=="strike":
 		_strike_effects()
+		strike_seconds+=minf(delta,.10)
+		damage_fx.set_strike_progress(strike_seconds/6.0)
+		if strike_seconds>=6.0:
+			if not damage_fx.destroy():
+				_abort(_t("تعذر عرض الدمار التجريبي.","Unable to display the local destruction effect."))
+				return
+			phase="burning"
+			for a in actors:a.set_motion("idle",0.0)
+			_update_ui(true)
+		_update_camera(false)
+		_update_ui()
+		return
+	if phase=="burning":
 		_update_camera(false)
 		_update_ui()
 		return
@@ -546,6 +568,8 @@ func _tick_motion(delta:float)->void:
 		a.set_motion("idle" if q.finished else "run",0.0 if q.finished else speed)
 	if progress>=total_distance-.0001:
 		phase="strike"
+		strike_seconds=0.0
+		damage_fx.start_strike()
 		for i in 4:
 			var a:=actors[i]
 			if sampler_enabled[i]:
@@ -559,12 +583,12 @@ func _tick_motion(delta:float)->void:
 func _update_camera(now:bool)->void:
 	if not follow or actors.is_empty():return
 	var position:Vector3=actors[0].global_position
-	if phase=="strike":
+	if phase in ["strike","burning"]:
 		position=Vector3(0,.9,1.9)
 	if host.private_view:return
 	host._stop_camera_motion()
 	host.desired_focus=Vector3(position.x,0.0,position.z)
-	host.desired_distance=24.0 if phase!="strike" else 17.0
+	host.desired_distance=24.0 if phase not in ["strike","burning"] else 17.0
 	host._clamp_focus()
 	if now:host._sync_camera(1.0)
 
@@ -588,6 +612,9 @@ func cancel(return_castle:=true)->void:
 	for p in impact_particles:
 		if is_instance_valid(p):p.free()
 	impact_particles.clear()
+	if is_instance_valid(damage_fx):damage_fx.free()
+	damage_fx=null
+	strike_seconds=0
 	sampler_enabled=[false,false,false,false]
 	touching=[false,false,false,false]
 	blocked_seconds=0.0
@@ -602,5 +629,8 @@ func cancel(return_castle:=true)->void:
 	if return_castle and _valid_session():host._focus_own()
 
 func _exit_tree()->void:
+	if is_instance_valid(damage_fx):
+		damage_fx.restore()
+		damage_fx.queue_free()
 	_finish_render_pause()
 	_restore_road()

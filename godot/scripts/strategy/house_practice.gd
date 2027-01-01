@@ -4,7 +4,7 @@ extends Node
 ## to a player parcel. Burned-state presentation is erased when leaving.
 const PLANNER=preload("res://scripts/strategy/house_practice_route.gd")
 const ACTOR_PATH="res://scripts/strategy/hero_trial_actor.gd"
-const FIRE_PATH="res://scripts/strategy/house_practice_fire.gd"
+const DAMAGE_FACTORY=preload("res://scripts/strategy/practice_building_damage.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const SPACING:=2.20
 const RUN_SPEED:=2.65
@@ -22,12 +22,14 @@ var actors:Array[Node3D]=[]
 var tracks:Array[Dictionary]=[]
 var plan:Dictionary={}
 var progress:=0.0
+var current_speed:=CONTROLLED_RUN
 var total_distance:=0.0
 var strike_seconds:=0.0
 var blocked_seconds:=0.0
 var generation:=0
 var follow:=true
 var fire_fx:Node3D
+var damage_fx:Node3D
 var layer:CanvasLayer
 var headline:Label
 var detail:Label
@@ -98,13 +100,18 @@ func begin(index:int)->void:
 	if plan.is_empty():
 		_abort(_t("الممر غير آمن للتدريب الآن. جرّب منزلاً آخر.","No clear practice path is available. Try another house."))
 		return
+	damage_fx=DAMAGE_FACTORY.new()
+	host.root_geometry.add_child(damage_fx)
+	if not damage_fx.prepare(host.npc_homes[index],false):
+		_abort(_t("تعذر تجهيز التدريب الآمن للمنزل.","The local house effect could not be prepared."))
+		return
 	tracks.clear()
 	total_distance=0.0
 	for i in 4:
 		var track:=_track(plan.tracks[i])
 		tracks.append(track)
 		total_distance=maxf(total_distance,float(track.length)+float(i)*SPACING)
-	_make_road_overlay(plan.tracks[0])
+	_make_road_overlay(plan.approach)
 	var factory:=load(ACTOR_PATH) as Script
 	if factory==null:
 		_abort(_t("ملفات حركة الأبطال غير متاحة.","Hero movement resources are unavailable."))
@@ -118,7 +125,7 @@ func begin(index:int)->void:
 		hero.name="LocalHousePracticeHero_%d"%i
 		actors.append(hero)
 		hero.hide()
-		if not hero.configure(i,true):
+		if not hero.configure(i,true,true):
 			_abort(_t("فشل تحميل أحد الأبطال.","A practice hero could not load."))
 			return
 		hero.set_motion("idle",0.0)
@@ -126,6 +133,7 @@ func begin(index:int)->void:
 		hero.rotation.y=_sample(tracks[i],0.0).heading
 		_update_ui(true)
 	progress=0.0
+	current_speed=CONTROLLED_RUN
 	phase="march"
 	_end_loading_cover()
 	actors[0].show()
@@ -134,6 +142,13 @@ func begin(index:int)->void:
 	set_process(true)
 
 func _height(p:Vector2)->float:
+	# Inside the actual yard support both feet on the raised paving, not
+	# the valley survey .035m beneath the surface.
+	if plan.has("home_transform"):
+		var xf:Transform3D=plan.home_transform
+		var local:=xf.affine_inverse()*Vector3(p.x,0,p.y)
+		if absf(local.x)<2.7 and local.z> -3.6 and local.z<-.80:
+			return (xf*Vector3(0,.05,0)).y
 	if p.x>=-14.85 and p.x<=14.85 and p.y>=-35.0 and p.y<=25.0:return .032
 	if p.x>=-9.7 and p.x<=9.7 and p.y>=26.0 and p.y<=51.5:return .019
 	return -.035
@@ -178,14 +193,16 @@ func _process(delta:float)->void:
 func _tick(delta:float)->void:
 	_ui_time+=delta
 	if phase=="march":
-		var speed:=RUN_SPEED
+		var desired_speed:=RUN_SPEED
 		for i in 4:
 			var d:=progress-float(i)*SPACING
 			if d<0:continue
 			var m:=_sample(tracks[i],d)
 			if m.turn or d<1.5 or float(tracks[i].length)-d<1.0:
-				speed=CONTROLLED_RUN
+				desired_speed=CONTROLLED_RUN
 				break
+		current_speed=move_toward(current_speed,desired_speed,delta*3.0)
+		var speed:=current_speed
 		if _blocked(progress+speed*delta):
 			blocked_seconds+=delta
 			for h in actors:
@@ -206,22 +223,21 @@ func _tick(delta:float)->void:
 		if progress>=total_distance-.001:
 			phase="strike"
 			strike_seconds=0.0
+			damage_fx.start_strike()
 			for hero in actors:
 				hero.rotation.y=float(plan.heading)
 				hero.set_motion("strike",1.0)
 			_update_ui(true)
 	elif phase=="strike":
 		strike_seconds+=delta
+		damage_fx.set_strike_progress(strike_seconds/6.0)
 		if strike_seconds>=6.0:
 			phase="burning"
 			for hero in actors:hero.set_motion("idle",0.0)
-			var factory:=load(FIRE_PATH) as Script
-			if factory==null:
-				_abort(_t("تعذر تحميل مؤثرات النار.","Fire effects could not load."))
+			if not damage_fx.destroy():
+				_abort(_t("تعذر عرض الدمار التجريبي.","Unable to display the local destruction effect."))
 				return
-			fire_fx=factory.new()
-			host.root_geometry.add_child(fire_fx)
-			fire_fx.begin(plan.bounds)
+			fire_fx=damage_fx.fire_fx
 			_update_ui(true)
 	_update_camera(false)
 	_update_ui()
@@ -241,8 +257,12 @@ func _update_camera(now:bool)->void:
 	if not follow or actors.is_empty():return
 	var p:Vector3=actors[0].global_position
 	if phase in ["strike","burning"]:
-		var home:AABB=plan.bounds
-		p=home.get_center()
+		# Frame the line in FRONT of the actual door, not the house centre.
+		# Camera yaw/pitch are the approved fixed village values.
+		var face:Vector2=plan.face
+		var front:Vector2=plan.front
+		var focus:=face+front*1.10
+		p=Vector3(focus.x,0.0,focus.y)
 	host._stop_camera_motion()
 	host.desired_focus=Vector3(p.x,0.0,p.z)
 	host.desired_distance=22.0 if phase=="march" else 16.0
@@ -260,8 +280,8 @@ func _make_road_overlay(path:PackedVector2Array)->void:
 	if image.get_format()!=Image.FORMAT_RGBA8:image.convert(Image.FORMAT_RGBA8)
 	var shape:=image.get_size()
 	var ppm:=float(shape.x)/200.0
-	var radius:=1.25*ppm
-	for segment in range(2,path.size()-1):
+	var radius:=1.42*ppm
+	for segment in range(2,path.size()):
 		var a:Vector2=(path[segment-1]+Vector2(100,100))/200.0*Vector2(shape)
 		var b:Vector2=(path[segment]+Vector2(100,100))/200.0*Vector2(shape)
 		var n:=maxi(1,ceili(a.distance_to(b)/maxf(radius*.3,1.0)))
@@ -371,8 +391,8 @@ func _update_ui(force:bool=false)->void:
 	match phase:
 		"loading":detail.text=_t("تجهيز الأبطال والمسار من البوابة…","Preparing heroes and a clear gate route…")+" %d/4"%actors.size()
 		"march":detail.text=_t("ركض إلى المنزل","Running to the house")+"  %.0fm"%maxf(0,total_distance-progress)
-		"strike":detail.text=_t("قتال تجريبي • لا أضرار فعلية","Practice strike • No actual damage")
-		"burning":detail.text=_t("تدمير تجريبي • ألسنة لهب ودخان • لا نتائج","Demo destruction • Fire and smoke • No outcomes")
+		"strike":detail.text=_t("قتال تجريبي • تصدّع الجدران • لا أضرار فعلية","Practice strike • Fracturing walls • No actual damage")
+		"burning":detail.text=_t("تدمير تجريبي • أنقاض ولهب ودخان • لا نتائج","Demo destruction • Rubble, fire and smoke • No outcomes")
 	bar.value=25.0*actors.size() if phase=="loading" else (100.0 if phase=="burning" else (90.0+10.0*strike_seconds/6.0 if phase=="strike" else 90.0*progress/maxf(total_distance,.01)))
 	follow_button.text=_t("متابعة ✓","Follow ✓") if follow else _t("متابعة ✗","Follow ✗")
 	restart_button.text=_t("إعادة","Restart")
@@ -396,7 +416,8 @@ func cancel()->void:
 	for hero in actors:
 		if is_instance_valid(hero):hero.free()
 	actors.clear();tracks.clear();plan={}
-	if is_instance_valid(fire_fx):fire_fx.free()
+	if is_instance_valid(damage_fx):damage_fx.free()
+	damage_fx=null
 	fire_fx=null
 	_restore_road()
 	if is_instance_valid(layer):
@@ -406,5 +427,8 @@ func cancel()->void:
 	progress=0;total_distance=0;blocked_seconds=0;target_index=-1
 
 func _exit_tree()->void:
+	if is_instance_valid(damage_fx):
+		damage_fx.restore()
+		damage_fx.queue_free()
 	_end_loading_cover()
 	_restore_road()

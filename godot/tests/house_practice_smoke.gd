@@ -36,6 +36,13 @@ func _run()->void:
 	assert(scene.world_ready and scene.exterior_ready and not scene.private_view and scene.npc_homes.size()==20)
 	var planner:=Planner.new()
 	planner.setup(scene)
+	# Damage presentation must replace exactly the chosen architectural mesh,
+	# never an instance hidden inside shared rendering or a neighboring home.
+	var architecture:Array[MeshInstance3D]=[]
+	for home in scene.npc_homes:
+		var imported:=home.find_child("ReferenceHome1",true,false) as MeshInstance3D
+		assert(is_instance_valid(imported) and imported.visible and not imported.has_meta("sector_instance_source"))
+		architecture.append(imported)
 	var home_marks:Array[Dictionary]=[]
 	for mark in scene.landmarks:
 		if mark.kind!="resident":continue
@@ -46,9 +53,22 @@ func _run()->void:
 		assert(not planner.targets(int(mark.index)).is_empty())
 		var route:=planner.plan(44,int(mark.index))
 		assert(not route.is_empty(),"Missing house practice route "+str(mark.index))
-		for t in route.tracks:
-			for i in range(2,t.size()):
-				assert(planner.segment_clear(t[i-1],t[i]),"NPC route intersects an obstacle")
+		# Exterior obstacle envelope remains exact through the staging
+		# point. Only the intended home's measured open gate may be entered.
+		for i in range(2,route.approach.size()):
+			assert(planner.segment_clear(route.approach[i-1],route.approach[i]),"NPC exterior intersects an obstacle")
+		var home:Node3D=scene.npc_homes[int(mark.index)]
+		for slot in 4:
+			var t:PackedVector2Array=route.tracks[slot]
+			var gate:Vector2=route.gate_passes[slot]
+			assert(t.has(gate),"must cross the authored open yard gate")
+			var local_gate:=home.to_local(Vector3(gate.x,0,gate.y))
+			assert(absf(local_gate.x)<.14 and absf(local_gate.z+4.2)<.001)
+			var end:=t[-1]
+			var local_end:=home.to_local(Vector3(end.x,0,end.y))
+			assert(absf(local_end.x)<2.46 and local_end.z<-.66 and local_end.z>-4.2)
+			assert(absf((end-Vector2(route.face)).dot(Vector2(route.front))-1.36)<.005)
+		assert(absf(angle_difference(float(route.heading),PI))<.001)
 		var ends:Array[Vector2]=[]
 		for t in route.tracks:ends.append(t[-1])
 		ends.sort_custom(func(a,b):return a.x+a.y<b.x+b.y)
@@ -75,7 +95,7 @@ func _run()->void:
 			assert(not planner.plan(seat,seat%20).is_empty())
 			seats_checked+=1
 	# Use the actual context action (not direct test scene setup).
-	var chosen:=2
+	var chosen:=0
 	scene._select_landmark(home_marks[chosen])
 	# Drive the genuine card signal path.
 	var clicked:=false
@@ -118,6 +138,7 @@ func _run()->void:
 	await _capture("house-gate-start")
 	var count:=0
 	var motions:Dictionary={}
+	var saw_gate:=false
 	while trial.active and trial.phase=="march":
 		assert(not scene.private_view)
 		scene._process(.10)
@@ -129,21 +150,45 @@ func _run()->void:
 		count+=1
 		assert(count<8000,"NPC practice did not arrive")
 		if count==80:await _capture("house-route-running")
+		var lead:Vector3=trial.actors[0].global_position
+		var gate:Vector2=trial.plan.gate_entry
+		if not saw_gate and Vector2(lead.x,lead.z).distance_to(gate)<.30:
+			saw_gate=true
+			await _capture("house-front-gate")
 		if count%100==0:await process_frame
-	assert(trial.active and trial.phase=="strike")
+	assert(trial.active and trial.phase=="strike" and saw_gate)
 	assert(motions.has("run") and not motions.has("walk") and not motions.has("duck"))
-	for a in trial.actors:assert(a.active_motion=="strike")
+	for i in 4:
+		var a:Node3D=trial.actors[i]
+		assert(a.active_motion=="strike")
+		var target:Vector2=trial.plan.tracks[i][-1]
+		assert(Vector2(a.global_position.x,a.global_position.z).distance_to(target)<.005)
+		assert(absf(angle_difference(a.rotation.y,float(trial.plan.heading)))<.005)
+		var world_to_screen:Vector2=scene.camera.unproject_position(a.global_position+Vector3.UP*.8)
+		assert(world_to_screen.x>0 and world_to_screen.x<720.0,"front lineup must be in frame")
+	assert(is_instance_valid(trial.damage_fx) and trial.damage_fx.source==architecture[chosen])
+	assert(architecture[chosen].visible and architecture[chosen].material_overlay==trial.damage_fx.crack_material)
 	var start_tip:Vector3=trial.actors[0].blade_tip.global_position
 	var excursion:=0.0
 	for i in range(12):
 		await create_timer(.075).timeout
 		excursion=maxf(excursion,trial.actors[0].blade_tip.global_position.distance_to(start_tip))
 	assert(excursion>.12)
+	for i in 36:trial._process(.1)
+	assert(trial.phase=="strike" and trial.damage_fx.crack_material.get_shader_parameter("crack_progress")>.5)
 	await _capture("house-formation-strike")
-	for i in range(62):trial._process(.1)
+	for i in 26:trial._process(.1)
 	assert(trial.phase=="burning" and is_instance_valid(trial.fire_fx))
 	assert(trial.fire_fx.flames.emitting and trial.fire_fx.smoke.emitting and trial.fire_fx.flames.amount==72 and trial.fire_fx.smoke.amount==56)
-	assert(trial.fire_fx.get_child_count()==3)
+	assert(trial.fire_fx.get_child_count()==4 and trial.fire_fx.embers.emitting)
+	assert(not architecture[chosen].visible and trial.damage_fx.ruin.visible and trial.damage_fx.broken_core.visible)
+	for i in architecture.size():
+		if i!=chosen:assert(architecture[i].visible and architecture[i].material_overlay==null)
+	assert(trial.damage_fx.stock_triangles==19995 and trial.damage_fx.standing_triangles<trial.damage_fx.stock_triangles)
+	assert(trial.damage_fx.standing_vertices<trial.damage_fx.stock_vertices)
+	assert(trial.damage_fx.rubble.multimesh.instance_count==68)
+	for i in 14:trial.damage_fx._process(.1)
+	assert(trial.damage_fx.state=="ruined")
 	assert(trial.fire_fx.fire_texture.get_size()==Vector2(64,96) and trial.fire_fx.smoke_texture.get_size()==Vector2(64,64))
 	# CPUParticles update at rendering boundaries. Warm the real GL
 	# simulation for two actual draws, then capture the third. Do not
@@ -157,12 +202,14 @@ func _run()->void:
 	if DisplayServer.get_name()!="headless":RenderingServer.render_loop_enabled=false
 	assert(scene.npc_homes[chosen].global_transform==target_transform and scene.snapshot==fixture and session.attempted_network==0)
 	var retained_fx:Node=trial.fire_fx
+	var retained_damage:Node=trial.damage_fx
 	trial.cancel()
 	await process_frame
-	assert(not is_instance_valid(retained_fx) and not trial.active and trial._road_restore.is_empty() and trial.actors.is_empty() and not scene._palace_practice_active())
+	assert(not is_instance_valid(retained_fx) and not is_instance_valid(retained_damage) and not trial.active and trial._road_restore.is_empty() and trial.actors.is_empty() and not scene._palace_practice_active())
 	for row in originals:assert(row.node.get_ref().material_override==row.material)
+	for imported in architecture:assert(imported.visible and imported.material_overlay==null)
 	assert(scene.npc_homes[chosen].global_transform==target_transform and scene.snapshot==fixture and session.attempted_network==0)
-	print("PASS HOUSE_PRACTICE all 20 NPC action cards, ",seats_checked," gate-route fixtures, four run-only heroes, side-by-side sword rehearsal, two real flame/smoke particle batches, reversible effects and zero network; steps=",count)
+	print("PASS HOUSE_PRACTICE all 20 NPC action cards, ",seats_checked," gate-route fixtures, four run-only heroes, side-by-side sword rehearsal, two real flame/smoke particle batches, cracks, collapsed original masonry and batched rubble, reversible effects and zero network; steps=",count)
 	scene.free()
 	RenderingServer.render_loop_enabled=render_before
 	quit()

@@ -21,8 +21,12 @@ func _frames(n:int)->void:
 
 func _run()->void:
 	root.size=Vector2i(720,1600)
+	var render_before:=RenderingServer.render_loop_enabled
+	if DisplayServer.get_name()!="headless":RenderingServer.render_loop_enabled=false
 	scene=load("res://scenes/strategy/live_village.tscn").instantiate()
-	if OS.get_environment("LOTV_TEST_LAZY_MOBILE")=="1":scene.defer_exterior_build=true
+	if OS.get_environment("LOTV_TEST_LAZY_MOBILE")=="1":
+		scene.defer_exterior_build=true
+		scene.mobile_runtime_budget=true
 	var session:=PracticeSession.new()
 	scene.add_child(session)
 	session.verified=true
@@ -118,10 +122,34 @@ func _run()->void:
 		positions.append(trial.actors[0].animation_player.current_animation_position)
 		excursion=maxf(excursion,trial.actors[0].blade_tip.global_position.distance_to(b0))
 	assert(excursion>.12,"Actual sword did not animate: "+str(excursion)+" phases "+str(positions))
+	var palace_source:MeshInstance3D=scene.royal_palace.find_child("ReferencePalace",true,false)
+	assert(is_instance_valid(palace_source) and palace_source.visible and palace_source.material_overlay==trial.damage_fx.crack_material)
+	for i in 36:trial._process(.1)
+	assert(trial.phase=="strike" and trial.damage_fx.crack_material.get_shader_parameter("crack_progress")>.5)
 	await _capture(folder,"practice-four-line")
+	for i in 26:trial._process(.1)
+	assert(trial.phase=="burning" and not palace_source.visible)
+	assert(trial.damage_fx.ruin.visible and trial.damage_fx.broken_core.visible and trial.damage_fx.rubble.multimesh.instance_count==112)
+	assert(trial.damage_fx.standing_triangles<trial.damage_fx.stock_triangles and trial.damage_fx.standing_vertices<trial.damage_fx.stock_vertices)
+	assert(trial.damage_fx.fire_fx.flames.emitting and trial.damage_fx.fire_fx.smoke.emitting)
+	for i in 14:trial.damage_fx._process(.1)
+	assert(trial.damage_fx.state=="ruined")
+	# Actual native particles need draw boundaries before the final ruin image.
+	if not folder.is_empty() and DisplayServer.get_name()!="headless":
+		RenderingServer.render_loop_enabled=true
+		for i in 2:
+			await process_frame
+			await RenderingServer.frame_post_draw
+		RenderingServer.render_loop_enabled=false
+	await _capture(folder,"practice-palace-ruins")
 	assert(scene.snapshot==fixture and session.attempted_network==0 and session.opens==1)
 	assert(not trial.original_terrain.is_empty(),"Trial road overlay not applied")
-	trial.cancel(true)
+	var replacement_damage:Node=trial.damage_fx
+	# cancel(false) preserves exterior for a frame and verifies exact source
+	# restoration before returning to the private court.
+	trial.cancel(false)
+	assert(palace_source.visible and palace_source.material_overlay==null and not is_instance_valid(replacement_damage))
+	scene._focus_own()
 	await _frames(2)
 	assert(not trial.active and trial.actors.is_empty() and trial.original_terrain.is_empty() and scene.private_view and not root.disable_3d)
 	scene.private_court._hud_pressed("heroes")
@@ -139,6 +167,7 @@ func _run()->void:
 	check_actor.free()
 	print("PASS PALACE_REHEARSAL four real animated heroes, direct exterior exit, run-only travel, tree-clear village roads, palace portal and fountain detour, 1.35m side-by-side row, actual sword animation, local claim only and restored terrain; steps=",steps," states=",seen_states)
 	scene.free()
+	RenderingServer.render_loop_enabled=render_before
 	quit()
 
 func _assert_tree_clearance(routes:Array)->void:
@@ -172,6 +201,9 @@ func _assert_tree_clearance(routes:Array)->void:
 func _capture(folder:String,name:String)->void:
 	if folder.is_empty() or DisplayServer.get_name()=="headless":return
 	DirAccess.make_dir_recursive_absolute(folder)
+	var was_enabled:=RenderingServer.render_loop_enabled
+	RenderingServer.render_loop_enabled=true
 	await process_frame
 	await RenderingServer.frame_post_draw
 	assert(root.get_texture().get_image().save_png(folder.path_join(name+".png"))==OK)
+	RenderingServer.render_loop_enabled=was_enabled

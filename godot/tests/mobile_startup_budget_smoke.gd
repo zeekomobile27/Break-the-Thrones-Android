@@ -18,6 +18,77 @@ func _draw_sample(label:String)->void:
   assert(im.get_size()==Vector2i(720,1600))
   assert(im.save_png(folder.path_join(label+".png"))==OK)
 
+# Independent convex-volume proof for every omitted copy: one actual
+# camera plane must exclude all eight mesh-box corners AND their swept
+# directional shadow endpoints, including a healthy anti-aliasing guard.
+func _omission_proof(box:AABB,casts:bool,planes:Array[Plane],sun_dir:Vector3,floor_y:float)->bool:
+ var reach:=maxf(0.0,(box.end.y-floor_y)/-sun_dir.y) if casts else 0.0
+ for plane in planes:
+  var safe:=true
+  for i in 8:
+   var corner:=box.get_endpoint(i)
+   if plane.distance_to(corner)<=2.0 or plane.distance_to(corner+sun_dir*reach)<=2.0:
+    safe=false
+    break
+  if safe:return true
+ return false
+
+func _verify_private_culling(registry:Node,estate_camera:Camera3D)->void:
+ var omitted:=0
+ var checks:=0
+ var min_omitted:=999999
+ var fixed:Control=scene.private_court
+ var original_target:Vector2=fixed.target
+ var original_view_target:Vector2=fixed.view_target
+ var original_size:float=estate_camera.size
+ var original_view_zoom:float=fixed.view_zoom
+ var original_transform:Transform3D=estate_camera.global_transform
+ var sun_dir:Vector3=-scene._mobile_sun.global_basis.z.normalized()
+ for focus:Vector2 in [original_target,Vector2(-27.0,8.0),Vector2(29.0,-9.0),Vector2(0.0,-21.0),Vector2(9.0,22.0)]:
+  for zoom in [13.0,34.0,58.0]:
+   fixed.target=focus
+   estate_camera.size=zoom
+   fixed._sync_estate_camera()
+   registry.sync_camera(true,estate_camera)
+   var planes:=estate_camera.get_frustum()
+   var sample_omitted:=0
+   for row in registry.batches:
+    for j in row.range_active:
+     if j in row.active:continue
+     assert(_omission_proof(row.bounds[j],row.casts,planes,sun_dir,registry.receiver_floor),"Visible fixed tree or its shadow was omitted")
+     sample_omitted+=1
+    for j in row.active:
+     assert(j in row.range_active)
+     if DisplayServer.get_name()!="headless":
+      var index:int=row.active.find(j)
+      assert(row.node.multimesh.get_instance_transform(index).is_equal_approx(row.transforms[j]))
+    checks+=row.range_active.size()
+   for row in registry.private_batches:
+    for j in row.bounds.size():
+     if j in row.active:
+      if DisplayServer.get_name()!="headless":
+       var index:int=row.active.find(j)
+       assert(row.node.multimesh.get_instance_transform(index).is_equal_approx(row.transforms[j]))
+      continue
+     assert(_omission_proof(row.bounds[j],row.casts,planes,sun_dir,registry.receiver_floor),"Visible orchard or shrub or its shadow was omitted")
+     sample_omitted+=1
+    checks+=row.bounds.size()
+   for row in registry.private_shadow_nodes:
+    if row.node.cast_shadow!=row.cast:
+     assert(_omission_proof(row.box,true,planes,sun_dir,registry.receiver_floor),"Visible standalone shadow was omitted")
+     sample_omitted+=1
+    checks+=1
+   min_omitted=mini(min_omitted,sample_omitted)
+   omitted+=sample_omitted
+ assert(omitted>100 and checks>omitted)
+ fixed.target=original_target
+ fixed.view_target=original_view_target
+ fixed.view_zoom=original_view_zoom
+ estate_camera.size=original_size
+ estate_camera.global_transform=original_transform
+ registry.sync_camera(true,estate_camera)
+ print("PRIVATE_CULLING geometric_plane_checks=",checks," omitted=",omitted," min_omitted_per_camera=",min_omitted," cameras=15")
+
 func _run()->void:
  root.size=Vector2i(720,1600)
  scene=load("res://scenes/strategy/live_village.tscn").instantiate()
@@ -41,8 +112,32 @@ func _run()->void:
  var approved_camera:Transform3D=scene.private_court.estate_camera.global_transform
  var sun:DirectionalLight3D=scene._mobile_sun
  assert(sun.rotation_degrees.is_equal_approx(Vector3(-38,30,0)) and sun.directional_shadow_max_distance<=104 and sun.shadow_enabled and sun.directional_shadow_mode==DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)
+ # Owner-authorized removal of floral decoration is limited to the private estate.
+ assert(scene.private_court.estate.find_child("CascadingBougainvilleaGarden",true,false)==null)
+ var leaves:Array=scene._frontage_plant_mesh(false).surface_get_arrays(0)
+ var blossoms:Array=scene._frontage_plant_mesh(true).surface_get_arrays(0)
+ assert(leaves[Mesh.ARRAY_INDEX].size()==72 and blossoms[Mesh.ARRAY_INDEX].size()==171)
  var registry:Node=scene.private_court.estate.get_node("FixedSectorInstances")
  assert(registry.draw_instances_saved>50 and registry.surface_submissions_saved>60)
+ assert(registry.process_priority==100)
+ if DisplayServer.get_name()=="headless":
+  # The culling registry observes the actual camera after its default-
+  # priority update, including instant region focus. No camera function
+  # is modified. Scene lifecycle below also tests reconstruction.
+  var fixed:Control=scene.private_court
+  var old_target:Vector2=fixed.target
+  var old_size:float=fixed.estate_camera.size
+  fixed.focus_region("mine")
+  await process_frame
+  await process_frame
+  assert(registry.last_position.distance_to(fixed.estate_camera.global_position)<.17)
+  fixed.target=old_target
+  fixed.estate_camera.size=old_size
+  fixed._sync_estate_camera()
+  await process_frame
+  await process_frame
+  assert(registry.last_position.distance_to(fixed.estate_camera.global_position)<.17)
+  assert(fixed.estate_camera.global_transform.is_equal_approx(approved_camera))
  var source_count:int=0
  for row in registry.batches:
   for i in row.sources.size():
@@ -54,11 +149,14 @@ func _run()->void:
   if row.ranged:
    assert(row.node.multimesh.visible_instance_count==row.active.size() or DisplayServer.get_name()=="headless")
  print("FIXED_BATCHS private source_instances=",source_count," saved_draw_instances=",registry.draw_instances_saved," saved_surfaces=",registry.surface_submissions_saved)
- # Same camera, pixel scale and MSAA for both native views. Only repeated
+ # Same camera, pixel scale and MSAA for both native views. The owner-approved
+ # no-flowers private estate is shared by both culling A/B samples. Only repeated
  # draw submissions / useful shadow coverage change. Capture old high
  # baseline first with actual original visible nodes, then the new frame.
  scene.set_process(false)
  scene.private_court.estate.process_mode=Node.PROCESS_MODE_DISABLED
+ registry.review_disable_private_culling=true
+ registry.sync_camera(true)
  for row in registry.batches:
   row.node.hide()
   for source in row.sources:source.show()
@@ -81,7 +179,13 @@ func _run()->void:
  for mat in materials:mat.set_shader_parameter("baked_macros",true)
  scene._apply_mobile_render_budget()
  registry.sync_camera(true)
+ await _draw_sample("mobile-startup-high-274-equivalent")
+ registry.review_disable_private_culling=false
+ registry.sync_camera(true)
+ assert(registry.culled_private_instances>100 and registry.culled_private_shadow_nodes>10)
+ print("PRIVATE_CULLING initial omitted copies=",registry.culled_private_instances," isolated shadow casters=",registry.culled_private_shadow_nodes)
  await _draw_sample("mobile-startup-high")
+ _verify_private_culling(registry,scene.private_court.estate_camera)
  scene.private_court.estate.process_mode=Node.PROCESS_MODE_INHERIT
  for i in 160:scene._tick_mobile_budget(.08)
  for i in 3:scene._cycle_render_quality(false)

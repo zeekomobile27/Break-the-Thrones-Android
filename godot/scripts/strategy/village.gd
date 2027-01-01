@@ -111,6 +111,7 @@ var farm_leaf_meshes:Dictionary={}
 var legacy_unindexed_repeated_mesh_review:=false
 var farm_crop_materials:Dictionary={}
 var frontage_plants_mesh: ArrayMesh
+var private_leaf_mesh: ArrayMesh
 var orchard_tree_meshes: Dictionary = {}
 var climbing_blossom_mesh: ArrayMesh
 var selection: MeshInstance3D
@@ -707,7 +708,7 @@ func _orchard_mesh_batch(parent:Node3D,mesh:Mesh,placements:Array[Transform3D],s
 	if not shadows:batch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(batch)
 
-func _garden_patch(parent: Node3D, at: Vector3, radius: Vector2, seed: int) -> void:
+func _garden_patch(parent: Node3D, at: Vector3, radius: Vector2, seed: int, with_flowers:bool=true) -> void:
 	# Irregular earthen garden margin, within the system home or player yard only.
 	# Real terrain surface with shared photographic greenery, not a flat tree image.
 	var surface:=SurfaceTool.new()
@@ -734,7 +735,7 @@ func _garden_patch(parent: Node3D, at: Vector3, radius: Vector2, seed: int) -> v
 	var count:=clampi(int(radius.x*radius.y*12.0),10,54)
 	var mm:=MultiMesh.new()
 	mm.transform_format=MultiMesh.TRANSFORM_3D
-	mm.mesh=_frontage_plant_mesh()
+	mm.mesh=_frontage_plant_mesh(with_flowers)
 	mm.instance_count=count
 	for i in count:
 		var a:=rng.randf_range(0,TAU)
@@ -1431,16 +1432,18 @@ func _palace_road_tree_clear(point:Vector3,segments:Array[Vector4])->bool:
 		if p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p,a,b))<9.0:return false
 	return true
 
-func _frontage_plant_mesh() -> ArrayMesh:
+func _frontage_plant_mesh(with_flowers:bool=true) -> ArrayMesh:
 	# Procedural foliage is a tiny shared real mesh, not a photo or sprite.
 	# Blades form curved silhouettes; five small petals are separate surfaces
 	# on each bloom. One batched material and no additional texture memory.
-	if frontage_plants_mesh!=null:
+	if with_flowers and frontage_plants_mesh!=null:
 		return frontage_plants_mesh
+	if not with_flowers and private_leaf_mesh!=null:
+		return private_leaf_mesh
 	var tool:=SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var material:=StandardMaterial3D.new()
-	material.resource_name="LOTV_WildMeadowLeavesAndBlossoms"
+	material.resource_name="LOTV_WildMeadowLeavesAndBlossoms" if with_flowers else "LOTV_PrivateMeadowLeaves"
 	material.vertex_color_use_as_albedo=true
 	material.cull_mode=BaseMaterial3D.CULL_DISABLED
 	material.roughness=.94
@@ -1455,24 +1458,27 @@ func _frontage_plant_mesh() -> ArrayMesh:
 		for v in [Vector3.ZERO,middle-side*.020,middle+side*.020,middle-side*.020,tip,middle+side*.020]:
 			tool.set_color(Color(.21,.32,.075).lerp(Color(.43,.56,.16),clampf(v.y/.25,0.0,1.0)))
 			tool.add_vertex(v)
-	for k in 3:
-		var pivot:=Vector3(-.055+.055*k,.17+.045*k,.04-.04*k)
-		var center:=Vector3(pivot.x,pivot.y+.006,pivot.z)
-		for petal in 5:
-			var a:=TAU*float(petal)/5.0
-			var d:=Vector3(cos(a),0,sin(a))
-			var side:=Vector3(-d.z,0,d.x)
-			var outer:=pivot+d*.028+Vector3.UP*.005
-			for v in [center,outer-side*.012,outer+d*.009,center,outer+d*.009,outer+side*.012]:
-				tool.set_color([Color(.96,.76,.21),Color(.94,.89,.77),Color(.86,.14,.31)][k])
+	if with_flowers:
+		for k in 3:
+			var pivot:=Vector3(-.055+.055*k,.17+.045*k,.04-.04*k)
+			var center:=Vector3(pivot.x,pivot.y+.006,pivot.z)
+			for petal in 5:
+				var a:=TAU*float(petal)/5.0
+				var d:=Vector3(cos(a),0,sin(a))
+				var side:=Vector3(-d.z,0,d.x)
+				var outer:=pivot+d*.028+Vector3.UP*.005
+				for v in [center,outer-side*.012,outer+d*.009,center,outer+d*.009,outer+side*.012]:
+					tool.set_color([Color(.96,.76,.21),Color(.94,.89,.77),Color(.86,.14,.31)][k])
+					tool.add_vertex(v)
+			for v in [Vector3(pivot.x-.004,0,pivot.z),Vector3(pivot.x+.004,0,pivot.z),center]:
+				tool.set_color(Color(.25,.38,.10))
 				tool.add_vertex(v)
-		for v in [Vector3(pivot.x-.004,0,pivot.z),Vector3(pivot.x+.004,0,pivot.z),center]:
-			tool.set_color(Color(.25,.38,.10))
-			tool.add_vertex(v)
 	tool.generate_normals()
 	if not legacy_unindexed_repeated_mesh_review:tool.index()
-	frontage_plants_mesh=tool.commit()
-	return frontage_plants_mesh
+	var result:=tool.commit()
+	if with_flowers:frontage_plants_mesh=result
+	else:private_leaf_mesh=result
+	return result
 
 func _wall_climber_mesh()->ArrayMesh:
 	# Bougainvillea growing from a visible stem at the base of the walls.

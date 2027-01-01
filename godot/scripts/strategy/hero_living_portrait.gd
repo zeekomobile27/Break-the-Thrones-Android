@@ -10,6 +10,12 @@ const PORTRAIT_PATHS=[
 	"res://assets/ui/showroom/living/wolf-knight.png",
 	"res://assets/ui/showroom/living/sun-knight.png"
 ]
+const MOTION_MASK_PATHS=[
+	"res://assets/ui/showroom/living/road-companion-motion.png",
+	"res://assets/ui/showroom/living/royal-warrior-motion.png",
+	"res://assets/ui/showroom/living/wolf-knight-motion.png",
+	"res://assets/ui/showroom/living/sun-knight-motion.png"
+]
 const CAMERA_YAW=deg_to_rad(-18.0)
 const INITIAL_HALL_YAW=atan2(4.4,5.1)
 const PARTICLE_COUNT=26
@@ -28,6 +34,7 @@ const PORTRAIT_PAD:=.025/.95
 var slot:int=0
 var language:="ar"
 var selected_texture:Texture2D
+var selected_motion_mask:Texture2D
 var portrait:TextureRect
 var portrait_material:ShaderMaterial
 var hall_viewport:SubViewport
@@ -147,6 +154,7 @@ func configure_slot(index:int,lang:String)->void:
 	if slot!=index_safe or selected_texture==null:
 		slot=index_safe
 		motion_time=0.0
+		_draw_tick=0.0
 		_apply_texture()
 	_queue_layout()
 
@@ -155,6 +163,14 @@ func _apply_texture()->void:
 	# Load exactly one image, not four full textures or any combat GLB.
 	selected_texture=ResourceLoader.load(PORTRAIT_PATHS[slot],"Texture2D",ResourceLoader.CACHE_MODE_IGNORE) as Texture2D if ResourceLoader.exists(PORTRAIT_PATHS[slot]) else null
 	portrait.texture=selected_texture
+	var mask_path:String=MOTION_MASK_PATHS[slot]
+	selected_motion_mask=ResourceLoader.load(mask_path,"Texture2D",ResourceLoader.CACHE_MODE_IGNORE) as Texture2D if ResourceLoader.exists(mask_path) else null
+	if selected_motion_mask==null:
+		# Missing motion data must freeze the original artwork, never warp the face.
+		var neutral:=Image.create(1,1,false,Image.FORMAT_RGB8)
+		neutral.fill(Color.BLACK)
+		selected_motion_mask=ImageTexture.create_from_image(neutral)
+	portrait_material.set_shader_parameter("motion_mask",selected_motion_mask)
 	ready_for_display=selected_texture!=null
 	missing_label.visible=not ready_for_display
 	missing_label.text="الصورة غير متاحة" if language=="ar" else "Portrait unavailable"
@@ -295,10 +311,10 @@ func _sync_motion()->void:
 
 func _process(delta:float)->void:
 	if not _motion_allowed or not is_visible_in_tree():return
+	motion_time+=delta
 	_draw_tick+=delta
-	if _draw_tick<1.0/30.0:return
-	motion_time+=_draw_tick
-	_draw_tick=0.0
+	if _draw_tick+0.00001<1.0/30.0:return
+	_draw_tick=maxf(0.0,_draw_tick-floor((_draw_tick+0.00001)*30.0)/30.0)
 	if is_instance_valid(portrait_material):
 		portrait_material.set_shader_parameter("motion_time",motion_time)
 	if is_instance_valid(sparks):
@@ -312,4 +328,6 @@ func release()->void:
 	if is_instance_valid(hall_viewport):hall_viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
 	if is_instance_valid(portrait):portrait.texture=null
 	selected_texture=null
+	selected_motion_mask=null
+	if is_instance_valid(portrait_material):portrait_material.set_shader_parameter("motion_mask",null)
 	ready_for_display=false

@@ -115,7 +115,7 @@ func setup(host:Node3D) -> void:
 	_make_horse_life()
 	village._batch_static_decor(self)
 	village._filter_materials(self)
-	if village.mobile_runtime_budget:village.FIXED_BATCHES.install(self)
+	if village.mobile_runtime_budget:village.FIXED_BATCHES.install(self,true)
 
 func _make_ground_apron()->void:
 	var ground:=MeshInstance3D.new()
@@ -606,7 +606,7 @@ func _make_gardens()->void:
 			var x:=float(side)*16.2
 			var y:=0.0
 			if z>18.5 and side<0:y=0.0
-			village._garden_patch(self,Vector3(x,y,z),Vector2(.92,1.12),int(z*7))
+			village._garden_patch(self,Vector3(x,y,z),Vector2(.92,1.12),int(z*7),false)
 			_peripheral_tree(Vector3(x,y,z),.64,z*.33,int(z*2+float(side)*5))
 		for z in [.85,13.2]:
 			village._module(village.CLAY_POT,self,Vector3(side*12.9,COURT_LEVEL,z),Vector3.ONE*.82,z)
@@ -627,7 +627,8 @@ func _make_gardens()->void:
 	for at in [Vector3(31.8,WORK_LEVEL+.32,-8.5),Vector3(33.0,WORK_LEVEL+.32,8.3),Vector3(32.1,WORK_LEVEL+.32,25.2)]:
 		village._lush_tree(self,at,.70,at.z*.24,1)
 		village._module(village.REFERENCE_SHRUB,self,at+Vector3(.53,0,.30),Vector3.ONE*.39,at.z*.2)
-	_flower_beds()
+	# Owner requested no decorative flowers within the private estate.
+	# Retain trees, textured greenery, farms and all structural assets.
 	_make_outer_countryside()
 
 func _make_outer_countryside()->void:
@@ -689,10 +690,10 @@ func _make_outer_countryside()->void:
 	for side in [-1,1]:
 		for z in [25.4,30.0,36.2,45.0]:
 			var p:=Vector3(side*(3.7 if z<35 else 4.4),0,z)
-			village._garden_patch(roadside,p,Vector2(1.65,1.55),int(z+side))
+			village._garden_patch(roadside,p,Vector2(1.65,1.55),int(z+side),false)
 			village._lush_tree(roadside,p,.76,z*.14,3)
 		for p in [Vector3(side*13.7,0,27.5),Vector3(side*13.8,0,36.9),Vector3(side*17.2,0,-22.0)]:
-			village._garden_patch(roadside,p,Vector2(1.9,2.05),int(p.x*p.z))
+			village._garden_patch(roadside,p,Vector2(1.9,2.05),int(p.x*p.z),false)
 			_peripheral_tree(p,.65,p.z*.17,int(p.z))
 	# A roadside artisan shelter, out of the walking path and away from the
 	# resident/farm interactions inside the walls.
@@ -721,7 +722,7 @@ func _make_estate_meadows(parent:Node3D)->void:
 		var p:=patches[k]
 		var mm:=MultiMesh.new()
 		mm.transform_format=MultiMesh.TRANSFORM_3D
-		mm.mesh=village._frontage_plant_mesh()
+		mm.mesh=village._frontage_plant_mesh(false)
 		mm.instance_count=96
 		for i in mm.instance_count:
 			var theta:=rng.randf_range(0.0,TAU)

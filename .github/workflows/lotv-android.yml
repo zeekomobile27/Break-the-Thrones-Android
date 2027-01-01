@@ -226,7 +226,7 @@ jobs:
           mkdir -p "$LOTV_MOBILE_STARTUP_VISUAL"
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-mobile-startup-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/mobile_startup_budget_smoke.gd
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-mobile-startup-gl.log"
-          for f in mobile-startup-high-original mobile-startup-high; do test -s "$LOTV_MOBILE_STARTUP_VISUAL/$f.png"; done
+          for f in mobile-startup-high-original mobile-startup-high-274-equivalent mobile-startup-high; do test -s "$LOTV_MOBILE_STARTUP_VISUAL/$f.png"; done
           # Verify the shipped default renderer without forcing a command-line fallback.
           # The owner's Android handset cannot initialize Vulkan; genuine GL previews are required.
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-owner-hero-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_showroom_owner_smoke.gd
@@ -240,6 +240,11 @@ jobs:
           mkdir -p "$LOTV_HOUSE_PRACTICE_VISUAL"
           LOTV_TEST_LAZY_MOBILE=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-house-practice-gl.log" timeout 360s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/house_practice_smoke.gd
           grep -q 'PASS HOUSE_PRACTICE all 20 NPC action cards' "$RUNNER_TEMP/lotv-house-practice-gl.log"
+          export LOTV_PALACE_PRACTICE_VISUAL="$LOTV_VISUAL_REVIEW_DIR/palace-practice"
+          mkdir -p "$LOTV_PALACE_PRACTICE_VISUAL"
+          LOTV_TEST_LAZY_MOBILE=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-palace-practice-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/palace_practice_smoke.gd
+          grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-palace-practice-gl.log"
+          for f in practice-estate-exit practice-road practice-palace-portal practice-fountain-detour practice-four-line practice-palace-ruins; do test -s "$LOTV_PALACE_PRACTICE_VISUAL/$f.png"; done
           printf '%s\n' 'Targeted actual mobile startup and hero-window screenshots; no production account or phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
 
       - name: Render complete native world regression (full release)
@@ -256,11 +261,6 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-hero-motion-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_trial_motion_smoke.gd
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-hero-motion-gl.log"
           for f in hero-line-run-12 hero-line-run-36 hero-line-duck-15 hero-line-strike-27 hero-line-strike-54 hero-line-strike-67; do test -s "$LOTV_HERO_MOTION_VISUAL_DIR/$f.png"; done
-          export LOTV_PALACE_PRACTICE_VISUAL="$LOTV_VISUAL_REVIEW_DIR/palace-practice"
-          mkdir -p "$LOTV_PALACE_PRACTICE_VISUAL"
-          LOTV_TEST_LAZY_MOBILE=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-palace-practice-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/palace_practice_smoke.gd
-          grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-palace-practice-gl.log"
-          for f in practice-estate-exit practice-road practice-palace-portal practice-fountain-detour practice-four-line; do test -s "$LOTV_PALACE_PRACTICE_VISUAL/$f.png"; done
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-overnight-cosmetics-gl.log"
           for img in overnight-portrait-0-phase0 overnight-portrait-0-phase1 overnight-portrait-1-phase0 overnight-portrait-1-phase1 overnight-portrait-2-phase0 overnight-portrait-2-phase1 overnight-portrait-3-phase0 overnight-portrait-3-phase1 overnight-lion-store overnight-lion-estate overnight-lion-village overnight-lion-storm-0 overnight-lion-storm-1 overnight-lion-storm-2 overnight-lion-storm-3; do test -s "$LOTV_OVERNIGHT_VISUAL_DIR/$img.png"; done
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-owner-hero-gl.log"

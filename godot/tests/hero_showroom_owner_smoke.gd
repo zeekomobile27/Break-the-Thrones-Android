@@ -33,6 +33,12 @@ func _initialize()->void:call_deferred("_run")
 func _settle()->void:
 	for i in 4:await process_frame
 const IMAGE=preload("res://scripts/strategy/hero_living_portrait.gd")
+const PINNED_POINTS=[
+	[Vector2(.605,.20),Vector2(.35,.485),Vector2(.88,.445),Vector2(.32,.91),Vector2(.79,.985)],
+	[Vector2(.50,.09),Vector2(.60,.36),Vector2(.26,.47),Vector2(.30,.96),Vector2(.64,.96)],
+	[Vector2(.43,.09),Vector2(.75,.46),Vector2(.14,.48),Vector2(.11,.98),Vector2(.72,.98)],
+	[Vector2(.34,.12),Vector2(.16,.45),Vector2(.55,.43),Vector2(.135,.96),Vector2(.525,.98)]
+]
 var folder:=""
 var review_height:=1600
 func _wait_portrait(panel:Control)->void:
@@ -111,6 +117,12 @@ func _run()->void:
 		var bounds:Rect2=view.portrait.get_global_rect()
 		assert(view.get_global_rect().encloses(bounds))
 		assert(view.selected_texture.get_size()==(Vector2(1312,1199) if slot==0 else Vector2(1024,1536)))
+		assert(view.selected_motion_mask is Texture2D and view.selected_motion_mask.get_size()==Vector2(512,512),"Exact per-portrait motion map missing")
+		var motion_map:Image=view.selected_motion_mask.get_image()
+		assert(not motion_map.is_empty())
+		for point:Vector2 in PINNED_POINTS[slot]:
+			var value:=motion_map.get_pixelv(Vector2i(point*511.0))
+			assert(maxf(value.r,maxf(value.g,value.b))<.015,"Pinned face, hand, weapon or sole may not shift")
 		var source:Rect2=view.portrait_source_rect
 		var anchor:Vector2=source.position+source.size*IMAGE.BODY_ANCHORS[slot]
 		assert(absf(anchor.y-view.podium_anchor.y)<1.0 and absf(anchor.x-view.podium_anchor.x)<view.size.x*.09)

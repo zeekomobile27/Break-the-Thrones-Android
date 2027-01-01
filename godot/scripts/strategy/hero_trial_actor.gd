@@ -24,6 +24,7 @@ var blade_start:Node3D
 var blade_tip:Node3D
 var active_motion:=""
 var configured:=false
+var _yard_strike:=false
 var bone:Dictionary={}
 var neutral:Array[Transform3D]=[]
 var feet:Array[Vector3]=[]
@@ -40,9 +41,10 @@ var authored_blade_mesh:MeshInstance3D
 var authored_blade_surface:=-1
 var authored_blade_vertex:=-1
 
-func configure(which:int,practice_only:bool=false)->bool:
+func configure(which:int,practice_only:bool=false,yard_only:bool=false)->bool:
 	if configured or not is_inside_tree() or which<0 or which>=4:return false
 	slot=which
+	_yard_strike=yard_only and slot<2
 	var res:=load(ASSETS.hero_path(slot)) as PackedScene
 	if res==null:return false
 	model=res.instantiate() as Node3D
@@ -83,7 +85,7 @@ func configure(which:int,practice_only:bool=false)->bool:
 	else:
 		if not _measure_existing_blade():return false
 		if slot==2:_attach_lightning()
-	var cache_key:="%s:%s"%[ASSETS.hero_path(slot),str(practice_only)]
+	var cache_key:="%s:%s:%s"%[ASSETS.hero_path(slot),str(practice_only),str(_yard_strike)]
 	var lib:AnimationLibrary=_trial_clip_cache.get(cache_key)
 	if lib==null:
 		lib=AnimationLibrary.new()
@@ -238,15 +240,22 @@ func _strike(phase:float)->void:
 	var wrist_z:Array[float]=[.21,.12,.17,.31,.42,.28,.21]
 	var blade_y:Array[float]=[.48,.91,.98,.44,-.37,.03,.48]
 	var blade_z:Array[float]=[.83,.25,-.12,.90,.91,.95,.83]
+	if _yard_strike:
+		# Low forward cuts for the two cramped outer positions: no
+		# overhead swing through the original shade roof or tree.
+		wrist_y=[-.28,-.19,-.12,-.15,-.25,-.32,-.28]
+		wrist_z=[.15,.08,.14,.42,.47,.28,.15]
+		blade_y=[.18,.27,.34,.18,-.14,-.20,.18]
+		blade_z=[.90,.78,.73,.98,.97,.94,.90]
 	var segment:=0
 	while segment<cuts.size()-2 and phase>cuts[segment+1]:segment+=1
 	var u:=smoothstep(0.0,1.0,inverse_lerp(cuts[segment],cuts[segment+1],phase))
 	var thrust:=sin(phase*PI)*sin(phase*PI)
 	var lateral:=Vector3.UP.cross(forward).normalized()
 	var side_sign:=signf(_pos("upperarm."+sword_side).x)
-	_shift_global("pelvis",(forward*.052*thrust+Vector3.DOWN*(.045+.055*thrust))/rig_scale)
+	_shift_global("pelvis",(forward*.052*thrust+Vector3.DOWN*(.045+.055*thrust+(.17 if _yard_strike and slot==0 else .0)))/rig_scale)
 	_global_add("spine",lateral,deg_to_rad(4.0+8.0*thrust))
-	_global_add("chest",Vector3.UP,side_sign*sin(phase*TAU)*deg_to_rad(7.0))
+	_global_add("chest",Vector3.UP,side_sign*sin(phase*TAU)*deg_to_rad(2.0 if _yard_strike else 7.0))
 	for j in 2:
 		var side:String=["L","R"][j]
 		var stagger:=.12 if side!=sword_side else -.12
@@ -264,11 +273,11 @@ func _strike(phase:float)->void:
 	# The four props have different authored lengths. Limit the visible
 	# forward flourish so all four can stand on the same narrow line.
 	aim_z+=float([-.095,.018,-.155,-.030][slot])*thrust
-	var target:Vector3=shoulder+(away*.16+Vector3.UP*aim_y+forward*aim_z)/rig_scale
+	var target:Vector3=shoulder+(away*(.065 if _yard_strike else .16)+Vector3.UP*aim_y+forward*aim_z)/rig_scale
 	_two_segment(upper,lower,wrist,target,away+Vector3.DOWN*.43)
 	var b_y:=lerpf(blade_y[segment],blade_y[segment+1],u)
 	var b_z:=lerpf(blade_z[segment],blade_z[segment+1],u)
-	_aim_blade((forward*b_z+Vector3.UP*b_y+away*.035).normalized(),1.0)
+	_aim_blade((forward*b_z+Vector3.UP*b_y+away*(.012 if _yard_strike else .035)).normalized(),1.0)
 	# Unarmed counterbalance or shield stays close to the body.
 	var other:="R" if sword_side=="L" else "L"
 	var other_upper:="upperarm."+other
