@@ -9,7 +9,8 @@ ROOT=Path(__file__).resolve().parents[1]/"godot"
 dest=Path(sys.argv[1]).resolve()
 dest.mkdir(parents=True,exist_ok=True)
 allowed=("scripts/strategy/hero_", "scripts/strategy/royal_window.gd",
-         "assets/castle/icons/","assets/ui/","art/character/road_companion_idle.glb",
+         "assets/castle/icons/","assets/ui/","art/character/road_companion_idle.glb","art/overnight/",
+         "scripts/strategy/overnight_assets.gd","scripts/strategy/cosmetic_lightning.gd",
          "tests/hero_showroom_","tests/owner_hero_preview_smoke.gd")
 pending=["tests/hero_showroom_owner_smoke.gd","tests/hero_showroom_smoke.gd","tests/owner_hero_preview_smoke.gd"]
 visited=set()

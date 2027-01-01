@@ -30,6 +30,9 @@ const PRODUCTION_WORKPLACES={
 }
 const COURT=preload("res://art/world/referenceestatecourt.glb")
 const CASTLE_APPEARANCE=preload("res://scripts/strategy/castle_appearance.gd")
+const LION_DECORATION=preload("res://scripts/strategy/lion_decoration.gd")
+var lion_local_enabled:=false
+var last_lion_local_enabled:=false
 var village: Node3D
 var regions: Dictionary={}
 var labels:Array[Dictionary]=[]
@@ -796,23 +799,30 @@ func language_changed(lang:String) -> void:
 		d.node.text=d.ar if lang=="ar" else d.en
 
 func apply_receipt(tier:int,farm:int,expanded:bool) -> void:
-	if tier!=loaded_tier:
-		var stage_changed:=CASTLE_APPEARANCE.stage_for(tier)!=CASTLE_APPEARANCE.stage_for(loaded_tier) or loaded_tier<0
+	var cosmetic_changed:=lion_local_enabled!=last_lion_local_enabled
+	if tier!=loaded_tier or cosmetic_changed:
+		var stage_changed:=CASTLE_APPEARANCE.stage_for(tier)!=CASTLE_APPEARANCE.stage_for(loaded_tier) or loaded_tier<0 or cosmetic_changed
 		if stage_changed:
 			for c in keep_root.get_children():c.free()
-		if tier>0 and stage_changed:
-			var keep_scene:=CASTLE_APPEARANCE.scene_for(tier,true)
-			assert(keep_scene!=null)
-			var keep:Node3D=village._module(keep_scene,keep_root,Vector3.ZERO,CASTLE_APPEARANCE.local_scale(tier,true),CASTLE_APPEARANCE.local_yaw(tier))
-			keep.name="ReceiptCastleAppearance"
-			keep.set_meta("appearance_stage",CASTLE_APPEARANCE.stage_for(tier))
-			keep.set_meta("appearance_skin",CASTLE_APPEARANCE.FREE_SKIN)
-			keep_box=village._model_local_bounds(keep_root)
-			keep_box.position+=keep_root.position
-		elif tier<=0:
-			# Level zero is a visible bare stone foundation, not a completed
-			# castle claiming an upgrade that the server has not granted.
-			keep_box=AABB(Vector3(-9.6,KEEP_LEVEL-.12,-16.4),Vector3(12,.65,9.2))
+			var lion:Node3D=null
+			if lion_local_enabled:lion=LION_DECORATION.create(keep_root,10.6,village.VILLAGE_YAW)
+			if lion!=null:
+				var local_box:AABB=lion.transform*lion.bounds
+				keep_box=local_box
+				keep_box.position+=keep_root.position
+			elif tier>0:
+				var keep_scene:=CASTLE_APPEARANCE.scene_for(tier,true)
+				assert(keep_scene!=null)
+				var keep:Node3D=village._module(keep_scene,keep_root,Vector3.ZERO,CASTLE_APPEARANCE.local_scale(tier,true),CASTLE_APPEARANCE.local_yaw(tier))
+				keep.name="ReceiptCastleAppearance"
+				keep.set_meta("appearance_stage",CASTLE_APPEARANCE.stage_for(tier))
+				keep.set_meta("appearance_skin",CASTLE_APPEARANCE.FREE_SKIN)
+				keep_box=village._model_local_bounds(keep_root)
+				keep_box.position+=keep_root.position
+			else:
+				# Bare foundation remains the confirmed tier-zero default.
+				keep_box=AABB(Vector3(-9.6,KEEP_LEVEL-.12,-16.4),Vector3(12,.65,9.2))
+			last_lion_local_enabled=lion_local_enabled
 		regions["keep"]=keep_box
 		for l in labels:
 			if l.key=="keep":

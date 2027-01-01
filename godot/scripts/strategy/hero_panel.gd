@@ -5,6 +5,7 @@ extends Control
 const ROYAL=preload("res://scripts/strategy/royal_window.gd")
 const SH=preload("res://scripts/strategy/hero_showroom_skin.gd")
 const PREVIEW=preload("res://scripts/strategy/hero_model_preview.gd")
+const ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
 const STAGE_ART=preload("res://assets/ui/royal/hero-stage.svg")
 const EMBLEM=preload("res://assets/castle/icons/heroes.png")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
@@ -286,7 +287,7 @@ func _refresh()->void:_request({"action":"open"})
 func _retry()->void:_request(pending.duplicate() if not pending.is_empty() else {"action":"open"})
 
 func _action(action:String)->void:
-	if requesting or snapshot.is_empty() or not pending.is_empty() or not action in ACTIONS:return
+	if slot!=0 or requesting or snapshot.is_empty() or not pending.is_empty() or not action in ACTIONS:return
 	if action=="recruit" and not snapshot.recruitAvailable:return
 	if action=="start_training" and int(snapshot.trainingDurationMs)<=0:return
 	if action=="finish_training" and snapshot.training==null:return
@@ -312,7 +313,7 @@ func _empty_node(host:Node)->void:
 		c.queue_free()
 
 func _choose_slot(i:int)->void:
-	slot=clampi(i,0,2)
+	slot=clampi(i,0,ASSETS.HERO_PATHS.size()-1)
 	detail=""
 	_render()
 
@@ -322,25 +323,33 @@ func _show_detail(key:String)->void:
 
 func _render_roster()->void:
 	_empty_node(roster)
-	var names:=[_t("رفيق الدرب","Road companion"),_t("الرفيق الثاني","Second companion"),_t("الرفيق الثالث","Third companion")]
+	var names:Array=ASSETS.AR if language=="ar" else ASSETS.EN
 	var owned:=not snapshot.is_empty() and int(snapshot.level)>0
 	
-	for i in 3:
-		var b:=SH.button(names[i]+("\n"+_t("مقفل","Locked") if i>0 else ("\n"+_t("درجة %d","Lv %d")%int(snapshot.get("level",0)) if owned else "\n"+_t("غير منضم","Not recruited"))),_choose_slot.bind(i),18 if language=="ar" else 15)
+	for i in ASSETS.HERO_PATHS.size():
+		var b:=SH.button(names[i]+("\n"+_t("معاينة فقط","Preview only") if i>0 else ("\n"+_t("درجة %d","Lv %d")%int(snapshot.get("level",0)) if owned else "\n"+_t("غير منضم","Not recruited"))),_choose_slot.bind(i),18 if language=="ar" else 15)
 		b.icon=EMBLEM
 		b.expand_icon=true
 		b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP
-		b.custom_minimum_size=Vector2(152,116)
+		b.custom_minimum_size=Vector2(136,116)
 		b.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN
 		b.size_flags_vertical=Control.SIZE_SHRINK_BEGIN
 		SH.apply(b,i==slot)
 		roster.add_child(b)
-	collection=ROYAL.label(_t("الرفاق\n%d من 3","Companions\n%d / 3")%int(owned),17,ROYAL.MUTED)
-	collection.custom_minimum_size.x=112
+	collection=ROYAL.label(_t("الرفاق\n%d من 4","Companions\n%d / 4")%int(owned),17,ROYAL.MUTED)
+	# Explicit bidi paragraph direction; English digits and slash must
+	# never be reordered by the current Arabic system locale.
+	collection.layout_direction=Control.LAYOUT_DIRECTION_RTL if language=="ar" else Control.LAYOUT_DIRECTION_LTR
+	collection.text_direction=Control.TEXT_DIRECTION_RTL if language=="ar" else Control.TEXT_DIRECTION_LTR
+	collection.custom_minimum_size.x=100
 	collection.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
 	collection.tooltip_text=_t("عدد الرفاق المنضمين المؤكد","Confirmed recruited companion count")
 	roster.add_child(collection)
+	call_deferred("_ensure_selected_visible")
+
+func _ensure_selected_visible()->void:
+	if is_instance_valid(roster) and roster.get_child_count()>slot:roster_scroll.ensure_control_visible(roster.get_child(slot))
 
 func _release_preview()->void:
 	if is_instance_valid(preview):
@@ -350,6 +359,9 @@ func _release_preview()->void:
 	preview=null
 	preview_label=null
 	preview_motion_button=null
+
+func _on_preview_unavailable()->void:
+	if is_instance_valid(preview_label):preview_label.text=_t("تعذرت معاينة المجسم","3D preview unavailable")
 
 func _on_preview_ready()->void:
 	if is_instance_valid(preview_label):preview_label.hide()
@@ -374,9 +386,10 @@ func _side_button(text:String,key:String,texture:Texture2D)->Button:
 func _render_stage()->void:
 	preview_motion_button=null
 	if is_instance_valid(preview) and is_instance_valid(preview.get_parent()):preview.get_parent().remove_child(preview)
-	if slot!=0 or not visible:_release_preview()
+	var path:=ASSETS.hero_path(slot)
+	if not visible or (is_instance_valid(preview) and preview.model_path!=path):_release_preview()
 	_empty_node(stage)
-	var name_text:=_t("رفيق الدرب","Road companion") if slot==0 else (_t("الرفيق الثاني","Second companion") if slot==1 else _t("الرفيق الثالث","Third companion"))
+	var name_text:=ASSETS.hero_name(slot,language)
 	var stage_holder:=Control.new()
 	hero_stage_holder=stage_holder
 	stage_holder.name="HeroStageCanvas"
@@ -403,13 +416,15 @@ func _render_stage()->void:
 	center.offset_right=0
 	center.offset_top=0
 	center.offset_bottom=0
-	if slot==0 and visible and ResourceLoader.exists(PREVIEW.MODEL):
+	if visible and ResourceLoader.exists(path):
 		if not is_instance_valid(preview):
 			preview=PREVIEW.new()
+			preview.model_path=path
 			preview.ready_model.connect(_on_preview_ready)
+			preview.model_unavailable.connect(_on_preview_unavailable)
 		center.add_child(preview)
 		preview.custom_minimum_size.y=230
-		preview_label=ROYAL.label(_t("عرض الرفيق ثلاثي الأبعاد","3D companion preview") if preview.ready_for_display else _t("شارة الرفيق","Companion emblem"),18,ROYAL.MUTED)
+		preview_label=ROYAL.label(_t("عرض الرفيق ثلاثي الأبعاد","3D companion preview") if preview.ready_for_display else _t("جاري تجهيز المعاينة…","Preparing preview…"),18,ROYAL.MUTED)
 		stage_holder.add_child(preview_label)
 		preview_label.visible=not preview.ready_for_display
 		preview_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
@@ -422,7 +437,7 @@ func _render_stage()->void:
 		var emblem:=ROYAL.icon(EMBLEM,220)
 		if slot>0:emblem.modulate=Color(.36,.36,.36,1)
 		center.add_child(emblem)
-		center.add_child(ROYAL.label(_t("شارة الرفيق","Companion emblem") if slot==0 else _t("مقفل","Locked"),19,ROYAL.MUTED))
+		center.add_child(ROYAL.label(_t("شارة الرفيق","Companion emblem") if slot==0 else _t("المجسم غير متاح بعد","3D model not yet available"),19,ROYAL.MUTED))
 	var banner:=PanelContainer.new()
 	banner.name="HeroNameBanner"
 	banner.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -435,7 +450,7 @@ func _render_stage()->void:
 	words.add_theme_constant_override("separation",1)
 	banner.add_child(words)
 	words.add_child(ROYAL.label(name_text,25,GOLD))
-	var state:=_t("مقفل","Locked") if slot>0 else _t("درجة التأهيل %d / 3","Readiness %d / 3")%int(snapshot.get("level",0))
+	var state:=_t("معاينة فقط","Preview only") if slot>0 else _t("درجة التأهيل %d / 3","Readiness %d / 3")%int(snapshot.get("level",0))
 	banner.tooltip_text=state
 	var surround:=Panel.new()
 	surround.name="HeroOrnateStageBorder"
@@ -488,7 +503,7 @@ func _render_stage()->void:
 	next.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	next.name="HeroNext"
 	next.tooltip_text=_t("الرفيق التالي","Next companion")
-	next.disabled=slot==2
+	next.disabled=slot==ASSETS.HERO_PATHS.size()-1
 	stage_holder.add_child(next)
 	next.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	next.offset_left=-77
@@ -519,7 +534,7 @@ func _render_detail_overlay(holder:Control)->void:
 	match detail:
 		"help":
 			title_text=_t("دليل الرفاق","Companion guide")
-			msg=_t("تتقدم عبر المهام والتأهيل المجاني. يؤكد السيرفر كل خطوة. لا يوجد شراء أو قتال أو مسير قبل اكتمال تلك الأنظمة.","Progress through missions and free readiness. Every step is server-confirmed. No purchases, combat or travel before those systems are implemented.")
+			msg=_t("تتقدم عبر المهام والتأهيل المجاني. يؤكد السيرفر كل خطوة. لا يوجد شراء أو قتال أو مسير قبل اكتمال تلك الأنظمة.","Progress through missions and free readiness. Every step is server-confirmed. No purchases, combat or travel before those systems are implemented.") if slot==0 else _t("معاينة المجسم وحركاته فقط؛ لا يتم امتلاك البطل أو دفع أي مبلغ.","Preview the model and motion only; no ownership or payment.")
 		"readiness":
 			title_text=_t("التأهيل","Readiness")
 			msg=_t("الدرجة المؤكدة: %d / 3","Confirmed readiness: %d / 3")%int(snapshot.get("level",0)) if slot==0 and not snapshot.is_empty() else _t("التأهيل غير متاح لهذا الرفيق.","Readiness is unavailable for this companion.")
@@ -528,7 +543,7 @@ func _render_detail_overlay(holder:Control)->void:
 				msg+="\n"+_t("تأهيل لمهام القوافل المستقبلية؛ بلا قتال أو مسير. التأهيل مجاني، ويؤكد السيرفر كل درجة.","Future caravan readiness; no combat or travel. Readiness is free and every level is server-confirmed.")
 		"story":
 			title_text=_t("القصة","Story")
-			msg=_t("تفتح الشخصية من القصة والمهام الخاصة بها.","This companion unlocks through their own story and missions.")
+			msg=_t("تفتح الشخصية من القصة والمهام الخاصة بها.","This companion unlocks through their own story and missions.") if slot==0 else _t("هذه معاينة فقط. نظام الشظايا والامتلاك غير متاح بعد.","Preview only. Shards and ownership are not available yet.")
 		"skills","gear":
 			title_text=_t("المهارات","Skills") if detail=="skills" else _t("التجهيز","Gear")
 			msg=_t("ستتاح بعد اكتمال النظام الخاص بالرفاق.","Available when the companion system is complete.")
@@ -558,7 +573,11 @@ func _render()->void:
 	_empty_node(body)
 	_render_roster()
 	_render_stage()
-	close_button.disabled=requesting
+	close_button.disabled=requesting and slot==0
+	if slot!=0:
+		_put(_t("معاينة البطل فقط","Hero preview only"),25,GOLD)
+		_put(_t("الامتلاك والشظايا غير متاحين بعد.","Ownership and shards are not available yet."))
+		return
 	if requesting:
 		_put(_t("جاري استرجاع حالة الرفيق…","Retrieving companion state…"),21,GOLD)
 		return
@@ -570,10 +589,6 @@ func _render()->void:
 	if snapshot.is_empty():
 		_put(_t("حالة الرفيق غير متاحة حاليًا.","The companion is currently unavailable."))
 		_btn(_t("تحديث","Refresh"),_refresh)
-		return
-	if slot!=0:
-		_put(_t("مقفل حتى مهمته الخاصة","Locked until their own mission"),25,GOLD)
-		_put(_t("لا يمكن شراؤه أو فتحه الآن.","Cannot be purchased or unlocked yet."))
 		return
 	# Approved compact footer: one confirmed status rail (progress / refresh)
 	# and one level / primary readiness / gear action row. Help retains the

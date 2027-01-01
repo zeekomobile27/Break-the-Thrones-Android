@@ -1,5 +1,7 @@
 """Synthetic ZIP/PCK marker fixtures only; no APK signing or runtime credentials."""
 import io
+import pathlib
+import re
 import unittest
 import zipfile
 
@@ -7,6 +9,15 @@ from verify_strategy_pack import DIRECT_REQUIRED, PCK_REQUIRED, verify_package
 
 
 RESIDENT_MODULES = ("resident_request_contract.gd", "resident_request_panel.gd")
+SHOWROOM_CURRENT = (
+    "hero-window-reference.png", "hero-stage-frame-reference.png",
+    "hero-control-reference.png", "hero-control-hover-reference.png",
+    "hero-control-pressed-reference.png", "hero-control-disabled-reference.png",
+    "hero-control-selected-reference.png", "hero-level-badge.svg",
+    "hero-arrow-left.svg", "hero-arrow-right.svg",
+    "reference-hall-atlas.jpg", "reference-hall-distant.jpg",
+)
+SHOWROOM_SUPERSEDED = ("hero-window.svg","hall-stone.jpg","hall-inlay.jpg")
 
 
 def fixture(packed=False, missing=(), extra=(), compiled=False):
@@ -43,6 +54,31 @@ class StrategyPackMarkers(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "Missing strategic resource: " + name):
                         verify_package(fixture(packed=packed, missing=(name,)))
 
+    def test_approved_showroom_guard_matches_actual_production_script_refs(self):
+        root=pathlib.Path(__file__).resolve().parents[1]/"godot"
+        scripts=(root/"scripts/strategy/hero_showroom.gd",root/"scripts/strategy/hero_showroom_skin.gd")
+        current={pathlib.Path(p).name for s in scripts for p in re.findall(r'"res://([^"\n]+)"',s.read_text()) if "/showroom/" in p}
+        self.assertEqual(current,set(SHOWROOM_CURRENT))
+        for req in (DIRECT_REQUIRED,PCK_REQUIRED):
+            self.assertTrue(current.issubset(req))
+            self.assertTrue(set(SHOWROOM_SUPERSEDED).isdisjoint(req))
+        for filename in current:
+            self.assertTrue((root/"assets/ui/showroom"/filename).is_file())
+
+    def test_every_current_showroom_asset_independently_required(self):
+        for packed in (False,True):
+            for name in SHOWROOM_CURRENT:
+                with self.subTest(packed=packed, missing=name):
+                    with self.assertRaisesRegex(RuntimeError,"Missing strategic resource: "+re.escape(name)):
+                        verify_package(fixture(packed=packed,missing=(name,)))
+
+    def test_overnight_models_and_modules_are_independently_required(self):
+        for packed in (False, True):
+            for name in ("female_warrior.glb","wolf_warrior.glb","white_knight.glb","lion_base.glb","lion_palace.glb","lion_decoration.gd","overnight_assets.gd"):
+                with self.subTest(packed=packed, missing=name):
+                    with self.assertRaisesRegex(RuntimeError, "Missing strategic resource: " + name):
+                        verify_package(fixture(packed=packed, missing=(name,)))
+
     def test_weekly_intro_stage_required_in_both_exports(self):
         for packed in (False, True):
             with self.subTest(packed=packed):
@@ -54,6 +90,7 @@ class StrategyPackMarkers(unittest.TestCase):
             for name in ("resident_request_smoke.gd", "resident_request_smoke.gdc",
                          "daily_life_smoke.gd", "repeated_mesh_index_review.gdc",
                          "weekly_intro_scene_review.gd", "weekly_intro_scene_review.gdc",
+                         "overnight_cosmetics_smoke.gd", "overnight_missing_asset_review.gdc",
                          "tests/new_review.gd", "tests/new_review.gdc"):
                 with self.subTest(packed=packed, review=name):
                     with self.assertRaisesRegex(RuntimeError, "Forbidden review test directory|Forbidden preview resource"):

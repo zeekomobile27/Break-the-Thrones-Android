@@ -3,14 +3,20 @@ extends Control
 ## during login or world navigation and never changes the real village camera.
 ## Selecting another companion or closing the roster releases the viewport.
 signal ready_model
+signal model_unavailable
 const LOADER=preload("res://scripts/strategy/hero_preview_loader.gd")
 const MODEL=LOADER.MODEL
+const ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
+const LIGHTNING=preload("res://scripts/strategy/cosmetic_lightning.gd")
+var model_path:=MODEL
+var new_hero:=false
 const R=preload("res://scripts/strategy/royal_window.gd")
 const SHOWROOM=preload("res://scripts/strategy/hero_showroom.gd")
 const EMBLEM=preload("res://assets/castle/icons/heroes.png")
 var holder:SubViewportContainer
 var viewport:SubViewport
 var preview_instance:Node3D
+var model_facing:Node3D
 var preview_player:AnimationPlayer
 var loop_clip:StringName=&""
 var fallback:TextureRect
@@ -37,7 +43,7 @@ func _ready()->void:
 	add_child(fallback)
 	fallback.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-func has_asset()->bool:return ResourceLoader.exists(MODEL)
+func has_asset()->bool:return ResourceLoader.exists(model_path)
 
 func open_model(lang:String)->void:
 	language=lang
@@ -58,13 +64,28 @@ func _receive_loaded_model(res:PackedScene)->void:
 	loader=null
 	if not requested or not is_inside_tree():return
 	requested=false
-	if res==null:return
+	if res==null:
+		model_unavailable.emit()
+		return
 	preview_instance=res.instantiate() as Node3D
-	if not is_instance_valid(preview_instance):return
+	if not is_instance_valid(preview_instance):
+		model_unavailable.emit()
+		return
 	var players:=preview_instance.find_children("*","AnimationPlayer",true,false)
 	var skeletons:=preview_instance.find_children("*","Skeleton3D",true,false)
 	var mounted_bones:=false
-	if skeletons.size()==1:
+	new_hero=model_path!=MODEL
+	if new_hero:
+		# An actual skinned armature and two authored nonempty motion clips;
+		# never accept a mesh or static image as an animated hero.
+		var skinned:=false
+		for child in preview_instance.find_children("*","MeshInstance3D",true,false):
+			var m:=child as MeshInstance3D
+			if m.skin!=null:skinned=true
+		if skinned:
+			for sk in skeletons:
+				if (sk as Skeleton3D).get_bone_count()>=12:on_foot=true
+	elif skeletons.size()==1:
 		# Godot joins the two glTF skins when the rider root is attached to a
 		# horse bone. It retains all 195 original bones plus one mount node.
 		var sk:=skeletons[0] as Skeleton3D
@@ -78,6 +99,7 @@ func _receive_loaded_model(res:PackedScene)->void:
 	if players.size()<1 or not (mounted_bones or on_foot):
 		preview_instance.free()
 		preview_instance=null
+		model_unavailable.emit()
 		return
 	for p in players:
 		var a:=p as AnimationPlayer
@@ -87,9 +109,10 @@ func _receive_loaded_model(res:PackedScene)->void:
 				preview_player=a
 				break
 		if is_instance_valid(preview_player):break
-	if not is_instance_valid(preview_player):
+	if not is_instance_valid(preview_player) or (new_hero and not _authored_walk(preview_player)):
 		preview_instance.free()
 		preview_instance=null
+		model_unavailable.emit()
 		return
 	_build_preview_world()
 	ready_for_display=true
@@ -111,8 +134,18 @@ func _build_preview_world()->void:
 	holder.add_child(viewport)
 	var stage:=Node3D.new()
 	viewport.add_child(stage)
-	stage.add_child(preview_instance)
-	if on_foot:
+	# Rotate only one model pivot to compensate the verified GLTF
+	# front direction. Preserve original asset translations, stage,
+	# camera framing, atmosphere, lighting and player input.
+	model_facing=Node3D.new()
+	model_facing.name="HeroFacingPivot"
+	stage.add_child(model_facing)
+	model_facing.add_child(preview_instance)
+	if on_foot:model_facing.rotation.y=ASSETS.hero_yaw_for(model_path)
+	if new_hero:
+		_fit_new_hero()
+		if model_path==ASSETS.HERO_PATHS[2]:_add_wolf_lightning()
+	elif on_foot:
 		var fit:=lerpf(.92,1.0,clampf((float(size.x)/maxf(size.y,1.0)-.50)/.15,0.0,1.0))
 		preview_instance.scale=Vector3.ONE*fit
 	if not on_foot:_tint_display_horse()
@@ -168,6 +201,43 @@ func _build_preview_world()->void:
 	loop_clip=animation_name
 	preview_player.play(loop_clip)
 	preview_player.animation_finished.connect(_on_animation_finished)
+
+func _authored_walk(player:AnimationPlayer)->bool:
+	var found_idle:=false
+	var found_walk:=false
+	for clip in player.get_animation_list():
+		var animation:=player.get_animation(clip)
+		if animation==null or animation.length<=.15 or animation.get_track_count()<2:continue
+		if str(clip).contains("HeroIdle"):found_idle=true
+		if str(clip).contains("HeroWalk"):found_walk=true
+	return found_idle and found_walk
+
+func _fit_new_hero()->void:
+	var a:=ASSETS.mesh_bounds(preview_instance)
+	if not a.size.is_finite() or a.size.y<.001:return
+	var aspect:=float(size.x)/maxf(size.y,1.0)
+	# Keep feet on the existing dais and fit attached cape/sword/shield.
+	# Original hero camera and hall geometry/lighting remain untouched.
+	var width_limit:=minf(1.32,maxf(1.07,aspect*2.03))
+	var span:=maxf(maxf(a.size.x,a.size.z),.001)
+	var fit:=minf(1.77/a.size.y,width_limit/span)
+	preview_instance.scale*=fit
+	var center:=a.get_center()
+	preview_instance.position-=Vector3(center.x,a.position.y,center.z)*fit
+
+func _add_wolf_lightning()->void:
+	# The endpoints are exported marker nodes parented to the moving sword.
+	# Fail gracefully if missing: never attach arcs to the face/hands by guess.
+	var start:=preview_instance.find_child("SwordFXStart",true,false) as Node3D
+	var end:=preview_instance.find_child("SwordFXEnd",true,false) as Node3D
+	if start==null or end==null:return
+	var fx=LIGHTNING.new()
+	fx.name="WolfSwordElectricity"
+	fx.amplitude=.035
+	fx.width=.0033
+	preview_instance.add_child(fx)
+	fx.starts.append(start)
+	fx.ends.append(end)
 
 func _rotate_display(delta:float)->void:
 	if not is_instance_valid(display_camera):return
@@ -252,11 +322,13 @@ func release()->void:
 		holder.queue_free()
 	holder=null
 	viewport=null
+	model_facing=null
 	display_camera=null
 	showroom=null
 	preview_instance=null
 	preview_player=null
 	ready_for_display=false
 	on_foot=false
+	new_hero=false
 	if is_instance_valid(fallback):fallback.show()
 

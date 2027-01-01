@@ -124,6 +124,7 @@ jobs:
           # Bundle the exact artistically reviewed owner-derived skinned GLB.
           # This is a local build input, never a runtime download or external URL.
           python3 tools/assemble_owner_hero_asset.py
+          python3 tools/assemble_overnight_assets.py
           test -s godot/art/character/road_companion_idle.glb
           test -s godot/art/character/layan_story.glb
 
@@ -155,6 +156,7 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/starter_pack_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/starter_pack_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/story_live_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/story_live_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/weekly_intro_scene_review.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/weekly_intro_scene_review.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/overnight_cosmetics_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/overnight_cosmetics_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_panel_smoke.log" timeout 60s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_panel_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/market_story_stage_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/market_story_stage_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/owner_hero_preview_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/owner_hero_preview_smoke.gd
@@ -230,8 +232,13 @@ jobs:
           fi
           # Verify the shipped default renderer without forcing a command-line fallback.
           # The owner's Android handset cannot initialize Vulkan; genuine GL previews are required.
+          export LOTV_OVERNIGHT_VISUAL_DIR="$LOTV_VISUAL_REVIEW_DIR/overnight"
+          mkdir -p "$LOTV_OVERNIGHT_VISUAL_DIR"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-overnight-cosmetics-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/overnight_cosmetics_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-owner-hero-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_showroom_owner_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-royal-r4-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/royal_window_visual_review.gd
+          grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-overnight-cosmetics-gl.log"
+          for img in overnight-hero-1-idle overnight-hero-1-walk overnight-hero-2-idle overnight-hero-2-walk overnight-hero-3-idle overnight-hero-3-walk overnight-lion-store overnight-lion-estate overnight-lion-village; do test -s "$LOTV_OVERNIGHT_VISUAL_DIR/$img.png"; done
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-owner-hero-gl.log"
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-royal-r4-gl.log"
           for preview in owner-hero-idle-ar.png owner-hero-walk-ar.png owner-hero-idle-en.png store-0-ar.png store-1-ar.png store-0-en.png store-1-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"; done
@@ -371,6 +378,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/assemble_owner_hero_asset.py
+          python3 tools/assemble_overnight_assets.py
           python3 tools/create_owner_hero_review_project.py "$RUNNER_TEMP/hero-review"
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/hero-import.log" timeout 180s "$GODOT_BIN" --headless --editor --path "$RUNNER_TEMP/hero-review" --import
       - name: Verify actual stage, rig, controls and resource release headlessly

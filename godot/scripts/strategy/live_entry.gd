@@ -7,6 +7,10 @@ const OutdoorHUD=preload("res://scripts/strategy/outdoor_royal_hud.gd")
 const ARC=preload("res://scripts/strategy/context_arc.gd")
 const PRODUCTION=preload("res://scripts/strategy/production_coordinator.gd")
 const STORE=preload("res://scripts/strategy/store_panel.gd")
+const LION_PREVIEW=preload("res://scripts/strategy/lion_preview_panel.gd")
+const OVERNIGHT_ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
+var lion_preview_panel:Control
+var lion_preview_seat:=-1
 const STARTER_PACK=preload("res://scripts/strategy/starter_pack_panel.gd")
 const DAILY=preload("res://scripts/strategy/daily_life_contract.gd")
 const DAILY_PANEL=preload("res://scripts/strategy/daily_life_panel.gd")
@@ -158,6 +162,8 @@ func _clear_outdoor_selection()->void:
 	_update_info()
 
 func _close_outdoor_overlays()->void:
+	lion_preview_seat=-1
+	if is_instance_valid(lion_preview_panel):lion_preview_panel.clear()
 	if is_instance_valid(store_panel):store_panel.hide()
 	if is_instance_valid(outdoor_arc):outdoor_arc.close()
 	if is_instance_valid(outdoor_royal_hud):outdoor_royal_hud.hide_modal()
@@ -350,7 +356,12 @@ func _strategy_ready(data: Dictionary) -> void:
 	var was_ready:=world_ready
 	snapshot=data
 	outdoor_hire_enabled=PRODUCTION.valid_production(snapshot)
+	var previous_test_seat:=local_lion_test_seat
 	own_seat=int(data.ownSeat)
+	if local_lion_test_seat!=own_seat:local_lion_test_seat=-1
+	if lion_preview_seat!=-1 and lion_preview_seat!=own_seat:
+		lion_preview_seat=-1
+		if is_instance_valid(lion_preview_panel):lion_preview_panel.clear()
 	world_ready=true
 	configure_distant_architecture(int(data.memberCount))
 	if _resident_pending():
@@ -385,7 +396,7 @@ func _strategy_ready(data: Dictionary) -> void:
 		var stage_changed:=CASTLE_APPEARANCE.stage_for(previous_tier)!=CASTLE_APPEARANCE.stage_for(tier)
 		var had_residence:=previous_tier>0 or not previous_name.is_empty()
 		var has_residence:=tier>0 or not owner_name.is_empty()
-		var changed:=stage_changed or had_residence!=has_residence
+		var changed:=stage_changed or had_residence!=has_residence or (i==previous_test_seat and previous_test_seat!=local_lion_test_seat)
 		var farm_changed:=previous_expanded!=expanded or (expanded and previous_farm!=farm)
 		# Old path retained only for offline same-receipt A/B timing.
 		if legacy_full_plot_receipt_review:
@@ -507,6 +518,7 @@ func _prepare_private() -> void:
 func _refresh_private() -> void:
 	if not is_instance_valid(private_court) or own_seat<0:
 		return
+	private_court.estate.lion_local_enabled=local_lion_test_seat==own_seat
 	private_court.apply_receipt(int(lots[own_seat].tier),int(lots[own_seat].farmTier),bool(lots[own_seat].expanded))
 	private_court.language_changed(language)
 
@@ -657,6 +669,7 @@ func _open_store()->void:
 func _store_route(key:String)->void:
 	if not world_ready or request_busy:return
 	match key:
+		"lion_preview":_open_lion_preview()
 		"castle","farm":
 			_focus_own()
 			if private_view and is_instance_valid(private_court):
@@ -673,6 +686,35 @@ func _store_route(key:String)->void:
 		"heroes":
 			_focus_own()
 			if private_view and is_instance_valid(private_court):private_court._hud_pressed("heroes")
+
+func _open_lion_preview()->void:
+	if not world_ready or own_seat<0 or request_busy or not OVERNIGHT_ASSETS.lion_available():return
+	if not is_instance_valid(store_panel):return
+	if not is_instance_valid(lion_preview_panel):
+		lion_preview_panel=LION_PREVIEW.new()
+		store_panel.get_parent().add_child(lion_preview_panel)
+		lion_preview_panel.closed.connect(_open_store)
+		lion_preview_panel.apply_requested.connect(_set_lion_local_test)
+	lion_preview_seat=own_seat
+	lion_preview_panel.present(language,local_lion_test_seat==own_seat)
+
+func _set_lion_local_test(enabled:bool)->void:
+	# Device/session-local trial. Never alter receipt, balance, tier, names,
+	# backend requests, or other plots. It resets when signing out.
+	if not world_ready or own_seat<0 or own_seat>=lots.size() or lion_preview_seat!=own_seat or not bool(lots[own_seat].get("owned",false)):return
+	lion_preview_seat=-1
+	if enabled and not OVERNIGHT_ASSETS.lion_available():return
+	var next:=own_seat if enabled else -1
+	if next==local_lion_test_seat:return
+	local_lion_test_seat=next
+	_build_plot(own_seat)
+	if enabled and not bool(lots[own_seat].get("lion_preview_active",false)):
+		local_lion_test_seat=-1
+		_build_plot(own_seat)
+		_status_message(_t("تعذر تجهيز الزينة؛ بقي المظهر الأصلي.","Decoration unavailable; default appearance preserved."))
+	_filter_materials(lots[own_seat].visual)
+	_refresh_private()
+	_update_info()
 
 func _starter_pack_available()->bool:
 	return world_ready and STARTER_PACK.valid_pack(snapshot)
@@ -815,7 +857,7 @@ func _deliver_resident_request()->void:
 	session.strategy_request(pending_action.duplicate(true))
 
 func _production_overlay_open()->bool:
-	return (is_instance_valid(store_panel) and store_panel.is_visible_in_tree()) or (is_instance_valid(resident_request_panel) and resident_request_panel.is_visible_in_tree()) or (is_instance_valid(daily_panel) and daily_panel.is_visible_in_tree()) or (is_instance_valid(starter_pack_panel) and starter_pack_panel.is_visible_in_tree()) or (is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch()) or (is_instance_valid(private_court) and ((is_instance_valid(private_court.story_panel) and private_court.story_panel.is_visible_in_tree()) or (is_instance_valid(private_court.hero_panel) and private_court.hero_panel.is_visible_in_tree())))
+	return (is_instance_valid(lion_preview_panel) and lion_preview_panel.is_visible_in_tree()) or (is_instance_valid(store_panel) and store_panel.is_visible_in_tree()) or (is_instance_valid(resident_request_panel) and resident_request_panel.is_visible_in_tree()) or (is_instance_valid(daily_panel) and daily_panel.is_visible_in_tree()) or (is_instance_valid(starter_pack_panel) and starter_pack_panel.is_visible_in_tree()) or (is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch()) or (is_instance_valid(private_court) and ((is_instance_valid(private_court.story_panel) and private_court.story_panel.is_visible_in_tree()) or (is_instance_valid(private_court.hero_panel) and private_court.hero_panel.is_visible_in_tree())))
 
 func _input(event:InputEvent)->void:
 	if _production_overlay_open():return
@@ -895,6 +937,9 @@ func _failure(code: String) -> void:
 		_account_status(message)
 
 func _signed_out() -> void:
+	lion_preview_seat=-1
+	local_lion_test_seat=-1
+	if is_instance_valid(lion_preview_panel):lion_preview_panel.clear()
 	# Stop any optional story presentation synchronously, even when the
 	# boot flow uses a deferred scene change. Never retain a staged actor.
 	if is_instance_valid(private_court):

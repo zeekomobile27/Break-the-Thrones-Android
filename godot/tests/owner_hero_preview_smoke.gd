@@ -82,6 +82,11 @@ func _run()->void:
 	var vp:SubViewport=view.viewport
 	assert(vp.own_world_3d and vp.get_world_3d()!=root.get_world_3d())
 	var camera:Camera3D=view.display_camera
+	assert(is_instance_valid(view.model_facing) and absf(absf(view.model_facing.rotation.y)-PI)<.001,"Original model needs the verified 180-degree correct front")
+	var head_on:Vector3=view.model_facing.global_basis*MODEL.ASSETS.hero_authored_front(MODEL.MODEL)
+	var towards_camera:Vector3=camera.global_position-view.model_facing.global_position
+	towards_camera.y=0
+	assert(head_on.normalized().dot(towards_camera.normalized())>.90,"Default pose not front-facing")
 	var before:=camera.transform
 	view._rotate_display(.35)
 	assert(not camera.transform.is_equal_approx(before) and camera.get_world_3d()!=root.get_world_3d())
@@ -99,7 +104,8 @@ func _run()->void:
 	assert(panel.preview==view and view.viewport==vp,"receipt redraw recreated preview")
 	panel._choose_slot(1)
 	await _settle()
-	assert(not is_instance_valid(panel.preview) and not is_instance_valid(vp))
+	assert(not is_instance_valid(view) and not is_instance_valid(vp))
+	assert(not is_instance_valid(panel.preview) or panel.preview.model_path==PANEL.ASSETS.hero_path(1))
 	panel.open_for(fake,"en")
 	await _wait_model(panel)
 	await _snap("owner-hero-idle-en.png")

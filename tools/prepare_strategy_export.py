@@ -25,6 +25,13 @@ def references(selected):
             for resource in PAT.findall(source.read_text(encoding="utf-8")):
                 if resource not in seen:
                     pending.append(resource)
+        elif source.suffix == ".glb" and source.parent == ROOT/"art/overnight":
+            # Godot extracts embedded GLB image bufferViews under these
+            # model-specific names during import. Include only those actual
+            # imported textures, not arbitrary art or test fixture paths.
+            for image in source.parent.glob(source.stem+"_*"):
+                if image.is_file() and image.suffix.lower() in (".png",".jpg",".jpeg",".webp",".ktx2"):
+                    pending.append("res://"+image.relative_to(ROOT).as_posix())
         elif source.name in ('reference_tree.glb','reference_tree_far.glb','reference_tree_overview.glb'):
             # The real olive detail levels reference the same external
             # texture files. Explicitly include them in both signed packs.

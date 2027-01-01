@@ -6,6 +6,8 @@ const NPC_HOME = preload("res://art/world/referencehome1.glb")
 # One skin/stage catalog shared with the private courtyard. Model resources
 # load on demand and are reused; approval-level exterior silhouette is retained.
 const CASTLE_APPEARANCE=preload("res://scripts/strategy/castle_appearance.gd")
+const LION_DECORATION=preload("res://scripts/strategy/lion_decoration.gd")
+var local_lion_test_seat:=-1
 const CASTLE_WALLS = preload("res://art/world/referencecastlewalls.glb")
 const MOUNTED_CASTLE_WALLS = preload("res://art/world/referencemountedcastlewalls.glb")
 const PUBLIC_VALLEY_ROADS = preload("res://art/world/public_valley_road_mask.png")
@@ -1437,6 +1439,8 @@ func _build_plot(index: int) -> void:
 	lot.holder.add_child(parent)
 	lot.visual = parent
 	lot["residence"]=null
+	lot.erase("cosmetic_bounds")
+	lot.erase("lion_preview_active")
 	lots[index] = lot
 	var t := int(lot.tier)
 	# Vacant land still has no castle. An assigned but undeveloped holding
@@ -1474,6 +1478,24 @@ func _build_plot(index: int) -> void:
 	# width remains under 12.4m and spacing stays 13.5m.
 	var walls:=_module(MOUNTED_CASTLE_WALLS if t>=2 else CASTLE_WALLS,residence,Vector3.ZERO,Vector3(1.11,1.0,1.0))
 	walls.set_meta("distant_architecture_kind","walls")
+	# This one temporary decoration is visual, local to the authenticated
+	# owner seat. All other plot architecture and tiers are unchanged.
+	if index==local_lion_test_seat and bool(lot.get("owned",false)):
+		var lion:=LION_DECORATION.create(residence,8.6,VILLAGE_YAW)
+		if lion!=null:
+			lion.position=Vector3(-.35,.075,-.25)
+			var marble:=LION_DECORATION.marble_floor(residence)
+			if marble==null:
+				lion.free()
+				lion=null
+		if lion!=null:
+			lot["residence"]=residence
+			lot["lion_preview_active"]=true
+			var box:AABB=lion.transform*lion.bounds
+			lot["cosmetic_bounds"]=box.merge(walls.transform*_model_local_bounds(walls))
+			lots[index]=lot
+			if bool(lot.get("expanded",false)):_build_farm_strip(parent,int(lot.get("farmTier",0)))
+			return
 	if t>0:
 		# Uniform map representation keeps the real staircase, arch, towers
 		# and carved marble of the private keep. All copies share mesh/material
@@ -1927,9 +1949,9 @@ func _pick(screen: Vector2) -> void:
 		var lot:Dictionary=lots[i]
 		var tier:=int(lot.tier)
 		var residence:Node3D=lot.get("residence")
-		if not is_instance_valid(residence) or not home_bounds_by_tier.has(tier):
+		if not is_instance_valid(residence) or (not lot.has("cosmetic_bounds") and not home_bounds_by_tier.has(tier)):
 			continue
-		var box:AABB=home_bounds_by_tier[tier]
+		var box:AABB=lot.get("cosmetic_bounds",home_bounds_by_tier.get(tier,AABB()))
 		var d:=_ray_box_distance(origin,direction,residence,box)
 		if d<best:
 			best=d

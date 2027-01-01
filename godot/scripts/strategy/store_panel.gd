@@ -5,6 +5,7 @@ signal route_requested(route:String)
 const R=preload("res://scripts/strategy/royal_window.gd")
 const PACK=preload("res://scripts/strategy/starter_pack_panel.gd")
 const MARKET=preload("res://scripts/strategy/market_contract.gd")
+const ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
 const ICONS={
 	"castle":preload("res://assets/castle/icons/castle.png"),
 	"wood":preload("res://assets/castle/icons/wood.png"),
@@ -165,7 +166,8 @@ func _render()->void:
 					_card("stone" if good=="marble" else good,names[good],amount,prices,_t("عرض في السوق","View in market"),"market",bool(receipt.market.unlocked))
 		2:
 			_card("castle",_t("المسكن التاريخي","Historical home"),_t("المظهر الأساسي يتطور تلقائيًا مع مستوى المسكن.","The original appearance develops with your home level."),_t("المظهر الأساسي","Default appearance"),view,"castle",ready)
-			_card("crown",_t("زينات إضافية","Additional skins"),_t("لا توجد زينات مدفوعة منشورة في هذه النسخة.","No paid skins have been released in this version."),later,later,"",false)
+			var available:=ASSETS.lion_available()
+			_card("crown",_t("زينة الأسد العائمة","Floating Lion"),_t("معاينة ثلاثية الأبعاد وتجربة مجانية مؤقتة فقط.","3D preview and temporary free visual test only."),_t("مجانية للتجربة","Free to test") if available else later,_t("معاينة الزينة","Preview decoration") if available else later,"lion_preview",ready and available)
 		3:
 			_card("heroes",_t("رفيق الدرب","Road companion"),_t("يفتح بالقصة والتأهيل؛ لا يتطلب دفعًا.","Unlocked through story and readiness; no payment required."),_t("مجاني","Free"),_t("فتح الأبطال","Open heroes"),"heroes",ready)
 			_card("gold",_t("تجهيزات الفرسان","Rider equipment"),_t("تتاح بعد اكتمال مراحل الرفاق.","Available after the companion stages are complete."),later,later,"",false)

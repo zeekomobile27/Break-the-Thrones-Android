@@ -115,26 +115,29 @@ func _run()->void:
 			hero.help_button.text="مساعدة" if lang=="ar" else "Help"
 			hero.snapshot=fake.duplicate(true)
 			hero.show()
-			for slot in 3:
+			for slot in 4:
 				hero._choose_slot(slot)
 				await _settle()
 				_inside(hero.heading,root.get_visible_rect())
 				_inside(hero.close_button,root.get_visible_rect())
 				_inside(hero.help_button,root.get_visible_rect())
-				assert(hero.roster.get_child_count()==4 and hero.roster.get_child(3)==hero.collection and hero.collection is Label)
-				assert(hero.collection.text.contains("1") and hero.collection.text.contains("3"))
+				assert(hero.roster.get_child_count()==5 and hero.roster.get_child(4)==hero.collection and hero.collection is Label)
+				assert(hero.collection.text==("الرفاق\n1 من 4" if lang=="ar" else "Companions\n1 / 4"))
+				assert(hero.collection.text_direction==(Control.TEXT_DIRECTION_RTL if lang=="ar" else Control.TEXT_DIRECTION_LTR))
 				assert(hero.roster.get_global_rect().encloses(hero.collection.get_global_rect()))
-				for i in 3:
+				if hero.roster_scroll.size.x>=680:_inside(hero.collection,hero.roster_scroll.get_global_rect())
+				for i in 4:
 					var b:Button=hero.roster.get_child(i)
-					_inside(b,root.get_visible_rect())
+					assert(b.size.x>=120 and b.size.y>=100)
+					if i==slot:_inside(b,hero.roster_scroll.get_global_rect())
 					assert(b.get_theme_stylebox("normal").texture==(HS.SELECTED if i==slot else HS.NORMAL))
 				for b in _buttons(hero):_coherent(b)
 				assert(hero.snapshot==fake)
 				if size==Vector2i(720,1600):_save_layout(hero,"hero-%d-%s"%[slot,lang])
 				cases+=1
 			hero.close()
-	assert(cases==56)
+	assert(cases==64)
 	assert(R.panel_style()==R.panel_style())
 	assert(R.button_style(R.NORMAL)==R.button_style(R.NORMAL))
-	print("PASS Royal window R4: 56 real bilingual Control layouts; 4 viewport sizes, 4 store tabs, 3 hero roster slots; distinct states, shared nine-slice skin, close/help visible, receipts unchanged")
+	print("PASS Royal window R4: 64 real bilingual Control layouts; 4 viewport sizes, 4 store tabs, 4 hero roster slots; distinct states, shared nine-slice skin, close/help visible, receipts unchanged")
 	quit(0)
