@@ -1483,7 +1483,7 @@ func _build_plot(index: int) -> void:
 	if index==local_lion_test_seat and bool(lot.get("owned",false)):
 		var lion:=LION_DECORATION.create(residence,8.6,VILLAGE_YAW)
 		if lion!=null:
-			lion.position=Vector3(-.35,.075,-.25)
+			lion.position=Vector3(-.35,LION_DECORATION.MARBLE_TOP,-.25)
 			var marble:=LION_DECORATION.marble_floor(residence)
 			if marble==null:
 				lion.free()

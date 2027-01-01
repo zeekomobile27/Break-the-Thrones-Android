@@ -33,6 +33,10 @@ COMMON_REQUIRED = (
     # Exact reference-derived showroom art actually referenced by the
     # approved production HeroShowroom/Skin scripts. The previous three
     # decorative assets were superseded and are not in the export closure.
+    "roster-road-companion.png",
+    "roster-royal-warrior.png",
+    "roster-wolf-knight.png",
+    "roster-sun-knight.png",
     "hero-window-reference.png",
     "hero-stage-frame-reference.png",
     "hero-control-reference.png",

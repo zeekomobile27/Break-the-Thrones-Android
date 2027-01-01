@@ -72,6 +72,19 @@ class StrategyPackMarkers(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError,"Missing strategic resource: "+re.escape(name)):
                         verify_package(fixture(packed=packed,missing=(name,)))
 
+    def test_four_exact_roster_portraits_independently_required(self):
+        root=pathlib.Path(__file__).resolve().parents[1]/"godot"
+        source=(root/"scripts/strategy/hero_panel.gd").read_text()
+        portraits={pathlib.Path(p).name for p in re.findall(r'"res://([^"\n]+)"',source) if "/showroom/roster-" in p}
+        self.assertEqual(len(portraits),4)
+        outputs={(root/"assets/ui/showroom"/name).read_bytes() for name in portraits}
+        self.assertEqual(len(outputs),4)
+        for packed in (False,True):
+            for name in portraits:
+                with self.subTest(packed=packed,missing=name):
+                    with self.assertRaisesRegex(RuntimeError,"Missing strategic resource: "+re.escape(name)):
+                        verify_package(fixture(packed=packed,missing=(name,)))
+
     def test_overnight_models_and_modules_are_independently_required(self):
         for packed in (False, True):
             for name in ("female_warrior.glb","wolf_warrior.glb","white_knight.glb","lion_base.glb","lion_palace.glb","lion_decoration.gd","overnight_assets.gd"):

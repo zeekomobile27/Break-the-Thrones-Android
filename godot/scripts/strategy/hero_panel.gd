@@ -8,6 +8,12 @@ const PREVIEW=preload("res://scripts/strategy/hero_model_preview.gd")
 const ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
 const STAGE_ART=preload("res://assets/ui/royal/hero-stage.svg")
 const EMBLEM=preload("res://assets/castle/icons/heroes.png")
+const ROSTER_PORTRAITS=[
+	preload("res://assets/ui/showroom/roster-road-companion.png"),
+	preload("res://assets/ui/showroom/roster-royal-warrior.png"),
+	preload("res://assets/ui/showroom/roster-wolf-knight.png"),
+	preload("res://assets/ui/showroom/roster-sun-knight.png")
+]
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=ROYAL.GOLD
 const LIGHT=ROYAL.LIGHT
@@ -328,7 +334,7 @@ func _render_roster()->void:
 	
 	for i in ASSETS.HERO_PATHS.size():
 		var b:=SH.button(names[i]+("\n"+_t("معاينة فقط","Preview only") if i>0 else ("\n"+_t("درجة %d","Lv %d")%int(snapshot.get("level",0)) if owned else "\n"+_t("غير منضم","Not recruited"))),_choose_slot.bind(i),18 if language=="ar" else 15)
-		b.icon=EMBLEM
+		b.icon=ROSTER_PORTRAITS[i]
 		b.expand_icon=true
 		b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment=VERTICAL_ALIGNMENT_TOP

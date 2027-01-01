@@ -6,6 +6,9 @@ var starts:Array[Node3D]=[]
 var ends:Array[Node3D]=[]
 var amplitude:=.05
 var width:=.006
+# Only the wolf saber uses a short bounded sheath around the blade axis.
+# Classic gap/crown lightning remains exactly as before.
+var blade_sheath:=false
 var mesh:=ImmediateMesh.new()
 var visual:MeshInstance3D
 var material:StandardMaterial3D
@@ -59,6 +62,30 @@ func _trace(a:Vector3,b:Vector3,branch:int)->void:
 			_ribbon(next,tip,width*.60,Color(.34,.68,1.0,.65))
 		prev=next
 
+func _blade_trace(a:Vector3,b:Vector3,branch:int)->void:
+	var direction:=b-a
+	var normal:=direction.cross(Vector3.UP).normalized()
+	if normal.length_squared()<.1:normal=direction.cross(Vector3.RIGHT).normalized()
+	var other:=direction.normalized().cross(normal)
+	# The actual rigid anchors span only the sword blade. An outside helix
+	# keeps the visible electric current out of the steel rather than buried
+	# in its centre. Endpoints remain bounded even during the authored walk.
+	var phase:=elapsed*4.0+float(branch)*PI
+	var prev:=a
+	for i in range(1,21):
+		var t:=float(i)/20.0
+		var taper:=smoothstep(0.0,.10,t)*(1.0-smoothstep(.86,1.0,t))
+		var angle:=t*TAU*2.25+phase+sin(i*2.7)*.30
+		var radius:=amplitude*taper*(.80+.20*sin(i*4.19+phase))
+		var radial:=normal*cos(angle)+other*sin(angle)
+		var next:=a.lerp(b,t)+radial*radius
+		_ribbon(prev,next,width*2.4,Color(.035,.33,1.0,.60))
+		_ribbon(prev,next,width,Color(.42,.82,1.0,.96))
+		if i in [5,10,15]:
+			var tip:=a.lerp(b,t+.035)+radial*amplitude*1.17+other*amplitude*.15
+			_ribbon(next,tip,width*.48,Color(.12,.54,1.0,.85))
+		prev=next
+
 func _process(delta:float)->void:
 	if not is_visible_in_tree() or get_viewport().disable_3d or not is_instance_valid(visual):return
 	elapsed+=delta
@@ -80,5 +107,8 @@ func _process(delta:float)->void:
 		if a.distance_squared_to(b)>.00001:points.append_array([a,b])
 	if points.is_empty():return
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES,material)
-	for i in range(0,points.size(),2):_trace(points[i],points[i+1],i)
+	for i in range(0,points.size(),2):
+		if blade_sheath:
+			for branch in 2:_blade_trace(points[i],points[i+1],branch)
+		else:_trace(points[i],points[i+1],i)
 	mesh.surface_end()

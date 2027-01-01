@@ -3,9 +3,43 @@ No production Firebase config, account, or native Android API is used.
 The exact compiled scripts, imported scenes and textures are checked, rather
 than just checking names or re-testing the unexported editor checkout.
 """
-import os, pathlib, struct, subprocess, sys, tempfile, zipfile
+import os, pathlib, re, struct, subprocess, sys, tempfile, zipfile
 from prepare_strategy_export import selected_resources, references
 ROOT=pathlib.Path(__file__).resolve().parents[1]
+RUNTIME_SMOKES = (
+    ("market_story_stage_smoke.gd", "PASS optional actual market scene"),
+    ("owner_hero_preview_smoke.gd", "PASS single owner 3D hero"),
+    ("hero_showroom_owner_smoke.gd", "PASS approved showroom + single owner 3D hero"),
+    ("hero_showroom_smoke.gd", "PASS build/release standing and mounted showroom"),
+    ("royal_window_skin_smoke.gd", "PASS Royal window R4: 64 real bilingual Control layouts"),
+    ("royal_archive_layout_smoke.gd", "PASS Archive layout R5: 24 bilingual native layouts"),
+    ("royal_remaining_layout_smoke.gd", "PASS remaining windows R6: 40 bilingual actual Control layouts"),
+    ("route_frontage_smoke.gd", "PASS route-ready visual frontage"),
+    ("overnight_cosmetics_smoke.gd", "PASS local integration of three preview-only avatars"),
+)
+# External test-only bases needed by three harnesses. They are never
+# placed in the APK/AAB, and pack verification still forbids tests/*.
+RUNTIME_TEST_BASES = ("market_live_smoke.gd", "royal_window_skin_smoke.gd")
+
+def verify_marker_contract():
+    # Catch a stale expected PASS before the expensive native rendering and
+    # signing steps. The actual exported-runtime results must still pass.
+    dependencies=set()
+    for test, marker in RUNTIME_SMOKES:
+        source=(ROOT/"godot/tests"/test).read_text(encoding="utf-8")
+        if 'print("'+marker not in source:
+            raise SystemExit("Stale exported runtime PASS marker: "+test+": "+marker)
+        dependencies.update(re.findall(r'"res://tests/([^"/]+\.gd)"',source))
+    if dependencies!=set(RUNTIME_TEST_BASES):
+        raise SystemExit("Exported runtime external test fixture contract changed: "+str(sorted(dependencies)))
+    for base in RUNTIME_TEST_BASES:
+        if not (ROOT/"godot/tests"/base).is_file():
+            raise SystemExit("Missing external test-only base: "+base)
+    print(f"PASS {len(RUNTIME_SMOKES)} exact exported runtime marker contracts")
+
+verify_marker_contract()
+if sys.argv[1:] == ["--check-markers"]:
+    raise SystemExit(0)
 apk=pathlib.Path(sys.argv[1])
 godot=sys.argv[2]
 expected=references(selected_resources())-{"res://config/runtime.json"}
@@ -81,16 +115,13 @@ with zipfile.ZipFile(apk) as z:
             raise SystemExit("Exported tall Arabic-device actual controls failed")
         # These external source harnesses exercise the exact signed assets,
         # both actual story/restoration and the on-demand articulated preview.
-        for test, marker in (
-            ("market_story_stage_smoke.gd", "PASS optional actual market scene"),
-            ("owner_hero_preview_smoke.gd", "PASS single owner 3D hero"),
-            ("hero_showroom_owner_smoke.gd", "PASS approved showroom + single owner 3D hero"),
-            ("hero_showroom_smoke.gd", "PASS build/release standing and mounted showroom"),
-            ("royal_window_skin_smoke.gd", "PASS Royal window R4: 56 real bilingual Control layouts"),
-            ("royal_archive_layout_smoke.gd", "PASS Archive layout R5: 24 bilingual native layouts"),
-            ("royal_remaining_layout_smoke.gd", "PASS remaining windows R6: 40 bilingual actual Control layouts"),
-            ("route_frontage_smoke.gd", "PASS route-ready visual frontage"),
-        ):
+        # Test-only base class stays outside the shipped APK; stage it only
+        # in the temporary extracted runtime, not the export or resource audit.
+        for base in RUNTIME_TEST_BASES:
+            fixture=dest/"tests"/base
+            fixture.parent.mkdir(parents=True,exist_ok=True)
+            fixture.write_bytes((ROOT/"godot/tests"/base).read_bytes())
+        for test, marker in RUNTIME_SMOKES:
             result=subprocess.run([godot,"--headless","--language","ar","--path",str(dest),"--script",
                 str(ROOT/"godot/tests"/test)],capture_output=True,text=True,timeout=180)
             log=result.stdout+result.stderr

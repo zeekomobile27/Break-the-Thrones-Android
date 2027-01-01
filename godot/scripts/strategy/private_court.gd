@@ -805,7 +805,14 @@ func apply_receipt(tier:int,farm:int,expanded:bool) -> void:
 		if stage_changed:
 			for c in keep_root.get_children():c.free()
 			var lion:Node3D=null
-			if lion_local_enabled:lion=LION_DECORATION.create(keep_root,10.6,village.VILLAGE_YAW)
+			if lion_local_enabled:
+				lion=LION_DECORATION.create(keep_root,10.6,village.VILLAGE_YAW)
+				if lion!=null:
+					var marble:=LION_DECORATION.marble_floor(keep_root)
+					if marble==null:
+						lion.free()
+						lion=null
+					else:lion.position.y=LION_DECORATION.MARBLE_TOP
 			if lion!=null:
 				var local_box:AABB=lion.transform*lion.bounds
 				keep_box=local_box

@@ -233,8 +233,9 @@ func _add_wolf_lightning()->void:
 	if start==null or end==null:return
 	var fx=LIGHTNING.new()
 	fx.name="WolfSwordElectricity"
-	fx.amplitude=.035
-	fx.width=.0033
+	fx.blade_sheath=true
+	fx.amplitude=.075
+	fx.width=.0055
 	preview_instance.add_child(fx)
 	fx.starts.append(start)
 	fx.ends.append(end)

@@ -219,6 +219,8 @@ static func _quad(st:SurfaceTool,a:Vector3,b:Vector3,c:Vector3,d:Vector3,uv0:Vec
 		st.set_uv(pair[1])
 		st.add_vertex(pair[0])
 
+const MARBLE_TOP:=.125
+
 static func marble_floor(host:Node3D)->MeshInstance3D:
 	# One real tiled mesh, two materials, using the exact photographic
 	# diffuse/normal/roughness maps already licensed in the existing world.
@@ -241,7 +243,7 @@ static func marble_floor(host:Node3D)->MeshInstance3D:
 	var back:=SurfaceTool.new()
 	back.begin(Mesh.PRIMITIVE_TRIANGLES)
 	back.set_material(grout)
-	_quad(back,Vector3(-5.4,.036,-4.55),Vector3(5.4,.036,-4.55),Vector3(5.4,.036,4.55),Vector3(-5.4,.036,4.55),Vector2.ZERO,Vector2.ONE)
+	_quad(back,Vector3(-5.4,MARBLE_TOP-.011,-4.55),Vector3(5.4,MARBLE_TOP-.011,-4.55),Vector3(5.4,MARBLE_TOP-.011,4.55),Vector3(-5.4,MARBLE_TOP-.011,4.55),Vector2.ZERO,Vector2.ONE)
 	var geometry:=back.commit()
 	var tiles:=SurfaceTool.new()
 	tiles.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -254,7 +256,7 @@ static func marble_floor(host:Node3D)->MeshInstance3D:
 			var x:=-5.4+col*dx
 			var z:=-4.55+row*dz
 			var uv:=Vector2(float(col%3)*.22,float(row%3)*.21)
-			_quad(tiles,Vector3(x+SEAM,.047,z+SEAM),Vector3(x+dx-SEAM,.047,z+SEAM),Vector3(x+dx-SEAM,.047,z+dz-SEAM),Vector3(x+SEAM,.047,z+dz-SEAM),uv,uv+Vector2(.68,.69))
+			_quad(tiles,Vector3(x+SEAM,MARBLE_TOP,z+SEAM),Vector3(x+dx-SEAM,MARBLE_TOP,z+SEAM),Vector3(x+dx-SEAM,MARBLE_TOP,z+dz-SEAM),Vector3(x+SEAM,MARBLE_TOP,z+dz-SEAM),uv,uv+Vector2(.68,.69))
 	tiles.generate_tangents()
 	tiles.index()
 	tiles.commit(geometry)

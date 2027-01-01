@@ -482,233 +482,238 @@
     },
     {
       "filename": "white_knight.glb",
-      "bytes": 23466500,
-      "sha256": "dbdae992db791f8aa4c68284fc002af44f4cdb60612d1eb513dbb6e733f20b49",
+      "bytes": 23961812,
+      "sha256": "31fee84e51c91e884418380837ae44db1d91d7c40c6214b069e92621d37947b2",
       "parts": [
         {
           "name": "white_knight-part-000.bin",
           "size": 524288,
-          "sha256": "da3a59de84e973142e283fa85720f516e30eb4d0186f18bfc4595ae1c3d2d8d9"
+          "sha256": "cf8647cf10ced5860aecd011c2cfbe9f48845b31d13972e5f84b4d3317ccc86a"
         },
         {
           "name": "white_knight-part-001.bin",
           "size": 524288,
-          "sha256": "b91f4eca8612b4aaa965328a907bd705c5e65faa996590c06cd644474e8a5f2e"
+          "sha256": "887ef4ed9fa539f35b8886f26ef7066e77a6671f361c458de9a3c825ad73e994"
         },
         {
           "name": "white_knight-part-002.bin",
           "size": 524288,
-          "sha256": "c134b81fb1bdd182c4fc1d70d60dc84803b1686b10571f47da35ed77fd3146e8"
+          "sha256": "c9d059437cbae102afb671edf4deeb8c128cc7ea94225ffd42fdd9fbe0fa5591"
         },
         {
           "name": "white_knight-part-003.bin",
           "size": 524288,
-          "sha256": "c45d78447ae2cf90d7dff9fcff2ed36ec2ef20688f4517d612697639be53da72"
+          "sha256": "6194fa39e5fabda1cfd335bfa0257e7697ffb3fe1254b4062ee6d5c756e25403"
         },
         {
           "name": "white_knight-part-004.bin",
           "size": 524288,
-          "sha256": "50015a4f1426c8502b5cefacf03ad1eb4ff17b3a278330e8271f21616625e255"
+          "sha256": "06629aeb382c1d441dc65c9b63ae081dced1f6397fc884bf6536a3fe5e32864f"
         },
         {
           "name": "white_knight-part-005.bin",
           "size": 524288,
-          "sha256": "6a6bf1abc3d7a1f08685a526d9bd78dac1a3c013b1d87bccbfa01128e358667d"
+          "sha256": "11ea9f416615f9bbdc29607d6cd48a7a14bbcf69aad8c18e401af6c732ebed71"
         },
         {
           "name": "white_knight-part-006.bin",
           "size": 524288,
-          "sha256": "a08d2e37bd8d52bc003bb6f53a675276c082db510fd78fb9f6deeb6127110eb9"
+          "sha256": "efb86bf42567dad5ed60d1bdc2977d1b875a7db76ae91580f1e6a9d4114c6914"
         },
         {
           "name": "white_knight-part-007.bin",
           "size": 524288,
-          "sha256": "a7551d4f9e729cf896553cff213928e09e37df57052e3a0fff76ccf9b3be747e"
+          "sha256": "c4625e31c67054a361c6b125b5548cf9037b0c68bfaadf6fc6b3929a7987db33"
         },
         {
           "name": "white_knight-part-008.bin",
           "size": 524288,
-          "sha256": "4a6e5ef13618af4c01db2ed3db7a88ee8dd39f764de572dbf6f473678c29605a"
+          "sha256": "ba8df50f18ca9b97642514a8195052bda9a789d892935e9d325a1641e388e4eb"
         },
         {
           "name": "white_knight-part-009.bin",
           "size": 524288,
-          "sha256": "18e24898e35353b8799c3b0a75b6978cdd4541b5fe2c8f0b4d4bcf6c3d19d7f7"
+          "sha256": "071929c4a7390f2ce350cf4ea4d125e14b9840ff330888b235e13dbfd3581a4d"
         },
         {
           "name": "white_knight-part-010.bin",
           "size": 524288,
-          "sha256": "7c9bff55e14c4d393ec338d30d96783178e54e3b8c2136b8496680b485f54e02"
+          "sha256": "fbc1fafec64200051c972d68eda3d0911be510beb3b70d7caa66ee42031d7ae9"
         },
         {
           "name": "white_knight-part-011.bin",
           "size": 524288,
-          "sha256": "a13e5b23de59c8048ea402535549f1a16e5ef401edc44c2309f2fcb9b361586f"
+          "sha256": "0ce4a0a1601360431284be2278e2d1476a61ab63af0af86257b6ccb5759d1bd9"
         },
         {
           "name": "white_knight-part-012.bin",
           "size": 524288,
-          "sha256": "cbe187c1e3f5c88789a57f9f2428b44d9ff68234c214006cd75a57add826103b"
+          "sha256": "086bee9be045e4e713e2f4d4099be761224061d7297913d1d2f97038e9899da0"
         },
         {
           "name": "white_knight-part-013.bin",
           "size": 524288,
-          "sha256": "3adf6cdad9cc45eaffe5f68c683bc97ff86fce4395052fb45dcd1c61a7ee168e"
+          "sha256": "91bdcdbc3174b8602bfdcf3faa4c45bae50ea8f58b9023b01c1c6ce28aad4ad8"
         },
         {
           "name": "white_knight-part-014.bin",
           "size": 524288,
-          "sha256": "79474b433ed15c2bc5616ac764ededbe0fbeb96e1af1e46d1d7f0b75227c72fe"
+          "sha256": "2676e5a3d713c9be738324ee7b4f7351f0489f16826c6185e80f8877edf1087a"
         },
         {
           "name": "white_knight-part-015.bin",
           "size": 524288,
-          "sha256": "738ce36715f34f2705ed5f0e01bc6dfd8f78a1ed341e682a9605aabab3d3fdcc"
+          "sha256": "2f941f0a47784fbba894e61eb279226eaf81faf9260f81ffca69ffc741d05f5b"
         },
         {
           "name": "white_knight-part-016.bin",
           "size": 524288,
-          "sha256": "0d8827a1974149a31b81da5147cd7a915e6c7303a2dcc171caafd0490847e2e9"
+          "sha256": "bc4d0f492be91e2e46a55e45b46fbd754dea65595f16dbf741b3c5a70675742b"
         },
         {
           "name": "white_knight-part-017.bin",
           "size": 524288,
-          "sha256": "682b7299cdc40e3409a45c46df29f2d801cd99fa63d33f6c707d7e079014ee21"
+          "sha256": "e4bf7e5a2ce26578b60f6251865dcafb381d5a8b0cccddfa848efda8c26ada19"
         },
         {
           "name": "white_knight-part-018.bin",
           "size": 524288,
-          "sha256": "3caf3b0975151d6874548df3b07876f16b7eff24560d9d7b54b8901e5fd5684a"
+          "sha256": "6942b9562d101610feb5249333ad065b975f8d6c9c52fbfe4d7bf4e3b3d28daf"
         },
         {
           "name": "white_knight-part-019.bin",
           "size": 524288,
-          "sha256": "8d49a7997acf811403c036a754027891c6d6bd609460ba6cad6027976dba706e"
+          "sha256": "6775e4efa28215066e9bb81ba0631ece14c3ff0b908c8edd0c64ddcf38896aed"
         },
         {
           "name": "white_knight-part-020.bin",
           "size": 524288,
-          "sha256": "312bbef93fd967ecd01dea6cb9eca815a9ff839a840e9c86b74dd9e733af1d48"
+          "sha256": "73683e332dd79674925e4ea2d2353846ac98a913a8f95633c35bec76d67a4489"
         },
         {
           "name": "white_knight-part-021.bin",
           "size": 524288,
-          "sha256": "c3958d89daa516deba8b7fae67a3fccf4b33bd1cbb5985d3559077c601df83fa"
+          "sha256": "2119cdd2cb14026fccab286bdde415094d9416d4d76f68effb8d91d3af7ef031"
         },
         {
           "name": "white_knight-part-022.bin",
           "size": 524288,
-          "sha256": "9f7101b06c6407afae8296ca569c906acf7b59bb02b5e40549c020142884f9c3"
+          "sha256": "dc13eceb9564d56f5212fc176ce192a7f5a2ebb73aa56bfb485ff5860d81f2e5"
         },
         {
           "name": "white_knight-part-023.bin",
           "size": 524288,
-          "sha256": "0c291b10a78df5db236073038b9a183a40a46bfb83e6dd2bad6dd87f6f234555"
+          "sha256": "5a871ead4bde42a04ec065b173ea2ad284ff362a6f807d47b10ced68475d5b78"
         },
         {
           "name": "white_knight-part-024.bin",
           "size": 524288,
-          "sha256": "8bf3ef4fcf25f143457545d0087f8b1cbdd0703f2af5126e7e47175fed52aeb4"
+          "sha256": "4daa45a221f3f68f38a5ea6acfe544c139af7596883b2fd26d6fa6d695a19cf6"
         },
         {
           "name": "white_knight-part-025.bin",
           "size": 524288,
-          "sha256": "ce2fb80e30b5f4a27ae70ec1ac99dd3863ab807df025d1455a6de7fad9480d38"
+          "sha256": "9d6f72898a7d680891e64040d9a92e018bfffb2e1febd4c7573f73d6b4993f7a"
         },
         {
           "name": "white_knight-part-026.bin",
           "size": 524288,
-          "sha256": "d9bf89376e509d3be82aa66ab8cb538d73157433c17bdf4ea6c460b892bcbf3a"
+          "sha256": "f299294751b10e0b614d874beaf04dd357e1e963c5580859f020472b201273d7"
         },
         {
           "name": "white_knight-part-027.bin",
           "size": 524288,
-          "sha256": "67b50d738b5b3dd6c7e79e9f8cf1afa63d23bb38353f338f1d0662437227b367"
+          "sha256": "04adff8b9575844de6a91b89d548b917d0c99b02648216b4f6121e810a8cfffb"
         },
         {
           "name": "white_knight-part-028.bin",
           "size": 524288,
-          "sha256": "fda811992200e30e8a79960305ad72f6c24c41931ac05393fdc949856b086311"
+          "sha256": "0edd27aa0f84f549e9a5ca13810e94879d70cd3e894a7b8fff1c0ea63b569444"
         },
         {
           "name": "white_knight-part-029.bin",
           "size": 524288,
-          "sha256": "29afc44f703ed0c085dea66b16254fb4f14057dbe2ee6cd6fa3b2390a05bf9ab"
+          "sha256": "8409e600962eba323cafc0157c5b667083d0829c19cc33081393449d6c0870bc"
         },
         {
           "name": "white_knight-part-030.bin",
           "size": 524288,
-          "sha256": "a8d65daadb45113aa0c05682788031eb8761270a0da4cb2044bf74ff0a5d7fbf"
+          "sha256": "2c5cac226214985c2eee0183c728f63f6b0803e8793bc07378f85ac068740956"
         },
         {
           "name": "white_knight-part-031.bin",
           "size": 524288,
-          "sha256": "90a50875210d93b8c1e4b0713d71e9c09bb5102188da545b0911f14b512ecf08"
+          "sha256": "3067c3984acc5e3150846d833b4342f35408ceeb122da2226648a72637782563"
         },
         {
           "name": "white_knight-part-032.bin",
           "size": 524288,
-          "sha256": "b0f6f96f5844e832c5089c6f522c59ca86062bdba18c509f4bc8fc7488ee3a17"
+          "sha256": "a13d97622fb1b359e0a5639d688552affdb948907be39c5f04fc3cf2518dda80"
         },
         {
           "name": "white_knight-part-033.bin",
           "size": 524288,
-          "sha256": "b5b68704f3c6eb43e99a4bc67d7efff2c35a995d6abdd197c03126cecd3a40b7"
+          "sha256": "7feced7f8222278a928de20d15087d40ad3b98b50f8ef7014643b3d7aef89be3"
         },
         {
           "name": "white_knight-part-034.bin",
           "size": 524288,
-          "sha256": "d3ccb2cff90a35812b7129ec6ff107c1374a93c2596a15a8ffccd34bf6554e89"
+          "sha256": "2dd55fb4aee9d17c50d96de79b1c59984f71930346fbac7bf0b86465f7f45a63"
         },
         {
           "name": "white_knight-part-035.bin",
           "size": 524288,
-          "sha256": "f81c54e507e66d4344157a0211ea49eaa7e7978e772ef94280b3613788b6dd9b"
+          "sha256": "b0351025fbf3335474ee41db8c9a10a326f4fe408fa7c38083a3c3fe96998426"
         },
         {
           "name": "white_knight-part-036.bin",
           "size": 524288,
-          "sha256": "ce5b0353e2ec10fea77ca0a3701ebb6ebb052e8dbcdecd5402fd24ad31da7367"
+          "sha256": "a104877b85b234b91a8024d4ec88bfc5c4ad0533680b5817bfa5e36595a62cae"
         },
         {
           "name": "white_knight-part-037.bin",
           "size": 524288,
-          "sha256": "9f3a86a31753a5d7c143da3b67162dcb9bf97f88b2fb35aa6ea9df9f10e0d025"
+          "sha256": "918f9a80887baafb23df09e5cb8d1d32380f776ffaf93073411a61d7367020d3"
         },
         {
           "name": "white_knight-part-038.bin",
           "size": 524288,
-          "sha256": "dcedf1462c51cc1fab955f421ad635abdf237e220c6c93906349b51d3f1902ce"
+          "sha256": "095f43db92b1d26763a544554cecc2f64365d1429e247acb475e392f87ae9cf1"
         },
         {
           "name": "white_knight-part-039.bin",
           "size": 524288,
-          "sha256": "25c26c7a6d9d2206c50bac7c1debcb97207dd8da9a49e0428241b660caf77ddd"
+          "sha256": "269b5958cee43a13fcefdb7df5b8113248c3c4c97d1a56b7d63ab4122490d432"
         },
         {
           "name": "white_knight-part-040.bin",
           "size": 524288,
-          "sha256": "7c5c9555b4f46567c0cb4ba7edfc8c821a8403a3d8dad4d480b235059e0f8eb6"
+          "sha256": "e218e5480db95e3c438f732494199d102da3cf0996bb6ca47464796d5a322072"
         },
         {
           "name": "white_knight-part-041.bin",
           "size": 524288,
-          "sha256": "e39c5e098109ecf2d4237e45b153045b3b418296752cc4e8809d2d9d874d3068"
+          "sha256": "2a27897700f4c9ea1159b29e30de5e0680d264ec3e1e258b3a616175b7febcb3"
         },
         {
           "name": "white_knight-part-042.bin",
           "size": 524288,
-          "sha256": "7a5ff7a564be33e63b458a68a8786ffabfceb8bd85ff478f915c6d1d322177e1"
+          "sha256": "f0ea5ce5be0f6f8b1d373cd11b0037ecfc8a110048a03a47b58e8f4ef5393c1e"
         },
         {
           "name": "white_knight-part-043.bin",
           "size": 524288,
-          "sha256": "b3b2584aab67cc1f5613d50450a4e82bc8e94a4edc67eb358e8108b5752b0b49"
+          "sha256": "fa17888a0f16630e575ad14809adafa16d6846dd49cadd7d78fd858b93d52518"
         },
         {
           "name": "white_knight-part-044.bin",
-          "size": 397828,
-          "sha256": "86867993c510619c7e9c8e74278ca0f582403dce07f45bc497bcf8faea0fc8a6"
+          "size": 524288,
+          "sha256": "a7ae2daec53065e0a3fbc9c832e1b8cee98ec8aed8f84687717bbf5f796b4cff"
+        },
+        {
+          "name": "white_knight-part-045.bin",
+          "size": 368852,
+          "sha256": "131ae830860b5813f0feabc76898d7e6252e89e3776facae2c37bf2d0b9fb2dc"
         }
       ]
     },

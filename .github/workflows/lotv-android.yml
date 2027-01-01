@@ -131,6 +131,7 @@ jobs:
       - name: Verify real Godot production scene and bilingual UI
         run: |
           set -euo pipefail
+          python3 tools/verify_exported_runtime.py --check-markers
           bash tools/test-run-validated-godot.sh
           mkdir -p "$RUNNER_TEMP/lotv-headless-tests"
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/asset-import-1.log" "$GODOT_BIN" --headless --path godot --editor --import

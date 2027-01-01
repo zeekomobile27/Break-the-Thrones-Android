@@ -90,6 +90,12 @@ func _run()->void:
 	await _wait_model(hero)
 	assert(hero.preview.model_path==ASSET.HERO_PATHS[0])
 	assert(hero.roster.get_child_count()==5)
+	var portrait_ids:Dictionary={}
+	for i in 4:
+		var portrait:Texture2D=hero.roster.get_child(i).icon
+		assert(portrait!=null and portrait.get_size()==Vector2(128,128))
+		portrait_ids[portrait.get_instance_id()]=true
+	assert(portrait_ids.size()==4,"Each roster slot must show its actual distinct portrait")
 	var before:=hero.snapshot.duplicate(true)
 	var last_view:Control=hero.preview
 	for slot in [1,2,3]:
@@ -115,7 +121,20 @@ func _run()->void:
 			assert(fx!=null and fx.starts.size()==1 and fx.ends.size()==1,"Wolf arc missing actual model anchors")
 			await create_timer(.2).timeout
 			assert(fx.starts[0].global_position.distance_to(fx.ends[0].global_position)>.01)
-			assert(fx.mesh.get_surface_count()==1)
+			assert(fx.mesh.get_surface_count()==1 and fx.blade_sheath)
+			var geometry:Array=fx.mesh.surface_get_arrays(0)
+			var vertices:PackedVector3Array=geometry[Mesh.ARRAY_VERTEX]
+			var a:Vector3=fx.to_local(fx.starts[0].global_position)
+			var b:Vector3=fx.to_local(fx.ends[0].global_position)
+			var direction:Vector3=b-a
+			var axis:Vector3=direction.normalized()
+			var outside:=0
+			for vertex in vertices:
+				var along:float=(vertex-a).dot(axis)
+				var radial:float=(vertex-a-axis*along).length()
+				assert(along>-.04 and along<direction.length()+.04 and radial<.13,"Sword FX must stay near blade, not character")
+				if radial>.04:outside+=1
+			assert(outside>vertices.size()/3 and vertices.size()>900,"Visible branched arcs must leave the buried blade axis")
 		await _snap("overnight-hero-%d-idle"%slot)
 		await _snap_hands(preview,slot)
 		assert(preview.toggle_walk() and str(preview.loop_clip).contains("HeroWalk"))
@@ -178,10 +197,17 @@ func _run()->void:
 	assert(own.has_node("FloatingLionDecoration") and own.has_node("LionMarbleCourtyard"))
 	var tile:MeshInstance3D=own.get_node("LionMarbleCourtyard")
 	assert(tile.mesh.get_surface_count()==2)
+	# The actual wall generator has interior ground top .06 and entry
+	# paving top .1025. The marble must be above both, never hidden.
+	assert(tile.get_aabb().end.y>.1025 and tile.get_aabb().position.y>.1025)
+	assert(is_equal_approx(own.get_node("FloatingLionDecoration").position.y,tile.get_aabb().end.y))
 	var marble:=tile.mesh.surface_get_material(1) as StandardMaterial3D
 	assert(marble!=null and marble.albedo_texture!=null and marble.normal_texture!=null and marble.roughness_texture!=null)
 	assert(own.get_children().any(func(n):return n.has_meta("distant_architecture_kind") and n.get_meta("distant_architecture_kind")=="walls"))
 	assert(scene.private_court.estate.keep_root.has_node("FloatingLionDecoration"))
+	var estate_tile:MeshInstance3D=scene.private_court.estate.keep_root.get_node("LionMarbleCourtyard")
+	assert(estate_tile.get_aabb().end.y>.1025)
+	assert(is_equal_approx(scene.private_court.estate.keep_root.get_node("FloatingLionDecoration").position.y,estate_tile.get_aabb().end.y))
 	var outdoor_lion:Node3D=own.get_node("FloatingLionDecoration")
 	var fitted:AABB=outdoor_lion.transform*outdoor_lion.bounds
 	assert(absf(outdoor_lion.rotation.y-scene.VILLAGE_YAW)<.001 and maxf(fitted.size.x,fitted.size.z)<8.9)
@@ -205,7 +231,7 @@ func _run()->void:
 	await _settle()
 	assert(scene.local_lion_test_seat==-1 and scene.lots[44].residence.has_node("ReceiptCastleAppearance"))
 	assert(not scene.lots[44].residence.has_node("FloatingLionDecoration") and not scene.lots[44].residence.has_node("LionMarbleCourtyard"))
-	assert(scene.private_court.estate.keep_root.has_node("ReceiptCastleAppearance"))
+	assert(scene.private_court.estate.keep_root.has_node("ReceiptCastleAppearance") and not scene.private_court.estate.keep_root.has_node("LionMarbleCourtyard"))
 	assert(scene.snapshot==data and server.requests.is_empty())
 	scene._signed_out()
 	assert(scene.local_lion_test_seat==-1)
