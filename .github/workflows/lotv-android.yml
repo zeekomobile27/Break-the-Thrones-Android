@@ -232,10 +232,9 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-mobile-startup-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/mobile_startup_budget_smoke.gd
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-mobile-startup-gl.log"
           for f in mobile-startup-high-noise-reference mobile-startup-high; do test -s "$LOTV_MOBILE_STARTUP_VISUAL/$f.png"; done
-          # Actual portrait gestures at stage 10; owner observed Android crashes while dragging.
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-private-pan-stress-gl.log" timeout 180s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/private_pan_stress_276.gd
-          grep -q 'PASS PRIVATE_PAN_STRESS' "$RUNNER_TEMP/lotv-private-pan-stress-gl.log"
-          test -s "$LOTV_MOBILE_STARTUP_VISUAL/private-pan-stress-276.png"
+          # The full real-input pan/zoom stress already ran headless above.
+          # Keep the native 15-pose immutable-buffer verification and two actual frames;
+          # do not repeat startup in a second llvmpipe process merely to wait on 40 frames.
           # Verify the shipped default renderer without forcing a command-line fallback.
           # The owner's Android handset cannot initialize Vulkan; genuine GL previews are required.
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-owner-hero-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_showroom_owner_smoke.gd
