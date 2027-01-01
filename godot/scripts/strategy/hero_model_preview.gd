@@ -27,6 +27,8 @@ var language:="ar"
 var caption:Label
 var display_camera:Camera3D
 var showroom:Node3D
+# Optional static hall cache owned by the currently open hero panel.
+var showroom_session_cache:Variant=null
 var display_yaw:=atan2(4.4,5.1)
 var display_radius:=6.735725641436
 var display_height:=2.8
@@ -168,7 +170,7 @@ func _build_preview_world()->void:
 	stage.add_child(env)
 	# The owner-approved historical hall is an actual batched 3D scene
 	# inside this viewport alone, never a pasted background or village edit.
-	showroom=SHOWROOM.build(stage,on_foot,display_yaw,float(size.x)/maxf(size.y,1.0))
+	showroom=SHOWROOM.build(stage,on_foot,display_yaw,float(size.x)/maxf(size.y,1.0),showroom_session_cache)
 	var key:=DirectionalLight3D.new()
 	key.light_color=Color("#ffe2bc")
 	key.light_energy=.91

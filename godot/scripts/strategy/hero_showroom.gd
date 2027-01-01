@@ -47,9 +47,30 @@ var spacing:=1.0
 var reference_atlas:Texture2D
 var distant_opening:Texture2D
 
-static func build(parent:Node3D,on_foot:bool,yaw:float,aspect:=.73)->Node3D:
+static func build(parent:Node3D,on_foot:bool,yaw:float,aspect:=.73,session_cache:Variant=null)->Node3D:
+	# No hero resource, extra viewport or actor is cached here. The identical
+	# static hall's geometry and materials are rebuilt only when its exact
+	# authored dimensions or viewing pose change. Cache belongs to one open
+	# roster and is cleared on close, never during startup/world play.
+	var key:Array=[on_foot,yaw,clampf(aspect,.52,.80)]
+	if session_cache is Dictionary and session_cache.get("key",[])==key:
+		var packed:PackedScene=session_cache.get("scene")
+		if packed!=null:
+			var reused:=packed.instantiate() as Node3D
+			if reused!=null:
+				parent.add_child(reused)
+				return reused
 	var hall=load("res://scripts/strategy/hero_showroom.gd").new()
 	hall._build(parent,on_foot,yaw,aspect)
+	if session_cache is Dictionary:
+		var root_node:Node3D=hall.root
+		for child in root_node.find_children("*","Node",true,false):
+			child.owner=root_node
+		var packed:=PackedScene.new()
+		session_cache.clear()
+		if packed.pack(root_node)==OK:
+			session_cache["key"]=key
+			session_cache["scene"]=packed
 	return hall.root
 
 func _material(key:String,color:Color,texture:Texture2D=null,metal:=0.0,rough:=.7)->void:

@@ -904,6 +904,9 @@ func _terminal_camera_sync()->void:
 
 func _process(delta:float)->void:
 	if not is_visible_in_tree():return
+	# The full-screen, isolated 3D panel owns the visible frame. No
+	# background camera/HUD updates until its parent viewport renders again.
+	if get_viewport().disable_3d and village.get("legacy_covered_world_motion_review")!=true:return
 	clock+=delta
 	if not (is_instance_valid(arc) and arc.is_open()) and not (village.has_method("_production_overlay_open") and village._production_overlay_open()):
 		_update_pinch()

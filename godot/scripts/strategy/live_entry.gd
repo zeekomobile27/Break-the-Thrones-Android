@@ -55,6 +55,41 @@ var world_ready := false
 var own_seat := -1
 var account_state := "login"
 var language_button: Button
+# The hero/lion panels already disable this viewport's rendering because
+# their opaque isolated scenes cover it. Suspend ONLY its decorative world
+# roots too; receipt handling, authenticated session, UI and preview remain
+# on their original process modes. Never pause the SceneTree or network.
+var _opaque_suspended_roots:Array[WeakRef]=[]
+var legacy_covered_world_motion_review:=false
+
+func _suspend_opaque_visual_root(node:Node3D)->void:
+	if not is_instance_valid(node) or not node.is_visible_in_tree():return
+	if node.process_mode!=Node.PROCESS_MODE_INHERIT:return
+	for ref in _opaque_suspended_roots:
+		if ref.get_ref()==node:
+			node.process_mode=Node.PROCESS_MODE_DISABLED
+			return
+	_opaque_suspended_roots.append(weakref(node))
+	node.process_mode=Node.PROCESS_MODE_DISABLED
+
+func _sync_opaque_world_motion()->bool:
+	if get_viewport().disable_3d and not legacy_covered_world_motion_review:
+		_suspend_opaque_visual_root(root_geometry)
+		if is_instance_valid(private_court):_suspend_opaque_visual_root(private_court.estate)
+		return true
+	if not _opaque_suspended_roots.is_empty():
+		for ref in _opaque_suspended_roots:
+			var node:Variant=ref.get_ref()
+			# A normal view switch may have hidden this node in the interim.
+			# The existing enter/leave code owns hidden-root process states.
+			if is_instance_valid(node) and node.is_visible_in_tree() and node.process_mode==Node.PROCESS_MODE_DISABLED:
+				node.process_mode=Node.PROCESS_MODE_INHERIT
+		_opaque_suspended_roots.clear()
+	return false
+
+func _process(delta:float)->void:
+	if _sync_opaque_world_motion():return
+	super._process(delta)
 
 func _ready() -> void:
 	visual_review_mode=false

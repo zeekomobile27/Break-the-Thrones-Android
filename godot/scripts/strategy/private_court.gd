@@ -53,6 +53,8 @@ var horse_progress:=7.0
 var horse_clock:=0.0
 # Test-only A/B escape hatch. Native dirty-ancestry reads are the normal path.
 var legacy_full_pose_refresh_review:=false
+# Test-only original component-by-component reset for exact-pose A/B.
+var legacy_component_pose_reset_review:=false
 
 func setup(host:Node3D) -> void:
 	village=host
@@ -277,9 +279,14 @@ func _reset_work_pose(r:Dictionary,inside_pose:bool=false)->void:
 	var sk:Skeleton3D=r.skeleton
 	for i in r.affected:
 		var t:Transform3D=r.base[i]
-		sk.set_bone_pose_position(i,t.origin)
-		sk.set_bone_pose_rotation(i,t.basis.get_rotation_quaternion())
-		sk.set_bone_pose_scale(i,t.basis.get_scale())
+		if legacy_component_pose_reset_review:
+			sk.set_bone_pose_position(i,t.origin)
+			sk.set_bone_pose_rotation(i,t.basis.get_rotation_quaternion())
+			sk.set_bone_pose_scale(i,t.basis.get_scale())
+		else:
+			# Identical imported pose; let Godot apply all three components
+			# inside one native call rather than three GDScript crossings.
+			sk.set_bone_pose(i,t)
 	if not inside_pose or legacy_full_pose_refresh_review:sk.force_update_all_bone_transforms()
 
 func _rotate_global(sk:Skeleton3D,bone:int,rotation:Quaternion)->void:
@@ -300,8 +307,9 @@ func _aim_joint(sk:Skeleton3D,bone:int,next:int,want:Vector3)->void:
 
 func _limb_ik(sk:Skeleton3D,upper:int,lower:int,end:int,target:Vector3,pole:Vector3)->void:
 	var start:=sk.get_bone_global_pose(upper).origin
-	var a:=sk.get_bone_global_pose(lower).origin.distance_to(start)
-	var b:=sk.get_bone_global_pose(end).origin.distance_to(sk.get_bone_global_pose(lower).origin)
+	var lower_origin:=sk.get_bone_global_pose(lower).origin
+	var a:=lower_origin.distance_to(start)
+	var b:=sk.get_bone_global_pose(end).origin.distance_to(lower_origin)
 	var v:=target-start
 	if v.length_squared()<.00001:return
 	var axis:=v.normalized()

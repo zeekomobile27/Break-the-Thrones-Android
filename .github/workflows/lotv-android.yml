@@ -158,6 +158,7 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/story_live_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/story_live_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/weekly_intro_scene_review.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/weekly_intro_scene_review.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/overnight_cosmetics_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/overnight_cosmetics_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/performance_269_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/performance_269_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_panel_smoke.log" timeout 60s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_panel_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/market_story_stage_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/market_story_stage_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/owner_hero_preview_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/owner_hero_preview_smoke.gd
@@ -239,7 +240,7 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-owner-hero-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_showroom_owner_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-royal-r4-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/royal_window_visual_review.gd
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-overnight-cosmetics-gl.log"
-          for img in overnight-hero-1-idle overnight-hero-1-walk overnight-hero-2-idle overnight-hero-2-walk overnight-hero-3-idle overnight-hero-3-walk overnight-lion-store overnight-lion-estate overnight-lion-village; do test -s "$LOTV_OVERNIGHT_VISUAL_DIR/$img.png"; done
+          for img in overnight-hero-1-idle overnight-hero-1-walk overnight-hero-2-idle overnight-hero-2-walk overnight-hero-3-idle overnight-hero-3-walk overnight-lion-store overnight-lion-estate overnight-lion-village overnight-lion-storm-0 overnight-lion-storm-1 overnight-lion-storm-2 overnight-lion-storm-3; do test -s "$LOTV_OVERNIGHT_VISUAL_DIR/$img.png"; done
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-owner-hero-gl.log"
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-royal-r4-gl.log"
           for preview in owner-hero-idle-ar.png owner-hero-walk-ar.png owner-hero-idle-en.png store-0-ar.png store-1-ar.png store-0-en.png store-1-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"; done

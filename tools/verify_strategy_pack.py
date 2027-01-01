@@ -58,6 +58,7 @@ COMMON_REQUIRED = (
     "overnight_assets.gd",
     "cosmetic_lightning.gd",
     "lion_decoration.gd",
+    "lion_storm.gd",
     "lion_preview_panel.gd",
     "b10dabea976d68baa976a0d4e8dac58789df8d26a1b50697f320106f1b00a229.jpg",
     "77c2a9b549a6a408659f8197be91945aeb0abc33e697f1dd2ce24ee8dc7c2bc0.jpg",

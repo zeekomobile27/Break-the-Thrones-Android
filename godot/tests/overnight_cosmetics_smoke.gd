@@ -68,6 +68,76 @@ func _snap_hands(preview:Control,slot:int)->void:
 	camera.size=prior_size
 	camera.h_offset=prior_h_offset
 
+func _lion_storm_timing(model:Node3D,view:Control)->void:
+	# Drive the actual selected model at identical fixed deltas. This tests
+	# strike cadence independent of how slowly a software GL runner renders.
+	var storm:Node3D=model.lightning
+	var original_base:Transform3D=model.base.transform
+	var original_body:Transform3D=model.palace.transform
+	var original_camera:Transform3D=view.camera.transform
+	var start:float=model.elapsed
+	var center:float=model.float_center
+	var height:float=model.bob_height
+	var shape_ids:Dictionary={}
+	var alpha_min:=1.0
+	var alpha_max:=0.0
+	var changes:int=storm.shape_updates
+	model.set_process(false)
+	storm.set_process(false)
+	for i in 468:
+		model._process(1.0/60.0)
+		storm._process(1.0/60.0)
+		shape_ids[storm.mesh.get_instance_id()]=true
+		var expected:=center+sin((start+float(i+1)/60.0)*TAU/7.8)*height
+		assert(absf(model.floating.position.y-expected)<.0001,"Levitation cadence changed")
+		for arc in 4:
+			var brightness:float=storm._flash_intensity(arc)
+			alpha_min=minf(alpha_min,brightness)
+			alpha_max=maxf(alpha_max,brightness)
+	assert(model.base.transform.is_equal_approx(original_base) and model.palace.transform.is_equal_approx(original_body))
+	assert(view.camera.transform.is_equal_approx(original_camera))
+	assert(shape_ids.size()==9 and storm.shape_updates-changes>78 and storm.shape_updates-changes<190)
+	assert(alpha_min>=.23 and alpha_max>.94)
+	assert(storm.batch.instance_count==4 and storm.batch.visible_instance_count==4)
+	var arrays:Array=storm.mesh.surface_get_arrays(0)
+	assert(arrays[Mesh.ARRAY_VERTEX].size()==360 and arrays[Mesh.ARRAY_INDEX].size()==864)
+	assert(model.dust.amount==20 and model.dust.emission_shape==CPUParticles3D.EMISSION_SHAPE_RING)
+	var dust_texture:Texture2D=model.dust.mesh.material.albedo_texture
+	assert(dust_texture!=null and dust_texture.get_size()==Vector2(64,64))
+	var dust_image:=dust_texture.get_image()
+	assert(dust_image!=null and dust_image.get_pixel(0,0).a==0.0 and dust_image.get_pixel(32,32).a>.15)
+	if DisplayServer.get_name()!="headless":
+		# The headless dummy renderer does not retain MultiMesh transforms.
+		# Native GL must retain all four transforms, real anchor endpoints and
+		# per-instance local alpha, otherwise visual evidence is not accepted.
+		for i in 4:
+			var transform:Transform3D=storm.batch.get_instance_transform(i)
+			assert(transform.origin.distance_to(storm.to_local(storm.starts[i].global_position))<.005)
+			assert((transform*Vector3.UP).distance_to(storm.to_local(storm.ends[i].global_position))<.005)
+			var alpha:float=storm.batch.get_instance_color(i).a
+			assert(alpha>=.23 and alpha<=1.01)
+	model.set_process(true)
+	storm.set_process(true)
+	print("PASS fast lion storm: 9 reusable patterns, four actual anchors, one draw batch, feathered dust, original 7.8s levitation")
+
+func _lion_storm_frames(model:Node3D)->void:
+	if folder.is_empty() or DisplayServer.get_name()=="headless":return
+	# Capture a compact sequence at consecutive discharge states from the real
+	# store viewport. Leave the UI and camera unchanged. Wait long enough for
+	# the actual particle system to warm up first, even on slow GL runners.
+	await create_timer(.6).timeout
+	var storm:Node3D=model.lightning
+	storm.set_process(false)
+	model.set_process(false)
+	for i in 4:
+		model._process(.055)
+		storm._process(.055)
+		await process_frame
+		await RenderingServer.frame_post_draw
+		assert(root.get_texture().get_image().save_png(folder.path_join("overnight-lion-storm-%d.png"%i))==OK)
+	model.set_process(true)
+	storm.set_process(true)
+
 func _button(node:Node,caption:String)->Button:
 	if node is Button and node.text==caption:return node
 	for child in node.get_children():
@@ -186,7 +256,9 @@ func _run()->void:
 		assert(model.lightning.starts[3]==crown_start and model.lightning.ends[3]==crown_end)
 		print("PASS actual lion crown anchors imported and linked")
 	assert(model.dust.amount==20 and model.lightning.mesh.get_surface_count()==1)
+	_lion_storm_timing(model,modal)
 	assert(model.thunder.stream is AudioStreamWAV and model.thunder.stream.get_length()>1.5 and model.thunder.volume_db< -15.0)
+	await _lion_storm_frames(model)
 	await _snap("overnight-lion-store")
 	modal.apply_button.pressed.emit()
 	await _settle()

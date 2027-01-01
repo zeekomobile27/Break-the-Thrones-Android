@@ -3,7 +3,7 @@ extends Node3D
 ## intentionally cosmetic, instantiated only in the preview or local lot.
 ## No fake geometry stands in for a missing authored model.
 const ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
-const LIGHTNING=preload("res://scripts/strategy/cosmetic_lightning.gd")
+const LIGHTNING=preload("res://scripts/strategy/lion_storm.gd")
 # The existing licensed CC0 Poly Haven marble scan used by the approved
 # estate, pinned by the original world asset generator (no new art source).
 const MARBLE_DIFF="res://art/world/shared_textures/b10dabea976d68baa976a0d4e8dac58789df8d26a1b50697f320106f1b00a229.jpg"
@@ -17,6 +17,7 @@ var dust:CPUParticles3D
 var thunder:AudioStreamPlayer3D
 var next_thunder:=2.2
 static var rumble_sample:AudioStreamWAV
+static var dust_texture:ImageTexture
 var float_center:=0.0
 var bob_height:=.12
 var elapsed:=0.0
@@ -96,8 +97,6 @@ func _add_electric(base_top:float,body_height:float)->void:
 	lightning=LIGHTNING.new()
 	lightning.name="LionElectricStorm"
 	lightning.amplitude=footprint*.035
-	lightning.width=footprint*.003
-	lightning.camera_gated=true
 	lightning.max_camera_distance=footprint*12.0
 	add_child(lightning)
 	# Three moving branches bridge the actual air gap from the fixed disc
@@ -115,37 +114,79 @@ func _add_electric(base_top:float,body_height:float)->void:
 	lightning.starts.append(crown_start)
 	lightning.ends.append(crown_end)
 
+static func _soft_dust_texture()->ImageTexture:
+	# Original procedural transparent dust, shared by all preview/lot copies.
+	# The soft fractal alpha fades to fully transparent well before the edges,
+	# avoiding the visible hard square billboards of build 268.
+	if dust_texture!=null:return dust_texture
+	const SIDE:=64
+	var img:=Image.create(SIDE,SIDE,false,Image.FORMAT_RGBA8)
+	var noise:=FastNoiseLite.new()
+	noise.seed=723041
+	noise.frequency=.085
+	noise.fractal_octaves=3
+	for y in SIDE:
+		for x in SIDE:
+			var xy:=Vector2((float(x)+.5)/SIDE,(float(y)+.5)/SIDE)*2.0-Vector2.ONE
+			var radius:=xy.length()
+			var cloud:=.52+.48*noise.get_noise_2d(float(x),float(y))
+			var edge:=1.0-smoothstep(.28,.88,radius)
+			var opacity:=clampf(cloud*edge*.90,0.0,1.0)
+			img.set_pixel(x,y,Color(1.0,1.0,1.0,opacity))
+	dust_texture=ImageTexture.create_from_image(img)
+	return dust_texture
+
 func _add_dust(base_top:float)->void:
 	dust=CPUParticles3D.new()
 	dust.name="LowRockDust"
+	# Same particle count, now softly textured wisps from a narrow annulus.
+	# Restrained sizes and alpha keep the ornate gold and lightning legible.
 	dust.amount=20
-	dust.lifetime=2.1
+	dust.lifetime=1.7
 	dust.one_shot=false
 	dust.local_coords=true
 	dust.direction=Vector3.UP
-	dust.spread=75.0
-	dust.gravity=Vector3(0,-footprint*.055,0)
-	dust.initial_velocity_min=footprint*.025
-	dust.initial_velocity_max=footprint*.10
-	dust.scale_amount_min=.45
-	dust.scale_amount_max=1.1
-	dust.emission_shape=CPUParticles3D.EMISSION_SHAPE_SPHERE
-	dust.emission_sphere_radius=footprint*.14
+	dust.spread=47.0
+	dust.gravity=Vector3(0,-footprint*.020,0)
+	dust.initial_velocity_min=footprint*.014
+	dust.initial_velocity_max=footprint*.040
+	dust.tangential_accel_min=footprint*.026
+	dust.tangential_accel_max=footprint*.068
+	dust.radial_accel_min=-footprint*.015
+	dust.radial_accel_max=footprint*.002
+	dust.angle_min=-180.0
+	dust.angle_max=180.0
+	dust.angular_velocity_min=-34.0
+	dust.angular_velocity_max=41.0
+	dust.scale_amount_min=.64
+	dust.scale_amount_max=1.15
+	var growth:=Curve.new()
+	growth.add_point(Vector2(0.0,.45))
+	growth.add_point(Vector2(.45,.92))
+	growth.add_point(Vector2(1.0,1.0))
+	dust.scale_amount_curve=growth
+	dust.emission_shape=CPUParticles3D.EMISSION_SHAPE_RING
+	dust.emission_ring_axis=Vector3.UP
+	dust.emission_ring_height=footprint*.018
+	dust.emission_ring_radius=footprint*.17
+	dust.emission_ring_inner_radius=footprint*.08
 	var gradient:=Gradient.new()
-	gradient.colors=PackedColorArray([Color(.64,.54,.36,.0),Color(.68,.53,.35,.24),Color(.53,.44,.35,.0)])
-	gradient.offsets=PackedFloat32Array([0.0,.22,1.0])
+	gradient.colors=PackedColorArray([Color(.61,.51,.37,.0),Color(.69,.56,.39,.31),Color(.58,.47,.36,.21),Color(.48,.41,.34,.0)])
+	gradient.offsets=PackedFloat32Array([0.0,.20,.62,1.0])
 	dust.color_ramp=gradient
 	var m:=StandardMaterial3D.new()
 	m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.billboard_mode=BaseMaterial3D.BILLBOARD_PARTICLES
 	m.vertex_color_use_as_albedo=true
+	m.albedo_texture=_soft_dust_texture()
 	var quad:=QuadMesh.new()
-	quad.size=Vector2.ONE*footprint*.022
+	quad.size=Vector2.ONE*footprint*.052
 	quad.material=m
 	dust.mesh=quad
+	dust.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(dust)
-	dust.position.y=base_top+footprint*.035
+	dust.position.y=base_top+footprint*.018
 
 static func _original_rumble()->AudioStreamWAV:
 	# Original synthesized low thunder, not music, speech, a sample from a
@@ -202,7 +243,9 @@ func _process(delta:float)->void:
 	floating.position.y=float_center+sin(elapsed*TAU/7.8)*bob_height
 	var camera:=get_viewport().get_camera_3d()
 	if is_instance_valid(dust):
-		dust.emitting=not is_instance_valid(camera) or camera.global_position.distance_to(global_position)<footprint*8.0
+		var dust_near:=not is_instance_valid(camera) or camera.global_position.distance_squared_to(global_position)<pow(footprint*8.0,2.0)
+		dust.visible=dust_near
+		dust.emitting=dust_near
 	if is_instance_valid(thunder) and elapsed>=next_thunder:
 		next_thunder=elapsed+8.2+1.8*sin(elapsed*1.1)
 		if DisplayServer.get_name()!="headless" and is_instance_valid(camera) and camera.global_position.distance_to(global_position)<footprint*3.3:thunder.play()

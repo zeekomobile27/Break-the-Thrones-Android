@@ -42,6 +42,7 @@ var stage:VBoxContainer
 var help_button:Button
 var slot:=0
 var preview:Control
+var _showroom_session_cache:Dictionary={}
 var preview_label:Label
 var preview_motion_button:Button
 var covered_world_view:Viewport
@@ -122,6 +123,7 @@ func _sync_covered_world_render()->void:
 			covered_world_view.disable_3d=true
 	else:
 		_restore_covered_world_render()
+		_showroom_session_cache.clear()
 
 func _restore_covered_world_render()->void:
 	if is_instance_valid(covered_world_view):covered_world_view.disable_3d=covered_world_was_disabled
@@ -246,6 +248,7 @@ func open_for(auth_session:Node,lang:String)->void:
 
 func close()->void:
 	_release_preview()
+	_showroom_session_cache.clear()
 	if is_instance_valid(timer):timer.stop()
 	hide()
 
@@ -425,6 +428,7 @@ func _render_stage()->void:
 	if visible and ResourceLoader.exists(path):
 		if not is_instance_valid(preview):
 			preview=PREVIEW.new()
+			preview.showroom_session_cache=_showroom_session_cache
 			preview.model_path=path
 			preview.ready_model.connect(_on_preview_ready)
 			preview.model_unavailable.connect(_on_preview_unavailable)
