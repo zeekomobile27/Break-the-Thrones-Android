@@ -31,8 +31,8 @@ func _vertex(arr:Array,vi:int,poses:Array[Transform3D])->Vector3:
 		if w>.000001:p+=(poses[inds[vi*k+q]]*vs[vi])*w
 	return p
 
-func _range(a:Node3D,state:String)->Dictionary:
-	var box:=AABB();var first:=true;var arch_margin:=100.0;var sampled:=0;var radial:=0.0
+func _range(a:Node3D,state:String,full:=false)->Dictionary:
+	var box:=AABB();var first:=true;var arch_margin:=100.0;var gate_margin:=100.0;var sampled:=0;var radial:=0.0
 	for m in a.find_children("*","MeshInstance3D",true,false):
 		if m.mesh==null or m.name in ["ElectricFilaments","AnimatedFireTongues"]:continue
 		var xf:Transform3D=a.global_transform.affine_inverse()*m.global_transform
@@ -40,13 +40,21 @@ func _range(a:Node3D,state:String)->Dictionary:
 		for s in m.mesh.get_surface_count():
 			var arr:Array=m.mesh.surface_get_arrays(s)
 			var vs:PackedVector3Array=arr[Mesh.ARRAY_VERTEX]
-			for vi in range(0,vs.size(),5):
+			for vi in range(0,vs.size(),1 if full else 5):
 				var p:Vector3=xf*_vertex(arr,vi,poses)
 				assert(p.is_finite())
 				if first:box=AABB(p,Vector3.ZERO);first=false
 				else:box=box.expand(p)
 				sampled+=1
 				radial=maxf(radial,Vector2(p.x,p.z).length())
+				if state=="run":
+					# New level-one standing gate keeps the 1.6095m aperture
+					# width; jamb 2.02m, .45m arched rise. Every point of the
+					# sword/cape/boots must fit the actual cross-section.
+					var gate_x:=.80475
+					if p.y>2.02:
+						gate_x*=sqrt(maxf(0.0,1.0-pow((p.y-2.02)/.45,2.0))) if p.y<2.47 else -1.0
+					gate_margin=minf(gate_margin,gate_x-absf(p.x))
 				if state=="duck":
 					# Actual scaled tier-one aperture: 1.6095 wide with
 					# 1.12 jamb, .52 arched rise. No cosmetic envelope cheat.
@@ -55,7 +63,7 @@ func _range(a:Node3D,state:String)->Dictionary:
 						allowed*=sqrt(maxf(0.0,1.0-pow((p.y-1.12)/.52,2.0))) if p.y<1.64 else -1.0
 					arch_margin=minf(arch_margin,allowed-absf(p.x))
 	assert(sampled>8000)
-	return {"bounds":box,"arch_margin":arch_margin,"n":sampled,"radial":radial}
+	return {"bounds":box,"arch_margin":arch_margin,"gate_margin":gate_margin,"n":sampled,"radial":radial}
 
 func _grip_proof(a:Node3D)->int:
 	var h:MeshInstance3D=a.model.find_child("Reconstructed hand R",true,false)
@@ -104,9 +112,25 @@ func _running_stride_proof(a:Node3D)->void:
 	var arm_max:=-INF
 	var lean_min:=INF
 	var lean_max:=-INF
+	var forward_tip:=INF
+	var forward_axis:=INF
+	var blade_length_error:=0.0
+	var blade_length:=0.0
+	var anchor_error:=0.0
+	var wrist_distance:=0.0
+	var initial_wrist_distance:=0.0
 	for n in 121:
 		var p:=float(n)/120.0
 		_pose(a,"run",p)
+		await process_frame
+		var blade_vec:Vector3=a.to_local(a.blade_tip.global_position)-a.to_local(a.blade_start.global_position)
+		forward_tip=minf(forward_tip,a.to_local(a.blade_tip.global_position).z)
+		forward_axis=minf(forward_axis,blade_vec.normalized().z)
+		if n==0:blade_length=blade_vec.length()
+		blade_length_error=maxf(blade_length_error,absf(blade_vec.length()-blade_length))
+		wrist_distance=a.skeleton.to_global(a._pos("wrist."+a.sword_side)).distance_to(a.blade_start.global_position)
+		if n==0:initial_wrist_distance=wrist_distance
+		anchor_error=maxf(anchor_error,absf(wrist_distance-initial_wrist_distance))
 		var torso:Vector3=(a._pos("chest")-a._pos("pelvis")).normalized()
 		var lean:=rad_to_deg(atan2(torso.dot(a.forward),torso.y))
 		lean_min=minf(lean_min,lean)
@@ -142,6 +166,9 @@ func _running_stride_proof(a:Node3D)->void:
 	assert(ankle_peak>.26,"Running heel fails to recover in swing")
 	assert(arm_max-arm_min>(.12 if a.slot==3 else .29),"Running arms remain rigid")
 	assert(lean_min>6.0 and lean_max<20.0,"Runner must lean subtly forward, not stand rigid or fold over")
+	assert(forward_tip>.25 and forward_axis>.30,"Running sword points behind the character or floats behind the arm")
+	assert(blade_length_error<.003 and anchor_error<.003,"Running blade detached from the hand or changed length")
+	print("RUN_WEAPON slot=",a.slot," minimum point-forward=",forward_tip," minimum forward axis=",forward_axis," blade length error=",blade_length_error," grip error=",anchor_error)
 	# Neither boost level may cap cadence early or restart the gait phase.
 	a.set_motion("run",nominal)
 	_pose(a,"run",.31)
@@ -164,11 +191,33 @@ func _strike_power_proof(a:Node3D)->void:
 	var flight:=0.0
 	var feet:Array[Vector3]=[]
 	var planted_error:=0.0
+	var keys:=["pelvis","spine","chest"]
+	var first_pose:Array[Quaternion]=[]
+	var joint_motion:Array[float]=[0.0,0.0,0.0]
+	var limb_step:=0.0
+	var previous_joint:Array[Quaternion]=[]
+	var torso_min:=INF
+	var torso_max:=-INF
+	var blade_len:=0.0
+	var blade_error:=0.0
 	for n in 97:
 		var phase:=float(n)/96.0
 		_pose(a,"strike",phase)
 		await process_frame
 		var tip:Vector3=a.blade_tip.global_position
+		var length:float=tip.distance_to(a.blade_start.global_position)
+		if n==0:blade_len=length
+		blade_error=maxf(blade_error,absf(length-blade_len))
+		var axis:Vector3=(a._pos("chest")-a._pos("pelvis")).normalized()
+		var flex:=rad_to_deg(atan2(axis.dot(a.forward),axis.y))
+		torso_min=minf(torso_min,flex);torso_max=maxf(torso_max,flex)
+		for i in keys.size():
+			var q:Quaternion=a.skeleton.get_bone_pose_rotation(a.bone[keys[i]])
+			if n==0:first_pose.append(q);previous_joint.append(q)
+			else:
+				joint_motion[i]=maxf(joint_motion[i],rad_to_deg(first_pose[i].angle_to(q)))
+				limb_step=maxf(limb_step,rad_to_deg(previous_joint[i].angle_to(q)))
+				previous_joint[i]=q
 		if n>0:
 			var v:Vector3=(tip-previous)*96.0/duration
 			peak=maxf(peak,v.length());rise=maxf(rise,v.y)
@@ -183,7 +232,42 @@ func _strike_power_proof(a:Node3D)->void:
 	assert(peak>16.0 and peak<29.0 and rise>12.0,"Missing fast upward sword sweep")
 	assert(flight>.29 and flight<.42,"Both actual feet must leave ground visibly")
 	assert(planted_error<.012,"Strike feet do not return to the original grounded stance")
+	assert(joint_motion[0]>10.0 and joint_motion[1]>16.0 and joint_motion[2]>12.0 and torso_max-torso_min>22.0,"Strike body remains rigid instead of loading hips and spine")
+	assert(limb_step<8.0 and blade_error<.003,"Strike torso snaps or the blade loses grip")
+	print("STRIKE_ARTICULATION slot=",a.slot," pelvis/spine/chest local excursion=",joint_motion," torso flex range=",torso_max-torso_min," largest frame angle=",limb_step," grip length error=",blade_error)
 	print("JUMP_STRIKE slot=",a.slot," airborne feet=",flight," peak=",peak," upward=",rise," planted error=",planted_error)
+
+# Test the actual AnimationPlayer cross-fade used by the route. A
+# requested phase offset must not immediately reposition the torso or
+# detach the blade, even when entering or exiting a grounded strike.
+func _motion_blend_proof(a:Node3D)->void:
+	var player:AnimationPlayer=a.animation_player
+	for pair in [["run","strike"],["strike","idle"],["idle","run"]]:
+		a.set_motion(pair[0],2.4)
+		player.advance(.20)
+		player.seek(player.current_animation_length*(.72 if pair[0]=="strike" else .34),true)
+		player.advance(0.0)
+		a.skeleton.force_update_all_bone_transforms()
+		await process_frame
+		var pelvis:Vector3=a._pos("pelvis")
+		var wrist:Vector3=a._pos("wrist."+a.sword_side)
+		var tip:Vector3=a.blade_tip.global_position
+		a.set_motion(pair[1],2.4)
+		player.advance(0.0)
+		a.skeleton.force_update_all_bone_transforms()
+		await process_frame
+		assert(pelvis.distance_to(a._pos("pelvis"))*a.rig_scale<.001)
+		assert(wrist.distance_to(a._pos("wrist."+a.sword_side))*a.rig_scale<.001)
+		assert(tip.distance_to(a.blade_tip.global_position)<.001)
+		var step:=0.0
+		for sample in 12:
+			tip=a.blade_tip.global_position
+			player.advance(.01)
+			a.skeleton.force_update_all_bone_transforms()
+			await process_frame
+			step=maxf(step,tip.distance_to(a.blade_tip.global_position))
+		assert(step<.30,"Blade snaps during the actual cross-fade")
+		print("MOTION_BLEND slot=",a.slot," states=",pair," immediate zero snap; 10ms peak tip movement=",step)
 
 func _run()->void:
 	folder=OS.get_environment("LOTV_HERO_MOTION_VISUAL_DIR")
@@ -239,7 +323,22 @@ func _run()->void:
 			if state=="duck":assert(arch_margin>.08)
 			if state=="run":
 				assert(radial<.979,"Running carry exceeds measured universal road radius: "+str(radial))
-				_running_stride_proof(a)
+				await _running_stride_proof(a)
+				# Every vertex, every baked run key and its midpoint. This
+				# checks the complete skinned cape and weapon, not just bones.
+				var gate_margin:=INF
+				var gate_radius:=0.0
+				var gate_count:=0
+				for keyframe in 63:
+					_pose(a,"run",float(keyframe)/62.0)
+					await process_frame
+					var gate:=_range(a,"run",true)
+					gate_margin=minf(gate_margin,float(gate.gate_margin))
+					gate_radius=maxf(gate_radius,float(gate.radial))
+					gate_count+=int(gate.n)
+				assert(gate_margin>.015,"Actual running geometry clips the standing gate")
+				assert(gate_radius<.979,"Actual running geometry exceeds certified road turn radius")
+				print("RUN_GATE slot=",slot," full weighted vertices=",gate_count," minimum standing gate clearance=",gate_margin," radial=",gate_radius)
 			if state=="strike":
 				assert(tip_extent.size.y>1.65 and tip_extent.size.z>.68,"Sword did not actually sweep upward")
 				assert(tip_extent.end.z>1.05 and tip_extent.end.z<1.35,"Strike exceeded narrow line display distance")
@@ -249,6 +348,7 @@ func _run()->void:
 		if slot==0:assert(min_grip>=20,"Magic sword not gripped by actual hand surface")
 		if slot in [1,3]:assert(marker_max<.055,"Measured marker disconnected from real sword")
 		print("HERO_ANCHOR ",slot," grip surface samples=",min_grip if slot==0 else -1," actual authored sword marker max error=",marker_max)
+		await _motion_blend_proof(a)
 		# Ground callback corrects a stance foot by .10m on a synthetic stair;
 		# real route geometry supplies absolute world Y in the integrated game.
 		a.set_motion("walk",1.25)
@@ -301,7 +401,7 @@ func _native_review(world:Node3D)->void:
 	camera.look_at(Vector3(0,1.0,0))
 	camera.make_current()
 	DirAccess.make_dir_recursive_absolute(folder)
-	for info in [["run",.12],["run",.36],["duck",.15],["strike",.25],["strike",.43],["strike",.73]]:
+	for info in [["run",.12],["run",.36],["duck",.15],["strike",.16],["strike",.29],["strike",.39],["strike",.48],["strike",.64],["strike",.76]]:
 		var state:String=info[0]
 		var phase:float=info[1]
 		for a in actors:

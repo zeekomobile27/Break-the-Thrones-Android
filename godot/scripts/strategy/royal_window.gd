@@ -16,6 +16,27 @@ const DISABLED=preload("res://assets/ui/royal/control-disabled.svg")
 const SELECTED=preload("res://assets/ui/royal/control-selected.svg")
 # Reuse immutable resources so repeated receipt redraws do not churn style objects.
 static var _skins:Dictionary={}
+static var _surface_skins:Dictionary={}
+static var _marble:AtlasTexture
+const RESOURCE_ATLAS=preload("res://assets/castle/castle-icons.svg")
+
+# The HUD already uses this precise marble glyph. Reuse it in inventory,
+# market and production rather than incorrectly showing the stone icon.
+static func marble_icon()->Texture2D:
+	if _marble==null:
+		_marble=AtlasTexture.new()
+		_marble.atlas=RESOURCE_ATLAS
+		_marble.region=Rect2(3*96,0,96,96)
+	return _marble
+
+# Opaque, understated historical detail surface. Cache once per inset and
+# keep the original nine-slice royal headers, borders and button artwork.
+static func content_surface(margin:=10)->StyleBoxFlat:
+	if not _surface_skins.has(margin):
+		var item:=frame(Color("#191d1a"),margin,Color("#78664d"))
+		item.set_corner_radius_all(8)
+		_surface_skins[margin]=item
+	return _surface_skins[margin]
 
 static func frame(fill:Color,margin:=12,edge:=BRONZE)->StyleBoxFlat:
 	var s:=StyleBoxFlat.new()

@@ -97,7 +97,7 @@ func layer_setup()->void:
 	_panel.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(14))
 	centering.add_child(_panel)
 	var main:=VBoxContainer.new()
-	main.add_theme_constant_override("separation",7)
+	main.add_theme_constant_override("separation",9)
 	_panel.add_child(main)
 	# Archived production focus: header, real resource rail, flexible live
 	# building view, scrolling detail list, fixed primary action footer.
@@ -127,7 +127,7 @@ func layer_setup()->void:
 	main.add_child(rail_frame)
 	_resource_rail=HBoxContainer.new()
 	_resource_rail.name="ProductionResourceRail"
-	_resource_rail.add_theme_constant_override("separation",4)
+	_resource_rail.add_theme_constant_override("separation",6)
 	rail_frame.add_child(_resource_rail)
 	_stage=Control.new()
 	_stage.name="ProductionLiveWorldStage"
@@ -136,6 +136,17 @@ func layer_setup()->void:
 	_stage.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	_stage.size_flags_stretch_ratio=1.1
 	main.add_child(_stage)
+	# Only this deliberately framed aperture shows the selected real world.
+	# Header, resource rail, scroll details and pinned actions are opaque.
+	var aperture:=Panel.new()
+	aperture.name="ProductionStageAperture"
+	aperture.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var aperture_skin:=ROYAL_WINDOW.frame(Color.TRANSPARENT,0,Color("#aa8959"))
+	aperture_skin.set_border_width_all(2)
+	aperture_skin.set_corner_radius_all(8)
+	aperture.add_theme_stylebox_override("panel",aperture_skin)
+	_stage.add_child(aperture)
+	aperture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	# No frozen world bitmap or extra 3D model. The actual selected scene
 	# remains in view behind this transparent stage; the camera is untouched.
 	var banner:=PanelContainer.new()
@@ -150,11 +161,12 @@ func layer_setup()->void:
 	_scroll.name="ProductionScrollableDetails"
 	_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	ROYAL_WINDOW.apply_scroll_skin(_scroll)
+	_scroll.add_theme_stylebox_override("panel",ROYAL_WINDOW.content_surface(8))
 	_scroll.vertical_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO
 	_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	main.add_child(_scroll)
 	_content=VBoxContainer.new()
-	_content.add_theme_constant_override("separation",6)
+	_content.add_theme_constant_override("separation",8)
 	_content.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_scroll.add_child(_content)
 	var footer_frame:=PanelContainer.new()
@@ -163,7 +175,7 @@ func layer_setup()->void:
 	main.add_child(footer_frame)
 	_site_footer=VBoxContainer.new()
 	_site_footer.name="ProductionPinnedActions"
-	_site_footer.add_theme_constant_override("separation",3)
+	_site_footer.add_theme_constant_override("separation",6)
 	footer_frame.add_child(_site_footer)
 	_notice=_label("",20,RED)
 	_notice.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -273,6 +285,11 @@ func _layout()->void:
 	_outer.add_theme_constant_override("margin_top",roundi(safe_top))
 	_outer.add_theme_constant_override("margin_bottom",roundi(safe_bottom))
 	var available:=Vector2(view.x-safe_left-safe_right,view.y-safe_top-safe_bottom)
+	var unit:=clampf(view.x/720.0,.75,1.0)
+	_heading.add_theme_font_size_override("font_size",int(28*unit))
+	_subheading.add_theme_font_size_override("font_size",int(19*unit))
+	_header_icon.custom_minimum_size=Vector2.ONE*maxf(44,56*unit)
+	_stage.custom_minimum_size.y=clampf(available.y*.18,120,180)
 	_panel.custom_minimum_size=Vector2(minf(view.x*.9,available.x),minf(view.y*.85,available.y)) if mode=="market" else available
 
 func _skin(fill:Color,border:Color=GOLD,radius:int=7,margin:int=5)->StyleBoxFlat:
@@ -300,6 +317,7 @@ func _label(value:String,points:int=23,color:Color=LIGHT)->Label:
 func _button(value:String)->Button:
 	var node:=Button.new()
 	node.text=value
+	node.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	node.custom_minimum_size=Vector2(0,58)
 	node.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	node.add_theme_font_override("font",FONT)
@@ -370,6 +388,9 @@ func _estimated_stock(site:String)->int:
 		stock=mini(capacity,stock+minutes*maxi(0,int(v.get("unitsPerMinute",0))))
 	return stock
 
+func _site_icon(key:String)->Texture2D:
+	return ROYAL_WINDOW.marble_icon() if key=="marble" else ICONS[key]
+
 func _render()->void:
 	layout_direction=Control.LAYOUT_DIRECTION_RTL if language=="ar" else Control.LAYOUT_DIRECTION_LTR
 	for host in [_content,_resource_rail,_site_footer]:
@@ -380,7 +401,7 @@ func _render()->void:
 	_stock_label=null
 	_progress=null
 	_close_button.text=_t("إغلاق","Close")
-	_header_icon.texture=ICONS["market" if mode=="market" else current_site]
+	_header_icon.texture=_site_icon("market" if mode=="market" else current_site)
 	_heading.text=(_t("سوق القرية","Village market") if MARKET.valid(snapshot) else _t("سوق توظيف العمال","Worker hiring market")) if mode=="market" else _pair(SITES[current_site])
 	_subheading.text=(_t("توظيف وبيع وشراء موارد بالذهب داخل اللعبة","Hire and exchange resources using in-game gold") if MARKET.valid(snapshot) else _t("توظيف دائم بالذهب داخل اللعبة","Permanent hire with in-game gold")) if mode=="market" else _t("إدارة العمال والإنتاج","Manage worker and production")
 	var is_site:=mode=="site"
@@ -397,8 +418,10 @@ func _render()->void:
 	else:
 		_close_button.custom_minimum_size.x=280
 	_close_button.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
-	_shade.color=Color(.025,.02,.015,.22 if is_site else .74)
-	_panel.add_theme_stylebox_override("panel",ROYAL_WINDOW.frame(Color(0,0,0,.12),7,Color(.45,.35,.23,.7)) if is_site else ROYAL_WINDOW.panel_style(14))
+	_shade.color=Color(.025,.035,.027,.48 if is_site else .84)
+	# Root frame remains open only at the dedicated live preview. The
+	# surrounding content itself uses fully opaque surfaces.
+	_panel.add_theme_stylebox_override("panel",ROYAL_WINDOW.frame(Color(.05,.07,.06,.24),8,Color("#92805c")) if is_site else ROYAL_WINDOW.panel_style(14))
 	var balances:Variant=snapshot.get("resources",{})
 	var res_icons={"gold":"mine","wheat":"farm","wood":"wood","stone":"stone","marble":"marble"}
 	for k in ["gold","wheat","wood","stone","marble"]:
@@ -406,7 +429,7 @@ func _render()->void:
 		cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		cell.add_theme_constant_override("separation",2)
 		_resource_rail.add_child(cell)
-		cell.add_child(ROYAL_WINDOW.icon(ICONS[res_icons[k]],34))
+		cell.add_child(ROYAL_WINDOW.icon(_site_icon(res_icons[k]),34))
 		var qty:=str(balances[k]) if balances is Dictionary and balances.has(k) else "—"
 		var value:=_label(qty,18,GOLD)
 		value.tooltip_text=_resource_name(k)
@@ -478,7 +501,7 @@ func _render_exchange()->void:
 		var row:=ROYAL_WINDOW.card(grid)
 		row.get_parent().add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(8))
 		row.add_theme_constant_override("separation",4)
-		row.add_child(ROYAL_WINDOW.icon(ICONS["farm" if good=="wheat" else good],70))
+		row.add_child(ROYAL_WINDOW.icon(_site_icon("farm" if good=="wheat" else good),70))
 		row.add_child(_label(_t("%s • رصيدك %d","%s • Your stock %d")%[_resource_name(good),int(snapshot.resources[good])],22,GOLD))
 		row.add_child(_label(_t("كمية الحزمة: %d","Bundle quantity: %d")%int(quote.quantity),19))
 		_add_market_action("market_buy",good,_t("شراء • %d ذهب","Buy • %d gold")%int(quote.buyGold),row)
@@ -510,11 +533,11 @@ func _render_site()->void:
 	var card:=_card()
 	card.name="ProductionSiteMetrics"
 	card.add_child(_label(_t("تفاصيل الموقع","Site details"),25,GOLD))
-	_metric(card,ICONS[current_site],_t("المورد","Resource"),resource)
+	_metric(card,_site_icon(current_site),_t("المورد","Resource"),resource)
 	_metric(card,ICONS.worker,_t("العمال في الموقع","Site workers"),"%d / 1"%int(v.workers))
 	_metric(card,ICONS.worker,_t("عمال متاحون للتعيين","Unassigned workers"),str(p.availableWorkers))
-	_metric(card,ICONS[current_site],_t("آخر كمية مؤكدة","Last confirmed stock"),str(v.stock))
-	_metric(card,ICONS[current_site],_t("المعدل في الدقيقة","Rate per minute"),str(v.unitsPerMinute))
+	_metric(card,_site_icon(current_site),_t("آخر كمية مؤكدة","Last confirmed stock"),str(v.stock))
+	_metric(card,_site_icon(current_site),_t("المعدل في الدقيقة","Rate per minute"),str(v.unitsPerMinute))
 	card.add_child(_label(_t("التقدير محلي؛ الرصيد لا يتغير إلا بعد تأكيد الجمع من الخادم.","Local estimate; balance changes only after server-confirmed collection."),19,MUTED))
 	if int(p.availableWorkers)<=0 and int(v.workers)==0:
 		card.add_child(_label(_t("يمكن توظيف عامل من سوق القرية.","You can hire a worker at the village market."),20,MUTED))

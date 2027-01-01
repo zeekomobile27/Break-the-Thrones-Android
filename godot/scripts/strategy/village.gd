@@ -788,6 +788,9 @@ uniform bool private_estate = false;
 uniform bool baked_macros = false;
 uniform sampler2D terrain_macro_masks : filter_linear, repeat_disable;
 uniform bool baked_noise_lattice = true;
+// Review-only switch: the production terrain uses the same equations,
+// with zero-contribution branches skipped before expensive trig and noise.
+uniform bool skip_zero_terrain_work = true;
 uniform sampler2D terrain_noise_lattice : filter_linear, repeat_disable;
 uniform sampler2D exact_public_road : filter_linear_mipmap, repeat_disable;
 uniform sampler2D earth_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -814,7 +817,11 @@ float noise2(vec2 p) {
 	// bytes equals the same four smoothstep-weighted values. Every real
 	// authored terrain point fits; the exact original function remains as
 	// a conservative fallback and native A/B proof.
-	if (baked_noise_lattice && all(greaterThanEqual(i,vec2(-512.0))) && all(lessThan(i,vec2(511.0)))) {
+	// Every actual measured terrain vertex is within ±844m horizontally
+	// and 223m vertically; the largest frequency (0.42/m) stays within
+	// the integer lattice's ±512 domain. Retain the bounds check for
+	// the review-only original shader reference or future larger worlds.
+	if (baked_noise_lattice && (skip_zero_terrain_work || (all(greaterThanEqual(i,vec2(-512.0))) && all(lessThan(i,vec2(511.0)))))) {
 		vec2 encoded=texture(terrain_noise_lattice,(i+f+vec2(512.5))/1024.0).rg;
 		return dot(encoded,vec2(65280.0/65535.0,255.0/65535.0));
 	}
@@ -904,32 +911,51 @@ void fragment() {
 	// Compute only the terrain paths actually present in this world.
 	// The former private branch discarded the public avenue/connectors
 	// after calculating their mod/sin/noise on every visible terrain pixel.
-	float uphill=abs(p.x-23.0-22.0*sin((p.y-100.0)*.014)-.008*pow(max(0.0,p.y-96.0),1.6));
-	float distant_track=(1.0-smoothstep(.95,2.5,uphill))*smoothstep(89.0,112.0,p.y)*(1.0-smoothstep(240.0,275.0,p.y));
+	float distant_track=0.0;
+	// Outside these intervals the original smoothstep products are
+	// identically zero. Avoid per-fragment pow/sin on the entire valley.
+	if (!skip_zero_terrain_work || (p.y>89.0 && p.y<275.0)) {
+		float uphill=abs(p.x-23.0-22.0*sin((p.y-100.0)*.014)-.008*pow(max(0.0,p.y-96.0),1.6));
+		distant_track=(1.0-smoothstep(.95,2.5,uphill))*smoothstep(89.0,112.0,p.y)*(1.0-smoothstep(240.0,275.0,p.y));
+	}
 	float worn;
 	if (private_estate) {
-		float hinterland=abs(p.x-(17.0+10.0*sin(p.y*.026)+.0021*p.y*p.y));
-		float back_trail=(1.0-smoothstep(.65,1.8,hinterland))*smoothstep(31.0,53.0,-p.y)*(1.0-smoothstep(111.0,155.0,-p.y));
+		float back_trail=0.0;
+		if (!skip_zero_terrain_work || (p.y<-31.0 && p.y>-155.0)) {
+			float hinterland=abs(p.x-(17.0+10.0*sin(p.y*.026)+.0021*p.y*p.y));
+			back_trail=(1.0-smoothstep(.65,1.8,hinterland))*smoothstep(31.0,53.0,-p.y)*(1.0-smoothstep(111.0,155.0,-p.y));
+		}
 		worn=max(back_trail,distant_track);
 	} else {
-		float avenue=abs(p.x-1.7*sin(p.y*.045)-.55*sin(p.y*.16));
-		float avenue_mask=1.0-smoothstep(2.0,3.7,avenue);
-		float lane_z=abs(mod(p.y+77.0+.38*sin(p.x*.30),14.0)-7.0);
-		float lane_x=abs(mod(abs(p.x)-14.75+6.75+.17*sin(p.y*.34),13.5)-6.75);
-		float parcel_extent=(1.0-smoothstep(76.0,84.0,abs(p.x)))*(1.0-smoothstep(65.0,73.0,abs(p.y)));
-		float path_wear=smoothstep(.18,.65,noise2(p*.058+vec2(7.1,4.4)));
-		float connectors=max((1.0-smoothstep(.36,1.22,lane_z)),(1.0-smoothstep(.20,.58,lane_x)))*parcel_extent*smoothstep(13.8,15.4,abs(p.x))*(.40+.60*path_wear);
-		worn=max(max(avenue_mask*(1.0-smoothstep(120.0,162.0,abs(p.y))),connectors),distant_track);
+		float avenue_mask=0.0;
+		if (!skip_zero_terrain_work || abs(p.y)<162.0) {
+			float avenue=abs(p.x-1.7*sin(p.y*.045)-.55*sin(p.y*.16));
+			avenue_mask=(1.0-smoothstep(2.0,3.7,avenue))*(1.0-smoothstep(120.0,162.0,abs(p.y)));
+		}
+		float connectors=0.0;
+		if (!skip_zero_terrain_work || (abs(p.x)>13.8 && abs(p.x)<84.0 && abs(p.y)<73.0)) {
+			float lane_z=abs(mod(p.y+77.0+.38*sin(p.x*.30),14.0)-7.0);
+			float lane_x=abs(mod(abs(p.x)-14.75+6.75+.17*sin(p.y*.34),13.5)-6.75);
+			float parcel_extent=(1.0-smoothstep(76.0,84.0,abs(p.x)))*(1.0-smoothstep(65.0,73.0,abs(p.y)));
+			float path_wear=smoothstep(.18,.65,noise2(p*.058+vec2(7.1,4.4)));
+			connectors=max((1.0-smoothstep(.36,1.22,lane_z)),(1.0-smoothstep(.20,.58,lane_x)))*parcel_extent*smoothstep(13.8,15.4,abs(p.x))*(.40+.60*path_wear);
+		}
+		worn=max(max(avenue_mask,connectors),distant_track);
 	}
 	if (!private_estate && abs(p.x)<100.0 && abs(p.y)<100.0) { worn=max(worn, texture(exact_public_road,(p+vec2(100.0))/200.0).r); }
 	greenery*=1.0-worn*(.94+.05*mottling);
 	float steep=clamp(1.0-n.y,0.0,1.0);
 	// Exposed rugged crests remain stone, with realistic grass-covered
 	// lower foothills instead of an abrupt soil/rock boundary at 25 m.
-	float outcrop=noise2(p*.071+vec2(world_p.y*.041,7.7));
 	float cliff=smoothstep(.095,.34,steep)*smoothstep(1.2,5.2,world_p.y);
 	float altitude=smoothstep(17.0,103.0,world_p.y+(field-.50)*24.0);
-	float rock=max(altitude,cliff)*(0.76+0.24*smoothstep(.22,.65,outcrop));
+	float rock=max(altitude,cliff);
+	// All flat authored ground has exactly zero exposed rock. Avoid an
+	// otherwise wasted lattice sample and smoothstep on each such pixel.
+	if (!skip_zero_terrain_work || rock>0.0) {
+		float outcrop=noise2(p*.071+vec2(world_p.y*.041,7.7));
+		rock*=0.76+0.24*smoothstep(.22,.65,outcrop);
+	}
 	greenery*=1.0-smoothstep(.12,.43,steep)*.74;
 
 	vec3 result;
@@ -1697,7 +1723,9 @@ func _build_plot(index: int) -> void:
 		# resources and Godot's automatic mesh LOD, rather than simpler lookalikes.
 		var keep_scene:=CASTLE_APPEARANCE.scene_for(t,false)
 		assert(keep_scene!=null)
-		var keep:=_module(keep_scene,residence,Vector3(-.50,.08,-.35),CASTLE_APPEARANCE.local_scale(t,false),CASTLE_APPEARANCE.local_yaw(t))
+		# Level-one resident house includes a second low courtyard gate;
+		# align it with the exterior arch rather than clipping running heroes.
+		var keep:=_module(keep_scene,residence,Vector3(0.0 if t==1 else -.50,.08,-.35),CASTLE_APPEARANCE.local_scale(t,false),CASTLE_APPEARANCE.local_yaw(t))
 		keep.name="ReceiptCastleAppearance"
 		keep.set_meta("distant_architecture_kind","keep")
 		keep.set_meta("appearance_stage",CASTLE_APPEARANCE.stage_for(t))

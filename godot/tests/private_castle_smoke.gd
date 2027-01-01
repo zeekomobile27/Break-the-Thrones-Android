@@ -1,5 +1,13 @@
 extends SceneTree
 ## Test-only authoritative shaped receipts; no calls to production services.
+class FixtureSession extends VillageSession:
+	var wire_calls:Array[Dictionary]=[]
+	func _load_config()->bool:return false
+	func restore(_strategy_first:bool=false)->void:status_changed.emit("LOGIN_REQUIRED")
+	func strategy_request(action:Dictionary)->void:wire_calls.append(action.duplicate(true))
+	func _post(_url:String,_body:String,_headers:PackedStringArray)->Dictionary:
+		assert(false,"Private castle visual fixture must never contact a service")
+		return {"ok":false,"error":"FIXTURE_ONLY"}
 func _initialize()->void:
 	call_deferred("_run")
 
@@ -303,10 +311,12 @@ func _run()->void:
 	root.size=Vector2i(720,1600)
 	await process_frame
 	var scene:Node3D=load("res://scenes/strategy/live_village.tscn").instantiate()
+	var carried:=FixtureSession.new()
+	scene.session=carried
+	scene.add_child(carried)
 	root.add_child(scene)
 	await process_frame
-	assert(not scene.world_ready and not scene.private_view and not is_instance_valid(scene.private_court))
-	var carried:VillageSession=scene.session
+	assert(not scene.world_ready and not scene.private_view and not is_instance_valid(scene.private_court) and scene.session==carried)
 	assert(not ResourceLoader.has_cached("res://art/world/referenceestatekeep5.glb"),"Unowned interior tier must not be preloaded")
 	scene._strategy_ready(_receipt(0,0,false))
 	await process_frame
@@ -498,9 +508,20 @@ func _run()->void:
 	fixed._sync_estate_camera()
 	for button in scene.find_children("*","Button",true,false):
 		assert(button.text not in ["↶","↷","+","−","↑","↓","العليا","Top","تحريك ✓","Pan ✓","دوران ✓","Orbit ✓"])
+	# 285 offers construction only under a verified session. Exercise
+	# both guards with the same real arc and the same injected receipt.
+	assert(not carried.verified)
+	_open_region(scene,"keep")
+	_choose_arc(fixed,"upgrade")
+	assert(fixed.arc.is_open() and not fixed.modal.visible and carried.wire_calls.is_empty())
+	fixed._close_modal()
+	carried.verified=true
+	scene._update_info()
 	_open_region(scene,"keep")
 	_choose_arc(fixed,"upgrade")
 	assert(fixed.modal.visible and fixed.modal_buttons.upgrade.visible and not fixed.modal_buttons.upgrade.disabled)
+	assert(carried.wire_calls.is_empty())
+	print("PASS verified construction UI accessible; unverified construction guard closed; zero wire calls")
 	assert(scene.pending_action.is_empty() and scene.lots[44].tier==0)
 	# A press outside the arc closes it and clears the selection, leaving
 	# camera and account unchanged.
@@ -702,6 +723,8 @@ func _run()->void:
 	# This visual-only fixture deliberately has no authenticated token; it
 	# must not advance a hero or call production. Full authenticated fixture
 	# routing and server receipts are exercised in hero_live_smoke.
+	carried.verified=false
+	scene._update_info()
 	assert(not carried.verified)
 	fixed._hud_pressed("heroes")
 	assert(is_instance_valid(fixed.hero_panel) and fixed.hero_panel.visible and not fixed.modal.visible)
@@ -741,6 +764,7 @@ func _run()->void:
 		elif tier==10:assert(fixed.estate.keep_box.size.y>previous_height)
 	assert(scene.CASTLE_APPEARANCE.scene_path(1,false,"unknown")=="res://art/world/referencehome1.glb")
 	print("PASS actual receipt-driven stages 1,2,4,5,9,10,12, immutable courtyard and default skin fallback")
+	assert(carried.wire_calls.is_empty())
 	scene._signed_out()
 	assert(not scene.world_ready and not scene.private_view and not fixed.is_visible_in_tree())
 	print("PASS fixed-perspective authenticated 3D castle, drag on both axes, anchored pinch zoom, no rotate, fixed illustrated HUD, authoritative receipts and same-session return to 3D village")

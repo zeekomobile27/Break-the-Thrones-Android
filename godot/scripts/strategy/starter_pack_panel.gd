@@ -45,7 +45,7 @@ func _ready()->void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter=Control.MOUSE_FILTER_STOP
 	var shade:=ColorRect.new()
-	shade.color=Color(.035,.02,.01,.76)
+	shade.color=Color(.035,.02,.01,.86)
 	shade.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -71,20 +71,21 @@ func _ready()->void:
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	ROYAL_WINDOW.apply_scroll_skin(scroll)
+	scroll.add_theme_stylebox_override("panel",ROYAL_WINDOW.content_surface(8))
 	column.add_child(scroll)
 	bag_grid=GridContainer.new()
 	bag_grid.name="HeirBagTwoColumnGrid"
 	bag_grid.columns=2
 	bag_grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	bag_grid.add_theme_constant_override("h_separation",7)
-	bag_grid.add_theme_constant_override("v_separation",7)
+	bag_grid.add_theme_constant_override("h_separation",9)
+	bag_grid.add_theme_constant_override("v_separation",9)
 	scroll.add_child(bag_grid)
 	var icons={"gold":preload("res://assets/castle/icons/gold.png"),"wood":preload("res://assets/castle/icons/wood.png"),"stone":preload("res://assets/castle/icons/stone.png"),"marble":preload("res://assets/castle/icons/stone.png"),"wheat":preload("res://assets/castle/icons/wheat.png")}
 	for key in RESOURCES:
 		var tile:=ROYAL_WINDOW.card(bag_grid)
 		tile.get_parent().add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(8))
 		tile.add_theme_constant_override("separation",4)
-		tile.add_child(ROYAL_WINDOW.icon(icons[key],72))
+		tile.add_child(ROYAL_WINDOW.icon(ROYAL_WINDOW.marble_icon() if key=="marble" else icons[key],72))
 		var label:=ROYAL_WINDOW.label("",21,GOLD)
 		tile.add_child(label)
 		var balance:=ROYAL_WINDOW.label("",18,ROYAL_WINDOW.MUTED)
@@ -93,9 +94,13 @@ func _ready()->void:
 	status=_label(column,ROYAL_WINDOW.MUTED)
 	claim=_button(column)
 	claim.pressed.connect(func():claim_requested.emit())
-	refresh=_button(column)
+	var secondary:=HBoxContainer.new()
+	secondary.name="BagSecondaryActions"
+	secondary.add_theme_constant_override("separation",8)
+	column.add_child(secondary)
+	refresh=_button(secondary)
 	refresh.pressed.connect(func():refresh_requested.emit())
-	store_button=_button(column)
+	store_button=_button(secondary)
 	store_button.pressed.connect(func():store_requested.emit())
 	close_button=_button(column)
 	close_button.pressed.connect(hide)
@@ -124,8 +129,10 @@ func _label(parent:Control,color:Color)->Label:
 	parent.add_child(l)
 	return l
 
-func _button(parent:VBoxContainer)->Button:
+func _button(parent:Control)->Button:
 	var b:=Button.new()
+	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	b.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	b.add_theme_font_override("font",FONT)
 	b.add_theme_color_override("font_color",LIGHT)
 	ROYAL_WINDOW.apply_button_skin(b,7)

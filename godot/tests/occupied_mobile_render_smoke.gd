@@ -68,10 +68,13 @@ func _verify_stream(scene:Node3D,stream:Node3D)->void:
 			assert(batch.visible and mm.mesh==group.mesh)
 			var count:=0
 			for row in selected:
-				assert(not row.source.visible and row.source.is_inside_tree())
+				assert(row.source.is_inside_tree())
+				if row.npc_stock:
+					assert(row.source.visible and row.source.layers==0 and row.source_layers==batch.layers)
+				else:assert(not row.source.visible)
 				assert(row.source.get_instance_id() not in source_ids)
 				source_ids[row.source.get_instance_id()]=true
-				assert(row.mesh==mm.mesh and row.source.cast_shadow==batch.cast_shadow and row.source.layers==batch.layers)
+				assert(row.mesh==mm.mesh and row.source.cast_shadow==batch.cast_shadow and row.source_layers==batch.layers)
 				if not row.architecture or stream._distance_to_bounds(scene.camera.global_position,row.bounds)<40.0:
 					assert(row.detail_factor==1.0,"Close or nonarchitecture asset LOD is unchanged")
 				for transform:Transform3D in row.transforms:
@@ -160,6 +163,30 @@ func _run()->void:
 	_assert_models(scene,99,1)
 	var stream:Node3D=scene.occupied_plot_renderer
 	assert(stream.active and stream.holders.size()==100 and stream.groups.size()<30)
+	assert(stream.npc_stock_count==20 and stream.npc_holders.size()==20)
+	# The camera overview covers all original stock architecture. Test the
+	# real house-practice visibility protocol on the actual source mesh,
+	# without moving the camera or changing any account/receipt.
+	scene.desired_focus=Vector3.ZERO
+	scene.desired_distance=260.0
+	scene._sync_camera(1.0)
+	stream.sync_camera(true)
+	assert(stream.npc_visible_stock_count==20 and stream.npc_batched_stock_draws<stream.npc_original_stock_draws)
+	var original_npc_draws:int=stream.npc_original_stock_draws
+	var batched_npc_draws:int=stream.npc_batched_stock_draws
+	var stock:MeshInstance3D=scene.npc_homes[3].find_child("ReferenceHome1",true,false)
+	assert(stock.visible and stock.layers==0)
+	stock.hide()
+	assert(not stock.visible and stream.npc_visible_stock_count==19)
+	# Rebuild during an active rehearsal; hidden stock remains excluded.
+	stream.invalidate()
+	assert(not stock.visible and stock.layers!=0)
+	stream.sync_camera(true)
+	assert(not stock.visible and stock.layers==0 and stream.npc_visible_stock_count==19)
+	stock.show()
+	assert(stock.visible and stream.npc_visible_stock_count==20 and stock.layers==0)
+	_verify_stream(scene,stream)
+	print("NPC_STOCK_BATCH 20 actual stock sources draws ",original_npc_draws," -> ",batched_npc_draws,"; exact source/mesh/layers/transform, immediate hide/restore and receipt rebuild")
 	var owner_at:Vector3=scene.lots[44].position
 	# Native capture 100 real slots using the actual local preview
 	# projection (same 99+owner architecture as the supplied handset test).
@@ -193,16 +220,23 @@ func _run()->void:
 		var total_draws_original:=0
 		var total_draws_batched:=0
 		var worst_triangle_ratio:=0.0
+		var times:Array[int]=[]
+		var fingerprint:Array=[]
 		for i in 100:
 			scene._stop_camera_motion()
 			scene.desired_focus=scene.lots[i].position
 			scene.desired_distance=[13.0,24.0,43.0,64.0,130.0,260.0][i%6]
 			scene._sync_camera(1.0)
+			var before_sync:=Time.get_ticks_usec()
 			stream.sync_camera(true)
+			times.append(Time.get_ticks_usec()-before_sync)
 			_verify_stream(scene,stream)
+			fingerprint.append([stream.current_visible_instances,stream.current_original_triangles,stream.current_batched_triangles,stream.current_batched_draws,stream.current_visible_plots])
 			total_draws_original+=stream.current_original_draws
 			total_draws_batched+=stream.current_batched_draws
 			worst_triangle_ratio=maxf(worst_triangle_ratio,float(stream.current_batched_triangles)/maxi(1,stream.current_original_triangles))
+		times.sort()
+		print("SYNC_BENCH median_us=",times[50]," p90_us=",times[90]," total_ms=",float(times.reduce(func(a,b):return a+b,0))/1000.0," fingerprint=",str(fingerprint).sha256_text())
 		assert(total_draws_batched<int(total_draws_original*.48))
 		print("OCCUPIED_MOBILE_STRUCTURAL 100 actual camera poses draws ",total_draws_original," -> ",total_draws_batched," worst conservative triangle ratio ",worst_triangle_ratio,
 			" gpu transform slots=",stream.current_buffer_capacity," active sources=",stream.source_count," mesh groups=",stream.groups.size())

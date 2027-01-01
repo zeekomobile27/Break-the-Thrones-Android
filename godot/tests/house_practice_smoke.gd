@@ -54,8 +54,8 @@ func _run()->void:
 		var route:=planner.plan(44,int(mark.index))
 		assert(not route.is_empty(),"Missing house practice route "+str(mark.index))
 		# Exterior obstacle envelope remains exact through the staging
-		# point. Only the intended home's measured open gate may be entered.
-		for i in range(2,route.approach.size()):
+		# point, following the intentionally traversed departure gate prefix.
+		for i in range(int(route.road_start_index)+1,route.approach.size()):
 			assert(planner.segment_clear(route.approach[i-1],route.approach[i]),"NPC exterior intersects an obstacle")
 		var home:Node3D=scene.npc_homes[int(mark.index)]
 		for slot in 4:
@@ -78,8 +78,8 @@ func _run()->void:
 	scene._select(43)
 	assert(not scene.outdoor_arc._actions.any(func(a):return a.id=="house_practice"))
 	# Exercise every seat gate (all four architectural tiers) plus all NPC
-	# destinations. A separately checked direct-gate prefix remains outside
-	# the actual mansion wall; the rest uses the validated obstacle solver.
+	# destinations. The separately checked gate prefix starts in the real
+	# courtyard and traverses the gate; the rest uses the obstacle solver.
 	var seats_checked:=0
 	if DisplayServer.get_name()=="headless":
 		for seat in 100:
@@ -88,7 +88,8 @@ func _run()->void:
 			seats_checked+=1
 			var start:Vector2=result.tracks[0][0]
 			var origin:Vector3=scene.lots[seat].position
-			assert(start.distance_to(Vector2(origin.x,origin.z+5.4))<.01)
+			assert(start.distance_to(Vector2(origin.x,origin.z+(2.25 if int(scene.lots[seat].tier)==1 else 2.55)))<.01)
+			assert(result.approach.has(Vector2(origin.x,origin.z+4.0)) and result.approach.has(Vector2(origin.x,origin.z+5.4)))
 			if seat%25==0:await process_frame
 	else:
 		for seat in [0,9,44,90,99]:
@@ -154,6 +155,8 @@ func _run()->void:
 	var boosted_speed:=0.0
 	var motions:Dictionary={}
 	var saw_gate:=false
+	var own_exit_crossed:Array[bool]=[false,false,false,false]
+	var own_origin:Vector3=scene.lots[scene.own_seat].position
 	var ratio_samples:Dictionary={0:0,25:0,50:0}
 	while trial.active and trial.phase=="march":
 		assert(not scene.private_view)
@@ -181,8 +184,10 @@ func _run()->void:
 			if not boost_tested:assert(is_equal_approx(trial.current_speed,trial.RUN_SPEED),"Unboosted gait changed speed")
 			assert(absf(trial.current_speed-prior_speed)<=trial.BOOST_ACCELERATION*.10+.001,"Abrupt speed change")
 			prior_speed=trial.current_speed
-		for a in trial.actors:
+		for i in trial.actors.size():
+			var a:Node3D=trial.actors[i]
 			if a.visible:
+				if absf(a.position.x-own_origin.x)<.05 and absf(a.position.z-own_origin.z-4.21)<.35:own_exit_crossed[i]=true
 				motions[a.active_motion]=true
 				if a.active_motion=="run":assert(absf(a.animation_player.speed_scale-trial.current_speed/trial.RUN_SPEED)<.002)
 				a.animation_player.advance(.10)
@@ -196,6 +201,7 @@ func _run()->void:
 			await _capture("house-front-gate")
 		if count%100==0:await process_frame
 	assert(trial.active and trial.phase=="strike" and saw_gate)
+	assert(own_exit_crossed.all(func(v):return v),"All heroes must run through the own outer arch")
 	assert(boost_tested and boosted_speed>trial.RUN_SPEED+.25 and boosted_speed<=trial.RUN_SPEED*trial.MARCH_BOOST+.001)
 	assert(boost_50_tested and boosted_50_speed>trial.RUN_SPEED*trial.MARCH_BOOST+.15 and boosted_50_speed<=trial.RUN_SPEED*trial.MARCH_BOOST_50+.001,"Boost 50% did not reach its selected cadence: "+str(boosted_50_speed))
 	assert(trial.boost_percent==50 and not trial.boost_button.visible and not trial.boost_50_button.visible)
@@ -295,6 +301,7 @@ func _run()->void:
 	var return_samples:=0
 	var max_reverse_error:=0.0
 	var reverse_boost:=0.0
+	var own_return_crossed:Array[bool]=[false,false,false,false]
 	while trial.active:
 		assert(trial.phase=="returning" and not scene.private_view and is_instance_valid(retained_fx))
 		scene._process(.10)
@@ -305,9 +312,12 @@ func _run()->void:
 			var expect:Vector3=trial._point_at(forward_tracks[i],outward_total-trial.progress-i*trial.SPACING)
 			max_reverse_error=maxf(max_reverse_error,actor.position.distance_to(expect))
 			if actor.visible and actor.active_motion=="run":
+				if absf(actor.position.x-own_origin.x)<.05 and absf(actor.position.z-own_origin.z-4.21)<.35:own_return_crossed[i]=true
 				assert(absf(actor.animation_player.speed_scale-trial.current_speed/trial.RUN_SPEED)<.002)
 				actor.animation_player.advance(.1)
 				return_samples+=1
+			elif not actor.visible:
+				assert(actor.position.z-own_origin.z<2.27,"Hero hid before fully entering courtyard")
 		if return_steps==15:
 			trial.boost_button.pressed.emit()
 			assert(trial.boost_percent==25)
@@ -317,7 +327,7 @@ func _run()->void:
 		if return_steps%100==0:await process_frame
 	assert(max_reverse_error<.01 and reverse_boost>=trial.RUN_SPEED*trial.MARCH_BOOST-.001 and return_samples>100)
 	await process_frame
-	assert(scene.private_view)
+	assert(not scene.private_view and scene.camera.current and own_return_crossed.all(func(v):return v),"Return must stay in the village after crossing")
 	print("HOUSE_RETURN steps=",return_steps," mirrored path error=",max_reverse_error," measured return boost=",reverse_boost," outbound exact progression samples=",ratio_samples)
 	# The mobile private switch may free the entire exterior; rebuild it
 	# to inspect that all NPC architecture is intact and receipt unchanged.

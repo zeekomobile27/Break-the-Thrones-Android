@@ -10,6 +10,15 @@ var dirty:=true
 var groups:Dictionary={}
 var rows:Array[Dictionary]=[]
 var holders:Array[Dictionary]=[]
+# NPC stock architecture uses the same native stream, separately from the
+# authoritative player holder list. Keep its logical visibility available to
+# local rehearsal, route planning and overlays. Only the camera layer mask
+# of the untouched original is disabled while its exact instance is drawn.
+var npc_holders:Array[Dictionary]=[]
+var npc_stock_count:=0
+var npc_visible_stock_count:=0
+var npc_original_stock_draws:=0
+var npc_batched_stock_draws:=0
 var last_camera:Camera3D
 var last_pose:=Transform3D.IDENTITY
 var last_size:=Vector2.ZERO
@@ -34,6 +43,7 @@ var prepared_lod_hits:=0
 var prepared_lod_misses:=0
 var merged_patch:MeshInstance3D
 var patch_sources:Array[MeshInstance3D]=[]
+var patch_bounds:Array[AABB]=[]
 var patch_tool:SurfaceTool
 var patch_count:=0
 
@@ -46,8 +56,8 @@ func _material_mesh(source:GeometryInstance3D)->Mesh:
 	if source is MultiMeshInstance3D and source.multimesh!=null:return source.multimesh.mesh
 	return null
 
-func _eligible(source:GeometryInstance3D,mesh:Mesh)->bool:
-	if mesh==null or not source.visible or source.material_override!=null or source.material_overlay!=null:return false
+func _eligible(source:GeometryInstance3D,mesh:Mesh,allow_hidden:bool=false)->bool:
+	if mesh==null or (not source.visible and not allow_hidden) or source.material_override!=null or source.material_overlay!=null:return false
 	if source.transparency!=0.0 or source.custom_aabb!=AABB():return false
 	if source.visibility_range_fade_mode!=GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED:return false
 	if source is MeshInstance3D:
@@ -95,14 +105,15 @@ func _collect_ground_patch(source:GeometryInstance3D,inverse:Transform3D)->bool:
 		patch_tool.set_material(host.grass_material)
 	patch_tool.append_from(mesh,0,inverse*source.global_transform)
 	patch_sources.append(source)
+	patch_bounds.append(source.global_transform*mesh.get_aabb())
 	source.hide()
 	patch_count+=1
 	return true
 
-func _include(source:GeometryInstance3D,plot_row:Dictionary,inverse:Transform3D)->void:
+func _include(source:GeometryInstance3D,plot_row:Dictionary,inverse:Transform3D,npc_stock:bool=false)->void:
 	var mesh:=_material_mesh(source)
-	if not _eligible(source,mesh):return
-	if _collect_ground_patch(source,inverse):return
+	if not _eligible(source,mesh,npc_stock):return
+	if not npc_stock and _collect_ground_patch(source,inverse):return
 	var authored:Array=[]
 	if source is MultiMeshInstance3D:
 		authored=source.get_meta("authored_placements",source.get_meta("vacant_marker_transforms",[]))
@@ -110,10 +121,17 @@ func _include(source:GeometryInstance3D,plot_row:Dictionary,inverse:Transform3D)
 	else:authored=[Transform3D.IDENTITY]
 	var transforms:Array[Transform3D]=[]
 	var bounds:=AABB()
+	var local_bounds:=AABB()
+	var packed:=PackedFloat32Array()
+	packed.resize(authored.size()*12)
+	var mesh_bounds:=mesh.get_aabb()
 	for item:Transform3D in authored:
 		var transform:=source.global_transform*item
-		transforms.append(inverse*transform)
-		bounds=_merge(bounds,transform*mesh.get_aabb())
+		var local:=inverse*transform
+		_write_transform(packed,transforms.size()*12,local)
+		transforms.append(local)
+		bounds=_merge(bounds,transform*mesh_bounds)
+		local_bounds=_merge(local_bounds,local*mesh_bounds)
 	if transforms.is_empty():return
 	var key:="%s:%d:%d:%d:%.6f:%.6f:%s"%[mesh.get_instance_id(),source.cast_shadow,source.layers,source.gi_mode,source.lod_bias,source.extra_cull_margin,source.ignore_occlusion_culling]
 	if not groups.has(key):
@@ -121,6 +139,14 @@ func _include(source:GeometryInstance3D,plot_row:Dictionary,inverse:Transform3D)
 			"lod_bias":source.lod_bias,"extra":source.extra_cull_margin,"ignore":source.ignore_occlusion_culling,
 			"capacity":0,"nodes":{},"selected":{},"signature":{},"lod_data":_native_lod_description(mesh)}
 	var group:Dictionary=groups[key]
+	if not group.has("triangle_bands"):
+		# At a fixed imported threshold the entire surface-level triangle
+		# signature is constant. Precompute every sum exactly once.
+		var totals:=PackedInt32Array()
+		totals.append(_triangles_uncached(group,0.0))
+		for edge in group.lod_data.thresholds:totals.append(_triangles_uncached(group,edge))
+		group.triangle_bands=totals
+		group.surface_count=mesh.get_surface_count()
 	group.capacity+=transforms.size()
 	var scale_abs:=source.global_transform.basis.get_scale().abs()
 	var source_scale:=maxf(scale_abs.x,maxf(scale_abs.y,scale_abs.z))
@@ -132,14 +158,26 @@ func _include(source:GeometryInstance3D,plot_row:Dictionary,inverse:Transform3D)
 			break
 		ancestor=ancestor.get_parent()
 	var row:Dictionary={"source":source,"mesh":mesh,"key":key,"transforms":transforms,
-		"bounds":bounds,"center":bounds.get_center(),"architecture":architecture,"effective_scale":maxf(.001,source_scale*source.lod_bias),
+		"bounds":bounds,"center":bounds.get_center(),"half":bounds.size*.5,"local_bounds":local_bounds,"packed":packed,"count":transforms.size(),"architecture":architecture,"effective_scale":maxf(.001,source_scale*source.lod_bias),
 		"begin":source.visibility_range_begin,"end":source.visibility_range_end,
 		"begin_margin":source.visibility_range_begin_margin,"end_margin":source.visibility_range_end_margin,
-		"range_initialized":false,"range_active":true,"extra":source.extra_cull_margin,"plot":plot_row.index,"index":rows.size()}
+		"range_initialized":false,"range_active":true,"extra":source.extra_cull_margin,"plot":plot_row.index,"index":rows.size(),
+		"distance_bounds":bounds.grow(source.extra_cull_margin),"max_span":maxf(bounds.size.x,maxf(bounds.size.y,bounds.size.z)),
+		"ranged":source.visibility_range_begin>0.0 or source.visibility_range_end>0.0,"npc_stock":npc_stock,"source_layers":source.layers}
 	rows.append(row)
 	plot_row.rows.append(row)
 	plot_row.bounds=_merge(plot_row.bounds,bounds)
-	source.hide()
+	if npc_stock:
+		# Do not change source.visible: house practice must still be able to
+		# verify, hide and restore precisely this original stock mesh. Its
+		# ordinary visibility signal updates the exact batch immediately.
+		source.set_meta("npc_stock_render_visibility",source.visible)
+		source.layers=0
+		var callback:=_npc_visibility_changed.bind(source)
+		row.npc_callback=callback
+		source.visibility_changed.connect(callback)
+		npc_stock_count+=1
+	else:source.hide()
 	source_count+=1
 	source_instances+=transforms.size()
 
@@ -160,15 +198,47 @@ func _collect_plot(index:int,inverse:Transform3D)->void:
 			if candidate is MeshInstance3D and candidate.mesh!=null:
 				plot_row.bounds=_merge(plot_row.bounds,candidate.global_transform*candidate.mesh.get_aabb())
 	if plot_row.bounds.size==Vector3.ZERO:plot_row["preserve_holder"]=true
+	plot_row.center=plot_row.bounds.get_center()
+	plot_row.half=plot_row.bounds.size*.5
 	holders.append(plot_row)
+
+func _collect_npc_stock(inverse:Transform3D)->void:
+	for index in host.npc_homes.size():
+		var home:Node3D=host.npc_homes[index]
+		if not is_instance_valid(home):continue
+		var stock:=home.find_child("ReferenceHome1",true,false) as MeshInstance3D
+		if not is_instance_valid(stock):continue
+		var record:Dictionary={"index":index,"holder":home,"bounds":AABB(),"rows":[],"npc_stock":true}
+		_include(stock,record,inverse,true)
+		if record.rows.is_empty():continue
+		record.center=record.bounds.get_center()
+		record.half=record.bounds.size*.5
+		npc_holders.append(record)
+
+func _npc_visibility_changed(source:MeshInstance3D)->void:
+	if dirty or not is_instance_valid(source) or not source.has_meta("npc_stock_render_visibility"):return
+	# A scene's ancestor may hide/show. Only an actual stock flag change
+	# suppresses/reinserts its one camera instance, not a whole neighborhood.
+	if source.visible==bool(source.get_meta("npc_stock_render_visibility")):return
+	source.set_meta("npc_stock_render_visibility",source.visible)
+	sync_camera(true)
 
 func invalidate()->void:
 	if dirty:return
 	for row in rows:
-		if is_instance_valid(row.source):row.source.show()
+		if not is_instance_valid(row.source):continue
+		if row.npc_stock:
+			var stock:MeshInstance3D=row.source
+			if stock.visibility_changed.is_connected(row.npc_callback):stock.visibility_changed.disconnect(row.npc_callback)
+			stock.remove_meta("npc_stock_render_visibility")
+			stock.layers=int(row.source_layers)
+			# A running rehearsal owns source.visible; never reveal its real
+			# house early when a receipt rebuilds the render-only stream.
+		else:row.source.show()
 	for source in patch_sources:
 		if is_instance_valid(source):source.show()
 	patch_sources.clear()
+	patch_bounds.clear()
 	patch_count=0
 	patch_tool=null
 	if is_instance_valid(merged_patch):merged_patch.free()
@@ -180,6 +250,11 @@ func invalidate()->void:
 			if is_instance_valid(node):node.free()
 	rows.clear()
 	holders.clear()
+	npc_holders.clear()
+	npc_stock_count=0
+	npc_visible_stock_count=0
+	npc_original_stock_draws=0
+	npc_batched_stock_draws=0
 	groups.clear()
 	dirty=true
 	active=false
@@ -193,6 +268,7 @@ func _rebuild()->void:
 	var start:=Time.get_ticks_usec()
 	var inverse:=global_transform.affine_inverse()
 	for i in host.lots.size():_collect_plot(i,inverse)
+	_collect_npc_stock(inverse)
 	if patch_tool!=null:
 		merged_patch=MeshInstance3D.new()
 		merged_patch.name="ExactMergedParcelGroundPatches"
@@ -215,6 +291,14 @@ func _inside_frustum(box:AABB,planes:Array[Plane],extra:float=0.0)->bool:
 		if plane.distance_to(mid)>radius:return false
 	return true
 
+func _inside_cached(mid:Vector3,half:Vector3,planes:Array[Plane],absolute:Array[Vector3],extra:float=0.0)->bool:
+	var padding:=FRUSTUM_PAD+maxf(0.0,extra)
+	for i in planes.size():
+		var v:=absolute[i]
+		var radius:=v.x*half.x+v.y*half.y+v.z*half.z+padding
+		if planes[i].distance_to(mid)>radius:return false
+	return true
+
 func _distance_to_bounds(eye:Vector3,box:AABB)->float:
 	return eye.distance_to(Vector3(clampf(eye.x,box.position.x,box.end.x),clampf(eye.y,box.position.y,box.end.y),clampf(eye.z,box.position.z,box.end.z)))
 
@@ -227,7 +311,7 @@ func _band(thresholds:Array,pixel_error:float)->int:
 		else:high=mid
 	return low
 
-func _triangles(group:Dictionary,pixel_error:float)->int:
+func _triangles_uncached(group:Dictionary,pixel_error:float)->int:
 	var count:=0
 	for surface in group.lod_data.surfaces:
 		var n:int=surface.original
@@ -237,17 +321,19 @@ func _triangles(group:Dictionary,pixel_error:float)->int:
 		count+=n
 	return count
 
-func _distance_detail_factor(row:Dictionary,eye:Vector3,pixel_scale:float)->float:
+func _triangles(group:Dictionary,pixel_error:float)->int:
+	return group.triangle_bands[_band(group.lod_data.thresholds,pixel_error)]
+
+func _distance_detail_factor(row:Dictionary,eye:Vector3,pixel_scale:float,known_distance:float=-1.0)->float:
 	# High-quality game camera and close assets are untouched. For only
 	# the tiny *distant* architecture, route existing imported geometric
 	# levels to the appropriate screen footprint. The original materials,
 	# textures, model stage and UVs remain original. Never change the
 	# game's high-quality profile or globally select a low mode.
 	if not row.architecture:return 1.0
-	var distance_m:=_distance_to_bounds(eye,row.bounds)
+	var distance_m:=known_distance if known_distance>=0.0 else _distance_to_bounds(eye,row.bounds)
 	if distance_m<40.0:return 1.0
-	var span:Vector3=row.bounds.size
-	var maximum:=maxf(span.x,maxf(span.y,span.z))
+	var maximum:float=row.max_span
 	var projected_pixels:=maximum/maxf(.001,distance_m*pixel_scale)
 	if projected_pixels>=100.0:return 1.0
 	if projected_pixels>=40.0:
@@ -255,6 +341,7 @@ func _distance_detail_factor(row:Dictionary,eye:Vector3,pixel_scale:float)->floa
 	return lerpf(3.0,4.0,1.0-smoothstep(24.0,40.0,projected_pixels))
 
 func _range_active(row:Dictionary,eye:Vector3)->bool:
+	if not row.ranged:return true
 	var depth:=eye.distance_to(row.center)
 	var begin:float=row.begin
 	var end:float=row.end
@@ -310,20 +397,21 @@ func _submit(group:Dictionary,band:int,visible:Array)->void:
 			hidden.hide()
 		return
 	var active_count:=0
-	for row in visible:active_count+=row.transforms.size()
+	for row in visible:active_count+=int(row.count)
 	var capacity:=1
 	while capacity<active_count:capacity*=2
 	var node:=_batch_node(group,band,capacity)
 	var mm:=node.multimesh
 	var buffer:=PackedFloat32Array()
-	buffer.resize(mm.instance_count*12)
 	var ordinal:=0
 	var bounds:=AABB()
+	# Exact rows are immutable until receipt rebuild. Native packed-array
+	# concatenation avoids 12 GDScript writes per transform on every pan.
 	for row in visible:
-		for t:Transform3D in row.transforms:
-			_write_transform(buffer,ordinal*12,t)
-			bounds=_merge(bounds,t*group.mesh.get_aabb())
-			ordinal+=1
+		buffer.append_array(row.packed)
+		bounds=_merge(bounds,row.local_bounds)
+		ordinal+=int(row.count)
+	buffer.resize(mm.instance_count*12)
 	mm.custom_aabb=bounds.grow(.005)
 	mm.buffer=buffer
 	mm.visible_instance_count=ordinal
@@ -338,7 +426,7 @@ func _update_exact_lod(group:Dictionary,band:int,visible:Array,eye:Vector3,pixel
 	var instances:=0
 	for row in visible:
 		minimum=minf(minimum,row.effective_distance)
-		instances+=row.transforms.size()
+		instances+=int(row.count)
 	# GLES3 normally chooses a LOD for the group by its *entire* AABB.
 	# All members here have the same imported per-surface LOD signature.
 	# Normalize the group's bias to its actual nearest member (including
@@ -366,29 +454,37 @@ func sync_camera(force:bool=false)->void:
 	last_size=size
 	update_count+=1
 	var planes:=camera.get_frustum()
+	var absolute:Array[Vector3]=[]
+	for plane in planes:absolute.append(plane.normal.abs())
 	var eye:=pose.origin
 	current_visible_instances=0
 	current_original_draws=0
 	current_batched_draws=0
 	current_draw_groups=0
 	current_visible_plots=0
+	npc_visible_stock_count=0
+	npc_original_stock_draws=0
+	npc_batched_stock_draws=0
 	current_original_triangles=0
 	current_batched_triangles=0
 	current_distant_architecture_count=0
 	current_max_distant_error=1.0
 	var pixel_scale:=2.0*tan(deg_to_rad(camera.fov)*.5)*host.get_viewport().mesh_lod_threshold/maxf(1.0,size.x)
 	for group in groups.values():group.selected={}
-	for holder in holders:
-		var visible:bool=bool(holder.get("preserve_holder",false)) or _inside_frustum(holder.bounds,planes)
-		holder.holder.visible=visible
+	for holder in holders+npc_holders:
+		var npc_stock:bool=bool(holder.get("npc_stock",false))
+		var visible:bool=bool(holder.get("preserve_holder",false)) or _inside_cached(holder.center,holder.half,planes,absolute)
+		if not npc_stock and holder.holder.visible!=visible:holder.holder.visible=visible
 		if not visible:continue
-		current_visible_plots+=1
+		if not npc_stock:current_visible_plots+=1
 		for row in holder.rows:
-			if not _inside_frustum(row.bounds,planes,row.extra) or not _range_active(row,eye):continue
+			if npc_stock and not row.source.visible:continue
+			if not _inside_cached(row.center,row.half,planes,absolute,row.extra) or not _range_active(row,eye):continue
 			var group:Dictionary=groups[row.key]
-			var effective:=_distance_to_bounds(eye,row.bounds.grow(float(row.extra)))/float(row.effective_scale)
+			var raw_distance:=_distance_to_bounds(eye,row.distance_bounds)
+			var effective:=raw_distance/float(row.effective_scale)
 			var base_error:=effective*pixel_scale
-			var factor:=_distance_detail_factor(row,eye,pixel_scale)
+			var factor:=_distance_detail_factor(row,eye,pixel_scale,raw_distance if float(row.extra)==0.0 else -1.0)
 			row.detail_factor=factor
 			if factor>1.001:
 				current_distant_architecture_count+=1
@@ -396,11 +492,14 @@ func sync_camera(force:bool=false)->void:
 			row.effective_distance=effective*factor
 			var error:=base_error*factor
 			var band:=_band(group.lod_data.thresholds,error)
-			current_original_triangles+=_triangles(group,base_error)*row.transforms.size()
+			current_original_triangles+=_triangles(group,base_error)*int(row.count)
 			if not group.selected.has(band):group.selected[band]=[]
 			group.selected[band].append(row)
 			current_original_draws+=row.mesh.get_surface_count()
-			current_visible_instances+=row.transforms.size()
+			current_visible_instances+=int(row.count)
+			if npc_stock:
+				npc_visible_stock_count+=1
+				npc_original_stock_draws+=int(group.surface_count)
 	for group in groups.values():
 		var bands:Dictionary={}
 		for band in group.nodes:bands[band]=true
@@ -410,13 +509,13 @@ func sync_camera(force:bool=false)->void:
 			_submit(group,band,chosen)
 			if not chosen.is_empty():
 				current_draw_groups+=1
-				current_batched_draws+=group.mesh.get_surface_count()
+				current_batched_draws+=int(group.surface_count)
+				if chosen.any(func(row):return row.npc_stock):npc_batched_stock_draws+=int(group.surface_count)
 				_update_exact_lod(group,band,chosen,eye,pixel_scale)
 	if patch_count>0:
 		current_batched_draws+=1
 		current_batched_triangles+=patch_count*16
-		for source in patch_sources:
-			var box:=source.global_transform*source.mesh.get_aabb()
+		for box in patch_bounds:
 			if _inside_frustum(box,planes):
 				current_original_draws+=1
 				current_original_triangles+=16

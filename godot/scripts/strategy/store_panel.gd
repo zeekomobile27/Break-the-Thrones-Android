@@ -57,8 +57,8 @@ func _ready()->void:
 	cards=GridContainer.new()
 	cards.columns=2
 	cards.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	cards.add_theme_constant_override("h_separation",8)
-	cards.add_theme_constant_override("v_separation",8)
+	cards.add_theme_constant_override("h_separation",10)
+	cards.add_theme_constant_override("v_separation",10)
 	scroll.add_child(cards)
 	close_button=R.button("",hide)
 	column.add_child(close_button)
@@ -104,7 +104,7 @@ func _card(icon:String,title:String,desc:String,price:String,action:String,route
 	var v:=R.card(cards)
 	v.get_parent().add_theme_stylebox_override("panel",R.panel_style(10))
 	v.add_theme_constant_override("separation",5)
-	v.add_child(R.icon(ICONS[icon],92))
+	v.add_child(R.icon(R.marble_icon() if icon=="marble" else ICONS[icon],92))
 	var name_label:=R.label(title,23,R.GOLD)
 	name_label.custom_minimum_size.y=28
 	name_label.tooltip_text=desc
@@ -163,7 +163,7 @@ func _render()->void:
 					var quote:Dictionary=receipt.market.goods[good]
 					var amount:=_t("كمية الصفقة: %d","Lot quantity: %d")%int(quote.quantity)
 					var prices:=_t("شراء %d • بيع %d ذهب","Buy %d • Sell %d gold")%[int(quote.buyGold),int(quote.sellGold)]
-					_card("stone" if good=="marble" else good,names[good],amount,prices,_t("عرض في السوق","View in market"),"market",bool(receipt.market.unlocked))
+					_card(good,names[good],amount,prices,_t("عرض في السوق","View in market"),"market",bool(receipt.market.unlocked))
 		2:
 			_card("castle",_t("المسكن التاريخي","Historical home"),_t("المظهر الأساسي يتطور تلقائيًا مع مستوى المسكن.","The original appearance develops with your home level."),_t("المظهر الأساسي","Default appearance"),view,"castle",ready)
 			var available:=ASSETS.lion_available()

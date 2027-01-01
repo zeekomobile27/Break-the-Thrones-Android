@@ -31,13 +31,23 @@ func _ready()->void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter=Control.MOUSE_FILTER_STOP
 	var dim:=ColorRect.new()
-	dim.color=Color(.035,.02,.01,.76)
+	dim.color=Color(.035,.02,.01,.86)
 	dim.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	add_child(dim)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var scroll:=ScrollContainer.new()
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	ROYAL_WINDOW.apply_scroll_skin(scroll)
+	add_child(scroll)
+	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scroll.offset_left=16
+	scroll.offset_right=-16
+	scroll.offset_top=22
+	scroll.offset_bottom=-22
 	var center:=CenterContainer.new()
-	add_child(center)
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scroll.add_child(center)
+	center.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	center.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	center.mouse_filter=Control.MOUSE_FILTER_STOP
 	card=PanelContainer.new()
 	card.add_theme_stylebox_override("panel",ROYAL_WINDOW.panel_style(18))
@@ -68,7 +78,7 @@ func _ready()->void:
 	hide()
 
 func _layout()->void:
-	if is_instance_valid(card) and size.x>0:card.custom_minimum_size=Vector2(size.x*.84,0)
+	if is_instance_valid(card) and size.x>0:card.custom_minimum_size=Vector2(minf(650,size.x-48),0)
 
 func _skin(fill:Color,padding:int)->StyleBoxFlat:
 	var s:=StyleBoxFlat.new()

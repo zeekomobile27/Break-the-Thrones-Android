@@ -49,6 +49,7 @@ var bottom_block:Control
 var modal:PanelContainer
 var modal_heading:Label
 var modal_detail:Label
+var modal_credits_scroll:ScrollContainer
 var settings_grid:GridContainer
 var layout_ready:=false
 
@@ -141,10 +142,13 @@ func _create_modal()->void:
 	modal_heading.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	modal_heading.add_theme_font_override("font",FONT)
 	modal_heading.add_theme_color_override("font_color",GOLD)
-	v.add_child(modal_heading)
+	var title_frame:=PanelContainer.new()
+	title_frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.heading_style(9))
+	v.add_child(title_frame)
+	title_frame.add_child(modal_heading)
 	modal_detail=Label.new()
 	modal_detail.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	modal_detail.autowrap_mode=TextServer.AUTOWRAP_OFF
+	modal_detail.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	modal_detail.add_theme_font_override("font",FONT)
 	modal_detail.add_theme_color_override("font_color",LIGHT)
 	var grid:=GridContainer.new()
@@ -157,6 +161,7 @@ func _create_modal()->void:
 	for key in ["quality","lang","refresh","store","logout","local_castles","close"]:
 		var b:=Button.new()
 		b.name="Action_"+key
+		b.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		b.add_theme_font_override("font",FONT)
 		b.add_theme_color_override("font_color",LIGHT)
@@ -169,7 +174,16 @@ func _create_modal()->void:
 			v.add_child(b)
 		else:grid.add_child(b)
 		modal_buttons[key]=b
-	v.add_child(modal_detail)
+	# Credits/long URLs must never inflate the whole settings modal from
+	# stale initial wrapped-label minimums on small Android displays.
+	modal_credits_scroll=ScrollContainer.new()
+	modal_credits_scroll.name="OutdoorScrollableCredits"
+	modal_credits_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	modal_credits_scroll.add_theme_stylebox_override("panel",ROYAL_WINDOW.content_surface(8))
+	ROYAL_WINDOW.apply_scroll_skin(modal_credits_scroll)
+	modal_detail.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	v.add_child(modal_credits_scroll)
+	modal_credits_scroll.add_child(modal_detail)
 	add_child(modal)
 	modal.hide()
 
@@ -177,7 +191,9 @@ func _pressed(key:String)->void:
 	if _locked(key):return
 	if key=="settings":
 		modal.visible=not modal.visible
-		if modal.visible:_layout_modal()
+		if modal.visible:
+			modal_credits_scroll.scroll_vertical=0
+			_layout_modal()
 	elif key in ["profile","castle","market","bag","tasks","heroes"] and receipt_ready:
 		hide_modal()
 		action_requested.emit(key)
@@ -260,9 +276,10 @@ func _layout()->void:
 func _layout_modal()->void:
 	if not is_instance_valid(modal) or not layout_ready:return
 	modal_heading.add_theme_font_size_override("font_size",int(25*unit))
-	modal_detail.add_theme_font_size_override("font_size",maxi(10,int(18*unit)))
+	modal_detail.add_theme_font_size_override("font_size",maxi(13,int(18*unit)))
+	modal_credits_scroll.custom_minimum_size.y=minf(212*unit,size.y*.22)
 	for b in modal_buttons.values():
-		b.custom_minimum_size=Vector2(0,48*unit)
+		b.custom_minimum_size=Vector2(0,maxf(48,52*unit))
 		b.add_theme_font_size_override("font_size",maxi(10,int(20*unit)))
 	modal_buttons.close.custom_minimum_size.x=220*unit
 	modal.size=Vector2(size.x*.90,0)

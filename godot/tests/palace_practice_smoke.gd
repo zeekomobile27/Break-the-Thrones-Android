@@ -51,7 +51,8 @@ func _run()->void:
 	assert(trial.active and trial.phase in ["gate_prepare","march"] and trial.actors.size()==4 and not root.disable_3d)
 	for a in trial.actors:assert(a.animation_player.has_animation("trial/run") and not a.animation_player.has_animation("trial/walk") and not a.animation_player.has_animation("trial/duck"))
 	assert(not scene.private_view and scene.camera.current,"Must cut to the real exterior gate without an indoor run")
-	var expected_gate:Vector3=scene.lots[44].position+Vector3(0,-.035,trial.EXIT_CLEARANCE_Z)
+	var own_origin:Vector3=scene.lots[44].position
+	var expected_gate:Vector3=own_origin+Vector3(0,.125,trial.EXIT_CLEARANCE_Z)
 	assert(trial.actors[0].position.distance_to(expected_gate)<.30)
 	_assert_tree_clearance(trial.raw_data.routes)
 	var palace_source:MeshInstance3D=scene.royal_palace.find_child("ReferencePalace",true,false)
@@ -76,6 +77,7 @@ func _run()->void:
 	# jumps between these samples within the same architectural scene.
 	trial.set_process(false)
 	var exterior_exit_seen:=false
+	var own_exit_crossed:Array[bool]=[false,false,false,false]
 	var gate_seen:=false
 	var fountain_seen:=false
 	var moving_seen:=false
@@ -125,6 +127,9 @@ func _run()->void:
 			if a.active_motion=="run":assert(absf(a.animation_player.speed_scale-trial.current_speed/trial.RUN_SPEED)<.002)
 		if trial.phase==prior_phase and trial.phase in ["march","formation"] and steps>0:
 			assert(trial.actors[0].global_position.distance_to(prior_pos)<.55,"Actor jumped within same scene")
+		for slot in trial.actors.size():
+			var a:Node3D=trial.actors[slot]
+			if a.visible and absf(a.position.x-own_origin.x)<.05 and absf(a.position.z-own_origin.z-4.21)<.35:own_exit_crossed[slot]=true
 		prior_pos=trial.actors[0].global_position
 		prior_phase=trial.phase
 		var p:=prior_pos
@@ -148,6 +153,7 @@ func _run()->void:
 		assert(steps<8000,"Trial did not finish")
 		if steps%60==0:await process_frame
 	assert(trial.active and trial.phase=="capturing","Actual capture rehearsal aborted")
+	assert(own_exit_crossed.all(func(v):return v),"All four heroes must run through actual own gate")
 	assert(boost_tested and boosted_speed>trial.RUN_SPEED+.25 and boosted_speed<=trial.RUN_SPEED*trial.MARCH_BOOST+.001,"March boost never accelerated the route: "+str(boosted_speed))
 	assert(boost_50_tested and boosted_50_speed>trial.RUN_SPEED*trial.MARCH_BOOST+.15 and boosted_50_speed<=trial.RUN_SPEED*trial.MARCH_BOOST_50+.001,"Boost 50% did not reach its selected cadence: "+str(boosted_50_speed))
 	assert(exterior_exit_seen and gate_seen and fountain_seen and moving_seen,"Missing stage capture %s"%str([exterior_exit_seen,gate_seen,fountain_seen,moving_seen]))
@@ -184,6 +190,7 @@ func _run()->void:
 	var return_samples:=0
 	var max_reverse_error:=0.0
 	var reverse_boost:=0.0
+	var own_return_crossed:Array[bool]=[false,false,false,false]
 	while trial.active:
 		assert(trial.phase=="returning" and not scene.private_view)
 		scene._process(.10)
@@ -194,10 +201,13 @@ func _run()->void:
 			var expect:Vector3=trial._sample_point(forward_tracks[i],outward_total-trial.progress-i*trial.SPACING)
 			max_reverse_error=maxf(max_reverse_error,actor.position.distance_to(expect))
 			if actor.visible and actor.active_motion=="run":
+				if absf(actor.position.x-own_origin.x)<.05 and absf(actor.position.z-own_origin.z-4.21)<.35:own_return_crossed[i]=true
 				assert(absf(actor.animation_player.speed_scale-trial.current_speed/trial.RUN_SPEED)<.002)
 				if actor.ground_sampler.is_valid():actor._process(.1)
 				else:actor.animation_player.advance(.1)
 				return_samples+=1
+			elif not actor.visible:
+				assert(actor.position.z-own_origin.z<2.27,"Hero disappeared before entering courtyard")
 		if return_steps==15:
 			trial.boost_button.pressed.emit()
 			assert(trial.boost_percent==25)
@@ -209,7 +219,10 @@ func _run()->void:
 	await _frames(2)
 	assert(not is_instance_valid(retained_banner))
 	print("PALACE_RETURN steps=",return_steps," mirrored path error=",max_reverse_error," measured return boost=",reverse_boost," outbound exact progression samples=",ratio_samples)
-	assert(not trial.active and trial.actors.is_empty() and trial.original_terrain.is_empty() and scene.private_view and not root.disable_3d)
+	assert(not trial.active and trial.actors.is_empty() and trial.original_terrain.is_empty() and not scene.private_view and scene.camera.current and not root.disable_3d)
+	assert(own_return_crossed.all(func(v):return v),"Must return through real arch and leave village camera active")
+	# Explicit player action alone opens the private view.
+	scene._focus_own()
 	scene.private_court._hud_pressed("heroes")
 	await _frames(5)
 	assert(scene.private_court.hero_panel.trial_claimed and scene.palace_trial_claimed)

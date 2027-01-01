@@ -149,12 +149,20 @@ class Art:
                 self.box(ROOF,(xx+ws/2,.022,zz+ds/2),(ws-.014,.055,ds-.014),(sh,sh*.98,sh*.91,1))
                 xx+=ws
             zz+=ds;row+=1
-    def yard(self,w,d,h=.9):
+    def yard(self,w,d,h=.9,gap=1.65):
         for sign in (-1,1):self.wall(sign*w*.5,-.45,d,h,axis=1,sign=sign,th=.26)
-        gap=1.65
-        for sign in (-1,1):
-            length=w/2-gap/2;self.wall(sign*(gap/2+length/2),-.45-d/2,length,h,th=.26)
-            self.box(LIME,(sign*(gap/2+.14),.75,-.45-d/2),(.32,1.52,.34),(.94,.92,.85,1))
+        def frontage(builder,span):
+            for sign in (-1,1):
+                length=w/2-span/2;builder.wall(sign*(span/2+length/2),-.45-d/2,length,h,th=.26)
+                builder.box(LIME,(sign*(span/2+.14),.75,-.45-d/2),(.32,1.52,.34),(.94,.92,.85,1))
+        if gap!=1.65:
+            # Preserve exact paving/shade and all non-frontage random draws.
+            original=Art(1);original.rng.setstate(self.rng.getstate())
+            frontage(original,1.65)
+            frontage(self,gap)
+            self.rng.setstate(original.rng.getstate())
+        else:
+            frontage(self,gap)
         self.paving(0,-2.2,w*.72,2.8)
     def shade(self,x,z,w,d,canopy=True):
         h=2.02
@@ -199,7 +207,9 @@ def residence(level):
     a=Art(870+level)
     if level==1:
         a.room(0,1.70,4.92,4.32,2.68)
-        a.yard(7.5,7.5,.77)
+        # The same starter home is also used as the map castle at .90
+        # scale. Older 1.449m clear gap clipped the running cape by 36mm.
+        a.yard(7.5,7.5,.77,gap=1.90)
         a.shade(-2.45,-1.55,1.85,1.85)
     elif level==2:
         a.room(-1.58,1.50,4.75,4.78,2.90,fancy=True)

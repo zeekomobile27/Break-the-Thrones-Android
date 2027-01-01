@@ -1,5 +1,31 @@
 extends RefCounted
 ## Pure local rehearsal helpers. No receipts, economy or networking.
+# The genuine outer arch is centred at z=4.21. A whole hero starts and
+# finishes well inside its rear face, rather than materializing on the road.
+const HOME_INTERIOR_Z:=2.25
+const HOME_OUTER_Z:=5.40
+
+static func home_interior_z(tier:int)->float:
+	# Taller keep has a projecting front plinth; keep the whole runner
+	# clear of it while crossing completely behind the exterior tunnel.
+	return HOME_INTERIOR_Z if tier==1 else 2.55
+
+static func home_support(z:float,tier:int)->float:
+	# Courtyard paving is above the road; agree with the surveyed portal
+	# supports at 3.8, 3.9 and 4.0m. No teleport or model scaling.
+	var inside:=.125 if tier==1 else .08
+	if z<=3.1:return inside
+	if z<=3.8:return lerpf(inside,.05977,(z-3.1)/.7)
+	if z<=3.9:return lerpf(.05977,.03454,(z-3.8)/.1)
+	if z<=4.0:return lerpf(.03454,-.035,(z-3.9)/.1)
+	return -.035
+
+static func home_gate_prefix(origin:Vector3,tier:int)->PackedVector2Array:
+	var pts:=PackedVector2Array()
+	for z in [home_interior_z(tier),3.1,3.8,3.9,4.0,HOME_OUTER_Z]:
+		pts.append(Vector2(origin.x,origin.z+z))
+	return pts
+
 # Reverse the already surveyed paths and *outbound clock*, not just
 # their points. At return distance P, every moving actor occupies the
 # same point it did at outbound distance T-P; the last arrival leaves

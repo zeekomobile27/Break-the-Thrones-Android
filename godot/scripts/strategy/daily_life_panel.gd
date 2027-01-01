@@ -37,13 +37,14 @@ var permanent_button:Button
 var active_daily_button:Button
 var mission_tabs:HBoxContainer
 var mission_scroll:ScrollContainer
+var row_icons:Array[Control]=[]
 
 func _ready()->void:
 	name="DailyLifePanel"
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter=Control.MOUSE_FILTER_STOP
 	var shade:=ColorRect.new()
-	shade.color=Color(.035,.02,.01,.76)
+	shade.color=Color(.035,.02,.01,.86)
 	shade.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	add_child(shade)
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -82,6 +83,7 @@ func _ready()->void:
 	mission_scroll=scroll
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	ROYAL_WINDOW.apply_scroll_skin(scroll)
+	scroll.add_theme_stylebox_override("panel",ROYAL_WINDOW.content_surface(6))
 	scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	column.add_child(scroll)
 	body=VBoxContainer.new()
@@ -101,6 +103,7 @@ func _ready()->void:
 		picture.custom_minimum_size.x=78
 		picture.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 		row.add_child(picture)
+		row_icons.append(picture)
 		var text_col:=VBoxContainer.new()
 		text_col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		text_col.add_theme_constant_override("separation",4)
@@ -134,6 +137,7 @@ func _ready()->void:
 	resident_icon.custom_minimum_size.x=78
 	resident_icon.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	request_body.add_child(resident_icon)
+	row_icons.append(resident_icon)
 	resident_label=_label(request_body,18,LIGHT)
 	resident_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	resident_button=_button(request_body)
@@ -150,7 +154,22 @@ func _ready()->void:
 	close_button.custom_minimum_size.x=276
 	close_button.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
 	close_button.pressed.connect(hide)
+	resized.connect(_layout_compact)
+	_layout_compact()
 	hide()
+
+func _layout_compact()->void:
+	if not is_instance_valid(card) or size.x<=0:return
+	var u:=clampf(size.x/720.0,.75,1.0)
+	for picture in row_icons:
+		picture.custom_minimum_size=Vector2.ONE*roundf(78*u)
+	for b in claim_buttons.values():
+		b.custom_minimum_size=Vector2(roundf(134*u),maxf(62,74*u))
+		b.add_theme_font_size_override("font_size",maxi(17,int(18*u)))
+	resident_button.custom_minimum_size=Vector2(roundf(134*u),maxf(62,74*u))
+	resident_button.add_theme_font_size_override("font_size",maxi(17,int(18*u)))
+	close_button.custom_minimum_size.x=roundf(276*u)
+	title.add_theme_font_size_override("font_size",maxi(23,int(28*u)))
 
 func _claim(key:String)->void:
 	claim_requested.emit(key)

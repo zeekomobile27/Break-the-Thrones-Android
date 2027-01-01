@@ -304,20 +304,24 @@ func targets(index:int)->Array[Dictionary]:
 func plan(seat:int,index:int)->Dictionary:
 	if seat<0 or seat>=world.lots.size():return {}
 	var p:Vector3=world.lots[seat].position
-	# Start just outside the actual arch, never inside a castle.
-	var gate:=Vector2(p.x,p.z+5.4)
+	# Start inside the real exterior courtyard so the actors physically
+	# cross both the yard entrance and the exterior arch.
+	var prefix:=preload("res://scripts/strategy/practice_march.gd").home_gate_prefix(p,int(world.lots[seat].tier))
+	var gate:=prefix[0]
 	var start:=Vector2(p.x,p.z+7.0)
 	var candidates:=targets(index)
 	for target in candidates:
 		var route:=_search(start,target.stage)
 		if route.is_empty():continue
-		route.insert(0,gate)
+		var full:=prefix.duplicate()
+		for point in route:full.append(point)
+		route=full
 		var paths:Array[PackedVector2Array]=[]
 		for lane:PackedVector2Array in target.internal:
 			var t:=route.duplicate()
 			for j in range(1,lane.size()):t.append(lane[j])
 			paths.append(t)
-		return {"tracks":paths,"approach":route,"heading":target.heading,"bounds":target.bounds,"face":target.face,"door":target.door,"front":target.front,"gate_entry":target.gate_entry,"gate_passes":target.gate_passes,"home_transform":target.home_transform,"gate":gate}
+		return {"tracks":paths,"approach":route,"heading":target.heading,"bounds":target.bounds,"face":target.face,"door":target.door,"front":target.front,"gate_entry":target.gate_entry,"gate_passes":target.gate_passes,"home_transform":target.home_transform,"gate":gate,"road_start_index":prefix.size()}
 	return {}
 
 func palace_route(seat:int)->PackedVector2Array:

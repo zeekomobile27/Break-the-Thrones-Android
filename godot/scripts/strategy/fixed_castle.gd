@@ -90,6 +90,7 @@ var hero_panel:Control
 var modal:PanelContainer
 var modal_heading:Label
 var modal_detail:Label
+var modal_credits_scroll:ScrollContainer
 var modal_row:VBoxContainer
 var settings_grid:GridContainer
 var modal_column:VBoxContainer
@@ -220,7 +221,10 @@ func _create_modal()->void:
 	modal_heading.add_theme_font_override("font",FONT)
 	modal_heading.add_theme_font_size_override("font_size",25)
 	modal_heading.add_theme_color_override("font_color",GOLD)
-	v.add_child(modal_heading)
+	var title_frame:=PanelContainer.new()
+	title_frame.add_theme_stylebox_override("panel",ROYAL_WINDOW.heading_style(9))
+	v.add_child(title_frame)
+	title_frame.add_child(modal_heading)
 	modal_detail=Label.new()
 	modal_detail.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	modal_detail.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
@@ -228,6 +232,13 @@ func _create_modal()->void:
 	modal_detail.add_theme_font_size_override("font_size",20)
 	modal_detail.add_theme_color_override("font_color",LIGHT)
 	v.add_child(modal_detail)
+	modal_credits_scroll=ScrollContainer.new()
+	modal_credits_scroll.name="PrivateScrollableCredits"
+	modal_credits_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	modal_credits_scroll.add_theme_stylebox_override("panel",ROYAL_WINDOW.content_surface(8))
+	ROYAL_WINDOW.apply_scroll_skin(modal_credits_scroll)
+	v.add_child(modal_credits_scroll)
+	modal_credits_scroll.hide()
 	modal_row=VBoxContainer.new()
 	modal_row.name="PrivateBuildingVerticalActions"
 	modal_row.add_theme_constant_override("separation",5)
@@ -241,6 +252,7 @@ func _create_modal()->void:
 	for key in ["upgrade","expand","farm","village","lang","refresh","logout","close","quality","store"]:
 		var b:=Button.new()
 		b.name="Action_"+key
+		b.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 		b.custom_minimum_size=Vector2(0,48)
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		b.add_theme_font_override("font",FONT)
@@ -856,8 +868,20 @@ func _sync_modal()->void:
 	modal.layout_direction=Control.LAYOUT_DIRECTION_RTL if language=="ar" else Control.LAYOUT_DIRECTION_LTR
 	settings_grid.visible=modal_kind=="settings"
 	modal_row.visible=modal_kind!="settings"
-	var detail_index:=modal_column.get_child_count()-1 if modal_kind=="settings" else 1
-	if modal_detail.get_index()!=detail_index:modal_column.move_child(modal_detail,detail_index)
+	# Scroll the attribution block separately; never let its initial text
+	# wrapping minimum push settings buttons off screen. Other building
+	# detail labels still occupy their original direct column position.
+	if modal_kind=="settings":
+		if modal_detail.get_parent()!=modal_credits_scroll:
+			modal_detail.reparent(modal_credits_scroll,false)
+			modal_credits_scroll.scroll_vertical=0
+		modal_credits_scroll.show()
+		modal_column.move_child(modal_credits_scroll,-1)
+		modal_detail.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	else:
+		if modal_detail.get_parent()!=modal_column:modal_detail.reparent(modal_column,false)
+		modal_credits_scroll.hide()
+		if modal_detail.get_index()!=1:modal_column.move_child(modal_detail,1)
 	for key in modal_buttons:modal_buttons[key].hide()
 	var close:Button=modal_buttons.close
 	close.text=_t("إغلاق","Close")
@@ -905,10 +929,17 @@ func _sync_modal()->void:
 	elif modal_kind in ["heroes","tasks","bag","mail","events"]:
 		detail=_t("هذه الميزة قيد التطوير • ستتاح في مرحلة لاحقة","Coming later • Not available in this release")
 	if not error_message.is_empty():detail+=("\n" if not detail.is_empty() else "")+error_message
-	modal_detail.autowrap_mode=TextServer.AUTOWRAP_OFF if modal_kind=="settings" and error_message.is_empty() else TextServer.AUTOWRAP_WORD_SMART
+	modal_detail.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	modal_detail.text=detail
 	modal.show()
 	var fraction:=.90 if modal_kind=="settings" else .85
+	modal_heading.add_theme_font_size_override("font_size",maxi(19,int(25*unit)))
+	modal_detail.add_theme_font_size_override("font_size",maxi(15,int(20*unit)))
+	modal_credits_scroll.custom_minimum_size.y=minf(212*unit,size.y*.22)
+	for button in modal_buttons.values():
+		button.add_theme_font_size_override("font_size",maxi(16,int(20*unit)))
+		button.custom_minimum_size.y=maxf(48,52*unit)
+	close.custom_minimum_size.x=minf(240*unit,size.x*.55)
 	modal.size=Vector2(size.x*fraction,0)
 	modal.position.x=size.x*(1.0-fraction)*.5
 	modal.position.y=maxf(hud_top.end.y+10*unit,(size.y-modal.size.y)*.5)

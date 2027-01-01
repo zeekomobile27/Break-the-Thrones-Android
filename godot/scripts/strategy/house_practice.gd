@@ -32,6 +32,7 @@ var strike_seconds:=0.0
 var fire_review_seconds:=0.0
 var return_delays:Array[float]=[]
 var return_turn_seconds:=0.0
+var return_gate_framed:=false
 var outbound_approach_length:=0.0
 var blocked_seconds:=0.0
 var generation:=0
@@ -86,6 +87,11 @@ func begin(index:int)->void:
 	tier=int(host.lots[seat].tier)
 	if tier<1:
 		host._status_message(_t("تحتاج قلعة مبنية قبل هذا التدريب.","A built castle is needed for practice."))
+		return
+	# The large temporary lion-base preview fills the interior departure
+	# corridor. Do not clip heroes through that ornamental solid model.
+	if host.local_lion_test_seat==seat:
+		host._status_message(_t("أعد المظهر العادي للقلعة لتجربة عبور البوابة؛ مسار زينة الأسد قيد التجهيز.","Use the standard castle for gate practice; the lion route is not ready."))
 		return
 	target_index=index
 	receipt_revision=int(host.snapshot.get("revision",-1))
@@ -207,6 +213,12 @@ func _restore_simulated_castle(immediate:=true)->void:
 	fake_castle=null
 
 func _height(p:Vector2)->float:
+	# Own courtyard and gate before the surveyed road; identical on return.
+	if seat>=0 and seat<host.lots.size():
+		var own:Vector3=host.lots[seat].position
+		var local_z:=p.y-own.z
+		if absf(p.x-own.x)<.01 and local_z>=MARCH.HOME_INTERIOR_Z-.01 and local_z<=MARCH.HOME_OUTER_Z+.01:
+			return MARCH.home_support(local_z,tier)
 	# Inside the actual yard support both feet on the raised paving, not
 	# the valley survey .035m beneath the surface.
 	if plan.has("home_transform"):
@@ -286,6 +298,7 @@ func _begin_return()->void:
 	blocked_seconds=0.0
 	phase="returning"
 	return_turn_seconds=.30
+	return_gate_framed=false
 	_update_ui(true)
 
 func _tick(delta:float)->void:
@@ -326,9 +339,9 @@ func _tick(delta:float)->void:
 			actor.set_motion("idle" if m.finished else "run",0.0 if m.finished else speed)
 		if progress>=total_distance-.001:
 			if returning:
-				var can_return:=_same_session()
+				# The party has crossed the arch into the exterior courtyard.
+				# Release the rehearsal, but never auto-open the private estate.
 				cancel()
-				if can_return and is_instance_valid(host):host._focus_own()
 				return
 			phase="strike"
 			strike_seconds=0.0
@@ -380,6 +393,11 @@ func _update_camera(now:bool)->void:
 		for i in actors.size():
 			var d:=_actor_distance(i,progress)
 			if actors[i].visible and d>leader:leader=d;p=actors[i].global_position
+		# Once the first runner reaches the portal, frame the actual gate
+		# until the last hero has entered. No camera jump to the next actor.
+		var own:Vector3=host.lots[seat].position
+		if absf(p.x-own.x)<.5 and p.z>=own.z+MARCH.HOME_INTERIOR_Z-.05 and p.z<=own.z+MARCH.HOME_OUTER_Z+.4:return_gate_framed=true
+		if return_gate_framed:p=own+Vector3(0,0,4.21)
 	if phase in ["strike","burning"]:
 		# Frame the line in FRONT of the actual door, not the house centre.
 		# Camera yaw/pitch are the approved fixed village values.
@@ -492,7 +510,7 @@ func _make_ui()->void:
 	holder.add_child(panel);panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	panel.offset_left=12;panel.offset_right=-12;panel.offset_top=137;panel.offset_bottom=276
 	var style:=StyleBoxFlat.new()
-	style.bg_color=Color("#261b13eb");style.border_color=Color("#ca9e5a")
+	style.bg_color=Color("#261b13");style.border_color=Color("#ca9e5a")
 	style.set_border_width_all(2);style.set_corner_radius_all(8);style.set_content_margin_all(7)
 	panel.add_theme_stylebox_override("panel",style)
 	var box:=VBoxContainer.new();box.add_theme_constant_override("separation",4);panel.add_child(box)

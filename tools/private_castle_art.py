@@ -78,16 +78,19 @@ def castle_walls(mounted_gate=False):
         pointed_portal(builder,0,gate_z-.37,0,gate_open,jamb,rise,.26,False,spandrel_top=height)
         builder.box(ROOF,(0,height+.055,gate_z),(gate_w+.31,.15,gate_depth+.66),_OUTER_PALE)
         outer_parapet(builder,0,gate_z,gate_w+.20,gate_depth+.54,height+.09,height=.30,merlon=.36)
+    # Keep non-gate geometry/colours exactly identical. Replay the original
+    # gate RNG draws on a scratch builder and restore its post-gate state.
+    # A real standing runner (max 1.80m) cannot pass the old 1.64m arch.
+    # The starter castle keeps its distinct modest gatehouse but gains a
+    # 2.47m true opening, the same width, depth and footprint.
+    original_gate=Palace(1)
+    original_gate.rng.setstate(a.rng.getstate())
+    gatehouse(original_gate,2.22,1.12,.52)
     if mounted_gate:
-        # Keep non-gate geometry/colours exactly identical. Replay the old
-        # gate RNG draws on a scratch builder, then restore its post-gate state.
-        original_gate=Palace(1)
-        original_gate.rng.setstate(a.rng.getstate())
-        gatehouse(original_gate,2.22,1.12,.52)
         gatehouse(a,3.57,2.55,.50)
-        a.rng.setstate(original_gate.rng.getstate())
     else:
-        gatehouse(a,2.22,1.12,.52)
+        gatehouse(a,2.83,2.02,.45)
+    a.rng.setstate(original_gate.rng.getstate())
     # Sandstone square corner towers rise above continuous crenels. Each has
     # lighter scroll course, small inset arched slit and dark basal stones.
     for x in (-hx,hx):

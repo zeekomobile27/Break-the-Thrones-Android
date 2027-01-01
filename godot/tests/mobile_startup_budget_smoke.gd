@@ -172,9 +172,13 @@ func _run()->void:
  assert(lut.get_size()==Vector2(1024,1024))
  var q:Color=lut.get_image().get_pixel(640,307)
  assert(absf(q.r*65280.0/65535.0+q.g*255.0/65535.0-.292724609375)<.00002)
- for mat in materials:mat.set_shader_parameter("baked_noise_lattice",false)
+ for mat in materials:
+  mat.set_shader_parameter("baked_noise_lattice",false)
+  mat.set_shader_parameter("skip_zero_terrain_work",false)
  await _draw_sample("mobile-startup-high-noise-reference")
- for mat in materials:mat.set_shader_parameter("baked_noise_lattice",true)
+ for mat in materials:
+  mat.set_shader_parameter("baked_noise_lattice",true)
+  mat.set_shader_parameter("skip_zero_terrain_work",true)
  await _draw_sample("mobile-startup-high")
  scene.private_court.estate.process_mode=Node.PROCESS_MODE_INHERIT
  for i in 160:scene._tick_mobile_budget(.08)

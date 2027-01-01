@@ -13,7 +13,7 @@ const MARCH_BOOST_50:=1.50
 const BOOST_ACCELERATION:=2.40
 const CAPTURE_REVIEW_SECONDS:=1.6
 const CAPTURE_DURATION:=6.0
-const EXIT_CLEARANCE_Z:=5.40
+const EXIT_CLEARANCE_Z:=MARCH.HOME_INTERIOR_Z
 var host:Node3D
 var active:=false
 var phase:="idle"
@@ -38,6 +38,7 @@ var capture_seconds:=0.0
 var capture_review_seconds:=0.0
 var return_delays:Array[float]=[]
 var return_turn_seconds:=0.0
+var return_gate_framed:=false
 var boost_percent:=0
 var boost_enabled:bool:
 	get:return boost_percent!=0
@@ -79,6 +80,11 @@ func begin()->void:
 	if tier<1:
 		host._status_message(_t("تحتاج قلعة مبنية قبل هذا التدريب.","A built castle is needed for practice."))
 		return
+	# The large temporary lion-base preview fills the interior departure
+	# corridor. Do not clip heroes through that ornamental solid model.
+	if host.local_lion_test_seat==seat:
+		host._status_message(_t("أعد المظهر العادي للقلعة لتجربة عبور البوابة؛ مسار زينة الأسد قيد التجهيز.","Use the standard castle for gate practice; the lion route is not ready."))
+		return
 	var routes_value:Variant=JSON.parse_string(FileAccess.get_file_as_string(ROUTES_PATH))
 	var stages_value:Variant=JSON.parse_string(FileAccess.get_file_as_string(STAGE_PATH))
 	if not routes_value is Dictionary or not stages_value is Dictionary or not ResourceLoader.exists(ACTOR_PATH):
@@ -90,10 +96,11 @@ func begin()->void:
 	if raw_data.get("schema")!=1 or raw_data.get("routes",[]).size()!=100 or raw_data.get("runAllowed",[]).size()!=100 or stage_data.get("schema")!=1:
 		host._status_message(_t("تعذر التحقق من مسار التدريب.","The practice route could not be verified."))
 		return
-	if not host.private_view:host._focus_own()
-	if not is_instance_valid(host.private_court) or not host.private_view:return
-	if is_instance_valid(host.private_court.hero_panel):host.private_court.hero_panel.close()
-	host.private_court.reset_input()
+	# A restart from the village must not unnecessarily load the estate.
+	if host.private_view:
+		if not is_instance_valid(host.private_court):return
+		if is_instance_valid(host.private_court.hero_panel):host.private_court.hero_panel.close()
+		host.private_court.reset_input()
 	host._clear_outdoor_selection()
 	generation+=1
 	var token:=generation
@@ -112,9 +119,9 @@ func begin()->void:
 		_abort(_t("تعذر تحميل حركة الأبطال.","Hero movement could not load."))
 		return
 	# The owner requested a scene cut, not a long indoor march. Build/show
-	# the real exterior first; the initial visible footfall is immediately
-	# beyond the exterior arch. Never retain the private estate after this.
-	host._show_village()
+	# the real exterior first; the actual run starts inside the courtyard
+	# and crosses the physical arch. Never load it again on the return.
+	if host.private_view:host._show_village()
 	if host.private_view or not is_instance_valid(host.root_geometry):
 		_abort(_t("تعذر فتح القرية.","The village could not open."))
 		return
@@ -176,7 +183,7 @@ func _make_ui()->void:
 	ui.offset_top=136
 	ui.offset_bottom=270
 	var skin:=StyleBoxFlat.new()
-	skin.bg_color=Color("#261b13eb")
+	skin.bg_color=Color("#261b13")
 	skin.border_color=Color("#ca9e5a")
 	skin.set_border_width_all(2)
 	skin.set_corner_radius_all(8)
@@ -211,7 +218,7 @@ func _make_ui()->void:
 	boost_50_button.accessibility_name=boost_50_button.tooltip_text
 	retry_button=_button(row,_t("إعادة","Restart"),_restart_requested)
 	cancel_button=_button(row,_t("إلغاء","Cancel"),_cancel_requested)
-	return_button=_button(row,_t("القلعة","Return"),_return_requested)
+	return_button=_button(row,_t("العودة","Return"),_return_requested)
 	return_button.hide()
 
 func _button(row:HBoxContainer,label:String,cb:Callable)->Button:
@@ -234,12 +241,12 @@ func _select_boost(percent:int)->void:
 func _restart_requested()->void:
 	call_deferred("_restart")
 func _restart()->void:
-	cancel(true)
+	cancel(false)
 	if _valid_session():begin()
 func _cancel_requested()->void:
-	call_deferred("cancel",true)
+	call_deferred("cancel",false)
 func _return_requested()->void:
-	call_deferred("cancel",true)
+	if phase=="captured":call_deferred("_begin_return")
 
 func _update_ui(force:=false)->void:
 	if not is_instance_valid(headline):return
@@ -269,7 +276,7 @@ func _update_ui(force:=false)->void:
 	boost_50_button.visible=boost_button.visible
 	retry_button.disabled=phase=="loading"
 	bar.value=0 if phase=="loading" else (100.0 if phase=="captured" else (90.0+10.0*capture_seconds/CAPTURE_DURATION if phase=="capturing" else clampf(progress/maxf(total_distance,.01)*(100.0 if phase=="returning" else 90.0),0,100)))
-	return_button.visible=phase in ["capturing","captured"]
+	return_button.visible=phase=="captured"
 	cancel_button.visible=phase not in ["capturing","captured"]
 
 func _build_track(raw:Array,modes:Array,densify:bool)->Dictionary:
@@ -381,11 +388,9 @@ func _enter_village()->void:
 	var origin:Vector3=host.lots[seat].position
 	var gate_raw:Array=stage_data.get("lowGate",[]) if tier==1 else stage_data.get("highGate",[])
 	var gate_points:Array=[]
+	for z in [MARCH.home_interior_z(tier),3.1]:
+		gate_points.append([origin.x,MARCH.home_support(z,tier),origin.z+z])
 	for v in gate_raw:
-		# Tier-one lintel is lower than the heroes' standing height. Since
-		# the requested camera starts at the exit, reveal each full running
-		# model just clear of the wall instead of faking walking/crouching.
-		if float(v[2])<EXIT_CLEARANCE_Z-.001:continue
 		gate_points.append([float(v[0])+origin.x,float(v[1]),float(v[2])+origin.z])
 	var gate:=_build_track(gate_points,[],false)
 	var route:=_build_track(raw_data.routes[seat],raw_data.runAllowed[seat],true)
@@ -565,6 +570,7 @@ func _begin_return()->void:
 	blocked_seconds=0.0
 	phase="returning"
 	return_turn_seconds=.30
+	return_gate_framed=false
 	_update_ui(true)
 
 func _boost_clearance()->float:
@@ -629,7 +635,8 @@ func _tick_motion(delta:float)->void:
 		a.set_motion("idle" if q.finished else "run",0.0 if q.finished else speed)
 	if progress>=total_distance-.0001:
 		if returning:
-			cancel(true)
+			# All four have traversed the real gate. Keep village/camera open.
+			cancel(false)
 			return
 		phase="capturing"
 		capture_seconds=0.0
@@ -650,6 +657,11 @@ func _update_camera(now:bool)->void:
 		for i in actors.size():
 			var d:=_actor_distance(i,progress)
 			if actors[i].visible and d>leader:leader=d;position=actors[i].global_position
+		# Once the first runner reaches the portal, frame the actual gate
+		# until the last hero has entered. No camera jump to the next actor.
+		var own:Vector3=host.lots[seat].position
+		if absf(position.x-own.x)<.5 and position.z>=own.z+MARCH.HOME_INTERIOR_Z-.05 and position.z<=own.z+MARCH.HOME_OUTER_Z+.4:return_gate_framed=true
+		if return_gate_framed:position=own+Vector3(0,0,4.21)
 	if phase in ["capturing","captured"]:
 		position=Vector3(0,.9,1.9)
 	if host.private_view:return
@@ -660,7 +672,7 @@ func _update_camera(now:bool)->void:
 	if now:host._sync_camera(1.0)
 
 func _abort(message:String)->void:
-	cancel(true)
+	cancel(false)
 	if is_instance_valid(host):host._status_message(message)
 
 func cancel(return_castle:=true)->void:

@@ -46,7 +46,9 @@ jobs:
           [[ "$version" =~ ^[0-9]{3,10}$ ]] && ((10#$version >= 153 && 10#$version <= 2100000000))
           echo "LOTV_VERSION_CODE=$((10#$version))" >> "$GITHUB_ENV"
       - name: Verify owner's approved camera lighting and palace source
-        run: python3 tools/verify_visual_approval.py
+        run: |
+          python3 tools/verify_visual_approval.py
+          python3 tools/verify_practice_gate_geometry.py
       - name: Verify direct and packed strategic resource guard fixtures
         run: python3 tools/test_verify_strategy_pack.py
       - name: Install official Godot editor and Android templates (no login)
@@ -183,6 +185,7 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/strategy_entry_compat_smoke.log" env XDG_DATA_HOME="$RUNNER_TEMP/strategy_entry_compat_smoke-isolated" timeout 100s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_entry_compat_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/strategy_sync_retry_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_sync_retry_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_strategy_smoke.log" timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/live_strategy_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/royal_opaque_window_smoke.log" timeout 90s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/royal_opaque_window_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_castle_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_castle_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_production_smoke.log" timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/live_production_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/overnight_cosmetics_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/overnight_cosmetics_smoke.gd
@@ -197,6 +200,7 @@ jobs:
         if: ${{ (github.event_name == 'workflow_dispatch' && inputs.validation_profile == 'full') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lotv-full]')) }}
         run: |
           set -euo pipefail
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_roof_motion_smoke.log" timeout 300s "$GODOT_BIN" --headless --path godot --script res://tests/hero_roof_motion_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/strategy_preview.log" timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_preview.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/camera_navigation.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/camera_navigation.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/village_bird_smoke.log" timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/village_bird_smoke.gd
