@@ -6,9 +6,9 @@ const ROUTES_PATH="res://art/world/palace_practice_routes.json"
 const STAGE_PATH="res://art/world/palace_practice_staging.json"
 const ROAD_PATH="res://art/world/palace_practice_road_mask.png"
 const SPACING:=2.20
-const RUN_SPEED:=2.35
-const WALK_SPEED:=1.16
-const DUCK_SPEED:=.76
+const RUN_SPEED:=2.65
+const CONTROLLED_RUN_SPEED:=1.56
+const EXIT_CLEARANCE_Z:=5.40
 var host:Node3D
 var active:=false
 var phase:="idle"
@@ -19,7 +19,6 @@ var tier:=-1
 var actors:Array[Node3D]=[]
 var actor_tracks:Array[Dictionary]=[]
 var original_terrain:Array[Dictionary]=[]
-var private_track:Dictionary={}
 var ground_profile:Array=[]
 var sampler_enabled:Array[bool]=[false,false,false,false]
 var gate_prepare_seconds:=0.0
@@ -31,7 +30,7 @@ var stage_data:Dictionary={}
 var progress:=0.0
 var total_distance:=0.0
 var last_ui:=0.0
-var private_duration:=0.0
+var current_speed:=CONTROLLED_RUN_SPEED
 var blocked_seconds:=0.0
 var generation:=0
 var reentering:=false
@@ -65,10 +64,6 @@ func begin()->void:
 	if tier<1:
 		host._status_message(_t("تحتاج قلعة مبنية قبل هذا التدريب.","A built castle is needed for practice."))
 		return
-	# Lion decoration is supported only when measured gate entry is clear.
-	if host.local_lion_test_seat==seat and tier==1:
-		host._status_message(_t("أرضية زينة الأسد المرتفعة تضيق بوابة المستوى الأول في تجربة الحركة. أوقفها مؤقتًا أو استخدم البوابة العالية.","The raised lion floor reduces tier-one arch clearance. Temporarily remove it or use the taller gate."))
-		return
 	var routes_value:Variant=JSON.parse_string(FileAccess.get_file_as_string(ROUTES_PATH))
 	var stages_value:Variant=JSON.parse_string(FileAccess.get_file_as_string(STAGE_PATH))
 	if not routes_value is Dictionary or not stages_value is Dictionary or not ResourceLoader.exists(ACTOR_PATH):
@@ -96,10 +91,12 @@ func begin()->void:
 	if factory==null:
 		_abort(_t("تعذر تحميل حركة الأبطال.","Hero movement could not load."))
 		return
-	var raw_private:Array=stage_data.get("private",[])
-	private_track=_build_track(raw_private,[],false)
-	if private_track.is_empty() or float(private_track.length)<SPACING*3+12.0:
-		_abort(_t("مسار البوابة غير صالح.","The gate route is invalid."))
+	# The owner requested a scene cut, not a long indoor march. Build/show
+	# the real exterior first; the initial visible footfall is immediately
+	# beyond the exterior arch. Never retain the private estate after this.
+	host._show_village()
+	if host.private_view or not is_instance_valid(host.root_geometry):
+		_abort(_t("تعذر فتح القرية.","The village could not open."))
 		return
 	for slot in 4:
 		await get_tree().process_frame
@@ -108,7 +105,7 @@ func begin()->void:
 			cancel(false)
 			return
 		var actor:Node3D=factory.new()
-		host.private_court.estate.add_child(actor)
+		host.root_geometry.add_child(actor)
 		actor.name="LocalPracticeHero_%d"%slot
 		actor.hide()
 		actors.append(actor)
@@ -116,20 +113,8 @@ func begin()->void:
 			_abort(_t("فشل تحميل أحد مجسمات الأبطال.","A hero model could not load."))
 			return
 		actor.set_motion("idle",0.0)
-	phase="estate"
-	progress=SPACING*3
-	total_distance=float(private_track.length)
-	private_duration=total_distance
-	actor_tracks.clear()
-	for i in 4:actor_tracks.append(private_track)
-	for i in 4:
-		var p:Dictionary=_sample(private_track,progress-float(i)*SPACING)
-		actors[i].position=p.point
-		actors[i].rotation.y=p.heading
-		actors[i].show()
-	_update_camera(true)
-	_update_ui(true)
-	set_process(true)
+	_enter_village()
+	if active:set_process(true)
 
 func _make_ui()->void:
 	if is_instance_valid(ui_layer):ui_layer.queue_free()
@@ -212,7 +197,6 @@ func _update_ui(force:=false)->void:
 	match phase:
 		"gate_prepare":detail.text=_t("عبور البوابة الحقيقية…","Passing the real gate…")
 		"loading":detail.text=_t("تحميل الأبطال الأربعة…","Preparing four heroes…")
-		"estate":detail.text=_t("خروج الأبطال من بوابة القلعة الحقيقية","The heroes leave the castle through its real gate")
 		"march":
 			var remain:=maxf(0.0,total_distance-progress)
 			detail.text=_t("الطريق إلى بوابة القصر","Road to the palace gate")+"   %.0fm"%remain
@@ -248,10 +232,10 @@ func _build_track(raw:Array,modes:Array,densify:bool)->Dictionary:
 			var at:=prev.lerp(p,float(k)/float(count))
 			if densify:at.y=_road_height(at.x,at.z)
 			pts.append(at)
-			# Walk within .75m of each real corner. Long straight sections
-			# run only when the measured actual skinned envelope was clear.
+			# The narrow segments and corners retain a measured safety speed,
+			# but now use the same running gait, never the old walk cycle.
 			var corner:=horizontal*float(k)/count<.75 or horizontal*(1.0-float(k-1)/count)<.75
-			states.append("run" if run_allowed and not corner else "walk")
+			states.append("run" if run_allowed and not corner else "controlled_run")
 	var distance:=PackedFloat32Array([0.0])
 	for i in range(1,pts.size()):
 		distance.append(distance[-1]+Vector2(pts[i].x-pts[i-1].x,pts[i].z-pts[i-1].z).length())
@@ -276,6 +260,18 @@ func _concat(a:Dictionary,b:Dictionary)->Dictionary:
 		d.append(d[-1]+Vector2(x[i].x-x[i-1].x,x[i].z-x[i-1].z).length())
 	return {"pts":x,"states":states,"dist":d,"length":d[-1]}
 
+func _sample_point(track:Dictionary,amount:float)->Vector3:
+	var pts:PackedVector3Array=track.pts
+	var dist:PackedFloat32Array=track.dist
+	var s:=clampf(amount,0.0,float(track.length))
+	var lo:=0
+	var hi:=dist.size()-1
+	while hi-lo>1:
+		var m:int=(lo+hi)/2
+		if dist[m]<=s:lo=m
+		else:hi=m
+	return pts[lo].lerp(pts[hi],clampf((s-dist[lo])/maxf(.00001,dist[hi]-dist[lo]),0.0,1.0))
+
 func _sample(track:Dictionary,amount:float)->Dictionary:
 	var pts:PackedVector3Array=track.pts
 	var dist:PackedFloat32Array=track.dist
@@ -288,7 +284,10 @@ func _sample(track:Dictionary,amount:float)->Dictionary:
 		else:hi=m
 	var t:=clampf((s-dist[lo])/maxf(.00001,dist[hi]-dist[lo]),0.0,1.0)
 	var p:=pts[lo].lerp(pts[hi],t)
-	var axis:=pts[hi]-pts[lo]
+	# Look toward the outgoing tangent across a corner instead of snapping
+	# the torso to each .35m subsegment. The proven centreline is unchanged.
+	var axis:=_sample_point(track,s+.60)-_sample_point(track,s-.30)
+	if Vector2(axis.x,axis.z).length_squared()<.00001:axis=pts[hi]-pts[lo]
 	return {"point":p,"heading":atan2(axis.x,axis.z),"mode":str(track.states[lo]),"finished":amount>=float(track.length)-.001}
 
 func _activate_road_overlay()->bool:
@@ -320,15 +319,17 @@ func _enter_village()->void:
 	var gate_raw:Array=stage_data.get("lowGate",[]) if tier==1 else stage_data.get("highGate",[])
 	var gate_points:Array=[]
 	for v in gate_raw:
-		var height:=float(v[1])
-		if host.local_lion_test_seat==seat and float(v[2])<=4.55:height=maxf(.125,height)
-		gate_points.append([float(v[0])+origin.x,height,float(v[2])+origin.z])
+		# Tier-one lintel is lower than the heroes' standing height. Since
+		# the requested camera starts at the exit, reveal each full running
+		# model just clear of the wall instead of faking walking/crouching.
+		if float(v[2])<EXIT_CLEARANCE_Z-.001:continue
+		gate_points.append([float(v[0])+origin.x,float(v[1]),float(v[2])+origin.z])
 	var gate:=_build_track(gate_points,[],false)
 	var route:=_build_track(raw_data.routes[seat],raw_data.runAllowed[seat],true)
 	if gate.is_empty() or route.is_empty():
 		_abort(_t("تعذر التحقق من خروج البوابة.","Gate exit could not be verified."))
 		return
-	for i in gate.states.size():gate.states[i]="duck" if tier==1 else "walk"
+	for i in gate.states.size():gate.states[i]="controlled_run"
 	actor_tracks.clear()
 	for i in 4:
 		var stage:=_build_track(stage_data.palace[i],[],false)
@@ -338,22 +339,21 @@ func _enter_village()->void:
 		var t:=_concat(_concat(gate,route),stage)
 		actor_tracks.append(t)
 	for a in actors:a.hide()
-	host._show_village()
-	if not _activate_road_overlay():
+	if host.private_view or not _activate_road_overlay():
 		_abort(_t("تعذر تحميل مسار التدريب المرئي.","Practice path rendering is unavailable."))
 		return
 	for i in 4:
 		var a:=actors[i]
-		a.reparent(host.root_geometry,false)
 		a.position=gate.pts[0]
 		a.rotation.y=0
-		a.set_motion("duck" if tier==1 else "walk",DUCK_SPEED if tier==1 else WALK_SPEED)
+		a.set_motion("run",CONTROLLED_RUN_SPEED)
 		a.hide()
 		if sampler_enabled[i]:
 			a.set_ground_sampler(Callable())
 			sampler_enabled[i]=false
 	phase="gate_prepare"
 	gate_prepare_seconds=.23
+	current_speed=CONTROLLED_RUN_SPEED
 	progress=0
 	total_distance=0
 	for i in 4:total_distance=maxf(total_distance,float(actor_tracks[i].length)+i*SPACING)
@@ -362,13 +362,13 @@ func _enter_village()->void:
 
 func _prepare_ground_profiles()->void:
 	ground_profile.clear()
-	var sequences:Array=[stage_data.get("private",[])]
+	var sequences:Array=[]
 	for seq in stage_data.get("palace",[]):sequences.append(seq)
 	for i in sequences.size():
 		var key_y:Dictionary={}
 		for row in sequences[i]:
 			var z:=float(row[2])
-			if ((i==0 and z>=19.5 and z<=26.0) or (i>0 and z>=.9 and z<=4.6)):
+			if z>=.9 and z<=4.6:
 				key_y[roundi(z*20.0)]=float(row[1])
 		ground_profile.append(key_y)
 
@@ -376,10 +376,8 @@ func _ground_support(foot:Vector3,slot:int)->float:
 	# Exact previously measured z/tread samples; constant-time nearby bin
 	# lookup, no live per-triangle queries. Original step geometry is unchanged.
 	var index:=-1
-	if phase=="estate" and absf(foot.x)<1.8 and foot.z>=19.5 and foot.z<=26.2:
-		index=0
-	elif phase in ["march","formation"] and absf(foot.x)<2.9 and foot.z>=.9 and foot.z<=4.6:
-		index=slot+1
+	if phase in ["march","formation"] and absf(foot.x)<2.9 and foot.z>=.9 and foot.z<=4.6:
+		index=slot
 	if index<0 or index>=ground_profile.size():return NAN
 	var profile:Dictionary=ground_profile[index]
 	var key:=roundi(foot.z*20.0)
@@ -388,22 +386,15 @@ func _ground_support(foot:Vector3,slot:int)->float:
 	return NAN
 
 func _set_sampler(slot:int,point:Vector3)->void:
-	var needed:bool=(phase=="estate" and point.z>=19.3 and point.z<=26.3) or (phase in ["march","formation"] and absf(point.x)<2.9 and point.z>=.85 and point.z<=4.7)
+	var needed:bool=phase in ["march","formation"] and absf(point.x)<2.9 and point.z>=.85 and point.z<=4.7
 	if needed==sampler_enabled[slot]:return
 	sampler_enabled[slot]=needed
 	actors[slot].set_ground_sampler(Callable(self,"_ground_support").bind(slot) if needed else Callable())
 
 func _moving_obstacle_near(future_progress:float)->bool:
 	var movers:Array[Node3D]=[]
-	if phase=="estate":
-		var estate:Node3D=host.private_court.estate
-		for record in estate.court_residents:
-			if is_instance_valid(record.node):movers.append(record.node)
-		for n in [estate.horse_root,estate.horse_handler]:
-			if is_instance_valid(n):movers.append(n)
-	else:
-		for record in host.residents:
-			if is_instance_valid(record.node):movers.append(record.node)
+	for record in host.residents:
+		if is_instance_valid(record.node):movers.append(record.node)
 	for i in 4:
 		var d:=future_progress-i*SPACING
 		if d<0:continue
@@ -477,7 +468,7 @@ func _process(delta:float)->void:
 		_update_camera(false)
 		_update_ui()
 		return
-	if phase not in ["estate","march","formation"]:return
+	if phase not in ["march","formation"]:return
 	if actors.size()!=4 or actor_tracks.size()!=4:
 		_abort(_t("التدريب غير مكتمل.","Incomplete rehearsal."))
 		return
@@ -488,29 +479,26 @@ func _process(delta:float)->void:
 func _tick_motion(delta:float)->void:
 	# All four stay on one continuous measured trail with safe longitudinal
 	# spacing. At the end their paths separate to form a horizontal line.
-	var speed:=RUN_SPEED
-	var ready:=0
+	var desired_speed:=RUN_SPEED
 	for i in 4:
 		var d:=progress-i*SPACING
 		if d<0:continue
 		var t:Dictionary=actor_tracks[i]
 		var cur:=_sample(t,d)
-		if cur.finished:ready+=1;continue
-		if phase!="estate":
-			match cur.mode:
-				"duck":speed=minf(speed,DUCK_SPEED)
-				"walk":speed=minf(speed,WALK_SPEED)
-	if phase=="estate":
-		var lead:=_sample(private_track,progress)
-		speed=WALK_SPEED if lead.point.z>18.9 else RUN_SPEED
+		if cur.finished:continue
+		if cur.mode=="controlled_run" or _sample(t,d+.7).mode=="controlled_run":
+			desired_speed=minf(desired_speed,CONTROLLED_RUN_SPEED)
 	if phase in ["march","formation"]:
 		var lead:=_sample(actor_tracks[0],progress)
 		var q:Vector3=lead.point
 		if absf(q.x)<4.0 and q.z<16.9 and q.z>0.0:
 			phase="formation"
-			speed=minf(speed,WALK_SPEED)
+			desired_speed=minf(desired_speed,CONTROLLED_RUN_SPEED)
+	current_speed=move_toward(current_speed,desired_speed,delta*3.0)
+	var speed:=current_speed
 	if _moving_obstacle_near(minf(total_distance,progress+speed*delta)):
 		blocked_seconds+=delta
+		current_speed=CONTROLLED_RUN_SPEED
 		for a in actors:
 			if a.visible:a.set_motion("idle",0.0)
 		if blocked_seconds>8.0:
@@ -528,17 +516,10 @@ func _tick_motion(delta:float)->void:
 		a.show()
 		a.position=q.point
 		_set_sampler(i,q.point)
-		var target_heading:float=PI if q.finished and phase!="estate" else q.heading
-		a.rotation.y=lerp_angle(a.rotation.y,target_heading,clampf(delta*10.0,0,1))
-		var mode:String=q.mode
-		if phase=="estate":mode="run" if q.point.z<18.9 else "walk"
-		if speed<WALK_SPEED+.1 and mode=="run":mode="walk"
-		if q.finished:mode="idle"
-		a.set_motion(mode,0.0 if q.finished else speed)
+		var target_heading:float=PI if q.finished else q.heading
+		a.rotation.y=lerp_angle(a.rotation.y,target_heading,1.0-exp(-delta*12.0))
+		a.set_motion("idle" if q.finished else "run",0.0 if q.finished else speed)
 	if progress>=total_distance-.0001:
-		if phase=="estate":
-			_enter_village()
-			return
 		phase="strike"
 		for i in 4:
 			var a:=actors[i]
@@ -555,18 +536,12 @@ func _update_camera(now:bool)->void:
 	var position:Vector3=actors[0].global_position
 	if phase=="strike":
 		position=Vector3(0,.9,1.9)
-	if host.private_view and is_instance_valid(host.private_court):
-		var court:Control=host.private_court
-		court._stop_motion()
-		court.target=Vector2(position.x,position.z).clamp(-court.PAN_LIMIT,court.PAN_LIMIT)
-		court.estate_camera.size=24.0
-		if now:court._sync_estate_camera(1.0)
-	else:
-		host._stop_camera_motion()
-		host.desired_focus=Vector3(position.x,0.0,position.z)
-		host.desired_distance=24.0 if phase!="strike" else 17.0
-		host._clamp_focus()
-		if now:host._sync_camera(1.0)
+	if host.private_view:return
+	host._stop_camera_motion()
+	host.desired_focus=Vector3(position.x,0.0,position.z)
+	host.desired_distance=24.0 if phase!="strike" else 17.0
+	host._clamp_focus()
+	if now:host._sync_camera(1.0)
 
 func _abort(message:String)->void:
 	cancel(true)
@@ -598,7 +573,6 @@ func cancel(return_castle:=true)->void:
 	headline=null
 	raw_data={}
 	stage_data={}
-	private_track={}
 	if return_castle and _valid_session():host._focus_own()
 
 func _exit_tree()->void:

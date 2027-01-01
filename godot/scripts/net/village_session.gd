@@ -103,7 +103,7 @@ func _post(url: String, body: String, headers: PackedStringArray) -> Dictionary:
 		return {"ok":false,"error":"NETWORK_ERROR"}
 	var json: Variant = JSON.parse_string(result[3].get_string_from_utf8())
 	if not json is Dictionary:
-		return {"ok":false,"error":"BAD_SERVER_RESPONSE"}
+		return {"ok":false,"error":"BAD_SERVER_RESPONSE","http_status":int(result[1])}
 	var data: Dictionary = json
 	if int(result[1]) < 200 or int(result[1]) >= 300 or data.has("error"):
 		var raw: Variant = data.get("error", {})
@@ -488,6 +488,77 @@ func hero_request(action: Dictionary) -> Dictionary:
 		return {"ok":false,"error":str(response.get("error","HERO_UNAVAILABLE"))}
 	return {"ok":true,"hero":result}
 
+# Only an explicitly requested current-session operation can be retransmitted.
+# The exact strategy.mjs server contract checks requestId, action fields,
+# expectedRevision, and returns the original receipt for an exact last replay.
+# Never persist a mutation, automatically create an account, repeat a story/
+# hero/purchase request, fabricate a receipt, or retry an old session.
+const STRATEGY_RETRY_DELAY := .35
+const STRATEGY_FAST_FAILURE_MS := 4000
+const STRATEGY_NO_SITE := ["build","upgrade","farm","expand","hire_worker","claim_starter_pack"]
+const STRATEGY_WITH_SITE := ["assign_worker","unassign_worker","start_production","stop_production","collect_production"]
+const STRATEGY_SITES := ["farm","marble","mine","wood","stone"]
+const STRATEGY_GOODS := ["wheat","wood","stone","marble"]
+const STRATEGY_SAFE_INT := 9007199254740991
+
+static func _strategy_integer(value:Variant,lo:int,hi:int)->bool:
+	return (value is int or value is float) and is_finite(float(value)) and float(value)==floorf(float(value)) and float(value)>=float(lo) and float(value)<=float(hi)
+
+static func _strategy_id_matches(value:Variant,pattern:String)->bool:
+	if not value is String:return false
+	var regex:=RegEx.new()
+	return regex.compile(pattern)==OK and regex.search(value)!=null
+
+static func _strategy_retryable_body(body:Dictionary)->bool:
+	var action:Variant=body.get("action")
+	if not action is String:return false
+	if action=="snapshot":return body.size()==1
+	if not _strategy_id_matches(body.get("requestId"),"^[A-Za-z0-9_-]{12,80}$") or not _strategy_integer(body.get("expectedRevision"),0,STRATEGY_SAFE_INT-1):return false
+	var allowed:Array=["action","requestId","expectedRevision"]
+	if action in STRATEGY_NO_SITE:pass
+	elif action in STRATEGY_WITH_SITE:
+		allowed.append("site")
+		if body.get("site") not in STRATEGY_SITES:return false
+	elif action in ["market_buy","market_sell"]:
+		allowed.append_array(["good","marketVersion"])
+		if body.get("good") not in STRATEGY_GOODS or not _strategy_integer(body.get("marketVersion"),1,1000):return false
+	elif action=="claim_daily_task":
+		allowed.append_array(["task","dailyVersion","dailyDay"])
+		if body.get("task") not in ["grain","materials","surplus"] or not _strategy_integer(body.get("dailyVersion"),1,1000) or not _strategy_integer(body.get("dailyDay"),0,STRATEGY_SAFE_INT):return false
+	elif action=="deliver_resident_request":
+		allowed.append_array(["contractId","residentIndex","contractDay","contractVersion"])
+		if not _strategy_id_matches(body.get("contractId"),"^resident-v1-[0-9]{1,6}-[0-9]{1,9}-[0-9]{1,2}$") or not _strategy_integer(body.get("residentIndex"),0,19) or not _strategy_integer(body.get("contractDay"),0,104249990) or not _strategy_integer(body.get("contractVersion"),1,1000):return false
+	else:return false
+	if body.size()!=allowed.size():return false
+	for key in allowed:
+		if not body.has(key):return false
+	return true
+
+static func _strategy_retryable_response(response:Dictionary)->bool:
+	if response.get("ok",false):return false
+	if response.get("auth_denial","")!="":return false
+	if response.get("error")=="NETWORK_ERROR":return not response.has("http_status")
+	# A truncated/non-JSON success envelope is a transport ambiguity. An
+	# actual HTTP rejection, including a non-JSON 401/403/429, is not.
+	return response.get("error")=="BAD_SERVER_RESPONSE" and _strategy_integer(response.get("http_status"),200,299)
+
+func _strategy_same_session(epoch:int,uid:String)->bool:
+	return _epoch==epoch and _uid==uid and verified and _busy
+
+static func _strategy_result(response:Dictionary)->Variant:
+	var data:Variant=response.get("data")
+	return data.get("result") if data is Dictionary else null
+
+static func _strategy_matches_mutation(body:Dictionary,result:Dictionary)->bool:
+	if body.get("action")=="snapshot":return result.get("receipt")==null
+	var r:Variant=result.get("receipt")
+	if not r is Dictionary or r.get("requestId")!=body.get("requestId") or r.get("action")!=body.get("action") or not r.get("replayed") is bool or r.get("site","")!=body.get("site",""):return false
+	var revision:=int(body.expectedRevision)+1
+	if not _strategy_integer(result.get("ownRevision"),revision,revision):return false
+	# Site-specific and quote-specific details remain independently validated
+	# by the existing production/market/daily/resident receipt contracts.
+	return true
+
 func strategy_request(action: Dictionary) -> void:
 	if not verified:
 		failure.emit("VERIFIED_EMAIL_REQUIRED")
@@ -496,22 +567,60 @@ func strategy_request(action: Dictionary) -> void:
 		failure.emit("ACTION_BUSY")
 		return
 	var original_epoch := _epoch
+	var original_uid:=_uid
+	# Caller may reuse/change its UI dictionary during an awaited request.
+	# Own one immutable-in-practice copy throughout this operation.
+	var body:=action.duplicate(true)
 	if not await _token():
 		if _epoch == original_epoch:
 			_busy=false
 			if _refresh_token.is_empty():
 				failure.emit("LOGIN_REQUIRED")
 		return
-	var response: Dictionary = await _post_strategy(action)
-	if original_epoch!=_epoch:
+	# A legacy in-memory verified session may only learn its UID after a
+	# successful refresh. Bind the retransmission to that verified UID,
+	# without ever accepting a changed previously-known identity.
+	if original_uid.is_empty() and original_epoch==_epoch:original_uid=_uid
+	if not _strategy_same_session(original_epoch,original_uid):
+		if _epoch==original_epoch:_busy=false
+		return
+	var can_retry:=not original_uid.is_empty() and _strategy_retryable_body(body)
+	var started:=Time.get_ticks_msec()
+	var response: Dictionary = await _post_strategy(body)
+	if not _strategy_same_session(original_epoch,original_uid):
+		if _epoch==original_epoch:_busy=false
+		return
+	# Only one brief recovery attempt. Do not double the existing 20s
+	# HTTP timeout; a slow/ambiguous request stays pending for manual retry.
+	if can_retry and Time.get_ticks_msec()-started<=STRATEGY_FAST_FAILURE_MS and _strategy_retryable_response(response):
+		await get_tree().create_timer(STRATEGY_RETRY_DELAY,true,false,true).timeout
+		if not _strategy_same_session(original_epoch,original_uid):
+			if _epoch==original_epoch:_busy=false
+			return
+		# This call originally carried a fresh Firebase token. Never start
+		# another auth flow solely to retransmit a mutation.
+		if Time.get_ticks_msec()-started<=STRATEGY_FAST_FAILURE_MS+1000 and not _id_token.is_empty() and _expires_at>int(Time.get_unix_time_from_system())+180:
+			response=await _post_strategy(body)
+	if not _strategy_same_session(original_epoch,original_uid):
+		if _epoch==original_epoch:_busy=false
 		return
 	_busy=false
-	var result: Variant = response.get("data",{}).get("result",{})
-	if not response.get("ok",false) or not result is Dictionary:
-		failure.emit(str(response.get("error","BAD_ADMISSION_RESPONSE")))
+	if not response.get("ok",false):
+		# The host already preserves the exact request ID on NETWORK_ERROR.
+		# Treat a broken success transport as ambiguous, not a rejection.
+		failure.emit("NETWORK_ERROR" if can_retry and _strategy_retryable_response(response) else str(response.get("error","BAD_ADMISSION_RESPONSE")))
 		return
-	if int(result.get("schemaVersion",0))!=2:
+	var result:Variant=_strategy_result(response)
+	if not result is Dictionary:
+		failure.emit("NETWORK_ERROR" if can_retry else "BAD_ADMISSION_RESPONSE")
+		return
+	if not _strategy_integer(result.get("schemaVersion"),2,2):
 		failure.emit("STRATEGY_SERVER_UPDATE_REQUIRED")
+		return
+	if can_retry and not _strategy_matches_mutation(body,result):
+		# Never pass an unrelated/stale receipt to the economy UI, and keep
+		# the same pending ID for a manual reconciliation.
+		failure.emit("NETWORK_ERROR")
 		return
 	strategy_ready.emit(result)
 

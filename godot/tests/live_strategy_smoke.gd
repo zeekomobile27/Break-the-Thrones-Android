@@ -56,11 +56,11 @@ func _run() -> void:
 	assert(fixed.modal_buttons.quality.text==scene._render_quality_caption(scene.language))
 	var old_camera:Transform3D=fixed.estate_camera.global_transform
 	_tap_quality(fixed.modal_buttons.quality)
-	assert(scene.render_quality_mode=="balanced" and is_equal_approx(root.scaling_3d_scale,.92))
+	assert(fixed.modal_buttons.quality.disabled and scene.render_quality_mode=="high" and is_equal_approx(root.scaling_3d_scale,1.0))
 	assert(fixed.estate_camera.global_transform==old_camera and root.get_visible_rect()==quality_ui_rect)
 	assert(fixed.modal_buttons.quality.text==scene._render_quality_caption(scene.language))
 	scene._load_render_quality()
-	assert(scene.render_quality_mode=="balanced")
+	assert(scene.render_quality_mode=="high")
 	fixed._close_modal()
 	scene._show_village()
 	await process_frame
@@ -71,13 +71,13 @@ func _run() -> void:
 	assert(outdoor.modal_buttons.quality.visible and outdoor.modal_buttons.quality.text==scene._render_quality_caption(scene.language))
 	old_camera=scene.camera.global_transform
 	_tap_quality(outdoor.modal_buttons.quality)
-	assert(scene.render_quality_mode=="smooth" and is_equal_approx(root.scaling_3d_scale,.78))
+	assert(outdoor.modal_buttons.quality.disabled and scene.render_quality_mode=="high" and is_equal_approx(root.scaling_3d_scale,1.0))
 	assert(scene.camera.global_transform==old_camera and root.get_visible_rect()==quality_ui_rect)
 	_tap_quality(outdoor.modal_buttons.quality)
 	assert(scene.render_quality_mode=="high" and is_equal_approx(root.scaling_3d_scale,1.0))
 	outdoor.hide_modal()
 	var cfg:=ConfigFile.new()
-	cfg.set_value("graphics","quality","corrupt")
+	cfg.set_value("graphics","quality","smooth")
 	assert(cfg.save(scene._render_quality_preference_path)==OK)
 	scene._load_render_quality()
 	assert(scene.render_quality_mode=="high")
@@ -85,7 +85,7 @@ func _run() -> void:
 	scene._focus_own()
 	await process_frame
 	assert(scene.private_view and is_equal_approx(root.scaling_3d_scale,1.0))
-	print("PASS native default, real private/outdoor quality controls, device-local persistence, camera/UI unchanged, invalid config fallback")
+	print("PASS native default, real private/outdoor single high quality, old low preference migration, camera/UI unchanged")
 	# An unverified client must not apply a local upgrade.
 	scene.session.verified=false
 	scene._request_upgrade()

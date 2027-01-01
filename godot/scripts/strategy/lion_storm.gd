@@ -1,14 +1,22 @@
 extends Node3D
-## Lion-only cosmetic discharge. Each immutable shape is shared between the
-## four actual moving anchors in one MultiMesh draw. No per-vertex calls,
-## surface rebuilds, lights or changes to the approved wolf saber effect.
+## One cosmetic draw for the gap, crown and full exterior electrical network.
+## Immutable shared leader meshes; every segment is an instance, never a
+## separate render node. Only bounded pose/color updates; no dynamic lights.
 const SHAPES:=9
-const SEGMENTS:=14
+const SEGMENTS:=10
+const GAP_ARCS:=4
 const SHAPE_INTERVALS:Array[float]=[.036,.063,.043,.081,.029,.054,.047,.071,.039,.058,.033]
 var starts:Array[Node3D]=[]
 var ends:Array[Node3D]=[]
 var amplitude:=.05
 var max_camera_distance:=INF
+var body:Node3D
+var body_paths:Array=[]
+var segment_count:=0
+var local_bounds:=AABB()
+# Testable pose records also work in the headless dummy renderer.
+var pose_transforms:Array[Transform3D]=[]
+var pose_alphas:Array[float]=[]
 var mesh:ArrayMesh
 var visual:MultiMeshInstance3D
 var batch:MultiMesh
@@ -28,8 +36,8 @@ static func _add_ribbons(a:Vector3,b:Vector3,strength:float,thickness:float,vert
 	var other:=side.cross(direction).normalized()
 	# A single feathered strip per orientation, white hot core through blue
 	# corona to zero alpha. No broad opaque luminous sheet or dynamic lights.
-	const OFFSETS:Array[float]=[-1.0,-.19,0.0,.19,1.0]
-	const TINTS:Array[Color]=[Color(.04,.28,.98,0.0),Color(.12,.57,1.0,.50),Color(.89,.97,1.0,1.0),Color(.12,.57,1.0,.50),Color(.04,.28,.98,0.0)]
+	const OFFSETS:Array[float]=[-1.0,-.26,0.0,.26,1.0]
+	const TINTS:Array[Color]=[Color(.04,.28,.98,0.0),Color(.09,.55,1.0,.66),Color(.89,.97,1.0,1.0),Color(.09,.55,1.0,.66),Color(.04,.28,.98,0.0)]
 	for axis:Vector3 in [side,other]:
 		var first:=verts.size()
 		for point:Vector3 in [a,b]:
@@ -60,10 +68,10 @@ static func _template(index:int,material:Material)->ArrayMesh:
 		points.append(Vector3(offset.x,t,offset.y))
 	points.append(Vector3.UP)
 	for i in range(1,points.size()):
-		var main_width:=.19*rng.randf_range(.82,1.14)
+		var main_width:=.27*rng.randf_range(.88,1.16)
 		_add_ribbons(points[i-1],points[i],1.0,main_width,vertices,colours,indices)
 	# Two short irregular tapering sub-leaders fork, not just straight stubs.
-	for branch in [4,9]:
+	for branch in [3,7]:
 		var origin:=points[branch]
 		var angle:=rng.randf_range(0.0,TAU)
 		var push:=Vector3(cos(angle),rng.randf_range(.08,.16),sin(angle))
@@ -101,19 +109,53 @@ func _ready()->void:
 	batch.transform_format=MultiMesh.TRANSFORM_3D
 	batch.use_colors=true
 	batch.mesh=mesh
-	batch.instance_count=4
+	batch.instance_count=GAP_ARCS
 	batch.visible_instance_count=0
 	visual.multimesh=batch
 	add_child(visual)
+	if is_instance_valid(body):_configure_batch()
+
+## Configure once after the actual imported model has been positioned.
+func configure_body(model:Node3D,paths:Array,draw_bounds:AABB)->void:
+	body=model
+	body_paths=paths
+	segment_count=0
+	for path in body_paths:segment_count+=path.size()-1
+	local_bounds=draw_bounds
+	if batch!=null:_configure_batch()
+
+func _configure_batch()->void:
+	batch.instance_count=GAP_ARCS+segment_count
+	batch.visible_instance_count=0
+	# Conservative static bound includes the widest jitter and float height,
+	# so the renderer need not recompute a MultiMesh AABB each pose.
+	batch.custom_aabb=local_bounds
+	pose_transforms.resize(batch.instance_count)
+	pose_alphas.resize(batch.instance_count)
 
 func _flash_intensity(arc:int)->float:
-	# Brief local return stroke followed by a faint after-leader. Independent
-	# phase offsets keep the entire sculpture from pulsing at once.
-	var t:=elapsed*(8.1+float(arc)*.63)+float(arc)*.376
+	# Fast independent return strokes and restrikes, never full-screen flashes.
+	var t:=elapsed*(8.1+float(arc%5)*.63)+float(arc)*.376
 	var cycle:=fposmod(t+.106*sin(t*1.27+arc),1.0)
 	var stroke:=exp(-cycle*7.2)
 	var restrike:=exp(-pow((cycle-.31)*14.0,2.0))*.59
 	return clampf(.24+stroke*.76+restrike,.24,1.0)
+
+func _pose_segment(i:int,a:Vector3,b:Vector3,spread:float,alpha:float,rotation_seed:float)->bool:
+	var axis:=b-a
+	var length:=axis.length()
+	if length<.0001:return false
+	axis/=length
+	var x:=axis.cross(Vector3.UP).normalized()
+	if x.length_squared()<.1:x=axis.cross(Vector3.RIGHT).normalized()
+	x=x.rotated(axis,rotation_seed+float(shape_index)*.49)
+	var z:=x.cross(axis).normalized()
+	var pose:=Transform3D(Basis(x*spread,axis*length,z*spread),a)
+	pose_transforms[i]=pose
+	pose_alphas[i]=alpha
+	batch.set_instance_transform(i,pose)
+	batch.set_instance_color(i,Color(1,1,1,alpha))
+	return true
 
 func _process(delta:float)->void:
 	if not is_visible_in_tree() or get_viewport().disable_3d or not is_instance_valid(visual):return
@@ -122,12 +164,12 @@ func _process(delta:float)->void:
 	if is_instance_valid(camera) and camera.global_position.distance_squared_to(global_position)>max_camera_distance*max_camera_distance:
 		visual.hide()
 		return
-	if starts.size()!=4 or ends.size()!=4:
+	if starts.size()!=GAP_ARCS or ends.size()!=GAP_ARCS or not is_instance_valid(body):
 		batch.visible_instance_count=0
 		return
 	visual.show()
-	# At most one 4-transform pose update per ~1/30s. Shape switches use
-	# immutable resources; never regenerate vertex or index buffers.
+	# At most one bounded pose update per ~1/30s. Resource switches reuse
+	# immutable geometry. All surface arcs share the one material and draw.
 	if elapsed-last_pose_time<.030:return
 	last_pose_time=elapsed
 	pose_updates+=1
@@ -137,25 +179,34 @@ func _process(delta:float)->void:
 		batch.mesh=mesh
 		next_shape_time=elapsed+SHAPE_INTERVALS[shape_updates%SHAPE_INTERVALS.size()]
 		shape_updates+=1
-	for i in 4:
+	for i in GAP_ARCS:
 		if not is_instance_valid(starts[i]) or not is_instance_valid(ends[i]):
 			batch.visible_instance_count=0
 			return
 		var a:=to_local(starts[i].global_position)
 		var b:=to_local(ends[i].global_position)
-		var axis:=b-a
-		var length:=axis.length()
-		if length<.0001:
+		var spread:=amplitude*(.83+.13*sin(float(shape_index)*2.3+i))
+		if not _pose_segment(i,a,b,spread,_flash_intensity(i),float(i)*2.39):
 			batch.visible_instance_count=0
 			return
-		axis/=length
-		var x:=axis.cross(Vector3.UP).normalized()
-		if x.length_squared()<.1:x=axis.cross(Vector3.RIGHT).normalized()
-		x=x.rotated(axis,float(i)*2.39+float(shape_index)*.49)
-		var z:=x.cross(axis).normalized()
-		var spread:=amplitude*(.83+.13*sin(float(shape_index)*2.3+i))
-		# Keep branches confined to the real air gap and crown, and thickness
-		# tied to the approved model's scale. The local y endpoints are 0/1.
-		batch.set_instance_transform(i,Transform3D(Basis(x*spread,axis*length,z*spread),a))
-		batch.set_instance_color(i,Color(1.0,1.0,1.0,_flash_intensity(i)))
-	batch.visible_instance_count=4
+	# These exterior centerline samples are fitted to the authored 3D
+	# sculpture. Convert their model-local positions through one transform
+	# per pose; moving the palace moves the entire sheath in sync.
+	var local_body:=global_transform.affine_inverse()*body.global_transform
+	var index:=GAP_ARCS
+	for path_id in body_paths.size():
+		var path:Array=body_paths[path_id]
+		var flash:=_flash_intensity(path_id+GAP_ARCS)
+		# A bright travel pulse moves along the longer jagged leaders.
+		# All paths retain a visible blue afterglow between restrikes.
+		for j in path.size()-1:
+			var a:Vector3=local_body*path[j]
+			var b:Vector3=local_body*path[j+1]
+			var trail:=.5+.5*sin(elapsed*TAU*5.8-float(j)*1.72+path_id*1.94)
+			var alpha:=clampf(.32+.58*flash+.10*trail,.32,1.0)
+			var spread:=minf(amplitude*(.48+.07*trail),a.distance_to(b)*.29)
+			if not _pose_segment(index,a,b,spread,alpha,float(path_id)*1.11+float(j)*1.49):
+				batch.visible_instance_count=0
+				return
+			index+=1
+	batch.visible_instance_count=index

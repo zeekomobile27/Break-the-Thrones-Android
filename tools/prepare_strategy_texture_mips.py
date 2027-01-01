@@ -10,6 +10,16 @@ for p in root.rglob('*.import'):
     data=p.read_text()
     if 'importer="texture"' not in data:continue
     before=data
+    # RGBA stores scalar blend masks, not albedo; do not alter data via
+    # GPU block compression, alpha-border filling or premultiplication.
+    if p.name=="terrain_macro_masks.png.import":
+        import re
+        data=re.sub(r'^compress/mode=\d+$','compress/mode=0',data,flags=re.M)
+        data=data.replace('mipmaps/generate=true','mipmaps/generate=false')
+        data=data.replace('process/fix_alpha_border=true','process/fix_alpha_border=false')
+        data=data.replace('process/premult_alpha=true','process/premult_alpha=false')
+        if data!=before:p.write_text(data)
+        continue
     data=data.replace('mipmaps/generate=false','mipmaps/generate=true')
     # Standard hardware-compressed textures with mips (Android ETC2, desktop
     # S3TC) avoid shipping lossless full-resolution image copies. Preserve

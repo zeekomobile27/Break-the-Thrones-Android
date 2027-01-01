@@ -37,29 +37,55 @@ func _run()->void:
  assert(scene.lots.size()==100 and scene.private_court.estate.visible)
  for i in 100:
   assert(scene.lots[i].holder==null and scene.lots[i].visual==null and scene.lots[i].tier==data.plots[i].homeTier)
- assert(scene.render_quality_mode=="auto" and Engine.max_fps==30 and root.msaa_3d==Viewport.MSAA_DISABLED and is_equal_approx(root.scaling_3d_scale,.85))
+ assert(scene.render_quality_mode=="high" and Engine.max_fps==30 and root.msaa_3d==Viewport.MSAA_2X and is_equal_approx(root.scaling_3d_scale,1.0) and root.mesh_lod_threshold==1.0)
  var approved_camera:Transform3D=scene.private_court.estate_camera.global_transform
  var sun:DirectionalLight3D=scene._mobile_sun
- assert(sun.rotation_degrees.is_equal_approx(Vector3(-38,30,0)) and sun.directional_shadow_max_distance<=104 and sun.shadow_enabled)
- # Exact first rendered phone portrait, then original high budget with same
- # camera and actual world. Preserve reference files for comparison.
+ assert(sun.rotation_degrees.is_equal_approx(Vector3(-38,30,0)) and sun.directional_shadow_max_distance<=104 and sun.shadow_enabled and sun.directional_shadow_mode==DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)
+ var registry:Node=scene.private_court.estate.get_node("FixedSectorInstances")
+ assert(registry.draw_instances_saved>50 and registry.surface_submissions_saved>60)
+ var source_count:int=0
+ for row in registry.batches:
+  for i in row.sources.size():
+   var source:MeshInstance3D=row.sources[i]
+   assert(not source.visible and source.mesh==row.node.multimesh.mesh)
+   assert((row.node.global_transform*row.transforms[i]).is_equal_approx(source.global_transform))
+   assert(source.cast_shadow==row.node.cast_shadow and source.lod_bias==row.node.lod_bias)
+   source_count+=1
+  if row.ranged:
+   assert(row.node.multimesh.visible_instance_count==row.active.size() or DisplayServer.get_name()=="headless")
+ print("FIXED_BATCHS private source_instances=",source_count," saved_draw_instances=",registry.draw_instances_saved," saved_surfaces=",registry.surface_submissions_saved)
+ # Same camera, pixel scale and MSAA for both native views. Only repeated
+ # draw submissions / useful shadow coverage change. Capture old high
+ # baseline first with actual original visible nodes, then the new frame.
  scene.set_process(false)
- await _draw_sample("mobile-startup-auto")
- scene.render_quality_mode="high"
+ scene.private_court.estate.process_mode=Node.PROCESS_MODE_DISABLED
+ for row in registry.batches:
+  row.node.hide()
+  for source in row.sources:source.show()
+ var terrain:=load("res://art/world/terrain_macro_masks.png") as Texture2D
+ var im:Image=terrain.get_image()
+ assert(im.get_size()==Vector2i(1024,1024))
+ var pixel:Color=im.get_pixel(512,512)
+ assert(absf(pixel.r-159.0/255.0)<.004 and absf(pixel.g-241.0/255.0)<.004 and absf(pixel.b-86.0/255.0)<.004 and absf(pixel.a-65.0/255.0)<.004)
+ var materials:Array[ShaderMaterial]=[]
+ for item in scene.private_court.estate.find_children("*","MeshInstance3D",true,false):
+  if item.material_override is ShaderMaterial and item.material_override.resource_name=="ContinuousValleyTerrain" and item.material_override not in materials:
+   materials.append(item.material_override)
+ assert(not materials.is_empty())
+ for mat in materials:mat.set_shader_parameter("baked_macros",false)
+ sun.directional_shadow_max_distance=180.0
+ await _draw_sample("mobile-startup-high-original")
+ for row in registry.batches:
+  for source in row.sources:source.hide()
+  row.node.show()
+ for mat in materials:mat.set_shader_parameter("baked_macros",true)
  scene._apply_mobile_render_budget()
- assert(root.msaa_3d==Viewport.MSAA_2X and is_equal_approx(root.scaling_3d_scale,1.0) and sun.directional_shadow_max_distance==180.0)
+ registry.sync_camera(true)
  await _draw_sample("mobile-startup-high")
- scene.render_quality_mode="auto"
- scene._apply_mobile_render_budget()
- for i in 45:scene._tick_mobile_budget(.05)
- assert(scene.mobile_auto_level==2 and is_equal_approx(root.scaling_3d_scale,.70))
- for i in 900:scene._tick_mobile_budget(1.0/30.0)
- assert(scene.mobile_auto_level==1 and is_equal_approx(root.scaling_3d_scale,.85))
- for i in 550:scene._tick_mobile_budget(1.0/30.0)
- assert(scene.mobile_auto_level==0 and is_equal_approx(root.scaling_3d_scale,.92))
- for i in 160:scene._tick_mobile_budget(.05)
- assert(scene.mobile_auto_level==2 and is_equal_approx(root.scaling_3d_scale,.70))
- assert(sun.directional_shadow_mode==DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS)
+ scene.private_court.estate.process_mode=Node.PROCESS_MODE_INHERIT
+ for i in 160:scene._tick_mobile_budget(.08)
+ for i in 3:scene._cycle_render_quality(false)
+ assert(scene.render_quality_mode=="high" and root.scaling_3d_scale==1.0 and root.msaa_3d==Viewport.MSAA_2X and sun.directional_shadow_mode==DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)
  assert(scene.private_court.estate_camera.global_transform==approved_camera and root.get_visible_rect().size==Vector2(720,1600))
  # Update confirmed receipt while outdoors not loaded. No fabricated map
  # state or extra network action may be triggered.
@@ -79,20 +105,31 @@ func _run()->void:
  scene._set_lion_local_test(false)
  assert(scene.local_lion_test_seat==-1 and not scene.exterior_ready)
  # First real outdoor entry uses still-authoritative records.
+ var old_estate=weakref(scene.private_court.estate)
  scene._show_village()
+ assert(old_estate.get_ref()==null and scene.private_court.estate==null)
  assert(scene.exterior_ready and not scene.private_view and scene.npc_homes.size()==20 and scene.relocation_plots.size()==80)
  for i in 100:
   assert(is_instance_valid(scene.lots[i].holder) and is_instance_valid(scene.lots[i].visual))
  assert(scene.lots[44].tier==5 and scene.snapshot==newer)
+ var outdoor_registry:Node=scene.root_geometry.get_node("FixedSectorInstances")
+ print("FIXED_BATCHS exterior saved_draw_instances=",outdoor_registry.draw_instances_saved," saved_surfaces=",outdoor_registry.surface_submissions_saved)
+ # Received revision while outdoor: no hidden estate materializes.
+ var final_receipt:=newer.duplicate(true)
+ final_receipt.revision=3
+ final_receipt.ownRevision=3
+ final_receipt.plots[44].homeTier=3
+ scene._strategy_ready(final_receipt)
+ assert(scene.private_court.estate==null and scene.lots[44].tier==3)
  var old_root=weakref(scene.root_geometry)
  scene._focus_own()
- assert(scene.private_view and not scene.exterior_ready and old_root.get_ref()==null and scene.root_geometry.get_child_count()==1)
- for i in 100:assert(scene.lots[i].holder==null and scene.lots[i].visual==null and scene.lots[i].tier==newer.plots[i].homeTier)
+ assert(scene.private_view and is_instance_valid(scene.private_court.estate) and scene.private_court.estate.loaded_tier==3 and not scene.exterior_ready and old_root.get_ref()==null and scene.root_geometry.get_child_count()==1)
+ for i in 100:assert(scene.lots[i].holder==null and scene.lots[i].visual==null and scene.lots[i].tier==final_receipt.plots[i].homeTier)
  scene._show_village()
- assert(scene.exterior_ready and scene.lots[44].tier==5 and scene.npc_homes.size()==20 and scene.snapshot==newer)
+ assert(scene.exterior_ready and scene.private_court.estate==null and scene.lots[44].tier==3 and scene.npc_homes.size()==20 and scene.snapshot==final_receipt)
  scene._focus_own()
- assert(not scene.exterior_ready and scene.snapshot==newer and session.attempted_network==0)
- DirAccess.remove_absolute(ProjectSettings.globalize_path(scene._render_quality_preference_path))
- print("PASS MOBILE_STARTUP_BUDGET actual private-first scene, deferred 100 authoritative lots, local lion, exterior release/rebuild, 30 fps adaptive UI-preserving quality and zero network")
+ assert(not scene.exterior_ready and scene.snapshot==final_receipt and session.attempted_network==0)
+ if FileAccess.file_exists(scene._render_quality_preference_path):DirAccess.remove_absolute(ProjectSettings.globalize_path(scene._render_quality_preference_path))
+ print("PASS MOBILE_STARTUP_BUDGET actual private-first scene, deferred 100 authoritative lots, local lion, both scene releases, exact GPU instances, fixed native high quality and zero network")
  scene.free()
  quit()

@@ -133,9 +133,13 @@ func update_mode()->void:
 	# Only the actual settled/transitioning camera distance, never an
 	# unvalidated requested zoom. Preserve exact original near draw nodes.
 	var distance_m:float=host.distance
-	if active and distance_m<DEACTIVATE_DISTANCE:
+	# On mobile, switch earlier to the same immutable mesh resources in
+	# small 2x2 cells. Keep close view's individual imported LOD intact.
+	var activate_at:float=64.0 if host.mobile_runtime_budget else ACTIVATE_DISTANCE
+	var deactivate_at:float=56.0 if host.mobile_runtime_budget else DEACTIVATE_DISTANCE
+	if active and distance_m<deactivate_at:
 		deactivate()
-	if not active and distance_m>=ACTIVATE_DISTANCE:
+	if not active and distance_m>=activate_at:
 		if dirty:_rebuild()
 		activate()
 

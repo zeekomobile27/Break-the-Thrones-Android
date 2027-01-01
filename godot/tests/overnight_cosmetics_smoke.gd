@@ -58,9 +58,32 @@ func _lion_storm_timing(model:Node3D,view:Control)->void:
 	assert(view.camera.transform.is_equal_approx(original_camera))
 	assert(shape_ids.size()==9 and storm.shape_updates-changes>78 and storm.shape_updates-changes<190)
 	assert(alpha_min>=.23 and alpha_max>.94)
-	assert(storm.batch.instance_count==4 and storm.batch.visible_instance_count==4)
+	assert(storm.body==model.palace and storm.body_paths.size()==7 and storm.segment_count==56)
+	assert(storm.batch.instance_count==60 and storm.batch.visible_instance_count==60)
+	assert(storm.get_child_count()==1 and storm.visual is MultiMeshInstance3D)
+	assert(storm.batch.custom_aabb.encloses(model.bounds))
+	# The centerlines cover the lion in all azimuth quadrants from the rock
+	# to the mane, and are kept precisely attached to the moving palace.
+	var quadrants:Dictionary={}
+	var y_min:=INF
+	var y_max:=-INF
+	var index:=4
+	for path:Array in storm.body_paths:
+		for p:Vector3 in path:
+			quadrants[Vector2i(1 if p.x>=0.0 else -1,1 if p.z>=0.0 else -1)]=true
+			y_min=minf(y_min,p.y)
+			y_max=maxf(y_max,p.y)
+		for j in path.size()-1:
+			var transform:Transform3D=storm.pose_transforms[index]
+			# _process() samples at 30Hz; slow levitation can move by at most
+			# a tiny additional fraction of the model between two poses.
+			assert(transform.origin.distance_to(storm.to_local(model.palace.to_global(path[j])))<model.footprint*.002)
+			assert((transform*Vector3.UP).distance_to(storm.to_local(model.palace.to_global(path[j+1])))<model.footprint*.002)
+			assert(storm.pose_alphas[index]>=.32 and storm.pose_alphas[index]<=1.0)
+			index+=1
+	assert(quadrants.size()==4 and y_min<.26 and y_max>1.69 and index==60)
 	var arrays:Array=storm.mesh.surface_get_arrays(0)
-	assert(arrays[Mesh.ARRAY_VERTEX].size()==360 and arrays[Mesh.ARRAY_INDEX].size()==864)
+	assert(arrays[Mesh.ARRAY_VERTEX].size()==280 and arrays[Mesh.ARRAY_INDEX].size()==672)
 	assert(model.dust.amount==20 and model.dust.emission_shape==CPUParticles3D.EMISSION_SHAPE_RING)
 	var dust_texture:Texture2D=model.dust.mesh.material.albedo_texture
 	assert(dust_texture!=null and dust_texture.get_size()==Vector2(64,64))
@@ -70,15 +93,17 @@ func _lion_storm_timing(model:Node3D,view:Control)->void:
 		# The headless dummy renderer does not retain MultiMesh transforms.
 		# Native GL must retain all four transforms, real anchor endpoints and
 		# per-instance local alpha, otherwise visual evidence is not accepted.
-		for i in 4:
+		for i in 60:
 			var transform:Transform3D=storm.batch.get_instance_transform(i)
+			assert(transform.is_equal_approx(storm.pose_transforms[i]))
+			if i>=4:continue
 			assert(transform.origin.distance_to(storm.to_local(storm.starts[i].global_position))<.005)
 			assert((transform*Vector3.UP).distance_to(storm.to_local(storm.ends[i].global_position))<.005)
 			var alpha:float=storm.batch.get_instance_color(i).a
 			assert(alpha>=.23 and alpha<=1.01)
 	model.set_process(true)
 	storm.set_process(true)
-	print("PASS fast lion storm: 9 reusable patterns, four actual anchors, one draw batch, feathered dust, original 7.8s levitation")
+	print("PASS fast lion storm: 9 reusable patterns, four actual gap/crown anchors + 56 surface segments, one draw batch, feathered dust, original 7.8s levitation")
 
 func _lion_storm_frames(model:Node3D)->void:
 	if folder.is_empty() or DisplayServer.get_name()=="headless":return

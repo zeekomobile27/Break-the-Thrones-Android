@@ -7,7 +7,7 @@ extends Node3D
 const ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
 const FIRE=preload("res://scripts/strategy/hero_trial_flame_blade.gd")
 const LIGHTNING=preload("res://scripts/strategy/cosmetic_lightning.gd")
-const SPORTS={"walk":1.25,"run":2.20,"duck":.72}
+const SPORTS={"walk":1.25,"run":2.40,"duck":.72}
 const CLIP_LENGTH={"idle":3.0416667,"walk":.94,"run":.68,"duck":1.24,"strike":1.52}
 var slot:=-1
 var model:Node3D
@@ -143,21 +143,24 @@ func _sample(base:String,t:float)->void:
 func _gait(state:String,phase:float)->void:
 	var running:=state=="run"
 	var ducking:=state=="duck"
-	var stride:=.571392 if ducking else (.64328 if running else .705)
-	var lift:=.067 if ducking else (.18 if running else .075)
+	var stride:=.571392 if ducking else (.70176 if running else .705)
+	var lift:=.067 if ducking else (.225 if running else .075)
 	var stance:=.64 if ducking else (.43 if running else .60)
-	var baseline_y:=.27 if ducking else (.10 if running else .085)
+	var baseline_y:=.27 if ducking else (.135 if running else .085)
 	if ducking and slot==0:baseline_y=.24
-	var bounce:float=(.012 if ducking else (.027 if running else .012))*cos(phase*TAU*2.0)
+	var bounce:float=.035*cos((phase-.20)*TAU*2.0) if running else .012*cos(phase*TAU*2.0)
 	var pelvis:=_pos("pelvis")
-	_shift_global("pelvis",Vector3(0,hip_y-(baseline_y+bounce)/rig_scale-pelvis.y,0))
 	var lateral:=Vector3.UP.cross(forward).normalized()
-	_global_add("spine",lateral,deg_to_rad(33.0 if ducking else (12.0 if running else 3.5)))
-	_global_add("chest",lateral,deg_to_rad(12.0 if ducking else (5.0 if running else 1.5)))
+	var sway:=lateral*(.009*sin(phase*TAU))/rig_scale if running else Vector3.ZERO
+	_shift_global("pelvis",Vector3(0,hip_y-(baseline_y+bounce)/rig_scale-pelvis.y,0)+sway)
+	if running:
+		_global_add("pelvis",Vector3.UP,sin(phase*TAU)*deg_to_rad(4.5))
+	_global_add("spine",lateral,deg_to_rad(33.0 if ducking else (15.0 if running else 3.5)))
+	_global_add("chest",lateral,deg_to_rad(12.0 if ducking else (4.0 if running else 1.5)))
 	if ducking:
 		_global_add("head",lateral,deg_to_rad(-15.0))
 	else:
-		_global_add("chest",Vector3.UP,sin(phase*TAU)*deg_to_rad(6.0 if running else 3.0))
+		_global_add("chest",Vector3.UP,sin(phase*TAU)*deg_to_rad(8.0 if running else 3.0))
 	for j in 2:
 		var side:String=["L","R"][j]
 		var u:=fposmod(phase+float(j)*.5,1.0)
@@ -189,9 +192,20 @@ func _gait(state:String,phase:float)->void:
 		_aim_blade((forward*.98+Vector3.UP*.13).normalized(),1.0)
 	elif running:
 		var swing:=sin(phase*TAU+(PI if sword_side=="L" else 0.0))
-		var t:Vector3=s+(away*.17+forward*(.20+.09*swing)-Vector3.UP*(.29+.04*swing))/rig_scale
-		_two_segment(weapon_upper,weapon_lower,weapon_wrist,t,away+Vector3.DOWN*.55)
-		_aim_blade((forward*.90+Vector3.UP*.18+away*.16).normalized(),.85)
+		# Carry the sword close and angled upward/back instead of poking
+		# a blade more than a metre into every turn. Elbows pump naturally
+		# out of phase with the leading knee; shield bearers brace their arm.
+		var t:Vector3=s+(away*.19+forward*(.075+.125*swing)-Vector3.UP*(.28+.04*swing))/rig_scale
+		_two_segment(weapon_upper,weapon_lower,weapon_wrist,t,away+Vector3.DOWN*.65)
+		_aim_blade((forward*-.38+Vector3.UP*.91+away*.12).normalized(),1.0)
+		var other:="R" if sword_side=="L" else "L"
+		var other_upper:="upperarm."+other
+		var shoulder:=_pos(other_upper)
+		var outward:=Vector3(signf(shoulder.x),0,0)
+		var counter:=-swing
+		var swing_amount:=.075 if slot==3 else .19
+		var target:Vector3=shoulder+(outward*.075+forward*(.12+swing_amount*counter)-Vector3.UP*(.265-.035*counter))/rig_scale
+		_two_segment(other_upper,"forearm."+other,"wrist."+other,target,outward+Vector3.DOWN*.71)
 	else:
 		# The holding hand remains driven by the original authored animation.
 		# A light forward blade correction prevents ground dragging.
@@ -419,6 +433,7 @@ func set_motion(state:String,speed:float=1.0)->void:
 	_ground_adjust=[0.0,0.0]
 	animation_player.play("trial/"+state,.12)
 	if state=="strike":animation_player.seek(float(slot)*.079,true)
+	elif state=="run":animation_player.seek(float(slot)*.115,true)
 
 func get_motion()->String:
 	return active_motion

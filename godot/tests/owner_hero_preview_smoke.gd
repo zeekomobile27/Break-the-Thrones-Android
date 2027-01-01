@@ -41,7 +41,7 @@ func _wait_portrait(panel:Control)->void:
 		await create_timer(.05).timeout
 	assert(false,"Actual portrait or approved hall unavailable")
 func _run()->void:
-	root.size=Vector2i(720,1600)
+	root.size=Vector2i(720,1280 if OS.get_environment("LOTV_VISUAL_VIEWPORT_HEIGHT")=="1280" else 1600)
 	var fake:=FakeSession.new()
 	fake.home=2
 	fake.chapter=true
@@ -78,6 +78,18 @@ func _run()->void:
 		assert(not view.has_method("_rotate_display") and not view.has_method("toggle_walk"))
 		assert(view.portrait.mouse_filter==Control.MOUSE_FILTER_IGNORE)
 		assert(Rect2(Vector2.ZERO,view.size).encloses(Rect2(view.portrait.position,view.portrait.size)))
+		# Retain original art aspect/overscan while grounding each posture.
+		var source:Rect2=view.portrait_source_rect
+		var anchor:Vector2=source.position+source.size*IMAGE.BODY_ANCHORS[i]
+		assert(absf(source.size.x/source.size.y-float(view.selected_texture.get_width())/float(view.selected_texture.get_height()))<.001)
+		assert(absf(anchor.y-view.podium_anchor.y)<1.0)
+		assert(absf(anchor.x-view.podium_anchor.x)<view.size.x*.09)
+		assert(view.contact_shadows.contacts.size()==IMAGE.FOOT_CONTACTS[i].size())
+		for j in view.contact_shadows.contacts.size():
+			assert(view.contact_shadows.contacts[j].is_equal_approx(source.position+source.size*IMAGE.FOOT_CONTACTS[i][j]))
+		if i==3:
+			assert(source.size.x>=minf(view.size.x*.77,(view.podium_anchor.y-48.0)/(IMAGE.BODY_ANCHORS[3].y+IMAGE.PORTRAIT_PAD)*2.0/3.0)-1.0 and anchor.x>=view.size.x*.43,"Sun knight body must move toward podium centre, not centre its broad cape")
+		print("PORTRAIT_ANCHOR slot=",i," source=",source," anchor=",anchor," stage=",view.size," podium=",view.podium_anchor)
 		previous_texture=view.selected_texture
 	var before:Dictionary=panel.snapshot.duplicate(true)
 	var received:Array=[]

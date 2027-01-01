@@ -1,0 +1,360 @@
+extends Node
+## Free, temporary practice against the 20 decorative system households.
+## No network calls, ownership mutations, resource/reward changes or damage
+## to a player parcel. Burned-state presentation is erased when leaving.
+const PLANNER=preload("res://scripts/strategy/house_practice_route.gd")
+const ACTOR_PATH="res://scripts/strategy/hero_trial_actor.gd"
+const FIRE_PATH="res://scripts/strategy/house_practice_fire.gd"
+const FONT=preload("res://assets/ui/LOTV-UI.ttf")
+const SPACING:=2.20
+const RUN_SPEED:=2.65
+const CONTROLLED_RUN:=1.50
+var host:Node3D
+var active:=false
+var phase:="idle"
+var target_index:=-1
+var seat:=-1
+var tier:=-1
+var receipt_revision:=-1
+var account_id:=""
+var village_id:=""
+var actors:Array[Node3D]=[]
+var tracks:Array[Dictionary]=[]
+var plan:Dictionary={}
+var progress:=0.0
+var total_distance:=0.0
+var strike_seconds:=0.0
+var blocked_seconds:=0.0
+var generation:=0
+var follow:=true
+var fire_fx:Node3D
+var layer:CanvasLayer
+var headline:Label
+var detail:Label
+var bar:ProgressBar
+var follow_button:Button
+var restart_button:Button
+var cancel_button:Button
+var _ui_time:=0.0
+var _road_restore:Array[Dictionary]=[]
+var route_texture:ImageTexture
+
+func setup(world:Node3D)->void:
+	host=world
+	name="LocalResidentHousePractice"
+	set_process(false)
+
+func _t(ar:String,en:String)->String:
+	return ar if host.language=="ar" else en
+
+func _valid()->bool:
+	return is_instance_valid(host) and host.world_ready and host.exterior_ready and not host.private_view and is_instance_valid(host.session) and host.session.verified and host.own_seat>=0 and host.own_seat<host.lots.size() and host.lots[host.own_seat].get("owned",false)==true
+
+func _same_session()->bool:
+	return _valid() and seat==host.own_seat and tier==int(host.lots[seat].tier) and account_id==str(host.session.get("_uid")) and village_id==str(host.snapshot.get("villageId","")) and receipt_revision==int(host.snapshot.get("revision",-1))
+
+func _target_exists(index:int)->bool:
+	return index>=0 and index<host.npc_homes.size() and is_instance_valid(host.npc_homes[index]) and str(host.npc_homes[index].name).begins_with("SystemResidentHome_")
+
+func begin(index:int)->void:
+	if active or not _valid() or host.request_busy or not _target_exists(index):return
+	seat=host.own_seat
+	tier=int(host.lots[seat].tier)
+	if tier<1:
+		host._status_message(_t("تحتاج قلعة مبنية قبل هذا التدريب.","A built castle is needed for practice."))
+		return
+	target_index=index
+	receipt_revision=int(host.snapshot.get("revision",-1))
+	account_id=str(host.session.get("_uid"))
+	village_id=str(host.snapshot.get("villageId",""))
+	active=true
+	generation+=1
+	var token:=generation
+	phase="loading"
+	follow=true
+	host._clear_outdoor_selection()
+	host._stop_camera_motion()
+	_make_ui()
+	_update_ui(true)
+	# Switch the camera straight to the real exterior gate. No interior run.
+	var origin:Vector3=host.lots[seat].position
+	host.desired_focus=origin+Vector3(0,0,5.4)
+	host.desired_distance=22.0
+	host._clamp_focus()
+	host._sync_camera(1.0)
+	await get_tree().process_frame
+	if not active or token!=generation:return
+	if not _same_session():cancel();return
+	var planner:=PLANNER.new()
+	planner.setup(host)
+	plan=planner.plan(seat,index)
+	if plan.is_empty():
+		_abort(_t("الممر غير آمن للتدريب الآن. جرّب منزلاً آخر.","No clear practice path is available. Try another house."))
+		return
+	tracks.clear()
+	total_distance=0.0
+	for i in 4:
+		var track:=_track(plan.tracks[i])
+		tracks.append(track)
+		total_distance=maxf(total_distance,float(track.length)+float(i)*SPACING)
+	_make_road_overlay(plan.tracks[0])
+	var factory:=load(ACTOR_PATH) as Script
+	if factory==null:
+		_abort(_t("ملفات حركة الأبطال غير متاحة.","Hero movement resources are unavailable."))
+		return
+	for i in 4:
+		await get_tree().process_frame
+		if not active or token!=generation:return
+		if not _same_session():cancel();return
+		var hero:Node3D=factory.new()
+		host.root_geometry.add_child(hero)
+		hero.name="LocalHousePracticeHero_%d"%i
+		actors.append(hero)
+		hero.hide()
+		if not hero.configure(i):
+			_abort(_t("فشل تحميل أحد الأبطال.","A practice hero could not load."))
+			return
+		hero.set_motion("idle",0.0)
+		hero.position=_sample(tracks[i],0.0).point
+		hero.rotation.y=_sample(tracks[i],0.0).heading
+	progress=0.0
+	phase="march"
+	actors[0].show()
+	_update_camera(true)
+	_update_ui(true)
+	set_process(true)
+
+func _height(p:Vector2)->float:
+	if p.x>=-14.85 and p.x<=14.85 and p.y>=-35.0 and p.y<=25.0:return .032
+	if p.x>=-9.7 and p.x<=9.7 and p.y>=26.0 and p.y<=51.5:return .019
+	return -.035
+
+func _track(path:PackedVector2Array)->Dictionary:
+	var pts:=PackedVector3Array()
+	var dist:=PackedFloat32Array([0.0])
+	for point in path:pts.append(Vector3(point.x,_height(point),point.y))
+	for i in range(1,pts.size()):
+		dist.append(dist[-1]+Vector2(pts[i].x-pts[i-1].x,pts[i].z-pts[i-1].z).length())
+	return {"pts":pts,"dist":dist,"length":dist[-1]}
+
+func _point_at(track:Dictionary,d:float)->Vector3:
+	var pts:PackedVector3Array=track.pts
+	var dist:PackedFloat32Array=track.dist
+	var s:=clampf(d,0.0,float(track.length))
+	var lo:=0
+	var hi:=dist.size()-1
+	while hi-lo>1:
+		var middle:int=(hi+lo)/2
+		if dist[middle]<=s:lo=middle
+		else:hi=middle
+	return pts[lo].lerp(pts[hi],clampf((s-dist[lo])/maxf(.00001,dist[hi]-dist[lo]),0.0,1.0))
+
+func _sample(track:Dictionary,d:float)->Dictionary:
+	var point:=_point_at(track,d)
+	var across:=_point_at(track,d+.34)-_point_at(track,d-.22)
+	var ahead:=_point_at(track,d+.70)-point
+	var back:=point-_point_at(track,d-.45)
+	var turn:=false
+	if ahead.length_squared()>.001 and back.length_squared()>.001:
+		turn=ahead.normalized().dot(back.normalized())<.91
+	return {"point":point,"heading":atan2(across.x,across.z),"turn":turn,"finished":d>=float(track.length)-.005}
+
+func _process(delta:float)->void:
+	if not active:return
+	if not _same_session() or not _target_exists(target_index):
+		cancel()
+		return
+	_tick(minf(delta,.1))
+
+func _tick(delta:float)->void:
+	_ui_time+=delta
+	if phase=="march":
+		var speed:=RUN_SPEED
+		for i in 4:
+			var d:=progress-float(i)*SPACING
+			if d<0:continue
+			var m:=_sample(tracks[i],d)
+			if m.turn or d<1.5 or float(tracks[i].length)-d<1.0:
+				speed=CONTROLLED_RUN
+				break
+		if _blocked(progress+speed*delta):
+			blocked_seconds+=delta
+			for h in actors:
+				if h.visible:h.set_motion("idle",0.0)
+			if blocked_seconds>7.0:_abort(_t("الممر مزدحم؛ أعد التدريب بعد خلو الطريق.","Lane is occupied; restart when clear."))
+			return
+		blocked_seconds=0.0
+		progress=minf(total_distance,progress+speed*delta)
+		for i in 4:
+			var d:=progress-float(i)*SPACING
+			var actor:=actors[i]
+			if d<0:continue
+			var m:=_sample(tracks[i],d)
+			actor.show()
+			actor.position=m.point
+			actor.rotation.y=lerp_angle(actor.rotation.y,float(plan.heading) if m.finished else float(m.heading),1.0-exp(-delta*12.0))
+			actor.set_motion("idle" if m.finished else "run",0.0 if m.finished else speed)
+		if progress>=total_distance-.001:
+			phase="strike"
+			strike_seconds=0.0
+			for hero in actors:
+				hero.rotation.y=float(plan.heading)
+				hero.set_motion("strike",1.0)
+			_update_ui(true)
+	elif phase=="strike":
+		strike_seconds+=delta
+		if strike_seconds>=6.0:
+			phase="burning"
+			for hero in actors:hero.set_motion("idle",0.0)
+			var factory:=load(FIRE_PATH) as Script
+			if factory==null:
+				_abort(_t("تعذر تحميل مؤثرات النار.","Fire effects could not load."))
+				return
+			fire_fx=factory.new()
+			host.root_geometry.add_child(fire_fx)
+			fire_fx.begin(plan.bounds)
+			_update_ui(true)
+	_update_camera(false)
+	_update_ui()
+
+func _blocked(future:float)->bool:
+	for i in 4:
+		var d:=future-float(i)*SPACING
+		if d<0:continue
+		var p:Vector3=_point_at(tracks[i],d)
+		for record in host.residents:
+			if not is_instance_valid(record.node):continue
+			var q:Vector3=record.node.global_position
+			if absf(p.y-q.y)<1.0 and Vector2(p.x-q.x,p.z-q.z).length_squared()<1.35*1.35:return true
+	return false
+
+func _update_camera(now:bool)->void:
+	if not follow or actors.is_empty():return
+	var p:Vector3=actors[0].global_position
+	if phase in ["strike","burning"]:
+		var home:AABB=plan.bounds
+		p=home.get_center()
+	host._stop_camera_motion()
+	host.desired_focus=Vector3(p.x,0.0,p.z)
+	host.desired_distance=22.0 if phase=="march" else 16.0
+	host._clamp_focus()
+	if now:host._sync_camera(1.0)
+
+func _make_road_overlay(path:PackedVector2Array)->void:
+	# Local-only terrain material clone with a continuous dirt trail along
+	# the checked route. One texture; no separate mesh per road segment.
+	var base:=load("res://art/world/palace_practice_road_mask.png") as Texture2D
+	if base==null:return
+	var image:=base.get_image()
+	if image==null or image.is_empty():return
+	if image.is_compressed():image.decompress()
+	if image.get_format()!=Image.FORMAT_RGBA8:image.convert(Image.FORMAT_RGBA8)
+	var shape:=image.get_size()
+	var ppm:=float(shape.x)/200.0
+	var radius:=1.25*ppm
+	for segment in range(2,path.size()-1):
+		var a:Vector2=(path[segment-1]+Vector2(100,100))/200.0*Vector2(shape)
+		var b:Vector2=(path[segment]+Vector2(100,100))/200.0*Vector2(shape)
+		var n:=maxi(1,ceili(a.distance_to(b)/maxf(radius*.3,1.0)))
+		for i in range(n+1):
+			var p:=a.lerp(b,float(i)/n)
+			for y in range(maxi(0,floori(p.y-radius)),mini(shape.y,ceili(p.y+radius)+1)):
+				for x in range(maxi(0,floori(p.x-radius)),mini(shape.x,ceili(p.x+radius)+1)):
+					var val:=.82*(1.0-smoothstep(radius*.62,radius,Vector2(x,y).distance_to(p)))
+					if val<=image.get_pixel(x,y).r:continue
+					image.set_pixel(x,y,Color(val,val,val,1.0))
+	route_texture=ImageTexture.create_from_image(image)
+	for child in host.root_geometry.get_children():
+		if not child.scene_file_path.ends_with("referenceterrain.glb"):continue
+		for n in child.find_children("*","MeshInstance3D",true,false):
+			if not n.material_override is ShaderMaterial:continue
+			var original:ShaderMaterial=n.material_override
+			if original.get_shader_parameter("exact_public_road")==null:continue
+			var mat:ShaderMaterial=original.duplicate()
+			mat.set_shader_parameter("exact_public_road",route_texture)
+			_road_restore.append({"node":weakref(n),"material":original})
+			n.material_override=mat
+
+func _restore_road()->void:
+	for row in _road_restore:
+		var node:Variant=row.node.get_ref()
+		if is_instance_valid(node):node.material_override=row.material
+	_road_restore.clear()
+	route_texture=null
+
+func _button(row:HBoxContainer,label:String,cb:Callable)->Button:
+	var b:=Button.new()
+	b.text=label
+	b.custom_minimum_size=Vector2(0,43)
+	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	b.add_theme_font_override("font",FONT)
+	b.pressed.connect(cb)
+	row.add_child(b)
+	return b
+
+func _make_ui()->void:
+	layer=CanvasLayer.new();layer.name="LocalHousePracticeCanvas";layer.layer=31
+	add_child(layer)
+	var holder:=Control.new();holder.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	layer.add_child(holder);holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel:=PanelContainer.new();panel.mouse_filter=Control.MOUSE_FILTER_STOP
+	holder.add_child(panel);panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	panel.offset_left=12;panel.offset_right=-12;panel.offset_top=137;panel.offset_bottom=276
+	var style:=StyleBoxFlat.new()
+	style.bg_color=Color("#261b13eb");style.border_color=Color("#ca9e5a")
+	style.set_border_width_all(2);style.set_corner_radius_all(8);style.set_content_margin_all(7)
+	panel.add_theme_stylebox_override("panel",style)
+	var box:=VBoxContainer.new();box.add_theme_constant_override("separation",4);panel.add_child(box)
+	headline=Label.new();headline.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	headline.add_theme_font_override("font",FONT);headline.add_theme_font_size_override("font_size",19)
+	headline.add_theme_color_override("font_color",Color("#f5db9b"));box.add_child(headline)
+	detail=Label.new();detail.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	detail.add_theme_font_override("font",FONT);detail.add_theme_font_size_override("font_size",16)
+	detail.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;box.add_child(detail)
+	bar=ProgressBar.new();bar.show_percentage=false;bar.custom_minimum_size=Vector2(0,9);box.add_child(bar)
+	var row:=HBoxContainer.new();box.add_child(row)
+	follow_button=_button(row,"",func():follow=not follow;_update_ui(true))
+	restart_button=_button(row,"",func():call_deferred("_restart"))
+	cancel_button=_button(row,"",func():call_deferred("cancel"))
+
+func _update_ui(force:bool=false)->void:
+	if not is_instance_valid(headline) or (not force and _ui_time<.2):return
+	_ui_time=0
+	headline.text=_t("تدريب محلي مجاني • منزل ساكن %02d","Free local practice • Resident house %02d")%(target_index+1)
+	match phase:
+		"loading":detail.text=_t("تجهيز الأبطال والمسار من البوابة…","Preparing heroes and a clear gate route…")
+		"march":detail.text=_t("ركض إلى المنزل","Running to the house")+"  %.0fm"%maxf(0,total_distance-progress)
+		"strike":detail.text=_t("قتال تجريبي • لا أضرار فعلية","Practice strike • No actual damage")
+		"burning":detail.text=_t("تدمير تجريبي • ألسنة لهب ودخان • لا نتائج","Demo destruction • Fire and smoke • No outcomes")
+	bar.value=0.0 if phase=="loading" else (100.0 if phase=="burning" else (90.0+10.0*strike_seconds/6.0 if phase=="strike" else 90.0*progress/maxf(total_distance,.01)))
+	follow_button.text=_t("متابعة ✓","Follow ✓") if follow else _t("متابعة ✗","Follow ✗")
+	restart_button.text=_t("إعادة","Restart")
+	restart_button.disabled=phase=="loading"
+	cancel_button.text=_t("إنهاء","Finish") if phase=="burning" else _t("إلغاء","Cancel")
+
+func _restart()->void:
+	var index:=target_index
+	cancel()
+	begin(index)
+
+func _abort(message:String)->void:
+	cancel()
+	if is_instance_valid(host):host._status_message(message)
+
+func cancel()->void:
+	if not active:return
+	active=false;generation+=1;phase="idle";set_process(false)
+	for hero in actors:
+		if is_instance_valid(hero):hero.free()
+	actors.clear();tracks.clear();plan={}
+	if is_instance_valid(fire_fx):fire_fx.free()
+	fire_fx=null
+	_restore_road()
+	if is_instance_valid(layer):
+		layer.hide()
+		layer.queue_free()
+	layer=null;headline=null;detail=null
+	progress=0;total_distance=0;blocked_seconds=0;target_index=-1
+
+func _exit_tree()->void:
+	_restore_road()

@@ -127,52 +127,33 @@ const DISTANT_ARCHITECTURE_ACTIVATE_DISTANCE:=160.0
 const CAMERA_TERRAIN_CELL:=8.0
 var camera_terrain_heights:Dictionary={}
 
-# Device-only quality preference. Desktop retains native pixels by default;
-# Android opts into automatic stability, with original high quality selectable.
-# Both scenes share the root viewport. Camera, assets, lighting and UI stay fixed.
-const QUALITY_MODES=["high","balanced","smooth"]
-const QUALITY_SCALES={"high":1.0,"balanced":.92,"smooth":.78}
+# One high-quality graphics profile: retain native pixels, original MSAA
+# and the fine mesh LOD threshold. Never downgrade quality after a slow frame.
 const QUALITY_FILE="user://lotv_graphics.cfg"
 var render_quality_mode:="high"
 var _render_quality_preference_path:=QUALITY_FILE
-# Android starts the private estate without instantiating the outdoor world.
-# A forced flag is used only by offline fixtures to exercise the same path.
 var defer_exterior_build:=false
 var exterior_ready:=false
 var mobile_runtime_budget:=false
-var mobile_auto_level:=1
-var _mobile_sample_time:=0.0
-var _mobile_sample_sum:=0.0
-var _mobile_sample_frames:=0
-var _mobile_fast_windows:=0
 var _mobile_shadow_cadence:=0.0
 var _mobile_sun:DirectionalLight3D
-const MOBILE_AUTO_SCALES=[.92,.85,.70]
-const MOBILE_AUTO_LOD=[2.0,2.5,3.0]
+# Each fixed scene owns its own instancing registry. No global references
+# survive scene disposal. The registry updates only on camera movement.
+const FIXED_BATCHES=preload("res://scripts/strategy/fixed_render_batches.gd")
 
 func _load_render_quality()->void:
-	render_quality_mode="auto" if mobile_runtime_budget else "high"
-	var config:=ConfigFile.new()
-	if config.load(_render_quality_preference_path)==OK:
-		var saved:Variant=config.get_value("graphics","quality",render_quality_mode)
-		# Migrate the pre-budget preference once on Android. The owner can
-		# explicitly select the original high mode again thereafter.
-		if mobile_runtime_budget and int(config.get_value("graphics","budget_version",0))<1:return
-		if saved is String and (saved in QUALITY_MODES or (mobile_runtime_budget and saved=="auto")):render_quality_mode=saved
+	# Older low settings intentionally migrate to the sole high mode.
+	render_quality_mode="high"
 
-func _apply_mobile_render_budget(force_mobile:bool=false)->void:
+func _apply_mobile_render_budget(_force_mobile:bool=false)->void:
+	render_quality_mode="high"
+	var viewport:=get_viewport()
+	viewport.scaling_3d_scale=1.0
+	viewport.msaa_3d=Viewport.MSAA_2X
+	viewport.mesh_lod_threshold=1.0
 	if mobile_runtime_budget:
-		var viewport:=get_viewport()
 		Engine.max_fps=30
-		var scale:float=MOBILE_AUTO_SCALES[mobile_auto_level] if render_quality_mode=="auto" else QUALITY_SCALES[render_quality_mode]
-		viewport.scaling_3d_scale=scale
-		# Keep full-quality assets and the approved sun/camera. Remove only
-		# multisample framebuffer cost in the adaptive/balanced modes.
-		viewport.msaa_3d=Viewport.MSAA_2X if render_quality_mode=="high" else Viewport.MSAA_DISABLED
-		viewport.mesh_lod_threshold=float(MOBILE_AUTO_LOD[mobile_auto_level]) if render_quality_mode=="auto" else (1.0 if render_quality_mode=="high" else (2.0 if render_quality_mode=="balanced" else 3.0))
 		_apply_mobile_shadow_budget()
-	elif force_mobile:
-		get_viewport().scaling_3d_scale=float(QUALITY_SCALES[render_quality_mode])
 
 func _apply_mobile_shadow_budget()->void:
 	if not mobile_runtime_budget:return
@@ -182,71 +163,32 @@ func _apply_mobile_shadow_budget()->void:
 				_mobile_sun=child
 				break
 	if not is_instance_valid(_mobile_sun):return
-	# Limit only the expensive distance budget of the world shadow maps.
-	# The sun's direction/energy/color and actual mesh shadows remain.
-	# The original approved 180m / four cascades return in explicit High.
-	var tier:=mobile_auto_level if render_quality_mode=="auto" else (0 if render_quality_mode=="balanced" else 1)
+	# The four original high-resolution cascades are concentrated on the
+	# nearby scene, where their details are visible. At a far overview renew
+	# the original 180m range. Never change resolution, mesh LOD, or light.
 	var active:=get_viewport().get_camera_3d()
 	var focal_distance:=distance
 	if is_instance_valid(active) and active!=camera:
 		focal_distance=active.size/(2.0*tan(deg_to_rad(active.fov*.5)))
-	var desired_range:=180.0 if render_quality_mode=="high" else minf(180.0,maxf([92.0,78.0,65.0][tier],focal_distance+38.0))
-	# Quantize distance to avoid rebuilding the shadow map every pan frame.
-	desired_range=minf(180.0,ceilf(desired_range/8.0)*8.0)
+	var desired_range:=minf(180.0,maxf(88.0,ceilf((focal_distance*1.75+27.0)/8.0)*8.0))
 	if not is_equal_approx(_mobile_sun.directional_shadow_max_distance,desired_range):
 		_mobile_sun.directional_shadow_max_distance=desired_range
-	var split_mode:=DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if render_quality_mode=="high" or tier==0 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	if _mobile_sun.directional_shadow_mode!=split_mode:_mobile_sun.directional_shadow_mode=split_mode
+	if _mobile_sun.directional_shadow_mode!=DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS:
+		_mobile_sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 
 func _tick_mobile_budget(delta:float)->void:
 	if not mobile_runtime_budget or get_viewport().disable_3d:return
 	_mobile_shadow_cadence+=delta
-	if _mobile_shadow_cadence>=.5:
+	if _mobile_shadow_cadence>=.25:
 		_mobile_shadow_cadence=0.0
 		_apply_mobile_shadow_budget()
-	if render_quality_mode!="auto":return
-	if delta<=0.0 or not is_finite(delta):return
-	_mobile_sample_time+=delta
-	_mobile_sample_sum+=minf(delta,.25)
-	_mobile_sample_frames+=1
-	if _mobile_sample_time<2.0:return
-	var average:=_mobile_sample_sum/maxi(1,_mobile_sample_frames)
-	_mobile_sample_time=0.0
-	_mobile_sample_sum=0.0
-	_mobile_sample_frames=0
-	var next:=mobile_auto_level
-	if average>.048:
-		next=mini(mobile_auto_level+1,MOBILE_AUTO_SCALES.size()-1)
-		_mobile_fast_windows=0
-	elif average<.035:
-		_mobile_fast_windows+=1
-		if _mobile_fast_windows>=8:
-			next=maxi(0,mobile_auto_level-1)
-			_mobile_fast_windows=0
-	else:_mobile_fast_windows=0
-	if next!=mobile_auto_level:
-		mobile_auto_level=next
-		_apply_mobile_render_budget()
 
-func _cycle_render_quality(persist:bool=true)->void:
-	var modes:Array=["auto","high","balanced","smooth"] if mobile_runtime_budget else QUALITY_MODES
-	var index:int=modes.find(render_quality_mode)
-	render_quality_mode=modes[(index+1)%modes.size()]
-	_mobile_sample_time=0.0
-	_mobile_sample_sum=0.0
-	_mobile_sample_frames=0
-	_mobile_fast_windows=0
+func _cycle_render_quality(_persist:bool=true)->void:
+	# Retained only as an idempotent compatibility entry point for old UI.
 	_apply_mobile_render_budget(true)
-	if persist:
-		var config:=ConfigFile.new()
-		config.set_value("graphics","quality",render_quality_mode)
-		config.set_value("graphics","budget_version",1)
-		config.save(_render_quality_preference_path)
 
 func _render_quality_caption(lang:String)->String:
-	if render_quality_mode=="auto":return "الجودة: تلقائية" if lang=="ar" else "Graphics: Automatic"
-	if lang=="ar":return str({"high":"الجودة: عالية (100%)","balanced":"الجودة: متوازنة (92%)","smooth":"الجودة: سلسة (78%)"}[render_quality_mode])
-	return str({"high":"Graphics: High (100%)","balanced":"Graphics: Balanced (92%)","smooth":"Graphics: Smooth (78%)"}[render_quality_mode])
+	return "الجودة: عالية (100%)" if lang=="ar" else "Graphics: High (100%)"
 
 func _ready() -> void:
 	mobile_runtime_budget=mobile_runtime_budget or OS.has_feature("android")
@@ -299,6 +241,7 @@ func _ensure_exterior()->void:
 	for i in residents.size():
 		_register_landmark("person",i,residents[i].node,AABB(Vector3(-.42,0,-.42),Vector3(.84,1.90,.84)))
 	_filter_materials(root_geometry)
+	if mobile_runtime_budget:FIXED_BATCHES.install(root_geometry)
 	exterior_ready=true
 
 # On Android, returning home releases the exterior's unique geometry and
@@ -429,7 +372,7 @@ func _batch_static_decor(scope:Node3D)->void:
 	const CELL:=16.0
 	var inverse:=scope.global_transform.affine_inverse()
 	for decor in scope.find_children("*","Node3D",true,false):
-		if not decor.has_meta("static_decor"):continue
+		if not decor.has_meta("static_decor") or FIXED_BATCHES.is_mutable_plot(decor,scope):continue
 		var source_meshes:=decor.find_children("*","MeshInstance3D",true,false)
 		if decor is MeshInstance3D:source_meshes.push_front(decor)
 		for item in source_meshes:
@@ -631,6 +574,7 @@ func _orchard_fruit(st:SurfaceTool,p:Vector3,color:Color,r:float)->void:
 func _lush_tree(parent:Node3D,at:Vector3,scale_value:float,angle:float,kind:int)->Node3D:
 	var tree:=Node3D.new()
 	tree.name=["SilveryOlive","FruitBearingCitrus","MediterraneanCypress","FullDatePalm"][kind]
+	tree.set_meta("fixed_tree_candidate",true)
 	tree.position=at
 	tree.rotation.y=angle
 	tree.scale=Vector3.ONE*scale_value
@@ -828,6 +772,8 @@ func _apply_landscape_material(terrain: Node3D, private_estate:bool=false) -> vo
 	shader.code="""shader_type spatial;
 render_mode cull_back, diffuse_burley;
 uniform bool private_estate = false;
+uniform bool baked_macros = false;
+uniform sampler2D terrain_macro_masks : filter_linear, repeat_disable;
 uniform sampler2D exact_public_road : filter_linear_mipmap, repeat_disable;
 uniform sampler2D earth_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D grass_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -903,19 +849,30 @@ void vertex() {
 void fragment() {
 	vec2 p=world_p.xz;
 	vec3 n=normalize(world_n);
-	float field=noise2(p*0.036+vec2(4.1,9.3))*0.70+noise2(p*0.112-vec2(5.0,3.0))*0.30;
+	// Static, low-frequency blends share one linear data sample in the
+	// near world. All full-resolution photographic samples remain intact.
+	// At the edge blend back to the original exact shader equations.
+	vec4 macro;
+	float macro_edge=max(abs(p.x),abs(p.y));
+	if (baked_macros && macro_edge<126.0) {
+		macro=texture(terrain_macro_masks,(p+vec2(128.0))/256.0);
+	} else {
+		macro=vec4(noise2(p*0.036+vec2(4.1,9.3))*0.70+noise2(p*0.112-vec2(5.0,3.0))*0.30,
+			noise2(p*.42+vec2(8.0)),noise2(p*.087+vec2(6.8,-1.2)),noise2(p*.015+vec2(9.2,2.7)));
+	}
+	float field=macro.r;
 	float edge=max(abs(p.x)/95.0,abs(p.y)/93.0);
 	// The survey stays level, but no artificial rectangular green belt.
 	// Several scales of irregular drainage and dry patches break up the
 	// repeated photo tiles and soften the transition to the dry footslopes.
-	float broad=noise2(p*.015+vec2(9.2,2.7));
+	float broad=macro.a;
 	float boundary=smoothstep(0.64,1.20,edge+(broad-.5)*.44);
 	// The approved rocky terrain geometry and camera never change. A
 	// greener valley like the new photographic references is achieved by
 	// weathered meadow, dry hollows and rock masks on those same triangles.
 	float meadow=mix(.71,.99,smoothstep(.19,.80,field));
-	float mottling=noise2(p*.42+vec2(8.0));
-	float dry=noise2(p*.087+vec2(6.8,-1.2));
+	float mottling=macro.g;
+	float dry=macro.b;
 	float greenery=clamp(meadow*(.79+.14*mottling+.07*dry)+.06*boundary,0.0,.98);
 	// A main winding dirt avenue and narrow worn connector trails follow
 	// the gaps between the real parcels, rather than running under houses.
@@ -1000,6 +957,8 @@ void fragment() {
 	mat.resource_name="ContinuousValleyTerrain"
 	mat.shader=shader
 	mat.set_shader_parameter("private_estate",private_estate)
+	mat.set_shader_parameter("baked_macros",mobile_runtime_budget)
+	mat.set_shader_parameter("terrain_macro_masks",preload("res://art/world/terrain_macro_masks.png"))
 	mat.set_shader_parameter("exact_public_road",PUBLIC_VALLEY_ROADS)
 	mat.set_shader_parameter("earth_tex",floor_material.albedo_texture)
 	mat.set_shader_parameter("grass_tex",grass_material.albedo_texture)
@@ -1405,10 +1364,16 @@ func _build_green_margins() -> void:
 	grove.name="ValleyGreenWindbreaks"
 	root_geometry.add_child(grove)
 	var chosen:Array[Vector3]=[]
+	# Reserve the entire measured palace practice road network, not just
+	# parcel footprints. Trees are decorative, but their trunks and lower
+	# foliage must never intersect the continuous hero travel corridor.
+	var practice_segments:=_palace_road_segments()
 	for kind in 4:
 		var tree_placements:Array[Transform3D]=[]
 		for n in placements.size():
 			var p:Vector3=placements[(n*37+kind*61)%placements.size()].origin
+			if not _palace_road_tree_clear(p,practice_segments):
+				continue
 			var clear:=true
 			for at in chosen:
 				if p.distance_to(at)<6.6:
@@ -1435,6 +1400,36 @@ func _build_green_margins() -> void:
 			tree_placements.append(Transform3D(Basis(Vector3.UP,rng.randf_range(0,TAU)).scaled(Vector3.ONE*scale_value),p))
 			if tree_placements.size()>=7:break
 		_orchard_batch(grove,kind,tree_placements,false)
+
+# The packaged local practice routes follow the real dirt overlay. Deduplicate
+# shared line segments once; no per-frame path scans or extra rendering nodes.
+func _palace_road_segments()->Array[Vector4]:
+	var data:Variant=JSON.parse_string(FileAccess.get_file_as_string("res://art/world/palace_practice_routes.json"))
+	var segments:Array[Vector4]=[]
+	if not data is Dictionary:return segments
+	var seen:Dictionary={}
+	for road in data.get("routes",[]):
+		for i in range(1,road.size()):
+			var a:=Vector2(float(road[i-1][0]),float(road[i-1][1]))
+			var b:=Vector2(float(road[i][0]),float(road[i][1]))
+			var key:=Vector4(a.x,a.y,b.x,b.y)
+			var reverse:=Vector4(b.x,b.y,a.x,a.y)
+			if seen.has(key) or seen.has(reverse):continue
+			seen[key]=true
+			segments.append(key)
+	return segments
+
+func _palace_road_tree_clear(point:Vector3,segments:Array[Vector4])->bool:
+	var p:=Vector2(point.x,point.z)
+	# Actual previous road envelope is .979 m; a broad 3 m setback
+	# protects the additional low branches, trunk and corner lean of all
+	# four windbreak tree species even at their largest authored scale.
+	for line in segments:
+		var a:=Vector2(line.x,line.y)
+		var b:=Vector2(line.z,line.w)
+		if p.x<minf(a.x,b.x)-3.0 or p.x>maxf(a.x,b.x)+3.0 or p.y<minf(a.y,b.y)-3.0 or p.y>maxf(a.y,b.y)+3.0:continue
+		if p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p,a,b))<9.0:return false
+	return true
 
 func _frontage_plant_mesh() -> ArrayMesh:
 	# Procedural foliage is a tiny shared real mesh, not a photo or sprite.
@@ -1918,7 +1913,7 @@ func _process(delta: float) -> void:
 			_sync_camera(1.0)
 		# Rendering-only policy based on actual settled/transitioning zoom.
 		# Original perspective, input, shadow/light and camera math untouched.
-		if distant_architecture_allowed and not is_instance_valid(distant_architecture_review) and distance>=DISTANT_ARCHITECTURE_ACTIVATE_DISTANCE:
+		if distant_architecture_allowed and not is_instance_valid(distant_architecture_review) and distance>=(64.0 if mobile_runtime_budget else DISTANT_ARCHITECTURE_ACTIVATE_DISTANCE):
 			enable_distant_architecture_review()
 	for r in residents:
 		var person: ValleyAvatarVisual = r.node

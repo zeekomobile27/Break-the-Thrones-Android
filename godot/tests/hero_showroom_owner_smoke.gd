@@ -111,6 +111,10 @@ func _run()->void:
 		var bounds:Rect2=view.portrait.get_global_rect()
 		assert(view.get_global_rect().encloses(bounds))
 		assert(view.selected_texture.get_size()==(Vector2(1312,1199) if slot==0 else Vector2(1024,1536)))
+		var source:Rect2=view.portrait_source_rect
+		var anchor:Vector2=source.position+source.size*IMAGE.BODY_ANCHORS[slot]
+		assert(absf(anchor.y-view.podium_anchor.y)<1.0 and absf(anchor.x-view.podium_anchor.x)<view.size.x*.09)
+		if slot==3:assert(source.size.x>=minf(view.size.x*.77,(view.podium_anchor.y-48.0)/(IMAGE.BODY_ANCHORS[3].y+IMAGE.PORTRAIT_PAD)*2.0/3.0)-1.0 and anchor.x>=view.size.x*.43)
 		view.set_motion_active(false)
 		view.portrait_material.set_shader_parameter("motion_time",.11)
 		var frame_a:=await _snap("portrait-%d-phase0-ar.png"%slot)

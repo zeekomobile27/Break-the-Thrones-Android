@@ -4,6 +4,19 @@ extends Node3D
 ## No fake geometry stands in for a missing authored model.
 const ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
 const LIGHTNING=preload("res://scripts/strategy/lion_storm.gd")
+# Seven surface-following channels sampled against the exact approved
+# imported LionPalace mesh (112,090 triangles, model-local coordinates).
+# They cover all four sides and cross the crown, not merely the air gap.
+# The pre-fitted centerlines are reused in every instance at every scale.
+const BODY_PATHS:Array=[
+  [ Vector3(0.3026,0.2200,-0.2070), Vector3(0.6119,0.3650,-0.2769), Vector3(0.8056,0.5100,-0.2057), Vector3(0.9237,0.6350,-0.3268), Vector3(0.8762,0.7600,-0.4018), Vector3(1.0371,0.8700,-0.2704), Vector3(1.0113,0.9800,-0.0811), Vector3(0.9982,1.2200,0.1204), Vector3(0.9313,1.3450,0.2983), Vector3(0.7091,1.4700,0.3874), Vector3(0.3612,1.6800,0.3871) ],
+  [ Vector3(0.1794,0.2200,0.4008), Vector3(0.2130,0.3250,0.6991), Vector3(0.1289,0.4300,0.7474), Vector3(-0.0632,0.6800,0.7964), Vector3(0.1393,0.9000,0.8074), Vector3(-0.1298,1.1200,0.7164), Vector3(-0.2373,1.2550,0.7428), Vector3(-0.2411,1.3900,0.5132), Vector3(-0.1536,1.6300,0.5357) ],
+  [ Vector3(-0.3352,0.2200,0.3261), Vector3(-0.5975,0.4600,0.3759), Vector3(-0.9470,0.7100,0.2842), Vector3(-0.9631,0.8450,0.4147), Vector3(-0.9833,0.9125,0.4922), Vector3(-0.8900,0.9800,0.5115), Vector3(-1.0377,1.0375,0.4623), Vector3(-1.0477,1.0950,0.3432), Vector3(-1.0005,1.2100,0.1121), Vector3(-0.9528,1.4400,-0.0653), Vector3(-0.7340,1.6700,0.1196) ],
+  [ Vector3(-0.3282,0.2200,-0.1872), Vector3(-0.4717,0.4500,-0.4559), Vector3(-0.5292,0.5500,-0.6316), Vector3(-0.4681,0.6500,-0.6956), Vector3(-0.7277,0.8900,-0.7034), Vector3(-0.4383,1.1200,-0.7613), Vector3(-0.1661,1.3800,-0.5724), Vector3(-0.2350,1.6200,-0.5229) ],
+  [ Vector3(0.0565,0.2400,-0.4080), Vector3(0.2112,0.3500,-0.7275), Vector3(0.3469,0.4600,-0.7612), Vector3(0.4662,0.6900,-0.5450), Vector3(0.3323,0.9300,-0.6921), Vector3(0.6312,1.2000,-0.5801), Vector3(0.8400,1.4000,-0.4301), Vector3(0.4572,1.6400,-0.3572) ],
+  [ Vector3(0.7897,1.4200,-0.3815), Vector3(0.8405,1.5300,-0.2281), Vector3(0.8234,1.5850,-0.1435), Vector3(0.8182,1.6125,-0.1039), Vector3(0.6705,1.6400,-0.0538), Vector3(0.6455,1.7100,0.2356), Vector3(0.4721,1.5700,0.4311), Vector3(0.2626,1.6600,0.5160), Vector3(0.0554,1.5300,0.6079) ],
+  [ Vector3(-0.4357,1.5200,0.5077), Vector3(-0.5846,1.7200,0.3206), Vector3(-0.8906,1.6900,0.0818), Vector3(-0.8298,1.6450,-0.0903), Vector3(-0.6218,1.6000,-0.1981), Vector3(-0.4587,1.6900,-0.4259), Vector3(-0.2357,1.4800,-0.5244) ],
+]
 # The existing licensed CC0 Poly Haven marble scan used by the approved
 # estate, pinned by the original world asset generator (no new art source).
 const MARBLE_DIFF="res://art/world/shared_textures/b10dabea976d68baa976a0d4e8dac58789df8d26a1b50697f320106f1b00a229.jpg"
@@ -113,6 +126,7 @@ func _add_electric(base_top:float,body_height:float)->void:
 		crown_end=_anchor(floating,Vector3(footprint*.14,body_height+footprint*.13,footprint*.27),"CrownArcEnd")
 	lightning.starts.append(crown_start)
 	lightning.ends.append(crown_end)
+	lightning.configure_body(palace,BODY_PATHS,bounds.grow(footprint*.16))
 
 static func _soft_dust_texture()->ImageTexture:
 	# Original procedural transparent dust, shared by all preview/lot copies.

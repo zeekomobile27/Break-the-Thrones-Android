@@ -32,7 +32,7 @@ func _vertex(arr:Array,vi:int,poses:Array[Transform3D])->Vector3:
 	return p
 
 func _range(a:Node3D,state:String)->Dictionary:
-	var box:=AABB();var first:=true;var arch_margin:=100.0;var sampled:=0
+	var box:=AABB();var first:=true;var arch_margin:=100.0;var sampled:=0;var radial:=0.0
 	for m in a.find_children("*","MeshInstance3D",true,false):
 		if m.mesh==null or m.name in ["ElectricFilaments","AnimatedFireTongues"]:continue
 		var xf:Transform3D=a.global_transform.affine_inverse()*m.global_transform
@@ -46,6 +46,7 @@ func _range(a:Node3D,state:String)->Dictionary:
 				if first:box=AABB(p,Vector3.ZERO);first=false
 				else:box=box.expand(p)
 				sampled+=1
+				radial=maxf(radial,Vector2(p.x,p.z).length())
 				if state=="duck":
 					# Actual scaled tier-one aperture: 1.6095 wide with
 					# 1.12 jamb, .52 arched rise. No cosmetic envelope cheat.
@@ -54,7 +55,7 @@ func _range(a:Node3D,state:String)->Dictionary:
 						allowed*=sqrt(maxf(0.0,1.0-pow((p.y-1.12)/.52,2.0))) if p.y<1.64 else -1.0
 					arch_margin=minf(arch_margin,allowed-absf(p.x))
 	assert(sampled>8000)
-	return {"bounds":box,"arch_margin":arch_margin,"n":sampled}
+	return {"bounds":box,"arch_margin":arch_margin,"n":sampled,"radial":radial}
 
 func _grip_proof(a:Node3D)->int:
 	var h:MeshInstance3D=a.model.find_child("Reconstructed hand R",true,false)
@@ -108,7 +109,7 @@ func _run()->void:
 			var clip:Animation=a.animation_player.get_animation(key)
 			assert(clip!=null and clip.length>.6 and clip.loop_mode==Animation.LOOP_LINEAR)
 			var overall:=AABB();var tip_extent:=AABB();var arch_margin:=100.0
-			var min_y:=100.0;var stance_error:=0.0
+			var min_y:=100.0;var stance_error:=0.0;var radial:=0.0
 			for sample in 14:
 				var phase:=float(sample)/14.0
 				_pose(a,state,phase)
@@ -121,6 +122,7 @@ func _run()->void:
 				arch_margin=minf(arch_margin,float(check.arch_margin))
 				min_y=minf(min_y,b.position.y)
 				total+=int(check.n)
+				radial=maxf(radial,float(check.radial))
 				if slot==0:min_grip=mini(min_grip,_grip_proof(a))
 				if slot in [1,3]:marker_max=maxf(marker_max,_authored_marker_error(a))
 				if state in ["walk","run","duck"]:
@@ -136,11 +138,12 @@ func _run()->void:
 			assert(min_y>-.025,"Actual deformed mesh penetrates support plane too far")
 			assert(stance_error<.035,"Authored stance foot exceeded vertical contact tolerance")
 			if state=="duck":assert(arch_margin>.08)
+			if state=="run":assert(radial<.979,"Running carry exceeds measured universal road radius: "+str(radial))
 			if state=="strike":
 				assert(tip_extent.size.y>.8 and tip_extent.size.z>.75,"Sword did not actually swing")
 				assert(tip_extent.end.z>1.15 and tip_extent.end.z<1.30,"Strike exceeded narrow line display distance")
 				lines.append(overall)
-			print("HERO_MOTION ",slot," ",state," actual sampled bounds=",overall," stance_yerr=",stance_error," arch_margin=",arch_margin," tip=",tip_extent)
+			print("HERO_MOTION ",slot," ",state," actual sampled bounds=",overall," stance_yerr=",stance_error," arch_margin=",arch_margin," radial=",radial," tip=",tip_extent)
 		if slot==0:assert(min_grip>=20,"Magic sword not gripped by actual hand surface")
 		if slot in [1,3]:assert(marker_max<.055,"Measured marker disconnected from real sword")
 		print("HERO_ANCHOR ",slot," grip surface samples=",min_grip if slot==0 else -1," actual authored sword marker max error=",marker_max)

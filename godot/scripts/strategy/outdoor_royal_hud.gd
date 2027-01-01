@@ -117,7 +117,8 @@ func _relabel()->void:
 		modal_detail.text=_t("اللغة وإدارة الحساب\nبيانات الجبال: SRTM / USGS\nMapzen Terrain Tiles\nنموذج Bay Horse: vinish.dev • CC BY 4.0\nعُدّل للتصغير واللون\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/","Language and account\nMountain elevation: SRTM / USGS\nMapzen Terrain Tiles\nBay Horse: vinish.dev • CC BY 4.0\nOptimized and recolored\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/")
 		for key in modal_buttons:modal_buttons[key].text=_label(key)
 		modal_buttons.quality.text=quality_caption
-		modal_buttons.quality.tooltip_text=_t("اضغط للتبديل بين مستويات الجودة","Tap to cycle graphics quality")
+		modal_buttons.quality.tooltip_text=_t("جودة عالية ثابتة","Fixed high quality") if quality_caption.contains("100%") else _t("جودة الرسومات","Graphics quality")
+		modal_buttons.quality.disabled=quality_caption.contains("100%")
 		modal_buttons.refresh.disabled=not receipt_ready or busy
 		modal_buttons.logout.disabled=not receipt_ready
 		modal_buttons.store.disabled=not receipt_ready or busy
@@ -188,7 +189,9 @@ func _modal_pressed(key:String)->void:
 
 func set_quality_caption(caption:String)->void:
 	quality_caption=caption
-	if is_instance_valid(modal):modal_buttons.quality.text=caption
+	if is_instance_valid(modal):
+		modal_buttons.quality.text=caption
+		modal_buttons.quality.disabled=caption.contains("100%")
 
 func hide_modal()->void:
 	if is_instance_valid(modal):modal.hide()

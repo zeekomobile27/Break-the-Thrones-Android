@@ -44,12 +44,16 @@ func _run()->void:
 		assert(Time.get_ticks_msec()<until,"Trial loading timeout")
 		await process_frame
 	var trial:Node=scene.palace_practice
-	assert(trial.active and trial.phase=="estate" and trial.actors.size()==4)
+	assert(trial.active and trial.phase in ["gate_prepare","march"] and trial.actors.size()==4)
+	assert(not scene.private_view and scene.camera.current,"Must cut to the real exterior gate without an indoor run")
+	var expected_gate:Vector3=scene.lots[44].position+Vector3(0,-.035,trial.EXIT_CLEARANCE_Z)
+	assert(trial.actors[0].position.distance_to(expected_gate)<.30)
+	_assert_tree_clearance(trial.raw_data.routes)
 	# Accelerated deterministic offline simulation; actual frame capture only
 	# at representative poses. The runtime uses real clock/delta and never
 	# jumps between these samples within the same architectural scene.
 	trial.set_process(false)
-	var private_exit_seen:=false
+	var exterior_exit_seen:=false
 	var gate_seen:=false
 	var fountain_seen:=false
 	var moving_seen:=false
@@ -60,10 +64,8 @@ func _run()->void:
 	var folder:=OS.get_environment("LOTV_PALACE_PRACTICE_VISUAL")
 	while trial.active and trial.phase!="strike":
 		# Continue ambient resident movement when advancing this synthetic clock.
-		if scene.private_view:
-			scene.private_court.estate._process(.10)
-		else:
-			scene._process(.10)
+		assert(not scene.private_view,"The rehearsal must not enter the private estate")
+		scene._process(.10)
 		trial._process(.10)
 		if not trial.active:break
 		for a in trial.actors:
@@ -71,13 +73,15 @@ func _run()->void:
 			if a.ground_sampler.is_valid():a._process(.10)
 			else:a.animation_player.advance(.10)
 			seen_states[a.active_motion]=true
-		if trial.phase==prior_phase and trial.phase in ["march","formation","estate"] and steps>0:
+		if trial.phase==prior_phase and trial.phase in ["march","formation"] and steps>0:
 			assert(trial.actors[0].global_position.distance_to(prior_pos)<.55,"Actor jumped within same scene")
 		prior_pos=trial.actors[0].global_position
 		prior_phase=trial.phase
 		var p:=prior_pos
-		if trial.phase=="estate" and p.z>19.5 and not private_exit_seen:
-			private_exit_seen=true
+		if trial.phase=="march" and not exterior_exit_seen:
+			exterior_exit_seen=true
+			assert(p.distance_to(expected_gate)<.55)
+			# Historical artifact filename; now captures the actual exterior exit.
 			await _capture(folder,"practice-estate-exit")
 		if trial.phase in ["march","formation"]:
 			if not moving_seen and trial.progress>8:
@@ -94,13 +98,13 @@ func _run()->void:
 		assert(steps<8000,"Trial did not finish")
 		if steps%60==0:await process_frame
 	assert(trial.active and trial.phase=="strike","Actual rehearsal aborted")
-	assert(private_exit_seen and gate_seen and fountain_seen and moving_seen,"Missing stage capture %s"%str([private_exit_seen,gate_seen,fountain_seen,moving_seen]))
+	assert(exterior_exit_seen and gate_seen and fountain_seen and moving_seen,"Missing stage capture %s"%str([exterior_exit_seen,gate_seen,fountain_seen,moving_seen]))
 	var expected:Array[float]=[-2.025,2.025,-.675,.675]
 	for i in 4:
 		var a:Node3D=trial.actors[i]
 		assert(is_equal_approx(a.position.x,expected[i]) and absf(a.position.z-1.38)<.002 and absf(angle_difference(a.rotation.y,PI))<.002)
 		assert(a.active_motion=="strike")
-	assert(seen_states.has("run") and seen_states.has("walk") and seen_states.has("duck"))
+	assert(seen_states.has("run") and not seen_states.has("walk") and not seen_states.has("duck"))
 	# Real scene-tree time here (BoneAttachment3D evaluates after skeleton
 	# updates). Manual preview pose sampling without a frame is insufficient.
 	var b0:Vector3=trial.actors[0].blade_tip.global_position
@@ -122,9 +126,37 @@ func _run()->void:
 	await _frames(5)
 	assert(scene.private_court.hero_panel.trial_claimed and scene.palace_trial_claimed)
 	assert(scene.snapshot==fixture and session.attempted_network==0)
-	print("PASS PALACE_REHEARSAL four real animated heroes, owner tier-one gate crouch, continuous village roads, palace portal and fountain detour, 1.35m side-by-side row, actual sword animation, local claim only and restored terrain; steps=",steps," states=",seen_states)
+	print("PASS PALACE_REHEARSAL four real animated heroes, direct exterior exit, run-only travel, tree-clear village roads, palace portal and fountain detour, 1.35m side-by-side row, actual sword animation, local claim only and restored terrain; steps=",steps," states=",seen_states)
 	scene.free()
 	quit()
+
+func _assert_tree_clearance(routes:Array)->void:
+	var trees:Array[Dictionary]=[]
+	var windbreak_count:=0
+	for n in scene.root_geometry.find_children("*","Node3D",true,false):
+		if str(n.name).begins_with("SharedOrchardSpecies_") and n.has_meta("authored_tree_placements"):
+			for xf:Transform3D in n.get_meta("authored_tree_placements"):
+				var p:Vector3=n.to_global(xf.origin)
+				trees.append({"p":Vector2(p.x,p.z),"setback":3.0})
+				windbreak_count+=1
+		elif str(n.name) in ["SilveryOlive","FruitBearingCitrus","MediterraneanCypress","FullDatePalm"]:
+			var p:Vector3=n.global_position
+			trees.append({"p":Vector2(p.x,p.z),"setback":2.0})
+	assert(windbreak_count==28,"All authored windbreak trees must remain")
+	var checked:=0
+	var min_margin:=1000.0
+	for route:Array in routes:
+		for i in range(1,route.size()):
+			var a:=Vector2(float(route[i-1][0]),float(route[i-1][1]))
+			var b:=Vector2(float(route[i][0]),float(route[i][1]))
+			for t:Dictionary in trees:
+				var p:Vector2=t.p
+				var distance:=p.distance_to(Geometry2D.get_closest_point_to_segment(p,a,b))
+				var margin:=distance-float(t.setback)
+				assert(margin>-.001,"A real exterior tree still overlaps the road corridor at "+str(p))
+				min_margin=minf(min_margin,margin)
+				checked+=1
+	print("TREE_ROUTE_CLEARANCE all 100 roads / visible trees=",trees.size()," checks=",checked," minimum setback margin=",min_margin)
 
 func _capture(folder:String,name:String)->void:
 	if folder.is_empty() or DisplayServer.get_name()=="headless":return

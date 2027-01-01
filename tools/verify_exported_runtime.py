@@ -8,6 +8,9 @@ from prepare_strategy_export import selected_resources, references
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 RUNTIME_SMOKES = (
     ("mobile_startup_budget_smoke.gd", "PASS MOBILE_STARTUP_BUDGET actual private-first scene"),
+    ("strategy_sync_retry_smoke.gd", "PASS bounded silent exact strategy wire retry"),
+    ("lion_storm_visual_smoke.gd", "PASS LION_FULL_STORM_VISUAL"),
+    ("house_practice_smoke.gd", "PASS HOUSE_PRACTICE all 20 NPC action cards"),
     ("market_story_stage_smoke.gd", "PASS optional actual market scene"),
     ("owner_hero_preview_smoke.gd", "PASS exact four living portraits"),
     ("hero_showroom_owner_smoke.gd", "PASS approved static showroom + exact four 2D living portraits"),

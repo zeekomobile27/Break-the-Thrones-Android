@@ -13,6 +13,18 @@ const PORTRAIT_PATHS=[
 const CAMERA_YAW=deg_to_rad(-18.0)
 const INITIAL_HALL_YAW=atan2(4.4,5.1)
 const PARTICLE_COUNT=26
+# Source-image measurements, not generic image bounds: the off-centre capes
+# and sword silhouettes must not determine where the hero's weight is placed.
+# Each contact is a sole or kneeling point in normalized original PNG space.
+const FOOT_CONTACTS=[
+	[Vector2(.231,.934),Vector2(.414,.928),Vector2(.789,.991)],
+	[Vector2(.303,.989),Vector2(.644,.973)],
+	[Vector2(.112,.989),Vector2(.721,.986)],
+	[Vector2(.135,.960),Vector2(.525,.991)]
+]
+const BODY_ANCHORS=[Vector2(.509,.965),Vector2(.474,.981),Vector2(.416,.988),Vector2(.330,.976)]
+const PORTRAIT_WIDTH_FRACTIONS=[.88,.82,.83,.78]
+const PORTRAIT_PAD:=.025/.95
 var slot:int=0
 var language:="ar"
 var selected_texture:Texture2D
@@ -24,6 +36,9 @@ var hall:Node3D
 var hall_camera:Camera3D
 var hall_stage:Node3D
 var sparks:Control
+var contact_shadows:Control
+var portrait_source_rect:=Rect2()
+var podium_anchor:=Vector2.ZERO
 var motion_time:=0.0
 var _draw_tick:=0.0
 var _motion_allowed:=true
@@ -51,6 +66,20 @@ class EmberLayer extends Control:
 			draw_circle(pt,r*2.25,Color(hue.r,hue.g,hue.b,a*.105))
 			draw_circle(pt,r,Color(hue.r,hue.g,hue.b,a*.78))
 			draw_circle(pt,maxf(.5,r*.35),Color(1.0,.96,.80,a))
+
+class ContactLayer extends Control:
+	var contacts: Array[Vector2]=[]
+	var spread:=24.0
+	func _ready()->void:mouse_filter=Control.MOUSE_FILTER_IGNORE
+	func _draw()->void:
+		for point in contacts:
+			# Small, soft sole shadows on the actual dais beneath the figure;
+			# not a floating drop shadow behind the silhouette or cape.
+			for j in 5:
+				var r:=spread*(1.0-float(j)*.13)
+				draw_set_transform(point+Vector2(0.0,1.5),0.0,Vector2(1.0,.24))
+				draw_circle(Vector2.ZERO,r,Color(.045,.025,.018,.035+float(j)*.012),true,-1.0,true)
+		draw_set_transform(Vector2.ZERO)
 
 func _ready()->void:
 	name="HeroLivingPortrait"
@@ -86,6 +115,10 @@ func _build_canvas()->void:
 	sparks.name="PortraitSparksBehind"
 	add_child(sparks)
 	sparks.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	contact_shadows=ContactLayer.new()
+	contact_shadows.name="HeroDaisGroundContact"
+	add_child(contact_shadows)
+	contact_shadows.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	portrait=TextureRect.new()
 	portrait.name="ExactSourcePortrait"
 	portrait.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -126,6 +159,7 @@ func _apply_texture()->void:
 	missing_label.visible=not ready_for_display
 	missing_label.text="الصورة غير متاحة" if language=="ar" else "Portrait unavailable"
 	portrait.visible=ready_for_display
+	if is_instance_valid(contact_shadows):contact_shadows.visible=ready_for_display
 	if ready_for_display:
 		portrait_material.set_shader_parameter("hero_slot",slot)
 		portrait_material.set_shader_parameter("motion_time",motion_time)
@@ -156,28 +190,40 @@ func _layout()->void:
 		_request_hall_capture()
 		hall_capture_count+=1
 	if not ready_for_display:return
-	# Stage side buttons remain as in the approved layout. Reserve their
-	# lanes and banner. Wide kneeling picture uses uniform contain (no crop).
-	# In portrait stages the feet align with the old dais at 87% height.
+	# Align the actual support feet with the projected top-centre of the
+	# dais. The capes are asymmetric (especially the sun knight's teal
+	# cloak), so centring a rectangle alone placed the hero too far left.
+	# Keep the entire original art and its safe animation overscan on stage.
+	# The decorative edges may extend behind the existing layered buttons.
 	var image_size:=Vector2(selected_texture.get_size())
-	var max_width:=maxf(40.0,size.x-minf(208.0,size.x*.30))
-	var max_height:=maxf(40.0,size.y*.82-10.0)
+	var width_fraction:float=PORTRAIT_WIDTH_FRACTIONS[slot]
+	var max_width:=maxf(40.0,size.x*width_fraction)
+	var anchor:Vector2=BODY_ANCHORS[slot]
+	podium_anchor=Vector2(size.x*.5,size.y*.89)
+	if is_instance_valid(hall_camera) and hall_viewport.size.y>0:
+		var point:=hall_camera.unproject_position(Vector3.ZERO)
+		var viewport_size:=Vector2(hall_viewport.size)
+		var cover_scale:=maxf(size.x/viewport_size.x,size.y/viewport_size.y)
+		podium_anchor=size*.5+(point-viewport_size*.5)*cover_scale
+		podium_anchor.y=clampf(podium_anchor.y,size.y*.80,size.y*.91)
+	var max_height:=maxf(40.0,(podium_anchor.y-48.0)/(anchor.y+PORTRAIT_PAD))
 	var scale_factor:=minf(max_width/image_size.x,max_height/image_size.y)
 	var display_size:=image_size*scale_factor
-	var bottom:=size.y*.89
-	if is_instance_valid(hall_camera) and hall_viewport.size.y>0:
-		var base_point:=hall_camera.unproject_position(Vector3.ZERO)
-		var cover_scale:=maxf(size.x/float(hall_viewport.size.x),size.y/float(hall_viewport.size.y))
-		var cover_y:=size.y*.5+(base_point.y-float(hall_viewport.size.y)*.5)*cover_scale
-		bottom=clampf(cover_y,size.y*.80,size.y*.91)
-	var top:=maxf(43.0,bottom-display_size.y)
-	if top+display_size.y>bottom:
-		scale_factor*=maxf(0.1,(bottom-top)/display_size.y)
-		display_size=image_size*scale_factor
-	# Shader overscan fits all source pixels inside expanded transparent rect.
-	var pad:=display_size*(.025/.95)
-	portrait.position=Vector2((size.x-display_size.x)*.5,top)-pad
+	var pad:=display_size*PORTRAIT_PAD
+	var target:=podium_anchor-anchor*display_size
+	# Never shrink a principal figure just to centre a billowing cape;
+	# clamp the padded art within the frame and favour its real foot anchor.
+	target.x=clampf(target.x,8.0+pad.x,size.x-8.0-pad.x-display_size.x)
+	target.y=clampf(target.y,43.0+pad.y,size.y-8.0-pad.y-display_size.y)
+	portrait_source_rect=Rect2(target,display_size)
+	portrait.position=target-pad
 	portrait.size=display_size+pad*2.0
+	var ground_points:Array[Vector2]=[]
+	for contact:Vector2 in FOOT_CONTACTS[slot]:
+		ground_points.append(target+contact*display_size)
+	contact_shadows.contacts=ground_points
+	contact_shadows.spread=maxf(6.0,display_size.x*.037)
+	contact_shadows.queue_redraw()
 
 func _request_hall_capture()->void:
 	_hall_capture_generation+=1

@@ -115,6 +115,7 @@ func setup(host:Node3D) -> void:
 	_make_horse_life()
 	village._batch_static_decor(self)
 	village._filter_materials(self)
+	if village.mobile_runtime_budget:village.FIXED_BATCHES.install(self)
 
 func _make_ground_apron()->void:
 	var ground:=MeshInstance3D.new()
@@ -651,6 +652,7 @@ func _make_outer_countryside()->void:
 		# Authored home fronts face local -Z; the layout headings above use +Z.
 		var home:Node3D=village._module(village.NPC_HOME,roadside,at,Vector3.ONE*float(homes[i][1]),float(homes[i][2])+PI)
 		home.name="RoadsideStoneHouse_%02d"%i
+		home.set_meta("fixed_house_candidate",true)
 		for mesh in home.find_children("*","MeshInstance3D",true,false):
 			mesh.lod_bias=.5
 		var entry:=Vector3(sin(float(homes[i][2])),0,cos(float(homes[i][2])))

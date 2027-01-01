@@ -11,6 +11,8 @@ const LION_PREVIEW=preload("res://scripts/strategy/lion_preview_panel.gd")
 const OVERNIGHT_ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
 const PALACE_PRACTICE=preload("res://scripts/strategy/palace_practice.gd")
 var palace_practice:Node
+const HOUSE_PRACTICE=preload("res://scripts/strategy/house_practice.gd")
+var house_practice:Node
 var palace_trial_claimed:=false
 var lion_preview_panel:Control
 var lion_preview_seat:=-1
@@ -119,7 +121,7 @@ func _ready() -> void:
 		session.restore()
 
 func _palace_practice_active()->bool:
-	return is_instance_valid(palace_practice) and palace_practice.active
+	return (is_instance_valid(palace_practice) and palace_practice.active) or (is_instance_valid(house_practice) and house_practice.active)
 
 func _local_hero_trial_claimed()->void:
 	if world_ready and is_instance_valid(session) and session.verified:
@@ -127,7 +129,7 @@ func _local_hero_trial_claimed()->void:
 		if is_instance_valid(palace_practice):palace_practice.claimed=true
 
 func _palace_practice_requested()->void:
-	if not palace_trial_claimed or not world_ready or request_busy or not is_instance_valid(session) or not session.verified:return
+	if _palace_practice_active() or not palace_trial_claimed or not world_ready or request_busy or not is_instance_valid(session) or not session.verified:return
 	if not is_instance_valid(palace_practice):
 		palace_practice=PALACE_PRACTICE.new()
 		palace_practice.name="LocalPalacePractice"
@@ -135,6 +137,19 @@ func _palace_practice_requested()->void:
 		palace_practice.setup(self)
 	palace_practice.claimed=true
 	palace_practice.begin()
+
+func _house_practice_requested()->void:
+	# Only the local, decorative NPC homes can be practice targets. No
+	# authenticated player lot has this action and no network request exists.
+	if _palace_practice_active() or not world_ready or private_view or request_busy or not is_instance_valid(session) or not session.verified:return
+	if selected_landmark.get("kind","")!="resident":return
+	var index:=int(selected_landmark.get("index",-1))
+	if index<0 or index>=npc_homes.size() or selected_landmark.get("node")!=npc_homes[index]:return
+	if not is_instance_valid(house_practice):
+		house_practice=HOUSE_PRACTICE.new()
+		add_child(house_practice)
+		house_practice.setup(self)
+	house_practice.begin(index)
 
 func _setup_live_controls() -> void:
 	village_hud=title_label.get_parent().get_parent().get_parent()
@@ -258,6 +273,7 @@ func _outdoor_arc_chosen(key:String)->void:
 			if outdoor_hire_enabled and selected_landmark.get("kind","")=="market":
 				outdoor_context_requested.emit(key,selected_landmark.duplicate())
 		"resident_request":_open_resident_request()
+		"house_practice":_house_practice_requested()
 		"details","build","upgrade","expand","farm":
 			if key!="details" and selected!=own_seat:return
 			outdoor_panel_mode=key
@@ -562,6 +578,7 @@ func _refresh() -> void:
 
 func _prepare_private() -> void:
 	if is_instance_valid(private_court):
+		private_court.ensure_estate()
 		return
 	private_layer=CanvasLayer.new()
 	private_layer.name="PrivateFixedCastleCanvas"
@@ -577,7 +594,7 @@ func _prepare_private() -> void:
 func _refresh_private() -> void:
 	if not is_instance_valid(private_court) or own_seat<0:
 		return
-	private_court.estate.lion_local_enabled=local_lion_test_seat==own_seat
+	if is_instance_valid(private_court.estate):private_court.estate.lion_local_enabled=local_lion_test_seat==own_seat
 	private_court.apply_receipt(int(lots[own_seat].tier),int(lots[own_seat].farmTier),bool(lots[own_seat].expanded))
 	private_court.language_changed(language)
 
@@ -589,13 +606,13 @@ func _focus_own() -> void:
 	_stop_camera_motion()
 	fingers.clear()
 	_release_world_mouse()
-	_prepare_private()
 	private_view=true
 	private_selection=""
 	if is_instance_valid(distant_architecture_review):distant_architecture_review.deactivate()
 	root_geometry.hide()
 	root_geometry.process_mode=Node.PROCESS_MODE_DISABLED
 	if defer_exterior_build and not _palace_practice_active():_release_exterior()
+	_prepare_private()
 	village_hud.hide()
 	selected=own_seat
 	selected_landmark={}
@@ -603,13 +620,16 @@ func _focus_own() -> void:
 	panel.hide()
 	_refresh_private()
 	private_court.enter_view()
+	_apply_mobile_shadow_budget()
+	var batch:Node=private_court.estate.get_node_or_null("FixedSectorInstances")
+	if is_instance_valid(batch):batch.sync_camera(true)
 	_update_info()
 
 func _show_village() -> void:
 	if not world_ready:return
-	# First exterior entry constructs the real map from the latest accepted
-	# lot records. No repeat server request, new seat, or receipt mutation.
-	_ensure_exterior()
+	# First retire the hidden private render tree on Android; then construct
+	# the real exterior from the accepted logical receipt. Never both large
+	# worlds resident by design, and never an additional server request.
 	if is_instance_valid(production_coordinator):production_coordinator.close()
 	_close_outdoor_overlays()
 	# End all private gestures and restore the original outdoor camera.
@@ -619,7 +639,10 @@ func _show_village() -> void:
 	_release_world_mouse()
 	private_view=false
 	private_selection=""
-	if is_instance_valid(private_court):private_court.leave_view()
+	if is_instance_valid(private_court):
+		private_court.leave_view()
+		if defer_exterior_build:private_court.release_estate()
+	_ensure_exterior()
 	if is_instance_valid(distant_architecture_review):distant_architecture_review.deactivate()
 	root_geometry.process_mode=Node.PROCESS_MODE_INHERIT
 	root_geometry.show()
@@ -639,6 +662,9 @@ func _show_village() -> void:
 		desired_distance=150.0
 	_clamp_focus()
 	_sync_camera(1.0)
+	_apply_mobile_shadow_budget()
+	var batch:Node=root_geometry.get_node_or_null("FixedSectorInstances")
+	if is_instance_valid(batch):batch.sync_camera(true)
 	_update_info()
 
 func _focus_top() -> void:
@@ -680,6 +706,8 @@ func _select_landmark(landmark:Dictionary) -> void:
 	if landmark.kind!="person":actions.append(_outdoor_arc_action("move","زيارة الموقع","Visit site"))
 	if landmark.kind=="market" and outdoor_hire_enabled:
 		actions.append(_outdoor_arc_action("hire","سوق القرية" if PRODUCTION.MARKET.valid(snapshot) else "توظيف العمال","Village market" if PRODUCTION.MARKET.valid(snapshot) else "Hire workers"))
+	if landmark.kind=="resident":
+		actions.append(_outdoor_arc_action("house_practice","هجوم تجريبي","Practice attack","heroes",request_busy))
 	if landmark.kind=="resident" and RESIDENT_REQUEST.valid(snapshot) and int(landmark.index)==int(snapshot.residentRequest.residentIndex):
 		actions.append(_outdoor_arc_action("resident_request","طلب الساكن","Resident request","tasks",request_busy))
 	var node:Node3D=landmark.node
@@ -773,7 +801,7 @@ func _set_lion_local_test(enabled:bool)->void:
 	local_lion_test_seat=next
 	if exterior_ready:_build_plot(own_seat)
 	_refresh_private()
-	var private_lion_ok:=is_instance_valid(private_court) and is_instance_valid(private_court.estate.keep_root.get_node_or_null("FloatingLionDecoration"))
+	var private_lion_ok:=is_instance_valid(private_court) and is_instance_valid(private_court.estate) and is_instance_valid(private_court.estate.keep_root.get_node_or_null("FloatingLionDecoration"))
 	if enabled and (exterior_ready and not bool(lots[own_seat].get("lion_preview_active",false)) or not exterior_ready and not private_lion_ok):
 		local_lion_test_seat=-1
 		if exterior_ready:_build_plot(own_seat)
@@ -1003,6 +1031,7 @@ func _failure(code: String) -> void:
 		_account_status(message)
 
 func _signed_out() -> void:
+	if is_instance_valid(house_practice):house_practice.cancel()
 	if is_instance_valid(palace_practice):
 		palace_practice.cancel(false)
 		palace_practice.claimed=false

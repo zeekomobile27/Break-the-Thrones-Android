@@ -113,11 +113,7 @@ func setup(host:Node3D)->void:
 		icon.region=Rect2((i%5)*96,(i/5)*96,96,96)
 		atlas[ICON_KEYS[i]]=icon
 	for key in ILLUSTRATED:atlas[key]=ILLUSTRATED[key]
-	estate=COURT.new()
-	village.add_child(estate)
-	estate.setup(village)
-	estate.hide()
-	estate.process_mode=Node.PROCESS_MODE_DISABLED
+	ensure_estate()
 	estate_camera=Camera3D.new()
 	estate_camera.projection=Camera3D.PROJECTION_PERSPECTIVE
 	estate_camera.fov=village.camera.fov
@@ -137,6 +133,24 @@ func setup(host:Node3D)->void:
 	resized.connect(_layout)
 	_layout()
 	set_process(true)
+
+# Keep the UI and the current verified receipt while the hidden 3D estate
+# is released. It is reconstructed only after the outdoor scene is retired.
+func ensure_estate()->void:
+	if is_instance_valid(estate):return
+	estate=COURT.new()
+	village.add_child(estate)
+	estate.setup(village)
+	estate.hide()
+	estate.process_mode=Node.PROCESS_MODE_DISABLED
+
+func release_estate()->void:
+	if not is_instance_valid(estate):return
+	if is_instance_valid(story_panel) and story_panel.visible:story_panel.close()
+	if is_instance_valid(hero_panel) and hero_panel.visible:hero_panel.close()
+	_terminal_idle_stamp.clear()
+	estate.free()
+	estate=null
 
 func _t(ar:String,en:String)->String:
 	return ar if language=="ar" else en
@@ -265,7 +279,7 @@ func apply_receipt(tier:int,farm:int,expanded:bool)->void:
 	loaded_tier=tier
 	loaded_farm=farm
 	loaded_expanded=expanded
-	estate.apply_receipt(tier,farm,expanded)
+	if is_instance_valid(estate):estate.apply_receipt(tier,farm,expanded)
 	resources=village.snapshot.get("resources",{}).duplicate()
 	castle_name=str(village.lots[village.own_seat].name)
 	set_production_state(village.snapshot.get("production",{}))
@@ -662,7 +676,7 @@ func _arc_obstacles()->Array[Rect2]:
 	return exclusions
 
 func _refresh_arc()->void:
-	if not is_instance_valid(arc) or not estate.regions.has(arc_site):return
+	if not is_instance_valid(arc) or not is_instance_valid(estate) or not estate.regions.has(arc_site):return
 	var projected:Rect2=ARC.project_aabb(estate_camera,estate.regions[arc_site])
 	# Site shortcut may focus an enormous structure or a narrow extreme
 	# crop. Use actual projected bounds; no synthetic screen coordinate.
@@ -672,7 +686,7 @@ func _refresh_arc()->void:
 	arc.open(projected,play_rect,_arc_actions(arc_site),language,_arc_obstacles())
 
 func select_region(key:String)->void:
-	if not estate.regions.has(key):return
+	if not is_instance_valid(estate) or not estate.regions.has(key):return
 	reset_input()
 	modal_kind=""
 	modal_action=""
@@ -851,7 +865,8 @@ func _sync_modal()->void:
 			modal_buttons[key].show()
 		if village.has_method("_render_quality_caption"):
 			modal_buttons.quality.text=village._render_quality_caption(language)
-			modal_buttons.quality.tooltip_text=_t("اضغط للتبديل بين مستويات الجودة","Tap to cycle graphics quality")
+			modal_buttons.quality.tooltip_text=_t("جودة عالية ثابتة","Fixed high quality")
+			modal_buttons.quality.disabled=true
 			modal_buttons.quality.show()
 		modal_buttons.store.text=_t("متجر الوادي","Valley store")
 		modal_buttons.store.disabled=not village.world_ready or village.request_busy
