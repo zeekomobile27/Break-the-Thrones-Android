@@ -443,7 +443,9 @@ func _run()->void:
 	assert(fixed.estate_camera.keep_aspect==scene.camera.keep_aspect)
 	assert(fixed.estate_camera.get_world_3d()==scene.camera.get_world_3d())
 	var start_position:Vector3=fixed.estate_camera.global_position
-	assert(fixed.buttons.size()==14 and fixed.atlas.size()>=18)
+	# Profile editing adds one real top-bar control; retain all fourteen original controls.
+	assert(fixed.buttons.size()==15 and fixed.buttons.has_all(["profile","settings","heroes","tasks","village","market","bag","keep","farm","orchard","mine","palace","refresh","mail","events"]) and fixed.atlas.size()>=18)
+	assert(fixed.buttons.profile.size.x>0 and fixed.buttons.profile.size.y>0)
 	var before_pan:Vector2=fixed.pan
 	var before_heading:float=scene.yaw
 	var before_pitch:float=scene.pitch
