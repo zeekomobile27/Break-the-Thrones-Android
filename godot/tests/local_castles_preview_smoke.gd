@@ -93,7 +93,7 @@ func _run()->void:
 	scene._sync_camera(1.0)
 	await process_frame
 	await process_frame
-	assert(is_instance_valid(scene.distant_architecture_review) and scene.distant_architecture_allowed)
+	assert(is_instance_valid(scene.occupied_plot_renderer) and scene.occupied_plot_renderer.active and scene.distant_architecture_allowed)
 	assert(scene.snapshot==baseline)
 	# Receipt refresh of a new REAL player replaces only their placeholder.
 	var newer:=data.duplicate(true)

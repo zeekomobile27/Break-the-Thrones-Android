@@ -166,9 +166,11 @@ jobs:
           python3 tools/prepare_strategy_texture_mips.py
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/asset-import-2.log" "$GODOT_BIN" --headless --path godot --editor --import
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/mobile_startup_budget_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/mobile_startup_budget_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/occupied_mobile_render_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/occupied_mobile_render_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/local_castles_preview_smoke.log" timeout 150s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/local_castles_preview_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_hud_pan_retained_review.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_hud_pan_retained_review.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/overcast_afternoon_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/overcast_afternoon_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_wardrobe_batch_smoke.log" timeout 90s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_wardrobe_batch_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_pan_stress_276.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_pan_stress_276.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/boot_smoke.log" timeout 45s "$GODOT_BIN" --headless --path godot --script res://tests/boot_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/strategy_sync_retry_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_sync_retry_smoke.gd
@@ -234,6 +236,12 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-mobile-startup-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/mobile_startup_budget_smoke.gd
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-mobile-startup-gl.log"
           for f in mobile-startup-high-noise-reference mobile-startup-high; do test -s "$LOTV_MOBILE_STARTUP_VISUAL/$f.png"; done
+          export LOTV_OCCUPIED_NATIVE_VISUAL="$LOTV_VISUAL_REVIEW_DIR/occupied-mobile"
+          mkdir -p "$LOTV_OCCUPIED_NATIVE_VISUAL"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-occupied-mobile-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/occupied_mobile_render_smoke.gd
+          grep -q 'OCCUPIED_MOBILE_COMPARE close-100' "$RUNNER_TEMP/lotv-occupied-mobile-gl.log"
+          grep -q 'OCCUPIED_MOBILE_COMPARE overview-100' "$RUNNER_TEMP/lotv-occupied-mobile-gl.log"
+          for f in close-100-278 close-100-exact-stream overview-100-278 overview-100-exact-stream; do test -s "$LOTV_OCCUPIED_NATIVE_VISUAL/$f.png"; done
           # The full real-input pan/zoom stress already ran headless above.
           # Keep the native 15-pose immutable-buffer verification and two actual frames;
           # do not repeat startup in a second llvmpipe process merely to wait on 40 frames.

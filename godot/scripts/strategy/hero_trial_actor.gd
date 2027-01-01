@@ -8,7 +8,7 @@ const ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
 const FIRE=preload("res://scripts/strategy/hero_trial_flame_blade.gd")
 const LIGHTNING=preload("res://scripts/strategy/cosmetic_lightning.gd")
 const SPORTS={"walk":1.25,"run":2.40,"duck":.72}
-const CLIP_LENGTH={"idle":3.0416667,"walk":.94,"run":.64,"duck":1.24,"strike":1.52}
+const CLIP_LENGTH={"idle":3.0416667,"walk":.94,"run":.64,"duck":1.24,"strike":1.12}
 # AnimationLibrary contains only immutable baked relative track paths and
 # keyframes. Every actor keeps its own AnimationPlayer/time/pose. Reuse
 # clips for the same exact imported hero across repeated local rehearsals.
@@ -296,11 +296,11 @@ func _run_gait(phase:float)->void:
 	if safe_drop>0.0:_shift_global("pelvis",Vector3.DOWN*safe_drop)
 	# A springy torso with shoulder rotation countering the pelvis, modest
 	# lean changes at impact/push-off and a head that looks toward the path.
-	_global_add("spine",lateral,deg_to_rad(12.0+2.5*cos((phase-.20)*TAU*2.0)))
-	_global_add("chest",lateral,deg_to_rad(4.0))
+	_global_add("spine",lateral,deg_to_rad(19.0+2.0*cos((phase-.20)*TAU*2.0)))
+	_global_add("chest",lateral,deg_to_rad(5.0))
 	_global_add("chest",Vector3.UP,-cos(angle)*deg_to_rad(10.0))
 	_global_add("chest",forward,-sin(angle)*deg_to_rad(3.0))
-	_global_add("head",lateral,deg_to_rad(-5.0))
+	_global_add("head",lateral,deg_to_rad(-9.0))
 	for j in 2:
 		var side:String=["L","R"][j]
 		_two_segment("thigh."+side,"shin."+side,"foot."+side,targets[j],forward+lateral*.05*([-1,1][j]))
@@ -327,9 +327,11 @@ func _run_gait(phase:float)->void:
 	if slot==0:_curl_first_grip()
 
 func _strike(phase:float)->void:
-	# Deliberate guard -> rising anticipation -> forward downward flourish ->
-	# controlled recovery. Weapon stays in its own narrow presentation lane.
-	var cuts:Array[float]=[0.0,.15,.31,.43,.57,.78,1.0]
+	# Wind up, plant, then deliver a fast committed cut. The strike/recovery
+	# timings are deliberately asymmetrical: the tip travels through the
+	# impact arc in approximately .20 s, not a long slow ceremonial flourish.
+	# Keep each blade within its already validated narrow formation lane.
+	var cuts:Array[float]=[0.0,.20,.36,.44,.54,.73,1.0]
 	var wrist_y:Array[float]=[-.26,-.04,.15,.05,-.19,-.29,-.26]
 	var wrist_z:Array[float]=[.21,.12,.17,.31,.42,.28,.21]
 	var blade_y:Array[float]=[.48,.91,.98,.44,-.37,.03,.48]
@@ -344,12 +346,15 @@ func _strike(phase:float)->void:
 	var segment:=0
 	while segment<cuts.size()-2 and phase>cuts[segment+1]:segment+=1
 	var u:=smoothstep(0.0,1.0,inverse_lerp(cuts[segment],cuts[segment+1],phase))
-	var thrust:=sin(phase*PI)*sin(phase*PI)
+	# A quick push from the hips and shoulder accompanies the impact,
+	# followed by a controlled release rather than uniform rocking.
+	var thrust:=smoothstep(.27,.48,phase)*(1.0-smoothstep(.55,.82,phase))
+	var windup:=smoothstep(.02,.29,phase)*(1.0-smoothstep(.32,.49,phase))
 	var lateral:=Vector3.UP.cross(forward).normalized()
 	var side_sign:=signf(_pos("upperarm."+sword_side).x)
-	_shift_global("pelvis",(forward*.052*thrust+Vector3.DOWN*(.045+.055*thrust+(.17 if _yard_strike and slot==0 else .0)))/rig_scale)
-	_global_add("spine",lateral,deg_to_rad(4.0+8.0*thrust))
-	_global_add("chest",Vector3.UP,side_sign*sin(phase*TAU)*deg_to_rad(2.0 if _yard_strike else 7.0))
+	_shift_global("pelvis",(forward*(.064*thrust-.021*windup)+Vector3.DOWN*(.045+.058*thrust+(.17 if _yard_strike and slot==0 else .0)))/rig_scale)
+	_global_add("spine",lateral,deg_to_rad(4.0+(8.0 if _yard_strike else 11.0)*thrust-1.5*windup))
+	_global_add("chest",Vector3.UP,side_sign*(windup-thrust)*deg_to_rad(2.0 if _yard_strike else 6.0))
 	for j in 2:
 		var side:String=["L","R"][j]
 		var stagger:=.12 if side!=sword_side else -.12
@@ -366,7 +371,7 @@ func _strike(phase:float)->void:
 	var aim_z:=lerpf(wrist_z[segment],wrist_z[segment+1],u)
 	# The four props have different authored lengths. Limit the visible
 	# forward flourish so all four can stand on the same narrow line.
-	aim_z+=float([-.095,.018,-.155,-.030][slot])*thrust
+	aim_z+=float([-.095,.018,-.155,-.030][slot])*thrust-(.0 if _yard_strike else .020)*thrust
 	var target:Vector3=shoulder+(away*(.065 if _yard_strike else .16)+Vector3.UP*aim_y+forward*aim_z)/rig_scale
 	_two_segment(upper,lower,wrist,target,away+Vector3.DOWN*.43)
 	var b_y:=lerpf(blade_y[segment],blade_y[segment+1],u)
@@ -503,7 +508,7 @@ func _attach_lightning()->void:
 
 func _bake(state:String)->Animation:
 	var seconds:float=CLIP_LENGTH[state]
-	var frames:=maxi(12,int(ceil(seconds*(48.0 if state=="run" else 24.0))))
+	var frames:=maxi(12,int(ceil(seconds*(48.0 if state in ["run","strike"] else 24.0))))
 	var anim:=Animation.new()
 	anim.length=seconds
 	anim.loop_mode=Animation.LOOP_LINEAR
@@ -540,7 +545,7 @@ func _bake(state:String)->Animation:
 
 func set_motion(state:String,speed:float=1.0)->void:
 	if not configured or not CLIP_LENGTH.has(state) or not animation_player.has_animation("trial/"+state):return
-	var new_speed:=clampf(speed/float(SPORTS[state]),.05 if state=="run" else .63,1.40) if SPORTS.has(state) else 1.0
+	var new_speed:=clampf(speed/float(SPORTS[state]),.05 if state=="run" else .63,1.75 if state=="run" else 1.40) if SPORTS.has(state) else 1.0
 	animation_player.speed_scale=new_speed
 	if state==active_motion:return
 	active_motion=state

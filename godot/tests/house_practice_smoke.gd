@@ -140,12 +140,17 @@ func _run()->void:
 	var boost_rect:Rect2=trial.boost_button.get_global_rect()
 	assert(boost_rect.size.x>80 and boost_rect.position.x>=0 and boost_rect.end.x<=720.01,"Boost must fit portrait HUD")
 	assert(not boost_rect.intersects(trial.follow_button.get_global_rect()),"Boost overlaps follow button")
+	var boost50_rect:Rect2=trial.boost_50_button.get_global_rect()
+	assert(boost50_rect.size.x>80 and boost50_rect.position.x>=0 and boost50_rect.end.x<=720.01 and not boost50_rect.intersects(boost_rect))
 	var originals:Array[Dictionary]=trial._road_restore.duplicate()
 	var target_transform:Transform3D=scene.npc_homes[chosen].global_transform
 	trial.set_process(false)
 	await _capture("house-gate-start")
 	var count:=0
 	var boost_tested:=false
+	var boost_50_tested:=false
+	var boosted_50_speed:=0.0
+	var prior_speed:float=trial.current_speed
 	var boosted_speed:=0.0
 	var motions:Dictionary={}
 	var saw_gate:=false
@@ -155,11 +160,19 @@ func _run()->void:
 		trial._process(.10)
 		if trial.phase=="march":
 			assert(architecture[chosen].visible and architecture[chosen].material_overlay==null)
-			if trial.boost_enabled:boosted_speed=maxf(boosted_speed,trial.current_speed)
+			if trial.boost_percent==25:boosted_speed=maxf(boosted_speed,trial.current_speed)
+			if trial.boost_percent==50:boosted_50_speed=maxf(boosted_50_speed,trial.current_speed)
 			if not boost_tested and trial.progress>8.0:
 				trial.boost_button.pressed.emit()
 				assert(trial.boost_enabled)
 				boost_tested=true
+			if boost_tested and not boost_50_tested and boosted_speed>=trial.RUN_SPEED*trial.MARCH_BOOST-.001:
+				trial.boost_50_button.pressed.emit()
+				assert(trial.boost_percent==50)
+				boost_50_tested=true
+			if not boost_tested:assert(is_equal_approx(trial.current_speed,trial.RUN_SPEED),"Unboosted gait changed speed")
+			assert(absf(trial.current_speed-prior_speed)<=trial.BOOST_ACCELERATION*.10+.001,"Abrupt speed change")
+			prior_speed=trial.current_speed
 		for a in trial.actors:
 			if a.visible:
 				motions[a.active_motion]=true
@@ -175,7 +188,8 @@ func _run()->void:
 		if count%100==0:await process_frame
 	assert(trial.active and trial.phase=="strike" and saw_gate)
 	assert(boost_tested and boosted_speed>trial.RUN_SPEED+.25 and boosted_speed<=trial.RUN_SPEED*trial.MARCH_BOOST+.001)
-	assert(not trial.boost_enabled and not trial.boost_button.visible)
+	assert(boost_50_tested and boosted_50_speed>trial.RUN_SPEED*trial.MARCH_BOOST+.15 and boosted_50_speed<=trial.RUN_SPEED*trial.MARCH_BOOST_50+.001,"Boost 50% did not reach its selected cadence: "+str(boosted_50_speed))
+	assert(not trial.boost_enabled and not trial.boost_button.visible and not trial.boost_50_button.visible)
 	assert(motions.has("run") and not motions.has("walk") and not motions.has("duck"))
 	for i in 4:
 		var a:Node3D=trial.actors[i]
@@ -231,7 +245,7 @@ func _run()->void:
 	for row in originals:assert(row.node.get_ref().material_override==row.material)
 	for imported in architecture:assert(imported.visible and imported.material_overlay==null)
 	assert(scene.npc_homes[chosen].global_transform==target_transform and scene.snapshot==fixture and session.attempted_network==0)
-	print("PASS HOUSE_PRACTICE all 20 NPC action cards, ",seats_checked," gate-route fixtures, four run-only heroes, side-by-side sword rehearsal, +25% march boost, simulated player castle only, no real NPC or player damage, reversible effects and zero network; steps=",count," boost m/s=",boosted_speed)
+	print("PASS HOUSE_PRACTICE all 20 NPC action cards, ",seats_checked," gate-route fixtures, four run-only heroes, side-by-side sword rehearsal, +25%/+50% march boost, simulated player castle only, no real NPC or player damage, reversible effects and zero network; steps=",count," boost 25/50 m/s=",boosted_speed,"/",boosted_50_speed)
 	scene.free()
 	RenderingServer.render_loop_enabled=render_before
 	quit()

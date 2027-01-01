@@ -4,6 +4,8 @@ extends Node3D
 ## override server ownership. Both views share the same receipt-driven stage
 ## and skin, preserving their approved near/far mesh detail budgets.
 const WATER=preload("res://scripts/strategy/royal_water.gd")
+const RESIDENT_BATCHES=preload("res://scripts/strategy/private_resident_batches.gd")
+var resident_batches:=RESIDENT_BATCHES.new()
 # Match immutable structural elevations in tools/private_castle_art.py.
 # Only ReceiptCastleKeep and ReceiptFarmCrops receive tier updates; the
 # courtyard GLB, upper foundation and all workplaces stay fixed.
@@ -146,6 +148,7 @@ func _resident_record(role:String,at:Vector3,heading:float,appearance:int)->Dict
 	person.position=at
 	person.rotation.y=heading
 	person.enable_ambient_culling()
+	if village.mobile_runtime_budget:resident_batches.install(person)
 	var record:Dictionary={"node":person,"role":role,"clock":float(appearance)*.62,"speed":0.0}
 	if role=="walk":
 		record.route=[at,Vector3(-3.55,COURT_LEVEL+.12,5.6)]
@@ -916,6 +919,7 @@ func _make_horse_life()->void:
 		horse_handler.name="EstateHorseHandler"
 		add_child(horse_handler)
 		horse_handler.enable_ambient_culling()
+		if village.mobile_runtime_budget:resident_batches.install(horse_handler)
 		# Cache the actual wrist once; no recursive skeleton/node/name search
 		# on every frame of the lead-rope update.
 		var skeletons:=horse_handler.find_children("*","Skeleton3D",true,false)

@@ -7,9 +7,10 @@ const ACTOR_PATH="res://scripts/strategy/hero_trial_actor.gd"
 const DAMAGE_FACTORY=preload("res://scripts/strategy/practice_building_damage.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const SPACING:=2.20
-const RUN_SPEED:=2.65
+const RUN_SPEED:=2.40
 const MARCH_BOOST:=1.25
-const CONTROLLED_RUN:=1.50
+const MARCH_BOOST_50:=1.50
+const BOOST_ACCELERATION:=1.35
 var host:Node3D
 var active:=false
 var phase:="idle"
@@ -23,13 +24,15 @@ var actors:Array[Node3D]=[]
 var tracks:Array[Dictionary]=[]
 var plan:Dictionary={}
 var progress:=0.0
-var current_speed:=CONTROLLED_RUN
+var current_speed:=RUN_SPEED
 var total_distance:=0.0
 var strike_seconds:=0.0
 var blocked_seconds:=0.0
 var generation:=0
 var follow:=true
-var boost_enabled:=false
+var boost_percent:=0
+var boost_enabled:bool:
+	get:return boost_percent!=0
 var fake_castle:Node3D
 var npc_architecture:MeshInstance3D
 var npc_was_visible:=true
@@ -41,6 +44,7 @@ var detail:Label
 var bar:ProgressBar
 var follow_button:Button
 var boost_button:Button
+var boost_50_button:Button
 var restart_button:Button
 var cancel_button:Button
 var _ui_time:=0.0
@@ -86,7 +90,7 @@ func begin(index:int)->void:
 	var token:=generation
 	phase="loading"
 	follow=true
-	boost_enabled=false
+	boost_percent=0
 	host._clear_outdoor_selection()
 	host._stop_camera_motion()
 	_make_ui()
@@ -138,7 +142,7 @@ func begin(index:int)->void:
 		hero.rotation.y=_sample(tracks[i],0.0).heading
 		_update_ui(true)
 	progress=0.0
-	current_speed=CONTROLLED_RUN
+	current_speed=RUN_SPEED
 	phase="march"
 	_end_loading_cover()
 	actors[0].show()
@@ -245,21 +249,20 @@ func _tick(delta:float)->void:
 	_ui_time+=delta
 	if phase=="march":
 		var desired_speed:=RUN_SPEED
-		for i in 4:
-			var d:=progress-float(i)*SPACING
-			if d<0:continue
-			var m:=_sample(tracks[i],d)
-			var lookahead:=1.75 if boost_enabled or current_speed>RUN_SPEED else .70
-			var caution:bool=m.turn or d<1.5 or float(tracks[i].length)-d<1.0+lookahead
-			for k in range(1,ceili(lookahead/.35)+1):
-				if _sample(tracks[i],d+float(k)*.35).turn:
-					caution=true
-					break
-			if caution:
-				desired_speed=CONTROLLED_RUN
-				break
-		if boost_enabled and is_equal_approx(desired_speed,RUN_SPEED):desired_speed*=MARCH_BOOST
-		current_speed=move_toward(current_speed,desired_speed,delta*3.0)
+		if boost_percent>0:
+			var clearance:=4.0
+			for i in 4:
+				var d:=progress-float(i)*SPACING
+				if d<0:continue
+				var m:=_sample(tracks[i],d)
+				if m.finished:continue
+				clearance=minf(clearance,maxf(0.0,float(tracks[i].length)-d-1.0))
+				for k in range(0,12):
+					if _sample(tracks[i],d+float(k)*.35).turn:
+						clearance=minf(clearance,float(k)*.35)
+						break
+			desired_speed=RUN_SPEED*(1.0+float(boost_percent)/100.0*smoothstep(.4,3.85,clearance))
+		current_speed=move_toward(current_speed,desired_speed,delta*BOOST_ACCELERATION)
 		var speed:=current_speed
 		if _blocked(progress+speed*delta):
 			blocked_seconds+=delta
@@ -281,7 +284,7 @@ func _tick(delta:float)->void:
 		if progress>=total_distance-.001:
 			phase="strike"
 			strike_seconds=0.0
-			boost_enabled=false
+			boost_percent=0
 			_reveal_simulated_castle()
 			damage_fx.start_strike()
 			for hero in actors:
@@ -441,13 +444,18 @@ func _make_ui()->void:
 	bar=ProgressBar.new();bar.show_percentage=false;bar.custom_minimum_size=Vector2(0,9);box.add_child(bar)
 	var row:=HBoxContainer.new();box.add_child(row)
 	follow_button=_button(row,"",func():follow=not follow;_update_ui(true))
-	boost_button=_button(row,"",_toggle_boost)
+	boost_button=_button(row,"",func():_select_boost(25))
+	boost_50_button=_button(row,"",func():_select_boost(50))
+	boost_button.tooltip_text=_t("تسريع المسيرة 25% • اضغط مرة أخرى للإلغاء","March speed +25% • tap again to cancel")
+	boost_50_button.tooltip_text=_t("تسريع المسيرة 50% • اضغط مرة أخرى للإلغاء","March speed +50% • tap again to cancel")
+	boost_button.accessibility_name=boost_button.tooltip_text
+	boost_50_button.accessibility_name=boost_50_button.tooltip_text
 	restart_button=_button(row,"",func():call_deferred("_restart"))
 	cancel_button=_button(row,"",func():call_deferred("cancel"))
 
-func _toggle_boost()->void:
-	if not active or phase!="march":return
-	boost_enabled=not boost_enabled
+func _select_boost(percent:int)->void:
+	if not active or phase!="march" or percent not in [25,50]:return
+	boost_percent=0 if boost_percent==percent else percent
 	_update_ui(true)
 
 func _update_ui(force:bool=false)->void:
@@ -464,9 +472,12 @@ func _update_ui(force:bool=false)->void:
 	restart_button.text=_t("إعادة","Restart")
 	restart_button.disabled=phase=="loading"
 	follow_button.disabled=phase=="loading"
-	boost_button.text=_t("تسريع 25% ✓","Boost 25% ✓") if boost_enabled else _t("تسريع 25%","Boost 25%")
+	boost_button.text=_t("+25% ✓","+25% ✓") if boost_percent==25 else _t("+25%","+25%")
+	boost_50_button.text=_t("+50% ✓","+50% ✓") if boost_percent==50 else _t("+50%","+50%")
 	boost_button.disabled=phase!="march"
 	boost_button.visible=phase in ["loading","march"]
+	boost_50_button.disabled=boost_button.disabled
+	boost_50_button.visible=boost_button.visible
 	cancel_button.text=_t("إنهاء","Finish") if phase=="burning" else _t("إلغاء","Cancel")
 
 func _restart()->void:
@@ -488,7 +499,7 @@ func cancel()->void:
 	if is_instance_valid(damage_fx):damage_fx.free()
 	damage_fx=null
 	_restore_simulated_castle()
-	boost_enabled=false
+	boost_percent=0
 	fire_fx=null
 	_restore_road()
 	if is_instance_valid(layer):

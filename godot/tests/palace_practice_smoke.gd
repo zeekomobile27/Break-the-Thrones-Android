@@ -69,6 +69,8 @@ func _run()->void:
 	var boost_rect:Rect2=trial.boost_button.get_global_rect()
 	assert(boost_rect.size.x>80 and boost_rect.position.x>=0 and boost_rect.end.x<=720.01,"Boost must fit portrait HUD")
 	assert(not boost_rect.intersects(trial.follow_button.get_global_rect()),"Boost overlaps follow button")
+	var boost50_rect:Rect2=trial.boost_50_button.get_global_rect()
+	assert(boost50_rect.size.x>80 and boost50_rect.position.x>=0 and boost50_rect.end.x<=720.01 and not boost50_rect.intersects(boost_rect))
 	# Accelerated deterministic offline simulation; actual frame capture only
 	# at representative poses. The runtime uses real clock/delta and never
 	# jumps between these samples within the same architectural scene.
@@ -81,6 +83,9 @@ func _run()->void:
 	var steps:=0
 	var boosted_speed:=0.0
 	var boost_tested:=false
+	var boost_50_tested:=false
+	var boosted_50_speed:=0.0
+	var prior_speed:float=trial.current_speed
 	var prior_phase:String=trial.phase
 	var prior_pos:=Vector3.ZERO
 	var folder:=OS.get_environment("LOTV_PALACE_PRACTICE_VISUAL")
@@ -91,11 +96,19 @@ func _run()->void:
 		trial._process(.10)
 		if not trial.active:break
 		assert(palace_source.visible and palace_source.mesh==original_mesh and palace_source.material_overlay==original_overlay)
-		if trial.boost_enabled:boosted_speed=maxf(boosted_speed,trial.current_speed)
+		if trial.boost_percent==25:boosted_speed=maxf(boosted_speed,trial.current_speed)
+		if trial.boost_percent==50:boosted_50_speed=maxf(boosted_50_speed,trial.current_speed)
 		if not boost_tested and trial.phase=="march" and trial.progress>8.0:
 			trial.boost_button.pressed.emit()
 			assert(trial.boost_enabled)
 			boost_tested=true
+		if boost_tested and not boost_50_tested and boosted_speed>=trial.RUN_SPEED*trial.MARCH_BOOST-.001:
+			trial.boost_50_button.pressed.emit()
+			assert(trial.boost_percent==50)
+			boost_50_tested=true
+		if not boost_tested:assert(is_equal_approx(trial.current_speed,trial.RUN_SPEED),"Unboosted gait changed speed")
+		assert(absf(trial.current_speed-prior_speed)<=trial.BOOST_ACCELERATION*.10+.001,"Abrupt speed change")
+		prior_speed=trial.current_speed
 		for a in trial.actors:
 			if not a.visible:continue
 			if a.ground_sampler.is_valid():a._process(.10)
@@ -127,6 +140,7 @@ func _run()->void:
 		if steps%60==0:await process_frame
 	assert(trial.active and trial.phase=="capturing","Actual capture rehearsal aborted")
 	assert(boost_tested and boosted_speed>trial.RUN_SPEED+.25 and boosted_speed<=trial.RUN_SPEED*trial.MARCH_BOOST+.001,"March boost never accelerated the route: "+str(boosted_speed))
+	assert(boost_50_tested and boosted_50_speed>trial.RUN_SPEED*trial.MARCH_BOOST+.15 and boosted_50_speed<=trial.RUN_SPEED*trial.MARCH_BOOST_50+.001,"Boost 50% did not reach its selected cadence: "+str(boosted_50_speed))
 	assert(exterior_exit_seen and gate_seen and fountain_seen and moving_seen,"Missing stage capture %s"%str([exterior_exit_seen,gate_seen,fountain_seen,moving_seen]))
 	var cached_library:AnimationLibrary=trial.actors[0].animation_player.get_animation_library("trial")
 	var expected:Array[float]=[-2.025,2.025,-.675,.675]
@@ -136,7 +150,7 @@ func _run()->void:
 		assert(a.active_motion=="idle")
 	assert(seen_states.has("run") and not seen_states.has("walk") and not seen_states.has("duck"))
 	# The entire royal model, doors, perimeters and geometry remain intact.
-	assert(not trial.boost_button.visible and not trial.boost_enabled)
+	assert(not trial.boost_button.visible and not trial.boost_50_button.visible and not trial.boost_enabled)
 	for i in 36:trial._process(.1)
 	assert(trial.phase=="capturing" and trial.capture_seconds>3.0 and palace_source.visible)
 	assert(palace_source.mesh==original_mesh and palace_source.material_overlay==original_overlay and palace_source.global_transform==original_transform)
@@ -168,7 +182,7 @@ func _run()->void:
 	assert(check_actor.configure(0,true))
 	assert(check_actor.animation_player.get_animation_library("trial")==cached_library)
 	check_actor.free()
-	print("PASS PALACE_REHEARSAL intact palace control, four real animated heroes, direct exterior exit, run-only travel, tree-clear village roads, palace portal and fountain detour, 1.35m side-by-side row, +25% march boost and restored terrain; steps=",steps," boost m/s=",boosted_speed," states=",seen_states)
+	print("PASS PALACE_REHEARSAL intact palace control, four real animated heroes, direct exterior exit, run-only travel, tree-clear village roads, palace portal and fountain detour, 1.35m side-by-side row, +25%/+50% march boost and restored terrain; steps=",steps," boost 25/50 m/s=",boosted_speed,"/",boosted_50_speed," states=",seen_states)
 	scene.free()
 	RenderingServer.render_loop_enabled=render_before
 	quit()

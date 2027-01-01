@@ -102,9 +102,15 @@ func _running_stride_proof(a:Node3D)->void:
 	var initial:Array[Vector3]=[]
 	var arm_min:=INF
 	var arm_max:=-INF
+	var lean_min:=INF
+	var lean_max:=-INF
 	for n in 121:
 		var p:=float(n)/120.0
 		_pose(a,"run",p)
+		var torso:Vector3=(a._pos("chest")-a._pos("pelvis")).normalized()
+		var lean:=rad_to_deg(atan2(torso.dot(a.forward),torso.y))
+		lean_min=minf(lean_min,lean)
+		lean_max=maxf(lean_max,lean)
 		var y:float=a._pos("pelvis").y*a.rig_scale
 		if n>0:hip_step=maxf(hip_step,absf(y-last_y))
 		last_y=y
@@ -135,7 +141,45 @@ func _running_stride_proof(a:Node3D)->void:
 	assert(seam<.005,"Running cycle foot pose jumps at the loop seam")
 	assert(ankle_peak>.26,"Running heel fails to recover in swing")
 	assert(arm_max-arm_min>(.12 if a.slot==3 else .29),"Running arms remain rigid")
+	assert(lean_min>6.0 and lean_max<20.0,"Runner must lean subtly forward, not stand rigid or fold over")
+	# Neither boost level may cap cadence early or restart the gait phase.
+	a.set_motion("run",nominal)
+	_pose(a,"run",.31)
+	var phase_time:=player.current_animation_position
+	for multiplier in [1.25,1.50,1.0]:
+		a.set_motion("run",nominal*multiplier)
+		assert(is_equal_approx(player.speed_scale,multiplier))
+		assert(absf(player.current_animation_position-phase_time)<.0001)
+	print("RUN_LEAN slot=",a.slot," min=",lean_min," max=",lean_max," boost phase continuity verified")
 	print("RUN_STRIDE slot=",a.slot," planted step slip=",slip," midstance knee=",knee," maximum hip step=",hip_step," swing height=",ankle_peak," arm pump=",arm_max-arm_min," loop seam=",seam)
+
+# Actual attached/skinned blade must accelerate through a compact
+# power stroke while the stance remains planted instead of gliding.
+func _strike_power_proof(a:Node3D)->void:
+	var duration:float=a.animation_player.get_animation("trial/strike").length
+	assert(duration<=1.16 and duration>=1.05)
+	var previous:=Vector3.ZERO
+	var peak:=0.0
+	var peak_phase:=0.0
+	var feet:Array[Vector3]=[]
+	var planted_error:=0.0
+	for n in 97:
+		var phase:=float(n)/96.0
+		_pose(a,"strike",phase)
+		await process_frame
+		var tip:Vector3=a.blade_tip.global_position
+		if n>0:
+			var rate:=tip.distance_to(previous)*96.0/duration
+			if rate>peak:peak=rate;peak_phase=phase
+		for j in 2:
+			var ankle:Vector3=a._pos("foot."+["L","R"][j])
+			if n==0:feet.append(ankle)
+			else:planted_error=maxf(planted_error,feet[j].distance_to(ankle)*a.rig_scale)
+		previous=tip
+	assert(peak>16.0 and peak<28.0,"Strike failed to deliver a controlled fast power stroke")
+	assert(peak_phase>.35 and peak_phase<.50,"Peak blade speed must occur in the intended impact")
+	assert(planted_error<.012,"Strike sliding stance")
+	print("STRIKE_POWER slot=",a.slot," cycle=",duration," peak=",peak," at phase=",peak_phase," planted error=",planted_error)
 
 func _run()->void:
 	folder=OS.get_environment("LOTV_HERO_MOTION_VISUAL_DIR")
@@ -196,6 +240,7 @@ func _run()->void:
 				assert(tip_extent.size.y>.8 and tip_extent.size.z>.75,"Sword did not actually swing")
 				assert(tip_extent.end.z>1.15 and tip_extent.end.z<1.30,"Strike exceeded narrow line display distance")
 				lines.append(overall)
+				await _strike_power_proof(a)
 			print("HERO_MOTION ",slot," ",state," actual sampled bounds=",overall," stance_yerr=",stance_error," arch_margin=",arch_margin," radial=",radial," tip=",tip_extent)
 		if slot==0:assert(min_grip>=20,"Magic sword not gripped by actual hand surface")
 		if slot in [1,3]:assert(marker_max<.055,"Measured marker disconnected from real sword")

@@ -8,6 +8,8 @@ from prepare_strategy_export import selected_resources, references
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 RUNTIME_SMOKES = (
     ("mobile_startup_budget_smoke.gd", "PASS MOBILE_STARTUP_BUDGET actual private-first scene"),
+    ("occupied_mobile_render_smoke.gd", "PASS 100 local preview and genuine-format synthetic receipts"),
+    ("private_wardrobe_batch_smoke.gd", "PRIVATE_WARDROBE actual fixed scene actors="),
     ("strategy_sync_retry_smoke.gd", "PASS bounded silent exact strategy wire retry"),
     ("lion_storm_visual_smoke.gd", "PASS LION_FULL_STORM_VISUAL"),
     ("house_practice_smoke.gd", "PASS HOUSE_PRACTICE all 20 NPC action cards"),
@@ -25,7 +27,7 @@ RUNTIME_SMOKES = (
 )
 # External test-only bases needed by three harnesses. They are never
 # placed in the APK/AAB, and pack verification still forbids tests/*.
-RUNTIME_TEST_BASES = ("market_live_smoke.gd", "royal_window_skin_smoke.gd", "route_frontage_smoke.gd")
+RUNTIME_TEST_BASES = ("market_live_smoke.gd", "royal_window_skin_smoke.gd", "route_frontage_smoke.gd", "local_castles_preview_smoke.gd")
 
 def verify_marker_contract():
     # Catch a stale expected PASS before the expensive native rendering and

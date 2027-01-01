@@ -12,6 +12,8 @@ func _draw_sample(label:String)->void:
  var calls:=RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME
  var shadow_count:=RenderingServer.viewport_get_render_info(rid,sh,primitives)
  assert(shadow_count==0,"Permanent cloudy world must not render expensive sun shadow passes")
+ if label=="mobile-startup-high":
+  assert(RenderingServer.viewport_get_render_info(rid,typ,calls)<295,"Private castle draw submissions must improve over exact 278 high baseline")
  print("MOBILE_NATIVE ",label," visible_primitives=",RenderingServer.viewport_get_render_info(rid,typ,primitives)," shadow_primitives=",shadow_count," calls=",RenderingServer.viewport_get_render_info(rid,typ,calls))
  var folder:=OS.get_environment("LOTV_MOBILE_STARTUP_VISUAL")
  if not folder.is_empty():

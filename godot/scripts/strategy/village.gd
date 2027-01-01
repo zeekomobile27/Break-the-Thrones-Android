@@ -122,6 +122,8 @@ var root_geometry: Node3D
 # in an actual exterior far overview, never when entering the game.
 var distant_architecture_allowed:=false
 var distant_architecture_review:Node3D
+const OCCUPIED_PLOT_RENDERER=preload("res://scripts/strategy/occupied_plot_renderer.gd")
+var occupied_plot_renderer:Node3D
 const DISTANT_ARCHITECTURE_ACTIVATE_DISTANCE:=160.0
 # Sparse one-time height envelope from the actual imported DEM mesh; it
 # prevents an oblique camera at close/intermediate zoom entering a hillside.
@@ -224,12 +226,17 @@ func _ensure_exterior()->void:
 	_filter_materials(root_geometry)
 	if mobile_runtime_budget:FIXED_BATCHES.install(root_geometry)
 	exterior_ready=true
+	_sync_occupied_plot_renderer()
 
 # On Android, returning home releases the exterior's unique geometry and
 # map-only scene references. Retain the verified logical plots, receipt,
 # private scene, camera controls, and all local testing flags.
 func _release_exterior()->void:
 	if not exterior_ready:return
+	if is_instance_valid(occupied_plot_renderer):
+		occupied_plot_renderer.invalidate()
+		occupied_plot_renderer.free()
+		occupied_plot_renderer=null
 	if is_instance_valid(distant_architecture_review):
 		distant_architecture_review.invalidate()
 		distant_architecture_review.free()
@@ -721,15 +728,19 @@ func _garden_patch(parent: Node3D, at: Vector3, radius: Vector2, seed: int, with
 	mm.transform_format=MultiMesh.TRANSFORM_3D
 	mm.mesh=_frontage_plant_mesh(with_flowers)
 	mm.instance_count=count
+	var garden_placements:Array[Transform3D]=[]
 	for i in count:
 		var a:=rng.randf_range(0,TAU)
 		var r:=sqrt(rng.randf())*.91
 		var size:=rng.randf_range(.82,1.55)
 		var pos:=at+Vector3(cos(a)*radius.x*r,.028,sin(a)*radius.y*r)
-		mm.set_instance_transform(i,Transform3D(Basis(Vector3.UP,a).scaled(Vector3.ONE*size),pos))
+		var placement:=Transform3D(Basis(Vector3.UP,a).scaled(Vector3.ONE*size),pos)
+		garden_placements.append(placement)
+		mm.set_instance_transform(i,placement)
 	var planting:=MultiMeshInstance3D.new()
 	planting.name="GardenMeadowFlowers"
 	planting.multimesh=mm
+	planting.set_meta("authored_placements",garden_placements)
 	planting.visibility_range_end=42.0
 	planting.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(planting)
@@ -1542,12 +1553,16 @@ func _decorate_castle_frontage(parent:Node3D,index:int,tier:int)->void:
 	vines.transform_format=MultiMesh.TRANSFORM_3D
 	vines.mesh=_wall_climber_mesh()
 	vines.instance_count=2
+	var vine_placements:Array[Transform3D]=[]
 	for i in 2:
 		var x:float=(-2.65 if i==0 else 2.65)*(1.02+.018*tier)
-		vines.set_instance_transform(i,Transform3D(Basis.IDENTITY,Vector3(x,.04,4.34)))
+		var placement:=Transform3D(Basis.IDENTITY,Vector3(x,.04,4.34))
+		vine_placements.append(placement)
+		vines.set_instance_transform(i,placement)
 	var creepers:=MultiMeshInstance3D.new()
 	creepers.name="FloweringFacadeVines"
 	creepers.multimesh=vines
+	creepers.set_meta("authored_placements",vine_placements)
 	creepers.visibility_range_end=38.0
 	creepers.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(creepers)
@@ -1556,6 +1571,7 @@ func _decorate_castle_frontage(parent:Node3D,index:int,tier:int)->void:
 # after sign-out, or in non-live previews. A single keep cannot be grouped.
 func configure_distant_architecture(member_count:int)->void:
 	distant_architecture_allowed=member_count>=2
+	_sync_occupied_plot_renderer()
 	if not distant_architecture_allowed and is_instance_valid(distant_architecture_review):
 		distant_architecture_review.invalidate()
 		distant_architecture_review.free()
@@ -1563,6 +1579,20 @@ func configure_distant_architecture(member_count:int)->void:
 
 # Lazily created by an eligible exterior far camera, or explicitly by
 # the offline same-camera rendering A/B fixture.
+func _sync_occupied_plot_renderer()->void:
+	if not mobile_runtime_budget or not exterior_ready:return
+	if not distant_architecture_allowed:
+		if is_instance_valid(occupied_plot_renderer):
+			occupied_plot_renderer.invalidate()
+			occupied_plot_renderer.free()
+			occupied_plot_renderer=null
+		return
+	if not is_instance_valid(occupied_plot_renderer):
+		occupied_plot_renderer=OCCUPIED_PLOT_RENDERER.new()
+		root_geometry.add_child(occupied_plot_renderer)
+		occupied_plot_renderer.configure(self)
+	occupied_plot_renderer.sync_camera(true)
+
 func enable_distant_architecture_review()->Node3D:
 	if is_instance_valid(distant_architecture_review):return distant_architecture_review
 	var review_script:=load("res://scripts/strategy/distant_plot_batches.gd") as Script
@@ -1576,6 +1606,7 @@ func _build_plot(index: int) -> void:
 	# A changed authoritative receipt must never leave an old batched castle
 	# visible while the original source is freed/replaced.
 	if is_instance_valid(distant_architecture_review):distant_architecture_review.invalidate()
+	if is_instance_valid(occupied_plot_renderer):occupied_plot_renderer.invalidate()
 	var lot: Dictionary = lots[index]
 	if is_instance_valid(lot.visual):
 		lot.visual.free()
@@ -1702,6 +1733,7 @@ func _farm_leaf_mesh(farm_tier:int)->ArrayMesh:
 # Retain the original keep/walls, foliage, picking roots and any active
 # overview batches. The exact original farm generator still owns visuals.
 func _refresh_plot_farm(index:int)->void:
+	if is_instance_valid(occupied_plot_renderer):occupied_plot_renderer.invalidate()
 	var lot:Dictionary=lots[index]
 	if not is_instance_valid(lot.visual) or not is_instance_valid(lot.residence):return
 	var old:=lot.visual.get_node_or_null("ReceiptFarmStrip") as Node3D
@@ -1728,6 +1760,7 @@ func _build_farm_strip(parent: Node3D, farm_tier: int) -> void:
 	mm.transform_format=MultiMesh.TRANSFORM_3D
 	mm.mesh=_farm_leaf_mesh(farm_tier)
 	mm.instance_count=22+farm_tier*10
+	var farm_placements:Array[Transform3D]=[]
 	var columns:=ceili(mm.instance_count/4.0)
 	for i in mm.instance_count:
 		var side:float=-1.0 if i%2==0 else 1.0
@@ -1735,10 +1768,13 @@ func _build_farm_strip(parent: Node3D, farm_tier: int) -> void:
 		var col:int=index/2
 		var row:int=index%2
 		var p:=Vector3(side*lerpf(2.05,4.64,float(col)/maxi(1,columns-1)),.14,4.90+float(row)*.26)
-		mm.set_instance_transform(i,Transform3D(Basis(Vector3.UP,float(i)*.77),p))
+		var placement:=Transform3D(Basis(Vector3.UP,float(i)*.77),p)
+		farm_placements.append(placement)
+		mm.set_instance_transform(i,placement)
 	var veg:=MultiMeshInstance3D.new()
 	veg.name="FarmStripCrops"
 	veg.multimesh=mm
+	veg.set_meta("authored_placements",farm_placements)
 	holder.add_child(veg)
 
 func _filter_materials(node: Node) -> void:
@@ -1835,6 +1871,7 @@ func _sync_camera(blend: float) -> void:
 	camera_yaw=VILLAGE_YAW
 	camera_pitch=VILLAGE_PITCH
 	camera.transform=_camera_pose(focus,distance,VILLAGE_YAW,VILLAGE_PITCH)
+	if is_instance_valid(occupied_plot_renderer):occupied_plot_renderer.sync_camera()
 
 func _camera_pose(at: Vector3, zoom: float, _heading: float, _elevation: float) -> Transform3D:
 	var dir:=Vector3(sin(VILLAGE_YAW)*cos(VILLAGE_PITCH),sin(VILLAGE_PITCH),cos(VILLAGE_YAW)*cos(VILLAGE_PITCH))
@@ -1913,7 +1950,7 @@ func _process(delta: float) -> void:
 			_sync_camera(1.0)
 		# Rendering-only policy based on actual settled/transitioning zoom.
 		# Original perspective, input, shadow/light and camera math untouched.
-		if distant_architecture_allowed and not is_instance_valid(distant_architecture_review) and distance>=(64.0 if mobile_runtime_budget else DISTANT_ARCHITECTURE_ACTIVATE_DISTANCE):
+		if not mobile_runtime_budget and distant_architecture_allowed and not is_instance_valid(distant_architecture_review) and distance>=(64.0 if mobile_runtime_budget else DISTANT_ARCHITECTURE_ACTIVATE_DISTANCE):
 			enable_distant_architecture_review()
 	for r in residents:
 		var person: ValleyAvatarVisual = r.node
