@@ -22,6 +22,7 @@ func _frames(n:int)->void:
 func _run()->void:
 	root.size=Vector2i(720,1600)
 	scene=load("res://scenes/strategy/live_village.tscn").instantiate()
+	if OS.get_environment("LOTV_TEST_LAZY_MOBILE")=="1":scene.defer_exterior_build=true
 	var session:=PracticeSession.new()
 	scene.add_child(session)
 	session.verified=true

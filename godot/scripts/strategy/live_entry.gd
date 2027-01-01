@@ -96,6 +96,7 @@ func _process(delta:float)->void:
 
 func _ready() -> void:
 	visual_review_mode=false
+	defer_exterior_build=defer_exterior_build or OS.has_feature("android")
 	super._ready()
 	_setup_live_controls()
 	_setup_account()
@@ -463,6 +464,7 @@ func _strategy_ready(data: Dictionary) -> void:
 		lots[i].expanded=expanded
 		lots[i].name=owner_name
 		lots[i].owned=i==own_seat
+		if not exterior_ready:continue
 		if changed:
 			_build_plot(i)
 			_filter_materials(lots[i].visual)
@@ -593,6 +595,7 @@ func _focus_own() -> void:
 	if is_instance_valid(distant_architecture_review):distant_architecture_review.deactivate()
 	root_geometry.hide()
 	root_geometry.process_mode=Node.PROCESS_MODE_DISABLED
+	if defer_exterior_build and not _palace_practice_active():_release_exterior()
 	village_hud.hide()
 	selected=own_seat
 	selected_landmark={}
@@ -604,6 +607,9 @@ func _focus_own() -> void:
 
 func _show_village() -> void:
 	if not world_ready:return
+	# First exterior entry constructs the real map from the latest accepted
+	# lot records. No repeat server request, new seat, or receipt mutation.
+	_ensure_exterior()
 	if is_instance_valid(production_coordinator):production_coordinator.close()
 	_close_outdoor_overlays()
 	# End all private gestures and restore the original outdoor camera.
@@ -765,12 +771,14 @@ func _set_lion_local_test(enabled:bool)->void:
 	var next:=own_seat if enabled else -1
 	if next==local_lion_test_seat:return
 	local_lion_test_seat=next
-	_build_plot(own_seat)
-	if enabled and not bool(lots[own_seat].get("lion_preview_active",false)):
+	if exterior_ready:_build_plot(own_seat)
+	_refresh_private()
+	var private_lion_ok:=is_instance_valid(private_court) and is_instance_valid(private_court.estate.keep_root.get_node_or_null("FloatingLionDecoration"))
+	if enabled and (exterior_ready and not bool(lots[own_seat].get("lion_preview_active",false)) or not exterior_ready and not private_lion_ok):
 		local_lion_test_seat=-1
-		_build_plot(own_seat)
+		if exterior_ready:_build_plot(own_seat)
 		_status_message(_t("تعذر تجهيز الزينة؛ بقي المظهر الأصلي.","Decoration unavailable; default appearance preserved."))
-	_filter_materials(lots[own_seat].visual)
+	if exterior_ready:_filter_materials(lots[own_seat].visual)
 	_refresh_private()
 	_update_info()
 
@@ -1038,7 +1046,7 @@ func _signed_out() -> void:
 		lots[i].expanded=false
 		lots[i].name=""
 		lots[i].owned=false
-		if changed:
+		if changed and exterior_ready:
 			_build_plot(i)
 	panel.hide()
 	selection.hide()

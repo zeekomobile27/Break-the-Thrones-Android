@@ -9,6 +9,12 @@ on:
         required: false
         type: string
         default: ""
+      validation_profile:
+        description: "Targeted repair test or complete release regression"
+        required: false
+        type: choice
+        options: [targeted, full]
+        default: targeted
 permissions:
   contents: read
 concurrency:
@@ -137,35 +143,42 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/asset-import-1.log" "$GODOT_BIN" --headless --path godot --editor --import
           python3 tools/prepare_strategy_texture_mips.py
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/asset-import-2.log" "$GODOT_BIN" --headless --path godot --editor --import
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/mobile_startup_budget_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/mobile_startup_budget_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/boot_smoke.log" timeout 45s "$GODOT_BIN" --headless --path godot --script res://tests/boot_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_strategy_smoke.log" timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/live_strategy_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_castle_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_castle_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_production_smoke.log" timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/live_production_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/overnight_cosmetics_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/overnight_cosmetics_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/performance_269_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/performance_269_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_trial_motion_smoke.log" timeout 240s "$GODOT_BIN" --headless --path godot --script res://tests/hero_trial_motion_smoke.gd
+          LOTV_TEST_LAZY_MOBILE=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/palace_practice_smoke.log" timeout 240s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/palace_practice_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_showroom_owner_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_showroom_owner_smoke.gd
+          python3 tools/strategy_asset_audit.py
+
+      - name: Complete legacy headless regression (full release)
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.validation_profile == 'full') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lotv-full]')) }}
+        run: |
+          set -euo pipefail
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/strategy_preview.log" timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_preview.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/camera_navigation.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/camera_navigation.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/village_bird_smoke.log" timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/village_bird_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/terrain_realism_smoke.log" timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/terrain_realism_smoke.gd
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_strategy_smoke.log" timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/live_strategy_smoke.gd
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_castle_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_castle_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/estate_horse_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/estate_horse_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/ambient_detail_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/ambient_detail_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/context_arc_smoke.log" timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/context_arc_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/outdoor_hud_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/outdoor_hud_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/production_panel_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_panel_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/production_integration_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/production_integration_smoke.gd
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_production_smoke.log" timeout 90s "$GODOT_BIN" --headless --path godot --script res://tests/live_production_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/market_live_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/market_live_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/daily_life_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/daily_life_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/resident_request_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/resident_request_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/starter_pack_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/starter_pack_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/story_live_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/story_live_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/weekly_intro_scene_review.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/weekly_intro_scene_review.gd
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/overnight_cosmetics_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/overnight_cosmetics_smoke.gd
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/performance_269_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/performance_269_smoke.gd
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_trial_motion_smoke.log" timeout 240s "$GODOT_BIN" --headless --path godot --script res://tests/hero_trial_motion_smoke.gd
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/palace_practice_smoke.log" timeout 240s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/palace_practice_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_panel_smoke.log" timeout 60s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_panel_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/market_story_stage_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/market_story_stage_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/owner_hero_preview_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/owner_hero_preview_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_showroom_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_showroom_smoke.gd
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_showroom_owner_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_showroom_owner_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/route_frontage_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/route_frontage_smoke.gd
 
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/royal_store_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/royal_store_smoke.gd
@@ -178,8 +191,7 @@ jobs:
           LOTV_PHONE_UI_GEOMETRY_ONLY=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/phone_ui_visual_review-phone_ui_geometry_only.log" timeout 150s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/phone_ui_visual_review.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/repeated_mesh_index_review.log" timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/repeated_mesh_index_review.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_hud_idle_review.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_hud_idle_review.gd
-          python3 tools/strategy_asset_audit.py
-      - name: Render actual luxury-home preview and land distribution
+      - name: Render critical mobile startup and hero window
         run: |
           set -euo pipefail
           if ! command -v xvfb-run >/dev/null; then
@@ -188,9 +200,24 @@ jobs:
           fi
           export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/visual-review"
           mkdir -p "$LOTV_VISUAL_REVIEW_DIR"
+          # Fail early on an actual rendered mobile-style startup, before lengthy regressions.
+          export LOTV_MOBILE_STARTUP_VISUAL="$LOTV_VISUAL_REVIEW_DIR/mobile-startup"
+          mkdir -p "$LOTV_MOBILE_STARTUP_VISUAL"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-mobile-startup-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/mobile_startup_budget_smoke.gd
+          grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-mobile-startup-gl.log"
+          for f in mobile-startup-auto mobile-startup-high; do test -s "$LOTV_MOBILE_STARTUP_VISUAL/$f.png"; done
           # Verify the shipped default renderer without forcing a command-line fallback.
           # The owner's Android handset cannot initialize Vulkan; genuine GL previews are required.
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-owner-hero-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_showroom_owner_smoke.gd
+          grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-owner-hero-gl.log"
+          for preview in owner-portrait-phase0-ar.png owner-portrait-phase1-ar.png owner-portrait-phase0-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"; done
+          printf '%s\n' 'Targeted actual mobile startup and hero-window screenshots; no production account or phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
+
+      - name: Render complete native world regression (full release)
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.validation_profile == 'full') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[lotv-full]')) }}
+        run: |
+          set -euo pipefail
+          export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/visual-review"
           export LOTV_OVERNIGHT_VISUAL_DIR="$LOTV_VISUAL_REVIEW_DIR/overnight"
           mkdir -p "$LOTV_OVERNIGHT_VISUAL_DIR"
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-overnight-cosmetics-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/overnight_cosmetics_smoke.gd
@@ -202,7 +229,7 @@ jobs:
           for f in hero-line-run-12 hero-line-run-36 hero-line-duck-15 hero-line-strike-27 hero-line-strike-54 hero-line-strike-67; do test -s "$LOTV_HERO_MOTION_VISUAL_DIR/$f.png"; done
           export LOTV_PALACE_PRACTICE_VISUAL="$LOTV_VISUAL_REVIEW_DIR/palace-practice"
           mkdir -p "$LOTV_PALACE_PRACTICE_VISUAL"
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-palace-practice-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/palace_practice_smoke.gd
+          LOTV_TEST_LAZY_MOBILE=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-palace-practice-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/palace_practice_smoke.gd
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-palace-practice-gl.log"
           for f in practice-estate-exit practice-road practice-palace-portal practice-fountain-detour practice-four-line; do test -s "$LOTV_PALACE_PRACTICE_VISUAL/$f.png"; done
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-overnight-cosmetics-gl.log"
@@ -210,9 +237,9 @@ jobs:
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-owner-hero-gl.log"
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-royal-r4-gl.log"
           for preview in owner-portrait-phase0-ar.png owner-portrait-phase1-ar.png owner-portrait-phase0-en.png portrait-0-phase0-ar.png portrait-0-phase1-ar.png portrait-1-phase0-ar.png portrait-1-phase1-ar.png portrait-2-phase0-ar.png portrait-2-phase1-ar.png portrait-3-phase0-ar.png portrait-3-phase1-ar.png store-0-ar.png store-1-ar.png store-0-en.png store-1-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"; done
-          timeout 60s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/boot_visual_review.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-boot-gl.log" timeout 60s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/boot_visual_review.gd
           test -s "$LOTV_VISUAL_REVIEW_DIR/00-login-screen.png"
-          timeout 660s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/strategy_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-render.log"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-render.log" timeout 660s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/strategy_visual_review.gd
           if grep -Ei 'SHADER ERROR|shader.*(compilation failed|failed to compile)|Failed to compile shader' "$RUNNER_TEMP/lotv-render.log"; then exit 1; fi
           test -s "$LOTV_VISUAL_REVIEW_DIR/04-house-upgrade.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/07-villa-level5.png"
@@ -223,24 +250,24 @@ jobs:
           test -s "$LOTV_VISUAL_REVIEW_DIR/24-rocky-valley-approach.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/24-future-relocation-sites.png"
           test -s "$LOTV_VISUAL_REVIEW_DIR/18-bird-detail.png"
-          timeout 900s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/private_castle_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-private-render.log"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-private-render.log" timeout 900s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/private_castle_visual_review.gd
           if grep -Ei 'SHADER ERROR|shader.*(compilation failed|failed to compile)|Failed to compile shader|SCRIPT ERROR' "$RUNNER_TEMP/lotv-private-render.log"; then exit 1; fi
           for preview in 12-private-starter.png 13-private-developed.png 14-private-reverse.png 15-castle-on-map.png 16-private-tier1.png 19-exterior-same-keep.png 20-private-overview.png 21-private-farm-work.png 22-private-tier5-full-facade.png 23-private-olive-courtyard-horse.png 24-private-workshop-yard.png 25-private-context-arc.png 26-private-workshop-arc.png 27-private-production-marble.png 42-private-gold-mine.png 43-private-stone-quarry.png 44-private-timber-barn.png 45-reference-exterior-full.png 46-reference-interior-full.png; do
             test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"
           done
-          timeout 360s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/context_arc_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-context-render.log"
-          timeout 480s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/outdoor_hud_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-outdoor-hud-render.log"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-context-render.log" timeout 360s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/context_arc_visual_review.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-outdoor-hud-render.log" timeout 480s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/outdoor_hud_visual_review.gd
           if grep -Ei 'SHADER ERROR|SCRIPT ERROR|failed to compile shader' "$RUNNER_TEMP/lotv-context-render.log" "$RUNNER_TEMP/lotv-outdoor-hud-render.log"; then exit 1; fi
           for preview in 25-context-arc-village.png 26-context-arc-edge.png 30-outdoor-royal-hud.png 31-outdoor-own-castle-action.png 32-outdoor-market-en.png; do
             test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"
           done
-          timeout 540s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/production_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-production-render.log"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-production-render.log" timeout 540s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --resolution 540x960 --script res://tests/production_visual_review.gd
           if grep -Ei 'SHADER ERROR|SCRIPT ERROR|failed to compile shader' "$RUNNER_TEMP/lotv-production-render.log"; then exit 1; fi
           for preview in 33-private-production-panel-ar.png 34-market-hire-panel-ar.png 35-market-hire-panel-en.png; do
             test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"
           done
           # Match the real user's long portrait screen and OS locale, not only Arabic strings.
-          timeout 1800s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --language ar --resolution 720x1600 --script res://tests/phone_ui_visual_review.gd 2>&1 | tee "$RUNNER_TEMP/lotv-phone-ui-render.log"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-phone-ui-render.log" timeout 1800s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --rendering-method gl_compatibility --language ar --resolution 720x1600 --script res://tests/phone_ui_visual_review.gd
           if grep -Ei 'SHADER ERROR|SCRIPT ERROR|failed to compile shader' "$RUNNER_TEMP/lotv-phone-ui-render.log"; then exit 1; fi
           for preview in 36-phone-ar-private-workshop-arc.png 37-phone-ar-outdoor-hud.png 38-phone-ar-resident-arc.png 39-phone-ar-empty-site-arc.png 40-phone-ar-private-terrace-overview.png 41-phone-ar-private-keep-close.png; do
             test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"

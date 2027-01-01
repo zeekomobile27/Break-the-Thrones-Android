@@ -37,3 +37,18 @@ grep -Fx 'starting' "$tmp/timeout.log"
 mkdir "$tmp/not-a-log"
 expect_status 1 "$tmp/not-a-log" timeout 5s bash -c 'echo "PASS but logging failed"'
 echo "PASS fail-closed Godot command/log validation: exit0 engine errors, command exit, timeout, stderr, arguments, environment, write failure"
+
+# A Godot assertion can leave the process alive: fail well before the original timeout.
+start=$(date +%s%N)
+expect_status 1 "$tmp/fatal-sleep.log" timeout 10s bash -c 'echo "SCRIPT ERROR: Assertion failed: hall"; sleep 8'
+elapsed_ms=$(( ($(date +%s%N) - start) / 1000000 ))
+test "$elapsed_ms" -lt 3000
+grep -Fx 'SCRIPT ERROR: Assertion failed: hall' "$tmp/fatal-sleep.log"
+echo "PASS fatal assertion + sleeping process terminated in ${elapsed_ms}ms"
+# Hostile/stuck test subprocess ignoring TERM must still stop; timeout remains unchanged.
+start=$(date +%s%N)
+expect_status 1 "$tmp/ignore-term.log" timeout 10s bash -c 'trap "" TERM; echo "SCRIPT ERROR: Assertion failed: synthetic"; sleep 8'
+elapsed_ms=$(( ($(date +%s%N) - start) / 1000000 ))
+test "$elapsed_ms" -lt 3000
+grep -Fx 'SCRIPT ERROR: Assertion failed: synthetic' "$tmp/ignore-term.log"
+echo "PASS definite fatal ignoring TERM terminated in ${elapsed_ms}ms"

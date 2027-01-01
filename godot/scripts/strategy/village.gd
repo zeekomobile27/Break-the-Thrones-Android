@@ -8,10 +8,10 @@ const NPC_HOME = preload("res://art/world/referencehome1.glb")
 const CASTLE_APPEARANCE=preload("res://scripts/strategy/castle_appearance.gd")
 const LION_DECORATION=preload("res://scripts/strategy/lion_decoration.gd")
 var local_lion_test_seat:=-1
-const CASTLE_WALLS = preload("res://art/world/referencecastlewalls.glb")
-const MOUNTED_CASTLE_WALLS = preload("res://art/world/referencemountedcastlewalls.glb")
+var CASTLE_WALLS:PackedScene
+var MOUNTED_CASTLE_WALLS:PackedScene
 const PUBLIC_VALLEY_ROADS = preload("res://art/world/public_valley_road_mask.png")
-const ROYAL_PALACE = preload("res://art/world/referencepalace.glb")
+var ROYAL_PALACE:PackedScene
 const REFERENCE_TREE = preload("res://art/world/reference_tree.glb")
 const REFERENCE_TREE_FAR = preload("res://art/world/reference_tree_far.glb")
 const REFERENCE_TREE_OVERVIEW = preload("res://art/world/reference_tree_overview.glb")
@@ -25,7 +25,7 @@ const ORCHARD_CELL_SIZE := 16.0
 const REFERENCE_SHRUB = preload("res://art/world/reference_shrub.glb")
 const REFERENCE_STALL = preload("res://art/world/referencestall.glb")
 const CLAY_POT = preload("res://art/world/planter_pot_clay.glb")
-const CERAMIC_POT = preload("res://art/world/ceramic_pot.glb")
+var CERAMIC_POT:PackedScene
 const WELL = preload("res://art/world/well.glb")
 const PALM = preload("res://art/world/palma.glb")
 const PALM_LOD = preload("res://art/world/palmalod.glb")
@@ -127,55 +127,143 @@ const DISTANT_ARCHITECTURE_ACTIVATE_DISTANCE:=160.0
 const CAMERA_TERRAIN_CELL:=8.0
 var camera_terrain_heights:Dictionary={}
 
-# Device-only quality preference. Restore native 3D pixels by default;
-# balanced and smooth are deliberate user choices, never silent degradation.
+# Device-only quality preference. Desktop retains native pixels by default;
+# Android opts into automatic stability, with original high quality selectable.
 # Both scenes share the root viewport. Camera, assets, lighting and UI stay fixed.
 const QUALITY_MODES=["high","balanced","smooth"]
 const QUALITY_SCALES={"high":1.0,"balanced":.92,"smooth":.78}
 const QUALITY_FILE="user://lotv_graphics.cfg"
 var render_quality_mode:="high"
 var _render_quality_preference_path:=QUALITY_FILE
+# Android starts the private estate without instantiating the outdoor world.
+# A forced flag is used only by offline fixtures to exercise the same path.
+var defer_exterior_build:=false
+var exterior_ready:=false
+var mobile_runtime_budget:=false
+var mobile_auto_level:=1
+var _mobile_sample_time:=0.0
+var _mobile_sample_sum:=0.0
+var _mobile_sample_frames:=0
+var _mobile_fast_windows:=0
+var _mobile_shadow_cadence:=0.0
+var _mobile_sun:DirectionalLight3D
+const MOBILE_AUTO_SCALES=[.92,.85,.70]
+const MOBILE_AUTO_LOD=[2.0,2.5,3.0]
 
 func _load_render_quality()->void:
-	render_quality_mode="high"
+	render_quality_mode="auto" if mobile_runtime_budget else "high"
 	var config:=ConfigFile.new()
 	if config.load(_render_quality_preference_path)==OK:
-		var saved:Variant=config.get_value("graphics","quality","high")
-		if saved is String and saved in QUALITY_MODES:render_quality_mode=saved
+		var saved:Variant=config.get_value("graphics","quality",render_quality_mode)
+		# Migrate the pre-budget preference once on Android. The owner can
+		# explicitly select the original high mode again thereafter.
+		if mobile_runtime_budget and int(config.get_value("graphics","budget_version",0))<1:return
+		if saved is String and (saved in QUALITY_MODES or (mobile_runtime_budget and saved=="auto")):render_quality_mode=saved
 
 func _apply_mobile_render_budget(force_mobile:bool=false)->void:
-	if OS.has_feature("android") or force_mobile:
+	if mobile_runtime_budget:
+		var viewport:=get_viewport()
+		Engine.max_fps=30
+		var scale:float=MOBILE_AUTO_SCALES[mobile_auto_level] if render_quality_mode=="auto" else QUALITY_SCALES[render_quality_mode]
+		viewport.scaling_3d_scale=scale
+		# Keep full-quality assets and the approved sun/camera. Remove only
+		# multisample framebuffer cost in the adaptive/balanced modes.
+		viewport.msaa_3d=Viewport.MSAA_2X if render_quality_mode=="high" else Viewport.MSAA_DISABLED
+		viewport.mesh_lod_threshold=float(MOBILE_AUTO_LOD[mobile_auto_level]) if render_quality_mode=="auto" else (1.0 if render_quality_mode=="high" else (2.0 if render_quality_mode=="balanced" else 3.0))
+		_apply_mobile_shadow_budget()
+	elif force_mobile:
 		get_viewport().scaling_3d_scale=float(QUALITY_SCALES[render_quality_mode])
 
+func _apply_mobile_shadow_budget()->void:
+	if not mobile_runtime_budget:return
+	if not is_instance_valid(_mobile_sun):
+		for child in get_children():
+			if child is DirectionalLight3D:
+				_mobile_sun=child
+				break
+	if not is_instance_valid(_mobile_sun):return
+	# Limit only the expensive distance budget of the world shadow maps.
+	# The sun's direction/energy/color and actual mesh shadows remain.
+	# The original approved 180m / four cascades return in explicit High.
+	var tier:=mobile_auto_level if render_quality_mode=="auto" else (0 if render_quality_mode=="balanced" else 1)
+	var active:=get_viewport().get_camera_3d()
+	var focal_distance:=distance
+	if is_instance_valid(active) and active!=camera:
+		focal_distance=active.size/(2.0*tan(deg_to_rad(active.fov*.5)))
+	var desired_range:=180.0 if render_quality_mode=="high" else minf(180.0,maxf([92.0,78.0,65.0][tier],focal_distance+38.0))
+	# Quantize distance to avoid rebuilding the shadow map every pan frame.
+	desired_range=minf(180.0,ceilf(desired_range/8.0)*8.0)
+	if not is_equal_approx(_mobile_sun.directional_shadow_max_distance,desired_range):
+		_mobile_sun.directional_shadow_max_distance=desired_range
+	var split_mode:=DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if render_quality_mode=="high" or tier==0 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	if _mobile_sun.directional_shadow_mode!=split_mode:_mobile_sun.directional_shadow_mode=split_mode
+
+func _tick_mobile_budget(delta:float)->void:
+	if not mobile_runtime_budget or get_viewport().disable_3d:return
+	_mobile_shadow_cadence+=delta
+	if _mobile_shadow_cadence>=.5:
+		_mobile_shadow_cadence=0.0
+		_apply_mobile_shadow_budget()
+	if render_quality_mode!="auto":return
+	if delta<=0.0 or not is_finite(delta):return
+	_mobile_sample_time+=delta
+	_mobile_sample_sum+=minf(delta,.25)
+	_mobile_sample_frames+=1
+	if _mobile_sample_time<2.0:return
+	var average:=_mobile_sample_sum/maxi(1,_mobile_sample_frames)
+	_mobile_sample_time=0.0
+	_mobile_sample_sum=0.0
+	_mobile_sample_frames=0
+	var next:=mobile_auto_level
+	if average>.048:
+		next=mini(mobile_auto_level+1,MOBILE_AUTO_SCALES.size()-1)
+		_mobile_fast_windows=0
+	elif average<.035:
+		_mobile_fast_windows+=1
+		if _mobile_fast_windows>=8:
+			next=maxi(0,mobile_auto_level-1)
+			_mobile_fast_windows=0
+	else:_mobile_fast_windows=0
+	if next!=mobile_auto_level:
+		mobile_auto_level=next
+		_apply_mobile_render_budget()
+
 func _cycle_render_quality(persist:bool=true)->void:
-	var index:int=QUALITY_MODES.find(render_quality_mode)
-	render_quality_mode=QUALITY_MODES[(index+1)%QUALITY_MODES.size()]
+	var modes:Array=["auto","high","balanced","smooth"] if mobile_runtime_budget else QUALITY_MODES
+	var index:int=modes.find(render_quality_mode)
+	render_quality_mode=modes[(index+1)%modes.size()]
+	_mobile_sample_time=0.0
+	_mobile_sample_sum=0.0
+	_mobile_sample_frames=0
+	_mobile_fast_windows=0
 	_apply_mobile_render_budget(true)
 	if persist:
 		var config:=ConfigFile.new()
 		config.set_value("graphics","quality",render_quality_mode)
+		config.set_value("graphics","budget_version",1)
 		config.save(_render_quality_preference_path)
 
 func _render_quality_caption(lang:String)->String:
+	if render_quality_mode=="auto":return "الجودة: تلقائية" if lang=="ar" else "Graphics: Automatic"
 	if lang=="ar":return str({"high":"الجودة: عالية (100%)","balanced":"الجودة: متوازنة (92%)","smooth":"الجودة: سلسة (78%)"}[render_quality_mode])
 	return str({"high":"Graphics: High (100%)","balanced":"Graphics: Balanced (92%)","smooth":"Graphics: Smooth (78%)"}[render_quality_mode])
 
 func _ready() -> void:
-	Engine.max_fps = 60
+	mobile_runtime_budget=mobile_runtime_budget or OS.has_feature("android")
+	Engine.max_fps = 30 if mobile_runtime_budget else 60
 	_load_render_quality()
 	_apply_mobile_render_budget()
 	root_geometry = Node3D.new()
 	add_child(root_geometry)
 	_setup_environment()
+	_apply_mobile_shadow_budget()
 	_setup_materials()
-	_build_village()
-	_batch_static_decor(root_geometry)
-	for i in npc_homes.size():
-		_register_landmark("resident",i,npc_homes[i],npc_home_bounds)
-	_setup_life()
-	for i in residents.size():
-		_register_landmark("person",i,residents[i].node,AABB(Vector3(-.42,0,-.42),Vector3(.84,1.90,.84)))
-	_filter_materials(root_geometry)
+	if defer_exterior_build:
+		_prepare_plot_records()
+		_make_selection()
+		root_geometry.hide()
+		root_geometry.process_mode=Node.PROCESS_MODE_DISABLED
+	else:_ensure_exterior()
 	camera = Camera3D.new()
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.fov = 53
@@ -185,6 +273,71 @@ func _ready() -> void:
 	camera.make_current()
 	_sync_camera(1.0)
 	_setup_ui()
+
+# The authoritative seat records exist before the exterior render tree.
+# Map geometry is neither needed for private receipts nor private camera.
+func _prepare_plot_records()->void:
+	if not lots.is_empty():return
+	for row in 10:
+		for col in 10:
+			var x:float=(float(col)-4.5)*13.5+(-14.75 if col<5 else 14.75)
+			var z:float=(float(row)-4.5)*14.0
+			lots.append({"id":lots.size()+1,"holder":null,"tier":0,"farmTier":0,"expanded":false,"name":"","owned":false,"position":Vector3(x,0,z),"visual":null,"residence":null})
+
+func _ensure_exterior()->void:
+	if exterior_ready:return
+	CASTLE_WALLS=load("res://art/world/referencecastlewalls.glb")
+	MOUNTED_CASTLE_WALLS=load("res://art/world/referencemountedcastlewalls.glb")
+	ROYAL_PALACE=load("res://art/world/referencepalace.glb")
+	CERAMIC_POT=load("res://art/world/ceramic_pot.glb")
+	assert(CASTLE_WALLS!=null and MOUNTED_CASTLE_WALLS!=null and ROYAL_PALACE!=null and CERAMIC_POT!=null)
+	_build_village()
+	_batch_static_decor(root_geometry)
+	for i in npc_homes.size():
+		_register_landmark("resident",i,npc_homes[i],npc_home_bounds)
+	_setup_life()
+	for i in residents.size():
+		_register_landmark("person",i,residents[i].node,AABB(Vector3(-.42,0,-.42),Vector3(.84,1.90,.84)))
+	_filter_materials(root_geometry)
+	exterior_ready=true
+
+# On Android, returning home releases the exterior's unique geometry and
+# map-only scene references. Retain the verified logical plots, receipt,
+# private scene, camera controls, and all local testing flags.
+func _release_exterior()->void:
+	if not exterior_ready:return
+	if is_instance_valid(distant_architecture_review):
+		distant_architecture_review.invalidate()
+		distant_architecture_review.free()
+		distant_architecture_review=null
+	selected_landmark={}
+	for lot in lots:
+		lot.holder=null
+		lot.visual=null
+		lot.residence=null
+		lot.erase("cosmetic_bounds")
+		lot.erase("lion_preview_active")
+	npc_homes.clear()
+	landmarks.clear()
+	residents.clear()
+	birds.clear()
+	relocation_plots.clear()
+	home_bounds_by_tier.clear()
+	camera_terrain_heights.clear()
+	royal_palace=null
+	selection=null
+	root_geometry.free()
+	root_geometry=Node3D.new()
+	add_child(root_geometry)
+	root_geometry.hide()
+	root_geometry.process_mode=Node.PROCESS_MODE_DISABLED
+	_make_selection()
+	CASTLE_WALLS=null
+	MOUNTED_CASTLE_WALLS=null
+	ROYAL_PALACE=null
+	CERAMIC_POT=null
+	CASTLE_APPEARANCE.release_map_cache()
+	exterior_ready=false
 
 func _setup_environment() -> void:
 	var s := DirectionalLight3D.new()
@@ -873,22 +1026,14 @@ func _build_village() -> void:
 	_cache_camera_terrain(terrain_instance)
 	# A market square splits four neighborhoods. Every reserved plot has a unique
 	# ID and non-overlapping footprint; none represents an authenticated account.
-	var plot_id := 0
-	for row in 10:
-		for col in 10:
-			var x := (float(col) - 4.5) * 13.5 + (-14.75 if col < 5 else 14.75)
-			var z := (float(row) - 4.5) * 14.0
-			var p := Vector3(x,0,z)
-			var holder := Node3D.new()
-			holder.name = "Plot_%03d" % (plot_id+1)
-			root_geometry.add_child(holder)
-			holder.position = p
-			# Reserved player land starts empty. A real player construction will
-			# eventually be a server-authoritative state change; never fake occupied slots.
-			var tier := 0
-			lots.append({"id":plot_id+1,"holder":holder,"tier":tier,"farmTier":0,"expanded":false,"name":"","owned":false,"position":p,"visual":null})
-			_build_plot(plot_id)
-			plot_id += 1
+	_prepare_plot_records()
+	for plot_id in lots.size():
+		var holder:=Node3D.new()
+		holder.name="Plot_%03d"%(plot_id+1)
+		root_geometry.add_child(holder)
+		holder.position=lots[plot_id].position
+		lots[plot_id].holder=holder
+		_build_plot(plot_id)
 	# Twenty system households, deliberately far apart and outside player
 	# parcels: four on each side and four independent central avenue sites.
 	var positions: Array[Vector3] = []
@@ -946,6 +1091,10 @@ func _build_village() -> void:
 	for side in [-1,1]:
 		for z in [5.3,10.5]:
 			_module(REFERENCE_SHRUB,royal_palace,Vector3(side*8.7,.79,z),Vector3.ONE*.67,float(side)+z)
+	_make_selection()
+
+func _make_selection()->void:
+	if is_instance_valid(selection):return
 	var mesh := BoxMesh.new()
 	mesh.size = Vector3(12.4,0.035,11.0)
 	var m := StandardMaterial3D.new()
@@ -1753,6 +1902,7 @@ func _anchor_shift(anchor: Vector3,screen: Vector2) -> bool:
 	return true
 
 func _process(delta: float) -> void:
+	if DisplayServer.get_name()!="headless":_tick_mobile_budget(delta)
 	clock += delta
 	if camera and camera.current:
 		_update_gesture()

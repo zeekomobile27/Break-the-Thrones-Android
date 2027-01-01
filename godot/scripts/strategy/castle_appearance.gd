@@ -54,6 +54,9 @@ static func scene_for(home_tier:int,estate:bool,skin:String=FREE_SKIN)->PackedSc
 	if not estate and asset!=null:_map_scenes[path]=asset
 	return asset
 
+static func release_map_cache()->void:
+	_map_scenes.clear()
+
 static func local_scale(home_tier:int,estate:bool)->Vector3:
 	if estate:return Vector3.ONE
 	# Level one is the genuine NPC resident home, not a shrunken castle.

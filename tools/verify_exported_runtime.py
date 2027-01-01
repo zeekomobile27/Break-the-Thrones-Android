@@ -7,6 +7,7 @@ import os, pathlib, re, struct, subprocess, sys, tempfile, zipfile
 from prepare_strategy_export import selected_resources, references
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 RUNTIME_SMOKES = (
+    ("mobile_startup_budget_smoke.gd", "PASS MOBILE_STARTUP_BUDGET actual private-first scene"),
     ("market_story_stage_smoke.gd", "PASS optional actual market scene"),
     ("owner_hero_preview_smoke.gd", "PASS exact four living portraits"),
     ("hero_showroom_owner_smoke.gd", "PASS approved static showroom + exact four 2D living portraits"),
@@ -125,7 +126,8 @@ with zipfile.ZipFile(apk) as z:
             fixture.write_bytes((ROOT/"godot/tests"/base).read_bytes())
         for test, marker in RUNTIME_SMOKES:
             result=subprocess.run([godot,"--headless","--language","ar","--path",str(dest),"--script",
-                str(ROOT/"godot/tests"/test)],capture_output=True,text=True,timeout=180)
+                str(ROOT/"godot/tests"/test)],capture_output=True,text=True,timeout=180,
+                env={**os.environ,"LOTV_TEST_LAZY_MOBILE":"1"} if test=="palace_practice_smoke.gd" else None)
             log=result.stdout+result.stderr
             print(log)
             if result.returncode or marker not in log or any(word in log for word in ("SCRIPT ERROR","Parse Error","Lambda capture","ObjectDB instance was leaked","ObjectDB instances were leaked")):

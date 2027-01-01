@@ -362,7 +362,7 @@ func _warm_world()->bool:
 	keep_warm=true
 	if loaded_world!=null or warm_in_flight:
 		return true
-	var err:=ResourceLoader.load_threaded_request(WORLD,"PackedScene",true)
+	var err:=ResourceLoader.load_threaded_request(WORLD,"PackedScene",not OS.has_feature("android"))
 	var load_status:=ResourceLoader.load_threaded_get_status(WORLD)
 	warm_in_flight=err==OK or load_status==ResourceLoader.THREAD_LOAD_LOADED or load_status==ResourceLoader.THREAD_LOAD_IN_PROGRESS
 	if warm_in_flight:
