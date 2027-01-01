@@ -1871,7 +1871,6 @@ func _sync_camera(blend: float) -> void:
 	camera_yaw=VILLAGE_YAW
 	camera_pitch=VILLAGE_PITCH
 	camera.transform=_camera_pose(focus,distance,VILLAGE_YAW,VILLAGE_PITCH)
-	if is_instance_valid(occupied_plot_renderer):occupied_plot_renderer.sync_camera()
 
 func _camera_pose(at: Vector3, zoom: float, _heading: float, _elevation: float) -> Transform3D:
 	var dir:=Vector3(sin(VILLAGE_YAW)*cos(VILLAGE_PITCH),sin(VILLAGE_PITCH),cos(VILLAGE_YAW)*cos(VILLAGE_PITCH))

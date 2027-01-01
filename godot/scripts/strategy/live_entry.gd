@@ -691,6 +691,9 @@ func _show_village() -> void:
 		desired_distance=150.0
 	_clamp_focus()
 	_sync_camera(1.0)
+	# The camera is now current and the exterior is visible. Prepare the shared
+	# plot stream before the first frame, without altering the approved camera.
+	if is_instance_valid(occupied_plot_renderer):occupied_plot_renderer.sync_camera(true)
 	_apply_mobile_shadow_budget()
 	var batch:Node=root_geometry.get_node_or_null("FixedSectorInstances")
 	if is_instance_valid(batch):batch.sync_camera(true)
