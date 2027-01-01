@@ -2,6 +2,7 @@
 // intact; all new strategy state lives in a separate namespace. One existing
 // callable handles the requests. There is no client-side authoritative economy.
 import {DomainError} from './allocation.mjs';
+import {routeHints,hintedOrdinal,rememberOrdinal} from './strategy-routing.mjs';
 import {PRODUCTION_ACTIONS,PRODUCTION_CATALOG,productionHasSite,validProductionSite,productionClock,settleProduction,projectProduction,mutateProduction} from './production.mjs';
 import {STARTER_PACK_ACTION,projectStarterPack,claimStarterPack} from './starter-pack.mjs';
 import {MARKET_ACTIONS,isMarketAction,validateMarketRequest,projectMarket,mutateMarket,marketReceipt} from './market.mjs';
@@ -42,30 +43,6 @@ const requestIdValid=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{12,80}$/.test(id)
 // recent ID ring on the same document as an additional misuse guard; no new
 // request documents or Firestore operations are needed.
 const REQUEST_HISTORY_LIMIT=64;
-// Instance-local routing hints only. Never store user/auth records, balances,
-// receipts, ownership, or village document data. Every request still reads
-// and validates the live player and village in a single transaction.
-const ROUTE_HINT_LIMIT=512;
-const ROUTE_HINT_TTL_MS=60_000;
-const storeRouteHints=new WeakMap();
-function routeHints(store){
- let hints=storeRouteHints.get(store);
- if(!hints){hints=new Map();storeRouteHints.set(store,hints);}
- return hints;
-}
-function hintedOrdinal(hints,uid,nowMs){
- const entry=hints.get(uid);
- if(!entry)return null;
- if(nowMs<entry.at||nowMs-entry.at>=ROUTE_HINT_TTL_MS){hints.delete(uid);return null;}
- return entry.ordinal;
-}
-function rememberOrdinal(hints,uid,ordinal,nowMs){
- if((hints.get(uid)?.at??-1)>nowMs)return;
- hints.delete(uid);
- if(!Number.isSafeInteger(ordinal)||ordinal<1)return;
- hints.set(uid,{ordinal,at:nowMs});
- if(hints.size>ROUTE_HINT_LIMIT) hints.delete(hints.keys().next().value);
-}
 function validUid(uid){if(typeof uid!=='string'||!uid||uid.length>128||/[\/\p{C}]/u.test(uid))err('unauthenticated','AUTH_REQUIRED');}
 function validName(name){
  if(typeof name!=='string'||name.length>100)err('invalid-argument','NAME_INVALID');
@@ -242,7 +219,10 @@ export async function strategyAction(store,uid,request,{now=Date.now}={}){
   const na={schemaVersion:STRATEGY_SCHEMA,openVillage:updated.memberCount===STRATEGY_CAPACITY?ordinal+1:ordinal};
   tx.create(pp,{...player,createdAt:tx.serverTime()});
   if(existing)tx.write(vp,updated);else tx.create(vp,updated);
-  if(alloc)tx.write(REG,na);else tx.create(REG,na);
+  // Existing open-village pointer is read transactionally; do not rewrite
+  // an identical allocator document on every ordinary admission. Village
+  // occupancy itself remains the serialized concurrency boundary.
+  if(!alloc)tx.create(REG,na);else if(alloc.openVillage!==na.openVillage)tx.write(REG,na);
   confirmedOrdinal=ordinal;
   return response(player,updated,nowMs);
  });

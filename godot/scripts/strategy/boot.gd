@@ -8,13 +8,22 @@ const SPLASH=preload("res://scripts/strategy/legacy_splash.gd")
 static var _splash_shown_this_process:=false
 var legacy_splash:Control
 var login_scenery:TextureRect
+var brand_logo:TextureRect
+var language_button:Button
+var last_failure_code:=""
+const LOGIN_ART="res://assets/ui/branding/kingdom_banners_login_background.jpg"
+const FALLBACK_ART="res://assets/ui/showroom/reference-hall-distant.jpg"
+const BRAND_ART="res://assets/ui/branding/kingdom_banners_icon.png"
+const GOLD_ACCENT=Color("#d8b77b")
+const IVORY=Color("#f5efdf")
+const QUIET=Color("#b9bdba")
 const ROYAL=preload("res://scripts/strategy/royal_window.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const WORLD="res://scenes/strategy/live_village.tscn"
 # Future approved opening cinematic. Optional while its asset is absent;
 # once supplied it precedes all sign-in/restore and world prewarming.
 const INTRO_SCENE="res://scenes/strategy/onboarding_cinematic.tscn"
-const INTRO_MARKER="user://lotv_onboarding_seen_v1"
+const INTRO_MARKER="user://lotv_onboarding_seen_v2"
 var entry_intro:Control
 var session:VillageSession
 var body:VBoxContainer
@@ -118,116 +127,174 @@ func _dismiss_splash()->void:
 func _t(ar:String,en:String)->String:
 	return ar if language=="ar" else en
 
+func _flat(fill:Color,border:Color,radius:int=12,margin_x:int=16,margin_y:int=12)->StyleBoxFlat:
+	var skin:=StyleBoxFlat.new()
+	skin.bg_color=fill
+	skin.border_color=border
+	skin.set_border_width_all(1)
+	skin.set_corner_radius_all(radius)
+	skin.content_margin_left=margin_x
+	skin.content_margin_right=margin_x
+	skin.content_margin_top=margin_y
+	skin.content_margin_bottom=margin_y
+	return skin
+
 func _build()->void:
-	var scenery:=TextureRect.new()
-	login_scenery=scenery
-	scenery.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
-	scenery.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	scenery.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	add_child(scenery)
-	scenery.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var bg:=ColorRect.new()
-	bg.color=Color(.075,.046,.025)
-	add_child(bg)
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	var glow:=ShaderMaterial.new()
-	var sh:=Shader.new()
-	sh.code="""shader_type canvas_item;
-void fragment() {
-	vec2 p=UV-vec2(.5,.35);
-	float falloff=1.0-smoothstep(.08,.72,length(p));
-	float grain=fract(sin(dot(floor(UV*vec2(540.,960.)),vec2(12.9898,78.233)))*43758.5453);
-	COLOR=vec4(mix(vec3(.055,.032,.019),vec3(.19,.103,.043),falloff)+grain*.010,mix(.88,.53,falloff));
+	# Solid graphite base remains intentional even with all 2D art released.
+	var base:=ColorRect.new()
+	base.color=Color("#10191b")
+	base.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	add_child(base)
+	base.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	login_scenery=TextureRect.new()
+	login_scenery.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	login_scenery.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	login_scenery.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	add_child(login_scenery)
+	login_scenery.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Tonal vignette only; no grain, animation, viewport or 3D behind login.
+	var overlay:=ColorRect.new()
+	overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	add_child(overlay)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var material:=ShaderMaterial.new()
+	var shader:=Shader.new()
+	shader.code="""shader_type canvas_item;
+void fragment(){
+	float edge=smoothstep(.24,.78,abs(UV.x-.5)*1.55);
+	float shade=mix(.13,.54,smoothstep(.18,.98,UV.y));
+	COLOR=vec4(.035,.065,.068,clamp(shade+edge*.16,.0,.76));
 }"""
-	glow.shader=sh
-	bg.material=glow
+	material.shader=shader
+	overlay.material=material
 	var scroll:=ScrollContainer.new()
 	add_child(scroll)
 	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	scroll.offset_left=16
-	scroll.offset_right=-16
+	scroll.offset_left=18
+	scroll.offset_right=-18
 	scroll.offset_top=20
 	scroll.offset_bottom=-20
 	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
-	var center:=CenterContainer.new()
-	center.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	center.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	scroll.add_child(center)
+	ROYAL.apply_scroll_skin(scroll)
+	var layout:=VBoxContainer.new()
+	layout.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	layout.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	layout.add_theme_constant_override("separation",0)
+	scroll.add_child(layout)
+	var top:=Control.new()
+	top.custom_minimum_size.y=22
+	top.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	top.size_flags_stretch_ratio=1.45
+	top.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	layout.add_child(top)
+	var row:=CenterContainer.new()
+	row.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	layout.add_child(row)
 	page=PanelContainer.new()
-	center.add_child(page)
-	page.custom_minimum_size.x=minf(610.0,maxf(280.0,get_viewport_rect().size.x-42.0))
+	row.add_child(page)
+	var bottom:=Control.new()
+	bottom.custom_minimum_size.y=12
+	bottom.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	bottom.size_flags_stretch_ratio=.55
+	bottom.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	layout.add_child(bottom)
 	var theme:=Theme.new()
 	theme.default_font=FONT
-	theme.default_font_size=24
-	var panel:=StyleBoxFlat.new()
-	panel.bg_color=Color(.12,.071,.037,.98)
-	panel.border_color=Color(.67,.43,.18)
-	panel.set_border_width_all(2)
-	panel.set_corner_radius_all(16)
-	panel.content_margin_left=26
-	panel.content_margin_right=26
-	panel.content_margin_top=24
-	panel.content_margin_bottom=24
+	theme.default_font_size=23
+	var panel:=_flat(Color(.043,.066,.072,.91),Color(.72,.59,.36,.70),22,26,26)
+	panel.shadow_color=Color(0,0,0,.45)
+	panel.shadow_size=14
+	panel.shadow_offset=Vector2(0,7)
 	theme.set_stylebox("panel","PanelContainer",panel)
-	var normal:=panel.duplicate() as StyleBoxFlat
-	normal.bg_color=Color(.29,.16,.072)
-	normal.content_margin_top=12
-	normal.content_margin_bottom=12
-	for key in ["normal","hover","pressed","focus","disabled"]:
-		theme.set_stylebox(key,"Button",normal)
-	var field:=panel.duplicate() as StyleBoxFlat
-	field.bg_color=Color(.072,.045,.026)
-	field.content_margin_left=14
-	field.content_margin_right=14
-	theme.set_stylebox("normal","LineEdit",field)
-	theme.set_stylebox("focus","LineEdit",field)
-	theme.set_color("font_color","Label",Color(1,.87,.64))
-	theme.set_color("font_color","Button",Color(1,.9,.72))
-	theme.set_color("font_color","LineEdit",Color(1,.92,.78))
-	theme.set_color("font_placeholder_color","LineEdit",Color(.70,.57,.42))
+	theme.set_stylebox("normal","LineEdit",_flat(Color("#101d20"),Color("#536162"),12,17,12))
+	theme.set_stylebox("focus","LineEdit",_flat(Color("#172427"),GOLD_ACCENT,12,17,12))
+	theme.set_stylebox("read_only","LineEdit",_flat(Color("#111a1b"),Color("#414c4d"),12,17,12))
+	theme.set_color("font_color","Label",IVORY)
+	theme.set_color("font_color","Button",IVORY)
+	theme.set_color("font_color","LineEdit",IVORY)
+	theme.set_color("font_placeholder_color","LineEdit",Color("#929f9f"))
 	page.theme=theme
-	page.add_theme_stylebox_override("panel",ROYAL.panel_style(26))
 	body=VBoxContainer.new()
-	body.add_theme_constant_override("separation",15)
+	body.add_theme_constant_override("separation",12)
 	page.add_child(body)
+	resized.connect(_layout_entry)
+	_layout_entry()
+
+func _layout_entry()->void:
+	if is_instance_valid(page):page.custom_minimum_size.x=minf(622.0,maxf(260.0,size.x-44.0))
+
+func _ensure_login_art()->void:
+	# If a canceled auth prewarm is still draining, don't overlap a large
+	# world import with fresh 2D textures. The graphite base remains visible.
+	if warm_in_flight:return
+	if not is_instance_valid(login_scenery) or login_scenery.texture!=null:return
+	var path:=LOGIN_ART if ResourceLoader.exists(LOGIN_ART,"Texture2D") else FALLBACK_ART
+	login_scenery.texture=ResourceLoader.load(path,"Texture2D",ResourceLoader.CACHE_MODE_IGNORE) as Texture2D
+
+func _label(text:String,fs:int,color:Color=IVORY,align:HorizontalAlignment=HORIZONTAL_ALIGNMENT_CENTER)->Label:
+	var l:=Label.new()
+	l.text=text
+	l.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	l.horizontal_alignment=align
+	l.add_theme_font_size_override("font_size",fs)
+	l.add_theme_color_override("font_color",color)
+	return l
+
+func _field_label(text:String)->void:
+	body.add_child(_label(text,20,QUIET,HORIZONTAL_ALIGNMENT_RIGHT if language=="ar" else HORIZONTAL_ALIGNMENT_LEFT))
+
+func _view_heading(title:String,subtitle:String="")->void:
+	body.add_child(_label(title,36,IVORY))
+	if not subtitle.is_empty():body.add_child(_label(subtitle,21,QUIET))
+
+func _divider(text:String)->void:
+	var row:=HBoxContainer.new()
+	row.add_theme_constant_override("separation",14)
+	for i in range(2):
+		var line:=HSeparator.new()
+		line.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		row.add_child(line)
+		if i==0:row.add_child(_label(text,18,QUIET))
+	body.add_child(row)
 
 func _clear()->void:
+	if is_instance_valid(brand_logo):brand_logo.texture=null
 	for child in body.get_children():
 		body.remove_child(child)
 		child.queue_free()
 	action_buttons.clear()
 	status=null
 	progress=null
-	var seal:=TextureRect.new()
-	seal.texture=load("res://assets/ui/lotv-auth-seal.png")
-	seal.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
-	seal.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	seal.custom_minimum_size.y=190 if state=="login" else 104
-	body.add_child(seal)
-	var mark:=Label.new()
-	mark.text="✦ ─── ✦ ─── ✦"
-	mark.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	mark.add_theme_color_override("font_color",Color(.77,.49,.20))
-	body.add_child(mark)
-	var title:=Label.new()
-	title.text=_t("رايات الممالك: حرب القلاع","Kingdom Banners: Castle War")
-	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size",38)
-	var title_frame:=PanelContainer.new()
-	title_frame.add_theme_stylebox_override("panel",ROYAL.heading_style(12))
-	body.add_child(title_frame)
-	title_frame.add_child(title)
-	var subtitle:=Label.new()
-	subtitle.text=_t("تسجيل الدخول إلى عالمك","Sign in to your world") if state=="login" else _t("مرحبًا بك في الوادي","Welcome to the valley")
-	subtitle.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	subtitle.add_theme_font_size_override("font_size",19)
-	body.add_child(subtitle)
-	var lang:=_button("English" if language=="ar" else "العربية",_toggle_language,false)
-	lang.custom_minimum_size.y=42
-	lang.disabled=state=="loading" or busy
+	email_field=null
+	password_field=null
+	brand_logo=null
+	body.layout_direction=Control.LAYOUT_DIRECTION_RTL if language=="ar" else Control.LAYOUT_DIRECTION_LTR
+	var brand:=HBoxContainer.new()
+	brand.add_theme_constant_override("separation",12)
+	body.add_child(brand)
+	if state in ["login","verify","error"]:
+		brand_logo=TextureRect.new()
+		if not warm_in_flight:
+			brand_logo.texture=ResourceLoader.load(BRAND_ART,"Texture2D",ResourceLoader.CACHE_MODE_IGNORE) as Texture2D
+		brand_logo.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+		brand_logo.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		brand_logo.custom_minimum_size=Vector2(72,72)
+		brand_logo.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		brand.add_child(brand_logo)
+	var title:=_label(_t("رايات الممالك: حرب القلاع","Kingdom Banners: Castle War"),26,GOLD_ACCENT,HORIZONTAL_ALIGNMENT_RIGHT if language=="ar" else HORIZONTAL_ALIGNMENT_LEFT)
+	title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	title.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	brand.add_child(title)
+	language_button=_make_button("English" if language=="ar" else "العربية",_toggle_language,"text",false)
+	language_button.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
+	language_button.custom_minimum_size=Vector2(96,48)
+	language_button.disabled=state=="loading" or busy
+	brand.add_child(language_button)
+	var rule:=HSeparator.new()
+	body.add_child(rule)
 
 func _toggle_language()->void:
+	if busy:return
 	if state=="login" and is_instance_valid(email_field):
 		pending_email=email_field.text
 	language="en" if language=="ar" else "ar"
@@ -237,38 +304,75 @@ func _toggle_language()->void:
 		"error":_show_retry()
 		"restore":_show_restore()
 
-func _button(label:String,action:Callable,lock:bool=true)->Button:
+func _make_button(label:String,action:Callable,kind:String,lock:bool)->Button:
 	var b:=Button.new()
 	b.text=label
-	b.custom_minimum_size.y=66
-	ROYAL.apply_button_skin(b,9)
+	b.accessibility_name=label
+	b.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	b.custom_minimum_size.y=64
 	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	b.add_theme_font_size_override("font_size",23 if kind!="text" else 19)
+	var fill:=Color(.05,.09,.10,.88)
+	var edge:=Color("#667675")
+	var text:=IVORY
+	if kind=="primary":
+		fill=GOLD_ACCENT
+		edge=Color("#e0c18b")
+		text=Color("#182121")
+	elif kind=="google":
+		fill=Color("#faf9f4")
+		edge=Color("#dfdfd7")
+		text=Color("#212824")
+	elif kind=="text":
+		fill=Color.TRANSPARENT
+		edge=Color.TRANSPARENT
+		text=GOLD_ACCENT
+		b.custom_minimum_size.y=44
+	for key in ["normal","hover","pressed","disabled","focus"]:
+		var color:=fill
+		var border:=edge
+		if key=="hover" and kind!="text":color=fill.lightened(.08)
+		if key=="pressed" and kind!="text":color=fill.darkened(.10)
+		if key=="disabled":color=Color("#263334");border=Color("#566263")
+		if key=="focus":
+			b.add_theme_stylebox_override(key,_flat(Color.TRANSPARENT,GOLD_ACCENT,12,0,0))
+		else:b.add_theme_stylebox_override(key,_flat(color,border,12,12,10))
+	b.add_theme_color_override("font_color",text)
+	b.add_theme_color_override("font_hover_color",text)
+	b.add_theme_color_override("font_pressed_color",text)
+	b.add_theme_color_override("font_focus_color",text)
+	b.add_theme_color_override("font_disabled_color",Color("#a4afac"))
 	b.pressed.connect(action)
+	if lock:action_buttons.append(b)
+	return b
+
+func _button(label:String,action:Callable,lock:bool=true,kind:String="secondary")->Button:
+	var b:=_make_button(label,action,kind,lock)
 	body.add_child(b)
-	if lock:
-		action_buttons.append(b)
 	return b
 
 func _message(text:String)->void:
 	if is_instance_valid(status):
 		status.text=text
+		status.visible=not text.is_empty()
 
 func _status_label()->void:
-	status=Label.new()
-	status.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	status.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	status.custom_minimum_size.y=46
+	status=_label("",20,GOLD_ACCENT)
+	status.visible=false
 	body.add_child(status)
 
 func _set_busy(value:bool)->void:
 	busy=value
 	for b in action_buttons:
-		if is_instance_valid(b):
-			b.disabled=value
+		if is_instance_valid(b):b.disabled=value
+	if is_instance_valid(language_button):language_button.disabled=value or state=="loading"
+	if is_instance_valid(email_field):email_field.editable=not value
+	if is_instance_valid(password_field):password_field.editable=not value
 
 func _show_restore()->void:
 	state="restore"
 	_clear()
+	_view_heading(_t("جاري تسجيل الدخول","Signing in"))
 	_status_label()
 	_message(_t("جاري التحقق من جلستك المحفوظة…","Restoring your saved session…"))
 	_button(_t("استخدام حساب آخر","Use another account"),func():session.sign_out(),false)
@@ -276,56 +380,58 @@ func _show_restore()->void:
 func _show_login()->void:
 	_dismiss_splash()
 	_release_warm_world()
-	# Login-only artwork; saved sessions never load it.
-	if is_instance_valid(login_scenery) and login_scenery.texture==null:
-		login_scenery.texture=ResourceLoader.load("res://assets/ui/showroom/reference-hall-distant.jpg","Texture2D",ResourceLoader.CACHE_MODE_IGNORE) as Texture2D
+	_ensure_login_art()
 	state="login"
+	last_failure_code=""
 	_clear()
-	body.add_child(ROYAL.label(_t("حسابك","Your account"),26,ROYAL.GOLD))
+	_view_heading(_t("مرحبًا بعودتك","Welcome"),_t("سجّل دخولك إلى حسابك، أو أنشئ حسابًا جديدًا.","Sign in to your account, or create a new one."))
+	_field_label(_t("البريد الإلكتروني","Email"))
 	email_field=LineEdit.new()
 	email_field.layout_direction=Control.LAYOUT_DIRECTION_LTR
-	email_field.placeholder_text=_t("البريد الإلكتروني","Email address")
-	email_field.accessibility_name=email_field.placeholder_text
+	email_field.placeholder_text=_t("أدخل بريدك الإلكتروني","Enter your email")
+	email_field.accessibility_name=_t("البريد الإلكتروني","Email address")
 	email_field.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_EMAIL_ADDRESS
 	email_field.text=pending_email
-	email_field.custom_minimum_size.y=70
+	email_field.clear_button_enabled=true
+	email_field.custom_minimum_size.y=67
 	body.add_child(email_field)
+	_field_label(_t("كلمة المرور","Password"))
 	password_field=LineEdit.new()
 	password_field.layout_direction=Control.LAYOUT_DIRECTION_LTR
-	password_field.placeholder_text=_t("كلمة المرور","Password")
-	password_field.accessibility_name=password_field.placeholder_text
+	password_field.placeholder_text=_t("أدخل كلمة المرور","Enter your password")
+	password_field.accessibility_name=_t("كلمة المرور","Password")
 	password_field.secret=true
 	password_field.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_PASSWORD
-	password_field.custom_minimum_size.y=70
+	password_field.custom_minimum_size.y=67
 	body.add_child(password_field)
 	password_field.text_submitted.connect(func(_value:String):
 		if not busy:_password_action(false))
-	var sign_in:=_button(_t("تسجيل الدخول","Sign in"),func():_password_action(false))
-	ROYAL.select_button(sign_in,true,9)
-	body.add_child(ROYAL.label(_t("أو","or"),18,ROYAL.MUTED))
-	var google:=_button(_t("المتابعة باستخدام Google","Continue with Google"),func():
+	_status_label()
+	_button(_t("تسجيل الدخول","Sign in"),func():_password_action(false),true,"primary")
+	_divider(_t("أو","OR"))
+	_button(_t("المتابعة باستخدام Google","Continue with Google"),func():
+		if busy:return
 		_set_busy(true)
 		_message(_t("اختر حسابك في Google…","Choose your Google account…"))
-		session.sign_in_google(true))
-	google.add_theme_color_override("font_color",Color(.27,.22,.15))
-	var white:=StyleBoxFlat.new()
-	white.bg_color=Color(.96,.94,.88)
-	white.set_corner_radius_all(9)
-	for style in ["normal","hover","pressed","focus"]:
-		google.add_theme_stylebox_override(style,white)
-	_button(_t("إنشاء حساب","Create account"),func():_password_action(true))
-	_button(_t("نسيت كلمة المرور؟","Reset password"),func():
+		session.sign_in_google(true),true,"google")
+	var links:=HBoxContainer.new()
+	links.add_theme_constant_override("separation",8)
+	body.add_child(links)
+	var create:=_make_button(_t("إنشاء حساب","Create account"),func():_password_action(true),"text",true)
+	links.add_child(create)
+	var reset:=_make_button(_t("نسيت كلمة المرور؟","Forgot password?"),func():
+		if busy:return
 		pending_email=email_field.text.strip_edges()
 		if pending_email.is_empty():
-			_message(_t("أدخل البريد الإلكتروني أولًا.","Enter your email first."))
+			_message(_t("أدخل بريدك الإلكتروني أولًا.","Enter your email first."))
 			return
 		_set_busy(true)
-		session.reset_password(pending_email))
-	body.add_child(ROYAL.label(_t("يمكنك تعديل اسمك وصورتك الرمزية من ملفك الشخصي بعد الدخول.","You can edit your name and portrait in your profile after signing in."),18,ROYAL.MUTED))
-	_status_label()
+		session.reset_password(pending_email),"text",true)
+	links.add_child(reset)
 	_set_busy(false)
 
 func _password_action(create:bool)->void:
+	if busy:return
 	pending_email=email_field.text.strip_edges()
 	var password:=password_field.text
 	if pending_email.is_empty() or password.is_empty():
@@ -339,14 +445,16 @@ func _password_action(create:bool)->void:
 func _show_verify()->void:
 	_dismiss_splash()
 	_release_warm_world()
+	_ensure_login_art()
 	state="verify"
 	_clear()
+	_view_heading(_t("تحقق من بريدك","Verify your email"))
 	_status_label()
 	_message(_t("تحقق من بريدك ثم تابع.","Verify your email, then continue."))
 	_button(_t("تحققت من بريدي","I verified my email"),func():
 		_set_busy(true)
 		_warm_world()
-		session.verify_email())
+		session.verify_email(),true,"primary")
 	_button(_t("إعادة إرسال التحقق","Resend verification"),func():
 		_set_busy(true)
 		session.resend_verification())
@@ -355,20 +463,23 @@ func _show_verify()->void:
 
 func _show_retry()->void:
 	_dismiss_splash()
+	_ensure_login_art()
 	state="error"
 	_clear()
+	_view_heading(_t("لم يكتمل تسجيل الدخول","Sign-in not completed"))
 	_status_label()
+	_message(_failure_message(last_failure_code))
 	_button(_t("إعادة المحاولة","Retry"),func():
 		if not initial_snapshot.is_empty():
 			_load_world(initial_snapshot)
 		elif session.verified:
 			_set_busy(true)
 			_warm_world()
-			session.strategy_request({"action":"enter","autoName":true})
+			session.strategy_request({"action":"enter"})
 		else:
 			_show_restore()
-			session.restore(true))
-	_button(_t("استخدام حساب آخر","Use another account"),func():session.sign_out(),false)
+			session.restore(true),true,"primary")
+	_button(_t("استخدام حساب آخر","Use another account"),func():session.sign_out(),false,"text")
 	_set_busy(false)
 
 func _status_changed(code:String)->void:
@@ -399,11 +510,12 @@ func _account_ready(_email:String,verified:bool)->void:
 		return
 	state="restore"
 	_clear()
+	_view_heading(_t("جاري تجهيز حسابك","Preparing your account"))
 	_status_label()
 	_message(_t("جاري استعادة أرضك…","Restoring your village…"))
 	_button(_t("خروج","Sign out"),func():session.sign_out(),false)
 	_warm_world()
-	session.strategy_request({"action":"enter","autoName":true})
+	session.strategy_request({"action":"enter"})
 
 func _strategy_ready(data:Dictionary)->void:
 	_set_busy(false)
@@ -421,6 +533,7 @@ func _load_world(data:Dictionary)->void:
 	receipt_msec=Time.get_ticks_msec()
 	state="loading"
 	_clear()
+	_view_heading(_t("جاري تجهيز القرية","Preparing your village"))
 	_status_label()
 	_message(_t("جاري تجهيز الوادي…","Preparing the valley…"))
 	progress=ProgressBar.new()
@@ -439,6 +552,7 @@ func _warm_world()->bool:
 	# Release the legacy 2D picture references before loading large 3D art.
 	_dismiss_splash()
 	if is_instance_valid(login_scenery):login_scenery.texture=null
+	if is_instance_valid(brand_logo):brand_logo.texture=null
 	# ResourceLoader may not cancel an in-flight load. Drain it once, but
 	# only keep its reference while an account action really needs it.
 	keep_warm=true
@@ -473,6 +587,10 @@ func _process(_delta:float)->void:
 				warm_ready_msec=Time.get_ticks_msec()
 		elif result==ResourceLoader.THREAD_LOAD_FAILED or result==ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 			warm_in_flight=false
+	if not warm_in_flight and not keep_warm and state in ["login","verify","error"]:
+		_ensure_login_art()
+		if is_instance_valid(brand_logo) and brand_logo.texture==null:
+			brand_logo.texture=ResourceLoader.load(BRAND_ART,"Texture2D",ResourceLoader.CACHE_MODE_IGNORE) as Texture2D
 	if not awaiting_world or handoff:
 		return
 	if loaded_world!=null:
@@ -528,8 +646,7 @@ func _signed_out()->void:
 	pending_email=""
 	_show_login()
 
-func _failure(code:String)->void:
-	_set_busy(false)
+func _failure_message(code:String)->String:
 	var message:String
 	match code:
 		"INVALID_LOGIN_CREDENTIALS","INVALID_PASSWORD","EMAIL_NOT_FOUND":message=_t("البريد أو كلمة المرور غير صحيحين.","Incorrect email or password.")
@@ -543,11 +660,22 @@ func _failure(code:String)->void:
 		"STRATEGY_AUTH_DENIED":message=_t("تعذّر اعتماد جلسة الدخول. أعد المحاولة أو استخدم حسابًا آخر.","The server could not authorize this session. Retry or use another account.")
 		"WORLD_LOAD_FAILED":message=_t("تعذر تحميل القرية. أعد المحاولة.","Could not load the village. Retry.")
 		"STRATEGY_SERVER_UPDATE_REQUIRED":message=_t("يلزم تحديث سيرفر القرية للدخول المباشر.","The village server must be updated for automatic entry.")
-		_:message=_t("تعذر إكمال العملية: ","Action failed: ")+code
+		"ACTION_FIELDS_INVALID","ACTION_INVALID":message=_t("تعذر الدخول مؤقتًا. أعد المحاولة؛ حسابك محفوظ.","Sign-in is temporarily unavailable. Retry; your account is retained.")
+		_:message=_t("تعذر إكمال العملية. أعد المحاولة لاحقًا.","Could not complete this action. Please retry later.")
+	return message
+
+func _failure(code:String)->void:
+	_set_busy(false)
+	last_failure_code=code
 	_release_warm_world()
 	if state=="restore" or state=="loading" or code in ["SESSION_STORAGE_UNAVAILABLE","STRATEGY_SERVER_UPDATE_REQUIRED"] or (state=="login" and session.has_session()):
 		awaiting_world=false
 		handoff=false
 		_show_retry()
-	_message(message)
+	else:
+		if state in ["login","verify"]:
+			_ensure_login_art()
+			if not warm_in_flight and is_instance_valid(brand_logo) and brand_logo.texture==null:
+				brand_logo.texture=ResourceLoader.load(BRAND_ART,"Texture2D",ResourceLoader.CACHE_MODE_IGNORE) as Texture2D
+	_message(_failure_message(code))
 

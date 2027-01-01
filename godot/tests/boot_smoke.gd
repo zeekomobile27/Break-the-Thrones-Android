@@ -42,7 +42,7 @@ class StartupSession extends VillageSession:
 				updated.receipt={"action":"profile","requestId":action.requestId,"replayed":false}
 				return {"ok":true,"data":{"result":updated}}
 			requests.append("enter")
-			assert(action=={"action":"enter","autoName":true})
+			assert(action=={"action":"enter"})
 			if hold_admission:await release_admission
 			if mode in ["denied","unverified","inactive","lookup_network","lookup_malformed","lookup_disabled"]:
 				return {"ok":false,"error":"SERVER_ERROR","http_status":403,"auth_denial":"active_required" if mode!="denied" else ""}
@@ -183,9 +183,9 @@ func _run()->void:
 	# async handoff and no second login or allocation request is issued.
 	var plots:Array=[]
 	plots.resize(100)
-	plots[44]={"seat":44,"name":"Test Household","homeTier":1,"farmTier":0,"expanded":false}
+	plots[44]={"seat":44,"name":"Test Household","avatarId":"default","homeTier":1,"farmTier":0,"expanded":false}
 	var price:={"gold":10,"wood":10,"stone":10,"marble":0}
-	var data:={"schemaVersion":2,"capacity":100,"npcHomes":20,"villageId":"village-000001","villageName":{"ar":"عين الوادي","en":"Ayn Al-Wadi"},"revision":1,"memberCount":1,"ownSeat":44,"ownRevision":1,"resources":{"gold":500,"wood":400,"stone":400,"marble":80},"plots":plots,"catalog":{"home":[price,price,price,price,price],"farm":[price,price,price],"expand":price}}
+	var data:={"schemaVersion":2,"capacity":100,"npcHomes":20,"villageId":"village-000001","villageName":{"ar":"عين الوادي","en":"Ayn Al-Wadi"},"revision":1,"memberCount":1,"ownSeat":44,"ownRevision":1,"profile":{"name":"Test Household","avatarId":"default"},"resources":{"gold":500,"wood":400,"stone":400,"marble":80},"plots":plots,"catalog":{"home":[price,price,price,price,price],"farm":[price,price,price],"expand":price}}
 	await _exercise_authority(data)
 	# Actual production boot starts a read-only local resource request while
 	# the two authoritative network steps are in flight. Hold each simulated

@@ -22,6 +22,7 @@ var confirmed_avatar:="default"
 var busy:=false
 var blocked:=false
 var locked_pending:=false
+var profile_supported:=false
 
 func _t(ar:String,en:String)->String:
 	return ar if language=="ar" else en
@@ -93,7 +94,7 @@ func _ready()->void:
 	body.add_child(status)
 	save_button=ROYAL.button("",func():
 		var value:=field.text.strip_edges()
-		if not busy and not blocked and value.length() in range(2,29):save_requested.emit(value,selected),24)
+		if profile_supported and not busy and not blocked and value.length() in range(2,29):save_requested.emit(value,selected),24)
 	body.add_child(save_button)
 	var row:=HBoxContainer.new()
 	row.add_theme_constant_override("separation",10)
@@ -110,7 +111,7 @@ func _resize()->void:
 	if is_instance_valid(card):card.custom_minimum_size.x=maxf(270,minf(650,size.x-48))
 
 func _select(id:String)->void:
-	if busy or locked_pending:return
+	if not profile_supported or busy or locked_pending:return
 	selected=PORTRAITS.clean(id)
 	portrait.texture=PORTRAITS.texture(selected)
 	_sync_state()
@@ -121,10 +122,10 @@ func _sync_state()->void:
 		var b:Button=choices[id]
 		ROYAL.apply_button_skin(b,8)
 		ROYAL.select_button(b,id==selected,8)
-		b.disabled=busy or locked_pending
-	field.editable=not busy and not locked_pending
+		b.disabled=not profile_supported or busy or locked_pending
+	field.editable=profile_supported and not busy and not locked_pending
 	var value:=field.text.strip_edges()
-	save_button.disabled=busy or blocked or value.length()<2 or value.length()>28 or (not locked_pending and value==confirmed_name and selected==confirmed_avatar)
+	save_button.disabled=not profile_supported or busy or blocked or value.length()<2 or value.length()>28 or (not locked_pending and value==confirmed_name and selected==confirmed_avatar)
 	refresh_button.disabled=busy
 	close_button.disabled=busy
 	save_button.text=_t("إعادة تأكيد الحفظ","Retry save") if locked_pending else _t("حفظ التغييرات","Save changes")
@@ -135,10 +136,12 @@ func present(data:Dictionary,lang:String,pending:Dictionary,request_busy:bool,re
 	var own:Dictionary=data.plots[int(data.ownSeat)]
 	confirmed_name=str(own.name)
 	confirmed_avatar=PORTRAITS.clean(own.get("avatarId","default"))
+	var was_supported:=profile_supported
+	profile_supported=data.get("profile") is Dictionary
 	busy=request_busy
 	locked_pending=pending.get("action","")=="profile"
 	blocked=not pending.is_empty() and not locked_pending
-	if locked_pending or reset:
+	if locked_pending or reset or not profile_supported or not was_supported:
 		field.text=str(pending.name) if locked_pending else confirmed_name
 		selected=PORTRAITS.clean(pending.avatarId) if locked_pending else confirmed_avatar
 	portrait.texture=PORTRAITS.texture(selected)
@@ -153,6 +156,7 @@ func present(data:Dictionary,lang:String,pending:Dictionary,request_busy:bool,re
 	close_button.text=_t("إغلاق","Close")
 	if reset:status.text=""
 	if busy:status.text=_t("بانتظار تأكيد السيرفر…","Waiting for server confirmation…")
+	elif not profile_supported:status.text=_t("تعديل الملف الشخصي غير متاح مؤقتًا. اسمك وصورتك المحفوظان آمنان.","Profile editing is temporarily unavailable. Your saved name and portrait are safe.")
 	elif blocked:status.text=_t("أكد العملية السابقة أولًا.","Confirm the previous action first.")
 	_sync_state()
 
@@ -164,5 +168,6 @@ func clear()->void:
 	selected="default"
 	confirmed_name=""
 	confirmed_avatar="default"
+	profile_supported=false
 	status.text=""
 	hide()

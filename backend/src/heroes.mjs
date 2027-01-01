@@ -3,6 +3,7 @@
 // The remaining two basic companions are not selectable until their missions
 // have real server/gameplay implementations.
 import {DomainError} from './allocation.mjs';
+import {runRoutedExisting} from './strategy-routing.mjs';
 import {completedFirstChapter} from './story.mjs';
 const SCHEMA=1;
 const HERO='road-companion';
@@ -64,10 +65,10 @@ export async function heroAction(store,uid,raw,{now=Date.now}={}){
  if(typeof uid!=='string'||!/^[^/\p{C}]{1,128}$/u.test(uid))fail('unauthenticated','AUTH_REQUIRED');
  const req=request(raw),clock=now();
  if(!validTime(clock))fail('failed-precondition','HERO_CLOCK_INVALID');
- return store.run(async tx=>{
-  const path=PLAYER(uid),p=await tx.read(path);
+ return runRoutedExisting(store,uid,clock,{playerPath:PLAYER,villagePath:VILLAGE,validPlayer:p=>{
   if(!p||p.status!=='active'||!Number.isInteger(p.ordinal)||p.ordinal<1||p.ordinal>999999)fail('permission-denied','HERO_MEMBERSHIP_REQUIRED');
-  const v=await tx.read(VILLAGE(p.ordinal));verifyMember(p,v,uid);
+ }},async(tx,path,p,v)=>{
+  verifyMember(p,v,uid);
   const s=p.heroV1===undefined?{schemaVersion:SCHEMA,hero:HERO,history:[]}:p.heroV1;
   const d=derive(s),time=Math.max(clock,d.lastAtMs);
   if(req.action==='open')return project(s,p,time);

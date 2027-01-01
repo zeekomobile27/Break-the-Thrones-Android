@@ -177,6 +177,10 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/boot_smoke.log" timeout 45s "$GODOT_BIN" --headless --path godot --script res://tests/boot_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/profile_entry_candidate_smoke.log" env XDG_DATA_HOME="$RUNNER_TEMP/lotv-profile-isolated" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/profile_entry_candidate_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/combined_onboarding_host_smoke.log" env XDG_DATA_HOME="$RUNNER_TEMP/lotv-intro-isolated" LOTV_CANDIDATE_TEST_ISOLATED=1 timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/combined_onboarding_host_smoke.gd -- complete
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/cinematic_smoke.log" env XDG_DATA_HOME="$RUNNER_TEMP/cinematic_smoke-isolated" timeout 100s "$GODOT_BIN" --headless --path godot --script res://tests/cinematic_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/economy_optimistic_smoke.log" env XDG_DATA_HOME="$RUNNER_TEMP/economy_optimistic_smoke-isolated" timeout 100s "$GODOT_BIN" --headless --path godot --script res://tests/economy_optimistic_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/login_modern_layout_smoke.log" env XDG_DATA_HOME="$RUNNER_TEMP/login_modern_layout_smoke-isolated" timeout 100s "$GODOT_BIN" --headless --path godot --script res://tests/login_modern_layout_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/strategy_entry_compat_smoke.log" env XDG_DATA_HOME="$RUNNER_TEMP/strategy_entry_compat_smoke-isolated" timeout 100s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_entry_compat_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/strategy_sync_retry_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_sync_retry_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_strategy_smoke.log" timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/live_strategy_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_castle_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_castle_smoke.gd
@@ -234,6 +238,13 @@ jobs:
           fi
           export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/visual-review"
           mkdir -p "$LOTV_VISUAL_REVIEW_DIR"
+          # Verify the redesigned login in an actual portrait GL frame.
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-modern-login-gl.log" env XDG_DATA_HOME="$RUNNER_TEMP/lotv-boot-native-isolated" timeout 60s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/boot_visual_review.gd
+          test -s "$LOTV_VISUAL_REVIEW_DIR/00-login-screen.png"
+          export LOTV_CINEMATIC_VISUAL_DIR="$LOTV_VISUAL_REVIEW_DIR/cinematic"
+          mkdir -p "$LOTV_CINEMATIC_VISUAL_DIR"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-cinematic-gl.log" timeout 75s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/cinematic_visual_review.gd
+          test "$(find "$LOTV_CINEMATIC_VISUAL_DIR" -name '*.png' -type f | wc -l)" -eq 6
           # Fail early on an actual rendered mobile-style startup, before lengthy regressions.
           export LOTV_MOBILE_STARTUP_VISUAL="$LOTV_VISUAL_REVIEW_DIR/mobile-startup"
           mkdir -p "$LOTV_MOBILE_STARTUP_VISUAL"

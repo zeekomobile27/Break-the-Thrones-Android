@@ -41,6 +41,8 @@ var current_site:=""
 var language:="ar"
 var mode:=""
 var pending:=false
+var offer_checker:Callable
+var queue_caption:=""
 var error_message:=""
 var _receipt_ticks:=0
 var _display_tick:=0.0
@@ -491,7 +493,7 @@ func _add_market_action(action:String,good:String,caption:String,parent:Control)
 	action_buttons[key]=button
 
 func _request_trade(action:String,good:String,key:String)->void:
-	if pending or not _retry_action.is_empty() or mode!="market" or not action_buttons.has(key) or action_buttons[key].disabled or not MARKET.allowed(snapshot,action,good):return
+	if (pending and not offer_checker.is_valid()) or not _retry_action.is_empty() or mode!="market" or not action_buttons.has(key) or action_buttons[key].disabled or not MARKET.allowed(snapshot,action,good):return
 	error_message=""
 	set_pending(true)
 	action_requested.emit(action,good)
@@ -560,28 +562,31 @@ func _add_action(action:String,caption:String,container:Control)->void:
 	button.pressed.connect(_request.bind(action))
 	action_buttons[action]=button
 
+func _offer(action:String,scope:String)->bool:
+	return not offer_checker.is_valid() or bool(offer_checker.call(action,scope))
+
 func _update_buttons()->void:
 	if not _has_production():return
 	var p:=_production()
 	var c:=_catalog()
-	var blocked:=pending or not _retry_action.is_empty()
+	var blocked:=(pending and not offer_checker.is_valid()) or not _retry_action.is_empty()
 	if mode=="market" and action_buttons.has("hire_worker"):
-		action_buttons.hire_worker.disabled=blocked or int(p.hiredWorkers)>=int(c.maxWorkers) or _balance_gold()<int(c.hireGold)
+		action_buttons.hire_worker.disabled=blocked or int(p.hiredWorkers)>=int(c.maxWorkers) or _balance_gold()<int(c.hireGold) or not _offer("hire_worker","")
 		for action in MARKET.ACTIONS:
 			for good in MARKET.GOODS:
 				var key:String=action+"_"+good
-				if action_buttons.has(key):action_buttons[key].disabled=blocked or not MARKET.allowed(snapshot,action,good)
+				if action_buttons.has(key):action_buttons[key].disabled=blocked or not MARKET.allowed(snapshot,action,good) or not _offer(action,good)
 		return
 	if mode!="site" or action_buttons.is_empty():return
 	var v:=_site_data(current_site)
 	var active:=bool(v.active)
 	var worker:=int(v.workers)>0
 	var unlocked:=bool(v.unlocked)
-	action_buttons.assign_worker.disabled=blocked or not unlocked or worker or int(p.availableWorkers)<=0
-	action_buttons.unassign_worker.disabled=blocked or not unlocked or not worker
-	action_buttons.start_production.disabled=blocked or not unlocked or not worker or active
-	action_buttons.stop_production.disabled=blocked or not unlocked or not active
-	action_buttons.collect_production.disabled=blocked or not unlocked or _estimated_stock(current_site)<=0
+	action_buttons.assign_worker.disabled=blocked or not unlocked or worker or int(p.availableWorkers)<=0 or not _offer("assign_worker",current_site)
+	action_buttons.unassign_worker.disabled=blocked or not unlocked or not worker or not _offer("unassign_worker",current_site)
+	action_buttons.start_production.disabled=blocked or not unlocked or not worker or active or not _offer("start_production",current_site)
+	action_buttons.stop_production.disabled=blocked or not unlocked or not active or not _offer("stop_production",current_site)
+	action_buttons.collect_production.disabled=blocked or not unlocked or _estimated_stock(current_site)<=0 or not _offer("collect_production",current_site)
 
 func _update_estimate()->void:
 	if not is_instance_valid(_stock_label) or not is_instance_valid(_progress):return
@@ -594,7 +599,7 @@ func _update_estimate()->void:
 
 func _refresh_notice()->void:
 	if not is_instance_valid(_notice):return
-	_notice.text=_t("جارٍ انتظار تأكيد الخادم…","Waiting for server confirmation…") if pending else error_message
+	_notice.text=(queue_caption if not queue_caption.is_empty() else _t("جارٍ انتظار تأكيد الخادم…","Waiting for server confirmation…")) if pending else error_message
 	_notice.modulate=GOLD if pending else Color.WHITE
 	_notice.visible=not _notice.text.is_empty()
 	if is_instance_valid(_retry_button):
@@ -602,7 +607,7 @@ func _refresh_notice()->void:
 		_retry_button.visible=not pending and not _retry_action.is_empty()
 
 func _request(action:String)->void:
-	if pending or not _retry_action.is_empty() or not _has_production() or not action_buttons.has(action) or action_buttons[action].disabled:return
+	if (pending and not offer_checker.is_valid()) or not _retry_action.is_empty() or not _has_production() or not action_buttons.has(action) or action_buttons[action].disabled:return
 	# Disable before emitting, so repeated taps cannot send duplicate requests.
 	error_message=""
 	set_pending(true)

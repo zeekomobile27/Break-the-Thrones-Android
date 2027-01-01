@@ -2,6 +2,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {strategyAction} from '../src/strategy.mjs';
+import {storyAction} from '../src/story.mjs';
+import {heroAction} from '../src/heroes.mjs';
 import {firestoreStore,verifiedAccountUid} from '../src/firestore-adapter.mjs';
 const P=uid=>'lotv_strategy_v2_players/'+uid;
 const V=n=>'lotv_strategy_v2_villages/village-'+String(n).padStart(6,'0');
@@ -115,4 +117,51 @@ test('aborted transaction never seeds a route hint',async()=>{
  assert.deepEqual(s.calls,{single:2,batch:0,docs:2,writes:0});
  s.reset();await run(wrapper,'user',{action:'snapshot'},3);
  assert.deepEqual(s.calls,{single:0,batch:1,docs:2,writes:0});
+});
+
+test('one warm read batch across strategy, story and hero; fresh private state and no auth cache',async()=>{
+ const s=mockStore();await run(s,'user',{action:'enter',autoName:true});s.reset();
+ const story=await storyAction(s,'user',{action:'open'},{now:()=>base+1});
+ assert.equal(story.revision,0);assert.deepEqual(s.calls,{single:0,batch:1,docs:2,writes:1});
+ s.reset();
+ const hero=await heroAction(s,'user',{action:'open'},{now:()=>base+2});
+ assert.equal(hero.level,0);assert.deepEqual(s.calls,{single:0,batch:1,docs:2,writes:0});
+ s.reset();const snap=await run(s,'user',{action:'snapshot'},3);
+ assert.equal(snap.ownSeat,0);assert.deepEqual(s.calls,{single:0,batch:1,docs:2,writes:0});
+ const p=s.data.get(P('user'));p.status='suspended';
+ await assert.rejects(storyAction(s,'user',{action:'open'},{now:()=>base+4}),{code:'permission-denied'});
+ await assert.rejects(heroAction(s,'user',{action:'open'},{now:()=>base+5}),{code:'permission-denied'});
+});
+test('shared hint cannot trust outdated village; cold story route seeds valid warm hero; no mutation on incorrect membership',async()=>{
+ const s=mockStore();await enter(s,'user');s.reset();
+ await storyAction(s,'user',{action:'open'},{now:()=>base+60001});assert.deepEqual(s.calls,{single:2,batch:0,docs:2,writes:1});
+ s.reset();await heroAction(s,'user',{action:'open'},{now:()=>base+60002});assert.deepEqual(s.calls,{single:0,batch:1,docs:2,writes:0});
+ const p=s.data.get(P('user')),v=structuredClone(s.data.get(V(1)));p.ordinal=2;v.id='village-000002';v.ordinal=2;s.data.set(V(2),v);
+ s.data.get(V(1)).slots[0]=null;s.data.get(V(1)).memberCount=0;s.reset();
+ await heroAction(s,'user',{action:'open'},{now:()=>base+60003});assert.deepEqual(s.calls,{single:1,batch:1,docs:3,writes:0});
+ s.data.get(V(2)).slots[0].uid='victim';s.reset();
+ await assert.rejects(storyAction(s,'user',{action:'choose',requestId:'story_test_0001',expectedRevision:0,beat:'return',choice:'listen'},{now:()=>base+60004}),{code:'permission-denied'});
+ assert.equal(s.calls.writes,0);
+});
+test('allocation skips identical global allocator write except initialization and rollover; old and new clients accepted',async()=>{
+ const s=mockStore(),reg='lotv_strategy_v2_allocator/current';
+ assert.deepEqual(await run(s,'old',{action:'enter'}),{schemaVersion:2,needsName:true});
+ assert.equal(s.calls.writes,0);s.reset();
+ const first=await run(s,'new',{action:'enter',autoName:true});assert.equal(first.profile.name,'فارس 000001-001');assert.equal(s.calls.writes,3);
+ s.reset();
+ const old=await run(s,'old',{action:'enter',name:'Old Name'});assert.equal(old.profile.name,'Old Name');assert.equal(s.calls.writes,2);assert.equal(s.data.get(reg).openVillage,1);
+ for(let i=2;i<99;i++)await run(s,'member'+i,{action:'enter',autoName:true});
+ s.reset();const full=await run(s,'last',{action:'enter',autoName:true});assert.equal(full.memberCount,100);assert.equal(s.calls.writes,3);assert.equal(s.data.get(reg).openVillage,2);
+ s.reset();const next=await run(s,'next',{action:'enter',autoName:true});assert.equal(next.villageId,'village-000002');assert.equal(s.calls.writes,2);
+ s.reset();const retry=await run(s,'new',{action:'enter',autoName:true});assert.equal(retry.ownSeat,first.ownSeat);assert.equal(s.calls.writes,0);
+ const bytes=Buffer.byteLength(JSON.stringify(full));
+ assert(bytes>1000&&bytes<50000);assert(!JSON.stringify(full).includes('"uid":'));
+ console.log('SYNTHETIC full-100 receipt UTF-8 bytes:',bytes);
+});
+test('fresh Auth lookup every action still rejects revoked, deleted and disabled',async()=>{
+ let n=0,variant='valid';const token={uid:'user',token:{firebase:{sign_in_provider:'google.com'},auth_time:Math.floor(base/1000)}};
+ const auth={getUser:async uid=>{assert.equal(uid,'user');n++;if(variant==='deleted')throw Object.assign(Error('gone'),{code:'auth/user-not-found'});return {disabled:variant==='disabled',emailVerified:variant!=='unverified',tokensValidAfterTime:new Date(variant==='revoked'?base+1000:base-1000).toISOString()};}};
+ assert.equal(await verifiedAccountUid(auth,token),'user');
+ for(const v of ['revoked','deleted','disabled','unverified']){variant=v;await assert.rejects(verifiedAccountUid(auth,token));}
+ assert.equal(n,5);
 });

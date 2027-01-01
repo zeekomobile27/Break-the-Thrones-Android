@@ -38,6 +38,7 @@ func setup(owner:Node)->void:
 	panel=PANEL.new()
 	layer.add_child(panel)
 	panel.action_requested.connect(_request)
+	if host.has_method("_economy_can_offer"):panel.offer_checker=Callable(host,"_economy_can_offer")
 	panel.retry_requested.connect(_retry)
 	panel.closed.connect(_on_closed)
 	if host.has_signal("outdoor_context_requested"):
@@ -162,6 +163,7 @@ func update_receipt(data:Dictionary)->void:
 func _apply_pending_ui()->void:
 	if not is_instance_valid(panel):return
 	var busy:=bool(host.request_busy)
+	panel.queue_caption=str(host._economy_pending_caption()) if busy and host.has_method("_economy_pending_caption") else ""
 	if is_production_pending() and not busy:
 		var msg:=failure_message
 		if msg.is_empty():msg=_t("لم يُؤكَّد الطلب السابق بعد. أعد محاولته برقم الطلب نفسه.","The previous request is unconfirmed. Retry it with its original request ID.")
@@ -178,7 +180,10 @@ func _apply_pending_ui()->void:
 
 func _request(action:String,site:String)->void:
 	# Intent originated from a visible, explicitly selected production panel.
-	if not blocks_world_touch() or not _signed_in() or not valid_production(host.snapshot) or bool(host.request_busy) or not host.pending_action.is_empty():
+	if not blocks_world_touch() or not _signed_in() or not valid_production(host.snapshot):
+		_apply_pending_ui()
+		return
+	if not host.has_method("_economy_submit") and (bool(host.request_busy) or not host.pending_action.is_empty()):
 		_apply_pending_ui()
 		return
 	if action not in ACTIONS:
@@ -200,6 +205,9 @@ func _request(action:String,site:String)->void:
 	if not _action_allowed(host.snapshot,action,site):
 		panel.set_pending(false)
 		panel.set_error(_t("لم يعد هذا الإجراء متاحًا. حدّث بيانات القرية.","This action is no longer available. Refresh the village."))
+		return
+	if host.has_method("_economy_submit"):
+		if not host._economy_submit(action,site):_apply_pending_ui()
 		return
 	var body:Dictionary={
 		"action":action,
@@ -247,6 +255,9 @@ func _retry()->void:
 		_apply_pending_ui()
 		return
 	var body:=_pending_body()
+	if host.has_method("_economy_submit"):
+		if not host._economy_submit(str(body.action),str(body.get("site",body.get("good","")))):_apply_pending_ui()
+		return
 	# Retrying an uncertain outcome is not a new purchase or a new revision.
 	# The original body remains untouched, even if a snapshot arrived later.
 	_dispatch(body)

@@ -1,0 +1,377 @@
+{
+  "source_commit": "20fcd0e8373dd60275662b90741d6c19d75d9f6b",
+  "note": "Exact owner-owned archival art. Reference-only outside Godot runtime; import individually when a feature requires it. Ad icon excluded. No gameplay or monetization enabled.",
+  "icons": [
+    {
+      "filename": "btt_art_supply_gold.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_art_supply_gold.webp",
+      "git_blob_sha": "30b0f7015b5f664082f5a4007b203925b46a7bc3",
+      "sha256": "ccde7cead894dd19705504a81d59c8edfb30c0266176e1e7ca9f6e419a987d31",
+      "bytes": 90560
+    },
+    {
+      "filename": "btt_art_supply_iron.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_art_supply_iron.webp",
+      "git_blob_sha": "969f00393a6178384327691e58c97110d384368e",
+      "sha256": "3bd4892226151db38afec7edcfa9dfa6afe1676917a5c3a8f838d2bec11ed36e",
+      "bytes": 82986
+    },
+    {
+      "filename": "btt_art_supply_wheat.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_art_supply_wheat.webp",
+      "git_blob_sha": "e0e20ba8caffaaae7e9483b838a091608fb503db",
+      "sha256": "60195bd50f4075294d2b40dad8b194f362335d352bb7dbcd1d9a90fb26d2c5cc",
+      "bytes": 92796
+    },
+    {
+      "filename": "btt_icon_alliance.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_icon_alliance.webp",
+      "git_blob_sha": "0b80a0707f429b6858972243a3ef76f6c9fa5d69",
+      "sha256": "b4a5cfc4b6a522ed3dee14557115916ebff414731ad044c21e4e7f2add18c0c3",
+      "bytes": 76876
+    },
+    {
+      "filename": "btt_icon_camp.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_icon_camp.webp",
+      "git_blob_sha": "c4be5ed817ad6f99ed0abdce29a2e41a988ad237",
+      "sha256": "51c4ec4c2cc8fad785bf26f90afd6abb0fb9bac3c4ad5ee872fdac4d57cb03ab",
+      "bytes": 78086
+    },
+    {
+      "filename": "btt_icon_equipment.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_icon_equipment.webp",
+      "git_blob_sha": "12777d680e088eb1096994bd508ff930562b9f6f",
+      "sha256": "e344919842c68018658a1f10155197c8d23693220613989f7e2ac1cdc85b3e5c",
+      "bytes": 79672
+    },
+    {
+      "filename": "btt_icon_events.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_icon_events.webp",
+      "git_blob_sha": "9c75c93e37b45976820c59ef80760f63f1de4ed6",
+      "sha256": "f8d96e3f9ad99a912be646b9b6e5ea98939dedc949d1753445fe36c568afba03",
+      "bytes": 75374
+    },
+    {
+      "filename": "btt_icon_heroes.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_icon_heroes.webp",
+      "git_blob_sha": "7f3b8ec5522fc56e122e4588d021921eb9df9986",
+      "sha256": "978bd65dc47f520c2ec98cbea55439c5837728c8882c8943505d4024c85bdadb",
+      "bytes": 73690
+    },
+    {
+      "filename": "btt_icon_mail.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_icon_mail.webp",
+      "git_blob_sha": "f13affe4b1a2d518f311f972bfd64b8aabe6d316",
+      "sha256": "0fe79b8c0f9ae31622ba3171b035e3918c443321d9f0636e7a8a908374b875ec",
+      "bytes": 74050
+    },
+    {
+      "filename": "btt_icon_research.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_icon_research.webp",
+      "git_blob_sha": "5f95a48dc26b4bf977230abf8e04358e86a4294a",
+      "sha256": "74d6ae9b523387e11822f546419b6200ecc684b89373e8258d430560918c2a81",
+      "bytes": 82808
+    },
+    {
+      "filename": "btt_icon_shield.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_icon_shield.webp",
+      "git_blob_sha": "4d92080e86d956fb190b2c61f9f91c9bdb390c0b",
+      "sha256": "5e00a80a05934e63af3a0a305403fb124c7c1a8aa97d24cda73253e6b2b43d6b",
+      "bytes": 83968
+    },
+    {
+      "filename": "btt_icon_vip.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_icon_vip.webp",
+      "git_blob_sha": "ae36e41cc803dfcd09e215a7208f00744ac4c48b",
+      "sha256": "85506ca2176b974808b1de973ec8491164facab4fb909d2b8cc75a8c47a54b1a",
+      "bytes": 83402
+    },
+    {
+      "filename": "btt_icon_world.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_icon_world.webp",
+      "git_blob_sha": "d8169fe01cd230c714f5a10431459f17c775d728",
+      "sha256": "13294452a7ed4805c33ef6c7ef5c804e51f954121f23bd2ea712a088cea15f6a",
+      "bytes": 87108
+    },
+    {
+      "filename": "btt_tool_shield_24h.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_shield_24h.webp",
+      "git_blob_sha": "9bb6e867783ebc77bcc5cbd6e0647a2354c66775",
+      "sha256": "2e043b55c19741248e8177c97cf5ccf62a81a217f05206a75bb43581945287d5",
+      "bytes": 60054
+    },
+    {
+      "filename": "btt_tool_shield_3d.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_shield_3d.webp",
+      "git_blob_sha": "61c2a95437a7fe9344793cf5c19064149c49d771",
+      "sha256": "392adddd4efabad5e13494545af97730f99dc179009b16ac486660d244768180",
+      "bytes": 59962
+    },
+    {
+      "filename": "btt_tool_shield_7d.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_shield_7d.webp",
+      "git_blob_sha": "5f3623ab06fc2efa9ea83ffcd75420bcca58e0f3",
+      "sha256": "04a0c5111c9bf8098bb19eedd3a8980b37b56ceac1d179aeddf1330aca08c4ec",
+      "bytes": 59900
+    },
+    {
+      "filename": "btt_tool_shield_8h.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_shield_8h.webp",
+      "git_blob_sha": "a75b3595d531be7b78b08689e7e1699dc0a4e3ef",
+      "sha256": "5211e519da2b5e02a0931dc063d263c4c700c8d671da3d07e2a6d9c7192203af",
+      "bytes": 59980
+    },
+    {
+      "filename": "btt_tool_speed_15m.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_speed_15m.webp",
+      "git_blob_sha": "cd991ca0ddb05493d06f9896ec04055fe31f92fc",
+      "sha256": "76701c5dece1775d11b4922d34a204a1883687f7cbfe3452efc36e3b7ffaddd3",
+      "bytes": 57962
+    },
+    {
+      "filename": "btt_tool_speed_1h.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_speed_1h.webp",
+      "git_blob_sha": "9d2f14fe6f7c97fd54a5320a7d128a285d771372",
+      "sha256": "f1cc87c1160fcdc142d14a1df6eb17ac452b3367ccdaf0345ab1abbae1abdf03",
+      "bytes": 57682
+    },
+    {
+      "filename": "btt_tool_speed_2h.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_speed_2h.webp",
+      "git_blob_sha": "bd8482cf0cfcbfee4d8db39793249f3fbd54401b",
+      "sha256": "89dd4e16b0df994f0ebb8cf028b07e4826fd54690f229ec8436bf7d4b8043486",
+      "bytes": 57826
+    },
+    {
+      "filename": "btt_tool_speed_30m.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_speed_30m.webp",
+      "git_blob_sha": "aba1e1224d39ebd4de7f8a6f7f1bc00c0cd3495e",
+      "sha256": "82945425ed92e07c3119c0634a34525a93ba52fb6e8ad9a02fe6cb46d1716b7e",
+      "bytes": 58250
+    },
+    {
+      "filename": "btt_tool_speed_5m.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_speed_5m.webp",
+      "git_blob_sha": "ee1e96328799e9da1a0f8e25176d642d218411e2",
+      "sha256": "c9c8b81febf9129055f35e90a967bfbba53b83840f9a4316031646a34349a69e",
+      "bytes": 57834
+    },
+    {
+      "filename": "btt_tool_speed_8h.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_speed_8h.webp",
+      "git_blob_sha": "fbd28d35c8ac78b7155b37a17b088c5500c0e643",
+      "sha256": "36d0956511e3723159f8f456e42383b29750446ebfd259ad4229cd47aacde181",
+      "bytes": 57934
+    },
+    {
+      "filename": "btt_tool_speed_build_15m.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_speed_build_15m.webp",
+      "git_blob_sha": "1c6f038a46e6cadc156bf719c2538d420337e73b",
+      "sha256": "a03d29d53c7cad160ef10a4b96506075dde69ae9ca48ec2ed591cc5b65b8d78c",
+      "bytes": 60956
+    },
+    {
+      "filename": "btt_tool_speed_heal_15m.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_speed_heal_15m.webp",
+      "git_blob_sha": "414894f8d6c4777d5e96f6169a80b5600d205d5c",
+      "sha256": "9a9c40fd67bbf81ada65e39d59ed25c399e6afa060328c44fc3b82771d901b9f",
+      "bytes": 61138
+    },
+    {
+      "filename": "btt_tool_speed_promote_15m.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_speed_promote_15m.webp",
+      "git_blob_sha": "77dee7783976c851dbe1e0699a48cde9de86198c",
+      "sha256": "0962c39cb1a1d19321dcf281b86c065ee520ac1f8ec6780b092caaad4dd06d4b",
+      "bytes": 60926
+    },
+    {
+      "filename": "btt_tool_speed_research_15m.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_speed_research_15m.webp",
+      "git_blob_sha": "fbacce8c6c3a9ea004745098ca3fd0465c20ff9a",
+      "sha256": "66581fe75ea508a366cfd453be5285c429894751ec06e116c48f21275d9e1200",
+      "bytes": 61168
+    },
+    {
+      "filename": "btt_tool_speed_train_15m.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_speed_train_15m.webp",
+      "git_blob_sha": "4a42ccd088b7529bc81f95fa3028fb4da713486b",
+      "sha256": "9cf7dcc6235bca256d7f6cb9d0d70aec3af7e5f58bb820fa94d95e3fae7f63cf",
+      "bytes": 61238
+    },
+    {
+      "filename": "btt_tool_vip_1h.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_vip_1h.webp",
+      "git_blob_sha": "78f2da8708b416fea80c57dcd624883be9ce20fa",
+      "sha256": "e09bbffe3ad3a96c45644fa8acf18a1b4fd49c54a61c78a2cb1fe0f524a6ab40",
+      "bytes": 91788
+    },
+    {
+      "filename": "btt_tool_vip_24h.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_vip_24h.webp",
+      "git_blob_sha": "b82635bf377e1d9761fbe99bdc905f312b071477",
+      "sha256": "8b008dc15876efadc77e958f1d551c9d2176ede2bc69cff0a4981e1d8f094193",
+      "bytes": 91946
+    },
+    {
+      "filename": "btt_tool_vip_30d.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_vip_30d.webp",
+      "git_blob_sha": "32d4ed0390414939df7b2c4dc2c97bebef98c283",
+      "sha256": "dae39473b7d2c05bb58a90b1d35e18a9ff8db7610549ac87aa3773287cbaf212",
+      "bytes": 92386
+    },
+    {
+      "filename": "btt_tool_vip_3d.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_vip_3d.webp",
+      "git_blob_sha": "23e5f732a4faa85dc5ec2a9b7a703e23d127d534",
+      "sha256": "60ac14318f0e1e79db1b78da0b70dcb25f9b1fe1d4273e4c01c02c6e341f19db",
+      "bytes": 92052
+    },
+    {
+      "filename": "btt_tool_vip_7d.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_vip_7d.webp",
+      "git_blob_sha": "7612ab19f692c0d582c59f5dde15bdee71ec6bec",
+      "sha256": "a35c5f3141ae293cf8b42eb0f995328c360f0c9ec7c00b679b797ad3f0a657d3",
+      "bytes": 91990
+    },
+    {
+      "filename": "btt_tool_vip_8h.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/btt_tool_vip_8h.webp",
+      "git_blob_sha": "ab39127f821fa4de61d7ec1c7e6fe25172a85477",
+      "sha256": "2ead018bb9b4fbb93d98270383dc010e6555cbb44b83bb8c7b9817bffb9d3917",
+      "bytes": 92148
+    },
+    {
+      "filename": "hall_gold_icon.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/hall_gold_icon.webp",
+      "git_blob_sha": "ccd941ce3bb031fce0a75d11a6a934b8f50c1eee",
+      "sha256": "95225720a2099c940cefa912c6bdcad5327f50b144e2adb3980125e390d1378d",
+      "bytes": 8390
+    },
+    {
+      "filename": "hall_time_icon.webp",
+      "original_path": "app/src/main/res/drawable-nodpi/hall_time_icon.webp",
+      "git_blob_sha": "5c26a92d29495bf6d84921e25a417b84021aea6e",
+      "sha256": "5763b994a591b04faeceae55d5450393a2772497e8f20bf8a169ed81872653e9",
+      "bytes": 6900
+    },
+    {
+      "filename": "ic_menu_bag.webp",
+      "original_path": "app/src/main/res/drawable/ic_menu_bag.webp",
+      "git_blob_sha": "ac18b7badf4bedf6af49f07779f3b1706a865426",
+      "sha256": "d9ee17596838c1314433927c682773a3a9b2e983c664080a2514790f9a789ac5",
+      "bytes": 216550
+    },
+    {
+      "filename": "ic_menu_heroes.webp",
+      "original_path": "app/src/main/res/drawable/ic_menu_heroes.webp",
+      "git_blob_sha": "a2d770c68f3af78888a93daeb1fd1870065fd5a4",
+      "sha256": "9a0c11e6b8af770432fab66b759eeb53b0d24baafa5be8e50c375f14e57e0fdc",
+      "bytes": 254418
+    },
+    {
+      "filename": "ic_menu_quests.webp",
+      "original_path": "app/src/main/res/drawable/ic_menu_quests.webp",
+      "git_blob_sha": "cb03c2004f5b89618dcfc0d4f90e9a7a6b204eab",
+      "sha256": "7496b6d8ce9e216e30c98787642cc118bdd23873efbd9f0660d4036e3b83462e",
+      "bytes": 283158
+    },
+    {
+      "filename": "ic_menu_store.webp",
+      "original_path": "app/src/main/res/drawable/ic_menu_store.webp",
+      "git_blob_sha": "b86426707d543efec2193610da932ee59de4474b",
+      "sha256": "d745bdfcb36e0c166a6b7a20780e9f56e4758ce43e1015587b0ca5db1d990243",
+      "bytes": 244972
+    },
+    {
+      "filename": "ic_resource_gold.webp",
+      "original_path": "app/src/main/res/drawable/ic_resource_gold.webp",
+      "git_blob_sha": "346065a47e67d2394f7bcacd4a0cee8cc7fb39a7",
+      "sha256": "0a2414e85c6048a559aaa5e92e69f458bd6447b79bb091b1fef9236ca8c58c2d",
+      "bytes": 283392
+    },
+    {
+      "filename": "ic_resource_iron.webp",
+      "original_path": "app/src/main/res/drawable/ic_resource_iron.webp",
+      "git_blob_sha": "d5a30f0c27c728a59dc5a21b8dd1ccfeabc853c3",
+      "sha256": "205ce5267bd03fefc4f8a1b64084026988fdf56fd9499de330da7b42e1e48b91",
+      "bytes": 148020
+    },
+    {
+      "filename": "ic_resource_wheat.webp",
+      "original_path": "app/src/main/res/drawable/ic_resource_wheat.webp",
+      "git_blob_sha": "ccc1f675a23ea1b9ad9bf2faf5e63d2028f28faf",
+      "sha256": "83604c92856ea9abb2027f4171d00c1d9bbb21c5b82f01a04d55ecc967a2bc17",
+      "bytes": 132232
+    },
+    {
+      "filename": "ic_ui_arena.webp",
+      "original_path": "app/src/main/res/drawable/ic_ui_arena.webp",
+      "git_blob_sha": "5f264f08eeb0c69ed66d586bd3219632321a7bb7",
+      "sha256": "72e816402fefdde8cd50cc411819004696b204ff697dd1b0848763546d9c1e75",
+      "bytes": 196208
+    },
+    {
+      "filename": "ic_ui_castle_rewards.webp",
+      "original_path": "app/src/main/res/drawable/ic_ui_castle_rewards.webp",
+      "git_blob_sha": "c935c106fb1cc5629c6197eef84de7d6389ec51c",
+      "sha256": "c198ea058d481009fc70d2907f0775c2634704a47adb9bb05d73c20b19fe9777",
+      "bytes": 272994
+    },
+    {
+      "filename": "ic_ui_formation.webp",
+      "original_path": "app/src/main/res/drawable/ic_ui_formation.webp",
+      "git_blob_sha": "74e5c4c9867dcb93438d1b36ddac5ef7dfb5b2be",
+      "sha256": "d6abdf6616a319ea9b9d4fad40785ca0aafbd0c7bae625cb917c9a7aad2f3f82",
+      "bytes": 345570
+    },
+    {
+      "filename": "ic_ui_palace.webp",
+      "original_path": "app/src/main/res/drawable/ic_ui_palace.webp",
+      "git_blob_sha": "6f272f9cd709a7d78951c914d1dcb18a3ef8e44e",
+      "sha256": "3b6d28bfd4a73d38576fbc2d44d75c24411a936915e2c9156d603ccb34b80992",
+      "bytes": 287302
+    },
+    {
+      "filename": "ic_ui_tavern.webp",
+      "original_path": "app/src/main/res/drawable/ic_ui_tavern.webp",
+      "git_blob_sha": "3c04b9f3167476358372e9d8720a19c731dde57d",
+      "sha256": "392345eb5f2c01eddb76ff5a7bae829b3c7cdc25ddc9be4ad10e49cd2b4f9fdf",
+      "bytes": 284790
+    },
+    {
+      "filename": "ic_ui_weapons.webp",
+      "original_path": "app/src/main/res/drawable/ic_ui_weapons.webp",
+      "git_blob_sha": "4633deca47e0a4d79552a461f1db996c06f6317b",
+      "sha256": "9839200caa0e132033f775cdc6be7161f1921feeb45bd54cd1925ec56dbf62e8",
+      "bytes": 315774
+    },
+    {
+      "filename": "ic_weapon_dragon_spear.webp",
+      "original_path": "app/src/main/res/drawable/ic_weapon_dragon_spear.webp",
+      "git_blob_sha": "656592ffedfb97cfbce015841efb87b794e351ee",
+      "sha256": "727a5c427cfe2e0791c4d6dab4d3d985343427f633e807f5a3fb4f1b3ccedf08",
+      "bytes": 175832
+    },
+    {
+      "filename": "ic_weapon_flame_sword.webp",
+      "original_path": "app/src/main/res/drawable/ic_weapon_flame_sword.webp",
+      "git_blob_sha": "843d171ede5e000add33c83c61e4231039a23dc2",
+      "sha256": "d485f9a1eb3f1b4396d97162ed0adf7777bca42d7ad89471ac5fc19bda2a6d92",
+      "bytes": 197078
+    },
+    {
+      "filename": "ic_weapon_ice_axe.webp",
+      "original_path": "app/src/main/res/drawable/ic_weapon_ice_axe.webp",
+      "git_blob_sha": "c0bcf83ed9f07ca0716244d6e53690ee1e7101c3",
+      "sha256": "59e76c292759cc0ef3488fef67a86092309e92b1559c8be20eba56e61b99f852",
+      "bytes": 288026
+    },
+    {
+      "filename": "ic_weapon_titan_shield.webp",
+      "original_path": "app/src/main/res/drawable/ic_weapon_titan_shield.webp",
+      "git_blob_sha": "0d1d12f775d963a1040a7feda80ff1a742849e21",
+      "sha256": "12a66c137532a8f0efb307d746cfcfa61c70351fc1361076e1a5145f33639758",
+      "bytes": 301766
+    }
+  ]
+}

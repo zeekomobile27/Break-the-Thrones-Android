@@ -47,6 +47,7 @@ def main():
     badging = out(str(sdk/"aapt2"),"dump","badging",str(apk))
     require(f"name='{PACKAGE}'" in badging and f"versionCode='{code}'" in badging and "versionName='1.1'" in badging, "APK package/version")
     require("targetSdkVersion:'37'" in badging and "compileSdkVersion='37'" in badging, "APK compile and target SDK 37")
+    require("application-label:'رايات الممالك'" in badging, "Installed Android label is the owner-approved short Arabic name")
     require("android.permission.INTERNET" in badging, "network permission")
     require("android.permission.REQUEST_INSTALL_PACKAGES" not in badging, "external APK installation forbidden")
     apk_manifest = out(str(sdk/"aapt2"), "dump", "xmltree", "--file", "AndroidManifest.xml", str(apk))

@@ -350,11 +350,35 @@ func restore(strategy_first: bool = false) -> void:
 # accounts:lookup on successful strategy sign-in, NOT server verification.
 # No local claim, cached email, or receipt is used to grant access. A denied
 # call falls back to the normal account lookup only to route verification UI.
+# Old and updated servers share the fieldless read/entry request.
+# Only an authenticated needsName response can authorize an automatic
+# allocation attempt. Older servers reject the new field before mutating;
+# use their verified creation contract once, with a non-personal default.
+const LEGACY_AUTO_NAME:="فارس الوادي"
+func _entry_same_identity(epoch:int,uid:String)->bool:
+	return epoch==_epoch and not uid.is_empty() and uid==_uid and _busy
+
+func _needs_entry_name(response:Dictionary)->bool:
+	var result:Variant=_strategy_result(response)
+	return response.get("ok",false)==true and result is Dictionary and _strategy_integer(result.get("schemaVersion"),2,2) and result.get("needsName") is bool and result.needsName and not result.has("plots")
+
+func _compatible_strategy_enter(epoch:int,uid:String)->Dictionary:
+	var response:Dictionary=await _post_strategy({"action":"enter"})
+	if not _entry_same_identity(epoch,uid) or not _needs_entry_name(response):return response
+	response=await _post_strategy({"action":"enter","autoName":true})
+	if not _entry_same_identity(epoch,uid):return response
+	# Strict explicit invalid-argument rejection only: no fallback after
+	# unknown transport outcomes, authentication errors or other failures.
+	if not response.get("ok",false) and response.get("http_status")==400 and response.get("auth_denial","")=="" and response.get("error")=="ACTION_FIELDS_INVALID":
+		response=await _post_strategy({"action":"enter","name":LEGACY_AUTO_NAME})
+	return response
+
 func _admit_strategy_after_auth(original_epoch: int) -> void:
 	verified=false
 	status_changed.emit("ALLOCATING_STRATEGY")
-	var response: Dictionary = await _post_strategy({"action":"enter","autoName":true})
-	if original_epoch!=_epoch:
+	var original_uid:=_uid
+	var response: Dictionary = await _compatible_strategy_enter(original_epoch,original_uid)
+	if not _entry_same_identity(original_epoch,original_uid):
 		return
 	var receipt: Variant=response.get("data",{}).get("result",{})
 	if response.get("ok",false) and receipt is Dictionary and int(receipt.get("schemaVersion",0))==2 and (receipt.get("needsName",false)==true or (receipt.get("plots") is Array and receipt.plots.size()==100)):
@@ -600,7 +624,11 @@ func strategy_request(action: Dictionary) -> void:
 		return
 	var can_retry:=not original_uid.is_empty() and _strategy_retryable_body(body)
 	var started:=Time.get_ticks_msec()
-	var response: Dictionary = await _post_strategy(body)
+	var response: Dictionary
+	if body=={"action":"enter"}:
+		response=await _compatible_strategy_enter(original_epoch,original_uid)
+	else:
+		response=await _post_strategy(body)
 	if not _strategy_same_session(original_epoch,original_uid):
 		if _epoch==original_epoch:_busy=false
 		return

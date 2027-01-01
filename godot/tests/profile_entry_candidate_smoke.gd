@@ -88,7 +88,7 @@ func _run()->void:
 	var profile=PROFILE.new()
 	root.add_child(profile)
 	var plots:Array=[{"name":"فارس 000001-001","homeTier":1,"avatarId":"default"}]
-	var data:={"ownSeat":0,"ownRevision":1,"plots":plots}
+	var data:={"ownSeat":0,"ownRevision":1,"plots":plots,"profile":{"name":"فارس 000001-001","avatarId":"default"}}
 	var emitted:Array=[]
 	profile.save_requested.connect(func(value:String,avatar:String):emitted.append([value,avatar]))
 	for lang in ["ar","en"]:

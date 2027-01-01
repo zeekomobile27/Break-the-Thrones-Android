@@ -2,6 +2,7 @@
 // independent of the economy revision: choices never grant spendable resources,
 // fake reputation, modify another player, or change a village slot.
 import {DomainError} from './allocation.mjs';
+import {runRoutedExisting} from './strategy-routing.mjs';
 
 export const STORY_WEEK_MS=7*24*60*60*1000;
 const SCHEMA=1;
@@ -61,10 +62,10 @@ export async function storyAction(store,uid,raw,{now=Date.now}={}){
  if(typeof uid!=='string'||!/^[^/\p{C}]{1,128}$/u.test(uid))fail('unauthenticated','AUTH_REQUIRED');
  const req=request(raw),clock=now();
  if(!validTime(clock))fail('failed-precondition','STORY_CLOCK_INVALID');
- return store.run(async tx=>{
-  const path=PLAYER(uid),p=await tx.read(path);
+ return runRoutedExisting(store,uid,clock,{playerPath:PLAYER,villagePath:VILLAGE,validPlayer:p=>{
   if(!p||p.status!=='active'||!Number.isInteger(p.ordinal)||p.ordinal<1||p.ordinal>999999)fail('permission-denied','STORY_MEMBERSHIP_REQUIRED');
-  const v=await tx.read(VILLAGE(p.ordinal));verifyMember(p,v,uid);
+ }},async(tx,path,p,v)=>{
+  verifyMember(p,v,uid);
   let s=p.storyV1;
   if(s===undefined){
    if(req.action!=='open')fail('failed-precondition','STORY_OPEN_REQUIRED');

@@ -58,6 +58,13 @@ var refresh_button: Button
 var snapshot: Dictionary = {}
 var pending_action: Dictionary = {}
 var request_busy := false
+const ECONOMY=preload("res://scripts/strategy/economy_intent_queue.gd")
+const ECONOMY_FEEDBACK=preload("res://scripts/strategy/economy_feedback.gd")
+var economy:=ECONOMY.new()
+var economy_feedback:CanvasLayer
+var _economy_message:=""
+var _economy_state:=""
+var _economy_refreshing:=false
 var world_ready := false
 var own_seat := -1
 # Temporary owner-requested Android load rehearsal. Fill only vacant seats,
@@ -113,6 +120,8 @@ func _ready() -> void:
 	production_coordinator=PRODUCTION.new()
 	add_child(production_coordinator)
 	production_coordinator.setup(self)
+	economy_feedback=ECONOMY_FEEDBACK.new()
+	add_child(economy_feedback)
 	from_boot=session!=null and not boot_snapshot.is_empty()
 	if session==null:
 		session=Session.new()
@@ -402,12 +411,25 @@ func _account_ready(_email: String,verified: bool) -> void:
 	_account_status(_t("جاري تخصيص أرضك…","Allocating your land…"))
 	if not request_busy:
 		request_busy=true
-		session.strategy_request({"action":"enter","autoName":true})
+		session.strategy_request({"action":"enter"})
 
 var legacy_full_plot_receipt_review:=false
 
 func _strategy_ready(data: Dictionary) -> void:
+	# Session transport is single-flight and verifies its request ID. Also
+	# reject delayed/replayed UI callbacks before they clear another intent.
+	var economy_pending:=ECONOMY.supports(str(pending_action.get("action","")))
+	if world_ready and not snapshot.is_empty():
+		if data.get("receipt")!=null and pending_action.is_empty():return
+		if int(data.get("ownRevision",snapshot.ownRevision))<int(snapshot.ownRevision) and str(data.get("villageId",""))==str(snapshot.villageId):return
+		if economy_pending:
+			if data.get("receipt")!=null and not Session._strategy_matches_mutation(pending_action,data):return
+			if data.get("receipt")==null and request_busy and not _economy_refreshing:return
+			if str(data.get("villageId",snapshot.villageId))!=str(snapshot.villageId) or int(data.get("ownSeat",own_seat))!=own_seat:
+				_failure("STRATEGY_STATE_CHANGED")
+				return
 	request_busy=false
+	_economy_refreshing=false
 	if data.get("needsName",false)==true:
 		_failure("STRATEGY_SERVER_UPDATE_REQUIRED")
 		return
@@ -427,6 +449,10 @@ func _strategy_ready(data: Dictionary) -> void:
 		if not Session._strategy_matches_mutation(pending_action,data):
 			_failure("BAD_PROFILE_RECEIPT")
 			return
+	var economy_confirmed:bool=economy_pending and data.get("receipt")!=null
+	var economy_changed:bool=economy_pending and data.get("receipt")==null and int(data.ownRevision)>int(pending_action.expectedRevision)
+	var confirmed_title:=""
+	if economy_pending:confirmed_title=ECONOMY.title(str(pending_action.action),ECONOMY.body_scope(pending_action),language)
 	var was_ready:=world_ready
 	snapshot=data
 	outdoor_hire_enabled=PRODUCTION.valid_production(snapshot)
@@ -459,6 +485,15 @@ func _strategy_ready(data: Dictionary) -> void:
 		# current snapshot retains the same request unless revision changed.
 		if STARTER_PACK.valid_pack(data) and (bool(data.starterPack.claimed) or int(data.ownRevision)!=int(pending_action.expectedRevision)):
 			pending_action={}
+	elif economy_pending:
+		if economy_confirmed:
+			pending_action={}
+			economy.active={}
+		elif economy_changed:
+			# Snapshot advanced without the old mutation receipt. Do not
+			# assume success, re-spend or drain an old queue.
+			pending_action={}
+			economy.clear()
 	elif production_coordinator.should_clear_pending(data):pending_action={}
 	_apply_village_display(data,previous_test_seat)
 	account_layer.hide()
@@ -468,6 +503,14 @@ func _strategy_ready(data: Dictionary) -> void:
 		_refresh_private()
 		_update_info()
 	production_coordinator.update_receipt(snapshot)
+	if economy_confirmed:
+		_economy_feedback_now(confirmed_title+" • "+_t("تم التأكيد","Confirmed"),"confirmed")
+		_economy_dispatch_next()
+	elif economy_changed:
+		_economy_feedback_now(_t("تغيرت بياناتك. راجع النتيجة قبل طلب جديد.","State changed. Review the result before a new request."),"failed")
+	elif economy_pending:
+		_economy_feedback_now(_t("النتيجة غير مؤكدة. أعد المحاولة بنفس الطلب.","Result unconfirmed. Retry the same request."),"failed")
+	_economy_sync_controls()
 
 # A projection of the accepted receipt; visual placeholders never enter
 # snapshot, the coordinator, request payloads, or the real player count.
@@ -591,23 +634,109 @@ func _request_upgrade() -> void:
 		return
 	_request_action("build" if int(lots[own_seat].tier)==0 else "upgrade")
 
-func _request_action(action: String) -> void:
-	if not world_ready or selected!=own_seat or request_busy:
-		return
-	if not pending_action.is_empty():
-		if pending_action.action!=action:
-			_status_message(_t("حدّث القرية أولًا لتأكيد العملية السابقة.","Refresh the village to confirm the previous action first."))
-			return
+func _economy_action_allowed(action:String,scope:String)->bool:
+	if not world_ready or not is_instance_valid(session) or not session.verified:return false
+	if action in ECONOMY.BUILD:
+		if not ECONOMY.construction_allowed(snapshot,action):return false
 	else:
-		pending_action={"action":action,"requestId":Crypto.new().generate_random_bytes(16).hex_encode(),"expectedRevision":int(snapshot.ownRevision)}
+		if not PRODUCTION.valid_production(snapshot) or not is_instance_valid(production_coordinator):return false
+		if not production_coordinator._action_allowed(snapshot,action,scope):return false
+	# Check the current confirmed balance only, never an estimated credit.
+	var costs:=ECONOMY.debit(snapshot,action,scope)
+	for r in costs:
+		if int(snapshot.resources.get(r,0))<int(costs[r]):return false
+	return true
+
+func _economy_can_offer(action:String,scope:String="")->bool:
+	if not ECONOMY.supports(action) or not world_ready or not is_instance_valid(session) or not session.verified:return false
+	if not pending_action.is_empty():
+		if not ECONOMY.supports(str(pending_action.action)):return false
+		if not request_busy:
+			# Only an explicit retry with the immutable original request.
+			return str(pending_action.action)==action and ECONOMY.body_scope(pending_action)==scope
+		if economy.active.is_empty() or _economy_refreshing:return false
+	elif request_busy or session.is_busy():return false
+	return _economy_action_allowed(action,scope) and economy.can_enqueue(snapshot,action,scope)
+
+func _economy_feedback_now(message:String,state:String)->void:
+	if _economy_message==message and _economy_state==state:return
+	_economy_message=message;_economy_state=state
+	if not is_instance_valid(economy_feedback):return
+	economy_feedback.show_state(message,state)
+
+func _economy_pending_caption()->String:
+	if economy.active.is_empty():return ""
+	var title:=ECONOMY.forecast(economy.active,language)
+	var marked:=title+"\n"+_t("بانتظار تأكيد السيرفر • الرصيد المؤكد لم يتغير","Awaiting server confirmation • Confirmed balance unchanged")
+	if not economy.waiting.is_empty():
+		var names:Array[String]=[]
+		for row:Dictionary in economy.waiting:names.append(ECONOMY.title(row.action,row.scope,language))
+		marked+="\n"+_t("في الانتظار: ","Queued: ")+" | ".join(names)
+	return marked
+
+func _economy_sync_controls()->void:
+	if is_instance_valid(production_coordinator):production_coordinator._apply_pending_ui()
+	if request_busy and ECONOMY.supports(str(pending_action.get("action",""))) and not economy.active.is_empty():
+		_economy_feedback_now(_economy_pending_caption(),"pending")
+
+func _economy_send(body:Dictionary)->void:
+	pending_action=body.duplicate(true)
 	request_busy=true
+	_economy_refreshing=false
+	# Preserve the coordinator's receipt contract; the local queue is
+	# shared, and never creates a second simultaneous wire request.
+	if is_instance_valid(production_coordinator):
+		production_coordinator.awaiting_mutation=str(body.action) in PRODUCTION.ACTIONS
+		production_coordinator.failure_message=""
 	_update_info()
-	session.strategy_request(pending_action)
+	_economy_sync_controls()
+	session.strategy_request(body.duplicate(true))
+
+func _economy_dispatch_next()->void:
+	if not world_ready or request_busy or not pending_action.is_empty():return
+	while not economy.waiting.is_empty():
+		var intent:=economy.next_intent()
+		if not _economy_action_allowed(intent.action,intent.scope):
+			economy.clear()
+			_economy_feedback_now(_t("تغيرت الشروط. راجع العملية التالية وأعد اختيارها.","Requirements changed. Review and select the next action again."),"failed")
+			break
+		var body:=economy.dispatch(snapshot,intent)
+		if body.is_empty():
+			economy.clear()
+			_economy_feedback_now(_t("تغير السعر أو المستوى. راجع العملية التالية.","Quote or level changed. Review the next action."),"failed")
+			break
+		_economy_send(body)
+		return
+	_update_info()
+	_economy_sync_controls()
+
+func _economy_submit(action:String,scope:String="")->bool:
+	if not _economy_can_offer(action,scope):
+		# Never replace a pending token or silently queue the same purchase.
+		return false
+	if not pending_action.is_empty() and not request_busy:
+		_economy_send(pending_action)
+		return true
+	var local_stock:=-1
+	if action=="collect_production" and is_instance_valid(production_coordinator) and is_instance_valid(production_coordinator.panel):
+		local_stock=int(production_coordinator.panel._estimated_stock(scope))
+	if not economy.enqueue(snapshot,action,scope,local_stock):return false
+	if request_busy:
+		_economy_feedback_now(_economy_pending_caption(),"pending")
+		_update_info()
+		_economy_sync_controls()
+	else:_economy_dispatch_next()
+	return true
+
+func _request_action(action: String) -> void:
+	if not world_ready or selected!=own_seat or action not in ECONOMY.BUILD:return
+	_economy_submit(action)
 
 func _refresh() -> void:
 	if not world_ready or request_busy:
 		return
 	request_busy=true
+	_economy_refreshing=ECONOMY.supports(str(pending_action.get("action","")))
 	_update_info()
 	session.strategy_request({"action":"snapshot"})
 
@@ -764,11 +893,11 @@ func _select(index:int) -> void:
 	if index==own_seat:
 		actions.append(_outdoor_arc_action("castle","دخول قلعتي","Enter castle"))
 		if tier<snapshot.catalog.home.size():
-			actions.append(_outdoor_arc_action("build" if tier==0 else "upgrade","بناء" if tier==0 else "ترقية","Build" if tier==0 else "Upgrade","castle",request_busy))
+			actions.append(_outdoor_arc_action("build" if tier==0 else "upgrade","بناء" if tier==0 else "ترقية","Build" if tier==0 else "Upgrade","castle",not _economy_can_offer("build" if tier==0 else "upgrade")))
 		if tier>0 and not bool(lot.expanded):
-			actions.append(_outdoor_arc_action("expand","توسعة","Expand","expand",request_busy))
+			actions.append(_outdoor_arc_action("expand","توسعة","Expand","expand",not _economy_can_offer("expand")))
 		if bool(lot.expanded) and int(lot.farmTier)<3:
-			actions.append(_outdoor_arc_action("farm","المزرعة","Farm","farm",request_busy))
+			actions.append(_outdoor_arc_action("farm","المزرعة","Farm","farm",not _economy_can_offer("farm")))
 	var box:=AABB(Vector3(lot.position)-Vector3(6.2,0,5.5),Vector3(12.4,.2,11.0))
 	var residence:Node3D=lot.get("residence")
 	if is_instance_valid(residence) and home_bounds_by_tier.has(tier):
@@ -804,6 +933,11 @@ func _open_profile()->void:
 func _save_profile(value:String,avatar:String)->void:
 	if not world_ready or request_busy or not is_instance_valid(profile_panel) or not profile_panel.visible:return
 	if not is_instance_valid(session) or not session.verified:return
+	# Older village receipts have no profile contract. Never fake or send
+	# a mutation the backend has not advertised.
+	if not snapshot.has("profile"):
+		profile_panel.present(snapshot,language,{},false,true)
+		return
 	var clean:=value.strip_edges()
 	if clean.length()<2 or clean.length()>28 or avatar not in PORTRAITS.IDS:return
 	if pending_action.is_empty():
@@ -1055,11 +1189,33 @@ func _status_changed(code: String) -> void:
 
 func _failure(code: String) -> void:
 	request_busy=false
+	_economy_refreshing=false
+	if ECONOMY.supports(str(pending_action.get("action",""))):
+		# A denial or unknown result stops the waiting queue and clears the
+		# forecast. No local spend/award was ever applied. On ambiguity
+		# keep the original exact body, never generate a new transaction.
+		var action_title:=ECONOMY.title(str(pending_action.action),ECONOMY.body_scope(pending_action),language)
+		economy.waiting.clear()
+		var uncertain:=code not in PRODUCTION.DEFINITIVE_ERRORS and code not in ["HOME_ALREADY_BUILT","HOME_LEVEL_INVALID","EXPANSION_INVALID","FARM_EXPANSION_REQUIRED","OWNERSHIP_REQUIRED","VERIFIED_EMAIL_REQUIRED"]
+		var production_handled:bool=is_instance_valid(production_coordinator) and production_coordinator.on_failure(code)
+		if not uncertain:
+			pending_action={}
+			economy.active={}
+		_economy_feedback_now(action_title+" • "+(_t("النتيجة غير مؤكدة؛ أعد الطلب نفسه أو حدّث البيانات.","Unconfirmed; retry the same request or refresh.") if uncertain else (_t("تغيرت البيانات؛ حدّثها قبل إعادة العملية.","State changed; refresh before retrying.") if code in ["STRATEGY_STATE_CHANGED","REQUEST_ID_REUSED","MARKET_QUOTE_CHANGED"] else _t("لم تُقبل العملية. لم يتم تعديل الرصيد محليًا.","Action rejected. No local balance was changed."))),"failed")
+		_update_info()
+		_economy_sync_controls()
+		if not production_handled and is_instance_valid(private_court) and private_view:private_court.status_message(_economy_message)
+		return
 	if _profile_pending():
 		var uncertain:=code in ["NETWORK_ERROR","BAD_STRATEGY_RESPONSE","BAD_ADMISSION_RESPONSE","SERVER_ERROR","ACTION_BUSY","BAD_PRODUCTION_RECEIPT","BAD_PROFILE_RECEIPT"]
 		if not uncertain:pending_action={}
 		_update_info()
 		if is_instance_valid(profile_panel):
+			if code in ["ACTION_INVALID","ACTION_FIELDS_INVALID","STRATEGY_SERVER_UPDATE_REQUIRED"]:
+				# A definite unsupported action cannot alter confirmed profile.
+				profile_panel.present(snapshot,language,{},false,true)
+				profile_panel.set_status(_t("تعديل الملف الشخصي غير متاح مؤقتًا. اسمك وصورتك المحفوظان لم يتغيرا.","Profile editing is temporarily unavailable. Your saved name and portrait are unchanged."))
+				return
 			var msg:=_t("تعذر تأكيد الحفظ. حدّث الملف أو أعد المحاولة بنفس الطلب.","Save not confirmed. Refresh or retry the same request.")
 			if code=="NAME_INVALID":msg=_t("اختر اسمًا صالحًا من حرفين إلى 28 حرفًا.","Choose a valid name of 2–28 characters.")
 			elif code=="STRATEGY_STATE_CHANGED":msg=_t("تغيرت البيانات. حدّث الملف قبل إعادة المحاولة.","State changed. Refresh before retrying.")
@@ -1109,7 +1265,7 @@ func _failure(code: String) -> void:
 		"INVALID_LOGIN_CREDENTIALS","INVALID_PASSWORD","EMAIL_NOT_FOUND":message=_t("البريد أو كلمة المرور غير صحيحين.","Incorrect email or password.")
 		"EMAIL_EXISTS":message=_t("هذا البريد مسجل بالفعل. سجّل الدخول أو استعد كلمة المرور.","This account already exists. Sign in or reset the password.")
 		"NETWORK_ERROR":message=_t("تعذر الاتصال. أعد المحاولة للتحقق من العملية.","Network unavailable. Retry to confirm the action.")
-		_:message=_t("تعذرت العملية: ","Action failed: ")+code
+		_:message=_t("تعذر إكمال العملية. أعد المحاولة لاحقًا.","Could not complete this action. Please retry later.")
 	if world_ready:
 		if code!="NETWORK_ERROR":
 			pending_action={}
@@ -1119,6 +1275,10 @@ func _failure(code: String) -> void:
 		_account_status(message)
 
 func _signed_out() -> void:
+	economy.clear()
+	_economy_refreshing=false
+	_economy_message="";_economy_state=""
+	if is_instance_valid(economy_feedback):economy_feedback.clear()
 	if is_instance_valid(profile_panel):profile_panel.clear()
 	if is_instance_valid(house_practice):house_practice.cancel()
 	if is_instance_valid(palace_practice):
@@ -1247,9 +1407,9 @@ func _update_info() -> void:
 		outdoor_royal_hud.set_quality_caption(_render_quality_caption(language))
 		outdoor_royal_hud.set_local_preview(local_village_preview_enabled,local_village_preview_count)
 		outdoor_royal_hud.apply_receipt(r,str(own.name),int(own.tier),str(title.get(language,"")),int(snapshot.memberCount),true,request_busy,str(snapshot.plots[own_seat].get("avatarId","default")))
-	upgrade_button.disabled=request_busy or not is_own or int(own.tier)>=snapshot.catalog.home.size()
-	expand_button.disabled=request_busy or not is_own or int(own.tier)<1 or bool(own.expanded)
-	farm_button.disabled=request_busy or not is_own or not bool(own.expanded) or int(own.farmTier)>=3
+	upgrade_button.disabled=not is_own or not _economy_can_offer("build" if int(own.tier)==0 else "upgrade")
+	expand_button.disabled=not is_own or not _economy_can_offer("expand")
+	farm_button.disabled=not is_own or not _economy_can_offer("farm")
 	upgrade_button.text=_t("بناء القلعة","Build castle") if int(own.tier)==0 else _t("ترقية القلعة","Upgrade castle")
 	if selected>=0:
 		var lot: Dictionary=lots[selected]
@@ -1265,7 +1425,7 @@ func _update_info() -> void:
 		if is_own and bool(own.expanded) and int(own.farmTier)<3:
 			info.text+="\n"+_t("المزرعة: ","Farm: ")+_price_text(snapshot.catalog.farm[int(own.farmTier)])
 		if request_busy:
-			info.text+="\n"+_t("جاري تأكيد السيرفر…","Waiting for server confirmation…")
+			info.text+="\n"+(_economy_pending_caption() if not economy.active.is_empty() else _t("جاري تأكيد السيرفر…","Waiting for server confirmation…"))
 
 
 	if private_view:
@@ -1292,14 +1452,14 @@ func _update_info() -> void:
 			landmark_focus_button.text=_t("القرية","Village")
 
 		if request_busy and selected==own_seat and not private_selection.is_empty():
-			info.text+="\n"+_t("جاري تأكيد السيرفر…","Waiting for server confirmation…")
+			info.text+="\n"+(_economy_pending_caption() if not economy.active.is_empty() else _t("جاري تأكيد السيرفر…","Waiting for server confirmation…"))
 
 		if is_instance_valid(private_court):
 			private_court.language_changed(language)
 			private_court._sync_modal()
 
 	if not private_view and not outdoor_panel_mode.is_empty():
-		upgrade_button.visible=outdoor_panel_mode in ["build","upgrade"] and selected==own_seat and not upgrade_button.disabled
-		expand_button.visible=outdoor_panel_mode=="expand" and selected==own_seat and not expand_button.disabled
-		farm_button.visible=outdoor_panel_mode=="farm" and selected==own_seat and not farm_button.disabled
+		upgrade_button.visible=outdoor_panel_mode in ["build","upgrade"] and selected==own_seat
+		expand_button.visible=outdoor_panel_mode=="expand" and selected==own_seat
+		farm_button.visible=outdoor_panel_mode=="farm" and selected==own_seat
 		landmark_focus_button.hide()
