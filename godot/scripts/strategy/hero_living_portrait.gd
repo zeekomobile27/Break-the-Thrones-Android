@@ -34,6 +34,7 @@ var _screen_size:=Vector2.ZERO
 var missing_label:Label
 var _layout_pending:=false
 var hall_capture_count:=0
+var _hall_capture_generation:=0
 
 class EmberLayer extends Control:
 	var clock:=0.0
@@ -152,7 +153,7 @@ func _layout()->void:
 		var pixel_scale:=minf(1.0,minf(720.0/size.x,1600.0/size.y))
 		hall_viewport.size=Vector2i(roundi(size.x*pixel_scale),roundi(size.y*pixel_scale))
 		_create_static_hall(aspect)
-		hall_viewport.render_target_update_mode=SubViewport.UPDATE_ONCE
+		_request_hall_capture()
 		hall_capture_count+=1
 	if not ready_for_display:return
 	# Stage side buttons remain as in the approved layout. Reserve their
@@ -177,6 +178,22 @@ func _layout()->void:
 	var pad:=display_size*(.025/.95)
 	portrait.position=Vector2((size.x-display_size.x)*.5,top)-pad
 	portrait.size=display_size+pad*2.0
+
+func _request_hall_capture()->void:
+	_hall_capture_generation+=1
+	var generation:=_hall_capture_generation
+	# The rendering server consumes UPDATE_ONCE internally; the scripted
+	# SubViewport property may still read UPDATE_ONCE. Acknowledge the
+	# completed render explicitly, not ahead of the rendering server.
+	if DisplayServer.get_name()=="headless":
+		hall_viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
+		return
+	RenderingServer.frame_post_draw.connect(_finish_hall_capture.bind(generation),CONNECT_ONE_SHOT)
+	hall_viewport.render_target_update_mode=SubViewport.UPDATE_ONCE
+
+func _finish_hall_capture(generation:int)->void:
+	if generation!=_hall_capture_generation or not is_inside_tree() or not is_instance_valid(hall_viewport):return
+	hall_viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
 
 func _create_static_hall(aspect:float)->void:
 	_hall_aspect=aspect
@@ -243,6 +260,7 @@ func _process(delta:float)->void:
 		sparks.queue_redraw()
 
 func release()->void:
+	_hall_capture_generation+=1
 	set_process(false)
 	_motion_allowed=false
 	if is_instance_valid(hall_viewport):hall_viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED

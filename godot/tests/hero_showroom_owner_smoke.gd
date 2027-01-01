@@ -59,6 +59,21 @@ func _diff_region(a:Image,b:Image,rect:Rect2)->int:
 			var d:=b.get_pixel(x,y)
 			if absf(c.r-d.r)+absf(c.g-d.g)+absf(c.b-d.b)>.045:changes+=1
 	return changes
+func _hall_pixels(view:Control)->PackedByteArray:
+	assert(view.hall_viewport.render_target_update_mode==SubViewport.UPDATE_DISABLED,"Hall must not render continuously")
+	var atlas:Image=view.hall_viewport.get_texture().get_image()
+	assert(atlas!=null and not atlas.is_empty() and atlas.get_size()==view.hall_viewport.size,"Cached hall image missing")
+	# A blank clear-color image is not a valid cached hall. Check native
+	# pixels across the actual render target, not just its texture object.
+	var origin:=atlas.get_pixel(0,0)
+	var varied:=0
+	for y in range(0,atlas.get_height(),maxi(1,atlas.get_height()/20)):
+		for x in range(0,atlas.get_width(),maxi(1,atlas.get_width()/20)):
+			var c:=atlas.get_pixel(x,y)
+			if absf(c.r-origin.r)+absf(c.g-origin.g)+absf(c.b-origin.b)>.08:varied+=1
+	assert(varied>=10,"Hall capture blank or without scene geometry")
+	return atlas.get_data()
+
 func _run()->void:
 	folder=OS.get_environment("LOTV_VISUAL_REVIEW_DIR")
 	if not folder.is_empty():DirAccess.make_dir_recursive_absolute(folder)
@@ -88,6 +103,7 @@ func _run()->void:
 	var cam:Transform3D=view.hall_camera.transform
 	var hall:Node3D=view.hall
 	var capture_count:int=view.hall_capture_count
+	var hall_pixels:=PackedByteArray()
 	for slot in 4:
 		panel._choose_slot(slot)
 		await _settle()
@@ -107,7 +123,9 @@ func _run()->void:
 				var blade:=Rect2(bounds.position+bounds.size*(Vector2(.42,.49) if slot==0 else Vector2(.14,.55)),bounds.size*(Vector2(.55,.24) if slot==0 else Vector2(.43,.44)))
 				assert(_diff_region(frame_a,frame_b,blade)>5,"Blade effect did not animate in actual GL")
 				print("PASS native portrait weapon effect slot=",slot)
-			assert(view.hall_viewport.render_target_update_mode==SubViewport.UPDATE_DISABLED,"Hall must not render continuously")
+			var cached_pixels:=_hall_pixels(view)
+			if hall_pixels.is_empty():hall_pixels=cached_pixels
+			else:assert(cached_pixels==hall_pixels,"Cached hall pixels changed across hero slots")
 		view.set_motion_active(true)
 	# Preserve two actual images of the fixed first portrait, not walk poses.
 	panel._choose_slot(0)
