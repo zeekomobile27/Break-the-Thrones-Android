@@ -250,8 +250,22 @@ func _run()->void:
 	assert(not trial.damage_fx.source.visible)
 	for i in architecture.size():
 		if i!=chosen:assert(architecture[i].visible and architecture[i].material_overlay==null)
-	assert(trial.damage_fx.stock_triangles==19995 and trial.damage_fx.standing_triangles<trial.damage_fx.stock_triangles)
-	assert(trial.damage_fx.standing_vertices<trial.damage_fx.stock_vertices)
+	# The owner-approved compact architecture changes the old 19,995-face stock.
+	# Measure the actual untouched imported mesh independently of the ruin builder.
+	var stock_mesh:=architecture[chosen].mesh as ArrayMesh
+	assert(stock_mesh!=null and stock_mesh.get_surface_count()>0)
+	var expected_stock_triangles:=0
+	var expected_stock_vertices:=0
+	for surface in stock_mesh.get_surface_count():
+		if stock_mesh.surface_get_primitive_type(surface)!=Mesh.PRIMITIVE_TRIANGLES:continue
+		var vertex_count:=stock_mesh.surface_get_array_len(surface)
+		var index_count:=stock_mesh.surface_get_array_index_len(surface)
+		expected_stock_vertices+=vertex_count
+		expected_stock_triangles+=int((index_count if index_count>0 else vertex_count)/3.0)
+	assert(expected_stock_triangles>=15996 and expected_stock_triangles<19995,"Building-only geometry reduction must remain modest")
+	assert(trial.damage_fx.stock_triangles==expected_stock_triangles and trial.damage_fx.standing_triangles>0 and trial.damage_fx.standing_triangles<expected_stock_triangles)
+	assert(trial.damage_fx.stock_vertices==expected_stock_vertices and trial.damage_fx.standing_vertices<trial.damage_fx.stock_vertices)
+	print("HOUSE_DAMAGE verified imported stock triangles=",expected_stock_triangles," standing=",trial.damage_fx.standing_triangles)
 	assert(trial.damage_fx.rubble.multimesh.instance_count==68)
 	for i in 14:trial.damage_fx._process(.1)
 	assert(trial.damage_fx.state=="ruined")
