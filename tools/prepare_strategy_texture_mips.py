@@ -12,7 +12,7 @@ for p in root.rglob('*.import'):
     before=data
     # RGBA stores scalar blend masks, not albedo; do not alter data via
     # GPU block compression, alpha-border filling or premultiplication.
-    if p.name=="terrain_macro_masks.png.import":
+    if p.name in ("terrain_macro_masks.png.import","terrain_noise_lattice.png.import"):
         import re
         data=re.sub(r'^compress/mode=\d+$','compress/mode=0',data,flags=re.M)
         data=data.replace('mipmaps/generate=true','mipmaps/generate=false')

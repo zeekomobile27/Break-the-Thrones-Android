@@ -1,5 +1,5 @@
 extends Node3D
-## Visual-only fracture/collapse for the single selected system building.
+## Visual-only fracture/collapse for a disposable simulated player castle.
 ## Source architecture and materials are not edited. A temporary overlay shows
 ## cracks while striking; the original is hidden only once the ruin is ready.
 ## The replacement reuses actual lower masonry/yard triangles and PBR materials.
@@ -21,17 +21,16 @@ var rubble_settled:Array[Transform3D]=[]
 var rubble_initial:Array[Transform3D]=[]
 var fire_fx:Node3D
 var dust:CPUParticles3D
-var royal:=false
 var state:="prepared"
 var collapse_age:=0.0
 var stock_triangles:=0
 var standing_triangles:=0
 
 func prepare(target:Node3D,is_palace:bool=false)->bool:
-	royal=is_palace
+	# The royal palace and live/system structures can never be destroyed.
+	if is_palace or not is_instance_valid(target) or not target.get_meta("local_simulated_player_castle",false):return false
 	name="LocalPracticeBuildingDamage"
-	if not is_instance_valid(target):return false
-	var wanted:="ReferencePalace" if royal else "ReferenceHome1"
+	var wanted:="ReferenceHome1"
 	if target is MeshInstance3D and str(target.name)==wanted:source=target
 	else:
 		for child in target.find_children("*","MeshInstance3D",true,false):
@@ -52,8 +51,7 @@ func prepare(target:Node3D,is_palace:bool=false)->bool:
 	crack_material=ShaderMaterial.new()
 	crack_material.shader=CRACK_SHADER
 	crack_material.set_shader_parameter("fracture_map",_crack_texture)
-	crack_material.set_shader_parameter("scale_m",4.25 if royal else 2.2)
-	crack_material.set_shader_parameter("royal",royal)
+	crack_material.set_shader_parameter("scale_m",2.2)
 	crack_material.set_shader_parameter("crack_progress",0.0)
 	global_transform=source.global_transform
 	# Prepare while the existing opaque actor-loading cover pauses world
@@ -74,10 +72,6 @@ func set_strike_progress(value:float)->void:
 # gardens, plaza or gate. Uneven load-bearing wall remains preserve the
 # recognizable footprint rather than replacing it with generic blocks.
 func _cut_height(p:Vector3)->float:
-	if royal:
-		if absf(p.x)>10.25 or p.z>2.85 or p.z< -12.15:return 30.0
-		var rise:=clampf((-p.z+.8)/12.0,0.0,1.0)
-		return 1.65+rise*3.3+absf(p.x)*.28+sin(p.x*1.28+p.z*.83)*.65+sin(p.x*2.75-p.z*1.9)*.28
 	if absf(p.x)>2.73 or p.z< -.81 or p.z>4.06:return 8.0
 	# Surviving back wall/corners; collapsed roof and front facing the yard.
 	# A little of the original higher side wall is retained on each edge.
@@ -261,18 +255,11 @@ func _wall_core(st:SurfaceTool,a:Vector2,b:Vector2,thickness:float,base_steps:in
 func _make_broken_core()->void:
 	var st:=SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	if royal:
-		_wall_core(st,Vector2(-6.28,.02),Vector2(-2.35,.02),.36,16)
-		_wall_core(st,Vector2(2.35,.02),Vector2(6.28,.02),.36,16)
-		_wall_core(st,Vector2(6.28,.02),Vector2(6.28,-10.54),.38,35)
-		_wall_core(st,Vector2(-6.28,-10.54),Vector2(-6.28,.02),.38,35)
-		_wall_core(st,Vector2(6.28,-10.54),Vector2(-6.28,-10.54),.38,44)
-	else:
-		_wall_core(st,Vector2(-2.45,-.46),Vector2(-1.55,-.46),.24,6)
-		_wall_core(st,Vector2(-.41,-.46),Vector2(2.45,-.46),.24,16)
-		_wall_core(st,Vector2(2.45,-.46),Vector2(2.45,3.85),.24,24)
-		_wall_core(st,Vector2(2.45,3.85),Vector2(-2.45,3.85),.24,27)
-		_wall_core(st,Vector2(-2.45,3.85),Vector2(-2.45,-.46),.24,24)
+	_wall_core(st,Vector2(-2.45,-.46),Vector2(-1.55,-.46),.24,6)
+	_wall_core(st,Vector2(-.41,-.46),Vector2(2.45,-.46),.24,16)
+	_wall_core(st,Vector2(2.45,-.46),Vector2(2.45,3.85),.24,24)
+	_wall_core(st,Vector2(2.45,3.85),Vector2(-2.45,3.85),.24,27)
+	_wall_core(st,Vector2(-2.45,3.85),Vector2(-2.45,-.46),.24,24)
 	st.generate_normals()
 	st.generate_tangents()
 	var solid:=st.commit()
@@ -285,25 +272,25 @@ func _make_broken_core()->void:
 
 func _make_rubble()->void:
 	var rng:=RandomNumberGenerator.new()
-	rng.seed=78013 if royal else 28431
+	rng.seed=28431
 	rubble=MultiMeshInstance3D.new()
 	rubble.name="BatchedMasonryDebris"
 	var mm:=MultiMesh.new()
 	mm.transform_format=MultiMesh.TRANSFORM_3D
 	mm.use_colors=true
 	mm.mesh=_stone_mesh()
-	mm.instance_count=112 if royal else 68
+	mm.instance_count=68
 	# The stones settle inside the original structure or directly along its
 	# broken threshold, never across the gate or approach lane.
 	for i in mm.instance_count:
-		var x:=rng.randf_range(-8.2,8.2) if royal else rng.randf_range(-2.27,2.27)
-		var z:=rng.randf_range(-10.0,-.52) if royal else rng.randf_range(-.33,3.6)
-		var s:=rng.randf_range(.55,1.55) if royal else rng.randf_range(.20,.65)
+		var x:=rng.randf_range(-2.27,2.27)
+		var z:=rng.randf_range(-.33,3.6)
+		var s:=rng.randf_range(.20,.65)
 		var layers:=1.0 if i%4==0 else .0
 		var y:=.22+s*.43+layers*s*.44
 		var final_origin:=Vector3(x,y,z)
 		var final_basis:=Basis.from_euler(Vector3(rng.randf_range(-.74,.74),rng.randf_range(-PI,PI),rng.randf_range(-.65,.65))).scaled(Vector3(s*rng.randf_range(.83,1.35),s*.65,s*rng.randf_range(.7,1.3)))
-		var start_origin:=final_origin+Vector3(rng.randf_range(-.45,.45),rng.randf_range(4.1,8.0) if royal else rng.randf_range(1.4,2.35),rng.randf_range(-.38,.38))
+		var start_origin:=final_origin+Vector3(rng.randf_range(-.45,.45),rng.randf_range(1.4,2.35),rng.randf_range(-.38,.38))
 		rubble_settled.append(Transform3D(final_basis,final_origin))
 		rubble_initial.append(Transform3D(final_basis.rotated(Vector3.RIGHT,rng.randf_range(-1.5,1.5)),start_origin))
 		mm.set_instance_transform(i,rubble_initial[i])
@@ -311,26 +298,26 @@ func _make_rubble()->void:
 		mm.set_instance_color(i,Color(shade,shade*.96,shade*.91,1.0))
 	rubble.multimesh=mm
 	# Exact static bounds include the airborne settling stones.
-	mm.custom_aabb=AABB(Vector3(-12,0,-14),Vector3(24,13,20)) if royal else AABB(Vector3(-3,0,-1),Vector3(6,4,6))
+	mm.custom_aabb=AABB(Vector3(-3,0,-1),Vector3(6,4,6))
 	rubble.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(rubble)
 
 func _make_dust()->void:
 	dust=CPUParticles3D.new()
 	dust.name="BatchedCollapseDust"
-	dust.amount=45 if royal else 24
+	dust.amount=24
 	dust.lifetime=2.0
 	dust.one_shot=true
 	dust.explosiveness=.85
 	dust.emitting=false
-	dust.position=Vector3(0,.55,-4.5 if royal else 1.55)
+	dust.position=Vector3(0,.55,1.55)
 	dust.emission_shape=CPUParticles3D.EMISSION_SHAPE_BOX
-	dust.emission_box_extents=Vector3(7.8,.25,4.3) if royal else Vector3(2.1,.2,1.7)
+	dust.emission_box_extents=Vector3(2.1,.2,1.7)
 	dust.direction=Vector3(0,1,0)
 	dust.spread=75
 	dust.gravity=Vector3(0,-.25,0)
 	dust.initial_velocity_min=.5
-	dust.initial_velocity_max=2.3 if royal else 1.6
+	dust.initial_velocity_max=1.6
 	dust.scale_amount_min=.65
 	dust.scale_amount_max=1.35
 	var tex:=GradientTexture2D.new()
@@ -350,7 +337,7 @@ func _make_dust()->void:
 	mat.billboard_mode=BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.vertex_color_use_as_albedo=true
 	var quad:=QuadMesh.new()
-	quad.size=Vector2.ONE*(3.4 if royal else 1.6)
+	quad.size=Vector2.ONE*1.6
 	quad.material=mat
 	dust.mesh=quad
 	var ramp:=Gradient.new()
@@ -391,8 +378,8 @@ func destroy()->bool:
 		add_child(fire_fx)
 		# Fire class receives local volume. Damage root already carries the
 		# exact source position, orientation and scale.
-		var volume:=AABB(Vector3(-8.2,0,-10.8),Vector3(16.4,4.2,11.1)) if royal else AABB(Vector3(-2.28,0,-.38),Vector3(4.56,1.7,4.12))
-		fire_fx.begin(volume,royal)
+		var volume:=AABB(Vector3(-2.28,0,-.38),Vector3(4.56,1.7,4.12))
+		fire_fx.begin(volume,false)
 	set_process(true)
 	return true
 

@@ -9,6 +9,7 @@ import math, pathlib, struct, zlib
 N=1024
 R=128
 OUT=pathlib.Path(__file__).resolve().parents[1]/"godot/art/world/terrain_macro_masks.png"
+LATTICE=OUT.with_name("terrain_noise_lattice.png")
 def fl(v):return struct.unpack("<f",struct.pack("<f",v))[0]
 def fract(v):return v-math.floor(v)
 def hash2(x,y):
@@ -37,6 +38,22 @@ def noise_grid(scale,dx,dy):
             yield (a+(b-a)*fx)*(1-fy)+(c+(d-c)*fx)*fy
 def chunk(tag,data):
     return struct.pack(">I",len(data))+tag+data+struct.pack(">I",zlib.crc32(tag+data)&0xffffffff)
+def generate_noise_lattice():
+    # All authored terrain/world-height hash coordinates stay inside this
+    # signed lattice. Encode 16 bits split over two linear 8-bit channels.
+    # Hardware bilinear interpolation commutes with their linear decoding,
+    # implementing exactly the shader's smoothstep-weighted four lattice
+    # points (<1/65535 quantization), without four hashes per pixel.
+    size=1024; half=size//2
+    scan=bytearray()
+    for y in range(-half,half):
+        scan.append(0)
+        for x in range(-half,half):
+            n=round(hash2(x,y)*65535)
+            scan.extend((n>>8,n&255,0))
+    data=b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",size,size,8,2,0,0,0))+chunk(b"IDAT",zlib.compress(scan,9))+chunk(b"IEND",b"")
+    LATTICE.write_bytes(data)
+    print("PASS exact linear terrain noise lattice",size,size,len(data))
 def main():
     fields=zip(noise_grid(.036,4.1,9.3),noise_grid(.112,-5,-3),noise_grid(.42,8,8),noise_grid(.087,6.8,-1.2),noise_grid(.015,9.2,2.7))
     scan=bytearray()
@@ -52,4 +69,5 @@ def main():
     data=b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",N,N,8,6,0,0,0))+chunk(b"IDAT",zlib.compress(scan,9))+chunk(b"IEND",b"")
     OUT.parent.mkdir(parents=True,exist_ok=True);OUT.write_bytes(data)
     print("PASS exact shader macro mask lattice bake",N,N,len(data))
+    generate_noise_lattice()
 if __name__=="__main__":main()

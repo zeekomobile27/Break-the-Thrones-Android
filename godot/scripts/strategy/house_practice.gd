@@ -1,13 +1,14 @@
 extends Node
-## Free, temporary practice against the 20 decorative system households.
-## No network calls, ownership mutations, resource/reward changes or damage
-## to a player parcel. Burned-state presentation is erased when leaving.
+## Free, temporary simulated player-castle practice on 20 training sites.
+## The real NPC houses are never damaged; a separate presentation copy is
+## used in the rehearsal. No live player parcel, account or reward changes.
 const PLANNER=preload("res://scripts/strategy/house_practice_route.gd")
 const ACTOR_PATH="res://scripts/strategy/hero_trial_actor.gd"
 const DAMAGE_FACTORY=preload("res://scripts/strategy/practice_building_damage.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const SPACING:=2.20
 const RUN_SPEED:=2.65
+const MARCH_BOOST:=1.25
 const CONTROLLED_RUN:=1.50
 var host:Node3D
 var active:=false
@@ -28,6 +29,10 @@ var strike_seconds:=0.0
 var blocked_seconds:=0.0
 var generation:=0
 var follow:=true
+var boost_enabled:=false
+var fake_castle:Node3D
+var npc_architecture:MeshInstance3D
+var npc_was_visible:=true
 var fire_fx:Node3D
 var damage_fx:Node3D
 var layer:CanvasLayer
@@ -35,6 +40,7 @@ var headline:Label
 var detail:Label
 var bar:ProgressBar
 var follow_button:Button
+var boost_button:Button
 var restart_button:Button
 var cancel_button:Button
 var _ui_time:=0.0
@@ -80,6 +86,7 @@ func begin(index:int)->void:
 	var token:=generation
 	phase="loading"
 	follow=true
+	boost_enabled=false
 	host._clear_outdoor_selection()
 	host._stop_camera_motion()
 	_make_ui()
@@ -100,10 +107,8 @@ func begin(index:int)->void:
 	if plan.is_empty():
 		_abort(_t("الممر غير آمن للتدريب الآن. جرّب منزلاً آخر.","No clear practice path is available. Try another house."))
 		return
-	damage_fx=DAMAGE_FACTORY.new()
-	host.root_geometry.add_child(damage_fx)
-	if not damage_fx.prepare(host.npc_homes[index],false):
-		_abort(_t("تعذر تجهيز التدريب الآمن للمنزل.","The local house effect could not be prepared."))
+	if not _prepare_simulated_castle(index):
+		_abort(_t("تعذر تجهيز نموذج قلعة اللاعب الافتراضية.","The simulated player castle could not be prepared."))
 		return
 	tracks.clear()
 	total_distance=0.0
@@ -140,6 +145,52 @@ func begin(index:int)->void:
 	_update_camera(true)
 	_update_ui(true)
 	set_process(true)
+
+# Use the same shared mesh at the training location, but a distinct visual
+# node. The original resident house does not receive the fracture shader,
+# damage state or destruction effect; only a disposable player-castle facsimile.
+func _prepare_simulated_castle(index:int)->bool:
+	npc_architecture=host.npc_homes[index].find_child("ReferenceHome1",true,false) as MeshInstance3D
+	if not is_instance_valid(npc_architecture) or not npc_architecture.visible or npc_architecture.mesh==null:return false
+	npc_was_visible=npc_architecture.visible
+	fake_castle=Node3D.new()
+	fake_castle.name="LocalSimulatedPlayerCastle"
+	fake_castle.set_meta("local_simulated_player_castle",true)
+	host.root_geometry.add_child(fake_castle)
+	fake_castle.hide()
+	var copy:=MeshInstance3D.new()
+	copy.name="ReferenceHome1"
+	copy.mesh=npc_architecture.mesh
+	copy.material_override=npc_architecture.material_override
+	copy.material_overlay=npc_architecture.material_overlay
+	copy.cast_shadow=npc_architecture.cast_shadow
+	copy.extra_cull_margin=npc_architecture.extra_cull_margin
+	copy.visibility_range_begin=npc_architecture.visibility_range_begin
+	copy.visibility_range_end=npc_architecture.visibility_range_end
+	copy.visibility_range_begin_margin=npc_architecture.visibility_range_begin_margin
+	copy.visibility_range_end_margin=npc_architecture.visibility_range_end_margin
+	copy.visibility_range_fade_mode=npc_architecture.visibility_range_fade_mode
+	fake_castle.add_child(copy)
+	copy.global_transform=npc_architecture.global_transform
+	for i in copy.mesh.get_surface_count():
+		var override:=npc_architecture.get_surface_override_material(i)
+		if override!=null:copy.set_surface_override_material(i,override)
+	damage_fx=DAMAGE_FACTORY.new()
+	host.root_geometry.add_child(damage_fx)
+	return damage_fx.prepare(fake_castle)
+
+func _reveal_simulated_castle()->void:
+	if not is_instance_valid(fake_castle) or not is_instance_valid(npc_architecture):return
+	npc_architecture.hide()
+	fake_castle.show()
+
+func _restore_simulated_castle(immediate:=true)->void:
+	if is_instance_valid(npc_architecture):npc_architecture.visible=npc_was_visible
+	npc_architecture=null
+	if is_instance_valid(fake_castle):
+		if immediate:fake_castle.free()
+		else:fake_castle.queue_free()
+	fake_castle=null
 
 func _height(p:Vector2)->float:
 	# Inside the actual yard support both feet on the raised paving, not
@@ -198,9 +249,16 @@ func _tick(delta:float)->void:
 			var d:=progress-float(i)*SPACING
 			if d<0:continue
 			var m:=_sample(tracks[i],d)
-			if m.turn or d<1.5 or float(tracks[i].length)-d<1.0:
+			var lookahead:=1.75 if boost_enabled or current_speed>RUN_SPEED else .70
+			var caution:bool=m.turn or d<1.5 or float(tracks[i].length)-d<1.0+lookahead
+			for k in range(1,ceili(lookahead/.35)+1):
+				if _sample(tracks[i],d+float(k)*.35).turn:
+					caution=true
+					break
+			if caution:
 				desired_speed=CONTROLLED_RUN
 				break
+		if boost_enabled and is_equal_approx(desired_speed,RUN_SPEED):desired_speed*=MARCH_BOOST
 		current_speed=move_toward(current_speed,desired_speed,delta*3.0)
 		var speed:=current_speed
 		if _blocked(progress+speed*delta):
@@ -223,6 +281,8 @@ func _tick(delta:float)->void:
 		if progress>=total_distance-.001:
 			phase="strike"
 			strike_seconds=0.0
+			boost_enabled=false
+			_reveal_simulated_castle()
 			damage_fx.start_strike()
 			for hero in actors:
 				hero.rotation.y=float(plan.heading)
@@ -381,23 +441,32 @@ func _make_ui()->void:
 	bar=ProgressBar.new();bar.show_percentage=false;bar.custom_minimum_size=Vector2(0,9);box.add_child(bar)
 	var row:=HBoxContainer.new();box.add_child(row)
 	follow_button=_button(row,"",func():follow=not follow;_update_ui(true))
+	boost_button=_button(row,"",_toggle_boost)
 	restart_button=_button(row,"",func():call_deferred("_restart"))
 	cancel_button=_button(row,"",func():call_deferred("cancel"))
+
+func _toggle_boost()->void:
+	if not active or phase!="march":return
+	boost_enabled=not boost_enabled
+	_update_ui(true)
 
 func _update_ui(force:bool=false)->void:
 	if not is_instance_valid(headline) or (not force and _ui_time<.2):return
 	_ui_time=0
-	headline.text=_t("تدريب محلي مجاني • منزل ساكن %02d","Free local practice • Resident house %02d")%(target_index+1)
+	headline.text=_t("قلعة لاعب افتراضية • تدريب محلي مجاني %02d","Simulated player castle • Free local practice %02d")%(target_index+1)
 	match phase:
 		"loading":detail.text=_t("تجهيز الأبطال والمسار من البوابة…","Preparing heroes and a clear gate route…")+" %d/4"%actors.size()
-		"march":detail.text=_t("ركض إلى المنزل","Running to the house")+"  %.0fm"%maxf(0,total_distance-progress)
-		"strike":detail.text=_t("قتال تجريبي • تصدّع الجدران • لا أضرار فعلية","Practice strike • Fracturing walls • No actual damage")
-		"burning":detail.text=_t("تدمير تجريبي • أنقاض ولهب ودخان • لا نتائج","Demo destruction • Rubble, fire and smoke • No outcomes")
+		"march":detail.text=_t("ركض إلى قلعة التدريب","Running to the training castle")+"  %.0fm"%maxf(0,total_distance-progress)
+		"strike":detail.text=_t("قتال على نموذج القلعة • لا أضرار فعلية","Practice strike at model castle • No real damage")
+		"burning":detail.text=_t("تدمير النموذج فقط • لا أضرار للسكان أو اللاعبين","Model destruction only • No residents or players harmed")
 	bar.value=25.0*actors.size() if phase=="loading" else (100.0 if phase=="burning" else (90.0+10.0*strike_seconds/6.0 if phase=="strike" else 90.0*progress/maxf(total_distance,.01)))
 	follow_button.text=_t("متابعة ✓","Follow ✓") if follow else _t("متابعة ✗","Follow ✗")
 	restart_button.text=_t("إعادة","Restart")
 	restart_button.disabled=phase=="loading"
 	follow_button.disabled=phase=="loading"
+	boost_button.text=_t("تسريع 25% ✓","Boost 25% ✓") if boost_enabled else _t("تسريع 25%","Boost 25%")
+	boost_button.disabled=phase!="march"
+	boost_button.visible=phase in ["loading","march"]
 	cancel_button.text=_t("إنهاء","Finish") if phase=="burning" else _t("إلغاء","Cancel")
 
 func _restart()->void:
@@ -418,6 +487,8 @@ func cancel()->void:
 	actors.clear();tracks.clear();plan={}
 	if is_instance_valid(damage_fx):damage_fx.free()
 	damage_fx=null
+	_restore_simulated_castle()
+	boost_enabled=false
 	fire_fx=null
 	_restore_road()
 	if is_instance_valid(layer):
@@ -430,5 +501,6 @@ func _exit_tree()->void:
 	if is_instance_valid(damage_fx):
 		damage_fx.restore()
 		damage_fx.queue_free()
+	_restore_simulated_castle(false)
 	_end_loading_cover()
 	_restore_road()

@@ -4,22 +4,16 @@ extends Node3D
 ## replaced. Never collect changing player plots, skeletons, or override art.
 const CELL:=16.0
 const UPDATE_DISTANCE:=.16
-# A conservative 2m margin covers the approved shadow-map bias/filter,
-# the maximum deferred camera movement and bounds quantization.
-const VIEW_GUARD:=2.0
+# Private mobile scenery is an immutable GPU resident sector set. Engine
+# frustum/visibility-range/mesh LOD culls these bounded cells without GDScript
+# allocating fresh arrays or rewriting MultiMesh buffers while the camera pans.
+# Range-based copies use smaller cells to keep the existing high-detail mesh
+# selection local; non-ranged copies retain the original 16m spatial budget.
+const PRIVATE_RANGE_CELL:=12.0
 var private_view_culling:=false
 var private_batches:Array[Dictionary]=[]
-var private_shadow_nodes:Array[Dictionary]=[]
-var last_basis:=Basis.IDENTITY
-var last_view_size:=Vector2.ZERO
-var last_fov:=-1.0
-var last_shadow_direction:=Vector3.ZERO
-var receiver_floor:=-5.0
-var sun:DirectionalLight3D
-var culled_private_instances:=0
-var culled_private_shadow_nodes:=0
-# A/B proof only, no UI or quality mode.
-var review_disable_private_culling:=false
+var static_buffer_count:=0
+var static_instance_count:=0
 var batches:Array[Dictionary]=[]
 var last_camera:Camera3D
 var last_position:=Vector3.INF
@@ -37,10 +31,8 @@ static func install(scope:Node3D,private_culling:bool=false)->Node3D:
 	var renderer:=new()
 	renderer.name="FixedSectorInstances"
 	renderer.private_view_culling=private_culling
-	# Scene input and camera easing use default priority. Run this packing
-	# pass later in the same process frame, before rendering the camera,
-	# without changing the locked camera transform or navigation code.
-	if private_culling:renderer.process_priority=100
+	# Private cells never process camera movement. The actual native renderer
+	# evaluates their conservative AABBs and distance ranges automatically.
 	scope.add_child(renderer)
 	renderer._collect(scope)
 	return renderer
@@ -77,11 +69,16 @@ func _collect(scope:Node3D)->void:
 			if overridden or source.visibility_range_fade_mode!=GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED:continue
 			source.set_meta("fixed_instance_seen",true)
 			var local:=inverse*source.global_transform
-			var cell:=Vector2i(floori(local.origin.x/CELL),floori(local.origin.z/CELL))
+			var ranged:=source.visibility_range_begin>0.0 or source.visibility_range_end>0.0
+			var cell_size:=PRIVATE_RANGE_CELL if private_view_culling and ranged else CELL
+			var cell:=Vector2i(floori(local.origin.x/cell_size),floori(local.origin.z/cell_size))
 			var key:="%d:%d:%d:%d:%d:%d:%.4f:%.3f:%.3f:%.3f:%.3f:%.3f:%s"%[source.mesh.get_instance_id(),cell.x,cell.y,source.cast_shadow,source.layers,source.gi_mode,source.lod_bias,source.visibility_range_begin,source.visibility_range_end,source.visibility_range_begin_margin,source.visibility_range_end_margin,source.extra_cull_margin,source.ignore_occlusion_culling]
-			if not buckets.has(key):buckets[key]={"center":Vector3((cell.x+.5)*CELL,0,(cell.y+.5)*CELL),"sources":[],"transforms":[]}
+			if not buckets.has(key):buckets[key]={"center":Vector3((cell.x+.5)*cell_size,0,(cell.y+.5)*cell_size),"sources":[],"transforms":[],"candidates":[]}
 			buckets[key].sources.append(source)
 			buckets[key].transforms.append(local)
+			buckets[key].candidates.append(candidate.get_instance_id())
+	var shared_range_bounds:Dictionary={}
+	var shared_range_nodes:Dictionary={}
 	for key in buckets:
 		var bucket:Dictionary=buckets[key]
 		if bucket.sources.size()<2:continue
@@ -100,6 +97,11 @@ func _collect(scope:Node3D)->void:
 		batch.lod_bias=source.lod_bias
 		batch.extra_cull_margin=source.extra_cull_margin
 		batch.ignore_occlusion_culling=source.ignore_occlusion_culling
+		if private_view_culling:
+			batch.visibility_range_begin=source.visibility_range_begin
+			batch.visibility_range_end=source.visibility_range_end
+			batch.visibility_range_begin_margin=source.visibility_range_begin_margin
+			batch.visibility_range_end_margin=source.visibility_range_end_margin
 		var centers:Array[Vector3]=[]
 		var world_bounds:Array[AABB]=[]
 		var transforms:Array[Transform3D]=[]
@@ -118,63 +120,46 @@ func _collect(scope:Node3D)->void:
 		# Godot can cull this cell using the conservative bounds of every
 		# possible active transform. Repacking never invalidates the AABB.
 		mm.custom_aabb=bounds
+		# Full immutable buffer; Godot never sees a changed instance layout
+		# during private navigation. Existing engine frustum/range/LOD culls
+		# the conservative cell, not freshly packed instance data.
+		if private_view_culling:mm.visible_instance_count=mm.instance_count
 		add_child(batch)
 		var ranged:=source.visibility_range_begin>0.0 or source.visibility_range_end>0.0
 		batches.append({"node":batch,"sources":bucket.sources,"transforms":transforms,"centers":centers,"bounds":world_bounds,"casts":source.cast_shadow!=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"begin":source.visibility_range_begin,"end":source.visibility_range_end,"begin_margin":source.visibility_range_begin_margin,"end_margin":source.visibility_range_end_margin,"ranged":ranged,"active":[]})
+		if private_view_culling and ranged:
+			# All near/medium/overview components belonging to precisely the
+			# same tree copies share the same range AABB. Prevent the crown
+			# of one LOD and trunk of another switching at different depths.
+			var ids:Array=bucket.candidates.duplicate()
+			ids.sort()
+			var range_key:=str(ids)
+			if shared_range_bounds.has(range_key):
+				shared_range_bounds[range_key]=shared_range_bounds[range_key].merge(bounds)
+			else:
+				shared_range_bounds[range_key]=bounds
+				shared_range_nodes[range_key]=[]
+			shared_range_nodes[range_key].append(batch)
 		draw_instances_saved+=mm.instance_count-1
 		surface_submissions_saved+=(mm.instance_count-1)*source.mesh.get_surface_count()
 	set_meta("draw_instances_saved",draw_instances_saved)
 	set_meta("surface_submissions_saved",surface_submissions_saved)
-	if private_view_culling:_collect_private(scope)
-	sync_camera(true)
+	if private_view_culling:
+		for key in shared_range_nodes:
+			for batch in shared_range_nodes[key]:
+				batch.multimesh.custom_aabb=shared_range_bounds[key]
+		_collect_private_static(scope)
+		set_process(false)
+	else:
+		sync_camera(true)
 
-# A directional shadow can reach any receiver along rays of the sun
-# between the actual object and the lowest receiver in this estate. The
-# swept world-space box is deliberately overconservative. It retains
-# offscreen casters whenever their shadow could appear in the viewport.
-static func shadow_envelope(box:AABB,direction:Vector3,floor_y:float)->AABB:
-	if direction.y>=-.001:return box.grow(100000.0)
-	var reach:=maxf(0.0,(box.end.y-floor_y)/-direction.y)
-	return box.merge(AABB(box.position+direction*reach,box.size))
-
-static func intersects_planes(box:AABB,planes:Array[Plane])->bool:
-	for plane in planes:
-		if plane.distance_to(box.get_support(-plane.normal))>VIEW_GUARD:return false
-	return true
-
-static func may_contribute(box:AABB,casts:bool,planes:Array[Plane],direction:Vector3,floor_y:float)->bool:
-	if intersects_planes(box,planes):return true
-	return casts and intersects_planes(shadow_envelope(box,direction,floor_y),planes)
-
-func _collect_private(scope:Node3D)->void:
-	# Existing static shrub and orchard batches retain their exact imported
-	# materials, relative transforms and native engine LOD range. Only pack
-	# fewer copies when BOTH their geometry AND shadow cannot be on screen.
-	# Exclude every skinned actor, animated effect, keep/crop receipt root
-	# and future mutable source from the private shadow registry.
-	var body:=scope.get_parent()
-	while body!=null and sun==null:
-		for child in body.get_children():
-			if child is DirectionalLight3D:
-				sun=child
-				break
-		body=body.get_parent()
-	for candidate in scope.find_children("*","MeshInstance3D",true,false):
-		var n:=candidate as MeshInstance3D
-		if n.mesh==null:continue
-		# Include all real terrain receiver heights (and leave 2m slack) so
-		# even low mountain bowls cannot receive an omitted static shadow.
-		receiver_floor=minf(receiver_floor,(n.global_transform*n.mesh.get_aabb()).position.y-2.0)
-		if not n.visible or n.skin!=null or n.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:continue
-		var p:Node=n
-		var immutable:=false
-		while p!=scope and p!=null:
-			if p.has_meta("fixed_tree_candidate") or p.has_meta("fixed_house_candidate") or p.has_meta("static_decor") or String(p.name) in ["HistoricalEstateCountryside","ImmutableTerracedEstateArchitecture","CentralOliveTree","GnarledOliveTrunk","CascadingBougainvilleaGarden"]:
-				immutable=true
-				break
-			p=p.get_parent()
-		if not immutable:continue
-		private_shadow_nodes.append({"node":n,"box":n.global_transform*n.mesh.get_aabb(),"cast":n.cast_shadow})
+# One-time audit/explicit bounds for the already-authored orchard and decor
+# clusters. Do not read or write their transforms again during camera motion.
+func _collect_private_static(scope:Node3D)->void:
+	static_buffer_count=batches.size()
+	var shared_olive_bounds:Dictionary={}
+	var shared_olive_nodes:Dictionary={}
+	for row in batches:static_instance_count+=row.node.multimesh.instance_count
 	for node in scope.find_children("*","MultiMeshInstance3D",true,false):
 		var batch:=node as MultiMeshInstance3D
 		var placements:Array=[]
@@ -190,9 +175,24 @@ func _collect_private(scope:Node3D)->void:
 			var local_box:=transform*batch.multimesh.mesh.get_aabb()
 			bounds.append(batch.global_transform*local_box)
 			cell_bounds=local_box if bounds.size()==1 else cell_bounds.merge(local_box)
-		if batch.multimesh.custom_aabb==AABB():batch.multimesh.custom_aabb=cell_bounds
-		private_batches.append({"node":batch,"transforms":placements,"bounds":bounds,
-			"casts":batch.cast_shadow!=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,"active":[]})
+		batch.multimesh.custom_aabb=cell_bounds
+		batch.multimesh.visible_instance_count=batch.multimesh.instance_count
+		if batch.has_meta("olive_detail"):
+			var key:int=batch.get_parent().get_instance_id()
+			if shared_olive_bounds.has(key):
+				shared_olive_bounds[key]=shared_olive_bounds[key].merge(cell_bounds)
+			else:
+				shared_olive_bounds[key]=cell_bounds
+				shared_olive_nodes[key]=[]
+			shared_olive_nodes[key].append(batch)
+		private_batches.append({"node":batch,"transforms":placements,"bounds":bounds})
+		static_buffer_count+=1
+		static_instance_count+=placements.size()
+	for key in shared_olive_nodes:
+		for batch in shared_olive_nodes[key]:
+			batch.multimesh.custom_aabb=shared_olive_bounds[key]
+	set_meta("immutable_sector_buffers",static_buffer_count)
+	set_meta("immutable_sector_instances",static_instance_count)
 
 func _pack_visible(row:Dictionary,selected:Array[int],force:bool=false)->void:
 	if not force and row.get("initialized",false) and selected==row.active:return
@@ -206,32 +206,17 @@ func _pack_visible(row:Dictionary,selected:Array[int],force:bool=false)->void:
 	row.node.set_meta("visible_source_indices",selected.duplicate())
 
 func sync_camera(force:bool=false,explicit_camera:Camera3D=null)->void:
+	# No private camera callback, even if legacy callers request a sync.
+	if private_view_culling:return
 	var camera:=explicit_camera if is_instance_valid(explicit_camera) else get_viewport().get_camera_3d()
 	if not is_instance_valid(camera):return
 	var eye:=camera.global_position
-	var basis:=camera.global_basis
-	var view_size:=get_viewport().get_visible_rect().size
-	var direction:Vector3=-sun.global_basis.z.normalized() if is_instance_valid(sun) else Vector3.ZERO
-	var view_changed:=not basis.is_equal_approx(last_basis) or view_size!=last_view_size or not is_equal_approx(camera.fov,last_fov) or not direction.is_equal_approx(last_shadow_direction)
-	if not force and not view_changed and camera==last_camera and last_position.distance_squared_to(eye)<UPDATE_DISTANCE*UPDATE_DISTANCE:return
+	if not force and camera==last_camera and last_position.distance_squared_to(eye)<UPDATE_DISTANCE*UPDATE_DISTANCE:return
 	last_camera=camera
 	last_position=eye
-	last_basis=basis
-	last_view_size=view_size
-	last_fov=camera.fov
-	last_shadow_direction=direction
-	# No shadow omission if the scene's fixed sun is not available.
-	var trim:=private_view_culling and not review_disable_private_culling and direction.y<-.001
-	var planes:Array[Plane]=[]
-	if trim:planes=camera.get_frustum()
-	culled_private_instances=0
-	culled_private_shadow_nodes=0
 	for row in batches:
-		if not row.ranged and not private_view_culling:continue
-		var ranged:Array[int]=[]
+		if not row.ranged:continue
 		var selected:Array[int]=[]
-		# LOD hysteresis depends on distance alone, never on the culling
-		# state. Returning from outside the screen can't pick a wrong LOD.
 		var previous:Array=row.get("range_active",[])
 		for i in row.centers.size():
 			var depth:float=eye.distance_to(row.centers[i])
@@ -243,26 +228,10 @@ func sync_camera(force:bool=false,explicit_camera:Camera3D=null)->void:
 				begin+=(-float(row.begin_margin) if already else float(row.begin_margin))
 				end+=(float(row.end_margin) if already else -float(row.end_margin))
 			if (float(row.begin)==0.0 or depth>=begin) and (float(row.end)==0.0 or depth<end):
-				ranged.append(i)
-				if not trim or may_contribute(row.bounds[i],row.casts,planes,direction,receiver_floor):selected.append(i)
+				selected.append(i)
 		row.range_initialized=true
-		row.range_active=ranged
-		culled_private_instances+=ranged.size()-selected.size()
+		row.range_active=selected
 		_pack_visible(row,selected)
-	if private_view_culling:
-		for row in private_batches:
-			var selected:Array[int]=[]
-			for i in row.bounds.size():
-				if not trim or may_contribute(row.bounds[i],row.casts,planes,direction,receiver_floor):selected.append(i)
-			culled_private_instances+=row.bounds.size()-selected.size()
-			_pack_visible(row,selected)
-		for row in private_shadow_nodes:
-			var n:MeshInstance3D=row.node
-			if not is_instance_valid(n):continue
-			var shadow_needed:=not trim or may_contribute(row.box,true,planes,direction,receiver_floor)
-			var mode:int=row.cast if shadow_needed else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			if n.cast_shadow!=mode:n.cast_shadow=mode
-			if not shadow_needed:culled_private_shadow_nodes+=1
 
 func _process(_delta:float)->void:
-	if is_visible_in_tree():sync_camera()
+	if not private_view_culling and is_visible_in_tree():sync_camera()

@@ -2,12 +2,14 @@ extends Node
 ## Explicit LOCAL theatrical rehearsal. No server ownership, damage, resource,
 ## reward, battle, or receipt mutation. All paths measured against imported art.
 const ACTOR_PATH="res://scripts/strategy/hero_trial_actor.gd"
-const DAMAGE_FACTORY=preload("res://scripts/strategy/practice_building_damage.gd")
 const ROUTES_PATH="res://art/world/palace_practice_routes.json"
 const STAGE_PATH="res://art/world/palace_practice_staging.json"
 const ROAD_PATH="res://art/world/palace_practice_road_mask.png"
 const SPACING:=2.20
 const RUN_SPEED:=2.65
+# +25% stays within the authored run-cycle cadence range (2.4m/s * 1.40).
+const MARCH_BOOST:=1.25
+const CAPTURE_DURATION:=6.0
 const CONTROLLED_RUN_SPEED:=1.56
 const EXIT_CLEARANCE_Z:=5.40
 var host:Node3D
@@ -23,9 +25,6 @@ var original_terrain:Array[Dictionary]=[]
 var ground_profile:Array=[]
 var sampler_enabled:Array[bool]=[false,false,false,false]
 var gate_prepare_seconds:=0.0
-var impact_particles:Array[CPUParticles3D]=[]
-var touching:Array[bool]=[false,false,false,false]
-var blocked_speed:=false
 var raw_data:Dictionary={}
 var stage_data:Dictionary={}
 var progress:=0.0
@@ -33,8 +32,9 @@ var total_distance:=0.0
 var last_ui:=0.0
 var current_speed:=CONTROLLED_RUN_SPEED
 var blocked_seconds:=0.0
-var strike_seconds:=0.0
-var damage_fx:Node3D
+var capture_seconds:=0.0
+var boost_enabled:=false
+var capture_banner:Node3D
 var generation:=0
 var reentering:=false
 var ui_layer:CanvasLayer
@@ -43,6 +43,7 @@ var headline:Label
 var detail:Label
 var follow_button:Button
 var retry_button:Button
+var boost_button:Button
 var cancel_button:Button
 var return_button:Button
 var bar:ProgressBar
@@ -91,6 +92,8 @@ func begin()->void:
 	active=true
 	phase="loading"
 	follow=true
+	boost_enabled=false
+	capture_seconds=0.0
 	_make_ui()
 	_begin_render_pause()
 	_update_ui(true)
@@ -104,11 +107,6 @@ func begin()->void:
 	host._show_village()
 	if host.private_view or not is_instance_valid(host.root_geometry):
 		_abort(_t("تعذر فتح القرية.","The village could not open."))
-		return
-	damage_fx=DAMAGE_FACTORY.new()
-	host.root_geometry.add_child(damage_fx)
-	if not damage_fx.prepare(host.royal_palace,true):
-		_abort(_t("تعذر تجهيز مؤثرات القصر التجريبية.","The local palace effect could not be prepared."))
 		return
 	for slot in 4:
 		await get_tree().process_frame
@@ -195,6 +193,7 @@ func _make_ui()->void:
 	var row:=HBoxContainer.new()
 	box.add_child(row)
 	follow_button=_button(row,"",_toggle_follow)
+	boost_button=_button(row,"",_toggle_boost)
 	retry_button=_button(row,_t("إعادة","Restart"),_restart_requested)
 	cancel_button=_button(row,_t("إلغاء","Cancel"),_cancel_requested)
 	return_button=_button(row,_t("القلعة","Return"),_return_requested)
@@ -212,6 +211,11 @@ func _button(row:HBoxContainer,label:String,cb:Callable)->Button:
 func _toggle_follow()->void:
 	follow=not follow
 	_update_ui(true)
+func _toggle_boost()->void:
+	if not active or phase not in ["gate_prepare","march","formation"]:return
+	boost_enabled=not boost_enabled
+	_update_ui(true)
+
 func _restart_requested()->void:
 	call_deferred("_restart")
 func _restart()->void:
@@ -226,7 +230,7 @@ func _update_ui(force:=false)->void:
 	if not is_instance_valid(headline):return
 	if not force and last_ui<.20:return
 	last_ui=0
-	headline.text=_t("بروفة القصر المحلية • لا نتائج أو مكافآت","Local palace rehearsal • No rewards or outcomes")
+	headline.text=_t("تدريب السيطرة على القصر • محلي ومجاني","Palace capture practice • Local and free")
 	match phase:
 		"gate_prepare":detail.text=_t("عبور البوابة الحقيقية…","Passing the real gate…")
 		"loading":detail.text=_t("تحميل الأبطال الأربعة…","Preparing four heroes…")
@@ -234,14 +238,17 @@ func _update_ui(force:=false)->void:
 			var remain:=maxf(0.0,total_distance-progress)
 			detail.text=_t("الطريق إلى بوابة القصر","Road to the palace gate")+"   %.0fm"%remain
 		"formation":detail.text=_t("دخول الساحة • الاصطفاف أمام القصر","Entering the courtyard • Forming the line")
-		"strike":detail.text=_t("تدريب السيوف أمام باب القصر • تصدّع تجريبي","Sword rehearsal at the palace door • Demo fractures")
-		"burning":detail.text=_t("تدمير تجريبي • أنقاض ولهب ودخان • لا أضرار فعلية","Demo destruction • Rubble, fire and smoke • No actual damage")
+		"capturing":detail.text=_t("تأمين مدخل القصر • دون إتلاف المبنى","Securing the palace entrance • Building intact")
+		"captured":detail.text=_t("تمت السيطرة التجريبية • القصر سليم • لا نتائج فعلية","Practice capture complete • Palace intact • No real outcomes")
 		_:detail.text=""
 	follow_button.text=_t("متابعة ✓","Follow ✓") if follow else _t("متابعة ✗","Follow ✗")
+	boost_button.text=_t("تسريع 25% ✓","Boost 25% ✓") if boost_enabled else _t("تسريع 25%","Boost 25%")
+	boost_button.disabled=phase not in ["gate_prepare","march","formation"]
+	boost_button.visible=phase not in ["capturing","captured"]
 	retry_button.disabled=phase=="loading"
-	bar.value=0 if phase=="loading" else clampf(progress/maxf(total_distance,.01)*100,0,100)
-	return_button.visible=phase in ["strike","burning"]
-	cancel_button.visible=phase not in ["strike","burning"]
+	bar.value=0 if phase=="loading" else (100.0 if phase=="captured" else (90.0+10.0*capture_seconds/CAPTURE_DURATION if phase=="capturing" else clampf(progress/maxf(total_distance,.01)*90.0,0,90)))
+	return_button.visible=phase in ["capturing","captured"]
+	cancel_button.visible=phase not in ["capturing","captured"]
 
 func _build_track(raw:Array,modes:Array,densify:bool)->Dictionary:
 	if raw.size()<2:return {}
@@ -440,49 +447,51 @@ func _moving_obstacle_near(future_progress:float)->bool:
 			if Vector2(q.x-point.x,q.z-point.z).length()<required:return true
 	return false
 
-func _make_impacts()->void:
-	if not impact_particles.is_empty():return
-	for i in 4:
-		var p:=CPUParticles3D.new()
-		p.name="LocalPalaceContactSparks%d"%i
-		p.amount=10
-		p.lifetime=.30
-		p.one_shot=true
-		p.explosiveness=.96
-		p.direction=Vector3(0,.3,1)
-		p.spread=48.0
-		p.initial_velocity_min=.45
-		p.initial_velocity_max=1.65
-		p.gravity=Vector3(0,-3.8,0)
-		p.scale_amount_min=.22
-		p.scale_amount_max=.8
-		p.color=Color(1.0,.56,.12,.9)
-		var mat:=StandardMaterial3D.new()
-		mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.vertex_color_use_as_albedo=true
-		mat.billboard_mode=BaseMaterial3D.BILLBOARD_PARTICLES
-		mat.albedo_color=Color(1.0,.65,.2,1)
-		var quad:=QuadMesh.new()
-		quad.size=Vector2(.07,.07)
-		quad.material=mat
-		p.mesh=quad
-		p.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		p.emitting=false
-		host.root_geometry.add_child(p)
-		impact_particles.append(p)
-
-func _strike_effects()->void:
-	for i in 4:
-		var tip:Variant=actors[i].get("blade_tip")
-		if not is_instance_valid(tip):continue
-		var point:Vector3=tip.global_position
-		var contact:=absf(point.z-.12)<.095 and absf(point.x)<2.30 and point.y>.95 and point.y<4.75
-		if contact and not touching[i] and i<impact_particles.size():
-			var p:=impact_particles[i]
-			p.global_position=Vector3(point.x,point.y,maxf(point.z,.12))
-			p.restart()
-			p.emitting=true
-		touching[i]=contact
+# Capture is a local hold-the-entrance demonstration, not an attack on
+# architecture. The only victory decoration is a disposable cloth standard.
+func _raise_capture_banner()->void:
+	if is_instance_valid(capture_banner):return
+	capture_banner=Node3D.new()
+	capture_banner.name="LocalPalaceCaptureStandard"
+	host.root_geometry.add_child(capture_banner)
+	capture_banner.position=Vector3(0,.90,2.25)
+	var gold:=StandardMaterial3D.new()
+	gold.albedo_color=Color("#b68a46")
+	gold.roughness=.46
+	var pole:=MeshInstance3D.new()
+	var stem:=CylinderMesh.new()
+	stem.top_radius=.035
+	stem.bottom_radius=.045
+	stem.height=2.8
+	stem.radial_segments=12
+	stem.material=gold
+	pole.mesh=stem
+	pole.position.y=1.40
+	pole.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	capture_banner.add_child(pole)
+	var finial:=MeshInstance3D.new()
+	var tip:=SphereMesh.new()
+	tip.radius=.095
+	tip.height=.19
+	tip.radial_segments=12
+	tip.rings=6
+	tip.material=gold
+	finial.mesh=tip
+	finial.position.y=2.82
+	finial.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	capture_banner.add_child(finial)
+	var cloth:=MeshInstance3D.new()
+	var material:=StandardMaterial3D.new()
+	material.albedo_color=Color("#28675b")
+	material.roughness=.91
+	material.cull_mode=BaseMaterial3D.CULL_DISABLED
+	var flag:=QuadMesh.new()
+	flag.size=Vector2(.88,1.08)
+	flag.material=material
+	cloth.mesh=flag
+	cloth.position=Vector3(.46,2.03,0)
+	cloth.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	capture_banner.add_child(cloth)
 
 func _process(delta:float)->void:
 	if not active:return
@@ -497,21 +506,16 @@ func _process(delta:float)->void:
 			actors[0].show()
 		_update_ui()
 		return
-	if phase=="strike":
-		_strike_effects()
-		strike_seconds+=minf(delta,.10)
-		damage_fx.set_strike_progress(strike_seconds/6.0)
-		if strike_seconds>=6.0:
-			if not damage_fx.destroy():
-				_abort(_t("تعذر عرض الدمار التجريبي.","Unable to display the local destruction effect."))
-				return
-			phase="burning"
-			for a in actors:a.set_motion("idle",0.0)
+	if phase=="capturing":
+		capture_seconds=minf(CAPTURE_DURATION,capture_seconds+minf(delta,.10))
+		if capture_seconds>=CAPTURE_DURATION-.0001:
+			phase="captured"
+			_raise_capture_banner()
 			_update_ui(true)
 		_update_camera(false)
 		_update_ui()
 		return
-	if phase=="burning":
+	if phase=="captured":
 		_update_camera(false)
 		_update_ui()
 		return
@@ -533,14 +537,23 @@ func _tick_motion(delta:float)->void:
 		var t:Dictionary=actor_tracks[i]
 		var cur:=_sample(t,d)
 		if cur.finished:continue
-		if cur.mode=="controlled_run" or _sample(t,d+.7).mode=="controlled_run":
-			desired_speed=minf(desired_speed,CONTROLLED_RUN_SPEED)
+		# At boost speed, begin braking before narrow bends/stairs. Use the
+		# sampled authored track rather than skipping across a corner.
+		var caution:bool=cur.mode=="controlled_run"
+		var lookahead:=1.75 if boost_enabled or current_speed>RUN_SPEED else .70
+		for k in range(1,ceili(lookahead/.35)+1):
+			if _sample(t,d+float(k)*.35).mode=="controlled_run":
+				caution=true
+				break
+		if caution:desired_speed=minf(desired_speed,CONTROLLED_RUN_SPEED)
 	if phase in ["march","formation"]:
 		var lead:=_sample(actor_tracks[0],progress)
 		var q:Vector3=lead.point
 		if absf(q.x)<4.0 and q.z<16.9 and q.z>0.0:
 			phase="formation"
 			desired_speed=minf(desired_speed,CONTROLLED_RUN_SPEED)
+	if boost_enabled and phase=="march" and is_equal_approx(desired_speed,RUN_SPEED):
+		desired_speed*=MARCH_BOOST
 	current_speed=move_toward(current_speed,desired_speed,delta*3.0)
 	var speed:=current_speed
 	if _moving_obstacle_near(minf(total_distance,progress+speed*delta)):
@@ -567,28 +580,27 @@ func _tick_motion(delta:float)->void:
 		a.rotation.y=lerp_angle(a.rotation.y,target_heading,1.0-exp(-delta*12.0))
 		a.set_motion("idle" if q.finished else "run",0.0 if q.finished else speed)
 	if progress>=total_distance-.0001:
-		phase="strike"
-		strike_seconds=0.0
-		damage_fx.start_strike()
+		phase="capturing"
+		capture_seconds=0.0
+		boost_enabled=false
 		for i in 4:
 			var a:=actors[i]
 			if sampler_enabled[i]:
 				a.set_ground_sampler(Callable())
 				sampler_enabled[i]=false
 			a.rotation.y=PI
-			a.set_motion("strike",1.0)
-		_make_impacts()
+			a.set_motion("idle",0.0)
 		_update_ui(true)
 
 func _update_camera(now:bool)->void:
 	if not follow or actors.is_empty():return
 	var position:Vector3=actors[0].global_position
-	if phase in ["strike","burning"]:
+	if phase in ["capturing","captured"]:
 		position=Vector3(0,.9,1.9)
 	if host.private_view:return
 	host._stop_camera_motion()
 	host.desired_focus=Vector3(position.x,0.0,position.z)
-	host.desired_distance=24.0 if phase not in ["strike","burning"] else 17.0
+	host.desired_distance=24.0 if phase not in ["capturing","captured"] else 17.0
 	host._clamp_focus()
 	if now:host._sync_camera(1.0)
 
@@ -609,14 +621,11 @@ func cancel(return_castle:=true)->void:
 			a.free()
 	actors.clear()
 	actor_tracks.clear()
-	for p in impact_particles:
-		if is_instance_valid(p):p.free()
-	impact_particles.clear()
-	if is_instance_valid(damage_fx):damage_fx.free()
-	damage_fx=null
-	strike_seconds=0
+	if is_instance_valid(capture_banner):capture_banner.free()
+	capture_banner=null
+	capture_seconds=0.0
+	boost_enabled=false
 	sampler_enabled=[false,false,false,false]
-	touching=[false,false,false,false]
 	blocked_seconds=0.0
 	_restore_road()
 	if is_instance_valid(ui_layer):
@@ -629,8 +638,7 @@ func cancel(return_castle:=true)->void:
 	if return_castle and _valid_session():host._focus_own()
 
 func _exit_tree()->void:
-	if is_instance_valid(damage_fx):
-		damage_fx.restore()
-		damage_fx.queue_free()
+	if is_instance_valid(capture_banner):
+		capture_banner.queue_free()
 	_finish_render_pause()
 	_restore_road()

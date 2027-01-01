@@ -36,8 +36,8 @@ func _run()->void:
 	assert(scene.world_ready and scene.exterior_ready and not scene.private_view and scene.npc_homes.size()==20)
 	var planner:=Planner.new()
 	planner.setup(scene)
-	# Damage presentation must replace exactly the chosen architectural mesh,
-	# never an instance hidden inside shared rendering or a neighboring home.
+	# Damage presentation must affect a disposable simulated castle mesh,
+	# never the corresponding real NPC architecture or any player lot.
 	var architecture:Array[MeshInstance3D]=[]
 	for home in scene.npc_homes:
 		var imported:=home.find_child("ReferenceHome1",true,false) as MeshInstance3D
@@ -132,17 +132,34 @@ func _run()->void:
 	for hero in trial.actors:
 		for required:String in ["idle","run","strike"]:assert(hero.animation_player.has_animation("trial/"+required))
 		for omitted:String in ["walk","duck"]:assert(not hero.animation_player.has_animation("trial/"+omitted))
+	assert(is_instance_valid(trial.fake_castle) and trial.fake_castle.get_meta("local_simulated_player_castle") and not trial.fake_castle.visible)
+	assert(trial.damage_fx.source!=architecture[chosen] and trial.damage_fx.source.mesh==architecture[chosen].mesh)
+	assert(architecture[chosen].visible and architecture[chosen].material_overlay==null)
+	assert(not trial.boost_enabled and trial.boost_button.visible)
+	await process_frame
+	var boost_rect:Rect2=trial.boost_button.get_global_rect()
+	assert(boost_rect.size.x>80 and boost_rect.position.x>=0 and boost_rect.end.x<=720.01,"Boost must fit portrait HUD")
+	assert(not boost_rect.intersects(trial.follow_button.get_global_rect()),"Boost overlaps follow button")
 	var originals:Array[Dictionary]=trial._road_restore.duplicate()
 	var target_transform:Transform3D=scene.npc_homes[chosen].global_transform
 	trial.set_process(false)
 	await _capture("house-gate-start")
 	var count:=0
+	var boost_tested:=false
+	var boosted_speed:=0.0
 	var motions:Dictionary={}
 	var saw_gate:=false
 	while trial.active and trial.phase=="march":
 		assert(not scene.private_view)
 		scene._process(.10)
 		trial._process(.10)
+		if trial.phase=="march":
+			assert(architecture[chosen].visible and architecture[chosen].material_overlay==null)
+			if trial.boost_enabled:boosted_speed=maxf(boosted_speed,trial.current_speed)
+			if not boost_tested and trial.progress>8.0:
+				trial.boost_button.pressed.emit()
+				assert(trial.boost_enabled)
+				boost_tested=true
 		for a in trial.actors:
 			if a.visible:
 				motions[a.active_motion]=true
@@ -157,6 +174,8 @@ func _run()->void:
 			await _capture("house-front-gate")
 		if count%100==0:await process_frame
 	assert(trial.active and trial.phase=="strike" and saw_gate)
+	assert(boost_tested and boosted_speed>trial.RUN_SPEED+.25 and boosted_speed<=trial.RUN_SPEED*trial.MARCH_BOOST+.001)
+	assert(not trial.boost_enabled and not trial.boost_button.visible)
 	assert(motions.has("run") and not motions.has("walk") and not motions.has("duck"))
 	for i in 4:
 		var a:Node3D=trial.actors[i]
@@ -166,8 +185,9 @@ func _run()->void:
 		assert(absf(angle_difference(a.rotation.y,float(trial.plan.heading)))<.005)
 		var world_to_screen:Vector2=scene.camera.unproject_position(a.global_position+Vector3.UP*.8)
 		assert(world_to_screen.x>0 and world_to_screen.x<720.0,"front lineup must be in frame")
-	assert(is_instance_valid(trial.damage_fx) and trial.damage_fx.source==architecture[chosen])
-	assert(architecture[chosen].visible and architecture[chosen].material_overlay==trial.damage_fx.crack_material)
+	assert(is_instance_valid(trial.damage_fx) and trial.damage_fx.source!=architecture[chosen])
+	assert(not architecture[chosen].visible and architecture[chosen].material_overlay==null)
+	assert(trial.fake_castle.visible and trial.damage_fx.source.is_visible_in_tree() and trial.damage_fx.source.material_overlay==trial.damage_fx.crack_material)
 	var start_tip:Vector3=trial.actors[0].blade_tip.global_position
 	var excursion:=0.0
 	for i in range(12):
@@ -181,7 +201,8 @@ func _run()->void:
 	assert(trial.phase=="burning" and is_instance_valid(trial.fire_fx))
 	assert(trial.fire_fx.flames.emitting and trial.fire_fx.smoke.emitting and trial.fire_fx.flames.amount==72 and trial.fire_fx.smoke.amount==56)
 	assert(trial.fire_fx.get_child_count()==4 and trial.fire_fx.embers.emitting)
-	assert(not architecture[chosen].visible and trial.damage_fx.ruin.visible and trial.damage_fx.broken_core.visible)
+	assert(not architecture[chosen].visible and architecture[chosen].material_overlay==null and trial.damage_fx.ruin.visible and trial.damage_fx.broken_core.visible)
+	assert(not trial.damage_fx.source.visible)
 	for i in architecture.size():
 		if i!=chosen:assert(architecture[i].visible and architecture[i].material_overlay==null)
 	assert(trial.damage_fx.stock_triangles==19995 and trial.damage_fx.standing_triangles<trial.damage_fx.stock_triangles)
@@ -203,13 +224,14 @@ func _run()->void:
 	assert(scene.npc_homes[chosen].global_transform==target_transform and scene.snapshot==fixture and session.attempted_network==0)
 	var retained_fx:Node=trial.fire_fx
 	var retained_damage:Node=trial.damage_fx
+	var retained_simulation:Node=trial.fake_castle
 	trial.cancel()
 	await process_frame
-	assert(not is_instance_valid(retained_fx) and not is_instance_valid(retained_damage) and not trial.active and trial._road_restore.is_empty() and trial.actors.is_empty() and not scene._palace_practice_active())
+	assert(not is_instance_valid(retained_fx) and not is_instance_valid(retained_damage) and not is_instance_valid(retained_simulation) and not trial.active and trial._road_restore.is_empty() and trial.actors.is_empty() and not scene._palace_practice_active())
 	for row in originals:assert(row.node.get_ref().material_override==row.material)
 	for imported in architecture:assert(imported.visible and imported.material_overlay==null)
 	assert(scene.npc_homes[chosen].global_transform==target_transform and scene.snapshot==fixture and session.attempted_network==0)
-	print("PASS HOUSE_PRACTICE all 20 NPC action cards, ",seats_checked," gate-route fixtures, four run-only heroes, side-by-side sword rehearsal, two real flame/smoke particle batches, cracks, collapsed original masonry and batched rubble, reversible effects and zero network; steps=",count)
+	print("PASS HOUSE_PRACTICE all 20 NPC action cards, ",seats_checked," gate-route fixtures, four run-only heroes, side-by-side sword rehearsal, +25% march boost, simulated player castle only, no real NPC or player damage, reversible effects and zero network; steps=",count," boost m/s=",boosted_speed)
 	scene.free()
 	RenderingServer.render_loop_enabled=render_before
 	quit()

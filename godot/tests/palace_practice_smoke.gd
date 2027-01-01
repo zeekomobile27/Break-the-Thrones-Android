@@ -54,6 +54,21 @@ func _run()->void:
 	var expected_gate:Vector3=scene.lots[44].position+Vector3(0,-.035,trial.EXIT_CLEARANCE_Z)
 	assert(trial.actors[0].position.distance_to(expected_gate)<.30)
 	_assert_tree_clearance(trial.raw_data.routes)
+	var palace_source:MeshInstance3D=scene.royal_palace.find_child("ReferencePalace",true,false)
+	assert(is_instance_valid(palace_source) and palace_source.visible)
+	var original_mesh:=palace_source.mesh
+	var original_overlay:=palace_source.material_overlay
+	var original_transform:=palace_source.global_transform
+	var forbidden_damage:=preload("res://scripts/strategy/practice_building_damage.gd").new()
+	scene.add_child(forbidden_damage)
+	assert(not forbidden_damage.prepare(scene.royal_palace,true))
+	assert(not forbidden_damage.prepare(scene.royal_palace,false))
+	forbidden_damage.free()
+	assert(trial.boost_button.visible and not trial.boost_enabled)
+	await process_frame
+	var boost_rect:Rect2=trial.boost_button.get_global_rect()
+	assert(boost_rect.size.x>80 and boost_rect.position.x>=0 and boost_rect.end.x<=720.01,"Boost must fit portrait HUD")
+	assert(not boost_rect.intersects(trial.follow_button.get_global_rect()),"Boost overlaps follow button")
 	# Accelerated deterministic offline simulation; actual frame capture only
 	# at representative poses. The runtime uses real clock/delta and never
 	# jumps between these samples within the same architectural scene.
@@ -64,15 +79,23 @@ func _run()->void:
 	var moving_seen:=false
 	var seen_states:Dictionary={}
 	var steps:=0
+	var boosted_speed:=0.0
+	var boost_tested:=false
 	var prior_phase:String=trial.phase
 	var prior_pos:=Vector3.ZERO
 	var folder:=OS.get_environment("LOTV_PALACE_PRACTICE_VISUAL")
-	while trial.active and trial.phase!="strike":
+	while trial.active and trial.phase!="capturing":
 		# Continue ambient resident movement when advancing this synthetic clock.
 		assert(not scene.private_view,"The rehearsal must not enter the private estate")
 		scene._process(.10)
 		trial._process(.10)
 		if not trial.active:break
+		assert(palace_source.visible and palace_source.mesh==original_mesh and palace_source.material_overlay==original_overlay)
+		if trial.boost_enabled:boosted_speed=maxf(boosted_speed,trial.current_speed)
+		if not boost_tested and trial.phase=="march" and trial.progress>8.0:
+			trial.boost_button.pressed.emit()
+			assert(trial.boost_enabled)
+			boost_tested=true
 		for a in trial.actors:
 			if not a.visible:continue
 			if a.ground_sampler.is_valid():a._process(.10)
@@ -102,53 +125,33 @@ func _run()->void:
 		steps+=1
 		assert(steps<8000,"Trial did not finish")
 		if steps%60==0:await process_frame
-	assert(trial.active and trial.phase=="strike","Actual rehearsal aborted")
+	assert(trial.active and trial.phase=="capturing","Actual capture rehearsal aborted")
+	assert(boost_tested and boosted_speed>trial.RUN_SPEED+.25 and boosted_speed<=trial.RUN_SPEED*trial.MARCH_BOOST+.001,"March boost never accelerated the route: "+str(boosted_speed))
 	assert(exterior_exit_seen and gate_seen and fountain_seen and moving_seen,"Missing stage capture %s"%str([exterior_exit_seen,gate_seen,fountain_seen,moving_seen]))
 	var cached_library:AnimationLibrary=trial.actors[0].animation_player.get_animation_library("trial")
 	var expected:Array[float]=[-2.025,2.025,-.675,.675]
 	for i in 4:
 		var a:Node3D=trial.actors[i]
 		assert(is_equal_approx(a.position.x,expected[i]) and absf(a.position.z-1.38)<.002 and absf(angle_difference(a.rotation.y,PI))<.002)
-		assert(a.active_motion=="strike")
+		assert(a.active_motion=="idle")
 	assert(seen_states.has("run") and not seen_states.has("walk") and not seen_states.has("duck"))
-	# Real scene-tree time here (BoneAttachment3D evaluates after skeleton
-	# updates). Manual preview pose sampling without a frame is insufficient.
-	var b0:Vector3=trial.actors[0].blade_tip.global_position
-	var excursion:=0.0
-	var positions:Array[float]=[]
-	for i in 13:
-		await create_timer(.08).timeout
-		trial._strike_effects()
-		positions.append(trial.actors[0].animation_player.current_animation_position)
-		excursion=maxf(excursion,trial.actors[0].blade_tip.global_position.distance_to(b0))
-	assert(excursion>.12,"Actual sword did not animate: "+str(excursion)+" phases "+str(positions))
-	var palace_source:MeshInstance3D=scene.royal_palace.find_child("ReferencePalace",true,false)
-	assert(is_instance_valid(palace_source) and palace_source.visible and palace_source.material_overlay==trial.damage_fx.crack_material)
+	# The entire royal model, doors, perimeters and geometry remain intact.
+	assert(not trial.boost_button.visible and not trial.boost_enabled)
 	for i in 36:trial._process(.1)
-	assert(trial.phase=="strike" and trial.damage_fx.crack_material.get_shader_parameter("crack_progress")>.5)
+	assert(trial.phase=="capturing" and trial.capture_seconds>3.0 and palace_source.visible)
+	assert(palace_source.mesh==original_mesh and palace_source.material_overlay==original_overlay and palace_source.global_transform==original_transform)
 	await _capture(folder,"practice-four-line")
 	for i in 26:trial._process(.1)
-	assert(trial.phase=="burning" and not palace_source.visible)
-	assert(trial.damage_fx.ruin.visible and trial.damage_fx.broken_core.visible and trial.damage_fx.rubble.multimesh.instance_count==112)
-	assert(trial.damage_fx.standing_triangles<trial.damage_fx.stock_triangles and trial.damage_fx.standing_vertices<trial.damage_fx.stock_vertices)
-	assert(trial.damage_fx.fire_fx.flames.emitting and trial.damage_fx.fire_fx.smoke.emitting)
-	for i in 14:trial.damage_fx._process(.1)
-	assert(trial.damage_fx.state=="ruined")
-	# Actual native particles need draw boundaries before the final ruin image.
-	if not folder.is_empty() and DisplayServer.get_name()!="headless":
-		RenderingServer.render_loop_enabled=true
-		for i in 2:
-			await process_frame
-			await RenderingServer.frame_post_draw
-		RenderingServer.render_loop_enabled=false
-	await _capture(folder,"practice-palace-ruins")
+	assert(trial.phase=="captured" and is_instance_valid(trial.capture_banner))
+	assert(trial.bar.value==100 and trial.capture_banner.get_child_count()==3)
+	assert(palace_source.visible and palace_source.material_overlay==original_overlay and palace_source.mesh==original_mesh)
+	assert(scene.root_geometry.find_child("LocalPracticeBuildingDamage",true,false)==null)
+	await _capture(folder,"practice-palace-captured")
 	assert(scene.snapshot==fixture and session.attempted_network==0 and session.opens==1)
 	assert(not trial.original_terrain.is_empty(),"Trial road overlay not applied")
-	var replacement_damage:Node=trial.damage_fx
-	# cancel(false) preserves exterior for a frame and verifies exact source
-	# restoration before returning to the private court.
+	var retained_banner:Node=trial.capture_banner
 	trial.cancel(false)
-	assert(palace_source.visible and palace_source.material_overlay==null and not is_instance_valid(replacement_damage))
+	assert(palace_source.visible and palace_source.material_overlay==original_overlay and palace_source.mesh==original_mesh and not is_instance_valid(retained_banner))
 	scene._focus_own()
 	await _frames(2)
 	assert(not trial.active and trial.actors.is_empty() and trial.original_terrain.is_empty() and scene.private_view and not root.disable_3d)
@@ -165,7 +168,7 @@ func _run()->void:
 	assert(check_actor.configure(0,true))
 	assert(check_actor.animation_player.get_animation_library("trial")==cached_library)
 	check_actor.free()
-	print("PASS PALACE_REHEARSAL four real animated heroes, direct exterior exit, run-only travel, tree-clear village roads, palace portal and fountain detour, 1.35m side-by-side row, actual sword animation, local claim only and restored terrain; steps=",steps," states=",seen_states)
+	print("PASS PALACE_REHEARSAL intact palace control, four real animated heroes, direct exterior exit, run-only travel, tree-clear village roads, palace portal and fountain detour, 1.35m side-by-side row, +25% march boost and restored terrain; steps=",steps," boost m/s=",boosted_speed," states=",seen_states)
 	scene.free()
 	RenderingServer.render_loop_enabled=render_before
 	quit()

@@ -139,8 +139,8 @@ func _palace_practice_requested()->void:
 	palace_practice.begin()
 
 func _house_practice_requested()->void:
-	# Only the local, decorative NPC homes can be practice targets. No
-	# authenticated player lot has this action and no network request exists.
+	# The 20 resident sites are staging locations for a separate simulated
+	# player-castle model. No resident or live player property is damaged.
 	if _palace_practice_active() or not world_ready or private_view or request_busy or not is_instance_valid(session) or not session.verified:return
 	if selected_landmark.get("kind","")!="resident":return
 	var index:=int(selected_landmark.get("index",-1))
@@ -707,7 +707,7 @@ func _select_landmark(landmark:Dictionary) -> void:
 	if landmark.kind=="market" and outdoor_hire_enabled:
 		actions.append(_outdoor_arc_action("hire","سوق القرية" if PRODUCTION.MARKET.valid(snapshot) else "توظيف العمال","Village market" if PRODUCTION.MARKET.valid(snapshot) else "Hire workers"))
 	if landmark.kind=="resident":
-		actions.append(_outdoor_arc_action("house_practice","هجوم تجريبي","Practice attack","heroes",request_busy))
+		actions.append(_outdoor_arc_action("house_practice","قلعة افتراضية","Castle simulation","heroes",request_busy))
 	if landmark.kind=="resident" and RESIDENT_REQUEST.valid(snapshot) and int(landmark.index)==int(snapshot.residentRequest.residentIndex):
 		actions.append(_outdoor_arc_action("resident_request","طلب الساكن","Resident request","tasks",request_busy))
 	var node:Node3D=landmark.node

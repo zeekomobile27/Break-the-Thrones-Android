@@ -236,17 +236,11 @@ func _run() -> void:
 		if landmark.kind in ["market","palace"]:
 			var authored_front:Vector3=scene.NPC_FRONT_LOCAL if landmark.kind=="market" else scene.KEEP_FRONT_LOCAL
 			assert((landmark.node.global_basis*authored_front).normalized().dot(front)>.999)
-	# Check directional shadow projects toward left/lower screen, not
-	# a head-on overbright facade. All buildings share this same sun.
-	var sun:DirectionalLight3D=scene.find_children("*","DirectionalLight3D",true,false)[0]
-	var shadow_dir:Vector3=-sun.global_basis.z
-	var shadow_flat:=Vector3(shadow_dir.x,0,shadow_dir.z)
-	var side:float=shadow_flat.normalized().dot(scene.camera.global_basis.x)
-	var depth:float=shadow_flat.normalized().dot(Vector3(sin(scene.VILLAGE_YAW),0,cos(scene.VILLAGE_YAW)))
-	# +Z is every building's actual front, +X its right corner.
-	assert(sun.global_basis.z.x>0 and sun.global_basis.z.z>0)
-	assert(side<-.90 and depth<-.32)
-	assert(depth>-.50) # slightly more beside than previous (-.55 depth), still behind
+	# Owner-approved permanent cloud cover: the old direct sun and
+	# changing shadow cascades are gone, while the camera stays fixed.
+	var fill:DirectionalLight3D=scene.find_children("*","DirectionalLight3D",true,false)[0]
+	assert(fill.name=="OvercastSkyFill" and not fill.shadow_enabled)
+	assert(scene.get_node("PermanentOvercastAfternoon").environment.sky.sky_material.panorama.resource_path=="res://assets/sky/overcast-afternoon.jpg")
 	# System residences, market stalls, and the palace have distinct read-only
 	# landmark selection and cannot reuse the player's upgrade action.
 	for kind in ["resident","market","palace"]:

@@ -152,6 +152,23 @@ def optimize_asset(name,out,target_h,distant=False,normalization=None,overview=F
         k,center=normalization
     for ob in objects:
         ob.location=(ob.location-center)*k;ob.scale*=k
+    if name=='shrub_03' and len(objects)>1:
+        # The pinned shrub is four disconnected objects with exactly one
+        # shared material. Prepare the whole object once offline instead of
+        # submitting four meshes for every garden cluster and every frame.
+        # Retain every triangle, UV, material and authored world transform.
+        before=sum(tris(o) for o in objects)
+        materials={m for o in objects for m in o.data.materials if m}
+        assert len(materials)==1, "Pinned shrub changed; do not merge unlike materials"
+        bpy.ops.object.select_all(action='DESELECT')
+        for ob in objects:ob.select_set(True)
+        bpy.context.view_layer.objects.active=objects[0]
+        bpy.ops.object.join()
+        combined=bpy.context.view_layer.objects.active
+        assert combined.type=='MESH' and tris(combined)==before
+        combined.name='SharedShrubCluster'
+        objects=[combined]
+        print("PASS exact shrub cluster consolidation:",before,"triangles; 4 original components -> 1 render mesh/material",flush=True)
     for img in bpy.data.images:
         if not img.has_data:continue
         if 'leaves' in img.name.lower() and max(img.size)>512:

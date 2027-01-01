@@ -52,7 +52,7 @@
         "constant ZOOM_MAX": "574d31ca5add70dd5548c7cfde1c0a81e2720a495b78a47552f70a5abcd0f8fe",
         "constant EYE_HEIGHT_MIN": "d4ab9d8d5866528836e53c7371e001c6718e44c53a891276e093552e7582f8c9",
         "constant CAMERA_TERRAIN_CELL": "a0dd371e8885e38d494a6a38ac145818e04ac02dd1be331b6589390131f79e65",
-        "function _setup_environment": "04f563309b5f5067c732995b62c3e8d70530dd29403808aec19440a7c80dd706",
+        "function _setup_environment": "ee43c0e3278c8e1bba19f029fcea76aaec3cf7f24652447a50ce8650745c2bf0",
         "function _disable_terrain_shadow_cast": "deb44351e5022f91b6369f6e8685c07e2cc51e6fa2a96758377cec26a7f1c784",
         "function _cache_camera_terrain": "94b0e1f245f83eccc98aa7d7f5df5f7dffa4892fc45e604cc53925547e5be1e7",
         "function _camera_ground_envelope": "f5098a1ddcfc536b1a72104e2c3dac7b58a7dc5422ca5a6e5d54feb65ae2965a",
@@ -150,5 +150,6 @@
         "entire original palace generator": "9462b3529b01058037415b8604892213588d001bf10aa0ae93e296c84f1dc359"
       }
     }
-  }
+  },
+  "lighting_reapproval": "2027-01-01 19:30 Asia/Riyadh: permanent overcast 5 pm, no sun; camera/geometry original locks retained"
 }

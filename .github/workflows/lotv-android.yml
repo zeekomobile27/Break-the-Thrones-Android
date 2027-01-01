@@ -143,6 +143,9 @@ jobs:
           # This is a local build input, never a runtime download or external URL.
           python3 tools/assemble_owner_hero_asset.py
           python3 tools/assemble_overnight_assets.py
+          # Offline diffuse occlusion uses existing architectural vertex colors.
+          # No realtime directional shadows in the permanently cloudy world.
+          "$BLENDER" --background --factory-startup --python-exit-code 1 --python tools/bake_overcast_ao.py
           test -s godot/art/character/road_companion_idle.glb
           test -s godot/art/character/layan_story.glb
 
@@ -163,6 +166,8 @@ jobs:
           python3 tools/prepare_strategy_texture_mips.py
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/asset-import-2.log" "$GODOT_BIN" --headless --path godot --editor --import
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/mobile_startup_budget_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/mobile_startup_budget_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/overcast_afternoon_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/overcast_afternoon_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_pan_stress_276.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_pan_stress_276.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/boot_smoke.log" timeout 45s "$GODOT_BIN" --headless --path godot --script res://tests/boot_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/strategy_sync_retry_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_sync_retry_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_strategy_smoke.log" timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/live_strategy_smoke.gd
@@ -226,7 +231,11 @@ jobs:
           mkdir -p "$LOTV_MOBILE_STARTUP_VISUAL"
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-mobile-startup-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/mobile_startup_budget_smoke.gd
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-mobile-startup-gl.log"
-          for f in mobile-startup-high-original mobile-startup-high-274-equivalent mobile-startup-high; do test -s "$LOTV_MOBILE_STARTUP_VISUAL/$f.png"; done
+          for f in mobile-startup-high-noise-reference mobile-startup-high; do test -s "$LOTV_MOBILE_STARTUP_VISUAL/$f.png"; done
+          # Actual portrait gestures at stage 10; owner observed Android crashes while dragging.
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-private-pan-stress-gl.log" timeout 180s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/private_pan_stress_276.gd
+          grep -q 'PASS PRIVATE_PAN_STRESS' "$RUNNER_TEMP/lotv-private-pan-stress-gl.log"
+          test -s "$LOTV_MOBILE_STARTUP_VISUAL/private-pan-stress-276.png"
           # Verify the shipped default renderer without forcing a command-line fallback.
           # The owner's Android handset cannot initialize Vulkan; genuine GL previews are required.
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-owner-hero-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_showroom_owner_smoke.gd
@@ -244,7 +253,7 @@ jobs:
           mkdir -p "$LOTV_PALACE_PRACTICE_VISUAL"
           LOTV_TEST_LAZY_MOBILE=1 bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-palace-practice-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/palace_practice_smoke.gd
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-palace-practice-gl.log"
-          for f in practice-estate-exit practice-road practice-palace-portal practice-fountain-detour practice-four-line practice-palace-ruins; do test -s "$LOTV_PALACE_PRACTICE_VISUAL/$f.png"; done
+          for f in practice-estate-exit practice-road practice-palace-portal practice-fountain-detour practice-four-line practice-palace-captured; do test -s "$LOTV_PALACE_PRACTICE_VISUAL/$f.png"; done
           printf '%s\n' 'Targeted actual mobile startup and hero-window screenshots; no production account or phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
 
       - name: Render complete native world regression (full release)

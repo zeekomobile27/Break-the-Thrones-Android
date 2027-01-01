@@ -94,8 +94,9 @@ func _run() -> void:
 	assert(is_equal_approx(heights.y,222.7))
 	assert(extent_x>840.0 and extent_z>840.0 and scene.camera.far>=1550.)
 	assert(mountain_shadow and valley_shadow)
-	# Building shadows must still be real, and must use the shared sun.
-	assert(scene.find_children("*","DirectionalLight3D",true,false)[0].shadow_enabled)
+	# Stable ambient terrain occlusion replaces old direct-sun shadows.
+	var fill:DirectionalLight3D=scene.find_children("*","DirectionalLight3D",true,false)[0]
+	assert(fill.name=="OvercastSkyFill" and not fill.shadow_enabled)
 	assert(scene.royal_palace.find_children("*","MeshInstance3D",true,false).any(func(n:Node)->bool:return n.cast_shadow==GeometryInstance3D.SHADOW_CASTING_SETTING_ON))
 	assert(minimum_ao<.65 and minimum_direct<.76)
 	assert(control_hits.all(func(hit:bool)->bool:return hit))

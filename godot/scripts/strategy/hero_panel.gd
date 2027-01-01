@@ -397,7 +397,7 @@ func _render_trial_actions()->void:
 	trial_unlock_button.custom_minimum_size.y=52
 	trial_unlock_button.disabled=trial_claimed
 	rail.add_child(trial_unlock_button)
-	trial_attack_button=SH.button(_t("هجوم تجريبي على القصر","Palace practice"),_request_palace_trial,17)
+	trial_attack_button=SH.button(_t("سيطرة تجريبية على القصر","Palace capture trial"),_request_palace_trial,17)
 	trial_attack_button.name="HeroPalaceLocalPractice"
 	trial_attack_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	trial_attack_button.custom_minimum_size.y=52
@@ -544,7 +544,7 @@ func _render_detail_overlay(holder:Control)->void:
 	match detail:
 		"help":
 			title_text=_t("دليل الرفاق","Companion guide")
-			msg=_t("تتقدم عبر المهام والتأهيل المجاني. يؤكد السيرفر كل خطوة. الهجوم التجريبي محلي ومؤقت دون تغيير بيانات الخادم.","Progress through missions and free readiness. Every step is server-confirmed. Palace practice is local and temporary, with no server changes.") if slot==0 else _t("صورة متحركة ثابتة الاتجاه. فتح الأبطال للتجربة محليًا دون دفع أو امتلاك دائم.","Animated fixed-direction portrait. Local practice unlock only; no payment or permanent ownership.")
+			msg=_t("تتقدم عبر المهام والتأهيل المجاني. يؤكد السيرفر كل خطوة. تجربة السيطرة على القصر محلية ومؤقتة دون تغيير بيانات الخادم أو إتلاف القصر.","Progress through missions and free readiness. Every step is server-confirmed. Palace capture practice is local and temporary, with no damage to the palace or server changes.") if slot==0 else _t("صورة متحركة ثابتة الاتجاه. فتح الأبطال للتجربة محليًا دون دفع أو امتلاك دائم.","Animated fixed-direction portrait. Local practice unlock only; no payment or permanent ownership.")
 		"readiness":
 			title_text=_t("التأهيل","Readiness")
 			msg=_t("الدرجة المؤكدة: %d / 3","Confirmed readiness: %d / 3")%int(snapshot.get("level",0)) if slot==0 and not snapshot.is_empty() else _t("التأهيل غير متاح لهذا الرفيق.","Readiness is unavailable for this companion.")

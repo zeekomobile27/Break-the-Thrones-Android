@@ -95,6 +95,8 @@ COMMON_REQUIRED = (
     "referencecastlewalls.glb",
     "referencemountedcastlewalls.glb",
     "public_valley_road_mask.png",
+    "assets/sky/overcast-afternoon.jpg",
+    "terrain_noise_lattice.png",
     "referenceestatecourt.glb",
     "referenceestatekeep1.glb",
     "referenceestatekeep2.glb",
@@ -132,6 +134,9 @@ DIRECT_REQUIRED = COMMON_REQUIRED + (
     "secure_session.gd",
 )
 FORBIDDEN = (
+    "overcast_afternoon_smoke.gd",
+    "private_pan_stress_276.gd",
+    "daylight.hdr",
     "occupied_village_stress.gd",
     "market_live_smoke.gd",
     "daily_life_smoke.gd",

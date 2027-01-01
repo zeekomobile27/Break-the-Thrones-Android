@@ -136,7 +136,6 @@ var _render_quality_preference_path:=QUALITY_FILE
 var defer_exterior_build:=false
 var exterior_ready:=false
 var mobile_runtime_budget:=false
-var _mobile_shadow_cadence:=0.0
 var _mobile_sun:DirectionalLight3D
 # Each fixed scene owns its own instancing registry. No global references
 # survive scene disposal. The registry updates only on camera movement.
@@ -157,32 +156,13 @@ func _apply_mobile_render_budget(_force_mobile:bool=false)->void:
 		_apply_mobile_shadow_budget()
 
 func _apply_mobile_shadow_budget()->void:
-	if not mobile_runtime_budget:return
-	if not is_instance_valid(_mobile_sun):
-		for child in get_children():
-			if child is DirectionalLight3D:
-				_mobile_sun=child
-				break
-	if not is_instance_valid(_mobile_sun):return
-	# The four original high-resolution cascades are concentrated on the
-	# nearby scene, where their details are visible. At a far overview renew
-	# the original 180m range. Never change resolution, mesh LOD, or light.
-	var active:=get_viewport().get_camera_3d()
-	var focal_distance:=distance
-	if is_instance_valid(active) and active!=camera:
-		focal_distance=active.size/(2.0*tan(deg_to_rad(active.fov*.5)))
-	var desired_range:=minf(180.0,maxf(88.0,ceilf((focal_distance*1.75+27.0)/8.0)*8.0))
-	if not is_equal_approx(_mobile_sun.directional_shadow_max_distance,desired_range):
-		_mobile_sun.directional_shadow_max_distance=desired_range
-	if _mobile_sun.directional_shadow_mode!=DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS:
-		_mobile_sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	# Permanently overcast: the non-shadowing sky-fill never redraws a
+	# directional shadow atlas or changes range as the camera pans/zooms.
+	if is_instance_valid(_mobile_sun):_mobile_sun.shadow_enabled=false
 
-func _tick_mobile_budget(delta:float)->void:
-	if not mobile_runtime_budget or get_viewport().disable_3d:return
-	_mobile_shadow_cadence+=delta
-	if _mobile_shadow_cadence>=.25:
-		_mobile_shadow_cadence=0.0
-		_apply_mobile_shadow_budget()
+func _tick_mobile_budget(_delta:float)->void:
+	# Compatibility entry point. No repeated sky or light work per frame.
+	pass
 
 func _cycle_render_quality(_persist:bool=true)->void:
 	# Retained only as an idempotent compatibility entry point for old UI.
@@ -284,41 +264,45 @@ func _release_exterior()->void:
 	exterior_ready=false
 
 func _setup_environment() -> void:
-	var s := DirectionalLight3D.new()
-	# Front-right illumination: the sun faces the +Z facade as well as
-	# the +X corner. Shadow goes backwards/alongside, away from the
-	# fixed camera rather than diagonally toward the front.
-	s.rotation_degrees = Vector3(-38, 30, 0)
-	s.light_color = Color(1.0, 0.98, 0.95)
-	s.light_energy = 0.79
-	s.shadow_enabled = true
-	s.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	s.directional_shadow_max_distance = 180.0
-	s.shadow_normal_bias = 0.55
-	s.shadow_bias = 0.35
-	s.shadow_blur = 0.42
-	add_child(s)
-	var sky_material := PanoramaSkyMaterial.new()
-	sky_material.panorama = load("res://art/world/daylight.hdr")
-	sky_material.energy_multiplier = 0.86
-	var sky := Sky.new()
-	sky.sky_material = sky_material
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.83,0.85,0.91)
-	env.ambient_light_energy = 0.43
-	env.ambient_light_sky_contribution = 0.0
-	env.reflected_light_source = 1
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.89
-	env.fog_enabled = true
-	env.fog_density = 0.00085
-	env.fog_light_color = Color(0.70,0.75,0.80)
-	env.fog_sky_affect = 0.0
-	var node := WorldEnvironment.new()
-	node.environment = env
+	# Owner-approved 1 January weather: a permanent cloud-covered 5 pm
+	# sky. This broad, non-shadowing upper-hemisphere fill approximates
+	# diffuse skylight for the existing normals/PBR, not a visible sun.
+	# Contact and crevice depth are authored offline, with NO real-time
+	# sun, directional shadow cascades, SSAO or changing time of day.
+	var fill:=DirectionalLight3D.new()
+	fill.name="OvercastSkyFill"
+	fill.rotation_degrees=Vector3(-66.0,30.0,0.0)
+	fill.light_color=Color(.94,.97,1.0)
+	fill.light_energy=.45
+	fill.light_specular=.20
+	fill.shadow_enabled=false
+	fill.sky_mode=DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	add_child(fill)
+	_mobile_sun=fill
+	var sky_material:=PanoramaSkyMaterial.new()
+	sky_material.panorama=preload("res://assets/sky/overcast-afternoon.jpg")
+	sky_material.energy_multiplier=1.0
+	var sky:=Sky.new()
+	sky.sky_material=sky_material
+	sky.radiance_size=Sky.RADIANCE_SIZE_128
+	sky.process_mode=Sky.PROCESS_MODE_QUALITY
+	var env:=Environment.new()
+	env.background_mode=Environment.BG_SKY
+	env.sky=sky
+	env.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color=Color(.86,.87,.91)
+	env.ambient_light_energy=.67
+	env.ambient_light_sky_contribution=0.0
+	env.reflected_light_source=Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode=Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure=.96
+	env.fog_enabled=true
+	env.fog_density=.00085
+	env.fog_light_color=Color(.75,.77,.81)
+	env.fog_sky_affect=0.0
+	var node:=WorldEnvironment.new()
+	node.name="PermanentOvercastAfternoon"
+	node.environment=env
 	add_child(node)
 
 func _setup_materials() -> void:
@@ -775,6 +759,8 @@ render_mode cull_back, diffuse_burley;
 uniform bool private_estate = false;
 uniform bool baked_macros = false;
 uniform sampler2D terrain_macro_masks : filter_linear, repeat_disable;
+uniform bool baked_noise_lattice = true;
+uniform sampler2D terrain_noise_lattice : filter_linear, repeat_disable;
 uniform sampler2D exact_public_road : filter_linear_mipmap, repeat_disable;
 uniform sampler2D earth_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D grass_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -795,6 +781,15 @@ float hash2(vec2 p) {
 float noise2(vec2 p) {
 	vec2 i=floor(p);vec2 f=fract(p);
 	f=f*f*(3.0-2.0*f);
+	// Static integer lattice hashes are baked losslessly enough for the
+	// original terrain formula. Bilinear interpolation of split high/low
+	// bytes equals the same four smoothstep-weighted values. Every real
+	// authored terrain point fits; the exact original function remains as
+	// a conservative fallback and native A/B proof.
+	if (baked_noise_lattice && all(greaterThanEqual(i,vec2(-512.0))) && all(lessThan(i,vec2(511.0)))) {
+		vec2 encoded=texture(terrain_noise_lattice,(i+f+vec2(512.5))/1024.0).rg;
+		return dot(encoded,vec2(65280.0/65535.0,255.0/65535.0));
+	}
 	return mix(mix(hash2(i),hash2(i+vec2(1.0,0.0)),f.x),
 		mix(hash2(i+vec2(0.0,1.0)),hash2(i+vec2(1.0,1.0)),f.x),f.y);
 }
@@ -878,27 +873,25 @@ void fragment() {
 	// A main winding dirt avenue and narrow worn connector trails follow
 	// the gaps between the real parcels, rather than running under houses.
 	// Off the village survey, a softly meandering track leads uphill.
-	float avenue=abs(p.x-1.7*sin(p.y*.045)-.55*sin(p.y*.16));
-	float avenue_mask=1.0-smoothstep(2.0,3.7,avenue);
-	float lane_z=abs(mod(p.y+77.0+.38*sin(p.x*.30),14.0)-7.0);
-	float lane_x=abs(mod(abs(p.x)-14.75+6.75+.17*sin(p.y*.34),13.5)-6.75);
-	float parcel_extent=(1.0-smoothstep(76.0,84.0,abs(p.x)))*(1.0-smoothstep(65.0,73.0,abs(p.y)));
-	// Only the village actually contains a measured 200-site grid.
-	// County trails in the private courtyard landscape are not parcel
-	// markers; omit connectors there and use the authored stone/dirt paths.
-	float path_wear=smoothstep(.18,.65,noise2(p*.058+vec2(7.1,4.4)));
-	float connectors=max((1.0-smoothstep(.36,1.22,lane_z)),(1.0-smoothstep(.20,.58,lane_x)))*parcel_extent*smoothstep(13.8,15.4,abs(p.x))*(.40+.60*path_wear);
-	if (private_estate) { connectors=0.0; }
+	// Compute only the terrain paths actually present in this world.
+	// The former private branch discarded the public avenue/connectors
+	// after calculating their mod/sin/noise on every visible terrain pixel.
 	float uphill=abs(p.x-23.0-22.0*sin((p.y-100.0)*.014)-.008*pow(max(0.0,p.y-96.0),1.6));
 	float distant_track=(1.0-smoothstep(.95,2.5,uphill))*smoothstep(89.0,112.0,p.y)*(1.0-smoothstep(240.0,275.0,p.y));
-	float worn=max(max(avenue_mask*(1.0-smoothstep(120.0,162.0,abs(p.y))),connectors),distant_track);
+	float worn;
 	if (private_estate) {
-		// The authored 3D courtyard tracks handle the near approach.
-		// Behind the keep, a gently curved valley trail lies solely on
-		// the existing terrain and fades naturally into the foothills.
 		float hinterland=abs(p.x-(17.0+10.0*sin(p.y*.026)+.0021*p.y*p.y));
 		float back_trail=(1.0-smoothstep(.65,1.8,hinterland))*smoothstep(31.0,53.0,-p.y)*(1.0-smoothstep(111.0,155.0,-p.y));
 		worn=max(back_trail,distant_track);
+	} else {
+		float avenue=abs(p.x-1.7*sin(p.y*.045)-.55*sin(p.y*.16));
+		float avenue_mask=1.0-smoothstep(2.0,3.7,avenue);
+		float lane_z=abs(mod(p.y+77.0+.38*sin(p.x*.30),14.0)-7.0);
+		float lane_x=abs(mod(abs(p.x)-14.75+6.75+.17*sin(p.y*.34),13.5)-6.75);
+		float parcel_extent=(1.0-smoothstep(76.0,84.0,abs(p.x)))*(1.0-smoothstep(65.0,73.0,abs(p.y)));
+		float path_wear=smoothstep(.18,.65,noise2(p*.058+vec2(7.1,4.4)));
+		float connectors=max((1.0-smoothstep(.36,1.22,lane_z)),(1.0-smoothstep(.20,.58,lane_x)))*parcel_extent*smoothstep(13.8,15.4,abs(p.x))*(.40+.60*path_wear);
+		worn=max(max(avenue_mask*(1.0-smoothstep(120.0,162.0,abs(p.y))),connectors),distant_track);
 	}
 	if (!private_estate && abs(p.x)<100.0 && abs(p.y)<100.0) { worn=max(worn, texture(exact_public_road,(p+vec2(100.0))/200.0).r); }
 	greenery*=1.0-worn*(.94+.05*mottling);
@@ -944,10 +937,9 @@ void fragment() {
 			shade_normal=normalize(mix(shade_normal,cliff_normal(world_p,n),rock));
 		}
 	}
-	// Baked measured horizon visibility reveals real ravines at
-	// distances beyond the mobile directional shadow range. Flat land
-	// and grass are unchanged (rock weight zero on the survey).
-	float visibility=clamp(terrain_visibility.x*terrain_visibility.y,.33,1.0);
+	// Baked ambient horizon occlusion retains natural ravines. The
+	// green channel was old direct-sun visibility; ignore it now.
+	float visibility=clamp(terrain_visibility.x,.56,1.0);
 	ALBEDO=result*mix(1.0,visibility,rock*.92);
 	NORMAL=normalize(mat3(VIEW_MATRIX)*shade_normal);
 	ROUGHNESS=mix(0.96,0.90,rock);
@@ -960,6 +952,8 @@ void fragment() {
 	mat.set_shader_parameter("private_estate",private_estate)
 	mat.set_shader_parameter("baked_macros",mobile_runtime_budget)
 	mat.set_shader_parameter("terrain_macro_masks",preload("res://art/world/terrain_macro_masks.png"))
+	mat.set_shader_parameter("terrain_noise_lattice",preload("res://art/world/terrain_noise_lattice.png"))
+	mat.set_shader_parameter("baked_noise_lattice",true)
 	mat.set_shader_parameter("exact_public_road",PUBLIC_VALLEY_ROADS)
 	mat.set_shader_parameter("earth_tex",floor_material.albedo_texture)
 	mat.set_shader_parameter("grass_tex",grass_material.albedo_texture)
