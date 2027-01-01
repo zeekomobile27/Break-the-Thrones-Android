@@ -501,6 +501,7 @@ func _update_glide(delta:float)->void:
 	if pan_velocity.length_squared()<.025:_stop_motion()
 
 func _tap(screen:Vector2)->void:
+	if is_instance_valid(village) and village.has_method("_palace_practice_active") and village._palace_practice_active():return
 	if not play_rect.has_point(screen):return
 	var origin:=estate_camera.project_ray_origin(screen)
 	var direction:=estate_camera.project_ray_normal(screen)
@@ -728,6 +729,7 @@ func _clear_story_when_hidden()->void:
 		if is_instance_valid(hero_panel):hero_panel.clear_session()
 
 func _hud_pressed(key:String)->void:
+	if is_instance_valid(village) and village.has_method("_palace_practice_active") and village._palace_practice_active():return
 	if is_instance_valid(arc) and arc.is_open():return
 	match key:
 		"heroes":
@@ -737,8 +739,14 @@ func _hud_pressed(key:String)->void:
 				if not is_instance_valid(hero_panel):
 					hero_panel=HERO_PANEL.new()
 					add_child(hero_panel)
+					if hero_panel.has_signal("trial_claimed_locally") and village.has_method("_local_hero_trial_claimed"):
+						hero_panel.connect("trial_claimed_locally",village._local_hero_trial_claimed)
+					if hero_panel.has_signal("palace_trial_requested") and village.has_method("_palace_practice_requested"):
+						hero_panel.connect("palace_trial_requested",village._palace_practice_requested)
 					if not visibility_changed.is_connected(_clear_story_when_hidden):visibility_changed.connect(_clear_story_when_hidden)
 				hero_panel.open_for(village.session,language)
+				if bool(village.get("palace_trial_claimed")) and hero_panel.has_method("restore_local_trial_claim"):
+					hero_panel.restore_local_trial_claim()
 		"tasks":
 			if village.world_ready and not village.request_busy and is_instance_valid(village.session):
 				reset_input()

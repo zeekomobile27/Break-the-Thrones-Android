@@ -8,18 +8,20 @@ from prepare_strategy_export import selected_resources, references
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 RUNTIME_SMOKES = (
     ("market_story_stage_smoke.gd", "PASS optional actual market scene"),
-    ("owner_hero_preview_smoke.gd", "PASS single owner 3D hero"),
-    ("hero_showroom_owner_smoke.gd", "PASS approved showroom + single owner 3D hero"),
+    ("owner_hero_preview_smoke.gd", "PASS exact four living portraits"),
+    ("hero_showroom_owner_smoke.gd", "PASS approved static showroom + exact four 2D living portraits"),
     ("hero_showroom_smoke.gd", "PASS build/release standing and mounted showroom"),
     ("royal_window_skin_smoke.gd", "PASS Royal window R4: 64 real bilingual Control layouts"),
     ("royal_archive_layout_smoke.gd", "PASS Archive layout R5: 24 bilingual native layouts"),
     ("royal_remaining_layout_smoke.gd", "PASS remaining windows R6: 40 bilingual actual Control layouts"),
     ("route_frontage_smoke.gd", "PASS route-ready visual frontage"),
-    ("overnight_cosmetics_smoke.gd", "PASS local integration of three preview-only avatars"),
+    ("overnight_cosmetics_smoke.gd", "PASS local integration of four living portraits"),
+    ("hero_trial_motion_smoke.gd", "PASS all four exact imported heroes, five skeletal clips"),
+    ("palace_practice_smoke.gd", "PASS PALACE_REHEARSAL four real animated heroes"),
 )
 # External test-only bases needed by three harnesses. They are never
 # placed in the APK/AAB, and pack verification still forbids tests/*.
-RUNTIME_TEST_BASES = ("market_live_smoke.gd", "royal_window_skin_smoke.gd")
+RUNTIME_TEST_BASES = ("market_live_smoke.gd", "royal_window_skin_smoke.gd", "route_frontage_smoke.gd")
 
 def verify_marker_contract():
     # Catch a stale expected PASS before the expensive native rendering and

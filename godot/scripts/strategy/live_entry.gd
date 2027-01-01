@@ -9,6 +9,9 @@ const PRODUCTION=preload("res://scripts/strategy/production_coordinator.gd")
 const STORE=preload("res://scripts/strategy/store_panel.gd")
 const LION_PREVIEW=preload("res://scripts/strategy/lion_preview_panel.gd")
 const OVERNIGHT_ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
+const PALACE_PRACTICE=preload("res://scripts/strategy/palace_practice.gd")
+var palace_practice:Node
+var palace_trial_claimed:=false
 var lion_preview_panel:Control
 var lion_preview_seat:=-1
 const STARTER_PACK=preload("res://scripts/strategy/starter_pack_panel.gd")
@@ -114,6 +117,24 @@ func _ready() -> void:
 	else:
 		session.restore()
 
+func _palace_practice_active()->bool:
+	return is_instance_valid(palace_practice) and palace_practice.active
+
+func _local_hero_trial_claimed()->void:
+	if world_ready and is_instance_valid(session) and session.verified:
+		palace_trial_claimed=true
+		if is_instance_valid(palace_practice):palace_practice.claimed=true
+
+func _palace_practice_requested()->void:
+	if not palace_trial_claimed or not world_ready or request_busy or not is_instance_valid(session) or not session.verified:return
+	if not is_instance_valid(palace_practice):
+		palace_practice=PALACE_PRACTICE.new()
+		palace_practice.name="LocalPalacePractice"
+		add_child(palace_practice)
+		palace_practice.setup(self)
+	palace_practice.claimed=true
+	palace_practice.begin()
+
 func _setup_live_controls() -> void:
 	village_hud=title_label.get_parent().get_parent().get_parent()
 	var actions: VBoxContainer = panel.get_child(0)
@@ -166,6 +187,7 @@ func _position_outdoor_panel()->void:
 	panel.offset_bottom=-bottom
 
 func _outdoor_hud_action(key:String)->void:
+	if _palace_practice_active() and key not in ["quality","lang","logout"]:return
 	if key=="quality":
 		_cycle_render_quality()
 		outdoor_royal_hud.set_quality_caption(_render_quality_caption(language))
@@ -625,6 +647,7 @@ func _focus_palace() -> void:
 	super._focus_palace()
 
 func _pick(screen:Vector2) -> void:
+	if _palace_practice_active():return
 	if private_view:
 		if is_instance_valid(private_court):private_court._tap(screen)
 	else:super._pick(screen)
@@ -972,6 +995,10 @@ func _failure(code: String) -> void:
 		_account_status(message)
 
 func _signed_out() -> void:
+	if is_instance_valid(palace_practice):
+		palace_practice.cancel(false)
+		palace_practice.claimed=false
+	palace_trial_claimed=false
 	lion_preview_seat=-1
 	local_lion_test_seat=-1
 	if is_instance_valid(lion_preview_panel):lion_preview_panel.clear()

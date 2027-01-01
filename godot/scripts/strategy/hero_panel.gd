@@ -4,7 +4,9 @@ extends Control
 ## The on-screen timer is illustrative; only a verified server receipt advances.
 const ROYAL=preload("res://scripts/strategy/royal_window.gd")
 const SH=preload("res://scripts/strategy/hero_showroom_skin.gd")
-const PREVIEW=preload("res://scripts/strategy/hero_model_preview.gd")
+signal palace_trial_requested
+signal trial_claimed_locally
+const PREVIEW=preload("res://scripts/strategy/hero_living_portrait.gd")
 const ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
 const STAGE_ART=preload("res://assets/ui/royal/hero-stage.svg")
 const EMBLEM=preload("res://assets/castle/icons/heroes.png")
@@ -42,9 +44,9 @@ var stage:VBoxContainer
 var help_button:Button
 var slot:=0
 var preview:Control
-var _showroom_session_cache:Dictionary={}
-var preview_label:Label
-var preview_motion_button:Button
+var trial_claimed:=false
+var trial_unlock_button:Button
+var trial_attack_button:Button
 var covered_world_view:Viewport
 var covered_world_was_disabled:=false
 var detail:=""
@@ -123,7 +125,6 @@ func _sync_covered_world_render()->void:
 			covered_world_view.disable_3d=true
 	else:
 		_restore_covered_world_render()
-		_showroom_session_cache.clear()
 
 func _restore_covered_world_render()->void:
 	if is_instance_valid(covered_world_view):covered_world_view.disable_3d=covered_world_was_disabled
@@ -248,12 +249,12 @@ func open_for(auth_session:Node,lang:String)->void:
 
 func close()->void:
 	_release_preview()
-	_showroom_session_cache.clear()
 	if is_instance_valid(timer):timer.stop()
 	hide()
 
 func clear_session()->void:
 	close()
+	trial_claimed=false
 	generation+=1
 	session=null
 	requesting=false
@@ -334,9 +335,10 @@ func _render_roster()->void:
 	_empty_node(roster)
 	var names:Array=ASSETS.AR if language=="ar" else ASSETS.EN
 	var owned:=not snapshot.is_empty() and int(snapshot.level)>0
+	var practice_label:=_t("مملوك للتجربة","Practice unlocked")
 	
 	for i in ASSETS.HERO_PATHS.size():
-		var b:=SH.button(names[i]+("\n"+_t("معاينة فقط","Preview only") if i>0 else ("\n"+_t("درجة %d","Lv %d")%int(snapshot.get("level",0)) if owned else "\n"+_t("غير منضم","Not recruited"))),_choose_slot.bind(i),18 if language=="ar" else 15)
+		var b:=SH.button(names[i]+("\n"+practice_label if trial_claimed else "\n"+_t("معاينة فقط","Preview only") if i>0 else ("\n"+_t("درجة %d","Lv %d")%int(snapshot.get("level",0)) if owned else "\n"+_t("غير منضم","Not recruited"))),_choose_slot.bind(i),18 if language=="ar" else 15)
 		b.icon=ROSTER_PORTRAITS[i]
 		b.expand_icon=true
 		b.icon_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -346,14 +348,14 @@ func _render_roster()->void:
 		b.size_flags_vertical=Control.SIZE_SHRINK_BEGIN
 		SH.apply(b,i==slot)
 		roster.add_child(b)
-	collection=ROYAL.label(_t("الرفاق\n%d من 4","Companions\n%d / 4")%int(owned),17,ROYAL.MUTED)
+	collection=ROYAL.label(_t("الرفاق\n%d من 4","Companions\n%d / 4")%(4 if trial_claimed else int(owned)),17,ROYAL.MUTED)
 	# Explicit bidi paragraph direction; English digits and slash must
 	# never be reordered by the current Arabic system locale.
 	collection.layout_direction=Control.LAYOUT_DIRECTION_RTL if language=="ar" else Control.LAYOUT_DIRECTION_LTR
 	collection.text_direction=Control.TEXT_DIRECTION_RTL if language=="ar" else Control.TEXT_DIRECTION_LTR
 	collection.custom_minimum_size.x=100
 	collection.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
-	collection.tooltip_text=_t("عدد الرفاق المنضمين المؤكد","Confirmed recruited companion count")
+	collection.tooltip_text=_t("فتح محلي مؤقت؛ لا ملكية أو تقدم على الخادم","Temporary local practice only; no server ownership or progression") if trial_claimed else _t("عدد الرفاق المنضمين المؤكد","Confirmed recruited companion count")
 	roster.add_child(collection)
 	call_deferred("_ensure_selected_visible")
 
@@ -366,21 +368,41 @@ func _release_preview()->void:
 		if is_instance_valid(preview.get_parent()):preview.get_parent().remove_child(preview)
 		preview.queue_free()
 	preview=null
-	preview_label=null
-	preview_motion_button=null
 
-func _on_preview_unavailable()->void:
-	if is_instance_valid(preview_label):preview_label.text=_t("تعذرت معاينة المجسم","3D preview unavailable")
+func claim_all_for_trial()->void:
+	# Explicit local practice, no receipt, equipment, entitlement or network.
+	if trial_claimed:return
+	trial_claimed=true
+	trial_claimed_locally.emit()
+	_render()
 
-func _on_preview_ready()->void:
-	if is_instance_valid(preview_label):preview_label.hide()
-	if is_instance_valid(preview_motion_button):preview_motion_button.visible=preview.supports_walk()
+func restore_local_trial_claim()->void:
+	if trial_claimed:return
+	trial_claimed=true
+	if visible:_render()
 
-func _toggle_preview_motion()->void:
-	if is_instance_valid(preview) and is_instance_valid(preview_motion_button):
-		var walking:bool=preview.toggle_walk()
-		preview_motion_button.text=_t("عرض الوقوف","Idle motion") if walking else _t("عرض المشي","Walk motion")
-		if detail=="help":_show_detail("help")
+func _request_palace_trial()->void:
+	if trial_claimed and visible:
+		palace_trial_requested.emit()
+
+func _render_trial_actions()->void:
+	var rail:=HBoxContainer.new()
+	rail.name="HeroLocalPracticeActions"
+	rail.layout_direction=Control.LAYOUT_DIRECTION_LTR
+	rail.add_theme_constant_override("separation",6)
+	body.add_child(rail)
+	trial_unlock_button=SH.button(_t("الأربعة متاحون للتجربة","4 unlocked for practice") if trial_claimed else _t("فتح الأربعة للتجربة","Unlock 4 for practice"),claim_all_for_trial,17)
+	trial_unlock_button.name="HeroUnlockLocalPractice"
+	trial_unlock_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	trial_unlock_button.custom_minimum_size.y=52
+	trial_unlock_button.disabled=trial_claimed
+	rail.add_child(trial_unlock_button)
+	trial_attack_button=SH.button(_t("هجوم تجريبي على القصر","Palace practice"),_request_palace_trial,17)
+	trial_attack_button.name="HeroPalaceLocalPractice"
+	trial_attack_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	trial_attack_button.custom_minimum_size.y=52
+	trial_attack_button.disabled=not trial_claimed
+	rail.add_child(trial_attack_button)
 
 func _side_button(text:String,key:String,texture:Texture2D)->Button:
 	var b:=SH.button(text,_show_detail.bind(key),18)
@@ -393,10 +415,8 @@ func _side_button(text:String,key:String,texture:Texture2D)->Button:
 	return b
 
 func _render_stage()->void:
-	preview_motion_button=null
 	if is_instance_valid(preview) and is_instance_valid(preview.get_parent()):preview.get_parent().remove_child(preview)
-	var path:=ASSETS.hero_path(slot)
-	if not visible or (is_instance_valid(preview) and preview.model_path!=path):_release_preview()
+	if not visible:_release_preview()
 	_empty_node(stage)
 	var name_text:=ASSETS.hero_name(slot,language)
 	var stage_holder:=Control.new()
@@ -414,40 +434,20 @@ func _render_stage()->void:
 	scenery.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	stage_holder.add_child(scenery)
 	scenery.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	# Large portrait/3D viewport behind the side action stacks as in archived hall.
-	var center:=VBoxContainer.new()
+	# True 2D owner-supplied portrait, animated in place; never load any
+	# combat hero scene to present this roster. Reuse the frozen hall.
+	var center:=Control.new()
 	center.name="HeroCentralPreview"
-	center.alignment=BoxContainer.ALIGNMENT_CENTER
 	center.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	stage_holder.add_child(center)
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.offset_left=0
-	center.offset_right=0
-	center.offset_top=0
-	center.offset_bottom=0
-	if visible and ResourceLoader.exists(path):
+	if visible:
 		if not is_instance_valid(preview):
 			preview=PREVIEW.new()
-			preview.showroom_session_cache=_showroom_session_cache
-			preview.model_path=path
-			preview.ready_model.connect(_on_preview_ready)
-			preview.model_unavailable.connect(_on_preview_unavailable)
+		preview.configure_slot(slot,language)
 		center.add_child(preview)
-		preview.custom_minimum_size.y=230
-		preview_label=ROYAL.label(_t("عرض الرفيق ثلاثي الأبعاد","3D companion preview") if preview.ready_for_display else _t("جاري تجهيز المعاينة…","Preparing preview…"),18,ROYAL.MUTED)
-		stage_holder.add_child(preview_label)
-		preview_label.visible=not preview.ready_for_display
-		preview_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-		preview_label.offset_left=-150
-		preview_label.offset_right=150
-		preview_label.offset_top=-100
-		preview_label.offset_bottom=-70
-		preview.open_model(language)
-	else:
-		var emblem:=ROYAL.icon(EMBLEM,220)
-		if slot>0:emblem.modulate=Color(.36,.36,.36,1)
-		center.add_child(emblem)
-		center.add_child(ROYAL.label(_t("شارة الرفيق","Companion emblem") if slot==0 else _t("المجسم غير متاح بعد","3D model not yet available"),19,ROYAL.MUTED))
+		preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		preview.set_motion_active(detail=="")
 	var banner:=PanelContainer.new()
 	banner.name="HeroNameBanner"
 	banner.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -460,7 +460,7 @@ func _render_stage()->void:
 	words.add_theme_constant_override("separation",1)
 	banner.add_child(words)
 	words.add_child(ROYAL.label(name_text,25,GOLD))
-	var state:=_t("معاينة فقط","Preview only") if slot>0 else _t("درجة التأهيل %d / 3","Readiness %d / 3")%int(snapshot.get("level",0))
+	var state:=_t("مملوك للتجربة مؤقتًا","Temporarily unlocked for practice") if trial_claimed else _t("معاينة فقط","Preview only") if slot>0 else _t("درجة التأهيل %d / 3","Readiness %d / 3")%int(snapshot.get("level",0))
 	banner.tooltip_text=state
 	var surround:=Panel.new()
 	surround.name="HeroOrnateStageBorder"
@@ -544,7 +544,7 @@ func _render_detail_overlay(holder:Control)->void:
 	match detail:
 		"help":
 			title_text=_t("دليل الرفاق","Companion guide")
-			msg=_t("تتقدم عبر المهام والتأهيل المجاني. يؤكد السيرفر كل خطوة. لا يوجد شراء أو قتال أو مسير قبل اكتمال تلك الأنظمة.","Progress through missions and free readiness. Every step is server-confirmed. No purchases, combat or travel before those systems are implemented.") if slot==0 else _t("معاينة المجسم وحركاته فقط؛ لا يتم امتلاك البطل أو دفع أي مبلغ.","Preview the model and motion only; no ownership or payment.")
+			msg=_t("تتقدم عبر المهام والتأهيل المجاني. يؤكد السيرفر كل خطوة. الهجوم التجريبي محلي ومؤقت دون تغيير بيانات الخادم.","Progress through missions and free readiness. Every step is server-confirmed. Palace practice is local and temporary, with no server changes.") if slot==0 else _t("صورة متحركة ثابتة الاتجاه. فتح الأبطال للتجربة محليًا دون دفع أو امتلاك دائم.","Animated fixed-direction portrait. Local practice unlock only; no payment or permanent ownership.")
 		"readiness":
 			title_text=_t("التأهيل","Readiness")
 			msg=_t("الدرجة المؤكدة: %d / 3","Confirmed readiness: %d / 3")%int(snapshot.get("level",0)) if slot==0 and not snapshot.is_empty() else _t("التأهيل غير متاح لهذا الرفيق.","Readiness is unavailable for this companion.")
@@ -568,11 +568,7 @@ func _render_detail_overlay(holder:Control)->void:
 	if detail=="help" and slot==0:
 		column.add_child(SH.button(_t("تحديث الحالة","Refresh state"),_refresh,18))
 	if detail=="help" and is_instance_valid(preview):
-		column.add_child(ROYAL.label(_t("اسحب البطل لتدوير المعاينة","Drag the companion to rotate the preview"),17,ROYAL.MUTED))
-		preview_motion_button=SH.button(_t("عرض الوقوف","Idle motion") if str(preview.loop_clip).contains("Walk") else _t("عرض المشي","Walk motion"),_toggle_preview_motion,18)
-		preview_motion_button.name="HeroMotion"
-		preview_motion_button.visible=preview.ready_for_display and preview.supports_walk()
-		column.add_child(preview_motion_button)
+		column.add_child(ROYAL.label(_t("معاينة متحركة ثابتة، بلا تدوير. فتح التجربة لا يغير الملكية.","Animated fixed portrait, no rotation. Practice does not change ownership."),17,ROYAL.MUTED))
 	column.add_child(SH.button(_t("إغلاق التفاصيل","Close details"),_show_detail.bind(detail),18))
 
 func _render()->void:
@@ -583,10 +579,11 @@ func _render()->void:
 	_empty_node(body)
 	_render_roster()
 	_render_stage()
+	_render_trial_actions()
 	close_button.disabled=requesting and slot==0
 	if slot!=0:
-		_put(_t("معاينة البطل فقط","Hero preview only"),25,GOLD)
-		_put(_t("الامتلاك والشظايا غير متاحين بعد.","Ownership and shards are not available yet."))
+		_put(_t("متاح للتجربة مؤقتًا","Temporarily unlocked for practice") if trial_claimed else _t("معاينة البطل فقط","Hero preview only"),25,GOLD)
+		_put(_t("الامتلاك الدائم والشظايا غير متاحين بعد.","Permanent ownership and shards are not available yet."))
 		return
 	if requesting:
 		_put(_t("جاري استرجاع حالة الرفيق…","Retrieving companion state…"),21,GOLD)

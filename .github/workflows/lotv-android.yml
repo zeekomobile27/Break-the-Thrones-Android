@@ -159,6 +159,8 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/weekly_intro_scene_review.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/weekly_intro_scene_review.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/overnight_cosmetics_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/overnight_cosmetics_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/performance_269_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/performance_269_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_trial_motion_smoke.log" timeout 240s "$GODOT_BIN" --headless --path godot --script res://tests/hero_trial_motion_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/palace_practice_smoke.log" timeout 240s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/palace_practice_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/hero_panel_smoke.log" timeout 60s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/hero_panel_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/market_story_stage_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/market_story_stage_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/owner_hero_preview_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/owner_hero_preview_smoke.gd
@@ -239,11 +241,21 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-overnight-cosmetics-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/overnight_cosmetics_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-owner-hero-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_showroom_owner_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-royal-r4-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/royal_window_visual_review.gd
+          export LOTV_HERO_MOTION_VISUAL_DIR="$LOTV_VISUAL_REVIEW_DIR/hero-motion"
+          mkdir -p "$LOTV_HERO_MOTION_VISUAL_DIR"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-hero-motion-gl.log" timeout 300s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/hero_trial_motion_smoke.gd
+          grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-hero-motion-gl.log"
+          for f in hero-line-run-12 hero-line-run-36 hero-line-duck-15 hero-line-strike-27 hero-line-strike-54 hero-line-strike-67; do test -s "$LOTV_HERO_MOTION_VISUAL_DIR/$f.png"; done
+          export LOTV_PALACE_PRACTICE_VISUAL="$LOTV_VISUAL_REVIEW_DIR/palace-practice"
+          mkdir -p "$LOTV_PALACE_PRACTICE_VISUAL"
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-palace-practice-gl.log" timeout 600s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/palace_practice_smoke.gd
+          grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-palace-practice-gl.log"
+          for f in practice-estate-exit practice-road practice-palace-portal practice-fountain-detour practice-four-line; do test -s "$LOTV_PALACE_PRACTICE_VISUAL/$f.png"; done
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-overnight-cosmetics-gl.log"
-          for img in overnight-hero-1-idle overnight-hero-1-walk overnight-hero-2-idle overnight-hero-2-walk overnight-hero-3-idle overnight-hero-3-walk overnight-lion-store overnight-lion-estate overnight-lion-village overnight-lion-storm-0 overnight-lion-storm-1 overnight-lion-storm-2 overnight-lion-storm-3; do test -s "$LOTV_OVERNIGHT_VISUAL_DIR/$img.png"; done
+          for img in overnight-portrait-0-phase0 overnight-portrait-0-phase1 overnight-portrait-1-phase0 overnight-portrait-1-phase1 overnight-portrait-2-phase0 overnight-portrait-2-phase1 overnight-portrait-3-phase0 overnight-portrait-3-phase1 overnight-lion-store overnight-lion-estate overnight-lion-village overnight-lion-storm-0 overnight-lion-storm-1 overnight-lion-storm-2 overnight-lion-storm-3; do test -s "$LOTV_OVERNIGHT_VISUAL_DIR/$img.png"; done
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-owner-hero-gl.log"
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-royal-r4-gl.log"
-          for preview in owner-hero-idle-ar.png owner-hero-walk-ar.png owner-hero-idle-en.png store-0-ar.png store-1-ar.png store-0-en.png store-1-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"; done
+          for preview in owner-portrait-phase0-ar.png owner-portrait-phase1-ar.png owner-portrait-phase0-en.png portrait-0-phase0-ar.png portrait-0-phase1-ar.png portrait-1-phase0-ar.png portrait-1-phase1-ar.png portrait-2-phase0-ar.png portrait-2-phase1-ar.png portrait-3-phase0-ar.png portrait-3-phase1-ar.png store-0-ar.png store-1-ar.png store-0-en.png store-1-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$preview"; done
           printf '%s\n' 'Actual game engine preview geometry; no production account or phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
       - name: Upload genuine portrait review images separately
         uses: actions/upload-artifact@v4
@@ -401,12 +413,12 @@ jobs:
           export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/hero-review/reference-aspect"
           mkdir -p "$LOTV_VISUAL_REVIEW_DIR"
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/hero-gl-reference-aspect.log" timeout 300s xvfb-run -a -s '-screen 0 900x1440x24' "$GODOT_BIN" --path "$RUNNER_TEMP/hero-review" --audio-driver Dummy --language ar --resolution 720x1280 --script res://tests/hero_showroom_owner_smoke.gd
-          for f in owner-hero-idle-ar.png owner-hero-walk-ar.png owner-hero-idle-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$f"; done
+          for f in owner-portrait-phase0-ar.png owner-portrait-phase1-ar.png owner-portrait-phase0-en.png portrait-0-phase0-ar.png portrait-0-phase1-ar.png portrait-1-phase0-ar.png portrait-1-phase1-ar.png portrait-2-phase0-ar.png portrait-2-phase1-ar.png portrait-3-phase0-ar.png portrait-3-phase1-ar.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$f"; done
           grep -q 'OpenGL API' "$RUNNER_TEMP/hero-gl-reference-aspect.log"
           export LOTV_VISUAL_REVIEW_DIR="$GITHUB_WORKSPACE/delivery/hero-review"
           unset LOTV_VISUAL_VIEWPORT_HEIGHT
           grep -q 'OpenGL API' "$RUNNER_TEMP/hero-gl.log"
-          for f in owner-hero-idle-ar.png owner-hero-walk-ar.png owner-hero-idle-en.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$f"; done
+          for f in owner-portrait-phase0-ar.png owner-portrait-phase1-ar.png owner-portrait-phase0-en.png portrait-0-phase0-ar.png portrait-0-phase1-ar.png portrait-1-phase0-ar.png portrait-1-phase1-ar.png portrait-2-phase0-ar.png portrait-2-phase1-ar.png portrait-3-phase0-ar.png portrait-3-phase1-ar.png; do test -s "$LOTV_VISUAL_REVIEW_DIR/$f"; done
           cp "$RUNNER_TEMP"/hero*.log "$LOTV_VISUAL_REVIEW_DIR/" 
           printf '%s\n' 'Actual Godot engine frames. Review fixtures only; no real account, no phone FPS claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
       - name: Upload actual hero preview

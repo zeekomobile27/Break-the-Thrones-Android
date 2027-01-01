@@ -28,46 +28,6 @@ func _snap(name:String)->void:
 		await RenderingServer.frame_post_draw
 	assert(root.get_texture().get_image().save_png(folder.path_join(name+".png"))==OK)
 
-func _snap_hands(preview:Control,slot:int)->void:
-	# Actual renderer-only anatomy review. This temporary camera edit is in
-	# the CI test harness, never in the production player window.
-	if folder.is_empty() or DisplayServer.get_name()=="headless":return
-	var camera:Camera3D=preview.display_camera
-	var prior:=camera.transform
-	var prior_size:=camera.size
-	var prior_h_offset:=camera.h_offset
-	var rigs:Array[Node]=preview.preview_instance.find_children("*","Skeleton3D",true,false)
-	var names:=[["wrist.L","hand.L","LeftHand","LeftWrist"],["wrist.R","hand.R","RightHand","RightWrist"]]
-	for side in 2:
-		var rig:Skeleton3D=null
-		var bone:=-1
-		for item in rigs:
-			var sk:=item as Skeleton3D
-			for candidate in names[side]:
-				bone=sk.find_bone(candidate)
-				if bone>=0:rig=sk;break
-			if rig!=null:break
-		if rig==null:
-			print("HAND_REVIEW_MARKER_NOT_FOUND slot=",slot," side=",side)
-			continue
-		var center:=rig.to_global(rig.get_bone_global_pose(bone).origin)
-		var fingers:=rig.find_bone("finger2-1.L" if side==0 else "finger2-1.R")
-		if fingers>=0:center=center.lerp(rig.to_global(rig.get_bone_global_pose(fingers).origin),.42)
-		camera.size=.46
-		camera.h_offset=0.0
-		camera.position=center+Vector3(sin(preview.display_yaw)*3.0,.30,cos(preview.display_yaw)*3.0)
-		camera.look_at(center)
-		for i in 3:
-			await process_frame
-			await RenderingServer.frame_post_draw
-		var label:="left" if side==0 else "right"
-		var image:Image=preview.viewport.get_texture().get_image()
-		assert(image.save_png(folder.path_join("overnight-hero-%d-%s-hand.png"%[slot,label]))==OK)
-		print("PASS actual wrist close-up slot=",slot," side=",label)
-	camera.transform=prior
-	camera.size=prior_size
-	camera.h_offset=prior_h_offset
-
 func _lion_storm_timing(model:Node3D,view:Control)->void:
 	# Drive the actual selected model at identical fixed deltas. This tests
 	# strike cadence independent of how slowly a software GL runner renders.
@@ -158,62 +118,44 @@ func _run()->void:
 	root.add_child(hero)
 	hero.open_for(fake,"ar")
 	await _wait_model(hero)
-	assert(hero.preview.model_path==ASSET.HERO_PATHS[0])
+	await _settle()
+	assert(hero.preview.slot==0 and hero.preview.ready_for_display)
 	assert(hero.roster.get_child_count()==5)
 	var portrait_ids:Dictionary={}
 	for i in 4:
-		var portrait:Texture2D=hero.roster.get_child(i).icon
-		assert(portrait!=null and portrait.get_size()==Vector2(128,128))
-		portrait_ids[portrait.get_instance_id()]=true
+		var roster_texture:Texture2D=hero.roster.get_child(i).icon
+		assert(roster_texture!=null and roster_texture.get_size()==Vector2(128,128))
+		portrait_ids[roster_texture.get_instance_id()]=true
 	assert(portrait_ids.size()==4,"Each roster slot must show its actual distinct portrait")
 	var before:=hero.snapshot.duplicate(true)
-	var last_view:Control=hero.preview
-	for slot in [1,2,3]:
+	var selected:Control=hero.preview
+	var hall:Node3D=selected.hall
+	var captures:int=selected.hall_capture_count
+	for slot in 4:
 		hero._choose_slot(slot)
-		await _wait_model(hero)
 		await _settle()
-		assert(not is_instance_valid(last_view),"Prior avatar/viewport retained")
-		var preview:=hero.preview
-		assert(preview.model_path==ASSET.HERO_PATHS[slot] and preview.on_foot and preview.supports_walk())
-		assert(preview.preview_instance.find_children("*","Skeleton3D",true,false).size()>=1)
-		assert(preview.showroom.find_children("*","MeshInstance3D",true,false).size()==13)
-		assert(preview.viewport.own_world_3d and root.disable_3d)
-		var facing:Vector3=preview.model_facing.global_basis*ASSET.hero_authored_front(preview.model_path)
-		var toward:Vector3=preview.display_camera.global_position-preview.model_facing.global_position
-		toward.y=0
-		assert(facing.normalized().dot(toward.normalized())>.90,"Preview model not oriented toward default camera")
-		assert(str(preview.loop_clip).contains("HeroIdle"))
-		assert(hero.snapshot==before and _button(hero,"استقبال الرفيق مجانًا")==null)
-		hero._action("recruit")
-		assert(fake.calls.size()==1,"Preview slot made a readiness request")
-		if slot==2:
-			var fx:Node3D=preview.preview_instance.find_child("WolfSwordElectricity",true,false)
-			assert(fx!=null and fx.starts.size()==1 and fx.ends.size()==1,"Wolf arc missing actual model anchors")
-			await create_timer(.2).timeout
-			assert(fx.starts[0].global_position.distance_to(fx.ends[0].global_position)>.01)
-			assert(fx.mesh.get_surface_count()==1 and fx.blade_sheath)
-			var geometry:Array=fx.mesh.surface_get_arrays(0)
-			var vertices:PackedVector3Array=geometry[Mesh.ARRAY_VERTEX]
-			var a:Vector3=fx.to_local(fx.starts[0].global_position)
-			var b:Vector3=fx.to_local(fx.ends[0].global_position)
-			var direction:Vector3=b-a
-			var axis:Vector3=direction.normalized()
-			var outside:=0
-			for vertex in vertices:
-				var along:float=(vertex-a).dot(axis)
-				var radial:float=(vertex-a-axis*along).length()
-				assert(along>-.04 and along<direction.length()+.04 and radial<.13,"Sword FX must stay near blade, not character")
-				if radial>.04:outside+=1
-			assert(outside>vertices.size()/3 and vertices.size()>900,"Visible branched arcs must leave the buried blade axis")
-		await _snap("overnight-hero-%d-idle"%slot)
-		await _snap_hands(preview,slot)
-		assert(preview.toggle_walk() and str(preview.loop_clip).contains("HeroWalk"))
-		await create_timer(.25).timeout
-		await _snap("overnight-hero-%d-walk"%slot)
-		last_view=preview
+		assert(hero.preview==selected and selected.slot==slot and selected.ready_for_display)
+		assert(selected.hall==hall and selected.hall_capture_count==captures)
+		assert(selected.find_children("*","Skeleton3D",true,false).is_empty())
+		assert(selected.hall.find_children("*","MeshInstance3D",true,false).size()==13)
+		assert(selected.hall_viewport.own_world_3d and root.disable_3d)
+		assert(hero.snapshot==before)
+		if slot>0:
+			assert(_button(hero,"استقبال الرفيق مجانًا")==null)
+			hero._action("recruit")
+			assert(fake.calls.size()==1,"Preview slot made a readiness request")
+		selected.set_motion_active(false)
+		selected.portrait_material.set_shader_parameter("motion_time",.11)
+		await _snap("overnight-portrait-%d-phase0"%slot)
+		selected.portrait_material.set_shader_parameter("motion_time",.87)
+		await _snap("overnight-portrait-%d-phase1"%slot)
+		selected.set_motion_active(true)
+	hero.trial_unlock_button.pressed.emit()
+	await _settle()
+	assert(hero.trial_claimed and not hero.trial_attack_button.disabled and hero.snapshot==before and fake.calls.size()==1)
 	hero.close()
 	await _settle()
-	assert(not root.disable_3d and not is_instance_valid(last_view) and fake.calls.size()==1)
+	assert(not root.disable_3d and not is_instance_valid(selected) and not is_instance_valid(hall) and fake.calls.size()==1)
 	hero.queue_free()
 	fake.queue_free()
 	await _settle()
@@ -307,5 +249,5 @@ func _run()->void:
 	assert(scene.snapshot==data and server.requests.is_empty())
 	scene._signed_out()
 	assert(scene.local_lion_test_seat==-1)
-	print("PASS local integration of three preview-only avatars, isolated sword FX, fixed lion base / animated palace, own-only reversible trial, unchanged receipts and no network actions")
+	print("PASS local integration of four living portraits, fixed lion base / animated palace, own-only reversible trial, unchanged receipts and no network actions")
 	quit()

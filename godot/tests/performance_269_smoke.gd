@@ -139,13 +139,14 @@ func _run()->void:
 	while not is_instance_valid(panel.preview) or not panel.preview.ready_for_display:
 		assert(Time.get_ticks_msec()<until)
 		await create_timer(.05).timeout
-	assert(root.disable_3d and panel.preview.viewport.own_world_3d)
-	assert(estate.can_process() and session.can_process() and panel.preview.preview_player.can_process())
+	assert(root.disable_3d and panel.preview.hall_viewport.own_world_3d)
+	assert(panel.preview.find_children("*","Skeleton3D",true,false).is_empty())
+	assert(estate.can_process() and session.can_process() and panel.preview.is_processing())
 	var old_clock:float=estate.horse_clock
-	var old_pos:float=panel.preview.preview_player.current_animation_position
+	var old_pos:float=panel.preview.motion_time
 	await create_timer(.30).timeout
 	assert(estate.horse_clock>old_clock+.20)
-	assert(absf(panel.preview.preview_player.current_animation_position-old_pos)>.05)
+	assert(absf(panel.preview.motion_time-old_pos)>.05)
 	scene.legacy_covered_world_motion_review=false
 	await _tick_frames(4)
 	assert(not estate.can_process() and not scene.root_geometry.can_process())
@@ -155,17 +156,17 @@ func _run()->void:
 	for player in estate.find_children("*","AnimationPlayer",true,false):
 		assert(not player.can_process())
 		actor_count+=1
-	var anim_before:float=panel.preview.preview_player.current_animation_position
+	var anim_before:float=panel.preview.motion_time
 	await create_timer(.30).timeout
 	assert(estate.horse_clock==frozen_clock and estate.horse_root.transform==frozen_pose)
-	assert(absf(panel.preview.preview_player.current_animation_position-anim_before)>.05)
-	assert(session.can_process() and panel.preview.preview_player.can_process())
+	assert(absf(panel.preview.motion_time-anim_before)>.05)
+	assert(session.can_process() and panel.preview.is_processing())
 	assert(scene.snapshot==original_snapshot and session.hero_calls==1 and session.strategy_calls==0 and session.outbound==0)
 	print("OPAQUE_HERO actual_hidden_estate_players_suspended=",actor_count," hero_preview_active=true session_active=true")
 	panel.close()
 	await _tick_frames(4)
 	assert(not root.disable_3d and estate.can_process() and not scene.root_geometry.can_process())
-	assert(panel._showroom_session_cache.is_empty())
+	assert(not is_instance_valid(panel.preview))
 	assert(scene.private_court.estate_camera.global_transform==camera and root.scaling_3d_scale==old_quality and root.msaa_3d==old_msaa)
 	await create_timer(.15).timeout
 	assert(estate.horse_clock>frozen_clock)

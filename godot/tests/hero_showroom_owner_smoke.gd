@@ -32,29 +32,37 @@ class FakeSession extends Node:
 func _initialize()->void:call_deferred("_run")
 func _settle()->void:
 	for i in 4:await process_frame
-const MODEL=preload("res://scripts/strategy/hero_model_preview.gd")
+const IMAGE=preload("res://scripts/strategy/hero_living_portrait.gd")
 var folder:=""
 var review_height:=1600
-func _wait_model(panel:Control)->void:
+func _wait_portrait(panel:Control)->void:
 	var end:=Time.get_ticks_msec()+20000
 	while Time.get_ticks_msec()<end:
-		if is_instance_valid(panel.preview) and panel.preview.ready_for_display:return
-		await create_timer(.07).timeout
-	assert(false,"Mounted 3D preview failed to load actual asset")
-func _snap(file:String)->void:
-	if folder.is_empty() or DisplayServer.get_name()=="headless":return
+		if is_instance_valid(panel.preview) and panel.preview.ready_for_display and is_instance_valid(panel.preview.hall_camera):return
+		await create_timer(.05).timeout
+	assert(false,"Actual portrait or approved hall unavailable")
+func _snap(file:String)->Image:
+	if folder.is_empty() or DisplayServer.get_name()=="headless":return null
 	for i in 3:
 		await process_frame
 		await RenderingServer.frame_post_draw
 	var pic:=root.get_texture().get_image()
 	assert(pic.get_size()==Vector2i(720,review_height))
 	assert(pic.save_png(folder.path_join(file))==OK)
+	return pic
+func _diff_region(a:Image,b:Image,rect:Rect2)->int:
+	var changes:=0
+	var r:=Rect2i(rect).intersection(Rect2i(Vector2i.ZERO,a.get_size()))
+	for y in range(r.position.y,r.end.y,2):
+		for x in range(r.position.x,r.end.x,2):
+			var c:=a.get_pixel(x,y)
+			var d:=b.get_pixel(x,y)
+			if absf(c.r-d.r)+absf(c.g-d.g)+absf(c.b-d.b)>.045:changes+=1
+	return changes
 func _run()->void:
-	assert(ResourceLoader.exists(MODEL.MODEL))
 	folder=OS.get_environment("LOTV_VISUAL_REVIEW_DIR")
 	if not folder.is_empty():DirAccess.make_dir_recursive_absolute(folder)
-	var requested_height:=OS.get_environment("LOTV_VISUAL_VIEWPORT_HEIGHT")
-	if requested_height=="1280":review_height=1280
+	if OS.get_environment("LOTV_VISUAL_VIEWPORT_HEIGHT")=="1280":review_height=1280
 	root.size=Vector2i(720,review_height)
 	var fake:=FakeSession.new()
 	fake.home=2
@@ -64,90 +72,70 @@ func _run()->void:
 	root.add_child(fake)
 	var panel:=PANEL.new()
 	root.add_child(panel)
-	assert(not is_instance_valid(panel.preview))
 	panel.open_for(fake,"ar")
-	assert(root.disable_3d,"opaque hero did not pause covered 3D world rendering")
-	await _wait_model(panel)
+	await _wait_portrait(panel)
+	await _settle()
 	var view:Control=panel.preview
-	print("SHOWROOM native view=",view.size," stage=",panel.hero_stage_holder.size," camera aspect=",float(view.size.x)/view.size.y)
-	assert(view.on_foot and view.preview_player.is_playing() and view.supports_walk())
-	assert(str(view.loop_clip).contains("HeroIdle"))
-	var bones:Array[Node]=view.preview_instance.find_children("*","Skeleton3D",true,false)
-	assert(bones.size()==1 and bones[0].get_bone_count()==67)
-	var sk:Skeleton3D=bones[0]
-	var head:=sk.find_bone("head")
-	var q:=sk.get_bone_pose_rotation(head)
-	var cape:=sk.find_bone("cape_lower")
-	assert(cape>=0 and sk.find_bone("cape_mid")>=0 and sk.find_bone("finger2-2.L")>=0)
-	var cape_q:=sk.get_bone_pose_rotation(cape)
-	await create_timer(.4).timeout
-	assert(not cape_q.is_equal_approx(sk.get_bone_pose_rotation(cape)),"actual wind cape joint did not move")
-	assert(not q.is_equal_approx(sk.get_bone_pose_rotation(head)),"actual idle joint did not move")
-	var vp:SubViewport=view.viewport
-	assert(vp.own_world_3d and vp.get_world_3d()!=root.get_world_3d())
-	assert(is_instance_valid(view.showroom) and view.showroom.find_children("*","MeshInstance3D",true,false).size()==13)
-	assert(view.showroom.has_node("CurvedDistantOpening"))
+	assert(root.disable_3d and view.hall_viewport.own_world_3d)
+	assert(view.hall.find_children("*","MeshInstance3D",true,false).size()==13)
+	assert(view.hall.has_node("CurvedDistantOpening"))
 	assert(panel.hero_stage_holder.has_node("HeroOrnateStageBorder"))
 	assert(panel.body.has_node("HeroReadinessAndGearFooter"))
 	assert(panel.hero_stage_holder.get_node("HeroCentralPreview").size.x>=panel.hero_stage_holder.size.x-1)
-	var camera:Camera3D=view.display_camera
-	assert(is_instance_valid(view.model_facing) and absf(absf(view.model_facing.rotation.y)-PI)<.001,"Original model needs the verified 180-degree correct front")
-	var head_on:Vector3=view.model_facing.global_basis*MODEL.ASSETS.hero_authored_front(MODEL.MODEL)
-	var towards_camera:Vector3=camera.global_position-view.model_facing.global_position
-	towards_camera.y=0
-	assert(head_on.normalized().dot(towards_camera.normalized())>.90,"Default pose not front-facing")
-	var before:=camera.transform
-	view._rotate_display(.35)
-	assert(absf(view.showroom.rotation.y-view.display_yaw)<.001)
-	assert(not camera.transform.is_equal_approx(before) and camera.get_world_3d()!=root.get_world_3d())
-	view._rotate_display(-.35)
-	await _snap("owner-hero-idle-ar.png")
+	assert(view.hall_camera.projection==Camera3D.PROJECTION_ORTHOGONAL and absf(view.hall_camera.h_offset+.032)<.0001)
+	assert(view.find_children("*","Skeleton3D",true,false).is_empty())
+	assert(not view.has_method("_rotate_display") and not view.has_method("toggle_walk"))
+	var cam:Transform3D=view.hall_camera.transform
+	var hall:Node3D=view.hall
+	var capture_count:int=view.hall_capture_count
+	for slot in 4:
+		panel._choose_slot(slot)
+		await _settle()
+		assert(panel.preview==view and view.hall==hall and view.hall_camera.transform==cam and view.hall_capture_count==capture_count)
+		var bounds:Rect2=view.portrait.get_global_rect()
+		assert(view.get_global_rect().encloses(bounds))
+		assert(view.selected_texture.get_size()==(Vector2(1312,1199) if slot==0 else Vector2(1024,1536)))
+		view.set_motion_active(false)
+		view.portrait_material.set_shader_parameter("motion_time",.11)
+		var frame_a:=await _snap("portrait-%d-phase0-ar.png"%slot)
+		view.portrait_material.set_shader_parameter("motion_time",.87)
+		var frame_b:=await _snap("portrait-%d-phase1-ar.png"%slot)
+		if frame_a!=null:
+			assert(_diff_region(frame_a,frame_b,bounds)>20,"Portrait must visibly animate in actual GL renderer")
+			# Both fire and lightning must move at their actual sword regions.
+			if slot in [0,2]:
+				var blade:=Rect2(bounds.position+bounds.size*(Vector2(.42,.49) if slot==0 else Vector2(.14,.55)),bounds.size*(Vector2(.55,.24) if slot==0 else Vector2(.43,.44)))
+				assert(_diff_region(frame_a,frame_b,blade)>5,"Blade effect did not animate in actual GL")
+				print("PASS native portrait weapon effect slot=",slot)
+			assert(view.hall_viewport.render_target_update_mode==SubViewport.UPDATE_DISABLED,"Hall must not render continuously")
+		view.set_motion_active(true)
+	# Preserve two actual images of the fixed first portrait, not walk poses.
+	panel._choose_slot(0)
+	await _settle()
+	view.set_motion_active(false)
+	view.portrait_material.set_shader_parameter("motion_time",.11)
+	await _snap("owner-portrait-phase0-ar.png")
+	view.portrait_material.set_shader_parameter("motion_time",.87)
+	await _snap("owner-portrait-phase1-ar.png")
+	view.set_motion_active(true)
 	panel.help_button.pressed.emit()
 	await _settle()
-	assert(panel.hero_stage_holder.has_node("HeroDetailsOverlay") and is_instance_valid(panel.preview_motion_button))
-	assert(panel.preview_motion_button.visible)
-	panel.preview_motion_button.pressed.emit()
+	assert(not view.is_processing() and panel.hero_stage_holder.has_node("HeroDetailsOverlay"))
+	assert(panel.hero_stage_holder.find_child("HeroMotion",true,false)==null)
+	panel._show_detail("help")
 	await _settle()
-	assert(not panel.hero_stage_holder.has_node("HeroDetailsOverlay") and panel.preview==view)
-	assert(str(view.loop_clip).contains("HeroWalk"))
-	var wrist:=sk.find_bone("wrist.L")
-	q=sk.get_bone_pose_rotation(wrist)
-	await create_timer(.35).timeout
-	assert(not q.is_equal_approx(sk.get_bone_pose_rotation(wrist)),"actual walk joint did not move")
-	await _snap("owner-hero-walk-ar.png")
-	panel.help_button.pressed.emit()
-	await _settle()
-	assert(is_instance_valid(panel.preview_motion_button) and panel.preview_motion_button.visible)
-	panel.preview_motion_button.pressed.emit()
-	await _settle()
-	assert(not panel.hero_stage_holder.has_node("HeroDetailsOverlay") and str(view.loop_clip).contains("HeroIdle"))
-	panel._render()
-	await _settle()
-	assert(panel.preview==view and view.viewport==vp,"receipt redraw recreated preview")
-	panel._choose_slot(1)
-	await _settle()
-	assert(not is_instance_valid(view) and not is_instance_valid(vp))
-	assert(not is_instance_valid(panel.preview) or panel.preview.model_path==PANEL.ASSETS.hero_path(1))
+	assert(view.is_processing())
 	panel.open_for(fake,"en")
-	await _wait_model(panel)
-	await _snap("owner-hero-idle-en.png")
+	await _wait_portrait(panel)
+	await _settle()
+	await _snap("owner-portrait-phase0-en.png")
 	panel.close()
 	await _settle()
-	assert(not root.disable_3d,"closing hero failed to restore world rendering")
-	assert(not is_instance_valid(panel.preview) and fake.last_req.is_empty() and panel.snapshot.level==1 and panel.snapshot.lockedCompanions==2)
-	panel.open_for(fake,"ar")
-	await _settle()
-	panel.close()
-	await _settle()
-	var loader:Node=root.get_node_or_null("CompanionPreviewLoader")
-	assert(is_instance_valid(loader))
-	var deadline:=Time.get_ticks_msec()+15000
-	while loader.loading and Time.get_ticks_msec()<deadline:await create_timer(.05).timeout
-	assert(not loader.loading and loader.waiting.is_empty() and not loader.is_processing())
+	assert(not root.disable_3d and not is_instance_valid(panel.preview) and not is_instance_valid(hall))
+	assert(fake.last_req.is_empty() and panel.snapshot.level==1 and panel.snapshot.lockedCompanions==2)
 	panel.queue_free()
 	fake.queue_free()
-	loader.queue_free()
 	await _settle()
 	await create_timer(.25).timeout
-	print("PASS approved showroom + single owner 3D hero; true 67-joint idle and walk, isolated orbit, locked slots and no receipt changes")
+	print("PASS approved static showroom + exact four 2D living portraits, fixed orientation, animated sword FX and no receipt changes")
 	quit()

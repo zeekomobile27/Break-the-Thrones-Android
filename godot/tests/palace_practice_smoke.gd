@@ -1,0 +1,133 @@
+extends "res://tests/route_frontage_smoke.gd"
+## Actual authorized game scenes, real four skinned rigs, fake/local session only.
+class PracticeSession extends VillageSession:
+	var attempted_network:=0
+	var opens:=0
+	func _ready()->void:pass
+	func _process(_delta:float)->void:pass
+	func restore(_strategy_first:bool=false)->void:attempted_network+=1
+	func strategy_request(_action:Dictionary)->void:attempted_network+=1
+	func _post(_url:String,_body:String,_headers_value:PackedStringArray)->Dictionary:
+		attempted_network+=1
+		return {"ok":false,"error":"LOCAL_TEST"}
+	func hero_request(req:Dictionary)->Dictionary:
+		assert(req.action=="open","Local unlock may not mutate heroes")
+		opens+=1
+		await get_tree().process_frame
+		return {"ok":true,"hero":{"schemaVersion":1,"hero":"road-companion","revision":0,"serverTimeMs":1800000000000,"homeTier":1,"minimumHome":2,"chapterComplete":false,"recruitAvailable":false,"level":0,"maxLevel":3,"lockedCompanions":2,"training":null,"trainingDurationMs":0,"receipt":null}}
+
+func _frames(n:int)->void:
+	for i in n:await process_frame
+
+func _run()->void:
+	root.size=Vector2i(720,1600)
+	scene=load("res://scenes/strategy/live_village.tscn").instantiate()
+	var session:=PracticeSession.new()
+	scene.add_child(session)
+	session.verified=true
+	scene.session=session
+	var fixture:=_receipt()
+	scene.boot_snapshot=fixture.duplicate(true)
+	root.add_child(scene)
+	await _frames(5)
+	assert(scene.world_ready and scene.private_view and scene.own_seat==44 and session.attempted_network==0)
+	scene.private_court._hud_pressed("heroes")
+	await _frames(8)
+	var panel:Control=scene.private_court.hero_panel
+	assert(is_instance_valid(panel) and panel.visible and not panel.trial_claimed and session.opens==1)
+	panel.claim_all_for_trial()
+	assert(scene.palace_trial_claimed and panel.trial_claimed and panel.snapshot.level==0 and session.opens==1)
+	panel._request_palace_trial()
+	var until:=Time.get_ticks_msec()+40000
+	while not is_instance_valid(scene.palace_practice) or scene.palace_practice.phase=="loading":
+		assert(Time.get_ticks_msec()<until,"Trial loading timeout")
+		await process_frame
+	var trial:Node=scene.palace_practice
+	assert(trial.active and trial.phase=="estate" and trial.actors.size()==4)
+	# Accelerated deterministic offline simulation; actual frame capture only
+	# at representative poses. The runtime uses real clock/delta and never
+	# jumps between these samples within the same architectural scene.
+	trial.set_process(false)
+	var private_exit_seen:=false
+	var gate_seen:=false
+	var fountain_seen:=false
+	var moving_seen:=false
+	var seen_states:Dictionary={}
+	var steps:=0
+	var prior_phase:String=trial.phase
+	var prior_pos:=Vector3.ZERO
+	var folder:=OS.get_environment("LOTV_PALACE_PRACTICE_VISUAL")
+	while trial.active and trial.phase!="strike":
+		# Continue ambient resident movement when advancing this synthetic clock.
+		if scene.private_view:
+			scene.private_court.estate._process(.10)
+		else:
+			scene._process(.10)
+		trial._process(.10)
+		if not trial.active:break
+		for a in trial.actors:
+			if not a.visible:continue
+			if a.ground_sampler.is_valid():a._process(.10)
+			else:a.animation_player.advance(.10)
+			seen_states[a.active_motion]=true
+		if trial.phase==prior_phase and trial.phase in ["march","formation","estate"] and steps>0:
+			assert(trial.actors[0].global_position.distance_to(prior_pos)<.55,"Actor jumped within same scene")
+		prior_pos=trial.actors[0].global_position
+		prior_phase=trial.phase
+		var p:=prior_pos
+		if trial.phase=="estate" and p.z>19.5 and not private_exit_seen:
+			private_exit_seen=true
+			await _capture(folder,"practice-estate-exit")
+		if trial.phase in ["march","formation"]:
+			if not moving_seen and trial.progress>8:
+				moving_seen=true
+				assert(scene.camera.current and not scene.private_view)
+				await _capture(folder,"practice-road")
+			if absf(p.x)<.8 and p.z>12.0 and p.z<15.0 and not gate_seen:
+				gate_seen=true
+				await _capture(folder,"practice-palace-portal")
+		if trial.phase=="formation" and absf(p.x)>2.0 and p.z>5.4 and p.z<10.3 and not fountain_seen:
+			fountain_seen=true
+			await _capture(folder,"practice-fountain-detour")
+		steps+=1
+		assert(steps<8000,"Trial did not finish")
+		if steps%60==0:await process_frame
+	assert(trial.active and trial.phase=="strike","Actual rehearsal aborted")
+	assert(private_exit_seen and gate_seen and fountain_seen and moving_seen,"Missing stage capture %s"%str([private_exit_seen,gate_seen,fountain_seen,moving_seen]))
+	var expected:Array[float]=[-2.025,2.025,-.675,.675]
+	for i in 4:
+		var a:Node3D=trial.actors[i]
+		assert(is_equal_approx(a.position.x,expected[i]) and absf(a.position.z-1.38)<.002 and absf(angle_difference(a.rotation.y,PI))<.002)
+		assert(a.active_motion=="strike")
+	assert(seen_states.has("run") and seen_states.has("walk") and seen_states.has("duck"))
+	# Real scene-tree time here (BoneAttachment3D evaluates after skeleton
+	# updates). Manual preview pose sampling without a frame is insufficient.
+	var b0:Vector3=trial.actors[0].blade_tip.global_position
+	var excursion:=0.0
+	var positions:Array[float]=[]
+	for i in 13:
+		await create_timer(.08).timeout
+		trial._strike_effects()
+		positions.append(trial.actors[0].animation_player.current_animation_position)
+		excursion=maxf(excursion,trial.actors[0].blade_tip.global_position.distance_to(b0))
+	assert(excursion>.12,"Actual sword did not animate: "+str(excursion)+" phases "+str(positions))
+	await _capture(folder,"practice-four-line")
+	assert(scene.snapshot==fixture and session.attempted_network==0 and session.opens==1)
+	assert(not trial.original_terrain.is_empty(),"Trial road overlay not applied")
+	trial.cancel(true)
+	await _frames(2)
+	assert(not trial.active and trial.actors.is_empty() and trial.original_terrain.is_empty() and scene.private_view)
+	scene.private_court._hud_pressed("heroes")
+	await _frames(5)
+	assert(scene.private_court.hero_panel.trial_claimed and scene.palace_trial_claimed)
+	assert(scene.snapshot==fixture and session.attempted_network==0)
+	print("PASS PALACE_REHEARSAL four real animated heroes, owner tier-one gate crouch, continuous village roads, palace portal and fountain detour, 1.35m side-by-side row, actual sword animation, local claim only and restored terrain; steps=",steps," states=",seen_states)
+	scene.free()
+	quit()
+
+func _capture(folder:String,name:String)->void:
+	if folder.is_empty() or DisplayServer.get_name()=="headless":return
+	DirAccess.make_dir_recursive_absolute(folder)
+	await process_frame
+	await RenderingServer.frame_post_draw
+	assert(root.get_texture().get_image().save_png(folder.path_join(name+".png"))==OK)

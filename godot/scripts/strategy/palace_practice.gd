@@ -1,0 +1,605 @@
+extends Node
+## Explicit LOCAL theatrical rehearsal. No server ownership, damage, resource,
+## reward, battle, or receipt mutation. All paths measured against imported art.
+const ACTOR_PATH="res://scripts/strategy/hero_trial_actor.gd"
+const ROUTES_PATH="res://art/world/palace_practice_routes.json"
+const STAGE_PATH="res://art/world/palace_practice_staging.json"
+const ROAD_PATH="res://art/world/palace_practice_road_mask.png"
+const SPACING:=2.20
+const RUN_SPEED:=2.35
+const WALK_SPEED:=1.16
+const DUCK_SPEED:=.76
+var host:Node3D
+var active:=false
+var phase:="idle"
+var claimed:=false
+var follow:=true
+var seat:=-1
+var tier:=-1
+var actors:Array[Node3D]=[]
+var actor_tracks:Array[Dictionary]=[]
+var original_terrain:Array[Dictionary]=[]
+var private_track:Dictionary={}
+var ground_profile:Array=[]
+var sampler_enabled:Array[bool]=[false,false,false,false]
+var gate_prepare_seconds:=0.0
+var impact_particles:Array[CPUParticles3D]=[]
+var touching:Array[bool]=[false,false,false,false]
+var blocked_speed:=false
+var raw_data:Dictionary={}
+var stage_data:Dictionary={}
+var progress:=0.0
+var total_distance:=0.0
+var last_ui:=0.0
+var private_duration:=0.0
+var blocked_seconds:=0.0
+var generation:=0
+var reentering:=false
+var ui_layer:CanvasLayer
+var ui:PanelContainer
+var headline:Label
+var detail:Label
+var follow_button:Button
+var retry_button:Button
+var cancel_button:Button
+var return_button:Button
+var bar:ProgressBar
+
+func setup(world:Node3D)->void:
+	host=world
+	set_process(false)
+
+func _t(ar:String,en:String)->String:
+	return ar if is_instance_valid(host) and host.language=="ar" else en
+
+func _valid_session()->bool:
+	return is_instance_valid(host) and host.world_ready and is_instance_valid(host.session) and host.session.verified and host.own_seat>=0 and host.own_seat<host.lots.size() and int(host.snapshot.get("ownSeat",-1))==host.own_seat and host.lots[host.own_seat].get("owned",false)==true
+
+func begin()->void:
+	if active:return
+	if not claimed or not _valid_session() or host.request_busy:
+		host._status_message(_t("افتح الأبطال للتجربة أولاً.","Unlock heroes for practice first."))
+		return
+	seat=host.own_seat
+	tier=int(host.lots[seat].tier)
+	if tier<1:
+		host._status_message(_t("تحتاج قلعة مبنية قبل هذا التدريب.","A built castle is needed for practice."))
+		return
+	# Lion decoration is supported only when measured gate entry is clear.
+	if host.local_lion_test_seat==seat and tier==1:
+		host._status_message(_t("أرضية زينة الأسد المرتفعة تضيق بوابة المستوى الأول في تجربة الحركة. أوقفها مؤقتًا أو استخدم البوابة العالية.","The raised lion floor reduces tier-one arch clearance. Temporarily remove it or use the taller gate."))
+		return
+	var routes_value:Variant=JSON.parse_string(FileAccess.get_file_as_string(ROUTES_PATH))
+	var stages_value:Variant=JSON.parse_string(FileAccess.get_file_as_string(STAGE_PATH))
+	if not routes_value is Dictionary or not stages_value is Dictionary or not ResourceLoader.exists(ACTOR_PATH):
+		host._status_message(_t("ملفات التدريب غير مكتملة.","Practice resources are unavailable."))
+		return
+	raw_data=routes_value
+	stage_data=stages_value
+	_prepare_ground_profiles()
+	if raw_data.get("schema")!=1 or raw_data.get("routes",[]).size()!=100 or raw_data.get("runAllowed",[]).size()!=100 or stage_data.get("schema")!=1:
+		host._status_message(_t("تعذر التحقق من مسار التدريب.","The practice route could not be verified."))
+		return
+	if not host.private_view:host._focus_own()
+	if not is_instance_valid(host.private_court) or not host.private_view:return
+	if is_instance_valid(host.private_court.hero_panel):host.private_court.hero_panel.close()
+	host.private_court.reset_input()
+	host._clear_outdoor_selection()
+	generation+=1
+	var token:=generation
+	active=true
+	phase="loading"
+	follow=true
+	_make_ui()
+	_update_ui(true)
+	var factory:Script=load(ACTOR_PATH)
+	if factory==null:
+		_abort(_t("تعذر تحميل حركة الأبطال.","Hero movement could not load."))
+		return
+	var raw_private:Array=stage_data.get("private",[])
+	private_track=_build_track(raw_private,[],false)
+	if private_track.is_empty() or float(private_track.length)<SPACING*3+12.0:
+		_abort(_t("مسار البوابة غير صالح.","The gate route is invalid."))
+		return
+	for slot in 4:
+		await get_tree().process_frame
+		if not active or token!=generation:return
+		if not _valid_session() or host.own_seat!=seat:
+			cancel(false)
+			return
+		var actor:Node3D=factory.new()
+		host.private_court.estate.add_child(actor)
+		actor.name="LocalPracticeHero_%d"%slot
+		actor.hide()
+		actors.append(actor)
+		if not actor.configure(slot):
+			_abort(_t("فشل تحميل أحد مجسمات الأبطال.","A hero model could not load."))
+			return
+		actor.set_motion("idle",0.0)
+	phase="estate"
+	progress=SPACING*3
+	total_distance=float(private_track.length)
+	private_duration=total_distance
+	actor_tracks.clear()
+	for i in 4:actor_tracks.append(private_track)
+	for i in 4:
+		var p:Dictionary=_sample(private_track,progress-float(i)*SPACING)
+		actors[i].position=p.point
+		actors[i].rotation.y=p.heading
+		actors[i].show()
+	_update_camera(true)
+	_update_ui(true)
+	set_process(true)
+
+func _make_ui()->void:
+	if is_instance_valid(ui_layer):ui_layer.queue_free()
+	ui_layer=CanvasLayer.new()
+	ui_layer.name="LocalPalacePracticeCanvas"
+	ui_layer.layer=31
+	add_child(ui_layer)
+	var holder:=Control.new()
+	holder.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(holder)
+	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui=PanelContainer.new()
+	ui.mouse_filter=Control.MOUSE_FILTER_STOP
+	holder.add_child(ui)
+	ui.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	ui.offset_left=12
+	ui.offset_right=-12
+	ui.offset_top=136
+	ui.offset_bottom=270
+	var skin:=StyleBoxFlat.new()
+	skin.bg_color=Color("#261b13eb")
+	skin.border_color=Color("#ca9e5a")
+	skin.set_border_width_all(2)
+	skin.set_corner_radius_all(8)
+	skin.set_content_margin_all(7)
+	ui.add_theme_stylebox_override("panel",skin)
+	var box:=VBoxContainer.new()
+	box.add_theme_constant_override("separation",4)
+	ui.add_child(box)
+	headline=Label.new()
+	headline.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	headline.add_theme_font_size_override("font_size",19)
+	headline.add_theme_color_override("font_color",Color("#f5db9b"))
+	box.add_child(headline)
+	detail=Label.new()
+	detail.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	detail.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	detail.add_theme_font_size_override("font_size",16)
+	box.add_child(detail)
+	bar=ProgressBar.new()
+	bar.show_percentage=false
+	bar.custom_minimum_size=Vector2(0,9)
+	bar.max_value=100
+	box.add_child(bar)
+	var row:=HBoxContainer.new()
+	box.add_child(row)
+	follow_button=_button(row,"",_toggle_follow)
+	retry_button=_button(row,_t("إعادة","Restart"),_restart_requested)
+	cancel_button=_button(row,_t("إلغاء","Cancel"),_cancel_requested)
+	return_button=_button(row,_t("القلعة","Return"),_return_requested)
+	return_button.hide()
+
+func _button(row:HBoxContainer,label:String,cb:Callable)->Button:
+	var b:=Button.new()
+	b.text=label
+	b.custom_minimum_size=Vector2(0,46)
+	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	b.pressed.connect(cb)
+	row.add_child(b)
+	return b
+
+func _toggle_follow()->void:
+	follow=not follow
+	_update_ui(true)
+func _restart_requested()->void:
+	call_deferred("_restart")
+func _restart()->void:
+	cancel(true)
+	if _valid_session():begin()
+func _cancel_requested()->void:
+	call_deferred("cancel",true)
+func _return_requested()->void:
+	call_deferred("cancel",true)
+
+func _update_ui(force:=false)->void:
+	if not is_instance_valid(headline):return
+	if not force and last_ui<.20:return
+	last_ui=0
+	headline.text=_t("بروفة القصر المحلية • لا نتائج أو مكافآت","Local palace rehearsal • No rewards or outcomes")
+	match phase:
+		"gate_prepare":detail.text=_t("عبور البوابة الحقيقية…","Passing the real gate…")
+		"loading":detail.text=_t("تحميل الأبطال الأربعة…","Preparing four heroes…")
+		"estate":detail.text=_t("خروج الأبطال من بوابة القلعة الحقيقية","The heroes leave the castle through its real gate")
+		"march":
+			var remain:=maxf(0.0,total_distance-progress)
+			detail.text=_t("الطريق إلى بوابة القصر","Road to the palace gate")+"   %.0fm"%remain
+		"formation":detail.text=_t("دخول الساحة • الاصطفاف أمام القصر","Entering the courtyard • Forming the line")
+		"strike":detail.text=_t("تدريب السيوف أمام باب القصر • لا أضرار","Sword rehearsal at the palace door • No damage")
+		_:detail.text=""
+	follow_button.text=_t("متابعة ✓","Follow ✓") if follow else _t("متابعة ✗","Follow ✗")
+	retry_button.disabled=phase=="loading"
+	bar.value=0 if phase=="loading" else clampf(progress/maxf(total_distance,.01)*100,0,100)
+	return_button.visible=phase=="strike"
+	cancel_button.visible=phase!="strike"
+
+func _build_track(raw:Array,modes:Array,densify:bool)->Dictionary:
+	if raw.size()<2:return {}
+	var pts:=PackedVector3Array()
+	var states:Array[String]=[]
+	for i in raw.size():
+		var q:Variant=raw[i]
+		if not q is Array or (q.size()!=2 and q.size()!=3):return {}
+		var p:Vector3
+		if q.size()==3:p=Vector3(float(q[0]),float(q[1]),float(q[2]))
+		else:p=Vector3(float(q[0]),_road_height(float(q[0]),float(q[1])),float(q[1]))
+		if not p.is_finite():return {}
+		if pts.is_empty():
+			pts.append(p)
+			continue
+		var prev:=pts[-1]
+		var horizontal:=Vector2(p.x-prev.x,p.z-prev.z).length()
+		if horizontal<.00001:continue
+		var count:=maxi(1,ceili(horizontal/.35)) if densify else 1
+		var run_allowed:=i-1<modes.size() and bool(modes[i-1])
+		for k in range(1,count+1):
+			var at:=prev.lerp(p,float(k)/float(count))
+			if densify:at.y=_road_height(at.x,at.z)
+			pts.append(at)
+			# Walk within .75m of each real corner. Long straight sections
+			# run only when the measured actual skinned envelope was clear.
+			var corner:=horizontal*float(k)/count<.75 or horizontal*(1.0-float(k-1)/count)<.75
+			states.append("run" if run_allowed and not corner else "walk")
+	var distance:=PackedFloat32Array([0.0])
+	for i in range(1,pts.size()):
+		distance.append(distance[-1]+Vector2(pts[i].x-pts[i-1].x,pts[i].z-pts[i-1].z).length())
+	return {"pts":pts,"states":states,"dist":distance,"length":distance[-1]}
+
+func _road_height(x:float,z:float)->float:
+	if x>=-14.85 and x<=14.85 and z>=-35.0 and z<=25.0:return .032
+	if x>=-9.7 and x<=9.7 and z>=26.0 and z<=51.5:return .019
+	return -.035
+
+func _concat(a:Dictionary,b:Dictionary)->Dictionary:
+	var x:PackedVector3Array=a.pts.duplicate()
+	var states:Array[String]=[]
+	for s in a.states:states.append(s)
+	var add:PackedVector3Array=b.pts
+	for j in add.size():
+		if x[-1].distance_to(add[j])<.025:continue
+		x.append(add[j])
+		states.append(str(b.states[maxi(0,j-1)]))
+	var d:=PackedFloat32Array([0.0])
+	for i in range(1,x.size()):
+		d.append(d[-1]+Vector2(x[i].x-x[i-1].x,x[i].z-x[i-1].z).length())
+	return {"pts":x,"states":states,"dist":d,"length":d[-1]}
+
+func _sample(track:Dictionary,amount:float)->Dictionary:
+	var pts:PackedVector3Array=track.pts
+	var dist:PackedFloat32Array=track.dist
+	var s:=clampf(amount,0.0,float(track.length))
+	var lo:=0
+	var hi:=dist.size()-1
+	while hi-lo>1:
+		var m:int=(lo+hi)/2
+		if dist[m]<=s:lo=m
+		else:hi=m
+	var t:=clampf((s-dist[lo])/maxf(.00001,dist[hi]-dist[lo]),0.0,1.0)
+	var p:=pts[lo].lerp(pts[hi],t)
+	var axis:=pts[hi]-pts[lo]
+	return {"point":p,"heading":atan2(axis.x,axis.z),"mode":str(track.states[lo]),"finished":amount>=float(track.length)-.001}
+
+func _activate_road_overlay()->bool:
+	var road:Texture2D=load(ROAD_PATH) as Texture2D
+	if road==null or road.get_size()!=Vector2(1024,1024):return false
+	for child in host.root_geometry.get_children():
+		if not child.scene_file_path.ends_with("referenceterrain.glb"):continue
+		for n in child.find_children("*","MeshInstance3D",true,false):
+			if not n.material_override is ShaderMaterial:continue
+			var original:ShaderMaterial=n.material_override
+			if original.get_shader_parameter("exact_public_road")==null:continue
+			var m:ShaderMaterial=original.duplicate()
+			m.set_shader_parameter("exact_public_road",road)
+			original_terrain.append({"node":weakref(n),"material":original})
+			n.material_override=m
+	return not original_terrain.is_empty()
+
+func _restore_road()->void:
+	for item in original_terrain:
+		var n:Variant=item.node.get_ref()
+		if is_instance_valid(n):n.material_override=item.material
+	original_terrain.clear()
+
+func _enter_village()->void:
+	if not active or not _valid_session() or host.own_seat!=seat:
+		cancel(false)
+		return
+	var origin:Vector3=host.lots[seat].position
+	var gate_raw:Array=stage_data.get("lowGate",[]) if tier==1 else stage_data.get("highGate",[])
+	var gate_points:Array=[]
+	for v in gate_raw:
+		var height:=float(v[1])
+		if host.local_lion_test_seat==seat and float(v[2])<=4.55:height=maxf(.125,height)
+		gate_points.append([float(v[0])+origin.x,height,float(v[2])+origin.z])
+	var gate:=_build_track(gate_points,[],false)
+	var route:=_build_track(raw_data.routes[seat],raw_data.runAllowed[seat],true)
+	if gate.is_empty() or route.is_empty():
+		_abort(_t("تعذر التحقق من خروج البوابة.","Gate exit could not be verified."))
+		return
+	for i in gate.states.size():gate.states[i]="duck" if tier==1 else "walk"
+	actor_tracks.clear()
+	for i in 4:
+		var stage:=_build_track(stage_data.palace[i],[],false)
+		if stage.is_empty():
+			_abort(_t("تعذر التحقق من ساحة القصر.","Palace courtyard was not verified."))
+			return
+		var t:=_concat(_concat(gate,route),stage)
+		actor_tracks.append(t)
+	for a in actors:a.hide()
+	host._show_village()
+	if not _activate_road_overlay():
+		_abort(_t("تعذر تحميل مسار التدريب المرئي.","Practice path rendering is unavailable."))
+		return
+	for i in 4:
+		var a:=actors[i]
+		a.reparent(host.root_geometry,false)
+		a.position=gate.pts[0]
+		a.rotation.y=0
+		a.set_motion("duck" if tier==1 else "walk",DUCK_SPEED if tier==1 else WALK_SPEED)
+		a.hide()
+		if sampler_enabled[i]:
+			a.set_ground_sampler(Callable())
+			sampler_enabled[i]=false
+	phase="gate_prepare"
+	gate_prepare_seconds=.23
+	progress=0
+	total_distance=0
+	for i in 4:total_distance=maxf(total_distance,float(actor_tracks[i].length)+i*SPACING)
+	_update_camera(true)
+	_update_ui(true)
+
+func _prepare_ground_profiles()->void:
+	ground_profile.clear()
+	var sequences:Array=[stage_data.get("private",[])]
+	for seq in stage_data.get("palace",[]):sequences.append(seq)
+	for i in sequences.size():
+		var key_y:Dictionary={}
+		for row in sequences[i]:
+			var z:=float(row[2])
+			if ((i==0 and z>=19.5 and z<=26.0) or (i>0 and z>=.9 and z<=4.6)):
+				key_y[roundi(z*20.0)]=float(row[1])
+		ground_profile.append(key_y)
+
+func _ground_support(foot:Vector3,slot:int)->float:
+	# Exact previously measured z/tread samples; constant-time nearby bin
+	# lookup, no live per-triangle queries. Original step geometry is unchanged.
+	var index:=-1
+	if phase=="estate" and absf(foot.x)<1.8 and foot.z>=19.5 and foot.z<=26.2:
+		index=0
+	elif phase in ["march","formation"] and absf(foot.x)<2.9 and foot.z>=.9 and foot.z<=4.6:
+		index=slot+1
+	if index<0 or index>=ground_profile.size():return NAN
+	var profile:Dictionary=ground_profile[index]
+	var key:=roundi(foot.z*20.0)
+	for offset in [0,-1,1,-2,2,-3,3]:
+		if profile.has(key+offset):return float(profile[key+offset])
+	return NAN
+
+func _set_sampler(slot:int,point:Vector3)->void:
+	var needed:bool=(phase=="estate" and point.z>=19.3 and point.z<=26.3) or (phase in ["march","formation"] and absf(point.x)<2.9 and point.z>=.85 and point.z<=4.7)
+	if needed==sampler_enabled[slot]:return
+	sampler_enabled[slot]=needed
+	actors[slot].set_ground_sampler(Callable(self,"_ground_support").bind(slot) if needed else Callable())
+
+func _moving_obstacle_near(future_progress:float)->bool:
+	var movers:Array[Node3D]=[]
+	if phase=="estate":
+		var estate:Node3D=host.private_court.estate
+		for record in estate.court_residents:
+			if is_instance_valid(record.node):movers.append(record.node)
+		for n in [estate.horse_root,estate.horse_handler]:
+			if is_instance_valid(n):movers.append(n)
+	else:
+		for record in host.residents:
+			if is_instance_valid(record.node):movers.append(record.node)
+	for i in 4:
+		var d:=future_progress-i*SPACING
+		if d<0:continue
+		var point:Vector3=_sample(actor_tracks[i],d).point
+		for n in movers:
+			var q:=n.global_position
+			if absf(q.y-point.y)>1.2:continue
+			var required:=2.10 if n.name=="EstateLeadHorse" else 1.35
+			if Vector2(q.x-point.x,q.z-point.z).length()<required:return true
+	return false
+
+func _make_impacts()->void:
+	if not impact_particles.is_empty():return
+	for i in 4:
+		var p:=CPUParticles3D.new()
+		p.name="LocalPalaceContactSparks%d"%i
+		p.amount=10
+		p.lifetime=.30
+		p.one_shot=true
+		p.explosiveness=.96
+		p.direction=Vector3(0,.3,1)
+		p.spread=48.0
+		p.initial_velocity_min=.45
+		p.initial_velocity_max=1.65
+		p.gravity=Vector3(0,-3.8,0)
+		p.scale_amount_min=.22
+		p.scale_amount_max=.8
+		p.color=Color(1.0,.56,.12,.9)
+		var mat:=StandardMaterial3D.new()
+		mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.vertex_color_use_as_albedo=true
+		mat.billboard_mode=BaseMaterial3D.BILLBOARD_PARTICLES
+		mat.albedo_color=Color(1.0,.65,.2,1)
+		var quad:=QuadMesh.new()
+		quad.size=Vector2(.07,.07)
+		quad.material=mat
+		p.mesh=quad
+		p.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		p.emitting=false
+		host.root_geometry.add_child(p)
+		impact_particles.append(p)
+
+func _strike_effects()->void:
+	for i in 4:
+		var tip:Variant=actors[i].get("blade_tip")
+		if not is_instance_valid(tip):continue
+		var point:Vector3=tip.global_position
+		var contact:=absf(point.z-.12)<.095 and absf(point.x)<2.30 and point.y>.95 and point.y<4.75
+		if contact and not touching[i] and i<impact_particles.size():
+			var p:=impact_particles[i]
+			p.global_position=Vector3(point.x,point.y,maxf(point.z,.12))
+			p.restart()
+			p.emitting=true
+		touching[i]=contact
+
+func _process(delta:float)->void:
+	if not active:return
+	if not _valid_session() or host.own_seat!=seat or int(host.lots[seat].tier)!=tier:
+		cancel(false)
+		return
+	last_ui+=delta
+	if phase=="gate_prepare":
+		gate_prepare_seconds-=delta
+		if gate_prepare_seconds<=0.0:
+			phase="march"
+			actors[0].show()
+		_update_ui()
+		return
+	if phase=="strike":
+		_strike_effects()
+		_update_camera(false)
+		_update_ui()
+		return
+	if phase not in ["estate","march","formation"]:return
+	if actors.size()!=4 or actor_tracks.size()!=4:
+		_abort(_t("التدريب غير مكتمل.","Incomplete rehearsal."))
+		return
+	_tick_motion(minf(delta,.10))
+	_update_camera(false)
+	_update_ui()
+
+func _tick_motion(delta:float)->void:
+	# All four stay on one continuous measured trail with safe longitudinal
+	# spacing. At the end their paths separate to form a horizontal line.
+	var speed:=RUN_SPEED
+	var ready:=0
+	for i in 4:
+		var d:=progress-i*SPACING
+		if d<0:continue
+		var t:Dictionary=actor_tracks[i]
+		var cur:=_sample(t,d)
+		if cur.finished:ready+=1;continue
+		if phase!="estate":
+			match cur.mode:
+				"duck":speed=minf(speed,DUCK_SPEED)
+				"walk":speed=minf(speed,WALK_SPEED)
+	if phase=="estate":
+		var lead:=_sample(private_track,progress)
+		speed=WALK_SPEED if lead.point.z>18.9 else RUN_SPEED
+	if phase in ["march","formation"]:
+		var lead:=_sample(actor_tracks[0],progress)
+		var q:Vector3=lead.point
+		if absf(q.x)<4.0 and q.z<16.9 and q.z>0.0:
+			phase="formation"
+			speed=minf(speed,WALK_SPEED)
+	if _moving_obstacle_near(minf(total_distance,progress+speed*delta)):
+		blocked_seconds+=delta
+		for a in actors:
+			if a.visible:a.set_motion("idle",0.0)
+		if blocked_seconds>8.0:
+			_abort(_t("الممر مشغول مؤقتًا؛ أعد التدريب بعد خلو الطريق.","The route is temporarily occupied; restart when it clears."))
+		return
+	blocked_seconds=0.0
+	progress=minf(progress+speed*delta,total_distance)
+	for i in 4:
+		var d:=progress-i*SPACING
+		var a:=actors[i]
+		if d<0:
+			a.hide()
+			continue
+		var q:=_sample(actor_tracks[i],d)
+		a.show()
+		a.position=q.point
+		_set_sampler(i,q.point)
+		var target_heading:float=PI if q.finished and phase!="estate" else q.heading
+		a.rotation.y=lerp_angle(a.rotation.y,target_heading,clampf(delta*10.0,0,1))
+		var mode:String=q.mode
+		if phase=="estate":mode="run" if q.point.z<18.9 else "walk"
+		if speed<WALK_SPEED+.1 and mode=="run":mode="walk"
+		if q.finished:mode="idle"
+		a.set_motion(mode,0.0 if q.finished else speed)
+	if progress>=total_distance-.0001:
+		if phase=="estate":
+			_enter_village()
+			return
+		phase="strike"
+		for i in 4:
+			var a:=actors[i]
+			if sampler_enabled[i]:
+				a.set_ground_sampler(Callable())
+				sampler_enabled[i]=false
+			a.rotation.y=PI
+			a.set_motion("strike",1.0)
+		_make_impacts()
+		_update_ui(true)
+
+func _update_camera(now:bool)->void:
+	if not follow or actors.is_empty():return
+	var position:Vector3=actors[0].global_position
+	if phase=="strike":
+		position=Vector3(0,.9,1.9)
+	if host.private_view and is_instance_valid(host.private_court):
+		var court:Control=host.private_court
+		court._stop_motion()
+		court.target=Vector2(position.x,position.z).clamp(-court.PAN_LIMIT,court.PAN_LIMIT)
+		court.estate_camera.size=24.0
+		if now:court._sync_estate_camera(1.0)
+	else:
+		host._stop_camera_motion()
+		host.desired_focus=Vector3(position.x,0.0,position.z)
+		host.desired_distance=24.0 if phase!="strike" else 17.0
+		host._clamp_focus()
+		if now:host._sync_camera(1.0)
+
+func _abort(message:String)->void:
+	cancel(true)
+	if is_instance_valid(host):host._status_message(message)
+
+func cancel(return_castle:=true)->void:
+	if not active:return
+	generation+=1
+	active=false
+	phase="idle"
+	set_process(false)
+	for a in actors:
+		if is_instance_valid(a):
+			if a.has_method("set_ground_sampler"):a.set_ground_sampler(Callable())
+			a.free()
+	actors.clear()
+	actor_tracks.clear()
+	for p in impact_particles:
+		if is_instance_valid(p):p.free()
+	impact_particles.clear()
+	sampler_enabled=[false,false,false,false]
+	touching=[false,false,false,false]
+	blocked_seconds=0.0
+	_restore_road()
+	if is_instance_valid(ui_layer):
+		ui_layer.queue_free()
+	ui_layer=null
+	ui=null
+	headline=null
+	raw_data={}
+	stage_data={}
+	private_track={}
+	if return_castle and _valid_session():host._focus_own()
+
+func _exit_tree()->void:
+	_restore_road()

@@ -1,0 +1,208 @@
+extends SceneTree
+## Exact imported-asset local trial review. No server, network or account.
+## Samples deformed skinned positions (actual bind matrices and skin weights)
+## in all motions, sole contact, sword grip, route arch and lineup clearance.
+const ACTOR=preload("res://scripts/strategy/hero_trial_actor.gd")
+var actors:Array[Node3D]=[]
+var folder:=""
+
+func _initialize()->void:call_deferred("_run")
+
+func _mesh_pose(m:MeshInstance3D,sk:Skeleton3D)->Array[Transform3D]:
+	var result:Array[Transform3D]=[]
+	if m.skin==null:return result
+	for j in m.skin.get_bind_count():
+		var bind:=m.skin.get_bind_bone(j)
+		if bind<0:bind=sk.find_bone(m.skin.get_bind_name(j))
+		assert(bind>=0)
+		result.append(sk.get_bone_global_pose(bind)*m.skin.get_bind_pose(j))
+	return result
+
+func _vertex(arr:Array,vi:int,poses:Array[Transform3D])->Vector3:
+	var vs:PackedVector3Array=arr[Mesh.ARRAY_VERTEX]
+	if poses.is_empty():return vs[vi]
+	var inds:PackedInt32Array=arr[Mesh.ARRAY_BONES]
+	var ws:PackedFloat32Array=arr[Mesh.ARRAY_WEIGHTS]
+	var k:int=inds.size()/maxi(vs.size(),1)
+	assert(k>=4)
+	var p:=Vector3.ZERO
+	for q in k:
+		var w:=ws[vi*k+q]
+		if w>.000001:p+=(poses[inds[vi*k+q]]*vs[vi])*w
+	return p
+
+func _range(a:Node3D,state:String)->Dictionary:
+	var box:=AABB();var first:=true;var arch_margin:=100.0;var sampled:=0
+	for m in a.find_children("*","MeshInstance3D",true,false):
+		if m.mesh==null or m.name in ["ElectricFilaments","AnimatedFireTongues"]:continue
+		var xf:Transform3D=a.global_transform.affine_inverse()*m.global_transform
+		var poses:=_mesh_pose(m,a.skeleton)
+		for s in m.mesh.get_surface_count():
+			var arr:Array=m.mesh.surface_get_arrays(s)
+			var vs:PackedVector3Array=arr[Mesh.ARRAY_VERTEX]
+			for vi in range(0,vs.size(),5):
+				var p:Vector3=xf*_vertex(arr,vi,poses)
+				assert(p.is_finite())
+				if first:box=AABB(p,Vector3.ZERO);first=false
+				else:box=box.expand(p)
+				sampled+=1
+				if state=="duck":
+					# Actual scaled tier-one aperture: 1.6095 wide with
+					# 1.12 jamb, .52 arched rise. No cosmetic envelope cheat.
+					var allowed:=.80475
+					if p.y>1.12:
+						allowed*=sqrt(maxf(0.0,1.0-pow((p.y-1.12)/.52,2.0))) if p.y<1.64 else -1.0
+					arch_margin=minf(arch_margin,allowed-absf(p.x))
+	assert(sampled>8000)
+	return {"bounds":box,"arch_margin":arch_margin,"n":sampled}
+
+func _grip_proof(a:Node3D)->int:
+	var h:MeshInstance3D=a.model.find_child("Reconstructed hand R",true,false)
+	if h==null:return 0
+	var xf:Transform3D=a.weapon.global_transform.affine_inverse()*h.global_transform
+	var poses:=_mesh_pose(h,a.skeleton)
+	var count:=0
+	for s in h.mesh.get_surface_count():
+		var arr:=h.mesh.surface_get_arrays(s)
+		var vs:PackedVector3Array=arr[Mesh.ARRAY_VERTEX]
+		for i in vs.size():
+			var p:Vector3=xf*_vertex(arr,i,poses)
+			if absf(p.y)<.077 and Vector2(p.x,p.z).length()<.034:count+=1
+	return count
+
+func _authored_marker_error(a:Node3D)->float:
+	if a.authored_blade_mesh==null:return 0.0
+	var m:MeshInstance3D=a.authored_blade_mesh
+	var arr:=m.mesh.surface_get_arrays(a.authored_blade_surface)
+	var p:=m.global_transform*_vertex(arr,a.authored_blade_vertex,_mesh_pose(m,a.skeleton))
+	return p.distance_to(a.blade_tip.global_position)
+
+func _pose(a:Node3D,state:String,phase:float)->void:
+	var player:AnimationPlayer=a.animation_player
+	var key:String="trial/"+str(state)
+	player.play(key,0)
+	player.seek(player.get_animation(key).length*phase,true)
+	player.advance(0)
+	a.skeleton.force_update_all_bone_transforms()
+
+func _run()->void:
+	folder=OS.get_environment("LOTV_HERO_MOTION_VISUAL_DIR")
+	var world:=Node3D.new()
+	root.add_child(world)
+	var lines:Array[AABB]=[]
+	var total:=0
+	for slot in 4:
+		var a=ACTOR.new()
+		world.add_child(a)
+		a.position.x=-2.025+slot*1.35
+		assert(a.configure(slot))
+		assert(a.configured and a.skeleton.get_bone_count()>=67)
+		assert(a.model.find_children("*","MeshInstance3D",true,false).size()>=5)
+		assert(a.blade_tip!=null and a.blade_start!=null)
+		a.animation_player.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		actors.append(a)
+		var min_grip:=1000000
+		var marker_max:=0.0
+		for state in ["idle","walk","run","duck","strike"]:
+			var key:String="trial/"+str(state)
+			var clip:Animation=a.animation_player.get_animation(key)
+			assert(clip!=null and clip.length>.6 and clip.loop_mode==Animation.LOOP_LINEAR)
+			var overall:=AABB();var tip_extent:=AABB();var arch_margin:=100.0
+			var min_y:=100.0;var stance_error:=0.0
+			for sample in 14:
+				var phase:=float(sample)/14.0
+				_pose(a,state,phase)
+				await process_frame
+				var check:=_range(a,state)
+				var b:AABB=check.bounds
+				var tip:Vector3=a.to_local(a.blade_tip.global_position)
+				if sample==0:overall=b;tip_extent=AABB(tip,Vector3.ZERO)
+				else:overall=overall.merge(b);tip_extent=tip_extent.expand(tip)
+				arch_margin=minf(arch_margin,float(check.arch_margin))
+				min_y=minf(min_y,b.position.y)
+				total+=int(check.n)
+				if slot==0:min_grip=mini(min_grip,_grip_proof(a))
+				if slot in [1,3]:marker_max=maxf(marker_max,_authored_marker_error(a))
+				if state in ["walk","run","duck"]:
+					var stance:=.64 if state=="duck" else (.43 if state=="run" else .60)
+					var sole:=0.0
+					if slot==2:sole=.046 if state=="duck" else (.019 if state=="run" else .015)
+					for j in 2:
+						var u:=fposmod(phase+float(j)*.5,1.0)
+						if u<stance-.006:
+							var foot:Vector3=a.skeleton.get_bone_global_pose(a.bone["foot."+["L","R"][j]]).origin
+							var y_error:=absf((foot.y-a.feet[j].y)*a.rig_scale-sole)
+							stance_error=maxf(stance_error,y_error)
+			assert(min_y>-.025,"Actual deformed mesh penetrates support plane too far")
+			assert(stance_error<.035,"Authored stance foot exceeded vertical contact tolerance")
+			if state=="duck":assert(arch_margin>.08)
+			if state=="strike":
+				assert(tip_extent.size.y>.8 and tip_extent.size.z>.75,"Sword did not actually swing")
+				assert(tip_extent.end.z>1.15 and tip_extent.end.z<1.30,"Strike exceeded narrow line display distance")
+				lines.append(overall)
+			print("HERO_MOTION ",slot," ",state," actual sampled bounds=",overall," stance_yerr=",stance_error," arch_margin=",arch_margin," tip=",tip_extent)
+		if slot==0:assert(min_grip>=20,"Magic sword not gripped by actual hand surface")
+		if slot in [1,3]:assert(marker_max<.055,"Measured marker disconnected from real sword")
+		print("HERO_ANCHOR ",slot," grip surface samples=",min_grip if slot==0 else -1," actual authored sword marker max error=",marker_max)
+		# Ground callback corrects a stance foot by .10m on a synthetic stair;
+		# real route geometry supplies absolute world Y in the integrated game.
+		a.set_motion("walk",1.25)
+		_pose(a,"walk",.05)
+		var stance_name:="foot.L"
+		var before:Vector3=a.skeleton.get_bone_global_pose(a.bone[stance_name]).origin
+		a.set_ground_sampler(func(_foot:Vector3)->float:return a.global_position.y+.10)
+		a.set_process(false)
+		a._process(0.0)
+		var after:Vector3=a.skeleton.get_bone_global_pose(a.bone[stance_name]).origin
+		var rise:float=(after.y-before.y)*a.rig_scale
+		assert(rise>.075 and rise<.125,"Stair support doesn't follow the actual ankle joint")
+		a.set_ground_sampler(Callable())
+		a.set_process(false)
+		a.animation_player.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		print("HERO_SUPPORT ",slot," actual stance foot rise=",rise)
+	for i in 3:
+		var clearance:=1.35+lines[i+1].position.x-lines[i].end.x
+		assert(clearance>.055,"Adjacent strike envelopes overlap")
+		print("HERO_LINE clearance=",clearance)
+	print("PASS all four exact imported heroes, five skeletal clips, authored sword anchors, stance and gate proofs; weighted vertices sampled=",total)
+	if not folder.is_empty() and DisplayServer.get_name()!="headless":await _native_review(world)
+	world.queue_free()
+	await process_frame
+	quit()
+
+func _native_review(world:Node3D)->void:
+	# Genuine engine images for integration review only. This isolated test
+	# has no ownership state, live map changes or UI. The integrated route
+	# test separately captures the actual palace/castle gameplay.
+	var env:=WorldEnvironment.new()
+	env.environment=Environment.new()
+	env.environment.background_mode=Environment.BG_COLOR
+	env.environment.background_color=Color("#44373d")
+	env.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
+	env.environment.ambient_light_color=Color("#d5c2b0")
+	env.environment.ambient_light_energy=.48
+	world.add_child(env)
+	var light:=DirectionalLight3D.new();light.rotation_degrees=Vector3(-52,-30,0);light.light_color=Color("#ffe0b0");light.light_energy=1.05;light.shadow_enabled=true
+	world.add_child(light)
+	var fill:=DirectionalLight3D.new();fill.rotation_degrees=Vector3(-30,130,0);fill.light_color=Color("#a5b7df");fill.light_energy=.28;world.add_child(fill)
+	var mat:=StandardMaterial3D.new();mat.albedo_color=Color("#5d5052");mat.roughness=.86
+	var plane:=MeshInstance3D.new();var m:=PlaneMesh.new();m.size=Vector2(15,15);m.material=mat;plane.mesh=m;world.add_child(plane)
+	var camera:=Camera3D.new()
+	camera.projection=Camera3D.PROJECTION_ORTHOGONAL
+	camera.keep_aspect=Camera3D.KEEP_WIDTH
+	camera.size=6.8
+	world.add_child(camera)
+	camera.position=Vector3(3.8,3.2,9.5)
+	camera.look_at(Vector3(0,1.0,0))
+	camera.make_current()
+	DirAccess.make_dir_recursive_absolute(folder)
+	for info in [["run",.12],["run",.36],["duck",.15],["strike",.27],["strike",.54],["strike",.67]]:
+		var state:String=info[0]
+		var phase:float=info[1]
+		for a in actors:
+			_pose(a,state,fposmod(phase+float(a.slot)*.035,1.0))
+		await process_frame
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var file:=folder.path_join("hero-line-%s-%02d.png"%[state,int(phase*100)])
+		assert(root.get_texture().get_image().save_png(file)==OK)
