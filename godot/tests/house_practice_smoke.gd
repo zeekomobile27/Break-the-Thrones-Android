@@ -5,14 +5,24 @@ func _capture(name:String)->void:
 	var dir:=OS.get_environment("LOTV_HOUSE_PRACTICE_VISUAL")
 	if dir.is_empty() or DisplayServer.get_name()=="headless":return
 	DirAccess.make_dir_recursive_absolute(dir)
+	# The native screenshot is real GL; between captures the fixture only
+	# drives logic and animation. No need to spend Mesa CPU shadow rendering
+	# hundreds of intermediate synthetic simulation frames.
+	var was_enabled:=RenderingServer.render_loop_enabled
+	RenderingServer.render_loop_enabled=true
 	await process_frame
 	await RenderingServer.frame_post_draw
 	assert(root.get_texture().get_image().save_png(dir.path_join(name+".png"))==OK)
+	RenderingServer.render_loop_enabled=was_enabled
 
 func _run()->void:
 	root.size=Vector2i(720,1600)
+	var render_before:=RenderingServer.render_loop_enabled
+	if DisplayServer.get_name()!="headless":RenderingServer.render_loop_enabled=false
 	scene=load("res://scenes/strategy/live_village.tscn").instantiate()
-	if OS.get_environment("LOTV_TEST_LAZY_MOBILE")=="1":scene.defer_exterior_build=true
+	if OS.get_environment("LOTV_TEST_LAZY_MOBILE")=="1":
+		scene.defer_exterior_build=true
+		scene.mobile_runtime_budget=true
 	var session:=OfflineSession.new()
 	scene.add_child(session)
 	session.verified=true
@@ -75,13 +85,33 @@ func _run()->void:
 			clicked=true
 			break
 	assert(clicked)
-	var until:=Time.get_ticks_msec()+30000
+	var pending:Node=scene.house_practice
+	assert(is_instance_valid(pending) and pending.phase=="loading" and root.disable_3d and pending.loading_cover.visible)
+	# Exercise cancellation at the first asynchronous yield. Its viewport
+	# ownership must be restored, and the stale coroutine cannot enter a
+	# second run. Start the real card again for the complete rehearsal.
+	pending.cancel()
+	assert(not root.disable_3d and not scene._palace_practice_active() and pending.loading_viewport==null)
+	await process_frame
+	scene._select_landmark(home_marks[chosen])
+	for i in scene.outdoor_arc._actions.size():
+		if scene.outdoor_arc._actions[i].id=="house_practice":
+			scene.outdoor_arc._act(i)
+			break
+	assert(pending.phase=="loading" and root.disable_3d and pending.loading_cover.visible)
+	var loading_started:=Time.get_ticks_msec()
+	var until:=loading_started+30000
 	while not is_instance_valid(scene.house_practice) or scene.house_practice.phase=="loading":
-		assert(Time.get_ticks_msec()<until,"NPC practice loading timeout")
+		assert(Time.get_ticks_msec()<until,"NPC practice loading timeout: phase=%s heroes=%d"%[str(pending.phase),pending.actors.size()])
 		await process_frame
 	var trial:Node=scene.house_practice
+	assert(not root.disable_3d and trial.loading_viewport==null and not trial.loading_cover.visible)
+	print("HOUSE_PRACTICE native-independent loading ms=",Time.get_ticks_msec()-loading_started)
 	assert(trial.active and trial.phase=="march" and trial.actors.size()==4 and not scene.private_view and scene.camera.current)
 	assert(scene._palace_practice_active() and not trial._road_restore.is_empty())
+	for hero in trial.actors:
+		for required:String in ["idle","run","strike"]:assert(hero.animation_player.has_animation("trial/"+required))
+		for omitted:String in ["walk","duck"]:assert(not hero.animation_player.has_animation("trial/"+omitted))
 	var originals:Array[Dictionary]=trial._road_restore.duplicate()
 	var target_transform:Transform3D=scene.npc_homes[chosen].global_transform
 	trial.set_process(false)
@@ -115,9 +145,16 @@ func _run()->void:
 	assert(trial.fire_fx.flames.emitting and trial.fire_fx.smoke.emitting and trial.fire_fx.flames.amount==72 and trial.fire_fx.smoke.amount==56)
 	assert(trial.fire_fx.get_child_count()==3)
 	assert(trial.fire_fx.fire_texture.get_size()==Vector2(64,96) and trial.fire_fx.smoke_texture.get_size()==Vector2(64,64))
-	# Let particle meshes advance in the actual GL scene before captures.
-	if DisplayServer.get_name()!="headless":await create_timer(1.5).timeout
+	# CPUParticles update at rendering boundaries. Warm the real GL
+	# simulation for two actual draws, then capture the third. Do not
+	# report a black or uninitialized particle buffer as visual proof.
+	if DisplayServer.get_name()!="headless":
+		RenderingServer.render_loop_enabled=true
+		for i in 2:
+			await process_frame
+			await RenderingServer.frame_post_draw
 	await _capture("house-fire-black-smoke")
+	if DisplayServer.get_name()!="headless":RenderingServer.render_loop_enabled=false
 	assert(scene.npc_homes[chosen].global_transform==target_transform and scene.snapshot==fixture and session.attempted_network==0)
 	var retained_fx:Node=trial.fire_fx
 	trial.cancel()
@@ -127,4 +164,5 @@ func _run()->void:
 	assert(scene.npc_homes[chosen].global_transform==target_transform and scene.snapshot==fixture and session.attempted_network==0)
 	print("PASS HOUSE_PRACTICE all 20 NPC action cards, ",seats_checked," gate-route fixtures, four run-only heroes, side-by-side sword rehearsal, two real flame/smoke particle batches, reversible effects and zero network; steps=",count)
 	scene.free()
+	RenderingServer.render_loop_enabled=render_before
 	quit()

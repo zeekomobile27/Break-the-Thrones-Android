@@ -44,7 +44,8 @@ func _run()->void:
 		assert(Time.get_ticks_msec()<until,"Trial loading timeout")
 		await process_frame
 	var trial:Node=scene.palace_practice
-	assert(trial.active and trial.phase in ["gate_prepare","march"] and trial.actors.size()==4)
+	assert(trial.active and trial.phase in ["gate_prepare","march"] and trial.actors.size()==4 and not root.disable_3d)
+	for a in trial.actors:assert(a.animation_player.has_animation("trial/run") and not a.animation_player.has_animation("trial/walk") and not a.animation_player.has_animation("trial/duck"))
 	assert(not scene.private_view and scene.camera.current,"Must cut to the real exterior gate without an indoor run")
 	var expected_gate:Vector3=scene.lots[44].position+Vector3(0,-.035,trial.EXIT_CLEARANCE_Z)
 	assert(trial.actors[0].position.distance_to(expected_gate)<.30)
@@ -99,6 +100,7 @@ func _run()->void:
 		if steps%60==0:await process_frame
 	assert(trial.active and trial.phase=="strike","Actual rehearsal aborted")
 	assert(exterior_exit_seen and gate_seen and fountain_seen and moving_seen,"Missing stage capture %s"%str([exterior_exit_seen,gate_seen,fountain_seen,moving_seen]))
+	var cached_library:AnimationLibrary=trial.actors[0].animation_player.get_animation_library("trial")
 	var expected:Array[float]=[-2.025,2.025,-.675,.675]
 	for i in 4:
 		var a:Node3D=trial.actors[i]
@@ -121,11 +123,20 @@ func _run()->void:
 	assert(not trial.original_terrain.is_empty(),"Trial road overlay not applied")
 	trial.cancel(true)
 	await _frames(2)
-	assert(not trial.active and trial.actors.is_empty() and trial.original_terrain.is_empty() and scene.private_view)
+	assert(not trial.active and trial.actors.is_empty() and trial.original_terrain.is_empty() and scene.private_view and not root.disable_3d)
 	scene.private_court._hud_pressed("heroes")
 	await _frames(5)
 	assert(scene.private_court.hero_panel.trial_claimed and scene.palace_trial_claimed)
 	assert(scene.snapshot==fixture and session.attempted_network==0)
+	# Reentering another trial must reuse immutable clips, but own its own
+	# separate AnimationPlayer, pose and per-actor timeline.
+	var actor_factory:=load("res://scripts/strategy/hero_trial_actor.gd") as Script
+	var check_actor:Node3D=actor_factory.new()
+	scene.add_child(check_actor)
+	check_actor.hide()
+	assert(check_actor.configure(0,true))
+	assert(check_actor.animation_player.get_animation_library("trial")==cached_library)
+	check_actor.free()
 	print("PASS PALACE_REHEARSAL four real animated heroes, direct exterior exit, run-only travel, tree-clear village roads, palace portal and fountain detour, 1.35m side-by-side row, actual sword animation, local claim only and restored terrain; steps=",steps," states=",seen_states)
 	scene.free()
 	quit()

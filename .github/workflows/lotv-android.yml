@@ -73,7 +73,8 @@ jobs:
           echo "GODOT_TEMPLATE_DIR=$template_dir" >> "$GITHUB_ENV"
           rm -f "$editor" "$templates"
       - name: Restore verified public Blender download
-        uses: actions/cache@v4
+        id: blender_cache
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/blender-4.3.2-linux-x64.tar.xz
           key: lotv-blender-linux-x64-4.3.2-sha256-4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6
@@ -144,6 +145,13 @@ jobs:
           python3 tools/assemble_overnight_assets.py
           test -s godot/art/character/road_companion_idle.glb
           test -s godot/art/character/layan_story.glb
+
+      - name: Save verified public Blender archive
+        if: steps.blender_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/blender-4.3.2-linux-x64.tar.xz
+          key: lotv-blender-linux-x64-4.3.2-sha256-4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6
 
       - name: Verify real Godot production scene and bilingual UI
         run: |

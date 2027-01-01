@@ -43,6 +43,9 @@ var retry_button:Button
 var cancel_button:Button
 var return_button:Button
 var bar:ProgressBar
+var _loading_viewport:Viewport
+var _loading_previous_disabled:=false
+var _loading_cover:ColorRect
 
 func setup(world:Node3D)->void:
 	host=world
@@ -86,6 +89,7 @@ func begin()->void:
 	phase="loading"
 	follow=true
 	_make_ui()
+	_begin_render_pause()
 	_update_ui(true)
 	var factory:Script=load(ACTOR_PATH)
 	if factory==null:
@@ -109,12 +113,33 @@ func begin()->void:
 		actor.name="LocalPracticeHero_%d"%slot
 		actor.hide()
 		actors.append(actor)
-		if not actor.configure(slot):
+		if not actor.configure(slot,true):
 			_abort(_t("فشل تحميل أحد مجسمات الأبطال.","A hero model could not load."))
 			return
 		actor.set_motion("idle",0.0)
 	_enter_village()
+	_finish_render_pause()
 	if active:set_process(true)
+
+# During the brief asset/clip preparation draw only the real localized HUD,
+# not the entire village and its shadow cascades underneath a loading card.
+func _begin_render_pause()->void:
+	if is_instance_valid(_loading_viewport):return
+	_loading_viewport=get_viewport()
+	_loading_previous_disabled=_loading_viewport.disable_3d
+	_loading_cover=ColorRect.new()
+	_loading_cover.color=Color("#21170f")
+	_loading_cover.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	ui_layer.add_child(_loading_cover)
+	ui_layer.move_child(_loading_cover,0)
+	_loading_cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_loading_viewport.disable_3d=true
+
+func _finish_render_pause()->void:
+	if is_instance_valid(_loading_viewport):_loading_viewport.disable_3d=_loading_previous_disabled
+	_loading_viewport=null
+	if is_instance_valid(_loading_cover):_loading_cover.free()
+	_loading_cover=null
 
 func _make_ui()->void:
 	if is_instance_valid(ui_layer):ui_layer.queue_free()
@@ -553,6 +578,7 @@ func cancel(return_castle:=true)->void:
 	active=false
 	phase="idle"
 	set_process(false)
+	_finish_render_pause()
 	for a in actors:
 		if is_instance_valid(a):
 			if a.has_method("set_ground_sampler"):a.set_ground_sampler(Callable())
@@ -576,4 +602,5 @@ func cancel(return_castle:=true)->void:
 	if return_castle and _valid_session():host._focus_own()
 
 func _exit_tree()->void:
+	_finish_render_pause()
 	_restore_road()

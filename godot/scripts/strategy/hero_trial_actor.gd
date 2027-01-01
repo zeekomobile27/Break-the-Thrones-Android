@@ -9,6 +9,11 @@ const FIRE=preload("res://scripts/strategy/hero_trial_flame_blade.gd")
 const LIGHTNING=preload("res://scripts/strategy/cosmetic_lightning.gd")
 const SPORTS={"walk":1.25,"run":2.40,"duck":.72}
 const CLIP_LENGTH={"idle":3.0416667,"walk":.94,"run":.68,"duck":1.24,"strike":1.52}
+# AnimationLibrary contains only immutable baked relative track paths and
+# keyframes. Every actor keeps its own AnimationPlayer/time/pose. Reuse
+# clips for the same exact imported hero across repeated local rehearsals.
+static var _trial_clip_cache:Dictionary={}
+
 var slot:=-1
 var model:Node3D
 var facing:Node3D
@@ -35,7 +40,7 @@ var authored_blade_mesh:MeshInstance3D
 var authored_blade_surface:=-1
 var authored_blade_vertex:=-1
 
-func configure(which:int)->bool:
+func configure(which:int,practice_only:bool=false)->bool:
 	if configured or not is_inside_tree() or which<0 or which>=4:return false
 	slot=which
 	var res:=load(ASSETS.hero_path(slot)) as PackedScene
@@ -78,9 +83,15 @@ func configure(which:int)->bool:
 	else:
 		if not _measure_existing_blade():return false
 		if slot==2:_attach_lightning()
-	var lib:=AnimationLibrary.new()
-	for state in ["idle","walk","run","duck","strike"]:
-		lib.add_animation(state,_bake(state))
+	var cache_key:="%s:%s"%[ASSETS.hero_path(slot),str(practice_only)]
+	var lib:AnimationLibrary=_trial_clip_cache.get(cache_key)
+	if lib==null:
+		lib=AnimationLibrary.new()
+		# Gate-clear run-only practices never play walk or duck. Keep the
+		# complete five clips for the isolated articulation/geometry review.
+		var states:Array=["idle","run","strike"] if practice_only else ["idle","walk","run","duck","strike"]
+		for state in states:lib.add_animation(state,_bake(state))
+		_trial_clip_cache[cache_key]=lib
 	animation_player.stop()
 	animation_player.add_animation_library("trial",lib)
 	animation_player.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
@@ -425,7 +436,7 @@ func _bake(state:String)->Animation:
 	return anim
 
 func set_motion(state:String,speed:float=1.0)->void:
-	if not configured or not CLIP_LENGTH.has(state):return
+	if not configured or not CLIP_LENGTH.has(state) or not animation_player.has_animation("trial/"+state):return
 	var new_speed:=clampf(speed/float(SPORTS[state]),.63,1.40) if SPORTS.has(state) else 1.0
 	animation_player.speed_scale=new_speed
 	if state==active_motion:return

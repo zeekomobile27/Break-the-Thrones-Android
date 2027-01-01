@@ -38,6 +38,12 @@ var cancel_button:Button
 var _ui_time:=0.0
 var _road_restore:Array[Dictionary]=[]
 var route_texture:ImageTexture
+# This opaque local loading cover has exclusive ownership of the previous
+# viewport flag while the route and four rigs are being prepared. No 3D
+# redraw/shadow submission is necessary behind the cover; receipts stay live.
+var loading_cover:ColorRect
+var loading_viewport:WeakRef
+var previous_disable_3d:=false
 
 func setup(world:Node3D)->void:
 	host=world
@@ -75,6 +81,7 @@ func begin(index:int)->void:
 	host._clear_outdoor_selection()
 	host._stop_camera_motion()
 	_make_ui()
+	_begin_loading_cover()
 	_update_ui(true)
 	# Switch the camera straight to the real exterior gate. No interior run.
 	var origin:Vector3=host.lots[seat].position
@@ -111,14 +118,16 @@ func begin(index:int)->void:
 		hero.name="LocalHousePracticeHero_%d"%i
 		actors.append(hero)
 		hero.hide()
-		if not hero.configure(i):
+		if not hero.configure(i,true):
 			_abort(_t("فشل تحميل أحد الأبطال.","A practice hero could not load."))
 			return
 		hero.set_motion("idle",0.0)
 		hero.position=_sample(tracks[i],0.0).point
 		hero.rotation.y=_sample(tracks[i],0.0).heading
+		_update_ui(true)
 	progress=0.0
 	phase="march"
+	_end_loading_cover()
 	actors[0].show()
 	_update_camera(true)
 	_update_ui(true)
@@ -292,11 +301,49 @@ func _button(row:HBoxContainer,label:String,cb:Callable)->Button:
 	row.add_child(b)
 	return b
 
+func _begin_loading_cover()->void:
+	var vp:=get_viewport()
+	if not is_instance_valid(vp) or is_instance_valid(loading_viewport):return
+	previous_disable_3d=vp.disable_3d
+	loading_viewport=weakref(vp)
+	loading_cover.show()
+	vp.disable_3d=true
+	# Root already pauses only the decorative geometry while its 3D is
+	# covered. Session processing and the cancel control stay responsive.
+	if is_instance_valid(host):host._sync_opaque_world_motion()
+
+func _end_loading_cover()->void:
+	var released:=is_instance_valid(loading_viewport)
+	if released:
+		var vp:Variant=loading_viewport.get_ref()
+		if is_instance_valid(vp):vp.disable_3d=previous_disable_3d
+		loading_viewport=null
+	if is_instance_valid(loading_cover):loading_cover.hide()
+	if released and is_instance_valid(host) and host.is_inside_tree() and not host.is_queued_for_deletion():
+		host._sync_opaque_world_motion()
+
 func _make_ui()->void:
 	layer=CanvasLayer.new();layer.name="LocalHousePracticeCanvas";layer.layer=31
 	add_child(layer)
 	var holder:=Control.new();holder.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	layer.add_child(holder);holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	loading_cover=ColorRect.new()
+	loading_cover.name="OpaqueTrialLoadingCover"
+	loading_cover.color=Color("#18130f")
+	loading_cover.mouse_filter=Control.MOUSE_FILTER_STOP
+	holder.add_child(loading_cover)
+	loading_cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var loading_title:=Label.new()
+	loading_title.text=_t("تجهيز ساحة التدريب","Preparing the practice scene")
+	loading_title.add_theme_font_override("font",FONT)
+	loading_title.add_theme_font_size_override("font_size",26)
+	loading_title.add_theme_color_override("font_color",Color("#ecd49b"))
+	loading_title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	loading_title.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	loading_title.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	loading_cover.add_child(loading_title)
+	loading_title.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	loading_cover.hide()
 	var panel:=PanelContainer.new();panel.mouse_filter=Control.MOUSE_FILTER_STOP
 	holder.add_child(panel);panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	panel.offset_left=12;panel.offset_right=-12;panel.offset_top=137;panel.offset_bottom=276
@@ -322,14 +369,15 @@ func _update_ui(force:bool=false)->void:
 	_ui_time=0
 	headline.text=_t("تدريب محلي مجاني • منزل ساكن %02d","Free local practice • Resident house %02d")%(target_index+1)
 	match phase:
-		"loading":detail.text=_t("تجهيز الأبطال والمسار من البوابة…","Preparing heroes and a clear gate route…")
+		"loading":detail.text=_t("تجهيز الأبطال والمسار من البوابة…","Preparing heroes and a clear gate route…")+" %d/4"%actors.size()
 		"march":detail.text=_t("ركض إلى المنزل","Running to the house")+"  %.0fm"%maxf(0,total_distance-progress)
 		"strike":detail.text=_t("قتال تجريبي • لا أضرار فعلية","Practice strike • No actual damage")
 		"burning":detail.text=_t("تدمير تجريبي • ألسنة لهب ودخان • لا نتائج","Demo destruction • Fire and smoke • No outcomes")
-	bar.value=0.0 if phase=="loading" else (100.0 if phase=="burning" else (90.0+10.0*strike_seconds/6.0 if phase=="strike" else 90.0*progress/maxf(total_distance,.01)))
+	bar.value=25.0*actors.size() if phase=="loading" else (100.0 if phase=="burning" else (90.0+10.0*strike_seconds/6.0 if phase=="strike" else 90.0*progress/maxf(total_distance,.01)))
 	follow_button.text=_t("متابعة ✓","Follow ✓") if follow else _t("متابعة ✗","Follow ✗")
 	restart_button.text=_t("إعادة","Restart")
 	restart_button.disabled=phase=="loading"
+	follow_button.disabled=phase=="loading"
 	cancel_button.text=_t("إنهاء","Finish") if phase=="burning" else _t("إلغاء","Cancel")
 
 func _restart()->void:
@@ -344,6 +392,7 @@ func _abort(message:String)->void:
 func cancel()->void:
 	if not active:return
 	active=false;generation+=1;phase="idle";set_process(false)
+	_end_loading_cover()
 	for hero in actors:
 		if is_instance_valid(hero):hero.free()
 	actors.clear();tracks.clear();plan={}
@@ -353,8 +402,9 @@ func cancel()->void:
 	if is_instance_valid(layer):
 		layer.hide()
 		layer.queue_free()
-	layer=null;headline=null;detail=null
+	layer=null;loading_cover=null;headline=null;detail=null
 	progress=0;total_distance=0;blocked_seconds=0;target_index=-1
 
 func _exit_tree()->void:
+	_end_loading_cover()
 	_restore_road()
