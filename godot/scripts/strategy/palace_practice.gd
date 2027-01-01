@@ -1,6 +1,7 @@
 extends Node
 ## Explicit LOCAL theatrical rehearsal. No server ownership, damage, resource,
 ## reward, battle, or receipt mutation. All paths measured against imported art.
+const MARCH=preload("res://scripts/strategy/practice_march.gd")
 const ACTOR_PATH="res://scripts/strategy/hero_trial_actor.gd"
 const ROUTES_PATH="res://art/world/palace_practice_routes.json"
 const STAGE_PATH="res://art/world/palace_practice_staging.json"
@@ -9,7 +10,8 @@ const SPACING:=2.20
 const RUN_SPEED:=2.40
 const MARCH_BOOST:=1.25
 const MARCH_BOOST_50:=1.50
-const BOOST_ACCELERATION:=1.35
+const BOOST_ACCELERATION:=2.40
+const CAPTURE_REVIEW_SECONDS:=1.6
 const CAPTURE_DURATION:=6.0
 const EXIT_CLEARANCE_Z:=5.40
 var host:Node3D
@@ -33,6 +35,9 @@ var last_ui:=0.0
 var current_speed:=RUN_SPEED
 var blocked_seconds:=0.0
 var capture_seconds:=0.0
+var capture_review_seconds:=0.0
+var return_delays:Array[float]=[]
+var return_turn_seconds:=0.0
 var boost_percent:=0
 var boost_enabled:bool:
 	get:return boost_percent!=0
@@ -97,6 +102,8 @@ func begin()->void:
 	follow=true
 	boost_percent=0
 	capture_seconds=0.0
+	capture_review_seconds=0.0
+	return_delays.clear()
 	_make_ui()
 	_begin_render_pause()
 	_update_ui(true)
@@ -220,7 +227,7 @@ func _toggle_follow()->void:
 	follow=not follow
 	_update_ui(true)
 func _select_boost(percent:int)->void:
-	if not active or phase not in ["gate_prepare","march","formation"] or percent not in [25,50]:return
+	if not active or phase not in ["gate_prepare","march","formation","returning"] or percent not in [25,50]:return
 	boost_percent=0 if boost_percent==percent else percent
 	_update_ui(true)
 
@@ -242,22 +249,26 @@ func _update_ui(force:=false)->void:
 	match phase:
 		"gate_prepare":detail.text=_t("عبور البوابة الحقيقية…","Passing the real gate…")
 		"loading":detail.text=_t("تحميل الأبطال الأربعة…","Preparing four heroes…")
-		"march":
+		"march","formation","returning":
 			var remain:=maxf(0.0,total_distance-progress)
-			detail.text=_t("الطريق إلى بوابة القصر","Road to the palace gate")+"   %.0fm"%remain
-		"formation":detail.text=_t("دخول الساحة • الاصطفاف أمام القصر","Entering the courtyard • Forming the line")
+			var narrow:=minf(remain,25.0)
+			if phase=="returning":narrow=minf(remain,maxf(0.0,25.0-progress)+1.0)
+			var estimate:=MARCH.estimate(remain,RUN_SPEED,boost_percent,current_speed,BOOST_ACCELERATION,narrow)
+			var heading:=_t("العودة إلى القلعة","Returning home") if phase=="returning" else (_t("الاصطفاف أمام القصر","Forming the palace line") if phase=="formation" else _t("الطريق إلى بوابة القصر","Road to palace gate"))
+			detail.text=heading+"  %.0fm  •  ≈ %s  •  %.1f m/s"%[remain,MARCH.eta(estimate),current_speed]
+			if blocked_seconds>0.0:detail.text+=_t(" • الممر مشغول"," • Path occupied")
 		"capturing":detail.text=_t("تأمين مدخل القصر • دون إتلاف المبنى","Securing the palace entrance • Building intact")
-		"captured":detail.text=_t("تمت السيطرة التجريبية • القصر سليم • لا نتائج فعلية","Practice capture complete • Palace intact • No real outcomes")
+		"captured":detail.text=_t("تمت السيطرة التجريبية • القصر سليم • عودة تلقائية","Practice capture complete • Palace intact • Returning automatically")
 		_:detail.text=""
 	follow_button.text=_t("متابعة ✓","Follow ✓") if follow else _t("متابعة ✗","Follow ✗")
 	boost_button.text=_t("+25% ✓","+25% ✓") if boost_percent==25 else _t("+25%","+25%")
 	boost_50_button.text=_t("+50% ✓","+50% ✓") if boost_percent==50 else _t("+50%","+50%")
-	boost_button.disabled=phase not in ["gate_prepare","march","formation"]
+	boost_button.disabled=phase not in ["gate_prepare","march","formation","returning"]
 	boost_button.visible=phase not in ["capturing","captured"]
 	boost_50_button.disabled=boost_button.disabled
 	boost_50_button.visible=boost_button.visible
 	retry_button.disabled=phase=="loading"
-	bar.value=0 if phase=="loading" else (100.0 if phase=="captured" else (90.0+10.0*capture_seconds/CAPTURE_DURATION if phase=="capturing" else clampf(progress/maxf(total_distance,.01)*90.0,0,90)))
+	bar.value=0 if phase=="loading" else (100.0 if phase=="captured" else (90.0+10.0*capture_seconds/CAPTURE_DURATION if phase=="capturing" else clampf(progress/maxf(total_distance,.01)*(100.0 if phase=="returning" else 90.0),0,100)))
 	return_button.visible=phase in ["capturing","captured"]
 	cancel_button.visible=phase not in ["capturing","captured"]
 
@@ -428,7 +439,7 @@ func _ground_support(foot:Vector3,slot:int)->float:
 	# Exact previously measured z/tread samples; constant-time nearby bin
 	# lookup, no live per-triangle queries. Original step geometry is unchanged.
 	var index:=-1
-	if phase in ["march","formation"] and absf(foot.x)<2.9 and foot.z>=.9 and foot.z<=4.6:
+	if phase in ["march","formation","returning"] and absf(foot.x)<2.9 and foot.z>=.9 and foot.z<=4.6:
 		index=slot
 	if index<0 or index>=ground_profile.size():return NAN
 	var profile:Dictionary=ground_profile[index]
@@ -438,7 +449,7 @@ func _ground_support(foot:Vector3,slot:int)->float:
 	return NAN
 
 func _set_sampler(slot:int,point:Vector3)->void:
-	var needed:bool=phase in ["march","formation"] and absf(point.x)<2.9 and point.z>=.85 and point.z<=4.7
+	var needed:bool=phase in ["march","formation","returning"] and absf(point.x)<2.9 and point.z>=.85 and point.z<=4.7
 	if needed==sampler_enabled[slot]:return
 	sampler_enabled[slot]=needed
 	actors[slot].set_ground_sampler(Callable(self,"_ground_support").bind(slot) if needed else Callable())
@@ -448,8 +459,8 @@ func _moving_obstacle_near(future_progress:float)->bool:
 	for record in host.residents:
 		if is_instance_valid(record.node):movers.append(record.node)
 	for i in 4:
-		var d:=future_progress-i*SPACING
-		if d<0:continue
+		var d:=_actor_distance(i,future_progress)
+		if d<0 or (phase=="returning" and d>=float(actor_tracks[i].length)):continue
 		var point:Vector3=_sample(actor_tracks[i],d).point
 		for n in movers:
 			var q:=n.global_position
@@ -521,16 +532,19 @@ func _process(delta:float)->void:
 		capture_seconds=minf(CAPTURE_DURATION,capture_seconds+minf(delta,.10))
 		if capture_seconds>=CAPTURE_DURATION-.0001:
 			phase="captured"
+			capture_review_seconds=0.0
 			_raise_capture_banner()
 			_update_ui(true)
 		_update_camera(false)
 		_update_ui()
 		return
 	if phase=="captured":
+		capture_review_seconds+=minf(delta,.10)
+		if capture_review_seconds>=CAPTURE_REVIEW_SECONDS:_begin_return()
 		_update_camera(false)
 		_update_ui()
 		return
-	if phase not in ["march","formation"]:return
+	if phase not in ["march","formation","returning"]:return
 	if actors.size()!=4 or actor_tracks.size()!=4:
 		_abort(_t("التدريب غير مكتمل.","Incomplete rehearsal."))
 		return
@@ -538,37 +552,56 @@ func _process(delta:float)->void:
 	_update_camera(false)
 	_update_ui()
 
+func _actor_distance(i:int,amount:float)->float:
+	return amount-(return_delays[i] if phase=="returning" else float(i)*SPACING)
+
+func _begin_return()->void:
+	var reversed:=MARCH.reverse_tracks(actor_tracks,SPACING,total_distance)
+	actor_tracks=reversed.tracks
+	return_delays=reversed.delays
+	total_distance=reversed.total
+	progress=0.0
+	current_speed=RUN_SPEED
+	blocked_seconds=0.0
+	phase="returning"
+	return_turn_seconds=.30
+	_update_ui(true)
+
+func _boost_clearance()->float:
+	if boost_percent==0:return 4.0
+	var clearance:=4.0
+	for i in 4:
+		var d:=_actor_distance(i,progress)
+		if d<0:continue
+		var track:Dictionary=actor_tracks[i]
+		if d>=float(track.length)-.005:continue
+		# Narrow palace portal and its actual courtyard (not artificial
+		# route subdivision points). Taper only on approach to this zone.
+		for k in range(0,10):
+			var p:Vector3=_sample_point(track,d+float(k)*.4)
+			if absf(p.x)<8.0 and p.z<17.0 and p.z>0.0:
+				clearance=minf(clearance,float(k)*.4)
+				break
+		if phase=="returning":clearance=minf(clearance,maxf(0.0,float(track.length)-d-.4))
+	return clearance
+
 func _tick_motion(delta:float)->void:
-	# All four stay on one continuous measured trail with safe longitudinal
-	# spacing. At the end their paths separate to form a horizontal line.
-	# One steady unboosted gait over the complete measured centreline. Only
-	# an explicit boost changes cadence; taper the additional speed before
-	# the tight gate/stairs without stopping or switching gait.
-	var desired_speed:=RUN_SPEED
-	var boost_factor:=1.0+float(boost_percent)/100.0
-	if boost_percent>0 and phase=="march":
-		var clearance:=4.0
-		for i in 4:
-			var d:=progress-i*SPACING
-			if d<0:continue
-			var t:Dictionary=actor_tracks[i]
-			if _sample(t,d).finished:continue
-			for k in range(0,12):
-				if _sample(t,d+float(k)*.35).mode=="controlled_run":
-					clearance=minf(clearance,float(k)*.35)
-					break
-		desired_speed=RUN_SPEED*(1.0+(boost_factor-1.0)*smoothstep(0.4,3.85,clearance))
-	if phase in ["march","formation"]:
+	var returning:=phase=="returning"
+	if returning and return_turn_seconds>0.0:
+		return_turn_seconds=maxf(0.0,return_turn_seconds-delta)
+		for i in actors.size():
+			var target:float=_sample(actor_tracks[i],0.0).heading
+			actors[i].rotation.y=lerp_angle(actors[i].rotation.y,target,1.0-exp(-delta*16.0)) if return_turn_seconds>0.0 else target
+		return
+	var desired_speed:=MARCH.boost_speed(RUN_SPEED,boost_percent,_boost_clearance())
+	if not returning:
 		var lead:=_sample(actor_tracks[0],progress)
 		var q:Vector3=lead.point
-		if absf(q.x)<4.0 and q.z<16.9 and q.z>0.0:
-			phase="formation"
-			desired_speed=RUN_SPEED
+		if absf(q.x)<4.0 and q.z<16.9 and q.z>0.0:phase="formation"
 	current_speed=move_toward(current_speed,desired_speed,delta*BOOST_ACCELERATION)
 	var speed:=current_speed
 	if _moving_obstacle_near(minf(total_distance,progress+speed*delta)):
 		blocked_seconds+=delta
-		current_speed=RUN_SPEED
 		for a in actors:
 			if a.visible:a.set_motion("idle",0.0)
 		if blocked_seconds>8.0:
@@ -577,22 +610,29 @@ func _tick_motion(delta:float)->void:
 	blocked_seconds=0.0
 	progress=minf(progress+speed*delta,total_distance)
 	for i in 4:
-		var d:=progress-i*SPACING
+		var d:=_actor_distance(i,progress)
 		var a:=actors[i]
 		if d<0:
-			a.hide()
+			if not returning:a.hide()
 			continue
 		var q:=_sample(actor_tracks[i],d)
-		a.show()
 		a.position=q.point
+		if returning and q.finished:
+			a.set_motion("idle",0.0)
+			a.hide()
+			_set_sampler(i,q.point)
+			continue
+		a.show()
 		_set_sampler(i,q.point)
 		var target_heading:float=PI if q.finished else q.heading
-		a.rotation.y=lerp_angle(a.rotation.y,target_heading,1.0-exp(-delta*12.0))
+		a.rotation.y=lerp_angle(a.rotation.y,target_heading,1.0-exp(-delta*16.0))
 		a.set_motion("idle" if q.finished else "run",0.0 if q.finished else speed)
 	if progress>=total_distance-.0001:
+		if returning:
+			cancel(true)
+			return
 		phase="capturing"
 		capture_seconds=0.0
-		boost_percent=0
 		for i in 4:
 			var a:=actors[i]
 			if sampler_enabled[i]:
@@ -605,6 +645,11 @@ func _tick_motion(delta:float)->void:
 func _update_camera(now:bool)->void:
 	if not follow or actors.is_empty():return
 	var position:Vector3=actors[0].global_position
+	if phase=="returning":
+		var leader:=-INF
+		for i in actors.size():
+			var d:=_actor_distance(i,progress)
+			if actors[i].visible and d>leader:leader=d;position=actors[i].global_position
 	if phase in ["capturing","captured"]:
 		position=Vector3(0,.9,1.9)
 	if host.private_view:return
@@ -631,6 +676,7 @@ func cancel(return_castle:=true)->void:
 			a.free()
 	actors.clear()
 	actor_tracks.clear()
+	return_delays.clear()
 	if is_instance_valid(capture_banner):capture_banner.free()
 	capture_banner=null
 	capture_seconds=0.0

@@ -1,17 +1,27 @@
 extends Control
+const EXIT_DIAGNOSTICS=preload("res://scripts/diagnostics/local_exit_diagnostics.gd")
 ## Fast, lightweight production entry. The idle sign-in form never loads meshes.
 ## After a real sign-in/restore starts, read-only local art loads concurrently
 ## with authentication. No world is instantiated before an authoritative receipt.
 const Session=preload("res://scripts/net/village_session.gd")
+const SPLASH=preload("res://scripts/strategy/legacy_splash.gd")
+static var _splash_shown_this_process:=false
+var legacy_splash:Control
+var login_scenery:TextureRect
+const ROYAL=preload("res://scripts/strategy/royal_window.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const WORLD="res://scenes/strategy/live_village.tscn"
+# Future approved opening cinematic. Optional while its asset is absent;
+# once supplied it precedes all sign-in/restore and world prewarming.
+const INTRO_SCENE="res://scenes/strategy/onboarding_cinematic.tscn"
+const INTRO_MARKER="user://lotv_onboarding_seen_v1"
+var entry_intro:Control
 var session:VillageSession
 var body:VBoxContainer
 var page:PanelContainer
 var status:Label
 var email_field:LineEdit
 var password_field:LineEdit
-var name_field:LineEdit
 var progress:ProgressBar
 var action_buttons:Array[Button]=[]
 var language:="ar"
@@ -32,6 +42,52 @@ var warm_ready_msec:=0
 var receipt_msec:=0
 
 func _ready() -> void:
+	if _try_entry_intro():return
+	_start_auth()
+
+func _intro_candidate()->Control:
+	if not ResourceLoader.exists(INTRO_SCENE,"PackedScene"):return null
+	var packed:=load(INTRO_SCENE) as PackedScene
+	if packed==null:return null
+	var instance:=packed.instantiate()
+	if instance is Control:return instance
+	if instance!=null:instance.free()
+	return null
+
+func _entry_intro_seen()->bool:
+	return FileAccess.file_exists(INTRO_MARKER) and FileAccess.get_file_as_string(INTRO_MARKER)=="1"
+
+func _remember_intro_seen()->void:
+	# Local presentation flag only; no name, account, payment or server data.
+	var file:=FileAccess.open(INTRO_MARKER,FileAccess.WRITE)
+	if file!=null:file.store_string("1")
+
+func _try_entry_intro()->bool:
+	if _entry_intro_seen():return false
+	var candidate:=_intro_candidate()
+	if candidate==null:return false
+	# The approved future scene owns its animation and visible skip control.
+	# Never gate authentication on a scene without explicit completion/skip.
+	if not candidate.has_signal("completed") or not candidate.has_signal("skip_requested"):
+		candidate.free()
+		return false
+	entry_intro=candidate
+	entry_intro.connect("completed",_finish_intro,CONNECT_ONE_SHOT)
+	entry_intro.connect("skip_requested",_finish_intro,CONNECT_ONE_SHOT)
+	add_child(entry_intro)
+	entry_intro.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	return true
+
+func _finish_intro()->void:
+	if not is_instance_valid(entry_intro):return
+	var intro:=entry_intro
+	entry_intro=null
+	_remember_intro_seen()
+	remove_child(intro)
+	intro.queue_free()
+	call_deferred("_start_auth")
+
+func _start_auth()->void:
 	_build()
 	if session==null:
 		session=Session.new()
@@ -42,15 +98,34 @@ func _ready() -> void:
 	session.signed_out.connect(_signed_out)
 	add_child(session)
 	_show_restore()
+	if not _splash_shown_this_process:
+		_splash_shown_this_process=true
+		legacy_splash=SPLASH.new()
+		add_child(legacy_splash)
+		legacy_splash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	# Let the branded screen paint before accessing Android Keystore or network.
 	await get_tree().process_frame
 	first_frame_ready=true
 	session.restore(true)
 
+func _dismiss_splash()->void:
+	if is_instance_valid(legacy_splash):
+		legacy_splash.release_textures()
+		remove_child(legacy_splash)
+		legacy_splash.queue_free()
+		legacy_splash=null
+
 func _t(ar:String,en:String)->String:
 	return ar if language=="ar" else en
 
 func _build()->void:
+	var scenery:=TextureRect.new()
+	login_scenery=scenery
+	scenery.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	scenery.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	scenery.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	add_child(scenery)
+	scenery.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var bg:=ColorRect.new()
 	bg.color=Color(.075,.046,.025)
 	add_child(bg)
@@ -63,7 +138,7 @@ void fragment() {
 	vec2 p=UV-vec2(.5,.35);
 	float falloff=1.0-smoothstep(.08,.72,length(p));
 	float grain=fract(sin(dot(floor(UV*vec2(540.,960.)),vec2(12.9898,78.233)))*43758.5453);
-	COLOR=vec4(mix(vec3(.055,.032,.019),vec3(.19,.103,.043),falloff)+grain*.010,1.);
+	COLOR=vec4(mix(vec3(.055,.032,.019),vec3(.19,.103,.043),falloff)+grain*.010,mix(.88,.53,falloff));
 }"""
 	glow.shader=sh
 	bg.material=glow
@@ -112,8 +187,9 @@ void fragment() {
 	theme.set_color("font_color","LineEdit",Color(1,.92,.78))
 	theme.set_color("font_placeholder_color","LineEdit",Color(.70,.57,.42))
 	page.theme=theme
+	page.add_theme_stylebox_override("panel",ROYAL.panel_style(26))
 	body=VBoxContainer.new()
-	body.add_theme_constant_override("separation",13)
+	body.add_theme_constant_override("separation",15)
 	page.add_child(body)
 
 func _clear()->void:
@@ -127,7 +203,7 @@ func _clear()->void:
 	seal.texture=load("res://assets/ui/lotv-auth-seal.png")
 	seal.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 	seal.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	seal.custom_minimum_size.y=104
+	seal.custom_minimum_size.y=190 if state=="login" else 104
 	body.add_child(seal)
 	var mark:=Label.new()
 	mark.text="✦ ─── ✦ ─── ✦"
@@ -135,16 +211,19 @@ func _clear()->void:
 	mark.add_theme_color_override("font_color",Color(.77,.49,.20))
 	body.add_child(mark)
 	var title:=Label.new()
-	title.text=_t("سادة الوادي","Lords of the Valley")
+	title.text=_t("رايات الممالك: حرب القلاع","Kingdom Banners: Castle War")
 	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size",38)
-	body.add_child(title)
+	var title_frame:=PanelContainer.new()
+	title_frame.add_theme_stylebox_override("panel",ROYAL.heading_style(12))
+	body.add_child(title_frame)
+	title_frame.add_child(title)
 	var subtitle:=Label.new()
-	subtitle.text=_t("ابدأ رحلتك في الوادي","Begin your journey in the valley")
+	subtitle.text=_t("تسجيل الدخول إلى عالمك","Sign in to your world") if state=="login" else _t("مرحبًا بك في الوادي","Welcome to the valley")
 	subtitle.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	subtitle.add_theme_font_size_override("font_size",19)
 	body.add_child(subtitle)
-	var lang:=_button("AR / EN",_toggle_language,false)
+	var lang:=_button("English" if language=="ar" else "العربية",_toggle_language,false)
 	lang.custom_minimum_size.y=42
 	lang.disabled=state=="loading" or busy
 
@@ -155,14 +234,14 @@ func _toggle_language()->void:
 	match state:
 		"login":_show_login()
 		"verify":_show_verify()
-		"name":_show_name()
 		"error":_show_retry()
 		"restore":_show_restore()
 
 func _button(label:String,action:Callable,lock:bool=true)->Button:
 	var b:=Button.new()
 	b.text=label
-	b.custom_minimum_size.y=56
+	b.custom_minimum_size.y=66
+	ROYAL.apply_button_skin(b,9)
 	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	b.pressed.connect(action)
 	body.add_child(b)
@@ -195,22 +274,35 @@ func _show_restore()->void:
 	_button(_t("استخدام حساب آخر","Use another account"),func():session.sign_out(),false)
 
 func _show_login()->void:
+	_dismiss_splash()
 	_release_warm_world()
+	# Login-only artwork; saved sessions never load it.
+	if is_instance_valid(login_scenery) and login_scenery.texture==null:
+		login_scenery.texture=ResourceLoader.load("res://assets/ui/showroom/reference-hall-distant.jpg","Texture2D",ResourceLoader.CACHE_MODE_IGNORE) as Texture2D
 	state="login"
 	_clear()
+	body.add_child(ROYAL.label(_t("حسابك","Your account"),26,ROYAL.GOLD))
 	email_field=LineEdit.new()
+	email_field.layout_direction=Control.LAYOUT_DIRECTION_LTR
 	email_field.placeholder_text=_t("البريد الإلكتروني","Email address")
+	email_field.accessibility_name=email_field.placeholder_text
 	email_field.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_EMAIL_ADDRESS
 	email_field.text=pending_email
-	email_field.custom_minimum_size.y=55
+	email_field.custom_minimum_size.y=70
 	body.add_child(email_field)
 	password_field=LineEdit.new()
+	password_field.layout_direction=Control.LAYOUT_DIRECTION_LTR
 	password_field.placeholder_text=_t("كلمة المرور","Password")
+	password_field.accessibility_name=password_field.placeholder_text
 	password_field.secret=true
 	password_field.virtual_keyboard_type=LineEdit.KEYBOARD_TYPE_PASSWORD
-	password_field.custom_minimum_size.y=55
+	password_field.custom_minimum_size.y=70
 	body.add_child(password_field)
-	_button(_t("تسجيل الدخول","Sign in"),func():_password_action(false))
+	password_field.text_submitted.connect(func(_value:String):
+		if not busy:_password_action(false))
+	var sign_in:=_button(_t("تسجيل الدخول","Sign in"),func():_password_action(false))
+	ROYAL.select_button(sign_in,true,9)
+	body.add_child(ROYAL.label(_t("أو","or"),18,ROYAL.MUTED))
 	var google:=_button(_t("المتابعة باستخدام Google","Continue with Google"),func():
 		_set_busy(true)
 		_message(_t("اختر حسابك في Google…","Choose your Google account…"))
@@ -229,6 +321,7 @@ func _show_login()->void:
 			return
 		_set_busy(true)
 		session.reset_password(pending_email))
+	body.add_child(ROYAL.label(_t("يمكنك تعديل اسمك وصورتك الرمزية من ملفك الشخصي بعد الدخول.","You can edit your name and portrait in your profile after signing in."),18,ROYAL.MUTED))
 	_status_label()
 	_set_busy(false)
 
@@ -244,6 +337,7 @@ func _password_action(create:bool)->void:
 	session.sign_in(pending_email,password,create,true)
 
 func _show_verify()->void:
+	_dismiss_splash()
 	_release_warm_world()
 	state="verify"
 	_clear()
@@ -259,24 +353,8 @@ func _show_verify()->void:
 	_button(_t("خروج","Sign out"),func():session.sign_out(),false)
 	_set_busy(false)
 
-func _show_name()->void:
-	_release_warm_world()
-	state="name"
-	_clear()
-	name_field=LineEdit.new()
-	name_field.placeholder_text=_t("اسم العائلة في القرية","Village household name")
-	name_field.max_length=28
-	name_field.custom_minimum_size.y=55
-	body.add_child(name_field)
-	_button(_t("استلام الأرض","Claim my land"),func():
-		_set_busy(true)
-		_warm_world()
-		session.strategy_request({"action":"enter","name":name_field.text.strip_edges()}))
-	_button(_t("خروج","Sign out"),func():session.sign_out(),false)
-	_status_label()
-	_set_busy(false)
-
 func _show_retry()->void:
+	_dismiss_splash()
 	state="error"
 	_clear()
 	_status_label()
@@ -286,7 +364,7 @@ func _show_retry()->void:
 		elif session.verified:
 			_set_busy(true)
 			_warm_world()
-			session.strategy_request({"action":"enter"})
+			session.strategy_request({"action":"enter","autoName":true})
 		else:
 			_show_restore()
 			session.restore(true))
@@ -325,12 +403,12 @@ func _account_ready(_email:String,verified:bool)->void:
 	_message(_t("جاري استعادة أرضك…","Restoring your village…"))
 	_button(_t("خروج","Sign out"),func():session.sign_out(),false)
 	_warm_world()
-	session.strategy_request({"action":"enter"})
+	session.strategy_request({"action":"enter","autoName":true})
 
 func _strategy_ready(data:Dictionary)->void:
 	_set_busy(false)
 	if data.get("needsName",false)==true:
-		_show_name()
+		_failure("STRATEGY_SERVER_UPDATE_REQUIRED")
 		return
 	if int(data.get("schemaVersion",0))!=2 or not data.get("plots") is Array or data.plots.size()!=100:
 		_failure("BAD_STRATEGY_RESPONSE")
@@ -338,6 +416,7 @@ func _strategy_ready(data:Dictionary)->void:
 	_load_world(data)
 
 func _load_world(data:Dictionary)->void:
+	_dismiss_splash()
 	initial_snapshot=data.duplicate(true)
 	receipt_msec=Time.get_ticks_msec()
 	state="loading"
@@ -357,11 +436,15 @@ func _load_world(data:Dictionary)->void:
 		_failure("WORLD_LOAD_FAILED")
 
 func _warm_world()->bool:
+	# Release the legacy 2D picture references before loading large 3D art.
+	_dismiss_splash()
+	if is_instance_valid(login_scenery):login_scenery.texture=null
 	# ResourceLoader may not cancel an in-flight load. Drain it once, but
 	# only keep its reference while an account action really needs it.
 	keep_warm=true
 	if loaded_world!=null or warm_in_flight:
 		return true
+	EXIT_DIAGNOSTICS.stage(self,"world_resource_load")
 	var err:=ResourceLoader.load_threaded_request(WORLD,"PackedScene",not OS.has_feature("android"))
 	var load_status:=ResourceLoader.load_threaded_get_status(WORLD)
 	warm_in_flight=err==OK or load_status==ResourceLoader.THREAD_LOAD_LOADED or load_status==ResourceLoader.THREAD_LOAD_IN_PROGRESS
@@ -412,6 +495,7 @@ func _enter_world()->void:
 		handoff=false
 		_failure("WORLD_LOAD_FAILED")
 		return
+	EXIT_DIAGNOSTICS.stage(self,"world_instantiate")
 	var world:=packed.instantiate()
 	# PackedScene can instantiate a node even when an exported GDScript failed
 	# to parse. Never remove the visible boot UI or session in that case.
@@ -431,8 +515,10 @@ func _enter_world()->void:
 	world.session=session
 	world.boot_snapshot=initial_snapshot
 	world.language=language
+	EXIT_DIAGNOSTICS.stage(self,"world_attach")
 	get_tree().root.add_child(world)
 	get_tree().current_scene=world
+	EXIT_DIAGNOSTICS.stage(self,"village_ready")
 	queue_free()
 
 func _signed_out()->void:
@@ -456,10 +542,10 @@ func _failure(code:String)->void:
 		"BAD_REFRESH_RESPONSE","BAD_ACCOUNT_RESPONSE","BAD_SERVER_RESPONSE":message=_t("تعذر التحقق من الجلسة مؤقتًا. أعد المحاولة دون حذفها.","Could not verify the session temporarily. Retry without clearing it.")
 		"STRATEGY_AUTH_DENIED":message=_t("تعذّر اعتماد جلسة الدخول. أعد المحاولة أو استخدم حسابًا آخر.","The server could not authorize this session. Retry or use another account.")
 		"WORLD_LOAD_FAILED":message=_t("تعذر تحميل القرية. أعد المحاولة.","Could not load the village. Retry.")
-		"NAME_INVALID":message=_t("اختر اسم عائلة من حرفين إلى 28 حرفًا.","Choose a household name of 2–28 characters.")
+		"STRATEGY_SERVER_UPDATE_REQUIRED":message=_t("يلزم تحديث سيرفر القرية للدخول المباشر.","The village server must be updated for automatic entry.")
 		_:message=_t("تعذر إكمال العملية: ","Action failed: ")+code
 	_release_warm_world()
-	if state=="restore" or state=="loading" or code=="SESSION_STORAGE_UNAVAILABLE" or (state=="login" and session.has_session()):
+	if state=="restore" or state=="loading" or code in ["SESSION_STORAGE_UNAVAILABLE","STRATEGY_SERVER_UPDATE_REQUIRED"] or (state=="login" and session.has_session()):
 		awaiting_world=false
 		handoff=false
 		_show_retry()

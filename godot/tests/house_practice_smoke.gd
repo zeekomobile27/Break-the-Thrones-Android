@@ -154,21 +154,29 @@ func _run()->void:
 	var boosted_speed:=0.0
 	var motions:Dictionary={}
 	var saw_gate:=false
+	var ratio_samples:Dictionary={0:0,25:0,50:0}
 	while trial.active and trial.phase=="march":
 		assert(not scene.private_view)
+		var before_progress:float=trial.progress
 		scene._process(.10)
 		trial._process(.10)
 		if trial.phase=="march":
+			if trial.blocked_seconds==0.0 and trial.progress>before_progress+.001:
+				assert(absf((trial.progress-before_progress)/.1-trial.current_speed)<.001)
+				var exact:float=trial.RUN_SPEED*(1.0+float(trial.boost_percent)/100.0)
+				if absf(trial.current_speed-exact)<.001:ratio_samples[trial.boost_percent]+=1
 			assert(architecture[chosen].visible and architecture[chosen].material_overlay==null)
 			if trial.boost_percent==25:boosted_speed=maxf(boosted_speed,trial.current_speed)
 			if trial.boost_percent==50:boosted_50_speed=maxf(boosted_50_speed,trial.current_speed)
 			if not boost_tested and trial.progress>8.0:
+				var previous_eta:String=trial.detail.text
 				trial.boost_button.pressed.emit()
-				assert(trial.boost_enabled)
+				assert(trial.boost_enabled and trial.detail.text!=previous_eta and trial.detail.text.contains("≈"))
 				boost_tested=true
-			if boost_tested and not boost_50_tested and boosted_speed>=trial.RUN_SPEED*trial.MARCH_BOOST-.001:
+			if boost_tested and not boost_50_tested and boosted_speed>=trial.RUN_SPEED*trial.MARCH_BOOST-.001 and ratio_samples[25]>=15:
+				var previous_eta:String=trial.detail.text
 				trial.boost_50_button.pressed.emit()
-				assert(trial.boost_percent==50)
+				assert(trial.boost_percent==50 and trial.detail.text!=previous_eta)
 				boost_50_tested=true
 			if not boost_tested:assert(is_equal_approx(trial.current_speed,trial.RUN_SPEED),"Unboosted gait changed speed")
 			assert(absf(trial.current_speed-prior_speed)<=trial.BOOST_ACCELERATION*.10+.001,"Abrupt speed change")
@@ -176,6 +184,7 @@ func _run()->void:
 		for a in trial.actors:
 			if a.visible:
 				motions[a.active_motion]=true
+				if a.active_motion=="run":assert(absf(a.animation_player.speed_scale-trial.current_speed/trial.RUN_SPEED)<.002)
 				a.animation_player.advance(.10)
 		count+=1
 		assert(count<8000,"NPC practice did not arrive")
@@ -189,7 +198,8 @@ func _run()->void:
 	assert(trial.active and trial.phase=="strike" and saw_gate)
 	assert(boost_tested and boosted_speed>trial.RUN_SPEED+.25 and boosted_speed<=trial.RUN_SPEED*trial.MARCH_BOOST+.001)
 	assert(boost_50_tested and boosted_50_speed>trial.RUN_SPEED*trial.MARCH_BOOST+.15 and boosted_50_speed<=trial.RUN_SPEED*trial.MARCH_BOOST_50+.001,"Boost 50% did not reach its selected cadence: "+str(boosted_50_speed))
-	assert(not trial.boost_enabled and not trial.boost_button.visible and not trial.boost_50_button.visible)
+	assert(trial.boost_percent==50 and not trial.boost_button.visible and not trial.boost_50_button.visible)
+	assert(ratio_samples[0]>=15 and ratio_samples[25]>=15 and ratio_samples[50]>=15)
 	assert(motions.has("run") and not motions.has("walk") and not motions.has("duck"))
 	for i in 4:
 		var a:Node3D=trial.actors[i]
@@ -208,10 +218,31 @@ func _run()->void:
 		await create_timer(.075).timeout
 		excursion=maxf(excursion,trial.actors[0].blade_tip.global_position.distance_to(start_tip))
 	assert(excursion>.12)
-	for i in 36:trial._process(.1)
+	var lifted:Array[float]=[0.0,0.0,0.0,0.0]
+	for i in 36:
+		for j in trial.actors.size():
+			var a:Node3D=trial.actors[j]
+			a.animation_player.advance(.1)
+			a.skeleton.force_update_all_bone_transforms()
+			var left:float=(a._pos("foot.L").y-a.feet[0].y)*a.rig_scale
+			var right:float=(a._pos("foot.R").y-a.feet[1].y)*a.rig_scale
+			lifted[j]=maxf(lifted[j],minf(left,right))
+		trial._process(.1)
 	assert(trial.phase=="strike" and trial.damage_fx.crack_material.get_shader_parameter("crack_progress")>.5)
+	assert(lifted[0]>.15 and lifted[1]>.15 and lifted[2]>.27 and lifted[3]>.27,"House rehearsal lacked real airborne feet")
+	print("HOUSE_JUMP actual airborne feet=",lifted)
+	if DisplayServer.get_name()!="headless" and not OS.get_environment("LOTV_HOUSE_PRACTICE_VISUAL").is_empty():
+		# The native review must capture the real airborne pose rather
+		# than an arbitrary grounded frame of the same rehearsal.
+		for j in trial.actors.size():
+			var a:Node3D=trial.actors[j]
+			a.animation_player.seek(a.animation_player.current_animation_length*(.38+.015*j),true)
+			a.skeleton.force_update_all_bone_transforms()
 	await _capture("house-formation-strike")
-	for i in 26:trial._process(.1)
+	for i in 40:
+		if trial.phase=="burning":break
+		for a in trial.actors:a.animation_player.advance(.1)
+		trial._process(.1)
 	assert(trial.phase=="burning" and is_instance_valid(trial.fire_fx))
 	assert(trial.fire_fx.flames.emitting and trial.fire_fx.smoke.emitting and trial.fire_fx.flames.amount==72 and trial.fire_fx.smoke.amount==56)
 	assert(trial.fire_fx.get_child_count()==4 and trial.fire_fx.embers.emitting)
@@ -239,8 +270,48 @@ func _run()->void:
 	var retained_fx:Node=trial.fire_fx
 	var retained_damage:Node=trial.damage_fx
 	var retained_simulation:Node=trial.fake_castle
-	trial.cancel()
+	var forward_tracks:Array[Dictionary]=trial.tracks.duplicate()
+	var outward_total:float=trial.total_distance
+	for i in 16:
+		if trial.phase=="returning":break
+		trial._process(.1)
+	assert(trial.phase=="returning" and trial.boost_button.visible and trial.boost_50_button.visible and trial.boost_percent==50)
+	var return_steps:=0
+	var return_samples:=0
+	var max_reverse_error:=0.0
+	var reverse_boost:=0.0
+	while trial.active:
+		assert(trial.phase=="returning" and not scene.private_view and is_instance_valid(retained_fx))
+		scene._process(.10)
+		trial._process(.10)
+		if not trial.active:break
+		for i in 4:
+			var actor:Node3D=trial.actors[i]
+			var expect:Vector3=trial._point_at(forward_tracks[i],outward_total-trial.progress-i*trial.SPACING)
+			max_reverse_error=maxf(max_reverse_error,actor.position.distance_to(expect))
+			if actor.visible and actor.active_motion=="run":
+				assert(absf(actor.animation_player.speed_scale-trial.current_speed/trial.RUN_SPEED)<.002)
+				actor.animation_player.advance(.1)
+				return_samples+=1
+		if return_steps==15:
+			trial.boost_button.pressed.emit()
+			assert(trial.boost_percent==25)
+		if return_steps>30:reverse_boost=maxf(reverse_boost,trial.current_speed)
+		return_steps+=1
+		assert(return_steps<8000)
+		if return_steps%100==0:await process_frame
+	assert(max_reverse_error<.01 and reverse_boost>=trial.RUN_SPEED*trial.MARCH_BOOST-.001 and return_samples>100)
 	await process_frame
+	assert(scene.private_view)
+	print("HOUSE_RETURN steps=",return_steps," mirrored path error=",max_reverse_error," measured return boost=",reverse_boost," outbound exact progression samples=",ratio_samples)
+	# The mobile private switch may free the entire exterior; rebuild it
+	# to inspect that all NPC architecture is intact and receipt unchanged.
+	if not is_instance_valid(architecture[0]):
+		scene._show_village()
+		await process_frame
+		architecture.clear()
+		for h in scene.npc_homes:architecture.append(h.find_child("ReferenceHome1",true,false))
+		originals.clear()
 	assert(not is_instance_valid(retained_fx) and not is_instance_valid(retained_damage) and not is_instance_valid(retained_simulation) and not trial.active and trial._road_restore.is_empty() and trial.actors.is_empty() and not scene._palace_practice_active())
 	for row in originals:assert(row.node.get_ref().material_override==row.material)
 	for imported in architecture:assert(imported.visible and imported.material_overlay==null)

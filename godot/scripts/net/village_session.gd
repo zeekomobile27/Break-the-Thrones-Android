@@ -353,7 +353,7 @@ func restore(strategy_first: bool = false) -> void:
 func _admit_strategy_after_auth(original_epoch: int) -> void:
 	verified=false
 	status_changed.emit("ALLOCATING_STRATEGY")
-	var response: Dictionary = await _post_strategy({"action":"enter"})
+	var response: Dictionary = await _post_strategy({"action":"enter","autoName":true})
 	if original_epoch!=_epoch:
 		return
 	var receipt: Variant=response.get("data",{}).get("result",{})
@@ -516,6 +516,9 @@ static func _strategy_retryable_body(body:Dictionary)->bool:
 	if not _strategy_id_matches(body.get("requestId"),"^[A-Za-z0-9_-]{12,80}$") or not _strategy_integer(body.get("expectedRevision"),0,STRATEGY_SAFE_INT-1):return false
 	var allowed:Array=["action","requestId","expectedRevision"]
 	if action in STRATEGY_NO_SITE:pass
+	elif action=="profile":
+		allowed.append_array(["name","avatarId"])
+		if not body.get("name") is String or body.name.length()<2 or body.name.length()>28 or body.get("avatarId") not in ["default","road-companion","royal-warrior","wolf-knight","sun-knight"]:return false
 	elif action in STRATEGY_WITH_SITE:
 		allowed.append("site")
 		if body.get("site") not in STRATEGY_SITES:return false
@@ -555,6 +558,17 @@ static func _strategy_matches_mutation(body:Dictionary,result:Dictionary)->bool:
 	if not r is Dictionary or r.get("requestId")!=body.get("requestId") or r.get("action")!=body.get("action") or not r.get("replayed") is bool or r.get("site","")!=body.get("site",""):return false
 	var revision:=int(body.expectedRevision)+1
 	if not _strategy_integer(result.get("ownRevision"),revision,revision):return false
+	if body.get("action")=="profile":
+		var plots:Variant=result.get("plots")
+		if not plots is Array or not _strategy_integer(result.get("ownSeat"),0,plots.size()-1):return false
+		var own:Variant=plots[int(result.ownSeat)]
+		var profile:Variant=result.get("profile")
+		# The server canonicalizes names using NFKC and normalizes spaces.
+		# Request ID + action + revision bind the mutation; the canonical
+		# name must agree in the private profile and owned public slot.
+		if not own is Dictionary or not profile is Dictionary:return false
+		if not profile.get("name") is String or profile.name.length()<2 or profile.name.length()>28:return false
+		if own.get("name")!=profile.name or own.get("avatarId","default")!=profile.get("avatarId") or profile.avatarId!=body.avatarId:return false
 	# Site-specific and quote-specific details remain independently validated
 	# by the existing production/market/daily/resident receipt contracts.
 	return true

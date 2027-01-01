@@ -263,7 +263,7 @@ func _make_modal(title: String, subtitle: String = "") -> void:
 
 func show_login() -> void:
 	state = "login"
-	_make_modal(t("سادة الوادي","Lords of the Valley"),t("قريةٌ وعائلةٌ، وحكاية تبدأ من جديد","A village, a family, a new beginning"))
+	_make_modal(t("رايات الممالك: حرب القلاع","Kingdom Banners: Castle War"),t("قريةٌ وعائلةٌ، وحكاية تبدأ من جديد","A village, a family, a new beginning"))
 	email_field = _field(t("البريد الإلكتروني","Email"))
 	email_field.layout_direction = Control.LAYOUT_DIRECTION_LTR
 	email_field.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_EMAIL_ADDRESS

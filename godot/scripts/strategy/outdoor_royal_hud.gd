@@ -4,6 +4,8 @@ signal action_requested(key:String)
 const ICONS=preload("res://assets/castle/castle-icons.svg")
 const WOOD=preload("res://assets/castle/wood-gold.svg")
 const ROYAL_WINDOW=preload("res://scripts/strategy/royal_window.gd")
+const PORTRAITS=preload("res://scripts/strategy/profile_portraits.gd")
+var profile_avatar:="default"
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
@@ -68,7 +70,7 @@ func setup()->void:
 	for block in [top_block,bottom_block]:
 		block.mouse_filter=Control.MOUSE_FILTER_STOP
 		add_child(block)
-	for key in ["settings"]+BOTTOM_KEYS:
+	for key in ["profile","settings"]+BOTTOM_KEYS:
 		var b:=Button.new()
 		b.name="HUD_"+key
 		b.focus_mode=Control.FOCUS_NONE
@@ -101,7 +103,7 @@ func _skin(fill:Color)->StyleBoxFlat:
 	return s
 
 func _label(key:String)->String:
-	return str({"settings":_t("الإعدادات","Settings"),"store":_t("متجر الوادي","Valley store"),"heroes":_t("الأبطال","Heroes"),"tasks":_t("المهام","Tasks"),"castle":_t("قلعتي","My castle"),"market":_t("السوق","Market"),"bag":_t("الحقيبة","Bag"),"lang":"AR / EN","refresh":_t("تحديث","Refresh"),"logout":_t("خروج","Sign out"),"close":_t("إغلاق","Close")}.get(key,key))
+	return str({"profile":_t("الملف الشخصي","Profile"),"settings":_t("الإعدادات","Settings"),"store":_t("متجر الوادي","Valley store"),"heroes":_t("الأبطال","Heroes"),"tasks":_t("المهام","Tasks"),"castle":_t("قلعتي","My castle"),"market":_t("السوق","Market"),"bag":_t("الحقيبة","Bag"),"lang":"AR / EN","refresh":_t("تحديث","Refresh"),"logout":_t("خروج","Sign out"),"close":_t("إغلاق","Close")}.get(key,key))
 
 func _locked(key:String)->bool:
 	return key in LOCKED or (key=="bag" and not starter_pack_available)
@@ -112,7 +114,7 @@ func _relabel()->void:
 		if _locked(key):label+=" • "+_t("لاحقًا","Coming later")
 		buttons[key].tooltip_text=label
 		buttons[key].accessibility_name=label
-		buttons[key].disabled=_locked(key) or (key in ["castle","market","bag","tasks","heroes"] and not receipt_ready)
+		buttons[key].disabled=_locked(key) or (key in ["profile","castle","market","bag","tasks","heroes"] and not receipt_ready)
 	if is_instance_valid(modal):
 		modal.layout_direction=Control.LAYOUT_DIRECTION_RTL if language=="ar" else Control.LAYOUT_DIRECTION_LTR
 		modal_heading.text=_label("settings")
@@ -176,7 +178,7 @@ func _pressed(key:String)->void:
 	if key=="settings":
 		modal.visible=not modal.visible
 		if modal.visible:_layout_modal()
-	elif key in ["castle","market","bag","tasks","heroes"] and receipt_ready:
+	elif key in ["profile","castle","market","bag","tasks","heroes"] and receipt_ready:
 		hide_modal()
 		action_requested.emit(key)
 
@@ -219,9 +221,10 @@ func set_local_preview(enabled:bool,count:int)->void:
 	_relabel()
 	queue_redraw()
 
-func apply_receipt(receipt_resources:Dictionary,owner_name:String,tier:int,region_name:String,members:int,is_ready:bool,is_busy:bool)->void:
+func apply_receipt(receipt_resources:Dictionary,owner_name:String,tier:int,region_name:String,members:int,is_ready:bool,is_busy:bool,avatar_id:String="default")->void:
 	resources=receipt_resources.duplicate() if is_ready else {}
 	castle_name=owner_name if is_ready else ""
+	profile_avatar=PORTRAITS.clean(avatar_id) if is_ready else "default"
 	castle_tier=tier if is_ready else -1
 	village_name=region_name if is_ready else ""
 	member_count=clampi(members,0,100) if is_ready else 0
@@ -242,6 +245,8 @@ func _layout()->void:
 	top_block.size=Vector2(size.x,status_rect.end.y)
 	bottom_block.position=hud_bottom.position
 	bottom_block.size=hud_bottom.size
+	buttons.profile.position=Vector2(5*unit,5*unit)
+	buttons.profile.size=Vector2(105*unit,top_h-10*unit)
 	buttons.settings.position=Vector2(size.x-78*unit,8*unit)
 	buttons.settings.size=Vector2(70*unit,top_h-16*unit)
 	for i in BOTTOM_KEYS.size():
@@ -292,7 +297,7 @@ func _draw()->void:
 			status="%s | %d/100 • %s"%[village_name,member_count,_t("+%d قلعة تجريبية محلية","+%d local test castles")%local_preview_count]
 	_font_line(status,Vector2(0,status_rect.position.y+19*unit),size.x,int(17*unit),GOLD)
 	var name_width:=112*unit
-	_icon("profile",Rect2(27*unit,8*unit,58*unit,58*unit))
+	draw_texture_rect(PORTRAITS.texture(profile_avatar),Rect2(27*unit,8*unit,58*unit,58*unit),false)
 	var owner:=castle_name if not castle_name.is_empty() else _t("قلعتي","My castle")
 	if owner.length()>13:owner=owner.left(12)+"…"
 	_font_line(owner,Vector2(5*unit,87*unit),name_width,int(17*unit),LIGHT)
@@ -308,6 +313,7 @@ func _draw()->void:
 		var value:=str(int(resources[RES_KEYS[i]])) if receipt_ready and resources.has(RES_KEYS[i]) else "—"
 		_font_line(value,Vector2(bx,98*unit),rw,int((16 if value.length()>7 else 22)*unit),LIGHT)
 	for key in buttons:
+		if key=="profile":continue
 		var b:Button=buttons[key]
 		var rect:=Rect2(b.position,b.size)
 		var bottom:bool=key in BOTTOM_KEYS

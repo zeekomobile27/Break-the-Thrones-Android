@@ -30,7 +30,6 @@ const PRODUCTION_WORKPLACES={
 	"wood":{"at":Vector3(27.5,WORK_LEVEL+.20,24.10),"heading":PI,"appearance":1},
 	"stone":{"at":Vector3(28.5,WORK_LEVEL+.20,8.5),"heading":PI,"appearance":2},
 }
-const COURT=preload("res://art/world/referenceestatecourt.glb")
 const CASTLE_APPEARANCE=preload("res://scripts/strategy/castle_appearance.gd")
 const LION_DECORATION=preload("res://scripts/strategy/lion_decoration.gd")
 var lion_local_enabled:=false
@@ -60,12 +59,14 @@ var legacy_component_pose_reset_review:=false
 
 func setup(host:Node3D) -> void:
 	village=host
+	if village.mobile_render_cache!=null:resident_batches.offline_prepared=village.mobile_render_cache.wardrobe_meshes
 	name="PrivateCastleCourtyard"
 	var terrain:Node3D=village._module(village.STRATEGY_TERRAIN,self,Vector3.ZERO)
 	village._disable_terrain_shadow_cast(terrain)
 	village._apply_landscape_material(terrain,true)
 	_make_ground_apron()
-	var architecture:Node3D=village._module(COURT,self,Vector3.ZERO)
+	var court:=load("res://art/world/referenceestatecourt.glb") as PackedScene
+	var architecture:Node3D=village._module(court,self,Vector3.ZERO)
 	architecture.name="ImmutableTerracedEstateArchitecture"
 	_make_gnarled_olive()
 	# Garden/orchard is landscape decoration only. Low crop models are built

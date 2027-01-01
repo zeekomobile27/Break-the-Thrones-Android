@@ -1,4 +1,5 @@
 extends Node3D
+const EXIT_DIAGNOSTICS=preload("res://scripts/diagnostics/local_exit_diagnostics.gd")
 ## Real 3D proposal for the approved strategy direction. Deliberately independent
 ## of the existing 4-member Firebase room. No writes, purchases, or fake players.
 const STRATEGY_TERRAIN = preload("res://art/world/referenceterrain.glb")
@@ -122,6 +123,9 @@ var root_geometry: Node3D
 # in an actual exterior far overview, never when entering the game.
 var distant_architecture_allowed:=false
 var distant_architecture_review:Node3D
+const MOBILE_RENDER_CACHE=preload("res://scripts/strategy/mobile_render_cache.gd")
+const RESIDENT_BATCHES=preload("res://scripts/strategy/private_resident_batches.gd")
+var mobile_render_cache:Resource
 const OCCUPIED_PLOT_RENDERER=preload("res://scripts/strategy/occupied_plot_renderer.gd")
 var occupied_plot_renderer:Node3D
 const DISTANT_ARCHITECTURE_ACTIVATE_DISTANCE:=160.0
@@ -176,6 +180,8 @@ func _render_quality_caption(lang:String)->String:
 func _ready() -> void:
 	mobile_runtime_budget=mobile_runtime_budget or OS.has_feature("android")
 	Engine.max_fps = 30 if mobile_runtime_budget else 60
+	if mobile_runtime_budget and ResourceLoader.exists(MOBILE_RENDER_CACHE.PATH):
+		mobile_render_cache=load(MOBILE_RENDER_CACHE.PATH)
 	_load_render_quality()
 	_apply_mobile_render_budget()
 	root_geometry = Node3D.new()
@@ -211,6 +217,7 @@ func _prepare_plot_records()->void:
 
 func _ensure_exterior()->void:
 	if exterior_ready:return
+	EXIT_DIAGNOSTICS.stage(self,"exterior_load")
 	CASTLE_WALLS=load("res://art/world/referencecastlewalls.glb")
 	MOUNTED_CASTLE_WALLS=load("res://art/world/referencemountedcastlewalls.glb")
 	ROYAL_PALACE=load("res://art/world/referencepalace.glb")
@@ -227,12 +234,14 @@ func _ensure_exterior()->void:
 	if mobile_runtime_budget:FIXED_BATCHES.install(root_geometry)
 	exterior_ready=true
 	_sync_occupied_plot_renderer()
+	EXIT_DIAGNOSTICS.stage(self,"exterior_ready")
 
 # On Android, returning home releases the exterior's unique geometry and
 # map-only scene references. Retain the verified logical plots, receipt,
 # private scene, camera controls, and all local testing flags.
 func _release_exterior()->void:
 	if not exterior_ready:return
+	EXIT_DIAGNOSTICS.stage(self,"exterior_release")
 	if is_instance_valid(occupied_plot_renderer):
 		occupied_plot_renderer.invalidate()
 		occupied_plot_renderer.free()
@@ -269,6 +278,11 @@ func _release_exterior()->void:
 	CERAMIC_POT=null
 	CASTLE_APPEARANCE.release_map_cache()
 	exterior_ready=false
+	# Flush retired rendering RIDs before the private estate uploads its
+	# own architecture. Avoid resident peak of both scenes in the same GL
+	# command queue. One transition-only synchronization, never a pan.
+	if mobile_runtime_budget:RenderingServer.force_sync()
+	EXIT_DIAGNOSTICS.stage(self,"exterior_released")
 
 func _setup_environment() -> void:
 	# Owner-approved 1 January weather: a permanent cloud-covered 5 pm
@@ -313,7 +327,10 @@ func _setup_environment() -> void:
 	add_child(node)
 
 func _setup_materials() -> void:
-	var probe := CASTLE_APPEARANCE.scene_for(2,false).instantiate()
+	# Wall material is a lightweight material reference; do not keep the
+	# whole exterior keep scene cached during private-first startup.
+	var probe_asset:=load("res://art/world/referenceprivatekeep1.glb") as PackedScene
+	var probe := probe_asset.instantiate()
 	wall_material = _find_material(probe, "refstone", Color(0.67,0.49,0.32))
 	probe.free()
 	var terrain := STRATEGY_TERRAIN.instantiate()
@@ -988,7 +1005,10 @@ func _build_village() -> void:
 	var terrain_instance := _module(STRATEGY_TERRAIN,root_geometry,Vector3.ZERO)
 	_disable_terrain_shadow_cast(terrain_instance)
 	_apply_landscape_material(terrain_instance)
-	_cache_camera_terrain(terrain_instance)
+	if mobile_render_cache!=null and mobile_render_cache.terrain_heights.size()>100:
+		camera_terrain_heights=mobile_render_cache.terrain_heights.duplicate()
+	else:
+		_cache_camera_terrain(terrain_instance)
 	# A market square splits four neighborhoods. Every reserved plot has a unique
 	# ID and non-overlapping footprint; none represents an authenticated account.
 	_prepare_plot_records()
@@ -1792,6 +1812,8 @@ func _filter_materials(node: Node) -> void:
 		_filter_materials(child)
 
 func _setup_life() -> void:
+	var wardrobe:=RESIDENT_BATCHES.new()
+	if mobile_render_cache!=null:wardrobe.offline_prepared=mobile_render_cache.wardrobe_meshes
 	# Visible residents are local ambient inhabitants, not online player avatars.
 	var routes := [[Vector3(-1.8,0,21),Vector3(-1.8,0,43)], [Vector3(2.05,0,41),Vector3(2.05,0,20)], [Vector3(-8.0,0,24),Vector3(-8.0,0,39)], [Vector3(7.8,0,26)], [Vector3(-7.5,0,29)], [Vector3(-2.6,0,37)], [Vector3(2.9,0,34)]]
 	for i in routes.size():
@@ -1803,6 +1825,7 @@ func _setup_life() -> void:
 		root_geometry.add_child(person)
 		person.position = routes[i][0]
 		person.enable_ambient_culling()
+		if mobile_runtime_budget:wardrobe.install(person)
 		residents.append({"node":person,"route":routes[i],"target":1 if routes[i].size()>1 else 0})
 	# Shared detailed volumetric doves with articulated feathers and glide.
 	for i in 7:
@@ -2456,7 +2479,7 @@ func _update_info() -> void:
 	gesture_hint.text=_t("اسحب للتحريك • قرّب وبعّد بإصبعين","Drag to pan • Pinch to zoom")
 	for entry in translated_buttons:
 		entry.button.text = _t(entry.ar,entry.en)
-	title_label.text=_t("سادة الوادي | 200 موقع\n100 لاعب • 20 ساكنًا • 80 احتياط","Lords of the Valley | 200 sites\n100 player plots • 20 residents • 80 reserve")
+	title_label.text=_t("رايات الممالك: حرب القلاع | 200 موقع\n100 لاعب • 20 ساكنًا • 80 احتياط","Kingdom Banners: Castle War | 200 sites\n100 player plots • 20 residents • 80 reserve")
 	upgrade_button.visible=selected>=0
 	landmark_focus_button.visible=not selected_landmark.is_empty() and str(selected_landmark.get("kind",""))!="person"
 	if not selected_landmark.is_empty():

@@ -2,6 +2,7 @@ extends Node3D
 ## Mobile occupied villages retain exact logical plot trees, source meshes,
 ## materials, textures, UVs and imported 1-pixel LOD. Shared GPU draw buffers
 ## submit only the actual camera-visible rigid sources, for every zoom.
+const MOBILE_CACHE=preload("res://scripts/strategy/mobile_render_cache.gd")
 const CAMERA_RECHECK:=.15
 const FRUSTUM_PAD:=CAMERA_RECHECK+.025
 var host:Node3D
@@ -29,6 +30,8 @@ var current_max_distant_error:=1.0
 var last_rebuild_usec:=0
 var legacy_review:=false
 var active:=false
+var prepared_lod_hits:=0
+var prepared_lod_misses:=0
 var merged_patch:MeshInstance3D
 var patch_sources:Array[MeshInstance3D]=[]
 var patch_tool:SurfaceTool
@@ -62,28 +65,21 @@ func _merge(a:AABB,b:AABB)->AABB:
 	return b if a.size==Vector3.ZERO else a.merge(b)
 
 func _native_lod_description(mesh:Mesh)->Dictionary:
-	var thresholds:Array[float]=[]
-	var surfaces:Array[Dictionary]=[]
-	for i in mesh.get_surface_count():
-		var original:int=0
-		if mesh is ArrayMesh:
-			original=mesh.surface_get_array_index_len(i) if mesh.surface_get_array_index_len(i)>0 else mesh.surface_get_array_len(i)
-		else:
-			var arrays:=mesh.surface_get_arrays(i)
-			var index:PackedInt32Array=arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX]!=null else PackedInt32Array()
-			original=index.size() if not index.is_empty() else (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
-		var data:=RenderingServer.mesh_get_surface(mesh.get_rid(),i)
-		var index_stride:=int(float(data.get("index_data",PackedByteArray()).size())/float(maxi(1,int(data.get("index_count",0)))))
-		var levels:Array[Dictionary]=[]
-		if index_stride in [2,4]:
-			for level in data.get("lods",[]):
-				var edge:float=level.edge_length
-				if edge<=0.0:continue
-				if edge not in thresholds:thresholds.append(edge)
-				levels.append({"edge":edge,"triangles":int(level.index_data.size()/index_stride/3)})
-		surfaces.append({"original":int(original/3),"levels":levels})
-	thresholds.sort()
-	return {"thresholds":thresholds,"surfaces":surfaces}
+	var key:=MOBILE_CACHE.key(mesh)
+	if key.is_empty():
+		# Runtime-generated vegetation/markers have no imported LOD streams.
+		return MOBILE_CACHE.plain_description(mesh)
+	if host.mobile_render_cache!=null:
+		var prepared:Dictionary=host.mobile_render_cache.lookup(mesh)
+		if not prepared.is_empty():
+			prepared_lod_hits+=1
+			return prepared
+	prepared_lod_misses+=1
+	if not OS.has_feature("android"):
+		return MOBILE_CACHE.describe_for_build(mesh)
+	# Defensive unknown asset fallback. Let Godot perform ordinary native
+	# LOD rather than synchronously reading mobile GPU buffers or crashing.
+	return MOBILE_CACHE.plain_description(mesh)
 
 func _collect_ground_patch(source:GeometryInstance3D,inverse:Transform3D)->bool:
 	# These tiny 16-triangle meadow bases differ only in outline; merge the
@@ -222,7 +218,7 @@ func _inside_frustum(box:AABB,planes:Array[Plane],extra:float=0.0)->bool:
 func _distance_to_bounds(eye:Vector3,box:AABB)->float:
 	return eye.distance_to(Vector3(clampf(eye.x,box.position.x,box.end.x),clampf(eye.y,box.position.y,box.end.y),clampf(eye.z,box.position.z,box.end.z)))
 
-func _band(thresholds:Array[float],pixel_error:float)->int:
+func _band(thresholds:Array,pixel_error:float)->int:
 	var low:=0
 	var high:=thresholds.size()
 	while low<high:

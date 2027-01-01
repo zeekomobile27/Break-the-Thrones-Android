@@ -11,6 +11,8 @@ signal market_requested
 const ICONS=preload("res://assets/castle/castle-icons.svg")
 const WOOD=preload("res://assets/castle/wood-gold.svg")
 const ROYAL_WINDOW=preload("res://scripts/strategy/royal_window.gd")
+const PORTRAITS=preload("res://scripts/strategy/profile_portraits.gd")
+var profile_avatar:="default"
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const GOLD=Color("#efcc82")
 const LIGHT=Color("#fff0d2")
@@ -168,6 +170,9 @@ func release_estate()->void:
 	_terminal_idle_stamp.clear()
 	estate.free()
 	estate=null
+	# Transition barrier: do not queue a whole new exterior while the
+	# private estate is still awaiting GPU-resource deletion.
+	if village.mobile_runtime_budget:RenderingServer.force_sync()
 
 func _t(ar:String,en:String)->String:
 	return ar if language=="ar" else en
@@ -187,7 +192,7 @@ func _skin(fill:Color,border:Color=GOLD,radius:int=8)->StyleBoxFlat:
 func _create_buttons()->void:
 	# Actual accessible Godot controls; the illustrated medallions and labels
 	# are drawn by this scene so they scale and do not depend on emoji fonts.
-	for key in ["settings","heroes","tasks","village","market","bag","keep","farm","orchard","mine","palace","refresh","mail","events"]:
+	for key in ["profile","settings","heroes","tasks","village","market","bag","keep","farm","orchard","mine","palace","refresh","mail","events"]:
 		var b:=Button.new()
 		b.name="HUD_"+key
 		b.focus_mode=Control.FOCUS_NONE
@@ -257,7 +262,7 @@ func _create_modal()->void:
 
 func _label_for(key:String)->String:
 	var names={
-		"settings":_t("الإعدادات","Settings"),
+		"profile":_t("الملف الشخصي","Profile"),"settings":_t("الإعدادات","Settings"),
 		"heroes":_t("الأبطال","Heroes"),
 		"tasks":_t("المهام","Tasks"),
 		"village":_t("القرية","Village"),
@@ -299,6 +304,7 @@ func apply_receipt(tier:int,farm:int,expanded:bool)->void:
 	if is_instance_valid(estate):estate.apply_receipt(tier,farm,expanded)
 	resources=village.snapshot.get("resources",{}).duplicate()
 	castle_name=str(village.lots[village.own_seat].name)
+	profile_avatar=PORTRAITS.clean(village.snapshot.plots[village.own_seat].get("avatarId","default")) if not village.snapshot.is_empty() else "default"
 	set_production_state(village.snapshot.get("production",{}))
 	_sync_modal()
 	if is_instance_valid(arc) and arc.is_open():_refresh_arc()
@@ -318,6 +324,8 @@ func _layout()->void:
 	hud_bottom=Rect2(0,size.y-bottom_h,size.x,bottom_h)
 	play_rect=Rect2(0,top_h,size.x,size.y-top_h-bottom_h)
 	layout_ready=true
+	buttons.profile.position=Vector2(5*unit,5*unit)
+	buttons.profile.size=Vector2(105*unit,top_h-10*unit)
 	buttons.settings.position=Vector2(size.x-78*unit,8*unit)
 	buttons.settings.size=Vector2(70*unit,top_h-16*unit)
 	var bottom_keys:=["heroes","tasks","village","market","bag"]
@@ -763,6 +771,8 @@ func _hud_pressed(key:String)->void:
 	if is_instance_valid(village) and village.has_method("_palace_practice_active") and village._palace_practice_active():return
 	if is_instance_valid(arc) and arc.is_open():return
 	match key:
+		"profile":
+			if village.has_method("_open_profile"):village._open_profile()
 		"heroes":
 			if village.world_ready and not village.request_busy and is_instance_valid(village.session):
 				reset_input()
@@ -1020,7 +1030,7 @@ func _fixed_hud_stamp()->Array:
 	var available:bool=village.has_method("_starter_pack_available") and village._starter_pack_available()
 	var unclaimed:bool=village.has_method("_starter_pack_unclaimed") and village._starter_pack_unclaimed()
 	var stamp:Array=[layout_ready,story_presentation_mode,size,unit,hud_top,hud_bottom,
-		language,castle_name,loaded_tier,available,unclaimed]
+		language,castle_name,profile_avatar,loaded_tier,available,unclaimed]
 	for key in ["gold","wood","stone","marble"]:stamp.append(int(resources.get(key,0)))
 	for key in buttons:
 		var button:Button=buttons[key]
@@ -1057,7 +1067,7 @@ func _draw_retained_hud(canvas:CanvasItem)->void:
 	_wood(hud_top)
 	_wood(hud_bottom)
 	var name_width:=112*unit
-	_icon("profile",Rect2(27*unit,8*unit,58*unit,58*unit))
+	canvas.draw_texture_rect(PORTRAITS.texture(profile_avatar),Rect2(27*unit,8*unit,58*unit,58*unit),false)
 	var name:=castle_name if not castle_name.is_empty() else _t("قلعتي","My castle")
 	if name.length()>13:name=name.left(12)+"…"
 	_font_line(name,Vector2(5*unit,87*unit),name_width,int(17*unit),LIGHT)
@@ -1076,6 +1086,7 @@ func _draw_retained_hud(canvas:CanvasItem)->void:
 		if value.length()>7:fs=16
 		_font_line(value,Vector2(bx,98*unit),rw,int(fs*unit),LIGHT)
 	for key in buttons:
+		if key=="profile":continue
 		var b:Button=buttons[key]
 		var rect:=Rect2(b.position,b.size)
 		var is_bottom:bool=key in ["heroes","tasks","village","market","bag"]

@@ -248,6 +248,18 @@ class Mesh:
         for j in range(8): self.quad(lo[j],hi[j],hi[(j+1)%8],lo[(j+1)%8],col)
         for j in range(1,7): self.triangle((hi[0],hi[j+1],hi[j]),((0,0),(1,1),(1,0)),col)
 
+    def compact_architectural_box(self,p,size,col,seed=0):
+        # Five exposed faces, with no bottom (same as authored box).
+        # Preserve the exact footprint and hand-built seeded height
+        # variation; retire only the four microscopic corner facets.
+        x,y,z=p;w,h,d=[v*.5 for v in size]
+        rng=random.Random(seed);bevel=min(w,h,d)*.20
+        ring=[(-w,-d),(w,-d),(w,d),(-w,d)]
+        lo=[(x+a,y-h+rng.uniform(-bevel*.3,bevel*.3),z+b) for a,b in ring]
+        hi=[(x+a*.99,y+h+rng.uniform(-bevel*.25,bevel*.25),z+b*.99) for a,b in ring]
+        for j in range(4):self.quad(lo[j],hi[j],hi[(j+1)%4],lo[(j+1)%4],col)
+        self.quad(hi[0],hi[3],hi[2],hi[1],col)
+
 def palm_mesh(seed, distant=False):
     rng=random.Random(seed); trunk=Mesh(); leaves=Mesh()
     H=rng.uniform(5.3,5.7)

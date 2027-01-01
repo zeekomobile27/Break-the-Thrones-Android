@@ -62,6 +62,9 @@ def sdk37(template_file):
         google_path = "src/main/java/com/zeekoltd/lotv/LotvGoogleSignIn.java"
         if google_path in names: raise SystemExit("Unexpected native Google source collision")
         out.writestr(google_path, (ROOT / "godot/scripts/net/android/LotvGoogleSignIn.java").read_bytes())
+        exit_path = "src/main/java/com/zeekoltd/lotv/LotvExitInfo.java"
+        if exit_path in names: raise SystemExit("Unexpected exit diagnostics source collision")
+        out.writestr(exit_path, (ROOT / "godot/scripts/net/android/LotvExitInfo.java").read_bytes())
     preset = ROOT / "godot/export_presets.cfg"
     text = preset.read_text(encoding="utf-8").replace(
         "gradle_build/use_gradle_build=true",

@@ -72,7 +72,7 @@ func _ready()->void:
 	column.add_child(mission_tabs)
 	permanent_button=_button(mission_tabs)
 	permanent_button.disabled=true
-	permanent_button.tooltip_text="Permanent goals are not released in Lords of the Valley"
+	permanent_button.tooltip_text="Permanent goals are not released in Kingdom Banners: Castle War"
 	weekly_button=_button(mission_tabs)
 	weekly_button.pressed.connect(func():weekly_requested.emit())
 	active_daily_button=_button(mission_tabs)

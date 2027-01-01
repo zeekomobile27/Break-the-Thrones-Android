@@ -4,13 +4,15 @@ extends Node
 ## used in the rehearsal. No live player parcel, account or reward changes.
 const PLANNER=preload("res://scripts/strategy/house_practice_route.gd")
 const ACTOR_PATH="res://scripts/strategy/hero_trial_actor.gd"
+const MARCH=preload("res://scripts/strategy/practice_march.gd")
 const DAMAGE_FACTORY=preload("res://scripts/strategy/practice_building_damage.gd")
 const FONT=preload("res://assets/ui/LOTV-UI.ttf")
 const SPACING:=2.20
 const RUN_SPEED:=2.40
 const MARCH_BOOST:=1.25
 const MARCH_BOOST_50:=1.50
-const BOOST_ACCELERATION:=1.35
+const BOOST_ACCELERATION:=2.40
+const FIRE_REVIEW_SECONDS:=1.4
 var host:Node3D
 var active:=false
 var phase:="idle"
@@ -27,6 +29,10 @@ var progress:=0.0
 var current_speed:=RUN_SPEED
 var total_distance:=0.0
 var strike_seconds:=0.0
+var fire_review_seconds:=0.0
+var return_delays:Array[float]=[]
+var return_turn_seconds:=0.0
+var outbound_approach_length:=0.0
 var blocked_seconds:=0.0
 var generation:=0
 var follow:=true
@@ -115,6 +121,10 @@ func begin(index:int)->void:
 		_abort(_t("تعذر تجهيز نموذج قلعة اللاعب الافتراضية.","The simulated player castle could not be prepared."))
 		return
 	tracks.clear()
+	return_delays.clear()
+	strike_seconds=0.0
+	fire_review_seconds=0.0
+	outbound_approach_length=float(_track(plan.approach).length)
 	total_distance=0.0
 	for i in 4:
 		var track:=_track(plan.tracks[i])
@@ -245,23 +255,52 @@ func _process(delta:float)->void:
 		return
 	_tick(minf(delta,.1))
 
+func _actor_distance(i:int,amount:float)->float:
+	return amount-(return_delays[i] if phase=="returning" else float(i)*SPACING)
+
+func _boost_clearance()->float:
+	if boost_percent==0:return 4.0
+	var clearance:=4.0
+	for i in 4:
+		var d:=_actor_distance(i,progress)
+		if d<0:continue
+		var length:=float(tracks[i].length)
+		if d>=length-.005:continue
+		if phase=="returning":
+			# Reverse the yard/entrance and approach along the exact same
+			# path; run at the selected full boost when outside the yard.
+			var outside_distance:=length-outbound_approach_length
+			if d<outside_distance+1.0:clearance=minf(clearance,maxf(0.0,d-outside_distance))
+			clearance=minf(clearance,maxf(0.0,length-d-.40))
+		else:
+			clearance=minf(clearance,maxf(0.0,outbound_approach_length-d-1.0))
+	return clearance
+
+func _begin_return()->void:
+	var reversed:=MARCH.reverse_tracks(tracks,SPACING,total_distance)
+	tracks=reversed.tracks
+	return_delays=reversed.delays
+	total_distance=reversed.total
+	progress=0.0
+	current_speed=RUN_SPEED
+	blocked_seconds=0.0
+	phase="returning"
+	return_turn_seconds=.30
+	_update_ui(true)
+
 func _tick(delta:float)->void:
 	_ui_time+=delta
-	if phase=="march":
-		var desired_speed:=RUN_SPEED
-		if boost_percent>0:
-			var clearance:=4.0
-			for i in 4:
-				var d:=progress-float(i)*SPACING
-				if d<0:continue
-				var m:=_sample(tracks[i],d)
-				if m.finished:continue
-				clearance=minf(clearance,maxf(0.0,float(tracks[i].length)-d-1.0))
-				for k in range(0,12):
-					if _sample(tracks[i],d+float(k)*.35).turn:
-						clearance=minf(clearance,float(k)*.35)
-						break
-			desired_speed=RUN_SPEED*(1.0+float(boost_percent)/100.0*smoothstep(.4,3.85,clearance))
+	if phase in ["march","returning"]:
+		var returning:=phase=="returning"
+		if returning and return_turn_seconds>0.0:
+			return_turn_seconds=maxf(0.0,return_turn_seconds-delta)
+			for i in actors.size():
+				var target:float=_sample(tracks[i],0.0).heading
+				actors[i].rotation.y=lerp_angle(actors[i].rotation.y,target,1.0-exp(-delta*16.0)) if return_turn_seconds>0.0 else target
+			_update_camera(false)
+			_update_ui()
+			return
+		var desired_speed:=MARCH.boost_speed(RUN_SPEED,boost_percent,_boost_clearance())
 		current_speed=move_toward(current_speed,desired_speed,delta*BOOST_ACCELERATION)
 		var speed:=current_speed
 		if _blocked(progress+speed*delta):
@@ -273,18 +312,28 @@ func _tick(delta:float)->void:
 		blocked_seconds=0.0
 		progress=minf(total_distance,progress+speed*delta)
 		for i in 4:
-			var d:=progress-float(i)*SPACING
+			var d:=_actor_distance(i,progress)
 			var actor:=actors[i]
 			if d<0:continue
 			var m:=_sample(tracks[i],d)
-			actor.show()
 			actor.position=m.point
-			actor.rotation.y=lerp_angle(actor.rotation.y,float(plan.heading) if m.finished else float(m.heading),1.0-exp(-delta*12.0))
+			if returning and m.finished:
+				actor.set_motion("idle",0.0)
+				actor.hide()
+				continue
+			actor.show()
+			actor.rotation.y=lerp_angle(actor.rotation.y,float(plan.heading) if m.finished else float(m.heading),1.0-exp(-delta*16.0))
 			actor.set_motion("idle" if m.finished else "run",0.0 if m.finished else speed)
 		if progress>=total_distance-.001:
+			if returning:
+				var can_return:=_same_session()
+				cancel()
+				if can_return and is_instance_valid(host):host._focus_own()
+				return
 			phase="strike"
 			strike_seconds=0.0
-			boost_percent=0
+			# The player's boost selection carries to the return. It is
+			# never applied to attacks or to any real/server resource.
 			_reveal_simulated_castle()
 			damage_fx.start_strike()
 			for hero in actors:
@@ -295,20 +344,27 @@ func _tick(delta:float)->void:
 		strike_seconds+=delta
 		damage_fx.set_strike_progress(strike_seconds/6.0)
 		if strike_seconds>=6.0:
-			phase="burning"
-			for hero in actors:hero.set_motion("idle",0.0)
-			if not damage_fx.destroy():
-				_abort(_t("تعذر عرض الدمار التجريبي.","Unable to display the local destruction effect."))
-				return
-			fire_fx=damage_fx.fire_fx
-			_update_ui(true)
+			var landed:=true
+			for hero in actors:
+				if not hero.finish_strike_when_grounded():landed=false
+			if landed:
+				phase="burning"
+				fire_review_seconds=0.0
+				if not damage_fx.destroy():
+					_abort(_t("تعذر عرض الدمار التجريبي.","Unable to display the local destruction effect."))
+					return
+				fire_fx=damage_fx.fire_fx
+				_update_ui(true)
+	elif phase=="burning":
+		fire_review_seconds+=delta
+		if fire_review_seconds>=FIRE_REVIEW_SECONDS:_begin_return()
 	_update_camera(false)
 	_update_ui()
 
 func _blocked(future:float)->bool:
 	for i in 4:
-		var d:=future-float(i)*SPACING
-		if d<0:continue
+		var d:=_actor_distance(i,future)
+		if d<0 or (phase=="returning" and d>=float(tracks[i].length)):continue
 		var p:Vector3=_point_at(tracks[i],d)
 		for record in host.residents:
 			if not is_instance_valid(record.node):continue
@@ -319,6 +375,11 @@ func _blocked(future:float)->bool:
 func _update_camera(now:bool)->void:
 	if not follow or actors.is_empty():return
 	var p:Vector3=actors[0].global_position
+	if phase=="returning":
+		var leader:=-INF
+		for i in actors.size():
+			var d:=_actor_distance(i,progress)
+			if actors[i].visible and d>leader:leader=d;p=actors[i].global_position
 	if phase in ["strike","burning"]:
 		# Frame the line in FRONT of the actual door, not the house centre.
 		# Camera yaw/pitch are the approved fixed village values.
@@ -328,7 +389,7 @@ func _update_camera(now:bool)->void:
 		p=Vector3(focus.x,0.0,focus.y)
 	host._stop_camera_motion()
 	host.desired_focus=Vector3(p.x,0.0,p.z)
-	host.desired_distance=22.0 if phase=="march" else 16.0
+	host.desired_distance=22.0 if phase in ["march","returning"] else 16.0
 	host._clamp_focus()
 	if now:host._sync_camera(1.0)
 
@@ -454,7 +515,7 @@ func _make_ui()->void:
 	cancel_button=_button(row,"",func():call_deferred("cancel"))
 
 func _select_boost(percent:int)->void:
-	if not active or phase!="march" or percent not in [25,50]:return
+	if not active or phase not in ["march","returning"] or percent not in [25,50]:return
 	boost_percent=0 if boost_percent==percent else percent
 	_update_ui(true)
 
@@ -464,18 +525,24 @@ func _update_ui(force:bool=false)->void:
 	headline.text=_t("قلعة لاعب افتراضية • تدريب محلي مجاني %02d","Simulated player castle • Free local practice %02d")%(target_index+1)
 	match phase:
 		"loading":detail.text=_t("تجهيز الأبطال والمسار من البوابة…","Preparing heroes and a clear gate route…")+" %d/4"%actors.size()
-		"march":detail.text=_t("ركض إلى قلعة التدريب","Running to the training castle")+"  %.0fm"%maxf(0,total_distance-progress)
+		"march","returning":
+			var remain:=maxf(0.0,total_distance-progress)
+			var narrow:=maxf(0.0,total_distance-outbound_approach_length)
+			if phase=="returning":narrow=maxf(0.0,narrow-progress)+1.0
+			var estimate:=MARCH.estimate(remain,RUN_SPEED,boost_percent,current_speed,BOOST_ACCELERATION,narrow)
+			detail.text=(_t("العودة إلى القلعة","Returning home") if phase=="returning" else _t("ركض إلى قلعة التدريب","Running to training castle"))+"  %.0fm  •  ≈ %s  •  %.1f m/s"%[remain,MARCH.eta(estimate),current_speed]
+			if blocked_seconds>0.0:detail.text+=_t(" • الممر مشغول"," • Path occupied")
 		"strike":detail.text=_t("قتال على نموذج القلعة • لا أضرار فعلية","Practice strike at model castle • No real damage")
-		"burning":detail.text=_t("تدمير النموذج فقط • لا أضرار للسكان أو اللاعبين","Model destruction only • No residents or players harmed")
-	bar.value=25.0*actors.size() if phase=="loading" else (100.0 if phase=="burning" else (90.0+10.0*strike_seconds/6.0 if phase=="strike" else 90.0*progress/maxf(total_distance,.01)))
+		"burning":detail.text=_t("اشتعل النموذج • العودة تلقائيًا بعد لحظات","Model ignited • Returning automatically")
+	bar.value=25.0*actors.size() if phase=="loading" else (100.0 if phase=="burning" else (90.0+10.0*minf(strike_seconds/6.0,1.0) if phase=="strike" else (100.0 if phase=="returning" else 90.0)*progress/maxf(total_distance,.01)))
 	follow_button.text=_t("متابعة ✓","Follow ✓") if follow else _t("متابعة ✗","Follow ✗")
 	restart_button.text=_t("إعادة","Restart")
 	restart_button.disabled=phase=="loading"
 	follow_button.disabled=phase=="loading"
 	boost_button.text=_t("+25% ✓","+25% ✓") if boost_percent==25 else _t("+25%","+25%")
 	boost_50_button.text=_t("+50% ✓","+50% ✓") if boost_percent==50 else _t("+50%","+50%")
-	boost_button.disabled=phase!="march"
-	boost_button.visible=phase in ["loading","march"]
+	boost_button.disabled=phase not in ["march","returning"]
+	boost_button.visible=phase in ["loading","march","returning"]
 	boost_50_button.disabled=boost_button.disabled
 	boost_50_button.visible=boost_button.visible
 	cancel_button.text=_t("إنهاء","Finish") if phase=="burning" else _t("إلغاء","Cancel")
@@ -495,7 +562,7 @@ func cancel()->void:
 	_end_loading_cover()
 	for hero in actors:
 		if is_instance_valid(hero):hero.free()
-	actors.clear();tracks.clear();plan={}
+	actors.clear();tracks.clear();return_delays.clear();plan={}
 	if is_instance_valid(damage_fx):damage_fx.free()
 	damage_fx=null
 	_restore_simulated_castle()

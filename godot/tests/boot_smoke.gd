@@ -27,9 +27,22 @@ class StartupSession extends VillageSession:
 			requests.append("password")
 			return {"ok":true,"data":{"idToken":"test-only-id","refreshToken":"test-only-refresh","localId":"test-only-uid","expiresIn":3600}}
 		if url==ADMISSION:
-			requests.append("enter")
 			assert("Authorization: Bearer test-only-id" in headers)
-			assert(JSON.parse_string(body).data.strategy.action=="enter")
+			var action:Dictionary=JSON.parse_string(body).data.strategy
+			if action.action=="profile":
+				requests.append("profile")
+				assert(VillageSession._strategy_retryable_body(action))
+				assert(action.name=="Knight  One" and action.avatarId=="sun-knight" and int(action.expectedRevision)==1)
+				var updated:=contract.duplicate(true)
+				updated.ownRevision=2
+				updated.revision=2
+				updated.plots[int(updated.ownSeat)].name="Knight One"
+				updated.plots[int(updated.ownSeat)].avatarId=action.avatarId
+				updated.profile={"name":"Knight One","avatarId":action.avatarId}
+				updated.receipt={"action":"profile","requestId":action.requestId,"replayed":false}
+				return {"ok":true,"data":{"result":updated}}
+			requests.append("enter")
+			assert(action=={"action":"enter","autoName":true})
 			if hold_admission:await release_admission
 			if mode in ["denied","unverified","inactive","lookup_network","lookup_malformed","lookup_disabled"]:
 				return {"ok":false,"error":"SERVER_ERROR","http_status":403,"auth_denial":"active_required" if mode!="denied" else ""}
@@ -127,6 +140,8 @@ func _run()->void:
 	root.add_child(boot)
 	current_scene=boot
 	await process_frame
+	if is_instance_valid(boot.entry_intro):boot.entry_intro.skip.pressed.emit()
+	await process_frame
 	await process_frame
 	assert(boot.first_frame_ready)
 	assert(boot.find_children("*","MeshInstance3D",true,false).is_empty())
@@ -216,6 +231,29 @@ func _run()->void:
 	current_scene._focus_own()
 	await process_frame
 	assert(current_scene.private_view and current_scene.session==carried)
+	# Real private HUD button, profile mutation through the existing auth
+	# transport, authoritative public identity, and real exterior HUD button.
+	assert(current_scene.lots[44].name=="Test Household")
+	current_scene.private_court.buttons.profile.pressed.emit()
+	await process_frame
+	var profile:Control=current_scene.profile_panel
+	assert(profile.visible and profile.field.text=="Test Household")
+	profile.field.text="Knight  One"
+	profile._select("sun-knight")
+	assert(not profile.save_button.disabled)
+	profile.save_button.pressed.emit()
+	await process_frame
+	assert(current_scene.snapshot.plots[44].name=="Knight One" and current_scene.pending_action.is_empty())
+	assert(current_scene.private_court.profile_avatar=="sun-knight" and current_scene.lots[44].name=="Knight One")
+	assert(carried.requests==["refresh","enter","profile"])
+	profile.close_button.pressed.emit()
+	current_scene._show_village()
+	await process_frame
+	current_scene.outdoor_royal_hud.buttons.profile.pressed.emit()
+	await process_frame
+	assert(profile.visible and profile.field.text=="Knight One" and profile.selected=="sun-knight")
+	assert(current_scene.outdoor_royal_hud.profile_avatar=="sun-knight")
+	print("PASS actual private/exterior HUD profile save and receipt-confirmed portrait/name")
 	print("PASS private estate and approved external castle switch in same session")
 	print("PASS threaded world loading and authenticated session handoff without a second login")
 	quit()

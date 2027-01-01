@@ -119,6 +119,9 @@ func _run()->void:
  assert(scene.world_ready and scene.private_view and scene.snapshot==data and session.attempted_network==0)
  assert(not scene.exterior_ready and scene.root_geometry.get_child_count()==1 and scene.royal_palace==null and scene.CASTLE_WALLS==null and scene.npc_homes.is_empty())
  assert(scene.lots.size()==100 and scene.private_court.estate.visible)
+ if ResourceLoader.exists(scene.MOBILE_RENDER_CACHE.PATH):
+  assert(scene.mobile_render_cache!=null and scene.mobile_render_cache.terrain_heights.size()>100 and scene.mobile_render_cache.wardrobe_meshes.size()==18)
+  assert(scene.private_court.estate.resident_batches.offline_cache_hits==18)
  for i in 100:
   assert(scene.lots[i].holder==null and scene.lots[i].visual==null and scene.lots[i].tier==data.plots[i].homeTier)
  assert(scene.render_quality_mode=="high" and Engine.max_fps==30 and root.msaa_3d==Viewport.MSAA_2X and is_equal_approx(root.scaling_3d_scale,1.0) and root.mesh_lod_threshold==1.0)
@@ -203,6 +206,11 @@ func _run()->void:
  for i in 100:
   assert(is_instance_valid(scene.lots[i].holder) and is_instance_valid(scene.lots[i].visual))
  assert(scene.lots[44].tier==5 and scene.snapshot==newer)
+ if scene.mobile_render_cache!=null:
+  assert(scene.camera_terrain_heights==scene.mobile_render_cache.terrain_heights)
+  assert(scene.occupied_plot_renderer.prepared_lod_hits>=9 and scene.occupied_plot_renderer.prepared_lod_misses==0)
+  assert(not ResourceLoader.has_cached("res://art/world/referenceestatecourt.glb"))
+  print("MOBILE_PREPARED_CACHE exact terrain=",scene.camera_terrain_heights.size()," cached LOD entries=",scene.occupied_plot_renderer.prepared_lod_hits," misses=",scene.occupied_plot_renderer.prepared_lod_misses)
  var outdoor_registry:Node=scene.root_geometry.get_node("FixedSectorInstances")
  print("FIXED_BATCHS exterior saved_draw_instances=",outdoor_registry.draw_instances_saved," saved_surfaces=",outdoor_registry.surface_submissions_saved)
  # Received revision while outdoor: no hidden estate materializes.

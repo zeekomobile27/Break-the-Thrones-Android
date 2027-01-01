@@ -21,11 +21,21 @@ CLOTH='LOTV_Woven_Madder'
 MARBLE='LOTV_RefMarble'
 GOLD='LOTV_RefGold'
 
+# Only selected architecture modules opt in; no foliage, terrain or actors.
+BUILDING_MESH_90 = False
+
 class Art:
     def __init__(self,seed): self.s={};self.rng=random.Random(seed)
     def m(self,k):return self.s.setdefault(k,Mesh())
     def box(self,k,p,size,col=(1,1,1,1)):
-        if min(size)>.009:self.m(k).box(p,size,col,self.rng.randrange(1<<30))
+        if min(size)>.009:
+            seed=self.rng.randrange(1<<30)
+            # Tiny bevels on decorative blocks occupy substantially less than
+            # one mobile pixel. Retain major proportions, mortar joints,
+            # arches, color/UVs and large architectural silhouettes.
+            if BUILDING_MESH_90 and k in (STONE,MORTAR,LIME,WOOD,ROOF,MARBLE) and min(size)<=.22 and max(size)<=3.5:
+                self.m(k).compact_architectural_box(p,size,col,seed)
+            else:self.m(k).box(p,size,col,seed)
     def beam(self,a,b,r=.065):
         rough_timber(self.m(WOOD),a,b,r,self.rng.randrange(1<<30),(.93,.89,.82,1),rings=5,sides=8)
     def wall(self,x,z,L,H,y=0,axis=0,sign=-1,th=.31):

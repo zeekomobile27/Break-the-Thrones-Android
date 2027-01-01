@@ -160,7 +160,8 @@ func _strike_power_proof(a:Node3D)->void:
 	assert(duration<=1.16 and duration>=1.05)
 	var previous:=Vector3.ZERO
 	var peak:=0.0
-	var peak_phase:=0.0
+	var rise:=0.0
+	var flight:=0.0
 	var feet:Array[Vector3]=[]
 	var planted_error:=0.0
 	for n in 97:
@@ -169,17 +170,20 @@ func _strike_power_proof(a:Node3D)->void:
 		await process_frame
 		var tip:Vector3=a.blade_tip.global_position
 		if n>0:
-			var rate:=tip.distance_to(previous)*96.0/duration
-			if rate>peak:peak=rate;peak_phase=phase
+			var v:Vector3=(tip-previous)*96.0/duration
+			peak=maxf(peak,v.length());rise=maxf(rise,v.y)
+		var lower_foot:=INF
 		for j in 2:
 			var ankle:Vector3=a._pos("foot."+["L","R"][j])
 			if n==0:feet.append(ankle)
-			else:planted_error=maxf(planted_error,feet[j].distance_to(ankle)*a.rig_scale)
+			lower_foot=minf(lower_foot,(ankle.y-feet[j].y)*a.rig_scale)
+			if phase<.20 or phase>.72:planted_error=maxf(planted_error,feet[j].distance_to(ankle)*a.rig_scale)
+		flight=maxf(flight,lower_foot)
 		previous=tip
-	assert(peak>16.0 and peak<28.0,"Strike failed to deliver a controlled fast power stroke")
-	assert(peak_phase>.35 and peak_phase<.50,"Peak blade speed must occur in the intended impact")
-	assert(planted_error<.012,"Strike sliding stance")
-	print("STRIKE_POWER slot=",a.slot," cycle=",duration," peak=",peak," at phase=",peak_phase," planted error=",planted_error)
+	assert(peak>16.0 and peak<29.0 and rise>12.0,"Missing fast upward sword sweep")
+	assert(flight>.29 and flight<.42,"Both actual feet must leave ground visibly")
+	assert(planted_error<.012,"Strike feet do not return to the original grounded stance")
+	print("JUMP_STRIKE slot=",a.slot," airborne feet=",flight," peak=",peak," upward=",rise," planted error=",planted_error)
 
 func _run()->void:
 	folder=OS.get_environment("LOTV_HERO_MOTION_VISUAL_DIR")
@@ -237,8 +241,8 @@ func _run()->void:
 				assert(radial<.979,"Running carry exceeds measured universal road radius: "+str(radial))
 				_running_stride_proof(a)
 			if state=="strike":
-				assert(tip_extent.size.y>.8 and tip_extent.size.z>.75,"Sword did not actually swing")
-				assert(tip_extent.end.z>1.15 and tip_extent.end.z<1.30,"Strike exceeded narrow line display distance")
+				assert(tip_extent.size.y>1.65 and tip_extent.size.z>.68,"Sword did not actually sweep upward")
+				assert(tip_extent.end.z>1.05 and tip_extent.end.z<1.35,"Strike exceeded narrow line display distance")
 				lines.append(overall)
 				await _strike_power_proof(a)
 			print("HERO_MOTION ",slot," ",state," actual sampled bounds=",overall," stance_yerr=",stance_error," arch_margin=",arch_margin," radial=",radial," tip=",tip_extent)
@@ -297,7 +301,7 @@ func _native_review(world:Node3D)->void:
 	camera.look_at(Vector3(0,1.0,0))
 	camera.make_current()
 	DirAccess.make_dir_recursive_absolute(folder)
-	for info in [["run",.12],["run",.36],["duck",.15],["strike",.27],["strike",.54],["strike",.67]]:
+	for info in [["run",.12],["run",.36],["duck",.15],["strike",.25],["strike",.43],["strike",.73]]:
 		var state:String=info[0]
 		var phase:float=info[1]
 		for a in actors:

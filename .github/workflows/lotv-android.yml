@@ -165,6 +165,8 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/asset-import-1.log" "$GODOT_BIN" --headless --path godot --editor --import
           python3 tools/prepare_strategy_texture_mips.py
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/asset-import-2.log" "$GODOT_BIN" --headless --path godot --editor --import
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/build_mobile_render_cache.log" "$GODOT_BIN" --headless --path godot --script res://tests/build_mobile_render_cache.gd
+          test -s godot/art/world/mobile_render_cache.res
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/mobile_startup_budget_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/mobile_startup_budget_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/occupied_mobile_render_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/occupied_mobile_render_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/local_castles_preview_smoke.log" timeout 150s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/local_castles_preview_smoke.gd
@@ -173,6 +175,8 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_wardrobe_batch_smoke.log" timeout 90s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_wardrobe_batch_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_pan_stress_276.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_pan_stress_276.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/boot_smoke.log" timeout 45s "$GODOT_BIN" --headless --path godot --script res://tests/boot_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/profile_entry_candidate_smoke.log" env XDG_DATA_HOME="$RUNNER_TEMP/lotv-profile-isolated" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/profile_entry_candidate_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/combined_onboarding_host_smoke.log" env XDG_DATA_HOME="$RUNNER_TEMP/lotv-intro-isolated" LOTV_CANDIDATE_TEST_ISOLATED=1 timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/combined_onboarding_host_smoke.gd -- complete
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/strategy_sync_retry_smoke.log" timeout 60s "$GODOT_BIN" --headless --path godot --script res://tests/strategy_sync_retry_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/live_strategy_smoke.log" timeout 120s "$GODOT_BIN" --headless --path godot --script res://tests/live_strategy_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_castle_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_castle_smoke.gd
@@ -389,6 +393,8 @@ jobs:
           set -euo pipefail
           python3 tools/prepare-godot-android.py template "$GODOT_TEMPLATE_DIR/android_source.zip"
           "$GODOT_BIN" --headless --path godot --editor --import
+          "$GODOT_BIN" --headless --path godot --script res://tests/build_mobile_render_cache.gd
+          test -s godot/art/world/mobile_render_cache.res
       - name: Export Android APK and AAB
         run: |
           set -euo pipefail

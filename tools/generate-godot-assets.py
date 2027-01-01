@@ -149,6 +149,14 @@ def convert(z, manifest, module, output, photos):
         if name in ('LOTV_Aged_Acacia','LOTV_Aged_Acacia_Light'):
             rows=wood_uv(rows,indices)
         if indices:primitive(name,rows,indices,project=True)
+    # Opt in only architecture, never landscape, trees, actors or overlays.
+    import reference_village_art as build_art
+    build_art.BUILDING_MESH_90 = module in {
+        "ReferenceHome1","ReferenceHome2","ReferenceHome3","ReferenceHome4","ReferenceHome5",
+        "ReferenceEstateCourt","ReferenceEstateKeep1","ReferenceEstateKeep2","ReferenceEstateKeep5",
+        "ReferencePrivateKeep1","ReferencePrivateKeep2","ReferencePrivateKeep5",
+        "ReferenceCastleWalls","ReferenceMountedCastleWalls","ReferencePalace",
+    }
     custom=[]
     if module.startswith("ReferenceHome"):custom=ref_home(int(module[-1]))
     elif module=="ReferenceTerrain":custom=ref_terrain()
@@ -175,6 +183,7 @@ def convert(z, manifest, module, output, photos):
     elif module.startswith('Market'):custom=market_props(module.removeprefix('Market'))
     elif module=='Door':custom=door_fittings()
     elif module=='Well':custom=well_rope()
+    build_art.BUILDING_MESH_90 = False
     for name,rows,inds,colors in custom:primitive(name,rows,inds,colors,project=(module=='House' or (module.startswith(('Strategy','Reference')) and name!='LOTV_Distant_sandstone') or (module=='Landscape' and name=='LOTV_WeatheredLimestone')))
     if module=="ReferenceTerrain":
         # Separate true rocky relief from the flat floors in the asset.

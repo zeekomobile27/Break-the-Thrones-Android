@@ -1,6 +1,9 @@
 extends "res://scripts/strategy/village.gd"
 ## The production entry has no writable local gameplay state. All plots,
 ## upgrades, side land and farm levels are applied from verified server receipts.
+const PROFILE=preload("res://scripts/strategy/profile_panel.gd")
+const PORTRAITS=preload("res://scripts/strategy/profile_portraits.gd")
+var profile_panel:Control
 const Session = preload("res://scripts/net/village_session.gd")
 const PrivateCourt = preload("res://scripts/strategy/fixed_castle.gd")
 const OutdoorHUD=preload("res://scripts/strategy/outdoor_royal_hud.gd")
@@ -48,7 +51,6 @@ var account_body: VBoxContainer
 var status_label: Label
 var email_field: LineEdit
 var password_field: LineEdit
-var name_field: LineEdit
 var resource_label: Label
 var farm_button: Button
 var expand_button: Button
@@ -219,6 +221,7 @@ func _outdoor_hud_action(key:String)->void:
 		return
 	_clear_outdoor_selection()
 	match key:
+		"profile":_open_profile()
 		"castle":_focus_own()
 		"market":_focus_market()
 		"bag":_open_starter_pack()
@@ -244,6 +247,7 @@ func _clear_outdoor_selection()->void:
 	_update_info()
 
 func _close_outdoor_overlays()->void:
+	if is_instance_valid(profile_panel):profile_panel.hide()
 	lion_preview_seat=-1
 	if is_instance_valid(lion_preview_panel):lion_preview_panel.clear()
 	if is_instance_valid(store_panel):store_panel.hide()
@@ -331,7 +335,7 @@ func _clear_account() -> void:
 	for c in account_body.get_children():
 		c.free()
 	var h:=Label.new()
-	h.text=_t("سادة الوادي","Lords of the Valley")
+	h.text=_t("رايات الممالك: حرب القلاع","Kingdom Banners: Castle War")
 	h.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	h.add_theme_font_size_override("font_size",34)
 	account_body.add_child(h)
@@ -339,7 +343,6 @@ func _clear_account() -> void:
 		language="en" if language=="ar" else "ar"
 		match account_state:
 			"verify":_show_verify()
-			"name":_show_name()
 			_:_show_login()
 		_update_info())
 	account_body.add_child(language_button)
@@ -390,22 +393,6 @@ func _show_verify() -> void:
 	_add_status()
 	_account_status(_t("افتح رسالة التحقق من البريد، ثم اضغط الزر.","Open your email verification link, then continue."))
 
-func _show_name() -> void:
-	account_state="name"
-	account_layer.show()
-	_clear_account()
-	name_field=LineEdit.new()
-	name_field.placeholder_text=_t("اسم القلعة في القرية","Village castle name")
-	name_field.max_length=28
-	name_field.custom_minimum_size.y=50
-	account_body.add_child(name_field)
-	account_body.add_child(_button(_t("استلام الأرض","Claim my land"),func():
-		if not request_busy:
-			request_busy=true
-			session.strategy_request({"action":"enter","name":name_field.text.strip_edges()})))
-	account_body.add_child(_button(_t("خروج","Sign out"),func():session.sign_out()))
-	_add_status()
-
 func _account_ready(_email: String,verified: bool) -> void:
 	if not verified:
 		_show_verify()
@@ -415,14 +402,14 @@ func _account_ready(_email: String,verified: bool) -> void:
 	_account_status(_t("جاري تخصيص أرضك…","Allocating your land…"))
 	if not request_busy:
 		request_busy=true
-		session.strategy_request({"action":"enter"})
+		session.strategy_request({"action":"enter","autoName":true})
 
 var legacy_full_plot_receipt_review:=false
 
 func _strategy_ready(data: Dictionary) -> void:
 	request_busy=false
 	if data.get("needsName",false)==true:
-		_show_name()
+		_failure("STRATEGY_SERVER_UPDATE_REQUIRED")
 		return
 	if not _valid_snapshot(data):
 		_failure("BAD_STRATEGY_RESPONSE")
@@ -436,6 +423,10 @@ func _strategy_ready(data: Dictionary) -> void:
 	if _resident_pending() and (not RESIDENT_REQUEST.valid(data) or (data.get("receipt")!=null and not RESIDENT_REQUEST.matches(data,pending_action,snapshot))):
 		_failure("BAD_RESIDENT_RECEIPT")
 		return
+	if _profile_pending() and data.get("receipt")!=null:
+		if not Session._strategy_matches_mutation(pending_action,data):
+			_failure("BAD_PROFILE_RECEIPT")
+			return
 	var was_ready:=world_ready
 	snapshot=data
 	outdoor_hire_enabled=PRODUCTION.valid_production(snapshot)
@@ -446,7 +437,16 @@ func _strategy_ready(data: Dictionary) -> void:
 		lion_preview_seat=-1
 		if is_instance_valid(lion_preview_panel):lion_preview_panel.clear()
 	world_ready=true
-	if _resident_pending():
+	if _profile_pending():
+		var own:Dictionary=data.plots[int(data.ownSeat)]
+		var confirmed:bool=data.get("receipt")!=null or (own.name==pending_action.name and own.get("avatarId","default")==pending_action.avatarId)
+		var changed:=int(data.ownRevision)>int(pending_action.expectedRevision)
+		if data.get("receipt")!=null or changed:
+			pending_action={}
+			if is_instance_valid(profile_panel):
+				profile_panel.present(data,language,pending_action,false,true)
+				profile_panel.set_status(_t("تم حفظ الملف الشخصي.","Profile saved.") if confirmed else _t("تغيرت البيانات. راجع الملف الشخصي ثم أعد المحاولة.","Profile changed; review it before retrying."))
+	elif _resident_pending():
 		if data.get("receipt")!=null or RESIDENT_REQUEST.resolves_snapshot(data,pending_action):
 			pending_action={}
 			if is_instance_valid(resident_request_panel):resident_request_panel.set_error("")
@@ -538,6 +538,11 @@ func _valid_snapshot(data: Dictionary) -> bool:
 		return false
 	if int(data.get("ownRevision",-1))<0 or int(data.get("revision",-1))<0:
 		return false
+	# Backward compatibility: old receipts omit profile and avatarId.
+	# A newer profile projection must agree with the authenticated own slot.
+	if data.has("profile"):
+		var profile:Variant=data.profile
+		if not profile is Dictionary or profile.get("name")!=incoming[seat].get("name") or profile.get("avatarId") not in PORTRAITS.IDS or profile.avatarId!=incoming[seat].get("avatarId","default"):return false
 	var catalog: Variant=data.get("catalog")
 	if not catalog is Dictionary:return false
 	var home_prices: Variant=catalog.get("home")
@@ -549,6 +554,7 @@ func _valid_snapshot(data: Dictionary) -> bool:
 		var item: Variant=incoming[i]
 		if item==null:
 			continue
+		if item is Dictionary and item.has("avatarId") and item.avatarId not in PORTRAITS.IDS:return false
 		if not item is Dictionary or int(item.get("seat",-1))!=i or int(item.get("homeTier",-1))<0 or int(item.get("homeTier",-1))>home_prices.size() or int(item.get("farmTier",-1)) not in range(4) or not item.get("expanded") is bool or not item.get("name") is String:
 			return false
 		count+=1
@@ -641,6 +647,7 @@ func _focus_own() -> void:
 	root_geometry.hide()
 	root_geometry.process_mode=Node.PROCESS_MODE_DISABLED
 	if defer_exterior_build and not _palace_practice_active():_release_exterior()
+	EXIT_DIAGNOSTICS.stage(self,"private_load")
 	_prepare_private()
 	village_hud.hide()
 	selected=own_seat
@@ -653,6 +660,7 @@ func _focus_own() -> void:
 	var batch:Node=private_court.estate.get_node_or_null("FixedSectorInstances")
 	if is_instance_valid(batch):batch.sync_camera(true)
 	_update_info()
+	EXIT_DIAGNOSTICS.stage(self,"private_ready")
 
 func _show_village() -> void:
 	if not world_ready:return
@@ -766,6 +774,44 @@ func _select(index:int) -> void:
 	if is_instance_valid(residence) and home_bounds_by_tier.has(tier):
 		box=residence.global_transform*home_bounds_by_tier[tier]
 	_open_outdoor_arc(box,actions)
+
+func _profile_pending()->bool:
+	return pending_action.get("action","")=="profile"
+
+func _open_profile()->void:
+	if not world_ready or request_busy or _palace_practice_active() or not is_instance_valid(session) or not session.verified:return
+	production_coordinator.close()
+	_close_outdoor_overlays()
+	_stop_camera_motion()
+	fingers.clear()
+	_reset_gesture()
+	_release_world_mouse()
+	if is_instance_valid(private_court):
+		private_court.reset_input()
+		private_court._close_modal()
+	if not is_instance_valid(profile_panel):
+		var layer:=CanvasLayer.new()
+		layer.name="RoyalProfileCanvas"
+		layer.layer=47
+		add_child(layer)
+		profile_panel=PROFILE.new()
+		layer.add_child(profile_panel)
+		profile_panel.save_requested.connect(_save_profile)
+		profile_panel.refresh_requested.connect(_refresh)
+	profile_panel.present(snapshot,language,pending_action,request_busy,true)
+	profile_panel.show()
+
+func _save_profile(value:String,avatar:String)->void:
+	if not world_ready or request_busy or not is_instance_valid(profile_panel) or not profile_panel.visible:return
+	if not is_instance_valid(session) or not session.verified:return
+	var clean:=value.strip_edges()
+	if clean.length()<2 or clean.length()>28 or avatar not in PORTRAITS.IDS:return
+	if pending_action.is_empty():
+		pending_action={"action":"profile","name":clean,"avatarId":avatar,"requestId":Crypto.new().generate_random_bytes(16).hex_encode(),"expectedRevision":int(snapshot.ownRevision)}
+	elif not _profile_pending() or pending_action.name!=clean or pending_action.avatarId!=avatar:return
+	request_busy=true
+	_update_info()
+	session.strategy_request(pending_action.duplicate(true))
 
 func _open_store()->void:
 	if not world_ready or request_busy:return
@@ -983,7 +1029,7 @@ func _deliver_resident_request()->void:
 	session.strategy_request(pending_action.duplicate(true))
 
 func _production_overlay_open()->bool:
-	return (is_instance_valid(lion_preview_panel) and lion_preview_panel.is_visible_in_tree()) or (is_instance_valid(store_panel) and store_panel.is_visible_in_tree()) or (is_instance_valid(resident_request_panel) and resident_request_panel.is_visible_in_tree()) or (is_instance_valid(daily_panel) and daily_panel.is_visible_in_tree()) or (is_instance_valid(starter_pack_panel) and starter_pack_panel.is_visible_in_tree()) or (is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch()) or (is_instance_valid(private_court) and ((is_instance_valid(private_court.story_panel) and private_court.story_panel.is_visible_in_tree()) or (is_instance_valid(private_court.hero_panel) and private_court.hero_panel.is_visible_in_tree())))
+	return (is_instance_valid(profile_panel) and profile_panel.is_visible_in_tree()) or (is_instance_valid(lion_preview_panel) and lion_preview_panel.is_visible_in_tree()) or (is_instance_valid(store_panel) and store_panel.is_visible_in_tree()) or (is_instance_valid(resident_request_panel) and resident_request_panel.is_visible_in_tree()) or (is_instance_valid(daily_panel) and daily_panel.is_visible_in_tree()) or (is_instance_valid(starter_pack_panel) and starter_pack_panel.is_visible_in_tree()) or (is_instance_valid(production_coordinator) and production_coordinator.blocks_world_touch()) or (is_instance_valid(private_court) and ((is_instance_valid(private_court.story_panel) and private_court.story_panel.is_visible_in_tree()) or (is_instance_valid(private_court.hero_panel) and private_court.hero_panel.is_visible_in_tree())))
 
 func _input(event:InputEvent)->void:
 	if _production_overlay_open():return
@@ -1009,6 +1055,16 @@ func _status_changed(code: String) -> void:
 
 func _failure(code: String) -> void:
 	request_busy=false
+	if _profile_pending():
+		var uncertain:=code in ["NETWORK_ERROR","BAD_STRATEGY_RESPONSE","BAD_ADMISSION_RESPONSE","SERVER_ERROR","ACTION_BUSY","BAD_PRODUCTION_RECEIPT","BAD_PROFILE_RECEIPT"]
+		if not uncertain:pending_action={}
+		_update_info()
+		if is_instance_valid(profile_panel):
+			var msg:=_t("تعذر تأكيد الحفظ. حدّث الملف أو أعد المحاولة بنفس الطلب.","Save not confirmed. Refresh or retry the same request.")
+			if code=="NAME_INVALID":msg=_t("اختر اسمًا صالحًا من حرفين إلى 28 حرفًا.","Choose a valid name of 2–28 characters.")
+			elif code=="STRATEGY_STATE_CHANGED":msg=_t("تغيرت البيانات. حدّث الملف قبل إعادة المحاولة.","State changed. Refresh before retrying.")
+			profile_panel.set_status(msg)
+		return
 	if _resident_pending():
 		var uncertain:bool=code in ["NETWORK_ERROR","BAD_STRATEGY_RESPONSE","BAD_ADMISSION_RESPONSE","SERVER_ERROR","ACTION_BUSY","BAD_PRODUCTION_RECEIPT","BAD_RESIDENT_RECEIPT"]
 		if not uncertain:pending_action={}
@@ -1063,6 +1119,7 @@ func _failure(code: String) -> void:
 		_account_status(message)
 
 func _signed_out() -> void:
+	if is_instance_valid(profile_panel):profile_panel.clear()
 	if is_instance_valid(house_practice):house_practice.cancel()
 	if is_instance_valid(palace_practice):
 		palace_practice.cancel(false)
@@ -1148,6 +1205,7 @@ func _price_text(price: Dictionary) -> String:
 
 func _update_info() -> void:
 	super._update_info()
+	if world_ready and is_instance_valid(profile_panel) and profile_panel.visible:profile_panel.present(snapshot,language,pending_action,request_busy)
 	if is_instance_valid(resident_request_panel):resident_request_panel.present(snapshot,language,request_busy,pending_action,resident_panel_index)
 	if is_instance_valid(daily_panel):daily_panel.present(snapshot,language,request_busy,pending_action)
 	if is_instance_valid(starter_pack_panel):starter_pack_panel.present(snapshot,language,request_busy,pending_action)
@@ -1188,7 +1246,7 @@ func _update_info() -> void:
 		outdoor_royal_hud.language_changed(language)
 		outdoor_royal_hud.set_quality_caption(_render_quality_caption(language))
 		outdoor_royal_hud.set_local_preview(local_village_preview_enabled,local_village_preview_count)
-		outdoor_royal_hud.apply_receipt(r,str(own.name),int(own.tier),str(title.get(language,"")),int(snapshot.memberCount),true,request_busy)
+		outdoor_royal_hud.apply_receipt(r,str(own.name),int(own.tier),str(title.get(language,"")),int(snapshot.memberCount),true,request_busy,str(snapshot.plots[own_seat].get("avatarId","default")))
 	upgrade_button.disabled=request_busy or not is_own or int(own.tier)>=snapshot.catalog.home.size()
 	expand_button.disabled=request_busy or not is_own or int(own.tier)<1 or bool(own.expanded)
 	farm_button.disabled=request_busy or not is_own or not bool(own.expanded) or int(own.farmTier)>=3

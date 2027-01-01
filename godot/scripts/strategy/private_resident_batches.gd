@@ -2,6 +2,8 @@ extends RefCounted
 const RESIDENT_FORMAT:=34359745559
 const MAX_MERGED_LODS:=8
 var meshes:Dictionary={}
+var offline_prepared:Dictionary={}
+var offline_cache_hits:=0
 var merged_group_count:=0
 
 func install(actor:Node3D)->void:
@@ -61,7 +63,24 @@ func install(actor:Node3D)->void:
 			mesh_key+="%s:%d;"%[String(part.node.name),part.surface]
 			names.append([String(part.node.name),part.surface])
 		var mesh:ArrayMesh=meshes.get(mesh_key)
+		if mesh==null and offline_prepared.has(mesh_key):
+			mesh=offline_prepared[mesh_key] as ArrayMesh
+			if mesh!=null:
+				var expected_vertices:=0
+				var expected_indices:=0
+				for part in group:
+					expected_vertices+=part.node.mesh.surface_get_array_len(part.surface)
+					expected_indices+=part.node.mesh.surface_get_array_index_len(part.surface)
+				if mesh.get_surface_count()!=1 or mesh.surface_get_array_len(0)!=expected_vertices or mesh.surface_get_array_index_len(0)!=expected_indices:
+					mesh=null
+			if mesh!=null:
+				meshes[mesh_key]=mesh
+				offline_cache_hits+=1
 		if mesh==null:
+			# Never reconstruct skinned GPU buffers on the handset render
+			# thread. A missing or mismatched generated asset falls back to
+			# the original unmerged actor, preserving all art.
+			if OS.has_feature("android"):return
 			var merged:=_merge(group,material)
 			if merged.is_empty():return
 			mesh=ArrayMesh.new()

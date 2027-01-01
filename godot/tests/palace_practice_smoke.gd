@@ -88,23 +88,31 @@ func _run()->void:
 	var prior_speed:float=trial.current_speed
 	var prior_phase:String=trial.phase
 	var prior_pos:=Vector3.ZERO
+	var ratio_samples:Dictionary={0:0,25:0,50:0}
 	var folder:=OS.get_environment("LOTV_PALACE_PRACTICE_VISUAL")
 	while trial.active and trial.phase!="capturing":
 		# Continue ambient resident movement when advancing this synthetic clock.
 		assert(not scene.private_view,"The rehearsal must not enter the private estate")
+		var before_progress:float=trial.progress
 		scene._process(.10)
 		trial._process(.10)
 		if not trial.active:break
 		assert(palace_source.visible and palace_source.mesh==original_mesh and palace_source.material_overlay==original_overlay)
+		if trial.phase in ["march","formation"] and trial.blocked_seconds==0.0 and trial.progress>before_progress+.001:
+			assert(absf((trial.progress-before_progress)/.1-trial.current_speed)<.001)
+			var exact:float=trial.RUN_SPEED*(1.0+float(trial.boost_percent)/100.0)
+			if absf(trial.current_speed-exact)<.001:ratio_samples[trial.boost_percent]+=1
 		if trial.boost_percent==25:boosted_speed=maxf(boosted_speed,trial.current_speed)
 		if trial.boost_percent==50:boosted_50_speed=maxf(boosted_50_speed,trial.current_speed)
 		if not boost_tested and trial.phase=="march" and trial.progress>8.0:
+			var previous_eta:String=trial.detail.text
 			trial.boost_button.pressed.emit()
-			assert(trial.boost_enabled)
+			assert(trial.boost_enabled and trial.detail.text!=previous_eta and trial.detail.text.contains("≈"))
 			boost_tested=true
-		if boost_tested and not boost_50_tested and boosted_speed>=trial.RUN_SPEED*trial.MARCH_BOOST-.001:
+		if boost_tested and not boost_50_tested and boosted_speed>=trial.RUN_SPEED*trial.MARCH_BOOST-.001 and ratio_samples[25]>=15:
+			var previous_eta:String=trial.detail.text
 			trial.boost_50_button.pressed.emit()
-			assert(trial.boost_percent==50)
+			assert(trial.boost_percent==50 and trial.detail.text!=previous_eta)
 			boost_50_tested=true
 		if not boost_tested:assert(is_equal_approx(trial.current_speed,trial.RUN_SPEED),"Unboosted gait changed speed")
 		assert(absf(trial.current_speed-prior_speed)<=trial.BOOST_ACCELERATION*.10+.001,"Abrupt speed change")
@@ -114,6 +122,7 @@ func _run()->void:
 			if a.ground_sampler.is_valid():a._process(.10)
 			else:a.animation_player.advance(.10)
 			seen_states[a.active_motion]=true
+			if a.active_motion=="run":assert(absf(a.animation_player.speed_scale-trial.current_speed/trial.RUN_SPEED)<.002)
 		if trial.phase==prior_phase and trial.phase in ["march","formation"] and steps>0:
 			assert(trial.actors[0].global_position.distance_to(prior_pos)<.55,"Actor jumped within same scene")
 		prior_pos=trial.actors[0].global_position
@@ -150,7 +159,8 @@ func _run()->void:
 		assert(a.active_motion=="idle")
 	assert(seen_states.has("run") and not seen_states.has("walk") and not seen_states.has("duck"))
 	# The entire royal model, doors, perimeters and geometry remain intact.
-	assert(not trial.boost_button.visible and not trial.boost_50_button.visible and not trial.boost_enabled)
+	assert(not trial.boost_button.visible and not trial.boost_50_button.visible and trial.boost_percent==50)
+	assert(ratio_samples[0]>=15 and ratio_samples[25]>=15 and ratio_samples[50]>=15)
 	for i in 36:trial._process(.1)
 	assert(trial.phase=="capturing" and trial.capture_seconds>3.0 and palace_source.visible)
 	assert(palace_source.mesh==original_mesh and palace_source.material_overlay==original_overlay and palace_source.global_transform==original_transform)
@@ -164,10 +174,41 @@ func _run()->void:
 	assert(scene.snapshot==fixture and session.attempted_network==0 and session.opens==1)
 	assert(not trial.original_terrain.is_empty(),"Trial road overlay not applied")
 	var retained_banner:Node=trial.capture_banner
-	trial.cancel(false)
-	assert(palace_source.visible and palace_source.material_overlay==original_overlay and palace_source.mesh==original_mesh and not is_instance_valid(retained_banner))
-	scene._focus_own()
+	var forward_tracks:Array[Dictionary]=trial.actor_tracks.duplicate()
+	var outward_total:float=trial.total_distance
+	for i in 20:
+		if trial.phase=="returning":break
+		trial._process(.1)
+	assert(trial.phase=="returning" and trial.boost_button.visible and trial.boost_50_button.visible and trial.boost_percent==50)
+	var return_steps:=0
+	var return_samples:=0
+	var max_reverse_error:=0.0
+	var reverse_boost:=0.0
+	while trial.active:
+		assert(trial.phase=="returning" and not scene.private_view)
+		scene._process(.10)
+		trial._process(.10)
+		if not trial.active:break
+		for i in 4:
+			var actor:Node3D=trial.actors[i]
+			var expect:Vector3=trial._sample_point(forward_tracks[i],outward_total-trial.progress-i*trial.SPACING)
+			max_reverse_error=maxf(max_reverse_error,actor.position.distance_to(expect))
+			if actor.visible and actor.active_motion=="run":
+				assert(absf(actor.animation_player.speed_scale-trial.current_speed/trial.RUN_SPEED)<.002)
+				if actor.ground_sampler.is_valid():actor._process(.1)
+				else:actor.animation_player.advance(.1)
+				return_samples+=1
+		if return_steps==15:
+			trial.boost_button.pressed.emit()
+			assert(trial.boost_percent==25)
+		if return_steps>30:reverse_boost=maxf(reverse_boost,trial.current_speed)
+		return_steps+=1
+		assert(return_steps<8000)
+		if return_steps%100==0:await process_frame
+	assert(max_reverse_error<.01 and reverse_boost>=trial.RUN_SPEED*trial.MARCH_BOOST-.001 and return_samples>100)
 	await _frames(2)
+	assert(not is_instance_valid(retained_banner))
+	print("PALACE_RETURN steps=",return_steps," mirrored path error=",max_reverse_error," measured return boost=",reverse_boost," outbound exact progression samples=",ratio_samples)
 	assert(not trial.active and trial.actors.is_empty() and trial.original_terrain.is_empty() and scene.private_view and not root.disable_3d)
 	scene.private_court._hud_pressed("heroes")
 	await _frames(5)

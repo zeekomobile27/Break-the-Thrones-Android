@@ -58,7 +58,7 @@ def selected_resources():
 def main():
     p=ROOT/"export_presets.cfg"
     selected=selected_resources()
-    assets=references(selected)
+    assets=references(selected | {"res://scripts/diagnostics/local_exit_diagnostics.gd"})
     # Runtime JSON is included by the original include_filter, not editor import.
     assets.discard("res://config/runtime.json")
     row="export_files=PackedStringArray("+",".join(json.dumps(x) for x in sorted(assets))+")"

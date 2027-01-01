@@ -83,3 +83,52 @@ test('optimistic transaction contention with 101 interleaved joins preserves uni
  const a=data.get('lotv_strategy_v2_villages/village-000001'),b=data.get('lotv_strategy_v2_villages/village-000002');
  assert.equal(a.memberCount,100);assert.equal(b.memberCount,1);
 });
+
+test('direct automatic entry is private, stable, and backwards compatible',async()=>{
+ const s=store();assert.deepEqual(await strategyAction(s,'old',{action:'enter'}),{schemaVersion:2,needsName:true});
+ const a=await strategyAction(s,'private-user-identifier',{action:'enter',autoName:true});
+ assert.equal(a.profile.name,'فارس 000001-001');assert.equal(a.profile.avatarId,'default');
+ assert.deepEqual(a.profile,{name:a.plots[a.ownSeat].name,avatarId:a.plots[a.ownSeat].avatarId});
+ assert(!JSON.stringify(a).includes('private-user-identifier'));assert.equal(a.plots[a.ownSeat].homeTier,1);
+ const n=s.writes,b=await strategyAction(s,'private-user-identifier',{action:'enter',autoName:true});
+ assert.equal(s.writes,n);assert.deepEqual(b.profile,a.profile);assert.equal(b.ownSeat,a.ownSeat);
+ const old=await enter(s,'old','دار الاختبار');assert.equal(old.profile.name,'دار الاختبار');
+ const c=await strategyAction(s,'new-user',{action:'enter',autoName:true});assert.equal(c.profile.name,'فارس 000001-003');
+ await assert.rejects(strategyAction(s,'invalid',{action:'enter',autoName:'true'}),{code:'invalid-argument'});
+ await assert.rejects(strategyAction(s,'invalid',{action:'enter',autoName:true,name:'اسم مكرر'}),{code:'invalid-argument'});
+});
+test('profile mutation updates only own authoritative name/avatar and preserves legacy player data',async()=>{
+ const s=store(),a=await enter(s,'owner'),other=await enter(s,'neighbor','اسم الجار');
+ const pp='lotv_strategy_v2_players/owner',vp='lotv_strategy_v2_villages/'+a.villageId;
+ delete s.data.get(pp).avatarId;delete s.data.get(vp).slots[a.ownSeat].avatarId;
+ const old=await strategyAction(s,'owner',{action:'snapshot'});assert.equal(old.profile.avatarId,'default');
+ const before=structuredClone(s.data.get(pp)),neighbor=structuredClone(s.data.get(vp).slots[other.ownSeat]);
+ const raw={action:'profile',name:'القاضي',avatarId:'wolf-knight',expectedRevision:a.ownRevision,requestId:'profile_test_0001'};
+ const r=await strategyAction(s,'owner',raw);
+ assert.deepEqual(r.profile,{name:'القاضي',avatarId:'wolf-knight'});assert.equal(r.ownRevision,a.ownRevision+1);
+ assert.deepEqual(s.data.get(vp).slots[other.ownSeat],neighbor);
+ const after=s.data.get(pp);
+ for(const k of Object.keys(before))if(!['name','avatarId','revision','updatedAt'].includes(k))assert.deepEqual(after[k],before[k],k);
+ assert.equal(after.seat,before.seat);assert.deepEqual(after.resources,before.resources);
+ const second=await strategyAction(s,'neighbor',{action:'snapshot'});
+ assert.equal(second.plots[a.ownSeat].name,'القاضي');assert.equal(second.plots[a.ownSeat].avatarId,'wolf-knight');
+ const writes=s.writes,b=await strategyAction(s,'owner',raw);
+ assert.equal(b.receipt.replayed,true);assert.equal(s.writes,writes);assert.deepEqual(b.profile,r.profile);
+ await assert.rejects(strategyAction(s,'owner',{...raw,name:'اسم مختلف'}),{code:'invalid-argument'});
+ await assert.rejects(strategyAction(s,'owner',{...raw,avatarId:'sun-knight'}),{code:'invalid-argument'});
+ await assert.rejects(strategyAction(s,'owner',{...raw,requestId:'profile_test_0002'}),{code:'failed-precondition'});
+ const sameName=await strategyAction(s,'owner',{...raw,avatarId:'sun-knight',expectedRevision:1,requestId:'profile_test_0003'});
+ assert.equal(sameName.profile.name,'القاضي');assert.equal(sameName.profile.avatarId,'sun-knight');
+});
+test('profile rejects arbitrary avatars and all identity/economy overrides before writing',async()=>{
+ const s=store();await enter(s,'owner');await enter(s,'victim');const writes=s.writes;
+ const raw={action:'profile',name:'اسم اللاعب',avatarId:'road-companion',expectedRevision:0,requestId:'profile_test_0004'};
+ for(const x of [{avatarId:'https://example.test/portrait.png'},{avatarId:'../secret'},{avatarId:null},{name:'<script>'},{uid:'victim'},{seat:1},{resources:{gold:9999}},{photoUrl:'https://example.test/p.png'}]) {
+  await assert.rejects(strategyAction(s,'owner',{...raw,...x}),{code:'invalid-argument'});
+ }
+ await assert.rejects(strategyAction(s,'',raw),{code:'unauthenticated'});
+ await assert.rejects(strategyAction(s,'unallocated',raw),{code:'failed-precondition'});
+ assert.equal(s.writes,writes);
+ const attempts=await Promise.allSettled([strategyAction(s,'owner',raw),strategyAction(s,'owner',{...raw,avatarId:'royal-warrior',requestId:'profile_test_0005'})]);
+ assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);
+});

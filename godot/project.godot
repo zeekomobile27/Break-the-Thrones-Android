@@ -1,15 +1,17 @@
-; Lords of the Valley - production Godot 4
+; Kingdom Banners: Castle War - production Godot 4
 config_version=5
 
 [application]
-config/name="سادة الوادي | Lords of the Valley"
+config/name="رايات الممالك: حرب القلاع | Kingdom Banners: Castle War"
 run/main_scene="res://scenes/strategy/boot.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 config/version="1.1"
-config/icon="res://assets/ui/lotv-auth-seal.png"
-boot_splash/show_image=true
-boot_splash/image="res://assets/ui/lotv-auth-seal.png"
-boot_splash/bg_color=Color(0.086,0.051,0.027,1)
+config/icon="res://assets/ui/branding/kingdom_banners_icon.png"
+boot_splash/show_image=false
+boot_splash/bg_color=Color(0,0,0,1)
+
+[autoload]
+ExitDiagnostics="*res://scripts/diagnostics/local_exit_diagnostics.gd"
 
 [display]
 window/size/viewport_width=720
