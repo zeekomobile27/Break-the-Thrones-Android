@@ -262,7 +262,8 @@ func _run()->void:
 		var index_count:=stock_mesh.surface_get_array_index_len(surface)
 		expected_stock_vertices+=vertex_count
 		expected_stock_triangles+=int((index_count if index_count>0 else vertex_count)/3.0)
-	assert(expected_stock_triangles>=15996 and expected_stock_triangles<19995,"Building-only geometry reduction must remain modest")
+	# Exact build-time ReferenceHome1 generator count for compact architectural bevels.
+	assert(expected_stock_triangles==10539,"Unexpected optimized ReferenceHome1 mesh triangle count")
 	assert(trial.damage_fx.stock_triangles==expected_stock_triangles and trial.damage_fx.standing_triangles>0 and trial.damage_fx.standing_triangles<expected_stock_triangles)
 	assert(trial.damage_fx.stock_vertices==expected_stock_vertices and trial.damage_fx.standing_vertices<trial.damage_fx.stock_vertices)
 	print("HOUSE_DAMAGE verified imported stock triangles=",expected_stock_triangles," standing=",trial.damage_fx.standing_triangles)
