@@ -86,6 +86,57 @@ func _pose(a:Node3D,state:String,phase:float)->void:
 	player.advance(0)
 	a.skeleton.force_update_all_bone_transforms()
 
+# Cheap bone-only sampling complements the existing weighted-vertex
+# proof: during planted support the world-space foot must stay nearly
+# stationary when the actor translates at the documented nominal speed.
+func _running_stride_proof(a:Node3D)->void:
+	var player:AnimationPlayer=a.animation_player
+	var period:=player.get_animation("trial/run").length
+	var nominal:=float(a.SPORTS.run)
+	var slip:=0.0
+	var knee:=180.0
+	var hip_step:=0.0
+	var last_y:=0.0
+	var ankle_peak:=0.0
+	var seam:=0.0
+	var initial:Array[Vector3]=[]
+	var arm_min:=INF
+	var arm_max:=-INF
+	for n in 121:
+		var p:=float(n)/120.0
+		_pose(a,"run",p)
+		var y:float=a._pos("pelvis").y*a.rig_scale
+		if n>0:hip_step=maxf(hip_step,absf(y-last_y))
+		last_y=y
+		for j in 2:
+			var side:String=["L","R"][j]
+			var u:=fposmod(p+float(j)*.5,1.0)
+			var foot:Vector3=a._pos("foot."+side)
+			var forward_foot:float=foot.dot(a.forward)*a.rig_scale
+			if n==0:initial.append(foot)
+			if n==120:seam=maxf(seam,foot.distance_to(initial[j])*a.rig_scale)
+			if u>=.04 and u<=.40 and n>0:
+				_pose(a,"run",p-1.0/120.0)
+				var prior:float=a._pos("foot."+side).dot(a.forward)*a.rig_scale
+				slip=maxf(slip,absf((forward_foot-prior)+nominal*period/120.0))
+				_pose(a,"run",p)
+			if absf(u-.20)<.005:
+				var h:Vector3=a._pos("thigh."+side)
+				var k:Vector3=a._pos("shin."+side)
+				knee=minf(knee,rad_to_deg((h-k).angle_to(foot-k)))
+			if u>.44 and u<.96:ankle_peak=maxf(ankle_peak,(foot.y-a.feet[j].y)*a.rig_scale)
+		var other:String="L" if a.sword_side=="R" else "R"
+		var wrist:float=(a._pos("wrist."+other)-a._pos("upperarm."+other)).dot(a.forward)*a.rig_scale
+		arm_min=minf(arm_min,wrist)
+		arm_max=maxf(arm_max,wrist)
+	assert(slip<.006,"Running foot slides during planted stance")
+	assert(knee>115.0,"Runner remains in the old deep crouch")
+	assert(hip_step<.025,"Running pelvis jumps between samples")
+	assert(seam<.005,"Running cycle foot pose jumps at the loop seam")
+	assert(ankle_peak>.26,"Running heel fails to recover in swing")
+	assert(arm_max-arm_min>(.12 if a.slot==3 else .29),"Running arms remain rigid")
+	print("RUN_STRIDE slot=",a.slot," planted step slip=",slip," midstance knee=",knee," maximum hip step=",hip_step," swing height=",ankle_peak," arm pump=",arm_max-arm_min," loop seam=",seam)
+
 func _run()->void:
 	folder=OS.get_environment("LOTV_HERO_MOTION_VISUAL_DIR")
 	var world:=Node3D.new()
@@ -138,7 +189,9 @@ func _run()->void:
 			assert(min_y>-.025,"Actual deformed mesh penetrates support plane too far")
 			assert(stance_error<.035,"Authored stance foot exceeded vertical contact tolerance")
 			if state=="duck":assert(arch_margin>.08)
-			if state=="run":assert(radial<.979,"Running carry exceeds measured universal road radius: "+str(radial))
+			if state=="run":
+				assert(radial<.979,"Running carry exceeds measured universal road radius: "+str(radial))
+				_running_stride_proof(a)
 			if state=="strike":
 				assert(tip_extent.size.y>.8 and tip_extent.size.z>.75,"Sword did not actually swing")
 				assert(tip_extent.end.z>1.15 and tip_extent.end.z<1.30,"Strike exceeded narrow line display distance")

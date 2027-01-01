@@ -30,6 +30,8 @@ var castle_name:=""
 var castle_tier:=-1
 var village_name:=""
 var member_count:=0
+var local_preview_enabled:=false
+var local_preview_count:=0
 var receipt_ready:=false
 var busy:=false
 var starter_pack_available:=false
@@ -122,6 +124,8 @@ func _relabel()->void:
 		modal_buttons.refresh.disabled=not receipt_ready or busy
 		modal_buttons.logout.disabled=not receipt_ready
 		modal_buttons.store.disabled=not receipt_ready or busy
+		modal_buttons.local_castles.text=_t("إخفاء القلاع التجريبية","Hide test castles") if local_preview_enabled else _t("إظهار القلاع التجريبية","Show test castles")
+		modal_buttons.local_castles.disabled=not receipt_ready or busy
 
 func _create_modal()->void:
 	modal=PanelContainer.new()
@@ -148,7 +152,7 @@ func _create_modal()->void:
 	grid.add_theme_constant_override("h_separation",7)
 	grid.add_theme_constant_override("v_separation",7)
 	v.add_child(grid)
-	for key in ["quality","lang","refresh","store","logout","close"]:
+	for key in ["quality","lang","refresh","store","logout","local_castles","close"]:
 		var b:=Button.new()
 		b.name="Action_"+key
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -156,7 +160,9 @@ func _create_modal()->void:
 		b.add_theme_color_override("font_color",LIGHT)
 		ROYAL_WINDOW.apply_button_skin(b,7)
 		b.pressed.connect(_modal_pressed.bind(key))
-		if key=="close":
+		if key=="local_castles":
+			v.add_child(b)
+		elif key=="close":
 			b.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
 			v.add_child(b)
 		else:grid.add_child(b)
@@ -178,6 +184,11 @@ func _modal_pressed(key:String)->void:
 	if key=="close":hide_modal();return
 	if key=="refresh" and (not receipt_ready or busy):return
 	if key=="logout" and not receipt_ready:return
+	if key=="local_castles":
+		if receipt_ready and not busy:
+			hide_modal()
+			action_requested.emit(key)
+		return
 	if key=="store":
 		if receipt_ready and not busy:
 			hide_modal()
@@ -200,6 +211,12 @@ func language_changed(lang:String)->void:
 	language=lang
 	_relabel()
 	_layout_modal()
+	queue_redraw()
+
+func set_local_preview(enabled:bool,count:int)->void:
+	local_preview_enabled=enabled
+	local_preview_count=clampi(count,0,99)
+	_relabel()
 	queue_redraw()
 
 func apply_receipt(receipt_resources:Dictionary,owner_name:String,tier:int,region_name:String,members:int,is_ready:bool,is_busy:bool)->void:
@@ -271,6 +288,8 @@ func _draw()->void:
 	var status:=_t("اتصل بحسابك","Sign in")
 	if receipt_ready:
 		status="%s | %d/100 • %s"%[village_name,member_count,_t("200 موقع: 20 ساكنًا • 80 احتياط","200 sites: 20 residents • 80 reserve")]
+		if local_preview_enabled and local_preview_count>0:
+			status="%s | %d/100 • %s"%[village_name,member_count,_t("+%d قلعة تجريبية محلية","+%d local test castles")%local_preview_count]
 	_font_line(status,Vector2(0,status_rect.position.y+19*unit),size.x,int(17*unit),GOLD)
 	var name_width:=112*unit
 	_icon("profile",Rect2(27*unit,8*unit,58*unit,58*unit))

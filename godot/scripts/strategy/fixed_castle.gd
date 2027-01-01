@@ -99,6 +99,17 @@ var layout_ready:=false
 var atlas:Dictionary={}
 var legacy_terminal_redraw_review:=false
 var _terminal_idle_stamp:Array=[]
+# Keep fixed artwork in its own retained canvas; panning only reprojects
+# the building labels. The original complete paint remains testable offline.
+var legacy_full_hud_pan_redraw_review:=false
+var _static_hud:Control
+var _static_hud_stamp:Array=[]
+var _paint_canvas:CanvasItem
+class RetainedCastleHud extends Control:
+	var host:Control
+	func _draw()->void:
+		if is_instance_valid(host):host._draw_retained_hud(self)
+
 
 func setup(host:Node3D)->void:
 	village=host
@@ -123,6 +134,12 @@ func setup(host:Node3D)->void:
 	estate_camera.far=village.camera.far
 	village.add_child(estate_camera)
 	_sync_estate_camera()
+	_static_hud=RetainedCastleHud.new()
+	_static_hud.name="RetainedFixedCastleHud"
+	_static_hud.host=self
+	_static_hud.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	_static_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_static_hud)
 	_create_buttons()
 	_create_modal()
 	arc=ARC.new()
@@ -948,13 +965,13 @@ func _process(delta:float)->void:
 func _font_line(text:String,at:Vector2,w:float,fs:int,color:Color=LIGHT)->void:
 	var width:=FONT.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x
 	var adjusted:=maxi(9,int(floor(float(fs)*minf(1.0,(w-4*unit)/maxf(width,1.0)))))
-	draw_string(FONT,at,text,HORIZONTAL_ALIGNMENT_CENTER,w,adjusted,color)
+	(_paint_canvas if is_instance_valid(_paint_canvas) else self).draw_string(FONT,at,text,HORIZONTAL_ALIGNMENT_CENTER,w,adjusted,color)
 
 func _icon(key:String,rect:Rect2)->void:
-	if atlas.has(key):draw_texture_rect(atlas[key],rect,false)
+	if atlas.has(key):(_paint_canvas if is_instance_valid(_paint_canvas) else self).draw_texture_rect(atlas[key],rect,false)
 
 func _wood(rect:Rect2)->void:
-	draw_texture_rect(WOOD,rect,false)
+	(_paint_canvas if is_instance_valid(_paint_canvas) else self).draw_texture_rect(WOOD,rect,false)
 
 func _pin(key:String,caption:String)->void:
 	if estate_camera.is_position_behind(PINS[key]):return
@@ -996,7 +1013,34 @@ func _pin(key:String,caption:String)->void:
 		draw_circle(at,2.4*unit,GOLD)
 	_font_line(caption,rect.position+Vector2(0,21*unit),width,fs)
 
+func _fixed_hud_stamp()->Array:
+	# Exact paint inputs. Camera state is intentionally absent: only the
+	# projected pins depend on the camera. Update on receipt/language/layout,
+	# starter pack availability, or story suppression as before.
+	var available:bool=village.has_method("_starter_pack_available") and village._starter_pack_available()
+	var unclaimed:bool=village.has_method("_starter_pack_unclaimed") and village._starter_pack_unclaimed()
+	var stamp:Array=[layout_ready,story_presentation_mode,size,unit,hud_top,hud_bottom,
+		language,castle_name,loaded_tier,available,unclaimed]
+	for key in ["gold","wood","stone","marble"]:stamp.append(int(resources.get(key,0)))
+	for key in buttons:
+		var button:Button=buttons[key]
+		stamp.append(Rect2(button.position,button.size))
+	return stamp
+
+func _sync_retained_hud()->void:
+	if not is_instance_valid(_static_hud):return
+	if legacy_full_hud_pan_redraw_review:
+		_static_hud.hide()
+		_static_hud_stamp.clear()
+		return
+	var stamp:=_fixed_hud_stamp()
+	if stamp!=_static_hud_stamp:
+		_static_hud_stamp=stamp
+		_static_hud.visible=layout_ready and not story_presentation_mode
+		if _static_hud.visible:_static_hud.queue_redraw()
+
 func _draw()->void:
+	_sync_retained_hud()
 	if not layout_ready or story_presentation_mode:return
 	pins_rendered.clear()
 	_pin("keep",_t("القلعة • لم تُبنَ","Castle • Unbuilt") if loaded_tier==0 else _t("القلعة • %d","Castle • %d")%loaded_tier)
@@ -1004,6 +1048,11 @@ func _draw()->void:
 	_pin("orchard",_label_for("orchard"))
 	_pin("mine",_label_for("mine"))
 	for workshop in ["marble","stone","wood"]:_pin(workshop,_label_for(workshop))
+	if legacy_full_hud_pan_redraw_review:_draw_retained_hud(self)
+
+func _draw_retained_hud(canvas:CanvasItem)->void:
+	if not layout_ready or story_presentation_mode:return
+	_paint_canvas=canvas
 	# Fixed top and bottom wood panels hide scenery behind them.
 	_wood(hud_top)
 	_wood(hud_bottom)
@@ -1019,7 +1068,7 @@ func _draw()->void:
 	var names:=[_t("ذهب","Gold"),_t("خشب","Wood"),_t("حجر","Stone"),_t("رخام","Marble")]
 	for i in ks.size():
 		var bx:=left+rw*i
-		draw_line(Vector2(bx,12*unit),Vector2(bx,hud_top.end.y-12*unit),Color(.9,.69,.37,.57),1.3*unit,true)
+		canvas.draw_line(Vector2(bx,12*unit),Vector2(bx,hud_top.end.y-12*unit),Color(.9,.69,.37,.57),1.3*unit,true)
 		_icon(ks[i],Rect2(bx+(rw-41*unit)/2,10*unit,41*unit,41*unit))
 		_font_line(names[i],Vector2(bx,71*unit),rw,int(15*unit),GOLD)
 		var value:=str(int(resources.get(ks[i],0)))
@@ -1037,13 +1086,14 @@ func _draw()->void:
 		var label_w:=rect.size.x
 		var label_y:=rect.position.y+icon_h+18*unit
 		if not is_bottom and key!="settings":
-			draw_rect(Rect2(icon_center.x-label_w/2,label_y-18*unit,label_w,24*unit),Color(.13,.07,.025,.79))
+			canvas.draw_rect(Rect2(icon_center.x-label_w/2,label_y-18*unit,label_w,24*unit),Color(.13,.07,.025,.79))
 		_font_line(txt,Vector2(rect.position.x,label_y),label_w,int(minf(16*unit, 16*unit*label_w/maxf(label_w,FONT.get_string_size(txt,HORIZONTAL_ALIGNMENT_LEFT,-1,int(16*unit)).x))),GOLD if is_bottom else LIGHT)
 		if key in ["mail","events"] or (key=="bag" and (not village.has_method("_starter_pack_available") or not village._starter_pack_available())):
 			var lock_at:=rect.position+Vector2(rect.size.x-13*unit,8*unit)
-			draw_arc(lock_at,3.1*unit,PI,TAU,8,GOLD,1.4*unit,true)
-			draw_rect(Rect2(lock_at-Vector2(4,0)*unit,Vector2(8,6)*unit),GOLD)
+			canvas.draw_arc(lock_at,3.1*unit,PI,TAU,8,GOLD,1.4*unit,true)
+			canvas.draw_rect(Rect2(lock_at-Vector2(4,0)*unit,Vector2(8,6)*unit),GOLD)
 		if key=="bag" and village.has_method("_starter_pack_unclaimed") and village._starter_pack_unclaimed():
-			draw_circle(rect.position+Vector2(rect.size.x-13*unit,8*unit),5*unit,GOLD)
+			canvas.draw_circle(rect.position+Vector2(rect.size.x-13*unit,8*unit),5*unit,GOLD)
 		if is_bottom and key!="heroes":
-			draw_line(rect.position+Vector2(0,8*unit),Vector2(rect.position.x,hud_bottom.end.y-9*unit),Color(.81,.59,.29,.8),1.5*unit,true)
+			canvas.draw_line(rect.position+Vector2(0,8*unit),Vector2(rect.position.x,hud_bottom.end.y-9*unit),Color(.81,.59,.29,.8),1.5*unit,true)
+	_paint_canvas=null

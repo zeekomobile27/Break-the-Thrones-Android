@@ -166,6 +166,8 @@ jobs:
           python3 tools/prepare_strategy_texture_mips.py
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/asset-import-2.log" "$GODOT_BIN" --headless --path godot --editor --import
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/mobile_startup_budget_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/mobile_startup_budget_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/local_castles_preview_smoke.log" timeout 150s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/local_castles_preview_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_hud_pan_retained_review.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_hud_pan_retained_review.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/overcast_afternoon_smoke.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/overcast_afternoon_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_pan_stress_276.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_pan_stress_276.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/boot_smoke.log" timeout 45s "$GODOT_BIN" --headless --path godot --script res://tests/boot_smoke.gd

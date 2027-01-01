@@ -20,6 +20,32 @@ func _draw_sample(label:String)->void:
   assert(im.get_size()==Vector2i(720,1600))
   assert(im.save_png(folder.path_join(label+".png"))==OK)
 
+# Compare exactly the two actual native 2D draw streams without the moving
+# 3D water/actors underneath them. On each path the canvas retains its
+# original font, texture, position, overlap, color and draw order. Only add
+# two inexpensive 2D frame captures to the existing native startup process.
+func _verify_retained_hud_pixels()->void:
+ if DisplayServer.get_name()=="headless":return
+ var hud:Control=scene.private_court
+ var prior_disabled:bool=root.disable_3d
+ root.disable_3d=true
+ hud.legacy_full_hud_pan_redraw_review=true
+ hud.queue_redraw()
+ await process_frame
+ await process_frame
+ await RenderingServer.frame_post_draw
+ var old:Image=root.get_texture().get_image()
+ hud.legacy_full_hud_pan_redraw_review=false
+ hud.queue_redraw()
+ await process_frame
+ await process_frame
+ await RenderingServer.frame_post_draw
+ var retained:Image=root.get_texture().get_image()
+ assert(old.get_size()==Vector2i(720,1600) and retained.get_size()==old.get_size())
+ assert(old.get_data()==retained.get_data(),"Retained private HUD changed native canvas pixels")
+ root.disable_3d=prior_disabled
+ print("PRIVATE_HUD_RETAINED native_exact_pixels=",old.get_width()*old.get_height()," same_2d_draw_order=true")
+
 # All private native GPU buffers are populated exactly once. Verify the
 # actual source transforms and conservative bounds survive aggressive
 # panning and zoom without any CPU packing or hidden geometry mutation.
@@ -126,6 +152,7 @@ func _run()->void:
  # lattice independently of earlier directional-shadow screenshots.
  scene.set_process(false)
  scene.private_court.estate.process_mode=Node.PROCESS_MODE_DISABLED
+ await _verify_retained_hud_pixels()
  var terrain:=load("res://art/world/terrain_macro_masks.png") as Texture2D
  var im:Image=terrain.get_image()
  assert(im.get_size()==Vector2i(1024,1024))

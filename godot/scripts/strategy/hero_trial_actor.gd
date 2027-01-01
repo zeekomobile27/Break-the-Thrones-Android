@@ -8,7 +8,7 @@ const ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
 const FIRE=preload("res://scripts/strategy/hero_trial_flame_blade.gd")
 const LIGHTNING=preload("res://scripts/strategy/cosmetic_lightning.gd")
 const SPORTS={"walk":1.25,"run":2.40,"duck":.72}
-const CLIP_LENGTH={"idle":3.0416667,"walk":.94,"run":.68,"duck":1.24,"strike":1.52}
+const CLIP_LENGTH={"idle":3.0416667,"walk":.94,"run":.64,"duck":1.24,"strike":1.52}
 # AnimationLibrary contains only immutable baked relative track paths and
 # keyframes. Every actor keeps its own AnimationPlayer/time/pose. Reuse
 # clips for the same exact imported hero across repeated local rehearsals.
@@ -154,6 +154,9 @@ func _sample(base:String,t:float)->void:
 	animation_player.advance(0.0)
 
 func _gait(state:String,phase:float)->void:
+	if state=="run":
+		_run_gait(phase)
+		return
 	var running:=state=="run"
 	var ducking:=state=="duck"
 	var stride:=.571392 if ducking else (.70176 if running else .705)
@@ -230,6 +233,97 @@ func _gait(state:String,phase:float)->void:
 		var sh:=_pos(upper)
 		var out:=Vector3(signf(sh.x),0,0)
 		_two_segment(upper,"forearm."+other,"wrist."+other,sh+(out*.09+forward*.18-Vector3.UP*.19)/rig_scale,out)
+	if slot==0:_curl_first_grip()
+
+# In-place running is synchronized with the route speed. The planted foot
+# travels backwards by exactly speed * stride-period during stance; the
+# other foot folds under the body, then extends forward before touchdown.
+# This keeps the original skinned hero, cloth, hair and sword bindings.
+func _run_gait(phase:float)->void:
+	var lateral:=Vector3.UP.cross(forward).normalized()
+	var angle:=TAU*phase
+	var stance:=.43
+	var stride:=float(SPORTS["run"])*float(CLIP_LENGTH["run"])*stance
+	var center:=(feet[0].dot(forward)+feet[1].dot(forward))*.5
+	# Animate realistic forward heel recovery and follow-through rather than
+	# lifting the legs together in a constant, deep crouch.
+	var targets:Array[Vector3]=[]
+	var pitches:Array[float]=[]
+	var soles:=.019 if slot==2 else 0.0
+	for j in 2:
+		var u:=fposmod(phase+float(j)*.5,1.0)
+		var z:=0.0
+		var y:=0.0
+		var pitch:=0.0
+		if u<stance:
+			var v:=u/stance
+			# Slow, small heel/forefoot roll; ankle lift compensates for
+			# pitch so the rendered boot does not dig into the terrain.
+			z=lerpf(stride*.50,-stride*.50,v)
+			pitch=deg_to_rad(-5.0*(1.0-smoothstep(0.0,.20,v))+8.0*smoothstep(.74,1.0,v))
+			y=.012*(1.0-smoothstep(0.0,.20,v))+.018*smoothstep(.74,1.0,v)
+		else:
+			var v:=(u-stance)/(1.0-stance)
+			# Peak recovery occurs earlier than peak forward reach.
+			z=lerpf(-stride*.50,stride*.50,smoothstep(.10,.93,v))
+			y=.018*(1.0-v)+.012*v+.32*pow(sin(PI*pow(v,.78)),1.40)
+			pitch=deg_to_rad(lerpf(8.0,-5.0,v)+28.0*sin(PI*v)*(1.0-v)-12.0*sin(PI*v)*v)
+		var foot:=feet[j]+forward*(center-feet[j].dot(forward))
+		targets.append(foot+(forward*z+Vector3.UP*(y+soles))/rig_scale)
+		pitches.append(pitch)
+	# Use the true two-bone length per imported character. Keep the pelvis
+	# substantially taller than the old always-crouched cycle, but limit
+	# reach at touchdown so the leading leg doesn't pull off the ground.
+	var pelvis:=_pos("pelvis")
+	var body_y:=hip_y-(.055+.030*cos((phase-.14)*TAU*2.0))/rig_scale
+	var sway:=lateral*(.012*cos(angle))/rig_scale
+	_shift_global("pelvis",Vector3(0,body_y-pelvis.y,0)+sway+forward*.012/rig_scale)
+	_global_add("pelvis",Vector3.UP,cos(angle)*deg_to_rad(5.0))
+	_global_add("pelvis",forward,sin(angle)*deg_to_rad(2.5))
+	# Clamp vertical reach using the actual approved model's leg lengths.
+	# Retain a small margin for keyframe interpolated poses between samples.
+	var safe_drop:=0.0
+	for j in 2:
+		var side:String=["L","R"][j]
+		var h:=_pos("thigh."+side)
+		var k:=_pos("shin."+side)
+		var ankle:=_pos("foot."+side)
+		var length:float=(h.distance_to(k)+k.distance_to(ankle))*.988
+		var offset:Vector3=targets[j]-h
+		var horizontal:float=Vector2(offset.x,offset.z).length()
+		var max_vertical:=sqrt(maxf(.000001,length*length-horizontal*horizontal))
+		safe_drop=maxf(safe_drop,h.y-targets[j].y-max_vertical)
+	if safe_drop>0.0:_shift_global("pelvis",Vector3.DOWN*safe_drop)
+	# A springy torso with shoulder rotation countering the pelvis, modest
+	# lean changes at impact/push-off and a head that looks toward the path.
+	_global_add("spine",lateral,deg_to_rad(12.0+2.5*cos((phase-.20)*TAU*2.0)))
+	_global_add("chest",lateral,deg_to_rad(4.0))
+	_global_add("chest",Vector3.UP,-cos(angle)*deg_to_rad(10.0))
+	_global_add("chest",forward,-sin(angle)*deg_to_rad(3.0))
+	_global_add("head",lateral,deg_to_rad(-5.0))
+	for j in 2:
+		var side:String=["L","R"][j]
+		_two_segment("thigh."+side,"shin."+side,"foot."+side,targets[j],forward+lateral*.05*([-1,1][j]))
+		_set_global_rotation("foot."+side,Quaternion(lateral,pitches[j])*feet_basis[j])
+	var weapon_upper:="upperarm."+sword_side
+	var weapon_lower:="forearm."+sword_side
+	var weapon_wrist:="wrist."+sword_side
+	var s:=_pos(weapon_upper)
+	var away:=Vector3(signf(s.x),0,0)
+	# Opposing arm/leg phase: the leading left foot means right arm
+	# forward. Both hands no longer point forward for the full cycle.
+	var swing:=cos(angle)*(1.0 if sword_side=="R" else -1.0)
+	var hand_target:Vector3=s+(away*.12+forward*(.028+.14*swing)-Vector3.UP*(.32-.042*swing))/rig_scale
+	_two_segment(weapon_upper,weapon_lower,weapon_wrist,hand_target,away+Vector3.DOWN*.55-forward*.30)
+	_aim_blade((forward*(-.32+.10*swing)+Vector3.UP*.94+away*.10).normalized(),1.0)
+	var other:="R" if sword_side=="L" else "L"
+	var sh:=_pos("upperarm."+other)
+	var outward:=Vector3(signf(sh.x),0,0)
+	var c:=-swing
+	var shield:=slot==3
+	var pump:float=.085 if shield else .19
+	var target:Vector3=sh+(outward*(.12 if shield else .075)+forward*((.11 if shield else .015)+pump*c)-Vector3.UP*(.26+.025*c))/rig_scale
+	_two_segment("upperarm."+other,"forearm."+other,"wrist."+other,target,outward+Vector3.DOWN*.65-forward*.40)
 	if slot==0:_curl_first_grip()
 
 func _strike(phase:float)->void:
@@ -409,7 +503,7 @@ func _attach_lightning()->void:
 
 func _bake(state:String)->Animation:
 	var seconds:float=CLIP_LENGTH[state]
-	var frames:=maxi(12,int(ceil(seconds*24.0)))
+	var frames:=maxi(12,int(ceil(seconds*(48.0 if state=="run" else 24.0))))
 	var anim:=Animation.new()
 	anim.length=seconds
 	anim.loop_mode=Animation.LOOP_LINEAR
@@ -446,14 +540,14 @@ func _bake(state:String)->Animation:
 
 func set_motion(state:String,speed:float=1.0)->void:
 	if not configured or not CLIP_LENGTH.has(state) or not animation_player.has_animation("trial/"+state):return
-	var new_speed:=clampf(speed/float(SPORTS[state]),.63,1.40) if SPORTS.has(state) else 1.0
+	var new_speed:=clampf(speed/float(SPORTS[state]),.05 if state=="run" else .63,1.40) if SPORTS.has(state) else 1.0
 	animation_player.speed_scale=new_speed
 	if state==active_motion:return
 	active_motion=state
 	_ground_adjust=[0.0,0.0]
 	animation_player.play("trial/"+state,.12)
 	if state=="strike":animation_player.seek(float(slot)*.079,true)
-	elif state=="run":animation_player.seek(float(slot)*.115,true)
+	elif state=="run":animation_player.seek(float(slot)*float(CLIP_LENGTH["run"])*.17,true)
 
 func get_motion()->String:
 	return active_motion

@@ -58,6 +58,12 @@ var pending_action: Dictionary = {}
 var request_busy := false
 var world_ready := false
 var own_seat := -1
+# Temporary owner-requested Android load rehearsal. Fill only vacant seats,
+# using visual-only plot records; the verified receipt and player count are
+# never modified, and none of these models can send a gameplay action.
+var local_village_preview_enabled:=OS.has_feature("android")
+var local_village_preview_count:=0
+const LOCAL_PREVIEW_TIERS:Array[int]=[2,5,10]
 var account_state := "login"
 var language_button: Button
 # The hero/lion panels already disable this viewport's rendering because
@@ -204,6 +210,9 @@ func _position_outdoor_panel()->void:
 
 func _outdoor_hud_action(key:String)->void:
 	if _palace_practice_active() and key not in ["quality","lang","logout"]:return
+	if key=="local_castles":
+		_toggle_local_village_preview()
+		return
 	if key=="quality":
 		_cycle_render_quality()
 		outdoor_royal_hud.set_quality_caption(_render_quality_caption(language))
@@ -437,7 +446,6 @@ func _strategy_ready(data: Dictionary) -> void:
 		lion_preview_seat=-1
 		if is_instance_valid(lion_preview_panel):lion_preview_panel.clear()
 	world_ready=true
-	configure_distant_architecture(int(data.memberCount))
 	if _resident_pending():
 		if data.get("receipt")!=null or RESIDENT_REQUEST.resolves_snapshot(data,pending_action):
 			pending_action={}
@@ -452,6 +460,19 @@ func _strategy_ready(data: Dictionary) -> void:
 		if STARTER_PACK.valid_pack(data) and (bool(data.starterPack.claimed) or int(data.ownRevision)!=int(pending_action.expectedRevision)):
 			pending_action={}
 	elif production_coordinator.should_clear_pending(data):pending_action={}
+	_apply_village_display(data,previous_test_seat)
+	account_layer.hide()
+	if not was_ready:
+		_focus_own()
+	else:
+		_refresh_private()
+		_update_info()
+	production_coordinator.update_receipt(snapshot)
+
+# A projection of the accepted receipt; visual placeholders never enter
+# snapshot, the coordinator, request payloads, or the real player count.
+func _apply_village_display(data:Dictionary,previous_test_seat:int=-1)->void:
+	local_village_preview_count=0
 	for i in LOT_COUNT:
 		var item: Variant=data.plots[i]
 		var tier:=0
@@ -463,6 +484,11 @@ func _strategy_ready(data: Dictionary) -> void:
 			farm=int(item.farmTier)
 			expanded=bool(item.expanded)
 			owner_name=str(item.name)
+		var demo:bool=local_village_preview_enabled and item==null and i!=own_seat
+		if demo:
+			tier=LOCAL_PREVIEW_TIERS[i%LOCAL_PREVIEW_TIERS.size()]
+			owner_name="LOCAL_CASTLE_%03d"%(i+1)
+			local_village_preview_count+=1
 		var previous_tier:=int(lots[i].tier)
 		var previous_farm:=int(lots[i].get("farmTier",0))
 		var previous_expanded:=bool(lots[i].get("expanded",false))
@@ -470,7 +496,7 @@ func _strategy_ready(data: Dictionary) -> void:
 		var stage_changed:=CASTLE_APPEARANCE.stage_for(previous_tier)!=CASTLE_APPEARANCE.stage_for(tier)
 		var had_residence:=previous_tier>0 or not previous_name.is_empty()
 		var has_residence:=tier>0 or not owner_name.is_empty()
-		var changed:=stage_changed or had_residence!=has_residence or (i==previous_test_seat and previous_test_seat!=local_lion_test_seat)
+		var changed:=stage_changed or had_residence!=has_residence or bool(lots[i].get("local_demo",false))!=demo or (i==previous_test_seat and previous_test_seat!=local_lion_test_seat)
 		var farm_changed:=previous_expanded!=expanded or (expanded and previous_farm!=farm)
 		# Old path retained only for offline same-receipt A/B timing.
 		if legacy_full_plot_receipt_review:
@@ -480,6 +506,7 @@ func _strategy_ready(data: Dictionary) -> void:
 		lots[i].expanded=expanded
 		lots[i].name=owner_name
 		lots[i].owned=i==own_seat
+		lots[i]["local_demo"]=demo
 		if not exterior_ready:continue
 		if changed:
 			_build_plot(i)
@@ -490,13 +517,15 @@ func _strategy_ready(data: Dictionary) -> void:
 				# Same architectural stage: retain the existing structure, trees
 				# and decor. The real level still advances in HUD/price receipts.
 				home_bounds_by_tier[tier]=home_bounds_by_tier[previous_tier]
-	account_layer.hide()
-	if not was_ready:
-		_focus_own()
-	else:
-		_refresh_private()
-		_update_info()
-	production_coordinator.update_receipt(snapshot)
+	configure_distant_architecture(int(data.memberCount)+local_village_preview_count)
+
+func _toggle_local_village_preview()->void:
+	if not world_ready or private_view or request_busy or _palace_practice_active():return
+	_clear_outdoor_selection()
+	outdoor_royal_hud.hide_modal()
+	local_village_preview_enabled=not local_village_preview_enabled
+	_apply_village_display(snapshot,local_lion_test_seat)
+	_update_info()
 
 func _valid_snapshot(data: Dictionary) -> bool:
 	if int(data.get("schemaVersion",0))!=2 or int(data.get("capacity",0))!=LOT_COUNT or int(data.get("npcHomes",0))!=20:
@@ -1044,6 +1073,7 @@ func _signed_out() -> void:
 	if is_instance_valid(private_court):
 		if is_instance_valid(private_court.story_panel):private_court.story_panel.clear_session()
 		if is_instance_valid(private_court.hero_panel):private_court.hero_panel.clear_session()
+	local_village_preview_count=0
 	configure_distant_architecture(0)
 	if is_instance_valid(resident_request_panel):resident_request_panel.clear()
 	resident_panel_index=-1
@@ -1075,6 +1105,7 @@ func _signed_out() -> void:
 		lots[i].expanded=false
 		lots[i].name=""
 		lots[i].owned=false
+		lots[i]["local_demo"]=false
 		if changed and exterior_ready:
 			_build_plot(i)
 	panel.hide()
@@ -1133,6 +1164,7 @@ func _update_info() -> void:
 			outdoor_royal_hud.starter_pack_unclaimed=false
 			outdoor_royal_hud.language_changed(language)
 			outdoor_royal_hud.set_quality_caption(_render_quality_caption(language))
+			outdoor_royal_hud.set_local_preview(false,0)
 			outdoor_royal_hud.apply_receipt({},"",-1,"",0,false,false)
 		return
 	var r: Dictionary=snapshot.resources
@@ -1152,6 +1184,7 @@ func _update_info() -> void:
 		outdoor_royal_hud.starter_pack_unclaimed=_starter_pack_unclaimed()
 		outdoor_royal_hud.language_changed(language)
 		outdoor_royal_hud.set_quality_caption(_render_quality_caption(language))
+		outdoor_royal_hud.set_local_preview(local_village_preview_enabled,local_village_preview_count)
 		outdoor_royal_hud.apply_receipt(r,str(own.name),int(own.tier),str(title.get(language,"")),int(snapshot.memberCount),true,request_busy)
 	upgrade_button.disabled=request_busy or not is_own or int(own.tier)>=snapshot.catalog.home.size()
 	expand_button.disabled=request_busy or not is_own or int(own.tier)<1 or bool(own.expanded)
@@ -1160,6 +1193,8 @@ func _update_info() -> void:
 	if selected>=0:
 		var lot: Dictionary=lots[selected]
 		var name:=str(lot.name) if not str(lot.name).is_empty() else _t("أرض متاحة","Available land")
+		if bool(lot.get("local_demo",false)):
+			name=_t("قلعة تجريبية محلية","Local test castle")
 		info.text=_t("الأرض %d | %s | القلعة %d | المزرعة %d","Plot %d | %s | Castle %d | Farm %d")%[selected+1,name,int(lot.tier),int(lot.farmTier)]
 		if is_own and int(own.tier)<snapshot.catalog.home.size():
 			var prices: Array=snapshot.catalog.home
