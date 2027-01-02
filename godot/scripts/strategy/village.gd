@@ -833,9 +833,11 @@ vec2 rotated(vec2 p) { return vec2(0.866*p.x+0.5*p.y,-0.5*p.x+0.866*p.y); }
 vec2 unrotated(vec2 p) { return vec2(0.866*p.x-0.5*p.y,0.5*p.x+0.866*p.y); }
 // Two genuine rock scans across different scales. Interrupted, rotated
 // fractures expose the strata without creating regular orange bands.
-vec3 cliff_color(vec3 p,vec3 n) {
+vec3 cliff_weights(vec3 n) {
 	vec3 w=pow(abs(n),vec3(3.0));
-	w/=max(w.x+w.y+w.z,0.0001);
+	return w/max(w.x+w.y+w.z,0.0001);
+}
+vec3 cliff_color(vec3 p,vec3 w) {
 	vec3 rock=texture(rock_tex,p.zy/4.4).rgb*w.x
 		+texture(rock_tex,p.xz/5.1).rgb*w.y
 		+texture(rock_tex,p.xy/4.4).rgb*w.z;
@@ -856,9 +858,7 @@ vec3 cliff_color(vec3 p,vec3 n) {
 	// this darkens the linear response while preserving scanned detail.
 	return graded*(0.49+mineral*.17)*mix(vec3(.75,.81,.88),vec3(1.17,1.12,1.06),fractured)*vec3(.94,.97,1.01);
 }
-vec3 cliff_normal(vec3 p,vec3 n) {
-	vec3 w=pow(abs(n),vec3(3.0));
-	w/=max(w.x+w.y+w.z,0.0001);
+vec3 cliff_normal(vec3 p,vec3 n,vec3 w) {
 	vec2 bx=texture(rock_normal_tex,p.zy/4.4).xy*2.0-1.0;
 	vec2 by=texture(rock_normal_tex,p.xz/5.1).xy*2.0-1.0;
 	vec2 bz=texture(rock_normal_tex,p.xy/4.4).xy*2.0-1.0;
@@ -884,67 +884,15 @@ void fragment() {
 	// Static, low-frequency blends share one linear data sample in the
 	// near world. All full-resolution photographic samples remain intact.
 	// At the edge blend back to the original exact shader equations.
-	vec4 macro;
+	vec4 macro=vec4(0.0);
 	float macro_edge=max(abs(p.x),abs(p.y));
-	if (baked_macros && macro_edge<126.0) {
+	bool atlas_macro=baked_macros && macro_edge<126.0;
+	if (atlas_macro) {
 		macro=texture(terrain_macro_masks,(p+vec2(128.0))/256.0);
 	} else {
-		macro=vec4(noise2(p*0.036+vec2(4.1,9.3))*0.70+noise2(p*0.112-vec2(5.0,3.0))*0.30,
-			noise2(p*.42+vec2(8.0)),noise2(p*.087+vec2(6.8,-1.2)),noise2(p*.015+vec2(9.2,2.7)));
+		macro.r=noise2(p*0.036+vec2(4.1,9.3))*0.70+noise2(p*0.112-vec2(5.0,3.0))*0.30;
 	}
 	float field=macro.r;
-	float edge=max(abs(p.x)/95.0,abs(p.y)/93.0);
-	// The survey stays level, but no artificial rectangular green belt.
-	// Several scales of irregular drainage and dry patches break up the
-	// repeated photo tiles and soften the transition to the dry footslopes.
-	float broad=macro.a;
-	float boundary=smoothstep(0.64,1.20,edge+(broad-.5)*.44);
-	// The approved rocky terrain geometry and camera never change. A
-	// greener valley like the new photographic references is achieved by
-	// weathered meadow, dry hollows and rock masks on those same triangles.
-	float meadow=mix(.71,.99,smoothstep(.19,.80,field));
-	float mottling=macro.g;
-	float dry=macro.b;
-	float greenery=clamp(meadow*(.79+.14*mottling+.07*dry)+.06*boundary,0.0,.98);
-	// A main winding dirt avenue and narrow worn connector trails follow
-	// the gaps between the real parcels, rather than running under houses.
-	// Off the village survey, a softly meandering track leads uphill.
-	// Compute only the terrain paths actually present in this world.
-	// The former private branch discarded the public avenue/connectors
-	// after calculating their mod/sin/noise on every visible terrain pixel.
-	float distant_track=0.0;
-	// Outside these intervals the original smoothstep products are
-	// identically zero. Avoid per-fragment pow/sin on the entire valley.
-	if (!skip_zero_terrain_work || (p.y>89.0 && p.y<275.0)) {
-		float uphill=abs(p.x-23.0-22.0*sin((p.y-100.0)*.014)-.008*pow(max(0.0,p.y-96.0),1.6));
-		distant_track=(1.0-smoothstep(.95,2.5,uphill))*smoothstep(89.0,112.0,p.y)*(1.0-smoothstep(240.0,275.0,p.y));
-	}
-	float worn;
-	if (private_estate) {
-		float back_trail=0.0;
-		if (!skip_zero_terrain_work || (p.y<-31.0 && p.y>-155.0)) {
-			float hinterland=abs(p.x-(17.0+10.0*sin(p.y*.026)+.0021*p.y*p.y));
-			back_trail=(1.0-smoothstep(.65,1.8,hinterland))*smoothstep(31.0,53.0,-p.y)*(1.0-smoothstep(111.0,155.0,-p.y));
-		}
-		worn=max(back_trail,distant_track);
-	} else {
-		float avenue_mask=0.0;
-		if (!skip_zero_terrain_work || abs(p.y)<162.0) {
-			float avenue=abs(p.x-1.7*sin(p.y*.045)-.55*sin(p.y*.16));
-			avenue_mask=(1.0-smoothstep(2.0,3.7,avenue))*(1.0-smoothstep(120.0,162.0,abs(p.y)));
-		}
-		float connectors=0.0;
-		if (!skip_zero_terrain_work || (abs(p.x)>13.8 && abs(p.x)<84.0 && abs(p.y)<73.0)) {
-			float lane_z=abs(mod(p.y+77.0+.38*sin(p.x*.30),14.0)-7.0);
-			float lane_x=abs(mod(abs(p.x)-14.75+6.75+.17*sin(p.y*.34),13.5)-6.75);
-			float parcel_extent=(1.0-smoothstep(76.0,84.0,abs(p.x)))*(1.0-smoothstep(65.0,73.0,abs(p.y)));
-			float path_wear=smoothstep(.18,.65,noise2(p*.058+vec2(7.1,4.4)));
-			connectors=max((1.0-smoothstep(.36,1.22,lane_z)),(1.0-smoothstep(.20,.58,lane_x)))*parcel_extent*smoothstep(13.8,15.4,abs(p.x))*(.40+.60*path_wear);
-		}
-		worn=max(max(avenue_mask,connectors),distant_track);
-	}
-	if (!private_estate && abs(p.x)<100.0 && abs(p.y)<100.0) { worn=max(worn, texture(exact_public_road,(p+vec2(100.0))/200.0).r); }
-	greenery*=1.0-worn*(.94+.05*mottling);
 	float steep=clamp(1.0-n.y,0.0,1.0);
 	// Exposed rugged crests remain stone, with realistic grass-covered
 	// lower foothills instead of an abrupt soil/rock boundary at 25 m.
@@ -957,21 +905,83 @@ void fragment() {
 		float outcrop=noise2(p*.071+vec2(world_p.y*.041,7.7));
 		rock*=0.76+0.24*smoothstep(.22,.65,outcrop);
 	}
-	greenery*=1.0-smoothstep(.12,.43,steep)*.74;
 
 	vec3 result;
 	vec3 shade_normal=n;
 	if (rock>0.985) {
-		result=cliff_color(world_p,n);
-		shade_normal=cliff_normal(world_p,n);
+		vec3 weights=cliff_weights(n);
+		result=cliff_color(world_p,weights);
+		shade_normal=cliff_normal(world_p,n,weights);
 	} else {
+		// A pure rock fragment never uses these fields, road masks or
+		// photos. Keep the original terrain equations on mixed ground.
+		if (!atlas_macro) {
+			macro.gba=vec3(noise2(p*.42+vec2(8.0)),noise2(p*.087+vec2(6.8,-1.2)),noise2(p*.015+vec2(9.2,2.7)));
+		}
+		float edge=max(abs(p.x)/95.0,abs(p.y)/93.0);
+		// The survey stays level, but no artificial rectangular green belt.
+		// Several scales of irregular drainage and dry patches break up the
+		// repeated photo tiles and soften the transition to the dry footslopes.
+		float broad=macro.a;
+		float boundary=smoothstep(0.64,1.20,edge+(broad-.5)*.44);
+		// The approved rocky terrain geometry and camera never change. A
+		// greener valley like the new photographic references is achieved by
+		// weathered meadow, dry hollows and rock masks on those same triangles.
+		float meadow=mix(.71,.99,smoothstep(.19,.80,field));
+		float mottling=macro.g;
+		float dry=macro.b;
+		float greenery=clamp(meadow*(.79+.14*mottling+.07*dry)+.06*boundary,0.0,.98);
+		// A main winding dirt avenue and narrow worn connector trails follow
+		// the gaps between the real parcels, rather than running under houses.
+		// Off the village survey, a softly meandering track leads uphill.
+		// Compute only the terrain paths actually present in this world.
+		// The former private branch discarded the public avenue/connectors
+		// after calculating their mod/sin/noise on every visible terrain pixel.
+		float distant_track=0.0;
+		// Outside these intervals the original smoothstep products are
+		// identically zero. Avoid per-fragment pow/sin on the entire valley.
+		if (!skip_zero_terrain_work || (p.y>89.0 && p.y<275.0 && p.x>-1.51 && p.x<82.0)) {
+			float uphill=abs(p.x-23.0-22.0*sin((p.y-100.0)*.014)-.008*pow(max(0.0,p.y-96.0),1.6));
+			distant_track=(1.0-smoothstep(.95,2.5,uphill))*smoothstep(89.0,112.0,p.y)*(1.0-smoothstep(240.0,275.0,p.y));
+		}
+		float worn;
+		if (private_estate) {
+			float back_trail=0.0;
+			if (!skip_zero_terrain_work || (p.y<-31.0 && p.y>-155.0 && abs(p.x-(17.0+.0021*p.y*p.y))<11.81)) {
+				float hinterland=abs(p.x-(17.0+10.0*sin(p.y*.026)+.0021*p.y*p.y));
+				back_trail=(1.0-smoothstep(.65,1.8,hinterland))*smoothstep(31.0,53.0,-p.y)*(1.0-smoothstep(111.0,155.0,-p.y));
+			}
+			worn=max(back_trail,distant_track);
+		} else {
+			float avenue_mask=0.0;
+			if (!skip_zero_terrain_work || (abs(p.y)<162.0 && abs(p.x)<5.96)) {
+				float avenue=abs(p.x-1.7*sin(p.y*.045)-.55*sin(p.y*.16));
+				avenue_mask=(1.0-smoothstep(2.0,3.7,avenue))*(1.0-smoothstep(120.0,162.0,abs(p.y)));
+			}
+			float connectors=0.0;
+			if (!skip_zero_terrain_work || (abs(p.x)>13.8 && abs(p.x)<84.0 && abs(p.y)<73.0)) {
+				float lane_z=abs(mod(p.y+77.0+.38*sin(p.x*.30),14.0)-7.0);
+				float lane_x=abs(mod(abs(p.x)-14.75+6.75+.17*sin(p.y*.34),13.5)-6.75);
+				float parcel_extent=(1.0-smoothstep(76.0,84.0,abs(p.x)))*(1.0-smoothstep(65.0,73.0,abs(p.y)));
+				float lane=max((1.0-smoothstep(.36,1.22,lane_z)),(1.0-smoothstep(.20,.58,lane_x)));
+				if (!skip_zero_terrain_work || lane>0.0) {
+					float path_wear=smoothstep(.18,.65,noise2(p*.058+vec2(7.1,4.4)));
+					connectors=lane*parcel_extent*smoothstep(13.8,15.4,abs(p.x))*(.40+.60*path_wear);
+				}
+			}
+			worn=max(max(avenue_mask,connectors),distant_track);
+		}
+		if (!private_estate && abs(p.x)<100.0 && abs(p.y)<100.0) { worn=max(worn, texture(exact_public_road,(p+vec2(100.0))/200.0).r); }
+		greenery*=1.0-worn*(.94+.05*mottling);
+		greenery*=1.0-smoothstep(.12,.43,steep)*.74;
 		// Two actual metre-scale photographs break the visible blurred
 		// macro texture. Near details: real dust, stones, leaf litter, grass.
+		vec2 rotated_p=rotated(p);
 		vec3 e1=texture(earth_tex,p/1.65).rgb;
-		vec3 e2=texture(earth_tex,rotated(p)/4.7+vec2(0.31,0.64)).rgb;
+		vec3 e2=texture(earth_tex,rotated_p/4.7+vec2(0.31,0.64)).rgb;
 		vec3 earth=mix(e1,e2,0.21+0.32*field)*(0.76+0.15*field)*vec3(1.0,.96,.89);
 		vec3 g1=texture(grass_tex,p/1.78).rgb;
-		vec3 g2=texture(grass_tex,rotated(p)/4.3+vec2(0.61,0.22)).rgb;
+		vec3 g2=texture(grass_tex,rotated_p/4.3+vec2(0.61,0.22)).rgb;
 		// Leaf scan naturally contains dry soil. A gentle green grade brings
 		// living vegetation back without painting a flat artificial color.
 		// Existing CC0 leafy-grass scan already has real leaves, soil and
@@ -988,8 +998,9 @@ void fragment() {
 		vec3 bump=vec3(relief.x,0.0,relief.y);
 		shade_normal=normalize(n+bump-n*dot(bump,n));
 		if (rock>0.015) {
-			result=mix(result,cliff_color(world_p,n),rock);
-			shade_normal=normalize(mix(shade_normal,cliff_normal(world_p,n),rock));
+			vec3 weights=cliff_weights(n);
+			result=mix(result,cliff_color(world_p,weights),rock);
+			shade_normal=normalize(mix(shade_normal,cliff_normal(world_p,n,weights),rock));
 		}
 	}
 	// Baked ambient horizon occlusion retains natural ravines. The

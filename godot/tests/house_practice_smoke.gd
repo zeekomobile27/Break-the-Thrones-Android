@@ -67,7 +67,7 @@ func _run()->void:
 			var end:=t[-1]
 			var local_end:=home.to_local(Vector3(end.x,0,end.y))
 			assert(absf(local_end.x)<2.46 and local_end.z<-.66 and local_end.z>-4.2)
-			assert(absf((end-Vector2(route.face)).dot(Vector2(route.front))-1.36)<.005)
+			assert(absf((end-Vector2(route.face)).dot(Vector2(route.front))-2.21)<.005)
 		assert(absf(angle_difference(float(route.heading),PI))<.001)
 		var ends:Array[Vector2]=[]
 		for t in route.tracks:ends.append(t[-1])
@@ -238,17 +238,17 @@ func _run()->void:
 	assert(lifted.all(func(height):return height<.040),"Rehearsal lifted both feet off the ground")
 	print("HOUSE_STRIKE maximum simultaneous ankle lift=",lifted)
 	if DisplayServer.get_name()!="headless" and not OS.get_environment("LOTV_HOUSE_PRACTICE_VISUAL").is_empty():
-		# Show the planted cutting phase with its weight over the lead foot.
+		# Show the waist-level cut just after it crosses the center.
 		for j in trial.actors.size():
 			var a:Node3D=trial.actors[j]
-			a.animation_player.seek(a.animation_player.current_animation_length*(.38+.015*j),true)
+			a.animation_player.seek(a.animation_player.current_animation_length*(.52+.006*j),true)
 			a.skeleton.force_update_all_bone_transforms()
 	await _capture("house-formation-strike")
 	for i in 40:
 		if trial.phase=="burning":break
 		for a in trial.actors:a.animation_player.advance(.1)
 		trial._process(.1)
-	assert(trial.phase=="burning" and is_instance_valid(trial.fire_fx))
+	assert(trial.phase=="burning" and is_instance_valid(trial.fire_fx),"House should burn after the cut settles: "+str(trial.phase))
 	assert(trial.fire_fx.flames.emitting and trial.fire_fx.smoke.emitting and trial.fire_fx.flames.amount==72 and trial.fire_fx.smoke.amount==56)
 	assert(trial.fire_fx.get_child_count()==4 and trial.fire_fx.embers.emitting)
 	assert(not architecture[chosen].visible and architecture[chosen].material_overlay==null and trial.damage_fx.ruin.visible and trial.damage_fx.broken_core.visible)

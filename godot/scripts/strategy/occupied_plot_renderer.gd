@@ -9,12 +9,15 @@ const FRUSTUM_PAD:=CAMERA_RECHECK+.025
 const OVERVIEW_ENTER:=185.0
 const OVERVIEW_EXIT:=167.0
 const OVERVIEW_CELL:=80.0
+const OVERVIEW_COALESCE_RECHECK:=.75
 # Camera focus is grounded and its approved fixed pitch is .56 radians.
 # At the exit threshold, even the lowest camera is above these ranges.
 const OVERVIEW_MIN_EYE_Y:=88.0
 var host:Node3D
 var dirty:=true
 var groups:Dictionary={}
+var render_groups:Array[Dictionary]=[]
+var render_holders:Array[Dictionary]=[]
 var rows:Array[Dictionary]=[]
 var holders:Array[Dictionary]=[]
 # NPC stock architecture uses the same native stream, separately from the
@@ -58,6 +61,10 @@ var overview_active:=false
 var overview_buckets:Dictionary={}
 var overview_native_rows:Array[Dictionary]=[]
 var overview_native_stock:Array[Dictionary]=[]
+var overview_aggregates:Array[Dictionary]=[]
+var overview_last_pose:=Transform3D.IDENTITY
+var overview_last_size:=Vector2.ZERO
+var overview_last_fov:=0.0
 var overview_writes:=0
 var last_fov:=0.0
 
@@ -151,7 +158,9 @@ func _include(source:GeometryInstance3D,plot_row:Dictionary,inverse:Transform3D,
 	if not groups.has(key):
 		groups[key]={"mesh":mesh,"shadow":source.cast_shadow,"layers":source.layers,"gi":source.gi_mode,
 			"lod_bias":source.lod_bias,"extra":source.extra_cull_margin,"ignore":source.ignore_occlusion_culling,
-			"nodes":{},"selected":{},"signature":{},"lod_data":_native_lod_description(mesh),"npc_stock":npc_stock}
+			"nodes":{},"selected":{},"signature":{},"lod_data":_native_lod_description(mesh),"npc_stock":npc_stock,
+			"index":render_groups.size(),"bands":[]}
+		render_groups.append(groups[key])
 	var group:Dictionary=groups[key]
 	if not group.has("triangle_bands"):
 		# At a fixed imported threshold the entire surface-level triangle
@@ -161,6 +170,10 @@ func _include(source:GeometryInstance3D,plot_row:Dictionary,inverse:Transform3D,
 		for edge in group.lod_data.thresholds:totals.append(_triangles_uncached(group,edge))
 		group.triangle_bands=totals
 		group.surface_count=mesh.get_surface_count()
+		for i in totals.size():
+			var members:Array=[]
+			group.bands.append({"rows":members,"instances":0,"nearest":INF,"bounds":AABB()})
+			group.selected[i]=members
 	var scale_abs:=source.global_transform.basis.get_scale().abs()
 	var source_scale:=maxf(scale_abs.x,maxf(scale_abs.y,scale_abs.z))
 	var architecture:=false
@@ -171,7 +184,7 @@ func _include(source:GeometryInstance3D,plot_row:Dictionary,inverse:Transform3D,
 			break
 		ancestor=ancestor.get_parent()
 	var row:Dictionary={"source":source,"mesh":mesh,"key":key,"transforms":transforms,
-		"bounds":bounds,"center":bounds.get_center(),"half":bounds.size*.5,"local_bounds":local_bounds,"packed":packed,"count":transforms.size(),"architecture":architecture,"effective_scale":maxf(.001,source_scale*source.lod_bias),
+		"group_index":group.index,"bounds":bounds,"center":bounds.get_center(),"half":bounds.size*.5,"local_bounds":local_bounds,"packed":packed,"count":transforms.size(),"architecture":architecture,"effective_scale":maxf(.001,source_scale*source.lod_bias),
 		"begin":source.visibility_range_begin,"end":source.visibility_range_end,
 		"begin_margin":source.visibility_range_begin_margin,"end_margin":source.visibility_range_end_margin,
 		"range_initialized":false,"range_active":true,"extra":source.extra_cull_margin,"plot":plot_row.index,"index":rows.size(),
@@ -279,9 +292,15 @@ func invalidate()->void:
 	npc_original_stock_draws=0
 	npc_batched_stock_draws=0
 	groups.clear()
+	render_groups.clear()
+	render_holders.clear()
 	for bucket in overview_buckets.values():
 		bucket.node.free()
 	overview_buckets.clear()
+	for plan in overview_aggregates:
+		plan.aggregate.node.free()
+	overview_aggregates.clear()
+	overview_last_size=Vector2.ZERO
 	overview_native_rows.clear()
 	overview_native_stock.clear()
 	overview_active=false
@@ -298,6 +317,7 @@ func _rebuild()->void:
 	var inverse:=global_transform.affine_inverse()
 	for i in host.lots.size():_collect_plot(i,inverse)
 	_collect_npc_stock(inverse)
+	render_holders.assign(holders+npc_holders)
 	if overview_enabled:_prepare_overview()
 	if patch_tool!=null:
 		merged_patch=MeshInstance3D.new()
@@ -333,29 +353,92 @@ func _prepare_overview()->void:
 		bucket.scale=maxf(bucket.scale,row.effective_scale)
 		bucket.architecture=bucket.architecture and (row.architecture or row.npc_stock)
 		if row.npc_stock:row.overview_key=key
+	var mergeable:Dictionary={}
 	for bucket in overview_buckets.values():
-		var group:Dictionary=groups[bucket.rows[0].key]
-		var mm:=MultiMesh.new()
-		mm.transform_format=MultiMesh.TRANSFORM_3D
-		mm.mesh=group.mesh
-		mm.instance_count=bucket.count
-		var node:=MultiMeshInstance3D.new()
-		node.name="OverviewSector"
-		node.multimesh=mm
-		node.cast_shadow=group.shadow
-		node.layers=group.layers
-		node.gi_mode=group.gi
-		node.extra_cull_margin=group.extra
-		node.ignore_occlusion_culling=group.ignore
-		# Use native imported LOD per bounded sector. At map scale the
-		# rigid facade can use a coarser index tier with its original
-		# material, UVs and texels. Mutable and close art use their old tiers.
-		node.lod_bias=maxf(.001,float(bucket.scale)/(3.75 if bucket.architecture else 1.0))
-		node.hide()
-		add_child(node)
-		bucket.node=node
-		bucket.npc_stock=group.npc_stock
-		_write_overview_bucket(bucket)
+		var key:String=bucket.rows[0].key
+		var group:Dictionary=groups[key]
+		_make_overview_batch(bucket,group)
+		bucket.grouped=false
+		if bucket.npc_stock:continue
+		if not mergeable.has(key):mergeable[key]=[]
+		mergeable[key].append(bucket)
+	for key in mergeable:
+		var sectors:Array=mergeable[key]
+		if sectors.size()<2:continue
+		var group:Dictionary=groups[key]
+		# If the catalog could not describe an imported mesh, retain its
+		# ordinary native sector LOD on the baseline path.
+		if group.lod_data.thresholds.is_empty() and not MOBILE_CACHE.key(group.mesh).is_empty():continue
+		var aggregate:Dictionary={"rows":[],"count":0,"scale":0.0,"architecture":false}
+		for sector in sectors:
+			aggregate.rows.append_array(sector.rows)
+			aggregate.count+=int(sector.count)
+			aggregate.scale=maxf(aggregate.scale,float(sector.scale))
+		_make_overview_batch(aggregate,group)
+		overview_aggregates.append({"aggregate":aggregate,"sectors":sectors,
+			"thresholds":group.lod_data.thresholds,"active":false})
+
+func _make_overview_batch(bucket:Dictionary,group:Dictionary)->void:
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.mesh=group.mesh
+	mm.instance_count=bucket.count
+	var node:=MultiMeshInstance3D.new()
+	node.name="OverviewSector"
+	node.multimesh=mm
+	node.cast_shadow=group.shadow
+	node.layers=group.layers
+	node.gi_mode=group.gi
+	node.extra_cull_margin=group.extra
+	node.ignore_occlusion_culling=group.ignore
+	node.lod_bias=maxf(.001,float(bucket.scale)/(3.75 if bucket.architecture else 1.0))
+	node.hide()
+	add_child(node)
+	bucket.node=node
+	bucket.npc_stock=group.npc_stock
+	_write_overview_bucket(bucket)
+	bucket.world_bounds=(global_transform*mm.custom_aabb).grow(float(group.extra))
+
+func _overview_fully_inside(box:AABB,planes:Array[Plane])->bool:
+	var center:=box.get_center()
+	var half:=box.size*.5
+	for plane in planes:
+		var radius:=plane.normal.abs().dot(half)
+		if plane.distance_to(center)+radius>-OVERVIEW_COALESCE_RECHECK:return false
+	return true
+
+func _sync_overview_aggregates(camera:Camera3D)->void:
+	var pose:=camera.global_transform
+	var size:=get_viewport().get_visible_rect().size
+	if size==overview_last_size and camera.fov==overview_last_fov and pose.basis.is_equal_approx(overview_last_pose.basis) and pose.origin.distance_squared_to(overview_last_pose.origin)<OVERVIEW_COALESCE_RECHECK*OVERVIEW_COALESCE_RECHECK:return
+	overview_last_pose=pose
+	overview_last_size=size
+	overview_last_fov=camera.fov
+	var planes:=camera.get_frustum()
+	var pixel_scale:=2.0*tan(deg_to_rad(camera.fov)*.5)*get_viewport().mesh_lod_threshold/maxf(1.0,size.x)
+	for plan in overview_aggregates:
+		var aggregate:Dictionary=plan.aggregate
+		var combine:=_overview_fully_inside(aggregate.world_bounds,planes)
+		if combine and not plan.thresholds.is_empty():
+			var nearest:=INF
+			var farthest:=0.0
+			for sector in plan.sectors:
+				var old_bias:float=sector.node.lod_bias
+				var distance:=_distance_to_bounds(pose.origin,sector.world_bounds)
+				nearest=minf(nearest,maxf(.001,distance-OVERVIEW_COALESCE_RECHECK)/old_bias)
+				farthest=maxf(farthest,(distance+OVERVIEW_COALESCE_RECHECK)/old_bias)
+			# Use exactly the same index tier per surface as the separate
+			# sectors. A merged AABB must not select a heavier or softer tier.
+			combine=_band(plan.thresholds,nearest*pixel_scale)==_band(plan.thresholds,farthest*pixel_scale)
+			if combine:
+				var native_distance:=_distance_to_bounds(pose.origin,aggregate.world_bounds)
+				aggregate.node.lod_bias=maxf(.001,native_distance/maxf(.001,(nearest+farthest)*.5))
+		if combine==bool(plan.active):continue
+		plan.active=combine
+		aggregate.node.visible=combine
+		for sector in plan.sectors:
+			sector.grouped=combine
+			sector.node.visible=not combine
 
 func _write_overview_bucket(bucket:Dictionary)->void:
 	var mm:MultiMesh=bucket.node.multimesh
@@ -388,7 +471,12 @@ func _update_overview_npc_counts()->void:
 
 func _set_overview(value:bool)->void:
 	overview_active=value
+	overview_last_size=Vector2.ZERO
+	for plan in overview_aggregates:
+		plan.active=false
+		plan.aggregate.node.hide()
 	for bucket in overview_buckets.values():
+		bucket.grouped=false
 		bucket.node.visible=value and bucket.active_count>0
 	for row in overview_native_rows:
 		row.source.visible=value
@@ -511,7 +599,8 @@ func _write_transform(buffer:PackedFloat32Array,start:int,t:Transform3D)->void:
 	buffer[start+4]=t.basis.x.y;buffer[start+5]=t.basis.y.y;buffer[start+6]=t.basis.z.y;buffer[start+7]=t.origin.y
 	buffer[start+8]=t.basis.x.z;buffer[start+9]=t.basis.y.z;buffer[start+10]=t.basis.z.z;buffer[start+11]=t.origin.z
 
-func _submit(group:Dictionary,band:int,visible:Array)->void:
+func _submit(group:Dictionary,band:int,selection:Dictionary)->void:
+	var visible:Array=selection.rows
 	if group.signature.has(band):
 		var previous:Array=group.signature[band]
 		if previous.size()==visible.size():
@@ -521,7 +610,7 @@ func _submit(group:Dictionary,band:int,visible:Array)->void:
 					same=false
 					break
 			if same:
-				if not visible.is_empty():group.nodes[band].show()
+				if not visible.is_empty() and not group.nodes[band].visible:group.nodes[band].show()
 				return
 	var signature:Array[int]=[]
 	for row in visible:signature.append(row.index)
@@ -532,44 +621,37 @@ func _submit(group:Dictionary,band:int,visible:Array)->void:
 			hidden.multimesh.visible_instance_count=0
 			hidden.hide()
 		return
-	var active_count:=0
-	for row in visible:active_count+=int(row.count)
+	var active_count:int=selection.instances
 	var capacity:=1
 	while capacity<active_count:capacity*=2
 	var node:=_batch_node(group,band,capacity)
 	var mm:=node.multimesh
 	var buffer:=PackedFloat32Array()
-	var ordinal:=0
 	var bounds:=AABB()
 	# Exact rows are immutable until receipt rebuild. Native packed-array
 	# concatenation avoids 12 GDScript writes per transform on every pan.
 	for row in visible:
 		buffer.append_array(row.packed)
 		bounds=_merge(bounds,row.local_bounds)
-		ordinal+=int(row.count)
 	buffer.resize(mm.instance_count*12)
 	mm.custom_aabb=bounds.grow(.005)
+	selection.bounds=(node.global_transform*mm.custom_aabb).grow(float(group.extra))
 	mm.buffer=buffer
-	mm.visible_instance_count=ordinal
+	mm.visible_instance_count=active_count
 	node.show()
-	node.set_meta("active_count",ordinal)
+	node.set_meta("active_count",active_count)
 	upload_count+=1
 
-func _update_exact_lod(group:Dictionary,band:int,visible:Array,eye:Vector3,pixel_scale:float)->void:
-	if visible.is_empty():return
+func _update_exact_lod(group:Dictionary,band:int,selection:Dictionary,eye:Vector3,pixel_scale:float)->void:
 	var node:MultiMeshInstance3D=group.nodes[band]
-	var minimum:=INF
-	var instances:=0
-	for row in visible:
-		minimum=minf(minimum,row.effective_distance)
-		instances+=int(row.count)
+	var minimum:float=selection.nearest
+	var instances:int=selection.instances
 	# GLES3 normally chooses a LOD for the group by its *entire* AABB.
 	# All members here have the same imported per-surface LOD signature.
 	# Normalize the group's bias to its actual nearest member (including
 	# the original scale & bias). Thus a broad AABB cannot force near
 	# detail on every castle; original pixel quality is retained.
-	var world_box:=node.global_transform*node.multimesh.custom_aabb
-	var group_distance:=_distance_to_bounds(eye,world_box.grow(float(group.extra)))
+	var group_distance:=_distance_to_bounds(eye,selection.bounds)
 	var bias:float=1.0
 	if not group.lod_data.thresholds.is_empty():
 		bias=maxf(.001,group_distance/maxf(.001,minimum)) if minimum>.001 and group_distance>.001 else 128.0
@@ -585,7 +667,9 @@ func sync_camera(force:bool=false)->void:
 	var threshold:=OVERVIEW_EXIT if overview_active else OVERVIEW_ENTER
 	var use_overview:bool=overview_enabled and host.distance>=threshold and camera.global_position.y>=OVERVIEW_MIN_EYE_Y
 	if use_overview!=overview_active:_set_overview(use_overview)
-	if overview_active:return
+	if overview_active:
+		_sync_overview_aggregates(camera)
+		return
 	var pose:=camera.global_transform
 	var size:=host.get_viewport().get_visible_rect().size
 	if not force and camera==last_camera and last_size==size and last_fov==camera.fov and last_pose.origin.distance_squared_to(pose.origin)<CAMERA_RECHECK*CAMERA_RECHECK and last_pose.basis.is_equal_approx(pose.basis):return
@@ -611,8 +695,12 @@ func sync_camera(force:bool=false)->void:
 	current_distant_architecture_count=0
 	current_max_distant_error=1.0
 	var pixel_scale:=2.0*tan(deg_to_rad(camera.fov)*.5)*host.get_viewport().mesh_lod_threshold/maxf(1.0,size.x)
-	for group in groups.values():group.selected={}
-	for holder in holders+npc_holders:
+	for group in render_groups:
+		for selection in group.bands:
+			selection.rows.clear()
+			selection.instances=0
+			selection.nearest=INF
+	for holder in render_holders:
 		var npc_stock:bool=bool(holder.get("npc_stock",false))
 		var visible:bool=bool(holder.get("preserve_holder",false)) or _inside_cached(holder.center,holder.half,planes,absolute)
 		if not npc_stock and holder.holder.visible!=visible:holder.holder.visible=visible
@@ -621,7 +709,7 @@ func sync_camera(force:bool=false)->void:
 		for row in holder.rows:
 			if npc_stock and not row.source.visible:continue
 			if not _inside_cached(row.center,row.half,planes,absolute,row.extra) or not _range_active(row,eye):continue
-			var group:Dictionary=groups[row.key]
+			var group:Dictionary=render_groups[row.group_index]
 			var raw_distance:=_distance_to_bounds(eye,row.distance_bounds)
 			var effective:=raw_distance/float(row.effective_scale)
 			var base_error:=effective*pixel_scale
@@ -630,29 +718,30 @@ func sync_camera(force:bool=false)->void:
 			if factor>1.001:
 				current_distant_architecture_count+=1
 				current_max_distant_error=maxf(current_max_distant_error,factor)
-			row.effective_distance=effective*factor
-			var error:=base_error*factor
-			var band:=_band(group.lod_data.thresholds,error)
-			current_original_triangles+=_triangles(group,base_error)*int(row.count)
-			if not group.selected.has(band):group.selected[band]=[]
-			group.selected[band].append(row)
+			var distance_with_detail:=effective*factor
+			var base_band:=_band(group.lod_data.thresholds,base_error)
+			var band:=_band(group.lod_data.thresholds,base_error*factor) if factor!=1.0 else base_band
+			var count:int=row.count
+			current_original_triangles+=int(group.triangle_bands[base_band])*count
+			var selection:Dictionary=group.bands[band]
+			selection.rows.append(row)
+			selection.instances+=count
+			selection.nearest=minf(selection.nearest,distance_with_detail)
 			current_original_draws+=int(group.surface_count)
-			current_visible_instances+=int(row.count)
+			current_visible_instances+=count
 			if npc_stock:
 				npc_visible_stock_count+=1
 				npc_original_stock_draws+=int(group.surface_count)
-	for group in groups.values():
-		var bands:Dictionary={}
-		for band in group.nodes:bands[band]=true
-		for band in group.selected:bands[band]=true
-		for band in bands:
-			var chosen:Array=group.selected.get(band,[])
-			_submit(group,band,chosen)
-			if not chosen.is_empty():
+	for group in render_groups:
+		for band in group.bands.size():
+			var selection:Dictionary=group.bands[band]
+			if selection.instances==0 and not group.nodes.has(band):continue
+			_submit(group,band,selection)
+			if selection.instances>0:
 				current_draw_groups+=1
 				current_batched_draws+=int(group.surface_count)
 				if group.npc_stock:npc_batched_stock_draws+=int(group.surface_count)
-				_update_exact_lod(group,band,chosen,eye,pixel_scale)
+				_update_exact_lod(group,band,selection,eye,pixel_scale)
 	if patch_count>0:
 		current_batched_draws+=1
 		current_batched_triangles+=patch_count*16

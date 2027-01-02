@@ -8,7 +8,7 @@ const ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
 const FIRE=preload("res://scripts/strategy/hero_trial_flame_blade.gd")
 const LIGHTNING=preload("res://scripts/strategy/cosmetic_lightning.gd")
 const SPORTS={"walk":1.25,"run":2.40,"duck":.72}
-const CLIP_LENGTH={"idle":3.0416667,"walk":.94,"run":.64,"duck":1.24,"strike":1.12}
+const CLIP_LENGTH={"idle":3.0416667,"walk":.94,"run":.64,"duck":1.24,"strike":2.25}
 # AnimationLibrary contains only immutable baked relative track paths and
 # keyframes. Every actor keeps its own AnimationPlayer/time/pose. Reuse
 # clips for the same exact imported hero across repeated local rehearsals.
@@ -24,13 +24,14 @@ var blade_start:Node3D
 var blade_tip:Node3D
 var active_motion:=""
 var configured:=false
-var _yard_strike:=false
 var bone:Dictionary={}
 var neutral:Array[Transform3D]=[]
 var feet:Array[Vector3]=[]
 var feet_basis:Array[Quaternion]=[]
 var sword_side:="R"
 var sword_axis_local:=Vector3.UP
+var _blade_reach:=1.0
+var _under_awning:=false
 var forward:=Vector3.BACK
 var rig_scale:=1.0
 var hip_y:=0.0
@@ -44,7 +45,7 @@ var authored_blade_vertex:=-1
 func configure(which:int,practice_only:bool=false,yard_only:bool=false)->bool:
 	if configured or not is_inside_tree() or which<0 or which>=4:return false
 	slot=which
-	_yard_strike=yard_only and slot<2
+	_under_awning=yard_only and slot in [0,2]
 	var res:=load(ASSETS.hero_path(slot)) as PackedScene
 	if res==null:return false
 	model=res.instantiate() as Node3D
@@ -85,7 +86,10 @@ func configure(which:int,practice_only:bool=false,yard_only:bool=false)->bool:
 	else:
 		if not _measure_existing_blade():return false
 		if slot==2:_attach_lightning()
-	var cache_key:="%s:%s:%s"%[ASSETS.hero_path(slot),str(practice_only),str(_yard_strike)]
+	skeleton.force_update_all_bone_transforms()
+	var grip_bone:=_pos("wrist."+sword_side)
+	_blade_reach=(weapon.transform*blade_tip.position).length()*rig_scale if slot==0 else rig_scale*grip_bone.distance_to(skeleton.to_local(blade_tip.global_position))
+	var cache_key:="%s:%s:%s"%[ASSETS.hero_path(slot),str(practice_only),str(_under_awning)]
 	var lib:AnimationLibrary=_trial_clip_cache.get(cache_key)
 	if lib==null:
 		lib=AnimationLibrary.new()
@@ -312,124 +316,89 @@ func _run_gait(phase:float)->void:
 	_two_segment("upperarm."+other,"forearm."+other,"wrist."+other,target,outward+Vector3.DOWN*.65-forward*.40)
 	if slot==0:_curl_first_grip()
 
-# Monotone Hermite interpolation preserves the intended extremes of a
-# sweep while carrying velocity through intermediate keys. Smoothstep per
-# segment caused the weapon to briefly stop between every authored pose.
-func _stroke_curve(times:Array[float],values:Array[float],i:int,t:float)->float:
-	var h:=times[i+1]-times[i]
-	var u:=clampf((t-times[i])/h,0.0,1.0)
-	var slope:=(values[i+1]-values[i])/h
-	var v0:=0.0
-	var v1:=0.0
-	if i>0:
-		var previous:=(values[i]-values[i-1])/(times[i]-times[i-1])
-		if previous*slope>0.0:v0=2.0*previous*slope/(previous+slope)
-	if i<values.size()-2:
-		var following:=(values[i+2]-values[i+1])/(times[i+2]-times[i+1])
-		if following*slope>0.0:v1=2.0*following*slope/(following+slope)
-	var u2:=u*u
-	var u3:=u2*u
-	return (2.0*u3-3.0*u2+1.0)*values[i]+(u3-2.0*u2+u)*h*v0+(-2.0*u3+3.0*u2)*values[i+1]+(u3-u2)*h*v1
+const STRIKE_TIMES: Array[float] = [0.0,.12,.30,.53,.64,.77,.88,.98,1.09,1.19,1.32,1.45,1.70,2.04,2.25]
+# The first move is the lift. The second lowers on the same right side.
+# Only then does the cut travel left, with the wrist kept at waist height.
+const STRIKE_HAND: Array[Vector3] = [
+	Vector3(.14,-.28,.26),Vector3(.14,-.28,.26),Vector3(.25,-.01,.20),
+	Vector3(.24,.30,.09),Vector3(.24,.30,.09),Vector3(.24,.035,.22),
+	Vector3(.25,-.39,.24),Vector3(.25,-.39,.24),Vector3(.12,-.39,.43),
+	Vector3(-.18,-.39,.42),Vector3(-.33,-.39,.34),Vector3(-.34,-.39,.33),
+	Vector3(-.13,-.32,.37),Vector3(.14,-.28,.26),Vector3(.14,-.28,.26)
+]
+const STRIKE_BLADE: Array[Vector3] = [
+	Vector3(.22,-.11,.97),Vector3(.22,-.11,.97),Vector3(.65,.53,.55),
+	Vector3(.36,.91,-.11),Vector3(.36,.91,-.11),Vector3(.89,.43,.18),
+	Vector3(.92,0,.39),Vector3(.92,0,.39),Vector3(.49,0,.87),
+	Vector3(-.61,0,.79),Vector3(-.94,0,.34),Vector3(-.94,0,.34),
+	Vector3(-.39,.10,.91),Vector3(.22,-.11,.97),Vector3(.22,-.11,.97)
+]
 
-# Offset from shoulder (outward, up, forward) and blade directions for each
-# character. The flame wielder cuts up, the crowned fighter cuts down, the
-# wolf drives a short diagonal through the target, and the knight sweeps
-# across from behind the shield. The two awning lanes use a lower guard.
-const STRIKE_TIMES:Array[float]=[0.0,.19,.29,.40,.50,.65,.83,1.0]
-const STRIKE_REACH:Array[float]=[.15,.045,.17,.34,.35,.24,.16,.15]
-const STRIKE_HAND_HEIGHTS=[
-	[-.27,-.39,-.35,-.24,-.13,-.16,-.26,-.27],
-	[-.27,.08,.10,-.07,-.26,-.34,-.28,-.27],
-	[-.28,-.28,-.23,-.17,-.22,-.29,-.28,-.28],
-	[-.25,-.18,-.15,-.16,-.20,-.24,-.27,-.25],
-]
-const STRIKE_BLADE_HEIGHTS=[
-	[.06,-.49,-.67,-.08,.65,.35,.12,.06],
-	[.10,.61,.69,.22,-.56,-.34,.04,.10],
-	[.03,.36,.44,.10,-.42,-.24,.05,.03],
-	[.09,.13,.17,.16,-.05,-.15,.03,.09],
-]
-const STRIKE_BLADE_SIDE=[
-	[.13,.29,.27,.16,.06,.07,.13,.13],
-	[.13,.21,.18,.09,-.10,-.13,.08,.13],
-	[.10,.13,.10,.055,.04,.065,.085,.10],
-	[.13,.37,.36,.16,-.30,-.37,.06,.13],
-]
-const AWNING_HAND:Array[float]=[-.30,-.35,-.34,-.27,-.23,-.29,-.31,-.30]
-const AWNING_BLADE:Array[float]=[.04,-.24,-.44,-.10,.27,.21,.07,.04]
-const AWNING_CUT:Array[float]=[.01,.22,.18,.03,-.24,-.26,.06,.01]
+func _strike_curve(path:Array[Vector3],t:float)->Vector3:
+	var j:=0
+	while j<STRIKE_TIMES.size()-2 and t>STRIKE_TIMES[j+1]:j+=1
+	var dt:float=STRIKE_TIMES[j+1]-STRIKE_TIMES[j]
+	var u:=clampf((t-STRIKE_TIMES[j])/dt,0.0,1.0)
+	var a:Vector3=path[j]
+	var b:Vector3=path[j+1]
+	if a.is_equal_approx(b):return a
+	var left:=Vector3.ZERO
+	var right:=Vector3.ZERO
+	if j>0 and not a.is_equal_approx(path[j-1]):
+		left=(b-path[j-1])*dt/(STRIKE_TIMES[j+1]-STRIKE_TIMES[j-1])
+	if j+2<STRIKE_TIMES.size() and not b.is_equal_approx(path[j+2]):
+		right=(path[j+2]-a)*dt/(STRIKE_TIMES[j+2]-STRIKE_TIMES[j])
+	return a*(2*u*u*u-3*u*u+1)+left*(u*u*u-2*u*u+u)+b*(-2*u*u*u+3*u*u)+right*(u*u*u-u*u)
 
 func _strike(phase:float)->void:
-	var segment:=0
-	while segment<STRIKE_TIMES.size()-2 and phase>STRIKE_TIMES[segment+1]:segment+=1
-	var load_weight:=smoothstep(0.0,.21,phase)*(1.0-smoothstep(.23,.40,phase))
-	var drive:=smoothstep(.23,.42,phase)*(1.0-smoothstep(.53,.79,phase))
-	var follow:=smoothstep(.39,.57,phase)*(1.0-smoothstep(.65,.89,phase))
-	var lateral:=Vector3.UP.cross(forward).normalized()
+	var t:=phase*STRIKE_TIMES[-1]
 	var upper:="upperarm."+sword_side
 	var lower:="forearm."+sword_side
 	var wrist:="wrist."+sword_side
-	var side_sign:=signf(_pos(upper).x)
-	var away:=Vector3(side_sign,0,0)
-	var hip_turn:=side_sign*deg_to_rad(-10.0*load_weight+14.0*drive+5.0*follow)
-	var chest_turn:=side_sign*deg_to_rad(15.0*load_weight-20.0*drive-8.0*follow)
-	var stance_drop:=.19 if _yard_strike and slot==0 else (.115 if _yard_strike else .065)
-	# Shift from the rear leg over the lead leg before the blade accelerates.
-	# Both ankles stay on their support points throughout the strike.
-	_shift_global("pelvis",(forward*(-.075*load_weight+.105*drive+.028*follow)+away*(.036*load_weight-.029*drive)-Vector3.UP*(stance_drop+.085*load_weight+.05*follow))/rig_scale)
-	_global_add("pelvis",lateral,deg_to_rad(5.0*load_weight+7.0*drive))
-	_global_add("pelvis",Vector3.UP,hip_turn)
-	_global_add("spine",lateral,deg_to_rad(7.0+(20.0 if slot==2 else 17.0)*load_weight+9.0*follow-9.0*drive))
-	_global_add("spine",Vector3.UP,chest_turn*.40)
-	_global_add("chest",lateral,deg_to_rad(8.0*load_weight-8.0*drive+10.0*follow))
-	_global_add("chest",Vector3.UP,chest_turn*.60)
-	_global_add("chest",forward,side_sign*deg_to_rad(7.0*load_weight-8.0*drive+5.0*follow))
-	_global_add("head",lateral,deg_to_rad(-4.0-8.0*load_weight-7.0*follow+4.0*drive))
-	_global_add("head",Vector3.UP,-(hip_turn+chest_turn)*.58)
-	for j in 2:
-		var side:String="L" if j==0 else "R"
-		var lead:=side!=sword_side
-		var stagger:=.115 if lead else -.145
-		var sole:=.019 if slot==2 else .0
-		var foot_target:=feet[j]+(forward*stagger+Vector3.UP*sole)/rig_scale
-		_two_segment("thigh."+side,"shin."+side,"foot."+side,foot_target,forward)
-		var pivot:=Quaternion(Vector3.UP,side_sign*deg_to_rad((2.0 if lead else 10.0)*drive))
-		_set_global_rotation("foot."+side,pivot*feet_basis[j])
-
-	var hand_keys:Array[float]=Array(STRIKE_HAND_HEIGHTS[slot],TYPE_FLOAT,&"",null)
-	var blade_keys:Array[float]=Array(STRIKE_BLADE_HEIGHTS[slot],TYPE_FLOAT,&"",null)
-	var side_keys:Array[float]=Array(STRIKE_BLADE_SIDE[slot],TYPE_FLOAT,&"",null)
-	if _yard_strike:
-		hand_keys=AWNING_HAND
-		blade_keys=AWNING_CUT if slot==1 else AWNING_BLADE
-	var hand_y:=_stroke_curve(STRIKE_TIMES,hand_keys,segment,phase)
-	var hand_z:=_stroke_curve(STRIKE_TIMES,STRIKE_REACH,segment,phase)
-	if slot==2:hand_z-=.04*drive
-	var arm_width:float=[.15,.12,.065,.12][slot]
-	if _yard_strike:arm_width=minf(arm_width,.09)
-	var reach_x:=arm_width+(.045 if slot==2 else .07)*load_weight-.05*drive
+	var direction:=signf(_pos(upper).x)
+	var away:=Vector3(direction,0,0)
+	var wind:=smoothstep(.14,.53,t)*(1.0-smoothstep(.65,.90,t))
+	var cut:=smoothstep(.98,1.25,t)*(1.0-smoothstep(1.42,1.85,t))
+	# The approved pose keeps both legs in the same idle stance.
+	_global_add("spine",Vector3.UP,direction*deg_to_rad(-.30*wind+.40*cut))
+	_global_add("chest",Vector3.UP,direction*deg_to_rad(-.55*wind+.75*cut))
+	var hand:=_strike_curve(STRIKE_HAND,t)
+	var blade:=_strike_curve(STRIKE_BLADE,t)
+	if slot==2:hand.x*=.78
+	if t>=.88 and t<=1.45:
+		blade.y=0.0
+	# Raise back toward the same shoulder in the two covered house lanes.
+	# The waist-level cut that follows still travels in front of the actor.
+	if _under_awning:
+		var withdraw:=smoothstep(.10,.189,t)*(1.0-smoothstep(.85,.926,t))
+		var lift:=smoothstep(.10,.189,t)*(1.0-smoothstep(.80,.875,t))
+		hand.z=lerpf(hand.z,-.20,withdraw)
+		blade.z=lerpf(blade.z,-.08,lift)
+		blade.y=maxf(blade.y,.34*lift)
 	var shoulder:=_pos(upper)
-	var target:=shoulder+(away*reach_x+Vector3.UP*hand_y+forward*hand_z)/rig_scale
-	_two_segment(upper,lower,wrist,target,away+Vector3.DOWN*.48-forward*.38*load_weight)
-	var blade_y:=_stroke_curve(STRIKE_TIMES,blade_keys,segment,phase)
-	var blade_side:=_stroke_curve(STRIKE_TIMES,side_keys,segment,phase)
-	_guide_blade((forward*(1.0-.60*absf(blade_y)) + Vector3.UP*blade_y + away*blade_side).normalized())
-
-	var other:="R" if sword_side=="L" else "L"
-	var off_upper:="upperarm."+other
-	var sh:=_pos(off_upper)
-	var outward:=Vector3(signf(sh.x),0,0)
-	var brace:=.17 if slot==3 else .07
-	var shield_width:=.08+.035*load_weight if slot==3 else .11+.05*load_weight
-	var off_target:=sh+(outward*shield_width+forward*(brace+.10*load_weight-.10*drive)-Vector3.UP*(.29-.04*drive))/rig_scale
-	_two_segment(off_upper,"forearm."+other,"wrist."+other,off_target,outward+Vector3.DOWN*.30)
+	var goal:=shoulder+(away*hand.x+Vector3.UP*hand.y+forward*hand.z)/rig_scale
+	var follow:=smoothstep(.98,1.26,t)*(1.0-smoothstep(1.44,1.80,t))
+	_two_segment(upper,lower,wrist,goal,away*(.75-.26*follow)+Vector3.DOWN*.40-forward*.12)
+	# Keep the upper cut clear of adjacent lanes even when their animation
+	# phases differ. The first actor's sword-side lane opens to the outside.
+	blade=blade.normalized()
+	var wrist_lateral:=away.dot(_pos(wrist)-_pos("root"))*rig_scale
+	var right_limit:=1.25 if slot==0 else .52
+	var left_limit:=.65 if slot==0 else .64
+	var projection:=clampf(blade.x,(-left_limit-wrist_lateral)/_blade_reach,(right_limit-wrist_lateral)/_blade_reach)
+	if not is_equal_approx(projection,blade.x):
+		var yz:=Vector2(blade.y,blade.z).normalized()*sqrt(maxf(0.0,1.0-projection*projection))
+		blade=Vector3(projection,yz.x,yz.y)
+	_guide_blade(away*blade.x+Vector3.UP*blade.y+forward*blade.z)
 	if slot==0:_curl_first_grip()
 
 # Allow the current cut to finish before starting the return march.
 func finish_strike_when_grounded()->bool:
 	if active_motion!="strike":return true
 	var phase:float=fposmod(animation_player.current_animation_position/maxf(animation_player.current_animation_length,.001),1.0)
-	if phase>.19 and phase<.76:return false
+	# The hips and feet are always grounded. Wait through the lift and
+	# power stroke, then blend out as the weapon settles toward its guard.
+	if phase>.06 and phase<.78:return false
 	set_motion("idle",0.0)
 	return true
 
@@ -495,9 +464,9 @@ func _add_magic_blade()->void:
 	var local:=wrist_pose.affine_inverse()*hand_frame
 	local.basis=local.basis.scaled(Vector3.ONE/rig_scale)
 	weapon.transform=local
-	sword_axis_local=(wrist_pose.basis.inverse()*y).normalized()
 	blade_start=weapon.guard
 	blade_tip=weapon.tip
+	sword_axis_local=(weapon.transform.basis*(blade_tip.position-blade_start.position)).normalized()
 
 func _measure_existing_blade()->bool:
 	var wrist:="wrist."+sword_side
@@ -576,6 +545,10 @@ func _bake(state:String)->Animation:
 	var sk_path:=str(root_node.get_path_to(skeleton))
 	var rotations:Array[int]=[]
 	var positions:Array[int]=[]
+	var moving_strike_bones:Array[int]=[]
+	if state=="strike":
+		for key in ["spine","chest","upperarm."+sword_side,"forearm."+sword_side,"wrist."+sword_side]:
+			moving_strike_bones.append(bone[key])
 	var pos_bones:Array[int]=[bone["root"],bone["pelvis"]]
 	for i in skeleton.get_bone_count():
 		var path:=NodePath(sk_path+":"+skeleton.get_bone_name(i))
@@ -591,16 +564,20 @@ func _bake(state:String)->Animation:
 	for sample in frames+1:
 		var phase:=float(sample)/float(frames)
 		var cyclic:=0.0 if sample==frames else phase
-		_sample(base,source_length*cyclic)
+		_sample(base,0.0 if state=="strike" else source_length*cyclic)
 		if state in ["walk","run","duck"]:_gait(state,cyclic)
 		elif state=="strike":_strike(cyclic)
 		elif slot==0:_curl_first_grip()
 		skeleton.force_update_all_bone_transforms()
 		var t:=seconds*phase
-		for i in rotations.size():
-			anim.rotation_track_insert_key(rotations[i],t,skeleton.get_bone_pose_rotation(i))
-		for j in pos_bones.size():
-			anim.position_track_insert_key(positions[j],t,skeleton.get_bone_pose_position(pos_bones[j]))
+		if state=="strike" and sample>0:
+			for i in moving_strike_bones:
+				anim.rotation_track_insert_key(rotations[i],t,skeleton.get_bone_pose_rotation(i))
+		else:
+			for i in rotations.size():
+				anim.rotation_track_insert_key(rotations[i],t,skeleton.get_bone_pose_rotation(i))
+			for j in pos_bones.size():
+				anim.position_track_insert_key(positions[j],t,skeleton.get_bone_pose_position(pos_bones[j]))
 	return anim
 
 func set_motion(state:String,speed:float=1.0)->void:

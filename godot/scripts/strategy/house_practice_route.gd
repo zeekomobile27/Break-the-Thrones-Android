@@ -13,6 +13,10 @@ var obstacles:Array[Rect2]=[]
 var circles:Array[Vector3]=[]
 var road_image:Image
 
+# Keep the shoulder-height windup in the open courtyard, beyond the
+# front awning. The party still faces the same door from the same row.
+const STRIKE_LINE_FROM_FACADE:=2.21
+
 func _to_id(p:Vector2)->Vector2i:
 	return Vector2i(roundi(p.x/STEP),roundi(p.y/STEP))
 
@@ -258,7 +262,7 @@ func targets(index:int)->Array[Dictionary]:
 	var door:=Vector2(door3.x,door3.z)
 	var staging:=gate+direction*1.55
 	if not point_clear(staging):return results
-	var line:=face+direction*1.36-tangent*.09
+	var line:=face+direction*STRIKE_LINE_FROM_FACADE-tangent*.09
 	# Formation is centered on the actual front facade. First the two
 	# outer companions, then the inner slots; this avoids crossing a
 	# stopped hero and keeps the measured 1.35m strike separation.

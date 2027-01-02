@@ -187,60 +187,56 @@ func _running_stride_proof(a:Node3D)->void:
 	print("RUN_STRIDE slot=",a.slot," planted step slip=",slip," midstance knee=",knee," maximum hip step=",hip_step," swing height=",ankle_peak," arm pump=",arm_max-arm_min," loop seam=",seam)
 
 # Actual attached/skinned blade must accelerate through a compact
-# power stroke while the stance remains planted instead of gliding.
+# waist-level power stroke, after a separate raise and lower.
 func _strike_power_proof(a:Node3D)->void:
 	var duration:float=a.animation_player.get_animation("trial/strike").length
-	assert(duration<=1.16 and duration>=1.05)
+	assert(is_equal_approx(duration,2.25))
+	var feet:Array[Vector3]=[]
 	var previous:=Vector3.ZERO
 	var peak:=0.0
-	var simultaneous_lift:=0.0
-	var feet:Array[Vector3]=[]
 	var planted_error:=0.0
-	var keys:=["pelvis","spine","chest"]
-	var first_pose:Array[Quaternion]=[]
-	var joint_motion:Array[float]=[0.0,0.0,0.0]
-	var limb_step:=0.0
-	var previous_joint:Array[Quaternion]=[]
-	var torso_min:=INF
-	var torso_max:=-INF
-	var blade_len:=0.0
+	var blade_length:=0.0
 	var blade_error:=0.0
-	for n in 97:
-		var phase:=float(n)/96.0
-		_pose(a,"strike",phase)
+	var torso_error:=0.0
+	var torso:Quaternion
+	var top:=-INF
+	var waist_low:=INF
+	var waist_high:=-INF
+	var loaded:=0.0
+	var far_side:=0.0
+	var side_sign:float=signf(a._pos("upperarm."+a.sword_side).x)
+	var outward:Vector3=(a.global_transform.basis.inverse()*a.skeleton.global_transform.basis*Vector3(side_sign,0,0)).normalized()
+	for n in 109:
+		var time:=float(n)/48.0
+		_pose(a,"strike",time/duration)
 		await process_frame
-		var tip:Vector3=a.blade_tip.global_position
-		var length:float=tip.distance_to(a.blade_start.global_position)
-		if n==0:blade_len=length
-		blade_error=maxf(blade_error,absf(length-blade_len))
-		var axis:Vector3=(a._pos("chest")-a._pos("pelvis")).normalized()
-		var flex:=rad_to_deg(atan2(axis.dot(a.forward),axis.y))
-		torso_min=minf(torso_min,flex);torso_max=maxf(torso_max,flex)
-		for i in keys.size():
-			var q:Quaternion=a.skeleton.get_bone_pose_rotation(a.bone[keys[i]])
-			if n==0:first_pose.append(q);previous_joint.append(q)
-			else:
-				joint_motion[i]=maxf(joint_motion[i],rad_to_deg(first_pose[i].angle_to(q)))
-				limb_step=maxf(limb_step,rad_to_deg(previous_joint[i].angle_to(q)))
-				previous_joint[i]=q
-		if n>0:
-			var v:Vector3=(tip-previous)*96.0/duration
-			peak=maxf(peak,v.length())
-		var lower_foot:=INF
+		var tip:Vector3=a.to_local(a.blade_tip.global_position)
+		var length:float=a.blade_tip.global_position.distance_to(a.blade_start.global_position)
+		var chest:Quaternion=a._rot("chest")
+		if n==0:
+			blade_length=length
+			torso=chest
+		blade_error=maxf(blade_error,absf(length-blade_length))
+		torso_error=maxf(torso_error,rad_to_deg(torso.angle_to(chest)))
+		if time>=.50 and time<=.66:top=maxf(top,tip.y)
+		if time>=.90 and time<=.98:loaded=maxf(loaded,outward.dot(tip))
+		if time>=1.30 and time<=1.42:far_side=minf(far_side,outward.dot(tip))
+		if time>=.90 and time<=1.42:
+			waist_low=minf(waist_low,tip.y)
+			waist_high=maxf(waist_high,tip.y)
+		if time>=.98 and time<=1.32:peak=maxf(peak,tip.distance_to(previous)*48.0)
 		for j in 2:
 			var ankle:Vector3=a._pos("foot."+["L","R"][j])
 			if n==0:feet.append(ankle)
-			lower_foot=minf(lower_foot,(ankle.y-feet[j].y)*a.rig_scale)
 			planted_error=maxf(planted_error,feet[j].distance_to(ankle)*a.rig_scale)
-		simultaneous_lift=maxf(simultaneous_lift,lower_foot)
 		previous=tip
-	print("STRIKE_ARTICULATION slot=",a.slot," pelvis/spine/chest local excursion=",joint_motion," torso flex range=",torso_max-torso_min," largest frame angle=",limb_step," grip length error=",blade_error)
-	print("GROUNDED_STRIKE slot=",a.slot," simultaneous lift=",simultaneous_lift," peak speed=",peak," stance drift=",planted_error)
-	assert(peak>3.5 and peak<29.0,"Missing a controlled, fast sword cut")
-	assert(simultaneous_lift<.018,"Both feet rose during a grounded strike")
-	assert(planted_error<.026,"Feet slide away from the stance during the strike")
-	assert(joint_motion[0]>10.0 and joint_motion[1]>9.0 and joint_motion[2]>8.0 and torso_max-torso_min>14.0,"Strike body remains rigid instead of loading hips and spine")
-	assert(limb_step<8.0 and blade_error<.003,"Strike torso snaps or the blade loses grip")
+	print("HORIZONTAL_STRIKE slot=",a.slot," raised=",top," waist=",waist_low,"–",waist_high,
+		" loaded=",loaded," follow=",far_side," tip speed=",peak," stance drift=",planted_error,
+		" torso excursion=",torso_error," grip length error=",blade_error)
+	assert(planted_error<.002 and torso_error<2.0 and blade_error<.003)
+	assert(top>waist_high+.55 and waist_low>.60 and waist_high<1.25)
+	assert(loaded>.45 and far_side<-.40 and waist_high-waist_low<.16)
+	assert(peak>3.5 and peak<26.0,"Missing a controlled, fast horizontal sword cut")
 
 # Test the actual AnimationPlayer cross-fade used by the route. A
 # requested phase offset must not immediately reposition the torso or
@@ -421,7 +417,7 @@ func _native_review(world:Node3D)->void:
 	DirAccess.make_dir_recursive_absolute(folder)
 	var render_loop_before:=RenderingServer.render_loop_enabled
 	RenderingServer.render_loop_enabled=false
-	for info in [["run",.00],["run",.12],["run",.36],["run",.58],["run",.81],["duck",.15],["strike",.16],["strike",.27],["strike",.39],["strike",.48],["strike",.54],["strike",.67],["strike",.76],["strike",.90]]:
+	for info in [["run",.00],["run",.12],["run",.36],["run",.58],["run",.81],["duck",.15],["strike",.16],["strike",.24],["strike",.27],["strike",.39],["strike",.48],["strike",.54],["strike",.67],["strike",.76],["strike",.90]]:
 		var state:String=info[0]
 		var phase:float=info[1]
 		for a in actors:
