@@ -131,9 +131,15 @@ with zipfile.ZipFile(apk) as z:
             fixture.parent.mkdir(parents=True,exist_ok=True)
             fixture.write_bytes((ROOT/"godot/tests"/base).read_bytes())
         for test, marker in RUNTIME_SMOKES:
-            result=subprocess.run([godot,"--headless","--language","ar","--path",str(dest),"--script",
-                str(ROOT/"godot/tests"/test)],capture_output=True,text=True,timeout=180,
-                env={**os.environ,"LOTV_TEST_LAZY_MOBILE":"1"} if test=="palace_practice_smoke.gd" else None)
+            try:
+                result=subprocess.run([godot,"--headless","--language","ar","--path",str(dest),"--script",
+                    str(ROOT/"godot/tests"/test)],capture_output=True,text=True,timeout=180,
+                    env={**os.environ,"LOTV_TEST_LAZY_MOBILE":"1"} if test=="palace_practice_smoke.gd" else None)
+            except subprocess.TimeoutExpired as error:
+                for output in (error.stdout,error.stderr):
+                    if output:
+                        print(output.decode(errors="replace") if isinstance(output,bytes) else output)
+                raise SystemExit("Exported runtime smoke timed out: "+test) from None
             log=result.stdout+result.stderr
             print(log)
             if result.returncode or marker not in log or any(word in log for word in ("SCRIPT ERROR","Parse Error","Lambda capture","ObjectDB instance was leaked","ObjectDB instances were leaked")):

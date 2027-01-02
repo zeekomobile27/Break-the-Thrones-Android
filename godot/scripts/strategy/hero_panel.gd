@@ -480,11 +480,20 @@ func _side_button(text:String,key:String,texture:Texture2D)->Button:
 	b.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
 	return b
 
+func _stage_state_text()->String:
+	if trial_claimed:return _t("متاح للتجربة مجانًا","Unlocked for free practice")
+	if slot>0:return _t("معاينة فقط","Preview only")
+	return _t("درجة التأهيل %d / 3","Readiness %d / 3")%int(snapshot.get("level",0))
+
 func _render_stage()->void:
 	var stamp:=[visible,language,slot,detail]
+	if slot==0 and detail=="help":
+		stamp.append_array([snapshot.get("level"),snapshot.get("minimumHome")])
 	if slot==0 and detail=="gear" and snapshot.has("shards"):
 		stamp.append_array([snapshot.shards.revision,requesting,not pending.is_empty(),status])
-	if stamp==rendered_stage:return
+	if stamp==rendered_stage:
+		hero_stage_holder.get_node("HeroNameBanner").tooltip_text=_stage_state_text()
+		return
 	rendered_stage=stamp
 	if is_instance_valid(preview) and is_instance_valid(preview.get_parent()):preview.get_parent().remove_child(preview)
 	if not visible:_release_preview()
@@ -533,8 +542,7 @@ func _render_stage()->void:
 	words.add_theme_constant_override("separation",1)
 	banner.add_child(words)
 	words.add_child(ROYAL.label(name_text,25,GOLD))
-	var state:=_t("مملوك للتجربة مؤقتًا","Temporarily unlocked for practice") if trial_claimed else _t("معاينة فقط","Preview only") if slot>0 else _t("درجة التأهيل %d / 3","Readiness %d / 3")%int(snapshot.get("level",0))
-	banner.tooltip_text=state
+	banner.tooltip_text=_stage_state_text()
 	var surround:=Panel.new()
 	surround.name="HeroOrnateStageBorder"
 	surround.mouse_filter=Control.MOUSE_FILTER_IGNORE

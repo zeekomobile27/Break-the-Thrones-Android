@@ -228,7 +228,14 @@ func _layout()->void:
 		_screen_size=screen_size
 		var aspect:=size.x/size.y
 		var pixel_scale:=minf(1.0,minf(720.0/size.x,1600.0/size.y))
-		hall_viewport.size=Vector2i(roundi(size.x*pixel_scale),roundi(size.y*pixel_scale))
+		var exact_size:=Vector2i(roundi(size.x*pixel_scale),roundi(size.y*pixel_scale))
+		# The first layout may include a temporary network footer. On
+		# the same screen, reuse the dimensions of the previous capture
+		# across modal opens and let the canvas cover the remaining area.
+		if hall_mesh_cache.get("screen_size")==screen_size and hall_mesh_cache.get("scene") is PackedScene:
+			aspect=float(hall_mesh_cache.get("view_aspect",aspect))
+			exact_size=hall_mesh_cache.get("view_size",exact_size)
+		hall_viewport.size=exact_size
 		_create_static_hall(aspect)
 	if selected_texture==null:return
 	# Align the actual support feet with the projected top-centre of the
@@ -340,6 +347,9 @@ func _create_static_hall(aspect:float)->void:
 	var built:Node3D=await SHOWROOM.build_interactive(stage_ref,true,INITIAL_HALL_YAW,aspect,hall_mesh_cache)
 	if generation!=_hall_build_generation or not is_inside_tree() or not is_instance_valid(built):return
 	hall=built
+	hall_mesh_cache["screen_size"]=_screen_size
+	hall_mesh_cache["view_aspect"]=aspect
+	hall_mesh_cache["view_size"]=hall_viewport.size
 	hall.rotation.y=CAMERA_YAW
 	hall_capture_count+=1
 	ready_for_display=selected_texture!=null
