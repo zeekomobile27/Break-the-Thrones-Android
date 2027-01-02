@@ -92,7 +92,7 @@ func _verify_stream(scene:Node3D,stream:Node3D)->void:
 	# retain more geometry at a transition, never less. The 100 tiny
 	# merged ground patches add at most 1,600 triangles outside the view.
 	assert(stream.current_batched_triangles<=int(stream.current_original_triangles*1.035)+1600)
-	assert(scene.render_quality_mode=="high" and root.mesh_lod_threshold==scene.MOBILE_VILLAGE_LOD_PIXELS and root.scaling_3d_scale==1.0 and root.msaa_3d==Viewport.MSAA_2X)
+	assert(scene.render_quality_mode=="high" and root.mesh_lod_threshold==scene.MOBILE_VILLAGE_LOD_PIXELS and is_equal_approx(root.scaling_3d_scale,0.8) and root.msaa_3d==Viewport.MSAA_2X)
 
 func _compare_native(scene:Node3D,stream:Node3D,label:String,at:Vector3,zoom:float)->void:
 	scene._stop_camera_motion()

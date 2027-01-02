@@ -51,7 +51,7 @@ static func build(parent:Node3D,on_foot:bool,yaw:float,aspect:=.73,session_cache
 	# No hero resource, extra viewport or actor is cached here. The identical
 	# static hall's geometry and materials are rebuilt only when its exact
 	# authored dimensions or viewing pose change. Cache belongs to one open
-	# roster and is cleared on close, never during startup/world play.
+	# roster and is bounded to one session; cleared under memory pressure.
 	var key:Array=[on_foot,yaw,clampf(aspect,.52,.80)]
 	if session_cache is Dictionary and session_cache.get("key",[])==key:
 		var packed:PackedScene=session_cache.get("scene")
@@ -84,6 +84,19 @@ func _material(key:String,color:Color,texture:Texture2D=null,metal:=0.0,rough:=.
 	materials[key]=m
 
 func _build(parent:Node3D,on_foot:bool,yaw:float,aspect:float)->void:
+	_prepare_build(parent,on_foot,yaw,aspect)
+	_build_dais()
+	_build_floor()
+	_build_architecture()
+	_city_and_palms()
+	for side in [-1.0,1.0]:
+		_lantern(Vector3(side*.61*spacing,-.14,-.62))
+	_build_sky()
+	_build_distant_projection()
+	for key in batches:_commit_batch(key)
+	batches.clear()
+
+func _prepare_build(parent:Node3D,on_foot:bool,yaw:float,aspect:float)->void:
 	composition_width=VIEW_H*clampf(aspect,.52,.80)
 	spacing=composition_width/1.56
 	# Keep both source-derived textures out of startup/world preloading.
@@ -114,24 +127,58 @@ func _build(parent:Node3D,on_foot:bool,yaw:float,aspect:float)->void:
 	glow.emission_texture=reference_atlas
 	glow.emission_energy_multiplier=.20
 	_platform_material()
-	_build_dais()
-	_build_floor()
-	_build_architecture()
-	_city_and_palms()
-	for side in [-1.0,1.0]:
-		_lantern(Vector3(side*.61*spacing,-.14,-.62))
-	_build_sky()
-	_build_distant_projection()
-	for key in batches:
-		var tool:SurfaceTool=batches[key]
-		tool.index()
-		var node:=MeshInstance3D.new()
-		node.name="Hall_"+key
-		node.mesh=tool.commit()
-		node.material_override=materials[key]
-		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if key in ["light","distance","distant_gold","silk"] else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		root.add_child(node)
-	batches.clear()
+
+func _commit_batch(key:String)->void:
+	var tool:SurfaceTool=batches[key]
+	tool.index()
+	var node:=MeshInstance3D.new()
+	node.name="Hall_"+key
+	node.mesh=tool.commit()
+	node.material_override=materials[key]
+	node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if key in ["light","distance","distant_gold","silk"] else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	root.add_child(node)
+
+static func build_interactive(parent:Node3D,on_foot:bool,yaw:float,aspect:float,session_cache:Dictionary)->Node3D:
+	# Exact old meshes, materials, dimensions, draw order and lighting.
+	# Yield between expensive independent procedural phases rather than
+	# blocking the first visible hero frame on all of them.
+	var key:Array=[on_foot,yaw,clampf(aspect,.52,.80)]
+	if session_cache.get("key",[])==key:
+		var packed:PackedScene=session_cache.get("scene")
+		if packed!=null:
+			var reused:=packed.instantiate() as Node3D
+			if reused!=null:
+				parent.add_child(reused)
+				return reused
+	var builder=load("res://scripts/strategy/hero_showroom.gd").new()
+	var tree:=parent.get_tree()
+	var frame_started:=Time.get_ticks_usec()
+	builder._prepare_build(parent,on_foot,yaw,aspect)
+	var phases:Array[Callable]=[builder._build_dais,builder._build_floor,builder._build_architecture,
+		builder._city_and_palms,builder._lantern.bind(Vector3(-.61*builder.spacing,-.14,-.62)),
+		builder._lantern.bind(Vector3(.61*builder.spacing,-.14,-.62)),
+		builder._build_sky,builder._build_distant_projection]
+	for phase:Callable in phases:
+		if Time.get_ticks_usec()-frame_started>=12000:
+			await tree.process_frame
+			if not is_instance_valid(parent) or not parent.is_inside_tree():return null
+			frame_started=Time.get_ticks_usec()
+		phase.call()
+	for batch_key:String in builder.batches:
+		if Time.get_ticks_usec()-frame_started>=12000:
+			await tree.process_frame
+			if not is_instance_valid(parent) or not parent.is_inside_tree():return null
+			frame_started=Time.get_ticks_usec()
+		builder._commit_batch(batch_key)
+	builder.batches.clear()
+	var root_node:Node3D=builder.root
+	for child in root_node.find_children("*","Node",true,false):child.owner=root_node
+	var packed:=PackedScene.new()
+	session_cache.clear()
+	if packed.pack(root_node)==OK:
+		session_cache["key"]=key
+		session_cache["scene"]=packed
+	return root_node
 
 func _platform_material()->void:
 	_material("platform",Color("#a8a3a4"),reference_atlas,.04,.66)

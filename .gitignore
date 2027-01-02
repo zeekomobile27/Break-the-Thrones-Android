@@ -48,3 +48,7 @@ delivery/
 
 # Strategy preview generated shared textures (recreated from pinned sources)
 godot/art/world/shared_textures/
+
+# Build-runner exact local practice animations (recreated from approved rigs)
+godot/art/character/trial_palace_*.res
+godot/art/character/trial_house_*.res

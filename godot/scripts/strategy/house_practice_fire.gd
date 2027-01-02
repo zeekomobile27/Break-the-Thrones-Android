@@ -1,9 +1,8 @@
 extends Node3D
 ## Purely local fire over broken masonry. Two primary batched particle
-## meshes, drifting glowing embers and one small unshadowed flicker.
+## meshes and drifting glowing embers. No new scene lights at collapse.
 var flames:CPUParticles3D
 var smoke:CPUParticles3D
-var light:OmniLight3D
 var embers:CPUParticles3D
 static var shared_fire:ImageTexture
 static var shared_smoke:ImageTexture
@@ -84,7 +83,8 @@ func begin(bounds:AABB,royal:bool=false,ignite_now:bool=true)->void:
 	flames.emitting=false
 	flames.amount=72
 	flames.lifetime=1.15
-	flames.preprocess=.5
+	flames.preprocess=0.0
+	flames.explosiveness=.28
 	flames.emission_shape=CPUParticles3D.EMISSION_SHAPE_POINTS
 	flames.emission_points=points
 	flames.direction=Vector3(.08,1.0,.025)
@@ -103,7 +103,8 @@ func begin(bounds:AABB,royal:bool=false,ignite_now:bool=true)->void:
 	smoke.emitting=false
 	smoke.amount=56
 	smoke.lifetime=3.3
-	smoke.preprocess=.85
+	smoke.preprocess=0.0
+	smoke.explosiveness=.25
 	smoke.emission_shape=CPUParticles3D.EMISSION_SHAPE_POINTS
 	var smoke_pts:=PackedVector3Array()
 	for x:float in [-.25,0.0,.25]:
@@ -152,27 +153,21 @@ func begin(bounds:AABB,royal:bool=false,ignite_now:bool=true)->void:
 	embers.mesh=ember_mesh
 	embers.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(embers)
-	light=OmniLight3D.new()
-	light.name="LocalFireWarmth"
-	light.position=Vector3(0,h*.7,0)
-	light.light_color=Color(1.0,.27,.035)
-	light.omni_range=6.0 if not royal else 12.0
-	light.light_energy=.48
-	light.shadow_enabled=false
-	add_child(light)
 	embers.emitting=false
-	light.hide()
 	set_process(false)
 	if ignite_now:ignite()
 
 func ignite()->void:
-	light.show()
 	flames.emitting=true
 	smoke.emitting=true
 	embers.emitting=true
-	set_process(true)
+	# Particle simulation starts normally rather than taking many catch-up
+	# steps on the impact frame. Quads already use an unshaded bright flame.
+	set_process(false)
 
-func _process(delta:float)->void:
-	age+=delta
-	if is_instance_valid(light):
-		light.light_energy=.480+.19*sin(age*12.3)+.14*sin(age*19.1)+.08*sin(age*31.7)
+func stop_preview()->void:
+	for emitter in [flames,smoke,embers]:
+		emitter.restart()
+		emitter.emitting=false
+	age=0.0
+	set_process(false)

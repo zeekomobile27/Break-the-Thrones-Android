@@ -58,17 +58,17 @@ func _run() -> void:
 		var locked_camera:Transform3D=village.camera.global_transform
 		var locked_ui:=root.get_visible_rect()
 		village._apply_mobile_render_budget(true)
-		assert(village.render_quality_mode=="high" and root.scaling_3d_scale==1.0 and root.msaa_3d==Viewport.MSAA_2X)
+		assert(village.render_quality_mode=="high" and is_equal_approx(root.scaling_3d_scale,0.8) and root.msaa_3d==Viewport.MSAA_2X)
 		assert(village.camera.global_transform==locked_camera and root.get_visible_rect()==locked_ui)
 		await _snap("quality-high.png")
-		print("PASS actual identical-camera single native high renderer; not phone FPS")
+		print("PASS actual identical-camera single 80% world renderer; not phone FPS")
 		quit(0)
 		return
 	if OS.get_environment("LOTV_MOBILE_FRAME_ONLY")=="1":
 		var ui_viewport:=root.get_visible_rect()
 		village._apply_mobile_render_budget(true)
-		assert(is_equal_approx(root.scaling_3d_scale,1.0))
-		for expected:float in [1.0,1.0,1.0]:
+		assert(is_equal_approx(root.scaling_3d_scale,0.8))
+		for expected:float in [0.8,0.8,0.8]:
 			village._cycle_render_quality(false)
 			assert(is_equal_approx(root.scaling_3d_scale,expected))
 		assert(root.get_visible_rect().is_equal_approx(ui_viewport))

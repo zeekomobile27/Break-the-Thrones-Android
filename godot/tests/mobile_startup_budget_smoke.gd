@@ -124,7 +124,7 @@ func _run()->void:
   assert(scene.private_court.estate.resident_batches.offline_cache_hits==18)
  for i in 100:
   assert(scene.lots[i].holder==null and scene.lots[i].visual==null and scene.lots[i].tier==data.plots[i].homeTier)
- assert(scene.render_quality_mode=="high" and Engine.max_fps==30 and root.msaa_3d==Viewport.MSAA_2X and is_equal_approx(root.scaling_3d_scale,1.0) and root.mesh_lod_threshold==scene.MOBILE_COURT_LOD_PIXELS)
+ assert(scene.render_quality_mode=="high" and Engine.max_fps==30 and root.msaa_3d==Viewport.MSAA_2X and is_equal_approx(root.scaling_3d_scale,0.8) and root.mesh_lod_threshold==scene.MOBILE_COURT_LOD_PIXELS)
  var approved_camera:Transform3D=scene.private_court.estate_camera.global_transform
  var fill:DirectionalLight3D=scene._mobile_sun
  assert(fill.name=="OvercastSkyFill" and not fill.shadow_enabled and fill.sky_mode==DirectionalLight3D.SKY_MODE_LIGHT_ONLY)
@@ -183,7 +183,7 @@ func _run()->void:
  scene.private_court.estate.process_mode=Node.PROCESS_MODE_INHERIT
  for i in 160:scene._tick_mobile_budget(.08)
  for i in 3:scene._cycle_render_quality(false)
- assert(scene.render_quality_mode=="high" and root.scaling_3d_scale==1.0 and root.msaa_3d==Viewport.MSAA_2X and not fill.shadow_enabled)
+ assert(scene.render_quality_mode=="high" and is_equal_approx(root.scaling_3d_scale,0.8) and root.msaa_3d==Viewport.MSAA_2X and not fill.shadow_enabled)
  assert(scene.private_court.estate_camera.global_transform==approved_camera and root.get_visible_rect().size==Vector2(720,1600))
  # Update confirmed receipt while outdoors not loaded. No fabricated map
  # state or extra network action may be triggered.
@@ -233,6 +233,6 @@ func _run()->void:
  scene._focus_own()
  assert(not scene.exterior_ready and scene.snapshot==final_receipt and session.attempted_network==0)
  if FileAccess.file_exists(scene._render_quality_preference_path):DirAccess.remove_absolute(ProjectSettings.globalize_path(scene._render_quality_preference_path))
- print("PASS MOBILE_STARTUP_BUDGET actual private-first scene, deferred 100 authoritative lots, local lion, both scene releases, exact GPU instances, fixed native high quality and zero network")
+ print("PASS MOBILE_STARTUP_BUDGET actual private-first scene, deferred 100 authoritative lots, local lion, both scene releases, exact GPU instances, fixed 80% world resolution, native UI and zero network")
  scene.free()
  quit()

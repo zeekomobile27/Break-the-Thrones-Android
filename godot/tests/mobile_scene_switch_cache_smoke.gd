@@ -34,7 +34,7 @@ func _run()->void:
 		scene._show_village()
 		warm.append(Time.get_ticks_usec()-t)
 		assert(scene.root_geometry==exterior and scene.occupied_plot_renderer==renderer and exterior.visible and not estate.visible)
-		assert(root.mesh_lod_threshold==2.0 and root.scaling_3d_scale==1.0 and root.msaa_3d==Viewport.MSAA_2X)
+		assert(root.mesh_lod_threshold==2.0 and is_equal_approx(root.scaling_3d_scale,0.8) and root.msaa_3d==Viewport.MSAA_2X)
 		assert(scene.snapshot==receipt and session.attempted_network==0)
 	scene._evict_inactive_world()
 	assert(scene.private_court.estate==null and scene.root_geometry==exterior)

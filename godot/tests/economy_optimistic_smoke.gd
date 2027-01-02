@@ -82,6 +82,8 @@ func _run()->void:
 	assert(scene.economy_feedback.label.text.contains("تأكيد") or scene.economy_feedback.label.text.contains("Awaiting"))
 	assert(scene.economy_feedback.label.text.contains("+6") and (scene.economy_feedback.label.text.contains("غير مؤكد") or scene.economy_feedback.label.text.contains("Provisional")),"Immediate visible predicted delta missing")
 	assert(scene.snapshot.resources.wheat==0 and scene.snapshot.production.sites.farm.stock==6)
+	assert(scene.private_court.displayed_resources.wheat==6 and scene.private_court.resources.wheat==0)
+	assert(scene.private_court.resource_display_text("wheat")=="≈6")
 	assert(farm.action_buttons.collect_production.disabled and server.bodies.size()==1)
 	var first:Dictionary=server.bodies[0].duplicate(true)
 	# Duplicate tap from stale event: no second transaction and no queued duplicate.
@@ -91,6 +93,7 @@ func _run()->void:
 	scene.selected=scene.own_seat
 	scene._request_action("upgrade")
 	assert(scene.economy.waiting.size()==1 and scene.snapshot.plots[44].homeTier==2 and scene.snapshot.resources.gold==100)
+	assert(scene.private_court.resource_display_text("gold")=="≈90" and scene.private_court.resources.gold==100)
 	scene._show_village()
 	var market:Dictionary={}
 	for m:Dictionary in scene.landmarks:
@@ -101,6 +104,8 @@ func _run()->void:
 	assert(farm.visible and not farm.action_buttons.market_buy_wood.disabled)
 	farm.action_buttons.market_buy_wood.pressed.emit()
 	assert(scene.economy.waiting.size()==2 and server.bodies.size()==1)
+	assert(scene.outdoor_royal_hud.resource_display_text("gold")=="≈76" and scene.outdoor_royal_hud.resource_display_text("wood")=="≈415")
+	assert(scene.outdoor_royal_hud.resources.gold==100 and scene.outdoor_royal_hud.resources.wood==400)
 	assert(farm.action_buttons.market_buy_wood.disabled and farm.action_buttons.market_buy_stone.disabled)
 	farm.action_buttons.market_buy_wood.pressed.emit()
 	farm.action_buttons.market_buy_stone.pressed.emit()
@@ -115,12 +120,14 @@ func _run()->void:
 	# Real five-second synthetic HTTP pause; actual first result is still pending.
 	await create_timer(4.8).timeout
 	assert(scene.request_busy and server.bodies.size()==1 and scene.economy.waiting.size()==2 and scene.snapshot.resources.wheat==0)
+	assert(not scene.economy_feedback.panel.visible and scene.outdoor_royal_hud.resource_display_text("gold")=="≈76")
 	data.resources.wheat=6;data.production.sites.farm.stock=0
 	server.answer(_success(data,first))
 	await _wait_bodies(server,2)
 	var delayed:=Time.get_ticks_msec()-start
 	assert(delayed>=5000)
 	assert(scene.snapshot.resources.wheat==6 and scene.snapshot.plots[44].homeTier==2)
+	assert(scene.outdoor_royal_hud.resource_display_text("gold")=="≈76")
 	var second:Dictionary=server.bodies[1].duplicate(true)
 	assert(second.action=="upgrade" and second.expectedRevision==first.expectedRevision+1 and second.requestId!=first.requestId)
 	# Old replay callback arrives during another in-flight mutation: ignored.
@@ -143,15 +150,18 @@ func _run()->void:
 	await _wait_idle(scene,server)
 	assert(_same_body(scene.pending_action,third) and scene.economy.waiting.is_empty() and scene.economy_feedback.mode=="failed")
 	assert(scene.snapshot.resources.gold==90 and scene.snapshot.resources.wood==390)
+	assert(scene.outdoor_royal_hud.resource_display_text("gold")=="90" and scene.outdoor_royal_hud.resource_display_text("wood")=="390")
 	scene._select_landmark(market);co.open_market()
 	assert(farm._retry_button.visible and farm.action_buttons.market_buy_wood.disabled)
 	farm._retry_button.pressed.emit()
 	await _wait_bodies(server,5)
 	assert(server.bodies[4]==third)
+	assert(scene.outdoor_royal_hud.resource_display_text("gold")=="≈76")
 	data.resources.gold-=14;data.resources.wood+=25;data.market.remaining-=1
 	server.answer(_success(data,third,true))
 	await _wait_idle(scene,server)
 	assert(scene.pending_action.is_empty() and scene.snapshot.resources.gold==76 and scene.snapshot.resources.wood==415)
+	assert(scene.outdoor_royal_hud.resource_display_text("gold")=="76" and scene.outdoor_royal_hud.resource_display_text("wood")=="415" and not scene.economy_feedback.panel.visible)
 	# Server refusal stops queued work. No local level or resource is granted.
 	co.close();scene._focus_own();scene.selected=scene.own_seat
 	scene._request_action("farm")
@@ -163,6 +173,7 @@ func _run()->void:
 	await _wait_idle(scene,server)
 	assert(scene.pending_action.is_empty() and scene.economy.waiting.is_empty() and scene.snapshot.plots[44].farmTier==1)
 	assert(scene.snapshot.resources.gold==76 and scene.snapshot.production.sites.mine.workers==0)
+	assert(scene.private_court.resource_display_text("gold")=="76" and scene.private_court.resources.gold==76)
 	assert(scene.economy_feedback.mode=="failed")
 	co.close()
 	# Unconfirmed action retains ID on an unchanged read-only snapshot. A
@@ -192,7 +203,7 @@ func _run()->void:
 	var dequeued:=q.next_intent();assert(not q.dispatch(sample,dequeued).is_empty())
 	assert(not q.can_enqueue(sample,"market_buy","wood"))
 	assert(not q.can_enqueue(sample,"upgrade",""))
-	print("PASS optimistic economy actual scene + session; immediate feedback ms=",immediate," actual delayed confirmation ms=",delayed," immutable tokens/revisions, 2 waiting max, no local credit/geometry/spend, duplicate taps ignored, stale replay ignored, refused queue cleared, offline exact retry, refresh reconciliation, responsive camera and conservative reservation; fixture requests=",server.bodies.size())
+	print("PASS optimistic economy actual scene + session; immediate feedback ms=",immediate," actual delayed confirmation ms=",delayed," immutable tokens/revisions, 2 waiting max, HUD projection with rollback, no durable local credit/geometry/spend, duplicate taps ignored, stale replay ignored, refused queue cleared, offline exact retry, refresh reconciliation, responsive camera and conservative reservation; fixture requests=",server.bodies.size())
 	scene.free()
 	await process_frame
 	quit(0)

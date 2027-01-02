@@ -14,6 +14,13 @@ const CLIP_LENGTH={"idle":3.0416667,"walk":.94,"run":.64,"duck":1.24,"strike":2.
 # keyframes. Every actor keeps its own AnimationPlayer/time/pose. Reuse
 # clips for the same exact imported hero across repeated local rehearsals.
 static var _trial_clip_cache:Dictionary={}
+# Compact exact AnimationLibraries built offline from the authored models.
+# Explicit paths are selected by the Android resource closure.
+const PRACTICE_CLIPS=[
+	["res://art/character/trial_palace_0.res","res://art/character/trial_palace_1.res","res://art/character/trial_palace_2.res","res://art/character/trial_palace_3.res"],
+	["res://art/character/trial_house_0.res","res://art/character/trial_house_1.res","res://art/character/trial_house_2.res","res://art/character/trial_house_3.res"]
+]
+var used_prebuilt_clips:=false
 
 var slot:=-1
 var model:Node3D
@@ -48,13 +55,13 @@ var authored_blade_mesh:MeshInstance3D
 var authored_blade_surface:=-1
 var authored_blade_vertex:=-1
 
-func configure(which:int,practice_only:bool=false,yard_only:bool=false,use_archery:bool=false,roof_fire:bool=false)->bool:
+func configure(which:int,practice_only:bool=false,yard_only:bool=false,use_archery:bool=false,roof_fire:bool=false,force_bake:bool=false,prepared_model:PackedScene=null)->bool:
 	if configured or not is_inside_tree() or which<0 or which>=4:return false
 	slot=which
 	bow_mode=use_archery
 	roof_fire_archery=roof_fire and bow_mode
 	_under_awning=yard_only and slot in [0,2]
-	var res:=load(ASSETS.hero_path(slot)) as PackedScene
+	var res:PackedScene=prepared_model if prepared_model!=null else load(ASSETS.hero_path(slot)) as PackedScene
 	if res==null:return false
 	model=res.instantiate() as Node3D
 	if model==null:return false
@@ -113,7 +120,20 @@ func configure(which:int,practice_only:bool=false,yard_only:bool=false,use_arche
 		var grip_bone:=_pos("wrist."+sword_side)
 		_blade_reach=(weapon.transform*blade_tip.position).length()*rig_scale if slot==0 else rig_scale*grip_bone.distance_to(skeleton.to_local(blade_tip.global_position))
 	var cache_key:="%s:%s:%s:%s:%s"%[ASSETS.hero_path(slot),str(practice_only),str(_under_awning),str(bow_mode),str(roof_fire_archery)]
-	var lib:AnimationLibrary=_trial_clip_cache.get(cache_key)
+	var lib:AnimationLibrary=null if force_bake else _trial_clip_cache.get(cache_key)
+	if lib==null and not force_bake and practice_only and not yard_only and bow_mode:
+		var baked_path:String=PRACTICE_CLIPS[1 if roof_fire_archery else 0][slot]
+		if ResourceLoader.exists(baked_path):
+			lib=load(baked_path) as AnimationLibrary
+			if lib!=null:
+				for required in ["idle","run","strike","equip","stow"]:
+					if not lib.has_animation(required):lib=null;break
+			if lib!=null:
+				used_prebuilt_clips=true
+				_trial_clip_cache[cache_key]=lib
+		# A signed APK must include these exact build artifacts, rather
+		# than unexpectedly running costly animation synthesis on a phone.
+		if lib==null and OS.has_feature("android"):return false
 	if lib==null:
 		lib=AnimationLibrary.new()
 		# Gate-clear run-only practices never play walk or duck. Keep the
@@ -519,13 +539,13 @@ func _archery_back_poses()->Array[Transform3D]:
 	var right:=up.cross(heading).normalized()
 	var side_sign:=signf((skeleton.to_global(_pos("upperarm."+bow_side))-chest).dot(right))
 	var outward:=right*side_sign
-	var depth:float=[.31,.34,.41,.34][slot]
+	var depth:float=[.25,.28,.35,.28][slot]
 	# Lean and shoulder sway move the equipment with the torso. The
 	# diagonal bow sits visibly just outside the original billowing cape.
 	var bow_up:Vector3=(up*.90+outward*.43).normalized()
 	var bow_right:=bow_up.cross(heading).normalized()
 	var bow_basis:=Basis(bow_right,bow_up,heading).orthonormalized()
-	var bow_center:=chest-heading*depth+outward*.135+up*.12
+	var bow_center:=chest-heading*depth+outward*.105+up*.10
 	var q_up:Vector3=(up*.96+heading*.26).normalized()
 	var q_basis:=Basis(q_up.cross(heading).normalized(),q_up,heading).orthonormalized()
 	# The quiver now hangs from the opposite hip/waist, not suspended
@@ -608,7 +628,19 @@ func _sync_archery()->void:
 		var phase:=clampf(animation_player.current_animation_position/float(CLIP_LENGTH[active_motion]),0.0,1.0)
 		if active_motion=="stow":phase=1.0-phase
 		weight=smoothstep(.40,.68,phase)
+	# A real shoulder attachment, visible between the garment and the bow.
+	# The anchors follow the animated shoulder/pelvis rather than floating
+	# at a fixed offset. Only the short leather hanger is visible while
+	# sheathed; it retracts when the bow is in the hand.
+	var shoulder:=skeleton.to_global(_pos("upperarm."+bow_side))
+	var opposite:=skeleton.to_global(_pos("upperarm."+_draw_side()))
+	var chest:=skeleton.to_global(_pos("chest"))
+	var pelvis:=skeleton.to_global(_pos("pelvis"))
+	var up:Vector3=(chest-pelvis).normalized()
+	var shoulder_anchor:=shoulder.lerp(chest,.33)+up*.065-direction*.065
+	var opposite_anchor:=opposite.lerp(chest,.58)-direction*.09
 	archery.sync(hand,draw_hand,direction,aiming,t,target,frames[0],frames[1],weight)
+	archery.sync_hanger(shoulder_anchor,opposite_anchor,direction)
 
 func _add_magic_blade()->void:
 	var wrist_pose:=skeleton.get_bone_global_pose(bone["wrist.R"])

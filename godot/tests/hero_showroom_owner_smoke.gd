@@ -113,6 +113,7 @@ func _run()->void:
 	var hall_pixels:=PackedByteArray()
 	for slot in 4:
 		panel._choose_slot(slot)
+		await _wait_portrait(panel)
 		await _settle()
 		assert(panel.preview==view and view.hall==hall and view.hall_camera.transform==cam and view.hall_capture_count==capture_count)
 		var bounds:Rect2=view.portrait.get_global_rect()

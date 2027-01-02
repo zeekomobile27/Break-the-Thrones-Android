@@ -622,7 +622,7 @@ func _update_estimate()->void:
 
 func _refresh_notice()->void:
 	if not is_instance_valid(_notice):return
-	_notice.text=(queue_caption if not queue_caption.is_empty() else _t("جارٍ انتظار تأكيد الخادم…","Waiting for server confirmation…")) if pending else error_message
+	_notice.text=("" if offer_checker.is_valid() and not queue_caption.is_empty() else _t("جارٍ انتظار تأكيد الخادم…","Waiting for server confirmation…")) if pending else error_message
 	_notice.modulate=GOLD if pending else Color.WHITE
 	_notice.visible=not _notice.text.is_empty()
 	if is_instance_valid(_retry_button):

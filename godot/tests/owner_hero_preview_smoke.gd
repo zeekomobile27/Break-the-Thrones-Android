@@ -51,7 +51,10 @@ func _run()->void:
 	var panel:=PANEL.new()
 	root.add_child(panel)
 	assert(not is_instance_valid(panel.preview))
+	var first_started:=Time.get_ticks_usec()
 	panel.open_for(fake,"ar")
+	var first_open_us:=Time.get_ticks_usec()-first_started
+	assert(panel.visible and root.disable_3d and panel.preview.hall==null and not panel.close_button.disabled,"The modal must appear before any cold hall build or server receipt")
 	await _wait_portrait(panel)
 	await _settle()
 	var view:Control=panel.preview
@@ -66,6 +69,7 @@ func _run()->void:
 	var previous_texture:Texture2D
 	for i in 4:
 		panel._choose_slot(i)
+		await _wait_portrait(panel)
 		await _settle()
 		assert(panel.preview==view and view.hall==hall and view.hall_capture_count==capture_count)
 		assert(view.hall_viewport.size==old_size and camera.transform==camera_transform)
@@ -103,6 +107,7 @@ func _run()->void:
 	panel.trial_attack_button.pressed.emit()
 	assert(received.size()==1)
 	panel._choose_slot(0)
+	await _wait_portrait(panel)
 	await _settle()
 	var phase:float=view.motion_time
 	await create_timer(.25).timeout
@@ -120,7 +125,23 @@ func _run()->void:
 	await _settle()
 	assert(not root.disable_3d and not is_instance_valid(view) and not is_instance_valid(hall) and not is_instance_valid(panel.preview))
 	assert(panel.snapshot==before and fake.last_req.is_empty())
+	assert(panel.hall_mesh_cache.has("scene"))
+	var cached_scene:PackedScene=panel.hall_mesh_cache.scene
+	var reopen_started:=Time.get_ticks_usec()
+	panel.open_for(fake,"ar")
+	var reopen_open_us:=Time.get_ticks_usec()-reopen_started
+	await _wait_portrait(panel)
+	await _settle()
+	assert(panel.preview.hall!=null and panel.hall_mesh_cache.scene==cached_scene)
+	print("HALL_RESPONSIVE_OPEN cold_ui_us=",first_open_us," repeat_ui_us=",reopen_open_us," exact_scene_reused=true")
+	# Rapid close during a fresh texture request must never leave the world
+	# disabled or deliver a portrait to the closed modal.
+	panel._choose_slot(1)
+	panel.close()
+	assert(not root.disable_3d and not panel.visible)
+	for i in 10:await process_frame
 	panel.clear_session()
+	assert(panel.hall_mesh_cache.is_empty())
 	assert(not panel.trial_claimed)
 	panel.queue_free()
 	fake.queue_free()

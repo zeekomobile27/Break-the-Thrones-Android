@@ -68,7 +68,7 @@ func _run()->void:
     max_shadow=maxi(max_shadow,RenderingServer.viewport_get_render_info(rid,RenderingServer.VIEWPORT_RENDER_INFO_TYPE_SHADOW,metric))
     max_calls=maxi(max_calls,RenderingServer.viewport_get_render_info(rid,RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE,RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME))
    assert(is_instance_valid(fixed.estate) and fixed.estate_camera.global_transform.origin.is_finite())
-   assert(scene.render_quality_mode=="high" and root.scaling_3d_scale==1.0 and root.msaa_3d==Viewport.MSAA_2X)
+   assert(scene.render_quality_mode=="high" and is_equal_approx(root.scaling_3d_scale,0.8) and root.msaa_3d==Viewport.MSAA_2X)
    high_memory=maxi(high_memory,int(Performance.get_monitor(Performance.MEMORY_STATIC)))
    gpu_peak=maxi(gpu_peak,int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)))
   _touch(0,point,false)

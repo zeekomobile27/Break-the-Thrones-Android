@@ -3,6 +3,7 @@ extends Control
 ## hall is rendered once (or on resize) with its previous real camera/lights.
 ## No hero model, skeleton, AnimationPlayer, user rotation or drag input.
 const SHOWROOM=preload("res://scripts/strategy/hero_showroom.gd")
+const TEXTURE_LOADER=preload("res://scripts/strategy/hero_portrait_loader.gd")
 const PORTRAIT_SHADER=preload("res://scripts/strategy/hero_living_portrait.gdshader")
 const PORTRAIT_PATHS=[
 	"res://assets/ui/showroom/living/road-companion.png",
@@ -55,7 +56,11 @@ var _screen_size:=Vector2.ZERO
 var missing_label:Label
 var _layout_pending:=false
 var hall_capture_count:=0
+var hall_mesh_cache:Dictionary={}
+var _portrait_loading:=false
+var _texture_loader:Node
 var _hall_capture_generation:=0
+var _hall_build_generation:=0
 
 class EmberLayer extends Control:
 	var clock:=0.0
@@ -112,6 +117,7 @@ func _build_canvas()->void:
 	hall_texture=TextureRect.new()
 	hall_texture.name="StaticApprovedHall"
 	hall_texture.texture=hall_viewport.get_texture()
+	hall_texture.hide()
 	hall_texture.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 	hall_texture.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	hall_texture.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -150,38 +156,60 @@ func _build_canvas()->void:
 func configure_slot(index:int,lang:String)->void:
 	language=lang
 	var index_safe:=clampi(index,0,PORTRAIT_PATHS.size()-1)
-	if slot!=index_safe or selected_texture==null:
+	if slot!=index_safe or (selected_texture==null and not _portrait_loading):
 		slot=index_safe
 		motion_time=0.0
 		_draw_tick=0.0
 		_apply_texture()
 	_queue_layout()
 
+func _portrait_request_paths()->Array[String]:
+	return [PORTRAIT_PATHS[slot],MOTION_MASK_PATHS[slot]]
+
 func _apply_texture()->void:
 	if not is_instance_valid(portrait):return
-	# Load exactly one image, not four full textures or any combat GLB.
-	selected_texture=ResourceLoader.load(PORTRAIT_PATHS[slot],"Texture2D",ResourceLoader.CACHE_MODE_IGNORE) as Texture2D if ResourceLoader.exists(PORTRAIT_PATHS[slot]) else null
+	# Never decode the owner's full-sized image on the UI/render thread.
+	# Do not show another hero beneath the selected name during the load.
+	_portrait_loading=true
+	ready_for_display=false
+	selected_texture=null
+	selected_motion_mask=null
+	portrait.texture=null
+	portrait.visible=false
+	contact_shadows.visible=false
+	missing_label.visible=true
+	missing_label.text="جارٍ تحميل صورة البطل…" if language=="ar" else "Loading portrait…"
+	if not is_instance_valid(_texture_loader):
+		_texture_loader=get_tree().root.get_node_or_null(TEXTURE_LOADER.NAME)
+		if not is_instance_valid(_texture_loader):
+			_texture_loader=TEXTURE_LOADER.new()
+			get_tree().root.add_child(_texture_loader)
+	_texture_loader.watch(self)
+
+func _receive_portrait_textures(image:Texture2D,mask:Texture2D)->void:
+	_portrait_loading=false
+	selected_texture=image
+	selected_motion_mask=mask
 	portrait.texture=selected_texture
-	var mask_path:String=MOTION_MASK_PATHS[slot]
-	selected_motion_mask=ResourceLoader.load(mask_path,"Texture2D",ResourceLoader.CACHE_MODE_IGNORE) as Texture2D if ResourceLoader.exists(mask_path) else null
 	if selected_motion_mask==null:
 		# Missing motion data must freeze the original artwork, never warp the face.
 		var neutral:=Image.create(1,1,false,Image.FORMAT_RGB8)
 		neutral.fill(Color.BLACK)
 		selected_motion_mask=ImageTexture.create_from_image(neutral)
 	portrait_material.set_shader_parameter("motion_mask",selected_motion_mask)
-	ready_for_display=selected_texture!=null
-	missing_label.visible=not ready_for_display
+	ready_for_display=selected_texture!=null and is_instance_valid(hall)
+	missing_label.visible=selected_texture==null
 	missing_label.text="الصورة غير متاحة" if language=="ar" else "Portrait unavailable"
-	portrait.visible=ready_for_display
-	if is_instance_valid(contact_shadows):contact_shadows.visible=ready_for_display
-	if ready_for_display:
+	portrait.visible=selected_texture!=null
+	if is_instance_valid(contact_shadows):contact_shadows.visible=selected_texture!=null
+	if selected_texture!=null:
 		portrait_material.set_shader_parameter("hero_slot",slot)
 		portrait_material.set_shader_parameter("motion_time",motion_time)
 		portrait_material.set_shader_parameter("image_aspect",float(selected_texture.get_width())/float(selected_texture.get_height()))
 	if is_instance_valid(sparks):
 		sparks.hue=Color("#93caff") if slot==2 else Color("#ffc577")
 		sparks.queue_redraw()
+	_queue_layout()
 
 func _queue_layout()->void:
 	if _layout_pending:return
@@ -196,15 +224,13 @@ func _layout()->void:
 	# the hall or rebuild meshes merely to show a new portrait. Only a real
 	# screen resize creates a new exact-aspect camera and capture.
 	var screen_size:=get_viewport().get_visible_rect().size
-	if not is_instance_valid(hall) or _screen_size!=screen_size:
+	if not is_instance_valid(hall_stage) or _screen_size!=screen_size:
 		_screen_size=screen_size
 		var aspect:=size.x/size.y
 		var pixel_scale:=minf(1.0,minf(720.0/size.x,1600.0/size.y))
 		hall_viewport.size=Vector2i(roundi(size.x*pixel_scale),roundi(size.y*pixel_scale))
 		_create_static_hall(aspect)
-		_request_hall_capture()
-		hall_capture_count+=1
-	if not ready_for_display:return
+	if selected_texture==null:return
 	# Align the actual support feet with the projected top-centre of the
 	# dais. The capes are asymmetric (especially the sun knight's teal
 	# cloak), so centring a rectangle alone placed the hero too far left.
@@ -248,6 +274,7 @@ func _request_hall_capture()->void:
 	# completed render explicitly, not ahead of the rendering server.
 	if DisplayServer.get_name()=="headless":
 		hall_viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
+		hall_texture.show()
 		return
 	RenderingServer.frame_post_draw.connect(_finish_hall_capture.bind(generation),CONNECT_ONE_SHOT)
 	hall_viewport.render_target_update_mode=SubViewport.UPDATE_ONCE
@@ -255,8 +282,14 @@ func _request_hall_capture()->void:
 func _finish_hall_capture(generation:int)->void:
 	if generation!=_hall_capture_generation or not is_inside_tree() or not is_instance_valid(hall_viewport):return
 	hall_viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED
+	hall_texture.show()
 
 func _create_static_hall(aspect:float)->void:
+	_hall_build_generation+=1
+	_hall_capture_generation+=1
+	var generation:=_hall_build_generation
+	ready_for_display=false
+	hall_texture.hide()
 	_hall_aspect=aspect
 	if is_instance_valid(hall_stage):
 		hall_viewport.remove_child(hall_stage)
@@ -278,8 +311,6 @@ func _create_static_hall(aspect:float)->void:
 	env.environment.fog_depth_end=9.50
 	env.environment.fog_depth_curve=1.30
 	hall_stage.add_child(env)
-	hall=SHOWROOM.build(hall_stage,true,INITIAL_HALL_YAW,aspect)
-	hall.rotation.y=CAMERA_YAW
 	var key:=DirectionalLight3D.new()
 	key.light_color=Color("#ffe2bc")
 	key.light_energy=.91
@@ -300,6 +331,20 @@ func _create_static_hall(aspect:float)->void:
 	hall_camera.position=Vector3(sin(CAMERA_YAW)*4.3,1.38,cos(CAMERA_YAW)*4.3)
 	hall_camera.look_at(Vector3(0,.87,0),Vector3.UP)
 	hall_camera.make_current()
+	# Commit the opaque 2D panel and its loading feedback before generating
+	# any of the exact existing stage meshes. A close or resize invalidates
+	# this generation safely while it is between yielding phases.
+	await get_tree().process_frame
+	if generation!=_hall_build_generation or not is_inside_tree():return
+	var stage_ref:=hall_stage
+	var built:Node3D=await SHOWROOM.build_interactive(stage_ref,true,INITIAL_HALL_YAW,aspect,hall_mesh_cache)
+	if generation!=_hall_build_generation or not is_inside_tree() or not is_instance_valid(built):return
+	hall=built
+	hall.rotation.y=CAMERA_YAW
+	hall_capture_count+=1
+	ready_for_display=selected_texture!=null
+	_request_hall_capture()
+	_queue_layout()
 
 func set_motion_active(active:bool)->void:
 	_motion_allowed=active
@@ -321,6 +366,9 @@ func _process(delta:float)->void:
 		sparks.queue_redraw()
 
 func release()->void:
+	_hall_build_generation+=1
+	if is_instance_valid(_texture_loader):_texture_loader.unwatch(self)
+	_portrait_loading=false
 	_hall_capture_generation+=1
 	set_process(false)
 	_motion_allowed=false

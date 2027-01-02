@@ -28,6 +28,7 @@ var atlas:Dictionary={}
 var buttons:Dictionary={}
 var modal_buttons:Dictionary={}
 var resources:Dictionary={}
+var displayed_resources:Dictionary={}
 var castle_name:=""
 var castle_tier:=-1
 var village_name:=""
@@ -39,7 +40,7 @@ var busy:=false
 var starter_pack_available:=false
 var starter_pack_unclaimed:=false
 var language:="ar"
-var quality_caption:="الجودة: عالية (100%)"
+var quality_caption:="الجودة: عالية (80%)"
 var unit:=1.0
 var hud_top:=Rect2()
 var hud_bottom:=Rect2()
@@ -122,8 +123,8 @@ func _relabel()->void:
 		modal_detail.text=_t("اللغة وإدارة الحساب\nبيانات الجبال: SRTM / USGS\nMapzen Terrain Tiles\nنموذج Bay Horse: vinish.dev • CC BY 4.0\nعُدّل للتصغير واللون\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/","Language and account\nMountain elevation: SRTM / USGS\nMapzen Terrain Tiles\nBay Horse: vinish.dev • CC BY 4.0\nOptimized and recolored\nhttps://vinish.dev/free-3d-models/horses\nhttps://creativecommons.org/licenses/by/4.0/")
 		for key in modal_buttons:modal_buttons[key].text=_label(key)
 		modal_buttons.quality.text=quality_caption
-		modal_buttons.quality.tooltip_text=_t("جودة عالية ثابتة","Fixed high quality") if quality_caption.contains("100%") else _t("جودة الرسومات","Graphics quality")
-		modal_buttons.quality.disabled=quality_caption.contains("100%")
+		modal_buttons.quality.tooltip_text=_t("جودة عالية ثابتة","Fixed high quality")
+		modal_buttons.quality.disabled=true
 		modal_buttons.refresh.disabled=not receipt_ready or busy
 		modal_buttons.logout.disabled=not receipt_ready
 		modal_buttons.store.disabled=not receipt_ready or busy
@@ -220,7 +221,7 @@ func set_quality_caption(caption:String)->void:
 	quality_caption=caption
 	if is_instance_valid(modal):
 		modal_buttons.quality.text=caption
-		modal_buttons.quality.disabled=caption.contains("100%")
+		modal_buttons.quality.disabled=true
 
 func hide_modal()->void:
 	if is_instance_valid(modal):modal.hide()
@@ -239,6 +240,7 @@ func set_local_preview(enabled:bool,count:int)->void:
 
 func apply_receipt(receipt_resources:Dictionary,owner_name:String,tier:int,region_name:String,members:int,is_ready:bool,is_busy:bool,avatar_id:String="default")->void:
 	resources=receipt_resources.duplicate() if is_ready else {}
+	displayed_resources=resources.duplicate()
 	castle_name=owner_name if is_ready else ""
 	profile_avatar=PORTRAITS.clean(avatar_id) if is_ready else "default"
 	castle_tier=tier if is_ready else -1
@@ -248,6 +250,17 @@ func apply_receipt(receipt_resources:Dictionary,owner_name:String,tier:int,regio
 	busy=is_busy
 	_relabel()
 	queue_redraw()
+
+func set_displayed_resources(values:Dictionary)->void:
+	if displayed_resources==values:return
+	displayed_resources=values.duplicate()
+	queue_redraw()
+
+func resource_display_text(key:String)->String:
+	if not receipt_ready or not resources.has(key):return "—"
+	var confirmed:=int(resources[key])
+	var shown:=int(displayed_resources.get(key,confirmed))
+	return ("≈" if shown!=confirmed else "")+str(shown)
 
 func _layout()->void:
 	if size.x<1 or size.y<1:return
@@ -327,7 +340,7 @@ func _draw()->void:
 		draw_line(Vector2(bx,12*unit),Vector2(bx,hud_top.end.y-12*unit),Color(.9,.69,.37,.57),1.3*unit,true)
 		_icon(RES_KEYS[i],Rect2(bx+(rw-41*unit)/2,10*unit,41*unit,41*unit))
 		_font_line(names[i],Vector2(bx,71*unit),rw,int(15*unit),GOLD)
-		var value:=str(int(resources[RES_KEYS[i]])) if receipt_ready and resources.has(RES_KEYS[i]) else "—"
+		var value:=resource_display_text(RES_KEYS[i])
 		_font_line(value,Vector2(bx,98*unit),rw,int((16 if value.length()>7 else 22)*unit),LIGHT)
 	for key in buttons:
 		if key=="profile":continue

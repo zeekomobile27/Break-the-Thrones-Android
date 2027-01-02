@@ -216,6 +216,13 @@ func _run()->void:
 			assert(actor.archery.bow.global_position.distance_to(back.origin)<.001)
 			var chest:Vector3=actor.skeleton.to_global(actor._pos("chest"))
 			assert((actor.archery.bow.global_position-chest).dot(Vector3.BACK)<-.15)
+			assert(actor.archery.hanger.size()==2)
+			for i in 2:
+				var strap:MeshInstance3D=actor.archery.hanger[i]
+				assert(strap.visible)
+				var attachment:=strap.global_transform.origin+strap.global_transform.basis.y*.5
+				var bow_attachment:Vector3=actor.archery.bow.to_global(actor.archery._bow_point(.47 if i==0 else -.10))
+				assert(attachment.distance_to(bow_attachment)<.001,"Sling must touch bow in every carried pose")
 			if n%4==0:
 				gate_margin=minf(gate_margin,_gate_margin(actor))
 				house_margin=minf(house_margin,_gate_margin(actor,true))

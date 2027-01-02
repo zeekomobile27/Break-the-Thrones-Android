@@ -158,6 +158,7 @@ func _run()->void:
 	var captures:int=selected.hall_capture_count
 	for slot in 4:
 		hero._choose_slot(slot)
+		await _wait_model(hero)
 		await _settle()
 		assert(hero.preview==selected and selected.slot==slot and selected.ready_for_display)
 		assert(selected.hall==hall and selected.hall_capture_count==captures)

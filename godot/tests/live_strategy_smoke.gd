@@ -45,9 +45,9 @@ func _run() -> void:
 	# Native pixels by default. UI quality changes only the root 3D scale;
 	# both real scenes and a fresh preferences read share the same choice.
 	assert(scene.render_quality_mode=="high")
-	assert(scene._render_quality_caption("ar").contains("100%") and scene._render_quality_caption("en")=="Graphics: High (100%)")
+	assert(scene._render_quality_caption("ar").contains("80%") and scene._render_quality_caption("en")=="Graphics: High (80%)")
 	scene._apply_mobile_render_budget(true)
-	assert(is_equal_approx(root.scaling_3d_scale,1.0))
+	assert(is_equal_approx(root.scaling_3d_scale,0.8))
 	var quality_ui_rect:=root.get_visible_rect()
 	var fixed:Control=scene.private_court
 	fixed._hud_pressed("settings")
@@ -56,7 +56,7 @@ func _run() -> void:
 	assert(fixed.modal_buttons.quality.text==scene._render_quality_caption(scene.language))
 	var old_camera:Transform3D=fixed.estate_camera.global_transform
 	_tap_quality(fixed.modal_buttons.quality)
-	assert(fixed.modal_buttons.quality.disabled and scene.render_quality_mode=="high" and is_equal_approx(root.scaling_3d_scale,1.0))
+	assert(fixed.modal_buttons.quality.disabled and scene.render_quality_mode=="high" and is_equal_approx(root.scaling_3d_scale,0.8))
 	assert(fixed.estate_camera.global_transform==old_camera and root.get_visible_rect()==quality_ui_rect)
 	assert(fixed.modal_buttons.quality.text==scene._render_quality_caption(scene.language))
 	scene._load_render_quality()
@@ -71,10 +71,10 @@ func _run() -> void:
 	assert(outdoor.modal_buttons.quality.visible and outdoor.modal_buttons.quality.text==scene._render_quality_caption(scene.language))
 	old_camera=scene.camera.global_transform
 	_tap_quality(outdoor.modal_buttons.quality)
-	assert(outdoor.modal_buttons.quality.disabled and scene.render_quality_mode=="high" and is_equal_approx(root.scaling_3d_scale,1.0))
+	assert(outdoor.modal_buttons.quality.disabled and scene.render_quality_mode=="high" and is_equal_approx(root.scaling_3d_scale,0.8))
 	assert(scene.camera.global_transform==old_camera and root.get_visible_rect()==quality_ui_rect)
 	_tap_quality(outdoor.modal_buttons.quality)
-	assert(scene.render_quality_mode=="high" and is_equal_approx(root.scaling_3d_scale,1.0))
+	assert(scene.render_quality_mode=="high" and is_equal_approx(root.scaling_3d_scale,0.8))
 	outdoor.hide_modal()
 	var cfg:=ConfigFile.new()
 	cfg.set_value("graphics","quality","smooth")
@@ -84,8 +84,8 @@ func _run() -> void:
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(scene._render_quality_preference_path))
 	scene._focus_own()
 	await process_frame
-	assert(scene.private_view and is_equal_approx(root.scaling_3d_scale,1.0))
-	print("PASS native default, real private/outdoor single high quality, old low preference migration, camera/UI unchanged")
+	assert(scene.private_view and is_equal_approx(root.scaling_3d_scale,0.8))
+	print("PASS 80% world rendering, native UI, real private/outdoor single high quality, old low preference migration, camera/UI unchanged")
 	# An unverified client must not apply a local upgrade.
 	scene.session.verified=false
 	scene._request_upgrade()

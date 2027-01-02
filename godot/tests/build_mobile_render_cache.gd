@@ -3,6 +3,7 @@ extends SceneTree
 ## in both signed packages; no account/session data and no mobile readbacks.
 const CACHE=preload("res://scripts/strategy/mobile_render_cache.gd")
 const BATCHES=preload("res://scripts/strategy/private_resident_batches.gd")
+const TRIAL_ACTOR=preload("res://scripts/strategy/hero_trial_actor.gd")
 const AVATAR=preload("res://scripts/avatar_visual.gd")
 const WORLD=["referencecastlewalls","referencemountedcastlewalls","referencehome1","referenceprivatekeep1","referenceprivatekeep2","referenceprivatekeep5","planter_pot_clay","palma","palmalod","reference_tree","reference_tree_far","reference_tree_overview"]
 func _initialize()->void:
@@ -49,4 +50,25 @@ func _run()->void:
 	assert(cache.mesh_lods.size()>=15 and cache.terrain_heights.size()>100 and cache.wardrobe_meshes.size()>=18)
 	assert(ResourceSaver.save(cache,CACHE.PATH)==OK)
 	print("PASS MOBILE_RENDER_CACHE meshes=",cache.mesh_lods.size()," exact terrain cells=",cache.terrain_heights.size()," merged skinned meshes=",cache.wardrobe_meshes.size()," build_ms=",float(Time.get_ticks_usec()-started)/1000.0)
+	# The player never needs to synthesize the five skeletal clips for
+	# each hero after tapping an attack. Bake the exact two approved
+	# local visual practice variants on the build runner instead.
+	var clip_ms:=Time.get_ticks_usec()
+	var total_bytes:=0
+	for roof in 2:
+		for slot in 4:
+			var hero:=TRIAL_ACTOR.new()
+			root.add_child(hero)
+			assert(hero.configure(slot,true,false,true,roof==1,true))
+			var lib:AnimationLibrary=hero.animation_player.get_animation_library("trial")
+			var path:String=TRIAL_ACTOR.PRACTICE_CLIPS[roof][slot]
+			assert(ResourceSaver.save(lib,path,ResourceSaver.FLAG_COMPRESS)==OK)
+			var file:=FileAccess.open(path,FileAccess.READ)
+			assert(file!=null and file.get_length()>0)
+			total_bytes+=file.get_length()
+			file.close()
+			var reloaded:=ResourceLoader.load(path,"AnimationLibrary",ResourceLoader.CACHE_MODE_IGNORE) as AnimationLibrary
+			assert(reloaded!=null and reloaded.get_animation_list()==lib.get_animation_list())
+			hero.free()
+	print("PASS BUILD_TRIAL_CLIPS eight exact animation libraries bytes=",total_bytes," build_ms=",float(Time.get_ticks_usec()-clip_ms)/1000.0)
 	quit(0)

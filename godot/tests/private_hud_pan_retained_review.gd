@@ -86,7 +86,7 @@ func _run()->void:
 	fixed.story_presentation_mode=false
 	await _refresh_static("story restore")
 	assert(fixed._static_hud.visible)
-	assert(session.attempted_network==0 and root.scaling_3d_scale==1.0 and root.msaa_3d==Viewport.MSAA_2X)
+	assert(session.attempted_network==0 and is_equal_approx(root.scaling_3d_scale,0.8) and root.msaa_3d==Viewport.MSAA_2X)
 	print("PASS PRIVATE_HUD_PAN_RETAINED fixed paint preserved, same projected labels, no per-pan fixed HUD rebuild, high quality and zero network")
 	scene.free()
 	quit(0)

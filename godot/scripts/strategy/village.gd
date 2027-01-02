@@ -135,9 +135,10 @@ const DISTANT_ARCHITECTURE_ACTIVATE_DISTANCE:=160.0
 const CAMERA_TERRAIN_CELL:=8.0
 var camera_terrain_heights:Dictionary={}
 
-# One high-quality graphics profile: retain native pixels, original MSAA
-# and the fine mesh LOD threshold. Never downgrade quality after a slow frame.
+# Owner-approved fixed 80% world resolution. The 2D canvas keeps native
+# dimensions and input mapping; retain original MSAA and camera/LOD policy.
 const QUALITY_FILE="user://lotv_graphics.cfg"
+const WORLD_RENDER_SCALE:=0.8
 # Screen-space geometric LOD, not lower rendering resolution. Native
 # A/B review measured 14–22% fewer primitives with unchanged textures,
 # lighting and MSAA; the private camera tolerates a 3-pixel LOD budget.
@@ -160,7 +161,8 @@ func _load_render_quality()->void:
 func _apply_mobile_render_budget(_force_mobile:bool=false)->void:
 	render_quality_mode="high"
 	var viewport:=get_viewport()
-	viewport.scaling_3d_scale=1.0
+	viewport.scaling_3d_mode=Viewport.SCALING_3D_MODE_BILINEAR
+	viewport.scaling_3d_scale=WORLD_RENDER_SCALE
 	viewport.msaa_3d=Viewport.MSAA_2X
 	if not (_force_mobile and mobile_runtime_budget and viewport.mesh_lod_threshold==MOBILE_COURT_LOD_PIXELS):
 		viewport.mesh_lod_threshold=MOBILE_VILLAGE_LOD_PIXELS if mobile_runtime_budget else 1.0
@@ -182,7 +184,7 @@ func _cycle_render_quality(_persist:bool=true)->void:
 	_apply_mobile_render_budget(true)
 
 func _render_quality_caption(lang:String)->String:
-	return "الجودة: عالية (100%)" if lang=="ar" else "Graphics: High (100%)"
+	return "الجودة: عالية (80%)" if lang=="ar" else "Graphics: High (80%)"
 
 func _ready() -> void:
 	mobile_runtime_budget=mobile_runtime_budget or OS.has_feature("android")

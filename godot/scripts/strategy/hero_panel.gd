@@ -50,6 +50,8 @@ var trial_attack_button:Button
 var covered_world_view:Viewport
 var covered_world_was_disabled:=false
 var detail:=""
+# One exact-aspect static hall resource, no live SubViewport/actors after close.
+var hall_mesh_cache:Dictionary={}
 
 
 func _ready()->void:
@@ -249,11 +251,16 @@ func open_for(auth_session:Node,lang:String)->void:
 
 func close()->void:
 	_release_preview()
+	# The single ~6.4 MiB exact scene cache is useful for repeat opens,
+	# but never retain it if Android cannot report 512 MiB of free memory.
+	if OS.has_feature("android") and int(OS.get_memory_info().get("available",-1))<512*1024*1024:
+		hall_mesh_cache.clear()
 	if is_instance_valid(timer):timer.stop()
 	hide()
 
 func clear_session()->void:
 	close()
+	hall_mesh_cache.clear()
 	trial_claimed=false
 	generation+=1
 	session=null
@@ -444,8 +451,10 @@ func _render_stage()->void:
 	if visible:
 		if not is_instance_valid(preview):
 			preview=PREVIEW.new()
-		preview.configure_slot(slot,language)
+			preview.hall_mesh_cache=hall_mesh_cache
+			preview.configure_slot(slot,language)
 		center.add_child(preview)
+		preview.configure_slot(slot,language)
 		preview.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		preview.set_motion_active(detail=="")
 	var banner:=PanelContainer.new()
@@ -580,7 +589,7 @@ func _render()->void:
 	_render_roster()
 	_render_stage()
 	_render_trial_actions()
-	close_button.disabled=requesting and slot==0
+	close_button.disabled=false # A network read must never trap the player inside this modal.
 	if slot!=0:
 		_put(_t("متاح للتجربة مؤقتًا","Temporarily unlocked for practice") if trial_claimed else _t("معاينة البطل فقط","Hero preview only"),25,GOLD)
 		_put(_t("الامتلاك الدائم والشظايا غير متاحين بعد.","Permanent ownership and shards are not available yet."))

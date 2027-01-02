@@ -1,4 +1,6 @@
 extends Node
+const MODEL_LOADER=preload("res://scripts/strategy/practice_model_loader.gd")
+var model_loader:Node
 ## Explicit LOCAL theatrical rehearsal. No server ownership, damage, resource,
 ## reward, battle, or receipt mutation. All paths measured against imported art.
 const MARCH=preload("res://scripts/strategy/practice_march.gd")
@@ -56,9 +58,6 @@ var boost_50_button:Button
 var cancel_button:Button
 var return_button:Button
 var bar:ProgressBar
-var _loading_viewport:Viewport
-var _loading_previous_disabled:=false
-var _loading_cover:ColorRect
 
 func setup(world:Node3D)->void:
 	host=world
@@ -112,8 +111,9 @@ func begin()->void:
 	capture_review_seconds=0.0
 	return_delays.clear()
 	_make_ui()
-	_begin_render_pause()
 	_update_ui(true)
+	model_loader=MODEL_LOADER.obtain(self)
+	model_loader.begin_use()
 	var factory:Script=load(ACTOR_PATH)
 	if factory==null:
 		_abort(_t("تعذر تحميل حركة الأبطال.","Hero movement could not load."))
@@ -131,38 +131,27 @@ func begin()->void:
 		if not _valid_session() or host.own_seat!=seat:
 			cancel(false)
 			return
+		while not model_loader.available(slot):
+			await get_tree().process_frame
+			if not active or token!=generation:return
+			if not _valid_session() or host.own_seat!=seat:cancel(false);return
+		var prepared_model:PackedScene=model_loader.take(slot)
+		if prepared_model==null:
+			_abort(_t("تعذر تحميل أحد الأبطال.","A practice hero could not load."))
+			return
 		var actor:Node3D=factory.new()
 		host.root_geometry.add_child(actor)
 		actor.name="LocalPracticeHero_%d"%slot
 		actor.hide()
 		actors.append(actor)
-		if not actor.configure(slot,true,false,true):
+		if not actor.configure(slot,true,false,true,false,false,prepared_model):
 			_abort(_t("فشل تحميل أحد مجسمات الأبطال.","A hero model could not load."))
 			return
 		actor.set_motion("idle",0.0)
+	if is_instance_valid(model_loader):model_loader.release()
+	model_loader=null
 	_enter_village()
-	_finish_render_pause()
 	if active:set_process(true)
-
-# During the brief asset/clip preparation draw only the real localized HUD,
-# not the entire village and its shadow cascades underneath a loading card.
-func _begin_render_pause()->void:
-	if is_instance_valid(_loading_viewport):return
-	_loading_viewport=get_viewport()
-	_loading_previous_disabled=_loading_viewport.disable_3d
-	_loading_cover=ColorRect.new()
-	_loading_cover.color=Color("#21170f")
-	_loading_cover.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	ui_layer.add_child(_loading_cover)
-	ui_layer.move_child(_loading_cover,0)
-	_loading_cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_loading_viewport.disable_3d=true
-
-func _finish_render_pause()->void:
-	if is_instance_valid(_loading_viewport):_loading_viewport.disable_3d=_loading_previous_disabled
-	_loading_viewport=null
-	if is_instance_valid(_loading_cover):_loading_cover.free()
-	_loading_cover=null
 
 func _make_ui()->void:
 	if is_instance_valid(ui_layer):ui_layer.queue_free()
@@ -255,7 +244,7 @@ func _update_ui(force:=false)->void:
 	headline.text=_t("تدريب السيطرة على القصر • محلي ومجاني","Palace capture practice • Local and free")
 	match phase:
 		"gate_prepare":detail.text=_t("عبور البوابة الحقيقية…","Passing the real gate…")
-		"loading":detail.text=_t("تحميل الأبطال الأربعة…","Preparing four heroes…")
+		"loading":detail.text=_t("المسيرة إلى القصر","March to the palace")
 		"march","formation","returning":
 			var remain:=maxf(0.0,total_distance-progress)
 			var narrow:=minf(remain,25.0)
@@ -681,7 +670,8 @@ func cancel(return_castle:=true)->void:
 	active=false
 	phase="idle"
 	set_process(false)
-	_finish_render_pause()
+	if is_instance_valid(model_loader):model_loader.release()
+	model_loader=null
 	for a in actors:
 		if is_instance_valid(a):
 			if a.has_method("set_ground_sampler"):a.set_ground_sampler(Callable())
@@ -708,5 +698,6 @@ func cancel(return_castle:=true)->void:
 func _exit_tree()->void:
 	if is_instance_valid(capture_banner):
 		capture_banner.queue_free()
-	_finish_render_pause()
+	if is_instance_valid(model_loader):model_loader.release()
+	model_loader=null
 	_restore_road()

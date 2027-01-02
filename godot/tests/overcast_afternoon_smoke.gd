@@ -15,7 +15,7 @@ func _check_atmosphere()->void:
  var panorama:Texture2D=env.sky.sky_material.panorama
  assert(panorama.resource_path=="res://assets/sky/overcast-afternoon.jpg" and panorama.get_size()==Vector2(2048,1024))
  assert(env.fog_light_color.r>.70 and env.fog_density<.001)
- assert(scene.render_quality_mode=="high" and root.scaling_3d_scale==1.0 and root.msaa_3d==Viewport.MSAA_2X)
+ assert(scene.render_quality_mode=="high" and is_equal_approx(root.scaling_3d_scale,0.8) and root.msaa_3d==Viewport.MSAA_2X)
 
 func _run()->void:
  root.size=Vector2i(720,1600)
@@ -48,6 +48,6 @@ func _run()->void:
  assert(scene.private_view and not scene.exterior_ready)
  _check_atmosphere()
  assert(scene.get_node("PermanentOvercastAfternoon").environment.sky.get_instance_id()==sky_id and session.attempted_network==0)
- print("PASS OVERCAST_5PM private/village continuity, no dynamic sun shadows, static cloudy panorama, full pixel quality, zero network")
+ print("PASS OVERCAST_5PM private/village continuity, no dynamic sun shadows, static cloudy panorama, 80% world resolution, native UI, zero network")
  scene.free()
  quit()

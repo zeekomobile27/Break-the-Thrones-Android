@@ -12,6 +12,7 @@ const PRODUCTION=preload("res://scripts/strategy/production_coordinator.gd")
 const STORE=preload("res://scripts/strategy/store_panel.gd")
 const LION_PREVIEW=preload("res://scripts/strategy/lion_preview_panel.gd")
 const OVERNIGHT_ASSETS=preload("res://scripts/strategy/overnight_assets.gd")
+const PRACTICE_MODEL_LOADER=preload("res://scripts/strategy/practice_model_loader.gd")
 const PALACE_PRACTICE=preload("res://scripts/strategy/palace_practice.gd")
 var palace_practice:Node
 const HOUSE_PRACTICE=preload("res://scripts/strategy/house_practice.gd")
@@ -721,14 +722,25 @@ func _economy_feedback_now(message:String,state:String)->void:
 func _economy_pending_caption()->String:
 	if economy.active.is_empty():return ""
 	var title:=ECONOMY.forecast(economy.active,language)
-	var marked:=title+"\n"+_t("بانتظار تأكيد السيرفر • الرصيد المؤكد لم يتغير","Awaiting server confirmation • Confirmed balance unchanged")
+	var marked:=title+"\n"+_t("بانتظار تأكيد السيرفر • الأرقام بـ ≈ تقديرية حتى التأكيد","Awaiting server confirmation • ≈ amounts are provisional")
 	if not economy.waiting.is_empty():
 		var names:Array[String]=[]
 		for row:Dictionary in economy.waiting:names.append(ECONOMY.title(row.action,row.scope,language))
 		marked+="\n"+_t("في الانتظار: ","Queued: ")+" | ".join(names)
 	return marked
 
+func _economy_display_resources()->Dictionary:
+	if request_busy and not _economy_refreshing and ECONOMY.supports(str(pending_action.get("action",""))) and not economy.active.is_empty():
+		return economy.projected_resources(snapshot)
+	return snapshot.get("resources",{}).duplicate()
+
+func _sync_economy_hud()->void:
+	var shown:=_economy_display_resources()
+	if is_instance_valid(private_court):private_court.set_displayed_resources(shown)
+	if is_instance_valid(outdoor_royal_hud):outdoor_royal_hud.set_displayed_resources(shown)
+
 func _economy_sync_controls()->void:
+	_sync_economy_hud()
 	if is_instance_valid(production_coordinator):production_coordinator._apply_pending_ui()
 	if request_busy and ECONOMY.supports(str(pending_action.get("action",""))) and not economy.active.is_empty():
 		_economy_feedback_now(_economy_pending_caption(),"pending")
@@ -815,6 +827,7 @@ func _refresh_private() -> void:
 	if is_instance_valid(private_court.estate):private_court.estate.lion_local_enabled=local_lion_test_seat==own_seat
 	private_court.apply_receipt(int(lots[own_seat].tier),int(lots[own_seat].farmTier),bool(lots[own_seat].expanded))
 	private_court.language_changed(language)
+	_sync_economy_hud()
 
 func _focus_own() -> void:
 	if own_seat<0 or not world_ready:
@@ -891,6 +904,12 @@ func _show_village() -> void:
 	var batch:Node=root_geometry.get_node_or_null("FixedSectorInstances")
 	if is_instance_valid(batch):batch.sync_camera(true)
 	_update_info()
+	# Resource prefetch is opportunistic and begins only after the exterior is live.
+	call_deferred("_warm_local_heroes")
+
+func _warm_local_heroes()->void:
+	if world_ready and not private_view and not _palace_practice_active():
+		PRACTICE_MODEL_LOADER.obtain(self).prefetch()
 
 func _focus_top() -> void:
 	if not private_view:super._focus_top()
@@ -938,6 +957,16 @@ func _select_landmark(landmark:Dictionary) -> void:
 	var node:Node3D=landmark.node
 	var box:AABB=landmark.bounds
 	_open_outdoor_arc(node.global_transform*box,actions)
+	if landmark.kind=="resident":call_deferred("_warm_selected_practice",int(landmark.index))
+
+func _warm_selected_practice(index:int)->void:
+	if not world_ready or private_view or _palace_practice_active() or selected_landmark.get("kind","")!="resident" or int(selected_landmark.get("index",-1))!=index:return
+	if not is_instance_valid(house_practice):
+		house_practice=HOUSE_PRACTICE.new()
+		add_child(house_practice)
+		house_practice.setup(self)
+	PRACTICE_MODEL_LOADER.obtain(self).prefetch()
+	house_practice.prefetch_route(index)
 
 func _select(index:int) -> void:
 	outdoor_panel_mode=""
@@ -1464,6 +1493,7 @@ func _update_info() -> void:
 		outdoor_royal_hud.set_quality_caption(_render_quality_caption(language))
 		outdoor_royal_hud.set_local_preview(local_village_preview_enabled,local_village_preview_count)
 		outdoor_royal_hud.apply_receipt(r,str(own.name),int(own.tier),str(title.get(language,"")),int(snapshot.memberCount),true,request_busy,str(snapshot.plots[own_seat].get("avatarId","default")))
+	_sync_economy_hud()
 	upgrade_button.disabled=not is_own or not _economy_can_offer("build" if int(own.tier)==0 else "upgrade")
 	expand_button.disabled=not is_own or not _economy_can_offer("expand")
 	farm_button.disabled=not is_own or not _economy_can_offer("farm")
@@ -1481,8 +1511,8 @@ func _update_info() -> void:
 			info.text+="\n"+_t("التوسعة: ","Expansion: ")+_price_text(snapshot.catalog.expand)
 		if is_own and bool(own.expanded) and int(own.farmTier)<3:
 			info.text+="\n"+_t("المزرعة: ","Farm: ")+_price_text(snapshot.catalog.farm[int(own.farmTier)])
-		if request_busy:
-			info.text+="\n"+(_economy_pending_caption() if not economy.active.is_empty() else _t("جاري تأكيد السيرفر…","Waiting for server confirmation…"))
+		if request_busy and economy.active.is_empty():
+			info.text+="\n"+_t("جاري تأكيد السيرفر…","Waiting for server confirmation…")
 
 
 	if private_view:
@@ -1508,8 +1538,8 @@ func _update_info() -> void:
 			info.text=_t("بوابة القلعة | العودة إلى القرية","Castle gate | Return to the village")
 			landmark_focus_button.text=_t("القرية","Village")
 
-		if request_busy and selected==own_seat and not private_selection.is_empty():
-			info.text+="\n"+(_economy_pending_caption() if not economy.active.is_empty() else _t("جاري تأكيد السيرفر…","Waiting for server confirmation…"))
+		if request_busy and economy.active.is_empty() and selected==own_seat and not private_selection.is_empty():
+			info.text+="\n"+_t("جاري تأكيد السيرفر…","Waiting for server confirmation…")
 
 		if is_instance_valid(private_court):
 			private_court.language_changed(language)

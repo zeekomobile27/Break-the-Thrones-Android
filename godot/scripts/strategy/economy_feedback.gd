@@ -44,15 +44,14 @@ func show_state(message:String,state:String)->void:
 	if is_instance_valid(pulse):pulse.kill()
 	label.modulate=Color.WHITE
 	if not panel.visible:return
-	if state=="pending":
-		label.modulate=Color("#f4d58e")
-		pulse=create_tween().set_loops()
-		pulse.tween_property(label,"modulate:a",.58,.55)
-		pulse.tween_property(label,"modulate:a",1.0,.55)
-	else:
-		label.modulate=Color("#afdc9f") if state=="confirmed" else Color("#f1b18e")
-		await get_tree().create_timer(3.4).timeout
-		if generation==token and is_instance_valid(panel):panel.hide()
+	# Routine optimism is a short, click-through acknowledgement, not a
+	# persistent waiting/pulsing banner. Failures remain visible longer.
+	if state=="confirmed":
+		panel.hide()
+		return
+	label.modulate=Color("#f4d58e") if state=="pending" else Color("#f1b18e")
+	await get_tree().create_timer(1.35 if state=="pending" else 3.4).timeout
+	if generation==token and is_instance_valid(panel):panel.hide()
 
 func clear()->void:
 	generation+=1

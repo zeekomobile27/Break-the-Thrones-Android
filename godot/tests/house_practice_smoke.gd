@@ -58,7 +58,7 @@ func _run()->void:
 		var home:Node3D=scene.npc_homes[int(mark.index)]
 		var ends:Array[Vector2]=[]
 		var bounds:AABB=route.bounds
-		assert(route.sides.count(0)==2 and route.sides.count(1)==2)
+		assert(route.sides.count(1)==4)
 		var roof_local:AABB=AABB(Vector3(-2.0,2.86,-.3),Vector3(4,0.05,3.8))
 		for slot in 4:
 			var t:PackedVector2Array=route.tracks[slot]
@@ -67,8 +67,8 @@ func _run()->void:
 			var end:=t[-1]
 			ends.append(end)
 			assert(planner.point_clear(end))
-			if route.sides[slot]==0:assert(end.x<bounds.position.x-.985)
-			else:assert(end.y>bounds.end.z+.985)
+			assert(end.y>bounds.end.z+.985)
+			assert(absf(end.y-route.ends[0].y)<.02,"All four archers must align on the front road")
 			var roof:Vector3=home.to_local(route.roofs[slot])
 			assert(roof_local.has_point(roof),"Arrow target must be on the central roof")
 			var toward:=Vector2(route.roofs[slot].x,route.roofs[slot].z)-end
@@ -99,6 +99,7 @@ func _run()->void:
 			seats_checked+=1
 	# Use the actual context action (not direct test scene setup).
 	var chosen:=0
+	var initial_camera_layers:int=scene.camera.cull_mask
 	scene._select_landmark(home_marks[chosen])
 	# Drive the genuine card signal path.
 	var clicked:=false
@@ -109,35 +110,40 @@ func _run()->void:
 			break
 	assert(clicked)
 	var pending:Node=scene.house_practice
-	assert(is_instance_valid(pending) and pending.phase=="loading" and root.disable_3d and pending.loading_cover.visible)
-	# Exercise cancellation at the first asynchronous yield. Its viewport
-	# ownership must be restored, and the stale coroutine cannot enter a
-	# second run. Start the real card again for the complete rehearsal.
+	assert(is_instance_valid(pending) and pending.phase=="loading" and not root.disable_3d)
+	# Exercise cancellation at the first asynchronous yield. The real map
+	# must stay visible, and the stale coroutine cannot start a second run. Start the real card again for the complete rehearsal.
 	pending.cancel()
-	assert(not root.disable_3d and not scene._palace_practice_active() and pending.loading_viewport==null)
+	assert(not root.disable_3d and not scene._palace_practice_active() and pending.warm_viewport==null)
 	await process_frame
 	scene._select_landmark(home_marks[chosen])
 	for i in scene.outdoor_arc._actions.size():
 		if scene.outdoor_arc._actions[i].id=="house_practice":
 			scene.outdoor_arc._act(i)
 			break
-	assert(pending.phase=="loading" and root.disable_3d and pending.loading_cover.visible)
+	assert(pending.phase=="loading" and not root.disable_3d)
 	var loading_started:=Time.get_ticks_msec()
 	var until:=loading_started+30000
 	while not is_instance_valid(scene.house_practice) or scene.house_practice.phase=="loading":
 		assert(Time.get_ticks_msec()<until,"NPC practice loading timeout: phase=%s heroes=%d"%[str(pending.phase),pending.actors.size()])
 		await process_frame
 	var trial:Node=scene.house_practice
-	assert(not root.disable_3d and trial.loading_viewport==null and not trial.loading_cover.visible)
+	assert(not root.disable_3d and trial.warm_viewport==null)
 	print("HOUSE_PRACTICE native-independent loading ms=",Time.get_ticks_msec()-loading_started)
 	assert(trial.active and trial.phase=="march" and trial.actors.size()==4 and not scene.private_view and scene.camera.current)
 	assert(scene._palace_practice_active() and not trial._road_restore.is_empty())
 	for hero in trial.actors:
+		if ResourceLoader.exists(hero.PRACTICE_CLIPS[1][hero.slot]):assert(hero.used_prebuilt_clips,"Practice uses build-time clips")
 		for required:String in ["idle","run","equip","strike","stow"]:assert(hero.animation_player.has_animation("trial/"+required))
 		for omitted:String in ["walk","duck"]:assert(not hero.animation_player.has_animation("trial/"+omitted))
 	assert(is_instance_valid(trial.fake_castle) and trial.fake_castle.get_meta("local_simulated_player_castle") and not trial.fake_castle.visible)
 	assert(trial.damage_fx.source!=architecture[chosen] and trial.damage_fx.source.mesh==architecture[chosen].mesh)
 	assert(architecture[chosen].visible and architecture[chosen].material_overlay==null)
+	assert(trial.damage_fx._warm_layers.is_empty())
+	assert(not trial.damage_fx.ruin.visible and not trial.damage_fx.rubble.visible)
+	assert(not trial.damage_fx.fire_fx.flames.emitting)
+	assert(not trial.damage_fx.fire_fx.smoke.emitting)
+	assert(scene.camera.cull_mask==initial_camera_layers,"Camera layers must be restored after GL warmup")
 	assert(not trial.boost_enabled and trial.boost_button.visible)
 	await process_frame
 	var boost_rect:Rect2=trial.boost_button.get_global_rect()
@@ -253,19 +259,23 @@ func _run()->void:
 			a.animation_player.seek(a.animation_player.current_animation_length*(.52+.006*j),true)
 			a.skeleton.force_update_all_bone_transforms()
 	await _capture("house-formation-strike")
+	var impact_cpu_us:=0
 	for i in 100:
 		if trial.phase=="burning":break
 		for a in trial.actors:
 			assert(a.active_motion=="strike","No pause or stow before collapse")
 			a.animation_player.advance(.1)
 			a._sync_archery()
+		var step_started:=Time.get_ticks_usec()
 		trial._process(.1)
+		if trial.phase=="burning":impact_cpu_us=Time.get_ticks_usec()-step_started
+	print("HOUSE_IMPACT_CONTROLLER_US ",impact_cpu_us)
 	assert(trial.phase=="burning" and is_instance_valid(trial.fire_fx),"House must collapse on final roof impact: "+str(trial.phase))
 	assert(trial.actors.all(func(a):return a.active_motion=="stow"),"Stow starts on the collapse frame")
 	assert(trial.actors.reduce(func(sum,a):return sum+a.archery.impact_count,0)>=12)
 	assert(trial.damage_fx.collapse_age<=.10)
 	assert(trial.fire_fx.flames.emitting and trial.fire_fx.smoke.emitting and trial.fire_fx.flames.amount==72 and trial.fire_fx.smoke.amount==56)
-	assert(trial.fire_fx.get_child_count()==4 and trial.fire_fx.embers.emitting)
+	assert(trial.fire_fx.get_child_count()==3 and trial.fire_fx.embers.emitting)
 	assert(not architecture[chosen].visible and architecture[chosen].material_overlay==null and trial.damage_fx.ruin.visible and trial.damage_fx.broken_core.visible)
 	assert(not trial.damage_fx.source.visible)
 	for i in architecture.size():
@@ -356,7 +366,7 @@ func _run()->void:
 	for row in originals:assert(row.node.get_ref().material_override==row.material)
 	for imported in architecture:assert(imported.visible and imported.material_overlay==null)
 	assert(scene.npc_homes[chosen].global_transform==target_transform and scene.snapshot==fixture and session.attempted_network==0)
-	print("PASS HOUSE_PRACTICE all 20 NPC action cards, ",seats_checked," gate-route fixtures, four run-only heroes, two exterior roof-fire archer groups, +25%/+50% march boost, simulated player castle only, no real NPC or player damage, reversible effects and zero network; steps=",count," boost 25/50 m/s=",boosted_speed,"/",boosted_50_speed)
+	print("PASS HOUSE_PRACTICE all 20 NPC action cards, ",seats_checked," gate-route fixtures, four run-only heroes, one frontal road row of four roof-fire archers, +25%/+50% march boost, simulated player castle only, no real NPC or player damage, reversible effects and zero network; steps=",count," boost 25/50 m/s=",boosted_speed,"/",boosted_50_speed)
 	scene.free()
 	RenderingServer.render_loop_enabled=render_before
 	quit()

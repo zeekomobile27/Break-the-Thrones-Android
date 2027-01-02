@@ -23,6 +23,7 @@ var fire_fx:Node3D
 var dust:CPUParticles3D
 var state:="prepared"
 var collapse_age:=0.0
+var _warm_layers:Dictionary={}
 var stock_triangles:=0
 var standing_triangles:=0
 
@@ -54,12 +55,11 @@ func prepare(target:Node3D,is_palace:bool=false)->bool:
 	crack_material.set_shader_parameter("scale_m",2.2)
 	crack_material.set_shader_parameter("crack_progress",0.0)
 	global_transform=source.global_transform
-	# Prepare while the existing opaque actor-loading cover pauses world
-	# rendering; no CPU mesh reconstruction on the impact frame.
+	# Prepare during action setup, not at impact; no CPU mesh reconstruction
+	# on the impact frame.
 	prepared_ruin=_build_ruin()
 	if prepared_ruin.get_surface_count()==0 or standing_triangles<=0 or standing_triangles>=stock_triangles:return false
-	# Allocate and prepare the full destruction presentation under loading
-	# cover. The impact frame only reveals existing objects and starts FX.
+	# Allocate and prepare the full destruction presentation before launch. The impact frame only reveals existing objects and starts FX.
 	ruin=MeshInstance3D.new()
 	ruin.name="OriginalMasonryRuin"
 	ruin.mesh=prepared_ruin
@@ -83,6 +83,38 @@ func prepare(target:Node3D,is_palace:bool=false)->bool:
 		fire_fx.begin(AABB(Vector3(-2.28,0,-.38),Vector3(4.56,1.7,4.12)),false,false)
 	set_process(false)
 	return true
+
+# The hidden nodes prepared earlier have never submitted their materials to
+# the GPU. Warm their actual render variants in an isolated offscreen view,
+# not on the last arrow impact. No changes to the real resident house.
+func begin_render_warmup(layer_mask:int)->void:
+	if state!="prepared":return
+	for instance in [source,ruin,broken_core,rubble,dust]:
+		_warm_layers[instance]=instance.layers
+		instance.layers=layer_mask
+	if is_instance_valid(fire_fx):
+		for emitter in [fire_fx.flames,fire_fx.smoke,fire_fx.embers]:
+			_warm_layers[emitter]=emitter.layers
+			emitter.layers=layer_mask
+	source.material_overlay=crack_material
+	ruin.show()
+	broken_core.show()
+	rubble.show()
+	dust.emitting=true
+	if is_instance_valid(fire_fx):fire_fx.ignite()
+
+func end_render_warmup()->void:
+	if state!="prepared":return
+	for instance in _warm_layers:
+		if is_instance_valid(instance):instance.layers=_warm_layers[instance]
+	_warm_layers.clear()
+	source.material_overlay=source_overlay
+	ruin.hide()
+	broken_core.hide()
+	rubble.hide()
+	dust.restart()
+	dust.emitting=false
+	if is_instance_valid(fire_fx):fire_fx.stop_preview()
 
 func start_strike()->void:
 	if not is_instance_valid(source) or state!="prepared":return
@@ -324,7 +356,7 @@ func _make_rubble()->void:
 	rubble.multimesh=mm
 	# Exact static bounds include the airborne settling stones.
 	mm.custom_aabb=AABB(Vector3(-3,0,-1),Vector3(6,4,6))
-	rubble.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	rubble.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(rubble)
 
 func _make_dust()->void:

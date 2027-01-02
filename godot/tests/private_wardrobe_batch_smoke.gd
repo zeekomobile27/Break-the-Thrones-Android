@@ -69,7 +69,7 @@ func _run()->void:
    unique[node.mesh.get_instance_id()]=true
  assert(rows.size()==5 and old==165 and new==65 and hidden==140,str([rows.size(),old,new,hidden]))
  assert(names_to_mesh.size()==unique.size() and unique.size()<30,str(unique.size()))
- assert(scene.snapshot==data and session.attempted_network==0 and root.scaling_3d_scale==1.0 and root.msaa_3d==Viewport.MSAA_2X)
+ assert(scene.snapshot==data and session.attempted_network==0 and is_equal_approx(root.scaling_3d_scale,0.8) and root.msaa_3d==Viewport.MSAA_2X)
  print("PRIVATE_WARDROBE actual fixed scene actors=",rows.size()," potential_surfaces=",old,"/",new," hidden_removed=",hidden," exact_raw_vertices=",verts," triangles=",triangles," cached_unique=",unique.size())
  src.free()
  scene.free()

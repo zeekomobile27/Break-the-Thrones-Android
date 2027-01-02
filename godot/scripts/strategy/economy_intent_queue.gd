@@ -86,6 +86,26 @@ static func fingerprint(data:Dictionary,action:String,scope:String)->Dictionary:
 		f.quote=data.market.goods[scope].duplicate(true)
 	return f
 
+func projected_resources(data:Dictionary)->Dictionary:
+	# Paint-only forecast. Never returned to eligibility, wire, persistence,
+	# receipt validation, or the reservation checks below.
+	var result:Dictionary=data.get("resources",{}).duplicate(true)
+	var intents:=waiting.duplicate()
+	if not active.is_empty():intents.push_front(active)
+	for row:Dictionary in intents:
+		for resource:String in row.fingerprint.debit:
+			result[resource]=maxi(0,int(result.get(resource,0))-int(row.fingerprint.debit[resource]))
+		match row.action:
+			"collect_production":
+				var preview:Dictionary=row.get("collect_preview",{})
+				var resource:=str(preview.get("resource",""))
+				if resource in RESOURCE_KEYS:result[resource]=int(result.get(resource,0))+maxi(0,int(preview.get("amount",0)))
+			"market_buy":
+				result[row.scope]=int(result.get(row.scope,0))+int(row.fingerprint.quote.quantity)
+			"market_sell":
+				result.gold=int(result.get("gold",0))+int(row.fingerprint.quote.sellGold)
+	return result
+
 func _all_reserved()->Dictionary:
 	var result:Dictionary={}
 	var intents:=waiting.duplicate()

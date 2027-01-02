@@ -2,6 +2,7 @@ extends Node
 ## Free, temporary simulated player-castle practice on 20 training sites.
 ## The real NPC houses are never damaged; a separate presentation copy is
 ## used in the rehearsal. No live player parcel, account or reward changes.
+const MODEL_LOADER=preload("res://scripts/strategy/practice_model_loader.gd")
 const PLANNER=preload("res://scripts/strategy/house_practice_route.gd")
 const ACTOR_PATH="res://scripts/strategy/hero_trial_actor.gd"
 const MARCH=preload("res://scripts/strategy/practice_march.gd")
@@ -58,12 +59,14 @@ var cancel_button:Button
 var _ui_time:=0.0
 var _road_restore:Array[Dictionary]=[]
 var route_texture:ImageTexture
-# This opaque local loading cover has exclusive ownership of the previous
-# viewport flag while the route and four rigs are being prepared. No 3D
-# redraw/shadow submission is necessary behind the cover; receipts stay live.
-var loading_cover:ColorRect
-var loading_viewport:WeakRef
-var previous_disable_3d:=false
+var route_workers:Array[Thread]=[]
+var model_loader:Node
+var route_cache:Dictionary={}
+var route_prefetch_key:Array=[]
+var route_prefetch_worker:Thread
+var warm_viewport:SubViewport
+var warm_camera_mask:=0
+var warm_previous_render_loop:=true
 
 func setup(world:Node3D)->void:
 	host=world
@@ -81,6 +84,31 @@ func _same_session()->bool:
 
 func _target_exists(index:int)->bool:
 	return index>=0 and index<host.npc_homes.size() and is_instance_valid(host.npc_homes[index]) and str(host.npc_homes[index].name).begins_with("SystemResidentHome_")
+
+# Begin deterministic work on the selected frontal training card, before
+# the player presses march. Only one speculative route worker at a time.
+func prefetch_route(index:int)->void:
+	if active or not _valid() or not _target_exists(index) or is_instance_valid(route_prefetch_worker):return
+	var chosen_seat:int=host.own_seat
+	var key:=[host.root_geometry.get_instance_id(),chosen_seat,int(host.lots[chosen_seat].tier),index,int(host.snapshot.get("revision",-1))]
+	if route_cache.get("key",[])==key:return
+	var planner:=PLANNER.new()
+	var data:=planner.capture(host)
+	var base:=load("res://art/world/palace_practice_road_mask.png") as Texture2D
+	var image:=base.get_image() if base!=null else null
+	var worker:=Thread.new()
+	if worker.start(planner.prepare_request.bind(data,chosen_seat,index,image))!=OK:return
+	route_prefetch_key=key
+	route_prefetch_worker=worker
+	route_workers.append(worker)
+	while worker.is_alive():await get_tree().process_frame
+	var result:Dictionary=worker.wait_to_finish()
+	route_workers.erase(worker)
+	if route_prefetch_worker==worker:
+		route_prefetch_worker=null
+		route_prefetch_key=[]
+	if is_instance_valid(host) and is_instance_valid(host.root_geometry) and host.root_geometry.get_instance_id()==key[0]:
+		route_cache={"key":key,"value":result}
 
 func begin(index:int)->void:
 	if active or not _valid() or host.request_busy or not _target_exists(index):return
@@ -107,8 +135,9 @@ func begin(index:int)->void:
 	host._clear_outdoor_selection()
 	host._stop_camera_motion()
 	_make_ui()
-	_begin_loading_cover()
 	_update_ui(true)
+	model_loader=MODEL_LOADER.obtain(self)
+	model_loader.begin_use()
 	# Switch the camera straight to the real exterior gate. No interior run.
 	var origin:Vector3=host.lots[seat].position
 	host.desired_focus=origin+Vector3(0,0,5.4)
@@ -118,15 +147,45 @@ func begin(index:int)->void:
 	await get_tree().process_frame
 	if not active or token!=generation:return
 	if not _same_session():cancel();return
+	var stage_started:=Time.get_ticks_msec()
 	var planner:=PLANNER.new()
-	planner.setup(host)
-	plan=planner.plan(seat,index)
+	var cache_key:=[host.root_geometry.get_instance_id(),seat,tier,index,receipt_revision]
+	var prepared:Dictionary={}
+	while is_instance_valid(route_prefetch_worker) and route_prefetch_key==cache_key:
+		await get_tree().process_frame
+		if not active or token!=generation:return
+		if not _same_session():cancel();return
+	if route_cache.get("key",[])==cache_key:
+		prepared=route_cache.value
+	else:
+		var route_payload:=planner.capture(host)
+		var road_base:=load("res://art/world/palace_practice_road_mask.png") as Texture2D
+		var road_image:=road_base.get_image() if road_base!=null else null
+		var worker:=Thread.new()
+		# The camera and cancel UI remain live while geometry math runs.
+		var result:=worker.start(planner.prepare_request.bind(route_payload,seat,index,road_image))
+		if result==OK:
+			route_workers.append(worker)
+			while worker.is_alive():await get_tree().process_frame
+			prepared=worker.wait_to_finish()
+			route_workers.erase(worker)
+		else:
+			# Thread creation failure is unusual; use the same safe path.
+			prepared=planner.prepare_request(route_payload,seat,index,road_image)
+		if not active or token!=generation:return
+		if not _same_session():cancel();return
+		route_cache={"key":cache_key,"value":prepared}
+	plan=prepared.get("plan",{})
+	if DisplayServer.get_name()=="headless":print("HOUSE_STAGE route_ms=",Time.get_ticks_msec()-stage_started)
+	stage_started=Time.get_ticks_msec()
 	if plan.is_empty():
 		_abort(_t("الممر غير آمن للتدريب الآن. جرّب منزلاً آخر.","No clear practice path is available. Try another house."))
 		return
 	if not _prepare_simulated_castle(index):
 		_abort(_t("تعذر تجهيز نموذج قلعة اللاعب الافتراضية.","The simulated player castle could not be prepared."))
 		return
+	if DisplayServer.get_name()=="headless":print("HOUSE_STAGE damage_ms=",Time.get_ticks_msec()-stage_started)
+	stage_started=Time.get_ticks_msec()
 	tracks.clear()
 	return_delays.clear()
 	strike_seconds=0.0
@@ -139,7 +198,9 @@ func begin(index:int)->void:
 		tracks.append(track)
 		outbound_approach_length=minf(outbound_approach_length,float(track.length))
 		total_distance=maxf(total_distance,float(track.length)+float(i)*march_spacing)
-	_make_road_overlay(plan.tracks)
+	_apply_road_overlay(prepared.get("road"))
+	if DisplayServer.get_name()=="headless":print("HOUSE_STAGE overlay_ms=",Time.get_ticks_msec()-stage_started)
+	stage_started=Time.get_ticks_msec()
 	var factory:=load(ACTOR_PATH) as Script
 	if factory==null:
 		_abort(_t("ملفات حركة الأبطال غير متاحة.","Hero movement resources are unavailable."))
@@ -148,22 +209,66 @@ func begin(index:int)->void:
 		await get_tree().process_frame
 		if not active or token!=generation:return
 		if not _same_session():cancel();return
+		while not model_loader.available(i):
+			await get_tree().process_frame
+			if not active or token!=generation:return
+			if not _same_session():cancel();return
+		var prepared_model:PackedScene=model_loader.take(i)
+		if prepared_model==null:
+			_abort(_t("تعذر تحميل أحد الأبطال.","A practice hero could not load."))
+			return
 		var hero:Node3D=factory.new()
 		host.root_geometry.add_child(hero)
 		hero.name="LocalHousePracticeHero_%d"%i
 		actors.append(hero)
 		hero.hide()
-		if not hero.configure(i,true,false,true,true):
+		if not hero.configure(i,true,false,true,true,false,prepared_model):
 			_abort(_t("فشل تحميل أحد الأبطال.","A practice hero could not load."))
 			return
 		hero.set_motion("idle",0.0)
 		hero.position=_sample(tracks[i],0.0).point
 		hero.rotation.y=_sample(tracks[i],0.0).heading
 		_update_ui(true)
+		if DisplayServer.get_name()=="headless":print("HOUSE_STAGE actor=",i," ms=",Time.get_ticks_msec()-stage_started," baked=",hero.used_prebuilt_clips)
+		stage_started=Time.get_ticks_msec()
+	# Warm only the prepared damage objects in a tiny offscreen viewport.
+	# Keep the primary map/camera/controls visible continuously.
+	if DisplayServer.get_name()!="headless":
+		var center:Vector2=plan.face
+		var warm_mask:=1<<19
+		warm_camera_mask=host.camera.cull_mask
+		host.camera.cull_mask=warm_camera_mask & ~warm_mask
+		warm_viewport=SubViewport.new()
+		warm_viewport.name="LocalDamageMaterialWarmup"
+		warm_viewport.size=Vector2i(160,160)
+		warm_viewport.world_3d=get_viewport().world_3d
+		warm_viewport.msaa_3d=get_viewport().msaa_3d
+		warm_viewport.render_target_update_mode=SubViewport.UPDATE_ALWAYS
+		add_child(warm_viewport)
+		var warm_camera:=Camera3D.new()
+		warm_camera.cull_mask=warm_mask
+		warm_camera.fov=host.camera.fov
+		warm_viewport.add_child(warm_camera)
+		warm_camera.global_transform=host._camera_pose(Vector3(center.x,0,center.y),20.0,host.VILLAGE_YAW,host.VILLAGE_PITCH)
+		warm_camera.make_current()
+		fake_castle.show()
+		damage_fx.begin_render_warmup(warm_mask)
+		warm_previous_render_loop=RenderingServer.render_loop_enabled
+		RenderingServer.render_loop_enabled=true
+		for warm_frame in 2:
+			await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			if not active or token!=generation:return
+			if not _same_session():cancel();return
+		_finish_warmup()
+		damage_fx.end_render_warmup()
+		fake_castle.hide()
+	if is_instance_valid(model_loader):model_loader.release()
+	model_loader=null
 	progress=0.0
 	current_speed=RUN_SPEED
 	phase="march"
-	_end_loading_cover()
+	_finish_warmup()
 	actors[0].show()
 	_update_camera(true)
 	_update_ui(true)
@@ -410,11 +515,12 @@ func _update_camera(now:bool)->void:
 		if absf(p.x-own.x)<.5 and p.z>=own.z+MARCH.HOME_INTERIOR_Z-.05 and p.z<=own.z+MARCH.HOME_OUTER_Z+.4:return_gate_framed=true
 		if return_gate_framed:p=own+Vector3(0,0,4.21)
 	if phase in ["strike","burning"]:
-		# Frame both open front and left sides, without rotating the camera.
+		# Frame the complete frontal road lineup without rotating the camera.
 		# Camera yaw/pitch are the approved fixed village values.
 		var face:Vector2=plan.face
-		var front:Vector2=plan.front
-		var focus:=face+front*.55+Vector2(plan.left)*.55
+		var row_center:Vector2=Vector2.ZERO
+		for p_end:Vector2 in plan.ends:row_center+=p_end*.25
+		var focus:=face.lerp(row_center,.38)
 		p=Vector3(focus.x,0.0,focus.y)
 	host._stop_camera_motion()
 	host.desired_focus=Vector3(p.x,0.0,p.z)
@@ -422,34 +528,8 @@ func _update_camera(now:bool)->void:
 	host._clamp_focus()
 	if now:host._sync_camera(1.0)
 
-func _make_road_overlay(paths:Array)->void:
-	# Local-only terrain material clone with a continuous dirt trail along
-	# the checked route. One texture; no separate mesh per road segment.
-	var base:=load("res://art/world/palace_practice_road_mask.png") as Texture2D
-	if base==null:return
-	var image:=base.get_image()
+func _apply_road_overlay(image:Image)->void:
 	if image==null or image.is_empty():return
-	if image.is_compressed():image.decompress()
-	if image.get_format()!=Image.FORMAT_RGBA8:image.convert(Image.FORMAT_RGBA8)
-	var shape:=image.get_size()
-	var ppm:=float(shape.x)/200.0
-	var radius:=1.42*ppm
-	var rendered_segments:Dictionary={}
-	for path:PackedVector2Array in paths:
-		for segment in range(2,path.size()):
-			var key:=Vector4(path[segment-1].x,path[segment-1].y,path[segment].x,path[segment].y)
-			if rendered_segments.has(key):continue
-			rendered_segments[key]=true
-			var a:Vector2=(path[segment-1]+Vector2(100,100))/200.0*Vector2(shape)
-			var b:Vector2=(path[segment]+Vector2(100,100))/200.0*Vector2(shape)
-			var n:=maxi(1,ceili(a.distance_to(b)/maxf(radius*.3,1.0)))
-			for i in range(n+1):
-				var p:=a.lerp(b,float(i)/n)
-				for y in range(maxi(0,floori(p.y-radius)),mini(shape.y,ceili(p.y+radius)+1)):
-					for x in range(maxi(0,floori(p.x-radius)),mini(shape.x,ceili(p.x+radius)+1)):
-						var val:=.82*(1.0-smoothstep(radius*.62,radius,Vector2(x,y).distance_to(p)))
-						if val<=image.get_pixel(x,y).r:continue
-						image.set_pixel(x,y,Color(val,val,val,1.0))
 	route_texture=ImageTexture.create_from_image(image)
 	for child in host.root_geometry.get_children():
 		if not child.scene_file_path.ends_with("referenceterrain.glb"):continue
@@ -479,49 +559,19 @@ func _button(row:HBoxContainer,label:String,cb:Callable)->Button:
 	row.add_child(b)
 	return b
 
-func _begin_loading_cover()->void:
-	var vp:=get_viewport()
-	if not is_instance_valid(vp) or is_instance_valid(loading_viewport):return
-	previous_disable_3d=vp.disable_3d
-	loading_viewport=weakref(vp)
-	loading_cover.show()
-	vp.disable_3d=true
-	# Root already pauses only the decorative geometry while its 3D is
-	# covered. Session processing and the cancel control stay responsive.
-	if is_instance_valid(host):host._sync_opaque_world_motion()
-
-func _end_loading_cover()->void:
-	var released:=is_instance_valid(loading_viewport)
-	if released:
-		var vp:Variant=loading_viewport.get_ref()
-		if is_instance_valid(vp):vp.disable_3d=previous_disable_3d
-		loading_viewport=null
-	if is_instance_valid(loading_cover):loading_cover.hide()
-	if released and is_instance_valid(host) and host.is_inside_tree() and not host.is_queued_for_deletion():
-		host._sync_opaque_world_motion()
+func _finish_warmup()->void:
+	if not is_instance_valid(warm_viewport):return
+	RenderingServer.render_loop_enabled=warm_previous_render_loop
+	if is_instance_valid(host) and is_instance_valid(host.camera):host.camera.cull_mask=warm_camera_mask
+	warm_viewport.free()
+	warm_viewport=null
 
 func _make_ui()->void:
 	layer=CanvasLayer.new();layer.name="LocalHousePracticeCanvas";layer.layer=31
 	add_child(layer)
 	var holder:=Control.new();holder.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	layer.add_child(holder);holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	loading_cover=ColorRect.new()
-	loading_cover.name="OpaqueTrialLoadingCover"
-	loading_cover.color=Color("#18130f")
-	loading_cover.mouse_filter=Control.MOUSE_FILTER_STOP
-	holder.add_child(loading_cover)
-	loading_cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var loading_title:=Label.new()
-	loading_title.text=_t("تجهيز ساحة التدريب","Preparing the practice scene")
-	loading_title.add_theme_font_override("font",FONT)
-	loading_title.add_theme_font_size_override("font_size",26)
-	loading_title.add_theme_color_override("font_color",Color("#ecd49b"))
-	loading_title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	loading_title.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
-	loading_title.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	loading_cover.add_child(loading_title)
-	loading_title.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	loading_cover.hide()
+
 	var panel:=PanelContainer.new();panel.mouse_filter=Control.MOUSE_FILTER_STOP
 	holder.add_child(panel);panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	panel.offset_left=12;panel.offset_right=-12;panel.offset_top=137;panel.offset_bottom=276
@@ -558,7 +608,7 @@ func _update_ui(force:bool=false)->void:
 	_ui_time=0
 	headline.text=_t("قلعة لاعب افتراضية • تدريب محلي مجاني %02d","Simulated player castle • Free local practice %02d")%(target_index+1)
 	match phase:
-		"loading":detail.text=_t("تجهيز الأبطال والمسار من البوابة…","Preparing heroes and a clear gate route…")+" %d/4"%actors.size()
+		"loading":detail.text=_t("المسيرة إلى قلعة التدريب","March to the training castle")
 		"march","returning":
 			var remain:=maxf(0.0,total_distance-progress)
 			var narrow:=maxf(0.0,total_distance-outbound_approach_length)
@@ -593,7 +643,9 @@ func _abort(message:String)->void:
 func cancel()->void:
 	if not active:return
 	active=false;generation+=1;phase="idle";set_process(false)
-	_end_loading_cover()
+	if is_instance_valid(model_loader):model_loader.release()
+	model_loader=null
+	_finish_warmup()
 	for hero in actors:
 		if is_instance_valid(hero):hero.free()
 	actors.clear();tracks.clear();return_delays.clear();plan={}
@@ -606,13 +658,18 @@ func cancel()->void:
 	if is_instance_valid(layer):
 		layer.hide()
 		layer.queue_free()
-	layer=null;loading_cover=null;headline=null;detail=null
+	layer=null;headline=null;detail=null
 	progress=0;total_distance=0;blocked_seconds=0;target_index=-1
 
 func _exit_tree()->void:
+	if is_instance_valid(model_loader):model_loader.release()
+	model_loader=null
+	for worker in route_workers:
+		if worker.is_started():worker.wait_to_finish()
+	route_workers.clear()
 	if is_instance_valid(damage_fx):
 		damage_fx.restore()
 		damage_fx.queue_free()
 	_restore_simulated_castle(false)
-	_end_loading_cover()
+	_finish_warmup()
 	_restore_road()

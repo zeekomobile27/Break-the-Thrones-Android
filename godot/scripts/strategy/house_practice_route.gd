@@ -8,6 +8,8 @@ const CLEAR:=.985
 const GRID_PAD:=.26
 const TREE_CLEAR:=2.10
 var world:Node3D
+var lot_records:Array[Dictionary]=[]
+var home_records:Array[Dictionary]=[]
 var grid:=AStarGrid2D.new()
 var obstacles:Array[Rect2]=[]
 var circles:Array[Vector3]=[]
@@ -69,8 +71,47 @@ func _actual_house_box(home:Node3D)->AABB:
 		found=true
 	return box
 
-func setup(host:Node3D,generate_palace:bool=false)->void:
+# Capture positions/bounds on the main scene thread only. The expensive
+# grid, path checks and search then use plain independent value data; no
+# live Node, account or renderer state is accessed by the worker.
+func capture(host:Node3D,generate_palace:bool=false)->Dictionary:
 	world=host
+	var rects:Array[Rect2]=[]
+	var trees:Array[Vector3]=[]
+	var seats:Array[Dictionary]=[]
+	var houses:Array[Dictionary]=[]
+	for lot in world.lots:
+		var p:Vector3=lot.position
+		seats.append({"position":p,"tier":int(lot.tier)})
+		rects.append(Rect2(Vector2(p.x-6.2,p.z-5.5),Vector2(12.4,11.0)))
+	for p:Vector3 in world.relocation_plots:
+		rects.append(Rect2(Vector2(p.x-6.2,p.z-5.5),Vector2(12.4,11.0)))
+	for home in world.npc_homes:
+		var box:=_actual_house_box(home)
+		houses.append({"bounds":box,"transform":home.global_transform})
+		rects.append(_rect_for_box(box))
+	for mark in world.landmarks:
+		if mark.kind in ["palace","market"]:
+			rects.append(_rect_for_box(mark.node.global_transform*mark.bounds))
+	trees.append(Vector3(0,0,37))
+	for node in world.root_geometry.find_children("*","Node3D",true,false):
+		if str(node.name) in ["SilveryOlive","FruitBearingCitrus","MediterraneanCypress","FullDatePalm"] or node.get_meta("fixed_tree_candidate",false):
+			trees.append(node.global_position)
+		elif node.has_meta("species_kind") and node.has_meta("authored_tree_placements"):
+			if generate_palace and node.get_parent().name=="ValleyGreenWindbreaks":continue
+			for t:Transform3D in node.get_meta("authored_tree_placements"):
+				trees.append(node.global_transform*t.origin)
+	world=null
+	var tex:=load("res://art/world/public_valley_road_mask.png") as Texture2D
+	var image:Image=tex.get_image() if tex!=null else null
+	return {"rects":rects,"trees":trees,"lots":seats,"homes":houses,"road":image}
+
+func setup(host:Node3D,generate_palace:bool=false)->void:
+	setup_data(capture(host,generate_palace))
+
+func setup_data(data:Dictionary)->void:
+	lot_records.assign(data.lots)
+	home_records.assign(data.homes)
 	var n:=roundi(LIMIT/STEP)
 	grid.region=Rect2i(-n,-n,n*2+1,n*2+1)
 	grid.diagonal_mode=AStarGrid2D.DIAGONAL_MODE_NEVER
@@ -80,37 +121,13 @@ func setup(host:Node3D,generate_palace:bool=false)->void:
 	grid.update()
 	obstacles.clear()
 	circles.clear()
-	# Every parcel and reserve stays outside the demo path, even vacant.
-	# Plot geometry, including expansion, lies inside the 12.4 x 11m parcel.
-	for lot in world.lots:
-		var p:Vector3=lot.position
-		_add_rect(Rect2(Vector2(p.x-6.2,p.z-5.5),Vector2(12.4,11.0)))
-	for p:Vector3 in world.relocation_plots:
-		_add_rect(Rect2(Vector2(p.x-6.2,p.z-5.5),Vector2(12.4,11.0)))
-	for home in world.npc_homes:
-		_add_rect(_rect_for_box(_actual_house_box(home)))
-	# The palace, stone market stalls and well are never crossed.
-	for mark in world.landmarks:
-		if mark.kind in ["palace","market"]:
-			_add_rect(_rect_for_box(mark.node.global_transform*mark.bounds))
-	_add_tree(Vector3(0,0,37),2.1)
-	# Logical tree roots survive renderer batching. Batched orchard species
-	# retain the exact authored transforms in metadata; reserve their trunks.
-	for node in world.root_geometry.find_children("*","Node3D",true,false):
-		if str(node.name) in ["SilveryOlive","FruitBearingCitrus","MediterraneanCypress","FullDatePalm"] or node.get_meta("fixed_tree_candidate",false):
-			_add_tree(node.global_position,TREE_CLEAR)
-		elif node.has_meta("species_kind") and node.has_meta("authored_tree_placements"):
-			# During generation these decorative windbreaks are placed from
-			# the final route network, never the stale path they used to block.
-			if generate_palace and node.get_parent().name=="ValleyGreenWindbreaks":continue
-			for t:Transform3D in node.get_meta("authored_tree_placements"):
-				_add_tree(node.global_transform*t.origin,TREE_CLEAR)
+	for r:Rect2 in data.rects:_add_rect(r)
+	for p:Vector3 in data.trees:_add_tree(p,TREE_CLEAR)
+
 	# Shared authored road texture gives low-cost travel along visible dirt
 	# without forcing a route through a tree or through private property.
-	var tex:=load("res://art/world/public_valley_road_mask.png") as Texture2D
-	if tex!=null:
-		road_image=tex.get_image()
-		if road_image!=null and road_image.is_compressed():road_image.decompress()
+	road_image=data.road
+	if road_image!=null and road_image.is_compressed():road_image.decompress()
 	if road_image!=null and not road_image.is_empty():
 		var size:=road_image.get_size()
 		for z in range(-n,n+1):
@@ -236,14 +253,12 @@ func _round_turns(path:PackedVector2Array)->PackedVector2Array:
 	smooth.append(path[-1])
 	return smooth
 
-# The exterior compound remains intact. Two actors stand on the front,
-# two on the camera-facing left of the actual transformed home.
+# Four actors form one lateral row on the clear road in front of the compound.
 func targets(index:int)->Array[Dictionary]:
 	var results:Array[Dictionary]=[]
-	if index<0 or index>=world.npc_homes.size():return results
-	var home:Node3D=world.npc_homes[index]
-	var box:=_actual_house_box(home)
-	var xf:=home.global_transform
+	if index<0 or index>=home_records.size():return results
+	var box:AABB=home_records[index].bounds
+	var xf:Transform3D=home_records[index].transform
 	var front3:=(-xf.basis.z).normalized()
 	var side3:=xf.basis.x.normalized()
 	var front:=Vector2(front3.x,front3.z)
@@ -251,56 +266,35 @@ func targets(index:int)->Array[Dictionary]:
 	var center:=Vector2(box.get_center().x,box.get_center().z)
 	var corners:=PackedVector2Array([Vector2(box.position.x,box.position.z),Vector2(box.end.x,box.end.z),Vector2(box.position.x,box.end.z),Vector2(box.end.x,box.position.z)])
 	var front_edge:=-INF
-	var left_edge:=-INF
 	for c in corners:
 		front_edge=maxf(front_edge,(c-center).dot(front))
-		left_edge=maxf(left_edge,(c-center).dot(left))
-	# Try clearance-preserving exterior pair positions; the little garden,
-	# tree trunks and neighbouring lots are still respected by point_clear.
-	var groups:Array[Array]=[]
-	for axis in [front,left]:
-		var tangent:=left if axis==front else front
-		var edge:=front_edge if axis==front else left_edge
-		var pair_options:Array=[]
-		for inset:float in [1.22,1.48,1.75,2.10,1.02]:
-			for shift:float in [0.0,-.6,.6,-1.2,1.2,-1.8,1.8]:
-				var mid:Vector2=center+axis*(edge+inset)+tangent*shift
-				var p:=mid-tangent*.90
-				var q:=mid+tangent*.90
-				if point_clear(p) and point_clear(q):pair_options.append(PackedVector2Array([p,q]))
-		# The four east-edge homes sit beside a fully occupied parcel.
-		# At those tight sites, use the open street off the front-left
-		# corner, still strictly on the visible left side of the home.
-		if axis==left:
-			for ahead:float in [7.0,6.8,7.2,6.6,7.4,5.8,6.0,6.2]:
-				for extra:float in [1.04,1.30,1.60,2.0]:
-					var a:=center+front*ahead+left*(edge+extra)
-					var b:=a+left*1.8
-					if point_clear(a) and point_clear(b):pair_options.append(PackedVector2Array([b,a]))
-		groups.append(pair_options)
-	for rank in range(groups[0].size()+groups[1].size()-1):
-		for fi in range(maxi(0,rank-groups[1].size()+1),mini(rank+1,groups[0].size())):
-			var f:PackedVector2Array=groups[0][fi]
-			var l:PackedVector2Array=groups[1][rank-fi]
-			var ends:=PackedVector2Array([l[0],l[1],f[0],f[1]])
-			var separated:=true
-			for i in 4:
-				for j in range(i+1,4):
-					if ends[i].distance_to(ends[j])<1.75:separated=false
-			if not separated:continue
-			var headings:=PackedFloat32Array()
-			var roofs:=PackedVector3Array()
-			# Exact central roof surface of the ReferenceHome1 asset:
-			# the authored slab top is 2.87m, inside the parapets.
-			for i in 4:
-				var roof:=xf*Vector3(-.65 if i%2==0 else .65,2.88,1.0 if i<2 else 2.25)
-				roofs.append(roof)
-				var d:=Vector2(roof.x,roof.z)-ends[i]
-				headings.append(atan2(d.x,d.y))
-			results.append({"ends":ends,"headings":headings,"roofs":roofs,"face":center,"front":front,"left":left,"bounds":box,"home_transform":xf})
-			# A handful of distinct legal alternatives is sufficient;
-			# route search is expensive on a phone.
-			if results.size()>=96:return results
+	# Keep all four aligned on one road-facing line, rather than split into
+	# two sides. Try the surveyed street centre first, then nearby clear
+	# frontal lines if a tree, parcel or well occupies that position.
+	var road_z:=ceilf((center.y+front_edge+1.04+56.0)/14.0)*14.0-56.0
+	var first_inset:=((Vector2(center.x,road_z)-center).dot(front))-front_edge
+	var insets:Array[float]=[]
+	if first_inset>=1.04 and first_inset<=8.0:insets.append(first_inset)
+	for v:float in [1.48,1.75,2.10,2.45,2.8,3.2,3.6,4.0,4.5,5.0,5.5,6.0,6.5,7.0,7.5,8.0]:insets.append(v)
+	for inset in insets:
+		for shift:float in [0.0,-.45,.45,-.9,.9,-1.35,1.35,-1.8,1.8,-2.25,2.25,-2.7,2.7]:
+			for spacing:float in [1.80,1.90,2.05]:
+				var mid:=center+front*(front_edge+inset)+left*shift
+				var ends:=PackedVector2Array()
+				for i in 4:ends.append(mid+left*((float(i)-1.5)*spacing))
+				var clear:=true
+				for p in ends:
+					if not point_clear(p):clear=false;break
+				if not clear or not segment_clear(ends[0],ends[3]):continue
+				var headings:=PackedFloat32Array()
+				var roofs:=PackedVector3Array()
+				for i in 4:
+					var roof:=xf*Vector3(lerpf(-1.35,1.35,float(i)/3.0),2.88,1.65)
+					roofs.append(roof)
+					var d:=Vector2(roof.x,roof.z)-ends[i]
+					headings.append(atan2(d.x,d.y))
+				results.append({"ends":ends,"headings":headings,"roofs":roofs,"face":center,"front":front,"left":left,"bounds":box,"home_transform":xf})
+				if results.size()>=96:return results
 	return results
 
 # Continuous separation on the decorative marching clock, including
@@ -358,9 +352,9 @@ func _order_paths(paths:Array[PackedVector2Array],spacing:float=2.20)->PackedInt
 	return PackedInt32Array()
 
 func plan(seat:int,index:int)->Dictionary:
-	if seat<0 or seat>=world.lots.size():return {}
-	var p:Vector3=world.lots[seat].position
-	var prefix:=preload("res://scripts/strategy/practice_march.gd").home_gate_prefix(p,int(world.lots[seat].tier))
+	if seat<0 or seat>=lot_records.size():return {}
+	var p:Vector3=lot_records[seat].position
+	var prefix:=preload("res://scripts/strategy/practice_march.gd").home_gate_prefix(p,int(lot_records[seat].tier))
 	var start:=Vector2(p.x,p.z+7.0)
 	var route_cache:Dictionary={}
 	for target in targets(index):
@@ -391,11 +385,45 @@ func plan(seat:int,index:int)->Dictionary:
 			headings.append(target.headings[i])
 			roofs.append(target.roofs[i])
 			ends.append(target.ends[i])
-			sides.append(0 if i<2 else 1)
+			sides.append(1)
 		return {"tracks":ordered,"approach":ordered[0],"headings":headings,"roofs":roofs,"ends":ends,"sides":sides,"spacing":spacing,"bounds":target.bounds,"face":target.face,"front":target.front,"left":target.left,"home_transform":target.home_transform,"gate":prefix[0],"road_start_index":prefix.size()}
 	return {}
 
 func palace_route(seat:int)->PackedVector2Array:
-	if seat<0 or seat>=world.lots.size():return PackedVector2Array()
-	var p:Vector3=world.lots[seat].position
+	if seat<0 or seat>=lot_records.size():return PackedVector2Array()
+	var p:Vector3=lot_records[seat].position
 	return _search(Vector2(p.x,p.z+7.0),Vector2(0,16.8))
+
+
+# Pure worker task: plan and rasterize the temporary presentation road.
+# Images and all geometry values belong to this request; no SceneTree access.
+func prepare_request(data:Dictionary,seat:int,index:int,overlay:Image)->Dictionary:
+	setup_data(data)
+	var result:=plan(seat,index)
+	if result.is_empty():return {}
+	return {"plan":result,"road":_paint_road(result.tracks,overlay)}
+
+func _paint_road(paths:Array,image:Image)->Image:
+	if image==null or image.is_empty():return null
+	if image.is_compressed():image.decompress()
+	if image.get_format()!=Image.FORMAT_RGBA8:image.convert(Image.FORMAT_RGBA8)
+	var shape:=image.get_size()
+	var ppm:=float(shape.x)/200.0
+	var radius:=1.42*ppm
+	var rendered_segments:Dictionary={}
+	for path:PackedVector2Array in paths:
+		for segment in range(2,path.size()):
+			var key:=Vector4(path[segment-1].x,path[segment-1].y,path[segment].x,path[segment].y)
+			if rendered_segments.has(key):continue
+			rendered_segments[key]=true
+			var a:Vector2=(path[segment-1]+Vector2(100,100))/200.0*Vector2(shape)
+			var b:Vector2=(path[segment]+Vector2(100,100))/200.0*Vector2(shape)
+			var n:=maxi(1,ceili(a.distance_to(b)/maxf(radius*.3,1.0)))
+			for i in range(n+1):
+				var p:=a.lerp(b,float(i)/n)
+				for y in range(maxi(0,floori(p.y-radius)),mini(shape.y,ceili(p.y+radius)+1)):
+					for x in range(maxi(0,floori(p.x-radius)),mini(shape.x,ceili(p.x+radius)+1)):
+						var val:=.82*(1.0-smoothstep(radius*.62,radius,Vector2(x,y).distance_to(p)))
+						if val<=image.get_pixel(x,y).r:continue
+						image.set_pixel(x,y,Color(val,val,val,1.0))
+	return image

@@ -10,6 +10,7 @@ var string_top:MeshInstance3D
 var string_bottom:MeshInstance3D
 var arrow:MeshInstance3D
 var quiver:MeshInstance3D
+var hanger:Array[MeshInstance3D]=[]
 var equipped_weight:=0.0
 var upper_tip:Marker3D
 var lower_tip:Marker3D
@@ -40,6 +41,14 @@ func setup(which:int,roof_fire:bool=false)->void:
 	if not _quiver_meshes.has(which):_quiver_meshes[which]=_make_quiver(which)
 	quiver=_instance(_quiver_meshes[which],"OrnateBeltQuiver")
 	bow=_instance(_bow_meshes[which],"OrnateHeroBow")
+	# A small actual leather sling, not an unattached floating bow. No
+	# physics, light, shader effects or separate material per frame.
+	var leather:=BoxMesh.new()
+	leather.size=Vector3(.042,1.0,.018)
+	leather.material=_mat(_palette(which)[0].lerp(Color("#201a15"),.2),false)
+	for segment in 2:
+		var strap:=_instance(leather,"ShoulderBowHanger_%d"%segment)
+		hanger.append(strap)
 	grip=Marker3D.new()
 	grip.name="BowGrip"
 	bow.add_child(grip)
@@ -276,6 +285,25 @@ func _segment(obj:MeshInstance3D,a:Vector3,b:Vector3)->void:
 	var length:=maxf(diff.length(),.0001)
 	var q:=Quaternion(Vector3.UP,diff/length)
 	obj.global_transform=Transform3D(Basis(q)*Basis.from_scale(Vector3(1,length,1)),(a+b)*.5)
+
+func sync_hanger(shoulder:Vector3,opposite:Vector3,heading:Vector3)->void:
+	if hanger.size()!=2:return
+	# Connect the actual bent upper limb of the bow to the near shoulder
+	# and the grip to the far garment anchor; nothing floats off the hero.
+	var visible_now:=equipped_weight<.15
+	for strap in hanger:strap.visible=visible_now
+	if not visible_now:return
+	var a:=bow.to_global(_bow_point(.47))
+	var b:=bow.to_global(_bow_point(-.10))
+	for i in 2:
+		var start:=shoulder if i==0 else opposite
+		var end:=a if i==0 else b
+		var d:=end-start
+		var y:=d.normalized()
+		var x:=y.cross(heading).normalized()
+		if x.length_squared()<.1:x=y.cross(Vector3.RIGHT).normalized()
+		var z:=x.cross(y).normalized()
+		hanger[i].global_transform=Transform3D(Basis(x,y*d.length(),z),(start+end)*.5)
 
 func _orient(heading:Vector3,up:Vector3)->Basis:
 	var z:=heading.normalized()

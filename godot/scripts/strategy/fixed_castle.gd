@@ -63,6 +63,7 @@ var loaded_tier:=-1
 var loaded_farm:=-1
 var loaded_expanded:=false
 var resources:Dictionary={}
+var displayed_resources:Dictionary={} # UI-only, confirmed resources remain above.
 var production_enabled:=false
 var castle_name:=""
 var pan:=Vector2.ZERO
@@ -315,12 +316,24 @@ func apply_receipt(tier:int,farm:int,expanded:bool)->void:
 	loaded_expanded=expanded
 	if is_instance_valid(estate):estate.apply_receipt(tier,farm,expanded)
 	resources=village.snapshot.get("resources",{}).duplicate()
+	set_displayed_resources(resources)
 	castle_name=str(village.lots[village.own_seat].name)
 	profile_avatar=PORTRAITS.clean(village.snapshot.plots[village.own_seat].get("avatarId","default")) if not village.snapshot.is_empty() else "default"
 	set_production_state(village.snapshot.get("production",{}))
 	_sync_modal()
 	if is_instance_valid(arc) and arc.is_open():_refresh_arc()
 	queue_redraw()
+
+func set_displayed_resources(values:Dictionary)->void:
+	if displayed_resources==values:return
+	displayed_resources=values.duplicate()
+	_sync_retained_hud()
+	queue_redraw()
+
+func resource_display_text(key:String)->String:
+	var confirmed:=int(resources.get(key,0))
+	var shown:=int(displayed_resources.get(key,confirmed))
+	return ("≈" if shown!=confirmed else "")+str(shown)
 
 func set_production_state(production:Dictionary)->void:
 	production_enabled=COURT.is_production_receipt(production)
@@ -964,7 +977,7 @@ func _terminal_camera_hud_stamp()->Array:
 		size,unit,layout_ready,story_presentation_mode,play_rect,hud_top,hud_bottom,
 		language,castle_name,loaded_tier,loaded_farm,loaded_expanded,production_enabled,
 		arc_site,modal_kind,modal_action,village.selected,available,unclaimed]
-	for key in ["gold","wood","stone","marble"]:stamp.append(int(resources.get(key,0)))
+	for key in ["gold","wood","stone","marble"]:stamp.append(resource_display_text(key))
 	for key in buttons:
 		var button:Button=buttons[key]
 		stamp.append(key)
@@ -1062,7 +1075,7 @@ func _fixed_hud_stamp()->Array:
 	var unclaimed:bool=village.has_method("_starter_pack_unclaimed") and village._starter_pack_unclaimed()
 	var stamp:Array=[layout_ready,story_presentation_mode,size,unit,hud_top,hud_bottom,
 		language,castle_name,profile_avatar,loaded_tier,available,unclaimed]
-	for key in ["gold","wood","stone","marble"]:stamp.append(int(resources.get(key,0)))
+	for key in ["gold","wood","stone","marble"]:stamp.append(resource_display_text(key))
 	for key in buttons:
 		var button:Button=buttons[key]
 		stamp.append(Rect2(button.position,button.size))
@@ -1112,7 +1125,7 @@ func _draw_retained_hud(canvas:CanvasItem)->void:
 		canvas.draw_line(Vector2(bx,12*unit),Vector2(bx,hud_top.end.y-12*unit),Color(.9,.69,.37,.57),1.3*unit,true)
 		_icon(ks[i],Rect2(bx+(rw-41*unit)/2,10*unit,41*unit,41*unit))
 		_font_line(names[i],Vector2(bx,71*unit),rw,int(15*unit),GOLD)
-		var value:=str(int(resources.get(ks[i],0)))
+		var value:=resource_display_text(ks[i])
 		var fs:=22
 		if value.length()>7:fs=16
 		_font_line(value,Vector2(bx,98*unit),rw,int(fs*unit),LIGHT)
