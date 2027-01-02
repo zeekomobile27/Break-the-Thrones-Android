@@ -12,8 +12,15 @@ static func _bridge(class_name_value:String) -> Object:
 	var wrapper:=_wrapper()
 	if wrapper==null or not Engine.has_singleton("AndroidRuntime"):
 		return null
-	var bridge:Object=wrapper.wrap(class_name_value)
-	return bridge if wrapper.get_exception()==null else null
+	return _resolve_class(wrapper,class_name_value)
+
+static func _resolve_class(wrapper:Object,class_name_value:String) -> Object:
+	if wrapper==null:
+		return null
+	# Godot JavaClassWrapper.wrap() returns null on lookup failure. Cached
+	# classes return before updating the global last-call exception. An
+	# unrelated JNI exception therefore must not invalidate a valid class.
+	return wrapper.wrap(class_name_value)
 
 static func _context() -> Object:
 	if not Engine.has_singleton("AndroidRuntime"):
@@ -68,25 +75,34 @@ static func clear_token() -> void:
 	if bridge!=null and context!=null:
 		bridge.clearToken(context)
 
-static func begin_google(client_id:String) -> bool:
-	var bridge:=_bridge("com.zeekoltd.lotv.LotvGoogleSignIn")
-	var activity:=_activity()
-	if bridge==null or activity==null:
-		return false
-	var ok:Variant=bridge.begin(activity,client_id)
-	return _wrapper().get_exception()==null and ok==true
-
-static func google_result() -> Dictionary:
+static func begin_google(client_id:String) -> String:
 	var bridge:=_bridge("com.zeekoltd.lotv.LotvGoogleSignIn")
 	if bridge==null:
-		return {"status":"GOOGLE_UNAVAILABLE"}
+		return "GOOGLE_BRIDGE_UNAVAILABLE"
+	var activity:=_activity()
+	if activity==null:
+		return "GOOGLE_ACTIVITY_UNAVAILABLE"
+	var ok:Variant=bridge.begin(activity,client_id)
+	if _wrapper().get_exception()!=null or not ok is bool:
+		return "GOOGLE_BRIDGE_CALL_FAILED"
+	return "OK" if ok else "GOOGLE_REQUEST_NOT_STARTED"
+
+static func google_result() -> Dictionary:
+	var wrapper:=_wrapper()
+	return _read_google_result(wrapper,_bridge("com.zeekoltd.lotv.LotvGoogleSignIn"))
+
+static func _read_google_result(wrapper:Object,bridge:Object) -> Dictionary:
+	if bridge==null or wrapper==null:
+		return {"status":"GOOGLE_BRIDGE_UNAVAILABLE"}
+	# Check the exception only AFTER the corresponding Java method; a cached
+	# class lookup may leave the last exception from an unrelated subsystem.
 	var raw:Variant=bridge.takeResult()
-	if _wrapper().get_exception()!=null or not raw is String:
-		return {"status":"GOOGLE_SIGN_IN_FAILED"}
+	if wrapper.get_exception()!=null or not raw is String:
+		return {"status":"GOOGLE_BRIDGE_CALL_FAILED"}
 	if raw.is_empty():
 		return {}
 	var data:Variant=JSON.parse_string(raw)
-	return data if data is Dictionary else {"status":"GOOGLE_SIGN_IN_FAILED"}
+	return data if data is Dictionary else {"status":"GOOGLE_BRIDGE_RESPONSE_INVALID"}
 
 static func cancel_google() -> void:
 	var bridge:=_bridge("com.zeekoltd.lotv.LotvGoogleSignIn")

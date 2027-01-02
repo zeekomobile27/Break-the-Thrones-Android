@@ -252,9 +252,10 @@ func sign_in_google(strategy_first: bool = false) -> void:
 	if not _begin():
 		return
 	var original_epoch:=_epoch
-	if not SecureSession.begin_google(GOOGLE_WEB_CLIENT):
+	var begin_status:=SecureSession.begin_google(GOOGLE_WEB_CLIENT)
+	if begin_status!="OK":
 		_busy=false
-		failure.emit("GOOGLE_UNAVAILABLE")
+		failure.emit(begin_status)
 		return
 	status_changed.emit("GOOGLE_SELECT_ACCOUNT")
 	var deadline:=Time.get_ticks_msec()+180000

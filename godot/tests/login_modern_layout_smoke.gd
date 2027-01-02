@@ -15,6 +15,42 @@ class FakeSession extends VillageSession:
 		calls.append("signout")
 		signed_out.emit()
 
+# Regress the exact symptom: Godot returns a valid cached Java class even
+# when a prior, unrelated Java call left the global exception set.
+const Secure=preload("res://scripts/net/secure_session.gd")
+class FakeJavaWrapper extends RefCounted:
+	var cached:Object
+	var exception:Variant="previous unrelated Java error"
+	func wrap(_name:String)->Object:return cached
+	func get_exception()->Variant:return exception
+class FakeJavaBridge extends RefCounted:
+	var wrapper:FakeJavaWrapper
+	var raw:String=""
+	var fail_call:bool=false
+	func takeResult()->String:
+		wrapper.exception="new Java error" if fail_call else null
+		return raw
+
+func _regress_google_bridge()->void:
+	var wrapper:=FakeJavaWrapper.new()
+	var bridge:=FakeJavaBridge.new()
+	bridge.wrapper=wrapper
+	wrapper.cached=bridge
+	assert(Secure._resolve_class(wrapper,"fixture")==bridge)
+	assert(wrapper.get_exception()!=null)
+	assert(Secure._read_google_result(wrapper,bridge).is_empty())
+	wrapper.exception="unrelated error while picker visible"
+	bridge.raw='{"status":"OK","idToken":"fixture-not-a-real-token"}'
+	assert(Secure._read_google_result(wrapper,Secure._resolve_class(wrapper,"fixture")).get("status")=="OK")
+	bridge.fail_call=true
+	assert(Secure._read_google_result(wrapper,bridge).get("status")=="GOOGLE_BRIDGE_CALL_FAILED")
+	bridge.fail_call=false
+	bridge.raw="[]"
+	assert(Secure._read_google_result(wrapper,bridge).get("status")=="GOOGLE_BRIDGE_RESPONSE_INVALID")
+	wrapper.cached=null
+	assert(Secure._read_google_result(wrapper,Secure._resolve_class(wrapper,"fixture")).get("status")=="GOOGLE_BRIDGE_UNAVAILABLE")
+	print("PASS cached Java class ignores stale unrelated exception and checks only actual Google bridge call")
+
 class MockBoot extends "res://scripts/strategy/boot.gd":
 	func _entry_intro_seen()->bool:return true
 
@@ -28,6 +64,7 @@ func _button(boot:Control,text:String)->Button:
 	return null
 
 func _run()->void:
+	_regress_google_bridge()
 	for screen_size in [Vector2i(720,1600),Vector2i(540,960)]:
 		root.size=screen_size
 		for lang in ["ar","en"]:
