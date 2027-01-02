@@ -3,11 +3,14 @@ extends Node3D
 ## network traffic, inventory or real-world weapon simulation.
 static var _bow_meshes:Dictionary={}
 static var _arrow_meshes:Dictionary={}
+static var _quiver_meshes:Dictionary={}
 static var _string_mesh:CylinderMesh
 var bow:MeshInstance3D
 var string_top:MeshInstance3D
 var string_bottom:MeshInstance3D
 var arrow:MeshInstance3D
+var quiver:MeshInstance3D
+var equipped_weight:=0.0
 var upper_tip:Marker3D
 var lower_tip:Marker3D
 var grip:Marker3D
@@ -28,6 +31,8 @@ func setup(which:int)->void:
 	name="LocalHeroArcheryVisual"
 	if not _bow_meshes.has(which):_bow_meshes[which]=_make_bow(which)
 	if not _arrow_meshes.has(which):_arrow_meshes[which]=_make_arrow(which)
+	if not _quiver_meshes.has(which):_quiver_meshes[which]=_make_quiver(which)
+	quiver=_instance(_quiver_meshes[which],"OrnateBackQuiver")
 	bow=_instance(_bow_meshes[which],"OrnateHeroBow")
 	grip=Marker3D.new()
 	grip.name="BowGrip"
@@ -133,6 +138,46 @@ static func _quad(st:SurfaceTool,a:Vector3,b:Vector3,c:Vector3,d:Vector3,tint:Co
 		st.set_color(tint)
 		st.add_vertex(p)
 
+static func _make_quiver(which:int)->ArrayMesh:
+	# Small ornate painted equipment silhouette. One shared mesh and two
+	# materials, no particles, lights, physics or separate arrow actors.
+	var colors:=_palette(which)
+	var mesh:=ArrayMesh.new()
+	var leather:=SurfaceTool.new()
+	var trim:=SurfaceTool.new()
+	leather.begin(Mesh.PRIMITIVE_TRIANGLES)
+	trim.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for j in 12:
+		var a:=TAU*float(j)/12.0
+		var b:=TAU*float(j+1)/12.0
+		var va:=Vector3(cos(a),0,sin(a))
+		var vb:=Vector3(cos(b),0,sin(b))
+		_quad(leather,va*.058-Vector3.UP*.26,vb*.058-Vector3.UP*.26,vb*.078+Vector3.UP*.23,va*.078+Vector3.UP*.23,colors[0])
+		for y in [-.24,-.17,.19,.23]:
+			var r:=.081 if y>.0 else .062
+			_quad(trim,va*r+Vector3.UP*y,vb*r+Vector3.UP*y,vb*r+Vector3.UP*(y+.020),va*r+Vector3.UP*(y+.020),colors[1])
+	# A few stylized protruding feather silhouettes read as arrows on a
+	# distant map. Their bases remain entirely inside the decorative case.
+	for q in 4:
+		var x:=.035*cos(float(q)*TAU/4.0)
+		var z:=.035*sin(float(q)*TAU/4.0)
+		var p:=Vector3(x,.15,z)
+		var top:=p+Vector3.UP*(.34+.019*float(q%2))
+		for side in [Vector3.RIGHT,Vector3.FORWARD]:
+			_quad(trim,p-side*.006,top-side*.006,top+side*.006,p+side*.006,colors[1])
+			_quad(leather,top-Vector3.UP*.12,top-Vector3.UP*.035+side*.031,top-side*.006,top-Vector3.UP*.12-side*.006,colors[0])
+	leather.generate_normals()
+	var leather_mat:=_mat(colors[0].lightened(.08),false)
+	leather_mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+	leather.set_material(leather_mat)
+	leather.commit(mesh)
+	trim.generate_normals()
+	var trim_mat:=_mat(colors[1],false)
+	trim_mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+	trim.set_material(trim_mat)
+	trim.commit(mesh)
+	return mesh
+
 static func _make_arrow(which:int)->ArrayMesh:
 	var colors:=_palette(which)
 	var mesh:=ArrayMesh.new()
@@ -188,13 +233,17 @@ func _orient(heading:Vector3,up:Vector3)->Basis:
 	var x:=y.cross(z).normalized()
 	return Basis(x,y,z).orthonormalized()
 
-func sync(bow_hand:Vector3,draw_hand:Vector3,heading:Vector3,aiming:bool,time_:float,target:Vector3)->void:
-	# The equipment origin is the measured skinned hand, never the actor root.
+func sync(bow_hand:Vector3,draw_hand:Vector3,heading:Vector3,aiming:bool,time_:float,target:Vector3,back_pose:Transform3D,quiver_pose:Transform3D,weight:float)->void:
+	# Attach the bow to a chest-following back pose during travel, and to
+	# the measured skinned palm when equipped. The quiver is never in hand.
+	equipped_weight=clampf(weight,0.0,1.0)
+	quiver.global_transform=quiver_pose
 	_bow_forward=heading.normalized()
 	var ready:=aiming and time_>=DRAW_READY and time_<RELEASE
 	var lift:=smoothstep(.08,.36,time_)*(1.0-smoothstep(1.57,2.07,time_)) if aiming else 0.0
 	var up:=Vector3.UP.lerp((Vector3.UP*.72+_bow_forward*.69).normalized(),1.0-lift)
-	bow.global_transform=Transform3D(_orient(_bow_forward,up),bow_hand)
+	var hand_pose:=Transform3D(_orient(_bow_forward,up),bow_hand)
+	bow.global_transform=back_pose.interpolate_with(hand_pose,equipped_weight)
 	var idle_nock:=bow.to_global(Vector3(0,0,_bow_point(1.0).z))
 	var nock:=draw_hand if ready else idle_nock
 	_segment(string_top,upper_tip.global_position,nock)

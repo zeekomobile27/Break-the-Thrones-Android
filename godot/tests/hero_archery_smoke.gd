@@ -117,7 +117,26 @@ func _run()->void:
 			var side:=signf(actor.to_local(actor.skeleton.to_global(actor._pos("upperarm."+actor.bow_side))).x)
 			camera.position=Vector3(side*2.45,1.70,3.15)
 			camera.look_at(Vector3(0,.98,.13),Vector3.UP)
-		actor.set_motion("strike")
+		# The real equipment sequence begins on the back; the bow moves
+		# to the hand once, not on each repeating arrow motion.
+		actor._sync_archery()
+		assert(actor.archery.equipped_weight==0.0 and actor.archery.quiver.visible)
+		actor.set_motion("equip",1.0)
+		actor.animation_player.play("trial/equip",0)
+		var equip_reach:=INF
+		var prior_weight:=-1.0
+		for n in 16:
+			_pose(actor,"equip",float(n)*.66/16.0)
+			assert(actor.archery.equipped_weight>=prior_weight)
+			prior_weight=actor.archery.equipped_weight
+			if n in [5,6,7]:
+				var palm:Vector3=actor.skeleton.to_global(actor._grip_center(actor.bow_side))
+				equip_reach=minf(equip_reach,palm.distance_to(actor.archery.grip.global_position))
+			assert(not actor.archery.arrow.visible)
+		assert(prior_weight>.99 and equip_reach<.21,"Hero never reached the bow")
+		actor.animation_player.advance(.10)
+		assert(actor.active_motion=="strike","Equip clip must trigger archery")
+		print("ARCHERY_EQUIP slot=",slot," hand-to-bow reach=",equip_reach)
 		actor.animation_player.play("trial/strike",0)
 		actor.set_archery_target(Vector3(0,1.24,2.25))
 		var feet:Array[Vector3]=[]
@@ -167,7 +186,20 @@ func _run()->void:
 		assert(actor.archery.shot_count==1)
 		assert(max_tip_height<2.15)
 		print("ARCHERY slot=",slot," hand error=",hand_error," feet error=",foot_error," draw span=",draw_span," minimum hand separation=",min_aim_distance," shot=",actor.archery.shot_count," max bow height=",max_tip_height)
-		# Running retains the sword-free carried bow and phased strides.
+		# Enforce stowing before the run; no weapon or loose arrow in hand.
+		_pose(actor,"strike",2.08)
+		assert(not actor.finish_strike_when_grounded() and actor.active_motion=="stow")
+		actor.animation_player.play("trial/stow",0)
+		var previous_weight:=1.0
+		for n in 16:
+			_pose(actor,"stow",float(n)*.66/16.0)
+			assert(actor.archery.equipped_weight<=previous_weight+.0001)
+			previous_weight=actor.archery.equipped_weight
+			assert(not actor.archery.arrow.visible)
+		assert(previous_weight<.01)
+		actor.animation_player.advance(.10)
+		assert(actor.active_motion=="idle" and actor.finish_strike_when_grounded())
+		# Running retains both hands free and the back-mounted equipment.
 		actor.set_motion("run",2.4)
 		actor.animation_player.play("trial/run",0)
 		var first:Vector3=actor._pos("wrist."+actor.bow_side)
@@ -179,7 +211,11 @@ func _run()->void:
 			_pose(actor,"run",float(n)*.64/32.0)
 			pump=maxf(pump,actor._pos("wrist."+actor.bow_side).distance_to(first)*actor.rig_scale)
 			width=maxf(width,maxf(absf(actor.archery.upper_tip.global_position.x),absf(actor.archery.lower_tip.global_position.x)))
-			assert(not actor.archery.arrow.visible)
+			assert(not actor.archery.arrow.visible and actor.archery.equipped_weight==0.0)
+			var back:Transform3D=actor._archery_back_poses()[0]
+			assert(actor.archery.bow.global_position.distance_to(back.origin)<.001)
+			var chest:Vector3=actor.skeleton.to_global(actor._pos("chest"))
+			assert((actor.archery.bow.global_position-chest).dot(Vector3.BACK)<-.15)
 			if n%4==0:
 				gate_margin=minf(gate_margin,_gate_margin(actor))
 				house_margin=minf(house_margin,_gate_margin(actor,true))
@@ -187,6 +223,9 @@ func _run()->void:
 		print("ARCHERY_RUN slot=",slot," bow tip width=",width," arm movement=",pump," actual sampled gate margin=",gate_margin," house clearance=",house_margin)
 		assert(gate_margin>0.0 and house_margin>0.0,"Visible body or bow exceeds the existing gate")
 		_pose(actor,"run",.22)
+		if is_instance_valid(camera):
+			camera.position=Vector3(2.45,1.72,-3.10)
+			camera.look_at(Vector3(0,.98,0),Vector3.UP)
 		await _capture(slot,"carry")
 		actor.free()
 	print("PASS four original heroes with grounded visual archery, attached bows, draw and release, projectile lifecycle, and carried-bow clearance")

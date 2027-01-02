@@ -51,7 +51,7 @@ def sdk37(template_file):
                     if item.filename == "build.gradle":
                         # Official Android Credential Manager libraries; no Firebase client SDK
                         # duplicated here because Firebase session exchange is the existing REST client.
-                        text, count = re.subn(r"(?m)^dependencies \{$", 'dependencies {\n    implementation "androidx.credentials:credentials:1.5.0"\n    implementation "androidx.credentials:credentials-play-services-auth:1.5.0"\n    implementation "com.google.android.libraries.identity.googleid:googleid:1.1.1"', text)
+                        text, count = re.subn(r"(?m)^dependencies \{$", 'dependencies {\n    implementation "androidx.credentials:credentials:1.5.0"\n    implementation "androidx.credentials:credentials-play-services-auth:1.5.0"\n    implementation "com.google.android.libraries.identity.googleid:googleid:1.2.1"', text)
                         if count != 1: raise SystemExit("Unexpected template dependencies block")
                     text = re.sub(r"(?m)^    kotlinOptions \{\n        jvmTarget = versions.javaVersion\n    \}\n", "", text)
                     text += "\n// Kotlin 2.4 compiler DSL (Java 17; same as original template)\nkotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }\n"

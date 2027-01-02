@@ -20,15 +20,14 @@ const CAMERA_YAW=deg_to_rad(-18.0)
 const INITIAL_HALL_YAW=atan2(4.4,5.1)
 const PARTICLE_COUNT=26
 # Source-image measurements, not generic image bounds: the off-centre capes
-# and sword silhouettes must not determine where the hero's weight is placed.
+# and bow silhouettes must not determine where the hero's weight is placed.
 # Each contact is a sole or kneeling point in normalized original PNG space.
 const FOOT_CONTACTS=[
-	[Vector2(.231,.934),Vector2(.414,.928),Vector2(.789,.991)],
-	[Vector2(.303,.989),Vector2(.644,.973)],
-	[Vector2(.112,.989),Vector2(.721,.986)],
-	[Vector2(.135,.960),Vector2(.525,.991)]
-]
-const BODY_ANCHORS=[Vector2(.509,.965),Vector2(.474,.981),Vector2(.416,.988),Vector2(.330,.976)]
+ [Vector2(.25,.915),Vector2(.431,.905),Vector2(.785,.975)],
+ [Vector2(.224,.995),Vector2(.59,.992)],
+ [Vector2(.128,.994),Vector2(.671,.992)],
+ [Vector2(.145,.975),Vector2(.526,.995)]]
+const BODY_ANCHORS=[Vector2(.50,.976),Vector2(.407,.995),Vector2(.4,.994),Vector2(.335,.995)]
 const PORTRAIT_WIDTH_FRACTIONS=[.88,.82,.83,.78]
 const PORTRAIT_PAD:=.025/.95
 var slot:int=0

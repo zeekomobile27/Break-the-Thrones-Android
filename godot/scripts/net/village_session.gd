@@ -289,9 +289,13 @@ func sign_in_google(strategy_first: bool = false) -> void:
 		_busy=false
 		failure.emit("GOOGLE_ACCOUNT_CONFLICT")
 		return
-	if not response.get("ok",false) or not _tokens(payload):
+	if not response.get("ok",false):
 		_busy=false
-		failure.emit(str(response.get("error","GOOGLE_SIGN_IN_FAILED")))
+		failure.emit(str(response.get("error","GOOGLE_FIREBASE_FAILED")))
+		return
+	if not _tokens(payload):
+		_busy=false
+		failure.emit("GOOGLE_FIREBASE_BAD_RESPONSE")
 		return
 	if strategy_first:
 		await _admit_strategy_after_auth(original_epoch)

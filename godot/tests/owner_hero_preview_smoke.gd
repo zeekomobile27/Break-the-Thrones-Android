@@ -70,7 +70,7 @@ func _run()->void:
 		assert(panel.preview==view and view.hall==hall and view.hall_capture_count==capture_count)
 		assert(view.hall_viewport.size==old_size and camera.transform==camera_transform)
 		assert(view.slot==i and view.selected_texture!=null and view.selected_texture!=previous_texture)
-		assert(view.selected_texture.get_size()==(Vector2(1312,1199) if i==0 else Vector2(1024,1536)))
+		assert(view.selected_texture.get_size()==(Vector2(1278,1230) if i==0 else Vector2(1024,1536)))
 		assert(view.portrait_material.get_shader_parameter("hero_slot")==i)
 		assert(view.find_children("*","Skeleton3D",true,false).is_empty())
 		assert(view.find_children("*","AnimationPlayer",true,false).is_empty())

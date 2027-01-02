@@ -9,7 +9,7 @@ const FIRE=preload("res://scripts/strategy/hero_trial_flame_blade.gd")
 const ARCHERY=preload("res://scripts/strategy/hero_trial_archery.gd")
 const LIGHTNING=preload("res://scripts/strategy/cosmetic_lightning.gd")
 const SPORTS={"walk":1.25,"run":2.40,"duck":.72}
-const CLIP_LENGTH={"idle":3.0416667,"walk":.94,"run":.64,"duck":1.24,"strike":2.25}
+const CLIP_LENGTH={"idle":3.0416667,"walk":.94,"run":.64,"duck":1.24,"strike":2.25,"equip":.66,"stow":.66}
 # AnimationLibrary contains only immutable baked relative track paths and
 # keyframes. Every actor keeps its own AnimationPlayer/time/pose. Reuse
 # clips for the same exact imported hero across repeated local rehearsals.
@@ -113,11 +113,13 @@ func configure(which:int,practice_only:bool=false,yard_only:bool=false,use_arche
 		# Gate-clear run-only practices never play walk or duck. Keep the
 		# complete five clips for the isolated articulation/geometry review.
 		var states:Array=["idle","run","strike"] if practice_only else ["idle","walk","run","duck","strike"]
+		if bow_mode:states.append_array(["equip","stow"])
 		for state in states:lib.add_animation(state,_bake(state))
 		_trial_clip_cache[cache_key]=lib
 	animation_player.stop()
 	animation_player.add_animation_library("trial",lib)
 	animation_player.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
+	if bow_mode:animation_player.animation_finished.connect(_archery_transition_finished)
 	configured=true
 	set_process(bow_mode)
 	set_motion("idle")
@@ -417,11 +419,15 @@ func _strike(phase:float)->void:
 
 # Allow the current cut to finish before starting the return march.
 func finish_strike_when_grounded()->bool:
+	if bow_mode and active_motion in ["equip","stow"]:return false
 	if active_motion!="strike":return true
 	var phase:float=fposmod(animation_player.current_animation_position/maxf(animation_player.current_animation_length,.001),1.0)
 	# The hips and feet are always grounded. Wait through the lift and
 	# power stroke, then blend out as the weapon settles toward its guard.
 	if phase>.06 and phase<.78:return false
+	if bow_mode:
+		set_motion("stow",1.0)
+		return false
 	set_motion("idle",0.0)
 	return true
 
@@ -494,10 +500,57 @@ func _align_bow_hand(vertical:Vector3)->void:
 	_set_global_rotation(wrist,Quaternion.IDENTITY.slerp(adjustment,.86)*_rot(wrist))
 
 func _archery_carry()->void:
-	# Carry the bow low and angled during travel, retaining natural
-	# alternating arm swing and the unchanged planted-stride animation.
-	_align_bow_hand((Vector3.UP*.72+forward*.69).normalized())
+	# Bow and arrows are slung on the back. Preserve the loose, opposing
+	# arm swing of the original running rig, without a sword grip override.
+	pass
+
+func _archery_back_poses()->Array[Transform3D]:
+	var chest:=skeleton.to_global(_pos("chest"))
+	var pelvis:=skeleton.to_global(_pos("pelvis"))
+	var up:Vector3=(chest-pelvis).normalized()
+	var heading:Vector3=(skeleton.global_transform.basis*forward).normalized()
+	heading=(heading-up*up.dot(heading)).normalized()
+	var right:=up.cross(heading).normalized()
+	var side_sign:=signf((skeleton.to_global(_pos("upperarm."+bow_side))-chest).dot(right))
+	var outward:=right*side_sign
+	var depth:float=[.31,.34,.41,.34][slot]
+	# Lean and shoulder sway move the equipment with the torso. The
+	# diagonal bow sits visibly just outside the original billowing cape.
+	var bow_up:Vector3=(up*.86+outward*.51).normalized()
+	var bow_right:=bow_up.cross(heading).normalized()
+	var bow_basis:=Basis(bow_right,bow_up,heading).orthonormalized()
+	var bow_center:=chest-heading*depth+outward*.105+up*.05
+	var q_up:Vector3=(up*.96-outward*.27).normalized()
+	var q_basis:=Basis(q_up.cross(heading).normalized(),q_up,heading).orthonormalized()
+	var q_center:=chest-heading*(depth+.018)-outward*.205-up*.10
+	return [Transform3D(bow_basis,bow_center),Transform3D(q_basis,q_center)]
+
+func _archery_equip(phase:float)->void:
+	var side:=Vector3(signf(_pos("upperarm."+bow_side).x),0,0)
+	var upper:="upperarm."+bow_side
+	var lower:="forearm."+bow_side
+	var wrist:="wrist."+bow_side
+	var before:=_pos(wrist)
+	var sh:=_pos(upper)
+	var back:Transform3D=_archery_back_poses()[0]
+	var grip_target:=skeleton.to_local(back.origin)
+	# Reach back to the existing equipment anchor, then bring it forward.
+	# IK keeps the original arm lengths and the other hand stays relaxed.
+	var reach:=smoothstep(.02,.40,phase)
+	var draw_out:=smoothstep(.47,.94,phase)
+	var front:=sh+(side*.10+forward*.10-Vector3.UP*.29)/rig_scale
+	var goal:=before.lerp(grip_target,reach).lerp(front,draw_out)
+	_two_segment(upper,lower,wrist,goal,side+Vector3.UP*.25-forward*.25)
+	var grip_up:Vector3=(skeleton.global_transform.basis.inverse()*back.basis.y).normalized()
+	var carry_up:Vector3=(Vector3.UP*.72+forward*.69).normalized()
+	_align_bow_hand(grip_up.lerp(carry_up,draw_out))
 	if slot==0:_curl_first_grip()
+
+func _archery_transition_finished(clip:StringName)->void:
+	if active_motion=="equip" and clip==&"trial/equip":
+		set_motion("strike",1.0)
+	elif active_motion=="stow" and clip==&"trial/stow":
+		set_motion("idle",0.0)
 
 func _archery_pose(t:float)->void:
 	var other:=_draw_side()
@@ -540,7 +593,13 @@ func _sync_archery()->void:
 	var aiming:=active_motion=="strike"
 	var t:=animation_player.current_animation_position if aiming else 0.0
 	var target:=archery_target if archery_target.is_finite() else global_position+direction*2.4+Vector3.UP*1.25
-	archery.sync(hand,draw_hand,direction,aiming,t,target)
+	var frames:=_archery_back_poses()
+	var weight:=1.0 if aiming else 0.0
+	if active_motion in ["equip","stow"]:
+		var phase:=clampf(animation_player.current_animation_position/float(CLIP_LENGTH[active_motion]),0.0,1.0)
+		if active_motion=="stow":phase=1.0-phase
+		weight=smoothstep(.40,.68,phase)
+	archery.sync(hand,draw_hand,direction,aiming,t,target,frames[0],frames[1],weight)
 
 func _add_magic_blade()->void:
 	var wrist_pose:=skeleton.get_bone_global_pose(bone["wrist.R"])
@@ -643,7 +702,8 @@ func _bake(state:String)->Animation:
 	var frames:=maxi(12,int(ceil(seconds*(48.0 if state in ["run","strike"] else 24.0))))
 	var anim:=Animation.new()
 	anim.length=seconds
-	anim.loop_mode=Animation.LOOP_LINEAR
+	var transfer:=state in ["equip","stow"]
+	anim.loop_mode=Animation.LOOP_NONE if transfer else Animation.LOOP_LINEAR
 	var root_node:=animation_player.get_node(animation_player.root_node)
 	var sk_path:=str(root_node.get_path_to(skeleton))
 	var rotations:Array[int]=[]
@@ -666,14 +726,15 @@ func _bake(state:String)->Animation:
 			track=anim.add_track(Animation.TYPE_POSITION_3D)
 			anim.track_set_path(track,path)
 			positions.append(track)
-	var base:="HeroIdle" if state in ["idle","strike"] else "HeroWalk"
+	var base:="HeroIdle" if state in ["idle","strike","equip","stow"] else "HeroWalk"
 	var source_length:=animation_player.get_animation(base).length
 	for sample in frames+1:
 		var phase:=float(sample)/float(frames)
-		var cyclic:=0.0 if sample==frames else phase
-		_sample(base,0.0 if state=="strike" else source_length*cyclic)
+		var cyclic:=0.0 if sample==frames and not transfer else phase
+		_sample(base,0.0 if state=="strike" or transfer else source_length*cyclic)
 		if state in ["walk","run","duck"]:_gait(state,cyclic)
 		elif state=="strike":_strike(cyclic)
+		elif transfer:_archery_equip(1.0-cyclic if state=="stow" else cyclic)
 		elif bow_mode:_archery_carry()
 		elif slot==0:_curl_first_grip()
 		skeleton.force_update_all_bone_transforms()
@@ -718,9 +779,11 @@ func set_ground_sampler(sampler:Callable)->void:
 
 func _process(delta:float)->void:
 	if not configured:return
-	if bow_mode and is_visible_in_tree():_sync_archery()
-	if not ground_sampler.is_valid():return
+	if not ground_sampler.is_valid():
+		if bow_mode and is_visible_in_tree():_sync_archery()
+		return
 	animation_player.advance(delta)
+	if bow_mode and is_visible_in_tree():_sync_archery()
 	if not SPORTS.has(active_motion):return
 	var stance:=.64 if active_motion=="duck" else (.43 if active_motion=="run" else .60)
 	var phase:=fposmod(animation_player.current_animation_position/maxf(animation_player.current_animation_length,.001),1.0)

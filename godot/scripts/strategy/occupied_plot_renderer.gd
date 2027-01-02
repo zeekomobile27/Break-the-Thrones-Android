@@ -513,6 +513,34 @@ func _inside_cached(mid:Vector3,half:Vector3,planes:Array[Plane],absolute:Array[
 		if planes[i].distance_to(mid)>radius:return false
 	return true
 
+# The conservative plot holder encloses every row. A plane which fully
+# contains the holder cannot reject any of its children. Retain all uncertain
+# planes, including padding/margin crossings, and still test those per row.
+# This changes neither visibility nor the imported mesh/LOD selected below.
+func _holder_frustum_mask(mid:Vector3,half:Vector3,planes:Array[Plane],absolute:Array[Vector3],preserve:bool=false)->int:
+	var mask:=0
+	for i in planes.size():
+		var v:=absolute[i]
+		var radius:=v.x*half.x+v.y*half.y+v.z*half.z
+		var signed_distance:=planes[i].distance_to(mid)
+		if not preserve and signed_distance>radius+FRUSTUM_PAD:return -1
+		# Leave the existing padding as a guard band for float rounding and
+		# the padded engine frustum used by the original per-row test.
+		if signed_distance+radius>-FRUSTUM_PAD:mask|=1<<i
+	return mask
+
+func _inside_uncertain_planes(mid:Vector3,half:Vector3,planes:Array[Plane],absolute:Array[Vector3],mask:int,extra:float)->bool:
+	var padding:=FRUSTUM_PAD+maxf(0.0,extra)
+	var i:=0
+	while mask!=0:
+		if mask&1:
+			var v:=absolute[i]
+			var radius:=v.x*half.x+v.y*half.y+v.z*half.z+padding
+			if planes[i].distance_to(mid)>radius:return false
+		mask>>=1
+		i+=1
+	return true
+
 func _distance_to_bounds(eye:Vector3,box:AABB)->float:
 	return eye.distance_to(Vector3(clampf(eye.x,box.position.x,box.end.x),clampf(eye.y,box.position.y,box.end.y),clampf(eye.z,box.position.z,box.end.z)))
 
@@ -702,13 +730,14 @@ func sync_camera(force:bool=false)->void:
 			selection.nearest=INF
 	for holder in render_holders:
 		var npc_stock:bool=bool(holder.get("npc_stock",false))
-		var visible:bool=bool(holder.get("preserve_holder",false)) or _inside_cached(holder.center,holder.half,planes,absolute)
+		var plane_mask:=_holder_frustum_mask(holder.center,holder.half,planes,absolute,bool(holder.get("preserve_holder",false)))
+		var visible:=plane_mask>=0
 		if not npc_stock and holder.holder.visible!=visible:holder.holder.visible=visible
 		if not visible:continue
 		if not npc_stock:current_visible_plots+=1
 		for row in holder.rows:
 			if npc_stock and not row.source.visible:continue
-			if not _inside_cached(row.center,row.half,planes,absolute,row.extra) or not _range_active(row,eye):continue
+			if (plane_mask!=0 and not _inside_uncertain_planes(row.center,row.half,planes,absolute,plane_mask,row.extra)) or not _range_active(row,eye):continue
 			var group:Dictionary=render_groups[row.group_index]
 			var raw_distance:=_distance_to_bounds(eye,row.distance_bounds)
 			var effective:=raw_distance/float(row.effective_scale)

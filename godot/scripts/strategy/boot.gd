@@ -653,7 +653,12 @@ func _failure_message(code:String)->String:
 		"EMAIL_EXISTS","GOOGLE_ACCOUNT_CONFLICT","ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL","FEDERATED_USER_ID_ALREADY_LINKED":message=_t("هذا البريد مرتبط بحساب قائم. سجل بالطريقة الأصلية حتى لا تنشئ ملكية أخرى.","This email belongs to an existing account. Use its original sign-in method.")
 		"GOOGLE_CANCELED":message=_t("أُلغي تسجيل Google.","Google sign-in canceled.")
 		"GOOGLE_NO_ACCOUNT":message=_t("أضف حساب Google إلى هاتفك أو استخدم البريد.","Add a Google account to your phone or use email.")
-		"GOOGLE_UNAVAILABLE","GOOGLE_SIGN_IN_FAILED","GOOGLE_BAD_CREDENTIAL","GOOGLE_TIMEOUT","INVALID_IDP_RESPONSE","OPERATION_NOT_ALLOWED":message=_t("تعذر تسجيل Google. يمكنك المحاولة مجددًا أو استخدام البريد.","Google sign-in unavailable. Retry or use email.")
+		"GOOGLE_UNAVAILABLE","GOOGLE_PROVIDER_UNAVAILABLE":message=_t("تعذر فتح تسجيل Google. حدّث خدمات Google Play ثم أعد المحاولة.","Could not open Google sign-in. Update Google Play services and retry.")
+		"GOOGLE_SIGN_IN_FAILED","GOOGLE_PROVIDER_CUSTOM_ERROR","GOOGLE_PROVIDER_UNKNOWN_ERROR":message=_t("تعذر اختيار حساب Google. أعد المحاولة.","Could not select a Google account. Retry.")
+		"GOOGLE_INTERRUPTED","GOOGLE_TIMEOUT":message=_t("توقف اختيار حساب Google أو انتهت مهلته. أعد المحاولة.","Google account selection was interrupted or timed out. Retry.")
+		"GOOGLE_BAD_CREDENTIAL","GOOGLE_CREDENTIAL_TYPE_INVALID","GOOGLE_CREDENTIAL_PARSE_FAILED","GOOGLE_NONCE_MISMATCH","GOOGLE_AUDIENCE_MISMATCH":message=_t("تعذر التحقق الآمن من بيانات Google. أعد المحاولة.","Could not securely verify Google credentials. Retry.")
+		"INVALID_IDP_RESPONSE","INVALID_ID_TOKEN","GOOGLE_FIREBASE_FAILED","GOOGLE_FIREBASE_BAD_RESPONSE":message=_t("تعذر اعتماد تسجيل Google في خادم الحسابات. أعد المحاولة.","Could not complete Google sign-in with the account server. Retry.")
+		"OPERATION_NOT_ALLOWED","API_KEY_ANDROID_APP_BLOCKED","INVALID_API_KEY":message=_t("إعداد تسجيل الدخول يحتاج مراجعة. أعد المحاولة لاحقًا.","Sign-in configuration needs review. Retry later.")
 		"SESSION_STORAGE_UNAVAILABLE":message=_t("تعذر فتح الجلسة المحفوظة مؤقتًا. أعد المحاولة دون حذف الحساب.","Saved session temporarily unavailable. Retry without clearing it.")
 		"NETWORK_ERROR":message=_t("الاتصال غير متاح. أعد المحاولة؛ لن نحذف جلستك.","Network unavailable. Retry; your session is retained.")
 		"BAD_REFRESH_RESPONSE","BAD_ACCOUNT_RESPONSE","BAD_SERVER_RESPONSE":message=_t("تعذر التحقق من الجلسة مؤقتًا. أعد المحاولة دون حذفها.","Could not verify the session temporarily. Retry without clearing it.")
@@ -662,6 +667,9 @@ func _failure_message(code:String)->String:
 		"STRATEGY_SERVER_UPDATE_REQUIRED":message=_t("يلزم تحديث سيرفر القرية للدخول المباشر.","The village server must be updated for automatic entry.")
 		"ACTION_FIELDS_INVALID","ACTION_INVALID":message=_t("تعذر الدخول مؤقتًا. أعد المحاولة؛ حسابك محفوظ.","Sign-in is temporarily unavailable. Retry; your account is retained.")
 		_:message=_t("تعذر إكمال العملية. أعد المحاولة لاحقًا.","Could not complete this action. Please retry later.")
+	# Only fixed, non-sensitive diagnostic categories reach the screen.
+	if code in ["GOOGLE_UNAVAILABLE","GOOGLE_PROVIDER_UNAVAILABLE","GOOGLE_SIGN_IN_FAILED","GOOGLE_PROVIDER_CUSTOM_ERROR","GOOGLE_PROVIDER_UNKNOWN_ERROR","GOOGLE_INTERRUPTED","GOOGLE_TIMEOUT","GOOGLE_BAD_CREDENTIAL","GOOGLE_CREDENTIAL_TYPE_INVALID","GOOGLE_CREDENTIAL_PARSE_FAILED","GOOGLE_NONCE_MISMATCH","GOOGLE_AUDIENCE_MISMATCH","GOOGLE_NO_ACCOUNT","INVALID_IDP_RESPONSE","INVALID_ID_TOKEN","GOOGLE_FIREBASE_FAILED","GOOGLE_FIREBASE_BAD_RESPONSE","OPERATION_NOT_ALLOWED","API_KEY_ANDROID_APP_BLOCKED","INVALID_API_KEY"]:
+		message+="\n"+code
 	return message
 
 func _failure(code:String)->void:

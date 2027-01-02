@@ -131,7 +131,7 @@ func _run()->void:
 	assert(trial.active and trial.phase=="march" and trial.actors.size()==4 and not scene.private_view and scene.camera.current)
 	assert(scene._palace_practice_active() and not trial._road_restore.is_empty())
 	for hero in trial.actors:
-		for required:String in ["idle","run","strike"]:assert(hero.animation_player.has_animation("trial/"+required))
+		for required:String in ["idle","run","equip","strike","stow"]:assert(hero.animation_player.has_animation("trial/"+required))
 		for omitted:String in ["walk","duck"]:assert(not hero.animation_player.has_animation("trial/"+omitted))
 	assert(is_instance_valid(trial.fake_castle) and trial.fake_castle.get_meta("local_simulated_player_castle") and not trial.fake_castle.visible)
 	assert(trial.damage_fx.source!=architecture[chosen] and trial.damage_fx.source.mesh==architecture[chosen].mesh)
@@ -207,6 +207,12 @@ func _run()->void:
 	assert(trial.boost_percent==50 and not trial.boost_button.visible and not trial.boost_50_button.visible)
 	assert(ratio_samples[0]>=15 and ratio_samples[25]>=15 and ratio_samples[50]>=15)
 	assert(motions.has("run") and not motions.has("walk") and not motions.has("duck"))
+	# Arrive with equipment stowed, draw it smoothly before firing.
+	for a in trial.actors:assert(a.active_motion=="equip" or a.active_motion=="strike")
+	for i in 12:
+		if trial.actors.all(func(a):return a.active_motion=="strike"):break
+		for a in trial.actors:a.animation_player.advance(.1)
+		trial._process(.1)
 	for i in 4:
 		var a:Node3D=trial.actors[i]
 		assert(a.active_motion=="strike")
@@ -238,17 +244,18 @@ func _run()->void:
 	assert(lifted.all(func(height):return height<.040),"Rehearsal lifted both feet off the ground")
 	print("HOUSE_STRIKE maximum simultaneous ankle lift=",lifted)
 	if DisplayServer.get_name()!="headless" and not OS.get_environment("LOTV_HOUSE_PRACTICE_VISUAL").is_empty():
-		# Show the waist-level cut just after it crosses the center.
+		# Show the four arrows prepared for release at chest height.
 		for j in trial.actors.size():
 			var a:Node3D=trial.actors[j]
 			a.animation_player.seek(a.animation_player.current_animation_length*(.52+.006*j),true)
 			a.skeleton.force_update_all_bone_transforms()
 	await _capture("house-formation-strike")
-	for i in 40:
+	for i in 60:
 		if trial.phase=="burning":break
 		for a in trial.actors:a.animation_player.advance(.1)
 		trial._process(.1)
-	assert(trial.phase=="burning" and is_instance_valid(trial.fire_fx),"House should burn after the cut settles: "+str(trial.phase))
+	assert(trial.phase=="burning" and is_instance_valid(trial.fire_fx),"House should burn after the arrows and stowing: "+str(trial.phase))
+	assert(trial.actors.all(func(a):return a.active_motion=="idle"),"All archers must stow before returning")
 	assert(trial.fire_fx.flames.emitting and trial.fire_fx.smoke.emitting and trial.fire_fx.flames.amount==72 and trial.fire_fx.smoke.amount==56)
 	assert(trial.fire_fx.get_child_count()==4 and trial.fire_fx.embers.emitting)
 	assert(not architecture[chosen].visible and architecture[chosen].material_overlay==null and trial.damage_fx.ruin.visible and trial.damage_fx.broken_core.visible)

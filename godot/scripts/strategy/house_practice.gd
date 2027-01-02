@@ -353,9 +353,14 @@ func _tick(delta:float)->void:
 				hero.rotation.y=float(plan.heading)
 				# Purely local visual target on the existing facsimile facade.
 				hero.set_archery_target(hero.global_position+hero.global_transform.basis.z.normalized()*2.25+Vector3.UP*1.24)
-				hero.set_motion("strike",1.0)
+				hero.set_motion("equip",1.0)
 			_update_ui(true)
 	elif phase=="strike":
+		# Draw from the back before the local visual attack starts.
+		if actors.any(func(a):return a.active_motion=="equip"):
+			_update_camera(false)
+			_update_ui()
+			return
 		strike_seconds+=delta
 		damage_fx.set_strike_progress(strike_seconds/6.0)
 		if strike_seconds>=6.0:

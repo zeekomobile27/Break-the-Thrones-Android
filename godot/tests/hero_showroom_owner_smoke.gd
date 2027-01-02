@@ -34,11 +34,12 @@ func _settle()->void:
 	for i in 4:await process_frame
 const IMAGE=preload("res://scripts/strategy/hero_living_portrait.gd")
 const PINNED_POINTS=[
-	[Vector2(.605,.20),Vector2(.35,.485),Vector2(.88,.445),Vector2(.32,.91),Vector2(.79,.985)],
-	[Vector2(.50,.09),Vector2(.60,.36),Vector2(.26,.47),Vector2(.30,.96),Vector2(.64,.96)],
-	[Vector2(.43,.09),Vector2(.75,.46),Vector2(.14,.48),Vector2(.11,.98),Vector2(.72,.98)],
-	[Vector2(.34,.12),Vector2(.16,.45),Vector2(.55,.43),Vector2(.135,.96),Vector2(.525,.98)]
+ [Vector2(.60,.22),Vector2(.45,.31),Vector2(.88,.38),Vector2(.71,.33),Vector2(.90,.11),Vector2(.25,.91),Vector2(.79,.97)],
+ [Vector2(.38,.195),Vector2(.32,.25),Vector2(.83,.27),Vector2(.61,.25),Vector2(.82,.11),Vector2(.224,.99),Vector2(.59,.99)],
+ [Vector2(.35,.20),Vector2(.30,.25),Vector2(.84,.28),Vector2(.65,.253),Vector2(.77,.12),Vector2(.13,.99),Vector2(.67,.99)],
+ [Vector2(.36,.186),Vector2(.30,.225),Vector2(.83,.26),Vector2(.60,.225),Vector2(.80,.11),Vector2(.145,.97),Vector2(.526,.99)]
 ]
+
 var folder:=""
 var review_height:=1600
 func _wait_portrait(panel:Control)->void:
@@ -116,7 +117,7 @@ func _run()->void:
 		assert(panel.preview==view and view.hall==hall and view.hall_camera.transform==cam and view.hall_capture_count==capture_count)
 		var bounds:Rect2=view.portrait.get_global_rect()
 		assert(view.get_global_rect().encloses(bounds))
-		assert(view.selected_texture.get_size()==(Vector2(1312,1199) if slot==0 else Vector2(1024,1536)))
+		assert(view.selected_texture.get_size()==(Vector2(1278,1230) if slot==0 else Vector2(1024,1536)))
 		assert(view.selected_motion_mask is Texture2D and view.selected_motion_mask.get_size()==Vector2(512,512),"Exact per-portrait motion map missing")
 		var motion_map:Image=view.selected_motion_mask.get_image()
 		assert(not motion_map.is_empty())
@@ -134,10 +135,10 @@ func _run()->void:
 		var frame_b:=await _snap("portrait-%d-phase1-ar.png"%slot)
 		if frame_a!=null:
 			assert(_diff_region(frame_a,frame_b,bounds)>20,"Portrait must visibly animate in actual GL renderer")
-			# Both fire and lightning must move at their actual sword regions.
-			if slot in [0,2]:
-				var blade:=Rect2(bounds.position+bounds.size*(Vector2(.42,.49) if slot==0 else Vector2(.14,.55)),bounds.size*(Vector2(.55,.24) if slot==0 else Vector2(.43,.44)))
-				assert(_diff_region(frame_a,frame_b,blade)>5,"Blade effect did not animate in actual GL")
+			# Electricity must animate on the wolf's new horizontal arrow only.
+			if slot==2:
+				var arrow:=Rect2(view.global_position+source.position+source.size*Vector2(.421,.221),source.size*Vector2(.567,.064))
+				assert(_diff_region(frame_a,frame_b,arrow)>5,"Arrow electricity did not animate in actual GL")
 				print("PASS native portrait weapon effect slot=",slot)
 			var cached_pixels:=_hall_pixels(view)
 			if hall_pixels.is_empty():hall_pixels=cached_pixels
@@ -171,5 +172,5 @@ func _run()->void:
 	fake.queue_free()
 	await _settle()
 	await create_timer(.25).timeout
-	print("PASS approved static showroom + exact four 2D living portraits, fixed orientation, animated sword FX and no receipt changes")
+	print("PASS approved static showroom + exact four 2D living portraits, fixed orientation, animated arrow FX and no receipt changes")
 	quit()
