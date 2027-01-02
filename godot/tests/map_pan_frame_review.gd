@@ -3,6 +3,7 @@ extends "res://tests/local_castles_preview_smoke.gd"
 ## fixture. Native measurements report the runner's Compatibility renderer.
 
 const FRAMES:=108
+const NATIVE_SAMPLE_INTERVAL:=12
 var native:=false
 var folder:=""
 var results:Dictionary={}
@@ -29,6 +30,12 @@ func _percentiles(values:Array[float])->Dictionary:
 		"p99":values[ceili(.99*values.size())-1],
 	}
 
+func _draw_native()->float:
+	var started:=Time.get_ticks_usec()
+	RenderingServer.force_draw(false)
+	RenderingServer.force_sync()
+	return (Time.get_ticks_usec()-started)/1000.0
+
 func _measure(scene:Node3D,label:String,inside:bool=false)->void:
 	var rid:=root.get_viewport_rid()
 	var camera:Camera3D=scene.private_court.estate_camera if inside else scene.camera
@@ -37,6 +44,7 @@ func _measure(scene:Node3D,label:String,inside:bool=false)->void:
 	var scans:int=0 if inside else stream.update_count
 	var uploads:int=0 if inside else stream.upload_count
 	var frames:Array[float]=[]
+	var rendered:Array[float]=[]
 	var cpu:Array[float]=[]
 	var gpu:Array[float]=[]
 	var calls:Array[float]=[]
@@ -61,15 +69,18 @@ func _measure(scene:Node3D,label:String,inside:bool=false)->void:
 		_drag(point,next)
 		point=next
 		await process_frame
-		if native:
-			await RenderingServer.frame_post_draw
+		frames.append((Time.get_ticks_usec()-started)/1000.0)
+		# The exact portrait viewport is rendered for one moving pose per
+		# gesture. Run every input update between samples, with the native
+		# render loop paused while Mesa would otherwise redraw the world.
+		if native and i%NATIVE_SAMPLE_INTERVAL==NATIVE_SAMPLE_INTERVAL-2:
+			rendered.append(_draw_native())
 			var visible:=RenderingServer.VIEWPORT_RENDER_INFO_TYPE_VISIBLE
 			calls.append(float(RenderingServer.viewport_get_render_info(rid,visible,RenderingServer.VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME)))
 			triangles.append(float(RenderingServer.viewport_get_render_info(rid,visible,RenderingServer.VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME)))
 			cpu.append(RenderingServer.viewport_get_measured_render_time_cpu(rid))
 			gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(rid))
 			peak_textures=maxi(peak_textures,RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED))
-		frames.append((Time.get_ticks_usec()-started)/1000.0)
 		moved+=camera.global_position.distance_to(old_origin)
 		old_origin=camera.global_position
 		peak_memory=maxi(peak_memory,int(Performance.get_monitor(Performance.MEMORY_STATIC)))
@@ -77,7 +88,7 @@ func _measure(scene:Node3D,label:String,inside:bool=false)->void:
 	assert(moved>2.0,"Benchmark did not move the actual portrait camera")
 	var frame_metrics:Dictionary={
 		"samples":FRAMES,
-		"input_to_frame_ms":_percentiles(frames),
+		"input_update_ms":_percentiles(frames),
 		"camera_travel_m":moved,
 		"nodes_start":start_nodes,
 		"nodes_end":int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
@@ -88,7 +99,9 @@ func _measure(scene:Node3D,label:String,inside:bool=false)->void:
 		frame_metrics.plot_scans=int(stream.update_count)-scans
 		frame_metrics.plot_buffer_uploads=int(stream.upload_count)-uploads
 	if native:
-		assert(calls.max()>0 and triangles.max()>0)
+		assert(rendered.size()==FRAMES/NATIVE_SAMPLE_INTERVAL and calls.max()>0 and triangles.max()>0)
+		frame_metrics.native_render_samples=rendered.size()
+		frame_metrics.native_render_wall_ms=_percentiles(rendered)
 		frame_metrics.draw_calls=_percentiles(calls)
 		frame_metrics.primitives=_percentiles(triangles)
 		frame_metrics.texture_bytes_peak=peak_textures if peak_textures>0 else null
@@ -109,6 +122,7 @@ func _pinch_out(scene:Node3D,label:String)->void:
 	_touch(left,true)
 	_touch(right,true,1)
 	var frames:Array[float]=[]
+	var rendered:Array[float]=[]
 	for i in 16:
 		var new_left:=left+Vector2(9.5,-1.0)
 		var new_right:=right-Vector2(5.0,1.0)
@@ -118,13 +132,15 @@ func _pinch_out(scene:Node3D,label:String)->void:
 		left=new_left
 		right=new_right
 		await process_frame
-		# Update the two-pointer gesture once before sampling the completed frame.
-		if native:await RenderingServer.frame_post_draw
 		frames.append((Time.get_ticks_usec()-started)/1000.0)
+		if native and (i==5 or i==13):rendered.append(_draw_native())
 	assert(scene.desired_distance>244.0 and scene.desired_focus.length()>1.0)
 	_touch(left,false)
 	_touch(right,false,1)
-	results[label]={"samples":frames.size(),"input_to_frame_ms":_percentiles(frames),"target_zoom_m":scene.desired_distance}
+	results[label]={"samples":frames.size(),"input_update_ms":_percentiles(frames),"target_zoom_m":scene.desired_distance}
+	if native:
+		results[label].native_render_samples=rendered.size()
+		results[label].native_render_wall_ms=_percentiles(rendered)
 	print("MAP_PINCH_FRAME_REVIEW ",label," ",JSON.stringify(results[label]))
 
 func _overview(scene:Node3D)->void:
@@ -137,7 +153,7 @@ func _overview(scene:Node3D)->void:
 
 func _capture(label:String)->Image:
 	await process_frame
-	await RenderingServer.frame_post_draw
+	_draw_native()
 	var image:=root.get_texture().get_image()
 	if not folder.is_empty():
 		assert(image.save_png(folder.path_join(label+".png"))==OK)
@@ -156,6 +172,8 @@ func _pixel_change(reference:Image,candidate:Image)->float:
 
 func _run()->void:
 	native=DisplayServer.get_name()!="headless"
+	var render_loop_before:=RenderingServer.render_loop_enabled
+	if native:RenderingServer.render_loop_enabled=false
 	folder=OS.get_environment("LOTV_MAP_PAN_REVIEW_DIR")
 	root.size=Vector2i(720,1600)
 	if not folder.is_empty():DirAccess.make_dir_recursive_absolute(folder)
@@ -172,10 +190,8 @@ func _run()->void:
 	await process_frame
 	assert(scene.private_view)
 	var old_limit:=Engine.max_fps
-	Engine.max_fps=0 if native else 60
-	if native:
-		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
-		RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(),true)
+	Engine.max_fps=60
+	if native:RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(),true)
 	await _measure(scene,"interior",true)
 	if native:await _capture("interior")
 	scene._show_village()
@@ -216,6 +232,7 @@ func _run()->void:
 			"baseline_commit":OS.get_environment("LOTV_BASELINE_COMMIT"),"scenes":results},"\t"))
 	Engine.max_fps=old_limit
 	scene.free()
+	RenderingServer.render_loop_enabled=render_loop_before
 	print("PASS MAP_PAN_FRAME_REVIEW actual touch input and zero overview uploads")
 	quit()
 

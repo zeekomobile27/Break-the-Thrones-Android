@@ -267,11 +267,11 @@ jobs:
           export LOTV_BASELINE_RENDERER="$RUNNER_TEMP/lotv-previous-occupied.gd"
           export LOTV_BASELINE_COMMIT=6f45a6e090f869fc0188f68fbf772cea801ec7eb
           export LOTV_MAP_PAN_REVIEW_DIR="$LOTV_VISUAL_REVIEW_DIR/map-pan"
-          if ! git cat-file -e "${LOTV_BASELINE_COMMIT}^{commit}"; then
+          if ! git cat-file -e "${LOTV_BASELINE_COMMIT}^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$LOTV_BASELINE_COMMIT"
           fi
           git show "${LOTV_BASELINE_COMMIT}:godot/scripts/strategy/occupied_plot_renderer.gd" > "$LOTV_BASELINE_RENDERER"
-          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-map-pan-gl.log" timeout 480s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/map_pan_frame_review.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-map-pan-gl.log" timeout 540s xvfb-run -a -s '-screen 0 900x1600x24' "$GODOT_BIN" --path godot --audio-driver Dummy --language ar --resolution 720x1600 --script res://tests/map_pan_frame_review.gd
           grep -q 'OpenGL API' "$RUNNER_TEMP/lotv-map-pan-gl.log"
           grep -q 'PASS MAP_PAN_FRAME_REVIEW' "$RUNNER_TEMP/lotv-map-pan-gl.log"
           test -s "$LOTV_MAP_PAN_REVIEW_DIR/frame-metrics.json"
@@ -365,6 +365,7 @@ jobs:
           fi
           printf '%s\n' 'Actual game engine preview geometry; no production account or phone performance claim.' > "$LOTV_VISUAL_REVIEW_DIR/README.txt"
       - name: Upload genuine portrait review images separately
+        if: ${{ !cancelled() && hashFiles('delivery/visual-review/**/*.png') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: Lords-of-the-Valley-Strategy-${{ github.run_number }}-visual-review

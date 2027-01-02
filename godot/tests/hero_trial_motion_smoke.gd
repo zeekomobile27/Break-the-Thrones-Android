@@ -419,13 +419,16 @@ func _native_review(world:Node3D)->void:
 	camera.look_at(Vector3(0,1.0,0))
 	camera.make_current()
 	DirAccess.make_dir_recursive_absolute(folder)
+	var render_loop_before:=RenderingServer.render_loop_enabled
+	RenderingServer.render_loop_enabled=false
 	for info in [["run",.00],["run",.12],["run",.36],["run",.58],["run",.81],["duck",.15],["strike",.16],["strike",.27],["strike",.39],["strike",.48],["strike",.54],["strike",.67],["strike",.76],["strike",.90]]:
 		var state:String=info[0]
 		var phase:float=info[1]
 		for a in actors:
 			_pose(a,state,fposmod(phase+float(a.slot)*.035,1.0))
 		await process_frame
-		await process_frame
-		await RenderingServer.frame_post_draw
+		RenderingServer.force_draw(false)
+		RenderingServer.force_sync()
 		var file:=folder.path_join("hero-line-%s-%02d.png"%[state,roundi(phase*100)])
 		assert(root.get_texture().get_image().save_png(file)==OK)
+	RenderingServer.render_loop_enabled=render_loop_before
