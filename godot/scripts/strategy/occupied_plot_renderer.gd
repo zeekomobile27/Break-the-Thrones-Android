@@ -387,7 +387,7 @@ func _prepare_overview()->void:
 		var clusters:Dictionary={}
 		for sector in sectors:
 			var cell:Vector2i=sector.cell
-			var block:=Vector2i(floori(float(cell.x)*.5),floori(float(cell.y)*.5))
+			var block:=Vector2i(floori((float(cell.x)+1.0)*.5),cell.y)
 			if not clusters.has(block):clusters[block]=[]
 			clusters[block].append(sector)
 		for cluster in clusters.values():

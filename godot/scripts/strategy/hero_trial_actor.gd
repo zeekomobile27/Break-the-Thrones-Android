@@ -32,6 +32,7 @@ var feet_basis:Array[Quaternion]=[]
 var bow_mode:=false
 var archery:Node3D
 var archery_target:=Vector3.INF
+var roof_fire_archery:=false
 var bow_side:="R"
 var sword_side:="R"
 var sword_axis_local:=Vector3.UP
@@ -47,10 +48,11 @@ var authored_blade_mesh:MeshInstance3D
 var authored_blade_surface:=-1
 var authored_blade_vertex:=-1
 
-func configure(which:int,practice_only:bool=false,yard_only:bool=false,use_archery:bool=false)->bool:
+func configure(which:int,practice_only:bool=false,yard_only:bool=false,use_archery:bool=false,roof_fire:bool=false)->bool:
 	if configured or not is_inside_tree() or which<0 or which>=4:return false
 	slot=which
 	bow_mode=use_archery
+	roof_fire_archery=roof_fire and bow_mode
 	_under_awning=yard_only and slot in [0,2]
 	var res:=load(ASSETS.hero_path(slot)) as PackedScene
 	if res==null:return false
@@ -61,6 +63,10 @@ func configure(which:int,practice_only:bool=false,yard_only:bool=false,use_arche
 	add_child(facing)
 	facing.rotation.y=ASSETS.hero_yaw_for(ASSETS.hero_path(slot))
 	facing.add_child(model)
+	# Approved heroes retain their previous native screen-space detail.
+	# Only scenery uses the new mobile geometric LOD threshold.
+	for mesh_node in model.find_children("*","MeshInstance3D",true,false):
+		mesh_node.lod_bias*=get_viewport().mesh_lod_threshold
 	forward=ASSETS.hero_authored_front(ASSETS.hero_path(slot))
 	var rigs:=model.find_children("*","Skeleton3D",true,false)
 	var players:=model.find_children("*","AnimationPlayer",true,false)
@@ -93,7 +99,7 @@ func configure(which:int,practice_only:bool=false,yard_only:bool=false,use_arche
 		_hide_archery_conflicts()
 		archery=ARCHERY.new()
 		add_child(archery)
-		archery.setup(slot)
+		archery.setup(slot,roof_fire_archery)
 		weapon=archery
 		process_priority=10
 	elif slot==0:
@@ -106,7 +112,7 @@ func configure(which:int,practice_only:bool=false,yard_only:bool=false,use_arche
 	if not bow_mode:
 		var grip_bone:=_pos("wrist."+sword_side)
 		_blade_reach=(weapon.transform*blade_tip.position).length()*rig_scale if slot==0 else rig_scale*grip_bone.distance_to(skeleton.to_local(blade_tip.global_position))
-	var cache_key:="%s:%s:%s:%s"%[ASSETS.hero_path(slot),str(practice_only),str(_under_awning),str(bow_mode)]
+	var cache_key:="%s:%s:%s:%s:%s"%[ASSETS.hero_path(slot),str(practice_only),str(_under_awning),str(bow_mode),str(roof_fire_archery)]
 	var lib:AnimationLibrary=_trial_clip_cache.get(cache_key)
 	if lib==null:
 		lib=AnimationLibrary.new()
@@ -500,7 +506,7 @@ func _align_bow_hand(vertical:Vector3)->void:
 	_set_global_rotation(wrist,Quaternion.IDENTITY.slerp(adjustment,.86)*_rot(wrist))
 
 func _archery_carry()->void:
-	# Bow and arrows are slung on the back. Preserve the loose, opposing
+	# Bow slung across the shoulder; quiver follows the hip belt. Preserve the loose, opposing
 	# arm swing of the original running rig, without a sword grip override.
 	pass
 
@@ -516,13 +522,16 @@ func _archery_back_poses()->Array[Transform3D]:
 	var depth:float=[.31,.34,.41,.34][slot]
 	# Lean and shoulder sway move the equipment with the torso. The
 	# diagonal bow sits visibly just outside the original billowing cape.
-	var bow_up:Vector3=(up*.86+outward*.51).normalized()
+	var bow_up:Vector3=(up*.90+outward*.43).normalized()
 	var bow_right:=bow_up.cross(heading).normalized()
 	var bow_basis:=Basis(bow_right,bow_up,heading).orthonormalized()
-	var bow_center:=chest-heading*depth+outward*.105+up*.05
-	var q_up:Vector3=(up*.96-outward*.27).normalized()
+	var bow_center:=chest-heading*depth+outward*.135+up*.12
+	var q_up:Vector3=(up*.96+heading*.26).normalized()
 	var q_basis:=Basis(q_up.cross(heading).normalized(),q_up,heading).orthonormalized()
-	var q_center:=chest-heading*(depth+.018)-outward*.205-up*.10
+	# The quiver now hangs from the opposite hip/waist, not suspended
+	# halfway up the back. The pelvis anchor follows the belt and stride.
+	var hip_clearance:float=[.28,.32,.34,.30][slot]
+	var q_center:=pelvis-outward*hip_clearance-heading*.12+up*.08
 	return [Transform3D(bow_basis,bow_center),Transform3D(q_basis,q_center)]
 
 func _archery_equip(phase:float)->void:
@@ -567,7 +576,7 @@ func _archery_pose(t:float)->void:
 	_global_add("head",Vector3.UP,-side.x*deg_to_rad(5.0*ready))
 	var sh:=_pos(upper)
 	var bow_rest:=sh+(side*.10+forward*.10-Vector3.UP*.29)/rig_scale
-	var bow_ready:=sh+(-side*.07+forward*.46-Vector3.UP*.06)/rig_scale
+	var bow_ready:=sh+(-side*.07+forward*(.38 if roof_fire_archery else .46)+Vector3.UP*(.20 if roof_fire_archery else -.06))/rig_scale
 	var bow_goal:=bow_rest.lerp(bow_ready,ready)
 	_two_segment(upper,"forearm."+bow_side,"wrist."+bow_side,bow_goal,side+Vector3.DOWN*.32)
 	_align_bow_hand((Vector3.UP*.72+forward*.69).normalized().lerp(Vector3.UP,ready))
@@ -575,7 +584,7 @@ func _archery_pose(t:float)->void:
 	var pull_sh:=_pos(draw_upper)
 	var rest:=pull_sh+(-side*.10+forward*.09-Vector3.UP*.30)/rig_scale
 	var approach:=_grip_center(bow_side)-forward*(.09/rig_scale)
-	var pulled:=_pos("head")+(forward*.115+side*.04-Vector3.UP*.17)/rig_scale
+	var pulled:=_pos("head")+(forward*.115+side*.04-Vector3.UP*(.08 if roof_fire_archery else .17))/rig_scale
 	var pull_goal:=approach.lerp(pulled,draw)
 	pull_goal+=( -side*.08-forward*.055)*release/rig_scale
 	pull_goal=pull_goal.lerp(rest,settle)

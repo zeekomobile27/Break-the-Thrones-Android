@@ -13,9 +13,6 @@ var obstacles:Array[Rect2]=[]
 var circles:Array[Vector3]=[]
 var road_image:Image
 
-# Keep the shoulder-height windup in the open courtyard, beyond the
-# front awning. The party still faces the same door from the same row.
-const STRIKE_LINE_FROM_FACADE:=2.21
 
 func _to_id(p:Vector2)->Vector2i:
 	return Vector2i(roundi(p.x/STEP),roundi(p.y/STEP))
@@ -239,93 +236,163 @@ func _round_turns(path:PackedVector2Array)->PackedVector2Array:
 	smooth.append(path[-1])
 	return smooth
 
-# Authored ReferenceHome1 has an actual open front yard (local -Z):
-# yard gate at z=-4.2, facade wall z=-.46, door center x=-.984,
-# recessed timber leaf behind its arch. The live home transform is the
-# sole source of orientation and scale. No alternate wall is a target.
+# The exterior compound remains intact. Two actors stand on the front,
+# two on the camera-facing left of the actual transformed home.
 func targets(index:int)->Array[Dictionary]:
 	var results:Array[Dictionary]=[]
 	if index<0 or index>=world.npc_homes.size():return results
 	var home:Node3D=world.npc_homes[index]
 	var box:=_actual_house_box(home)
 	var xf:=home.global_transform
-	var direction3:=(-xf.basis.z).normalized()
-	var direction:=Vector2(direction3.x,direction3.z)
-	var tangent3:=xf.basis.x.normalized()
-	var tangent:=Vector2(tangent3.x,tangent3.z)
-	var gate3:Vector3=xf*Vector3(0,0,-4.2)
-	var gate:=Vector2(gate3.x,gate3.z)
-	var scale_by:=xf.basis.z.length()
-	var face3:Vector3=xf*Vector3(0,0,-.66)
-	var face:=Vector2(face3.x,face3.z)
-	var door3:Vector3=xf*Vector3(-.984,0,-.66)
-	var door:=Vector2(door3.x,door3.z)
-	var staging:=gate+direction*1.55
-	if not point_clear(staging):return results
-	var line:=face+direction*STRIKE_LINE_FROM_FACADE-tangent*.09
-	# Formation is centered on the actual front facade. First the two
-	# outer companions, then the inner slots; this avoids crossing a
-	# stopped hero and keeps the measured 1.35m strike separation.
-	var ends:=PackedVector2Array()
-	var gate_passes:=PackedVector2Array()
-	var internal:Array[PackedVector2Array]=[]
-	var offsets:Array[float]=[-2.025,2.025,-.675,.675]
-	# Measured actual run bounds are asymmetric around a rig origin.
-	# Center their bodies in the narrowest .70035m half-aperture,
-	# offsetting only 0–.115m; no hero scale or geometry is changed.
-	var gate_shifts:Array[float]=[.02,-.115,.012,-.06]
-	for slot in 4:
-		var offset:=offsets[slot]
-		var shift:=tangent*gate_shifts[slot]
-		var actual_gate:=gate+shift
-		gate_passes.append(actual_gate)
-		var endpoint:=line+tangent*offset
-		# The broader sword/carried cape of slot 1 must be well clear
-		# of the low pillars before turning into the open right side.
-		var slot_entrance:=gate-direction*((1.35 if slot==1 else (.80 if slot==2 else .91))*scale_by)
-		var wing:=slot_entrance+tangent*(offset-.09)
-		# Enter single-file through the real gate, then fan out once inside.
-		# The two short rounded bends are within the authored open yard.
-		var turn:=slot_entrance+shift
-		var entry:=turn.move_toward(actual_gate,.15)
-		var exit:=turn.move_toward(wing,.24)
-		var lane:=PackedVector2Array([staging,actual_gate+direction*.95,actual_gate,entry])
-		for i in range(1,6):
-			var u:=float(i)/5.0
-			lane.append(entry.lerp(turn,u).lerp(turn.lerp(exit,u),u))
-		var near:=wing.move_toward(exit,.23)
-		var forward:=wing.move_toward(endpoint,.23)
-		lane.append(near)
-		for i in range(1,6):
-			var u:=float(i)/5.0
-			lane.append(near.lerp(wing,u).lerp(wing.lerp(forward,u),u))
-		lane.append(endpoint)
-		ends.append(endpoint)
-		internal.append(lane)
-	results.append({"stage":staging,"ends":ends,"internal":internal,"heading":atan2(-direction.x,-direction.y),"face":face,"door":door,"front":direction,"gate_entry":gate,"gate_passes":gate_passes,"bounds":box,"home_transform":xf})
+	var front3:=(-xf.basis.z).normalized()
+	var side3:=xf.basis.x.normalized()
+	var front:=Vector2(front3.x,front3.z)
+	var left:=Vector2(side3.x,side3.z)
+	var center:=Vector2(box.get_center().x,box.get_center().z)
+	var corners:=PackedVector2Array([Vector2(box.position.x,box.position.z),Vector2(box.end.x,box.end.z),Vector2(box.position.x,box.end.z),Vector2(box.end.x,box.position.z)])
+	var front_edge:=-INF
+	var left_edge:=-INF
+	for c in corners:
+		front_edge=maxf(front_edge,(c-center).dot(front))
+		left_edge=maxf(left_edge,(c-center).dot(left))
+	# Try clearance-preserving exterior pair positions; the little garden,
+	# tree trunks and neighbouring lots are still respected by point_clear.
+	var groups:Array[Array]=[]
+	for axis in [front,left]:
+		var tangent:=left if axis==front else front
+		var edge:=front_edge if axis==front else left_edge
+		var pair_options:Array=[]
+		for inset:float in [1.22,1.48,1.75,2.10,1.02]:
+			for shift:float in [0.0,-.6,.6,-1.2,1.2,-1.8,1.8]:
+				var mid:Vector2=center+axis*(edge+inset)+tangent*shift
+				var p:=mid-tangent*.90
+				var q:=mid+tangent*.90
+				if point_clear(p) and point_clear(q):pair_options.append(PackedVector2Array([p,q]))
+		# The four east-edge homes sit beside a fully occupied parcel.
+		# At those tight sites, use the open street off the front-left
+		# corner, still strictly on the visible left side of the home.
+		if axis==left:
+			for ahead:float in [7.0,6.8,7.2,6.6,7.4,5.8,6.0,6.2]:
+				for extra:float in [1.04,1.30,1.60,2.0]:
+					var a:=center+front*ahead+left*(edge+extra)
+					var b:=a+left*1.8
+					if point_clear(a) and point_clear(b):pair_options.append(PackedVector2Array([b,a]))
+		groups.append(pair_options)
+	for rank in range(groups[0].size()+groups[1].size()-1):
+		for fi in range(maxi(0,rank-groups[1].size()+1),mini(rank+1,groups[0].size())):
+			var f:PackedVector2Array=groups[0][fi]
+			var l:PackedVector2Array=groups[1][rank-fi]
+			var ends:=PackedVector2Array([l[0],l[1],f[0],f[1]])
+			var separated:=true
+			for i in 4:
+				for j in range(i+1,4):
+					if ends[i].distance_to(ends[j])<1.75:separated=false
+			if not separated:continue
+			var headings:=PackedFloat32Array()
+			var roofs:=PackedVector3Array()
+			# Exact central roof surface of the ReferenceHome1 asset:
+			# the authored slab top is 2.87m, inside the parapets.
+			for i in 4:
+				var roof:=xf*Vector3(-.65 if i%2==0 else .65,2.88,1.0 if i<2 else 2.25)
+				roofs.append(roof)
+				var d:=Vector2(roof.x,roof.z)-ends[i]
+				headings.append(atan2(d.x,d.y))
+			results.append({"ends":ends,"headings":headings,"roofs":roofs,"face":center,"front":front,"left":left,"bounds":box,"home_transform":xf})
+			# A handful of distinct legal alternatives is sufficient;
+			# route search is expensive on a phone.
+			if results.size()>=96:return results
 	return results
+
+# Continuous separation on the decorative marching clock, including
+# actors already standing at their shooting positions. Reversing that
+# exact clock preserves separation on the way home.
+func _lengths(path:PackedVector2Array)->PackedFloat32Array:
+	var d:=PackedFloat32Array([0.0])
+	for i in range(1,path.size()):d.append(d[-1]+path[i-1].distance_to(path[i]))
+	return d
+
+func _at(path:PackedVector2Array,dist:PackedFloat32Array,travel:float)->Vector2:
+	var v:=clampf(travel,0.0,dist[-1])
+	var lo:=0
+	var hi:=dist.size()-1
+	while hi-lo>1:
+		var mid: int=(hi+lo)/2
+		if dist[mid]<=v:lo=mid
+		else:hi=mid
+	return path[lo].lerp(path[hi],clampf((v-dist[lo])/maxf(.00001,dist[hi]-dist[lo]),0,1))
+
+func _pair_clear(paths:Array[PackedVector2Array],lengths:Array[PackedFloat32Array],a:int,b:int,slot_a:int,slot_b:int,spacing:float)->bool:
+	var delay_a:=float(slot_a)*spacing
+	var delay_b:=float(slot_b)*spacing
+	var times:=PackedFloat32Array([delay_b])
+	for v in lengths[a]:
+		if v+delay_a>=delay_b:times.append(v+delay_a)
+	for v in lengths[b]:times.append(v+delay_b)
+	times.sort()
+	var prev:=_at(paths[a],lengths[a],times[0]-delay_a)-_at(paths[b],lengths[b],times[0]-delay_b)
+	for i in range(1,times.size()):
+		var next:=_at(paths[a],lengths[a],times[i]-delay_a)-_at(paths[b],lengths[b],times[i]-delay_b)
+		var span:=next-prev
+		var t:=clampf(-prev.dot(span)/maxf(.00001,span.length_squared()),0,1)
+		if (prev+span*t).length_squared()<1.50*1.50:return false
+		prev=next
+	return true
+
+func _order_paths(paths:Array[PackedVector2Array],spacing:float=2.20)->PackedInt32Array:
+	var lengths:Array[PackedFloat32Array]=[]
+	for path in paths:lengths.append(_lengths(path))
+	# Cache the pair checks by relative departure time; only 72 possible
+	# combinations, not a second path search or per-frame computation.
+	var good:Dictionary={}
+	for a in 4:
+		for b in 4:
+			if a==b:continue
+			for gap in range(1,4):good[Vector3i(a,b,gap)]=_pair_clear(paths,lengths,a,b,0,gap,spacing)
+	for a in 4:
+		for b in 4:
+			if a==b or not good[Vector3i(a,b,1)]:continue
+			for c in 4:
+				if c==a or c==b or not good[Vector3i(a,c,2)] or not good[Vector3i(b,c,1)]:continue
+				var d:=6-a-b-c
+				if good[Vector3i(a,d,3)] and good[Vector3i(b,d,2)] and good[Vector3i(c,d,1)]:return PackedInt32Array([a,b,c,d])
+	return PackedInt32Array()
 
 func plan(seat:int,index:int)->Dictionary:
 	if seat<0 or seat>=world.lots.size():return {}
 	var p:Vector3=world.lots[seat].position
-	# Start inside the real exterior courtyard so the actors physically
-	# cross both the yard entrance and the exterior arch.
 	var prefix:=preload("res://scripts/strategy/practice_march.gd").home_gate_prefix(p,int(world.lots[seat].tier))
-	var gate:=prefix[0]
 	var start:=Vector2(p.x,p.z+7.0)
-	var candidates:=targets(index)
-	for target in candidates:
-		var route:=_search(start,target.stage)
-		if route.is_empty():continue
-		var full:=prefix.duplicate()
-		for point in route:full.append(point)
-		route=full
+	var route_cache:Dictionary={}
+	for target in targets(index):
 		var paths:Array[PackedVector2Array]=[]
-		for lane:PackedVector2Array in target.internal:
-			var t:=route.duplicate()
-			for j in range(1,lane.size()):t.append(lane[j])
-			paths.append(t)
-		return {"tracks":paths,"approach":route,"heading":target.heading,"bounds":target.bounds,"face":target.face,"door":target.door,"front":target.front,"gate_entry":target.gate_entry,"gate_passes":target.gate_passes,"home_transform":target.home_transform,"gate":gate,"road_start_index":prefix.size()}
+		for endpoint:Vector2 in target.ends:
+			if not route_cache.has(endpoint):route_cache[endpoint]=_search(start,endpoint)
+			var route:PackedVector2Array=route_cache[endpoint]
+			if route.is_empty():break
+			var full:=prefix.duplicate()
+			full.append_array(route)
+			paths.append(full)
+		if paths.size()!=4:continue
+		var order:=PackedInt32Array()
+		var spacing:=2.20
+		for candidate:float in [2.20,3.0,3.8,4.6,5.5]:
+			order=_order_paths(paths,candidate)
+			if not order.is_empty():
+				spacing=candidate
+				break
+		if order.is_empty():continue
+		var ordered:Array[PackedVector2Array]=[]
+		var headings:=PackedFloat32Array()
+		var roofs:=PackedVector3Array()
+		var ends:=PackedVector2Array()
+		var sides:=PackedInt32Array()
+		for i in order:
+			ordered.append(paths[i])
+			headings.append(target.headings[i])
+			roofs.append(target.roofs[i])
+			ends.append(target.ends[i])
+			sides.append(0 if i<2 else 1)
+		return {"tracks":ordered,"approach":ordered[0],"headings":headings,"roofs":roofs,"ends":ends,"sides":sides,"spacing":spacing,"bounds":target.bounds,"face":target.face,"front":target.front,"left":target.left,"home_transform":target.home_transform,"gate":prefix[0],"road_start_index":prefix.size()}
 	return {}
 
 func palace_route(seat:int)->PackedVector2Array:

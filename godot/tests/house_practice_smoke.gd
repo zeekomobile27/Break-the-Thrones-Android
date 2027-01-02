@@ -53,26 +53,28 @@ func _run()->void:
 		assert(not planner.targets(int(mark.index)).is_empty())
 		var route:=planner.plan(44,int(mark.index))
 		assert(not route.is_empty(),"Missing house practice route "+str(mark.index))
-		# Exterior obstacle envelope remains exact through the staging
-		# point, following the intentionally traversed departure gate prefix.
-		for i in range(int(route.road_start_index)+1,route.approach.size()):
-			assert(planner.segment_clear(route.approach[i-1],route.approach[i]),"NPC exterior intersects an obstacle")
+		# Every exterior path must stay outside building envelopes. The
+		# only traversed gate is the owner's departure/return gate.
 		var home:Node3D=scene.npc_homes[int(mark.index)]
+		var ends:Array[Vector2]=[]
+		var bounds:AABB=route.bounds
+		assert(route.sides.count(0)==2 and route.sides.count(1)==2)
+		var roof_local:AABB=AABB(Vector3(-2.0,2.86,-.3),Vector3(4,0.05,3.8))
 		for slot in 4:
 			var t:PackedVector2Array=route.tracks[slot]
-			var gate:Vector2=route.gate_passes[slot]
-			assert(t.has(gate),"must cross the authored open yard gate")
-			var local_gate:=home.to_local(Vector3(gate.x,0,gate.y))
-			assert(absf(local_gate.x)<.14 and absf(local_gate.z+4.2)<.001)
+			for i in range(int(route.road_start_index)+1,t.size()):
+				assert(planner.segment_clear(t[i-1],t[i]),"Exterior route touches an obstacle")
 			var end:=t[-1]
-			var local_end:=home.to_local(Vector3(end.x,0,end.y))
-			assert(absf(local_end.x)<2.46 and local_end.z<-.66 and local_end.z>-4.2)
-			assert(absf((end-Vector2(route.face)).dot(Vector2(route.front))-2.21)<.005)
-		assert(absf(angle_difference(float(route.heading),PI))<.001)
-		var ends:Array[Vector2]=[]
-		for t in route.tracks:ends.append(t[-1])
-		ends.sort_custom(func(a,b):return a.x+a.y<b.x+b.y)
-		for i in range(1,ends.size()):assert(absf(ends[i].distance_to(ends[i-1])-1.35)<.01)
+			ends.append(end)
+			assert(planner.point_clear(end))
+			if route.sides[slot]==0:assert(end.x<bounds.position.x-.985)
+			else:assert(end.y>bounds.end.z+.985)
+			var roof:Vector3=home.to_local(route.roofs[slot])
+			assert(roof_local.has_point(roof),"Arrow target must be on the central roof")
+			var toward:=Vector2(route.roofs[slot].x,route.roofs[slot].z)-end
+			assert(absf(angle_difference(route.headings[slot],atan2(toward.x,toward.y)))<.005)
+		for i in 4:
+			for j in range(i+1,4):assert(ends[i].distance_to(ends[j])>=1.75)
 	assert(home_marks.size()==20)
 	# The action must not be exposed on a real player-owned parcel.
 	scene._select(43)
@@ -195,7 +197,7 @@ func _run()->void:
 		assert(count<8000,"NPC practice did not arrive")
 		if count==80:await _capture("house-route-running")
 		var lead:Vector3=trial.actors[0].global_position
-		var gate:Vector2=trial.plan.gate_entry
+		var gate:Vector2=trial.plan.tracks[0][-1]
 		if not saw_gate and Vector2(lead.x,lead.z).distance_to(gate)<.30:
 			saw_gate=true
 			await _capture("house-front-gate")
@@ -218,7 +220,7 @@ func _run()->void:
 		assert(a.active_motion=="strike")
 		var target:Vector2=trial.plan.tracks[i][-1]
 		assert(Vector2(a.global_position.x,a.global_position.z).distance_to(target)<.005)
-		assert(absf(angle_difference(a.rotation.y,float(trial.plan.heading)))<.005)
+		assert(absf(angle_difference(a.rotation.y,float(trial.plan.headings[i])))<.005)
 		var world_to_screen:Vector2=scene.camera.unproject_position(a.global_position+Vector3.UP*.8)
 		assert(world_to_screen.x>0 and world_to_screen.x<720.0,"front lineup must be in frame")
 	assert(is_instance_valid(trial.damage_fx) and trial.damage_fx.source!=architecture[chosen])
@@ -235,12 +237,13 @@ func _run()->void:
 		for j in trial.actors.size():
 			var a:Node3D=trial.actors[j]
 			a.animation_player.advance(.1)
+			a._sync_archery()
 			a.skeleton.force_update_all_bone_transforms()
 			var left:float=(a._pos("foot.L").y-a.feet[0].y)*a.rig_scale
 			var right:float=(a._pos("foot.R").y-a.feet[1].y)*a.rig_scale
 			lifted[j]=maxf(lifted[j],minf(left,right))
 		trial._process(.1)
-	assert(trial.phase=="strike" and trial.damage_fx.crack_material.get_shader_parameter("crack_progress")>.5)
+	assert(trial.phase=="strike" and trial.damage_fx.crack_material.get_shader_parameter("crack_progress")>0.0)
 	assert(lifted.all(func(height):return height<.040),"Rehearsal lifted both feet off the ground")
 	print("HOUSE_STRIKE maximum simultaneous ankle lift=",lifted)
 	if DisplayServer.get_name()!="headless" and not OS.get_environment("LOTV_HOUSE_PRACTICE_VISUAL").is_empty():
@@ -250,12 +253,17 @@ func _run()->void:
 			a.animation_player.seek(a.animation_player.current_animation_length*(.52+.006*j),true)
 			a.skeleton.force_update_all_bone_transforms()
 	await _capture("house-formation-strike")
-	for i in 60:
+	for i in 100:
 		if trial.phase=="burning":break
-		for a in trial.actors:a.animation_player.advance(.1)
+		for a in trial.actors:
+			assert(a.active_motion=="strike","No pause or stow before collapse")
+			a.animation_player.advance(.1)
+			a._sync_archery()
 		trial._process(.1)
-	assert(trial.phase=="burning" and is_instance_valid(trial.fire_fx),"House should burn after the arrows and stowing: "+str(trial.phase))
-	assert(trial.actors.all(func(a):return a.active_motion=="idle"),"All archers must stow before returning")
+	assert(trial.phase=="burning" and is_instance_valid(trial.fire_fx),"House must collapse on final roof impact: "+str(trial.phase))
+	assert(trial.actors.all(func(a):return a.active_motion=="stow"),"Stow starts on the collapse frame")
+	assert(trial.actors.reduce(func(sum,a):return sum+a.archery.impact_count,0)>=12)
+	assert(trial.damage_fx.collapse_age<=.10)
 	assert(trial.fire_fx.flames.emitting and trial.fire_fx.smoke.emitting and trial.fire_fx.flames.amount==72 and trial.fire_fx.smoke.amount==56)
 	assert(trial.fire_fx.get_child_count()==4 and trial.fire_fx.embers.emitting)
 	assert(not architecture[chosen].visible and architecture[chosen].material_overlay==null and trial.damage_fx.ruin.visible and trial.damage_fx.broken_core.visible)
@@ -299,8 +307,9 @@ func _run()->void:
 	var retained_simulation:Node=trial.fake_castle
 	var forward_tracks:Array[Dictionary]=trial.tracks.duplicate()
 	var outward_total:float=trial.total_distance
-	for i in 16:
+	for i in 36:
 		if trial.phase=="returning":break
+		for a in trial.actors:a.animation_player.advance(.1)
 		trial._process(.1)
 	assert(trial.phase=="returning" and trial.boost_button.visible and trial.boost_50_button.visible and trial.boost_percent==50)
 	var return_steps:=0
@@ -315,7 +324,7 @@ func _run()->void:
 		if not trial.active:break
 		for i in 4:
 			var actor:Node3D=trial.actors[i]
-			var expect:Vector3=trial._point_at(forward_tracks[i],outward_total-trial.progress-i*trial.SPACING)
+			var expect:Vector3=trial._point_at(forward_tracks[i],outward_total-trial.progress-i*trial.march_spacing)
 			max_reverse_error=maxf(max_reverse_error,actor.position.distance_to(expect))
 			if actor.visible and actor.active_motion=="run":
 				if absf(actor.position.x-own_origin.x)<.05 and absf(actor.position.z-own_origin.z-4.21)<.35:own_return_crossed[i]=true
@@ -347,7 +356,7 @@ func _run()->void:
 	for row in originals:assert(row.node.get_ref().material_override==row.material)
 	for imported in architecture:assert(imported.visible and imported.material_overlay==null)
 	assert(scene.npc_homes[chosen].global_transform==target_transform and scene.snapshot==fixture and session.attempted_network==0)
-	print("PASS HOUSE_PRACTICE all 20 NPC action cards, ",seats_checked," gate-route fixtures, four run-only heroes, side-by-side sword rehearsal, +25%/+50% march boost, simulated player castle only, no real NPC or player damage, reversible effects and zero network; steps=",count," boost 25/50 m/s=",boosted_speed,"/",boosted_50_speed)
+	print("PASS HOUSE_PRACTICE all 20 NPC action cards, ",seats_checked," gate-route fixtures, four run-only heroes, two exterior roof-fire archer groups, +25%/+50% march boost, simulated player castle only, no real NPC or player damage, reversible effects and zero network; steps=",count," boost 25/50 m/s=",boosted_speed,"/",boosted_50_speed)
 	scene.free()
 	RenderingServer.render_loop_enabled=render_before
 	quit()

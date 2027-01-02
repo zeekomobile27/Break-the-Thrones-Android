@@ -57,7 +57,32 @@ func prepare(target:Node3D,is_palace:bool=false)->bool:
 	# Prepare while the existing opaque actor-loading cover pauses world
 	# rendering; no CPU mesh reconstruction on the impact frame.
 	prepared_ruin=_build_ruin()
-	return prepared_ruin.get_surface_count()>0 and standing_triangles>0 and standing_triangles<stock_triangles
+	if prepared_ruin.get_surface_count()==0 or standing_triangles<=0 or standing_triangles>=stock_triangles:return false
+	# Allocate and prepare the full destruction presentation under loading
+	# cover. The impact frame only reveals existing objects and starts FX.
+	ruin=MeshInstance3D.new()
+	ruin.name="OriginalMasonryRuin"
+	ruin.mesh=prepared_ruin
+	ruin.cast_shadow=source.cast_shadow
+	ruin.layers=source.layers
+	ruin.gi_mode=source.gi_mode
+	ruin.lod_bias=source.lod_bias
+	ruin.material_overlay=crack_material
+	add_child(ruin)
+	ruin.hide()
+	_make_broken_core()
+	broken_core.hide()
+	_make_rubble()
+	rubble.hide()
+	_make_dust()
+	dust.emitting=false
+	var fire_factory:=load(FIRE_PATH) as Script
+	if fire_factory!=null:
+		fire_fx=fire_factory.new()
+		add_child(fire_fx)
+		fire_fx.begin(AABB(Vector3(-2.28,0,-.38),Vector3(4.56,1.7,4.12)),false,false)
+	set_process(false)
+	return true
 
 func start_strike()->void:
 	if not is_instance_valid(source) or state!="prepared":return
@@ -346,40 +371,19 @@ func _make_dust()->void:
 	dust.color_ramp=ramp
 	dust.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(dust)
-	dust.emitting=true
 
 func destroy()->bool:
-	if not is_instance_valid(source) or state!="cracking":return false
-	var replacement:=prepared_ruin
+	if not is_instance_valid(source) or state!="cracking" or not is_instance_valid(ruin):return false
 	prepared_ruin=null
-	if replacement==null or replacement.get_surface_count()==0 or standing_triangles<=0 or standing_triangles>=stock_triangles:
-		restore()
-		return false
-	ruin=MeshInstance3D.new()
-	ruin.name="OriginalMasonryRuin"
-	ruin.mesh=replacement
-	ruin.cast_shadow=source.cast_shadow
-	ruin.layers=source.layers
-	ruin.gi_mode=source.gi_mode
-	ruin.lod_bias=source.lod_bias
-	ruin.material_overlay=crack_material
-	add_child(ruin)
 	source.material_overlay=source_overlay
 	source.hide()
-	_make_broken_core()
-	_make_rubble()
-	_make_dust()
+	ruin.show()
+	broken_core.show()
+	rubble.show()
+	dust.emitting=true
 	state="collapsing"
-	collapse_age=0
-	# Fire and smoke follow the ruined room, not decorative yard objects.
-	var fire_factory:=load(FIRE_PATH) as Script
-	if fire_factory!=null:
-		fire_fx=fire_factory.new()
-		add_child(fire_fx)
-		# Fire class receives local volume. Damage root already carries the
-		# exact source position, orientation and scale.
-		var volume:=AABB(Vector3(-2.28,0,-.38),Vector3(4.56,1.7,4.12))
-		fire_fx.begin(volume,false)
+	collapse_age=0.0
+	if is_instance_valid(fire_fx):fire_fx.ignite()
 	set_process(true)
 	return true
 

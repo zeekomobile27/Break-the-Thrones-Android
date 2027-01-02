@@ -124,7 +124,7 @@ func _run()->void:
   assert(scene.private_court.estate.resident_batches.offline_cache_hits==18)
  for i in 100:
   assert(scene.lots[i].holder==null and scene.lots[i].visual==null and scene.lots[i].tier==data.plots[i].homeTier)
- assert(scene.render_quality_mode=="high" and Engine.max_fps==30 and root.msaa_3d==Viewport.MSAA_2X and is_equal_approx(root.scaling_3d_scale,1.0) and root.mesh_lod_threshold==1.0)
+ assert(scene.render_quality_mode=="high" and Engine.max_fps==30 and root.msaa_3d==Viewport.MSAA_2X and is_equal_approx(root.scaling_3d_scale,1.0) and root.mesh_lod_threshold==scene.MOBILE_COURT_LOD_PIXELS)
  var approved_camera:Transform3D=scene.private_court.estate_camera.global_transform
  var fill:DirectionalLight3D=scene._mobile_sun
  assert(fill.name=="OvercastSkyFill" and not fill.shadow_enabled and fill.sky_mode==DirectionalLight3D.SKY_MODE_LIGHT_ONLY)

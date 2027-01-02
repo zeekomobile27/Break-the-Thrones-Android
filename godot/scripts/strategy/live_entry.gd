@@ -107,8 +107,62 @@ func _sync_opaque_world_motion()->bool:
 		_opaque_suspended_roots.clear()
 	return false
 
+# A bounded rapid-switch cache: the inactive 3D world is never rendered
+# or animated. Only devices with ample real memory retain it briefly.
+# Low/unknown-memory devices keep the proven exclusive-residency path.
+const SWITCH_CACHE_SECONDS:=10.0
+var switch_cache_review:=false
+var _switch_cache_deadline:=0
+var _switch_cache_check:=0
+var _switch_cache_evictions:=0
+
+func _switch_cache_safe()->bool:
+	if switch_cache_review:return true
+	if not OS.has_feature("android"):return false
+	var ram:=OS.get_memory_info()
+	var physical:int=ram.get("physical",-1)
+	var available:int=ram.get("available",-1)
+	var static_bytes:=int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	var video_bytes:=int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED))
+	return physical>=3584*1024*1024 and available>=1536*1024*1024 and static_bytes<300*1024*1024 and video_bytes<450*1024*1024
+
+func _retain_inactive_world()->bool:
+	if not _switch_cache_safe():
+		_switch_cache_deadline=0
+		return false
+	_switch_cache_deadline=Time.get_ticks_msec()+int(SWITCH_CACHE_SECONDS*1000)
+	return true
+
+func _evict_inactive_world()->void:
+	_switch_cache_deadline=0
+	if private_view:
+		if exterior_ready and not _palace_practice_active():
+			_release_exterior()
+			_switch_cache_evictions+=1
+	elif is_instance_valid(private_court) and is_instance_valid(private_court.estate):
+		private_court.release_estate()
+		_switch_cache_evictions+=1
+
+func _tick_switch_cache()->void:
+	if _switch_cache_deadline==0:return
+	var now:=Time.get_ticks_msec()
+	if now<_switch_cache_check:return
+	_switch_cache_check=now+500
+	# Avoid an expiry-triggered GL sync during active camera movement.
+	var interacting:=not fingers.is_empty() or mouse_down or mouse_orbit or pan_gliding
+	if private_view and is_instance_valid(private_court):
+		interacting=private_court.dragging_index!=-1 or private_court.mouse_grab or private_court.pan_gliding
+	if not _switch_cache_safe() or (now>=_switch_cache_deadline and not interacting):
+		_evict_inactive_world()
+
+func _notification(what:int)->void:
+	super._notification(what)
+	if what in [NOTIFICATION_APPLICATION_PAUSED,NOTIFICATION_APPLICATION_FOCUS_OUT] and _switch_cache_deadline>0:
+		_evict_inactive_world()
+
 func _process(delta:float)->void:
 	if _sync_opaque_world_motion():return
+	_tick_switch_cache()
 	super._process(delta)
 
 func _ready() -> void:
@@ -771,11 +825,12 @@ func _focus_own() -> void:
 	fingers.clear()
 	_release_world_mouse()
 	private_view=true
+	if mobile_runtime_budget:get_viewport().mesh_lod_threshold=MOBILE_COURT_LOD_PIXELS
 	private_selection=""
 	if is_instance_valid(distant_architecture_review):distant_architecture_review.deactivate()
 	root_geometry.hide()
 	root_geometry.process_mode=Node.PROCESS_MODE_DISABLED
-	if defer_exterior_build and not _palace_practice_active():_release_exterior()
+	if defer_exterior_build and not _palace_practice_active() and exterior_ready and not _retain_inactive_world():_release_exterior()
 	EXIT_DIAGNOSTICS.stage(self,"private_load")
 	_prepare_private()
 	village_hud.hide()
@@ -804,10 +859,11 @@ func _show_village() -> void:
 	_reset_gesture()
 	_release_world_mouse()
 	private_view=false
+	if mobile_runtime_budget:get_viewport().mesh_lod_threshold=MOBILE_VILLAGE_LOD_PIXELS
 	private_selection=""
 	if is_instance_valid(private_court):
 		private_court.leave_view()
-		if defer_exterior_build:private_court.release_estate()
+		if defer_exterior_build and is_instance_valid(private_court.estate) and not _retain_inactive_world():private_court.release_estate()
 	_ensure_exterior()
 	if is_instance_valid(distant_architecture_review):distant_architecture_review.deactivate()
 	root_geometry.process_mode=Node.PROCESS_MODE_INHERIT
@@ -1275,6 +1331,7 @@ func _failure(code: String) -> void:
 		_account_status(message)
 
 func _signed_out() -> void:
+	if _switch_cache_deadline>0:_evict_inactive_world()
 	economy.clear()
 	_economy_refreshing=false
 	_economy_message="";_economy_state=""

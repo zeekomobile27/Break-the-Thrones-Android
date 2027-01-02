@@ -19,6 +19,11 @@ var launch:=Vector3.ZERO
 var previous_nock:=Vector3.ZERO
 var previous_had_nock:=false
 var shot_count:=0
+var impact_count:=0
+var roof_mode:=false
+var fire_trail:CPUParticles3D
+var smoke_trail:CPUParticles3D
+static var _trail_meshes:Array[QuadMesh]=[]
 var _slot:=0
 var _bow_forward:=Vector3.BACK
 const DRAW_READY:=0.32
@@ -26,13 +31,14 @@ const RELEASE:=1.18
 const TRAVEL_END:=1.60
 const BOW_HALF:=.49
 
-func setup(which:int)->void:
+func setup(which:int,roof_fire:bool=false)->void:
+	roof_mode=roof_fire
 	_slot=which
 	name="LocalHeroArcheryVisual"
 	if not _bow_meshes.has(which):_bow_meshes[which]=_make_bow(which)
 	if not _arrow_meshes.has(which):_arrow_meshes[which]=_make_arrow(which)
 	if not _quiver_meshes.has(which):_quiver_meshes[which]=_make_quiver(which)
-	quiver=_instance(_quiver_meshes[which],"OrnateBackQuiver")
+	quiver=_instance(_quiver_meshes[which],"OrnateBeltQuiver")
 	bow=_instance(_bow_meshes[which],"OrnateHeroBow")
 	grip=Marker3D.new()
 	grip.name="BowGrip"
@@ -57,6 +63,45 @@ func setup(which:int)->void:
 	string_bottom=_instance(_string_mesh,"LowerVisualBowstring")
 	arrow=_instance(_arrow_meshes[which],"LocalDecorativeArrow")
 	arrow.hide()
+	if roof_mode:_prepare_trails()
+
+func _prepare_trails()->void:
+	if _trail_meshes.is_empty():
+		var factory:=preload("res://scripts/strategy/house_practice_fire.gd").new()
+		var fire_texture:Texture2D=factory._texture(true)
+		var smoke_texture:Texture2D=factory._texture(false)
+		_trail_meshes.append(factory._particle_mesh(fire_texture,Vector2(.20,.46)))
+		_trail_meshes.append(factory._particle_mesh(smoke_texture,Vector2(.38,.38)))
+		factory.free()
+	for i in 2:
+		var p:=CPUParticles3D.new()
+		p.name="FlyingEmberTrail" if i==0 else "FlyingBlackSmokeTrail"
+		p.amount=10 if i==0 else 12
+		p.lifetime=.25 if i==0 else .55
+		p.local_coords=false
+		p.emitting=false
+		p.direction=Vector3.UP
+		p.spread=28
+		p.gravity=Vector3(0,.55,0)
+		p.initial_velocity_min=.18
+		p.initial_velocity_max=.6
+		p.scale_amount_min=.65
+		p.scale_amount_max=1.15
+		var grad:=Gradient.new()
+		grad.colors=PackedColorArray([Color(1,1,1,.9),Color(1,1,1,.64),Color(1,1,1,0)]) if i==0 else PackedColorArray([Color(.48,.45,.43,.65),Color(.55,.52,.49,.48),Color(1,1,1,0)])
+		grad.offsets=PackedFloat32Array([0,.34,1])
+		p.color_ramp=grad
+		p.mesh=_trail_meshes[i]
+		p.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(p)
+		if i==0:fire_trail=p
+		else:smoke_trail=p
+
+func _trails(active:bool,at:Vector3=Vector3.ZERO)->void:
+	if not roof_mode:return
+	for p in [fire_trail,smoke_trail]:
+		if active:p.global_position=at
+		if p.emitting!=active:p.emitting=active
 
 func _instance(mesh:Mesh,label:String)->MeshInstance3D:
 	var obj:=MeshInstance3D.new()
@@ -156,6 +201,12 @@ static func _make_quiver(which:int)->ArrayMesh:
 		for y in [-.24,-.17,.19,.23]:
 			var r:=.081 if y>.0 else .062
 			_quad(trim,va*r+Vector3.UP*y,vb*r+Vector3.UP*y,vb*r+Vector3.UP*(y+.020),va*r+Vector3.UP*(y+.020),colors[1])
+	# Belt loops and two narrow leather hangers integrated into the
+	# same mesh surface. The collar is attached to the hip anchor.
+	for side in [-1.0,1.0]:
+		var sign_x:float=side
+		_quad(leather,Vector3(sign_x*.052,.10,-.055),Vector3(sign_x*.132,.17,-.055),Vector3(sign_x*.132,.20,.035),Vector3(sign_x*.052,.13,.035),colors[0])
+		_quad(trim,Vector3(sign_x*.105,.15,-.057),Vector3(sign_x*.124,.17,-.057),Vector3(sign_x*.124,.20,.037),Vector3(sign_x*.105,.18,.037),colors[1])
 	# A few stylized protruding feather silhouettes read as arrows on a
 	# distant map. Their bases remain entirely inside the decorative case.
 	for q in 4:
@@ -239,6 +290,8 @@ func sync(bow_hand:Vector3,draw_hand:Vector3,heading:Vector3,aiming:bool,time_:f
 	equipped_weight=clampf(weight,0.0,1.0)
 	quiver.global_transform=quiver_pose
 	_bow_forward=heading.normalized()
+	if roof_mode and aiming:_bow_forward=(_bow_forward+Vector3.UP*.46).normalized()
+	var flight_end:=1.94 if roof_mode else TRAVEL_END
 	var ready:=aiming and time_>=DRAW_READY and time_<RELEASE
 	var lift:=smoothstep(.08,.36,time_)*(1.0-smoothstep(1.57,2.07,time_)) if aiming else 0.0
 	var up:=Vector3.UP.lerp((Vector3.UP*.72+_bow_forward*.69).normalized(),1.0-lift)
@@ -249,31 +302,39 @@ func sync(bow_hand:Vector3,draw_hand:Vector3,heading:Vector3,aiming:bool,time_:f
 	_segment(string_top,upper_tip.global_position,nock)
 	_segment(string_bottom,lower_tip.global_position,nock)
 	if not aiming:
+		_trails(false)
 		arrow.hide()
 		last_time=-1.0
 		previous_had_nock=false
 		return
+	if last_time>=RELEASE and last_time<flight_end and (time_>=flight_end or time_<last_time):
+		impact_count+=1
 	if time_<last_time:
 		previous_had_nock=false
 		last_time=-1.0
 	if ready:
+		_trails(false)
 		var direction:Vector3=(bow_hand-nock).normalized()
 		if direction.length_squared()<.01:direction=_bow_forward
 		arrow.global_transform=Transform3D(_orient(direction,Vector3.UP),nock)
 		arrow.show()
 		previous_nock=nock
 		previous_had_nock=true
-	elif time_>=RELEASE and time_<=TRAVEL_END:
+	elif time_>=RELEASE and time_<=flight_end:
 		if last_time<RELEASE:
 			launch=previous_nock if previous_had_nock else bow_hand-_bow_forward*.32
+			if roof_mode:launch+=arrow.global_transform.basis.z.normalized()*.79 if previous_had_nock else _bow_forward*.79
 			shot_count+=1
-		var t:=clampf((time_-RELEASE)/(TRAVEL_END-RELEASE),0.0,1.0)
+		var t:=clampf((time_-RELEASE)/(flight_end-RELEASE),0.0,1.0)
 		var endpoint:=target if target.is_finite() else bow_hand+_bow_forward*2.5
-		var p:=launch.lerp(endpoint,t)+Vector3.UP*(.20*sin(t*PI))
-		var dir:Vector3=(endpoint-launch).normalized()
+		var arc:=maxf(2.3,endpoint.distance_to(launch)*.30) if roof_mode else .20
+		var p:=launch.lerp(endpoint,t)+Vector3.UP*(arc*sin(t*PI))
+		var dir:Vector3=(endpoint-launch+Vector3.UP*(arc*PI*cos(t*PI))).normalized() if roof_mode else (endpoint-launch).normalized()
 		if dir.length_squared()<.01:dir=_bow_forward
-		arrow.global_transform=Transform3D(_orient(dir,Vector3.UP),p)
+		arrow.global_transform=Transform3D(_orient(dir,Vector3.UP),p-dir*.79 if roof_mode else p)
 		arrow.show()
+		_trails(true,p)
 	else:
+		_trails(false)
 		arrow.hide()
 	last_time=time_

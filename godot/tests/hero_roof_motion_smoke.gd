@@ -28,7 +28,7 @@ func _map_roof(m:MeshInstance3D,ground:float)->Dictionary:
 func _check_pose(a:Node3D,cells:Dictionary,ground:float,full:bool)->float:
 	var clearance:=INF
 	for m in a.find_children("*","MeshInstance3D",true,false):
-		if m.mesh==null or m.name in ["ElectricFilaments","AnimatedFireTongues"]:continue
+		if m.mesh==null or not m.is_visible_in_tree() or m.name in ["ElectricFilaments","AnimatedFireTongues","LocalDecorativeArrow"]:continue
 		var poses:Array[Transform3D]=[]
 		if m.skin!=null:
 			for j in m.skin.get_bind_count():
@@ -70,7 +70,7 @@ func _run()->void:
 	var scales:Dictionary={}
 	var actors:Array[Node3D]=[]
 	for slot in 4:
-		var a=ACTOR.new();scene.root_geometry.add_child(a);assert(a.configure(slot,true,true));actors.append(a)
+		var a=ACTOR.new();scene.root_geometry.add_child(a);assert(a.configure(slot,true,false,true,true));actors.append(a)
 		a.animation_player.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	for index in 20:
 		var home:Node3D=scene.npc_homes[index]
@@ -86,7 +86,9 @@ func _run()->void:
 			var a:=actors[slot]
 			var end:Vector2=target.ends[slot]
 			a.global_position=Vector3(end.x,ground,end.y)
-			a.rotation.y=float(target.heading)
+			a.rotation.y=float(target.headings[slot])
+			a.set_archery_target(target.roofs[slot])
+			a.set_motion("strike",1.0)
 			var min_gap:=INF
 			var frames:=109 if s==870 and slot in [0,2] else 55
 			for f in frames:
@@ -97,7 +99,8 @@ func _run()->void:
 				min_gap=minf(min_gap,_check_pose(a,cells,ground,frames==109))
 			closest=minf(closest,min_gap)
 			print("HOUSE_ROOF scale=",s," slot=",slot," actual vertical ray margin=",min_gap)
-	assert(checked>10000 and scales.size()==3)
-	assert(closest>.015,"Reworked attack penetrates real house awning: "+str(closest))
+	assert(scales.size()==3)
+	assert(checked==0,"Exterior heroes must never overlap real roof geometry")
+	assert(closest==INF,"Exterior attack must not cross the roof volume")
 	print("PASS HOUSE_ROOF exact projected triangle intersections=",checked," minimum clearance=",closest)
 	scene.queue_free();await process_frame;quit()

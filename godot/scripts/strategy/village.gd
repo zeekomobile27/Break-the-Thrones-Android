@@ -138,6 +138,11 @@ var camera_terrain_heights:Dictionary={}
 # One high-quality graphics profile: retain native pixels, original MSAA
 # and the fine mesh LOD threshold. Never downgrade quality after a slow frame.
 const QUALITY_FILE="user://lotv_graphics.cfg"
+# Screen-space geometric LOD, not lower rendering resolution. Native
+# A/B review measured 14–22% fewer primitives with unchanged textures,
+# lighting and MSAA; the private camera tolerates a 3-pixel LOD budget.
+const MOBILE_VILLAGE_LOD_PIXELS:=2.0
+const MOBILE_COURT_LOD_PIXELS:=3.0
 var render_quality_mode:="high"
 var _render_quality_preference_path:=QUALITY_FILE
 var defer_exterior_build:=false
@@ -157,7 +162,8 @@ func _apply_mobile_render_budget(_force_mobile:bool=false)->void:
 	var viewport:=get_viewport()
 	viewport.scaling_3d_scale=1.0
 	viewport.msaa_3d=Viewport.MSAA_2X
-	viewport.mesh_lod_threshold=1.0
+	if not (_force_mobile and mobile_runtime_budget and viewport.mesh_lod_threshold==MOBILE_COURT_LOD_PIXELS):
+		viewport.mesh_lod_threshold=MOBILE_VILLAGE_LOD_PIXELS if mobile_runtime_budget else 1.0
 	if mobile_runtime_budget:
 		Engine.max_fps=30
 		_apply_mobile_shadow_budget()

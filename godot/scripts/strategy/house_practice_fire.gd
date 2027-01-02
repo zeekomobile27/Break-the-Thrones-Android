@@ -62,7 +62,7 @@ func _particle_mesh(tex:Texture2D,size:Vector2)->QuadMesh:
 	mesh.material=mat
 	return mesh
 
-func begin(bounds:AABB,royal:bool=false)->void:
+func begin(bounds:AABB,royal:bool=false,ignite_now:bool=true)->void:
 	position=Vector3(bounds.get_center().x,bounds.position.y,bounds.get_center().z)
 	name="LocalHouseDestructionFX"
 	if shared_fire==null:shared_fire=_texture(true)
@@ -160,6 +160,13 @@ func begin(bounds:AABB,royal:bool=false)->void:
 	light.light_energy=.48
 	light.shadow_enabled=false
 	add_child(light)
+	embers.emitting=false
+	light.hide()
+	set_process(false)
+	if ignite_now:ignite()
+
+func ignite()->void:
+	light.show()
 	flames.emitting=true
 	smoke.emitting=true
 	embers.emitting=true

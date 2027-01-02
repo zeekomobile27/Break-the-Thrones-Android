@@ -34,6 +34,7 @@ var return_delays:Array[float]=[]
 var return_turn_seconds:=0.0
 var return_gate_framed:=false
 var outbound_approach_length:=0.0
+var march_spacing:=SPACING
 var blocked_seconds:=0.0
 var generation:=0
 var follow:=true
@@ -130,13 +131,15 @@ func begin(index:int)->void:
 	return_delays.clear()
 	strike_seconds=0.0
 	fire_review_seconds=0.0
-	outbound_approach_length=float(_track(plan.approach).length)
+	march_spacing=float(plan.get("spacing",SPACING))
+	outbound_approach_length=INF
 	total_distance=0.0
 	for i in 4:
 		var track:=_track(plan.tracks[i])
 		tracks.append(track)
-		total_distance=maxf(total_distance,float(track.length)+float(i)*SPACING)
-	_make_road_overlay(plan.approach)
+		outbound_approach_length=minf(outbound_approach_length,float(track.length))
+		total_distance=maxf(total_distance,float(track.length)+float(i)*march_spacing)
+	_make_road_overlay(plan.tracks)
 	var factory:=load(ACTOR_PATH) as Script
 	if factory==null:
 		_abort(_t("ملفات حركة الأبطال غير متاحة.","Hero movement resources are unavailable."))
@@ -150,7 +153,7 @@ func begin(index:int)->void:
 		hero.name="LocalHousePracticeHero_%d"%i
 		actors.append(hero)
 		hero.hide()
-		if not hero.configure(i,true,true,true):
+		if not hero.configure(i,true,false,true,true):
 			_abort(_t("فشل تحميل أحد الأبطال.","A practice hero could not load."))
 			return
 		hero.set_motion("idle",0.0)
@@ -268,7 +271,7 @@ func _process(delta:float)->void:
 	_tick(minf(delta,.1))
 
 func _actor_distance(i:int,amount:float)->float:
-	return amount-(return_delays[i] if phase=="returning" else float(i)*SPACING)
+	return amount-(return_delays[i] if phase=="returning" else float(i)*march_spacing)
 
 func _boost_clearance()->float:
 	if boost_percent==0:return 4.0
@@ -281,15 +284,15 @@ func _boost_clearance()->float:
 		if phase=="returning":
 			# Reverse the yard/entrance and approach along the exact same
 			# path; run at the selected full boost when outside the yard.
-			var outside_distance:=length-outbound_approach_length
+			var outside_distance:=3.0
 			if d<outside_distance+1.0:clearance=minf(clearance,maxf(0.0,d-outside_distance))
 			clearance=minf(clearance,maxf(0.0,length-d-.40))
 		else:
-			clearance=minf(clearance,maxf(0.0,outbound_approach_length-d-1.0))
+			clearance=minf(clearance,maxf(0.0,length-d-1.0))
 	return clearance
 
 func _begin_return()->void:
-	var reversed:=MARCH.reverse_tracks(tracks,SPACING,total_distance)
+	var reversed:=MARCH.reverse_tracks(tracks,march_spacing,total_distance)
 	tracks=reversed.tracks
 	return_delays=reversed.delays
 	total_distance=reversed.total
@@ -335,7 +338,7 @@ func _tick(delta:float)->void:
 				actor.hide()
 				continue
 			actor.show()
-			actor.rotation.y=lerp_angle(actor.rotation.y,float(plan.heading) if m.finished else float(m.heading),1.0-exp(-delta*16.0))
+			actor.rotation.y=lerp_angle(actor.rotation.y,float(plan.headings[i]) if m.finished else float(m.heading),1.0-exp(-delta*16.0))
 			actor.set_motion("idle" if m.finished else "run",0.0 if m.finished else speed)
 		if progress>=total_distance-.001:
 			if returning:
@@ -349,10 +352,10 @@ func _tick(delta:float)->void:
 			# never applied to attacks or to any real/server resource.
 			_reveal_simulated_castle()
 			damage_fx.start_strike()
-			for hero in actors:
-				hero.rotation.y=float(plan.heading)
-				# Purely local visual target on the existing facsimile facade.
-				hero.set_archery_target(hero.global_position+hero.global_transform.basis.z.normalized()*2.25+Vector3.UP*1.24)
+			for i in actors.size():
+				var hero:=actors[i]
+				hero.rotation.y=float(plan.headings[i])
+				hero.set_archery_target(plan.roofs[i])
 				hero.set_motion("equip",1.0)
 			_update_ui(true)
 	elif phase=="strike":
@@ -362,22 +365,23 @@ func _tick(delta:float)->void:
 			_update_ui()
 			return
 		strike_seconds+=delta
-		damage_fx.set_strike_progress(strike_seconds/6.0)
-		if strike_seconds>=6.0:
-			var landed:=true
-			for hero in actors:
-				if not hero.finish_strike_when_grounded():landed=false
-			if landed:
-				phase="burning"
-				fire_review_seconds=0.0
-				if not damage_fx.destroy():
-					_abort(_t("تعذر عرض الدمار التجريبي.","Unable to display the local destruction effect."))
-					return
-				fire_fx=damage_fx.fire_fx
-				_update_ui(true)
+		var impacts:=0
+		for hero in actors:impacts+=hero.archery.impact_count
+		damage_fx.set_strike_progress(float(impacts)/12.0)
+		# Never stow or idle while the target is still standing. The last
+		# visual roof impact triggers the prepared collapse on this frame.
+		if impacts>=12:
+			if not damage_fx.destroy():
+				_abort(_t("تعذر عرض الدمار التجريبي.","Unable to display the local destruction effect."))
+				return
+			fire_fx=damage_fx.fire_fx
+			phase="burning"
+			fire_review_seconds=0.0
+			for hero in actors:hero.set_motion("stow",1.0)
+			_update_ui(true)
 	elif phase=="burning":
 		fire_review_seconds+=delta
-		if fire_review_seconds>=FIRE_REVIEW_SECONDS:_begin_return()
+		if fire_review_seconds>=FIRE_REVIEW_SECONDS and actors.all(func(a):return a.active_motion=="idle"):_begin_return()
 	_update_camera(false)
 	_update_ui()
 
@@ -406,19 +410,19 @@ func _update_camera(now:bool)->void:
 		if absf(p.x-own.x)<.5 and p.z>=own.z+MARCH.HOME_INTERIOR_Z-.05 and p.z<=own.z+MARCH.HOME_OUTER_Z+.4:return_gate_framed=true
 		if return_gate_framed:p=own+Vector3(0,0,4.21)
 	if phase in ["strike","burning"]:
-		# Frame the line in FRONT of the actual door, not the house centre.
+		# Frame both open front and left sides, without rotating the camera.
 		# Camera yaw/pitch are the approved fixed village values.
 		var face:Vector2=plan.face
 		var front:Vector2=plan.front
-		var focus:=face+front*1.10
+		var focus:=face+front*.55+Vector2(plan.left)*.55
 		p=Vector3(focus.x,0.0,focus.y)
 	host._stop_camera_motion()
 	host.desired_focus=Vector3(p.x,0.0,p.z)
-	host.desired_distance=22.0 if phase in ["march","returning"] else 16.0
+	host.desired_distance=22.0 if phase in ["march","returning"] else 20.0
 	host._clamp_focus()
 	if now:host._sync_camera(1.0)
 
-func _make_road_overlay(path:PackedVector2Array)->void:
+func _make_road_overlay(paths:Array)->void:
 	# Local-only terrain material clone with a continuous dirt trail along
 	# the checked route. One texture; no separate mesh per road segment.
 	var base:=load("res://art/world/palace_practice_road_mask.png") as Texture2D
@@ -430,17 +434,22 @@ func _make_road_overlay(path:PackedVector2Array)->void:
 	var shape:=image.get_size()
 	var ppm:=float(shape.x)/200.0
 	var radius:=1.42*ppm
-	for segment in range(2,path.size()):
-		var a:Vector2=(path[segment-1]+Vector2(100,100))/200.0*Vector2(shape)
-		var b:Vector2=(path[segment]+Vector2(100,100))/200.0*Vector2(shape)
-		var n:=maxi(1,ceili(a.distance_to(b)/maxf(radius*.3,1.0)))
-		for i in range(n+1):
-			var p:=a.lerp(b,float(i)/n)
-			for y in range(maxi(0,floori(p.y-radius)),mini(shape.y,ceili(p.y+radius)+1)):
-				for x in range(maxi(0,floori(p.x-radius)),mini(shape.x,ceili(p.x+radius)+1)):
-					var val:=.82*(1.0-smoothstep(radius*.62,radius,Vector2(x,y).distance_to(p)))
-					if val<=image.get_pixel(x,y).r:continue
-					image.set_pixel(x,y,Color(val,val,val,1.0))
+	var rendered_segments:Dictionary={}
+	for path:PackedVector2Array in paths:
+		for segment in range(2,path.size()):
+			var key:=Vector4(path[segment-1].x,path[segment-1].y,path[segment].x,path[segment].y)
+			if rendered_segments.has(key):continue
+			rendered_segments[key]=true
+			var a:Vector2=(path[segment-1]+Vector2(100,100))/200.0*Vector2(shape)
+			var b:Vector2=(path[segment]+Vector2(100,100))/200.0*Vector2(shape)
+			var n:=maxi(1,ceili(a.distance_to(b)/maxf(radius*.3,1.0)))
+			for i in range(n+1):
+				var p:=a.lerp(b,float(i)/n)
+				for y in range(maxi(0,floori(p.y-radius)),mini(shape.y,ceili(p.y+radius)+1)):
+					for x in range(maxi(0,floori(p.x-radius)),mini(shape.x,ceili(p.x+radius)+1)):
+						var val:=.82*(1.0-smoothstep(radius*.62,radius,Vector2(x,y).distance_to(p)))
+						if val<=image.get_pixel(x,y).r:continue
+						image.set_pixel(x,y,Color(val,val,val,1.0))
 	route_texture=ImageTexture.create_from_image(image)
 	for child in host.root_geometry.get_children():
 		if not child.scene_file_path.ends_with("referenceterrain.glb"):continue
@@ -559,7 +568,7 @@ func _update_ui(force:bool=false)->void:
 			if blocked_seconds>0.0:detail.text+=_t(" • الممر مشغول"," • Path occupied")
 		"strike":detail.text=_t("رمي السهام على نموذج القلعة • لا أضرار فعلية","Archery practice at model castle • No real damage")
 		"burning":detail.text=_t("اشتعل النموذج • العودة تلقائيًا بعد لحظات","Model ignited • Returning automatically")
-	bar.value=25.0*actors.size() if phase=="loading" else (100.0 if phase=="burning" else (90.0+10.0*minf(strike_seconds/6.0,1.0) if phase=="strike" else (100.0 if phase=="returning" else 90.0)*progress/maxf(total_distance,.01)))
+	bar.value=25.0*actors.size() if phase=="loading" else (100.0 if phase=="burning" else (90.0+10.0*minf(float(actors.reduce(func(sum,a):return sum+a.archery.impact_count,0))/12.0,1.0) if phase=="strike" else (100.0 if phase=="returning" else 90.0)*progress/maxf(total_distance,.01)))
 	follow_button.text=_t("متابعة ✓","Follow ✓") if follow else _t("متابعة ✗","Follow ✗")
 	restart_button.text=_t("إعادة","Restart")
 	restart_button.disabled=phase=="loading"

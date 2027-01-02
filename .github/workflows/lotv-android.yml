@@ -171,6 +171,7 @@ jobs:
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/build_mobile_render_cache.log" "$GODOT_BIN" --headless --path godot --script res://tests/build_mobile_render_cache.gd
           test -s godot/art/world/mobile_render_cache.res
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/mobile_startup_budget_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/mobile_startup_budget_smoke.gd
+          bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/mobile_scene_switch_cache_smoke.log" timeout 90s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/mobile_scene_switch_cache_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/occupied_mobile_render_smoke.log" timeout 180s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/occupied_mobile_render_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/local_castles_preview_smoke.log" timeout 150s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/local_castles_preview_smoke.gd
           bash tools/run-validated-godot.sh "$RUNNER_TEMP/lotv-headless-tests/private_hud_pan_retained_review.log" timeout 120s "$GODOT_BIN" --headless --language ar --path godot --script res://tests/private_hud_pan_retained_review.gd
